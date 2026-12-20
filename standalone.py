@@ -53,6 +53,8 @@ def main():
     sdk = args.sdk.resolve(strict=True)
     if not (sdk / "src/zx/wire.h").is_file() or args.jobs < 1:
         parser.error("--sdk must name the SDK checkout; --jobs must be positive")
+    compiler_revision = subprocess.check_output(
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
     lock = json.loads((ROOT / "sdk.lock.json").read_text())
     origin = subprocess.check_output(
         ["git", "-C", str(sdk), "remote", "get-url", "origin"], text=True).strip()
@@ -71,7 +73,7 @@ def main():
         compiler = stage / "src/compiler"
         shutil.rmtree(compiler)
         if args.committed:
-            archive(ROOT, "HEAD", compiler)
+            archive(ROOT, compiler_revision, compiler)
         else:
             shutil.copytree(ROOT, compiler, ignore=shutil.ignore_patterns(
                 ".git", "build", "__pycache__"))
@@ -115,8 +117,7 @@ def main():
              str(executable), *flags, "--", *sources], cwd=stage, env=env)
         executable.chmod(0o755)
         result = {"sdk": lock, "compiler_committed": args.committed,
-                  "compiler_revision": subprocess.check_output(
-                      ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip(),
+                  "compiler_revision": compiler_revision,
                   "compiler_sources_sha256": {
                       str(path.relative_to(compiler)): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in sorted(compiler.rglob("*")) if path.is_file()},
@@ -156,7 +157,8 @@ def main():
             result.update(image_sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
                           saved_image_output=actual.strip(), malformed_rejected=True)
         (output / "verification.json").write_text(json.dumps(result, indent=2) + "\n")
-        print(json.dumps(result, indent=2))
+        print(json.dumps({key: value for key, value in result.items()
+                          if key != "compiler_sources_sha256"}, indent=2))
 
 
 if __name__ == "__main__":
