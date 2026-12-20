@@ -310,13 +310,13 @@ static void inspect_graph(Driver *d, const ZxImageLayout *layout,
   fputs(",\n  \"graph\": {", stdout);
   graph_pools(d, &g, layout->version);
   GraphBody body = {0};
-  /* Each definition occupies at least two bytes. Reuse the same storage
+  /* Compact block parameters occupy one byte per definition. Reuse storage
      for all functions and never reserve more than the total value count. */
   size_t capacity = 0;
   for (uint32_t i = 0; i < p->function_count; i++) {
     size_t end =
         i + 1 < p->function_count ? layout->function_offsets[i + 1] : layout->resources;
-    size_t limit = (end - layout->function_offsets[i]) / 2;
+    size_t limit = end - layout->function_offsets[i];
     if (limit > capacity) {
       capacity = limit;
     }
