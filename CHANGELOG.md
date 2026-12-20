@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Align the standalone compiler with SDK `1fce76fc`, including base-4 and
+  base-32 integer parsing and checked ZX01 optional parameter masks.
+
 - Preserve optional parameter bits through ZX01 export and re-export. Report
   optional indices above 31 while allowing wider signatures with valid masks.
 
