@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Pin the runtime and standalone wire checker that agree on the retired
+  Object builtin slots in both ZX01 revisions.
+
 - Link Object methods through ziran/javascript/object and preserve live
   property reads in JS and TS. Add non-constructible bound C callbacks.
 - Link ECMAScript Math through its explicit compatibility module, preserving
