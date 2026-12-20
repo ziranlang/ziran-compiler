@@ -5632,8 +5632,8 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
   }
   int predicate = id >= ZX_BUILTIN_IS_FINITE && id <= ZX_BUILTIN_IS_SAFE_INTEGER;
   int parse = id == ZX_BUILTIN_PARSE_INT || id == ZX_BUILTIN_PARSE_FLOAT;
-  if (!ZX_BUILTIN_MATH_UNARY(id) && !ZX_BUILTIN_MATH_BINARY(id) &&
-      id != ZX_BUILTIN_RANDOM && !predicate && !parse) {
+  unsigned inputs = zx_fixed_numeric_arity(id);
+  if (!inputs && id != ZX_BUILTIN_RANDOM && !predicate && !parse) {
     return NULL;
   }
   Type *t = frontend_primitive(f, ZX_FUNCTION);
@@ -5641,7 +5641,7 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
   if (id == ZX_BUILTIN_RANDOM) {
     return t;
   }
-  t->required = ZX_BUILTIN_MATH_BINARY(id) ? 2 : 1;
+  t->required = inputs ? inputs : 1;
   t->arity = id == ZX_BUILTIN_PARSE_INT ? 2 : t->required;
   t->parameters = source_alloc(&f->arena, (size_t)t->arity * sizeof *t->parameters);
   t->parameters[0] = frontend_primitive(f, predicate ? TYPE_UNKNOWN

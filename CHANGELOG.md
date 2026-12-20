@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Use the runtime’s shared numeric input counts for call checks and
+  inferred signatures instead of separate Math selector ranges.
+
 - Align the standalone compiler with SDK `1fce76fc`, including base-4 and
   base-32 integer parsing and checked ZX01 optional parameter masks.
 

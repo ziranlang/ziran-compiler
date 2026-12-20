@@ -3436,8 +3436,9 @@ static Type *call(Check *c, Node *n, Type *context) {
       min = max = 1;
       break;
     }
-    if (ZX_BUILTIN_MATH_UNARY(id) || ZX_BUILTIN_MATH_BINARY(id)) {
-      min = max = zx_builtin_arity(id);
+    unsigned inputs = zx_fixed_numeric_arity(id);
+    if (inputs) {
+      min = max = inputs;
     }
     if (id == ZX_BUILTIN_FOCUS) {
       min = 1;
@@ -3449,8 +3450,7 @@ static Type *call(Check *c, Node *n, Type *context) {
     size_t index = 0;
     for (Node *a = n->items; a; a = a->next, index++) {
       Type *expected = NULL;
-      if ((id >= 5 && id <= 11) || ZX_BUILTIN_MATH_UNARY(id) ||
-          ZX_BUILTIN_MATH_BINARY(id) || id == ZX_BUILTIN_HYPOT || id == 22 ||
+      if (inputs || id == 10 || id == 11 || id == ZX_BUILTIN_HYPOT || id == 22 ||
           id == ZX_BUILTIN_FROM_CODE_POINT || id == 25 ||
           id == ZX_BUILTIN_WINDOW_BOUNDS) {
         expected = primitive(c, ZX_NUMBER);
