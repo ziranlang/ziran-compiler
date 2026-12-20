@@ -151,8 +151,8 @@ static void resolve_global(Frontend *f, LuaGlobal *global) {
    for all go through its entries. Load the module unconditionally and
    resolve every entry once; there is no engine fallback. */
 static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
-  const char *root = f->compiler_root && *f->compiler_root ? f->compiler_root
-                                                           : getenv("ZIRAN_ROOT");
+  const char *root =
+      f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
   if (!root || !*root) {
     source_error(&m->source, 0, "Lua programs require the ziran/lua module");
   }
@@ -163,14 +163,73 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
   for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
     lua->entries[i] = frontend_find(lua->library->scope, names[i], 0);
     if (!lua->entries[i]) {
-      source_error(&lua->library->source, 0,
-                   "the ziran/lua module has no '%s' entry", names[i]);
+      source_error(&lua->library->source, 0, "the ziran/lua module has no '%s' entry",
+                   names[i]);
     }
   }
   lua->facility = frontend_find(lua->library->scope, "math_open", 0);
   if (!lua->facility) {
     source_error(&lua->library->source, 0,
                  "the ziran/lua module has no 'math_open' entry");
+  }
+}
+
+/* The standard library families, indexed by LuaFamily, like Python's
+   dependency table: a module links a family's source only when it names
+   the family's global. */
+static const struct {
+  const char *source, *global;
+} families[LUA_FAMILY_COUNT] = {{"bit.c", "bit"}};
+
+/* Names through which a module can reach any standard global at run time:
+   the globals table and function environments, runtime chunks, the
+   package.loaded registry and the debug library. Reaching any of them
+   links every family. */
+static const char *const dynamic_globals[] = {
+    "_G",       "getfenv", "setfenv", "load",  "loadstring",
+    "loadfile", "dofile",  "package", "debug", NULL};
+
+static int global_index(LuaModule *lua, const char *name) {
+  for (size_t i = 0; i < lua->global_count; i++) {
+    if (!strcmp(lua->globals[i].name, name)) {
+      return (int)i;
+    }
+  }
+  return -1;
+}
+
+static int reaches_globals(LuaModule *lua) {
+  for (size_t k = 0; dynamic_globals[k]; k++) {
+    if (global_index(lua, dynamic_globals[k]) >= 0) {
+      return 1;
+    }
+  }
+  /* require with a literal name that resolves at build time imports that
+     module. Any other use of require runs the runtime loaders, which can
+     compile a chunk that names any global. */
+  int require = global_index(lua, "require");
+  size_t resolved = 0;
+  for (LuaRequire *r = lua->dependencies; r; r = r->next) {
+    resolved++;
+  }
+  return require >= 0 && lua->globals[require].references > resolved;
+}
+
+static void load_families(Frontend *f, LuaModule *lua, const char *root) {
+  int all = reaches_globals(lua);
+  for (size_t k = 0; k < LUA_FAMILY_COUNT; k++) {
+    if (!all && global_index(lua, families[k].global) < 0) {
+      continue;
+    }
+    size_t size = strlen(root) + strlen(families[k].source) + sizeof "/modules/lua/";
+    char *path = source_alloc(&f->arena, size);
+    snprintf(path, size, "%s/modules/lua/%s", root, families[k].source);
+    lua->families[k] = frontend_load_path(f, path, 1);
+    lua->family_opens[k] = frontend_find(lua->families[k]->scope, "open", 0);
+    if (!lua->family_opens[k]) {
+      source_error(&lua->families[k]->source, 0,
+                   "the ziran/lua %s family has no 'open' entry", families[k].global);
+    }
   }
 }
 
@@ -187,6 +246,9 @@ LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
   }
   LuaModule *lua = lua_parse(f, m, resolve_module);
   load_library(f, lua, m);
+  load_families(f, lua,
+                f->compiler_root && *f->compiler_root ? f->compiler_root
+                                                      : getenv("ZIRAN_ROOT"));
   for (size_t i = 0; i < lua->global_count; i++) {
     resolve_global(f, &lua->globals[i]);
   }

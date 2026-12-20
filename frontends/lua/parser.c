@@ -166,6 +166,7 @@ static LuaNode *resolve(Parser *p, const char *text, size_t start) {
   LuaModule *m = p->result;
   for (size_t i = 0; i < m->global_count; i++) {
     if (!strcmp(m->globals[i].name, text)) {
+      m->globals[i].references++;
       return n;
     }
   }
@@ -181,7 +182,7 @@ static LuaNode *resolve(Parser *p, const char *text, size_t start) {
     m->globals = globals;
     m->global_capacity = capacity;
   }
-  m->globals[m->global_count++] = (LuaGlobal){.name = text};
+  m->globals[m->global_count++] = (LuaGlobal){.name = text, .references = 1};
   return n;
 }
 

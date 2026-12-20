@@ -1327,6 +1327,16 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
      reference, so the call runs unconditionally. The facility name stays
      frontend-owned and resolves through generic module export handling. */
   TEMP(&e, CALL, named_entry(&e), e.environment, provided);
+  /* Each standard library family the frontend linked for this module binds
+     itself the same way: once per state, never into a provided
+     environment, recording package.loaded. */
+  for (size_t k = 0; k < LUA_FAMILY_COUNT; k++) {
+    if (lua->families[k]) {
+      uint32_t open = TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
+                           (uint32_t)lua->family_opens[k]->slot);
+      TEMP(&e, CALL, open, e.environment, provided);
+    }
+  }
   load_references(&e, lua);
   global_modules(&e, lua, 0);
   prologue(&e);

@@ -165,6 +165,8 @@ typedef SourceModule *(*LuaResolve)(Frontend *, SourceModule *, const char *);
 
 typedef struct {
   const char *name, *open, *run;
+  /* Every reference to the name, including resolved build-time requires. */
+  size_t references;
 } LuaGlobal;
 
 /* Slots of the ziran/lua semantics module. Every Lua operation lowers to a
@@ -200,6 +202,11 @@ typedef enum {
    "literal",     "select",      "call",  "call_keep", "tail",    "method",            \
    "method_keep", "method_tail", "table", "values",    "concat",  "for_number"}
 
+/* Standard library families outside the semantics module, each its own
+   ziran/lua source with an "open" export. A module links a family only
+   when it can reach it (see modules.c). */
+typedef enum { LUA_FAMILY_BIT, LUA_FAMILY_COUNT } LuaFamily;
+
 typedef struct {
   LuaFunction *chunk;
   LuaRequire *dependencies;
@@ -211,6 +218,10 @@ typedef struct {
   SourceModule *library;
   Symbol *entries[LUA_LIB_COUNT];
   Symbol *facility;
+  /* The linked standard library families and their open exports. Runtime
+     chunks link none: the program that loads them already opened all. */
+  SourceModule *families[LUA_FAMILY_COUNT];
+  Symbol *family_opens[LUA_FAMILY_COUNT];
 } LuaModule;
 
 LuaModule *lua_parse_file(Frontend *, SourceModule *);
