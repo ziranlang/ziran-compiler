@@ -176,10 +176,14 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
 
 /* The standard library families, indexed by LuaFamily, like Python's
    dependency table: a module links a family's source only when it names
-   the family's global. */
+   one of the globals the family defines. */
+static const char *const base_globals[] = {"tonumber", NULL};
+static const char *const bit_globals[] = {"bit", NULL};
+
 static const struct {
-  const char *source, *global;
-} families[LUA_FAMILY_COUNT] = {{"bit.c", "bit"}};
+  const char *source;
+  const char *const *globals;
+} families[LUA_FAMILY_COUNT] = {{"base.c", base_globals}, {"bit.c", bit_globals}};
 
 /* Names through which a module can reach any standard global at run time:
    the globals table and function environments, runtime chunks, the
@@ -215,10 +219,19 @@ static int reaches_globals(LuaModule *lua) {
   return require >= 0 && lua->globals[require].references > resolved;
 }
 
+static int names_family(LuaModule *lua, size_t family) {
+  for (const char *const *name = families[family].globals; *name; name++) {
+    if (global_index(lua, *name) >= 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void load_families(Frontend *f, LuaModule *lua, const char *root) {
   int all = reaches_globals(lua);
   for (size_t k = 0; k < LUA_FAMILY_COUNT; k++) {
-    if (!all && global_index(lua, families[k].global) < 0) {
+    if (!all && !names_family(lua, k)) {
       continue;
     }
     size_t size = strlen(root) + strlen(families[k].source) + sizeof "/modules/lua/";
@@ -228,7 +241,7 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
     lua->family_opens[k] = frontend_find(lua->families[k]->scope, "open", 0);
     if (!lua->family_opens[k]) {
       source_error(&lua->families[k]->source, 0,
-                   "the ziran/lua %s family has no 'open' entry", families[k].global);
+                   "the ziran/lua %s family has no 'open' entry", families[k].source);
     }
   }
 }

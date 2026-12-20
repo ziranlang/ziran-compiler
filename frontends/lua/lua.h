@@ -205,7 +205,7 @@ typedef enum {
 /* Standard library families outside the semantics module, each its own
    ziran/lua source with an "open" export. A module links a family only
    when it can reach it (see modules.c). */
-typedef enum { LUA_FAMILY_BIT, LUA_FAMILY_COUNT } LuaFamily;
+typedef enum { LUA_FAMILY_BASE, LUA_FAMILY_BIT, LUA_FAMILY_COUNT } LuaFamily;
 
 typedef struct {
   LuaFunction *chunk;
