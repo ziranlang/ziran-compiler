@@ -90,6 +90,8 @@ def main():
             if path.is_file():
                 destination = stage / path.relative_to(runtime_stage)
                 destination.parent.mkdir(parents=True, exist_ok=True)
+                if destination.is_symlink():
+                    destination.unlink()
                 shutil.copyfile(path, destination)
         spec = (args.spec or sdk / "spec/zx-spec").resolve(strict=True)
         spec_origin = subprocess.check_output(
@@ -99,7 +101,10 @@ def main():
         spec_stage = stage / "specification"
         archive(spec, lock["spec"]["revision"], spec_stage)
         for header in (spec_stage / "src/zx").glob("*.h"):
-            shutil.copyfile(header, stage / "src/zx" / header.name)
+            destination = stage / "src/zx" / header.name
+            if destination.is_symlink():
+                destination.unlink()
+            shutil.copyfile(header, destination)
         sources = [f"src/compiler/{name}.c" for name in COMPILER]
         if (compiler / "arena.c").is_file():
             sources.append("src/compiler/arena.c")
