@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Package the Java frontend as an independently built parser archive against the
+  consuming compiler headers; link it in standalone builds and verify saved Java
+  images against JDK21 while retaining guest numeric sources and SDK tools.
+
 - Pin the runtime and standalone wire checker that agree on the retired
   Object builtin slots in both ZX01 revisions.
 

@@ -2,6 +2,7 @@
 """Build the compiler against the exact SDK sources in sdk.lock.json."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import types
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,22 +35,23 @@ def archive(repo, revision, output, paths=()):
             source.extractall(output, filter="data")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sdk", required=True, type=Path)
-    parser.add_argument("--runtime", type=Path, help="pinned zx-runtime checkout; default SDK/zx-runtime")
-    parser.add_argument("--spec", type=Path, help="pinned zx-spec checkout; default SDK/spec/zx-spec")
-    parser.add_argument("--jobs", type=int, default=2)
-    parser.add_argument("--check", action="store_true")
-    parser.add_argument("--committed", action="store_true",
-                        help="build committed compiler sources; preserve local edits")
-    args = parser.parse_args()
-    sdk = args.sdk.resolve(strict=True)
-    if not (sdk / "src/zx/wire.h").is_file() or args.jobs < 1:
-        parser.error("--sdk must name the SDK checkout; --jobs must be positive")
+def load_package(path):
+    filename = path / "package.py"
+    package = types.ModuleType("java_frontend")
+    package.__file__ = str(filename)
+    exec(compile(filename.read_bytes(), str(filename), "exec"), package.__dict__)
+    return package
+
+
+@contextmanager
+def staged_sources(sdk, runtime=None, spec=None, committed=False):
+    """Export this compiler and its exact dependencies without changing checkouts."""
+    sdk = Path(sdk).resolve(strict=True)
     compiler_revision = subprocess.check_output(
         ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
-    lock = json.loads((ROOT / "sdk.lock.json").read_text())
+    lock = json.loads(subprocess.check_output(
+        ["git", "-C", str(ROOT), "show", compiler_revision + ":sdk.lock.json"],
+        text=True) if committed else (ROOT / "sdk.lock.json").read_text())
     origin = subprocess.check_output(
         ["git", "-C", str(sdk), "remote", "get-url", "origin"], text=True).strip()
     if origin != lock["repository"]:
@@ -56,8 +59,6 @@ def main():
     cache = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
     cache = cache / "ziran-compiler"
     cache.mkdir(parents=True, exist_ok=True)
-    output = ROOT / "build"
-    output.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="sources-", dir=cache) as temporary:
         stage = Path(temporary)
         archive(sdk, lock["revision"], stage,
@@ -65,14 +66,14 @@ def main():
         # The SDK's compiler is never a build input. Replace it with this repo.
         compiler = stage / "src/compiler"
         shutil.rmtree(compiler)
-        if args.committed:
+        if committed:
             archive(ROOT, compiler_revision, compiler)
         else:
             shutil.copytree(ROOT, compiler, ignore=shutil.ignore_patterns(
                 ".git", "build", "__pycache__"))
         for name, revision in lock["modules"].items():
             archive(sdk / "modules" / name, revision, stage / "modules" / name)
-        runtime = (args.runtime or sdk / "zx-runtime").resolve(strict=True)
+        runtime = (runtime or sdk / "zx-runtime").resolve(strict=True)
         runtime_origin = subprocess.check_output(
             ["git", "-C", str(runtime), "remote", "get-url", "origin"], text=True).strip()
         if runtime_origin != lock["runtime"]["repository"]:
@@ -86,7 +87,7 @@ def main():
                 if destination.is_symlink():
                     destination.unlink()
                 shutil.copyfile(path, destination)
-        spec = (args.spec or sdk / "spec/zx-spec").resolve(strict=True)
+        spec = (spec or sdk / "spec/zx-spec").resolve(strict=True)
         spec_origin = subprocess.check_output(
             ["git", "-C", str(spec), "remote", "get-url", "origin"], text=True).strip()
         if spec_origin != lock["spec"]["repository"]:
@@ -106,8 +107,34 @@ def main():
             if destination.is_symlink():
                 destination.unlink()
             shutil.copyfile(header, destination)
+        yield stage, compiler, spec_stage, lock, compiler_revision, cache
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sdk", required=True, type=Path)
+    parser.add_argument("--runtime", type=Path, help="pinned zx-runtime checkout; default SDK/zx-runtime")
+    parser.add_argument("--spec", type=Path, help="pinned zx-spec checkout; default SDK/spec/zx-spec")
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--committed", action="store_true",
+                        help="build committed compiler sources; preserve local edits")
+    args = parser.parse_args()
+    sdk = args.sdk.resolve(strict=True)
+    if not (sdk / "src/zx/wire.h").is_file() or args.jobs < 1:
+        parser.error("--sdk must name the SDK checkout; --jobs must be positive")
+    output = ROOT / "build"
+    output.mkdir(exist_ok=True)
+    with staged_sources(sdk, args.runtime, args.spec, args.committed) as snapshot:
+        stage, compiler, spec_stage, lock, compiler_revision, cache = snapshot
         sources = [f"src/compiler/{name}" for name in
                    (compiler / "tools/sources.list").read_text().split()]
+        java = load_package(compiler / "frontends/java")
+        java_receipt = java.build_archive(stage, output, cache / "java")
+        java_source = "src/compiler/frontends/java/parser.c"
+        if sources.count(java_source) != 1:
+            raise ValueError("source manifest must contain the Java parser exactly once")
+        sources.remove(java_source)
         core = [f"src/zx/{name}.c" for name in CORE] + ["src/pcre2.c"]
         sources += ["src/zx/execute.c", *core]
         sources += [f"src/{name}.c" for name in HOST]
@@ -119,14 +146,17 @@ def main():
         executable = output / "ziran-compile"
         env = dict(os.environ, MAKEFLAGS=f"-j{args.jobs}")
         run([str(helper), "python3", "tools/compiler-cache.py", str(cache / "compiler"),
-             str(executable), *flags, "--", *sources], cwd=stage, env=env)
+             str(executable), *flags, "--", *sources, "--link",
+             str(output / "libziran-java.a"), "-lm"], cwd=stage, env=env)
         executable.chmod(0o755)
         result = {"sdk": lock, "compiler_committed": args.committed,
                   "compiler_revision": compiler_revision,
                   "compiler_sources_sha256": {
                       str(path.relative_to(compiler)): hashlib.sha256(path.read_bytes()).hexdigest()
-                      for path in sorted(compiler.rglob("*")) if path.is_file()},
-                  "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}
+                      for path in sorted(compiler.rglob("*"))
+                      if path.is_file() and "__pycache__" not in path.parts},
+                  "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+                  "java_frontend": java_receipt}
         if args.check:
             # Runtime-loaded Lua chunks use a bridge outside the main executable.
             run([*flags, "-fsyntax-only", "src/compiler/frontends/lua/compile.c"], cwd=stage)
@@ -153,6 +183,9 @@ def main():
                  "-Werror", "-Isrc", "tests/wire-framing.c", "-o", str(validator)],
                 cwd=spec_stage)
             run([str(validator), str(image)])
+            java_checks = java.load_checks()
+            result["java_interoperability"] = java_checks.verify(
+                executable, runner, validator, compiler / "frontends/java", output, env)
             actual = subprocess.check_output([str(runner), str(image)], env=env, text=True)
             if actual != "compiler-extraction 42\n":
                 raise AssertionError(repr(actual))

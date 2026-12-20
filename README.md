@@ -38,7 +38,9 @@ inspects its emitted ZX01 image, executes that saved image expecting
 compiler, runner, validator and JSON verification receipt remain in `build/`.
 This verifies image interoperability; it does not claim the runtime is free of
 language-policy debt or that frontends, CLI and packaging are already separate
-repositories. Runtime sources come from the pinned independent `zx-runtime` repository.
+repositories. The [Java source package](frontends/java/) builds its parser archive
+independently and is linked by the standalone compiler using the same shared
+headers. Runtime sources come from the pinned independent `zx-runtime` repository.
 Platform/HTML sources and compiler cache tooling remain explicit pinned SDK
 build dependencies. No release
 is made by these commands.
