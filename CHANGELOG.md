@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Resolve transitive bare pins against clean linked checkouts at the exact
+  commit and recheck those pins before building.
+
 - Preserve typed Object static methods through constructor and method aliases.
 
 - Package the Java frontend as an independently built parser archive against the

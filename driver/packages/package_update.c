@@ -21,7 +21,7 @@ typedef struct {
   const char *links, *previous_links;
   FILE *headers;
   HostLock *guard;
-  ZxValue records, local_links, latest_indexes, sources, requests;
+  ZxValue records, local_links, latest_indexes, sources, requests, configured_links;
   int moved, saved, moved_links, saved_links;
 } Project;
 
@@ -707,9 +707,20 @@ static void require_version(Project *p, const char *name, const char *commit,
                             const char *build, const char *parent) {
   ZxValue record = get(p, p->records, name);
   if (package_local_record(&p->runtime, record)) {
-    zx_error("dependency conflict: %s requires %s@%s, which is linked locally and not "
-             "published",
-             parent, name, commit);
+    const char *path =
+        package_link_path(&p->runtime, &p->arena, p->root, p->local_links, name);
+    if (!path || build || !strcmp(parent, PACKAGE_MANIFEST)) {
+      zx_error("dependency conflict: %s requires %s@%.40s%s%s, which is linked locally "
+               "and not published",
+               parent, name, commit, build ? "+" : "", build ? build : "");
+    }
+    ZxValue pin = get(p, record, "commit");
+    if (pin.type == ZX_VOID) {
+      package_check_link_pin(parent, name, path, commit);
+      set(p, record, "commit", zx_utf8(&p->runtime, commit));
+      return;
+    }
+    /* Subsequent parents must agree with the verified checkout. */
   }
   const char *selected = member(p, record, "commit");
   if (strlen(selected) != 40 || memcmp(selected, commit, 40)) {
@@ -768,20 +779,36 @@ static void resolve(Project *p, const char *name, const char *selector,
   char digest[65];
   int track_latest = !strcmp(selector, "latest");
   ZxValue prior = get(p, p->records, name);
+  /* A transitive bare pin can activate a configured sibling on the first
+     update, before it has a local lock entry. Leave direct requests and
+     [sources] under their existing selection rules. */
+  if (parent && prior.type == ZX_VOID && package_hex(selector, 40) &&
+      get(p, p->requests, name).type == ZX_VOID &&
+      get(p, p->sources, name).type == ZX_VOID &&
+      get(p, p->configured_links, name).type == ZX_STRING) {
+    set(p, p->local_links, name, get(p, p->configured_links, name));
+  }
   const char *link =
       package_link_path(&p->runtime, &p->arena, p->root, p->local_links, name);
   if (link) {
-    if (!track_latest) {
-      zx_error("%s requires %s@%s, which is linked locally and not published",
-               parent ? parent : PACKAGE_MANIFEST, name, selector);
+    if (!track_latest && !package_version(selector)) {
+      zx_error("invalid published version for %s: %s", name, selector);
     }
+    ZxValue dependencies = zx_void();
     if (prior.type == ZX_VOID) {
       ZxValue manifest = package_link_manifest(&p->runtime, &p->arena, name, link);
-      ZxValue dependencies = package_manifest_dependencies(&p->runtime, manifest, name);
+      dependencies = package_manifest_dependencies(&p->runtime, manifest, name);
       ZxValue record = object(p);
       set(p, record, "local", zx_boolean(1));
       set(p, record, "dependencies", dependencies);
       set(p, p->records, name, record);
+    }
+    if (!track_latest) {
+      const char *plus = strchr(selector, '+');
+      require_version(p, name, selector, plus ? plus + 1 : NULL,
+                      parent ? parent : PACKAGE_MANIFEST);
+    }
+    if (prior.type == ZX_VOID) {
       for (size_t i = 0; i < dependencies.heap->length; i++) {
         resolve(p, text(p, dependencies.heap->keys[i], "linked dependency"),
                 text(p, dependencies.heap->items[i], "linked version"), name);
@@ -968,6 +995,7 @@ static void sync_project(Project *p, int update, ZxValue new_links,
       package_exists(lock) ? package_read(&p->arena, lock, &previous_length) : NULL;
   ZxValue old_links = package_links(&p->runtime, &p->arena, p->root);
   ZxValue links = new_local ? new_links : old_links;
+  p->configured_links = links;
   p->local_links = object(p);
   if (update && links.heap->length) {
     ZxValue prior = previous_lock

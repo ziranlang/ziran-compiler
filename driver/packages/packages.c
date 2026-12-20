@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "packages.h"
 #include "../distribution.h"
+#include "../../../platform/process.h"
 #include "../../../zx/image.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -868,6 +869,58 @@ static void verify_files(ZxRuntime *r, Arena *arena, ZxValue record,
   }
 }
 
+static char *link_git(const char *name, const char *path, const char *const argv[]) {
+  /* Git hooks can export the calling repository's work tree and index. */
+  static const char *const unset[] = {
+      "GIT_DIR",        "GIT_WORK_TREE",        "GIT_INDEX_FILE",
+      "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", NULL};
+  ZiranProcess process = {
+      .argv = argv, .capture_output = 1, .unset_environment = unset};
+  ZiranProcessResult result;
+  if (ziran_process_run(&process, &result) || result.status) {
+    zx_error("cannot verify Git checkout for linked %s at %s", name, path);
+  }
+  return result.output;
+}
+
+void package_check_link_pin(const char *parent, const char *name, const char *path,
+                            const char *pin) {
+  if (!package_hex(pin, 40)) {
+    zx_error(
+        "dependency conflict: %s requires %s@%s, which a local link cannot satisfy",
+        parent, name, pin);
+  }
+  const char *head[] = {"git", "-C", path, "rev-parse", "--verify", "HEAD", NULL};
+  char *commit = link_git(name, path, head);
+  commit[strcspn(commit, "\r\n")] = 0;
+  if (strcmp(commit, pin)) {
+    zx_error("dependency conflict: %s requires %s@%s but linked checkout %s is at %s",
+             parent, name, pin, path, commit);
+  }
+  free(commit);
+  const char *tracked[] = {
+      "git", "-C", path, "ls-files", "--error-unmatch", "--", PACKAGE_ROOT_MANIFEST,
+      NULL};
+  free(link_git(name, path, tracked));
+  const char *status[] = {"git",
+                          "--no-optional-locks",
+                          "-C",
+                          path,
+                          "status",
+                          "--porcelain",
+                          "--untracked-files=normal",
+                          "--ignore-submodules=none",
+                          "--",
+                          ".",
+                          NULL};
+  char *changes = link_git(name, path, status);
+  if (*changes) {
+    zx_error("dependency conflict: %s requires %s@%s but linked checkout %s is dirty",
+             parent, name, pin, path);
+  }
+  free(changes);
+}
+
 static void check_local_dependencies(ZxRuntime *r, Arena *arena, const char *name,
                                      ZxValue current, ZxValue recorded) {
   validate_requests(r, arena, current);
@@ -920,6 +973,11 @@ void package_check(ZxRuntime *r, Arena *arena, const char *root, int announce) {
     ZxValue linked = package_link_manifest(r, arena, name, path);
     ZxValue record = package_field(r, records, name);
     if (package_local_record(r, record)) {
+      ZxValue pin = package_field(r, record, "commit");
+      if (pin.type != ZX_VOID) {
+        package_check_link_pin(PACKAGE_LOCK, name, path,
+                               package_string(r, arena, pin, "local commit"));
+      }
       check_local_dependencies(r, arena, name,
                                package_manifest_dependencies(r, linked, name),
                                package_field(r, record, "dependencies"));
