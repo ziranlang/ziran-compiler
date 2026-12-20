@@ -111,7 +111,9 @@ static uint64_t cache_walk(int fd, int depth, uint64_t *remaining, time_t cutoff
       if (child >= 0) {
         total += cache_walk(child, depth + 1, remaining, cutoff, 0);
         close(child);
-        if (remaining) {
+        /* A recent empty directory can belong to an active build that has
+         * not written into it yet, such as an Android build's assets. */
+        if (remaining && st.st_mtime < cutoff) {
           unlinkat(fd, entry->d_name, AT_REMOVEDIR);
         }
       }
