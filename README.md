@@ -16,7 +16,7 @@ currently require the SDK's GNU11 build dialect. Python 3.12+, Git, a C compiler
 ```sh
 make SDK=/absolute/path/to/ziran JOBS=2
 make check SDK=/absolute/path/to/ziran JOBS=2
-python3 standalone.py --sdk /absolute/path/to/ziran --jobs 2 --check --committed
+python3 tools/standalone.py --sdk /absolute/path/to/ziran --jobs 2 --check --committed
 ```
 
 `sdk.lock.json` pins the SDK, its required module repositories, `zx-spec`, and `zx-runtime`.
@@ -42,3 +42,14 @@ repositories. Runtime sources come from the pinned independent `zx-runtime` repo
 Platform/HTML sources and compiler cache tooling remain explicit pinned SDK
 build dependencies. No release
 is made by these commands.
+
+The source hierarchy follows compiler stages:
+
+- [core](core/): source storage, allocation, diagnostics and frontend contracts.
+- [frontends](frontends/): [TypeScript](frontends/typescript/), [Java](frontends/java/), [Lua](frontends/lua/), [Python](frontends/python/) and [C99](frontends/c99/).
+- [semantics](semantics/): [binding](semantics/binding/), [checking](semantics/checking/) and [types](semantics/types/).
+- [codegen](codegen/): lowering, image encoding and [native backends](codegen/native/).
+- [driver](driver/): commands, builds, [packages](driver/packages/), [web](driver/web/) and [inspection](driver/inspect/).
+- [tools](tools/): standalone build, cache retention and Android crypto tooling.
+
+[tools/sources.list](tools/sources.list) is the ordered production compiler source manifest used by the standalone build and SDK consumers.

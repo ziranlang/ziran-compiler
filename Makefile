@@ -3,6 +3,6 @@ SDK ?=
 JOBS ?= 2
 .PHONY: all check
 all:
-	$(PYTHON) standalone.py --sdk "$(SDK)" --jobs $(JOBS)
+	$(PYTHON) tools/standalone.py --sdk "$(SDK)" --jobs $(JOBS)
 check:
-	$(PYTHON) standalone.py --sdk "$(SDK)" --jobs $(JOBS) --check
+	$(PYTHON) tools/standalone.py --sdk "$(SDK)" --jobs $(JOBS) --check
