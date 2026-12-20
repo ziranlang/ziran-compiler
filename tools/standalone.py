@@ -186,6 +186,9 @@ def main():
             run(["python3", str(compiler / "tools/entry-constants.py"),
                  str(executable), str(runner)], cwd=stage, env=env)
             result["entry_constants_checked"] = True
+            run(["python3", str(compiler / "tools/block-arguments.py"),
+                 str(executable), str(runner)], cwd=stage, env=env)
+            result["block_arguments_checked"] = True
             java_checks = java.load_checks()
             result["java_interoperability"] = java_checks.verify(
                 executable, runner, validator, compiler / "frontends/java", output, env)

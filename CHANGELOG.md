@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Bypass empty forward jumps and redundant consecutive scope exits when
+  their ZX01 block arguments pass through unchanged. Preserve typed inputs,
+  loop backedges and visible writes without allocating shared registers.
+
 - Pin the JavaScript Math adapter, shared numeric arity and illustrated
   ZX01 specification in the standalone compiler build.
 

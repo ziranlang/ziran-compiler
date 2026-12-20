@@ -101,6 +101,8 @@ typedef struct {
   uint32_t *numbers, *cell, *local_numbers, *dirty, *named;
   uint32_t *live, *flow, *uses, *word_inputs, *edge_words;
   uint32_t *unsigned_inputs;
+  uint32_t *wire_block;
+  unsigned char *bypass;
   const uint32_t *unsigned_entry;
   unsigned char *reads;
   const uint32_t *packs;
@@ -746,6 +748,81 @@ static uint32_t typed_zero(Lower *l, uint32_t type) {
                      words);
 }
 
+/* Thread only empty transfers. The predecessor must already supply exactly
+ * the successor's live registers, in order, with no intervening conversion.
+ * In particular, a raw word parameter can require boxing on block entry. */
+static int same_inputs(const Lower *l, uint32_t from, uint32_t to) {
+  const uint32_t *live = l->live + from * l->width;
+  if (memcmp(live, l->live + to * l->width, l->width * sizeof *live)) {
+    return 0;
+  }
+  for (uint32_t i = 0; i < l->fn->registers; ++i) {
+    if (l->flow[i] == FLOW_ARGUMENT && word_bit(live, i) &&
+        (typed_input(l, from, i) != typed_input(l, to, i) || word_input(l, from, i) ||
+         word_input(l, to, i))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* Keep analysis IDs unchanged. Only forward targets are eligible, so a
+ * reverse sweep resolves whole chains without folding a cycle. Two adjacent
+ * scope exits can share the first exit only when no branch enters the second
+ * and the second clears no visible cell or shared register. */
+static void map_blocks(Lower *l, uint32_t count, const uint32_t *end) {
+  const ZxFunction *f = l->fn;
+  l->wire_block = slots(count + 1);
+  uint32_t *map = l->wire_block;
+  l->bypass = calloc(f->length, 1);
+  if (!l->bypass) {
+    zx_error("out of memory");
+  }
+  /* Before numbering a block, use its map slot to mark explicit targets.
+   * A clear can otherwise only be reached by falling through to it. */
+  for (uint32_t b = 1; b <= count; ++b) {
+    const ZxInstruction *op = &f->code[end[b]];
+    if (op->op == ZX_OP_JUMP) {
+      map[l->blocks[op->args[0]]] = NONE;
+    } else if (op->op == ZX_OP_BRANCH) {
+      map[l->blocks[op->args[1]]] = NONE;
+    }
+  }
+  uint32_t kept = 0;
+  for (uint32_t b = 1; b <= count; ++b) {
+    uint32_t pc = end[b], target = 0;
+    const ZxInstruction *op = &f->code[pc];
+    /* The last PC must also start the block. Preserve the first body block. */
+    if (b > 1 && l->blocks[pc] == b) {
+      if (op->op == ZX_OP_JUMP) {
+        target = l->blocks[op->args[0]];
+      } else if (op->op == ZX_OP_CLEAR && !map[b] && l->blocks[pc - 1] &&
+                 f->code[pc - 1].op == ZX_OP_CLEAR) {
+        target = l->blocks[pc + 1];
+        for (uint32_t j = 0; j < op->args[1]; ++j) {
+          uint32_t reg = op->args[0] + j;
+          if (l->spill[reg] != NONE || l->flow[reg] == FLOW_SHARED) {
+            target = 0;
+            break;
+          }
+        }
+      }
+    }
+    if (target > b && same_inputs(l, b, target)) {
+      l->bypass[pc] = 1;
+      map[b] = target;
+    } else {
+      map[b] = ++kept;
+    }
+  }
+  for (uint32_t b = count; b; --b) {
+    if (l->bypass[end[b]]) {
+      map[b] = map[map[b]];
+    }
+  }
+  push(l->out, kept + 1);
+}
+
 /* Mark reads preceding a definition and return the final PC of each block. */
 static uint32_t *analyze(Lower *l) {
   const ZxFunction *f = l->fn;
@@ -997,7 +1074,7 @@ static uint32_t *analyze(Lower *l) {
   free(defined);
   word_flow(l, count, end);
   free(seen);
-  push(l->out, count + 1);
+  map_blocks(l, count, end);
   return end;
 }
 
@@ -1091,7 +1168,7 @@ static void flow_block(Lower *l, uint32_t block) {
 
 static void flow_edge(Lower *l, uint32_t target, int entry) {
   Graph *g = l->out;
-  push(g, target);
+  push(g, l->wire_block[target]);
   size_t count = g->size;
   push(g, 0);
   for (uint32_t i = 0; i < l->fn->registers; i++) {
@@ -1459,13 +1536,17 @@ static void lower_function(Lower *l) {
       continue;
     }
     if (l->blocks[i] != NONE) {
-      if (i && l->blocks[i - 1] && !ends_block(f->code[i - 1].op)) {
+      if (i && l->blocks[i - 1] && !l->bypass[i - 1] &&
+          !ends_block(f->code[i - 1].op)) {
         flush_values(l, l->blocks[i], 0);
         if (f->code[i - 1].op == ZX_OP_CLEAR) {
           transfer(l, ZX01_SCOPE_EXIT, 0, l->blocks[i], 0, 0);
         } else {
           transfer(l, ZX01_JUMP, 0, l->blocks[i], 0, 0);
         }
+      }
+      if (l->bypass[i]) {
+        continue;
       }
       flow_block(l, l->blocks[i]);
       live_successors(l, end[l->blocks[i]], &first, &second);
@@ -2015,6 +2096,8 @@ static void lower_function(Lower *l) {
   free(l->edge_words);
   free(l->ranges.values);
   free(l->live);
+  free(l->wire_block);
+  free(l->bypass);
 }
 
 #undef EMIT
