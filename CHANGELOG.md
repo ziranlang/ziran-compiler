@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Pin the JavaScript Math adapter, shared numeric arity and illustrated
+  ZX01 specification in the standalone compiler build.
+
 - Share up to eight repeated numeric constants per function across reachable
   blocks. Keep exact scalar types and bits in the existing ZX01 encoding.
 
