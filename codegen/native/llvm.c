@@ -390,8 +390,7 @@ static void copy_register(FILE *out, uint32_t pc, uint32_t dst, uint32_t src) {
   }
   address(out, pc, "a", src);
   address(out, pc, "d", dst);
-  fprintf(out, "  %%v%u = load %%Value, ptr %%a%u\n  store %%Value %%v%u, ptr %%d%u\n",
-          pc, pc, pc, pc);
+  fprintf(out, "  call void @zx_value_copy(ptr %%d%u, ptr %%a%u)\n", pc, pc);
 }
 
 /* Use the same truncation interval as zx_to_uint32. Ordered comparisons
@@ -996,6 +995,175 @@ static void i32_load_operand(Emitter *e, uint32_t pc, char side, uint32_t reg,
   snprintf(out_ref, 32, "%%%cw%u", side, pc);
 }
 
+static const char *typed_convert_ir(uint32_t type) {
+  switch (type) {
+  case ZX01_I32:
+    return "i32";
+  case ZX01_I64:
+    return "i64";
+  case ZX01_F32:
+    return "float";
+  case ZX01_F64:
+    return "double";
+  default:
+    return NULL;
+  }
+}
+
+/* The conversions the verifier admits, with the selector 9 bit casts. */
+static int typed_convert_valid(uint32_t mode, uint32_t from, uint32_t to) {
+  int from_float = from == ZX01_F32 || from == ZX01_F64;
+  int to_float = to == ZX01_F32 || to == ZX01_F64;
+  switch (mode) {
+  case 0:
+    return from == ZX01_I64 && to == ZX01_I32;
+  case 1:
+  case 2:
+    return from == ZX01_I32 && to == ZX01_I64;
+  case 3:
+  case 4:
+    return !from_float && typed_convert_ir(from) && to_float;
+  case 5:
+  case 6:
+    return from_float && !to_float && typed_convert_ir(to);
+  case 7:
+    return from == ZX01_F32 && to == ZX01_F64;
+  case 8:
+    return from == ZX01_F64 && to == ZX01_F32;
+  case 9:
+    return (from == ZX01_I32 && to == ZX01_F32) ||
+           (from == ZX01_F32 && to == ZX01_I32) ||
+           (from == ZX01_I64 && to == ZX01_F64) || (from == ZX01_F64 && to == ZX01_I64);
+  default:
+    return 0;
+  }
+}
+
+/* Lower a verified TYPED_CONVERT to native LLVM conversions, as typed.h
+   defines them on frame registers: an i32 is its unsigned pattern in a Number,
+   f32 and f64 are Numbers and an i64 is a word. Out-of-range float-to-integer
+   conversions defer to zx_op_TYPED_CONVERT, which reports the error. */
+static void typed_convert_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
+  FILE *out = e->out;
+  const uint32_t *a = op->args;
+  uint32_t dst = a[0], mode = a[1], from = a[2], to = a[3];
+  if (!typed_convert_valid(mode, from, to)) {
+    flush_line(e);
+    operation(e, op);
+    clear_fact(e, dst);
+    return;
+  }
+  const char *result = typed_convert_ir(to);
+  address(out, pc, "a", a[4]);
+  fprintf(out, "  %%ap%u = getelementptr %%Value, ptr %%a%u, i32 0, i32 1\n", pc, pc);
+  if (from == ZX01_I64) {
+    fprintf(out, "  %%x%u = load i64, ptr %%ap%u\n", pc, pc);
+  } else {
+    fprintf(out, "  %%xd%u = load double, ptr %%ap%u\n", pc, pc);
+    if (from == ZX01_I32) {
+      fprintf(out, "  %%x%u = fptoui double %%xd%u to i32\n", pc, pc);
+    } else if (from == ZX01_F32 && mode == 9) {
+      fprintf(out, "  %%x%u = fptrunc double %%xd%u to float\n", pc, pc);
+    }
+  }
+  /* Float sources other than bit casts read the Number itself. */
+  int float_source = from == ZX01_F32 || from == ZX01_F64;
+  char x[24];
+  if (float_source && !(from == ZX01_F32 && mode == 9)) {
+    snprintf(x, sizeof x, "%%xd%u", pc);
+  } else {
+    snprintf(x, sizeof x, "%%x%u", pc);
+  }
+  int guarded = mode == 5 || mode == 6;
+  switch (mode) {
+  case 0:
+    fprintf(out, "  %%r%u = trunc i64 %s to i32\n", pc, x);
+    break;
+  case 1:
+  case 2:
+    fprintf(out, "  %%r%u = %cext i32 %s to i64\n", pc, mode == 1 ? 's' : 'z', x);
+    break;
+  case 3:
+  case 4:
+    fprintf(out, "  %%r%u = %citofp %s %s to %s\n", pc, mode == 3 ? 's' : 'u',
+            typed_convert_ir(from), x, result);
+    break;
+  case 5:
+  case 6: {
+    int wide = to == ZX01_I64;
+    /* trunc(x) lies in the target range exactly when x lies strictly inside
+       the neighbouring integers, both representable; at -2^63 no double lies
+       between them. fpto[su]i rounds toward zero, and NaN fails both checks. */
+    const char *above = mode == 5 && wide ? "oge" : "ogt";
+    const char *lo = mode == 6 ? "0xBFF0000000000000"
+                     : wide    ? "0xC3E0000000000000"
+                               : "0xC1E0000000200000";
+    const char *hi = mode == 5 ? (wide ? "0x43E0000000000000" : "0x41E0000000000000")
+                               : (wide ? "0x43F0000000000000" : "0x41F0000000000000");
+    fprintf(out,
+            "  %%lo%u = fcmp %s double %s, %s\n"
+            "  %%hi%u = fcmp olt double %s, %s\n"
+            "  %%ok%u = and i1 %%lo%u, %%hi%u\n"
+            "  br i1 %%ok%u, label %%hit%u, label %%dyn%u\nhit%u:\n"
+            "  %%r%u = fpto%ci double %s to %s\n",
+            pc, above, x, lo, pc, x, hi, pc, pc, pc, pc, pc, pc, pc, pc,
+            mode == 5 ? 's' : 'u', x, result);
+    break;
+  }
+  case 7:
+    break;
+  case 8:
+    fprintf(out, "  %%r%u = fptrunc double %s to float\n", pc, x);
+    break;
+  default:
+    fprintf(out, "  %%r%u = bitcast %s %s to %s\n", pc, typed_convert_ir(from), x,
+            result);
+    break;
+  }
+  /* Widening keeps the Number; every other mode produced %r. */
+  char value[24];
+  if (mode == 7) {
+    snprintf(value, sizeof value, "%s", x);
+  } else {
+    snprintf(value, sizeof value, "%%r%u", pc);
+  }
+  address(out, pc, "d", dst);
+  fprintf(out, "  %%dx%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n", pc, pc);
+  if (to == ZX01_I64) {
+    fprintf(out,
+            "  store i32 %d, ptr %%d%u\n"
+            "  store i64 %s, ptr %%dx%u\n",
+            ZX_WORD, pc, value, pc);
+  } else {
+    char number[24];
+    snprintf(number, sizeof number, "%%n%u", pc);
+    if (to == ZX01_I32) {
+      fprintf(out, "  %%n%u = uitofp i32 %s to double\n", pc, value);
+    } else if (to == ZX01_F32) {
+      fprintf(out, "  %%n%u = fpext float %s to double\n", pc, value);
+    } else {
+      snprintf(number, sizeof number, "%s", value);
+    }
+    fprintf(out,
+            "  store i32 %u, ptr %%d%u\n"
+            "  store double %s, ptr %%dx%u\n",
+            ZX_NUMBER, pc, number, pc);
+  }
+  if (guarded) {
+    fprintf(out, "  br label %%join%u\ndyn%u:\n", pc, pc);
+    if (e->line) {
+      emit_line_call(e);
+    }
+    operation(e, op);
+    fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
+  }
+  if (to == ZX01_I64) {
+    clear_fact(e, dst);
+  } else {
+    e->facts[dst] = (RegFact){.known = 1, .tag = ZX_NUMBER};
+  }
+}
+
 /* Lower verified ZX01 i32 instructions directly to native LLVM i32.
    All verified i32 operands carry exact unsigned 32-bit patterns in Number slots.
    Trapping divisions and out-of-range float conversions defer to zx_op_I32. */
@@ -1519,10 +1687,9 @@ static void indexed(Emitter *e, const ZxInstruction *op, uint32_t pc,
             "  %%slot%u = call ptr @zx_dense_slot(ptr %%base%u, ptr %%key%u, i1 %s)\n"
             "  %%ok%u = icmp ne ptr %%slot%u, null\n"
             "  br i1 %%ok%u, label %%hit%u, label %%typed%u\nhit%u:\n"
-            "  %%v%u = load %%Value, ptr %%%s%u\n"
-            "  store %%Value %%v%u, ptr %%%s%u\n",
+            "  call void @zx_value_copy(ptr %%%s%u, ptr %%%s%u)\n",
             pc, pc, pc, fact.word & WORD_U32 ? "true" : "false", pc, pc, pc, pc, pc, pc,
-            pc, read ? "slot" : "reg", pc, pc, read ? "reg" : "slot", pc);
+            read ? "reg" : "slot", pc, read ? "slot" : "reg", pc);
     fprintf(out,
             "  br label %%direct%u\ntyped%u:\n"
             "  %%done%u = call i1 @zx_fixed_word(ptr %%base%u, ptr %%key%u, ptr "
@@ -1752,11 +1919,19 @@ static uint32_t binding_target(const NativeCalls *calls, uint32_t module,
   return 0;
 }
 
+/* A slot whose sole write copies another slot, as an export publishing a
+ * module function does, until the copied slot's candidate is known. */
+enum { SLOT_COPY = UINT32_MAX - 1 };
+
+typedef struct {
+  uint32_t module, slot, from_module, from_slot;
+} SlotCopy;
+
 /* Select candidate identities from module slots whose sole write publishes a
- * fresh capture-free closure. Exported slots qualify the same way, so calls
- * that cross a module boundary through an import keep the guard: a live
- * identity check at the call covers rebinding, host mutation and early
- * reads. Never infer identity from a signature. */
+ * fresh capture-free closure, or copies a slot that does. Exported slots
+ * qualify the same way, so calls that cross a module boundary through an
+ * import keep the guard: a live identity check at the call covers rebinding,
+ * host mutation and early reads. Never infer identity from a signature. */
 static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selected,
                                 const unsigned char *typed) {
   NativeCalls calls = {.program = p, .selected = selected, .typed = typed};
@@ -1773,6 +1948,8 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
       zx_error("out of memory");
     }
   }
+  SlotCopy *copies = NULL;
+  size_t copy_count = 0, copy_capacity = 0;
   for (uint32_t id = 0; id < p->function_count; id++) {
     const ZxFunction *f = p->functions + id;
     calls.scalar[id] = scalar_function(f) && (!selected || selected[id]);
@@ -1785,19 +1962,46 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
       const uint32_t *a = op->args;
       uint32_t *slot = &calls.bindings[a[0]][a[1]];
       uint32_t target = 0;
-      if (pc && p->modules[a[0]].init == id) {
-        const ZxInstruction *make = op - 1;
-        if (make->op == ZX_OP_CLOSURE && make->count == 2 && make->args[0] == a[2] &&
-            !p->functions[make->args[1]].captures) {
-          target = make->args[1] + 1;
+      const ZxInstruction *make = pc ? op - 1 : NULL;
+      if (make && p->modules[a[0]].init == id && make->op == ZX_OP_CLOSURE &&
+          make->count == 2 && make->args[0] == a[2] &&
+          !p->functions[make->args[1]].captures) {
+        target = make->args[1] + 1;
+      } else if (make && make->op == ZX_OP_GLOBAL_GET && make->count == 3 &&
+                 make->args[0] == a[2]) {
+        if (copy_count == copy_capacity) {
+          copy_capacity = copy_capacity ? copy_capacity * 2 : 16;
+          copies = realloc(copies, copy_capacity * sizeof *copies);
+          if (!copies) {
+            zx_error("out of memory");
+          }
         }
+        copies[copy_count++] = (SlotCopy){a[0], a[1], make->args[1], make->args[2]};
+        target = SLOT_COPY;
       }
       *slot = *slot ? UINT32_MAX : target ? target : UINT32_MAX;
     }
   }
+  /* Resolve copies of copies in order; each pass settles at least one link. */
+  for (int changed = 1; changed;) {
+    changed = 0;
+    for (size_t i = 0; i < copy_count; i++) {
+      const SlotCopy *copy = copies + i;
+      uint32_t *slot = &calls.bindings[copy->module][copy->slot];
+      uint32_t source = copy->from_module < p->module_count &&
+                                copy->from_slot < p->modules[copy->from_module].slots
+                            ? calls.bindings[copy->from_module][copy->from_slot]
+                            : UINT32_MAX;
+      if (*slot == SLOT_COPY && source != SLOT_COPY) {
+        *slot = source;
+        changed = 1;
+      }
+    }
+  }
+  free(copies);
   for (uint32_t m = 0; m < p->module_count; m++) {
     for (uint32_t i = 0; i < p->modules[m].slots; i++) {
-      if (calls.bindings[m][i] == UINT32_MAX) {
+      if (calls.bindings[m][i] == UINT32_MAX || calls.bindings[m][i] == SLOT_COPY) {
         calls.bindings[m][i] = 0;
       }
     }
@@ -3028,9 +3232,7 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
       address(out, i, read ? "d" : "a", a[read ? 0 : 1]);
       fprintf(out, "  %%%s%u = getelementptr %%Value, ptr %%locals, i32 %u\n",
               read ? "a" : "d", i, slot);
-      fprintf(out,
-              "  %%v%u = load %%Value, ptr %%a%u\n  store %%Value %%v%u, ptr %%d%u\n",
-              i, i, i, i);
+      fprintf(out, "  call void @zx_value_copy(ptr %%d%u, ptr %%a%u)\n", i, i);
       if (read) {
         clear_fact(&e, a[0]);
       }
@@ -3046,9 +3248,9 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
                   "%%present%u, label %%absent%u\npresent%u:\n",
                   i, a[1], i, i, i, i);
           fprintf(out,
-                  "  %%a%u = getelementptr %%Value, ptr %%args, i32 %u\n  %%v%u = load "
-                  "%%Value, ptr %%a%u\n  store %%Value %%v%u, ptr %%d%u\n",
-                  i, a[1], i, i, i, i);
+                  "  %%a%u = getelementptr %%Value, ptr %%args, i32 %u\n"
+                  "  call void @zx_value_copy(ptr %%d%u, ptr %%a%u)\n",
+                  i, a[1], i, i);
           fprintf(out,
                   "  br label %%join%u\nabsent%u:\n  store %%Value zeroinitializer, "
                   "ptr %%d%u\n  br label %%join%u\njoin%u:\n",
@@ -3058,9 +3260,7 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
         }
         fprintf(out, "  %%a%u = getelementptr %%Value, ptr %%args, i32 %u\n", i, a[1]);
         address(out, i, "d", a[0]);
-        fprintf(out,
-                "  %%v%u = load %%Value, ptr %%a%u\n  store %%Value %%v%u, ptr %%d%u\n",
-                i, i, i, i);
+        fprintf(out, "  call void @zx_value_copy(ptr %%d%u, ptr %%a%u)\n", i, i);
         unsigned char ptype = f->parameters[a[1]];
         if (ptype == ZX_NUMBER || ptype == ZX_BOOLEAN) {
           facts[a[0]] = (RegFact){.known = 1, .tag = ptype};
@@ -3093,6 +3293,9 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
     case ZX_OP_I32:
       i32_op(&e, op, i);
       break;
+    case ZX_OP_TYPED_CONVERT:
+      typed_convert_op(&e, op, i);
+      break;
     case ZX_OP_I32_ARGUMENT:
       i32_argument(&e, op, i);
       break;
@@ -3105,10 +3308,9 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
         for (uint32_t j = 0; j < n; j++) {
           fprintf(e.out,
                   "  %%d%u_%u_r = getelementptr %%Value, ptr %%regs, i32 %u\n"
-                  "  %%d%u_%u_v = load %%Value, ptr %%d%u_%u_r\n"
                   "  %%d%u_%u_b = getelementptr %%Value, ptr %%dbuf, i32 %u\n"
-                  "  store %%Value %%d%u_%u_v, ptr %%d%u_%u_b\n",
-                  i, j, a[j + 2], i, j, i, j, i, j, j, i, j, i, j);
+                  "  call void @zx_value_copy(ptr %%d%u_%u_b, ptr %%d%u_%u_r)\n",
+                  i, j, a[j + 2], i, j, j, i, j, i, j);
         }
         fprintf(e.out,
                 "  call void @zx_ir_direct_enter_id(ptr %%ctx, ptr %%dctxa, i32 %u, "
@@ -3121,13 +3323,11 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
             "  %%d%u_slot = call i32 @fn_zx_%u(ptr %%dctxa, ptr %%d%u_regs_v, "
             "ptr %%dbuf, ptr %%d%u_locv, i32 %u)\n"
             "  %%d%u_res = getelementptr %%Value, ptr %%d%u_regs_v, i32 %%d%u_slot\n"
-            "  %%d%u_val = load %%Value, ptr %%d%u_res\n"
-            "  store %%Value %%d%u_val, ptr %%dres\n"
-            "  call void @zx_ir_direct_leave(ptr %%dctxa, ptr %%dres)\n"
-            "  %%d%u_out = load %%Value, ptr %%dres\n",
-            i, i, i, t, i, i, n, i, i, i, i, i, i, i);
+            "  call void @zx_value_copy(ptr %%dres, ptr %%d%u_res)\n"
+            "  call void @zx_ir_direct_leave(ptr %%dctxa, ptr %%dres)\n",
+            i, i, i, t, i, i, n, i, i, i, i);
         address(e.out, i, "d", a[0]);
-        fprintf(e.out, "  store %%Value %%d%u_out, ptr %%d%u\n", i, i);
+        fprintf(e.out, "  call void @zx_value_copy(ptr %%d%u, ptr %%dres)\n", i);
         clear_fact(&e, a[0]);
         break;
       }
@@ -3162,10 +3362,9 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
           for (uint32_t j = 0; j < n; j++) {
             fprintf(e.out,
                     "  %%c%u_%u_r = getelementptr %%Value, ptr %%regs, i32 %u\n"
-                    "  %%c%u_%u_v = load %%Value, ptr %%c%u_%u_r\n"
                     "  %%c%u_%u_b = getelementptr %%Value, ptr %%dbuf, i32 %u\n"
-                    "  store %%Value %%c%u_%u_v, ptr %%c%u_%u_b\n",
-                    i, j, a[j + 2], i, j, i, j, i, j, j, i, j, i, j);
+                    "  call void @zx_value_copy(ptr %%c%u_%u_b, ptr %%c%u_%u_r)\n",
+                    i, j, a[j + 2], i, j, j, i, j, i, j);
           }
           fprintf(e.out,
                   "  call void @zx_ir_direct_enter_value(ptr %%ctx, ptr %%dctxa, "
@@ -3179,13 +3378,11 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
                   "ptr %%dbuf, ptr %%c%u_locv, i32 %u)\n"
                   "  %%c%u_res = getelementptr %%Value, ptr %%c%u_regs_v, i32 "
                   "%%c%u_slot\n"
-                  "  %%c%u_val = load %%Value, ptr %%c%u_res\n"
-                  "  store %%Value %%c%u_val, ptr %%cres\n"
+                  "  call void @zx_value_copy(ptr %%cres, ptr %%c%u_res)\n"
                   "  call void @zx_ir_direct_leave(ptr %%dctxa, ptr %%cres)\n"
-                  "  %%c%u_out = load %%Value, ptr %%cres\n"
                   "  %%c%u_dst = getelementptr %%Value, ptr %%regs, i32 %u\n"
-                  "  store %%Value %%c%u_out, ptr %%c%u_dst\n",
-                  i, i, i, t, i, i, n, i, i, i, i, i, i, i, i, a[0], i, i);
+                  "  call void @zx_value_copy(ptr %%c%u_dst, ptr %%cres)\n",
+                  i, i, i, t, i, i, n, i, i, i, i, i, a[0], i);
           fprintf(e.out, "  br label %%c%u_done\nc%u_done:\n", i, i);
           clear_fact(&e, a[0]);
           break;
@@ -3230,6 +3427,17 @@ static void declarations(FILE *out) {
   fputs(
       "declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)\n"
       "declare double @llvm.trunc.f64(double)\n"
+      /* Copy a register as its tag and payload words. An aggregate copy spans
+         both separately stored fields and so defeats store forwarding. */
+      "define internal void @zx_value_copy(ptr %d, ptr %a) alwaysinline {\n"
+      "  %t = load i32, ptr %a\n"
+      "  store i32 %t, ptr %d\n"
+      "  %ap = getelementptr %Value, ptr %a, i32 0, i32 1\n"
+      "  %dp = getelementptr %Value, ptr %d, i32 0, i32 1\n"
+      "  %p = load i64, ptr %ap\n"
+      "  store i64 %p, ptr %dp\n"
+      "  ret void\n"
+      "}\n"
       "@zx_ir_context_size = external hidden constant i32\n"
       "declare hidden void @zx_ir_scalar_enter(ptr,ptr,ptr,ptr,ptr,ptr,i32)\n"
       "declare hidden void @zx_ir_scalar_leave(ptr,ptr)\n"
