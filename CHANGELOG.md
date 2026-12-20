@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Select fiber and context sources through SDK mounts for Lua builds. Keep
+  runtime sources out of the provider’s compiler dependency list.
+
 - Resolve transitive bare pins against clean linked checkouts at the exact
   commit and recheck those pins before building.
 

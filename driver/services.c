@@ -264,8 +264,7 @@ static char *locked_host(Driver *d, ZxValue lock, const char *name, const char *
   for (size_t i = 0; i < lock.heap->length; i++) {
     ZxValue record = lock.heap->items[i];
     const char *id = text(d, lock.heap->keys[i]);
-    const char *link =
-        package_link_path(d->runtime, &d->arena, links_root, links, id);
+    const char *link = package_link_path(d->runtime, &d->arena, links_root, links, id);
     if (link) {
       ZxValue manifest =
           package_json(d->runtime, &d->arena, driver_path(d, link, "zx-package.json"));
@@ -564,6 +563,12 @@ char *driver_web_natives(Driver *d) {
     if (!strcmp(name, "zx_lua_register")) {
       c_executor = 1;
       zx_set(r, features, zx_number(features.heap->length), zx_utf8(r, "lua-fibers"));
+      /* Compile runtime units through their SDK mounts, where quoted includes
+         reach the pinned specification headers. The core supplies frontend.c. */
+      zx_set(r, sources, zx_number(sources.heap->length),
+             zx_utf8(r, driver_path(d, d->root, "src/zx/fiber.c")));
+      zx_set(r, sources, zx_number(sources.heap->length),
+             zx_utf8(r, driver_path(d, d->root, "src/zx/context.c")));
     }
     if (!strcmp(name, "zx_love_register")) {
       /* love.open returns a live ZX table. Keep the entry and its callbacks
