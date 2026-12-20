@@ -140,23 +140,28 @@ static void graph_instruction(Driver *d, GraphReader *g, GraphBody *body) {
 #undef ZX_INSTRUCTION
   };
   size_t offset = g->at;
-  uint32_t header = graph_word(g), op = header & 255, type = (header >> 8) & 255;
-  uint32_t n = header >> 16;
-  if (n == UINT16_MAX) {
-    n = graph_word(g);
+  Zx01Instruction item;
+  size_t size = zx01_decode_instruction(g->bytes + g->at, g->end - g->at, &item);
+  if (!size) {
+    zx_error("invalid ZX01 instruction at byte %zu", offset);
   }
-  printf("%s{\"offset\":%zu,\"opcode\":%u,\"op\":\"%s\",\"type\":\"%s\",\"operands\":",
-         body->instruction ? "," : "", offset, op, graph_op(op), graph_type(type));
-  GraphReader args = *g;
-  graph_words(g, 0, n);
-  args.end = g->at;
-  uint32_t first = n ? graph_word(&args) : 0;
+  g->at += size;
+  uint32_t op = item.op, type = item.type, n = item.count, next = body->count;
+  printf("%s{\"offset\":%zu,\"size\":%zu,\"opcode\":%u,\"op\":\"%s\",\"type\":\"%s\","
+         "\"operands\":[",
+         body->instruction ? "," : "", offset, size, op, graph_op(op),
+         graph_type(type));
+  for (uint32_t i = 0; i < n; i++) {
+    printf("%s%u", i ? "," : "", zx01_operand(&item, i, next));
+  }
+  putchar(']');
+  uint32_t first = n ? zx01_operand(&item, 0, next) : 0;
   if (type) {
     GraphOrigin origin = {0};
     if (op == ZX01_HOST_BIND || op == ZX01_CLOSURE) {
       origin = (GraphOrigin){op, first, 0};
     } else if (op == ZX01_GLOBAL_GET) {
-      origin = (GraphOrigin){op, first, graph_word(&args)};
+      origin = (GraphOrigin){op, first, zx01_operand(&item, 1, next)};
     } else if ((op == ZX01_BOX || op == ZX01_UNBOX) && first < body->count) {
       origin = body->values[first];
     }
@@ -164,7 +169,7 @@ static void graph_instruction(Driver *d, GraphReader *g, GraphBody *body) {
     body->values[body->count++] = origin;
   }
   if (op == ZX01_GLOBAL_SET) {
-    uint32_t slot = graph_word(&args), value = graph_word(&args);
+    uint32_t slot = zx01_operand(&item, 1, next), value = zx01_operand(&item, 2, next);
     GraphWrite **head = &body->writes[first][slot];
     GraphWrite *w = source_alloc(&d->arena, sizeof *w);
     *w = (GraphWrite){.previous = *head,
@@ -186,11 +191,15 @@ static void graph_instruction(Driver *d, GraphReader *g, GraphBody *body) {
       printf(",\"condition\":%u", first);
     }
     fputs(",\"edges\":[", stdout);
+    uint32_t at = branch;
     for (int i = 0; i <= branch; i++) {
-      uint32_t target = branch ? graph_word(&args) : first;
-      printf("%s{\"target\":%u,\"arguments\":", i ? "," : "", target);
-      graph_list(&args, 0);
-      putchar('}');
+      uint32_t target = zx01_operand(&item, at++, next);
+      uint32_t count = zx01_operand(&item, at++, next);
+      printf("%s{\"target\":%u,\"arguments\":[", i ? "," : "", target);
+      for (uint32_t j = 0; j < count; j++) {
+        printf("%s%u", j ? "," : "", zx01_operand(&item, at++, next));
+      }
+      fputs("]}", stdout);
     }
     putchar(']');
   }
@@ -198,9 +207,16 @@ static void graph_instruction(Driver *d, GraphReader *g, GraphBody *body) {
 }
 
 static void graph_function(Driver *d, GraphReader *g, GraphBody *body) {
+  size_t offset = g->at, image_end = g->end;
+  uint32_t length = graph_word(g);
+  if (length > image_end - g->at) {
+    zx_error("invalid ZX01 function at byte %zu", offset);
+  }
+  g->end = g->at + length;
   uint32_t module = graph_word(g), name = graph_word(g);
   uint32_t signature = graph_word(g), captures = graph_word(g);
-  printf("%s\n{\"module\":%u,\"name\":", body->function ? "," : "", module);
+  printf("%s\n{\"offset\":%zu,\"size\":%zu,\"module\":%u,\"name\":",
+         body->function ? "," : "", offset, (size_t)length + 4, module);
   string(d, stdout, d->runtime->program.strings[name], 1);
   printf(",\"signature\":%u,\"captures\":%u,\"blocks\":[", signature, captures);
   uint32_t blocks = graph_word(g);
@@ -218,8 +234,13 @@ static void graph_function(Driver *d, GraphReader *g, GraphBody *body) {
     for (body->instruction = 0; body->instruction < ops; body->instruction++) {
       graph_instruction(d, g, body);
     }
+    g->at += (0u - g->at) & 3u;
     fputs("]}", stdout);
   }
+  if (g->at != g->end) {
+    zx_error("invalid ZX01 function extent at byte %zu", offset);
+  }
+  g->end = image_end;
   fputs("]}", stdout);
 }
 
@@ -277,15 +298,15 @@ static void inspect_graph(Driver *d, const ZxImageLayout *layout,
   fputs(",\n  \"graph\": {", stdout);
   graph_pools(d, &g, layout->version);
   GraphBody body = {0};
-  /* Each definition occupies at least one word. Reuse the same storage
+  /* Each definition occupies at least two bytes. Reuse the same storage
      for all functions and never reserve more than the total value count. */
   size_t capacity = 0;
   for (uint32_t i = 0; i < p->function_count; i++) {
     size_t end =
         i + 1 < p->function_count ? layout->function_offsets[i + 1] : layout->resources;
-    size_t words = (end - layout->function_offsets[i]) / 4;
-    if (words > capacity) {
-      capacity = words;
+    size_t limit = (end - layout->function_offsets[i]) / 2;
+    if (limit > capacity) {
+      capacity = limit;
     }
   }
   body.values = calloc(capacity < layout->values ? capacity : layout->values,

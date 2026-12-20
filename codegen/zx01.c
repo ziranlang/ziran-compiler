@@ -40,6 +40,11 @@ static void push(Graph *g, uint32_t x) {
   *reserve(g, 1) = x;
 }
 
+/* Scratch header for the compiler graph, never serialized as an instruction. */
+static inline uint32_t lower_header(uint32_t op, uint32_t type, uint32_t n) {
+  return op | (type << 8) | ((n < UINT16_MAX ? n : UINT16_MAX) << 16);
+}
+
 static uint32_t *slots(uint32_t n) {
   uint32_t *p = calloc(n ? n : 1, sizeof *p);
   if (!p) {
@@ -224,7 +229,7 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
       }
     }
   }
-  uint32_t header = zx_instruction_header(op, type, (uint32_t)n);
+  uint32_t header = lower_header(op, type, (uint32_t)n);
   size_t prefix = 1 + (n >= UINT16_MAX);
   if (reusable(op, type)) {
     uint32_t hash = op * 31u + type;
@@ -1246,7 +1251,7 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
     memmove(g->words + count + 2, g->words + count + 1, n * sizeof(uint32_t));
     g->words[count + 1] = n;
   }
-  g->words[count] = zx_instruction_header(op, ZX01_VOID, n);
+  g->words[count] = lower_header(op, ZX01_VOID, n);
 }
 
 /* read_value may emit loads and relocate the output graph while assembling
@@ -1407,6 +1412,32 @@ static void share_constants(Lower *l) {
   l->constant_count = selected;
 }
 
+/* The entry value must dominate every use. Omit it only when the function
+ * cannot read an uninitialized slot, clear a register or observe a void
+ * result. This keeps straight-line arithmetic close to its inputs. */
+static int needs_undefined(const Lower *l) {
+  const ZxFunction *f = l->fn;
+  if (f->locals > f->arity || (l->pack && l->init)) {
+    return 1;
+  }
+  for (uint32_t i = 0; i < f->registers; i++) {
+    if (l->spill[i] != NONE || block_input(l, 1, i)) {
+      return 1;
+    }
+  }
+  for (uint32_t i = 0; i < f->length; i++) {
+    switch (f->code[i].op) {
+    case ZX_OP_CLEAR:
+    case ZX_OP_UNDEFINED:
+    case ZX_OP_CALL:
+    case ZX_OP_DIRECT:
+    case ZX_OP_TYPED_MEMORY:
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void lower_function(Lower *l) {
   uint32_t inline_budget = INLINE_BUDGET;
   const ZxFunction *source = l->fn;
@@ -1491,7 +1522,8 @@ static void lower_function(Lower *l) {
     instruction(l, ZX01_DEBUG_INFO, ZX01_VOID, f->debug_info_count, f->debug_info);
   }
   share_constants(l);
-  l->nil = instruction(l, ZX01_UNDEFINED, ZX01_DYN, 0, NULL);
+  l->nil =
+      needs_undefined(l) ? instruction(l, ZX01_UNDEFINED, ZX01_DYN, 0, NULL) : NONE;
   for (uint32_t i = 0; i < f->locals; i++) {
     uint32_t arg = i < f->arity ? i : l->nil;
     int typed = !l->pack && i < f->arity && typed_parameter(f, i);
@@ -2405,6 +2437,66 @@ static uint32_t *emit_payloads(Graph *g, const ZxProgram *p) {
   return payload;
 }
 
+/* Lowering patches edges and shares expressions using word offsets. Keep its
+ * mutable workspace for one function only. The image receives final bytes
+ * once, after all counts and operands have been resolved. */
+static void emit_body(Graph *image, Graph *body) {
+  const uint32_t *src = body->words;
+  size_t frame = image->size - 5;
+  uint32_t blocks = *src++, next = 0;
+  push(image, blocks);
+  for (uint32_t b = 0; b < blocks; b++) {
+    uint32_t params = *src;
+    next += params;
+    size_t words = (size_t)params + 2;
+    memcpy(reserve(image, words), src, words * sizeof *src);
+    src += words;
+    uint32_t ops = src[-1];
+    size_t first = image->size, at = first * 4;
+    for (uint32_t i = 0; i < ops; i++) {
+      uint32_t header = *src++, n = header >> 16;
+      uint32_t op = header & 255, type = (header >> 8) & 255;
+      if (n == UINT16_MAX) {
+        n = *src++;
+      }
+      /* The header and count need at most seven bytes. Only grow when the
+       * widest possible record would cross the current allocation. */
+      if (image->capacity * 4 - at < 7 || n > (image->capacity * 4 - at - 7) / 4) {
+        size_t size = zx01_encode_instruction(NULL, 0, op, type, src, n, next);
+        if (!size || size > (UINT32_MAX & ~3u) - at) {
+          zx_error("ZX01 instruction too large");
+        }
+        reserve(image, (at + size + 3) / 4 - image->size);
+      }
+      size_t span =
+          zx01_encode_instruction((unsigned char *)image->words + at,
+                                  image->capacity * 4 - at, op, type, src, n, next);
+      if (!span) {
+        zx_error("invalid ZX01 instruction");
+      }
+      at += span;
+      src += n;
+      next += type != ZX01_VOID;
+    }
+    size_t padding = (0u - at) & 3u;
+    unsigned char *data = (unsigned char *)image->words;
+    memset(data + at, 0, padding);
+    image->size = (at + padding) / 4;
+    /* Other tables are still host words until the image is finalized. */
+    const uint32_t one = 1;
+    if (!*(const unsigned char *)&one) {
+      for (size_t i = first; i < image->size; i++) {
+        image->words[i] = zx_image_word(data + 4 * i);
+      }
+    }
+  }
+  if (src != body->words + body->size) {
+    zx_error("inconsistent ZX01 function body");
+  }
+  image->words[frame] = (uint32_t)((image->size - frame - 1) * 4);
+  body->size = 0;
+}
+
 CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue android) {
   PrunedProgram *pruned = prune_program(p);
   if (pruned) {
@@ -2425,7 +2517,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   push(g, zx_image_word((const unsigned char *)ZX_IMAGE_MAGIC));
   push(g, typed ? ZX_IMAGE_REV_TYPES : ZX_IMAGE_VERSION);
   push(g, 0);
-  push(g, 0);
+  push(g, ZX01_FEATURES);
   uint32_t *signatures = slots(p->function_count);
   Linkage link = {.program = p, .next = p->function_count};
   for (int i = 0; i < 2; i++) {
@@ -2640,21 +2732,24 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     }
   }
   push(g, link.next);
+  Graph body = {0};
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
     int init = initializer(p, i);
+    push(g, 0); /* Function byte length, filled by emit_body. */
     push(g, fn->module);
     push(g, fn->name);
     push(g, signatures[i]);
     push(g, init ? 0 : fn->captures);
     Lower lower = {.fn = fn,
-                   .out = g,
+                   .out = &body,
                    .link = &link,
                    .imports = imports,
                    .init = init,
                    .packs = packs,
                    .pack = packs[i]};
     lower_function(&lower);
+    emit_body(g, &body);
   }
   for (int set = 0; set < 2; set++) {
     for (uint32_t i = 0; i < p->module_count; i++) {
@@ -2664,27 +2759,29 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
       }
       for (uint32_t k = 0; k < p->modules[i].slots; k++) {
         if (map[k]) {
+          push(g, 0);
           push(g, i);
           push(g, p->modules[i].id);
           push(g, access_sig[set]);
           push(g, 0);
-          push(g, 1);
-          push(g, set);
+          push(&body, 1);
+          push(&body, set);
           if (set) {
-            push(g, ZX01_DYN);
+            push(&body, ZX01_DYN);
           }
-          push(g, 2);
-          push(g, zx_instruction_header(set ? ZX01_GLOBAL_SET : ZX01_GLOBAL_GET,
-                                        set ? ZX01_VOID : ZX01_DYN, 2 + set));
-          push(g, i);
-          push(g, k);
+          push(&body, 2);
+          push(&body, lower_header(set ? ZX01_GLOBAL_SET : ZX01_GLOBAL_GET,
+                                   set ? ZX01_VOID : ZX01_DYN, 2 + set));
+          push(&body, i);
+          push(&body, k);
           if (set) {
-            push(g, 0);
+            push(&body, 0);
           }
-          push(g, zx_instruction_header(ZX01_RETURN, ZX01_VOID, !set));
+          push(&body, lower_header(ZX01_RETURN, ZX01_VOID, !set));
           if (!set) {
-            push(g, 0);
+            push(&body, 0);
           }
+          emit_body(g, &body);
         }
       }
       free(map);
@@ -2695,6 +2792,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     free(link.bindings[i]);
   }
   free(link.bindings);
+  free(body.words);
   free(link.operands.words);
   free(link.scratch.words);
   free(packs);
@@ -2715,10 +2813,13 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   push(g, 0);
   g->words[2] = g->size * 4;
   unsigned char *data = (unsigned char *)g->words;
-  for (size_t i = 0; i < g->size; i++) {
-    uint32_t x = g->words[i];
-    for (int j = 0; j < 4; j++) {
-      data[4 * i + j] = x >> (8 * j);
+  const uint32_t one = 1;
+  if (!*(const unsigned char *)&one) {
+    for (size_t i = 0; i < g->size; i++) {
+      uint32_t x = g->words[i];
+      for (int j = 0; j < 4; j++) {
+        data[4 * i + j] = x >> (8 * j);
+      }
     }
   }
   ZxRuntime verifier = {0};

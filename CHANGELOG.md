@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Emit compact, length-prefixed ZX01 functions through the shared encoder.
+  Inspect logical operands and exact instruction spans. Elide unused entry
+  values in functions that never read undefined.
+
 - Bypass empty forward jumps and redundant consecutive scope exits when
   their ZX01 block arguments pass through unchanged. Preserve typed inputs,
   loop backedges and visible writes without allocating shared registers.
