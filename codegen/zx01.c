@@ -4,6 +4,7 @@
 #include "encode.h"
 #include "../../zx/image.h"
 #include "../../zx/ops01.h"
+#include "../../zx/ssa.h"
 #include "word_range.h"
 #include <stdlib.h>
 #include <string.h>
@@ -2440,7 +2441,398 @@ static uint32_t *emit_payloads(Graph *g, const ZxProgram *p) {
 /* Lowering patches edges and shares expressions using word offsets. Keep its
  * mutable workspace for one function only. The image receives final bytes
  * once, after all counts and operands have been resolved. */
+typedef struct {
+  uint32_t op, type, n, result, *a;
+  int live;
+} CleanOp;
+
+typedef struct {
+  uint32_t params, first, *types, count, start;
+} CleanBlock;
+
+/* Immediates are never SSA roots. Keep this exhaustive for emitted operations. */
+static int clean_value(const CleanOp *op, uint32_t k) {
+  switch (op->op) {
+  case ZX01_CONST:
+  case ZX01_STRING:
+  case ZX01_UNDEFINED:
+  case ZX01_NULL:
+  case ZX01_CAPTURE:
+  case ZX01_RESOURCE:
+  case ZX01_HOST_BIND:
+  case ZX01_ENV_CELL:
+  case ZX01_LINE:
+  case ZX01_DEBUG_INFO:
+  case ZX01_GLOBAL_GET:
+    return 0;
+  case ZX01_GLOBAL_SET:
+    return k == 2;
+  case ZX01_DEBUG_SCOPE:
+    return k >= 3 && (k & 1);
+  case ZX01_CALL:
+  case ZX01_CLOSURE:
+  case ZX01_LOAD:
+  case ZX01_STORE:
+  case ZX01_MEMORY:
+  case ZX01_COMPARE:
+  case ZX01_CONVERT:
+    return k > 0;
+  case ZX01_ARGUMENT:
+  case ZX01_REST:
+    return k == 0;
+  case ZX01_INTRINSIC: {
+    const char *roles = zx01_roles(op->a[0]);
+    if (!roles) {
+      zx_error("unknown cleanup intrinsic");
+    }
+    return k && zx01_role(op->a[0], roles, k - 1) == 'v';
+  }
+  case ZX01_JUMP:
+  case ZX01_SCOPE_EXIT:
+    return k >= 2;
+  case ZX01_BRANCH:
+    return k == 0 || (k >= 3 && k != 3 + op->a[2] && k != 4 + op->a[2]);
+  default:
+    return 1;
+  }
+}
+
+/* Total, identity-free operations only. Retain boxing, conversions, checked
+ * unboxing, integer division, memory, allocation, calls and all debug records. */
+static int clean_pure(const CleanOp *op) {
+  switch (op->op) {
+  case ZX01_CONST:
+  case ZX01_STRING:
+  case ZX01_UNDEFINED:
+  case ZX01_NULL:
+  case ZX01_BITS:
+  case ZX01_SELECT:
+  case ZX01_ADD:
+  case ZX01_SUB:
+  case ZX01_MUL:
+  case ZX01_DIV:
+  case ZX01_FREM:
+  case ZX01_BAND:
+  case ZX01_BOR:
+  case ZX01_XOR:
+  case ZX01_SHL:
+  case ZX01_LSHR:
+  case ZX01_ASHR:
+  case ZX01_COMPARE:
+  case ZX01_NEG:
+  case ZX01_NOT:
+    return op->type != ZX01_VOID;
+  default:
+    return 0;
+  }
+}
+
+static uint32_t clean_alias(uint32_t *alias, uint32_t id) {
+  uint32_t root = id;
+  while (alias[root] != root) {
+    root = alias[root];
+  }
+  while (alias[id] != id) {
+    uint32_t next = alias[id];
+    alias[id] = root;
+    id = next;
+  }
+  return root;
+}
+
+/* Work on final typed SSA once, independent of source-language lowering.
+ * Assign new IDs only after liveness so late dominating definitions survive. */
+static void clean_body(Graph *body) {
+  uint32_t blocks = body->words[0], values = 0, count = 0;
+  CleanBlock *bs = calloc(blocks, sizeof *bs);
+  CleanOp *ops = calloc(body->size, sizeof *ops);
+  ZxSsaBlock *cfg = calloc(blocks, sizeof *cfg);
+  if (!bs || !ops || !cfg) {
+    zx_error("out of memory");
+  }
+  uint32_t *src = body->words + 1;
+  for (uint32_t b = 0; b < blocks; b++) {
+    CleanBlock *block = &bs[b];
+    block->params = *src++;
+    block->types = src;
+    src += block->params;
+    block->first = values;
+    values += block->params;
+    block->count = *src++;
+    block->start = count;
+    for (uint32_t j = 0; j < block->count; j++) {
+      uint32_t header = *src++;
+      CleanOp *op = &ops[count++];
+      op->op = header & 255;
+      op->type = (header >> 8) & 255;
+      op->n = header >> 16;
+      if (op->n == UINT16_MAX) {
+        op->n = *src++;
+      }
+      op->a = src;
+      src += op->n;
+      op->result = op->type ? values++ : NONE;
+    }
+    CleanOp *term = &ops[count - 1];
+    if (term->op == ZX01_BRANCH) {
+      cfg[b].count = 2;
+      cfg[b].edges[0] = term->a[1];
+      cfg[b].edges[1] = term->a[3 + term->a[2]];
+    } else if (term->op == ZX01_JUMP || term->op == ZX01_SCOPE_EXIT) {
+      cfg[b].count = 1;
+      cfg[b].edges[0] = term->a[0];
+    }
+  }
+  uint32_t *alias = slots(values), *defs = slots(values), *owner = slots(values);
+  uint32_t *map = slots(values), *queue = slots(values), *incoming = slots(blocks);
+  uint32_t *heads = slots(blocks), *pred = slots(6 * blocks), pred_count = 0;
+  unsigned char *pinned = calloc(blocks, 1);
+  int debug = 0;
+  unsigned char *live = calloc(values ? values : 1, 1);
+  if (!live || !pinned) {
+    zx_error("out of memory");
+  }
+  for (uint32_t v = 0; v < values; v++) {
+    alias[v] = v;
+  }
+  for (uint32_t b = 0; b < blocks; b++) {
+    heads[b] = NONE;
+  }
+  for (uint32_t b = 0; b < blocks; b++) {
+    for (uint32_t k = 0; k < bs[b].params; k++) {
+      uint32_t v = bs[b].first + k;
+      defs[v] = NONE;
+      owner[v] = b;
+    }
+    for (uint32_t j = bs[b].start; j < bs[b].start + bs[b].count; j++) {
+      debug |= ops[j].op == ZX01_DEBUG_INFO || ops[j].op == ZX01_DEBUG_SCOPE;
+      if (ops[j].type) {
+        defs[ops[j].result] = j;
+        owner[ops[j].result] = b;
+      }
+    }
+    CleanOp *term = &ops[bs[b].start + bs[b].count - 1];
+    uint32_t at = term->op == ZX01_BRANCH ? 1 : 0;
+    for (uint32_t k = 0; k < cfg[b].count; k++) {
+      uint32_t target = cfg[b].edges[k];
+      incoming[target]++;
+      pinned[target] |= term->op == ZX01_SCOPE_EXIT;
+      pred[3 * pred_count] = heads[target];
+      pred[3 * pred_count + 1] = bs[b].start + bs[b].count - 1;
+      pred[3 * pred_count + 2] = at;
+      heads[target] = pred_count++;
+      at += 2 + term->a[at + 1];
+    }
+  }
+  const char *error;
+  ZxSsaDominator *dom = zx_ssa_dominators(cfg, blocks, &error);
+  if (!dom) {
+    zx_error("cleanup graph: %s", error);
+  }
+  uint32_t *candidate = slots(values);
+  int changed;
+  do {
+    changed = 0;
+    for (uint32_t v = 0; v < values; v++) {
+      candidate[v] = NONE;
+    }
+    for (uint32_t b = 0; b < blocks; b++) {
+      CleanOp *term = &ops[bs[b].start + bs[b].count - 1];
+      uint32_t at = term->op == ZX01_BRANCH ? 1 : 0;
+      for (uint32_t e = 0; e < cfg[b].count; e++) {
+        uint32_t target = term->a[at], n = term->a[at + 1];
+        for (uint32_t k = 0; k < n; k++) {
+          uint32_t v = bs[target].first + k;
+          uint32_t a = clean_alias(alias, term->a[at + 2 + k]);
+          if (alias[v] != v || a == v) {
+            continue;
+          }
+          if (candidate[v] == NONE) {
+            candidate[v] = a;
+          } else if (candidate[v] != a) {
+            candidate[v] = values;
+          }
+        }
+        at += 2 + n;
+      }
+    }
+    for (uint32_t b = 1; b < blocks; b++) {
+      for (uint32_t k = 0; k < bs[b].params; k++) {
+        uint32_t v = bs[b].first + k, a = candidate[v];
+        /* Ignore self backedges only with an external dominating definition.
+         * Same-block instruction definitions cannot dominate block entry. */
+        if (!pinned[b] && alias[v] == v && a < values && owner[a] != b &&
+            zx_ssa_dominates(dom, blocks, owner[a], b)) {
+          alias[v] = clean_alias(alias, a);
+          changed = 1;
+        }
+      }
+    }
+  } while (changed);
+  free(candidate);
+  free(dom);
+  uint32_t head = 0, tail = 0;
+#define CLEAN_ROOT(id)                                                                 \
+  do {                                                                                 \
+    uint32_t v_ = clean_alias(alias, (id));                                            \
+    if (!live[v_]) {                                                                   \
+      live[v_] = 1;                                                                    \
+      queue[tail++] = v_;                                                              \
+    }                                                                                  \
+  } while (0)
+  /* Scope-exit arity also controls lifetime clearing in the execution reader. */
+  for (uint32_t b = 0; b < blocks; b++) {
+    if (pinned[b]) {
+      for (uint32_t k = 0; k < bs[b].params; k++) {
+        CLEAN_ROOT(bs[b].first + k);
+      }
+    }
+  }
+  for (uint32_t j = 0; j < count; j++) {
+    CleanOp *op = &ops[j];
+    if (!clean_pure(op)) {
+      op->live = 1;
+      for (uint32_t k = 0; k < op->n; k++) {
+        if (clean_value(op, k) && op->op != ZX01_JUMP && op->op != ZX01_SCOPE_EXIT &&
+            (op->op != ZX01_BRANCH || k == 0)) {
+          CLEAN_ROOT(op->a[k]);
+        }
+      }
+    }
+  }
+  while (head < tail) {
+    uint32_t v = queue[head++];
+    if (defs[v] != NONE) {
+      CleanOp *op = &ops[defs[v]];
+      op->live = 1;
+      for (uint32_t k = 0; k < op->n; k++) {
+        if (clean_value(op, k)) {
+          CLEAN_ROOT(op->a[k]);
+        }
+      }
+    } else if (owner[v]) {
+      uint32_t target = owner[v], k = v - bs[target].first;
+      for (uint32_t e = heads[target]; e != NONE; e = pred[3 * e]) {
+        CleanOp *term = &ops[pred[3 * e + 1]];
+        CLEAN_ROOT(term->a[pred[3 * e + 2] + 2 + k]);
+      }
+    }
+  }
+#undef CLEAN_ROOT
+  uint32_t next = 0;
+  for (uint32_t b = 0; b < blocks; b++) {
+    for (uint32_t k = 0; k < bs[b].params; k++) {
+      uint32_t v = bs[b].first + k;
+      if (!b || (alias[v] == v && live[v])) {
+        map[v] = next++;
+      }
+    }
+    for (uint32_t j = bs[b].start; j < bs[b].start + bs[b].count; j++) {
+      if (ops[j].live && ops[j].type) {
+        map[ops[j].result] = next++;
+      }
+    }
+  }
+  uint32_t *block_map = slots(blocks), kept = 0;
+  for (uint32_t b = 0; b < blocks; b++) {
+    int merge = 0;
+    if (b && !debug && incoming[b] == 1) {
+      CleanOp *prev = &ops[bs[b - 1].start + bs[b - 1].count - 1];
+      merge = prev->op == ZX01_JUMP && prev->a[0] == b;
+      /* Scope exits are forbidden in the entry block by the wire contract. */
+      if (kept == 1 && ops[bs[b].start + bs[b].count - 1].op == ZX01_SCOPE_EXIT) {
+        merge = 0;
+      }
+      for (uint32_t k = 0; k < bs[b].params; k++) {
+        uint32_t v = bs[b].first + k;
+        if (alias[v] == v && live[v]) {
+          merge = 0;
+        }
+      }
+      if (merge) {
+        prev->live = 0;
+      }
+    }
+    block_map[b] = merge ? kept - 1 : kept++;
+  }
+  Graph out = {0};
+  push(&out, kept);
+  size_t instruction_count = 0;
+  Graph args = {0};
+  for (uint32_t b = 0; b < blocks; b++) {
+    if (!b || block_map[b] != block_map[b - 1]) {
+      size_t params = out.size;
+      push(&out, 0);
+      for (uint32_t k = 0; k < bs[b].params; k++) {
+        uint32_t v = bs[b].first + k;
+        if (!b || (alias[v] == v && live[v])) {
+          out.words[params]++;
+          push(&out, bs[b].types[k]);
+        }
+      }
+      instruction_count = out.size;
+      push(&out, 0);
+    }
+    for (uint32_t j = bs[b].start; j < bs[b].start + bs[b].count; j++) {
+      CleanOp *op = &ops[j];
+      if (!op->live) {
+        continue;
+      }
+      args.size = 0;
+      if (j + 1 == bs[b].start + bs[b].count && cfg[b].count) {
+        uint32_t at = op->op == ZX01_BRANCH ? 1 : 0;
+        if (at) {
+          push(&args, map[clean_alias(alias, op->a[0])]);
+        }
+        for (uint32_t e = 0; e < cfg[b].count; e++) {
+          uint32_t target = op->a[at], n = op->a[at + 1];
+          push(&args, block_map[target]);
+          size_t arity = args.size;
+          push(&args, 0);
+          for (uint32_t k = 0; k < n; k++) {
+            uint32_t v = bs[target].first + k;
+            if (alias[v] == v && live[v]) {
+              args.words[arity]++;
+              push(&args, map[clean_alias(alias, op->a[at + 2 + k])]);
+            }
+          }
+          at += 2 + n;
+        }
+      } else {
+        for (uint32_t k = 0; k < op->n; k++) {
+          push(&args,
+               clean_value(op, k) ? map[clean_alias(alias, op->a[k])] : op->a[k]);
+        }
+      }
+      out.words[instruction_count]++;
+      push(&out, lower_header(op->op, op->type, args.size));
+      if (args.size >= UINT16_MAX) {
+        push(&out, args.size);
+      }
+      memcpy(reserve(&out, args.size), args.words, args.size * sizeof *args.words);
+    }
+  }
+  free(args.words);
+  free(pinned);
+  free(heads);
+  free(pred);
+  free(block_map);
+  free(live);
+  free(incoming);
+  free(queue);
+  free(map);
+  free(owner);
+  free(defs);
+  free(alias);
+  free(cfg);
+  free(ops);
+  free(bs);
+  free(body->words);
+  *body = out;
+}
+
 static void emit_body(Graph *image, Graph *body) {
+  clean_body(body);
   const uint32_t *src = body->words;
   size_t frame = image->size - 5;
   uint32_t blocks = *src++, next = 0;
