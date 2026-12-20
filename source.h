@@ -391,6 +391,16 @@ struct SourceOverlay {
   SourceOverlay *next;
 };
 
+/* Compiler scratch for a program's append-only sequence of UTF-16 strings.
+   The program owns the strings. An index holds only one-based positions.
+   A normal compilation owns it for one build. An incremental frontend may
+   retain it between chunks, including across collection and pool relocation. */
+struct FrontendStringPool {
+  uint32_t *slots;
+  size_t capacity;
+  uint32_t indexed;
+};
+
 struct Frontend {
   struct PackageBinding *bindings;
   struct PackageSource *package_sources;
@@ -415,8 +425,7 @@ struct Frontend {
   SourceModule *modules, *tail, *entry;
   char *entry_dir;
   SourceAsset *assets;
-  uint32_t *string_table;
-  size_t string_capacity;
+  struct FrontendStringPool *string_pool;
 };
 
 SourceModule *frontend_load_path(Frontend *, const char *path, int runtime);

@@ -33,95 +33,6 @@ static void *grow(void *data, size_t count, size_t width) {
   return p;
 }
 
-static uint64_t string_hash(const uint16_t *units, size_t length) {
-  uint64_t h = 14695981039346656037ULL;
-  for (size_t i = 0; i < length; i++) {
-    h = (h ^ units[i]) * 1099511628211ULL;
-  }
-  return h;
-}
-
-uint32_t frontend_units(Frontend *f, const uint16_t *units, size_t length) {
-  ZxProgram *p = &f->runtime->program;
-  if ((p->string_count + 1) * 2 > f->string_capacity) {
-    size_t capacity = f->string_capacity ? f->string_capacity * 2 : 256;
-    uint32_t *table = calloc(capacity, sizeof *table);
-    if (!table) {
-      zx_error("out of memory");
-    }
-    for (uint32_t i = 0; i < p->string_count; i++) {
-      ZxHeap *text = p->strings[i].heap;
-      size_t at = string_hash(text->text, text->length) & (capacity - 1);
-      while (table[at]) {
-        at = (at + 1) & (capacity - 1);
-      }
-      table[at] = i + 1;
-    }
-    free(f->string_table);
-    f->string_table = table;
-    f->string_capacity = capacity;
-  }
-  size_t at = string_hash(units, length) & (f->string_capacity - 1);
-  while (f->string_table[at]) {
-    uint32_t i = f->string_table[at] - 1;
-    ZxHeap *text = p->strings[i].heap;
-    if (text->length == length && !memcmp(text->text, units, length * 2)) {
-      return i;
-    }
-    at = (at + 1) & (f->string_capacity - 1);
-  }
-  uint32_t i = p->string_count++;
-  p->strings = grow(p->strings, p->string_count, sizeof *p->strings);
-  p->strings[i] = zx_string(f->runtime, units, length);
-  f->string_table[at] = i + 1;
-  return i;
-}
-
-uint32_t frontend_string(Frontend *f, const char *s, size_t length) {
-  uint16_t *units = malloc((length + 1) * sizeof *units);
-  if (!units) {
-    zx_error("out of memory");
-  }
-  size_t n = 0;
-  for (size_t i = 0; i < length;) {
-    uint32_t code = (unsigned char)s[i++];
-    if (code >= 128) {
-      unsigned count = (code & 224) == 192   ? 1
-                       : (code & 240) == 224 ? 2
-                       : (code & 248) == 240 ? 3
-                                             : 0;
-      code &= count == 1 ? 31 : count == 2 ? 15 : 7;
-      if (!count || length - i < count) {
-        zx_error("invalid UTF-8 in source");
-      }
-      for (unsigned j = 0; j < count; j++) {
-        unsigned char byte = s[i++];
-        if ((byte & 192) != 128) {
-          zx_error("invalid UTF-8 in source");
-        }
-        code = (code << 6) | (byte & 63);
-      }
-    }
-    if (code > 0x10ffff) {
-      zx_error("invalid Unicode in source");
-    }
-    if (code > 0xffff) {
-      code -= 0x10000;
-      units[n++] = 0xd800 + (code >> 10);
-      units[n++] = 0xdc00 + (code & 1023);
-    } else {
-      units[n++] = code;
-    }
-  }
-  uint32_t index = frontend_units(f, units, n);
-  free(units);
-  return index;
-}
-
-uint32_t frontend_name(Frontend *f, const char *s) {
-  return frontend_string(f, s, strlen(s));
-}
-
 Scope *frontend_scope(Frontend *f, Scope *parent, Node *owner) {
   Scope *s = source_alloc(&f->arena, sizeof *s);
   s->parent = parent;
@@ -2275,8 +2186,9 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   if (!resolved) {
     zx_error("source does not exist: %s", input);
   }
+  struct FrontendStringPool pool = {0};
   Frontend f = {
-      .runtime = runtime, .compiler_root = compiler_root, .overlays = overlays};
+      .runtime = runtime, .string_pool = &pool, .compiler_root = compiler_root, .overlays = overlays};
   SourceOverlay *headers = NULL;
   if (script) {
     f.include_inputs = &headers;
@@ -2487,6 +2399,6 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
                  !python_script_inputs(&f, script))) {
     script->source.path = NULL;
   }
-  free(f.string_table);
+  free(pool.slots);
   source_free(&f.arena);
 }
