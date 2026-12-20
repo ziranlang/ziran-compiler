@@ -1294,7 +1294,10 @@ static Node *primary(Parser *p) {
       frontend_javascript_source(l->source) && source_import(*l)) {
     return source_phase_import(p, n);
   }
-  if (token_is(l, "import") && !web_script(l->source) && literal_import(p)) {
+  /* Document modules keep import() calls for the live browser module loader.
+   * The synthetic namespace expression below belongs to headless modules. */
+  if (token_is(l, "import") && !p->website && !web_script(l->source) &&
+      literal_import(p)) {
     lex_next(l);
     token_expect(l, "(");
     Node *request = class_node(n, N_IMPORT, parse_name(p));

@@ -498,6 +498,7 @@ static void append_module(Frontend *f, SourceModule *m) {
   memset(&p->modules[m->index], 0, sizeof *p->modules);
   uint32_t id = frontend_name(f, module_id(f, m->path));
   p->modules[m->index].id = id;
+  p->modules[m->index].slots = m->pending_slots;
   /* A compiled Java client can include a class now supplied by source.
    * Keep the original module until its global references can be relocated. */
   if (ends(m->path, ".java")) {
@@ -1396,6 +1397,35 @@ static Type *exported_constructor_type(Frontend *f, C99 *c, const char *op,
   return NULL;
 }
 
+/* Binding selects a real package dependency, including namespace aliases and
+ * computed Math method reads. Type-only mentions and shadowed names add none. */
+static void require_javascript_math(Frontend *f, SourceModule *m, Scope *builtins) {
+  const char *path = m->path;
+  if (!m->needs_javascript_math || m->javascript_math ||
+      !(ends(path, ".ts") || ends(path, ".tsx") || ends(path, ".js") ||
+        ends(path, ".mjs") || ends(path, ".jsx") || ends(path, ".html") ||
+        ends(path, ".htm"))) {
+    return;
+  }
+  const char *root =
+      f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
+  if (!root || !*root) {
+    source_error(&m->source, 0, "ECMAScript compatibility imports require ZIRAN_ROOT");
+  }
+  const char *suffix = "/modules/javascript/math.c";
+  char *library = source_alloc(&f->arena, strlen(root) + strlen(suffix) + 1);
+  sprintf(library, "%s%s", root, suffix);
+  m->javascript_math = load_module(f, library, builtins, 1, NULL);
+  /* Keep the public edge: external-library builds must declare the shared
+   * dependency instead of embedding an indirect private source file. */
+  Node *import = source_node(&m->source, N_IMPORT, 0);
+  import->text = "ziran/javascript/math";
+  import->a = source_node(&m->source, N_STRING, 0);
+  import->a->text = library;
+  import->next = m->tree->items;
+  m->tree->items = import;
+}
+
 static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  int runtime, const char *inline_source) {
   SourceModule *m = NULL;
@@ -1661,11 +1691,8 @@ imports:
     m->scope->queries = frontend_scope(f, m->scope, NULL);
   }
   if (runtime && frontend_javascript(m)) {
-    // Browser modules install evaluators during initialization. Assign their
-    // public ids before linking even a dynamic import back into this module.
-    if (m->script) {
-      append_module(f, m);
-    }
+    // Publish declarations before following a cyclic import. Module ids are
+    // assigned after binding and selected compatibility dependencies load.
     frontend_declare_javascript(f, m);
   }
   ModuleImport **tail = &m->imports;
@@ -1876,10 +1903,11 @@ imports:
     }
   }
   if (runtime) {
+    frontend_bind(f, m);
+    require_javascript_math(f, m, builtins);
     if (m->index < 0) {
       append_module(f, m);
     }
-    frontend_bind(f, m);
     for (ReceiverImport *entry = m->receiver_imports; entry; entry = entry->next) {
       Node *param = entry->function->items;
       if (!param || !(param->flags & F_IMPORT_RECEIVER)) {

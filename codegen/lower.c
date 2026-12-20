@@ -2310,7 +2310,7 @@ static uint32_t expression(Function *f, Node *n) {
   case N_UNDEFINED:
     return undefined(f);
   case N_NUMBER:
-    return number(f, n->number);
+    return number(f, n->module_reference ? n->module_reference->index : n->number);
   case N_REGEXP: {
     uint32_t fn = TEMP(f, BUILTIN, ZX_BUILTIN_REGEXP);
     uint32_t pattern =
@@ -2336,9 +2336,20 @@ static uint32_t expression(Function *f, Node *n) {
     return expression(f, n->a);
   case N_NAME: {
     Symbol *s = frontend_resolve(n->symbol);
+    if (s && s->builtin == -2 && !strcmp(s->name, "Math")) {
+      SourceModule *library = f->module->javascript_math;
+      if (!library) {
+        source_error(n->source, n->start, "ECMAScript Math adapter is not linked");
+      }
+      Symbol *getter = frontend_find(library->scope, "getMath", 0);
+      if (!getter) {
+        source_error(n->source, n->start, "ECMAScript Math adapter has no namespace");
+      }
+      return TEMP(f, CALL, TEMP(f, GLOBAL_GET, library->index, getter->slot));
+    }
     if (s && ((s->builtin == -2 &&
-               (!strcmp(s->name, "Math") || !strcmp(s->name, "JSON") ||
-                !strcmp(s->name, "Iterator") || !strcmp(s->name, "ShadowRealm"))) ||
+               (!strcmp(s->name, "JSON") || !strcmp(s->name, "Iterator") ||
+                !strcmp(s->name, "ShadowRealm"))) ||
               (s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Reflect")))) {
       /* Shared named intrinsics also back constructor.prototype references. */
       uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
@@ -3830,6 +3841,19 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   mark_writes(module->tree);
   start(&f, frontend, module, NULL, "<init>", 0);
   frontend->runtime->program.modules[module->index].init = f.index;
+  if (module->javascript_math) {
+    SourceModule *library = module->javascript_math;
+    Symbol *install = frontend_find(library->scope, "installMath", 0);
+    if (!install) {
+      source_error(&module->source, 0, "ECMAScript Math adapter has no installer");
+    }
+    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t key = TEMP(&f, CALL, symbols, string(&f, "iterator"));
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
+    TEMP(&f, CALL, function, key, primitive, tag);
+  }
   Scope *globals = module->scope->parent;
   if (globals && globals->owner == module->tree) {
     for (Symbol *s = globals->symbols; s; s = s->next) {

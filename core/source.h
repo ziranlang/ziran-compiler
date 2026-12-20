@@ -252,6 +252,8 @@ struct Node {
   Symbol *symbol;
   Scope *scope;
   Source *source;
+  /* A script import may refer back to a module still being bound. */
+  SourceModule *module_reference;
   /* Emitted ZX function for a definition node, valid once direct_ready is
      set: the lowered body takes no captures, so a call site may target it
      directly by function id. */
@@ -356,6 +358,8 @@ struct SourceModule {
   char *path;
   const char *image_origin;
   int index, state;
+  uint32_t pending_slots;    /* Reserved before dependency registration. */
+  int needs_javascript_math; /* Resolved value references only. */
   // Browser scripts publish a callable body. Normal VM initialization only
   // installs that closure, so pages can share imports without starting each other.
   int script, classic, inline_script;
@@ -371,6 +375,7 @@ struct SourceModule {
   uint32_t failure_slot;
   void *lua;
   void *c99;
+  SourceModule *javascript_math; /* Explicit portable standard-library dependency. */
   SourceModule *next;
   uint32_t *line_blocks; /* Source lines at fixed byte intervals during lowering. */
 };

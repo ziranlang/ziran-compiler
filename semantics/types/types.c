@@ -718,6 +718,57 @@ Type *frontend_object_member(Frontend *f, Type *receiver, const char *name) {
   return fn;
 }
 
+/* Math declarations belong to the ECMAScript frontend, including aliases. */
+static Type *math_namespace_type(Frontend *f) {
+  Type *type = frontend_primitive(f, ZX_OBJECT);
+  Type *number = frontend_primitive(f, ZX_NUMBER);
+  type->name = "Math";
+  static const char *const constants[] = {"E",     "LN10", "LN2",     "LOG10E",
+                                          "LOG2E", "PI",   "SQRT1_2", "SQRT2"};
+  static const char *const unary[] = {
+      "abs",      "acos",  "acosh", "asin",  "asinh", "atan",  "atanh", "cbrt",
+      "ceil",     "clz32", "cos",   "cosh",  "exp",   "expm1", "floor", "fround",
+      "f16round", "log",   "log10", "log1p", "log2",  "round", "sign",  "sin",
+      "sinh",     "sqrt",  "tan",   "tanh",  "trunc"};
+  static const char *const binary[] = {"atan2", "imul", "pow"};
+  static const char *const variadic[] = {"hypot", "max", "min"};
+  for (size_t i = 0; i < sizeof constants / sizeof *constants; i++) {
+    property(f, type, constants[i], number, 0);
+    Node *decl = source_alloc(&f->arena, sizeof *decl);
+    decl->flags = F_READONLY;
+    type->properties->declaration = decl;
+  }
+  for (size_t i = 0; i < sizeof unary / sizeof *unary; i++) {
+    property(f, type, unary[i], library_function(f, number, 1, number, NULL, NULL), 0);
+  }
+  for (size_t i = 0; i < sizeof binary / sizeof *binary; i++) {
+    property(f, type, binary[i], library_function(f, number, 2, number, number, NULL),
+             0);
+  }
+  for (size_t i = 0; i < sizeof variadic / sizeof *variadic; i++) {
+    Type *fn = library_function(f, number, 0, number, NULL, NULL);
+    fn->rest = 1;
+    property(f, type, variadic[i], fn, 0);
+  }
+  property(f, type, "random", library_function(f, number, 0, NULL, NULL, NULL), 0);
+  Type *iterable = frontend_primitive(f, ZX_OBJECT);
+  iterable->name = "Iterable";
+  iterable->result = number;
+  Type *iterator = frontend_primitive(f, ZX_OBJECT);
+  iterator->name = "Iterator";
+  iterator->result = number;
+  Type *result = frontend_union(f, iterator_record(f, number, 0),
+                                iterator_record(f, frontend_primitive(f, TYPE_ANY), 1));
+  property(f, iterator, "next",
+           library_function(f, result, 0, frontend_primitive(f, TYPE_ANY), NULL, NULL),
+           0);
+  property(f, iterable, "[Symbol.iterator]",
+           library_function(f, iterator, 0, NULL, NULL, NULL), 0);
+  property(f, type, "sumPrecise", library_function(f, number, 1, iterable, NULL, NULL),
+           0);
+  return type;
+}
+
 static Type *instantiate_alias(Frontend *, Scope *, Symbol *, Node *);
 
 /* Primitive values see the members of their global wrapper interface. A
@@ -905,6 +956,10 @@ Type *frontend_symbol_member(Frontend *f, Type *object, const char *name) {
     Type *left = frontend_symbol_member(f, object->element, name);
     Type *right = frontend_symbol_member(f, object->result, name);
     return left && right ? check_union(f, left, right) : NULL;
+  }
+  if (object->kind == ZX_ARRAY && !strcmp(name, "[Symbol.iterator]")) {
+    return library_function(f, frontend_iterator(f, frontend_element(f, object)), 0,
+                            NULL, NULL, NULL);
   }
   for (Symbol *p = object->properties; p; p = p->next) {
     if (strcmp(p->name, name)) {
@@ -1957,10 +2012,10 @@ static int signature_type_name(Scope *scope, const char *name) {
                                          "String",    "Number",   "Boolean",
                                          "BigInt",    "Symbol",   "SymbolConstructor",
                                          "Date",      "RegExp",   "Map",
-                                         "Set",       "Error",    "Iterator",
-                                         "Iterable",  "Record",   "Partial",
-                                         "Required",  "Pick",     "Omit",
-                                         "Readonly",  NULL};
+                                         "Math",      "Set",      "Error",
+                                         "Iterator",  "Iterable", "Record",
+                                         "Partial",   "Required", "Pick",
+                                         "Omit",      "Readonly", NULL};
   for (size_t i = 0; builtins[i]; i++) {
     if (!strcmp(name, builtins[i])) {
       return 1;
@@ -2204,6 +2259,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     }
     if (!strcmp(name, "TemplateStringsArray")) {
       return n->type = frontend_template_strings(f);
+    }
+    if (!strcmp(name, "Math") && !frontend_find(scope, name, 1)) {
+      return n->type = math_namespace_type(f);
     }
     if (!strcmp(name, "SymbolConstructor") && !frontend_find(scope, name, 1)) {
       Type *symbol = symbol_type(f), *string = frontend_primitive(f, ZX_STRING);
@@ -5301,6 +5359,18 @@ int frontend_builtin(Node *n) {
       return -1;
     }
 
+    /* Other frontend templates still lower their numeric helpers through
+     * this table. Their migration is coordinated with the owning frontend. */
+    const char *extension = n->source ? strrchr(n->source->path, '.') : NULL;
+    int ecmascript =
+        extension && (!strcmp(extension, ".ts") || !strcmp(extension, ".tsx") ||
+                      !strcmp(extension, ".js") || !strcmp(extension, ".mjs") ||
+                      !strcmp(extension, ".jsx") || !strcmp(extension, ".html") ||
+                      !strcmp(extension, ".htm"));
+    if (ecmascript && !strcmp(s->name, "Math")) {
+      return -1;
+    }
+
     static const struct {
       const char *object, *name;
       int id;
@@ -5336,17 +5406,17 @@ int frontend_builtin(Node *n) {
         {"Math", "tanh", ZX_BUILTIN_TANH},
         {"Math", "imul", ZX_BUILTIN_IMUL},
         {"Math", "random", ZX_BUILTIN_RANDOM},
+        {"Math", "trunc", 7},
+        {"Math", "abs", 8},
+        {"Math", "sqrt", 9},
+        {"Math", "min", 10},
+        {"Math", "max", 11},
         {"Number", "isFinite", ZX_BUILTIN_IS_FINITE},
         {"Number", "isInteger", ZX_BUILTIN_IS_INTEGER},
         {"Number", "isNaN", ZX_BUILTIN_IS_NAN},
         {"Number", "isSafeInteger", ZX_BUILTIN_IS_SAFE_INTEGER},
         {"Number", "parseFloat", ZX_BUILTIN_PARSE_FLOAT},
         {"Number", "parseInt", ZX_BUILTIN_PARSE_INT},
-        {"Math", "trunc", 7},
-        {"Math", "abs", 8},
-        {"Math", "sqrt", 9},
-        {"Math", "min", 10},
-        {"Math", "max", 11},
         {"JSON", "parse", 15},
         {"JSON", "stringify", 16},
         {"BigInt", "asIntN", ZX_BUILTIN_BIGINT_AS_INT_N},
@@ -5890,6 +5960,8 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     } else if (s->builtin == -2 && !strcmp(s->name, "Symbol") &&
                frontend_find(scope, "SymbolConstructor", 1)) {
       t = frontend_symbol_type(f, frontend_find(scope, "SymbolConstructor", 1));
+    } else if (s->builtin == -2 && !strcmp(s->name, "Math")) {
+      t = s->type ? s->type : (s->type = math_namespace_type(f));
     } else if (s->builtin == -2 && !strcmp(s->name, "document")) {
       if (!s->type) {
         s->type = document_type(f);

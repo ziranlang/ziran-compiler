@@ -5,11 +5,47 @@ static void bind_node(Frontend *, SourceModule *, Scope *, Node *);
 
 #include "bind_literal.h"
 
+/* Bind once before registering the module, so selected compatibility
+ * dependencies keep their ordinary position before the importing module. */
+static uint32_t module_slot(Frontend *f, SourceModule *m) {
+  return m->index < 0 ? m->pending_slots++
+                      : f->runtime->program.modules[m->index].slots++;
+}
+
 static void declare_global(Frontend *f, SourceModule *m, Symbol *s) {
   s->module = m;
-  if (m->index >= 0) {
-    s->slot = f->runtime->program.modules[m->index].slots++;
+  s->slot = module_slot(f, m);
+}
+
+static void require_math(SourceModule *m, Symbol *symbol) {
+  Symbol *resolved = frontend_resolve(symbol);
+  if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
+    m->needs_javascript_math = 1;
   }
+}
+
+/* The intrinsic property still resolves through the global binding. A local
+ * Math name must not shadow globalThis.Math, and a local globalThis must not
+ * select the compatibility module. Resolve before web-script name rewriting. */
+static int bind_math_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
+  Node *base = frontend_reference(n->a);
+  const char *key = n->kind == N_GET ? n->text
+                    : n->b && n->b->kind == N_STRING && n->b->text_length == 4
+                        ? n->b->text
+                        : NULL;
+  Symbol *global = base && base->kind == N_NAME
+                       ? frontend_resolve(frontend_find(scope, base->text, 0))
+                       : NULL;
+  if (!global || global->builtin != FRONTEND_WINDOW_MEMBER ||
+      strcmp(global->name, "globalThis") || !key || strcmp(key, "Math")) {
+    return 0;
+  }
+  n->kind = N_NAME;
+  n->text = "Math";
+  n->a = n->b = NULL;
+  n->symbol = frontend_find(f->builtins, "Math", 0);
+  require_math(m, n->symbol);
+  return 1;
 }
 
 /* A standalone JavaScript module can replace a writable global without
@@ -40,6 +76,7 @@ static void writable_global(Frontend *f, SourceModule *m, Scope *scope, Node *ta
   if (!original || original->scope != f->builtins) {
     return;
   }
+  require_math(m, original);
   Node *value = source_node(target->source, N_NAME, target->start);
   value->text = target->text;
   value->symbol = original;
@@ -202,7 +239,7 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call) {
       cell = frontend_declare(f, globals, s->name, s->declaration, 0);
       declare_global(f, m, cell);
       cell->type = frontend_primitive(f, TYPE_ANY);
-      cell->lexical_ready = f->runtime->program.modules[m->index].slots++;
+      cell->lexical_ready = module_slot(f, m);
     }
     s->module = m;
     s->slot = cell->slot;
@@ -1423,8 +1460,12 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
     }
     return;
   case N_GET:
-    if (m->script && !strcmp(n->text, "meta") && n->a->kind == N_NAME &&
-        !strcmp(n->a->text, "import")) {
+  case N_INDEX:
+    if (bind_math_namespace(f, m, scope, n)) {
+      return;
+    }
+    if (n->kind == N_GET && m->script && !strcmp(n->text, "meta") &&
+        n->a->kind == N_NAME && !strcmp(n->a->text, "import")) {
       n->kind = N_NAME;
       n->text = "[[import.meta]]";
       n->a = NULL;
@@ -1482,6 +1523,7 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
       return;
     }
     n->symbol = frontend_find(scope, n->text, 0);
+    require_math(m, n->symbol);
     if (n->symbol && n->symbol->declaration && n->symbol->declaration->kind == N_GET &&
         (n->symbol->declaration->flags & F_NAMESPACE)) {
       Node *receiver = n->symbol->declaration->a;
@@ -1560,7 +1602,7 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
       // document. Its slot is resolved in the document's global environment.
       Symbol *ref = frontend_declare(f, m->scope, n->text, n, 0);
       ref->module = m;
-      ref->slot = f->runtime->program.modules[m->index].slots++;
+      ref->slot = module_slot(f, m);
       ref->type = frontend_primitive(f, TYPE_ANY);
       n->symbol = ref;
     }
@@ -1646,10 +1688,9 @@ void frontend_bind_queries(Frontend *f, SourceModule *m) {
 }
 
 void frontend_bind(Frontend *f, SourceModule *m) {
-  ZxModule *module = &f->runtime->program.modules[m->index];
   for (Symbol *s = m->scope->symbols; s; s = s->next) {
     if (s->module == m && s->slot < 0 && !s->is_type) {
-      s->slot = module->slots++;
+      s->slot = module_slot(f, m);
     }
   }
   if (frontend_javascript(m)) {

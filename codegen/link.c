@@ -812,12 +812,54 @@ static void *copy_table(Arena *arena, const void *data, size_t bytes) {
  * tables the linker rewrites, leaving the complete input image intact. */
 ZxProgram frontend_script_image(Arena *arena, const ZxProgram *source,
                                 const unsigned char *selected) {
+  /* A script can import portable modules that are not document entries.
+   * Include their execution dependencies while retaining initializer order. */
+  unsigned char *included = copy_table(arena, selected, source->module_count);
+  uint32_t *queue = source_alloc(arena, source->module_count * sizeof *queue);
+  uint32_t end = 0;
+  for (uint32_t i = 0; i < source->module_count; i++) {
+    if (included[i]) {
+      queue[end++] = i;
+    }
+  }
+  for (uint32_t next = 0; next < end; next++) {
+    for (uint32_t i = 0; i < source->function_count; i++) {
+      const ZxFunction *fn = &source->functions[i];
+      if (fn->module != queue[next]) {
+        continue;
+      }
+      for (uint32_t j = 0; j < fn->length; j++) {
+        const ZxInstruction *op = &fn->code[j];
+        uint32_t dependency = UINT32_MAX;
+        switch (op->op) {
+        case ZX_OP_CLOSURE:
+        case ZX_OP_DIRECT:
+          dependency = source->functions[op->args[1]].module;
+          break;
+        case ZX_OP_GLOBAL_GET:
+          dependency = op->args[1];
+          break;
+        case ZX_OP_GLOBAL_SET:
+          dependency = op->args[0];
+          break;
+        }
+        if (dependency != UINT32_MAX && !included[dependency]) {
+          included[dependency] = 1;
+          queue[end++] = dependency;
+        }
+      }
+    }
+  }
   ZxProgram p = {.entry = -1, .view = -1};
+  p.descriptor_count = source->descriptor_count;
+  p.descriptor_words = source->descriptor_words;
+  p.descriptors = copy_table(arena, source->descriptors,
+                             p.descriptor_words * sizeof *p.descriptors);
   IndexMap modules = index_map(arena, source->module_count);
   IndexMap functions = index_map(arena, source->function_count);
   p.modules = source_alloc(arena, source->module_count * sizeof *p.modules);
   for (uint32_t i = 0; i < source->module_count; i++) {
-    if (!selected[i]) {
+    if (!included[i]) {
       continue;
     }
     modules.items[i] = p.module_count;
@@ -830,7 +872,7 @@ ZxProgram frontend_script_image(Arena *arena, const ZxProgram *source,
   p.functions = source_alloc(arena, source->function_count * sizeof *p.functions);
   for (uint32_t i = 0; i < source->function_count; i++) {
     const ZxFunction *from = &source->functions[i];
-    if (!selected[from->module]) {
+    if (!included[from->module]) {
       continue;
     }
     functions.items[i] = p.function_count;
@@ -849,6 +891,11 @@ ZxProgram frontend_script_image(Arena *arena, const ZxProgram *source,
   p.string_count = source->string_count;
   p.strings = copy_table(arena, source->strings, p.string_count * sizeof *p.strings);
   relocate(arena, &p, modules, functions);
+  /* Relocation builds a temporary malloc-owned descriptor index. The
+   * returned image tables belong to the caller's arena. */
+  free(p.descriptor_strings);
+  p.descriptor_strings = NULL;
+  p.descriptor_string_count = 0;
   return p;
 }
 

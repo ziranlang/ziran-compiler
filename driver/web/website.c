@@ -409,7 +409,7 @@ void frontend_script_call(Frontend *f, SourceModule *m, Node *call) {
     SourceModule *target = frontend_script(f, path, NULL, 0);
     call->a->text = "[[import]]";
     arg->kind = N_NUMBER;
-    arg->number = target->index;
+    arg->module_reference = target;
     return;
   }
   if (!strcmp(name, "eval") || !strcmp(name, "Function")) {

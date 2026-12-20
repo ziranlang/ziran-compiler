@@ -5594,6 +5594,11 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     int kind = frontend_kind(object);
     if (kind == ZX_STRING || kind == ZX_ARRAY) {
+      const char *symbol = frontend_symbol_key(c->frontend, n->b);
+      t = frontend_symbol_member(c->frontend, object, symbol);
+      if (t) {
+        break;
+      }
       /* Numeric literal keys and their canonical string forms address the
        * same tuple slot. Keep the original index for source locations. */
       Node number = {.kind = N_NUMBER};

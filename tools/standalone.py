@@ -93,7 +93,15 @@ def main():
             raise ValueError("spec origin differs from sdk.lock.json")
         spec_stage = stage / "specification"
         archive(spec, lock["spec"]["revision"], spec_stage)
-        for header in (spec_stage / "src/zx").glob("*.h"):
+        spec_headers = spec_stage / "src"
+        required_headers = {"builtin_ids.h", "capabilities.h", "descriptors.h",
+                            "intrinsics01.h", "signatures.h", "ssa.h", "wire.h"}
+        missing = sorted(name for name in required_headers
+                         if not (spec_headers / name).is_file())
+        if missing:
+            raise ValueError("pinned specification is missing required headers: " +
+                             ", ".join(missing))
+        for header in spec_headers.glob("*.h"):
             destination = stage / "src/zx" / header.name
             if destination.is_symlink():
                 destination.unlink()
@@ -120,6 +128,9 @@ def main():
                       for path in sorted(compiler.rglob("*")) if path.is_file()},
                   "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}
         if args.check:
+            # Runtime-loaded Lua chunks use a bridge outside the main executable.
+            run([*flags, "-fsyntax-only", "src/compiler/frontends/lua/compile.c"], cwd=stage)
+            result["lua_compiler_unit_checked"] = True
             # Build an independent saved-image consumer from the same pinned SDK.
             runner = output / "zx-core"
             run([str(helper), "python3", "tools/compiler-cache.py", str(cache / "runner"),
@@ -139,7 +150,7 @@ def main():
                 stdout=subprocess.DEVNULL)
             validator = output / "zx01-check"
             run([cc, "-std=c99", "-pedantic-errors", "-O2", "-Wall", "-Wextra",
-                 "-Werror", "-Isrc", "tests/zx-image/wire-framing.c", "-o", str(validator)],
+                 "-Werror", "-Isrc", "tests/wire-framing.c", "-o", str(validator)],
                 cwd=spec_stage)
             run([str(validator), str(image)])
             actual = subprocess.check_output([str(runner), str(image)], env=env, text=True)
@@ -151,8 +162,32 @@ def main():
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if not rejected.returncode:
                 raise AssertionError("runner accepted truncated image")
+            math_source = stage / "math-smoke.ts"
+            math_source.write_text('import { print } from "ziran";\n'
+                                   'const namespace = Math;\n'
+                                   'export function main() {\n'
+                                   '  if (namespace !== Math || !Object.is(Math.round(-0.5), -0) ||\n'
+                                   '      !Number.isNaN(Math.pow(-1, Infinity)) ||\n'
+                                   '      Math.sumPrecise([1e16, 1, -1e16]) !== 1) {\n'
+                                   '    throw new Error("Math adapter boundary");\n'
+                                   '  }\n'
+                                   '  print("math-adapter", namespace.abs(-43));\n'
+                                   '}\n')
+            math_image = output / "math-smoke.zx"
+            run([str(executable), "encode", str(math_source), "-o", str(math_image)], env=env)
+            run([str(validator), str(math_image)])
+            math_output = subprocess.check_output([str(runner), str(math_image)], env=env, text=True)
+            if math_output != "math-adapter 43\n":
+                raise AssertionError(repr(math_output))
+            math_source.write_text('Math.abs("bad");\n')
+            invalid_math = subprocess.run([str(executable), "check", str(math_source)], env=env,
+                                          capture_output=True, text=True)
+            if not invalid_math.returncode or 'TS2345' not in invalid_math.stderr:
+                raise AssertionError((invalid_math.stdout, invalid_math.stderr))
             result.update(image_sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
-                          saved_image_output=actual.strip(), malformed_rejected=True)
+                          saved_image_output=actual.strip(), malformed_rejected=True,
+                          math_image_sha256=hashlib.sha256(math_image.read_bytes()).hexdigest(),
+                          math_saved_image_output=math_output.strip(), math_type_rejected=True)
         (output / "verification.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps({key: value for key, value in result.items()
                           if key != "compiler_sources_sha256"}, indent=2))

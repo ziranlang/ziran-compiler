@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Link ECMAScript Math through its explicit compatibility module, preserving
+  typed calls, shadowing and shared identities across package and cyclic imports.
+  Retain script execution dependencies and descriptors when packaging websites.
+- Pin the published JavaScript adapter and matching runtime/specification pair.
+  Consume the specification's flat headers and require every compiler header.
+  Exercise the Math adapter and its type boundary in standalone saved-image checks.
+
 - Organize compiler stages into core, frontends, semantics, codegen, driver and
   tools; share one ordered source manifest and own the cache-retention helper.
 - Separate allocation from diagnostics without changing their implementation.

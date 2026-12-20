@@ -5,6 +5,24 @@
 
 typedef __zx_value zx_value;
 
+/* Storage categories returned by zxv_value_type. These describe engine
+ * values; a compatibility module decides which categories are primitives
+ * or objects in its source language. */
+enum {
+  ZXV_UNDEFINED,
+  ZXV_NUMBER,
+  ZXV_BOOLEAN,
+  ZXV_STRING,
+  ZXV_ARRAY,
+  ZXV_OBJECT,
+  ZXV_FUNCTION,
+  ZXV_NULL,
+  ZXV_CELL,
+  ZXV_USERDATA,
+  ZXV_TABLE,
+  ZXV_PROMISE
+};
+
 /* Public bindings for static void zx_module_init(void). Public types are
  * inferred from the exported definitions and recorded in the image's
  * descriptor table; zxv_type_source declares the shapes inference cannot
@@ -266,6 +284,9 @@ zx_value __zxv_table_meta(zx_value table);
 void __zxv_table_set_meta(zx_value table, zx_value metatable);
 zx_value __zxv_value_meta(zx_value value);
 void __zxv_value_set_meta(zx_value value, zx_value metatable);
+/* Tagged equality: unlike tags differ, absent and null differ, NaN differs
+ * from itself, zero signs compare equal, strings compare their code units,
+ * and other values compare identity. No language conversion or hooks. */
 int __zxv_same(zx_value left, zx_value right);
 int __zxv_is_pack(zx_value value);
 zx_value __zxv_pack(zx_value values);
