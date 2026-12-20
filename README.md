@@ -1,0 +1,42 @@
+# Ziran compiler
+
+This is the compiler extracted from `ziran/ziran:src/compiler`, preserving
+945 source-history commits, authors, dates and messages. The extraction tip is
+`334d90b06de55482aa9eaad26c205fd8400054e5`; its tree is exactly the SDK subtree
+at `6796d423ca10232585ce8df62dbaafc870b80c7f`. The subsequent compiler change
+from SDK `0458c60ad7b1c9718bc866af45d09b5e153b3e58` is preserved as
+`25c6d4ce03f30eafd6bc703db696a7227700e87c`.
+
+The canonical checkout lives at the SDK's `src/compiler`. It also builds
+independently: its own source list and build entry point never invoke the SDK
+Makefile or use an existing SDK compiler/runner. C99-compatible compiler sources
+currently require the SDK's GNU11 build dialect. Python 3.12+, Git, a C compiler,
+`ar` and Make are required. Display libraries and Node are not required.
+
+```sh
+make SDK=/absolute/path/to/ziran JOBS=2
+make check SDK=/absolute/path/to/ziran JOBS=2
+python3 standalone.py --sdk /absolute/path/to/ziran --jobs 2 --check --committed
+```
+
+`sdk.lock.json` pins the SDK, its required module repositories, and `zx-spec`.
+The spec checkout defaults to `SDK/spec/zx-spec`; use `--spec PATH` to select
+another checkout of that same repository. All dependency objects must already
+be available locally. Builds export those exact commits into temporary cache
+storage and overlay this compiler's sources, replacing the SDK compiler sources.
+They never fetch, clone, select older dependencies on failure, or mutate the SDK.
+Default builds use working compiler files; `--committed` builds this repository's
+HEAD while preserving unrelated active edits. Source staging is deleted after
+success or failure. Cache archives remain outside source; final outputs are in
+`build/`.
+
+`check` builds a headless saved-image consumer and the pinned specification's
+independent validator. It compiles a TypeScript application, validates and
+inspects its emitted ZX01 image, executes that saved image expecting
+`compiler-extraction 42`, and checks rejection of truncated bytes. The image,
+compiler, runner, validator and JSON verification receipt remain in `build/`.
+This verifies image interoperability; it does not claim the runtime is free of
+language-policy debt or that frontends, CLI and packaging are already separate
+repositories. Runtime and platform sources remain explicit pinned SDK build
+dependencies pending their own independently verified extraction. No release
+is made by these commands.

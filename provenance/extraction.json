@@ -1,0 +1,27 @@
+{
+  "source_repository": "https://git.waozi.xyz/ziran/ziran.git",
+  "source_revision": "6796d423ca10232585ce8df62dbaafc870b80c7f",
+  "source_path": "src/compiler",
+  "split_revision": "334d90b06de55482aa9eaad26c205fd8400054e5",
+  "split_tree": "f1abc40a8c5aa971866d8ff3075d36ceebd18967",
+  "commits": 945,
+  "command": "git subtree split --prefix=src/compiler 6796d423ca10232585ce8df62dbaafc870b80c7f",
+  "preserved": [
+    "file bytes",
+    "authors",
+    "author dates",
+    "committers",
+    "committer dates",
+    "commit messages",
+    "subtree ancestry"
+  ],
+  "note": "Commit IDs are rewritten for the extracted subtree; the SDK history is unchanged.",
+  "incremental": [
+    {
+      "source_revision": "6ba2980163f6d96153b0cf1089aa100f4353317f",
+      "split_revision": "25c6d4ce03f30eafd6bc703db696a7227700e87c",
+      "tree": "80e5b0ffb5d6c75aa08264e232060adc94d72b7f",
+      "method": "Replay the sole subsequent compiler-changing SDK commit by replacing tree and parent headers; preserve author, committer and message bytes."
+    }
+  ]
+}
