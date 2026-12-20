@@ -43,6 +43,7 @@ def archive(repo, revision, output, paths=()):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", required=True, type=Path)
+    parser.add_argument("--runtime", type=Path, help="pinned zx-runtime checkout; default SDK/zx-runtime")
     parser.add_argument("--spec", type=Path, help="pinned zx-spec checkout; default SDK/spec/zx-spec")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--check", action="store_true")
@@ -76,6 +77,18 @@ def main():
                 ".git", "build", "__pycache__"))
         for name, revision in lock["modules"].items():
             archive(sdk / "modules" / name, revision, stage / "modules" / name)
+        runtime = (args.runtime or sdk / "zx-runtime").resolve(strict=True)
+        runtime_origin = subprocess.check_output(
+            ["git", "-C", str(runtime), "remote", "get-url", "origin"], text=True).strip()
+        if runtime_origin != lock["runtime"]["repository"]:
+            raise ValueError("runtime origin differs from sdk.lock.json")
+        runtime_stage = stage / "runtime-package"
+        archive(runtime, lock["runtime"]["revision"], runtime_stage, ("src",))
+        for path in (runtime_stage / "src").rglob("*"):
+            if path.is_file():
+                destination = stage / path.relative_to(runtime_stage)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, destination)
         spec = (args.spec or sdk / "spec/zx-spec").resolve(strict=True)
         spec_origin = subprocess.check_output(
             ["git", "-C", str(spec), "remote", "get-url", "origin"], text=True).strip()

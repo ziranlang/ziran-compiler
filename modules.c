@@ -1319,6 +1319,7 @@ static CType *declared_c_type(C99 *c, const char *name) {
    type, and a conditional exporting a union of its arms. */
 static Type *exported_constructor_type(Frontend *f, C99 *c, const char *op,
                                        CExpr *args);
+
 static Type *exported_expr_type(Frontend *f, C99 *c, CExpr *expr) {
   if (!expr) {
     return NULL;
@@ -1383,8 +1384,8 @@ static Type *exported_constructor_type(Frontend *f, C99 *c, const char *op,
     return list;
   }
   if (!strcmp(op, "__zxv_list")) {
-    Type *element = args ? exported_value_type(f, c, args)
-                         : frontend_primitive(f, TYPE_UNKNOWN);
+    Type *element =
+        args ? exported_value_type(f, c, args) : frontend_primitive(f, TYPE_UNKNOWN);
     Type *list = frontend_primitive(f, ZX_ARRAY);
     list->element = element;
     return list;
@@ -2180,15 +2181,17 @@ static Scope *core(Frontend *f) {
 }
 
 void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler_root,
-                     FILE *bindings, SourceOverlay *overlays,
-                     int external_packages, PythonScript *script) {
+                     FILE *bindings, SourceOverlay *overlays, int external_packages,
+                     PythonScript *script) {
   char *resolved = host_realpath(input);
   if (!resolved) {
     zx_error("source does not exist: %s", input);
   }
   struct FrontendStringPool pool = {0};
-  Frontend f = {
-      .runtime = runtime, .string_pool = &pool, .compiler_root = compiler_root, .overlays = overlays};
+  Frontend f = {.runtime = runtime,
+                .string_pool = &pool,
+                .compiler_root = compiler_root,
+                .overlays = overlays};
   SourceOverlay *headers = NULL;
   if (script) {
     f.include_inputs = &headers;
@@ -2317,10 +2320,10 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
     /* Capture the public type beside the export while its symbol is at
        hand; the descriptor table rides on the program into the image.
        A declared signature wins over inference. */
-    e->descriptor = declared != UINT32_MAX
-                        ? declared
-                        : type_records_export(records, &f, f.entry, t,
-                                              s ? s->declaration : NULL);
+    e->descriptor =
+        declared != UINT32_MAX
+            ? declared
+            : type_records_export(records, &f, f.entry, t, s ? s->declaration : NULL);
     free(name);
   }
   /* A package compiled from source is not the entry, yet its exports are
@@ -2333,8 +2336,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
     }
     ZxModule *zm = &p->modules[sm->index];
     if (sm->c99 && ((C99 *)sm->c99)->type_source) {
-      type_records_source(records, &f, sm,
-                        ((C99 *)sm->c99)->type_source);
+      type_records_source(records, &f, sm, ((C99 *)sm->c99)->type_source);
     }
     if (sm->c99 && ((C99 *)sm->c99)->declared_public) {
       type_records_c99(records, &f, sm, sm->c99);
@@ -2348,8 +2350,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
         uint32_t declared = type_records_signature(records, name);
         e->descriptor = declared != UINT32_MAX
                             ? declared
-                            : type_records_export(records, &f, sm, t,
-                                                  s->declaration);
+                            : type_records_export(records, &f, sm, t, s->declaration);
       }
       free(name);
     }

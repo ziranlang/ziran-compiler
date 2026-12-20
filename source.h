@@ -283,7 +283,7 @@ struct Symbol {
   Symbol *next, *alias, *bucket_next;
   SourceModule *module, *namespace_module;
   int slot, builtin, is_type, checking, optional, numeric_key;
-  int written; /* The module tree assigns this binding somewhere. */
+  int written;            /* The module tree assigns this binding somewhere. */
   uint32_t lexical_ready; /* Standalone JS cycles read this before a lexical slot. */
   uint32_t script_initializer; /* Separate from assignment for script let/const. */
 };
