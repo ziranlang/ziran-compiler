@@ -5,6 +5,7 @@
 #include "../../zx/ops01.h"
 #include "../core/frontend.h"
 #include "../driver/web/resource_mime.h"
+#include "../frontends/typescript/namespace.h"
 #include "../frontends/typescript/parser.h"
 #include <math.h>
 #include <stdlib.h>
@@ -3821,6 +3822,11 @@ static void mark_writes(Node *node) {
 
 void frontend_lower(Frontend *frontend, SourceModule *module) {
   Function f;
+  if (module->linked_target || module->script_entry || module->dynamic_target ||
+      javascript_namespace_source(module->path)) {
+    ZxProgram *program = &frontend->runtime->program;
+    javascript_namespace_order(&program->modules[module->index], program->strings);
+  }
   mark_writes(module->tree);
   start(&f, frontend, module, NULL, "<init>", 0);
   frontend->runtime->program.modules[module->index].init = f.index;
