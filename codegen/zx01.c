@@ -2158,6 +2158,56 @@ static void free_pruned_program(PrunedProgram *owned) {
   free(owned);
 }
 
+/* Resource indices and MIME metadata belong to the Resources table. Only
+ * the exact, unpadded payload participates in Bytes interning. */
+static uint32_t *emit_payloads(Graph *g, const ZxProgram *p) {
+  uint32_t count = p->resource_count;
+  size_t table = g->size;
+  push(g, 0);
+  if (!count) {
+    return NULL;
+  }
+  uint32_t *payload = slots(count), *heads = slots(count), *next = slots(count);
+  for (uint32_t i = 0; i < count; i++) {
+    const ZxResource *r = &p->resources[i];
+    if (r->length > UINT32_MAX) {
+      zx_error("ZX01 resource too large");
+    }
+    /* Sample for bucket selection only, as in the linker. */
+    uint32_t hash = (uint32_t)r->length;
+    for (uint64_t j = 0, step = r->length / 32 + 1; j < r->length; j += step) {
+      hash = (hash ^ r->bytes[j]) * 16777619u;
+    }
+    uint32_t bucket = hash % count, slot = heads[bucket];
+    while (slot) {
+      const ZxResource *other = &p->resources[slot - 1];
+      if (other->length == r->length &&
+          (!r->length || !memcmp(other->bytes, r->bytes, r->length))) {
+        break;
+      }
+      slot = next[slot - 1];
+    }
+    if (slot) {
+      payload[i] = payload[slot - 1];
+      continue;
+    }
+    next[i] = heads[bucket];
+    heads[bucket] = i + 1;
+    payload[i] = g->words[table]++;
+    push(g, r->length);
+    for (size_t j = 0; j < r->length; j += 4) {
+      uint32_t bits = 0;
+      for (size_t k = 0; k < 4 && j + k < r->length; k++) {
+        bits |= (uint32_t)r->bytes[j + k] << (8 * k);
+      }
+      push(g, bits);
+    }
+  }
+  free(next);
+  free(heads);
+  return payload;
+}
+
 CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue android) {
   PrunedProgram *pruned = prune_program(p);
   if (pruned) {
@@ -2261,21 +2311,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     }
     mime[i] = j < i ? mime[j] : intern_ascii(g, p, p->resources[i].mime, table);
   }
-  push(g, p->resource_count);
-  for (uint32_t i = 0; i < p->resource_count; i++) {
-    const ZxResource *r = &p->resources[i];
-    if (r->length > UINT32_MAX) {
-      zx_error("ZX01 resource too large");
-    }
-    push(g, r->length);
-    for (size_t j = 0; j < r->length; j += 4) {
-      uint32_t bits = 0;
-      for (size_t k = 0; k < 4 && j + k < r->length; k++) {
-        bits |= (uint32_t)r->bytes[j + k] << (8 * k);
-      }
-      push(g, bits);
-    }
-  }
+  uint32_t *payload = emit_payloads(g, p);
   uint32_t packed = NONE;
   size_t sig_count = g->size;
   push(g, 0);
@@ -2472,8 +2508,9 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   push(g, p->resource_count);
   for (uint32_t i = 0; i < p->resource_count; i++) {
     push(g, mime[i]);
-    push(g, i);
+    push(g, payload[i]);
   }
+  free(payload);
   free(mime);
   push(g, p->root);
   push(g, p->entry);

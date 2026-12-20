@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Share identical ZX01 resource payloads across MIME types while preserving
+  each resource record and its original data.
+
 - Select fiber and context sources through SDK mounts for Lua builds. Keep
   runtime sources out of the provider’s compiler dependency list.
 
