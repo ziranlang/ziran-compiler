@@ -2257,7 +2257,8 @@ static uint32_t expression(Function *f, Node *n) {
     uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
     return TEMP(f, CALL, get, string(f, "ProxyConstructor"));
   }
-  if (replaceable_static_method(n, built) && frontend_javascript(f->module)) {
+  if (frontend_object_method(built) ||
+      (replaceable_static_method(n, built) && frontend_javascript(f->module))) {
     return member_read(f, n, expression(f, n->a));
   }
   if (built == ZX_BUILTIN_DATE && frontend_javascript(f->module) &&
@@ -2628,7 +2629,8 @@ static uint32_t expression(Function *f, Node *n) {
                                     : TEMP(f, VALUE_SERVICE, key);
     }
     Words args = {0};
-    if (replaceable_static_method(n->a, id) && frontend_javascript(f->module) &&
+    if ((frontend_object_method(id) ||
+         (replaceable_static_method(n->a, id) && frontend_javascript(f->module))) &&
         !(n->flags & F_CONSTRUCT)) {
       return call_member(f, n, expression(f, n->a->a), NULL);
     }
@@ -3841,6 +3843,20 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   mark_writes(module->tree);
   start(&f, frontend, module, NULL, "<init>", 0);
   frontend->runtime->program.modules[module->index].init = f.index;
+  if (module->javascript_object) {
+    SourceModule *library = module->javascript_object;
+    Symbol *install = frontend_find(library->scope, "installObject", 0);
+    if (!install) {
+      source_error(&module->source, 0, "ECMAScript Object adapter has no installer");
+    }
+    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
+    uint32_t object = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT);
+    uint32_t descriptor = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t key = TEMP(&f, CALL, symbols, string(&f, "iterator"));
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    TEMP(&f, CALL, function, object, descriptor, key, primitive);
+  }
   if (module->javascript_math) {
     SourceModule *library = module->javascript_math;
     Symbol *install = frontend_find(library->scope, "installMath", 0);

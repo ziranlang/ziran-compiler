@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Link Object methods through ziran/javascript/object and preserve live
+  property reads in JS and TS. Add non-constructible bound C callbacks.
 - Link ECMAScript Math through its explicit compatibility module, preserving
   typed calls, shadowing and shared identities across package and cyclic imports.
   Retain script execution dependencies and descriptors when packaging websites.

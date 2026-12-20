@@ -49,11 +49,14 @@ enum {
   HELPER_VALUE_CALLBACK,
   HELPER_VALUE_PARTIAL,
   HELPER_VALUE_FORWARD,
+  HELPER_BIND_METHOD,
+  HELPER_METHOD,
   HELPER_COUNT
 };
 
 static const char *const helper_names[HELPER_COUNT] = {
-    "__c_value_bind", "__c_value_callback", "__c_value_partial", "__c_value_forward"};
+    "__c_value_bind",    "__c_value_callback", "__c_value_partial",
+    "__c_value_forward", "__c_bind_method",    "<lambda>"};
 
 typedef struct {
   uint32_t *data;
@@ -1061,6 +1064,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"method3", 5},
                     {"less_equal", 2},
                     {"bind", 2},
+                    {"bind_method", 2},
                     {"partial", 2},
                     {"value_service", 1},
                     {"native", 1},
@@ -1254,6 +1258,8 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     result = TEMP(e, CALL, constructor, number(e, kind), number(e, ZX_TA_NEW), a);
   } else if (!strcmp(op, "partial")) {
     result = helper_call(e, HELPER_VALUE_PARTIAL, args.data, args.count);
+  } else if (!strcmp(op, "bind_method")) {
+    result = helper_call(e, HELPER_BIND_METHOD, args.data, args.count);
   } else if (!strcmp(op, "bind")) {
     result = helper_call(e, HELPER_VALUE_BIND, args.data, args.count);
   } else if (!strcmp(op, "json_parse_safe") || !strcmp(op, "json_stringify")) {
@@ -3128,7 +3134,8 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   uint32_t current = TEMP(&e, GLOBAL_GET, module, SLOT_STATIC_BLOCK);
   uint32_t missing = typed_compare(&e, ZX01_I32, 0, current, linear_word_const(&e, 0));
   uint32_t ready = EMIT(&e, BRANCH, missing, 0);
-  static const int helpers[] = {HELPER_VALUE_BIND, HELPER_VALUE_PARTIAL};
+  static const int helpers[] = {HELPER_VALUE_BIND, HELPER_VALUE_PARTIAL,
+                                HELPER_BIND_METHOD};
   for (size_t i = 0; i < sizeof helpers / sizeof *helpers; i++) {
     uint32_t closure = TEMP(&e, CLOSURE, c->function_base + (uint32_t)helpers[i]);
     EMIT(&e, GLOBAL_SET, module, SLOT_HELPERS + (uint32_t)helpers[i], closure);
@@ -3589,20 +3596,23 @@ static void helper_end(Helper *h) {
 static void emit_helper(CModule *m, int helper, uint32_t index) {
   Helper h;
   switch (helper) {
+  case HELPER_BIND_METHOD:
   case HELPER_VALUE_BIND:
   case HELPER_VALUE_PARTIAL: {
     static const unsigned char any_two[] = {255, 255};
     helper_begin(&h, m, index, helper, 2, any_two);
     uint32_t function = TEMP(&h.e, CELL_LOCAL, 0);
     uint32_t context = TEMP(&h.e, CELL_LOCAL, 1);
-    unsigned body =
-        helper == HELPER_VALUE_BIND ? HELPER_VALUE_CALLBACK : HELPER_VALUE_FORWARD;
+    unsigned body = helper == HELPER_BIND_METHOD  ? HELPER_METHOD
+                    : helper == HELPER_VALUE_BIND ? HELPER_VALUE_CALLBACK
+                                                  : HELPER_VALUE_FORWARD;
     uint32_t callback =
         TEMP(&h.e, CLOSURE, m->c->function_base + body, function, context);
     EMIT(&h.e, RETURN, callback);
     break;
   }
   case HELPER_VALUE_FORWARD:
+  case HELPER_METHOD:
   case HELPER_VALUE_CALLBACK: {
     helper_begin(&h, m, index, helper, 0, NULL);
     output(&h.e)->captures = 2;

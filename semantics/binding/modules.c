@@ -1398,13 +1398,15 @@ static Type *exported_constructor_type(Frontend *f, C99 *c, const char *op,
 }
 
 /* Binding selects a real package dependency, including namespace aliases and
- * computed Math method reads. Type-only mentions and shadowed names add none. */
-static void require_javascript_math(Frontend *f, SourceModule *m, Scope *builtins) {
+ * computed method reads. Type-only mentions and shadowed names add none. */
+static void require_javascript_library(Frontend *f, SourceModule *m, Scope *builtins,
+                                       SourceModule **dependency, const char *entry) {
   const char *path = m->path;
-  if (!m->needs_javascript_math || m->javascript_math ||
-      !(ends(path, ".ts") || ends(path, ".tsx") || ends(path, ".js") ||
-        ends(path, ".mjs") || ends(path, ".jsx") || ends(path, ".html") ||
-        ends(path, ".htm"))) {
+  /* Python templates also reference ECMAScript Object statics. */
+  int template_object = ends(path, ".py") && dependency == &m->javascript_object;
+  if (*dependency || !(template_object || ends(path, ".ts") || ends(path, ".tsx") ||
+                       ends(path, ".js") || ends(path, ".mjs") || ends(path, ".jsx") ||
+                       ends(path, ".html") || ends(path, ".htm"))) {
     return;
   }
   const char *root =
@@ -1412,14 +1414,16 @@ static void require_javascript_math(Frontend *f, SourceModule *m, Scope *builtin
   if (!root || !*root) {
     source_error(&m->source, 0, "ECMAScript compatibility imports require ZIRAN_ROOT");
   }
-  const char *suffix = "/modules/javascript/math.c";
-  char *library = source_alloc(&f->arena, strlen(root) + strlen(suffix) + 1);
-  sprintf(library, "%s%s", root, suffix);
-  m->javascript_math = load_module(f, library, builtins, 1, NULL);
+  char *library =
+      source_alloc(&f->arena, strlen(root) + strlen(entry) + sizeof "/modules/.c");
+  sprintf(library, "%s/modules/%s.c", root, entry);
+  *dependency = load_module(f, library, builtins, 1, NULL);
   /* Keep the public edge: external-library builds must declare the shared
    * dependency instead of embedding an indirect private source file. */
   Node *import = source_node(&m->source, N_IMPORT, 0);
-  import->text = "ziran/javascript/math";
+  char *identity = source_alloc(&f->arena, strlen(entry) + sizeof "ziran/");
+  sprintf(identity, "ziran/%s", entry);
+  import->text = identity;
   import->a = source_node(&m->source, N_STRING, 0);
   import->a->text = library;
   import->next = m->tree->items;
@@ -1563,7 +1567,7 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
       Type *t = NULL;
       if (value && value->kind == CX_CALL && value->a->kind == CX_NAME) {
         const char *op = value->a->text;
-        if (!strcmp(op, "__zxv_bind")) {
+        if (!strcmp(op, "__zxv_bind") || !strcmp(op, "__zxv_bind_method")) {
           takes_arguments = 1;
           value = value->args;
         } else if (!strcmp(op, "__zxv_callback")) {
@@ -1904,7 +1908,14 @@ imports:
   }
   if (runtime) {
     frontend_bind(f, m);
-    require_javascript_math(f, m, builtins);
+    if (m->needs_javascript_math) {
+      require_javascript_library(f, m, builtins, &m->javascript_math,
+                                 "javascript/math");
+    }
+    if (m->needs_javascript_object) {
+      require_javascript_library(f, m, builtins, &m->javascript_object,
+                                 "javascript/object");
+    }
     if (m->index < 0) {
       append_module(f, m);
     }

@@ -5106,8 +5106,8 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_REFLECT_DELETE:
   case ZX_BUILTIN_REFLECT_PREVENT:
   case ZX_BUILTIN_REFLECT_EXTENSIBLE:
-  case ZX_BUILTIN_OBJECT_IS:
-  case ZX_BUILTIN_OBJECT_HAS_OWN:
+  case FRONTEND_IS:
+  case FRONTEND_HAS_OWN:
     return frontend_primitive(f, ZX_BOOLEAN);
   case ZX_BUILTIN_OBJECT_NAMES:
     return array(f, frontend_primitive(f, ZX_STRING));
@@ -5146,7 +5146,7 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     property(f, pair, "1", item, 0);
     return array(f, pair);
   }
-  case ZX_BUILTIN_OBJECT_FROM_ENTRIES: {
+  case FRONTEND_FROM_ENTRIES: {
     Type *source = args ? frontend_infer(f, scope, args) : NULL;
     Type *entry = source ? frontend_from_element(f, source) : NULL;
     Type *record = frontend_primitive(f, ZX_OBJECT);
@@ -5448,9 +5448,9 @@ int frontend_builtin(Node *n) {
         {"Object", "values", ZX_BUILTIN_OBJECT_VALUES},
         {"Object", "getOwnPropertyNames", ZX_BUILTIN_OBJECT_NAMES},
         {"Object", "entries", ZX_BUILTIN_OBJECT_ENTRIES},
-        {"Object", "fromEntries", ZX_BUILTIN_OBJECT_FROM_ENTRIES},
-        {"Object", "is", ZX_BUILTIN_OBJECT_IS},
-        {"Object", "hasOwn", ZX_BUILTIN_OBJECT_HAS_OWN},
+        {"Object", "fromEntries", FRONTEND_FROM_ENTRIES},
+        {"Object", "is", FRONTEND_IS},
+        {"Object", "hasOwn", FRONTEND_HAS_OWN},
         {"Object", "groupBy", ZX_BUILTIN_OBJECT_GROUP_BY},
         {"Object", "assign", ZX_BUILTIN_OBJECT_ASSIGN},
         {"Object", "getOwnPropertyDescriptor", ZX_BUILTIN_OBJECT_DESCRIPTOR},
@@ -5554,12 +5554,15 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
   if (id == 18) { // Date.now can be passed as a zero-argument initializer.
     return library_function(f, frontend_primitive(f, ZX_NUMBER), 0, NULL, NULL, NULL);
   }
-  if (id >= ZX_BUILTIN_OBJECT_VALUES && id <= ZX_BUILTIN_OBJECT_ASSIGN) {
+  if (frontend_object_method(id) ||
+      (id >= ZX_BUILTIN_OBJECT_VALUES && id <= ZX_BUILTIN_OBJECT_ASSIGN)) {
     Type *arg = frontend_primitive(f, TYPE_UNKNOWN);
-    return library_function(
-        f, builtin_result(f, id, NULL, NULL),
-        id >= ZX_BUILTIN_OBJECT_IS && id != ZX_BUILTIN_OBJECT_ASSIGN ? 2 : 1, arg, arg,
-        NULL);
+    return library_function(f, builtin_result(f, id, NULL, NULL),
+                            id == FRONTEND_IS || id == FRONTEND_HAS_OWN ||
+                                    id == ZX_BUILTIN_OBJECT_GROUP_BY
+                                ? 2
+                                : 1,
+                            arg, arg, NULL);
   }
   if (id == ZX_BUILTIN_IS_ERROR) {
     return library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1,

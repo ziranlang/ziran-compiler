@@ -17,34 +17,39 @@ static void declare_global(Frontend *f, SourceModule *m, Symbol *s) {
   s->slot = module_slot(f, m);
 }
 
-static void require_math(SourceModule *m, Symbol *symbol) {
+static void require_namespace(SourceModule *m, Symbol *symbol) {
   Symbol *resolved = frontend_resolve(symbol);
   if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
     m->needs_javascript_math = 1;
+  } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Object")) {
+    m->needs_javascript_object = 1;
   }
 }
 
 /* The intrinsic property still resolves through the global binding. A local
- * Math name must not shadow globalThis.Math, and a local globalThis must not
- * select the compatibility module. Resolve before web-script name rewriting. */
-static int bind_math_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
+ * name must not shadow globalThis.Math or globalThis.Object, and a local globalThis
+ * must not select the compatibility module. Resolve before web-script name rewriting.
+ */
+static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
   Node *base = frontend_reference(n->a);
-  const char *key = n->kind == N_GET ? n->text
-                    : n->b && n->b->kind == N_STRING && n->b->text_length == 4
-                        ? n->b->text
-                        : NULL;
+  const char *key =
+      n->kind == N_GET ? n->text
+      : n->b && n->b->kind == N_STRING && n->b->text_length == strlen(n->b->text)
+          ? n->b->text
+          : NULL;
   Symbol *global = base && base->kind == N_NAME
                        ? frontend_resolve(frontend_find(scope, base->text, 0))
                        : NULL;
   if (!global || global->builtin != FRONTEND_WINDOW_MEMBER ||
-      strcmp(global->name, "globalThis") || !key || strcmp(key, "Math")) {
+      strcmp(global->name, "globalThis") || !key ||
+      (strcmp(key, "Math") && strcmp(key, "Object"))) {
     return 0;
   }
   n->kind = N_NAME;
-  n->text = "Math";
+  n->text = key;
   n->a = n->b = NULL;
-  n->symbol = frontend_find(f->builtins, "Math", 0);
-  require_math(m, n->symbol);
+  n->symbol = frontend_find(f->builtins, key, 0);
+  require_namespace(m, n->symbol);
   return 1;
 }
 
@@ -76,7 +81,7 @@ static void writable_global(Frontend *f, SourceModule *m, Scope *scope, Node *ta
   if (!original || original->scope != f->builtins) {
     return;
   }
-  require_math(m, original);
+  require_namespace(m, original);
   Node *value = source_node(target->source, N_NAME, target->start);
   value->text = target->text;
   value->symbol = original;
@@ -1461,7 +1466,15 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
     return;
   case N_GET:
   case N_INDEX:
-    if (bind_math_namespace(f, m, scope, n)) {
+    /* The intrinsic also escapes through a prototype's constructor, even
+     * when no lexical Object reference appears in this module. */
+    if ((n->kind == N_GET && !strcmp(n->text, "constructor")) ||
+        (n->kind == N_INDEX && n->b &&
+         (n->b->kind == N_STRING ? !strcmp(n->b->text, "constructor")
+                                 : n->b->kind != N_NUMBER))) {
+      m->needs_javascript_object = 1;
+    }
+    if (bind_global_namespace(f, m, scope, n)) {
       return;
     }
     if (n->kind == N_GET && m->script && !strcmp(n->text, "meta") &&
@@ -1523,7 +1536,7 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
       return;
     }
     n->symbol = frontend_find(scope, n->text, 0);
-    require_math(m, n->symbol);
+    require_namespace(m, n->symbol);
     if (n->symbol && n->symbol->declaration && n->symbol->declaration->kind == N_GET &&
         (n->symbol->declaration->flags & F_NAMESPACE)) {
       Node *receiver = n->symbol->declaration->a;

@@ -3392,14 +3392,14 @@ static Type *call(Check *c, Node *n, Type *context) {
     case ZX_BUILTIN_OBJECT_ASSIGN:
       min = 1;
       break;
-    case ZX_BUILTIN_OBJECT_IS:
-    case ZX_BUILTIN_OBJECT_HAS_OWN:
+    case FRONTEND_IS:
+    case FRONTEND_HAS_OWN:
       min = max = 2;
       break;
     case ZX_BUILTIN_OBJECT_VALUES:
     case ZX_BUILTIN_OBJECT_NAMES:
     case ZX_BUILTIN_OBJECT_ENTRIES:
-    case ZX_BUILTIN_OBJECT_FROM_ENTRIES:
+    case FRONTEND_FROM_ENTRIES:
     case ZX_BUILTIN_OBJECT_SYMBOLS:
     case ZX_BUILTIN_IS_ERROR:
     case ZX_BUILTIN_GET_PROTOTYPE_OF:
@@ -3500,7 +3500,7 @@ static Type *call(Check *c, Node *n, Type *context) {
         continue;
       }
       Type *hint = expected;
-      if (id == ZX_BUILTIN_OBJECT_FROM_ENTRIES) {
+      if (id == FRONTEND_FROM_ENTRIES) {
         Type *item = context && context->kind == ZX_OBJECT ? context->element : NULL;
         hint = entry_context(c, a, NULL, item);
       }

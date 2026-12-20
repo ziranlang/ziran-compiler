@@ -162,6 +162,16 @@ def main():
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if not rejected.returncode:
                 raise AssertionError("runner accepted truncated image")
+            object_source = stage / "object-smoke.mjs"
+            shutil.copyfile(compiler / "tools/object-smoke.mjs", object_source)
+            object_image = output / "object-smoke.zx"
+            run([str(executable), "encode", str(object_source), "-o", str(object_image)], env=env)
+            run([str(validator), str(object_image)])
+            object_output = subprocess.check_output([str(runner), str(object_image)], env=env, text=True)
+            if object_output != "object-adapter 43\n":
+                raise AssertionError(repr(object_output))
+            result.update(object_image_sha256=hashlib.sha256(object_image.read_bytes()).hexdigest(),
+                          object_saved_image_output=object_output.strip())
             math_source = stage / "math-smoke.ts"
             math_source.write_text('import { print } from "ziran";\n'
                                    'const namespace = Math;\n'
