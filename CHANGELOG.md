@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Share up to eight repeated numeric constants per function across reachable
+  blocks. Keep exact scalar types and bits in the existing ZX01 encoding.
+
 - Use the runtime’s shared numeric input counts for call checks and
   inferred signatures instead of separate Math selector ranges.
 

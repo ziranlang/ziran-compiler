@@ -183,6 +183,9 @@ def main():
                  "-Werror", "-Isrc", "tests/wire-framing.c", "-o", str(validator)],
                 cwd=spec_stage)
             run([str(validator), str(image)])
+            run(["python3", str(compiler / "tools/entry-constants.py"),
+                 str(executable), str(runner)], cwd=stage, env=env)
+            result["entry_constants_checked"] = True
             java_checks = java.load_checks()
             result["java_interoperability"] = java_checks.verify(
                 executable, runner, validator, compiler / "frontends/java", output, env)

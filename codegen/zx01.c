@@ -84,6 +84,14 @@ typedef struct {
   uint32_t offset, value, hash;
 } Expression;
 
+/* Entry definitions occupy a frame slot for the entire call. Bound the
+ * extra slots even in functions with thousands of distinct literals. */
+enum { ENTRY_CONSTANTS = 8 };
+
+typedef struct {
+  uint32_t type, low, high, block;
+} Literal;
+
 typedef struct {
   Graph *out;
   Linkage *link;
@@ -99,6 +107,8 @@ typedef struct {
   size_t width;
   size_t instructions;
   int init, pack;
+  Literal constants[ENTRY_CONSTANTS];
+  uint32_t constant_base, constant_count;
   Expression *expressions;
   size_t expression_capacity, expression_count, expression_block;
   WordRanges ranges;
@@ -181,11 +191,36 @@ static void grow_expressions(Lower *l) {
   l->expression_capacity = capacity;
 }
 
+static int compare_literal(const void *left, const void *right) {
+  const Literal *a = left, *b = right;
+  if (a->type != b->type) {
+    return a->type < b->type ? -1 : 1;
+  }
+  if (a->low != b->low) {
+    return a->low < b->low ? -1 : 1;
+  }
+  if (a->high != b->high) {
+    return a->high < b->high ? -1 : 1;
+  }
+  return (a->block > b->block) - (a->block < b->block);
+}
+
+static int same_literal(const Literal *a, uint32_t type, uint32_t low, uint32_t high) {
+  return a->type == type && a->low == low && a->high == high;
+}
+
 static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
                             const uint32_t *words) {
   Graph *g = l->out;
   if (op > UINT8_MAX || type > UINT8_MAX || n > UINT32_MAX / 4 - 2) {
     zx_error("ZX01 instruction too large");
+  }
+  if (op == ZX01_CONST) {
+    for (uint32_t i = 0; i < l->constant_count; i++) {
+      if (same_literal(&l->constants[i], type, words[0], n == 2 ? words[1] : 0)) {
+        return l->constant_base + i;
+      }
+    }
   }
   uint32_t header = zx_instruction_header(op, type, (uint32_t)n);
   size_t prefix = 1 + (n >= UINT16_MAX);
@@ -1217,6 +1252,84 @@ static uint32_t numeric_binary(Lower *l, uint32_t op, uint32_t x, uint32_t y) {
 
 #include "inline_number.h"
 
+/* The entry dominates every use. Count distinct reachable blocks because
+ * instruction() already shares exact literals inside a block. Compare the
+ * wire words, preserving signed zero, NaN payloads and scalar widths. */
+static void share_constants(Lower *l) {
+  const ZxFunction *f = l->fn;
+  size_t count = 0;
+  for (uint32_t i = 0; i < f->length; ++i) {
+    uint32_t op = f->code[i].op;
+    count += l->blocks[i] && (op == ZX_OP_TYPED_CONST || op == ZX_OP_NUMBER);
+  }
+  if (count < 3) {
+    return;
+  }
+  Literal *items = calloc(count, sizeof *items);
+  if (!items) {
+    zx_error("out of memory");
+  }
+  uint32_t block = 0;
+  size_t used = 0;
+  for (uint32_t i = 0; i < f->length; ++i) {
+    if (!l->blocks[i]) {
+      continue;
+    }
+    if (l->blocks[i] != NONE) {
+      block = l->blocks[i];
+    }
+    const ZxInstruction *op = &f->code[i];
+    const uint32_t *a = op->args;
+    if (op->op == ZX_OP_NUMBER) {
+      items[used++] = (Literal){ZX01_F64, a[1], a[2], block};
+    } else if (op->op == ZX_OP_TYPED_CONST) {
+      int wide = a[1] == ZX01_I64 || a[1] == ZX01_F64;
+      items[used++] = (Literal){a[1], a[2], wide ? a[3] : 0, block};
+    }
+  }
+  qsort(items, used, sizeof *items, compare_literal);
+  /* Require three blocks to amortize the unconditional load. Rank by wire
+   * words saved, breaking ties in the sorted literal order. */
+  uint32_t scores[ENTRY_CONSTANTS] = {0}, selected = 0;
+  for (size_t i = 0; i < used;) {
+    Literal item = items[i++];
+    uint32_t blocks = 1;
+    while (i < used && same_literal(&items[i], item.type, item.low, item.high)) {
+      blocks += items[i].block != items[i - 1].block;
+      ++i;
+    }
+    if (blocks < 3) {
+      continue;
+    }
+    uint32_t score =
+        (blocks - 1) * (item.type == ZX01_I64 || item.type == ZX01_F64 ? 3 : 2);
+    uint32_t at = 0;
+    while (at < selected && scores[at] >= score) {
+      ++at;
+    }
+    if (at < ENTRY_CONSTANTS) {
+      if (selected < ENTRY_CONSTANTS) {
+        ++selected;
+      }
+      for (uint32_t j = selected - 1; j > at; --j) {
+        scores[j] = scores[j - 1];
+        l->constants[j] = l->constants[j - 1];
+      }
+      scores[at] = score;
+      l->constants[at] = item;
+    }
+  }
+  free(items);
+  l->constant_base = l->next;
+  for (uint32_t i = 0; i < selected; ++i) {
+    Literal item = l->constants[i];
+    uint32_t words[] = {item.low, item.high};
+    instruction(l, ZX01_CONST, item.type,
+                item.type == ZX01_I64 || item.type == ZX01_F64 ? 2 : 1, words);
+  }
+  l->constant_count = selected;
+}
+
 static void lower_function(Lower *l) {
   uint32_t inline_budget = INLINE_BUDGET;
   const ZxFunction *source = l->fn;
@@ -1300,6 +1413,7 @@ static void lower_function(Lower *l) {
   if (f->debug_info) {
     instruction(l, ZX01_DEBUG_INFO, ZX01_VOID, f->debug_info_count, f->debug_info);
   }
+  share_constants(l);
   l->nil = instruction(l, ZX01_UNDEFINED, ZX01_DYN, 0, NULL);
   for (uint32_t i = 0; i < f->locals; i++) {
     uint32_t arg = i < f->arity ? i : l->nil;
