@@ -205,6 +205,21 @@ def main():
                 raise AssertionError(repr(object_output))
             result.update(object_image_sha256=hashlib.sha256(object_image.read_bytes()).hexdigest(),
                           object_saved_image_output=object_output.strip())
+            alias_source = stage / "object-alias.ts"
+            shutil.copyfile(compiler / "tools/object-alias.ts", alias_source)
+            alias_image = output / "object-alias.zx"
+            run([str(executable), "encode", str(alias_source), "-o", str(alias_image)], env=env)
+            run([str(validator), str(alias_image)])
+            alias_output = subprocess.check_output([str(runner), str(alias_image)], env=env, text=True)
+            if alias_output != "object-alias 43\n":
+                raise AssertionError(repr(alias_output))
+            for receiver in ("Object", "ctor"):
+                alias_source.write_text(f'const ctor = Object; const bad = {receiver}.noSuchStatic;\n')
+                invalid = subprocess.run([str(executable), "check", str(alias_source)], env=env,
+                                         capture_output=True, text=True)
+                if not invalid.returncode or 'TS2339' not in invalid.stderr or 'noSuchStatic' not in invalid.stderr:
+                    raise AssertionError((invalid.stdout, invalid.stderr))
+            result.update(object_alias_output=alias_output.strip(), object_invalid_member_rejected=True)
             math_source = stage / "math-smoke.ts"
             math_source.write_text('import { print } from "ziran";\n'
                                    'const namespace = Math;\n'

@@ -5294,6 +5294,52 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   }
 }
 
+/* Direct calls and first-class reads share the same Object member set. */
+static const struct {
+  const char *name;
+  int id, required, arity;
+} object_methods[] = {
+    {"assign", ZX_BUILTIN_OBJECT_ASSIGN, 1, 2},
+    {"create", ZX_BUILTIN_OBJECT_CREATE, 1, 2},
+    {"defineProperties", ZX_BUILTIN_OBJECT_DEFINE_MANY, 2, 2},
+    {"defineProperty", ZX_BUILTIN_OBJECT_DEFINE, 3, 3},
+    {"entries", ZX_BUILTIN_OBJECT_ENTRIES, 1, 1},
+    {"freeze", ZX_BUILTIN_OBJECT_FREEZE, 1, 1},
+    {"fromEntries", FRONTEND_FROM_ENTRIES, 1, 1},
+    {"getOwnPropertyDescriptor", ZX_BUILTIN_OBJECT_DESCRIPTOR, 2, 2},
+    {"getOwnPropertyDescriptors", ZX_BUILTIN_OBJECT_DESCRIPTORS, 1, 1},
+    {"getOwnPropertyNames", ZX_BUILTIN_OBJECT_NAMES, 1, 1},
+    {"getOwnPropertySymbols", ZX_BUILTIN_OBJECT_SYMBOLS, 1, 1},
+    {"getPrototypeOf", ZX_BUILTIN_GET_PROTOTYPE_OF, 1, 1},
+    {"groupBy", ZX_BUILTIN_OBJECT_GROUP_BY, 2, 2},
+    {"hasOwn", FRONTEND_HAS_OWN, 2, 2},
+    {"is", FRONTEND_IS, 2, 2},
+    {"isExtensible", ZX_BUILTIN_OBJECT_EXTENSIBLE, 1, 1},
+    {"isFrozen", ZX_BUILTIN_OBJECT_FROZEN, 1, 1},
+    {"isSealed", ZX_BUILTIN_OBJECT_SEALED, 1, 1},
+    {"keys", 21, 1, 1},
+    {"preventExtensions", ZX_BUILTIN_OBJECT_PREVENT, 1, 1},
+    {"seal", ZX_BUILTIN_OBJECT_SEAL, 1, 1},
+    {"setPrototypeOf", ZX_BUILTIN_OBJECT_SET_PROTOTYPE, 2, 2},
+    {"values", ZX_BUILTIN_OBJECT_VALUES, 1, 1},
+};
+
+static Type *object_constructor_type(Frontend *f) {
+  Type *arg = frontend_primitive(f, TYPE_UNKNOWN);
+  Type *object = frontend_primitive(f, ZX_OBJECT);
+  Type *ctor = library_function(f, object, 0, arg, NULL, NULL);
+  property(f, ctor, "prototype", object, 0);
+  for (size_t i = 0; i < sizeof object_methods / sizeof *object_methods; i++) {
+    int id = object_methods[i].id, arity = object_methods[i].arity;
+    Type *fn = library_function(f, builtin_result(f, id, NULL, NULL),
+                                object_methods[i].required, arg,
+                                arity >= 2 ? arg : NULL, arity >= 3 ? arg : NULL);
+    fn->rest = id == ZX_BUILTIN_OBJECT_ASSIGN;
+    property(f, ctor, object_methods[i].name, fn, 0);
+  }
+  return ctor;
+}
+
 int frontend_builtin(Node *n) {
   if (!n) {
     return -1;
@@ -5356,6 +5402,15 @@ int frontend_builtin(Node *n) {
     if (!s ||
         (s->builtin != -2 && s->builtin != 2 && s->builtin != ZX_BUILTIN_NUMBER &&
          !(s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Reflect")))) {
+      return -1;
+    }
+
+    if (!strcmp(s->name, "Object")) {
+      for (size_t i = 0; i < sizeof object_methods / sizeof *object_methods; i++) {
+        if (!strcmp(n->text, object_methods[i].name)) {
+          return object_methods[i].id;
+        }
+      }
       return -1;
     }
 
@@ -5429,8 +5484,6 @@ int frontend_builtin(Node *n) {
         {"Iterator", "from", ZX_BUILTIN_ITERATOR_FROM},
         {"Symbol", "for", ZX_BUILTIN_SYMBOL_FOR},
         {"Symbol", "keyFor", ZX_BUILTIN_SYMBOL_KEY_FOR},
-        {"Object", "getOwnPropertySymbols", ZX_BUILTIN_OBJECT_SYMBOLS},
-        {"Object", "getPrototypeOf", ZX_BUILTIN_GET_PROTOTYPE_OF},
         {"Promise", "all", ZX_BUILTIN_PROMISE_ALL},
         {"Promise", "allSettled", ZX_BUILTIN_PROMISE_ALL_SETTLED},
         {"Promise", "any", ZX_BUILTIN_PROMISE_ANY},
@@ -5445,26 +5498,6 @@ int frontend_builtin(Node *n) {
         {"Array", "isArray", 20},
         {"Array", "from", ZX_BUILTIN_ARRAY_FROM},
         {"Array", "of", ZX_BUILTIN_ARRAY_OF},
-        {"Object", "values", ZX_BUILTIN_OBJECT_VALUES},
-        {"Object", "getOwnPropertyNames", ZX_BUILTIN_OBJECT_NAMES},
-        {"Object", "entries", ZX_BUILTIN_OBJECT_ENTRIES},
-        {"Object", "fromEntries", FRONTEND_FROM_ENTRIES},
-        {"Object", "is", FRONTEND_IS},
-        {"Object", "hasOwn", FRONTEND_HAS_OWN},
-        {"Object", "groupBy", ZX_BUILTIN_OBJECT_GROUP_BY},
-        {"Object", "assign", ZX_BUILTIN_OBJECT_ASSIGN},
-        {"Object", "getOwnPropertyDescriptor", ZX_BUILTIN_OBJECT_DESCRIPTOR},
-        {"Object", "getOwnPropertyDescriptors", ZX_BUILTIN_OBJECT_DESCRIPTORS},
-        {"Object", "create", ZX_BUILTIN_OBJECT_CREATE},
-        {"Object", "defineProperty", ZX_BUILTIN_OBJECT_DEFINE},
-        {"Object", "defineProperties", ZX_BUILTIN_OBJECT_DEFINE_MANY},
-        {"Object", "freeze", ZX_BUILTIN_OBJECT_FREEZE},
-        {"Object", "seal", ZX_BUILTIN_OBJECT_SEAL},
-        {"Object", "preventExtensions", ZX_BUILTIN_OBJECT_PREVENT},
-        {"Object", "isExtensible", ZX_BUILTIN_OBJECT_EXTENSIBLE},
-        {"Object", "isFrozen", ZX_BUILTIN_OBJECT_FROZEN},
-        {"Object", "isSealed", ZX_BUILTIN_OBJECT_SEALED},
-        {"Object", "setPrototypeOf", ZX_BUILTIN_OBJECT_SET_PROTOTYPE},
         {"Reflect", "get", ZX_BUILTIN_REFLECT_GET},
         {"Reflect", "set", ZX_BUILTIN_REFLECT_SET},
         {"Reflect", "has", ZX_BUILTIN_REFLECT_HAS},
@@ -5479,7 +5512,6 @@ int frontend_builtin(Node *n) {
         {"Reflect", "apply", ZX_BUILTIN_REFLECT_APPLY},
         {"Reflect", "construct", ZX_BUILTIN_REFLECT_CONSTRUCT},
         {"Proxy", "revocable", ZX_BUILTIN_REVOCABLE},
-        {"Object", "keys", 21},
         {"String", "fromCodePoint", ZX_BUILTIN_FROM_CODE_POINT},
         {"String", "raw", ZX_BUILTIN_STRING_RAW},
         {"String", "fromCharCode", 22}};
@@ -5554,16 +5586,6 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
   if (id == 18) { // Date.now can be passed as a zero-argument initializer.
     return library_function(f, frontend_primitive(f, ZX_NUMBER), 0, NULL, NULL, NULL);
   }
-  if (frontend_object_method(id) ||
-      (id >= ZX_BUILTIN_OBJECT_VALUES && id <= ZX_BUILTIN_OBJECT_ASSIGN)) {
-    Type *arg = frontend_primitive(f, TYPE_UNKNOWN);
-    return library_function(f, builtin_result(f, id, NULL, NULL),
-                            id == FRONTEND_IS || id == FRONTEND_HAS_OWN ||
-                                    id == ZX_BUILTIN_OBJECT_GROUP_BY
-                                ? 2
-                                : 1,
-                            arg, arg, NULL);
-  }
   if (id == ZX_BUILTIN_IS_ERROR) {
     return library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1,
                             frontend_primitive(f, TYPE_UNKNOWN), NULL, NULL);
@@ -5579,12 +5601,9 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
   if (id == ZX_BUILTIN_WELL_KNOWN_SYMBOL) {
     return symbol_type(f);
   }
-  if (id == ZX_BUILTIN_SYMBOL_FOR || id == ZX_BUILTIN_SYMBOL_KEY_FOR ||
-      id == ZX_BUILTIN_OBJECT_SYMBOLS) {
-    Type *arg =
-        id == ZX_BUILTIN_SYMBOL_KEY_FOR
-            ? symbol_type(f)
-            : frontend_primitive(f, id == ZX_BUILTIN_SYMBOL_FOR ? ZX_STRING : TYPE_ANY);
+  if (id == ZX_BUILTIN_SYMBOL_FOR || id == ZX_BUILTIN_SYMBOL_KEY_FOR) {
+    Type *arg = id == ZX_BUILTIN_SYMBOL_KEY_FOR ? symbol_type(f)
+                                                : frontend_primitive(f, ZX_STRING);
     return library_function(f, builtin_result(f, id, NULL, NULL), 1, arg, NULL, NULL);
   }
   if (id == ZX_BUILTIN_PROTOTYPE) {
@@ -5981,8 +6000,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       }
       t = s->type;
     } else if (s->builtin == -2 && !strcmp(s->name, "Object")) {
-      t = library_function(f, frontend_primitive(f, ZX_OBJECT), 0,
-                           frontend_primitive(f, TYPE_UNKNOWN), NULL, NULL);
+      t = s->type ? s->type : (s->type = object_constructor_type(f));
     } else if (s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "globalThis")) {
       t = frontend_primitive(f, ZX_OBJECT);
       t->library_name = "globalThis";

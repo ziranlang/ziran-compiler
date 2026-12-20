@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Preserve typed Object static methods through constructor and method aliases.
+
 - Package the Java frontend as an independently built parser archive against the
   consuming compiler headers; link it in standalone builds and verify saved Java
   images against JDK21 while retaining guest numeric sources and SDK tools.
