@@ -2452,6 +2452,14 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
     *out = linear_memory(e, ZX_MEMORY_TEXT_BYTES, address, bytes, bytes);
     return 1;
   }
+  if (!strcmp(name, "__zxv_utf8") && x->args && !x->args->next) {
+    if (x->args->type->kind != C_VALUE) {
+      c99_error(e->m->c, x->line, x->file, "zxv_utf8 requires a ZX value");
+    }
+    uint32_t text = linear_value(e, x->args);
+    *out = linear_memory(e, ZX_MEMORY_UTF8, text, text, text);
+    return 1;
+  }
   if (!strcmp(name, "__zxv_array_from") && x->args && x->args->next &&
       !x->args->next->next) {
     CType *word = linear_word();

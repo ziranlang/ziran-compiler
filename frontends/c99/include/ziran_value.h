@@ -273,10 +273,15 @@ zx_value __zxv_method3(zx_value receiver, const char *method, zx_value a, zx_val
 zx_value __zxv_decode_utf8(const char *text);
 zx_value __zxv_string_from_utf8(const void *bytes, unsigned int count);
 zx_value __zxv_array_from(const zx_value *values, unsigned int count);
+/* A new NUL-terminated copy of a string in one bulk operation: byte strings
+ * keep their bytes and text strings encode as UTF-8. An embedded NUL ends
+ * the C view. Release it with free(); NULL when memory is exhausted. */
+char *__zxv_utf8(zx_value text);
 
 #define zxv_string __zxv_decode_utf8
 #define zxv_string_from_utf8 __zxv_string_from_utf8
 #define zxv_array_from __zxv_array_from
+#define zxv_utf8 __zxv_utf8
 
 /* Neutral value machinery for compatibility modules. Each entry lowers to
  * one engine builtin; language behavior stays in the module. */
