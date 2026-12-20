@@ -2139,6 +2139,25 @@ static int initializer(const ZxProgram *p, uint32_t i) {
   return p->modules[p->functions[i].module].init == i;
 }
 
+static void emit_text(Graph *g, const uint16_t *units, size_t length) {
+  if (length > UINT32_MAX / 2) {
+    zx_error("ZX01 text too large");
+  }
+  size_t size = zx01_encode_text(NULL, 0, units, length);
+  if (!size) {
+    zx_error("ZX01 invalid text");
+  }
+  uint32_t *words = reserve(g, size / 4);
+  unsigned char *bytes = (unsigned char *)words;
+  if (zx01_encode_text(bytes, size, units, length) != size) {
+    zx_error("ZX01 invalid text");
+  }
+  /* The surrounding tables remain host words until finalization. */
+  for (size_t i = 0; i < size / 4; i++) {
+    words[i] = zx_image_word(bytes + i * 4);
+  }
+}
+
 static uint32_t intern_ascii(Graph *g, const ZxProgram *p, const char *name,
                              size_t table) {
   size_t n = strlen(name);
@@ -2156,10 +2175,18 @@ static uint32_t intern_ascii(Graph *g, const ZxProgram *p, const char *name,
     }
   }
   uint32_t id = g->words[table]++;
-  push(g, n);
-  for (size_t i = 0; i < n; i += 2) {
-    push(g, (unsigned char)name[i] | (uint32_t)(unsigned char)name[i + 1] << 16);
+  if (n > UINT32_MAX / 2) {
+    zx_error("ZX01 text too large");
   }
+  uint16_t *units = calloc(n ? n : 1, sizeof *units);
+  if (!units) {
+    zx_error("out of memory");
+  }
+  for (size_t i = 0; i < n; i++) {
+    units[i] = (unsigned char)name[i];
+  }
+  emit_text(g, units, n);
+  free(units);
   return id;
 }
 
@@ -2438,9 +2465,7 @@ static uint32_t *emit_payloads(Graph *g, const ZxProgram *p) {
   return payload;
 }
 
-/* Lowering patches edges and shares expressions using word offsets. Keep its
- * mutable workspace for one function only. The image receives final bytes
- * once, after all counts and operands have been resolved. */
+/* Lowering keeps mutable word offsets until this final shared SSA pass. */
 typedef struct {
   uint32_t op, type, n, result, *a;
   int live;
@@ -2574,6 +2599,17 @@ static void clean_body(Graph *body) {
       op->result = op->type ? values++ : NONE;
     }
     CleanOp *term = &ops[count - 1];
+    /* Both paths transfer the same immutable values. Evaluating the condition
+     * has already happened; its effectful or trapping producers remain roots. */
+    if (term->op == ZX01_BRANCH) {
+      uint32_t n = term->a[2];
+      if (term->n == 5 + 2 * n &&
+          !memcmp(term->a + 1, term->a + 3 + n, (n + 2) * sizeof *term->a)) {
+        term->op = ZX01_JUMP;
+        term->a++;
+        term->n = n + 2;
+      }
+    }
     if (term->op == ZX01_BRANCH) {
       cfg[b].count = 2;
       cfg[b].edges[0] = term->a[1];
@@ -2809,7 +2845,9 @@ static void clean_body(Graph *body) {
       if (args.size >= UINT16_MAX) {
         push(&out, args.size);
       }
-      memcpy(reserve(&out, args.size), args.words, args.size * sizeof *args.words);
+      if (args.size) {
+        memcpy(reserve(&out, args.size), args.words, args.size * sizeof *args.words);
+      }
     }
   }
   free(args.words);
@@ -2831,6 +2869,7 @@ static void clean_body(Graph *body) {
   *body = out;
 }
 
+/* Serialize only after all counts, operands and aliases are resolved. */
 static void emit_body(Graph *image, Graph *body) {
   clean_body(body);
   const uint32_t *src = body->words;
@@ -2841,10 +2880,19 @@ static void emit_body(Graph *image, Graph *body) {
     uint32_t params = *src;
     next += params;
     size_t words = (size_t)params + 2;
-    memcpy(reserve(image, words), src, words * sizeof *src);
-    src += words;
-    uint32_t ops = src[-1];
+    uint32_t ops = src[words - 1];
+    size_t prefix = zx01_encode_block(NULL, 0, src + 1, params, ops);
+    if (!prefix) {
+      zx_error("invalid ZX01 block prefix");
+    }
     size_t first = image->size, at = first * 4;
+    reserve(image, (prefix + 3) / 4);
+    if (zx01_encode_block((unsigned char *)image->words + at, prefix, src + 1, params,
+                          ops) != prefix) {
+      zx_error("invalid ZX01 block prefix");
+    }
+    at += prefix;
+    src += words;
     for (uint32_t i = 0; i < ops; i++) {
       uint32_t header = *src++, n = header >> 16;
       uint32_t op = header & 255, type = (header >> 8) & 255;
@@ -2961,10 +3009,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   push(g, p->string_count);
   for (uint32_t i = 0; i < p->string_count; i++) {
     ZxHeap *s = p->strings[i].heap;
-    push(g, s->length);
-    for (size_t j = 0; j < s->length; j += 2) {
-      push(g, s->text[j] | (j + 1 < s->length ? (uint32_t)s->text[j + 1] << 16 : 0));
-    }
+    emit_text(g, s->text, s->length);
   }
   if (import_count) {
     abi = intern_ascii(g, p, "1", table);

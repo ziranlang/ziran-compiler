@@ -70,13 +70,19 @@ static void graph_pools(Driver *d, GraphReader *g, uint32_t version) {
       if (i) {
         putchar(',');
       }
-      uint32_t len = graph_word(g);
-      if (pool) {
-        printf("{\"offset\":%zu,\"size\":%u}", g->at, len);
-      } else {
+      if (!pool) {
+        Zx01Text text;
+        size_t span = zx01_decode_text(g->bytes + g->at, g->end - g->at, &text);
+        if (!span) {
+          zx_error("invalid ZX01 inspection text at byte %zu", g->at);
+        }
         string(d, stdout, p->strings[i], 1);
+        g->at += span;
+        continue;
       }
-      uint64_t span = ((uint64_t)len * (pool ? 1 : 2) + 3) & ~UINT64_C(3);
+      uint32_t len = graph_word(g);
+      printf("{\"offset\":%zu,\"size\":%u}", g->at, len);
+      uint64_t span = ((uint64_t)len + 3) & ~UINT64_C(3);
       if (span > g->end - g->at) {
         zx_error("invalid ZX01 inspection literal");
       }
@@ -223,14 +229,20 @@ static void graph_function(Driver *d, GraphReader *g, GraphBody *body) {
   body->count = 0;
   for (body->block = 0; body->block < blocks; body->block++) {
     printf("%s{\"parameters\":[", body->block ? "," : "");
-    uint32_t params = graph_word(g);
+    Zx01Block block;
+    size_t prefix = zx01_decode_block(g->bytes + g->at, g->end - g->at, &block);
+    if (!prefix) {
+      zx_error("invalid ZX01 inspection block at byte %zu", g->at);
+    }
+    uint32_t params = block.parameters;
+    g->at += prefix;
     for (uint32_t i = 0; i < params; i++) {
       printf("%s{\"id\":%u,\"type\":\"%s\"}", i ? "," : "", body->count,
-             graph_type(graph_word(g)));
+             graph_type(block.types[i]));
       body->values[body->count++] = (GraphOrigin){0};
     }
     fputs("],\"instructions\":[", stdout);
-    uint32_t ops = graph_word(g);
+    uint32_t ops = block.count;
     for (body->instruction = 0; body->instruction < ops; body->instruction++) {
       graph_instruction(d, g, body);
     }
