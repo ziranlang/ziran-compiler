@@ -12,12 +12,17 @@
 
 typedef struct TypeRecorder TypeRecorder;
 
+/* A ZX01 function has at most one optional-parameter word, at any arity. */
+static inline int type_parameter_optional(uint32_t mask, size_t index) {
+  return index < 32 && (mask & (UINT32_C(1) << index));
+}
+
 /* Starts a capture. The program receives the flat descriptor table. */
 TypeRecorder *type_records_start(ZxRuntime *runtime);
 
 /* Describes one exported value's type and returns the descriptor index,
- * UINT32_MAX when there is no symbol. Never fails: a type the vocabulary
- * cannot express becomes UNKNOWN, so TypeScript text stays the gate. */
+ * UINT32_MAX when there is no symbol. Optional parameters must fit the
+ * single ZX01 mask word. */
 uint32_t type_records_export(TypeRecorder *, Frontend *, SourceModule *module, Type *,
                              Node *node);
 

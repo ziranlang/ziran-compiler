@@ -222,7 +222,7 @@ static void ts_construct(Views *v, uint32_t at, FILE *out) {
     if (k) {
       fputs(", ", out);
     }
-    fprintf(out, "arg%u%s: ", k, pflags & (1u << k) ? "?" : "");
+    fprintf(out, "arg%u%s: ", k, type_parameter_optional(pflags, k) ? "?" : "");
     ts_type(v, p->descriptors[at + 2 + k], out);
   }
   if (flags & 2) {
@@ -326,7 +326,7 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
       if (k) {
         fputs(", ", out);
       }
-      fprintf(out, "arg%u%s: ", k, pflags & (1u << 1u * k) ? "?" : "");
+      fprintf(out, "arg%u%s: ", k, type_parameter_optional(pflags, k) ? "?" : "");
       ts_type(v, p->descriptors[at + 2 + k], out);
     }
     if (flags & 2) {
@@ -494,7 +494,7 @@ void type_views_ts_roots(ZxRuntime *runtime, FILE *out, const uint32_t *roots,
         if (k) {
           fputs(", ", out);
         }
-        fprintf(out, "arg%u%s: ", k, pflags & (1u << k) ? "?" : "");
+        fprintf(out, "arg%u%s: ", k, type_parameter_optional(pflags, k) ? "?" : "");
         ts_type(&v, p->descriptors[at + 2 + k], out);
       }
       if (packed) {
@@ -796,7 +796,7 @@ void type_views_python(ZxRuntime *runtime, FILE *out) {
     for (uint32_t k = 0; k < count; k++) {
       fprintf(out, ", arg%u: ", k);
       py_type(&v, p->descriptors[at + 2 + k], out);
-      if (k < 32 && (mask & (1u << k))) {
+      if (type_parameter_optional(mask, k)) {
         fputs(" = ...", out);
       }
     }

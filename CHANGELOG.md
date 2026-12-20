@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Preserve optional parameter bits through ZX01 export and re-export. Report
+  optional indices above 31 while allowing wider signatures with valid masks.
+
 - Share identical ZX01 resource payloads across MIME types while preserving
   each resource record and its original data.
 

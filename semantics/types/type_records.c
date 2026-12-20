@@ -3,9 +3,8 @@
  * One capture pass mirrors the TypeScript declaration walk in interface.c
  * over the same frontend Type* trees, so both agree on what is public. The
  * output is a flat word table on the ZX program: interned descriptors the
- * image can carry beside each export in any consumer language. Capture
- * never fails a build; a type the vocabulary cannot express becomes
- * UNKNOWN and the TypeScript text stays the accept/reject gate. */
+ * image can carry beside each export in any consumer language. Optional
+ * parameters outside the single mask word cannot be encoded. */
 #include "type_records.h"
 #include "../../core/frontend.h"
 #include "../../frontends/c99/c99.h"
@@ -208,11 +207,20 @@ static uint32_t object_record(TypeRecorder *r, Frontend *f, Type *t, Type **seen
   return intern_at(r, mark);
 }
 
+static uint32_t optional_parameter_bit(TypeRecorder *r, size_t index) {
+  if (index >= 32) {
+    zx_error("ZX01 optional parameter index %zu exceeds the mask range 0..31 in %s",
+             index, r->module && r->module->path ? r->module->path : "module");
+  }
+  return UINT32_C(1) << index;
+}
+
 static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
                                 size_t depth) {
   uint32_t mark = r->pending_count;
   emit(r, ZX_TYPE_FUNCTION);
   emit(r, (uint32_t)t->arity);
+  uint32_t optional_mask = 0;
   for (size_t i = 0; i < t->arity; i++) {
     if (t->rest && i + 1 == t->arity) {
       /* A rest parameter reads as an array of its element type. */
@@ -222,6 +230,13 @@ static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **se
       emit(r, element);
       emit(r, intern_at(r, at));
     } else {
+      /* A bound signature may have required positions after the first
+         optional bit. Its call threshold cannot reconstruct the mask. */
+      if (t->descriptor_optional_mask
+              ? type_parameter_optional(t->descriptor_optional_mask, i)
+              : i >= t->required) {
+        optional_mask |= optional_parameter_bit(r, i);
+      }
       emit(r, describe(r, f, t->parameters[i], seen, depth));
     }
   }
@@ -239,7 +254,10 @@ static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **se
   if (properties != UINT32_MAX) {
     flags |= ZX_TYPE_FN_PROPERTIES;
   }
-  emit(r, flags);
+  emit(r, flags | (optional_mask ? ZX_TYPE_FN_PARAM_FLAGS : 0u));
+  if (optional_mask) {
+    emit(r, optional_mask);
+  }
   if (properties != UINT32_MAX) {
     emit(r, properties);
   }
@@ -906,7 +924,7 @@ static size_t decl_params(DeclParser *d, uint32_t *params, size_t max,
     uint32_t optional = 0;
     params[count] = decl_param(d, &optional);
     if (optional) {
-      *optional_mask |= 1u << count;
+      *optional_mask |= optional_parameter_bit(d->r, count);
     }
     count++;
     decl_skip(d);
@@ -1569,7 +1587,7 @@ static uint32_t cdecl_function(CDecl *d, CType *t, size_t result_line) {
       params[i] = intern_at(d->r, mark);
     }
     if (cdecl_annotation(d, pline, "ZX_OPTIONAL")) {
-      optional_mask |= 1u << i;
+      optional_mask |= optional_parameter_bit(d->r, i);
     }
   }
   return decl_signature(&d->shim, params, (uint32_t)t->param_count, result,
@@ -2434,9 +2452,10 @@ static Type *read_type(TypeViews *r, uint32_t at) {
       t->required = 0;
     } else {
       t->arity = count;
+      t->descriptor_optional_mask = pflags;
       uint32_t required = count;
       for (uint32_t k = 0; k < count; k++) {
-        if (pflags & (1u << k)) {
+        if (type_parameter_optional(pflags, k)) {
           required = k;
           break;
         }

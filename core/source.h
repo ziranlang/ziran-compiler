@@ -324,6 +324,7 @@ struct Type {
   Type **collection_arguments; // Key and optional value of a built-in collection.
   size_t arity, required;
   int rest;
+  uint32_t descriptor_optional_mask; /* Exact bits when re-exporting a binary type. */
   Scope *scope;
 
   enum { CONSTRAINT_UNCHECKED, CONSTRAINT_ACTIVE, CONSTRAINT_CHECKED } constraint_state;
