@@ -19,9 +19,10 @@ make check SDK=/absolute/path/to/ziran JOBS=2
 python3 standalone.py --sdk /absolute/path/to/ziran --jobs 2 --check --committed
 ```
 
-`sdk.lock.json` pins the SDK, its required module repositories, and `zx-spec`.
+`sdk.lock.json` pins the SDK, its required module repositories, `zx-spec`, and `zx-runtime`.
 The spec checkout defaults to `SDK/spec/zx-spec`; use `--spec PATH` to select
-another checkout of that same repository. All dependency objects must already
+another checkout of that same repository. The runtime defaults to `SDK/zx-runtime`;
+use `--runtime PATH` for another checkout of that repository. All dependency objects must already
 be available locally. Builds export those exact commits into temporary cache
 storage and overlay this compiler's sources, replacing the SDK compiler sources.
 They never fetch, clone, select older dependencies on failure, or mutate the SDK.
@@ -37,6 +38,7 @@ inspects its emitted ZX01 image, executes that saved image expecting
 compiler, runner, validator and JSON verification receipt remain in `build/`.
 This verifies image interoperability; it does not claim the runtime is free of
 language-policy debt or that frontends, CLI and packaging are already separate
-repositories. Runtime and platform sources remain explicit pinned SDK build
-dependencies pending their own independently verified extraction. No release
+repositories. Runtime sources come from the pinned independent `zx-runtime` repository.
+Platform/HTML sources and compiler cache tooling remain explicit pinned SDK
+build dependencies. No release
 is made by these commands.
