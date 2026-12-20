@@ -5,7 +5,7 @@ This is the compiler extracted from `ziran/ziran:src/compiler`, preserving
 `334d90b06de55482aa9eaad26c205fd8400054e5`; its tree is exactly the SDK subtree
 at `6796d423ca10232585ce8df62dbaafc870b80c7f`. The subsequent compiler change
 from SDK `0458c60ad7b1c9718bc866af45d09b5e153b3e58` is preserved as
-`25c6d4ce03f30eafd6bc703db696a7227700e87c`.
+`19bfe81563f3ee447780d299ffddbef4a58a430e`.
 
 The canonical checkout lives at the SDK's `src/compiler`. It also builds
 independently: its own source list and build entry point never invoke the SDK

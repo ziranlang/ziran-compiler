@@ -18,8 +18,8 @@
   "note": "Commit IDs are rewritten for the extracted subtree; the SDK history is unchanged.",
   "incremental": [
     {
-      "source_revision": "6ba2980163f6d96153b0cf1089aa100f4353317f",
-      "split_revision": "25c6d4ce03f30eafd6bc703db696a7227700e87c",
+      "source_revision": "0458c60ad7b1c9718bc866af45d09b5e153b3e58",
+      "split_revision": "19bfe81563f3ee447780d299ffddbef4a58a430e",
       "tree": "80e5b0ffb5d6c75aa08264e232060adc94d72b7f",
       "method": "Replay the sole subsequent compiler-changing SDK commit by replacing tree and parent headers; preserve author, committer and message bytes."
     }
