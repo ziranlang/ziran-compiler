@@ -2314,18 +2314,25 @@ static uint32_t expression(Function *f, Node *n) {
   case N_NAME: {
     Symbol *s = frontend_resolve(n->symbol);
     if (s && s->builtin == -2 &&
-        (!strcmp(s->name, "Math") || !strcmp(s->name, "JSON"))) {
-      int json = !strcmp(s->name, "JSON");
+        (!strcmp(s->name, "Math") || !strcmp(s->name, "JSON") ||
+         !strcmp(s->name, "parseJson"))) {
+      int parse_json = !strcmp(s->name, "parseJson");
+      int json = parse_json || !strcmp(s->name, "JSON");
       SourceModule *library =
           json ? f->module->javascript_json : f->module->javascript_math;
       if (!library) {
         source_error(n->source, n->start, "ECMAScript namespace adapter is not linked");
       }
-      Symbol *getter = frontend_find(library->scope, json ? "getJSON" : "getMath", 0);
+      Symbol *getter = frontend_find(library->scope,
+                                     parse_json ? "parseSafe"
+                                     : json     ? "getJSON"
+                                                : "getMath",
+                                     0);
       if (!getter) {
         source_error(n->source, n->start, "ECMAScript adapter has no namespace");
       }
-      return TEMP(f, CALL, TEMP(f, GLOBAL_GET, library->index, getter->slot));
+      uint32_t function = TEMP(f, GLOBAL_GET, library->index, getter->slot);
+      return parse_json ? function : TEMP(f, CALL, function);
     }
     if (s && ((s->builtin == -2 &&
                (!strcmp(s->name, "Iterator") || !strcmp(s->name, "ShadowRealm"))) ||

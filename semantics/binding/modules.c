@@ -2149,7 +2149,7 @@ static Scope *core(Frontend *f) {
                {"today", 3},
                {"readData", 12},
                {"writeData", 13},
-               {"parseJson", 17},
+               {"parseJson", -2},
                {"localTime", 25},
                {"randomId", 26},
                {"viewport", 27},

@@ -3331,18 +3331,11 @@ static Type *call(Check *c, Node *n, Type *context) {
     case ZX_BUILTIN_IS_NAN:
     case ZX_BUILTIN_IS_SAFE_INTEGER:
     case ZX_BUILTIN_PARSE_FLOAT:
-    case 17:
     case 20:
     case 21:
     case 28:
     case ZX_BUILTIN_SYMBOL:
       max = 1;
-      break;
-    case 15: // JSON.parse(value, reviver)
-      max = 2;
-      break;
-    case 16: // JSON.stringify(value, replacer, space)
-      max = 3;
       break;
     case ZX_BUILTIN_SYMBOL_FOR:
     case ZX_BUILTIN_SYMBOL_KEY_FOR:
@@ -3475,11 +3468,11 @@ static Type *call(Check *c, Node *n, Type *context) {
       if (id == ZX_BUILTIN_SYMBOL_KEY_FOR) {
         expected = primitive(c, TYPE_SYMBOL);
       }
-      if (id == ZX_BUILTIN_SYMBOL_FOR || id == 15 || id == 17 || id == 28 ||
-          id == ZX_BUILTIN_FOCUS || id == ZX_BUILTIN_PARSE_HTML_UNSAFE ||
-          id == ZX_BUILTIN_QUERY_SELECTOR || id == ZX_BUILTIN_ELEMENT_BY_ID ||
-          id == ZX_BUILTIN_COUNT || id == ZX_BUILTIN_NATIVE_BINDING ||
-          (id == 12 && index < 2) || (id == 13 && index < 2)) {
+      if (id == ZX_BUILTIN_SYMBOL_FOR || id == 28 || id == ZX_BUILTIN_FOCUS ||
+          id == ZX_BUILTIN_PARSE_HTML_UNSAFE || id == ZX_BUILTIN_QUERY_SELECTOR ||
+          id == ZX_BUILTIN_ELEMENT_BY_ID || id == ZX_BUILTIN_COUNT ||
+          id == ZX_BUILTIN_NATIVE_BINDING || (id == 12 && index < 2) ||
+          (id == 13 && index < 2)) {
         expected = primitive(c, ZX_STRING);
       }
       if (id == ZX_BUILTIN_PARSE_INT || id == ZX_BUILTIN_PARSE_FLOAT) {

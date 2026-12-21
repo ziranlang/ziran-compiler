@@ -23,7 +23,9 @@ static void require_namespace(SourceModule *m, Symbol *symbol) {
     m->needs_javascript_math = 1;
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Object")) {
     m->needs_javascript_object = 1;
-  } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "JSON")) {
+  } else if (resolved && resolved->builtin == -2 &&
+             (!strcmp(resolved->name, "JSON") ||
+              !strcmp(resolved->name, "parseJson"))) {
     m->needs_javascript_json = 1;
   }
 }

@@ -718,6 +718,49 @@ Type *frontend_object_member(Frontend *f, Type *receiver, const char *name) {
   return fn;
 }
 
+/* Compatibility namespace types are frontend declarations. Calls still
+ * load the explicit module's functions and observe ordinary aliases. */
+static Type *json_parse_result(Frontend *f) {
+  Type *result = frontend_primitive(f, ZX_OBJECT);
+  property(f, result, "ok", frontend_primitive(f, ZX_BOOLEAN), 0);
+  property(f, result, "value", frontend_primitive(f, TYPE_UNKNOWN), 0);
+  property(f, result, "error", frontend_primitive(f, ZX_STRING), 0);
+  return result;
+}
+
+static Type *json_namespace_type(Frontend *f) {
+  Type *type = frontend_primitive(f, ZX_OBJECT);
+  Type *any = frontend_primitive(f, TYPE_ANY);
+  Type *text = frontend_primitive(f, ZX_STRING);
+  Type *undefined = frontend_undefined(f);
+  Type *context = frontend_primitive(f, ZX_OBJECT);
+  property(f, context, "source", text, 1);
+  Type *reviver = library_function(f, any, 2, text, any, context);
+  Type *replacer = library_function(f, any, 2, text, any, NULL);
+  Type *keys = array(f, frontend_union(f, text, frontend_primitive(f, ZX_NUMBER)));
+  replacer = frontend_union(f, replacer, keys);
+  replacer = frontend_union(f, replacer, frontend_primitive(f, ZX_NULL));
+  replacer = frontend_union(f, replacer, undefined);
+  Type *space = frontend_union(f, text, frontend_primitive(f, ZX_NUMBER));
+  space = frontend_union(f, space, undefined);
+  type->name = "JSON";
+  property(
+      f, type, "parse",
+      library_function(f, any, 1, text, frontend_union(f, reviver, undefined), NULL),
+      0);
+  /* Match the TypeScript JSON interface. Runtime undefined is preserved by
+   * the adapter for values without a JSON representation. */
+  property(f, type, "stringify", library_function(f, text, 1, any, replacer, space), 0);
+  Type *raw = frontend_primitive(f, ZX_OBJECT);
+  property(f, raw, "rawJSON", text, 0);
+  property(f, type, "rawJSON", library_function(f, raw, 1, text, NULL, NULL), 0);
+  property(f, type, "isRawJSON",
+           library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1,
+                            frontend_primitive(f, TYPE_UNKNOWN), NULL, NULL),
+           0);
+  return type;
+}
+
 /* Math declarations belong to the ECMAScript frontend, including aliases. */
 static Type *math_namespace_type(Frontend *f) {
   Type *type = frontend_primitive(f, ZX_OBJECT);
@@ -2259,6 +2302,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     }
     if (!strcmp(name, "TemplateStringsArray")) {
       return n->type = frontend_template_strings(f);
+    }
+    if (!strcmp(name, "JSON") && !frontend_find(scope, name, 1)) {
+      return n->type = json_namespace_type(f);
     }
     if (!strcmp(name, "Math") && !frontend_find(scope, name, 1)) {
       return n->type = math_namespace_type(f);
@@ -5971,6 +6017,11 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     } else if (s->builtin == -2 && !strcmp(s->name, "Symbol") &&
                frontend_find(scope, "SymbolConstructor", 1)) {
       t = frontend_symbol_type(f, frontend_find(scope, "SymbolConstructor", 1));
+    } else if (s->builtin == -2 && !strcmp(s->name, "JSON")) {
+      t = s->type ? s->type : (s->type = json_namespace_type(f));
+    } else if (s->builtin == -2 && !strcmp(s->name, "parseJson")) {
+      t = library_function(f, json_parse_result(f), 1, frontend_primitive(f, ZX_STRING),
+                           NULL, NULL);
     } else if (s->builtin == -2 && !strcmp(s->name, "Math")) {
       t = s->type ? s->type : (s->type = math_namespace_type(f));
     } else if (s->builtin == -2 && !strcmp(s->name, "document")) {
