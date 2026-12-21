@@ -179,11 +179,16 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
    one of the globals the family defines. */
 static const char *const base_globals[] = {"tonumber", NULL};
 static const char *const bit_globals[] = {"bit", NULL};
+static const char *const io_globals[] = {"io", NULL};
+static const char *const os_globals[] = {"os", NULL};
 
 static const struct {
   const char *source;
   const char *const *globals;
-} families[LUA_FAMILY_COUNT] = {{"base.c", base_globals}, {"bit.c", bit_globals}};
+} families[LUA_FAMILY_COUNT] = {{"base.c", base_globals},
+                                {"bit.c", bit_globals},
+                                {"io.c", io_globals},
+                                {"os.c", os_globals}};
 
 /* Names through which a module can reach any standard global at run time:
    the globals table and function environments, runtime chunks, the
