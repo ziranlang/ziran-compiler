@@ -194,6 +194,7 @@ static const char *const table_globals[] = {"table", NULL};
 static const char *const package_family_globals[] = {"package", "require", "module",
                                                      NULL};
 static const char *const coroutine_globals[] = {"coroutine", NULL};
+static const char *const debug_globals[] = {"debug", NULL};
 
 static const struct {
   const char *source;
@@ -205,7 +206,9 @@ static const struct {
                                 {"string.c", NULL},
                                 {"table.c", table_globals},
                                 {"package.c", package_family_globals},
-                                {"coroutine.c", coroutine_globals}};
+                                {"coroutine.c", coroutine_globals},
+                                /* Its registry reads the opened package library. */
+                                {"debug.c", debug_globals}};
 
 /* Names through which a module can reach any standard global at run time:
    the globals table and function environments, runtime chunks, the

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Link the Lua `debug` library into chunks that name it or can reach any
+  global. It opens after `package`, whose tables its registry shares.
+
 - Lower `zxv_handle_call` in C99 modules to the neutral HANDLE_CALL builtin
   and link `xpcall` from the Lua base library.
 
