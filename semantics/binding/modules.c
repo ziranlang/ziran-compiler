@@ -1445,9 +1445,8 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
                                        SourceModule **dependency, const char *entry) {
   const char *path = m->path;
   /* Python templates also reference ECMAScript Object and Reflect. */
-  int template_object =
-      ends(path, ".py") &&
-      (dependency == &m->javascript_object || dependency == &m->javascript_reflect);
+  int template_object = ends(path, ".py") && (dependency == &m->javascript_object ||
+                                              dependency == &m->javascript_reflect);
   int explicit_json =
       dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c"));
   if (*dependency ||
@@ -2299,9 +2298,9 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   }
   struct FrontendStringPool pool = {0};
   Frontend f = {.runtime = runtime,
-                .string_pool = &pool,
                 .compiler_root = compiler_root,
-                .overlays = overlays};
+                .overlays = overlays,
+                .string_pool = &pool};
   SourceOverlay *headers = NULL;
   if (script) {
     f.include_inputs = &headers;

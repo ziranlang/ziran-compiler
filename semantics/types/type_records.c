@@ -33,7 +33,7 @@ struct TypeRecorder {
   uint32_t *lens;
   uint32_t entries, entries_capacity;
   uint32_t count_base; /* entries merged from imported images before capture */
-  uint32_t *slots; /* descriptor ordinal + 1, 0 = empty */
+  uint32_t *slots;     /* descriptor ordinal + 1, 0 = empty */
   uint32_t slot_count;
   uint32_t *pending;
   uint32_t pending_count, pending_capacity;
@@ -119,7 +119,8 @@ static uint32_t intern_at(TypeRecorder *r, uint32_t mark) {
   if (p->descriptor_words + n < p->descriptor_words) {
     zx_error("too many type descriptors");
   }
-  p->descriptors = grow(p->descriptors, p->descriptor_words + n, sizeof *p->descriptors);
+  p->descriptors =
+      grow(p->descriptors, p->descriptor_words + n, sizeof *p->descriptors);
   memcpy(p->descriptors + p->descriptor_words, seq, n * sizeof *seq);
   uint32_t offset = p->descriptor_words;
   p->descriptor_words += n;
@@ -398,8 +399,9 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
     emit(r, frontend_name(f, t->name));
     return intern_at(r, mark);
   }
-  if (t->kind == TYPE_NEVER || t->kind == TYPE_SYMBOL || t->kind == TYPE_NON_PRIMITIVE ||
-      t->kind == TYPE_ANY || t->kind == TYPE_ELEMENT || t->kind == TYPE_LITERAL) {
+  if (t->kind == TYPE_NEVER || t->kind == TYPE_SYMBOL ||
+      t->kind == TYPE_NON_PRIMITIVE || t->kind == TYPE_ANY || t->kind == TYPE_ELEMENT ||
+      t->kind == TYPE_LITERAL) {
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
   if (t->kind == TYPE_UNION) {
@@ -803,10 +805,18 @@ static const char *decl_string(DeclParser *d) {
     if (c[0] == '\\' && c[1]) {
       c++;
       switch (*c) {
-      case 'n': *out++ = '\n'; break;
-      case 't': *out++ = '\t'; break;
-      case 'r': *out++ = '\r'; break;
-      default: *out++ = *c; break;
+      case 'n':
+        *out++ = '\n';
+        break;
+      case 't':
+        *out++ = '\t';
+        break;
+      case 'r':
+        *out++ = '\r';
+        break;
+      default:
+        *out++ = *c;
+        break;
       }
       continue;
     }
@@ -911,8 +921,7 @@ static uint32_t decl_record(DeclParser *d, const char *name, const char **fields
 }
 
 static uint32_t decl_signature(DeclParser *d, uint32_t *params, size_t count,
-                               uint32_t result, uint32_t optional_mask,
-                               int variadic) {
+                               uint32_t result, uint32_t optional_mask, int variadic) {
   uint32_t mark = d->r->pending_count;
   emit(d->r, ZX_TYPE_FUNCTION);
   emit(d->r, (uint32_t)count);
@@ -922,8 +931,7 @@ static uint32_t decl_signature(DeclParser *d, uint32_t *params, size_t count,
   emit(d->r, result);
   /* The flags word: bit 4 announces the per-parameter optional bits right
      behind it; bit 1 is the packed rest (C varargs). */
-  emit(d->r, (optional_mask ? ZX_TYPE_FN_PARAM_FLAGS : 0u) |
-                 (variadic ? 2u : 0u));
+  emit(d->r, (optional_mask ? ZX_TYPE_FN_PARAM_FLAGS : 0u) | (variadic ? 2u : 0u));
   if (optional_mask) {
     emit(d->r, optional_mask);
   }
@@ -1095,8 +1103,8 @@ static void decl_members(DeclParser *d, const char ***fields, uint32_t **types,
       size_t params_count = decl_params(d, params, 64, &optional_mask);
       decl_expect(d, ')');
       decl_expect(d, ':');
-      (*types)[*count] = decl_signature(d, params, params_count,
-                                        decl_union(d), optional_mask, 0);
+      (*types)[*count] =
+          decl_signature(d, params, params_count, decl_union(d), optional_mask, 0);
       (*fields)[*count] = name;
       (*optional)[*count] = member_readonly ? 3 : 0;
       (*count)++;
@@ -1116,8 +1124,7 @@ static void decl_members(DeclParser *d, const char ***fields, uint32_t **types,
     decl_expect(d, ':');
     (*types)[*count] = decl_union(d);
     (*fields)[*count] = name;
-    (*optional)[*count] =
-        (unsigned char)(optional_member | (member_readonly ? 2 : 0));
+    (*optional)[*count] = (unsigned char)(optional_member | (member_readonly ? 2 : 0));
     (*count)++;
     decl_skip(d);
     if (*d->p == ';') {
@@ -1470,8 +1477,7 @@ static void decl_declaration(DeclParser *d) {
     if (*d->p == ';') {
       d->p++;
     }
-    decl_sign(d, name,
-              decl_signature(d, params, count, result, optional_mask, 0));
+    decl_sign(d, name, decl_signature(d, params, count, result, optional_mask, 0));
     return;
   }
   if (decl_accept(d, "const")) {
@@ -1534,7 +1540,7 @@ typedef struct {
   Frontend *f;
   SourceModule *m;
   C99 *c;
-  DeclParser shim; /* the decl_* emitters only touch shim.r and shim.f */
+  DeclParser shim;   /* the decl_* emitters only touch shim.r and shim.f */
   const char **done; /* names this mapper itself already captured */
   size_t done_count, done_capacity;
   size_t depth_guard;
@@ -1862,8 +1868,7 @@ static uint32_t cdecl_union(CDecl *d, CType *t, const char *name) {
     return named(d->r, d->f, name);
   }
   size_t alternatives = 0;
-  for (CMember *memb = t->record ? t->record->members : NULL; memb;
-       memb = memb->next) {
+  for (CMember *memb = t->record ? t->record->members : NULL; memb; memb = memb->next) {
     alternatives++;
   }
   if (alternatives > 64) {
@@ -1872,8 +1877,7 @@ static uint32_t cdecl_union(CDecl *d, CType *t, const char *name) {
   }
   uint32_t members[64];
   size_t count = 0;
-  for (CMember *memb = t->record ? t->record->members : NULL; memb;
-       memb = memb->next) {
+  for (CMember *memb = t->record ? t->record->members : NULL; memb; memb = memb->next) {
     members[count++] = cdecl_type(d, memb->type, memb->line);
   }
   uint32_t mark = d->r->pending_count;
@@ -1972,9 +1976,8 @@ static uint32_t cdecl_record_shape(CDecl *d, CType *t, const char *name) {
     } else if (cdecl_annotation(d, line, "ZX_NUMBER_INDEX")) {
       key = "number";
     }
-    unsigned char opt =
-        (unsigned char)(cdecl_annotation(d, line, "ZX_OPTIONAL") |
-                        2 * cdecl_annotation(d, line, "ZX_READONLY"));
+    unsigned char opt = (unsigned char)(cdecl_annotation(d, line, "ZX_OPTIONAL") |
+                                        2 * cdecl_annotation(d, line, "ZX_READONLY"));
     uint32_t mt = cdecl_type(d, memb->type, line);
     while (cdecl_annotation(d, line, "ZX_ARRAY")) {
       uint32_t mark = d->r->pending_count;
@@ -2138,6 +2141,7 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
   d.c = c;
   d.shim.r = r;
   d.shim.f = f;
+
   /* Named typedefs register in source order, the order the views print:
      annotated scalars first, then enums, unions, records, and typedefs of
      already-named types. The file keeps declarations newest-first, so walk
@@ -2152,6 +2156,7 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
                             {"ZX_NULL", 7},
                             {"ZX_ANY", ZX_TYPE_UNKNOWN},
                             {"ZX_UNKNOWN", ZX_TYPE_TOP}};
+
   size_t typedef_count = 0;
   for (CVar *v = c->file_scope->vars; v; v = v->next) {
     /* Tokens of this compile carry a NULL file: the scope holds this
@@ -2162,8 +2167,7 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
       typedef_count++;
     }
   }
-  CVar **typedefs =
-      grow(NULL, typedef_count ? typedef_count : 1, sizeof *typedefs);
+  CVar **typedefs = grow(NULL, typedef_count ? typedef_count : 1, sizeof *typedefs);
   size_t at = 0;
   for (CVar *v = c->file_scope->vars; v; v = v->next) {
     if (v->storage == 3 && v->name && v->type &&
@@ -2213,6 +2217,7 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
     const char *name;
     unsigned char scalar; /* the entry is a scalar alias */
   } CoreName;
+
   /* Each typedef registers up to three keys: its node plus its record or
      enumeration core. */
   CoreName *cores =
@@ -2289,10 +2294,8 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
                 v->type->base->kind == C_FUNCTION)) {
       /* A function-type typedef registers under its own name so signatures
          the views name as aliases keep their alias. */
-      uint32_t fn = cdecl_function(&d, v->type->kind == C_FUNCTION
-                                           ? v->type
-                                           : v->type->base,
-                                   v->line);
+      uint32_t fn = cdecl_function(
+          &d, v->type->kind == C_FUNCTION ? v->type : v->type->base, v->line);
       cdecl_done_add(&d, name);
       decl_mark(&d.shim, name);
       uint32_t alias = decl_alias(d.r, name, fn);
@@ -2349,8 +2352,7 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
     if (!var || !var->type) {
       continue;
     }
-    if (bound && bound != var && var->type->kind == C_FUNCTION &&
-        var->storage == 1) {
+    if (bound && bound != var && var->type->kind == C_FUNCTION && var->storage == 1) {
       continue; /* a static body of the same name is an internal helper */
     }
     CType *t = var->type;
@@ -2409,9 +2411,9 @@ static const char *scalar_name(uint32_t kind) {
   if (kind == ZX_TYPE_UNDEFINED) {
     return "undefined";
   }
-  static const char *names[] = {"void",    "number",   "boolean", "string", "array",
-                                "object",  "function", "null",    "cell",   "userdata",
-                                "table",   "promise",  "bytes",   "unknown"};
+  static const char *names[] = {"void",   "number",   "boolean", "string", "array",
+                                "object", "function", "null",    "cell",   "userdata",
+                                "table",  "promise",  "bytes",   "unknown"};
   return kind < sizeof names / sizeof *names ? names[kind] : "invalid";
 }
 
@@ -2536,8 +2538,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       uint32_t param = p->descriptors[at2++];
       print_record(runtime, p, param, out, depth + 1);
     }
-    if (at + 3 + count < p->descriptor_words &&
-        (p->descriptors[at + 3 + count] & 2)) {
+    if (at + 3 + count < p->descriptor_words && (p->descriptors[at + 3 + count] & 2)) {
       /* The packed-arguments bit: the callable accepts any count. */
       fputs(count ? ", ...args" : "...args", out);
     }
@@ -2863,10 +2864,10 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     /* Bit 4 announces a word of per-parameter optional bits right after
        the flags; optionals trail, so the first set bit ends the required
        prefix. Readers that predate the bit skip it. */
-    uint32_t pflags = (flags & ZX_TYPE_FN_PARAM_FLAGS) &&
-                              flags_at + 1 < p->descriptor_words
-                          ? p->descriptors[flags_at + 1]
-                          : 0;
+    uint32_t pflags =
+        (flags & ZX_TYPE_FN_PARAM_FLAGS) && flags_at + 1 < p->descriptor_words
+            ? p->descriptors[flags_at + 1]
+            : 0;
     t = frontend_primitive(r->f, ZX_FUNCTION);
     if (packed) {
       /* The packed-arguments bit: the callable takes raw arguments of any
@@ -2886,8 +2887,8 @@ static Type *read_type(TypeViews *r, uint32_t at) {
       }
       t->required = required;
     }
-    t->parameters = source_alloc(&r->f->arena,
-                                 (count ? count : 1) * sizeof *t->parameters);
+    t->parameters =
+        source_alloc(&r->f->arena, (count ? count : 1) * sizeof *t->parameters);
     for (uint32_t k = 0; k < count; k++) {
       t->parameters[k] = read_type(r, p->descriptors[at + 2 + k]);
     }
@@ -2959,8 +2960,8 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     const char *text = descriptor_text(r, p->descriptors[at + 2]);
     t = frontend_primitive(r->f, TYPE_LITERAL);
     t->element = frontend_primitive(r->f, kind == 3   ? ZX_STRING
-                                    : kind == 2 ? ZX_BOOLEAN
-                                                : ZX_NUMBER);
+                                          : kind == 2 ? ZX_BOOLEAN
+                                                      : ZX_NUMBER);
     t->name = text;
     break;
   }

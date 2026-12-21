@@ -732,10 +732,10 @@ static int annotation_name(const char *text) {
          !strcmp(text, "ZX_NUMBER_INDEX") || !strcmp(text, "ZX_UNDEFINED") ||
          !strcmp(text, "ZX_NULL") || !strcmp(text, "ZX_VOID") ||
          !strcmp(text, "ZX_ANY") || !strcmp(text, "ZX_UNKNOWN") ||
-         !strcmp(text, "ZX_READONLY") ||
-         !strcmp(text, "ZX_STRING") || !strcmp(text, "ZX_NUMBER") ||
-         !strcmp(text, "ZX_BOOLEAN") || !strcmp(text, "ZX_BYTES") ||
-         !strcmp(text, "ZX_TRUE") || !strcmp(text, "ZX_FALSE");
+         !strcmp(text, "ZX_READONLY") || !strcmp(text, "ZX_STRING") ||
+         !strcmp(text, "ZX_NUMBER") || !strcmp(text, "ZX_BOOLEAN") ||
+         !strcmp(text, "ZX_BYTES") || !strcmp(text, "ZX_TRUE") ||
+         !strcmp(text, "ZX_FALSE");
 }
 
 static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
@@ -752,9 +752,8 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
         i += 4;
         continue;
       }
-      if (!strcmp(t.text, "ZX_NAME") && i + 3 < count &&
-          tokens[i + 1].kind == '(' && tokens[i + 2].kind == C_TOK_STRING &&
-          tokens[i + 3].kind == ')') {
+      if (!strcmp(t.text, "ZX_NAME") && i + 3 < count && tokens[i + 1].kind == '(' &&
+          tokens[i + 2].kind == C_TOK_STRING && tokens[i + 3].kind == ')') {
         /* The one annotation with an argument: the declared public name
            for a member whose C spelling had to differ. The argument is a
            plain string literal; its text is the field name. */
@@ -1018,7 +1017,8 @@ static char *include_source(C99 *c, const char *spelling, size_t line, const cha
     const char *cache = package_project_cache(arena, root);
     path = package_path(arena, package_path(arena, cache, "dependencies"), name);
   } else {
-    const char *headers = package_path(arena, root, "src/compiler/frontends/c99/include");
+    const char *headers =
+        package_path(arena, root, "src/compiler/frontends/c99/include");
     path = package_path(arena, headers, spelling);
   }
   char *text = read_file(c, path);

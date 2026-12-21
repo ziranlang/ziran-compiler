@@ -4231,8 +4231,8 @@ static Type *jsx(Check *c, Node *n) {
     // const Row = linked ? "a" : "div" is an intrinsic at render time.
     if (renderer && frontend_kind(fn) == ZX_STRING) {
       intrinsic = 1;
-    /* As in TypeScript, a tag with a dynamic type is a component whose
-       props cannot be checked: `const Row: any = component(render)`. */
+      /* As in TypeScript, a tag with a dynamic type is a component whose
+         props cannot be checked: `const Row: any = component(render)`. */
     } else if (fn->kind != ZX_FUNCTION && fn->kind != TYPE_ANY &&
                fn->kind != TYPE_NEVER) {
       source_error(n->source, n->start,
