@@ -113,9 +113,8 @@ static char *chunkid(Arena *arena, const char *name, const char *source,
 /* Runtime chunks lower against the library module the image already carries:
    every library read compiles to a GLOBAL_GET on that module's exports. The
    compile-time flow loads modules/lua again, but at runtime the module is
-   already in the image, so match it by its required entry-name export set
-   and hand the frontend the module index and the entry slots. Optional
-   entries the module lacks stay unresolved. */
+   already in the image, so match it by its full entry-name export set and
+   hand the frontend the module index and the entry slots. */
 static void resolve_library(Frontend *f, SourceModule *m) {
   static const char *const names[] = LUA_LIBRARY_ENTRIES;
   const size_t count = sizeof names / sizeof names[0];
@@ -143,7 +142,7 @@ static void resolve_library(Frontend *f, SourceModule *m) {
       free(name);
     }
     unsigned char complete = 1;
-    for (size_t k = 0; k < LUA_LIB_REQUIRED; k++) {
+    for (size_t k = 0; k < count; k++) {
       if (!found[k]) {
         complete = 0;
         break;
@@ -157,7 +156,7 @@ static void resolve_library(Frontend *f, SourceModule *m) {
       }
       lua->library = library;
       for (size_t k = 0; k < count; k++) {
-        lua->entries[k] = found[k] ? &entries[k] : NULL;
+        lua->entries[k] = &entries[k];
       }
       return;
     }

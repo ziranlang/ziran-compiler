@@ -414,9 +414,8 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
   /* Up to three single-value arguments go to the fixed entry as parameters,
      with the result policy (0 first, 1 all) times four plus the count and
      nil in the unused ones. The entry is read last, just before the call. */
-  LuaModule *lua = e->module->lua;
   int fixed = n->kind == LUA_METHOD ? LUA_LIB_METHOD_FIXED : LUA_LIB_CALL_FIXED;
-  if (!expands && args.count <= 3 && lua->entries[fixed]) {
+  if (!expands && args.count <= 3) {
     uint32_t operands[7];
     operands[1] = number(e, (double)((keep ? 4 : 0) + args.count));
     if (n->kind == LUA_METHOD) {
@@ -884,6 +883,19 @@ static void tail_call(Emit *e, LuaNode *n) {
   EMIT(e, RETURN, result);
 }
 
+/* A result pack of at most three single values through the fixed entry,
+   with nil in the unused parameters. The entry is read just before the call. */
+static uint32_t fixed_values(Emit *e, const uint32_t *values, size_t count) {
+  uint32_t operands[5];
+  operands[1] = number(e, (double)count);
+  uint32_t none = count < 3 ? nil(e) : 0;
+  for (size_t i = 0; i < 3; i++) {
+    operands[2 + i] = i < count ? values[i] : none;
+  }
+  operands[0] = entry(e, LUA_LIB_VALUES_FIXED);
+  return temporary(e, ZX_OP_CALL, operands, 5);
+}
+
 static void return_statement(Emit *e, LuaNode *n) {
   if (e->is_chunk && !e->runtime_chunk) {
     if (n->list) {
@@ -902,7 +914,7 @@ static void return_statement(Emit *e, LuaNode *n) {
     return;
   }
   if (!n->list) {
-    EMIT(e, RETURN, TEMP(e, CALL, entry(e, LUA_LIB_VALUES)));
+    EMIT(e, RETURN, fixed_values(e, NULL, 0));
     return;
   }
   if (!n->list->next && (n->list->kind == LUA_CALL || n->list->kind == LUA_METHOD)) {
@@ -915,14 +927,24 @@ static void return_statement(Emit *e, LuaNode *n) {
     EMIT(e, RETURN, value);
     return;
   }
-  Words all = {0};
-  push(e, &all, entry(e, LUA_LIB_VALUES));
+  Words values = {0};
+  int expands = 0;
   for (LuaNode *v = n->list; v; v = v->next) {
     if (!v->next && is_multiple(v)) {
-      push(e, &all, multiple(e, v));
+      push(e, &values, multiple(e, v));
+      expands = 1;
     } else {
-      push(e, &all, expression(e, v));
+      push(e, &values, expression(e, v));
     }
+  }
+  if (!expands && values.count <= 3) {
+    EMIT(e, RETURN, fixed_values(e, values.data, values.count));
+    return;
+  }
+  Words all = {0};
+  push(e, &all, entry(e, LUA_LIB_VALUES));
+  for (size_t i = 0; i < values.count; i++) {
+    push(e, &all, values.data[i]);
   }
   EMIT(e, RETURN, temporary(e, ZX_OP_CALL, all.data, all.count));
 }
@@ -1189,7 +1211,7 @@ static void finish_function(Emit *e) {
   if (e->is_chunk && !e->runtime_chunk) {
     EMIT(e, RETURN, nil(e));
   } else {
-    EMIT(e, RETURN, TEMP(e, CALL, entry(e, LUA_LIB_VALUES)));
+    EMIT(e, RETURN, fixed_values(e, NULL, 0));
   }
   resolve_gotos(e);
   ZxFunction *fn = output(e);
