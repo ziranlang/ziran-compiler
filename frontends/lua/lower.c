@@ -521,10 +521,25 @@ static void concat_operands(Emit *e, LuaNode *n, Words *out) {
 }
 
 static int boolean_expression(const LuaNode *n) {
+  while (n->kind == LUA_PAREN) {
+    n = n->a;
+  }
+  if (n->kind == LUA_AND || n->kind == LUA_OR) {
+    return boolean_expression(n->a) && boolean_expression(n->b);
+  }
   return (n->kind == LUA_BINARY && n->op >= LUA_COMPARE_BASE &&
           n->op != LUA_OP_CONCAT) ||
          (n->kind == LUA_UNARY && n->op == ZX_LUA_NOT) || n->kind == LUA_TRUE ||
          n->kind == LUA_FALSE;
+}
+
+/* Negate only a proven Boolean. The Lua module decides the truth of
+   dynamic operands, including zero and empty strings. */
+static uint32_t predicate(Emit *e, const LuaNode *n, uint32_t value, int invert) {
+  if (!boolean_expression(n)) {
+    value = TEMP(e, CALL, entry(e, LUA_LIB_TEST), value);
+  }
+  return invert ? TEMP(e, UNARY, 0, value) : value;
 }
 
 /* An expression's final temporary has no other users here. Put its value
@@ -558,18 +573,15 @@ static void resolve_branches(Emit *e, Words *branches, uint32_t target) {
    result. Jump straight to its consumer instead of retesting the selected
    value at each enclosing node. Preserve Lua's actual operand, including nil. */
 static void logical_chain(Emit *e, LuaNode *n, uint32_t result, Words *exits) {
-  if (n->a->kind == n->kind) {
-    logical_chain(e, n->a, result, exits);
+  LuaNode *left = n->a;
+  if (left->kind == n->kind) {
+    logical_chain(e, left, result, exits);
+    /* Only the final operand of the nested chain reaches this test. */
+    left = left->b;
   } else {
-    expression_into(e, n->a, result);
+    expression_into(e, left, result);
   }
-  uint32_t test = result;
-  if (n->kind == LUA_OR) {
-    test =
-        TEMP(e, CALL, entry(e, LUA_LIB_UNARY), number(e, (double)ZX_LUA_NOT), result);
-  } else if (!boolean_expression(n->a)) {
-    test = TEMP(e, CALL, entry(e, LUA_LIB_TEST), result);
-  }
+  uint32_t test = predicate(e, left, result, n->kind == LUA_OR);
   push(e, exits, EMIT(e, BRANCH, test, 0));
   expression_into(e, n->b, result);
 }
@@ -646,6 +658,9 @@ static uint32_t expression(Emit *e, LuaNode *n) {
     }
   case LUA_UNARY: {
     uint32_t a = expression(e, n->a);
+    if (n->op == ZX_LUA_NOT) {
+      return predicate(e, n->a, a, 1);
+    }
     return TEMP(e, CALL, entry(e, LUA_LIB_UNARY), number(e, (double)n->op), a);
   }
   case LUA_AND:
@@ -706,12 +721,7 @@ static void condition(Emit *e, LuaNode *n, int when_true, Words *exits) {
     push(e, exits, EMIT(e, BRANCH, test, 0));
     return;
   }
-  uint32_t test = expression(e, n);
-  if (when_true) {
-    test = TEMP(e, CALL, entry(e, LUA_LIB_UNARY), number(e, (double)ZX_LUA_NOT), test);
-  } else if (!boolean_expression(n)) {
-    test = TEMP(e, CALL, entry(e, LUA_LIB_TEST), test);
-  }
+  uint32_t test = predicate(e, n, expression(e, n), when_true);
   push(e, exits, EMIT(e, BRANCH, test, 0));
 }
 

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Lower Lua `not` and short-circuit branches with Boolean negation after
+  testing dynamic operands through the Lua module. Skip redundant tests
+  when every possible result is already Boolean.
+
 - Emit C callback helpers and private function wrappers only when referenced.
   Check both branches of constant integer conditions and retain entry labels.
   Select a smaller formatter when all reachable `printf` calls allow it.
