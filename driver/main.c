@@ -80,7 +80,7 @@ static void usage(void) {
        "         [--sdk-from SOURCE] [--overlay-stdin] [--external-packages]\n"
        "       ziran encode SOURCE [--overlay-stdin] [-o IMAGE.zx]\n"
        "       ziran emit-native SOURCE|IMAGE.zx|- [-o FILE.ll]\n"
-       "         [--functions-only]\n"
+       "         [--functions-only] [--units -o DIRECTORY]\n"
        "       ziran inspect IMAGE.zx|- [--details] [--graph]\n"
        "       ziran inspect-html DOCUMENT.html|-");
 }
@@ -152,7 +152,12 @@ static void build_entries(Driver *d, const char *folder, const char *target,
 }
 
 static void emit(Driver *d, const char *native_input, const char *output,
-                 int functions_only, CompilerImage input) {
+                 int functions_only, int units, CompilerImage input) {
+  if (units) {
+    driver_directory(driver_path(d, output, "units.list"));
+    compiler_llvm_units(output, &d->runtime->program, input, functions_only, NULL);
+    return;
+  }
   if (output) {
     driver_directory(output);
   }
@@ -255,7 +260,7 @@ int main(int argc, char **argv) {
   const char *input = run_here ? "." : argv[entry], *output = NULL;
   const char *sdk_from = NULL;
   int external_packages = 0;
-  int functions_only = 0, overlay = 0;
+  int functions_only = 0, units = 0, overlay = 0;
   int graph = 0, ops = 0;
   ZxImageLayout layout = {0}, *details = NULL;
   int program_first = argc;
@@ -284,6 +289,8 @@ int main(int argc, char **argv) {
       details = &layout;
     } else if (!strcmp(argv[i], "--functions-only")) {
       functions_only = 1;
+    } else if (!strcmp(argv[i], "--units")) {
+      units = 1;
     } else {
       zx_error("unknown compiler option %s", argv[i]);
     }
@@ -300,6 +307,9 @@ int main(int argc, char **argv) {
   }
   if (functions_only && strcmp(command, "emit-native")) {
     zx_error("--functions-only requires emit-native");
+  }
+  if (units && (strcmp(command, "emit-native") || !output || !*output)) {
+    zx_error("--units requires emit-native with -o DIRECTORY");
   }
   int bindings = !strcmp(command, "bindings");
   if (bindings && (argc != 3 || !ends(input, ".c"))) {
@@ -472,7 +482,7 @@ int main(int argc, char **argv) {
     free(layout.resource_payloads);
   } else if (!strcmp(command, "source") || !strcmp(command, "encode") ||
              !strcmp(command, "emit-native")) {
-    emit(&d, native ? input : NULL, output, functions_only, image);
+    emit(&d, native ? input : NULL, output, functions_only, units, image);
   } else if (!strcmp(command, "services")) {
     if (strcmp(target, "android") || !output) {
       zx_error("services requires --target android -o BUILD_DIRECTORY");
@@ -534,7 +544,7 @@ int main(int argc, char **argv) {
         puts(output);
       }
     } else {
-      emit(&d, NULL, output, 0, image);
+      emit(&d, NULL, output, 0, 0, image);
       driver_declarations(&d, output);
       puts(output);
     }

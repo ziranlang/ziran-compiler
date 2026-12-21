@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Add explicit per-module native LLVM emission with stable module/function
+  symbols and a separate image binding unit. Preserve direct, scalar and typed
+  lowering while unchanged module bodies survive image-index relocation.
+
 - Type intrinsic form submission events with the portable successful-submission callback.
 
 - Scope native service preludes to the executable entry unit so app service

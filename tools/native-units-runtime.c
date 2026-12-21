@@ -1,0 +1,134 @@
+/* Narrow execution fixture for cross-unit scalar calls and relocated operands. */
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+  int32_t tag;
+  double number;
+} Value;
+
+typedef struct {
+  Value *regs, *args;
+  Value storage[8];
+  unsigned variant, depth;
+} Context;
+
+typedef int32_t (*Body)(Context *, Value *, Value *, Value *, int32_t);
+extern const Body zx_bodies[];
+const uint32_t zx_ir_context_size = sizeof(Context);
+
+void zx_ir_poll(Context *ctx) {
+  (void)ctx;
+}
+
+void zx_ir_missing_return(void) {
+  abort();
+}
+
+int32_t zx_ir_scalar_leaf(Context *ctx, uint32_t id) {
+  assert(id == (ctx->variant ? 3u : 2u));
+  return 1;
+}
+
+int32_t zx_ir_scalar_target(Value *closure, uint32_t id) {
+  return closure->tag == 6 && closure->number == id;
+}
+
+void zx_ir_scalar_enter(Context *parent, Context *ctx, Value *closure, Value **regs,
+                        Value **locals, Value *args, uint32_t id) {
+  assert(zx_ir_scalar_target(closure, id));
+  *ctx = (Context){.args = args, .variant = parent->variant};
+  ctx->regs = ctx->storage;
+  *regs = ctx->regs;
+  *locals = ctx->regs;
+}
+
+void zx_ir_scalar_leave(Context *ctx, Value *result) {
+  (void)ctx;
+  (void)result;
+}
+
+void zx_value_copy(Value *out, const Value *value) {
+  *out = *value;
+}
+
+void zx_ir_direct_enter_id(Context *parent, Context *ctx, uint32_t id, Value *args,
+                           uint32_t count, Value **regs, Value **locals) {
+  assert(id == (parent->variant ? 3u : 2u) && count == 0);
+  *ctx = (Context){.args = args, .variant = parent->variant};
+  ctx->regs = ctx->storage;
+  *regs = *locals = ctx->regs;
+}
+
+void zx_ir_direct_leave(Context *ctx, Value *result) {
+  (void)ctx;
+  (void)result;
+}
+
+unsigned *zx_ir_typed_depth(Context *ctx) {
+  return &ctx->depth;
+}
+
+Context *zx_ir_typed_memory(Context *ctx) {
+  return ctx;
+}
+
+Value *zx_ir_typed_globals(Context *ctx, unsigned module) {
+  assert(module == (ctx->variant ? 2u : 1u));
+  static Value global = {1, 42};
+  return &global;
+}
+
+void zx_ir_typed_trap(void *memory, unsigned trap, unsigned line) {
+  (void)memory;
+  (void)trap;
+  (void)line;
+  abort();
+}
+
+void zx_op_CLOSURE(Context *ctx, const uint32_t *a, uint32_t count) {
+  assert(count == 2);
+  ctx->regs[a[0]] = (Value){6, a[1]};
+}
+
+void zx_op_STRING(Context *ctx, const uint32_t *a, uint32_t count) {
+  assert(count == 2 && a[1] == (ctx->variant ? 6u : 2u));
+  ctx->regs[a[0]] = (Value){3, 7};
+}
+
+void zx_op_ARGUMENT(Context *ctx, const uint32_t *a, uint32_t count) {
+  assert(count == 2);
+  ctx->regs[a[0]] = ctx->args[a[1]];
+}
+
+void zx_op_BINARY(Context *ctx, const uint32_t *a, uint32_t count) {
+  assert(count == 4 && a[1] == 0);
+  ctx->regs[a[0]] = (Value){1, ctx->regs[a[2]].number + ctx->regs[a[3]].number};
+}
+
+void zx_op_CALL(Context *ctx, const uint32_t *a, uint32_t count) {
+  (void)ctx;
+  (void)a;
+  (void)count;
+  abort(); /* The proven scalar fast path must survive the unit boundary. */
+}
+
+int main(int argc, char **argv) {
+  assert(argc == 3);
+  unsigned variant = (unsigned)atoi(argv[1]);
+  Value regs[8] = {0};
+  Context context = {.regs = regs, .variant = variant};
+  int32_t result = zx_bodies[0](&context, regs, NULL, NULL, 0);
+  double expected = !strcmp(argv[2], "direct") ? (variant == 2 ? 43 : 42)
+                    : variant == 2             ? (!strcmp(argv[2], "typed") ? -38 : 47)
+                    : variant                  ? 46
+                                               : 45;
+  assert(regs[result].number == expected);
+  result = zx_bodies[variant ? 2 : 1](&context, regs, NULL, NULL, 0);
+  assert(regs[result].number == 7);
+  printf("PASS native units: %s variant %u execution\n", argv[2], variant);
+  return 0;
+}

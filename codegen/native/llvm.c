@@ -12,6 +12,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include "unit_names.h"
 
 static const char *const names[] = {
 #define ZX_INSTRUCTION(name, id, count, ...) [id] = #name,
@@ -58,7 +59,21 @@ typedef struct {
   uint32_t hint_count;
   const unsigned char *selected, *typed;
   unsigned char *scalar, *number_result;
+  FILE *unit_bindings;
 } NativeCalls;
+
+/* The binding unit owns image-wide indices. ThinLTO folds these constants
+ * while unchanged module bitcode remains independent of image relocation. */
+static const char *runtime_operand(FILE *out, const NativeCalls *calls, uint32_t id,
+                                   uint32_t site, char text[64]) {
+  if (!calls || !calls->unit_bindings) {
+    snprintf(text, 64, "%u", id);
+  } else {
+    snprintf(text, 64, "%%runtime_%u", site);
+    fprintf(out, "  %s = load i32, ptr @zx_runtime_id_%u\n", text, id);
+  }
+  return text;
+}
 
 typedef struct {
   FILE *out;
@@ -124,16 +139,20 @@ static void emit_operands(const Emitter *e) {
   if (!e->operand_count) {
     return;
   }
-  fprintf(e->out, "@args%u = private unnamed_addr constant [%u x i32] [", e->id,
-          e->words);
+  FILE *out = e->calls && e->calls->unit_bindings ? e->calls->unit_bindings : e->out;
+  if (out != e->out) {
+    fprintf(e->out, "@args%u = external hidden constant [%u x i32]\n", e->id, e->words);
+  }
+  fprintf(out, "@args%u = %sconstant [%u x i32] [", e->id,
+          out == e->out ? "private unnamed_addr " : "hidden ", e->words);
   uint32_t offset = 0;
   for (uint32_t i = 0; i < e->operand_count; i++) {
     const ZxInstruction *op = e->f->code + e->operand_ops[i];
     for (uint32_t j = 0; j < op->count; j++) {
-      fprintf(e->out, "%si32 %u", offset++ ? "," : "", op->args[j]);
+      fprintf(out, "%si32 %u", offset++ ? "," : "", op->args[j]);
     }
   }
-  fputs("]\n", e->out);
+  fputs("]\n", out);
 }
 
 static void invalidate_all(Emitter *e) {
@@ -2311,19 +2330,23 @@ static int direct_body_target(const NativeCalls *calls, uint32_t t) {
  * unless every return has an independent numeric proof. Reuse managed slots so
  * large recursive frames retain the ordinary executor's native stack budget. */
 static void scalar_entry(FILE *out, const ZxFunction *f, uint32_t id,
-                         uint32_t runtime_id, uint32_t context_size, int numeric) {
-  fprintf(out, "define internal %s @scalar_zx_%u(ptr %%parent, ptr %%closure",
+                         uint32_t runtime_id, uint32_t context_size, int numeric,
+                         const NativeCalls *calls) {
+  fprintf(out, "define %s%s @scalar_zx_%u(ptr %%parent, ptr %%closure",
+          calls && calls->unit_bindings ? "hidden " : "internal ",
           numeric ? "double" : "%Value", id);
   for (uint32_t i = 0; i < f->arity; i++) {
     fprintf(out, ", double %%arg%u", i);
   }
   fputs(") {\nentry:\n", out);
+  char runtime_text[64];
+  const char *runtime = runtime_operand(out, calls, runtime_id, 0, runtime_text);
   if (numeric && scalar_leaf(NULL, f)) {
     fprintf(out,
-            "  %%leaf = call i32 @zx_ir_scalar_leaf(ptr %%parent, i32 %u)\n"
+            "  %%leaf = call i32 @zx_ir_scalar_leaf(ptr %%parent, i32 %s)\n"
             "  %%fast = icmp ne i32 %%leaf, 0\n"
             "  br i1 %%fast, label %%leaf_body, label %%managed\nleaf_body:\n",
-            runtime_id);
+            runtime);
     scalar_leaf(out, f);
     fputs("managed:\n", out);
   }
@@ -2349,7 +2372,7 @@ static void scalar_entry(FILE *out, const ZxFunction *f, uint32_t id,
   }
   fprintf(out,
           "  call void @zx_ir_scalar_enter(ptr %%parent, ptr %%ctx, ptr %%closure, "
-          "ptr %%regsp, ptr %%localsp, ptr %%args, i32 %u)\n"
+          "ptr %%regsp, ptr %%localsp, ptr %%args, i32 %s)\n"
           "  %%regs = load ptr, ptr %%regsp\n"
           "  %%locals = load ptr, ptr %%localsp\n"
           "  %%slot = call i32 @fn_zx_%u(ptr %%ctx, ptr %%regs, ptr %%args, "
@@ -2357,7 +2380,7 @@ static void scalar_entry(FILE *out, const ZxFunction *f, uint32_t id,
           "  %%result = getelementptr %%Value, ptr %%regs, i32 %%slot\n"
           "  call void @zx_ir_scalar_leave(ptr %%ctx, ptr %%result)\n"
           "  %%value = load %%Value, ptr %%result\n",
-          runtime_id, id, f->arity);
+          runtime, id, f->arity);
   fputs(numeric ? "  %scalar = extractvalue %Value %value, 1\n  ret double "
                   "%scalar\n}\n"
                 : "  ret %Value %value\n}\n",
@@ -2399,12 +2422,15 @@ static int scalar_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   /* Match the semantic CALL safepoint before reading its live operands. */
   fputs("  call void @zx_ir_poll(ptr %ctx)\n", e->out);
   address(e->out, pc, "callee", a[1]);
+  char runtime_text[64];
+  const char *runtime = runtime_operand(
+      e->out, e->calls,
+      e->calls->runtime_ids ? e->calls->runtime_ids[target - 1] : target - 1, pc * 3,
+      runtime_text);
   fprintf(e->out,
-          "  %%target%u = call i32 @zx_ir_scalar_target(ptr %%callee%u, i32 %u)\n"
+          "  %%target%u = call i32 @zx_ir_scalar_target(ptr %%callee%u, i32 %s)\n"
           "  %%valid%u = icmp ne i32 %%target%u, 0\n",
-          pc, pc,
-          e->calls->runtime_ids ? e->calls->runtime_ids[target - 1] : target - 1, pc,
-          pc);
+          pc, pc, runtime, pc, pc);
   char predicate[32];
   snprintf(predicate, sizeof predicate, "%%valid%u", pc);
   for (uint32_t j = 0; j < callee->arity; j++) {
@@ -2592,6 +2618,7 @@ typedef struct {
   TypedText *out;
   const ZxFunction *f;
   const ZxProgram *p;
+  const NativeCalls *calls;
   unsigned char *slots; /* bit per type for each register */
   uint32_t pc, next, line;
 } TypedEmitter;
@@ -2823,10 +2850,18 @@ static uint32_t typed_slot(TypedEmitter *t, uint32_t module, uint32_t slot,
    * own struct layout, and the slot address is a %Value GEP resolved per
    * target. No host offsets or strides reach the IR. */
   uint32_t globals = typed_temp(t), at = typed_temp(t);
+  char module_text[32];
+  snprintf(module_text, sizeof module_text, "%u", module);
+  if (t->calls && t->calls->unit_bindings) {
+    uint32_t reference = typed_temp(t);
+    typed_printf(t->out, "  %%t%u = load i32, ptr @zx_module_id_%u\n", reference,
+                 module);
+    snprintf(module_text, sizeof module_text, "%%t%u", reference);
+  }
   typed_printf(t->out,
-               "  %%t%u = call ptr @zx_ir_typed_globals(ptr %%mem, i32 %u)\n"
+               "  %%t%u = call ptr @zx_ir_typed_globals(ptr %%mem, i32 %s)\n"
                "  %%t%u = getelementptr %%Value, ptr %%t%u, i32 %u, i32 %u\n",
-               globals, module, at, globals, slot, field);
+               globals, module_text, at, globals, slot, field);
   return at;
 }
 
@@ -2860,8 +2895,8 @@ static void typed_store_memory(TypedEmitter *t, uint32_t kind, uint32_t address,
                raw, pointer);
 }
 
-static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f,
-                       uint32_t id) {
+static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f, uint32_t id,
+                       const NativeCalls *calls) {
   const unsigned char *types = f->types, *results = f->types + f->arity + 1;
   uint32_t result_type = types[f->arity];
   unsigned char *label = calloc((size_t)f->length + 1, 1);
@@ -2881,7 +2916,7 @@ static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f,
   }
   /* Emit the body to memory first: the entry block declares every slot. */
   TypedText body = {.text = NULL, .used = 0, .size = 0};
-  TypedEmitter t = {.out = &body, .f = f, .p = p, .slots = slots};
+  TypedEmitter t = {.out = &body, .f = f, .p = p, .calls = calls, .slots = slots};
   int terminated = 0;
   for (uint32_t pc = 0; pc < f->length; pc++) {
     const ZxInstruction *op = f->code + pc;
@@ -3117,7 +3152,8 @@ static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f,
   if (!terminated) {
     typed_puts(&body, "  call void @zx_ir_missing_return()\n  unreachable\n");
   }
-  fprintf(out, "define internal %s @zx_t%u(i32 %%depth, ptr %%mem",
+  fprintf(out, "define %s%s @zx_t%u(i32 %%depth, ptr %%mem",
+          calls && calls->unit_bindings ? "hidden " : "internal ",
           typed_ir(result_type), id);
   for (uint32_t k = 0; k < f->arity; k++) {
     fprintf(out, ", %s %%a%u", typed_ir(types[k]), k);
@@ -3153,16 +3189,15 @@ static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f,
 
 /* The managed entry used by the executor and dynamic callers. Arguments keep
  * the executor's checks; the result returns in the first register. */
-static void typed_entry(FILE *out, const ZxFunction *f, uint32_t id) {
+static void typed_entry(FILE *out, const ZxFunction *f, uint32_t id, int unit) {
   const unsigned char *types = f->types;
   uint32_t result = types[f->arity];
-  fprintf(
-      out,
-      "define internal i32 @fn_zx_%u(ptr %%ctx, ptr %%regs, ptr %%args, ptr %%locals, "
-      "i32 %%argc) {\nentry:\n  %%depths = call ptr @zx_ir_typed_depth(ptr %%ctx)\n"
-      "  %%depth = load i32, ptr %%depths\n"
-      "  %%mem = call ptr @zx_ir_typed_memory(ptr %%ctx)\n",
-      id);
+  fprintf(out,
+          "define %si32 @fn_zx_%u(ptr %%ctx, ptr %%regs, ptr %%args, ptr %%locals, "
+          "i32 %%argc) {\nentry:\n  %%depths = call ptr @zx_ir_typed_depth(ptr %%ctx)\n"
+          "  %%depth = load i32, ptr %%depths\n"
+          "  %%mem = call ptr @zx_ir_typed_memory(ptr %%ctx)\n",
+          unit ? "hidden " : "internal ", id);
   for (uint32_t k = 0; k < f->arity; k++) {
     switch (types[k]) {
     case ZX01_I32:
@@ -3314,7 +3349,10 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
           "define %si32 @fn_zx_%u(ptr %%ctx, ptr %%regs, ptr %%args, ptr "
           "%%locals, i32 %%argc) %s "
           "{\nentry:\n",
-          exported ? "" : "internal ", id,
+          calls && calls->unit_bindings ? "hidden "
+          : exported                    ? ""
+                                        : "internal ",
+          id,
           f->length >= 8192 ? "noinline"
           : heat > 0        ? "hot"
           : heat < 0        ? "cold"
@@ -3712,6 +3750,9 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
         uint32_t t = a[1];
         uint32_t rt = calls->runtime_ids ? calls->runtime_ids[t] : t;
         uint32_t n = op->count - 2;
+        char runtime_text[64];
+        const char *runtime =
+            runtime_operand(e.out, calls, rt, i * 3 + 1, runtime_text);
         fputs("  call void @zx_ir_poll(ptr %ctx)\n", e.out);
         for (uint32_t j = 0; j < n; j++) {
           fprintf(e.out,
@@ -3721,9 +3762,9 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
                   i, j, a[j + 2], i, j, j, i, j, i, j);
         }
         fprintf(e.out,
-                "  call void @zx_ir_direct_enter_id(ptr %%ctx, ptr %%dctxa, i32 %u, "
+                "  call void @zx_ir_direct_enter_id(ptr %%ctx, ptr %%dctxa, i32 %s, "
                 "ptr %%dbuf, i32 %u, ptr %%drp, ptr %%dlp)\n",
-                rt, n);
+                runtime, n);
         fprintf(
             e.out,
             "  %%d%u_regs_v = load ptr, ptr %%drp\n"
@@ -3757,13 +3798,16 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
           flush_line(&e);
           fputs("  call void @zx_ir_poll(ptr %ctx)\n", e.out);
           address(e.out, i, "callee", a[1]);
+          char runtime_text[64];
+          const char *runtime =
+              runtime_operand(e.out, calls, rt, i * 3 + 2, runtime_text);
           fprintf(e.out,
                   "  %%c%u_ok = call i32 @zx_ir_scalar_target(ptr %%callee%u, i32 "
-                  "%u)\n"
+                  "%s)\n"
                   "  %%c%u_live = icmp ne i32 %%c%u_ok, 0\n"
                   "  br i1 %%c%u_live, label %%c%u_fast, label %%c%u_slow\n"
                   "c%u_slow:\n",
-                  i, i, rt, i, i, i, i, i, i);
+                  i, i, runtime, i, i, i, i, i, i);
           flush_line(&e);
           operation(&e, op);
           fprintf(e.out, "  br label %%c%u_done\nc%u_fast:\n", i, i);
@@ -3776,9 +3820,9 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
           }
           fprintf(e.out,
                   "  call void @zx_ir_direct_enter_value(ptr %%ctx, ptr %%dctxa, "
-                  "ptr %%callee%u, ptr %%dbuf, i32 %u, i32 %u, ptr %%drp, "
+                  "ptr %%callee%u, ptr %%dbuf, i32 %u, i32 %s, ptr %%drp, "
                   "ptr %%dlp)\n",
-                  i, n, rt);
+                  i, n, runtime);
           fprintf(e.out,
                   "  %%c%u_regs_v = load ptr, ptr %%drp\n"
                   "  %%c%u_locv = load ptr, ptr %%dlp\n"
@@ -4031,7 +4075,7 @@ void compiler_llvm_guest(FILE *out, const ZxFunction *functions,
     calls.number_result[i] = calls.scalar[i] && number_result(functions + i);
     if (calls.scalar[i]) {
       scalar_entry(out, functions + i, i, runtime_ids[i], context_size,
-                   calls.number_result[i]);
+                   calls.number_result[i], &calls);
     }
   }
   int uses_dense_slot = 0;
@@ -4043,6 +4087,26 @@ void compiler_llvm_guest(FILE *out, const ZxFunction *functions,
   }
   free(calls.scalar);
   free(calls.number_result);
+}
+
+static void native_feature_comments(FILE *out, const ZxProgram *p) {
+  if (compiler_ui_features(p) & COMPILER_UI_3D) {
+    fputs("; ZIRAN_UI_3D\n", out);
+  }
+  int scalar = 0;
+  for (uint32_t i = 0; i < p->function_count && !scalar; i++) {
+    const ZxFunction *f = &p->functions[i];
+    for (uint32_t j = 0; j < f->length; j++) {
+      const ZxInstruction *op = f->code + j;
+      if (op->op == ZX_OP_BUILTIN && (op->args[1] == 12 || op->args[1] == 13)) {
+        scalar = 1;
+        break;
+      }
+    }
+  }
+  if (scalar) {
+    fputs("; ZIRAN_SCALAR_DATA\n", out);
+  }
 }
 
 void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
@@ -4066,41 +4130,25 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
       bytes(out, "zx_app_root", (const unsigned char *)app_root, strlen(app_root) + 1);
     }
   }
-  if (compiler_ui_features(p) & COMPILER_UI_3D) {
-    fputs("; ZIRAN_UI_3D\n", out);
-  }
-  int scalar = 0;
-  for (uint32_t i = 0; i < p->function_count && !scalar; i++) {
-    const ZxFunction *f = &p->functions[i];
-    for (uint32_t j = 0; j < f->length; j++) {
-      const ZxInstruction *op = f->code + j;
-      if (op->op == ZX_OP_BUILTIN && (op->args[1] == 12 || op->args[1] == 13)) {
-        scalar = 1;
-        break;
-      }
-    }
-  }
-  if (scalar) {
-    fputs("; ZIRAN_SCALAR_DATA\n", out);
-  }
+  native_feature_comments(out, p);
   declarations(out);
   unsigned char *typed = typed_functions(p, selected);
   NativeCalls calls = native_calls(p, selected, typed);
   for (uint32_t i = 0; i < p->function_count; i++) {
     if (typed[i]) {
-      typed_body(out, p, p->functions + i, i);
+      typed_body(out, p, p->functions + i, i, &calls);
     }
   }
   for (uint32_t i = 0; i < p->function_count; i++) {
     if (calls.scalar[i]) {
-      scalar_entry(out, p->functions + i, i, i, 0, calls.number_result[i]);
+      scalar_entry(out, p->functions + i, i, i, 0, calls.number_result[i], &calls);
     }
   }
   int uses_dense_slot = 0;
   for (int level = heat ? 1 : 0; level >= (heat ? -1 : 0); --level) {
     for (uint32_t i = 0; i < p->function_count; i++) {
       if (typed[i] && (!heat || heat[i] == level)) {
-        typed_entry(out, p->functions + i, i);
+        typed_entry(out, p->functions + i, i, 0);
       } else if ((!selected || selected[i]) && (!heat || heat[i] == level)) {
         uses_dense_slot |= body(out, p->functions + i, i, level, 0, &calls);
       }
@@ -4123,6 +4171,231 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
   fputs("]\n", out);
   for (uint32_t i = 0; i < p->module_count; i++) {
     free(calls.bindings[i]);
+  }
+  free(calls.bindings);
+  free(calls.scalar);
+  free(calls.number_result);
+  free(typed);
+  free(selected);
+}
+
+static char *native_unit_path(const char *directory, const char *name) {
+  size_t size = strlen(directory) + strlen(name) + 2;
+  char *path = malloc(size);
+  if (!path) {
+    zx_error("out of memory");
+  }
+  snprintf(path, size, "%s/%s", directory, name);
+  return path;
+}
+
+static FILE *native_unit_open(const char *directory, const char *name) {
+  char *path = native_unit_path(directory, name);
+  FILE *out = host_fopen(path, "w+b");
+  if (!out) {
+    zx_error("cannot open native unit %s", path);
+  }
+  free(path);
+  return out;
+}
+
+static void native_unit_pic(FILE *out) {
+  /* The bitcode also feeds a relocatable ThinLTO link on desktop. Preserve
+   * position independence there before the existing PIE/provider link. */
+  fputs("!llvm.module.flags = !{!7}\n!7 = !{i32 8, !\"PIC Level\", i32 2}\n", out);
+}
+
+static void native_unit_declarations(FILE *out, const NativeUnitNames *names,
+                                     const NativeCalls *calls, uint32_t module,
+                                     const unsigned char *functions,
+                                     const unsigned char *modules) {
+  const ZxProgram *p = names->program;
+  for (uint32_t f = 0; f < p->function_count; f++) {
+    unsigned char refs = functions[f];
+    const ZxFunction *fn = p->functions + f;
+    if (refs & NATIVE_UNIT_RUNTIME && module != UINT32_MAX) {
+      fputc('@', out);
+      native_unit_function_name(out, names, "zx_runtime_u_", f);
+      fputs(" = external hidden constant i32\n", out);
+    }
+    if (fn->module == module) {
+      continue;
+    }
+    if (refs & NATIVE_UNIT_BODY) {
+      fputs("declare hidden i32 @", out);
+      native_unit_function_name(out, names, "fn_zxu_", f);
+      fputs("(ptr,ptr,ptr,ptr,i32)\n", out);
+    }
+    if (refs & NATIVE_UNIT_SCALAR) {
+      fprintf(out, "declare hidden %s @",
+              calls->number_result[f] ? "double" : "%Value");
+      native_unit_function_name(out, names, "scalar_zxu_", f);
+      fputs("(ptr,ptr", out);
+      for (uint32_t a = 0; a < fn->arity; a++) {
+        fputs(",double", out);
+      }
+      fputs(")\n", out);
+    }
+    if (refs & NATIVE_UNIT_TYPED) {
+      if (!fn->types) {
+        zx_error("invalid typed native unit reference");
+      }
+      fprintf(out, "declare hidden %s @", typed_ir(fn->types[fn->arity]));
+      native_unit_function_name(out, names, "zx_tu_", f);
+      fputs("(i32,ptr", out);
+      for (uint32_t a = 0; a < fn->arity; a++) {
+        fprintf(out, ",%s", typed_ir(fn->types[a]));
+      }
+      fputs(")\n", out);
+    }
+  }
+  if (module != UINT32_MAX) {
+    for (uint32_t m = 0; m < p->module_count; m++) {
+      if (modules[m]) {
+        fprintf(out, "@zx_module_u_%s = external hidden constant i32\n",
+                names->modules[m]);
+      }
+    }
+  }
+}
+
+static void native_unit_finish(const char *directory, const char *name, FILE *input,
+                               const NativeUnitNames *names, const NativeCalls *calls,
+                               uint32_t module) {
+  if (fflush(input) || ferror(input)) {
+    zx_error("cannot finish native unit %s", name);
+  }
+  unsigned char *functions = calloc(names->program->function_count + (size_t)1, 1);
+  unsigned char *modules = calloc(names->program->module_count + (size_t)1, 1);
+  if (!functions || !modules) {
+    zx_error("out of memory");
+  }
+  FILE *out = native_unit_open(directory, name);
+  native_unit_rewrite(input, out, names, functions, modules);
+  native_unit_declarations(out, names, calls, module, functions, modules);
+  zx_finish_output(out);
+  fclose(input);
+  char *path = native_unit_path(directory, "unit.emit");
+  if (remove(path)) {
+    zx_error("cannot remove native unit intermediate %s", path);
+  }
+  free(path);
+  free(functions);
+  free(modules);
+}
+
+/* Module bodies retain all lowering and direct-call proofs. Image-wide
+ * operands, dispatch and identity live in the binding unit; the final ThinLTO
+ * link sees their constant definitions and optimizes across every unit. */
+void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImage image,
+                         int functions_only, const char *app_root) {
+  char digest[65];
+  zx_sha256_hex((const char *)image.data, image.length, digest);
+  unsigned char *selected = compiler_native_selection(p, digest);
+  unsigned char *typed = typed_functions(p, selected);
+  NativeCalls calls = native_calls(p, selected, typed);
+  NativeUnitNames names = native_unit_names(p);
+  FILE *bindings = native_unit_open(directory, "bindings.emit");
+  calls.unit_bindings = bindings;
+  fprintf(bindings,
+          "source_filename = \"ZX-bindings\"\n%%Value = type {i32, double}\n"
+          "@zx_image_digest = hidden constant [65 x i8] c\"%s\\00\"\n"
+          "@zx_body_count = hidden constant i32 %u\n",
+          digest, p->function_count);
+  native_unit_pic(bindings);
+  if (!functions_only) {
+    bytes(bindings, "zx_image", image.data, image.length);
+    fprintf(bindings, "@zx_image_size = hidden constant i64 %zu\n", image.length);
+    if (app_root) {
+      bytes(bindings, "zx_app_root", (const unsigned char *)app_root,
+            strlen(app_root) + 1);
+    }
+  }
+  native_feature_comments(bindings, p);
+  uint32_t *first = calloc(p->module_count + (size_t)1, sizeof *first);
+  uint32_t *next = calloc(p->function_count + (size_t)1, sizeof *next);
+  if (!first || !next) {
+    zx_error("out of memory");
+  }
+  for (uint32_t f = p->function_count; f--;) {
+    uint32_t m = p->functions[f].module;
+    next[f] = first[m];
+    first[m] = f + 1;
+    fprintf(bindings, "@zx_runtime_id_%u = hidden constant i32 %u\n", f, f);
+  }
+  FILE *manifest = native_unit_open(directory, "units.list");
+  fputs("app.ll\n", manifest);
+  for (uint32_t m = 0; m < p->module_count; m++) {
+    fprintf(bindings, "@zx_module_id_%u = hidden constant i32 %u\n", m, m);
+    if (!first[m]) {
+      continue;
+    }
+    FILE *out = native_unit_open(directory, "unit.emit");
+    fprintf(out, "source_filename = \"ZX-module-%s\"\n%%Value = type {i32, double}\n",
+            names.modules[m]);
+    declarations(out);
+    native_unit_pic(out);
+    for (uint32_t f = first[m]; f; f = next[f - 1]) {
+      if (typed[f - 1]) {
+        typed_body(out, p, p->functions + f - 1, f - 1, &calls);
+      }
+    }
+    for (uint32_t f = first[m]; f; f = next[f - 1]) {
+      if (calls.scalar[f - 1]) {
+        scalar_entry(out, p->functions + f - 1, f - 1, f - 1, 0,
+                     calls.number_result[f - 1], &calls);
+      }
+    }
+    int uses_dense_slot = 0;
+    for (uint32_t f = first[m]; f; f = next[f - 1]) {
+      if (typed[f - 1]) {
+        typed_entry(out, p->functions + f - 1, f - 1, 1);
+      } else if (!selected || selected[f - 1]) {
+        uses_dense_slot |= body(out, p->functions + f - 1, f - 1, 0, 0, &calls);
+      }
+    }
+    if (uses_dense_slot) {
+      dense_slot(out);
+    }
+    char name[80];
+    snprintf(name, sizeof name, "module-%s.ll", names.modules[m]);
+    native_unit_finish(directory, name, out, &names, &calls, m);
+    fprintf(manifest, "%s\n", name);
+  }
+  fprintf(bindings, "@zx_bodies = hidden constant [%u x ptr] [", p->function_count);
+  for (uint32_t f = 0; f < p->function_count; f++) {
+    if (f) {
+      fputc(',', bindings);
+    }
+    if (selected && !selected[f]) {
+      fputs("ptr null", bindings);
+    } else {
+      fprintf(bindings, "ptr @fn_zx_%u", f);
+    }
+  }
+  fputs("]\n", bindings);
+  /* Reuse the same canonicalization path after all operand definitions land. */
+  if (fflush(bindings) || ferror(bindings)) {
+    zx_error("cannot finish native bindings");
+  }
+  char *old = native_unit_path(directory, "bindings.emit");
+  char *renamed = native_unit_path(directory, "unit.emit");
+  if (fclose(bindings) || rename(old, renamed)) {
+    zx_error("cannot stage native bindings");
+  }
+  FILE *input = host_fopen(renamed, "rb");
+  if (!input) {
+    zx_error("cannot read native bindings");
+  }
+  native_unit_finish(directory, "app.ll", input, &names, &calls, UINT32_MAX);
+  zx_finish_output(manifest);
+  free(old);
+  free(renamed);
+  free(first);
+  free(next);
+  native_unit_names_dispose(&names);
+  for (uint32_t m = 0; m < p->module_count; m++) {
+    free(calls.bindings[m]);
   }
   free(calls.bindings);
   free(calls.scalar);
