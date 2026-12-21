@@ -570,6 +570,35 @@ void driver_ui_libraries(Driver *d, Driver *link) {
   }
 }
 
+#ifndef _WIN32
+static void native_compile(Driver *d, const char *scratch, const char *header) {
+  ZxValue arguments = zx_array(d->runtime, NULL, 0);
+  for (size_t i = 0; i < d->count; i++) {
+    ZxValue arg = zx_utf8(d->runtime, d->args[i]);
+    zx_method(d->runtime, arguments, zx_utf8(d->runtime, "push"), &arg, 1);
+  }
+  ZxValue fields[] = {arguments, zx_utf8(d->runtime, header)};
+  size_t length;
+  char *json = zx_to_utf8_bytes(
+      d->runtime, zx_json_stringify(d->runtime, zx_array(d->runtime, fields, 2)),
+      &length);
+  const char *plan = driver_path(d, scratch, "native.json");
+  FILE *file = host_fopen(plan, "wb");
+  if (!file || fwrite(json, 1, length, file) != length || fclose(file)) {
+    zx_error("cannot write native build plan %s", plan);
+  }
+  free(json);
+  d->count = 0;
+  const char *cache = package_project_cache(&d->arena, d->root);
+  driver_argument(d, "python3");
+  driver_argument(d, driver_path(d, d->root, "tools/compiler-cache.py"));
+  driver_argument(d, "--native");
+  driver_argument(d, driver_path(d, cache, "compiler/native"));
+  driver_argument(d, plan);
+  driver_run(d);
+}
+#endif
+
 void driver_native(Driver *d, const char *target, const char *output,
                    CompilerImage image) {
   d->windows = !strcmp(target, "windows");
@@ -637,31 +666,21 @@ void driver_native(Driver *d, const char *target, const char *output,
   }
   driver_argument(d, driver_path(d, d->root, "src/zx/compiled.c"));
   driver_argument(d, driver_path(d, d->root, "src/zx/compiled_main.c"));
-  static const char *const core[] = {"src/zx/value.c",
-                                     "src/zx/native.c",
-                                     "src/zx/table.c",
-                                     "src/zx/lua.c",
-                                     "src/zx/protect.c",
-                                     "src/zx/frontend.c",
-                                     "src/zx/number.c",
-                                     "src/zx/load.c",
-                                     "src/zx/json.c",
-                                     "src/zx/resources.c",
-                                     "src/zx/verified.c",
-                                     "src/zx/execute.c",
-                                     "src/zx/apps.c",
-                                     "src/zx/async.c",
-                                     "src/zx/fiber.c",
-                                     "src/zx/context.c",
-                                     "src/pcre2.c",
-                                     NULL};
+  static const char *const core[] = {
+      "src/zx/value.c",     "src/zx/native.c",   "src/zx/table.c",
+      "src/zx/lua.c",       "src/zx/protect.c",  "src/zx/frontend.c",
+      "src/zx/number.c",    "src/zx/load.c",     "src/zx/json.c",
+      "src/zx/resources.c", "src/zx/verified.c", "src/zx/execute.c",
+      "src/zx/apps.c",      "src/zx/async.c",    "src/zx/fiber.c",
+      "src/zx/context.c",   "src/pcre2.c",       NULL};
   for (size_t i = 0; core[i]; i++) {
     driver_argument(d, driver_path(d, d->root, core[i]));
   }
   driver_argument(d, driver_path(d, d->root,
                                  d->windows ? "src/platform/windows/host.c"
                                             : "src/platform/posix/host.c"));
-  int ui_service = driver_services(d, target, driver_path(d, scratch, "services.h"), 1);
+  const char *services = driver_path(d, scratch, "services.h");
+  int ui_service = driver_services(d, target, services, 1);
   int ui_host = p->view >= 0 || ui_service || driver_native_ui_host(d, target);
   if (ui_host) {
     driver_ui_sources(d);
@@ -774,7 +793,11 @@ void driver_native(Driver *d, const char *target, const char *output,
   driver_argument(d, "-o");
   const char *executable = driver_path(d, scratch, d->windows ? "app.exe" : "app");
   driver_argument(d, executable);
+#ifdef _WIN32
   driver_run(d);
+#else
+  native_compile(d, scratch, services);
+#endif
   /* Link in the build cache, then publish through the UTF-8 host interface.
    * External linkers need not understand the destination's path encoding,
    * and a failed link must leave the previous executable intact. */
