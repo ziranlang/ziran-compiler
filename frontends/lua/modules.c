@@ -3,7 +3,7 @@
 #include "lua.h"
 #include "../../driver/packages/packages.h"
 #include "../../../platform/files.h"
-#include "../../../zx/json.h"
+#include "../../../../modules/json/host.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -126,7 +126,11 @@ static void resolve_global(Frontend *f, LuaGlobal *global) {
   size_t length;
   char *text = frontend_read_source(f, path, &length);
   ZxRuntime *r = f->runtime;
-  ZxValue descriptor = zx_json_parse(r, zx_utf8_bytes(r, text, length), 0);
+  ZiranJsonHostResult read = ziran_json_host_read(r, zx_utf8_bytes(r, text, length));
+  if (read.error) {
+    zx_error("lua: %s: invalid native.json at %zu: %s", path, read.offset, read.error);
+  }
+  ZxValue descriptor = read.value;
   if (descriptor.type != ZX_OBJECT) {
     return;
   }

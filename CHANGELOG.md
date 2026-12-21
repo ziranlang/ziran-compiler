@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Remove retired Lua table, pack, conversion and tail-request C99 intrinsics
+  and declarations; compatibility modules implement them with neutral storage.
+
 - Read string and plain array lengths directly in native code when the key
   is constant. Preserve live keys, branches and dynamic property access.
 

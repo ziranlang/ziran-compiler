@@ -890,41 +890,22 @@ static uint32_t value_argument(Emit *e, CExpr *item) {
   return linear_argument_value(e, item);
 }
 
-/* Neutral value machinery for compatibility modules: raw tables, packs,
-   byte strings, metatable storage, tail requests and call inspection.
-   Language behavior stays in the modules behind these engine primitives. */
+/* Explicit value identity, calls and storage inspection. */
 static int value_machinery(const char *op, unsigned *id) {
   static const struct {
     const char *name;
     unsigned builtin;
-  } entries[] = {{"table_new", ZX_BUILTIN_TABLE_NEW},
-                 {"table_get", ZX_BUILTIN_TABLE_GET},
-                 {"table_length", ZX_BUILTIN_TABLE_LENGTH},
-                 {"table_set", ZX_BUILTIN_TABLE_SET},
-                 {"table_meta", ZX_BUILTIN_TABLE_META},
-                 {"table_set_meta", ZX_BUILTIN_TABLE_SET_META},
-                 {"value_meta", ZX_BUILTIN_VALUE_META},
-                 {"value_set_meta", ZX_BUILTIN_VALUE_SET_META},
-                 {"same", ZX_BUILTIN_SAME_VALUE},
-                 {"is_pack", ZX_BUILTIN_IS_PACK},
-                 {"pack", ZX_BUILTIN_MAKE_PACK},
-                 {"as_bytes", ZX_BUILTIN_AS_BYTES},
-                 {"as_literal_bytes", ZX_BUILTIN_AS_LITERAL_BYTES},
-                 {"as_text", ZX_BUILTIN_AS_TEXT},
+  } entries[] = {{"same", ZX_BUILTIN_SAME_VALUE},
                  {"bytes_of", ZX_BUILTIN_BYTES_OF},
-                 {"tail_request", ZX_BUILTIN_TAIL_REQUEST},
                  {"invoke_values", ZX_BUILTIN_INVOKE_VALUES},
                  {"value_id", ZX_BUILTIN_VALUE_ID},
                  {"is_closure", ZX_BUILTIN_IS_CLOSURE},
                  {"call_receiver", ZX_BUILTIN_CALL_WITH_RECEIVER},
                  {"parameter_type", ZX_BUILTIN_PARAMETER_TYPE},
                  {"value_type", ZX_BUILTIN_VALUE_TYPE},
-                 {"table_entry", ZX_BUILTIN_TABLE_ENTRY},
                  {"is_bytes", ZX_BUILTIN_IS_BYTES},
-                 {"function_field", ZX_BUILTIN_FUNCTION_FIELD},
                  {"userdata_state", ZX_BUILTIN_USERDATA_STATE},
                  {"is_accessor", ZX_BUILTIN_IS_ACCESSOR},
-                 {"sequence_length", ZX_BUILTIN_SEQUENCE_LENGTH},
                  {"userdata_class", ZX_BUILTIN_USERDATA_CLASS},
                  {"units", ZX_BUILTIN_UNITS},
                  {"append", ZX_BUILTIN_ITEMS_APPEND},
@@ -1117,31 +1098,15 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"focus", 1},
                     {"focus_caret", 2},
                     {"mapping", 2},
-                    {"table_new", 2},
-                    {"table_get", 2},
-                    {"table_length", 1},
-                    {"table_set", 3},
-                    {"table_meta", 1},
-                    {"table_set_meta", 2},
-                    {"value_meta", 1},
-                    {"value_set_meta", 2},
                     {"same", 2},
-                    {"is_pack", 1},
-                    {"pack", 1},
-                    {"as_bytes", 1},
-                    {"as_literal_bytes", 1},
-                    {"as_text", 1},
                     {"bytes_of", 1},
-                    {"tail_request", 2},
                     {"invoke_values", 2},
                     {"value_id", 1},
                     {"is_closure", 1},
                     {"call_receiver", 3},
                     {"parameter_type", 2},
                     {"value_type", 1},
-                    {"table_entry", 2},
                     {"is_bytes", 1},
-                    {"function_field", 2},
                     {"userdata_state", 1},
                     {"is_accessor", 1},
                     {"units", 3},
@@ -1152,7 +1117,6 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"find", 3},
                     {"find_last", 3},
                     {"own_keys", 1},
-                    {"sequence_length", 1},
                     {"userdata_class", 1}};
 
   size_t expected = (size_t)-1;
