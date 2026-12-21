@@ -74,6 +74,51 @@ static void check_same_operands(void) {
   check_same(&f, 0); /* Another edge can supply a different callee. */
 }
 
+static void check_length(ZxFunction *f, const NativeCalls *calls, int fused, int live) {
+  char *ir = NULL;
+  size_t size = 0;
+  FILE *stream = open_memstream(&ir, &size);
+  assert(stream);
+  body(stream, f, 0, 0, 1, calls);
+  assert(!fclose(stream));
+  const char *read = strstr(ir, "call i1 @zx_stored_length(");
+  const char *key = strstr(ir, "call void @zx_op_STRING(");
+  assert(key && strstr(key, "call void @zx_op_GET("));
+  assert((read != NULL) == fused);
+  if (fused) {
+    assert((key < read) == live);
+  }
+  free(ir);
+}
+
+static void check_length_operands(void) {
+  uint16_t units[] = {'l', 'e', 'n', 'g', 't', 'h'};
+  ZxHeap text = {.length = 6, .text = units};
+  ZxValue key = {.type = ZX_STRING, .heap = &text};
+  ZxProgram program = {.strings = &key, .string_count = 1};
+  NativeCalls calls = {.program = &program};
+  ZxInstruction code[] = {OP(LINE, 1), OP(STRING, 0, 0), OP(GET, 0, 1, 0),
+                          OP(RETURN, 0)};
+  ZxFunction f = {.code = code, .length = 4, .registers = 3};
+  check_length(&f, &calls, 1, 0); /* Result replaces key. */
+  code[2] = OP(GET, 1, 1, 0);
+  check_length(&f, &calls, 1, 1); /* Result replaces receiver, key survives. */
+  code[3] = OP(RETURN, 1);
+  check_length(&f, &calls, 1, 0);
+  check_length(&f, NULL, 0, 0);
+  program.string_count = 0;
+  check_length(&f, &calls, 0, 0); /* Guest snapshot has no constants. */
+  program.string_count = 1;
+  units[5] = 'H';
+  check_length(&f, &calls, 0, 0);
+  units[5] = 'h';
+  code[2] = OP(GET, 1, 0, 0);
+  check_length(&f, &calls, 0, 0); /* Key is also the receiver. */
+  code[2] = OP(GET, 1, 1, 0);
+  code[0] = OP(BRANCH, 2, 2);
+  check_length(&f, &calls, 0, 0); /* A branch can supply a different key. */
+}
+
 int main(void) {
   ZxInstruction code[] = {OP(BUILTIN, 1, ZX_BUILTIN_VALUE_TYPE),
                           OP(CALL, 2, 1, 2),
@@ -108,7 +153,8 @@ int main(void) {
   unsigned budget = 2;
   assert(!dead_on_paths(&f, 3, 1, &budget));
   check_same_operands();
+  check_length_operands();
   puts("PASS native register liveness, tag conversion, byte strings and storage "
-       "equality");
+       "equality and lengths");
   return 0;
 }

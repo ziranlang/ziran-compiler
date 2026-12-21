@@ -1648,6 +1648,41 @@ static void dense_slot(FILE *out) {
         "  ret ptr null\n"
         "}\n",
         out);
+  /* A string stores its unit count directly. An array with a side record
+     may have a logical length beyond its dense storage. Read all inputs
+     before writing the result, which can reuse the receiver register. */
+  fprintf(
+      out,
+      "define internal i1 @zx_stored_length(ptr %%base, ptr %%dst) alwaysinline {\n"
+      "entry:\n"
+      "  %%tag = load i32, ptr %%base\n"
+      "  switch i32 %%tag, label %%miss [i32 %u, label %%read i32 %u, label %%array]\n"
+      "array:\n"
+      "  %%ap = getelementptr %%Value, ptr %%base, i32 0, i32 1\n"
+      "  %%a = load ptr, ptr %%ap\n"
+      "  %%bp = getelementptr %%Array, ptr %%a, i32 0, i32 2\n"
+      "  %%builtin = load i16, ptr %%bp\n"
+      "  %%plain = icmp eq i16 %%builtin, 0\n"
+      "  %%dp = getelementptr %%Array, ptr %%a, i32 0, i32 6\n"
+      "  %%data = load ptr, ptr %%dp\n"
+      "  %%simple = icmp eq ptr %%data, null\n"
+      "  %%dense = and i1 %%plain, %%simple\n"
+      "  br i1 %%dense, label %%read, label %%miss\n"
+      "read:\n"
+      "  %%hp = getelementptr %%Value, ptr %%base, i32 0, i32 1\n"
+      "  %%h = load ptr, ptr %%hp\n"
+      "  %%lp = getelementptr %%Array, ptr %%h, i32 0, i32 4\n"
+      "  %%size = load ptr, ptr %%lp\n"
+      "  %%length = ptrtoint ptr %%size to i64\n"
+      "  %%n = uitofp i64 %%length to double\n"
+      "  %%payload = getelementptr %%Value, ptr %%dst, i32 0, i32 1\n"
+      "  store i32 %u, ptr %%dst\n"
+      "  store double %%n, ptr %%payload\n"
+      "  ret i1 true\n"
+      "miss:\n"
+      "  ret i1 false\n"
+      "}\n",
+      ZX_STRING, ZX_ARRAY, ZX_NUMBER);
   /* Only the view constructor sets fixed_words. Check the live detach flag
    * before each access and consume the address here, never across a call. */
   _Static_assert(offsetof(ZxHeap, fixed_words) == sizeof(void *) + 4 &&
@@ -1774,6 +1809,48 @@ static void store_byte(Emitter *e, uint32_t pc, uint32_t src) {
           "  store i8 %%low%u, ptr %%byte%u\n"
           "  br label %%join%u\nlookup%u:\n",
           pc, pc, pc, pc);
+}
+
+/* Only fold a constant key on a straight-line edge. Guest snapshots have
+   no string pool. Keep the original lookup for every other receiver. */
+static int stored_length(Emitter *e, const ZxInstruction *op, uint32_t pc) {
+  const ZxProgram *p = e->calls ? e->calls->program : NULL;
+  uint32_t key = op->args[0], index = op->args[1];
+  const uint32_t *get = op[1].args;
+  if (!p || index >= p->string_count || get[2] != key || get[1] == key) {
+    return 0;
+  }
+  static const uint16_t name[] = {'l', 'e', 'n', 'g', 't', 'h'};
+  const ZxHeap *text = p->strings[index].heap;
+  if (text->length != sizeof name / sizeof *name ||
+      memcmp(text->text, name, sizeof name)) {
+    return 0;
+  }
+  int dead = get[0] == key || register_dead_after(e->f, pc + 2, key);
+  e->byte_store = 0;
+  if (!dead) {
+    flush_line(e);
+    operation(e, op);
+  }
+  FILE *out = e->out;
+  e->uses_dense_slot = 1;
+  address(out, pc, "base", get[1]);
+  address(out, pc, "dst", get[0]);
+  fprintf(out,
+          "  %%ok%u = call i1 @zx_stored_length(ptr %%base%u, ptr %%dst%u)\n"
+          "  br i1 %%ok%u, label %%join%u, label %%dyn%u\ndyn%u:\n",
+          pc, pc, pc, pc, pc, pc, pc);
+  if (e->line) {
+    emit_line_call(e);
+  }
+  if (dead) {
+    operation(e, op);
+  }
+  operation(e, op + 1);
+  fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
+  clear_fact(e, key);
+  clear_fact(e, get[0]);
+  return 1;
 }
 
 static void indexed(Emitter *e, const ZxInstruction *op, uint32_t pc,
@@ -3176,6 +3253,11 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
       }
     }
     terminated = 0;
+    if (op->op == ZX_OP_STRING && f->length - i >= 2 && !label[i + 1] &&
+        op[1].op == ZX_OP_GET && stored_length(&e, op, i)) {
+      ++i;
+      continue;
+    }
     /* Fuse only a straight-line [...rest] whose temporary pack and spread
        flag cannot be observed later. A jump into the sequence, a live pack
        or an aliased input keeps the ordinary instructions. */

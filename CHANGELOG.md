@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Read string and plain array lengths directly in native code when the key
+  is constant. Preserve live keys, branches and dynamic property access.
+
 - Keep JSX tags and text outside the regex lexical goal during TypeScript
   lookahead, including nested ternaries, fragments and braced regex expressions.
 
