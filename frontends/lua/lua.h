@@ -196,6 +196,8 @@ typedef enum {
   LUA_LIB_CALL_FIXED,
   LUA_LIB_METHOD_FIXED,
   LUA_LIB_VALUES_FIXED,
+  LUA_LIB_PACK,
+  LUA_LIB_CLOSURE,
   LUA_LIB_COUNT
 } LuaEntry;
 
@@ -203,10 +205,12 @@ typedef enum {
    compile-time loader and the runtime chunk compiler resolve entries
    against this list. */
 #define LUA_LIBRARY_ENTRIES                                                            \
-  {"index",       "set_index",   "arith", "unary",     "compare", "test",              \
-   "literal",     "select",      "call",  "call_keep", "tail",    "method",            \
-   "method_keep", "method_tail", "table", "values",    "concat",  "for_number",        \
-   "call_fixed",  "method_fixed", "values_fixed"}
+  {                                                                                    \
+      "index",        "set_index", "arith",       "unary",       "compare",            \
+      "test",         "literal",   "select",      "call",        "call_keep",          \
+      "tail",         "method",    "method_keep", "method_tail", "table",              \
+      "values",       "concat",    "for_number",  "call_fixed",  "method_fixed",       \
+      "values_fixed", "pack",      "closure"}
 
 /* Standard library families outside the semantics module, each its own
    ziran/lua source with an "open" export. A module links a family only
@@ -217,6 +221,8 @@ typedef enum {
   LUA_FAMILY_IO,
   LUA_FAMILY_OS,
   LUA_FAMILY_STRING,
+  LUA_FAMILY_TABLE,
+  LUA_FAMILY_PACKAGE,
   LUA_FAMILY_COUNT
 } LuaFamily;
 
@@ -231,6 +237,7 @@ typedef struct {
   SourceModule *library;
   Symbol *entries[LUA_LIB_COUNT];
   Symbol *facility;
+  Symbol *bootstrap;
   /* The linked standard library families and their open exports. Runtime
      chunks link none: the program that loads them already opened all. */
   SourceModule *families[LUA_FAMILY_COUNT];

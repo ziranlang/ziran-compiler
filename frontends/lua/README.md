@@ -44,9 +44,15 @@ Archive-only outputs and SDK-driver receipts live in `frontends/lua/build/`.
 Temporary object staging lives outside source and is removed after use.
 
 Lua semantics live in the [ziran/lua](https://git.waozi.xyz/ziran/lua)
-compatibility package, outside the runtime. Until that package restores Lua
-lowering, the frontend rejects every Lua source with the named
-`CompatibilityModuleUnavailable` error. The fixture `tests/main.lua` checks that
-contract through the standalone compiler and the SDK driver: compilation must
-fail by name and write no image. Once lowering is restored, the same fixture
-is compared with an external Lua reference implementation.
+compatibility package, outside the runtime. The frontend links its C99
+functions into the same ZX01 image and emits ordinary calls, arrays, cells
+and closures. Tables, metatables, result packs and tail requests are module
+data. Running a saved image needs neither Lua sources nor a separate language
+engine. A missing compatibility module fails with
+`CompatibilityModuleUnavailable: Lua support lives in ziran/lua`.
+
+The fixture `tests/main.lua` covers closures, tables, varargs and string
+methods. Its saved-image output is compared with an independent Lua 5.1
+executable. Set `LUA_ORACLE` to that executable (default `lua5.1`) when running
+the package checks. The runtime-neutral `lua_removal.py` gate additionally
+checks native execution and clean missing-module/legacy-native failures.

@@ -1264,7 +1264,8 @@ static void prologue(Emit *e) {
     }
   }
   if (e->source->vararg) {
-    e->varargs = TEMP(e, VARARGS, (uint32_t)e->source->nparams);
+    uint32_t raw = TEMP(e, VARARGS, (uint32_t)e->source->nparams);
+    e->varargs = TEMP(e, CALL, entry(e, LUA_LIB_PACK), raw);
   }
 }
 
@@ -1298,7 +1299,8 @@ static uint32_t function_value(Emit *e, LuaFunction *function) {
   push(e, &args, TEMP(e, CELL_LOCAL, cell));
   e->cell_end = e->registers;
   uint32_t result = temporary(e, ZX_OP_CLOSURE, args.data, args.count);
-  return result;
+  return TEMP(e, CALL, entry(e, LUA_LIB_CLOSURE), result,
+              number(e, (double)function->nupvalues));
 }
 
 /* A global X provided by a module whose native.json has "lua": {"global":
@@ -1366,15 +1368,17 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
   ZxModule *module = &p->modules[m->index];
   module->init = e.index;
   module->slots = MODULE_SLOTS;
-  /* The chunk resolves its environment through its first capture: it starts
-     empty so lua.open creates the globals, while load can provide one. */
-  uint32_t open = TEMP(&e, NATIVE, name_index(&e, "lua.open"));
-  e.environment = TEMP(&e, CAPTURE_GET, 0);
-  /* Retain the pre-open capture: after CAPTURE_SET below it would read back
-     the opened table, and the module entry needs the original to recognize
-     provided environments. */
-  uint32_t provided = e.environment;
-  e.environment = TEMP(&e, CALL, open, provided);
+  /* The compatibility module owns the global environment. Captures are
+     supplied by the explicit initializer wrapper below. */
+  uint32_t provided = TEMP(&e, CAPTURE_GET, 0);
+  if (runtime_chunk) {
+    e.environment = provided;
+  } else {
+    uint32_t base =
+        TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[LUA_FAMILY_BASE]->index,
+             (uint32_t)lua->bootstrap->slot);
+    e.environment = TEMP(&e, CALL, base);
+  }
   EMIT(&e, GLOBAL_SET, (uint32_t)m->index, MODULE_ENVIRONMENT, e.environment);
   EMIT(&e, CAPTURE_SET, 0, e.environment);
   /* The ziran/lua module owns the math library: each chunk binds the family
@@ -1384,7 +1388,9 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
      user deletions. Dynamic _G/rawget/_ENV reachability needs no source
      reference, so the call runs unconditionally. The facility name stays
      frontend-owned and resolves through generic module export handling. */
-  TEMP(&e, CALL, named_entry(&e), e.environment, provided);
+  if (!runtime_chunk) {
+    TEMP(&e, CALL, named_entry(&e), e.environment, provided);
+  }
   /* Each standard library family the frontend linked for this module binds
      itself the same way: once per state, never into a provided
      environment, recording package.loaded. */
@@ -1412,5 +1418,24 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
   module->exports[0] =
       (ZxExport){frontend_name(f, "default"), MODULE_RESULT, 255, UINT32_MAX};
   module->export_count = 1;
+  if (!runtime_chunk) {
+    /* Every module initializer has an ordinary zero-capture entry. The
+       frontend explicitly allocates the Lua chunk's environment cell. */
+    Emit init;
+    start_function(&init, f, m, lua->chunk, 1, &scratch);
+    uint32_t empty = nil(&init);
+    EMIT(&init, LOCAL_NEW, 0, empty);
+    uint32_t cell = TEMP(&init, CELL_LOCAL, 0);
+    uint32_t chunk = TEMP(&init, CLOSURE, e.index, cell);
+    chunk = TEMP(&init, CALL, entry(&init, LUA_LIB_CLOSURE), chunk, number(&init, 0));
+    TEMP(&init, CALL, chunk);
+    EMIT(&init, RETURN, empty);
+    ZxFunction *fn = output(&init);
+    fn->captures = 0;
+    fn->registers = init.registers;
+    fn->locals = 1;
+    fn->result = ZX_VOID;
+    p->modules[m->index].init = init.index;
+  }
   source_free(&scratch);
 }

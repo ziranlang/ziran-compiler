@@ -154,10 +154,15 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
   const char *root =
       f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
   if (!root || !*root) {
-    source_error(&m->source, 0, "Lua programs require the ziran/lua module");
+    source_error(&m->source, 0,
+                 "CompatibilityModuleUnavailable: Lua support lives in ziran/lua");
   }
   char *path = source_alloc(&f->arena, strlen(root) + sizeof "/modules/lua/lua.c");
   sprintf(path, "%s/modules/lua/lua.c", root);
+  if (!existing_file(f, path)) {
+    source_error(&m->source, 0,
+                 "CompatibilityModuleUnavailable: Lua support lives in ziran/lua");
+  }
   lua->library = frontend_load_path(f, path, 1);
   static const char *const names[] = LUA_LIBRARY_ENTRIES;
   for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
@@ -178,19 +183,23 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
    dependency table: a module links a family's source only when it names
    one of the globals the family defines. Every module links the string
    family, because every string reaches it through its metatable. */
-static const char *const base_globals[] = {"tonumber", NULL};
 static const char *const bit_globals[] = {"bit", NULL};
 static const char *const io_globals[] = {"io", NULL};
 static const char *const os_globals[] = {"os", NULL};
+static const char *const table_globals[] = {"table", NULL};
+static const char *const package_family_globals[] = {"package", "require", "module",
+                                                     NULL};
 
 static const struct {
   const char *source;
   const char *const *globals;
-} families[LUA_FAMILY_COUNT] = {{"base.c", base_globals},
+} families[LUA_FAMILY_COUNT] = {{"base.c", NULL},
                                 {"bit.c", bit_globals},
                                 {"io.c", io_globals},
                                 {"os.c", os_globals},
-                                {"string.c", NULL}};
+                                {"string.c", NULL},
+                                {"table.c", table_globals},
+                                {"package.c", package_family_globals}};
 
 /* Names through which a module can reach any standard global at run time:
    the globals table and function environments, runtime chunks, the
@@ -257,8 +266,6 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
 }
 
 LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
-  source_error(&m->source, 0,
-               "CompatibilityModuleUnavailable: Lua support lives in ziran/lua");
   if (f->modules == m && !m->next) {
     const char *slash = strrchr(m->path, '/');
     size_t dir = slash ? (size_t)(slash - m->path) + 1 : 0;
@@ -274,6 +281,10 @@ LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
   load_families(f, lua,
                 f->compiler_root && *f->compiler_root ? f->compiler_root
                                                       : getenv("ZIRAN_ROOT"));
+  lua->bootstrap = frontend_find(lua->families[LUA_FAMILY_BASE]->scope, "globals", 0);
+  if (!lua->bootstrap) {
+    source_error(&m->source, 0, "the ziran/lua base module has no globals entry");
+  }
   for (size_t i = 0; i < lua->global_count; i++) {
     resolve_global(f, &lua->globals[i]);
   }
