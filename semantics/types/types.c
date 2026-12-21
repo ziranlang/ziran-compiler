@@ -1316,6 +1316,12 @@ static Type *core_type(Frontend *f, const char *name, Type *argument) {
       property(f, t, numbers[i], frontend_primitive(f, ZX_NUMBER), 0);
     }
     property(f, t, "phase", frontend_primitive(f, ZX_STRING), 0);
+  } else if (!strcmp(name, "FormEvent")) {
+    Type *action = frontend_primitive(f, ZX_FUNCTION);
+    action->result = frontend_primitive(f, ZX_VOID);
+    property(f, t, "preventDefault", action, 0);
+    property(f, t, "stopPropagation", action, 0);
+    property(f, t, "submitted", action, 0);
   } else if (!strcmp(name, "SelectionEvent")) {
     property(f, t, "anchor", frontend_primitive(f, ZX_NUMBER), 0);
     property(f, t, "caret", frontend_primitive(f, ZX_NUMBER), 0);

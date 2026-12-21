@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Type intrinsic form submission events with the portable successful-submission callback.
+
 - Scope native service preludes to the executable entry unit so app service
   changes preserve immutable SDK and module objects.
 
