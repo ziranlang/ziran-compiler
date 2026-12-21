@@ -649,6 +649,43 @@ static int numeric_expression(Emit *e, const LuaNode *n) {
   }
 }
 
+/* ZX01 float predicates preserve unordered comparisons, including ~= for NaN. */
+static uint32_t compare_numbers(Emit *e, int op, uint32_t a, uint32_t b) {
+  static const uint32_t predicates[] = {0, 1, 10, 11, 12, 13};
+  return TEMP(e, TYPED_COMPARE, ZX01_F64, predicates[op], a, b);
+}
+
+static uint32_t comparison(Emit *e, LuaNode *n, int op) {
+  uint32_t a = expression(e, n->a);
+  uint32_t b = expression(e, n->b);
+  int left = numeric_expression(e, n->a), right = numeric_expression(e, n->b);
+  if (left && right) {
+    return compare_numbers(e, op, a, b);
+  }
+  if (op == ZX_LUA_EQ || op == ZX_LUA_NE) {
+    /* With a number or Boolean on either side, neither nil equivalence,
+       byte conversion nor __eq can apply. SAME_VALUE returns zero or one. */
+    if (left || right || boolean_expression(n->a) || boolean_expression(n->b)) {
+      uint32_t same = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_SAME_VALUE), a, b);
+      return compare_numbers(e, op, same, number(e, 1));
+    }
+  } else if (left || right) {
+    /* Only unbox the dynamic operand on the numeric edge. Preserve the
+       module's operand order, metamethods and errors on the other edge. */
+    uint32_t result = fresh(e);
+    uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE), left ? b : a);
+    uint32_t numeric = compare_numbers(e, ZX_LUA_EQ, tag, number(e, ZX_NUMBER));
+    uint32_t other = EMIT(e, BRANCH, numeric, 0);
+    move(e, result, compare_numbers(e, op, a, b));
+    uint32_t done = jump(e);
+    patch(e, other, 1, here(e));
+    move(e, result, TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), number(e, op), a, b));
+    patch(e, done, 0, here(e));
+    return result;
+  }
+  return TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), number(e, op), a, b);
+}
+
 static int assigns_binding(const LuaNode *n, const LuaVar *var) {
   for (; n; n = n->next) {
     if (n->kind == LUA_ASSIGN) {
@@ -736,14 +773,10 @@ static uint32_t expression(Emit *e, LuaNode *n) {
         push(e, &all, operands.data[i]);
       }
       return temporary(e, ZX_OP_CALL, all.data, all.count);
+    } else if (n->op >= LUA_COMPARE_BASE) {
+      return comparison(e, n, n->op - LUA_COMPARE_BASE);
     } else {
       uint32_t a = expression(e, n->a), b = expression(e, n->b);
-      if (n->op >= LUA_COMPARE_BASE) {
-        /* The op number rides as an argument so condition() can flip
-           equality and inequality by rewriting it in place. */
-        uint32_t op = number(e, (double)(n->op - LUA_COMPARE_BASE));
-        return TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), op, a, b);
-      }
       if (n->op <= ZX_LUA_DIV && numeric_expression(e, n->a) &&
           numeric_expression(e, n->b)) {
         return TEMP(e, BINARY, (uint32_t)n->op, a, b);
@@ -818,10 +851,8 @@ static void condition(Emit *e, LuaNode *n, int when_true, Words *exits) {
        n->op == LUA_COMPARE_BASE + ZX_LUA_NE)) {
     /* Only equality has an exact inverse even with NaN and metamethods:
        branch on the opposite comparison instead of negating the result. */
-    uint32_t a = expression(e, n->a), b = expression(e, n->b);
     int inverse = n->op == LUA_COMPARE_BASE + ZX_LUA_EQ ? ZX_LUA_NE : ZX_LUA_EQ;
-    uint32_t op = number(e, (double)inverse);
-    uint32_t test = TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), op, a, b);
+    uint32_t test = comparison(e, n, inverse);
     push(e, exits, EMIT(e, BRANCH, test, 0));
     return;
   }

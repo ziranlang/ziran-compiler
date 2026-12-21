@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Emit ZX01 float comparisons for proven Lua numbers and use direct equality
+  when either operand is a number or Boolean. Preserve Lua ordering errors and
+  metamethods for other values.
+
 - Bound long straight-line native initialization with fully optimized helpers,
   preserving ZX image identity and keeping loops inline. ARMv7 compile median
   for the mixed-data fixture falls from 5.78 s to 1.02 s; cover frame aliases
