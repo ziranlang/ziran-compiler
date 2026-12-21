@@ -56,3 +56,21 @@ methods. Its saved-image output is compared with an independent Lua 5.1
 executable. Set `LUA_ORACLE` to that executable (default `lua5.1`) when running
 the package checks. The runtime-neutral `lua_removal.py` gate additionally
 checks native execution and clean missing-module/legacy-native failures.
+
+Proven numeric `+`, `-`, `*`, `/` and unary minus lower to shared arithmetic
+operations. Proofs cover numeric literals, parenthesized numeric expressions
+and uncaptured numeric-for bindings with numeric bounds and no assignment to
+the binding anywhere in the body. Loop bodies that might call user code are
+excluded, including indexing, global lookup, metamethod-capable arithmetic
+and nested loops. An indirect call could otherwise change a debugger-visible
+local. Ordinary mutable locals and captured cells do not inherit a proof from
+their initializers. Dynamic bounds still use the module's numeric conversion.
+
+Proven loop-variable reads explicitly unbox f64 across debugger-visible storage;
+the one shared optimizer emits ordinary ZX01 add, sub, mul, fdiv and neg.
+The frontend does not fold, reassociate or replace arithmetic identities.
+Remainder, power, coercion and unproven operands retain explicit module calls.
+Run `python3 tests/zx-image/lua_numeric.py` from the SDK checkout to compare
+saved-image and native execution with the recorded LuaJIT reference and inspect
+the actual typed instructions and avoided calls. `--refresh` records the same
+source with stock LÖVE's LuaJIT; it is an explicit reference update.

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Lower proven numeric Lua expressions and effect-free numeric-for arithmetic
+  through the shared optimizer to ordinary ZX01 f64 operations. Preserve dynamic
+  conversions and metamethod calls; keep mutable and captured locals unproven.
+
 - Lower Lua sources through compiled ziran/lua functions and explicit environment
   cells. Mark varargs and function environments through the module and generate
   ordinary zero-capture initializers. Check self-contained images with Lua 5.1.

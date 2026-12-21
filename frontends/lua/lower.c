@@ -2,6 +2,7 @@
 #include "../../codegen/emit.h"
 #include "operations.h"
 #include "../../../zx/opcodes.h"
+#include "../../../zx/ops01.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,7 @@ typedef struct Loop Loop;
 struct Loop {
   Loop *parent;
   Words breaks;
+  LuaVar *number;
 };
 
 typedef struct Label Label;
@@ -618,6 +620,94 @@ static uint32_t require_value(Emit *e, LuaNode *n) {
   return result;
 }
 
+/* Frontend proofs, not guesses from initializers or current register contents.
+   Numeric loop bindings qualify only when their whole body leaves them alone.
+   Captured bindings remain cells and never acquire this proof. */
+static int numeric_expression(Emit *e, const LuaNode *n) {
+  if (!n) {
+    return 0;
+  }
+  switch (n->kind) {
+  case LUA_NUMBER:
+    return 1;
+  case LUA_PAREN:
+    return numeric_expression(e, n->a);
+  case LUA_UNARY:
+    return n->op == ZX_LUA_UNM && numeric_expression(e, n->a);
+  case LUA_BINARY:
+    return n->op <= ZX_LUA_DIV && numeric_expression(e, n->a) &&
+           numeric_expression(e, n->b);
+  case LUA_LOCAL:
+    for (Loop *loop = e->loop; loop; loop = loop->parent) {
+      if (loop->number == n->var) {
+        return 1;
+      }
+    }
+    return 0;
+  default:
+    return 0;
+  }
+}
+
+static int assigns_binding(const LuaNode *n, const LuaVar *var) {
+  for (; n; n = n->next) {
+    if (n->kind == LUA_ASSIGN) {
+      for (const LuaNode *target = n->a; target; target = target->next) {
+        if (target->kind == LUA_LOCAL && target->var == var) {
+          return 1;
+        }
+      }
+    }
+    if (assigns_binding(n->a, var) || assigns_binding(n->b, var) ||
+        assigns_binding(n->c, var) || assigns_binding(n->d, var) ||
+        assigns_binding(n->list, var)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* A call, including a metamethod or debug.setlocal reached indirectly, may
+   change even an uncaptured local. Keep the whole repeated body free of such
+   effects before carrying its binding through a typed storage read. Nested
+   loops are conservatively excluded because their backedges repeat effects
+   without redeclaring the outer binding. */
+static int may_call(Emit *e, const LuaNode *n) {
+  for (; n; n = n->next) {
+    switch (n->kind) {
+    case LUA_CALL:
+    case LUA_METHOD:
+    case LUA_REQUIRE:
+    case LUA_GLOBAL:
+    case LUA_INDEX:
+    case LUA_TABLE:
+    case LUA_NUMERIC_FOR:
+    case LUA_GENERIC_FOR:
+    case LUA_WHILE:
+    case LUA_REPEAT:
+      return 1;
+    case LUA_BINARY:
+      if (!numeric_expression(e, n->a) || !numeric_expression(e, n->b)) {
+        return 1;
+      }
+      break;
+    case LUA_UNARY:
+      if (n->op != ZX_LUA_NOT &&
+          (n->op != ZX_LUA_UNM || !numeric_expression(e, n->a))) {
+        return 1;
+      }
+      break;
+    default:
+      break;
+    }
+    if (may_call(e, n->a) || may_call(e, n->b) || may_call(e, n->c) ||
+        may_call(e, n->d) || may_call(e, n->list)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static uint32_t expression(Emit *e, LuaNode *n) {
   switch (n->kind) {
   case LUA_NIL:
@@ -654,6 +744,10 @@ static uint32_t expression(Emit *e, LuaNode *n) {
         uint32_t op = number(e, (double)(n->op - LUA_COMPARE_BASE));
         return TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), op, a, b);
       }
+      if (n->op <= ZX_LUA_DIV && numeric_expression(e, n->a) &&
+          numeric_expression(e, n->b)) {
+        return TEMP(e, BINARY, (uint32_t)n->op, a, b);
+      }
       uint32_t left = name_value(e, n->a), right = name_value(e, n->b);
       return TEMP(e, CALL, entry(e, LUA_LIB_ARITH), number(e, (double)n->op), a, b,
                   left, right);
@@ -663,12 +757,20 @@ static uint32_t expression(Emit *e, LuaNode *n) {
     if (n->op == ZX_LUA_NOT) {
       return predicate(e, n->a, a, 1);
     }
+    if (n->op == ZX_LUA_UNM && numeric_expression(e, n->a)) {
+      return TEMP(e, UNARY, 1, a);
+    }
     return TEMP(e, CALL, entry(e, LUA_LIB_UNARY), number(e, (double)n->op), a);
   }
   case LUA_AND:
   case LUA_OR:
     return logical(e, n);
   case LUA_LOCAL:
+    /* Debug-visible locals use dynamic cells in the shared graph. Carry the
+       frontend proof across that storage boundary explicitly. */
+    if (numeric_expression(e, n)) {
+      return TEMP(e, TYPED_UNBOX, ZX01_F64, n->var->slot);
+    }
     return n->var->captured ? TEMP(e, LOCAL_GET, n->var->slot) : n->var->slot;
   case LUA_UPVALUE:
     return TEMP(e, CAPTURE_GET, (uint32_t)n->upvalue);
@@ -1038,8 +1140,8 @@ static void repeat_statement(Emit *e, LuaNode *n) {
    dynamic call with no guard and no fallback. The module names the
    offending part when a bound is not a number. */
 static uint32_t for_number(Emit *e, LuaNode *n, uint32_t operand) {
-  if (n->kind == LUA_NUMBER) {
-    return number(e, n->number);
+  if (numeric_expression(e, n)) {
+    return expression(e, n);
   }
   uint32_t value = expression(e, n);
   return TEMP(e, CALL, entry(e, LUA_LIB_FOR_NUMBER), value, number(e, operand));
@@ -1063,7 +1165,15 @@ static void numeric_for(Emit *e, LuaNode *n) {
   move(e, proceed, TEMP(e, BINARY, BINARY_GREATER_EQUAL, counter, limit));
   patch(e, tested, 0, here(e));
   uint32_t exit = EMIT(e, BRANCH, proceed, 0);
+  int numeric = numeric_expression(e, n->a) && numeric_expression(e, n->b) &&
+                (!n->c || numeric_expression(e, n->c));
   enter_loop(e, &loop);
+  if (numeric && !n->vars->captured && !assigns_binding(n->d, n->vars)) {
+    loop.number = n->vars;
+    if (may_call(e, n->d)) {
+      loop.number = NULL;
+    }
+  }
   enter_block(e);
   uint32_t mark = e->registers;
   declare(e, n->vars, counter);
