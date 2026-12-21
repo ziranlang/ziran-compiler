@@ -2039,7 +2039,8 @@ static uint32_t jsx(Function *f, Node *n) {
     }
     uint32_t fn = n->b ? member : read_symbol(f, s, n);
     Type *type = n->b ? n->b->type : frontend_symbol_type(f->frontend, s);
-    if (type->arity) {
+    /* Dynamic components have unknown arity, not a zero-argument signature. */
+    if (type->kind == TYPE_ANY || type->arity || type->takes_arguments) {
       uint32_t object = temporary(f, object_op, props.data, props.count);
       result = TEMP(f, CALL, fn, object);
     } else {
