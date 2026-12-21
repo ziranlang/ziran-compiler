@@ -79,13 +79,27 @@ static void check_outline(void) {
     assert(stream);
     body(stream, &f, 9, 0, 1, NULL);
     assert(!fclose(stream));
-    assert((strstr(ir, "define internal void @zx_init_9_") != NULL) == !loop);
+    assert(strstr(ir, "define internal i64 @zx_region_9_0("));
+    assert(strstr(ir, "@zx_region_9_table = private constant ["));
+    assert(strstr(ir, "ret i64 4294967296"));
+    assert(!strstr(ir, "@zx_init_"));
     assert(!strstr(ir, "optnone") && !strstr(ir, "optsize"));
     free(ir);
     code[count] = (ZxInstruction){ZX_OP_JUMP, 1, back};
     code[count + 1] = (ZxInstruction){ZX_OP_RETURN, 1, ret};
     f.length = count + 2;
   }
+  /* The small-function path remains ordinary native code. */
+  f.length = 16;
+  code[f.length - 1] = (ZxInstruction){ZX_OP_RETURN, 1, ret};
+  char *ir = NULL;
+  size_t size = 0;
+  FILE *stream = open_memstream(&ir, &size);
+  assert(stream);
+  body(stream, &f, 9, 0, 1, NULL);
+  assert(!fclose(stream));
+  assert(!strstr(ir, "@zx_region_"));
+  free(ir);
   free(code);
 }
 
@@ -107,6 +121,48 @@ static void check_same_operands(void) {
   code[2] = OP(CALL, 0, 0, 1, 2);
   code[0] = OP(BRANCH, 1, 2);
   check_same(&f, 0); /* Another edge can supply a different callee. */
+}
+
+static void check_argument_copies(void) {
+  unsigned char scalar[] = {0, 0};
+  ZxInstruction ret[] = {OP(RETURN, 0)};
+  for (unsigned test = 0; test < 3; test++) {
+    uint32_t count = test == 0 ? 1 : test == 1 ? 64 : 4096;
+    uint32_t *args = calloc(count + 2, sizeof *args);
+    assert(args);
+    args[1] = 1;
+    for (uint32_t k = 0; k < count; k++) {
+      args[k + 2] = k % 3;
+    }
+    ZxInstruction code[] = {{ZX_OP_DIRECT, count + 2, args}, OP(RETURN, 0)};
+    ZxFunction functions[] = {{.code = code, .length = 2, .registers = 3},
+                              {.code = ret, .length = 1, .registers = 1}};
+    ZxProgram program = {.functions = functions, .function_count = 2};
+    char *ir = NULL, *bindings = NULL;
+    size_t size = 0, binding_size = 0;
+    FILE *stream = open_memstream(&ir, &size);
+    FILE *binding_stream = open_memstream(&bindings, &binding_size);
+    assert(stream && binding_stream);
+    NativeCalls calls = {
+        .program = &program, .scalar = scalar, .unit_bindings = binding_stream};
+    body(stream, functions, 0, 0, 1, &calls);
+    assert(!fclose(stream) && !fclose(binding_stream));
+    assert(strstr(ir, "call i32 @fn_zx_1("));
+    assert((strstr(ir, "call void @zx_copy_arguments(") != NULL) == (count > 64));
+    if (count <= 64) {
+      assert(strstr(ir, "%d0_0_r = getelementptr %Value"));
+      if (count == 64) {
+        assert(strstr(ir, "%d0_63_r = getelementptr %Value"));
+      }
+      assert(!strstr(bindings, "@args0 ="));
+    } else {
+      assert(strstr(bindings, "@args0 = hidden constant [4098 x i32]"));
+      assert(!strstr(strstr(bindings, "@args0 =") + 1, "@args0 ="));
+    }
+    free(bindings);
+    free(ir);
+    free(args);
+  }
 }
 
 static void check_storage_read(ZxFunction *f, const NativeCalls *calls, int fused,
@@ -249,7 +305,56 @@ static void check_unit_builtin(void) {
   check_storage_read(&f, NULL, 0, 0); /* Another edge can supply the callee. */
 }
 
-int main(void) {
+/* Executed by native-regions.py with the real optimized generated CFG. The
+ * first pass skips the flag write, then a backward edge enters another region.
+ * A forward edge and two aliases straddle region boundaries. */
+static void region_fixture(FILE *out) {
+  enum { count = 2304 };
+
+  ZxInstruction *code = calloc(count + 1, sizeof *code);
+  assert(code);
+  uint32_t move[] = {0, 1}, ret[] = {1};
+  for (unsigned i = 0; i < count; i++) {
+    code[i] = (ZxInstruction){ZX_OP_MOVE, 2, move};
+  }
+  code[0] = OP(JUMP, 256);
+  code[128] = OP(BOOLEAN, 3, 1);
+  code[255] = OP(MOVE, 1, 0);
+  code[511] = OP(BRANCH, 2, 640);
+  code[640] = OP(SET, 0, 2, 1);
+  code[767] = OP(BRANCH, 3, 128);
+  code[1024] = OP(CALL, 0, 1);
+  code[1150] = OP(NUMBER, 4, 0, 0x40450000); /* 42 */
+  code[1151] = OP(UNARY, 4, 3, 4);
+  code[1152] = OP(TYPED_CONVERT, 4, 5, ZX01_F64, ZX01_I32, 4);
+  code[count] = (ZxInstruction){ZX_OP_RETURN, 1, ret};
+  ZxFunction f = {.code = code, .length = count + 1, .registers = 5};
+  compiler_llvm_body(out, &f, 9);
+  free(code);
+  uint32_t *args = calloc(4098, sizeof *args);
+  assert(args);
+  args[1] = 11;
+  for (uint32_t k = 0; k < 4096; k++) {
+    args[k + 2] = k % 5;
+  }
+  ZxInstruction direct[] = {{ZX_OP_DIRECT, 4098, args}, OP(RETURN, 0)};
+  ZxInstruction result[] = {OP(RETURN, 0)};
+  ZxFunction functions[12] = {0};
+  functions[10] = (ZxFunction){.code = direct, .length = 2, .registers = 5};
+  functions[11] = (ZxFunction){.code = result, .length = 1, .registers = 1};
+  ZxProgram program = {.functions = functions, .function_count = 12};
+  unsigned char scalar[12] = {0};
+  NativeCalls calls = {.program = &program, .scalar = scalar};
+  body(out, functions + 10, 10, 0, 1, &calls);
+  body(out, functions + 11, 11, 0, 0, &calls);
+  free(args);
+}
+
+int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--region-fixture")) {
+    region_fixture(stdout);
+    return 0;
+  }
   ZxInstruction code[] = {OP(BUILTIN, 1, ZX_BUILTIN_VALUE_TYPE),
                           OP(CALL, 2, 1, 2),
                           OP(TYPED_CONVERT, 2, 5, ZX01_F64, ZX01_I32, 2),
@@ -294,6 +399,7 @@ int main(void) {
   assert(!dead_on_paths(&f, 3, 1, &budget));
   check_same_operands();
   check_outline();
+  check_argument_copies();
   check_length_operands();
   check_length_builtin();
   check_unit_builtin();

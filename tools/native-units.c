@@ -86,7 +86,7 @@ int main(int argc, char **argv) {
   assert(argc == 4);
   int changed = atoi(argv[2]);
   const char *mode = argv[3];
-  int relocated = changed != 0;
+  int relocated = changed != 0 && changed != 3;
   uint32_t app_module = relocated ? 1 : 0;
   uint32_t dependency_module = relocated ? 2 : 1;
   uint32_t dependency_string = relocated ? 2 : 1;
@@ -108,7 +108,7 @@ int main(int argc, char **argv) {
     modules[i].id = i;
   }
   ZxInstruction app_code[] = {OP(CLOSURE, 0, dependency_leaf),
-                              OP(NUMBER, 1, 0, relocated ? 0x40100000 : 0x40080000),
+                              OP(NUMBER, 1, 0, changed ? 0x40100000 : 0x40080000),
                               OP(CALL, 2, 0, 1), OP(RETURN, 2)};
   ZxInstruction string_code[] = {OP(STRING, 0, literal), OP(RETURN, 0)};
   ZxInstruction leaf_code[] = {OP(ARGUMENT, 0, 0),
@@ -133,7 +133,7 @@ int main(int argc, char **argv) {
     functions[1] =
         (ZxFunction){.module = 0, .registers = 1, .length = 2, .code = extra_code};
   }
-  ZxInstruction typed_app[] = {OP(NUMBER, 0, 0, relocated ? 0x40100000 : 0x40080000),
+  ZxInstruction typed_app[] = {OP(NUMBER, 0, 0, changed ? 0x40100000 : 0x40080000),
                                OP(DIRECT, 1, dependency_leaf, 0), OP(RETURN, 1)};
   ZxInstruction typed_leaf[] = {OP(ARGUMENT, 0, 0),
                                 OP(GLOBAL_GET, 1, dependency_module, 0),
@@ -142,12 +142,16 @@ int main(int argc, char **argv) {
   unsigned char leaf_types[] = {ZX01_F64, ZX01_F64, ZX01_F64,
                                 ZX01_F64, ZX01_F64, ZX01_DYN};
   unsigned char global_type = ZX01_F64;
-  ZxInstruction direct_app[] = {OP(NUMBER, 1, 0, relocated ? 0x40100000 : 0x40080000),
+  ZxInstruction direct_app[] = {OP(NUMBER, 1, 0, changed ? 0x40100000 : 0x40080000),
                                 OP(DIRECT, 0, dependency_leaf), OP(RETURN, 0)};
+  ZxInstruction large_app[] = {OP(NUMBER, 1, 0, changed ? 0x40100000 : 0x40080000),
+                               OP(NUMBER, 2, 0, 0xc0140000), /* -5 */
+                               OP(DIRECT, 0, dependency_leaf), OP(RETURN, 0)};
   ZxInstruction direct_leaf[] = {
       OP(STRING, 1, literal), OP(NUMBER, 0, 0, changed == 2 ? 0x40458000 : 0x40450000),
       OP(RETURN, 0)};
   ZxInstruction *regions = NULL;
+  uint32_t *large_args = NULL;
   uint32_t move[] = {2, 2};
   if (!strcmp(mode, "typed")) {
     functions[0].code = typed_app;
@@ -161,12 +165,23 @@ int main(int argc, char **argv) {
     if (changed == 2) {
       typed_leaf[2].args[1] = 1;
     }
-  } else if (!strcmp(mode, "direct")) {
+  } else if (!strcmp(mode, "direct") || !strcmp(mode, "large-args")) {
     functions[0].code = direct_app;
     functions[0].length = 3;
     functions[dependency_leaf].code = direct_leaf;
     functions[dependency_leaf].length = 3;
     functions[dependency_leaf].arity = 0;
+    if (!strcmp(mode, "large-args")) {
+      large_args = calloc(4098, sizeof *large_args);
+      assert(large_args);
+      large_args[1] = dependency_leaf;
+      for (uint32_t i = 2; i < 4098; i++) {
+        large_args[i] = i % 2 ? 2 : 1;
+      }
+      large_app[2] = (ZxInstruction){ZX_OP_DIRECT, 4098, large_args};
+      functions[0].code = large_app;
+      functions[0].length = 4;
+    }
   } else if (!strcmp(mode, "regions")) {
     regions = calloc(2305, sizeof *regions);
     assert(regions);
@@ -189,5 +204,6 @@ int main(int argc, char **argv) {
   check_names(&program);
   compiler_llvm_units(argv[1], &program, image, 1, NULL);
   free(regions);
+  free(large_args);
   return 0;
 }

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+- Build Linux native applications from immutable module LLVM units with separate
+  image bindings, full ThinLTO and managed workers. Reuse the project's
+  `build/native` directory under a host lock and preserve final executables.
+
+- Split large managed, typed and pure scalar native functions using an emitted
+  LLVM size budget and at most 128 ZX operations per region. Keep invocation
+  scratch, typed arguments, guest depth and polling semantics intact, with full
+  optimization and ThinLTO. Use compact unsigned dispatch maps and counted
+  copies for large call argument lists; preserve small inline copies and the
+  portable image. Capture sizing output through the portable host provider.
+
 - Describe Android image features in the service header so portable app
   packaging selects the same 3D and scalar-data providers without emitting LLVM.
 

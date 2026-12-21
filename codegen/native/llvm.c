@@ -106,6 +106,33 @@ static uint32_t operands(Emitter *e, const ZxInstruction *op) {
   return offset;
 }
 
+static void copy_arguments(Emitter *e, const ZxInstruction *op, uint32_t pc,
+                           const char *prefix) {
+  uint32_t count = op->count - 2;
+  if (!count) {
+    return;
+  }
+  if (count <= 64) {
+    for (uint32_t j = 0; j < count; j++) {
+      fprintf(e->out,
+              "  %%%s%u_%u_r = getelementptr %%Value, ptr %%regs, i32 %u\n"
+              "  %%%s%u_%u_b = getelementptr %%Value, ptr %%dbuf, i32 %u\n"
+              "  call void @zx_value_copy(ptr %%%s%u_%u_b, ptr %%%s%u_%u_r)\n",
+              prefix, pc, j, op->args[j + 2], prefix, pc, j, j, prefix, pc, j, prefix,
+              pc, j);
+    }
+    return;
+  }
+  uint32_t offset = e->operand_count && e->operand_ops[e->operand_count - 1] ==
+                                            (uint32_t)(op - e->f->code)
+                        ? e->words - op->count
+                        : operands(e, op);
+  fprintf(e->out,
+          "  call void @zx_copy_arguments(ptr %%regs, ptr %%dbuf, "
+          "ptr getelementptr (i32, ptr @args%u, i32 %u), i32 %u)\n",
+          e->id, offset + 2, count);
+}
+
 static void operation(Emitter *e, const ZxInstruction *op) {
   if (e->byte_store) {
     /* Arithmetic guard exits may coerce through user code or detach a view. */
@@ -2329,9 +2356,48 @@ static int direct_body_target(const NativeCalls *calls, uint32_t t) {
 /* Scalar parameters cross this LLVM-only ABI unboxed. A result stays boxed
  * unless every return has an independent numeric proof. Reuse managed slots so
  * large recursive frames retain the ordinary executor's native stack budget. */
+/* Capture through the established provider rather than nonportable libc
+ * memory streams. The private stream is closed before any real unit is emitted. */
+static char *native_read_stream(FILE *stream, size_t *size) {
+  if (fflush(stream) || fseek(stream, 0, SEEK_END)) {
+    zx_error("native emission stream failed");
+  }
+  long end = ftell(stream);
+  if (end < 0 || (size_t)end == SIZE_MAX) {
+    zx_error("native emission size overflow");
+  }
+  *size = (size_t)end;
+  char *text = malloc(*size + 1);
+  if (!text || fseek(stream, 0, SEEK_SET) || fread(text, 1, *size, stream) != *size ||
+      fclose(stream)) {
+    zx_error("native emission stream failed");
+  }
+  text[*size] = 0;
+  return text;
+}
+
+static void scalar_leaf_bounded(FILE *, const ZxFunction *, uint32_t,
+                                const NativeCalls *);
+
 static void scalar_entry(FILE *out, const ZxFunction *f, uint32_t id,
                          uint32_t runtime_id, uint32_t context_size, int numeric,
                          const NativeCalls *calls) {
+  char *leaf_text = NULL;
+  size_t leaf_size = 0, leaf_lines = 0;
+  int leaf = numeric && scalar_leaf(NULL, f);
+  if (leaf) {
+    FILE *stream = host_tmpfile();
+    if (!stream || !scalar_leaf(stream, f)) {
+      zx_error("native leaf emission failed");
+    }
+    leaf_text = native_read_stream(stream, &leaf_size);
+    for (size_t at = 0; at < leaf_size; at++) {
+      leaf_lines += leaf_text[at] == '\n';
+    }
+    if (leaf_lines > 512) {
+      scalar_leaf_bounded(out, f, id, calls);
+    }
+  }
   fprintf(out, "define %s%s @scalar_zx_%u(ptr %%parent, ptr %%closure",
           calls && calls->unit_bindings ? "hidden " : "internal ",
           numeric ? "double" : "%Value", id);
@@ -2341,15 +2407,27 @@ static void scalar_entry(FILE *out, const ZxFunction *f, uint32_t id,
   fputs(") {\nentry:\n", out);
   char runtime_text[64];
   const char *runtime = runtime_operand(out, calls, runtime_id, 0, runtime_text);
-  if (numeric && scalar_leaf(NULL, f)) {
+  if (leaf) {
     fprintf(out,
             "  %%leaf = call i32 @zx_ir_scalar_leaf(ptr %%parent, i32 %s)\n"
             "  %%fast = icmp ne i32 %%leaf, 0\n"
             "  br i1 %%fast, label %%leaf_body, label %%managed\nleaf_body:\n",
             runtime);
-    scalar_leaf(out, f);
+    if (leaf_lines > 512) {
+      fprintf(out,
+              "  %%leaf_value = call double @zx_region_%u_leaf_native("
+              "i32 0, ptr null",
+              id);
+      for (uint32_t k = 0; k < f->arity; k++) {
+        fprintf(out, ", double %%arg%u", k);
+      }
+      fputs(")\n  ret double %leaf_value\n", out);
+    } else {
+      fwrite(leaf_text, 1, leaf_size, out);
+    }
     fputs("managed:\n", out);
   }
+  free(leaf_text);
   if (context_size) {
     fprintf(out, "  %%ctx = alloca i8, i32 %u, align 16\n", context_size);
   } else {
@@ -2895,8 +2973,243 @@ static void typed_store_memory(TypedEmitter *t, uint32_t kind, uint32_t address,
                raw, pointer);
 }
 
-static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f, uint32_t id,
-                       const NativeCalls *calls) {
+/* A large typed invocation owns one shared, unboxed slot frame. Region calls
+ * neither enter guest frames nor increase guest depth. Each used typed slot
+ * occupies one aligned eight-byte word; argument snapshots and the result have
+ * private words so writes to registers never replace the original arguments. */
+enum { NATIVE_REGION_LINES = 2048, TYPED_REGION_OPS = 128 };
+
+typedef struct {
+  uint32_t *end;
+  uint32_t count;
+} NativeRegions;
+
+static unsigned region_bits(uint32_t count) {
+  return count <= 256 ? 8 : count <= 65536 ? 16 : 32;
+}
+
+/* Count the text actually emitted for each operation, reserving one GEP for
+ * every typed-slot reference (an upper bound on distinct slots), three lines
+ * for entry/exit labels, and every argument snapshot in each helper. The
+ * maximum operation count also bounds each helper's entry switch. */
+static NativeRegions native_regions(const ZxFunction *f, const char *text,
+                                    const size_t *offsets, uint32_t arity) {
+  NativeRegions result = {0};
+  size_t base = 24 + 2 * (size_t)arity, used = base, total = base;
+  uint32_t start = 0;
+  result.end = calloc((size_t)f->length + 1, sizeof *result.end);
+  if (!result.end) {
+    zx_error("out of memory");
+  }
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    if (offsets[pc] > offsets[pc + 1]) {
+      zx_error("invalid native sizing offsets");
+    }
+    size_t cost = 3;
+    if (!arity && (f->code[pc].op == ZX_OP_CALL || f->code[pc].op == ZX_OP_DIRECT)) {
+      /* An ordinary managed call keeps up to 64 unrolled three-line copies.
+       * The remaining fixed fast path is below 64 lines. Larger copies use a
+       * counted native helper and never expand with operand count. */
+      cost += 256;
+    }
+    for (size_t at = offsets[pc]; at < offsets[pc + 1]; at++) {
+      cost += text[at] == '\n';
+      cost += text[at] == '%' && text[at + 1] == 'r' && text[at + 2] >= '0' &&
+              text[at + 2] <= '9';
+    }
+    if (pc > start &&
+        (used + cost > NATIVE_REGION_LINES || pc - start == TYPED_REGION_OPS)) {
+      result.end[start] = pc;
+      result.count++;
+      start = pc;
+      used = base;
+    }
+    used += cost;
+    total += cost;
+  }
+  result.end[start] = f->length;
+  result.count++;
+  if (total <= NATIVE_REGION_LINES) {
+    free(result.end);
+    result.end = NULL;
+  }
+  return result;
+}
+
+/* Compact unsigned pc-to-region indices keep dispatcher code constant and
+ * need one relocation per helper, instead of one pointer relocation per pc. */
+static void region_table(FILE *out, const ZxFunction *f, uint32_t id,
+                         const NativeRegions *plan, const char *suffix) {
+  unsigned bits = region_bits(plan->count);
+  fprintf(out, "@zx_region_%u_%smap = private constant [%u x i%u] [\n", id, suffix,
+          f->length, bits);
+  uint32_t region = 0;
+  for (uint32_t start = 0; start < f->length; start = plan->end[start], region++) {
+    for (uint32_t pc = start; pc < plan->end[start]; pc++) {
+      fprintf(out, "  i%u %u%s\n", bits, region, pc + 1 == f->length ? "" : ",");
+    }
+  }
+  fprintf(out, "]\n@zx_region_%u_%stable = private constant [%u x ptr] [\n", id, suffix,
+          plan->count);
+  for (uint32_t start = 0; start < f->length; start = plan->end[start]) {
+    fprintf(out, "  ptr @zx_region_%u_%s%u%s\n", id, suffix, start,
+            plan->end[start] == f->length ? "" : ",");
+  }
+  fputs("]\n", out);
+}
+
+static void region_target(FILE *out, const ZxFunction *f, uint32_t id,
+                          const NativeRegions *plan, const char *suffix) {
+  unsigned bits = region_bits(plan->count);
+  fprintf(out,
+          "  %%map_index = getelementptr [%u x i%u], "
+          "ptr @zx_region_%u_%smap, i32 0, i32 %%pc\n",
+          f->length, bits, id, suffix);
+  if (bits == 32) {
+    fputs("  %region = load i32, ptr %map_index\n", out);
+  } else {
+    fprintf(out,
+            "  %%narrow_region = load i%u, ptr %%map_index\n"
+            "  %%region = zext i%u %%narrow_region to i32\n",
+            bits, bits);
+  }
+  fprintf(out,
+          "  %%target = getelementptr [%u x ptr], "
+          "ptr @zx_region_%u_%stable, i32 0, i32 %%region\n",
+          plan->count, id, suffix);
+  fputs("  %helper = load ptr, ptr %target\n", out);
+}
+
+static void typed_region_end(TypedText *out, const ZxFunction *f, uint32_t start,
+                             uint32_t end, int terminated) {
+  if (!terminated) {
+    typed_printf(out, "  br label %%L%u\n", end);
+  }
+  uint32_t targets[TYPED_REGION_OPS + 1], count = 0;
+  targets[count++] = end;
+  for (uint32_t pc = start; pc < end; pc++) {
+    const ZxInstruction *op = f->code + pc;
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
+      targets[count++] = op->args[op->op == ZX_OP_BRANCH];
+    }
+  }
+  for (uint32_t k = 0; k < count; k++) {
+    uint32_t pc = targets[k];
+    if (pc >= start && pc < end) {
+      continue;
+    }
+    int duplicate = 0;
+    for (uint32_t j = 0; j < k; j++) {
+      duplicate |= targets[j] == pc;
+    }
+    if (duplicate) {
+      continue;
+    }
+    typed_printf(out, "L%u:\n", pc);
+    if (pc == f->length) {
+      typed_puts(out, "  call void @zx_ir_missing_return()\n  unreachable\n");
+    } else {
+      typed_printf(out, "  ret i32 %u\n", pc);
+    }
+  }
+}
+
+static size_t typed_frame_slots(const ZxFunction *f, const unsigned char *slots,
+                                size_t *offsets) {
+  size_t count = 0;
+  for (uint32_t reg = 0; reg < f->registers; reg++) {
+    for (uint32_t type = 0; type < 8; type++) {
+      if (slots[reg] & (1u << type)) {
+        offsets[(size_t)reg * 8 + type] = count++;
+      }
+    }
+  }
+  return count;
+}
+
+static void typed_regions(FILE *out, const ZxFunction *f, uint32_t id,
+                          const TypedText *body, const size_t *boundaries,
+                          const size_t *offsets, size_t slot_count,
+                          const unsigned char *label, const NativeRegions *plan) {
+  size_t frame_count = slot_count + f->arity + 1;
+  unsigned char *used = calloc(f->registers ? f->registers : 1, 1);
+  if (!used) {
+    zx_error("out of memory");
+  }
+  for (uint32_t start = 0; start < f->length; start = plan->end[start]) {
+    uint32_t end = plan->end[start];
+    fprintf(out,
+            "define internal i32 @zx_region_%u_typed_%u(i32 %%depth1, "
+            "ptr %%mem, ptr %%frame, i32 %%pc) noinline {\nentry:\n",
+            id, start);
+    memset(used, 0, f->registers);
+    /* Only the slot names referenced in this bounded fragment need GEPs.
+     * Scanning our own generated text avoids a regions x registers table. */
+    for (size_t at = boundaries[start]; at < boundaries[end]; at++) {
+      if (body->text[at] == '%' && body->text[at + 1] == 'r' &&
+          body->text[at + 2] >= '0' && body->text[at + 2] <= '9') {
+        char *next;
+        unsigned long reg = strtoul(body->text + at + 2, &next, 10);
+        if (*next != '_' || reg >= f->registers || next[1] < '0' || next[1] > '7') {
+          zx_error("invalid typed region slot");
+        }
+        used[reg] |= (unsigned char)(1u << (next[1] - '0'));
+      }
+    }
+    for (uint32_t reg = 0; reg < f->registers; reg++) {
+      for (uint32_t type = 0; type < 8; type++) {
+        if (used[reg] & (1u << type)) {
+          fprintf(out,
+                  "  %%r%u_%u = getelementptr [%zu x i64], ptr %%frame, "
+                  "i32 0, i32 %zu\n",
+                  reg, type, frame_count, offsets[(size_t)reg * 8 + type]);
+        }
+      }
+    }
+    for (uint32_t k = 0; k < f->arity; k++) {
+      fprintf(out,
+              "  %%arg%u = getelementptr [%zu x i64], ptr %%frame, "
+              "i32 0, i32 %zu\n  %%a%u = load %s, ptr %%arg%u\n",
+              k, frame_count, slot_count + k, k, typed_ir(f->types[k]), k);
+    }
+    fprintf(out,
+            "  %%typed_result = getelementptr [%zu x i64], ptr %%frame, "
+            "i32 0, i32 %zu\n  switch i32 %%pc, label %%invalid [\n",
+            frame_count, slot_count + f->arity);
+    for (uint32_t pc = start; pc < end; pc++) {
+      if (label[pc]) {
+        fprintf(out, "    i32 %u, label %%L%u\n", pc, pc);
+      }
+    }
+    fputs("  ]\ninvalid:\n  unreachable\n", out);
+    fwrite(body->text + boundaries[start], 1, boundaries[end] - boundaries[start], out);
+    fputs("}\n", out);
+  }
+  free(used);
+}
+
+static void typed_dispatch(FILE *out, const ZxFunction *f, uint32_t id,
+                           const NativeRegions *plan) {
+  fputs("  br label %dispatch\ndispatch:\n"
+        "  %pc = phi i32 [0, %L0], [%next, %dispatch]\n",
+        out);
+  region_target(out, f, id, plan, "typed_");
+  fputs("  %next = call i32 %helper(i32 %depth1, ptr %mem, ptr %frame, i32 %pc)\n"
+        "  %returned = icmp eq i32 %next, -1\n"
+        "  br i1 %returned, label %return, label %dispatch\nreturn:\n",
+        out);
+  uint32_t result = f->types[f->arity];
+  if (result) {
+    fprintf(out, "  %%value = load %s, ptr %%typed_result\n  ret %s %%value\n",
+            typed_ir(result), typed_ir(result));
+  } else {
+    fputs("  ret void\n", out);
+  }
+}
+
+static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *f,
+                               uint32_t id, const NativeCalls *calls,
+                               const NativeRegions *plan) {
   const unsigned char *types = f->types, *results = f->types + f->arity + 1;
   uint32_t result_type = types[f->arity];
   unsigned char *label = calloc((size_t)f->length + 1, 1);
@@ -2914,14 +3227,37 @@ static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f, uint3
       label[pc + 1] = 1;
     }
   }
+  int regions = plan && plan->end;
+  size_t *boundaries = calloc((size_t)f->length + 1, sizeof *boundaries);
+  size_t *offsets =
+      regions ? calloc(f->registers ? f->registers : 1, 8 * sizeof *offsets) : NULL;
+  if (!boundaries || (regions && !offsets)) {
+    zx_error("out of memory");
+  }
+  if (regions) {
+    for (uint32_t pc = 0; pc < f->length; pc = plan->end[pc]) {
+      label[pc] = 1;
+    }
+  }
   /* Emit the body to memory first: the entry block declares every slot. */
   TypedText body = {.text = NULL, .used = 0, .size = 0};
   TypedEmitter t = {.out = &body, .f = f, .p = p, .calls = calls, .slots = slots};
   int terminated = 0;
+  uint32_t region_start = 0;
   for (uint32_t pc = 0; pc < f->length; pc++) {
     const ZxInstruction *op = f->code + pc;
     const uint32_t *a = op->args;
     uint32_t type = results[pc];
+    if (regions && (pc == 0 || pc == plan->end[region_start])) {
+      if (pc) {
+        typed_region_end(&body, f, region_start, pc, terminated);
+      }
+      region_start = pc;
+      boundaries[pc] = body.used;
+      terminated = 1;
+    } else if (!regions) {
+      boundaries[pc] = body.used;
+    }
     t.pc = pc;
     if (label[pc]) {
       if (!terminated) {
@@ -3139,9 +3475,14 @@ static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f, uint3
     case ZX_OP_RETURN:
       if (result_type) {
         uint32_t v = typed_load(&t, a[0], result_type);
-        typed_printf(&body, "  ret %s %%t%u\n", typed_ir(result_type), v);
+        if (regions) {
+          typed_printf(&body, "  store %s %%t%u, ptr %%typed_result\n  ret i32 -1\n",
+                       typed_ir(result_type), v);
+        } else {
+          typed_printf(&body, "  ret %s %%t%u\n", typed_ir(result_type), v);
+        }
       } else {
-        typed_puts(&body, "  ret void\n");
+        typed_puts(&body, regions ? "  ret i32 -1\n" : "  ret void\n");
       }
       terminated = 1;
       break;
@@ -3149,7 +3490,23 @@ static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f, uint3
       zx_error("unsupported typed native instruction");
     }
   }
-  if (!terminated) {
+  if (regions) {
+    typed_region_end(&body, f, region_start, f->length, terminated);
+    boundaries[f->length] = body.used;
+  } else {
+    boundaries[f->length] = body.used;
+    NativeRegions bounded = native_regions(f, body.text, boundaries, f->arity);
+    if (bounded.end) {
+      free(body.text);
+      free(boundaries);
+      free(label);
+      free(slots);
+      typed_body_planned(out, p, f, id, calls, &bounded);
+      free(bounded.end);
+      return;
+    }
+  }
+  if (!regions && !terminated) {
     typed_puts(&body, "  call void @zx_ir_missing_return()\n  unreachable\n");
   }
   fprintf(out, "define %s%s @zx_t%u(i32 %%depth, ptr %%mem",
@@ -3159,10 +3516,26 @@ static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f, uint3
     fprintf(out, ", %s %%a%u", typed_ir(types[k]), k);
   }
   fputs(") {\nentry:\n", out);
-  for (uint32_t reg = 0; reg < f->registers; reg++) {
-    for (uint32_t type = 0; type < 8; type++) {
-      if (slots[reg] & (1u << type)) {
-        fprintf(out, "  %%r%u_%u = alloca %s\n", reg, type, typed_ir(type));
+  size_t slot_count = regions ? typed_frame_slots(f, slots, offsets) : 0;
+  if (regions) {
+    size_t frame_count = slot_count + f->arity + 1;
+    fprintf(out, "  %%frame = alloca [%zu x i64]\n", frame_count);
+    for (uint32_t k = 0; k < f->arity; k++) {
+      fprintf(out,
+              "  %%arg%u = getelementptr [%zu x i64], ptr %%frame, i32 0, i32 %zu\n"
+              "  store %s %%a%u, ptr %%arg%u\n",
+              k, frame_count, slot_count + k, typed_ir(types[k]), k, k);
+    }
+    fprintf(
+        out,
+        "  %%typed_result = getelementptr [%zu x i64], ptr %%frame, i32 0, i32 %zu\n",
+        frame_count, slot_count + f->arity);
+  } else {
+    for (uint32_t reg = 0; reg < f->registers; reg++) {
+      for (uint32_t type = 0; type < 8; type++) {
+        if (slots[reg] & (1u << type)) {
+          fprintf(out, "  %%r%u_%u = alloca %s\n", reg, type, typed_ir(type));
+        }
       }
     }
   }
@@ -3178,13 +3551,107 @@ static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f, uint3
       "  br i1 %%deep, label %%overflow, label %%L0\noverflow:\n"
       "  call void @zx_ir_typed_trap(ptr %%mem, i32 0, i32 %u)\n  unreachable\nL0:\n",
       first_line);
-  if (body.used) {
+  if (regions) {
+    typed_dispatch(out, f, id, plan);
+  } else if (body.used) {
     fwrite(body.text, 1, body.used, out);
   }
   fputs("}\n", out);
+  if (regions) {
+    typed_regions(out, f, id, &body, boundaries, offsets, slot_count, label, plan);
+    region_table(out, f, id, plan, "typed_");
+  }
+  free(boundaries);
+  free(offsets);
   free(body.text);
   free(label);
   free(slots);
+}
+
+static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f, uint32_t id,
+                       const NativeCalls *calls) {
+  typed_body_planned(out, p, f, id, calls, NULL);
+}
+
+/* A proven pure scalar leaf uses only unboxed f64 slots. Normalize private
+ * local aliases to extra registers and reuse bounded typed lowering, without
+ * entering guest frames, polling, boxing or changing the original leaf guard.
+ * The synthetic invocation has no guest calls or memory operations: depth zero
+ * and null memory are private implementation parameters, never guest state. */
+static void scalar_leaf_bounded(FILE *out, const ZxFunction *f, uint32_t id,
+                                const NativeCalls *calls) {
+  if (f->registers > UINT32_MAX - f->locals || f->length > UINT32_MAX - f->arity) {
+    zx_error("native leaf size overflow");
+  }
+  ZxFunction native = *f;
+  native.registers += f->locals;
+  native.length += f->arity;
+  native.code = calloc(native.length, sizeof *native.code);
+  native.types = malloc((size_t)native.arity + 1 + native.length);
+  uint32_t *operands = calloc((size_t)native.length, 2 * sizeof *operands);
+  if (!native.code || !native.types || !operands) {
+    zx_error("out of memory");
+  }
+  memset(native.types, ZX01_F64, (size_t)native.arity + 1 + native.length);
+  for (uint32_t k = 0; k < f->arity; k++) {
+    uint32_t *a = operands + 2 * (size_t)k;
+    a[0] = f->registers + k;
+    a[1] = k;
+    native.code[k] = (ZxInstruction){ZX_OP_ARGUMENT, 2, a};
+  }
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    ZxInstruction op = f->code[pc];
+    uint32_t *a = operands + 2 * ((size_t)pc + f->arity);
+    if (op.op == ZX_OP_UNARY && op.args[1] == 2) {
+      a[0] = op.args[0];
+      a[1] = op.args[2];
+      op = (ZxInstruction){ZX_OP_MOVE, 2, a};
+    } else if (op.op == ZX_OP_ARGUMENT && op.args[1] >= f->arity) {
+      op.op = ZX_OP_UNDEFINED;
+    } else if (op.op == ZX_OP_LOCAL_GET) {
+      a[0] = op.args[0];
+      a[1] = f->registers + op.args[1];
+      op = (ZxInstruction){ZX_OP_MOVE, 2, a};
+    } else if (op.op == ZX_OP_LOCAL_NEW || op.op == ZX_OP_LOCAL_SET) {
+      a[0] = f->registers + op.args[0];
+      a[1] = op.args[1];
+      op = (ZxInstruction){ZX_OP_MOVE, 2, a};
+    }
+    native.code[pc + f->arity] = op;
+  }
+  char *text = NULL;
+  size_t size = 0;
+  FILE *stream = host_tmpfile();
+  if (!stream) {
+    zx_error("out of memory");
+  }
+  NativeCalls leaf_calls = {0};
+  if (calls) {
+    leaf_calls = *calls;
+  }
+  leaf_calls.unit_bindings = NULL;
+  typed_body(stream, calls ? calls->program : NULL, &native, id, &leaf_calls);
+  text = native_read_stream(stream, &size);
+  char root[64], helper[64], root_name[64], helper_name[64];
+  snprintf(root, sizeof root, "@zx_t%u(", id);
+  snprintf(helper, sizeof helper, "@zx_region_%u_typed_", id);
+  snprintf(root_name, sizeof root_name, "@zx_region_%u_leaf_native(", id);
+  snprintf(helper_name, sizeof helper_name, "@zx_region_%u_leaf_region_", id);
+  for (size_t at = 0; at < size;) {
+    if (!strncmp(text + at, root, strlen(root))) {
+      fputs(root_name, out);
+      at += strlen(root);
+    } else if (!strncmp(text + at, helper, strlen(helper))) {
+      fputs(helper_name, out);
+      at += strlen(helper);
+    } else {
+      fputc(text[at++], out);
+    }
+  }
+  free(text);
+  free(operands);
+  free(native.types);
+  free(native.code);
 }
 
 /* The managed entry used by the executor and dynamic callers. Arguments keep
@@ -3268,54 +3735,71 @@ static void typed_entry(FILE *out, const ZxFunction *f, uint32_t id, int unit) {
           tag, payload);
 }
 
-/* Bound straight-line initialization without changing the ZX graph. Keep
- * control flow, loop bodies and invocation scratch in the original body. */
-static int outline_operation(const ZxInstruction *op) {
-  switch (op->op) {
-  case ZX_OP_LINE:
-  case ZX_OP_NUMBER:
-  case ZX_OP_BOOLEAN:
-  case ZX_OP_NULL:
-  case ZX_OP_UNDEFINED:
-  case ZX_OP_MOVE:
-  case ZX_OP_I32:
-  case ZX_OP_TYPED_CONST:
-  case ZX_OP_TYPED:
-  case ZX_OP_TYPED_COMPARE:
-  case ZX_OP_TYPED_CONVERT:
-  case ZX_OP_TYPED_SELECT:
-  case ZX_OP_TYPED_LOAD:
-  case ZX_OP_TYPED_STORE:
-  case ZX_OP_TYPED_MEMORY:
-  case ZX_OP_STRING:
-  case ZX_OP_GLOBAL_GET:
-  case ZX_OP_GLOBAL_SET:
-  case ZX_OP_CLOSURE:
-  case ZX_OP_CLEAR:
-    return 1;
-  default:
-    return 0;
+/* Large managed bodies use bounded CFG regions. Outgoing edges return a ZX pc
+ * to a nonrecursive dispatcher; guest returns carry bit 32. Values and call
+ * scratch stay in the original invocation. No extra guest polls or calls. */
+enum { NATIVE_REGION_OPS = TYPED_REGION_OPS };
+
+static void region_end(FILE *out, const ZxFunction *f, uint32_t start, uint32_t end,
+                       int terminated) {
+  if (!terminated) {
+    fprintf(out, "  br label %%L%u\n", end);
   }
+  uint32_t targets[NATIVE_REGION_OPS + 1], count = 0;
+  targets[count++] = end;
+  for (uint32_t i = start; i < end; i++) {
+    const ZxInstruction *op = f->code + i;
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
+      targets[count++] = op->args[op->op == ZX_OP_BRANCH];
+    }
+  }
+  for (uint32_t k = 0; k < count; k++) {
+    uint32_t pc = targets[k];
+    if (pc >= start && pc < end) {
+      continue;
+    }
+    int duplicate = 0;
+    for (uint32_t j = 0; j < k; j++) {
+      duplicate |= targets[j] == pc;
+    }
+    if (duplicate) {
+      continue;
+    }
+    fprintf(out, "L%u:\n", pc);
+    if (pc == f->length) {
+      fputs("  call void @zx_ir_missing_return()\n  unreachable\n", out);
+    } else {
+      fprintf(out, "  ret i64 %u\n", pc);
+    }
+  }
+  fputs("}\n", out);
 }
 
-/* Frame-content facts survive a helper call; LLVM SSA names do not. */
-static void forget_ssa(Emitter *e) {
-  for (uint32_t r = 0; r < e->f->registers; r++) {
-    e->facts[r].has_i32 = 0;
+static void region_begin(FILE *out, uint32_t id, uint32_t start, uint32_t end,
+                         const unsigned char *label) {
+  fprintf(out,
+          "define internal i64 @zx_region_%u_%u(ptr %%ctx, ptr %%regs, "
+          "ptr %%args, ptr %%locals, i32 %%argc, i32 %%pc, ptr %%borrow, "
+          "ptr %%dctxa, ptr %%dbuf, ptr %%drp, ptr %%dlp, ptr %%dres, "
+          "ptr %%cres) noinline {\nentry:\n"
+          "  switch i32 %%pc, label %%invalid [\n",
+          id, start);
+  for (uint32_t i = start; i < end; i++) {
+    if (label[i]) {
+      fprintf(out, "    i32 %u, label %%L%u\n", i, i);
+    }
   }
+  fputs("  ]\ninvalid:\n  unreachable\n", out);
 }
 
-static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int exported,
-                const NativeCalls *calls) {
+static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
+                        int exported, const NativeCalls *calls,
+                        const NativeRegions *plan, size_t *offsets, int sizing) {
   uint32_t *operand_ops = calloc(f->length ? f->length : 1, sizeof *operand_ops);
   unsigned char *label = calloc((size_t)f->length + 1, 1);
   unsigned char *boxed = calloc(f->locals ? f->locals : 1, 1);
   RegFact *facts = calloc(f->registers ? f->registers : 1, sizeof *facts);
   if (!label || !boxed || !facts || !operand_ops) {
-    zx_error("out of memory");
-  }
-  uint32_t *loop_end = calloc((size_t)f->length + 1, sizeof *loop_end);
-  if (!loop_end) {
     zx_error("out of memory");
   }
   int has_set = 0;
@@ -3337,13 +3821,20 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
         zx_error("bad native jump");
       }
       label[target] = 1;
-      if (target <= i && loop_end[target] < i + 1) {
-        loop_end[target] = i + 1;
-      }
     }
     if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH || op->op == ZX_OP_RETURN) {
       label[i + 1] = 1;
     }
+  }
+  int regions = plan && plan->end;
+  if (regions) {
+    for (uint32_t i = 0; i < f->length; i = plan->end[i]) {
+      label[i] = 1;
+    }
+  } else if (sizing) {
+    /* Size unfused operations at explicit reload boundaries. This pass has no
+     * output side effects; the shipping pass retains normal optimizations. */
+    memset(label, 1, f->length);
   }
   fprintf(out,
           "define %si32 @fn_zx_%u(ptr %%ctx, ptr %%regs, ptr %%args, ptr "
@@ -3397,52 +3888,44 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
             "  %%cres = alloca %%Value, align 16\n",
             direct_args ? direct_args : 1);
   }
+  if (regions) {
+    fputs("  br label %dispatch\ndispatch:\n"
+          "  %pc = phi i32 [0, %entry], [%next, %dispatch]\n",
+          out);
+    region_target(out, f, id, plan, "");
+    fprintf(out,
+            "  %%result = call i64 %%helper(ptr %%ctx, ptr %%regs, ptr %%args, "
+            "ptr %%locals, i32 %%argc, i32 %%pc, ptr %s, ptr %s, ptr %s, ptr %s, "
+            "ptr %s, ptr %s, ptr %s)\n",
+            has_set ? "%borrow" : "null", e.direct_frames ? "%dctxa" : "null",
+            e.direct_frames ? "%dbuf" : "null", e.direct_frames ? "%drp" : "null",
+            e.direct_frames ? "%dlp" : "null", e.direct_frames ? "%dres" : "null",
+            e.direct_frames ? "%cres" : "null");
+    fputs("  %next = trunc i64 %result to i32\n"
+          "  %done = icmp uge i64 %result, 4294967296\n"
+          "  br i1 %done, label %returned, label %dispatch\n"
+          "returned:\n  ret i32 %next\n}\n",
+          out);
+  }
   RegisterFlow flow = register_flow(f, label, calls);
   int terminated = 0;
-  uint32_t typed_end = 0;
-  FILE *root = out, *parts = NULL;
-  uint32_t run_end = 0, part_end = 0, loop_until = 0, checked_until = 0;
+  uint32_t typed_end = 0, region_start = 0;
   for (uint32_t i = 0; i < f->length; i++) {
+    if (offsets) {
+      offsets[i] = (size_t)ftell(out);
+    }
     const ZxInstruction *op = f->code + i;
     const uint32_t *a = op->args;
-    if (parts && out == parts && i == part_end) {
-      flush_line(&e);
-      fputs("  ret void\n}\n", out);
-      out = e.out = root;
-      forget_ssa(&e);
-    }
-    if (loop_end[i] > loop_until) {
-      loop_until = loop_end[i];
-    }
-    if (!has_set && !label[i] && i >= loop_until && i >= checked_until &&
-        outline_operation(op)) {
-      uint32_t end = i;
-      while (end < f->length && (end == i || !label[end]) && !loop_end[end] &&
-             outline_operation(f->code + end)) {
-        end++;
+    if (regions && (i == 0 || i == plan->end[region_start])) {
+      if (i) {
+        flush_line(&e);
+        region_end(out, f, region_start, i, terminated);
       }
-      run_end = end - i >= 2048 ? end : i;
-      checked_until = end;
-    }
-    if (out == root && i < run_end) {
-      flush_line(&e);
-      forget_ssa(&e);
-      if (!parts) {
-        parts = host_tmpfile();
-        if (!parts) {
-          zx_error("cannot buffer native initialization helpers");
-        }
-      }
-      part_end = run_end - i > 512 ? i + 512 : run_end;
-      fprintf(root,
-              "  call void @zx_init_%u_%u(ptr %%ctx, ptr %%regs, ptr %%args, "
-              "ptr %%locals, i32 %%argc)\n",
-              id, i);
-      out = e.out = parts;
-      fprintf(out,
-              "define internal void @zx_init_%u_%u(ptr %%ctx, ptr %%regs, "
-              "ptr %%args, ptr %%locals, i32 %%argc) noinline {\nentry:\n",
-              id, i);
+      region_start = i;
+      region_begin(out, id, i, plan->end[i], label);
+      e.line = NULL;
+      e.byte_store = 0;
+      terminated = 1;
     }
     /* Keep typed loops in generated code. Replaying their arithmetic through
        the host's scalar trace dispatch can cost much more than the loop itself.
@@ -3564,7 +4047,11 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
       break;
     case ZX_OP_RETURN:
       flush_line(&e);
-      fprintf(out, "  ret i32 %u\n", a[0]);
+      if (regions) {
+        fprintf(out, "  ret i64 %" PRIu64 "\n", UINT64_C(4294967296) + a[0]);
+      } else {
+        fprintf(out, "  ret i32 %u\n", a[0]);
+      }
       terminated = 1;
       break;
     case ZX_OP_JUMP:
@@ -3754,13 +4241,7 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
         const char *runtime =
             runtime_operand(e.out, calls, rt, i * 3 + 1, runtime_text);
         fputs("  call void @zx_ir_poll(ptr %ctx)\n", e.out);
-        for (uint32_t j = 0; j < n; j++) {
-          fprintf(e.out,
-                  "  %%d%u_%u_r = getelementptr %%Value, ptr %%regs, i32 %u\n"
-                  "  %%d%u_%u_b = getelementptr %%Value, ptr %%dbuf, i32 %u\n"
-                  "  call void @zx_value_copy(ptr %%d%u_%u_b, ptr %%d%u_%u_r)\n",
-                  i, j, a[j + 2], i, j, j, i, j, i, j);
-        }
+        copy_arguments(&e, op, i, "d");
         fprintf(e.out,
                 "  call void @zx_ir_direct_enter_id(ptr %%ctx, ptr %%dctxa, i32 %s, "
                 "ptr %%dbuf, i32 %u, ptr %%drp, ptr %%dlp)\n",
@@ -3811,13 +4292,7 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
           flush_line(&e);
           operation(&e, op);
           fprintf(e.out, "  br label %%c%u_done\nc%u_fast:\n", i, i);
-          for (uint32_t j = 0; j < n; j++) {
-            fprintf(e.out,
-                    "  %%c%u_%u_r = getelementptr %%Value, ptr %%regs, i32 %u\n"
-                    "  %%c%u_%u_b = getelementptr %%Value, ptr %%dbuf, i32 %u\n"
-                    "  call void @zx_value_copy(ptr %%c%u_%u_b, ptr %%c%u_%u_r)\n",
-                    i, j, a[j + 2], i, j, j, i, j, i, j);
-          }
+          copy_arguments(&e, op, i, "c");
           fprintf(e.out,
                   "  call void @zx_ir_direct_enter_value(ptr %%ctx, ptr %%dctxa, "
                   "ptr %%callee%u, ptr %%dbuf, i32 %u, i32 %s, ptr %%drp, "
@@ -3856,33 +4331,29 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
       break;
     }
   }
-  if (terminated && f->length && f->code[f->length - 1].op == ZX_OP_BRANCH) {
+  if (offsets) {
+    offsets[f->length] = (size_t)ftell(out);
+  }
+  if (regions) {
+    flush_line(&e);
+    region_end(out, f, region_start, f->length, terminated);
+    region_table(out, f, id, plan, "");
+  }
+  if (!regions && terminated && f->length &&
+      f->code[f->length - 1].op == ZX_OP_BRANCH) {
     fprintf(out, "L%u:\n", f->length);
     terminated = 0;
   }
-  if (!terminated) {
+  if (!regions && !terminated) {
     flush_line(&e);
     fputs("  call void @zx_ir_missing_return()\n  unreachable\n", out);
   }
-  fputs("}\n", out);
-  if (parts) {
-    if (fflush(parts) || fseek(parts, 0, SEEK_SET)) {
-      zx_error("cannot rewind native initialization helpers");
-    }
-    char buffer[8192];
-    size_t n;
-    while ((n = fread(buffer, 1, sizeof buffer, parts))) {
-      if (fwrite(buffer, 1, n, root) != n) {
-        zx_error("cannot write native initialization helpers");
-      }
-    }
-    if (ferror(parts)) {
-      zx_error("cannot read native initialization helpers");
-    }
-    fclose(parts);
+  if (!regions) {
+    fputs("}\n", out);
   }
-  emit_operands(&e);
-  free(loop_end);
+  if (!sizing) {
+    emit_operands(&e);
+  }
   free(flow.entry);
   free(flow.storage);
   free(operand_ops);
@@ -3890,6 +4361,25 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
   free(boxed);
   free(label);
   return e.uses_dense_slot;
+}
+
+static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int exported,
+                const NativeCalls *calls) {
+  char *text = NULL;
+  size_t size = 0;
+  size_t *offsets = calloc((size_t)f->length + 1, sizeof *offsets);
+  FILE *sizing = host_tmpfile();
+  if (!offsets || !sizing) {
+    zx_error("out of memory");
+  }
+  body_planned(sizing, f, id, heat, exported, calls, NULL, offsets, 1);
+  text = native_read_stream(sizing, &size);
+  NativeRegions plan = native_regions(f, text, offsets, 0);
+  free(text);
+  free(offsets);
+  int result = body_planned(out, f, id, heat, exported, calls, &plan, NULL, 0);
+  free(plan.end);
+  return result;
 }
 
 static void declarations(FILE *out) {
@@ -4005,6 +4495,19 @@ static void declarations(FILE *out) {
       "  store i64 %p, ptr %dp\n"
       "  ret void\n"
       "}\n"
+      "define internal void @zx_copy_arguments(ptr %regs, ptr %buffer, ptr %indices, "
+      "i32 %count) noinline {\nentry:\n"
+      "  %empty = icmp eq i32 %count, 0\n"
+      "  br i1 %empty, label %done, label %copy\ncopy:\n"
+      "  %i = phi i32 [0, %entry], [%next, %copy]\n"
+      "  %index = getelementptr i32, ptr %indices, i32 %i\n"
+      "  %reg = load i32, ptr %index\n"
+      "  %source = getelementptr %Value, ptr %regs, i32 %reg\n"
+      "  %destination = getelementptr %Value, ptr %buffer, i32 %i\n"
+      "  call void @zx_value_copy(ptr %destination, ptr %source)\n"
+      "  %next = add i32 %i, 1\n"
+      "  %more = icmp ult i32 %next, %count\n"
+      "  br i1 %more, label %copy, label %done\ndone:\n  ret void\n}\n"
       "@zx_ir_context_size = external hidden constant i32\n"
       "declare hidden void @zx_ir_scalar_enter(ptr,ptr,ptr,ptr,ptr,ptr,i32)\n"
       "declare hidden void @zx_ir_scalar_leave(ptr,ptr)\n"
@@ -4259,7 +4762,8 @@ static void native_unit_declarations(FILE *out, const NativeUnitNames *names,
   }
 }
 
-static void native_unit_finish(const char *directory, const char *name, FILE *input,
+static void native_unit_finish(const char *directory, const char *name,
+                               const char *intermediate, FILE *input,
                                const NativeUnitNames *names, const NativeCalls *calls,
                                uint32_t module) {
   if (fflush(input) || ferror(input)) {
@@ -4275,7 +4779,7 @@ static void native_unit_finish(const char *directory, const char *name, FILE *in
   native_unit_declarations(out, names, calls, module, functions, modules);
   zx_finish_output(out);
   fclose(input);
-  char *path = native_unit_path(directory, "unit.emit");
+  char *path = native_unit_path(directory, intermediate);
   if (remove(path)) {
     zx_error("cannot remove native unit intermediate %s", path);
   }
@@ -4284,9 +4788,9 @@ static void native_unit_finish(const char *directory, const char *name, FILE *in
   free(modules);
 }
 
-/* Module bodies retain all lowering and direct-call proofs. Image-wide
- * operands, dispatch and identity live in the binding unit; the final ThinLTO
- * link sees their constant definitions and optimizes across every unit. */
+/* Keep body bitcode independent of image-wide indices. Each module has a
+ * separate binding unit, so ThinLTO imports of unchanged IDs and operands do
+ * not depend on the app image digest or another module's changed constants. */
 void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImage image,
                          int functions_only, const char *app_root) {
   char digest[65];
@@ -4321,46 +4825,60 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
     uint32_t m = p->functions[f].module;
     next[f] = first[m];
     first[m] = f + 1;
-    fprintf(bindings, "@zx_runtime_id_%u = hidden constant i32 %u\n", f, f);
   }
   FILE *manifest = native_unit_open(directory, "units.list");
   fputs("app.ll\n", manifest);
   for (uint32_t m = 0; m < p->module_count; m++) {
-    fprintf(bindings, "@zx_module_id_%u = hidden constant i32 %u\n", m, m);
-    if (!first[m]) {
-      continue;
-    }
-    FILE *out = native_unit_open(directory, "unit.emit");
-    fprintf(out, "source_filename = \"ZX-module-%s\"\n%%Value = type {i32, double}\n",
-            names.modules[m]);
-    declarations(out);
-    native_unit_pic(out);
+    FILE *module_bindings = native_unit_open(directory, "module-bindings.emit");
+    fprintf(
+        module_bindings,
+        "source_filename = \"ZX-module-bindings-%s\"\n%%Value = type {i32, double}\n",
+        names.modules[m]);
+    calls.unit_bindings = module_bindings;
+    native_unit_pic(module_bindings);
+    fprintf(module_bindings, "@zx_module_id_%u = hidden constant i32 %u\n", m, m);
     for (uint32_t f = first[m]; f; f = next[f - 1]) {
-      if (typed[f - 1]) {
-        typed_body(out, p, p->functions + f - 1, f - 1, &calls);
+      fprintf(module_bindings, "@zx_runtime_id_%u = hidden constant i32 %u\n", f - 1,
+              f - 1);
+    }
+    if (first[m]) {
+      FILE *out = native_unit_open(directory, "unit.emit");
+      fprintf(out, "source_filename = \"ZX-module-%s\"\n%%Value = type {i32, double}\n",
+              names.modules[m]);
+      declarations(out);
+      native_unit_pic(out);
+      for (uint32_t f = first[m]; f; f = next[f - 1]) {
+        if (typed[f - 1]) {
+          typed_body(out, p, p->functions + f - 1, f - 1, &calls);
+        }
       }
-    }
-    for (uint32_t f = first[m]; f; f = next[f - 1]) {
-      if (calls.scalar[f - 1]) {
-        scalar_entry(out, p->functions + f - 1, f - 1, f - 1, 0,
-                     calls.number_result[f - 1], &calls);
+      for (uint32_t f = first[m]; f; f = next[f - 1]) {
+        if (calls.scalar[f - 1]) {
+          scalar_entry(out, p->functions + f - 1, f - 1, f - 1, 0,
+                       calls.number_result[f - 1], &calls);
+        }
       }
-    }
-    int uses_dense_slot = 0;
-    for (uint32_t f = first[m]; f; f = next[f - 1]) {
-      if (typed[f - 1]) {
-        typed_entry(out, p->functions + f - 1, f - 1, 1);
-      } else if (!selected || selected[f - 1]) {
-        uses_dense_slot |= body(out, p->functions + f - 1, f - 1, 0, 0, &calls);
+      int uses_dense_slot = 0;
+      for (uint32_t f = first[m]; f; f = next[f - 1]) {
+        if (typed[f - 1]) {
+          typed_entry(out, p->functions + f - 1, f - 1, 1);
+        } else if (!selected || selected[f - 1]) {
+          uses_dense_slot |= body(out, p->functions + f - 1, f - 1, 0, 0, &calls);
+        }
       }
+      if (uses_dense_slot) {
+        dense_slot(out);
+      }
+      char name[80];
+      snprintf(name, sizeof name, "module-%s.ll", names.modules[m]);
+      native_unit_finish(directory, name, "unit.emit", out, &names, &calls, m);
+      fprintf(manifest, "%s\n", name);
     }
-    if (uses_dense_slot) {
-      dense_slot(out);
-    }
-    char name[80];
-    snprintf(name, sizeof name, "module-%s.ll", names.modules[m]);
-    native_unit_finish(directory, name, out, &names, &calls, m);
-    fprintf(manifest, "%s\n", name);
+    char binding_name[80];
+    snprintf(binding_name, sizeof binding_name, "bindings-%s.ll", names.modules[m]);
+    native_unit_finish(directory, binding_name, "module-bindings.emit", module_bindings,
+                       &names, &calls, UINT32_MAX);
+    fprintf(manifest, "%s\n", binding_name);
   }
   fprintf(bindings, "@zx_bodies = hidden constant [%u x ptr] [", p->function_count);
   for (uint32_t f = 0; f < p->function_count; f++) {
@@ -4374,23 +4892,10 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
     }
   }
   fputs("]\n", bindings);
-  /* Reuse the same canonicalization path after all operand definitions land. */
-  if (fflush(bindings) || ferror(bindings)) {
-    zx_error("cannot finish native bindings");
-  }
-  char *old = native_unit_path(directory, "bindings.emit");
-  char *renamed = native_unit_path(directory, "unit.emit");
-  if (fclose(bindings) || rename(old, renamed)) {
-    zx_error("cannot stage native bindings");
-  }
-  FILE *input = host_fopen(renamed, "rb");
-  if (!input) {
-    zx_error("cannot read native bindings");
-  }
-  native_unit_finish(directory, "app.ll", input, &names, &calls, UINT32_MAX);
+  calls.unit_bindings = bindings;
+  native_unit_finish(directory, "app.ll", "bindings.emit", bindings, &names, &calls,
+                     UINT32_MAX);
   zx_finish_output(manifest);
-  free(old);
-  free(renamed);
   free(first);
   free(next);
   native_unit_names_dispose(&names);

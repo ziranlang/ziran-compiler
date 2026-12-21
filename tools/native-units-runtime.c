@@ -19,6 +19,7 @@ typedef struct {
 typedef int32_t (*Body)(Context *, Value *, Value *, Value *, int32_t);
 extern const Body zx_bodies[];
 const uint32_t zx_ir_context_size = sizeof(Context);
+static double expected_argument;
 
 void zx_ir_poll(Context *ctx) {
   (void)ctx;
@@ -57,7 +58,11 @@ void zx_value_copy(Value *out, const Value *value) {
 
 void zx_ir_direct_enter_id(Context *parent, Context *ctx, uint32_t id, Value *args,
                            uint32_t count, Value **regs, Value **locals) {
-  assert(id == (parent->variant ? 3u : 2u) && count == 0);
+  assert(id == (parent->variant ? 3u : 2u));
+  assert(count == 0 || count == 4096);
+  for (uint32_t i = 0; i < count; i++) {
+    assert(args[i].tag == 1 && args[i].number == (i % 2 ? -5 : expected_argument));
+  }
   *ctx = (Context){.args = args, .variant = parent->variant};
   ctx->regs = ctx->storage;
   *regs = *locals = ctx->regs;
@@ -119,15 +124,17 @@ void zx_op_CALL(Context *ctx, const uint32_t *a, uint32_t count) {
 int main(int argc, char **argv) {
   assert(argc == 3);
   unsigned variant = (unsigned)atoi(argv[1]);
+  expected_argument = variant ? 4 : 3;
   Value regs[8] = {0};
-  Context context = {.regs = regs, .variant = variant};
+  Context context = {.regs = regs, .variant = variant == 3 ? 0 : variant};
   int32_t result = zx_bodies[0](&context, regs, NULL, NULL, 0);
-  double expected = !strcmp(argv[2], "direct") ? (variant == 2 ? 43 : 42)
-                    : variant == 2             ? (!strcmp(argv[2], "typed") ? -38 : 47)
-                    : variant                  ? 46
-                                               : 45;
+  double expected = (!strcmp(argv[2], "direct") || !strcmp(argv[2], "large-args"))
+                        ? (variant == 2 ? 43 : 42)
+                    : variant == 2 ? (!strcmp(argv[2], "typed") ? -38 : 47)
+                    : variant      ? 46
+                                   : 45;
   assert(regs[result].number == expected);
-  result = zx_bodies[variant ? 2 : 1](&context, regs, NULL, NULL, 0);
+  result = zx_bodies[context.variant ? 2 : 1](&context, regs, NULL, NULL, 0);
   assert(regs[result].number == 7);
   printf("PASS native units: %s variant %u execution\n", argv[2], variant);
   return 0;

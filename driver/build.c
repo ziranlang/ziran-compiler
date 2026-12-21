@@ -8,6 +8,7 @@
 #include "../../platform/files.h"
 #include "../../platform/streams.h"
 #include <sys/stat.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -606,6 +607,39 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
 }
 #endif
 
+#ifndef _WIN32
+static void native_llvm_compile(Driver *d, const char *scratch, const char *object,
+                                CompilerImage image) {
+  compiler_llvm_units(scratch, &d->runtime->program, image, 0,
+                      d->app_root ? d->app_root : "");
+  const char *clang = driver_environment(d, "ZIRAN_CLANG");
+  ZxValue flags[] = {zx_utf8(d->runtime, clang && *clang ? clang : "clang"),
+                     zx_utf8(d->runtime, "-O2"), zx_utf8(d->runtime, "-fPIC"),
+                     zx_utf8(d->runtime, "-Wno-override-module")};
+  ZxValue fields[] = {zx_array(d->runtime, flags, 4), zx_utf8(d->runtime, scratch),
+                      zx_utf8(d->runtime, object)};
+  size_t length;
+  char *json =
+      zx_to_utf8_bytes(d->runtime,
+                       compiler_json_write(d->runtime, zx_array(d->runtime, fields, 3),
+                                           "compiler native LLVM build"),
+                       &length);
+  const char *plan = driver_path(d, scratch, "native-llvm.json");
+  FILE *file = host_fopen(plan, "wb");
+  if (!file || fwrite(json, 1, length, file) != length || fclose(file)) {
+    zx_error("cannot write native LLVM build plan %s", plan);
+  }
+  free(json);
+  const char *cache = package_project_cache(&d->arena, d->root);
+  driver_argument(d, "python3");
+  driver_argument(d, driver_path(d, d->root, "tools/compiler-cache.py"));
+  driver_argument(d, "--llvm-units");
+  driver_argument(d, driver_path(d, cache, "compiler/native/llvm"));
+  driver_argument(d, plan);
+  driver_run(d);
+}
+#endif
+
 void driver_native(Driver *d, const char *target, const char *output,
                    CompilerImage image) {
   d->windows = !strcmp(target, "windows");
@@ -618,24 +652,39 @@ void driver_native(Driver *d, const char *target, const char *output,
 #endif
   ZxProgram *p = &d->runtime->program;
   driver_directory(output);
-  const char *scratch = driver_build_scratch(d);
-  const char *source = driver_path(d, scratch, "app.ll");
-  const char *object = driver_path(d, scratch, "app.o");
-  FILE *out = zx_open_output(NULL, source);
-  compiler_llvm(out, p, image, 0, d->app_root ? d->app_root : "", NULL, NULL);
-  zx_finish_output(out);
-  const char *clang = driver_environment(d, "ZIRAN_CLANG");
-  driver_argument(d, clang && *clang ? clang : "clang");
-  if (d->windows) {
-    driver_argument(d, "--target=x86_64-w64-windows-gnu");
+  const char *project = d->project_root ? d->project_root : d->root;
+  const char *scratch = driver_path(d, project, "build/native");
+  if (host_mkdirs(scratch)) {
+    zx_error("cannot create native build directory %s: %s", scratch, strerror(errno));
   }
-  driver_argument(d, "-Wno-override-module");
-  driver_argument(d, "-O2");
-  driver_argument(d, "-c");
-  driver_argument(d, source);
-  driver_argument(d, "-o");
-  driver_argument(d, object);
-  driver_run(d);
+  HostLock *build_lock = host_lock(scratch, 1, 1);
+  if (!build_lock) {
+    zx_error("cannot lock native build directory %s", scratch);
+  }
+  const char *object = driver_path(d, scratch, "app.o");
+#ifndef _WIN32
+  if (!d->windows) {
+    native_llvm_compile(d, scratch, object, image);
+  } else
+#endif
+  {
+    const char *source = driver_path(d, scratch, "app.ll");
+    FILE *out = zx_open_output(NULL, source);
+    compiler_llvm(out, p, image, 0, d->app_root ? d->app_root : "", NULL, NULL);
+    zx_finish_output(out);
+    const char *clang = driver_environment(d, "ZIRAN_CLANG");
+    driver_argument(d, clang && *clang ? clang : "clang");
+    if (d->windows) {
+      driver_argument(d, "--target=x86_64-w64-windows-gnu");
+    }
+    driver_argument(d, "-Wno-override-module");
+    driver_argument(d, "-O2");
+    driver_argument(d, "-c");
+    driver_argument(d, source);
+    driver_argument(d, "-o");
+    driver_argument(d, object);
+    driver_run(d);
+  }
 #ifdef _WIN32
   const char *cc = driver_environment(d, native_target ? "CC" : "ZIRAN_WINDOWS_CC");
   if (!cc || !*cc) {
@@ -832,5 +881,5 @@ void driver_native(Driver *d, const char *target, const char *output,
     host_unlink(temporary);
     zx_error("cannot publish executable %s", output);
   }
-  driver_remove_build(scratch);
+  host_unlock(build_lock);
 }
