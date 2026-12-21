@@ -161,6 +161,12 @@ def main():
             # Runtime-loaded Lua chunks use a bridge outside the main executable.
             run([*flags, "-fsyntax-only", "src/compiler/frontends/lua/compile.c"], cwd=stage)
             result["lua_compiler_unit_checked"] = True
+            registers = output / "native-registers"
+            run([*flags, "-ffunction-sections", "-fdata-sections",
+                 "src/compiler/tools/native-registers.c", "-Wl,--gc-sections",
+                 "-lm", "-o", str(registers)], cwd=stage)
+            run([str(registers)], cwd=stage)
+            result["native_registers_checked"] = True
             # Build an independent saved-image consumer from the same pinned SDK.
             runner = output / "zx-core"
             run([str(helper), "python3", "tools/compiler-cache.py", str(cache / "runner"),

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Reuse signed value tags in native integer conversions and skip temporary
+  builtin loads when every path through a short branch discards them.
+  Keep loads when either branch reads the value or a loop obscures its use.
+
 - Emit compact, length-prefixed ZX01 functions through the shared encoder.
   Inspect logical operands and exact instruction spans. Elide unused entry
   values in functions that never read undefined.

@@ -714,88 +714,106 @@ static void unary_number(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   }
 }
 
-static int register_dead_after(const ZxFunction *f, const unsigned char *label,
-                               uint32_t start, uint32_t reg) {
-  for (uint32_t j = start; j < f->length && !label[j]; j++) {
-    const ZxInstruction *op = f->code + j;
+/* Follow both successors of short forward diamonds. A read on either path
+ * keeps the value live. Bound the entire search, including repeated visits
+ * to joins, and conservatively retain values at backedges and unknown ops. */
+static int dead_on_paths(const ZxFunction *f, uint32_t pc, uint32_t reg,
+                         unsigned *budget) {
+  while (pc < f->length && *budget) {
+    --*budget;
+    const ZxInstruction *op = f->code + pc++;
     const uint32_t *a = op->args;
+    uint32_t first = op->count;
     switch (op->op) {
     case ZX_OP_CLEAR:
-      if (reg >= a[0] && reg < a[0] + a[1]) {
+      if (reg >= a[0] && reg - a[0] < a[1]) {
         return 1;
       }
-      break;
+      continue;
     case ZX_OP_LINE:
-      break;
+      continue;
     case ZX_OP_RETURN:
+    case ZX_OP_THROW:
       return a[0] != reg;
-    case ZX_OP_CALL:
-      for (uint32_t k = 1; k < op->count; k++) {
-        if (a[k] == reg) {
-          return 0;
-        }
+    case ZX_OP_JUMP:
+      if (a[0] < pc) {
+        return 0;
       }
-      if (a[0] == reg) {
-        return 1;
+      pc = a[0];
+      continue;
+    case ZX_OP_BRANCH:
+      if (a[0] == reg || a[1] < pc || !dead_on_paths(f, a[1], reg, budget)) {
+        return 0;
       }
-      break;
+      continue;
     case ZX_OP_LOCAL_SET:
     case ZX_OP_LOCAL_NEW:
+    case ZX_OP_CAPTURE_SET:
       if (a[1] == reg) {
         return 0;
       }
-      break;
+      continue;
+    case ZX_OP_GLOBAL_SET:
+      if (a[2] == reg) {
+        return 0;
+      }
+      continue;
+    case ZX_OP_TYPED_STORE:
+      if (a[1] == reg || a[2] == reg) {
+        return 0;
+      }
+      continue;
     case ZX_OP_BUILTIN:
     case ZX_OP_LOCAL_GET:
     case ZX_OP_GLOBAL_GET:
+    case ZX_OP_CAPTURE_GET:
     case ZX_OP_ARGUMENT:
     case ZX_OP_NUMBER:
     case ZX_OP_BOOLEAN:
     case ZX_OP_NULL:
     case ZX_OP_UNDEFINED:
-      if (a[0] == reg) {
-        return 1;
-      }
+    case ZX_OP_STRING:
+    case ZX_OP_TYPED_CONST:
       break;
+    case ZX_OP_CALL:
+    case ZX_OP_MOVE:
+    case ZX_OP_TYPED_SELECT:
+      first = 1;
+      break;
+    case ZX_OP_BINARY:
+    case ZX_OP_DIRECT:
     case ZX_OP_TYPED_UNBOX:
-      if (a[2] == reg) {
-        return 0;
-      }
-      if (a[0] == reg) {
-        return 1;
-      }
+    case ZX_OP_TYPED_LOAD:
+    case ZX_OP_TYPED_MEMORY:
+      first = 2;
       break;
     case ZX_OP_I32:
     case ZX_OP_TYPED:
     case ZX_OP_TYPED_COMPARE:
-      if (a[3] == reg || a[4] == reg) {
-        return 0;
-      }
-      if (a[0] == reg) {
-        return 1;
-      }
+      first = 3;
       break;
-    case ZX_OP_MOVE:
-      if (a[1] == reg) {
-        return 0;
-      }
-      if (a[0] == reg) {
-        return 1;
-      }
-      break;
-    case ZX_OP_BINARY:
-      if (a[2] == reg || a[3] == reg) {
-        return 0;
-      }
-      if (a[0] == reg) {
-        return 1;
-      }
+    case ZX_OP_TYPED_CONVERT:
+      first = 4;
       break;
     default:
       return 0;
     }
+    /* Inputs are consumed before a possibly aliased result is written. */
+    for (uint32_t k = first; k < op->count; k++) {
+      if (a[k] == reg) {
+        return 0;
+      }
+    }
+    if (a[0] == reg) {
+      return 1;
+    }
   }
   return 0;
+}
+
+static int register_dead_after(const ZxFunction *f, uint32_t start, uint32_t reg) {
+  unsigned budget = 128;
+  return dead_on_paths(f, start, reg, &budget);
 }
 
 /* The type intrinsic reads only the signed tag. Load it before writing the
@@ -814,11 +832,13 @@ static void value_type_call(Emitter *e, const ZxInstruction *builtin,
   address(out, pc, "d", dst);
   fprintf(out,
           "  %%tag%u = load i32, ptr %%a%u\n"
+          "  %%res%u = add i32 %%tag%u, 0\n"
           "  %%kind%u = sitofp i32 %%tag%u to double\n"
           "  %%dx%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n"
           "  store i32 %u, ptr %%d%u\n  store double %%kind%u, ptr %%dx%u\n",
-          pc, pc, pc, pc, pc, pc, ZX_NUMBER, pc, pc, pc);
-  e->facts[dst] = (RegFact){.known = 1, .tag = ZX_NUMBER};
+          pc, pc, pc, pc, pc, pc, pc, pc, ZX_NUMBER, pc, pc, pc);
+  e->facts[dst] = (RegFact){
+      .known = 1, .tag = ZX_NUMBER, .word = WORD_I32, .has_i32 = 1, .i32_id = pc};
 }
 
 /* Round a numeric argument exactly once. Preserve the original call for
@@ -1051,6 +1071,21 @@ static void typed_convert_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
     flush_line(e);
     operation(e, op);
     clear_fact(e, dst);
+    return;
+  }
+  /* A signed word already held in SSA, including a value tag, survives
+     a signed double-to-i32 conversion exactly. Store its unsigned pattern. */
+  RegFact input = get_fact(e, a[4]);
+  if (mode == 5 && from == ZX01_F64 && to == ZX01_I32 && (input.word & WORD_I32) &&
+      input.has_i32) {
+    address(out, pc, "d", dst);
+    fprintf(out,
+            "  %%n%u = uitofp i32 %%res%u to double\n"
+            "  %%dx%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n"
+            "  store i32 %u, ptr %%d%u\n  store double %%n%u, ptr %%dx%u\n",
+            pc, input.i32_id, pc, pc, ZX_NUMBER, pc, pc, pc);
+    input.word = WORD_U32;
+    e->facts[dst] = input;
     return;
   }
   const char *result = typed_convert_ir(to);
@@ -3106,8 +3141,8 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
         op[2].op == ZX_OP_SPREAD_ARRAY && op[2].count == 3 && op[2].args[1] == a[0] &&
         op[2].args[2] == op[1].args[0] && a[0] != op[1].args[0]) {
       uint32_t dst = op[2].args[0], flag = op[1].args[0];
-      if ((dst == a[0] || register_dead_after(f, label, i + 3, a[0])) &&
-          (dst == flag || register_dead_after(f, label, i + 3, flag))) {
+      if ((dst == a[0] || register_dead_after(f, i + 3, a[0])) &&
+          (dst == flag || register_dead_after(f, i + 3, flag))) {
         flush_line(&e);
         fprintf(out, "  call void @zx_ir_rest_array(ptr %%ctx, i32 %u, i32 %u)\n", dst,
                 a[1]);
@@ -3122,7 +3157,7 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
         (a[1] == ZX_BUILTIN_FROUND || a[1] == ZX_BUILTIN_VALUE_TYPE) &&
         i + 1 < f->length && !label[i + 1] && op[1].op == ZX_OP_CALL &&
         op[1].count == 3 && op[1].args[1] == a[0] && op[1].args[2] != a[0]) {
-      int dead = op[1].args[0] == a[0] || register_dead_after(f, label, i + 2, a[0]);
+      int dead = op[1].args[0] == a[0] || register_dead_after(f, i + 2, a[0]);
       if (a[1] == ZX_BUILTIN_VALUE_TYPE) {
         value_type_call(&e, op, op + 1, i, dead);
       } else {
@@ -3134,7 +3169,7 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
     if (op->op == ZX_OP_BUILTIN && a[1] == ZX_BUILTIN_IMUL && i + 1 < f->length &&
         !label[i + 1] && op[1].op == ZX_OP_CALL && op[1].count == 4 &&
         op[1].args[1] == a[0] && op[1].args[2] != a[0] && op[1].args[3] != a[0] &&
-        (op[1].args[0] == a[0] || register_dead_after(f, label, i + 2, a[0]))) {
+        (op[1].args[0] == a[0] || register_dead_after(f, i + 2, a[0]))) {
       imul_call(&e, op, op + 1, i);
       i++;
       continue;
