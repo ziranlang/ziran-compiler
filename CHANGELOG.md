@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Keep the ZX01 block-argument regression bounded to 392 bytes and 12 frame
+  registers; report exact image size, frame size and 72 loop/branch results.
+  The runtime reader reuses dead scratch slots after forwarding SSA values.
+
 - Preserve unconstrained generic function signatures and required tuple
   positions in portable type descriptors and checked binary imports. C99
   declaration shapes use ZX_PARAMETER and ZX_TUPLE; generated bindings retain
