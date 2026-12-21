@@ -7,7 +7,9 @@
 typedef zx_value Value;
 
 /* The compiler converts each argument using its C type. The leading tag
- * supplies a fixed parameter for C99 varargs and emits no instructions. */
+ * supplies a fixed parameter for C99 varargs and emits no instructions.
+ * zx_join joins C strings and ZX strings only: a number is formatted by the
+ * module that owns its text, never converted implicitly. */
 Value __zxv_box(int tag, ...);
 Value __zxv_items(int tag, ...);
 Value __zxv_join(int tag, ...);

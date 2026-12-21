@@ -73,7 +73,11 @@ zx_value __zxv_object(void);
 void *__zxv_copy_words(const void *source, unsigned int words);
 zx_value __zxv_get(zx_value object, zx_value key);
 void __zxv_set(zx_value object, zx_value key, zx_value value);
+/* The code units of a string, the logical length of an array or the elements
+ * of a numeric view. Any other value is an error. */
 double __zxv_length(zx_value value);
+/* The code units of LEFT followed by those of RIGHT; both must be strings.
+ * Joining two byte strings gives a byte string. No value converts. */
 zx_value __zxv_concat(zx_value left, zx_value right);
 int __zxv_equal(zx_value left, zx_value right);
 int __zxv_truth(zx_value value);
@@ -101,9 +105,12 @@ zx_value __zxv_viewport(void);
 zx_value __zxv_bounds(zx_value id);
 void __zxv_focus(zx_value id);
 void __zxv_focus_caret(zx_value id, double caret);
+/* The string of one UTF-16 code unit. */
 zx_value __zxv_char(unsigned int unit);
 zx_value __zxv_empty_string(void);
 zx_value __zxv_literal_string(const char *text);
+/* The code unit of STRING at INDEX, truncated toward zero, or NaN outside
+ * the string. STRING must be a string. */
 double __zxv_char_code(zx_value string, double index);
 /* protect returns [ok, value or thrown reason]. Promise inspection returns
  * [status, value] or undefined for non-promises. task_promise identifies the
@@ -398,4 +405,107 @@ int __zxv_gc_automatic(int on);
 #define zxv_gc_collect __zxv_gc_collect
 #define zxv_gc_count __zxv_gc_count
 #define zxv_gc_automatic __zxv_gc_automatic
+
+/* Text and item algorithms over the neutral operations above, for every
+ * module. Strings are UTF-16 code units and nothing converts: each piece
+ * must already be a string, and a non-string is an error from the operation
+ * that meets it. An unused helper adds nothing to an image. */
+void *__c_malloc(unsigned int size);
+void __c_free(void *pointer);
+
+static inline int __zxv_starts_with(zx_value text, zx_value prefix) {
+  return __zxv_find_last(text, prefix, 0) == 0;
+}
+
+static inline int __zxv_ends_with(zx_value text, zx_value suffix) {
+  double at = __zxv_length(text) - __zxv_length(suffix);
+  return at >= 0 && __zxv_find(text, suffix, at) == at;
+}
+
+/* The code units of TEXT from START to its end. */
+static inline zx_value __zxv_units_after(zx_value text, double start) {
+  return __zxv_units(text, start, __zxv_length(text) - start);
+}
+
+/* The strings of ITEMS with SEPARATOR between them, as one text string
+ * built in a single copy. */
+static inline zx_value __zxv_join_items(zx_value items, zx_value separator) {
+  unsigned int count = (unsigned int)__zxv_length(items);
+  unsigned int width = (unsigned int)__zxv_length(separator), total = 0;
+  for (unsigned int i = 0; i < count; i++) {
+    total +=
+        (unsigned int)__zxv_length(__zxv_get(items, __zxv_number(i))) + (i ? width : 0);
+  }
+  unsigned short *units = (unsigned short *)__c_malloc(total ? 2 * total : 2);
+  if (!units) {
+    __zxv_throw(__zxv_decode_utf8("out of memory"));
+  }
+  unsigned int at = 0;
+  for (unsigned int i = 0; i < count; i++) {
+    if (i) {
+      at += __zxv_unit_data(separator, units + at, width);
+    }
+    at += __zxv_unit_data(__zxv_get(items, __zxv_number(i)), units + at, total - at);
+  }
+  zx_value joined = __zxv_units_from(units, total);
+  __c_free(units);
+  return joined;
+}
+
+/* TEXT cut at each SEPARATOR from left to right; an empty SEPARATOR gives
+ * every code unit. */
+static inline zx_value __zxv_split(zx_value text, zx_value separator) {
+  zx_value parts = __zxv_array();
+  double length = __zxv_length(text), width = __zxv_length(separator), start = 0;
+  if (!width) {
+    for (double i = 0; i < length; i++) {
+      __zxv_append(parts, __zxv_units(text, i, 1));
+    }
+    return parts;
+  }
+  for (double at; (at = __zxv_find(text, separator, start)) >= 0; start = at + width) {
+    __zxv_append(parts, __zxv_units(text, start, at - start));
+  }
+  __zxv_append(parts, __zxv_units(text, start, length - start));
+  return parts;
+}
+
+/* TEXT with every non-empty OLD, from left to right, replaced. */
+static inline zx_value __zxv_replace_all(zx_value text, zx_value old,
+                                         zx_value replacement) {
+  if (!__zxv_length(old)) {
+    __zxv_throw(__zxv_decode_utf8("replacing requires a non-empty string"));
+  }
+  return __zxv_join_items(__zxv_split(text, old), replacement);
+}
+
+/* TEXT with its first OLD replaced, or TEXT itself without one. */
+static inline zx_value __zxv_replace_first(zx_value text, zx_value old,
+                                           zx_value replacement) {
+  double at = __zxv_find(text, old, 0);
+  if (at < 0) {
+    return text;
+  }
+  zx_value before = __zxv_concat(__zxv_units(text, 0, at), replacement);
+  return __zxv_concat(before, __zxv_units_after(text, at + __zxv_length(old)));
+}
+
+/* COUNT copies of TEXT. */
+static inline zx_value __zxv_repeat(zx_value text, double count) {
+  zx_value copies = __zxv_array();
+  for (double i = 0; i < count; i++) {
+    __zxv_append(copies, text);
+  }
+  return __zxv_join_items(copies, __zxv_empty_string());
+}
+
+#define zxv_starts_with __zxv_starts_with
+#define zxv_ends_with __zxv_ends_with
+#define zxv_units_after __zxv_units_after
+#define zxv_join_items __zxv_join_items
+#define zxv_split __zxv_split
+#define zxv_replace_all __zxv_replace_all
+#define zxv_replace_first __zxv_replace_first
+#define zxv_repeat __zxv_repeat
+
 #endif

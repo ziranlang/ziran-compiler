@@ -1010,9 +1010,22 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     if (!join) {
       return value_argument(e, item);
     }
+    /* Each piece is a C string or a ZX string; JOIN rejects anything else
+     * at run time, and a C number never becomes text implicitly. */
     uint32_t result = TEMP(e, STRING, name_index(e, ""));
+    uint32_t joiner = TEMP(e, BUILTIN, ZX_BUILTIN_JOIN);
     for (; item; item = item->next) {
-      result = TEMP(e, BINARY, BIN_ADD, result, value_argument(e, item));
+      CType *type = item->type;
+      if (type->kind != C_VALUE &&
+          !(type->kind == C_POINTER && type->base->kind == C_CHAR)) {
+        c99_error(e->m->c, item->line, item->file,
+                  "zx_join takes C or ZX strings; format numbers explicitly");
+      }
+      CWords pair = {0};
+      words_push(&pair, result);
+      words_push(&pair, value_argument(e, item));
+      result = call_closure(e, joiner, &pair);
+      words_free(&pair);
     }
     return result;
   }
@@ -1253,10 +1266,9 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     EMIT(e, SET, a, b, args.data[2]);
     result = undefined_value(e);
   } else if (!strcmp(op, "length")) {
-    uint32_t key = TEMP(e, STRING, name_index(e, "length"));
-    result = TEMP(e, UNARY, UNARY_POS, TEMP(e, GET, a, key));
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_LENGTH_OF), &args);
   } else if (!strcmp(op, "concat")) {
-    result = TEMP(e, BINARY, BIN_ADD, a, b);
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_JOIN), &args);
   } else if (!strcmp(op, "truth")) {
     result = branch_select(e, a);
   } else if (!strcmp(op, "equal") || !strcmp(op, "less_equal")) {
@@ -1358,10 +1370,9 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   } else if (!strcmp(op, "is_array")) {
     result = branch_select(e, call_closure(e, TEMP(e, BUILTIN, 20), &args));
   } else if (!strcmp(op, "char")) {
-    result = call_closure(e, TEMP(e, BUILTIN, 22), &args);
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_UNIT_STRING), &args);
   } else if (!strcmp(op, "char_code")) {
-    result = fresh(e);
-    EMIT(e, METHOD, result, a, name_index(e, "charCodeAt"), b);
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_UNIT_AT), &args);
   } else if (!strcmp(op, "throw")) {
     EMIT(e, THROW, a);
     result = undefined_value(e);

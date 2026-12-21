@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- Make the C value API language-neutral for strings: zxv_length lowers to
+  LENGTH_OF, zxv_concat and every zx_join step to JOIN, zxv_char to
+  UNIT_STRING and zxv_char_code to UNIT_AT. A C number passed to zx_join is a
+  compile error; a non-string reaching a join, or the length of anything but a
+  string, array or numeric view, is a runtime error instead of a JavaScript
+  conversion. ziran_value.h adds static text and item helpers over the neutral
+  operations (zxv_starts_with, zxv_ends_with, zxv_units_after, zxv_join_items,
+  zxv_split, zxv_replace_all, zxv_replace_first, zxv_repeat); unused helpers
+  add nothing to an image.
+
 - Compile `LENGTH_OF` directly for strings and plain arrays in native code.
   Preserve logical lengths for sparse arrays and numeric views, and skip
   redundant numeric checks on the result.
