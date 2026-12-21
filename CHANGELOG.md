@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Read `UNIT_AT` directly from string storage in native code. Preserve index
+  truncation, out-of-range NaN results, byte strings and type diagnostics.
+
 - Emit ZX01 float comparisons for proven Lua numbers and use direct equality
   when either operand is a number or Boolean. Preserve Lua ordering errors and
   metamethods for other values.

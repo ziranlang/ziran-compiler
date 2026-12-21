@@ -1699,6 +1699,51 @@ static void dense_slot(FILE *out) {
       "  ret i1 false\n"
       "}\n",
       ZX_STRING, ZX_ARRAY, ZX_NUMBER);
+  /* UNIT_AT reads one unsigned code unit, including from byte strings. Check
+     tags before dereferencing and bounds before converting to an integer.
+     Truncation maps negative fractions above -1 to the first element. */
+  fprintf(out,
+          "define internal i1 @zx_stored_unit(ptr %%base, ptr %%key, ptr %%dst) "
+          "alwaysinline {\n"
+          "entry:\n"
+          "  %%tag = load i32, ptr %%base\n"
+          "  %%ktag = load i32, ptr %%key\n"
+          "  %%text = icmp eq i32 %%tag, %u\n"
+          "  %%number = icmp eq i32 %%ktag, %u\n"
+          "  %%valid = and i1 %%text, %%number\n"
+          "  br i1 %%valid, label %%bounds, label %%miss\n"
+          "bounds:\n"
+          "  %%hp = getelementptr %%Value, ptr %%base, i32 0, i32 1\n"
+          "  %%h = load ptr, ptr %%hp\n"
+          "  %%lp = getelementptr %%Text, ptr %%h, i32 0, i32 4\n"
+          "  %%size = load ptr, ptr %%lp\n"
+          "  %%length = ptrtoint ptr %%size to i64\n"
+          "  %%limit = uitofp i64 %%length to double\n"
+          "  %%kp = getelementptr %%Value, ptr %%key, i32 0, i32 1\n"
+          "  %%x = load double, ptr %%kp\n"
+          "  %%index = call double @llvm.trunc.f64(double %%x)\n"
+          "  %%lo = fcmp oge double %%index, 0.0\n"
+          "  %%hi = fcmp olt double %%index, %%limit\n"
+          "  %%inside = and i1 %%lo, %%hi\n"
+          "  br i1 %%inside, label %%read, label %%done\n"
+          "read:\n"
+          "  %%i = fptoui double %%index to i64\n"
+          "  %%tp = getelementptr %%Text, ptr %%h, i32 0, i32 6\n"
+          "  %%units = load ptr, ptr %%tp\n"
+          "  %%slot = getelementptr i16, ptr %%units, i64 %%i\n"
+          "  %%unit = load i16, ptr %%slot\n"
+          "  %%n = uitofp i16 %%unit to double\n"
+          "  br label %%done\n"
+          "done:\n"
+          "  %%result = phi double [ %%n, %%read ], [ 0x7FF8000000000000, %%bounds ]\n"
+          "  %%payload = getelementptr %%Value, ptr %%dst, i32 0, i32 1\n"
+          "  store i32 %u, ptr %%dst\n"
+          "  store double %%result, ptr %%payload\n"
+          "  ret i1 true\n"
+          "miss:\n"
+          "  ret i1 false\n"
+          "}\n",
+          ZX_STRING, ZX_NUMBER, ZX_NUMBER);
   /* Only the view constructor sets fixed_words. Check the live detach flag
    * before each access and consume the address here, never across a call. */
   _Static_assert(offsetof(ZxHeap, fixed_words) == sizeof(void *) + 4 &&
@@ -1827,10 +1872,10 @@ static void store_byte(Emitter *e, uint32_t pc, uint32_t src) {
           pc, pc, pc, pc);
 }
 
-/* A constant length property and the unary length builtin share the same
-   storage check. Keep their distinct operations for all other receivers. */
-static void emit_stored_length(Emitter *e, const ZxInstruction *op,
-                               const ZxInstruction *read, uint32_t pc, int dead) {
+/* Preserve the original operation and its source location for receivers
+   outside the direct storage cases, including type errors. */
+static void emit_storage_read(Emitter *e, const ZxInstruction *op,
+                              const ZxInstruction *read, uint32_t pc, int dead) {
   int builtin = read->op == ZX_OP_CALL;
   uint32_t dst = read->args[0], base = read->args[builtin ? 2 : 1];
   e->byte_store = 0;
@@ -1847,10 +1892,18 @@ static void emit_stored_length(Emitter *e, const ZxInstruction *op,
   e->uses_dense_slot = 1;
   address(out, pc, "base", base);
   address(out, pc, "dst", dst);
-  fprintf(out,
-          "  %%ok%u = call i1 @zx_stored_length(ptr %%base%u, ptr %%dst%u)\n"
-          "  br i1 %%ok%u, label %%join%u, label %%dyn%u\ndyn%u:\n",
-          pc, pc, pc, pc, pc, pc, pc);
+  if (builtin && op->args[1] == ZX_BUILTIN_UNIT_AT) {
+    address(out, pc, "key", read->args[3]);
+    fprintf(
+        out,
+        "  %%ok%u = call i1 @zx_stored_unit(ptr %%base%u, ptr %%key%u, ptr %%dst%u)\n",
+        pc, pc, pc, pc);
+  } else {
+    fprintf(out, "  %%ok%u = call i1 @zx_stored_length(ptr %%base%u, ptr %%dst%u)\n",
+            pc, pc, pc);
+  }
+  fprintf(out, "  br i1 %%ok%u, label %%join%u, label %%dyn%u\ndyn%u:\n", pc, pc, pc,
+          pc);
   if (e->line) {
     emit_line_call(e);
   }
@@ -1861,7 +1914,7 @@ static void emit_stored_length(Emitter *e, const ZxInstruction *op,
   fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
   clear_fact(e, op->args[0]);
   if (builtin) {
-    /* LENGTH_OF also returns a number for views and sparse arrays. */
+    /* Both builtins always return a number on success. */
     e->facts[dst] = (RegFact){.known = 1, .tag = ZX_NUMBER};
   } else {
     clear_fact(e, dst);
@@ -1896,7 +1949,7 @@ static uint32_t length_property(Emitter *e, const ZxInstruction *op, uint32_t pc
     return 0;
   }
   int dead = get[0] == key || register_dead_after(e->f, pc + offset + 1, key);
-  emit_stored_length(e, op, op + offset, pc, dead);
+  emit_storage_read(e, op, op + offset, pc, dead);
   return offset;
 }
 
@@ -3414,29 +3467,30 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
     if (op->op == ZX_OP_BUILTIN &&
         (a[1] == ZX_BUILTIN_FROUND || a[1] == ZX_BUILTIN_VALUE_TYPE ||
          a[1] == ZX_BUILTIN_IS_BYTES || a[1] == ZX_BUILTIN_LENGTH_OF ||
-         a[1] == ZX_BUILTIN_SAME_VALUE) &&
+         a[1] == ZX_BUILTIN_UNIT_AT || a[1] == ZX_BUILTIN_SAME_VALUE) &&
         f->length - i >= 2 && !label[i + 1]) {
       /* Only cross a straight-line argument copy independent of the builtin.
          A branch into the move or call could supply a different callee. */
       uint32_t offset = 1;
       int tag_query = a[1] == ZX_BUILTIN_VALUE_TYPE || a[1] == ZX_BUILTIN_IS_BYTES;
-      int length = a[1] == ZX_BUILTIN_LENGTH_OF;
-      if ((tag_query || length) && op[1].op == ZX_OP_MOVE && op[1].args[0] != a[0] &&
+      int unit = a[1] == ZX_BUILTIN_UNIT_AT;
+      int storage = unit || a[1] == ZX_BUILTIN_LENGTH_OF;
+      if ((tag_query || storage) && op[1].op == ZX_OP_MOVE && op[1].args[0] != a[0] &&
           op[1].args[1] != a[0] && f->length - i >= 3 && !label[i + 2]) {
         offset = 2;
       }
       const ZxInstruction *call = op + offset;
       int same = a[1] == ZX_BUILTIN_SAME_VALUE;
-      if (call->op == ZX_OP_CALL && call->count == (same ? 4u : 3u) &&
+      if (call->op == ZX_OP_CALL && call->count == (same || unit ? 4u : 3u) &&
           call->args[1] == a[0] && call->args[2] != a[0] &&
-          (!same || call->args[3] != a[0]) &&
+          (!(same || unit) || call->args[3] != a[0]) &&
           (offset == 1 || call->args[2] == op[1].args[0])) {
         int dead =
             call->args[0] == a[0] || register_dead_after(f, i + offset + 1, a[0]);
         if (same) {
           same_value_call(&e, op, call, i, dead);
-        } else if (length) {
-          emit_stored_length(&e, op, call, i, dead);
+        } else if (storage) {
+          emit_storage_read(&e, op, call, i, dead);
         } else if (tag_query) {
           tag_query_call(&e, op, call, i, dead);
         } else {

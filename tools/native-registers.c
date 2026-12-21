@@ -109,15 +109,18 @@ static void check_same_operands(void) {
   check_same(&f, 0); /* Another edge can supply a different callee. */
 }
 
-static void check_length(ZxFunction *f, const NativeCalls *calls, int fused, int live) {
+static void check_storage_read(ZxFunction *f, const NativeCalls *calls, int fused,
+                               int live) {
   char *ir = NULL;
   size_t size = 0;
   FILE *stream = open_memstream(&ir, &size);
   assert(stream);
   body(stream, f, 0, 0, 1, calls);
   assert(!fclose(stream));
-  const char *read = strstr(ir, "call i1 @zx_stored_length(");
   int builtin = f->code[1].op == ZX_OP_BUILTIN;
+  int unit = builtin && f->code[1].args[1] == ZX_BUILTIN_UNIT_AT;
+  const char *read =
+      strstr(ir, unit ? "call i1 @zx_stored_unit(" : "call i1 @zx_stored_length(");
   const char *key =
       strstr(ir, builtin ? "call void @zx_op_BUILTIN(" : "call void @zx_op_STRING(");
   assert(key &&
@@ -147,78 +150,103 @@ static void check_length_operands(void) {
   ZxInstruction code[] = {OP(LINE, 1), OP(STRING, 0, 0), OP(GET, 0, 1, 0),
                           OP(RETURN, 0)};
   ZxFunction f = {.code = code, .length = 4, .registers = 3};
-  check_length(&f, &calls, 1, 0); /* Result replaces key. */
+  check_storage_read(&f, &calls, 1, 0); /* Result replaces key. */
   code[2] = OP(GET, 1, 1, 0);
-  check_length(&f, &calls, 1, 1); /* Result replaces receiver, key survives. */
+  check_storage_read(&f, &calls, 1, 1); /* Result replaces receiver, key survives. */
   code[3] = OP(RETURN, 1);
-  check_length(&f, &calls, 1, 0);
-  check_length(&f, NULL, 0, 0);
+  check_storage_read(&f, &calls, 1, 0);
+  check_storage_read(&f, NULL, 0, 0);
   program.string_count = 0;
-  check_length(&f, &calls, 0, 0); /* Guest snapshot has no constants. */
+  check_storage_read(&f, &calls, 0, 0); /* Guest snapshot has no constants. */
   program.string_count = 1;
   units[5] = 'H';
-  check_length(&f, &calls, 0, 0);
+  check_storage_read(&f, &calls, 0, 0);
   units[5] = 'h';
   code[2] = OP(GET, 1, 0, 0);
-  check_length(&f, &calls, 0, 0); /* Key is also the receiver. */
+  check_storage_read(&f, &calls, 0, 0); /* Key is also the receiver. */
   code[2] = OP(GET, 1, 1, 0);
   code[0] = OP(BRANCH, 2, 2);
-  check_length(&f, &calls, 0, 0); /* A branch can supply a different key. */
+  check_storage_read(&f, &calls, 0, 0); /* A branch can supply a different key. */
 
   ZxInstruction copied[] = {OP(LINE, 2),      OP(STRING, 0, 0),   OP(MOVE, 2, 1),
                             OP(GET, 1, 2, 0), OP(UNARY, 0, 2, 1), OP(RETURN, 2)};
   f.code = copied;
   f.length = 6;
-  check_length(&f, &calls, 1, 0); /* Copy survives a write to its source. */
+  check_storage_read(&f, &calls, 1, 0); /* Copy survives a write to its source. */
   copied[4] = OP(UNARY, 0, 2, 0);
-  check_length(&f, &calls, 1, 1); /* Unary reads the key before replacing it. */
+  check_storage_read(&f, &calls, 1, 1); /* Unary reads the key before replacing it. */
   copied[3] = OP(GET, 0, 2, 0);
-  check_length(&f, &calls, 1, 0); /* Destination replaces the key. */
+  check_storage_read(&f, &calls, 1, 0); /* Destination replaces the key. */
   copied[2] = OP(MOVE, 2, 0);
-  check_length(&f, &calls, 0, 0);
+  check_storage_read(&f, &calls, 0, 0);
   copied[2] = OP(MOVE, 0, 1);
-  check_length(&f, &calls, 0, 0);
+  check_storage_read(&f, &calls, 0, 0);
   copied[2] = OP(MOVE, 2, 1);
   copied[0] = OP(BRANCH, 1, 2);
-  check_length(&f, &calls, 0, 0);
+  check_storage_read(&f, &calls, 0, 0);
   copied[0] = OP(BRANCH, 1, 3);
-  check_length(&f, &calls, 0, 0);
+  check_storage_read(&f, &calls, 0, 0);
   copied[0] = OP(LINE, 2);
   copied[4] = OP(TYPED_UNBOX, 1, ZX01_F64, 0);
-  check_length(&f, &calls, 1, 0); /* A property can return any type. */
+  check_storage_read(&f, &calls, 1, 0); /* A property can return any type. */
 }
 
 static void check_length_builtin(void) {
   ZxInstruction code[] = {OP(LINE, 1), OP(BUILTIN, 0, ZX_BUILTIN_LENGTH_OF),
                           OP(CALL, 1, 0, 1), OP(RETURN, 0)};
   ZxFunction f = {.code = code, .length = 4, .registers = 3};
-  check_length(&f, NULL, 1, 1); /* Overwrite the argument, keep the callee. */
+  check_storage_read(&f, NULL, 1, 1); /* Overwrite the argument, keep the callee. */
   code[2] = OP(CALL, 0, 0, 1);
-  check_length(&f, NULL, 1, 0);
+  check_storage_read(&f, NULL, 1, 0);
   code[2] = OP(CALL, 0, 0);
-  check_length(&f, NULL, 0, 0);
+  check_storage_read(&f, NULL, 0, 0);
   code[2] = OP(CALL, 0, 0, 1, 2);
-  check_length(&f, NULL, 0, 0);
+  check_storage_read(&f, NULL, 0, 0);
   code[2] = OP(CALL, 1, 0, 0);
-  check_length(&f, NULL, 0, 0);
+  check_storage_read(&f, NULL, 0, 0);
   code[2] = OP(CALL, 0, 2, 1);
-  check_length(&f, NULL, 0, 0);
+  check_storage_read(&f, NULL, 0, 0);
 
   ZxInstruction copied[] = {
       OP(LINE, 2),       OP(BUILTIN, 0, ZX_BUILTIN_LENGTH_OF), OP(MOVE, 2, 1),
       OP(CALL, 1, 0, 2), OP(TYPED_UNBOX, 0, ZX01_F64, 1),      OP(RETURN, 0)};
   f.code = copied;
   f.length = 6;
-  check_length(&f, NULL, 1, 0); /* The builtin always produces a number. */
+  check_storage_read(&f, NULL, 1, 0); /* The builtin always produces a number. */
   copied[2] = OP(MOVE, 2, 0);
-  check_length(&f, NULL, 0, 0);
+  check_storage_read(&f, NULL, 0, 0);
   copied[2] = OP(MOVE, 0, 1);
-  check_length(&f, NULL, 0, 0);
+  check_storage_read(&f, NULL, 0, 0);
   copied[2] = OP(MOVE, 2, 1);
   copied[0] = OP(BRANCH, 1, 2);
-  check_length(&f, NULL, 0, 0);
+  check_storage_read(&f, NULL, 0, 0);
   copied[0] = OP(BRANCH, 1, 3);
-  check_length(&f, NULL, 0, 0);
+  check_storage_read(&f, NULL, 0, 0);
+}
+
+static void check_unit_builtin(void) {
+  ZxInstruction code[] = {OP(LINE, 3), OP(BUILTIN, 0, ZX_BUILTIN_UNIT_AT),
+                          OP(CALL, 1, 0, 1, 2), OP(RETURN, 0)};
+  ZxFunction f = {.code = code, .length = 4, .registers = 4};
+  check_storage_read(&f, NULL, 1, 1); /* The text register receives the result. */
+  code[2] = OP(CALL, 2, 0, 1, 2);
+  check_storage_read(&f, NULL, 1, 1); /* The index register receives the result. */
+  code[2] = OP(CALL, 0, 0, 1, 2);
+  check_storage_read(&f, NULL, 1, 0);
+  code[2] = OP(CALL, 0, 0, 1);
+  check_storage_read(&f, NULL, 0, 0);
+  code[2] = OP(CALL, 0, 0, 1, 0);
+  check_storage_read(&f, NULL, 0, 0); /* The index is the builtin itself. */
+  code[2] = OP(CALL, 0, 0, 0, 1);
+  check_storage_read(&f, NULL, 0, 0);
+  ZxInstruction copied[] = {
+      OP(LINE, 4),          OP(BUILTIN, 0, ZX_BUILTIN_UNIT_AT), OP(MOVE, 3, 1),
+      OP(CALL, 2, 0, 3, 2), OP(TYPED_UNBOX, 0, ZX01_F64, 2),    OP(RETURN, 0)};
+  f.code = copied;
+  f.length = 6;
+  check_storage_read(&f, NULL, 1, 0);
+  copied[0] = OP(BRANCH, 1, 3);
+  check_storage_read(&f, NULL, 0, 0); /* Another edge can supply the callee. */
 }
 
 int main(void) {
@@ -268,7 +296,8 @@ int main(void) {
   check_outline();
   check_length_operands();
   check_length_builtin();
+  check_unit_builtin();
   puts("PASS native register liveness, tag conversion, byte strings and storage "
-       "equality and lengths");
+       "equality, lengths and code units");
   return 0;
 }
