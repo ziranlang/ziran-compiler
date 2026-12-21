@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Give portable C modules the neutral item and unit operations: zxv_append,
+  zxv_splice, zxv_range, zxv_index, zxv_find, zxv_find_last and zxv_own_keys
+  lower to builtins 232–237, and zxv_units_from and zxv_unit_data move 16-bit
+  code units between strings and linear memory in one bulk operation.
+
 - Inline byte-string representation checks in native code. Read the heap
   marker only for strings and preserve aliased arguments and live builtins.
 

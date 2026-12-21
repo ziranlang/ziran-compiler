@@ -926,7 +926,12 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"is_accessor", ZX_BUILTIN_IS_ACCESSOR},
                  {"sequence_length", ZX_BUILTIN_SEQUENCE_LENGTH},
                  {"userdata_class", ZX_BUILTIN_USERDATA_CLASS},
-                 {"units", ZX_BUILTIN_UNITS}};
+                 {"units", ZX_BUILTIN_UNITS},
+                 {"append", ZX_BUILTIN_ITEMS_APPEND},
+                 {"splice", ZX_BUILTIN_ITEMS_SPLICE},
+                 {"range", ZX_BUILTIN_ITEMS_RANGE},
+                 {"index", ZX_BUILTIN_ITEMS_FIND},
+                 {"own_keys", ZX_BUILTIN_OWN_KEYS}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1140,6 +1145,13 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"userdata_state", 1},
                     {"is_accessor", 1},
                     {"units", 3},
+                    {"append", 2},
+                    {"splice", 4},
+                    {"range", 3},
+                    {"index", 3},
+                    {"find", 3},
+                    {"find_last", 3},
+                    {"own_keys", 1},
                     {"sequence_length", 1},
                     {"userdata_class", 1}};
 
@@ -1331,6 +1343,10 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   } else if (!strcmp(op, "call")) {
     /* A dynamic call with the arguments array as the argument vector. */
     result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_INVOKE_VALUES), &args);
+  } else if (!strcmp(op, "find") || !strcmp(op, "find_last")) {
+    /* One search builtin; the direction is its last operand. */
+    words_push(&args, number(e, !strcmp(op, "find_last")));
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_UNITS_FIND), &args);
   } else if (value_machinery(op, &builtin)) {
     result = call_closure(e, TEMP(e, BUILTIN, builtin), &args);
   } else if (!strncmp(op, "call", 4) && strlen(op) == 5 && op[4] >= '0' &&
@@ -2479,6 +2495,26 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
     uint32_t address = linear_argument(e, x->args, 0, word);
     uint32_t bytes = linear_argument(e, x->args, 1, word);
     *out = linear_memory(e, ZX_MEMORY_BYTES, address, bytes, bytes);
+    return 1;
+  }
+  if (!strcmp(name, "__zxv_units_from") && x->args && x->args->next &&
+      !x->args->next->next) {
+    CType *word = linear_word();
+    uint32_t address = linear_argument(e, x->args, 0, word);
+    uint32_t count = linear_argument(e, x->args, 1, word);
+    *out = linear_memory(e, ZX_MEMORY_UNITS, address, count, count);
+    return 1;
+  }
+  if (!strcmp(name, "__zxv_unit_data") && x->args && x->args->next &&
+      x->args->next->next && !x->args->next->next->next) {
+    if (x->args->type->kind != C_VALUE) {
+      c99_error(e->m->c, x->line, x->file, "zxv_unit_data requires a ZX value");
+    }
+    CType *word = linear_word();
+    uint32_t text = linear_value(e, x->args);
+    uint32_t address = linear_argument(e, x->args, 1, word);
+    uint32_t capacity = linear_argument(e, x->args, 2, word);
+    *out = linear_memory(e, ZX_MEMORY_UNIT_DATA, address, text, capacity);
     return 1;
   }
   if (!strcmp(name, "__zxv_utf8") && x->args && !x->args->next) {

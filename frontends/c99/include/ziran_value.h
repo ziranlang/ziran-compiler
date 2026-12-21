@@ -325,6 +325,28 @@ zx_value __zxv_userdata_class(zx_value value);
 /* The code units of STRING from START, at most COUNT of them, clamped to the
  * string. A byte string's run keeps its mark. */
 zx_value __zxv_units(zx_value string, double start, double count);
+/* Item operations on an array as stored: its logical length must be its
+ * dense storage, and a change needs an extensible array. Starts and counts
+ * clamp like zxv_units. append stores VALUE after the last item and returns
+ * the new length; splice replaces the run with the items of INSERTED (an
+ * array, or undefined for none) and returns the removed run; range copies a
+ * run; index finds VALUE by zxv_same equality from FROM, or gives -1. */
+double __zxv_append(zx_value array, zx_value value);
+zx_value __zxv_splice(zx_value array, double start, double count, zx_value inserted);
+zx_value __zxv_range(zx_value array, double start, double count);
+double __zxv_index(zx_value array, zx_value value, double from);
+/* The first index from FROM, or with find_last the last index up to FROM,
+ * where NEEDLE's code units occur in STRING; -1 when there is none. */
+double __zxv_find(zx_value string, zx_value needle, double from);
+double __zxv_find_last(zx_value string, zx_value needle, double from);
+/* A plain record's own visible string keys: array-index keys ascending,
+ * then the others in insertion order. No getter or proxy trap runs. */
+zx_value __zxv_own_keys(zx_value record);
+/* COUNT UTF-16 code units from UNITS as a string, and a string's code units
+ * stored into UNITS: at most CAPACITY of them, returning the string's full
+ * length in units. Both copy in one bulk operation; nothing is decoded. */
+zx_value __zxv_units_from(const unsigned short *units, unsigned int count);
+unsigned int __zxv_unit_data(zx_value string, unsigned short *units, unsigned int capacity);
 
 #define zxv_table_new __zxv_table_new
 #define zxv_table_get __zxv_table_get
@@ -356,5 +378,14 @@ zx_value __zxv_units(zx_value string, double start, double count);
 #define zxv_sequence_length __zxv_sequence_length
 #define zxv_userdata_class __zxv_userdata_class
 #define zxv_units __zxv_units
+#define zxv_append __zxv_append
+#define zxv_splice __zxv_splice
+#define zxv_range __zxv_range
+#define zxv_index __zxv_index
+#define zxv_find __zxv_find
+#define zxv_find_last __zxv_find_last
+#define zxv_own_keys __zxv_own_keys
+#define zxv_units_from __zxv_units_from
+#define zxv_unit_data __zxv_unit_data
 
 #endif
