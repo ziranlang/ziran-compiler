@@ -893,6 +893,48 @@ static void fround_call(Emitter *e, const ZxInstruction *builtin,
   e->facts[dst] = (RegFact){.known = 1, .tag = ZX_NUMBER};
 }
 
+/* SAME_VALUE returns a numeric zero or one. Read both operands before
+   writing an aliased destination. Distinct string buffers still need the
+   runtime's exact code-unit comparison, including embedded zeroes. */
+static void same_value_call(Emitter *e, const ZxInstruction *builtin,
+                            const ZxInstruction *call, uint32_t pc, int dead) {
+  FILE *out = e->out;
+  uint32_t dst = call->args[0];
+  flush_line(e);
+  if (!dead) {
+    operation(e, builtin);
+  }
+  clear_fact(e, builtin->args[0]);
+  address(out, pc, "a", call->args[2]);
+  address(out, pc, "b", call->args[3]);
+  address(out, pc, "d", dst);
+  fprintf(out,
+          "  %%same%u = call i32 @zx_same_tagged(ptr %%a%u, ptr %%b%u)\n"
+          "  %%content%u = icmp eq i32 %%same%u, -1\n"
+          "  br i1 %%content%u, label %%text%u, label %%tagged%u\n"
+          "text%u:\n",
+          pc, pc, pc, pc, pc, pc, pc, pc, pc);
+  if (dead) {
+    operation(e, builtin);
+  }
+  operation(e, call);
+  fprintf(out,
+          "  %%tp%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n"
+          "  %%tv%u = load double, ptr %%tp%u\n"
+          "  %%teq%u = fptoui double %%tv%u to i32\n"
+          "  br label %%done%u\ntagged%u:\n"
+          "  br label %%done%u\ndone%u:\n"
+          "  %%res%u = phi i32 [ %%same%u, %%tagged%u ], [ %%teq%u, %%text%u ]\n",
+          pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc);
+  fprintf(out,
+          "  %%n%u = uitofp i32 %%res%u to double\n"
+          "  %%dx%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n"
+          "  store i32 %u, ptr %%d%u\n  store double %%n%u, ptr %%dx%u\n",
+          pc, pc, pc, pc, ZX_NUMBER, pc, pc, pc);
+  e->facts[dst] = (RegFact){
+      .known = 1, .tag = ZX_NUMBER, .word = WORD_BOTH, .has_i32 = 1, .i32_id = pc};
+}
+
 static void imul_call(Emitter *e, const ZxInstruction *builtin,
                       const ZxInstruction *call, uint32_t pc) {
   FILE *out = e->out;
@@ -3163,7 +3205,8 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
       }
     }
     if (op->op == ZX_OP_BUILTIN &&
-        (a[1] == ZX_BUILTIN_FROUND || a[1] == ZX_BUILTIN_VALUE_TYPE) &&
+        (a[1] == ZX_BUILTIN_FROUND || a[1] == ZX_BUILTIN_VALUE_TYPE ||
+         a[1] == ZX_BUILTIN_SAME_VALUE) &&
         f->length - i >= 2 && !label[i + 1]) {
       /* Only cross a straight-line argument copy independent of the builtin.
          A branch into the move or call could supply a different callee. */
@@ -3174,11 +3217,16 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
         offset = 2;
       }
       const ZxInstruction *call = op + offset;
-      if (call->op == ZX_OP_CALL && call->count == 3 && call->args[1] == a[0] &&
-          call->args[2] != a[0] && (offset == 1 || call->args[2] == op[1].args[0])) {
+      int same = a[1] == ZX_BUILTIN_SAME_VALUE;
+      if (call->op == ZX_OP_CALL && call->count == (same ? 4u : 3u) &&
+          call->args[1] == a[0] && call->args[2] != a[0] &&
+          (!same || call->args[3] != a[0]) &&
+          (offset == 1 || call->args[2] == op[1].args[0])) {
         int dead =
             call->args[0] == a[0] || register_dead_after(f, i + offset + 1, a[0]);
-        if (a[1] == ZX_BUILTIN_VALUE_TYPE) {
+        if (same) {
+          same_value_call(&e, op, call, i, dead);
+        } else if (a[1] == ZX_BUILTIN_VALUE_TYPE) {
           value_type_call(&e, op, call, i, dead);
         } else {
           fround_call(&e, op, call, i, dead);
@@ -3519,6 +3567,34 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
 }
 
 static void declarations(FILE *out) {
+  /* Match storage_equal. Only reference tags read pointers. Ordered numeric
+     equality preserves signed zero and makes NaN unequal to itself. */
+  fprintf(out,
+          "define internal i32 @zx_same_tagged(ptr %%a, ptr %%b) alwaysinline {\n"
+          "  %%ta = load i32, ptr %%a\n"
+          "  %%tb = load i32, ptr %%b\n"
+          "  %%match = icmp eq i32 %%ta, %%tb\n"
+          "  br i1 %%match, label %%kind, label %%different\n"
+          "different:\n  ret i32 0\n"
+          "kind:\n"
+          "  %%x = getelementptr %%Value, ptr %%a, i32 0, i32 1\n"
+          "  %%y = getelementptr %%Value, ptr %%b, i32 0, i32 1\n"
+          "  switch i32 %%ta, label %%reference [\n"
+          "    i32 %u, label %%same\n    i32 %u, label %%same\n"
+          "    i32 %u, label %%numeric\n    i32 %u, label %%numeric\n  ]\n"
+          "same:\n  ret i32 1\n"
+          "numeric:\n"
+          "  %%u = load double, ptr %%x\n  %%v = load double, ptr %%y\n"
+          "  %%eq = fcmp oeq double %%u, %%v\n"
+          "  %%result = zext i1 %%eq to i32\n  ret i32 %%result\n"
+          "reference:\n"
+          "  %%p = load ptr, ptr %%x\n  %%q = load ptr, ptr %%y\n"
+          "  %%identity = icmp eq ptr %%p, %%q\n"
+          "  %%text = icmp eq i32 %%ta, %u\n"
+          "  %%distinct = sext i1 %%text to i32\n"
+          "  %%answer = select i1 %%identity, i32 1, i32 %%distinct\n"
+          "  ret i32 %%answer\n}\n",
+          ZX_VOID, ZX_NULL, ZX_NUMBER, ZX_BOOLEAN, ZX_STRING);
   fputs(
       "declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)\n"
       "declare double @llvm.trunc.f64(double)\n"

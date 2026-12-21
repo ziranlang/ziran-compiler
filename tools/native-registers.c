@@ -31,6 +31,46 @@ static void check_emission(ZxFunction *f, int live) {
   free(ir);
 }
 
+static void check_same(ZxFunction *f, int fused) {
+  char *ir = NULL;
+  size_t size = 0;
+  FILE *stream = open_memstream(&ir, &size);
+  assert(stream);
+  body(stream, f, 0, 0, 1, NULL);
+  assert(!fclose(stream));
+  const char *compare = strstr(ir, "call i32 @zx_same_tagged(");
+  const char *builtin = strstr(ir, "call void @zx_op_BUILTIN(");
+  assert((compare != NULL) == fused);
+  assert(builtin);
+  if (fused) {
+    int live = f->code[3].args[0] == 0 && f->code[2].args[0] != 0;
+    assert((builtin < compare) == live);
+  }
+  /* Even in a fused body, distinct strings require a content comparison. */
+  assert(strstr(ir, "call void @zx_op_CALL("));
+  free(ir);
+}
+
+static void check_same_operands(void) {
+  ZxInstruction code[] = {OP(LINE, 1), OP(BUILTIN, 0, ZX_BUILTIN_SAME_VALUE),
+                          OP(CALL, 1, 0, 1, 2), OP(RETURN, 1)};
+  ZxFunction f = {.code = code, .length = 4, .registers = 3};
+  check_same(&f, 1);
+  code[2] = OP(CALL, 2, 0, 1, 2);
+  check_same(&f, 1);
+  code[3] = OP(RETURN, 0);
+  check_same(&f, 1); /* Keep the live builtin before the comparison. */
+  code[2] = OP(CALL, 0, 0, 1, 2);
+  check_same(&f, 1);
+  code[2] = OP(CALL, 0, 0, 0, 2);
+  check_same(&f, 0); /* The builtin itself is an argument. */
+  code[2] = OP(CALL, 0, 0, 1);
+  check_same(&f, 0);
+  code[2] = OP(CALL, 0, 0, 1, 2);
+  code[0] = OP(BRANCH, 1, 2);
+  check_same(&f, 0); /* Another edge can supply a different callee. */
+}
+
 int main(void) {
   ZxInstruction code[] = {OP(BUILTIN, 1, ZX_BUILTIN_VALUE_TYPE),
                           OP(CALL, 2, 1, 2),
@@ -60,6 +100,7 @@ int main(void) {
   code[3] = OP(BRANCH, 2, 4);
   unsigned budget = 2;
   assert(!dead_on_paths(&f, 3, 1, &budget));
-  puts("PASS native register liveness and tag conversion");
+  check_same_operands();
+  puts("PASS native register liveness, tag conversion and storage equality");
   return 0;
 }

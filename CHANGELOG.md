@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Compare tagged values directly in native code for adjacent two-argument
+  `SAME_VALUE` calls. Keep the runtime content comparison for distinct string
+  buffers and preserve live builtin values and alternate control-flow entries.
+
 - Read a value's type tag directly in native code when one register copy
   prepares the argument. Preserve live copies and calls with alternate entry
   points.
