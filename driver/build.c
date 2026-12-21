@@ -679,6 +679,21 @@ void driver_native(Driver *d, const char *target, const char *output,
                                             : "src/platform/posix/host.c"));
   const char *services = driver_path(d, scratch, "services.h");
   int ui_service = driver_services(d, target, services, 1);
+  /* A selected JSON native provider may already supply the shared host codec.
+     Otherwise the executable host links the SDK module, outside libzx.a. */
+  int json_host = 0;
+  for (size_t i = 0; i < d->count; i++) {
+    const char *source = d->args[i];
+    size_t length = strlen(source);
+    const char suffix[] = "/json/host.c";
+    if (length >= sizeof suffix - 1 &&
+        !strcmp(source + length - (sizeof suffix - 1), suffix)) {
+      json_host = 1;
+    }
+  }
+  if (!json_host) {
+    driver_argument(d, driver_path(d, d->root, "modules/json/host.c"));
+  }
   int ui_host = p->view >= 0 || ui_service || driver_native_ui_host(d, target);
   if (ui_host) {
     driver_ui_sources(d);

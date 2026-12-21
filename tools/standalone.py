@@ -156,7 +156,7 @@ def main():
         tools.check_boundaries(receipts)
         archives = [str(output / packages[name].ARCHIVE) for name in tools.link_order(packages)]
         core = [f"src/zx/{name}.c" for name in CORE] + ["src/pcre2.c"]
-        sources += ["src/zx/execute.c", *core]
+        sources += ["src/zx/execute.c", "modules/json/host.c", *core]
         sources += [f"src/{name}.c" for name in HOST]
         sources += [f"src/ui/html/{name}.c" for name in HTML]
         cc = os.environ.get("CC", "cc")
