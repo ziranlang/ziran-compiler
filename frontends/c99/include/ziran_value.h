@@ -336,6 +336,35 @@ zx_value __zxv_units_from(const unsigned short *units, unsigned int count);
 unsigned int __zxv_unit_data(zx_value string, unsigned short *units,
                              unsigned int capacity);
 
+/* Reflection of running code; FIBER must be undefined, the running
+ * execution, and indexes count from 0. The frame LEVEL steps out from the
+ * calling function, or undefined past the outermost: [function, current line,
+ * kind, whether a host function runs on it]. Kind is 0 for a host function,
+ * 1 for compiled code without source positions and 2 for code with them.
+ * Which frames a language shows is the module's choice. */
+zx_value __zxv_frame_at(double level, zx_value fiber);
+/* [source, first line, last line, kind, parameter count, capture count, name,
+ * whether it is its module's entry], or undefined for a value that is not a
+ * function. */
+zx_value __zxv_function_info(zx_value function);
+/* The line of each line marker in the function's code, in code order. */
+zx_value __zxv_function_lines(zx_value function);
+/* [name, value] of a capture or of a named local in a frame's scope, or
+ * undefined. The setters store into a shared capture cell or the local and
+ * return 1, or 0 when there is no such cell or local. */
+zx_value __zxv_capture(zx_value function, double index);
+int __zxv_set_capture(zx_value function, double index, zx_value value);
+zx_value __zxv_frame_local(double level, double index, zx_value fiber);
+int __zxv_set_frame_local(double level, double index, zx_value value, zx_value fiber);
+
+/* The collector: a full collection; the heap estimate in KiB (a header for
+ * each object not yet collected and the payload bytes allocated since the
+ * last collection); and collection at allocation safepoints turned on (1) or
+ * off (0), returning the previous setting. */
+void __zxv_gc_collect(void);
+double __zxv_gc_count(void);
+int __zxv_gc_automatic(int on);
+
 #define zxv_same __zxv_same
 #define zxv_bytes_of __zxv_bytes_of
 #define zxv_invoke_values __zxv_invoke_values
@@ -359,4 +388,14 @@ unsigned int __zxv_unit_data(zx_value string, unsigned short *units,
 #define zxv_units_from __zxv_units_from
 #define zxv_unit_data __zxv_unit_data
 
+#define zxv_frame_at __zxv_frame_at
+#define zxv_function_info __zxv_function_info
+#define zxv_function_lines __zxv_function_lines
+#define zxv_capture __zxv_capture
+#define zxv_set_capture __zxv_set_capture
+#define zxv_frame_local __zxv_frame_local
+#define zxv_set_frame_local __zxv_set_frame_local
+#define zxv_gc_collect __zxv_gc_collect
+#define zxv_gc_count __zxv_gc_count
+#define zxv_gc_automatic __zxv_gc_automatic
 #endif

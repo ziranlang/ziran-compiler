@@ -912,7 +912,17 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"splice", ZX_BUILTIN_ITEMS_SPLICE},
                  {"range", ZX_BUILTIN_ITEMS_RANGE},
                  {"index", ZX_BUILTIN_ITEMS_FIND},
-                 {"own_keys", ZX_BUILTIN_OWN_KEYS}};
+                 {"own_keys", ZX_BUILTIN_OWN_KEYS},
+                 {"frame_at", ZX_BUILTIN_FRAME_AT},
+                 {"function_info", ZX_BUILTIN_FUNCTION_INFO},
+                 {"function_lines", ZX_BUILTIN_FUNCTION_LINES},
+                 {"capture", ZX_BUILTIN_CAPTURE},
+                 {"set_capture", ZX_BUILTIN_SET_CAPTURE},
+                 {"frame_local", ZX_BUILTIN_FRAME_LOCAL},
+                 {"set_frame_local", ZX_BUILTIN_SET_FRAME_LOCAL},
+                 {"gc_collect", ZX_BUILTIN_GC_COLLECT},
+                 {"gc_count", ZX_BUILTIN_GC_COUNT},
+                 {"gc_automatic", ZX_BUILTIN_GC_AUTOMATIC}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1117,7 +1127,17 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"find", 3},
                     {"find_last", 3},
                     {"own_keys", 1},
-                    {"userdata_class", 1}};
+                    {"userdata_class", 1},
+                    {"frame_at", 2},
+                    {"function_info", 1},
+                    {"function_lines", 1},
+                    {"capture", 2},
+                    {"set_capture", 3},
+                    {"frame_local", 3},
+                    {"set_frame_local", 4},
+                    {"gc_collect", 0},
+                    {"gc_count", 0},
+                    {"gc_automatic", 1}};
 
   size_t expected = (size_t)-1;
   for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {

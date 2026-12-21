@@ -6,6 +6,13 @@
   Map assignments from context and terminate control flow after never-returning
   calls. Check imported guards and callback captures with negative regressions.
 
+- Lower `zxv_gc_collect`, `zxv_gc_count` and `zxv_gc_automatic` in C99
+  modules to the neutral collector builtins.
+
+- Lower `zxv_frame_at`, `zxv_function_info`, `zxv_function_lines`,
+  `zxv_capture`, `zxv_set_capture`, `zxv_frame_local` and
+  `zxv_set_frame_local` in C99 modules to the neutral reflection builtins.
+
 - Preserve ordered concrete and generic overloads in public descriptors and
   saved-image imports. C99 `ZX_OVERLOAD` union declarations bind each signature
   independently; editor views retain the same order and ref nullability.
