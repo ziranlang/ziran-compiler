@@ -4230,11 +4230,11 @@ void c99_prepare(C99 *c) {
   }
   c->function_base = p->function_count;
   c->function_count = helper_offset(c, HELPER_COUNT);
-  c->function_slots = SLOT_HELPERS + c->function_count;
+  c->reserved_slots = SLOT_HELPERS + c->function_count;
   for (CFn *fn = c->functions; fn; fn = fn->next) {
     if (fn->defined) {
       if (fn->needs_closure) {
-        fn->slot = (int)c->function_slots++;
+        fn->slot = (int)c->reserved_slots++;
       }
       fn->index = (int)(c->function_base + c->function_count++);
       if (!fn->is_static) {
@@ -4242,8 +4242,17 @@ void c99_prepare(C99 *c) {
       }
     }
   }
+  /* A sibling can use a C export indirectly before its owner is lowered.
+   * Reserve the slots after the closures, in the same order as the writes. */
+  for (CExport *binding = c->exports; binding; binding = binding->next) {
+    Symbol *s = frontend_find(c->module->scope, binding->name, 0);
+    binding->call->integer = c->reserved_slots++;
+    s->slot = (int)binding->call->integer;
+  }
   /* The initializer follows the functions, then the static base accessor. */
-  uint32_t first = c->function_base + c->function_count + 2;
+  ZxModule *module = &p->modules[c->module->index];
+  module->init = c->function_base + c->function_count;
+  uint32_t first = module->init + 2;
   p->function_count += c->function_count + 2 + typed_functions(c, first);
   p->functions = resize_array(p->functions, p->function_count, sizeof *p->functions);
 }
@@ -4304,14 +4313,8 @@ void c99_lower(C99 *c) {
     }
   }
   uint32_t function_base = c->function_base;
-  uint32_t function_count = c->function_count;
-  /* Direct-only functions have no closure to publish in a module slot. */
-  mod->slots = c->function_slots;
-  for (CExport *binding = c->exports; binding; binding = binding->next) {
-    Symbol *s = frontend_find(m->scope, binding->name, 0);
-    binding->call->integer = mod->slots++;
-    s->slot = (int)binding->call->integer;
-  }
+  /* Helpers, closures and public exports already have stable slots. */
+  mod->slots = c->reserved_slots;
   /* A private zero-initialized pointer whose own address never escapes can
    * keep its two components in module slots. Keep the static layout intact
    * for every addressable neighbour, including integer/pointer round trips. */
@@ -4336,7 +4339,7 @@ void c99_lower(C99 *c) {
       }
     }
   }
-  uint32_t init_index = function_base + (uint32_t)function_count;
+  uint32_t init_index = zm->init;
   /* The initializer can be entered early by another C unit or normally by
    * the loader. Both paths share the same globals and run this body once. */
   InitFn init;
@@ -4354,7 +4357,6 @@ void c99_lower(C99 *c) {
   init.base.next = NULL;
   emit_linear_init(mod, &init.base, init_index);
   emit_linear_static(mod, &init.base, init_index + 1, init_index);
-  zm->init = init_index;
   zm->slots = mod->slots;
   zm->types = resize_array(NULL, zm->slots, 1);
   memset(zm->types, 0, zm->slots);

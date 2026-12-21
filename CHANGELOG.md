@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Reserve C99 exports before lowering sibling modules. Initialize Lua table
+  access before a TypeScript consumer reads properties during startup,
+  regardless of which sibling the entry point imports first.
+
 - Compare dynamic Lua operands directly when both values are numbers. Keep
   string ordering, nil equality, metamethods and errors in the Lua module.
 

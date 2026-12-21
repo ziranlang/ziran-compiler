@@ -348,7 +348,7 @@ struct C99 {
   const char *type_source; /* joined zxv_type_source declaration text */
   const char *function_name;
   size_t file_static_bytes;
-  uint32_t function_base, function_count, function_slots;
+  uint32_t function_base, function_count, reserved_slots;
   unsigned helper_mask; /* reachable dynamic closure factories and bodies */
   int storage_hint;     /* parse_type_name records the storage class here */
   int typedef_names;

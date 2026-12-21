@@ -3821,6 +3821,15 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   mark_writes(module->tree);
   start(&f, frontend, module, NULL, "<init>", 0);
   frontend->runtime->program.modules[module->index].init = f.index;
+  /* A sibling may read properties during startup before the first Lua
+   * import. Schedule the shared C bridge once, before that code can run.
+   * The C initializer is guarded, so normal loading keeps the same state. */
+  if (f.lua_library && module->index < f.lua_library->index &&
+      !frontend->lua_bridge_scheduled) {
+    uint32_t init = frontend->runtime->program.modules[f.lua_library->index].init;
+    TEMP(&f, CALL, TEMP(&f, CLOSURE, init));
+    frontend->lua_bridge_scheduled = 1;
+  }
   if (module->javascript_object) {
     SourceModule *library = module->javascript_object;
     Symbol *install = frontend_find(library->scope, "installObject", 0);
