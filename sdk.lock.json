@@ -6,7 +6,7 @@
     "crypto": "c434f24a69c7367d21681fc9241e748db29a639f",
     "javascript": "c1d57a3481f888c46b01eb63dde0a29c701edd53",
     "json": "0890d78c32989858f2f476e1795db29efd615ce8",
-    "lua": "1926003832f3193b37e41a1feb163e4b64ef9f83",
+    "lua": "1ab83e568d92233ea627258457ad396ff8944673",
     "math": "4039659bd479086f75d8bb061895a5360918ef2b",
     "pcre2": "135eeb6e4d15cec22b99a967c9e24e4cfcfba3b1",
     "python": "d6efe47c738cf7a48afa0877fde4037209bf6c55",
@@ -16,10 +16,10 @@
   },
   "spec": {
     "repository": "https://git.waozi.xyz/ziran/zx-spec.git",
-    "revision": "1db604c1fc4aea4ef8b37322f46891c5eb9f0666"
+    "revision": "ec669aedb5d75162a20f4eab33c7b92435c26d5c"
   },
   "runtime": {
     "repository": "https://git.waozi.xyz/ziran/zx-runtime.git",
-    "revision": "3af4695981504d87941920dd37af1975d5b46461"
+    "revision": "5ad0884d450cef86cd5c93e7ba521c4caf16d871"
   }
 }
