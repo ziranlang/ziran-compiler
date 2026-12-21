@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Initialize C99 static literals and constant data before deferred expressions,
+  evaluate deferred initializers in declaration order, and zero promoted values
+  before either phase. Static value arrays retain bound callbacks when initialized
+  from earlier statics; cover mixed records, runtime writes and saved/native images.
+
 - Keep the ZX01 block-argument regression bounded to 392 bytes and 12 frame
   registers; report exact image size, frame size and 72 loop/branch results.
   The runtime reader reuses dead scratch slots after forwarding SSA values.

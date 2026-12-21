@@ -3191,7 +3191,70 @@ static void emit_linear_static(CModule *m, CFn *base, uint32_t index, uint32_t i
   free(e.parents);
 }
 
-/* Publish closures, then allocate and fill the static area once. */
+/* Constant data must exist before a deferred initializer can call C code.
+ * Object reads and calls are deferred; addresses and function names are data. */
+static int static_data(CExpr *x);
+
+static int static_address(CExpr *x) {
+  switch (x->kind) {
+  case CX_NAME:
+  case CX_STRING:
+    return 1;
+  case CX_MEMBER:
+    return static_data(x->a);
+  case CX_INDEX:
+    return static_data(x->a) && static_data(x->b);
+  case CX_UNARY:
+    return x->op == '*' && static_data(x->a);
+  default:
+    return 0;
+  }
+}
+
+static int static_data(CExpr *x) {
+  if (!x) {
+    return 1;
+  }
+  switch (x->kind) {
+  case CX_INT:
+  case CX_FLOAT:
+  case CX_STRING:
+  case CX_SIZEOF_TYPE:
+  case CX_ALIGNOF_TYPE:
+    return 1;
+  case CX_NAME: {
+    CVar *var = (CVar *)x->cast;
+    return var->storage == 4 || var->type->kind == C_FUNCTION ||
+           var->type->kind == C_ARRAY;
+  }
+  case CX_UNARY:
+    return (x->op == '&' && static_address(x->a)) ||
+           ((x->op == '+' || x->op == '-' || x->op == '~' || x->op == '!') &&
+            static_data(x->a));
+  case CX_CAST:
+    return static_data(x->a);
+  case CX_BINARY:
+  case CX_LOGICAL:
+  case CX_COMMA:
+    return static_data(x->a) && static_data(x->b);
+  case CX_CONDITIONAL:
+    return static_data(x->a) && static_data(x->b) && static_data(x->c);
+  case CX_INITIALIZER:
+    for (CExpr *item = x->args; item; item = item->next) {
+      if (!static_data(item)) {
+        return 0;
+      }
+    }
+    return 1;
+  case CX_DESIGNATED:
+    return static_data(x->c);
+  default:
+    return 0;
+  }
+}
+
+/* Publish closures, allocate zeroed storage, fill data, then run deferred
+ * initializers in declaration order before the explicit module initializer. */
 static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   C99 *c = m->c;
   Emit e;
@@ -3228,27 +3291,41 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   EMIT(&e, TYPED_MEMORY, e.static_reg, ZX_MEMORY_ZEROED, one, bytes, one);
   EMIT(&e, GLOBAL_SET, module, SLOT_STATIC_BLOCK, e.static_reg);
   e.reserved = e.registers;
+  /* Promoted objects have the same C zero value as objects in linear memory,
+   * including when a deferred initializer observes a later declaration. */
   for (CStatic *s = m->statics; s; s = s->next) {
     if (s->var && s->var->pointer_slot) {
-      CExpr *init = s->init;
-      while (init && init->kind == CX_INITIALIZER && init->args) {
-        init = init->args;
-      }
-      uint32_t value =
-          init ? typed_cast(&e, linear_value(&e, init), init->type, s->var->type)
-               : linear_zero(&e, s->var->type);
-      EMIT(&e, GLOBAL_SET, module, s->var->pointer_slot, value);
+      EMIT(&e, GLOBAL_SET, module, s->var->pointer_slot, linear_zero(&e, s->var->type));
       clear_above(&e, e.reserved);
-      continue;
     }
-    uint32_t at = linear_offset(&e, e.static_reg, s->offset);
     if (!s->var) {
+      uint32_t at = linear_offset(&e, e.static_reg, s->offset);
       uint32_t data = byte_string(&e, s->text, s->length, s->unit);
       linear_memory(&e, ZX_MEMORY_DATA, at, data, at);
-    } else if (s->init) {
-      linear_init(&e, at, s->var->type, s->init);
+      clear_above(&e, e.reserved);
     }
-    clear_above(&e, e.reserved);
+  }
+  for (int deferred = 0; deferred < 2; deferred++) {
+    for (CStatic *s = m->statics; s; s = s->next) {
+      if (!s->var || !s->init || static_data(s->init) == deferred) {
+        continue;
+      }
+      if (s->var->pointer_slot) {
+        CExpr *init = s->init;
+        while (init && init->kind == CX_INITIALIZER && init->args) {
+          init = init->args;
+        }
+        uint32_t value =
+            init ? typed_cast(&e, linear_value(&e, init), init->type, s->var->type)
+                 : linear_zero(&e, s->var->type);
+        EMIT(&e, GLOBAL_SET, module, s->var->pointer_slot, value);
+        clear_above(&e, e.reserved);
+        continue;
+      }
+      uint32_t at = linear_offset(&e, e.static_reg, s->offset);
+      linear_init(&e, at, s->var->type, s->init);
+      clear_above(&e, e.reserved);
+    }
   }
   if (c->initializer) {
     TEMP(&e, DIRECT, c->initializer->typed_index);
@@ -4113,12 +4190,23 @@ void c99_lower(C99 *c) {
     }
   }
   /* Statics first: file-scope storage and every string literal in bodies. */
+  size_t static_count = 0;
   for (CVar *var = c->file_scope->vars; var; var = var->next) {
+    static_count++;
+  }
+  CVar **statics = resize_array(NULL, static_count, sizeof *statics);
+  size_t static_index = static_count;
+  for (CVar *var = c->file_scope->vars; var; var = var->next) {
+    statics[--static_index] = var;
+  }
+  for (size_t i = 0; i < static_count; i++) {
+    CVar *var = statics[i];
     if (var->slot >= 0) {
       static_register_var(mod, var, var->init);
       prescan_expr(mod, var->init);
     }
   }
+  free(statics);
   for (CFn *fn = c->functions; fn; fn = fn->next) {
     if (fn->defined && fn->body) {
       prescan_stmt(mod, fn->body);

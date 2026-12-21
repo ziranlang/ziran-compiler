@@ -18,7 +18,18 @@ def native_output(package, output):
         return subprocess.check_output([str(program)], text=True)
 
 
-FIXTURES = (("c99-frontend", "tests/main.c", native_output),)
+def static_values_output(package, output):
+    return ("types 6 6 6 6\n"
+            "calls 17 23 31 32\n"
+            "initialized 6 6 41 42\n"
+            "deferred 6 6 51 52\n"
+            "copied 6 6 43 42\n"
+            "mixed 7 3.5 2 44 8.25\n"
+            "order 1 2 12 zero 1 text 1\n")
+
+
+FIXTURES = (("c99-frontend", "tests/main.c", native_output),
+            ("c99-static-values", "tests/static_values.c", static_values_output))
 
 
 def tools():
