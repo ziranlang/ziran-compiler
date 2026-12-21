@@ -1164,6 +1164,42 @@ static void typed_convert_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   }
 }
 
+/* A boolean condition selects its operand register directly; any other
+   condition keeps zx_op_TYPED_SELECT and its general truth test. */
+static void typed_select_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
+  FILE *out = e->out;
+  const uint32_t *a = op->args;
+  RegFact condition = get_fact(e, a[1]);
+  int checked = !(condition.known && condition.tag == ZX_BOOLEAN);
+  address(out, pc, "sc", a[1]);
+  if (checked) {
+    fprintf(out,
+            "  %%sct%u = load i32, ptr %%sc%u\n"
+            "  %%scb%u = icmp eq i32 %%sct%u, %u\n"
+            "  br i1 %%scb%u, label %%sfast%u, label %%sslow%u\nsfast%u:\n",
+            pc, pc, pc, pc, ZX_BOOLEAN, pc, pc, pc, pc);
+  }
+  address(out, pc, "st", a[2]);
+  address(out, pc, "sf", a[3]);
+  address(out, pc, "sd", a[0]);
+  fprintf(out,
+          "  %%scp%u = getelementptr %%Value, ptr %%sc%u, i32 0, i32 1\n"
+          "  %%scx%u = load double, ptr %%scp%u\n"
+          "  %%scz%u = fcmp une double %%scx%u, 0.0\n"
+          "  %%ss%u = select i1 %%scz%u, ptr %%st%u, ptr %%sf%u\n"
+          "  call void @zx_value_copy(ptr %%sd%u, ptr %%ss%u)\n",
+          pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc);
+  if (checked) {
+    fprintf(out, "  br label %%sjoin%u\nsslow%u:\n", pc, pc);
+    if (e->line) {
+      emit_line_call(e);
+    }
+    operation(e, op);
+    fprintf(out, "  br label %%sjoin%u\nsjoin%u:\n", pc, pc);
+  }
+  clear_fact(e, a[0]);
+}
+
 /* Lower verified ZX01 i32 instructions directly to native LLVM i32.
    All verified i32 operands carry exact unsigned 32-bit patterns in Number slots.
    Trapping divisions and out-of-range float conversions defer to zx_op_I32. */
@@ -3295,6 +3331,9 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
       break;
     case ZX_OP_TYPED_CONVERT:
       typed_convert_op(&e, op, i);
+      break;
+    case ZX_OP_TYPED_SELECT:
+      typed_select_op(&e, op, i);
       break;
     case ZX_OP_I32_ARGUMENT:
       i32_argument(&e, op, i);
