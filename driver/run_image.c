@@ -139,6 +139,12 @@ static char *host_abi(Driver *d) {
   key_text(d, key, provider_compiler(d));
   key_headers(d, key, driver_path(d, d->root, "src"), "");
   key_headers(d, key, driver_path(d, d->root, "modules/host"), "");
+  if (d->sdk_lock) {
+    /* App providers can include public headers from their exact package graph.
+       Include these bytes in the ABI key so header changes rebuild consumers. */
+    key_text(d, key, "locked-package-headers-v1");
+    key_headers(d, key, package_snapshot_root(&d->arena, d->sdk_lock), "");
+  }
   return key_digest(d, key);
 }
 
@@ -417,6 +423,10 @@ static void plan_library(Driver *d, const HostProviders *providers,
   driver_argument(&compile, driver_path(d, d->root, "src"));
   driver_argument(&compile, "-I");
   driver_argument(&compile, driver_path(d, d->root, "modules/host"));
+  if (d->sdk_lock) {
+    driver_argument(&compile, "-I");
+    driver_argument(&compile, package_snapshot_root(&d->arena, d->sdk_lock));
+  }
   driver_argument(&compile, "-iquote");
   driver_argument(&compile, provider->directory);
   ZxValue dependencies = provider->dependencies;
