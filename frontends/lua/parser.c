@@ -1,5 +1,5 @@
 #include "lua.h"
-#include "../../../zx/lua_ops.h"
+#include "operations.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>

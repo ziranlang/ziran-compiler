@@ -1503,7 +1503,7 @@ static void i32_argument(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   e->facts[dst] = (RegFact){.known = 1, .tag = ZX_NUMBER, .word = WORD_U32};
 }
 
-static void predicate(Emitter *e, uint32_t i, uint32_t reg, int lua) {
+static void predicate(Emitter *e, uint32_t i, uint32_t reg) {
   FILE *out = e->out;
   RegFact f = get_fact(e, reg);
   if (f.known && f.tag == ZX_BOOLEAN) {
@@ -1514,68 +1514,51 @@ static void predicate(Emitter *e, uint32_t i, uint32_t reg, int lua) {
             i, i, i, i, i, i);
     return;
   }
-  if (!lua) {
-    if (f.known && f.tag == ZX_NUMBER) {
-      address(out, i, "a", reg);
-      fprintf(
-          out,
-          "  %%p%u = getelementptr %%Value, ptr %%a%u, i32 0, i32 1\n  %%x%u = load "
-          "double, ptr %%p%u\n  %%cond%u = fcmp one double %%x%u, 0.0\n",
-          i, i, i, i, i, i);
-      return;
-    }
-    if (f.known && (f.tag == ZX_VOID || f.tag == ZX_NULL)) {
-      fprintf(out, "  %%cond%u = or i1 false, false\n", i);
-      return;
-    }
+  if (f.known && f.tag == ZX_NUMBER) {
     address(out, i, "a", reg);
     fprintf(out,
-            "  %%tag%u = load i32, ptr %%a%u\n  %%in%u = icmp eq i32 %%tag%u, %u\n  "
-            "%%ib%u = icmp eq i32 %%tag%u, %u\n  %%inb%u = or i1 %%in%u, %%ib%u\n  "
-            "br i1 %%inb%u, label %%pnum%u, label %%poth%u\npnum%u:\n",
-            i, i, i, i, ZX_NUMBER, i, i, ZX_BOOLEAN, i, i, i, i, i, i, i);
-    fprintf(out,
             "  %%p%u = getelementptr %%Value, ptr %%a%u, i32 0, i32 1\n  %%x%u = load "
-            "double, ptr %%p%u\n  %%pn%u = fcmp one double %%x%u, 0.0\n  br label "
-            "%%pjoin%u\npoth%u:\n",
-            i, i, i, i, i, i, i, i);
-    fprintf(out,
-            "  %%iv%u = icmp eq i32 %%tag%u, %u\n  %%iu%u = icmp eq i32 %%tag%u, %u\n  "
-            "%%ivn%u = or i1 %%iv%u, %%iu%u\n  br i1 %%ivn%u, label %%pjoin%u, label "
-            "%%pdyn%u\npdyn%u:\n",
-            i, i, ZX_VOID, i, i, ZX_NULL, i, i, i, i, i, i, i);
-    fprintf(out,
-            "  %%is%u = icmp eq i32 %%tag%u, %u\n  %%id%u = icmp eq i32 %%tag%u, %u\n  "
-            "%%isd%u = or i1 %%is%u, %%id%u\n  br i1 %%isd%u, label %%pcall%u, label "
-            "%%pjoin%u\npcall%u:\n",
-            i, i, ZX_STRING, i, i, ZX_USERDATA, i, i, i, i, i, i, i);
-    fprintf(
-        out,
-        "  %%t%u = call i32 @zx_ir_truth(ptr %%ctx, i32 %u)\n  %%pc%u = icmp ne i32 "
-        "%%t%u, 0\n  br label %%pjoin%u\npjoin%u:\n  %%cond%u = phi i1 [ %%pn%u, "
-        "%%pnum%u ], [ false, %%poth%u ], [ true, %%pdyn%u ], [ %%pc%u, %%pcall%u ]\n",
-        i, reg, i, i, i, i, i, i, i, i, i, i, i);
+            "double, ptr %%p%u\n  %%cond%u = fcmp one double %%x%u, 0.0\n",
+            i, i, i, i, i, i);
+    return;
+  }
+  if (f.known && (f.tag == ZX_VOID || f.tag == ZX_NULL)) {
+    fprintf(out, "  %%cond%u = or i1 false, false\n", i);
     return;
   }
   address(out, i, "a", reg);
   fprintf(out,
+          "  %%tag%u = load i32, ptr %%a%u\n  %%in%u = icmp eq i32 %%tag%u, %u\n  "
+          "%%ib%u = icmp eq i32 %%tag%u, %u\n  %%inb%u = or i1 %%in%u, %%ib%u\n  "
+          "br i1 %%inb%u, label %%pnum%u, label %%poth%u\npnum%u:\n",
+          i, i, i, i, ZX_NUMBER, i, i, ZX_BOOLEAN, i, i, i, i, i, i, i);
+  fprintf(out,
           "  %%p%u = getelementptr %%Value, ptr %%a%u, i32 0, i32 1\n  %%x%u = load "
-          "double, ptr %%p%u\n",
-          i, i, i, i);
+          "double, ptr %%p%u\n  %%pn%u = fcmp one double %%x%u, 0.0\n  br label "
+          "%%pjoin%u\npoth%u:\n",
+          i, i, i, i, i, i, i, i);
   fprintf(out,
-          "  %%tag%u = load i32, ptr %%a%u\n  %%def%u = icmp ne i32 %%tag%u, %u\n  "
-          "%%nn%u = icmp ne i32 %%tag%u, %u\n",
-          i, i, i, i, ZX_VOID, i, i, ZX_NULL);
+          "  %%iv%u = icmp eq i32 %%tag%u, %u\n  %%iu%u = icmp eq i32 %%tag%u, %u\n  "
+          "%%ivn%u = or i1 %%iv%u, %%iu%u\n  br i1 %%ivn%u, label %%pjoin%u, label "
+          "%%pdyn%u\npdyn%u:\n",
+          i, i, ZX_VOID, i, i, ZX_NULL, i, i, i, i, i, i, i);
   fprintf(out,
-          "  %%live%u = and i1 %%def%u, %%nn%u\n  %%bool%u = icmp eq i32 %%tag%u, %u\n "
-          " %%nz%u = fcmp une double %%x%u, 0.0\n  %%cond%u = select i1 %%bool%u, i1 "
-          "%%nz%u, i1 %%live%u\n",
-          i, i, i, i, i, ZX_BOOLEAN, i, i, i, i, i, i);
+          "  %%is%u = icmp eq i32 %%tag%u, %u\n  %%id%u = icmp eq i32 %%tag%u, %u\n  "
+          "%%isd%u = or i1 %%is%u, %%id%u\n  br i1 %%isd%u, label %%pcall%u, label "
+          "%%pjoin%u\npcall%u:\n",
+          i, i, ZX_STRING, i, i, ZX_USERDATA, i, i, i, i, i, i, i);
+  fprintf(
+      out,
+      "  %%t%u = call i32 @zx_ir_truth(ptr %%ctx, i32 %u)\n  %%pc%u = icmp ne i32 "
+      "%%t%u, 0\n  br label %%pjoin%u\npjoin%u:\n  %%cond%u = phi i1 [ %%pn%u, "
+      "%%pnum%u ], [ false, %%poth%u ], [ true, %%pdyn%u ], [ %%pc%u, %%pcall%u ]\n",
+      i, reg, i, i, i, i, i, i, i, i, i, i, i);
+  return;
 }
 
 static void test_value(Emitter *e, const ZxInstruction *op, uint32_t i) {
   uint32_t reg = op->args[2];
-  predicate(e, i, reg, op->op != ZX_OP_UNARY);
+  predicate(e, i, reg);
   fprintf(e->out, "  %%inv%u = xor i1 %%cond%u, true\n", i, i);
   address(e->out, i, "d", op->args[0]);
   fprintf(e->out,
@@ -3282,7 +3265,7 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
       if (a[1] <= i) {
         fputs("  call void @zx_ir_poll(ptr %ctx)\n", out);
       }
-      predicate(&e, i, a[0], 0);
+      predicate(&e, i, a[0]);
       if (i + 1 >= f->length || f->code[i + 1].op != ZX_OP_LINE ||
           f->code[a[1]].op != ZX_OP_LINE) {
         flush_line(&e);
@@ -3614,7 +3597,6 @@ static void declarations(FILE *out) {
       "declare hidden void @zx_ir_scalar_leave(ptr,ptr)\n"
       "declare hidden i32 @zx_ir_scalar_target(ptr,i32)\n"
       "declare hidden i32 @zx_ir_scalar_leaf(ptr,i32)\n"
-      "declare hidden void @zx_ir_field(ptr,ptr,i32)\n"
       "declare hidden void @zx_ir_rest_array(ptr,i32,i32)\n"
       "declare hidden ptr @zx_ir_byte_get(ptr,ptr)\n"
       "declare hidden i32 @zx_ir_truth(ptr, i32)\ndeclare hidden void "

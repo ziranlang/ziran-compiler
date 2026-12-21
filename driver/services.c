@@ -560,16 +560,6 @@ char *driver_web_natives(Driver *d) {
   }
   for (size_t i = 0; i < initializers.heap->length; i++) {
     char *name = zx_to_utf8(r, zx_get(r, initializers, zx_number(i)));
-    if (!strcmp(name, "zx_lua_register")) {
-      c_executor = 1;
-      zx_set(r, features, zx_number(features.heap->length), zx_utf8(r, "lua-fibers"));
-      /* Compile runtime units through their SDK mounts, where quoted includes
-         reach the pinned specification headers. The core supplies frontend.c. */
-      zx_set(r, sources, zx_number(sources.heap->length),
-             zx_utf8(r, driver_path(d, d->root, "src/zx/fiber.c")));
-      zx_set(r, sources, zx_number(sources.heap->length),
-             zx_utf8(r, driver_path(d, d->root, "src/zx/context.c")));
-    }
     if (!strcmp(name, "zx_love_register")) {
       /* love.open returns a live ZX table. Keep the entry and its callbacks
        * in the same C executor even when the caller is C or TypeScript. */

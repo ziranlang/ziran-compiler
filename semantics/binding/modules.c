@@ -4,7 +4,6 @@
 #include "../../../zx/image.h"
 #include "../../../zx/link_strings.h"
 #include "binding_name.h"
-#include "../../../zx/lua_ops.h"
 #include "../../../zx/opcodes.h"
 #include "../../core/frontend.h"
 #include "../../driver/web/resource_mime.h"

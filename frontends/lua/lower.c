@@ -1,6 +1,6 @@
 #include "lua.h"
 #include "../../codegen/emit.h"
-#include "../../../zx/lua_ops.h"
+#include "operations.h"
 #include "../../../zx/opcodes.h"
 #include <limits.h>
 #include <stdio.h>

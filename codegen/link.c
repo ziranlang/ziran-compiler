@@ -6,7 +6,6 @@
 #include "../frontends/lua/lua.h"
 #include "../../zx/opcodes.h"
 #include "../../zx/image.h"
-#include "../../zx/lua_ops.h"
 #include "../../zx/link_strings.h"
 #include <stdlib.h>
 #include <string.h>

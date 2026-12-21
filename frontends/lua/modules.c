@@ -257,6 +257,8 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
 }
 
 LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
+  source_error(&m->source, 0,
+               "CompatibilityModuleUnavailable: Lua support lives in ziran/lua");
   if (f->modules == m && !m->next) {
     const char *slash = strrchr(m->path, '/');
     size_t dir = slash ? (size_t)(slash - m->path) + 1 : 0;

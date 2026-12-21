@@ -11,6 +11,12 @@
    its first segment. That module's native.json lists the C sources, packages
    and registration function linked into programs that use any of its natives. */
 
+static int native_name_equal(ZxValue a, ZxValue b) {
+  return a.type == ZX_STRING && b.type == ZX_STRING &&
+         a.heap->length == b.heap->length &&
+         !memcmp(a.heap->text, b.heap->text, a.heap->length * sizeof *a.heap->text);
+}
+
 static ZxValue get(Driver *d, ZxValue object, const char *name) {
   return zx_get(d->runtime, object, zx_utf8(d->runtime, name));
 }
@@ -164,26 +170,7 @@ static char *module_source(Driver *d, const char *directory, const char *value) 
   HostFileInfo status;
   int within =
       resolved && !strncmp(resolved, directory, prefix) && resolved[prefix] == '/';
-  /* The built-in Lua module resolves its frontend from the one canonical
-     src/compiler/frontends/lua implementation; every other provider stays confined
-     to its own directory. */
-  char *core = driver_path(d, d->root, "src/zx/lua");
-  char *frontend = driver_path(d, d->root, "src/compiler/frontends/lua");
-  char *canonical = host_realpath(frontend);
-  size_t edge = canonical ? strlen(canonical) : 0;
-  char *encoder = host_realpath(driver_path(d, d->root, "src/compiler/codegen/zx01.c"));
-  char *arena = host_realpath(driver_path(d, d->root, "src/compiler/core/arena.c"));
-  char *strings = host_realpath(driver_path(d, d->root, "src/compiler/core/strings.c"));
-  int builtin =
-      !strcmp(directory, core) && resolved &&
-      ((canonical && !strncmp(resolved, canonical, edge) && resolved[edge] == '/') ||
-       (encoder && !strcmp(resolved, encoder)) || (arena && !strcmp(resolved, arena)) ||
-       (strings && !strcmp(resolved, strings)));
-  free(strings);
-  free(arena);
-  free(encoder);
-  free(canonical);
-  if (!resolved || (!within && !builtin) || host_stat(resolved, 1, &status) ||
+  if (!resolved || !within || host_stat(resolved, 1, &status) ||
       status.kind != HOST_FILE) {
     zx_error("invalid native module source: %s", candidate);
   }
@@ -233,7 +220,7 @@ static NativeDescriptor *native_descriptor(Driver *d, ZxValue lock, const char *
 
 static int listed(ZxValue names, ZxValue name) {
   for (size_t i = 0; i < names.heap->length; i++) {
-    if (zx_lua_raw_equal(names.heap->items[i], name)) {
+    if (native_name_equal(names.heap->items[i], name)) {
       return 1;
     }
   }
@@ -421,7 +408,7 @@ void driver_native_services(Driver *d, ZxValue names) {
       text(d, service, "service");
       int seen = 0;
       for (size_t j = 0; j < names.heap->length && !seen; j++) {
-        seen = zx_lua_raw_equal(names.heap->items[j], service);
+        seen = native_name_equal(names.heap->items[j], service);
       }
       if (!seen) {
         push(d, names, service);

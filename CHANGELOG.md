@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Remove runtime Lua loader/reloader dependencies and core provider exceptions.
+  Keep Lua operation constants in the frontend; reject source compilation with
+  CompatibilityModuleUnavailable until compatibility-module lowering is restored.
+
 - Compare tagged values directly in native code for adjacent two-argument
   `SAME_VALUE` calls. Keep the runtime content comparison for distinct string
   buffers and preserve live builtin values and alternate control-flow entries.
