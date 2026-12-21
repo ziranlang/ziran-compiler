@@ -328,15 +328,17 @@ static uint32_t describe(Emit *e, LuaNode *n) {
     name = n->text;
     break;
   case LUA_INDEX:
-    if (n->b->kind == LUA_STRING) {
-      kind = "field";
-      name = n->b->text;
-    }
+    /* As Lua 5.1 names a table read: its constant string key, else '?'. */
+    kind = "field";
+    name = n->b->kind == LUA_STRING ? n->b->text : "?";
     break;
   case LUA_METHOD:
     kind = "method";
     name = n->text;
     break;
+  case LUA_PAREN:
+    /* Parentheses keep the name, as in Lua's bytecode. */
+    return describe(e, n->a);
   default:
     break;
   }
