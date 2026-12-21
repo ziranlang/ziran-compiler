@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Preserve field annotations when a generic C99 record is reused in return and
+  argument types or across exports, including nullable ref values.
+
 - Preserve ECMAScript regex escapes during TypeScript expression lookahead and
   keep defaulted constructor parameter properties required on instances. Cover
   saved-image behavior and rejection of malformed escapes and invalid types.

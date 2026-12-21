@@ -1511,6 +1511,11 @@ void type_records_source(TypeRecorder *r, Frontend *f, SourceModule *m,
    its result before its parameters. */
 
 typedef struct {
+  CRecord *record;
+  uint32_t offset;
+} CDeclShape;
+
+typedef struct {
   TypeRecorder *r;
   Frontend *f;
   SourceModule *m;
@@ -1525,6 +1530,8 @@ typedef struct {
   size_t parameter_count;
   CRecord *tuples[64];
   size_t tuple_count;
+  CDeclShape *shapes;
+  size_t shape_count, shape_capacity;
 } CDecl;
 
 static void cdecl_fail(CDecl *d, const char *what) {
@@ -1852,7 +1859,7 @@ static uint32_t cdecl_union(CDecl *d, CType *t, const char *name) {
 /* A struct reads as a named object record; members carry the annotations
    recorded on their lines. An anonymous struct stays inline, unnamed. The
    caller resolves the name: a typedef's own name, else the struct tag. */
-static uint32_t cdecl_record(CDecl *d, CType *t, const char *name) {
+static uint32_t cdecl_record_shape(CDecl *d, CType *t, const char *name) {
   CRecord *rec = t->record;
   int tuple = cdecl_tuple(d, t);
   int dependent = cdecl_parameters(d, t, 0) != 0;
@@ -1953,6 +1960,27 @@ static uint32_t cdecl_record(CDecl *d, CType *t, const char *name) {
     return named(d->r, d->f, name);
   }
   return at;
+}
+
+static uint32_t cdecl_record(CDecl *d, CType *t, const char *name) {
+  if (!cdecl_tuple(d, t) && !cdecl_parameters(d, t, 0)) {
+    return cdecl_record_shape(d, t, name);
+  }
+  /* Dependent records stay inline under each export's binder. Map their
+     declarations once: expanding them again would consume field annotations
+     twice and widen a nullable or optional member on subsequent uses. */
+  for (size_t i = 0; i < d->shape_count; i++) {
+    if (d->shapes[i].record == t->record) {
+      return d->shapes[i].offset;
+    }
+  }
+  uint32_t offset = cdecl_record_shape(d, t, name);
+  if (d->shape_count == d->shape_capacity) {
+    d->shape_capacity = d->shape_capacity ? d->shape_capacity * 2 : 8;
+    d->shapes = grow(d->shapes, d->shape_capacity, sizeof *d->shapes);
+  }
+  d->shapes[d->shape_count++] = (CDeclShape){t->record, offset};
+  return offset;
 }
 
 static uint32_t cdecl_type(CDecl *d, CType *t, size_t line) {
@@ -2283,6 +2311,7 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
     decl_sign(&d.shim, e->name, signature);
   }
   free(d.done);
+  free(d.shapes);
   /* One walk consumes each annotation once (two members may share a line),
      but the annotations belong to the C99 parse, not to this walk: clear
      the flags so a second walk of the same unit sees them all again. */
