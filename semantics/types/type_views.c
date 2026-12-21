@@ -1,6 +1,6 @@
+#include "../../driver/json.h"
 #include "type_views.h"
 #include "type_records.h"
-#include "../../../zx/json.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -49,8 +49,9 @@ static char *view_text(Views *v, uint32_t index) {
 }
 
 static void quoted_text(Views *v, uint32_t index, FILE *out) {
-  char *text =
-      zx_to_utf8(v->runtime, zx_json_stringify(v->runtime, v->p->strings[index]));
+  char *text = zx_to_utf8(v->runtime,
+                          compiler_json_write(v->runtime, v->p->strings[index],
+                                              "compiler semantics/types/type_views.c"));
   fputs(text, out);
   free(text);
 }

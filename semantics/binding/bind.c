@@ -23,6 +23,8 @@ static void require_namespace(SourceModule *m, Symbol *symbol) {
     m->needs_javascript_math = 1;
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Object")) {
     m->needs_javascript_object = 1;
+  } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "JSON")) {
+    m->needs_javascript_json = 1;
   }
 }
 
@@ -42,7 +44,7 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
                        : NULL;
   if (!global || global->builtin != FRONTEND_WINDOW_MEMBER ||
       strcmp(global->name, "globalThis") || !key ||
-      (strcmp(key, "Math") && strcmp(key, "Object"))) {
+      (strcmp(key, "Math") && strcmp(key, "Object") && strcmp(key, "JSON"))) {
     return 0;
   }
   n->kind = N_NAME;

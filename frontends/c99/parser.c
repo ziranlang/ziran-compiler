@@ -1095,6 +1095,10 @@ static CExpr *postfix_expression(C99 *c) {
       if (position < fn->param_count) {
         c99_error(c, call->line, call->file, "too few arguments to function");
       }
+      if (e->kind == CX_NAME && (!strcmp(e->text, "__zxv_json_parse_safe") ||
+                                 !strcmp(e->text, "__zxv_json_stringify"))) {
+        c->module->needs_javascript_json = 1;
+      }
       if (e->kind == CX_NAME &&
           (!strcmp(e->text, "__zxv_import") || !strcmp(e->text, "__zxv_load"))) {
         int side_effect = !strcmp(e->text, "__zxv_load");

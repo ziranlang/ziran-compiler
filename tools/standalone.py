@@ -15,7 +15,7 @@ import types
 
 
 ROOT = Path(__file__).resolve().parent.parent
-CORE = """value native protect frontend number load json resources
+CORE = """value native protect frontend number load resources
 verified apps async fiber context""".split()
 HOST = """platform/files platform/streams platform/posix/environment
 platform/posix/files platform/posix/process""".split()

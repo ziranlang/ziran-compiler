@@ -1,4 +1,4 @@
-#include "../../../zx/json.h"
+#include "../json.h"
 #include "../../../zx/opcodes.h"
 #include "../driver.h"
 #include "../../semantics/types/type_records.h"
@@ -8,7 +8,7 @@
 
 static void string(Driver *d, FILE *out, ZxValue value, int quote) {
   if (quote) {
-    value = zx_json_stringify(d->runtime, value);
+    value = compiler_json_write(d->runtime, value, "compiler driver/inspect/inspect.c");
   }
   char *text = zx_to_utf8(d->runtime, value);
   fputs(text, out);

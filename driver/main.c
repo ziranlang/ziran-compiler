@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "json.h"
 #include "../../platform/image.h"
 #include "../codegen/native/native_emit.h"
 #include "../../zx/opcodes.h"
@@ -17,8 +18,9 @@
 static SourceOverlay *read_overlays(Arena *arena) {
   CompilerImage bytes = zx_read_stream(stdin, "source overlay");
   ZxRuntime parser = {0};
-  ZxValue buffers = zx_json_parse(
-      &parser, zx_utf8_bytes(&parser, (const char *)bytes.data, bytes.length), 0);
+  ZxValue buffers = compiler_json_read(
+      &parser, zx_utf8_bytes(&parser, (const char *)bytes.data, bytes.length),
+      "compiler driver/main.c");
   free(bytes.data);
   if (buffers.type != ZX_OBJECT) {
     zx_error("--overlay-stdin expects a JSON object mapping absolute paths to text");

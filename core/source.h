@@ -368,6 +368,7 @@ struct SourceModule {
   const char *image_origin;
   int index, state;
   uint32_t pending_slots; /* Reserved before dependency registration. */
+  int needs_javascript_json;
   int needs_javascript_object;
   int needs_javascript_math; /* Resolved value references only. */
   // Browser scripts publish a callable body. Normal VM initialization only
@@ -385,6 +386,7 @@ struct SourceModule {
   uint32_t failure_slot;
   void *lua;
   void *c99;
+  SourceModule *javascript_json;
   SourceModule *javascript_object;
   SourceModule *javascript_math; /* Explicit portable standard-library dependency. */
   SourceModule *next;

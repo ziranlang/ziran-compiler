@@ -1,5 +1,5 @@
+#include "json.h"
 #include "../codegen/native/native_emit.h"
-#include "../../zx/json.h"
 #include "../../zx/opcodes.h"
 #include "providers.h"
 #include "packages/packages.h"
@@ -145,7 +145,8 @@ static char *verify_locked_host(Driver *d, const char *package, ZxValue record,
   char *bytes = package_verified(&d->arena, locked_file(d, root, manifest_name),
                                  manifest_hash, &length);
   ZxValue manifest =
-              zx_json_parse(d->runtime, zx_utf8_bytes(d->runtime, bytes, length), 0),
+              compiler_json_read(d->runtime, zx_utf8_bytes(d->runtime, bytes, length),
+                                 "compiler driver/services.c"),
           hosts = get(d, manifest, "hosts"),
           files = get(d, source_pin ? record : hosts, "files");
   if (strcmp(package, text(d, get(d, manifest, "name"))) ||
@@ -166,7 +167,8 @@ static char *verify_locked_host(Driver *d, const char *package, ZxValue record,
   }
   bytes = driver_read(d, descriptor, &length);
   ZxValue provider =
-      zx_json_parse(d->runtime, zx_utf8_bytes(d->runtime, bytes, length), 0);
+      compiler_json_read(d->runtime, zx_utf8_bytes(d->runtime, bytes, length),
+                         "compiler driver/services.c");
   if (provider.type != ZX_OBJECT) {
     zx_error("invalid package provider descriptor: %s", descriptor);
   }
@@ -544,7 +546,8 @@ char *driver_web_services(Driver *d) {
       }
     }
   }
-  return text(d, zx_json_stringify(d->runtime, directories));
+  return text(
+      d, compiler_json_write(d->runtime, directories, "compiler driver/services.c"));
 }
 
 char *driver_web_natives(Driver *d) {
@@ -593,7 +596,8 @@ char *driver_web_natives(Driver *d) {
                     zx_utf8(r, "features"),     zx_utf8(r, "files")};
   ZxValue values[] = {initializers, sources,  includes,
                       packages,     features, d->web_files};
-  return text(d, zx_json_stringify(r, zx_object(r, keys, values, 6)));
+  return text(d, compiler_json_write(r, zx_object(r, keys, values, 6),
+                                     "compiler driver/services.c"));
 }
 
 /* DLL and executable builds must link the same host implementation. */
@@ -727,7 +731,8 @@ static int services(Driver *d, const char *target, const char *output,
     size_t length;
     char *bytes = driver_read(d, manifest, &length);
     ZxValue descriptor =
-                zx_json_parse(d->runtime, zx_utf8_bytes(d->runtime, bytes, length), 0),
+                compiler_json_read(d->runtime, zx_utf8_bytes(d->runtime, bytes, length),
+                                   "compiler driver/services.c"),
             c = get(d, descriptor, "c"), provider = get(d, descriptor, target),
             prepare = get(d, descriptor, "prepare"),
             dependencies = get(d, descriptor, "dependencies");
@@ -879,7 +884,8 @@ static int services(Driver *d, const char *target, const char *output,
           zx_error("invalid Android provider in %s", manifest);
         }
         fprintf(provider_file, "%s\n",
-                text(d, zx_json_stringify(d->runtime, entries.heap->items[j])));
+                text(d, compiler_json_write(d->runtime, entries.heap->items[j],
+                                            "compiler driver/services.c")));
       }
     }
     if (providers) {

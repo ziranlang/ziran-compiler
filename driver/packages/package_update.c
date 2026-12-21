@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "../json.h"
 #include "packages.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -296,9 +297,8 @@ static ZxValue index_generation(Project *p, const char *owner, uint32_t generati
         !strcasecmp(slug, index_slug) ||
         !package_hex(member(p, pointer, "commit"), 40) ||
         !package_hex(member(p, pointer, "manifest_sha256"), 64) ||
-        (build.type != ZX_VOID &&
-         (build.type != ZX_STRING ||
-          !package_hex(text(p, build, "index build"), 40)))) {
+        (build.type != ZX_VOID && (build.type != ZX_STRING ||
+                                   !package_hex(text(p, build, "index build"), 40)))) {
       zx_error("invalid latest pointer for %s/%s", owner, slug);
     }
   }
@@ -597,10 +597,12 @@ static ZxValue install_package(Project *p, const char *name, const char *version
   char digest[65];
   zx_sha256_hex(bytes, length, digest);
   if (expected_digest && strcmp(digest, expected_digest)) {
-    zx_error("registry manifest SHA-256 differs from the lock for %s@%s", name, version);
+    zx_error("registry manifest SHA-256 differs from the lock for %s@%s", name,
+             version);
   }
   ZxValue manifest =
-      zx_json_parse(&p->runtime, zx_utf8_bytes(&p->runtime, bytes, length), 0);
+      compiler_json_read(&p->runtime, zx_utf8_bytes(&p->runtime, bytes, length),
+                         "compiler driver/packages/package_update.c");
   const char *plus = strchr(version, '+');
   size_t commit_length = plus ? (size_t)(plus - version) : strlen(version);
   const char *published = publication_commit(p, manifest, name);
@@ -735,8 +737,9 @@ static void require_version(Project *p, const char *name, const char *commit,
                "%s@%.40s%s%s",
                parent, name, commit, build, name, commit,
                selected_build.type == ZX_VOID ? "" : "+",
-               selected_build.type == ZX_VOID ? ""
-                                              : text(p, selected_build, "resolved build"));
+               selected_build.type == ZX_VOID
+                   ? ""
+                   : text(p, selected_build, "resolved build"));
     }
   }
 }
@@ -760,8 +763,7 @@ static const char *resolve_pinned_build(Project *p, const char *name,
     set(p, p->latest_indexes, owner, snapshot);
   }
   ZxValue pointer = get(p, snapshot, slug);
-  if (pointer.type != ZX_OBJECT ||
-      strcmp(member(p, pointer, "commit"), commit)) {
+  if (pointer.type != ZX_OBJECT || strcmp(member(p, pointer, "commit"), commit)) {
     return NULL;
   }
   ZxValue build = get(p, pointer, "build");
@@ -858,7 +860,8 @@ static void resolve(Project *p, const char *name, const char *selector,
 }
 
 static char *write_json(Project *p, const char *path, ZxValue value) {
-  ZxValue json = zx_json_stringify(&p->runtime, value);
+  ZxValue json = compiler_json_write(&p->runtime, value,
+                                     "compiler driver/packages/package_update.c");
   const char *compact = text(p, json, "JSON");
   size_t length = strlen(compact);
   if (length > (SIZE_MAX - 3) / 4) {
@@ -1058,8 +1061,8 @@ static void sync_project(Project *p, int update, ZxValue new_links,
         lock_version = source_alloc(&p->arena, 82);
         snprintf((char *)lock_version, 82, "%s+%s", commit, build_text);
       }
-      ZxValue record =
-          install_package(p, name, lock_version, member(p, expected, "manifest_sha256"));
+      ZxValue record = install_package(p, name, lock_version,
+                                       member(p, expected, "manifest_sha256"));
       if (!equal(p, record, expected)) {
         zx_error(
             "locked metadata differs from published package %s@%s; run ziran update",
@@ -1073,17 +1076,15 @@ static void sync_project(Project *p, int update, ZxValue new_links,
       for (size_t j = 0; j < dependencies.heap->length; j++) {
         ZxValue required = dependencies.heap->items[j];
         ZxValue build = get(p, required, "build");
-        require_version(p, text(p, dependencies.heap->keys[j], "dependency name"),
-                        member(p, required, "commit"),
-                        build.type == ZX_VOID ? NULL : text(p, build, "dependency build"),
-                        parent);
+        require_version(
+            p, text(p, dependencies.heap->keys[j], "dependency name"),
+            member(p, required, "commit"),
+            build.type == ZX_VOID ? NULL : text(p, build, "dependency build"), parent);
       }
     }
   }
-  package_validate_imports(&p->runtime, &p->arena, p->root, imports, p->records,
-                           links);
-  package_validate_globals(&p->runtime, &p->arena, p->root, globals, p->records,
-                           links);
+  package_validate_imports(&p->runtime, &p->arena, p->root, imports, p->records, links);
+  package_validate_globals(&p->runtime, &p->arena, p->root, globals, p->records, links);
   for (size_t i = 0; i < p->sources.heap->length; i++) {
     const char *name = text(p, p->sources.heap->keys[i], "source package");
     if (get(p, get(p, p->records, name), "source").type != ZX_STRING) {
@@ -1165,10 +1166,16 @@ static const char *write_links(Project *p, ZxValue links) {
     }
     fputs("[links]\n", output);
     for (size_t i = 0; i < links.heap->length; i++) {
-      const char *key = text(p, zx_json_stringify(&p->runtime, links.heap->keys[i]),
-                             "quoted link package");
-      const char *value = text(p, zx_json_stringify(&p->runtime, links.heap->items[i]),
-                               "quoted link path");
+      const char *key =
+          text(p,
+               compiler_json_write(&p->runtime, links.heap->keys[i],
+                                   "compiler driver/packages/package_update.c"),
+               "quoted link package");
+      const char *value =
+          text(p,
+               compiler_json_write(&p->runtime, links.heap->items[i],
+                                   "compiler driver/packages/package_update.c"),
+               "quoted link path");
       fprintf(output, "%s = %s\n", key, value);
     }
   }
@@ -1282,8 +1289,7 @@ int package_command(int argc, char **argv) {
   free(cwd);
   /* update, install, link and unlink manage a project manifest's dependency
      table; a package checkout is not one even though it grounds imports. */
-  if (!p->root ||
-      !package_exists(package_path(&p->arena, p->root, PACKAGE_MANIFEST))) {
+  if (!p->root || !package_exists(package_path(&p->arena, p->root, PACKAGE_MANIFEST))) {
     zx_error("no [dependencies] table found in a project %s", PACKAGE_MANIFEST);
   }
   const char *cache =

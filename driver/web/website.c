@@ -1,3 +1,4 @@
+#include "../json.h"
 /* Discover local documents, media and scripts before linking. JavaScript
  * enters the regular module graph. The site index connects public URLs to
  * resources and parser-ordered script tags to executable ZX entry points. */
@@ -5,7 +6,6 @@
 #include "../../core/frontend.h"
 #include "../../../platform/files.h"
 #include "../../../ui/html/document.h"
-#include "../../../zx/json.h"
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
@@ -731,7 +731,8 @@ static void document_files(Site *site, File *file, HtmlNode *parent, unsigned de
 
 static void manifest_files(Site *site, File *file, const char *text) {
   ZxRuntime *r = site->frontend->runtime;
-  ZxValue manifest = zx_json_parse(r, zx_utf8(r, text), 0);
+  ZxValue manifest =
+      compiler_json_read(r, zx_utf8(r, text), "compiler driver/web/website.c");
   ZxValue start = zx_get(r, manifest, zx_utf8(r, "start_url"));
   if (start.type == ZX_STRING) {
     char *url = zx_to_utf8(r, start);
@@ -945,7 +946,8 @@ void frontend_pack_website(Frontend *f) {
   }
   ZxValue keys[] = {zx_utf8(r, "files"), zx_utf8(r, "scripts"), zx_utf8(r, "bindings")};
   ZxValue values[] = {routes, scripts, bindings};
-  char *json = zx_to_utf8(r, zx_json_stringify(r, zx_object(r, keys, values, 3)));
+  char *json = zx_to_utf8(r, compiler_json_write(r, zx_object(r, keys, values, 3),
+                                                 "compiler driver/web/website.c"));
   zx_resource_append(r, "application/vnd.ziran.site+json", (unsigned char *)json,
                      strlen(json));
 }
@@ -956,7 +958,8 @@ ZxProgram frontend_website_scripts(Arena *arena, ZxRuntime *r) {
   const ZxProgram *p = &r->program;
   const ZxResource *index = &p->resources[p->resource_count - 1];
   ZxValue manifest =
-      zx_json_parse(r, zx_utf8_bytes(r, (const char *)index->bytes, index->length), 0);
+      compiler_json_read(r, zx_utf8_bytes(r, (const char *)index->bytes, index->length),
+                         "compiler driver/web/website.c");
   ZxValue scripts = zx_get(r, manifest, zx_utf8(r, "scripts"));
   if (scripts.type != ZX_ARRAY) {
     zx_error("rebuild this website from HTML to compile page scripts into ZX");

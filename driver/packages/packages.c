@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "../json.h"
 #include "packages.h"
 #include "../distribution.h"
 #include "../../../platform/process.h"
@@ -256,7 +257,8 @@ HostLock *package_guard(const char *root, int exclusive) {
 ZxValue package_json(ZxRuntime *runtime, Arena *arena, const char *path) {
   size_t length;
   char *bytes = package_read(arena, path, &length);
-  return zx_json_parse(runtime, zx_utf8_bytes(runtime, bytes, length), 0);
+  return compiler_json_read(runtime, zx_utf8_bytes(runtime, bytes, length),
+                            "compiler driver/packages/packages.c");
 }
 
 void package_check_format(ZxRuntime *r, Arena *arena, ZxValue manifest,
@@ -304,8 +306,9 @@ static ZxValue toml_string(ZxRuntime *runtime, const char **cursor, const char *
   if (quote == '\'') {
     return zx_utf8_bytes(runtime, start + 1, (size_t)(tail - start - 1));
   }
-  ZxValue value = zx_json_parse(
-      runtime, zx_utf8_bytes(runtime, start, (size_t)(tail - start + 1)), 0);
+  ZxValue value = compiler_json_read(
+      runtime, zx_utf8_bytes(runtime, start, (size_t)(tail - start + 1)),
+      "compiler driver/packages/packages.c");
   if (value.type != ZX_STRING) {
     zx_error("invalid quoted package key or value in %s", path);
   }
@@ -599,17 +602,17 @@ ZxValue package_locked(ZxRuntime *r, Arena *arena, const char *path, ZxValue req
       continue;
     }
     const char *pin = package_string(r, arena, value, "pinned version");
-    const char *locked = package_string(r, arena, package_field(r, record, "commit"),
-                                        "locked commit");
+    const char *locked =
+        package_string(r, arena, package_field(r, record, "commit"), "locked commit");
     ZxValue build = package_field(r, record, "build");
     const char *locked_build = build.type == ZX_STRING
                                    ? package_string(r, arena, build, "locked build")
                                    : NULL;
-    int differs = value.heap->length == 40
-                      ? strcmp(pin, locked)
-                      : value.heap->length == 81 &&
-                            (memcmp(pin, locked, 40) || !locked_build ||
-                             strcmp(pin + 41, locked_build));
+    int differs =
+        value.heap->length == 40
+            ? strcmp(pin, locked)
+            : value.heap->length == 81 && (memcmp(pin, locked, 40) || !locked_build ||
+                                           strcmp(pin + 41, locked_build));
     if (differs) {
       zx_error("locked package version differs from its pin; run ziran update");
     }
@@ -823,8 +826,8 @@ ZxValue package_link_manifest(ZxRuntime *r, Arena *arena, const char *name,
   return manifest;
 }
 
-char *package_link_path(ZxRuntime *r, Arena *arena, const char *root,
-                         ZxValue links, const char *name) {
+char *package_link_path(ZxRuntime *r, Arena *arena, const char *root, ZxValue links,
+                        const char *name) {
   ZxValue value = package_field(r, links, name);
   if (value.type == ZX_VOID) {
     return NULL;
@@ -1147,9 +1150,11 @@ void package_source_roots(Frontend *f) {
     ZxValue records = package_field(r, f->package_snapshot, "packages");
     ZxValue links = package_links(r, arena, root);
     for (size_t i = 0; i < records.heap->length; i++) {
-      const char *name = package_string(r, arena, records.heap->keys[i], "package name");
+      const char *name =
+          package_string(r, arena, records.heap->keys[i], "package name");
       const char *link = package_link_path(r, arena, root, links, name);
-      if (!link && package_field(r, records.heap->items[i], "source").type != ZX_STRING) {
+      if (!link &&
+          package_field(r, records.heap->items[i], "source").type != ZX_STRING) {
         continue;
       }
       package_slug(name);
@@ -1175,8 +1180,7 @@ void package_source_roots(Frontend *f) {
   if (!own || !package_exists(own)) {
     return;
   }
-  ZxValue dependencies =
-      package_field(r, package_json(r, arena, own), "dependencies");
+  ZxValue dependencies = package_field(r, package_json(r, arena, own), "dependencies");
   if (dependencies.type != ZX_OBJECT) {
     return;
   }
@@ -1320,8 +1324,8 @@ char *package_resolve(Frontend *f, const char *import, PackageImport kind) {
       zx_error("package entry is not published: %s", import);
     }
     if (!link) {
-      zx_error("package file %s resolves only against a linked checkout of %s",
-               entry, name);
+      zx_error("package file %s resolves only against a linked checkout of %s", entry,
+               name);
     }
     if (!package_subpath(entry)) {
       zx_error("invalid package file path: %s", import);

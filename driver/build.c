@@ -1,3 +1,4 @@
+#include "json.h"
 #include "../codegen/native/native_emit.h"
 #include "providers.h"
 #include "../core/frontend.h"
@@ -202,7 +203,8 @@ static int read_editor_pack(Driver *d, const char *host, EditorHost *editor) {
     zx_error("invalid preview SDK index: %s", path);
   }
   ZxRuntime *r = d->runtime;
-  editor->plan = zx_json_parse(r, zx_utf8_bytes(r, plan, end - plan), 0);
+  editor->plan = compiler_json_read(r, zx_utf8_bytes(r, plan, end - plan),
+                                    "compiler driver/build.c");
   editor->rows = body;
   editor->length = start;
   editor->payload = meta + 1;
@@ -579,9 +581,11 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
   }
   ZxValue fields[] = {arguments, zx_utf8(d->runtime, header)};
   size_t length;
-  char *json = zx_to_utf8_bytes(
-      d->runtime, zx_json_stringify(d->runtime, zx_array(d->runtime, fields, 2)),
-      &length);
+  char *json =
+      zx_to_utf8_bytes(d->runtime,
+                       compiler_json_write(d->runtime, zx_array(d->runtime, fields, 2),
+                                           "compiler driver/build.c"),
+                       &length);
   const char *plan = driver_path(d, scratch, "native.json");
   FILE *file = host_fopen(plan, "wb");
   if (!file || fwrite(json, 1, length, file) != length || fclose(file)) {
@@ -667,10 +671,11 @@ void driver_native(Driver *d, const char *target, const char *output,
   driver_argument(d, driver_path(d, d->root, "src/zx/compiled.c"));
   driver_argument(d, driver_path(d, d->root, "src/zx/compiled_main.c"));
   static const char *const core[] = {
-      "src/zx/value.c",    "src/zx/native.c",  "src/zx/protect.c", "src/zx/frontend.c",
-      "src/zx/number.c",   "src/zx/load.c",    "src/zx/json.c",    "src/zx/resources.c",
-      "src/zx/verified.c", "src/zx/execute.c", "src/zx/apps.c",    "src/zx/async.c",
-      "src/zx/fiber.c",    "src/zx/context.c", "src/pcre2.c",      NULL};
+      "src/zx/value.c",     "src/zx/native.c",   "src/zx/protect.c",
+      "src/zx/frontend.c",  "src/zx/number.c",   "src/zx/load.c",
+      "src/zx/resources.c", "src/zx/verified.c", "src/zx/execute.c",
+      "src/zx/apps.c",      "src/zx/async.c",    "src/zx/fiber.c",
+      "src/zx/context.c",   "src/pcre2.c",       NULL};
   for (size_t i = 0; core[i]; i++) {
     driver_argument(d, driver_path(d, d->root, core[i]));
   }

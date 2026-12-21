@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
+#include "../../driver/json.h"
 #include "../../../platform/image.h"
-#include "../../../zx/json.h"
 #include "../../../zx/image.h"
 #include "../../../zx/link_strings.h"
 #include "binding_name.h"
@@ -1403,9 +1403,12 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   const char *path = m->path;
   /* Python templates also reference ECMAScript Object statics. */
   int template_object = ends(path, ".py") && dependency == &m->javascript_object;
-  if (*dependency || !(template_object || ends(path, ".ts") || ends(path, ".tsx") ||
-                       ends(path, ".js") || ends(path, ".mjs") || ends(path, ".jsx") ||
-                       ends(path, ".html") || ends(path, ".htm"))) {
+  int explicit_json =
+      dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c"));
+  if (*dependency ||
+      !(template_object || explicit_json || ends(path, ".ts") || ends(path, ".tsx") ||
+        ends(path, ".js") || ends(path, ".mjs") || ends(path, ".jsx") ||
+        ends(path, ".html") || ends(path, ".htm"))) {
     return;
   }
   const char *root =
@@ -1425,6 +1428,10 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   import->text = identity;
   import->a = source_node(&m->source, N_STRING, 0);
   import->a->text = library;
+  if (!m->tree) {
+    m->tree = source_node(&m->source, N_BLOCK, 0);
+    m->tree->scope = m->scope;
+  }
   import->next = m->tree->items;
   m->tree->items = import;
 }
@@ -1512,6 +1519,10 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
     c99_preprocess(c);
     c99_parse(c);
     m->c99 = c;
+    if (m->needs_javascript_json) {
+      require_javascript_library(f, m, builtins, &m->javascript_json,
+                                 "javascript/json");
+    }
     SourceModule *types = NULL;
     char *types_text = c->type_source;
     if (c->declared_public) {
@@ -1668,8 +1679,9 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
   m->script = f->website && (ends(path, ".js") || ends(path, ".mjs"));
   m->inline_script = inline_source != NULL;
   if (ends(path, ".json")) {
-    zx_json_parse(f->runtime,
-                  zx_utf8_bytes(f->runtime, m->source.text, m->source.length), 0);
+    compiler_json_read(f->runtime,
+                       zx_utf8_bytes(f->runtime, m->source.text, m->source.length),
+                       "compiler semantics/binding/modules.c");
   }
   m->tree = ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
             : ends(path, ".java")                     ? java_parse(f, &m->source)
@@ -1910,6 +1922,10 @@ imports:
     if (m->needs_javascript_math) {
       require_javascript_library(f, m, builtins, &m->javascript_math,
                                  "javascript/math");
+    }
+    if (m->needs_javascript_json) {
+      require_javascript_library(f, m, builtins, &m->javascript_json,
+                                 "javascript/json");
     }
     if (m->needs_javascript_object) {
       require_javascript_library(f, m, builtins, &m->javascript_object,

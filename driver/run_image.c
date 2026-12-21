@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "json.h"
 #include "providers.h"
 #include "packages/packages.h"
 #include "zx/run_config.h"
@@ -91,7 +92,7 @@ static void key_headers(Driver *d, ZxValue key, const char *root, const char *pr
 }
 
 static char *key_digest(Driver *d, ZxValue key) {
-  ZxValue json = zx_json_stringify(d->runtime, key);
+  ZxValue json = compiler_json_write(d->runtime, key, "compiler driver/run_image.c");
   size_t length;
   char *text = zx_to_utf8_bytes(d->runtime, json, &length);
   char digest[65];
@@ -491,8 +492,9 @@ static void build_libraries(Driver *d, ZxValue plan) {
   const char *scratch = driver_build_scratch(d);
   const char *file = driver_path(d, scratch, "providers.json");
   size_t length;
-  char *bytes =
-      zx_to_utf8_bytes(d->runtime, zx_json_stringify(d->runtime, plan), &length);
+  char *bytes = zx_to_utf8_bytes(
+      d->runtime, compiler_json_write(d->runtime, plan, "compiler driver/run_image.c"),
+      &length);
   write_bytes(file, bytes, length);
   free(bytes);
   const char *cache = package_project_cache(&d->arena, d->root);
@@ -676,7 +678,8 @@ static void pass_descriptors(Driver *d, int image_fd, ZxValue modules) {
   ZxValue keys[] = {zx_utf8(r, "root"), zx_utf8(r, "libraries"), zx_utf8(r, "imageFd")};
   ZxValue values[] = {zx_utf8(r, d->app_root ? d->app_root : "."), modules,
                       zx_number(image_fd)};
-  ZxValue config = zx_json_stringify(r, zx_object(r, keys, values, 3));
+  ZxValue config = compiler_json_write(r, zx_object(r, keys, values, 3),
+                                       "compiler driver/run_image.c");
   size_t length;
   char *bytes = zx_to_utf8_bytes(r, config, &length);
   int fd = memory_file("ziran-launch", bytes, length);
@@ -837,7 +840,8 @@ static const char *write_launch(Driver *d, const char *directory, const char *ro
                     zx_utf8(r, "aot")};
   ZxValue values[] = {zx_utf8(r, root), zx_utf8(r, image), libraries,
                       zx_utf8(r, "program.so")};
-  ZxValue json = zx_json_stringify(r, zx_object(r, keys, values, aot ? 4 : 3));
+  ZxValue json = compiler_json_write(r, zx_object(r, keys, values, aot ? 4 : 3),
+                                     "compiler driver/run_image.c");
   size_t length;
   char *bytes = zx_to_utf8_bytes(r, json, &length);
   const char *file = driver_path(d, directory, "launch.json");

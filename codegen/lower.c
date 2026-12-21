@@ -2313,20 +2313,22 @@ static uint32_t expression(Function *f, Node *n) {
     return expression(f, n->a);
   case N_NAME: {
     Symbol *s = frontend_resolve(n->symbol);
-    if (s && s->builtin == -2 && !strcmp(s->name, "Math")) {
-      SourceModule *library = f->module->javascript_math;
+    if (s && s->builtin == -2 &&
+        (!strcmp(s->name, "Math") || !strcmp(s->name, "JSON"))) {
+      int json = !strcmp(s->name, "JSON");
+      SourceModule *library =
+          json ? f->module->javascript_json : f->module->javascript_math;
       if (!library) {
-        source_error(n->source, n->start, "ECMAScript Math adapter is not linked");
+        source_error(n->source, n->start, "ECMAScript namespace adapter is not linked");
       }
-      Symbol *getter = frontend_find(library->scope, "getMath", 0);
+      Symbol *getter = frontend_find(library->scope, json ? "getJSON" : "getMath", 0);
       if (!getter) {
-        source_error(n->source, n->start, "ECMAScript Math adapter has no namespace");
+        source_error(n->source, n->start, "ECMAScript adapter has no namespace");
       }
       return TEMP(f, CALL, TEMP(f, GLOBAL_GET, library->index, getter->slot));
     }
     if (s && ((s->builtin == -2 &&
-               (!strcmp(s->name, "JSON") || !strcmp(s->name, "Iterator") ||
-                !strcmp(s->name, "ShadowRealm"))) ||
+               (!strcmp(s->name, "Iterator") || !strcmp(s->name, "ShadowRealm"))) ||
               (s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Reflect")))) {
       /* Shared named intrinsics also back constructor.prototype references. */
       uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
@@ -3832,6 +3834,34 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t key = TEMP(&f, CALL, symbols, string(&f, "iterator"));
     uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
     TEMP(&f, CALL, function, object, descriptor, key, primitive);
+  }
+  if (module->javascript_json) {
+    SourceModule *library = module->javascript_json;
+    Symbol *install = frontend_find(library->scope, "installJSON", 0);
+    if (!install) {
+      source_error(&module->source, 0, "ECMAScript JSON adapter has no installer");
+    }
+    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
+    uint32_t syntax = TEMP(&f, BUILTIN, ZX_BUILTIN_SYNTAX_ERROR);
+    uint32_t freeze = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_FREEZE);
+    uint32_t prototype = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+    uint32_t number_proto = TEMP(&f, CALL, prototype, string(&f, "Number"));
+    uint32_t string_proto = TEMP(&f, CALL, prototype, string(&f, "String"));
+    uint32_t boolean_proto = TEMP(&f, CALL, prototype, string(&f, "Boolean"));
+    uint32_t bigint_proto = TEMP(&f, CALL, prototype, string(&f, "BigInt"));
+    uint32_t number_value = TEMP(&f, GET, number_proto, string(&f, "valueOf"));
+    uint32_t string_value = TEMP(&f, GET, string_proto, string(&f, "valueOf"));
+    uint32_t boolean_value = TEMP(&f, GET, boolean_proto, string(&f, "valueOf"));
+    uint32_t bigint_value = TEMP(&f, GET, bigint_proto, string(&f, "valueOf"));
+    uint32_t construct = TEMP(&f, BUILTIN, ZX_BUILTIN_REFLECT_CONSTRUCT);
+    uint32_t weak_map = TEMP(&f, BUILTIN, ZX_BUILTIN_WEAK_MAP);
+    uint32_t empty = TEMP(&f, ARRAY);
+    uint32_t registry = TEMP(&f, CALL, construct, weak_map, empty);
+    TEMP(&f, CALL, function, primitive, tag, syntax, freeze, number_value, string_value,
+         boolean_value, bigint_value, registry);
   }
   if (module->javascript_math) {
     SourceModule *library = module->javascript_math;

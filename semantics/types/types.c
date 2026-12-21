@@ -4910,7 +4910,6 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_ENCODE_COMPONENT:
   case ZX_BUILTIN_DECODE_URI:
   case ZX_BUILTIN_DECODE_COMPONENT:
-  case 16:
   case 22:
   case ZX_BUILTIN_STRING_RAW:
   case ZX_BUILTIN_FROM_CODE_POINT:
@@ -4962,16 +4961,8 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     Node *initial = args && args->next ? args->next->next : NULL;
     return frontend_infer(f, scope, initial);
   }
-  case 15:
   case ZX_BUILTIN_NATIVE_BINDING:
     return frontend_primitive(f, TYPE_ANY);
-  case 17: {
-    Type *t = frontend_primitive(f, ZX_OBJECT);
-    property(f, t, "ok", frontend_primitive(f, ZX_BOOLEAN), 0);
-    property(f, t, "value", frontend_primitive(f, TYPE_UNKNOWN), 0);
-    property(f, t, "error", frontend_primitive(f, ZX_STRING), 0);
-    return t;
-  }
   case ZX_BUILTIN_BOOLEAN:
   case ZX_BUILTIN_GLOBAL_NAN:
   case ZX_BUILTIN_GLOBAL_FINITE:
@@ -5422,7 +5413,7 @@ int frontend_builtin(Node *n) {
                       !strcmp(extension, ".js") || !strcmp(extension, ".mjs") ||
                       !strcmp(extension, ".jsx") || !strcmp(extension, ".html") ||
                       !strcmp(extension, ".htm"));
-    if (ecmascript && !strcmp(s->name, "Math")) {
+    if (ecmascript && (!strcmp(s->name, "Math") || !strcmp(s->name, "JSON"))) {
       return -1;
     }
 
@@ -5472,8 +5463,6 @@ int frontend_builtin(Node *n) {
         {"Number", "isSafeInteger", ZX_BUILTIN_IS_SAFE_INTEGER},
         {"Number", "parseFloat", ZX_BUILTIN_PARSE_FLOAT},
         {"Number", "parseInt", ZX_BUILTIN_PARSE_INT},
-        {"JSON", "parse", 15},
-        {"JSON", "stringify", 16},
         {"BigInt", "asIntN", ZX_BUILTIN_BIGINT_AS_INT_N},
         {"BigInt", "asUintN", ZX_BUILTIN_BIGINT_AS_UINT_N},
         {"Date", "now", 18},

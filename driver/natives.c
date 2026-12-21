@@ -1,5 +1,5 @@
+#include "json.h"
 #include "../../zx/host_bindings.h"
-#include "../../zx/json.h"
 #include "../../zx/opcodes.h"
 #include "providers.h"
 #include "packages/packages.h"
@@ -207,7 +207,8 @@ static NativeDescriptor *native_descriptor(Driver *d, ZxValue lock, const char *
   size_t length;
   char *bytes = driver_read(d, manifest, &length);
   ZxValue descriptor =
-      zx_json_parse(d->runtime, zx_utf8_bytes(d->runtime, bytes, length), 0);
+      compiler_json_read(d->runtime, zx_utf8_bytes(d->runtime, bytes, length),
+                         "compiler driver/natives.c");
   if (descriptor.type != ZX_OBJECT) {
     zx_error("invalid native descriptor: %s", manifest);
   }
@@ -455,7 +456,8 @@ static int compiler_package(Driver *d, ZxValue descriptor, const char *initializ
   size_t length;
   char *contents = driver_read(d, manifest, &length);
   ZxValue package =
-      zx_json_parse(d->runtime, zx_utf8_bytes(d->runtime, contents, length), 0);
+      compiler_json_read(d->runtime, zx_utf8_bytes(d->runtime, contents, length),
+                         "compiler driver/natives.c");
   ZxValue format = get(d, package, "format");
   if (format.type != ZX_NUMBER || format.number != 1 ||
       strcmp(text(d, get(d, package, "register"), "compiler register"), initializer)) {

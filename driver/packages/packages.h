@@ -3,7 +3,6 @@
 
 #include "../../core/source.h"
 #include "../../../platform/files.h"
-#include "../../../zx/json.h"
 #include "../../../zx/sha256.h"
 
 #define PACKAGE_MANIFEST "ziran.toml"
