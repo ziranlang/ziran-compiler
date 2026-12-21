@@ -377,6 +377,47 @@ int frontend_relative_script(const char *name) {
 
 #define PACKAGE_ID "package://"
 
+static const char *package_id(Frontend *f, const char *package, const char *rest) {
+  size_t size = sizeof(PACKAGE_ID) + strlen(package) + strlen(rest);
+  char *id = source_alloc(&f->arena, size);
+  snprintf(id, size, PACKAGE_ID "%s%s", package, rest);
+  return id;
+}
+
+/* The package that owns a source file in the SDK's modules tree, by its
+   manifest name. Frontends load compatibility adapters from there by path. */
+static const char *sdk_package(Frontend *f, const char *path, size_t *prefix) {
+  const char *root =
+      f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
+  if (!root || !*root) {
+    return NULL;
+  }
+  char *tree = source_alloc(&f->arena, strlen(root) + sizeof "/modules");
+  sprintf(tree, "%s/modules", root);
+  char *modules = host_realpath(tree);
+  if (!modules) {
+    return NULL;
+  }
+  size_t n = strlen(modules);
+  const char *end =
+      !strncmp(path, modules, n) && path[n] == '/' ? strchr(path + n + 1, '/') : NULL;
+  free(modules);
+  if (!end) {
+    return NULL;
+  }
+  size_t length = (size_t)(end - path);
+  char *manifest = source_alloc(&f->arena, length + sizeof "/" PACKAGE_ROOT_MANIFEST);
+  memcpy(manifest, path, length);
+  strcpy(manifest + length, "/" PACKAGE_ROOT_MANIFEST);
+  if (!package_exists(manifest)) {
+    return NULL;
+  }
+  ZxValue name =
+      package_field(f->runtime, package_json(f->runtime, &f->arena, manifest), "name");
+  *prefix = length;
+  return package_string(f->runtime, &f->arena, name, "package name");
+}
+
 /* Keep filesystem paths for resolution and diagnostics. Only the serialized
    identity uses the most specific package root instead of the build layout. */
 static const char *module_id(Frontend *f, const char *path) {
@@ -390,15 +431,17 @@ static const char *module_id(Frontend *f, const char *path) {
     }
   }
   if (package) {
-    size_t size = sizeof(PACKAGE_ID) + strlen(package) + strlen(path + prefix);
-    char *id = source_alloc(&f->arena, size);
-    snprintf(id, size, PACKAGE_ID "%s%s", package, path + prefix);
-    return id;
+    return package_id(f, package, path + prefix);
   }
   const char *base = f->entry_dir;
   size_t length = strlen(base);
   if (!strncmp(path, base, length) && path[length] == '/') {
     return path + length + 1;
+  }
+  /* A path outside the entry folder must not record where the SDK sits. */
+  package = sdk_package(f, path, &prefix);
+  if (package) {
+    return package_id(f, package, path + prefix);
   }
   size_t root = host_root_length(path);
   if (root != host_root_length(base) || strncmp(path, base, root)) {
