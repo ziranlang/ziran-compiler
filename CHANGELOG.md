@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Read a value's type tag directly in native code when one register copy
+  prepares the argument. Preserve live copies and calls with alternate entry
+  points.
+
 - Preserve Promise result types through inferred and declared exports,
   portable descriptors, binary imports and TypeScript/Python bindings.
   Keep unknown results checked rather than importing them as dynamic values.

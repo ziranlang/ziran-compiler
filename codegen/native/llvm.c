@@ -828,6 +828,14 @@ static void value_type_call(Emitter *e, const ZxInstruction *builtin,
     operation(e, builtin);
   }
   clear_fact(e, builtin->args[0]);
+  /* A register move can prepare the argument without changing the callee.
+     Keep the copy and its facts for later users, even if the result aliases
+     the original source. */
+  if (call != builtin + 1) {
+    const uint32_t *move = builtin[1].args;
+    copy_register(out, pc + 1, move[0], move[1]);
+    e->facts[move[0]] = get_fact(e, move[1]);
+  }
   address(out, pc, "a", src);
   address(out, pc, "d", dst);
   fprintf(out,
@@ -3155,16 +3163,28 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
     }
     if (op->op == ZX_OP_BUILTIN &&
         (a[1] == ZX_BUILTIN_FROUND || a[1] == ZX_BUILTIN_VALUE_TYPE) &&
-        i + 1 < f->length && !label[i + 1] && op[1].op == ZX_OP_CALL &&
-        op[1].count == 3 && op[1].args[1] == a[0] && op[1].args[2] != a[0]) {
-      int dead = op[1].args[0] == a[0] || register_dead_after(f, i + 2, a[0]);
-      if (a[1] == ZX_BUILTIN_VALUE_TYPE) {
-        value_type_call(&e, op, op + 1, i, dead);
-      } else {
-        fround_call(&e, op, op + 1, i, dead);
+        f->length - i >= 2 && !label[i + 1]) {
+      /* Only cross a straight-line argument copy independent of the builtin.
+         A branch into the move or call could supply a different callee. */
+      uint32_t offset = 1;
+      if (a[1] == ZX_BUILTIN_VALUE_TYPE && op[1].op == ZX_OP_MOVE &&
+          op[1].args[0] != a[0] && op[1].args[1] != a[0] && f->length - i >= 3 &&
+          !label[i + 2]) {
+        offset = 2;
       }
-      i++;
-      continue;
+      const ZxInstruction *call = op + offset;
+      if (call->op == ZX_OP_CALL && call->count == 3 && call->args[1] == a[0] &&
+          call->args[2] != a[0] && (offset == 1 || call->args[2] == op[1].args[0])) {
+        int dead =
+            call->args[0] == a[0] || register_dead_after(f, i + offset + 1, a[0]);
+        if (a[1] == ZX_BUILTIN_VALUE_TYPE) {
+          value_type_call(&e, op, call, i, dead);
+        } else {
+          fround_call(&e, op, call, i, dead);
+        }
+        i += offset;
+        continue;
+      }
     }
     if (op->op == ZX_OP_BUILTIN && a[1] == ZX_BUILTIN_IMUL && i + 1 < f->length &&
         !label[i + 1] && op[1].op == ZX_OP_CALL && op[1].count == 4 &&
