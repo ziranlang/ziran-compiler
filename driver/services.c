@@ -643,6 +643,24 @@ static int services(Driver *d, const char *target, const char *output,
     fputs("#ifndef __ASSEMBLER__\n"
           "typedef struct ZxRuntime ZxRuntime;\n",
           header);
+    /* Packaging needs image features even when app bodies stay portable. */
+    if (compiler_ui_features(p) & COMPILER_UI_3D) {
+      fputs("#define ZIRAN_APP_UI_3D 1\n", header);
+    }
+    int scalar_data = 0;
+    for (uint32_t i = 0; i < p->function_count && !scalar_data; i++) {
+      const ZxFunction *function = &p->functions[i];
+      for (uint32_t j = 0; j < function->length; j++) {
+        const ZxInstruction *op = function->code + j;
+        if (op->op == ZX_OP_BUILTIN && (op->args[1] == 12 || op->args[1] == 13)) {
+          scalar_data = 1;
+          break;
+        }
+      }
+    }
+    if (scalar_data) {
+      fputs("#define ZIRAN_APP_SCALAR_DATA 1\n", header);
+    }
   }
   int has_c_service = 0;
   /* The model provider constructs shared scene geometry even when the caller

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Describe Android image features in the service header so portable app
+  packaging selects the same 3D and scalar-data providers without emitting LLVM.
+
 - Bind the JavaScript and TypeScript console global to the portable JavaScript
   adapter and preserve typed class names and prototype descriptors.
 
