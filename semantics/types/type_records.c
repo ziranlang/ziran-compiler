@@ -497,18 +497,31 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
     if (!t->next) {
       return function_record(r, f, t, seen, depth);
     }
-    /* Overloads become a union of their signatures. Call-signature
-     * members retain their attached property shapes. */
+    /* Overloads preserve selection order separately from value unions.
+       Repeated identical signatures have no extra selection behavior. */
     size_t count = 0;
     for (Type *fn = t; fn; fn = fn->next) {
       count++;
     }
-    uint32_t mark = r->pending_count;
-    emit(r, ZX_TYPE_UNION);
-    emit(r, (uint32_t)count);
+    uint32_t *members = grow(NULL, count, sizeof *members);
+    size_t distinct = 0;
     for (Type *fn = t; fn; fn = fn->next) {
-      emit(r, function_record(r, f, fn, seen, depth));
+      uint32_t member = function_record(r, f, fn, seen, depth);
+      size_t i = 0;
+      while (i < distinct && members[i] != member) {
+        i++;
+      }
+      if (i == distinct) {
+        members[distinct++] = member;
+      }
     }
+    uint32_t mark = r->pending_count;
+    emit(r, ZX_TYPE_OVERLOAD);
+    emit(r, (uint32_t)distinct);
+    for (size_t i = 0; i < distinct; i++) {
+      emit(r, members[i]);
+    }
+    free(members);
     return intern_at(r, mark);
   }
   if (t->kind == ZX_VOID && t->name) {
@@ -570,6 +583,7 @@ static uint32_t entry_next(ZxProgram *p, uint32_t at) {
     next = at + 3 + p->descriptors[at + 1];
     break;
   case ZX_TYPE_TUPLE:
+  case ZX_TYPE_OVERLOAD:
   case ZX_TYPE_UNION:
     next = at + 2 + p->descriptors[at + 1];
     break;
@@ -1530,6 +1544,8 @@ typedef struct {
   size_t parameter_count;
   CRecord *tuples[64];
   size_t tuple_count;
+  CRecord *overloads[64];
+  size_t overload_count;
   CDeclShape *shapes;
   size_t shape_count, shape_capacity;
 } CDecl;
@@ -1715,6 +1731,27 @@ static int cdecl_tuple(CDecl *d, CType *t) {
   return 0;
 }
 
+static int cdecl_overload(CDecl *d, CType *t) {
+  for (size_t i = 0; i < d->overload_count; i++) {
+    if (t && t->kind == C_RECORD && t->record == d->overloads[i]) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static uint32_t cdecl_bind(CDecl *d, CType *t, uint32_t signature) {
+  uint64_t used = cdecl_parameters(d, t, 0);
+  uint32_t parameters[64];
+  size_t count = 0;
+  for (size_t i = 0; i < d->parameter_count; i++) {
+    if (used & (UINT64_C(1) << i)) {
+      parameters[count++] = d->parameter_offsets[i];
+    }
+  }
+  return count ? generic_record(d->r, parameters, count, signature) : signature;
+}
+
 /* A function type: the result first (its spelling shares the declaration
    line with the parameters', and token order decides), then parameters
    with their optional mask. C varargs set the packed-rest bit: the view
@@ -1856,11 +1893,43 @@ static uint32_t cdecl_union(CDecl *d, CType *t, const char *name) {
   return named(d->r, d->f, name);
 }
 
+static uint32_t cdecl_overload_record(CDecl *d, CType *t) {
+  uint32_t members[64];
+  size_t count = 0;
+  for (CMember *m = t->record->members; m; m = m->next) {
+    if (count == 64 || m->type->kind != C_POINTER || !m->type->base ||
+        m->type->base->kind != C_FUNCTION) {
+      cdecl_fail(d, "overload requires 1-64 function pointer members");
+    }
+    uint32_t signature = cdecl_function(d, m->type->base, m->line);
+    signature = cdecl_bind(d, m->type->base, signature);
+    for (size_t i = 0; i < count; i++) {
+      if (members[i] == signature) {
+        cdecl_fail(d, "has duplicate overload signatures");
+      }
+    }
+    members[count++] = signature;
+  }
+  if (!count) {
+    cdecl_fail(d, "overload requires 1-64 function pointer members");
+  }
+  uint32_t mark = d->r->pending_count;
+  emit(d->r, ZX_TYPE_OVERLOAD);
+  emit(d->r, (uint32_t)count);
+  for (size_t i = 0; i < count; i++) {
+    emit(d->r, members[i]);
+  }
+  return intern_at(d->r, mark);
+}
+
 /* A struct reads as a named object record; members carry the annotations
    recorded on their lines. An anonymous struct stays inline, unnamed. The
    caller resolves the name: a typedef's own name, else the struct tag. */
 static uint32_t cdecl_record_shape(CDecl *d, CType *t, const char *name) {
   CRecord *rec = t->record;
+  if (cdecl_overload(d, t)) {
+    return cdecl_overload_record(d, t);
+  }
   int tuple = cdecl_tuple(d, t);
   int dependent = cdecl_parameters(d, t, 0) != 0;
   if (tuple || dependent) {
@@ -1963,7 +2032,7 @@ static uint32_t cdecl_record_shape(CDecl *d, CType *t, const char *name) {
 }
 
 static uint32_t cdecl_record(CDecl *d, CType *t, const char *name) {
-  if (!cdecl_tuple(d, t) && !cdecl_parameters(d, t, 0)) {
+  if (!cdecl_tuple(d, t) && !cdecl_overload(d, t) && !cdecl_parameters(d, t, 0)) {
     return cdecl_record_shape(d, t, name);
   }
   /* Dependent records stay inline under each export's binder. Map their
@@ -2107,12 +2176,15 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
     CVar *v = typedefs[i];
     int parameter = cdecl_annotation(&d, v->line, "ZX_PARAMETER");
     int tuple = cdecl_annotation(&d, v->line, "ZX_TUPLE");
-    if (!parameter && !tuple) {
+    int overload = cdecl_annotation(&d, v->line, "ZX_OVERLOAD");
+    if (!parameter && !tuple && !overload) {
       continue;
     }
-    if (v->type->kind != C_RECORD || !v->type->record || v->type->record->is_union ||
-        (parameter && tuple)) {
-      cdecl_fail(&d, "parameter and tuple markers require distinct struct typedefs");
+    if (v->type->kind != C_RECORD || !v->type->record ||
+        parameter + tuple + overload != 1 ||
+        (overload ? !v->type->record->is_union : v->type->record->is_union)) {
+      cdecl_fail(&d,
+                 "parameter/tuple require struct typedefs; overload requires a union");
     }
     if (parameter) {
       if (d.parameter_count == 64) {
@@ -2122,11 +2194,16 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
       d.parameters[n] = v->type;
       d.parameter_names[n] = v->name;
       d.parameter_offsets[n] = parameter_record(r, f, v->name);
-    } else {
+    } else if (tuple) {
       if (d.tuple_count == 64) {
         cdecl_fail(&d, "has too many tuple declarations");
       }
       d.tuples[d.tuple_count++] = v->type->record;
+    } else {
+      if (d.overload_count == 64) {
+        cdecl_fail(&d, "has too many overload declarations");
+      }
+      d.overloads[d.overload_count++] = v->type->record;
     }
   }
 
@@ -2145,7 +2222,8 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
     CVar *v = typedefs[i];
     const char *name = v->name;
     /* Dependent helper shapes stay inline under their export's binder. */
-    if (cdecl_parameters(&d, v->type, 0) || cdecl_tuple(&d, v->type)) {
+    if (cdecl_parameters(&d, v->type, 0) || cdecl_tuple(&d, v->type) ||
+        cdecl_overload(&d, v->type)) {
       continue;
     }
     if (cdecl_done(&d, name)) {
@@ -2295,18 +2373,11 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
     }
     uint32_t signature = cdecl_type(&d, t, var->line);
     uint64_t used = cdecl_parameters(&d, t, 0);
-    if (used) {
+    if (used && !cdecl_overload(&d, t)) {
       if (t->kind != C_FUNCTION) {
         cdecl_fail(&d, "type variables require an exported function signature");
       }
-      uint32_t parameters[64];
-      size_t count = 0;
-      for (size_t i = 0; i < d.parameter_count; i++) {
-        if (used & (UINT64_C(1) << i)) {
-          parameters[count++] = d.parameter_offsets[i];
-        }
-      }
-      signature = generic_record(r, parameters, count, signature);
+      signature = cdecl_bind(&d, t, signature);
     }
     decl_sign(&d.shim, e->name, signature);
   }
@@ -2371,6 +2442,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
   case ZX_TYPE_PARAMETER:
   case ZX_TYPE_TUPLE:
   case ZX_TYPE_GENERIC:
+  case ZX_TYPE_OVERLOAD:
     type_views_ts_type(runtime, at, out);
     return;
   case ZX_TYPE_SCALAR:
@@ -2609,6 +2681,7 @@ void type_records_merge(ZxProgram *p, ZxProgram *q,
       record[2 + record[1]] += base;
       /* fall through */
     case ZX_TYPE_TUPLE:
+    case ZX_TYPE_OVERLOAD:
     case ZX_TYPE_UNION:
       for (uint32_t i = 0; i < record[1]; i++) {
         record[2 + i] += base;
@@ -2721,6 +2794,7 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     t = frontend_primitive(r->f, TYPE_UNKNOWN);
     break;
   case ZX_TYPE_GENERIC:
+  case ZX_TYPE_OVERLOAD:
     t = read_generic(r, at);
     break;
   case ZX_TYPE_TUPLE: {

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Preserve ordered concrete and generic overloads in public descriptors and
+  saved-image imports. C99 `ZX_OVERLOAD` union declarations bind each signature
+  independently; editor views retain the same order and ref nullability.
+
 - Remove retired Lua table, pack, conversion and tail-request C99 intrinsics
   and declarations; compatibility modules implement them with neutral storage.
 

@@ -33,7 +33,7 @@ typedef struct {
   size_t refs_length, refs_capacity;
   uint32_t count, capacity;
   uint32_t *parameters, parameter_count;
-  int callable, any, literal, protocol, awaitable; /* Python stub import needs */
+  int callable, any, literal, protocol, awaitable, overload; /* Python imports */
 } Views;
 
 static void *grow(void *data, size_t count, size_t width) {
@@ -106,6 +106,9 @@ static void collect(Views *v, uint32_t at, int nested) {
     }
     return;
   }
+  case ZX_TYPE_OVERLOAD:
+    v->protocol = v->overload = 1;
+    /* fall through */
   case ZX_TYPE_TUPLE:
     for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
       collect(v, p->descriptors[at + 2 + k], 1);
@@ -302,6 +305,16 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
     ts_type(v, p->descriptors[at + 2 + count], out);
     return;
   }
+  case ZX_TYPE_OVERLOAD:
+    for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
+      if (k) {
+        fputs(" & ", out);
+      }
+      fputc('(', out);
+      ts_type(v, p->descriptors[at + 2 + k], out);
+      fputc(')', out);
+    }
+    return;
   case ZX_TYPE_SCALAR:
     switch (p->descriptors[at + 1]) {
     case 0: fputs("void", out); break;
@@ -329,7 +342,8 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
     int paren = element < p->descriptor_words &&
                 ((p->descriptors[element] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_UNION ||
                  (p->descriptors[element] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_FUNCTION ||
-                 (p->descriptors[element] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_GENERIC);
+                 (p->descriptors[element] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_GENERIC ||
+                 (p->descriptors[element] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_OVERLOAD);
     if (paren) {
       fputc('(', out);
     }
@@ -421,7 +435,8 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
       int fn_member =
           member < p->descriptor_words &&
           ((p->descriptors[member] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_FUNCTION ||
-           (p->descriptors[member] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_GENERIC);
+           (p->descriptors[member] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_GENERIC ||
+           (p->descriptors[member] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_OVERLOAD);
       if (fn_member) {
         /* A function-typed union member needs its own parentheses, or the
            trailing members read as its return type. */
@@ -715,6 +730,9 @@ static void py_type(Views *v, uint32_t at, FILE *out) {
   case ZX_TYPE_GENERIC:
     py_type(v, p->descriptors[at + 2 + p->descriptors[at + 1]], out);
     return;
+  case ZX_TYPE_OVERLOAD:
+    fprintf(out, "_Overload%u", at);
+    return;
   case ZX_TYPE_TUPLE:
     fputs("tuple[", out);
     if (!p->descriptors[at + 1]) {
@@ -865,6 +883,10 @@ void type_views_python(ZxRuntime *runtime, FILE *out) {
     }
     if (v.parameter_count) {
       fprintf(out, "%sTypeVar", first ? "" : ", ");
+      first = 0;
+    }
+    if (v.overload) {
+      fprintf(out, "%soverload", first ? "" : ", ");
     }
     fputc('\n', out);
   }
@@ -891,6 +913,40 @@ void type_views_python(ZxRuntime *runtime, FILE *out) {
       free(field);
       py_type(&v, p->descriptors[at2 + 1], out);
       fputc('\n', out);
+    }
+  }
+  for (uint32_t at = 0; at < p->descriptor_words; at++) {
+    if (!v.seen[at] ||
+        (p->descriptors[at] & TYPE_RECORD_TAG_MASK) != ZX_TYPE_OVERLOAD) {
+      continue;
+    }
+    fprintf(out, "\n\nclass _Overload%u(Protocol):\n", at);
+    for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
+      uint32_t fn = p->descriptors[at + 2 + k];
+      if ((p->descriptors[fn] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_GENERIC) {
+        fn = p->descriptors[fn + 2 + p->descriptors[fn + 1]];
+      }
+      if (count > 1) {
+        fputs("    @overload\n", out);
+      }
+      fputs("    def __call__(self", out);
+      uint32_t arity = p->descriptors[fn + 1];
+      uint32_t flags = p->descriptors[fn + 3 + arity];
+      uint32_t mask =
+          flags & ZX_TYPE_FN_PARAM_FLAGS ? p->descriptors[fn + 4 + arity] : 0;
+      for (uint32_t a = 0; a < arity; a++) {
+        fprintf(out, ", arg%u: ", a);
+        py_type(&v, p->descriptors[fn + 2 + a], out);
+        if (type_parameter_optional(mask, a)) {
+          fputs(" = ...", out);
+        }
+      }
+      if (flags & 2) {
+        fputs(", *args: Any", out);
+      }
+      fputs(") -> ", out);
+      py_type(&v, p->descriptors[fn + 2 + arity], out);
+      fputs(": ...\n", out);
     }
   }
   for (uint32_t at = 0; at < p->descriptor_words; at++) {
