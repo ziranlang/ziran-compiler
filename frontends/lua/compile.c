@@ -1,238 +1,183 @@
-/* Runtime compilation for load, loadstring, dofile and loadfile. Programs
-   that call them link the Lua lexer, parser and lowering; this file bridges
-   the compiler-side frontend onto a running runtime: it appends the new
-   functions and strings to the program and hands back a closure that the
-   interpreter runs. Syntax errors return nil plus Lua's "name:line: message
-   near 'token'" text instead of stopping the program. */
+/* Optional source-to-image service, using the command-line compiler's exact
+ * Lua frontend and ZX01 encoder. No source execution or caller mutation. */
 #include "lua.h"
-
+#include "../../codegen/emit.h"
+#include "../../../zx/heap.h"
+#include "../../../zx/opcodes.h"
 #include <setjmp.h>
 #include <stdarg.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* Each VM owns its incremental compiler. The immutable loader registration
-   roots its data even if a chunk replaces the public load function. */
-typedef struct {
-  struct FrontendStringPool pool;
-  char *message;
-} ChunkCompiler;
-
-static void dispose_compiler(void *data) {
-  ChunkCompiler *compiler = data;
-  free(compiler->pool.slots);
-  free(compiler->message);
-  free(compiler);
-}
-
-static const ZxClass compiler_class = {"chunk compiler", dispose_compiler, NULL};
-static const char loader_name[] = "lua.load";
-
-void zx_lua_register_compiler(ZxRuntime *r, ZxNative loader) {
-  ChunkCompiler *compiler = calloc(1, sizeof *compiler);
-  if (!compiler) {
-    zx_error("out of memory");
-  }
-  ZxValue state = zx_userdata(r, &compiler_class, compiler, zx_void());
-  zx_register_native_with_captures(r, loader_name, loader, &state, 1);
-}
-
-static ChunkCompiler *chunk_compiler(ZxRuntime *r) {
-  ZxValue loader = zx_native(r, zx_utf8(r, loader_name));
-  ChunkCompiler *compiler =
-      loader.heap->length == 1
-          ? zx_userdata_data(loader.heap->items[0], &compiler_class)
-          : NULL;
-  if (!compiler) {
-    zx_error("invalid chunk compiler registration");
-  }
-  return compiler;
-}
-
 _Noreturn void source_error(Source *s, size_t at, const char *format, ...) {
   size_t line = 1;
   for (size_t i = 0; i < at && i < s->length; i++) {
-    if (s->text[i] == '\n') {
-      line++;
-    }
+    line += s->text[i] == '\n';
   }
-  char detail[512];
+  char detail[512], message[1024];
   va_list args;
   va_start(args, format);
   vsnprintf(detail, sizeof detail, format, args);
   va_end(args);
-  char message[1024];
   snprintf(message, sizeof message, "%s:%zu: %s", s->path, line, detail);
-  size_t size = strlen(message) + 1;
-  s->arena->script_error = malloc(size);
+  s->arena->script_error = malloc(strlen(message) + 1);
   if (!s->arena->script_error) {
     zx_error("out of memory");
   }
-  memcpy(s->arena->script_error, message, size);
+  strcpy(s->arena->script_error, message);
   longjmp(*s->arena->script_syntax, 1);
 }
 
-static void *grow(void *data, size_t count, size_t width) {
-  if (count > SIZE_MAX / width) {
-    zx_error("source size overflow");
-  }
-  void *p = realloc(data, count ? count * width : width);
-  if (!p) {
-    zx_error("out of memory");
-  }
-  return p;
-}
-
-/* Lua's chunkid: @file keeps the path, =name keeps the rest, anything else
-   becomes [string "..."] built from the first line of the source. */
-static char *chunkid(Arena *arena, const char *name, const char *source,
-                     size_t length) {
-  char buffer[160];
+static char *chunkid(Arena *arena, const char *name, const char *text, size_t length) {
   if (name && (name[0] == '=' || name[0] == '@')) {
     return source_text(arena, name + 1, strlen(name + 1));
   }
-  size_t keep = 64;
-  if (name) {
-    keep = strlen(name);
-    if (keep > 120) {
-      keep = 120;
-    }
-    snprintf(buffer, sizeof buffer, "[string \"%.*s\"]", (int)keep, name);
-  } else {
-    size_t line = 0;
-    while (line < length && line < keep && source[line] != '\n') {
-      line++;
-    }
-    snprintf(buffer, sizeof buffer, "[string \"%.*s\"]", (int)line, source);
+  const char *value = name ? name : text;
+  size_t size = name ? strlen(name) : length;
+  size_t keep = size > 60 ? 60 : size, line = 0;
+  while (line < keep && value[line] != '\n') {
+    line++;
   }
+  char buffer[96];
+  snprintf(buffer, sizeof buffer, "[string \"%.*s%s\"]", (int)line, value,
+           line < size ? "..." : "");
   return source_text(arena, buffer, strlen(buffer));
 }
 
-/* Runtime chunks lower against the library module the image already carries:
-   every library read compiles to a GLOBAL_GET on that module's exports. The
-   compile-time flow loads modules/lua again, but at runtime the module is
-   already in the image, so match it by its full entry-name export set and
-   hand the frontend the module index and the entry slots. */
-static void resolve_library(Frontend *f, SourceModule *m) {
-  static const char *const names[] = LUA_LIBRARY_ENTRIES;
-  const size_t count = sizeof names / sizeof names[0];
-  ZxRuntime *r = f->runtime;
-  ZxProgram *p = &r->program;
-  SourceModule *library = source_alloc(&f->arena, sizeof *library);
-  Symbol *entries = source_alloc(&f->arena, count * sizeof *entries);
-  LuaModule *lua = m->lua;
-  int slots[LUA_LIB_COUNT];
-  for (uint32_t i = 0; i < p->module_count; i++) {
-    unsigned char found[LUA_LIB_COUNT] = {0};
-    for (size_t k = 0; k < count; k++) {
-      slots[k] = -1;
-    }
-    ZxModule *module = &p->modules[i];
-    for (uint32_t j = 0; j < module->export_count; j++) {
-      char *name = zx_to_utf8(r, p->strings[module->exports[j].name]);
-      for (size_t k = 0; k < count; k++) {
-        if (!found[k] && !strcmp(name, names[k])) {
-          found[k] = 1;
-          slots[k] = (int)module->exports[j].slot;
-          break;
-        }
-      }
-      free(name);
-    }
-    unsigned char complete = 1;
-    for (size_t k = 0; k < count; k++) {
-      if (!found[k]) {
-        complete = 0;
-        break;
-      }
-    }
-    if (complete) {
-      library->index = (int)i;
-      for (size_t k = 0; k < count; k++) {
-        entries[k].name = names[k];
-        entries[k].slot = slots[k];
-      }
-      lua->library = library;
-      for (size_t k = 0; k < count; k++) {
-        lua->entries[k] = &entries[k];
-      }
-      return;
-    }
-  }
-  zx_error("load requires the ziran/lua library module in the image");
+static void emit(CodeBuffer *buffer, ZxFunction *fn, unsigned op, const uint32_t *args,
+                 size_t count, int result, unsigned reg) {
+  append_instruction(buffer, fn, op, args, count, result, reg);
 }
 
-/* Keep the arena and module in the caller. Objects modified after setjmp
-   would have indeterminate values here after a parser or lowering failure. */
+static unsigned empty_initializer(Frontend *f, unsigned module) {
+  ZxProgram *p = &f->runtime->program;
+  unsigned index = p->function_count++;
+  p->functions = realloc(p->functions, p->function_count * sizeof *p->functions);
+  if (!p->functions) {
+    zx_error("out of memory");
+  }
+  ZxFunction *fn = &p->functions[index];
+  *fn = (ZxFunction){.module = module, .name = p->modules[module].id, .registers = 1};
+  CodeBuffer buffer = {0};
+  emit(&buffer, fn, ZX_OP_UNDEFINED, NULL, 0, 1, 0);
+  emit(&buffer, fn, ZX_OP_RETURN, (uint32_t[]){0}, 1, 0, 0);
+  return index;
+}
+
+static void library_stub(Frontend *f, SourceModule *m) {
+  static const char *const names[] = LUA_LIBRARY_ENTRIES;
+  ZxProgram *p = &f->runtime->program;
+  p->module_count = 2;
+  p->modules = calloc(p->module_count, sizeof *p->modules);
+  if (!p->modules) {
+    zx_error("out of memory");
+  }
+  ZxModule *stub = &p->modules[0];
+  stub->id = frontend_name(f, "@external/ziran/lua/lua");
+  stub->slots = stub->export_count = LUA_LIB_COUNT;
+  stub->exports = calloc(LUA_LIB_COUNT, sizeof *stub->exports);
+  stub->globals = calloc(stub->slots, sizeof *stub->globals);
+  p->modules[1].slots = 2;
+  p->modules[1].globals = calloc(2, sizeof *p->modules[1].globals);
+  if (!stub->exports || !stub->globals || !p->modules[1].globals) {
+    zx_error("out of memory");
+  }
+  SourceModule *library = source_alloc(&f->arena, sizeof *library);
+  Symbol *entries = source_alloc(&f->arena, LUA_LIB_COUNT * sizeof *entries);
+  LuaModule *lua = m->lua;
+  library->index = 0;
+  lua->library = library;
+  for (unsigned i = 0; i < LUA_LIB_COUNT; i++) {
+    stub->exports[i] = (ZxExport){frontend_name(f, names[i]), i, 255, UINT32_MAX};
+    entries[i].name = names[i];
+    entries[i].slot = (int)i;
+    lua->entries[i] = &entries[i];
+  }
+  stub->init = empty_initializer(f, 0);
+  p->modules[1].id = frontend_name(f, m->path);
+  p->root = 1;
+  p->entry = 0;
+  p->view = -1;
+  m->index = 1;
+}
+
+/* The initializer creates but never executes the chunk. Its caller supplies
+ * the environment through the closure's explicit capture cell after loading. */
+static void chunk_initializer(Frontend *f) {
+  ZxProgram *p = &f->runtime->program;
+  unsigned chunk = p->modules[1].init;
+  unsigned init = empty_initializer(f, 1);
+  ZxFunction *fn = &p->functions[init];
+  zx_dispose_function(fn);
+  *fn =
+      (ZxFunction){.module = 1, .name = p->modules[1].id, .registers = 3, .locals = 1};
+  CodeBuffer buffer = {0};
+  emit(&buffer, fn, ZX_OP_UNDEFINED, NULL, 0, 1, 0);
+  emit(&buffer, fn, ZX_OP_LOCAL_NEW, (uint32_t[]){0, 0}, 2, 0, 0);
+  emit(&buffer, fn, ZX_OP_CELL_LOCAL, (uint32_t[]){0}, 1, 1, 1);
+  emit(&buffer, fn, ZX_OP_CLOSURE, (uint32_t[]){chunk, 1}, 2, 1, 2);
+  emit(&buffer, fn, ZX_OP_GLOBAL_SET, (uint32_t[]){1, 0, 2}, 3, 0, 0);
+  emit(&buffer, fn, ZX_OP_RETURN, (uint32_t[]){0}, 1, 0, 0);
+  p->modules[1].init = init;
+}
+
 static int compile_chunk(Frontend *f, SourceModule *m) {
   jmp_buf failure;
   f->arena.script_syntax = &failure;
   if (setjmp(failure)) {
     return 0;
   }
-  ZxProgram *p = &f->runtime->program;
   m->lua = lua_parse(f, m, NULL);
-  resolve_library(f, m);
-  m->index = p->module_count++;
-  p->modules = grow(p->modules, p->module_count, sizeof *p->modules);
-  memset(&p->modules[m->index], 0, sizeof *p->modules);
-  p->modules[m->index].id = frontend_name(f, m->source.path);
+  library_stub(f, m);
   lua_lower(f, m, 1);
+  chunk_initializer(f);
   return 1;
 }
 
-/* Compiles SOURCE into the running program and returns the chunk closure.
-   On a syntax error this returns void and sets PROBLEM to Lua's message. */
-ZxValue zx_lua_compile(ZxRuntime *r, const char *text, size_t length, const char *name,
-                       const char **problem) {
-  *problem = NULL;
-  ChunkCompiler *compiler = chunk_compiler(r);
-  free(compiler->message);
-  compiler->message = NULL;
-  Frontend f = {.runtime = r, .string_pool = &compiler->pool};
-  SourceModule m;
-  memset(&m, 0, sizeof m);
-  char *display = chunkid(&f.arena, name, text, length);
-  m.path = display;
-  m.source.path = display;
-  m.source.text = source_text(&f.arena, text, length);
-  m.source.length = length;
-  m.source.arena = &f.arena;
+/* [verified ZX01 bytes, undefined], or [undefined, syntax diagnostic]. */
+static ZxValue compile_source(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                              size_t count) {
+  (void)self;
+  if (!count || args[0].type != ZX_STRING ||
+      (count > 1 && args[1].type != ZX_VOID && args[1].type != ZX_STRING)) {
+    zx_error("lua.compile expects source bytes and an optional chunk name");
+  }
+  size_t length = args[0].heap->length;
+  const char *text = zx_byte_view(r, args[0]);
+  if (!text) {
+    zx_error("lua.compile expects source bytes");
+  }
+  char *name = count > 1 && args[1].type == ZX_STRING ? zx_to_utf8(r, args[1]) : NULL;
+  ZxRuntime compiler = {0};
+  struct FrontendStringPool pool = {0};
+  Frontend f = {.runtime = &compiler, .string_pool = &pool};
+  SourceModule m = {0};
+  m.path = chunkid(&f.arena, name, text, length);
+  m.source = (Source){.path = m.path,
+                      .text = source_text(&f.arena, text, length),
+                      .length = length,
+                      .arena = &f.arena};
   f.modules = &m;
-  ZxProgram *p = &r->program;
-  uint32_t functions = p->function_count, modules = p->module_count,
-           strings = p->string_count;
-  if (!compile_chunk(&f, &m)) {
-    /* Lowering can also reject a chunk (e.g. a missing goto label). Do not
-       expose a half-built module with unallocated globals to the collector. */
-    while (p->function_count > functions) {
-      zx_dispose_function(&p->functions[--p->function_count]);
-    }
-    p->module_count = modules;
-    *problem = compiler->message = f.arena.script_error;
-    source_free(&f.arena);
-    if (p->string_count != strings) {
-      p->string_count = strings;
-      /* A binary append could bring the count back to its rejected value. */
-      free(compiler->pool.slots);
-      compiler->pool = (struct FrontendStringPool){0};
-    }
-    return zx_void();
+  ZxValue result[2] = {zx_void(), zx_void()};
+  if (compile_chunk(&f, &m)) {
+    CompilerImage image = zx_encode_graph(&compiler.program, &compiler, zx_void());
+    zx_raise_runtime(r);
+    result[0] = zx_byte_string(r, (const char *)image.data, image.length);
+    free(image.data);
+  } else {
+    result[1] = zx_utf8(r, f.arena.script_error);
   }
-  ZxModule *module = &p->modules[m.index];
-  module->globals = calloc(module->slots ? module->slots : 1, sizeof *module->globals);
-  if (!module->globals) {
-    zx_error("out of memory");
-  }
-  /* Runtime functions have no compiled code, so the interpreter must run
-     them even in ahead-of-time builds; compiled functions keep their code. */
-  r->interpreted = 1;
-  /* The chunk fills this cell with its environment at startup; setfenv
-     on the returned closure writes it. */
-  ZxValue env = zx_cell(r, zx_void());
-  ZxValue closure = zx_closure(r, module->init, &env, 1);
+  free(name);
+  free(pool.slots);
+  free(f.arena.script_error);
   source_free(&f.arena);
-  return closure;
+  zx_dispose(&compiler);
+  zx_raise_runtime(r);
+  return zx_array(r, result, 2);
+}
+
+void ziran_lua_compiler_register(ZxRuntime *r, void *platform) {
+  (void)platform;
+  zx_register_native(r, "lua.compile", compile_source);
 }

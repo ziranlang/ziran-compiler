@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "register": "ziran_lua_compiler_register",
+  "sources": [
+    "core/arena.c",
+    "core/strings.c",
+    "frontends/lua/lexer.c",
+    "frontends/lua/parser.c",
+    "frontends/lua/lower.c",
+    "frontends/lua/compile.c",
+    "codegen/zx01.c"
+  ]
+}

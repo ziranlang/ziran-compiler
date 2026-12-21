@@ -433,6 +433,42 @@ static void native_sources(Driver *d, const char *directory, ZxValue list,
   }
 }
 
+/* Compiler packages own their source inventory inside the compiler checkout.
+ * A native provider can select a published frontend package, never arbitrary
+ * SDK-relative source paths. The same inventory serves every build target. */
+static int compiler_package(Driver *d, ZxValue descriptor, const char *initializer,
+                            ZxValue collected, FILE *sources, int append_sources) {
+  ZxValue packages = get(d, descriptor, "compilerPackages");
+  if (packages.type == ZX_VOID) {
+    return 0;
+  }
+  if (packages.type != ZX_ARRAY || packages.heap->length != 1) {
+    zx_error("a native provider must select exactly one compiler package");
+  }
+  char *name = text(d, packages.heap->items[0], "compiler package");
+  if (!c_identifier(name)) {
+    zx_error("invalid compiler package name");
+  }
+  char *root = driver_path(d, d->root, "src/compiler");
+  char *frontend = driver_path(d, driver_path(d, root, "frontends"), name);
+  char *manifest = module_source(d, frontend, "runtime-package.json");
+  size_t length;
+  char *contents = driver_read(d, manifest, &length);
+  ZxValue package =
+      zx_json_parse(d->runtime, zx_utf8_bytes(d->runtime, contents, length), 0);
+  ZxValue format = get(d, package, "format");
+  if (format.type != ZX_NUMBER || format.number != 1 ||
+      strcmp(text(d, get(d, package, "register"), "compiler register"), initializer)) {
+    zx_error("invalid compiler package contract: %s", manifest);
+  }
+  ZxValue list = get(d, package, "sources");
+  if (list.type != ZX_ARRAY || !list.heap->length) {
+    zx_error("compiler package requires sources: %s", manifest);
+  }
+  native_sources(d, root, list, collected, sources, append_sources);
+  return 1;
+}
+
 /* Provider files are module-owned data mounted in that native namespace. */
 static int canonical_file_path(const char *path) {
   if (!*path || *path == '/' || strchr(path, '\\')) {
@@ -520,11 +556,13 @@ void driver_natives(Driver *d, const char *target, FILE *header, ZxValue initial
     }
     ZxValue shared = get(d, descriptor, "sources");
     ZxValue provider = get(d, descriptor, target);
+    int compiler = compiler_package(d, descriptor, initializer, module_sources, sources,
+                                    append_sources);
     if (shared.type != ZX_VOID && (shared.type != ZX_ARRAY || !shared.heap->length)) {
       zx_error("invalid shared native sources in %s", manifest);
     }
     if (provider.type != ZX_OBJECT &&
-        (provider.type != ZX_VOID || shared.type != ZX_ARRAY)) {
+        (provider.type != ZX_VOID || (shared.type != ZX_ARRAY && !compiler))) {
       zx_error("native module %s has no %s provider", name, target);
     }
     if (header) {

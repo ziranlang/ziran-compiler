@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Package the existing Lua frontend and shared ZX01 encoder as an optional
+  source-to-image service. Keep compilation isolated from the caller and
+  resolve the same scoped source inventory for native, web and Android.
+
 - Lower proven numeric Lua expressions and effect-free numeric-for arithmetic
   through the shared optimizer to ordinary ZX01 f64 operations. Preserve dynamic
   conversions and metamethod calls; keep mutable and captured locals unproven.

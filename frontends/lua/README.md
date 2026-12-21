@@ -4,8 +4,8 @@ The Lua host frontend builds independently into `libziran-lua.a`. It lexes,
 parses, resolves modules and lowers Lua sources and exports the `lua_*` entry
 points listed in `package.py`. It depends only on the neutral compiler core,
 codegen emitter and runtime headers, never on another frontend. `compile.c` is
-the incremental chunk compiler for `load`; it is not part of the host archive
-and the standalone check compiles it for syntax only.
+an optional source-to-ZX01 service for the compatibility module's loaders;
+it is not part of the host archive or the runner.
 
 Use this compiler checkout and its pinned SDK dependencies, with Git, Python
 3.12+, Make, a GNU11 C compiler, `ar` and `nm` available:
@@ -56,6 +56,23 @@ methods. Its saved-image output is compared with an independent Lua 5.1
 executable. Set `LUA_ORACLE` to that executable (default `lua5.1`) when running
 the package checks. The runtime-neutral `lua_removal.py` gate additionally
 checks native execution and clean missing-module/legacy-native failures.
+
+`runtime-package.json` owns the exact optional compiler source inventory:
+the same Lua lexer, parser and lowering, core allocation/string interning,
+and shared ZX01 encoder. A module native descriptor selects this package with
+`"compilerPackages": ["lua"]`; it cannot supply arbitrary SDK source paths.
+The common driver uses this inventory for Linux, Android and web providers.
+Static applications that never reach a loader do not link this service.
+
+The `lua.compile` binding accepts source bytes and an optional chunk name.
+It returns `[image_bytes, undefined]` or `[undefined, syntax_message]`. It
+uses a separate compilation program, never executes the source and never
+adds functions to the caller. The verified image exposes its chunk closure
+through root entry slot zero and declares its compatibility dependency as
+`@external/ziran/lua/lua`, with exports resolved by name by the image loader.
+The compatibility module supplies the closure's environment after loading.
+`tests/compiler/lua_compiler_package.py` in the SDK checks the compiler's
+wire output, caller isolation and syntax errors against a fresh `libzx.a`.
 
 Proven numeric `+`, `-`, `*`, `/` and unary minus lower to shared arithmetic
 operations. Proofs cover numeric literals, parenthesized numeric expressions
