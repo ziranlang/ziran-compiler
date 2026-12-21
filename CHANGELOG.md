@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Compare dynamic Lua operands directly when both values are numbers. Keep
+  string ordering, nil equality, metamethods and errors in the Lua module.
+
 - Read `UNIT_AT` directly from string storage in native code. Preserve index
   truncation, out-of-range NaN results, byte strings and type diagnostics.
 

@@ -48,3 +48,34 @@ assert(a ~= 1 and false ~= b and calls == 0)
 assert(a == b and calls == 1)
 local function value() calls = calls + 1 return 2 end
 assert(value() > 1 and 3 >= value() and calls == 3)
+
+-- The same comparison site must handle new operand types on every call.
+local function pair(x, y)
+  local eq = x == y
+  if x ~= y or x < y then assert(not eq) end
+  return eq, x ~= y, x < y, x <= y, x > y, x >= y
+end
+local eq, ne
+eq, ne, lt, le, gt, ge = pair(-0.0, 0)
+assert(eq and not ne and not lt and le and not gt and ge)
+eq, ne, lt, le, gt, ge = pair(1, 0/0)
+assert(ne and not (eq or lt or le or gt or ge))
+eq, ne, lt, le, gt, ge = pair("10", "2")
+assert(not eq and ne and lt and le and not gt and not ge)
+assert(not pcall(pair, 1, "2") and not pcall(pair, "1", 2))
+
+local order = ""
+local function operand(label, x)
+  order = order .. label
+  return x
+end
+local function before(x, y)
+  return operand("L", x) < operand("R", y)
+end
+assert(before(169, 172) and order == "LR")
+mt.__lt = function(x, y)
+  assert(rawequal(x, a) and rawequal(y, b))
+  order = order .. "M"
+  return true
+end
+assert(before(a, b) and order == "LRLRM")

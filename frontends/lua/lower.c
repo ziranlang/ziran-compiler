@@ -655,6 +655,20 @@ static uint32_t compare_numbers(Emit *e, int op, uint32_t a, uint32_t b) {
   return TEMP(e, TYPED_COMPARE, ZX01_F64, predicates[op], a, b);
 }
 
+static int nonnumeric_expression(const LuaNode *n) {
+  while (n->kind == LUA_PAREN) {
+    n = n->a;
+  }
+  return n->kind == LUA_NIL || n->kind == LUA_STRING || n->kind == LUA_TABLE ||
+         n->kind == LUA_FUNCTION || boolean_expression(n);
+}
+
+static void guard_number(Emit *e, Words *other, uint32_t value) {
+  uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE), value);
+  uint32_t numeric = compare_numbers(e, ZX_LUA_EQ, tag, number(e, ZX_NUMBER));
+  push(e, other, EMIT(e, BRANCH, numeric, 0));
+}
+
 static uint32_t comparison(Emit *e, LuaNode *n, int op) {
   uint32_t a = expression(e, n->a);
   uint32_t b = expression(e, n->b);
@@ -669,21 +683,28 @@ static uint32_t comparison(Emit *e, LuaNode *n, int op) {
       uint32_t same = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_SAME_VALUE), a, b);
       return compare_numbers(e, op, same, number(e, 1));
     }
-  } else if (left || right) {
-    /* Only unbox the dynamic operand on the numeric edge. Preserve the
-       module's operand order, metamethods and errors on the other edge. */
-    uint32_t result = fresh(e);
-    uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE), left ? b : a);
-    uint32_t numeric = compare_numbers(e, ZX_LUA_EQ, tag, number(e, ZX_NUMBER));
-    uint32_t other = EMIT(e, BRANCH, numeric, 0);
-    move(e, result, compare_numbers(e, op, a, b));
-    uint32_t done = jump(e);
-    patch(e, other, 1, here(e));
-    move(e, result, TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), number(e, op), a, b));
-    patch(e, done, 0, here(e));
-    return result;
   }
-  return TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), number(e, op), a, b);
+  if (nonnumeric_expression(n->a) || nonnumeric_expression(n->b)) {
+    return TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), number(e, op), a, b);
+  }
+
+  /* Evaluate both operands once before testing their tags. Only unbox on
+     the numeric edge. All other pairs retain the module's operand order,
+     nil and string equivalence, metamethods and diagnostics. */
+  Words other = {0};
+  uint32_t result = fresh(e);
+  if (!left) {
+    guard_number(e, &other, a);
+  }
+  if (!right) {
+    guard_number(e, &other, b);
+  }
+  move(e, result, compare_numbers(e, op, a, b));
+  uint32_t done = jump(e);
+  resolve_branches(e, &other, here(e));
+  move(e, result, TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), number(e, op), a, b));
+  patch(e, done, 0, here(e));
+  return result;
 }
 
 static int assigns_binding(const LuaNode *n, const LuaVar *var) {
