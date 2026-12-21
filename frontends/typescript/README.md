@@ -53,3 +53,5 @@ lookahead alongside division. `tests/default-properties.ts` checks constructor
 defaults and instance member types. `tests/reject/` records the diagnostic code
 required for each malformed escape or invalid parameter property use; package
 checks must reject every case before image generation.
+`tests/lookahead.tsx` covers nested JSX, fragments, raw slashes and regex escapes
+inside braced expressions without confusing tags with regex literals.

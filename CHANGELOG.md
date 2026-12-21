@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Keep JSX tags and text outside the regex lexical goal during TypeScript
+  lookahead, including nested ternaries, fragments and braced regex expressions.
+
 - Preserve field annotations when a generic C99 record is reused in return and
   argument types or across exports, including nullable ref values.
 

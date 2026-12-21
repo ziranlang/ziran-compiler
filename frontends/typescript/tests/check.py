@@ -23,7 +23,9 @@ FIXTURES = (("typescript-frontend", "tests/main.ts", recorded_output),
             ("typescript-escapes", "tests/escapes.ts",
              lambda package, output: (package / "tests/escapes.expected").read_text()),
             ("typescript-default-properties", "tests/default-properties.ts",
-             lambda package, output: (package / "tests/default-properties.expected").read_text()))
+             lambda package, output: (package / "tests/default-properties.expected").read_text()),
+            ("typescript-jsx-lookahead", "tests/lookahead.tsx",
+             lambda package, output: (package / "tests/lookahead.expected").read_text()))
 
 
 def tools():

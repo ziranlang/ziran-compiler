@@ -520,10 +520,74 @@ static Node *function(Parser *p, int declaration, int is_async) {
 }
 
 static Node *regexp_literal(Parser *p);
+static int generic_ahead(Lexer l, int arrow);
+static void expression_ahead(Lexer *l, int *operand);
+static void template_ahead(Lexer *l, unsigned depth);
+
+/* JSX has raw text and tag delimiters, with JavaScript lexical goals only
+ * inside braced expressions. Neither closing tags nor text slashes are regexps. */
+static void jsx_ahead(Lexer *l) {
+  Source *s = l->source;
+  size_t i = l->token.start;
+  unsigned elements = 0;
+  int tag = 0, closing = 0;
+  while (i < s->length) {
+    char c = s->text[i++];
+    if (c == '<' && !tag) {
+      tag = 1;
+      closing = i < s->length && s->text[i] == '/';
+      if (!closing && ++elements > 512) {
+        source_error(s, i - 1, "JSX nesting too deep");
+      }
+    } else if (tag && (c == '\'' || c == '"')) {
+      while (i < s->length && s->text[i] != c) {
+        i++;
+      }
+      i += i < s->length;
+    } else if (c == '{') {
+      l->at = i;
+      lex_next(l);
+      unsigned braces = 1;
+      int operand = 1;
+      while (l->token.kind != TOK_END) {
+        if (token_is(l, "`")) {
+          template_ahead(l, 1);
+          operand = 0;
+          continue;
+        }
+        if (token_is(l, "{")) {
+          braces++;
+        } else if (token_is(l, "}") && !--braces) {
+          break;
+        }
+        expression_ahead(l, &operand);
+      }
+      i = l->token.end;
+    } else if (tag && c == '>') {
+      if (closing || (i >= 2 && s->text[i - 2] == '/')) {
+        elements--;
+      }
+      tag = 0;
+      if (!elements) {
+        l->at = i;
+        lex_next(l);
+        return;
+      }
+    }
+  }
+  source_error(s, l->token.start, "unterminated JSX element");
+}
 
 /* Lookahead must use the same lexical goal as expression parsing. Pattern
  * escapes and delimiters are not ordinary identifier or punctuation tokens. */
 static void expression_ahead(Lexer *l, int *operand) {
+  const char *extension = strrchr(l->source->path, '.');
+  if (*operand == 1 && token_is(l, "<") && !(extension && !strcmp(extension, ".ts")) &&
+      !generic_ahead(*l, 1)) {
+    jsx_ahead(l);
+    *operand = 0;
+    return;
+  }
   if (*operand == 1 && (token_is(l, "/") || token_is(l, "/="))) {
     Parser pattern = {.lex = *l};
     regexp_literal(&pattern);
