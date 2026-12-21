@@ -238,6 +238,7 @@ typedef struct {
   Symbol *entries[LUA_LIB_COUNT];
   Symbol *facility;
   Symbol *bootstrap;
+  int closed_environment, needs_string, needs_math;
   /* The linked standard library families and their open exports. Runtime
      chunks link none: the program that loads them already opened all. */
   SourceModule *families[LUA_FAMILY_COUNT];

@@ -935,6 +935,42 @@ static int value_machinery(const char *op, unsigned *id) {
 
 /* These operations expose ZX values to portable C without a provider ABI.
  * The opcodes and builtins are shared by the native and browser runners. */
+/* Only compiler intrinsics that construct values qualify. Unknown calls,
+ * variable/property reads and conversions that can invoke user code do not. */
+static int pure_export_value(CExpr *x) {
+  switch (x->kind) {
+  case CX_INT:
+  case CX_FLOAT:
+  case CX_STRING:
+    return 1;
+  case CX_CAST:
+    return c99_is_arithmetic(x->type) && c99_is_arithmetic(x->a->type) &&
+           pure_export_value(x->a);
+  case CX_NAME:
+    return ((CVar *)x->cast)->type->kind == C_FUNCTION;
+  case CX_CALL: {
+    if (x->a->kind != CX_NAME) {
+      return 0;
+    }
+    const char *name = x->a->text;
+    if (strcmp(name, "__zxv_callback") && strcmp(name, "__zxv_bind") &&
+        strcmp(name, "__zxv_bind_method") && strcmp(name, "__zxv_number") &&
+        strcmp(name, "__zxv_boolean") && strcmp(name, "__zxv_undefined") &&
+        strcmp(name, "__zxv_null")) {
+      return 0;
+    }
+    for (CExpr *arg = x->args; arg; arg = arg->next) {
+      if (!pure_export_value(arg)) {
+        return 0;
+      }
+    }
+    return 1;
+  }
+  default:
+    return 0;
+  }
+}
+
 static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   const char *op = name + 6;
   if (!strcmp(op, "export") || !strcmp(op, "types") || !strcmp(op, "type_source") ||
@@ -944,8 +980,15 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                 "zxv_%s must be a direct statement in zx_module_init", op);
     }
     if (!strcmp(op, "export")) {
+      uint32_t first = here(e);
       uint32_t value = expression(e, expr->args->next);
       EMIT(e, GLOBAL_SET, (uint32_t)e->module->index, (uint32_t)expr->integer, value);
+      if (pure_export_value(expr->args->next)) {
+        SourceInitializer *span = source_alloc(&e->frontend->arena, sizeof *span);
+        *span = (SourceInitializer){e->index, first, here(e), (uint32_t)expr->integer,
+                                    e->module->initializers};
+        e->module->initializers = span;
+      }
     }
     return undefined_value(e);
   }
@@ -3022,6 +3065,12 @@ static void linear_prologue(Emit *e) {
     at += body[i].op == ZX_OP_RETURN && size ? 2 : 1;
   }
   map[length] = at;
+  for (SourceInitializer *span = e->module->initializers; span; span = span->next) {
+    if (span->function == e->index) {
+      span->first = map[span->first];
+      span->end = map[span->end];
+    }
+  }
   for (uint32_t i = 0; i < length; i++) {
     ZxInstruction *op = &body[i];
     if (op->op == ZX_OP_RETURN && size) {

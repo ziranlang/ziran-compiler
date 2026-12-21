@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Trace pure C99 export construction only when its global slot is demanded,
+  preserving effectful initializers and native/service callback roots. Find C
+  declaration prefixes after the initializer guard instead of counting its
+  instructions. Omit unobservable Lua bootstrap families for closed roots and
+  retain math for dynamic environments and host hooks.
+
 - Read native string and plain array lengths directly across a receiver
   copy. Use ZX01 operand roles to preserve live keys and keep branch targets
   and dynamic property reads intact.

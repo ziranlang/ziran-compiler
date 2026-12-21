@@ -54,6 +54,7 @@ typedef struct LiteralInit {
 typedef struct {
   int local, effect, live, dirty, c, early_init;
   LiteralInit *literals;
+  SourceInitializer *initializers;
   const char *package;
   uint32_t *target_slots, target;
   unsigned char *slots, *pairs, *callbacks;
@@ -64,6 +65,7 @@ typedef struct {
   ZxProgram *program;
   Module *modules;
   unsigned char *live, *services;
+  unsigned char **omitted;
   uint32_t *queue, end;
   int external;
 } Link;
@@ -241,9 +243,13 @@ static void analyze_init(Link *link, uint32_t index, uint32_t c_init) {
   m->c = c;
   uint32_t *uses = source_alloc(arena, fn->registers * sizeof *uses);
   unsigned char *target = source_alloc(arena, fn->length);
+  uint32_t declarations = UINT32_MAX;
   for (uint32_t i = 0; i < fn->length; i++) {
     ZxInstruction op = fn->code[i];
     if (op.op == ZX_OP_JUMP || op.op == ZX_OP_BRANCH) {
+      if (c && declarations == UINT32_MAX && op.op == ZX_OP_BRANCH) {
+        declarations = i + 1;
+      }
       uint32_t dest = op.args[op.op == ZX_OP_BRANCH];
       if (dest >= fn->length) {
         zx_error("invalid initializer jump");
@@ -267,6 +273,11 @@ static void analyze_init(Link *link, uint32_t index, uint32_t c_init) {
   }
   int prefix = c;
   for (uint32_t i = 0; i < fn->length; i++) {
+    /* The typed guard can take several instructions. Its branch starts the
+     * generated declaration prefix; an instruction count is not an ABI. */
+    if (c && i < declarations) {
+      continue;
+    }
     if (m->pairs[i]) {
       continue;
     }
@@ -277,15 +288,13 @@ static void analyze_init(Link *link, uint32_t index, uint32_t c_init) {
       if (set.op == ZX_OP_GLOBAL_SET && set.args[0] == index &&
           set.args[1] < p->modules[index].slots && set.args[2] == reg &&
           reg < fn->registers &&
-          ((prefix && i >= 3 && op.op == ZX_OP_CLOSURE) || (!c && uses[reg] == 2))) {
+          ((prefix && op.op == ZX_OP_CLOSURE) || (!c && uses[reg] == 2))) {
         m->pairs[i] = 1;
         i++;
         continue;
       }
     }
-    if (i >= 3) {
-      prefix = 0;
-    }
+    prefix = 0;
     if (!c && op.op != ZX_OP_UNDEFINED && op.op != ZX_OP_RETURN &&
         op.op != ZX_OP_LINE) {
       m->effect = 1;
@@ -299,6 +308,7 @@ static void mark_function(Link *link, uint32_t function) {
   }
   if (!link->live[function]) {
     link->live[function] = 1;
+    link->modules[link->program->functions[function].module].dirty = 1;
     link->queue[link->end++] = function;
   }
 }
@@ -363,7 +373,20 @@ static void mark_service(Link *link, uint32_t id) {
 }
 
 static void trace_op(Link *link, ZxInstruction op) {
-  if (op.op == ZX_OP_SERVICE || op.op == ZX_OP_VALUE_SERVICE) {
+  if (op.op == ZX_OP_NATIVE) {
+    /* Arbitrary host code can look up exports by name through zx_export. */
+    for (uint32_t i = 0; i < link->program->module_count; i++) {
+      Module *m = &link->modules[i];
+      ZxModule *module = &link->program->modules[i];
+      if (!m->c || m->target_slots) {
+        continue;
+      }
+      for (uint32_t j = 0; j < module->export_count; j++) {
+        m->slots[module->exports[j].slot] = 1;
+      }
+      m->dirty = 1;
+    }
+  } else if (op.op == ZX_OP_SERVICE || op.op == ZX_OP_VALUE_SERVICE) {
     mark_service(link, op.args[1]);
   } else if (op.op == ZX_OP_CLOSURE || op.op == ZX_OP_DIRECT) {
     mark_function(link, op.args[1]);
@@ -415,6 +438,9 @@ static void trace(Link *link, int library) {
       Module *m = &link->modules[fn->module];
       int init = id == p->modules[fn->module].init;
       for (uint32_t j = 0; j < fn->length; j++) {
+        if (link->omitted[id] && link->omitted[id][j]) {
+          continue;
+        }
         if (init && m->pairs[j]) {
           j += m->pairs[j] == 1;
         } else {
@@ -430,6 +456,17 @@ static void trace(Link *link, int library) {
       }
       m->dirty = 0;
       pending = 1;
+      for (SourceInitializer *span = m->initializers; span; span = span->next) {
+        unsigned char *omitted = link->omitted[span->function];
+        if (link->live[span->function] && m->slots[span->slot] &&
+            omitted[span->first]) {
+          memset(omitted + span->first, 0, span->end - span->first);
+          ZxFunction *body = &p->functions[span->function];
+          for (uint32_t j = span->first; j < span->end; j++) {
+            trace_op(link, body->code[j]);
+          }
+        }
+      }
       ZxFunction *fn = &p->functions[p->modules[i].init];
       for (LiteralInit *span = m->literals; span; span = span->next) {
         if (m->pairs[span->first] && m->slots[fn->code[span->store].args[1]]) {
@@ -782,6 +819,9 @@ static void compact(Link *link, int library) {
       zx_dispose_function(fn);
       continue;
     }
+    if (link->omitted[i]) {
+      trim_init(arena, fn, link->omitted[i]);
+    }
     if (!library && !link->external && link->modules[fn->module].c &&
         p->modules[linked_index(modules, fn->module)].init != i) {
       uint32_t body = bodies[fn->name];
@@ -911,6 +951,8 @@ void frontend_link(Frontend *f, int flags) {
                .external = external,
                .modules = source_alloc(&f->arena, p->module_count * sizeof(Module)),
                .live = source_alloc(&f->arena, p->function_count),
+               .omitted =
+                   source_alloc(&f->arena, p->function_count * sizeof(unsigned char *)),
                .queue = source_alloc(&f->arena, p->function_count * sizeof(uint32_t))};
   resolve_packages(&link);
   if (external) {
@@ -926,6 +968,23 @@ void frontend_link(Frontend *f, int flags) {
     m->slots = source_alloc(&f->arena, p->modules[i].slots);
     m->callbacks = source_alloc(&f->arena, p->modules[i].export_count);
     analyze_init(&link, i, c_init);
+  }
+  for (SourceModule *source = f->modules; source; source = source->next) {
+    if (source->index < 0 || link.modules[source->index].target_slots) {
+      continue;
+    }
+    link.modules[source->index].initializers = source->initializers;
+    for (SourceInitializer *span = source->initializers; span; span = span->next) {
+      ZxFunction *fn = &p->functions[span->function];
+      if (span->first >= span->end || span->end > fn->length ||
+          span->slot >= p->modules[source->index].slots) {
+        zx_error("invalid compiler initializer range");
+      }
+      if (!link.omitted[span->function]) {
+        link.omitted[span->function] = source_alloc(&f->arena, fn->length);
+      }
+      memset(link.omitted[span->function] + span->first, 2, span->end - span->first);
+    }
   }
   // Script entries and dynamic imports are looked up by name at runtime.
   // Keep their namespace exports even without static instruction references.

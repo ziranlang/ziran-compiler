@@ -185,8 +185,8 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
 
 /* The standard library families, indexed by LuaFamily, like Python's
    dependency table: a module links a family's source only when it names
-   one of the globals the family defines. Every module links the string
-   family, because every string reaches it through its metatable. */
+   one of the globals the family defines. Keep the string family unless a
+   closed root cannot expose a string or a string indexing operation. */
 static const char *const bit_globals[] = {"bit", NULL};
 static const char *const io_globals[] = {"io", NULL};
 static const char *const os_globals[] = {"os", NULL};
@@ -239,7 +239,39 @@ static int reaches_globals(LuaModule *lua) {
   return require >= 0 && lua->globals[require].references > resolved;
 }
 
+/* Only a root chunk without calls, globals or nested functions can keep an
+ * unobservable private environment. Imported chunks retain the shared state. */
+static int closed_body(const LuaNode *node, int *strings) {
+  for (; node; node = node->next) {
+    switch (node->kind) {
+    case LUA_FUNCTION:
+    case LUA_LOCAL_FUNCTION:
+    case LUA_CALL:
+    case LUA_METHOD:
+    case LUA_REQUIRE:
+    case LUA_GLOBAL:
+      return 0;
+    case LUA_STRING:
+    case LUA_INDEX:
+      *strings = 1;
+      break;
+    }
+    if (!closed_body(node->a, strings) || !closed_body(node->b, strings) ||
+        !closed_body(node->c, strings) || !closed_body(node->d, strings) ||
+        !closed_body(node->list, strings)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static int names_family(LuaModule *lua, size_t family) {
+  if (lua->closed_environment && family == LUA_FAMILY_BASE) {
+    return 0;
+  }
+  if (lua->closed_environment && family == LUA_FAMILY_STRING) {
+    return lua->needs_string;
+  }
   if (!families[family].globals) {
     return 1;
   }
@@ -270,27 +302,39 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
 }
 
 LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
-  if (f->modules == m && !m->next) {
+  int root = f->modules == m && !m->next;
+  if (root) {
     const char *slash = strrchr(m->path, '/');
     size_t dir = slash ? (size_t)(slash - m->path) + 1 : 0;
     char *conf = source_alloc(&f->arena, dir + 9);
     memcpy(conf, m->path, dir);
     strcpy(conf + dir, "conf.lua");
     if (strcmp(conf, m->path) && existing_file(f, conf)) {
+      root = 0;
       frontend_load_path(f, conf, 1);
     }
   }
   LuaModule *lua = lua_parse(f, m, resolve_module);
+  lua->closed_environment =
+      root && !lua->global_count && closed_body(lua->chunk->body, &lua->needs_string);
+  lua->needs_math = reaches_globals(lua) || global_index(lua, "math") >= 0;
   load_library(f, lua, m);
   load_families(f, lua,
                 f->compiler_root && *f->compiler_root ? f->compiler_root
                                                       : getenv("ZIRAN_ROOT"));
-  lua->bootstrap = frontend_find(lua->families[LUA_FAMILY_BASE]->scope, "globals", 0);
-  if (!lua->bootstrap) {
+  if (lua->families[LUA_FAMILY_BASE]) {
+    lua->bootstrap = frontend_find(lua->families[LUA_FAMILY_BASE]->scope, "globals", 0);
+  }
+  if (!lua->closed_environment && !lua->bootstrap) {
     source_error(&m->source, 0, "the ziran/lua base module has no globals entry");
   }
   for (size_t i = 0; i < lua->global_count; i++) {
     resolve_global(f, &lua->globals[i]);
+    /* Host entry points receive the environment and can observe its math
+       binding without a Lua source reference. */
+    if (lua->globals[i].open || lua->globals[i].run) {
+      lua->needs_math = 1;
+    }
   }
   return lua;
 }

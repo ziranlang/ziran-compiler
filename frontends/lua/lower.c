@@ -1432,23 +1432,6 @@ static void global_modules(Emit *e, LuaModule *lua, int after) {
   }
 }
 
-/* Referencing load, loadfile, loadstring or dofile links the Lua frontend:
-   native.json selects its sources when these natives appear in a program. */
-static const char *const loaders[][2] = {{"dofile", "lua.dofile"},
-                                         {"load", "lua.load"},
-                                         {"loadfile", "lua.loadfile"},
-                                         {"loadstring", "lua.loadstring"}};
-
-static void load_references(Emit *e, LuaModule *lua) {
-  for (size_t i = 0; i < lua->global_count; i++) {
-    for (size_t j = 0; j < sizeof loaders / sizeof loaders[0]; j++) {
-      if (!strcmp(lua->globals[i].name, loaders[j][0])) {
-        TEMP(e, NATIVE, name_index(e, loaders[j][1]));
-      }
-    }
-  }
-}
-
 void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
   LuaModule *lua = m->lua;
   ZxProgram *p = &f->runtime->program;
@@ -1483,6 +1466,8 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
   uint32_t provided = TEMP(&e, CAPTURE_GET, 0);
   if (runtime_chunk) {
     e.environment = provided;
+  } else if (lua->closed_environment) {
+    e.environment = TEMP(&e, CALL, entry(&e, LUA_LIB_TABLE), number(&e, 0));
   } else {
     uint32_t base =
         TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[LUA_FAMILY_BASE]->index,
@@ -1495,10 +1480,10 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
      through its export, passing its environment and the pre-open capture.
      Provided environments reuse verbatim (no binding), the first setup binds
      math once and records package.loaded, and no later chunk re-binds after
-     user deletions. Dynamic _G/rawget/_ENV reachability needs no source
-     reference, so the call runs unconditionally. The facility name stays
+     user deletions. Dynamic global access retains the facility even without
+     a direct math reference. The facility name stays
      frontend-owned and resolves through generic module export handling. */
-  if (!runtime_chunk) {
+  if (!runtime_chunk && lua->needs_math) {
     TEMP(&e, CALL, named_entry(&e), e.environment, provided);
   }
   /* Each standard library family the frontend linked for this module binds
@@ -1511,7 +1496,6 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
       TEMP(&e, CALL, open, e.environment, provided);
     }
   }
-  load_references(&e, lua);
   global_modules(&e, lua, 0);
   prologue(&e);
   for (LuaNode *n = lua->chunk->body; n; n = n->next) {

@@ -350,7 +350,15 @@ typedef struct ReceiverImport {
   struct ReceiverImport *next;
 } ReceiverImport;
 
+/* Compiler-only ranges: constructing an unused exported value has no effects.
+ * The linker keeps demanded ranges in place, preserving initializer order. */
+typedef struct SourceInitializer {
+  uint32_t function, first, end, slot;
+  struct SourceInitializer *next;
+} SourceInitializer;
+
 struct SourceModule {
+  SourceInitializer *initializers;
   Scope *type_exports;
   Scope *signature_types;
   Source source;
