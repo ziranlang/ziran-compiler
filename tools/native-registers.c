@@ -3,6 +3,11 @@
 #include "../codegen/native/llvm.c"
 #include <assert.h>
 
+/* The emitter test supplies its host stream; production uses the provider. */
+FILE *host_tmpfile(void) {
+  return tmpfile();
+}
+
 void zx_error(const char *format, ...) {
   va_list args;
   va_start(args, format);
@@ -54,6 +59,34 @@ static void check_same(ZxFunction *f, int fused) {
   /* Equal-length strings beyond the short span still use the builtin. */
   assert(strstr(ir, "call void @zx_op_CALL("));
   free(ir);
+}
+
+static void check_outline(void) {
+  enum { count = 2304 };
+
+  ZxInstruction *code = calloc(count + 2, sizeof *code);
+  assert(code);
+  uint32_t move[] = {0, 1}, ret[] = {0}, back[] = {0};
+  for (unsigned i = 0; i < count; i++) {
+    code[i] = (ZxInstruction){ZX_OP_MOVE, 2, move};
+  }
+  code[count] = (ZxInstruction){ZX_OP_RETURN, 1, ret};
+  ZxFunction f = {.code = code, .length = count + 1, .registers = 2};
+  for (unsigned loop = 0; loop < 2; loop++) {
+    char *ir = NULL;
+    size_t size = 0;
+    FILE *stream = open_memstream(&ir, &size);
+    assert(stream);
+    body(stream, &f, 9, 0, 1, NULL);
+    assert(!fclose(stream));
+    assert((strstr(ir, "define internal void @zx_init_9_") != NULL) == !loop);
+    assert(!strstr(ir, "optnone") && !strstr(ir, "optsize"));
+    free(ir);
+    code[count] = (ZxInstruction){ZX_OP_JUMP, 1, back};
+    code[count + 1] = (ZxInstruction){ZX_OP_RETURN, 1, ret};
+    f.length = count + 2;
+  }
+  free(code);
 }
 
 static void check_same_operands(void) {
@@ -232,6 +265,7 @@ int main(void) {
   unsigned budget = 2;
   assert(!dead_on_paths(&f, 3, 1, &budget));
   check_same_operands();
+  check_outline();
   check_length_operands();
   check_length_builtin();
   puts("PASS native register liveness, tag conversion, byte strings and storage "

@@ -1,6 +1,7 @@
 /* Emit target-independent LLVM IR from the verified, reopened ZX graph.
  * Each body has its own CFG. Keep target ABI details in zx/compiled.c. */
 #include "native_emit.h"
+#include "../../../platform/files.h"
 #include "../../../zx/heap.h"
 #include "../../../zx/i32.h"
 #include "../../../zx/typed.h"
@@ -3179,6 +3180,43 @@ static void typed_entry(FILE *out, const ZxFunction *f, uint32_t id) {
           tag, payload);
 }
 
+/* Bound straight-line initialization without changing the ZX graph. Keep
+ * control flow, loop bodies and invocation scratch in the original body. */
+static int outline_operation(const ZxInstruction *op) {
+  switch (op->op) {
+  case ZX_OP_LINE:
+  case ZX_OP_NUMBER:
+  case ZX_OP_BOOLEAN:
+  case ZX_OP_NULL:
+  case ZX_OP_UNDEFINED:
+  case ZX_OP_MOVE:
+  case ZX_OP_I32:
+  case ZX_OP_TYPED_CONST:
+  case ZX_OP_TYPED:
+  case ZX_OP_TYPED_COMPARE:
+  case ZX_OP_TYPED_CONVERT:
+  case ZX_OP_TYPED_SELECT:
+  case ZX_OP_TYPED_LOAD:
+  case ZX_OP_TYPED_STORE:
+  case ZX_OP_TYPED_MEMORY:
+  case ZX_OP_STRING:
+  case ZX_OP_GLOBAL_GET:
+  case ZX_OP_GLOBAL_SET:
+  case ZX_OP_CLOSURE:
+  case ZX_OP_CLEAR:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+/* Frame-content facts survive a helper call; LLVM SSA names do not. */
+static void forget_ssa(Emitter *e) {
+  for (uint32_t r = 0; r < e->f->registers; r++) {
+    e->facts[r].has_i32 = 0;
+  }
+}
+
 static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int exported,
                 const NativeCalls *calls) {
   uint32_t *operand_ops = calloc(f->length ? f->length : 1, sizeof *operand_ops);
@@ -3186,6 +3224,10 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
   unsigned char *boxed = calloc(f->locals ? f->locals : 1, 1);
   RegFact *facts = calloc(f->registers ? f->registers : 1, sizeof *facts);
   if (!label || !boxed || !facts || !operand_ops) {
+    zx_error("out of memory");
+  }
+  uint32_t *loop_end = calloc((size_t)f->length + 1, sizeof *loop_end);
+  if (!loop_end) {
     zx_error("out of memory");
   }
   int has_set = 0;
@@ -3207,6 +3249,9 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
         zx_error("bad native jump");
       }
       label[target] = 1;
+      if (target <= i && loop_end[target] < i + 1) {
+        loop_end[target] = i + 1;
+      }
     }
     if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH || op->op == ZX_OP_RETURN) {
       label[i + 1] = 1;
@@ -3217,11 +3262,10 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
           "%%locals, i32 %%argc) %s "
           "{\nentry:\n",
           exported ? "" : "internal ", id,
-          f->length > 16384   ? "noinline optnone"
-          : f->length >= 8192 ? "noinline optsize"
-          : heat > 0          ? "hot"
-          : heat < 0          ? "cold"
-                              : "");
+          f->length >= 8192 ? "noinline"
+          : heat > 0        ? "hot"
+          : heat < 0        ? "cold"
+                            : "");
   if (has_set) {
     /* One local shared by disjoint pairs. LLVM promotes it to SSA across
        arithmetic guards, with null on every exit that ran the runtime. */
@@ -3265,9 +3309,50 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
   RegisterFlow flow = register_flow(f, label, calls);
   int terminated = 0;
   uint32_t typed_end = 0;
+  FILE *root = out, *parts = NULL;
+  uint32_t run_end = 0, part_end = 0, loop_until = 0, checked_until = 0;
   for (uint32_t i = 0; i < f->length; i++) {
     const ZxInstruction *op = f->code + i;
     const uint32_t *a = op->args;
+    if (parts && out == parts && i == part_end) {
+      flush_line(&e);
+      fputs("  ret void\n}\n", out);
+      out = e.out = root;
+      forget_ssa(&e);
+    }
+    if (loop_end[i] > loop_until) {
+      loop_until = loop_end[i];
+    }
+    if (!has_set && !label[i] && i >= loop_until && i >= checked_until &&
+        outline_operation(op)) {
+      uint32_t end = i;
+      while (end < f->length && (end == i || !label[end]) && !loop_end[end] &&
+             outline_operation(f->code + end)) {
+        end++;
+      }
+      run_end = end - i >= 2048 ? end : i;
+      checked_until = end;
+    }
+    if (out == root && i < run_end) {
+      flush_line(&e);
+      forget_ssa(&e);
+      if (!parts) {
+        parts = host_tmpfile();
+        if (!parts) {
+          zx_error("cannot buffer native initialization helpers");
+        }
+      }
+      part_end = run_end - i > 512 ? i + 512 : run_end;
+      fprintf(root,
+              "  call void @zx_init_%u_%u(ptr %%ctx, ptr %%regs, ptr %%args, "
+              "ptr %%locals, i32 %%argc)\n",
+              id, i);
+      out = e.out = parts;
+      fprintf(out,
+              "define internal void @zx_init_%u_%u(ptr %%ctx, ptr %%regs, "
+              "ptr %%args, ptr %%locals, i32 %%argc) noinline {\nentry:\n",
+              id, i);
+    }
     /* Keep typed loops in generated code. Replaying their arithmetic through
        the host's scalar trace dispatch can cost much more than the loop itself.
        A one-past index covers nested loops without rescanning each backedge. */
@@ -3682,7 +3767,24 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
     fputs("  call void @zx_ir_missing_return()\n  unreachable\n", out);
   }
   fputs("}\n", out);
+  if (parts) {
+    if (fflush(parts) || fseek(parts, 0, SEEK_SET)) {
+      zx_error("cannot rewind native initialization helpers");
+    }
+    char buffer[8192];
+    size_t n;
+    while ((n = fread(buffer, 1, sizeof buffer, parts))) {
+      if (fwrite(buffer, 1, n, root) != n) {
+        zx_error("cannot write native initialization helpers");
+      }
+    }
+    if (ferror(parts)) {
+      zx_error("cannot read native initialization helpers");
+    }
+    fclose(parts);
+  }
   emit_operands(&e);
+  free(loop_end);
   free(flow.entry);
   free(flow.storage);
   free(operand_ops);

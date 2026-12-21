@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Bound long straight-line native initialization with fully optimized helpers,
+  preserving ZX image identity and keeping loops inline. ARMv7 compile median
+  for the mixed-data fixture falls from 5.78 s to 1.02 s; cover frame aliases
+  and loop exclusion in the native emitter tests.
+
 - Make the C value API language-neutral for strings: zxv_length lowers to
   LENGTH_OF, zxv_concat and every zx_join step to JOIN, zxv_char to
   UNIT_STRING and zxv_char_code to UNIT_AT. A C number passed to zx_join is a
