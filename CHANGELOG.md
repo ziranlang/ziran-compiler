@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Emit C callback helpers and private function wrappers only when referenced.
+  Check both branches of constant integer conditions and retain entry labels.
+  Select a smaller formatter when all reachable `printf` calls allow it.
+
 - Split automatic cache maintenance into resumable scans. Let readers run
   during enumeration and recheck each deletion under an exclusive lease.
 
@@ -9,7 +13,7 @@
   builtin loads when every path through a short branch discards them.
   Keep loads when either branch reads the value or a loop obscures its use.
 
-- Emit compact, length-prefixed ZX01 functions through the shared encoder.
+- Emit length-prefixed ZX01 functions through the shared encoder.
   Inspect logical operands and exact instruction spans. Elide unused entry
   values in functions that never read undefined.
 

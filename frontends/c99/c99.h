@@ -309,7 +309,8 @@ struct CFn {
      match. Otherwise index holds an adapter that calls typed_index. */
   int typed;
   uint32_t typed_index;
-  int reached; /* a root or a body that can run references this function */
+  int reached;       /* a root or a body that can run references this function */
+  int needs_closure; /* exported, used as a value or called by a runtime hook */
   CFn *next;
 };
 
@@ -347,8 +348,9 @@ struct C99 {
   const char *type_source; /* joined zxv_type_source declaration text */
   const char *function_name;
   size_t file_static_bytes;
-  uint32_t function_base, function_count;
-  int storage_hint; /* parse_type_name records the storage class here */
+  uint32_t function_base, function_count, function_slots;
+  unsigned helper_mask; /* reachable dynamic closure factories and bodies */
+  int storage_hint;     /* parse_type_name records the storage class here */
   int typedef_names;
   const char **typedef_table;
   size_t line;

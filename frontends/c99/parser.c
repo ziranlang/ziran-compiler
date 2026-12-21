@@ -1798,6 +1798,59 @@ static size_t initializer_count(CExpr *init) {
 
 static CStmt *compound_statement(C99 *c);
 
+/* Only evaluate integer expressions which cannot read storage, call out or
+ * trap. The usual promotions and casts are already present in the tree. */
+static int constant_condition(CExpr *e) {
+  if (!c99_is_integer(e->type)) {
+    return 0;
+  }
+  switch (e->kind) {
+  case CX_INT:
+    return 1;
+  case CX_CAST:
+    return constant_condition(e->a);
+  case CX_UNARY:
+    return (e->op == '+' || e->op == '-' || e->op == '~' || e->op == '!') &&
+           constant_condition(e->a);
+  case CX_BINARY:
+    if (e->op == '/' || e->op == '%' || e->op == C_TOK_SHIFT_LEFT ||
+        e->op == C_TOK_SHIFT_RIGHT) {
+      return 0;
+    }
+    return constant_condition(e->a) && constant_condition(e->b);
+  case CX_LOGICAL:
+    return constant_condition(e->a) && constant_condition(e->b);
+  default:
+    return 0;
+  }
+}
+
+/* A goto or switch can enter an otherwise dead arm. Keep control transfers
+ * as well, so the normal label and loop diagnostics still see them. */
+static int has_control_transfer(CStmt *s) {
+  if (!s) {
+    return 0;
+  }
+  switch (s->kind) {
+  case CS_LABEL:
+  case CS_CASE:
+  case CS_DEFAULT:
+  case CS_GOTO:
+  case CS_BREAK:
+  case CS_CONTINUE:
+    return 1;
+  case CS_BLOCK:
+    for (CStmt *item = s->list; item; item = item->next) {
+      if (has_control_transfer(item)) {
+        return 1;
+      }
+    }
+    return 0;
+  default:
+    return has_control_transfer(s->body) || has_control_transfer(s->else_body);
+  }
+}
+
 static CStmt *statement(C99 *c) {
   int k = kind(c);
   if (k == '{') {
@@ -1816,6 +1869,16 @@ static CStmt *statement(C99 *c) {
     s->body = statement(c);
     if (accept(c, C_KW_ELSE)) {
       s->else_body = statement(c);
+    }
+    /* Parse and type-check both arms before pruning. Module declarations
+     * must remain direct statements in the original initializer. */
+    if (c->function_name && strcmp(c->function_name, "zx_module_init") &&
+        constant_condition(s->expr)) {
+      int taken = const_eval(c, s->expr) != 0;
+      if (!has_control_transfer(taken ? s->else_body : s->body)) {
+        CStmt *selected = taken ? s->body : s->else_body;
+        return selected ? selected : new_stmt(c, CS_EMPTY);
+      }
     }
     return s;
   }

@@ -54,6 +54,29 @@ enum {
   HELPER_COUNT
 };
 
+/* Each factory is followed by the closure body it constructs. Reserve only
+ * reachable pairs in the shared function table and module slots. */
+static int closure_helper(const char *name) {
+  if (!strcmp(name, "__zxv_bind")) {
+    return HELPER_VALUE_BIND;
+  }
+  if (!strcmp(name, "__zxv_partial")) {
+    return HELPER_VALUE_PARTIAL;
+  }
+  if (!strcmp(name, "__zxv_bind_method")) {
+    return HELPER_BIND_METHOD;
+  }
+  return -1;
+}
+
+static uint32_t helper_offset(const C99 *c, int helper) {
+  uint32_t offset = 0;
+  for (int i = 0; i < helper; i++) {
+    offset += (c->helper_mask >> i) & 1u;
+  }
+  return offset;
+}
+
 static const char *const helper_names[HELPER_COUNT] = {
     "__c_value_bind",    "__c_value_callback", "__c_value_partial",
     "__c_value_forward", "__c_bind_method",    "<lambda>"};
@@ -518,7 +541,7 @@ static void statement(Emit *e, CStmt *stmt);
 
 static uint32_t helper_call(Emit *e, int helper, uint32_t *args, size_t count) {
   uint32_t closure = TEMP(e, GLOBAL_GET, (uint32_t)e->m->module->index,
-                          SLOT_HELPERS + (uint32_t)helper);
+                          SLOT_HELPERS + helper_offset(e->m->c, helper));
   CWords all = {0};
   uint32_t result = fresh(e);
   words_push(&all, result);
@@ -1256,12 +1279,8 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     uint32_t constructor = TEMP(e, BUILTIN, ZX_BUILTIN_NUMERIC_ARRAY);
     unsigned kind = !strcmp(op, "new_bytes") ? ZX_TA_U8 : ZX_TA_DATA_VIEW;
     result = TEMP(e, CALL, constructor, number(e, kind), number(e, ZX_TA_NEW), a);
-  } else if (!strcmp(op, "partial")) {
-    result = helper_call(e, HELPER_VALUE_PARTIAL, args.data, args.count);
-  } else if (!strcmp(op, "bind_method")) {
-    result = helper_call(e, HELPER_BIND_METHOD, args.data, args.count);
-  } else if (!strcmp(op, "bind")) {
-    result = helper_call(e, HELPER_VALUE_BIND, args.data, args.count);
+  } else if (closure_helper(name) >= 0) {
+    result = helper_call(e, closure_helper(name), args.data, args.count);
   } else if (!strcmp(op, "json_parse_safe") || !strcmp(op, "json_stringify")) {
     result = call_closure(e, TEMP(e, BUILTIN, !strcmp(op, "json_parse_safe") ? 17 : 16),
                           &args);
@@ -3145,11 +3164,14 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   static const int helpers[] = {HELPER_VALUE_BIND, HELPER_VALUE_PARTIAL,
                                 HELPER_BIND_METHOD};
   for (size_t i = 0; i < sizeof helpers / sizeof *helpers; i++) {
-    uint32_t closure = TEMP(&e, CLOSURE, c->function_base + (uint32_t)helpers[i]);
-    EMIT(&e, GLOBAL_SET, module, SLOT_HELPERS + (uint32_t)helpers[i], closure);
+    if (c->helper_mask & (1u << helpers[i])) {
+      uint32_t offset = helper_offset(c, helpers[i]);
+      uint32_t closure = TEMP(&e, CLOSURE, c->function_base + offset);
+      EMIT(&e, GLOBAL_SET, module, SLOT_HELPERS + offset, closure);
+    }
   }
   for (CFn *fn = c->functions; fn; fn = fn->next) {
-    if (fn->defined) {
+    if (fn->defined && fn->needs_closure) {
       uint32_t closure = TEMP(&e, CLOSURE, (uint32_t)fn->index);
       EMIT(&e, GLOBAL_SET, module, (uint32_t)fn->slot, closure);
     }
@@ -3611,11 +3633,7 @@ static void emit_helper(CModule *m, int helper, uint32_t index) {
     helper_begin(&h, m, index, helper, 2, any_two);
     uint32_t function = TEMP(&h.e, CELL_LOCAL, 0);
     uint32_t context = TEMP(&h.e, CELL_LOCAL, 1);
-    unsigned body = helper == HELPER_BIND_METHOD  ? HELPER_METHOD
-                    : helper == HELPER_VALUE_BIND ? HELPER_VALUE_CALLBACK
-                                                  : HELPER_VALUE_FORWARD;
-    uint32_t callback =
-        TEMP(&h.e, CLOSURE, m->c->function_base + body, function, context);
+    uint32_t callback = TEMP(&h.e, CLOSURE, index + 1, function, context);
     EMIT(&h.e, RETURN, callback);
     break;
   }
@@ -3738,7 +3756,9 @@ static uint32_t typed_functions(C99 *c, uint32_t first) {
   uint32_t count = 0;
   for (CFn *fn = c->functions; fn; fn = fn->next) {
     if (fn->typed) {
-      fn->typed_index = shared_value_entry(fn) ? (uint32_t)fn->index : first + count++;
+      fn->typed_index = !fn->needs_closure || shared_value_entry(fn)
+                            ? (uint32_t)fn->index
+                            : first + count++;
     }
   }
   return count;
@@ -3753,6 +3773,9 @@ typedef struct {
   C99 *c;
   CFn **pending;
   size_t count, capacity;
+  CVar *printf_var;
+  CFn *plain, *format;
+  int plain_calls;
 } Reach;
 
 static void reach_stmt(Reach *r, CStmt *s);
@@ -3786,15 +3809,54 @@ static CFn *named_function(C99 *c, CVar *var) {
   return NULL;
 }
 
+/* Inspect the format only for direct calls to the SDK's own printf.
+ * Unknown storage, width, precision and length modifiers need __print. */
+static int plain_format(CExpr *arg) {
+  size_t length;
+  const char *fmt = constant_ascii(arg, &length);
+  if (!fmt) {
+    return 0;
+  }
+  for (size_t i = 0; i < length; i++) {
+    if (fmt[i] == '%' && (++i == length || !strchr("diuoxXcs%", fmt[i]))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static void reach_expr(Reach *r, CExpr *e) {
   if (!e) {
+    return;
+  }
+  if (e->kind == CX_CALL && e->a->kind == CX_NAME &&
+      ((CVar *)e->a->cast)->type->kind == C_FUNCTION) {
+    CVar *var = (CVar *)e->a->cast;
+    int helper = closure_helper(var->name);
+    if (helper >= 0) {
+      r->c->helper_mask |= 3u << helper;
+    }
+    /* Direct calls use the typed body. Defer only known plain printf calls
+     * until all function-pointer and formatter uses have been seen. */
+    if (var == r->printf_var && e->args && plain_format(e->args)) {
+      r->plain_calls = 1;
+    } else {
+      reach_function(r, named_function(r->c, var));
+    }
+    for (CExpr *arg = e->args; arg; arg = arg->next) {
+      reach_expr(r, arg);
+    }
     return;
   }
   switch (e->kind) {
   case CX_NAME: {
     CVar *var = (CVar *)e->cast;
     if (var->type->kind == C_FUNCTION) {
-      reach_function(r, named_function(r->c, var));
+      CFn *fn = named_function(r->c, var);
+      if (fn) {
+        fn->needs_closure = 1;
+        reach_function(r, fn);
+      }
     }
     return;
   }
@@ -3882,10 +3944,33 @@ static void reach_stmt(Reach *r, CStmt *s) {
    function is dropped as if never defined: no ID, slot, closure or body. */
 static void drop_unreachable(C99 *c) {
   Reach r = {.c = c};
+  const char *root = c->frontend->compiler_root;
+  size_t root_len = strlen(root);
+  for (CVar *var = c->file_scope->vars; var; var = var->next) {
+    CFn *fn = var->function;
+    if (!fn || !fn->is_static || !fn->defined || strncmp(fn->file, root, root_len)) {
+      continue;
+    }
+    const char *path = fn->file + root_len;
+    if (!strcmp(path, "/src/compiler/frontends/c99/include/stdio.h")) {
+      if (!strcmp(fn->name, "printf")) {
+        r.printf_var = var;
+      } else if (!strcmp(fn->name, "__c_printf_plain")) {
+        r.plain = fn;
+      }
+    } else if (!strcmp(fn->name, "__print") &&
+               !strcmp(path, "/src/compiler/frontends/c99/include/__format.h")) {
+      r.format = fn;
+    }
+  }
+  if (!r.plain || !r.format) {
+    r.printf_var = NULL;
+  }
   for (CFn *fn = c->functions; fn; fn = fn->next) {
     if (!fn->is_static || fn == c->initializer || !strcmp(fn->name, "main") ||
         !strcmp(fn->name, "__c_run_exit_handlers") ||
         !strcmp(fn->name, "__zxv_c_setjmp")) {
+      fn->needs_closure = fn != c->initializer;
       reach_function(&r, fn);
     }
   }
@@ -3896,6 +3981,16 @@ static void drop_unreachable(C99 *c) {
   }
   while (r.count) {
     reach_stmt(&r, r.pending[--r.count]->body);
+  }
+  if (r.plain_calls && !r.printf_var->function->reached) {
+    /* Keep one formatter per unit. An escaped printf was already reached. */
+    if (!r.format->reached) {
+      r.printf_var->function = r.plain;
+    }
+    reach_function(&r, r.printf_var->function);
+    while (r.count) {
+      reach_stmt(&r, r.pending[--r.count]->body);
+    }
   }
   free(r.pending);
   for (CFn *fn = c->functions; fn; fn = fn->next) {
@@ -3920,10 +4015,13 @@ void c99_prepare(C99 *c) {
     }
   }
   c->function_base = p->function_count;
-  c->function_count = HELPER_COUNT;
+  c->function_count = helper_offset(c, HELPER_COUNT);
+  c->function_slots = SLOT_HELPERS + c->function_count;
   for (CFn *fn = c->functions; fn; fn = fn->next) {
     if (fn->defined) {
-      fn->slot = SLOT_HELPERS + (int)c->function_count;
+      if (fn->needs_closure) {
+        fn->slot = (int)c->function_slots++;
+      }
       fn->index = (int)(c->function_base + c->function_count++);
       if (!fn->is_static) {
         linked_function(c, fn->name, fn->type, NULL);
@@ -3982,8 +4080,8 @@ void c99_lower(C99 *c) {
   }
   uint32_t function_base = c->function_base;
   uint32_t function_count = c->function_count;
-  /* Slots: static base, jump state, helpers and one per defined function. */
-  mod->slots = SLOT_HELPERS + HELPER_COUNT + (uint32_t)(function_count - HELPER_COUNT);
+  /* Direct-only functions have no closure to publish in a module slot. */
+  mod->slots = c->function_slots;
   for (CExport *binding = c->exports; binding; binding = binding->next) {
     Symbol *s = frontend_find(m->scope, binding->name, 0);
     binding->call->integer = mod->slots++;
@@ -4000,8 +4098,10 @@ void c99_lower(C99 *c) {
   }
   /* The linker reserved the complete function table before lowering. */
   uint32_t index = function_base;
-  for (int helper = 0; helper < HELPER_COUNT; helper++, index++) {
-    emit_helper(mod, helper, index);
+  for (int helper = 0; helper < HELPER_COUNT; helper++) {
+    if (c->helper_mask & (1u << helper)) {
+      emit_helper(mod, helper, index++);
+    }
   }
   for (CFn *fn = c->functions; fn; fn = fn->next) {
     if (fn->typed) {

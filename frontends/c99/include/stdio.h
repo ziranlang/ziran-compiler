@@ -449,6 +449,59 @@ static inline void perror(const char *s) {
 #define __wide_format 0
 #include <__format.h>
 
+/* Selected only when all reachable printf formats are known to use simple
+ * conversions. Share stream errors, byte counts and digits with __print. */
+static inline int __c_printf_plain(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  int count = 0;
+  while (*fmt) {
+    int ch = *fmt++;
+    if (ch == '%') {
+      ch = *fmt++;
+      if (ch == 's') {
+        const char *text = va_arg(ap, const char *);
+        while (*text) {
+          if (__emit(stdout, NULL, 0, &count, *text++)) {
+            goto error;
+          }
+        }
+        continue;
+      }
+      if (ch == 'c') {
+        ch = va_arg(ap, int);
+      } else if (ch != '%') {
+        unsigned value;
+        if (ch == 'd' || ch == 'i') {
+          int n = va_arg(ap, int);
+          if (n < 0 && __emit(stdout, NULL, 0, &count, '-')) {
+            goto error;
+          }
+          value = n < 0 ? 0u - (unsigned)n : (unsigned)n;
+        } else {
+          value = va_arg(ap, unsigned);
+        }
+        char digits[65];
+        int length = __integer_digits(digits, value, ch);
+        for (int i = 65 - length; i < 65; i++) {
+          if (__emit(stdout, NULL, 0, &count, digits[i])) {
+            goto error;
+          }
+        }
+        continue;
+      }
+    }
+    if (__emit(stdout, NULL, 0, &count, ch)) {
+      goto error;
+    }
+  }
+  va_end(ap);
+  return count;
+error:
+  va_end(ap);
+  return -1;
+}
+
 static inline int vfprintf(FILE *file, const char *fmt, va_list ap) {
   return __print(file, NULL, 0, fmt, ap);
 }

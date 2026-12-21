@@ -112,6 +112,18 @@ static inline int __fmt(__emit)(FILE *file, __unit *dst, size_t size, int *count
   return 0;
 }
 
+static inline int __fmt(__integer_digits)(__unit *digits, unsigned long value, int ch) {
+  unsigned base = ch == 'o' ? 8 : ch == 'x' || ch == 'X' ? 16 : 10;
+  int length = 0;
+  do {
+    int digit = (int)(value % base);
+    digits[64 - length++] =
+        digit < 10 ? '0' + digit : (ch == 'X' ? 'A' : 'a') + digit - 10;
+    value /= base;
+  } while (value);
+  return length;
+}
+
 static inline int __fmt(__print)(FILE *file, __unit *dst, size_t size,
                                  const __unit *fmt, va_list ap) {
   int count = 0;
@@ -234,7 +246,6 @@ static inline int __fmt(__print)(FILE *file, __unit *dst, size_t size,
       zero = 0;
     } else if (ch == 'd' || ch == 'i' || ch == 'u' || ch == 'o' || ch == 'x' ||
                ch == 'X') {
-      unsigned base = ch == 'o' ? 8 : ch == 'x' || ch == 'X' ? 16 : 10;
       unsigned long value;
       if (ch == 'd' || ch == 'i') {
         /* size_t is unsigned int in the portable ABI, so %zd/%zi use int. */
@@ -247,12 +258,7 @@ static inline int __fmt(__print)(FILE *file, __unit *dst, size_t size,
                            : (unsigned long)va_arg(ap, unsigned);
       }
       int empty = !value && precision == 0;
-      do {
-        int digit = (int)(value % base);
-        digits[64 - length++] =
-            digit < 10 ? '0' + digit : (ch == 'X' ? 'A' : 'a') + digit - 10;
-        value /= base;
-      } while (value);
+      length = __fmt(__integer_digits)(digits, value, ch);
       text = digits + (65 - length);
       if (empty) {
         length = 0;
