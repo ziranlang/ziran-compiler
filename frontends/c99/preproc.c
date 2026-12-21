@@ -726,7 +726,8 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
    so the preprocessor records where each expanded instead — the parser
    attaches the marker to the declaration on that line. */
 static int annotation_name(const char *text) {
-  return !strcmp(text, "ZX_OPTIONAL") || !strcmp(text, "ZX_ARRAY") ||
+  return !strcmp(text, "ZX_PARAMETER") || !strcmp(text, "ZX_TUPLE") ||
+         !strcmp(text, "ZX_OPTIONAL") || !strcmp(text, "ZX_ARRAY") ||
          !strcmp(text, "ZX_STRING_INDEX") || !strcmp(text, "ZX_NUMBER_INDEX") ||
          !strcmp(text, "ZX_UNDEFINED") || !strcmp(text, "ZX_NULL") ||
          !strcmp(text, "ZX_VOID") ||

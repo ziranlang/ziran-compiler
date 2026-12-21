@@ -6,6 +6,7 @@
  * image can carry beside each export in any consumer language. Optional
  * parameters outside the single mask word cannot be encoded. */
 #include "type_records.h"
+#include "type_views.h"
 #include "../../core/frontend.h"
 #include "../../frontends/c99/c99.h"
 #include <stdlib.h>
@@ -13,6 +14,11 @@
 
 #define TYPE_RECORD_MAX_DEPTH 128
 #define TYPE_RECORD_TAG_MASK 0xffffu
+
+typedef struct ParameterScope {
+  Node *parameters;
+  struct ParameterScope *parent;
+} ParameterScope;
 
 /* Capture map: descriptor entries dedupe by their exact word sequence.
  * A builder marks its position, emits one entry's words, and interns from
@@ -41,6 +47,7 @@ struct TypeRecorder {
   char **sig_names;
   uint32_t *sig_offsets;
   uint32_t sig_count, sig_capacity;
+  ParameterScope *parameters;
 };
 
 static void *grow(void *data, size_t count, size_t width) {
@@ -166,6 +173,25 @@ static uint32_t named(TypeRecorder *r, Frontend *f, const char *name) {
   return intern_at(r, mark);
 }
 
+static uint32_t parameter_record(TypeRecorder *r, Frontend *f, const char *name) {
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_PARAMETER);
+  emit(r, frontend_name(f, name));
+  return intern_at(r, mark);
+}
+
+static uint32_t generic_record(TypeRecorder *r, const uint32_t *parameters,
+                               size_t count, uint32_t body) {
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_GENERIC);
+  emit(r, (uint32_t)count);
+  for (size_t i = 0; i < count; i++) {
+    emit(r, parameters[i]);
+  }
+  emit(r, body);
+  return intern_at(r, mark);
+}
+
 static int seen_contains(Type **seen, size_t depth, Type *t) {
   for (size_t i = 0; i < depth; i++) {
     if (seen[i] == t) {
@@ -217,6 +243,22 @@ static uint32_t optional_parameter_bit(TypeRecorder *r, size_t index) {
 
 static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
                                 size_t depth) {
+  ParameterScope *previous_parameters = r->parameters;
+  Node *parameters = t->syntax ? t->syntax->type_parameters : NULL;
+  size_t generic_count = 0;
+  uint32_t generics[64];
+  /* This form preserves unconstrained variables. Richer declarations retain
+     their existing treatment until their metadata has a representation. */
+  for (Node *p = parameters; p; p = p->next) {
+    if (p->annotation || p->a || generic_count == 64) {
+      parameters = NULL;
+      generic_count = 0;
+      break;
+    }
+    generics[generic_count++] = parameter_record(r, f, p->text);
+  }
+  ParameterScope scope = {parameters, previous_parameters};
+  r->parameters = &scope;
   uint32_t mark = r->pending_count;
   emit(r, ZX_TYPE_FUNCTION);
   emit(r, (uint32_t)t->arity);
@@ -261,7 +303,9 @@ static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **se
   if (properties != UINT32_MAX) {
     emit(r, properties);
   }
-  return intern_at(r, mark);
+  uint32_t body = intern_at(r, mark);
+  r->parameters = previous_parameters;
+  return generic_count ? generic_record(r, generics, generic_count, body) : body;
 }
 
 static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
@@ -314,6 +358,13 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
   if (t->syntax && t->syntax->kind == N_TYPE_PARAMETER) {
+    for (ParameterScope *s = r->parameters; s; s = s->parent) {
+      for (Node *p = s->parameters; p; p = p->next) {
+        if (p == t->syntax) {
+          return parameter_record(r, f, p->text);
+        }
+      }
+    }
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
   if (t->numeric_view && t->name) {
@@ -387,8 +438,22 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
   }
   if (t->kind == ZX_ARRAY) {
     if (t->syntax && t->syntax->kind == N_TYPE_TUPLE) {
-      /* Tuples carry no positional vocabulary yet: their sound reading is
-       * an array of the union of the element types. */
+      int positional = !t->readonly_array;
+      size_t positions = 0;
+      for (Node *item = t->syntax->items; item; item = item->next) {
+        positional &= item->kind != N_TYPE_TUPLE_ITEM;
+        positions++;
+      }
+      if (positional) {
+        uint32_t mark = r->pending_count;
+        emit(r, ZX_TYPE_TUPLE);
+        emit(r, (uint32_t)positions);
+        for (Node *item = t->syntax->items; item; item = item->next) {
+          emit(r, describe(r, f, item->type, seen, depth));
+        }
+        return intern_at(r, mark);
+      }
+      /* Keep the existing array view for tuple forms with unsupported flags. */
       size_t count = 0;
       for (Node *item = t->syntax->items; item; item = item->next) {
         count++;
@@ -483,6 +548,7 @@ static uint32_t entry_next(ZxProgram *p, uint32_t at) {
   case ZX_TYPE_OBJECT:
     next = at + 3 + 3 * p->descriptors[at + 2];
     break;
+  case ZX_TYPE_PARAMETER:
   case ZX_TYPE_NAMED:
   case ZX_TYPE_SCALAR:
   case ZX_TYPE_ARRAY:
@@ -500,6 +566,10 @@ static uint32_t entry_next(ZxProgram *p, uint32_t at) {
         ((p->descriptors[at + 3 + p->descriptors[at + 1]] & ZX_TYPE_FN_PROPERTIES) ? 1
                                                                                    : 0);
     break;
+  case ZX_TYPE_GENERIC:
+    next = at + 3 + p->descriptors[at + 1];
+    break;
+  case ZX_TYPE_TUPLE:
   case ZX_TYPE_UNION:
     next = at + 2 + p->descriptors[at + 1];
     break;
@@ -531,7 +601,7 @@ static void walk_string_refs(ZxProgram *p, uint32_t start, void *ctx,
            k < count && next + 3 <= p->descriptor_words; k++, next += 3) {
         visit(ctx, next);
       }
-    } else if (tag == ZX_TYPE_NAMED) {
+    } else if (tag == ZX_TYPE_NAMED || tag == ZX_TYPE_PARAMETER) {
       visit(ctx, at + 1);
     } else if (tag == ZX_TYPE_ALIAS) {
       visit(ctx, at + 1);
@@ -1196,26 +1266,42 @@ static uint32_t decl_primary(DeclParser *d) {
     zx_error("declared type text expected a type near \"%.16s\"", d->p);
   }
   text = source_text(&d->f->arena, begin, length);
-  if (!strcmp(text, "string")) return scalar(d->r, 3);
-  if (!strcmp(text, "number")) return scalar(d->r, 1);
-  if (!strcmp(text, "boolean")) return scalar(d->r, 2);
-  if (!strcmp(text, "void")) return scalar(d->r, 0);
+  if (!strcmp(text, "string")) {
+    return scalar(d->r, 3);
+  }
+  if (!strcmp(text, "number")) {
+    return scalar(d->r, 1);
+  }
+  if (!strcmp(text, "boolean")) {
+    return scalar(d->r, 2);
+  }
+  if (!strcmp(text, "void")) {
+    return scalar(d->r, 0);
+  }
   /* Declared undefined keeps its own kind so nullable unions render
      faithfully; void stays the absent result. */
-  if (!strcmp(text, "undefined")) return scalar(d->r, ZX_TYPE_UNDEFINED);
+  if (!strcmp(text, "undefined")) {
+    return scalar(d->r, ZX_TYPE_UNDEFINED);
+  }
   /* A declared unknown reads as unknown; the opaque scalar (13) stays the
      honest dynamic boundary inference records. */
-  if (!strcmp(text, "unknown")) return scalar(d->r, ZX_TYPE_TOP);
-  if (!strcmp(text, "null")) return scalar(d->r, 7);
+  if (!strcmp(text, "unknown")) {
+    return scalar(d->r, ZX_TYPE_TOP);
+  }
+  if (!strcmp(text, "null")) {
+    return scalar(d->r, 7);
+  }
   if (!strcmp(text, "Uint8Array") || !strcmp(text, "ArrayBuffer") ||
-      !strcmp(text, "Buffer"))
+      !strcmp(text, "Buffer")) {
     return scalar(d->r, ZX_TYPE_BYTES);
+  }
   if (!strcmp(text, "true") || !strcmp(text, "false")) {
     return decl_literal(d, 2, text);
   }
-  if (!strcmp(text, "any") || !strcmp(text, "never") ||
-      !strcmp(text, "object") || !strcmp(text, "symbol") || !strcmp(text, "bigint"))
+  if (!strcmp(text, "any") || !strcmp(text, "never") || !strcmp(text, "object") ||
+      !strcmp(text, "symbol") || !strcmp(text, "bigint")) {
     return scalar(d->r, ZX_TYPE_UNKNOWN);
+  }
   if (*d->p == '<') {
     /* A generic application. Promise and Array resolve here; every other
        application keeps the honest unknown until its pass. */
@@ -1433,6 +1519,12 @@ typedef struct {
   const char **done; /* names this mapper itself already captured */
   size_t done_count, done_capacity;
   size_t depth_guard;
+  CType *parameters[64];
+  const char *parameter_names[64];
+  uint32_t parameter_offsets[64];
+  size_t parameter_count;
+  CRecord *tuples[64];
+  size_t tuple_count;
 } CDecl;
 
 static void cdecl_fail(CDecl *d, const char *what) {
@@ -1564,6 +1656,58 @@ static const char *cdecl_indexer(CDecl *d, const char *name, const char *key) {
 
 static uint32_t cdecl_type(CDecl *d, CType *t, size_t line);
 
+static int cdecl_same_type(CType *a, CType *b) {
+  return a == b || (a && b && a->kind == C_RECORD && b->kind == C_RECORD &&
+                    a->record == b->record);
+}
+
+/* Generic declaration-only records are never C values at the boundary. Each
+   export binds the variables reached by its C shape, in declaration order. */
+static uint64_t cdecl_parameters_walk(CDecl *d, CType *t, CType **seen, size_t depth) {
+  if (!t || depth == TYPE_RECORD_MAX_DEPTH) {
+    return 0;
+  }
+  for (size_t i = 0; i < d->parameter_count; i++) {
+    if (cdecl_same_type(t, d->parameters[i])) {
+      return UINT64_C(1) << i;
+    }
+  }
+  for (size_t i = 0; i < depth; i++) {
+    if (cdecl_same_type(t, seen[i])) {
+      return 0;
+    }
+  }
+  seen[depth] = t;
+  uint64_t result = 0;
+  if (t->kind == C_RECORD) {
+    for (CMember *m = t->record ? t->record->members : NULL; m; m = m->next) {
+      result |= cdecl_parameters_walk(d, m->type, seen, depth + 1);
+    }
+  } else if (t->kind == C_FUNCTION) {
+    for (size_t i = 0; i < t->param_count; i++) {
+      result |= cdecl_parameters_walk(d, t->params[i], seen, depth + 1);
+    }
+    result |= cdecl_parameters_walk(d, t->base, seen, depth + 1);
+  } else if (t->kind == C_POINTER || t->kind == C_ARRAY) {
+    result |= cdecl_parameters_walk(d, t->base, seen, depth + 1);
+  }
+  return result;
+}
+
+static uint64_t cdecl_parameters(CDecl *d, CType *t, size_t depth) {
+  CType *seen[TYPE_RECORD_MAX_DEPTH];
+  return cdecl_parameters_walk(d, t, seen, depth);
+}
+
+static int cdecl_tuple(CDecl *d, CType *t) {
+  for (size_t i = 0; i < d->tuple_count; i++) {
+    if (t && t->kind == C_RECORD && t->record == d->tuples[i]) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* A function type: the result first (its spelling shares the declaration
    line with the parameters', and token order decides), then parameters
    with their optional mask. C varargs set the packed-rest bit: the view
@@ -1573,7 +1717,7 @@ static uint32_t cdecl_function(CDecl *d, CType *t, size_t result_line) {
   /* A use of a declared function-type typedef reads as its alias, the
      way a record use reads as the record's typedef name. */
   const char *alias = cdecl_type_name(d, t);
-  if (alias && cdecl_done(d, alias)) {
+  if (alias && cdecl_done(d, alias) && !cdecl_parameters(d, t, 0)) {
     return named(d->r, d->f, alias);
   }
   if (t->param_count > 63) {
@@ -1710,7 +1854,12 @@ static uint32_t cdecl_union(CDecl *d, CType *t, const char *name) {
    caller resolves the name: a typedef's own name, else the struct tag. */
 static uint32_t cdecl_record(CDecl *d, CType *t, const char *name) {
   CRecord *rec = t->record;
-  if (!name && rec && rec->tag && !rec->is_union &&
+  int tuple = cdecl_tuple(d, t);
+  int dependent = cdecl_parameters(d, t, 0) != 0;
+  if (tuple || dependent) {
+    name = NULL;
+  }
+  if (!tuple && !dependent && !name && rec && rec->tag && !rec->is_union &&
       strncmp(rec->tag, "<anonymous.", 11)) {
     name = rec->tag;
   }
@@ -1781,7 +1930,21 @@ static uint32_t cdecl_record(CDecl *d, CType *t, const char *name) {
     optional[count] = opt;
     count++;
   }
-  uint32_t at = decl_record(&d->shim, name, fields, types, optional, count);
+  uint32_t at;
+  if (tuple) {
+    uint32_t mark = d->r->pending_count;
+    emit(d->r, ZX_TYPE_TUPLE);
+    emit(d->r, (uint32_t)count);
+    for (size_t i = 0; i < count; i++) {
+      if (optional[i]) {
+        cdecl_fail(d, "tuple positions must be required and mutable");
+      }
+      emit(d->r, types[i]);
+    }
+    at = intern_at(d->r, mark);
+  } else {
+    at = decl_record(&d->shim, name, fields, types, optional, count);
+  }
   free((void *)fields);
   free(types);
   free(optional);
@@ -1795,6 +1958,11 @@ static uint32_t cdecl_record(CDecl *d, CType *t, const char *name) {
 static uint32_t cdecl_type(CDecl *d, CType *t, size_t line) {
   if (!t || d->depth_guard >= TYPE_RECORD_MAX_DEPTH) {
     return scalar(d->r, ZX_TYPE_UNKNOWN);
+  }
+  for (size_t i = 0; i < d->parameter_count; i++) {
+    if (cdecl_same_type(t, d->parameters[i])) {
+      return d->parameter_offsets[i];
+    }
   }
   switch (t->kind) {
   case C_VALUE: {
@@ -1906,6 +2074,34 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
       typedefs[at++] = v;
     }
   }
+
+  for (size_t i = typedef_count; i-- > 0;) {
+    CVar *v = typedefs[i];
+    int parameter = cdecl_annotation(&d, v->line, "ZX_PARAMETER");
+    int tuple = cdecl_annotation(&d, v->line, "ZX_TUPLE");
+    if (!parameter && !tuple) {
+      continue;
+    }
+    if (v->type->kind != C_RECORD || !v->type->record || v->type->record->is_union ||
+        (parameter && tuple)) {
+      cdecl_fail(&d, "parameter and tuple markers require distinct struct typedefs");
+    }
+    if (parameter) {
+      if (d.parameter_count == 64) {
+        cdecl_fail(&d, "has too many type variables");
+      }
+      size_t n = d.parameter_count++;
+      d.parameters[n] = v->type;
+      d.parameter_names[n] = v->name;
+      d.parameter_offsets[n] = parameter_record(r, f, v->name);
+    } else {
+      if (d.tuple_count == 64) {
+        cdecl_fail(&d, "has too many tuple declarations");
+      }
+      d.tuples[d.tuple_count++] = v->type->record;
+    }
+  }
+
   /* Cores already named, to chain typedefs of typedefs onto them. */
   typedef struct {
     const void *key; /* the shared node, record, or enumeration pointer */
@@ -1920,6 +2116,10 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
   for (size_t i = typedef_count; i-- > 0;) {
     CVar *v = typedefs[i];
     const char *name = v->name;
+    /* Dependent helper shapes stay inline under their export's binder. */
+    if (cdecl_parameters(&d, v->type, 0) || cdecl_tuple(&d, v->type)) {
+      continue;
+    }
     if (cdecl_done(&d, name)) {
       continue;
     }
@@ -2065,7 +2265,22 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
       decl_sign(&d.shim, e->name, at);
       continue;
     }
-    decl_sign(&d.shim, e->name, cdecl_type(&d, t, var->line));
+    uint32_t signature = cdecl_type(&d, t, var->line);
+    uint64_t used = cdecl_parameters(&d, t, 0);
+    if (used) {
+      if (t->kind != C_FUNCTION) {
+        cdecl_fail(&d, "type variables require an exported function signature");
+      }
+      uint32_t parameters[64];
+      size_t count = 0;
+      for (size_t i = 0; i < d.parameter_count; i++) {
+        if (used & (UINT64_C(1) << i)) {
+          parameters[count++] = d.parameter_offsets[i];
+        }
+      }
+      signature = generic_record(r, parameters, count, signature);
+    }
+    decl_sign(&d.shim, e->name, signature);
   }
   free(d.done);
   /* One walk consumes each annotation once (two members may share a line),
@@ -2124,6 +2339,11 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
   uint32_t left = p->descriptor_words - at;
   char *text;
   switch (tag) {
+  case ZX_TYPE_PARAMETER:
+  case ZX_TYPE_TUPLE:
+  case ZX_TYPE_GENERIC:
+    type_views_ts_type(runtime, at, out);
+    return;
   case ZX_TYPE_SCALAR:
     if (left < 2) {
       fputs("?", out);
@@ -2356,6 +2576,10 @@ void type_records_merge(ZxProgram *p, ZxProgram *q,
         record[4 + record[1] + !!(flags & ZX_TYPE_FN_PARAM_FLAGS)] += base;
       }
       break;
+    case ZX_TYPE_GENERIC:
+      record[2 + record[1]] += base;
+      /* fall through */
+    case ZX_TYPE_TUPLE:
     case ZX_TYPE_UNION:
       for (uint32_t i = 0; i < record[1]; i++) {
         record[2 + i] += base;
@@ -2395,6 +2619,7 @@ struct TypeViews {
   Symbol **alias_syms;
   uint32_t *alias_at;
   uint32_t alias_count, alias_capacity;
+  Scope *scope;
 };
 
 static const char *descriptor_text(TypeViews *r, uint32_t index) {
@@ -2405,6 +2630,40 @@ static const char *descriptor_text(TypeViews *r, uint32_t index) {
 }
 
 static Type *read_type(TypeViews *r, uint32_t at);
+
+/* The descriptor is still the sole stored contract. Project its lexical
+   binder through the same frontend declaration grammar used for C surfaces;
+   this constructs the syntax needed by ordinary generic inference rather
+   than adding special library rules to the checker. No sidecar is read. */
+static Type *read_generic(TypeViews *r, uint32_t at) {
+  FILE *out = tmpfile();
+  if (!out) {
+    zx_error("cannot project a generic descriptor");
+  }
+  fputs("type _ZXDescriptor = ", out);
+  type_views_ts_type(r->runtime, at, out);
+  fputs(";\n", out);
+  long length = ftell(out);
+  if (length < 0 || fseek(out, 0, SEEK_SET)) {
+    fclose(out);
+    zx_error("cannot size a generic descriptor");
+  }
+  char *text = source_alloc(&r->f->arena, (size_t)length + 1);
+  if (fread(text, 1, (size_t)length, out) != (size_t)length) {
+    fclose(out);
+    zx_error("cannot read a generic descriptor");
+  }
+  fclose(out);
+  text[length] = 0;
+  Source *source = source_alloc(&r->f->arena, sizeof *source);
+  *source = (Source){"#descriptor.ts", text, (size_t)length, &r->f->arena};
+  Node *tree = source_parse(source, 0);
+  if (!tree || !tree->items || tree->items->kind != N_TYPE) {
+    zx_error("invalid generic descriptor projection");
+  }
+  return frontend_type(r->f, r->scope ? r->scope : r->f->builtins,
+                       tree->items->annotation);
+}
 
 static Symbol *read_properties(TypeViews *r, uint32_t at, uint32_t count) {
   Symbol *first = NULL, **link = &first;
@@ -2427,6 +2686,29 @@ static Type *read_type(TypeViews *r, uint32_t at) {
   }
   Type *t = NULL;
   switch (p->descriptors[at] & TYPE_RECORD_TAG_MASK) {
+  case ZX_TYPE_PARAMETER:
+    /* Variable entries are bound under their generic descriptor. They are
+       not independent exported types or globally shared inference variables. */
+    t = frontend_primitive(r->f, TYPE_UNKNOWN);
+    break;
+  case ZX_TYPE_GENERIC:
+    t = read_generic(r, at);
+    break;
+  case ZX_TYPE_TUPLE: {
+    Source *source = source_alloc(&r->f->arena, sizeof *source);
+    *source = (Source){"#tuple.ts", "", 0, &r->f->arena};
+    Node *tuple = source_node(source, N_TYPE_TUPLE, 0);
+    Node **tail = &tuple->items;
+    for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
+      Node *item = source_node(source, N_TYPE_NAME, 0);
+      item->text = "unknown";
+      item->type = read_type(r, p->descriptors[at + 2 + k]);
+      *tail = item;
+      tail = &item->next;
+    }
+    t = frontend_type(r->f, r->scope ? r->scope : r->f->builtins, tuple);
+    break;
+  }
   case ZX_TYPE_SCALAR: {
     uint32_t kind = p->descriptors[at + 1];
     if (kind == ZX_TYPE_BYTES) {
@@ -2592,15 +2874,16 @@ TypeViews *type_records_bind(Frontend *f, ZxRuntime *runtime, Scope *type_export
   if (!r) {
     zx_error("out of memory");
   }
-  *r = (TypeViews){f,
-                   runtime,
-                   p,
-                   calloc(p->descriptor_words ? p->descriptor_words : 1,
-                          sizeof *r->memo),
-                   malloc((p->descriptor_count ? p->descriptor_count : 1) *
-                          sizeof *r->names),
-                   malloc((p->descriptor_count ? p->descriptor_count : 1) *
-                          sizeof *r->named)};
+  *r = (TypeViews){
+      .f = f,
+      .runtime = runtime,
+      .p = p,
+      .memo = calloc(p->descriptor_words ? p->descriptor_words : 1, sizeof *r->memo),
+      .names =
+          malloc((p->descriptor_count ? p->descriptor_count : 1) * sizeof *r->names),
+      .named =
+          malloc((p->descriptor_count ? p->descriptor_count : 1) * sizeof *r->named)};
+  r->scope = type_exports;
   if (!r->memo || !r->names || !r->named) {
     zx_error("out of memory");
   }

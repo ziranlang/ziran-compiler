@@ -245,6 +245,10 @@ zx_value __zxv_method3(zx_value receiver, const char *method, zx_value a, zx_val
  * members, arrays, index signatures, and undefined or null alternatives. */
 #define ZX_OPTIONAL
 #define ZX_ARRAY
+/* An opaque record typedef marks a type variable. Exported signatures bind
+ * their referenced variables independently. A tuple record keeps field order. */
+#define ZX_PARAMETER
+#define ZX_TUPLE
 #define ZX_STRING_INDEX
 #define ZX_NUMBER_INDEX
 #define ZX_UNDEFINED

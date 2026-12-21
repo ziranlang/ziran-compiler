@@ -32,6 +32,7 @@ typedef struct {
   char *refs; /* NAMED-referenced names, NUL-joined */
   size_t refs_length, refs_capacity;
   uint32_t count, capacity;
+  uint32_t *parameters, parameter_count;
   int callable, any, literal, protocol, awaitable; /* Python stub import needs */
 } Views;
 
@@ -94,6 +95,22 @@ static void collect(Views *v, uint32_t at, int nested) {
   }
   v->seen[at] = 1;
   switch (p->descriptors[at] & TYPE_RECORD_TAG_MASK) {
+  case ZX_TYPE_PARAMETER:
+    v->parameters = grow(v->parameters, v->parameter_count + 1, sizeof *v->parameters);
+    v->parameters[v->parameter_count++] = at;
+    return;
+  case ZX_TYPE_GENERIC: {
+    uint32_t count = p->descriptors[at + 1];
+    for (uint32_t k = 0; k <= count; k++) {
+      collect(v, p->descriptors[at + 2 + k], nested);
+    }
+    return;
+  }
+  case ZX_TYPE_TUPLE:
+    for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
+      collect(v, p->descriptors[at + 2 + k], 1);
+    }
+    return;
   case ZX_TYPE_SCALAR: {
     uint32_t kind = p->descriptors[at + 1];
     /* The Python stub reads every kind outside its primitive set as Any. */
@@ -215,6 +232,7 @@ static void view_finish(Views *v) {
   free(v->records);
   free(v->refs);
   free(v->seen);
+  free(v->parameters);
 }
 
 /* ---------- TypeScript ---------- */
@@ -255,6 +273,35 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
     return;
   }
   switch (p->descriptors[at] & TYPE_RECORD_TAG_MASK) {
+  case ZX_TYPE_PARAMETER: {
+    char *name = view_text(v, p->descriptors[at + 1]);
+    fputs(name, out);
+    free(name);
+    return;
+  }
+  case ZX_TYPE_TUPLE:
+    fputc('[', out);
+    for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
+      if (k) {
+        fputs(", ", out);
+      }
+      ts_type(v, p->descriptors[at + 2 + k], out);
+    }
+    fputc(']', out);
+    return;
+  case ZX_TYPE_GENERIC: {
+    uint32_t count = p->descriptors[at + 1];
+    fputc('<', out);
+    for (uint32_t k = 0; k < count; k++) {
+      if (k) {
+        fputs(", ", out);
+      }
+      ts_type(v, p->descriptors[at + 2 + k], out);
+    }
+    fputc('>', out);
+    ts_type(v, p->descriptors[at + 2 + count], out);
+    return;
+  }
   case ZX_TYPE_SCALAR:
     switch (p->descriptors[at + 1]) {
     case 0: fputs("void", out); break;
@@ -280,7 +327,9 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
   case ZX_TYPE_ARRAY: {
     uint32_t element = p->descriptors[at + 1];
     int paren = element < p->descriptor_words &&
-                (p->descriptors[element] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_UNION;
+                ((p->descriptors[element] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_UNION ||
+                 (p->descriptors[element] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_FUNCTION ||
+                 (p->descriptors[element] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_GENERIC);
     if (paren) {
       fputc('(', out);
     }
@@ -369,9 +418,10 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
         fputs(" | ", out);
       }
       uint32_t member = p->descriptors[at2];
-      int fn_member = member < p->descriptor_words &&
-                      (p->descriptors[member] & TYPE_RECORD_TAG_MASK) ==
-                          ZX_TYPE_FUNCTION;
+      int fn_member =
+          member < p->descriptor_words &&
+          ((p->descriptors[member] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_FUNCTION ||
+           (p->descriptors[member] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_GENERIC);
       if (fn_member) {
         /* A function-typed union member needs its own parentheses, or the
            trailing members read as its return type. */
@@ -428,6 +478,17 @@ static int reserved_word(const char *name) {
     }
   }
   return 0;
+}
+
+void type_views_ts_type(ZxRuntime *runtime, uint32_t descriptor, FILE *out) {
+  Views v = {.runtime = runtime, .p = &runtime->program};
+  v.seen = calloc(v.p->descriptor_words ? v.p->descriptor_words : 1, 1);
+  if (!v.seen) {
+    zx_error("out of memory");
+  }
+  collect(&v, descriptor, 1);
+  ts_type(&v, descriptor, out);
+  view_finish(&v);
 }
 
 void type_views_ts(ZxRuntime *runtime, FILE *out) {
@@ -645,6 +706,28 @@ static void py_type(Views *v, uint32_t at, FILE *out) {
     return;
   }
   switch (p->descriptors[at] & TYPE_RECORD_TAG_MASK) {
+  case ZX_TYPE_PARAMETER: {
+    char *name = view_text(v, p->descriptors[at + 1]);
+    fputs(name, out);
+    free(name);
+    return;
+  }
+  case ZX_TYPE_GENERIC:
+    py_type(v, p->descriptors[at + 2 + p->descriptors[at + 1]], out);
+    return;
+  case ZX_TYPE_TUPLE:
+    fputs("tuple[", out);
+    if (!p->descriptors[at + 1]) {
+      fputs("()", out);
+    }
+    for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
+      if (k) {
+        fputs(", ", out);
+      }
+      py_type(v, p->descriptors[at + 2 + k], out);
+    }
+    fputc(']', out);
+    return;
   case ZX_TYPE_SCALAR:
     switch (p->descriptors[at + 1]) {
     case 1: fputs("float", out); break;
@@ -752,7 +835,8 @@ void type_views_python(ZxRuntime *runtime, FILE *out) {
   ZxProgram *p = v.p;
   ZxModule *m = &p->modules[p->root];
   fputs("# Generated from the ZX01 image descriptor table.\n", out);
-  if (v.count || v.callable || v.any || v.literal || v.protocol || v.awaitable) {
+  if (v.count || v.callable || v.any || v.literal || v.protocol || v.awaitable ||
+      v.parameter_count) {
     fputs("from typing import ", out);
     int first = 1;
     if (v.callable) {
@@ -777,8 +861,20 @@ void type_views_python(ZxRuntime *runtime, FILE *out) {
     }
     if (v.awaitable) {
       fprintf(out, "%sAwaitable", first ? "" : ", ");
+      first = 0;
+    }
+    if (v.parameter_count) {
+      fprintf(out, "%sTypeVar", first ? "" : ", ");
     }
     fputc('\n', out);
+  }
+  for (uint32_t i = 0; i < v.parameter_count; i++) {
+    uint32_t name = p->descriptors[v.parameters[i] + 1];
+    char *text = view_text(&v, name);
+    fprintf(out, "%s = TypeVar(", text);
+    quoted_text(&v, name, out);
+    fputs(")\n", out);
+    free(text);
   }
   for (uint32_t i = 0; i < v.count; i++) {
     if (v.records[i].tag == ZX_TYPE_ALIAS) {

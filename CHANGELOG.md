@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Preserve unconstrained generic function signatures and required tuple
+  positions in portable type descriptors and checked binary imports. C99
+  declaration shapes use ZX_PARAMETER and ZX_TUPLE; generated bindings retain
+  the same type relationships.
+
 - Give portable C modules the neutral item and unit operations: zxv_append,
   zxv_splice, zxv_range, zxv_index, zxv_find, zxv_find_last and zxv_own_keys
   lower to builtins 232–237, and zxv_units_from and zxv_unit_data move 16-bit

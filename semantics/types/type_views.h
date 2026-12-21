@@ -3,7 +3,8 @@
  * The descriptors are the one public type source: an import binds from
  * them, and these emitters render the same table for editors and readers.
  * TypeScript gets declarations, C a header, Lua annotation comments and
- * Python a stub; nothing here feeds the compiler back. */
+ * Python a stub. The frontend also projects declaration syntax from these
+ * records when a signature requires lexical type-variable binding. */
 #ifndef ZIRAN_TYPE_VIEWS_H
 #define ZIRAN_TYPE_VIEWS_H
 
@@ -12,6 +13,7 @@
 #include "../../../zx/runtime.h"
 
 void type_views_ts(ZxRuntime *, FILE *out);
+void type_views_ts_type(ZxRuntime *, uint32_t descriptor, FILE *out);
 
 /* The TypeScript view with extra descriptor roots: a C module's declared
    public types print even when no export references them. */
