@@ -20,28 +20,34 @@ export function main() {
 '''
 
 
+def f64_constants(function):
+    """The f64 constants of a decoded function as (block, value) pairs."""
+    found = []
+    for index, block in enumerate(function['blocks']):
+        for instruction in block['instructions']:
+            if instruction['op'] == 'const' and instruction['type'] == 'f64':
+                low, high = instruction['operands'][-2:]
+                value, = struct.unpack('<d', struct.pack('<II', low, high))
+                found.append((index, value))
+    return found
+
+
 def check(compiler, runner, root):
     source, image = root / 'branch.ts', root / 'branch.zx'
     source.write_text(SOURCE)
     subprocess.run([compiler, 'encode', source, '-o', image], check=True)
-    data = image.read_bytes()
-    info = json.loads(subprocess.check_output([compiler, 'inspect', image, '--details']))
-    function, = [f for f in info['functionTable'] if f['name'] == 'choose']
-    start = function['offset']
-    body = data[start:start + function['size']]
-    # Each constant is one header and two little-endian f64 words. The
-    # adjacent double must stay distinct and local to its one use.
-    params, = struct.unpack_from('<I', body, 20)
-    pos = 24 + 4 * params
-    count, = struct.unpack_from('<I', body, pos)
-    pos += 4
-    for _ in range(count):
-        header, = struct.unpack_from('<I', body, pos)
-        pos += 4 * (1 + (header >> 16))
-    repeated = struct.pack('<Id', 0x00020701, 123.25)
-    separate = struct.pack('<Id', 0x00020701, 123.25000000000001)
-    assert body.count(repeated) == 1 and repeated in body[:pos]
-    assert body.count(separate) == 1 and separate in body[pos:]
+    # The compiler's checked reader decodes the current ZX01 layout; this
+    # check reads its graph instead of a second copy of the wire format.
+    graph = json.loads(subprocess.check_output([compiler, 'inspect', image, '--graph']))
+    function, = [f for f in graph['graph']['functions'] if f['name'] == 'choose']
+    constants = f64_constants(function)
+    # The repeated double is one constant in the entry block, shared by
+    # three branches; the adjacent double stays distinct and local to its
+    # one use.
+    repeated = [block for block, value in constants if value == 123.25]
+    separate = [block for block, value in constants if value == 123.25000000000001]
+    assert repeated == [0], constants
+    assert len(separate) == 1 and separate[0] != 0, constants
     output = subprocess.check_output([runner, image], text=True)
     assert output == '122.25 -123.25 123.25 true\n', repr(output)
     print('PASS ZX01 shared entry constant and adjacent f64 on four paths')

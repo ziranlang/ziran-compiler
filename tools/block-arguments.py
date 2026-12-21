@@ -71,9 +71,10 @@ def check(compiler, runner, root):
     expected = ''.join(f'{scan(n, 7)} {scan(n, -11)}\n' for n in range(36))
     actual = subprocess.check_output([runner, image], text=True, timeout=30)
     assert actual == expected, (actual, expected)
-    # d36afcb used 1,308 bytes and 12 registers. One identity transfer
-    # carried three parameters, costing 20 + 3 * 8 bytes in the image.
-    assert body['size'] <= 1264 and body['registers'] <= 12, body
+    # In the compact ZX01 layout the body takes 392 bytes. Frames stay at the
+    # 12 registers d36afcb reached, when one identity transfer still carried
+    # three parameters.
+    assert body['size'] <= 392 and body['registers'] <= 12, body
     print('PASS ZX01 loop, branch, scope exit and block argument size and frame bounds')
 
 
