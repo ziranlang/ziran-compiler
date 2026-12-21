@@ -27,7 +27,8 @@ be available locally. Builds export those exact commits into temporary cache
 storage and overlay this compiler's sources, replacing the SDK compiler sources.
 They never fetch, clone, select older dependencies on failure, or mutate the SDK.
 Default builds use working compiler files; `--committed` builds this repository's
-HEAD while preserving unrelated active edits. Source staging is deleted after
+HEAD while preserving unrelated active edits; `--revision COMMIT` builds
+that compiler commit instead. `--build-dir PATH` selects another output folder. Source staging is deleted after
 success or failure. Cache archives remain outside source; final outputs are in
 `build/`.
 
@@ -38,12 +39,19 @@ inspects its emitted ZX01 image, executes that saved image expecting
 compiler, runner, validator and JSON verification receipt remain in `build/`.
 This verifies image interoperability; it does not claim the runtime is free of
 language-policy debt or that frontends, CLI and packaging are already separate
-repositories. The [Java source package](frontends/java/) builds its parser archive
-independently and is linked by the standalone compiler using the same shared
-headers. Runtime sources come from the pinned independent `zx-runtime` repository.
-Platform/HTML sources and compiler cache tooling remain explicit pinned SDK
-build dependencies. No release
-is made by these commands.
+repositories. The [C99](frontends/c99/), [Java](frontends/java/),
+[Lua](frontends/lua/), [Python](frontends/python/) and
+[TypeScript](frontends/typescript/) source packages each build their host
+archive independently from the same shared headers; the standalone compiler
+and the SDK link those archives instead of compiling the units directly. Each
+package declares its exact exports and the frontend packages it requires, and
+the build rejects any other dependency between frontends. Every check compiles
+each package's fixture, validates the saved image and compares its output with
+the language's reference implementation or recorded output. Lua checks its
+named rejection until the `ziran/lua` package restores Lua lowering. Runtime sources come from the pinned
+independent `zx-runtime` repository. Platform/HTML sources and compiler cache
+tooling remain explicit pinned SDK build dependencies. No release is made by
+these commands.
 
 The source hierarchy follows compiler stages:
 

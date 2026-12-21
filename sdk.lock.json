@@ -1,15 +1,17 @@
 {
   "repository": "https://git.waozi.xyz/ziran/ziran.git",
-  "revision": "c50d002f4ab4bc517a97c83306f1c008516f1342",
+  "revision": "db5468ec9d550d58803c5f03a31fc000b0e28501",
   "modules": {
     "bytes": "088119b7cfea01cd8d94c22e28276c6c62181f70",
     "crypto": "c434f24a69c7367d21681fc9241e748db29a639f",
     "javascript": "c1d57a3481f888c46b01eb63dde0a29c701edd53",
     "json": "12f293fe81eee7357c384f87f4fb953eb97e6230",
-    "math": "bc165e28bf409ea7d1c1a7a431a26cadc620a908",
+    "math": "4039659bd479086f75d8bb061895a5360918ef2b",
     "pcre2": "135eeb6e4d15cec22b99a967c9e24e4cfcfba3b1",
+    "python": "d6efe47c738cf7a48afa0877fde4037209bf6c55",
+    "records": "c9f28ef5fe50ebda06d7832f1b96cc21606f9640",
     "text": "d07db29b134316318f6d9aa3f6715bc9a2b42dae",
-    "time": "e62d0bf31d833fb2c38124b0c1f28206ce1b39a9"
+    "time": "7639f7bca9e36951c5d3449e78809fcfcd15bf45"
   },
   "spec": {
     "repository": "https://git.waozi.xyz/ziran/zx-spec.git",

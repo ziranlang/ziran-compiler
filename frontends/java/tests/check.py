@@ -19,21 +19,31 @@ def verify(compiler, runner, validator, package, output, env):
     image = output / "java-frontend.zx"
     subprocess.run([str(compiler), "encode", str(fixture), "-o", str(image)],
                    env=env, check=True)
-    return verify_image(image, runner, validator, env, expected)
+    return verify_image(image, [str(compiler)], runner, validator, env, expected)
 
 
-def verify_image(image, runner, validator, env, expected):
+GUEST_BODIES = ["java_i32", "java_f32", "java_mul32"]
+
+
+def guest_bodies(inspect, image, env):
+    """Return the numeric guest functions named in the image's function graph."""
+    graph = json.loads(subprocess.check_output(
+        [*inspect, "inspect", str(image), "--graph"], env=env, text=True))["graph"]
+    names = {function["name"] for function in graph["functions"]}
+    missing = [symbol for symbol in GUEST_BODIES if symbol not in names]
+    if missing:
+        raise AssertionError("missing compiled Java numeric bodies: " + ", ".join(missing))
+    return GUEST_BODIES
+
+
+def verify_image(image, inspect, runner, validator, env, expected):
     subprocess.run([str(validator), str(image)], check=True)
     actual = subprocess.check_output([str(runner), str(image)], env=env, text=True)
     if actual != expected:
         raise AssertionError((actual, expected))
-    data = image.read_bytes()
-    symbols = ["java_i32", "java_f32", "java_mul32"]
-    for symbol in symbols:
-        if symbol.encode("utf-16le") not in data:
-            raise AssertionError("missing compiled Java numeric body: " + symbol)
     return {"matches_jdk": True, "saved_image_output": actual,
-            "guest_bodies": symbols, "image_sha256": hashlib.sha256(data).hexdigest()}
+            "guest_bodies": guest_bodies(inspect, image, env),
+            "image_sha256": hashlib.sha256(image.read_bytes()).hexdigest()}
 
 
 def main():
@@ -58,12 +68,9 @@ def main():
                                      cwd=sdk, env=env, text=True)
     if actual != expected:
         raise AssertionError((actual, expected))
-    data = image.read_bytes()
-    for symbol in ("java_i32", "java_f32", "java_mul32"):
-        if symbol.encode("utf-16le") not in data:
-            raise AssertionError("missing Java guest body: " + symbol)
     receipt = {"sdk_driver": True, "matches_jdk": True, "saved_image_output": actual,
-               "image_sha256": hashlib.sha256(data).hexdigest()}
+               "guest_bodies": guest_bodies([str(sdk / "ziran")], image, env),
+               "image_sha256": hashlib.sha256(image.read_bytes()).hexdigest()}
     (output / "sdk-verification.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt, indent=2))
 

@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Build the C99 frontend archive using this compiler's exact shared headers."""
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+COMPILER = ROOT.parents[1]
+NAME = "c99"
+MAKE_PREFIX = "C99_FRONTEND"
+ARCHIVE = "libziran-c99.a"
+UNITS = (
+    "lexer.c", "preproc.c", "parser.c", "types.c", "lower.c",
+)
+GUEST_SOURCES = ()
+EXPORTS = (
+    "c99_align", "c99_compatible_type", "c99_complete_record", "c99_error",
+    "c99_frontend", "c99_host_type", "c99_int_type", "c99_is_arithmetic",
+    "c99_is_complex", "c99_is_integer", "c99_is_scalar", "c99_is_wide_integer",
+    "c99_lex", "c99_lower", "c99_new_type", "c99_number_token", "c99_parse",
+    "c99_prepare", "c99_preprocess", "c99_promote", "c99_scalar", "c99_sizeof",
+    "c99_string_initializer", "c99_usual", "c99_width",
+)
+# C99 needs only the neutral compiler core, never another frontend.
+REQUIRES = ()
+
+
+if __name__ == "__main__":
+    tools = COMPILER / "tools/frontend_package.py"
+    loader = {"__name__": "frontend_package", "__file__": str(tools)}
+    exec(compile(tools.read_bytes(), str(tools), "exec"), loader)
+    loader["package_main"](ROOT, __doc__)

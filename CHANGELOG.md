@@ -6,6 +6,13 @@
   Keep Lua operation constants in the frontend; reject source compilation with
   CompatibilityModuleUnavailable until compatibility-module lowering is restored.
 
+- Build the C99, Lua, Python and TypeScript frontends as independent source
+  packages like Java. Each archive is rebuilt against the consumer's headers,
+  exports exactly its declared entry points and may depend only on the
+  frontend packages it names. Check C99, Python, TypeScript and JavaScript
+  fixtures against `cc`, CPython and recorded output, and Lua's named
+  rejection until `ziran/lua` restores lowering.
+
 - Compare tagged values directly in native code for adjacent two-argument
   `SAME_VALUE` calls. Keep the runtime content comparison for distinct string
   buffers and preserve live builtin values and alternate control-flow entries.

@@ -20,6 +20,8 @@ verified apps async fiber context""".split()
 HOST = """platform/files platform/streams platform/posix/environment
 platform/posix/files platform/posix/process""".split()
 HTML = "attributes reflection document storage tokenizer references".split()
+# Independently packaged frontends, linked as archives built from these sources.
+FRONTENDS = ("c99", "java", "lua", "python", "typescript")
 
 
 def run(*args, **kwargs):
@@ -35,20 +37,24 @@ def archive(repo, revision, output, paths=()):
             source.extractall(output, filter="data")
 
 
-def load_package(path):
-    filename = path / "package.py"
-    package = types.ModuleType("java_frontend")
-    package.__file__ = str(filename)
-    exec(compile(filename.read_bytes(), str(filename), "exec"), package.__dict__)
-    return package
+def load_tools(compiler):
+    filename = compiler / "tools/frontend_package.py"
+    tools = types.ModuleType("frontend_package")
+    tools.__file__ = str(filename)
+    exec(compile(filename.read_bytes(), str(filename), "exec"), tools.__dict__)
+    return tools
 
 
 @contextmanager
 def staged_sources(sdk, runtime=None, spec=None, committed=False):
-    """Export this compiler and its exact dependencies without changing checkouts."""
+    """Export this compiler and its exact dependencies without changing checkouts.
+
+    ``committed`` is False for working files, True for HEAD, or a revision."""
     sdk = Path(sdk).resolve(strict=True)
+    selected = committed if isinstance(committed, str) else "HEAD"
     compiler_revision = subprocess.check_output(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
+        ["git", "-C", str(ROOT), "rev-parse", "--verify", selected + "^{commit}"],
+        text=True).strip()
     lock = json.loads(subprocess.check_output(
         ["git", "-C", str(ROOT), "show", compiler_revision + ":sdk.lock.json"],
         text=True) if committed else (ROOT / "sdk.lock.json").read_text())
@@ -117,24 +123,38 @@ def main():
     parser.add_argument("--spec", type=Path, help="pinned zx-spec checkout; default SDK/spec/zx-spec")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--build-dir", type=Path, default=ROOT / "build",
+                        help="final outputs and receipts; default: this compiler's build/")
     parser.add_argument("--committed", action="store_true",
                         help="build committed compiler sources; preserve local edits")
+    parser.add_argument("--revision",
+                        help="build this compiler commit instead of HEAD; implies --committed")
     args = parser.parse_args()
     sdk = args.sdk.resolve(strict=True)
     if not (sdk / "src/zx/wire.h").is_file() or args.jobs < 1:
         parser.error("--sdk must name the SDK checkout; --jobs must be positive")
-    output = ROOT / "build"
-    output.mkdir(exist_ok=True)
+    output = args.build_dir.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    if args.revision:
+        args.committed = args.revision
     with staged_sources(sdk, args.runtime, args.spec, args.committed) as snapshot:
         stage, compiler, spec_stage, lock, compiler_revision, cache = snapshot
         sources = [f"src/compiler/{name}" for name in
                    (compiler / "tools/sources.list").read_text().split()]
-        java = load_package(compiler / "frontends/java")
-        java_receipt = java.build_archive(stage, output, cache / "java")
-        java_source = "src/compiler/frontends/java/parser.c"
-        if sources.count(java_source) != 1:
-            raise ValueError("source manifest must contain the Java parser exactly once")
-        sources.remove(java_source)
+        tools = load_tools(compiler)
+        packages = {name: tools.load_package(name, compiler / "frontends")
+                    for name in FRONTENDS}
+        receipts = {}
+        for name in tools.link_order(packages):
+            package = packages[name]
+            receipts[name] = tools.build_archive(package, stage, output, cache / name)
+            for unit in package.UNITS:
+                source = f"src/compiler/frontends/{name}/{unit}"
+                if sources.count(source) != 1:
+                    raise ValueError(f"source manifest must contain {source} exactly once")
+                sources.remove(source)
+        tools.check_boundaries(receipts)
+        archives = [str(output / packages[name].ARCHIVE) for name in tools.link_order(packages)]
         core = [f"src/zx/{name}.c" for name in CORE] + ["src/pcre2.c"]
         sources += ["src/zx/execute.c", *core]
         sources += [f"src/{name}.c" for name in HOST]
@@ -147,16 +167,16 @@ def main():
         env = dict(os.environ, MAKEFLAGS=f"-j{args.jobs}")
         run([str(helper), "python3", "tools/compiler-cache.py", str(cache / "compiler"),
              str(executable), *flags, "--", *sources, "--link",
-             str(output / "libziran-java.a"), "-lm"], cwd=stage, env=env)
+             *archives, "-lm"], cwd=stage, env=env)
         executable.chmod(0o755)
-        result = {"sdk": lock, "compiler_committed": args.committed,
+        result = {"sdk": lock, "compiler_committed": bool(args.committed),
                   "compiler_revision": compiler_revision,
                   "compiler_sources_sha256": {
                       str(path.relative_to(compiler)): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in sorted(compiler.rglob("*"))
                       if path.is_file() and "__pycache__" not in path.parts},
                   "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
-                  "java_frontend": java_receipt}
+                  "frontends": receipts, "frontend_boundaries_checked": True}
         if args.check:
             # Runtime-loaded Lua chunks use a bridge outside the main executable.
             run([*flags, "-fsyntax-only", "src/compiler/frontends/lua/compile.c"], cwd=stage)
@@ -189,15 +209,17 @@ def main():
                  "-Werror", "-Isrc", "tests/wire-framing.c", "-o", str(validator)],
                 cwd=spec_stage)
             run([str(validator), str(image)])
+            # Each frontend package checks its fixtures against its language oracle.
+            result["frontend_interoperability"] = {
+                name: tools.load_checks(package).verify(
+                    executable, runner, validator, package.ROOT, output, env)
+                for name, package in packages.items()}
             run(["python3", str(compiler / "tools/entry-constants.py"),
                  str(executable), str(runner)], cwd=stage, env=env)
             result["entry_constants_checked"] = True
             run(["python3", str(compiler / "tools/block-arguments.py"),
                  str(executable), str(runner)], cwd=stage, env=env)
             result["block_arguments_checked"] = True
-            java_checks = java.load_checks()
-            result["java_interoperability"] = java_checks.verify(
-                executable, runner, validator, compiler / "frontends/java", output, env)
             actual = subprocess.check_output([str(runner), str(image)], env=env, text=True)
             if actual != "compiler-extraction 42\n":
                 raise AssertionError(repr(actual))
