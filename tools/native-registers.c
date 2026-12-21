@@ -27,6 +27,9 @@ static void check_emission(ZxFunction *f, int live) {
   assert(!fclose(stream));
   assert((strstr(ir, "call void @zx_op_BUILTIN(") != NULL) == live);
   assert(!strstr(ir, "call void @zx_op_TYPED_CONVERT("));
+  assert(!strstr(ir, "call void @zx_op_CALL("));
+  assert((strstr(ir, "call i32 @zx_byte_string_tag(") != NULL) ==
+         (f->code[0].args[1] == ZX_BUILTIN_IS_BYTES));
   assert(strstr(ir, "uitofp i32 %res0 to double"));
   free(ir);
 }
@@ -84,6 +87,10 @@ int main(void) {
   check_emission(&f, 0);
   code[6] = OP(MOVE, 1, 1);
   check_emission(&f, 1);
+  code[0] = OP(BUILTIN, 1, ZX_BUILTIN_IS_BYTES);
+  check_emission(&f, 1);
+  code[6] = OP(MOVE, 1, 2);
+  check_emission(&f, 0);
   code[6] = OP(RETURN, 2);
   code[4] = OP(CALL, 1, 2, 1);
   assert(!register_dead_after(&f, 2, 1));
@@ -101,6 +108,7 @@ int main(void) {
   unsigned budget = 2;
   assert(!dead_on_paths(&f, 3, 1, &budget));
   check_same_operands();
-  puts("PASS native register liveness, tag conversion and storage equality");
+  puts("PASS native register liveness, tag conversion, byte strings and storage "
+       "equality");
   return 0;
 }

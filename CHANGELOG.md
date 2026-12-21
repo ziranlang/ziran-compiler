@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Inline byte-string representation checks in native code. Read the heap
+  marker only for strings and preserve aliased arguments and live builtins.
+
 - Remove runtime Lua loader/reloader dependencies and core provider exceptions.
   Keep Lua operation constants in the frontend; reject source compilation with
   CompatibilityModuleUnavailable until compatibility-module lowering is restored.

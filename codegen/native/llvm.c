@@ -1,6 +1,7 @@
 /* Emit target-independent LLVM IR from the verified, reopened ZX graph.
  * Each body has its own CFG. Keep target ABI details in zx/compiled.c. */
 #include "native_emit.h"
+#include "../../../zx/heap.h"
 #include "../../../zx/i32.h"
 #include "../../../zx/typed.h"
 #include "../../../zx/opcodes.h"
@@ -816,11 +817,11 @@ static int register_dead_after(const ZxFunction *f, uint32_t start, uint32_t reg
   return dead_on_paths(f, start, reg, &budget);
 }
 
-/* The type intrinsic reads only the signed tag. Load it before writing the
- * result, since register allocation can reuse the argument slot. Keep the
+/* Read the tag and any string metadata before writing the result, since
+ * register allocation can reuse the argument slot. Keep the
  * builtin itself when another instruction can still observe its value. */
-static void value_type_call(Emitter *e, const ZxInstruction *builtin,
-                            const ZxInstruction *call, uint32_t pc, int dead) {
+static void tag_query_call(Emitter *e, const ZxInstruction *builtin,
+                           const ZxInstruction *call, uint32_t pc, int dead) {
   FILE *out = e->out;
   uint32_t dst = call->args[0], src = call->args[2];
   if (!dead) {
@@ -838,15 +839,22 @@ static void value_type_call(Emitter *e, const ZxInstruction *builtin,
   }
   address(out, pc, "a", src);
   address(out, pc, "d", dst);
+  int bytes = builtin->args[1] == ZX_BUILTIN_IS_BYTES;
+  if (bytes) {
+    fprintf(out, "  %%res%u = call i32 @zx_byte_string_tag(ptr %%a%u)\n", pc, pc);
+  } else {
+    fprintf(out, "  %%res%u = load i32, ptr %%a%u\n", pc, pc);
+  }
   fprintf(out,
-          "  %%tag%u = load i32, ptr %%a%u\n"
-          "  %%res%u = add i32 %%tag%u, 0\n"
-          "  %%kind%u = sitofp i32 %%tag%u to double\n"
+          "  %%kind%u = sitofp i32 %%res%u to double\n"
           "  %%dx%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n"
           "  store i32 %u, ptr %%d%u\n  store double %%kind%u, ptr %%dx%u\n",
-          pc, pc, pc, pc, pc, pc, pc, pc, ZX_NUMBER, pc, pc, pc);
-  e->facts[dst] = (RegFact){
-      .known = 1, .tag = ZX_NUMBER, .word = WORD_I32, .has_i32 = 1, .i32_id = pc};
+          pc, pc, pc, pc, ZX_NUMBER, pc, pc, pc);
+  e->facts[dst] = (RegFact){.known = 1,
+                            .tag = ZX_NUMBER,
+                            .word = bytes ? WORD_BOTH : WORD_I32,
+                            .has_i32 = 1,
+                            .i32_id = pc};
 }
 
 /* Round a numeric argument exactly once. Preserve the original call for
@@ -3189,14 +3197,14 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
     }
     if (op->op == ZX_OP_BUILTIN &&
         (a[1] == ZX_BUILTIN_FROUND || a[1] == ZX_BUILTIN_VALUE_TYPE ||
-         a[1] == ZX_BUILTIN_SAME_VALUE) &&
+         a[1] == ZX_BUILTIN_IS_BYTES || a[1] == ZX_BUILTIN_SAME_VALUE) &&
         f->length - i >= 2 && !label[i + 1]) {
       /* Only cross a straight-line argument copy independent of the builtin.
          A branch into the move or call could supply a different callee. */
       uint32_t offset = 1;
-      if (a[1] == ZX_BUILTIN_VALUE_TYPE && op[1].op == ZX_OP_MOVE &&
-          op[1].args[0] != a[0] && op[1].args[1] != a[0] && f->length - i >= 3 &&
-          !label[i + 2]) {
+      int tag_query = a[1] == ZX_BUILTIN_VALUE_TYPE || a[1] == ZX_BUILTIN_IS_BYTES;
+      if (tag_query && op[1].op == ZX_OP_MOVE && op[1].args[0] != a[0] &&
+          op[1].args[1] != a[0] && f->length - i >= 3 && !label[i + 2]) {
         offset = 2;
       }
       const ZxInstruction *call = op + offset;
@@ -3209,8 +3217,8 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
             call->args[0] == a[0] || register_dead_after(f, i + offset + 1, a[0]);
         if (same) {
           same_value_call(&e, op, call, i, dead);
-        } else if (a[1] == ZX_BUILTIN_VALUE_TYPE) {
-          value_type_call(&e, op, call, i, dead);
+        } else if (tag_query) {
+          tag_query_call(&e, op, call, i, dead);
         } else {
           fround_call(&e, op, call, i, dead);
         }
@@ -3550,6 +3558,25 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
 }
 
 static void declarations(FILE *out) {
+  /* Only strings have a representation tag. Use a target-sized pointer
+     in the heap prefix so the same IR works on 32- and 64-bit targets. */
+  _Static_assert(offsetof(ZxHeap, builtin) == sizeof(void *) + 2 &&
+                     sizeof(((ZxHeap *)0)->builtin) == 2,
+                 "update the LLVM string prefix for this heap layout");
+  fprintf(out,
+          "define internal i32 @zx_byte_string_tag(ptr %%a) alwaysinline {\n"
+          "  %%tag = load i32, ptr %%a\n"
+          "  %%string = icmp eq i32 %%tag, %u\n"
+          "  br i1 %%string, label %%check, label %%other\n"
+          "other:\n  ret i32 0\n"
+          "check:\n"
+          "  %%slot = getelementptr %%Value, ptr %%a, i32 0, i32 1\n"
+          "  %%heap = load ptr, ptr %%slot\n"
+          "  %%field = getelementptr {ptr, i16, i16}, ptr %%heap, i32 0, i32 2\n"
+          "  %%kind = load i16, ptr %%field\n"
+          "  %%bytes = icmp eq i16 %%kind, %u\n"
+          "  %%result = zext i1 %%bytes to i32\n  ret i32 %%result\n}\n",
+          ZX_STRING, ZX_HEAP_BYTES);
   /* Match storage_equal. Only reference tags read pointers. Ordered numeric
      equality preserves signed zero and makes NaN unequal to itself. */
   fprintf(out,
