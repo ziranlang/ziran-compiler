@@ -925,7 +925,8 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"userdata_state", ZX_BUILTIN_USERDATA_STATE},
                  {"is_accessor", ZX_BUILTIN_IS_ACCESSOR},
                  {"sequence_length", ZX_BUILTIN_SEQUENCE_LENGTH},
-                 {"userdata_class", ZX_BUILTIN_USERDATA_CLASS}};
+                 {"userdata_class", ZX_BUILTIN_USERDATA_CLASS},
+                 {"units", ZX_BUILTIN_UNITS}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1138,6 +1139,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"function_field", 2},
                     {"userdata_state", 1},
                     {"is_accessor", 1},
+                    {"units", 3},
                     {"sequence_length", 1},
                     {"userdata_class", 1}};
 
@@ -2469,6 +2471,14 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
     uint32_t address = linear_argument(e, x->args, 0, word);
     uint32_t bytes = linear_argument(e, x->args, 1, word);
     *out = linear_memory(e, ZX_MEMORY_TEXT_BYTES, address, bytes, bytes);
+    return 1;
+  }
+  if (!strcmp(name, "__zxv_bytes_from") && x->args && x->args->next &&
+      !x->args->next->next) {
+    CType *word = linear_word();
+    uint32_t address = linear_argument(e, x->args, 0, word);
+    uint32_t bytes = linear_argument(e, x->args, 1, word);
+    *out = linear_memory(e, ZX_MEMORY_BYTES, address, bytes, bytes);
     return 1;
   }
   if (!strcmp(name, "__zxv_utf8") && x->args && !x->args->next) {

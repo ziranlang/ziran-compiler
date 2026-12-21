@@ -176,7 +176,8 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
 
 /* The standard library families, indexed by LuaFamily, like Python's
    dependency table: a module links a family's source only when it names
-   one of the globals the family defines. */
+   one of the globals the family defines. Every module links the string
+   family, because every string reaches it through its metatable. */
 static const char *const base_globals[] = {"tonumber", NULL};
 static const char *const bit_globals[] = {"bit", NULL};
 static const char *const io_globals[] = {"io", NULL};
@@ -188,7 +189,8 @@ static const struct {
 } families[LUA_FAMILY_COUNT] = {{"base.c", base_globals},
                                 {"bit.c", bit_globals},
                                 {"io.c", io_globals},
-                                {"os.c", os_globals}};
+                                {"os.c", os_globals},
+                                {"string.c", NULL}};
 
 /* Names through which a module can reach any standard global at run time:
    the globals table and function environments, runtime chunks, the
@@ -225,6 +227,9 @@ static int reaches_globals(LuaModule *lua) {
 }
 
 static int names_family(LuaModule *lua, size_t family) {
+  if (!families[family].globals) {
+    return 1;
+  }
   for (const char *const *name = families[family].globals; *name; name++) {
     if (global_index(lua, *name) >= 0) {
       return 1;

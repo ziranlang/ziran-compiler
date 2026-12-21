@@ -272,6 +272,9 @@ zx_value __zxv_method3(zx_value receiver, const char *method, zx_value a, zx_val
  * build without the entries fails to link by name. */
 zx_value __zxv_decode_utf8(const char *text);
 zx_value __zxv_string_from_utf8(const void *bytes, unsigned int count);
+/* A byte string holding exactly COUNT bytes from BYTES, whatever their
+ * encoding, in one bulk operation. */
+zx_value __zxv_bytes_from(const void *bytes, unsigned int count);
 zx_value __zxv_array_from(const zx_value *values, unsigned int count);
 /* A new NUL-terminated copy of a string in one bulk operation: byte strings
  * keep their bytes and text strings encode as UTF-8. An embedded NUL ends
@@ -280,6 +283,7 @@ char *__zxv_utf8(zx_value text);
 
 #define zxv_string __zxv_decode_utf8
 #define zxv_string_from_utf8 __zxv_string_from_utf8
+#define zxv_bytes_from __zxv_bytes_from
 #define zxv_array_from __zxv_array_from
 #define zxv_utf8 __zxv_utf8
 
@@ -318,6 +322,9 @@ zx_value __zxv_userdata_state(zx_value value);
 int __zxv_is_accessor(zx_value value);
 zx_value __zxv_sequence_length(zx_value value);
 zx_value __zxv_userdata_class(zx_value value);
+/* The code units of STRING from START, at most COUNT of them, clamped to the
+ * string. A byte string's run keeps its mark. */
+zx_value __zxv_units(zx_value string, double start, double count);
 
 #define zxv_table_new __zxv_table_new
 #define zxv_table_get __zxv_table_get
@@ -348,5 +355,6 @@ zx_value __zxv_userdata_class(zx_value value);
 #define zxv_is_accessor __zxv_is_accessor
 #define zxv_sequence_length __zxv_sequence_length
 #define zxv_userdata_class __zxv_userdata_class
+#define zxv_units __zxv_units
 
 #endif

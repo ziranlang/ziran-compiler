@@ -216,6 +216,7 @@ typedef enum {
   LUA_FAMILY_BIT,
   LUA_FAMILY_IO,
   LUA_FAMILY_OS,
+  LUA_FAMILY_STRING,
   LUA_FAMILY_COUNT
 } LuaFamily;
 
