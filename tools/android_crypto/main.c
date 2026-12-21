@@ -244,6 +244,13 @@ static void configure(const char *source, const char *target, unsigned features)
 }
 
 int main(int argc, char **argv) {
+  char *jobs = getenv("ZIRAN_BUILD_JOBS");
+  if (!jobs) {
+    jobs = "2";
+  }
+  if (!*jobs || *jobs == '0' || strspn(jobs, "0123456789") != strlen(jobs)) {
+    crypto_fail("ZIRAN_BUILD_JOBS must be a positive integer");
+  }
   if (argc != 5) {
     crypto_fail("usage: ziran-android-crypto ABI NDK SOURCES PACKAGES");
   }
@@ -359,12 +366,12 @@ int main(int argc, char **argv) {
   }
   fprintf(stderr, "Android OpenSSL %s linked feature mask: %u\n", abi, features);
   configure(source, target, features);
-  RUN("make", "-s", "-j2", "build_generated");
+  RUN("make", "-s", "-j", jobs, "build_generated");
   if (features & CRYPTO_TLS) {
-    RUN("make", "-s", "-j2", "libcrypto.a", "libssl.a");
+    RUN("make", "-s", "-j", jobs, "libcrypto.a", "libssl.a");
     RUN("cp", "libssl.a", library);
   } else {
-    RUN("make", "-s", "-j2", "libcrypto.a");
+    RUN("make", "-s", "-j", jobs, "libcrypto.a");
   }
   RUN("cp", "libcrypto.a", library);
   copy_headers(join(source, "include/openssl"), headers);
