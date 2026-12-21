@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Preserve explicit collection constructor types during inference, infer nested
+  Map assignments from context and terminate control flow after never-returning
+  calls. Check imported guards and callback captures with negative regressions.
+
 - Preserve ordered concrete and generic overloads in public descriptors and
   saved-image imports. C99 `ZX_OVERLOAD` union declarations bind each signature
   independently; editor views retain the same order and ref nullability.

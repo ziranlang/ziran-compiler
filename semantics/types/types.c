@@ -6176,7 +6176,17 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     }
     int id = frontend_builtin(n->a);
     if (id >= 0) {
-      t = builtin_result(f, id, n->items, scope);
+      if (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY &&
+          n->a->annotation) {
+        Node *arguments = n->a->annotation;
+        static const char *const names[] = {
+            "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry"};
+        t = frontend_collection(
+            f, names[id - ZX_BUILTIN_MAP], frontend_type(f, scope, arguments),
+            arguments->next ? frontend_type(f, scope, arguments->next) : NULL);
+      } else {
+        t = builtin_result(f, id, n->items, scope);
+      }
       if ((n->flags & F_CONSTRUCT) &&
           (id == ZX_BUILTIN_BOOLEAN || id == ZX_BUILTIN_NUMBER || id == 2)) {
         Type *box = frontend_primitive(f, ZX_OBJECT);

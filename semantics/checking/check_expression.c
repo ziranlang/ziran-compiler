@@ -3083,7 +3083,7 @@ static Type *call(Check *c, Node *n, Type *context) {
   int id = frontend_builtin(n->a);
   if ((id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_MAP_GROUP_BY) ||
       id == ZX_BUILTIN_OBJECT_GROUP_BY) {
-    return collection_call(c, n, id);
+    return collection_call(c, n, id, context);
   }
   if (id == ZX_BUILTIN_PROXY || id == ZX_BUILTIN_REVOCABLE) {
     if (!!(n->flags & F_CONSTRUCT) != (id == ZX_BUILTIN_PROXY) ||

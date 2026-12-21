@@ -245,6 +245,7 @@ int check_statement(Check *c, Node *n) {
       target->properties = result->properties;
     }
     check_assertion(c, n->a);
+    terminal = n->a->kind == N_CALL && result->kind == TYPE_NEVER;
     break;
   }
   case N_RETURN: {

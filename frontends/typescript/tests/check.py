@@ -37,6 +37,9 @@ def tools():
 def verify(compiler, runner, validator, package, output, env):
     results = tools()["verify_fixtures"](package, FIXTURES, compiler, runner, validator,
                                         output, env)
+    for source in sorted((package / "tests/checking").glob("*.ts")):
+        subprocess.run([str(compiler), "check", str(source)], env=env, check=True)
+        results[source.stem] = {"checked": True}
     for source in sorted((package / "tests/reject").glob("*.ts")):
         expected = source.read_text().splitlines()[0].removeprefix("// ")
         image = output / "typescript-rejected.zx"

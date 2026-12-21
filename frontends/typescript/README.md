@@ -55,3 +55,8 @@ required for each malformed escape or invalid parameter property use; package
 checks must reject every case before image generation.
 `tests/lookahead.tsx` covers nested JSX, fragments, raw slashes and regex escapes
 inside braced expressions without confusing tags with regex literals.
+
+`tests/checking/` checks collection type arguments and contextual nested Map
+construction, imported `never` calls, callback capture and user-defined guards.
+The paired reject fixtures preserve key/value checking, optional `get` results
+and nullable/unknown errors on paths that have not been narrowed.

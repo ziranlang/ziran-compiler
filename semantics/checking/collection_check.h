@@ -14,7 +14,7 @@ static Type *entry_context(Check *c, Node *arg, Type *key, Type *value) {
   return entries;
 }
 
-static Type *collection_call(Check *c, Node *n, int id) {
+static Type *collection_call(Check *c, Node *n, int id, Type *context) {
   Frontend *f = c->frontend;
   Node *arg = n->items, *annotation = n->a->annotation;
   int map = id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP;
@@ -38,6 +38,14 @@ static Type *collection_call(Check *c, Node *n, int id) {
   Type *value = annotation && annotation->next
                     ? frontend_type(f, c->scope, annotation->next)
                     : NULL;
+  if (!annotation && !group && context) {
+    Type *target = check_without(f, check_without(f, context, ZX_VOID), ZX_NULL);
+    if (target && target->collection_arguments && target->name &&
+        !strcmp(target->name, n->a->text)) {
+      key = target->collection_arguments[0];
+      value = target->collection_arguments[1];
+    }
+  }
   if (group) {
     Type *item = frontend_from_element(f, check_expression(c, arg, NULL));
     if (!item) {
