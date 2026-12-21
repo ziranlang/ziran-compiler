@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Lower `zxv_fiber_new`, `zxv_fiber_resume`, `zxv_fiber_yield`,
+  `zxv_fiber_state` and `zxv_fiber_current` in C99 modules to the neutral
+  fiber builtins.
+
 - Add explicit per-module native LLVM emission with stable module/function
   symbols and a separate image binding unit. Preserve direct, scalar and typed
   lowering while unchanged module bodies survive image-index relocation.

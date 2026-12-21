@@ -933,7 +933,12 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"set_frame_local", ZX_BUILTIN_SET_FRAME_LOCAL},
                  {"gc_collect", ZX_BUILTIN_GC_COLLECT},
                  {"gc_count", ZX_BUILTIN_GC_COUNT},
-                 {"gc_automatic", ZX_BUILTIN_GC_AUTOMATIC}};
+                 {"gc_automatic", ZX_BUILTIN_GC_AUTOMATIC},
+                 {"fiber_new", ZX_BUILTIN_FIBER_NEW},
+                 {"fiber_resume", ZX_BUILTIN_FIBER_RESUME},
+                 {"fiber_yield", ZX_BUILTIN_FIBER_YIELD},
+                 {"fiber_state", ZX_BUILTIN_FIBER_STATE},
+                 {"fiber_current", ZX_BUILTIN_FIBER_CURRENT}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1231,7 +1236,12 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"set_frame_local", 4},
                     {"gc_collect", 0},
                     {"gc_count", 0},
-                    {"gc_automatic", 1}};
+                    {"gc_automatic", 1},
+                    {"fiber_new", 1},
+                    {"fiber_resume", 2},
+                    {"fiber_yield", 1},
+                    {"fiber_state", 1},
+                    {"fiber_current", 0}};
 
   size_t expected = (size_t)-1;
   for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {

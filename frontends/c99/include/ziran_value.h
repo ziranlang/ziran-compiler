@@ -351,8 +351,8 @@ zx_value __zxv_units_from(const unsigned short *units, unsigned int count);
 unsigned int __zxv_unit_data(zx_value string, unsigned short *units,
                              unsigned int capacity);
 
-/* Reflection of running code; FIBER must be undefined, the running
- * execution, and indexes count from 0. The frame LEVEL steps out from the
+/* Reflection of running code; FIBER is undefined for the running execution
+ * or a suspended fiber, and indexes count from 0. The frame LEVEL steps out from the
  * calling function, or undefined past the outermost: [function, current line,
  * kind, whether a host function runs on it]. Kind is 0 for a host function,
  * 1 for compiled code without source positions and 2 for code with them.
@@ -379,6 +379,18 @@ int __zxv_set_frame_local(double level, double index, zx_value value, zx_value f
 void __zxv_gc_collect(void);
 double __zxv_gc_count(void);
 int __zxv_gc_automatic(int on);
+
+/* Fibers: FIBER_NEW(function) makes one; the first resume calls
+ * function(value). fiber_yield suspends the running fiber and its resume
+ * returns [0, value]; the next resume's value is what fiber_yield returns. A
+ * body that returns R gives [1, R] and one that throws E gives [2, E].
+ * fiber_state is 0 suspended or not started, 1 running, 2 resuming another
+ * fiber and 3 finished; fiber_current is the running fiber or undefined. */
+zx_value __zxv_fiber_new(zx_value function);
+zx_value __zxv_fiber_resume(zx_value fiber, zx_value value);
+zx_value __zxv_fiber_yield(zx_value value);
+double __zxv_fiber_state(zx_value fiber);
+zx_value __zxv_fiber_current(void);
 
 #define zxv_same __zxv_same
 #define zxv_bytes_of __zxv_bytes_of
@@ -551,4 +563,9 @@ static inline zx_value __zxv_repeat(zx_value text, double count) {
 #define zxv_replace_first __zxv_replace_first
 #define zxv_repeat __zxv_repeat
 
+#define zxv_fiber_new __zxv_fiber_new
+#define zxv_fiber_resume __zxv_fiber_resume
+#define zxv_fiber_yield __zxv_fiber_yield
+#define zxv_fiber_state __zxv_fiber_state
+#define zxv_fiber_current __zxv_fiber_current
 #endif
