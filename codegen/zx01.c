@@ -3095,7 +3095,8 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     if (link.count[set]) {
       for (uint32_t i = 0; i < p->function_count; i++) {
         if (!set && !packs[i] && p->functions[i].result != ZX_RESULT_ASYNC &&
-            !initializer(p, i) && !p->functions[i].arity) {
+            !initializer(p, i) && !p->functions[i].arity &&
+            typed_result(&p->functions[i]) == ZX01_DYN) {
           access_sig[set] = signatures[i];
           break;
         }
