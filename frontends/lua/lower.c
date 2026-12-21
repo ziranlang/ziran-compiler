@@ -766,6 +766,20 @@ static int may_call(Emit *e, const LuaNode *n) {
   return 0;
 }
 
+/* Only ASCII literals have identical byte and text code units. The pool
+   index is a hint local to this compilation and need not survive linking. */
+static uint32_t literal_read(Emit *e, uint32_t object, LuaNode *key, uint32_t name) {
+  int ascii;
+  uint32_t id = string_index(e, key->text, key->length, &ascii);
+  uint32_t value = TEMP(e, STRING, id);
+  if (ascii) {
+    return TEMP(e, CALL, entry(e, LUA_LIB_ASCII_FIELD), object, value, name,
+                number(e, id));
+  }
+  value = TEMP(e, CALL, entry(e, LUA_LIB_LITERAL), value);
+  return TEMP(e, CALL, entry(e, LUA_LIB_INDEX), object, value, name);
+}
+
 static uint32_t expression(Emit *e, LuaNode *n) {
   switch (n->kind) {
   case LUA_NIL:
@@ -828,12 +842,14 @@ static uint32_t expression(Emit *e, LuaNode *n) {
     return n->var->captured ? TEMP(e, LOCAL_GET, n->var->slot) : n->var->slot;
   case LUA_UPVALUE:
     return TEMP(e, CAPTURE_GET, (uint32_t)n->upvalue);
-  case LUA_GLOBAL: {
-    uint32_t key = string(e, n->text, n->length);
-    return TEMP(e, CALL, entry(e, LUA_LIB_INDEX), environment(e), key, nil(e));
-  }
+  case LUA_GLOBAL:
+    return literal_read(e, environment(e), n, nil(e));
   case LUA_INDEX: {
-    uint32_t object = expression(e, n->a), key = expression(e, n->b);
+    uint32_t object = expression(e, n->a);
+    if (n->b->kind == LUA_STRING) {
+      return literal_read(e, object, n->b, name_value(e, n->a));
+    }
+    uint32_t key = expression(e, n->b);
     return TEMP(e, CALL, entry(e, LUA_LIB_INDEX), object, key, name_value(e, n->a));
   }
   case LUA_CALL:

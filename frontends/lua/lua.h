@@ -198,6 +198,7 @@ typedef enum {
   LUA_LIB_VALUES_FIXED,
   LUA_LIB_PACK,
   LUA_LIB_CLOSURE,
+  LUA_LIB_ASCII_FIELD,
   LUA_LIB_COUNT
 } LuaEntry;
 
@@ -210,7 +211,7 @@ typedef enum {
       "test",         "literal",   "select",      "call",        "call_keep",          \
       "tail",         "method",    "method_keep", "method_tail", "table",              \
       "values",       "concat",    "for_number",  "call_fixed",  "method_fixed",       \
-      "values_fixed", "pack",      "closure"}
+      "values_fixed", "pack",      "closure",     "ascii_field"}
 
 /* Standard library families outside the semantics module, each its own
    ziran/lua source with an "open" export. A module links a family only

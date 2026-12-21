@@ -79,3 +79,27 @@ mt.__lt = function(x, y)
   return true
 end
 assert(before(a, b) and order == "LRLRM")
+
+-- A literal can select the same hint across tables and after a resize.
+-- Deleted entries still take the metatable path, including on repeated reads.
+local function field(t) return t.target end
+local first = {target = 1}
+local second = {other = 2, target = false}
+for i = 1, 80 do
+  first["key" .. i] = i
+  assert(field(first) == i and field(second) == false)
+  first.target = i + 1
+end
+local misses = 0
+setmetatable(first, {__index = function(t, k)
+  assert(t == first and k == "target")
+  misses = misses + 1
+  return misses
+end})
+first.target = nil
+assert(field(first) == 1 and field(first) == 2)
+rawset(first, "target", 42)
+assert(field(first) == 42 and misses == 2)
+local names = {["a\0b"] = 1, ["\195\169"] = 2, ["\233"] = 3, [""] = 4}
+assert(names["a\0b"] == 1 and names["\195\169"] == 2)
+assert(names["\233"] == 3 and names[""] == 4)

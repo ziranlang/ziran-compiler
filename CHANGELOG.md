@@ -6,6 +6,9 @@
   access before a TypeScript consumer reads properties during startup,
   regardless of which sibling the entry point imports first.
 
+- Pass a string pool hint to the Lua module for ASCII field and global reads.
+  Keep dynamic keys and non-ASCII strings on the general indexing path.
+
 - Compare dynamic Lua operands directly when both values are numbers. Keep
   string ordering, nil equality, metamethods and errors in the Lua module.
 
