@@ -128,14 +128,17 @@ zx_value __zxv_async_run(zx_value key, zx_value value, zx_value callback,
 /* A pending promise as {promise, resolve, reject}. Call either function later
  * to settle it. */
 zx_value __zxv_promise_with_resolvers(void);
-/* Reflect.defineProperty: a descriptor with get and set functions makes an
- * accessor. Returns whether the property was defined. */
+/* Define an own property from a descriptor record; one with get and set
+ * functions makes an accessor. The key must be a string or symbol. Returns
+ * 1 when the property was defined and 0 when it was refused. */
 zx_value __zxv_define_property(zx_value object, zx_value key, zx_value descriptor);
-/* Reflect.deleteProperty: returns false for a non-configurable property.
- * Deleting an absent property succeeds. Accessors are not invoked. */
+/* Delete an own property: 0 for a non-configurable property, 1 otherwise.
+ * Deleting an absent property succeeds. Accessors are not invoked. The key
+ * must be a string or symbol. */
 zx_value __zxv_delete_property(zx_value object, zx_value key);
 /* A Uint8Array of a given length, or with the bytes of an array or another
- * view. set_prototype is Reflect.setPrototypeOf. */
+ * view. set_prototype changes an object's parent to an object or null and
+ * gives 1, or 0 when the object refuses the change. */
 zx_value __zxv_new_bytes(zx_value length_or_source);
 /* A DataView over the supplied ArrayBuffer, sharing its bytes. */
 zx_value __zxv_new_data_view(zx_value buffer);
@@ -165,6 +168,10 @@ zx_value __zxv_bind(zx_value (*function)(zx_value context, zx_value arguments),
 /* Same calling convention as bind, with a non-constructible closure. */
 zx_value __zxv_bind_method(zx_value (*function)(zx_value context, zx_value arguments),
                            zx_value context);
+/* A non-constructible function whose call with the receiver T and arguments
+ * A runs function(context, [T, ...A]); it reports NAME and LENGTH. */
+zx_value __zxv_bind_receiver(zx_value (*function)(zx_value context, zx_value arguments),
+                             zx_value context, zx_value name, zx_value length);
 zx_value __zxv_method0(zx_value receiver, const char *method);
 zx_value __zxv_method1(zx_value receiver, const char *method, zx_value a);
 zx_value __zxv_method2(zx_value receiver, const char *method, zx_value a, zx_value b);
@@ -236,6 +243,7 @@ zx_value __zxv_method3(zx_value receiver, const char *method, zx_value a, zx_val
 #define zxv_callback(fn) __zxv_callback(#fn, (fn))
 #define zxv_bind __zxv_bind
 #define zxv_bind_method __zxv_bind_method
+#define zxv_bind_receiver __zxv_bind_receiver
 #define zxv_method0 __zxv_method0
 #define zxv_method1 __zxv_method1
 #define zxv_method2 __zxv_method2
@@ -386,6 +394,30 @@ int __zxv_gc_automatic(int on);
 #define zxv_userdata_class __zxv_userdata_class
 #define zxv_units __zxv_units
 #define zxv_append __zxv_append
+/* Strict object operations: OBJECT must be an object, KEY a string or a
+ * symbol and ARGUMENTS a dense array; any other operand is an engine error.
+ * property_get reads for RECEIVER; property_set writes for RECEIVER and
+ * gives 1, or 0 when refused; property_keys lists every own string and
+ * symbol key; prevent_extensions gives 1 or 0. call_this calls FUNCTION with
+ * THIS; construct runs [[Construct]] with NEW_TARGET, failing as `new` does
+ * for a non-constructor; is_constructor tests [[Construct]]. */
+zx_value __zxv_property_get(zx_value object, zx_value key, zx_value receiver);
+int __zxv_property_set(zx_value object, zx_value key, zx_value value, zx_value receiver);
+int __zxv_property_has(zx_value object, zx_value key);
+zx_value __zxv_property_keys(zx_value object);
+int __zxv_prevent_extensions(zx_value object);
+zx_value __zxv_call_this(zx_value function, zx_value self, zx_value arguments);
+zx_value __zxv_construct(zx_value function, zx_value arguments, zx_value new_target);
+int __zxv_is_constructor(zx_value value);
+/* A delegating object: every object operation calls METHODS[operation] (in
+ * ZX_OPERATION order) as method(STATE, operands...). KIND bit 1 makes it
+ * callable and bit 2 constructible. exotic_state gives STATE, or undefined
+ * for any other value. exotic_revoke ends the object's operations: each
+ * later one fails as the engine's revoked-object error without a method. */
+zx_value __zxv_exotic_new(zx_value methods, zx_value state, zx_value kind,
+                          zx_value backing);
+zx_value __zxv_exotic_state(zx_value value);
+zx_value __zxv_exotic_revoke(zx_value value);
 #define zxv_splice __zxv_splice
 #define zxv_range __zxv_range
 #define zxv_index __zxv_index
@@ -393,6 +425,17 @@ int __zxv_gc_automatic(int on);
 #define zxv_find_last __zxv_find_last
 #define zxv_own_keys __zxv_own_keys
 #define zxv_units_from __zxv_units_from
+#define zxv_property_get __zxv_property_get
+#define zxv_property_set __zxv_property_set
+#define zxv_property_has __zxv_property_has
+#define zxv_property_keys __zxv_property_keys
+#define zxv_prevent_extensions __zxv_prevent_extensions
+#define zxv_call_this __zxv_call_this
+#define zxv_construct __zxv_construct
+#define zxv_is_constructor __zxv_is_constructor
+#define zxv_exotic_new __zxv_exotic_new
+#define zxv_exotic_state __zxv_exotic_state
+#define zxv_exotic_revoke __zxv_exotic_revoke
 #define zxv_unit_data __zxv_unit_data
 
 #define zxv_frame_at __zxv_frame_at

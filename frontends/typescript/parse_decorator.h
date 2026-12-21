@@ -279,7 +279,7 @@ static Node *apply_decorators(ClassDecorator *list, Node *member, const char *ki
     arg->next = decorator_context(member, kind, is_static);
     Node *call;
     if (d->receiver || !frontend_javascript_source(member->source)) {
-      call = class_call(at, "Reflect", "apply", class_node(at, N_NAME, d->function));
+      call = class_call(at, "[[Object]]", "apply", class_node(at, N_NAME, d->function));
       Node *receiver = call->items->next =
           class_node(at, d->receiver ? N_NAME : N_UNDEFINED, d->receiver);
       receiver->next = class_node(at, N_ARRAY, NULL);

@@ -913,6 +913,17 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"range", ZX_BUILTIN_ITEMS_RANGE},
                  {"index", ZX_BUILTIN_ITEMS_FIND},
                  {"own_keys", ZX_BUILTIN_OWN_KEYS},
+                 {"property_get", ZX_BUILTIN_PROPERTY_GET},
+                 {"property_set", ZX_BUILTIN_PROPERTY_SET},
+                 {"property_has", ZX_BUILTIN_PROPERTY_HAS},
+                 {"property_keys", ZX_BUILTIN_PROPERTY_KEYS},
+                 {"prevent_extensions", ZX_BUILTIN_EXTENSIONS_PREVENT},
+                 {"call_this", ZX_BUILTIN_CALL_THIS},
+                 {"construct", ZX_BUILTIN_CONSTRUCT},
+                 {"is_constructor", ZX_BUILTIN_IS_CONSTRUCTOR},
+                 {"exotic_new", ZX_BUILTIN_EXOTIC_NEW},
+                 {"exotic_state", ZX_BUILTIN_EXOTIC_STATE},
+                 {"exotic_revoke", ZX_BUILTIN_EXOTIC_REVOKE},
                  {"frame_at", ZX_BUILTIN_FRAME_AT},
                  {"function_info", ZX_BUILTIN_FUNCTION_INFO},
                  {"function_lines", ZX_BUILTIN_FUNCTION_LINES},
@@ -1000,6 +1011,22 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                 "zxv_callback expects a function name");
     }
     return callback_value(e, fn);
+  }
+  if (!strcmp(op, "bind_receiver")) {
+    CExpr *fn = expr->args;
+    if (argument_count(expr->args) != 4) {
+      c99_error(e->m->c, expr->line, expr->file,
+                "zxv_bind_receiver expects a function, a context, a name and a length");
+    }
+    CWords args = {0};
+    words_push(&args, callback_value(e, fn));
+    for (CExpr *item = fn->next; item; item = item->next) {
+      words_push(&args, value_argument(e, item));
+    }
+    uint32_t result =
+        call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_RECEIVER_FUNCTION), &args);
+    words_free(&args);
+    return result;
   }
   if (!strcmp(op, "box") || !strcmp(op, "join")) {
     CExpr *item = expr->args ? expr->args->next : NULL;
@@ -1183,6 +1210,17 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"find", 3},
                     {"find_last", 3},
                     {"own_keys", 1},
+                    {"property_get", 3},
+                    {"property_set", 4},
+                    {"property_has", 2},
+                    {"property_keys", 1},
+                    {"prevent_extensions", 1},
+                    {"call_this", 3},
+                    {"construct", 3},
+                    {"is_constructor", 1},
+                    {"exotic_new", 4},
+                    {"exotic_state", 1},
+                    {"exotic_revoke", 1},
                     {"userdata_class", 1},
                     {"frame_at", 2},
                     {"function_info", 1},
@@ -1294,8 +1332,8 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                                            : ZX_BUILTIN_SET;
     uint32_t constructor = TEMP(e, BUILTIN, id);
     uint32_t parameters = regex ? TEMP(e, ARRAY, a, b) : TEMP(e, ARRAY, a);
-    uint32_t construct = TEMP(e, BUILTIN, ZX_BUILTIN_REFLECT_CONSTRUCT);
-    result = TEMP(e, CALL, construct, constructor, parameters);
+    uint32_t construct = TEMP(e, BUILTIN, ZX_BUILTIN_CONSTRUCT);
+    result = TEMP(e, CALL, construct, constructor, parameters, constructor);
   } else if (!strcmp(op, "promise_resolve") || !strcmp(op, "promise_all") ||
              !strcmp(op, "error") || !strcmp(op, "type_error") ||
              !strcmp(op, "range_error")) {
@@ -1321,13 +1359,13 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
         !strcmp(op, "async_get") ? ZX_BUILTIN_ASYNC_GET : ZX_BUILTIN_ASYNC_RUN;
     result = call_closure(e, TEMP(e, BUILTIN, id), &args);
   } else if (!strcmp(op, "define_property")) {
-    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_REFLECT_DEFINE), &args);
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_PROPERTY_DEFINE), &args);
   } else if (!strcmp(op, "delete_property")) {
-    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_REFLECT_DELETE), &args);
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_PROPERTY_DELETE), &args);
   } else if (!strcmp(op, "get_prototype")) {
-    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_REFLECT_PROTOTYPE), &args);
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_GET_PROTOTYPE_OF), &args);
   } else if (!strcmp(op, "set_prototype")) {
-    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_REFLECT_SET_PROTOTYPE), &args);
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_PARENT_SET), &args);
   } else if (!strcmp(op, "new_bytes") || !strcmp(op, "new_data_view")) {
     uint32_t constructor = TEMP(e, BUILTIN, ZX_BUILTIN_NUMERIC_ARRAY);
     unsigned kind = !strcmp(op, "new_bytes") ? ZX_TA_U8 : ZX_TA_DATA_VIEW;
@@ -3388,10 +3426,10 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
         TEMP(&e, CALL, prototype, TEMP(&e, STRING, name_index(&e, "BigInt")));
     uint32_t bigint_value =
         TEMP(&e, GET, bigint_proto, TEMP(&e, STRING, name_index(&e, "valueOf")));
-    uint32_t construct = TEMP(&e, BUILTIN, ZX_BUILTIN_REFLECT_CONSTRUCT);
+    uint32_t construct = TEMP(&e, BUILTIN, ZX_BUILTIN_CONSTRUCT);
     uint32_t weak_map = TEMP(&e, BUILTIN, ZX_BUILTIN_WEAK_MAP);
     uint32_t empty = TEMP(&e, ARRAY);
-    uint32_t registry = TEMP(&e, CALL, construct, weak_map, empty);
+    uint32_t registry = TEMP(&e, CALL, construct, weak_map, empty, weak_map);
     TEMP(&e, CALL, function, primitive, tag, syntax, freeze, number_value, string_value,
          boolean_value, bigint_value, registry);
     clear_above(&e, e.reserved);

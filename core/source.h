@@ -371,6 +371,8 @@ struct SourceModule {
   int needs_javascript_json;
   int needs_javascript_object;
   int needs_javascript_math; /* Resolved value references only. */
+  int needs_javascript_reflect;
+  int needs_javascript_proxy;
   // Browser scripts publish a callable body. Normal VM initialization only
   // installs that closure, so pages can share imports without starting each other.
   int script, classic, inline_script;
@@ -389,6 +391,8 @@ struct SourceModule {
   SourceModule *javascript_json;
   SourceModule *javascript_object;
   SourceModule *javascript_math; /* Explicit portable standard-library dependency. */
+  SourceModule *javascript_reflect;
+  SourceModule *javascript_proxy;
   SourceModule *next;
   uint32_t *line_blocks; /* Source lines at fixed byte intervals during lowering. */
 };

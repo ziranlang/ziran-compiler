@@ -5094,8 +5094,7 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_OBJECT_SEAL:
   case ZX_BUILTIN_OBJECT_PREVENT:
     return args ? frontend_infer(f, scope, args) : frontend_primitive(f, ZX_OBJECT);
-  case ZX_BUILTIN_OBJECT_DESCRIPTOR:
-  case ZX_BUILTIN_REFLECT_DESCRIPTOR: {
+  case ZX_BUILTIN_OBJECT_DESCRIPTOR: {
     Type *source = args ? frontend_infer(f, scope, args) : NULL;
     if (source && source->kind == TYPE_ANY) {
       return source;
@@ -5108,15 +5107,11 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     record->element = descriptor_type(f, frontend_primitive(f, TYPE_ANY));
     return record;
   }
-  case ZX_BUILTIN_REFLECT_KEYS:
-    return array(f,
-                 frontend_union(f, frontend_primitive(f, ZX_STRING), symbol_type(f)));
-  case ZX_BUILTIN_REFLECT_PROTOTYPE:
-  case ZX_BUILTIN_PROXY:
-  case ZX_BUILTIN_REVOCABLE: {
+  case FRONTEND_PROXY:
+  case FRONTEND_REVOCABLE: {
     Type *target = args ? frontend_infer(f, scope, args)
                         : frontend_primitive(f, TYPE_NON_PRIMITIVE);
-    if (id == ZX_BUILTIN_PROXY) {
+    if (id == FRONTEND_PROXY) {
       return target;
     }
     Type *result = frontend_primitive(f, ZX_OBJECT);
@@ -5126,23 +5121,15 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
              0);
     return result;
   }
-  case ZX_BUILTIN_REFLECT_CONSTRUCT: {
+  case ZX_BUILTIN_CONSTRUCT: {
     Type *ctor = args ? frontend_infer(f, scope, args) : NULL;
     return ctor && ctor->result ? ctor->result : frontend_primitive(f, TYPE_UNKNOWN);
   }
-  case ZX_BUILTIN_REFLECT_APPLY:
-  case ZX_BUILTIN_REFLECT_GET:
+  case ZX_BUILTIN_CALL_THIS:
     return frontend_primitive(f, TYPE_ANY);
   case ZX_BUILTIN_OBJECT_EXTENSIBLE:
   case ZX_BUILTIN_OBJECT_FROZEN:
   case ZX_BUILTIN_OBJECT_SEALED:
-  case ZX_BUILTIN_REFLECT_DEFINE:
-  case ZX_BUILTIN_REFLECT_SET:
-  case ZX_BUILTIN_REFLECT_HAS:
-  case ZX_BUILTIN_REFLECT_SET_PROTOTYPE:
-  case ZX_BUILTIN_REFLECT_DELETE:
-  case ZX_BUILTIN_REFLECT_PREVENT:
-  case ZX_BUILTIN_REFLECT_EXTENSIBLE:
   case FRONTEND_IS:
   case FRONTEND_HAS_OWN:
     return frontend_primitive(f, ZX_BOOLEAN);
@@ -5384,7 +5371,7 @@ int frontend_builtin(Node *n) {
   if (n->kind == N_NAME) {
     Symbol *s = frontend_resolve(n->symbol);
     if (s && s->builtin == -2 && !strcmp(s->name, "Proxy")) {
-      return ZX_BUILTIN_PROXY;
+      return FRONTEND_PROXY;
     }
     if (s && s->builtin == -2 && !strcmp(s->name, "Object")) {
       return ZX_BUILTIN_OBJECT;
@@ -5437,8 +5424,7 @@ int frontend_builtin(Node *n) {
       return ZX_BUILTIN_IS_ERROR;
     }
     if (!s ||
-        (s->builtin != -2 && s->builtin != 2 && s->builtin != ZX_BUILTIN_NUMBER &&
-         !(s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Reflect")))) {
+        (s->builtin != -2 && s->builtin != 2 && s->builtin != ZX_BUILTIN_NUMBER)) {
       return -1;
     }
 
@@ -5533,20 +5519,9 @@ int frontend_builtin(Node *n) {
         {"Array", "isArray", 20},
         {"Array", "from", ZX_BUILTIN_ARRAY_FROM},
         {"Array", "of", ZX_BUILTIN_ARRAY_OF},
-        {"Reflect", "get", ZX_BUILTIN_REFLECT_GET},
-        {"Reflect", "set", ZX_BUILTIN_REFLECT_SET},
-        {"Reflect", "has", ZX_BUILTIN_REFLECT_HAS},
-        {"Reflect", "getOwnPropertyDescriptor", ZX_BUILTIN_REFLECT_DESCRIPTOR},
-        {"Reflect", "ownKeys", ZX_BUILTIN_REFLECT_KEYS},
-        {"Reflect", "defineProperty", ZX_BUILTIN_REFLECT_DEFINE},
-        {"Reflect", "deleteProperty", ZX_BUILTIN_REFLECT_DELETE},
-        {"Reflect", "getPrototypeOf", ZX_BUILTIN_REFLECT_PROTOTYPE},
-        {"Reflect", "setPrototypeOf", ZX_BUILTIN_REFLECT_SET_PROTOTYPE},
-        {"Reflect", "isExtensible", ZX_BUILTIN_REFLECT_EXTENSIBLE},
-        {"Reflect", "preventExtensions", ZX_BUILTIN_REFLECT_PREVENT},
-        {"Reflect", "apply", ZX_BUILTIN_REFLECT_APPLY},
-        {"Reflect", "construct", ZX_BUILTIN_REFLECT_CONSTRUCT},
-        {"Proxy", "revocable", ZX_BUILTIN_REVOCABLE},
+        {"[[Object]]", "construct", ZX_BUILTIN_CONSTRUCT},
+        {"[[Object]]", "apply", ZX_BUILTIN_CALL_THIS},
+        {"Proxy", "revocable", FRONTEND_REVOCABLE},
         {"String", "fromCodePoint", ZX_BUILTIN_FROM_CODE_POINT},
         {"String", "raw", ZX_BUILTIN_STRING_RAW},
         {"String", "fromCharCode", 22}};

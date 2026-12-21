@@ -202,10 +202,27 @@ static int needs_receiver(Function *f, Node *call) {
 /* SuperProperty retains the method's receiver independently of the object
  * where lookup begins. Evaluate the key expression before GetSuperBase,
  * and leave its conversion to a property key until after that lookup. */
+/* GetSuperBase may be null. Property access through it is a TypeError
+ * before the strict object operation sees a non-object. */
 static uint32_t super_base(Function *f, Node *member) {
   uint32_t home = expression(f, member->c);
   uint32_t prototype = TEMP(f, BUILTIN, ZX_BUILTIN_GET_PROTOTYPE_OF);
-  return TEMP(f, CALL, prototype, home);
+  uint32_t base = TEMP(f, CALL, prototype, home);
+  uint32_t missing = TEMP(f, BINARY, binary_id("=="), base, TEMP(f, NULL));
+  uint32_t present = EMIT(f, BRANCH, missing, 0);
+  uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
+  EMIT(f, THROW, TEMP(f, CALL, error, string(f, "super base is null")));
+  output(f)->code[present].args[1] = output(f)->length;
+  return base;
+}
+
+static uint32_t property_key(Function *, uint32_t);
+
+/* Strict object operations take property keys only. */
+static uint32_t member_key(Function *f, Node *member, uint32_t key) {
+  return member->kind == N_GET || (member->b && member->b->kind == N_STRING)
+             ? key
+             : property_key(f, key);
 }
 
 static uint32_t constructor_value(Function *f, Symbol *ctor, uint32_t value) {
@@ -336,8 +353,8 @@ static uint32_t member_read(Function *f, Node *member, uint32_t receiver) {
     if (!lookup) {
       base = super_base(f, member);
     }
-    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_REFLECT_GET);
-    return TEMP(f, CALL, get, base, key, receiver);
+    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_GET);
+    return TEMP(f, CALL, get, base, member_key(f, member, key), receiver);
   }
   uint32_t value = property_read(f, base, key, 0);
   return constructor_value(f, member->symbol, declared_read(f, member, value));
@@ -354,7 +371,7 @@ static uint32_t call_member(Function *f, Node *call, uint32_t receiver, Chain *c
                .start = call->start,
                .scope = call->scope};
   uint32_t values = expression(f, &list);
-  uint32_t apply = TEMP(f, BUILTIN, ZX_BUILTIN_REFLECT_APPLY);
+  uint32_t apply = TEMP(f, BUILTIN, ZX_BUILTIN_CALL_THIS);
   return TEMP(f, CALL, apply, target, receiver, values);
 }
 
@@ -1004,7 +1021,7 @@ static uint32_t object_rest(Function *f, Node *pattern, uint32_t value,
   require_object_coercible(f, value);
   uint32_t box = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT);
   uint32_t source = TEMP(f, CALL, box, value);
-  uint32_t own = TEMP(f, BUILTIN, ZX_BUILTIN_REFLECT_KEYS);
+  uint32_t own = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_KEYS);
   uint32_t keys = TEMP(f, CALL, own, source);
   uint32_t length = TEMP(f, GET, keys, string(f, "length"));
   uint32_t index = number(f, 0), one = number(f, 1), yes = TEMP(f, BOOLEAN, 1);
@@ -1073,7 +1090,7 @@ static void iterator_object(Function *f, uint32_t value) {
 /* Iterator methods receive the iterator as this and no positional args. */
 static uint32_t iterator_call(Function *f, uint32_t iterator, uint32_t method,
                               int async) {
-  uint32_t apply = TEMP(f, BUILTIN, ZX_BUILTIN_REFLECT_APPLY);
+  uint32_t apply = TEMP(f, BUILTIN, ZX_BUILTIN_CALL_THIS);
   uint32_t args = temporary(f, ZX_OP_ARRAY, NULL, 0);
   uint32_t result = TEMP(f, CALL, apply, method, iterator, args);
   if (async) {
@@ -1696,8 +1713,8 @@ static uint32_t read_reference(Function *f, Reference *ref) {
   }
   Reference r = *ref;
   if (r.node->c) {
-    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_REFLECT_GET);
-    return TEMP(f, CALL, get, r.object, r.key, r.receiver);
+    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_GET);
+    return TEMP(f, CALL, get, r.object, member_key(f, r.node, r.key), r.receiver);
   }
   return r.symbol ? read_symbol(f, r.symbol, r.node)
                   : property_read(f, r.object, r.key, 0);
@@ -1784,8 +1801,9 @@ static void write_reference(Function *f, Reference r, uint32_t value) {
     uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
     EMIT(f, THROW, TEMP(f, CALL, error, string(f, "Cannot assign to private method")));
   } else if (r.node->c) {
-    uint32_t set = TEMP(f, BUILTIN, ZX_BUILTIN_REFLECT_SET);
-    uint32_t ok = TEMP(f, CALL, set, r.object, r.key, value, r.receiver);
+    uint32_t set = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_SET);
+    uint32_t key = member_key(f, r.node, r.key);
+    uint32_t ok = TEMP(f, CALL, set, r.object, key, value, r.receiver);
     uint32_t failed = TEMP(f, UNARY, 0, ok);
     uint32_t skip = EMIT(f, BRANCH, failed, 0);
     uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
@@ -2212,7 +2230,6 @@ static int replaceable_static_method(Node *member, int id) {
   }
   return (id >= 0 && id != ZX_BUILTIN_PROTOTYPE &&
           frontend_builtin(member->a) == ZX_BUILTIN_OBJECT) ||
-         id == ZX_BUILTIN_REVOCABLE ||
          (id >= ZX_BUILTIN_PROMISE_RESOLVE &&
           id <= ZX_BUILTIN_PROMISE_WITH_RESOLVERS) ||
          (id >= ZX_BUILTIN_PROMISE_ALL && id <= ZX_BUILTIN_PROMISE_TRY);
@@ -2229,9 +2246,16 @@ static uint32_t expression(Function *f, Node *n) {
     uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
     return TEMP(f, CALL, get, string(f, "PromiseConstructor"));
   }
-  if (built == ZX_BUILTIN_PROXY) {
-    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    return TEMP(f, CALL, get, string(f, "ProxyConstructor"));
+  if (built == FRONTEND_PROXY) {
+    SourceModule *library = f->module->javascript_proxy;
+    if (!library) {
+      source_error(n->source, n->start, "ECMAScript Proxy adapter is not linked");
+    }
+    Symbol *getter = frontend_find(library->scope, "getProxy", 0);
+    if (!getter) {
+      source_error(n->source, n->start, "ECMAScript Proxy adapter has no constructor");
+    }
+    return TEMP(f, CALL, TEMP(f, GLOBAL_GET, library->index, getter->slot));
   }
   if (frontend_object_method(built) ||
       (replaceable_static_method(n, built) && frontend_javascript(f->module))) {
@@ -2295,8 +2319,8 @@ static uint32_t expression(Function *f, Node *n) {
     uint32_t flags = expression(f, n->a);
     /* Literals create a fresh RegExp through the intrinsic constructor. */
     uint32_t values = TEMP(f, ARRAY, pattern, flags);
-    uint32_t construct = TEMP(f, BUILTIN, ZX_BUILTIN_REFLECT_CONSTRUCT);
-    return TEMP(f, CALL, construct, fn, values);
+    uint32_t construct = TEMP(f, BUILTIN, ZX_BUILTIN_CONSTRUCT);
+    return TEMP(f, CALL, construct, fn, values, fn);
   }
   case N_BIGINT: {
     uint32_t fn = TEMP(f, BUILTIN, ZX_BUILTIN_BIGINT);
@@ -2334,9 +2358,20 @@ static uint32_t expression(Function *f, Node *n) {
       uint32_t function = TEMP(f, GLOBAL_GET, library->index, getter->slot);
       return parse_json ? function : TEMP(f, CALL, function);
     }
-    if (s && ((s->builtin == -2 &&
-               (!strcmp(s->name, "Iterator") || !strcmp(s->name, "ShadowRealm"))) ||
-              (s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Reflect")))) {
+    if (s && s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Reflect")) {
+      SourceModule *library = f->module->javascript_reflect;
+      if (!library) {
+        source_error(n->source, n->start, "ECMAScript Reflect adapter is not linked");
+      }
+      Symbol *getter = frontend_find(library->scope, "getReflect", 0);
+      if (!getter) {
+        source_error(n->source, n->start,
+                     "ECMAScript Reflect adapter has no namespace");
+      }
+      return TEMP(f, CALL, TEMP(f, GLOBAL_GET, library->index, getter->slot));
+    }
+    if (s && s->builtin == -2 &&
+        (!strcmp(s->name, "Iterator") || !strcmp(s->name, "ShadowRealm"))) {
       /* Shared named intrinsics also back constructor.prototype references. */
       uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
       return TEMP(f, CALL, get,
@@ -2637,7 +2672,7 @@ static uint32_t expression(Function *f, Node *n) {
         (construct_builtin ||
          (ctor && ctor->constructor && ctor->library_name &&
           !strncmp(ctor->library_name, "Temporal.", 9)) ||
-         id == ZX_BUILTIN_REGEXP || id == ZX_BUILTIN_PROXY ||
+         id == ZX_BUILTIN_REGEXP || id == FRONTEND_PROXY ||
          (id >= ZX_BUILTIN_ENCODE_URI && id <= ZX_BUILTIN_DECODE_COMPONENT) ||
          (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
          id == ZX_BUILTIN_DISPOSABLE_STACK || id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK ||
@@ -2657,8 +2692,8 @@ static uint32_t expression(Function *f, Node *n) {
                    .start = n->start,
                    .scope = n->scope};
       uint32_t values = expression(f, &list);
-      uint32_t construct = TEMP(f, BUILTIN, ZX_BUILTIN_REFLECT_CONSTRUCT);
-      uint32_t instance = TEMP(f, CALL, construct, target, values);
+      uint32_t construct = TEMP(f, BUILTIN, ZX_BUILTIN_CONSTRUCT);
+      uint32_t instance = TEMP(f, CALL, construct, target, values, target);
       if (callee_symbol && callee_symbol->builtin == -2 &&
           !strcmp(callee_symbol->name, "ShadowRealm") && n->a->items) {
         /* Keep the script table private, separate from user arguments and
@@ -2837,7 +2872,7 @@ static uint32_t expression(Function *f, Node *n) {
         uint32_t proto = TEMP(f, CALL, intrinsic, string(f, "Function"));
         EMIT(f, MOVE, test, TEMP(f, GET, proto, key));
         output(f)->code[present].args[1] = output(f)->length;
-        uint32_t apply = TEMP(f, BUILTIN, ZX_BUILTIN_REFLECT_APPLY);
+        uint32_t apply = TEMP(f, BUILTIN, ZX_BUILTIN_CALL_THIS);
         uint32_t arguments = TEMP(f, ARRAY, value);
         uint32_t result = TEMP(f, CALL, apply, test, constructor, arguments);
         return TEMP(f, UNARY, 0, TEMP(f, UNARY, 0, result));
@@ -3818,6 +3853,26 @@ static void mark_writes(Node *node) {
   }
 }
 
+/* The strict object operations in the order the ECMAScript object model
+ * adapters receive them: get, set, has, own descriptor, own keys, define,
+ * delete, get and set parent, is-extensible, prevent extensions, call,
+ * construct and is-constructor. */
+static uint32_t engine_operations(Function *f) {
+  static const unsigned operations[] = {
+      ZX_BUILTIN_PROPERTY_GET,       ZX_BUILTIN_PROPERTY_SET,
+      ZX_BUILTIN_PROPERTY_HAS,       ZX_BUILTIN_OBJECT_DESCRIPTOR,
+      ZX_BUILTIN_PROPERTY_KEYS,      ZX_BUILTIN_PROPERTY_DEFINE,
+      ZX_BUILTIN_PROPERTY_DELETE,    ZX_BUILTIN_GET_PROTOTYPE_OF,
+      ZX_BUILTIN_PARENT_SET,         ZX_BUILTIN_OBJECT_EXTENSIBLE,
+      ZX_BUILTIN_EXTENSIONS_PREVENT, ZX_BUILTIN_CALL_THIS,
+      ZX_BUILTIN_CONSTRUCT,          ZX_BUILTIN_IS_CONSTRUCTOR};
+  uint32_t values[sizeof operations / sizeof *operations];
+  for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {
+    values[i] = TEMP(f, BUILTIN, operations[i]);
+  }
+  return temporary(f, ZX_OP_ARRAY, values, sizeof values / sizeof *values);
+}
+
 void frontend_lower(Frontend *frontend, SourceModule *module) {
   Function f;
   if (module->linked_target || module->script_entry || module->dynamic_target ||
@@ -3872,12 +3927,39 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t string_value = TEMP(&f, GET, string_proto, string(&f, "valueOf"));
     uint32_t boolean_value = TEMP(&f, GET, boolean_proto, string(&f, "valueOf"));
     uint32_t bigint_value = TEMP(&f, GET, bigint_proto, string(&f, "valueOf"));
-    uint32_t construct = TEMP(&f, BUILTIN, ZX_BUILTIN_REFLECT_CONSTRUCT);
+    uint32_t construct = TEMP(&f, BUILTIN, ZX_BUILTIN_CONSTRUCT);
     uint32_t weak_map = TEMP(&f, BUILTIN, ZX_BUILTIN_WEAK_MAP);
     uint32_t empty = TEMP(&f, ARRAY);
-    uint32_t registry = TEMP(&f, CALL, construct, weak_map, empty);
+    uint32_t registry = TEMP(&f, CALL, construct, weak_map, empty, weak_map);
     TEMP(&f, CALL, function, primitive, tag, syntax, freeze, number_value, string_value,
          boolean_value, bigint_value, registry);
+  }
+  if (module->javascript_reflect) {
+    SourceModule *library = module->javascript_reflect;
+    Symbol *install = frontend_find(library->scope, "installReflect", 0);
+    if (!install) {
+      source_error(&module->source, 0, "ECMAScript Reflect adapter has no installer");
+    }
+    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
+    uint32_t table = engine_operations(&f);
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    TEMP(&f, CALL, function, table, tag, primitive);
+  }
+  if (module->javascript_proxy) {
+    SourceModule *library = module->javascript_proxy;
+    Symbol *install = frontend_find(library->scope, "installProxy", 0);
+    if (!install) {
+      source_error(&module->source, 0, "ECMAScript Proxy adapter has no installer");
+    }
+    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
+    uint32_t table = engine_operations(&f);
+    uint32_t exotic = TEMP(&f, BUILTIN, ZX_BUILTIN_EXOTIC_NEW);
+    uint32_t state = TEMP(&f, BUILTIN, ZX_BUILTIN_EXOTIC_STATE);
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    TEMP(&f, CALL, function, table, exotic, state, primitive);
   }
   if (module->javascript_math) {
     SourceModule *library = module->javascript_math;

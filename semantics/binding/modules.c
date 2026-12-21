@@ -1444,8 +1444,10 @@ static Type *exported_constructor_type(Frontend *f, C99 *c, const char *op,
 static void require_javascript_library(Frontend *f, SourceModule *m, Scope *builtins,
                                        SourceModule **dependency, const char *entry) {
   const char *path = m->path;
-  /* Python templates also reference ECMAScript Object statics. */
-  int template_object = ends(path, ".py") && dependency == &m->javascript_object;
+  /* Python templates also reference ECMAScript Object and Reflect. */
+  int template_object =
+      ends(path, ".py") &&
+      (dependency == &m->javascript_object || dependency == &m->javascript_reflect);
   int explicit_json =
       dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c"));
   if (*dependency ||
@@ -1974,6 +1976,14 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_object,
                                  "javascript/object");
     }
+    if (m->needs_javascript_reflect) {
+      require_javascript_library(f, m, builtins, &m->javascript_reflect,
+                                 "javascript/reflect");
+    }
+    if (m->needs_javascript_proxy) {
+      require_javascript_library(f, m, builtins, &m->javascript_proxy,
+                                 "javascript/proxy");
+    }
     if (m->index < 0) {
       append_module(f, m);
     }
@@ -2208,6 +2218,8 @@ static Scope *core(Frontend *f) {
                {"native", ZX_BUILTIN_NATIVE_BINDING},
                {"Math", -2},
                {"JSON", -2},
+               /* Frontend-synthesized object operations: construct and apply. */
+               {"[[Object]]", -2},
 
 #define ZX_ERROR_GLOBAL(id, name) {#name, id},
                ZX_ERROR_CLASSES(ZX_ERROR_GLOBAL)

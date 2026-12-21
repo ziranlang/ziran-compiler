@@ -3192,8 +3192,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     *end = class_node(base, N_NAME, "[[NewTarget]]");
   }
   if (js_class) {
-    /* Reflect.construct passes the original new.target through every
-     * super() call. A missing target identifies an ordinary call. */
+    /* Construction passes the original new.target through every super()
+     * call. A missing target identifies an ordinary call. */
     factory->flags |= F_NEW_TARGET;
     Node *target = class_node(factory, N_PARAM, NULL);
     target->a = class_node(factory, N_NAME, "[[NewTarget]]");
@@ -3270,7 +3270,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       if (!constructor && target->kind == N_NAME) {
         factory->d = target;
       }
-      receiver->a = class_call(factory, "Reflect", "construct", target);
+      receiver->a = class_call(factory, "[[Object]]", "construct", target);
       target->next = class_node(factory, N_NAME, "[[BaseArguments]]");
       target->next->next = class_node(factory, N_NAME, "[[NewTarget]]");
     } else if (base) {

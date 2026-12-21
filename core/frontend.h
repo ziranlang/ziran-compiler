@@ -11,11 +11,18 @@
 /* Immutable global value properties have no writable storage slot. */
 enum { FRONTEND_GLOBAL_CONSTANT = -3 };
 
-/* Type-checking identities only. Lower these through live Object members. */
-enum { FRONTEND_FROM_ENTRIES = ZX_BUILTIN_COUNT + 3, FRONTEND_IS, FRONTEND_HAS_OWN };
+/* Type-checking identities only. The methods lower through live members of
+ * their compatibility module values, and Proxy through its module value. */
+enum {
+  FRONTEND_FROM_ENTRIES = ZX_BUILTIN_COUNT + 3,
+  FRONTEND_IS,
+  FRONTEND_HAS_OWN,
+  FRONTEND_REVOCABLE,
+  FRONTEND_PROXY
+};
 
 static inline int frontend_object_method(int id) {
-  return id >= FRONTEND_FROM_ENTRIES && id <= FRONTEND_HAS_OWN;
+  return id >= FRONTEND_FROM_ENTRIES && id <= FRONTEND_REVOCABLE;
 }
 
 /* Web globals are properties of the active document's Window. They share the

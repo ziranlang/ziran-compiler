@@ -3085,8 +3085,8 @@ static Type *call(Check *c, Node *n, Type *context) {
       id == ZX_BUILTIN_OBJECT_GROUP_BY) {
     return collection_call(c, n, id, context);
   }
-  if (id == ZX_BUILTIN_PROXY || id == ZX_BUILTIN_REVOCABLE) {
-    if (!!(n->flags & F_CONSTRUCT) != (id == ZX_BUILTIN_PROXY) ||
+  if (id == FRONTEND_PROXY || id == FRONTEND_REVOCABLE) {
+    if (!!(n->flags & F_CONSTRUCT) != (id == FRONTEND_PROXY) ||
         argument_count(n->items) != 2) {
       source_error(n->source, n->start, "TS2554: expected a proxy target and handler");
     }
@@ -3347,26 +3347,13 @@ static Type *call(Check *c, Node *n, Type *context) {
       max = 2;
       break;
     case ZX_BUILTIN_OBJECT_DEFINE:
-    case ZX_BUILTIN_REFLECT_DEFINE:
-    case ZX_BUILTIN_REFLECT_APPLY:
+    case ZX_BUILTIN_CALL_THIS:
+    case ZX_BUILTIN_CONSTRUCT:
       min = max = 3;
       break;
-    case ZX_BUILTIN_REFLECT_GET:
-      min = 2;
-      max = 3;
-      break;
-    case ZX_BUILTIN_REFLECT_SET:
-      min = 3;
-      max = 4;
-      break;
-    case ZX_BUILTIN_REFLECT_CONSTRUCT:
     case ZX_BUILTIN_OBJECT_DESCRIPTOR:
     case ZX_BUILTIN_OBJECT_DEFINE_MANY:
     case ZX_BUILTIN_OBJECT_SET_PROTOTYPE:
-    case ZX_BUILTIN_REFLECT_DESCRIPTOR:
-    case ZX_BUILTIN_REFLECT_HAS:
-    case ZX_BUILTIN_REFLECT_SET_PROTOTYPE:
-    case ZX_BUILTIN_REFLECT_DELETE:
       min = max = 2;
       break;
     case ZX_BUILTIN_OBJECT_DESCRIPTORS:
@@ -3376,10 +3363,6 @@ static Type *call(Check *c, Node *n, Type *context) {
     case ZX_BUILTIN_OBJECT_EXTENSIBLE:
     case ZX_BUILTIN_OBJECT_FROZEN:
     case ZX_BUILTIN_OBJECT_SEALED:
-    case ZX_BUILTIN_REFLECT_KEYS:
-    case ZX_BUILTIN_REFLECT_PROTOTYPE:
-    case ZX_BUILTIN_REFLECT_EXTENSIBLE:
-    case ZX_BUILTIN_REFLECT_PREVENT:
       min = max = 1;
       break;
     case ZX_BUILTIN_OBJECT_ASSIGN:
@@ -3525,7 +3508,7 @@ static Type *call(Check *c, Node *n, Type *context) {
           source_error(a->source, a->start, "TS2345: expected array-like raw strings");
         }
       }
-      if (id == ZX_BUILTIN_REFLECT_CONSTRUCT && value->kind != TYPE_ANY &&
+      if (id == ZX_BUILTIN_CONSTRUCT && index < 2 && value->kind != TYPE_ANY &&
           (index ? value->kind != ZX_ARRAY : !value->constructor)) {
         source_error(a->source, a->start,
                      "TS2345: expected a constructor and argument list");

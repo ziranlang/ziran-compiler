@@ -27,12 +27,18 @@ static void require_namespace(SourceModule *m, Symbol *symbol) {
              (!strcmp(resolved->name, "JSON") ||
               !strcmp(resolved->name, "parseJson"))) {
     m->needs_javascript_json = 1;
+  } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
+             !strcmp(resolved->name, "Reflect")) {
+    m->needs_javascript_reflect = 1;
+  } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Proxy")) {
+    m->needs_javascript_proxy = 1;
   }
 }
 
 /* The intrinsic property still resolves through the global binding. A local
- * name must not shadow globalThis.Math or globalThis.Object, and a local globalThis
- * must not select the compatibility module. Resolve before web-script name rewriting.
+ * name must not shadow globalThis.Math, Object, Reflect or Proxy,
+ * and a local globalThis must not select the compatibility module. Resolve before
+ * web-script name rewriting.
  */
 static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
   Node *base = frontend_reference(n->a);
@@ -46,7 +52,8 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
                        : NULL;
   if (!global || global->builtin != FRONTEND_WINDOW_MEMBER ||
       strcmp(global->name, "globalThis") || !key ||
-      (strcmp(key, "Math") && strcmp(key, "Object") && strcmp(key, "JSON"))) {
+      (strcmp(key, "Math") && strcmp(key, "Object") && strcmp(key, "JSON") &&
+       strcmp(key, "Reflect") && strcmp(key, "Proxy"))) {
     return 0;
   }
   n->kind = N_NAME;
@@ -1655,7 +1662,9 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
                                           "sampleRate",
                                           "currentTime",
                                           "currentFrame"};
-      int property = n->symbol && n->symbol->builtin == FRONTEND_WINDOW_MEMBER;
+      /* Reflect is the explicit compatibility module in scripts too. */
+      int property = n->symbol && n->symbol->builtin == FRONTEND_WINDOW_MEMBER &&
+                     strcmp(n->symbol->name, "Reflect");
       for (size_t i = 0; !property && i < sizeof names / sizeof *names; i++) {
         property = !strcmp(names[i], n->text);
       }
