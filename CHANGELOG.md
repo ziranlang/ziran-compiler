@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Compare short strings by code unit in native tagged equality. Reject
+  unequal lengths immediately and retain bulk comparison for longer spans.
+
 - Preserve explicit collection constructor types during inference, infer nested
   Map assignments from context and terminate control flow after never-returning
   calls. Check imported guards and callback captures with negative regressions.

@@ -48,8 +48,10 @@ static void check_same(ZxFunction *f, int fused) {
   if (fused) {
     int live = f->code[3].args[0] == 0 && f->code[2].args[0] != 0;
     assert((builtin < compare) == live);
+    const char *line = strstr(ir, "call void @zx_op_LINE(");
+    assert(line && line < builtin && (line < compare) == live);
   }
-  /* Even in a fused body, distinct strings require a content comparison. */
+  /* Equal-length strings beyond the short span still use the builtin. */
   assert(strstr(ir, "call void @zx_op_CALL("));
   free(ir);
 }

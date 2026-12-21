@@ -902,14 +902,14 @@ static void fround_call(Emitter *e, const ZxInstruction *builtin,
 }
 
 /* SAME_VALUE returns a numeric zero or one. Read both operands before
-   writing an aliased destination. Distinct string buffers still need the
-   runtime's exact code-unit comparison, including embedded zeroes. */
+   writing an aliased destination. Only a long, distinct string pair of
+   equal length needs the runtime comparison and its source location. */
 static void same_value_call(Emitter *e, const ZxInstruction *builtin,
                             const ZxInstruction *call, uint32_t pc, int dead) {
   FILE *out = e->out;
   uint32_t dst = call->args[0];
-  flush_line(e);
   if (!dead) {
+    flush_line(e);
     operation(e, builtin);
   }
   clear_fact(e, builtin->args[0]);
@@ -923,6 +923,9 @@ static void same_value_call(Emitter *e, const ZxInstruction *builtin,
           "text%u:\n",
           pc, pc, pc, pc, pc, pc, pc, pc, pc);
   if (dead) {
+    if (e->line) {
+      emit_line_call(e);
+    }
     operation(e, builtin);
   }
   operation(e, call);
@@ -3660,6 +3663,54 @@ static void declarations(FILE *out) {
           "  %%bytes = icmp eq i16 %%kind, %u\n"
           "  %%result = zext i1 %%bytes to i32\n  ret i32 %%result\n}\n",
           ZX_STRING, ZX_HEAP_BYTES);
+  /* Compare immutable short keys without constructing a builtin call. The
+     representation tag does not participate in storage equality. Keep a
+     single loop per image and let the runtime compare long equal-size spans. */
+  _Static_assert(sizeof(size_t) == sizeof(void *) &&
+                     offsetof(ZxHeap, length) == sizeof(void *) + 8 &&
+                     offsetof(ZxHeap, text) == 3 * sizeof(void *) + 8 &&
+                     sizeof(*((ZxHeap *)0)->text) == 2,
+                 "update the LLVM text layout");
+  fprintf(out,
+          "%%Text = type {ptr, i16, i16, i32, ptr, ptr, ptr}\n"
+          "define internal i32 @zx_same_units(ptr %%p, ptr %%q) noinline {\n"
+          "entry:\n"
+          "  %%lp = getelementptr %%Text, ptr %%p, i32 0, i32 4\n"
+          "  %%lq = getelementptr %%Text, ptr %%q, i32 0, i32 4\n"
+          "  %%a = load ptr, ptr %%lp\n"
+          "  %%b = load ptr, ptr %%lq\n"
+          "  %%match = icmp eq ptr %%a, %%b\n"
+          "  br i1 %%match, label %%size, label %%different\n"
+          "size:\n"
+          "  %%n = ptrtoint ptr %%a to i64\n"
+          "  %%short = icmp ule i64 %%n, %u\n"
+          "  br i1 %%short, label %%check, label %%long\n"
+          "long:\n  ret i32 -1\n",
+          ZX_SHORT_TEXT_LIMIT);
+  fputs("check:\n"
+        "  %empty = icmp eq i64 %n, 0\n"
+        "  br i1 %empty, label %same, label %start\n"
+        "start:\n"
+        "  %xp = getelementptr %Text, ptr %p, i32 0, i32 6\n"
+        "  %yp = getelementptr %Text, ptr %q, i32 0, i32 6\n"
+        "  %x = load ptr, ptr %xp\n"
+        "  %y = load ptr, ptr %yp\n"
+        "  br label %compare\n"
+        "compare:\n"
+        "  %i = phi i64 [ 0, %start ], [ %next, %advance ]\n"
+        "  %xi = getelementptr i16, ptr %x, i64 %i\n"
+        "  %yi = getelementptr i16, ptr %y, i64 %i\n"
+        "  %u = load i16, ptr %xi\n"
+        "  %v = load i16, ptr %yi\n"
+        "  %eq = icmp eq i16 %u, %v\n"
+        "  br i1 %eq, label %advance, label %different\n"
+        "advance:\n"
+        "  %next = add i64 %i, 1\n"
+        "  %done = icmp eq i64 %next, %n\n"
+        "  br i1 %done, label %same, label %compare\n"
+        "different:\n  ret i32 0\n"
+        "same:\n  ret i32 1\n}\n",
+        out);
   /* Match storage_equal. Only reference tags read pointers. Ordered numeric
      equality preserves signed zero and makes NaN unequal to itself. */
   fprintf(out,
@@ -3683,9 +3734,12 @@ static void declarations(FILE *out) {
           "reference:\n"
           "  %%p = load ptr, ptr %%x\n  %%q = load ptr, ptr %%y\n"
           "  %%identity = icmp eq ptr %%p, %%q\n"
+          "  br i1 %%identity, label %%same, label %%distinct\n"
+          "distinct:\n"
           "  %%text = icmp eq i32 %%ta, %u\n"
-          "  %%distinct = sext i1 %%text to i32\n"
-          "  %%answer = select i1 %%identity, i32 1, i32 %%distinct\n"
+          "  br i1 %%text, label %%units, label %%different\n"
+          "units:\n"
+          "  %%answer = call i32 @zx_same_units(ptr %%p, ptr %%q)\n"
           "  ret i32 %%answer\n}\n",
           ZX_VOID, ZX_NULL, ZX_NUMBER, ZX_BOOLEAN, ZX_STRING);
   fputs(
