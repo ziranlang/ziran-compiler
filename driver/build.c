@@ -579,11 +579,14 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
     ZxValue arg = zx_utf8(d->runtime, d->args[i]);
     zx_method(d->runtime, arguments, zx_utf8(d->runtime, "push"), &arg, 1);
   }
-  ZxValue fields[] = {arguments, zx_utf8(d->runtime, header)};
+  ZxValue entry =
+      zx_utf8(d->runtime, driver_path(d, d->root, "src/zx/compiled_main.c"));
+  ZxValue fields[] = {arguments, zx_utf8(d->runtime, header),
+                      zx_array(d->runtime, &entry, 1)};
   size_t length;
   char *json =
       zx_to_utf8_bytes(d->runtime,
-                       compiler_json_write(d->runtime, zx_array(d->runtime, fields, 2),
+                       compiler_json_write(d->runtime, zx_array(d->runtime, fields, 3),
                                            "compiler driver/build.c"),
                        &length);
   const char *plan = driver_path(d, scratch, "native.json");

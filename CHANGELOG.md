@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Scope native service preludes to the executable entry unit so app service
+  changes preserve immutable SDK and module objects.
+
 - Respect the assigned build worker budget when compiling Android OpenSSL.
 
 - Reserve C99 exports before lowering sibling modules. Initialize Lua table
