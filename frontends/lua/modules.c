@@ -193,6 +193,7 @@ static const char *const os_globals[] = {"os", NULL};
 static const char *const table_globals[] = {"table", NULL};
 static const char *const package_family_globals[] = {"package", "require", "module",
                                                      NULL};
+static const char *const coroutine_globals[] = {"coroutine", NULL};
 
 static const struct {
   const char *source;
@@ -203,7 +204,8 @@ static const struct {
                                 {"os.c", os_globals},
                                 {"string.c", NULL},
                                 {"table.c", table_globals},
-                                {"package.c", package_family_globals}};
+                                {"package.c", package_family_globals},
+                                {"coroutine.c", coroutine_globals}};
 
 /* Names through which a module can reach any standard global at run time:
    the globals table and function environments, runtime chunks, the
@@ -265,12 +267,29 @@ static int closed_body(const LuaNode *node, int *strings) {
   return 1;
 }
 
+/* Whether a chunk indexes a value or calls a method, in any function: only
+ * then can a string reach the string family through its metatable. */
+static int indexes(const LuaNode *node) {
+  for (; node; node = node->next) {
+    if (node->kind == LUA_INDEX || node->kind == LUA_METHOD ||
+        (node->function && indexes(node->function->body)) || indexes(node->a) ||
+        indexes(node->b) || indexes(node->c) || indexes(node->d) ||
+        indexes(node->list)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int names_family(LuaModule *lua, size_t family) {
   if (lua->closed_environment && family == LUA_FAMILY_BASE) {
     return 0;
   }
   if (lua->closed_environment && family == LUA_FAMILY_STRING) {
     return lua->needs_string;
+  }
+  if (family == LUA_FAMILY_STRING) {
+    return lua->indexes || global_index(lua, "string") >= 0;
   }
   if (!families[family].globals) {
     return 1;
@@ -283,6 +302,42 @@ static int names_family(LuaModule *lua, size_t family) {
   return 0;
 }
 
+/* The base library's globals. Each is its own export of base.c, so an
+ * image keeps only the functions some chunk installs. */
+static const char *const base_names[] = {
+    "assert", "collectgarbage", "error", "gcinfo",  "getfenv",  "getmetatable",
+    "ipairs", "next",           "pairs", "pcall",   "print",    "rawequal",
+    "rawget", "rawset",         "select", "setfenv", "setmetatable", "tonumber",
+    "tostring", "type",         "unpack", NULL};
+
+static void select_base(LuaModule *lua) {
+  Scope *scope = lua->families[LUA_FAMILY_BASE]->scope;
+  SourceModule *base = lua->families[LUA_FAMILY_BASE];
+  lua->install = frontend_find(scope, "install", 0);
+  if (!lua->install) {
+    source_error(&base->source, 0, "the ziran/lua base module has no install entry");
+  }
+  int all = reaches_globals(lua);
+  for (size_t k = 0; base_names[k]; k++) {
+    const char *name = base_names[k];
+    /* print and pairs call tostring and next; the package library raises
+       through the error it reads from the globals when it opens. */
+    int named = global_index(lua, name) >= 0 ||
+                (!strcmp(name, "tostring") && global_index(lua, "print") >= 0) ||
+                (!strcmp(name, "next") && global_index(lua, "pairs") >= 0) ||
+                (!strcmp(name, "error") && lua->families[LUA_FAMILY_PACKAGE]);
+    if (!all && !named) {
+      continue;
+    }
+    Symbol *function = frontend_find(scope, name, 0);
+    if (!function) {
+      source_error(&base->source, 0, "the ziran/lua base module has no '%s' entry", name);
+    }
+    lua->installs[lua->install_count] = function;
+    lua->install_names[lua->install_count++] = name;
+  }
+}
+
 static void load_families(Frontend *f, LuaModule *lua, const char *root) {
   int all = reaches_globals(lua);
   for (size_t k = 0; k < LUA_FAMILY_COUNT; k++) {
@@ -293,6 +348,9 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
     char *path = source_alloc(&f->arena, size);
     snprintf(path, size, "%s/modules/lua/%s", root, families[k].source);
     lua->families[k] = frontend_load_path(f, path, 1);
+    if (k == LUA_FAMILY_BASE) {
+      continue; /* The prologue installs base functions one by one. */
+    }
     lua->family_opens[k] = frontend_find(lua->families[k]->scope, "open", 0);
     if (!lua->family_opens[k]) {
       source_error(&lua->families[k]->source, 0,
@@ -317,6 +375,7 @@ LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
   LuaModule *lua = lua_parse(f, m, resolve_module);
   lua->closed_environment =
       root && !lua->global_count && closed_body(lua->chunk->body, &lua->needs_string);
+  lua->indexes = indexes(lua->chunk->body);
   lua->needs_math = reaches_globals(lua) || global_index(lua, "math") >= 0;
   load_library(f, lua, m);
   load_families(f, lua,
@@ -324,6 +383,7 @@ LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
                                                       : getenv("ZIRAN_ROOT"));
   if (lua->families[LUA_FAMILY_BASE]) {
     lua->bootstrap = frontend_find(lua->families[LUA_FAMILY_BASE]->scope, "globals", 0);
+    select_base(lua);
   }
   if (!lua->closed_environment && !lua->bootstrap) {
     source_error(&m->source, 0, "the ziran/lua base module has no globals entry");

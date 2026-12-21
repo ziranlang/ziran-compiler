@@ -224,8 +224,11 @@ typedef enum {
   LUA_FAMILY_STRING,
   LUA_FAMILY_TABLE,
   LUA_FAMILY_PACKAGE,
+  LUA_FAMILY_COROUTINE,
   LUA_FAMILY_COUNT
 } LuaFamily;
+
+enum { LUA_BASE_LIMIT = 32 };
 
 typedef struct {
   LuaFunction *chunk;
@@ -239,7 +242,14 @@ typedef struct {
   Symbol *entries[LUA_LIB_COUNT];
   Symbol *facility;
   Symbol *bootstrap;
-  int closed_environment, needs_string, needs_math;
+  /* The base functions this chunk installs into the globals: every one
+     when it can reach globals by a computed name, otherwise those it names
+     and the ones they call through the globals (print: tostring). */
+  Symbol *install;
+  Symbol *installs[LUA_BASE_LIMIT];
+  const char *install_names[LUA_BASE_LIMIT];
+  size_t install_count;
+  int closed_environment, needs_string, needs_math, indexes;
   /* The linked standard library families and their open exports. Runtime
      chunks link none: the program that loads them already opened all. */
   SourceModule *families[LUA_FAMILY_COUNT];

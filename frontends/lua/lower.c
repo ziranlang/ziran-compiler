@@ -1537,10 +1537,14 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
   } else if (lua->closed_environment) {
     e.environment = TEMP(&e, CALL, entry(&e, LUA_LIB_TABLE), number(&e, 0));
   } else {
-    uint32_t base =
-        TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[LUA_FAMILY_BASE]->index,
-             (uint32_t)lua->bootstrap->slot);
-    e.environment = TEMP(&e, CALL, base);
+    uint32_t base = (uint32_t)lua->families[LUA_FAMILY_BASE]->index;
+    e.environment = TEMP(&e, CALL, TEMP(&e, GLOBAL_GET, base, (uint32_t)lua->bootstrap->slot));
+    uint32_t install = TEMP(&e, GLOBAL_GET, base, (uint32_t)lua->install->slot);
+    for (size_t k = 0; k < lua->install_count; k++) {
+      const char *name = lua->install_names[k];
+      uint32_t function = TEMP(&e, GLOBAL_GET, base, (uint32_t)lua->installs[k]->slot);
+      TEMP(&e, CALL, install, e.environment, string(&e, name, strlen(name)), function);
+    }
   }
   EMIT(&e, GLOBAL_SET, (uint32_t)m->index, MODULE_ENVIRONMENT, e.environment);
   EMIT(&e, CAPTURE_SET, 0, e.environment);
@@ -1558,7 +1562,7 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
      itself the same way: once per state, never into a provided
      environment, recording package.loaded. */
   for (size_t k = 0; k < LUA_FAMILY_COUNT; k++) {
-    if (lua->families[k]) {
+    if (lua->families[k] && lua->family_opens[k]) {
       uint32_t open = TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
                            (uint32_t)lua->family_opens[k]->slot);
       TEMP(&e, CALL, open, e.environment, provided);

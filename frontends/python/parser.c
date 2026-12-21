@@ -49,6 +49,9 @@ typedef struct Python {
   unsigned serial, loop;
   const char *asyncio, *run_async;
   int async_entry, uses_tk, uses_namespace, uses_builtins;
+  /* The module imports or names a way to run code that could redirect
+     standard output or rebind print. */
+  int redirects;
   Tree *derived_method;
   int module_annotations, uses_annotations, uses_type_params, lazy_type;
   size_t capacity;
@@ -1237,6 +1240,19 @@ static void collect_globals(Python *p, Tree *n) {
     p->uses_annotations = 1;
   }
   if (is(n, "Import") || is(n, "ImportFrom")) {
+    p->redirects = 1;
+  }
+  if (is(n, "Name")) {
+    static const char *const dynamic[] = {"exec",    "eval",   "compile",
+                                          "__import__", "__builtins__", "globals",
+                                          "vars",    "locals", NULL};
+    for (size_t i = 0; dynamic[i]; i++) {
+      if (!strcmp(text(n, "id"), dynamic[i])) {
+        p->redirects = 1;
+      }
+    }
+  }
+  if (is(n, "Import") || is(n, "ImportFrom")) {
     for (Tree *a = field(n, "names"); a; a = more(a)) {
       const char *module = is(n, "Import") ? text(a, "name") : text(n, "module");
       if (!strcmp(module, "builtins")) {
@@ -1678,8 +1694,33 @@ static void publish_name(Python *p, const char *name) {
   }
 }
 
+/* Every argument is a string literal. */
+static int literal_strings(Tree *arg) {
+  for (; arg; arg = more(arg)) {
+    if (!is(arg, "Constant") || !is(field(arg, "value"), "str")) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static void call(Python *p, Tree *n) {
   Tree *fn = field(n, "func"), *arg = field(n, "args");
+  /* print of string literals, in a module that cannot redirect standard
+     output or rebind print, writes the same line as the builtin without
+     converting values through $str. */
+  if (is(fn, "Name") && !strcmp(text(fn, "id"), "print") && !p->redirects &&
+      !field(n, "keywords") && !name_bound(p, "print") && literal_strings(arg)) {
+    emit(p, "($line(");
+    if (!arg) {
+      emit(p, "\"\"");
+    }
+    for (Tree *a = arg; a; a = more(a)) {
+      emit(p, "%s%s", a == arg ? "" : "+\" \"+", field(a, "value")->text);
+    }
+    emit(p, "),null)");
+    return;
+  }
   if (is(fn, "Name") && !arg && !field(n, "keywords") &&
       !name_bound(p, text(fn, "id"))) {
     const char *id = text(fn, "id");
