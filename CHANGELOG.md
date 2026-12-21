@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Split automatic cache maintenance into resumable scans. Let readers run
+  during enumeration and recheck each deletion under an exclusive lease.
+
 - Reuse signed value tags in native integer conversions and skip temporary
   builtin loads when every path through a short branch discards them.
   Keep loads when either branch reads the value or a loop obscures its use.

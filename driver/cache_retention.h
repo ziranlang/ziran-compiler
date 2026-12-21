@@ -55,6 +55,15 @@ static int cache_directory_at(int fd, const char *name) {
   return child;
 }
 
+static DIR *cache_directory_stream(int fd) {
+  int copy = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  DIR *dir = copy >= 0 ? fdopendir(copy) : NULL;
+  if (!dir && copy >= 0) {
+    close(copy);
+  }
+  return dir;
+}
+
 static int cache_hash(const char *name) {
   if (strlen(name) != 64) {
     return 0;
@@ -85,93 +94,166 @@ static int cache_entry_name(const char *name, int kind) {
                         !strcmp(suffix, ".lock"));
 }
 
-/* Count, then stream eligible old files until the low watermark is reached.
- * Memory stays bounded even for directories with millions of entries. */
-static uint64_t cache_walk(int fd, int depth, uint64_t *remaining, time_t cutoff,
-                           int kind) {
-  DIR *dir = fdopendir(openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-  if (!dir) {
-    return 0;
-  }
-  uint64_t total = 0;
-  struct dirent *entry;
-  while ((entry = readdir(dir))) {
-    if (remaining && *remaining <= CACHE_LOW && !cache_pressure()) {
-      break;
-    }
-    if (entry->d_name[0] == '.' || !cache_entry_name(entry->d_name, kind)) {
-      continue;
-    }
-    struct stat st;
-    if (fstatat(fd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) || !cache_owned(&st)) {
-      continue;
-    }
-    if (S_ISDIR(st.st_mode) && depth < 16) {
-      int child = cache_directory_at(fd, entry->d_name);
-      if (child >= 0) {
-        total += cache_walk(child, depth + 1, remaining, cutoff, 0);
-        close(child);
-        /* A recent empty directory can belong to an active build that has
-         * not written into it yet, such as an Android build's assets. */
-        if (remaining && st.st_mtime < cutoff) {
-          unlinkat(fd, entry->d_name, AT_REMOVEDIR);
-        }
-      }
-    } else if (kind != 1 && S_ISREG(st.st_mode) && st.st_nlink == 1) {
-      uint64_t bytes = (uint64_t)st.st_blocks * 512;
-      total += bytes;
-      size_t n = strlen(entry->d_name);
-      int lock = !strcmp(entry->d_name, "lock") ||
-                 (n >= 5 && !strcmp(entry->d_name + n - 5, ".lock"));
-      if (remaining && (*remaining > CACHE_LOW || cache_pressure()) && !lock &&
-          st.st_mtime < cutoff && st.st_atime < cutoff &&
-          !unlinkat(fd, entry->d_name, 0)) {
-        *remaining = bytes > *remaining ? 0 : *remaining - bytes;
-      }
-    }
-  }
-  closedir(dir);
-  return total;
+/* One scanner, independent of the inherited reader/deletion lease. Automatic
+ * callers checkpoint a bounded DFS slice; explicit maintenance drains the same
+ * cursor. No worker survives the invoking process. Directory cookies are only
+ * reused for the same inode, and every reopened path is checked again. */
+#ifndef CACHE_SCAN_ENTRIES
+#define CACHE_SCAN_ENTRIES 256
+#endif
+#ifndef CACHE_SCAN_NS
+#define CACHE_SCAN_NS UINT64_C(25000000)
+#endif
+#define CACHE_SCAN_LEVELS 21
+static const char *cache_flat[] = {"artifacts", "frontend", "native", "objects",
+                                   "projects"};
+static const char *cache_project[] = {"compiler", "zx2c", "build", "web-artifacts"};
+
+typedef struct {
+  char name[256];
+  uint64_t device, inode;
+  time_t mtime;
+  long mtime_ns;
+  long position;
+  int kind, depth, prune;
+} CacheFrame;
+
+typedef struct {
+  uint64_t version, checksum, bytes, before;
+  time_t cutoff;
+  int count, deleting;
+  CacheFrame frames[CACHE_SCAN_LEVELS];
+} CacheScan;
+
+static long cache_mtime_ns(const struct stat *st) {
+#ifdef __APPLE__
+  return st->st_mtimespec.tv_nsec;
+#else
+  return st->st_mtim.tv_nsec;
+#endif
 }
 
-static uint64_t cache_trees(uint64_t *remaining, time_t cutoff) {
-  const char *flat[] = {"artifacts", "frontend", "native", "objects"};
-  uint64_t total = 0;
-  for (size_t i = 0; i < sizeof flat / sizeof *flat; ++i) {
-    int fd = cache_directory_at(cache_root, flat[i]);
-    if (fd >= 0) {
-      total += cache_walk(fd, 0, remaining, cutoff, (int)i + 1);
-      close(fd);
+static int cache_frame_time(const CacheFrame *frame, const struct stat *st) {
+  return frame->mtime == st->st_mtime && frame->mtime_ns == cache_mtime_ns(st);
+}
+
+static int cache_file(const char *name, int flags) {
+  int fd = openat(cache_root, name, flags | O_NOFOLLOW | O_CLOEXEC, 0600);
+  struct stat st;
+  if (fd >= 0 && (fstat(fd, &st) || !cache_owned(&st) || !S_ISREG(st.st_mode) ||
+                  st.st_nlink != 1)) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+static uint64_t cache_checksum(CacheScan *scan) {
+  uint64_t sum = UINT64_C(14695981039346656037);
+  scan->checksum = 0;
+  const unsigned char *bytes = (const unsigned char *)scan;
+  for (size_t i = 0; i < sizeof *scan; ++i) {
+    sum = (sum ^ bytes[i]) * UINT64_C(1099511628211);
+  }
+  return sum;
+}
+
+static void cache_scan_reset(CacheScan *scan, int deleting, uint64_t bytes,
+                             time_t cutoff) {
+  memset(scan, 0, sizeof *scan);
+  scan->version = 1;
+  scan->count = 1;
+  scan->deleting = deleting;
+  scan->bytes = scan->before = bytes;
+  scan->cutoff = cutoff;
+  scan->frames[0].kind = 7; /* virtual cache root */
+  struct stat st;
+  if (!fstat(cache_root, &st)) {
+    scan->frames[0].device = st.st_dev;
+    scan->frames[0].inode = st.st_ino;
+  }
+}
+
+static int cache_scan_save(CacheScan *scan) {
+  struct stat destination;
+  if (!fstatat(cache_root, ".retention-state", &destination, AT_SYMLINK_NOFOLLOW)) {
+    if (!cache_owned(&destination) || !S_ISREG(destination.st_mode) ||
+        destination.st_nlink != 1) {
+      return 0;
     }
+  } else if (errno != ENOENT) {
+    return 0;
   }
-  int projects = cache_directory_at(cache_root, "projects");
-  DIR *dir = projects >= 0 ? fdopendir(dup(projects)) : NULL;
-  if (dir) {
-    struct dirent *entry;
-    while ((entry = readdir(dir))) {
-      if (!cache_hash(entry->d_name)) {
-        continue;
-      }
-      int project = cache_directory_at(projects, entry->d_name);
-      if (project < 0) {
-        continue;
-      }
-      const char *names[] = {"compiler", "zx2c", "build", "web-artifacts"};
-      for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
-        int fd = cache_directory_at(project, names[i]);
-        if (fd >= 0) {
-          total += cache_walk(fd, 0, remaining, cutoff, 0);
-          close(fd);
-        }
-      }
-      close(project);
+  int fd = cache_file(".retention-next", O_CREAT | O_RDWR);
+  if (fd < 0) {
+    return 0;
+  }
+  scan->checksum = cache_checksum(scan);
+  int ok = !ftruncate(fd, 0) && write(fd, scan, sizeof *scan) == (ssize_t)sizeof *scan;
+  close(fd);
+  return ok && !renameat(cache_root, ".retention-next", cache_root, ".retention-state");
+}
+
+static void cache_scan_clear(void) {
+  int fd = cache_file(".retention-state", O_RDONLY);
+  struct stat opened, named;
+  if (fd >= 0) {
+    if (!fstat(fd, &opened) &&
+        !fstatat(cache_root, ".retention-state", &named, AT_SYMLINK_NOFOLLOW) &&
+        opened.st_dev == named.st_dev && opened.st_ino == named.st_ino) {
+      unlinkat(cache_root, ".retention-state", 0);
     }
-    closedir(dir);
+    close(fd);
   }
-  if (projects >= 0) {
-    close(projects);
+}
+
+static int cache_scan_load(CacheScan *scan) {
+  int fd = cache_file(".retention-state", O_RDONLY);
+  if (fd < 0) {
+    return 0;
   }
-  return total;
+  struct stat st;
+  int ok = !fstat(fd, &st) && st.st_size == sizeof *scan &&
+           read(fd, scan, sizeof *scan) == (ssize_t)sizeof *scan;
+  close(fd);
+  uint64_t expected = scan->checksum;
+  return ok && scan->version == 1 && scan->count > 0 &&
+         scan->count <= CACHE_SCAN_LEVELS &&
+         (scan->deleting == 0 || scan->deleting == 1) &&
+         scan->cutoff <= time(NULL) - 3600 && expected == cache_checksum(scan);
+}
+
+static int cache_child_kind(const CacheFrame *parent, const char *name) {
+  if (!*name || name[0] == '.' || strchr(name, '/')) {
+    return -1;
+  }
+  if (parent->kind == 7) {
+    for (size_t i = 0; i < sizeof cache_flat / sizeof *cache_flat; ++i) {
+      if (!strcmp(name, cache_flat[i])) {
+        return (int)i + 1;
+      }
+    }
+    return -1;
+  }
+  if (parent->kind == 6) {
+    for (size_t i = 0; i < sizeof cache_project / sizeof *cache_project; ++i) {
+      if (!strcmp(name, cache_project[i])) {
+        return 0;
+      }
+    }
+    return -1;
+  }
+  if (parent->kind == 5) {
+    return cache_hash(name) ? 6 : -1;
+  }
+  return parent->depth < 16 && cache_entry_name(name, parent->kind) ? 0 : -1;
+}
+
+static uint64_t cache_clock(void) {
+  struct timespec ts;
+  return !clock_gettime(CLOCK_MONOTONIC, &ts)
+             ? (uint64_t)ts.tv_sec * UINT64_C(1000000000) + ts.tv_nsec
+             : 0;
 }
 
 /* Older binaries do not carry our lease. Defer while any same-owner compiler
@@ -298,50 +380,292 @@ static int cache_legacy_jobs(const struct stat *lock) {
 #endif
 }
 
+/* Enumeration and candidate discovery never hold the exclusive lease. Check
+ * legacy jobs and revalidate under the lease immediately before unlinking. */
+static int cache_delete(int parent, const char *name, const struct stat *seen,
+                        CacheScan *scan, int directory, CacheFrame *parent_frame) {
+  int fd = cache_file(".retention.lock", O_RDWR);
+  if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB)) {
+    if (fd >= 0) {
+      close(fd);
+    }
+    cache_status = "deferred: active cache lease";
+    return 0;
+  }
+  struct stat lock, st;
+  int ok = !fstat(fd, &lock) && !cache_legacy_jobs(&lock);
+  if (!ok) {
+    cache_status = "deferred: legacy compiler or unknown process cache";
+  } else if (!fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) && cache_owned(&st) &&
+             st.st_dev == seen->st_dev && st.st_ino == seen->st_ino &&
+             (directory
+                  ? S_ISDIR(st.st_mode) && st.st_mtime == seen->st_mtime &&
+                        cache_mtime_ns(&st) == cache_mtime_ns(seen)
+                  : S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+                        st.st_mtime < scan->cutoff && st.st_atime < scan->cutoff) &&
+             (scan->bytes > CACHE_LOW || cache_pressure())) {
+    struct stat before;
+    if (fstat(parent, &before) || !cache_frame_time(parent_frame, &before)) {
+      parent_frame->prune = 0;
+    }
+    if (!unlinkat(parent, name, directory ? AT_REMOVEDIR : 0)) {
+      if (!directory) {
+        uint64_t bytes = (uint64_t)st.st_blocks * 512;
+        scan->bytes = bytes > scan->bytes ? 0 : scan->bytes - bytes;
+      }
+      /* Only our removals may advance the pruning snapshot. A writer's
+       * change observed before deletion permanently protects this frame. */
+      if (!fstat(parent, &before)) {
+        parent_frame->mtime = before.st_mtime;
+        parent_frame->mtime_ns = cache_mtime_ns(&before);
+      } else {
+        parent_frame->prune = 0;
+      }
+    }
+  }
+  close(fd);
+  return ok;
+}
+
+/* Reopen the bounded DFS stack. A changed/replaced directory restarts counting,
+ * never resumes deletion through a new inode or an unchecked path. */
+static int cache_scan_open(CacheScan *scan, int *fds, DIR **dirs) {
+  for (int i = 0; i < scan->count; ++i) {
+    CacheFrame *frame = &scan->frames[i];
+    if (frame->position < 0 || frame->kind < 0 || frame->kind > 7 ||
+        (frame->kind == 7 && frame->position > 5) ||
+        (frame->kind == 6 && frame->position > 4) ||
+        !memchr(frame->name, 0, sizeof frame->name) ||
+        (!i && (frame->kind != 7 || frame->depth)) ||
+        (i &&
+         (frame->kind != cache_child_kind(&scan->frames[i - 1], frame->name) ||
+          frame->depth !=
+              (scan->frames[i - 1].kind <= 4 ? scan->frames[i - 1].depth + 1 : 0)))) {
+      return 0;
+    }
+    fds[i] = i ? cache_directory_at(fds[i - 1], frame->name) : dup(cache_root);
+    struct stat st;
+    if (fds[i] < 0 || fstat(fds[i], &st) || st.st_dev != frame->device ||
+        st.st_ino != frame->inode) {
+      return 0;
+    }
+    if (frame->kind <= 5) {
+      dirs[i] = cache_directory_stream(fds[i]);
+      if (!dirs[i]) {
+        return 0;
+      }
+      seekdir(dirs[i], frame->position);
+    }
+  }
+  return 1;
+}
+
+/* One entry or stack transition. 1 means complete, -1 means readers prevent
+ * deletion; neither a partial count nor a deferred trim advances the stamp. */
+static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs) {
+  int index = scan->count - 1;
+  CacheFrame *frame = &scan->frames[index];
+  if (scan->deleting && scan->bytes <= CACHE_LOW && !cache_pressure()) {
+    return 1;
+  }
+  const char *name = NULL;
+  long previous = frame->position;
+  if (frame->kind >= 6) {
+    size_t limit = frame->kind == 7 ? sizeof cache_flat / sizeof *cache_flat
+                                    : sizeof cache_project / sizeof *cache_project;
+    if ((uint64_t)frame->position < limit) {
+      name = frame->kind == 7 ? cache_flat[frame->position]
+                              : cache_project[frame->position];
+      ++frame->position;
+    }
+  } else {
+    errno = 0;
+    struct dirent *entry = readdir(dirs[index]);
+    if (!entry && errno) {
+      cache_status = "deferred: directory read failed";
+      return -1;
+    }
+    if (entry) {
+      name = entry->d_name;
+      frame->position = telldir(dirs[index]);
+    }
+  }
+  if (!name) {
+    if (!index) {
+      return 1;
+    }
+    if (scan->deleting && scan->frames[index - 1].kind <= 4) {
+      struct stat st;
+      if (frame->prune && !fstat(fds[index], &st) && cache_frame_time(frame, &st) &&
+          !cache_delete(fds[index - 1], frame->name, &st, scan, 1,
+                        &scan->frames[index - 1])) {
+        return -1;
+      }
+    }
+    if (dirs[index]) {
+      closedir(dirs[index]);
+      dirs[index] = NULL;
+    }
+    close(fds[index]);
+    fds[index] = -1;
+    --scan->count;
+    return 0;
+  }
+  if (name[0] == '.' || (frame->kind <= 4 && !cache_entry_name(name, frame->kind))) {
+    return 0;
+  }
+  struct stat st;
+  if (fstatat(fds[index], name, &st, AT_SYMLINK_NOFOLLOW) || !cache_owned(&st)) {
+    return 0;
+  }
+  int kind = cache_child_kind(frame, name);
+  if (S_ISDIR(st.st_mode) && kind >= 0 && scan->count < CACHE_SCAN_LEVELS) {
+    int fd = cache_directory_at(fds[index], name);
+    if (fd >= 0) {
+      struct stat opened;
+      if (fstat(fd, &opened) || opened.st_dev != st.st_dev ||
+          opened.st_ino != st.st_ino) {
+        close(fd);
+        return 0;
+      }
+      CacheFrame *child = &scan->frames[scan->count];
+      memset(child, 0, sizeof *child);
+      snprintf(child->name, sizeof child->name, "%s", name);
+      child->device = st.st_dev;
+      child->inode = st.st_ino;
+      child->mtime = st.st_mtime;
+      child->mtime_ns = cache_mtime_ns(&st);
+      child->prune = st.st_mtime < scan->cutoff;
+      child->kind = kind;
+      child->depth = frame->kind <= 4 ? frame->depth + 1 : 0;
+      DIR *dir = kind <= 5 ? cache_directory_stream(fd) : NULL;
+      if (kind <= 5 && !dir) {
+        close(fd);
+        return 0;
+      }
+      fds[scan->count] = fd;
+      dirs[scan->count++] = dir;
+    }
+  } else if (frame->kind <= 4 && frame->kind != 1 && S_ISREG(st.st_mode) &&
+             st.st_nlink == 1) {
+    if (!scan->deleting) {
+      scan->bytes += (uint64_t)st.st_blocks * 512;
+    } else {
+      size_t n = strlen(name);
+      int lock = !strcmp(name, "lock") || (n >= 5 && !strcmp(name + n - 5, ".lock"));
+      if (!lock && st.st_mtime < scan->cutoff && st.st_atime < scan->cutoff &&
+          !cache_delete(fds[index], name, &st, scan, 0, frame)) {
+        frame->position = previous;
+        return -1;
+      }
+    }
+  }
+  return 0;
+}
+
+static void cache_scan_close(int *fds, DIR **dirs) {
+  for (int i = CACHE_SCAN_LEVELS - 1; i >= 0; --i) {
+    if (dirs[i]) {
+      closedir(dirs[i]);
+      dirs[i] = NULL;
+    }
+    if (fds[i] >= 0) {
+      close(fds[i]);
+      fds[i] = -1;
+    }
+  }
+}
+
 static void cache_maintain(void) {
   if (cache_root < 0) {
     return;
   }
-  int fd = openat(cache_root, ".retention.lock", O_RDWR | O_NOFOLLOW | O_CLOEXEC);
-  if (fd < 0) {
+  int scanner = cache_file(".retention-scanner.lock", O_CREAT | O_RDWR);
+  if (scanner < 0) {
     return;
   }
-  if (!flock(fd, LOCK_EX | LOCK_NB)) {
-    struct stat st, lock;
-    time_t now = time(NULL);
-    if (!cache_before) {
-      cache_status = "scan interval";
-    }
-    if (!fstat(fd, &lock) &&
-        (fstatat(cache_root, ".retention-scan", &st, AT_SYMLINK_NOFOLLOW) ||
-         now - st.st_mtime >= 300 || cache_pressure() || cache_force)) {
-      if (cache_legacy_jobs(&lock)) {
-        cache_status = "deferred: legacy compiler or unknown process cache";
-        close(fd);
-        return;
-      }
-      uint64_t bytes = cache_trees(NULL, now - 3600);
-      cache_before = bytes;
-      if (bytes > CACHE_HIGH || cache_pressure()) {
-        cache_trees(&bytes, now - 3600);
-      }
-      cache_after = bytes;
-      cache_status =
-          bytes < cache_before ? "trimmed" : "scanned: protected or within budget";
-      int stamp = openat(cache_root, ".retention-scan",
-                         O_CREAT | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
-      if (stamp >= 0) {
-        if (!fstat(stamp, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
-            cache_owned(&st)) {
-          futimens(stamp, NULL);
-        }
-        close(stamp);
-      }
-    }
-  } else {
-    cache_status = "deferred: active cache lease";
+  if (flock(scanner, LOCK_EX | LOCK_NB)) {
+    cache_status = "deferred: active scanner";
+    close(scanner);
+    return;
   }
-  close(fd);
+  CacheScan scan = {0};
+  int pending = cache_scan_load(&scan);
+  struct stat st;
+  time_t now = time(NULL);
+  if (!pending && !cache_force &&
+      !fstatat(cache_root, ".retention-scan", &st, AT_SYMLINK_NOFOLLOW) &&
+      now - st.st_mtime < 300 && !cache_pressure()) {
+    cache_status = "scan interval";
+    close(scanner);
+    return;
+  }
+  if (!pending) {
+    cache_scan_reset(&scan, 0, 0, now - 3600);
+  }
+  int fds[CACHE_SCAN_LEVELS];
+  DIR *dirs[CACHE_SCAN_LEVELS] = {0};
+  for (int i = 0; i < CACHE_SCAN_LEVELS; ++i) {
+    fds[i] = -1;
+  }
+  if (!cache_scan_open(&scan, fds, dirs)) {
+    cache_scan_close(fds, dirs);
+    cache_scan_reset(&scan, 0, 0, now - 3600);
+    if (!cache_scan_open(&scan, fds, dirs)) {
+      cache_scan_close(fds, dirs);
+      close(scanner);
+      return;
+    }
+  }
+  uint64_t start = cache_clock();
+  unsigned entries = 0;
+  int done = 0, deferred = 0;
+  cache_status = "incremental scan pending";
+  while (cache_force ||
+         (entries < CACHE_SCAN_ENTRIES && cache_clock() - start < CACHE_SCAN_NS)) {
+    ++entries;
+    int result = cache_scan_step(&scan, fds, dirs);
+    if (result < 0) {
+      deferred = 1;
+      break;
+    }
+    if (!result) {
+      continue;
+    }
+    if (!scan.deleting && (scan.bytes > CACHE_HIGH || cache_pressure())) {
+      cache_scan_close(fds, dirs);
+      cache_scan_reset(&scan, 1, scan.bytes, scan.cutoff);
+      if (!cache_scan_open(&scan, fds, dirs)) {
+        break;
+      }
+      continue;
+    }
+    done = 1;
+    break;
+  }
+  cache_scan_close(fds, dirs);
+  cache_before = scan.before;
+  cache_after = scan.bytes;
+  if (!scan.deleting) {
+    cache_before = scan.bytes;
+  }
+  if (done) {
+    int stamp = cache_file(".retention-scan", O_CREAT | O_WRONLY);
+    if (stamp >= 0) {
+      if (!futimens(stamp, NULL)) {
+        cache_scan_clear();
+      }
+      close(stamp);
+    }
+    cache_status = scan.deleting && scan.bytes < scan.before
+                       ? "trimmed"
+                       : "scanned: protected or within budget";
+  } else if (!cache_scan_save(&scan)) {
+    cache_status = "cannot checkpoint retention scan";
+  } else if (!deferred) {
+    cache_status = "incremental scan pending";
+  }
+  close(scanner);
 }
 
 static void cache_finish(void) {
