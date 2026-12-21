@@ -1,5 +1,6 @@
 #include "type_views.h"
 #include "type_records.h"
+#include "../../../zx/json.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,7 +32,7 @@ typedef struct {
   char *refs; /* NAMED-referenced names, NUL-joined */
   size_t refs_length, refs_capacity;
   uint32_t count, capacity;
-  int callable, any, literal, protocol; /* Python stub import needs */
+  int callable, any, literal, protocol, awaitable; /* Python stub import needs */
 } Views;
 
 static void *grow(void *data, size_t count, size_t width) {
@@ -44,6 +45,13 @@ static void *grow(void *data, size_t count, size_t width) {
 
 static char *view_text(Views *v, uint32_t index) {
   return zx_to_utf8(v->runtime, v->p->strings[index]);
+}
+
+static void quoted_text(Views *v, uint32_t index, FILE *out) {
+  char *text =
+      zx_to_utf8(v->runtime, zx_json_stringify(v->runtime, v->p->strings[index]));
+  fputs(text, out);
+  free(text);
 }
 
 static void note_ref(Views *v, uint32_t index) {
@@ -90,9 +98,14 @@ static void collect(Views *v, uint32_t at, int nested) {
     uint32_t kind = p->descriptors[at + 1];
     /* The Python stub reads every kind outside its primitive set as Any. */
     v->any |= kind > 3 && kind != 7 && kind != 12;
+    v->awaitable |= kind == 11;
     return;
   }
   case ZX_TYPE_ARRAY:
+    collect(v, p->descriptors[at + 1], 1);
+    return;
+  case ZX_TYPE_PROMISE:
+    v->awaitable = 1;
     collect(v, p->descriptors[at + 1], 1);
     return;
   case ZX_TYPE_OBJECT: {
@@ -259,6 +272,11 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
       fputs("any", out);
     }
     return;
+  case ZX_TYPE_PROMISE:
+    fputs("Promise<", out);
+    ts_type(v, p->descriptors[at + 1], out);
+    fputc('>', out);
+    return;
   case ZX_TYPE_ARRAY: {
     uint32_t element = p->descriptors[at + 1];
     int paren = element < p->descriptor_words &&
@@ -380,9 +398,7 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
   case ZX_TYPE_LITERAL: {
     char *text = view_text(v, p->descriptors[at + 2]);
     if (p->descriptors[at + 1] == 3) {
-      fputc('"', out);
-      fputs(text, out);
-      fputc('"', out);
+      quoted_text(v, p->descriptors[at + 2], out);
     } else {
       fputs(text, out);
     }
@@ -637,11 +653,19 @@ static void py_type(Views *v, uint32_t at, FILE *out) {
     case 0:
     case 7: fputs("None", out); break;
     case 12: fputs("bytes", out); break;
+    case 11:
+      fputs("Awaitable[Any]", out);
+      break;
     default: fputs("Any", out);
     }
     return;
   case ZX_TYPE_ARRAY:
     fputs("list[", out);
+    py_type(v, p->descriptors[at + 1], out);
+    fputc(']', out);
+    return;
+  case ZX_TYPE_PROMISE:
+    fputs("Awaitable[", out);
     py_type(v, p->descriptors[at + 1], out);
     fputc(']', out);
     return;
@@ -704,9 +728,7 @@ static void py_type(Views *v, uint32_t at, FILE *out) {
     char *text = view_text(v, p->descriptors[at + 2]);
     fputs("Literal[", out);
     if (p->descriptors[at + 1] == 3) {
-      fputc('"', out);
-      fputs(text, out);
-      fputc('"', out);
+      quoted_text(v, p->descriptors[at + 2], out);
     } else if (p->descriptors[at + 1] == 2) {
       /* Python spells its booleans capitalized. */
       fputs(strcmp(text, "false") == 0 ? "False" : "True", out);
@@ -730,7 +752,7 @@ void type_views_python(ZxRuntime *runtime, FILE *out) {
   ZxProgram *p = v.p;
   ZxModule *m = &p->modules[p->root];
   fputs("# Generated from the ZX01 image descriptor table.\n", out);
-  if (v.count || v.callable || v.any || v.literal || v.protocol) {
+  if (v.count || v.callable || v.any || v.literal || v.protocol || v.awaitable) {
     fputs("from typing import ", out);
     int first = 1;
     if (v.callable) {
@@ -751,6 +773,10 @@ void type_views_python(ZxRuntime *runtime, FILE *out) {
     }
     if (v.protocol) {
       fprintf(out, "%sProtocol", first ? "" : ", ");
+      first = 0;
+    }
+    if (v.awaitable) {
+      fprintf(out, "%sAwaitable", first ? "" : ", ");
     }
     fputc('\n', out);
   }

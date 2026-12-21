@@ -328,7 +328,24 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
     return named(r, f, t->name);
   }
   if (t->kind == TYPE_PROMISE) {
-    return scalar(r, ZX_PROMISE);
+    if (!t->element) {
+      return scalar(r, ZX_PROMISE);
+    }
+    uint32_t element = describe(r, f, t->element, seen, depth);
+    uint32_t mark = r->pending_count;
+    emit(r, ZX_TYPE_PROMISE);
+    emit(r, element);
+    return intern_at(r, mark);
+  }
+  if (t->kind == TYPE_UNKNOWN) {
+    return scalar(r, ZX_TYPE_TOP);
+  }
+  if (t->kind == TYPE_LITERAL && t->element && t->name) {
+    uint32_t mark = r->pending_count;
+    emit(r, ZX_TYPE_LITERAL);
+    emit(r, (uint32_t)t->element->kind);
+    emit(r, frontend_name(f, t->name));
+    return intern_at(r, mark);
   }
   if (t->kind == TYPE_NEVER || t->kind == TYPE_SYMBOL || t->kind == TYPE_NON_PRIMITIVE ||
       t->kind == TYPE_ANY || t->kind == TYPE_ELEMENT || t->kind == TYPE_LITERAL) {
@@ -469,6 +486,7 @@ static uint32_t entry_next(ZxProgram *p, uint32_t at) {
   case ZX_TYPE_NAMED:
   case ZX_TYPE_SCALAR:
   case ZX_TYPE_ARRAY:
+  case ZX_TYPE_PROMISE:
     next = at + 2;
     break;
   case ZX_TYPE_FUNCTION:
@@ -1201,22 +1219,20 @@ static uint32_t decl_primary(DeclParser *d) {
   if (*d->p == '<') {
     /* A generic application. Promise and Array resolve here; every other
        application keeps the honest unknown until its pass. */
-    const char *args_begin = d->p + 1;
-    decl_generics(d);
-    const char *args_end = d->p - 1;
-    if (!strcmp(text, "Promise")) {
-      return scalar(d->r, 11);
-    }
-    if (!strcmp(text, "Array")) {
-      DeclParser inner = *d;
-      inner.p = args_begin;
-      uint32_t element = decl_type(&inner);
+    if (!strcmp(text, "Promise") || !strcmp(text, "Array")) {
+      d->p++;
+      uint32_t element = decl_union(d);
+      decl_skip(d);
+      if (*d->p != '>') {
+        zx_error("declared %s expects exactly one type argument", text);
+      }
+      d->p++;
       uint32_t mark = d->r->pending_count;
-      emit(d->r, ZX_TYPE_ARRAY);
+      emit(d->r, !strcmp(text, "Promise") ? ZX_TYPE_PROMISE : ZX_TYPE_ARRAY);
       emit(d->r, element);
       return intern_at(d->r, mark);
     }
-    (void)args_end;
+    decl_generics(d);
     return scalar(d->r, ZX_TYPE_UNKNOWN);
   }
   return decl_named(d, text);
@@ -2072,6 +2088,12 @@ uint32_t type_records_signature(TypeRecorder *r, const char *name) {
 /* The dump mirrors the table a reader would walk: every entry is
    self-delimiting by tag, so sequential parsing needs no side table. */
 static const char *scalar_name(uint32_t kind) {
+  if (kind == ZX_TYPE_TOP) {
+    return "unknown";
+  }
+  if (kind == ZX_TYPE_UNDEFINED) {
+    return "undefined";
+  }
   static const char *names[] = {"void",    "number",   "boolean", "string", "array",
                                 "object",  "function", "null",    "cell",   "userdata",
                                 "table",   "promise",  "bytes",   "unknown"};
@@ -2117,6 +2139,15 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
     fputc('[', out);
     print_record(runtime, p, p->descriptors[at + 1], out, depth + 1);
     fputc(']', out);
+    return;
+  case ZX_TYPE_PROMISE:
+    if (left < 2) {
+      fputs("?", out);
+      return;
+    }
+    fputs("Promise<", out);
+    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1);
+    fputc('>', out);
     return;
   case ZX_TYPE_NAMED:
     if (left < 2 || p->descriptors[at + 1] >= p->string_count) {
@@ -2308,6 +2339,7 @@ void type_records_merge(ZxProgram *p, ZxProgram *q,
     uint32_t *record = p->descriptors + at;
     switch (record[0] & TYPE_RECORD_TAG_MASK) {
     case ZX_TYPE_ARRAY:
+    case ZX_TYPE_PROMISE:
       record[1] += base;
       break;
     case ZX_TYPE_OBJECT:
@@ -2402,6 +2434,10 @@ static Type *read_type(TypeViews *r, uint32_t at) {
       t->library_name = "Uint8Array";
     } else if (kind == ZX_TYPE_UNDEFINED) {
       t = frontend_primitive(r->f, ZX_VOID);
+    } else if (kind == ZX_TYPE_TOP) {
+      t = frontend_primitive(r->f, TYPE_UNKNOWN);
+    } else if (kind == ZX_PROMISE) {
+      t = frontend_promise(r->f, NULL);
     } else if (kind > ZX_PROMISE) {
       /* The opaque scalar is the dynamic boundary: read it as any. */
       t = frontend_primitive(r->f, TYPE_ANY);
@@ -2413,6 +2449,9 @@ static Type *read_type(TypeViews *r, uint32_t at) {
   case ZX_TYPE_ARRAY:
     t = frontend_primitive(r->f, ZX_ARRAY);
     t->element = read_type(r, p->descriptors[at + 1]);
+    break;
+  case ZX_TYPE_PROMISE:
+    t = frontend_promise(r->f, read_type(r, p->descriptors[at + 1]));
     break;
   case ZX_TYPE_OBJECT: {
     uint32_t name = p->descriptors[at + 1];

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Preserve Promise result types through inferred and declared exports,
+  portable descriptors, binary imports and TypeScript/Python bindings.
+  Keep unknown results checked rather than importing them as dynamic values.
+
 - Lower Lua `not` and short-circuit branches with Boolean negation after
   testing dynamic operands through the Lua module. Skip redundant tests
   when every possible result is already Boolean.
