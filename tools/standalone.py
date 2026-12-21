@@ -191,7 +191,8 @@ def main():
             runner = output / "zx-core"
             run([str(helper), "python3", "tools/compiler-cache.py", str(cache / "runner"),
                  str(runner), *[flag for flag in flags if flag != "-DZIRAN_NATIVE"], "--", "src/zx/main.c", "src/zx/launch.c",
-                 "src/zx/execute.c", *core, "src/platform/posix/host.c"],
+                 "src/zx/execute.c", "modules/json/host.c", *core,
+                 "src/platform/posix/host.c"],
                 cwd=stage, env=env)
             runner.chmod(0o755)
             source = stage / "smoke.ts"
