@@ -1826,10 +1826,51 @@ static void store_byte(Emitter *e, uint32_t pc, uint32_t src) {
           pc, pc, pc, pc);
 }
 
+/* A constant length property and the unary length builtin share the same
+   storage check. Keep their distinct operations for all other receivers. */
+static void emit_stored_length(Emitter *e, const ZxInstruction *op,
+                               const ZxInstruction *read, uint32_t pc, int dead) {
+  int builtin = read->op == ZX_OP_CALL;
+  uint32_t dst = read->args[0], base = read->args[builtin ? 2 : 1];
+  e->byte_store = 0;
+  if (!dead) {
+    flush_line(e);
+    operation(e, op);
+  }
+  FILE *out = e->out;
+  if (read != op + 1) {
+    const uint32_t *move = op[1].args;
+    copy_register(out, pc + 1, move[0], move[1]);
+    e->facts[move[0]] = get_fact(e, move[1]);
+  }
+  e->uses_dense_slot = 1;
+  address(out, pc, "base", base);
+  address(out, pc, "dst", dst);
+  fprintf(out,
+          "  %%ok%u = call i1 @zx_stored_length(ptr %%base%u, ptr %%dst%u)\n"
+          "  br i1 %%ok%u, label %%join%u, label %%dyn%u\ndyn%u:\n",
+          pc, pc, pc, pc, pc, pc, pc);
+  if (e->line) {
+    emit_line_call(e);
+  }
+  if (dead) {
+    operation(e, op);
+  }
+  operation(e, read);
+  fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
+  clear_fact(e, op->args[0]);
+  if (builtin) {
+    /* LENGTH_OF also returns a number for views and sparse arrays. */
+    e->facts[dst] = (RegFact){.known = 1, .tag = ZX_NUMBER};
+  } else {
+    clear_fact(e, dst);
+  }
+}
+
 /* Only fold a constant key on a straight-line edge. Guest snapshots have
    no string pool. Keep the original lookup for every other receiver. */
-static uint32_t stored_length(Emitter *e, const ZxInstruction *op, uint32_t pc,
-                              const unsigned char *label) {
+static uint32_t length_property(Emitter *e, const ZxInstruction *op, uint32_t pc,
+                                const unsigned char *label) {
   const ZxProgram *p = e->calls ? e->calls->program : NULL;
   uint32_t key = op->args[0], index = op->args[1];
   if (!p || index >= p->string_count || e->f->length - pc < 2 || label[pc + 1]) {
@@ -1854,34 +1895,7 @@ static uint32_t stored_length(Emitter *e, const ZxInstruction *op, uint32_t pc,
     return 0;
   }
   int dead = get[0] == key || register_dead_after(e->f, pc + offset + 1, key);
-  e->byte_store = 0;
-  if (!dead) {
-    flush_line(e);
-    operation(e, op);
-  }
-  FILE *out = e->out;
-  if (offset == 2) {
-    const uint32_t *move = op[1].args;
-    copy_register(out, pc + 1, move[0], move[1]);
-    e->facts[move[0]] = get_fact(e, move[1]);
-  }
-  e->uses_dense_slot = 1;
-  address(out, pc, "base", get[1]);
-  address(out, pc, "dst", get[0]);
-  fprintf(out,
-          "  %%ok%u = call i1 @zx_stored_length(ptr %%base%u, ptr %%dst%u)\n"
-          "  br i1 %%ok%u, label %%join%u, label %%dyn%u\ndyn%u:\n",
-          pc, pc, pc, pc, pc, pc, pc);
-  if (e->line) {
-    emit_line_call(e);
-  }
-  if (dead) {
-    operation(e, op);
-  }
-  operation(e, op + offset);
-  fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
-  clear_fact(e, key);
-  clear_fact(e, get[0]);
+  emit_stored_length(e, op, op + offset, pc, dead);
   return offset;
 }
 
@@ -3286,7 +3300,7 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
     }
     terminated = 0;
     if (op->op == ZX_OP_STRING) {
-      uint32_t offset = stored_length(&e, op, i, label);
+      uint32_t offset = length_property(&e, op, i, label);
       if (offset) {
         i += offset;
         continue;
@@ -3314,13 +3328,15 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
     }
     if (op->op == ZX_OP_BUILTIN &&
         (a[1] == ZX_BUILTIN_FROUND || a[1] == ZX_BUILTIN_VALUE_TYPE ||
-         a[1] == ZX_BUILTIN_IS_BYTES || a[1] == ZX_BUILTIN_SAME_VALUE) &&
+         a[1] == ZX_BUILTIN_IS_BYTES || a[1] == ZX_BUILTIN_LENGTH_OF ||
+         a[1] == ZX_BUILTIN_SAME_VALUE) &&
         f->length - i >= 2 && !label[i + 1]) {
       /* Only cross a straight-line argument copy independent of the builtin.
          A branch into the move or call could supply a different callee. */
       uint32_t offset = 1;
       int tag_query = a[1] == ZX_BUILTIN_VALUE_TYPE || a[1] == ZX_BUILTIN_IS_BYTES;
-      if (tag_query && op[1].op == ZX_OP_MOVE && op[1].args[0] != a[0] &&
+      int length = a[1] == ZX_BUILTIN_LENGTH_OF;
+      if ((tag_query || length) && op[1].op == ZX_OP_MOVE && op[1].args[0] != a[0] &&
           op[1].args[1] != a[0] && f->length - i >= 3 && !label[i + 2]) {
         offset = 2;
       }
@@ -3334,6 +3350,8 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
             call->args[0] == a[0] || register_dead_after(f, i + offset + 1, a[0]);
         if (same) {
           same_value_call(&e, op, call, i, dead);
+        } else if (length) {
+          emit_stored_length(&e, op, call, i, dead);
         } else if (tag_query) {
           tag_query_call(&e, op, call, i, dead);
         } else {

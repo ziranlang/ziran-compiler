@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Compile `LENGTH_OF` directly for strings and plain arrays in native code.
+  Preserve logical lengths for sparse arrays and numeric views, and skip
+  redundant numeric checks on the result.
+
 - Trace pure C99 export construction only when its global slot is demanded,
   preserving effectful initializers and native/service callback roots. Find C
   declaration prefixes after the initializer guard instead of counting its

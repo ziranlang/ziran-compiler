@@ -84,11 +84,19 @@ static void check_length(ZxFunction *f, const NativeCalls *calls, int fused, int
   body(stream, f, 0, 0, 1, calls);
   assert(!fclose(stream));
   const char *read = strstr(ir, "call i1 @zx_stored_length(");
-  const char *key = strstr(ir, "call void @zx_op_STRING(");
-  assert(key && strstr(key, "call void @zx_op_GET("));
+  int builtin = f->code[1].op == ZX_OP_BUILTIN;
+  const char *key =
+      strstr(ir, builtin ? "call void @zx_op_BUILTIN(" : "call void @zx_op_STRING(");
+  assert(key &&
+         strstr(key, builtin ? "call void @zx_op_CALL(" : "call void @zx_op_GET("));
   assert((read != NULL) == fused);
   if (fused) {
     assert((key < read) == live);
+    const char *line = strstr(ir, "call void @zx_op_LINE(");
+    assert(line && line < key && (line < read) == live);
+    if (f->code[f->length - 2].op == ZX_OP_TYPED_UNBOX) {
+      assert((strstr(ir, "call void @zx_op_TYPED_UNBOX(") == NULL) == builtin);
+    }
     if (f->code[2].op == ZX_OP_MOVE) {
       const char *copy = strstr(ir, "call void @zx_value_copy(ptr %d2, ptr %a2)");
       assert(copy && copy < read);
@@ -142,6 +150,42 @@ static void check_length_operands(void) {
   check_length(&f, &calls, 0, 0);
   copied[0] = OP(BRANCH, 1, 3);
   check_length(&f, &calls, 0, 0);
+  copied[0] = OP(LINE, 2);
+  copied[4] = OP(TYPED_UNBOX, 1, ZX01_F64, 0);
+  check_length(&f, &calls, 1, 0); /* A property can return any type. */
+}
+
+static void check_length_builtin(void) {
+  ZxInstruction code[] = {OP(LINE, 1), OP(BUILTIN, 0, ZX_BUILTIN_LENGTH_OF),
+                          OP(CALL, 1, 0, 1), OP(RETURN, 0)};
+  ZxFunction f = {.code = code, .length = 4, .registers = 3};
+  check_length(&f, NULL, 1, 1); /* Overwrite the argument, keep the callee. */
+  code[2] = OP(CALL, 0, 0, 1);
+  check_length(&f, NULL, 1, 0);
+  code[2] = OP(CALL, 0, 0);
+  check_length(&f, NULL, 0, 0);
+  code[2] = OP(CALL, 0, 0, 1, 2);
+  check_length(&f, NULL, 0, 0);
+  code[2] = OP(CALL, 1, 0, 0);
+  check_length(&f, NULL, 0, 0);
+  code[2] = OP(CALL, 0, 2, 1);
+  check_length(&f, NULL, 0, 0);
+
+  ZxInstruction copied[] = {
+      OP(LINE, 2),       OP(BUILTIN, 0, ZX_BUILTIN_LENGTH_OF), OP(MOVE, 2, 1),
+      OP(CALL, 1, 0, 2), OP(TYPED_UNBOX, 0, ZX01_F64, 1),      OP(RETURN, 0)};
+  f.code = copied;
+  f.length = 6;
+  check_length(&f, NULL, 1, 0); /* The builtin always produces a number. */
+  copied[2] = OP(MOVE, 2, 0);
+  check_length(&f, NULL, 0, 0);
+  copied[2] = OP(MOVE, 0, 1);
+  check_length(&f, NULL, 0, 0);
+  copied[2] = OP(MOVE, 2, 1);
+  copied[0] = OP(BRANCH, 1, 2);
+  check_length(&f, NULL, 0, 0);
+  copied[0] = OP(BRANCH, 1, 3);
+  check_length(&f, NULL, 0, 0);
 }
 
 int main(void) {
@@ -189,6 +233,7 @@ int main(void) {
   assert(!dead_on_paths(&f, 3, 1, &budget));
   check_same_operands();
   check_length_operands();
+  check_length_builtin();
   puts("PASS native register liveness, tag conversion, byte strings and storage "
        "equality and lengths");
   return 0;
