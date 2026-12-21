@@ -89,6 +89,10 @@ static void check_length(ZxFunction *f, const NativeCalls *calls, int fused, int
   assert((read != NULL) == fused);
   if (fused) {
     assert((key < read) == live);
+    if (f->code[2].op == ZX_OP_MOVE) {
+      const char *copy = strstr(ir, "call void @zx_value_copy(ptr %d2, ptr %a2)");
+      assert(copy && copy < read);
+    }
   }
   free(ir);
 }
@@ -119,6 +123,25 @@ static void check_length_operands(void) {
   code[2] = OP(GET, 1, 1, 0);
   code[0] = OP(BRANCH, 2, 2);
   check_length(&f, &calls, 0, 0); /* A branch can supply a different key. */
+
+  ZxInstruction copied[] = {OP(LINE, 2),      OP(STRING, 0, 0),   OP(MOVE, 2, 1),
+                            OP(GET, 1, 2, 0), OP(UNARY, 0, 2, 1), OP(RETURN, 2)};
+  f.code = copied;
+  f.length = 6;
+  check_length(&f, &calls, 1, 0); /* Copy survives a write to its source. */
+  copied[4] = OP(UNARY, 0, 2, 0);
+  check_length(&f, &calls, 1, 1); /* Unary reads the key before replacing it. */
+  copied[3] = OP(GET, 0, 2, 0);
+  check_length(&f, &calls, 1, 0); /* Destination replaces the key. */
+  copied[2] = OP(MOVE, 2, 0);
+  check_length(&f, &calls, 0, 0);
+  copied[2] = OP(MOVE, 0, 1);
+  check_length(&f, &calls, 0, 0);
+  copied[2] = OP(MOVE, 2, 1);
+  copied[0] = OP(BRANCH, 1, 2);
+  check_length(&f, &calls, 0, 0);
+  copied[0] = OP(BRANCH, 1, 3);
+  check_length(&f, &calls, 0, 0);
 }
 
 int main(void) {
@@ -144,6 +167,16 @@ int main(void) {
   code[4] = OP(TYPED_STORE, 0, 1, 2);
   assert(!register_dead_after(&f, 2, 1));
   code[4] = OP(TYPED_CONVERT, 1, 5, ZX01_F64, ZX01_I32, 1);
+  assert(!register_dead_after(&f, 2, 1));
+  code[4] = OP(GET, 1, 1, 2);
+  assert(!register_dead_after(&f, 2, 1));
+  code[4] = OP(GET, 1, 2, 1);
+  assert(!register_dead_after(&f, 2, 1));
+  code[4] = OP(GET, 1, 2, 0);
+  assert(register_dead_after(&f, 2, 1));
+  code[4] = OP(SET, 1, 2, 0);
+  assert(!register_dead_after(&f, 2, 1));
+  code[4] = OP(METHOD, 1, 2, 0, 1);
   assert(!register_dead_after(&f, 2, 1));
   code[4] = OP(JUMP, 3);
   assert(!register_dead_after(&f, 2, 1));

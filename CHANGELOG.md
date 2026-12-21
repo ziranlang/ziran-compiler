@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Read native string and plain array lengths directly across a receiver
+  copy. Use ZX01 operand roles to preserve live keys and keep branch targets
+  and dynamic property reads intact.
+
 - Compare short strings by code unit in native tagged equality. Reject
   unequal lengths immediately and retain bulk comparison for longer spans.
 

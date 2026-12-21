@@ -4,7 +4,7 @@
 #include "../../../zx/heap.h"
 #include "../../../zx/i32.h"
 #include "../../../zx/typed.h"
-#include "../../../zx/opcodes.h"
+#include "../../../zx/ops01.h"
 #include "../../../zx/sha256.h"
 #include <inttypes.h>
 #include <math.h>
@@ -725,6 +725,7 @@ static int dead_on_paths(const ZxFunction *f, uint32_t pc, uint32_t reg,
     const ZxInstruction *op = f->code + pc++;
     const uint32_t *a = op->args;
     uint32_t first = op->count;
+    const char *roles = NULL;
     switch (op->op) {
     case ZX_OP_CLEAR:
       if (reg >= a[0] && reg - a[0] < a[1]) {
@@ -796,12 +797,23 @@ static int dead_on_paths(const ZxFunction *f, uint32_t pc, uint32_t reg,
     case ZX_OP_TYPED_CONVERT:
       first = 4;
       break;
-    default:
-      return 0;
+    default: {
+      /* Fixed-width intrinsics describe every input after the destination.
+         Only value operands read registers. Leave setters and variadic
+         forms unproven unless handled explicitly above. */
+      ZxWireIntrinsic schema;
+      if (!zx_wire_intrinsic(op->op, &schema) || zx01_setter(op->op) ||
+          schema.count <= 0 || (uint32_t)schema.count != op->count) {
+        return 0;
+      }
+      roles = schema.roles;
+      first = 1;
+      break;
+    }
     }
     /* Inputs are consumed before a possibly aliased result is written. */
     for (uint32_t k = first; k < op->count; k++) {
-      if (a[k] == reg) {
+      if (a[k] == reg && (!roles || roles[k - 1] == 'v')) {
         return 0;
       }
     }
@@ -1816,11 +1828,23 @@ static void store_byte(Emitter *e, uint32_t pc, uint32_t src) {
 
 /* Only fold a constant key on a straight-line edge. Guest snapshots have
    no string pool. Keep the original lookup for every other receiver. */
-static int stored_length(Emitter *e, const ZxInstruction *op, uint32_t pc) {
+static uint32_t stored_length(Emitter *e, const ZxInstruction *op, uint32_t pc,
+                              const unsigned char *label) {
   const ZxProgram *p = e->calls ? e->calls->program : NULL;
   uint32_t key = op->args[0], index = op->args[1];
-  const uint32_t *get = op[1].args;
-  if (!p || index >= p->string_count || get[2] != key || get[1] == key) {
+  if (!p || index >= p->string_count || e->f->length - pc < 2 || label[pc + 1]) {
+    return 0;
+  }
+  /* A receiver copy may separate the literal from the read. Neither end of
+     the copy can alias the key, which may only be materialized on a miss. */
+  uint32_t offset = 1;
+  if (op[1].op == ZX_OP_MOVE && op[1].args[0] != key && op[1].args[1] != key &&
+      e->f->length - pc >= 3 && !label[pc + 2]) {
+    offset = 2;
+  }
+  const uint32_t *get = op[offset].args;
+  if (op[offset].op != ZX_OP_GET || get[2] != key || get[1] == key ||
+      (offset == 2 && get[1] != op[1].args[0])) {
     return 0;
   }
   static const uint16_t name[] = {'l', 'e', 'n', 'g', 't', 'h'};
@@ -1829,13 +1853,18 @@ static int stored_length(Emitter *e, const ZxInstruction *op, uint32_t pc) {
       memcmp(text->text, name, sizeof name)) {
     return 0;
   }
-  int dead = get[0] == key || register_dead_after(e->f, pc + 2, key);
+  int dead = get[0] == key || register_dead_after(e->f, pc + offset + 1, key);
   e->byte_store = 0;
   if (!dead) {
     flush_line(e);
     operation(e, op);
   }
   FILE *out = e->out;
+  if (offset == 2) {
+    const uint32_t *move = op[1].args;
+    copy_register(out, pc + 1, move[0], move[1]);
+    e->facts[move[0]] = get_fact(e, move[1]);
+  }
   e->uses_dense_slot = 1;
   address(out, pc, "base", get[1]);
   address(out, pc, "dst", get[0]);
@@ -1849,11 +1878,11 @@ static int stored_length(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   if (dead) {
     operation(e, op);
   }
-  operation(e, op + 1);
+  operation(e, op + offset);
   fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
   clear_fact(e, key);
   clear_fact(e, get[0]);
-  return 1;
+  return offset;
 }
 
 static void indexed(Emitter *e, const ZxInstruction *op, uint32_t pc,
@@ -3256,10 +3285,12 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
       }
     }
     terminated = 0;
-    if (op->op == ZX_OP_STRING && f->length - i >= 2 && !label[i + 1] &&
-        op[1].op == ZX_OP_GET && stored_length(&e, op, i)) {
-      ++i;
-      continue;
+    if (op->op == ZX_OP_STRING) {
+      uint32_t offset = stored_length(&e, op, i, label);
+      if (offset) {
+        i += offset;
+        continue;
+      }
     }
     /* Fuse only a straight-line [...rest] whose temporary pack and spread
        flag cannot be observed later. A jump into the sequence, a live pack
