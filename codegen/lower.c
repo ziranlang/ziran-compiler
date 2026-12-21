@@ -5,6 +5,7 @@
 #include "../../zx/ops01.h"
 #include "../core/frontend.h"
 #include "../driver/web/resource_mime.h"
+#include "../frontends/lua/lua.h"
 #include "../frontends/typescript/namespace.h"
 #include "../frontends/typescript/parser.h"
 #include <math.h>
@@ -50,7 +51,8 @@ struct Function {
   Locations bindings, captures;
   Loop *loop;
   Symbol *generator;
-  int tries, finishing, lua_tables;
+  int tries, finishing;
+  SourceModule *lua_library;
   Node *pending; /* First parameter whose default has not been evaluated. */
 };
 
@@ -281,53 +283,29 @@ static uint32_t declared_read(Function *f, Node *member, uint32_t value) {
   return kind == ZX_BOOLEAN ? TEMP(f, TYPED_UNBOX, ZX01_BOOL, value) : value;
 }
 
-/* Lua values can reach a different module through an untyped argument. In a
-   mixed graph test the actual receiver before any property-key coercion. */
-static uint32_t value_kind_is(Function *f, uint32_t value, int kind) {
-  uint32_t type = TEMP(f, BUILTIN, ZX_BUILTIN_VALUE_TYPE);
-  uint32_t actual = TEMP(f, CALL, type, value);
-  return TEMP(f, BINARY, binary_id("==="), actual, number(f, kind));
-}
-
-static uint32_t table_index(Function *f, uint32_t key) {
-  uint32_t index = TEMP(f, MOVE, key);
-  uint32_t numeric = value_kind_is(f, key, ZX_NUMBER);
-  uint32_t other = EMIT(f, BRANCH, numeric, 0);
-  EMIT(f, MOVE, index, TEMP(f, BINARY, binary_id("+"), key, number(f, 1)));
-  uint32_t done = EMIT(f, JUMP, 0);
-  output(f)->code[other].args[1] = output(f)->length;
-  uint32_t bytes = TEMP(f, BUILTIN, ZX_BUILTIN_AS_BYTES);
-  EMIT(f, MOVE, index, TEMP(f, CALL, bytes, key));
-  output(f)->code[done].args[0] = output(f)->length;
-  return index;
+/* Mixed-language table access calls the explicit compatibility module.
+   The runner never identifies or coerces Lua values. */
+static uint32_t lua_bridge(Function *f, const char *name) {
+  Symbol *entry = frontend_find(f->lua_library->scope, name, 0);
+  if (!entry) {
+    source_error(&f->module->source, 0, "Lua compatibility module has no %s", name);
+  }
+  return TEMP(f, GLOBAL_GET, f->lua_library->index, entry->slot);
 }
 
 static uint32_t property_read(Function *f, uint32_t object, uint32_t key, int has) {
   uint32_t ordinary = 0, done = 0, result = 0;
-  if (f->lua_tables) {
-    uint32_t table = value_kind_is(f, object, ZX_TABLE);
+  if (f->lua_library) {
+    uint32_t table = TEMP(f, CALL, lua_bridge(f, "foreign_table"), object);
     ordinary = EMIT(f, BRANCH, table, 0);
-    uint32_t index = table_index(f, key);
-    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_TABLE_GET);
-    uint32_t value = TEMP(f, CALL, get, object, index);
-    /* Only a missing field exposes the sequence border. An explicit zero or
-       false is still an own property. */
-    uint32_t missing = TEMP(f, BINARY, binary_id("==="), value, undefined(f));
-    uint32_t present = EMIT(f, BRANCH, missing, 0);
-    uint32_t length = TEMP(f, BINARY, binary_id("==="), key, string(f, "length"));
-    uint32_t skip = EMIT(f, BRANCH, length, 0);
-    uint32_t border = TEMP(f, BUILTIN, ZX_BUILTIN_TABLE_LENGTH);
-    EMIT(f, MOVE, value, TEMP(f, CALL, border, object));
-    output(f)->code[present].args[1] = output(f)->length;
-    output(f)->code[skip].args[1] = output(f)->length;
-    result = has ? TEMP(f, BINARY, binary_id("!=="), value, undefined(f))
-                 : TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_AS_TEXT), value);
+    result =
+        TEMP(f, CALL, lua_bridge(f, has ? "foreign_has" : "foreign_get"), object, key);
     done = EMIT(f, JUMP, 0);
     output(f)->code[ordinary].args[1] = output(f)->length;
   }
   uint32_t value =
       has ? TEMP(f, BINARY, binary_id("in"), key, object) : TEMP(f, GET, object, key);
-  if (!f->lua_tables) {
+  if (!f->lua_library) {
     return value;
   }
   EMIT(f, MOVE, result, value);
@@ -336,15 +314,13 @@ static uint32_t property_read(Function *f, uint32_t object, uint32_t key, int ha
 }
 
 static void property_write(Function *f, uint32_t object, uint32_t key, uint32_t value) {
-  if (!f->lua_tables) {
+  if (!f->lua_library) {
     EMIT(f, SET, object, key, value);
     return;
   }
-  uint32_t table = value_kind_is(f, object, ZX_TABLE);
+  uint32_t table = TEMP(f, CALL, lua_bridge(f, "foreign_table"), object);
   uint32_t ordinary = EMIT(f, BRANCH, table, 0);
-  uint32_t index = table_index(f, key);
-  uint32_t set = TEMP(f, BUILTIN, ZX_BUILTIN_TABLE_SET);
-  TEMP(f, CALL, set, object, index, value);
+  TEMP(f, CALL, lua_bridge(f, "foreign_set"), object, key, value);
   uint32_t done = EMIT(f, JUMP, 0);
   output(f)->code[ordinary].args[1] = output(f)->length;
   EMIT(f, SET, object, key, value);
@@ -764,11 +740,11 @@ static void start(Function *f, Frontend *frontend, SourceModule *module,
   *f = (Function){.frontend = frontend, .module = module, .parent = parent};
   ZxProgram *p = &frontend->runtime->program;
   if (parent) {
-    f->lua_tables = parent->lua_tables;
+    f->lua_library = parent->lua_library;
   } else {
     for (SourceModule *m = frontend->modules; m; m = m->next) {
       if (m->lua) {
-        f->lua_tables = 1;
+        f->lua_library = ((LuaModule *)m->lua)->library;
         break;
       }
     }

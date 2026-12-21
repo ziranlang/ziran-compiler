@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Lower mixed-language Lua table access through explicit module exports.
+  Remove the retired runtime table tags and conversion helpers from the bridge.
+
 - Package the existing Lua frontend and shared ZX01 encoder as an optional
   source-to-image service. Keep compilation isolated from the caller and
   resolve the same scoped source inventory for native, web and Android.
