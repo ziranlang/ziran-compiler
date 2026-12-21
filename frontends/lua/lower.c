@@ -402,12 +402,36 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
     callee = expression(e, n->a);
   }
   Words args = {0};
+  int expands = 0;
   for (LuaNode *arg = n->list; arg; arg = arg->next) {
     if (!arg->next && is_multiple(arg)) {
       push(e, &args, arg->kind == LUA_VARARG ? e->varargs : call(e, arg, ZX_LUA_KEEP));
+      expands = 1;
     } else {
       push(e, &args, expression(e, arg));
     }
+  }
+  /* Up to three single-value arguments go to the fixed entry as parameters,
+     with the result policy (0 first, 1 all) times four plus the count and
+     nil in the unused ones. The entry is read last, just before the call. */
+  LuaModule *lua = e->module->lua;
+  int fixed = n->kind == LUA_METHOD ? LUA_LIB_METHOD_FIXED : LUA_LIB_CALL_FIXED;
+  if (!expands && args.count <= 3 && lua->entries[fixed]) {
+    uint32_t operands[7];
+    operands[1] = number(e, (double)((keep ? 4 : 0) + args.count));
+    if (n->kind == LUA_METHOD) {
+      operands[2] = object;
+      operands[3] = string(e, n->text, n->length);
+    } else {
+      operands[2] = callee;
+      operands[3] = name_value(e, n->a);
+    }
+    uint32_t none = args.count < 3 ? nil(e) : 0;
+    for (size_t i = 0; i < 3; i++) {
+      operands[4 + i] = i < args.count ? args.data[i] : none;
+    }
+    operands[0] = entry(e, fixed);
+    return temporary(e, ZX_OP_CALL, operands, 7);
   }
   Words all = {0};
   push(e, &all,

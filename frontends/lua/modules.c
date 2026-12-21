@@ -149,7 +149,8 @@ static void resolve_global(Frontend *f, LuaGlobal *global) {
 /* Every Lua program lowers to calls into the ziran/lua semantics module:
    indexing, arithmetic, comparison, calls, tables, packs and the numeric
    for all go through its entries. Load the module unconditionally and
-   resolve every entry once; there is no engine fallback. */
+   resolve every entry once; there is no engine fallback. An older library
+   without an optional entry keeps the lowering that does not need it. */
 static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
   const char *root =
       f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
@@ -162,7 +163,7 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
   static const char *const names[] = LUA_LIBRARY_ENTRIES;
   for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
     lua->entries[i] = frontend_find(lua->library->scope, names[i], 0);
-    if (!lua->entries[i]) {
+    if (!lua->entries[i] && i < LUA_LIB_REQUIRED) {
       source_error(&lua->library->source, 0, "the ziran/lua module has no '%s' entry",
                    names[i]);
     }

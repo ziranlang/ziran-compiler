@@ -191,8 +191,15 @@ typedef enum {
   LUA_LIB_VALUES,
   LUA_LIB_CONCAT,
   LUA_LIB_FOR_NUMBER,
+  /* Optional: calls with at most three single-value arguments pass them as
+     parameters. A library without these keeps the variadic call entries. */
+  LUA_LIB_CALL_FIXED,
+  LUA_LIB_METHOD_FIXED,
   LUA_LIB_COUNT
 } LuaEntry;
+
+/* Every entry before this one is required. */
+#define LUA_LIB_REQUIRED LUA_LIB_CALL_FIXED
 
 /* The ziran/lua module's export names, indexed by LuaEntry. Both the
    compile-time loader and the runtime chunk compiler resolve entries
@@ -200,7 +207,8 @@ typedef enum {
 #define LUA_LIBRARY_ENTRIES                                                            \
   {"index",       "set_index",   "arith", "unary",     "compare", "test",              \
    "literal",     "select",      "call",  "call_keep", "tail",    "method",            \
-   "method_keep", "method_tail", "table", "values",    "concat",  "for_number"}
+   "method_keep", "method_tail", "table", "values",    "concat",  "for_number",        \
+   "call_fixed",  "method_fixed"}
 
 /* Standard library families outside the semantics module, each its own
    ziran/lua source with an "open" export. A module links a family only
