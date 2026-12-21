@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Lower `zxv_handle_call` in C99 modules to the neutral HANDLE_CALL builtin
+  and link `xpcall` from the Lua base library.
+
 - Build Linux native applications from immutable module LLVM units with separate
   image bindings, full ThinLTO and managed workers. Reuse the project's
   `build/native` directory under a host lock and preserve final executables.

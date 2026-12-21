@@ -938,7 +938,8 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"fiber_resume", ZX_BUILTIN_FIBER_RESUME},
                  {"fiber_yield", ZX_BUILTIN_FIBER_YIELD},
                  {"fiber_state", ZX_BUILTIN_FIBER_STATE},
-                 {"fiber_current", ZX_BUILTIN_FIBER_CURRENT}};
+                 {"fiber_current", ZX_BUILTIN_FIBER_CURRENT},
+                 {"handle_call", ZX_BUILTIN_HANDLE_CALL}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1136,6 +1137,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"char", 1},
                     {"char_code", 2},
                     {"protect", 1},
+                    {"handle_call", 2},
                     {"promise_info", 1},
                     {"promise_resolve", 1},
                     {"promise_all", 1},

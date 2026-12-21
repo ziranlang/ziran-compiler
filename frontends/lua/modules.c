@@ -305,10 +305,11 @@ static int names_family(LuaModule *lua, size_t family) {
 /* The base library's globals. Each is its own export of base.c, so an
  * image keeps only the functions some chunk installs. */
 static const char *const base_names[] = {
-    "assert", "collectgarbage", "error", "gcinfo",  "getfenv",  "getmetatable",
-    "ipairs", "next",           "pairs", "pcall",   "print",    "rawequal",
-    "rawget", "rawset",         "select", "setfenv", "setmetatable", "tonumber",
-    "tostring", "type",         "unpack", NULL};
+    "assert",       "collectgarbage", "error",    "gcinfo",   "getfenv",
+    "getmetatable", "ipairs",         "next",     "pairs",    "pcall",
+    "print",        "rawequal",       "rawget",   "rawset",   "select",
+    "setfenv",      "setmetatable",   "tonumber", "tostring", "type",
+    "unpack",       "xpcall",         NULL};
 
 static void select_base(LuaModule *lua) {
   Scope *scope = lua->families[LUA_FAMILY_BASE]->scope;
@@ -331,7 +332,8 @@ static void select_base(LuaModule *lua) {
     }
     Symbol *function = frontend_find(scope, name, 0);
     if (!function) {
-      source_error(&base->source, 0, "the ziran/lua base module has no '%s' entry", name);
+      source_error(&base->source, 0, "the ziran/lua base module has no '%s' entry",
+                   name);
     }
     lua->installs[lua->install_count] = function;
     lua->install_names[lua->install_count++] = name;
