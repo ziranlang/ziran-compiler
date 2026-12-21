@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Report native LLVM function and basic-block maxima by streaming each emitted
+  unit, including module bodies outside the image binding unit.
+
 - Lower `zxv_fiber_new`, `zxv_fiber_resume`, `zxv_fiber_yield`,
   `zxv_fiber_state` and `zxv_fiber_current` in C99 modules to the neutral
   fiber builtins.
