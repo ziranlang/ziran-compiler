@@ -1368,6 +1368,17 @@ static const char *lambda_name(Function *f, const char *name) {
  * without a prototype, followed by that name. Bindings the compiler made for
  * itself, written in double brackets, name nothing. */
 static uint32_t named_value(Function *f, Node *value, const char *name) {
+  /* Typed classes use plain factories. Preserve the constructor metadata
+   * even when the factory has no argument wrapper. */
+  if (value && name && value->kind == N_FUNCTION && (value->flags & F_CLASS) &&
+      !frontend_javascript(f->module) && !value->text) {
+    uint32_t constructor = closure(f, value, name);
+    uint32_t key = string(f, "prototype");
+    uint32_t desc =
+        TEMP(f, OBJECT, frontend_name(f->frontend, "writable"), TEMP(f, BOOLEAN, 0));
+    TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE), constructor, key, desc);
+    return constructor;
+  }
   if (!value || !name || !strncmp(name, "[[", 2) || !frontend_javascript(f->module) ||
       value->kind != N_FUNCTION || (value->flags & F_CLASS)) {
     return expression(f, value);
@@ -2339,16 +2350,19 @@ static uint32_t expression(Function *f, Node *n) {
     Symbol *s = frontend_resolve(n->symbol);
     if (s && s->builtin == -2 &&
         (!strcmp(s->name, "Math") || !strcmp(s->name, "JSON") ||
-         !strcmp(s->name, "parseJson"))) {
+         !strcmp(s->name, "console") || !strcmp(s->name, "parseJson"))) {
+      int console = !strcmp(s->name, "console");
       int parse_json = !strcmp(s->name, "parseJson");
       int json = parse_json || !strcmp(s->name, "JSON");
-      SourceModule *library =
-          json ? f->module->javascript_json : f->module->javascript_math;
+      SourceModule *library = console ? f->module->javascript_console
+                              : json  ? f->module->javascript_json
+                                      : f->module->javascript_math;
       if (!library) {
         source_error(n->source, n->start, "ECMAScript namespace adapter is not linked");
       }
       Symbol *getter = frontend_find(library->scope,
                                      parse_json ? "parseSafe"
+                                     : console  ? "getConsole"
                                      : json     ? "getJSON"
                                                 : "getMath",
                                      0);
@@ -3960,6 +3974,20 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
     uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
     TEMP(&f, CALL, function, table, exotic, state, primitive);
+  }
+  if (module->javascript_console) {
+    SourceModule *library = module->javascript_console;
+    Symbol *install = frontend_find(library->scope, "installConsole", 0);
+    if (!install) {
+      source_error(&module->source, 0, "Console adapter has no installer");
+    }
+    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
+    uint32_t descriptor = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
+    uint32_t integer = TEMP(&f, BUILTIN, ZX_BUILTIN_PARSE_INT);
+    uint32_t floating = TEMP(&f, BUILTIN, ZX_BUILTIN_PARSE_FLOAT);
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    TEMP(&f, CALL, function, descriptor, integer, floating, primitive);
   }
   if (module->javascript_math) {
     SourceModule *library = module->javascript_math;

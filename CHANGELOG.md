@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Bind the JavaScript and TypeScript console global to the portable JavaScript
+  adapter and preserve typed class names and prototype descriptors.
+
 - Report native LLVM function and basic-block maxima by streaming each emitted
   unit, including module bodies outside the image binding unit.
 

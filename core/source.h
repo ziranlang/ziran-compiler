@@ -370,6 +370,7 @@ struct SourceModule {
   uint32_t pending_slots; /* Reserved before dependency registration. */
   int needs_javascript_json;
   int needs_javascript_object;
+  int needs_javascript_console;
   int needs_javascript_math; /* Resolved value references only. */
   int needs_javascript_reflect;
   int needs_javascript_proxy;
@@ -390,6 +391,7 @@ struct SourceModule {
   void *c99;
   SourceModule *javascript_json;
   SourceModule *javascript_object;
+  SourceModule *javascript_console;
   SourceModule *javascript_math; /* Explicit portable standard-library dependency. */
   SourceModule *javascript_reflect;
   SourceModule *javascript_proxy;

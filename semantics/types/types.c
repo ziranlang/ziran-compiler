@@ -5926,7 +5926,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         report(n->source, n->start,
                "TS2662: Cannot find name '%s'. Did you mean the static member '%s'?",
                n->text, n->text);
-      } else if (!strcmp(n->text, "console") || !strcmp(n->text, "document")) {
+      } else if (!strcmp(n->text, "document")) {
         report(n->source, n->start,
                "TS2584: cannot find name '%s' in the selected libraries", n->text);
       } else if (!strcmp(n->text, "module") || !strcmp(n->text, "require") ||
@@ -6002,6 +6002,19 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     } else if (s->builtin == -2 && !strcmp(s->name, "parseJson")) {
       t = library_function(f, json_parse_result(f), 1, frontend_primitive(f, ZX_STRING),
                            NULL, NULL);
+    } else if (s->builtin == -2 && !strcmp(s->name, "console")) {
+      if (!s->type) {
+        static const char *const names[] = {"log", "info", "debug", "warn", "error"};
+        s->type = frontend_primitive(f, ZX_OBJECT);
+        s->type->name = "Console";
+        Type *method = library_function(f, frontend_primitive(f, ZX_VOID), 0,
+                                        frontend_primitive(f, TYPE_ANY), NULL, NULL);
+        method->rest = 1;
+        for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+          property(f, s->type, names[i], method, 0);
+        }
+      }
+      t = s->type;
     } else if (s->builtin == -2 && !strcmp(s->name, "Math")) {
       t = s->type ? s->type : (s->type = math_namespace_type(f));
     } else if (s->builtin == -2 && !strcmp(s->name, "document")) {

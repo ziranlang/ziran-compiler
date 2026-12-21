@@ -21,6 +21,9 @@ static void require_namespace(SourceModule *m, Symbol *symbol) {
   Symbol *resolved = frontend_resolve(symbol);
   if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
     m->needs_javascript_math = 1;
+  } else if (resolved && resolved->builtin == -2 &&
+             !strcmp(resolved->name, "console")) {
+    m->needs_javascript_console = 1;
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Object")) {
     m->needs_javascript_object = 1;
   } else if (resolved && resolved->builtin == -2 &&
@@ -53,7 +56,7 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
   if (!global || global->builtin != FRONTEND_WINDOW_MEMBER ||
       strcmp(global->name, "globalThis") || !key ||
       (strcmp(key, "Math") && strcmp(key, "Object") && strcmp(key, "JSON") &&
-       strcmp(key, "Reflect") && strcmp(key, "Proxy"))) {
+       strcmp(key, "console") && strcmp(key, "Reflect") && strcmp(key, "Proxy"))) {
     return 0;
   }
   n->kind = N_NAME;

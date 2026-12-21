@@ -1963,6 +1963,10 @@ imports:
   }
   if (runtime) {
     frontend_bind(f, m);
+    if (m->needs_javascript_console) {
+      require_javascript_library(f, m, builtins, &m->javascript_console,
+                                 "javascript/console");
+    }
     if (m->needs_javascript_math) {
       require_javascript_library(f, m, builtins, &m->javascript_math,
                                  "javascript/math");
@@ -2215,6 +2219,7 @@ static Scope *core(Frontend *f) {
                {"service", ZX_BUILTIN_COUNT},
                {"valueService", ZX_BUILTIN_VALUE_SERVICE_BINDING},
                {"native", ZX_BUILTIN_NATIVE_BINDING},
+               {"console", -2},
                {"Math", -2},
                {"JSON", -2},
                /* Frontend-synthesized object operations: construct and apply. */
