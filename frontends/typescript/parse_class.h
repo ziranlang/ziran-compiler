@@ -1592,6 +1592,11 @@ static Node *parameter_property(Node *param, Node *shape, Node **last, int signa
   unsigned modifiers = F_READONLY | F_PRIVATE | F_PROTECTED;
   field->flags = param->flags & (modifiers | F_OPTIONAL | F_PARAMETER_PROPERTY);
   field->annotation = param->annotation;
+  /* A default makes the call argument optional, not the instance member.
+   * Preserve explicit undefined in annotations and initializer inference. */
+  if (param->b) {
+    field->flags &= ~F_OPTIONAL;
+  }
   if (signature) {
     field->flags |= F_AMBIENT;
   }

@@ -519,6 +519,37 @@ static Node *function(Parser *p, int declaration, int is_async) {
   return !declaration && n->text ? scoped_expression(n, n->text) : n;
 }
 
+static Node *regexp_literal(Parser *p);
+
+/* Lookahead must use the same lexical goal as expression parsing. Pattern
+ * escapes and delimiters are not ordinary identifier or punctuation tokens. */
+static void expression_ahead(Lexer *l, int *operand) {
+  if (*operand == 1 && (token_is(l, "/") || token_is(l, "/="))) {
+    Parser pattern = {.lex = *l};
+    regexp_literal(&pattern);
+    *l = pattern.lex;
+    *operand = 0;
+    return;
+  }
+  int value = l->token.kind == TOK_NUMBER || l->token.kind == TOK_BIGINT ||
+              l->token.kind == TOK_STRING || token_is(l, ")") || token_is(l, "]") ||
+              token_is(l, "}");
+  if (l->token.kind == TOK_NAME) {
+    value = *operand == 2 ||
+            (!token_is(l, "typeof") && !token_is(l, "void") && !token_is(l, "delete") &&
+             !token_is(l, "new") && !token_is(l, "return") && !token_is(l, "throw") &&
+             !token_is(l, "yield") && !token_is(l, "await") && !token_is(l, "in") &&
+             !token_is(l, "instanceof"));
+  }
+  if (!*operand && token_is(l, "!")) {
+    value = 1; /* TypeScript postfix non-null assertion. */
+  }
+  if (!token_is(l, "++") && !token_is(l, "--")) {
+    *operand = token_is(l, ".") || token_is(l, "?.") ? 2 : !value;
+  }
+  lex_next(l);
+}
+
 /* Parentheses in a template, including regexp character classes inside a
  * substitution, do not close an enclosing arrow parameter list. */
 static void template_ahead(Lexer *l, unsigned depth) {
@@ -538,9 +569,11 @@ static void template_ahead(Lexer *l, unsigned depth) {
       l->at++;
       lex_next(l);
       unsigned braces = 1;
+      int operand = 1;
       while (l->token.kind != TOK_END) {
         if (token_is(l, "`")) {
           template_ahead(l, depth + 1);
+          operand = 0;
           continue;
         }
         if (token_is(l, "{")) {
@@ -548,7 +581,7 @@ static void template_ahead(Lexer *l, unsigned depth) {
         } else if (token_is(l, "}") && !--braces) {
           break;
         }
-        lex_next(l);
+        expression_ahead(l, &operand);
       }
     }
   }
@@ -568,7 +601,7 @@ static int arrow_ahead(Lexer from) {
     return 0;
   }
   unsigned depth = 0;
-  int bare_parameters = 1, binding_start = 1;
+  int bare_parameters = 1, binding_start = 1, operand = 1;
   do {
     if (depth == 1 && bare_parameters) {
       /* Parenthesized expressions cannot bind a parameter. Keep such a
@@ -586,6 +619,7 @@ static int arrow_ahead(Lexer from) {
     }
     if (token_is(&l, "`")) {
       template_ahead(&l, 1);
+      operand = 0;
       continue;
     }
     if (token_is(&l, "(")) {
@@ -594,7 +628,7 @@ static int arrow_ahead(Lexer from) {
     if (token_is(&l, ")")) {
       depth--;
     }
-    lex_next(&l);
+    expression_ahead(&l, &operand);
   } while (depth && l.token.kind != TOK_END);
   if (first.token.kind == TOK_NAME && !frontend_javascript_source(l.source)) {
     Lexer after = first;

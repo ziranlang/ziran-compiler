@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Preserve ECMAScript regex escapes during TypeScript expression lookahead and
+  keep defaulted constructor parameter properties required on instances. Cover
+  saved-image behavior and rejection of malformed escapes and invalid types.
+
 - Lower mixed-language Lua table access through explicit module exports.
   Remove the retired runtime table tags and conversion helpers from the bridge.
 

@@ -47,3 +47,9 @@ TypeScript and JavaScript are checked separately: `tests/main.ts` covers
 interfaces, generics, classes, discriminated unions and nullish coalescing;
 `tests/main.mjs` covers untyped closures, destructuring and object rest. Each
 validated saved image must print its recorded `.expected` output.
+
+`tests/escapes.ts` exercises regular expression escapes through arrow and template
+lookahead alongside division. `tests/default-properties.ts` checks constructor
+defaults and instance member types. `tests/reject/` records the diagnostic code
+required for each malformed escape or invalid parameter property use; package
+checks must reject every case before image generation.
