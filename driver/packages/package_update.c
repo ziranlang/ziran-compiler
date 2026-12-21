@@ -893,6 +893,9 @@ static char *write_json(Project *p, const char *path, ZxValue value) {
    type metadata stay in the managed, lock-addressed project cache. */
 static void cache_package_inputs(Project *p, const char *stamp) {
   const char *cache = package_snapshot_directory(&p->arena, p->root, stamp);
+  /* Native providers hash this lock's public headers. A graph of only linked
+     packages caches none, but its snapshot must still exist, empty. */
+  make_directories(cache);
   for (size_t i = 0; i < p->records.heap->length; i++) {
     ZxValue record = p->records.heap->items[i];
     if (package_local_record(&p->runtime, record)) {
