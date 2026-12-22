@@ -161,6 +161,14 @@ static void emit(Driver *d, const char *native_input, const char *output,
   if (output) {
     driver_directory(output);
   }
+  if (output && !native_input) {
+    CompilerImage image = input.data ? input : driver_encode_zx01(d);
+    driver_publish_image(output, image);
+    if (!input.data) {
+      free(image.data);
+    }
+    return;
+  }
   FILE *out = zx_open_output(native_input, output);
   if (native_input) {
     compiler_llvm(out, &d->runtime->program, input, functions_only, NULL, NULL, NULL);
