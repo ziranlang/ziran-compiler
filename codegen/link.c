@@ -516,8 +516,9 @@ static void trace(Link *link, int library) {
       pending = 1;
       for (SourceInitializer *span = m->initializers; span; span = span->next) {
         unsigned char *omitted = link->omitted[span->function];
-        if (link->live[span->function] && m->slots[span->slot] &&
-            omitted[span->first]) {
+        int demanded = span->slot == UINT32_MAX ? link->live[span->demanded_function]
+                                                : m->slots[span->slot];
+        if (link->live[span->function] && demanded && omitted[span->first]) {
           memset(omitted + span->first, 0, span->end - span->first);
           ZxFunction *body = &p->functions[span->function];
           for (uint32_t j = span->first; j < span->end; j++) {
@@ -980,6 +981,18 @@ static void compact(Link *link, int library) {
     if (m->package) {
       external_module(link, i);
     } else {
+      /* Both maps use the original PCs. Merge private-data ranges before
+       * removing closure declarations, then trim this initializer once. */
+      unsigned char *omitted = link->omitted[module->init];
+      if (omitted) {
+        ZxFunction *init = &p->functions[module->init];
+        for (uint32_t pc = 0; pc < init->length; pc++) {
+          if (omitted[pc]) {
+            m->pairs[pc] = omitted[pc];
+          }
+        }
+        link->omitted[module->init] = NULL;
+      }
       trim_init(arena, &p->functions[module->init], m->pairs);
       if (!library && i != p->root) {
         uint32_t kept = 0;
@@ -1160,8 +1173,12 @@ void frontend_link(Frontend *f, int flags) {
     link.modules[source->index].initializers = source->initializers;
     for (SourceInitializer *span = source->initializers; span; span = span->next) {
       ZxFunction *fn = &p->functions[span->function];
-      if (span->first >= span->end || span->end > fn->length ||
-          span->slot >= p->modules[source->index].slots) {
+      int valid_demand = span->slot == UINT32_MAX
+                             ? span->demanded_function < p->function_count &&
+                                   p->functions[span->demanded_function].module ==
+                                       (uint32_t)source->index
+                             : span->slot < p->modules[source->index].slots;
+      if (span->first >= span->end || span->end > fn->length || !valid_demand) {
         zx_error("invalid compiler initializer range");
       }
       if (!link.omitted[span->function]) {

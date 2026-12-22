@@ -529,18 +529,6 @@ static void emit_loops(FILE *out, const NativeCalls *calls, uint32_t id) {
       head[to] |= to <= i;
     }
   }
-  /* Nested loops repeat the instructions of the inner one. */
-  for (uint32_t i = 0; i < f->length; i++) {
-    LoopPlan plan;
-    if (head[i] && plan_loop(calls, f, boxed, i, &plan)) {
-      e.operand_limit += plan.end - plan.head;
-      loop_dispose(&plan);
-    }
-  }
-  e.operand_ops = calloc((size_t)e.operand_limit + 1, sizeof *e.operand_ops);
-  if (!e.operand_ops) {
-    zx_error("out of memory");
-  }
   for (uint32_t i = 0; i < f->length; i++) {
     LoopPlan plan;
     if (head[i] && plan_loop(calls, f, boxed, i, &plan)) {
@@ -549,7 +537,7 @@ static void emit_loops(FILE *out, const NativeCalls *calls, uint32_t id) {
     }
   }
   emit_operands(&e);
-  free(e.operand_ops);
+  operands_dispose(&e.operands);
   free(facts);
   free(boxed);
   free(head);

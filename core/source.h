@@ -376,6 +376,9 @@ typedef struct ReceiverImport {
 typedef struct SourceInitializer {
   uint32_t function, first, end, slot;
   struct SourceInitializer *next;
+  /* With slot UINT32_MAX, this private data is needed only by this body.
+   * Several records can name the same range, with any live user keeping it. */
+  uint32_t demanded_function;
 } SourceInitializer;
 
 struct SourceModule {
@@ -402,6 +405,8 @@ struct SourceModule {
   int needs_javascript_iterator;
   unsigned iterators; /* ITERATORS_KEPT and ITERATOR_METHODS */
   Node *iterated;     /* The operand whose reader binding just reached. */
+  int needs_javascript_temporal;
+  int needs_javascript_date; /* More than Date.now(), which is the clock. */
   // Browser scripts publish a callable body. Normal VM initialization only
   // installs that closure, so pages can share imports without starting each other.
   int script, classic, inline_script;
@@ -430,6 +435,8 @@ struct SourceModule {
   SourceModule *javascript_array_async;
   SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *javascript_iterator;
+  SourceModule *javascript_date;
+  SourceModule *javascript_temporal;
   SourceModule *next;
   uint32_t *line_blocks; /* Source lines at fixed byte intervals during lowering. */
 };

@@ -638,7 +638,7 @@ void driver_ui_core_sources(Driver *d, ZxValue sources) {
 
 void driver_ui_sources(Driver *d, int data) {
   driver_ui_core_sources(d, zx_void());
-  /* React's native document provider uses the renderer's script-free parser. */
+  /* The script-free HTML reader, for providers that ask for it. */
   static const char *const html[] = {"src/ui/html/attributes.c",
                                      "src/ui/html/reflection.c",
                                      "src/ui/html/document.c",
@@ -646,7 +646,7 @@ void driver_ui_sources(Driver *d, int data) {
                                      "src/ui/html/tokenizer.c",
                                      "src/ui/html/references.c",
                                      NULL};
-  for (size_t i = 0; html[i]; i++) {
+  for (size_t i = 0; d->html && html[i]; i++) {
     driver_argument(d, driver_path(d, d->root, html[i]));
   }
   driver_argument(d, driver_path(d, d->root, "src/platform/posix/zx_data.c"));
@@ -792,8 +792,13 @@ void driver_native(Driver *d, const char *target, const char *output,
     FILE *out = zx_open_output(NULL, source);
     compiler_llvm(out, p, image, 0, d->app_root ? d->app_root : "", NULL, NULL);
     zx_finish_output(out);
+#ifdef _WIN32
+    driver_argument(
+        d, driver_windows_tool(d, "ZIRAN_CLANG", "llvm/bin/clang.exe", "clang"));
+#else
     const char *clang = driver_environment(d, "ZIRAN_CLANG");
     driver_argument(d, clang && *clang ? clang : "clang");
+#endif
     if (d->windows) {
       driver_argument(d, "--target=x86_64-w64-windows-gnu");
     }
@@ -808,9 +813,9 @@ void driver_native(Driver *d, const char *target, const char *output,
 #ifdef _WIN32
   const char *cc = driver_environment(d, native_target ? "CC" : "ZIRAN_WINDOWS_CC");
   if (!cc || !*cc) {
-    cc = driver_environment(d, "CC");
+    cc = driver_windows_tool(d, "CC", "w64devkit/bin/gcc.exe", "gcc.exe");
   }
-  driver_argument(d, cc && *cc ? cc : "gcc.exe");
+  driver_argument(d, cc);
 #else
   const char *cc = driver_environment(d, d->windows ? "ZIRAN_WINDOWS_CC" : "CC");
   driver_argument(d, cc && *cc ? cc : d->windows ? "x86_64-w64-mingw32-gcc" : "cc");

@@ -3237,7 +3237,7 @@ static Type *call(Check *c, Node *n, Type *context) {
     }
     return frontend_bigint(c->frontend);
   }
-  if (id >= ZX_BUILTIN_DATE && id <= ZX_BUILTIN_DATE_UTC) {
+  if (id >= FRONTEND_DATE && id <= FRONTEND_DATE_UTC) {
     size_t count = argument_count(n->items);
     if (n->a->annotation) {
       for (Node *arg = n->a->annotation; arg; arg = arg->next) {
@@ -3247,21 +3247,21 @@ static Type *call(Check *c, Node *n, Type *context) {
                         "TS2558: Expected 0 type arguments, but got %zu.",
                         argument_count(n->a->annotation));
     }
-    if (count > 7 || (id != ZX_BUILTIN_DATE && (n->flags & F_CONSTRUCT)) ||
-        (id == ZX_BUILTIN_DATE_PARSE && count != 1) ||
-        (id == ZX_BUILTIN_DATE_UTC && !count) ||
-        (id == ZX_BUILTIN_DATE && !(n->flags & F_CONSTRUCT) && count)) {
+    if (count > 7 || (id != FRONTEND_DATE && (n->flags & F_CONSTRUCT)) ||
+        (id == FRONTEND_DATE_PARSE && count != 1) ||
+        (id == FRONTEND_DATE_UTC && !count) ||
+        (id == FRONTEND_DATE && !(n->flags & F_CONSTRUCT) && count)) {
       source_error(n->source, n->start, "TS2554: invalid Date invocation");
     }
     for (Node *arg = n->items; arg; arg = arg->next) {
       Type *value = check_expression(c, arg, NULL);
-      if (id == ZX_BUILTIN_DATE && count == 1 &&
+      if (id == FRONTEND_DATE && count == 1 &&
           (frontend_kind(value) == ZX_STRING ||
            (value->name && !strcmp(value->name, "Date")))) {
         continue;
       }
       require_type(arg, value,
-                   primitive(c, id == ZX_BUILTIN_DATE_PARSE ? ZX_STRING : ZX_NUMBER));
+                   primitive(c, id == FRONTEND_DATE_PARSE ? ZX_STRING : ZX_NUMBER));
     }
     return frontend_infer(c->frontend, c->scope, n);
   }

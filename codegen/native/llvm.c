@@ -79,6 +79,14 @@ static const char *runtime_operand(FILE *out, const NativeCalls *calls, uint32_t
   return text;
 }
 
+/* The operand words of one function that helpers read. NEXT chains the positions
+ * whose first two words share a hash; FIRST holds each chain's newest one, and
+ * SINGLE the newest position of a word. Positions are stored plus one. */
+typedef struct {
+  uint32_t *words, *next, *first, *single;
+  uint32_t count, capacity, mask;
+} OperandTable;
+
 typedef struct {
   FILE *out;
   const NativeCalls *calls;
@@ -89,27 +97,86 @@ typedef struct {
   uint32_t byte_store;
   const ZxInstruction *line;
   uint32_t line_offset;
-  uint32_t *operand_ops, operand_count, words;
+  OperandTable operands;
   int storage_path, loop_path;
-  uint32_t operand_limit; /* Of a body that repeats instructions. */
-  uint64_t path_cells;    /* Captured variables a path keeps in registers. */
+  uint64_t path_cells; /* Captured variables a path keeps in registers. */
 } Emitter;
 
 static void address(FILE *out, uint32_t pc, const char *name, uint32_t reg) {
   fprintf(out, "  %%%s%u = getelementptr %%Value, ptr %%regs, i32 %u\n", name, pc, reg);
 }
 
-/* Only helper calls read operand arrays. Record their instructions in emission
- * order, including both sides of guarded operations. LLVM permits the constant
- * definition to follow its uses, so directly lowered operations need no slots. */
-static uint32_t operands(Emitter *e, const ZxInstruction *op) {
-  uint32_t offset = e->words;
-  uint32_t limit = e->operand_limit ? e->operand_limit : e->f->length;
-  if (e->operand_count >= limit || op->count > INT32_MAX - offset) {
+static void operands_dispose(OperandTable *t) {
+  free(t->words);
+  free(t->next);
+  free(t->first);
+  free(t->single);
+}
+
+static uint32_t operand_hash(uint32_t a, uint32_t b) {
+  uint32_t hash = (a * 0x9e3779b1u ^ b) * 0x85ebca6bu;
+  return hash ^ hash >> 15;
+}
+
+static void operands_reserve(OperandTable *t, const ZxFunction *f, uint32_t count) {
+  if (!t->first) {
+    t->mask = 15;
+    while (t->mask < f->length && t->mask < UINT32_MAX / 4) {
+      t->mask = t->mask * 2 + 1;
+    }
+    t->first = calloc((size_t)t->mask + 1, sizeof *t->first);
+    t->single = calloc((size_t)t->mask + 1, sizeof *t->single);
+  }
+  if (count > (uint32_t)INT32_MAX / 2 - t->count) {
     zx_error("native operand limit");
   }
-  e->operand_ops[e->operand_count++] = (uint32_t)(op - e->f->code);
-  e->words += op->count;
+  if (t->count + count > t->capacity) {
+    t->capacity = (t->count + count) * 2;
+    t->words = realloc(t->words, t->capacity * sizeof *t->words);
+    t->next = realloc(t->next, t->capacity * sizeof *t->next);
+  }
+  if (!t->first || !t->single || (t->capacity && (!t->words || !t->next))) {
+    zx_error("out of memory");
+  }
+}
+
+/* Only helper calls read operand words. Collect them in emission order, including
+ * both sides of guarded operations, and reuse words that are already there. LLVM
+ * permits the constant definition to follow its uses, so directly lowered
+ * operations need no slots. */
+static uint32_t operands(Emitter *e, const ZxInstruction *op) {
+  enum { OPERAND_PROBES = 64 };
+
+  OperandTable *t = &e->operands;
+  uint32_t count = op->count;
+  operands_reserve(t, e->f, count);
+  uint32_t at = 0;
+  if (count == 1) {
+    at = t->single[operand_hash(op->args[0], 0) & t->mask];
+    if (at && t->words[at - 1] == op->args[0]) {
+      return at - 1;
+    }
+  } else if (count) {
+    at = t->first[operand_hash(op->args[0], op->args[1]) & t->mask];
+    for (int probe = 0; at && probe < OPERAND_PROBES; probe++, at = t->next[at - 1]) {
+      if (count <= t->count - (at - 1) &&
+          !memcmp(t->words + at - 1, op->args, count * sizeof *op->args)) {
+        return at - 1;
+      }
+    }
+  }
+  uint32_t offset = t->count;
+  for (uint32_t i = 0; i < count; i++) {
+    uint32_t place = t->count++, word = op->args[i];
+    t->words[place] = word;
+    t->next[place] = 0;
+    t->single[operand_hash(word, 0) & t->mask] = place + 1;
+    if (place) {
+      uint32_t *first = &t->first[operand_hash(t->words[place - 1], word) & t->mask];
+      t->next[place - 1] = *first;
+      *first = place;
+    }
+  }
   return offset;
 }
 
@@ -359,7 +426,8 @@ static void flush_line(Emitter *e) {
 static int bound_path(const NativeCalls *calls, uint32_t id, int loops);
 
 static void emit_operands(const Emitter *e) {
-  if (!e->operand_count) {
+  const OperandTable *t = &e->operands;
+  if (!t->first) {
     return;
   }
   /* A frameless path reads a table of its own: the body and the path can be
@@ -370,19 +438,15 @@ static void emit_operands(const Emitter *e) {
   FILE *out = e->calls && e->calls->unit_bindings ? e->calls->unit_bindings : e->out;
   if (out != e->out) {
     fprintf(e->out, "@%s%u = external hidden constant [%u x i32]\n", table, e->id,
-            e->words);
+            t->count);
     if (e->storage_path && bound_path(e->calls, e->id, e->loop_path)) {
       return;
     }
   }
   fprintf(out, "@%s%u = %sconstant [%u x i32] [", table, e->id,
-          out == e->out ? "private unnamed_addr " : "hidden ", e->words);
-  uint32_t offset = 0;
-  for (uint32_t i = 0; i < e->operand_count; i++) {
-    const ZxInstruction *op = e->f->code + e->operand_ops[i];
-    for (uint32_t j = 0; j < op->count; j++) {
-      fprintf(out, "%si32 %u", offset++ ? "," : "", op->args[j]);
-    }
+          out == e->out ? "private unnamed_addr " : "hidden ", t->count);
+  for (uint32_t i = 0; i < t->count; i++) {
+    fprintf(out, "%si32 %u", i ? "," : "", t->words[i]);
   }
   fputs("]\n", out);
 }
@@ -4282,11 +4346,10 @@ static void region_begin(FILE *out, uint32_t id, uint32_t start, uint32_t end,
 static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
                         int exported, const NativeCalls *calls,
                         const NativeRegions *plan, size_t *offsets, int sizing) {
-  uint32_t *operand_ops = calloc(f->length ? f->length : 1, sizeof *operand_ops);
   unsigned char *label = calloc((size_t)f->length + 1, 1);
   unsigned char *boxed = calloc(f->locals ? f->locals : 1, 1);
   RegFact *facts = calloc(f->registers ? f->registers : 1, sizeof *facts);
-  if (!label || !boxed || !facts || !operand_ops) {
+  if (!label || !boxed || !facts) {
     zx_error("out of memory");
   }
   int has_set = 0;
@@ -4351,12 +4414,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
        arithmetic guards, with null on every exit that ran the runtime. */
     fputs("  %borrow = alloca ptr\n", out);
   }
-  Emitter e = {.out = out,
-               .calls = calls,
-               .f = f,
-               .id = id,
-               .operand_ops = operand_ops,
-               .facts = facts};
+  Emitter e = {.out = out, .calls = calls, .f = f, .id = id, .facts = facts};
   if (regions) {
     fputs("  br label %dispatch\ndispatch:\n"
           "  %pc = phi i32 [0, %entry], [%next, %dispatch]\n",
@@ -4774,7 +4832,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   }
   free(flow.entry);
   free(flow.storage);
-  free(operand_ops);
+  operands_dispose(&e.operands);
   free(facts);
   free(boxed);
   free(label);

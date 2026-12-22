@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- `Temporal` comes from `ziran/javascript/temporal`.
+- `Date` comes from `ziran/javascript/date`; `Date.now()` alone needs no module.
+- Native code stores equal argument lists once per function.
+- `(x as any).f?.()` and `(x as any)?.f()` work when `x` is a plain name.
+- Python's `asyncio.gather` and `asyncio.create_task` work, and tasks can be cancelled, in the same order as in CPython.
 - `Iterator` and methods such as `map` and `take` on iterators come from `ziran/javascript`, linked only when a program uses them.
 - Python's `asyncio` has tasks, `gather`, `wait_for`, `timeout`, `TaskGroup`, `Lock`, `Event` and `Queue`, in CPython's order.
 - Python exception groups choose their class and show their size as in CPython.
@@ -31,7 +36,7 @@
 - Hello World compiles to the same 172-byte image in every source language.
 - C views build elements, signals and bindings directly with `zx_element`, `zx_signal` and `zx_binding`, like JSX.
 - C re-exports link only the members a program reads.
-- C string literals passed as values no longer copy their bytes into memory at startup.
+- C string data stays out of images when only unused functions read it; value literals avoid startup copies.
 - An image stores each function signature once.
 - Images carry only the Lua, JavaScript and console functions a program uses.
 - Direct Lua calls, constant reads and short functions run faster in native code.

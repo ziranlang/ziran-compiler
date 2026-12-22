@@ -114,7 +114,9 @@ struct CStatic {
   const char *text;
   size_t length;
   size_t unit;
-  int used; /* a string literal whose address some code takes */
+  int used;        /* a string literal whose address some code takes */
+  int static_data; /* an initializer can read the literal before any body */
+  CWords users;    /* lowered functions that take this literal's address */
   CStatic *next;
 };
 
@@ -515,9 +517,12 @@ static void prescan_expr(CModule *m, CExpr *e) {
     return;
   }
   switch (e->kind) {
-  case CX_STRING:
-    static_intern_string(m, e)->used |= m->in_static_data;
+  case CX_STRING: {
+    CStatic *literal = static_intern_string(m, e);
+    literal->used |= m->in_static_data;
+    literal->static_data |= m->in_static_data;
     return;
+  }
   case CX_INT:
   case CX_FLOAT:
   case CX_SIZEOF_TYPE:
@@ -1126,8 +1131,11 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
       EMIT(e, GLOBAL_SET, (uint32_t)e->module->index, (uint32_t)expr->integer, value);
       if (pure_export_value(expr->args->next)) {
         SourceInitializer *span = source_alloc(&e->frontend->arena, sizeof *span);
-        *span = (SourceInitializer){e->index, first, here(e), (uint32_t)expr->integer,
-                                    e->module->initializers};
+        *span = (SourceInitializer){.function = e->index,
+                                    .first = first,
+                                    .end = here(e),
+                                    .slot = (uint32_t)expr->integer,
+                                    .next = e->module->initializers};
         e->module->initializers = span;
       }
     }
@@ -3133,6 +3141,13 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
   case CX_STRING: {
     CStatic *s = static_intern_string(e->m, x);
     s->used = 1;
+    size_t user = 0;
+    while (user < s->users.count && s->users.data[user] != e->index) {
+      user++;
+    }
+    if (user == s->users.count) {
+      words_push(&s->users, e->index);
+    }
     *out = linear_offset(e, linear_unit_base(e, NULL), s->offset);
     return 1;
   }
@@ -3696,10 +3711,26 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
     /* A literal passed straight to a ZX value is a ZX string; only literals
      * whose address some code takes need their bytes in linear memory. */
     if (!s->var && s->used) {
+      uint32_t first = here(&e);
       uint32_t at = linear_offset(&e, e.static_reg, s->offset);
       uint32_t data = byte_string(&e, s->text, s->length, s->unit);
       linear_memory(&e, ZX_MEMORY_DATA, at, data, at);
       clear_above(&e, e.reserved);
+      /* Layout and addresses stay stable. Only the bytes belonging solely to
+       * functions dropped by the final linker can disappear. Static object
+       * initializers still receive all literals before they run. */
+      if (!s->static_data) {
+        for (size_t user = 0; user < s->users.count; user++) {
+          SourceInitializer *span = source_alloc(&m->frontend->arena, sizeof *span);
+          *span = (SourceInitializer){.function = index,
+                                      .first = first,
+                                      .end = here(&e),
+                                      .slot = UINT32_MAX,
+                                      .next = m->module->initializers,
+                                      .demanded_function = s->users.data[user]};
+          m->module->initializers = span;
+        }
+      }
     }
   }
 
@@ -5013,6 +5044,9 @@ void c99_lower(C99 *c) {
     }
   }
   c99_exports(c, mod);
+  for (CStatic *s = mod->statics; s; s = s->next) {
+    words_free(&s->users);
+  }
 }
 
 static void c99_exports(C99 *c, CModule *mod) {

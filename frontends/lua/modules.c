@@ -424,7 +424,6 @@ static int closed_body(const LuaNode *node, int *strings) {
     case LUA_REQUIRE:
     case LUA_GLOBAL:
       return 0;
-    case LUA_STRING:
     case LUA_INDEX:
       *strings = 1;
       break;
