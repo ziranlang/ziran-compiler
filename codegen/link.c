@@ -106,6 +106,8 @@ typedef struct {
   unsigned char *live, *services;
   unsigned char **omitted;
   Dependency **dependencies;
+  /* Per function, the other modules whose start code it keeps. */
+  Dependency **holders;
   uint32_t *queue, end;
   int external;
   /* The RegExp library, the parts of it that each string and each of its exports
@@ -384,6 +386,9 @@ static void mark_function(Link *link, uint32_t function) {
   if (!link->live[function]) {
     link->live[function] = 1;
     link->modules[link->program->functions[function].module].dirty = 1;
+    for (Dependency *holder = link->holders[function]; holder; holder = holder->next) {
+      link->modules[holder->module].dirty = 1;
+    }
     link->queue[link->end++] = function;
   }
 }
@@ -1541,6 +1546,7 @@ void frontend_link(Frontend *f, int flags) {
       .live = source_alloc(&f->arena, p->function_count),
       .omitted = source_alloc(&f->arena, p->function_count * sizeof(unsigned char *)),
       .dependencies = source_alloc(&f->arena, p->function_count * sizeof(Dependency *)),
+      .holders = source_alloc(&f->arena, p->function_count * sizeof(Dependency *)),
       .queue = source_alloc(&f->arena, p->function_count * sizeof(uint32_t))};
   resolve_packages(&link);
   if (external) {
@@ -1579,12 +1585,17 @@ void frontend_link(Frontend *f, int flags) {
       ZxFunction *fn = &p->functions[span->function];
       int valid_demand = span->slot == UINT32_MAX
                              ? span->demanded_function == UINT32_MAX ||
-                                   (span->demanded_function < p->function_count &&
-                                    p->functions[span->demanded_function].module ==
-                                        (uint32_t)source->index)
+                                   span->demanded_function < p->function_count
                              : span->slot < p->modules[source->index].slots;
       if (span->first >= span->end || span->end > fn->length || !valid_demand) {
         zx_error("invalid compiler initializer range");
+      }
+      if (span->slot == UINT32_MAX && span->demanded_function != UINT32_MAX &&
+          p->functions[span->demanded_function].module != (uint32_t)source->index) {
+        Dependency *holder = source_alloc(&f->arena, sizeof *holder);
+        *holder = (Dependency){(uint32_t)source->index,
+                               link.holders[span->demanded_function]};
+        link.holders[span->demanded_function] = holder;
       }
       if (!link.omitted[span->function]) {
         link.omitted[span->function] = source_alloc(&f->arena, fn->length);
