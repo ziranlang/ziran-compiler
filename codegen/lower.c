@@ -544,6 +544,22 @@ static void install_iterator(Function *f, SourceModule *library) {
        TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR), map, keys);
 }
 
+static void install_collections(Function *f, SourceModule *library) {
+  uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+  uint32_t map = TEMP(f, CALL, get, string(f, "Map"));
+  uint32_t set = TEMP(f, CALL, get, string(f, "Set"));
+  uint32_t weak_map = TEMP(f, CALL, get, string(f, "WeakMap"));
+  uint32_t symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+  uint32_t weak = TEMP(f, BUILTIN, ZX_BUILTIN_WEAK_MAP), empty = TEMP(f, ARRAY);
+  uint32_t probe =
+      TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_CONSTRUCT), weak, empty, weak);
+  TEMP(f, CALL, library_export(f, library, "installCollections"),
+       TEMP(f, ARRAY, map, set, weak_map),
+       TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR), probe,
+       TEMP(f, CALL, symbols, string(f, "iterator")),
+       TEMP(f, CALL, symbols, string(f, "toPrimitive")));
+}
+
 static void install_disposable(Function *f, SourceModule *library, int async) {
   uint32_t install = library_export(
       f, library, async ? "installAsyncDisposable" : "installDisposable");
@@ -2482,7 +2498,7 @@ static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
 /* Functions of C modules, which both languages read from their constructor. */
 static int promise_static(int id) {
   return (id >= FRONTEND_PROMISE_RESOLVE && id <= FRONTEND_ARRAY_FROM_ASYNC) ||
-         id == FRONTEND_ITERATOR_FROM;
+         id == FRONTEND_ITERATOR_FROM || id == FRONTEND_MAP_GROUP_BY;
 }
 
 /* The constructor is a C module's, not the engine's. */
@@ -4338,6 +4354,9 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_iterator) {
     install_iterator(&f, module->javascript_iterator);
+  }
+  if (module->javascript_collections) {
+    install_collections(&f, module->javascript_collections);
   }
   if (module->javascript_disposable) {
     install_disposable(&f, module->javascript_disposable, 0);

@@ -19,7 +19,7 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
   Node *arg = n->items, *annotation = n->a->annotation;
   int map = id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP;
   int weak = id == ZX_BUILTIN_WEAK_MAP || id == ZX_BUILTIN_WEAK_SET;
-  int group = id == ZX_BUILTIN_MAP_GROUP_BY || id == ZX_BUILTIN_OBJECT_GROUP_BY;
+  int group = id == FRONTEND_MAP_GROUP_BY || id == ZX_BUILTIN_OBJECT_GROUP_BY;
   int ref = id == ZX_BUILTIN_WEAK_REF,
       registry = id == ZX_BUILTIN_FINALIZATION_REGISTRY;
   if (group ? ((n->flags & F_CONSTRUCT) || !arg || !arg->next || arg->next->next)

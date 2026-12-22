@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `Map.groupBy`, `getOrInsert` and the set operations of `Set` come from `ziran/javascript/collections`, linked only when a program names one.
 - C modules can calculate with integers of any size: `zxv_integer_add` and eleven more.
 - Python: a task that awaits a promise of another language can be cancelled.
 - `Temporal` comes from `ziran/javascript/temporal`.

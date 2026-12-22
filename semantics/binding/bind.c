@@ -1503,6 +1503,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     m->needs_javascript_promise = 1;
   }
   note_iterators(m, n);
+  m->needs_javascript_collections |= names_collection_method(n);
   switch (n->kind) {
   case N_BLOCK:
     block(f, m, frontend_scope(f, scope, n), n, 0);

@@ -5071,10 +5071,9 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_WEAK_MAP:
   case ZX_BUILTIN_WEAK_SET:
   case ZX_BUILTIN_WEAK_REF:
-  case ZX_BUILTIN_FINALIZATION_REGISTRY:
-  case ZX_BUILTIN_MAP_GROUP_BY: {
-    static const char *const names[] = {
-        "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Map"};
+  case ZX_BUILTIN_FINALIZATION_REGISTRY: {
+    static const char *const names[] = {"Map",     "Set",     "WeakMap",
+                                        "WeakSet", "WeakRef", "FinalizationRegistry"};
     return frontend_collection(f, names[id - ZX_BUILTIN_MAP], NULL, NULL);
   }
   case ZX_BUILTIN_ARRAY:
@@ -5102,6 +5101,8 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     return symbol_type(f);
   case ZX_BUILTIN_SYMBOL_KEY_FOR:
     return frontend_union(f, frontend_primitive(f, ZX_STRING), frontend_undefined(f));
+  case FRONTEND_MAP_GROUP_BY:
+    return frontend_collection(f, "Map", NULL, NULL);
   case FRONTEND_ITERATOR_FROM:
   case ZX_BUILTIN_ITERATOR_OPEN: {
     Type *source = args ? frontend_infer(f, scope, args) : NULL;
@@ -5533,7 +5534,7 @@ int frontend_builtin(Node *n) {
                    {"BigInt", "asIntN", ZX_BUILTIN_BIGINT_AS_INT_N},
                    {"BigInt", "asUintN", ZX_BUILTIN_BIGINT_AS_UINT_N},
                    {"Date", "now", ZX_BUILTIN_NOW},
-                   {"Map", "groupBy", ZX_BUILTIN_MAP_GROUP_BY},
+                   {"Map", "groupBy", FRONTEND_MAP_GROUP_BY},
                    {"Array", "fromAsync", FRONTEND_ARRAY_FROM_ASYNC},
                    {"Date", "parse", FRONTEND_DATE_PARSE},
                    {"Date", "UTC", FRONTEND_DATE_UTC},

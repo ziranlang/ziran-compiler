@@ -2296,6 +2296,11 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_iterator,
                                  "javascript/iterator");
     }
+    if (m->needs_javascript_collections && !ends(m->source.path, ".py") &&
+        !ends(m->source.path, ".java")) {
+      require_javascript_library(f, m, builtins, &m->javascript_collections,
+                                 "javascript/collections");
+    }
     if (m->needs_javascript_disposable) {
       require_javascript_library(f, m, builtins, &m->javascript_disposable,
                                  "javascript/disposable");

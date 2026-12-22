@@ -3147,8 +3147,8 @@ static Type *call(Check *c, Node *n, Type *context) {
     return view_constructor(c, n, view, op);
   }
   int id = frontend_builtin(n->a);
-  if ((id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_MAP_GROUP_BY) ||
-      id == ZX_BUILTIN_OBJECT_GROUP_BY) {
+  if ((id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
+      id == FRONTEND_MAP_GROUP_BY || id == ZX_BUILTIN_OBJECT_GROUP_BY) {
     return collection_call(c, n, id, context);
   }
   if (id == FRONTEND_PROXY || id == FRONTEND_REVOCABLE) {
