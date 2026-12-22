@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Python's `asyncio.gather` and `asyncio.create_task` work, and tasks can be cancelled, in the same order as in CPython.
 - Python's `except TypeError` and `except ValueError` catch errors of C modules and the runner.
 - Python `except Exception` catches errors thrown by packages.
 - Python floats reach every function, method and callback of a package as plain numbers.
