@@ -114,9 +114,12 @@ static const char *native_function(Frontend *f, ZxValue entry, const char *key) 
 
 /* native.json "lua": {"requires": {"base": [...], "lua": [...]}} names the
    ziran/lua exports the module's native code calls by name. */
-static void read_requires(Frontend *f, const char *path, ZxValue entry, LuaGlobal *global) {
+static void read_requires(Frontend *f, const char *path, ZxValue entry,
+                          LuaGlobal *global) {
   ZxRuntime *r = f->runtime;
-  ZxValue requires = zx_get(r, entry, zx_utf8(r, "requires"));
+  ZxValue
+    requires
+  = zx_get(r, entry, zx_utf8(r, "requires"));
   if (requires.type == ZX_VOID) {
     return;
   }
@@ -143,7 +146,9 @@ static void read_requires(Frontend *f, const char *path, ZxValue entry, LuaGloba
       char *qualified = source_alloc(&f->arena, size);
       snprintf(qualified, size, "%s:%s", families[k], text);
       free(text);
-      global->requires[global->require_count++] = qualified;
+      global->
+        requires[
+                global->require_count++] = qualified;
     }
   }
 }
@@ -152,7 +157,9 @@ static void read_requires(Frontend *f, const char *path, ZxValue entry, LuaGloba
    family, the others from the ziran/lua semantics module. */
 static void keep_required(LuaModule *lua, SourceModule *m, LuaGlobal *global) {
   for (size_t i = 0; i < global->require_count; i++) {
-    const char *qualified = global->requires[i];
+    const char *qualified = global->
+                              requires[
+                                  i];
     int base = !strncmp(qualified, "base:", 5);
     SourceModule *owner = base ? lua->families[LUA_FAMILY_BASE] : lua->library;
     const char *name = strchr(qualified, ':') + 1;
@@ -162,7 +169,8 @@ static void keep_required(LuaModule *lua, SourceModule *m, LuaGlobal *global) {
                    global->name, qualified);
     }
     if (lua->kept_count == LUA_BASE_LIMIT) {
-      source_error(&m->source, 0, "too many ziran/lua exports required by host modules");
+      source_error(&m->source, 0,
+                   "too many ziran/lua exports required by host modules");
     }
     lua->kept_modules[lua->kept_count] = owner;
     lua->kept[lua->kept_count++] = symbol;
@@ -357,6 +365,10 @@ static int names_family(LuaModule *lua, size_t family) {
     return 1;
   }
   for (const char *const *name = families[family].globals; *name; name++) {
+    if (family == LUA_FAMILY_PACKAGE && !strcmp(*name, "require") &&
+        !reaches_globals(lua)) {
+      continue; /* Literal resolved imports do not use runtime package loaders. */
+    }
     if (global_index(lua, *name) >= 0) {
       return 1;
     }
@@ -367,11 +379,10 @@ static int names_family(LuaModule *lua, size_t family) {
 /* The base library's globals. Each is its own export of base.c, so an
  * image keeps only the entries some chunk installs. */
 static const char *const base_names[] = {
-    "assert",       "collectgarbage", "error",    "gcinfo",   "getfenv",
-    "getmetatable", "ipairs",         "next",     "pairs",    "pcall",
-    "print",        "rawequal",       "rawget",   "rawset",   "select",
-    "setfenv",      "setmetatable",   "tonumber", "tostring", "type",
-    "unpack",       "xpcall",         "_VERSION", NULL};
+    "assert",   "collectgarbage", "error",  "gcinfo",  "getfenv",      "getmetatable",
+    "ipairs",   "next",           "pairs",  "pcall",   "print",        "rawequal",
+    "rawget",   "rawset",         "select", "setfenv", "setmetatable", "tonumber",
+    "tostring", "type",           "unpack", "xpcall",  "_VERSION",     NULL};
 
 static void select_base(LuaModule *lua) {
   Scope *scope = lua->families[LUA_FAMILY_BASE]->scope;
@@ -402,6 +413,74 @@ static void select_base(LuaModule *lua) {
   }
 }
 
+/* Literal fields on any receiver can be string methods. Computed reads
+ * and exposed library tables retain all members; no receiver type is guessed. */
+static int family_member(const LuaNode *node, const LuaNode *parent, const char *family,
+                         const char *member) {
+  int found = 0;
+  for (; node; node = node->next) {
+    if (node->kind == LUA_GLOBAL && !strcmp(node->text, family) &&
+        (!parent || parent->kind != LUA_INDEX || parent->a != node || !parent->b ||
+         parent->b->kind != LUA_STRING)) {
+      return 1;
+    }
+    if (!strcmp(family, "string")) {
+      if (node->kind == LUA_INDEX && node->b && node->b->kind != LUA_STRING &&
+          node->b->kind != LUA_NUMBER) {
+        return 1;
+      }
+      if (node->kind == LUA_METHOD && !strcmp(node->text, member)) {
+        found = 1;
+      }
+    }
+    if (node->kind == LUA_INDEX && node->b && node->b->kind == LUA_STRING &&
+        !strcmp(node->b->text, member) &&
+        (!strcmp(family, "string") ||
+         (node->a->kind == LUA_GLOBAL && !strcmp(node->a->text, family)))) {
+      found = 1;
+    }
+    found |= family_member(node->a, node, family, member) |
+             family_member(node->b, node, family, member) |
+             family_member(node->c, node, family, member) |
+             family_member(node->d, node, family, member) |
+             family_member(node->list, node, family, member);
+    if (node->function) {
+      found |= family_member(node->function->body, NULL, family, member);
+    }
+  }
+  return found;
+}
+
+static void select_family(LuaModule *lua, size_t k) {
+  static const char *const strings[] = {"byte",    "char", "find",  "format", "gmatch",
+                                        "gsub",    "len",  "lower", "match",  "rep",
+                                        "reverse", "sub",  "upper", NULL};
+  static const char *const tables[] = {"array", "concat", "foreach",  "foreachi",
+                                       "getn",  "insert", "maxn",     "remove",
+                                       "setn",  "sort",   "torecord", NULL};
+  const char *family = k == LUA_FAMILY_STRING ? "string" : "table";
+  const char *const *names = k == LUA_FAMILY_STRING ? strings : tables;
+  Scope *scope = lua->families[k]->scope;
+  lua->family_opens[k] = frontend_find(scope, "prepare", 0);
+  lua->family_install[k] = frontend_find(scope, "install", 0);
+  if (!lua->family_opens[k] || !lua->family_install[k]) {
+    source_error(&lua->families[k]->source, 0,
+                 "the ziran/lua %s family has no member installation exports", family);
+  }
+  for (; *names; names++) {
+    if (!family_member(lua->chunk->body, NULL, family, *names)) {
+      continue;
+    }
+    size_t n = lua->family_count[k]++;
+    lua->family_names[k][n] = *names;
+    lua->family_members[k][n] = frontend_find(scope, *names, 0);
+    if (!lua->family_members[k][n]) {
+      source_error(&lua->families[k]->source, 0, "missing Lua member %s.%s", family,
+                   *names);
+    }
+  }
+}
+
 static void load_families(Frontend *f, LuaModule *lua, const char *root) {
   int all = reaches_globals(lua);
   for (size_t k = 0; k < LUA_FAMILY_COUNT; k++) {
@@ -414,6 +493,11 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
     lua->families[k] = frontend_load_path(f, path, 1);
     if (k == LUA_FAMILY_BASE) {
       continue; /* The prologue installs base functions one by one. */
+    }
+    if (!all && global_index(lua, "getmetatable") < 0 &&
+        (k == LUA_FAMILY_STRING || k == LUA_FAMILY_TABLE)) {
+      select_family(lua, k);
+      continue;
     }
     lua->family_opens[k] = frontend_find(lua->families[k]->scope, "open", 0);
     if (!lua->family_opens[k]) {
