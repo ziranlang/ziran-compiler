@@ -360,6 +360,8 @@ struct C99 {
   CScope *file_scope;       /* set by c99_parse; lowering walks it for globals */
   CAnnotation *annotations; /* declared-type markers in source order */
   int declared_public;      /* zxv_declared_public seen in the module initializer */
+  int returns_status;       /* the function returns something other than zero */
+  int separate_main;        /* the entry has to call main instead of being it */
 };
 
 void c99_frontend(C99 *c);

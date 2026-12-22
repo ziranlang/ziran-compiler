@@ -1885,6 +1885,7 @@ static uint32_t typed_value(Emit *e, CExpr *expr) {
 static uint32_t linear_value(Emit *e, CExpr *x);
 static uint32_t linear_address(Emit *e, CExpr *x);
 static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init);
+static int program_entry(Emit *e);
 static void normal_termination(Emit *e);
 static void clear_above(Emit *e, uint32_t watermark);
 static void emit_unwind(Emit *e);
@@ -3194,6 +3195,14 @@ static void linear_return(Emit *e, CExpr *expr) {
                                    : linear_zero(e, result);
   }
   normal_termination(e);
+  /* Returning from main is a call to exit. Zero ends the program as usual. */
+  if (program_entry(e) && result->kind == C_INT && expr &&
+      !(expr->kind == CX_INT && !(expr->integer & 0xffffffff))) {
+    uint32_t success = EMIT(e, BRANCH, v, 0);
+    uint32_t terminate = TEMP(e, BUILTIN, ZX_BUILTIN_C_TERMINATE);
+    TEMP(e, CALL, terminate, v, const32(e, 0));
+    patch(e, success, 1, here(e));
+  }
   EMIT(e, RETURN, v);
 }
 
@@ -3680,9 +3689,12 @@ static void collect_cases(Emit *e, CStmt *stmt, CLoopCtx *ctx) {
   }
 }
 
+static int program_entry(Emit *e) {
+  return e->module == e->frontend->entry && !strcmp(e->fn->name, "main");
+}
+
 static void normal_termination(Emit *e) {
-  if (e->m->exit_handlers && e->module == e->frontend->entry &&
-      !strcmp(e->fn->name, "main")) {
+  if (e->m->exit_handlers && program_entry(e)) {
     uint32_t callback = TEMP(e, CLOSURE, (uint32_t)e->m->exit_handlers->index);
     TEMP(e, CALL, callback);
   }
