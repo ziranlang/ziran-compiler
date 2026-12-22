@@ -466,9 +466,8 @@ zx_value __zxv_boxed_value(zx_value object);
 zx_value __zxv_key_description(zx_value key);
 zx_value __zxv_digits(zx_value integer, double radix);
 /* A pattern in PCRE2's default syntax over code units, or the reason as a
- * string. OPTIONS: 1 ignores case, 2 matches code points, 4 lets a back
- * reference to an unset group match the empty string, 8 allows a group set
- * only in an earlier repetition to be left unset. pattern_match gives a
+ * string. OPTIONS: 1 ignores case, 2 matches code points, 4 allows a group
+ * set only in an earlier repetition to be left unset. pattern_match gives a
  * start and an end offset per group, -1 for an unset one, or null; its
  * OPTIONS: 1 matches at START only, 2 searches from 0 and leaves START to
  * callout 2. ZX_BUILTIN_PATTERN_MATCH describes the callouts. */
