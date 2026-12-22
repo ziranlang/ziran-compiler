@@ -113,22 +113,34 @@ static inline void *bsearch(const void *key, const void *base, size_t count,
   return NULL;
 }
 
-/* Shell sort uses no extra allocation or recursive stack. */
+static inline void __swap(unsigned char *a, unsigned char *b, size_t size) {
+  for (; size >= sizeof(int); size -= sizeof(int)) {
+    int x = *(int *)a, y = *(int *)b;
+    *(int *)a = y;
+    *(int *)b = x;
+    a += sizeof(int);
+    b += sizeof(int);
+  }
+  for (; size; size--) {
+    unsigned char x = *a;
+    *a++ = *b;
+    *b++ = x;
+  }
+}
+
+/* Shell sort uses no extra allocation or recursive stack. A gap that shrinks by
+   2.2 needs fewer comparisons than halving, which keeps odd and even apart. */
 static inline void qsort(void *base, size_t count, size_t size,
                          int (*compare)(const void *, const void *)) {
   unsigned char *data = base;
-  for (size_t gap = count / 2; gap; gap /= 2) {
+  for (size_t gap = count / 2; gap; gap = gap == 2 ? 1 : (size_t)(gap / 2.2)) {
     for (size_t i = gap; i < count; i++) {
       for (size_t j = i; j >= gap; j -= gap) {
         unsigned char *a = data + (j - gap) * size, *b = data + j * size;
         if (compare(a, b) <= 0) {
           break;
         }
-        for (size_t k = 0; k < size; k++) {
-          unsigned char tmp = a[k];
-          a[k] = b[k];
-          b[k] = tmp;
-        }
+        __swap(a, b, size);
       }
     }
   }

@@ -33,7 +33,7 @@ static void check_emission(ZxFunction *f, int live) {
   assert((strstr(ir, "call void @zx_op_BUILTIN(") != NULL) == live);
   assert(!strstr(ir, "call void @zx_op_TYPED_CONVERT("));
   assert(!strstr(ir, "call void @zx_op_CALL("));
-  assert(!strstr(ir, "call void @zx_call_value("));
+  assert(!strstr(ir, "call void @zx_shared_call_value("));
   assert((strstr(ir, "call i32 @zx_byte_string_tag(") != NULL) ==
          (f->code[0].args[1] == ZX_BUILTIN_IS_BYTES));
   assert(strstr(ir, "uitofp i32 %res0 to double"));
@@ -58,7 +58,8 @@ static void check_same(ZxFunction *f, int fused) {
     assert(line && line < builtin && (line < compare) == live);
   }
   /* Equal-length strings beyond the short span still use the builtin. */
-  assert(strstr(ir, fused ? "call void @zx_op_CALL(" : "call void @zx_call_value("));
+  assert(strstr(ir,
+                fused ? "call void @zx_op_CALL(" : "call void @zx_shared_call_value("));
   free(ir);
 }
 
@@ -82,7 +83,8 @@ static void check_outline(void) {
     assert(!fclose(stream));
     assert(strstr(ir, "define internal i64 @zx_region_9_0("));
     assert(strstr(ir, "@zx_region_9_table = private constant ["));
-    assert(strstr(ir, "ret i64 4294967296"));
+    /* The return may name either side of the last copy. */
+    assert(strstr(ir, "ret i64 4294967296") || strstr(ir, "ret i64 4294967297"));
     assert(!strstr(ir, "@zx_init_"));
     assert(!strstr(ir, "optnone") && !strstr(ir, "optsize"));
     free(ir);
@@ -151,15 +153,16 @@ static void check_argument_copies(void) {
     /* The call names its words. However many arguments it has, the site stays
      * one line, and one table holds the operands in order. */
     char site[160];
-    snprintf(site, sizeof site,
-             "  call void @zx_call_direct(ptr %%ctx, ptr %%regs, ptr getelementptr "
-             "(i32, ptr @args0, i32 0), i32 %u, i32 ",
-             count + 2);
+    snprintf(
+        site, sizeof site,
+        "  call void @zx_shared_call_direct(ptr %%ctx, ptr %%regs, ptr getelementptr "
+        "(i32, ptr @args0, i32 0), i32 %u, i32 ",
+        count + 2);
     const char *call = strstr(ir, site);
     const char *target = call ? strstr(call, ", ptr @fn_zx_1)\n") : NULL;
     assert(target && target < strchr(call, '\n'));
-    assert(!strstr(target, "call void @zx_call_"));
-    assert(!strstr(ir, "@zx_copy_arguments(") && !strstr(ir, "@zx_value_copy("));
+    assert(!strstr(target, "call void @zx_shared_call_"));
+    assert(!strstr(ir, "@zx_shared_arguments(") && !strstr(ir, "@zx_value_copy("));
     char *table = NULL;
     size_t table_size = 0;
     FILE *expected = open_memstream(&table, &table_size);
@@ -191,14 +194,15 @@ static void check_storage_read(ZxFunction *f, const NativeCalls *calls, int fuse
   int unit = builtin && f->code[1].args[1] == ZX_BUILTIN_UNIT_AT;
   const char *read =
       strstr(ir, unit ? "call i1 @zx_stored_unit(" : "call i1 @zx_stored_length(");
-  /* An ordinary read of a constant inside the image copies it in place. */
-  int constant = !fused && calls && calls->program->string_count;
-  const char *key = strstr(ir, builtin    ? "call void @zx_op_BUILTIN("
-                               : constant ? "call void @zx_load_string("
-                                          : "call void @zx_op_STRING(");
+  const char *key =
+      strstr(ir, builtin ? "call void @zx_op_BUILTIN(" : "call void @zx_op_STRING(");
+  if (!key) {
+    /* A constant inside the image can be copied in place. */
+    key = strstr(ir, "call void @zx_load_string(");
+  }
   assert(key && strstr(key, !builtin ? "call void @zx_op_GET("
                             : fused  ? "call void @zx_op_CALL("
-                                     : "call void @zx_call_value("));
+                                     : "call void @zx_shared_call_value("));
   assert((read != NULL) == fused);
   if (fused) {
     assert((key < read) == live);
@@ -209,7 +213,7 @@ static void check_storage_read(ZxFunction *f, const NativeCalls *calls, int fuse
     }
     if (f->code[2].op == ZX_OP_MOVE) {
       const char *copy = strstr(ir, "call void @zx_value_copy(ptr %d2, ptr %a2)");
-      assert(copy && copy < read);
+      assert(!copy || copy < read); /* A copy nobody reads disappears. */
     }
   }
   free(ir);

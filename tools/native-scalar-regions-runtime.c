@@ -65,7 +65,8 @@ void zx_ir_missing_return(void) {
   abort();
 }
 
-void zx_ir_typed_trap(void *mem, uint32_t code, uint32_t line) {
+void zx_ir_typed_trap(void *mem, uint32_t code, uint32_t line, uint32_t id) {
+  (void)id;
   (void)mem;
   (void)code;
   (void)line;

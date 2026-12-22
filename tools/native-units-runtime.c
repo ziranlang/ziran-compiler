@@ -86,13 +86,29 @@ Context *zx_ir_typed_memory(Context *ctx) {
   return ctx;
 }
 
+Context *zx_ir_typed_enter(Context *ctx, uint32_t id) {
+  (void)id;
+  return ctx;
+}
+
+void zx_ir_call_checked(Context *ctx, Value *result, uint32_t id, const Value *args,
+                        uint32_t count) {
+  (void)ctx;
+  (void)result;
+  (void)id;
+  (void)args;
+  (void)count;
+  abort();
+}
+
 Value *zx_ir_typed_globals(Context *ctx, unsigned module) {
   assert(module == (ctx->variant ? 2u : 1u));
   static Value global = {1, 42};
   return &global;
 }
 
-void zx_ir_typed_trap(void *memory, unsigned trap, unsigned line) {
+void zx_ir_typed_trap(void *memory, unsigned trap, unsigned line, unsigned id) {
+  (void)id;
   (void)memory;
   (void)trap;
   (void)line;

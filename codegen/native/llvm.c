@@ -64,6 +64,7 @@ typedef struct {
   unsigned char *scalar, *number_result;
   struct StorageTargets *storage;
   FILE *unit_bindings;
+  int leaf;
 } NativeCalls;
 
 /* The binding unit owns image-wide indices. ThinLTO folds these constants
@@ -1290,7 +1291,7 @@ static void dynamic_call(Emitter *e, const ZxInstruction *op) {
   }
   uint32_t member = get_fact(e, op->args[1]).member;
   if (!member || !guarded_call(e, op, member - 1, 1)) {
-    shared_call(e, op, "zx_call_value");
+    shared_call(e, op, "zx_shared_call_value");
     fputs(")\n", e->out);
   }
 }
@@ -2204,33 +2205,10 @@ static void predicate(Emitter *e, uint32_t i, uint32_t reg) {
     return;
   }
   address(out, i, "a", reg);
-  fprintf(out,
-          "  %%tag%u = load i32, ptr %%a%u\n  %%in%u = icmp eq i32 %%tag%u, %u\n  "
-          "%%ib%u = icmp eq i32 %%tag%u, %u\n  %%inb%u = or i1 %%in%u, %%ib%u\n  "
-          "br i1 %%inb%u, label %%pnum%u, label %%poth%u\npnum%u:\n",
-          i, i, i, i, ZX_NUMBER, i, i, ZX_BOOLEAN, i, i, i, i, i, i, i);
-  fprintf(out,
-          "  %%p%u = getelementptr %%Value, ptr %%a%u, i32 0, i32 1\n  %%x%u = load "
-          "double, ptr %%p%u\n  %%pn%u = fcmp one double %%x%u, 0.0\n  br label "
-          "%%pjoin%u\npoth%u:\n",
-          i, i, i, i, i, i, i, i);
-  fprintf(out,
-          "  %%iv%u = icmp eq i32 %%tag%u, %u\n  %%iu%u = icmp eq i32 %%tag%u, %u\n  "
-          "%%ivn%u = or i1 %%iv%u, %%iu%u\n  br i1 %%ivn%u, label %%pjoin%u, label "
-          "%%pdyn%u\npdyn%u:\n",
-          i, i, ZX_VOID, i, i, ZX_NULL, i, i, i, i, i, i, i);
-  fprintf(out,
-          "  %%is%u = icmp eq i32 %%tag%u, %u\n  %%id%u = icmp eq i32 %%tag%u, %u\n  "
-          "%%isd%u = or i1 %%is%u, %%id%u\n  br i1 %%isd%u, label %%pcall%u, label "
-          "%%pjoin%u\npcall%u:\n",
-          i, i, ZX_STRING, i, i, ZX_USERDATA, i, i, i, i, i, i, i);
   fprintf(
       out,
-      "  %%t%u = call i32 @zx_ir_truth(ptr %%ctx, i32 %u)\n  %%pc%u = icmp ne i32 "
-      "%%t%u, 0\n  br label %%pjoin%u\npjoin%u:\n  %%cond%u = phi i1 [ %%pn%u, "
-      "%%pnum%u ], [ false, %%poth%u ], [ true, %%pdyn%u ], [ %%pc%u, %%pcall%u ]\n",
-      i, reg, i, i, i, i, i, i, i, i, i, i, i);
-  return;
+      "  %%cond%u = call i1 @zx_shared_register_truth(ptr %%ctx, ptr %%a%u, i32 %u)\n",
+      i, i, reg);
 }
 
 static void test_value(Emitter *e, const ZxInstruction *op, uint32_t i) {
@@ -2625,6 +2603,11 @@ static void emit_storage_read(Emitter *e, const ZxInstruction *op,
   }
 }
 
+/* A copy leaves its value in both registers, so a read may name either. */
+static int reads_copy(const ZxInstruction *move, uint32_t reg) {
+  return reg == move->args[0] || reg == move->args[1];
+}
+
 /* Only fold a constant key on a straight-line edge. Guest snapshots have
    no string pool. Keep the original lookup for every other receiver. */
 static uint32_t length_property(Emitter *e, const ZxInstruction *op, uint32_t pc,
@@ -2643,7 +2626,7 @@ static uint32_t length_property(Emitter *e, const ZxInstruction *op, uint32_t pc
   }
   const uint32_t *get = op[offset].args;
   if (op[offset].op != ZX_OP_GET || get[2] != key || get[1] == key ||
-      (offset == 2 && get[1] != op[1].args[0])) {
+      (offset == 2 && !reads_copy(op + 1, get[1]))) {
     return 0;
   }
   static const uint16_t name[] = {'l', 'e', 'n', 'g', 't', 'h'};
@@ -3470,8 +3453,30 @@ typedef struct {
   const ZxProgram *p;
   const NativeCalls *calls;
   unsigned char *slots; /* bit per type for each register */
-  uint32_t pc, next, line;
+  uint32_t pc, next, line, id;
 } TypedEmitter;
+
+/* Call a typed body from a managed one. Its helper reads the arguments from the
+ * caller's registers, so the callee needs no frame of its own. */
+static int typed_call(Emitter *e, const ZxInstruction *op) {
+  const uint32_t *a = op->args;
+  if (!e->calls || !e->calls->typed || !e->calls->typed[a[1]] ||
+      op->count != e->calls->program->functions[a[1]].arity + 2) {
+    return 0;
+  }
+  if (e->byte_store) {
+    fputs("  store ptr null, ptr %borrow\n", e->out);
+  }
+  fprintf(e->out, "  call void @typed_zx_%u(ptr %%ctx, ptr %%regs", a[1]);
+  for (uint32_t k = 0; k < op->count; k++) {
+    if (k != 1) {
+      fprintf(e->out, ", i32 %u", a[k]);
+    }
+  }
+  fputs(")\n", e->out);
+  clear_fact(e, a[0]);
+  return 1;
+}
 
 static uint32_t typed_load(TypedEmitter *t, uint32_t reg, uint32_t type) {
   uint32_t v = t->next++;
@@ -3518,13 +3523,31 @@ static void typed_constant(TypedEmitter *t, uint32_t reg, uint32_t type,
   typed_printf(t->out, ", ptr %%r%u_%u\n", reg, type);
 }
 
+/* The runtime number of the function that traps, so an error names it. A leaf
+ * copy of a managed body runs under its caller's record and has none. */
+static void typed_identity(TypedText *out, const NativeCalls *calls, uint32_t id,
+                           uint32_t reference, char text[32]) {
+  if (!calls || calls->leaf) {
+    snprintf(text, 32, "-1");
+  } else if (calls->unit_bindings) {
+    typed_printf(out, "  %%t%u = load i32, ptr @zx_runtime_id_%u\n", reference, id);
+    snprintf(text, 32, "%%t%u", reference);
+  } else {
+    snprintf(text, 32, "%u", calls->runtime_ids ? calls->runtime_ids[id] : id);
+  }
+}
+
 static void typed_trap(TypedEmitter *t, uint32_t condition, uint32_t code) {
+  char id[32];
+  uint32_t reference = typed_temp(t);
   typed_printf(t->out,
-               "  br i1 %%t%u, label %%trap%u_%u, label %%ok%u_%u\n"
-               "trap%u_%u:\n  call void @zx_ir_typed_trap(ptr %%mem, i32 %u, i32 %u)\n"
+               "  br i1 %%t%u, label %%trap%u_%u, label %%ok%u_%u\ntrap%u_%u:\n",
+               condition, t->pc, code, t->pc, code, t->pc, code);
+  typed_identity(t->out, t->calls, t->id, reference, id);
+  typed_printf(t->out,
+               "  call void @zx_ir_typed_trap(ptr %%mem, i32 %u, i32 %u, i32 %s)\n"
                "  unreachable\nok%u_%u:\n",
-               condition, t->pc, code, t->pc, code, t->pc, code, code, t->line, t->pc,
-               code);
+               code, t->line, id, t->pc, code);
 }
 
 /* Integer division traps on zero. The minimum value divided by minus one
@@ -4012,7 +4035,8 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   }
   /* Emit the body to memory first: the entry block declares every slot. */
   TypedText body = {.text = NULL, .used = 0, .size = 0};
-  TypedEmitter t = {.out = &body, .f = f, .p = p, .calls = calls, .slots = slots};
+  TypedEmitter t = {
+      .out = &body, .f = f, .p = p, .calls = calls, .slots = slots, .id = id};
   int terminated = 0;
   uint32_t region_start = 0;
   for (uint32_t pc = 0; pc < f->length; pc++) {
@@ -4320,12 +4344,16 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       first_line = f->code[pc].args[0];
     }
   }
-  fprintf(
-      out,
-      "  %%depth1 = add i32 %%depth, 1\n  %%deep = icmp ugt i32 %%depth1, 512\n"
-      "  br i1 %%deep, label %%overflow, label %%L0\noverflow:\n"
-      "  call void @zx_ir_typed_trap(ptr %%mem, i32 0, i32 %u)\n  unreachable\nL0:\n",
-      first_line);
+  char identity[32];
+  TypedText named = {0};
+  typed_identity(&named, calls, id, typed_temp(&t), identity);
+  fprintf(out,
+          "  %%depth1 = add i32 %%depth, 1\n  %%deep = icmp ugt i32 %%depth1, 512\n"
+          "  br i1 %%deep, label %%overflow, label %%L0\noverflow:\n%s"
+          "  call void @zx_ir_typed_trap(ptr %%mem, i32 0, i32 %u, i32 %s)\n"
+          "  unreachable\nL0:\n",
+          named.text ? named.text : "", first_line, identity);
+  free(named.text);
   if (regions) {
     typed_dispatch(out, f, id, plan);
   } else if (body.used) {
@@ -4401,6 +4429,7 @@ static void scalar_leaf_bounded(FILE *out, const ZxFunction *f, uint32_t id,
     leaf_calls = *calls;
   }
   leaf_calls.unit_bindings = NULL;
+  leaf_calls.leaf = 1;
   typed_body(stream, calls ? calls->program : NULL, &native, id, &leaf_calls);
   text = native_read_stream(stream, &size);
   char root[64], helper[64], root_name[64], helper_name[64];
@@ -4425,43 +4454,23 @@ static void scalar_leaf_bounded(FILE *out, const ZxFunction *f, uint32_t id,
   free(native.code);
 }
 
-/* The managed entry used by the executor and dynamic callers. Arguments keep
- * the executor's checks; the result returns in the first register. */
-static void typed_entry(FILE *out, const ZxFunction *f, uint32_t id, int unit) {
+/* Argument %aK from the number %nK that a value holds. */
+static void typed_unboxed(FILE *out, uint32_t type, uint32_t k) {
+  if (type == ZX01_F32) {
+    fprintf(out, "  %%a%u = fptrunc double %%n%u to float\n", k, k);
+  } else if (type == ZX01_BOOL) {
+    fprintf(out, "  %%a%u = fcmp une double %%n%u, 0.0\n", k, k);
+  } else if (type == ZX01_I64) {
+    fprintf(out, "  %%a%u = bitcast double %%n%u to i64\n", k, k);
+  } else {
+    fprintf(out, "  %%a%u = fadd double %%n%u, -0.0\n", k, k);
+  }
+}
+
+/* Run the typed body with arguments %aK and store its result as a value. */
+static void typed_result(FILE *out, const ZxFunction *f, uint32_t id, const char *to) {
   const unsigned char *types = f->types;
   uint32_t result = types[f->arity];
-  fprintf(out,
-          "define %si32 @fn_zx_%u(ptr %%ctx, ptr %%regs, ptr %%args, ptr %%locals, "
-          "i32 %%argc) {\nentry:\n  %%depths = call ptr @zx_ir_typed_depth(ptr %%ctx)\n"
-          "  %%depth = load i32, ptr %%depths\n"
-          "  %%mem = call ptr @zx_ir_typed_memory(ptr %%ctx)\n",
-          unit ? "hidden " : "internal ", id);
-  for (uint32_t k = 0; k < f->arity; k++) {
-    switch (types[k]) {
-    case ZX01_I32:
-      fprintf(out, "  %%a%u = call i32 @zx_ir_typed_i32(ptr %%args, i32 %u)\n", k, k);
-      break;
-    case ZX01_I64:
-      fprintf(out, "  %%a%u = call i64 @zx_ir_typed_i64(ptr %%args, i32 %u)\n", k, k);
-      break;
-    default:
-      fprintf(out, "  %%p%u = getelementptr %%Value, ptr %%args, i32 %u, i32 1\n", k,
-              k);
-      if (types[k] == ZX01_F32) {
-        fprintf(out,
-                "  %%n%u = load double, ptr %%p%u\n"
-                "  %%a%u = fptrunc double %%n%u to float\n",
-                k, k, k, k);
-      } else if (types[k] == ZX01_BOOL) {
-        fprintf(
-            out,
-            "  %%n%u = load double, ptr %%p%u\n  %%a%u = fcmp une double %%n%u, 0.0\n",
-            k, k, k, k);
-      } else {
-        fprintf(out, "  %%a%u = load double, ptr %%p%u\n", k, k);
-      }
-    }
-  }
   if (result) {
     fprintf(out, "  %%v = call %s @zx_t%u(i32 %%depth, ptr %%mem", typed_ir(result),
             id);
@@ -4502,8 +4511,112 @@ static void typed_entry(FILE *out, const ZxFunction *f, uint32_t id, int unit) {
   }
   fprintf(out,
           "  %%boxed = insertvalue %%Value {i32 %d, double 0.0}, double %s, 1\n"
-          "  store %%Value %%boxed, ptr %%regs\n  ret i32 0\n}\n",
-          tag, payload);
+          "  store %%Value %%boxed, ptr %s\n",
+          tag, payload, to);
+}
+
+/* The managed entry used by the executor and dynamic callers. Arguments keep
+ * the executor's checks; the result returns in the first register. */
+static void typed_entry(FILE *out, const ZxFunction *f, uint32_t id, int unit) {
+  fprintf(out,
+          "define %si32 @fn_zx_%u(ptr %%ctx, ptr %%regs, ptr %%args, ptr %%locals, "
+          "i32 %%argc) {\nentry:\n  %%depths = call ptr @zx_ir_typed_depth(ptr %%ctx)\n"
+          "  %%depth = load i32, ptr %%depths\n"
+          "  %%mem = call ptr @zx_ir_typed_memory(ptr %%ctx)\n",
+          unit ? "hidden " : "internal ", id);
+  for (uint32_t k = 0; k < f->arity; k++) {
+    if (f->types[k] == ZX01_I32) {
+      fprintf(out, "  %%a%u = call i32 @zx_ir_typed_i32(ptr %%args, i32 %u)\n", k, k);
+    } else if (f->types[k] == ZX01_I64) {
+      fprintf(out, "  %%a%u = call i64 @zx_ir_typed_i64(ptr %%args, i32 %u)\n", k, k);
+    } else {
+      fprintf(out,
+              "  %%p%u = getelementptr %%Value, ptr %%args, i32 %u, i32 1\n"
+              "  %%n%u = load double, ptr %%p%u\n",
+              k, k, k, k);
+      typed_unboxed(out, f->types[k], k);
+    }
+  }
+  typed_result(out, f, id, "%regs");
+  fputs("  ret i32 0\n}\n", out);
+}
+
+/* The entry for managed native callers: the destination and argument registers
+ * are constants of the call. An argument of another type takes the ordinary
+ * call, which reports it. */
+static void typed_caller(FILE *out, const ZxFunction *f, uint32_t id,
+                         const NativeCalls *calls) {
+  fprintf(out, "define %svoid @typed_zx_%u(ptr %%ctx, ptr %%regs, i32 %%to",
+          calls->unit_bindings ? "hidden " : "internal ", id);
+  for (uint32_t k = 0; k < f->arity; k++) {
+    fprintf(out, ", i32 %%r%u", k);
+  }
+  fputs(") {\nentry:\n", out);
+  if (f->arity) {
+    fprintf(out, "  %%passed = alloca [%u x %%Value], align 16\n", f->arity);
+  }
+  fputs("  %d = getelementptr %Value, ptr %regs, i32 %to\n", out);
+  char runtime_text[64];
+  const char *runtime = runtime_operand(
+      out, calls, calls->runtime_ids ? calls->runtime_ids[id] : id, 0, runtime_text);
+  for (uint32_t k = 0; k < f->arity; k++) {
+    uint32_t type = f->types[k];
+    unsigned tag = type == ZX01_I64    ? ZX_WORD
+                   : type == ZX01_BOOL ? ZX_BOOLEAN
+                                       : ZX_NUMBER;
+    fprintf(out,
+            "  %%s%u = getelementptr %%Value, ptr %%regs, i32 %%r%u\n"
+            "  %%tag%u = load i32, ptr %%s%u\n"
+            "  %%is%u = icmp eq i32 %%tag%u, %u\n"
+            "  %%p%u = getelementptr %%Value, ptr %%s%u, i32 0, i32 1\n"
+            "  %%n%u = load double, ptr %%p%u\n",
+            k, k, k, k, k, k, tag, k, k, k, k);
+    if (type == ZX01_I32) {
+      fprintf(out,
+              "  %%a%u = call i32 @llvm.fptoui.sat.i32.f64(double %%n%u)\n"
+              "  %%back%u = uitofp i32 %%a%u to double\n"
+              "  %%whole%u = fcmp oeq double %%back%u, %%n%u\n"
+              "  %%fit%u = and i1 %%is%u, %%whole%u\n",
+              k, k, k, k, k, k, k, k, k, k);
+    } else {
+      typed_unboxed(out, type, k);
+      fprintf(out, "  %%fit%u = and i1 %%is%u, true\n", k, k);
+    }
+    if (k) {
+      fprintf(out, "  %%all%u = and i1 %%%s%u, %%fit%u\n", k, k == 1 ? "fit" : "all",
+              k - 1, k);
+    }
+  }
+  if (f->arity) {
+    fprintf(out, "  br i1 %%%s%u, label %%fast, label %%slow, !prof !8\nslow:\n",
+            f->arity == 1 ? "fit" : "all", f->arity - 1);
+    for (uint32_t k = 0; k < f->arity; k++) {
+      fprintf(out,
+              "  %%to%u = getelementptr %%Value, ptr %%passed, i32 %u\n"
+              "  call void @zx_value_copy(ptr %%to%u, ptr %%s%u)\n",
+              k, k, k, k);
+    }
+    fprintf(out,
+            "  call void @zx_ir_call_checked(ptr %%ctx, ptr %%d, i32 %s, ptr %%passed, "
+            "i32 %u)\n  ret void\nfast:\n",
+            runtime, f->arity);
+  }
+  fprintf(out,
+          "  %%mem = call ptr @zx_ir_typed_enter(ptr %%ctx, i32 %s)\n"
+          "  %%depths = call ptr @zx_ir_typed_depth(ptr %%ctx)\n"
+          "  %%depth = load i32, ptr %%depths\n",
+          runtime);
+  typed_result(out, f, id, "%d");
+  fputs("  ret void\n}\n", out);
+}
+
+/* Which bodies read their arguments and write their result without a frame. */
+static void typed_table(FILE *out, const ZxProgram *p, const unsigned char *typed) {
+  fprintf(out, "@zx_frameless = hidden constant [%u x i8] [", p->function_count);
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    fprintf(out, "%si8 %u", i ? "," : "", typed[i] ? 1u : 0u);
+  }
+  fputs("]\n", out);
 }
 
 /* Large managed bodies use bounded CFG regions. Outgoing edges return a ZX pc
@@ -4762,8 +4875,8 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       if (call->op == ZX_OP_CALL && call->count == (same || unit ? 4u : 3u) &&
           call->args[1] == a[0] && call->args[2] != a[0] &&
           (!(same || unit) || call->args[3] != a[0]) &&
-          (offset == 1 || call->args[2] == op[1].args[0] ||
-           (same && call->args[3] == op[1].args[0]))) {
+          (offset == 1 || reads_copy(op + 1, call->args[2]) ||
+           (same && reads_copy(op + 1, call->args[3])))) {
         int dead =
             call->args[0] == a[0] || register_dead_after(f, i + offset + 1, a[0]);
         if (same) {
@@ -5010,12 +5123,16 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
         char runtime_text[64];
         const char *runtime =
             runtime_operand(e.out, calls, rt, i * 3 + 1, runtime_text);
-        shared_call(&e, op, "zx_ir_call_direct");
+        flush_line(&e);
+        shared_call(&e, op, "zx_shared_call_direct");
         fprintf(e.out, ", i32 %s, ptr @fn_zx_%u)\n", runtime, t);
         clear_fact(&e, a[0]);
         break;
       }
       flush_line(&e);
+      if (typed_call(&e, op)) {
+        break;
+      }
       operation(&e, op);
       if (op->count) {
         clear_fact(&e, a[0]);
@@ -5041,7 +5158,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
             char runtime_text[64];
             const char *runtime =
                 runtime_operand(e.out, calls, rt, i * 3 + 2, runtime_text);
-            shared_call(&e, op, "zx_call_known");
+            shared_call(&e, op, "zx_shared_call_known");
             fprintf(e.out, ", i32 %s, ptr @fn_zx_%u)\n", runtime, t);
           }
           clear_fact(&e, a[0]);
@@ -5271,7 +5388,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
       "}\n",
       out);
   fprintf(out, "define %s ", shared_linkage(calls));
-  fputs("void @zx_copy_arguments(ptr %regs, ptr %buffer, ptr %indices, "
+  fputs("void @zx_shared_arguments(ptr %regs, ptr %buffer, ptr %indices, "
         "i32 %count) noinline {\nentry:\n"
         "  %empty = icmp eq i32 %count, 0\n"
         "  br i1 %empty, label %done, label %copy\ncopy:\n"
@@ -5301,48 +5418,69 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "  call void @zx_value_copy(ptr %d, ptr %result)\n  ret void\n}\n",
         out);
   fprintf(out, "define %s ", shared_linkage(calls));
-  fputs("void @zx_ir_call_direct(ptr %ctx, ptr %regs, ptr %words, "
-        "i32 %count, i32 %runtime, ptr %body) noinline {\n"
-        "  call void @zx_ir_poll(ptr %ctx)\n"
-        "  %n = sub i32 %count, 2\n"
-        "  %size = load i32, ptr @zx_ir_context_size\n"
-        "  %child = alloca i8, i32 %size, align 16\n"
-        "  %arguments = alloca %Value, i32 %n, align 16\n"
-        "  %rp = alloca ptr\n  %lp = alloca ptr\n"
-        "  %from = getelementptr i32, ptr %words, i32 2\n"
-        "  call void @zx_copy_arguments(ptr %regs, ptr %arguments, ptr %from, i32 %n)\n"
-        "  call void @zx_ir_direct_enter_id(ptr %ctx, ptr %child, i32 %runtime, "
-        "ptr %arguments, i32 %n, ptr %rp, ptr %lp)\n"
-        "  call void @zx_run_body(ptr %child, ptr %regs, ptr %words, ptr %arguments, "
-        "i32 %n, ptr %body, ptr %rp, ptr %lp)\n  ret void\n}\n",
-        out);
+  fputs(
+      "void @zx_shared_call_direct(ptr %ctx, ptr %regs, ptr %words, "
+      "i32 %count, i32 %runtime, ptr %body) noinline {\n"
+      "  call void @zx_ir_poll(ptr %ctx)\n"
+      "  %n = sub i32 %count, 2\n"
+      "  %size = load i32, ptr @zx_ir_context_size\n"
+      "  %child = alloca i8, i32 %size, align 16\n"
+      "  %arguments = alloca %Value, i32 %n, align 16\n"
+      "  %rp = alloca ptr\n  %lp = alloca ptr\n"
+      "  %from = getelementptr i32, ptr %words, i32 2\n"
+      "  call void @zx_shared_arguments(ptr %regs, ptr %arguments, ptr %from, i32 %n)\n"
+      "  call void @zx_ir_direct_enter_id(ptr %ctx, ptr %child, i32 %runtime, "
+      "ptr %arguments, i32 %n, ptr %rp, ptr %lp)\n"
+      "  call void @zx_run_body(ptr %child, ptr %regs, ptr %words, ptr %arguments, "
+      "i32 %n, ptr %body, ptr %rp, ptr %lp)\n  ret void\n}\n",
+      out);
   fprintf(out, "define %s ", shared_linkage(calls));
-  fputs("void @zx_call_known(ptr %ctx, ptr %regs, ptr %words, "
-        "i32 %count, i32 %runtime, ptr %body) noinline {\nentry:\n"
-        "  call void @zx_ir_poll(ptr %ctx)\n"
-        "  %callee_word = getelementptr i32, ptr %words, i32 1\n"
-        "  %callee_index = load i32, ptr %callee_word\n"
-        "  %callee = getelementptr %Value, ptr %regs, i32 %callee_index\n"
-        "  %same = call i32 @zx_closure_is(ptr %callee, i32 %runtime)\n"
-        "  %live = icmp ne i32 %same, 0\n"
-        "  br i1 %live, label %fast, label %slow, !prof !8\n"
-        "slow:\n  call void @zx_op_CALL(ptr %ctx, ptr %words, i32 %count)\n"
-        "  ret void\nfast:\n"
-        "  %n = sub i32 %count, 2\n"
-        "  %size = load i32, ptr @zx_ir_context_size\n"
-        "  %child = alloca i8, i32 %size, align 16\n"
-        "  %arguments = alloca %Value, i32 %n, align 16\n"
-        "  %rp = alloca ptr\n  %lp = alloca ptr\n"
-        "  %from = getelementptr i32, ptr %words, i32 2\n"
-        "  call void @zx_copy_arguments(ptr %regs, ptr %arguments, ptr %from, i32 %n)\n"
-        "  call void @zx_ir_direct_enter_value(ptr %ctx, ptr %child, ptr %callee, "
-        "ptr %arguments, i32 %n, i32 %runtime, ptr %rp, ptr %lp)\n"
-        "  call void @zx_run_body(ptr %child, ptr %regs, ptr %words, ptr %arguments, "
-        "i32 %n, ptr %body, ptr %rp, ptr %lp)\n  ret void\n}\n",
-        out);
+  fputs(
+      "void @zx_shared_call_known(ptr %ctx, ptr %regs, ptr %words, "
+      "i32 %count, i32 %runtime, ptr %body) noinline {\nentry:\n"
+      "  call void @zx_ir_poll(ptr %ctx)\n"
+      "  %callee_word = getelementptr i32, ptr %words, i32 1\n"
+      "  %callee_index = load i32, ptr %callee_word\n"
+      "  %callee = getelementptr %Value, ptr %regs, i32 %callee_index\n"
+      "  %same = call i32 @zx_closure_is(ptr %callee, i32 %runtime)\n"
+      "  %live = icmp ne i32 %same, 0\n"
+      "  br i1 %live, label %fast, label %slow, !prof !8\n"
+      "slow:\n  call void @zx_op_CALL(ptr %ctx, ptr %words, i32 %count)\n"
+      "  ret void\nfast:\n"
+      "  %n = sub i32 %count, 2\n"
+      "  %size = load i32, ptr @zx_ir_context_size\n"
+      "  %child = alloca i8, i32 %size, align 16\n"
+      "  %arguments = alloca %Value, i32 %n, align 16\n"
+      "  %rp = alloca ptr\n  %lp = alloca ptr\n"
+      "  %from = getelementptr i32, ptr %words, i32 2\n"
+      "  call void @zx_shared_arguments(ptr %regs, ptr %arguments, ptr %from, i32 %n)\n"
+      "  call void @zx_ir_direct_enter_value(ptr %ctx, ptr %child, ptr %callee, "
+      "ptr %arguments, i32 %n, i32 %runtime, ptr %rp, ptr %lp)\n"
+      "  call void @zx_run_body(ptr %child, ptr %regs, ptr %words, ptr %arguments, "
+      "i32 %n, ptr %body, ptr %rp, ptr %lp)\n  ret void\n}\n",
+      out);
+  /* The truth of register SLOT, at A. Units share one body. */
+  fprintf(
+      out,
+      "define %s i1 @zx_shared_register_truth(ptr %%ctx, ptr %%a, i32 %%slot) %s {\n",
+      shared_linkage(calls),
+      calls && calls->unit_bindings ? "noinline" : "alwaysinline");
+  fprintf(out,
+          "entry:\n  %%tag = load i32, ptr %%a\n"
+          "  switch i32 %%tag, label %%yes [\n"
+          "    i32 %u, label %%number\n    i32 %u, label %%number\n"
+          "    i32 %u, label %%no\n    i32 %u, label %%no\n"
+          "    i32 %u, label %%ask\n    i32 %u, label %%ask\n  ]\n"
+          "number:\n  %%p = getelementptr %%Value, ptr %%a, i32 0, i32 1\n"
+          "  %%x = load double, ptr %%p\n  %%set = fcmp one double %%x, 0.0\n"
+          "  ret i1 %%set\n"
+          "ask:\n  %%t = call i32 @zx_ir_truth(ptr %%ctx, i32 %%slot)\n"
+          "  %%full = icmp ne i32 %%t, 0\n  ret i1 %%full\n"
+          "yes:\n  ret i1 true\nno:\n  ret i1 false\n}\n",
+          ZX_NUMBER, ZX_BOOLEAN, ZX_VOID, ZX_NULL, ZX_STRING, ZX_USERDATA);
   /* The same for arguments that are already in place. */
   fprintf(out, "define %s ", shared_linkage(calls));
-  fputs("void @zx_call_passed(ptr %ctx, ptr %d, ptr %callee, ptr %arguments, "
+  fputs("void @zx_shared_call_passed(ptr %ctx, ptr %d, ptr %callee, ptr %arguments, "
         "i32 %n, i32 %runtime, ptr %body) noinline {\nentry:\n"
         "  call void @zx_ir_poll(ptr %ctx)\n"
         "  %same = call i32 @zx_closure_is(ptr %callee, i32 %runtime)\n"
@@ -5366,12 +5504,12 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         out);
   fprintf(out, "define %s ", shared_linkage(calls));
   fputs(
-      "void @zx_call_value(ptr %ctx, ptr %regs, ptr %words, "
+      "void @zx_shared_call_value(ptr %ctx, ptr %regs, ptr %words, "
       "i32 %count) noinline {\n"
       "  %n = sub i32 %count, 2\n"
       "  %arguments = alloca %Value, i32 %n, align 16\n"
       "  %from = getelementptr i32, ptr %words, i32 2\n"
-      "  call void @zx_copy_arguments(ptr %regs, ptr %arguments, ptr %from, i32 %n)\n"
+      "  call void @zx_shared_arguments(ptr %regs, ptr %arguments, ptr %from, i32 %n)\n"
       "  %dst = load i32, ptr %words\n"
       "  %d = getelementptr %Value, ptr %regs, i32 %dst\n"
       "  %callee_word = getelementptr i32, ptr %words, i32 1\n"
@@ -5397,8 +5535,11 @@ static void declarations(FILE *out, const NativeCalls *calls) {
       "declare hidden ptr @zx_ir_typed_depth(ptr)\n"
       "declare hidden i32 @zx_ir_typed_i32(ptr,i32)\n"
       "declare hidden i64 @zx_ir_typed_i64(ptr,i32)\n"
-      "declare hidden void @zx_ir_typed_trap(ptr,i32,i32) noreturn\n"
+      "declare hidden void @zx_ir_typed_trap(ptr,i32,i32,i32) noreturn\n"
       "declare hidden ptr @zx_ir_typed_memory(ptr)\n"
+      "declare hidden ptr @zx_ir_typed_enter(ptr,i32)\n"
+      "declare hidden void @zx_ir_call_checked(ptr,ptr,i32,ptr,i32)\n"
+      "declare i32 @llvm.fptoui.sat.i32.f64(double)\n"
       "declare hidden ptr @zx_ir_typed_globals(ptr,i32)\n"
       "declare hidden i32 @zx_ir_memory(ptr,i32,i32,i32,i32)\n"
       "!0 = !{!\"zx linear memory\"}\n!1 = !{!\"zx memory base\", !0, i64 0}\n"
@@ -5528,6 +5669,7 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
     for (uint32_t i = 0; i < p->function_count; i++) {
       if (typed[i] && (!heat || heat[i] == level)) {
         typed_entry(out, p->functions + i, i, 0);
+        typed_caller(out, p->functions + i, i, &calls);
       } else if ((!selected || selected[i]) && (!heat || heat[i] == level)) {
         uses_dense_slot |= body(out, p->functions + i, i, level, 0, &calls);
       }
@@ -5550,6 +5692,7 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
     }
   }
   fputs("]\n", out);
+  typed_table(out, p, typed);
   for (uint32_t i = 0; i < p->module_count; i++) {
     free(calls.bindings[i]);
   }
@@ -5630,6 +5773,15 @@ static void native_unit_declarations(FILE *out, const NativeUnitNames *names,
       }
       fputs(")\n", out);
     }
+    if (refs & NATIVE_UNIT_CALLER) {
+      fputs("declare hidden void @", out);
+      native_unit_function_name(out, names, "typed_zxu_", f);
+      fputs("(ptr,ptr,i32", out);
+      for (uint32_t a = 0; a < fn->arity; a++) {
+        fputs(",i32", out);
+      }
+      fputs(")\n", out);
+    }
   }
   if (module != UINT32_MAX) {
     for (uint32_t m = 0; m < p->module_count; m++) {
@@ -5667,6 +5819,27 @@ static void native_unit_finish(const char *directory, const char *name,
   free(modules);
 }
 
+/* A module's initializer runs once. Unless it loops, interpreting it takes less
+ * time than reading its compiled form from storage would, and no space. */
+static unsigned char *without_startup(const ZxProgram *p) {
+  unsigned char *selected = malloc(p->function_count + (size_t)1);
+  if (!selected) {
+    zx_error("out of memory");
+  }
+  memset(selected, 1, p->function_count + (size_t)1);
+  for (uint32_t m = 0; m < p->module_count; m++) {
+    const ZxFunction *f = p->functions + p->modules[m].init;
+    int loops = 0;
+    for (uint32_t i = 0; i < f->length; i++) {
+      const ZxInstruction *op = f->code + i;
+      loops |= (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) &&
+               op->args[op->op == ZX_OP_BRANCH] <= i;
+    }
+    selected[p->modules[m].init] = (unsigned char)loops;
+  }
+  return selected;
+}
+
 /* Keep body bitcode independent of image-wide indices. Each module has a
  * separate binding unit, so ThinLTO imports of unchanged IDs and operands do
  * not depend on the app image digest or another module's changed constants.
@@ -5679,6 +5852,9 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
   zx_sha256_hex((const char *)image.data, image.length, digest);
   if (!selected) {
     selected = compiler_native_selection(p, digest);
+  }
+  if (!selected) {
+    selected = without_startup(p);
   }
   unsigned char *typed = typed_functions(p, selected);
   NativeCalls calls = native_calls(p, selected, typed);
@@ -5748,6 +5924,7 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
       for (uint32_t f = first[m]; f; f = next[f - 1]) {
         if (typed[f - 1]) {
           typed_entry(out, p->functions + f - 1, f - 1, 1);
+          typed_caller(out, p->functions + f - 1, f - 1, &calls);
         } else if (!selected || selected[f - 1]) {
           uses_dense_slot |= body(out, p->functions + f - 1, f - 1, 0, 0, &calls);
         }
@@ -5780,6 +5957,7 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
     }
   }
   fputs("]\n", bindings);
+  typed_table(bindings, p, typed);
   calls.unit_bindings = bindings;
   native_unit_finish(directory, "app.ll", "bindings.emit", bindings, &names, &calls,
                      UINT32_MAX);

@@ -20,7 +20,8 @@ typedef struct {
 static jmp_buf trap;
 static unsigned trap_code, trap_line;
 
-void zx_ir_typed_trap(Memory *mem, uint32_t code, uint32_t line) {
+void zx_ir_typed_trap(Memory *mem, uint32_t code, uint32_t line, uint32_t id) {
+  (void)id;
   (void)mem;
   trap_code = code;
   trap_line = line;
