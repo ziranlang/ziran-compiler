@@ -134,6 +134,7 @@ static int named_in(const char *name, const char *list) {
 }
 
 static unsigned expression_kinds(SourceModule *m, Node *n);
+static int record_member(SourceModule *m, Node *n, unsigned *kinds);
 
 /* The function that a name always means, or NULL. */
 static Node *named_function(Symbol *symbol) {
@@ -291,6 +292,10 @@ static unsigned uncapped_kinds(SourceModule *m, Node *n) {
     Symbol *signal = signal_value(n);
     if (signal) {
       return signal->content & K_ALL;
+    }
+    unsigned member;
+    if (record_member(m, n, &member)) {
+      return member;
     }
     /* The read checks a declared number or boolean. */
     Type *type = frontend_javascript(m) ? NULL : declared_member(n);
@@ -518,9 +523,11 @@ static void narrow_names(Node *n, const Narrowed *known) {
 
 /* Collects what is stored in each variable until nothing changes. */
 typedef struct {
+  Frontend *frontend;
   SourceModule *module;
   Symbol *named;    /* The variable whose initializer comes next. */
   Symbol *function; /* The enclosing function, when its name always means it. */
+  struct KindRecord *records;
   int changed;
   unsigned rules;
 } KindScan;
@@ -582,6 +589,27 @@ static int followed_call(Node *n) {
   return named_function(frontend_resolve(n->a->symbol)) != NULL;
 }
 
+/* A JSX tag naming a component rather than an element of the platform. */
+static int component_tag(Node *n) {
+  return n->text && n->text[0] && !(n->text[0] >= 'a' && n->text[0] <= 'z');
+}
+
+/* Whether a component tag makes an element that stores the component, instead
+ * of calling it with its properties. */
+static int components_as_values(KindScan *scan) {
+  return frontend_jsx_runtime(scan->frontend) != NULL ||
+         frontend_jsx_components(scan->frontend);
+}
+
+/* The function a JSX tag calls with its properties, or NULL. */
+static Node *jsx_function(KindScan *scan, Node *n, Symbol **symbol) {
+  if (n->kind != N_JSX || n->b || !component_tag(n) || components_as_values(scan)) {
+    return NULL;
+  }
+  *symbol = frontend_resolve(frontend_find(n->scope, n->text, 0));
+  return named_function(*symbol);
+}
+
 /* A signal or function used other than by `name.value` or a plain call can be
  * written or called by any code. */
 static void scan_escapes(KindScan *scan, Node *n) {
@@ -622,6 +650,10 @@ static void scan_escapes(KindScan *scan, Node *n) {
     }
     return;
   }
+  if (n->kind == N_JSX && !n->b && component_tag(n) && components_as_values(scan)) {
+    /* The renderer calls a component that an element stores as its tag. */
+    escape(scan, frontend_find(n->scope, n->text, 0));
+  }
   visit_children(scan, n, scan_escapes);
 }
 
@@ -657,6 +689,221 @@ static int closed_function(SourceModule *m, Symbol *symbol, Node *function) {
          !(function->items && function->items->a &&
            function->items->a->kind == N_NAME &&
            !strcmp(function->items->a->text, "this"));
+}
+
+/* A parameter that its function only reads as `p.name`, where every call passes
+ * an object literal or a component's JSX properties. A member then holds what
+ * those give it, or nothing where a call leaves it out. Anything else, such as
+ * a write, a computed name, a method call, a spread or another argument, makes
+ * the parameter a value of any kind again. */
+typedef struct KindRecord KindRecord;
+
+typedef struct KindSite {
+  SourceModule *module;
+  Node *argument; /* An object literal or a component's JSX element. */
+  struct KindSite *next;
+} KindSite;
+
+typedef struct MemberKinds {
+  const char *name;
+  unsigned kinds;
+  struct MemberKinds *next;
+} MemberKinds;
+
+struct KindRecord {
+  SourceModule *module;
+  Symbol *function;
+  Node *node;
+  int refuted;
+  KindSite *sites;
+  MemberKinds *members; /* Each member read, with what the calls give it. */
+  KindRecord *next;     /* All records, for the scan. */
+};
+
+static void refute(Symbol *symbol) {
+  if (symbol && symbol->record) {
+    symbol->record->refuted = 1;
+  }
+}
+
+/* Members that every object reaches through Object.prototype. */
+static int prototype_member(const char *name) {
+  return named_in(name, " constructor toString toLocaleString valueOf hasOwnProperty "
+                        "isPrototypeOf propertyIsEnumerable __proto__ __defineGetter__ "
+                        "__defineSetter__ __lookupGetter__ __lookupSetter__ ");
+}
+
+static void find_records(KindScan *scan, Node *n) {
+  Symbol *symbol = n->kind == N_FUNCTION ? frontend_resolve(n->symbol) : NULL;
+  if (n->kind == N_BIND && n->a && n->a->kind == N_NAME && n->b &&
+      n->b->kind == N_FUNCTION) {
+    symbol = frontend_resolve(n->a->symbol);
+  }
+  Node *function = symbol ? named_function(symbol) : NULL;
+  if (function && (function == n || function == n->b)) {
+    for (Node *p = function->items; p; p = p->next) {
+      Symbol *parameter = p->a && p->a->kind == N_NAME ? frontend_resolve(p->a->symbol) : NULL;
+      if (!parameter || parameter->record || p->b || (p->flags & F_REST) ||
+          !strcmp(p->a->text, "this")) {
+        continue;
+      }
+      KindRecord *record = source_alloc(&scan->frontend->arena, sizeof *record);
+      *record = (KindRecord){
+          .module = scan->module, .function = symbol, .node = function, .next = scan->records};
+      parameter->record = record;
+      scan->records = record;
+    }
+  }
+  visit_children(scan, n, find_records);
+}
+
+static void add_site(KindScan *scan, Symbol *parameter, Node *argument) {
+  KindRecord *record = parameter ? parameter->record : NULL;
+  if (!record) {
+    return;
+  }
+  int plain = argument && (argument->kind == N_JSX ||
+                           (argument->kind == N_OBJECT && !argument->a && !argument->b &&
+                            !argument->symbol));
+  for (Node *item = plain && argument->kind == N_OBJECT ? argument->items : NULL; item;
+       item = item->next) {
+    plain &= !(item->flags & F_SPREAD) && !item->b && !item->c && item->a && item->text;
+  }
+  for (Node *item = plain && argument->kind == N_JSX ? argument->items : NULL; item;
+       item = item->next) {
+    plain &= !(item->flags & F_SPREAD) && item->a && item->text;
+  }
+  if (!plain) {
+    record->refuted = 1;
+    return;
+  }
+  KindSite *site = source_alloc(&scan->frontend->arena, sizeof *site);
+  *site = (KindSite){.module = scan->module, .argument = argument, .next = record->sites};
+  record->sites = site;
+}
+
+/* Records each call's arguments and refutes every other use of a parameter. */
+static void record_uses(KindScan *scan, Node *n, Node *parent, Node *outer, Node *function) {
+  if (n->kind == N_NAME) {
+    Symbol *symbol = frontend_resolve(n->symbol);
+    if (!strcmp(n->text, "arguments")) {
+      /* The arguments object can replace or change a parameter. */
+      for (Node *p = function ? function->items : NULL; p; p = p->next) {
+        if (p->a && p->a->kind == N_NAME) {
+          refute(frontend_resolve(p->a->symbol));
+        }
+      }
+    }
+    if (!symbol || !symbol->record || (parent && parent->kind == N_PARAM && parent->a == n)) {
+      return;
+    }
+    int read = parent && parent->kind == N_GET && parent->a == n && parent->text &&
+               !(outer && outer->kind == N_CALL && outer->a == parent) &&
+               !(outer && outer->kind == N_BINARY && outer->a == parent &&
+                 parse_assignment_operator(outer->text)) &&
+               !(outer && (outer->kind == N_UNARY || outer->kind == N_POSTFIX) &&
+                 (!strcmp(outer->text, "++") || !strcmp(outer->text, "--") ||
+                  !strcmp(outer->text, "delete")));
+    if (!read) {
+      refute(symbol);
+      return;
+    }
+    MemberKinds **member = &symbol->record->members;
+    while (*member && strcmp((*member)->name, parent->text)) {
+      member = &(*member)->next;
+    }
+    if (!*member && !prototype_member(parent->text)) {
+      *member = source_alloc(&scan->frontend->arena, sizeof **member);
+      **member = (MemberKinds){.name = parent->text};
+    }
+    return;
+  }
+  if (n->kind == N_FUNCTION && !(n->flags & F_ARROW)) {
+    function = n;
+  }
+  if (n->kind == N_CALL && followed_call(n)) {
+    Node *callee = named_function(frontend_resolve(n->a->symbol)), *argument = n->items;
+    for (Node *p = callee->items; p; p = p->next) {
+      if (p->a && p->a->kind == N_NAME) {
+        add_site(scan, frontend_resolve(p->a->symbol), argument);
+      }
+      argument = argument ? argument->next : NULL;
+    }
+  }
+  Symbol *component = NULL;
+  Node *callee = jsx_function(scan, n, &component);
+  for (Node *p = callee ? callee->items : NULL; p; p = p->next) {
+    if (p->a && p->a->kind == N_NAME) {
+      add_site(scan, frontend_resolve(p->a->symbol), p == callee->items ? n : NULL);
+    }
+  }
+  for (Node *child = n->a; child; child = n->kind == N_JSX ? child->next : NULL) {
+    record_uses(scan, child, n, parent, function);
+  }
+  Node *const rest[] = {n->b, n->c, n->d};
+  for (int i = 0; i < 3; i++) {
+    if (rest[i]) {
+      record_uses(scan, rest[i], n, parent, function);
+    }
+  }
+  for (Node *item = n->items; item; item = item->next) {
+    record_uses(scan, item, n, parent, function);
+  }
+}
+
+/* What one call gives a member. */
+static unsigned site_member(KindSite *site, const char *name) {
+  Node *value = NULL;
+  if (site->argument->kind == N_JSX && !strcmp(name, "children")) {
+    return K_OTHER; /* The list of the element's children. */
+  }
+  for (Node *item = site->argument->items; item; item = item->next) {
+    if (!strcmp(item->text, name)) {
+      value = item->a; /* A later one replaces an earlier one. */
+    }
+  }
+  return value ? expression_kinds(site->module, value) : K_NOTHING;
+}
+
+static int known_record(KindRecord *record) {
+  return record && !record->refuted &&
+         closed_function(record->module, record->function, record->node);
+}
+
+/* What a member read of a record parameter holds so far. */
+static int record_member(SourceModule *m, Node *n, unsigned *kinds) {
+  Node *base = n->kind == N_GET && n->text ? n->a : NULL;
+  Symbol *symbol = base && base->kind == N_NAME ? frontend_resolve(base->symbol) : NULL;
+  KindRecord *record = symbol ? symbol->record : NULL;
+  (void)m;
+  if (!known_record(record)) {
+    return 0;
+  }
+  for (MemberKinds *member = record->members; member; member = member->next) {
+    if (!strcmp(member->name, n->text)) {
+      *kinds = member->kinds;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Grows each member by what the calls now give it; a member that feeds a call
+ * of its own function settles with the other values. */
+static void update_records(KindScan *scan) {
+  for (KindRecord *record = scan->records; record; record = record->next) {
+    for (MemberKinds *member = known_record(record) ? record->members : NULL; member;
+         member = member->next) {
+      unsigned kinds = member->kinds;
+      for (KindSite *site = record->sites; site; site = site->next) {
+        kinds |= site_member(site, member->name);
+      }
+      if (kinds != member->kinds) {
+        member->kinds = kinds;
+        scan->changed = 1;
+      }
+    }
+  }
 }
 
 static void call_arguments(KindScan *scan, Node *call) {
@@ -739,6 +986,17 @@ static void scan_kinds(KindScan *scan, Node *n) {
   case N_CALL:
     call_arguments(scan, n);
     break;
+  case N_JSX: {
+    /* A component tag calls the component with one object of properties. */
+    Symbol *symbol = NULL;
+    Node *function = jsx_function(scan, n, &symbol);
+    for (Node *p = function ? function->items : NULL; p; p = p->next) {
+      if (p->a && p->a->kind == N_NAME && !(p->flags & F_REST)) {
+        add_kinds(scan, p->a->symbol, p == function->items ? K_OTHER : K_NOTHING);
+      }
+    }
+    break;
+  }
   case N_BIND:
     if (!n->a || n->a->kind != N_NAME) {
       add_unknown(scan, n->a);
@@ -868,7 +1126,7 @@ static int library_unit(Frontend *f, SourceModule *m) {
 }
 
 unsigned frontend_operand_rules(Frontend *f) {
-  KindScan scan = {0};
+  KindScan scan = {.frontend = f};
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (ecmascript_operators(m)) {
       mark_writes(m->tree);
@@ -894,6 +1152,18 @@ unsigned frontend_operand_rules(Frontend *f) {
     }
     scan_escapes(&scan, m->tree);
   }
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (ecmascript_operators(m)) {
+      scan.module = m;
+      find_records(&scan, m->tree);
+    }
+  }
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (ecmascript_operators(m)) {
+      scan.module = m;
+      record_uses(&scan, m->tree, NULL, NULL, NULL);
+    }
+  }
   do {
     scan.changed = 0;
     for (SourceModule *m = f->modules; m; m = m->next) {
@@ -902,6 +1172,7 @@ unsigned frontend_operand_rules(Frontend *f) {
         scan_kinds(&scan, m->tree);
       }
     }
+    update_records(&scan);
   } while (scan.changed);
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (ecmascript_operators(m)) {

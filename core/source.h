@@ -315,6 +315,8 @@ struct Symbol {
   /* Values it can hold, and what a signal in it holds or a function gives.
      See codegen/operand_kinds.h. */
   unsigned kinds, content;
+  /* A parameter read only by named members, and the calls that feed it. */
+  struct KindRecord *record;
   int written;            /* The module tree assigns this binding somewhere. */
   uint32_t lexical_ready; /* Standalone JS cycles read this before a lexical slot. */
   uint32_t script_initializer; /* Separate from assignment for script let/const. */
