@@ -17,8 +17,8 @@ static void declare_global(Frontend *f, SourceModule *m, Symbol *s) {
   s->slot = module_slot(f, m);
 }
 
-const char *const frontend_console_names[CONSOLE_COUNT] = {
-    "log", "info", "debug", "warn", "error"};
+const char *const frontend_console_names[CONSOLE_COUNT] = {"log", "info", "debug",
+                                                           "warn", "error"};
 
 static int literal_member(Node *, const char *);
 
@@ -31,9 +31,26 @@ static int console_method(Node *member) {
   return -1;
 }
 
+/* Prove the value without consulting type annotations: binding runs before
+ * checking, and a string assertion must not change console formatting. */
+static int console_string(Node *value) {
+  value = frontend_reference(value);
+  if (!value) {
+    return 0;
+  }
+  if (value->kind == N_STRING) {
+    return 1;
+  }
+  if (value->kind == N_BINARY && !strcmp(value->text, "+")) {
+    return console_string(value->a) || console_string(value->b);
+  }
+  return value->kind == N_CONDITIONAL && console_string(value->b) &&
+         console_string(value->c);
+}
+
 int frontend_console_line(Node *call) {
   if (!call || call->kind != N_CALL || (call->flags & (F_CONSTRUCT | F_OPTIONAL)) ||
-      !call->items || call->items->next || call->items->kind != N_STRING ||
+      !call->items || call->items->next || !console_string(call->items) ||
       (call->items->flags & F_SPREAD)) {
     return 0;
   }
@@ -48,7 +65,8 @@ int frontend_console_line(Node *call) {
   return s && s->builtin == -2 && !strcmp(s->name, "console");
 }
 
-static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent, Node *outer) {
+static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
+                              Node *outer) {
   Symbol *resolved = frontend_resolve(symbol);
   if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
     m->needs_javascript_math = 1;
@@ -89,7 +107,8 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent, Nod
  * and a local globalThis must not select the compatibility module. Resolve before
  * web-script name rewriting.
  */
-static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n, Node *parent, Node *outer) {
+static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n,
+                                 Node *parent, Node *outer) {
   Node *base = frontend_reference(n->a);
   const char *key =
       n->kind == N_GET ? n->text

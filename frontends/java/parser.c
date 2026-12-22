@@ -2077,10 +2077,18 @@ static void statement_body(Java *j) {
           strcmp(caught, "ClassNotFoundException") &&
           strcmp(caught, "ClassCastException") &&
           strcmp(caught, "NullPointerException") &&
-          strcmp(caught, "NegativeArraySizeException")) {
+          strcmp(caught, "NegativeArraySizeException") &&
+          strcmp(caught, "StackOverflowError")) {
         error(j, "unsupported exception type");
       }
-      if (!strcmp(caught, "ReflectiveOperationException")) {
+      if (!strcmp(caught, "StackOverflowError")) {
+        /* The engine throws this one, with its own text. */
+        write_word(j,
+                   format(j,
+                          "if ((%s as Error).message !== "
+                          "'stack overflow (function call depth exceeded)') throw %s;",
+                          variable, variable));
+      } else if (!strcmp(caught, "ReflectiveOperationException")) {
         write_word(j,
                    format(j,
                           "if ((%s as Error).message !== 'IllegalAccessException' && "

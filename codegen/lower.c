@@ -2718,7 +2718,7 @@ static uint32_t expression(Function *f, Node *n) {
   }
   case N_CALL: {
     if (f->module->console_text_only && frontend_console_line(n)) {
-      /* One literal string is already the formatted line, even with %
+      /* One guaranteed string is already the formatted line, even with %
        * directives. The ZX stdout line operation sees only that string. */
       uint32_t output_line = TEMP(f, BUILTIN, 0);
       uint32_t line = expression(f, n->items);

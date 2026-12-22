@@ -274,6 +274,10 @@ typedef struct {
      chunks link none: the program that loads them already opened all. */
   SourceModule *families[LUA_FAMILY_COUNT];
   Symbol *family_opens[LUA_FAMILY_COUNT];
+  Symbol *family_install[LUA_FAMILY_COUNT];
+  Symbol *family_members[LUA_FAMILY_COUNT][LUA_BASE_LIMIT];
+  const char *family_names[LUA_FAMILY_COUNT][LUA_BASE_LIMIT];
+  size_t family_count[LUA_FAMILY_COUNT];
 } LuaModule;
 
 LuaModule *lua_parse_file(Frontend *, SourceModule *);

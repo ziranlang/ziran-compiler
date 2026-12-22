@@ -1,6 +1,7 @@
 #include "json.h"
 #include "../codegen/native/native_emit.h"
 #include "providers.h"
+#include "windows_program.h"
 #include "../core/frontend.h"
 #include "../../zx/opcodes.h"
 #include "../../zx/sha256.h"
@@ -602,7 +603,7 @@ void driver_ui_core_sources(Driver *d, ZxValue sources) {
   }
 }
 
-void driver_ui_sources(Driver *d) {
+void driver_ui_sources(Driver *d, int data) {
   driver_ui_core_sources(d, zx_void());
   /* React's native document provider uses the renderer's script-free parser. */
   static const char *const html[] = {"src/ui/html/attributes.c",
@@ -616,7 +617,11 @@ void driver_ui_sources(Driver *d) {
     driver_argument(d, driver_path(d, d->root, html[i]));
   }
   driver_argument(d, driver_path(d, d->root, "src/platform/posix/zx_data.c"));
-  driver_argument(d, driver_path(d, d->root, "src/platform/posix/data.c"));
+  if (data) {
+    driver_argument(d, driver_path(d, d->root, "src/platform/posix/data.c"));
+  } else {
+    driver_argument(d, "-DZIRAN_NO_SCALAR_DATA");
+  }
 }
 
 void driver_ui_libraries(Driver *d, Driver *link) {
@@ -778,8 +783,12 @@ void driver_native(Driver *d, const char *target, const char *output,
   driver_argument(d, cc && *cc ? cc : d->windows ? "x86_64-w64-mingw32-gcc" : "cc");
 #endif
   if (d->windows) {
+#ifdef _WIN32
+    /* MinGW packages on Linux come with static libraries for one C runtime only. */
     driver_argument(d, "-mcrtdll=ucrt");
+#endif
     driver_argument(d, "-DWIN32_LEAN_AND_MEAN");
+    driver_windows_headers(d);
   }
   static const char *const flags[] = {"-std=gnu11",     "-O2", "-Wall", "-Wextra",
                                       "-DZIRAN_NATIVE", NULL};
@@ -817,7 +826,11 @@ void driver_native(Driver *d, const char *target, const char *output,
                                  d->windows ? "src/platform/windows/host.c"
                                             : "src/platform/posix/host.c"));
   const char *services = driver_path(d, scratch, "services.h");
+  size_t before_services = d->count;
   int ui_service = driver_services(d, target, services, 1);
+  /* Services and native modules can use the data store without the program
+     reading or writing data itself. */
+  int data = !d->windows || d->count != before_services || driver_scalar_data(p);
   /* A selected JSON native provider may already supply the shared host codec.
      Otherwise the executable host links the SDK module, outside libzx.a. */
   int json_host = 0;
@@ -836,7 +849,7 @@ void driver_native(Driver *d, const char *target, const char *output,
   int ui_host = p->view >= 0 || ui_service || driver_native_ui_host(d, target);
   if (ui_host) {
     driver_argument(d, "-DZIRAN_UI_HOST");
-    driver_ui_sources(d);
+    driver_ui_sources(d, data);
   }
   if (p->view >= 0 || ui_service) {
     unsigned features = compiler_ui_features(p);
@@ -862,29 +875,16 @@ void driver_native(Driver *d, const char *target, const char *output,
         zx_error("the Windows target does not yet provide the AVIF or 3D UI "
                  "providers");
       }
-      driver_argument(d, "-lEGL");
-      driver_argument(d, "-lGLESv2");
-      driver_argument(d, "-lshell32");
-      driver_argument(d, "-limm32");
-      driver_argument(d, "-lsqlite3");
-      driver_argument(d, "-ld2d1");
-      driver_argument(d, "-lwindowscodecs");
-      driver_argument(d, "-lole32");
+      driver_windows_libraries(d, data);
     } else {
-      static const char *const x11[] = {"src/platform/x11/text.c",
-                                        "src/platform/x11/text_field.c",
-                                        "src/platform/x11/platform.c",
-                                        "src/platform/x11/clipboard.c",
-                                        "src/platform/x11/gpu.c",
-                                        "src/platform/x11/gpu_view.c",
-                                        "src/platform/x11/gpu_capture.c",
-                                        "src/platform/x11/gpu_text.c",
-                                        "src/platform/gpu/scene.c",
-                                        "src/platform/gpu/pace.c",
-                                        "src/platform/gpu/renderer.c",
-                                        "src/platform/gpu/three_snapshot.c",
-                                        "src/runtime/threading.c",
-                                        NULL};
+      static const char *const x11[] = {
+          "src/platform/x11/text.c",        "src/platform/x11/text_field.c",
+          "src/platform/x11/platform.c",    "src/platform/x11/clipboard.c",
+          "src/platform/x11/gpu.c",         "src/platform/x11/gpu_view.c",
+          "src/platform/x11/gpu_capture.c", "src/platform/x11/gpu_text.c",
+          "src/platform/gpu/scene.c",       "src/platform/gpu/pace.c",
+          "src/platform/gpu/renderer.c",    "src/platform/gpu/three_snapshot.c",
+          "src/runtime/threading.c",        NULL};
       for (size_t i = 0; x11[i]; i++) {
         driver_argument(d, driver_path(d, d->root, x11[i]));
       }
@@ -940,7 +940,13 @@ void driver_native(Driver *d, const char *target, const char *output,
       driver_argument(d, source_text(&d->arena, flag, strlen(flag)));
       free(flag);
     }
-    if (d->windowed) {
+    /* Without a provider's libraries nothing needs the toolchain's own DLLs. */
+    if (d->windows_libraries.type != ZX_ARRAY && d->library_paths.type != ZX_ARRAY) {
+      driver_argument(d, "-static");
+    }
+    /* Only some MinGW compilers add this library themselves. */
+    driver_argument(d, "-lwinpthread");
+    if (d->windowed || p->view >= 0 || ui_service) {
       driver_argument(d, "-mwindows");
     }
   }
@@ -953,6 +959,11 @@ void driver_native(Driver *d, const char *target, const char *output,
 #else
   native_compile(d, scratch, services);
 #endif
+  if (d->windows) {
+    char *directory = source_text(&d->arena, output, strlen(output));
+    host_parent(directory);
+    driver_windows_dlls(d, executable, directory);
+  }
   /* Link in the build cache, then publish through the UTF-8 host interface.
    * External linkers need not understand the destination's path encoding,
    * and a failed link must leave the previous executable intact. */

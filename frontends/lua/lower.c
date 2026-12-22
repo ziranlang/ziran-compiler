@@ -1648,6 +1648,18 @@ static void finish_function(Emit *e) {
   }
 }
 
+/* Varargs belong to the current function; a nested function has its own
+ * list. Accepting arguments alone does not require a result-pack adapter. */
+static int uses_varargs(const LuaNode *node) {
+  for (; node; node = node->next) {
+    if (node->kind == LUA_VARARG || uses_varargs(node->a) || uses_varargs(node->b) ||
+        uses_varargs(node->c) || uses_varargs(node->d) || uses_varargs(node->list)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void prologue(Emit *e) {
   uint32_t index = 0;
   for (LuaVar *param = e->source->params; param; param = param->next, index++) {
@@ -1659,7 +1671,7 @@ static void prologue(Emit *e) {
       debug_local(e, param);
     }
   }
-  if (e->source->vararg) {
+  if (e->source->vararg && uses_varargs(e->source->body)) {
     uint32_t raw = TEMP(e, VARARGS, (uint32_t)e->source->nparams);
     e->varargs = TEMP(e, CALL, entry(e, LUA_LIB_PACK), raw);
   }
@@ -1751,7 +1763,11 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
   if (runtime_chunk) {
     e.environment = provided;
   } else if (lua->closed_environment) {
-    e.environment = TEMP(&e, CALL, entry(&e, LUA_LIB_TABLE), number(&e, 0));
+    /* Without globals, calls, functions or string indexing, nothing can
+     * observe an environment. Do not root the general table constructor. */
+    e.environment = lua->needs_string
+                        ? TEMP(&e, CALL, entry(&e, LUA_LIB_TABLE), number(&e, 0))
+                        : nil(&e);
   } else {
     uint32_t base = (uint32_t)lua->families[LUA_FAMILY_BASE]->index;
     e.environment =
@@ -1783,6 +1799,17 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
       uint32_t open = TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
                            (uint32_t)lua->family_opens[k]->slot);
       TEMP(&e, CALL, open, e.environment, provided);
+      if (lua->family_install[k]) {
+        uint32_t install = TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
+                                (uint32_t)lua->family_install[k]->slot);
+        for (size_t n = 0; n < lua->family_count[k]; n++) {
+          const char *name = lua->family_names[k][n];
+          uint32_t function = TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
+                                   (uint32_t)lua->family_members[k][n]->slot);
+          TEMP(&e, CALL, install, e.environment, provided,
+               string(&e, name, strlen(name)), function);
+        }
+      }
     }
   }
   /* Host modules call these ziran/lua exports by name: reading each slot

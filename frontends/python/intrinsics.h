@@ -226,6 +226,10 @@ static const struct {
     {"$chain",
      "function $chain(e, explicit = false) {\n"
      "  if (e == null || typeof e !== 'object') return e;\n"
+     "  // The engine throws its own error for a call that is too deep.\n"
+     "  if (e.message === 'stack overflow (function call depth exceeded)' &&\n"
+     "      e instanceof RangeError)\n"
+     "    e = $errors.types.RecursionError('maximum recursion depth exceeded');\n"
      "  if (e.__cause__ === undefined) e.__cause__ = null;\n"
      "  if (e.__suppress_context__ === undefined) e.__suppress_context__ = false;\n"
      "  if (e.__context__ === undefined) e.__context__ = null;\n"

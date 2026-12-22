@@ -22,7 +22,8 @@ int driver_scalar_data(const ZxProgram *);
 int driver_uses_html(const ZxProgram *);
 const char *driver_windows_clipboard_source(const char *initializer);
 void driver_ui_core_sources(Driver *, ZxValue sources);
-void driver_ui_sources(Driver *);
+/* Sources of the shared UI; without DATA, the program links no SQLite store. */
+void driver_ui_sources(Driver *, int data);
 void driver_ui_libraries(Driver *compile, Driver *link);
 int driver_web(Driver *, const char *output);
 void driver_package_flags(Driver *, char *);
