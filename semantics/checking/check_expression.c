@@ -3130,6 +3130,9 @@ static int unique_symbol_key(Node *key) {
 }
 
 static Type *call(Check *c, Node *n, Type *context) {
+  if (frontend_asset_require(c->frontend, c->scope, n)) {
+    return n->type;
+  }
   if (n->a->kind == N_NAME && (n->a->flags & F_INVALID_SUPER)) {
     return check_invalid_call(c, n);
   }

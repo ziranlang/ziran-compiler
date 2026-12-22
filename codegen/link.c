@@ -615,22 +615,69 @@ static void external_module(Link *link, uint32_t index) {
 }
 
 /* Share identical named C helper bodies while retaining a separate closure
- * in each module. Never coalesce initializers or module-dependent code. */
-static int same_body(const ZxFunction *a, const ZxFunction *b) {
+ * in each module. Direct callees must themselves have equivalent bodies:
+ * comparing their unit-local IDs would retain every copy of a header helper.
+ * A bounded proof conservatively leaves recursive or very deep chains alone.
+ * Never coalesce initializers or module-dependent code. */
+typedef struct BodyPair {
+  uint32_t left, right;
+  struct BodyPair *next;
+} BodyPair;
+
+typedef struct {
+  Link *link;
+  BodyPair **buckets;
+  uint32_t count;
+} BodyProof;
+
+static int same_body(BodyProof *proof, const ZxFunction *a, const ZxFunction *b,
+                     unsigned depth) {
+  const Link *link = proof->link;
+  if (!depth || a->name != b->name) {
+    return 0;
+  }
   if (a->length != b->length || a->arity != b->arity || a->result != b->result ||
       a->locals != b->locals || a->registers != b->registers ||
       a->captures != b->captures || a->source_line != b->source_line ||
       (a->arity && memcmp(a->parameters, b->parameters, a->arity))) {
     return 0;
   }
+  uint32_t left_id = (uint32_t)(a - link->program->functions);
+  uint32_t right_id = (uint32_t)(b - link->program->functions);
+  uint32_t bucket = (left_id * 16777619u ^ right_id) % proof->count;
+  for (BodyPair *pair = proof->buckets[bucket]; pair; pair = pair->next) {
+    if (pair->left == left_id && pair->right == right_id) {
+      return 1;
+    }
+  }
   for (uint32_t i = 0; i < a->length; i++) {
     ZxInstruction x = a->code[i], y = b->code[i];
     if (x.op == ZX_OP_GLOBAL_GET || x.op == ZX_OP_GLOBAL_SET || x.op == ZX_OP_CLOSURE ||
-        x.op == ZX_OP_DIRECT || x.op != y.op || x.count != y.count ||
-        (x.count && memcmp(x.args, y.args, x.count * sizeof *x.args))) {
+        x.op != y.op || x.count != y.count) {
       return 0;
     }
+    for (uint32_t j = 0; j < x.count; j++) {
+      if (x.args[j] == y.args[j]) {
+        continue;
+      }
+      if (x.op != ZX_OP_DIRECT || j != 1 ||
+          x.args[j] >= link->program->function_count ||
+          y.args[j] >= link->program->function_count) {
+        return 0;
+      }
+      const ZxFunction *left = &link->program->functions[x.args[j]];
+      const ZxFunction *right = &link->program->functions[y.args[j]];
+      if (!link->modules[left->module].c || !link->modules[right->module].c ||
+          !same_body(proof, left, right, depth - 1)) {
+        return 0;
+      }
+    }
   }
+  /* Remember successful subproofs so a shared helper DAG is walked once,
+   * rather than expanding every repeated direct-call path. */
+  BodyPair *pair = source_alloc(&link->frontend->arena, sizeof *pair);
+  *pair = (BodyPair){left_id, right_id, proof->buckets[bucket]};
+  proof->buckets[bucket] = pair;
   return 1;
 }
 
@@ -892,6 +939,31 @@ static void compact(Link *link, int library) {
   Arena *arena = &link->frontend->arena;
   IndexMap modules = index_map(arena, p->module_count);
   IndexMap functions = index_map(arena, p->function_count);
+  /* Prove sharing before compaction overwrites original function IDs. */
+  uint32_t *shared = source_alloc(arena, p->function_count * sizeof *shared);
+  uint32_t *bodies = source_alloc(arena, p->string_count * sizeof *bodies);
+  uint32_t *next_body = source_alloc(arena, p->function_count * sizeof *next_body);
+  BodyProof proof = {link,
+                     source_alloc(arena, p->function_count * sizeof *proof.buckets),
+                     p->function_count};
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    ZxFunction *fn = &p->functions[i];
+    shared[i] = i;
+    if (!link->live[i] || library || link->external || !link->modules[fn->module].c ||
+        p->modules[fn->module].init == i) {
+      continue;
+    }
+    uint32_t body = bodies[fn->name];
+    while (body && !same_body(&proof, &p->functions[body - 1], fn, 32)) {
+      body = next_body[body - 1];
+    }
+    if (body) {
+      shared[i] = body - 1;
+    } else {
+      next_body[i] = bodies[fn->name];
+      bodies[fn->name] = i + 1;
+    }
+  }
   uint32_t nm = 0, nf = 0;
   const uint32_t *order = initialization_order(link);
   ZxModule *ordered = source_alloc(arena, p->module_count * sizeof *ordered);
@@ -925,7 +997,6 @@ static void compact(Link *link, int library) {
   memcpy(p->modules, ordered, nm * sizeof *ordered);
   p->root = linked_index(modules, p->root);
   p->module_count = nm;
-  uint32_t *bodies = source_alloc(arena, p->string_count * sizeof *bodies);
   for (uint32_t i = 0; i < p->function_count; i++) {
     ZxFunction *fn = &p->functions[i];
     if (!link->live[i]) {
@@ -935,15 +1006,10 @@ static void compact(Link *link, int library) {
     if (link->omitted[i]) {
       trim_init(arena, fn, link->omitted[i]);
     }
-    if (!library && !link->external && link->modules[fn->module].c &&
-        p->modules[linked_index(modules, fn->module)].init != i) {
-      uint32_t body = bodies[fn->name];
-      if (body && same_body(&p->functions[body - 1], fn)) {
-        functions.items[i] = body - 1;
-        zx_dispose_function(fn);
-        continue;
-      }
-      bodies[fn->name] = nf + 1;
+    if (shared[i] != i) {
+      functions.items[i] = linked_index(functions, shared[i]);
+      zx_dispose_function(fn);
+      continue;
     }
     functions.items[i] = nf;
     p->functions[nf++] = *fn;

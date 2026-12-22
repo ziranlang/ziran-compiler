@@ -793,9 +793,6 @@ static const char *prepare_runner(Driver *d, int *discover, HostProviders *provi
   (void)discover;
 #ifdef _WIN32
   d->windows = 1;
-  if (d->runtime->program.view >= 0) {
-    zx_error("the Windows runner has no graphical host");
-  }
   driver_host_providers(d, providers);
   const char *name = "ziran-run.exe";
 #else

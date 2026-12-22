@@ -564,6 +564,11 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
   return path;
 }
 
+const char *frontend_asset_path(Frontend *f, Node *node, const char *name) {
+  SourceModule from = {.path = node->source->path};
+  return resolve_path(f, &from, node, name, 0);
+}
+
 static int pattern_matches(const char *pattern, const char *name) {
   const char *star = strchr(pattern, '*');
   if (!star) {
@@ -1990,8 +1995,9 @@ imports:
         source_error(n->source, n->start, "incompatible resource import %s", n->text);
       }
       int resource = text || stylesheet || binary;
-      const char *target = m->script ? frontend_script_path(f, m, n)
-                                     : resolve_path(f, m, n, name, !resource);
+      const char *target = m->script  ? frontend_script_path(f, m, n)
+                           : resource ? frontend_asset_path(f, n, name)
+                                      : resolve_path(f, m, n, name, 1);
       if (!target) {
         continue;
       }
