@@ -106,6 +106,7 @@ int frontend_javascript_source(const Source *);
 int frontend_relative_script(const char *);
 int frontend_javascript(SourceModule *);
 void frontend_check(Frontend *, SourceModule *);
+unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);
 void frontend_declare_type_parameters(Frontend *, Scope *, Node *);
 Type *frontend_type(Frontend *, Scope *, Node *);

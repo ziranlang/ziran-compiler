@@ -6,6 +6,7 @@
 #include "../core/frontend.h"
 #include "../core/methods.h"
 #include "../driver/web/resource_mime.h"
+#include "../frontends/c99/c99.h"
 #include "../frontends/lua/lua.h"
 #include "../frontends/typescript/namespace.h"
 #include "../frontends/typescript/parser.h"
@@ -149,11 +150,11 @@ static int chain_optional(Node *n) {
 /* Whether VALUE is null or undefined, by identity: no language's rules for
  * equality take part. */
 static uint32_t is_nothing(Function *f, uint32_t value) {
-  uint32_t null = TEMP(f, NULL), result = TEMP(f, BINARY, 6, value, null);
+  uint32_t null = TEMP(f, NULL), result = TEMP(f, ARITH, 6, value, null);
   uint32_t other = EMIT(f, BRANCH, result, 0), end = EMIT(f, JUMP, 0);
   output(f)->code[other].args[1] = output(f)->length;
   uint32_t absent = undefined(f);
-  EMIT(f, MOVE, result, TEMP(f, BINARY, 6, value, absent));
+  EMIT(f, MOVE, result, TEMP(f, ARITH, 6, value, absent));
   output(f)->code[end].args[0] = output(f)->length;
   return result;
 }
@@ -166,14 +167,14 @@ typedef struct {
 
 /* Jumps to the chain end when base is null or undefined. */
 static void chain_guard(Function *f, uint32_t base, Chain *chain) {
-  uint32_t null = TEMP(f, NULL), a = TEMP(f, BINARY, 6, base, null);
+  uint32_t null = TEMP(f, NULL), a = TEMP(f, ARITH, 6, base, null);
   uint32_t first = EMIT(f, BRANCH, a, 0);
   /* Fallthrough: base is null. */
   EMIT(f, MOVE, chain->out, chain->deletion ? TEMP(f, BOOLEAN, 1) : undefined(f));
   push(&chain->jumps, EMIT(f, JUMP, 0));
   output(f)->code[first].args[1] = output(f)->length;
   /* Base is not null; check undefined. */
-  uint32_t absent = undefined(f), b = TEMP(f, BINARY, 6, base, absent);
+  uint32_t absent = undefined(f), b = TEMP(f, ARITH, 6, base, absent);
   uint32_t second = EMIT(f, BRANCH, b, 0);
   /* Fallthrough: base is undefined. */
   EMIT(f, MOVE, chain->out, chain->deletion ? TEMP(f, BOOLEAN, 1) : undefined(f));
@@ -253,7 +254,7 @@ static uint32_t constructor_value(Function *f, Symbol *ctor, uint32_t value) {
      * provided by the module's compiled factory. */
     uint32_t pair = TEMP(f, GLOBAL_GET, ctor->module->index, ctor->slot);
     uint32_t original = TEMP(f, GET, pair, number(f, 0));
-    uint32_t intrinsic = TEMP(f, BINARY, 6, original, value);
+    uint32_t intrinsic = TEMP(f, ARITH, 6, original, value);
     uint32_t changed = EMIT(f, BRANCH, intrinsic, 0);
     EMIT(f, MOVE, value, TEMP(f, GET, pair, number(f, 1)));
     output(f)->code[changed].args[1] = output(f)->length;
@@ -275,50 +276,102 @@ static Node *private_lookup(Node *member) {
  * without undefined even when the read misses. */
 static int signature_kind(Type *type);
 
-static uint32_t declared_read(Function *f, Node *member, uint32_t value) {
-  if (frontend_javascript(f->module) || (member->flags & F_OPTIONAL)) {
-    return value;
+static Type *declared_member(Node *member) {
+  /* An indexed read on a declared array stays dynamic: TypeScript's
+     noUncheckedIndexedAccess is off, so the element type lies about
+     out-of-range reads, which return undefined. */
+  if (member->kind != N_GET || (member->flags & F_OPTIONAL)) {
+    return NULL;
   }
   Type *type = NULL;
   int optional = 0;
-  if (member->kind == N_GET) {
-    if (member->symbol && member->symbol->declaration &&
-        member->symbol->declaration->annotation && member->symbol->type) {
-      type = member->symbol->type;
-      optional = member->symbol->optional;
-    }
-    if (!type && member->text) {
-      /* A plain interface read resolves through the receiver's declared
-         shape: the field list carries each member's declaration. */
-      Type *shape = member->a ? member->a->type : NULL;
-      if (shape && shape->kind == ZX_OBJECT && shape->properties) {
-        for (Symbol *field = shape->properties; field; field = field->next) {
-          if (!strcmp(field->name, member->text)) {
-            if (field->declaration && field->declaration->annotation && field->type) {
-              type = field->type;
-              optional = field->optional;
-            }
-            break;
+  if (member->symbol && member->symbol->declaration &&
+      member->symbol->declaration->annotation && member->symbol->type) {
+    type = member->symbol->type;
+    optional = member->symbol->optional;
+  }
+  if (!type && member->text) {
+    /* A plain interface read resolves through the receiver's declared
+       shape: the field list carries each member's declaration. */
+    Type *shape = member->a ? member->a->type : NULL;
+    if (shape && shape->kind == ZX_OBJECT && shape->properties) {
+      for (Symbol *field = shape->properties; field; field = field->next) {
+        if (!strcmp(field->name, member->text)) {
+          if (field->declaration && field->declaration->annotation && field->type) {
+            type = field->type;
+            optional = field->optional;
           }
+          break;
         }
       }
     }
-  } else if (member->kind == N_INDEX) {
-    /* An indexed read on a declared array stays dynamic: TypeScript's
-       noUncheckedIndexedAccess is off, so the element type lies about
-       out-of-range reads, which return undefined. */
-    return value;
   }
   /* Optionality lives on the field's symbol, not on its type; a declared
      optional read may legally miss, so it stays dynamic. */
-  if (!type || type->optional || optional) {
-    return value;
-  }
-  int kind = signature_kind(type);
+  return type && !type->optional && !optional ? type : NULL;
+}
+
+static uint32_t declared_read(Function *f, Node *member, uint32_t value) {
+  Type *type = frontend_javascript(f->module) ? NULL : declared_member(member);
+  int kind = type ? signature_kind(type) : TYPE_UNKNOWN;
   if (kind == ZX_NUMBER) {
     return TEMP(f, TYPED_UNBOX, ZX01_F64, value);
   }
   return kind == ZX_BOOLEAN ? TEMP(f, TYPED_UNBOX, ZX01_BOOL, value) : value;
+}
+
+static void mark_writes(Node *);
+#include "operand_kinds.h"
+
+/* The function of the ECMAScript modules with the rule's operation. */
+static uint32_t rule_function(Function *f, OperandRule rule) {
+  SourceModule *module = rule.rules == RULES_OPERANDS ? f->frontend->operand_rules
+                                                      : f->frontend->operator_rules;
+  int index = module ? c99_function_index(module->c99, rule.name) : -1;
+  if (index < 0) {
+    source_error(&f->module->source, 0, "no linked ECMAScript operator '%s'",
+                 rule.name);
+  }
+  return (uint32_t)index;
+}
+
+static OperandRule operator_rule(Function *f, Node *n) {
+  return ecmascript_operators(f->module) ? node_rule(f->module, n) : (OperandRule){0};
+}
+
+/* The operator ID of N on two values. */
+static uint32_t binary_value(Function *f, Node *n, int id, uint32_t a, uint32_t b) {
+  OperandRule rule = operator_rule(f, n);
+  if (id > 18) {
+    uint32_t same;
+    if (rule.rules) {
+      same = TEMP(f, CALL, TEMP(f, CLOSURE, rule_function(f, rule)), a, b);
+    } else if (expression_kinds(f->module, n->a) == K_NOTHING) {
+      same = is_nothing(f, b);
+    } else if (expression_kinds(f->module, n->b) == K_NOTHING) {
+      same = is_nothing(f, a);
+    } else {
+      return TEMP(f, ARITH, id == 19 ? 6 : 7, a, b);
+    }
+    return id == 19 ? same : TEMP(f, UNARY, 0, same);
+  }
+  if (!id && !rule.rules && ecmascript_operators(f->module)) {
+    unsigned x = operand_kinds(f->module, n, n->a);
+    unsigned y = expression_kinds(f->module, n->b);
+    if (x != y) {
+      uint32_t text = TEMP(f, BUILTIN, ZX_BUILTIN_STRING);
+      uint32_t converted = TEMP(f, CALL, text, x == K_STRING ? b : a);
+      return x == K_STRING ? TEMP(f, ARITH, 0, a, converted)
+                           : TEMP(f, ARITH, 0, converted, b);
+    }
+  }
+  if (id == 5 && rule.rules && !path_ends(f->module, ".py")) {
+    /* The runner's own power is IEEE 754's, as in Python. ECMAScript's differs for
+       a base of 1. */
+    return TEMP(f, CALL, TEMP(f, CLOSURE, rule_function(f, rule)), a, b);
+  }
+  return rule.rules ? TEMP(f, ARITH, (uint32_t)id, a, b, rule_function(f, rule))
+                    : TEMP(f, ARITH, (uint32_t)id, a, b);
 }
 
 /* Mixed-language table access calls the explicit compatibility module.
@@ -341,8 +394,14 @@ static uint32_t property_read(Function *f, uint32_t object, uint32_t key, int ha
     done = EMIT(f, JUMP, 0);
     output(f)->code[ordinary].args[1] = output(f)->length;
   }
-  uint32_t value =
-      has ? TEMP(f, BINARY, binary_id("in"), key, object) : TEMP(f, GET, object, key);
+  uint32_t value;
+  if (has) {
+    uint32_t found =
+        TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_HAS), object, key);
+    value = TEMP(f, UNARY, 0, TEMP(f, UNARY, 0, found));
+  } else {
+    value = TEMP(f, GET, object, key);
+  }
   if (!f->lua_library) {
     return value;
   }
@@ -1420,15 +1479,15 @@ static void transfer(Function *f, Loop *target, int is_break) {
 }
 
 static void try_dispatch(Function *f, uint32_t tag, uint32_t value) {
-  uint32_t c = TEMP(f, BINARY, 6, tag, number(f, 1)), skip = EMIT(f, BRANCH, c, 0);
+  uint32_t c = TEMP(f, ARITH, 6, tag, number(f, 1)), skip = EMIT(f, BRANCH, c, 0);
   EMIT(f, THROW, value);
   output(f)->code[skip].args[1] = output(f)->length;
-  c = TEMP(f, BINARY, 6, tag, number(f, 2));
+  c = TEMP(f, ARITH, 6, tag, number(f, 2));
   skip = EMIT(f, BRANCH, c, 0);
   EMIT(f, RETURN, f->tries > 0 ? protocol(f, 2, value) : value);
   output(f)->code[skip].args[1] = output(f)->length;
   for (int action = 3; action <= 4; action++) {
-    c = TEMP(f, BINARY, 6, tag, number(f, action));
+    c = TEMP(f, ARITH, 6, tag, number(f, action));
     skip = EMIT(f, BRANCH, c, 0);
     Loop *nearest = control_target(f, action == 3, NULL);
     for (Loop *target = f->loop; target; target = target->parent) {
@@ -1436,7 +1495,7 @@ static void try_dispatch(Function *f, uint32_t tag, uint32_t value) {
         continue;
       }
       uint32_t match =
-          TEMP(f, BINARY, 6, value, string(f, target->label ? target->label : ""));
+          TEMP(f, ARITH, 6, value, string(f, target->label ? target->label : ""));
       uint32_t next = EMIT(f, BRANCH, match, 0);
       transfer(f, target, action == 3);
       output(f)->code[next].args[1] = output(f)->length;
@@ -1733,9 +1792,9 @@ static uint32_t thunk(Function *f, Node *node) {
 
 /* An object pattern that reads no property still rejects null and undefined. */
 static void require_object_coercible(Function *f, uint32_t value) {
-  uint32_t nonnull = TEMP(f, BINARY, binary_id("!=="), value, TEMP(f, NULL));
+  uint32_t nonnull = TEMP(f, ARITH, binary_id("!=="), value, TEMP(f, NULL));
   uint32_t missing = EMIT(f, BRANCH, nonnull, 0);
-  uint32_t absent = TEMP(f, BINARY, binary_id("==="), value, undefined(f));
+  uint32_t absent = TEMP(f, ARITH, binary_id("==="), value, undefined(f));
   uint32_t valid = EMIT(f, BRANCH, absent, 0);
   output(f)->code[missing].args[1] = output(f)->length;
   uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
@@ -1760,14 +1819,14 @@ static uint32_t object_rest(Function *f, Node *pattern, uint32_t value,
   uint32_t describe = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
   uint32_t define = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE);
   uint32_t top = output(f)->length;
-  uint32_t more = TEMP(f, BINARY, binary_id("<"), index, length);
+  uint32_t more = TEMP(f, ARITH, binary_id("<"), index, length);
   uint32_t done = EMIT(f, BRANCH, more, 0);
   uint32_t key = TEMP(f, GET, keys, index);
   Words skip = {0};
   size_t entry = 0;
   for (Node *b = pattern->items; b && !(b->flags & F_REST); b = b->next, entry++) {
     uint32_t name = b->c ? computed[entry] : string(f, b->text);
-    uint32_t different = TEMP(f, BINARY, binary_id("!=="), key, name);
+    uint32_t different = TEMP(f, ARITH, binary_id("!=="), key, name);
     push(&skip, EMIT(f, BRANCH, different, 0));
   }
   uint32_t descriptor = TEMP(f, CALL, describe, source, key);
@@ -1784,7 +1843,7 @@ static uint32_t object_rest(Function *f, Node *pattern, uint32_t value,
     output(f)->code[skip.data[i]].args[1] = output(f)->length;
   }
   free(skip.data);
-  uint32_t next = TEMP(f, BINARY, binary_id("+"), index, one);
+  uint32_t next = TEMP(f, ARITH, binary_id("+"), index, one);
   EMIT(f, MOVE, index, next);
   EMIT(f, JUMP, top);
   output(f)->code[done].args[1] = output(f)->length;
@@ -1810,8 +1869,7 @@ static void initialize_lexical(Function *f, Symbol *s, Node *node, uint32_t valu
  * properties may be read. Object(x) preserves exactly the object values. */
 static void iterator_object(Function *f, uint32_t value) {
   uint32_t box = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT);
-  uint32_t invalid =
-      TEMP(f, BINARY, binary_id("!=="), value, TEMP(f, CALL, box, value));
+  uint32_t invalid = TEMP(f, ARITH, binary_id("!=="), value, TEMP(f, CALL, box, value));
   uint32_t valid = EMIT(f, BRANCH, invalid, 0);
   uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
   EMIT(f, THROW,
@@ -2078,7 +2136,7 @@ static void bind_items(Function *f, Node *p, uint32_t value, BindMode mode) {
       continue;
     }
     if (b->b) {
-      uint32_t absent = undefined(f), condition = TEMP(f, BINARY, 6, item, absent),
+      uint32_t absent = undefined(f), condition = TEMP(f, ARITH, 6, item, absent),
                skip = EMIT(f, BRANCH, condition, 0);
       uint32_t initial = named_value(f, b->b, binding_name(b->a));
       EMIT(f, MOVE, item, initial);
@@ -2159,7 +2217,7 @@ static uint32_t generator_instance(Function *f, Node *at, uint32_t instance) {
   uint32_t prototype = TEMP(f, GET, self, string(f, "prototype"));
   uint32_t box = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT);
   uint32_t primitive =
-      TEMP(f, BINARY, binary_id("!=="), TEMP(f, CALL, box, prototype), prototype);
+      TEMP(f, ARITH, binary_id("!=="), TEMP(f, CALL, box, prototype), prototype);
   uint32_t ready = EMIT(f, BRANCH, primitive, 0);
   uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
   EMIT(f, MOVE, prototype, TEMP(f, CALL, get, string(f, f->generator->name)));
@@ -2284,7 +2342,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     }
     if (p->b) {
       uint32_t absent = undefined(&child),
-               condition = TEMP(&child, BINARY, 6, value, absent),
+               condition = TEMP(&child, ARITH, 6, value, absent),
                skip = EMIT(&child, BRANCH, condition, 0);
       /* JavaScript module construction supplies new.target via Reflect.construct.
        * Reject ordinary calls before evaluating user parameter defaults. */
@@ -2844,23 +2902,31 @@ static uint32_t integer_array(Function *f, Node *items, size_t count) {
   uint32_t result = temporary(f, ZX_OP_ARRAY, NULL, 0);
   uint32_t index = number(f, 0), end = number(f, count), one = number(f, 1);
   uint32_t top = output(f)->length;
-  uint32_t more = TEMP(f, BINARY, 8, index, end);
+  uint32_t more = TEMP(f, ARITH, 8, index, end);
   uint32_t done = EMIT(f, BRANCH, more, 0);
   uint32_t value =
       TEMP(f, METHOD, data, frontend_name(f->frontend, "charCodeAt"), index);
   EMIT(f, SET, result, index, value);
-  uint32_t next = TEMP(f, BINARY, 0, index, one);
+  uint32_t next = TEMP(f, ARITH, 0, index, one);
   EMIT(f, MOVE, index, next);
   EMIT(f, JUMP, top);
   output(f)->code[done].args[1] = output(f)->length;
   return result;
 }
 
+/* A BigInt grows by a BigInt. ONE holds the step, a number until then. */
+static void bigint_unit(Function *f, uint32_t value, uint32_t one) {
+  uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
+  uint32_t skip = EMIT(f, BRANCH, TEMP(f, ARITH, 6, kind, string(f, "bigint")), 0);
+  EMIT(f, MOVE, one, TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_BIGINT), one));
+  output(f)->code[skip].args[1] = output(f)->length;
+}
+
 static void numeric_operand(Function *f, uint32_t value, uint32_t *unit) {
   /* JavaScript variables and properties can change numeric kind between
    * updates. Dispatch on the value just read, including for postfix. */
   uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
-  uint32_t bigint = TEMP(f, BINARY, 6, kind, string(f, "bigint"));
+  uint32_t bigint = TEMP(f, ARITH, 6, kind, string(f, "bigint"));
   uint32_t numeric = EMIT(f, BRANCH, bigint, 0);
   if (unit) {
     uint32_t big = TEMP(f, BUILTIN, ZX_BUILTIN_BIGINT);
@@ -2893,12 +2959,12 @@ static uint32_t compiled_constructor(Function *f, Node *ctor) {
       count++;
     }
     Words skip = {0};
-    uint32_t same = TEMP(&child, BINARY, 6, length, number(&child, count));
+    uint32_t same = TEMP(&child, ARITH, 6, length, number(&child, count));
     push(&skip, EMIT(&child, BRANCH, same, 0));
     size_t index = 0;
     for (Node *arg = entry->items; arg; arg = arg->next) {
       uint32_t actual = TEMP(&child, GET, args, number(&child, index++));
-      same = TEMP(&child, BINARY, 6, actual, expression(&child, arg));
+      same = TEMP(&child, ARITH, 6, actual, expression(&child, arg));
       push(&skip, EMIT(&child, BRANCH, same, 0));
     }
     /* A rejected constant body throws when the constructor is called. */
@@ -2907,7 +2973,7 @@ static uint32_t compiled_constructor(Function *f, Node *ctor) {
     uint32_t direct = EMIT(&child, BRANCH, target, 0);
     uint32_t proto = TEMP(&child, GET, target, string(&child, "prototype"));
     uint32_t box = TEMP(&child, BUILTIN, ZX_BUILTIN_OBJECT);
-    uint32_t object = TEMP(&child, BINARY, 6, proto, TEMP(&child, CALL, box, proto));
+    uint32_t object = TEMP(&child, ARITH, 6, proto, TEMP(&child, CALL, box, proto));
     uint32_t primitive = EMIT(&child, BRANCH, object, 0);
     uint32_t set = TEMP(&child, BUILTIN, ZX_BUILTIN_OBJECT_SET_PROTOTYPE);
     TEMP(&child, CALL, set, result, proto);
@@ -2960,7 +3026,7 @@ static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
   for (Node *body = n->items; body; body = body->next) {
     uint32_t literal = TEMP(
         &child, STRING, frontend_string(f->frontend, body->text, body->text_length));
-    uint32_t match = TEMP(&child, BINARY, binary_id("==="), source, literal);
+    uint32_t match = TEMP(&child, ARITH, binary_id("==="), source, literal);
     uint32_t next = EMIT(&child, BRANCH, match, 0);
     for (Symbol *s = body->a->scope->symbols; s; s = s->next) {
       if (s->lexical_ready) {
@@ -2981,7 +3047,7 @@ static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
   uint32_t kind =
       TEMP(&child, CALL, TEMP(&child, BUILTIN, ZX_BUILTIN_TYPE_NAME), source);
   uint32_t is_text =
-      TEMP(&child, BINARY, binary_id("==="), kind, string(&child, "string"));
+      TEMP(&child, ARITH, binary_id("==="), kind, string(&child, "string"));
   uint32_t other = EMIT(&child, BRANCH, is_text, 0);
   uint32_t error = TEMP(&child, BUILTIN, ZX_BUILTIN_EVAL_ERROR);
   EMIT(&child, THROW,
@@ -3267,7 +3333,7 @@ static uint32_t expression(Function *f, Node *n) {
         }
       }
       uint32_t cached = TEMP(f, GLOBAL_GET, module, slot);
-      uint32_t missing = TEMP(f, BINARY, 6, cached, undefined(f));
+      uint32_t missing = TEMP(f, ARITH, 6, cached, undefined(f));
       uint32_t skip = EMIT(f, BRANCH, missing, 0);
       Node object = *n;
       object.symbol = NULL;
@@ -3282,8 +3348,8 @@ static uint32_t expression(Function *f, Node *n) {
        * Computed names and shorthand properties use ordinary definitions. */
       uint32_t object = expression(f, n->a), proto = expression(f, n->b);
       uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), proto);
-      uint32_t is_object = TEMP(f, BINARY, 6, kind, string(f, "object"));
-      uint32_t is_function = TEMP(f, BINARY, 6, kind, string(f, "function"));
+      uint32_t is_object = TEMP(f, ARITH, 6, kind, string(f, "object"));
+      uint32_t is_function = TEMP(f, ARITH, 6, kind, string(f, "function"));
       uint32_t check_function = EMIT(f, BRANCH, is_object, 0);
       uint32_t accepted = EMIT(f, JUMP, 0);
       output(f)->code[check_function].args[1] = output(f)->length;
@@ -3299,7 +3365,7 @@ static uint32_t expression(Function *f, Node *n) {
       uint32_t module = f->module->index;
       uint32_t slot = f->frontend->runtime->program.modules[module].slots++;
       uint32_t cached = TEMP(f, GLOBAL_GET, module, slot);
-      uint32_t missing = TEMP(f, BINARY, 6, cached, undefined(f));
+      uint32_t missing = TEMP(f, ARITH, 6, cached, undefined(f));
       uint32_t skip = EMIT(f, BRANCH, missing, 0);
       uint32_t cooked = expression(f, n->a), raw = expression(f, n->b);
       uint32_t create = TEMP(f, BUILTIN, ZX_BUILTIN_TEMPLATE_OBJECT);
@@ -3710,7 +3776,7 @@ static uint32_t expression(Function *f, Node *n) {
             id == FRONTEND_DATE
                 ? TEMP(f, GET, date_constructor(f), string(f, "prototype"))
                 : TEMP(f, CALL, expected, string(f, n->b->text));
-        return TEMP(f, BINARY, 6, proto, target);
+        return TEMP(f, ARITH, 6, proto, target);
       }
       uint32_t constructor = expression(f, n->b);
       int view_op;
@@ -3728,7 +3794,7 @@ static uint32_t expression(Function *f, Node *n) {
         uint32_t kind =
             TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), constructor);
         uint32_t callable =
-            TEMP(f, BINARY, binary_id("==="), kind, string(f, "function"));
+            TEMP(f, ARITH, binary_id("==="), kind, string(f, "function"));
         uint32_t invalid = TEMP(f, UNARY, 0, callable);
         uint32_t valid = EMIT(f, BRANCH, invalid, 0);
         uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
@@ -3768,8 +3834,7 @@ static uint32_t expression(Function *f, Node *n) {
       }
       if (op[0] == '?') {
         uint32_t null = TEMP(f, NULL), absent = undefined(f),
-                 a = TEMP(f, BINARY, 6, left, null),
-                 b = TEMP(f, BINARY, 6, left, absent);
+                 a = TEMP(f, ARITH, 6, left, null), b = TEMP(f, ARITH, 6, left, absent);
         test = TEMP(f, MOVE, a);
         uint32_t skip = EMIT(f, BRANCH, a, 0), done = EMIT(f, JUMP, 0);
         output(f)->code[skip].args[1] = output(f)->length;
@@ -3799,7 +3864,7 @@ static uint32_t expression(Function *f, Node *n) {
         if (id < 0) {
           source_error(n->source, n->start, "unsupported assignment operator");
         }
-        value = TEMP(f, BINARY, id, left, right);
+        value = binary_value(f, n, id, left, right);
       }
       write_reference(f, ref, value);
       return value;
@@ -3815,7 +3880,7 @@ static uint32_t expression(Function *f, Node *n) {
     if (!strcmp(op, "in")) {
       return property_read(f, b, a, 1);
     }
-    return TEMP(f, BINARY, id, a, b);
+    return binary_value(f, n, id, a, b);
   }
   case N_UNARY:
   case N_POSTFIX: {
@@ -3830,13 +3895,16 @@ static uint32_t expression(Function *f, Node *n) {
     if (!strcmp(n->text, "++") || !strcmp(n->text, "--")) {
       Reference ref = reference(f, n->a);
       uint32_t before = read_reference(f, &ref), one = number(f, 1);
-      if (frontend_javascript(f->module)) {
+      OperandRule rule = operator_rule(f, n);
+      if (!ecmascript_operators(f->module)) {
         numeric_operand(f, before, &one);
-      } else if (n->a->type && n->a->type->kind == TYPE_BIGINT) {
-        uint32_t fn = TEMP(f, BUILTIN, ZX_BUILTIN_BIGINT);
-        one = TEMP(f, CALL, fn, one);
+      } else if (rule.rules == RULES_OPERATORS) {
+        before = TEMP(f, UNARY, 2, before, rule_function(f, rule));
+        bigint_unit(f, before, one);
+      } else if (rule.rules) {
+        before = TEMP(f, UNARY, 2, before, rule_function(f, rule));
       }
-      uint32_t next = TEMP(f, BINARY, !strcmp(n->text, "++") ? 0 : 1, before, one);
+      uint32_t next = TEMP(f, ARITH, !strcmp(n->text, "++") ? 0 : 1, before, one);
       write_reference(f, ref, next);
       return n->kind == N_POSTFIX ? before : next;
     }
@@ -3856,9 +3924,9 @@ static uint32_t expression(Function *f, Node *n) {
     if (!strcmp(n->text, "[[PrivateBrandReceiver]]")) {
       require_object_coercible(f, value);
       uint32_t tag = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
-      uint32_t object = TEMP(f, BINARY, binary_id("==="), tag, string(f, "object"));
-      uint32_t function = TEMP(f, BINARY, binary_id("==="), tag, string(f, "function"));
-      uint32_t valid = TEMP(f, BINARY, binary_id("|"), object, function);
+      uint32_t object = TEMP(f, ARITH, binary_id("==="), tag, string(f, "object"));
+      uint32_t function = TEMP(f, ARITH, binary_id("==="), tag, string(f, "function"));
+      uint32_t valid = TEMP(f, ARITH, 7, object, function);
       uint32_t invalid = EMIT(f, BRANCH, valid, 0);
       uint32_t done = EMIT(f, JUMP, 0);
       output(f)->code[invalid].args[1] = output(f)->length;
@@ -3873,7 +3941,7 @@ static uint32_t expression(Function *f, Node *n) {
       return TEMP(f, CALL, error, string(f, "Generator is already executing"));
     }
     if (!strcmp(n->text, "[[DerivedThis]]")) {
-      uint32_t missing = TEMP(f, BINARY, 6, value, undefined(f));
+      uint32_t missing = TEMP(f, ARITH, 6, value, undefined(f));
       uint32_t ready = EMIT(f, BRANCH, missing, 0);
       uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_REFERENCE_ERROR);
       EMIT(f, THROW, TEMP(f, CALL, error, string(f, "Must call super before this")));
@@ -3919,19 +3987,13 @@ static uint32_t expression(Function *f, Node *n) {
       uint32_t fn = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME);
       return TEMP(f, CALL, fn, value);
     }
-    if (!strcmp(n->text, "+") || !strcmp(n->text, "-") || !strcmp(n->text, "~")) {
-      Type *operand = n->a->type;
-      if (!frontend_javascript(f->module) && operand && operand->kind != TYPE_BIGINT &&
-          frontend_kind(operand) != ZX_NUMBER) {
-        uint32_t convert = TEMP(f, BUILTIN, ZX_BUILTIN_NUMBER);
-        value = TEMP(f, CALL, convert, value);
-      }
-    }
     int id = !strcmp(n->text, "!")   ? 0
              : !strcmp(n->text, "-") ? 1
              : !strcmp(n->text, "+") ? 2
                                      : 3;
-    return TEMP(f, UNARY, id, value);
+    OperandRule rule = operator_rule(f, n);
+    return rule.rules ? TEMP(f, UNARY, (uint32_t)id, value, rule_function(f, rule))
+                      : TEMP(f, UNARY, (uint32_t)id, value);
   }
   case N_CONDITIONAL: {
     uint32_t test = expression(f, n->a), skip = EMIT(f, BRANCH, test, 0),
@@ -4044,7 +4106,7 @@ static uint32_t resource_value(Function *f, Node *n, uint32_t index) {
     return TEMP(f, GET, value, string(f, "url"));
   }
   if (n->flags & F_IMPORT_ASSET) {
-    return TEMP(f, BINARY, binary_id("+"),
+    return TEMP(f, ARITH, binary_id("+"),
                 TEMP(f, GET, value, string(f, "__ziranResource")),
                 number(f, ZX_ASSET_NUMBER));
   }
@@ -4161,7 +4223,7 @@ static uint32_t iterator_loop(Function *f, Node *n, Symbol *iter, Symbol *active
   uint32_t pull = 0, ready = 0;
   if (!(n->flags & F_ASYNC)) {
     pull = TEMP(&child, GUARDED, ZX_GUARD_ITER_VALUE, next, iterator);
-    uint32_t missing = TEMP(&child, BINARY, binary_id("==="), pull, undefined(&child));
+    uint32_t missing = TEMP(&child, ARITH, binary_id("==="), pull, undefined(&child));
     ready = EMIT(&child, BRANCH, missing, 0);
   }
   uint32_t record = iterator_step(&child, n, iterator, next);
@@ -4221,7 +4283,7 @@ static void for_of_iterator(Function *f, Node *n, uint32_t iterator, Symbol *syn
   uint32_t close = iterator_close(f, n, iter);
   /* Preserve the original throw if return or its getter throws too. For
    * other completions any close error supersedes the pending transfer. */
-  uint32_t throwing = TEMP(f, BINARY, binary_id("==="), tag, number(f, 1));
+  uint32_t throwing = TEMP(f, ARITH, binary_id("==="), tag, number(f, 1));
   uint32_t normal = EMIT(f, BRANCH, throwing, 0);
   TEMP(f, TRY, close, catcher, undefined(f));
   EMIT(f, THROW, value);
@@ -4341,7 +4403,7 @@ static void statement(Function *f, Node *n, int global) {
     for (Node *item = n->b->items; item; item = item->next) {
       if (item->kind == N_CASE && item->a) {
         uint32_t test = expression(f, item->a);
-        uint32_t different = TEMP(f, BINARY, 7, subject, test);
+        uint32_t different = TEMP(f, ARITH, 7, subject, test);
         push(&matches, EMIT(f, BRANCH, different, 0));
       }
     }
@@ -4433,7 +4495,7 @@ static void statement(Function *f, Node *n, int global) {
     } else {
       /* Re-read the length each time, including after mutation in the body. */
       uint32_t length = property_read(f, collection, length_name, 0);
-      more = TEMP(f, BINARY, binary_id("<"), index, length);
+      more = TEMP(f, ARITH, binary_id("<"), index, length);
     }
     uint32_t skip = EMIT(f, BRANCH, more, 0);
     uint32_t item = n->kind == N_FOR_IN ? TEMP(f, GET, record, string(f, "value"))
@@ -4443,18 +4505,18 @@ static void statement(Function *f, Node *n, int global) {
        * value, but yields lone surrogates unchanged. */
       uint32_t code = frontend_name(f->frontend, "charCodeAt");
       uint32_t unit = TEMP(f, METHOD, collection, code, index);
-      uint32_t lower = TEMP(f, BINARY, binary_id(">="), unit, number(f, 0xd800));
+      uint32_t lower = TEMP(f, ARITH, binary_id(">="), unit, number(f, 0xd800));
       uint32_t outside = EMIT(f, BRANCH, lower, 0);
-      uint32_t upper = TEMP(f, BINARY, binary_id("<"), unit, number(f, 0xdc00));
+      uint32_t upper = TEMP(f, ARITH, binary_id("<"), unit, number(f, 0xdc00));
       uint32_t not_high = EMIT(f, BRANCH, upper, 0);
-      uint32_t next = TEMP(f, BINARY, 0, index, one);
+      uint32_t next = TEMP(f, ARITH, 0, index, one);
       unit = TEMP(f, METHOD, collection, code, next);
-      lower = TEMP(f, BINARY, binary_id(">="), unit, number(f, 0xdc00));
+      lower = TEMP(f, ARITH, binary_id(">="), unit, number(f, 0xdc00));
       uint32_t too_low = EMIT(f, BRANCH, lower, 0);
-      upper = TEMP(f, BINARY, binary_id("<"), unit, number(f, 0xe000));
+      upper = TEMP(f, ARITH, binary_id("<"), unit, number(f, 0xe000));
       uint32_t too_high = EMIT(f, BRANCH, upper, 0);
       uint32_t second = property_read(f, collection, next, 0);
-      uint32_t pair = TEMP(f, BINARY, 0, item, second);
+      uint32_t pair = TEMP(f, ARITH, 0, item, second);
       EMIT(f, MOVE, item, pair);
       EMIT(f, MOVE, index, next);
       output(f)->code[outside].args[1] = output(f)->length;
@@ -4471,7 +4533,7 @@ static void statement(Function *f, Node *n, int global) {
     bind_pattern(f, pattern, item, (n->a->flags & F_VAR) ? BIND_EXISTING : BIND_LOCAL);
     statement(f, n->d, 0);
     uint32_t step = output(f)->length;
-    uint32_t next = TEMP(f, BINARY, 0, index, one);
+    uint32_t next = TEMP(f, ARITH, 0, index, one);
     EMIT(f, MOVE, index, next);
     EMIT(f, JUMP, start);
     output(f)->code[skip].args[1] = output(f)->length;
@@ -4721,7 +4783,10 @@ static void mark_writes(Node *node) {
     /* An existing binding as the loop target is written every iteration. */
     mark_written_names(node->a->items->a);
   }
-  mark_writes(node->a);
+  /* The children of an element are a list. */
+  for (Node *child = node->a; child; child = node->kind == N_JSX ? child->next : NULL) {
+    mark_writes(child);
+  }
   mark_writes(node->b);
   mark_writes(node->c);
   mark_writes(node->d);
@@ -4783,6 +4848,18 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t init = frontend->runtime->program.modules[f.lua_library->index].init;
     TEMP(&f, CALL, TEMP(&f, CLOSURE, init));
     frontend->lua_bridge_scheduled = 1;
+  }
+  if (frontend->operator_rules && !frontend->operator_rules_scheduled &&
+      ecmascript_operators(module)) {
+    /* The rules are linked after every other module, so start them early. */
+    uint32_t init =
+        frontend->runtime->program.modules[frontend->operator_rules->index].init;
+    TEMP(&f, CALL, TEMP(&f, CLOSURE, init));
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    TEMP(&f, CALL, library_export(&f, frontend->operator_rules, "installOperators"),
+         TEMP(&f, CALL, symbols, string(&f, "toPrimitive")),
+         TEMP(&f, BUILTIN, ZX_BUILTIN_BIGINT));
+    frontend->operator_rules_scheduled = 1;
   }
   /* Before the other adapters: JSON reads the wrapper methods it installs. */
   if (module->javascript_primitive || module->javascript_object_prototype ||

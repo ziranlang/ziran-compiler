@@ -1,6 +1,6 @@
 /* Linked-program requirements shared by the driver and native host generator. */
 #include "native_emit.h"
-#include "../../../zx/opcodes.h"
+#include "../../../zx/ops01.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -135,9 +135,9 @@ static unsigned c_element_features(const ZxProgram *p) {
       }
       for (uint32_t j = 0; j < f->length; j++) {
         const ZxInstruction *op = &f->code[j];
-        if ((op->op == ZX_OP_CLOSURE || op->op == ZX_OP_DIRECT) && op->count >= 2 &&
-            op->args[1] < p->function_count) {
-          changed |= merge_c_element_unit(&functions[i], functions[op->args[1]]);
+        const uint32_t *function = zx_function_operand(op->op, op->args, op->count);
+        if (function && *function < p->function_count) {
+          changed |= merge_c_element_unit(&functions[i], functions[*function]);
         }
       }
     }

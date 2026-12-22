@@ -281,7 +281,7 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
   } else if (op == ZX01_INTRINSIC && n == 2 && words[0] == ZX_OP_BUILTIN &&
              words[1] == ZX_BUILTIN_IMUL) {
     word_record(&l->ranges, (WordFact){l->next, WORD_IMUL, UINT32_MAX, 0});
-  } else if (op == ZX01_INTRINSIC && n == 4 && words[0] == ZX_OP_BINARY &&
+  } else if (op == ZX01_INTRINSIC && n == 4 && words[0] == ZX_OP_ARITH &&
              words[1] >= 12 && words[1] <= 17) {
     uint32_t value = lower_word(l, words[1], words[2], words[3]);
     if (value != NONE) {
@@ -1603,7 +1603,7 @@ static void lower_function(Lower *l) {
         !word_bit(first, a[0]) && !word_bit(second, a[0])) {
       continue;
     }
-    if ((code == ZX_OP_BINARY && a[1] <= 1 && normalized_sum(l, i)) ||
+    if ((code == ZX_OP_ARITH && a[1] <= 1 && normalized_sum(l, i)) ||
         (code == ZX_OP_CALL && op->count == 4 && !l->named[a[1]] &&
          (word_fact(&l->ranges, l->value[a[1]]).flags & WORD_IMUL))) {
       WordFact x = word_fact(&l->ranges,
@@ -1627,7 +1627,7 @@ static void lower_function(Lower *l) {
     }
     /* Raw IDs come from checked parameters or a local or dominating
        definition. Never infer types from source names. */
-    if (code == ZX_OP_BINARY && a[1] <= 4 && l->numbers[a[2]] && l->numbers[a[3]]) {
+    if (code == ZX_OP_ARITH && a[1] <= 4 && l->numbers[a[2]] && l->numbers[a[3]]) {
       raw = numeric_binary(l, a[1], l->numbers[a[2]], l->numbers[a[3]]);
       l->numbers[a[0]] = raw + 1;
       write_value(l, a[0], NONE);
@@ -1639,7 +1639,7 @@ static void lower_function(Lower *l) {
       write_value(l, a[0], NONE);
       continue;
     }
-    if (code == ZX_OP_BINARY && a[1] >= 6 && a[1] <= 11 && l->numbers[a[2]] &&
+    if (code == ZX_OP_ARITH && a[1] >= 6 && a[1] <= 11 && l->numbers[a[2]] &&
         l->numbers[a[3]]) {
       const uint32_t predicates[] = {0, 1, 10, 11, 12, 13};
       uint32_t predicate = predicates[a[1] - 6];
@@ -2078,26 +2078,29 @@ static void lower_function(Lower *l) {
       if (setter) {
         continue;
       }
-      /* Language semantics alone prove some results even with dynamic
-       * operands: JavaScript comparisons always return bool, not and Lua
-       * truth tests are plain truth checks, and unary plus coerces to
-       * number. A bitwise operation or tilde with one Number operand cannot
-       * return BigInt, because mixing throws, so its returning result is a
-       * Number too. Concatenation, the other arithmetic and unary minus can
-       * produce strings, BigInt or metamethod results, so only the fast
-       * paths above type those. The intrinsic still ran, so the unbox
+      /* An operation that names no function proves some results even with
+       * dynamic operands: comparisons return bool, not is a plain truth check,
+       * and plus takes only numbers. A bitwise operation or complement with
+       * one Number operand cannot return BigInt, because mixing throws, so
+       * its result is a Number too. Joins, the other arithmetic and minus can
+       * produce strings or BigInt, so only the fast paths above type those.
+       * A named function returns what it likes; a frontend that knows its
+       * result adds the check. The intrinsic still ran, so the unbox
        * keeps behavior bit-identical while the next operation stays typed
        * instead of re-boxing through the dynamic value. */
       uint32_t proof = 0;
       switch (code) {
       case ZX_OP_UNARY:
         proof = a[1] == 0                              ? ZX01_BOOL
+                : op->count > 3                        ? 0
                 : a[1] == 2                            ? ZX01_F64
                 : a[1] == 3 && number_operand(l, a[2]) ? ZX01_F64
                                                        : 0;
         break;
-      case ZX_OP_BINARY:
-        proof = a[1] >= 6 && a[1] <= 11 ? ZX01_BOOL
+      case ZX_OP_ARITH:
+        proof = a[1] == 6 || a[1] == 7    ? ZX01_BOOL
+                : op->count > 4           ? 0
+                : a[1] >= 8 && a[1] <= 11 ? ZX01_BOOL
                 : a[1] >= 12 && a[1] <= 17 &&
                         (number_operand(l, a[2]) || number_operand(l, a[3]))
                     ? ZX01_F64
@@ -2291,8 +2294,9 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
       if (op->count < 2) {
         continue;
       }
-      if (op->op == ZX_OP_DIRECT || op->op == ZX_OP_CLOSURE) {
-        uint32_t target = op->args[1];
+      const uint32_t *function = zx_function_operand(op->op, op->args, op->count);
+      if (function) {
+        uint32_t target = *function;
         if (target < n && !keep[target]) {
           keep[target] = 1;
           pending[top++] = target;
@@ -2348,7 +2352,7 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
     uint32_t rewrites = 0;
     for (uint32_t j = 0; j < f.length; j++) {
       ZxInstruction *op = &f.code[j];
-      if ((op->count >= 2 && (op->op == ZX_OP_DIRECT || op->op == ZX_OP_CLOSURE)) ||
+      if (zx_function_operand(op->op, op->args, op->count) ||
           (op->op == ZX_OP_GLOBAL_SET && op->count >= 1) ||
           (op->op == ZX_OP_GLOBAL_GET && op->count >= 2)) {
         rewrites++;
@@ -2359,18 +2363,18 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
     uint32_t w = 0;
     for (uint32_t j = 0; j < f.length; j++) {
       ZxInstruction *op = &f.code[j];
-      int rewrite =
-          (op->count >= 2 && (op->op == ZX_OP_DIRECT || op->op == ZX_OP_CLOSURE)) ||
-          (op->op == ZX_OP_GLOBAL_SET && op->count >= 1) ||
-          (op->op == ZX_OP_GLOBAL_GET && op->count >= 2);
+      int rewrite = zx_function_operand(op->op, op->args, op->count) ||
+                    (op->op == ZX_OP_GLOBAL_SET && op->count >= 1) ||
+                    (op->op == ZX_OP_GLOBAL_GET && op->count >= 2);
       if (rewrite) {
         uint32_t *args = malloc(op->count * sizeof *args);
         if (!args || !owned->args[remap[i]]) {
           zx_error("out of memory");
         }
         memcpy(args, op->args, op->count * sizeof *args);
-        if (op->op == ZX_OP_DIRECT || op->op == ZX_OP_CLOSURE) {
-          args[1] = remap[args[1]];
+        uint32_t *function = zx_function_operand(op->op, args, op->count);
+        if (function) {
+          *function = remap[*function];
         } else if (op->op == ZX_OP_GLOBAL_SET) {
           args[0] = m_remap[args[0]];
         } else {

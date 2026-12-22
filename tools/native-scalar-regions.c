@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
     fill[3] = 2;
     for (unsigned pc = 0; pc < f->length; pc++) {
       f->code[pc] =
-          (ZxInstruction){id == 1 ? ZX_OP_UNARY : ZX_OP_BINARY, id == 1 ? 3 : 4, fill};
+          (ZxInstruction){id == 1 ? ZX_OP_UNARY : ZX_OP_ARITH, id == 1 ? 3 : 4, fill};
     }
     f->code[0] = OP(LINE, 77);
     f->code[1] = OP(ARGUMENT, 0, 0);
@@ -89,13 +89,13 @@ int main(int argc, char **argv) {
     f->code[f->length - 6] = OP(LOCAL_NEW, 2, 1);
     f->code[f->length - 5] = OP(LOCAL_GET, 3, 2);
     f->code[f->length - 4] = OP(ARGUMENT, 4, 0);
-    f->code[f->length - 3] = OP(BINARY, 3, 0, 3, 4);
-    f->code[f->length - 2] = id == 1 ? OP(MOVE, 5, 0) : OP(BINARY, 5, 0, 0, 3);
+    f->code[f->length - 3] = OP(ARITH, 3, 0, 3, 4);
+    f->code[f->length - 2] = id == 1 ? OP(MOVE, 5, 0) : OP(ARITH, 5, 0, 0, 3);
     f->code[f->length - 1] = OP(RETURN, 5);
     if (id == 2) {
       f->code[0] = OP(ARGUMENT, 0, 0);
       f->code[1] = OP(LOCAL_GET, 1, 0);
-      f->code[2] = OP(BINARY, 2, 0, 0, 1);
+      f->code[2] = OP(ARITH, 2, 0, 0, 1);
       f->code[3] = OP(LOCAL_SET, 0, 2);
       f->code[4] = OP(LOCAL_GET, 5, 0);
       f->code[5] = OP(RETURN, 5);

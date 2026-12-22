@@ -5,7 +5,7 @@
 #include "../driver/packages/packages.h"
 #include "../semantics/types/type_records.h"
 #include "../frontends/lua/lua.h"
-#include "../../zx/opcodes.h"
+#include "../../zx/ops01.h"
 #include "../../zx/host_bindings.h"
 #include "../../zx/image.h"
 #include "../../zx/link_strings.h"
@@ -456,10 +456,11 @@ static void trace_op(Link *link, ZxInstruction op) {
     }
   } else if (op.op == ZX_OP_SERVICE || op.op == ZX_OP_VALUE_SERVICE) {
     mark_service(link, op.args[1]);
-  } else if (op.op == ZX_OP_CLOSURE || op.op == ZX_OP_DIRECT) {
-    mark_function(link, op.args[1]);
-    uint32_t owner = link->program->functions[op.args[1]].module;
-    if (link->modules[owner].c && link->program->modules[owner].init == op.args[1]) {
+  } else if (zx_function_operand(op.op, op.args, op.count)) {
+    uint32_t id = *zx_function_operand(op.op, op.args, op.count);
+    mark_function(link, id);
+    uint32_t owner = link->program->functions[id].module;
+    if (link->modules[owner].c && link->program->modules[owner].init == id) {
       link->modules[owner].early_init = 1;
     }
   } else if (op.op == ZX_OP_GLOBAL_GET || op.op == ZX_OP_GLOBAL_SET) {
@@ -747,7 +748,7 @@ static int same_body(BodyProof *proof, const ZxFunction *a, const ZxFunction *b,
       if (x.args[j] == y.args[j]) {
         continue;
       }
-      if (x.op != ZX_OP_DIRECT || j != 1 ||
+      if (zx_function_operand(x.op, x.args, x.count) != x.args + j ||
           x.args[j] >= link->program->function_count ||
           y.args[j] >= link->program->function_count) {
         return 0;
@@ -898,13 +899,13 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
       ZxInstruction op = fn->code[j];
       frontend_link_strings(op, strings, p->string_count, 1);
       uint32_t *a = op.args;
+      uint32_t *function = zx_function_operand(op.op, a, op.count);
+      if (function) {
+        *function = linked_index(functions, *function);
+      }
       switch (op.op) {
       case ZX_OP_RESOURCE:
         a[1] = resources[a[1]];
-        break;
-      case ZX_OP_CLOSURE:
-      case ZX_OP_DIRECT:
-        a[1] = linked_index(functions, a[1]);
         break;
       case ZX_OP_GLOBAL_GET:
         a[1] = linked_index(modules, a[1]);
@@ -993,8 +994,9 @@ static void order_target(const Link *link, ModuleOrder *order, uint32_t module) 
     }
     for (uint32_t j = 0; j < fn->length; j++) {
       const ZxInstruction *op = &fn->code[j];
-      if (op->op == ZX_OP_CLOSURE || op->op == ZX_OP_DIRECT) {
-        order_target(link, order, p->functions[op->args[1]].module);
+      const uint32_t *function = zx_function_operand(op->op, op->args, op->count);
+      if (function) {
+        order_target(link, order, p->functions[*function].module);
       } else if (op->op == ZX_OP_GLOBAL_GET) {
         order_target(link, order, op->args[1]);
       } else if (op->op == ZX_OP_GLOBAL_SET) {
@@ -1283,11 +1285,11 @@ ZxProgram frontend_script_image(Arena *arena, const ZxProgram *source,
       for (uint32_t j = 0; j < fn->length; j++) {
         const ZxInstruction *op = &fn->code[j];
         uint32_t dependency = UINT32_MAX;
+        const uint32_t *function = zx_function_operand(op->op, op->args, op->count);
+        if (function) {
+          dependency = source->functions[*function].module;
+        }
         switch (op->op) {
-        case ZX_OP_CLOSURE:
-        case ZX_OP_DIRECT:
-          dependency = source->functions[op->args[1]].module;
-          break;
         case ZX_OP_GLOBAL_GET:
           dependency = op->args[1];
           break;
