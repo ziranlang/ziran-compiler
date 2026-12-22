@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Built-in functions, methods and constructors take spread arguments, as in `new Date(...parts)` or `Array.of(...set)`; `new Map([...map, pair])` works.
 - Untyped arrays keep the kinds of their elements through `map`, `filter`, `sort`, `reduce` and the other methods, so `a.map((x) => x * 2).join()` needs no operator rules: 112,024 bytes become 496.
 - Class fields and defaults without a type know what `new Set(...)`, `new Map(...)`, `[...] as const` and callbacks that unpack pairs hold; an empty `new Map()` holds anything, as in TypeScript.
 - A method that uses `this` works when it is called through an interface, an object type or a ref. Method calls through `any` take half the time.

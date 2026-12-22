@@ -3144,9 +3144,149 @@ static int unique_symbol_key(Node *key) {
   return id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_SYMBOL_FOR;
 }
 
+static Type *call(Check *, Node *, Type *);
+
+/* An argument of TYPE for checking a signature. It is never compiled. */
+static Node *typed_argument(Node *spread, Type *type) {
+  Node *cast = source_node(spread->source, N_CAST, spread->start);
+  cast->text = "as";
+  cast->annotation = source_node(spread->source, N_TYPE_NAME, spread->start);
+  cast->annotation->type = type;
+  cast->a = source_node(spread->source, N_CAST, spread->start);
+  cast->a->text = "as";
+  cast->a->annotation = source_node(spread->source, N_TYPE_NAME, spread->start);
+  cast->a->annotation->type = type;
+  cast->a->a = source_node(spread->source, N_NULL, spread->start);
+  cast->a->type = type;
+  return cast;
+}
+
+/* Whether a list of any length can stand for the arguments from POSITION on: they
+ * are optional or belong to a rest parameter. */
+static int takes_open_spread(int id, const ZxStringMethod *text,
+                             const ArrayMethod *list, size_t position) {
+  if (text) {
+    return position >= text->required && position < text->maximum;
+  }
+  if (list) {
+    return position >= list->min && position < list->max;
+  }
+  if (!position &&
+      (id == ZX_BUILTIN_STRING || id == ZX_BUILTIN_NUMBER || id == ZX_BUILTIN_BOOLEAN ||
+       (ZX_ERROR_CONSTRUCTOR(id) && id != ZX_BUILTIN_AGGREGATE_ERROR &&
+        id != ZX_BUILTIN_SUPPRESSED_ERROR))) {
+    return 1;
+  }
+  return id == ZX_BUILTIN_ARRAY || id == ZX_BUILTIN_ARRAY_OF ||
+         id == ZX_BUILTIN_FROM_CHAR_CODE || id == ZX_BUILTIN_FROM_CODE_POINT ||
+         ((id == ZX_BUILTIN_OBJECT_ASSIGN || id == ZX_BUILTIN_STRING_RAW) && position);
+}
+
+/* Built-in signatures count and check single arguments. Gives them one for each
+ * item of a spread tuple or literal and one for a list of any length. Returns
+ * whether N was such a call, with its type in RESULT. */
+static int call_with_spread(Check *c, Node *n, Type *context, Type **result) {
+  int id = frontend_builtin(n->a), spreads = 0;
+  for (Node *a = n->items; a; a = a->next) {
+    spreads |= !!(a->flags & F_SPREAD);
+  }
+  if (!spreads || id == ZX_BUILTIN_MINIMUM || id == ZX_BUILTIN_MAXIMUM ||
+      id == ZX_BUILTIN_HYPOT) {
+    return 0;
+  }
+  Frontend *f = c->frontend;
+  const ZxStringMethod *text = NULL;
+  const ArrayMethod *list = NULL;
+  if (id < 0) {
+    Type *owner = n->a->kind == N_GET ? frontend_infer(f, c->scope, n->a->a) : NULL;
+    if (!owner || frontend_declared_method(f, c->scope, owner, n->a->text)) {
+      return 0;
+    }
+    text =
+        frontend_kind(owner) == ZX_STRING ? frontend_string_method(n->a->text) : NULL;
+    list = frontend_kind(owner) == ZX_ARRAY ? frontend_array_method(n->a->text) : NULL;
+    if ((!text || text->maximum == SIZE_MAX) &&
+        (!list || list->arguments == ARRAY_ITEMS)) {
+      return 0;
+    }
+  }
+  Node *arguments = n->items, *first = NULL, **tail = &first;
+  size_t count = argument_count(arguments), position = 0, i = 0;
+  int refused = 0;
+  Node **originals = source_alloc(n->source->arena, count * sizeof *originals);
+  for (Node *a = arguments; a; a = a->next) {
+    originals[i++] = a;
+  }
+  for (i = 0; i < count; i++) {
+    Node *a = originals[i];
+    if (!(a->flags & F_SPREAD)) {
+      *tail = a;
+      tail = &a->next;
+      position++;
+      continue;
+    }
+    Type *type = check_expression(c, a->a, NULL), *item = NULL;
+    Node *literal = frontend_reference(a->a);
+    Node *tuple =
+        type->syntax && type->syntax->kind == N_TYPE_TUPLE ? type->syntax->items : NULL;
+    int fixed = tuple != NULL || (type->syntax && type->syntax->kind == N_TYPE_TUPLE);
+    if (!fixed && literal->kind == N_ARRAY && !literal->b) {
+      fixed = 1;
+      for (Node *each = literal->items; each; each = each->next) {
+        fixed &= !(each->flags & F_SPREAD) && each->type;
+      }
+      tuple = fixed ? literal->items : NULL;
+    }
+    for (; tuple; tuple = tuple->next) {
+      if (tuple->kind == N_TYPE_TUPLE_ITEM && (tuple->flags & F_REST)) {
+        fixed = 0;
+        item = tuple->type;
+        break;
+      }
+      *tail = typed_argument(a, widen(tuple->type));
+      tail = &(*tail)->next;
+      position++;
+    }
+    if (fixed) {
+      continue;
+    }
+    item = item ? item : frontend_iteration_element(f, type);
+    if (!item) {
+      source_error(a->source, a->start, "TS2488: spread requires an iterable");
+    }
+    if (!takes_open_spread(id, text, list, position)) {
+      source_diagnostic(a->source, a->start,
+                        "TS2556: A spread argument must either have a tuple type or be "
+                        "passed to a rest parameter.");
+      refused = 1;
+      break;
+    }
+    *tail = typed_argument(a, item);
+    tail = &(*tail)->next;
+    position++;
+  }
+  if (!refused) {
+    *tail = NULL;
+    n->items = first;
+    *result = call(c, n, context);
+    n->items = arguments;
+  }
+  for (i = 0; i < count; i++) {
+    originals[i]->next = i + 1 < count ? originals[i + 1] : NULL;
+  }
+  if (refused) {
+    *result = check_invalid_call(c, n);
+  }
+  return 1;
+}
+
 static Type *call(Check *c, Node *n, Type *context) {
   if (frontend_asset_require(c->frontend, c->scope, n)) {
     return n->type;
+  }
+  Type *spread_result = NULL;
+  if (call_with_spread(c, n, context, &spread_result)) {
+    return spread_result;
   }
   if (n->a->kind == N_NAME && (n->a->flags & F_INVALID_SUPER)) {
     return check_invalid_call(c, n);

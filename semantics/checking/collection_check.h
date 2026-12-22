@@ -100,10 +100,18 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
     if (map && arg->kind == N_ARRAY) {
       Type *keys = NULL, *values = NULL;
       for (Node *pair = arg->items; pair; pair = pair->next) {
-        if (pair->kind != N_ARRAY || argument_count(pair->items) != 2) {
+        int written = pair->kind == N_ARRAY && argument_count(pair->items) == 2 &&
+                      !((pair->items->flags | pair->items->next->flags) & F_SPREAD);
+        Type *whole = pair->flags & F_SPREAD
+                          ? frontend_iteration_element(f, pair->a->type)
+                          : pair->type;
+        Type *k = written ? pair->items->type : frontend_index_type(f, whole, 0);
+        Type *v = written ? pair->items->next->type : frontend_index_type(f, whole, 1);
+        if (!k || !v || (pair->kind == N_ARRAY && !written)) {
           source_error(pair->source, pair->start, "TS2769: expected a key-value pair");
         }
-        Type *k = widen(pair->items->type), *v = widen(pair->items->next->type);
+        k = widen(k);
+        v = widen(v);
         require_type(pair, k, key);
         require_type(pair, v, value);
         keys = check_union(f, keys, k);

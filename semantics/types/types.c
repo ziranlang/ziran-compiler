@@ -5002,12 +5002,22 @@ static Type *inferred_collection(Frontend *f, int id, Node *arg, Scope *scope) {
   if (map && arg->kind == N_ARRAY) {
     for (Node *pair = arg->items; pair; pair = pair->next) {
       Node *first = pair->kind == N_ARRAY ? pair->items : NULL;
-      if (!first || !first->next || ((first->flags | first->next->flags) & F_SPREAD)) {
+      int written =
+          first && first->next && !((first->flags | first->next->flags) & F_SPREAD);
+      Type *whole = written ? NULL
+                    : pair->flags & F_SPREAD
+                        ? frontend_from_element(f, frontend_infer(f, scope, pair->a))
+                        : frontend_infer(f, scope, pair);
+      Type *k =
+          written ? frontend_infer(f, scope, first) : frontend_index_type(f, whole, 0);
+      Type *v = written ? frontend_infer(f, scope, first->next)
+                        : frontend_index_type(f, whole, 1);
+      if (!k || !v) {
         key = value = NULL;
         break;
       }
-      Type *k = widened_literal(f, frontend_infer(f, scope, first));
-      Type *v = widened_literal(f, frontend_infer(f, scope, first->next));
+      k = widened_literal(f, k);
+      v = widened_literal(f, v);
       key = key ? frontend_union(f, key, k) : k;
       value = value ? frontend_union(f, value, v) : v;
     }
@@ -5105,9 +5115,13 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     return frontend_primitive(f, ZX_BOOLEAN);
   case ZX_BUILTIN_OBJECT_KEYS:
     return array(f, frontend_primitive(f, ZX_STRING));
-  case ZX_BUILTIN_ARRAY_OF:
-    return array(f, args ? frontend_infer(f, scope, args)
-                         : frontend_primitive(f, TYPE_UNKNOWN));
+  case ZX_BUILTIN_ARRAY_OF: {
+    Type *element = !args ? NULL
+                    : args->flags & F_SPREAD
+                        ? frontend_from_element(f, frontend_infer(f, scope, args->a))
+                        : frontend_infer(f, scope, args);
+    return array(f, element ? element : frontend_primitive(f, TYPE_UNKNOWN));
+  }
   case ZX_BUILTIN_ARRAY_FROM: {
     Type *element = args && args->next ? frontend_infer(f, scope, args->next)->result
                     : args ? frontend_from_element(f, frontend_infer(f, scope, args))

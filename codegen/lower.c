@@ -4206,7 +4206,14 @@ static uint32_t expression(Function *f, Node *n) {
       return tested;
     }
     int op;
-    int js_construct = (n->flags & F_CONSTRUCT) && frontend_javascript(f->module);
+    int spreads = 0;
+    for (Node *a = n->items; a; a = a->next) {
+      spreads |= !!(a->flags & F_SPREAD);
+    }
+    /* A built-in constructor takes a list of any length as JavaScript does. */
+    int js_construct =
+        (n->flags & F_CONSTRUCT) &&
+        (frontend_javascript(f->module) || (spreads && frontend_builtin(n->a) >= 0));
     int view = frontend_view_call(n->a, &op);
     /* Ordinary calls must reach the constructor's [[Call]] entry, which
      * rejects a missing newTarget before converting the arguments. */
@@ -4364,17 +4371,7 @@ static uint32_t expression(Function *f, Node *n) {
       }
       return instance;
     }
-    int spreads = 0;
-    for (Node *a = n->items; a; a = a->next) {
-      if (a->flags & F_SPREAD) {
-        spreads = 1;
-      }
-    }
     if (spreads) {
-      if (id >= 0 && id != 10 && id != 11 && id != ZX_BUILTIN_HYPOT) {
-        source_error(n->source, n->start,
-                     "spread arguments are unsupported for builtin calls");
-      }
       uint32_t callee = expression(f, method ? n->a->a : n->a);
       if (method) {
         callee = method_owner(f, n, callee);
