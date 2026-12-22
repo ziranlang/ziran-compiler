@@ -35,6 +35,37 @@ static const char *preview_executable(Driver *d, const char *command) {
   return result;
 }
 
+/* Whether the browser runner has a builtin. Programs with another one get the
+   Wasm C executor. Keep equal to src/platform/web/operations.ts. */
+static int browser_builtin(uint32_t id) {
+  switch (id) {
+  case ZX_BUILTIN_BYTES_OF:
+  case ZX_BUILTIN_INVOKE_VALUES:
+  case ZX_BUILTIN_VALUE_ID:
+  case ZX_BUILTIN_IS_CLOSURE:
+  case ZX_BUILTIN_PARAMETER_TYPE:
+  case ZX_BUILTIN_USERDATA_STATE:
+  case ZX_BUILTIN_IS_ACCESSOR:
+  case ZX_BUILTIN_FRAME_AT:
+  case ZX_BUILTIN_FUNCTION_INFO:
+  case ZX_BUILTIN_FUNCTION_LINES:
+  case ZX_BUILTIN_CAPTURE:
+  case ZX_BUILTIN_SET_CAPTURE:
+  case ZX_BUILTIN_FRAME_LOCAL:
+  case ZX_BUILTIN_SET_FRAME_LOCAL:
+  case ZX_BUILTIN_GC_COUNT:
+  case ZX_BUILTIN_GC_AUTOMATIC:
+  case ZX_BUILTIN_FIBER_NEW:
+  case ZX_BUILTIN_FIBER_RESUME:
+  case ZX_BUILTIN_FIBER_YIELD:
+  case ZX_BUILTIN_FIBER_STATE:
+  case ZX_BUILTIN_FIBER_CURRENT:
+    return 0;
+  default:
+    return 1;
+  }
+}
+
 /* For editor previews, only the application image changes on most builds.
    Match the host choices made in tools/web/build.ts before reusing its output.
    Service adapters and async validation still go through the full web builder. */
@@ -47,6 +78,7 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     return NULL;
   }
   ZxProgram *p = &d->runtime->program;
+  int engine = 0;
   for (uint32_t i = 0; i < p->function_count; i++) {
     ZxFunction *fn = &p->functions[i];
     if (fn->result == ZX_RESULT_ASYNC) {
@@ -54,9 +86,12 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     }
     for (uint32_t j = 0; j < fn->length; j++) {
       int op = fn->code[j].op;
-      if (op == ZX_OP_SERVICE || op == ZX_OP_VALUE_SERVICE || op == ZX_OP_AWAIT) {
+      if (op == ZX_OP_SERVICE || op == ZX_OP_VALUE_SERVICE || op == ZX_OP_AWAIT ||
+          (op == ZX_OP_BUILTIN && fn->code[j].args[1] == ZX_BUILTIN_FIBER_NEW)) {
         return NULL;
       }
+      engine |= (op == ZX_OP_BUILTIN && !browser_builtin(fn->code[j].args[1])) ||
+                (op == ZX_OP_TYPED_MEMORY && fn->code[j].args[1] == ZX_MEMORY_BYTES);
     }
   }
   ZxSha256 hash = zx_sha256_begin();
@@ -88,6 +123,9 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     zx_sha256_update(&hash, value, strlen(value) + 1);
   }
   free(home);
+  if (engine) {
+    zx_sha256_update(&hash, "engine", sizeof "engine");
+  }
   if (p->view >= 0) {
     /* Exporting a mounted service changes the browser entry point. */
     ZxModule *root = &p->modules[p->root];

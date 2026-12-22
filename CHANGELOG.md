@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Editor previews of Lua programs no longer reuse the page engine of another program.
 - Python `map`, `zip`, `enumerate`, `pow` and `round` follow CPython for every argument.
 - Python `math.log` takes a base, and `math` reports domain and range errors.
 - Python folds simple numeric and string calls and links direct C callbacks without unused helpers.
