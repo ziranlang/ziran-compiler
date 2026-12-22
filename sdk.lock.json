@@ -1,12 +1,12 @@
 {
   "repository": "https://git.waozi.xyz/ziran/ziran.git",
-  "revision": "d44fcdab2b282c08c6e6714b48c3cf90e0d3fb76",
+  "revision": "980bb29942856402b38138d1f5e9bd1e2fad5729",
   "modules": {
     "bytes": "088119b7cfea01cd8d94c22e28276c6c62181f70",
     "crypto": "116a47f5c40fccab383102b158623a94950d6673",
-    "javascript": "4b0b60e9b3c6354b18f073052fe4acabbf5f418e",
+    "javascript": "346704109cb4d16fea24b96aec877633e0a255e0",
     "json": "e56febd41e5243fa43a86ed0062d282b5ea600f3",
-    "lua": "919fc32ae882e1812d901e6d02062d4e09e68944",
+    "lua": "9beecb1c172245d0c634fc3f46c0f55e651e419c",
     "math": "602e1c501f6aa29ec2bc72319657bf5c6432ee2d",
     "pcre2": "135eeb6e4d15cec22b99a967c9e24e4cfcfba3b1",
     "python": "2b75f025c9bac96b363577e02633f7f2e70996a1",
