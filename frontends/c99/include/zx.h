@@ -28,6 +28,14 @@ Value __zxv_partial(Value function, Value context);
 #define zx_set(object, key, value) zxv_set((object), zx(key), zx(value))
 #define zx_bind(function, context) __zxv_partial(zxv_callback(function), zx(context))
 
+/* Views without a framework: zx_element("div", zx_props("padding", 16),
+ * zx_list(child, ...)) builds what <div padding={16}>...</div> builds. A
+ * signal's "value" is reactive; zx_binding(function, context) renders
+ * function(context) and re-renders it when a signal it read changes. */
+#define zx_element(tag, props, children) __zxv_element(zx(tag), (props), (children))
+#define zx_signal(initial) __zxv_signal(zx(initial))
+#define zx_binding(function, context) __zxv_binding(zx_bind(function, context))
+
 #define zx_import zxv_import
 #define zx_load zxv_load
 #define zx_array zxv_array

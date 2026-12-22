@@ -316,6 +316,13 @@ char *__zxv_utf8(zx_value text);
 #define zxv_array_from __zxv_array_from
 #define zxv_utf8 __zxv_utf8
 
+/* Views: the same builtins a JSX element, a signal() and a JSX expression
+ * lower to. CHILDREN is an array; a binding calls FUNCTION for its first
+ * value and again whenever a signal it read changes. */
+zx_value __zxv_element(zx_value tag, zx_value props, zx_value children);
+zx_value __zxv_signal(zx_value initial);
+zx_value __zxv_binding(zx_value function);
+
 /* Neutral value machinery for compatibility modules. Each entry lowers to
  * one engine builtin; language behavior stays in the module. */
 /* Tagged equality: unlike tags differ, absent and null differ, NaN differs

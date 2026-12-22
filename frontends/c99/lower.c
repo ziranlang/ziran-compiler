@@ -114,6 +114,7 @@ struct CStatic {
   const char *text;
   size_t length;
   size_t unit;
+  int used; /* a string literal whose address some code takes */
   CStatic *next;
 };
 
@@ -956,7 +957,9 @@ static int value_machinery(const char *op, unsigned *id) {
 /* These operations expose ZX values to portable C without a provider ABI.
  * The opcodes and builtins are shared by the native and browser runners. */
 /* Only compiler intrinsics that construct values qualify. Unknown calls,
- * variable/property reads and conversions that can invoke user code do not. */
+ * variable/property reads and conversions that can invoke user code do not.
+ * An import is a read of the imported module's slot, so a re-export links
+ * the imported value only when something reads the re-exported name. */
 static int pure_export_value(CExpr *x) {
   switch (x->kind) {
   case CX_INT:
@@ -973,6 +976,9 @@ static int pure_export_value(CExpr *x) {
       return 0;
     }
     const char *name = x->a->text;
+    if (!strcmp(name, "__zxv_import")) {
+      return x->import != NULL;
+    }
     if (strcmp(name, "__zxv_callback") && strcmp(name, "__zxv_bind") &&
         strcmp(name, "__zxv_bind_method") && strcmp(name, "__zxv_number") &&
         strcmp(name, "__zxv_boolean") && strcmp(name, "__zxv_undefined") &&
@@ -1202,6 +1208,9 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"focus", 1},
                     {"focus_caret", 2},
                     {"mapping", 2},
+                    {"element", 3},
+                    {"signal", 1},
+                    {"binding", 1},
                     {"same", 2},
                     {"bytes_of", 1},
                     {"invoke_values", 2},
@@ -1342,6 +1351,16 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     uint32_t kind = call_closure(e, TEMP(e, BUILTIN, 19), &args);
     uint32_t expected = TEMP(e, STRING, name_index(e, op + 3));
     result = branch_select(e, TEMP(e, BINARY, BIN_EQ, kind, expected));
+  } else if (!strcmp(op, "element") || !strcmp(op, "signal")) {
+    /* The neutral view builtins a JSX element and signal() lower to (the
+     * "ziran" core scope numbers signal 1; every intrinsic element is 4). */
+    result = call_closure(e, TEMP(e, BUILTIN, !strcmp(op, "element") ? 4 : 1), &args);
+  } else if (!strcmp(op, "binding")) {
+    /* A reactive view value, as for a JSX expression: the first render
+     * consumes the initial result; updates call the function again. */
+    CWords none = {0};
+    words_push(&args, call_closure(e, a, &none));
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_JSX_BINDING), &args);
   } else if (!strcmp(op, "to_string") || !strcmp(op, "keys")) {
     result = call_closure(e, TEMP(e, BUILTIN, !strcmp(op, "keys") ? 21 : 2), &args);
   } else if (!strcmp(op, "regexp") || !strcmp(op, "new_map") ||
@@ -2869,6 +2888,7 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
   }
   case CX_STRING: {
     CStatic *s = static_intern_string(e->m, x);
+    s->used = 1;
     *out = linear_offset(e, linear_unit_base(e, NULL), s->offset);
     return 1;
   }
@@ -3421,7 +3441,9 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
       EMIT(&e, GLOBAL_SET, module, s->var->pointer_slot, linear_zero(&e, s->var->type));
       clear_above(&e, e.reserved);
     }
-    if (!s->var) {
+    /* A literal passed straight to a ZX value is a ZX string; only literals
+     * whose address some code takes need their bytes in linear memory. */
+    if (!s->var && s->used) {
       uint32_t at = linear_offset(&e, e.static_reg, s->offset);
       uint32_t data = byte_string(&e, s->text, s->length, s->unit);
       linear_memory(&e, ZX_MEMORY_DATA, at, data, at);
