@@ -228,6 +228,8 @@ enum {
   F_FOR_OF_WRITE = 1 << 25,
   /* Synthetic N_BINARY installation of a class method, distinct from a template. */
   F_METHOD_INSTALL = 1 << 26,
+  /* N_GET such as Array.prototype whose reader names the one member it uses. */
+  F_NAMED_MEMBER = 1 << 26,
   /* N_EMPTY carrying a non-ambient function overload declaration. */
   F_FUNCTION_SIGNATURE = 1 << 22,
   /* N_FUNCTION for a TypeScript getter, before its descriptor is built. */
@@ -380,6 +382,11 @@ typedef struct ReceiverImport {
   struct ReceiverImport *next;
 } ReceiverImport;
 
+/* Start code from FIRST up to END that registers methods. */
+typedef struct SourceMethodRange {
+  uint32_t first, end;
+} SourceMethodRange;
+
 /* Compiler-only ranges: constructing an unused exported value has no effects.
  * The linker keeps demanded ranges in place, preserving initializer order. */
 typedef struct SourceInitializer {
@@ -469,7 +476,7 @@ struct SourceModule {
   SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *javascript_iterator;
   SourceModule *javascript_collections;
-  SourceModule *javascript_methods[2]; /* By kind of plain value. */
+  SourceModule *javascript_methods[3]; /* By kind of plain value. */
   /* Start code that supplies a method's function for unusual operands. */
   struct SourceMethodRange *method_ranges;
   struct SourceMethodRange *prototype_ranges; /* Object, Function, wrappers. */
@@ -547,9 +554,10 @@ struct Frontend {
   struct ClassIndexResolution *class_indexes;
   struct ReturnInference *inferring_returns;
   SourceModule *modules, *tail, *entry;
-  unsigned iterators;       /* The flags of every module bound so far. */
+  unsigned iterators; /* The flags of every module bound so far. */
   /* Kinds of plain value whose prototype or computed method names the code uses. */
   unsigned dynamic_methods;
+  int unusual_arrays; /* A class, a proxy or a species may stand behind an array. */
   char *entry_dir;
   SourceAsset *assets;
   struct FrontendStringPool *string_pool;

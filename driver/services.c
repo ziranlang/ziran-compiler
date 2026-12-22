@@ -481,7 +481,7 @@ static ZxValue service_names(Driver *d) {
         }
       }
       if (!seen) {
-        zx_method(d->runtime, names, zx_utf8(d->runtime, "push"), &name, 1);
+        zx_array_push(d->runtime, names, name);
       }
     }
   }
@@ -636,7 +636,7 @@ static void record_unbound_service(ZxRuntime *r, HostProviders *providers,
   }
   ZxValue key = zx_utf8(r, "external");
   ZxValue contract = zx_object(r, &key, &name, 1);
-  zx_method(r, providers->external_services, zx_utf8(r, "push"), &contract, 1);
+  zx_array_push(r, providers->external_services, contract);
 }
 
 /* Whether the program reads or writes the host's scalar data store. */
@@ -760,7 +760,7 @@ static int services(Driver *d, const char *target, const char *output,
        "ziran/host/services.h" live in the snapshot for this exact lock. */
     const char *root = package_snapshot_root(&d->arena, d->sdk_lock);
     ZxValue modules = zx_utf8(d->runtime, root);
-    zx_method(d->runtime, includes, zx_utf8(d->runtime, "push"), &modules, 1);
+    zx_array_push(d->runtime, includes, modules);
   }
   ZxValue android_entries =
       names.heap->length ? package_android_entries(d->runtime, &d->arena, d->sdk_lock)
@@ -862,7 +862,7 @@ static int services(Driver *d, const char *target, const char *output,
       char initializer[64];
       snprintf(initializer, sizeof initializer, "zx_c_prepare_%zu", i);
       ZxValue function = zx_utf8(d->runtime, initializer);
-      zx_method(d->runtime, initializers, zx_utf8(d->runtime, "push"), &function, 1);
+      zx_array_push(d->runtime, initializers, function);
       continue;
     }
     if (!strcmp(target, "native") && provider.type == ZX_NULL) {
@@ -902,7 +902,7 @@ static int services(Driver *d, const char *target, const char *output,
         if (!package_component(component, strlen(component))) {
           zx_error("invalid native dependency in %s", manifest);
         }
-        zx_method(d->runtime, required, zx_utf8(d->runtime, "push"), &dependency, 1);
+        zx_array_push(d->runtime, required, dependency);
       }
       host.dependencies = dependencies;
     }
@@ -915,7 +915,7 @@ static int services(Driver *d, const char *target, const char *output,
     if (header) {
       fprintf(header, "void %s(ZxRuntime *,void *);\n", initializer);
     }
-    zx_method(d->runtime, initializers, zx_utf8(d->runtime, "push"), &prepare, 1);
+    zx_array_push(d->runtime, initializers, prepare);
     static const char *lists[] = {"sources", "java", "permissions", "packages"};
     for (size_t j = 0; j < 4; j++) {
       ZxValue list = get(d, provider, lists[j]);
@@ -947,8 +947,8 @@ static int services(Driver *d, const char *target, const char *output,
         } else if (j == 2 && permissions) {
           fprintf(permissions, "%s\n", value);
         } else if (j == 3) {
-          zx_method(d->runtime, providers ? host.packages : packages,
-                    zx_utf8(d->runtime, "push"), &list.heap->items[k], 1);
+          zx_array_push(d->runtime, providers ? host.packages : packages,
+                        list.heap->items[k]);
         }
       }
     }

@@ -1556,6 +1556,10 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   note_iterators(m, n);
   m->needs_javascript_collections |= names_collection_method(n);
   m->needs_javascript_methods |= converts_operand(m, n);
+  if (unusual_array(n)) {
+    m->needs_javascript_methods |= 1u << SOURCE_ARRAY_METHOD;
+    f->unusual_arrays = 1;
+  }
   switch (n->kind) {
   case N_BLOCK:
     block(f, m, frontend_scope(f, scope, n), n, 0);

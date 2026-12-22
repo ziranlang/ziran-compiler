@@ -87,6 +87,29 @@ static int names_collection_method(Node *n) {
            literal_member(n, "prototype")));
 }
 
+/* Whether N can lead to an array that has a class of its own, that is a proxy or that
+ * says how it takes part in concat. */
+static int unusual_array(Node *n) {
+  static const char *const names[] = {"species", "isConcatSpreadable", "setPrototypeOf",
+                                      "__proto__"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if ((n->kind == N_STRING && !strcmp(n->text, names[i])) ||
+        literal_member(n, names[i])) {
+      return 1;
+    }
+  }
+  if (n->kind == N_NAME) {
+    return !strcmp(n->text, "Proxy");
+  }
+  if (n->kind == N_UNARY && !strcmp(n->text, "[[ClassHeritage]]")) {
+    Node *base = frontend_reference(n->a);
+    return base->kind == N_NAME && !strcmp(base->text, "Array");
+  }
+  return n->kind == N_BINARY && !strcmp(n->text, "=") &&
+         literal_member(n->a, "constructor") &&
+         !literal_member(frontend_reference(n->a->a), "prototype");
+}
+
 /* The kinds of plain value whose method in the call may need its operands converted,
  * which literals of the right type never do, or whose prototype or method the code
  * reads as a value, which can be called with any receiver. */
@@ -94,6 +117,10 @@ static unsigned converts_operand(SourceModule *m, Node *n) {
   unsigned kinds = 0;
   if (n->kind == N_GET || n->kind == N_INDEX) {
     Node *owner = frontend_reference(n->a);
+    if (n->a->kind == N_GET && !strcmp(n->a->text, "prototype") &&
+        (n->kind == N_GET || n->b->kind == N_STRING || symbol_key(n->b, n->b->text))) {
+      n->a->flags |= F_NAMED_MEMBER;
+    }
     for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
       if (owner->kind == N_NAME && literal_member(n, "prototype") &&
           !strcmp(owner->text, source_method_owners[kind])) {
@@ -118,10 +145,11 @@ static unsigned converts_operand(SourceModule *m, Node *n) {
     }
     Node *operand = n->items;
     const char *takes = method->operands;
-    while (operand && *takes &&
-           operand->kind == (*takes == 'n' ? N_NUMBER : N_STRING) && *takes != '-') {
+    while (operand && *takes && *takes != '-' &&
+           (*takes == '+' || (*takes == 'a' && !(operand->flags & F_SPREAD)) ||
+            operand->kind == (*takes == 'n' ? N_NUMBER : N_STRING))) {
       operand = operand->next;
-      takes += *takes != '*';
+      takes += *takes != '*' && *takes != '+';
     }
     if (*takes == '-' || *takes == 't' || *takes == 'p' || (operand && *takes)) {
       kinds |= 1u << (method->core / SOURCE_METHOD_KIND);

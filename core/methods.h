@@ -5,20 +5,28 @@
  * CORE is the number of the neutral operation in METHOD_DEFINE and holds the
  * receiver's kind above its low six bits. OPERANDS lists what the operation
  * takes: n a number or nothing, t a text, p a text but no pattern, o a text or nothing,
- * * any number of plain values and - none. EXPORT names the function of the kind's
- * library that converts other operands and receivers. */
+ * * any number of plain values, a any value, + any number of them and - none. EXPORT
+ * names the function of the kind's library that converts other operands and receivers.
+ */
 typedef struct {
   const char *name, *export;
   unsigned core, length;
   const char *operands;
 } SourceMethod;
 
-enum { SOURCE_NUMBER_METHOD, SOURCE_TEXT_METHOD, SOURCE_METHOD_KINDS };
+enum {
+  SOURCE_NUMBER_METHOD,
+  SOURCE_TEXT_METHOD,
+  SOURCE_ARRAY_METHOD,
+  SOURCE_METHOD_KINDS
+};
 
-static const char *const source_method_owners[] = {"Number", "String"};
+static const char *const source_method_owners[] = {"Number", "String", "Array"};
 static const char *const source_method_libraries[] = {"javascript/number-methods",
-                                                      "javascript/string-methods"};
-static const char *const source_method_installers[] = {"installNumber", "installText"};
+                                                      "javascript/string-methods",
+                                                      "javascript/array-methods"};
+static const char *const source_method_installers[] = {"installNumber", "installText",
+                                                       "installArray"};
 
 static const SourceMethod source_methods[] = {
     {"valueOf", 0, 1, 0, ""},
@@ -59,7 +67,45 @@ static const SourceMethod source_methods[] = {
     {"replaceAll", "textReceiver", 93, 2, ""},
     {"match", "textReceiver", 94, 1, ""},
     {"matchAll", "textReceiver", 95, 1, ""},
-    {"search", "textReceiver", 96, 1, ""}};
+    {"search", "textReceiver", 96, 1, ""},
+    {"keys", 0, 129, 0, ""},
+    {"values", 0, 130, 0, ""},
+    {"entries", 0, 131, 0, ""},
+    {"at", "at", 132, 1, "n"},
+    {"slice", "slice", 133, 2, "nn"},
+    {"includes", "includes", 134, 1, "an"},
+    {"indexOf", "indexOf", 135, 1, "an"},
+    {"lastIndexOf", "lastIndexOf", 136, 1, "an"},
+    {"find", "find", 137, 1, "aa"},
+    {"findLast", "findLast", 138, 1, "aa"},
+    {"findIndex", "findIndex", 139, 1, "aa"},
+    {"findLastIndex", "findLastIndex", 140, 1, "aa"},
+    {"every", "every", 141, 1, "aa"},
+    {"some", "some", 142, 1, "aa"},
+    {"filter", "filter", 143, 1, "aa"},
+    {"forEach", "forEach", 144, 1, "aa"},
+    {"map", "map", 145, 1, "aa"},
+    {"flatMap", "flatMap", 146, 1, "aa"},
+    {"reduce", "reduce", 147, 1, "aa"},
+    {"reduceRight", "reduceRight", 148, 1, "aa"},
+    {"flat", "flat", 149, 0, "n"},
+    {"concat", "concat", 150, 1, "+"},
+    {"with", "with", 151, 2, "na"},
+    {"toReversed", "toReversed", 152, 0, ""},
+    {"toSorted", "toSorted", 153, 1, "a"},
+    {"toSpliced", "toSpliced", 154, 2, "nn+"},
+    {"pop", "pop", 155, 0, ""},
+    {"shift", "shift", 156, 0, ""},
+    {"push", "push", 157, 1, "+"},
+    {"unshift", "unshift", 158, 1, "+"},
+    {"splice", "splice", 159, 2, "nn+"},
+    {"reverse", "reverse", 160, 0, ""},
+    {"sort", "sort", 161, 1, "a"},
+    {"fill", "fill", 162, 1, "ann"},
+    {"copyWithin", "copyWithin", 163, 2, "nnn"},
+    {"join", "join", 164, 1, "o"},
+    {"toString", "toString", 165, 0, ""},
+    {"toLocaleString", "toLocaleString", 128, 0, "-"}};
 
 enum {
   SOURCE_METHOD_KIND = 64,

@@ -7,8 +7,7 @@
 - Python programs with lists, classes or text methods start again.
 - Phone apps are smaller: native code calls predicted functions through one shared helper, drops register copies nothing reads, carries no unwind tables, leaves module start-up to the interpreter and keeps register and constant numbers in 16 bits.
 - Android apps with X25519 or device secrets link only the parts of OpenSSL that Ziran modules use, 2.8 MB less on arm64.
-- ECMAScript's operator rules are linked only into programs whose operands may be no numbers or text. Tests such as `typeof x === "number"` count.
-- The linker names the number and string methods a program can reach; other operands link a small language function. A class can extend `Number`.
+- The linker names the number, string and array methods a program can reach. Operator rules and functions for other operands are linked only where they may be needed; tests such as `typeof x === "number"` count. A class can extend `Number`.
 - Two packages that hold the same file fit into one app whatever methods each uses.
 - Array patterns read every value that is not known to be an array through its iterator and close it; generators accept patterns in declarations and `catch`.
 - Errors in C name the right line, also inside macros; native functions read and write C memory directly.
@@ -16,15 +15,12 @@
 - A second build on Windows compiles only what changed: C objects are kept by the content of all files they read, and new ones compile several at a time.
 - A misspelled name in `[package]`, such as `verison`, gets a warning with its line and the right name.
 - Windows programs get their icon, version and publisher from `[package]` in `ziran.toml`; no resource compiler is needed.
-- `Map.groupBy`, `getOrInsert` and the set operations of `Set` come from `ziran/javascript/collections`, linked only when a program names one.
-- Programs that can reach `Boolean`, `Symbol` or `BigInt` methods link them from `ziran/javascript/primitive`; C modules read wrapped values, key descriptions and digits.
+- `Temporal`, `Date`, iterator helpers, set operations, `Map.groupBy` and the methods of `Boolean`, `Symbol` and `BigInt` come from `ziran/javascript`, linked only when used.
 - C `floor`, `ceil`, `trunc` and `sqrt` compile to one typed operation, so functions that use them stay fast to call.
-- C modules can calculate with integers of any size: `zxv_integer_add` and eleven more.
+- C modules can calculate with integers of any size (`zxv_integer_add` and eleven more) and read wrapped values, key descriptions and digits.
 - Python: a task that awaits a promise of another language can be cancelled.
-- `Temporal` and `Date` come from `ziran/javascript`; `Date.now()` alone needs no module.
 - Native apps store equal argument lists and call sequences once, and split large functions into fewer pieces.
 - `(x as any).f?.()` and `(x as any)?.f()` work when `x` is a plain name.
-- `Iterator` and methods such as `map` and `take` on iterators come from `ziran/javascript`, linked only when a program uses them.
 - Python's `asyncio` has tasks, `gather`, `wait_for`, `timeout`, `TaskGroup`, `Lock`, `Event` and `Queue`, in CPython's order.
 - Python exception groups choose their class and show their size as in CPython.
 - Loops that only read and compute run faster in native code, and read what no turn changes only once.

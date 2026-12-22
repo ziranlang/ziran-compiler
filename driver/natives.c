@@ -74,7 +74,7 @@ static void collect_module_names(Driver *d, ZxValue names, const ZxProgram *p,
       }
       if (!seen) {
         ZxValue module = zx_string(d->runtime, name->text, length);
-        zx_method(d->runtime, names, zx_utf8(d->runtime, "push"), &module, 1);
+        zx_array_push(d->runtime, names, module);
       }
     }
   }
@@ -247,7 +247,7 @@ static char *module_source(Driver *d, const char *directory, const char *value) 
 }
 
 static void push(Driver *d, ZxValue list, ZxValue value) {
-  zx_method(d->runtime, list, zx_utf8(d->runtime, "push"), &value, 1);
+  zx_array_push(d->runtime, list, value);
 }
 
 /* Dependency resolution, service discovery and code generation all use the
