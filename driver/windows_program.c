@@ -82,6 +82,14 @@ void driver_windows_libraries(Driver *d, int data) {
   }
 }
 
+void driver_windows_store(Driver *d) {
+  if (host_readable(build_file(d, "windows/lib/libsqlite3.a"))) {
+    driver_argument(d, "-L");
+    driver_argument(d, build_file(d, "windows/lib"));
+  }
+  driver_argument(d, "-lsqlite3");
+}
+
 /* The checksum that libraries.txt records for a DLL, or NULL for other names. */
 static const char *pinned_checksum(Driver *d, const char *name) {
   char *line = driver_read(d, driver_path(d, d->root, pins_file), NULL), *next;
