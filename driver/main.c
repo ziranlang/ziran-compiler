@@ -552,8 +552,14 @@ int main(int argc, char **argv) {
         puts(output);
       }
     } else {
-      emit(&d, NULL, output, 0, 0, image);
-      driver_declarations(&d, output);
+      if (!image.data) {
+        image = driver_encode_zx01(&d);
+      }
+      if (d.runtime->program.descriptor_words) {
+        driver_publish_typed_image(&d, output, image);
+      } else {
+        emit(&d, NULL, output, 0, 0, image);
+      }
       puts(output);
     }
   }

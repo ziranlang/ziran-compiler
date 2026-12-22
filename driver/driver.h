@@ -41,6 +41,14 @@ const char *driver_project(Driver *, const char *);
 char *driver_build_scratch(Driver *);
 void driver_remove_build(const char *);
 void driver_write_image(const ZxProgram *, const char *);
+
+typedef struct {
+  const char *file;
+  const void *data;
+  size_t length;
+} DriverOutput;
+
+void driver_publish(const DriverOutput *, size_t count);
 void driver_publish_image(const char *, CompilerImage);
 void driver_aot(Driver *, const char *output, CompilerImage);
 void driver_package_host(Driver *, const char *input, const char *output,
@@ -68,5 +76,5 @@ void driver_natives(Driver *, const char *target, FILE *header, ZxValue initiali
                     HostProviders *);
 void driver_inspect(Driver *, const ZxImageLayout *, const unsigned char *, int);
 void driver_inspect_html(const char *, size_t);
-void driver_declarations(Driver *, const char *);
+void driver_publish_typed_image(Driver *, const char *output, CompilerImage);
 #endif

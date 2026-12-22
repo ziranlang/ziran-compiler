@@ -187,48 +187,91 @@ CompilerImage driver_encode_zx01(Driver *d) {
 
 /* Other builds may read the image at any time: they find the previous one or
  * the finished one, never a part. A device or pipe is written in place. */
-void driver_publish_image(const char *file, CompilerImage image) {
-  driver_directory(file);
+typedef struct {
+  char *temporary, *resolved;
+  const char *target;
+} StagedOutput;
+
+/* Write OUTPUT next to its destination. A device or pipe has no neighbour. */
+static int stage_output(const DriverOutput *output, StagedOutput *staged) {
   HostFileInfo info;
-  int exists = !host_stat(file, 1, &info);
+  int exists = !host_stat(output->file, 1, &info);
+  if (exists && info.kind == HOST_DIRECTORY) {
+    errno = EISDIR;
+    return -1;
+  }
   if (exists && info.kind != HOST_FILE) {
-    FILE *out = host_fopen(file, "wb");
-    if (!out || fwrite(image.data, 1, image.length, out) != image.length ||
-        fclose(out)) {
-      zx_error("cannot write %s", file);
-    }
-    return;
+    return 0;
   }
   /* Replace the target of a symbolic link, not the link. */
-  char *resolved = exists ? host_realpath(file) : NULL;
-  const char *target = resolved ? resolved : file;
-  size_t size = strlen(target) + sizeof ".XXXXXX";
-  char *temporary = malloc(size);
-  if (!temporary) {
+  staged->resolved = exists ? host_realpath(output->file) : NULL;
+  staged->target = staged->resolved ? staged->resolved : output->file;
+  size_t size = strlen(staged->target) + sizeof ".XXXXXX";
+  staged->temporary = malloc(size);
+  if (!staged->temporary) {
     zx_error("out of memory");
   }
-  snprintf(temporary, size, "%s.XXXXXX", target);
-  FILE *out = host_temp_file(temporary);
+  snprintf(staged->temporary, size, "%s.XXXXXX", staged->target);
+  FILE *out = host_temp_file(staged->temporary);
   if (!out) {
-    zx_error("cannot open %s: %s", file, strerror(errno));
+    free(staged->temporary);
+    staged->temporary = NULL;
+    return -1;
   }
-  int failed = fwrite(image.data, 1, image.length, out) != image.length;
+  int failed = fwrite(output->data, 1, output->length, out) != output->length;
 #ifndef _WIN32
   /* Temporary files are private. Use the permissions of an ordinary write. */
   struct stat mode;
   mode_t mask = umask(0);
   umask(mask);
-  failed |=
-      fchmod(fileno(out), exists && !stat(target, &mode) ? mode.st_mode & 07777
-                                                         : (mode_t)(0666 & ~mask));
+  failed |= fchmod(fileno(out), exists && !stat(staged->target, &mode)
+                                    ? mode.st_mode & 07777
+                                    : (mode_t)(0666 & ~mask));
 #endif
   failed |= fclose(out);
-  if (failed || host_rename(temporary, target)) {
-    host_unlink(temporary);
-    zx_error("cannot write %s", file);
+  return failed ? -1 : 0;
+}
+
+/* Replace all outputs, or none when one of them cannot be written. */
+void driver_publish(const DriverOutput *outputs, size_t count) {
+  StagedOutput *staged = calloc(count, sizeof *staged);
+  if (!staged) {
+    zx_error("out of memory");
   }
-  free(temporary);
-  free(resolved);
+  size_t failed = count;
+  for (size_t i = 0; i < count && failed == count; i++) {
+    driver_directory(outputs[i].file);
+    if (stage_output(&outputs[i], &staged[i])) {
+      failed = i;
+    }
+  }
+  int error = errno;
+  for (size_t i = 0; i < count && failed == count; i++) {
+    if (staged[i].temporary) {
+      failed = host_rename(staged[i].temporary, staged[i].target) ? i : count;
+    } else {
+      FILE *out = host_fopen(outputs[i].file, "wb");
+      int written = out && fwrite(outputs[i].data, 1, outputs[i].length, out) ==
+                               outputs[i].length;
+      failed = (out && fclose(out)) || !written ? i : count;
+    }
+    error = errno;
+  }
+  for (size_t i = 0; i < count; i++) {
+    if (failed < count && staged[i].temporary) {
+      host_unlink(staged[i].temporary);
+    }
+    free(staged[i].temporary);
+    free(staged[i].resolved);
+  }
+  free(staged);
+  if (failed < count) {
+    zx_error("cannot write %s: %s", outputs[failed].file, strerror(error));
+  }
+}
+
+void driver_publish_image(const char *file, CompilerImage image) {
+  driver_publish(&(DriverOutput){file, image.data, image.length}, 1);
 }
 
 void driver_write_image(const ZxProgram *p, const char *file) {

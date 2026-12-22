@@ -1,6 +1,7 @@
 #include "../json.h"
 #include "../../../zx/opcodes.h"
 #include "../driver.h"
+#include "../../codegen/native/native_emit.h"
 #include "../../semantics/types/type_records.h"
 #include "../../semantics/types/type_views.h"
 #include <stdlib.h>
@@ -286,37 +287,33 @@ void driver_inspect(Driver *d, const ZxImageLayout *layout, const unsigned char 
 /* A built image ships its public types as views generated from the
    descriptor table: TypeScript for editors, a C header, Lua annotations
    and a Python stub. Untyped programs declare nothing. */
-void driver_declarations(Driver *d, const char *image) {
-  if (!d->runtime->program.descriptor_words) {
-    return;
-  }
-  static const char *const suffixes[] = {".d.ts", ".h", ".lua", ".pyi"};
-  void (*const writers[])(ZxRuntime *, FILE *) = {type_views_ts, type_views_header,
-                                                  type_views_lua, type_views_python};
+void driver_publish_typed_image(Driver *d, const char *output, CompilerImage image) {
+  static const char *const suffixes[] = {"", ".d.ts", ".h", ".lua", ".pyi"};
+  void (*const writers[])(ZxRuntime *, FILE *) = {
+      NULL, type_views_ts, type_views_header, type_views_lua, type_views_python};
 
   enum { COUNT = sizeof suffixes / sizeof *suffixes };
 
-  char *written[COUNT];
-  /* An error may stop a writer. Publish nothing before all of them are done. */
-  char *scratch = driver_build_scratch(d);
-  for (size_t i = 0; i < COUNT; i++) {
-    written[i] = driver_path(d, scratch, suffixes[i] + 1);
-    FILE *out = host_fopen(written[i], "wb");
-    if (!out) {
-      zx_error("cannot write %s", written[i]);
-    }
-    writers[i](d->runtime, out);
-    if (fclose(out)) {
-      zx_error("cannot finish %s", written[i]);
-    }
+  DriverOutput outputs[COUNT] = {{output, image.data, image.length}};
+  HostFileInfo info;
+  if (!host_stat(output, 1, &info) && info.kind != HOST_FILE) {
+    /* A device or pipe takes the image alone. */
+    driver_publish(outputs, 1);
+    return;
   }
-  for (size_t i = 0; i < COUNT; i++) {
-    char *file = source_alloc(&d->arena, strlen(image) + strlen(suffixes[i]) + 1);
-    strcpy(file, image);
-    strcat(file, suffixes[i]);
-    if (host_copy(written[i], file, 0)) {
-      zx_error("cannot write %s", file);
-    }
+  /* An error may stop a writer. Touch no output before all of them are done. */
+  char *scratch = driver_build_scratch(d);
+  for (size_t i = 1; i < COUNT; i++) {
+    char *written = driver_path(d, scratch, suffixes[i] + 1);
+    FILE *out = zx_open_output(NULL, written);
+    writers[i](d->runtime, out);
+    zx_finish_output(out);
+    size_t size = strlen(output) + sizeof ".d.ts";
+    char *file = source_alloc(&d->arena, size);
+    snprintf(file, size, "%s%s", output, suffixes[i]);
+    outputs[i].file = file;
+    outputs[i].data = driver_read(d, written, &outputs[i].length);
   }
   driver_remove_build(scratch);
+  driver_publish(outputs, COUNT);
 }
