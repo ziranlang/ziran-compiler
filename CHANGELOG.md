@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- C `floor`, `ceil`, `trunc` and `sqrt` compile to one typed operation, so functions that use them stay fast to call.
 - C modules can calculate with integers of any size: `zxv_integer_add` and eleven more.
 - Python: a task that awaits a promise of another language can be cancelled.
 - `Temporal` comes from `ziran/javascript/temporal`.

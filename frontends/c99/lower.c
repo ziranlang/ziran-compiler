@@ -873,6 +873,15 @@ static int math_builtin(const char *name) {
   return -1;
 }
 
+/* The functions of one number that ZX has a typed operation for. */
+static int float_operation(const char *name) {
+  return !strcmp(name, "floor")   ? ZX01_FLOOR
+         : !strcmp(name, "ceil")  ? ZX01_CEIL
+         : !strcmp(name, "trunc") ? ZX01_TRUNC
+         : !strcmp(name, "sqrt")  ? ZX01_SQRT
+                                  : 0;
+}
+
 static uint32_t call_closure(Emit *e, uint32_t fn, const CWords *args) {
   CWords all = {0};
   uint32_t result = fresh(e);
@@ -2922,6 +2931,12 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
   CExpr *args = x->args;
   switch (special) {
   case SPECIAL_NONE: {
+    int operation = float_operation(name);
+    if (operation) {
+      uint32_t value = linear_argument(e, args, 0, real);
+      *out = typed_op(e, ZX01_F64, operation, value, value);
+      return 1;
+    }
     if (math < 0) {
       c99_error(e->m->c, x->line, x->file,
                 "undefined reference to '%s' in portable ZX image", name);

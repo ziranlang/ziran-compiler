@@ -228,6 +228,8 @@ static unsigned storage_width(const NativeCalls *calls, const ZxFunction *f,
     return a[1] < p->module_count && a[2] < p->modules[a[1]].slots;
   case ZX_OP_UNARY:
     return a[1] <= 3;
+  case ZX_OP_TYPED:
+    return a[1] == ZX01_F64 && ZX01_FLOAT_UNARY(a[2]);
   case ZX_OP_TYPED_UNBOX:
     return a[1] == ZX01_F64 || a[1] == ZX01_BOOL;
   case ZX_OP_CAPTURE_SET:
@@ -555,6 +557,9 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
     break;
   case ZX_OP_TYPED_SELECT:
     typed_select_op(e, op, i);
+    break;
+  case ZX_OP_TYPED:
+    typed_arithmetic(e, op, i);
     break;
   case ZX_OP_TYPED_CONVERT:
     typed_convert_op(e, op, i);

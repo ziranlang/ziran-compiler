@@ -165,6 +165,10 @@ static int reusable(uint32_t op, uint32_t type) {
   case ZX01_SUB:
   case ZX01_MUL:
   case ZX01_NEG:
+  case ZX01_FLOOR:
+  case ZX01_CEIL:
+  case ZX01_TRUNC:
+  case ZX01_SQRT:
     return type == ZX01_F64 || type == ZX01_I32;
   default:
     return 0;
@@ -1942,7 +1946,7 @@ static void lower_function(Lower *l) {
                                  : EMIT(REST, DYN, 0, a[1]);
       break;
     case ZX_OP_TYPED: {
-      int unary = a[2] == ZX01_NEG;
+      int unary = a[2] == ZX01_NEG || ZX01_FLOAT_UNARY(a[2]);
       uint32_t x = read_typed(l, a[3], a[1]);
       uint32_t y = unary ? x : read_typed(l, a[4], a[1]);
       uint32_t words[2] = {x, y};
@@ -2550,6 +2554,10 @@ static int clean_pure(const CleanOp *op) {
   case ZX01_ASHR:
   case ZX01_COMPARE:
   case ZX01_NEG:
+  case ZX01_FLOOR:
+  case ZX01_CEIL:
+  case ZX01_TRUNC:
+  case ZX01_SQRT:
   case ZX01_NOT:
     return op->type != ZX01_VOID;
   default:

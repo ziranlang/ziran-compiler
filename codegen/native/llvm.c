@@ -1699,6 +1699,61 @@ static void typed_convert_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   }
 }
 
+static const char *float_function(uint32_t op) {
+  return op == ZX01_FLOOR  ? "floor"
+         : op == ZX01_CEIL ? "ceil"
+         : op == ZX01_SQRT ? "sqrt"
+                           : "trunc";
+}
+
+/* Emit the total typed operations on f64 and i64 in place. The verified graph
+ * proves both operands. The runtime does the rest and reports their errors. */
+static void typed_arithmetic(Emitter *e, const ZxInstruction *op, uint32_t pc) {
+  FILE *out = e->out;
+  const uint32_t *a = op->args;
+  int root = a[1] == ZX01_F64 && ZX01_FLOAT_UNARY(a[2]);
+  const char *name = a[1] != ZX01_I64    ? NULL
+                     : a[2] == ZX01_ADD  ? "add"
+                     : a[2] == ZX01_SUB  ? "sub"
+                     : a[2] == ZX01_MUL  ? "mul"
+                     : a[2] == ZX01_BAND ? "and"
+                     : a[2] == ZX01_BOR  ? "or"
+                     : a[2] == ZX01_XOR  ? "xor"
+                                         : NULL;
+  if (!root && !name) {
+    flush_line(e);
+    operation(e, op);
+    clear_fact(e, a[0]);
+    return;
+  }
+  const char *type = root ? "double" : "i64";
+  address(out, pc, "a", a[3]);
+  fprintf(out,
+          "  %%ap%u = getelementptr %%Value, ptr %%a%u, i32 0, i32 1\n"
+          "  %%x%u = load %s, ptr %%ap%u\n",
+          pc, pc, pc, type, pc);
+  if (root) {
+    fprintf(out, "  %%r%u = call double @llvm.%s.f64(double %%x%u)\n", pc,
+            float_function(a[2]), pc);
+  } else {
+    address(out, pc, "b", a[4]);
+    fprintf(out,
+            "  %%bp%u = getelementptr %%Value, ptr %%b%u, i32 0, i32 1\n"
+            "  %%y%u = load i64, ptr %%bp%u\n"
+            "  %%r%u = %s i64 %%x%u, %%y%u\n",
+            pc, pc, pc, pc, pc, name, pc, pc);
+  }
+  address(out, pc, "d", a[0]);
+  fprintf(out,
+          "  %%dp%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n"
+          "  store i32 %u, ptr %%d%u\n  store %s %%r%u, ptr %%dp%u\n",
+          pc, pc, root ? ZX_NUMBER : ZX_WORD, pc, type, pc, pc);
+  clear_fact(e, a[0]);
+  if (root) {
+    e->facts[a[0]] = (RegFact){.known = 1, .tag = ZX_NUMBER};
+  }
+}
+
 /* A boolean condition selects its operand register directly; any other
    condition keeps zx_op_TYPED_SELECT and its general truth test. */
 static void typed_select_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
@@ -3396,6 +3451,11 @@ static uint32_t typed_float_op(TypedEmitter *t, uint32_t type, uint32_t op, uint
     typed_printf(t->out, "  %%t%u = fneg %s %%t%u\n", result, ir, x);
     return result;
   }
+  if (ZX01_FLOAT_UNARY(op)) {
+    typed_printf(t->out, "  %%t%u = call %s @llvm.%s.%s(%s %%t%u)\n", result, ir,
+                 float_function(op), type == ZX01_F32 ? "f32" : "f64", ir, x);
+    return result;
+  }
   const char *name = op == ZX01_ADD   ? "fadd"
                      : op == ZX01_SUB ? "fsub"
                      : op == ZX01_MUL ? "fmul"
@@ -3875,7 +3935,8 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     }
     case ZX_OP_TYPED: {
       uint32_t x = typed_load(&t, a[3], a[1]);
-      uint32_t y = a[2] == ZX01_NEG ? x : typed_load(&t, a[4], a[1]);
+      uint32_t y =
+          a[2] == ZX01_NEG || ZX01_FLOAT_UNARY(a[2]) ? x : typed_load(&t, a[4], a[1]);
       uint32_t v = a[1] == ZX01_F32 || a[1] == ZX01_F64
                        ? typed_float_op(&t, a[1], a[2], x, y)
                        : typed_integer_op(&t, a[1], a[2], x, y);
@@ -4734,6 +4795,9 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     case ZX_OP_I32:
       i32_op(&e, op, i);
       break;
+    case ZX_OP_TYPED:
+      typed_arithmetic(&e, op, i);
+      break;
     case ZX_OP_TYPED_CONVERT:
       typed_convert_op(&e, op, i);
       break;
@@ -4985,6 +5049,13 @@ static void declarations(FILE *out) {
   fputs(
       "declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)\n"
       "declare double @llvm.trunc.f64(double)\n"
+      "declare double @llvm.floor.f64(double)\n"
+      "declare double @llvm.ceil.f64(double)\n"
+      "declare double @llvm.sqrt.f64(double)\n"
+      "declare float @llvm.trunc.f32(float)\n"
+      "declare float @llvm.floor.f32(float)\n"
+      "declare float @llvm.ceil.f32(float)\n"
+      "declare float @llvm.sqrt.f32(float)\n"
       /* Copy a register as its tag and payload words. An aggregate copy spans
          both separately stored fields and so defeats store forwarding. */
       "define internal void @zx_value_copy(ptr %d, ptr %a) alwaysinline {\n"
