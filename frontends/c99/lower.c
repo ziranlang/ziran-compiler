@@ -1427,21 +1427,17 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     uint32_t parameters = regex ? TEMP(e, ARRAY, a, b) : TEMP(e, ARRAY, a);
     uint32_t construct = TEMP(e, BUILTIN, ZX_BUILTIN_CONSTRUCT);
     result = TEMP(e, CALL, construct, constructor, parameters, constructor);
-  } else if (!strcmp(op, "promise_resolve") || !strcmp(op, "promise_all") ||
-             !strcmp(op, "error") || !strcmp(op, "type_error") ||
+  } else if (!strcmp(op, "error") || !strcmp(op, "type_error") ||
              !strcmp(op, "range_error")) {
-    unsigned id = !strcmp(op, "promise_resolve") ? ZX_BUILTIN_PROMISE_RESOLVE
-                  : !strcmp(op, "promise_all")   ? ZX_BUILTIN_PROMISE_ALL
-                  : !strcmp(op, "type_error")    ? ZX_BUILTIN_TYPE_ERROR
-                  : !strcmp(op, "range_error")   ? ZX_BUILTIN_RANGE_ERROR
-                                                 : ZX_BUILTIN_ERROR;
+    unsigned id = !strcmp(op, "type_error")    ? ZX_BUILTIN_TYPE_ERROR
+                  : !strcmp(op, "range_error") ? ZX_BUILTIN_RANGE_ERROR
+                                               : ZX_BUILTIN_ERROR;
     result = call_closure(e, TEMP(e, BUILTIN, id), &args);
   } else if (!strcmp(op, "protect") || !strcmp(op, "promise_info") ||
-             !strcmp(op, "task_promise") || !strcmp(op, "promise_with_resolvers")) {
+             !strcmp(op, "task_promise")) {
     unsigned id = !strcmp(op, "protect")        ? ZX_BUILTIN_PROTECT
-                  : !strcmp(op, "promise_info") ? ZX_BUILTIN_PROMISE_INFO
-                  : !strcmp(op, "task_promise") ? ZX_BUILTIN_TASK_PROMISE
-                                                : ZX_BUILTIN_PROMISE_WITH_RESOLVERS;
+                  : !strcmp(op, "promise_info") ? ZX_BUILTIN_AWAITABLE_INFO
+                                                : ZX_BUILTIN_TASK_AWAITABLE;
     result = call_closure(e, TEMP(e, BUILTIN, id), &args);
   } else if (!strcmp(op, "mapping")) {
     result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_MAPPING), &args);

@@ -44,16 +44,12 @@ zx_value __zxv_new_set(zx_value iterable);
 zx_value __zxv_error(zx_value message);
 zx_value __zxv_type_error(zx_value message);
 zx_value __zxv_range_error(zx_value message);
-zx_value __zxv_promise_resolve(zx_value value);
-zx_value __zxv_promise_all(zx_value values);
 #define zxv_regexp __zxv_regexp
 #define zxv_new_map __zxv_new_map
 #define zxv_new_set __zxv_new_set
 #define zxv_error __zxv_error
 #define zxv_type_error __zxv_type_error
 #define zxv_range_error __zxv_range_error
-#define zxv_promise_resolve __zxv_promise_resolve
-#define zxv_promise_all __zxv_promise_all
 
 /* Named and side-effect imports use literal paths resolved at build time. */
 zx_value __zxv_import(const char *path, const char *name);
@@ -115,8 +111,8 @@ zx_value __zxv_literal_string(const char *text);
 /* The code unit of STRING at INDEX, truncated toward zero, or NaN outside
  * the string. STRING must be a string. */
 double __zxv_char_code(zx_value string, double index);
-/* protect returns [ok, value or thrown reason]. Promise inspection returns
- * [status, value] or undefined for non-promises. task_promise identifies the
+/* protect returns [ok, value or thrown reason]. promise_info returns
+ * [status, value] of an awaitable, or undefined. task_promise identifies the
  * async call currently executing, including its continuations after await. */
 zx_value __zxv_protect(zx_value callback);
 /* Calls BODY(), returning [true, result], or calls HANDLER(error) before
@@ -132,9 +128,6 @@ zx_value __zxv_delay(zx_value milliseconds);
 zx_value __zxv_async_get(zx_value key);
 zx_value __zxv_async_run(zx_value key, zx_value value, zx_value callback,
                          zx_value arguments);
-/* A pending promise as {promise, resolve, reject}. Call either function later
- * to settle it. */
-zx_value __zxv_promise_with_resolvers(void);
 /* Define an own property from a descriptor record; one with get and set
  * functions makes an accessor. The key must be a string or symbol. Returns
  * 1 when the property was defined and 0 when it was refused. */
@@ -235,7 +228,6 @@ zx_value __zxv_method3(zx_value receiver, const char *method, zx_value a, zx_val
 #define zxv_delay __zxv_delay
 #define zxv_async_get __zxv_async_get
 #define zxv_async_run __zxv_async_run
-#define zxv_promise_with_resolvers __zxv_promise_with_resolvers
 #define zxv_define_property __zxv_define_property
 #define zxv_delete_property __zxv_delete_property
 #define zxv_new_bytes __zxv_new_bytes

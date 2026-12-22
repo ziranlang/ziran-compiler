@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- C modules make awaitables with `zxv_awaitable_new`; `zxv_promise_resolve`, `zxv_promise_all` and `zxv_promise_with_resolvers` are gone.
 - `Array.fromAsync` and both disposable stacks come from `ziran/javascript`, linked only when a program uses them.
 - C modules can make and settle awaitables and queue jobs: `zxv_awaitable_*`, `zxv_job_enqueue` and `zxv_task_finish`.
 - Python `except Exception` catches errors thrown by packages.

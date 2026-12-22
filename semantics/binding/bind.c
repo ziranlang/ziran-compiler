@@ -102,9 +102,9 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "Promise")) {
     m->needs_javascript_promise = 1;
-  } else if (resolved && resolved->builtin == ZX_BUILTIN_DISPOSABLE_STACK) {
+  } else if (resolved && resolved->builtin == FRONTEND_DISPOSABLE_STACK) {
     m->needs_javascript_disposable = 1;
-  } else if (resolved && resolved->builtin == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK) {
+  } else if (resolved && resolved->builtin == FRONTEND_ASYNC_DISPOSABLE_STACK) {
     m->needs_javascript_promise = m->needs_javascript_async_disposable = 1;
   }
 }

@@ -541,9 +541,9 @@ static int runs_no_code(Node *n) {
 
 /* A function that one of the ECMAScript C modules exports. */
 static uint32_t library_export(Function *f, SourceModule *library, const char *name) {
-  Symbol *symbol = frontend_find(library->scope, name, 0);
+  Symbol *symbol = library ? frontend_find(library->scope, name, 0) : NULL;
   if (!symbol) {
-    source_error(&f->module->source, 0, "ECMAScript adapter has no '%s'", name);
+    source_error(&f->module->source, 0, "no linked ECMAScript adapter has '%s'", name);
   }
   return TEMP(f, GLOBAL_GET, library->index, symbol->slot);
 }
@@ -1684,7 +1684,7 @@ static unsigned result_kind(Function *f, Node *node, Type *type) {
   }
   return kind == ZX_NUMBER    ? ZX01_TYPED_TAG | ZX01_F64
          : kind == ZX_BOOLEAN ? ZX01_TYPED_TAG | ZX01_BOOL
-                              : kind;
+                              : (unsigned)kind;
 }
 
 static uint32_t closure(Function *f, Node *node, const char *name) {
@@ -2465,34 +2465,23 @@ static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
   return close_child(f, &child, n);
 }
 
-/* TypeScript reaches these static methods through their constructor too. */
-static int promise_static(Function *f, int id) {
-  if (id == ZX_BUILTIN_ARRAY_FROM_ASYNC) {
-    return f->module->javascript_array_async != NULL;
-  }
-  return f->module->javascript_promise &&
-         ((id >= ZX_BUILTIN_PROMISE_RESOLVE &&
-           id <= ZX_BUILTIN_PROMISE_WITH_RESOLVERS) ||
-          (id >= ZX_BUILTIN_PROMISE_ALL && id <= ZX_BUILTIN_PROMISE_TRY));
+/* Functions of C modules, which both languages read from their constructor. */
+static int promise_static(int id) {
+  return id >= FRONTEND_PROMISE_RESOLVE && id <= FRONTEND_ARRAY_FROM_ASYNC;
 }
 
 /* The constructor is a C module's, not the engine's. */
-static int module_constructor(Function *f, int id) {
-  return (id == ZX_BUILTIN_PROMISE && f->module->javascript_promise) ||
-         (id == ZX_BUILTIN_DISPOSABLE_STACK && f->module->javascript_disposable) ||
-         (id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK &&
-          f->module->javascript_async_disposable);
+static int module_constructor(int id) {
+  return id == FRONTEND_PROMISE || id == FRONTEND_DISPOSABLE_STACK ||
+         id == FRONTEND_ASYNC_DISPOSABLE_STACK;
 }
 
 static int replaceable_static_method(Node *member, int id) {
   if (member->kind != N_GET) {
     return 0;
   }
-  return (id >= 0 && id != ZX_BUILTIN_PROTOTYPE &&
-          frontend_builtin(member->a) == ZX_BUILTIN_OBJECT) ||
-         (id >= ZX_BUILTIN_PROMISE_RESOLVE &&
-          id <= ZX_BUILTIN_PROMISE_WITH_RESOLVERS) ||
-         (id >= ZX_BUILTIN_PROMISE_ALL && id <= ZX_BUILTIN_PROMISE_TRY);
+  return id >= 0 && id != ZX_BUILTIN_PROTOTYPE &&
+         frontend_builtin(member->a) == ZX_BUILTIN_OBJECT;
 }
 
 static uint32_t expression(Function *f, Node *n) {
@@ -2500,21 +2489,14 @@ static uint32_t expression(Function *f, Node *n) {
     return undefined(f);
   }
   int built = frontend_builtin(n);
-  /* Constructor values must match Promise.prototype.constructor in both
-   * languages. Only direct typed construction uses the implicit-new builtin. */
-  if (built == ZX_BUILTIN_PROMISE && f->module->javascript_promise) {
+  if (built == FRONTEND_PROMISE) {
     return TEMP(f, CALL, promise_export(f, "getPromise"));
   }
-  if (built == ZX_BUILTIN_PROMISE) {
-    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    return TEMP(f, CALL, get, string(f, "PromiseConstructor"));
-  }
-  if (built == ZX_BUILTIN_DISPOSABLE_STACK && f->module->javascript_disposable) {
+  if (built == FRONTEND_DISPOSABLE_STACK) {
     return TEMP(f, CALL,
                 library_export(f, f->module->javascript_disposable, "getDisposable"));
   }
-  if (built == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK &&
-      f->module->javascript_async_disposable) {
+  if (built == FRONTEND_ASYNC_DISPOSABLE_STACK) {
     return TEMP(f, CALL,
                 library_export(f, f->module->javascript_async_disposable,
                                "getAsyncDisposable"));
@@ -2530,7 +2512,7 @@ static uint32_t expression(Function *f, Node *n) {
     }
     return TEMP(f, CALL, TEMP(f, GLOBAL_GET, library->index, getter->slot));
   }
-  if (frontend_object_method(built) || promise_static(f, built) ||
+  if (frontend_object_method(built) || promise_static(built) ||
       (replaceable_static_method(n, built) && frontend_javascript(f->module))) {
     return member_read(f, n, expression(f, n->a));
   }
@@ -2546,7 +2528,7 @@ static uint32_t expression(Function *f, Node *n) {
     uint32_t get = TEMP(f, BUILTIN, built), key = string(f, n->text);
     return TEMP(f, CALL, get, key);
   }
-  if (built == ZX_BUILTIN_PROTOTYPE && module_constructor(f, frontend_builtin(n->a))) {
+  if (built == ZX_BUILTIN_PROTOTYPE && module_constructor(frontend_builtin(n->a))) {
     return TEMP(f, GET, expression(f, n->a), string(f, "prototype"));
   }
   if (built == ZX_BUILTIN_PROTOTYPE) {
@@ -2960,7 +2942,7 @@ static uint32_t expression(Function *f, Node *n) {
                                     : TEMP(f, VALUE_SERVICE, key);
     }
     Words args = {0};
-    if ((frontend_object_method(id) || promise_static(f, id) ||
+    if ((frontend_object_method(id) || promise_static(id) ||
          (replaceable_static_method(n->a, id) && frontend_javascript(f->module))) &&
         !(n->flags & F_CONSTRUCT)) {
       return call_member(f, n, expression(f, n->a->a), NULL);
@@ -2986,7 +2968,7 @@ static uint32_t expression(Function *f, Node *n) {
          id == ZX_BUILTIN_REGEXP || id == FRONTEND_PROXY ||
          (id >= ZX_BUILTIN_ENCODE_URI && id <= ZX_BUILTIN_DECODE_COMPONENT) ||
          (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
-         id == ZX_BUILTIN_DISPOSABLE_STACK || id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK ||
+         id == FRONTEND_DISPOSABLE_STACK || id == FRONTEND_ASYNC_DISPOSABLE_STACK ||
          (id < 0 &&
           ((callee_symbol && callee_symbol->builtin == FRONTEND_WINDOW_CONSTRUCTOR) ||
            (js_construct && !typed_import(n->a) &&
@@ -3064,9 +3046,8 @@ static uint32_t expression(Function *f, Node *n) {
       callee =
           TEMP(f, BUILTIN,
                (n->flags & F_CONSTRUCT) ? ZX_BUILTIN_DATE : ZX_BUILTIN_DATE_STRING);
-    } else if (id == ZX_BUILTIN_PROMISE && !frontend_javascript(f->module)) {
-      callee = f->module->javascript_promise ? promise_export(f, "create")
-                                             : TEMP(f, BUILTIN, ZX_BUILTIN_PROMISE);
+    } else if (id == FRONTEND_PROMISE && !frontend_javascript(f->module)) {
+      callee = promise_export(f, "create");
     } else {
       callee = expression(f, method ? n->a->a : n->a);
     }
@@ -3134,7 +3115,7 @@ static uint32_t expression(Function *f, Node *n) {
       int id = frontend_builtin(n->b);
       Symbol *owner = n->b->kind == N_NAME ? frontend_resolve(n->b->symbol) : NULL;
       int disposable =
-          id == ZX_BUILTIN_DISPOSABLE_STACK || id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK;
+          id == FRONTEND_DISPOSABLE_STACK || id == FRONTEND_ASYNC_DISPOSABLE_STACK;
       if (owner && owner->builtin == -2 && !strcmp(owner->name, "Iterator")) {
         uint32_t check = TEMP(f, BUILTIN, ZX_BUILTIN_IS_ITERATOR);
         return TEMP(f, CALL, check, value);
@@ -3151,8 +3132,8 @@ static uint32_t expression(Function *f, Node *n) {
       /* JavaScript subclasses need the full prototype chain via @@hasInstance. */
       if (!frontend_javascript(f->module) &&
           ((id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
-           id == ZX_BUILTIN_ARRAY || id == ZX_BUILTIN_DATE || id == ZX_BUILTIN_REGEXP ||
-           (id == ZX_BUILTIN_PROMISE && !f->module->javascript_promise))) {
+           id == ZX_BUILTIN_ARRAY || id == ZX_BUILTIN_DATE ||
+           id == ZX_BUILTIN_REGEXP)) {
         uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_GET_PROTOTYPE_OF);
         uint32_t expected = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
         uint32_t proto = TEMP(f, CALL, get, value);
@@ -3161,7 +3142,7 @@ static uint32_t expression(Function *f, Node *n) {
       }
       uint32_t constructor = expression(f, n->b);
       int view_op;
-      if (frontend_javascript(f->module) || id == ZX_BUILTIN_PROMISE || disposable ||
+      if (frontend_javascript(f->module) || id == FRONTEND_PROMISE || disposable ||
           frontend_has_instance_method(n->b->type) ||
           (owner && frontend_view_call(n->b, &view_op))) {
         /* InstanceofOperator invokes the actual symbol method with the
@@ -4073,7 +4054,7 @@ static void lower_script(Function *init, SourceModule *module) {
     uint32_t first = EMIT(&body, BRANCH, pending, 0);
     EMIT(&body, RETURN, pending);
     output(&body)->code[first].args[1] = output(&body)->length;
-    uint32_t current = TEMP(&body, BUILTIN, ZX_BUILTIN_TASK_PROMISE);
+    uint32_t current = TEMP(&body, BUILTIN, ZX_BUILTIN_TASK_AWAITABLE);
     EMIT(&body, GLOBAL_SET, module->index, slot, TEMP(&body, CALL, current));
   }
   for (ModuleImport *edge = module->imports; edge; edge = edge->next) {
