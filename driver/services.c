@@ -493,6 +493,15 @@ static ZxValue service_lock(Driver *d) {
   return d->sdk_lock ? package_lock(d->runtime, &d->arena, d->sdk_lock) : zx_void();
 }
 
+/* The service registry comes from the project's own ziran/host, wherever its lock
+   or link puts it, and from the SDK only for a project without that package. A
+   program must not link both copies. */
+static const char *service_registry(Driver *d) {
+  char *host = driver_locked_host(d, service_lock(d), "host", "native", NULL);
+  return host ? driver_path(d, host, "services.c")
+              : driver_path(d, d->root, "modules/host/services.c");
+}
+
 static void collect_web_service_modules(Driver *d, const char *directory,
                                         const char *service) {
   char *path = driver_path(d, directory, "service.json");
@@ -720,8 +729,7 @@ static int services(Driver *d, const char *target, const char *output,
       zx_error("cannot write Android service files");
     }
     if (names.heap->length) {
-      fprintf(sources, "%s/modules/host/services.c\n%s/modules/host/android.c\n",
-              d->root, d->root);
+      fprintf(sources, "%s\n%s/modules/host/android.c\n", service_registry(d), d->root);
     }
   }
   ZxValue locked = names.heap->length ? service_lock(d) : zx_void();
@@ -996,21 +1004,16 @@ static int services(Driver *d, const char *target, const char *output,
       driver_argument(d, "-iquote");
       driver_argument(d, text(d, includes.heap->items[i]));
     }
-    /* The locked Host native descriptor can already supply the service
-       registry. Do not also link the SDK checkout's copy of that registry. */
-    const char *sdk_registry = driver_path(d, d->root, "modules/host/services.c");
-    const char *host_registry =
-        d->sdk_lock ? driver_path(d, package_snapshot_root(&d->arena, d->sdk_lock),
-                                  "ziran/host/services.c")
-                    : sdk_registry;
+    /* Host's native descriptor can already supply the service registry. */
+    const char *registry = service_registry(d);
     int registry_linked = 0;
     for (size_t i = 0; i < d->count; i++) {
-      if (!strcmp(d->args[i], host_registry) || !strcmp(d->args[i], sdk_registry)) {
+      if (!strcmp(d->args[i], registry)) {
         registry_linked = 1;
       }
     }
     if (!registry_linked) {
-      driver_argument(d, sdk_registry);
+      driver_argument(d, registry);
     }
     driver_argument(d, "-include");
     driver_argument(d, output);

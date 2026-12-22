@@ -2290,6 +2290,12 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_array_async,
                                  "javascript/array-async");
     }
+    f->iterators |= m->iterators;
+    if (m->needs_javascript_iterator ||
+        (m->iterators && f->iterators == (ITERATORS_KEPT | ITERATOR_METHODS))) {
+      require_javascript_library(f, m, builtins, &m->javascript_iterator,
+                                 "javascript/iterator");
+    }
     if (m->needs_javascript_disposable) {
       require_javascript_library(f, m, builtins, &m->javascript_disposable,
                                  "javascript/disposable");

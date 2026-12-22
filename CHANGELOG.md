@@ -5,6 +5,8 @@
 - Native code stores equal argument lists once per function.
 - `(x as any).f?.()` and `(x as any)?.f()` work when `x` is a plain name.
 - Python's `asyncio.gather` and `asyncio.create_task` work, and tasks can be cancelled, in the same order as in CPython.
+- Loops that only read and compute run faster in native code, and read what no turn changes only once.
+- A program links one copy of `ziran/host`, also when it is linked from outside the SDK.
 - Python's `except TypeError` and `except ValueError` catch errors of C modules and the runner.
 - Python `except Exception` catches errors thrown by packages.
 - Python floats reach every function, method and callback of a package as plain numbers.

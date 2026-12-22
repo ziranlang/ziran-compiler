@@ -4,7 +4,7 @@
   "modules": {
     "bytes": "0847116f626f56eb972a52086e4a75115bdd0dcc",
     "crypto": "165255f29b8761847a707531646498811b78e935",
-    "javascript": "10fa53077d3459ffce38838ee75b8399de805534",
+    "javascript": "a0ca1a1edf9041f1f7832161204419b0577d7a74",
     "json": "9e14d1ca0c591413b7f6c34b902f373c4b28a64e",
     "lua": "c56f58412df2c789528851ab94f6a146d2a9daee",
     "math": "37831e2b507552efdfa2994dfc528a33fc081e0b",
@@ -20,6 +20,6 @@
   },
   "runtime": {
     "repository": "https://git.waozi.xyz/ziran/zx-runtime.git",
-    "revision": "4a6a4b25d6831554970383c7305fed448d1cdaef"
+    "revision": "402df457cc5b85840d55403ccc45b2330f21a341"
   }
 }

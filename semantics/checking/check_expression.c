@@ -3164,7 +3164,7 @@ static Type *call(Check *c, Node *n, Type *context) {
     n->type = NULL;
     return frontend_infer(c->frontend, c->scope, n);
   }
-  if (id == ZX_BUILTIN_ITERATOR_FROM) {
+  if (id == FRONTEND_ITERATOR_FROM || id == ZX_BUILTIN_ITERATOR_OPEN) {
     if (!n->items || n->items->next || (n->flags & F_CONSTRUCT)) {
       source_error(n->source, n->start, "TS2554: Iterator.from requires one source");
     }
