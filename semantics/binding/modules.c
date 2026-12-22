@@ -1625,9 +1625,11 @@ static Type *exported_constructor_type(Frontend *f, C99 *c, const char *op,
 static void require_javascript_library(Frontend *f, SourceModule *m, Scope *builtins,
                                        SourceModule **dependency, const char *entry) {
   const char *path = m->path;
-  /* Python templates also reference ECMAScript Object and Reflect. */
+  /* Python templates also reference ECMAScript Object and Reflect, and a
+   * coroutine is an object with a "then" method that await has to adopt. */
   int template_object = ends(path, ".py") && (dependency == &m->javascript_object ||
-                                              dependency == &m->javascript_reflect);
+                                              dependency == &m->javascript_reflect ||
+                                              dependency == &m->javascript_promise);
   int explicit_json =
       dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c"));
   if (*dependency ||
