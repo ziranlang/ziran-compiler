@@ -6,6 +6,7 @@
 - Errors in C name the right line, also inside macros.
 - Native code reads and writes C memory directly in every function.
 - TypeScript generators carry their iterator method, as in JavaScript; `Array.from`, `Array.fromAsync`, `Set`, `Map` and `Promise.all` take every iterable.
+- A misspelled name in `[package]`, such as `verison`, gets a warning with its line and the right name.
 - Windows programs get their icon, version and publisher from `[package]` in `ziran.toml`; no resource compiler is needed.
 - `Map.groupBy`, `getOrInsert` and the set operations of `Set` come from `ziran/javascript/collections`, linked only when a program names one.
 - Programs that can reach `Boolean`, `Symbol` or `BigInt` methods link them from `ziran/javascript/primitive`; C modules read wrapped values, key descriptions and digits.

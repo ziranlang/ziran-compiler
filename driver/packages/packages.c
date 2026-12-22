@@ -345,6 +345,14 @@ static ZxValue toml_key(ZxRuntime *runtime, const char **cursor, const char *pat
   return zx_utf8_bytes(runtime, start, (size_t)(tail - start));
 }
 
+static int line_of(const char *text, const char *at) {
+  int line = 1;
+  while (text < at) {
+    line += *text++ == '\n';
+  }
+  return line;
+}
+
 /* With FIELD, read only that field. LINE then takes its line, which errors name. */
 static ZxValue read_table(ZxRuntime *runtime, Arena *arena, const char *path,
                           const char *table, int required, const char *field,
@@ -378,10 +386,7 @@ static ZxValue read_table(ZxRuntime *runtime, Arena *arena, const char *path,
     }
     const char *place = path;
     if (line_number) {
-      *line_number = 1;
-      for (const char *c = text; c < line; c++) {
-        *line_number += *c == '\n';
-      }
+      *line_number = line_of(text, line);
       char *with_line = source_alloc(arena, strlen(path) + 16);
       sprintf(with_line, "%s:%d", path, *line_number);
       place = with_line;
@@ -418,6 +423,50 @@ char *package_detail(ZxRuntime *r, Arena *arena, const char *root, const char *f
     zx_error("%s:%d: %s is empty", manifest, *line, field);
   }
   return text;
+}
+
+/* One letter missing, added or changed, or two neighbors swapped. */
+static int one_slip(const char *a, const char *b) {
+  while (*a && *a == *b) {
+    a++;
+    b++;
+  }
+  if (!*a || !*b) {
+    return *a ? !a[1] : *b && !b[1];
+  }
+  return !strcmp(a + 1, b) || !strcmp(a, b + 1) || !strcmp(a + 1, b + 1) ||
+         (a[0] == b[1] && a[1] == b[0] && !strcmp(a + 2, b + 2));
+}
+
+void package_warn_names(Arena *arena, const char *root) {
+  static const char *const known[] = {"name", "entry", "version", "publisher", "icon"};
+  const char *manifest = package_path(arena, root, PACKAGE_MANIFEST);
+  size_t length;
+  if (!package_exists(manifest)) {
+    return;
+  }
+  const char *text = package_read(arena, manifest, &length), *body, *end;
+  if (!package_toml_table(text, "package", &body, &end)) {
+    return;
+  }
+  while (body < end) {
+    const char *start = horizontal_space(body), *newline = strchr(body, '\n');
+    int quoted = *start == '"' || *start == '\'';
+    start += quoted;
+    size_t size = strcspn(start, "\"' \t\r\n=#");
+    const char *after = horizontal_space(start + size + (quoted && start[size]));
+    if (size && *after == '=') {
+      char *name = source_text(arena, start, size);
+      for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
+        if (one_slip(name, known[i])) {
+          fprintf(stderr,
+                  "%s:%d: warning: [package] has no \"%s\". Did you mean \"%s\"?\n",
+                  manifest, line_of(text, start), name, known[i]);
+        }
+      }
+    }
+    body = newline ? newline + 1 : end;
+  }
 }
 
 ZxValue package_map(ZxRuntime *r, Arena *arena, const char *root, const char *table) {

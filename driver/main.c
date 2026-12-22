@@ -403,6 +403,10 @@ int main(int argc, char **argv) {
       }
       d.app_root = source_text(&d.arena, path, strlen(path));
       d.project_root = driver_project(&d, path);
+      if (d.project_root && (!strcmp(command, "build") || !strcmp(command, "run") ||
+                             !strcmp(command, "package"))) {
+        package_warn_names(&d.arena, d.project_root);
+      }
       const char *project_root = package_find_root(&d.arena, path);
       if (sdk_from && !project_root) {
         package_use_sdk_imports();
