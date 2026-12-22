@@ -1125,6 +1125,63 @@ static int library_unit(Frontend *f, SourceModule *m) {
          !strncmp(m->path + length, "/modules/", 9);
 }
 
+/* A big integer that a literal or a declared type proves. */
+static int known_bigint(SourceModule *m, Node *n) {
+  Type *type = frontend_javascript(m) ? NULL : n->type;
+  if (type && type->kind == TYPE_LITERAL) {
+    type = type->element;
+  }
+  return frontend_reference(n)->kind == N_BIGINT || (type && type->kind == TYPE_BIGINT);
+}
+
+/* Whether console.log, info or debug prints its arguments as Node does without
+ * the console module: texts, numbers, booleans, nothing and big integers,
+ * separated by spaces. A first text followed by more arguments may hold %
+ * directives, so it must be a literal without one. */
+int frontend_console_direct(SourceModule *m, Node *call) {
+  for (Node *item = call->items; item; item = item->next) {
+    if (known_bigint(m, item)) {
+      continue;
+    }
+    unsigned kinds = expression_kinds(m, item);
+    if (kinds & ~(unsigned)(K_NUMBER | K_STRING | K_BOOL | K_NOTHING)) {
+      return 0;
+    }
+    Node *text = frontend_reference(item);
+    if (item == call->items && item->next && (kinds & K_STRING) &&
+        (text->kind != N_STRING || strchr(text->text, '%'))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* Calls console.log, info or debug that print by themselves leave the
+ * console module out of a program that uses nothing else of it. */
+static void console_calls(Node *n, SourceModule *m, int *direct) {
+  if (frontend_console_call(n) && !frontend_console_direct(m, n)) {
+    *direct = 0;
+  }
+  for (Node *child = n->a; child && *direct; child = n->kind == N_JSX ? child->next : NULL) {
+    console_calls(child, m, direct);
+  }
+  Node *const rest[] = {n->b, n->c, n->d};
+  for (int i = 0; i < 3 && *direct; i++) {
+    if (rest[i]) {
+      console_calls(rest[i], m, direct);
+    }
+  }
+  for (Node *item = n->items; item && *direct; item = item->next) {
+    console_calls(item, m, direct);
+  }
+}
+
+int frontend_console_text_only(SourceModule *m) {
+  int direct = 1;
+  console_calls(m->tree, m, &direct);
+  return direct;
+}
+
 unsigned frontend_operand_rules(Frontend *f) {
   KindScan scan = {.frontend = f};
   for (SourceModule *m = f->modules; m; m = m->next) {

@@ -2308,6 +2308,7 @@ imports:
           m->console_text_only = 0;
         }
       }
+      /* Otherwise the calls' operand kinds decide: see link_operator_rules. */
       if (!m->console_text_only) {
         require_javascript_library(f, m, builtins, &m->javascript_console,
                                    "javascript/console");
@@ -2782,6 +2783,13 @@ static Scope *core(Frontend *f) {
 /* The declared and inferred types say which operators need ECMAScript's rules. */
 static void link_operator_rules(Frontend *f) {
   unsigned rules = frontend_operand_rules(f);
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (m->console_text_only && !frontend_console_text_only(m)) {
+      m->console_text_only = 0;
+      require_javascript_library(f, m, f->builtins, &m->javascript_console,
+                                 "javascript/console");
+    }
+  }
   static const char *const names[] = {"operands", "operators"};
   SourceModule **modules[] = {&f->operand_rules, &f->operator_rules};
   for (int i = 0; i < 2; i++) {

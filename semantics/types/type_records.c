@@ -3761,7 +3761,15 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     }
     Node **tail = &use->items;
     for (uint32_t k = 0, count = p->descriptors[at + 2]; k < count; k++) {
-      *tail = read_item(r, p->descriptors[at + 3 + k]);
+      /* Pick and its like look at members, so read a named record first. */
+      uint32_t item = p->descriptors[at + 3 + k];
+      uint32_t named = p->descriptors[item] == ZX_TYPE_NAMED
+                           ? r->records[p->descriptors[item + 1]]
+                           : 0;
+      if (named && p->descriptors[named - 1] == ZX_TYPE_OBJECT) {
+        read_type(r, named - 1);
+      }
+      *tail = read_item(r, item);
       tail = &(*tail)->next;
     }
     t = read_syntax(r, use);
