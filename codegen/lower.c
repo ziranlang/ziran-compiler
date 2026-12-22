@@ -558,46 +558,98 @@ static void demand_range(Function *f, SourceMethodRange range, uint32_t function
 
 /* A range of start code for each method whose operands may need conversion. The
  * linker drops those that no call in live code asks for. */
-static void install_number_methods(Function *f, SourceModule *library) {
-  SourceMethodRange *ranges =
-      source_alloc(&f->frontend->arena, (SOURCE_METHOD_COUNT + 1) * sizeof *ranges);
-  ranges[0].first = output(f)->length;
-  TEMP(f, CALL, library_export(f, library, "installNumber"),
-       TEMP(f, BUILTIN, ZX_BUILTIN_NUMBER));
-  ranges[0].end = output(f)->length;
-  demand_range(f, ranges[0], UINT32_MAX);
+static void install_methods(Function *f, int kind, SourceModule *library) {
+  SourceMethodRange *ranges = f->module->method_ranges;
+  if (!ranges) {
+    ranges = source_alloc(&f->frontend->arena,
+                          (SOURCE_METHOD_COUNT + SOURCE_METHOD_KINDS) * sizeof *ranges);
+    f->module->method_ranges = ranges;
+  }
+  SourceMethodRange *install = &ranges[SOURCE_METHOD_COUNT + kind];
+  install->first = output(f)->length;
+  uint32_t installer = library_export(f, library, source_method_installers[kind]);
+  uint32_t operand = TEMP(f, BUILTIN,
+                          kind == SOURCE_TEXT_METHOD ? ZX_BUILTIN_WELL_KNOWN_SYMBOL
+                                                     : ZX_BUILTIN_NUMBER);
+  if (kind == SOURCE_TEXT_METHOD) {
+    operand = TEMP(f, CALL, operand, string(f, "match"));
+  }
+  TEMP(f, CALL, installer, operand);
+  install->end = output(f)->length;
+  demand_range(f, *install, UINT32_MAX);
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
     const SourceMethod *method = &source_methods[i];
-    if (!method->export) {
+    if (!method->export || (int)(method->core / SOURCE_METHOD_KIND) != kind) {
       continue;
     }
-    ranges[i + 1].first = output(f)->length;
+    ranges[i].first = output(f)->length;
     TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_METHOD_DEFINE), number(f, method->core),
          string(f, method->name), number(f, method->length),
          library_export(f, library, method->export));
-    ranges[i + 1].end = output(f)->length;
-    demand_range(f, ranges[i + 1], UINT32_MAX);
+    ranges[i].end = output(f)->length;
+    demand_range(f, ranges[i], UINT32_MAX);
   }
-  f->module->method_ranges = ranges;
 }
 
-/* An object can wrap a number, but most toString methods of objects do not. */
-static int may_be_number(Type *type, const char *method) {
-  int kind = type ? frontend_kind(type) : TYPE_ANY;
-  return kind == ZX_OBJECT ? *method && strcmp(method, "toString")
-                           : kind != ZX_STRING && kind != ZX_BOOLEAN &&
-                                 kind != ZX_ARRAY && kind != ZX_FUNCTION;
+/* Whether a method of that name can have a receiver of the KIND. An object can
+ * wrap a plain value, but its own methods of these common names do not. */
+static int may_be_kind(Type *type, int kind, const char *method) {
+  int value = type ? frontend_kind(type) : TYPE_ANY;
+  if (value == ZX_OBJECT) {
+    return kind == SOURCE_TEXT_METHOD ? type->name && !strcmp(type->name, "String")
+                                      : *method && strcmp(method, "toString");
+  }
+  return value == (kind == SOURCE_TEXT_METHOD ? ZX_STRING : ZX_NUMBER) ||
+         (value != ZX_STRING && value != ZX_NUMBER && value != ZX_BOOLEAN &&
+          value != ZX_ARRAY && value != ZX_FUNCTION);
 }
 
-/* Keeps the conversion function of the method NAME, or of every one. */
-static void demand_methods(Function *f, const char *name) {
+/* Keeps the conversion function of the KIND's method NAME, or of every one. */
+static void demand_methods(Function *f, int kind, const char *name) {
   SourceMethodRange *ranges = f->module->method_ranges;
+  if (!ranges || !ranges[SOURCE_METHOD_COUNT + kind].end) {
+    return;
+  }
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
-    if (source_methods[i].export && (!name || !strcmp(source_methods[i].name, name))) {
-      demand_range(f, ranges[0], f->index);
-      demand_range(f, ranges[i + 1], f->index);
+    if (ranges[i].end && (int)(source_methods[i].core / SOURCE_METHOD_KIND) == kind &&
+        (!name || !strcmp(source_methods[i].name, name))) {
+      /* Only the check for a pattern needs the text library's installer. */
+      if (kind != SOURCE_TEXT_METHOD || *source_methods[i].operands == 'p') {
+        demand_range(f, ranges[SOURCE_METHOD_COUNT + kind], f->index);
+      }
+      demand_range(f, ranges[i], f->index);
     }
   }
+}
+
+static int plain_type(Type *type) {
+  int kind = type ? frontend_kind(type) : TYPE_ANY;
+  return kind == ZX_STRING || kind == ZX_NUMBER || kind == ZX_BOOLEAN ||
+         kind == ZX_VOID || kind == ZX_NULL;
+}
+
+/* Whether the engine's operation takes the types of these operands as they are. */
+static int plain_operands(Function *f, const char *operands, Node *items) {
+  Node *operand = items;
+  for (const char *takes = operands; *takes; takes += *takes != '*') {
+    if (!operand) {
+      return *takes == 'n' || *takes == 'o' || *takes == '*';
+    }
+    if (operand->flags & F_SPREAD) {
+      return 0;
+    }
+    Type *type = frontend_infer(f->frontend, operand->scope, operand);
+    int kind = type ? frontend_kind(type) : TYPE_ANY;
+    int absent = kind == ZX_VOID && (*takes == 'n' || *takes == 'o');
+    int plain = *takes == 'n'   ? kind == ZX_NUMBER
+                : *takes == '*' ? plain_type(type)
+                                : kind == ZX_STRING && *takes != '-';
+    if (!absent && !plain) {
+      return 0;
+    }
+    operand = operand->next;
+  }
+  return 1;
 }
 
 static const char *member_name(const Node *member) {
@@ -606,35 +658,57 @@ static const char *member_name(const Node *member) {
                                                                   : NULL;
 }
 
-/* Notes a method call. The engine's core takes numbers; only another operand
- * needs the function of ziran/javascript/number-methods. */
+/* Notes a method call. The engine's core takes plain operands; only others need a
+ * function of the source language. */
 static void note_method(Function *f, Node *call) {
-  Node *operand = call->items;
   const char *name = call->a ? member_name(call->a) : NULL;
-  if (!f->module->method_ranges || !operand || !name) {
+  if (!f->module->method_ranges || !name) {
     return;
   }
-  if (!(operand->flags & F_SPREAD)) {
-    Type *type = frontend_infer(f->frontend, operand->scope, operand);
-    int kind = frontend_kind(type);
-    if (type && (kind == ZX_NUMBER || kind == ZX_VOID)) {
-      return;
+  Type *receiver = NULL;
+  for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
+    const SourceMethod *method = &source_methods[i];
+    int kind = (int)(method->core / SOURCE_METHOD_KIND);
+    if (!method->export || strcmp(method->name, name)) {
+      continue;
     }
-  }
-  if (may_be_number(frontend_infer(f->frontend, call->a->a->scope, call->a->a), name)) {
-    demand_methods(f, name);
+    if (!receiver) {
+      receiver = frontend_infer(f->frontend, call->a->a->scope, call->a->a);
+    }
+    if (may_be_kind(receiver, kind, name) &&
+        !plain_operands(f, method->operands, call->items)) {
+      demand_methods(f, kind, name);
+    }
   }
 }
 
-/* Notes a member read that can give a number's method under a computed name. */
+/* Notes a member read that gives a plain value's method, which any receiver can
+ * then use, or that can give one under a computed name. */
 static void note_member(Function *f, Node *member) {
-  if (member_name(member)) {
+  const char *name = member_name(member);
+  if (name) {
+    for (size_t i = 0; f->module->method_ranges && i < SOURCE_METHOD_COUNT; i++) {
+      if (source_methods[i].export && !strcmp(source_methods[i].name, name)) {
+        Type *owner = frontend_infer(f->frontend, member->a->scope, member->a);
+        int kind = owner ? frontend_kind(owner) : TYPE_ANY;
+        if (kind == ZX_STRING || kind == ZX_NUMBER) {
+          demand_methods(
+              f, kind == ZX_STRING ? SOURCE_TEXT_METHOD : SOURCE_NUMBER_METHOD, name);
+        }
+        return;
+      }
+    }
     return;
   }
   Type *key = frontend_infer(f->frontend, member->b->scope, member->b);
-  if ((!key || (key->kind != TYPE_SYMBOL && frontend_kind(key) != ZX_NUMBER)) &&
-      may_be_number(frontend_infer(f->frontend, member->a->scope, member->a), "")) {
-    f->frontend->dynamic_methods = 1;
+  Type *owner = frontend_infer(f->frontend, member->a->scope, member->a);
+  if (key && (key->kind == TYPE_SYMBOL || frontend_kind(key) == ZX_NUMBER)) {
+    return;
+  }
+  for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
+    if (may_be_kind(owner, kind, "")) {
+      f->frontend->dynamic_methods |= 1 << kind;
+    }
   }
 }
 
@@ -2947,8 +3021,11 @@ static uint32_t expression(Function *f, Node *n) {
     return TEMP(f, GET, expression(f, n->a), string(f, "prototype"));
   }
   if (built == ZX_BUILTIN_PROTOTYPE) {
-    if (f->module->method_ranges && !strcmp(n->a->text, "Number")) {
-      demand_methods(f, NULL);
+    for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
+      if (!strcmp(n->a->text, source_method_owners[kind])) {
+        f->frontend->dynamic_methods |= 1u << kind;
+        demand_methods(f, kind, NULL);
+      }
     }
     demand_prototype(f, !strcmp(n->a->text, "Object")     ? PROTOTYPE_OBJECT
                         : !strcmp(n->a->text, "Function") ? PROTOTYPE_FUNCTION
@@ -3548,6 +3625,9 @@ static uint32_t expression(Function *f, Node *n) {
        * default primitive hint. The prefix is always a primitive string. */
       uint32_t prefix = expression(f, n->a);
       uint32_t value = expression(f, n->b);
+      if (!plain_type(frontend_infer(f->frontend, n->b->scope, n->b))) {
+        value = property_key(f, value); /* A symbol stays one and is refused. */
+      }
       return TEMP(f, METHOD, prefix, frontend_name(f->frontend, "concat"), value);
     }
     if (!strcmp(op, ",")) {
@@ -4815,8 +4895,10 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   if (module->javascript_iterator) {
     install_iterator(&f, module->javascript_iterator);
   }
-  if (module->javascript_number) {
-    install_number_methods(&f, module->javascript_number);
+  for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
+    if (module->javascript_methods[kind]) {
+      install_methods(&f, kind, module->javascript_methods[kind]);
+    }
   }
   if (module->javascript_collections) {
     install_collections(&f, module->javascript_collections);

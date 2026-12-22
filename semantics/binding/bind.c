@@ -1,4 +1,5 @@
 #include "../../core/frontend.h"
+#include "../../core/methods.h"
 #include <string.h>
 
 static void bind_node(Frontend *, SourceModule *, Scope *, Node *);
@@ -1554,7 +1555,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   }
   note_iterators(m, n);
   m->needs_javascript_collections |= names_collection_method(n);
-  m->needs_javascript_number |= converts_number_operand(n);
+  m->needs_javascript_methods |= converts_operand(m, n);
   switch (n->kind) {
   case N_BLOCK:
     block(f, m, frontend_scope(f, scope, n), n, 0);

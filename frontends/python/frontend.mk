@@ -8,7 +8,7 @@ PYTHON_FRONTEND_FLAGS ?= -std=gnu11 -O2 -Wall -Wextra -DZIRAN_NATIVE
 PYTHON_FRONTEND_UNITS := parser
 PYTHON_FRONTEND_SOURCES := $(PYTHON_FRONTEND_UNITS:%=$(PYTHON_FRONTEND_ROOT)/%.c)
 PYTHON_FRONTEND_ARCHIVE := $(PYTHON_FRONTEND_BUILD)/libziran-python.a
-PYTHON_FRONTEND_DEPENDENCIES := $(PYTHON_FRONTEND_CACHE)/python-frontend.d
+PYTHON_FRONTEND_DEPENDENCIES := $(PYTHON_FRONTEND_CACHE)/python-headers.d
 PYTHON_FRONTEND_HEADERS := $(wildcard $(PYTHON_FRONTEND_ROOT)/*.h $(PYTHON_FRONTEND_ROOT)/*.inc)
 
 $(PYTHON_FRONTEND_ARCHIVE): $(PYTHON_FRONTEND_SOURCES) $(PYTHON_FRONTEND_HEADERS) $(PYTHON_FRONTEND_ROOT)/frontend.mk $(COMPILER_HEADERS) $(ZX_HEADERS)
@@ -18,7 +18,7 @@ $(PYTHON_FRONTEND_ARCHIVE): $(PYTHON_FRONTEND_SOURCES) $(PYTHON_FRONTEND_HEADERS
 	trap 'rm -rf "$$objects"; rm -f "$$archive"' EXIT; \
 	for unit in $(PYTHON_FRONTEND_UNITS); do \
 	  $(PYTHON_FRONTEND_CC) $(PYTHON_FRONTEND_FLAGS) -I$(PYTHON_FRONTEND_SDK)/src \
-	    -MMD -MF "$$objects/$$unit.d" -MT "$@" \
+	    -MMD -MP -MF "$$objects/$$unit.d" -MT "$@" \
 	    -c "$(PYTHON_FRONTEND_ROOT)/$$unit.c" -o "$$objects/$$unit.o"; \
 	done; \
 	$(AR) rcs "$$objects/libziran-python.a" $(PYTHON_FRONTEND_UNITS:%="$$objects/%.o"); \

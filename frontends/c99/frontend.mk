@@ -8,7 +8,7 @@ C99_FRONTEND_FLAGS ?= -std=gnu11 -O2 -Wall -Wextra -DZIRAN_NATIVE
 C99_FRONTEND_UNITS := lexer preproc parser types lower
 C99_FRONTEND_SOURCES := $(C99_FRONTEND_UNITS:%=$(C99_FRONTEND_ROOT)/%.c)
 C99_FRONTEND_ARCHIVE := $(C99_FRONTEND_BUILD)/libziran-c99.a
-C99_FRONTEND_DEPENDENCIES := $(C99_FRONTEND_CACHE)/c99-frontend.d
+C99_FRONTEND_DEPENDENCIES := $(C99_FRONTEND_CACHE)/c99-headers.d
 C99_FRONTEND_HEADERS := $(wildcard $(C99_FRONTEND_ROOT)/*.h $(C99_FRONTEND_ROOT)/*.inc)
 
 $(C99_FRONTEND_ARCHIVE): $(C99_FRONTEND_SOURCES) $(C99_FRONTEND_HEADERS) $(C99_FRONTEND_ROOT)/frontend.mk $(COMPILER_HEADERS) $(ZX_HEADERS)
@@ -18,7 +18,7 @@ $(C99_FRONTEND_ARCHIVE): $(C99_FRONTEND_SOURCES) $(C99_FRONTEND_HEADERS) $(C99_F
 	trap 'rm -rf "$$objects"; rm -f "$$archive"' EXIT; \
 	for unit in $(C99_FRONTEND_UNITS); do \
 	  $(C99_FRONTEND_CC) $(C99_FRONTEND_FLAGS) -I$(C99_FRONTEND_SDK)/src \
-	    -MMD -MF "$$objects/$$unit.d" -MT "$@" \
+	    -MMD -MP -MF "$$objects/$$unit.d" -MT "$@" \
 	    -c "$(C99_FRONTEND_ROOT)/$$unit.c" -o "$$objects/$$unit.o"; \
 	done; \
 	$(AR) rcs "$$objects/libziran-c99.a" $(C99_FRONTEND_UNITS:%="$$objects/%.o"); \
