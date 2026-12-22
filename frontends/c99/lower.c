@@ -1008,7 +1008,9 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"task_finish", ZX_BUILTIN_TASK_FINISH},
                  {"boxed_value", ZX_BUILTIN_BOXED_VALUE},
                  {"key_description", ZX_BUILTIN_KEY_DESCRIPTION},
-                 {"digits", ZX_BUILTIN_DIGITS}};
+                 {"digits", ZX_BUILTIN_DIGITS},
+                 {"pattern_compile", ZX_BUILTIN_PATTERN_COMPILE},
+                 {"pattern_match", ZX_BUILTIN_PATTERN_MATCH}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1419,7 +1421,9 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"task_finish", 1},
                     {"boxed_value", 1},
                     {"key_description", 1},
-                    {"digits", 2}};
+                    {"digits", 2},
+                    {"pattern_compile", 2},
+                    {"pattern_match", 4}};
 
   size_t expected = (size_t)-1;
   for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {
