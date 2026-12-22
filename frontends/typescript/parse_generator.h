@@ -6,6 +6,7 @@
 typedef struct {
   Node *at, *body, *locals, *dispatch, *tail;
   int states, async, delegates, temps;
+  int waits; /* An async generator of ECMAScript waits for what it is given. */
 } Generator;
 
 typedef struct {
@@ -100,7 +101,7 @@ static Node *gen_record(Generator *g, Node *value, int next) {
   if (!value) {
     value = gen_node(g, N_UNDEFINED, NULL);
   }
-  if (g->async && next) {
+  if (g->waits && next) {
     value = gen_await(g, value);
   }
   /* Evaluate first, so a throwing expression never leaves a resumable pc. */
@@ -124,7 +125,7 @@ static Node *gen_complete(Generator *g, GeneratorFlow flow, Node *value) {
 /* Resolve a return in the active exception region, before entering finally.
  * An already saved completion passes through subsequent finalizers as-is. */
 static Node *gen_leave(Generator *g, GeneratorFlow flow, Node *value) {
-  return gen_complete(g, flow, g->async && value ? gen_await(g, value) : value);
+  return gen_complete(g, flow, g->waits && value ? gen_await(g, value) : value);
 }
 
 static Node *gen_throw(Generator *g, const char *name) {
@@ -1036,29 +1037,44 @@ static Node *gen_arrow(Generator *g, Node *body) {
   return fn;
 }
 
-/* An async generator runs one request at a time. A request made while
- * another is still in progress starts after it settles either way. */
-static Node *gen_queued(Generator *g, Node *call) {
-  Node *request = gen_binding(g, "#request", gen_arrow(g, call));
-  Node *wait = request->next = gen_node(g, N_IF, NULL);
-  wait->a = gen_name(g, "#busy");
-  wait->b = gen_block(g, gen_assign(g, "#queue",
-                                    gen_call(g, gen_get(g, "#queue", "then"),
-                                             gen_name(g, "#request"))));
-  wait->b->items->a->b->items->next = gen_name(g, "#request");
-  wait->c =
-      gen_block(g, gen_assign(g, "#queue", gen_call(g, gen_name(g, "#request"), NULL)));
+static Node *gen_request(Generator *g, int operation) {
+  Node *call = gen_call(g, gen_name(g, "#resume"), gen_number(g, operation));
+  call->items->next = gen_name(g, "#input");
+  return call;
+}
+
+/* An async generator runs one request at a time. A request made while another is
+ * still in progress starts after it settles either way:
+ *
+ *   if (#busy) {
+ *     #queue = (async () => {
+ *       try { await #queue; } catch {}
+ *       return await #resume(OPERATION, #input);
+ *     })();
+ *   } else {
+ *     #queue = #resume(OPERATION, #input);
+ *   }
+ *   #busy = #busy + 1;
+ *   return #queue; */
+static Node *gen_queued(Generator *g, int operation) {
+  Node *turn = gen_node(g, N_TRY, NULL);
+  turn->a = gen_block(g, gen_expr(g, gen_await(g, gen_name(g, "#queue"))));
+  turn->c = gen_block(g, NULL);
+  Node *result = turn->next = gen_node(g, N_RETURN, NULL);
+  result->a = gen_await(g, gen_request(g, operation));
+  Node *later = gen_arrow(g, gen_block(g, turn));
+  later->flags |= F_ASYNC;
+  Node *choice = gen_node(g, N_IF, NULL);
+  choice->a = gen_name(g, "#busy");
+  choice->b = gen_block(g, gen_assign(g, "#queue", gen_call(g, later, NULL)));
+  choice->c = gen_block(g, gen_assign(g, "#queue", gen_request(g, operation)));
   Node *count = gen_node(g, N_BINARY, "+");
   count->a = gen_name(g, "#busy");
   count->b = gen_number(g, 1);
-  Node *busy = wait->next = gen_assign(g, "#busy", count);
-  Node *promise = busy->next = gen_binding(g, "#promise", gen_name(g, "#queue"));
-  Node *settle = gen_call(g, gen_get(g, "#promise", "then"), gen_name(g, "#settled"));
-  settle->items->next = gen_name(g, "#settled");
-  Node *observe = promise->next = gen_expr(g, settle);
-  Node *ret = observe->next = gen_node(g, N_RETURN, NULL);
-  ret->a = gen_name(g, "#promise");
-  return gen_block(g, request);
+  Node *busy = choice->next = gen_assign(g, "#busy", count);
+  Node *ret = busy->next = gen_node(g, N_RETURN, NULL);
+  ret->a = gen_name(g, "#queue");
+  return gen_block(g, choice);
 }
 
 static Node *gen_method(Generator *g, const char *name, int operation) {
@@ -1067,12 +1083,8 @@ static Node *gen_method(Generator *g, const char *name, int operation) {
   fn->flags = F_ARROW;
   fn->items = gen_param(g, "#input", "any");
   fn->items->flags = F_OPTIONAL;
-  Node *call = fn->a = gen_node(g, N_CALL, NULL);
-  call->a = gen_name(g, "#resume");
-  call->items = gen_number(g, operation);
-  call->items->next = gen_name(g, "#input");
   if (g->async) {
-    fn->a = gen_queued(g, call);
+    fn->a = gen_queued(g, operation);
   } else {
     Node *guard = gen_node(g, N_IF, NULL);
     guard->a = gen_name(g, "#running");
@@ -1084,7 +1096,7 @@ static Node *gen_method(Generator *g, const char *name, int operation) {
     Node *enter = guard->next = gen_assign(g, "#running", running);
     Node *attempt = enter->next = gen_node(g, N_TRY, NULL);
     Node *ret = gen_node(g, N_RETURN, NULL);
-    ret->a = call;
+    ret->a = gen_request(g, operation);
     attempt->a = gen_block(g, ret);
     attempt->d = gen_block(g, gen_assign(g, "#running", gen_node(g, N_BOOL, NULL)));
     fn->a = gen_block(g, guard);
@@ -1094,6 +1106,8 @@ static Node *gen_method(Generator *g, const char *name, int operation) {
 
 static void generator_body(Node *fn) {
   Generator g = {.at = fn, .async = !!(fn->flags & F_ASYNC)};
+  const char *extension = strrchr(fn->source->path, '.');
+  g.waits = g.async && !(extension && !strcmp(extension, ".py"));
   g.body = gen_block(&g, NULL);
   g.dispatch = gen_block(&g, NULL);
   GeneratorFlow root = {0};
@@ -1149,16 +1163,20 @@ static void generator_body(Node *fn) {
       gen_local(&frame, "#done", NULL, NULL);
     }
   }
-  parse_append(&frame.body->items, &frame.locals, loop);
+  Node *run = loop;
+  if (g.async) {
+    Node *less = gen_node(&g, N_BINARY, "-");
+    less->a = gen_name(&g, "#busy");
+    less->b = gen_number(&g, 1);
+    run = gen_node(&g, N_TRY, NULL);
+    run->a = gen_block(&g, loop);
+    run->d = gen_block(&g, gen_assign(&g, "#busy", less));
+  }
+  parse_append(&frame.body->items, &frame.locals, run);
   parse_append(&g.body->items, &g.locals, step);
   if (g.async) {
     gen_local(&g, "#queue", NULL, NULL);
     gen_local(&g, "#busy", gen_number(&g, 0), gen_node(&g, N_TYPE_NAME, "number"));
-    Node *less = gen_node(&g, N_BINARY, "-");
-    less->a = gen_name(&g, "#busy");
-    less->b = gen_number(&g, 1);
-    gen_local(&g, "#settled",
-              gen_arrow(&g, gen_block(&g, gen_assign(&g, "#busy", less))), NULL);
   } else {
     gen_local(&g, "#running", gen_node(&g, N_BOOL, NULL),
               gen_node(&g, N_TYPE_NAME, "boolean"));

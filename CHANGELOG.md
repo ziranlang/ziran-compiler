@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Python's `await` follows Python's rules: objects with `__await__` work, and other values raise a TypeError. `yield from` takes every iterator and gives its result.
+- Async generators no longer call `Promise.prototype.then`, which a program can replace.
 - Array patterns read the elements of an untouched array directly instead of through a result object for each.
 - `Object.keys` and the other static methods of `Object` are called directly; a program that reads one as a value or replaces one links `ziran/javascript/object-statics`.
 - A compiled call with too few arguments gives undefined for the others, like every other call.

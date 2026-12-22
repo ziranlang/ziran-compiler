@@ -1524,8 +1524,13 @@ static int async_call(Node *n) {
 }
 
 /* Waits for VALUE; SOURCE is its expression when there is one. An object can
- * have a "then" of its own, which only ECMAScript's rules look for. */
+ * have a "then" of its own, which only ECMAScript's rules look for. Python's
+ * rules decide what else can be waited for. */
 static uint32_t await_value(Function *f, Node *source, uint32_t value) {
+  if (f->module->python_awaiting) {
+    value = TEMP(f, CALL, library_export(f, f->module->python_awaiting, "awaitable"),
+                 value);
+  }
   if (f->module->javascript_promise &&
       !(source && (primitive_result(source) || async_call(source)))) {
     value = TEMP(f, CALL, promise_export(f, "adopt"), value);

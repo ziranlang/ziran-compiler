@@ -1621,6 +1621,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       (n->kind == N_STRING && !strcmp(n->text, "fromAsync"))) {
     m->needs_javascript_promise = m->needs_javascript_array_async = 1;
   }
+  m->awaits |= n->kind == N_AWAIT;
   if (uses_promises(n)) {
     m->needs_javascript_promise = 1;
   }

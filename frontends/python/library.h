@@ -13729,7 +13729,7 @@ static const char contextlib_source[] =
     "        await gen.return();\n"
     "        throw $RuntimeError(\"generator didn't stop after athrow()\");\n"
     "      }\n"
-    "      const decorate = (body) => (...params) => $coroutine(async () => {\n"
+    "      const decorate = (body) => (...params) => $awaiting.coroutine(async () => {\n"
     "        const fresh = create(...args);\n"
     "        await fresh.__aenter__();\n"
     "        let result;\n"

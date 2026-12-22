@@ -442,7 +442,7 @@ struct SourceModule {
   int needs_javascript_math; /* Resolved value references only. */
   int needs_javascript_reflect;
   int needs_javascript_proxy;
-  int needs_javascript_promise;
+  int needs_javascript_promise, awaits;
   int needs_javascript_primitive;   /* Boolean, Symbol and BigInt methods. */
   int needs_javascript_function;    /* Function.prototype methods. */
   int reflects_prototypes;          /* Reflection or a pattern can reach any of them. */
@@ -494,6 +494,7 @@ struct SourceModule {
   SourceModule *javascript_reflect;
   SourceModule *javascript_proxy;
   SourceModule *javascript_promise; /* Also gives awaitables their members. */
+  SourceModule *python_awaiting; /* What Python's `await` takes. */
   SourceModule *javascript_primitive;
   SourceModule *javascript_object_statics;
   SourceModule *javascript_function;

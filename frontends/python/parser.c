@@ -2349,9 +2349,9 @@ static void expr(Python *p, Tree *n) {
     emit(p, cancellable      ? "(await $cancellable("
             : is(n, "Await") ? "(await "
             : is(n, "Yield") ? "(yield "
-                             : "(yield* ");
+                             : "(yield* $yieldFrom(");
     expr(p, value);
-    emit(p, cancellable ? "))" : ")");
+    emit(p, cancellable || is(n, "YieldFrom") ? "))" : ")");
   } else if (is(n, "JoinedStr")) {
     emit(p, "[ ");
     list(p, field(n, "values"));
@@ -2555,7 +2555,7 @@ static void define(Python *p, Tree *n, int method) {
   emit(p, "(($defaults)=>%sfunction%s(...$args){",
        boxed || (async && generator) ? "async " : "", generator ? "*" : "");
   if (async && !generator) {
-    emit(p, "return $coroutine(async()=>{");
+    emit(p, "return $awaiting.coroutine(async()=>{");
   }
   if (p->derived_method &&
       (method == INSTANCE_METHOD || method == PROPERTY_GET || method == PROPERTY_SET)) {
@@ -3792,6 +3792,7 @@ static const struct {
   const char *reference, *file;
 } python_dependencies[] = {{"$archivePaths", "python-pathlib/pathlib.c"},
                            {"$archiveZlib", "python-compression/zlib.c"},
+                           {"$awaiting", "python/awaiting.c"},
                            {"$buffers", "python/buffers.c"},
                            {"$builtin_io", "python/builtin_io.c"},
                            {"$codecs", "python-codecs/codecs.c"},

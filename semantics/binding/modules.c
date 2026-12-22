@@ -1736,12 +1736,11 @@ static Type *exported_constructor_type(Frontend *f, C99 *c, const char *op,
 static void require_javascript_library(Frontend *f, SourceModule *m, Scope *builtins,
                                        SourceModule **dependency, const char *entry) {
   const char *path = m->path;
-  /* Python templates also reference ECMAScript Object and Reflect, and a
-   * coroutine is an object with a "then" method that await has to adopt. */
+  /* Python templates also reference ECMAScript Object and Reflect. */
   int template_object =
       ends(path, ".py") &&
       (dependency == &m->javascript_object || dependency == &m->javascript_reflect ||
-       dependency == &m->javascript_regexp || dependency == &m->javascript_promise ||
+       dependency == &m->javascript_regexp || dependency == &m->python_awaiting ||
        dependency == &m->javascript_primitive ||
        dependency == &m->javascript_object_statics ||
        dependency == &m->javascript_function ||
@@ -2339,6 +2338,10 @@ imports:
     if (m->needs_javascript_promise) {
       require_javascript_library(f, m, builtins, &m->javascript_promise,
                                  "javascript/promise");
+    }
+    if (m->awaits && ends(m->path, ".py")) {
+      require_javascript_library(f, m, builtins, &m->python_awaiting,
+                                 "python/awaiting");
     }
     /* Only JavaScript and TypeScript reach Object.prototype and
      * Function.prototype: Python and Java values have their own methods and

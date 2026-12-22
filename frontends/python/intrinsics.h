@@ -431,6 +431,28 @@ static const struct {
      "iterable\");\n"
      "  return Object.keys(x);\n"
      "}\n"},
+    {"$yieldFrom",
+     "function* $yieldFrom(x) {\n"
+     "  if (x?.$awaits) {\n"
+     "    const wait = $awaiting.outcome(x);\n"
+     "    yield wait.awaitable;\n"
+     "    return wait.value;\n"
+     "  }\n"
+     "  const it = x?.__iter__ ? x.__iter__() : x;\n"
+     "  if (it?.__next__) {\n"
+     "    for (;;) {\n"
+     "      let value;\n"
+     "      try { value = it.__next__(); } catch (e) {\n"
+     "        if ($matches(e, $errors.types.StopIteration)) return e.value ?? null;\n"
+     "        throw e;\n"
+     "      }\n"
+     "      yield value;\n"
+     "    }\n"
+     "  }\n"
+     "  // A generator also gets what is thrown into this one.\n"
+     "  const own = typeof it?.next === 'function' && it[Symbol.iterator];\n"
+     "  return (yield* own ? it : $iter(it)) ?? null;\n"
+     "}\n"},
     {"$iterator",
      "function $iterator(x) {\n"
      "  if (x instanceof Map) return $asDict(x).__iter__();\n"
@@ -455,20 +477,6 @@ static const struct {
      "    }\n"
      "  }\n"
      "  return name === null ? it : $generatorTypes.markIterator(it, name);\n"
-     "}\n"},
-    {"$coroutine",
-     "function $coroutine(start) {\n"
-     "  let used = false;\n"
-     "  return {\n"
-     "    then(resolve, reject) {\n"
-     "      if (used) {\n"
-     "        reject($RuntimeError(\"cannot reuse already awaited coroutine\"));\n"
-     "        return;\n"
-     "      }\n"
-     "      used = true;\n"
-     "      start().then(resolve, reject);\n"
-     "    }\n"
-     "  };\n"
      "}\n"},
     {"$fromHex",
      "function $fromHex(args) {\n"
