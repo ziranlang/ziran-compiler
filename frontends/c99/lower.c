@@ -126,6 +126,7 @@ typedef struct {
   ZxModule *zm;
   CStatic *statics, *statics_tail;
   size_t static_bytes;
+  int in_static_data; /* pre-scanning an object's static initializer */
   uint32_t slots; /* one static slot plus helpers plus functions */
   uint32_t shared_module;
   int nonlocal_jumps;
@@ -437,6 +438,14 @@ static void static_register_var(CModule *m, CVar *var, CExpr *init) {
 /* Pre-scan static locals and string literals before lowering any body. */
 static void prescan_expr(CModule *m, CExpr *e);
 
+/* Static data is filled after the literals it points to, so their bytes are
+ * needed before any code that takes the addresses has been lowered. */
+static void prescan_static_data(CModule *m, CExpr *init) {
+  m->in_static_data = 1;
+  prescan_expr(m, init);
+  m->in_static_data = 0;
+}
+
 static void prescan_stmt(CModule *m, CStmt *s) {
   if (!s) {
     return;
@@ -452,8 +461,8 @@ static void prescan_stmt(CModule *m, CStmt *s) {
       CVar *var = (CVar *)n->expr;
       if (var && var->storage == 1 && var->type->kind != C_FUNCTION) {
         static_register_var(m, var, var->init);
-      }
-      if (var) {
+        prescan_static_data(m, var->init);
+      } else if (var) {
         prescan_expr(m, var->init);
       }
     }
@@ -507,7 +516,7 @@ static void prescan_expr(CModule *m, CExpr *e) {
   }
   switch (e->kind) {
   case CX_STRING:
-    static_intern_string(m, e);
+    static_intern_string(m, e)->used |= m->in_static_data;
     return;
   case CX_INT:
   case CX_FLOAT:
@@ -4397,7 +4406,7 @@ void c99_lower(C99 *c) {
     CVar *var = statics[i];
     if (var->slot >= 0) {
       static_register_var(mod, var, var->init);
-      prescan_expr(mod, var->init);
+      prescan_static_data(mod, var->init);
     }
   }
   free(statics);

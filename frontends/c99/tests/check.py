@@ -25,7 +25,8 @@ def static_values_output(package, output):
             "deferred 6 6 51 52\n"
             "copied 6 6 43 42\n"
             "mixed 7 3.5 2 44 8.25\n"
-            "order 1 2 12 zero 1 text 1\n")
+            "order 1 2 12 zero 1 text 1\n"
+            "names first second\n")
 
 
 FIXTURES = (("c99-frontend", "tests/main.c", native_output),

@@ -93,5 +93,7 @@ int main(void) {
          mixed.after);
   printf("order %d %d %d zero %d text %d\n", first, second, sequence, zero_type,
          zxv_equal(text, zxv_string("ready")));
+  /* Only the static table takes the addresses of these literals. */
+  printf("names %s %s\n", entries[0].name, entries[1].name);
   return 0;
 }
