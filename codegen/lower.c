@@ -2254,16 +2254,29 @@ static uint32_t pattern_step(Function *f, uint32_t record, int rest, int elision
   uint32_t item = rest ? temporary(f, ZX_OP_ARRAY, NULL, 0) : undefined(f);
   uint32_t slot = number(f, 0), iterator = TEMP(f, GET, record, slot);
   uint32_t exhausted = EMIT(f, BRANCH, iterator, 0);
-  EMIT(f, SET, record, slot, undefined(f));
   uint32_t next = TEMP(f, GET, record, number(f, 1));
+  if (rest) {
+    EMIT(f, SET, record, slot, undefined(f));
+  }
   uint32_t top = output(f)->length;
+  /* The next element of an untouched array needs no result object. A miss
+   * leaves the iterator where it was. */
+  uint32_t value = TEMP(f, GUARDED, ZX_GUARD_ITER_VALUE, next, iterator);
+  uint32_t missing = TEMP(f, ARITH, binary_id("==="), value, undefined(f));
+  uint32_t ready = EMIT(f, BRANCH, missing, 0);
+  if (!rest) {
+    EMIT(f, SET, record, slot, undefined(f));
+  }
   uint32_t result = iterator_call(f, iterator, next, 0);
   uint32_t done = TEMP(f, GET, result, string(f, "done"));
   uint32_t end = EMIT(f, BRANCH, TEMP(f, UNARY, 0, done), 0);
+  if (rest || !elision) {
+    EMIT(f, MOVE, value, TEMP(f, GET, result, string(f, "value")));
+  }
   if (rest) {
     /* A rest element consumes the same iterator, without re-reading next
      * or asking the iterator for a second Symbol.iterator method. */
-    uint32_t value = TEMP(f, GET, result, string(f, "value"));
+    output(f)->code[ready].args[1] = output(f)->length;
     uint32_t index = TEMP(f, GET, item, string(f, "length"));
     uint32_t yes = TEMP(f, BOOLEAN, 1);
     uint32_t data = TEMP(f, OBJECT, frontend_name(f->frontend, "value"), value,
@@ -2273,10 +2286,11 @@ static uint32_t pattern_step(Function *f, uint32_t record, int rest, int elision
     TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE), item, index, data);
     EMIT(f, JUMP, top);
   } else {
-    if (!elision) {
-      EMIT(f, MOVE, item, TEMP(f, GET, result, string(f, "value")));
-    }
     EMIT(f, SET, record, slot, iterator);
+    output(f)->code[ready].args[1] = output(f)->length;
+    if (!elision) {
+      EMIT(f, MOVE, item, value);
+    }
   }
   output(f)->code[end].args[1] = output(f)->length;
   output(f)->code[exhausted].args[1] = output(f)->length;
