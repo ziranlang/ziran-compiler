@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Phone apps are smaller: native code calls predicted functions through one shared helper, drops register copies nothing reads, carries no unwind tables and leaves module start-up to the interpreter.
+- Android apps with X25519 or device secrets link only the parts of OpenSSL that Ziran modules use, 2.8 MB less on arm64.
 - Programs that can reach `Boolean`, `Symbol` or `BigInt` methods link them from `ziran/javascript/primitive`; C modules read wrapped values, key descriptions and digits.
 - C `floor`, `ceil`, `trunc` and `sqrt` compile to one typed operation, so functions that use them stay fast to call.
 - C modules can calculate with integers of any size: `zxv_integer_add` and eleven more.
