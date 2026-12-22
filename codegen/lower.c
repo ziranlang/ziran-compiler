@@ -440,7 +440,8 @@ static int direct_arguments(Function *f, Type *fn, Words *args, uint32_t direct)
 
 static uint32_t chain_expr(Function *f, Node *n, Chain *chain) {
   if (n->kind == N_NON_NULL || n->kind == N_CAST) {
-    return chain_expr(f, n->a, chain);
+    /* The value inside can be a plain name, which is no link of the chain. */
+    return chain_member(n->a) ? chain_expr(f, n->a, chain) : expression(f, n->a);
   }
   if (n->kind == N_CALL && !(n->flags & F_PRIVATE_RECEIVER)) {
     return chain_call(f, n, chain);
