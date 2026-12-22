@@ -384,6 +384,9 @@ static uint32_t lua_bridge(Function *f, const char *name) {
   return TEMP(f, GLOBAL_GET, f->lua_library->index, entry->slot);
 }
 
+/* What property_read gives: the value, or whether a text or any other key exists. */
+enum { READ_VALUE, HAS_NAME, HAS_KEY };
+
 static uint32_t property_read(Function *f, uint32_t object, uint32_t key, int has) {
   uint32_t ordinary = 0, done = 0, result = 0;
   if (f->lua_library) {
@@ -396,8 +399,9 @@ static uint32_t property_read(Function *f, uint32_t object, uint32_t key, int ha
   }
   uint32_t value;
   if (has) {
+    uint32_t name = has == HAS_KEY ? property_key(f, key) : key;
     uint32_t found =
-        TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_HAS), object, key);
+        TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_HAS), object, name);
     value = TEMP(f, UNARY, 0, TEMP(f, UNARY, 0, found));
   } else {
     value = TEMP(f, GET, object, key);
@@ -3878,7 +3882,9 @@ static uint32_t expression(Function *f, Node *n) {
     }
     uint32_t a = expression(f, n->a), b = expression(f, n->b);
     if (!strcmp(op, "in")) {
-      return property_read(f, b, a, 1);
+      Type *key = frontend_infer(f->frontend, n->a->scope, n->a);
+      int name = key && (key->kind == TYPE_SYMBOL || frontend_kind(key) == ZX_STRING);
+      return property_read(f, b, a, name ? HAS_NAME : HAS_KEY);
     }
     return binary_value(f, n, id, a, b);
   }
