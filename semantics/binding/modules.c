@@ -1694,7 +1694,8 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   int template_object = ends(path, ".py") && (dependency == &m->javascript_object ||
                                               dependency == &m->javascript_reflect ||
                                               dependency == &m->javascript_promise ||
-                                              dependency == &m->javascript_primitive);
+                                              dependency == &m->javascript_primitive ||
+                                              dependency == &m->javascript_function);
   int explicit_json =
       dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c"));
   if (*dependency ||
@@ -2290,6 +2291,10 @@ imports:
     if (m->needs_javascript_primitive) {
       require_javascript_library(f, m, builtins, &m->javascript_primitive,
                                  "javascript/primitive");
+    }
+    if (m->needs_javascript_function) {
+      require_javascript_library(f, m, builtins, &m->javascript_function,
+                                 "javascript/function");
     }
     if (m->needs_javascript_array_async) {
       require_javascript_library(f, m, builtins, &m->javascript_array_async,

@@ -4283,6 +4283,21 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
     TEMP(&f, CALL, function, booleans, symbols_proto, bigints, own, number, primitive, tag);
   }
+  if (module->javascript_function) {
+    SourceModule *library = module->javascript_function;
+    Symbol *install = frontend_find(library->scope, "installFunction", 0);
+    if (!install) {
+      source_error(&module->source, 0, "ECMAScript Function adapter has no installer");
+    }
+    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
+    uint32_t prototype = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+    uint32_t functions = TEMP(&f, CALL, prototype, string(&f, "Function"));
+    uint32_t table = engine_operations(&f);
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    uint32_t bind = TEMP(&f, BUILTIN, ZX_BUILTIN_BIND);
+    TEMP(&f, CALL, function, functions, table, primitive, bind);
+  }
   if (module->javascript_object) {
     SourceModule *library = module->javascript_object;
     Symbol *install = frontend_find(library->scope, "installObject", 0);

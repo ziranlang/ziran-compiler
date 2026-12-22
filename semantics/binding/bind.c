@@ -65,6 +65,12 @@ int frontend_console_line(Node *call) {
   return s && s->builtin == -2 && !strcmp(s->name, "console");
 }
 
+/* A computed key or reflection can reach any method of the wrapper and
+ * function prototypes. */
+static void reach_prototype_methods(SourceModule *m) {
+  m->needs_javascript_primitive = m->needs_javascript_function = 1;
+}
+
 /* Prototype methods can be read through member expressions, destructuring,
  * membership tests and reflection. A successful numeric conversion can never
  * spell one of these property keys. */
@@ -74,8 +80,8 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
       return;
     }
     if (key->kind != N_STRING) {
-      /* A computed key can also name a Boolean, Symbol or BigInt method. */
-      m->needs_javascript_object = m->needs_javascript_primitive = 1;
+      m->needs_javascript_object = 1;
+      reach_prototype_methods(m);
       return;
     }
     name = key->text;
@@ -83,6 +89,10 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
   if (name && (!strcmp(name, "valueOf") || !strcmp(name, "toString") ||
                !strcmp(name, "description") || !strcmp(name, "__proto__"))) {
     m->needs_javascript_primitive = 1;
+  }
+  if (name && (!strcmp(name, "call") || !strcmp(name, "apply") || !strcmp(name, "bind") ||
+               !strcmp(name, "toString"))) {
+    m->needs_javascript_function = 1;
   }
   if (name && (!strcmp(name, "constructor") || !strcmp(name, "__defineGetter__") ||
                !strcmp(name, "__defineSetter__") || !strcmp(name, "__lookupGetter__") ||
@@ -124,7 +134,7 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
      * non-enumerable methods of a prototype. Other members never reach them. */
     if (!parent || parent->kind != N_GET || !strcmp(parent->text, "getPrototypeOf") ||
         !strncmp(parent->text, "getOwnProperty", 14)) {
-      m->needs_javascript_primitive = 1;
+      reach_prototype_methods(m);
     }
   } else if (resolved && resolved->builtin == -2 &&
              (!strcmp(resolved->name, "JSON") ||
@@ -136,12 +146,14 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     /* An escaped Reflect namespace can inspect all inherited properties. */
     if (!parent || parent->kind != N_GET || !outer || outer->kind != N_CALL ||
         outer->a != parent) {
-      m->needs_javascript_object = m->needs_javascript_primitive = 1;
+      m->needs_javascript_object = 1;
+      reach_prototype_methods(m);
     } else if (!strcmp(parent->text, "get") || !strcmp(parent->text, "has") ||
                !strcmp(parent->text, "getOwnPropertyDescriptor")) {
       require_object_key(m, NULL, outer->items ? outer->items->next : NULL);
     } else if (!strcmp(parent->text, "ownKeys")) {
-      m->needs_javascript_object = m->needs_javascript_primitive = 1;
+      m->needs_javascript_object = 1;
+      reach_prototype_methods(m);
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Proxy")) {
     m->needs_javascript_proxy = 1;
