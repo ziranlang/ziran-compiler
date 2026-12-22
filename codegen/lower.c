@@ -4242,6 +4242,25 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     TEMP(&f, CALL, TEMP(&f, CLOSURE, init));
     frontend->lua_bridge_scheduled = 1;
   }
+  /* Before the other adapters: JSON reads the wrapper methods it installs. */
+  if (module->javascript_primitive) {
+    SourceModule *library = module->javascript_primitive;
+    Symbol *install = frontend_find(library->scope, "installPrimitive", 0);
+    if (!install) {
+      source_error(&module->source, 0, "ECMAScript primitive adapter has no installer");
+    }
+    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
+    uint32_t prototype = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+    uint32_t booleans = TEMP(&f, CALL, prototype, string(&f, "Boolean"));
+    uint32_t symbols_proto = TEMP(&f, CALL, prototype, string(&f, "Symbol"));
+    uint32_t bigints = TEMP(&f, CALL, prototype, string(&f, "BigInt"));
+    uint32_t own = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
+    uint32_t number = TEMP(&f, BUILTIN, ZX_BUILTIN_NUMBER);
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
+    TEMP(&f, CALL, function, booleans, symbols_proto, bigints, own, number, primitive, tag);
+  }
   if (module->javascript_object) {
     SourceModule *library = module->javascript_object;
     Symbol *install = frontend_find(library->scope, "installObject", 0);

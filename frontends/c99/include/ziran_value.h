@@ -458,6 +458,13 @@ int __zxv_is_constructor(zx_value value);
  * for a number, 114 for a big integer, 128 for a symbol and 177 for a boolean.
  * It reads the wrapped value itself and runs no code of the program. */
 int __zxv_boxed_is(zx_value value, double kind);
+/* The plain value an object wraps, read from the object itself; an object
+ * that wraps none is an engine error. key_description is the description a
+ * unique key was made with, or undefined; digits writes a big integer in a
+ * radix from 2 to 36. */
+zx_value __zxv_boxed_value(zx_value object);
+zx_value __zxv_key_description(zx_value key);
+zx_value __zxv_digits(zx_value integer, double radix);
 /* A delegating object: every object operation calls METHODS[operation] (in
  * ZX_OPERATION order) as method(STATE, operands...). KIND bit 1 makes it
  * callable and bit 2 constructible. exotic_state gives STATE, or undefined
@@ -510,6 +517,9 @@ zx_value __zxv_table_changes(zx_value table);
 #define zxv_construct __zxv_construct
 #define zxv_is_constructor __zxv_is_constructor
 #define zxv_boxed_is __zxv_boxed_is
+#define zxv_boxed_value __zxv_boxed_value
+#define zxv_key_description __zxv_key_description
+#define zxv_digits __zxv_digits
 #define zxv_exotic_new __zxv_exotic_new
 #define zxv_exotic_state __zxv_exotic_state
 #define zxv_exotic_revoke __zxv_exotic_revoke
