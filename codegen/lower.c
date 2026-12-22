@@ -2532,13 +2532,23 @@ static uint32_t expression(Function *f, Node *n) {
       uint32_t ns = TEMP(f, BUILTIN, ZX_BUILTIN_TEMPORAL);
       return TEMP(f, CALL, ns);
     }
+    /* The HTML document is a platform import, html.document. Timers are a
+       host service of every runner and stay on the window of the timer host. */
     if (s && s->builtin == -2 && !strcmp(s->name, "document")) {
-      uint32_t document = TEMP(f, BUILTIN, ZX_BUILTIN_DOCUMENT);
-      return TEMP(f, CALL, document);
+      return TEMP(f, CALL, TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13)));
     }
     if (s && (s->builtin == FRONTEND_WINDOW_MEMBER ||
               s->builtin == FRONTEND_WINDOW_CONSTRUCTOR)) {
-      uint32_t document = TEMP(f, BUILTIN, ZX_BUILTIN_DOCUMENT);
+      static const char *const timers[] = {
+          "setTimeout",       "setInterval",           "clearTimeout",
+          "clearInterval",    "requestAnimationFrame", "cancelAnimationFrame",
+          "queueMicrotask"};
+      int timer = 0;
+      for (size_t i = 0; i < sizeof timers / sizeof *timers; i++) {
+        timer |= !strcmp(s->name, timers[i]);
+      }
+      uint32_t document = timer ? TEMP(f, BUILTIN, ZX_BUILTIN_DOCUMENT)
+                                : TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
       uint32_t active = TEMP(f, CALL, document);
       uint32_t window = TEMP(f, GET, active, string(f, "defaultView"));
       return TEMP(f, GET, window, string(f, s->name));

@@ -5,6 +5,7 @@
 #include "../semantics/types/type_records.h"
 #include "../frontends/lua/lua.h"
 #include "../../zx/opcodes.h"
+#include "../../zx/host_bindings.h"
 #include "../../zx/image.h"
 #include "../../zx/link_strings.h"
 #include <stdlib.h>
@@ -1032,8 +1033,12 @@ ZxProgram frontend_script_image(Arena *arena, const ZxProgram *source,
     fn->code = copy_table(arena, from->code, from->length * sizeof *from->code);
     for (uint32_t j = 0; j < fn->length; j++) {
       ZxInstruction *op = &fn->code[j];
-      if (op->op == ZX_OP_NATIVE || op->op == ZX_OP_SERVICE ||
-          op->op == ZX_OP_VALUE_SERVICE || op->op == ZX_OP_RESOURCE) {
+      // A page script reaches its own document through html.document.
+      int page_document = op->op == ZX_OP_NATIVE &&
+                          zx_html_binding(source->strings[op->args[1]].heap);
+      if (!page_document &&
+          (op->op == ZX_OP_NATIVE || op->op == ZX_OP_SERVICE ||
+           op->op == ZX_OP_VALUE_SERVICE || op->op == ZX_OP_RESOURCE)) {
         zx_error("unsupported website script host dependency");
       }
       op->args = copy_table(arena, op->args, op->count * sizeof *op->args);
