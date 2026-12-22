@@ -2878,7 +2878,12 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         report(n->source, n->start,
                "TS2339: Property '%s' does not exist on this type.", n->text);
       } else if (frontend_find(scope, n->text, SYMBOL_NAMESPACE)) {
-        report(n->source, n->start, "TS2708: Cannot use namespace '%s' as a value.",
+        Symbol *space = frontend_find(scope, n->text, SYMBOL_NAMESPACE);
+        report(n->source, n->start,
+               space->declaration && (space->declaration->flags & F_TYPE_ONLY)
+                   ? "TS1361: '%s' cannot be used as a value because it was imported "
+                     "using 'import type'."
+                   : "TS2708: Cannot use namespace '%s' as a value.",
                n->text);
       } else if (frontend_find(scope, n->text, 1)) {
         report(n->source, n->start,
@@ -6033,7 +6038,12 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
                  "TS2683: this implicitly has type any without an annotation");
         }
       } else if (frontend_find(scope, n->text, SYMBOL_NAMESPACE)) {
-        report(n->source, n->start, "TS2708: Cannot use namespace '%s' as a value.",
+        Symbol *space = frontend_find(scope, n->text, SYMBOL_NAMESPACE);
+        report(n->source, n->start,
+               space->declaration && (space->declaration->flags & F_TYPE_ONLY)
+                   ? "TS1361: '%s' cannot be used as a value because it was imported "
+                     "using 'import type'."
+                   : "TS2708: Cannot use namespace '%s' as a value.",
                n->text);
       } else if (n->declaring_class && type_name && type_name->declaration &&
                  type_name->declaration->kind == N_INTERFACE) {

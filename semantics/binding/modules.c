@@ -1310,6 +1310,10 @@ static void import_module_types(Frontend *f, SourceModule *m, Node *binding,
   Scope *scopes[] = {dependency->scope, dependency->type_exports,
                      dependency->scope->queries};
   const char *prefix = binding->a->text;
+  Symbol *space = frontend_find(m->scope, prefix, SYMBOL_NAMESPACE);
+  if (!space || space->scope != m->scope) {
+    frontend_declare(f, m->scope, prefix, binding, SYMBOL_NAMESPACE);
+  }
   for (size_t i = 0; i < 3; i++) {
     for (Symbol *s = scopes[i] ? scopes[i]->symbols : NULL; s; s = s->next) {
       if (s->is_type != 1 || type_export(dependency, s->name) != s) {
@@ -1344,9 +1348,11 @@ static void import_namespace(Frontend *f, SourceModule *m, Node *binding,
 }
 
 static int type_mentions(Node *type, const char *name) {
+  size_t length = strlen(name);
   for (Node *n = type; n; n = n->next) {
     if ((n->kind == N_TYPE_NAME || n->kind == N_TYPE_QUERY) && n->text &&
-        !strcmp(n->text, name)) {
+        !strncmp(n->text, name, length) &&
+        (!n->text[length] || n->text[length] == '.')) {
       return 1;
     }
     if (type_mentions(n->annotation, name) || type_mentions(n->items, name) ||
@@ -2133,6 +2139,9 @@ imports:
           }
           int is_type = !!((n->flags | b->flags) & F_TYPE_ONLY);
           if (!strcmp(b->text, "*")) {
+            if (is_type) {
+              b->flags |= F_TYPE_ONLY;
+            }
             if (!(n->flags & F_ASYNC)) {
               import_module_types(f, m, b, dependency);
             }

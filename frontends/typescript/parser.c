@@ -3840,6 +3840,15 @@ static Node *parse_statement_body(Parser *p) {
     }
     n = parse_statement_body(p);
     class_declaration_binding(n)->flags |= F_EXPORT;
+    /* A namespace's exported types follow its root declaration as qualified
+     * aliases. Export those aliases when the namespace itself is exported. */
+    if (n->flags & F_NAMESPACE) {
+      for (Node *alias = n->next; alias && (alias->flags & F_NAMESPACE) &&
+                                  (alias->kind == N_TYPE || alias->kind == N_INTERFACE);
+           alias = alias->next) {
+        alias->flags |= F_EXPORT;
+      }
+    }
     if (!p->ambient && n->kind == N_VARIABLES &&
         !frontend_javascript_source(l->source)) {
       for (Node *b = n->items; b; b = b->next) {
