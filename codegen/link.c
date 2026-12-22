@@ -35,6 +35,35 @@ SourceModule **frontend_package_imports(Frontend *f, ZxRuntime *input) {
   return targets;
 }
 
+/* Whether MODULE is a file of another package inside a package's image. Two
+ * packages can hold the same file, and an app merges their copies only when they
+ * are equal: what such a file compiles to must not depend on the rest of its
+ * image. */
+int frontend_shared_file(const Frontend *f, uint32_t module) {
+  static const char scheme[] = "package://";
+  const ZxProgram *p = &f->runtime->program;
+  const ZxHeap *id = p->strings[p->modules[module].id].heap;
+  size_t i = 0;
+  while (scheme[i] && i < id->length && id->text[i] == (unsigned char)scheme[i]) {
+    i++;
+  }
+  return f->package_entry && !scheme[i];
+}
+
+/* The imported image that brought MODULE into the program. An image's own root
+ * comes after the modules it holds. */
+const char *frontend_image_of(Frontend *f, uint32_t module) {
+  const SourceModule *image = NULL;
+  for (const SourceModule *m = f->modules; m; m = m->next) {
+    const char *extension = strrchr(m->path, '.');
+    if (m->index >= (int64_t)module && extension && !strcmp(extension, ".zx") &&
+        (!image || m->index < image->index)) {
+      image = m;
+    }
+  }
+  return image ? image->path : "another image";
+}
+
 void frontend_bind_package(Frontend *f, uint32_t module, SourceModule *target) {
   struct PackageBinding *binding = source_alloc(&f->arena, sizeof *binding);
   *binding = (struct PackageBinding){module, target, f->bindings};
@@ -76,6 +105,27 @@ static int compatible_export(ZxExport old, ZxExport current) {
   return old.type == UINT8_MAX || old.type == current.type;
 }
 
+/* Parameters of the function that EXPORT publishes, or -1 when none has its name. */
+static int64_t export_arity(const ZxProgram *p, uint32_t module, ZxExport export) {
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    if (p->functions[i].module == module && p->functions[i].name == export.name) {
+      return p->functions[i].arity;
+    }
+  }
+  return -1;
+}
+
+/* An image can hold a copy of a file from another version of its package. */
+static void stale_image(Link *link, struct PackageBinding *b, ZxExport export,
+                        const char *problem) {
+  Frontend *f = link->frontend;
+  ZxProgram *p = link->program;
+  zx_error("%s holds another version of %s, whose %s %s here; update the package",
+           frontend_image_of(f, b->module),
+           zx_to_utf8(f->runtime, p->strings[p->modules[b->module].id]),
+           zx_to_utf8(f->runtime, p->strings[export.name]), problem);
+}
+
 static void resolve_packages(Link *link) {
   Frontend *f = link->frontend;
   ZxProgram *p = link->program;
@@ -91,9 +141,16 @@ static void resolve_packages(Link *link) {
       while (j < host->export_count && host->exports[j].name != e.name) {
         j++;
       }
-      if (j == host->export_count || !compatible_export(e, host->exports[j])) {
-        zx_error("incompatible external package export %s in %s",
-                 zx_to_utf8(f->runtime, p->strings[e.name]), b->target->path);
+      if (j == host->export_count) {
+        stale_image(link, b, e, "does not exist");
+      }
+      if (!compatible_export(e, host->exports[j])) {
+        stale_image(link, b, e, "has another type");
+      }
+      int64_t before = export_arity(p, b->module, e);
+      int64_t now = export_arity(p, m->target, host->exports[j]);
+      if (before != now && before >= 0 && now >= 0) {
+        stale_image(link, b, e, "takes another number of arguments");
       }
       m->target_slots[e.slot] = host->exports[j].slot + 1;
     }
@@ -779,13 +836,66 @@ static void split_c_entries(Link *link, IndexMap modules) {
   }
 }
 
+typedef struct {
+  uint32_t count, *items;
+  unsigned char *visited;
+} ModuleOrder;
+
+/* A module follows every module its code reaches. */
+static void order_target(const Link *link, ModuleOrder *order, uint32_t module) {
+  const ZxProgram *p = link->program;
+  if (order->visited[module]) {
+    return;
+  }
+  order->visited[module] = 1;
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *fn = &p->functions[i];
+    if (fn->module != module || !link->live[i]) {
+      continue;
+    }
+    for (uint32_t j = 0; j < fn->length; j++) {
+      const ZxInstruction *op = &fn->code[j];
+      if (op->op == ZX_OP_CLOSURE || op->op == ZX_OP_DIRECT) {
+        order_target(link, order, p->functions[op->args[1]].module);
+      } else if (op->op == ZX_OP_GLOBAL_GET) {
+        order_target(link, order, op->args[1]);
+      } else if (op->op == ZX_OP_GLOBAL_SET) {
+        order_target(link, order, op->args[0]);
+      }
+    }
+  }
+  order->items[order->count++] = module;
+}
+
+/* Modules initialize in this order. A module that replaces a copy inside an
+ * image was loaded after that image, yet the image's other modules need it. */
+static const uint32_t *initialization_order(const Link *link) {
+  uint32_t count = link->program->module_count;
+  Arena *arena = &link->frontend->arena;
+  ModuleOrder order = {.items = source_alloc(arena, count * sizeof(uint32_t)),
+                       .visited = source_alloc(arena, count)};
+  for (uint32_t i = 0; i < count; i++) {
+    if (link->modules[i].target_slots) {
+      order_target(link, &order, link->modules[i].target);
+    }
+    if (!order.visited[i]) {
+      order.visited[i] = 1;
+      order.items[order.count++] = i;
+    }
+  }
+  return order.items;
+}
+
 static void compact(Link *link, int library) {
   ZxProgram *p = link->program;
   Arena *arena = &link->frontend->arena;
   IndexMap modules = index_map(arena, p->module_count);
   IndexMap functions = index_map(arena, p->function_count);
   uint32_t nm = 0, nf = 0;
-  for (uint32_t i = 0; i < p->module_count; i++) {
+  const uint32_t *order = initialization_order(link);
+  ZxModule *ordered = source_alloc(arena, p->module_count * sizeof *ordered);
+  for (uint32_t n = 0; n < p->module_count; n++) {
+    uint32_t i = order[n];
     Module *m = &link->modules[i];
     ZxModule *module = &p->modules[i];
     if (!m->live) {
@@ -809,8 +919,9 @@ static void compact(Link *link, int library) {
       }
     }
     modules.items[i] = nm;
-    p->modules[nm++] = *module;
+    ordered[nm++] = *module;
   }
+  memcpy(p->modules, ordered, nm * sizeof *ordered);
   p->root = linked_index(modules, p->root);
   p->module_count = nm;
   uint32_t *bodies = source_alloc(arena, p->string_count * sizeof *bodies);
@@ -943,7 +1054,8 @@ void frontend_link(Frontend *f, int flags) {
   int external = flags & LINK_EXTERNAL_PACKAGES;
   ZxProgram *p = &f->runtime->program;
   type_records_refresh_string_refs(p);
-  int library = zx_image_is_library(f->runtime);
+  /* A package entry can publish only a default value and still be a library. */
+  int library = zx_image_is_library(f->runtime) || f->package_entry;
   if (external && !library) {
     zx_error("--external-packages requires a library entry with named exports");
   }

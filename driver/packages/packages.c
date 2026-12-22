@@ -1225,17 +1225,46 @@ void package_source_roots(Frontend *f) {
   }
 }
 
-char *package_resolve(Frontend *f, const char *import, PackageImport kind) {
+/* PATH is the source of a library entry in the zx-package.json around it. */
+void package_library_entry(Frontend *f, const char *path) {
   Arena *arena = &f->arena;
   ZxRuntime *r = f->runtime;
   const char *root = package_find_root(arena, f->entry_dir);
+  const char *manifest = root ? package_path(arena, root, PACKAGE_ROOT_MANIFEST) : NULL;
+  if (!manifest || !package_exists(manifest)) {
+    return;
+  }
+  ZxValue package = package_json(r, arena, manifest);
+  ZxValue entries = package_field(r, package, "entries");
+  for (size_t i = 0; entries.type == ZX_OBJECT && i < entries.heap->length; i++) {
+    ZxValue entry = entries.heap->items[i];
+    ZxValue source = package_field(r, entry, "source");
+    ZxValue kind = package_field(r, entry, "kind");
+    if (source.type == ZX_STRING &&
+        !strcmp(package_path(arena, root, package_string(r, arena, source, "source")),
+                path) &&
+        (kind.type != ZX_STRING ||
+         !strcmp(package_string(r, arena, kind, "kind"), "library"))) {
+      f->package_entry =
+          package_string(r, arena, package_field(r, package, "name"), "package name");
+      f->package_root = root;
+      return;
+    }
+  }
+}
+
+static char *resolve_import(Frontend *f, const char *import, PackageImport kind,
+                            const char *own_sdk) {
+  Arena *arena = &f->arena;
+  ZxRuntime *r = f->runtime;
+  const char *root = own_sdk ? NULL : package_find_root(arena, f->entry_dir);
   /* Rule for builds outside any project: packages are SDK packages, taken
      from the SDK tree the running compiler belongs to, which the launcher
      exports as ZIRAN_ROOT. A rootless build has no manifest to ground
      imports and no lock to consult, so every package import resolves
      against the SDK's module tree or fails by name. */
-  const char *sdk = NULL;
-  if (!root) {
+  const char *sdk = own_sdk;
+  if (!root && !sdk) {
     sdk = getenv("ZIRAN_ROOT");
     if (!sdk || !*sdk) {
       zx_error("import %s requires a project %s with [imports] or [dependencies], "
@@ -1246,16 +1275,17 @@ char *package_resolve(Frontend *f, const char *import, PackageImport kind) {
   const char *lock = root ? package_path(arena, root, PACKAGE_LOCK) : NULL;
   /* A package checkout locks nothing; name imports resolve through the
      linked sibling sources indexed before the entry loaded. */
-  if (f->package_snapshot.type != ZX_OBJECT && package_exists(lock)) {
+  if (!own_sdk && f->package_snapshot.type != ZX_OBJECT && package_exists(lock)) {
     f->package_snapshot = read_lock(r, arena, lock);
   }
-  ZxValue snapshot = f->package_snapshot;
+  ZxValue snapshot = own_sdk ? zx_void() : f->package_snapshot;
   ZxValue mapped = package_field(r, package_field(r, snapshot, "imports"), import);
   if (mapped.type == ZX_STRING) {
     import = package_string(r, arena, mapped, "import target");
   }
   const char *entry;
   const char *name = package_name(arena, import, &entry);
+  PackageSource *own_source = NULL;
   if (sdk) {
     const char *slug = package_slug(name);
     char *candidate = source_alloc(arena, strlen(sdk) + strlen(slug) + 10);
@@ -1269,10 +1299,15 @@ char *package_resolve(Frontend *f, const char *import, PackageImport kind) {
     s->directory = source_text(arena, found, strlen(found));
     free(found);
     s->linked = 1;
-    s->next = f->package_sources;
-    f->package_sources = s;
+    if (own_sdk) {
+      /* Not indexed: the project keeps its own version of this package. */
+      own_source = s;
+    } else {
+      s->next = f->package_sources;
+      f->package_sources = s;
+    }
   }
-  PackageSource *source = f->package_sources;
+  PackageSource *source = own_source ? own_source : f->package_sources;
   while (source && strcmp(source->name, name)) {
     source = source->next;
   }
@@ -1301,9 +1336,9 @@ char *package_resolve(Frontend *f, const char *import, PackageImport kind) {
     }
   }
   package_slug(name);
-  PackageSource own_source = {.name = name, .directory = root, .linked = 1};
+  PackageSource self_source = {.name = name, .directory = root, .linked = 1};
   if (self) {
-    source = &own_source;
+    source = &self_source;
   }
   const char *link = self ? root : source && source->linked ? source->directory : NULL;
   const char *directory = self     ? root
@@ -1393,4 +1428,16 @@ char *package_resolve(Frontend *f, const char *import, PackageImport kind) {
     }
   }
   return path;
+}
+
+char *package_resolve(Frontend *f, const char *import, PackageImport kind) {
+  return resolve_import(f, import, kind, NULL);
+}
+
+/* An import made by a source of the compiler's own SDK. Language frontends load
+   standard libraries from there by path, for projects that declare none of the
+   packages those libraries use and may lock other versions of them. */
+char *package_resolve_sdk(Frontend *f, const char *import, PackageImport kind,
+                          const char *sdk) {
+  return resolve_import(f, import, kind, sdk);
 }

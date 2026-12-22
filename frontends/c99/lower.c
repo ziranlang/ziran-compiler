@@ -628,11 +628,40 @@ static int variable_memory(CVar *var) {
          var->address_taken;
 }
 
+/* C files of a program share library state such as errno, and all follow
+ * nonlocal jumps once one uses them. A shared file does neither, so that it
+ * compiles alike beside any other file. */
+static int separate_files(const C99 *a, const C99 *b) {
+  return a != b && (frontend_shared_file(a->frontend, (uint32_t)a->module->index) ||
+                    frontend_shared_file(b->frontend, (uint32_t)b->module->index));
+}
+
+/* The module whose slot holds a pending jump for UNIT and the files it shares
+ * library state with, or -1 when none of them jumps. */
+static int64_t jump_module(const Frontend *f, const C99 *unit) {
+  int64_t first = -1;
+  int jumps = 0;
+  for (SourceModule *other = f->modules; other; other = other->next) {
+    const C99 *file = other->c99;
+    if (!file || separate_files(unit, file)) {
+      continue;
+    }
+    if (first < 0 || other->index < first) {
+      first = other->index;
+    }
+    for (CVar *v = file->file_scope->vars; v && !jumps; v = v->next) {
+      jumps = !strcmp(v->name, "__zxv_c_setjmp");
+    }
+  }
+  return jumps ? first : -1;
+}
+
 static void link_data(C99 *c, CVar *var) {
   CVar *definition = var->defined ? var : NULL;
+  int library_state = definition && !strncmp(var->name, "__", 2);
   for (SourceModule *module = c->frontend->modules; module; module = module->next) {
     C99 *unit = module->c99;
-    if (!unit || unit == c) {
+    if (!unit || unit == c || (library_state && separate_files(c, unit))) {
       continue;
     }
     for (CVar *other = unit->file_scope->vars; other; other = other->next) {
@@ -2778,6 +2807,27 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
   }
 }
 
+/* After a call into a file that keeps its own pending jump: take over a jump that
+ * left it. One of this file's own jumps can only have started in a callback, and
+ * the called file did not notice it. */
+static void separate_jump(Emit *e, const C99 *callee) {
+  uint32_t crossed = TEMP(e, GLOBAL_GET, e->m->shared_module, SLOT_JUMP);
+  uint32_t none = EMIT(e, BRANCH, crossed, 0);
+  uint32_t text = name_index(e, "longjmp cannot cross a file of another package");
+  EMIT(e, THROW, TEMP(e, STRING, text));
+  patch(e, none, 1, here(e));
+  int64_t module = jump_module(e->frontend, callee);
+  if (module < 0) {
+    return;
+  }
+  uint32_t left = TEMP(e, GLOBAL_GET, (uint32_t)module, SLOT_JUMP);
+  uint32_t normal = EMIT(e, BRANCH, left, 0);
+  EMIT(e, GLOBAL_SET, e->m->shared_module, SLOT_JUMP, left);
+  EMIT(e, GLOBAL_SET, (uint32_t)module, SLOT_JUMP, undefined_value(e));
+  words_push(&e->unwind, jump(e));
+  patch(e, normal, 1, here(e));
+}
+
 static uint32_t linear_call(Emit *e, CExpr *x) {
   CExpr *callee = x->a;
   CType *signature =
@@ -2862,6 +2912,9 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
   }
   words_free(&words);
   if (e->m->nonlocal_jumps && e->fn->body) {
+    if (direct && separate_files(e->m->c, owner->c99)) {
+      separate_jump(e, owner->c99);
+    }
     uint32_t pending = TEMP(e, GLOBAL_GET, e->m->shared_module, SLOT_JUMP);
     uint32_t normal = EMIT(e, BRANCH, pending, 0);
     words_push(&e->unwind, jump(e));
@@ -3523,6 +3576,11 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   }
   if (c->initializer) {
     TEMP(&e, DIRECT, c->initializer->typed_index);
+  }
+  /* C of another package reaches this data through __c_static. Every image keeps
+   * that function, whether or not it holds such a caller. */
+  if (m->static_bytes && frontend_shared_file(c->frontend, module)) {
+    TEMP(&e, DIRECT, index + 1);
   }
   patch(&e, ready, 1, here(&e));
   EMIT(&e, RETURN, undefined_value(&e));
@@ -4376,7 +4434,7 @@ void c99_lower(C99 *c) {
   CModule *mod = &cm;
   mod->shared_module = (uint32_t)m->index;
   for (SourceModule *unit = f->modules; unit; unit = unit->next) {
-    if (!unit->c99) {
+    if (!unit->c99 || separate_files(c, unit->c99)) {
       continue;
     }
     if ((uint32_t)unit->index < mod->shared_module) {

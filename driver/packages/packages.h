@@ -86,7 +86,11 @@ int package_has_mapping(Frontend *frontend, const char *import);
 /* The locked [globals] table: free names mapped to package entries. */
 ZxValue package_globals(Frontend *frontend);
 int package_project_source(Frontend *frontend, const char *path);
+/* Set the frontend package_entry when PATH is a published library entry. */
+void package_library_entry(Frontend *frontend, const char *path);
 char *package_resolve(Frontend *frontend, const char *import, PackageImport kind);
+char *package_resolve_sdk(Frontend *frontend, const char *import, PackageImport kind,
+                          const char *sdk);
 const char *package_image_origin(Frontend *frontend, const char *image);
 int package_command(int argc, char **argv);
 

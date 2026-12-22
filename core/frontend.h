@@ -67,6 +67,8 @@ void frontend_script_call(Frontend *, SourceModule *, Node *);
 
 SourceModule **frontend_package_imports(Frontend *, ZxRuntime *input);
 void frontend_bind_package(Frontend *, uint32_t module, SourceModule *target);
+const char *frontend_image_of(Frontend *, uint32_t module);
+int frontend_shared_file(const Frontend *, uint32_t module);
 void frontend_link_strings(ZxInstruction, uint32_t *map, uint32_t count, int relocate);
 void frontend_link(Frontend *, int external_packages);
 uint32_t frontend_string(Frontend *, const char *, size_t);

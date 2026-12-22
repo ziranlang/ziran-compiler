@@ -432,6 +432,11 @@ static const char *module_id(Frontend *f, const char *path) {
   if (package) {
     return package_id(f, package, path + prefix);
   }
+  /* A package's own files keep one identity in the images of all its entries. */
+  prefix = f->package_entry ? strlen(f->package_root) : 0;
+  if (prefix && !strncmp(path, f->package_root, prefix) && path[prefix] == '/') {
+    return package_id(f, f->package_entry, path + prefix);
+  }
   const char *base = f->entry_dir;
   size_t length = strlen(base);
   if (!strncmp(path, base, length) && path[length] == '/') {
@@ -470,6 +475,31 @@ static const char *module_id(Frontend *f, const char *path) {
   return out;
 }
 
+/* The SDK whose own library SOURCE is, unless the project supplies that package. */
+static const char *library_sdk(Frontend *f, const char *source) {
+  size_t length = 0;
+  char *resolved = host_realpath(source);
+  if (!resolved) {
+    return NULL;
+  }
+  const char *path = source_text(&f->arena, resolved, strlen(resolved));
+  free(resolved);
+  for (PackageSource *s = f->package_sources; s; s = s->next) {
+    size_t n = strlen(s->directory);
+    if (!strncmp(path, s->directory, n) && path[n] == '/') {
+      return NULL;
+    }
+  }
+  const char *project = package_find_root(&f->arena, f->entry_dir);
+  size_t n = project ? strlen(project) : 0;
+  if (!project || (!strncmp(path, project, n) && path[n] == '/') ||
+      !sdk_package(f, path, &length)) {
+    return NULL;
+  }
+  return f->compiler_root && *f->compiler_root ? f->compiler_root
+                                               : getenv("ZIRAN_ROOT");
+}
+
 static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const char *name,
                           int source) {
   if (name[0] != '.' && !host_absolute(name)) {
@@ -479,7 +509,9 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
     } else if (node->flags & F_TYPE_ONLY) {
       kind = PACKAGE_TYPES;
     }
-    return package_resolve(f, name, kind);
+    const char *sdk = library_sdk(f, from->path);
+    return sdk ? package_resolve_sdk(f, name, kind, sdk)
+               : package_resolve(f, name, kind);
   }
   if (name[0] != '.' && !source) {
     source_error(node->source, node->start, "module imports must be relative: %s",
@@ -553,9 +585,9 @@ static void append_module(Frontend *f, SourceModule *m) {
                 !m->tree->neutral_output);
   p->modules[m->index].source = traced ? frontend_name(f, file) : id;
   p->modules[m->index].slots = m->pending_slots;
-  /* A compiled Java client can include a class now supplied by source.
+  /* A compiled image can include a class or package file now supplied by source.
    * Keep the original module until its global references can be relocated. */
-  if (ends(m->path, ".java")) {
+  if (ends(m->path, ".java") || !strncmp(file, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
     for (int i = 0; i < m->index; i++) {
       if (p->modules[i].id == id) {
         frontend_bind_package(f, i, m);
@@ -631,14 +663,33 @@ static void binary_conflict(Frontend *f, SourceModule *m, uint32_t module,
                             const char *detail) {
   ZxProgram *p = &f->runtime->program;
   char *name = zx_to_utf8(f->runtime, p->strings[p->modules[module].id]);
-  source_error(&m->source, 0, "conflicting compiled copies of a shared module: %s (%s)",
-               name, detail);
+  source_error(&m->source, 0,
+               "conflicting compiled copies of a shared module: %s (%s); %s holds the "
+               "other copy, update both packages",
+               name, detail, frontend_image_of(f, module));
 }
 
 /* The merge remaps descriptor names through the import's string map. The
    reader guarantees every name position indexes the image's string table. */
 static uint32_t binary_string_ref(void *ctx, uint32_t index) {
   return ((uint32_t *)ctx)[index];
+}
+
+/* A module of another package can stand twice in the table: from an image read
+   before its source was loaded and from one read after. Both end up bound to
+   that source, so its identity counts here, not its number. */
+static int same_operands(const ZxProgram *p, const ZxInstruction *a,
+                         const ZxInstruction *b) {
+  uint32_t module = a->op == ZX_OP_GLOBAL_GET   ? 1
+                    : a->op == ZX_OP_GLOBAL_SET ? 0
+                                                : a->count;
+  for (uint32_t i = 0; i < a->count; i++) {
+    if (a->args[i] != b->args[i] &&
+        (i != module || p->modules[a->args[i]].id != p->modules[b->args[i]].id)) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
@@ -671,10 +722,10 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
     }
     /* The source can also precede the client in the import list. Only
      * inspect source modules when an embedded dependency actually collided. */
-    if (index < p->module_count && i != q->root) {
+    if (index < p->module_count) {
       for (SourceModule *src = f->modules; src; src = src->next) {
         if (src->index >= 0 && p->modules[src->index].id == id &&
-            ends(src->path, ".java")) {
+            !ends(src->path, ".zx")) {
           targets[i] = src;
           index = p->module_count;
           break;
@@ -850,7 +901,7 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
                                      &q->resources[b->args[1] - rb])) {
             binary_conflict(f, m, value.module, "resource contents");
           }
-        } else if (memcmp(a->args, b->args, a->count * sizeof *a->args)) {
+        } else if (!same_operands(p, a, b)) {
           binary_conflict(f, m, value.module, "instruction operands");
         }
         free(b->args);
@@ -2435,6 +2486,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   f.entry_dir = directory;
   f.exclude_dom = excludes_dom(&f, resolved);
   package_source_roots(&f);
+  package_library_entry(&f, resolved);
   Scope *builtins = core(&f);
   f.builtins = builtins;
   f.entry = load_module(&f, resolved, builtins, 1, NULL);

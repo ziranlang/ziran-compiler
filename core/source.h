@@ -447,6 +447,10 @@ struct Frontend {
   Arena arena;
   ZxRuntime *runtime;
   const char *compiler_root;
+  /* The package around the entry when the entry is one of its published
+     libraries, else NULL. */
+  const char *package_entry;
+  const char *package_root;
   Scope *builtins, *library;
   Type *bigint;
   Symbol *jsx_renderer;
