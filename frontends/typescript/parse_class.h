@@ -64,10 +64,13 @@ static Node *class_initializer(Node *member, Node *value) {
   Node *assign = statement->a = class_node(member, N_BINARY, "=");
   if (member->flags & F_METHOD_NAME) {
     assign->flags |= F_METHOD_INSTALL;
-  } else if (!member->d && !(member->flags & F_OPTIONAL)) {
-    /* A field initializer belongs to this declaration even if another field
-     * or accessor is subsequently declared under the same name. */
-    assign->annotation = member->annotation;
+  } else {
+    assign->flags |= F_FIELD_VALUE;
+    if (!member->d && !(member->flags & F_OPTIONAL)) {
+      /* A field initializer belongs to this declaration even if another field
+       * or accessor is subsequently declared under the same name. */
+      assign->annotation = member->annotation;
+    }
   }
   assign->a = class_node(member, member->d ? N_INDEX : N_GET, member->text);
   if (member->d) {

@@ -2494,7 +2494,27 @@ static const char *lambda_name(Function *f, const char *name) {
   return marked;
 }
 
-/* An anonymous JavaScript function takes the name of the binding or property
+/* The function of the class expression N, which can stand in a scope of its own. */
+static Node *class_function(Node *n) {
+  if (n->kind == N_FUNCTION) {
+    return n->flags & F_CLASS ? n : NULL;
+  }
+  if (n->kind != N_CALL || n->a->kind != N_FUNCTION || n->a->start != n->start ||
+      n->a->a->kind != N_BLOCK) {
+    return NULL;
+  }
+  for (Node *part = n->a->a->items; part; part = part->next) {
+    Node *value = part->kind == N_VARIABLES && part->items ? part->items->b
+                  : part->kind == N_RETURN                 ? part->a
+                                                           : NULL;
+    if (value && value->kind == N_FUNCTION && (value->flags & F_CLASS)) {
+      return value;
+    }
+  }
+  return NULL;
+}
+
+/* An anonymous function takes the name of the binding or property
  * it initializes. An arrow or method keeps the lambda marker that leaves it
  * without a prototype, followed by that name. Bindings the compiler made for
  * itself, written in double brackets, name nothing. */
@@ -2510,9 +2530,16 @@ static uint32_t named_value(Function *f, Node *value, const char *name) {
     TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE), constructor, key, desc);
     return constructor;
   }
-  if (!value || !name || !strncmp(name, "[[", 2) || !frontend_javascript(f->module) ||
-      value->kind != N_FUNCTION || (value->flags & F_CLASS)) {
+  Node *factory =
+      value && name && strncmp(name, "[[", 2) ? class_function(value) : NULL;
+  if (factory && (!factory->text || !strncmp(factory->text, "[[", 2))) {
+    factory->text = name;
+  }
+  if (!value || !name || !strncmp(name, "[[", 2) || value->kind != N_FUNCTION) {
     return expression(f, value);
+  }
+  if (value->flags & F_CLASS) {
+    return closure(f, value, value->text ? value->text : name);
   }
   if (value->text && !(value->flags & F_ARROW)) {
     /* A named expression keeps its own binding name. */
@@ -4587,8 +4614,12 @@ static uint32_t expression(Function *f, Node *n) {
     }
     if (assignment) {
       Reference ref = reference(f, n->a);
+      const char *name = strcmp(op, "=")            ? NULL
+                         : ref.symbol               ? binding_name(ref.node)
+                         : n->flags & F_FIELD_VALUE ? n->a->text
+                                                    : NULL;
       uint32_t left = strcmp(op, "=") ? read_reference(f, &ref) : 0,
-               right = expression(f, n->b), value = right;
+               right = named_value(f, n->b, name), value = right;
       if (strcmp(op, "=")) {
         char operator[8];
         memcpy(operator, op, length - 1);
@@ -4788,7 +4819,7 @@ static void block_declarations(Function *f, Node *node, int global) {
   }
   for (Node *n = node->items; n; n = n->next) {
     if (n->kind == N_FUNCTION && n->symbol->declaration == n) {
-      uint32_t value = closure(f, n, n->text ? n->text : "<default>");
+      uint32_t value = closure(f, n, n->text ? n->text : "default");
       write_symbol(f, n->symbol, value, n);
     }
   }
@@ -5351,7 +5382,7 @@ static void statement(Function *f, Node *n, int global) {
   }
   case N_EXPORT:
     if (n->flags & F_DEFAULT) {
-      uint32_t value = expression(f, n->a);
+      uint32_t value = named_value(f, n->a, "default");
       n->flags |= F_CONST;
       initialize_lexical(f, n->symbol, n, value);
     }

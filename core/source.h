@@ -228,6 +228,8 @@ enum {
   F_FOR_OF_WRITE = 1 << 25,
   /* Synthetic N_BINARY installation of a class method, distinct from a template. */
   F_METHOD_INSTALL = 1 << 26,
+  /* Synthetic N_BINARY initialization of a class field, which names a function. */
+  F_FIELD_VALUE = 1 << 21,
   /* N_GET such as Array.prototype whose reader names the one member it uses. */
   F_NAMED_MEMBER = 1 << 26,
   /* N_EMPTY carrying a non-ambient function overload declaration. */
