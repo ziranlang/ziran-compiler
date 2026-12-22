@@ -47,7 +47,9 @@ typedef struct Python {
   ScopePy *scope;
   const char *compiler_root;
   unsigned serial, loop;
-  const char *asyncio, *run_async;
+  struct AsyncName *async_names;
+  /* The function being written returns its value in a box. */
+  int boxed;
   int async_entry, uses_tk, uses_namespace, uses_builtins;
   /* The module imports or names a way to run code that could redirect
      standard output or rebind print. */
@@ -397,6 +399,20 @@ static void bind_name(Python *p, const char *name, int outer) {
 static int function(Tree *n) {
   return is(n, "FunctionDef") || is(n, "AsyncFunctionDef") || is(n, "Lambda");
 }
+
+static int yields(Tree *body) {
+  for (Tree *n = body; n; n = n->next) {
+    if (is(n, "Yield") || is(n, "YieldFrom")) {
+      return 1;
+    }
+    if (!function(n) && !is(n, "ClassDef") && yields(n->child)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+#include "async_calls.h"
 
 static int comprehension(Tree *n) {
   return field(n, "generators") != NULL;
@@ -1180,16 +1196,10 @@ static void collect(Python *p, Tree *n) {
       }
     }
   }
-  if (is(n, "ImportFrom") && !strcmp(text(n, "module"), "asyncio")) {
-    p->async_entry = 1;
-  }
   if (is(n, "Import")) {
     for (Tree *a = field(n, "names"); a; a = more(a)) {
       if (tk_module(text(a, "name"))) {
         p->uses_tk = 1;
-      }
-      if (!strcmp(text(a, "name"), "asyncio")) {
-        p->async_entry = 1;
       }
     }
   }
@@ -1596,9 +1606,9 @@ static int constant_integer(Python *p, Tree *n, unsigned depth, double *out) {
 
 static void comparison(Python *p, Tree *n) {
   Tree *op = field(n, "ops"), *rhs = field(n, "comparators");
-  int chain = more(op) != NULL;
+  int chain = more(op) != NULL, waits = chain && suspends(p, n);
   if (chain) {
-    emit(p, "(()=>{let $left=");
+    emit(p, waits ? "(await (async()=>{let $left=" : "(()=>{let $left=");
   } else {
     operator_call(p, operator_name(p, op), "$compare");
   }
@@ -1615,7 +1625,7 @@ static void comparison(Python *p, Tree *n) {
     emit(p, chain ? "))return false;" : ")");
   }
   if (chain) {
-    emit(p, "return true;})()");
+    emit(p, waits ? "return true;})())" : "return true;})()");
   }
 }
 
@@ -1778,10 +1788,8 @@ static void call(Python *p, Tree *n) {
     emit(p, "$super");
     return;
   }
-  int run = (is(fn, "Attribute") && p->asyncio && !strcmp(text(fn, "attr"), "run") &&
-             !strcmp(text(field(fn, "value"), "id"), p->asyncio)) ||
-            (is(fn, "Name") && p->run_async && !strcmp(text(fn, "id"), p->run_async));
-  if (run) {
+  int run = run_call(p, n), boxed = async_function_call(p, n);
+  if (run || boxed) {
     emit(p, "(await ");
   }
   if (is(fn, "Attribute")) {
@@ -1800,7 +1808,7 @@ static void call(Python *p, Tree *n) {
     emit(p, "(");
     arguments(p, n, 0);
   }
-  emit(p, run ? "))" : ")");
+  emit(p, boxed ? ")).$value" : run ? "))" : ")");
 }
 
 /* A direct use of the builtin with fixed arity needs only its induction
@@ -1894,7 +1902,10 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
   int bounds =
       !generator && range_call(p, outer) ? range_arity(field(outer, "args")) : 0;
   unsigned outer_id = bounds ? ++p->serial : 0;
-  emit(p, generator ? "$generatorTypes.mark((function*(" : "((");
+  int waits = !generator && suspends(p, n);
+  emit(p, generator ? "$generatorTypes.mark((function*("
+          : waits   ? "(await (async("
+                    : "((");
   if (bounds) {
     for (int i = 0; i < bounds; i++) {
       emit(p, "%s$%s%u", i ? "," : "", range_arg(bounds, i), outer_id);
@@ -1967,7 +1978,7 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
   } else {
     expr(p, outer);
   }
-  emit(p, generator ? "))" : ")");
+  emit(p, generator || waits ? "))" : ")");
 }
 
 /* Direct attribute calls already dispatch through $method. Only link the
@@ -2100,16 +2111,19 @@ static void expr(Python *p, Tree *n) {
   } else if (is(n, "Compare")) {
     comparison(p, n);
   } else if (is(n, "BoolOp")) {
-    emit(p, "(()=>{let $x;");
+    /* A box keeps the await from running a coroutine that is only a value. */
+    int waits = suspends(p, n);
+    const char *box = waits ? "[" : "", *end = waits ? "]" : "";
+    emit(p, waits ? "(await (async()=>{let $x;" : "(()=>{let $x;");
     for (Tree *v = field(n, "values"); v; v = more(v)) {
       emit(p, "$x=");
       expr(p, v);
       emit(p, ";");
       if (more(v)) {
-        emit(p, "if(%s$bool($x))return $x;", is(op, "And") ? "!" : "");
+        emit(p, "if(%s$bool($x))return %s$x%s;", is(op, "And") ? "!" : "", box, end);
       }
     }
-    emit(p, "return $x;})()");
+    emit(p, "return %s$x%s;})()%s", box, end, waits ? ")[0]" : "");
   } else if (is(n, "IfExp")) {
     emit(p, "($bool(");
     expr(p, field(n, "test"));
@@ -2180,7 +2194,8 @@ static void expr(Python *p, Tree *n) {
   } else if (is(n, "Dict")) {
     /* CPython 3.13.5 builds bounded groups of up to 17 pairs before
        merging them. Small groups evaluate all pairs before hashing. */
-    emit(p, "(()=>{let $literal=null;");
+    const char *start = suspends(p, n) ? "(await (async()=>{" : "((()=>{";
+    emit(p, "%slet $literal=null;", start);
     Tree *k = field(n, "keys"), *v = field(n, "values");
     while (k) {
       if (is(k, "NoneType")) {
@@ -2200,7 +2215,7 @@ static void expr(Python *p, Tree *n) {
       if (count <= 15) {
         emit(p, "$dict([");
       } else {
-        emit(p, "(()=>{const $chunk=$dict();");
+        emit(p, "%sconst $chunk=$dict();", start);
       }
       for (int i = 0; i < count; i++, k = more(k), v = more(v)) {
         if (count <= 15) {
@@ -2216,10 +2231,10 @@ static void expr(Python *p, Tree *n) {
         expr(p, v);
         emit(p, count <= 15 ? "]" : ");");
       }
-      emit(p, count <= 15 ? "]);" : "return $chunk;})();");
+      emit(p, count <= 15 ? "]);" : "return $chunk;})());");
       emit(p, "if($literal===null)$literal=$chunk;else $dictUnpack($literal,$chunk);}");
     }
-    emit(p, "return $literal===null?$dict():$literal;})()");
+    emit(p, "return $literal===null?$dict():$literal;})())");
   } else if (comprehension(n)) {
     comp(p, n, NULL);
   } else if (is(n, "Lambda")) {
@@ -2241,18 +2256,6 @@ static void expr(Python *p, Tree *n) {
   } else {
     unsupported(p, n, "expression");
   }
-}
-
-static int yields(Tree *body) {
-  for (Tree *n = body; n; n = n->next) {
-    if (is(n, "Yield") || is(n, "YieldFrom")) {
-      return 1;
-    }
-    if (!function(n) && !is(n, "ClassDef") && yields(n->child)) {
-      return 1;
-    }
-  }
-  return 0;
 }
 
 enum {
@@ -2395,6 +2398,8 @@ static void define(Python *p, Tree *n, int method) {
   Tree *args = field(n, "args"), *body = field(n, "body");
   int lambda = is(n, "Lambda"), generator = yields(body),
       async = is(n, "AsyncFunctionDef");
+  AsyncName *runner = async_name(p->async_names, text(n, "name"), ASYNC_FUNCTION);
+  int boxed = runner && runner->definition == n, outer_box = p->boxed;
   Tree *groups[] = {field(args, "posonlyargs"), field(args, "args"),
                     field(args, "kwonlyargs")};
   int positional = count(groups[0]) + count(groups[1]);
@@ -2428,8 +2433,8 @@ static void define(Python *p, Tree *n, int method) {
   if (generator && !async) {
     emit(p, "(($gen)=>(...$params)=>$generatorTypes.mark($gen(...$params)))(");
   }
-  emit(p, "(($defaults)=>%sfunction%s(...$args){", async && generator ? "async " : "",
-       generator ? "*" : "");
+  emit(p, "(($defaults)=>%sfunction%s(...$args){",
+       boxed || (async && generator) ? "async " : "", generator ? "*" : "");
   if (async && !generator) {
     emit(p, "return $coroutine(async()=>{");
   }
@@ -2449,6 +2454,7 @@ static void define(Python *p, Tree *n, int method) {
   p->scope = &local;
   unsigned loop = p->loop;
   p->loop = 0;
+  p->boxed = boxed;
   int index = 0;
   for (Tree *a = args->child; a; a = a->next) {
     if (!is(a, "arg")) {
@@ -2473,9 +2479,10 @@ static void define(Python *p, Tree *n, int method) {
   } else {
     block(p, body);
     if (!generator) {
-      emit(p, "return null;");
+      emit(p, boxed ? "return {$value:null};" : "return null;");
     }
   }
+  p->boxed = outer_box;
   if (async && !generator) {
     emit(p, "});");
   }
@@ -3422,13 +3429,6 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         !*module || atoi(text(n, "level")) > 1) {
       unsupported(p, n, "import path");
     }
-    if (!strcmp(module, "asyncio")) {
-      if (!from) {
-        p->asyncio = name;
-      } else if (!strcmp(text(a, "name"), "run")) {
-        p->run_async = name;
-      }
-    }
     if (!strcmp(module, "math") || !strcmp(module, "asyncio")) {
       emit(p, "$v_%s=$%s", name, module);
       if (from) {
@@ -3586,9 +3586,9 @@ static void block(Python *p, Tree *body) {
     } else if (is(n, "Continue")) {
       emit(p, "continue;");
     } else if (is(n, "Return")) {
-      emit(p, "return ");
+      emit(p, p->boxed ? "return {$value:" : "return ");
       expr(p, v);
-      emit(p, ";");
+      emit(p, p->boxed ? "};" : ";");
     } else if (function(n)) {
       emit(p, "$v_%s=", text(n, "name"));
       define(p, n, 0);
@@ -3911,6 +3911,7 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
     emit(p, "const $moduleName='%.*s';\n", (int)strlen(base) - 3, base);
   }
 
+  async_functions(p, body, entry);
   declarations(p, body);
   if (p->module_annotations) {
     emit(p, "$v___annotations__=new Map();\n");
