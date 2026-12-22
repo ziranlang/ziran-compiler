@@ -1000,6 +1000,8 @@ static int one_of(const char *name, const char *const *names) {
 
 /* A member NAME of RECEIVER, or a computed one when NAME is NULL, that may be
  * a method of one of the three prototypes. */
+static int may_be_wrapper_kind(Function *, Node *);
+
 static void note_prototype_member(Function *f, Node *receiver, const char *name) {
   if (!f->module->prototype_ranges || !receiver) {
     return;
@@ -1039,7 +1041,7 @@ static void note_prototype_member(Function *f, Node *receiver, const char *name)
   }
   if ((!strcmp(name, "toString") || !strcmp(name, "valueOf") ||
        !strcmp(name, "description")) &&
-      may_be_wrapped(type)) {
+      may_be_wrapped(type) && may_be_wrapper_kind(f, receiver)) {
     demand_prototype(f, PROTOTYPE_WRAPPER);
   }
 }
@@ -1080,6 +1082,13 @@ static int library_name(Node *n) {
   return frontend_builtin(n) >= 0 || (symbol && symbol->builtin != -1);
 }
 
+/* Whether a value can be a boolean, a symbol or a big integer, or a wrapper of
+ * one, by the operand kinds that follow untyped code through its calls. */
+static int may_be_wrapper_kind(Function *f, Node *n) {
+  return !ecmascript_operators(f->module) ||
+         (expression_kinds(f->module, n) & (K_BOOL | K_OTHER));
+}
+
 /* Code that may make a Boolean, Symbol or BigInt wrapper object keeps their
  * methods, because a wrapper converts with them wherever it goes: their
  * functions constructed, or Object called with such a value. A module where
@@ -1093,8 +1102,10 @@ static void note_wrapper(Function *f, Node *call) {
   Type *type = call->items && !strcmp(name, "Object")
                    ? frontend_infer(f->frontend, call->items->scope, call->items)
                    : NULL;
-  int wraps = type && (may_be_wrapped(type) || type->kind == TYPE_BIGINT ||
-                       type->kind == TYPE_SYMBOL || (call->items->flags & F_SPREAD));
+  int wraps = type &&
+              (may_be_wrapped(type) || type->kind == TYPE_BIGINT ||
+               type->kind == TYPE_SYMBOL || (call->items->flags & F_SPREAD)) &&
+              ((call->items->flags & F_SPREAD) || may_be_wrapper_kind(f, call->items));
   if (wraps || ((call->flags & F_CONSTRUCT) &&
                 (!strcmp(name, "Boolean") || !strcmp(name, "Symbol") ||
                  !strcmp(name, "BigInt")))) {
