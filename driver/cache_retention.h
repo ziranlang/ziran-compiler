@@ -20,6 +20,10 @@
 #define CACHE_HIGH (UINT64_C(8) << 30)
 #define CACHE_LOW (UINT64_C(6) << 30)
 #endif
+#ifndef CACHE_GRACE
+#define CACHE_GRACE 7200
+#endif
+#define CACHE_NOATIME 1024 /* ST_NOATIME */
 #ifndef CACHE_COMPILER_NAME
 #define CACHE_COMPILER_NAME "ziran-compile"
 #endif
@@ -380,30 +384,107 @@ static int cache_legacy_jobs(const struct stat *lock) {
 #endif
 }
 
-/* Enumeration and candidate discovery never hold the exclusive lease. Check
- * legacy jobs and revalidate under the lease immediately before unlinking. */
-static int cache_delete(int parent, const char *name, const struct stat *seen,
-                        CacheScan *scan, int directory, CacheFrame *parent_frame) {
-  int fd = cache_file(".retention.lock", O_RDWR);
+/* Take the exclusive lease, or return -1 while any job may use the cache. */
+static int cache_exclusive(void) {
+  /* One legacy job is enough for this pass; don't inspect /proc per entry. */
+  static int legacy;
+  int fd = legacy ? -1 : cache_file(".retention.lock", O_RDWR);
   if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB)) {
     if (fd >= 0) {
       close(fd);
     }
-    cache_status = "deferred: active cache lease";
+    cache_status = legacy ? "deferred: legacy compiler or unknown process cache"
+                          : "deferred: active cache lease";
+    return -1;
+  }
+  struct stat lock;
+  if (fstat(fd, &lock) || cache_legacy_jobs(&lock)) {
+    legacy = 1;
+    cache_status = "deferred: legacy compiler or unknown process cache";
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+/* Some job nearly always holds the shared lease: builds overlap and a running
+ * application inherits it for days. Two kinds of entries don't need it gone.
+ * LLVM reads its link cache expecting other processes to prune it. Native
+ * objects have a lock of their own, and every build reads an object completely
+ * under that lock before it uses it. Linux records that read: the first one
+ * after an inode change always moves the access time past the change time, also
+ * with relatime. An access time that is still older proves that nobody read the
+ * object since. Otherwise renew the change time, so that a later scan can tell.
+ * CACHE_GRACE covers the time between that read and the end of the link.
+ * Returns whether to remove the entry; *lock then keeps readers out. */
+static int cache_unused(int parent, const char *name, const CacheFrame *frame,
+                        int *lock) {
+  *lock = -1;
+#ifdef __linux__
+  if (!strncmp(frame->name, "thinlto-", 8)) {
+    return !strncmp(name, "llvmcache-", 10);
+  }
+  size_t key = strspn(name, "0123456789abcdef");
+  const char *suffix = name + key;
+  if (key != 64 ||
+      (strcmp(suffix, ".o") && strcmp(suffix, ".bc") && strcmp(suffix, ".sha256"))) {
     return 0;
   }
-  struct stat lock, st;
-  int ok = !fstat(fd, &lock) && !cache_legacy_jobs(&lock);
-  if (!ok) {
-    cache_status = "deferred: legacy compiler or unknown process cache";
-  } else if (!fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) && cache_owned(&st) &&
-             st.st_dev == seen->st_dev && st.st_ino == seen->st_ino &&
-             (directory
-                  ? S_ISDIR(st.st_mode) && st.st_mtime == seen->st_mtime &&
-                        cache_mtime_ns(&st) == cache_mtime_ns(seen)
-                  : S_ISREG(st.st_mode) && st.st_nlink == 1 &&
-                        st.st_mtime < scan->cutoff && st.st_atime < scan->cutoff) &&
-             (scan->bytes > CACHE_LOW || cache_pressure())) {
+  char path[80];
+  snprintf(path, sizeof path, "%.64s.lock", name);
+  int fd = openat(parent, path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) {
+    snprintf(path, sizeof path, "%s.lock", name); /* Android */
+    fd = openat(parent, path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+  }
+  struct stat st;
+  struct statvfs fs;
+  if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) || fstatvfs(parent, &fs) ||
+      (fs.f_flag & CACHE_NOATIME) || fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW)) {
+    if (fd >= 0) {
+      close(fd);
+    }
+    return 0;
+  }
+  int read_since = st.st_atim.tv_sec > st.st_ctim.tv_sec ||
+                   (st.st_atim.tv_sec == st.st_ctim.tv_sec &&
+                    st.st_atim.tv_nsec > st.st_ctim.tv_nsec);
+  if (read_since) {
+    struct timespec same[2] = {st.st_atim, {0, UTIME_OMIT}};
+    utimensat(parent, name, same, AT_SYMLINK_NOFOLLOW);
+  }
+  if (read_since || time(NULL) - st.st_ctime < CACHE_GRACE) {
+    close(fd);
+    return 0;
+  }
+  *lock = fd;
+  return 1;
+#else
+  (void)parent;
+  (void)name;
+  (void)frame;
+  return 0;
+#endif
+}
+
+/* Enumeration and candidate discovery never hold a lock. Check the entry again
+ * under its own lock or the exclusive lease immediately before unlinking. An
+ * entry that is in use stays and never keeps the scan from the next one. */
+static void cache_delete(int parent, const char *name, const struct stat *seen,
+                         CacheScan *scan, int directory, CacheFrame *parent_frame) {
+  int fd = -1;
+  if ((directory || !cache_unused(parent, name, parent_frame, &fd)) &&
+      (fd = cache_exclusive()) < 0) {
+    return;
+  }
+  struct stat st;
+  if (!fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) && cache_owned(&st) &&
+      st.st_dev == seen->st_dev && st.st_ino == seen->st_ino &&
+      (directory ? S_ISDIR(st.st_mode) && st.st_mtime == seen->st_mtime &&
+                       cache_mtime_ns(&st) == cache_mtime_ns(seen)
+                 : S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+                       st.st_mtime < scan->cutoff && st.st_atime < scan->cutoff) &&
+      (scan->bytes > CACHE_LOW || cache_pressure())) {
     struct stat before;
     if (fstat(parent, &before) || !cache_frame_time(parent_frame, &before)) {
       parent_frame->prune = 0;
@@ -423,8 +504,9 @@ static int cache_delete(int parent, const char *name, const struct stat *seen,
       }
     }
   }
-  close(fd);
-  return ok;
+  if (fd >= 0) {
+    close(fd);
+  }
 }
 
 /* Reopen the bounded DFS stack. A changed/replaced directory restarts counting,
@@ -460,8 +542,8 @@ static int cache_scan_open(CacheScan *scan, int *fds, DIR **dirs) {
   return 1;
 }
 
-/* One entry or stack transition. 1 means complete, -1 means readers prevent
- * deletion; neither a partial count nor a deferred trim advances the stamp. */
+/* One entry or stack transition. 1 means complete, -1 means that a directory
+ * could not be read; a partial count never advances the stamp. */
 static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs) {
   int index = scan->count - 1;
   CacheFrame *frame = &scan->frames[index];
@@ -469,7 +551,6 @@ static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs) {
     return 1;
   }
   const char *name = NULL;
-  long previous = frame->position;
   if (frame->kind >= 6) {
     size_t limit = frame->kind == 7 ? sizeof cache_flat / sizeof *cache_flat
                                     : sizeof cache_project / sizeof *cache_project;
@@ -496,10 +577,9 @@ static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs) {
     }
     if (scan->deleting && scan->frames[index - 1].kind <= 4) {
       struct stat st;
-      if (frame->prune && !fstat(fds[index], &st) && cache_frame_time(frame, &st) &&
-          !cache_delete(fds[index - 1], frame->name, &st, scan, 1,
-                        &scan->frames[index - 1])) {
-        return -1;
+      if (frame->prune && !fstat(fds[index], &st) && cache_frame_time(frame, &st)) {
+        cache_delete(fds[index - 1], frame->name, &st, scan, 1,
+                     &scan->frames[index - 1]);
       }
     }
     if (dirs[index]) {
@@ -553,10 +633,8 @@ static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs) {
     } else {
       size_t n = strlen(name);
       int lock = !strcmp(name, "lock") || (n >= 5 && !strcmp(name + n - 5, ".lock"));
-      if (!lock && st.st_mtime < scan->cutoff && st.st_atime < scan->cutoff &&
-          !cache_delete(fds[index], name, &st, scan, 0, frame)) {
-        frame->position = previous;
-        return -1;
+      if (!lock && st.st_mtime < scan->cutoff && st.st_atime < scan->cutoff) {
+        cache_delete(fds[index], name, &st, scan, 0, frame);
       }
     }
   }
@@ -649,7 +727,15 @@ static void cache_maintain(void) {
   if (!scan.deleting) {
     cache_before = scan.bytes;
   }
-  if (done) {
+  int exclusive = -1;
+  if (done && scan.deleting && (scan.bytes > CACHE_LOW || cache_pressure()) &&
+      (exclusive = cache_exclusive()) < 0) {
+    /* Active jobs protected the rest. Count again without the usual interval. */
+    cache_scan_clear();
+  } else if (done) {
+    if (exclusive >= 0) {
+      close(exclusive);
+    }
     int stamp = cache_file(".retention-scan", O_CREAT | O_WRONLY);
     if (stamp >= 0) {
       if (!futimens(stamp, NULL)) {
