@@ -1287,6 +1287,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"call_this", 3},
                     {"construct", 3},
                     {"is_constructor", 1},
+                    {"boxed_is", 2},
                     {"exotic_new", 4},
                     {"exotic_state", 1},
                     {"exotic_revoke", 1},
@@ -1501,6 +1502,9 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     result = call_closure(e, TEMP(e, BUILTIN, builtin), &args);
   } else if (!strcmp(op, "typeof")) {
     result = call_closure(e, TEMP(e, BUILTIN, 19), &args);
+  } else if (!strcmp(op, "boxed_is")) {
+    result =
+        branch_select(e, call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_BOXED_IS), &args));
   } else if (!strcmp(op, "is_array")) {
     result = branch_select(e, call_closure(e, TEMP(e, BUILTIN, 20), &args));
   } else if (!strcmp(op, "char")) {

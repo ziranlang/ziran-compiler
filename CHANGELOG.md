@@ -11,6 +11,7 @@
 - Python's `except RecursionError` and Java's `catch (StackOverflowError e)` catch a call that is too deep.
 - `import type * as name` imports the types of a module without loading it.
 - JSX compiles in a package folder without a `ziran.toml`.
+- C modules can ask with `zxv_boxed_is` whether an object wraps a plain value.
 - JSX components in apps that import `AppRegistry` keep their own hooks and see their real parent context.
 - C modules can name public types `Namespace.Member` or `default` and declare Promise results.
 - A sound, image or font that a `*.d.ts` file declares as a number is imported as a number, as in React Native.
