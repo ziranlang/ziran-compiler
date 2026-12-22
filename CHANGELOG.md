@@ -21,6 +21,7 @@
 - Joining a non-string in a C module is an error instead of a JavaScript conversion.
 - Overloads, generics, tuples, Promise results and optional parameters survive in images.
 - TypeScript infers nested Map types and stops control flow after never-returning calls.
+- TypeScript accepts several different writes to one element of an untyped value.
 - Regular expressions and JSX text parse correctly in nested expressions.
 - C99 static data initializes in declaration order before deferred expressions.
 - The C99, Java, Lua, Python and TypeScript frontends build as separate packages.

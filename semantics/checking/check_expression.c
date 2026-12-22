@@ -1184,6 +1184,10 @@ static Type *writable_member(Check *c, Node *member, Type *current) {
                       "TS2542: cannot write to a readonly array");
     return NULL;
   }
+  if (member->kind == N_INDEX && object->kind == TYPE_ANY) {
+    /* An earlier write narrows later reads, never what the element accepts. */
+    return object;
+  }
   if (member->kind == N_GET) {
     if (object->syntax && object->syntax->kind == N_TYPE_PARAMETER && object->element &&
         object->element->kind == ZX_OBJECT && object->element->element &&

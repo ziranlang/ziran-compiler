@@ -51,3 +51,9 @@ export function nested(id: string): void {
   const tokenizer = new Tokenizer();
   tokenizer.save({ id, count: tokenizer.rank(id) });
 }
+
+/* An earlier write does not limit what an untyped element accepts. */
+export function rewrite(value: any): void {
+  value[0] = "first";
+  value[0] = "second";
+}
