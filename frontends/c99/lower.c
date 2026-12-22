@@ -1266,8 +1266,6 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"protect", 1},
                     {"handle_call", 2},
                     {"promise_info", 1},
-                    {"promise_resolve", 1},
-                    {"promise_all", 1},
                     {"regexp", 2},
                     {"new_map", 1},
                     {"new_set", 1},
