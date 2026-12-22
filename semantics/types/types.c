@@ -1,4 +1,5 @@
 #include "../checking/check.h"
+#include "../../driver/web/resource_mime.h"
 #include "zx/date_methods.h"
 #include <ctype.h>
 #include <float.h>
@@ -5802,10 +5803,39 @@ Type *frontend_array_result(Frontend *f, const ArrayMethod *method, Type *receiv
 
 static Type *infer_part(Frontend *f, Scope *scope, Node *n);
 
+/* Metro's static asset form is a frontend operation, not a CommonJS loader.
+ * An ordinary lexical binding named require keeps its ordinary call behavior. */
+int frontend_asset_require(Frontend *f, Scope *scope, Node *n) {
+  if (!n || n->kind != N_CALL || n->a->kind != N_NAME ||
+      strcmp(n->a->text, "require") || frontend_find(scope, "require", 0) ||
+      frontend_javascript_source(n->source)) {
+    return 0;
+  }
+  if (n->flags & F_IMPORT_ASSET) {
+    return 1;
+  }
+  Node *path = n->items;
+  if ((n->flags & (F_CONSTRUCT | F_OPTIONAL)) || n->a->annotation || !path ||
+      path->next || path->kind != N_STRING || strlen(path->text) != path->text_length) {
+    source_error(n->source, n->start, "require() needs one literal asset path");
+  }
+  if (!binary_resource_mime(path->text)) {
+    source_error(n->source, n->start, "require() does not support this asset type: %s",
+                 path->text);
+  }
+  n->text = frontend_asset_path(f, n, path->text);
+  n->flags |= F_IMPORT_ASSET;
+  n->type = frontend_primitive(f, ZX_NUMBER);
+  return 1;
+}
+
 // Generic callbacks can be inferred before checking their bodies. Model an
 // optional chain the same way in both passes, adding undefined only once at
 // the boundary so subsequent links retain the receiver's actual type.
 Type *frontend_infer(Frontend *f, Scope *scope, Node *n) {
+  if (frontend_asset_require(f, scope, n)) {
+    return n->type;
+  }
   if (n && n->type) {
     return n->type;
   }

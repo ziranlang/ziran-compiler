@@ -114,6 +114,7 @@ static uint32_t string(Function *f, const char *s) {
 }
 
 static uint32_t expression(Function *, Node *);
+static uint32_t resource_import(Function *, Node *);
 static void statement(Function *, Node *, int);
 static void block(Function *, Node *, int);
 static void statement_list(Function *, Node *, int);
@@ -2596,6 +2597,15 @@ static uint32_t expression(Function *f, Node *n) {
     return TEMP(f, AWAIT, value);
   }
   case N_CALL: {
+    if (n->flags & F_IMPORT_ASSET) {
+      Node path = {.kind = N_STRING, .text = n->text};
+      Node asset = {.kind = N_IMPORT,
+                    .flags = F_IMPORT_ASSET,
+                    .source = n->source,
+                    .start = n->start,
+                    .a = &path};
+      return resource_import(f, &asset);
+    }
     if (f->module->console_text_only && frontend_console_line(n)) {
       /* One guaranteed string is already the formatted line, even with %
        * directives. The ZX stdout line operation sees only that string. */
@@ -3201,16 +3211,16 @@ static uint32_t resource_value(Function *f, Node *n, uint32_t index) {
   return value;
 }
 
-static void resource_import(Function *f, Node *n) {
+static uint32_t resource_import(Function *f, Node *n) {
   /* An embedded HTML stylesheet has a literal body in place of a path. */
   if (n->b) {
     uint32_t value = expression(f, n->b);
     uint32_t fn = TEMP(f, BUILTIN, 14);
     TEMP(f, CALL, fn, value);
-    return;
+    return undefined(f);
   }
   if (!n->a) {
-    return;
+    return undefined(f);
   }
   const char *file = n->a->text, *extension = strrchr(file, '.');
   int text = (n->flags & F_IMPORT_TEXT) || (extension && !strcmp(extension, ".txt"));
@@ -3218,7 +3228,7 @@ static void resource_import(Function *f, Node *n) {
   const char *mime = text ? NULL : binary_resource_mime(file);
   int resource = mime != NULL;
   if (!text && !css && !resource) {
-    return;
+    return undefined(f);
   }
   SourceAsset *asset = f->frontend->assets;
   for (; asset; asset = asset->next) {
@@ -3230,9 +3240,12 @@ static void resource_import(Function *f, Node *n) {
     if (!css) {
       uint32_t value =
           resource ? resource_value(f, n, asset->index) : TEMP(f, STRING, asset->index);
-      write_symbol(f, n->items->a->symbol, value, n);
+      if (n->items) {
+        write_symbol(f, n->items->a->symbol, value, n);
+      }
+      return value;
     }
-    return;
+    return undefined(f);
   }
   asset = source_alloc(&f->frontend->arena, sizeof *asset);
   asset->path = file;
@@ -3270,9 +3283,10 @@ static void resource_import(Function *f, Node *n) {
   if (css) {
     uint32_t fn = TEMP(f, BUILTIN, 14);
     TEMP(f, CALL, fn, value);
-  } else {
+  } else if (n->items) {
     write_symbol(f, n->items->a->symbol, value, n);
   }
+  return value;
 }
 
 static uint32_t iterator_step(Function *f, Node *n, uint32_t iterator,
