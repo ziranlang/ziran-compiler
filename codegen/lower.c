@@ -3345,9 +3345,9 @@ static Node *regexp_value(Function *f, Node *n) {
   if (n->kind == N_NAME && n->symbol) {
     Symbol *symbol = frontend_resolve(n->symbol);
     Node *declared = symbol ? symbol->declaration : NULL;
-    if (!declared || symbol->module != f->module || symbol->written ||
-        declared->kind != N_BIND || !(declared->flags & F_CONST) || !declared->b ||
-        (declared->a && declared->a->kind != N_NAME)) {
+    if (!declared || (symbol->module && symbol->module != f->module) ||
+        symbol->written || declared->kind != N_BIND || !(declared->flags & F_CONST) ||
+        !declared->b || (declared->a && declared->a->kind != N_NAME)) {
       return NULL;
     }
     n = frontend_reference(declared->b);
