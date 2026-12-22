@@ -977,7 +977,14 @@ void windows_objects_build(const WindowsBuild *plan) {
     zx_error("cannot create %s: %s", plan->cache, strerror(errno));
   }
   split_call(b);
-  b->started = now_ns();
+  /* The time of a new file, because the clock of the files can differ from ours. */
+  const char *start = joined(b, plan->scratch, "/started", "");
+  HostFileInfo stamp;
+  if (write_file(start, "", 0, joined(b, start, ".new", "")) ||
+      host_stat(start, 1, &stamp)) {
+    zx_error("cannot write %s: %s", start, strerror(errno));
+  }
+  b->started = stamp.changed_ns;
   find_folders(b);
   configure(b);
   /* The longest sources first, so that no single one is left over at the end. */
