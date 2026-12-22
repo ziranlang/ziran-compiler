@@ -1693,7 +1693,8 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
    * coroutine is an object with a "then" method that await has to adopt. */
   int template_object = ends(path, ".py") && (dependency == &m->javascript_object ||
                                               dependency == &m->javascript_reflect ||
-                                              dependency == &m->javascript_promise);
+                                              dependency == &m->javascript_promise ||
+                                              dependency == &m->javascript_primitive);
   int explicit_json =
       dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c"));
   if (*dependency ||
@@ -2285,6 +2286,10 @@ imports:
     if (m->needs_javascript_promise) {
       require_javascript_library(f, m, builtins, &m->javascript_promise,
                                  "javascript/promise");
+    }
+    if (m->needs_javascript_primitive) {
+      require_javascript_library(f, m, builtins, &m->javascript_primitive,
+                                 "javascript/primitive");
     }
     if (m->needs_javascript_array_async) {
       require_javascript_library(f, m, builtins, &m->javascript_array_async,
