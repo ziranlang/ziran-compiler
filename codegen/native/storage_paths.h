@@ -1342,7 +1342,7 @@ static void emit_storage_call(FILE *out, const NativeCalls *calls, StorageCall c
             "  call void @zx_value_copy(ptr %%pass%u, ptr %%arg%u)\n",
             n, n, n, n);
   }
-  if (call.any_closure) {
+  if (call.any_closure || given < calls->program->functions[call.target].arity) {
     fprintf(out,
             "  call void @zx_ir_call(ptr %%ctx, ptr %%out, ptr %%%s, ptr %%arguments, "
             "i32 %u)\n",

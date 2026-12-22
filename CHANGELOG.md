@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `Object.keys` and the other static methods of `Object` are called directly; a program that reads one as a value or replaces one links `ziran/javascript/object-statics`.
+- A compiled call with too few arguments gives undefined for the others, like every other call.
 - Modules name the browser features and the engine they need in `native.json`.
 - Native method calls whose arguments run code first take less space, through one shared function.
 - `fn.name` gives the name JavaScript gives, also for default exports, class fields and anonymous classes, in TypeScript too.

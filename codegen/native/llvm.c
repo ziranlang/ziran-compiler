@@ -5285,7 +5285,9 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       }
       if (target && direct_body_target(calls, target - 1)) {
         const ZxFunction *callee = calls->program->functions + target - 1;
-        if (callee->result != ZX_RESULT_ASYNC && callee->result != ZX_RESULT_PACK) {
+        /* The ordinary call gives undefined to parameters without an argument. */
+        if (callee->result != ZX_RESULT_ASYNC && callee->result != ZX_RESULT_PACK &&
+            op->count - 2 >= callee->arity) {
           uint32_t t = target - 1;
           uint32_t rt = calls->runtime_ids ? calls->runtime_ids[t] : t;
           flush_line(&e);
