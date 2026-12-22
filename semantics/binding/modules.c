@@ -534,7 +534,8 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
 }
 
 const char *frontend_asset_path(Frontend *f, Node *node, const char *name) {
-  SourceModule from = {.path = node->source->path};
+  SourceModule from = {.path = source_text(&f->arena, node->source->path,
+                                          strlen(node->source->path))};
   return resolve_path(f, &from, node, name, 0);
 }
 
