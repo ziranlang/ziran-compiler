@@ -36,7 +36,7 @@
 - C re-exports link only the members a program reads.
 - C string data stays out of images when only unused functions read it; value literals avoid startup copies.
 - An image stores each function signature once.
-- Images carry only the Lua, JavaScript and console functions a program uses.
+- Private Lua imports drop unread exports; images carry only the Lua, JavaScript and console functions a program uses.
 - Direct Lua calls, constant reads and short functions run faster in native code.
 - Small captured Lua functions, their loops and string calls run without a frame.
 - Linked packages supply Android services through relative and symlinked links.

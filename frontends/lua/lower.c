@@ -794,6 +794,157 @@ static uint32_t chunk_key(Emit *e, const Source *source) {
   return string(e, key, (size_t)length);
 }
 
+/* A resolved foreign import creates a fresh record. Its unread fields are
+ * unobservable only when the local never escapes, changes or uses a computed
+ * key. Captured records remain observable through exported closures' debug
+ * upvalues; method calls pass the record as self. Debuggers and runtime loaders
+ * can observe private locals even without an explicit reference to them. */
+static LuaVar *import_local(const LuaNode *nodes, const LuaNode *require) {
+  for (const LuaNode *n = nodes; n; n = n->next) {
+    if (n->kind == LUA_LOCAL_STATEMENT && n->list == require && !require->next &&
+        n->vars && !n->vars->next) {
+      return n->vars;
+    }
+    LuaVar *var = import_local(n->a, require);
+    if (!var) {
+      var = import_local(n->b, require);
+    }
+    if (!var) {
+      var = import_local(n->c, require);
+    }
+    if (!var) {
+      var = import_local(n->d, require);
+    }
+    if (!var) {
+      var = import_local(n->list, require);
+    }
+    if (!var && n->function) {
+      var = import_local(n->function->body, require);
+    }
+    if (var) {
+      return var;
+    }
+  }
+  return NULL;
+}
+
+static int import_environment(const LuaNode *nodes, const LuaNode *parent,
+                              int writing) {
+  for (const LuaNode *n = nodes; n; n = n->next) {
+    if (n->kind == LUA_GLOBAL) {
+      if (writing) {
+        return 0;
+      }
+      if (!strcmp(n->text, "require")) {
+        if (!parent || parent->kind != LUA_REQUIRE || parent->a != n) {
+          return 0;
+        }
+      } else if (strcmp(n->text, "table") && strcmp(n->text, "print")) {
+        return 0;
+      }
+    }
+    if (!import_environment(n->a, n, writing || n->kind == LUA_ASSIGN) ||
+        !import_environment(n->b, n, writing) ||
+        !import_environment(n->c, n, writing) ||
+        !import_environment(n->d, n, writing) || !import_environment(n->list, n, 0) ||
+        (n->function && !import_environment(n->function->body, NULL, 0))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int import_fields(const LuaNode *nodes, const LuaNode *parent, const LuaVar *var,
+                         const ZxModule *module, const ZxProgram *program,
+                         unsigned char *used, int writing) {
+  for (const LuaNode *n = nodes; n; n = n->next) {
+    if ((n->kind == LUA_LOCAL || n->kind == LUA_UPVALUE) && n->var == var) {
+      if (writing || !parent || parent->kind != LUA_INDEX || parent->a != n ||
+          !parent->b || parent->b->kind != LUA_STRING) {
+        return 0;
+      }
+      const LuaNode *key = parent->b;
+      for (size_t j = 0; j < key->length; j++) {
+        if ((unsigned char)key->text[j] >= 128) {
+          return 0;
+        }
+      }
+      for (uint32_t i = 0; i < module->export_count; i++) {
+        const ZxHeap *name = program->strings[module->exports[i].name].heap;
+        if (name->length != key->length) {
+          continue;
+        }
+        size_t j = 0;
+        while (j < key->length && name->text[j] == (unsigned char)key->text[j]) {
+          j++;
+        }
+        if (j == key->length) {
+          used[i] = 1;
+        }
+      }
+    }
+    if (!import_fields(n->a, n, var, module, program, used,
+                       writing || n->kind == LUA_ASSIGN) ||
+        !import_fields(n->b, n, var, module, program, used, writing) ||
+        !import_fields(n->c, n, var, module, program, used, writing) ||
+        !import_fields(n->d, n, var, module, program, used, writing) ||
+        !import_fields(n->list, n, var, module, program, used, 0) ||
+        (n->function &&
+         !import_fields(n->function->body, NULL, var, module, program, used, 0))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static unsigned char *private_import(Emit *e, LuaNode *require,
+                                     const ZxModule *module) {
+  if (e->runtime_chunk) {
+    return NULL;
+  }
+  const LuaModule *lua = e->module->lua;
+  LuaVar *var = import_local(lua->chunk->body, require);
+  if (!var || var->captured || var->function != lua->chunk ||
+      e->frontend->package_entry) {
+    return NULL;
+  }
+  for (SourceModule *source = e->frontend->modules; source; source = source->next) {
+    if (strstr(source->path, "/lua/debug.c") ||
+        strstr(source->path, "/lua/package.c")) {
+      return NULL;
+    }
+    const LuaModule *other = source->lua;
+    if (other &&
+        (other->loadable || !import_environment(other->chunk->body, NULL, 0))) {
+      return NULL;
+    }
+  }
+  /* Imported images can carry observers without a parsed SourceModule. */
+  const ZxProgram *program = &e->frontend->runtime->program;
+  for (uint32_t i = 0; i < program->module_count; i++) {
+    char *identity =
+        zx_to_utf8(e->frontend->runtime, program->strings[program->modules[i].id]);
+    int observes =
+        strstr(identity, "/lua/debug.c") || strstr(identity, "/lua/package.c");
+    free(identity);
+    if (observes) {
+      return NULL;
+    }
+  }
+  unsigned char *used = source_alloc(e->scratch, module->export_count);
+  if (!import_fields(lua->chunk->body, NULL, var, module, program, used, 0)) {
+    return NULL;
+  }
+  /* A retained slot read also preserves the imported initializer. With none,
+   * keep the existing import until the linker can carry that dependency alone. */
+  for (uint32_t i = 0; i < module->export_count; i++) {
+    if (used[i]) {
+      return used;
+    }
+  }
+  return NULL;
+}
+
 static uint32_t require_value(Emit *e, LuaNode *n) {
   SourceModule *m = n->module;
   if (m->file_only) {
@@ -811,7 +962,11 @@ static uint32_t require_value(Emit *e, LuaNode *n) {
   uint32_t result = fresh(e);
   push(e, &all, result);
   Words fields = {0};
+  const unsigned char *used = private_import(e, n, module);
   for (uint32_t i = 0; i < module->export_count; i++) {
+    if (used && !used[i]) {
+      continue;
+    }
     push(e, &fields, module->exports[i].name);
     push(e, &fields, TEMP(e, GLOBAL_GET, (uint32_t)m->index, module->exports[i].slot));
   }
