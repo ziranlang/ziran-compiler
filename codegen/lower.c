@@ -3487,6 +3487,24 @@ static uint32_t expression(Function *f, Node *n) {
                  ? TEMP(f, CALL, promise_export(f, "promised"), loading)
                  : loading;
     }
+    if (id == ZX_BUILTIN_POW && path_ends(f->module, ".java") && n->items &&
+        n->items->next && !n->items->next->next) {
+      /* In Java, one or minus one to the power of NaN or infinity is NaN. The
+         runner's power is C's and gives one. */
+      uint32_t base = expression(f, n->items), power = expression(f, n->items->next);
+      uint32_t result = TEMP(f, ARITH, 5, base, power);
+      /* Zero, or NaN when the power is NaN or infinite. */
+      uint32_t rest = TEMP(f, ARITH, 1, power, power);
+      uint32_t special = TEMP(f, ARITH, 7, rest, number(f, 0));
+      uint32_t finite = EMIT(f, BRANCH, special, 0);
+      uint32_t square = TEMP(f, ARITH, 2, base, base);
+      uint32_t one = TEMP(f, ARITH, 6, square, number(f, 1));
+      uint32_t other = EMIT(f, BRANCH, one, 0);
+      EMIT(f, MOVE, result, rest);
+      output(f)->code[finite].args[1] = output(f)->length;
+      output(f)->code[other].args[1] = output(f)->length;
+      return result;
+    }
     if (id == ZX_BUILTIN_NATIVE_BINDING) {
       return native_binding(f, n);
     }
