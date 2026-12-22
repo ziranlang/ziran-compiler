@@ -95,9 +95,9 @@ void zx_op_BINARY(Context *ctx, const uint32_t *a, uint32_t count) {
 }
 
 void zx_op_UNARY(Context *ctx, const uint32_t *a, uint32_t count) {
-  assert(count == 3 && a[1] == 1);
+  assert(count == 3 && (a[1] == 1 || a[1] == 2));
   ctx->regs[a[0]].tag = ctx->regs[a[2]].tag;
-  ctx->regs[a[0]].number = -ctx->regs[a[2]].number;
+  ctx->regs[a[0]].number = a[1] == 1 ? -ctx->regs[a[2]].number : ctx->regs[a[2]].number;
 }
 
 double scalar_fixture_0(Context *, double);
@@ -111,7 +111,7 @@ int main(void) {
     assert(scalar_fixture_2(&parent, 7.25) == 14.5);
     double inputs[] = {0.0, -0.0, 3.25, -1.25, INFINITY, -INFINITY, NAN};
     for (unsigned i = 0; i < sizeof inputs / sizeof *inputs; i++) {
-      double expected = ((SCALAR_COUNT - 10) & 1) ? -inputs[i] : inputs[i];
+      double expected = ((SCALAR_COUNT - 12) & 1) ? -inputs[i] : inputs[i];
       double result = scalar_fixture_1(&parent, inputs[i]);
       if (isnan(expected)) {
         assert(isnan(result));

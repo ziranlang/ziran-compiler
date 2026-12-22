@@ -78,6 +78,12 @@ int main(int argc, char **argv) {
     }
     f->code[0] = OP(LINE, 77);
     f->code[1] = OP(ARGUMENT, 0, 0);
+    if (id == 1) {
+      /* Numeric identity into another register after one negation, copied
+         back: a lowering that drops it returns the wrong sign. */
+      f->code[5] = OP(UNARY, 1, 2, 0);
+      f->code[6] = OP(MOVE, 0, 1);
+    }
     f->code[2] = OP(LOCAL_GET, 1, 0);
     f->code[3] = OP(NUMBER, 2, 0, 0x3ff00000); /* 1 */
     f->code[f->length - 6] = OP(LOCAL_NEW, 2, 1);

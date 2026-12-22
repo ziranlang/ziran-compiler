@@ -3362,11 +3362,14 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       break;
     }
     case ZX_OP_UNARY: {
-      uint32_t operand = a[1] == 1 ? ZX01_F64 : ZX01_BOOL;
-      uint32_t x = typed_load(&t, a[2], operand), v = typed_temp(&t);
+      /* Selector 2 is the numeric identity: an f64 move. */
+      uint32_t operand = a[1] == 1 || a[1] == 2 ? ZX01_F64 : ZX01_BOOL;
+      uint32_t x = typed_load(&t, a[2], operand), v = x;
       if (a[1] == 1) {
+        v = typed_temp(&t);
         typed_printf(&body, "  %%t%u = fneg double %%t%u\n", v, x);
-      } else {
+      } else if (a[1] != 2) {
+        v = typed_temp(&t);
         typed_printf(&body, "  %%t%u = xor i1 %%t%u, true\n", v, x);
       }
       typed_store(&t, a[0], operand, v);
@@ -3602,11 +3605,7 @@ static void scalar_leaf_bounded(FILE *out, const ZxFunction *f, uint32_t id,
   for (uint32_t pc = 0; pc < f->length; pc++) {
     ZxInstruction op = f->code[pc];
     uint32_t *a = operands + 2 * ((size_t)pc + f->arity);
-    if (op.op == ZX_OP_UNARY && op.args[1] == 2) {
-      a[0] = op.args[0];
-      a[1] = op.args[2];
-      op = (ZxInstruction){ZX_OP_MOVE, 2, a};
-    } else if (op.op == ZX_OP_ARGUMENT && op.args[1] >= f->arity) {
+    if (op.op == ZX_OP_ARGUMENT && op.args[1] >= f->arity) {
       op.op = ZX_OP_UNDEFINED;
     } else if (op.op == ZX_OP_LOCAL_GET) {
       a[0] = op.args[0];
