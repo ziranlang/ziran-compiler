@@ -87,6 +87,20 @@ static int names_collection_method(Node *n) {
            literal_member(n, "prototype")));
 }
 
+/* Whether N names a typed array or something else that gives one. */
+static int names_view(Node *n) {
+  if (literal_member(n, "bytes")) {
+    return 1;
+  }
+  const char *name = n->kind == N_NAME ? n->text : "";
+  for (int kind = ZX_TA_I8; *name && kind < ZX_TA_COUNT; kind++) {
+    if (!zx_buffer_or_data_view(kind) && !strcmp(name, zx_view_names[kind])) {
+      return 1;
+    }
+  }
+  return !strcmp(name, "TextEncoder");
+}
+
 /* Whether N can lead to an array that has a class of its own, that is a proxy or that
  * says how it takes part in concat. */
 static int unusual_array(Node *n) {
@@ -121,14 +135,15 @@ static unsigned converts_operand(SourceModule *m, Node *n) {
         (n->kind == N_GET || n->b->kind == N_STRING || symbol_key(n->b, n->b->text))) {
       n->a->flags |= F_NAMED_MEMBER;
     }
-    for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
+    for (int kind = 0; kind < SOURCE_VIEW_METHOD; kind++) {
       if (owner->kind == N_NAME && literal_member(n, "prototype") &&
           !strcmp(owner->text, source_method_owners[kind])) {
         kinds |= 1u << kind;
       }
     }
     for (size_t i = 0; n != m->called_member && i < SOURCE_METHOD_COUNT; i++) {
-      if (source_methods[i].export && literal_member(n, source_methods[i].name)) {
+      if (source_methods[i].export && literal_member(n, source_methods[i].name) &&
+          source_methods[i].core / SOURCE_METHOD_KIND != SOURCE_VIEW_METHOD) {
         kinds |= 1u << (source_methods[i].core / SOURCE_METHOD_KIND);
       }
     }
@@ -140,7 +155,9 @@ static unsigned converts_operand(SourceModule *m, Node *n) {
   m->called_member = n->a;
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
     const SourceMethod *method = &source_methods[i];
-    if (!method->export || !literal_member(n->a, method->name)) {
+    /* A module that names no typed array leaves them to those that do. */
+    if (!method->export || !literal_member(n->a, method->name) ||
+        method->core / SOURCE_METHOD_KIND == SOURCE_VIEW_METHOD) {
       continue;
     }
     Node *operand = n->items;

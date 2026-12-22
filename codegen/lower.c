@@ -616,7 +616,7 @@ static uint32_t array_operations(Function *f) {
   static const unsigned operations[] = {
       ZX_BUILTIN_PROPERTY_HAS, ZX_BUILTIN_PROPERTY_DEFINE, ZX_BUILTIN_PROPERTY_DELETE,
       ZX_BUILTIN_CONSTRUCT,    ZX_BUILTIN_IS_CONSTRUCTOR,  ZX_BUILTIN_IS_ARRAY,
-      ZX_BUILTIN_OBJECT};
+      ZX_BUILTIN_OBJECT,       ZX_BUILTIN_NUMERIC_ARRAY};
 
   enum { COUNT = sizeof operations / sizeof *operations };
 
@@ -642,7 +642,7 @@ static void install_methods(Function *f, int kind, SourceModule *library) {
   install->first = output(f)->length;
   uint32_t installer = library_export(f, library, source_method_installers[kind]);
   uint32_t operand;
-  if (kind == SOURCE_ARRAY_METHOD) {
+  if (kind == SOURCE_ARRAY_METHOD || kind == SOURCE_VIEW_METHOD) {
     operand = array_operations(f);
   } else if (kind == SOURCE_TEXT_METHOD) {
     operand = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL),
@@ -671,9 +671,13 @@ static void install_methods(Function *f, int kind, SourceModule *library) {
  * wrap a plain value, but its own methods of these common names do not. */
 static int may_be_kind(Type *type, int kind, const char *method) {
   int value = type ? frontend_kind(type) : TYPE_ANY;
-  if (kind == SOURCE_ARRAY_METHOD) {
+  if (type && type->numeric_view) {
+    return kind == SOURCE_VIEW_METHOD && !zx_buffer_or_data_view(type->numeric_view);
+  }
+  if (kind == SOURCE_ARRAY_METHOD || kind == SOURCE_VIEW_METHOD) {
     return value != ZX_OBJECT && value != ZX_STRING && value != ZX_NUMBER &&
-           value != ZX_BOOLEAN && value != ZX_FUNCTION && !(type && type->numeric_view);
+           value != ZX_BOOLEAN && value != ZX_FUNCTION &&
+           (value != ZX_ARRAY || kind == SOURCE_ARRAY_METHOD);
   }
   if (value == ZX_OBJECT) {
     return kind == SOURCE_TEXT_METHOD ? type->name && !strcmp(type->name, "String")
@@ -686,6 +690,19 @@ static int may_be_kind(Type *type, int kind, const char *method) {
 
 /* Keeps the conversion function of the KIND's method NAME, or of every one. */
 static void demand_methods(Function *f, int kind, const char *name) {
+  if (kind == SOURCE_VIEW_METHOD) {
+    /* Any module of the program can hold the library. The linker finds it. */
+    for (uint32_t i = 0; f->frontend->names_views && i < SOURCE_METHOD_COUNT; i++) {
+      if (source_methods[i].core / SOURCE_METHOD_KIND == SOURCE_VIEW_METHOD &&
+          source_methods[i].export &&
+          (!name || !strcmp(source_methods[i].name, name))) {
+        SourceViewDemand *demand = source_alloc(&f->frontend->arena, sizeof *demand);
+        *demand = (SourceViewDemand){f->index, i, f->frontend->view_demands};
+        f->frontend->view_demands = demand;
+      }
+    }
+    return;
+  }
   SourceMethodRange *ranges = f->module->method_ranges;
   if (!ranges || !ranges[SOURCE_METHOD_COUNT + kind].end) {
     return;
@@ -729,6 +746,7 @@ static int plain_operands(Function *f, const char *operands, Node *items) {
     int kind = type ? frontend_kind(type) : TYPE_ANY;
     int absent = kind == ZX_VOID && (*takes == 'n' || *takes == 'o');
     int plain = *takes == 'n'   ? kind == ZX_NUMBER
+                : *takes == 'l' ? kind == ZX_ARRAY
                 : *takes == '*' ? plain_type(type)
                                 : kind == ZX_STRING && *takes != '-';
     if (!absent && !plain) {
@@ -753,6 +771,11 @@ static int prototype_kind(Node *n) {
         return kind;
       }
     }
+    for (int kind = ZX_TA_I8; kind < ZX_TA_COUNT; kind++) {
+      if (!zx_buffer_or_data_view(kind) && !strcmp(n->a->text, zx_view_names[kind])) {
+        return SOURCE_VIEW_METHOD;
+      }
+    }
   }
   return -1;
 }
@@ -761,7 +784,7 @@ static int prototype_kind(Node *n) {
  * function of the source language. */
 static void note_method(Function *f, Node *call) {
   const char *name = call->a ? member_name(call->a) : NULL;
-  if (!f->module->method_ranges || !name) {
+  if ((!f->module->method_ranges && !f->frontend->names_views) || !name) {
     return;
   }
   Type *receiver = NULL;
@@ -792,11 +815,14 @@ static void note_member(Function *f, Node *member) {
     return;
   }
   if (name) {
-    for (size_t i = 0; f->module->method_ranges && i < SOURCE_METHOD_COUNT; i++) {
+    int linked = f->module->method_ranges || f->frontend->names_views;
+    for (size_t i = 0; linked && i < SOURCE_METHOD_COUNT; i++) {
       if (source_methods[i].export && !strcmp(source_methods[i].name, name)) {
         Type *owner = frontend_infer(f->frontend, member->a->scope, member->a);
         int kind = owner ? frontend_kind(owner) : TYPE_ANY;
-        if (kind == ZX_STRING || kind == ZX_NUMBER || kind == ZX_ARRAY) {
+        if (may_be_kind(owner, SOURCE_VIEW_METHOD, name)) {
+          demand_methods(f, SOURCE_VIEW_METHOD, name);
+        } else if (kind == ZX_STRING || kind == ZX_NUMBER || kind == ZX_ARRAY) {
           demand_methods(f,
                          kind == ZX_STRING   ? SOURCE_TEXT_METHOD
                          : kind == ZX_NUMBER ? SOURCE_NUMBER_METHOD
@@ -815,7 +841,9 @@ static void note_member(Function *f, Node *member) {
   }
   for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
     if (may_be_kind(owner, kind, "")) {
-      f->frontend->dynamic_methods |= 1 << kind;
+      /* A view's methods come with the names of the array's. */
+      f->frontend->dynamic_methods |=
+          1u << kind | (kind == SOURCE_VIEW_METHOD ? 1u << SOURCE_ARRAY_METHOD : 0);
     }
   }
 }
@@ -3138,7 +3166,8 @@ static uint32_t expression(Function *f, Node *n) {
   if (built == ZX_BUILTIN_PROTOTYPE) {
     int kind = prototype_kind(n);
     if (kind >= 0 && !(n->flags & F_NAMED_MEMBER)) {
-      f->frontend->dynamic_methods |= 1u << kind;
+      f->frontend->dynamic_methods |=
+          1u << kind | (kind == SOURCE_VIEW_METHOD ? 1u << SOURCE_ARRAY_METHOD : 0);
       demand_methods(f, kind, NULL);
     }
     demand_prototype(f, !strcmp(n->a->text, "Object")     ? PROTOTYPE_OBJECT
@@ -3290,10 +3319,14 @@ static uint32_t expression(Function *f, Node *n) {
     }
     if (s && (s->builtin == FRONTEND_WINDOW_MEMBER ||
               s->builtin == FRONTEND_WINDOW_CONSTRUCTOR)) {
-      static const char *const timers[] = {
-          "setTimeout",    "setInterval",           "clearTimeout",
-          "clearInterval", "requestAnimationFrame", "cancelAnimationFrame",
-          "queueMicrotask", "performance"};
+      static const char *const timers[] = {"setTimeout",
+                                           "setInterval",
+                                           "clearTimeout",
+                                           "clearInterval",
+                                           "requestAnimationFrame",
+                                           "cancelAnimationFrame",
+                                           "queueMicrotask",
+                                           "performance"};
       int timer = 0;
       for (size_t i = 0; i < sizeof timers / sizeof *timers; i++) {
         timer |= !strcmp(s->name, timers[i]);
