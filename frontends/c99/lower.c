@@ -1005,7 +1005,10 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"awaitable_react", ZX_BUILTIN_AWAITABLE_REACT},
                  {"awaitable_parent", ZX_BUILTIN_AWAITABLE_PARENT},
                  {"job_enqueue", ZX_BUILTIN_JOB_ENQUEUE},
-                 {"task_finish", ZX_BUILTIN_TASK_FINISH}};
+                 {"task_finish", ZX_BUILTIN_TASK_FINISH},
+                 {"boxed_value", ZX_BUILTIN_BOXED_VALUE},
+                 {"key_description", ZX_BUILTIN_KEY_DESCRIPTION},
+                 {"digits", ZX_BUILTIN_DIGITS}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1413,7 +1416,10 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"awaitable_react", 4},
                     {"awaitable_parent", 1},
                     {"job_enqueue", 2},
-                    {"task_finish", 1}};
+                    {"task_finish", 1},
+                    {"boxed_value", 1},
+                    {"key_description", 1},
+                    {"digits", 2}};
 
   size_t expected = (size_t)-1;
   for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {

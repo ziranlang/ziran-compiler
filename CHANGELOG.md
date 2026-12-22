@@ -4,12 +4,14 @@
 
 - TypeScript generators carry their iterator method, as in JavaScript; `Array.from`, `Array.fromAsync`, `Set`, `Map` and `Promise.all` take every iterable.
 - Windows programs get their icon, version and publisher from `[package]` in `ziran.toml`; no resource compiler is needed.
+- `Map.groupBy`, `getOrInsert` and the set operations of `Set` come from `ziran/javascript/collections`, linked only when a program names one.
+- Programs that can reach `Boolean`, `Symbol` or `BigInt` methods link them from `ziran/javascript/primitive`; C modules read wrapped values, key descriptions and digits.
 - C `floor`, `ceil`, `trunc` and `sqrt` compile to one typed operation, so functions that use them stay fast to call.
 - C modules can calculate with integers of any size: `zxv_integer_add` and eleven more.
 - Python: a task that awaits a promise of another language can be cancelled.
 - `Temporal` comes from `ziran/javascript/temporal`.
 - `Date` comes from `ziran/javascript/date`; `Date.now()` alone needs no module.
-- Native code stores equal argument lists once per function.
+- Native apps store equal argument lists and call sequences once, and split large functions into fewer pieces.
 - `(x as any).f?.()` and `(x as any)?.f()` work when `x` is a plain name.
 - `Iterator` and methods such as `map` and `take` on iterators come from `ziran/javascript`, linked only when a program uses them.
 - Python's `asyncio` has tasks, `gather`, `wait_for`, `timeout`, `TaskGroup`, `Lock`, `Event` and `Queue`, in CPython's order.
@@ -29,8 +31,6 @@
 - TypeScript narrows inside optional calls and matches computed constant keys to properties.
 - Python and Java programs can open a window with `zx_view`, as C programs do.
 - `return`, `break` and `continue` work inside `finally` in TypeScript and Java too.
-- Native apps are smaller: large functions compile in far fewer pieces.
-- Native apps are smaller again: call sites share one call sequence instead of repeating it.
 - Editor previews of Lua programs no longer reuse the page engine of another program.
 - Python `map`, `zip`, `enumerate`, `pow` and `round` follow CPython for every argument.
 - Python `math.log` takes a base, and `math` reports domain and range errors.
@@ -38,18 +38,15 @@
 - Run Lua programs from any project without naming `ziran/host`.
 - Hello World compiles to the same 172-byte image in every source language.
 - C views build elements, signals and bindings directly with `zx_element`, `zx_signal` and `zx_binding`, like JSX.
-- C re-exports link only the members a program reads.
+- C programs and re-exports carry only the members, formatting, static data and console writers they use.
 - C string data stays out of images when only unused functions read it; value literals avoid startup copies.
 - An image stores each function signature once.
-- Private Lua imports drop unread exports; images carry only the Lua, JavaScript and console functions a program uses.
-- Direct Lua calls, constant reads and short functions run faster in native code.
-- Small captured Lua functions, their loops and string calls run without a frame.
-- Linked packages supply Android services through relative and symlinked links.
-- A package checkout finds the packages its dependencies import.
+- Private Lua imports, including captures without live reflection, drop unread exports; images carry only the Lua, JavaScript and console functions a program uses.
+- Direct Lua calls, constant reads, short functions and captured loops run faster in native code.
+- Package checkouts find imported dependencies and supply Android services through relative and symlinked links.
 - Lua gains `debug`, `xpcall`, `package` and fiber support through its module.
 - String and array lengths, comparisons and type checks compile to direct native reads.
 - Linux app builds reuse unchanged modules and spread work across build workers.
-- Large functions are split before native compilation, which shortens ARMv7 builds.
 - C modules get neutral string, item, fiber, collector and reflection operations.
 - Joining a non-string in a C module is an error instead of a JavaScript conversion.
 - Overloads, generics, tuples, Promise results and optional parameters survive in images.
@@ -57,8 +54,6 @@
 - TypeScript accepts several different writes to one element of an untyped value.
 - Regular expressions and JSX text parse correctly in nested expressions.
 - C99 static data initializes in declaration order before deferred expressions.
-- C programs carry only the formatting code, static data and console writers they use.
-- Frontends build as separate packages and publish complete archives atomically during simultaneous builds.
+- Frontends build as separate packages, publish complete archives atomically, and clean caches without blocking builds.
 - Identical resources in an image are stored once.
-- Cache cleanup no longer blocks running builds.
 - Call `Math` and common `Reflect` methods without building an argument list.

@@ -74,10 +74,15 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
       return;
     }
     if (key->kind != N_STRING) {
-      m->needs_javascript_object = 1;
+      /* A computed key can also name a Boolean, Symbol or BigInt method. */
+      m->needs_javascript_object = m->needs_javascript_primitive = 1;
       return;
     }
     name = key->text;
+  }
+  if (name && (!strcmp(name, "valueOf") || !strcmp(name, "toString") ||
+               !strcmp(name, "description") || !strcmp(name, "__proto__"))) {
+    m->needs_javascript_primitive = 1;
   }
   if (name && (!strcmp(name, "constructor") || !strcmp(name, "__defineGetter__") ||
                !strcmp(name, "__defineSetter__") || !strcmp(name, "__lookupGetter__") ||
@@ -115,6 +120,12 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Object")) {
     m->needs_javascript_object = 1;
+    /* Object(value) makes wrapper objects, and these members list the
+     * non-enumerable methods of a prototype. Other members never reach them. */
+    if (!parent || parent->kind != N_GET || !strcmp(parent->text, "getPrototypeOf") ||
+        !strncmp(parent->text, "getOwnProperty", 14)) {
+      m->needs_javascript_primitive = 1;
+    }
   } else if (resolved && resolved->builtin == -2 &&
              (!strcmp(resolved->name, "JSON") ||
               !strcmp(resolved->name, "parseJson"))) {
@@ -125,12 +136,12 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     /* An escaped Reflect namespace can inspect all inherited properties. */
     if (!parent || parent->kind != N_GET || !outer || outer->kind != N_CALL ||
         outer->a != parent) {
-      m->needs_javascript_object = 1;
+      m->needs_javascript_object = m->needs_javascript_primitive = 1;
     } else if (!strcmp(parent->text, "get") || !strcmp(parent->text, "has") ||
                !strcmp(parent->text, "getOwnPropertyDescriptor")) {
       require_object_key(m, NULL, outer->items ? outer->items->next : NULL);
     } else if (!strcmp(parent->text, "ownKeys")) {
-      m->needs_javascript_object = 1;
+      m->needs_javascript_object = m->needs_javascript_primitive = 1;
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Proxy")) {
     m->needs_javascript_proxy = 1;
@@ -141,6 +152,11 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
              !strcmp(resolved->name, "Iterator")) {
     /* "#open" is the engine's own function, for generated code. */
     m->needs_javascript_iterator |= !parent || !literal_member(parent, "#open");
+  } else if (resolved &&
+             ((resolved->builtin == ZX_BUILTIN_BOOLEAN && !strcmp(resolved->name, "Boolean")) ||
+              (resolved->builtin == -2 &&
+               (!strcmp(resolved->name, "Symbol") || !strcmp(resolved->name, "BigInt"))))) {
+    m->needs_javascript_primitive = 1;
   } else if (resolved && resolved->builtin == FRONTEND_DISPOSABLE_STACK) {
     m->needs_javascript_disposable = 1;
     m->iterators |= ITERATOR_METHODS;
@@ -1503,6 +1519,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     m->needs_javascript_promise = 1;
   }
   note_iterators(m, n);
+  m->needs_javascript_collections |= names_collection_method(n);
   switch (n->kind) {
   case N_BLOCK:
     block(f, m, frontend_scope(f, scope, n), n, 0);

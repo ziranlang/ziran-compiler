@@ -411,9 +411,11 @@ struct SourceModule {
   int needs_javascript_reflect;
   int needs_javascript_proxy;
   int needs_javascript_promise;
+  int needs_javascript_primitive; /* Boolean, Symbol and BigInt methods. */
   int needs_javascript_array_async; /* Array.fromAsync */
   int needs_javascript_disposable, needs_javascript_async_disposable;
   int needs_javascript_iterator;
+  int needs_javascript_collections;
   unsigned iterators; /* ITERATORS_KEPT and ITERATOR_METHODS */
   Node *iterated;     /* The operand whose reader binding just reached. */
   int needs_javascript_temporal;
@@ -443,9 +445,11 @@ struct SourceModule {
   SourceModule *javascript_reflect;
   SourceModule *javascript_proxy;
   SourceModule *javascript_promise; /* Also gives awaitables their members. */
+  SourceModule *javascript_primitive;
   SourceModule *javascript_array_async;
   SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *javascript_iterator;
+  SourceModule *javascript_collections;
   SourceModule *javascript_date;
   SourceModule *javascript_temporal;
   SourceModule *next;

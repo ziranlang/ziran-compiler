@@ -60,6 +60,33 @@ static int names_iterator_method(Node *n) {
   return 0;
 }
 
+/* The methods of Map, Set and WeakMap in ziran/javascript/collections. */
+static int names_collection_method(Node *n) {
+  static const char *const names[] = {"union",
+                                      "intersection",
+                                      "difference",
+                                      "symmetricDifference",
+                                      "isSubsetOf",
+                                      "isSupersetOf",
+                                      "isDisjointFrom",
+                                      "getOrInsert",
+                                      "getOrInsertComputed"};
+  if (n->kind != N_GET && n->kind != N_INDEX) {
+    return 0;
+  }
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if (literal_member(n, names[i])) {
+      return 1;
+    }
+  }
+  Node *owner = frontend_reference(n->a);
+  return owner->kind == N_NAME &&
+         ((!strcmp(owner->text, "Map") && literal_member(n, "groupBy")) ||
+          ((!strcmp(owner->text, "Map") || !strcmp(owner->text, "Set") ||
+            !strcmp(owner->text, "WeakMap")) &&
+           literal_member(n, "prototype")));
+}
+
 /* The operand that N reads to its end or steps itself, so that no method of the
  * iterator can be called on it. */
 static Node *iterated_operand(Node *n) {
