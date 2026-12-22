@@ -1370,6 +1370,50 @@ static void dynamic_call(Emitter *e, const ZxInstruction *op) {
   }
 }
 
+/* A method whose object is known before its arguments collects them in an array
+ * and calls through CALL_THIS. Let one shared helper take those three steps. */
+static int method_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
+                       const unsigned char *label) {
+  const ZxFunction *f = e->f;
+  if (e->storage_path || op->op != ZX_OP_ARRAY || !op->count || pc + 2 >= f->length ||
+      label[pc + 1] || label[pc + 2]) {
+    return 0;
+  }
+  const ZxInstruction *apply = op + 1, *call = op + 2;
+  if (apply->op != ZX_OP_BUILTIN || apply->args[1] != ZX_BUILTIN_CALL_THIS ||
+      call->op != ZX_OP_CALL || call->count != 5 || call->args[1] != apply->args[0] ||
+      call->args[4] != op->args[0]) {
+    return 0;
+  }
+  uint32_t count = op->count + apply->count + call->count;
+  uint32_t *words = malloc(count * sizeof *words);
+  if (!words) {
+    zx_error("out of memory");
+  }
+  memcpy(words, op->args, op->count * sizeof *words);
+  memcpy(words + op->count, apply->args, apply->count * sizeof *words);
+  memcpy(words + op->count + apply->count, call->args, call->count * sizeof *words);
+  for (uint32_t i = 0; e->pending && i < count; i++) {
+    /* The builtin number is not a register, which at worst keeps the steps apart. */
+    if (words[i] < f->registers && e->pending[words[i]]) {
+      free(words);
+      return 0;
+    }
+  }
+  if (e->byte_store) {
+    fputs("  store ptr null, ptr %borrow\n", e->out);
+  }
+  flush_line(e);
+  ZxInstruction all = {.op = ZX_OP_CALL, .args = words, .count = count};
+  shared_call(e, &all, "zx_shared_call_method");
+  fputs(")\n", e->out);
+  free(words);
+  clear_fact(e, op->args[0]);
+  clear_fact(e, apply->args[0]);
+  clear_fact(e, call->args[0]);
+  return 1;
+}
+
 /* Leave a constant to the call that reads it. */
 static int defer_load(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   if (!e->reader || !e->reader[pc]) {
@@ -4992,6 +5036,10 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       i++;
       continue;
     }
+    if (method_call(&e, op, i, label)) {
+      i += 2;
+      continue;
+    }
     if (defer_load(&e, op, i)) {
       continue;
     }
@@ -5619,37 +5667,49 @@ static void declarations(FILE *out, const NativeCalls *calls) {
       "  %callee_index = load i32, ptr %callee_word\n"
       "  %callee = getelementptr %Value, ptr %regs, i32 %callee_index\n"
       "  call void @zx_ir_call(ptr %ctx, ptr %d, ptr %callee, ptr %arguments, i32 %n)\n"
-      "  ret void\n}\n"
-      "declare hidden void @zx_ir_scalar_enter(ptr,ptr,ptr,ptr,ptr,ptr,i32)\n"
-      "declare hidden void @zx_ir_scalar_leave(ptr,ptr)\n"
-      "declare hidden i32 @zx_ir_scalar_leaf(ptr,i32,i32)\n"
-      "declare hidden i32 @zx_ir_units(ptr,ptr,ptr,ptr,ptr)\n"
-      "declare hidden void @zx_ir_rest_array(ptr,i32,i32)\n"
-      "declare hidden ptr @zx_ir_byte_get(ptr,ptr)\n"
-      "declare hidden i32 @zx_ir_truth(ptr, i32)\ndeclare hidden void "
-      "@zx_ir_poll(ptr)\ndeclare hidden void @zx_ir_backedge(ptr,i32,i32)\ndeclare "
-      "hidden void @zx_ir_missing_return()\n"
-      "declare hidden i32 @zx_ir_result_type(ptr,ptr)\n"
-      "declare hidden void @zx_ir_call(ptr,ptr,ptr,ptr,i32)\n"
-      "declare hidden void @zx_ir_direct_enter_id(ptr,ptr,i32,ptr,i32,ptr,ptr)\n"
-      "declare hidden void @zx_ir_direct_enter_value(ptr,ptr,ptr,ptr,i32,i32,ptr,"
-      "ptr)\n"
-      "declare hidden void @zx_ir_direct_leave(ptr,ptr)\n"
-      "declare hidden ptr @zx_ir_typed_depth(ptr)\n"
-      "declare hidden i32 @zx_ir_typed_i32(ptr,i32)\n"
-      "declare hidden i64 @zx_ir_typed_i64(ptr,i32)\n"
-      "declare hidden void @zx_ir_typed_trap(ptr,i32,i32,i32) noreturn\n"
-      "declare hidden ptr @zx_ir_typed_memory(ptr)\n"
-      "declare hidden ptr @zx_ir_typed_enter(ptr,i32)\n"
-      "declare hidden void @zx_ir_call_checked(ptr,ptr,i32,ptr,i32)\n"
-      "declare i32 @llvm.fptoui.sat.i32.f64(double)\n"
-      "declare hidden ptr @zx_ir_typed_globals(ptr,i32)\n"
-      "declare hidden i32 @zx_ir_memory(ptr,i32,i32,i32,i32)\n"
-      "!0 = !{!\"zx linear memory\"}\n!1 = !{!\"zx memory base\", !0, i64 0}\n"
-      "!2 = !{!1, !1, i64 0}\n!3 = !{!\"zx memory data\", !0, i64 0}\n"
-      "!4 = !{!3, !3, i64 0}\n!5 = !{!\"zx module slot\", !0, i64 0}\n"
-      "!6 = !{!5, !5, i64 0}\n!8 = !{!\"branch_weights\", i32 2000, i32 1}\n",
+      "  ret void\n}\n",
       out);
+  /* The words of ARRAY, of BUILTIN and of the CALL that reads both. */
+  fprintf(out, "define %s ", shared_linkage(calls));
+  fputs("void @zx_shared_call_method(ptr %ctx, ptr %regs, ptr %words, "
+        "i32 %count) noinline {\n"
+        "  %items = sub i32 %count, 7\n"
+        "  call void @zx_op_ARRAY(ptr %ctx, ptr %words, i32 %items)\n"
+        "  %apply = getelementptr i32, ptr %words, i32 %items\n"
+        "  call void @zx_op_BUILTIN(ptr %ctx, ptr %apply, i32 2)\n"
+        "  %call = getelementptr i32, ptr %apply, i32 2\n"
+        "  call void @zx_shared_call_value(ptr %ctx, ptr %regs, ptr %call, i32 5)\n"
+        "  ret void\n}\n"
+        "declare hidden void @zx_ir_scalar_enter(ptr,ptr,ptr,ptr,ptr,ptr,i32)\n"
+        "declare hidden void @zx_ir_scalar_leave(ptr,ptr)\n"
+        "declare hidden i32 @zx_ir_scalar_leaf(ptr,i32,i32)\n"
+        "declare hidden i32 @zx_ir_units(ptr,ptr,ptr,ptr,ptr)\n"
+        "declare hidden void @zx_ir_rest_array(ptr,i32,i32)\n"
+        "declare hidden ptr @zx_ir_byte_get(ptr,ptr)\n"
+        "declare hidden i32 @zx_ir_truth(ptr, i32)\ndeclare hidden void "
+        "@zx_ir_poll(ptr)\ndeclare hidden void @zx_ir_backedge(ptr,i32,i32)\ndeclare "
+        "hidden void @zx_ir_missing_return()\n"
+        "declare hidden i32 @zx_ir_result_type(ptr,ptr)\n"
+        "declare hidden void @zx_ir_call(ptr,ptr,ptr,ptr,i32)\n"
+        "declare hidden void @zx_ir_direct_enter_id(ptr,ptr,i32,ptr,i32,ptr,ptr)\n"
+        "declare hidden void @zx_ir_direct_enter_value(ptr,ptr,ptr,ptr,i32,i32,ptr,"
+        "ptr)\n"
+        "declare hidden void @zx_ir_direct_leave(ptr,ptr)\n"
+        "declare hidden ptr @zx_ir_typed_depth(ptr)\n"
+        "declare hidden i32 @zx_ir_typed_i32(ptr,i32)\n"
+        "declare hidden i64 @zx_ir_typed_i64(ptr,i32)\n"
+        "declare hidden void @zx_ir_typed_trap(ptr,i32,i32,i32) noreturn\n"
+        "declare hidden ptr @zx_ir_typed_memory(ptr)\n"
+        "declare hidden ptr @zx_ir_typed_enter(ptr,i32)\n"
+        "declare hidden void @zx_ir_call_checked(ptr,ptr,i32,ptr,i32)\n"
+        "declare i32 @llvm.fptoui.sat.i32.f64(double)\n"
+        "declare hidden ptr @zx_ir_typed_globals(ptr,i32)\n"
+        "declare hidden i32 @zx_ir_memory(ptr,i32,i32,i32,i32)\n"
+        "!0 = !{!\"zx linear memory\"}\n!1 = !{!\"zx memory base\", !0, i64 0}\n"
+        "!2 = !{!1, !1, i64 0}\n!3 = !{!\"zx memory data\", !0, i64 0}\n"
+        "!4 = !{!3, !3, i64 0}\n!5 = !{!\"zx module slot\", !0, i64 0}\n"
+        "!6 = !{!5, !5, i64 0}\n!8 = !{!\"branch_weights\", i32 2000, i32 1}\n",
+        out);
 #define ZX_COMPILED_OPS
 #define ZX_INSTRUCTION(name, id, count, ...)                                           \
   fputs("declare hidden void @zx_op_" #name "(ptr,ptr,i32)\n", out);
