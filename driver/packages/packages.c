@@ -234,6 +234,18 @@ char *package_find_root(Arena *arena, const char *directory) {
   }
 }
 
+/* --sdk-from can select a checkout that is no project. Sources then import SDK
+   packages even when their own folder has a manifest for standalone use. */
+static int sdk_imports;
+
+void package_use_sdk_imports(void) {
+  sdk_imports = 1;
+}
+
+char *package_import_root(Frontend *f) {
+  return sdk_imports ? NULL : package_find_root(&f->arena, f->entry_dir);
+}
+
 char *package_project_cache(Arena *arena, const char *root) {
   char *base = host_cache_home();
   if (!base) {
@@ -694,7 +706,7 @@ static char *image_directory(Arena *arena, const char *lock, const char *name) {
    IDs relative to the image file itself, so only the flat slug remaps. */
 const char *package_image_origin(Frontend *f, const char *image) {
   Arena *arena = &f->arena;
-  const char *root = package_find_root(arena, f->entry_dir);
+  const char *root = package_import_root(f);
   if (!root) {
     return NULL;
   }
@@ -1103,7 +1115,7 @@ void package_validate_globals(ZxRuntime *r, Arena *arena, const char *root,
 
 int package_has_mapping(Frontend *f, const char *import) {
   if (f->package_snapshot.type != ZX_OBJECT) {
-    const char *root = package_find_root(&f->arena, f->entry_dir);
+    const char *root = package_import_root(f);
     if (!root) {
       return 0;
     }
@@ -1119,7 +1131,7 @@ int package_has_mapping(Frontend *f, const char *import) {
 
 ZxValue package_globals(Frontend *f) {
   if (f->package_snapshot.type != ZX_OBJECT) {
-    const char *root = package_find_root(&f->arena, f->entry_dir);
+    const char *root = package_import_root(f);
     const char *lock = root ? package_path(&f->arena, root, PACKAGE_LOCK) : NULL;
     if (!lock || !package_exists(lock)) {
       return zx_void();
@@ -1132,7 +1144,7 @@ ZxValue package_globals(Frontend *f) {
 /* Installed and linked packages lie outside the project folder and name
    their own imports. */
 int package_project_source(Frontend *f, const char *path) {
-  const char *root = package_find_root(&f->arena, f->entry_dir);
+  const char *root = package_import_root(f);
   size_t length = root ? strlen(root) : 0;
   return root && !strncmp(path, root, length) && path[length] == '/';
 }
@@ -1187,7 +1199,7 @@ static void index_sibling_dependencies(Frontend *f, const char *root,
 void package_source_roots(Frontend *f) {
   Arena *arena = &f->arena;
   ZxRuntime *r = f->runtime;
-  const char *root = package_find_root(arena, f->entry_dir);
+  const char *root = package_import_root(f);
   const char *lock = root ? package_path(arena, root, PACKAGE_LOCK) : NULL;
   if (lock && package_exists(lock)) {
     f->package_snapshot = read_lock(r, arena, lock);
@@ -1257,7 +1269,7 @@ static char *resolve_import(Frontend *f, const char *import, PackageImport kind,
                             const char *own_sdk) {
   Arena *arena = &f->arena;
   ZxRuntime *r = f->runtime;
-  const char *root = own_sdk ? NULL : package_find_root(arena, f->entry_dir);
+  const char *root = own_sdk ? NULL : package_import_root(f);
   /* Rule for builds outside any project: packages are SDK packages, taken
      from the SDK tree the running compiler belongs to, which the launcher
      exports as ZIRAN_ROOT. A rootless build has no manifest to ground

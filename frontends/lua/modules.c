@@ -137,7 +137,7 @@ static SourceModule *resolve_module(Frontend *f, SourceModule *source,
     const char *roots[] = {f->entry_dir, NULL, NULL};
     char *modules = NULL;
     const char *sdk_root = getenv("ZIRAN_ROOT");
-    if (sdk_root && *sdk_root && !package_find_root(&f->arena, f->entry_dir)) {
+    if (sdk_root && *sdk_root && !package_import_root(f)) {
       modules = source_alloc(&f->arena, strlen(sdk_root) + strlen(relative) * 2 + 16);
       sprintf(modules, "%s/modules/%s", sdk_root, relative);
       roots[1] = modules;

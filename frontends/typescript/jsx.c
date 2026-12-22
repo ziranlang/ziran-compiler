@@ -29,7 +29,7 @@ static Symbol *preserved_jsx(SourceModule *module) {
 /* Resolve the same event types and element semantics when a component is
  * checked on its own. The project declaration never initializes a renderer. */
 static Symbol *project_renderer(Frontend *f) {
-  const char *root = package_find_root(&f->arena, f->entry_dir);
+  const char *root = package_import_root(f);
   /* A package checkout may have only its package manifest, which names no renderer. */
   if (!root || !package_exists(package_path(&f->arena, root, PACKAGE_MANIFEST))) {
     return NULL;

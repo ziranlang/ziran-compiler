@@ -403,6 +403,9 @@ int main(int argc, char **argv) {
       d.app_root = source_text(&d.arena, path, strlen(path));
       d.project_root = driver_project(&d, path);
       const char *project_root = package_find_root(&d.arena, path);
+      if (sdk_from && !project_root) {
+        package_use_sdk_imports();
+      }
       /* Only a project manifest carries the lock, stamp and [tables] that
          this guard verifies; a package checkout resolves its dependencies
          from sibling checkouts and locks nothing. */

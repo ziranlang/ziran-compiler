@@ -32,6 +32,8 @@ void package_check_format(ZxRuntime *, Arena *, ZxValue manifest, const char *na
 void package_verify(const char *path, const char *expected);
 int package_exists(const char *path);
 char *package_find_root(Arena *arena, const char *directory);
+void package_use_sdk_imports(void);
+char *package_import_root(Frontend *);
 char *package_project_cache(Arena *arena, const char *root);
 const char *package_toml_table(const char *text, const char *name, const char **body,
                                const char **end);
