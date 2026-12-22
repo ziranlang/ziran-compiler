@@ -438,7 +438,12 @@ static char *android_service_entry(Driver *d, ZxValue lock, const char *name,
   const char *link =
       package_link_path(d->runtime, &d->arena, links_root, links, package);
   if (link && record.type == ZX_OBJECT) {
-    char *descriptor = locked_file(d, link, file + 1);
+    char *root = host_realpath(link);
+    if (!root) {
+      zx_error("local package link directory missing: %s", link);
+    }
+    char *descriptor = locked_file(d, root, file + 1);
+    free(root);
     char *slash = strrchr(descriptor, '/');
     ZxValue provider = package_json(d->runtime, &d->arena, descriptor);
     if (strcmp(slash + 1, "service.json") ||
