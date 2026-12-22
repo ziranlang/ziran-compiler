@@ -33,6 +33,11 @@ static const struct {
             "  };\n"
             "})();\n"},
     {"$dictCache", "let $dictCache;\n"},
+    /* Calls fn(...args) with a receiver. Binding Function.prototype's methods
+     * ignores a Python attribute named call or apply on the function, and does
+     * not link the ECMAScript Reflect adapter for every Python method call. */
+    {"$callWith",
+     "const $callWith = Function.prototype.call.bind(Function.prototype.apply);\n"},
     {"$asDict",
      "function $asDict(mapping) {\n"
      "  if($dictCache===undefined) $dictCache=new WeakMap();\n"
@@ -576,7 +581,7 @@ static const struct {
                        "}\n"},
     {"$isFloat", "function $isFloat(value) {\n"
                  "  return typeof value === 'number'\n"
-                 "    ? !Number.isInteger(value) || Object.is(value, -0)\n"
+                 "    ? !Number.isInteger(value) || (value === 0 && 1 / value < 0)\n"
                  "    : value !== null && typeof value === 'object' && "
                  "value.$python_float === true;\n"
                  "}\n"},
@@ -901,9 +906,9 @@ static const struct {
     {"$binary",
      "function $binary(op, a, b) {\n"
      "  const at = typeof a, bt = typeof b;\n"
-     "  const af = at === 'number' ? !Number.isInteger(a) || Object.is(a, -0) :\n"
+     "  const af = at === 'number' ? !Number.isInteger(a) || (a === 0 && 1 / a < 0) :\n"
      "    at === 'object' && a !== null && a.$python_float === true;\n"
-     "  const bf = bt === 'number' ? !Number.isInteger(b) || Object.is(b, -0) :\n"
+     "  const bf = bt === 'number' ? !Number.isInteger(b) || (b === 0 && 1 / b < 0) :\n"
      "    bt === 'object' && b !== null && b.$python_float === true;\n"
      "  const an = af || at === 'number' || at === 'bigint' || at === 'boolean';\n"
      "  const bn = bf || bt === 'number' || bt === 'bigint' || bt === 'boolean';\n"
@@ -1334,7 +1339,7 @@ static const struct {
      "  if (name === 'hex' && (x instanceof Uint8Array || x?.$buffer)) return "
      "$hexBytes(x, args);\n"
      "  if (x != null && x.$type) {\n"
-     "    const fn = x[name], result = Reflect.apply(fn, x, args);\n"
+     "    const fn = x[name], result = $callWith(fn, x, args);\n"
      "    return fn.$zx_json === true ? $zxFromJson(result) : result;\n"
      "  }\n"
      "  if (name === 'splitlines' && (typeof x === 'string' || x instanceof "
@@ -1446,7 +1451,7 @@ static const struct {
      "    if (name === \"setdefault\") { if (!Object.hasOwn(x, args[0])) x[args[0]] = "
      "args.length > 1 ? args[1] : null; return x[args[0]]; }\n"
      "  }\n"
-     "  const fn = x[name], result = Reflect.apply(fn, x, args);\n"
+     "  const fn = x[name], result = $callWith(fn, x, args);\n"
      "  return fn.$zx_json === true ? $zxFromJson(result) : result;\n"
      "}\n"
      "$method=$dictionaryAPI.dispatch($method,false);\n"},
@@ -1583,7 +1588,7 @@ static const struct {
                        "}\n"},
     {"$asIndex", "function $asIndex(x) {\n"
                  "  if (typeof x === 'number' && Number.isSafeInteger(x) && "
-                 "!Object.is(x, -0)) return x;\n"
+                 "!(x === 0 && 1 / x < 0)) return x;\n"
                  "  if (typeof x === 'boolean') return x ? 1 : 0;\n"
                  "  if (typeof x === 'bigint') return x;\n"
                  "  if (x != null && x.__index__) return $integerResult(x.__index__(), "
