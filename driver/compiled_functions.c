@@ -75,32 +75,57 @@ static int word_byte(char c) {
          c == '_' || c == '$' || (unsigned char)c >= 128;
 }
 
-/* An image leaves out functions a program doesn't use. Only a name that is also
- * gone from the source is out of date. Generated names appear in no source. */
-static int function_exists(Driver *d, const char *directory, const char *path,
-                           const char *name) {
-  const char *file = driver_path(d, directory, path);
+/* Looks for WORD in FILE and in the C files it includes from beside it. */
+static int source_has(Driver *d, const char *file, const char *word, int depth) {
   if (!host_exists(file)) {
     return 0;
   }
-  const char *word = name + strlen(name);
-  while (word > name && word_byte(word[-1])) {
-    word--;
-  }
-  size_t length = strlen(word);
-  if (!length || strchr(name, ' ') || !strncmp(name, "__c_", 4) ||
-      !strcmp(name, "anonymous")) {
-    return 1;
-  }
   const char *text = driver_read(d, file, NULL);
+  size_t length = strlen(word);
   for (const char *at = text; (at = strstr(at, word)); at++) {
     if ((at == text || !word_byte(at[-1])) && !word_byte(at[length])) {
+      return 1;
+    }
+  }
+  /* A C macro can put the name together, as in math_##name. */
+  char *paste = source_alloc(&d->arena, length + 3);
+  for (size_t part = 1; strstr(text, "##") && part < length; part++) {
+    memcpy(paste, word, part);
+    strcpy(paste + part, "##");
+    if (strstr(text, paste)) {
+      return 1;
+    }
+  }
+  static const char include[] = "#include \"";
+  const char *slash = strrchr(file, '/');
+  const char *folder = source_text(&d->arena, file, (size_t)(slash - file));
+  for (const char *at = text; depth && (at = strstr(at, include));) {
+    at += sizeof include - 1;
+    const char *name = source_text(&d->arena, at, strcspn(at, "\"\n"));
+    if (source_has(d, driver_path(d, folder, name), word, depth - 1)) {
       return 1;
     }
   }
   return 0;
 }
 
+/* An image leaves out functions a program doesn't use. Only a name that is also
+ * gone from the source is out of date. Generated names appear in no source. */
+static int function_exists(Driver *d, const char *directory, const char *path,
+                           const char *name) {
+  const char *file = driver_path(d, directory, path);
+  const char *word = name + strlen(name);
+  while (word > name && word_byte(word[-1])) {
+    word--;
+  }
+  if (!*word || strchr(name, ' ') || !strncmp(name, "__c_", 4) ||
+      !strcmp(name, "anonymous")) {
+    return host_exists(file);
+  }
+  return source_has(d, file, word, 4);
+}
+
+/* A NULL path accepts any file of the package or project. */
 static int select_function(Driver *d, const ZxProgram *p, const FunctionList *list,
                            const char *path, const char *name,
                            unsigned char *selected) {
@@ -116,7 +141,8 @@ static int select_function(Driver *d, const ZxProgram *p, const FunctionList *li
     const char *id = program_text(d, p, p->modules[p->functions[i].module].id);
     const char *module = module_path(d, id, &package);
     if (module && !package == !list->package &&
-        (!package || !strcmp(package, list->package)) && same_path(path, module)) {
+        (!package || !strcmp(package, list->package)) &&
+        (!path || same_path(path, module))) {
       selected[i] = found = 1;
     }
   }
@@ -152,7 +178,10 @@ static int read_list(Driver *d, const ZxProgram *p, const FunctionList *list,
     if (!package_subpath(row)) {
       zx_error("%s:%d: invalid source file %s", file, line, row);
     }
-    if (select_function(d, p, list, row, name, selected)) {
+    /* The linker keeps one of several equal functions, such as a helper from a
+     * shared header, under the file it met first. */
+    if (select_function(d, p, list, row, name, selected) ||
+        (list->package && select_function(d, p, list, NULL, name, selected))) {
       found = 1;
     } else if (!function_exists(d, list->directory, row, name)) {
       fprintf(stderr, "ziran: %s:%d: %s has no function %s; record the list again\n",
