@@ -130,10 +130,10 @@ static const char *build_directory(Driver *d) {
 }
 
 static const char *provider_compiler(Driver *d) {
-  const char *cc = driver_environment(d, "CC");
 #ifdef _WIN32
-  return cc && *cc ? cc : "gcc.exe";
+  return driver_windows_tool(d, "CC", "w64devkit/bin/gcc.exe", "gcc.exe");
 #else
+  const char *cc = driver_environment(d, "CC");
   return cc && *cc ? cc : "cc";
 #endif
 }
