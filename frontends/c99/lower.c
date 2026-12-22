@@ -1370,6 +1370,18 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"state_set", 4},
                     {"state_get", 2},
                     {"text_hash", 1},
+                    {"integer_add", 2},
+                    {"integer_subtract", 2},
+                    {"integer_multiply", 2},
+                    {"integer_divide", 2},
+                    {"integer_remainder", 2},
+                    {"integer_power", 2},
+                    {"integer_and", 2},
+                    {"integer_or", 2},
+                    {"integer_xor", 2},
+                    {"integer_shift_left", 2},
+                    {"integer_shift_right", 2},
+                    {"integer_less", 2},
                     {"table_changes", 1},
                     {"userdata_class", 1},
                     {"frame_at", 2},
@@ -1484,6 +1496,23 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   } else if (!strcmp(op, "equal") || !strcmp(op, "less_equal")) {
     unsigned operation = !strcmp(op, "equal") ? BIN_EQ : BIN_LE;
     result = branch_select(e, TEMP(e, BINARY, operation, a, b));
+  } else if (!strncmp(op, "integer_", 8)) {
+    static const struct {
+      const char *name;
+      unsigned operation;
+    } integers[] = {{"add", 0},         {"subtract", 1},     {"multiply", 2},
+                    {"divide", 3},      {"remainder", 4},    {"power", 5},
+                    {"and", 12},        {"or", 13},          {"xor", 14},
+                    {"shift_left", 15}, {"shift_right", 16}, {"less", 8}};
+
+    size_t i = 0;
+    while (strcmp(op + 8, integers[i].name)) {
+      i++;
+    }
+    result = TEMP(e, BINARY, integers[i].operation, a, b);
+    if (integers[i].operation == 8) {
+      result = branch_select(e, result);
+    }
   } else if (!strcmp(op, "boolean")) {
     result = fresh(e);
     move(e, result, TEMP(e, BOOLEAN, 0));

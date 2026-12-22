@@ -475,6 +475,20 @@ zx_value __zxv_exotic_revoke(zx_value value);
  * before use. */
 zx_value __zxv_state_set(zx_value object, zx_value key, zx_value name, zx_value value);
 zx_value __zxv_state_get(zx_value value, zx_value key);
+/* Arithmetic on two integers of any size (BigInt values). Both operands must be
+ * such integers: nothing converts. A division by zero is a RangeError. */
+zx_value __zxv_integer_add(zx_value left, zx_value right);
+zx_value __zxv_integer_subtract(zx_value left, zx_value right);
+zx_value __zxv_integer_multiply(zx_value left, zx_value right);
+zx_value __zxv_integer_divide(zx_value left, zx_value right);
+zx_value __zxv_integer_remainder(zx_value left, zx_value right);
+zx_value __zxv_integer_power(zx_value left, zx_value right);
+zx_value __zxv_integer_and(zx_value left, zx_value right);
+zx_value __zxv_integer_or(zx_value left, zx_value right);
+zx_value __zxv_integer_xor(zx_value left, zx_value right);
+zx_value __zxv_integer_shift_left(zx_value left, zx_value right);
+zx_value __zxv_integer_shift_right(zx_value left, zx_value right);
+int __zxv_integer_less(zx_value left, zx_value right);
 /* text_hash gives the 32-bit FNV-1a hash of TEXT over its code points, and 0
  * for the empty text. table_changes gives a number that grows with every write
  * to a Map or Set, by anyone, so a copy of TABLE can tell whether it is current. */
@@ -502,6 +516,18 @@ zx_value __zxv_table_changes(zx_value table);
 #define zxv_state_set __zxv_state_set
 #define zxv_state_get __zxv_state_get
 #define zxv_text_hash __zxv_text_hash
+#define zxv_integer_add __zxv_integer_add
+#define zxv_integer_subtract __zxv_integer_subtract
+#define zxv_integer_multiply __zxv_integer_multiply
+#define zxv_integer_divide __zxv_integer_divide
+#define zxv_integer_remainder __zxv_integer_remainder
+#define zxv_integer_power __zxv_integer_power
+#define zxv_integer_and __zxv_integer_and
+#define zxv_integer_or __zxv_integer_or
+#define zxv_integer_xor __zxv_integer_xor
+#define zxv_integer_shift_left __zxv_integer_shift_left
+#define zxv_integer_shift_right __zxv_integer_shift_right
+#define zxv_integer_less __zxv_integer_less
 #define zxv_table_changes __zxv_table_changes
 #define zxv_unit_data __zxv_unit_data
 
