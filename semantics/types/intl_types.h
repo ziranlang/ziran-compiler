@@ -38,7 +38,8 @@ static Type *intl_namespace(Frontend *f) {
     const char *family = families[i];
     char name[64];
     snprintf(name, sizeof name, "Intl.%s", family);
-    Type *value = intl_interface(f, source_text(&f->arena, name, strlen(name)));
+    const char *class_name = source_text(&f->arena, name, strlen(name));
+    Type *value = intl_interface(f, class_name);
     int locale = !strcmp(family, "Locale"), date = !strcmp(family, "DateTimeFormat"),
         numeric = !strcmp(family, "NumberFormat");
     if (date || numeric) {
@@ -83,6 +84,7 @@ static Type *intl_namespace(Frontend *f) {
                                   locale ? frontend_union(f, string, value) : locales,
                                   options, NULL);
     ctor->constructor = 1;
+    ctor->library_name = class_name;
     property(f, ctor, "prototype", value, 0);
     if (!locale) {
       int optional_locales = !strcmp(family, "DisplayNames") ||

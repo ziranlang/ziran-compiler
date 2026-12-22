@@ -181,8 +181,11 @@ static void chain_guard(Function *f, uint32_t base, Chain *chain) {
   output(f)->code[second].args[1] = output(f)->length;
 }
 
-static int temporal_type(Type *type) {
-  return type && type->library_name && !strncmp(type->library_name, "Temporal.", 9);
+/* The classes that Temporal and Intl hold, and Temporal's instances. */
+static int library_class(Type *type) {
+  return type && type->library_name &&
+         (!strncmp(type->library_name, "Temporal.", 9) ||
+          !strncmp(type->library_name, "Intl.", 5));
 }
 
 /* A nullable array loses its single ZX tag. A method read through a union,
@@ -193,7 +196,7 @@ static int receiver_method_owner(Type *owner) {
            receiver_method_owner(owner->result);
   }
   return owner->kind == ZX_ARRAY || owner->kind == TYPE_PROMISE ||
-         zx_buffer_or_data_view(owner->numeric_view) || temporal_type(owner);
+         zx_buffer_or_data_view(owner->numeric_view) || library_class(owner);
 }
 
 /* Generic alternatives retain their own signature until call inference. */
@@ -3115,13 +3118,13 @@ static uint32_t expression(Function *f, Node *n) {
      * DOMParser uses a host factory. */
     int construct_builtin =
         (js_construct && id >= 0 && id != ZX_BUILTIN_DOM_PARSER) || id == FRONTEND_DATE;
-    /* Temporal constructors require [[Construct]] in typed code too, even
-     * when the constructor is reached through a local alias. */
+    /* Temporal and Intl constructors require [[Construct]] in typed code too,
+     * even when the constructor is reached through a local alias. */
     Type *ctor = (n->flags & F_CONSTRUCT) && id < 0
                      ? frontend_infer(f->frontend, n->scope, n->a)
                      : NULL;
     if ((n->flags & F_CONSTRUCT) &&
-        (construct_builtin || (ctor && ctor->constructor && temporal_type(ctor)) ||
+        (construct_builtin || (ctor && ctor->constructor && library_class(ctor)) ||
          id == ZX_BUILTIN_REGEXP || id == FRONTEND_PROXY ||
          (id >= ZX_BUILTIN_ENCODE_URI && id <= ZX_BUILTIN_DECODE_COMPONENT) ||
          (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
@@ -3307,7 +3310,7 @@ static uint32_t expression(Function *f, Node *n) {
       int view_op;
       if (frontend_javascript(f->module) || id == FRONTEND_PROMISE || library ||
           frontend_has_instance_method(n->b->type) ||
-          temporal_type(frontend_infer(f->frontend, n->scope, n->b)) ||
+          library_class(frontend_infer(f->frontend, n->scope, n->b)) ||
           (owner && frontend_view_call(n->b, &view_op))) {
         /* InstanceofOperator invokes the actual symbol method with the
          * right operand as this, then coerces its result to boolean. */
