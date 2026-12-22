@@ -203,12 +203,43 @@ static uint32_t parameter_record(TypeRecorder *r, Frontend *f, const char *name)
   return intern_at(r, mark);
 }
 
-static uint32_t readonly_record(TypeRecorder *r, uint32_t list) {
+static uint32_t note_record(TypeRecorder *r, uint32_t type, uint32_t kind) {
   uint32_t mark = r->pending_count;
   emit(r, ZX_TYPE_NOTE);
-  emit(r, list);
-  emit(r, ZX_TYPE_NOTE_READONLY);
+  emit(r, type);
+  emit(r, kind);
   emit(r, UINT32_MAX);
+  return intern_at(r, mark);
+}
+
+static uint32_t readonly_record(TypeRecorder *r, uint32_t list) {
+  return note_record(r, list, ZX_TYPE_NOTE_READONLY);
+}
+
+static uint32_t array_record(TypeRecorder *r, uint32_t element) {
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_ARRAY);
+  emit(r, element);
+  return intern_at(r, mark);
+}
+
+/* A type parameter with what it extends and what it is when left out. */
+static uint32_t variable_record(TypeRecorder *r, uint32_t name, uint32_t constraint,
+                                uint32_t otherwise) {
+  if (constraint == UINT32_MAX && otherwise == UINT32_MAX) {
+    return name;
+  }
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_VARIABLE);
+  emit(r, name);
+  emit(r, (constraint != UINT32_MAX ? ZX_TYPE_VARIABLE_CONSTRAINT : 0u) |
+              (otherwise != UINT32_MAX ? ZX_TYPE_VARIABLE_DEFAULT : 0u));
+  if (constraint != UINT32_MAX) {
+    emit(r, constraint);
+  }
+  if (otherwise != UINT32_MAX) {
+    emit(r, otherwise);
+  }
   return intern_at(r, mark);
 }
 
@@ -240,6 +271,131 @@ static int seen_contains(Type **seen, size_t depth, Type *t) {
 
 static uint32_t describe(TypeRecorder *, Frontend *, Type *, Type **seen, size_t depth);
 
+enum { TYPE_GENERICS = 64 };
+
+static int mentions_parameter(const TypeRecorder *r, const Node *n) {
+  for (; n; n = n->next) {
+    if (n->kind == N_TYPE_NAME) {
+      for (ParameterScope *s = r->parameters; s; s = s->parent) {
+        for (const Node *p = s->parameters; p; p = p->next) {
+          if (!strcmp(p->text, n->text)) {
+            return 1;
+          }
+        }
+      }
+    }
+    if (mentions_parameter(r, n->items) || mentions_parameter(r, n->a) ||
+        mentions_parameter(r, n->b) || mentions_parameter(r, n->c) ||
+        mentions_parameter(r, n->d) || mentions_parameter(r, n->annotation)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Whether the written type N is chosen by an argument that is not known yet, as in
+ * `T extends string ? A : B` or `keyof T`. No record says that, and the shape the
+ * parameter's constraint gives would refuse correct programs. */
+static int depends_on_argument(const TypeRecorder *r, const Node *n) {
+  static const char *const chosen[] = {
+      "Awaited",    "Exclude", "Extract", "InstanceType", "NonNullable", "Omit",
+      "Parameters", "Partial", "Pick",    "Readonly",     "Required",    "ReturnType"};
+  if (!r->parameters || !n) {
+    return 0;
+  }
+  switch (n->kind) {
+  case N_TYPE_CONDITIONAL:
+  case N_TYPE_INDEX:
+  case N_TYPE_KEYOF: {
+    Node one = *n;
+    one.next = NULL;
+    return mentions_parameter(r, &one);
+  }
+  case N_TYPE_OBJECT:
+    /* The members of an object are looked at one by one. */
+    for (const Node *member = n->items; member; member = member->next) {
+      if ((member->flags & F_MAPPED) && mentions_parameter(r, member)) {
+        return 1;
+      }
+    }
+    return 0;
+  case N_TYPE_NAME: {
+    if (!n->items || !mentions_parameter(r, n->items)) {
+      return 0;
+    }
+    for (size_t i = 0; i < sizeof chosen / sizeof *chosen; i++) {
+      if (!strcmp(n->text, chosen[i])) {
+        return 1;
+      }
+    }
+    Symbol *s = r->module
+                    ? frontend_resolve(frontend_find(r->module->scope, n->text, 1))
+                    : NULL;
+    Node *decl = s ? s->declaration : NULL;
+    if (decl && decl->kind == N_TYPE && decl->type_parameters) {
+      TypeRecorder inner = *r;
+      ParameterScope scope = {decl->type_parameters, NULL};
+      inner.parameters = &scope;
+      inner.module = NULL; /* One step: an alias of itself must end. */
+      if (depends_on_argument(&inner, decl->annotation)) {
+        return 1;
+      }
+    }
+    for (const Node *item = n->items; item; item = item->next) {
+      if (depends_on_argument(r, item)) {
+        return 1;
+      }
+    }
+    return 0;
+  }
+  case N_TYPE_FUNCTION:
+    /* So are the parts of a generic signature, the only kind that keeps its text. */
+    for (const Node *p = n->type_parameters ? NULL : n->items; p; p = p->next) {
+      if (depends_on_argument(r, p->annotation)) {
+        return 1;
+      }
+    }
+    return !n->type_parameters && depends_on_argument(r, n->a);
+  default:
+    for (const Node *item = n->items; item; item = item->next) {
+      if (depends_on_argument(r, item)) {
+        return 1;
+      }
+    }
+    return depends_on_argument(r, n->a) || depends_on_argument(r, n->b);
+  }
+}
+
+/* The type of a member or a part of a signature that was written as SYNTAX. */
+static uint32_t describe_written(TypeRecorder *r, Frontend *f, Type *t,
+                                 const Node *syntax, Type **seen, size_t depth) {
+  return depends_on_argument(r, syntax) ? scalar(r, ZX_TYPE_UNKNOWN)
+                                        : describe(r, f, t, seen, depth);
+}
+
+/* The records of a declaration's type parameters. SCOPE is where they are bound. */
+static size_t type_generics(TypeRecorder *r, Frontend *f, Scope *scope,
+                            Node *parameters, Type **seen, size_t depth,
+                            uint32_t *generics) {
+  size_t count = 0;
+  for (Node *p = parameters; p; p = p->next) {
+    if (count == TYPE_GENERICS) {
+      zx_error("a public type has more than %d type parameters", TYPE_GENERICS);
+    }
+    uint32_t name = parameter_record(r, f, p->text),
+             bound[2] = {UINT32_MAX, UINT32_MAX};
+    Node *written[] = {p->annotation, p->a};
+    for (size_t i = 0; i < 2; i++) {
+      if (written[i] && (written[i]->type || scope)) {
+        bound[i] = describe_written(r, f, frontend_type(f, scope, written[i]),
+                                    written[i], seen, depth);
+      }
+    }
+    generics[count++] = variable_record(r, name, bound[0], bound[1]);
+  }
+  return count;
+}
+
 /* The declaration that names a record: an interface, an object type alias or an
  * exported class, whose instances share its name. NULL when nothing does. */
 static Node *naming_declaration(const Type *t) {
@@ -263,11 +419,19 @@ static Node *naming_declaration(const Type *t) {
 static uint32_t object_record(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
                               size_t depth, uint32_t construct) {
   uint32_t mark = r->pending_count;
-  /* A string indexer has no record vocabulary yet; keep the honest unknown. */
-  if (t->element) {
-    return scalar(r, ZX_TYPE_UNKNOWN);
-  }
+
+  const struct {
+    const char *name;
+    Type *type;
+    unsigned readonly;
+  } indexers[] = {{"[key: string]", t->element, t->readonly_string_index},
+                  {"[index: number]", t->number_index, t->readonly_number_index},
+                  {"[key: symbol]", t->symbol_index, t->readonly_symbol_index}};
+
   uint32_t count = construct != UINT32_MAX;
+  for (size_t i = 0; i < 3; i++) {
+    count += indexers[i].type != NULL;
+  }
   for (Symbol *p = t->properties; p; p = p->next) {
     count++;
   }
@@ -285,9 +449,17 @@ static uint32_t object_record(TypeRecorder *r, Frontend *f, Type *t, Type **seen
     emit(r, construct);
     emit(r, 0);
   }
+  for (size_t i = 0; i < 3; i++) {
+    if (indexers[i].type) {
+      emit(r, frontend_name(f, indexers[i].name));
+      emit(r, describe(r, f, indexers[i].type, seen, depth));
+      emit(r, 1u | (indexers[i].readonly ? 2u : 0u));
+    }
+  }
   for (Symbol *p = t->properties; p; p = p->next) {
     emit(r, frontend_name(f, p->name));
-    uint32_t type = describe(r, f, p->type, seen, depth);
+    uint32_t type = describe_written(
+        r, f, p->type, p->declaration ? p->declaration->annotation : NULL, seen, depth);
     if (!strcmp(p->name, "new") && p->type && p->type->kind == ZX_FUNCTION) {
       /* An ordinary property that happens to be called `new`. A union of one
          keeps it apart from a construct signature. */
@@ -319,31 +491,36 @@ static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **se
   ParameterScope *previous_parameters = r->parameters;
   Node *parameters = t->syntax ? t->syntax->type_parameters : NULL;
   size_t generic_count = 0;
-  uint32_t generics[64];
-  /* This form preserves unconstrained variables. Richer declarations retain
-     their existing treatment until their metadata has a representation. */
-  for (Node *p = parameters; p; p = p->next) {
-    if (p->annotation || p->a || generic_count == 64) {
-      parameters = NULL;
-      generic_count = 0;
-      break;
-    }
-    generics[generic_count++] = parameter_record(r, f, p->text);
+  uint32_t generics[TYPE_GENERICS];
+  const Node *result = NULL, *input = NULL;
+  if (parameters && t->syntax->kind == N_FUNCTION) {
+    input = t->syntax->items;
+    result = t->syntax->annotation;
+  } else if (parameters && t->syntax->kind == N_TYPE_FUNCTION) {
+    input = t->syntax->items;
+    result = t->syntax->a;
+  }
+  if (input && input->a && input->a->kind == N_NAME &&
+      !strcmp(input->a->text, "this")) {
+    input = input->next;
   }
   ParameterScope scope = {parameters, previous_parameters};
   r->parameters = &scope;
+  generic_count = type_generics(r, f, t->syntax ? t->syntax->scope : NULL, parameters,
+                                seen, depth, generics);
   uint32_t mark = r->pending_count;
   emit(r, ZX_TYPE_FUNCTION);
   emit(r, (uint32_t)t->arity);
   uint32_t optional_mask = 0;
-  for (size_t i = 0; i < t->arity; i++) {
-    if (t->rest && i + 1 == t->arity) {
-      /* A rest parameter reads as an array of its element type. */
-      uint32_t element = describe(r, f, t->parameters[i], seen, depth);
-      uint32_t at = r->pending_count;
-      emit(r, ZX_TYPE_ARRAY);
-      emit(r, element);
-      emit(r, intern_at(r, at));
+  for (size_t i = 0; i < t->arity; i++, input = input ? input->next : NULL) {
+    Type *each = t->parameters[i];
+    const Node *written = input ? input->annotation : NULL;
+    if (t->rest && i + 1 == t->arity &&
+        !(each->syntax && each->syntax->kind == N_TYPE_PARAMETER && each->element &&
+          each->element->kind == ZX_ARRAY)) {
+      /* A rest parameter reads as an array of its element type, unless a type
+       * parameter stands for the whole list. */
+      emit(r, array_record(r, describe_written(r, f, each, written, seen, depth)));
     } else {
       /* A bound signature may have required positions after the first
          optional bit. Its call threshold cannot reconstruct the mask. */
@@ -352,7 +529,7 @@ static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **se
               : i >= t->required) {
         optional_mask |= optional_parameter_bit(r, i);
       }
-      uint32_t parameter = describe(r, f, t->parameters[i], seen, depth);
+      uint32_t parameter = describe_written(r, f, each, written, seen, depth);
       emit(r, t->rest && i + 1 == t->arity ? writable_record(r, parameter) : parameter);
     }
   }
@@ -360,7 +537,7 @@ static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **se
   if (guard) {
     emit(r, scalar(r, t->assertion ? ZX_VOID : ZX_BOOLEAN));
   } else {
-    emit(r, describe(r, f, t->result, seen, depth));
+    emit(r, describe_written(r, f, t->result, result, seen, depth));
   }
   uint32_t properties = UINT32_MAX;
   if (own || construct != UINT32_MAX) {
@@ -394,9 +571,8 @@ static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **se
 }
 
 static int constructs(const Type *fn, int construct) {
-  /* Only its body uses the implementation signature of overloaded constructors. */
-  if (fn->constructor && fn->next && fn->syntax && fn->syntax->kind == N_FUNCTION &&
-      fn->syntax->c) {
+  /* Only its body uses the implementation signature of an overloaded function. */
+  if (fn->next && fn->syntax && fn->syntax->kind == N_FUNCTION && fn->syntax->c) {
     return 0;
   }
   return construct ? fn->constructor : !fn->constructor || fn->callable_constructor;
@@ -460,6 +636,49 @@ static uint32_t signature_records(TypeRecorder *r, Frontend *f, Type *t, Type **
   return intern_at(r, mark);
 }
 
+/* The parameter of a method of T, or NULL. */
+static Type *method_input(Type *t, const char *name) {
+  for (Symbol *p = t->properties; p; p = p->next) {
+    if (!strcmp(p->name, name)) {
+      return p->type && p->type->kind == ZX_FUNCTION && p->type->arity
+                 ? p->type->parameters[0]
+                 : NULL;
+    }
+  }
+  return NULL;
+}
+
+/* An object that is iterated: its name, and what it yields, returns and is sent. */
+static uint32_t iteration_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
+                               size_t depth) {
+  Type *arguments[] = {t->result, NULL, NULL};
+  if (!strcmp(t->name, "Generator")) {
+    arguments[1] = method_input(t, "return");
+    arguments[2] = method_input(t, "next");
+  }
+  uint32_t count = arguments[1] && arguments[2] ? 3 : 1;
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_APPLICATION);
+  emit(r, frontend_name(f, t->name));
+  emit(r, count);
+  for (uint32_t i = 0; i < count; i++) {
+    emit(r, describe(r, f, arguments[i], seen, depth));
+  }
+  return intern_at(r, mark);
+}
+
+static int iteration_name(const char *name) {
+  static const char *const names[] = {"Generator",     "Iterator",
+                                      "Iterable",      "AsyncGenerator",
+                                      "AsyncIterator", "AsyncIterable"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if (!strcmp(name, names[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* A type the source language has: its name, and the arguments of a collection. */
 static uint32_t language_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
                               size_t depth) {
@@ -473,6 +692,46 @@ static uint32_t language_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
     emit(r, describe(r, f, arguments[i], seen, depth));
   }
   return intern_at(r, mark);
+}
+
+/* A generic declaration of the library by name, with the arguments T has. */
+static uint32_t application_record(TypeRecorder *r, Frontend *f, Type *t, Node *decl,
+                                   Type **seen, size_t depth) {
+  const char *name = named_of(r->module, decl);
+  if (!name || type_views_builtin(name)) {
+    return scalar(r, ZX_TYPE_UNKNOWN);
+  }
+  uint32_t count = 0;
+  for (Node *p = decl->type_parameters; p; p = p->next) {
+    count++;
+  }
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_APPLICATION);
+  emit(r, frontend_name(f, name));
+  emit(r, count);
+  for (Node *p = decl->type_parameters; p; p = p->next) {
+    Symbol *argument = frontend_find(t->scope, p->text, 1);
+    emit(r, describe(r, f, argument ? argument->type : NULL, seen, depth));
+  }
+  return intern_at(r, mark);
+}
+
+/* One position of a tuple. A rest position holds the list it collects. */
+static uint32_t position_record(TypeRecorder *r, Frontend *f, Node *item, Type **seen,
+                                size_t depth) {
+  Type *written = item->a ? item->a->type : NULL;
+  if (item->kind != N_TYPE_TUPLE_ITEM) {
+    return describe(r, f, item->type, seen, depth);
+  }
+  if (!(item->flags & F_REST)) {
+    return note_record(r, describe(r, f, written ? written : item->type, seen, depth),
+                       ZX_TYPE_NOTE_OPTIONAL);
+  }
+  int variable =
+      written && written->syntax && written->syntax->kind == N_TYPE_PARAMETER;
+  uint32_t list = variable ? describe(r, f, written, seen, depth)
+                           : array_record(r, describe(r, f, item->type, seen, depth));
+  return note_record(r, list, ZX_TYPE_NOTE_REST);
 }
 
 static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
@@ -490,7 +749,7 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
     for (size_t i = 0; i < depth; i++) {
       if (seen[i]->scope && seen[i]->scope->owner == application) {
         r->cuts++;
-        return named(r, f, named_of(r->module, application));
+        return application_record(r, f, t, application, seen, depth);
       }
     }
   }
@@ -546,6 +805,10 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
        (!decl && t->name &&
         (!strcmp(t->name, "Date") || !strcmp(t->name, "RegExp"))))) {
     return language_type(r, f, t, seen, depth);
+  }
+  if (t->kind == ZX_OBJECT && t->result && t->name && !decl &&
+      iteration_name(t->name)) {
+    return iteration_type(r, f, t, seen, depth);
   }
   if (t->kind == TYPE_PROMISE) {
     if (!t->element) {
@@ -613,57 +876,20 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
   }
   if (t->kind == ZX_ARRAY) {
     if (t->syntax && t->syntax->kind == N_TYPE_TUPLE) {
-      int positional = 1;
       size_t positions = 0;
       for (Node *item = t->syntax->items; item; item = item->next) {
-        positional &= item->kind != N_TYPE_TUPLE_ITEM;
         positions++;
       }
-      if (positional) {
-        uint32_t mark = r->pending_count;
-        emit(r, ZX_TYPE_TUPLE);
-        emit(r, (uint32_t)positions);
-        for (Node *item = t->syntax->items; item; item = item->next) {
-          emit(r, describe(r, f, item->type, seen, depth));
-        }
-        return intern_at(r, mark);
-      }
-      /* Keep the existing array view for tuple forms with unsupported flags. */
-      size_t count = 0;
-      for (Node *item = t->syntax->items; item; item = item->next) {
-        count++;
-      }
-      if (!count) {
-        return scalar(r, ZX_TYPE_UNKNOWN);
-      }
-      Type **items = grow(NULL, count, sizeof *items);
-      size_t i = 0;
-      for (Node *item = t->syntax->items; item; item = item->next) {
-        items[i++] = item->type;
-      }
-      uint32_t element;
-      if (count == 1) {
-        element = describe(r, f, items[0], seen, depth);
-      } else {
-        uint32_t mark = r->pending_count;
-        emit(r, ZX_TYPE_UNION);
-        emit(r, (uint32_t)count);
-        for (i = 0; i < count; i++) {
-          emit(r, describe(r, f, items[i], seen, depth));
-        }
-        element = intern_at(r, mark);
-      }
-      free(items);
       uint32_t mark = r->pending_count;
-      emit(r, ZX_TYPE_ARRAY);
-      emit(r, element);
+      emit(r, ZX_TYPE_TUPLE);
+      emit(r, (uint32_t)positions);
+      for (Node *item = t->syntax->items; item; item = item->next) {
+        emit(r, position_record(r, f, item, seen, depth));
+      }
       return intern_at(r, mark);
     }
     /* Array augmentation fields (`Array<T> & {...}`) have no vocabulary. */
-    uint32_t mark = r->pending_count;
-    emit(r, ZX_TYPE_ARRAY);
-    emit(r, describe(r, f, t->element, seen, depth));
-    return intern_at(r, mark);
+    return array_record(r, describe(r, f, t->element, seen, depth));
   }
   if (t->kind == ZX_OBJECT) {
     return object_record(r, f, t, seen, depth, UINT32_MAX);
@@ -680,7 +906,8 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
     return object_record(r, f, &record, seen, depth, construct);
   }
   if (t->kind == ZX_VOID && t->name) {
-    return scalar(r, ZX_VOID);
+    /* `undefined` is a value a caller may keep; `void` is a result to ignore. */
+    return scalar(r, ZX_TYPE_UNDEFINED);
   }
   if (t->kind <= ZX_PROMISE) {
     return scalar(r, (uint32_t)t->kind);
@@ -1047,7 +1274,7 @@ static uint32_t type_recorded(TypeRecorder *r, const char *name) {
   for (uint32_t at = r->first_word, next = 1; next && at < r->p->descriptor_words;
        at = next) {
     uint32_t tag = r->p->descriptors[at] & TYPE_RECORD_TAG_MASK;
-    if ((tag == ZX_TYPE_OBJECT || tag == ZX_TYPE_ALIAS) &&
+    if ((tag == ZX_TYPE_OBJECT || tag == ZX_TYPE_ALIAS || tag == ZX_TYPE_TEMPLATE) &&
         r->p->descriptors[at + 1] == text) {
       return at;
     }
@@ -1069,6 +1296,46 @@ static uint32_t record_type(TypeRecorder *r, const char *name, Type *t) {
     }
   }
   return at;
+}
+
+static void add_type(uint32_t **types, uint32_t *count, uint32_t *capacity,
+                     uint32_t at) {
+  if (*count == *capacity) {
+    *capacity = *capacity ? *capacity * 2 : 16;
+    *types = grow(*types, *capacity, sizeof **types);
+  }
+  (*types)[(*count)++] = at;
+}
+
+/* A generic interface or alias, written out once over its own parameters. */
+static uint32_t template_type(TypeRecorder *r, Frontend *f, Symbol *s,
+                              Symbol *original) {
+  uint32_t at = type_recorded(r, s->name);
+  if (at != UINT32_MAX) {
+    return at;
+  }
+  Node *decl = original->declaration;
+  Type *body = frontend_symbol_type(f, original);
+  Scope *bound = frontend_scope(f, original->scope, decl);
+  frontend_declare_type_parameters(f, bound, decl);
+  Type *seen[TYPE_RECORD_MAX_DEPTH];
+  ParameterScope scope = {decl->type_parameters, r->parameters};
+  r->parameters = &scope;
+  uint32_t generics[TYPE_GENERICS];
+  size_t count = type_generics(r, f, bound, decl->type_parameters, seen, 0, generics);
+  uint32_t described = depends_on_argument(r, decl->annotation)
+                           ? scalar(r, ZX_TYPE_UNKNOWN)
+                           : describe(r, f, body, seen, 0);
+  r->parameters = scope.parent;
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_TEMPLATE);
+  emit(r, frontend_name(f, s->name));
+  emit(r, (uint32_t)count);
+  for (size_t i = 0; i < count; i++) {
+    emit(r, generics[i]);
+  }
+  emit(r, described);
+  return intern_at(r, mark);
 }
 
 uint32_t *type_records_types(TypeRecorder *r, Frontend *f, SourceModule *m,
@@ -1096,7 +1363,9 @@ uint32_t *type_records_types(TypeRecorder *r, Frontend *f, SourceModule *m,
       } else if (s->is_type == 1) {
         Symbol *original = frontend_resolve(s);
         Node *decl = original->declaration;
-        if (!decl->type_parameters && original->scope) {
+        if (decl->type_parameters && original->scope) {
+          add_type(&types, count, &capacity, template_type(r, f, s, original));
+        } else if (original->scope) {
           Node use = {.kind = N_TYPE_NAME,
                       .source = decl->source,
                       .start = decl->start,
@@ -1105,11 +1374,7 @@ uint32_t *type_records_types(TypeRecorder *r, Frontend *f, SourceModule *m,
         }
       }
       if (t) {
-        if (*count == capacity) {
-          capacity = capacity ? capacity * 2 : 16;
-          types = grow(types, capacity, sizeof *types);
-        }
-        types[(*count)++] = record_type(r, s->name, t);
+        add_type(&types, count, &capacity, record_type(r, s->name, t));
       }
     }
   }
@@ -1305,20 +1570,9 @@ static size_t decl_generics(DeclParser *d, Node *parameters, uint32_t *generics)
       zx_error("declared type text has too many type parameters");
     }
     uint32_t at = parameter_record(d->r, d->f, p->text);
-    if (p->annotation || p->a) {
-      uint32_t mark = d->r->pending_count;
-      emit(d->r, ZX_TYPE_VARIABLE);
-      emit(d->r, at);
-      emit(d->r, (p->annotation ? ZX_TYPE_VARIABLE_CONSTRAINT : 0u) |
-                     (p->a ? ZX_TYPE_VARIABLE_DEFAULT : 0u));
-      if (p->annotation) {
-        emit(d->r, decl_type(d, p->annotation));
-      }
-      if (p->a) {
-        emit(d->r, decl_type(d, p->a));
-      }
-      at = intern_at(d->r, mark);
-    }
+    at = variable_record(d->r, at,
+                         p->annotation ? decl_type(d, p->annotation) : UINT32_MAX,
+                         p->a ? decl_type(d, p->a) : UINT32_MAX);
     generics[count++] = at;
   }
   return count;
@@ -1648,32 +1902,21 @@ static uint32_t decl_members(DeclParser *d, Node *n, uint32_t tag) {
 
 static uint32_t decl_tuple(DeclParser *d, Node *n) {
   size_t count = 0;
-  int positional = 1;
   for (Node *item = n->items; item; item = item->next) {
-    positional &= item->kind != N_TYPE_TUPLE_ITEM;
     count++;
   }
-  uint32_t *types = malloc((count ? count : 1) * sizeof *types);
-  if (!types) {
-    zx_error("out of memory");
-  }
+  uint32_t *types = grow(NULL, count + 1, sizeof *types);
   size_t i = 0;
   for (Node *item = n->items; item; item = item->next, i++) {
-    types[i] = decl_type(d, item->kind == N_TYPE_TUPLE_ITEM ? item->a : item);
-    if (item->kind == N_TYPE_TUPLE_ITEM && (item->flags & F_REST)) {
-      types[i] = writable_record(d->r, types[i]);
-      types[i] = d->r->p->descriptors[types[i]] == ZX_TYPE_ARRAY
-                     ? d->r->p->descriptors[types[i] + 1]
-                     : scalar(d->r, ZX_TYPE_UNKNOWN);
+    if (item->kind != N_TYPE_TUPLE_ITEM) {
+      types[i] = decl_type(d, item);
+      continue;
     }
+    types[i] =
+        note_record(d->r, decl_type(d, item->a),
+                    item->flags & F_REST ? ZX_TYPE_NOTE_REST : ZX_TYPE_NOTE_OPTIONAL);
   }
-  /* Optional and variadic positions have no record; read them as a list. */
-  uint32_t at =
-      positional
-          ? decl_list(d, ZX_TYPE_TUPLE, NULL, types, count)
-          : decl_array(d->r, ZX_TYPE_ARRAY,
-                       count == 1 ? types[0]
-                                  : decl_list(d, ZX_TYPE_UNION, NULL, types, count));
+  uint32_t at = decl_list(d, ZX_TYPE_TUPLE, NULL, types, count);
   free(types);
   return at;
 }
@@ -3444,7 +3687,16 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     Node *tuple = read_node(r, N_TYPE_TUPLE);
     Node **tail = &tuple->items;
     for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
-      *tail = read_item(r, p->descriptors[at + 2 + k]);
+      unsigned kinds = 0;
+      uint32_t inner = type_views_position(p, p->descriptors[at + 2 + k], &kinds, NULL);
+      Node *item = read_item(r, inner);
+      if (kinds) {
+        *tail = read_node(r, N_TYPE_TUPLE_ITEM);
+        (*tail)->flags = kinds & (1u << ZX_TYPE_NOTE_REST) ? F_REST : F_OPTIONAL;
+        (*tail)->a = item;
+      } else {
+        *tail = item;
+      }
       tail = &(*tail)->next;
     }
     t = read_syntax(r, tuple);
@@ -3485,7 +3737,7 @@ static Type *read_type(TypeViews *r, uint32_t at) {
       bytes->text = "Uint8Array";
       t = frontend_type(r->f, r->f->builtins, bytes);
     } else if (kind == ZX_TYPE_UNDEFINED) {
-      t = frontend_primitive(r->f, ZX_VOID);
+      t = frontend_undefined(r->f);
     } else if (kind == ZX_TYPE_TOP) {
       t = frontend_primitive(r->f, TYPE_UNKNOWN);
     } else if (kind == ZX_PROMISE) {

@@ -1143,15 +1143,18 @@ static void import_instance_type(Frontend *f, SourceModule *m, SourceModule *dep
 static void import_namespace_types(Frontend *f, SourceModule *m,
                                    SourceModule *dependency, Node *binding) {
   size_t prefix = strlen(binding->text);
-  for (Symbol *s = dependency->scope->symbols; s; s = s->next) {
-    if (s->is_type != 1 || strncmp(s->name, binding->text, prefix) ||
-        s->name[prefix] != '.') {
-      continue;
+  Scope *scopes[] = {dependency->scope, dependency->type_exports};
+  for (size_t i = 0; i < 2; i++) {
+    for (Symbol *s = scopes[i] ? scopes[i]->symbols : NULL; s; s = s->next) {
+      if (s->is_type != 1 || strncmp(s->name, binding->text, prefix) ||
+          s->name[prefix] != '.') {
+        continue;
+      }
+      size_t size = strlen(binding->a->text) + strlen(s->name + prefix) + 1;
+      char *name = source_alloc(&f->arena, size);
+      snprintf(name, size, "%s%s", binding->a->text, s->name + prefix);
+      import_type_alias(f, m, binding, name, s);
     }
-    size_t size = strlen(binding->a->text) + strlen(s->name + prefix) + 1;
-    char *name = source_alloc(&f->arena, size);
-    snprintf(name, size, "%s%s", binding->a->text, s->name + prefix);
-    import_type_alias(f, m, binding, name, s);
   }
 }
 

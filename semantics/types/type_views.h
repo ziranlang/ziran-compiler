@@ -43,6 +43,11 @@ enum { TYPE_VIEWS_INDEX = 1, TYPE_VIEWS_SYMBOL = 2 };
 
 int type_views_bracket(const char *name);
 
+/* The type at tuple position AT. KINDS gets a bit for each kind of note on it that
+   says how the position is filled, LABEL the text of its name, if it has one. */
+uint32_t type_views_position(const ZxProgram *, uint32_t at, unsigned *kinds,
+                             uint32_t *label);
+
 /* Those of the COUNT named TYPES that no exported value leads to, directly or
    through another one. Freed by the caller. */
 uint32_t *type_views_unreached(ZxRuntime *, const uint32_t *types, uint32_t *count);

@@ -111,6 +111,21 @@ static void check_type_name(const char *text) {
   }
 }
 
+uint32_t type_views_position(const ZxProgram *p, uint32_t at, unsigned *kinds,
+                             uint32_t *label) {
+  while (p->descriptors[at] == ZX_TYPE_NOTE &&
+         p->descriptors[at + 2] != ZX_TYPE_NOTE_READONLY) {
+    uint32_t kind = p->descriptors[at + 2];
+    if (kind == ZX_TYPE_NOTE_OPTIONAL || kind == ZX_TYPE_NOTE_REST) {
+      *kinds |= 1u << kind;
+    } else if (kind == ZX_TYPE_NOTE_LABEL && label) {
+      *label = p->descriptors[at + 3];
+    }
+    at = p->descriptors[at + 1];
+  }
+  return at;
+}
+
 int type_views_bracket(const char *text) {
   size_t length = strlen(text);
   if (length < 3 || *text != '[' || text[length - 1] != ']') {
@@ -179,29 +194,55 @@ uint32_t *type_views_names(ZxProgram *p, const uint32_t *own, uint32_t count) {
 }
 
 int type_views_builtin(const char *name) {
-  static const char *const names[] = {"Array",         "AsyncGenerator",
-                                      "AsyncIterable", "AsyncIterableIterator",
-                                      "AsyncIterator", "Awaited",
-                                      "BigInt64Array", "BigUint64Array",
-                                      "Date",          "Error",
-                                      "Exclude",       "Extract",
-                                      "Float32Array",  "Float64Array",
-                                      "Function",      "Generator",
-                                      "InstanceType",  "Int16Array",
-                                      "Int32Array",    "Int8Array",
-                                      "Iterable",      "IterableIterator",
-                                      "Iterator",      "IteratorResult",
-                                      "Map",           "NonNullable",
-                                      "Omit",          "Parameters",
-                                      "Partial",       "Pick",
-                                      "Promise",       "PromiseLike",
-                                      "Readonly",      "ReadonlyArray",
-                                      "ReadonlyMap",   "ReadonlySet",
-                                      "Record",        "RegExp",
-                                      "Required",      "ReturnType",
-                                      "Set",           "Uint16Array",
-                                      "Uint32Array",   "Uint8ClampedArray",
-                                      "WeakMap",       "WeakRef",
+  static const char *const names[] = {"Array",
+                                      "ArrayBuffer",
+                                      "AsyncGenerator",
+                                      "AsyncIterable",
+                                      "AsyncIterableIterator",
+                                      "AsyncIterator",
+                                      "Awaited",
+                                      "BigInt64Array",
+                                      "BigUint64Array",
+                                      "DataView",
+                                      "Date",
+                                      "Error",
+                                      "Exclude",
+                                      "Extract",
+                                      "Float32Array",
+                                      "Float64Array",
+                                      "Function",
+                                      "Generator",
+                                      "InstanceType",
+                                      "Int16Array",
+                                      "Int32Array",
+                                      "Int8Array",
+                                      "Iterable",
+                                      "IterableIterator",
+                                      "Iterator",
+                                      "IteratorResult",
+                                      "Map",
+                                      "NonNullable",
+                                      "Omit",
+                                      "Parameters",
+                                      "Partial",
+                                      "Pick",
+                                      "Promise",
+                                      "PromiseLike",
+                                      "Readonly",
+                                      "ReadonlyArray",
+                                      "ReadonlyMap",
+                                      "ReadonlySet",
+                                      "Record",
+                                      "RegExp",
+                                      "Required",
+                                      "ReturnType",
+                                      "Set",
+                                      "SharedArrayBuffer",
+                                      "Uint16Array",
+                                      "Uint32Array",
+                                      "Uint8ClampedArray",
+                                      "WeakMap",
+                                      "WeakRef",
                                       "WeakSet"};
   static const char *const host[] = {"ClickEvent",   "Element",   "FormEvent",
                                      "ImageHandle",  "KeyEvent",  "PinchEvent",
@@ -290,8 +331,11 @@ static void collect(Views *v, uint32_t at, int nested) {
     v->awaitable |= kind == 11;
     return;
   }
-  case ZX_TYPE_ARRAY:
   case ZX_TYPE_NOTE:
+    v->any |= p->descriptors[at + 2] != ZX_TYPE_NOTE_READONLY;
+    collect(v, p->descriptors[at + 1], 1);
+    return;
+  case ZX_TYPE_ARRAY:
     collect(v, p->descriptors[at + 1], 1);
     return;
   case ZX_TYPE_PROMISE:
@@ -553,6 +597,30 @@ static void ts_operand(Views *v, uint32_t at, int unions, FILE *out) {
   }
 }
 
+/* One position of a tuple: `T`, `T?`, `...T[]`, `name: T` or `name?: T`. */
+static void ts_position(Views *v, uint32_t at, FILE *out) {
+  unsigned kinds = 0;
+  uint32_t label = UINT32_MAX;
+  uint32_t type = type_views_position(v->p, at, &kinds, &label);
+  int rest = !!(kinds & (1u << ZX_TYPE_NOTE_REST));
+  int optional = !rest && (kinds & (1u << ZX_TYPE_NOTE_OPTIONAL));
+  if (rest) {
+    fputs("...", out);
+  }
+  if (label != UINT32_MAX) {
+    char *text = view_text(v, label);
+    fprintf(out, optional ? "%s?: " : "%s: ", text);
+    free(text);
+    optional = 0;
+  }
+  if (optional) {
+    ts_operand(v, type, 1, out);
+    fputc('?', out);
+  } else {
+    ts_type(v, type, out);
+  }
+}
+
 static int ascii(const char *text) {
   while (*text && (unsigned char)*text < 0x80) {
     text++;
@@ -687,7 +755,7 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
       if (k) {
         fputs(", ", out);
       }
-      ts_type(v, p->descriptors[at + 2 + k], out);
+      ts_position(v, p->descriptors[at + 2 + k], out);
     }
     fputc(']', out);
     return;
@@ -893,15 +961,31 @@ static void ts_reserved(Views *v, const char *local, uint32_t name, int odd,
   fputs(" };\n", out);
 }
 
+/* Starts the declaration of a type. A name such as Color.Red is declared inside a
+   namespace that holds nothing but types, which may share the name of a value. */
+static void ts_open(const char *keyword, const char *name, FILE *out) {
+  const char *dot = strrchr(name, '.');
+  if (dot) {
+    fprintf(out, "export declare namespace %.*s { ", (int)(dot - name), name);
+  }
+  fprintf(out, "export %s %s", keyword, dot ? dot + 1 : name);
+}
+
+static void ts_close(const char *name, FILE *out) {
+  fputs(strchr(name, '.') ? " }\n" : "\n", out);
+}
+
 /* The declaration of a generic type. */
 static void ts_template(Views *v, uint32_t at, FILE *out) {
   uint32_t count = v->p->descriptors[at + 2];
-  fputs("export type ", out);
-  ts_name(v, v->p->descriptors[at + 1], out);
+  char *name = view_text(v, v->p->descriptors[at + 1]);
+  ts_open("type", name, out);
   ts_generics(v, at + 3, count, out);
   fputs(" = ", out);
   ts_type(v, v->p->descriptors[at + 3 + count], out);
-  fputs(";\n", out);
+  fputc(';', out);
+  ts_close(name, out);
+  free(name);
 }
 
 void type_views_ts_template(ZxRuntime *runtime, uint32_t template,
@@ -953,16 +1037,19 @@ void type_views_ts_roots(ZxRuntime *runtime, FILE *out, const uint32_t *roots,
   for (uint32_t i = 0; i < v.count; i++) {
     check_type_name(v.records[i].name);
     if (v.records[i].tag == ZX_TYPE_ALIAS) {
-      fprintf(out, "export type %s = ", v.records[i].name);
+      ts_open("type", v.records[i].name, out);
+      fputs(" = ", out);
       ts_type(&v, p->descriptors[v.records[i].at + 2], out);
-      fputs(";\n", out);
+      fputc(';', out);
+      ts_close(v.records[i].name, out);
       continue;
     }
     if (v.records[i].tag == ZX_TYPE_TEMPLATE) {
       ts_template(&v, v.records[i].at, out);
       continue;
     }
-    fprintf(out, "export interface %s {\n", v.records[i].name);
+    ts_open("interface", v.records[i].name, out);
+    fputs(" {\n", out);
     uint32_t at = v.records[i].at;
     for (uint32_t k = 0, count = p->descriptors[at + 2], at2 = at + 3; k < count;
          k++, at2 += 3) {
@@ -975,13 +1062,16 @@ void type_views_ts_roots(ZxRuntime *runtime, FILE *out, const uint32_t *roots,
       }
       fputs(";\n", out);
     }
-    fputs("}\n", out);
+    fputc('}', out);
+    ts_close(v.records[i].name, out);
   }
   for (uint32_t i = 0; i < v.ref_count; i++) {
     if (!find_record(&v, v.refs[i])) {
       char *name = view_text(&v, v.refs[i]);
       check_type_name(name);
-      fprintf(out, "export type %s = unknown;\n", name);
+      ts_open("type", name, out);
+      fputs(" = unknown;", out);
+      ts_close(name, out);
       free(name);
     }
   }
@@ -1194,6 +1284,14 @@ static void py_type(Views *v, uint32_t at, FILE *out) {
     fprintf(out, "_Overload%u", at);
     return;
   case ZX_TYPE_TUPLE:
+    for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
+      unsigned kinds = 0;
+      type_views_position(p, p->descriptors[at + 2 + k], &kinds, NULL);
+      if (kinds) {
+        fputs("tuple[Any, ...]", out); /* Python has no optional positions. */
+        return;
+      }
+    }
     fputs("tuple[", out);
     if (!p->descriptors[at + 1]) {
       fputs("()", out);

@@ -4783,7 +4783,7 @@ Type *check_expression(Check *c, Node *n, Type *expected) {
     t = expected;
   }
   if (n && (n->kind == N_GET || n->kind == N_INDEX || n->kind == N_CALL) &&
-      check_optional_descent(n)) {
+      t->kind != TYPE_ANY && check_optional_descent(n)) {
     t = check_union(c->frontend, t, frontend_undefined(c->frontend));
     n->type = t;
   }
@@ -5066,7 +5066,8 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
   if (n->scope) {
     c->scope = n->scope;
   }
-  Type *t = check_known(c, n);
+  /* `value!` is the same location as `value`, but its type is narrower. */
+  Type *t = n->kind == N_NON_NULL ? NULL : check_known(c, n);
   if (t) {
     if (n->kind == N_NAME && n->symbol) {
       Type *declared =
@@ -5281,7 +5282,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     int context_only = expected && expected == c->context_only;
     Node *excess = NULL;
     int conflict = 0;
-    int has_spread = 0;
+    int has_spread = 0, dynamic = 0;
     for (Node *entry = n->items; entry; entry = entry->next) {
       has_spread |= !!(entry->flags & F_SPREAD);
     }
@@ -5307,6 +5308,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         if (frontend_kind(spread) != ZX_OBJECT) {
           p->flags |= F_OPTIONAL;
         }
+        dynamic |= spread->kind == TYPE_ANY;
         t = check_object_spread(c, n, p, t, spread);
         continue;
       }
@@ -5440,6 +5442,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     if (excess && !conflict) {
       source_diagnostic(excess->source, excess->start,
                         "TS2353: unknown property %s in object literal", excess->text);
+    }
+    if (dynamic && !context) {
+      t = primitive(c, TYPE_ANY); /* The spread may have added any member. */
     }
     break;
   }

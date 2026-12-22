@@ -5839,7 +5839,7 @@ Type *frontend_infer(Frontend *f, Scope *scope, Node *n) {
   }
   Type *t = infer_part(f, scope, n);
   if (n && (n->kind == N_GET || n->kind == N_INDEX || n->kind == N_CALL) &&
-      check_optional_descent(n)) {
+      t->kind != TYPE_ANY && check_optional_descent(n)) {
     t = n->type = check_union(f, t, frontend_undefined(f));
   }
   return t;
