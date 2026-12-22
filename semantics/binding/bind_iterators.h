@@ -87,6 +87,27 @@ static int names_collection_method(Node *n) {
            literal_member(n, "prototype")));
 }
 
+/* A text method of a number whose operand may need conversion first, which a
+ * number literal never does, or the object that holds these methods. */
+static int converts_number_operand(Node *n) {
+  static const char *const names[] = {"toFixed", "toExponential", "toPrecision",
+                                      "toString"};
+  if (n->kind == N_GET || n->kind == N_INDEX) {
+    Node *owner = frontend_reference(n->a);
+    return literal_member(n, "prototype") && owner->kind == N_NAME &&
+           !strcmp(owner->text, "Number");
+  }
+  if (n->kind != N_CALL || !n->items || n->items->kind == N_NUMBER) {
+    return 0;
+  }
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if (literal_member(n->a, names[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* The operand that N reads to its end or steps itself, so that no method of the
  * iterator can be called on it. */
 static Node *iterated_operand(Node *n) {

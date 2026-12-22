@@ -381,7 +381,8 @@ typedef struct SourceInitializer {
   uint32_t function, first, end, slot;
   struct SourceInitializer *next;
   /* With slot UINT32_MAX, this private data is needed only by this body.
-   * Several records can name the same range, with any live user keeping it. */
+   * Several records can name the same range, with any live user keeping it.
+   * UINT32_MAX here too marks a range that nothing has asked for yet. */
   uint32_t demanded_function;
 } SourceInitializer;
 
@@ -416,12 +417,13 @@ struct SourceModule {
   int needs_javascript_reflect;
   int needs_javascript_proxy;
   int needs_javascript_promise;
-  int needs_javascript_primitive; /* Boolean, Symbol and BigInt methods. */
-  int needs_javascript_function;  /* Function.prototype methods. */
+  int needs_javascript_primitive;   /* Boolean, Symbol and BigInt methods. */
+  int needs_javascript_function;    /* Function.prototype methods. */
   int needs_javascript_array_async; /* Array.fromAsync */
   int needs_javascript_disposable, needs_javascript_async_disposable;
   int needs_javascript_iterator;
   int needs_javascript_collections;
+  int needs_javascript_number;
   unsigned iterators; /* ITERATORS_KEPT and ITERATOR_METHODS */
   Node *iterated;     /* The operand whose reader binding just reached. */
   int needs_javascript_temporal;
@@ -457,6 +459,9 @@ struct SourceModule {
   SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *javascript_iterator;
   SourceModule *javascript_collections;
+  SourceModule *javascript_number;
+  /* Start code that supplies a method's function for unusual operands. */
+  struct SourceMethodRange *method_ranges;
   SourceModule *javascript_date;
   SourceModule *javascript_temporal;
   SourceModule *next;
@@ -525,7 +530,8 @@ struct Frontend {
   struct ClassIndexResolution *class_indexes;
   struct ReturnInference *inferring_returns;
   SourceModule *modules, *tail, *entry;
-  unsigned iterators; /* The flags of every module bound so far. */
+  unsigned iterators;  /* The flags of every module bound so far. */
+  int dynamic_methods; /* Some call computes the name of a plain value's method. */
   char *entry_dir;
   SourceAsset *assets;
   struct FrontendStringPool *string_pool;

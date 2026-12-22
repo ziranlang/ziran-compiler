@@ -4,6 +4,7 @@
 #include "../../zx/opcodes.h"
 #include "../../zx/ops01.h"
 #include "../core/frontend.h"
+#include "../core/methods.h"
 #include "../driver/web/resource_mime.h"
 #include "../frontends/lua/lua.h"
 #include "../frontends/typescript/namespace.h"
@@ -367,7 +368,10 @@ static void property_write(Function *f, uint32_t object, uint32_t key, uint32_t 
   output(f)->code[done].args[0] = output(f)->length;
 }
 
+static void note_member(Function *, Node *);
+
 static uint32_t member_read(Function *f, Node *member, uint32_t receiver) {
+  note_member(f, member);
   uint32_t key =
       member->kind == N_GET ? string(f, member->text) : expression(f, member->b);
   Node *lookup = private_lookup(member);
@@ -525,6 +529,105 @@ static uint32_t library_export(Function *f, SourceModule *library, const char *n
 /* An export of the module that gives awaitables ECMAScript's promise behavior. */
 static uint32_t promise_export(Function *f, const char *name) {
   return library_export(f, f->module->javascript_promise, name);
+}
+
+typedef struct SourceMethodRange {
+  uint32_t first, end;
+} SourceMethodRange;
+
+/* Keeps a range of the module's start code when FUNCTION is live. */
+static void demand_range(Function *f, SourceMethodRange range, uint32_t function) {
+  SourceInitializer *span = source_alloc(&f->frontend->arena, sizeof *span);
+  *span = (SourceInitializer){
+      .function = f->frontend->runtime->program.modules[f->module->index].init,
+      .first = range.first,
+      .end = range.end,
+      .slot = UINT32_MAX,
+      .demanded_function = function,
+      .next = f->module->initializers};
+  f->module->initializers = span;
+}
+
+/* A range of start code for each method whose operands may need conversion. The
+ * linker drops those that no call in live code asks for. */
+static void install_number_methods(Function *f, SourceModule *library) {
+  SourceMethodRange *ranges =
+      source_alloc(&f->frontend->arena, (SOURCE_METHOD_COUNT + 1) * sizeof *ranges);
+  ranges[0].first = output(f)->length;
+  TEMP(f, CALL, library_export(f, library, "installNumber"),
+       TEMP(f, BUILTIN, ZX_BUILTIN_NUMBER));
+  ranges[0].end = output(f)->length;
+  demand_range(f, ranges[0], UINT32_MAX);
+  for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
+    const SourceMethod *method = &source_methods[i];
+    if (!method->export) {
+      continue;
+    }
+    ranges[i + 1].first = output(f)->length;
+    TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_METHOD_DEFINE), number(f, method->core),
+         string(f, method->name), number(f, method->length),
+         library_export(f, library, method->export));
+    ranges[i + 1].end = output(f)->length;
+    demand_range(f, ranges[i + 1], UINT32_MAX);
+  }
+  f->module->method_ranges = ranges;
+}
+
+/* An object can wrap a number, but most toString methods of objects do not. */
+static int may_be_number(Type *type, const char *method) {
+  int kind = type ? frontend_kind(type) : TYPE_ANY;
+  return kind == ZX_OBJECT ? *method && strcmp(method, "toString")
+                           : kind != ZX_STRING && kind != ZX_BOOLEAN &&
+                                 kind != ZX_ARRAY && kind != ZX_FUNCTION;
+}
+
+/* Keeps the conversion function of the method NAME, or of every one. */
+static void demand_methods(Function *f, const char *name) {
+  SourceMethodRange *ranges = f->module->method_ranges;
+  for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
+    if (source_methods[i].export && (!name || !strcmp(source_methods[i].name, name))) {
+      demand_range(f, ranges[0], f->index);
+      demand_range(f, ranges[i + 1], f->index);
+    }
+  }
+}
+
+static const char *member_name(const Node *member) {
+  return member->kind == N_GET                                    ? member->text
+         : member->kind == N_INDEX && member->b->kind == N_STRING ? member->b->text
+                                                                  : NULL;
+}
+
+/* Notes a method call. The engine's core takes numbers; only another operand
+ * needs the function of ziran/javascript/number-methods. */
+static void note_method(Function *f, Node *call) {
+  Node *operand = call->items;
+  const char *name = call->a ? member_name(call->a) : NULL;
+  if (!f->module->method_ranges || !operand || !name) {
+    return;
+  }
+  if (!(operand->flags & F_SPREAD)) {
+    Type *type = frontend_infer(f->frontend, operand->scope, operand);
+    int kind = frontend_kind(type);
+    if (type && (kind == ZX_NUMBER || kind == ZX_VOID)) {
+      return;
+    }
+  }
+  if (may_be_number(frontend_infer(f->frontend, call->a->a->scope, call->a->a), name)) {
+    demand_methods(f, name);
+  }
+}
+
+/* Notes a member read that can give a number's method under a computed name. */
+static void note_member(Function *f, Node *member) {
+  if (member_name(member)) {
+    return;
+  }
+  Type *key = frontend_infer(f->frontend, member->b->scope, member->b);
+  if ((!key || (key->kind != TYPE_SYMBOL && frontend_kind(key) != ZX_NUMBER)) &&
+      may_be_number(frontend_infer(f->frontend, member->a->scope, member->a), "")) {
+    f->frontend->dynamic_methods = 1;
+  }
 }
 
 static void install_iterator(Function *f, SourceModule *library) {
@@ -744,6 +847,7 @@ static uint32_t chain_call(Function *f, Node *original, Chain *chain) {
     call.flags &= ~F_OPTIONAL;
     return expression(f, &call);
   }
+  note_method(f, n);
   int method = n->a->kind == N_GET && builtin_method(f, n);
   int spreads = 0;
   for (Node *a = n->items; a; a = a->next) {
@@ -2578,6 +2682,9 @@ static uint32_t expression(Function *f, Node *n) {
     return TEMP(f, GET, expression(f, n->a), string(f, "prototype"));
   }
   if (built == ZX_BUILTIN_PROTOTYPE) {
+    if (f->module->method_ranges && !strcmp(n->a->text, "Number")) {
+      demand_methods(f, NULL);
+    }
     uint32_t get = TEMP(f, BUILTIN, built), key = string(f, n->a->text);
     return TEMP(f, CALL, get, key);
   }
@@ -2999,6 +3106,7 @@ static uint32_t expression(Function *f, Node *n) {
         (id == FRONTEND_DATE_PARSE || id == FRONTEND_DATE_UTC)) {
       return call_member(f, n, date_constructor(f), NULL);
     }
+    note_method(f, n);
     int method = id < 0 && n->a->kind == N_GET && builtin_method(f, n);
     if (id < 0 && !method && !(n->flags & F_CONSTRUCT) &&
         (n->a->kind == N_GET || n->a->kind == N_INDEX) && needs_receiver(f, n)) {
@@ -4281,7 +4389,8 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
     uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
     uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
-    TEMP(&f, CALL, function, booleans, symbols_proto, bigints, own, number, primitive, tag);
+    TEMP(&f, CALL, function, booleans, symbols_proto, bigints, own, number, primitive,
+         tag);
   }
   if (module->javascript_function) {
     SourceModule *library = module->javascript_function;
@@ -4394,6 +4503,9 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_iterator) {
     install_iterator(&f, module->javascript_iterator);
+  }
+  if (module->javascript_number) {
+    install_number_methods(&f, module->javascript_number);
   }
   if (module->javascript_collections) {
     install_collections(&f, module->javascript_collections);

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The linker names the number methods a program can reach; other operands link a small language function. A class can extend `Number`.
 - Array patterns read every value that is not known to be an array through its iterator and close it; generators accept patterns in declarations and `catch`.
 - Errors in C name the right line, also inside macros.
 - Native code reads and writes C memory directly in every function.
