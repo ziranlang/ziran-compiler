@@ -161,13 +161,15 @@ static const char missing_method_source[] =
 
 static const char builtin_kind_source[] =
     "function $builtinKind(x) {\n"
-    "  if (x?.$type) return x.$buffer ? (x.$view ? 'memoryview' : 'bytearray') : "
-    "undefined;\n"
+    "  if (x?.$type) return x.$buffer ? (x.$view ? 'memoryview' : 'bytearray') :\n"
+    "    $isFloat(x) ? 'float' : undefined;\n"
     "  if (Array.isArray(x)) return x.$tuple ? 'tuple' : 'list';\n"
     "  if (x instanceof Map) return 'dict';\n"
     "  if (x instanceof Set) return 'set';\n"
     "  if (x instanceof Uint8Array) return 'bytes';\n"
-    "  return typeof x === 'string' ? 'str' : undefined;\n"
+    "  if (typeof x === 'string') return 'str';\n"
+    "  if (typeof x === 'boolean') return 'int';\n"
+    "  return $numericValue(x) ? ($isFloat(x) ? 'float' : 'int') : undefined;\n"
     "}\n";
 
 static const char builtin_method_source[] =
@@ -181,7 +183,9 @@ static const char builtin_method_source[] =
     "    str: '" PY_STR_METHODS "',\n"
     "    bytes: '" PY_BYTES_METHODS "',\n"
     "    bytearray: '" PY_BYTEARRAY_METHODS "',\n"
-    "    memoryview: '" PY_MEMORYVIEW_METHODS "'\n"
+    "    memoryview: '" PY_MEMORYVIEW_METHODS "',\n"
+    "    int: '" PY_INT_METHODS "',\n"
+    "    float: '" PY_FLOAT_METHODS "'\n"
     "  })[kind].includes(' ' + name + ' ') ? kind : undefined;\n"
     "}\n";
 

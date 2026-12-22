@@ -9,7 +9,6 @@
 #include <string.h>
 #include "intrinsics.h"
 #include "tk.h"
-#include "compat.h"
 #include "selectors.h"
 
 typedef struct Tree {
@@ -54,6 +53,10 @@ typedef struct Python {
   /* The module imports or names a way to run code that could redirect
      standard output or rebind print. */
   int redirects;
+  /* A % whose left side may be a str. */
+  int uses_percent;
+  /* Text constants that name a method, for getattr. */
+  int names_text, names_format, names_number;
   Tree *derived_method;
   int module_annotations, uses_annotations, uses_type_params, lazy_type;
   size_t capacity;
@@ -1241,7 +1244,29 @@ static void collect(Python *p, Tree *n) {
 
 /* A global declaration can create a binding even if the only assignment is
  * inside a function. Reserve its module slot before lowering nested scopes. */
+/* NAMES has a space before and after every name. */
+static int listed(const char *names, const char *name) {
+  size_t length = strlen(name);
+  for (const char *at = strstr(names, name); at; at = strstr(at + 1, name)) {
+    if (at[-1] == ' ' && at[length] == ' ') {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void collect_globals(Python *p, Tree *n) {
+  if (is(n, "Constant") && is(field(n, "value"), "str")) {
+    const char *quoted = field(n, "value")->text;
+    size_t length = strlen(quoted);
+    char name[32];
+    if (length > 2 && length < sizeof name) {
+      snprintf(name, sizeof name, "%.*s", (int)length - 2, quoted + 1);
+      p->names_text |= listed(" " PY_UNICODE_METHODS, name);
+      p->names_format |= listed(" format format_map ", name);
+      p->names_number |= listed(PY_INT_METHODS, name) || listed(PY_FLOAT_METHODS, name);
+    }
+  }
   if ((is(n, "Attribute") && !strcmp(text(n, "attr"), "__type_params__")) ||
       (is(n, "Constant") && is(field(n, "value"), "str") &&
        !strcmp(field(n, "value")->text, "\"__type_params__\""))) {
@@ -1745,6 +1770,50 @@ static int literal_strings(Tree *arg) {
   return 1;
 }
 
+/* These methods link their library only when a program names them. */
+static const char *method_helper(const char *name) {
+  return !strcmp(name, "encode") || !strcmp(name, "decode")       ? "$codecMethod"
+         : !strcmp(name, "format") || !strcmp(name, "format_map") ? "$formatMethod"
+         : listed(" " PY_UNICODE_METHODS, name)                   ? "$textMethod"
+         : listed(PY_INT_METHODS, name) || listed(PY_FLOAT_METHODS, name)
+             ? "$numberMethod"
+             : "$method";
+}
+
+static const char *method_receivers(const char *name);
+
+/* A method read from a builtin type: str.strip, int.from_bytes. */
+static int type_method(Python *p, Tree *n) {
+  static const char *const functions[][3] = {
+      {"str", "maketrans", "$makeTrans"},
+      {"bytes", "maketrans", "$bytesMakeTrans"},
+      {"bytearray", "maketrans", "$bytesMakeTrans"},
+      {"int", "from_bytes", "$fromBytes"},
+      {"float", "fromhex", "$floatFromHex"}};
+  Tree *value = field(n, "value");
+  if (!is(value, "Name") || name_bound(p, text(value, "id"))) {
+    return 0;
+  }
+  const char *type = text(value, "id"), *name = text(n, "attr");
+  for (size_t i = 0; i < sizeof functions / sizeof *functions; i++) {
+    if (!strcmp(type, functions[i][0]) && !strcmp(name, functions[i][1])) {
+      emit(p, "%s", functions[i][2]);
+      return 1;
+    }
+  }
+  if (!strcmp(type, "frozenset")) {
+    type = "set";
+  }
+  char names[96];
+  const char *types = method_receivers(name);
+  snprintf(names, sizeof names, " %s ", types ? types : "");
+  if (!strcmp(type, "dict") || !listed(names, type)) {
+    return 0;
+  }
+  emit(p, "$typeMethod('%s','%s',%s)", type, name, method_helper(name));
+  return 1;
+}
+
 static void call(Python *p, Tree *n) {
   Tree *fn = field(n, "func"), *arg = field(n, "args");
   /* print of string literals, in a module that cannot redirect standard
@@ -1792,11 +1861,13 @@ static void call(Python *p, Tree *n) {
   if (run || boxed) {
     emit(p, "(await ");
   }
-  if (is(fn, "Attribute")) {
-    const char *attr = text(fn, "attr");
-    int codec = !strcmp(attr, "encode") || !strcmp(attr, "decode");
-    int tk = p->uses_tk && !codec;
-    emit(p, codec ? "$codecMethod(" : tk ? "$tkAttribute(" : "$method(");
+  if (is(fn, "Attribute") && type_method(p, fn)) {
+    emit(p, "(");
+    arguments(p, n, 0);
+  } else if (is(fn, "Attribute")) {
+    const char *attr = text(fn, "attr"), *helper = method_helper(attr);
+    int tk = p->uses_tk && !strcmp(helper, "$method");
+    emit(p, "%s(", tk ? "$tkAttribute" : helper);
     expr(p, field(fn, "value"));
     emit(p, ",\"%s\"", attr);
     if (tk) {
@@ -1993,19 +2064,16 @@ static const char *method_receivers(const char *name) {
                   {"str", PY_STR_METHODS},
                   {"bytes", PY_BYTES_METHODS},
                   {"bytearray", PY_BYTEARRAY_METHODS},
-                  {"memoryview", PY_MEMORYVIEW_METHODS}};
+                  {"memoryview", PY_MEMORYVIEW_METHODS},
+                  {"int", PY_INT_METHODS},
+                  {"float", PY_FLOAT_METHODS}};
 
   static char types[80];
   types[0] = '\0';
-  size_t length = strlen(name);
   for (size_t i = 0; i < sizeof builtins / sizeof *builtins; i++) {
-    for (const char *at = strstr(builtins[i].names, name); at;
-         at = strstr(at + 1, name)) {
-      if (at[-1] == ' ' && at[length] == ' ') {
-        snprintf(types + strlen(types), sizeof types - strlen(types), "%s%s",
-                 *types ? " " : "", builtins[i].type);
-        break;
-      }
+    if (listed(builtins[i].names, name)) {
+      snprintf(types + strlen(types), sizeof types - strlen(types), "%s%s",
+               *types ? " " : "", builtins[i].type);
     }
   }
   return *types ? types : NULL;
@@ -2033,6 +2101,34 @@ static void float_constant(Python *p, const char *text, int negative) {
     p->floats = constant;
   }
   emit(p, "$floatConst%u", constant->id);
+}
+
+/* An expression that cannot be a str: % on it is only the remainder. */
+static int not_text(Python *p, Tree *n) {
+  if (is(n, "Constant")) {
+    return !is(field(n, "value"), "str");
+  }
+  if (is(n, "UnaryOp") || is(n, "Compare")) {
+    return 1;
+  }
+  if (is(n, "BinOp")) {
+    Tree *op = field(n, "op");
+    if (is(op, "Add") || is(op, "Mult")) {
+      return not_text(p, field(n, "left")) && not_text(p, field(n, "right"));
+    }
+    return !is(op, "Mod") || not_text(p, field(n, "left"));
+  }
+  if (is(n, "Call") && is(field(n, "func"), "Name")) {
+    static const char *const numeric[] = {"abs", "float", "hash", "id",
+                                          "int", "len",   "ord",  "round"};
+    const char *name = text(field(n, "func"), "id");
+    for (size_t i = 0; i < sizeof numeric / sizeof *numeric; i++) {
+      if (!strcmp(name, numeric[i])) {
+        return !name_bound(p, name);
+      }
+    }
+  }
+  return 0;
 }
 
 static void expr(Python *p, Tree *n) {
@@ -2072,6 +2168,9 @@ static void expr(Python *p, Tree *n) {
       emit(p, "$typeOr(");
     } else {
       operator_call(p, operator_name(p, op), "$binary");
+      if (is(op, "Mod") && !not_text(p, field(n, "left"))) {
+        p->uses_percent = 1;
+      }
     }
     expr(p, field(n, "left"));
     emit(p, ",");
@@ -2144,11 +2243,15 @@ static void expr(Python *p, Tree *n) {
     /* A saved C callback can reach this scope through a parameter, even when
        the calling module is the only one that imports its provider. */
     const char *attr = text(n, "attr"), *types = method_receivers(attr);
-    if (types) {
-      int codec = !strcmp(attr, "encode") || !strcmp(attr, "decode");
+    if (type_method(p, n)) {
+    } else if (!p->uses_tk && listed(" real imag numerator denominator ", attr)) {
+      emit(p, "$numberAttribute(");
+      expr(p, value);
+      emit(p, ",'%s')", attr);
+    } else if (types) {
       emit(p, "$readAttribute(");
       expr(p, value);
-      emit(p, ",'%s','%s',%s%s)", attr, types, codec ? "$codecMethod" : "$method",
+      emit(p, ",'%s','%s',%s%s)", attr, types, method_helper(attr),
            p->uses_tk ? ",$tkAttribute" : "");
     } else {
       emit(p, p->uses_tk ? "$tkAttribute(" : "$zxAttribute(");
@@ -2248,10 +2351,20 @@ static void expr(Python *p, Tree *n) {
     list(p, field(n, "values"));
     emit(p, "].join('')");
   } else if (is(n, "FormattedValue")) {
-    emit(p, "$format(");
+    /* Fields without a specification need no formatter. */
+    Tree *spec = field(n, "format_spec");
+    int conversion = atoi(text(n, "conversion"));
+    emit(p, spec ? "$format(" : conversion < 0 ? "$formatPlain(" : "(");
+    emit(p, conversion == 'r'   ? "$repr("
+            : conversion == 's' ? "$str("
+            : conversion == 'a' ? "$py_ascii("
+                                : "(");
     expr(p, value);
-    emit(p, ",%s,", text(n, "conversion"));
-    expr(p, field(n, "format_spec"));
+    emit(p, ")");
+    if (spec) {
+      emit(p, ",");
+      expr(p, spec);
+    }
     emit(p, ")");
   } else {
     unsupported(p, n, "expression");
@@ -3514,6 +3627,9 @@ static void block(Python *p, Tree *body) {
         emit(p, ");");
       }
     } else if (is(n, "AugAssign")) {
+      if (is(field(n, "op"), "Mod")) {
+        p->uses_percent = 1;
+      }
       const char *op = operator_name(p, field(n, "op"));
       const char *apply =
           strchr("+*|&-^", *op) && strcmp(op, "**") ? "$inplace" : "$binary";
@@ -3677,6 +3793,8 @@ static const struct {
                            {"$fiGzip", "python-compression/gzip.c"},
                            {"$fiIo", "python-io/io.c"},
                            {"$floatRepr", "python/floats.c"},
+                           {"$formatAPI", "python/format.c"},
+                           {"$formatter", "python-string/formatter.c"},
                            {"$hashAPI", "python/hashlib.c"},
                            {"$macAPI", "python/hmac.c"},
                            {"$randomAPI", "python-random/random.c"},
@@ -3733,17 +3851,20 @@ static void prelude_references(Python *p, Prelude *links, const Node *nodes,
         (!strcmp(name, "$assignSlice") || !strcmp(name, "$deleteSlice"))) {
       links->slice = 1;
       require_intrinsics(p, links, slice_source);
+      require_intrinsics(p, links, "$py_slice");
     }
-    if (!links->extra && (links->slice || !strncmp(name, "$py_", 4))) {
+    size_t found = 0;
+    while (found < sizeof links->used && strcmp(name, intrinsics[found].name)) {
+      found++;
+    }
+    if (found < sizeof links->used) {
+      if (!links->used[found]) {
+        links->used[found] = 1;
+        links->pending[links->count++] = found;
+      }
+    } else if (!links->extra && !strncmp(name, "$py_", 4)) {
       links->extra = 1;
       require_intrinsics(p, links, extra_source);
-    }
-    for (size_t i = 0; i < sizeof links->used; i++) {
-      if (!links->used[i] && !strcmp(name, intrinsics[i].name)) {
-        links->used[i] = 1;
-        links->pending[links->count++] = i;
-        break;
-      }
     }
     for (size_t d = 0; d < sizeof links->native; d++) {
       if (!links->native[d] && !strcmp(name, python_dependencies[d].reference)) {
@@ -3781,6 +3902,19 @@ static size_t link_intrinsics(Python *p, size_t entry_start) {
   }
   if (p->uses_tk) {
     require_intrinsics(p, &links, tk_source);
+  }
+  if (p->uses_percent) {
+    require_intrinsics(p, &links, "$percentFormat");
+  }
+  /* getattr itself is an intrinsic, so check after the program's own names. */
+  size_t getattr = 0;
+  while (strcmp(intrinsics[getattr].name, "$py_getattr")) {
+    getattr++;
+  }
+  if (links.used[getattr]) {
+    require_intrinsics(p, &links, p->names_text ? "$namedText" : "");
+    require_intrinsics(p, &links, p->names_format ? "$namedFormat" : "");
+    require_intrinsics(p, &links, p->names_number ? "$namedNumber" : "");
   }
   while (links.count) {
     size_t i = links.pending[--links.count];
