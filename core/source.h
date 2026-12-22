@@ -448,6 +448,8 @@ struct SourceModule {
   int reflects_prototypes;          /* Reflection or a pattern can reach any of them. */
   int escapes_wrappers;             /* Boolean, Symbol, BigInt or Object as a value. */
   int escapes_symbol;               /* The Symbol function as a value. */
+  int escapes_object_statics;       /* Object's static methods are read at run time. */
+  int reads_object_statics;         /* Object.name for a static method. */
   int needs_javascript_array_async; /* Array.fromAsync */
   int needs_javascript_disposable, needs_javascript_async_disposable;
   int needs_javascript_iterator;
@@ -493,6 +495,7 @@ struct SourceModule {
   SourceModule *javascript_proxy;
   SourceModule *javascript_promise; /* Also gives awaitables their members. */
   SourceModule *javascript_primitive;
+  SourceModule *javascript_object_statics;
   SourceModule *javascript_function;
   SourceModule *javascript_object_prototype;
   SourceModule *javascript_array_async;

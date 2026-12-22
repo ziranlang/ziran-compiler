@@ -1743,6 +1743,7 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
       (dependency == &m->javascript_object || dependency == &m->javascript_reflect ||
        dependency == &m->javascript_regexp || dependency == &m->javascript_promise ||
        dependency == &m->javascript_primitive ||
+       dependency == &m->javascript_object_statics ||
        dependency == &m->javascript_function ||
        dependency == &m->javascript_object_prototype);
   int explicit_json =
@@ -2349,6 +2350,10 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_primitive,
                                  "javascript/primitive");
     }
+    if (m->escapes_object_statics) {
+      require_javascript_library(f, m, builtins, &m->javascript_object_statics,
+                                 "javascript/object-statics");
+    }
     /* Any conversion of a value the compiler cannot tell may need
      * Object.prototype's methods. Lowering keeps them where one may. */
     if (prototypes) {
@@ -2789,6 +2794,20 @@ static Scope *core(Frontend *f) {
 /* The declared and inferred types say which operators need ECMAScript's rules. */
 static void link_operator_rules(Frontend *f) {
   unsigned rules = frontend_operand_rules(f);
+  /* Where a static method of Object can be replaced or read as a value, every
+   * module reads them at run time, and ziran/javascript/object-statics defines
+   * them. */
+  int replaceable = 0;
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    replaceable |= m->escapes_object_statics;
+  }
+  for (SourceModule *m = f->modules; replaceable && m; m = m->next) {
+    if (m->reads_object_statics && !m->escapes_object_statics) {
+      m->escapes_object_statics = 1;
+      require_javascript_library(f, m, f->builtins, &m->javascript_object_statics,
+                                 "javascript/object-statics");
+    }
+  }
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (m->console_text_only && !frontend_console_text_only(m)) {
       m->console_text_only = 0;

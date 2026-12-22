@@ -81,7 +81,7 @@ static int prototype_method_name(const char *name) {
 /* The Boolean, Symbol, BigInt or Object function used other than as a
  * callee or a static member's base, so code can make wrapper objects with it
  * or read the Symbol function's own properties. */
-static void note_prototype_escape(SourceModule *m, Node *n, Node *parent) {
+static void note_prototype_escape(SourceModule *m, Node *n, Node *parent, Node *outer) {
   Symbol *s = n->symbol ? frontend_resolve(n->symbol) : NULL;
   if (!s || s->builtin == -1) {
     return;
@@ -91,6 +91,18 @@ static void note_prototype_escape(SourceModule *m, Node *n, Node *parent) {
       strcmp(s->name, "Object")) {
     return;
   }
+  int object = !strcmp(s->name, "Object");
+  int member = object && parent && parent->kind == N_GET && parent->a == n &&
+               parent->text && strcmp(parent->text, "prototype");
+  m->reads_object_statics |= member;
+  /* Python's own runtime keeps these functions only to call them. */
+  size_t length = strlen(m->path);
+  int python = length > 3 && !strcmp(m->path + length - 3, ".py");
+  if (member && !python && !(outer && outer->kind == N_CALL && outer->a == parent)) {
+    /* A static method read other than to call it is a function value with its
+     * name and length. */
+    m->escapes_object_statics = 1;
+  }
   if (parent && ((parent->kind == N_GET && parent->a == n) ||
                  (parent->kind == N_CALL && parent->a == n) ||
                  (parent->kind == N_BINARY && parent->b == n &&
@@ -99,6 +111,7 @@ static void note_prototype_escape(SourceModule *m, Node *n, Node *parent) {
   }
   m->escapes_wrappers = 1;
   m->escapes_symbol |= symbol;
+  m->escapes_object_statics |= object;
 }
 
 /* Prototype methods can be read through member expressions, destructuring,
@@ -1850,7 +1863,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     }
     n->symbol = frontend_find(scope, n->text, 0);
     require_namespace(m, n->symbol, parent, outer);
-    note_prototype_escape(m, n, parent);
+    note_prototype_escape(m, n, parent, outer);
     if (n->symbol && n->symbol->declaration && n->symbol->declaration->kind == N_GET &&
         (n->symbol->declaration->flags & F_NAMESPACE)) {
       Node *receiver = n->symbol->declaration->a;

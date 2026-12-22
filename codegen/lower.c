@@ -3436,8 +3436,23 @@ static int module_constructor(int id) {
          id == FRONTEND_ASYNC_DISPOSABLE_STACK;
 }
 
-static int replaceable_static_method(Node *member, int id) {
-  if (member->kind != N_GET) {
+/* A static method of Object that the program may replace: then it is read at
+ * run time. */
+/* A library linked after the operand kinds, so after MODULE: start it and the
+ * modules it brought now, in their order. C initializers are guarded. */
+static void start_late_library(Function *f, Frontend *frontend, SourceModule *module,
+                               SourceModule *library) {
+  for (int index = module->index + 1; index <= library->index; index++) {
+    for (SourceModule *later = frontend->modules; later; later = later->next) {
+      if (later->index == index && later->c99) {
+        TEMP(f, CALL, TEMP(f, CLOSURE, frontend->runtime->program.modules[index].init));
+      }
+    }
+  }
+}
+
+static int replaceable_static_method(Function *f, Node *member, int id) {
+  if (member->kind != N_GET || !f->module->escapes_object_statics) {
     return 0;
   }
   return id >= 0 && id != ZX_BUILTIN_PROTOTYPE &&
@@ -3838,7 +3853,7 @@ static uint32_t expression(Function *f, Node *n) {
     return TEMP(f, CALL, TEMP(f, GLOBAL_GET, library->index, getter->slot));
   }
   if (frontend_object_method(built) || promise_static(built) ||
-      (replaceable_static_method(n, built) && frontend_javascript(f->module))) {
+      (replaceable_static_method(f, n, built) && frontend_javascript(f->module))) {
     return member_read(f, n, expression(f, n->a));
   }
   if (built == FRONTEND_DATE) {
@@ -4330,7 +4345,7 @@ static uint32_t expression(Function *f, Node *n) {
     }
     Words args = {0};
     if ((frontend_object_method(id) || promise_static(id) ||
-         (replaceable_static_method(n->a, id) && frontend_javascript(f->module))) &&
+         (replaceable_static_method(f, n->a, id) && frontend_javascript(f->module))) &&
         !(n->flags & F_CONSTRUCT)) {
       return call_member(f, n, expression(f, n->a->a), NULL);
     }
@@ -5760,6 +5775,30 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
          key_for);
     prototype_range(&f, module, PROTOTYPE_SYMBOL, first);
   }
+  if (module->javascript_object_statics) {
+    SourceModule *library = module->javascript_object_statics;
+    start_late_library(&f, frontend, module, library);
+    /* In the order of the adapter's names. */
+    static const unsigned ids[] = {
+        ZX_BUILTIN_OBJECT_ASSIGN,        ZX_BUILTIN_OBJECT_CREATE,
+        ZX_BUILTIN_OBJECT_DEFINE_MANY,   ZX_BUILTIN_OBJECT_DEFINE,
+        ZX_BUILTIN_OBJECT_ENTRIES,       ZX_BUILTIN_OBJECT_FREEZE,
+        ZX_BUILTIN_OBJECT_DESCRIPTOR,    ZX_BUILTIN_OBJECT_DESCRIPTORS,
+        ZX_BUILTIN_OBJECT_NAMES,         ZX_BUILTIN_OBJECT_SYMBOLS,
+        ZX_BUILTIN_GET_PROTOTYPE_OF,     ZX_BUILTIN_OBJECT_GROUP_BY,
+        ZX_BUILTIN_OBJECT_EXTENSIBLE,    ZX_BUILTIN_OBJECT_FROZEN,
+        ZX_BUILTIN_OBJECT_SEALED,        ZX_BUILTIN_OBJECT_KEYS,
+        ZX_BUILTIN_OBJECT_PREVENT,       ZX_BUILTIN_OBJECT_SEAL,
+        ZX_BUILTIN_OBJECT_SET_PROTOTYPE, ZX_BUILTIN_OBJECT_VALUES};
+    uint32_t methods[sizeof ids / sizeof *ids];
+    for (size_t i = 0; i < sizeof ids / sizeof *ids; i++) {
+      methods[i] = TEMP(&f, BUILTIN, ids[i]);
+    }
+    uint32_t list = temporary(&f, ZX_OP_ARRAY, methods, sizeof ids / sizeof *ids);
+    TEMP(&f, CALL, library_export(&f, library, "installObjectStatics"),
+         TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT),
+         TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR), list);
+  }
   if (module->javascript_object_prototype) {
     uint32_t first = output(&f)->length;
     uint32_t function = library_export(&f, module->javascript_object_prototype,
@@ -5960,16 +5999,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     if (!install) {
       source_error(&module->source, 0, "Console adapter has no installer");
     }
-    /* Linked after the operand kinds, so after this module: start it and the
-     * modules it brought now, in their order. C initializers are guarded. */
-    for (int index = module->index + 1; index <= library->index; index++) {
-      for (SourceModule *later = frontend->modules; later; later = later->next) {
-        if (later->index == index && later->c99) {
-          TEMP(&f, CALL,
-               TEMP(&f, CLOSURE, frontend->runtime->program.modules[index].init));
-        }
-      }
-    }
+    start_late_library(&f, frontend, module, library);
     uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
     uint32_t descriptor = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
     uint32_t integer = TEMP(&f, BUILTIN, ZX_BUILTIN_PARSE_INT);
