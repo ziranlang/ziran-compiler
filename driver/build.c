@@ -1,6 +1,7 @@
 #include "json.h"
 #include "../codegen/native/native_emit.h"
 #include "providers.h"
+#include "windows_details.h"
 #include "windows_program.h"
 #include "../core/frontend.h"
 #include "../../zx/heap.h"
@@ -780,6 +781,7 @@ void driver_native(Driver *d, const char *target, const char *output,
    * it. Unchanged modules are reused from the compiler cache by content. */
   const char *scratch = driver_build_scratch(d);
   const char *object = driver_path(d, scratch, "app.o");
+  const char *details = d->windows ? driver_windows_details(d, output, scratch) : NULL;
 #ifndef _WIN32
   if (!d->windows) {
     native_llvm_compile(d, scratch, object, image);
@@ -844,6 +846,9 @@ void driver_native(Driver *d, const char *target, const char *output,
   driver_argument(d, "-I");
   driver_argument(d, driver_path(d, d->root, "src"));
   driver_argument(d, object);
+  if (details) {
+    driver_argument(d, details);
+  }
   if (p->view >= 0) {
     driver_argument(d, "-DZIRAN_APP_UI");
   }

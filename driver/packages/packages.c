@@ -345,8 +345,10 @@ static ZxValue toml_key(ZxRuntime *runtime, const char **cursor, const char *pat
   return zx_utf8_bytes(runtime, start, (size_t)(tail - start));
 }
 
+/* With FIELD, read only that field. LINE then takes its line, which errors name. */
 static ZxValue read_table(ZxRuntime *runtime, Arena *arena, const char *path,
-                          const char *table, int required, const char *field) {
+                          const char *table, int required, const char *field,
+                          int *line_number) {
   ZxValue values = zx_object(runtime, NULL, NULL, 0);
   size_t length;
   const char *text = package_read(arena, path, &length), *body, *end;
@@ -374,11 +376,21 @@ static ZxValue read_table(ZxRuntime *runtime, Arena *arena, const char *path,
     if (field && strcmp(package_string(runtime, arena, key, "key"), field)) {
       continue;
     }
-    ZxValue value = toml_string(runtime, &line, path);
+    const char *place = path;
+    if (line_number) {
+      *line_number = 1;
+      for (const char *c = text; c < line; c++) {
+        *line_number += *c == '\n';
+      }
+      char *with_line = source_alloc(arena, strlen(path) + 16);
+      sprintf(with_line, "%s:%d", path, *line_number);
+      place = with_line;
+    }
+    ZxValue value = toml_string(runtime, &line, place);
     if ((*line && *line != '\n' && *line != '#') ||
         zx_get(runtime, values, key).type != ZX_VOID) {
       zx_error("invalid or duplicate [%s] assignment for %s in %s", table,
-               package_string(runtime, arena, key, "key"), path);
+               package_string(runtime, arena, key, "key"), place);
     }
     zx_set(runtime, values, key, value);
   }
@@ -387,7 +399,25 @@ static ZxValue read_table(ZxRuntime *runtime, Arena *arena, const char *path,
 
 static ZxValue package_toml(ZxRuntime *runtime, Arena *arena, const char *path,
                             const char *table, int required) {
-  return read_table(runtime, arena, path, table, required, NULL);
+  return read_table(runtime, arena, path, table, required, NULL, NULL);
+}
+
+char *package_detail(ZxRuntime *r, Arena *arena, const char *root, const char *field,
+                     int *line) {
+  const char *manifest = package_path(arena, root, PACKAGE_MANIFEST);
+  if (!package_exists(manifest)) {
+    return NULL;
+  }
+  ZxValue value = package_field(
+      r, read_table(r, arena, manifest, "package", 0, field, line), field);
+  if (value.type == ZX_VOID) {
+    return NULL;
+  }
+  char *text = package_string(r, arena, value, field);
+  if (!*text) {
+    zx_error("%s:%d: %s is empty", manifest, *line, field);
+  }
+  return text;
 }
 
 ZxValue package_map(ZxRuntime *r, Arena *arena, const char *root, const char *table) {
@@ -455,10 +485,10 @@ ZxValue package_build_entries(ZxRuntime *runtime, Arena *arena, const char *root
 
 static const char *configured_entry(ZxRuntime *r, Arena *arena, const char *manifest,
                                     const char *name) {
-  ZxValue package = read_table(r, arena, manifest, "package", 0, "entry");
+  ZxValue package = read_table(r, arena, manifest, "package", 0, "entry", NULL);
   ZxValue entry = package_field(r, package, "entry");
   if (entry.type == ZX_VOID) {
-    ZxValue app = read_table(r, arena, manifest, "app", 0, "source");
+    ZxValue app = read_table(r, arena, manifest, "app", 0, "source", NULL);
     entry = package_field(r, app, "source");
   }
   if (entry.type == ZX_VOID) {

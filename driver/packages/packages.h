@@ -50,6 +50,9 @@ ZxValue package_requests(ZxRuntime *runtime, Arena *arena, const char *root);
 ZxValue package_android_entries(ZxRuntime *, Arena *, const char *lock);
 /* The [entries] table of a project's ziran.toml: output name to source path. */
 ZxValue package_build_entries(ZxRuntime *, Arena *, const char *root);
+/* The text of FIELD in the project's [package] table and its line, or NULL. */
+char *package_detail(ZxRuntime *, Arena *, const char *root, const char *field,
+                     int *line);
 const char *package_run_entry(ZxRuntime *, Arena *, const char *folder);
 ZxValue package_locked(ZxRuntime *runtime, Arena *arena, const char *path,
                        ZxValue requests);
