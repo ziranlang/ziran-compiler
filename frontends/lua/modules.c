@@ -871,6 +871,51 @@ static int scalar_result(const LuaNode *value) {
                    value->kind == LUA_STRING);
 }
 
+/* With no calls, tables, indexing, functions or incoming arguments, a chunk
+ * can only create scalar values. Locals may change scalar type and control
+ * flow may repeat, but neither can manufacture a table or expose a closure. */
+static int only_scalar_values(const LuaNode *node) {
+  for (; node; node = node->next) {
+    switch (node->kind) {
+    case LUA_LOCAL:
+      if (node->var->captured) {
+        return 0;
+      }
+      break;
+    case LUA_NIL:
+    case LUA_TRUE:
+    case LUA_FALSE:
+    case LUA_NUMBER:
+    case LUA_STRING:
+    case LUA_BINARY:
+    case LUA_UNARY:
+    case LUA_AND:
+    case LUA_OR:
+    case LUA_PAREN:
+    case LUA_LOCAL_STATEMENT:
+    case LUA_ASSIGN:
+    case LUA_DO:
+    case LUA_WHILE:
+    case LUA_REPEAT:
+    case LUA_IF:
+    case LUA_NUMERIC_FOR:
+    case LUA_RETURN:
+    case LUA_BREAK:
+    case LUA_GOTO:
+    case LUA_LABEL:
+      break;
+    default:
+      return 0;
+    }
+    if (!only_scalar_values(node->a) || !only_scalar_values(node->b) ||
+        !only_scalar_values(node->c) || !only_scalar_values(node->d) ||
+        !only_scalar_values(node->list)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static int returns_foreign_value(const LuaNode *body) {
   for (; body; body = body->next) {
     if (body->kind == LUA_RETURN && body->list && !scalar_result(body->list)) {
@@ -987,7 +1032,8 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
       lua->needs_math = 1;
     }
   }
-  if (root && !lua->numeric_locals && returns_foreign_value(lua->chunk->body)) {
+  if (root && returns_foreign_value(lua->chunk->body) &&
+      !(lua->closed_environment && only_scalar_values(lua->chunk->body))) {
     keep_foreign(lua);
   }
   return lua;
