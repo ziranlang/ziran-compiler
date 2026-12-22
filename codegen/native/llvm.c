@@ -2671,6 +2671,24 @@ typedef struct {
   uint32_t module, slot, from_module, from_slot;
 } SlotCopy;
 
+/* The function that fills a module's slots. The linker gives a C unit whose static
+ * data another unit may need early an entry that only calls the real one. */
+static uint32_t slot_writer(const ZxProgram *p, uint32_t module) {
+  uint32_t init = p->modules[module].init;
+  if (init < p->function_count) {
+    const ZxFunction *f = p->functions + init;
+    const ZxInstruction *op = f->code;
+    if (f->length && f->length <= 4 && op->count == 2 &&
+        (op->op == ZX_OP_DIRECT ||
+         (op->op == ZX_OP_CLOSURE && f->length > 1 && op[1].op == ZX_OP_CALL &&
+          op[1].count == 2 && op[1].args[1] == op->args[0])) &&
+        p->functions[op->args[1]].module == module) {
+      return op->args[1];
+    }
+  }
+  return init;
+}
+
 /* Select candidate identities from module slots whose sole write publishes a
  * fresh capture-free closure, or copies a slot that does. Exported slots
  * qualify the same way, so calls that cross a module boundary through an
@@ -2685,7 +2703,12 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
   if (!calls.bindings || !calls.scalar || !calls.number_result) {
     zx_error("out of memory");
   }
+  uint32_t *writers = calloc(p->module_count + (size_t)1, sizeof *writers);
+  if (!writers) {
+    zx_error("out of memory");
+  }
   for (uint32_t m = 0; m < p->module_count; m++) {
+    writers[m] = slot_writer(p, m);
     calls.bindings[m] =
         calloc(p->modules[m].slots ? p->modules[m].slots : 1, sizeof **calls.bindings);
     if (!calls.bindings[m]) {
@@ -2707,7 +2730,7 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
       uint32_t *slot = &calls.bindings[a[0]][a[1]];
       uint32_t target = 0;
       const ZxInstruction *make = pc ? op - 1 : NULL;
-      if (make && p->modules[a[0]].init == id && make->op == ZX_OP_CLOSURE &&
+      if (make && writers[a[0]] == id && make->op == ZX_OP_CLOSURE &&
           make->count == 2 && make->args[0] == a[2] &&
           !p->functions[make->args[1]].captures) {
         target = make->args[1] + 1;
@@ -2743,6 +2766,7 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
     }
   }
   free(copies);
+  free(writers);
   for (uint32_t m = 0; m < p->module_count; m++) {
     for (uint32_t i = 0; i < p->modules[m].slots; i++) {
       if (calls.bindings[m][i] == UINT32_MAX || calls.bindings[m][i] == SLOT_COPY) {
