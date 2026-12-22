@@ -2937,6 +2937,21 @@ static void emit_body(Graph *image, Graph *body) {
   body->size = 0;
 }
 
+/* The signature with these WORDS, added to the table at COUNT when it is new:
+   an image stores equal signatures once, whichever functions have them. */
+static uint32_t signature(Graph *g, size_t count, const uint32_t *words, uint32_t n) {
+  size_t at = count + 1;
+  for (uint32_t i = 0; i < g->words[count]; i++) {
+    uint32_t size = g->words[at] + 3;
+    if (size == n && !memcmp(g->words + at, words, n * sizeof *words)) {
+      return i;
+    }
+    at += size;
+  }
+  memcpy(reserve(g, n), words, n * sizeof *words);
+  return g->words[count]++;
+}
+
 CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue android) {
   PrunedProgram *pruned = prune_program(p);
   if (pruned) {
@@ -3038,9 +3053,9 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     mime[i] = j < i ? mime[j] : intern_ascii(g, p, p->resources[i].mime, table);
   }
   uint32_t *payload = emit_payloads(g, p);
-  uint32_t packed = NONE;
   size_t sig_count = g->size;
   push(g, 0);
+  Graph shape = {0};
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
     int init = initializer(p, i), pack = init ? 0 : packs[i];
@@ -3048,70 +3063,24 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
                  fn->captures != (fn->result == ZX_RESULT_PACK))) {
       zx_error("ZX01 unsupported calling convention");
     }
-    uint32_t j = 0;
-    for (; j < i; j++) {
-      const ZxFunction *other = &p->functions[j];
-      int same = init == initializer(p, j) &&
-                 (init || ((fn->result == ZX_RESULT_ASYNC) ==
-                               (other->result == ZX_RESULT_ASYNC) &&
-                           packs[j] == (uint32_t)pack && other->arity == fn->arity &&
-                           typed_result(other) == typed_result(fn) &&
-                           !memcmp(other->parameters, fn->parameters, fn->arity)));
-      /* The mapped entry and signature types include the exact typed
-         parameter member, so two functions share a signature only when that
-         member agrees too. */
-      for (uint32_t k = 0; same && k < fn->arity; k++) {
-        same = typed_parameter(other, k) == typed_parameter(fn, k);
-      }
-      if (same) {
-        break;
-      }
-    }
-    if (j < i) {
-      signatures[i] = signatures[j];
-      continue;
-    }
-    signatures[i] = g->words[sig_count]++;
-    if (pack == 1) {
-      packed = signatures[i];
-    }
     uint32_t n = pack ? 1 : fn->arity;
-    push(g, n);
+    shape.size = 0;
+    push(&shape, n);
     for (uint32_t k = 0; k < n; k++) {
-      push(g, parameter(fn, k));
+      push(&shape, parameter(fn, k));
     }
-    push(g, init ? ZX01_VOID : typed_result(fn));
-    push(g, fn->result == ZX_RESULT_ASYNC ? 3 : pack);
+    push(&shape, init ? ZX01_VOID : typed_result(fn));
+    push(&shape, fn->result == ZX_RESULT_ASYNC ? 3 : pack);
+    signatures[i] = signature(g, sig_count, shape.words, shape.size);
   }
-  if (import_count && packed == NONE) {
-    packed = g->words[sig_count]++;
-    push(g, 1);
-    push(g, ZX01_DYN);
-    push(g, ZX01_DYN);
-    push(g, 1);
-  }
-  uint32_t access_sig[2] = {NONE, NONE};
-  for (int set = 0; set < 2; set++) {
-    if (link.count[set]) {
-      for (uint32_t i = 0; i < p->function_count; i++) {
-        if (!set && !packs[i] && p->functions[i].result != ZX_RESULT_ASYNC &&
-            !initializer(p, i) && !p->functions[i].arity &&
-            typed_result(&p->functions[i]) == ZX01_DYN) {
-          access_sig[set] = signatures[i];
-          break;
-        }
-      }
-      if (access_sig[set] == NONE) {
-        access_sig[set] = g->words[sig_count]++;
-        push(g, set);
-        if (set) {
-          push(g, ZX01_DYN);
-        }
-        push(g, set ? ZX01_VOID : ZX01_DYN);
-        push(g, 0);
-      }
-    }
-  }
+  free(shape.words);
+  static const uint32_t import_shape[] = {1, ZX01_DYN, ZX01_DYN, 1};
+  static const uint32_t get_shape[] = {0, ZX01_DYN, 0};
+  static const uint32_t set_shape[] = {1, ZX01_DYN, ZX01_VOID, 0};
+  uint32_t packed = import_count ? signature(g, sig_count, import_shape, 4) : NONE;
+  uint32_t access_sig[2] = {
+      link.count[0] ? signature(g, sig_count, get_shape, 3) : NONE,
+      link.count[1] ? signature(g, sig_count, set_shape, 4) : NONE};
   /* The public type descriptor table, parsed by the same reader walk that
      takes the signatures table. Rev 1 images carry no table at all. */
   if (typed) {

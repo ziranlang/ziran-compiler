@@ -2252,7 +2252,7 @@ static uint32_t jsx(Function *f, Node *n) {
                    : n->b    ? member
                              : read_symbol(f, frontend_find(n->scope, n->text, 0), n);
     uint32_t object = temporary(f, object_op, props.data, props.count);
-    result = TEMP(f, CALL, TEMP(f, BUILTIN, 4), tag, object, kids);
+    result = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_ELEMENT), tag, object, kids);
   } else if (!intrinsic) {
     Symbol *s = n->b ? NULL : frontend_find(n->scope, n->text, 0);
     if (!n->b && !s) {
@@ -2276,7 +2276,7 @@ static uint32_t jsx(Function *f, Node *n) {
       result = TEMP(f, CALL, fn);
     }
   } else {
-    uint32_t fn = TEMP(f, BUILTIN, 4), tag = string(f, tag_name),
+    uint32_t fn = TEMP(f, BUILTIN, ZX_BUILTIN_ELEMENT), tag = string(f, tag_name),
              object = temporary(f, object_op, props.data, props.count);
     result = TEMP(f, CALL, fn, tag, object, kids);
   }
@@ -2332,7 +2332,7 @@ static uint32_t integer_array(Function *f, Node *items, size_t count) {
 static void numeric_operand(Function *f, uint32_t value, uint32_t *unit) {
   /* JavaScript variables and properties can change numeric kind between
    * updates. Dispatch on the value just read, including for postfix. */
-  uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, 19), value);
+  uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
   uint32_t bigint = TEMP(f, BINARY, 6, kind, string(f, "bigint"));
   uint32_t numeric = EMIT(f, BRANCH, bigint, 0);
   if (unit) {
@@ -2451,7 +2451,8 @@ static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
     EMIT(&child, RETURN, result);
     output(&child)->code[next].args[1] = output(&child)->length;
   }
-  uint32_t kind = TEMP(&child, CALL, TEMP(&child, BUILTIN, 19), source);
+  uint32_t kind =
+      TEMP(&child, CALL, TEMP(&child, BUILTIN, ZX_BUILTIN_TYPE_NAME), source);
   uint32_t is_text =
       TEMP(&child, BINARY, binary_id("==="), kind, string(&child, "string"));
   uint32_t other = EMIT(&child, BRANCH, is_text, 0);
@@ -2730,7 +2731,7 @@ static uint32_t expression(Function *f, Node *n) {
       /* A literal __proto__: initializer only accepts objects and null.
        * Computed names and shorthand properties use ordinary definitions. */
       uint32_t object = expression(f, n->a), proto = expression(f, n->b);
-      uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, 19), proto);
+      uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), proto);
       uint32_t is_object = TEMP(f, BINARY, 6, kind, string(f, "object"));
       uint32_t is_function = TEMP(f, BINARY, 6, kind, string(f, "function"));
       uint32_t check_function = EMIT(f, BRANCH, is_object, 0);
@@ -2863,7 +2864,7 @@ static uint32_t expression(Function *f, Node *n) {
     if (f->module->console_text_only && frontend_console_line(n)) {
       /* One guaranteed string is already the formatted line, even with %
        * directives. The ZX stdout line operation sees only that string. */
-      uint32_t output_line = TEMP(f, BUILTIN, 0);
+      uint32_t output_line = TEMP(f, BUILTIN, ZX_BUILTIN_PRINT);
       uint32_t line = expression(f, n->items);
       return TEMP(f, CALL, output_line, line);
     }
@@ -3152,7 +3153,8 @@ static uint32_t expression(Function *f, Node *n) {
         uint32_t test = TEMP(f, GET, constructor, key);
         uint32_t missing = TEMP(f, BINARY, binary_id("=="), test, TEMP(f, NULL));
         uint32_t present = EMIT(f, BRANCH, missing, 0);
-        uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, 19), constructor);
+        uint32_t kind =
+            TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), constructor);
         uint32_t callable =
             TEMP(f, BINARY, binary_id("==="), kind, string(f, "function"));
         uint32_t invalid = TEMP(f, UNARY, 0, callable);
@@ -3271,13 +3273,13 @@ static uint32_t expression(Function *f, Node *n) {
       /* Before execution a script's global names are still unresolvable. */
       if (s->lexical_ready && s->scope == f->module->scope->parent) {
         uint32_t value = TEMP(f, GLOBAL_GET, s->module->index, s->slot);
-        return TEMP(f, CALL, TEMP(f, BUILTIN, 19), value);
+        return TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
       }
     }
     uint32_t value = expression(f, n->a);
     if (!strcmp(n->text, "[[PrivateBrandReceiver]]")) {
       require_object_coercible(f, value);
-      uint32_t tag = TEMP(f, CALL, TEMP(f, BUILTIN, 19), value);
+      uint32_t tag = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
       uint32_t object = TEMP(f, BINARY, binary_id("==="), tag, string(f, "object"));
       uint32_t function = TEMP(f, BINARY, binary_id("==="), tag, string(f, "function"));
       uint32_t valid = TEMP(f, BINARY, binary_id("|"), object, function);
@@ -3338,7 +3340,7 @@ static uint32_t expression(Function *f, Node *n) {
       return undefined(f);
     }
     if (!strcmp(n->text, "typeof")) {
-      uint32_t fn = TEMP(f, BUILTIN, 19);
+      uint32_t fn = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME);
       return TEMP(f, CALL, fn, value);
     }
     if (!strcmp(n->text, "+") || !strcmp(n->text, "-") || !strcmp(n->text, "~")) {
@@ -3477,7 +3479,7 @@ static uint32_t resource_import(Function *f, Node *n) {
   /* An embedded HTML stylesheet has a literal body in place of a path. */
   if (n->b) {
     uint32_t value = expression(f, n->b);
-    uint32_t fn = TEMP(f, BUILTIN, 14);
+    uint32_t fn = TEMP(f, BUILTIN, ZX_BUILTIN_STYLESHEET);
     TEMP(f, CALL, fn, value);
     return undefined(f);
   }
@@ -3543,7 +3545,7 @@ static uint32_t resource_import(Function *f, Node *n) {
     value = TEMP(f, STRING, index);
   }
   if (css) {
-    uint32_t fn = TEMP(f, BUILTIN, 14);
+    uint32_t fn = TEMP(f, BUILTIN, ZX_BUILTIN_STYLESHEET);
     TEMP(f, CALL, fn, value);
   } else if (n->items) {
     write_symbol(f, n->items->a->symbol, value, n);

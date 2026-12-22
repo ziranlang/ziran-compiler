@@ -3329,7 +3329,7 @@ static Type *call(Check *c, Node *n, Type *context) {
   size_t target_diagnostics = n->source->arena->diagnostic_count;
   Type *target = NULL;
   if ((n->flags & F_CONSTRUCT) && id != ZX_BUILTIN_OBJECT && id != ZX_BUILTIN_NUMBER &&
-      id != ZX_BUILTIN_BOOLEAN && id != 2) {
+      id != ZX_BUILTIN_BOOLEAN && id != ZX_BUILTIN_STRING) {
     target = check_expression(c, n->a, NULL);
     if (target->kind == TYPE_UNION) {
       target = frontend_call_signatures(c->frontend, n, target);
@@ -3387,8 +3387,8 @@ static Type *call(Check *c, Node *n, Type *context) {
     case ZX_BUILTIN_DECODE_COMPONENT:
       min = max = 1;
       break;
-    case 1:
-    case 2:
+    case ZX_BUILTIN_SIGNAL:
+    case ZX_BUILTIN_STRING:
     case ZX_BUILTIN_BOOLEAN:
     case ZX_BUILTIN_NUMBER:
     case ZX_BUILTIN_IS_FINITE:
@@ -3396,9 +3396,9 @@ static Type *call(Check *c, Node *n, Type *context) {
     case ZX_BUILTIN_IS_NAN:
     case ZX_BUILTIN_IS_SAFE_INTEGER:
     case ZX_BUILTIN_PARSE_FLOAT:
-    case 20:
-    case 21:
-    case 28:
+    case ZX_BUILTIN_IS_ARRAY:
+    case ZX_BUILTIN_OBJECT_KEYS:
+    case ZX_BUILTIN_BOUNDS:
     case ZX_BUILTIN_SYMBOL:
       max = 1;
       break;
@@ -3452,18 +3452,18 @@ static Type *call(Check *c, Node *n, Type *context) {
       min = max = 1;
       break;
     case ZX_BUILTIN_RANDOM:
-    case 3:
-    case 18:
-    case 26:
-    case 27:
+    case ZX_BUILTIN_TODAY:
+    case ZX_BUILTIN_NOW:
+    case ZX_BUILTIN_RANDOM_ID:
+    case ZX_BUILTIN_VIEWPORT:
     case ZX_BUILTIN_DROPPED:
     case ZX_BUILTIN_MONITOR_BOUNDS:
     case ZX_BUILTIN_REQUEST_CLOSE:
     case ZX_BUILTIN_CLOSE:
       min = max = 0;
       break;
-    case 12:
-    case 13:
+    case ZX_BUILTIN_READ_DATA:
+    case ZX_BUILTIN_WRITE_DATA:
       min = max = 3;
       break;
     case ZX_BUILTIN_PARSE_INT:
@@ -3473,7 +3473,7 @@ static Type *call(Check *c, Node *n, Type *context) {
     case ZX_BUILTIN_WINDOW_BOUNDS:
       min = max = 4;
       break;
-    case 25:
+    case ZX_BUILTIN_LOCAL_TIME:
       min = max = 1;
       break;
     }
@@ -3491,8 +3491,9 @@ static Type *call(Check *c, Node *n, Type *context) {
     size_t index = 0;
     for (Node *a = n->items; a; a = a->next, index++) {
       Type *expected = NULL;
-      if (inputs || id == 10 || id == 11 || id == ZX_BUILTIN_HYPOT || id == 22 ||
-          id == ZX_BUILTIN_FROM_CODE_POINT || id == 25 ||
+      if (inputs || id == ZX_BUILTIN_MINIMUM || id == ZX_BUILTIN_MAXIMUM ||
+          id == ZX_BUILTIN_HYPOT || id == ZX_BUILTIN_FROM_CHAR_CODE ||
+          id == ZX_BUILTIN_FROM_CODE_POINT || id == ZX_BUILTIN_LOCAL_TIME ||
           id == ZX_BUILTIN_WINDOW_BOUNDS) {
         expected = primitive(c, ZX_NUMBER);
       }
@@ -3516,11 +3517,12 @@ static Type *call(Check *c, Node *n, Type *context) {
       if (id == ZX_BUILTIN_SYMBOL_KEY_FOR) {
         expected = primitive(c, TYPE_SYMBOL);
       }
-      if (id == ZX_BUILTIN_SYMBOL_FOR || id == 28 || id == ZX_BUILTIN_FOCUS ||
-          id == ZX_BUILTIN_PARSE_HTML_UNSAFE || id == ZX_BUILTIN_QUERY_SELECTOR ||
-          id == ZX_BUILTIN_ELEMENT_BY_ID || id == ZX_BUILTIN_COUNT ||
-          id == ZX_BUILTIN_NATIVE_BINDING || (id == 12 && index < 2) ||
-          (id == 13 && index < 2)) {
+      if (id == ZX_BUILTIN_SYMBOL_FOR || id == ZX_BUILTIN_BOUNDS ||
+          id == ZX_BUILTIN_FOCUS || id == ZX_BUILTIN_PARSE_HTML_UNSAFE ||
+          id == ZX_BUILTIN_QUERY_SELECTOR || id == ZX_BUILTIN_ELEMENT_BY_ID ||
+          id == ZX_BUILTIN_COUNT || id == ZX_BUILTIN_NATIVE_BINDING ||
+          (id == ZX_BUILTIN_READ_DATA && index < 2) ||
+          (id == ZX_BUILTIN_WRITE_DATA && index < 2)) {
         expected = primitive(c, ZX_STRING);
       }
       if (id == ZX_BUILTIN_PARSE_INT || id == ZX_BUILTIN_PARSE_FLOAT) {
@@ -3531,7 +3533,9 @@ static Type *call(Check *c, Node *n, Type *context) {
       if (id == ZX_BUILTIN_FOCUS && index == 1) {
         expected = primitive(c, ZX_NUMBER);
       }
-      if ((a->flags & F_SPREAD) && (id == 10 || id == 11 || id == ZX_BUILTIN_HYPOT)) {
+      if ((a->flags & F_SPREAD) &&
+          (id == ZX_BUILTIN_MINIMUM || id == ZX_BUILTIN_MAXIMUM ||
+           id == ZX_BUILTIN_HYPOT)) {
         Type *sequence = check_expression(c, a->a, NULL);
         Type *item = frontend_iteration_element(f, sequence);
         if (!item) {
@@ -3622,12 +3626,12 @@ static Type *call(Check *c, Node *n, Type *context) {
         }
       }
     }
-    if (id == 1 && !n->a->annotation) {
+    if (id == ZX_BUILTIN_SIGNAL && !n->a->annotation) {
       for (Symbol *p = value->properties; p; p = p->next) {
         p->type = widen(p->type);
       }
     }
-    if (id == 1 && n->a->annotation) {
+    if (id == ZX_BUILTIN_SIGNAL && n->a->annotation) {
       Type *arg = frontend_type(f, c->scope, n->a->annotation);
       require_type(n->items, n->items->type, arg);
       for (Symbol *p = value->properties; p; p = p->next) {

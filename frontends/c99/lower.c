@@ -1403,7 +1403,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     move(e, result, TEMP(e, BOOLEAN, 1));
     patch(e, done, 1, here(e));
   } else if (!strcmp(op, "is_number") || !strcmp(op, "is_string")) {
-    uint32_t kind = call_closure(e, TEMP(e, BUILTIN, 19), &args);
+    uint32_t kind = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_TYPE_NAME), &args);
     uint32_t expected = TEMP(e, STRING, name_index(e, op + 3));
     result = branch_select(e, TEMP(e, BINARY, BIN_EQ, kind, expected));
   } else if (!strcmp(op, "element") || !strcmp(op, "signal")) {
@@ -1487,7 +1487,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   } else if (!strcmp(op, "c_stream")) {
     result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_C_STREAM), &args);
   } else if (!strcmp(op, "random_id")) {
-    result = call_closure(e, TEMP(e, BUILTIN, 26), &args);
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_RANDOM_ID), &args);
   } else if (!strcmp(op, "now") || !strcmp(op, "local_time") ||
              !strcmp(op, "host_locale") || !strcmp(op, "ui_capabilities") ||
              !strcmp(op, "viewport") || !strcmp(op, "bounds") || !strcmp(op, "focus") ||
@@ -1501,12 +1501,13 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                                                         : ZX_BUILTIN_FOCUS;
     result = call_closure(e, TEMP(e, BUILTIN, builtin), &args);
   } else if (!strcmp(op, "typeof")) {
-    result = call_closure(e, TEMP(e, BUILTIN, 19), &args);
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_TYPE_NAME), &args);
   } else if (!strcmp(op, "boxed_is")) {
     result =
         branch_select(e, call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_BOXED_IS), &args));
   } else if (!strcmp(op, "is_array")) {
-    result = branch_select(e, call_closure(e, TEMP(e, BUILTIN, 20), &args));
+    result =
+        branch_select(e, call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_IS_ARRAY), &args));
   } else if (!strcmp(op, "char")) {
     result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_UNIT_STRING), &args);
   } else if (!strcmp(op, "char_code")) {
@@ -1515,7 +1516,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     EMIT(e, THROW, a);
     result = undefined_value(e);
   } else if (!strcmp(op, "print")) {
-    result = call_closure(e, TEMP(e, BUILTIN, 0), &args);
+    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_PRINT), &args);
   } else if (!strcmp(op, "call")) {
     /* A dynamic call with the arguments array as the argument vector. */
     result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_INVOKE_VALUES), &args);
@@ -2813,7 +2814,7 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
     } else {
       CWords values = {0};
       words_push(&values, TEMP(e, STRING, text));
-      v = call_closure(e, TEMP(e, BUILTIN, 0), &values);
+      v = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_PRINT), &values);
       words_free(&values);
     }
     *out = linear_unbox(e, v, x->type);

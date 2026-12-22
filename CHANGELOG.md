@@ -29,6 +29,7 @@
 - C views build elements, signals and bindings directly with `zx_element`, `zx_signal` and `zx_binding`, like JSX.
 - C re-exports link only the members a program reads.
 - C string literals passed as values no longer copy their bytes into memory at startup.
+- An image stores each function signature once.
 - Images carry only the Lua, JavaScript and console functions a program uses.
 - Direct Lua calls, constant reads and short functions run faster in native code.
 - Small captured Lua functions, their loops and string calls run without a frame.

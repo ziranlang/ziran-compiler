@@ -4977,34 +4977,34 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     return frontend_primitive(f, ZX_BOOLEAN);
   }
   switch (id) {
-  case 0:
-  case 13:
+  case ZX_BUILTIN_PRINT:
+  case ZX_BUILTIN_WRITE_DATA:
   case ZX_BUILTIN_FOCUS:
     return frontend_primitive(f, ZX_VOID);
-  case 1:
+  case ZX_BUILTIN_SIGNAL:
     return core_type(f, "Signal", args ? frontend_infer(f, scope, args) : NULL);
-  case 2:
+  case ZX_BUILTIN_STRING:
   case ZX_BUILTIN_ENCODE_URI:
   case ZX_BUILTIN_ENCODE_COMPONENT:
   case ZX_BUILTIN_DECODE_URI:
   case ZX_BUILTIN_DECODE_COMPONENT:
-  case 22:
+  case ZX_BUILTIN_FROM_CHAR_CODE:
   case ZX_BUILTIN_STRING_RAW:
   case ZX_BUILTIN_FROM_CODE_POINT:
-  case 26:
+  case ZX_BUILTIN_RANDOM_ID:
     return frontend_primitive(f, ZX_STRING);
-  case 3:
-  case 5:
-  case 6:
-  case 7:
-  case 8:
-  case 9:
+  case ZX_BUILTIN_TODAY:
+  case ZX_BUILTIN_FLOOR:
+  case ZX_BUILTIN_CEIL:
+  case ZX_BUILTIN_TRUNC:
+  case ZX_BUILTIN_ABS:
+  case ZX_BUILTIN_SQRT:
   case ZX_BUILTIN_SIN:
   case ZX_BUILTIN_COS:
   case ZX_BUILTIN_NUMBER:
-  case 10:
-  case 11:
-  case 18:
+  case ZX_BUILTIN_MINIMUM:
+  case ZX_BUILTIN_MAXIMUM:
+  case ZX_BUILTIN_NOW:
   case ZX_BUILTIN_TAN:
   case ZX_BUILTIN_ASIN:
   case ZX_BUILTIN_ACOS:
@@ -5035,7 +5035,7 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_PARSE_FLOAT:
   case ZX_BUILTIN_PARSE_INT:
     return frontend_primitive(f, ZX_NUMBER);
-  case 12: {
+  case ZX_BUILTIN_READ_DATA: {
     Node *initial = args && args->next ? args->next->next : NULL;
     return frontend_infer(f, scope, initial);
   }
@@ -5048,9 +5048,9 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_IS_INTEGER:
   case ZX_BUILTIN_IS_NAN:
   case ZX_BUILTIN_IS_SAFE_INTEGER:
-  case 20:
+  case ZX_BUILTIN_IS_ARRAY:
     return frontend_primitive(f, ZX_BOOLEAN);
-  case 21:
+  case ZX_BUILTIN_OBJECT_KEYS:
     return array(f, frontend_primitive(f, ZX_STRING));
   case ZX_BUILTIN_ARRAY_OF:
     return array(f, args ? frontend_infer(f, scope, args)
@@ -5314,12 +5314,12 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   }
   case ZX_BUILTIN_DROPPED:
     return array(f, frontend_primitive(f, ZX_STRING));
-  case 25: {
+  case ZX_BUILTIN_LOCAL_TIME: {
     static const char *names[] = {"year",   "month",  "day",    "hour",
                                   "minute", "second", "offset", NULL};
     return object_fields(f, names, ZX_NUMBER);
   }
-  case 27: {
+  case ZX_BUILTIN_VIEWPORT: {
     static const char *names[] = {"width", "height", NULL};
     return object_fields(f, names, ZX_NUMBER);
   }
@@ -5328,7 +5328,7 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_WINDOW_BOUNDS:
     return frontend_primitive(f, ZX_BOOLEAN);
   case ZX_BUILTIN_MONITOR_BOUNDS:
-  case 28: {
+  case ZX_BUILTIN_BOUNDS: {
     static const char *names[] = {"x", "y", "width", "height", NULL};
     return frontend_union(f, object_fields(f, names, ZX_NUMBER), frontend_undefined(f));
   }
@@ -5448,15 +5448,15 @@ int frontend_builtin(Node *n) {
          s->builtin == FRONTEND_ASYNC_DISPOSABLE_STACK ||
          ZX_ERROR_CONSTRUCTOR(s->builtin) || s->builtin == ZX_BUILTIN_REGEXP ||
          s->builtin == ZX_BUILTIN_NUMBER || s->builtin == ZX_BUILTIN_BOOLEAN ||
-         s->builtin == 2 ||
+         s->builtin == ZX_BUILTIN_STRING ||
          (s->builtin == FRONTEND_WINDOW_CONSTRUCTOR && !strcmp(s->name, "Function")))) {
       return ZX_BUILTIN_PROTOTYPE;
     }
     if (s && s->builtin == ZX_BUILTIN_ERROR && !strcmp(n->text, "isError")) {
       return ZX_BUILTIN_IS_ERROR;
     }
-    if (!s ||
-        (s->builtin != -2 && s->builtin != 2 && s->builtin != ZX_BUILTIN_NUMBER)) {
+    if (!s || (s->builtin != -2 && s->builtin != ZX_BUILTIN_STRING &&
+               s->builtin != ZX_BUILTIN_NUMBER)) {
       return -1;
     }
 
@@ -5484,8 +5484,8 @@ int frontend_builtin(Node *n) {
     static const struct {
       const char *object, *name;
       int id;
-    } methods[] = {{"Math", "floor", 5},
-                   {"Math", "ceil", 6},
+    } methods[] = {{"Math", "floor", ZX_BUILTIN_FLOOR},
+                   {"Math", "ceil", ZX_BUILTIN_CEIL},
                    {"Math", "sin", ZX_BUILTIN_SIN},
                    {"Math", "cos", ZX_BUILTIN_COS},
                    {"Math", "tan", ZX_BUILTIN_TAN},
@@ -5515,11 +5515,11 @@ int frontend_builtin(Node *n) {
                    {"Math", "tanh", ZX_BUILTIN_TANH},
                    {"Math", "imul", ZX_BUILTIN_IMUL},
                    {"Math", "random", ZX_BUILTIN_RANDOM},
-                   {"Math", "trunc", 7},
-                   {"Math", "abs", 8},
-                   {"Math", "sqrt", 9},
-                   {"Math", "min", 10},
-                   {"Math", "max", 11},
+                   {"Math", "trunc", ZX_BUILTIN_TRUNC},
+                   {"Math", "abs", ZX_BUILTIN_ABS},
+                   {"Math", "sqrt", ZX_BUILTIN_SQRT},
+                   {"Math", "min", ZX_BUILTIN_MINIMUM},
+                   {"Math", "max", ZX_BUILTIN_MAXIMUM},
                    {"Number", "isFinite", ZX_BUILTIN_IS_FINITE},
                    {"Number", "isInteger", ZX_BUILTIN_IS_INTEGER},
                    {"Number", "isNaN", ZX_BUILTIN_IS_NAN},
@@ -5528,7 +5528,7 @@ int frontend_builtin(Node *n) {
                    {"Number", "parseInt", ZX_BUILTIN_PARSE_INT},
                    {"BigInt", "asIntN", ZX_BUILTIN_BIGINT_AS_INT_N},
                    {"BigInt", "asUintN", ZX_BUILTIN_BIGINT_AS_UINT_N},
-                   {"Date", "now", 18},
+                   {"Date", "now", ZX_BUILTIN_NOW},
                    {"Map", "groupBy", ZX_BUILTIN_MAP_GROUP_BY},
                    {"Array", "fromAsync", FRONTEND_ARRAY_FROM_ASYNC},
                    {"Date", "parse", ZX_BUILTIN_DATE_PARSE},
@@ -5547,7 +5547,7 @@ int frontend_builtin(Node *n) {
                    {"Document", "parseHTMLUnsafe", ZX_BUILTIN_PARSE_HTML_UNSAFE},
                    {"document", "querySelector", ZX_BUILTIN_QUERY_SELECTOR},
                    {"document", "getElementById", ZX_BUILTIN_ELEMENT_BY_ID},
-                   {"Array", "isArray", 20},
+                   {"Array", "isArray", ZX_BUILTIN_IS_ARRAY},
                    {"Array", "from", ZX_BUILTIN_ARRAY_FROM},
                    {"Array", "of", ZX_BUILTIN_ARRAY_OF},
                    {"[[Object]]", "construct", ZX_BUILTIN_CONSTRUCT},
@@ -5555,7 +5555,7 @@ int frontend_builtin(Node *n) {
                    {"Proxy", "revocable", FRONTEND_REVOCABLE},
                    {"String", "fromCodePoint", ZX_BUILTIN_FROM_CODE_POINT},
                    {"String", "raw", ZX_BUILTIN_STRING_RAW},
-                   {"String", "fromCharCode", 22}};
+                   {"String", "fromCharCode", ZX_BUILTIN_FROM_CHAR_CODE}};
 
     for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
       if (!strcmp(s->name, methods[i].object) && !strcmp(n->text, methods[i].name)) {
@@ -5624,7 +5624,7 @@ int frontend_math_constant(Node *n, double *value) {
 
 Type *frontend_builtin_function(Frontend *f, Node *n) {
   int id = frontend_builtin(n);
-  if (id == 18) { // Date.now can be passed as a zero-argument initializer.
+  if (id == ZX_BUILTIN_NOW) { // Date.now can be passed as a zero-argument initializer.
     return library_function(f, frontend_primitive(f, ZX_NUMBER), 0, NULL, NULL, NULL);
   }
   if (id == ZX_BUILTIN_IS_ERROR) {
@@ -6059,9 +6059,9 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     /* A captured superclass needs the construct signature of a builtin,
      * including the boxed instance returned by new String/Number/Boolean. */
     int builtin = n->declaring_class ? frontend_builtin(n) : -1;
-    if (builtin == 2 || builtin == ZX_BUILTIN_NUMBER || builtin == ZX_BUILTIN_BOOLEAN ||
-        builtin == ZX_BUILTIN_ARRAY || builtin == ZX_BUILTIN_DATE ||
-        builtin == ZX_BUILTIN_REGEXP) {
+    if (builtin == ZX_BUILTIN_STRING || builtin == ZX_BUILTIN_NUMBER ||
+        builtin == ZX_BUILTIN_BOOLEAN || builtin == ZX_BUILTIN_ARRAY ||
+        builtin == ZX_BUILTIN_DATE || builtin == ZX_BUILTIN_REGEXP) {
       Node construct = {.kind = N_CALL,
                         .source = n->source,
                         .start = n->start,
@@ -6306,7 +6306,8 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         t = builtin_result(f, id, n->items, scope);
       }
       if ((n->flags & F_CONSTRUCT) &&
-          (id == ZX_BUILTIN_BOOLEAN || id == ZX_BUILTIN_NUMBER || id == 2)) {
+          (id == ZX_BUILTIN_BOOLEAN || id == ZX_BUILTIN_NUMBER ||
+           id == ZX_BUILTIN_STRING)) {
         Type *box = frontend_primitive(f, ZX_OBJECT);
         box->name = id == ZX_BUILTIN_BOOLEAN  ? "Boolean"
                     : id == ZX_BUILTIN_NUMBER ? "Number"
@@ -6327,7 +6328,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
           property(f, box, "toString", library_function(f, text, 0, NULL, NULL, NULL),
                    0);
         }
-        if (id == 2) {
+        if (id == ZX_BUILTIN_STRING) {
           property(f, box, "length", frontend_primitive(f, ZX_NUMBER), 0);
         }
         t = box;
@@ -6343,10 +6344,10 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         if (id == FRONTEND_PROMISE_WITH_RESOLVERS) {
           t = frontend_resolvers(f, argument);
         }
-        if (id == 1) {
+        if (id == ZX_BUILTIN_SIGNAL) {
           t = core_type(f, "Signal", argument);
         }
-        if (id == 12) {
+        if (id == ZX_BUILTIN_READ_DATA) {
           t = argument;
         }
       }
