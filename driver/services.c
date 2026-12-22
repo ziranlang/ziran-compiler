@@ -643,6 +643,23 @@ int driver_scalar_data(const ZxProgram *p) {
   return 0;
 }
 
+int driver_uses_html(const ZxProgram *p) {
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *function = &p->functions[i];
+    for (uint32_t j = 0; j < function->length; j++) {
+      const ZxInstruction *op = function->code + j;
+      uint32_t id = op->args[1];
+      if (op->op == ZX_OP_BUILTIN &&
+          (id == ZX_BUILTIN_DOCUMENT || id == ZX_BUILTIN_QUERY_SELECTOR ||
+           id == ZX_BUILTIN_ELEMENT_BY_ID || id == ZX_BUILTIN_DOM_PARSER ||
+           id == ZX_BUILTIN_PARSE_HTML_UNSAFE)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 static int services(Driver *d, const char *target, const char *output,
                     int append_sources, HostProviders *providers) {
   ZxProgram *p = &d->runtime->program;

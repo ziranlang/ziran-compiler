@@ -773,6 +773,16 @@ static const char *prepare_data(Driver *d, int *discover) {
   prepare_host_file(d, name, 0, discover);
   return driver_path(d, driver_path(d, d->root, build_directory(d)), name);
 }
+
+/* A program that uses the HTML document loads it from beside the runner. */
+static const char *prepare_html(Driver *d, int *discover) {
+  if (!driver_uses_html(&d->runtime->program)) {
+    return NULL;
+  }
+  const char *name = "zx-html.so";
+  prepare_host_file(d, name, 0, discover);
+  return driver_path(d, driver_path(d, d->root, build_directory(d)), name);
+}
 #endif
 
 static const char *prepare_runner(Driver *d, int *discover, HostProviders *providers) {
@@ -906,6 +916,7 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
   const char *runner = prepare_runner(d, &discover, &providers);
 #ifndef _WIN32
   prepare_data(d, &discover);
+  prepare_html(d, &discover);
 #endif
   ZxValue modules = prepare_providers(d, NULL, discover, providers);
 
@@ -1020,6 +1031,10 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   const char *data = prepare_data(d, &discover);
   if (data && host_copy(data, driver_path(d, output, "zx-data.so"), 0)) {
     zx_error("cannot package data provider %s: %s", data, strerror(errno));
+  }
+  const char *html = prepare_html(d, &discover);
+  if (html && host_copy(html, driver_path(d, output, "zx-html.so"), 0)) {
+    zx_error("cannot package the HTML document %s: %s", html, strerror(errno));
   }
 #endif
   const char *name = image_filename(d, input);
