@@ -1,6 +1,8 @@
 #ifndef ZIRAN_PYTHON_COLLECTION_OPS_H
 #define ZIRAN_PYTHON_COLLECTION_OPS_H
 
+#include "method_names.h"
+
 /* Set operators. Undefined means that no set takes part. A set applies Python's key
  * rules in has, add and delete, so elements never move through a plain Set. */
 static const char collection_op_source[] =
@@ -67,6 +69,120 @@ static const char unsupported_source[] =
     "  return $TypeError('unsupported operand type(s) for ' + (op === '**' ? '** or "
     "pow()' : op) +\n"
     "    \": '\" + left + \"' and '\" + right + \"'\");\n"
+    "}\n";
+
+/* Methods of builtin sets and lists that take part in Python equality. */
+static const char set_method_source[] =
+    "function $setMethod(x, name, args) {\n"
+    "  const one = name === 'add' || name === 'discard' || name === 'remove' ||\n"
+    "    name === 'issubset' || name === 'issuperset' || name === 'isdisjoint' ||\n"
+    "    name.startsWith('symmetric_difference');\n"
+    "  if (args.length !== 1 && (one || (args.length && (name === 'pop' || name === "
+    "'clear' ||\n"
+    "      name === 'copy'))))\n"
+    "    throw $TypeError('set.' + name + '() takes ' + (one ? 'exactly one argument' "
+    ":\n"
+    "      'no arguments') + ' (' + args.length + ' given)');\n"
+    "  const value = args[0];\n"
+    "  if (name === 'add') x.add(value);\n"
+    "  else if (name === 'discard') x.delete(value);\n"
+    "  else if (name === 'remove') {\n"
+    "    if (!x.delete(value)) throw $KeyError(value);\n"
+    "  } else if (name === 'clear') x.clear();\n"
+    "  else if (name === 'copy') return $set(x);\n"
+    "  else if (name === 'pop') {\n"
+    "    for (const item of x) {\n"
+    "      x.delete(item);\n"
+    "      return item;\n"
+    "    }\n"
+    "    throw $KeyError('pop from an empty set');\n"
+    "  } else if (name === 'issubset') {\n"
+    "    const other = value instanceof Set ? value : $set(value);\n"
+    "    return x.size <= other.size && Array.from(x).every((item) => "
+    "other.has(item));\n"
+    "  } else if (name === 'issuperset')\n"
+    "    return Array.from($iter(value)).every((item) => x.has(item));\n"
+    "  else if (name === 'isdisjoint')\n"
+    "    return Array.from($iter(value)).every((item) => !x.has(item));\n"
+    "  else {\n"
+    "    const inplace = name === 'update' || name.endsWith('_update');\n"
+    "    const op = name.startsWith('inter') ? '&' : name.startsWith('diff') ? '-' :\n"
+    "      name.startsWith('sym') ? '^' : '|';\n"
+    "    const result = inplace ? x : $set(x);\n"
+    "    for (const other of args) $changeSet(op, result, other instanceof Set ? other "
+    ":\n"
+    "      $set(other));\n"
+    "    return inplace ? null : result;\n"
+    "  }\n"
+    "  return null;\n"
+    "}\n";
+
+static const char sequence_index_source[] =
+    "function $sequenceIndex(x, value, start = 0, stop = x.length) {\n"
+    "  const size = x.length;\n"
+    "  let first = Number($asIndex(start)), last = Number($asIndex(stop));\n"
+    "  if (first < 0) first = Math.max(0, first + size);\n"
+    "  if (last < 0) last += size;\n"
+    "  for (let i = first; i < last && i < x.length; i++)\n"
+    "    if (x[i] === value || $compare('==', x[i], value)) return i;\n"
+    "  return -1;\n"
+    "}\n";
+
+/* Missing attributes. Records of packages may leave out optional fields, so reading one
+ * of theirs still gives undefined. */
+static const char no_attribute_source[] =
+    "function $noAttribute(x, name) {\n"
+    "  const own = typeof x === 'function' && x.__name__ ? \"type object '\" + "
+    "x.__name__ + \"'\" :\n"
+    "    x != null && typeof x === 'object' && !x.$type && typeof x.__name__ === "
+    "'string' ?\n"
+    "      \"module '\" + x.__name__ + \"'\" : \"'\" + $pythonType(x).__name__ + \"' "
+    "object\";\n"
+    "  return $errors.types.AttributeError(own + \" has no attribute '\" + name + "
+    "\"'\");\n"
+    "}\n";
+
+static const char missing_attribute_source[] =
+    "function $missingAttribute(x, name) {\n"
+    "  if (x != null && typeof x.__getattr__ === 'function') return "
+    "x.__getattr__(name);\n"
+    "  if (x != null && (typeof x === 'function' ? !x.$members || "
+    "name.startsWith('__') :\n"
+    "      typeof x === 'object' && !x.$type && !$builtinKind(x))) return undefined;\n"
+    "  throw $noAttribute(x, name);\n"
+    "}\n";
+
+static const char missing_method_source[] =
+    "function $missingMethod(x, name) {\n"
+    "  const method = x == null ? undefined : $missingAttribute(x, name);\n"
+    "  if (method === undefined) throw $noAttribute(x, name);\n"
+    "  return method;\n"
+    "}\n";
+
+static const char builtin_kind_source[] =
+    "function $builtinKind(x) {\n"
+    "  if (x?.$type) return x.$buffer ? (x.$view ? 'memoryview' : 'bytearray') : "
+    "undefined;\n"
+    "  if (Array.isArray(x)) return x.$tuple ? 'tuple' : 'list';\n"
+    "  if (x instanceof Map) return 'dict';\n"
+    "  if (x instanceof Set) return 'set';\n"
+    "  if (x instanceof Uint8Array) return 'bytes';\n"
+    "  return typeof x === 'string' ? 'str' : undefined;\n"
+    "}\n";
+
+static const char builtin_method_source[] =
+    "function $builtinMethod(x, name) {\n"
+    "  const kind = $builtinKind(x);\n"
+    "  return kind !== undefined && ({\n"
+    "    list: '" PY_LIST_METHODS "',\n"
+    "    tuple: '" PY_TUPLE_METHODS "',\n"
+    "    dict: '" PY_DICT_METHODS "',\n"
+    "    set: '" PY_SET_METHODS "',\n"
+    "    str: '" PY_STR_METHODS "',\n"
+    "    bytes: '" PY_BYTES_METHODS "',\n"
+    "    bytearray: '" PY_BYTEARRAY_METHODS "',\n"
+    "    memoryview: '" PY_MEMORYVIEW_METHODS "'\n"
+    "  })[kind].includes(' ' + name + ' ') ? kind : undefined;\n"
     "}\n";
 
 #endif

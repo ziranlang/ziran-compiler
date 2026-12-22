@@ -467,8 +467,9 @@ static const char *const *library_exports(const char *module) {
       "e",    "exp",   "inf",  "infj",  "isclose", "isfinite", "isinf", "isnan",
       "log",  "log10", "nan",  "nanj",  "phase",   "pi",       "polar", "rect",
       "sin",  "sinh",  "sqrt", "tan",   "tanh",    "tau",      NULL};
-  static const char *const enum_names[] = {"Enum",   "EnumType", "EnumMeta",  "auto",
-                                           "unique", "member",   "nonmember", NULL};
+  static const char *const enum_names[] = {"Enum",     "IntEnum",   "EnumType",
+                                           "EnumMeta", "auto",      "unique",
+                                           "member",   "nonmember", NULL};
   static const char *const pprint_names[] = {"pprint",      "pformat",  "isreadable",
                                              "isrecursive", "saferepr", "PrettyPrinter",
                                              "pp",          NULL};
@@ -1973,37 +1974,30 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
  * receiver binding code for a method that is read as a value. */
 static const char *method_receivers(const char *name) {
   static const struct {
-    const char *name, *types;
-  } methods[] = {{"__repr__", "dict"},     {"__ior__", "dict"},
-                 {"__ror__", "dict"},      {"__or__", "dict"},
-                 {"__eq__", "dict"},       {"__len__", "dict"},
-                 {"__reversed__", "dict"}, {"__iter__", "dict"},
-                 {"__contains__", "dict"}, {"__delitem__", "dict"},
-                 {"__setitem__", "dict"},  {"__getitem__", "dict"},
-                 {"append", "list"},       {"clear", "list dict"},
-                 {"copy", "list dict"},    {"count", "list tuple"},
-                 {"extend", "list"},       {"insert", "list"},
-                 {"pop", "list dict"},     {"reverse", "list"},
-                 {"sort", "list"},         {"get", "dict"},
-                 {"popitem", "dict"},      {"fromkeys", "dict"},
-                 {"items", "dict"},        {"keys", "dict"},
-                 {"setdefault", "dict"},   {"update", "dict"},
-                 {"values", "dict"},       {"add", "set"},
-                 {"discard", "set"},       {"hex", "bytes bytearray memoryview"},
-                 {"join", "str bytes"},    {"splitlines", "str bytes"},
-                 {"encode", "str"},        {"decode", "bytes bytearray"},
-                 {"endswith", "str"},      {"find", "str"},
-                 {"islower", "str"},       {"isupper", "str"},
-                 {"lower", "str"},         {"replace", "str"},
-                 {"split", "str"},         {"startswith", "str"},
-                 {"strip", "str"},         {"upper", "str"}};
+    const char *type, *names;
+  } builtins[] = {{"list", PY_LIST_METHODS},
+                  {"tuple", PY_TUPLE_METHODS},
+                  {"dict", PY_DICT_METHODS},
+                  {"set", PY_SET_METHODS},
+                  {"str", PY_STR_METHODS},
+                  {"bytes", PY_BYTES_METHODS},
+                  {"bytearray", PY_BYTEARRAY_METHODS},
+                  {"memoryview", PY_MEMORYVIEW_METHODS}};
 
-  for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
-    if (!strcmp(name, methods[i].name)) {
-      return methods[i].types;
+  static char types[80];
+  types[0] = '\0';
+  size_t length = strlen(name);
+  for (size_t i = 0; i < sizeof builtins / sizeof *builtins; i++) {
+    for (const char *at = strstr(builtins[i].names, name); at;
+         at = strstr(at + 1, name)) {
+      if (at[-1] == ' ' && at[length] == ' ') {
+        snprintf(types + strlen(types), sizeof types - strlen(types), "%s%s",
+                 *types ? " " : "", builtins[i].type);
+        break;
+      }
     }
   }
-  return NULL;
+  return *types ? types : NULL;
 }
 
 /* CPython keeps float literals in the code object's constant table. Preserve
