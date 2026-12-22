@@ -369,6 +369,20 @@ static int ends(const char *s, const char *suffix) {
   return a >= b && !strcmp(s + a - b, suffix);
 }
 
+/* A JavaScript or TypeScript source, as opposed to the languages that the
+ * compiler lowers through the same tree. */
+static int ecmascript_source(const SourceModule *m) {
+  static const char *const extensions[] = {".ts", ".tsx", ".mts", ".cts",
+                                           ".js", ".jsx", ".mjs", ".cjs"};
+  const char *extension = strrchr(m->source.path, '.');
+  for (size_t i = 0; extension && i < sizeof extensions / sizeof *extensions; i++) {
+    if (!strcmp(extension, extensions[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int frontend_relative_script(const char *name) {
   return (!strncmp(name, "./", 2) || !strncmp(name, "../", 3)) &&
          (ends(name, ".js") || ends(name, ".mjs") || ends(name, ".jsx"));
@@ -1691,11 +1705,12 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   const char *path = m->path;
   /* Python templates also reference ECMAScript Object and Reflect, and a
    * coroutine is an object with a "then" method that await has to adopt. */
-  int template_object = ends(path, ".py") && (dependency == &m->javascript_object ||
-                                              dependency == &m->javascript_reflect ||
-                                              dependency == &m->javascript_promise ||
-                                              dependency == &m->javascript_primitive ||
-                                              dependency == &m->javascript_function);
+  int template_object =
+      ends(path, ".py") &&
+      (dependency == &m->javascript_object || dependency == &m->javascript_reflect ||
+       dependency == &m->javascript_promise || dependency == &m->javascript_primitive ||
+       dependency == &m->javascript_function ||
+       dependency == &m->javascript_object_prototype);
   int explicit_json =
       dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c"));
   if (*dependency ||
@@ -2288,11 +2303,20 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_promise,
                                  "javascript/promise");
     }
-    if (m->needs_javascript_primitive) {
+    /* Only JavaScript and TypeScript reach these prototypes: Python and Java
+     * values have their own methods and conversions. */
+    int prototypes = ecmascript_source(m);
+    if (m->needs_javascript_primitive && prototypes) {
       require_javascript_library(f, m, builtins, &m->javascript_primitive,
                                  "javascript/primitive");
     }
-    if (m->needs_javascript_function) {
+    /* Any conversion of a value the compiler cannot tell may need
+     * Object.prototype's methods. Lowering keeps them where one may. */
+    if (prototypes) {
+      require_javascript_library(f, m, builtins, &m->javascript_object_prototype,
+                                 "javascript/object-prototype");
+    }
+    if (m->needs_javascript_function && prototypes) {
       require_javascript_library(f, m, builtins, &m->javascript_function,
                                  "javascript/function");
     }

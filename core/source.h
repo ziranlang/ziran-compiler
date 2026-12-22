@@ -419,6 +419,7 @@ struct SourceModule {
   int needs_javascript_promise;
   int needs_javascript_primitive;   /* Boolean, Symbol and BigInt methods. */
   int needs_javascript_function;    /* Function.prototype methods. */
+  int reflects_prototypes;          /* Reflection or a pattern can reach any of them. */
   int needs_javascript_array_async; /* Array.fromAsync */
   int needs_javascript_disposable, needs_javascript_async_disposable;
   int needs_javascript_iterator;
@@ -457,6 +458,7 @@ struct SourceModule {
   SourceModule *javascript_promise; /* Also gives awaitables their members. */
   SourceModule *javascript_primitive;
   SourceModule *javascript_function;
+  SourceModule *javascript_object_prototype;
   SourceModule *javascript_array_async;
   SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *javascript_iterator;
@@ -464,6 +466,7 @@ struct SourceModule {
   SourceModule *javascript_number;
   /* Start code that supplies a method's function for unusual operands. */
   struct SourceMethodRange *method_ranges;
+  struct SourceMethodRange *prototype_ranges; /* Object, Function, wrappers. */
   SourceModule *javascript_date;
   SourceModule *javascript_temporal;
   SourceModule *javascript_intl;

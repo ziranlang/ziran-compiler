@@ -372,9 +372,14 @@ static void property_write(Function *f, uint32_t object, uint32_t key, uint32_t 
 }
 
 static void note_member(Function *, Node *);
+static void note_prototype_call(Function *, Node *);
+static void note_prototype_read(Function *, Node *);
+static void note_conversion(Function *, Node *);
+static int converting_operator(const char *);
 
 static uint32_t member_read(Function *f, Node *member, uint32_t receiver) {
   note_member(f, member);
+  note_prototype_read(f, member);
   uint32_t key =
       member->kind == N_GET ? string(f, member->text) : expression(f, member->b);
   Node *lookup = private_lookup(member);
@@ -633,6 +638,255 @@ static void note_member(Function *f, Node *member) {
   }
 }
 
+/* The installers of Object.prototype's methods, of Function.prototype's and
+ * of the Boolean, Symbol and BigInt methods. Each is a range of the module's
+ * start code that live code keeps where it may reach one of those methods. */
+enum { PROTOTYPE_OBJECT, PROTOTYPE_FUNCTION, PROTOTYPE_WRAPPER, PROTOTYPE_COUNT };
+
+static void demand_prototype(Function *f, int which) {
+  SourceMethodRange *ranges = f->module->prototype_ranges;
+  if (ranges && which < PROTOTYPE_COUNT && ranges[which].end > ranges[which].first) {
+    demand_range(f, ranges[which], f->index);
+  }
+}
+
+static int named_object(Type *type, const char *name) {
+  return type && type->kind == ZX_OBJECT && type->name && !strcmp(type->name, name);
+}
+
+/* Whether a value of TYPE may be a function, or a Boolean, Symbol or BigInt
+ * value or wrapper. An unknown type may be either. */
+static int may_be_function(Type *type) {
+  int kind = frontend_kind(type);
+  return kind == ZX_FUNCTION || kind >= TYPE_ANY;
+}
+
+static int may_be_wrapped(Type *type) {
+  int kind = frontend_kind(type);
+  return kind == ZX_BOOLEAN || kind >= TYPE_ANY || named_object(type, "Boolean") ||
+         named_object(type, "Symbol") || named_object(type, "BigInt");
+}
+
+static int may_be_object(Type *type) {
+  int kind = frontend_kind(type);
+  return kind == ZX_OBJECT || kind >= TYPE_ANY;
+}
+
+/* An array converts its items with join. */
+static int may_hold_object(Type *type) {
+  int kind = frontend_kind(type);
+  return kind >= TYPE_ANY ||
+         (kind == ZX_ARRAY && (!type->element || may_be_object(type->element) ||
+                               frontend_kind(type->element) == ZX_ARRAY));
+}
+
+/* An operand that ToPrimitive may convert with its methods. */
+static void note_conversion(Function *f, Node *operand) {
+  if (!f->module->prototype_ranges || !operand) {
+    return;
+  }
+  Type *type = frontend_infer(f->frontend, operand->scope, operand);
+  if (may_be_object(type) || may_hold_object(type)) {
+    demand_prototype(f, PROTOTYPE_OBJECT);
+  }
+  if (may_be_function(type)) {
+    demand_prototype(f, PROTOTYPE_FUNCTION);
+  }
+  if (may_be_wrapped(type) && frontend_kind(type) != ZX_BOOLEAN) {
+    demand_prototype(f, PROTOTYPE_WRAPPER);
+  }
+}
+
+static int one_of(const char *name, const char *const *names) {
+  for (; *names; names++) {
+    if (!strcmp(name, *names)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* A member NAME of RECEIVER, or a computed one when NAME is NULL, that may be
+ * a method of one of the three prototypes. */
+static void note_prototype_member(Function *f, Node *receiver, const char *name) {
+  if (!f->module->prototype_ranges || !receiver) {
+    return;
+  }
+  Type *type = frontend_infer(f->frontend, receiver->scope, receiver);
+  int kind = frontend_kind(type);
+  if (!name) {
+    demand_prototype(f, PROTOTYPE_OBJECT);
+    if (may_be_function(type)) {
+      demand_prototype(f, PROTOTYPE_FUNCTION);
+    }
+    if (may_be_wrapped(type)) {
+      demand_prototype(f, PROTOTYPE_WRAPPER);
+    }
+    return;
+  }
+  static const char *const own[] = {"hasOwnProperty", "isPrototypeOf",
+                                    "propertyIsEnumerable", NULL};
+  static const char *const reads[] = {"join",     "concat",         "sort",
+                                      "toString", "toLocaleString", NULL};
+  int object =
+      one_of(name, own) ||
+      (!strcmp(name, "toLocaleString") && kind != ZX_NUMBER && kind != ZX_ARRAY) ||
+      (!strcmp(name, "toString") && may_be_object(type)) ||
+      (!strcmp(name, "valueOf") && kind != ZX_NUMBER && kind != ZX_STRING &&
+       kind != ZX_BOOLEAN) ||
+      (one_of(name, reads) && may_hold_object(type));
+  if (object) {
+    demand_prototype(f, PROTOTYPE_OBJECT);
+  }
+  if ((!strcmp(name, "call") || !strcmp(name, "apply") || !strcmp(name, "bind") ||
+       !strcmp(name, "toString")) &&
+      may_be_function(type)) {
+    demand_prototype(f, PROTOTYPE_FUNCTION);
+  }
+  if ((!strcmp(name, "toString") || !strcmp(name, "valueOf") ||
+       !strcmp(name, "description")) &&
+      may_be_wrapped(type)) {
+    demand_prototype(f, PROTOTYPE_WRAPPER);
+  }
+}
+
+static int converting_operator(const char *op) {
+  static const char *const operators[] = {
+      "+",  "-",   "*",  "/",  "%",  "**",  "<",   ">",    "<=", ">=", "==",
+      "!=", "&",   "|",  "^",  "<<", ">>",  ">>>", "+=",   "-=", "*=", "/=",
+      "%=", "**=", "&=", "|=", "^=", "<<=", ">>=", ">>>=", NULL};
+  return one_of(op, operators);
+}
+
+/* A member read: a literal name, or a computed key that is no number or
+ * symbol and converts with ToPropertyKey. */
+static void note_prototype_read(Function *f, Node *member) {
+  if (!f->module->prototype_ranges) {
+    return;
+  }
+  const char *name = member_name(member);
+  if (!name && member->kind == N_INDEX) {
+    Type *key = frontend_infer(f->frontend, member->b->scope, member->b);
+    if (key && (key->kind == TYPE_SYMBOL || frontend_kind(key) == ZX_NUMBER)) {
+      return;
+    }
+    note_conversion(f, member->b);
+  }
+  if (name || member->kind == N_INDEX) {
+    note_prototype_member(f, member->a, name);
+  }
+}
+
+/* A name the language or the host supplies, not the program. */
+static int library_name(Node *n) {
+  if (n->kind != N_NAME) {
+    return 0;
+  }
+  Symbol *symbol = n->symbol ? frontend_resolve(n->symbol) : NULL;
+  return frontend_builtin(n) >= 0 || (symbol && symbol->builtin != -1);
+}
+
+/* A method call, and the arguments that a builtin converts. */
+static void note_prototype_call(Function *f, Node *call) {
+  if (!f->module->prototype_ranges || !call->a) {
+    return;
+  }
+  if (call->a->kind == N_GET || call->a->kind == N_INDEX) {
+    note_prototype_read(f, call->a);
+  }
+  /* A call into the program's own code converts nothing by itself: its body
+   * is noted where it converts. A builtin, a host class or a method of a
+   * value the compiler cannot tell may convert any argument. */
+  static const char *const plain[] = {"keys",
+                                      "values",
+                                      "entries",
+                                      "assign",
+                                      "freeze",
+                                      "isFrozen",
+                                      "seal",
+                                      "isSealed",
+                                      "create",
+                                      "getPrototypeOf",
+                                      "setPrototypeOf",
+                                      "is",
+                                      "preventExtensions",
+                                      "isExtensible",
+                                      "getOwnPropertyNames",
+                                      "getOwnPropertySymbols",
+                                      "isArray",
+                                      "of",
+                                      "from",
+                                      NULL};
+  static const char *const quiet[] = {"console", "JSON", "Promise", NULL};
+  static const char *const hosts[] = {"RegExp",
+                                      "Date",
+                                      "URL",
+                                      "URLSearchParams",
+                                      "Headers",
+                                      "FormData",
+                                      "TextEncoder",
+                                      "TextDecoder",
+                                      "DataView",
+                                      "ArrayBuffer",
+                                      "Int8Array",
+                                      "Uint8Array",
+                                      "Uint8ClampedArray",
+                                      "Int16Array",
+                                      "Uint16Array",
+                                      "Int32Array",
+                                      "Uint32Array",
+                                      "Float32Array",
+                                      "Float64Array",
+                                      "BigInt64Array",
+                                      "BigUint64Array",
+                                      "String",
+                                      "Number",
+                                      "Boolean",
+                                      "Symbol",
+                                      "BigInt",
+                                      NULL};
+  Node *callee = call->a;
+  int converts = 0;
+  if (callee->kind == N_NAME) {
+    converts = library_name(callee);
+  } else if (callee->kind == N_GET || callee->kind == N_INDEX) {
+    Node *base = callee->a;
+    if (library_name(base)) {
+      converts = !one_of(base->text, quiet) &&
+                 !(!strcmp(base->text, "Object") && callee->kind == N_GET &&
+                   one_of(callee->text, plain)) &&
+                 !(!strcmp(base->text, "Array") && callee->kind == N_GET &&
+                   one_of(callee->text, plain));
+    } else {
+      Type *type = frontend_infer(f->frontend, base->scope, base);
+      int kind = frontend_kind(type);
+      converts = kind >= TYPE_ANY || kind == ZX_STRING || kind == ZX_NUMBER ||
+                 kind == ZX_BOOLEAN || kind == ZX_ARRAY ||
+                 (kind == ZX_OBJECT && type->name && one_of(type->name, hosts));
+    }
+  }
+  if (converts) {
+    for (Node *argument = call->items; argument; argument = argument->next) {
+      note_conversion(f, argument);
+    }
+  }
+}
+
+/* Records the installer's range for the sites that may need it. Reflection
+ * can reach every method, so a module that reflects keeps it as ordinary
+ * start code. A value of unknown type demands it wherever it converts. */
+static void prototype_range(Function *f, SourceModule *module, int which,
+                            uint32_t first) {
+  SourceMethodRange *range = &module->prototype_ranges[which];
+  range->first = first;
+  range->end = output(f)->length;
+  if (!module->reflects_prototypes) {
+    demand_range(f, *range, UINT32_MAX);
+  } else {
+    range->end = range->first;
+  }
+}
+
 static void install_iterator(Function *f, SourceModule *library) {
   uint32_t prototype =
       TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE), string(f, "Iterator"));
@@ -851,6 +1105,7 @@ static uint32_t chain_call(Function *f, Node *original, Chain *chain) {
     return expression(f, &call);
   }
   note_method(f, n);
+  note_prototype_call(f, n);
   int method = n->a->kind == N_GET && builtin_method(f, n);
   int spreads = 0;
   for (Node *a = n->items; a; a = a->next) {
@@ -2045,6 +2300,13 @@ static Reference reference(Function *f, Node *n) {
   if (n->kind == N_GET || n->kind == N_INDEX) {
     ref.object = expression(f, n->a);
     ref.private_reader = private_lookup(n);
+    if (n->kind == N_INDEX) {
+      /* ToPropertyKey converts an object key with its methods. */
+      Type *key = frontend_infer(f->frontend, n->b->scope, n->b);
+      if (!key || (key->kind != TYPE_SYMBOL && frontend_kind(key) != ZX_NUMBER)) {
+        note_conversion(f, n->b);
+      }
+    }
     ref.key = n->kind == N_GET ? string(f, n->text) : expression(f, n->b);
     if (n->c) {
       ref.receiver = ref.object;
@@ -2688,6 +2950,13 @@ static uint32_t expression(Function *f, Node *n) {
     if (f->module->method_ranges && !strcmp(n->a->text, "Number")) {
       demand_methods(f, NULL);
     }
+    demand_prototype(f, !strcmp(n->a->text, "Object")     ? PROTOTYPE_OBJECT
+                        : !strcmp(n->a->text, "Function") ? PROTOTYPE_FUNCTION
+                        : !strcmp(n->a->text, "Boolean") ||
+                                !strcmp(n->a->text, "Symbol") ||
+                                !strcmp(n->a->text, "BigInt")
+                            ? PROTOTYPE_WRAPPER
+                            : PROTOTYPE_COUNT);
     uint32_t get = TEMP(f, BUILTIN, built), key = string(f, n->a->text);
     return TEMP(f, CALL, get, key);
   }
@@ -3109,6 +3378,7 @@ static uint32_t expression(Function *f, Node *n) {
       return call_member(f, n, date_constructor(f), NULL);
     }
     note_method(f, n);
+    note_prototype_call(f, n);
     int method = id < 0 && n->a->kind == N_GET && builtin_method(f, n);
     if (id < 0 && !method && !(n->flags & F_CONSTRUCT) &&
         (n->a->kind == N_GET || n->a->kind == N_INDEX) && needs_receiver(f, n)) {
@@ -3266,6 +3536,14 @@ static uint32_t expression(Function *f, Node *n) {
   case N_BINARY: {
     const char *op = n->text;
     if (n->flags & F_TEMPLATE) {
+      note_conversion(f, n->b);
+    } else if (converting_operator(op)) {
+      note_conversion(f, n->a);
+      note_conversion(f, n->b);
+    } else if (!strcmp(op, "in")) {
+      note_prototype_member(f, n->b, n->a->kind == N_STRING ? n->a->text : NULL);
+    }
+    if (n->flags & F_TEMPLATE) {
       /* Template substitutions use ToString, whereas + first requests the
        * default primitive hint. The prefix is always a primitive string. */
       uint32_t prefix = expression(f, n->a);
@@ -3413,6 +3691,10 @@ static uint32_t expression(Function *f, Node *n) {
   }
   case N_UNARY:
   case N_POSTFIX: {
+    if (!strcmp(n->text, "+") || !strcmp(n->text, "-") || !strcmp(n->text, "~") ||
+        !strcmp(n->text, "++") || !strcmp(n->text, "--")) {
+      note_conversion(f, n->a);
+    }
     if (n->kind == N_UNARY && n->a->kind == N_NUMBER &&
         (!strcmp(n->text, "-") || !strcmp(n->text, "+"))) {
       return number(f, n->text[0] == '-' ? -n->a->number : n->a->number);
@@ -4375,7 +4657,15 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     frontend->lua_bridge_scheduled = 1;
   }
   /* Before the other adapters: JSON reads the wrapper methods it installs. */
+  if (module->javascript_primitive || module->javascript_object_prototype ||
+      module->javascript_function) {
+    module->prototype_ranges = source_alloc(
+        &frontend->arena, PROTOTYPE_COUNT * sizeof *module->prototype_ranges);
+    memset(module->prototype_ranges, 0,
+           PROTOTYPE_COUNT * sizeof *module->prototype_ranges);
+  }
   if (module->javascript_primitive) {
+    uint32_t first = output(&f)->length;
     SourceModule *library = module->javascript_primitive;
     Symbol *install = frontend_find(library->scope, "installPrimitive", 0);
     if (!install) {
@@ -4393,8 +4683,26 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
     TEMP(&f, CALL, function, booleans, symbols_proto, bigints, own, number, primitive,
          tag);
+    prototype_range(&f, module, PROTOTYPE_WRAPPER, first);
+  }
+  if (module->javascript_object_prototype) {
+    uint32_t first = output(&f)->length;
+    uint32_t function = library_export(&f, module->javascript_object_prototype,
+                                       "installObjectPrototype");
+    uint32_t prototype = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+    uint32_t objects = TEMP(&f, CALL, prototype, string(&f, "Object"));
+    uint32_t table = engine_operations(&f);
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
+    uint32_t error = TEMP(&f, BUILTIN, ZX_BUILTIN_IS_ERROR);
+    uint32_t name = TEMP(&f, BUILTIN, ZX_BUILTIN_STATE_NAME);
+    uint32_t object = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT);
+    TEMP(&f, CALL, function, objects, table, primitive, tag, error, name, object);
+    prototype_range(&f, module, PROTOTYPE_OBJECT, first);
   }
   if (module->javascript_function) {
+    uint32_t first = output(&f)->length;
     SourceModule *library = module->javascript_function;
     Symbol *install = frontend_find(library->scope, "installFunction", 0);
     if (!install) {
@@ -4408,6 +4716,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
     uint32_t bind = TEMP(&f, BUILTIN, ZX_BUILTIN_BIND);
     TEMP(&f, CALL, function, functions, table, primitive, bind);
+    prototype_range(&f, module, PROTOTYPE_FUNCTION, first);
   }
   if (module->javascript_object) {
     SourceModule *library = module->javascript_object;

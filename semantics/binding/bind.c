@@ -66,9 +66,24 @@ int frontend_console_line(Node *call) {
 }
 
 /* A computed key or reflection can reach any method of the wrapper and
- * function prototypes. */
-static void reach_prototype_methods(SourceModule *m) {
+ * function prototypes. Lowering keeps each installer only where a computed
+ * key may name one of its methods; reflection keeps all of them. */
+static void reach_prototype_methods(SourceModule *m, int reflects) {
   m->needs_javascript_primitive = m->needs_javascript_function = 1;
+  m->reflects_prototypes |= reflects;
+}
+
+static int prototype_method_name(const char *name) {
+  static const char *const names[] = {
+      "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
+      "toString",       "valueOf",       "description",          "call",
+      "apply",          "bind"};
+  for (size_t i = 0; name && i < sizeof names / sizeof *names; i++) {
+    if (!strcmp(name, names[i])) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 /* Prototype methods can be read through member expressions, destructuring,
@@ -81,7 +96,7 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
     }
     if (key->kind != N_STRING) {
       m->needs_javascript_object = 1;
-      reach_prototype_methods(m);
+      reach_prototype_methods(m, 0);
       return;
     }
     name = key->text;
@@ -90,8 +105,8 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
                !strcmp(name, "description") || !strcmp(name, "__proto__"))) {
     m->needs_javascript_primitive = 1;
   }
-  if (name && (!strcmp(name, "call") || !strcmp(name, "apply") || !strcmp(name, "bind") ||
-               !strcmp(name, "toString"))) {
+  if (name && (!strcmp(name, "call") || !strcmp(name, "apply") ||
+               !strcmp(name, "bind") || !strcmp(name, "toString"))) {
     m->needs_javascript_function = 1;
   }
   if (name && (!strcmp(name, "constructor") || !strcmp(name, "__defineGetter__") ||
@@ -138,7 +153,7 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
      * non-enumerable methods of a prototype. Other members never reach them. */
     if (!parent || parent->kind != N_GET || !strcmp(parent->text, "getPrototypeOf") ||
         !strncmp(parent->text, "getOwnProperty", 14)) {
-      reach_prototype_methods(m);
+      reach_prototype_methods(m, 1);
     }
   } else if (resolved && resolved->builtin == -2 &&
              (!strcmp(resolved->name, "JSON") ||
@@ -151,13 +166,13 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     if (!parent || parent->kind != N_GET || !outer || outer->kind != N_CALL ||
         outer->a != parent) {
       m->needs_javascript_object = 1;
-      reach_prototype_methods(m);
+      reach_prototype_methods(m, 1);
     } else if (!strcmp(parent->text, "get") || !strcmp(parent->text, "has") ||
                !strcmp(parent->text, "getOwnPropertyDescriptor")) {
       require_object_key(m, NULL, outer->items ? outer->items->next : NULL);
     } else if (!strcmp(parent->text, "ownKeys")) {
       m->needs_javascript_object = 1;
-      reach_prototype_methods(m);
+      reach_prototype_methods(m, 1);
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Proxy")) {
     m->needs_javascript_proxy = 1;
@@ -169,9 +184,10 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     /* "#open" is the engine's own function, for generated code. */
     m->needs_javascript_iterator |= !parent || !literal_member(parent, "#open");
   } else if (resolved &&
-             ((resolved->builtin == ZX_BUILTIN_BOOLEAN && !strcmp(resolved->name, "Boolean")) ||
-              (resolved->builtin == -2 &&
-               (!strcmp(resolved->name, "Symbol") || !strcmp(resolved->name, "BigInt"))))) {
+             ((resolved->builtin == ZX_BUILTIN_BOOLEAN &&
+               !strcmp(resolved->name, "Boolean")) ||
+              (resolved->builtin == -2 && (!strcmp(resolved->name, "Symbol") ||
+                                           !strcmp(resolved->name, "BigInt"))))) {
     m->needs_javascript_primitive = 1;
   } else if (resolved && resolved->builtin == FRONTEND_DISPOSABLE_STACK) {
     m->needs_javascript_disposable = 1;
@@ -1694,8 +1710,13 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     }
     break;
   case N_BIND:
-    /* Assignment patterns reach the normal expression walker. */
+    /* Assignment patterns reach the normal expression walker. A pattern
+     * reads its keys without a member expression that lowering could see. */
     require_object_key(m, n->text, n->c);
+    if (prototype_method_name(n->text) ||
+        (n->c && n->c->kind != N_STRING && n->c->kind != N_NUMBER)) {
+      m->reflects_prototypes = 1;
+    }
     break;
   case N_BINARY:
     if (!strcmp(n->text, "in")) {
