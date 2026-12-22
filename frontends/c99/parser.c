@@ -1015,6 +1015,9 @@ static CExpr *primary_expression(C99 *c) {
     e->text = name;
     e->type = v->type;
     e->cast = (CType *)v; /* variable resolution travels with the node */
+    if (v->function && !strcmp(name, "main")) {
+      c->separate_main = 1;
+    }
     return e;
   }
   c99_error(c, c->line, c->file, "expected expression");
@@ -1997,6 +2000,7 @@ static CStmt *statement(C99 *c) {
     CStmt *s = new_stmt(c, CS_RETURN);
     if (kind(c) != ';') {
       s->expr = expression(c);
+      c->returns_status |= s->expr->kind != CX_INT || s->expr->integer;
     }
     expect(c, ';', "';'");
     return s;
@@ -2178,7 +2182,11 @@ static void function_definition(C99 *c, CScope *file_scope, CVar *var, CType *ty
   c->functions = fn;
   var->function = fn;
   c->function_name = fn->name;
+  c->returns_status = 0;
   fn->body = compound_statement(c);
+  if (c->returns_status && !strcmp(fn->name, "main")) {
+    c->separate_main = 1;
+  }
   c->function_name = NULL;
   if (c->scope != file_scope) {
     CVar *reversed = NULL;
@@ -2328,17 +2336,21 @@ void c99_frontend(C99 *c) {
 
 /* The ZX launcher supplies no application arguments. Adapt the two-argument
  * hosted form with an ordinary call to the original function. Its C signature
- * and any calls made from C stay intact. argv[0] is the required null sentinel. */
+ * and any calls made from C stay intact. argv[0] is the required null sentinel.
+ * A main that returns a status or is used by C code gets the same entry, so one
+ * place ends the program and a call from C still returns. */
 static void adapt_main(C99 *c) {
   CVar *var = lookup(c, "main");
   if (!var || !var->function || var->storage == 1) {
     return;
   }
   CType *type = var->type;
-  if (type->param_count != 2 || type->variadic || type->base->kind != C_INT ||
-      type->params[0]->kind != C_INT || type->params[1]->kind != C_POINTER ||
-      type->params[1]->base->kind != C_POINTER ||
-      type->params[1]->base->base->kind != C_CHAR) {
+  int plain = c->separate_main && !type->param_count;
+  if (type->variadic || type->base->kind != C_INT ||
+      (!plain && (type->param_count != 2 || type->params[0]->kind != C_INT ||
+                  type->params[1]->kind != C_POINTER ||
+                  type->params[1]->base->kind != C_POINTER ||
+                  type->params[1]->base->base->kind != C_CHAR))) {
     return;
   }
   CExpr *callee = new_expr(c, CX_NAME);
@@ -2348,12 +2360,14 @@ static void adapt_main(C99 *c) {
   CExpr *call = new_expr(c, CX_CALL);
   call->a = callee;
   call->type = type->base;
-  call->args = new_expr(c, CX_INT);
-  call->args->type = type->params[0];
-  CExpr *argv = new_expr(c, CX_COMPOUND);
-  argv->type = argv->cast = array_of(c, type->params[1]->base, 1);
-  argv->b = new_expr(c, CX_INITIALIZER);
-  call->args->next = argv;
+  if (!plain) {
+    call->args = new_expr(c, CX_INT);
+    call->args->type = type->params[0];
+    CExpr *argv = new_expr(c, CX_COMPOUND);
+    argv->type = argv->cast = array_of(c, type->params[1]->base, 1);
+    argv->b = new_expr(c, CX_INITIALIZER);
+    call->args->next = argv;
+  }
   CStmt *body = new_stmt(c, CS_RETURN);
   body->expr = call;
   CFn *entry = node_memory(c, sizeof *entry);

@@ -61,6 +61,12 @@ static int browser_builtin(uint32_t id) {
   case ZX_BUILTIN_FIBER_YIELD:
   case ZX_BUILTIN_FIBER_STATE:
   case ZX_BUILTIN_FIBER_CURRENT:
+  case ZX_BUILTIN_AWAITABLE_NEW:
+  case ZX_BUILTIN_AWAITABLE_SETTLE:
+  case ZX_BUILTIN_AWAITABLE_REACT:
+  case ZX_BUILTIN_AWAITABLE_PARENT:
+  case ZX_BUILTIN_JOB_ENQUEUE:
+  case ZX_BUILTIN_TASK_FINISH:
     return 0;
   default:
     return 1;
@@ -88,7 +94,10 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     for (uint32_t j = 0; j < fn->length; j++) {
       int op = fn->code[j].op;
       if (op == ZX_OP_SERVICE || op == ZX_OP_VALUE_SERVICE || op == ZX_OP_AWAIT ||
-          (op == ZX_OP_BUILTIN && fn->code[j].args[1] == ZX_BUILTIN_FIBER_NEW)) {
+          (op == ZX_OP_BUILTIN &&
+           (fn->code[j].args[1] == ZX_BUILTIN_FIBER_NEW ||
+            fn->code[j].args[1] == ZX_BUILTIN_AWAITABLE_NEW ||
+            fn->code[j].args[1] == ZX_BUILTIN_JOB_ENQUEUE))) {
         return NULL;
       }
       engine |= (op == ZX_OP_BUILTIN && !browser_builtin(fn->code[j].args[1])) ||
@@ -381,6 +390,25 @@ static int publish_editor_host(Driver *d, const char *output, const char *host,
   return 1;
 }
 
+/* Builds with the same output replace the same files, one after the other. */
+static HostLock *lock_web_output(Driver *d, const char *output) {
+  char *resolved = host_absolute(output) ? NULL : host_realpath(".");
+  const char *path = resolved ? driver_path(d, resolved, output) : output;
+  free(resolved);
+  char key[65];
+  zx_sha256_hex(path, strlen(path), key);
+  const char *project = d->project_root ? d->project_root : d->root;
+  const char *cache = package_project_cache(&d->arena, project);
+  const char *name =
+      driver_path(d, driver_path(d, cache, "web-artifacts"), suffix(d, key, ".lock"));
+  driver_directory(name);
+  HostLock *lock = host_lock(name, 0, 1);
+  if (!lock) {
+    zx_error("cannot lock web output %s", output);
+  }
+  return lock;
+}
+
 int driver_web(Driver *d, const char *output) {
   const char *services = driver_web_services(d);
   const char *natives = driver_web_natives(d);
@@ -415,6 +443,7 @@ int driver_web(Driver *d, const char *output) {
       return 0;
     }
   }
+  HostLock *published = lock_web_output(d, output);
   const char *scratch = driver_build_scratch(d);
   write_web_image(d, driver_path(d, scratch, "app.zx"));
   if (site) {
@@ -439,6 +468,7 @@ int driver_web(Driver *d, const char *output) {
     }
   }
   int status = driver_run_status(d);
+  host_unlock(published);
   if (lock) {
     host_unlock(lock);
   }
@@ -685,6 +715,33 @@ static void native_llvm_compile(Driver *d, const char *scratch, const char *obje
 }
 #endif
 
+/* The executable carries the digest of the image it was compiled from. */
+static int holds_image(const char *path, CompilerImage image) {
+  char digest[65];
+  zx_sha256_hex((const char *)image.data, image.length, digest);
+  const size_t length = sizeof digest - 1;
+  FILE *file = host_fopen(path, "rb");
+  if (!file) {
+    return 0;
+  }
+  char block[65536];
+  size_t kept = 0, n;
+  int found = 0;
+  while (!found && (n = fread(block + kept, 1, sizeof block - kept, file))) {
+    size_t size = kept + n;
+    for (char *at = block; !found && size - (size_t)(at - block) >= length; at++) {
+      at = memchr(at, digest[0], size - (size_t)(at - block) - length + 1);
+      if (!at) {
+        break;
+      }
+      found = !memcmp(at, digest, length);
+    }
+    kept = size < length - 1 ? size : length - 1;
+    memmove(block, block + size - kept, kept);
+  }
+  return !fclose(file) && found;
+}
+
 void driver_native(Driver *d, const char *target, const char *output,
                    CompilerImage image) {
   d->windows = !strcmp(target, "windows");
@@ -697,22 +754,9 @@ void driver_native(Driver *d, const char *target, const char *output,
 #endif
   ZxProgram *p = &d->runtime->program;
   driver_directory(output);
-  const char *project = d->project_root ? d->project_root : d->root;
-  const char *scratch;
-  HostLock *build_lock = NULL;
-  if (d->windows) {
-    /* The project's build folder holds only what the program needs. */
-    scratch = driver_build_scratch(d);
-  } else {
-    scratch = driver_path(d, project, "build/native");
-    if (host_mkdirs(scratch)) {
-      zx_error("cannot create native build directory %s: %s", scratch, strerror(errno));
-    }
-    build_lock = host_lock(scratch, 1, 1);
-    if (!build_lock) {
-      zx_error("cannot lock native build directory %s", scratch);
-    }
-  }
+  /* Never a fixed folder: the tools of a stopped build could still write into
+   * it. Unchanged modules are reused from the compiler cache by content. */
+  const char *scratch = driver_build_scratch(d);
   const char *object = driver_path(d, scratch, "app.o");
 #ifndef _WIN32
   if (!d->windows) {
@@ -813,6 +857,7 @@ void driver_native(Driver *d, const char *target, const char *output,
   }
   int ui_host = p->view >= 0 || ui_service || driver_native_ui_host(d, target);
   if (ui_host) {
+    driver_argument(d, "-DZIRAN_UI_HOST");
     driver_ui_sources(d, data);
   }
   if (p->view >= 0 || ui_service) {
@@ -937,13 +982,17 @@ void driver_native(Driver *d, const char *target, const char *output,
     zx_error("cannot create executable %s", output);
   }
   int closed = fclose(published);
-  if (closed || host_copy(executable, temporary, 1) || host_rename(temporary, output)) {
+  if (closed || host_copy(executable, temporary, 1)) {
     host_unlink(temporary);
     zx_error("cannot publish executable %s", output);
   }
-  if (build_lock) {
-    host_unlock(build_lock);
-  } else {
-    driver_remove_build(scratch);
+  if (!holds_image(temporary, image)) {
+    host_unlink(temporary);
+    zx_error("the linked executable for %s belongs to another program", output);
   }
+  if (host_rename(temporary, output)) {
+    host_unlink(temporary);
+    zx_error("cannot publish executable %s", output);
+  }
+  driver_remove_build(scratch);
 }

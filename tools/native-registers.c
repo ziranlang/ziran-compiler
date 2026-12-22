@@ -33,7 +33,7 @@ static void check_emission(ZxFunction *f, int live) {
   assert((strstr(ir, "call void @zx_op_BUILTIN(") != NULL) == live);
   assert(!strstr(ir, "call void @zx_op_TYPED_CONVERT("));
   assert(!strstr(ir, "call void @zx_op_CALL("));
-  assert(!strstr(ir, "call void @zx_ir_call("));
+  assert(!strstr(ir, "call void @zx_call_value("));
   assert((strstr(ir, "call i32 @zx_byte_string_tag(") != NULL) ==
          (f->code[0].args[1] == ZX_BUILTIN_IS_BYTES));
   assert(strstr(ir, "uitofp i32 %res0 to double"));
@@ -58,7 +58,7 @@ static void check_same(ZxFunction *f, int fused) {
     assert(line && line < builtin && (line < compare) == live);
   }
   /* Equal-length strings beyond the short span still use the builtin. */
-  assert(strstr(ir, fused ? "call void @zx_op_CALL(" : "call void @zx_ir_call("));
+  assert(strstr(ir, fused ? "call void @zx_op_CALL(" : "call void @zx_call_value("));
   free(ir);
 }
 
@@ -148,18 +148,31 @@ static void check_argument_copies(void) {
         .program = &program, .scalar = scalar, .unit_bindings = binding_stream};
     body(stream, functions, 0, 0, 1, &calls);
     assert(!fclose(stream) && !fclose(binding_stream));
-    assert(strstr(ir, "call i32 @fn_zx_1("));
-    assert((strstr(ir, "call void @zx_copy_arguments(") != NULL) == (count > 64));
-    if (count <= 64) {
-      assert(strstr(ir, "%d0_0_r = getelementptr %Value"));
-      if (count == 64) {
-        assert(strstr(ir, "%d0_63_r = getelementptr %Value"));
-      }
-      assert(!strstr(bindings, "@args0 ="));
-    } else {
-      assert(strstr(bindings, "@args0 = hidden constant [4098 x i32]"));
-      assert(!strstr(strstr(bindings, "@args0 =") + 1, "@args0 ="));
+    /* The call names its words. However many arguments it has, the site stays
+     * one line, and one table holds the operands in order. */
+    char site[160];
+    snprintf(site, sizeof site,
+             "  call void @zx_call_direct(ptr %%ctx, ptr %%regs, ptr getelementptr "
+             "(i32, ptr @args0, i32 0), i32 %u, i32 ",
+             count + 2);
+    const char *call = strstr(ir, site);
+    const char *target = call ? strstr(call, ", ptr @fn_zx_1)\n") : NULL;
+    assert(target && target < strchr(call, '\n'));
+    assert(!strstr(target, "call void @zx_call_"));
+    assert(!strstr(ir, "@zx_copy_arguments(") && !strstr(ir, "@zx_value_copy("));
+    char *table = NULL;
+    size_t table_size = 0;
+    FILE *expected = open_memstream(&table, &table_size);
+    assert(expected);
+    fprintf(expected, "@args0 = hidden constant [%u x i32] [i32 0,i32 1", count + 2);
+    for (uint32_t k = 0; k < count; k++) {
+      fprintf(expected, ",i32 %u", k % 3);
     }
+    fputs("]\n", expected);
+    assert(!fclose(expected));
+    const char *found = strstr(bindings, table);
+    assert(found && !strstr(found + 1, "@args0 ="));
+    free(table);
     free(bindings);
     free(ir);
     free(args);
@@ -185,7 +198,7 @@ static void check_storage_read(ZxFunction *f, const NativeCalls *calls, int fuse
                                           : "call void @zx_op_STRING(");
   assert(key && strstr(key, !builtin ? "call void @zx_op_GET("
                             : fused  ? "call void @zx_op_CALL("
-                                     : "call void @zx_ir_call("));
+                                     : "call void @zx_call_value("));
   assert((read != NULL) == fused);
   if (fused) {
     assert((key < read) == live);

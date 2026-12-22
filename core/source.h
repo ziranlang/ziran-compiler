@@ -84,6 +84,8 @@ int token_is(Lexer *, const char *);
 int token_take(Lexer *, const char *);
 void token_expect(Lexer *, const char *);
 int lex_identifier_part(const Source *, size_t);
+/* Whether POINT may stand in an ECMAScript identifier, or begin one if FIRST. */
+int lex_identifier_point(uint32_t point, int first);
 
 enum {
   N_BLOCK,
@@ -239,8 +241,10 @@ enum {
   /* N_IMPORT uses these bits only for resource bindings. */
   F_IMPORT_TEXT = 1 << 24,
   F_IMPORT_URL = 1 << 25,
+  /* N_IMPORT the compiler adds for a library, which no source line wrote. */
+  F_IMPORT_LIBRARY = 1 << 26,
   /* The project declares the file as a number: import its asset number. */
-  F_IMPORT_ASSET = 1 << 26
+  F_IMPORT_ASSET = 1 << 20
 };
 
 /* Lists use next. a/b/c/d are kind-specific children; items is an owned list.
@@ -385,6 +389,9 @@ struct SourceModule {
   int needs_javascript_math; /* Resolved value references only. */
   int needs_javascript_reflect;
   int needs_javascript_proxy;
+  int needs_javascript_promise;
+  int needs_javascript_array_async; /* Array.fromAsync */
+  int needs_javascript_disposable, needs_javascript_async_disposable;
   // Browser scripts publish a callable body. Normal VM initialization only
   // installs that closure, so pages can share imports without starting each other.
   int script, classic, inline_script;
@@ -406,6 +413,9 @@ struct SourceModule {
   SourceModule *javascript_math; /* Explicit portable standard-library dependency. */
   SourceModule *javascript_reflect;
   SourceModule *javascript_proxy;
+  SourceModule *javascript_promise; /* Also gives awaitables their members. */
+  SourceModule *javascript_array_async;
+  SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *next;
   uint32_t *line_blocks; /* Source lines at fixed byte intervals during lowering. */
 };
@@ -449,6 +459,10 @@ struct Frontend {
   Arena arena;
   ZxRuntime *runtime;
   const char *compiler_root;
+  /* The package around the entry when the entry is one of its published
+     libraries, else NULL. */
+  const char *package_entry;
+  const char *package_root;
   Scope *builtins, *library;
   Type *bigint;
   Symbol *jsx_renderer;

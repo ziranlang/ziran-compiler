@@ -1345,6 +1345,18 @@ static void binding_excess(Node *pattern, Node *literal) {
   }
 }
 
+/* Counts the arrays among a union's members and gives the last one. */
+static size_t array_members(Type *t, Type **array) {
+  if (t->kind == TYPE_UNION) {
+    return array_members(t->element, array) + array_members(t->result, array);
+  }
+  if (t->kind == ZX_ARRAY) {
+    *array = t;
+    return 1;
+  }
+  return 0;
+}
+
 /* A destructuring declaration contextually types a literal as a tuple. Reuse
  * the checked elements, descending only where the target also destructures. */
 static Type *binding_source(Frontend *f, Scope *scope, Node *target, Node *value,
@@ -2800,21 +2812,20 @@ static Type *view_method(Check *c, Node *n, Type *receiver, const char *name,
 static Type *promise_call(Check *c, Node *n, int id, Type *expected) {
   Frontend *f = c->frontend;
   Node *arg = n->items, *type = n->a->annotation;
-  if ((id == ZX_BUILTIN_PROMISE) != !!(n->flags & F_CONSTRUCT) ||
-      (type && type->next) || (arg && arg->next) ||
-      (id == ZX_BUILTIN_PROMISE && !arg) ||
-      (id == ZX_BUILTIN_PROMISE_WITH_RESOLVERS && arg)) {
+  if ((id == FRONTEND_PROMISE) != !!(n->flags & F_CONSTRUCT) || (type && type->next) ||
+      (arg && arg->next) || (id == FRONTEND_PROMISE && !arg) ||
+      (id == FRONTEND_PROMISE_WITH_RESOLVERS && arg)) {
     source_error(n->source, n->start, "TS2554: invalid promise invocation");
   }
   Type *element = type ? frontend_type(f, c->scope, type) : NULL;
-  if (id == ZX_BUILTIN_PROMISE_WITH_RESOLVERS) {
+  if (id == FRONTEND_PROMISE_WITH_RESOLVERS) {
     Type *promise = expected ? check_property(f, expected, "promise") : NULL;
     if (!element && promise && promise->kind == TYPE_PROMISE) {
       element = promise->element;
     }
     return frontend_resolvers(f, element ? element : primitive(c, TYPE_UNKNOWN));
   }
-  if (id == ZX_BUILTIN_PROMISE) {
+  if (id == FRONTEND_PROMISE) {
     if (!element && expected && expected->kind == TYPE_PROMISE) {
       element = expected->element;
     }
@@ -2825,19 +2836,19 @@ static Type *promise_call(Check *c, Node *n, int id, Type *expected) {
     require_type(arg, check_expression(c, arg, executor), executor);
   } else {
     Type *context = NULL;
-    if (id == ZX_BUILTIN_PROMISE_RESOLVE) {
+    if (id == FRONTEND_PROMISE_RESOLVE) {
       context = element                                      ? element
                 : expected && expected->kind == TYPE_PROMISE ? expected->element
                                                              : NULL;
     }
     Type *prior = c->context_only;
-    if (id == ZX_BUILTIN_PROMISE_RESOLVE && !context && expected && expected == prior &&
+    if (id == FRONTEND_PROMISE_RESOLVE && !context && expected && expected == prior &&
         expected->kind == TYPE_UNION && expected->result->kind == TYPE_PROMISE) {
       context = c->context_only = expected->result->element;
     }
     Type *value = check_expression(c, arg, context);
     c->context_only = prior;
-    if (id == ZX_BUILTIN_PROMISE_RESOLVE) {
+    if (id == FRONTEND_PROMISE_RESOLVE) {
       if (value->kind == TYPE_PROMISE) {
         value = value->element;
       }
@@ -2897,7 +2908,7 @@ static Type *array_factory(Check *c, Node *n, int id) {
       source_error(arg->source, arg->start,
                    "TS2769: expected an iterable or array-like source");
     }
-    if (id == ZX_BUILTIN_ARRAY_FROM_ASYNC && item->kind == TYPE_PROMISE) {
+    if (id == FRONTEND_ARRAY_FROM_ASYNC && item->kind == TYPE_PROMISE) {
       item = item->element;
     }
     require_type(arg, item, element);
@@ -2923,7 +2934,7 @@ static Type *array_factory(Check *c, Node *n, int id) {
   }
   Type *result = primitive(c, ZX_ARRAY);
   result->element = element ? element : primitive(c, TYPE_UNKNOWN);
-  if (id == ZX_BUILTIN_ARRAY_FROM_ASYNC) {
+  if (id == FRONTEND_ARRAY_FROM_ASYNC) {
     if (result->element->kind == TYPE_PROMISE) {
       result->element = result->element->element;
     }
@@ -3165,20 +3176,20 @@ static Type *call(Check *c, Node *n, Type *context) {
     return frontend_iterator(c->frontend, widen(element));
   }
   if (id == ZX_BUILTIN_ARRAY_FROM || id == ZX_BUILTIN_ARRAY_OF ||
-      id == ZX_BUILTIN_ARRAY || id == ZX_BUILTIN_ARRAY_FROM_ASYNC) {
+      id == ZX_BUILTIN_ARRAY || id == FRONTEND_ARRAY_FROM_ASYNC) {
     return array_factory(c, n, id);
   }
-  if (id >= ZX_BUILTIN_PROMISE && id <= ZX_BUILTIN_PROMISE_WITH_RESOLVERS) {
+  if (id >= FRONTEND_PROMISE && id <= FRONTEND_PROMISE_WITH_RESOLVERS) {
     return promise_call(c, n, id, context);
   }
-  if (id == ZX_BUILTIN_DISPOSABLE_STACK || id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK) {
+  if (id == FRONTEND_DISPOSABLE_STACK || id == FRONTEND_ASYNC_DISPOSABLE_STACK) {
     if (!(n->flags & F_CONSTRUCT)) {
       source_error(n->source, n->start, "TS2348: stack constructor requires new");
     }
     if (n->items || n->a->annotation) {
       source_error(n->source, n->start, "TS2554: expected no constructor arguments");
     }
-    return frontend_disposable(c->frontend, id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK, 1);
+    return frontend_disposable(c->frontend, id == FRONTEND_ASYNC_DISPOSABLE_STACK, 1);
   }
   if (id == ZX_BUILTIN_REGEXP || id == ZX_BUILTIN_REGEXP_ESCAPE) {
     int escape = id == ZX_BUILTIN_REGEXP_ESCAPE;
@@ -3254,14 +3265,13 @@ static Type *call(Check *c, Node *n, Type *context) {
     }
     return frontend_infer(c->frontend, c->scope, n);
   }
-  if (id >= ZX_BUILTIN_PROMISE_ALL && id <= ZX_BUILTIN_PROMISE_TRY) {
+  if (id >= FRONTEND_PROMISE_ALL && id <= FRONTEND_PROMISE_TRY) {
     Node *arg = n->items;
-    if (!arg || (n->flags & F_CONSTRUCT) ||
-        (id != ZX_BUILTIN_PROMISE_TRY && arg->next)) {
+    if (!arg || (n->flags & F_CONSTRUCT) || (id != FRONTEND_PROMISE_TRY && arg->next)) {
       source_error(n->source, n->start, "TS2554: invalid Promise invocation");
     }
     Type *source = check_expression(c, arg, NULL);
-    if (id == ZX_BUILTIN_PROMISE_TRY) {
+    if (id == FRONTEND_PROMISE_TRY) {
       size_t count = argument_count(arg->next);
       if (source->kind != ZX_FUNCTION || count < source->required ||
           (!source->rest && count > source->arity)) {
@@ -4830,7 +4840,7 @@ Type *check_expression(Check *c, Node *n, Type *expected) {
     t = expected;
   }
   if (n && (n->kind == N_GET || n->kind == N_INDEX || n->kind == N_CALL) &&
-      check_optional_descent(n)) {
+      t->kind != TYPE_ANY && check_optional_descent(n)) {
     t = check_union(c->frontend, t, frontend_undefined(c->frontend));
     n->type = t;
   }
@@ -5113,7 +5123,8 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
   if (n->scope) {
     c->scope = n->scope;
   }
-  Type *t = check_known(c, n);
+  /* `value!` is the same location as `value`, but its type is narrower. */
+  Type *t = n->kind == N_NON_NULL ? NULL : check_known(c, n);
   if (t) {
     if (n->kind == N_NAME && n->symbol) {
       Type *declared =
@@ -5194,11 +5205,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     int tuple_union =
         expected && expected->kind == TYPE_UNION && tuple_alternatives(expected);
     if (expected && expected->kind == TYPE_UNION && !tuple_union) {
-      if (expected->element->kind == ZX_ARRAY && expected->result->kind != ZX_ARRAY) {
-        expected = expected->element;
-      } else if (expected->result->kind == ZX_ARRAY &&
-                 expected->element->kind != ZX_ARRAY) {
-        expected = expected->result;
+      Type *only = NULL;
+      if (array_members(expected, &only) == 1) {
+        expected = only;
       }
     }
     Type *element = expected && expected->kind == ZX_ARRAY ? expected->element
@@ -5331,7 +5340,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     Node *excess = NULL;
     const char *excess_name = NULL;
     int conflict = 0;
-    int has_spread = 0;
+    int has_spread = 0, dynamic = 0;
     for (Node *entry = n->items; entry; entry = entry->next) {
       has_spread |= !!(entry->flags & F_SPREAD);
     }
@@ -5357,6 +5366,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         if (frontend_kind(spread) != ZX_OBJECT) {
           p->flags |= F_OPTIONAL;
         }
+        dynamic |= spread->kind == TYPE_ANY;
         t = check_object_spread(c, n, p, t, spread);
         continue;
       }
@@ -5510,6 +5520,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     if (excess && !conflict) {
       source_diagnostic(excess->source, excess->start,
                         "TS2353: unknown property %s in object literal", excess_name);
+    }
+    if (dynamic && !context) {
+      t = primitive(c, TYPE_ANY); /* The spread may have added any member. */
     }
     break;
   }
@@ -5844,7 +5857,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     int async_value = (n->flags & F_ASYNC) && !strcmp(n->text, "satisfies");
     Type *context = target;
     if (async_value && n->a->kind == N_CALL &&
-        frontend_builtin(n->a->a) == ZX_BUILTIN_PROMISE_RESOLVE) {
+        frontend_builtin(n->a->a) == FRONTEND_PROMISE_RESOLVE) {
       context = frontend_promise(c->frontend, target);
     }
     if (n->flags & F_GENERATOR) {

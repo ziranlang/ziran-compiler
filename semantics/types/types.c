@@ -1684,7 +1684,8 @@ static Type *intersect_types(Frontend *f, Type *a, Type *b, unsigned depth) {
     *out = *a;
     out->properties = NULL;
   }
-  if (!decorated) {
+  /* A callable keeps its string index in the same place as an object. */
+  if (!decorated || a->kind == ZX_FUNCTION) {
     out->element = a->element && b->element
                        ? intersect_types(f, a->element, b->element, depth + 1)
                    : a->element ? a->element
@@ -2232,12 +2233,39 @@ static Type *heritage_signatures(Frontend *f, Scope *scope, Node *query, Type *v
   return first;
 }
 
+/* The members of a union or an intersection nest to the left, one step for each.
+   Resolves them from the innermost out, so that a long list needs no deep stack. */
+static void member_types(Frontend *f, Scope *scope, Node *n) {
+  size_t count = 0;
+  for (Node *part = n->a; part->kind == n->kind && !part->type; part = part->a) {
+    count++;
+  }
+  if (count < 2) {
+    return;
+  }
+  Node **parts = malloc(count * sizeof *parts);
+  if (!parts) {
+    zx_error("out of memory");
+  }
+  size_t i = 0;
+  for (Node *part = n->a; i < count; part = part->a) {
+    parts[i++] = part;
+  }
+  while (i) {
+    frontend_type(f, scope, parts[--i]);
+  }
+  free(parts);
+}
+
 Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   if (!n) {
     return frontend_primitive(f, TYPE_UNKNOWN);
   }
   if (n->type) {
     return n->type;
+  }
+  if (n->kind == N_TYPE_UNION || n->kind == N_TYPE_INTERSECTION) {
+    member_types(f, scope, n);
   }
   Type *t = NULL;
   switch (n->kind) {
@@ -5046,11 +5074,11 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   }
   case ZX_BUILTIN_ARRAY:
     return array(f, frontend_primitive(f, TYPE_ANY));
-  case ZX_BUILTIN_ARRAY_FROM_ASYNC:
+  case FRONTEND_ARRAY_FROM_ASYNC:
     return frontend_promise(f, array(f, frontend_primitive(f, TYPE_UNKNOWN)));
-  case ZX_BUILTIN_DISPOSABLE_STACK:
-  case ZX_BUILTIN_ASYNC_DISPOSABLE_STACK:
-    return frontend_disposable(f, id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK, 1);
+  case FRONTEND_DISPOSABLE_STACK:
+  case FRONTEND_ASYNC_DISPOSABLE_STACK:
+    return frontend_disposable(f, id == FRONTEND_ASYNC_DISPOSABLE_STACK, 1);
   case ZX_BUILTIN_REGEXP:
     return frontend_regexp(f);
   case ZX_BUILTIN_REGEXP_ESCAPE:
@@ -5226,24 +5254,24 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     return array(f, symbol_type(f));
   case ZX_BUILTIN_GET_PROTOTYPE_OF:
     return frontend_primitive(f, TYPE_ANY);
-  case ZX_BUILTIN_PROMISE_ALL:
-  case ZX_BUILTIN_PROMISE_ALL_SETTLED:
-  case ZX_BUILTIN_PROMISE_ANY:
-  case ZX_BUILTIN_PROMISE_RACE:
-  case ZX_BUILTIN_PROMISE_TRY: {
+  case FRONTEND_PROMISE_ALL:
+  case FRONTEND_PROMISE_ALL_SETTLED:
+  case FRONTEND_PROMISE_ANY:
+  case FRONTEND_PROMISE_RACE:
+  case FRONTEND_PROMISE_TRY: {
     Type *input = args ? frontend_infer(f, scope, args) : NULL;
-    int settled = id == ZX_BUILTIN_PROMISE_ALL_SETTLED;
-    int collect = id == ZX_BUILTIN_PROMISE_ALL || settled;
+    int settled = id == FRONTEND_PROMISE_ALL_SETTLED;
+    int collect = id == FRONTEND_PROMISE_ALL || settled;
     if (collect && input) {
       Type *tuple = promise_tuple(f, scope, args, input, settled);
       if (tuple) {
         return frontend_promise(f, tuple);
       }
     }
-    Type *element =
-        input ? (id == ZX_BUILTIN_PROMISE_TRY ? input->result
-                                              : frontend_from_element(f, input))
-              : NULL;
+    Type *element = input
+                        ? (id == FRONTEND_PROMISE_TRY ? input->result
+                                                      : frontend_from_element(f, input))
+                        : NULL;
     element = promise_item(f, element ? element : frontend_primitive(f, TYPE_UNKNOWN),
                            settled);
     if (collect) {
@@ -5251,15 +5279,15 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     }
     return frontend_promise(f, element);
   }
-  case ZX_BUILTIN_PROMISE_RESOLVE: {
+  case FRONTEND_PROMISE_RESOLVE: {
     Type *value = frontend_infer(f, scope, args);
     return value->kind == TYPE_PROMISE ? value : frontend_promise(f, value);
   }
-  case ZX_BUILTIN_PROMISE_REJECT:
+  case FRONTEND_PROMISE_REJECT:
     return frontend_promise(f, frontend_primitive(f, TYPE_NEVER));
-  case ZX_BUILTIN_PROMISE:
+  case FRONTEND_PROMISE:
     return frontend_promise(f, NULL);
-  case ZX_BUILTIN_PROMISE_WITH_RESOLVERS:
+  case FRONTEND_PROMISE_WITH_RESOLVERS:
     return frontend_resolvers(f, frontend_primitive(f, TYPE_UNKNOWN));
   case ZX_BUILTIN_DOM_PARSER: {
     Type *parser = frontend_primitive(f, ZX_OBJECT);
@@ -5396,7 +5424,7 @@ int frontend_builtin(Node *n) {
       return ZX_BUILTIN_DATE;
     }
     if (s && s->builtin == -2 && !strcmp(s->name, "Promise")) {
-      return ZX_BUILTIN_PROMISE;
+      return FRONTEND_PROMISE;
     }
     return s && s->builtin >= 0 ? s->builtin : -1;
   }
@@ -5416,8 +5444,8 @@ int frontend_builtin(Node *n) {
            !strcmp(s->name, "Promise") || !strcmp(s->name, "Array") ||
            !strcmp(s->name, "Symbol") || !strcmp(s->name, "BigInt") ||
            !strcmp(s->name, "Object"))) ||
-         s->builtin == ZX_BUILTIN_DISPOSABLE_STACK ||
-         s->builtin == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK ||
+         s->builtin == FRONTEND_DISPOSABLE_STACK ||
+         s->builtin == FRONTEND_ASYNC_DISPOSABLE_STACK ||
          ZX_ERROR_CONSTRUCTOR(s->builtin) || s->builtin == ZX_BUILTIN_REGEXP ||
          s->builtin == ZX_BUILTIN_NUMBER || s->builtin == ZX_BUILTIN_BOOLEAN ||
          s->builtin == 2 ||
@@ -5502,20 +5530,20 @@ int frontend_builtin(Node *n) {
                    {"BigInt", "asUintN", ZX_BUILTIN_BIGINT_AS_UINT_N},
                    {"Date", "now", 18},
                    {"Map", "groupBy", ZX_BUILTIN_MAP_GROUP_BY},
-                   {"Array", "fromAsync", ZX_BUILTIN_ARRAY_FROM_ASYNC},
+                   {"Array", "fromAsync", FRONTEND_ARRAY_FROM_ASYNC},
                    {"Date", "parse", ZX_BUILTIN_DATE_PARSE},
                    {"Date", "UTC", ZX_BUILTIN_DATE_UTC},
                    {"Iterator", "from", ZX_BUILTIN_ITERATOR_FROM},
                    {"Symbol", "for", ZX_BUILTIN_SYMBOL_FOR},
                    {"Symbol", "keyFor", ZX_BUILTIN_SYMBOL_KEY_FOR},
-                   {"Promise", "all", ZX_BUILTIN_PROMISE_ALL},
-                   {"Promise", "allSettled", ZX_BUILTIN_PROMISE_ALL_SETTLED},
-                   {"Promise", "any", ZX_BUILTIN_PROMISE_ANY},
-                   {"Promise", "race", ZX_BUILTIN_PROMISE_RACE},
-                   {"Promise", "try", ZX_BUILTIN_PROMISE_TRY},
-                   {"Promise", "resolve", ZX_BUILTIN_PROMISE_RESOLVE},
-                   {"Promise", "reject", ZX_BUILTIN_PROMISE_REJECT},
-                   {"Promise", "withResolvers", ZX_BUILTIN_PROMISE_WITH_RESOLVERS},
+                   {"Promise", "all", FRONTEND_PROMISE_ALL},
+                   {"Promise", "allSettled", FRONTEND_PROMISE_ALL_SETTLED},
+                   {"Promise", "any", FRONTEND_PROMISE_ANY},
+                   {"Promise", "race", FRONTEND_PROMISE_RACE},
+                   {"Promise", "try", FRONTEND_PROMISE_TRY},
+                   {"Promise", "resolve", FRONTEND_PROMISE_RESOLVE},
+                   {"Promise", "reject", FRONTEND_PROMISE_REJECT},
+                   {"Promise", "withResolvers", FRONTEND_PROMISE_WITH_RESOLVERS},
                    {"Document", "parseHTMLUnsafe", ZX_BUILTIN_PARSE_HTML_UNSAFE},
                    {"document", "querySelector", ZX_BUILTIN_QUERY_SELECTOR},
                    {"document", "getElementById", ZX_BUILTIN_ELEMENT_BY_ID},
@@ -5603,9 +5631,9 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
     return library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1,
                             frontend_primitive(f, TYPE_UNKNOWN), NULL, NULL);
   }
-  if (id == ZX_BUILTIN_DISPOSABLE_STACK || id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK) {
+  if (id == FRONTEND_DISPOSABLE_STACK || id == FRONTEND_ASYNC_DISPOSABLE_STACK) {
     Type *fn = library_function(
-        f, frontend_disposable(f, id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK, 1), 0, NULL,
+        f, frontend_disposable(f, id == FRONTEND_ASYNC_DISPOSABLE_STACK, 1), 0, NULL,
         NULL, NULL);
     fn->constructor = 1;
     property(f, fn, "prototype", fn->result, 0);
@@ -5621,9 +5649,8 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
   }
   if (id == ZX_BUILTIN_PROTOTYPE) {
     int ctor = frontend_builtin(n->a);
-    if (ctor == ZX_BUILTIN_DISPOSABLE_STACK ||
-        ctor == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK) {
-      return frontend_disposable(f, ctor == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK, 1);
+    if (ctor == FRONTEND_DISPOSABLE_STACK || ctor == FRONTEND_ASYNC_DISPOSABLE_STACK) {
+      return frontend_disposable(f, ctor == FRONTEND_ASYNC_DISPOSABLE_STACK, 1);
     }
     if (ctor == ZX_BUILTIN_REGEXP) {
       return frontend_regexp(f);
@@ -5841,7 +5868,7 @@ Type *frontend_infer(Frontend *f, Scope *scope, Node *n) {
   }
   Type *t = infer_part(f, scope, n);
   if (n && (n->kind == N_GET || n->kind == N_INDEX || n->kind == N_CALL) &&
-      check_optional_descent(n)) {
+      t->kind != TYPE_ANY && check_optional_descent(n)) {
     t = n->type = check_union(f, t, frontend_undefined(f));
   }
   return t;
@@ -6310,10 +6337,10 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       }
       if (n->a->annotation) {
         Type *argument = frontend_type(f, scope, n->a->annotation);
-        if (id >= ZX_BUILTIN_PROMISE && id <= ZX_BUILTIN_PROMISE_REJECT) {
+        if (id >= FRONTEND_PROMISE && id <= FRONTEND_PROMISE_REJECT) {
           t = frontend_promise(f, argument);
         }
-        if (id == ZX_BUILTIN_PROMISE_WITH_RESOLVERS) {
+        if (id == FRONTEND_PROMISE_WITH_RESOLVERS) {
           t = frontend_resolvers(f, argument);
         }
         if (id == 1) {

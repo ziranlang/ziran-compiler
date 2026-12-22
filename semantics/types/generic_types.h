@@ -6,15 +6,10 @@ typedef struct ConstraintPath {
 } ConstraintPath;
 
 static void check_constraint_path(Frontend *f, Type *type, const ConstraintPath *path) {
-  if (!type) {
-    return;
-  }
-  if (type->kind == TYPE_UNION) {
-    check_constraint_path(f, type->element, path);
+  for (; type && type->kind == TYPE_UNION; type = type->element) {
     check_constraint_path(f, type->result, path);
-    return;
   }
-  if (!type->syntax || type->syntax->kind != N_TYPE_PARAMETER) {
+  if (!type || !type->syntax || type->syntax->kind != N_TYPE_PARAMETER) {
     return;
   }
   if (type->constraint_state == CONSTRAINT_CHECKED) {
@@ -1644,6 +1639,9 @@ static Type *combine_signatures(Frontend *f, Type *left, Type *right) {
                                   : right->receiver;
   fn->intersection_receiver =
       fn->receiver && fn->receiver != left->receiver && fn->receiver != right->receiver;
+  /* Library methods have no receiver type, only the need for one. */
+  fn->implicit_receiver =
+      !fn->receiver && (left->implicit_receiver || right->implicit_receiver);
   Type *common = common_call_shape(left, right)   ? left
                  : common_call_shape(right, left) ? right
                                                   : NULL;

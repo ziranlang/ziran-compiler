@@ -926,12 +926,15 @@ static Node *type_atom(Parser *p) {
       int modifier = token_is(&look, "public") || token_is(&look, "private") ||
                      token_is(&look, "protected") || token_is(&look, "readonly");
       lex_next(&look);
+      /* `(readonly number[])[]` is a type, `(readonly x: T) => U` a signature. */
+      if (modifier && look.token.kind == TOK_NAME) {
+        lex_next(&look);
+      }
       if (token_is(&look, ")")) {
         lex_next(&look);
         function = token_is(&look, "=>");
       } else {
-        function = token_is(&look, ":") || token_is(&look, "?") ||
-                   token_is(&look, ",") || (modifier && look.token.kind == TOK_NAME);
+        function = token_is(&look, ":") || token_is(&look, "?") || token_is(&look, ",");
       }
     }
     if (function) {

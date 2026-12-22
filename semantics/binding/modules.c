@@ -3,7 +3,6 @@
 #include "../../../platform/image.h"
 #include "../../../zx/image.h"
 #include "../../../zx/link_strings.h"
-#include "binding_name.h"
 #include "../../../zx/opcodes.h"
 #include "../../core/frontend.h"
 #include "../../driver/web/resource_mime.h"
@@ -433,6 +432,11 @@ static const char *module_id(Frontend *f, const char *path) {
   if (package) {
     return package_id(f, package, path + prefix);
   }
+  /* A package's own files keep one identity in the images of all its entries. */
+  prefix = f->package_entry ? strlen(f->package_root) : 0;
+  if (prefix && !strncmp(path, f->package_root, prefix) && path[prefix] == '/') {
+    return package_id(f, f->package_entry, path + prefix);
+  }
   const char *base = f->entry_dir;
   size_t length = strlen(base);
   if (!strncmp(path, base, length) && path[length] == '/') {
@@ -471,6 +475,31 @@ static const char *module_id(Frontend *f, const char *path) {
   return out;
 }
 
+/* The SDK whose own library SOURCE is, unless the project supplies that package. */
+static const char *library_sdk(Frontend *f, const char *source) {
+  size_t length = 0;
+  char *resolved = host_realpath(source);
+  if (!resolved) {
+    return NULL;
+  }
+  const char *path = source_text(&f->arena, resolved, strlen(resolved));
+  free(resolved);
+  for (PackageSource *s = f->package_sources; s; s = s->next) {
+    size_t n = strlen(s->directory);
+    if (!strncmp(path, s->directory, n) && path[n] == '/') {
+      return NULL;
+    }
+  }
+  const char *project = package_find_root(&f->arena, f->entry_dir);
+  size_t n = project ? strlen(project) : 0;
+  if (!project || (!strncmp(path, project, n) && path[n] == '/') ||
+      !sdk_package(f, path, &length)) {
+    return NULL;
+  }
+  return f->compiler_root && *f->compiler_root ? f->compiler_root
+                                               : getenv("ZIRAN_ROOT");
+}
+
 static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const char *name,
                           int source) {
   if (name[0] != '.' && !host_absolute(name)) {
@@ -480,7 +509,9 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
     } else if (node->flags & F_TYPE_ONLY) {
       kind = PACKAGE_TYPES;
     }
-    return package_resolve(f, name, kind);
+    const char *sdk = library_sdk(f, from->path);
+    return sdk ? package_resolve_sdk(f, name, kind, sdk)
+               : package_resolve(f, name, kind);
   }
   if (name[0] != '.' && !source) {
     source_error(node->source, node->start, "module imports must be relative: %s",
@@ -641,9 +672,9 @@ static void append_module(Frontend *f, SourceModule *m) {
                 !m->tree->neutral_output);
   p->modules[m->index].source = traced ? frontend_name(f, file) : id;
   p->modules[m->index].slots = m->pending_slots;
-  /* A compiled Java client can include a class now supplied by source.
+  /* A compiled image can include a class or package file now supplied by source.
    * Keep the original module until its global references can be relocated. */
-  if (ends(m->path, ".java")) {
+  if (ends(m->path, ".java") || !strncmp(file, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
     for (int i = 0; i < m->index; i++) {
       if (p->modules[i].id == id) {
         frontend_bind_package(f, i, m);
@@ -719,14 +750,33 @@ static void binary_conflict(Frontend *f, SourceModule *m, uint32_t module,
                             const char *detail) {
   ZxProgram *p = &f->runtime->program;
   char *name = zx_to_utf8(f->runtime, p->strings[p->modules[module].id]);
-  source_error(&m->source, 0, "conflicting compiled copies of a shared module: %s (%s)",
-               name, detail);
+  source_error(&m->source, 0,
+               "conflicting compiled copies of a shared module: %s (%s); %s holds the "
+               "other copy, update both packages",
+               name, detail, frontend_image_of(f, module));
 }
 
 /* The merge remaps descriptor names through the import's string map. The
    reader guarantees every name position indexes the image's string table. */
 static uint32_t binary_string_ref(void *ctx, uint32_t index) {
   return ((uint32_t *)ctx)[index];
+}
+
+/* A module of another package can stand twice in the table: from an image read
+   before its source was loaded and from one read after. Both end up bound to
+   that source, so its identity counts here, not its number. */
+static int same_operands(const ZxProgram *p, const ZxInstruction *a,
+                         const ZxInstruction *b) {
+  uint32_t module = a->op == ZX_OP_GLOBAL_GET   ? 1
+                    : a->op == ZX_OP_GLOBAL_SET ? 0
+                                                : a->count;
+  for (uint32_t i = 0; i < a->count; i++) {
+    if (a->args[i] != b->args[i] &&
+        (i != module || p->modules[a->args[i]].id != p->modules[b->args[i]].id)) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
@@ -759,10 +809,10 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
     }
     /* The source can also precede the client in the import list. Only
      * inspect source modules when an embedded dependency actually collided. */
-    if (index < p->module_count && i != q->root) {
+    if (index < p->module_count) {
       for (SourceModule *src = f->modules; src; src = src->next) {
         if (src->index >= 0 && p->modules[src->index].id == id &&
-            ends(src->path, ".java")) {
+            !ends(src->path, ".zx")) {
           targets[i] = src;
           index = p->module_count;
           break;
@@ -938,7 +988,7 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
                                      &q->resources[b->args[1] - rb])) {
             binary_conflict(f, m, value.module, "resource contents");
           }
-        } else if (memcmp(a->args, b->args, a->count * sizeof *a->args)) {
+        } else if (!same_operands(p, a, b)) {
           binary_conflict(f, m, value.module, "instruction operands");
         }
         free(b->args);
@@ -1004,6 +1054,9 @@ static char *declared_types_text(Frontend *f, SourceModule *m, C99 *c) {
      references dangling. A later walk interns the same shapes again and
      the table simply carries both copies. */
   TypeRecorder *records = type_records_start(runtime);
+  if (c->type_source) {
+    type_records_source(records, f, m, c->type_source);
+  }
   type_records_c99(records, f, m, c);
   uint32_t root_count = 0;
   /* Snapshot the declared roots before finish frees the capture map. */
@@ -1597,6 +1650,7 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   Node *import = source_node(&m->source, N_IMPORT, 0);
   char *identity = source_alloc(&f->arena, strlen(entry) + sizeof "ziran/");
   sprintf(identity, "ziran/%s", entry);
+  import->flags = F_IMPORT_LIBRARY;
   import->text = identity;
   import->a = source_node(&m->source, N_STRING, 0);
   import->a->text = library;
@@ -1702,12 +1756,13 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  "javascript/json");
     }
     SourceModule *types = NULL;
-    char *types_text = c->type_source;
+    const char *types_text = c->type_source;
+    char *generated = NULL;
     if (c->declared_public) {
       /* A converting module's own declarations win: the synthetic module
          generates from the declared walk instead of the hand-written
          text, exactly as the descriptor table does on the bindings side. */
-      types_text = declared_types_text(f, m, c);
+      types_text = generated = declared_types_text(f, m, c);
     }
     if (types_text) {
       /* The module's public types load as a synthetic TypeScript module
@@ -1717,12 +1772,8 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
       char *id = source_alloc(&f->arena, strlen(m->path) + sizeof "#types");
       sprintf(id, "%s#types", m->path);
       types = load_module(f, id, builtins, 0, types_text);
-      if (types_text != c->type_source) {
-        /* The generated text is heap memory; load_module copied it into
-           the frontend arena. The hand-written text lives in the C99
-           node pool and must not be freed here. */
-        free(types_text);
-      }
+      /* load_module copied the text into the frontend's arena. */
+      free(generated);
       for (Node *n = types->tree->items; n; n = n->next) {
         /* An ambient `declare function` parses as a variables binding whose
            annotation carries the signature. */
@@ -1814,6 +1865,9 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
         const char *name =
             strcmp(binding->name, "default") ? binding->name : "_kw_default";
         Symbol *declared = frontend_find(types->scope, name, 0);
+        if (declared && declared->scope != types->scope) {
+          declared = NULL; /* A built-in of the same name, such as Array. */
+        }
         if (!declared && types->scope->queries) {
           declared = frontend_find(types->scope->queries, name, 0);
         }
@@ -2148,6 +2202,22 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_proxy,
                                  "javascript/proxy");
     }
+    if (m->needs_javascript_promise) {
+      require_javascript_library(f, m, builtins, &m->javascript_promise,
+                                 "javascript/promise");
+    }
+    if (m->needs_javascript_array_async) {
+      require_javascript_library(f, m, builtins, &m->javascript_array_async,
+                                 "javascript/array-async");
+    }
+    if (m->needs_javascript_disposable) {
+      require_javascript_library(f, m, builtins, &m->javascript_disposable,
+                                 "javascript/disposable");
+    }
+    if (m->needs_javascript_async_disposable) {
+      require_javascript_library(f, m, builtins, &m->javascript_async_disposable,
+                                 "javascript/async-disposable");
+    }
     if (m->index < 0) {
       append_module(f, m);
     }
@@ -2345,7 +2415,8 @@ SourceModule *frontend_script(Frontend *f, const char *path, const char *source,
   }
   if (classic) {
     for (Node *n = m->tree->items; n; n = n->next) {
-      if (n->kind == N_IMPORT || n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
+      if ((n->kind == N_IMPORT && !(n->flags & F_IMPORT_LIBRARY)) ||
+          n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
         source_error(n->source, n->start,
                      "imports and exports require a module script");
       }
@@ -2470,8 +2541,8 @@ static Scope *core(Frontend *f) {
                {"parseFloat", ZX_BUILTIN_PARSE_FLOAT},
                {"parseInt", ZX_BUILTIN_PARSE_INT},
                {"RegExp", ZX_BUILTIN_REGEXP},
-               {"DisposableStack", ZX_BUILTIN_DISPOSABLE_STACK},
-               {"AsyncDisposableStack", ZX_BUILTIN_ASYNC_DISPOSABLE_STACK},
+               {"DisposableStack", FRONTEND_DISPOSABLE_STACK},
+               {"AsyncDisposableStack", FRONTEND_ASYNC_DISPOSABLE_STACK},
                {"Atomics", -2},
                {"Intl", -2},
                {"Proxy", -2},
@@ -2531,6 +2602,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   f.entry_dir = directory;
   f.exclude_dom = excludes_dom(&f, resolved);
   package_source_roots(&f);
+  package_library_entry(&f, resolved);
   Scope *builtins = core(&f);
   f.builtins = builtins;
   f.entry = load_module(&f, resolved, builtins, 1, NULL);
@@ -2589,8 +2661,8 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   TypeRecorder *records = type_records_start(runtime);
   /* Declared public types come first: the table's entries must precede
      the shapes that reference them, and a declared signature overrides
-     what inference alone reached. The C-declaration mapper runs after the
-     zxv_type_source text so a converting module's own declarations win. */
+     what inference alone reached. A type both forms name is the C one; an
+     export both declare keeps the text's signature. */
   if (f.entry->c99 && ((C99 *)f.entry->c99)->type_source) {
     type_records_source(records, &f, f.entry, ((C99 *)f.entry->c99)->type_source);
   }
@@ -2663,6 +2735,14 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
             : type_records_export(records, &f, f.entry, t, s ? s->declaration : NULL);
     free(name);
   }
+  /* The entry's own named types, before other modules add theirs. */
+  uint32_t type_count = 0;
+  uint32_t *types = NULL;
+  if (f.entry->c99) {
+    types = type_records_declared(records, &type_count);
+  } else if (f.entry->tree && p->entry < 0 && p->view < 0) {
+    types = type_records_types(records, &f, f.entry, &type_count);
+  }
   /* A package compiled from source is not the entry, yet its exports are
      still the public API a consumer binds against: record them the same
      way, or the built image loses the package's types on the way in.
@@ -2672,6 +2752,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
       continue;
     }
     ZxModule *zm = &p->modules[sm->index];
+    type_records_module(records);
     if (sm->c99 && ((C99 *)sm->c99)->type_source) {
       type_records_source(records, &f, sm, ((C99 *)sm->c99)->type_source);
     }
@@ -2695,23 +2776,23 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   if (getenv("ZIRAN_DUMP_TYPES")) {
     type_records_dump(runtime, stderr);
   }
-  /* Snapshot the declared public types before the capture map frees; the
-     bindings view prints them beside the export-reachable ones. */
-  uint32_t declared_count = 0;
-  uint32_t *declared_roots =
-      bindings ? type_records_declared(records, &declared_count) : NULL;
+  if (p->entry < 0 && p->view < 0) {
+    type_records_publish(records, types, type_count);
+  }
   type_records_finish(records);
   if (p->entry >= 0 && p->view >= 0) {
     source_error(&f.entry->source, 0, "choose a main function or a view, not both");
   }
+  type_records_compact(p, types, type_count, bindings && f.entry->c99);
   frontend_link(&f, external_packages);
   if (bindings) {
     /* The descriptors are final after the link; the TS view reads them
        like any other consumer language view, with the module's declared
        public types as extra roots. */
-    type_views_ts_roots(f.runtime, bindings, declared_roots, declared_count);
-    free(declared_roots);
+    type_views_ts_roots(f.runtime, bindings, f.entry->c99 ? types : NULL,
+                        f.entry->c99 ? type_count : 0);
   }
+  free(types);
   /* Attach after reachability compaction, before the website trailer. An
      image without a descriptor reads as edition "unknown" with no
      capabilities (zx/distribution.h), so only a real edition writes one. */

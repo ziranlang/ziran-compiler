@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- C modules make awaitables with `zxv_awaitable_new`; `zxv_promise_resolve`, `zxv_promise_all` and `zxv_promise_with_resolvers` are gone.
+- `Array.fromAsync` and both disposable stacks come from `ziran/javascript`, linked only when a program uses them.
+- C modules can make and settle awaitables and queue jobs: `zxv_awaitable_*`, `zxv_job_enqueue` and `zxv_task_finish`.
+- Python `except Exception` catches errors thrown by packages.
+- Python floats reach every function, method and callback of a package as plain numbers.
+- Page scripts without `type="module"` can use `console`, `Math`, `JSON` and `Object` again.
 - Python's `except RecursionError` and Java's `catch (StackOverflowError e)` catch a call that is too deep.
 - `import type * as name` imports the types of a module without loading it.
 - JSX compiles in a package folder without a `ziran.toml`.
@@ -42,3 +48,4 @@
 - The C99, Java, Lua, Python and TypeScript frontends build as separate packages.
 - Identical resources in an image are stored once.
 - Cache cleanup no longer blocks running builds.
+- Call `Math` and common `Reflect` methods without building an argument list.

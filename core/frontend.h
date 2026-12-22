@@ -12,13 +12,25 @@
 enum { FRONTEND_GLOBAL_CONSTANT = -3 };
 
 /* Type-checking identities only. The methods lower through live members of
- * their compatibility module values, and Proxy through its module value. */
+ * their compatibility module values, the others through their module's value. */
 enum {
   FRONTEND_FROM_ENTRIES = ZX_BUILTIN_COUNT + 3,
   FRONTEND_IS,
   FRONTEND_HAS_OWN,
   FRONTEND_REVOCABLE,
-  FRONTEND_PROXY
+  FRONTEND_PROXY,
+  FRONTEND_PROMISE,
+  FRONTEND_PROMISE_RESOLVE,
+  FRONTEND_PROMISE_REJECT,
+  FRONTEND_PROMISE_WITH_RESOLVERS,
+  FRONTEND_PROMISE_ALL,
+  FRONTEND_PROMISE_ALL_SETTLED,
+  FRONTEND_PROMISE_ANY,
+  FRONTEND_PROMISE_RACE,
+  FRONTEND_PROMISE_TRY,
+  FRONTEND_ARRAY_FROM_ASYNC,
+  FRONTEND_DISPOSABLE_STACK,
+  FRONTEND_ASYNC_DISPOSABLE_STACK
 };
 
 static inline int frontend_object_method(int id) {
@@ -70,6 +82,8 @@ void frontend_script_call(Frontend *, SourceModule *, Node *);
 
 SourceModule **frontend_package_imports(Frontend *, ZxRuntime *input);
 void frontend_bind_package(Frontend *, uint32_t module, SourceModule *target);
+const char *frontend_image_of(Frontend *, uint32_t module);
+int frontend_shared_file(const Frontend *, uint32_t module);
 void frontend_link_strings(ZxInstruction, uint32_t *map, uint32_t count, int relocate);
 void frontend_link(Frontend *, int external_packages);
 uint32_t frontend_string(Frontend *, const char *, size_t);

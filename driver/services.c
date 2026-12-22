@@ -1,6 +1,7 @@
 #include "json.h"
 #include "../codegen/native/native_emit.h"
 #include "../../zx/opcodes.h"
+#include "../../zx/host_bindings.h"
 #include "providers.h"
 #include "packages/packages.h"
 #include <ctype.h>
@@ -636,6 +637,26 @@ int driver_scalar_data(const ZxProgram *p) {
     for (uint32_t j = 0; j < function->length; j++) {
       const ZxInstruction *op = function->code + j;
       if (op->op == ZX_OP_BUILTIN && (op->args[1] == 12 || op->args[1] == 13)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+int driver_uses_html(const ZxProgram *p) {
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *function = &p->functions[i];
+    for (uint32_t j = 0; j < function->length; j++) {
+      const ZxInstruction *op = function->code + j;
+      uint32_t id = op->args[1];
+      if (op->op == ZX_OP_BUILTIN &&
+          (id == ZX_BUILTIN_QUERY_SELECTOR || id == ZX_BUILTIN_ELEMENT_BY_ID ||
+           id == ZX_BUILTIN_DOM_PARSER || id == ZX_BUILTIN_PARSE_HTML_UNSAFE ||
+           id == ZX_BUILTIN_DYNAMIC_IMPORT)) {
+        return 1;
+      }
+      if (op->op == ZX_OP_NATIVE && zx_html_binding(p->strings[id].heap)) {
         return 1;
       }
     }

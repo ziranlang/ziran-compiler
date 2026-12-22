@@ -628,11 +628,40 @@ static int variable_memory(CVar *var) {
          var->address_taken;
 }
 
+/* C files of a program share library state such as errno, and all follow
+ * nonlocal jumps once one uses them. A shared file does neither, so that it
+ * compiles alike beside any other file. */
+static int separate_files(const C99 *a, const C99 *b) {
+  return a != b && (frontend_shared_file(a->frontend, (uint32_t)a->module->index) ||
+                    frontend_shared_file(b->frontend, (uint32_t)b->module->index));
+}
+
+/* The module whose slot holds a pending jump for UNIT and the files it shares
+ * library state with, or -1 when none of them jumps. */
+static int64_t jump_module(const Frontend *f, const C99 *unit) {
+  int64_t first = -1;
+  int jumps = 0;
+  for (SourceModule *other = f->modules; other; other = other->next) {
+    const C99 *file = other->c99;
+    if (!file || separate_files(unit, file)) {
+      continue;
+    }
+    if (first < 0 || other->index < first) {
+      first = other->index;
+    }
+    for (CVar *v = file->file_scope->vars; v && !jumps; v = v->next) {
+      jumps = !strcmp(v->name, "__zxv_c_setjmp");
+    }
+  }
+  return jumps ? first : -1;
+}
+
 static void link_data(C99 *c, CVar *var) {
   CVar *definition = var->defined ? var : NULL;
+  int library_state = definition && !strncmp(var->name, "__", 2);
   for (SourceModule *module = c->frontend->modules; module; module = module->next) {
     C99 *unit = module->c99;
-    if (!unit || unit == c) {
+    if (!unit || unit == c || (library_state && separate_files(c, unit))) {
       continue;
     }
     for (CVar *other = unit->file_scope->vars; other; other = other->next) {
@@ -952,7 +981,13 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"fiber_yield", ZX_BUILTIN_FIBER_YIELD},
                  {"fiber_state", ZX_BUILTIN_FIBER_STATE},
                  {"fiber_current", ZX_BUILTIN_FIBER_CURRENT},
-                 {"handle_call", ZX_BUILTIN_HANDLE_CALL}};
+                 {"handle_call", ZX_BUILTIN_HANDLE_CALL},
+                 {"awaitable_new", ZX_BUILTIN_AWAITABLE_NEW},
+                 {"awaitable_settle", ZX_BUILTIN_AWAITABLE_SETTLE},
+                 {"awaitable_react", ZX_BUILTIN_AWAITABLE_REACT},
+                 {"awaitable_parent", ZX_BUILTIN_AWAITABLE_PARENT},
+                 {"job_enqueue", ZX_BUILTIN_JOB_ENQUEUE},
+                 {"task_finish", ZX_BUILTIN_TASK_FINISH}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1097,13 +1132,17 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
               (int)key->length, key->text);
   }
   int items = !strcmp(op, "items");
-  int automatic = items || !strcmp(op, "apply") || !strcmp(op, "props");
+  int protect = !strcmp(op, "protect_call");
+  int automatic = items || protect || !strcmp(op, "apply") || !strcmp(op, "props");
   int record = !strcmp(op, "record") || !strcmp(op, "props");
-  int invoke = !strcmp(op, "invoke") || !strcmp(op, "apply");
+  int invoke = protect || !strcmp(op, "invoke") || !strcmp(op, "apply");
   if (invoke || record || items || !strcmp(op, "list")) {
     CWords operands = {0};
     uint32_t result = fresh(e);
     words_push(&operands, result);
+    if (protect) {
+      words_push(&operands, TEMP(e, BUILTIN, ZX_BUILTIN_PROTECT));
+    }
     CExpr *first = items && expr->args ? expr->args->next : expr->args;
     for (CExpr *item = first; item; item = item->next) {
       if (record) {
@@ -1266,7 +1305,13 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"fiber_resume", 2},
                     {"fiber_yield", 1},
                     {"fiber_state", 1},
-                    {"fiber_current", 0}};
+                    {"fiber_current", 0},
+                    {"awaitable_new", 0},
+                    {"awaitable_settle", 3},
+                    {"awaitable_react", 4},
+                    {"awaitable_parent", 1},
+                    {"job_enqueue", 2},
+                    {"task_finish", 1}};
 
   size_t expected = (size_t)-1;
   for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {
@@ -1382,21 +1427,17 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     uint32_t parameters = regex ? TEMP(e, ARRAY, a, b) : TEMP(e, ARRAY, a);
     uint32_t construct = TEMP(e, BUILTIN, ZX_BUILTIN_CONSTRUCT);
     result = TEMP(e, CALL, construct, constructor, parameters, constructor);
-  } else if (!strcmp(op, "promise_resolve") || !strcmp(op, "promise_all") ||
-             !strcmp(op, "error") || !strcmp(op, "type_error") ||
+  } else if (!strcmp(op, "error") || !strcmp(op, "type_error") ||
              !strcmp(op, "range_error")) {
-    unsigned id = !strcmp(op, "promise_resolve") ? ZX_BUILTIN_PROMISE_RESOLVE
-                  : !strcmp(op, "promise_all")   ? ZX_BUILTIN_PROMISE_ALL
-                  : !strcmp(op, "type_error")    ? ZX_BUILTIN_TYPE_ERROR
-                  : !strcmp(op, "range_error")   ? ZX_BUILTIN_RANGE_ERROR
-                                                 : ZX_BUILTIN_ERROR;
+    unsigned id = !strcmp(op, "type_error")    ? ZX_BUILTIN_TYPE_ERROR
+                  : !strcmp(op, "range_error") ? ZX_BUILTIN_RANGE_ERROR
+                                               : ZX_BUILTIN_ERROR;
     result = call_closure(e, TEMP(e, BUILTIN, id), &args);
   } else if (!strcmp(op, "protect") || !strcmp(op, "promise_info") ||
-             !strcmp(op, "task_promise") || !strcmp(op, "promise_with_resolvers")) {
+             !strcmp(op, "task_promise")) {
     unsigned id = !strcmp(op, "protect")        ? ZX_BUILTIN_PROTECT
-                  : !strcmp(op, "promise_info") ? ZX_BUILTIN_PROMISE_INFO
-                  : !strcmp(op, "task_promise") ? ZX_BUILTIN_TASK_PROMISE
-                                                : ZX_BUILTIN_PROMISE_WITH_RESOLVERS;
+                  : !strcmp(op, "promise_info") ? ZX_BUILTIN_AWAITABLE_INFO
+                                                : ZX_BUILTIN_TASK_AWAITABLE;
     result = call_closure(e, TEMP(e, BUILTIN, id), &args);
   } else if (!strcmp(op, "mapping")) {
     result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_MAPPING), &args);
@@ -1856,6 +1897,7 @@ static uint32_t typed_value(Emit *e, CExpr *expr) {
 static uint32_t linear_value(Emit *e, CExpr *x);
 static uint32_t linear_address(Emit *e, CExpr *x);
 static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init);
+static int program_entry(Emit *e);
 static void normal_termination(Emit *e);
 static void clear_above(Emit *e, uint32_t watermark);
 static void emit_unwind(Emit *e);
@@ -2778,6 +2820,27 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
   }
 }
 
+/* After a call into a file that keeps its own pending jump: take over a jump that
+ * left it. One of this file's own jumps can only have started in a callback, and
+ * the called file did not notice it. */
+static void separate_jump(Emit *e, const C99 *callee) {
+  uint32_t crossed = TEMP(e, GLOBAL_GET, e->m->shared_module, SLOT_JUMP);
+  uint32_t none = EMIT(e, BRANCH, crossed, 0);
+  uint32_t text = name_index(e, "longjmp cannot cross a file of another package");
+  EMIT(e, THROW, TEMP(e, STRING, text));
+  patch(e, none, 1, here(e));
+  int64_t module = jump_module(e->frontend, callee);
+  if (module < 0) {
+    return;
+  }
+  uint32_t left = TEMP(e, GLOBAL_GET, (uint32_t)module, SLOT_JUMP);
+  uint32_t normal = EMIT(e, BRANCH, left, 0);
+  EMIT(e, GLOBAL_SET, e->m->shared_module, SLOT_JUMP, left);
+  EMIT(e, GLOBAL_SET, (uint32_t)module, SLOT_JUMP, undefined_value(e));
+  words_push(&e->unwind, jump(e));
+  patch(e, normal, 1, here(e));
+}
+
 static uint32_t linear_call(Emit *e, CExpr *x) {
   CExpr *callee = x->a;
   CType *signature =
@@ -2862,6 +2925,9 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
   }
   words_free(&words);
   if (e->m->nonlocal_jumps && e->fn->body) {
+    if (direct && separate_files(e->m->c, owner->c99)) {
+      separate_jump(e, owner->c99);
+    }
     uint32_t pending = TEMP(e, GLOBAL_GET, e->m->shared_module, SLOT_JUMP);
     uint32_t normal = EMIT(e, BRANCH, pending, 0);
     words_push(&e->unwind, jump(e));
@@ -3141,6 +3207,14 @@ static void linear_return(Emit *e, CExpr *expr) {
                                    : linear_zero(e, result);
   }
   normal_termination(e);
+  /* Returning from main is a call to exit. Zero ends the program as usual. */
+  if (program_entry(e) && result->kind == C_INT && expr &&
+      !(expr->kind == CX_INT && !(expr->integer & 0xffffffff))) {
+    uint32_t success = EMIT(e, BRANCH, v, 0);
+    uint32_t terminate = TEMP(e, BUILTIN, ZX_BUILTIN_C_TERMINATE);
+    TEMP(e, CALL, terminate, v, const32(e, 0));
+    patch(e, success, 1, here(e));
+  }
   EMIT(e, RETURN, v);
 }
 
@@ -3524,6 +3598,11 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   if (c->initializer) {
     TEMP(&e, DIRECT, c->initializer->typed_index);
   }
+  /* C of another package reaches this data through __c_static. Every image keeps
+   * that function, whether or not it holds such a caller. */
+  if (m->static_bytes && frontend_shared_file(c->frontend, module)) {
+    TEMP(&e, DIRECT, index + 1);
+  }
   patch(&e, ready, 1, here(&e));
   EMIT(&e, RETURN, undefined_value(&e));
   out->registers = e.peak;
@@ -3622,9 +3701,12 @@ static void collect_cases(Emit *e, CStmt *stmt, CLoopCtx *ctx) {
   }
 }
 
+static int program_entry(Emit *e) {
+  return e->module == e->frontend->entry && !strcmp(e->fn->name, "main");
+}
+
 static void normal_termination(Emit *e) {
-  if (e->m->exit_handlers && e->module == e->frontend->entry &&
-      !strcmp(e->fn->name, "main")) {
+  if (e->m->exit_handlers && program_entry(e)) {
     uint32_t callback = TEMP(e, CLOSURE, (uint32_t)e->m->exit_handlers->index);
     TEMP(e, CALL, callback);
   }
@@ -4669,7 +4751,7 @@ void c99_lower(C99 *c) {
   CModule *mod = &cm;
   mod->shared_module = (uint32_t)m->index;
   for (SourceModule *unit = f->modules; unit; unit = unit->next) {
-    if (!unit->c99) {
+    if (!unit->c99 || separate_files(c, unit->c99)) {
       continue;
     }
     if ((uint32_t)unit->index < mod->shared_module) {
