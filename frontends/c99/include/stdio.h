@@ -502,6 +502,104 @@ error:
   return -1;
 }
 
+/* printf, puts and putchar for a unit that never touches the stdout object any
+ * other way. Its orientation, error flag and file are then unobservable. */
+static inline int __c_putchar_direct(int c) {
+  c = (unsigned char)c;
+  return __zxv_c_stream(1, c) == EOF ? EOF : c;
+}
+
+static inline int __c_puts_direct(const char *s) {
+  while (*s) {
+    if (__c_putchar_direct(*s++) == EOF) {
+      return EOF;
+    }
+  }
+  return __c_putchar_direct('\n');
+}
+
+/* The pieces of a printf statement whose format is known. */
+static inline void __c_print_text(const char *s) {
+  while (*s) {
+    __c_putchar_direct(*s++);
+  }
+}
+
+static inline void __c_print_unsigned(unsigned value, unsigned base, int letter) {
+  unsigned place = 1;
+  while (value / place >= base) {
+    place *= base;
+  }
+  do {
+    unsigned digit = value / place % base;
+    __c_putchar_direct(digit + (digit < 10 ? '0' : letter - 10));
+    place /= base;
+  } while (place);
+}
+
+static inline void __c_print_int(int value) {
+  unsigned size = value;
+  if (value < 0) {
+    __c_putchar_direct('-');
+    size = 0u - size;
+  }
+  __c_print_unsigned(size, 10, 0);
+}
+
+static inline int __c_printf_direct(const char *fmt, ...) {
+  /* A sign with ten digits, or eleven octal digits, and the end. */
+  char buffer[12];
+  int count = 0;
+  va_list ap;
+  va_start(ap, fmt);
+  while (*fmt) {
+    const char *text = buffer;
+    int ch = *fmt++, single = 1;
+    if (ch == '%') {
+      ch = *fmt++;
+      if (ch == 'c') {
+        ch = va_arg(ap, int);
+      } else if (ch == 's') {
+        text = va_arg(ap, const char *);
+        single = 0;
+      } else if (ch != '%') {
+        unsigned value = va_arg(ap, unsigned);
+        unsigned base = ch == 'o' ? 8 : ch == 'x' || ch == 'X' ? 16 : 10;
+        int negative = (ch == 'd' || ch == 'i') && (int)value < 0;
+        char *digits = buffer + 11;
+        *digits = 0;
+        if (negative) {
+          value = 0u - value;
+        }
+        do {
+          unsigned digit = value % base;
+          *--digits = digit + (digit < 10 ? '0' : ch == 'X' ? 'A' - 10 : 'a' - 10);
+          value /= base;
+        } while (value);
+        if (negative) {
+          *--digits = '-';
+        }
+        text = digits;
+        single = 0;
+      }
+    }
+    if (single) {
+      buffer[0] = ch;
+      buffer[1] = 0;
+    }
+    while (single || *text) {
+      if (count == INT_MAX || __c_putchar_direct(*text++) == EOF) {
+        va_end(ap);
+        return -1;
+      }
+      count++;
+      single = 0;
+    }
+  }
+  va_end(ap);
+  return count;
+}
+
 static inline int vfprintf(FILE *file, const char *fmt, va_list ap) {
   return __print(file, NULL, 0, fmt, ap);
 }

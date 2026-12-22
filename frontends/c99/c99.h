@@ -273,6 +273,7 @@ struct CVar {
   C99 *unit;
   CVar *definition;
   int address_taken;
+  int reached;           /* a root or a body that can run references this object */
   uint32_t pointer_slot; /* typed module slot of a promoted static, or zero */
   uint32_t reg;          /* register or address register for automatic storage */
   struct CFn *function;  /* set when the declaration names a defined function */

@@ -28,6 +28,7 @@
 - TypeScript accepts several different writes to one element of an untyped value.
 - Regular expressions and JSX text parse correctly in nested expressions.
 - C99 static data initializes in declaration order before deferred expressions.
+- C programs carry only the formatting code, static data and console writers they use.
 - The C99, Java, Lua, Python and TypeScript frontends build as separate packages.
 - Identical resources in an image are stored once.
 - Cache cleanup no longer blocks running builds.
