@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Loops that only read and compute run faster in native code, and read what no turn changes only once.
 - A program links one copy of `ziran/host`, also when it is linked from outside the SDK.
 - Python's `except TypeError` and `except ValueError` catch errors of C modules and the runner.
 - Python `except Exception` catches errors thrown by packages.
