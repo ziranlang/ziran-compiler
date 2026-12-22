@@ -1,0 +1,72 @@
+#ifndef ZIRAN_PYTHON_COLLECTION_OPS_H
+#define ZIRAN_PYTHON_COLLECTION_OPS_H
+
+/* Set operators. Undefined means that no set takes part. A set applies Python's key
+ * rules in has, add and delete, so elements never move through a plain Set. */
+static const char collection_op_source[] =
+    "function $isKeyView(value) {\n"
+    "  const name = value?.$type?.__name__;\n"
+    "  return name === 'dict_keys' || name === 'dict_items';\n"
+    "}\n"
+    "function $commonItems(a, b) {\n"
+    "  // Like CPython, take the elements of the smaller operand.\n"
+    "  const swap = $len(b) > $len(a), large = $set(swap ? b : a);\n"
+    "  return Array.from($iter(swap ? a : b)).filter((item) => large.has(item));\n"
+    "}\n"
+    "function $changeSet(op, target, other) {\n"
+    "  if (op === '&') {\n"
+    "    const items = $commonItems(target, other);\n"
+    "    target.clear();\n"
+    "    for (const item of items) target.add(item);\n"
+    "    return target;\n"
+    "  }\n"
+    "  for (const item of Array.from($iter(other))) {\n"
+    "    if (op === '|') target.add(item);\n"
+    "    else if (!target.delete(item) && op === '^') target.add(item);\n"
+    "  }\n"
+    "  return target;\n"
+    "}\n"
+    "function $collectionOp(op, a, b, inplace) {\n"
+    "  const name = op === '|' ? 'or__' : op === '&' ? 'and__' : op === '-' ? 'sub__' "
+    ":\n"
+    "    op === '^' ? 'xor__' : '';\n"
+    "  if (name === '') return undefined;\n"
+    "  const set = a instanceof Set, view = !set && $isKeyView(a);\n"
+    "  if (inplace && !set) {\n"
+    "    const method = a['__i' + name];\n"
+    "    if (typeof method === 'function') return method(b);\n"
+    "  }\n"
+    "  if (!set && !view && a.$type !== $frozenset) return undefined;\n"
+    "  const object = b !== null && typeof b === 'object', other = object && "
+    "$isKeyView(b);\n"
+    "  if (!other && !(b instanceof Set) && (!object || b.$type !== $frozenset)) {\n"
+    "    const reflected = object ? b['__r' + name] : undefined;\n"
+    "    if (typeof reflected === 'function') return reflected(a);\n"
+    "    if (!view) throw $unsupported(op + (inplace ? '=' : ''), a, b);\n"
+    "    b = $set(b);\n"
+    "  }\n"
+    "  if (inplace && set && !other) return $changeSet(op, a, b);\n"
+    "  const result = $changeSet(op, $set(a), b);\n"
+    "  return set || view || other ? result : $frozenset(result);\n"
+    "}\n";
+
+/* The error of an operator that neither operand supports. */
+static const char unsupported_source[] =
+    "function $unsupported(op, a, b) {\n"
+    "  const left = $pythonType(a).__name__, right = $pythonType(b).__name__;\n"
+    "  if (op === '+' && (left === 'str' || left === 'list' || left === 'tuple'))\n"
+    "    return $TypeError('can only concatenate ' + left + ' (not \"' + right + '\") "
+    "to ' "
+    "+ left);\n"
+    "  if (op === '*' && (typeof a === 'string' || Array.isArray(a)))\n"
+    "    return $TypeError(\"can't multiply sequence by non-int of type '\" + right + "
+    "\"'\");\n"
+    "  if (op === '*' && (typeof b === 'string' || Array.isArray(b)))\n"
+    "    return $TypeError(\"can't multiply sequence by non-int of type '\" + left + "
+    "\"'\");\n"
+    "  return $TypeError('unsupported operand type(s) for ' + (op === '**' ? '** or "
+    "pow()' : op) +\n"
+    "    \": '\" + left + \"' and '\" + right + \"'\");\n"
+    "}\n";
+
+#endif

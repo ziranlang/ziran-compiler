@@ -1507,9 +1507,9 @@ static void operator_call(Python *p, const char *symbol, const char *general) {
   static const struct {
     const char *symbol, *helper, *inplace;
   } helpers[] = {
-      {"+", "$opAdd", "$inAdd"}, {"*", "$opMul", "$inMul"}, {"-", "$opSub", NULL},
-      {"%", "$opMod", NULL},     {"//", "$opFloor", NULL},  {"&", "$opAnd", NULL},
-      {"^", "$opXor", NULL},     {">>", "$opShr", NULL},    {"<", "$opLt", NULL},
+      {"+", "$opAdd", "$inAdd"}, {"*", "$opMul", "$inMul"}, {"-", "$opSub", "$inSub"},
+      {"%", "$opMod", NULL},     {"//", "$opFloor", NULL},  {"&", "$opAnd", "$inAnd"},
+      {"^", "$opXor", "$inXor"}, {">>", "$opShr", NULL},    {"<", "$opLt", NULL},
       {">", "$opGt", NULL},      {"<=", "$opLe", NULL},     {">=", "$opGe", NULL},
       {"==", "$opEq", NULL},     {"!=", "$opNe", NULL}};
 
@@ -3521,9 +3521,8 @@ static void block(Python *p, Tree *body) {
       }
     } else if (is(n, "AugAssign")) {
       const char *op = operator_name(p, field(n, "op"));
-      const char *apply = !strcmp(op, "+") || !strcmp(op, "*") || !strcmp(op, "|")
-                              ? "$inplace"
-                              : "$binary";
+      const char *apply =
+          strchr("+*|&-^", *op) && strcmp(op, "**") ? "$inplace" : "$binary";
       if (is(t, "Subscript")) {
         emit(p, "{const $obj=");
         expr(p, field(t, "value"));
