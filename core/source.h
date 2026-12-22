@@ -381,8 +381,19 @@ typedef struct SourceInitializer {
   uint32_t demanded_function;
 } SourceInitializer;
 
+/* A fresh private record whose only source reads have literal keys. The
+ * linker can omit unread slot loads unless live code can inspect the local
+ * or capture holding the record. This metadata never enters an image. */
+typedef struct SourcePrivateRecord {
+  uint32_t function, object, count;
+  uint32_t *arguments, *loads;
+  unsigned char *used;
+  struct SourcePrivateRecord *next;
+} SourcePrivateRecord;
+
 struct SourceModule {
   SourceInitializer *initializers;
+  SourcePrivateRecord *private_records;
   Scope *type_exports;
   Scope *signature_types;
   Source source;
