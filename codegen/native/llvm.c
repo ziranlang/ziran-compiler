@@ -3504,6 +3504,7 @@ static int typed_operation(const ZxFunction *f, const unsigned char *typed,
            op->args[1] != ZX_MEMORY_UTF8 && op->args[1] != ZX_MEMORY_TEXT_BYTES &&
            op->args[1] != ZX_MEMORY_ARRAY && op->args[1] != ZX_MEMORY_BYTES &&
            op->args[1] != ZX_MEMORY_UNITS && op->args[1] != ZX_MEMORY_UNIT_DATA &&
+           op->args[1] != ZX_MEMORY_TREE_DATA && op->args[1] != ZX_MEMORY_TREE &&
            op->args[1] < ZX_MEMORY_OPERATIONS;
   case ZX_OP_DIRECT:
     return typed[op->args[1]];

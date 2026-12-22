@@ -362,6 +362,11 @@ zx_value __zxv_own_keys(zx_value record);
 zx_value __zxv_units_from(const unsigned short *units, unsigned int count);
 unsigned int __zxv_unit_data(zx_value string, unsigned short *units,
                              unsigned int capacity);
+/* A plain VALUE as tree bytes at BYTES, and the value of SIZE such bytes. The
+ * first gives the size of the whole tree, which is stored only if it is at most
+ * CAPACITY, or -1 for a value with anything but ordinary data. */
+int __zxv_tree_data(zx_value value, void *bytes, unsigned int capacity);
+zx_value __zxv_tree_from(const void *bytes, unsigned int size);
 
 /* Reflection of running code; FIBER is undefined for the running execution
  * or a suspended fiber, and indexes count from 0. The frame LEVEL steps out from the
@@ -557,6 +562,8 @@ zx_value __zxv_table_changes(zx_value table);
 #define zxv_integer_less __zxv_integer_less
 #define zxv_table_changes __zxv_table_changes
 #define zxv_unit_data __zxv_unit_data
+#define zxv_tree_data __zxv_tree_data
+#define zxv_tree_from __zxv_tree_from
 
 #define zxv_frame_at __zxv_frame_at
 #define zxv_function_info __zxv_function_info

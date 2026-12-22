@@ -2917,16 +2917,26 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
     *out = linear_memory(e, ZX_MEMORY_UNITS, address, count, count);
     return 1;
   }
-  if (!strcmp(name, "__zxv_unit_data") && x->args && x->args->next &&
+  if (!strcmp(name, "__zxv_tree_from") && x->args && x->args->next &&
+      !x->args->next->next) {
+    CType *word = linear_word();
+    uint32_t address = linear_argument(e, x->args, 0, word);
+    uint32_t bytes = linear_argument(e, x->args, 1, word);
+    *out = linear_memory(e, ZX_MEMORY_TREE, address, bytes, bytes);
+    return 1;
+  }
+  int tree = !strcmp(name, "__zxv_tree_data");
+  if ((tree || !strcmp(name, "__zxv_unit_data")) && x->args && x->args->next &&
       x->args->next->next && !x->args->next->next->next) {
     if (x->args->type->kind != C_VALUE) {
-      c99_error(e->m->c, x->line, x->file, "zxv_unit_data requires a ZX value");
+      c99_error(e->m->c, x->line, x->file, "%s requires a ZX value", name + 2);
     }
     CType *word = linear_word();
     uint32_t text = linear_value(e, x->args);
     uint32_t address = linear_argument(e, x->args, 1, word);
     uint32_t capacity = linear_argument(e, x->args, 2, word);
-    *out = linear_memory(e, ZX_MEMORY_UNIT_DATA, address, text, capacity);
+    *out = linear_memory(e, tree ? ZX_MEMORY_TREE_DATA : ZX_MEMORY_UNIT_DATA, address,
+                         text, capacity);
     return 1;
   }
   if (!strcmp(name, "__zxv_utf8") && x->args && !x->args->next) {
