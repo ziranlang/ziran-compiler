@@ -2,9 +2,9 @@
 #define ZIRAN_OPERAND_KINDS_H
 
 /* Which values an expression can have at run time. The runner computes with two
- * numbers, or joins and orders two strings, by itself. An operator whose operands
- * can be anything else names a function of the ECMAScript modules, and a program
- * links only the functions it needs.
+ * numbers or two BigInts, or joins and orders two strings, by itself. An operator whose
+ * operands can be anything else names a function of the ECMAScript modules, and a
+ * program links only the functions it needs.
  *
  * A declared type is no proof. `list[9]` is missing though the list holds
  * numbers, so a declared number is a number or nothing. */
@@ -14,7 +14,8 @@ enum {
   K_BOOL = 4,
   K_NOTHING = 8, /* null and undefined */
   K_OTHER = 16,
-  K_ALL = 31,
+  K_BIGINT = 128,
+  K_ALL = 31 | K_BIGINT,
   K_SEEN = 32,   /* On a symbol: every write has been collected. */
   K_ESCAPED = 64 /* On content: code that is not followed can reach it. */
 };
@@ -44,6 +45,8 @@ static unsigned type_kinds(Type *type) {
     return K_STRING | K_NOTHING;
   case ZX_BOOLEAN:
     return K_BOOL | K_NOTHING;
+  case TYPE_BIGINT:
+    return K_BIGINT | K_NOTHING;
   case ZX_VOID:
   case ZX_NULL:
     return K_NOTHING;
@@ -61,7 +64,8 @@ static int path_ends(const SourceModule *m, const char *extension) {
  * missing. */
 static unsigned declared_kinds(SourceModule *m, Type *type) {
   unsigned kinds = type_kinds(frontend_javascript(m) ? NULL : type);
-  return path_ends(m, ".java") && !(kinds & (K_STRING | K_OTHER)) && kinds != K_NOTHING
+  return path_ends(m, ".java") && !(kinds & (K_STRING | K_OTHER | K_BIGINT)) &&
+                 kinds != K_NOTHING
              ? kinds & ~(unsigned)K_NOTHING
              : kinds;
 }
@@ -76,15 +80,15 @@ static unsigned binary_kinds(int id, unsigned a, unsigned b) {
   if (id == 17) {
     return K_NUMBER;
   }
-  if (id) {
-    /* A BigInt with anything else is an error. */
-    return a & b & K_OTHER ? K_NUMBER | K_OTHER : K_NUMBER;
-  }
-  if (a == K_STRING || b == K_STRING) {
+  if (!id && (a == K_STRING || b == K_STRING)) {
     return K_STRING;
   }
-  unsigned both = a | b;
-  return K_NUMBER | (both & (K_STRING | K_OTHER) ? K_STRING : 0) | (a & b & K_OTHER);
+  /* A BigInt with anything else is an error; an object may convert to one. */
+  unsigned big = K_BIGINT | K_OTHER, both = a | b,
+           kinds = a == K_BIGINT && b == K_BIGINT ? K_BIGINT
+                   : a & big && b & big           ? K_NUMBER | K_BIGINT
+                                                  : K_NUMBER;
+  return kinds | (!id && both & (K_STRING | K_OTHER) ? K_STRING : 0);
 }
 
 static OperandRule binary_rule(int id, unsigned a, unsigned b, Node *right) {
@@ -108,8 +112,12 @@ static OperandRule binary_rule(int id, unsigned a, unsigned b, Node *right) {
   if (both == K_STRING && (!id || order)) {
     return (OperandRule){0};
   }
+  if (both == K_BIGINT && id != 17) {
+    return (OperandRule){0};
+  }
   int text = both & K_STRING;
-  if ((both & K_OTHER) || (text && id && !(order && !(both & (K_NUMBER | K_BOOL))))) {
+  if ((both & (K_OTHER | K_BIGINT)) ||
+      (text && id && !(order && !(both & (K_NUMBER | K_BOOL))))) {
     return (OperandRule){RULES_OPERATORS, names[id]};
   }
   if (!id && (a == K_STRING || b == K_STRING)) {
@@ -122,9 +130,10 @@ static OperandRule binary_rule(int id, unsigned a, unsigned b, Node *right) {
 /* ID counts like the runner's selectors: 1 minus, 2 plus and 3 complement. */
 static OperandRule unary_rule(int id, unsigned a) {
   static const char *const names[] = {NULL, "negate", "numeric", "invert"};
-  return !id || !a || a == K_NUMBER ? (OperandRule){0}
-         : a & (K_OTHER | K_STRING) ? (OperandRule){RULES_OPERATORS, names[id]}
-                                    : (OperandRule){RULES_OPERANDS, names[id]};
+  return !id || !a || a == K_NUMBER || (a == K_BIGINT && id != 2) ? (OperandRule){0}
+         : a & (K_OTHER | K_STRING | K_BIGINT)
+             ? (OperandRule){RULES_OPERATORS, names[id]}
+             : (OperandRule){RULES_OPERANDS, names[id]};
 }
 
 static int named_in(const char *name, const char *list) {
@@ -192,6 +201,8 @@ static unsigned call_kinds(SourceModule *m, Node *n) {
       return K_NUMBER;
     case ZX_BUILTIN_STRING:
       return K_STRING;
+    case ZX_BUILTIN_BIGINT:
+      return K_BIGINT;
     default:
       return K_ALL;
     }
@@ -268,9 +279,10 @@ static unsigned uncapped_kinds(SourceModule *m, Node *n) {
   case N_OBJECT:
   case N_FUNCTION:
   case N_REGEXP:
-  case N_BIGINT:
   case N_JSX:
     return K_OTHER;
+  case N_BIGINT:
+    return K_BIGINT;
   case N_CAST:
   case N_NON_NULL:
     return expression_kinds(m, n->a);
@@ -323,7 +335,9 @@ static unsigned uncapped_kinds(SourceModule *m, Node *n) {
       return K_NUMBER;
     }
     unsigned kinds = operand_kinds(m, n, n->a);
-    return !kinds ? 0 : kinds & K_OTHER ? K_NUMBER | K_OTHER : K_NUMBER;
+    return !kinds || kinds == K_BIGINT    ? kinds
+           : kinds & (K_OTHER | K_BIGINT) ? K_NUMBER | K_BIGINT
+                                          : K_NUMBER;
   }
   case N_BINARY: {
     const char *op = n->text;
@@ -399,13 +413,14 @@ static unsigned typeof_excludes(const char *name, int same) {
   unsigned kind = !strcmp(name, "number")      ? K_NUMBER
                   : !strcmp(name, "string")    ? K_STRING
                   : !strcmp(name, "boolean")   ? K_BOOL
+                  : !strcmp(name, "bigint")    ? K_BIGINT
                   : !strcmp(name, "undefined") ? K_NOTHING
                   : !strcmp(name, "object")    ? K_OTHER | K_NOTHING
                                                : K_OTHER;
   if (same) {
     return K_ALL & ~kind;
   }
-  return kind & (K_NUMBER | K_STRING | K_BOOL);
+  return kind & (K_NUMBER | K_STRING | K_BOOL | K_BIGINT);
 }
 
 /* Adds what holds after TEST came out as TRUTH. */
@@ -742,14 +757,17 @@ static void find_records(KindScan *scan, Node *n) {
   Node *function = symbol ? named_function(symbol) : NULL;
   if (function && (function == n || function == n->b)) {
     for (Node *p = function->items; p; p = p->next) {
-      Symbol *parameter = p->a && p->a->kind == N_NAME ? frontend_resolve(p->a->symbol) : NULL;
+      Symbol *parameter =
+          p->a && p->a->kind == N_NAME ? frontend_resolve(p->a->symbol) : NULL;
       if (!parameter || parameter->record || p->b || (p->flags & F_REST) ||
           !strcmp(p->a->text, "this")) {
         continue;
       }
       KindRecord *record = source_alloc(&scan->frontend->arena, sizeof *record);
-      *record = (KindRecord){
-          .module = scan->module, .function = symbol, .node = function, .next = scan->records};
+      *record = (KindRecord){.module = scan->module,
+                             .function = symbol,
+                             .node = function,
+                             .next = scan->records};
       parameter->record = record;
       scan->records = record;
     }
@@ -762,9 +780,9 @@ static void add_site(KindScan *scan, Symbol *parameter, Node *argument) {
   if (!record) {
     return;
   }
-  int plain = argument && (argument->kind == N_JSX ||
-                           (argument->kind == N_OBJECT && !argument->a && !argument->b &&
-                            !argument->symbol));
+  int plain = argument &&
+              (argument->kind == N_JSX || (argument->kind == N_OBJECT && !argument->a &&
+                                           !argument->b && !argument->symbol));
   for (Node *item = plain && argument->kind == N_OBJECT ? argument->items : NULL; item;
        item = item->next) {
     plain &= !(item->flags & F_SPREAD) && !item->b && !item->c && item->a && item->text;
@@ -778,12 +796,14 @@ static void add_site(KindScan *scan, Symbol *parameter, Node *argument) {
     return;
   }
   KindSite *site = source_alloc(&scan->frontend->arena, sizeof *site);
-  *site = (KindSite){.module = scan->module, .argument = argument, .next = record->sites};
+  *site =
+      (KindSite){.module = scan->module, .argument = argument, .next = record->sites};
   record->sites = site;
 }
 
 /* Records each call's arguments and refutes every other use of a parameter. */
-static void record_uses(KindScan *scan, Node *n, Node *parent, Node *outer, Node *function) {
+static void record_uses(KindScan *scan, Node *n, Node *parent, Node *outer,
+                        Node *function) {
   if (n->kind == N_NAME) {
     Symbol *symbol = frontend_resolve(n->symbol);
     if (!strcmp(n->text, "arguments")) {
@@ -794,7 +814,8 @@ static void record_uses(KindScan *scan, Node *n, Node *parent, Node *outer, Node
         }
       }
     }
-    if (!symbol || !symbol->record || (parent && parent->kind == N_PARAM && parent->a == n)) {
+    if (!symbol || !symbol->record ||
+        (parent && parent->kind == N_PARAM && parent->a == n)) {
       return;
     }
     int read = parent && parent->kind == N_GET && parent->a == n && parent->text &&
@@ -1068,7 +1089,7 @@ static void scan_kinds(KindScan *scan, Node *n) {
  * declared as the same primitive. */
 static int identity_equality(unsigned a, unsigned b) {
   unsigned x = a & ~(unsigned)K_NOTHING, y = b & ~(unsigned)K_NOTHING;
-  return x == y && (x == K_NUMBER || x == K_STRING || x == K_BOOL);
+  return x == y && (x == K_NUMBER || x == K_STRING || x == K_BOOL || x == K_BIGINT);
 }
 
 static OperandRule node_rule(SourceModule *m, Node *n) {
@@ -1077,8 +1098,9 @@ static OperandRule node_rule(SourceModule *m, Node *n) {
     unsigned kinds = operand_kinds(m, n, n->a);
     if (!strcmp(op, "++") || !strcmp(op, "--")) {
       /* The old value becomes a number or a BigInt first. */
-      return kinds & (K_OTHER | K_STRING) ? (OperandRule){RULES_OPERATORS, "to_numeric"}
-                                          : unary_rule(2, kinds);
+      return kinds & (K_OTHER | K_STRING | K_BIGINT)
+                 ? (OperandRule){RULES_OPERATORS, "to_numeric"}
+                 : unary_rule(2, kinds);
     }
     int id = !strcmp(op, "-") ? 1 : !strcmp(op, "+") ? 2 : !strcmp(op, "~") ? 3 : 0;
     return unary_rule(id, kinds);
@@ -1162,7 +1184,8 @@ static void console_calls(Node *n, SourceModule *m, int *direct) {
   if (frontend_console_call(n) && !frontend_console_direct(m, n)) {
     *direct = 0;
   }
-  for (Node *child = n->a; child && *direct; child = n->kind == N_JSX ? child->next : NULL) {
+  for (Node *child = n->a; child && *direct;
+       child = n->kind == N_JSX ? child->next : NULL) {
     console_calls(child, m, direct);
   }
   Node *const rest[] = {n->b, n->c, n->d};
