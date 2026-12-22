@@ -739,10 +739,6 @@ static void emit_storage_path(FILE *out, const NativeCalls *calls, uint32_t id,
                .facts = facts,
                .storage_path = 1,
                .path_cells = plan->cells};
-  e.operand_ops = calloc(f->length, sizeof *e.operand_ops);
-  if (!e.operand_ops) {
-    zx_error("out of memory");
-  }
   if (plan->loops) {
     fprintf(out, "@path_skips%u = internal global i32 0\n", id);
   }
@@ -791,7 +787,7 @@ static void emit_storage_path(FILE *out, const NativeCalls *calls, uint32_t id,
   }
   fputs("}\n", out);
   emit_operands(&e);
-  free(e.operand_ops);
+  operands_dispose(&e.operands);
 }
 
 static void storage_dispose(StorageTargets *targets) {

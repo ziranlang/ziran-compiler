@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Native code stores equal argument lists once per function.
 - `(x as any).f?.()` and `(x as any)?.f()` work when `x` is a plain name.
 - Python's `asyncio.gather` and `asyncio.create_task` work, and tasks can be cancelled, in the same order as in CPython.
 - Python's `except TypeError` and `except ValueError` catch errors of C modules and the runner.
