@@ -618,7 +618,8 @@ static void external_module(Link *link, uint32_t index) {
  * in each module. Direct callees must themselves have equivalent bodies:
  * comparing their unit-local IDs would retain every copy of a header helper.
  * A bounded proof conservatively leaves recursive or very deep chains alone.
- * Never coalesce initializers or module-dependent code. */
+ * Never coalesce initializers or closures. Explicit global accesses may share
+ * only when their absolute module and slot operands are identical. */
 typedef struct BodyPair {
   uint32_t left, right;
   struct BodyPair *next;
@@ -652,8 +653,7 @@ static int same_body(BodyProof *proof, const ZxFunction *a, const ZxFunction *b,
   }
   for (uint32_t i = 0; i < a->length; i++) {
     ZxInstruction x = a->code[i], y = b->code[i];
-    if (x.op == ZX_OP_GLOBAL_GET || x.op == ZX_OP_GLOBAL_SET || x.op == ZX_OP_CLOSURE ||
-        x.op != y.op || x.count != y.count) {
+    if (x.op == ZX_OP_CLOSURE || x.op != y.op || x.count != y.count) {
       return 0;
     }
     for (uint32_t j = 0; j < x.count; j++) {
@@ -1100,8 +1100,8 @@ ZxProgram frontend_script_image(Arena *arena, const ZxProgram *source,
     for (uint32_t j = 0; j < fn->length; j++) {
       ZxInstruction *op = &fn->code[j];
       // A page script reaches its own document through html.document.
-      int page_document = op->op == ZX_OP_NATIVE &&
-                          zx_html_binding(source->strings[op->args[1]].heap);
+      int page_document =
+          op->op == ZX_OP_NATIVE && zx_html_binding(source->strings[op->args[1]].heap);
       if (!page_document &&
           (op->op == ZX_OP_NATIVE || op->op == ZX_OP_SERVICE ||
            op->op == ZX_OP_VALUE_SERVICE || op->op == ZX_OP_RESOURCE)) {
