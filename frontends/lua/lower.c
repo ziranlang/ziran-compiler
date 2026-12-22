@@ -954,17 +954,10 @@ static unsigned char *private_import(Emit *e, LuaNode *require,
   if (!import_fields(lua->chunk->body, NULL, var, module, program, used, 0)) {
     return NULL;
   }
-  /* A retained slot read also preserves the imported initializer. With none,
-   * keep the existing import until the linker can carry that dependency alone. */
-  for (uint32_t i = 0; i < module->export_count; i++) {
-    if (used[i]) {
-      return used;
-    }
-  }
-  return NULL;
+  return used;
 }
 
-static uint32_t require_value(Emit *e, LuaNode *n) {
+static uint32_t require_value(Emit *e, LuaNode *n, int discarded) {
   SourceModule *m = n->module;
   if (m->file_only) {
     /* Nothing runs this file at the start. The first require does. */
@@ -977,26 +970,29 @@ static uint32_t require_value(Emit *e, LuaNode *n) {
     return TEMP(e, GLOBAL_GET, (uint32_t)m->index, MODULE_RESULT);
   }
   ZxModule *module = &p->modules[m->index];
+  Arena *arena = &e->frontend->arena;
+  SourcePrivateRecord *record = source_alloc(arena, sizeof *record);
+  *record = (SourcePrivateRecord){.function = e->index,
+                                  .module = m->index,
+                                  .count = module->export_count,
+                                  .next = e->module->private_records};
+  e->module->private_records = record;
+  if (discarded) {
+    /* Reading plain export slots only constructs an unobserved namespace. */
+    return 0;
+  }
   Words all = {0};
   uint32_t result = fresh(e);
   push(e, &all, result);
   Words fields = {0};
   const unsigned char *used = private_import(e, n, module);
-  SourcePrivateRecord *record = NULL;
   if (used) {
-    Arena *arena = &e->frontend->arena;
-    record = source_alloc(arena, sizeof *record);
-    *record = (SourcePrivateRecord){
-        .function = e->index,
-        .count = module->export_count,
-        .loads = source_alloc(arena, module->export_count * sizeof(uint32_t)),
-        .used = source_alloc(arena, module->export_count),
-        .next = e->module->private_records};
+    record->loads = source_alloc(arena, module->export_count * sizeof(uint32_t));
+    record->used = source_alloc(arena, module->export_count);
     memcpy(record->used, used, module->export_count);
-    e->module->private_records = record;
   }
   for (uint32_t i = 0; i < module->export_count; i++) {
-    if (record) {
+    if (used) {
       record->loads[i] = here(e);
     }
     push(e, &fields, module->exports[i].name);
@@ -1006,7 +1002,7 @@ static uint32_t require_value(Emit *e, LuaNode *n) {
     push(e, &all, fields.data[i]);
   }
   uint32_t object = emit_words(e, ZX_OP_OBJECT, all.data, all.count);
-  if (record) {
+  if (used) {
     record->object = object;
     record->arguments = source_alloc(&e->frontend->arena, all.count * sizeof(uint32_t));
     memcpy(record->arguments, all.data, all.count * sizeof(uint32_t));
@@ -1289,7 +1285,7 @@ static uint32_t expression(Emit *e, LuaNode *n) {
   case LUA_METHOD:
     return call(e, n, 0);
   case LUA_REQUIRE:
-    return require_value(e, n);
+    return require_value(e, n, 0);
   case LUA_PAREN:
     return expression(e, n->a);
   default:
@@ -1809,7 +1805,7 @@ static void statement(Emit *e, LuaNode *n) {
     break;
   case LUA_CALL_STATEMENT:
     if (n->a->kind == LUA_REQUIRE) {
-      require_value(e, n->a);
+      require_value(e, n->a, 1);
     } else {
       call(e, n->a, 0);
     }

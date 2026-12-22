@@ -385,11 +385,12 @@ typedef struct SourceInitializer {
   uint32_t demanded_function;
 } SourceInitializer;
 
-/* A fresh private record whose only source reads have literal keys. The
- * linker can omit unread slot loads unless live code can inspect the local
- * or capture holding the record. This metadata never enters an image. */
+/* A resolved import needs its module initialized even without slot reads.
+ * With used != NULL, its fresh private record has only literal-key reads;
+ * the linker may omit unread loads unless live reflection observes it.
+ * This metadata never enters an image. */
 typedef struct SourcePrivateRecord {
-  uint32_t function, object, count;
+  uint32_t function, module, object, count;
   uint32_t *arguments, *loads;
   unsigned char *used;
   struct SourcePrivateRecord *next;

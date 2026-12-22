@@ -90,12 +90,19 @@ typedef struct {
   unsigned char *slots, *pairs, *callbacks;
 } Module;
 
+/* An import can require initialization without reading any exported slot. */
+typedef struct Dependency {
+  uint32_t module;
+  struct Dependency *next;
+} Dependency;
+
 typedef struct {
   Frontend *frontend;
   ZxProgram *program;
   Module *modules;
   unsigned char *live, *services;
   unsigned char **omitted;
+  Dependency **dependencies;
   uint32_t *queue, end;
   int external;
 } Link;
@@ -493,6 +500,9 @@ static void trace(Link *link, int library) {
       uint32_t id = link->queue[cursor++];
       ZxFunction *fn = &p->functions[id];
       mark_module(link, fn->module);
+      for (Dependency *dep = link->dependencies[id]; dep; dep = dep->next) {
+        mark_module(link, dep->module);
+      }
       Module *m = &link->modules[fn->module];
       int init = id == p->modules[fn->module].init;
       for (uint32_t j = 0; j < fn->length; j++) {
@@ -553,6 +563,9 @@ static void private_records(Link *link, int restore) {
   for (SourceModule *source = link->frontend->modules; source; source = source->next) {
     for (SourcePrivateRecord *record = source->private_records; record;
          record = record->next) {
+      if (!record->used) {
+        continue;
+      }
       ZxFunction *fn = &link->program->functions[record->function];
       ZxInstruction *object = &fn->code[record->object];
       if (object->op != ZX_OP_OBJECT) {
@@ -959,6 +972,9 @@ static void order_target(const Link *link, ModuleOrder *order, uint32_t module) 
     if (fn->module != module || !link->live[i]) {
       continue;
     }
+    for (Dependency *dep = link->dependencies[i]; dep; dep = dep->next) {
+      order_target(link, order, dep->module);
+    }
     for (uint32_t j = 0; j < fn->length; j++) {
       const ZxInstruction *op = &fn->code[j];
       if (op->op == ZX_OP_CLOSURE || op->op == ZX_OP_DIRECT) {
@@ -1200,14 +1216,15 @@ void frontend_link(Frontend *f, int flags) {
   if (external && !library) {
     zx_error("--external-packages requires a library entry with named exports");
   }
-  Link link = {.frontend = f,
-               .program = p,
-               .external = external,
-               .modules = source_alloc(&f->arena, p->module_count * sizeof(Module)),
-               .live = source_alloc(&f->arena, p->function_count),
-               .omitted =
-                   source_alloc(&f->arena, p->function_count * sizeof(unsigned char *)),
-               .queue = source_alloc(&f->arena, p->function_count * sizeof(uint32_t))};
+  Link link = {
+      .frontend = f,
+      .program = p,
+      .external = external,
+      .modules = source_alloc(&f->arena, p->module_count * sizeof(Module)),
+      .live = source_alloc(&f->arena, p->function_count),
+      .omitted = source_alloc(&f->arena, p->function_count * sizeof(unsigned char *)),
+      .dependencies = source_alloc(&f->arena, p->function_count * sizeof(Dependency *)),
+      .queue = source_alloc(&f->arena, p->function_count * sizeof(uint32_t))};
   resolve_packages(&link);
   if (external) {
     local_imports(&link, f->entry);
@@ -1228,6 +1245,19 @@ void frontend_link(Frontend *f, int flags) {
       continue;
     }
     link.modules[source->index].initializers = source->initializers;
+    for (SourcePrivateRecord *record = source->private_records; record;
+         record = record->next) {
+      if (record->function >= p->function_count || record->module >= p->module_count) {
+        zx_error("invalid compiler import dependency");
+      }
+      uint32_t module = record->module;
+      if (link.modules[module].target_slots) {
+        module = link.modules[module].target;
+      }
+      Dependency *dep = source_alloc(&f->arena, sizeof *dep);
+      *dep = (Dependency){module, link.dependencies[record->function]};
+      link.dependencies[record->function] = dep;
+    }
     for (SourceInitializer *span = source->initializers; span; span = span->next) {
       ZxFunction *fn = &p->functions[span->function];
       int valid_demand = span->slot == UINT32_MAX
