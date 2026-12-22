@@ -23,7 +23,7 @@ static const struct {
 } intrinsics[] = {
     {"$id", "const $id = (() => {\n"
             "  const objects = new WeakMap();\n"
-            "  const primitives = new Map();\n"
+            "  const primitives = $private(new Map());\n"
             "  let next = 1;\n"
             "  return function identity(...args) {\n"
             "    if (args.length !== 1) throw $TypeError(\"id() takes exactly one "
@@ -75,7 +75,7 @@ static const struct {
                     "}\n"},
     {"$dictArgs", "function $dictArgs(args) {\n"
                   "  if(args.length && args[0] instanceof Map) {\n"
-                  "    args=args.slice(); args[0]=$asDict(args[0]);\n"
+                  "    args=args.slice(); args[0]=$when('Map', $asDict)(args[0]);\n"
                   "  }\n"
                   "  return args;\n"
                   "}\n"},
@@ -317,18 +317,20 @@ static const struct {
     {"$uncaught",
      "function $uncaught(e) {\n"
      "  if (e === null || typeof e !== 'object' || !(e.kind || e.$type)) throw e;\n"
+     "  // The support code raises errors with one text only.\n"
+     "  const text = $when('raise', $str);\n"
      "  if (e.kind === 'SystemExit') {\n"
      "    const code = e.code;\n"
      "    if (code == null) $system.exit(0);\n"
      "    if (typeof code === 'boolean' || typeof code === 'bigint' ||\n"
      "        (typeof code === 'number' && !$isFloat(code)))\n"
      "      $system.exit(Number(code));\n"
-     "    $system.write_error($str(code) + '\\n');\n"
+     "    $system.write_error((text ? text(code) : String(code)) + '\\n');\n"
      "    $system.exit(1);\n"
      "  }\n"
-     "  const text = $str(e);\n"
+     "  const message = text ? text(e) : String(e.message);\n"
      "  const kind = e.$type ? e.$type.__name__ : e.kind;\n"
-     "  $system.write_error(kind + (text === '' ? '' : ': ' + text) + '\\n');\n"
+     "  $system.write_error(kind + (message === '' ? '' : ': ' + message) + '\\n');\n"
      "  $system.exit(1);\n"
      "}\n"},
     {"$lib_sys",
@@ -356,6 +358,10 @@ static const struct {
      "    return t === $errors.types.Exception || t === $errors.types.BaseException;\n"
      "  return t === null || $errors.matches(e, t);\n"
      "}\n"},
+    {"$keywordMap", "const $keywordMap = (keys) => new Map(Object.entries(keys));\n"},
+    {"$dictEqual",
+     "const $dictEqual = (a, b) => $compare('==', $asDict(a), $asDict(b));\n"},
+    {"$types_SimpleNamespace", types_namespace_source},
     {"$bind",
      "function $bind(args, names, posOnly, positional, defaults, rest, kw) {\n"
      "  const last = args[args.length - 1];\n"
@@ -379,8 +385,11 @@ static const struct {
      "    if (value === undefined) throw $TypeError(\"missing argument \" + name);\n"
      "    result.push(value);\n"
      "  }\n"
-     "  if (rest) result.rest = $tuple(args.slice(positional));\n"
-     "  if (kw) result.kw = new Map(Object.entries(keys));\n"
+     "  if (rest) {\n"
+     "    result.rest = args.slice(positional);\n"
+     "    result.rest.$tuple = true;\n"
+     "  }\n"
+     "  if (kw) result.kw = kw(keys);\n"
      "  else if (Object.keys(keys).length) throw $TypeError(\"unexpected keyword\");\n"
      "  return result;\n"
      "}\n"},
@@ -397,7 +406,7 @@ static const struct {
     {"$iter",
      "function $iter(x) {\n"
      "  if (typeof x === 'string') return $stringAPI.characters(x);\n"
-     "  if (x instanceof Map) return $iter($asDict(x));\n"
+     "  if (x instanceof Map) return $iter($when('Map', $asDict)(x));\n"
      "  if (x != null && x.__iter__) {\n"
      "    const it = x.__iter__();\n"
      "    if (it != null && it.__next__) return (function* () {\n"
@@ -455,7 +464,7 @@ static const struct {
      "}\n"},
     {"$iterator",
      "function $iterator(x) {\n"
-     "  if (x instanceof Map) return $asDict(x).__iter__();\n"
+     "  if (x instanceof Map) return $when('Map', $asDict)(x).__iter__();\n"
      "  const constructor = $generatorTypes.bytearray;\n"
      "  const bytearray = constructor !== undefined && x?.$type === constructor;\n"
      "  if (x != null && x.__iter__) {\n"
@@ -718,7 +727,7 @@ static const struct {
      "\"[\" + body + \"]\";\n"
      "  }\n"
      "  if (x instanceof Error) return x.message;\n"
-     "  if (x instanceof Map) return $asDict(x).__repr__();\n"
+     "  if (x instanceof Map) return $when('Map', $asDict)(x).__repr__();\n"
      "  if (x instanceof Set)\n"
      "    return x.size\n"
      "      ? \"{\" +\n"
@@ -1149,11 +1158,11 @@ static const struct {
      "  if (typeof key === 'string' || (typeof key === 'number' && key === "
      "key)) return map.get(key);\n"
      "}\n"},
-    {"$dictGet",
-     "function $dictGet(map, key) {\n"
-     "  const value = $dictFind(map, key);\n"
-     "  return value !== undefined ? value : $asDict(map).__getitem__(key);\n"
-     "}\n"},
+    {"$dictGet", "function $dictGet(map, key) {\n"
+                 "  const value = $dictFind(map, key);\n"
+                 "  return value !== undefined ? value : $when('Map', "
+                 "$asDict)(map).__getitem__(key);\n"
+                 "}\n"},
     {"$itemGet", "function $itemGet(a,i) {\n"
                  "  if (a instanceof Map) return $dictGet(a, i);\n"
                  "  if (typeof a === 'function' && a.__class_getitem__) return "
@@ -1166,23 +1175,24 @@ static const struct {
                  "  }\n"
                  "  return a[$index(a, i)];\n"
                  "}\n"},
-    {"$put", "function $put(a,i,v) {\n"
-             "  if(a instanceof Map) return $asDict(a).__setitem__(i,v);\n"
-             "  return $sequencePut(a,i,v);\n"
-             "}\n"
-             "function $sequencePut(a,i,v) {\n"
-             "  const edge = $edge.state.api;\n"
-             "  if (edge !== undefined && edge.known.has(a)) v = edge.send(v);\n"
-             "  if (a != null && a.__setitem__) a.__setitem__(i, v);\n"
-             "  else if (Array.isArray(a) && !a.$tuple) a[$index(a, i, 'set')] = v;\n"
-             "  else if (a != null && typeof a === \"object\" && !Array.isArray(a) && "
-             "!(a instanceof Uint8Array) && a.length === undefined) a[i] = v;\n"
-             "  else throw $TypeError(\"immutable value\");\n"
-             "}\n"},
+    {"$put",
+     "function $put(a,i,v) {\n"
+     "  if(a instanceof Map) return $when('Map', $asDict)(a).__setitem__(i,v);\n"
+     "  return $sequencePut(a,i,v);\n"
+     "}\n"
+     "function $sequencePut(a,i,v) {\n"
+     "  const edge = $edge.state.api;\n"
+     "  if (edge !== undefined && edge.known.has(a)) v = edge.send(v);\n"
+     "  if (a != null && a.__setitem__) a.__setitem__(i, v);\n"
+     "  else if (Array.isArray(a) && !a.$tuple) a[$index(a, i, 'set')] = v;\n"
+     "  else if (a != null && typeof a === \"object\" && !Array.isArray(a) && "
+     "!(a instanceof Uint8Array) && a.length === undefined) a[i] = v;\n"
+     "  else throw $TypeError(\"immutable value\");\n"
+     "}\n"},
     {"$remove", "function $remove(a, i) {\n"
                 "  if (a != null && a.__delitem__) return a.__delitem__(i);\n"
                 "  if (a instanceof Map) {\n"
-                "    $asDict(a).__delitem__(i);\n"
+                "    $when('Map', $asDict)(a).__delitem__(i);\n"
                 "  } else a.splice($index(a, i, 'set'), 1);\n"
                 "}\n"},
     {"$slice",
@@ -1244,7 +1254,7 @@ static const struct {
                  "    if (result !== undefined) return result;\n"
                  "  }\n"
                  "  if(op==='|' && a instanceof Map) { "
-                 "$asDict(a).__ior__(...$dictArgs([b])); return a; }\n"
+                 "$when('Map', $asDict)(a).__ior__(...$dictArgs([b])); return a; }\n"
                  "  if (a != null && op === '+' && a.__iadd__) return a.__iadd__(b);\n"
                  "  if (a != null && op === '*' && a.__imul__) return a.__imul__(b);\n"
                  "  return $binary(op, a, b);\n"
@@ -1407,7 +1417,7 @@ static const struct {
      "  }\n"
      "  if(op==='|' && (a instanceof Map || b instanceof Map)) {\n"
      "    if(a instanceof Map && b instanceof Map) return "
-     "$dictNative($asDict(a).__or__($asDict(b)));\n"
+     "$dictNative($when('Map', $asDict)(a).__or__($when('Map', $asDict)(b)));\n"
      "    throw $unsupported(op, a, b);\n"
      "  }\n"
      "  if (typeof a === \"bigint\" && typeof b === \"boolean\") b = Number(b);\n"
@@ -1536,7 +1546,7 @@ static const struct {
      "  if (op === \"not in\") return !$compare(\"in\", a, b);\n"
      "  if (op === \"in\") {\n"
      "    if (b instanceof Map) return $dictFind(b, a) !== undefined || "
-     "$asDict(b).__contains__(a);\n"
+     "$when('Map', $asDict)(b).__contains__(a);\n"
      "    if (b instanceof Set) return b.has(a);\n"
      "    if (typeof b === \"string\") return $stringAPI.method(b, 'find', [a]) >= 0;\n"
      "    if (b != null && b.__contains__) return $bool(b.__contains__(a));\n"
@@ -1590,8 +1600,8 @@ static const struct {
      "                     $typeName(a) + \"' and '\" + "
      "$typeName(b) + \"'\");\n"
      "  }\n"
-     "  if (a instanceof Map) a=$asDict(a);\n"
-     "  if (b instanceof Map) b=$asDict(b);\n"
+     "  if (a instanceof Map) a=$when('Map', $asDict)(a);\n"
+     "  if (b instanceof Map) b=$when('Map', $asDict)(b);\n"
      "  if (op === \"!=\") return a != null && a.__ne__ ? $bool(a.__ne__(b)) : "
      "!$compare(\"==\", a, b);\n"
      "  if (a === b) return true;\n"
@@ -1844,7 +1854,7 @@ static const struct {
      "      const value = $dictFind(x, args[0]);\n"
      "      if (value !== undefined) return $dictNative(value);\n"
      "    }\n"
-     "    const dictionary=$asDict(x), fn=dictionary[name];\n"
+     "    const dictionary=$when('Map', $asDict)(x), fn=dictionary[name];\n"
      "    if(typeof fn==='function') return $dictNative(fn(...((name==='update' || "
      "name==='__or__' || name==='__ior__' || name==='__eq__') ? $dictArgs(args) : "
      "args)));\n"
@@ -1990,11 +2000,12 @@ static const struct {
                 "[undefined,null,false], false, false);\n"
                 "  return $sortValues($list(a[0]), a[1], a[2]);\n"
                 "}\n"},
-    {"$reversed", "function $reversed(x) {\n"
-                  "  if (x instanceof Map) return $asDict(x).__reversed__();\n"
-                  "  if (x != null && x.__reversed__) return x.__reversed__();\n"
-                  "  return $list(x).reverse();\n"
-                  "}\n"},
+    {"$reversed",
+     "function $reversed(x) {\n"
+     "  if (x instanceof Map) return $when('Map', $asDict)(x).__reversed__();\n"
+     "  if (x != null && x.__reversed__) return x.__reversed__();\n"
+     "  return $list(x).reverse();\n"
+     "}\n"},
     {"$enumerate",
      "function $enumerate(...args) {\n"
      "  const a = $bind(args, ['iterable','start'], 0, 2, [undefined,0], false, "
@@ -2419,7 +2430,8 @@ static const struct {
      "$issubclass(cls, t));\n"
      "  if (typeof target !== \"function\") throw $TypeError(\"issubclass() arg 2 must "
      "be a class or tuple of classes\");\n"
-     "  if (target === $baseObject || (target === $int && (cls === $bool || "
+     "  if (target === $weak($baseObject) || (target === $weak($int) && (cls === "
+     "$weak($bool) || "
      "cls.$integers))) return true;\n"
      "  if (target.$abcCheck) return target.$abcCheck(cls);\n"
      "  if (cls.kind && target.kind) return $errors.matches(cls,target);\n"
@@ -2430,7 +2442,7 @@ static const struct {
     {"$generatorTypes",
      "const $generatorTypes = (() => {\n"
      "  const generators = new WeakSet();\n"
-     "  const iteratorTypes = new Map(), instances = new WeakMap();\n"
+     "  const iteratorTypes = $private(new Map()), instances = new WeakMap();\n"
      "  function iterator() {}\n"
      "  function generator() {}\n"
      "  iterator.__name__ = 'iterator'; generator.__name__ = 'generator';\n"

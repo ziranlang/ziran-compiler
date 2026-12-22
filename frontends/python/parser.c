@@ -2567,8 +2567,8 @@ static void define(Python *p, Tree *n, int method) {
       emit(p, "'%s',", text(a, "arg"));
     }
   }
-  emit(p, "],%d,%d,$defaults,%d,%d);", count(groups[0]), positional,
-       field(args, "vararg") != NULL, field(args, "kwarg") != NULL);
+  emit(p, "],%d,%d,$defaults,%d,%s);", count(groups[0]), positional,
+       field(args, "vararg") != NULL, field(args, "kwarg") ? "$keywordMap" : "0");
   ScopePy local = {.parent = p->scope};
   p->scope = &local;
   unsigned loop = p->loop;
@@ -3506,6 +3506,11 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     if ((exports || !strcmp(module, "json") || !strcmp(module, "string") ||
          !strcmp(module, "contextlib")) &&
         strcmp(name, "*")) {
+      if (from && !strcmp(module, "types") &&
+          !strcmp(text(a, "name"), "SimpleNamespace")) {
+        emit(p, "$v_%s=$types_SimpleNamespace;", name);
+        continue;
+      }
       emit(p, "$v_%s=$lib_%s", name, module);
       if (from) {
         emit(p, ".%s", text(a, "name"));
@@ -3823,8 +3828,35 @@ static const struct {
                            {"$system", "python/system.c"},
                            {"$urlparse", "python-urllib/urllib_parse.c"}};
 
+/* What makes `$when('EVENT', $name)` in a template link $name: a Map that the
+ * program can reach, an exception whose text is not a plain string, a
+ * SimpleNamespace made from a mapping, or a read of the named method. */
+static const char *const link_events[] = {
+    "Map", "raise", "positional", "__dict__", "__repr__", "__eq__", "__delattr__"};
+
+enum {
+  EVENT_MAP = 1,
+  EVENT_RAISE = 2,
+  EVENT_POSITIONAL = 4,
+  EVENT_DICT = 8,
+  EVENT_ALL = (1 << sizeof link_events / sizeof *link_events) - 1
+};
+
+static unsigned link_event(const char *name) {
+  for (size_t i = 0; name && i < sizeof link_events / sizeof *link_events; i++) {
+    if (!strcmp(name, link_events[i])) {
+      return 1u << i;
+    }
+  }
+  return 0;
+}
+
 typedef struct {
   unsigned char used[sizeof intrinsics / sizeof *intrinsics];
+  /* The events that link each template, and those seen so far. */
+  unsigned char when[sizeof intrinsics / sizeof *intrinsics];
+  unsigned events;
+  int throws;
   unsigned char native[sizeof python_dependencies / sizeof *python_dependencies];
   int extra, slice, class_pattern;
   size_t pending[sizeof intrinsics / sizeof *intrinsics], count;
@@ -3836,12 +3868,50 @@ typedef struct {
  * entry itself needs an exception boundary. */
 static int require_intrinsics(Python *, Prelude *, const char *);
 
+static size_t find_intrinsic(const char *name, size_t length) {
+  size_t i = 0;
+  while (i < sizeof intrinsics / sizeof *intrinsics &&
+         (strncmp(intrinsics[i].name, name, length) || intrinsics[i].name[length])) {
+    i++;
+  }
+  return i;
+}
+
+/* Code whose Python values, errors and reads the templates cannot see: another
+ * module, or a library that is written in C. */
+static int opaque_native(const char *name) {
+  static const char *const plain[] = {
+      "$dictionaryAPI", "$errors", "$floatRepr", "$formatAPI",   "$sliceAPI",
+      "$stringAPI",     "$system", "$textCase",  "$typedImport", NULL};
+  for (size_t i = 0; plain[i]; i++) {
+    if (!strcmp(name, plain[i])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static void prelude_references(Python *p, Prelude *links, const Node *nodes,
                                int *raises) {
   for (const Node *n = nodes; n; n = n->next) {
-    if (n->kind == N_CALL && n->a && n->a->kind == N_NAME &&
-        !strcmp(n->a->text, "$weak")) {
+    const char *callee =
+        n->kind == N_CALL && n->a && n->a->kind == N_NAME ? n->a->text : NULL;
+    if (callee && (!strcmp(callee, "$weak") || !strcmp(callee, "$private"))) {
       continue;
+    }
+    if (callee && !strcmp(callee, "$when")) {
+      const char *name = n->items->next->text;
+      links->when[find_intrinsic(name, strlen(name))] |= link_event(n->items->text);
+      continue;
+    }
+    if (callee && n->flags & F_CONSTRUCT && !strcmp(callee, "Map")) {
+      links->events |= EVENT_MAP;
+    }
+    links->throws |= n->kind == N_THROW;
+    if (n->kind == N_GET || n->kind == N_STRING) {
+      unsigned event = link_event(n->text);
+      links->events |= event >= EVENT_DICT ? event : 0;
+      links->events |= event == EVENT_DICT ? EVENT_MAP : 0;
     }
     if (n->kind == N_THROW || n->kind == N_AWAIT || n->kind == N_GET ||
         n->kind == N_INDEX || n->kind == N_FOR_OF ||
@@ -3859,6 +3929,14 @@ static void prelude_references(Python *p, Prelude *links, const Node *nodes,
       continue;
     }
     const char *name = n->text;
+    if (!strcmp(name, "$KeyError")) {
+      links->events |= EVENT_RAISE;
+    } else if (!strcmp(name, "$foreign")) {
+      links->events |= EVENT_MAP;
+    } else if (!strcmp(name, "$py_getattr") ||
+               (!strncmp(name, "$lib_", 5) && strcmp(name, "$lib_types"))) {
+      links->events |= EVENT_ALL;
+    }
     if (!strcmp(name, "$classPattern")) {
       links->class_pattern = 1;
     }
@@ -3884,6 +3962,9 @@ static void prelude_references(Python *p, Prelude *links, const Node *nodes,
     for (size_t d = 0; d < sizeof links->native; d++) {
       if (!links->native[d] && !strcmp(name, python_dependencies[d].reference)) {
         links->native[d] = 1;
+        if (opaque_native(name)) {
+          links->events |= EVENT_ALL;
+        }
         if (numeric_adapter(python_dependencies[d].file)) {
           require_intrinsics(p, links, "$numericModule");
         }
@@ -3893,19 +3974,24 @@ static void prelude_references(Python *p, Prelude *links, const Node *nodes,
   }
 }
 
-/* Writes a template. `$weak($name)` names a template without linking it: the name
- * when something else links it, or undefined. */
+/* Writes a template. `$weak($name)` and `$when('EVENT', $name)` stand for the name
+ * when it is linked, or for undefined. `$private(value)` is just the value: a Map or
+ * name that the program never sees. */
 static void emit_intrinsic(Python *p, const Prelude *links, const char *body) {
-  static const char mark[] = "$weak(";
-  for (const char *at; (at = strstr(body, mark));) {
-    const char *name = at + sizeof mark - 1;
-    size_t length = strcspn(name, ")"), i = 0;
-    while (strncmp(intrinsics[i].name, name, length) || intrinsics[i].name[length]) {
-      i++;
+  for (const char *at; (at = strchr(body, '$')); body = at) {
+    emit(p, "%.*s", (int)(at - body), body);
+    if (!strncmp(at, "$private(", 9)) {
+      at += 8;
+    } else if (!strncmp(at, "$weak(", 6) || !strncmp(at, "$when(", 6)) {
+      const char *name = strchr(at + 6, '$');
+      size_t length = strcspn(name, ")");
+      emit(p, "%.*s", links->used[find_intrinsic(name, length)] ? (int)length : 9,
+           links->used[find_intrinsic(name, length)] ? name : "undefined");
+      at = name + length + 1;
+    } else {
+      emit(p, "$");
+      at++;
     }
-    emit(p, "%.*s%.*s", (int)(at - body), body, links->used[i] ? (int)length : 9,
-         links->used[i] ? name : "undefined");
-    body = name + length + 1;
   }
   emit(p, "%s", body);
 }
@@ -3919,6 +4005,50 @@ static int require_intrinsics(Python *p, Prelude *links, const char *code) {
   return raises;
 }
 
+/* Counts the uses of NAME, less those that call it with keywords only. */
+static int other_uses(const Node *nodes, const char *name) {
+  int count = 0;
+  for (const Node *n = nodes; n; n = n->next) {
+    if (n->kind == N_NAME && n->text && !strcmp(n->text, name)) {
+      count++;
+    }
+    if (n->kind == N_CALL && n->a && n->a->kind == N_NAME &&
+        !strcmp(n->a->text, name) &&
+        (!n->items ||
+         (!n->items->next && n->items->kind == N_OBJECT && n->items->items &&
+          !n->items->items->next && !strcmp(n->items->items->text, "$keywords")))) {
+      count--;
+    }
+    const Node *children[] = {n->a, n->b, n->c, n->d, n->items};
+    for (size_t i = 0; i < sizeof children / sizeof *children; i++) {
+      count += other_uses(children[i], name);
+    }
+  }
+  return count;
+}
+
+/* Whether BODY may make a SimpleNamespace from a mapping: it uses the class other
+ * than in calls of the imported name with keywords only. */
+static int namespace_positional(Python *p, const char *body) {
+  static const char value[] = "=$types_SimpleNamespace;";
+  int positional = 0;
+  Arena arena = {0};
+  Source source = {p->source->path, body, strlen(body), &arena};
+  const Node *nodes = strstr(body, value) ? source_parse(&source, 0) : NULL;
+  for (const char *at = body; nodes && (at = strstr(at, value));
+       at += sizeof value - 1) {
+    const char *start = at;
+    while (start > body && !strchr(";{}\n ", start[-1])) {
+      start--;
+    }
+    /* The declaration and the import itself remain. */
+    positional |=
+        other_uses(nodes, source_text(&arena, start, (size_t)(at - start))) != 2;
+  }
+  source_free(&arena);
+  return positional;
+}
+
 static size_t link_intrinsics(Python *p, size_t entry_start) {
   Prelude links = {0};
   if (require_intrinsics(p, &links, p->buffer) && entry_start) {
@@ -3928,6 +4058,16 @@ static size_t link_intrinsics(Python *p, size_t entry_start) {
     require_intrinsics(p, &links, "$uncaught");
   }
   char *body = p->buffer;
+  if (links.throws) {
+    links.events |= EVENT_RAISE;
+  }
+  if (!entry_start || strstr(p->imports->buffer, "$module") ||
+      strstr(p->imports->buffer, "$c_") || p->uses_tk) {
+    links.events = EVENT_ALL;
+  }
+  if (namespace_positional(p, body)) {
+    links.events |= EVENT_POSITIONAL;
+  }
   require_intrinsics(p, &links, p->imports->buffer);
   if (p->floats) {
     require_intrinsics(p, &links, "$floatBox");
@@ -3948,10 +4088,18 @@ static size_t link_intrinsics(Python *p, size_t entry_start) {
     require_intrinsics(p, &links, p->names_format ? "$namedFormat" : "");
     require_intrinsics(p, &links, p->names_number ? "$namedNumber" : "");
   }
-  while (links.count) {
-    size_t i = links.pending[--links.count];
-    require_intrinsics(p, &links, intrinsics[i].body);
-  }
+  do {
+    while (links.count) {
+      size_t i = links.pending[--links.count];
+      require_intrinsics(p, &links, intrinsics[i].body);
+    }
+    for (size_t i = 0; i < sizeof links.used; i++) {
+      if (!links.used[i] && links.when[i] & links.events) {
+        links.used[i] = 1;
+        links.pending[links.count++] = i;
+      }
+    }
+  } while (links.count);
   p->buffer = NULL;
   p->capacity = 0;
   p->generated->length = 0;
