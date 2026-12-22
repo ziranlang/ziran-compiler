@@ -385,6 +385,11 @@ typedef struct ReceiverImport {
 } ReceiverImport;
 
 /* Start code from FIRST up to END that registers methods. */
+typedef struct SourceViewDemand {
+  uint32_t function, method;
+  struct SourceViewDemand *next;
+} SourceViewDemand;
+
 typedef struct SourceMethodRange {
   uint32_t first, end;
 } SourceMethodRange;
@@ -484,7 +489,7 @@ struct SourceModule {
   SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *javascript_iterator;
   SourceModule *javascript_collections;
-  SourceModule *javascript_methods[3]; /* By kind of plain value. */
+  SourceModule *javascript_methods[4]; /* By kind of plain value. */
   /* Start code that supplies a method's function for unusual operands. */
   struct SourceMethodRange *method_ranges;
   struct SourceMethodRange *prototype_ranges; /* Object, Function, wrappers. */
@@ -567,6 +572,10 @@ struct Frontend {
   /* Kinds of plain value whose prototype or computed method names the code uses. */
   unsigned dynamic_methods;
   int unusual_arrays; /* A class, a proxy or a species may stand behind an array. */
+  int unusual_views;  /* A class may extend a typed array. */
+  int names_views;    /* Some module makes typed arrays by name. */
+  /* Functions that call a view's method with operands that may need conversion. */
+  struct SourceViewDemand *view_demands;
   /* The library of RegExp, and the parts of it that lowering asks for. */
   struct SourceModule *regexp;
   unsigned regexp_parts;

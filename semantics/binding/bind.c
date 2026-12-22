@@ -1627,6 +1627,13 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   m->needs_javascript_methods |= kinds & ~(unsigned)PATTERN_OPERANDS;
   m->needs_javascript_regexp |=
       (kinds & PATTERN_OPERANDS) && getenv("ZIRAN_REGEXP_MODULE");
+  if (names_view(n)) {
+    m->needs_javascript_methods |= 1u << SOURCE_VIEW_METHOD;
+    f->names_views = 1;
+  }
+  if (n->kind == N_UNARY && !strcmp(n->text, "[[ClassHeritage]]")) {
+    f->unusual_views |= names_view(frontend_reference(n->a));
+  }
   if (unusual_array(n)) {
     m->needs_javascript_methods |= 1u << SOURCE_ARRAY_METHOD;
     f->unusual_arrays = 1;

@@ -1163,9 +1163,27 @@ static void reached_methods(Link *link, unsigned char *reached) {
   }
 }
 
-/* Any array may then need the language's function of a method, so each one that the
- * program names keeps it. */
-static void demand_array_methods(Frontend *f) {
+/* Keeps the start code of METHOD in M, and its library's, for the body FUNCTION. */
+static void keep_method(Frontend *f, SourceModule *m, uint32_t method,
+                        uint32_t function) {
+  uint32_t library =
+      SOURCE_METHOD_COUNT + source_methods[method].core / SOURCE_METHOD_KIND;
+  const uint32_t ranges[] = {method, library};
+  for (int i = 0; m->method_ranges[method].end && i < 2; i++) {
+    SourceInitializer *span = source_alloc(&f->arena, sizeof *span);
+    *span = (SourceInitializer){.function = f->runtime->program.modules[m->index].init,
+                                .first = m->method_ranges[ranges[i]].first,
+                                .end = m->method_ranges[ranges[i]].end,
+                                .slot = UINT32_MAX,
+                                .demanded_function = function,
+                                .next = m->initializers};
+    m->initializers = span;
+  }
+}
+
+/* Any array or view may then need the language's function of a method, so each one that
+ * the program names keeps it. */
+static void demand_named_methods(Frontend *f) {
   const ZxProgram *p = &f->runtime->program;
   uint32_t names[SOURCE_METHOD_COUNT];
   unsigned char used[SOURCE_METHOD_COUNT] = {0};
@@ -1180,22 +1198,25 @@ static void demand_array_methods(Frontend *f) {
   }
   for (SourceModule *m = f->modules; m; m = m->next) {
     for (size_t i = 0; m->method_ranges && i < SOURCE_METHOD_COUNT; i++) {
-      int array = source_methods[i].core / SOURCE_METHOD_KIND == SOURCE_ARRAY_METHOD;
-      const SourceMethodRange *ranges[] = {
-          &m->method_ranges[i],
-          &m->method_ranges[SOURCE_METHOD_COUNT + SOURCE_ARRAY_METHOD]};
-      for (size_t j = 0; array && used[i] && ranges[0]->end && j < 2; j++) {
-        SourceInitializer *span = source_alloc(&f->arena, sizeof *span);
-        uint32_t init = p->modules[m->index].init;
-        *span = (SourceInitializer){.function = init,
-                                    .first = ranges[j]->first,
-                                    .end = ranges[j]->end,
-                                    .slot = UINT32_MAX,
-                                    .demanded_function = init,
-                                    .next = m->initializers};
-        m->initializers = span;
+      unsigned kind = source_methods[i].core / SOURCE_METHOD_KIND;
+      if (used[i] && (kind == SOURCE_VIEW_METHOD ||
+                      (kind == SOURCE_ARRAY_METHOD && f->unusual_arrays))) {
+        keep_method(f, m, i, p->modules[m->index].init);
       }
     }
+  }
+}
+
+/* A module that calls a view's method need not be the one that names views and so
+ * has the library. */
+static void demand_view_methods(Frontend *f) {
+  SourceModule *m = f->modules;
+  while (m && !(m->method_ranges &&
+                m->method_ranges[SOURCE_METHOD_COUNT + SOURCE_VIEW_METHOD].end)) {
+    m = m->next;
+  }
+  for (SourceViewDemand *demand = f->view_demands; m && demand; demand = demand->next) {
+    keep_method(f, m, demand->method, demand->function);
   }
 }
 
@@ -1209,7 +1230,10 @@ static void register_methods(Link *link, ZxFunction *fn) {
   char list[SOURCE_METHOD_COUNT * 24], *end = list;
   reached_methods(link, reached);
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
-    if (reached[i]) {
+    /* The engine gives views the operations of the arrays that the image lists. */
+    if (reached[i] &&
+        (source_methods[i].core < SOURCE_VIEW_METHOD * SOURCE_METHOD_KIND ||
+         source_methods[i].core >= SOURCE_VIEW_ONLY)) {
       const unsigned units[] = {source_methods[i].core, source_methods[i].length};
       end += sprintf(end, "%s", source_methods[i].name);
       for (int j = 0; j < 2; j++) {
@@ -1503,8 +1527,9 @@ void frontend_link(Frontend *f, int flags) {
   if (external && !library) {
     zx_error("--external-packages requires a library entry with named exports");
   }
-  if (f->unusual_arrays) {
-    demand_array_methods(f);
+  demand_view_methods(f);
+  if (f->unusual_arrays || f->unusual_views) {
+    demand_named_methods(f);
   }
   uint32_t own_list = library ? add_method_list(f) : 0;
   Link link = {

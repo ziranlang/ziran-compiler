@@ -5,9 +5,12 @@
  * CORE is the number of the neutral operation in METHOD_DEFINE and holds the
  * receiver's kind above its low six bits. OPERANDS lists what the operation
  * takes: n a number or nothing, t a text, p a text but no pattern, o a text or nothing,
- * f a text or a function, * any number of plain values, a any value, + any number of
- * them and - none. EXPORT names the function of the kind's library that converts other
- * operands and receivers. */
+ * f a text or a function, l an array or a numeric view, * any number of plain values,
+ * a any value, + any number of them and - none. EXPORT names the function of the kind's
+ * library that converts other operands and receivers. A numeric view's method has the
+ * array's number plus 64; the engine adds it by itself where the image lists the
+ * array's.
+ */
 typedef struct {
   const char *name, *export;
   unsigned core, length;
@@ -18,8 +21,15 @@ enum {
   SOURCE_NUMBER_METHOD,
   SOURCE_TEXT_METHOD,
   SOURCE_ARRAY_METHOD,
+  SOURCE_VIEW_METHOD,
   SOURCE_METHOD_KINDS
 };
+
+/* Views have a class for each format instead of an owner with a global name. */
+static const char *const source_method_owners[] = {"Number", "String", "Array", ""};
+static const char *const source_method_libraries[] = {
+    "javascript/number-methods", "javascript/string-methods",
+    "javascript/array-methods", "javascript/typed-array-methods"};
 
 /* The methods that take patterns. Their functions are in ziran/javascript/regexp. */
 enum { SOURCE_PATTERN_METHOD = 91, SOURCE_PATTERN_METHODS_END = 97 };
@@ -29,12 +39,8 @@ static inline int source_pattern_method(const SourceMethod *method) {
          method->core < SOURCE_PATTERN_METHODS_END;
 }
 
-static const char *const source_method_owners[] = {"Number", "String", "Array"};
-static const char *const source_method_libraries[] = {"javascript/number-methods",
-                                                      "javascript/string-methods",
-                                                      "javascript/array-methods"};
 static const char *const source_method_installers[] = {"installNumber", "installText",
-                                                       "installArray"};
+                                                       "installArray", "installView"};
 
 static const SourceMethod source_methods[] = {
     {"valueOf", 0, 1, 0, ""},
@@ -113,10 +119,29 @@ static const SourceMethod source_methods[] = {
     {"copyWithin", "copyWithin", 163, 2, "nnn"},
     {"join", "join", 164, 1, "o"},
     {"toString", "toString", 165, 0, ""},
-    {"toLocaleString", "toLocaleString", 128, 0, "-"}};
+    {"toLocaleString", "toLocaleString", 128, 0, "-"},
+    {"at", "at", 196, 1, "n"},
+    {"slice", "slice", 197, 2, "nn"},
+    {"includes", "includes", 198, 1, "an"},
+    {"indexOf", "indexOf", 199, 1, "an"},
+    {"lastIndexOf", "lastIndexOf", 200, 1, "an"},
+    {"filter", "filter", 207, 1, "aa"},
+    {"map", "map", 209, 1, "aa"},
+    {"with", "with", 215, 2, "na"},
+    {"fill", "fill", 226, 1, "ann"},
+    {"copyWithin", "copyWithin", 227, 2, "nnn"},
+    {"join", "join", 228, 1, "o"},
+    {"toLocaleString", "toLocaleString", 192, 0, "-"},
+    {"subarray", "subarray", 232, 2, "nn"},
+    {"set", "set", 233, 1, "ln"},
+    {"toBase64", 0, 234, 0, "a"},
+    {"toHex", 0, 235, 0, ""},
+    {"setFromBase64", 0, 236, 1, "aa"},
+    {"setFromHex", 0, 237, 1, "a"}};
 
 enum {
   SOURCE_METHOD_KIND = 64,
+  SOURCE_VIEW_ONLY = 232, /* From here on arrays have no method of the same name. */
   SOURCE_METHOD_COUNT = sizeof source_methods / sizeof *source_methods
 };
 
