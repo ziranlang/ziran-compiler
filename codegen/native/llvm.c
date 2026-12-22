@@ -170,7 +170,7 @@ static void context_reads(FILE *out) {
           offsetof(ZxFrame, stack_used) + sizeof(size_t) == offsetof(ZxFrame, native),
       "update the LLVM call context for this frame layout");
   _Static_assert(offsetof(ZxModule, globals) == 16 + sizeof(void *) &&
-                     sizeof(ZxModule) == 16 + 3 * sizeof(void *),
+                     sizeof(ZxModule) == 16 + 4 * sizeof(void *),
                  "update the LLVM module layout");
   _Static_assert(offsetof(ZxHeap, builtin) == sizeof(void *) + 2 &&
                      offsetof(ZxHeap, function) == sizeof(void *) + 4 &&
@@ -181,7 +181,7 @@ static void context_reads(FILE *out) {
       "@zx_undefined = private unnamed_addr constant %Value zeroinitializer\n"
       "%Frame = type {ptr, %Value, ptr, ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i32}\n"
       "%Context = type {%Frame, ptr, ptr}\n"
-      "%Module = type {i32, i32, i32, i32, ptr, ptr, ptr}\n"
+      "%Module = type {i32, i32, i32, i32, ptr, ptr, ptr, i32}\n"
       "%Heap = type {ptr, i16, i16, i32, ptr, ptr, ptr, ptr}\n"
       "define internal void @zx_load_string(ptr %ctx, ptr %d, ptr %ops) alwaysinline "
       "{\n"

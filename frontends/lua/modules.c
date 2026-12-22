@@ -112,6 +112,63 @@ static const char *native_function(Frontend *f, ZxValue entry, const char *key) 
   return result;
 }
 
+/* native.json "lua": {"requires": {"base": [...], "lua": [...]}} names the
+   ziran/lua exports the module's native code calls by name. */
+static void read_requires(Frontend *f, const char *path, ZxValue entry, LuaGlobal *global) {
+  ZxRuntime *r = f->runtime;
+  ZxValue requires = zx_get(r, entry, zx_utf8(r, "requires"));
+  if (requires.type == ZX_VOID) {
+    return;
+  }
+  if (requires.type != ZX_OBJECT) {
+    zx_error("lua: %s: \"requires\" must be an object of export lists", path);
+  }
+  static const char *const families[] = {"base", "lua"};
+  for (size_t k = 0; k < sizeof families / sizeof *families; k++) {
+    ZxValue names = zx_get(r, requires, zx_utf8(r, families[k]));
+    if (names.type == ZX_VOID) {
+      continue;
+    }
+    if (names.type != ZX_ARRAY) {
+      zx_error("lua: %s: \"requires\".%s must be a list of export names", path,
+               families[k]);
+    }
+    for (uint32_t i = 0; i < names.heap->length; i++) {
+      ZxValue item = names.heap->items[i];
+      if (item.type != ZX_STRING || global->require_count == LUA_REQUIRE_LIMIT) {
+        zx_error("lua: %s: invalid \"requires\".%s entry %u", path, families[k], i);
+      }
+      char *text = zx_to_utf8(r, item);
+      size_t size = strlen(families[k]) + strlen(text) + 2;
+      char *qualified = source_alloc(&f->arena, size);
+      snprintf(qualified, size, "%s:%s", families[k], text);
+      free(text);
+      global->requires[global->require_count++] = qualified;
+    }
+  }
+}
+
+/* Keep the exports a named host module requires: base exports from the base
+   family, the others from the ziran/lua semantics module. */
+static void keep_required(LuaModule *lua, SourceModule *m, LuaGlobal *global) {
+  for (size_t i = 0; i < global->require_count; i++) {
+    const char *qualified = global->requires[i];
+    int base = !strncmp(qualified, "base:", 5);
+    SourceModule *owner = base ? lua->families[LUA_FAMILY_BASE] : lua->library;
+    const char *name = strchr(qualified, ':') + 1;
+    Symbol *symbol = owner ? frontend_find(owner->scope, name, 0) : NULL;
+    if (!symbol) {
+      source_error(&m->source, 0, "%s requires ziran/lua %s, which is not exported",
+                   global->name, qualified);
+    }
+    if (lua->kept_count == LUA_BASE_LIMIT) {
+      source_error(&m->source, 0, "too many ziran/lua exports required by host modules");
+    }
+    lua->kept_modules[lua->kept_count] = owner;
+    lua->kept[lua->kept_count++] = symbol;
+  }
+}
+
 static void resolve_global(Frontend *f, LuaGlobal *global) {
   const char *root = f->compiler_root;
   if (!root || !*root) {
@@ -146,6 +203,7 @@ static void resolve_global(Frontend *f, LuaGlobal *global) {
   if (!strcmp(name, global->name)) {
     global->open = native_function(f, entry, "open");
     global->run = native_function(f, entry, "run");
+    read_requires(f, path, entry, global);
   }
   free(name);
 }
@@ -378,6 +436,24 @@ LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
     }
   }
   LuaModule *lua = lua_parse(f, m, resolve_module);
+  /* No other statement can replace print, tostring or stdout. Byte strings
+   * outside ASCII still need the Lua output adapter. */
+  LuaNode *stmt = lua->chunk->body;
+  if (root && stmt && !stmt->next && stmt->kind == LUA_CALL_STATEMENT) {
+    LuaNode *call = stmt->a, *arg = call->list;
+    if (call->kind == LUA_CALL && call->a->kind == LUA_GLOBAL &&
+        !strcmp(call->a->text, "print") && arg && !arg->next &&
+        arg->kind == LUA_STRING) {
+      size_t i = 0;
+      while (i < arg->length && arg->text[i] && (unsigned char)arg->text[i] < 128) {
+        i++;
+      }
+      if (i == arg->length) {
+        m->tree = source_print_line(&m->source, arg->text, arg->length);
+        return NULL;
+      }
+    }
+  }
   lua->closed_environment =
       root && !lua->global_count && closed_body(lua->chunk->body, &lua->needs_string);
   lua->indexes = indexes(lua->chunk->body);
@@ -395,6 +471,7 @@ LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
   }
   for (size_t i = 0; i < lua->global_count; i++) {
     resolve_global(f, &lua->globals[i]);
+    keep_required(lua, m, &lua->globals[i]);
     /* Host entry points receive the environment and can observe its math
        binding without a Lua source reference. */
     if (lua->globals[i].open || lua->globals[i].run) {

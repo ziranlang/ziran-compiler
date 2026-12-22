@@ -163,10 +163,16 @@ struct LuaRequire {
 
 typedef SourceModule *(*LuaResolve)(Frontend *, SourceModule *, const char *);
 
+enum { LUA_REQUIRE_LIMIT = 16 };
+
 typedef struct {
   const char *name, *open, *run;
   /* Every reference to the name, including resolved build-time requires. */
   size_t references;
+  /* The ziran/lua exports a host module's native code reads by name, as
+     "family:export" (base:rawset, lua:concat), from its native.json. */
+  const char *requires[LUA_REQUIRE_LIMIT];
+  size_t require_count;
 } LuaGlobal;
 
 /* Slots of the ziran/lua semantics module. Every Lua operation lowers to a
@@ -255,6 +261,11 @@ typedef struct {
   Symbol *installs[LUA_BASE_LIMIT];
   const char *install_names[LUA_BASE_LIMIT];
   size_t install_count;
+  /* Exports kept for host modules that read them by name: each chunk that
+     names such a module reads their slots, so the linker keeps them. */
+  SourceModule *kept_modules[LUA_BASE_LIMIT];
+  Symbol *kept[LUA_BASE_LIMIT];
+  size_t kept_count;
   int closed_environment, needs_string, needs_math, indexes;
   /* The linked standard library families and their open exports. Runtime
      chunks link none: the program that loads them already opened all. */

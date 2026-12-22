@@ -29,6 +29,11 @@ static inline int frontend_object_method(int id) {
  * existing document ABI and have ordinary lexical shadowing. */
 enum { FRONTEND_WINDOW_MEMBER = -4, FRONTEND_WINDOW_CONSTRUCTOR = -5 };
 
+/* The Console type, binder and installer share one declaration. */
+enum { CONSOLE_LOG, CONSOLE_INFO, CONSOLE_DEBUG, CONSOLE_WARN, CONSOLE_ERROR, CONSOLE_COUNT };
+extern const char *const frontend_console_names[CONSOLE_COUNT];
+int frontend_console_line(Node *);
+
 void frontend_web_globals(Frontend *, Scope *);
 Node *frontend_html(Source *);
 struct HtmlNode;

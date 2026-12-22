@@ -28,6 +28,14 @@
   copies for large call argument lists; preserve small inline copies and the
   portable image. Capture sizing output through the portable host provider.
 
+- Link only the Lua base functions a chunk uses, plus what they call, and the string
+  family only when the chunk names `string`. Read native `requires` from native.json.
+
+- Give a program's entry module its file stem as identity. A program that only prints
+  literal text compiles to the same image in every source language.
+
+- Demand console exports by member and emit already formatted literal stdout lines directly.
+
 - Describe Android image features in the service header so portable app
   packaging selects the same 3D and scalar-data providers without emitting LLVM.
 

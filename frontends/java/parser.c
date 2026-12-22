@@ -2937,6 +2937,50 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
   j->depth--;
 }
 
+/* The normal parser validates the entry signature first. Only a class with
+ * no other members, inheritance or initialization and a single literal call
+ * can discard both the class and the unobserved argument array. */
+static Node *print_entry(Source *source, Lexer tokens) {
+  token_take(&tokens, "public");
+  token_take(&tokens, "final");
+  if (!token_take(&tokens, "class") || tokens.token.kind != TOK_NAME ||
+      token_is(&tokens, "System")) {
+    return NULL;
+  }
+  lex_next(&tokens);
+  if (!token_take(&tokens, "{")) {
+    return NULL;
+  }
+  token_take(&tokens, "public");
+  if (!token_take(&tokens, "static") || !token_take(&tokens, "void") ||
+      !token_take(&tokens, "main") || !token_take(&tokens, "(") ||
+      !token_take(&tokens, "String") || !token_take(&tokens, "[") ||
+      !token_take(&tokens, "]") || tokens.token.kind != TOK_NAME ||
+      token_is(&tokens, "System")) {
+    return NULL;
+  }
+  lex_next(&tokens);
+  if (!token_take(&tokens, ")") || !token_take(&tokens, "{") ||
+      !token_take(&tokens, "System") || !token_take(&tokens, ".") ||
+      !token_take(&tokens, "out") || !token_take(&tokens, ".") ||
+      !token_take(&tokens, "println") || !token_take(&tokens, "(")) {
+    return NULL;
+  }
+  Token literal = tokens.token;
+  const char *spelling = tokens.source->text + literal.start;
+  if (literal.kind != TOK_STRING || *spelling != '"' ||
+      (literal.end - literal.start >= 6 && !memcmp(spelling, "\"\"\"", 3))) {
+    return NULL;
+  }
+  lex_next(&tokens);
+  if (!token_take(&tokens, ")") || !token_take(&tokens, ";") ||
+      !token_take(&tokens, "}") || !token_take(&tokens, "}") ||
+      tokens.token.kind != TOK_END) {
+    return NULL;
+  }
+  return source_print_line(source, literal.text, literal.text_length);
+}
+
 Node *java_parse(Frontend *frontend, Source *source) {
   Source *normalized = source_alloc(source->arena, sizeof *normalized);
   Java j = {.l = {.source = source, .java_literals = 1},
@@ -2945,6 +2989,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
             .normalized = normalized};
   unicode_input(&j);
   next(&j);
+  Lexer tokens = j.l;
   inspect_selectors(&j);
   write_word(&j, "import { print as $println } from \"ziran\";");
   if (take(&j, "package")) {
@@ -3029,5 +3074,11 @@ Node *java_parse(Frontend *frontend, Source *source) {
   *normalized = (Source){source->path, j.buffer, j.length, source->arena};
   Node *root = source_parse(normalized, 0);
   java_assignments(root);
+  if (j.entry && !j.redirect && !frontend->modules->next) {
+    Node *line = print_entry(source, tokens);
+    if (line) {
+      return line;
+    }
+  }
   return root;
 }

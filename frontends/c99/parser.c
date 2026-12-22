@@ -2434,6 +2434,63 @@ static void module_bindings(C99 *c, CFn *fn) {
   }
 }
 
+/* Only a hosted main with a discarded stdio result and successful exit.
+ * All other calls keep their C result, byte stream and exit semantics. */
+Node *c99_print_program(C99 *c) {
+  CFn *main = NULL;
+  if (c->initializer || c->type_source || c->declared_public) {
+    return NULL;
+  }
+  for (CFn *fn = c->functions; fn; fn = fn->next) {
+    if (fn->defined && !fn->is_static) {
+      if (strcmp(fn->name, "main") || fn->type->base->kind != C_INT ||
+          fn->type->param_count || fn->type->variadic) {
+        return NULL;
+      }
+      main = fn;
+    }
+  }
+  if (!main || !main->body || main->body->kind != CS_BLOCK) {
+    return NULL;
+  }
+  CStmt *stmt = main->body->list;
+  if (!stmt || stmt->kind != CS_EXPR || !stmt->expr || stmt->expr->kind != CX_CALL) {
+    return NULL;
+  }
+  CStmt *end = stmt->next;
+  if (end && (end->next || end->kind != CS_RETURN || !end->expr ||
+              end->expr->kind != CX_INT || end->expr->integer)) {
+    return NULL;
+  }
+  CExpr *call = stmt->expr, *arg = call->args;
+  if (call->a->kind != CX_NAME || !arg || arg->next || arg->kind != CX_STRING) {
+    return NULL;
+  }
+  CVar *symbol = (CVar *)call->a->cast;
+  CFn *fn = symbol ? symbol->function : NULL;
+  const char *root = c->frontend->compiler_root;
+  if (!fn || !fn->is_static || !fn->defined || !root ||
+      strncmp(fn->file, root, strlen(root)) ||
+      strcmp(fn->file + strlen(root), "/src/compiler/frontends/c99/include/stdio.h")) {
+    return NULL;
+  }
+  size_t length = arg->length;
+  for (size_t i = 0; i < length; i++) {
+    if (!arg->text[i] || (unsigned char)arg->text[i] >= 128) {
+      return NULL;
+    }
+  }
+  if (!strcmp(fn->name, "printf")) {
+    if (!length || arg->text[length - 1] != '\n' || memchr(arg->text, '%', length)) {
+      return NULL;
+    }
+    length--;
+  } else if (strcmp(fn->name, "puts")) {
+    return NULL;
+  }
+  return source_print_line(&c->module->source, arg->text, length);
+}
+
 void c99_parse(C99 *c) {
   push_scope(c);
   c->file_scope = c->scope;

@@ -383,6 +383,7 @@ CType *c99_promote(C99 *c, CType *t);
 CType *c99_usual(C99 *c, CType *a, CType *b);
 int c99_compatible_type(CType *left, CType *right, int same_unit);
 CExpr *c99_string_initializer(CType *type, CExpr *init);
+Node *c99_print_program(C99 *);
 void c99_parse(C99 *c);
 void c99_prepare(C99 *c);
 void c99_lower(C99 *c);

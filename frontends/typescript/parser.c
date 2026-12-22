@@ -4764,6 +4764,20 @@ static void web_module_statement(Node *item) {
   }
 }
 
+/* A closed program whose only effect is a line of text. Bind the same
+ * import and call as a source program, keeping literal bytes out of syntax. */
+Node *source_print_line(Source *source, const char *text, size_t length) {
+  static const char body[] = "import {print} from 'ziran'; print('');";
+  Source *generated = source_alloc(source->arena, sizeof *generated);
+  *generated = (Source){source->path, body, sizeof body - 1, source->arena};
+  Node *root = source_parse(generated, 0);
+  Node *literal = root->items->next->a->items;
+  root->neutral_output = 1;
+  literal->text = text;
+  literal->text_length = length;
+  return root;
+}
+
 Node *source_parse(Source *s, int website) {
   Parser p = {.lex = {.source = s}, .website = website};
   /* Module sources are strict-mode code. Plain scripts become strict only

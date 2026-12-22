@@ -2596,6 +2596,13 @@ static uint32_t expression(Function *f, Node *n) {
     return TEMP(f, AWAIT, value);
   }
   case N_CALL: {
+    if (f->module->console_text_only && frontend_console_line(n)) {
+      /* One literal string is already the formatted line, even with %
+       * directives. The ZX stdout line operation sees only that string. */
+      uint32_t output_line = TEMP(f, BUILTIN, 0);
+      uint32_t line = expression(f, n->items);
+      return TEMP(f, CALL, output_line, line);
+    }
     Node unwrapped = *n;
     unwrapped.a = frontend_reference(n->a);
     n = &unwrapped;
@@ -3989,6 +3996,23 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
     uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
     TEMP(&f, CALL, function, descriptor, integer, floating, primitive);
+    Symbol *attach = frontend_find(library->scope, "installConsoleMember", 0);
+    if (!attach) {
+      source_error(&module->source, 0, "Console adapter has no member installer");
+    }
+    uint32_t add = TEMP(&f, GLOBAL_GET, library->index, attach->slot);
+    for (int i = 0; i < CONSOLE_COUNT; i++) {
+      if (!(module->console_members & (1u << i))) {
+        continue;
+      }
+      const char *name = frontend_console_names[i];
+      Symbol *member = frontend_find(library->scope, name, 0);
+      if (!member) {
+        source_error(&module->source, 0, "Console adapter has no '%s' export", name);
+      }
+      uint32_t value = TEMP(&f, GLOBAL_GET, library->index, member->slot);
+      TEMP(&f, CALL, add, string(&f, name), value);
+    }
   }
   if (module->javascript_math) {
     SourceModule *library = module->javascript_math;

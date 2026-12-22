@@ -258,10 +258,11 @@ struct Node {
      set: the lowered body takes no captures, so a call site may target it
      directly by function id. */
   uint32_t function_index;
-  unsigned char direct_ready;
+  unsigned char direct_ready, neutral_output;
 };
 
 Node *source_node(Source *, int, size_t);
+Node *source_print_line(Source *, const char *, size_t);
 Node *source_parse(Source *, int website);
 int source_enum_number(Node *, double *);
 
@@ -370,7 +371,8 @@ struct SourceModule {
   uint32_t pending_slots; /* Reserved before dependency registration. */
   int needs_javascript_json;
   int needs_javascript_object;
-  int needs_javascript_console;
+  unsigned console_members;
+  int needs_javascript_console, console_requires_object, console_text_only;
   int needs_javascript_math; /* Resolved value references only. */
   int needs_javascript_reflect;
   int needs_javascript_proxy;

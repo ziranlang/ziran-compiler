@@ -520,7 +520,7 @@ static void external_module(Link *link, uint32_t index) {
   char *name = source_alloc(&f->arena, sizeof(EXTERNAL) + strlen(m->package));
   strcpy(name, EXTERNAL);
   strcat(name, m->package);
-  module->id = frontend_name(f, name);
+  module->source = module->id = frontend_name(f, name);
   uint32_t n = 0;
   for (uint32_t i = 0; i < module->export_count; i++) {
     ZxExport e = module->exports[i];
@@ -664,7 +664,7 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
   for (uint32_t i = 0; i < nm; i++) {
     ZxModule *m = &p->modules[i];
     m->init = linked_index(functions, m->init);
-    strings[m->id] = 1;
+    strings[m->source] = strings[m->id] = 1;
     for (uint32_t j = 0; j < m->export_count; j++) {
       strings[m->exports[j].name] = 1;
     }
@@ -686,6 +686,7 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
   }
   for (uint32_t i = 0; i < nm; i++) {
     ZxModule *m = &p->modules[i];
+    m->source = strings[m->source];
     m->id = strings[m->id];
     for (uint32_t j = 0; j < m->export_count; j++) {
       m->exports[j].name = strings[m->exports[j].name];

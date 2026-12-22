@@ -538,8 +538,21 @@ static void append_module(Frontend *f, SourceModule *m) {
   m->index = p->module_count++;
   p->modules = grow(p->modules, p->module_count, sizeof *p->modules);
   memset(&p->modules[m->index], 0, sizeof *p->modules);
-  uint32_t id = frontend_name(f, module_id(f, m->path));
+  const char *file = module_id(f, m->path), *identity = file;
+  if (!m->next && !strchr(file, '/')) {
+    const char *dot = strrchr(file, '.');
+    if (dot && dot != file) {
+      identity = source_text(&f->arena, file, dot - file);
+    }
+  }
+  uint32_t id = frontend_name(f, identity);
   p->modules[m->index].id = id;
+  /* Only the root has a different source spelling. Pure output entries
+   * have no source frames observable by a compatibility library. */
+  int traced = m->lua || m->c99 ||
+               (m->tree && (ends(file, ".java") || ends(file, ".py")) &&
+                !m->tree->neutral_output);
+  p->modules[m->index].source = traced ? frontend_name(f, file) : id;
   p->modules[m->index].slots = m->pending_slots;
   /* A compiled Java client can include a class now supplied by source.
    * Keep the original module until its global references can be relocated. */
@@ -704,6 +717,7 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
   }
   for (uint32_t i = 0; i < q->module_count; i++) {
     ZxModule *old = &p->modules[modules[i]], value = q->modules[i];
+    value.source = value.source == value.id ? old->id : strings[value.source];
     value.id = old->id;
     value.init = functions[value.init];
     value.globals = NULL;
@@ -1542,6 +1556,9 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
   if (ends(path, ".lua")) {
     m->source.text = frontend_read_source(f, path, &m->source.length);
     m->lua = lua_parse_file(f, m);
+    if (m->tree) {
+      goto parsed;
+    }
     append_module(f, m);
     Node *n = source_node(&m->source, N_NAME, 0);
     n->text = "default";
@@ -1562,6 +1579,9 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
     c99_lex(c, m->path, m->source.text, m->source.length);
     c99_preprocess(c);
     c99_parse(c);
+    if (!m->next && (m->tree = c99_print_program(c))) {
+      goto parsed;
+    }
     m->c99 = c;
     if (m->needs_javascript_json) {
       require_javascript_library(f, m, builtins, &m->javascript_json,
@@ -1731,6 +1751,7 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
             : ends(path, ".java")                     ? java_parse(f, &m->source)
             : ends(path, ".py") ? python_parse(f->compiler_root, &m->source, !m->next)
                                 : source_parse(&m->source, m->script);
+parsed:
   if (m->script && (m->tree->flags & F_WEB_SCRIPT)) {
     source_error(&m->source, 0, "reserved host script extension in website");
   }
@@ -1964,8 +1985,19 @@ imports:
   if (runtime) {
     frontend_bind(f, m);
     if (m->needs_javascript_console) {
-      require_javascript_library(f, m, builtins, &m->javascript_console,
-                                 "javascript/console");
+      /* Only the outermost standalone module has already seen every
+       * dependency that could replace a method before a call. */
+      m->console_text_only = !m->console_requires_object && !m->next && !m->script &&
+                             !m->receiver_imports && !f->website;
+      for (SourceModule *dep = f->modules; dep && m->console_text_only; dep = dep->next) {
+        if (dep != m && (dep->needs_javascript_console || ends(dep->path, "/javascript/console.c"))) {
+          m->console_text_only = 0;
+        }
+      }
+      if (!m->console_text_only) {
+        require_javascript_library(f, m, builtins, &m->javascript_console,
+                                   "javascript/console");
+      }
     }
     if (m->needs_javascript_math) {
       require_javascript_library(f, m, builtins, &m->javascript_math,

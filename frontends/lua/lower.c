@@ -1727,6 +1727,14 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
       TEMP(&e, CALL, open, e.environment, provided);
     }
   }
+  /* Host modules call these ziran/lua exports by name: reading each slot
+     keeps it in the image. */
+  if (!runtime_chunk) {
+    for (size_t k = 0; k < lua->kept_count; k++) {
+      TEMP(&e, GLOBAL_GET, (uint32_t)lua->kept_modules[k]->index,
+           (uint32_t)lua->kept[k]->slot);
+    }
+  }
   global_modules(&e, lua, 0);
   prologue(&e);
   for (LuaNode *n = lua->chunk->body; n; n = n->next) {

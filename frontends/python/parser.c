@@ -3787,6 +3787,28 @@ Node *python_parse(const char *compiler_root, Source *source, int entry) {
   Python *p = &state;
   *p->generated = (Source){source->path, NULL, 0, p->arena};
   Tree *body = field(parse_tree(p), "body");
+  /* A complete module consisting solely of a literal print cannot rebind
+   * print, redirect output or throw a Python exception. CPython supplied
+   * JSON string literals, so keep their original escape handling. */
+  if (entry && is(body, "Expr") && !more(body)) {
+    Tree *call = field(body, "value"), *fn = field(call, "func");
+    Tree *args = field(call, "args");
+    if (is(call, "Call") && is(fn, "Name") && !strcmp(text(fn, "id"), "print") &&
+        !field(call, "keywords") && literal_strings(args)) {
+      emit(p, "import {print} from 'ziran'; print(");
+      if (!args) {
+        emit(p, "''");
+      }
+      for (Tree *a = args; a; a = more(a)) {
+        emit(p, "%s%s", a == args ? "" : "+' '+", field(a, "value")->text);
+      }
+      emit(p, ");");
+      p->generated->text = p->buffer;
+      Node *root = source_parse(p->generated, 0);
+      root->neutral_output = 1;
+      return root;
+    }
+  }
   Source prefix = {0};
   Python imports = {.generated = &prefix, .source = source, .arena = p->arena};
   p->imports = &imports;

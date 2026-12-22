@@ -6004,14 +6004,13 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
                            NULL, NULL);
     } else if (s->builtin == -2 && !strcmp(s->name, "console")) {
       if (!s->type) {
-        static const char *const names[] = {"log", "info", "debug", "warn", "error"};
         s->type = frontend_primitive(f, ZX_OBJECT);
         s->type->name = "Console";
         Type *method = library_function(f, frontend_primitive(f, ZX_VOID), 0,
                                         frontend_primitive(f, TYPE_ANY), NULL, NULL);
         method->rest = 1;
-        for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
-          property(f, s->type, names[i], method, 0);
+        for (int i = 0; i < CONSOLE_COUNT; i++) {
+          property(f, s->type, frontend_console_names[i], method, 0);
         }
       }
       t = s->type;

@@ -17,13 +17,59 @@ static void declare_global(Frontend *f, SourceModule *m, Symbol *s) {
   s->slot = module_slot(f, m);
 }
 
-static void require_namespace(SourceModule *m, Symbol *symbol) {
+const char *const frontend_console_names[CONSOLE_COUNT] = {
+    "log", "info", "debug", "warn", "error"};
+
+static int literal_member(Node *, const char *);
+
+static int console_method(Node *member) {
+  for (int i = 0; i < CONSOLE_COUNT; i++) {
+    if (literal_member(member, frontend_console_names[i])) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+int frontend_console_line(Node *call) {
+  if (!call || call->kind != N_CALL || (call->flags & (F_CONSTRUCT | F_OPTIONAL)) ||
+      !call->items || call->items->next || call->items->kind != N_STRING ||
+      (call->items->flags & F_SPREAD)) {
+    return 0;
+  }
+  Node *member = frontend_reference(call->a);
+  int method = console_method(member);
+  if ((method != CONSOLE_LOG && method != CONSOLE_INFO && method != CONSOLE_DEBUG) ||
+      (member->flags & F_OPTIONAL)) {
+    return 0;
+  }
+  Node *base = frontend_reference(member->a);
+  Symbol *s = base && base->kind == N_NAME ? frontend_resolve(base->symbol) : NULL;
+  return s && s->builtin == -2 && !strcmp(s->name, "console");
+}
+
+static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent, Node *outer) {
   Symbol *resolved = frontend_resolve(symbol);
   if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
     m->needs_javascript_math = 1;
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "console")) {
     m->needs_javascript_console = 1;
+    if (parent && (parent->kind == N_GET ||
+                   (parent->kind == N_INDEX && parent->b->kind == N_STRING))) {
+      /* A missing literal key observes undefined without claiming any export. */
+      int method = console_method(parent);
+      if (method >= 0) {
+        m->console_members |= 1u << method;
+      }
+      if (!frontend_console_line(outer)) {
+        m->console_requires_object = 1;
+      }
+    } else {
+      /* A first-class value or dynamic index exposes the declared interface. */
+      m->console_members = (1u << CONSOLE_COUNT) - 1;
+      m->console_requires_object = 1;
+    }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Object")) {
     m->needs_javascript_object = 1;
   } else if (resolved && resolved->builtin == -2 &&
@@ -43,7 +89,7 @@ static void require_namespace(SourceModule *m, Symbol *symbol) {
  * and a local globalThis must not select the compatibility module. Resolve before
  * web-script name rewriting.
  */
-static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
+static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n, Node *parent, Node *outer) {
   Node *base = frontend_reference(n->a);
   const char *key =
       n->kind == N_GET ? n->text
@@ -63,7 +109,7 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
   n->text = key;
   n->a = n->b = NULL;
   n->symbol = frontend_find(f->builtins, key, 0);
-  require_namespace(m, n->symbol);
+  require_namespace(m, n->symbol, parent, outer);
   return 1;
 }
 
@@ -95,7 +141,7 @@ static void writable_global(Frontend *f, SourceModule *m, Scope *scope, Node *ta
   if (!original || original->scope != f->builtins) {
     return;
   }
-  require_namespace(m, original);
+  require_namespace(m, original, NULL, NULL);
   Node *value = source_node(target->source, N_NAME, target->start);
   value->text = target->text;
   value->symbol = original;
@@ -202,7 +248,6 @@ static Node *constant_script(Node *arg) {
 }
 
 static Node *literal_target(Node *, Node **);
-static int literal_member(Node *, const char *);
 
 static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call) {
   Node *target = eval_reference(call->a);
@@ -1331,7 +1376,16 @@ static void bind_import_receiver(Frontend *f, SourceModule *m, Node *call) {
   }
 }
 
+static void bind_reference(Frontend *, SourceModule *, Scope *, Node *, Node *, Node *);
+
 static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
+  bind_reference(f, m, scope, n, NULL, NULL);
+}
+
+/* Carry the immediate member and call only along the receiver/callee edge.
+ * Arguments, index expressions and other children are independent uses. */
+static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
+                           Node *parent, Node *outer) {
   if (!n) {
     return;
   }
@@ -1488,7 +1542,7 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
                                  : n->b->kind != N_NUMBER))) {
       m->needs_javascript_object = 1;
     }
-    if (bind_global_namespace(f, m, scope, n)) {
+    if (bind_global_namespace(f, m, scope, n, parent, outer)) {
       return;
     }
     if (n->kind == N_GET && m->script && !strcmp(n->text, "meta") &&
@@ -1550,7 +1604,7 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
       return;
     }
     n->symbol = frontend_find(scope, n->text, 0);
-    require_namespace(m, n->symbol);
+    require_namespace(m, n->symbol, parent, outer);
     if (n->symbol && n->symbol->declaration && n->symbol->declaration->kind == N_GET &&
         (n->symbol->declaration->flags & F_NAMESPACE)) {
       Node *receiver = n->symbol->declaration->a;
@@ -1684,7 +1738,13 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
   default:
     break;
   }
-  bind_node(f, m, scope, n->a);
+  if (n->kind == N_CAST || n->kind == N_NON_NULL) {
+    bind_reference(f, m, scope, n->a, parent, outer);
+  } else if (n->kind == N_GET || n->kind == N_INDEX || n->kind == N_CALL) {
+    bind_reference(f, m, scope, n->a, n, parent);
+  } else {
+    bind_node(f, m, scope, n->a);
+  }
   bind_node(f, m, scope, n->b);
   bind_node(f, m, scope, n->c);
   bind_node(f, m, scope, n->d);

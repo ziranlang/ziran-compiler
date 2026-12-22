@@ -3248,7 +3248,23 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   push(g, p->root);
   push(g, p->entry);
   push(g, p->view);
+  /* Source anchors use the first instruction of the module initializer.
+   * Enumerating functions gives the required ordering even after linking. */
+  size_t count = g->size;
   push(g, 0);
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxModule *module = &p->modules[p->functions[i].module];
+    if (module->init == i && module->source != module->id) {
+      g->words[count]++;
+      push(g, i);
+      push(g, 0);
+      push(g, 0);
+      push(g, module->source);
+      push(g, 1);
+      push(g, 1);
+      push(g, 0);
+    }
+  }
   g->words[2] = g->size * 4;
   unsigned char *data = (unsigned char *)g->words;
   const uint32_t one = 1;
