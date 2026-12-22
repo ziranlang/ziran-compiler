@@ -539,6 +539,7 @@ static void emit_loops(FILE *out, const NativeCalls *calls, uint32_t id) {
   }
   emit_operands(&e);
   operands_dispose(&e.operands);
+  operands_dispose(&e.indices);
   free(facts);
   free(boxed);
   free(head);

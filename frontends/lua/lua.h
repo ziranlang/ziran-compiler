@@ -292,6 +292,7 @@ typedef struct {
   Symbol *kept[LUA_BASE_LIMIT];
   size_t kept_count;
   int closed_environment, needs_string, needs_math, indexes;
+  int fixed_globals; /* Private root may narrow literal _G fields. */
   int scalar_output, numeric_locals;
   SourceModule *number_format;
   Symbol *number_text;

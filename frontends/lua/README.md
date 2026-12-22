@@ -83,6 +83,23 @@ and nested loops. An indirect call could otherwise change a debugger-visible
 local. Ordinary mutable locals and captured cells do not inherit a proof from
 their initializers. Dynamic bounds still use the module's numeric conversion.
 
+A private root with only scalar local computations can also prove numeric
+bindings across assignments, branches and loops. Every assignment must preserve
+Number for those bindings; failure discards the whole proof. Scalar-only root
+results do not retain table interoperability helpers. The SDK's
+`tests/compiler/lua_reachability.py` checks returned values in saved and AOT
+execution, standalone native behavior and retained helpers for coercion and
+table results.
+
+Fixed `_G.name` lookups in a private root select the named global and library
+members. Computed keys, aliases and environment reflection retain all families.
+Imports, native host entry points, startup configuration, library publication
+and returned closures keep the shared environment observable and do not use
+this narrowing.
+An isolated valid UTF-8 literal print uses the shared print lowering; spelling it
+`_G.print` in a private root produces the same image bytes as `print`.
+Embedded NULs retain their bytes. Invalid UTF-8 stays on Lua's raw byte path.
+
 Proven loop-variable reads explicitly unbox f64 across debugger-visible storage;
 the one shared optimizer emits ordinary ZX01 add, sub, mul, fdiv and neg.
 The frontend does not fold, reassociate or replace arithmetic identities.

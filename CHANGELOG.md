@@ -4,13 +4,14 @@
 
 - C calls to small number functions are up to five times faster in native code, calls through function pointers four times and `qsort` five times; errors name the function that failed.
 - Python programs with lists, classes or text methods start again.
-- Phone apps are smaller: native code calls predicted functions through one shared helper, drops register copies nothing reads, carries no unwind tables and leaves module start-up to the interpreter.
+- Phone apps are smaller: native code calls predicted functions through one shared helper, drops register copies nothing reads, carries no unwind tables, leaves module start-up to the interpreter and keeps register and constant numbers in 16 bits.
 - Android apps with X25519 or device secrets link only the parts of OpenSSL that Ziran modules use, 2.8 MB less on arm64.
 - The linker names the number, string and array methods a program can reach. Operator rules and functions for other operands are linked only where they may be needed; tests such as `typeof x === "number"` count. A class can extend `Number`.
 - Two packages that hold the same file fit into one app whatever methods each uses.
 - Array patterns read every value that is not known to be an array through its iterator and close it; generators accept patterns in declarations and `catch`.
 - Errors in C name the right line, also inside macros; native functions read and write C memory directly.
 - TypeScript generators carry their iterator method, as in JavaScript; `Array.from`, `Array.fromAsync`, `Set`, `Map` and `Promise.all` take every iterable.
+- A second build on Windows compiles only what changed: C objects are kept by the content of all files they read, and new ones compile several at a time.
 - A misspelled name in `[package]`, such as `verison`, gets a warning with its line and the right name.
 - Windows programs get their icon, version and publisher from `[package]` in `ziran.toml`; no resource compiler is needed.
 - `Temporal`, `Date`, iterator helpers, set operations, `Map.groupBy` and the methods of `Boolean`, `Symbol` and `BigInt` come from `ziran/javascript`, linked only when used.
@@ -44,16 +45,14 @@
 - C views build elements, signals and bindings directly with `zx_element`, `zx_signal` and `zx_binding`, like JSX.
 - C programs and re-exports keep only used members, formatting, console writers and private string data; value literals avoid startup copies.
 - An image stores equal function signatures and resources once.
-- Private Lua imports, including captures without live reflection, drop unread exports while keeping initialization even with no members read; images carry only the Lua, JavaScript and console functions a program uses.
+- Private Lua imports and fixed global fields keep used members and initialization; UTF-8 literal output and unused Lua, JavaScript and console helpers add no compatibility overhead.
 - Lua calls and loops run faster; private scalar chunks keep arithmetic typed and omit unused formatting and table interoperability helpers.
 - Package checkouts find imported dependencies and supply Android services through relative and symlinked links.
 - String and array lengths, comparisons and type checks compile to direct native reads.
 - Linux app builds reuse unchanged modules and spread work across build workers.
-- C modules get neutral string, item, fiber, collector and reflection operations.
-- Joining a non-string in a C module is an error instead of a JavaScript conversion.
+- C modules get neutral string, item, fiber, collector and reflection operations; joining a non-string reports an error.
 - Overloads, generics, tuples, Promise results and optional parameters survive in images.
-- TypeScript infers nested Map types and stops control flow after never-returning calls.
-- TypeScript accepts several different writes to one element of an untyped value.
+- TypeScript infers nested Map types, stops control flow after never-returning calls and accepts different writes to an untyped element.
 - Regular expressions and JSX text parse correctly in nested expressions.
 - C99 static data initializes in declaration order before deferred expressions.
 - Frontends build as separate packages, publish complete archives atomically, and clean caches without blocking builds.

@@ -3282,8 +3282,8 @@ static uint32_t expression(Function *f, Node *n) {
       return TEMP(f, CALL,
                   library_export(f, f->module->javascript_temporal, "getTemporal"));
     }
-    /* The HTML document is a platform import, html.document. Timers are a
-       host service of every runner and stay on the window of the timer host. */
+    /* The HTML document is a platform import, html.document. Timers and the clock
+       are a host service of every runner and stay on the window of the timer host. */
     if (s && s->builtin == -2 && !strcmp(s->name, "document")) {
       return TEMP(f, CALL,
                   TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13)));
@@ -3293,7 +3293,7 @@ static uint32_t expression(Function *f, Node *n) {
       static const char *const timers[] = {
           "setTimeout",    "setInterval",           "clearTimeout",
           "clearInterval", "requestAnimationFrame", "cancelAnimationFrame",
-          "queueMicrotask"};
+          "queueMicrotask", "performance"};
       int timer = 0;
       for (size_t i = 0; i < sizeof timers / sizeof *timers; i++) {
         timer |= !strcmp(s->name, timers[i]);

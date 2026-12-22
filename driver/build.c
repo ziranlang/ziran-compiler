@@ -2,6 +2,7 @@
 #include "../codegen/native/native_emit.h"
 #include "providers.h"
 #include "windows_details.h"
+#include "windows_objects.h"
 #include "windows_program.h"
 #include "../core/frontend.h"
 #include "../../zx/heap.h"
@@ -996,7 +997,16 @@ void driver_native(Driver *d, const char *target, const char *output,
   const char *executable = driver_path(d, scratch, d->windows ? "app.exe" : "app");
   driver_argument(d, executable);
 #ifdef _WIN32
-  driver_run(d);
+  const WindowsBuild build = {
+      .arguments = (const char *const *)d->args,
+      .count = d->count,
+      .header = services,
+      .header_source = driver_path(d, d->root, "src/zx/compiled_main.c"),
+      .cache =
+          driver_path(d, package_project_cache(&d->arena, d->root), "compiler/native"),
+      .scratch = scratch};
+  windows_objects_build(&build);
+  d->count = 0;
 #else
   native_compile(d, scratch, services);
 #endif

@@ -5,6 +5,7 @@
 #include "../../driver/packages/packages.h"
 #include "../../../platform/files.h"
 #include "../../../../modules/json/host.h"
+#include "../../../../modules/text/ziran_text.h"
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -395,9 +396,60 @@ static int global_index(LuaModule *lua, const char *name) {
   return -1;
 }
 
+/* A fixed field of _G names one global. Aliasing the environment or using a
+ * computed key still exposes the entire standard library. */
+static const LuaNode *global_field(const LuaNode *node) {
+  return node && node->kind == LUA_INDEX && node->a->kind == LUA_GLOBAL &&
+                 !strcmp(node->a->text, "_G") && node->b->kind == LUA_STRING
+             ? node->b
+             : NULL;
+}
+
+static int text_is(const LuaNode *node, const char *text) {
+  return node && node->length == strlen(text) &&
+         !memcmp(node->text, text, node->length);
+}
+
+static int field_global(const LuaNode *nodes, const char *name) {
+  for (const LuaNode *node = nodes; node; node = node->next) {
+    if (text_is(global_field(node), name) || field_global(node->a, name) ||
+        field_global(node->b, name) || field_global(node->c, name) ||
+        field_global(node->d, name) || field_global(node->list, name) ||
+        (node->function && field_global(node->function->body, name))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int names_global(LuaModule *lua, const char *name) {
+  return global_index(lua, name) >= 0 || field_global(lua->chunk->body, name);
+}
+
+static int exposes_globals(const LuaNode *nodes, const LuaNode *parent) {
+  for (const LuaNode *node = nodes; node; node = node->next) {
+    if (node->kind == LUA_GLOBAL && !strcmp(node->text, "_G")) {
+      const LuaNode *field = global_field(parent);
+      if (!field || parent->a != node || text_is(field, "_G")) {
+        return 1;
+      }
+    }
+    if (exposes_globals(node->a, node) || exposes_globals(node->b, node) ||
+        exposes_globals(node->c, node) || exposes_globals(node->d, node) ||
+        exposes_globals(node->list, node) ||
+        (node->function && exposes_globals(node->function->body, NULL))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int reaches_globals(LuaModule *lua) {
   for (size_t k = 0; dynamic_globals[k]; k++) {
-    if (global_index(lua, dynamic_globals[k]) >= 0) {
+    if (!strcmp(dynamic_globals[k], "_G")
+            ? (global_index(lua, "_G") >= 0 &&
+               (!lua->fixed_globals || exposes_globals(lua->chunk->body, NULL)))
+            : names_global(lua, dynamic_globals[k])) {
       return 1;
     }
   }
@@ -409,7 +461,8 @@ static int reaches_globals(LuaModule *lua) {
   for (LuaRequire *r = lua->dependencies; r; r = r->next) {
     resolved++;
   }
-  return require >= 0 && lua->globals[require].references > resolved;
+  return (require >= 0 && lua->globals[require].references > resolved) ||
+         field_global(lua->chunk->body, "require");
 }
 
 /* Only a root chunk without calls, globals or nested functions can keep an
@@ -739,7 +792,7 @@ static int names_family(LuaModule *lua, size_t family) {
     return lua->needs_string;
   }
   if (family == LUA_FAMILY_STRING) {
-    return lua->indexes || global_index(lua, "string") >= 0;
+    return lua->indexes || names_global(lua, "string");
   }
   if (!families[family].globals) {
     return 1;
@@ -749,7 +802,7 @@ static int names_family(LuaModule *lua, size_t family) {
         !reaches_globals(lua)) {
       continue; /* Literal resolved imports do not use runtime package loaders. */
     }
-    if (global_index(lua, *name) >= 0) {
+    if (names_global(lua, *name)) {
       return 1;
     }
   }
@@ -776,9 +829,9 @@ static void select_base(LuaModule *lua) {
     const char *name = base_names[k];
     /* print and pairs call tostring and next; the package library raises
        through the error it reads from the globals when it opens. */
-    int named = global_index(lua, name) >= 0 ||
-                (!strcmp(name, "tostring") && global_index(lua, "print") >= 0) ||
-                (!strcmp(name, "next") && global_index(lua, "pairs") >= 0) ||
+    int named = names_global(lua, name) ||
+                (!strcmp(name, "tostring") && names_global(lua, "print")) ||
+                (!strcmp(name, "next") && names_global(lua, "pairs")) ||
                 (!strcmp(name, "error") && lua->families[LUA_FAMILY_PACKAGE]);
     if (!all && !named) {
       continue;
@@ -799,9 +852,10 @@ static int family_member(const LuaNode *node, const LuaNode *parent, const char 
                          const char *member) {
   int found = 0;
   for (; node; node = node->next) {
-    if (node->kind == LUA_GLOBAL && !strcmp(node->text, family) &&
-        (!parent || parent->kind != LUA_INDEX || parent->a != node || !parent->b ||
-         parent->b->kind != LUA_STRING)) {
+    int names_family = (node->kind == LUA_GLOBAL && !strcmp(node->text, family)) ||
+                       text_is(global_field(node), family);
+    if (names_family && (!parent || parent->kind != LUA_INDEX || parent->a != node ||
+                         !parent->b || parent->b->kind != LUA_STRING)) {
       return 1;
     }
     if (!strcmp(family, "string")) {
@@ -816,7 +870,8 @@ static int family_member(const LuaNode *node, const LuaNode *parent, const char 
     if (node->kind == LUA_INDEX && node->b && node->b->kind == LUA_STRING &&
         !strcmp(node->b->text, member) &&
         (!strcmp(family, "string") ||
-         (node->a->kind == LUA_GLOBAL && !strcmp(node->a->text, family)))) {
+         (node->a->kind == LUA_GLOBAL && !strcmp(node->a->text, family)) ||
+         text_is(global_field(node->a), family))) {
       found = 1;
     }
     found |= family_member(node->a, node, family, member) |
@@ -874,7 +929,7 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
     if (k == LUA_FAMILY_BASE) {
       continue; /* The prologue installs base functions one by one. */
     }
-    if (!all && global_index(lua, "getmetatable") < 0 &&
+    if (!all && !names_global(lua, "getmetatable") &&
         (k == LUA_FAMILY_STRING || k == LUA_FAMILY_TABLE)) {
       select_family(lua, k);
       continue;
@@ -999,19 +1054,22 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
     }
   }
   LuaModule *lua = lua_parse(f, m, resolve_module);
-  /* No other statement can replace print, tostring or stdout. Byte strings
-   * outside ASCII still need the Lua output adapter. */
+  int host_environment = 0;
+  for (size_t i = 0; i < lua->global_count; i++) {
+    resolve_global(f, &lua->globals[i]);
+    host_environment |= lua->globals[i].open || lua->globals[i].run;
+  }
+  /* No other statement can replace print, tostring or stdout. Strict UTF-8
+   * round-trips through neutral text without changing the output bytes. */
   LuaNode *stmt = lua->chunk->body;
   if (root && stmt && !stmt->next && stmt->kind == LUA_CALL_STATEMENT) {
     LuaNode *call = stmt->a, *arg = call->list;
-    if (call->kind == LUA_CALL && call->a->kind == LUA_GLOBAL &&
-        !strcmp(call->a->text, "print") && arg && !arg->next &&
-        arg->kind == LUA_STRING) {
-      size_t i = 0;
-      while (i < arg->length && arg->text[i] && (unsigned char)arg->text[i] < 128) {
-        i++;
-      }
-      if (i == arg->length) {
+    if (call->kind == LUA_CALL &&
+        ((call->a->kind == LUA_GLOBAL && !strcmp(call->a->text, "print")) ||
+         (!f->package_entry && !host_environment &&
+          text_is(global_field(call->a), "print"))) &&
+        arg && !arg->next && arg->kind == LUA_STRING) {
+      if (zx_text_utf8_valid((const unsigned char *)arg->text, arg->length)) {
         m->tree = source_print_line(&m->source, arg->text, arg->length);
         return NULL;
       }
@@ -1029,7 +1087,11 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
     lua->needs_string = 0;
   }
   lua->indexes = indexes(lua->chunk->body);
-  lua->needs_math = reaches_globals(lua) || global_index(lua, "math") >= 0;
+  /* Incoming modules, host entry points, startup code and published closures can
+   * observe the shared environment beyond the literal fields in this chunk. */
+  lua->fixed_globals = root && !f->package_entry && !lua->dependencies &&
+                       !host_environment && !returns_foreign_value(lua->chunk->body);
+  lua->needs_math = reaches_globals(lua) || names_global(lua, "math");
   load_library(f, lua, m);
   if (lua->scalar_output && scalar_numbers) {
     const char *root_path =
@@ -1054,7 +1116,6 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
     source_error(&m->source, 0, "the ziran/lua base module has no globals entry");
   }
   for (size_t i = 0; i < lua->global_count; i++) {
-    resolve_global(f, &lua->globals[i]);
     keep_required(lua, m, &lua->globals[i]);
     /* Host entry points receive the environment and can observe its math
        binding without a Lua source reference. */
