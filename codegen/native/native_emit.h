@@ -17,7 +17,8 @@ void compiler_llvm_guest(FILE *, const ZxFunction *, const uint32_t *runtime_ids
 void compiler_llvm(FILE *, const ZxProgram *, CompilerImage, int functions_only,
                    const char *app_root, const signed char *heat, const char *profile);
 void compiler_llvm_units(const char *directory, const ZxProgram *, CompilerImage,
-                         int functions_only, const char *app_root);
+                         int functions_only, const char *app_root,
+                         unsigned char *selected);
 #ifdef __linux__
 signed char *compiler_aot_profile(const ZxProgram *, const char *digest,
                                   char profile_digest[65]);

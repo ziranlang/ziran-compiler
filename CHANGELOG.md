@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Web builds compile the functions that `compiled-functions.txt` names in a package or project.
 - C modules can keep hidden state in an object with `zxv_state_set` and `zxv_state_get`.
 - Python imports local modules in folders, such as `from shapes.area import square`.
 - `--sdk-from CHECKOUT` takes every package import from that checkout.

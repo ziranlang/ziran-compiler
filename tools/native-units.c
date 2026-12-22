@@ -202,7 +202,7 @@ int main(int argc, char **argv) {
   unsigned char image_byte = (unsigned char)changed;
   CompilerImage image = {.data = &image_byte, .length = 1};
   check_names(&program);
-  compiler_llvm_units(argv[1], &program, image, 1, NULL);
+  compiler_llvm_units(argv[1], &program, image, 1, NULL, NULL);
   free(regions);
   free(large_args);
   return 0;

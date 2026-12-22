@@ -155,7 +155,8 @@ static void emit(Driver *d, const char *native_input, const char *output,
                  int functions_only, int units, CompilerImage input) {
   if (units) {
     driver_directory(driver_path(d, output, "units.list"));
-    compiler_llvm_units(output, &d->runtime->program, input, functions_only, NULL);
+    compiler_llvm_units(output, &d->runtime->program, input, functions_only, NULL,
+                        NULL);
     return;
   }
   if (output) {

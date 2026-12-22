@@ -3,6 +3,7 @@
 #include "providers.h"
 #include "windows_program.h"
 #include "../core/frontend.h"
+#include "../../zx/heap.h"
 #include "../../zx/opcodes.h"
 #include "../../zx/sha256.h"
 #include "packages/packages.h"
@@ -409,6 +410,27 @@ static HostLock *lock_web_output(Driver *d, const char *output) {
   return lock;
 }
 
+/* A web build whose engine is compiled for the app links the listed functions
+ * into it. Their slots and constants must be the finished image's, so they come
+ * from that image. A preview changes its image too often and interprets all. */
+static void write_compiled_functions(Driver *d, const char *scratch) {
+  const char *preview = driver_environment(d, "ZIRAN_WEB_PREVIEW");
+  if (preview && *preview) {
+    return;
+  }
+  ZxRuntime image = {0};
+  zx_load(&image, d->web_image.data, d->web_image.length);
+  zx_raise_runtime(d->runtime);
+  unsigned char *selected = driver_compiled_functions(d, &image.program);
+  if (selected) {
+    const char *directory = driver_path(d, scratch, "compiled");
+    driver_directory(driver_path(d, directory, "units.list"));
+    compiler_llvm_units(directory, &image.program, d->web_image, 1, NULL, selected);
+  }
+  zx_dispose(&image);
+  zx_raise_runtime(d->runtime);
+}
+
 int driver_web(Driver *d, const char *output) {
   const char *services = driver_web_services(d);
   const char *natives = driver_web_natives(d);
@@ -453,6 +475,8 @@ int driver_web(Driver *d, const char *output) {
       driver_write_image(&scripts, driver_path(d, scratch, "scripts.zx"));
     }
     source_free(&arena);
+  } else {
+    write_compiled_functions(d, scratch);
   }
   driver_argument(d, "node");
   driver_argument(d, driver_path(d, d->root, "tools/web/publish.mjs"));
@@ -686,7 +710,7 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
 static void native_llvm_compile(Driver *d, const char *scratch, const char *object,
                                 CompilerImage image) {
   compiler_llvm_units(scratch, &d->runtime->program, image, 0,
-                      d->app_root ? d->app_root : "");
+                      d->app_root ? d->app_root : "", NULL);
   const char *clang = driver_environment(d, "ZIRAN_CLANG");
   ZxValue flags[] = {zx_utf8(d->runtime, clang && *clang ? clang : "clang"),
                      zx_utf8(d->runtime, "-O2"), zx_utf8(d->runtime, "-fPIC"),

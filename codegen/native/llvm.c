@@ -5285,12 +5285,17 @@ static void native_unit_finish(const char *directory, const char *name,
 
 /* Keep body bitcode independent of image-wide indices. Each module has a
  * separate binding unit, so ThinLTO imports of unchanged IDs and operands do
- * not depend on the app image digest or another module's changed constants. */
+ * not depend on the app image digest or another module's changed constants.
+ * SELECTED has a byte for each function to compile and is freed here; NULL asks
+ * ZIRAN_NATIVE_PROFILE. */
 void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImage image,
-                         int functions_only, const char *app_root) {
+                         int functions_only, const char *app_root,
+                         unsigned char *selected) {
   char digest[65];
   zx_sha256_hex((const char *)image.data, image.length, digest);
-  unsigned char *selected = compiler_native_selection(p, digest);
+  if (!selected) {
+    selected = compiler_native_selection(p, digest);
+  }
   unsigned char *typed = typed_functions(p, selected);
   NativeCalls calls = native_calls(p, selected, typed);
   StorageTargets storage = {0};
