@@ -2,6 +2,7 @@
  * packages have one set of globals, including when several libraries use them. */
 #include "../core/frontend.h"
 #include "../core/methods.h"
+#include "../core/regexp.h"
 #include "../driver/packages/packages.h"
 #include "../semantics/types/type_records.h"
 #include "../frontends/lua/lua.h"
@@ -84,6 +85,7 @@ typedef struct LiteralInit {
 
 typedef struct {
   int local, effect, live, dirty, c, early_init, list;
+  int adapter; /* Of the SDK, so its strings ask for nothing. */
   LiteralInit *literals;
   SourceInitializer *initializers;
   const char *package;
@@ -106,6 +108,11 @@ typedef struct {
   Dependency **dependencies;
   uint32_t *queue, end;
   int external;
+  /* The RegExp library, the parts of it that each string and each of its exports
+   * asks for, and those that live code has asked for. */
+  uint32_t regexp;
+  uint16_t *regexp_strings, *regexp_slots;
+  unsigned regexp_parts;
   uint32_t own_list; /* The method list of a library's image; 0 without one. */
   unsigned char listed[SOURCE_METHOD_KINDS * SOURCE_METHOD_KIND]; /* By core number. */
 } Link;
@@ -440,7 +447,29 @@ static void mark_service(Link *link, uint32_t id) {
   }
 }
 
-static void trace_op(Link *link, ZxInstruction op) {
+/* Adds PARTS of the RegExp class. Its installers can be in any module. */
+static void ask_regexp(Link *link, unsigned parts) {
+  if (parts & ~link->regexp_parts) {
+    link->regexp_parts |= parts;
+    for (uint32_t i = 0; i < link->program->module_count; i++) {
+      link->modules[i].dirty |= link->modules[i].initializers != NULL;
+    }
+  }
+}
+
+static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
+  uint32_t name = op.op == ZX_OP_STRING                                   ? op.args[1]
+                  : op.op == ZX_OP_METHOD || op.op == ZX_OP_METHOD_SPREAD ? op.args[2]
+                                                                          : UINT32_MAX;
+  if (link->regexp_strings && name != UINT32_MAX && !link->modules[module].adapter) {
+    ask_regexp(link, link->regexp_strings[name]);
+  }
+  /* The keys of a literal, as in { flags: {...} } for defineProperties. */
+  if (link->regexp_strings && op.op == ZX_OP_OBJECT && !link->modules[module].adapter) {
+    for (uint32_t i = 1; i + 1 < op.count; i += 2) {
+      ask_regexp(link, link->regexp_strings[op.args[i]]);
+    }
+  }
   if (op.op == ZX_OP_NATIVE) {
     /* Arbitrary host code can look up exports by name through zx_export. */
     for (uint32_t i = 0; i < link->program->module_count; i++) {
@@ -471,10 +500,71 @@ static void trace_op(Link *link, ZxInstruction op) {
     }
     mark_module(link, a[0]);
     Module *m = &link->modules[a[0]];
+    if (link->regexp_slots && a[0] == link->regexp && module != a[0]) {
+      ask_regexp(link, link->regexp_slots[a[1]]);
+    }
     if (!m->slots[a[1]]) {
       m->slots[a[1]] = 1;
       m->dirty = 1;
     }
+  }
+}
+
+/* Prepares the choice of the RegExp class's parts. A library's image can be used
+ * by code that is not known yet, so it keeps them all, as does reflection. */
+static void regexp_demands(Link *link, int library) {
+  static const char scheme[] = "package://ziran/javascript/";
+  Frontend *f = link->frontend;
+  ZxProgram *p = link->program;
+  if (!f->regexp) {
+    return;
+  }
+  link->regexp = (uint32_t)f->regexp->index;
+  if (link->modules[link->regexp].target_slots) {
+    link->regexp = link->modules[link->regexp].target;
+  }
+  link->regexp_parts = f->regexp_parts | (library ? REGEXP_ALL : 0);
+  uint32_t names[REGEXP_NAMES], exports[REGEXP_EXPORTS];
+  for (size_t i = 0; i < REGEXP_NAMES; i++) {
+    names[i] = frontend_name(f, regexp_names[i].name);
+  }
+  for (size_t i = 0; i < REGEXP_EXPORTS; i++) {
+    exports[i] = frontend_name(f, regexp_exports[i].name);
+  }
+  link->regexp_strings =
+      source_alloc(&f->arena, p->string_count * sizeof *link->regexp_strings);
+  for (size_t i = 0; i < REGEXP_NAMES; i++) {
+    link->regexp_strings[names[i]] = (uint16_t)regexp_names[i].parts;
+  }
+  const ZxModule *module = &p->modules[link->regexp];
+  link->regexp_slots =
+      source_alloc(&f->arena, module->slots * sizeof *link->regexp_slots);
+  for (uint32_t i = 0; i < module->export_count; i++) {
+    const ZxHeap *name = p->strings[module->exports[i].name].heap;
+    int installs = name->length > 7;
+    for (size_t j = 0; installs && j < 7; j++) {
+      installs = name->text[j] == (unsigned char)"install"[j];
+    }
+    link->regexp_slots[module->exports[i].slot] = installs ? 0 : REGEXP_BASE;
+    for (size_t j = 0; j < REGEXP_EXPORTS; j++) {
+      if (module->exports[i].name == exports[j]) {
+        link->regexp_slots[module->exports[i].slot] |=
+            (uint16_t)regexp_exports[j].parts;
+      }
+    }
+  }
+  for (uint32_t i = 0; i < p->module_count; i++) {
+    const ZxHeap *id = p->strings[p->modules[i].id].heap;
+    size_t length = 0;
+    while (length < sizeof scheme - 1 && length < id->length &&
+           id->text[length] == (unsigned char)scheme[length]) {
+      length++;
+    }
+    link->modules[i].adapter = length == sizeof scheme - 1;
+  }
+  for (SourceModule *source = f->modules; source; source = source->next) {
+    link->regexp_parts |=
+        source->reflects_prototypes ? REGEXP_ALL & ~REGEXP_OBJECTS : 0;
   }
 }
 
@@ -516,7 +606,7 @@ static void trace(Link *link, int library) {
         if (init && m->pairs[j]) {
           j += m->pairs[j] == 1;
         } else {
-          trace_op(link, fn->code[j]);
+          trace_op(link, fn->module, fn->code[j]);
         }
       }
     }
@@ -530,15 +620,18 @@ static void trace(Link *link, int library) {
       pending = 1;
       for (SourceInitializer *span = m->initializers; span; span = span->next) {
         unsigned char *omitted = link->omitted[span->function];
-        int demanded = span->slot != UINT32_MAX
-                           ? m->slots[span->slot]
+        int demanded = span->slot != UINT32_MAX ? m->slots[span->slot]
+                       : span->regexp_parts
+                           ? (link->regexp_parts & span->regexp_parts) &&
+                                 (link->regexp_parts & REGEXP_OBJECTS ||
+                                  span->regexp_parts == REGEXP_BASE)
                            : span->demanded_function != UINT32_MAX &&
                                  link->live[span->demanded_function];
         if (link->live[span->function] && demanded && omitted[span->first]) {
           memset(omitted + span->first, 0, span->end - span->first);
           ZxFunction *body = &p->functions[span->function];
           for (uint32_t j = span->first; j < span->end; j++) {
-            trace_op(link, body->code[j]);
+            trace_op(link, body->module, body->code[j]);
           }
         }
       }
@@ -547,14 +640,14 @@ static void trace(Link *link, int library) {
         if (m->pairs[span->first] && m->slots[fn->code[span->store].args[1]]) {
           memset(m->pairs + span->first, 0, span->store - span->first + 1);
           for (uint32_t j = span->first; j < span->store; j++) {
-            trace_op(link, fn->code[j]);
+            trace_op(link, fn->module, fn->code[j]);
           }
         }
       }
       for (uint32_t j = 0; j < fn->length; j++) {
         if (m->pairs[j] == 1 && m->slots[fn->code[j + 1].args[1]]) {
           m->pairs[j] = 0;
-          trace_op(link, fn->code[j]);
+          trace_op(link, fn->module, fn->code[j]);
         }
       }
     }
@@ -589,7 +682,7 @@ static void private_records(Link *link, int restore) {
             continue;
           }
           if (link->live[record->function]) {
-            trace_op(link, fn->code[record->loads[i]]);
+            trace_op(link, fn->module, fn->code[record->loads[i]]);
           }
         }
         object->args[count++] = record->arguments[1 + i * 2];
@@ -1493,6 +1586,7 @@ void frontend_link(Frontend *f, int flags) {
       m->dirty = 1;
     }
   }
+  regexp_demands(&link, library);
   /* An exported closure may be inspected by a later image. */
   if (!library) {
     private_records(&link, 0);

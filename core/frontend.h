@@ -35,7 +35,9 @@ enum {
   FRONTEND_MAP_GROUP_BY,
   FRONTEND_DATE,
   FRONTEND_DATE_PARSE,
-  FRONTEND_DATE_UTC
+  FRONTEND_DATE_UTC,
+  FRONTEND_REGEXP,
+  FRONTEND_REGEXP_ESCAPE
 };
 
 static inline int frontend_object_method(int id) {

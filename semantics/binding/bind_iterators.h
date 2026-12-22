@@ -87,6 +87,9 @@ static int names_collection_method(Node *n) {
            literal_member(n, "prototype")));
 }
 
+/* A method that may get a pattern, whose function is in ziran/javascript/regexp. */
+enum { PATTERN_OPERANDS = 1 << SOURCE_METHOD_KINDS };
+
 /* Whether N can lead to an array that has a class of its own, that is a proxy or that
  * says how it takes part in concat. */
 static int unusual_array(Node *n) {
@@ -125,11 +128,16 @@ static unsigned converts_operand(SourceModule *m, Node *n) {
       if (owner->kind == N_NAME && literal_member(n, "prototype") &&
           !strcmp(owner->text, source_method_owners[kind])) {
         kinds |= 1u << kind;
+        if (kind == SOURCE_TEXT_METHOD) {
+          kinds |= PATTERN_OPERANDS;
+        }
       }
     }
     for (size_t i = 0; n != m->called_member && i < SOURCE_METHOD_COUNT; i++) {
       if (source_methods[i].export && literal_member(n, source_methods[i].name)) {
-        kinds |= 1u << (source_methods[i].core / SOURCE_METHOD_KIND);
+        kinds |= source_pattern_method(&source_methods[i])
+                     ? PATTERN_OPERANDS
+                     : 1u << (source_methods[i].core / SOURCE_METHOD_KIND);
       }
     }
     return kinds;
@@ -151,8 +159,11 @@ static unsigned converts_operand(SourceModule *m, Node *n) {
       operand = operand->next;
       takes += *takes != '*' && *takes != '+';
     }
-    if (*takes == '-' || *takes == 't' || *takes == 'p' || (operand && *takes)) {
-      kinds |= 1u << (method->core / SOURCE_METHOD_KIND);
+    if (*takes == '-' || *takes == 't' || *takes == 'p' || *takes == 'f' ||
+        (operand && *takes)) {
+      kinds |= source_pattern_method(method)
+                   ? PATTERN_OPERANDS
+                   : 1u << (method->core / SOURCE_METHOD_KIND);
     }
   }
   return kinds;

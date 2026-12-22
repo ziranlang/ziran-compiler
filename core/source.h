@@ -396,6 +396,7 @@ typedef struct SourceInitializer {
    * Several records can name the same range, with any live user keeping it.
    * UINT32_MAX here too marks a range that nothing has asked for yet. */
   uint32_t demanded_function;
+  unsigned regexp_parts; /* Or by a program that asks for one of these parts. */
 } SourceInitializer;
 
 /* A resolved import needs its module initialized even without slot reads.
@@ -445,7 +446,10 @@ struct SourceModule {
   int needs_javascript_temporal;
   int needs_javascript_intl;
   int needs_javascript_locale; /* toLocaleString, localeCompare, normalize. */
-  int needs_javascript_date;   /* More than Date.now(), which is the clock. */
+  int needs_javascript_regexp;
+  int changes_regexp;        /* Code may replace a method of RegExp objects. */
+  int changes_last_index;    /* Code may give lastIndex something else than a count. */
+  int needs_javascript_date; /* More than Date.now(), which is the clock. */
   // Browser scripts publish a callable body. Normal VM initialization only
   // installs that closure, so pages can share imports without starting each other.
   int script, classic, inline_script;
@@ -483,6 +487,7 @@ struct SourceModule {
   struct SourceMethodRange *method_ranges;
   struct SourceMethodRange *prototype_ranges; /* Object, Function, wrappers. */
   SourceModule *javascript_date;
+  SourceModule *javascript_regexp;
   SourceModule *javascript_temporal;
   SourceModule *javascript_intl;
   SourceModule *javascript_locale;
@@ -560,6 +565,9 @@ struct Frontend {
   /* Kinds of plain value whose prototype or computed method names the code uses. */
   unsigned dynamic_methods;
   int unusual_arrays; /* A class, a proxy or a species may stand behind an array. */
+  /* The library of RegExp, and the parts of it that lowering asks for. */
+  struct SourceModule *regexp;
+  unsigned regexp_parts;
   char *entry_dir;
   SourceAsset *assets;
   struct FrontendStringPool *string_pool;

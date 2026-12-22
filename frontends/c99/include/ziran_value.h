@@ -493,6 +493,9 @@ zx_value __zxv_exotic_revoke(zx_value value);
  * undefined for a value without a state under KEY; check the state's type
  * before use. */
 zx_value __zxv_state_set(zx_value object, zx_value key, zx_value name, zx_value value);
+/* The same for a new object with PROTOTYPE; OBJECT is undefined. */
+zx_value __zxv_state_new(zx_value object, zx_value key, zx_value name, zx_value value,
+                         zx_value prototype);
 zx_value __zxv_state_get(zx_value value, zx_value key);
 /* Arithmetic on two integers of any size (BigInt values). Both operands must be
  * such integers: nothing converts. A division by zero is a RangeError. */
@@ -539,6 +542,7 @@ zx_value __zxv_table_changes(zx_value table);
 #define zxv_exotic_state __zxv_exotic_state
 #define zxv_exotic_revoke __zxv_exotic_revoke
 #define zxv_state_set __zxv_state_set
+#define zxv_state_new __zxv_state_new
 #define zxv_state_get __zxv_state_get
 #define zxv_text_hash __zxv_text_hash
 #define zxv_integer_add __zxv_integer_add

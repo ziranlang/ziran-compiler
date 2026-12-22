@@ -5083,9 +5083,9 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case FRONTEND_DISPOSABLE_STACK:
   case FRONTEND_ASYNC_DISPOSABLE_STACK:
     return frontend_disposable(f, id == FRONTEND_ASYNC_DISPOSABLE_STACK, 1);
-  case ZX_BUILTIN_REGEXP:
+  case FRONTEND_REGEXP:
     return frontend_regexp(f);
-  case ZX_BUILTIN_REGEXP_ESCAPE:
+  case FRONTEND_REGEXP_ESCAPE:
     return frontend_primitive(f, ZX_STRING);
   case ZX_BUILTIN_BIGINT:
   case ZX_BUILTIN_BIGINT_AS_INT_N:
@@ -5435,8 +5435,8 @@ int frontend_builtin(Node *n) {
   }
   if (n->kind == N_GET && n->a->kind == N_NAME) {
     Symbol *s = frontend_resolve(n->a->symbol);
-    if (s && s->builtin == ZX_BUILTIN_REGEXP && !strcmp(n->text, "escape")) {
-      return ZX_BUILTIN_REGEXP_ESCAPE;
+    if (s && s->builtin == FRONTEND_REGEXP && !strcmp(n->text, "escape")) {
+      return FRONTEND_REGEXP_ESCAPE;
     }
     if (s && s->builtin == -2 && !strcmp(s->name, "Symbol")) {
       if (symbol_key_name(n->text)) {
@@ -5451,7 +5451,7 @@ int frontend_builtin(Node *n) {
            !strcmp(s->name, "Object"))) ||
          s->builtin == FRONTEND_DISPOSABLE_STACK ||
          s->builtin == FRONTEND_ASYNC_DISPOSABLE_STACK ||
-         ZX_ERROR_CONSTRUCTOR(s->builtin) || s->builtin == ZX_BUILTIN_REGEXP ||
+         ZX_ERROR_CONSTRUCTOR(s->builtin) || s->builtin == FRONTEND_REGEXP ||
          s->builtin == ZX_BUILTIN_NUMBER || s->builtin == ZX_BUILTIN_BOOLEAN ||
          s->builtin == ZX_BUILTIN_STRING ||
          (s->builtin == FRONTEND_WINDOW_CONSTRUCTOR && !strcmp(s->name, "Function")))) {
@@ -5659,7 +5659,7 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
     if (ctor == FRONTEND_DISPOSABLE_STACK || ctor == FRONTEND_ASYNC_DISPOSABLE_STACK) {
       return frontend_disposable(f, ctor == FRONTEND_ASYNC_DISPOSABLE_STACK, 1);
     }
-    if (ctor == ZX_BUILTIN_REGEXP) {
+    if (ctor == FRONTEND_REGEXP) {
       return frontend_regexp(f);
     }
     if (ctor == ZX_BUILTIN_SYMBOL) {
@@ -6073,7 +6073,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     int builtin = n->declaring_class ? frontend_builtin(n) : -1;
     if (builtin == ZX_BUILTIN_STRING || builtin == ZX_BUILTIN_NUMBER ||
         builtin == ZX_BUILTIN_BOOLEAN || builtin == ZX_BUILTIN_ARRAY ||
-        builtin == FRONTEND_DATE || builtin == ZX_BUILTIN_REGEXP) {
+        builtin == FRONTEND_DATE || builtin == FRONTEND_REGEXP) {
       Node construct = {.kind = N_CALL,
                         .source = n->source,
                         .start = n->start,
@@ -6081,7 +6081,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
                         .a = n};
       Type *instance = frontend_infer(f, scope, &construct);
       Type *argument = frontend_primitive(f, TYPE_UNKNOWN), *flags = NULL;
-      if (builtin == ZX_BUILTIN_REGEXP) {
+      if (builtin == FRONTEND_REGEXP) {
         flags = frontend_primitive(f, ZX_STRING);
         argument = frontend_union(f, instance, flags);
       }

@@ -36,6 +36,7 @@ semantics/checking/check_discriminant.c
 semantics/checking/check_expression.c
 semantics/binding/interface.c
 codegen/lower.c
+codegen/regexp.c
 semantics/types/type_records.c
 semantics/types/type_views.c
 semantics/types/member_lookup.c

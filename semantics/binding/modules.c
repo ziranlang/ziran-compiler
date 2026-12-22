@@ -1741,7 +1741,8 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   int template_object =
       ends(path, ".py") &&
       (dependency == &m->javascript_object || dependency == &m->javascript_reflect ||
-       dependency == &m->javascript_promise || dependency == &m->javascript_primitive ||
+       dependency == &m->javascript_regexp || dependency == &m->javascript_promise ||
+       dependency == &m->javascript_primitive ||
        dependency == &m->javascript_function ||
        dependency == &m->javascript_object_prototype);
   int explicit_json =
@@ -2386,6 +2387,10 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_async_disposable,
                                  "javascript/async-disposable");
     }
+    if (m->needs_javascript_regexp) {
+      require_javascript_library(f, m, builtins, &m->javascript_regexp,
+                                 "javascript/regexp");
+    }
     if (m->needs_javascript_date) {
       require_javascript_library(f, m, builtins, &m->javascript_date,
                                  "javascript/date");
@@ -2728,7 +2733,7 @@ static Scope *core(Frontend *f) {
                {"decodeURIComponent", ZX_BUILTIN_DECODE_COMPONENT},
                {"parseFloat", ZX_BUILTIN_PARSE_FLOAT},
                {"parseInt", ZX_BUILTIN_PARSE_INT},
-               {"RegExp", ZX_BUILTIN_REGEXP},
+               {"RegExp", FRONTEND_REGEXP},
                {"DisposableStack", FRONTEND_DISPOSABLE_STACK},
                {"AsyncDisposableStack", FRONTEND_ASYNC_DISPOSABLE_STACK},
                {"Atomics", -2},
