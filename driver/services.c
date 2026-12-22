@@ -868,7 +868,6 @@ static int services(Driver *d, const char *target, const char *output,
     }
     if (!strcmp(target, "native") && zx_truth(get(d, descriptor, "html"))) {
       /* The HTML reader and the CSS values beside it belong to the UI host. */
-      d->html = 1;
       needs_view |= p->view < 0;
     }
     if (provider.type != ZX_OBJECT) {

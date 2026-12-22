@@ -24,8 +24,6 @@ typedef struct {
   int windows;
   /* A Windows provider opens its own window: link for the GUI subsystem. */
   int windowed;
-  /* A linked provider reads HTML itself. */
-  int html;
   char **args;
   size_t count, capacity;
 } Driver;
