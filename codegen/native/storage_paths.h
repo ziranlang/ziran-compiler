@@ -166,7 +166,7 @@ static unsigned storage_builtin(const ZxFunction *f, uint32_t pc, uint32_t end) 
     if (call->args[n] == reg) {
       return 0;
     }
-    copied |= call->args[n] == op[1].args[0];
+    copied |= reads_copy(op + 1, call->args[n]);
   }
   if (!copied) {
     return 0;
@@ -1350,7 +1350,7 @@ static void emit_storage_call(FILE *out, const NativeCalls *calls, StorageCall c
     uint32_t id = calls->runtime_ids ? calls->runtime_ids[call.target] : call.target;
     runtime = runtime_operand(out, calls, id, 1, text);
     fprintf(out,
-            "  call void @zx_call_passed(ptr %%ctx, ptr %%out, ptr %%%s, "
+            "  call void @zx_shared_call_passed(ptr %%ctx, ptr %%out, ptr %%%s, "
             "ptr %%arguments, i32 %u, i32 %s, ptr @fn_zx_%u)\n",
             who, given, runtime, call.target);
   }

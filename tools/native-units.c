@@ -202,7 +202,11 @@ int main(int argc, char **argv) {
   unsigned char image_byte = (unsigned char)changed;
   CompilerImage image = {.data = &image_byte, .length = 1};
   check_names(&program);
-  compiler_llvm_units(argv[1], &program, image, 1, NULL, NULL);
+  /* The runtime check calls module initializers directly, so compile them too. */
+  unsigned char *selected = malloc(program.function_count);
+  assert(selected);
+  memset(selected, 1, program.function_count);
+  compiler_llvm_units(argv[1], &program, image, 1, NULL, selected);
   free(regions);
   free(large_args);
   return 0;
