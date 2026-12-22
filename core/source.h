@@ -404,6 +404,7 @@ typedef struct SourceInitializer {
    * UINT32_MAX here too marks a range that nothing has asked for yet. */
   uint32_t demanded_function;
   unsigned regexp_parts; /* Or by a program that asks for one of these parts. */
+  uint32_t method;       /* Or by one that names this method, counted from 1. */
 } SourceInitializer;
 
 /* A resolved import needs its module initialized even without slot reads.

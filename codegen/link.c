@@ -112,6 +112,10 @@ typedef struct {
    * asks for, and those that live code has asked for. */
   uint32_t regexp;
   uint16_t *regexp_strings, *regexp_slots;
+  /* Which strings name methods of plain values, and the methods that live code outside
+   * the language's own modules has named. */
+  unsigned char *method_strings, named[SOURCE_METHOD_COUNT];
+  uint32_t method_names[SOURCE_METHOD_COUNT];
   unsigned regexp_parts;
   uint32_t own_list; /* The method list of a library's image; 0 without one. */
   unsigned char listed[SOURCE_METHOD_KINDS * SOURCE_METHOD_KIND]; /* By core number. */
@@ -447,14 +451,27 @@ static void mark_service(Link *link, uint32_t id) {
   }
 }
 
-/* Adds PARTS of the RegExp class. Its installers can be in any module. */
+/* Start code that waits for a request can be in any module. */
+static void look_again(Link *link) {
+  for (uint32_t i = 0; i < link->program->module_count; i++) {
+    link->modules[i].dirty |= link->modules[i].initializers != NULL;
+  }
+}
+
+/* Adds PARTS of the RegExp class. */
 static void ask_regexp(Link *link, unsigned parts) {
   if (parts & ~link->regexp_parts) {
     link->regexp_parts |= parts;
-    for (uint32_t i = 0; i < link->program->module_count; i++) {
-      link->modules[i].dirty |= link->modules[i].initializers != NULL;
-    }
+    look_again(link);
   }
+}
+
+static void ask_method(Link *link, uint32_t name) {
+  link->method_strings[name] = 0;
+  for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
+    link->named[i] |= link->method_names[i] == name;
+  }
+  look_again(link);
 }
 
 static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
@@ -463,6 +480,10 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
                                                                           : UINT32_MAX;
   if (link->regexp_strings && name != UINT32_MAX && !link->modules[module].adapter) {
     ask_regexp(link, link->regexp_strings[name]);
+  }
+  if (link->method_strings && name != UINT32_MAX && link->method_strings[name] &&
+      !link->modules[module].adapter) {
+    ask_method(link, name);
   }
   /* The keys of a literal, as in { flags: {...} } for defineProperties. */
   if (link->regexp_strings && op.op == ZX_OP_OBJECT && !link->modules[module].adapter) {
@@ -510,10 +531,23 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
   }
 }
 
+static void find_adapters(Link *link) {
+  static const char scheme[] = "package://ziran/javascript/";
+  const ZxProgram *p = link->program;
+  for (uint32_t i = 0; i < p->module_count; i++) {
+    const ZxHeap *id = p->strings[p->modules[i].id].heap;
+    size_t length = 0;
+    while (length < sizeof scheme - 1 && length < id->length &&
+           id->text[length] == (unsigned char)scheme[length]) {
+      length++;
+    }
+    link->modules[i].adapter = length == sizeof scheme - 1;
+  }
+}
+
 /* Prepares the choice of the RegExp class's parts. A library's image can be used
  * by code that is not known yet, so it keeps them all, as does reflection. */
 static void regexp_demands(Link *link, int library) {
-  static const char scheme[] = "package://ziran/javascript/";
   Frontend *f = link->frontend;
   ZxProgram *p = link->program;
   if (!f->regexp) {
@@ -552,15 +586,6 @@ static void regexp_demands(Link *link, int library) {
             (uint16_t)regexp_exports[j].parts;
       }
     }
-  }
-  for (uint32_t i = 0; i < p->module_count; i++) {
-    const ZxHeap *id = p->strings[p->modules[i].id].heap;
-    size_t length = 0;
-    while (length < sizeof scheme - 1 && length < id->length &&
-           id->text[length] == (unsigned char)scheme[length]) {
-      length++;
-    }
-    link->modules[i].adapter = length == sizeof scheme - 1;
   }
   for (SourceModule *source = f->modules; source; source = source->next) {
     link->regexp_parts |=
@@ -625,8 +650,9 @@ static void trace(Link *link, int library) {
                            ? (link->regexp_parts & span->regexp_parts) &&
                                  (link->regexp_parts & REGEXP_OBJECTS ||
                                   span->regexp_parts == REGEXP_BASE)
-                           : span->demanded_function != UINT32_MAX &&
-                                 link->live[span->demanded_function];
+                       : span->method ? link->named[span->method - 1]
+                                      : span->demanded_function != UINT32_MAX &&
+                                            link->live[span->demanded_function];
         if (link->live[span->function] && demanded && omitted[span->first]) {
           memset(omitted + span->first, 0, span->end - span->first);
           ZxFunction *body = &p->functions[span->function];
@@ -1163,7 +1189,8 @@ static void reached_methods(Link *link, unsigned char *reached) {
   }
 }
 
-/* Keeps the start code of METHOD in M, and its library's, for the body FUNCTION. */
+/* Keeps the start code of METHOD in M, and its library's, for the body FUNCTION or for
+ * any code that names it. */
 static void keep_method(Frontend *f, SourceModule *m, uint32_t method,
                         uint32_t function) {
   uint32_t library =
@@ -1176,6 +1203,7 @@ static void keep_method(Frontend *f, SourceModule *m, uint32_t method,
                                 .end = m->method_ranges[ranges[i]].end,
                                 .slot = UINT32_MAX,
                                 .demanded_function = function,
+                                .method = function == UINT32_MAX ? method + 1 : 0,
                                 .next = m->initializers};
     m->initializers = span;
   }
@@ -1184,26 +1212,34 @@ static void keep_method(Frontend *f, SourceModule *m, uint32_t method,
 /* Any array or view may then need the language's function of a method, so each one that
  * the program names keeps it. */
 static void demand_named_methods(Frontend *f) {
-  const ZxProgram *p = &f->runtime->program;
-  uint32_t names[SOURCE_METHOD_COUNT];
-  unsigned char used[SOURCE_METHOD_COUNT] = {0};
-  for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
-    names[i] = frontend_name(f, source_methods[i].name);
-  }
-  for (uint32_t i = 0; i < p->function_count; i++) {
-    const ZxFunction *fn = &p->functions[i];
-    for (uint32_t j = 0; j < fn->length; j++) {
-      note_name(&fn->code[j], names, used);
-    }
-  }
   for (SourceModule *m = f->modules; m; m = m->next) {
     for (size_t i = 0; m->method_ranges && i < SOURCE_METHOD_COUNT; i++) {
       unsigned kind = source_methods[i].core / SOURCE_METHOD_KIND;
-      if (used[i] && (kind == SOURCE_VIEW_METHOD ||
-                      (kind == SOURCE_ARRAY_METHOD && f->unusual_arrays))) {
-        keep_method(f, m, i, p->modules[m->index].init);
+      if (kind == SOURCE_VIEW_METHOD ||
+          (kind == SOURCE_ARRAY_METHOD && f->unusual_arrays)) {
+        keep_method(f, m, i, UINT32_MAX);
       }
     }
+  }
+}
+
+/* Prepares the search for those names. Code that is not known yet can use a library's
+ * image, so that keeps them all. */
+static void note_methods(Link *link, int library) {
+  Frontend *f = link->frontend;
+  if (library) {
+    memset(link->named, 1, sizeof link->named);
+    return;
+  }
+  for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
+    link->method_names[i] = frontend_name(f, source_methods[i].name);
+    link->named[i] =
+        f->dynamic_methods >> (source_methods[i].core / SOURCE_METHOD_KIND) & 1;
+  }
+  link->method_strings =
+      source_alloc(&f->arena, link->program->string_count * sizeof(unsigned char));
+  for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
+    link->method_strings[link->method_names[i]] = 1;
   }
 }
 
@@ -1611,7 +1647,11 @@ void frontend_link(Frontend *f, int flags) {
       m->dirty = 1;
     }
   }
+  find_adapters(&link);
   regexp_demands(&link, library);
+  if (f->unusual_arrays || f->unusual_views) {
+    note_methods(&link, library);
+  }
   /* An exported closure may be inspected by a later image. */
   if (!library) {
     private_records(&link, 0);
