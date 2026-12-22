@@ -532,6 +532,8 @@ struct FrontendStringPool {
 };
 
 struct Frontend {
+  /* No console call can format %j, so javascript/console links no JSON. */
+  int console_without_json;
   struct PackageBinding *bindings;
   struct PackageSource *package_sources;
   ZxValue package_snapshot;

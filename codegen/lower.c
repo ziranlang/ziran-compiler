@@ -494,9 +494,39 @@ static uint32_t console_text(Function *f, Node *item) {
     uint32_t negative = TEMP(f, ARITH, binary_id("<"), inverse, number(f, 0));
     uint32_t positive = EMIT(f, BRANCH, negative, 0);
     EMIT(f, MOVE, out, string(f, "-0"));
-    output(f)->code[skip].args[1] = output(f)->code[positive].args[1] = output(f)->length;
+    output(f)->code[skip].args[1] = output(f)->code[positive].args[1] =
+        output(f)->length;
   }
   return out;
+}
+
+/* Whether a console call can format %j: when more arguments follow a first
+ * argument that may be text other than a literal without %j. */
+static void console_json(Node *n, SourceModule *m, int *json) {
+  if (frontend_console_call(n) && n->items && n->items->next &&
+      (expression_kinds(m, n->items) & K_STRING)) {
+    Node *format = frontend_reference(n->items);
+    *json |= format->kind != N_STRING || strstr(format->text, "%j") != NULL;
+  }
+  for (Node *child = n->a; child && !*json;
+       child = n->kind == N_JSX ? child->next : NULL) {
+    console_json(child, m, json);
+  }
+  Node *const rest[] = {n->b, n->c, n->d};
+  for (int i = 0; i < 3 && !*json; i++) {
+    if (rest[i]) {
+      console_json(rest[i], m, json);
+    }
+  }
+  for (Node *item = n->items; item && !*json; item = item->next) {
+    console_json(item, m, json);
+  }
+}
+
+int frontend_console_json(SourceModule *m) {
+  int json = 0;
+  console_json(m->tree, m, &json);
+  return json;
 }
 
 /* console.log, info or debug whose arguments print by themselves: one line of
@@ -505,8 +535,9 @@ static uint32_t console_line(Function *f, Node *call) {
   uint32_t line = 0;
   for (Node *item = call->items; item; item = item->next) {
     uint32_t text = console_text(f, item);
-    line = item == call->items ? text
-                               : TEMP(f, ARITH, 0, TEMP(f, ARITH, 0, line, string(f, " ")), text);
+    line = item == call->items
+               ? text
+               : TEMP(f, ARITH, 0, TEMP(f, ARITH, 0, line, string(f, " ")), text);
   }
   TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PRINT), call->items ? line : string(f, ""));
   return undefined(f);
@@ -5676,7 +5707,8 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     for (int index = module->index + 1; index <= library->index; index++) {
       for (SourceModule *later = frontend->modules; later; later = later->next) {
         if (later->index == index && later->c99) {
-          TEMP(&f, CALL, TEMP(&f, CLOSURE, frontend->runtime->program.modules[index].init));
+          TEMP(&f, CALL,
+               TEMP(&f, CLOSURE, frontend->runtime->program.modules[index].init));
         }
       }
     }
