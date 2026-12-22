@@ -796,9 +796,8 @@ static uint32_t chunk_key(Emit *e, const Source *source) {
 
 /* A resolved foreign import creates a fresh record. Its unread fields are
  * unobservable only when the local never escapes, changes or uses a computed
- * key. Captured records remain observable through exported closures' debug
- * upvalues; method calls pass the record as self. Debuggers and runtime loaders
- * can observe private locals even without an explicit reference to them. */
+ * key. Method calls pass the record as self. Debuggers and runtime loaders can
+ * observe private locals or captures even without an explicit reference. */
 static LuaVar *import_local(const LuaNode *nodes, const LuaNode *require) {
   for (const LuaNode *n = nodes; n; n = n->next) {
     if (n->kind == LUA_LOCAL_STATEMENT && n->list == require && !require->next &&
@@ -897,6 +896,19 @@ static int import_fields(const LuaNode *nodes, const LuaNode *parent, const LuaV
   return 1;
 }
 
+/* A returned root value can be imported by another image, including one
+ * containing a debugger. Do not enter nested function bodies here. */
+static int publishes_result(const LuaNode *nodes) {
+  for (const LuaNode *n = nodes; n; n = n->next) {
+    if ((n->kind == LUA_RETURN && n->list) || publishes_result(n->a) ||
+        publishes_result(n->b) || publishes_result(n->c) || publishes_result(n->d) ||
+        publishes_result(n->list)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static unsigned char *private_import(Emit *e, LuaNode *require,
                                      const ZxModule *module) {
   if (e->runtime_chunk) {
@@ -904,16 +916,17 @@ static unsigned char *private_import(Emit *e, LuaNode *require,
   }
   const LuaModule *lua = e->module->lua;
   LuaVar *var = import_local(lua->chunk->body, require);
-  if (!var || var->captured || var->function != lua->chunk ||
-      e->frontend->package_entry) {
+  if (!var || var->function != lua->chunk || e->frontend->package_entry) {
+    return NULL;
+  }
+  const SourceModule *root = e->frontend->entry;
+  if (root->lua &&
+      !(root->source.length > 7 && !strncmp(root->source.text, "--!view", 7) &&
+        strchr("\r\n", root->source.text[7])) &&
+      publishes_result(((const LuaModule *)root->lua)->chunk->body)) {
     return NULL;
   }
   for (SourceModule *source = e->frontend->modules; source; source = source->next) {
-    /* A later module has not emitted its code yet. It could introduce a
-     * frame observer through another source language or an imported image. */
-    if (source->index > e->module->index) {
-      return NULL;
-    }
     if (strstr(source->path, "/lua/debug.c") ||
         strstr(source->path, "/lua/package.c")) {
       return NULL;
@@ -924,18 +937,9 @@ static unsigned char *private_import(Emit *e, LuaNode *require,
       return NULL;
     }
   }
-  /* Imported images can carry observers without a parsed SourceModule. */
+  /* The linker checks live frame/capture observers after every module has
+   * emitted. Unused standard-library reflection helpers do not inhibit this. */
   const ZxProgram *program = &e->frontend->runtime->program;
-  for (uint32_t i = 0; i < program->function_count; i++) {
-    const ZxFunction *function = &program->functions[i];
-    for (uint32_t j = 0; j < function->length; j++) {
-      const ZxInstruction *op = &function->code[j];
-      if (op->op == ZX_OP_BUILTIN && (op->args[1] == ZX_BUILTIN_FRAME_LOCAL ||
-                                      op->args[1] == ZX_BUILTIN_SET_FRAME_LOCAL)) {
-        return NULL;
-      }
-    }
-  }
   for (uint32_t i = 0; i < program->module_count; i++) {
     char *identity =
         zx_to_utf8(e->frontend->runtime, program->strings[program->modules[i].id]);
@@ -978,9 +982,22 @@ static uint32_t require_value(Emit *e, LuaNode *n) {
   push(e, &all, result);
   Words fields = {0};
   const unsigned char *used = private_import(e, n, module);
+  SourcePrivateRecord *record = NULL;
+  if (used) {
+    Arena *arena = &e->frontend->arena;
+    record = source_alloc(arena, sizeof *record);
+    *record = (SourcePrivateRecord){
+        .function = e->index,
+        .count = module->export_count,
+        .loads = source_alloc(arena, module->export_count * sizeof(uint32_t)),
+        .used = source_alloc(arena, module->export_count),
+        .next = e->module->private_records};
+    memcpy(record->used, used, module->export_count);
+    e->module->private_records = record;
+  }
   for (uint32_t i = 0; i < module->export_count; i++) {
-    if (used && !used[i]) {
-      continue;
+    if (record) {
+      record->loads[i] = here(e);
     }
     push(e, &fields, module->exports[i].name);
     push(e, &fields, TEMP(e, GLOBAL_GET, (uint32_t)m->index, module->exports[i].slot));
@@ -988,7 +1005,12 @@ static uint32_t require_value(Emit *e, LuaNode *n) {
   for (size_t i = 0; i < fields.count; i++) {
     push(e, &all, fields.data[i]);
   }
-  emit_words(e, ZX_OP_OBJECT, all.data, all.count);
+  uint32_t object = emit_words(e, ZX_OP_OBJECT, all.data, all.count);
+  if (record) {
+    record->object = object;
+    record->arguments = source_alloc(&e->frontend->arena, all.count * sizeof(uint32_t));
+    memcpy(record->arguments, all.data, all.count * sizeof(uint32_t));
+  }
   return result;
 }
 
