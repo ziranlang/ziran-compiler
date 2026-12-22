@@ -1773,7 +1773,7 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
   }
   m->tree = ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
             : ends(path, ".java")                     ? java_parse(f, &m->source)
-            : ends(path, ".py") ? python_parse(f->compiler_root, &m->source, !m->next)
+            : ends(path, ".py") ? python_parse(f, &m->source, !m->next)
                                 : source_parse(&m->source, m->script);
 parsed:
   if (m->script && (m->tree->flags & F_WEB_SCRIPT)) {
@@ -2176,6 +2176,61 @@ SourceModule *frontend_import(Frontend *f, SourceModule *from, const char *name)
   Node *node = source_node(&from->source, N_IMPORT, 0);
   const char *path = resolve_path(f, from, node, name, !ends(name, ".css"));
   return load_module(f, path, f->builtins, 1, NULL);
+}
+
+static int binding_call(CExpr *e, const char *name) {
+  return e && e->kind == CX_CALL && e->a->kind == CX_NAME && !strcmp(e->a->text, name);
+}
+
+static CExpr *binding_payload(CExpr *e) {
+  return binding_call(e, "__zxv_box") && e->args ? e->args->next : e;
+}
+
+/* Prove the namespace is an ordinary object that only forwards imports.
+ * An arbitrary initializer, reassignment or computed key invalidates that
+ * guarantee. Keep the actual C module and its initialization in the graph. */
+int frontend_forwarded_member(SourceModule *module, const char *object,
+                              const char *member) {
+  C99 *c = module->c99;
+  if (!c || !c->initializer || !c->exports || c->exports->next ||
+      strcmp(c->exports->name, object)) {
+    return 0;
+  }
+  CStmt *stmt = c->initializer->body->list;
+  if (!stmt || stmt->kind != CS_DECL || !stmt->list || stmt->list->next) {
+    return 0;
+  }
+  CVar *var = (CVar *)stmt->list->expr;
+  if (!var || var->storage || !binding_call(var->init, "__zxv_object")) {
+    return 0;
+  }
+  int found = 0;
+  for (stmt = stmt->next; stmt; stmt = stmt->next) {
+    CExpr *call = stmt->expr;
+    if (stmt->kind != CS_EXPR) {
+      return 0;
+    }
+    if (call == c->exports->call) {
+      CExpr *value = call->args->next;
+      return !stmt->next && value->kind == CX_NAME && (CVar *)value->cast == var &&
+             found;
+    }
+    if (!binding_call(call, "__zxv_set") || !call->args ||
+        call->args->kind != CX_NAME || (CVar *)call->args->cast != var ||
+        !call->args->next) {
+      return 0;
+    }
+    CExpr *key = binding_payload(call->args->next),
+          *value = binding_payload(call->args->next->next);
+    if (!key || key->kind != CX_STRING || !binding_call(value, "__zxv_import") ||
+        !strcmp(key->text, "__proto__") || key->length != strlen(key->text)) {
+      return 0;
+    }
+    if (!strcmp(key->text, member)) {
+      found = 1;
+    }
+  }
+  return 0;
 }
 
 SourceModule *frontend_load_path(Frontend *f, const char *path, int runtime) {

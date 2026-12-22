@@ -459,6 +459,7 @@ struct Frontend {
   struct FrontendStringPool *string_pool;
 };
 
+int frontend_forwarded_member(SourceModule *, const char *object, const char *member);
 SourceModule *frontend_load_path(Frontend *, const char *path, int runtime);
 FILE *frontend_open(Frontend *, const char *path);
 char *frontend_read_source(Frontend *, const char *path, size_t *length);

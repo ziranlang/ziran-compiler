@@ -209,7 +209,8 @@ int python_script_inputs(Frontend *f, PythonScript *script) {
     }
   }
   for (SourceOverlay *h = *f->include_inputs; h; h = h->next) {
-    const char *name = sdk_name(root, h->path);
+    const char *name =
+        sibling(dir, prefix, h->path) ? h->path + prefix : sdk_name(root, h->path);
     if (!name || strlen(name) + 65 > SIZE_MAX - size) {
       return 0;
     }
@@ -231,7 +232,9 @@ int python_script_inputs(Frontend *f, PythonScript *script) {
     }
   }
   for (SourceOverlay *h = *f->include_inputs; h; h = h->next) {
-    out = write_input(out, sdk_name(root, h->path), h->text, h->length);
+    const char *name =
+        sibling(dir, prefix, h->path) ? h->path + prefix : sdk_name(root, h->path);
+    out = write_input(out, name, h->text, h->length);
   }
   *out = 0;
   script->length = size;

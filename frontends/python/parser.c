@@ -1521,21 +1521,6 @@ int python_operator_guard(const char *name, size_t length, int compare) {
   return -1;
 }
 
-typedef struct IntegerFact {
-  const char *name;
-  double value;
-  struct IntegerFact *next;
-} IntegerFact;
-
-static IntegerFact *integer_fact(IntegerFact *facts, const char *name) {
-  for (; facts; facts = facts->next) {
-    if (!strcmp(facts->name, name)) {
-      return facts;
-    }
-  }
-  return NULL;
-}
-
 static int fold_integer_op(Python *p, Tree *operation, double x, double y,
                            double *out) {
   const char *name = operator_name(p, operation);
@@ -1550,43 +1535,9 @@ static int fold_integer_op(Python *p, Tree *operation, double x, double y,
 /* Decide literal integer subtrees before selecting the dynamic operator
    library. User-defined operators, floats, large integers and errors keep
    the original dispatch. Limit work on deep, partially constant trees. */
-static int constant_integer(Python *p, IntegerFact *facts, Tree *n, unsigned depth,
-                            double *out) {
+static int constant_integer(Python *p, Tree *n, unsigned depth, double *out) {
   if (!depth) {
     return 0;
-  }
-  if (is(n, "Name")) {
-    IntegerFact *fact = integer_fact(facts, text(n, "id"));
-    if (!fact) {
-      return 0;
-    }
-    *out = fact->value;
-    return 1;
-  }
-  if (is(n, "Call") && !field(n, "keywords") && !p->redirects &&
-      !p->scope->class_name) {
-    Tree *fn = field(n, "func"), *arg = field(n, "args");
-    const char *name = text(fn, "id");
-    if (!is(fn, "Name") || name_bound(p, name) || integer_fact(facts, name) ||
-        (!is(arg, "List") && !is(arg, "Tuple")) || more(arg)) {
-      return 0;
-    }
-    int length = !strcmp(name, "len");
-    if (!length && strcmp(name, "sum")) {
-      return 0;
-    }
-    *out = 0;
-    for (Tree *item = field(arg, "elts"); item; item = more(item)) {
-      double value;
-      if (!(length && is(item, "Constant") && is(field(item, "value"), "str")) &&
-          !constant_integer(p, facts, item, depth - 1, &value)) {
-        return 0;
-      }
-      if (!zx_guard_number(ZX_GUARD_ADD, *out, length ? 1 : value, out)) {
-        return 0;
-      }
-    }
-    return 1;
   }
   if (is(n, "Constant")) {
     Tree *value = field(n, "value");
@@ -1603,7 +1554,7 @@ static int constant_integer(Python *p, IntegerFact *facts, Tree *n, unsigned dep
   if (is(n, "UnaryOp")) {
     Tree *op = field(n, "op");
     if ((!is(op, "USub") && !is(op, "UAdd")) ||
-        !constant_integer(p, facts, field(n, "operand"), depth - 1, out)) {
+        !constant_integer(p, field(n, "operand"), depth - 1, out)) {
       return 0;
     }
     if (is(op, "USub")) {
@@ -1612,72 +1563,11 @@ static int constant_integer(Python *p, IntegerFact *facts, Tree *n, unsigned dep
     return 1;
   }
   double x, y;
-  if (!is(n, "BinOp") || !constant_integer(p, facts, field(n, "left"), depth - 1, &x) ||
-      !constant_integer(p, facts, field(n, "right"), depth - 1, &y)) {
+  if (!is(n, "BinOp") || !constant_integer(p, field(n, "left"), depth - 1, &x) ||
+      !constant_integer(p, field(n, "right"), depth - 1, &y)) {
     return 0;
   }
   return fold_integer_op(p, field(n, "op"), x, y, out);
-}
-
-/* Propagate exact values only through straight-line, side-effect-free code.
- * If every observable effect is a line of primitive output, no operation can
- * raise a Python exception or observe the module bindings. */
-static int output_entry(Python *p, Tree *body) {
-  int printed = 0;
-  IntegerFact *facts = NULL;
-  emit(p, "import {print} from 'ziran';");
-  for (Tree *n = body; n; n = more(n)) {
-    Tree *value = field(n, "value");
-    if (is(n, "Assign") || is(n, "AugAssign")) {
-      int augmented = is(n, "AugAssign");
-      Tree *target = field(n, augmented ? "target" : "targets");
-      double number;
-      if (!is(target, "Name") || more(target) ||
-          !constant_integer(p, facts, value, 24, &number)) {
-        return 0;
-      }
-      const char *name = text(target, "id");
-      IntegerFact *fact = integer_fact(facts, name);
-      if (augmented && (!fact || !fold_integer_op(p, field(n, "op"), fact->value,
-                                                  number, &number))) {
-        return 0;
-      }
-      if (!fact) {
-        fact = source_alloc(p->arena, sizeof *fact);
-        *fact = (IntegerFact){name, number, facts};
-        facts = fact;
-      }
-      fact->value = number;
-      continue;
-    }
-    Tree *fn = field(value, "func"), *args = field(value, "args");
-    if (!is(n, "Expr") || !is(value, "Call") || !is(fn, "Name") ||
-        strcmp(text(fn, "id"), "print") || integer_fact(facts, "print") ||
-        field(value, "keywords")) {
-      return 0;
-    }
-    printed = 1;
-    emit(p, "print(");
-    if (!args) {
-      emit(p, "''");
-    }
-    for (Tree *a = args; a; a = more(a)) {
-      if (a != args) {
-        emit(p, "+' '+");
-      }
-      if (is(a, "Constant") && is(field(a, "value"), "str")) {
-        emit(p, "%s", field(a, "value")->text);
-      } else {
-        double number;
-        if (!constant_integer(p, facts, a, 24, &number)) {
-          return 0;
-        }
-        emit(p, "'%lld'", (long long)number);
-      }
-    }
-    emit(p, ");");
-  }
-  return printed;
 }
 
 static void comparison(Python *p, Tree *n) {
@@ -2144,7 +2034,7 @@ static void expr(Python *p, Tree *n) {
     name_ref(p, n);
   } else if (is(n, "BinOp")) {
     double folded;
-    if (constant_integer(p, NULL, n, 24, &folded)) {
+    if (constant_integer(p, n, 24, &folded)) {
       emit(p, "(%lld)", (long long)folded);
       return;
     }
@@ -3942,17 +3832,19 @@ static size_t link_intrinsics(Python *p, size_t entry_start) {
   return prefix;
 }
 
-Node *python_parse(const char *compiler_root, Source *source, int entry) {
+#include "scalar.h"
+
+Node *python_parse(Frontend *frontend, Source *source, int entry) {
   ScopePy module = {0};
   Python state = {.arena = source->arena,
                   .source = source,
                   .scope = &module,
-                  .compiler_root = compiler_root,
+                  .compiler_root = frontend->compiler_root,
                   .generated = source_alloc(source->arena, sizeof(Source))};
   Python *p = &state;
   *p->generated = (Source){source->path, NULL, 0, p->arena};
   Tree *body = field(parse_tree(p), "body");
-  if (entry && output_entry(p, body)) {
+  if (entry && (scalar_entry(frontend, p, body) || binding_entry(frontend, p, body))) {
     p->generated->text = p->buffer;
     Node *root = source_parse(p->generated, 0);
     root->neutral_output = 1;
