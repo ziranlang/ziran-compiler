@@ -243,6 +243,30 @@ static void view_finish(Views *v) {
 
 static void ts_type(Views *v, uint32_t at, FILE *out);
 
+/* The type of a default export needs a local name to be exported as default. */
+static const char *ts_name(const char *name) {
+  return strcmp(name, "default") ? name : "_kw_default";
+}
+
+/* Opens the declaration of one named type, inside its namespace when the name
+   is qualified. ts_close ends the namespace. */
+static void ts_open(const char *kind, const char *name, FILE *out) {
+  const char *dot = strrchr(name, '.');
+  if (dot) {
+    fprintf(out, "export namespace %.*s {\nexport %s %s", (int)(dot - name), name, kind,
+            dot + 1);
+  } else {
+    fprintf(out, "%s%s %s", strcmp(name, "default") ? "export " : "", kind,
+            ts_name(name));
+  }
+}
+
+static void ts_close(const char *name, FILE *out) {
+  if (strrchr(name, '.')) {
+    fputs("}\n", out);
+  }
+}
+
 /* A member named `new` with a function type renders as the construct
    signature TypeScript requires for newable values. */
 static void ts_construct(Views *v, uint32_t at, FILE *out) {
@@ -359,7 +383,7 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
     uint32_t name = p->descriptors[at + 1];
     if (name != UINT32_MAX) {
       char *text = view_text(v, name);
-      fputs(find_record(v, text) ? text : "unknown", out);
+      fputs(find_record(v, text) ? ts_name(text) : "unknown", out);
       free(text);
       return;
     }
@@ -451,13 +475,13 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
     return;
   case ZX_TYPE_NAMED: {
     char *text = view_text(v, p->descriptors[at + 1]);
-    fputs(find_record(v, text) ? text : "unknown", out);
+    fputs(find_record(v, text) ? ts_name(text) : "unknown", out);
     free(text);
     return;
   }
   case ZX_TYPE_ALIAS: {
     char *text = view_text(v, p->descriptors[at + 1]);
-    fputs(text, out);
+    fputs(ts_name(text), out);
     free(text);
     return;
   }
@@ -522,12 +546,15 @@ void type_views_ts_roots(ZxRuntime *runtime, FILE *out, const uint32_t *roots,
   fputs("// Generated from the ZX01 image descriptor table.\n", out);
   for (uint32_t i = 0; i < v.count; i++) {
     if (v.records[i].tag == ZX_TYPE_ALIAS) {
-      fprintf(out, "export type %s = ", v.records[i].name);
+      ts_open("type", v.records[i].name, out);
+      fputs(" = ", out);
       ts_type(&v, p->descriptors[v.records[i].at + 2], out);
       fputs(";\n", out);
+      ts_close(v.records[i].name, out);
       continue;
     }
-    fprintf(out, "export interface %s {\n", v.records[i].name);
+    ts_open("interface", v.records[i].name, out);
+    fputs(" {\n", out);
     uint32_t at = v.records[i].at;
     for (uint32_t k = 0, count = p->descriptors[at + 2], at2 = at + 3; k < count;
          k++, at2 += 3) {
@@ -554,12 +581,15 @@ void type_views_ts_roots(ZxRuntime *runtime, FILE *out, const uint32_t *roots,
       fputs(";\n", out);
     }
     fputs("}\n", out);
+    ts_close(v.records[i].name, out);
   }
   size_t at = 0;
   while (v.refs && at < v.refs_length) {
     size_t length = strlen(v.refs + at);
     if (dangling(&v, v.refs + at)) {
-      fprintf(out, "export type %.*s = unknown;\n", (int)length, v.refs + at);
+      ts_open("type", v.refs + at, out);
+      fputs(" = unknown;\n", out);
+      ts_close(v.refs + at, out);
     }
     at += length + 1;
   }
@@ -715,6 +745,17 @@ void type_views_lua(ZxRuntime *runtime, FILE *out) {
 
 /* ---------- Python ---------- */
 
+/* Python names have no dots, and a module cannot use one for a type and a value. */
+static void py_name(const char *name, FILE *out) {
+  if (!strcmp(name, "default")) {
+    fputs("_default", out);
+    return;
+  }
+  for (; *name; name++) {
+    fputc(*name == '.' ? '_' : *name, out);
+  }
+}
+
 static void py_type(Views *v, uint32_t at, FILE *out) {
   ZxProgram *p = v->p;
   if (at >= p->descriptor_words) {
@@ -775,7 +816,7 @@ static void py_type(Views *v, uint32_t at, FILE *out) {
     uint32_t name = p->descriptors[at + 1];
     if (name != UINT32_MAX) {
       char *text = view_text(v, name);
-      fputs(find_record(v, text) ? text : "Any", out);
+      py_name(find_record(v, text) ? text : "Any", out);
       free(text);
       return;
     }
@@ -816,13 +857,13 @@ static void py_type(Views *v, uint32_t at, FILE *out) {
     return;
   case ZX_TYPE_NAMED: {
     char *text = view_text(v, p->descriptors[at + 1]);
-    fputs(find_record(v, text) ? text : "Any", out);
+    py_name(find_record(v, text) ? text : "Any", out);
     free(text);
     return;
   }
   case ZX_TYPE_ALIAS: {
     char *text = view_text(v, p->descriptors[at + 1]);
-    fputs(find_record(v, text) ? text : "Any", out);
+    py_name(find_record(v, text) ? text : "Any", out);
     free(text);
     return;
   }
@@ -901,11 +942,15 @@ void type_views_python(ZxRuntime *runtime, FILE *out) {
   }
   for (uint32_t i = 0; i < v.count; i++) {
     if (v.records[i].tag == ZX_TYPE_ALIAS) {
-      fprintf(out, "\n\n%s = ", v.records[i].name);
+      fputs("\n\n", out);
+      py_name(v.records[i].name, out);
+      fputs(" = ", out);
       py_type(&v, p->descriptors[v.records[i].at + 2], out);
       continue;
     }
-    fprintf(out, "\n\nclass %s(TypedDict):\n", v.records[i].name);
+    fputs("\n\nclass ", out);
+    py_name(v.records[i].name, out);
+    fputs("(TypedDict):\n", out);
     uint32_t at = v.records[i].at;
     for (uint32_t k = 0, count = p->descriptors[at + 2], at2 = at + 3; k < count;
          k++, at2 += 3) {
@@ -990,7 +1035,9 @@ void type_views_python(ZxRuntime *runtime, FILE *out) {
   while (v.refs && at < v.refs_length) {
     size_t length = strlen(v.refs + at);
     if (dangling(&v, v.refs + at)) {
-      fprintf(out, "\n\n%.*s: Any = Any\n", (int)length, v.refs + at);
+      fputs("\n\n", out);
+      py_name(v.refs + at, out);
+      fputs(": Any = Any\n", out);
     }
     at += length + 1;
   }

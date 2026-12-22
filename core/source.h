@@ -52,6 +52,10 @@ _Noreturn void source_syntax_error(Source *, size_t, const char *, ...);
 void source_finish_diagnostics(Arena *);
 _Noreturn void source_error(Source *, size_t, const char *, ...);
 
+/* Files that a project declares as numbers are numbered from here, clear of the
+ * small numbers a packager hands out. modules/react counts from it too. */
+#define ZX_ASSET_NUMBER 1073741824
+
 /* The private name of a JSON module whose members an import names. */
 #define JSON_MODULE "[[Json"
 
@@ -234,7 +238,9 @@ enum {
   F_IMPORT_RECEIVER = 1 << 18,
   /* N_IMPORT uses these bits only for resource bindings. */
   F_IMPORT_TEXT = 1 << 24,
-  F_IMPORT_URL = 1 << 25
+  F_IMPORT_URL = 1 << 25,
+  /* The project declares the file as a number: import its asset number. */
+  F_IMPORT_ASSET = 1 << 26
 };
 
 /* Lists use next. a/b/c/d are kind-specific children; items is an owned list.

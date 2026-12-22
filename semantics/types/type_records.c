@@ -1574,10 +1574,11 @@ static int cdecl_annotation(CDecl *d, size_t line, const char *name) {
 }
 
 /* The declared public name a ZX_NAME annotation on this line carries,
-   consuming it: the field renames to what the C spelling could not be. */
-static const char *cdecl_annotation_name(CDecl *d, size_t line) {
+   consuming it: the field renames to what the C spelling could not be.
+   ZX_TYPE_NAME does the same for the type of a typedef. */
+static const char *cdecl_annotation_name(CDecl *d, size_t line, const char *kind) {
   for (CAnnotation *a = d->c->annotations; a; a = a->next) {
-    if (!a->used && a->line == line && !strcmp(a->name, "ZX_NAME")) {
+    if (!a->used && a->line == line && !strcmp(a->name, kind)) {
       a->used = 1;
       return a->value;
     }
@@ -1783,10 +1784,19 @@ static uint32_t cdecl_function(CDecl *d, CType *t, size_t result_line) {
     emit(d->r, result);
     result = intern_at(d->r, mark);
   }
+  if (cdecl_annotation(d, result_line, "ZX_PROMISE")) {
+    uint32_t mark = d->r->pending_count;
+    emit(d->r, ZX_TYPE_PROMISE);
+    emit(d->r, result);
+    result = intern_at(d->r, mark);
+  }
   uint32_t params[64];
   uint32_t optional_mask = 0;
   for (size_t i = 0; i < t->param_count; i++) {
     size_t pline = t->param_lines ? t->param_lines[i] : 0;
+    /* The parameter claims its marker before the parameters of a callback it
+       declares on the same line. */
+    int optional = cdecl_annotation(d, pline, "ZX_OPTIONAL");
     params[i] = cdecl_type(d, t->params[i], pline);
     /* ZX_ARRAY on the parameter's line reads the parameter as an array of
        its declared element type, one nesting level per instance. */
@@ -1796,7 +1806,7 @@ static uint32_t cdecl_function(CDecl *d, CType *t, size_t result_line) {
       emit(d->r, params[i]);
       params[i] = intern_at(d->r, mark);
     }
-    if (cdecl_annotation(d, pline, "ZX_OPTIONAL")) {
+    if (optional) {
       optional_mask |= optional_parameter_bit(d->r, i);
     }
   }
@@ -1828,7 +1838,7 @@ static uint32_t cdecl_enum(CDecl *d, CType *t, const char *name) {
         lit = it->name + n + 1;
       }
     }
-    const char *declared = cdecl_annotation_name(d, it->line);
+    const char *declared = cdecl_annotation_name(d, it->line, "ZX_NAME");
     if (declared) {
       lit = declared;
     }
@@ -1999,7 +2009,7 @@ static uint32_t cdecl_record_shape(CDecl *d, CType *t, const char *name) {
     } else {
       /* A member whose C name differs from the declared public name
          (a C reserved word) renames through ZX_NAME. */
-      const char *declared = cdecl_annotation_name(d, line);
+      const char *declared = cdecl_annotation_name(d, line, "ZX_NAME");
       if (declared) {
         field = declared;
       }
@@ -2127,6 +2137,18 @@ static uint32_t cdecl_type(CDecl *d, CType *t, size_t line) {
   }
 }
 
+/* The name an extern declaration publishes: "default" has no C spelling. */
+static const char *exported_name(C99 *c, const CVar *v) {
+  if (v->storage == 2) {
+    for (CAnnotation *a = c->annotations; a; a = a->next) {
+      if (a->line == v->line && a->value && !strcmp(a->name, "ZX_NAME")) {
+        return a->value;
+      }
+    }
+  }
+  return v->name;
+}
+
 void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
   if (!c || !c->declared_public || !c->exports || !c->file_scope) {
     return;
@@ -2173,6 +2195,17 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
     if (v->storage == 3 && v->name && v->type &&
         (!v->file || (c->file && !strcmp(v->file, c->file)))) {
       typedefs[at++] = v;
+    }
+  }
+
+  /* C has resolved every use of these names, so for this walk the public ones
+     stand in their place wherever a declaration refers to the type. */
+  const char **written = grow(NULL, typedef_count ? typedef_count : 1, sizeof *written);
+  for (size_t i = 0; i < typedef_count; i++) {
+    written[i] = typedefs[i]->name;
+    const char *name = cdecl_annotation_name(&d, typedefs[i]->line, "ZX_TYPE_NAME");
+    if (name) {
+      typedefs[i]->name = name;
     }
   }
 
@@ -2321,7 +2354,6 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
       core_count++;
     }
   }
-  free(typedefs);
   free(cores);
   for (CExport *e = c->exports; e; e = e->next) {
     /* The export's own file-scope declaration carries its declared type;
@@ -2343,7 +2375,7 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
     }
     CVar *var = NULL;
     for (CVar *v = c->file_scope->vars; v; v = v->next) {
-      if (v->is_global && v->name && !strcmp(v->name, e->name) &&
+      if (v->is_global && v->name && !strcmp(exported_name(c, v), e->name) &&
           (!v->file || (c->file && !strcmp(v->file, c->file)))) {
         var = v;
         break;
@@ -2391,6 +2423,11 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
   for (CAnnotation *a = c->annotations; a; a = a->next) {
     a->used = 0;
   }
+  for (size_t i = 0; i < typedef_count; i++) {
+    typedefs[i]->name = written[i];
+  }
+  free(written);
+  free(typedefs);
 }
 
 uint32_t type_records_signature(TypeRecorder *r, const char *name) {
@@ -2854,6 +2891,20 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     }
     r->memo[at] = t;
     t->properties = read_properties(r, at, p->descriptors[at + 2]);
+    /* The views print a member named `new` as a construct signature. The other
+       members stay properties of the constructor. */
+    for (Symbol **link = &t->properties; *link; link = &(*link)->next) {
+      Type *construct = (*link)->type;
+      if (!strcmp((*link)->name, "new") && construct &&
+          construct->kind == ZX_FUNCTION) {
+        *link = (*link)->next;
+        Symbol *statics = t->properties;
+        *t = *construct;
+        t->constructor = 1;
+        t->properties = statics;
+        break;
+      }
+    }
     break;
   }
   case ZX_TYPE_FUNCTION: {

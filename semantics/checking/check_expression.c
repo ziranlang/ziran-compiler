@@ -215,6 +215,19 @@ void require_type(Node *node, Type *value, Type *expected) {
                           "TS2322: value is not assignable to the declared type");
 }
 
+/* The property a literal's member defines. A computed key of one literal type
+ * names it as well as a written key does. */
+static const char *object_key(Node *member) {
+  if (!member->b || member->b->kind == N_STRING) {
+    return member->text;
+  }
+  Type *key = member->b->type;
+  return key && key->kind == TYPE_LITERAL &&
+                 (key->element->kind == ZX_NUMBER || key->element->kind == ZX_STRING)
+             ? key->name
+             : NULL;
+}
+
 static int excess_field(Type *context, Type *field) {
   /* A number or symbol signature only covers its own domain. The lookup
    * already matched numeric keys against any applicable number index. */
@@ -376,11 +389,11 @@ static void require_initializer(Check *c, Node *at, Node *expr, Type *value,
      * branch can otherwise hide the excess property error behind TS2322. */
     Type *context = literal_context(c, expr, target);
     for (Node *p = expr->items; p; p = p->next) {
-      if ((p->flags & F_SPREAD) || (p->b && p->b->kind != N_STRING) || !p->text ||
-          !p->a || !p->a->type) {
+      const char *name = p->flags & F_SPREAD ? NULL : object_key(p);
+      if (!name || !p->a || !p->a->type) {
         continue;
       }
-      Type *field = check_context_property(c->frontend, context, p->text);
+      Type *field = check_context_property(c->frontend, context, name);
       if (excess_field(context, field) ||
           (field && !check_assignable(p->a->type, field, 0) &&
            !check_object_overwritten(c->frontend, p))) {
@@ -883,6 +896,40 @@ int check_optional_descent(Node *n) {
     }
   }
   return 0;
+}
+
+/* The arguments and keys after a link of an optional chain run only when its
+ * receiver is present. check_expression drops the fact after the chain. */
+static void narrow_optional_chain(Check *c, Node *link) {
+  Node *value = link->a;
+  if (!c->chain || !(link->flags & F_OPTIONAL) || !value->type ||
+      (value->kind != N_NAME && value->kind != N_GET) || !can_be_nullish(value->type)) {
+    return;
+  }
+  Type *present = strip_nullish(c->frontend, value->type);
+  if (!present) {
+    return;
+  }
+  if (!c->chain->entered || c->flow != c->chain->flow) {
+    c->chain->entered = 1;
+    c->chain->before = c->flow;
+  }
+  check_remember(c, value, present);
+  c->chain->flow = c->flow;
+}
+
+/* The operands may be skipped, so a write inside them joins both paths. */
+static void leave_optional_chain(Check *c, OptionalChain *chain) {
+  if (!chain->entered) {
+    return;
+  }
+  if (c->flow == chain->flow) {
+    c->flow = chain->before;
+    return;
+  }
+  Check skipped = *c, taken = *c;
+  skipped.flow = c->flow = chain->before;
+  check_join_flow(c, &skipped, &taken);
 }
 
 static Node *enclosing_class(Scope *scope) {
@@ -3586,6 +3633,7 @@ static Type *call(Check *c, Node *n, Type *context) {
     const ArrayMethod *method = frontend_array_method(n->a->b->text);
     if (method && frontend_kind(receiver) == ZX_ARRAY && !receiver->numeric_view &&
         !frontend_declared_method(f, c->scope, receiver, method->name)) {
+      narrow_optional_chain(c, n->a);
       Type *result =
           array_call(c, n, receiver, method, argument_count(n->items), context);
       n->a->kind = N_GET;
@@ -3597,6 +3645,7 @@ static Type *call(Check *c, Node *n, Type *context) {
       return result;
     }
     if (frontend_kind(receiver) == ZX_STRING && frontend_string_method(n->a->b->text)) {
+      narrow_optional_chain(c, n->a);
       Type *result = string_call(c, n, n->a->b->text, argument_count(n->items));
       n->a->type = primitive(c, ZX_FUNCTION);
       n->a->type->result = result;
@@ -3688,6 +3737,7 @@ static Type *call(Check *c, Node *n, Type *context) {
     if ((kind == ZX_ARRAY || (kind == ZX_STRING && frontend_string_method(method)) ||
          (kind == ZX_NUMBER && !strcmp(method, "toLocaleString"))) &&
         !frontend_declared_method(f, c->scope, receiver, method)) {
+      narrow_optional_chain(c, member);
       size_t count = argument_count(n->items);
       Type *value = NULL;
       const ArrayMethod *signature =
@@ -3787,6 +3837,7 @@ static Type *call(Check *c, Node *n, Type *context) {
     if (!target) {
       target = primitive(c, TYPE_NEVER);
     }
+    narrow_optional_chain(c, n);
   }
   unsigned parts = n->flags & F_CONSTRUCT ? 0 : nullish_parts(target);
   if (parts) {
@@ -4761,7 +4812,11 @@ static void add_computed_property(Check *c, Type *t, Type *key, Type *value,
  * only at the boundary, leaving genuine nullable properties in intermediate
  * types so that a?.required.value and a?.optional.value stay distinct. */
 Type *check_expression(Check *c, Node *n, Type *expected) {
+  OptionalChain chain = {0}, *outer = c->chain;
+  c->chain = &chain;
   Type *t = check_part(c, n, expected);
+  c->chain = outer;
+  leave_optional_chain(c, &chain);
   /* Reading an index signature normally exposes its concrete constraint.
    * When checking against a dependent slot, preserve the identity of a
    * matching receiver and key, including after a prior rejected write. */
@@ -5270,6 +5325,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
   case N_OBJECT: {
     int context_only = expected && expected == c->context_only;
     Node *excess = NULL;
+    const char *excess_name = NULL;
     int conflict = 0;
     int has_spread = 0;
     for (Node *entry = n->items; entry; entry = entry->next) {
@@ -5315,7 +5371,21 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         }
         if (p->b->kind != N_STRING) {
           const char *name = frontend_symbol_key(c->frontend, p->b);
-          if (name) {
+          /* A key of one literal type names its property. */
+          int literal = !name && object_key(p) != NULL;
+          if (literal) {
+            name = object_key(p);
+            for (Node *prior = n->items; prior != p; prior = prior->next) {
+              const char *spelled = prior->flags & F_SPREAD ? NULL : object_key(prior);
+              if (spelled && !((prior->flags | p->flags) & F_METHOD_NAME) &&
+                  !strcmp(spelled, name)) {
+                source_diagnostic(p->source, p->start,
+                                  "TS1117: Duplicate property '%s' in object literal.",
+                                  name);
+                break;
+              }
+            }
+          } else if (name) {
             for (Node *prior = n->items; prior != p; prior = prior->next) {
               if (prior->b &&
                   frontend_builtin(prior->b) == ZX_BUILTIN_WELL_KNOWN_SYMBOL &&
@@ -5353,8 +5423,13 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           Type *target = context ? check_index(c->frontend, context, key) : NULL;
           Type *value = widen(check_expression(c, p->a, target));
           if (name) {
-            if (context && context->kind == ZX_OBJECT && context->properties &&
-                !target && !context->library_name && !context_only) {
+            if (literal) {
+              if (!context_only && !excess && excess_field(context, target)) {
+                excess = p;
+                excess_name = name;
+              }
+            } else if (context && context->kind == ZX_OBJECT && context->properties &&
+                       !target && !context->library_name && !context_only) {
               source_diagnostic(p->source, p->start,
                                 "TS2353: Unknown property %s in object literal.", name);
             }
@@ -5372,6 +5447,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       Type *target = check_context_property(c->frontend, context, p->text);
       if (!context_only && !excess && excess_field(context, target)) {
         excess = p;
+        excess_name = p->text;
       }
       /* A WebIDL dictionary can contain callbacks, just like an interface. */
       if (!target && context && context->kind == TYPE_ANY && context->name &&
@@ -5429,7 +5505,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
      * checking the literal so later reads see its actual properties. */
     if (excess && !conflict) {
       source_diagnostic(excess->source, excess->start,
-                        "TS2353: unknown property %s in object literal", excess->text);
+                        "TS2353: unknown property %s in object literal", excess_name);
     }
     break;
   }
@@ -5494,6 +5570,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     Type *object = check_part(c, n->a, NULL);
     c->array_target = saved;
+    narrow_optional_chain(c, n);
     /* Synthetic lookups added while lowering a class have no source member. */
     int missing_global = n->name_start ? unknown_global(c, n->a, n->text) : 0;
     if (missing_global) {
@@ -5530,7 +5607,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     break;
   }
   case N_INDEX: {
-    Type *object = check_part(c, n->a, NULL), *key = check_expression(c, n->b, NULL);
+    Type *object = check_part(c, n->a, NULL);
+    narrow_optional_chain(c, n);
+    Type *key = check_expression(c, n->b, NULL);
     object = declared_read(c, n->a, object);
     if (well_known_symbol_access(n)) {
       t = primitive(c, TYPE_SYMBOL);

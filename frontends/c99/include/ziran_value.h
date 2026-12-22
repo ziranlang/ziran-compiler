@@ -269,6 +269,8 @@ zx_value __zxv_method3(zx_value receiver, const char *method, zx_value a, zx_val
  * members, arrays, index signatures, and undefined or null alternatives. */
 #define ZX_OPTIONAL
 #define ZX_ARRAY
+/* The function returns a promise of the result its declaration spells. */
+#define ZX_PROMISE
 /* An opaque record typedef marks a type variable. Exported signatures bind
  * their referenced variables independently. A tuple record keeps field order. */
 #define ZX_PARAMETER
@@ -292,6 +294,9 @@ zx_value __zxv_method3(zx_value receiver, const char *method, zx_value a, zx_val
 /* The declared public name for a member whose C spelling had to differ
    (a C reserved word, for one). The argument is the member's name. */
 #define ZX_NAME(x)
+/* The declared public name of the type a typedef names: "Animated.Value" for a
+   type inside a namespace, "default" for the type of a default export. */
+#define ZX_TYPE_NAME(x)
 
 /* Decode a counted UTF-8 range to a ZX string, replacing malformed
  * sequences with U+FFFD. ZX strings store UTF-16 units on every runner.

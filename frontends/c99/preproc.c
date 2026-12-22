@@ -728,14 +728,14 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
 static int annotation_name(const char *text) {
   return !strcmp(text, "ZX_PARAMETER") || !strcmp(text, "ZX_TUPLE") ||
          !strcmp(text, "ZX_OVERLOAD") || !strcmp(text, "ZX_OPTIONAL") ||
-         !strcmp(text, "ZX_ARRAY") || !strcmp(text, "ZX_STRING_INDEX") ||
-         !strcmp(text, "ZX_NUMBER_INDEX") || !strcmp(text, "ZX_UNDEFINED") ||
-         !strcmp(text, "ZX_NULL") || !strcmp(text, "ZX_VOID") ||
-         !strcmp(text, "ZX_ANY") || !strcmp(text, "ZX_UNKNOWN") ||
-         !strcmp(text, "ZX_READONLY") || !strcmp(text, "ZX_STRING") ||
-         !strcmp(text, "ZX_NUMBER") || !strcmp(text, "ZX_BOOLEAN") ||
-         !strcmp(text, "ZX_BYTES") || !strcmp(text, "ZX_TRUE") ||
-         !strcmp(text, "ZX_FALSE");
+         !strcmp(text, "ZX_ARRAY") || !strcmp(text, "ZX_PROMISE") ||
+         !strcmp(text, "ZX_STRING_INDEX") || !strcmp(text, "ZX_NUMBER_INDEX") ||
+         !strcmp(text, "ZX_UNDEFINED") || !strcmp(text, "ZX_NULL") ||
+         !strcmp(text, "ZX_VOID") || !strcmp(text, "ZX_ANY") ||
+         !strcmp(text, "ZX_UNKNOWN") || !strcmp(text, "ZX_READONLY") ||
+         !strcmp(text, "ZX_STRING") || !strcmp(text, "ZX_NUMBER") ||
+         !strcmp(text, "ZX_BOOLEAN") || !strcmp(text, "ZX_BYTES") ||
+         !strcmp(text, "ZX_TRUE") || !strcmp(text, "ZX_FALSE");
 }
 
 static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
@@ -752,11 +752,12 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
         i += 4;
         continue;
       }
-      if (!strcmp(t.text, "ZX_NAME") && i + 3 < count && tokens[i + 1].kind == '(' &&
+      if ((!strcmp(t.text, "ZX_NAME") || !strcmp(t.text, "ZX_TYPE_NAME")) &&
+          i + 3 < count && tokens[i + 1].kind == '(' &&
           tokens[i + 2].kind == C_TOK_STRING && tokens[i + 3].kind == ')') {
-        /* The one annotation with an argument: the declared public name
-           for a member whose C spelling had to differ. The argument is a
-           plain string literal; its text is the field name. */
+        /* The annotations with an argument: the declared public name of a
+           member or a type whose C spelling had to differ. The argument is
+           a plain string literal; its text is the name. */
         const char *raw = tokens[i + 2].text;
         size_t len = strlen(raw);
         CAnnotation *a = malloc(sizeof *a);

@@ -3187,6 +3187,20 @@ static void patch_loop(Function *f, Loop *loop, uint32_t step) {
   f->loop = loop->parent;
 }
 
+/* What the import of a binary file yields: the resource, its URL or its number. */
+static uint32_t resource_value(Function *f, Node *n, uint32_t index) {
+  uint32_t value = TEMP(f, RESOURCE, index);
+  if (n->flags & F_IMPORT_URL) {
+    return TEMP(f, GET, value, string(f, "url"));
+  }
+  if (n->flags & F_IMPORT_ASSET) {
+    return TEMP(f, BINARY, binary_id("+"),
+                TEMP(f, GET, value, string(f, "__ziranResource")),
+                number(f, ZX_ASSET_NUMBER));
+  }
+  return value;
+}
+
 static void resource_import(Function *f, Node *n) {
   /* An embedded HTML stylesheet has a literal body in place of a path. */
   if (n->b) {
@@ -3215,10 +3229,7 @@ static void resource_import(Function *f, Node *n) {
   if (asset) {
     if (!css) {
       uint32_t value =
-          resource ? TEMP(f, RESOURCE, asset->index) : TEMP(f, STRING, asset->index);
-      if (n->flags & F_IMPORT_URL) {
-        value = TEMP(f, GET, value, string(f, "url"));
-      }
+          resource ? resource_value(f, n, asset->index) : TEMP(f, STRING, asset->index);
       write_symbol(f, n->items->a->symbol, value, n);
     }
     return;
@@ -3249,10 +3260,7 @@ static void resource_import(Function *f, Node *n) {
     p->resources[index] =
         (ZxResource){.mime = strdup(mime), .bytes = bytes, .length = size};
     asset->index = index;
-    value = TEMP(f, RESOURCE, index);
-    if (n->flags & F_IMPORT_URL) {
-      value = TEMP(f, GET, value, string(f, "url"));
-    }
+    value = resource_value(f, n, index);
   } else {
     uint32_t index = frontend_string(f->frontend, (const char *)bytes, size);
     free(bytes);

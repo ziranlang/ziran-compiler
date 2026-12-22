@@ -34,10 +34,17 @@ typedef struct FunctionMember {
   struct FunctionMember *next;
 } FunctionMember;
 
+/* The flow around an optional chain whose links narrowed their receivers. */
+typedef struct {
+  int entered;
+  Narrow *before, *flow;
+} OptionalChain;
+
 typedef struct {
   Frontend *frontend;
   Scope *scope;
   Narrow *flow;
+  OptionalChain *chain;
   Scope *execution; /* Outermost scope of this synchronous execution. */
   Invocation *invocation;
   struct FlowWrite *writes;
