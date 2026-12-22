@@ -4331,7 +4331,8 @@ static Type *jsx(Check *c, Node *n) {
       /* An array of render functions declares a lazy child boundary. */
       Type *children = check_property(c->frontend, props, "children");
       Type *element = frontend_element(c->frontend, children);
-      if (!renderer && element && element->kind == ZX_FUNCTION && !element->arity) {
+      if (!frontend_jsx_components(c->frontend) && element &&
+          element->kind == ZX_FUNCTION && !element->arity) {
         n->flags |= F_THUNK;
       }
     }

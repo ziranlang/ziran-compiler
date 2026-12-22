@@ -47,6 +47,7 @@ Node *frontend_html(Source *);
 struct HtmlNode;
 int frontend_html_document(const char *path);
 Symbol *frontend_jsx_runtime(Frontend *);
+int frontend_jsx_components(Frontend *);
 Symbol *frontend_jsx_alias(Frontend *, const char *);
 Symbol *frontend_jsx_form_event(Frontend *);
 int frontend_jsx_text_control(const Node *element);

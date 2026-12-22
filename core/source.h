@@ -452,6 +452,7 @@ struct Frontend {
   Scope *builtins, *library;
   Type *bigint;
   Symbol *jsx_renderer;
+  int jsx_components; /* 0 unresolved, 1 elements, -1 direct calls */
   int jsx_resolved;
   int lua_bridge_scheduled;
   int exclude_dom; /* Explicit TypeScript library list without DOM. */

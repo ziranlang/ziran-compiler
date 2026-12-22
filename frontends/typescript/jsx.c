@@ -74,6 +74,56 @@ Symbol *frontend_jsx_runtime(Frontend *f) {
   return renderer;
 }
 
+/* The export of a native renderer that mounts an app. A source declares its name
+ * as a literal type, and an image carries the same type without its syntax. */
+static const char *jsx_root(SourceModule *module) {
+  Symbol *symbol = jsx_export(module, "JSXRoot");
+  if (!symbol && module->type_exports) {
+    symbol = frontend_find(module->type_exports, "JSXRoot", 1);
+  }
+  if (!symbol) {
+    return NULL;
+  }
+  const char *name = jsx_marker(symbol);
+  return name                                                 ? name
+         : symbol->type && symbol->type->kind == TYPE_LITERAL ? symbol->type->name
+                                                              : NULL;
+}
+
+static int imports_name(SourceModule *m, const char *path, const char *name) {
+  for (Node *n = m->tree ? m->tree->items : NULL; n; n = n->next) {
+    if (n->kind != N_IMPORT || !n->a || !n->a->text || strcmp(n->a->text, path) ||
+        (n->flags & F_TYPE_ONLY)) {
+      continue;
+    }
+    for (Node *b = n->items; b; b = b->next) {
+      if (!(b->flags & F_TYPE_ONLY) && b->text && !strcmp(b->text, name)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* A program that mounts through such a root renders every component inside it.
+ * There a component tag makes an element, as in React: the renderer gives each
+ * component its own state and calls it where it is placed. Intrinsic elements
+ * keep their native ZX meaning. */
+int frontend_jsx_components(Frontend *f) {
+  if (!f->jsx_components) {
+    int found = frontend_jsx_runtime(f) != NULL;
+    for (SourceModule *m = f->modules; m && !found; m = m->next) {
+      const char *root = m->index >= 0 ? jsx_root(m) : NULL;
+      for (SourceModule *user = root ? f->modules : NULL; user && !found;
+           user = user->next) {
+        found = user->index >= 0 && imports_name(user, m->path, root);
+      }
+    }
+    f->jsx_components = found ? 1 : -1;
+  }
+  return f->jsx_components > 0;
+}
+
 /* A view library that adapts intrinsic form events exports JSXFormEvent. Its
  * adapter delivers that object to onSubmit and to text onChange handlers. */
 Symbol *frontend_jsx_form_event(Frontend *f) {
