@@ -2304,6 +2304,14 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_async_disposable,
                                  "javascript/async-disposable");
     }
+    if (m->needs_javascript_date) {
+      require_javascript_library(f, m, builtins, &m->javascript_date,
+                                 "javascript/date");
+    }
+    if (m->needs_javascript_temporal) {
+      require_javascript_library(f, m, builtins, &m->javascript_temporal,
+                                 "javascript/temporal");
+    }
     if (m->index < 0) {
       append_module(f, m);
     }

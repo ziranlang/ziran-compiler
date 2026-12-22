@@ -84,6 +84,10 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
                !strcmp(name, "__lookupSetter__"))) {
     m->needs_javascript_object = 1;
   }
+  /* This method of a Date returns an object of the other class. */
+  if (name && !strcmp(name, "toTemporalInstant")) {
+    m->needs_javascript_temporal = 1;
+  }
 }
 
 static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
@@ -142,6 +146,12 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     m->iterators |= ITERATOR_METHODS;
   } else if (resolved && resolved->builtin == FRONTEND_ASYNC_DISPOSABLE_STACK) {
     m->needs_javascript_promise = m->needs_javascript_async_disposable = 1;
+  } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Date")) {
+    m->needs_javascript_date |=
+        !parent || parent->kind != N_GET || strcmp(parent->text, "now");
+  } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
+             !strcmp(resolved->name, "Temporal")) {
+    m->needs_javascript_temporal = 1;
   }
 }
 
@@ -167,9 +177,9 @@ static int uses_promises(Node *n) {
 #include "bind_iterators.h"
 
 /* The intrinsic property still resolves through the global binding. A local
- * name must not shadow globalThis.Math, Object, Reflect, Proxy, Promise, Iterator or
- * the disposable stacks, and a local globalThis must not select the compatibility
- * module. Resolve before web-script name rewriting.
+ * name must not shadow globalThis.Math, Object, Reflect, Proxy, Promise, Iterator,
+ * Date, Temporal or the disposable stacks, and a local globalThis must not select
+ * the compatibility module. Resolve before web-script name rewriting.
  */
 static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n,
                                  Node *parent, Node *outer) {
@@ -182,12 +192,15 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
   Symbol *global = base && base->kind == N_NAME
                        ? frontend_resolve(frontend_find(scope, base->text, 0))
                        : NULL;
-  if (!global || global->builtin != FRONTEND_WINDOW_MEMBER ||
-      strcmp(global->name, "globalThis") || !key ||
+  int window =
+      global && (!strcmp(global->name, "window") || !strcmp(global->name, "self"));
+  if (!global || global->builtin != FRONTEND_WINDOW_MEMBER || !key ||
+      (strcmp(global->name, "globalThis") && (!window || strcmp(key, "Temporal"))) ||
       (strcmp(key, "Math") && strcmp(key, "Object") && strcmp(key, "JSON") &&
        strcmp(key, "console") && strcmp(key, "Reflect") && strcmp(key, "Proxy") &&
        strcmp(key, "Promise") && strcmp(key, "DisposableStack") &&
-       strcmp(key, "AsyncDisposableStack") && strcmp(key, "Iterator"))) {
+       strcmp(key, "AsyncDisposableStack") && strcmp(key, "Iterator") &&
+       strcmp(key, "Date") && strcmp(key, "Temporal"))) {
     return 0;
   }
   n->kind = N_NAME;

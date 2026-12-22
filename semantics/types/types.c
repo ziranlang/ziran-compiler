@@ -1,6 +1,6 @@
 #include "../checking/check.h"
 #include "../../driver/web/resource_mime.h"
-#include "zx/date_methods.h"
+#include "date_types.h"
 #include <ctype.h>
 #include <float.h>
 #include <math.h>
@@ -5092,13 +5092,11 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_BIGINT_AS_INT_N:
   case ZX_BUILTIN_BIGINT_AS_UINT_N:
     return frontend_bigint(f);
-  case ZX_BUILTIN_DATE:
+  case FRONTEND_DATE:
     return date_type(f);
-  case ZX_BUILTIN_DATE_PARSE:
-  case ZX_BUILTIN_DATE_UTC:
+  case FRONTEND_DATE_PARSE:
+  case FRONTEND_DATE_UTC:
     return frontend_primitive(f, ZX_NUMBER);
-  case ZX_BUILTIN_DATE_STRING:
-    return frontend_primitive(f, ZX_STRING);
   case ZX_BUILTIN_SYMBOL:
   case ZX_BUILTIN_SYMBOL_FOR:
     return symbol_type(f);
@@ -5427,7 +5425,7 @@ int frontend_builtin(Node *n) {
       return ZX_BUILTIN_BIGINT;
     }
     if (s && s->builtin == -2 && !strcmp(s->name, "Date")) {
-      return ZX_BUILTIN_DATE;
+      return FRONTEND_DATE;
     }
     if (s && s->builtin == -2 && !strcmp(s->name, "Promise")) {
       return FRONTEND_PROMISE;
@@ -5537,8 +5535,8 @@ int frontend_builtin(Node *n) {
                    {"Date", "now", ZX_BUILTIN_NOW},
                    {"Map", "groupBy", ZX_BUILTIN_MAP_GROUP_BY},
                    {"Array", "fromAsync", FRONTEND_ARRAY_FROM_ASYNC},
-                   {"Date", "parse", ZX_BUILTIN_DATE_PARSE},
-                   {"Date", "UTC", ZX_BUILTIN_DATE_UTC},
+                   {"Date", "parse", FRONTEND_DATE_PARSE},
+                   {"Date", "UTC", FRONTEND_DATE_UTC},
                    {"Iterator", "from", FRONTEND_ITERATOR_FROM},
                    {"Iterator", "#open", ZX_BUILTIN_ITERATOR_OPEN},
                    {"Symbol", "for", ZX_BUILTIN_SYMBOL_FOR},
@@ -6073,7 +6071,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     int builtin = n->declaring_class ? frontend_builtin(n) : -1;
     if (builtin == ZX_BUILTIN_STRING || builtin == ZX_BUILTIN_NUMBER ||
         builtin == ZX_BUILTIN_BOOLEAN || builtin == ZX_BUILTIN_ARRAY ||
-        builtin == ZX_BUILTIN_DATE || builtin == ZX_BUILTIN_REGEXP) {
+        builtin == FRONTEND_DATE || builtin == ZX_BUILTIN_REGEXP) {
       Node construct = {.kind = N_CALL,
                         .source = n->source,
                         .start = n->start,
@@ -6088,7 +6086,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       t = library_function(f, instance, 0, argument, flags, NULL);
       t->constructor = 1;
       t->implicit_receiver = 0;
-      t->rest = builtin == ZX_BUILTIN_ARRAY || builtin == ZX_BUILTIN_DATE;
+      t->rest = builtin == ZX_BUILTIN_ARRAY || builtin == FRONTEND_DATE;
     } else if (s->builtin >= 0) {
       t = frontend_primitive(f, ZX_FUNCTION);
       t->result = builtin_result(f, s->builtin, NULL, scope);
@@ -6345,7 +6343,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         }
         t = box;
       }
-      if (id == ZX_BUILTIN_DATE && !(n->flags & F_CONSTRUCT)) {
+      if (id == FRONTEND_DATE && !(n->flags & F_CONSTRUCT)) {
         t = frontend_primitive(f, ZX_STRING);
       }
       if (n->a->annotation) {

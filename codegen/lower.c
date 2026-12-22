@@ -168,6 +168,10 @@ static void chain_guard(Function *f, uint32_t base, Chain *chain) {
   output(f)->code[second].args[1] = output(f)->length;
 }
 
+static int temporal_type(Type *type) {
+  return type && type->library_name && !strncmp(type->library_name, "Temporal.", 9);
+}
+
 /* A nullable array loses its single ZX tag. A method read through a union,
  * computed key or optional call still needs the original array as `this`. */
 static int receiver_method_owner(Type *owner) {
@@ -176,7 +180,7 @@ static int receiver_method_owner(Type *owner) {
            receiver_method_owner(owner->result);
   }
   return owner->kind == ZX_ARRAY || owner->kind == TYPE_PROMISE ||
-         zx_buffer_or_data_view(owner->numeric_view);
+         zx_buffer_or_data_view(owner->numeric_view) || temporal_type(owner);
 }
 
 /* Generic alternatives retain their own signature until call inference. */
@@ -2483,6 +2487,14 @@ static int replaceable_static_method(Node *member, int id) {
          frontend_builtin(member->a) == ZX_BUILTIN_OBJECT;
 }
 
+static uint32_t date_export(Function *f, const char *name) {
+  return library_export(f, f->module->javascript_date, name);
+}
+
+static uint32_t date_constructor(Function *f) {
+  return TEMP(f, CALL, date_export(f, "getDate"));
+}
+
 static uint32_t expression(Function *f, Node *n) {
   if (!n) {
     return undefined(f);
@@ -2515,13 +2527,14 @@ static uint32_t expression(Function *f, Node *n) {
       (replaceable_static_method(n, built) && frontend_javascript(f->module))) {
     return member_read(f, n, expression(f, n->a));
   }
-  if (built == ZX_BUILTIN_DATE && frontend_javascript(f->module) &&
-      !f->module->script) {
-    /* A first-class Date must supply the real constructor and prototype
-     * to bind and Reflect.construct. Direct calls retain the clock builtin. */
-    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    uint32_t proto = TEMP(f, CALL, get, string(f, "Date"));
-    return TEMP(f, GET, proto, string(f, "constructor"));
+  if (built == FRONTEND_DATE) {
+    return date_constructor(f);
+  }
+  if (built == FRONTEND_DATE_PARSE || built == FRONTEND_DATE_UTC) {
+    return member_read(f, n, date_constructor(f));
+  }
+  if (built == ZX_BUILTIN_PROTOTYPE && !strcmp(n->a->text, "Date")) {
+    return TEMP(f, GET, date_constructor(f), string(f, "prototype"));
   }
   if (built == ZX_BUILTIN_WELL_KNOWN_SYMBOL) {
     uint32_t get = TEMP(f, BUILTIN, built), key = string(f, n->text);
@@ -2663,26 +2676,28 @@ static uint32_t expression(Function *f, Node *n) {
       return indirect_eval(f, n, 0);
     }
     if (s && s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Temporal")) {
-      uint32_t ns = TEMP(f, BUILTIN, ZX_BUILTIN_TEMPORAL);
-      return TEMP(f, CALL, ns);
+      return TEMP(f, CALL,
+                  library_export(f, f->module->javascript_temporal, "getTemporal"));
     }
     /* The HTML document is a platform import, html.document. Timers are a
        host service of every runner and stay on the window of the timer host. */
     if (s && s->builtin == -2 && !strcmp(s->name, "document")) {
-      return TEMP(f, CALL, TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13)));
+      return TEMP(f, CALL,
+                  TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13)));
     }
     if (s && (s->builtin == FRONTEND_WINDOW_MEMBER ||
               s->builtin == FRONTEND_WINDOW_CONSTRUCTOR)) {
       static const char *const timers[] = {
-          "setTimeout",       "setInterval",           "clearTimeout",
-          "clearInterval",    "requestAnimationFrame", "cancelAnimationFrame",
+          "setTimeout",    "setInterval",           "clearTimeout",
+          "clearInterval", "requestAnimationFrame", "cancelAnimationFrame",
           "queueMicrotask"};
       int timer = 0;
       for (size_t i = 0; i < sizeof timers / sizeof *timers; i++) {
         timer |= !strcmp(s->name, timers[i]);
       }
-      uint32_t document = timer ? TEMP(f, BUILTIN, ZX_BUILTIN_DOCUMENT)
-                                : TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
+      uint32_t document =
+          timer ? TEMP(f, BUILTIN, ZX_BUILTIN_DOCUMENT)
+                : TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
       uint32_t active = TEMP(f, CALL, document);
       uint32_t window = TEMP(f, GET, active, string(f, "defaultView"));
       return TEMP(f, GET, window, string(f, s->name));
@@ -2946,24 +2961,26 @@ static uint32_t expression(Function *f, Node *n) {
         !(n->flags & F_CONSTRUCT)) {
       return call_member(f, n, expression(f, n->a->a), NULL);
     }
+    if (!(n->flags & F_CONSTRUCT) &&
+        (id == FRONTEND_DATE_PARSE || id == FRONTEND_DATE_UTC)) {
+      return call_member(f, n, date_constructor(f), NULL);
+    }
     int method = id < 0 && n->a->kind == N_GET && builtin_method(f, n);
     if (id < 0 && !method && !(n->flags & F_CONSTRUCT) &&
         (n->a->kind == N_GET || n->a->kind == N_INDEX) && needs_receiver(f, n)) {
       return call_member(f, n, expression(f, n->a->a), NULL);
     }
     /* JavaScript new must check the evaluated target, including known builtins.
-     * Date uses the runtime clock. DOMParser uses a host factory. */
+     * DOMParser uses a host factory. */
     int construct_builtin =
-        js_construct && id >= 0 && id != ZX_BUILTIN_DATE && id != ZX_BUILTIN_DOM_PARSER;
+        (js_construct && id >= 0 && id != ZX_BUILTIN_DOM_PARSER) || id == FRONTEND_DATE;
     /* Temporal constructors require [[Construct]] in typed code too, even
      * when the constructor is reached through a local alias. */
     Type *ctor = (n->flags & F_CONSTRUCT) && id < 0
                      ? frontend_infer(f->frontend, n->scope, n->a)
                      : NULL;
     if ((n->flags & F_CONSTRUCT) &&
-        (construct_builtin ||
-         (ctor && ctor->constructor && ctor->library_name &&
-          !strncmp(ctor->library_name, "Temporal.", 9)) ||
+        (construct_builtin || (ctor && ctor->constructor && temporal_type(ctor)) ||
          id == ZX_BUILTIN_REGEXP || id == FRONTEND_PROXY ||
          (id >= ZX_BUILTIN_ENCODE_URI && id <= ZX_BUILTIN_DECODE_COMPONENT) ||
          (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
@@ -2974,8 +2991,10 @@ static uint32_t expression(Function *f, Node *n) {
             (!f->module->script || !ctor->constructor)))))) {
       /* Read a replaceable static method before the argument list. A getter
        * or replacement constructor must be observed exactly once. */
+      int date = id == FRONTEND_DATE;
       uint32_t target =
-          construct_builtin && n->a->kind == N_GET && id != ZX_BUILTIN_PROTOTYPE
+          date ? date_export(f, "newDate")
+          : construct_builtin && n->a->kind == N_GET && id != ZX_BUILTIN_PROTOTYPE
               ? member_read(f, n->a, expression(f, n->a->a))
               : expression(f, n->a);
       Node list = {.kind = N_ARRAY,
@@ -2984,6 +3003,9 @@ static uint32_t expression(Function *f, Node *n) {
                    .start = n->start,
                    .scope = n->scope};
       uint32_t values = expression(f, &list);
+      if (date) {
+        return TEMP(f, CALL, target, values);
+      }
       uint32_t construct = TEMP(f, BUILTIN, ZX_BUILTIN_CONSTRUCT);
       uint32_t instance = TEMP(f, CALL, construct, target, values, target);
       if (callee_symbol && callee_symbol->builtin == -2 &&
@@ -3044,11 +3066,7 @@ static uint32_t expression(Function *f, Node *n) {
       return result;
     }
     uint32_t callee;
-    if (id == ZX_BUILTIN_DATE) {
-      callee =
-          TEMP(f, BUILTIN,
-               (n->flags & F_CONSTRUCT) ? ZX_BUILTIN_DATE : ZX_BUILTIN_DATE_STRING);
-    } else if (id == FRONTEND_PROMISE && !frontend_javascript(f->module)) {
+    if (id == FRONTEND_PROMISE && !frontend_javascript(f->module)) {
       callee = promise_export(f, "create");
     } else {
       callee = expression(f, method ? n->a->a : n->a);
@@ -3134,18 +3152,21 @@ static uint32_t expression(Function *f, Node *n) {
       /* JavaScript subclasses need the full prototype chain via @@hasInstance. */
       if (!frontend_javascript(f->module) &&
           ((id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
-           id == ZX_BUILTIN_ARRAY || id == ZX_BUILTIN_DATE ||
-           id == ZX_BUILTIN_REGEXP)) {
+           id == ZX_BUILTIN_ARRAY || id == FRONTEND_DATE || id == ZX_BUILTIN_REGEXP)) {
         uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_GET_PROTOTYPE_OF);
         uint32_t expected = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
         uint32_t proto = TEMP(f, CALL, get, value);
-        uint32_t target = TEMP(f, CALL, expected, string(f, n->b->text));
+        uint32_t target =
+            id == FRONTEND_DATE
+                ? TEMP(f, GET, date_constructor(f), string(f, "prototype"))
+                : TEMP(f, CALL, expected, string(f, n->b->text));
         return TEMP(f, BINARY, 6, proto, target);
       }
       uint32_t constructor = expression(f, n->b);
       int view_op;
       if (frontend_javascript(f->module) || id == FRONTEND_PROMISE || library ||
           frontend_has_instance_method(n->b->type) ||
+          temporal_type(frontend_infer(f->frontend, n->scope, n->b)) ||
           (owner && frontend_view_call(n->b, &view_op))) {
         /* InstanceofOperator invokes the actual symbol method with the
          * right operand as this, then coerces its result to boolean. */
@@ -4175,6 +4196,21 @@ static uint32_t engine_operations(Function *f) {
   return temporary(f, ZX_OP_ARRAY, values, sizeof values / sizeof *values);
 }
 
+/* A class whose objects carry hidden state: the engine operations, the three
+ * operations behind such a class, one more and up to two symbols. */
+static void install_state_class(Function *f, SourceModule *library, const char *name,
+                                uint32_t operation, const char *symbol) {
+  uint32_t function = library_export(f, library, name);
+  uint32_t table = engine_operations(f);
+  uint32_t exotic = TEMP(f, BUILTIN, ZX_BUILTIN_EXOTIC_NEW);
+  uint32_t set = TEMP(f, BUILTIN, ZX_BUILTIN_STATE_SET);
+  uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_STATE_GET);
+  uint32_t symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+  uint32_t primitive = TEMP(f, CALL, symbols, string(f, "toPrimitive"));
+  uint32_t second = *symbol ? TEMP(f, CALL, symbols, string(f, symbol)) : undefined(f);
+  TEMP(f, CALL, function, table, exotic, set, get, operation, primitive, second);
+}
+
 void frontend_lower(Frontend *frontend, SourceModule *module) {
   Function f;
   if (module->linked_target || module->script_entry || module->dynamic_target ||
@@ -4296,6 +4332,18 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_async_disposable) {
     install_disposable(&f, module->javascript_async_disposable, 1);
+  }
+  if (module->javascript_date) {
+    install_state_class(&f, module->javascript_date, "installDate",
+                        TEMP(&f, BUILTIN, ZX_BUILTIN_LOCAL_TIME), "");
+  }
+  if (module->javascript_temporal) {
+    install_state_class(&f, module->javascript_temporal, "installTemporal",
+                        TEMP(&f, BUILTIN, ZX_BUILTIN_BIGINT), "toStringTag");
+  }
+  if (module->javascript_date && module->javascript_temporal) {
+    TEMP(&f, CALL, library_export(&f, module->javascript_date, "connectTemporal"),
+         library_export(&f, module->javascript_temporal, "instantFromMilliseconds"));
   }
   if (module->javascript_console) {
     SourceModule *library = module->javascript_console;
