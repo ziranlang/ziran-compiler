@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Array patterns read every value that is not known to be an array through its iterator and close it; generators accept patterns in declarations and `catch`.
 - Errors in C name the right line, also inside macros.
 - Native code reads and writes C memory directly in every function.
 - TypeScript generators carry their iterator method, as in JavaScript; `Array.from`, `Array.fromAsync`, `Set`, `Map` and `Promise.all` take every iterable.

@@ -816,6 +816,27 @@ static int gen_for_of(Generator *g, Node *n, int next, GeneratorFlow flow) {
   return gen_state(g, open, flow.handler);
 }
 
+/* Every name of a pattern lives in the generator's frame. */
+static void gen_pattern_locals(Generator *g, Node *pattern, int flags) {
+  if (pattern->kind == N_NAME) {
+    gen_local(g, pattern->text, NULL, NULL);
+    g->locals->flags |= flags;
+    return;
+  }
+  for (Node *b = pattern->items; b; b = b->next) {
+    if (b->kind != N_EMPTY) {
+      gen_pattern_locals(g, b->a, flags);
+    }
+  }
+}
+
+static Node *gen_pattern_assign(Generator *g, Node *pattern, Node *value) {
+  Node *write = gen_node(g, N_BINARY, "=");
+  write->a = pattern;
+  write->b = value;
+  return gen_expr(g, write);
+}
+
 static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
   if (!n) {
     return next;
@@ -827,7 +848,11 @@ static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
     Node *head = NULL, *tail = NULL;
     for (Node *b = n->items; b; b = b->next) {
       if (b->a->kind != N_NAME) {
-        source_error(n->source, n->start, "generator local requires a name");
+        gen_pattern_locals(g, b->a, n->flags & F_VAR);
+        if (b->b) {
+          parse_append(&head, &tail, gen_pattern_assign(g, b->a, b->b));
+        }
+        continue;
       }
       Node *type = b->annotation;
       if (!type && b->b && b->b->kind == N_OBJECT && !gen_suspends(b->b) &&
@@ -919,13 +944,15 @@ static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
     if (n->c) {
       int handler = gen_statement(g, n->c, next, body);
       if (n->b) {
-        if (n->b->kind != N_NAME) {
-          source_error(n->source, n->start, "generator catch requires a name");
+        gen_pattern_locals(g, n->b, 0);
+        if (n->b->kind == N_NAME) {
+          Node *save = gen_assign(g, n->b->text, gen_name(g, "#exception"));
+          save->next = gen_jump(g, handler);
+          handler = gen_state(g, save, body.handler);
+        } else {
+          handler = gen_statement(
+              g, gen_pattern_assign(g, n->b, gen_name(g, "#exception")), handler, body);
         }
-        gen_local(g, n->b->text, NULL, NULL);
-        Node *save = gen_assign(g, n->b->text, gen_name(g, "#exception"));
-        save->next = gen_jump(g, handler);
-        handler = gen_state(g, save, body.handler);
       }
       body.handler = handler;
     }

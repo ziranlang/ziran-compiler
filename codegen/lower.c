@@ -1417,6 +1417,13 @@ static void pattern_close(Function *f, uint32_t record) {
   output(f)->code[exhausted].args[1] = output(f)->length;
 }
 
+/* JavaScript reads every array pattern through the iterator its value
+ * provides. Typed sources index a value that is known to be an array. */
+static int iterates_pattern(Function *f, Node *p) {
+  return p->kind == N_ARRAY &&
+         (frontend_javascript(f->module) || p->pattern_source != PATTERN_INDEX);
+}
+
 static void bind_items(Function *, Node *, uint32_t, BindMode);
 
 /* The try body writes through captures. Reserve slots for parameter and
@@ -1503,7 +1510,7 @@ static void bind_pattern(Function *f, Node *p, uint32_t value, BindMode mode) {
     }
     return;
   }
-  if (p->kind == N_ARRAY && frontend_javascript(f->module)) {
+  if (iterates_pattern(f, p)) {
     bind_array(f, p, value, mode);
     return;
   }
@@ -1520,10 +1527,9 @@ static void bind_items(Function *f, Node *p, uint32_t value, BindMode mode) {
   while (last && last->next) {
     last = last->next;
   }
-  /* JavaScript reads every array pattern through the iterator its value
-   * provides. Typed sources index the array unless a rest element collects
-   * the remaining items. */
-  int protocol = p->kind == N_ARRAY && frontend_javascript(f->module);
+  /* A known array is indexed unless a rest element collects the remaining
+   * items. */
+  int protocol = iterates_pattern(f, p);
   int iterate = !protocol && p->kind == N_ARRAY && last && (last->flags & F_REST);
   uint32_t iterator = 0, next = 0, active = 0;
   if (iterate) {

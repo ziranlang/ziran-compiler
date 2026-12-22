@@ -1452,7 +1452,17 @@ Type *check_binding_default(Frontend *f, Scope *scope, Node *target, Node *value
   return binding_source(f, scope, target, value, type, 1);
 }
 
+static int array_only(Type *type) {
+  if (type->kind == TYPE_UNION) {
+    return array_only(type->element) && array_only(type->result);
+  }
+  return type->kind == ZX_ARRAY;
+}
+
 static Type *pattern_source(Check *c, Node *n, Type *type) {
+  if (n->kind == N_ARRAY && n->pattern_source != PATTERN_ITERATE) {
+    n->pattern_source = array_only(type) ? PATTERN_INDEX : PATTERN_ITERATE;
+  }
   if (n->kind == N_OBJECT && !n->items && type->kind == TYPE_UNKNOWN && !type->syntax) {
     source_diagnostic(n->source, n->start, "TS2571: Object is of type 'unknown'.");
   }

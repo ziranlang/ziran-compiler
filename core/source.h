@@ -276,7 +276,11 @@ struct Node {
      directly by function id. */
   uint32_t function_index;
   unsigned char direct_ready, neutral_output;
+  /* Array patterns: PATTERN_INDEX when every checked source is an array. */
+  unsigned char pattern_source;
 };
+
+enum { PATTERN_UNKNOWN, PATTERN_INDEX, PATTERN_ITERATE };
 
 Node *source_node(Source *, int, size_t);
 Node *source_print_line(Source *, const char *, size_t);
