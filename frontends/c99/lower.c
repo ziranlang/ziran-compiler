@@ -981,7 +981,13 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"fiber_yield", ZX_BUILTIN_FIBER_YIELD},
                  {"fiber_state", ZX_BUILTIN_FIBER_STATE},
                  {"fiber_current", ZX_BUILTIN_FIBER_CURRENT},
-                 {"handle_call", ZX_BUILTIN_HANDLE_CALL}};
+                 {"handle_call", ZX_BUILTIN_HANDLE_CALL},
+                 {"awaitable_new", ZX_BUILTIN_AWAITABLE_NEW},
+                 {"awaitable_settle", ZX_BUILTIN_AWAITABLE_SETTLE},
+                 {"awaitable_react", ZX_BUILTIN_AWAITABLE_REACT},
+                 {"awaitable_parent", ZX_BUILTIN_AWAITABLE_PARENT},
+                 {"job_enqueue", ZX_BUILTIN_JOB_ENQUEUE},
+                 {"task_finish", ZX_BUILTIN_TASK_FINISH}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1126,13 +1132,17 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
               (int)key->length, key->text);
   }
   int items = !strcmp(op, "items");
-  int automatic = items || !strcmp(op, "apply") || !strcmp(op, "props");
+  int protect = !strcmp(op, "protect_call");
+  int automatic = items || protect || !strcmp(op, "apply") || !strcmp(op, "props");
   int record = !strcmp(op, "record") || !strcmp(op, "props");
-  int invoke = !strcmp(op, "invoke") || !strcmp(op, "apply");
+  int invoke = protect || !strcmp(op, "invoke") || !strcmp(op, "apply");
   if (invoke || record || items || !strcmp(op, "list")) {
     CWords operands = {0};
     uint32_t result = fresh(e);
     words_push(&operands, result);
+    if (protect) {
+      words_push(&operands, TEMP(e, BUILTIN, ZX_BUILTIN_PROTECT));
+    }
     CExpr *first = items && expr->args ? expr->args->next : expr->args;
     for (CExpr *item = first; item; item = item->next) {
       if (record) {
@@ -1295,7 +1305,13 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"fiber_resume", 2},
                     {"fiber_yield", 1},
                     {"fiber_state", 1},
-                    {"fiber_current", 0}};
+                    {"fiber_current", 0},
+                    {"awaitable_new", 0},
+                    {"awaitable_settle", 3},
+                    {"awaitable_react", 4},
+                    {"awaitable_parent", 1},
+                    {"job_enqueue", 2},
+                    {"task_finish", 1}};
 
   size_t expected = (size_t)-1;
   for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {

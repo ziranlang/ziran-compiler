@@ -14,6 +14,7 @@ Value __zxv_box(int tag, ...);
 Value __zxv_items(int tag, ...);
 Value __zxv_join(int tag, ...);
 Value __zxv_apply(Value function, ...);
+Value __zxv_protect_call(Value function, ...);
 Value __zxv_method(Value receiver, const char *method, ...);
 Value __zxv_props(const char *key, ...);
 Value __zxv_partial(Value function, Value context);
@@ -22,6 +23,8 @@ Value __zxv_partial(Value function, Value context);
 #define zx_list(...) __zxv_items(0, __VA_ARGS__)
 #define zx_join(...) __zxv_join(0, __VA_ARGS__)
 #define zx_call __zxv_apply
+/* Like zx_call, but gives [1, result], or [0, error] when the call throws. */
+#define zx_protect __zxv_protect_call
 #define zx_method __zxv_method
 #define zx_props __zxv_props
 #define zx_get(object, key) zxv_get((object), zx(key))

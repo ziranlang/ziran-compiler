@@ -414,6 +414,23 @@ zx_value __zxv_fiber_yield(zx_value value);
 double __zxv_fiber_state(zx_value fiber);
 zx_value __zxv_fiber_current(void);
 
+/* Awaitables: results that arrive later. awaitable_new makes an open one, and
+ * an async function of any language can wait for it. awaitable_settle settles
+ * it with exactly this value and returns 1, or 0 when it was settled before.
+ * awaitable_react calls done(state, value) or failed(state, error) in a turn of
+ * its own once it is settled. awaitable_parent sets the object, or null, on which this
+ * module looks up members of awaitables; without a setting it is the caller's.
+ * job_enqueue calls function(...arguments) in a turn of its own. task_finish
+ * makes the running async body call function(awaitable, value) when it ends
+ * without an error, instead of settling its awaitable. */
+zx_value __zxv_awaitable_new(void);
+int __zxv_awaitable_settle(zx_value awaitable, zx_value value, int failed);
+void __zxv_awaitable_react(zx_value awaitable, zx_value done, zx_value failed,
+                           zx_value state);
+void __zxv_awaitable_parent(zx_value parent);
+void __zxv_job_enqueue(zx_value function, zx_value arguments);
+void __zxv_task_finish(zx_value function);
+
 #define zxv_same __zxv_same
 #define zxv_bytes_of __zxv_bytes_of
 #define zxv_invoke_values __zxv_invoke_values
@@ -592,4 +609,10 @@ static inline zx_value __zxv_repeat(zx_value text, double count) {
 #define zxv_fiber_yield __zxv_fiber_yield
 #define zxv_fiber_state __zxv_fiber_state
 #define zxv_fiber_current __zxv_fiber_current
+#define zxv_awaitable_new __zxv_awaitable_new
+#define zxv_awaitable_settle __zxv_awaitable_settle
+#define zxv_awaitable_react __zxv_awaitable_react
+#define zxv_awaitable_parent __zxv_awaitable_parent
+#define zxv_job_enqueue __zxv_job_enqueue
+#define zxv_task_finish __zxv_task_finish
 #endif

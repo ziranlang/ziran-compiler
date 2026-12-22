@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- C modules can make and settle awaitables and queue jobs: `zxv_awaitable_*`, `zxv_job_enqueue` and `zxv_task_finish`.
 - Python `except Exception` catches errors thrown by packages.
 - Python floats reach every function, method and callback of a package as plain numbers.
 - Page scripts without `type="module"` can use `console`, `Math`, `JSON` and `Object` again.

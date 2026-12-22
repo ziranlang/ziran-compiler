@@ -61,6 +61,12 @@ static int browser_builtin(uint32_t id) {
   case ZX_BUILTIN_FIBER_YIELD:
   case ZX_BUILTIN_FIBER_STATE:
   case ZX_BUILTIN_FIBER_CURRENT:
+  case ZX_BUILTIN_AWAITABLE_NEW:
+  case ZX_BUILTIN_AWAITABLE_SETTLE:
+  case ZX_BUILTIN_AWAITABLE_REACT:
+  case ZX_BUILTIN_AWAITABLE_PARENT:
+  case ZX_BUILTIN_JOB_ENQUEUE:
+  case ZX_BUILTIN_TASK_FINISH:
     return 0;
   default:
     return 1;
@@ -88,7 +94,10 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     for (uint32_t j = 0; j < fn->length; j++) {
       int op = fn->code[j].op;
       if (op == ZX_OP_SERVICE || op == ZX_OP_VALUE_SERVICE || op == ZX_OP_AWAIT ||
-          (op == ZX_OP_BUILTIN && fn->code[j].args[1] == ZX_BUILTIN_FIBER_NEW)) {
+          (op == ZX_OP_BUILTIN &&
+           (fn->code[j].args[1] == ZX_BUILTIN_FIBER_NEW ||
+            fn->code[j].args[1] == ZX_BUILTIN_AWAITABLE_NEW ||
+            fn->code[j].args[1] == ZX_BUILTIN_JOB_ENQUEUE))) {
         return NULL;
       }
       engine |= (op == ZX_OP_BUILTIN && !browser_builtin(fn->code[j].args[1])) ||

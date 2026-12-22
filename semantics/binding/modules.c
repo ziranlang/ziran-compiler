@@ -2201,6 +2201,10 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_proxy,
                                  "javascript/proxy");
     }
+    if (m->needs_javascript_promise) {
+      require_javascript_library(f, m, builtins, &m->javascript_promise,
+                                 "javascript/promise");
+    }
     if (m->index < 0) {
       append_module(f, m);
     }
