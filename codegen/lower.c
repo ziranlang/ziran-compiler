@@ -51,7 +51,7 @@ struct Function {
   Locations bindings, captures;
   Loop *loop;
   Symbol *generator;
-  int tries, finishing;
+  int tries;
   SourceModule *lua_library;
   Node *pending; /* First parameter whose default has not been evaluated. */
 };
@@ -731,14 +731,12 @@ static void start(Function *, Frontend *, SourceModule *, Function *, const char
 static void finish(Function *);
 static uint32_t close_child(Function *, Function *, Node *);
 
-/* Compiles a zero-argument closure for a try body, catcher or finisher. */
-static uint32_t try_thunk(Function *f, Node *body, const char *name, Node *param,
-                          int finishing) {
+/* Compiles a closure for a try body or catcher. */
+static uint32_t try_thunk(Function *f, Node *body, const char *name, Node *param) {
   Function child;
   start(&child, f->frontend, f->module, f, name, body->start);
   child.tries = f->tries + 1;
   child.loop = f->loop;
-  child.finishing = finishing;
   child.locals = param ? 1 : 0;
   ZxFunction *fn = output(&child);
   fn->arity = param ? 1 : 0;
@@ -3556,9 +3554,6 @@ static void statement(Function *f, Node *n, int global) {
       value = generator_instance(f, n, value);
     }
     if (f->tries > 0) {
-      if (f->finishing) {
-        source_error(n->source, n->start, "return inside finally is unsupported");
-      }
       value = protocol(f, 2, value);
     }
     EMIT(f, RETURN, value);
@@ -3571,23 +3566,21 @@ static void statement(Function *f, Node *n, int global) {
   }
   case N_TRY: {
     uint32_t result;
-    if (n->d && frontend_javascript(f->module)) {
-      /* The ZX finisher callback discards its result. Run finally in the
-       * enclosing function instead, after protecting both try and catch. */
+    if (n->d) {
+      /* A finisher callback cannot leave the enclosing function. Run finally
+       * there instead, after protecting both try and catch. */
       Node inner = *n;
       inner.d = inner.next = NULL;
       Node protected = {
           .kind = N_BLOCK, .source = n->source, .start = n->start, .items = &inner};
-      uint32_t body = try_thunk(f, n->c ? &protected : n->a, "<try>", NULL, 0);
+      uint32_t body = try_thunk(f, n->c ? &protected : n->a, "<try>", NULL);
       uint32_t catcher = pending_exception(f, n);
       result = TEMP(f, TRY, body, catcher, undefined(f));
       block(f, n->d, 0);
     } else {
-      uint32_t body = try_thunk(f, n->a, "<try>", NULL, 0),
-               catcher = n->c ? try_thunk(f, n->c, "<catch>", n->b, 0) : undefined(f),
-               finisher =
-                   n->d ? try_thunk(f, n->d, "<finally>", NULL, 1) : undefined(f);
-      result = TEMP(f, TRY, body, catcher, finisher);
+      uint32_t body = try_thunk(f, n->a, "<try>", NULL),
+               catcher = n->c ? try_thunk(f, n->c, "<catch>", n->b) : undefined(f);
+      result = TEMP(f, TRY, body, catcher, undefined(f));
     }
     uint32_t tag = TEMP(f, GET, result, number(f, 0)),
              value = TEMP(f, GET, result, number(f, 1));
@@ -3813,10 +3806,6 @@ static void statement(Function *f, Node *n, int global) {
     Loop *target = control_target(f, n->kind == N_BREAK, n->text);
     if (!target) {
       source_error(n->source, n->start, "no enclosing target for control statement");
-    }
-    if (f->tries > target->tries && f->finishing) {
-      source_error(n->source, n->start,
-                   "break and continue inside finally are unsupported");
     }
     transfer(f, target, n->kind == N_BREAK);
     return;

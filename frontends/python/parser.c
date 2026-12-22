@@ -3830,6 +3830,20 @@ static size_t link_intrinsics(Python *p, size_t entry_start) {
 
 #include "scalar.h"
 
+/* A top-level zx_view() makes the program a window, as in C. */
+static Tree *view_entry(Python *p, Tree *body) {
+  Tree *view = NULL;
+  for (Tree *n = body; n; n = more(n)) {
+    if (function(n) && !strcmp(text(n, "name"), "zx_view")) {
+      if (is(n, "AsyncFunctionDef")) {
+        unsupported(p, n, "async zx_view");
+      }
+      view = n;
+    }
+  }
+  return view;
+}
+
 Node *python_parse(Frontend *frontend, Source *source, int entry) {
   ScopePy module = {0};
   Python state = {.arena = source->arena,
@@ -3840,7 +3854,9 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   Python *p = &state;
   *p->generated = (Source){source->path, NULL, 0, p->arena};
   Tree *body = field(parse_tree(p), "body");
-  if (entry && (scalar_entry(frontend, p, body) || binding_entry(frontend, p, body))) {
+  Tree *view = entry ? view_entry(p, body) : NULL;
+  if (entry && !view &&
+      (scalar_entry(frontend, p, body) || binding_entry(frontend, p, body))) {
     p->generated->text = p->buffer;
     Node *root = source_parse(p->generated, 0);
     root->neutral_output = 1;
@@ -3876,7 +3892,15 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   }
   size_t entry_start = 0;
   if (entry) {
-    emit(p, "export %sfunction main(){\n", p->async_entry ? "async " : "");
+    if (view) {
+      /* A window draws again after changes. Run the module body only once. */
+      emit(p, "let $started=false;\nexport function zx_view(){"
+              "if(!$started){$started=true;$start();}"
+              "try{return $v_zx_view();}catch($thrown){$uncaught($thrown);}}\n"
+              "function $start(){\n");
+    } else {
+      emit(p, "export %sfunction main(){\n", p->async_entry ? "async " : "");
+    }
     entry_start = p->generated->length;
     emit(p, "    \n");
   }
