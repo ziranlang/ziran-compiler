@@ -14,19 +14,22 @@ typedef struct {
   int32_t tag;
   double number;
 } Value;
+
+#include "native-context.h"
 typedef struct Context Context;
 
 struct Context {
+  NativeContext native;
   Value *regs, *args;
   Value registers[6], locals[3];
   Context *parent;
-  unsigned leaf, depth, checks, frames, leaves, polls, line;
+  unsigned leaf, depth, checks, frames, leaves, polls;
 };
 
 const uint32_t zx_ir_context_size = sizeof(Context);
 static jmp_buf trapped;
 
-uint32_t zx_ir_scalar_leaf(Context *parent, uint32_t id) {
+uint32_t zx_ir_scalar_leaf(Context *parent, uint32_t id, uint32_t height) {
   assert(id < 3);
   ++parent->checks;
   return parent->leaf && parent->depth < 512;
@@ -37,7 +40,7 @@ void zx_ir_scalar_enter(Context *parent, Context *ctx, void *closure, Value **re
   assert(!closure && id < 3);
   ++parent->frames;
   if (parent->depth >= 512) {
-    parent->line = 77;
+    parent->native.frame.line = 77;
     longjmp(trapped, 1);
   }
   *ctx = (Context){.regs = ctx->registers,
@@ -67,11 +70,6 @@ void zx_ir_typed_trap(void *mem, uint32_t code, uint32_t line) {
   (void)code;
   (void)line;
   abort();
-}
-
-void zx_op_LINE(Context *ctx, const uint32_t *a, uint32_t count) {
-  assert(count == 1);
-  ctx->line = a[0];
 }
 
 void zx_op_LOCAL_GET(Context *ctx, const uint32_t *a, uint32_t count) {
@@ -127,6 +125,6 @@ int main(void) {
     scalar_fixture_0(&parent, 1);
     abort();
   }
-  assert(parent.checks == 1 && parent.frames == 1 && parent.line == 77);
+  assert(parent.checks == 1 && parent.frames == 1 && parent.native.frame.line == 77);
   puts("PASS scalar leaf and managed paths, locals/arguments, FP edges and depth");
 }

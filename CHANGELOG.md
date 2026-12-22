@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- Read constants, module slots, captures and closure identity in place in native
+  code instead of calling the runtime. Run short functions that only read
+  storage without a frame, including through a guarded call by member name, and
+  fall back to the ordinary call whenever a check fails.
+
+- Call Lua functions directly with their arguments in registers. Only a callee
+  that returns result packs or an argument list of unknown length builds a list.
+  Lower `zxv_result_type` to the neutral RESULT_TYPE builtin.
+
 - Link the Lua `debug` library into chunks that name it or can reach any
   global. It opens after `package`, whose tables its registry shares.
 

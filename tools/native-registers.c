@@ -33,6 +33,7 @@ static void check_emission(ZxFunction *f, int live) {
   assert((strstr(ir, "call void @zx_op_BUILTIN(") != NULL) == live);
   assert(!strstr(ir, "call void @zx_op_TYPED_CONVERT("));
   assert(!strstr(ir, "call void @zx_op_CALL("));
+  assert(!strstr(ir, "call void @zx_ir_call("));
   assert((strstr(ir, "call i32 @zx_byte_string_tag(") != NULL) ==
          (f->code[0].args[1] == ZX_BUILTIN_IS_BYTES));
   assert(strstr(ir, "uitofp i32 %res0 to double"));
@@ -53,11 +54,11 @@ static void check_same(ZxFunction *f, int fused) {
   if (fused) {
     int live = f->code[3].args[0] == 0 && f->code[2].args[0] != 0;
     assert((builtin < compare) == live);
-    const char *line = strstr(ir, "call void @zx_op_LINE(");
+    const char *line = strstr(ir, "call void @zx_set_line(");
     assert(line && line < builtin && (line < compare) == live);
   }
   /* Equal-length strings beyond the short span still use the builtin. */
-  assert(strstr(ir, "call void @zx_op_CALL("));
+  assert(strstr(ir, fused ? "call void @zx_op_CALL(" : "call void @zx_ir_call("));
   free(ir);
 }
 
@@ -177,14 +178,18 @@ static void check_storage_read(ZxFunction *f, const NativeCalls *calls, int fuse
   int unit = builtin && f->code[1].args[1] == ZX_BUILTIN_UNIT_AT;
   const char *read =
       strstr(ir, unit ? "call i1 @zx_stored_unit(" : "call i1 @zx_stored_length(");
-  const char *key =
-      strstr(ir, builtin ? "call void @zx_op_BUILTIN(" : "call void @zx_op_STRING(");
-  assert(key &&
-         strstr(key, builtin ? "call void @zx_op_CALL(" : "call void @zx_op_GET("));
+  /* An ordinary read of a constant inside the image copies it in place. */
+  int constant = !fused && calls && calls->program->string_count;
+  const char *key = strstr(ir, builtin    ? "call void @zx_op_BUILTIN("
+                               : constant ? "call void @zx_load_string("
+                                          : "call void @zx_op_STRING(");
+  assert(key && strstr(key, !builtin ? "call void @zx_op_GET("
+                            : fused  ? "call void @zx_op_CALL("
+                                     : "call void @zx_ir_call("));
   assert((read != NULL) == fused);
   if (fused) {
     assert((key < read) == live);
-    const char *line = strstr(ir, "call void @zx_op_LINE(");
+    const char *line = strstr(ir, "call void @zx_set_line(");
     assert(line && line < key && (line < read) == live);
     if (f->code[f->length - 2].op == ZX_OP_TYPED_UNBOX) {
       assert((strstr(ir, "call void @zx_op_TYPED_UNBOX(") == NULL) == builtin);

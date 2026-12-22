@@ -324,6 +324,7 @@ double __zxv_value_id(zx_value value);
 int __zxv_is_closure(zx_value value);
 zx_value __zxv_call_receiver(zx_value function, zx_value receiver, zx_value arguments);
 double __zxv_parameter_type(zx_value function, zx_value index);
+double __zxv_result_type(zx_value function);
 double __zxv_value_type(zx_value value);
 int __zxv_is_bytes(zx_value value);
 zx_value __zxv_userdata_state(zx_value value);
@@ -404,6 +405,7 @@ zx_value __zxv_fiber_current(void);
 #define zxv_is_closure __zxv_is_closure
 #define zxv_call_receiver __zxv_call_receiver
 #define zxv_parameter_type __zxv_parameter_type
+#define zxv_result_type __zxv_result_type
 #define zxv_value_type __zxv_value_type
 #define zxv_is_bytes __zxv_is_bytes
 #define zxv_userdata_state __zxv_userdata_state

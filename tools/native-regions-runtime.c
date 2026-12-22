@@ -9,7 +9,10 @@ typedef struct {
   double number;
 } Value;
 
+#include "native-context.h"
+
 typedef struct {
+  NativeContext native;
   Value *regs;
   unsigned polls, sets, calls;
 } Context;
@@ -67,9 +70,10 @@ void zx_op_SET(Context *ctx, const uint32_t *args, uint32_t count) {
   ++ctx->sets;
 }
 
-void zx_op_CALL(Context *ctx, const uint32_t *args, uint32_t count) {
-  assert(count == 2);
-  assert(args[0] == 0 && args[1] == 1);
+void zx_ir_call(Context *ctx, Value *result, const Value *callee, const Value *args,
+                uint32_t count) {
+  (void)args;
+  assert(count == 0 && result == ctx->regs && callee == ctx->regs + 1);
   ++ctx->calls;
 }
 

@@ -176,6 +176,15 @@ static uint32_t string_index(Emit *e, const char *text, size_t length, int *asci
   return index;
 }
 
+/* The hash of an ASCII text key in the module's table storage (lua_key_hash). */
+static uint32_t text_hash(const char *text, size_t length) {
+  uint32_t hash = 2166136261u;
+  for (size_t i = 0; i < length; i++) {
+    hash = (hash ^ (unsigned char)text[i]) * 16777619u;
+  }
+  return hash;
+}
+
 static uint32_t string(Emit *e, const char *text, size_t length) {
   int ascii;
   uint32_t index = string_index(e, text, length, &ascii);
@@ -393,35 +402,40 @@ static uint32_t name_value(Emit *e, LuaNode *n) {
   return index == UINT32_MAX ? nil(e) : TEMP(e, STRING, index);
 }
 
-/* Lowers a call as a ziran/lua module entry call. The plain entries hand
-   back the call's first result and the keep entries its whole pack; the
-   module expands a trailing pack argument, so multi-value adjustments stay
-   exact. */
-static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
-  int keep = flags & ZX_LUA_KEEP;
-  uint32_t callee = 0, object = 0;
-  if (n->kind == LUA_METHOD) {
-    object = expression(e, n->a);
-  } else {
-    callee = expression(e, n->a);
-  }
-  Words args = {0};
-  int expands = 0;
-  for (LuaNode *arg = n->list; arg; arg = arg->next) {
-    if (!arg->next && is_multiple(arg)) {
-      push(e, &args, arg->kind == LUA_VARARG ? e->varargs : call(e, arg, ZX_LUA_KEEP));
-      expands = 1;
-    } else {
-      push(e, &args, expression(e, arg));
+static uint32_t compare_numbers(Emit *e, int op, uint32_t a, uint32_t b);
+static uint32_t literal_read(Emit *e, uint32_t object, LuaNode *key, uint32_t name);
+
+/* Tells whether a value is a Lua function: a closure declared to return a
+   result pack. */
+static uint32_t lua_function_test(Emit *e, uint32_t value) {
+  uint32_t query = TEMP(e, BUILTIN, ZX_BUILTIN_RESULT_TYPE);
+  uint32_t declared = TEMP(e, CALL, query, value);
+  return compare_numbers(e, ZX_LUA_EQ, declared, number(e, ZX_RESULT_PACK));
+}
+
+/* The call through the ziran/lua module, for any callee. */
+static uint32_t module_call(Emit *e, LuaNode *n, int keep, int expands, uint32_t callee,
+                            uint32_t object, int found, const Words *list) {
+  if (found) {
+    uint32_t operands[8];
+    operands[1] = number(e, (double)((keep ? 4 : 0) + list->count));
+    operands[2] = object;
+    operands[3] = string(e, n->text, n->length);
+    operands[4] = callee;
+    uint32_t none = list->count < 3 ? nil(e) : 0;
+    for (size_t i = 0; i < 3; i++) {
+      operands[5 + i] = i < list->count ? list->data[i] : none;
     }
+    operands[0] = entry(e, LUA_LIB_METHOD_FOUND);
+    return temporary(e, ZX_OP_CALL, operands, 8);
   }
   /* Up to three single-value arguments go to the fixed entry as parameters,
      with the result policy (0 first, 1 all) times four plus the count and
      nil in the unused ones. The entry is read last, just before the call. */
   int fixed = n->kind == LUA_METHOD ? LUA_LIB_METHOD_FIXED : LUA_LIB_CALL_FIXED;
-  if (!expands && args.count <= 3) {
+  if (!expands && list->count <= 3) {
     uint32_t operands[7];
-    operands[1] = number(e, (double)((keep ? 4 : 0) + args.count));
+    operands[1] = number(e, (double)((keep ? 4 : 0) + list->count));
     if (n->kind == LUA_METHOD) {
       operands[2] = object;
       operands[3] = string(e, n->text, n->length);
@@ -429,9 +443,9 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
       operands[2] = callee;
       operands[3] = name_value(e, n->a);
     }
-    uint32_t none = args.count < 3 ? nil(e) : 0;
+    uint32_t none = list->count < 3 ? nil(e) : 0;
     for (size_t i = 0; i < 3; i++) {
-      operands[4 + i] = i < args.count ? args.data[i] : none;
+      operands[4 + i] = i < list->count ? list->data[i] : none;
     }
     operands[0] = entry(e, fixed);
     return temporary(e, ZX_OP_CALL, operands, 7);
@@ -447,10 +461,80 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
     push(e, &all, callee);
     push(e, &all, name_value(e, n->a));
   }
-  for (size_t i = 0; i < args.count; i++) {
-    push(e, &all, args.data[i]);
+  for (size_t i = 0; i < list->count; i++) {
+    push(e, &all, list->data[i]);
   }
   return temporary(e, ZX_OP_CALL, all.data, all.count);
+}
+
+/* Lowers a call as a ziran/lua module entry call. The plain entries hand
+   back the call's first result and the keep entries its whole pack; the
+   module expands a trailing pack argument, so multi-value adjustments stay
+   exact. */
+static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
+  int keep = flags & ZX_LUA_KEEP;
+  uint32_t callee = 0, object = 0;
+  int found = 0;
+  if (n->kind == LUA_METHOD) {
+    object = expression(e, n->a);
+    size_t count = 0;
+    LuaNode *last = NULL;
+    for (LuaNode *arg = n->list; arg; arg = arg->next, count++) {
+      last = arg;
+    }
+    if (count <= 3 && !(last && is_multiple(last))) {
+      /* Lua reads the method before it evaluates the arguments. */
+      LuaNode key = {.kind = LUA_STRING, .text = n->text, .length = n->length};
+      callee = literal_read(e, object, &key, nil(e));
+      found = 1;
+    }
+  } else {
+    callee = expression(e, n->a);
+  }
+  Words args = {0};
+  int expands = 0;
+  for (LuaNode *arg = n->list; arg; arg = arg->next) {
+    if (!arg->next && is_multiple(arg)) {
+      push(e, &args, arg->kind == LUA_VARARG ? e->varargs : call(e, arg, ZX_LUA_KEEP));
+      expands = 1;
+    } else {
+      push(e, &args, expression(e, arg));
+    }
+  }
+  /* A Lua function takes its arguments as they are: it declares no parameter
+     conversions and raises no argument errors, so a call site needs only the
+     engine call. Everything else, including nil, keeps the module entry. */
+  uint32_t direct = 0, finished = 0, plain = 0;
+  int guarded = !expands && (n->kind != LUA_METHOD || found);
+  if (guarded) {
+    direct = fresh(e);
+    uint32_t other = EMIT(e, BRANCH, lua_function_test(e, callee), 0);
+    Words now = {0};
+    push(e, &now, callee);
+    if (found) {
+      push(e, &now, object);
+    }
+    for (size_t i = 0; i < args.count; i++) {
+      push(e, &now, args.data[i]);
+    }
+    move(e, direct, temporary(e, ZX_OP_CALL, now.data, now.count));
+    /* Only an array can be a result pack or a tail request. */
+    uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE), direct);
+    uint32_t test = compare_numbers(e, ZX_LUA_EQ, tag, number(e, ZX_ARRAY));
+    plain = EMIT(e, BRANCH, test, 0);
+    move(e, direct,
+         TEMP(e, CALL, entry(e, LUA_LIB_RESULT), number(e, keep ? 1 : 0), direct));
+    finished = jump(e);
+    patch(e, other, 1, here(e));
+  }
+  uint32_t result = module_call(e, n, keep, expands, callee, object, found, &args);
+  if (guarded) {
+    move(e, direct, result);
+    patch(e, plain, 1, here(e));
+    patch(e, finished, 0, here(e));
+    return direct;
+  }
+  return result;
 }
 
 /* Evaluates an expression that may produce several values. */
@@ -486,7 +570,45 @@ static void values(Emit *e, LuaNode *list, size_t count, uint32_t *out) {
 
 static uint32_t function_value(Emit *e, LuaFunction *function);
 
+/* A constructor of distinct ASCII text fields only. */
+static int is_record(const LuaNode *n) {
+  for (const LuaNode *field = n->list; field; field = field->next) {
+    if (field->kind == LUA_ITEM || field->a->kind != LUA_STRING) {
+      return 0;
+    }
+    for (size_t i = 0; i < field->a->length; i++) {
+      if ((unsigned char)field->a->text[i] >= 0x80) {
+        return 0;
+      }
+    }
+    for (const LuaNode *other = n->list; other != field; other = other->next) {
+      if (other->a->length == field->a->length &&
+          !memcmp(other->a->text, field->a->text, field->a->length)) {
+        return 0;
+      }
+    }
+  }
+  return n->list != NULL;
+}
+
+static uint32_t record(Emit *e, LuaNode *n) {
+  Words all = {0};
+  push(e, &all, entry(e, LUA_LIB_RECORD));
+  for (LuaNode *field = n->list; field; field = field->next) {
+    uint32_t text = string(e, field->a->text, field->a->length);
+    uint32_t hash = number(e, text_hash(field->a->text, field->a->length));
+    uint32_t value = expression(e, field->b);
+    push(e, &all, text);
+    push(e, &all, hash);
+    push(e, &all, value);
+  }
+  return temporary(e, ZX_OP_CALL, all.data, all.count);
+}
+
 static uint32_t table(Emit *e, LuaNode *n) {
+  if (is_record(n)) {
+    return record(e, n);
+  }
   Words items = {0}, pairs = {0};
   uint32_t positional = 0;
   for (LuaNode *field = n->list; field; field = field->next) {
@@ -773,8 +895,8 @@ static uint32_t literal_read(Emit *e, uint32_t object, LuaNode *key, uint32_t na
   uint32_t id = string_index(e, key->text, key->length, &ascii);
   uint32_t value = TEMP(e, STRING, id);
   if (ascii) {
-    return TEMP(e, CALL, entry(e, LUA_LIB_ASCII_FIELD), object, value, name,
-                number(e, id));
+    uint32_t hash = number(e, text_hash(key->text, key->length));
+    return TEMP(e, CALL, entry(e, LUA_LIB_ASCII_FIELD), object, value, name, hash);
   }
   value = TEMP(e, CALL, entry(e, LUA_LIB_LITERAL), value);
   return TEMP(e, CALL, entry(e, LUA_LIB_INDEX), object, value, name);
@@ -827,6 +949,9 @@ static uint32_t expression(Emit *e, LuaNode *n) {
     }
     if (n->op == ZX_LUA_UNM && numeric_expression(e, n->a)) {
       return TEMP(e, UNARY, 1, a);
+    }
+    if (n->op == ZX_LUA_LEN) {
+      return TEMP(e, CALL, entry(e, LUA_LIB_LENGTH), a);
     }
     return TEMP(e, CALL, entry(e, LUA_LIB_UNARY), number(e, (double)n->op), a);
   }
@@ -899,6 +1024,14 @@ static void condition(Emit *e, LuaNode *n, int when_true, Words *exits) {
 
 /* Statements */
 
+/* A target's constant text key. Its assignment materializes the key. */
+static const LuaNode *literal_key(const LuaNode *target) {
+  if (target->kind == LUA_GLOBAL) {
+    return target;
+  }
+  return target->kind == LUA_INDEX && target->b->kind == LUA_STRING ? target->b : NULL;
+}
+
 static void assign(Emit *e, LuaNode *target, uint32_t object, uint32_t key,
                    uint32_t value) {
   switch (target->kind) {
@@ -913,9 +1046,22 @@ static void assign(Emit *e, LuaNode *target, uint32_t object, uint32_t key,
     EMIT(e, CAPTURE_SET, (uint32_t)target->upvalue, value);
     break;
   case LUA_GLOBAL:
-  case LUA_INDEX:
+  case LUA_INDEX: {
+    const LuaNode *name = literal_key(target);
+    int ascii = 0;
+    if (name) {
+      uint32_t id = string_index(e, name->text, name->length, &ascii);
+      if (ascii) {
+        uint32_t text = TEMP(e, STRING, id);
+        uint32_t which = number(e, text_hash(name->text, name->length));
+        TEMP(e, CALL, entry(e, LUA_LIB_ASCII_STORE), object, text, value, which);
+        break;
+      }
+      key = string(e, name->text, name->length);
+    }
     TEMP(e, CALL, entry(e, LUA_LIB_SET_INDEX), object, key, value, nil(e));
     break;
+  }
   default:
     error_at(e, target->start, "%s", "cannot assign here");
   }
@@ -956,10 +1102,9 @@ static void assignment(Emit *e, LuaNode *n) {
     objects[i] = keys[i] = 0;
     if (t->kind == LUA_INDEX) {
       objects[i] = expression(e, t->a);
-      keys[i] = expression(e, t->b);
+      keys[i] = literal_key(t) ? 0 : expression(e, t->b);
     } else if (t->kind == LUA_GLOBAL) {
       objects[i] = environment(e);
-      keys[i] = string(e, t->text, t->length);
     }
   }
   values(e, n->list, count, results);
@@ -1036,6 +1181,7 @@ static void local_function(Emit *e, LuaNode *n) {
    tail-call request that zx_call_values follows. */
 static void tail_call(Emit *e, LuaNode *n) {
   Words args = {0};
+  int expands = 0;
   uint32_t object = 0, callee = 0;
   if (n->kind == LUA_METHOD) {
     object = expression(e, n->a);
@@ -1045,9 +1191,24 @@ static void tail_call(Emit *e, LuaNode *n) {
   for (LuaNode *arg = n->list; arg; arg = arg->next) {
     if (!arg->next && is_multiple(arg)) {
       push(e, &args, multiple(e, arg));
+      expands = 1;
     } else {
       push(e, &args, expression(e, arg));
     }
+  }
+  if (n->kind != LUA_METHOD && !expands && args.count <= 3) {
+    uint32_t operands[7];
+    operands[1] = number(e, (double)args.count);
+    operands[2] = callee;
+    operands[3] = name_value(e, n->a);
+    uint32_t none = args.count < 3 ? nil(e) : 0;
+    for (size_t i = 0; i < 3; i++) {
+      operands[4 + i] = i < args.count ? args.data[i] : none;
+    }
+    operands[0] = entry(e, LUA_LIB_TAIL_FIXED);
+    uint32_t request = temporary(e, ZX_OP_CALL, operands, 7);
+    EMIT(e, RETURN, request);
+    return;
   }
   Words all = {0};
   push(e, &all, entry(e, n->kind == LUA_METHOD ? LUA_LIB_METHOD_TAIL : LUA_LIB_TAIL));
@@ -1476,9 +1637,7 @@ static uint32_t function_value(Emit *e, LuaFunction *function) {
   EMIT(e, LOCAL_NEW, cell, environment);
   push(e, &args, TEMP(e, CELL_LOCAL, cell));
   e->cell_end = e->registers;
-  uint32_t result = temporary(e, ZX_OP_CLOSURE, args.data, args.count);
-  return TEMP(e, CALL, entry(e, LUA_LIB_CLOSURE), result,
-              number(e, (double)function->nupvalues));
+  return temporary(e, ZX_OP_CLOSURE, args.data, args.count);
 }
 
 /* A global X provided by a module whose native.json has "lua": {"global":
@@ -1593,7 +1752,6 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
     EMIT(&init, LOCAL_NEW, 0, empty);
     uint32_t cell = TEMP(&init, CELL_LOCAL, 0);
     uint32_t chunk = TEMP(&init, CLOSURE, e.index, cell);
-    chunk = TEMP(&init, CALL, entry(&init, LUA_LIB_CLOSURE), chunk, number(&init, 0));
     TEMP(&init, CALL, chunk);
     EMIT(&init, RETURN, empty);
     ZxFunction *fn = output(&init);

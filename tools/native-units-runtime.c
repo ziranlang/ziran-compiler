@@ -10,7 +10,10 @@ typedef struct {
   double number;
 } Value;
 
+#include "native-context.h"
+
 typedef struct {
+  NativeContext native;
   Value *regs, *args;
   Value storage[8];
   unsigned variant, depth;
@@ -29,19 +32,21 @@ void zx_ir_missing_return(void) {
   abort();
 }
 
-int32_t zx_ir_scalar_leaf(Context *ctx, uint32_t id) {
+int32_t zx_ir_scalar_leaf(Context *ctx, uint32_t id, uint32_t height) {
   assert(id == (ctx->variant ? 3u : 2u));
   return 1;
 }
 
-int32_t zx_ir_scalar_target(Value *closure, uint32_t id) {
-  return closure->tag == 6 && closure->number == id;
+static const Heap *closure_heap(const Value *value) {
+  const Heap *heap;
+  memcpy(&heap, &value->number, sizeof heap);
+  return heap;
 }
 
 void zx_ir_scalar_enter(Context *parent, Context *ctx, Value *closure, Value **regs,
                         Value **locals, Value *args, uint32_t id) {
-  assert(zx_ir_scalar_target(closure, id));
-  *ctx = (Context){.args = args, .variant = parent->variant};
+  assert(closure->tag == 6 && closure_heap(closure)->function == id);
+  *ctx = (Context){.native = parent->native, .args = args, .variant = parent->variant};
   ctx->regs = ctx->storage;
   *regs = ctx->regs;
   *locals = ctx->regs;
@@ -63,7 +68,7 @@ void zx_ir_direct_enter_id(Context *parent, Context *ctx, uint32_t id, Value *ar
   for (uint32_t i = 0; i < count; i++) {
     assert(args[i].tag == 1 && args[i].number == (i % 2 ? -5 : expected_argument));
   }
-  *ctx = (Context){.args = args, .variant = parent->variant};
+  *ctx = (Context){.native = parent->native, .args = args, .variant = parent->variant};
   ctx->regs = ctx->storage;
   *regs = *locals = ctx->regs;
 }
@@ -96,12 +101,12 @@ void zx_ir_typed_trap(void *memory, unsigned trap, unsigned line) {
 
 void zx_op_CLOSURE(Context *ctx, const uint32_t *a, uint32_t count) {
   assert(count == 2);
-  ctx->regs[a[0]] = (Value){6, a[1]};
-}
-
-void zx_op_STRING(Context *ctx, const uint32_t *a, uint32_t count) {
-  assert(count == 2 && a[1] == (ctx->variant ? 6u : 2u));
-  ctx->regs[a[0]] = (Value){3, 7};
+  static Heap closures[4];
+  assert(a[1] < 4);
+  Heap *heap = closures + a[1];
+  *heap = (Heap){.type = 6, .builtin = -1, .function = a[1]};
+  ctx->regs[a[0]] = (Value){6, 0};
+  memcpy(&ctx->regs[a[0]].number, &heap, sizeof heap);
 }
 
 void zx_op_ARGUMENT(Context *ctx, const uint32_t *a, uint32_t count) {
@@ -127,6 +132,10 @@ int main(int argc, char **argv) {
   expected_argument = variant ? 4 : 3;
   Value regs[8] = {0};
   Context context = {.regs = regs, .variant = variant == 3 ? 0 : variant};
+  /* Only the constant the dependency names holds the expected value. */
+  Value strings[7] = {{0}};
+  strings[context.variant ? 6 : 2] = (Value){3, 7};
+  context.native.strings = strings;
   int32_t result = zx_bodies[0](&context, regs, NULL, NULL, 0);
   double expected = (!strcmp(argv[2], "direct") || !strcmp(argv[2], "large-args"))
                         ? (variant == 2 ? 43 : 42)

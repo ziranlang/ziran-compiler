@@ -197,8 +197,13 @@ typedef enum {
   LUA_LIB_METHOD_FIXED,
   LUA_LIB_VALUES_FIXED,
   LUA_LIB_PACK,
-  LUA_LIB_CLOSURE,
   LUA_LIB_ASCII_FIELD,
+  LUA_LIB_RESULT,
+  LUA_LIB_TAIL_FIXED,
+  LUA_LIB_ASCII_STORE,
+  LUA_LIB_LENGTH,
+  LUA_LIB_RECORD,
+  LUA_LIB_METHOD_FOUND,
   LUA_LIB_COUNT
 } LuaEntry;
 
@@ -206,12 +211,12 @@ typedef enum {
    compile-time loader and the runtime chunk compiler resolve entries
    against this list. */
 #define LUA_LIBRARY_ENTRIES                                                            \
-  {                                                                                    \
-      "index",        "set_index", "arith",       "unary",       "compare",            \
-      "test",         "literal",   "select",      "call",        "call_keep",          \
-      "tail",         "method",    "method_keep", "method_tail", "table",              \
-      "values",       "concat",    "for_number",  "call_fixed",  "method_fixed",       \
-      "values_fixed", "pack",      "closure",     "ascii_field"}
+  {"index",        "set_index", "arith",       "unary",       "compare",               \
+   "test",         "literal",   "select",      "call",        "call_keep",             \
+   "tail",         "method",    "method_keep", "method_tail", "table",                 \
+   "values",       "concat",    "for_number",  "call_fixed",  "method_fixed",          \
+   "values_fixed", "pack",      "ascii_field", "result",      "tail_fixed",            \
+   "ascii_store",  "length",    "record",      "method_found"}
 
 /* Standard library families outside the semantics module, each its own
    ziran/lua source with an "open" export. A module links a family only
