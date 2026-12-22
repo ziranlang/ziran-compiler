@@ -475,6 +475,11 @@ zx_value __zxv_exotic_revoke(zx_value value);
  * before use. */
 zx_value __zxv_state_set(zx_value object, zx_value key, zx_value name, zx_value value);
 zx_value __zxv_state_get(zx_value value, zx_value key);
+/* text_hash gives the 32-bit FNV-1a hash of TEXT over its code points, and 0
+ * for the empty text. table_changes gives a number that grows with every write
+ * to a Map or Set, by anyone, so a copy of TABLE can tell whether it is current. */
+zx_value __zxv_text_hash(zx_value text);
+zx_value __zxv_table_changes(zx_value table);
 #define zxv_splice __zxv_splice
 #define zxv_range __zxv_range
 #define zxv_index __zxv_index
@@ -496,6 +501,8 @@ zx_value __zxv_state_get(zx_value value, zx_value key);
 #define zxv_exotic_revoke __zxv_exotic_revoke
 #define zxv_state_set __zxv_state_set
 #define zxv_state_get __zxv_state_get
+#define zxv_text_hash __zxv_text_hash
+#define zxv_table_changes __zxv_table_changes
 #define zxv_unit_data __zxv_unit_data
 
 #define zxv_frame_at __zxv_frame_at

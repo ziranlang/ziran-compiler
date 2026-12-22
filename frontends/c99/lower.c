@@ -973,6 +973,8 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"exotic_revoke", ZX_BUILTIN_EXOTIC_REVOKE},
                  {"state_set", ZX_BUILTIN_STATE_SET},
                  {"state_get", ZX_BUILTIN_STATE_GET},
+                 {"text_hash", ZX_BUILTIN_TEXT_HASH},
+                 {"table_changes", ZX_BUILTIN_TABLE_CHANGES},
                  {"frame_at", ZX_BUILTIN_FRAME_AT},
                  {"function_info", ZX_BUILTIN_FUNCTION_INFO},
                  {"function_lines", ZX_BUILTIN_FUNCTION_LINES},
@@ -1330,7 +1332,6 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"bounds", 1},
                     {"focus", 1},
                     {"focus_caret", 2},
-                    {"mapping", 2},
                     {"element", 3},
                     {"signal", 1},
                     {"binding", 1},
@@ -1368,6 +1369,8 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"exotic_revoke", 1},
                     {"state_set", 4},
                     {"state_get", 2},
+                    {"text_hash", 1},
+                    {"table_changes", 1},
                     {"userdata_class", 1},
                     {"frame_at", 2},
                     {"function_info", 1},
@@ -1525,8 +1528,6 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                   : !strcmp(op, "promise_info") ? ZX_BUILTIN_AWAITABLE_INFO
                                                 : ZX_BUILTIN_TASK_AWAITABLE;
     result = call_closure(e, TEMP(e, BUILTIN, id), &args);
-  } else if (!strcmp(op, "mapping")) {
-    result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_MAPPING), &args);
   } else if (!strcmp(op, "delay")) {
     result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_DELAY), &args);
   } else if (!strcmp(op, "async_get") || !strcmp(op, "async_run")) {
