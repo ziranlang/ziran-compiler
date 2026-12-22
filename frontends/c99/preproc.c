@@ -552,6 +552,8 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
   }
   for (size_t i = 0; i < m->body_count; i++) {
     CTok t = m->body[i];
+    t.line = name_token.line; /* Errors name the use, not the definition. */
+    t.file = name_token.file;
     if (t.kind == '#' && i + 1 < m->body_count) {
       /* Stringify: the parameter's spelling becomes one string token. */
       const char *param = m->body[i + 1].text;

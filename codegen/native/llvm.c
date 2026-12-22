@@ -1754,6 +1754,81 @@ static void typed_arithmetic(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   }
 }
 
+/* The host address a C address in a register names, as pointer %q. Memory that
+ * the program does not own faults, and the runtime reports that. */
+static void memory_pointer(Emitter *e, uint32_t reg, uint32_t pc) {
+  FILE *out = e->out;
+  address(out, pc, "a", reg);
+  fprintf(out,
+          "  %%ap%u = getelementptr %%Value, ptr %%a%u, i32 0, i32 1\n"
+          "  %%an%u = load double, ptr %%ap%u\n"
+          "  %%at%u = fptoui double %%an%u to i32\n"
+          "  %%wide%u = zext i32 %%at%u to i64\n"
+          "  %%mem%u = call ptr @zx_ir_typed_memory(ptr %%ctx)\n"
+          "  %%origin%u = load ptr, ptr %%mem%u\n"
+          "  %%q%u = getelementptr i8, ptr %%origin%u, i64 %%wide%u\n",
+          pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc);
+}
+
+/* Read C memory in place. Words are held as unsigned Numbers. */
+static void memory_load(Emitter *e, const ZxInstruction *op, uint32_t pc) {
+  static const char *const stored[] = {"i8",  "i8",    "i16",    "i16", "i32",
+                                       "i64", "float", "double", "i32"};
+  FILE *out = e->out;
+  uint32_t kind = op->args[1];
+  memory_pointer(e, op->args[2], pc);
+  fprintf(out, "  %%r%u = load %s, ptr %%q%u, align 1\n", pc, stored[kind], pc);
+  if (kind == ZX_LOAD_S8 || kind == ZX_LOAD_S16) {
+    fprintf(out,
+            "  %%w%u = sext %s %%r%u to i32\n"
+            "  %%n%u = uitofp i32 %%w%u to double\n",
+            pc, stored[kind], pc, pc, pc);
+  } else if (kind == ZX_LOAD_F32) {
+    fprintf(out, "  %%n%u = fpext float %%r%u to double\n", pc, pc);
+  } else if (kind != ZX_LOAD_I64 && kind != ZX_LOAD_F64) {
+    fprintf(out, "  %%n%u = uitofp %s %%r%u to double\n", pc, stored[kind], pc);
+  }
+  address(out, pc, "d", op->args[0]);
+  fprintf(out,
+          "  %%dp%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n"
+          "  store i32 %u, ptr %%d%u\n  store %s %%%c%u, ptr %%dp%u\n",
+          pc, pc, kind == ZX_LOAD_I64 ? ZX_WORD : ZX_NUMBER, pc,
+          kind == ZX_LOAD_I64 ? "i64" : "double",
+          kind == ZX_LOAD_I64 || kind == ZX_LOAD_F64 ? 'r' : 'n', pc, pc);
+  clear_fact(e, op->args[0]);
+  if (kind != ZX_LOAD_I64) {
+    e->facts[op->args[0]] = (RegFact){.known = 1, .tag = ZX_NUMBER};
+  }
+}
+
+/* Write C memory in place. A pointer fills eight bytes. */
+static void memory_store(Emitter *e, const ZxInstruction *op, uint32_t pc) {
+  static const char *const stored[] = {"i8",    "i16",    "i32", "i64",
+                                       "float", "double", "i64"};
+  FILE *out = e->out;
+  uint32_t kind = op->args[0];
+  memory_pointer(e, op->args[1], pc);
+  address(out, pc, "b", op->args[2]);
+  fprintf(out,
+          "  %%bp%u = getelementptr %%Value, ptr %%b%u, i32 0, i32 1\n"
+          "  %%x%u = load %s, ptr %%bp%u\n",
+          pc, pc, pc, kind == ZX_STORE_I64 ? "i64" : "double", pc);
+  if (kind == ZX_STORE_F32) {
+    fprintf(out, "  %%r%u = fptrunc double %%x%u to float\n", pc, pc);
+  } else if (kind != ZX_STORE_I64 && kind != ZX_STORE_F64) {
+    fprintf(out, "  %%w%u = fptoui double %%x%u to i32\n", pc, pc);
+    if (kind != ZX_STORE_I32) {
+      fprintf(out, "  %%r%u = %s i32 %%w%u to %s\n", pc,
+              kind == ZX_STORE_POINTER ? "zext" : "trunc", pc, stored[kind]);
+    }
+  }
+  fprintf(out, "  store %s %%%c%u, ptr %%q%u, align 1\n", stored[kind],
+          kind == ZX_STORE_I64 || kind == ZX_STORE_F64 ? 'x'
+          : kind == ZX_STORE_I32                       ? 'w'
+                                                       : 'r',
+          pc, pc);
+}
+
 /* A boolean condition selects its operand register directly; any other
    condition keeps zx_op_TYPED_SELECT and its general truth test. */
 static void typed_select_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
@@ -4797,6 +4872,23 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       break;
     case ZX_OP_TYPED:
       typed_arithmetic(&e, op, i);
+      break;
+    case ZX_OP_TYPED_LOAD:
+      flush_line(&e);
+      if (a[1] < ZX_LOAD_VALUE) {
+        memory_load(&e, op, i);
+      } else {
+        operation(&e, op);
+        clear_fact(&e, a[0]);
+      }
+      break;
+    case ZX_OP_TYPED_STORE:
+      flush_line(&e);
+      if (a[0] < ZX_STORE_VALUE) {
+        memory_store(&e, op, i);
+      } else {
+        operation(&e, op);
+      }
       break;
     case ZX_OP_TYPED_CONVERT:
       typed_convert_op(&e, op, i);

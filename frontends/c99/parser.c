@@ -52,6 +52,15 @@ static void expect(C99 *c, int k, const char *what) {
   }
 }
 
+/* A statement starts at its first token, not at the one read last. */
+static void begin_statement(C99 *c) {
+  CTok *t = peek(c);
+  if (t) {
+    c->line = t->line;
+    c->file = t->file;
+  }
+}
+
 static void *node_memory(C99 *c, size_t size) {
   return source_alloc(&c->frontend->arena, size);
 }
@@ -1885,6 +1894,7 @@ static int has_control_transfer(CStmt *s) {
 }
 
 static CStmt *statement(C99 *c) {
+  begin_statement(c);
   int k = kind(c);
   if (k == '{') {
     return compound_statement(c);
@@ -2060,6 +2070,7 @@ static CStmt *compound_statement(C99 *c) {
   while (kind(c) != '}' && kind(c) != C_TOK_END) {
     if (is_type_kind(c)) {
       /* Type keyword, storage class or typedef name: a declaration. */
+      begin_statement(c);
       CStmt *decl = new_stmt(c, CS_DECL);
       declaration(c, decl);
       if (decl->list) {
