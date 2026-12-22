@@ -724,6 +724,31 @@ static int make_runner(Driver *d, const char *name, const char *flags) {
   driver_argument(d, driver_path(d, build_directory(d), name));
   return driver_run_status(d);
 }
+
+static void prepare_host_file(Driver *d, const char *name, int current, int *discover) {
+  int status = current ? 0 : *discover ? make_runner(d, name, "-srq") : 1;
+  if (status == 1) {
+    if (*discover) {
+      native_environment(d);
+      *discover = 0;
+    }
+    status = make_runner(d, name, "-sr");
+  }
+  if (status) {
+    zx_error("make exited with status %d", status);
+  }
+}
+
+/* A windowless program loads its data store from beside the runner. */
+static const char *prepare_data(Driver *d, int *discover) {
+  const ZxProgram *program = &d->runtime->program;
+  if (program->view >= 0 || !driver_scalar_data(program)) {
+    return NULL;
+  }
+  const char *name = "zx-data.so";
+  prepare_host_file(d, name, 0, discover);
+  return driver_path(d, driver_path(d, d->root, build_directory(d)), name);
+}
 #endif
 
 static const char *prepare_runner(Driver *d, int *discover, HostProviders *providers) {
@@ -749,17 +774,7 @@ static const char *prepare_runner(Driver *d, int *discover, HostProviders *provi
   if (checked && unsetenv("ZIRAN_RUNNER_CHECKED")) {
     zx_error("cannot clear runner build status");
   }
-  int status = current ? 0 : *discover ? make_runner(d, name, "-srq") : 1;
-  if (status == 1) {
-    if (*discover) {
-      native_environment(d);
-      *discover = 0;
-    }
-    status = make_runner(d, name, "-sr");
-  }
-  if (status) {
-    zx_error("make exited with status %d", status);
-  }
+  prepare_host_file(d, name, current, discover);
 #endif
   const char *directory = driver_path(d, d->root, build_directory(d));
   const char *runner = driver_path(d, directory, name);
@@ -865,6 +880,9 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
   int discover = 1;
   HostProviders providers = {0};
   const char *runner = prepare_runner(d, &discover, &providers);
+#ifndef _WIN32
+  prepare_data(d, &discover);
+#endif
   ZxValue modules = prepare_providers(d, NULL, discover, providers);
 
 #ifdef _WIN32
@@ -974,6 +992,12 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   if (host_copy(runner, copy, 0) || host_executable(copy)) {
     zx_error("cannot package runner %s: %s", runner, strerror(errno));
   }
+#ifndef _WIN32
+  const char *data = prepare_data(d, &discover);
+  if (data && host_copy(data, driver_path(d, output, "zx-data.so"), 0)) {
+    zx_error("cannot package data provider %s: %s", data, strerror(errno));
+  }
+#endif
   const char *name = image_filename(d, input);
   const char *file = driver_path(d, output, name);
   write_bytes(file, image.data, image.length);

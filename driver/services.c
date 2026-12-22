@@ -624,6 +624,20 @@ static void record_unbound_service(ZxRuntime *r, HostProviders *providers,
   zx_method(r, providers->external_services, zx_utf8(r, "push"), &contract, 1);
 }
 
+/* Whether the program reads or writes the host's scalar data store. */
+int driver_scalar_data(const ZxProgram *p) {
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *function = &p->functions[i];
+    for (uint32_t j = 0; j < function->length; j++) {
+      const ZxInstruction *op = function->code + j;
+      if (op->op == ZX_OP_BUILTIN && (op->args[1] == 12 || op->args[1] == 13)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 static int services(Driver *d, const char *target, const char *output,
                     int append_sources, HostProviders *providers) {
   ZxProgram *p = &d->runtime->program;
@@ -647,18 +661,7 @@ static int services(Driver *d, const char *target, const char *output,
     if (compiler_ui_features(p) & COMPILER_UI_3D) {
       fputs("#define ZIRAN_APP_UI_3D 1\n", header);
     }
-    int scalar_data = 0;
-    for (uint32_t i = 0; i < p->function_count && !scalar_data; i++) {
-      const ZxFunction *function = &p->functions[i];
-      for (uint32_t j = 0; j < function->length; j++) {
-        const ZxInstruction *op = function->code + j;
-        if (op->op == ZX_OP_BUILTIN && (op->args[1] == 12 || op->args[1] == 13)) {
-          scalar_data = 1;
-          break;
-        }
-      }
-    }
-    if (scalar_data) {
+    if (driver_scalar_data(p)) {
       fputs("#define ZIRAN_APP_SCALAR_DATA 1\n", header);
     }
   }
