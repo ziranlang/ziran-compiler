@@ -1374,19 +1374,28 @@ static char *resolve_import(Frontend *f, const char *import, PackageImport kind,
   /* An entry with a dot or a slash names a file inside the package rather
      than a manifest entry: language importers reach a dependency's other
      sources by package name plus path, which stays inside that one package
-     and uses the checkout the lock and its links already declare. */
+     and uses its linked checkout or the source files the lock records. */
   if (entry && !package_component(entry, strlen(entry))) {
     if (kind != PACKAGE_SOURCE) {
       zx_error("package entry is not published: %s", import);
     }
-    if (!link) {
-      zx_error("package file %s resolves only against a linked checkout of %s", entry,
-               name);
-    }
     if (!package_subpath(entry)) {
       zx_error("invalid package file path: %s", import);
     }
-    char *found = host_realpath(package_path(arena, directory, entry));
+    if (!source) {
+      zx_error("%s is a file inside %s, which is installed as a compiled package; "
+               "lock it as source under [sources] in ziran.toml or run ziran link",
+               import, name);
+    }
+    const char *file = package_path(arena, directory, entry);
+    if (!link) {
+      ZxValue digest = package_field(r, package_field(r, record, "files"), entry);
+      if (digest.type != ZX_STRING) {
+        zx_error("%s has no file %s in ziran.lock", name, entry);
+      }
+      package_verify(file, package_string(r, arena, digest, "file SHA-256"));
+    }
+    char *found = host_realpath(file);
     if (!found) {
       zx_error("module or resource does not exist: %s", import);
     }
