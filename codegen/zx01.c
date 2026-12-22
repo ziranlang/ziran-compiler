@@ -2535,10 +2535,12 @@ static int clean_value(const CleanOp *op, uint32_t k) {
   }
 }
 
-/* Total, identity-free operations only. Retain boxing, conversions, checked
- * unboxing, integer division, memory, allocation, calls and all debug records. */
+/* Total, identity-free operations only. Retain conversions, checked unboxing,
+ * integer division, memory, allocation, calls and all debug records. A box that
+ * nothing reads goes too: one dynamic value keeps a function off the typed route. */
 static int clean_pure(const CleanOp *op) {
   switch (op->op) {
+  case ZX01_BOX:
   case ZX01_CONST:
   case ZX01_STRING:
   case ZX01_UNDEFINED:

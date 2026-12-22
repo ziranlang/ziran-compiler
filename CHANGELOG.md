@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Loops over plain numbers run up to 15 times faster in native code, and images carry no unused dynamic copies of numbers.
+- `RegExp` comes from `ziran/javascript/regexp`, in the parts a program uses. Searches with a literal run without an object, and `new RegExp` of a fixed text is a literal. A pattern that can match otherwise than in other engines gives a warning.
+- C modules lose `zxv_regexp`; they import `newRegExp` from `ziran/javascript/regexp.c`.
 - Python's `await` follows Python's rules: objects with `__await__` work, and other values raise a TypeError. `yield from` takes every iterator and gives its result.
 - Async generators no longer call `Promise.prototype.then`, which a program can replace.
 - Array patterns read the elements of an untouched array directly instead of through a result object for each.
