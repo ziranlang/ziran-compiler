@@ -5540,6 +5540,7 @@ int frontend_builtin(Node *n) {
                    {"Date", "UTC", FRONTEND_DATE_UTC},
                    {"Iterator", "from", FRONTEND_ITERATOR_FROM},
                    {"Iterator", "#open", ZX_BUILTIN_ITERATOR_OPEN},
+                   {"Iterator", "#call", ZX_BUILTIN_CALL_THIS},
                    {"Symbol", "for", ZX_BUILTIN_SYMBOL_FOR},
                    {"Symbol", "keyFor", ZX_BUILTIN_SYMBOL_KEY_FOR},
                    {"Promise", "all", FRONTEND_PROMISE_ALL},

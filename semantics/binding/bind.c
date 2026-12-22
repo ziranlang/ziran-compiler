@@ -87,6 +87,29 @@ static int prototype_method_name(const char *name) {
   return 0;
 }
 
+/* The Boolean, Symbol, BigInt or Object function used other than as a
+ * callee or a static member's base, so code can make wrapper objects with it
+ * or read the Symbol function's own properties. */
+static void note_prototype_escape(SourceModule *m, Node *n, Node *parent) {
+  Symbol *s = n->symbol ? frontend_resolve(n->symbol) : NULL;
+  if (!s || s->builtin == -1) {
+    return;
+  }
+  int symbol = !strcmp(s->name, "Symbol");
+  if (!symbol && strcmp(s->name, "Boolean") && strcmp(s->name, "BigInt") &&
+      strcmp(s->name, "Object")) {
+    return;
+  }
+  if (parent && ((parent->kind == N_GET && parent->a == n) ||
+                 (parent->kind == N_CALL && parent->a == n) ||
+                 (parent->kind == N_BINARY && parent->b == n &&
+                  !strcmp(parent->text, "instanceof")))) {
+    return;
+  }
+  m->escapes_wrappers = 1;
+  m->escapes_symbol |= symbol;
+}
+
 /* Prototype methods can be read through member expressions, destructuring,
  * membership tests and reflection. A successful numeric conversion can never
  * spell one of these property keys. */
@@ -182,8 +205,9 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     m->needs_javascript_promise = 1;
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "Iterator")) {
-    /* "#open" is the engine's own function, for generated code. */
-    m->needs_javascript_iterator |= !parent || !literal_member(parent, "#open");
+    /* "#open" and "#call" are the engine's own functions, for generated code. */
+    m->needs_javascript_iterator |= !parent || (!literal_member(parent, "#open") &&
+                                                !literal_member(parent, "#call"));
   } else if (resolved &&
              ((resolved->builtin == ZX_BUILTIN_BOOLEAN &&
                !strcmp(resolved->name, "Boolean")) ||
@@ -1778,6 +1802,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     }
     n->symbol = frontend_find(scope, n->text, 0);
     require_namespace(m, n->symbol, parent, outer);
+    note_prototype_escape(m, n, parent);
     if (n->symbol && n->symbol->declaration && n->symbol->declaration->kind == N_GET &&
         (n->symbol->declaration->flags & F_NAMESPACE)) {
       Node *receiver = n->symbol->declaration->a;

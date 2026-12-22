@@ -2336,12 +2336,13 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_promise,
                                  "javascript/promise");
     }
-    /* Only JavaScript and TypeScript reach these prototypes: Python and Java
-     * values have their own methods and conversions. Python's own runtime is
-     * written in JavaScript and calls and binds functions. */
+    /* Only JavaScript and TypeScript reach Object.prototype and
+     * Function.prototype: Python and Java values have their own methods and
+     * conversions, and Python's own runtime calls functions directly. That
+     * runtime does use the methods of big integers, which lowering keeps only
+     * where a site may reach them. */
     int prototypes = ecmascript_source(m);
-    int python = ends(m->source.path, ".py");
-    if (m->needs_javascript_primitive && (prototypes || python)) {
+    if (m->needs_javascript_primitive) {
       require_javascript_library(f, m, builtins, &m->javascript_primitive,
                                  "javascript/primitive");
     }
@@ -2351,7 +2352,7 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_object_prototype,
                                  "javascript/object-prototype");
     }
-    if (m->needs_javascript_function && (prototypes || python)) {
+    if (m->needs_javascript_function && prototypes) {
       require_javascript_library(f, m, builtins, &m->javascript_function,
                                  "javascript/function");
     }

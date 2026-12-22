@@ -823,13 +823,26 @@ static void note_member(Function *f, Node *member) {
 /* The installers of Object.prototype's methods, of Function.prototype's and
  * of the Boolean, Symbol and BigInt methods. Each is a range of the module's
  * start code that live code keeps where it may reach one of those methods. */
-enum { PROTOTYPE_OBJECT, PROTOTYPE_FUNCTION, PROTOTYPE_WRAPPER, PROTOTYPE_COUNT };
+/* PROTOTYPE_SYMBOL is the Symbol function's own properties, for code that
+ * reads that function as a value. */
+enum {
+  PROTOTYPE_OBJECT,
+  PROTOTYPE_FUNCTION,
+  PROTOTYPE_WRAPPER,
+  PROTOTYPE_SYMBOL,
+  PROTOTYPE_COUNT
+};
 
 static void demand_prototype(Function *f, int which) {
   SourceMethodRange *ranges = f->module->prototype_ranges;
   if (ranges && which < PROTOTYPE_COUNT && ranges[which].end > ranges[which].first) {
     demand_range(f, ranges[which], f->index);
   }
+}
+
+static int python_module(const SourceModule *module) {
+  const char *extension = strrchr(module->source.path, '.');
+  return extension && !strcmp(extension, ".py");
 }
 
 static int named_object(Type *type, const char *name) {
@@ -874,9 +887,8 @@ static void note_conversion(Function *f, Node *operand) {
   if (may_be_function(type)) {
     demand_prototype(f, PROTOTYPE_FUNCTION);
   }
-  if (may_be_wrapped(type) && frontend_kind(type) != ZX_BOOLEAN) {
-    demand_prototype(f, PROTOTYPE_WRAPPER);
-  }
+  /* A Boolean, Symbol or BigInt wrapper converts with the wrapper methods,
+   * but the code that makes one keeps them: see note_wrapper. */
 }
 
 static int one_of(const char *name, const char *const *names) {
@@ -901,7 +913,9 @@ static void note_prototype_member(Function *f, Node *receiver, const char *name)
     if (may_be_function(type)) {
       demand_prototype(f, PROTOTYPE_FUNCTION);
     }
-    if (may_be_wrapped(type)) {
+    /* Python reads attributes by computed name and must not find these
+     * methods: its own runtime calls them only by literal name. */
+    if (may_be_wrapped(type) && !python_module(f->module)) {
       demand_prototype(f, PROTOTYPE_WRAPPER);
     }
     return;
@@ -968,11 +982,34 @@ static int library_name(Node *n) {
   return frontend_builtin(n) >= 0 || (symbol && symbol->builtin != -1);
 }
 
+/* Code that may make a Boolean, Symbol or BigInt wrapper object keeps their
+ * methods, because a wrapper converts with them wherever it goes: their
+ * functions constructed, or Object called with such a value. A module where
+ * one of these functions escapes as a value keeps them as start code. */
+static void note_wrapper(Function *f, Node *call) {
+  Node *callee = call->a;
+  if (callee->kind != N_NAME || !library_name(callee)) {
+    return;
+  }
+  const char *name = callee->text;
+  Type *type = call->items && !strcmp(name, "Object")
+                   ? frontend_infer(f->frontend, call->items->scope, call->items)
+                   : NULL;
+  int wraps = type && (may_be_wrapped(type) || type->kind == TYPE_BIGINT ||
+                       type->kind == TYPE_SYMBOL || (call->items->flags & F_SPREAD));
+  if (wraps || ((call->flags & F_CONSTRUCT) &&
+                (!strcmp(name, "Boolean") || !strcmp(name, "Symbol") ||
+                 !strcmp(name, "BigInt")))) {
+    demand_prototype(f, PROTOTYPE_WRAPPER);
+  }
+}
+
 /* A method call, and the arguments that a builtin converts. */
 static void note_prototype_call(Function *f, Node *call) {
   if (!f->module->prototype_ranges || !call->a) {
     return;
   }
+  note_wrapper(f, call);
   if (call->a->kind == N_GET || call->a->kind == N_INDEX) {
     note_prototype_read(f, call->a);
   }
@@ -1062,7 +1099,12 @@ static void prototype_range(Function *f, SourceModule *module, int which,
   SourceMethodRange *range = &module->prototype_ranges[which];
   range->first = first;
   range->end = output(f)->length;
-  if (!module->reflects_prototypes) {
+  int escapes = (which == PROTOTYPE_WRAPPER && module->escapes_wrappers) ||
+                (which == PROTOTYPE_SYMBOL && module->escapes_symbol);
+  /* Python's own runtime reflects on Python values, which never expose
+   * these methods; it reaches them only by literal name. */
+  int reflects = module->reflects_prototypes && !python_module(module);
+  if (!reflects && !escapes) {
     demand_range(f, *range, UINT32_MAX);
   } else {
     range->end = range->first;
@@ -4907,6 +4949,21 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     TEMP(&f, CALL, function, booleans, symbols_proto, bigints, own, number, primitive,
          tag);
     prototype_range(&f, module, PROTOTYPE_WRAPPER, first);
+    first = output(&f)->length;
+    Symbol *statics = frontend_find(library->scope, "installSymbolStatics", 0);
+    if (!statics) {
+      source_error(&module->source, 0,
+                   "ECMAScript primitive adapter has no Symbol installer");
+    }
+    uint32_t install_statics = TEMP(&f, GLOBAL_GET, library->index, statics->slot);
+    uint32_t symbol = TEMP(&f, BUILTIN, ZX_BUILTIN_SYMBOL);
+    uint32_t descriptor = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
+    uint32_t well_known = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t symbol_for = TEMP(&f, BUILTIN, ZX_BUILTIN_SYMBOL_FOR);
+    uint32_t key_for = TEMP(&f, BUILTIN, ZX_BUILTIN_SYMBOL_KEY_FOR);
+    TEMP(&f, CALL, install_statics, symbol, descriptor, well_known, symbol_for,
+         key_for);
+    prototype_range(&f, module, PROTOTYPE_SYMBOL, first);
   }
   if (module->javascript_object_prototype) {
     uint32_t first = output(&f)->length;
