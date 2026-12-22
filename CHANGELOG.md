@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `Array.fromAsync` and both disposable stacks come from `ziran/javascript`, linked only when a program uses them.
 - C modules can make and settle awaitables and queue jobs: `zxv_awaitable_*`, `zxv_job_enqueue` and `zxv_task_finish`.
 - Python `except Exception` catches errors thrown by packages.
 - Python floats reach every function, method and callback of a package as plain numbers.

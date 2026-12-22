@@ -2205,6 +2205,18 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_promise,
                                  "javascript/promise");
     }
+    if (m->needs_javascript_array_async) {
+      require_javascript_library(f, m, builtins, &m->javascript_array_async,
+                                 "javascript/array-async");
+    }
+    if (m->needs_javascript_disposable) {
+      require_javascript_library(f, m, builtins, &m->javascript_disposable,
+                                 "javascript/disposable");
+    }
+    if (m->needs_javascript_async_disposable) {
+      require_javascript_library(f, m, builtins, &m->javascript_async_disposable,
+                                 "javascript/async-disposable");
+    }
     if (m->index < 0) {
       append_module(f, m);
     }

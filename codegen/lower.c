@@ -539,14 +539,39 @@ static int runs_no_code(Node *n) {
   }
 }
 
-/* An export of the module that gives awaitables ECMAScript's promise behavior. */
-static uint32_t promise_export(Function *f, const char *name) {
-  SourceModule *library = f->module->javascript_promise;
+/* A function that one of the ECMAScript C modules exports. */
+static uint32_t library_export(Function *f, SourceModule *library, const char *name) {
   Symbol *symbol = frontend_find(library->scope, name, 0);
   if (!symbol) {
-    source_error(&f->module->source, 0, "ECMAScript Promise adapter has no '%s'", name);
+    source_error(&f->module->source, 0, "ECMAScript adapter has no '%s'", name);
   }
   return TEMP(f, GLOBAL_GET, library->index, symbol->slot);
+}
+
+/* An export of the module that gives awaitables ECMAScript's promise behavior. */
+static uint32_t promise_export(Function *f, const char *name) {
+  return library_export(f, f->module->javascript_promise, name);
+}
+
+static void install_disposable(Function *f, SourceModule *library, int async) {
+  uint32_t install = library_export(
+      f, library, async ? "installAsyncDisposable" : "installDisposable");
+  uint32_t wrap = TEMP(f, BUILTIN, ZX_BUILTIN_FUNCTION_WRAP);
+  uint32_t construct = TEMP(f, BUILTIN, ZX_BUILTIN_CONSTRUCT);
+  uint32_t weak = TEMP(f, BUILTIN, ZX_BUILTIN_WEAK_MAP), empty = TEMP(f, ARRAY);
+  uint32_t map = TEMP(f, CALL, construct, weak, empty, weak);
+  uint32_t reference = TEMP(f, BUILTIN, ZX_BUILTIN_REFERENCE_ERROR);
+  uint32_t suppressed = TEMP(f, BUILTIN, ZX_BUILTIN_SUPPRESSED_ERROR);
+  uint32_t symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+  uint32_t tag = TEMP(f, CALL, symbols, string(f, "toStringTag"));
+  uint32_t dispose = TEMP(f, CALL, symbols, string(f, "dispose"));
+  if (async) {
+    uint32_t later = TEMP(f, CALL, symbols, string(f, "asyncDispose"));
+    TEMP(f, CALL, install, wrap, map, reference, suppressed, tag, dispose, later,
+         promise_export(f, "adopt"));
+  } else {
+    TEMP(f, CALL, install, wrap, map, reference, suppressed, tag, dispose);
+  }
 }
 
 /* Evaluating the expression always gives a primitive, whatever its operands
@@ -2440,12 +2465,23 @@ static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
   return close_child(f, &child, n);
 }
 
-/* TypeScript reaches Promise's static methods through its constructor too. */
+/* TypeScript reaches these static methods through their constructor too. */
 static int promise_static(Function *f, int id) {
+  if (id == ZX_BUILTIN_ARRAY_FROM_ASYNC) {
+    return f->module->javascript_array_async != NULL;
+  }
   return f->module->javascript_promise &&
          ((id >= ZX_BUILTIN_PROMISE_RESOLVE &&
            id <= ZX_BUILTIN_PROMISE_WITH_RESOLVERS) ||
           (id >= ZX_BUILTIN_PROMISE_ALL && id <= ZX_BUILTIN_PROMISE_TRY));
+}
+
+/* The constructor is a C module's, not the engine's. */
+static int module_constructor(Function *f, int id) {
+  return (id == ZX_BUILTIN_PROMISE && f->module->javascript_promise) ||
+         (id == ZX_BUILTIN_DISPOSABLE_STACK && f->module->javascript_disposable) ||
+         (id == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK &&
+          f->module->javascript_async_disposable);
 }
 
 static int replaceable_static_method(Node *member, int id) {
@@ -2472,6 +2508,16 @@ static uint32_t expression(Function *f, Node *n) {
   if (built == ZX_BUILTIN_PROMISE) {
     uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
     return TEMP(f, CALL, get, string(f, "PromiseConstructor"));
+  }
+  if (built == ZX_BUILTIN_DISPOSABLE_STACK && f->module->javascript_disposable) {
+    return TEMP(f, CALL,
+                library_export(f, f->module->javascript_disposable, "getDisposable"));
+  }
+  if (built == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK &&
+      f->module->javascript_async_disposable) {
+    return TEMP(f, CALL,
+                library_export(f, f->module->javascript_async_disposable,
+                               "getAsyncDisposable"));
   }
   if (built == FRONTEND_PROXY) {
     SourceModule *library = f->module->javascript_proxy;
@@ -2500,8 +2546,7 @@ static uint32_t expression(Function *f, Node *n) {
     uint32_t get = TEMP(f, BUILTIN, built), key = string(f, n->text);
     return TEMP(f, CALL, get, key);
   }
-  if (built == ZX_BUILTIN_PROTOTYPE && f->module->javascript_promise &&
-      frontend_builtin(n->a) == ZX_BUILTIN_PROMISE) {
+  if (built == ZX_BUILTIN_PROTOTYPE && module_constructor(f, frontend_builtin(n->a))) {
     return TEMP(f, GET, expression(f, n->a), string(f, "prototype"));
   }
   if (built == ZX_BUILTIN_PROTOTYPE) {
@@ -3107,7 +3152,6 @@ static uint32_t expression(Function *f, Node *n) {
       if (!frontend_javascript(f->module) &&
           ((id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
            id == ZX_BUILTIN_ARRAY || id == ZX_BUILTIN_DATE || id == ZX_BUILTIN_REGEXP ||
-           disposable ||
            (id == ZX_BUILTIN_PROMISE && !f->module->javascript_promise))) {
         uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_GET_PROTOTYPE_OF);
         uint32_t expected = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
@@ -3117,7 +3161,7 @@ static uint32_t expression(Function *f, Node *n) {
       }
       uint32_t constructor = expression(f, n->b);
       int view_op;
-      if (frontend_javascript(f->module) || id == ZX_BUILTIN_PROMISE ||
+      if (frontend_javascript(f->module) || id == ZX_BUILTIN_PROMISE || disposable ||
           frontend_has_instance_method(n->b->type) ||
           (owner && frontend_view_call(n->b, &view_op))) {
         /* InstanceofOperator invokes the actual symbol method with the
@@ -4244,6 +4288,25 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t prototype = TEMP(&f, CALL, promise_export(&f, "installPromise"), wrap, own,
                               aggregate, species, iterator, tag);
     TEMP(&f, CALL, TEMP(&f, BUILTIN, ZX_BUILTIN_AWAITABLE_PARENT), prototype);
+  }
+  if (module->javascript_array_async) {
+    uint32_t install =
+        library_export(&f, module->javascript_array_async, "installFromAsync");
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t get = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+    uint32_t array = TEMP(&f, GET, TEMP(&f, CALL, get, string(&f, "Array")),
+                          string(&f, "constructor"));
+    uint32_t iterator = TEMP(&f, CALL, symbols, string(&f, "iterator"));
+    uint32_t later = TEMP(&f, CALL, symbols, string(&f, "asyncIterator"));
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    TEMP(&f, CALL, install, array, promise_export(&f, "adopt"), iterator, later,
+         primitive);
+  }
+  if (module->javascript_disposable) {
+    install_disposable(&f, module->javascript_disposable, 0);
+  }
+  if (module->javascript_async_disposable) {
+    install_disposable(&f, module->javascript_async_disposable, 1);
   }
   if (module->javascript_console) {
     SourceModule *library = module->javascript_console;

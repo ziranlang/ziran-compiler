@@ -102,6 +102,10 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "Promise")) {
     m->needs_javascript_promise = 1;
+  } else if (resolved && resolved->builtin == ZX_BUILTIN_DISPOSABLE_STACK) {
+    m->needs_javascript_disposable = 1;
+  } else if (resolved && resolved->builtin == ZX_BUILTIN_ASYNC_DISPOSABLE_STACK) {
+    m->needs_javascript_promise = m->needs_javascript_async_disposable = 1;
   }
 }
 
@@ -125,9 +129,9 @@ static int uses_promises(Node *n) {
 }
 
 /* The intrinsic property still resolves through the global binding. A local
- * name must not shadow globalThis.Math, Object, Reflect, Proxy or Promise,
- * and a local globalThis must not select the compatibility module. Resolve before
- * web-script name rewriting.
+ * name must not shadow globalThis.Math, Object, Reflect, Proxy, Promise or the
+ * disposable stacks, and a local globalThis must not select the compatibility
+ * module. Resolve before web-script name rewriting.
  */
 static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n,
                                  Node *parent, Node *outer) {
@@ -144,7 +148,8 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
       strcmp(global->name, "globalThis") || !key ||
       (strcmp(key, "Math") && strcmp(key, "Object") && strcmp(key, "JSON") &&
        strcmp(key, "console") && strcmp(key, "Reflect") && strcmp(key, "Proxy") &&
-       strcmp(key, "Promise"))) {
+       strcmp(key, "Promise") && strcmp(key, "DisposableStack") &&
+       strcmp(key, "AsyncDisposableStack"))) {
     return 0;
   }
   n->kind = N_NAME;
@@ -1435,6 +1440,11 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     scope = frontend_field_scope(f, scope, n);
   }
   n->scope = scope;
+  /* A string can name the member too, as in "fromAsync" in Array. */
+  if (literal_member(n, "fromAsync") ||
+      (n->kind == N_STRING && !strcmp(n->text, "fromAsync"))) {
+    m->needs_javascript_promise = m->needs_javascript_array_async = 1;
+  }
   if (uses_promises(n)) {
     m->needs_javascript_promise = 1;
   }
@@ -1646,6 +1656,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
                              ? "DisposableStack"
                              : "AsyncDisposableStack";
       n->symbol = frontend_find(f->builtins, name, 0);
+      require_namespace(m, n->symbol, parent, outer);
       return;
     }
     n->symbol = frontend_find(scope, n->text, 0);
