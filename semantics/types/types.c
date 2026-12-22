@@ -5099,7 +5099,8 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     return symbol_type(f);
   case ZX_BUILTIN_SYMBOL_KEY_FOR:
     return frontend_union(f, frontend_primitive(f, ZX_STRING), frontend_undefined(f));
-  case ZX_BUILTIN_ITERATOR_FROM: {
+  case FRONTEND_ITERATOR_FROM:
+  case ZX_BUILTIN_ITERATOR_OPEN: {
     Type *source = args ? frontend_infer(f, scope, args) : NULL;
     Type *item = source ? frontend_from_element(f, source) : NULL;
     return frontend_iterator(f, item ? item : frontend_primitive(f, TYPE_UNKNOWN));
@@ -5533,7 +5534,8 @@ int frontend_builtin(Node *n) {
                    {"Array", "fromAsync", FRONTEND_ARRAY_FROM_ASYNC},
                    {"Date", "parse", ZX_BUILTIN_DATE_PARSE},
                    {"Date", "UTC", ZX_BUILTIN_DATE_UTC},
-                   {"Iterator", "from", ZX_BUILTIN_ITERATOR_FROM},
+                   {"Iterator", "from", FRONTEND_ITERATOR_FROM},
+                   {"Iterator", "#open", ZX_BUILTIN_ITERATOR_OPEN},
                    {"Symbol", "for", ZX_BUILTIN_SYMBOL_FOR},
                    {"Symbol", "keyFor", ZX_BUILTIN_SYMBOL_KEY_FOR},
                    {"Promise", "all", FRONTEND_PROMISE_ALL},

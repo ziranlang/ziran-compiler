@@ -510,6 +510,23 @@ static uint32_t promise_export(Function *f, const char *name) {
   return library_export(f, f->module->javascript_promise, name);
 }
 
+static void install_iterator(Function *f, SourceModule *library) {
+  uint32_t prototype =
+      TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE), string(f, "Iterator"));
+  uint32_t symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+  uint32_t iterator = TEMP(f, CALL, symbols, string(f, "iterator"));
+  uint32_t tag = TEMP(f, CALL, symbols, string(f, "toStringTag"));
+  uint32_t primitive = TEMP(f, CALL, symbols, string(f, "toPrimitive"));
+  uint32_t dispose = TEMP(f, CALL, symbols, string(f, "dispose"));
+  uint32_t keys = TEMP(f, ARRAY, iterator, tag, primitive, dispose);
+  uint32_t weak = TEMP(f, BUILTIN, ZX_BUILTIN_WEAK_MAP), empty = TEMP(f, ARRAY);
+  uint32_t map =
+      TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_CONSTRUCT), weak, empty, weak);
+  TEMP(f, CALL, library_export(f, library, "installIterator"), prototype,
+       TEMP(f, BUILTIN, ZX_BUILTIN_FUNCTION_WRAP),
+       TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR), map, keys);
+}
+
 static void install_disposable(Function *f, SourceModule *library, int async) {
   uint32_t install = library_export(
       f, library, async ? "installAsyncDisposable" : "installDisposable");
@@ -524,8 +541,10 @@ static void install_disposable(Function *f, SourceModule *library, int async) {
   uint32_t dispose = TEMP(f, CALL, symbols, string(f, "dispose"));
   if (async) {
     uint32_t later = TEMP(f, CALL, symbols, string(f, "asyncDispose"));
+    uint32_t prototype = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+    uint32_t iterator = TEMP(f, CALL, prototype, string(f, "AsyncIterator"));
     TEMP(f, CALL, install, wrap, map, reference, suppressed, tag, dispose, later,
-         promise_export(f, "adopt"));
+         promise_export(f, "adopt"), iterator);
   } else {
     TEMP(f, CALL, install, wrap, map, reference, suppressed, tag, dispose);
   }
@@ -1475,7 +1494,7 @@ static void bind_items(Function *f, Node *p, uint32_t value, BindMode mode) {
   int iterate = !protocol && p->kind == N_ARRAY && last && (last->flags & F_REST);
   uint32_t iterator = 0, next = 0, active = 0;
   if (iterate) {
-    uint32_t from = TEMP(f, BUILTIN, ZX_BUILTIN_ITERATOR_FROM);
+    uint32_t from = TEMP(f, BUILTIN, ZX_BUILTIN_ITERATOR_OPEN);
     iterator = TEMP(f, CALL, from, list_value(f, value));
     next = TEMP(f, GET, iterator, string(f, "next"));
     active = TEMP(f, BOOLEAN, 1);
@@ -1505,9 +1524,8 @@ static void bind_items(Function *f, Node *p, uint32_t value, BindMode mode) {
       item = b->flags & F_REST ? temporary(f, ZX_OP_ARRAY, NULL, 0) : undefined(f);
       uint32_t exhausted = EMIT(f, BRANCH, active, 0);
       if (b->flags & F_REST) {
-        uint32_t from = TEMP(f, BUILTIN, ZX_BUILTIN_ARRAY_FROM);
-        uint32_t remaining = TEMP(f, CALL, from, iterator);
-        EMIT(f, MOVE, item, remaining);
+        uint32_t remaining[] = {iterator, TEMP(f, BOOLEAN, 1)};
+        EMIT(f, MOVE, item, temporary(f, ZX_OP_SPREAD_ARRAY, remaining, 2));
         EMIT(f, MOVE, active, TEMP(f, BOOLEAN, 0));
       } else {
         uint32_t record = iterator_call(f, iterator, next, 0);
@@ -2446,7 +2464,8 @@ static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
 
 /* Functions of C modules, which both languages read from their constructor. */
 static int promise_static(int id) {
-  return id >= FRONTEND_PROMISE_RESOLVE && id <= FRONTEND_ARRAY_FROM_ASYNC;
+  return (id >= FRONTEND_PROMISE_RESOLVE && id <= FRONTEND_ARRAY_FROM_ASYNC) ||
+         id == FRONTEND_ITERATOR_FROM;
 }
 
 /* The constructor is a C module's, not the engine's. */
@@ -2610,14 +2629,14 @@ static uint32_t expression(Function *f, Node *n) {
       }
       return TEMP(f, CALL, TEMP(f, GLOBAL_GET, library->index, getter->slot));
     }
-    if (s && s->builtin == -2 &&
-        (!strcmp(s->name, "Iterator") || !strcmp(s->name, "ShadowRealm"))) {
-      /* Shared named intrinsics also back constructor.prototype references. */
+    if (s && s->builtin == -2 && !strcmp(s->name, "Iterator")) {
+      return TEMP(f, CALL,
+                  library_export(f, f->module->javascript_iterator, "getIterator"));
+    }
+    if (s && s->builtin == -2 && !strcmp(s->name, "ShadowRealm")) {
+      /* A shared named intrinsic also backs constructor.prototype references. */
       uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-      return TEMP(f, CALL, get,
-                  string(f, !strcmp(s->name, "Iterator")      ? "IteratorConstructor"
-                            : !strcmp(s->name, "ShadowRealm") ? "ShadowRealmConstructor"
-                                                              : s->name));
+      return TEMP(f, CALL, get, string(f, "ShadowRealmConstructor"));
     }
     int view_op;
     if (s &&
@@ -3099,12 +3118,9 @@ static uint32_t expression(Function *f, Node *n) {
       uint32_t value = expression(f, n->a);
       int id = frontend_builtin(n->b);
       Symbol *owner = n->b->kind == N_NAME ? frontend_resolve(n->b->symbol) : NULL;
-      int disposable =
-          id == FRONTEND_DISPOSABLE_STACK || id == FRONTEND_ASYNC_DISPOSABLE_STACK;
-      if (owner && owner->builtin == -2 && !strcmp(owner->name, "Iterator")) {
-        uint32_t check = TEMP(f, BUILTIN, ZX_BUILTIN_IS_ITERATOR);
-        return TEMP(f, CALL, check, value);
-      }
+      int library = id == FRONTEND_DISPOSABLE_STACK ||
+                    id == FRONTEND_ASYNC_DISPOSABLE_STACK ||
+                    (owner && owner->builtin == -2 && !strcmp(owner->name, "Iterator"));
       if (id == ZX_BUILTIN_BOOLEAN || id == ZX_BUILTIN_NUMBER || id == 2) {
         uint32_t check = TEMP(f, BUILTIN, ZX_BUILTIN_BOXED_IS);
         return TEMP(f, CALL, check, value, number(f, id));
@@ -3127,7 +3143,7 @@ static uint32_t expression(Function *f, Node *n) {
       }
       uint32_t constructor = expression(f, n->b);
       int view_op;
-      if (frontend_javascript(f->module) || id == FRONTEND_PROMISE || disposable ||
+      if (frontend_javascript(f->module) || id == FRONTEND_PROMISE || library ||
           frontend_has_instance_method(n->b->type) ||
           (owner && frontend_view_call(n->b, &view_op))) {
         /* InstanceofOperator invokes the actual symbol method with the
@@ -3816,7 +3832,7 @@ static void statement(Function *f, Node *n, int global) {
         sync = source_alloc(&f->frontend->arena, sizeof *sync);
         EMIT(f, LOCAL_NEW, local(f, sync), missing);
         uint32_t async = EMIT(f, BRANCH, missing, 0);
-        uint32_t from = TEMP(f, BUILTIN, ZX_BUILTIN_ITERATOR_FROM);
+        uint32_t from = TEMP(f, BUILTIN, ZX_BUILTIN_ITERATOR_OPEN);
         iterator = TEMP(f, CALL, from, collection);
         uint32_t ready = EMIT(f, JUMP, 0);
         output(f)->code[async].args[1] = output(f)->length;
@@ -3824,7 +3840,7 @@ static void statement(Function *f, Node *n, int global) {
         output(f)->code[ready].args[0] = output(f)->length;
       } else if (!(n->flags & F_ASYNC) &&
                  (!source->name || strcmp(source->name, "Generator"))) {
-        uint32_t from = TEMP(f, BUILTIN, ZX_BUILTIN_ITERATOR_FROM);
+        uint32_t from = TEMP(f, BUILTIN, ZX_BUILTIN_ITERATOR_OPEN);
         iterator = TEMP(f, CALL, from, collection);
       }
       f->loop = loop.parent;
@@ -4270,6 +4286,9 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
     TEMP(&f, CALL, install, array, promise_export(&f, "adopt"), iterator, later,
          primitive);
+  }
+  if (module->javascript_iterator) {
+    install_iterator(&f, module->javascript_iterator);
   }
   if (module->javascript_disposable) {
     install_disposable(&f, module->javascript_disposable, 0);

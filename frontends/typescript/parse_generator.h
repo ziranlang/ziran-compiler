@@ -322,7 +322,7 @@ static int gen_delegate(Generator *g, Node *value, int next, GeneratorFlow flow)
     branch->b = gen_block(g, select);
     branch->c = gen_missing(g, gen_get(g, "#delegate", "next"),
                             gen_assign(g, "#delegate",
-                                       gen_call(g, gen_get(g, "Iterator", "from"),
+                                       gen_call(g, gen_get(g, "Iterator", "#open"),
                                                 gen_name(g, "#delegate"))));
     select = branch;
   }
@@ -810,7 +810,7 @@ static int gen_for_of(Generator *g, Node *n, int next, GeneratorFlow flow) {
   branch->c = gen_block(g, gen_jump(g, body));
   gen_case(g, loop, step, flow.handler);
   Node *open =
-      gen_assign(g, iterator, gen_call(g, gen_get(g, "Iterator", "from"), n->b));
+      gen_assign(g, iterator, gen_call(g, gen_get(g, "Iterator", "#open"), n->b));
   open->next = gen_assign(g, advance, gen_get(g, iterator, "next"));
   open->next->next = gen_jump(g, loop);
   return gen_state(g, open, flow.handler);

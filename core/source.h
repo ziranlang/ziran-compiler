@@ -356,6 +356,9 @@ struct Type {
   int assertion;
 };
 
+/* What a program does with iterators; ziran/javascript/iterator is linked for both. */
+enum { ITERATORS_KEPT = 1, ITERATOR_METHODS = 2 };
+
 enum ScriptEntry { SCRIPT_DEPENDENCY, SCRIPT_IMPORT, SCRIPT_HANDLER, SCRIPT_TAG };
 
 typedef struct ModuleImport {
@@ -396,6 +399,9 @@ struct SourceModule {
   int needs_javascript_promise;
   int needs_javascript_array_async; /* Array.fromAsync */
   int needs_javascript_disposable, needs_javascript_async_disposable;
+  int needs_javascript_iterator;
+  unsigned iterators; /* ITERATORS_KEPT and ITERATOR_METHODS */
+  Node *iterated;     /* The operand whose reader binding just reached. */
   // Browser scripts publish a callable body. Normal VM initialization only
   // installs that closure, so pages can share imports without starting each other.
   int script, classic, inline_script;
@@ -423,6 +429,7 @@ struct SourceModule {
   SourceModule *javascript_promise; /* Also gives awaitables their members. */
   SourceModule *javascript_array_async;
   SourceModule *javascript_disposable, *javascript_async_disposable;
+  SourceModule *javascript_iterator;
   SourceModule *next;
   uint32_t *line_blocks; /* Source lines at fixed byte intervals during lowering. */
 };
@@ -489,6 +496,7 @@ struct Frontend {
   struct ClassIndexResolution *class_indexes;
   struct ReturnInference *inferring_returns;
   SourceModule *modules, *tail, *entry;
+  unsigned iterators; /* The flags of every module bound so far. */
   char *entry_dir;
   SourceAsset *assets;
   struct FrontendStringPool *string_pool;
