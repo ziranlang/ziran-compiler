@@ -144,6 +144,9 @@ static int named_in(const char *name, const char *list) {
 
 static unsigned expression_kinds(SourceModule *m, Node *n);
 static int record_member(SourceModule *m, Node *n, unsigned *kinds);
+static int array_elements(SourceModule *m, Node *n, unsigned *elements);
+static int arrow_callback(Node *function, int most);
+static unsigned callback_result(SourceModule *m, Node *function);
 
 /* The function that a name always means, or NULL. */
 static Node *named_function(Symbol *symbol) {
@@ -234,6 +237,34 @@ static unsigned call_kinds(SourceModule *m, Node *n) {
                " toExponential toFixed toLocaleString toPrecision toString ")) {
     return K_STRING;
   }
+  unsigned elements;
+  if (array_elements(m, callee->a, &elements)) {
+    const char *name = callee->text;
+    if (named_in(name, " indexOf lastIndexOf findIndex findLastIndex push unshift ")) {
+      return K_NUMBER;
+    }
+    if (named_in(name, " includes some every ")) {
+      return K_BOOL;
+    }
+    if (named_in(name, " join toString ")) {
+      return K_STRING;
+    }
+    if (named_in(name, " at find findLast pop shift ")) {
+      return elements | K_NOTHING;
+    }
+    if (!strcmp(name, "forEach")) {
+      return K_NOTHING;
+    }
+    if (named_in(name, " map filter slice sort reverse toSorted toReversed fill "
+                       "copyWithin splice concat ")) {
+      return K_OTHER;
+    }
+    Node *function = n->items ? frontend_reference(n->items) : NULL;
+    if (named_in(name, " reduce reduceRight ") && arrow_callback(function, 3)) {
+      return callback_result(m, function) |
+             (n->items->next ? expression_kinds(m, n->items->next) : elements);
+    }
+  }
   return K_ALL;
 }
 
@@ -244,7 +275,9 @@ static int length_read(SourceModule *m, Node *n) {
       (n->flags & F_OPTIONAL)) {
     return 0;
   }
-  if ((expression_kinds(m, n->a) & ~K_NOTHING) == K_STRING) {
+  unsigned elements;
+  if ((expression_kinds(m, n->a) & ~K_NOTHING) == K_STRING ||
+      array_elements(m, n->a, &elements)) {
     return 1;
   }
   Type *owner = frontend_javascript(m) ? NULL : n->a->type;
@@ -261,6 +294,25 @@ static unsigned operand_kinds(SourceModule *m, Node *owner, Node *n) {
                  !signal_value(target)
              ? declared_kinds(m, n->type)
              : expression_kinds(m, n);
+}
+
+/* A variable that always holds a typed array of numbers. */
+static int numeric_array(SourceModule *m, Node *n) {
+  n = frontend_reference(n);
+  Symbol *symbol = n->kind == N_NAME ? frontend_resolve(n->symbol) : NULL;
+  Node *bind = symbol && !symbol->written && !m->script ? symbol->declaration : NULL;
+  if (!bind || bind->kind != N_BIND || (bind->flags & F_VAR) || !bind->b) {
+    return 0;
+  }
+  Node *made = frontend_reference(bind->b);
+  Node *type = made->kind == N_CALL && (made->flags & F_CONSTRUCT) ? made->a : NULL;
+  Symbol *constructor =
+      type && type->kind == N_NAME ? frontend_resolve(type->symbol) : NULL;
+  return constructor && constructor->builtin == -2 &&
+         named_in(constructor->name,
+                  " Int8Array Uint8Array Uint8ClampedArray Int16Array "
+                  "Uint16Array Int32Array Uint32Array Float32Array "
+                  "Float64Array ");
 }
 
 static unsigned uncapped_kinds(SourceModule *m, Node *n) {
@@ -308,6 +360,16 @@ static unsigned uncapped_kinds(SourceModule *m, Node *n) {
     unsigned member;
     if (record_member(m, n, &member)) {
       return member;
+    }
+    /* An element, or nothing past the end. */
+    if (n->kind == N_INDEX && !(n->flags & F_OPTIONAL) &&
+        !(expression_kinds(m, n->b) & ~(unsigned)K_NUMBER)) {
+      if (array_elements(m, n->a, &member)) {
+        return member | K_NOTHING;
+      }
+      if (numeric_array(m, n->a)) {
+        return K_NUMBER | K_NOTHING;
+      }
     }
     /* The read checks a declared number or boolean. */
     Type *type = frontend_javascript(m) ? NULL : declared_member(n);
@@ -543,6 +605,8 @@ typedef struct {
   Symbol *named;    /* The variable whose initializer comes next. */
   Symbol *function; /* The enclosing function, when its name always means it. */
   struct KindRecord *records;
+  struct KindArray *arrays;
+  Node *callback; /* The arrow callback whose parameters an array method gives. */
   int changed;
   unsigned rules;
 } KindScan;
@@ -927,6 +991,386 @@ static void update_records(KindScan *scan) {
   }
 }
 
+/* An array that a variable always holds: a literal or a new array made from a
+ * known one. The program may read its length and elements, add known values,
+ * reorder it and pass it to array methods whose arrow callbacks cannot reach
+ * it. Any other use, a key that may not be a number, a non-arrow callback or a
+ * callback with the array parameter makes its elements values of any kind. */
+typedef struct KindValue {
+  SourceModule *module;
+  Node *value;
+  struct KindValue *next;
+} KindValue;
+
+typedef struct KindArray {
+  SourceModule *module;
+  Node *initializer;
+  KindValue *writes; /* Values stored or added. */
+  KindValue *keys;   /* Element keys, which must be numbers. */
+  unsigned elements; /* What its elements hold so far. */
+  int refuted, holes;
+  struct KindArray *next;
+} KindArray;
+
+/* How many parameters an arrow callback of the method may have without the
+ * array: element and index, two elements, or the sum, element and index. */
+static int callback_parameters(const char *name) {
+  return named_in(name, " every filter find findIndex findLast findLastIndex forEach "
+                        "map some sort toSorted ")
+             ? 2
+         : named_in(name, " reduce reduceRight ") ? 3
+                                                  : 0;
+}
+
+/* An arrow function with at most MOST named parameters and no rest. */
+static int arrow_callback(Node *function, int most) {
+  if (!function || function->kind != N_FUNCTION || !(function->flags & F_ARROW) ||
+      (function->flags & (F_ASYNC | F_GENERATOR))) {
+    return 0;
+  }
+  int count = 0;
+  for (Node *p = function->items; p; p = p->next) {
+    if ((p->flags & F_REST) || !p->a || p->a->kind != N_NAME || ++count > most) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static void return_kinds(SourceModule *m, Node *n, unsigned *kinds) {
+  if (n->kind == N_FUNCTION) {
+    return;
+  }
+  if (n->kind == N_RETURN) {
+    *kinds |= n->a ? expression_kinds(m, n->a) : K_NOTHING;
+  }
+  for (Node *child = n->a; child; child = n->kind == N_JSX ? child->next : NULL) {
+    return_kinds(m, child, kinds);
+  }
+  Node *const rest[] = {n->b, n->c, n->d};
+  for (int i = 0; i < 3; i++) {
+    if (rest[i]) {
+      return_kinds(m, rest[i], kinds);
+    }
+  }
+  for (Node *item = n->items; item; item = item->next) {
+    return_kinds(m, item, kinds);
+  }
+}
+
+/* What an arrow function gives back, once its parameters have their kinds. */
+static unsigned callback_result(SourceModule *m, Node *function) {
+  for (Node *p = function->items; p; p = p->next) {
+    Symbol *parameter = frontend_resolve(p->a->symbol);
+    if (parameter && !(parameter->kinds & K_SEEN)) {
+      return 0; /* The scan gives them their kinds first. */
+    }
+  }
+  Node *body = function->a;
+  if (!body) {
+    return K_NOTHING;
+  }
+  if (body->kind != N_BLOCK) {
+    return expression_kinds(m, body);
+  }
+  unsigned kinds = 0;
+  Node *last = body->items;
+  for (Node *item = body->items; item; item = item->next) {
+    return_kinds(m, item, &kinds);
+    last = item;
+  }
+  return kinds |
+         (last && (last->kind == N_RETURN || last->kind == N_THROW) ? 0 : K_NOTHING);
+}
+
+static int spread_arguments(Node *call) {
+  for (Node *item = call->items; item; item = item->next) {
+    if (item->flags & F_SPREAD) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* The kinds of the elements of N if it is an array whose elements are known. A
+ * hole reads as nothing. */
+static int array_elements(SourceModule *m, Node *n, unsigned *elements) {
+  n = frontend_reference(n);
+  if (n->kind == N_ARRAY) {
+    unsigned kinds = 0;
+    for (Node *item = n->items; item; item = item->next) {
+      if (item->flags & F_SPREAD) {
+        return 0;
+      }
+      kinds |= item->kind == N_EMPTY ? K_NOTHING : expression_kinds(m, item);
+    }
+    *elements = kinds;
+    return 1;
+  }
+  if (n->kind == N_NAME) {
+    Symbol *symbol = frontend_resolve(n->symbol);
+    if (!symbol || !symbol->array || symbol->array->refuted) {
+      return 0;
+    }
+    *elements = symbol->array->elements;
+    return 1;
+  }
+  Node *callee = n->kind == N_CALL ? frontend_reference(n->a) : NULL;
+  unsigned own;
+  if (!callee || callee->kind != N_GET || !callee->text ||
+      (n->flags & (F_CONSTRUCT | F_OPTIONAL)) || (callee->flags & F_OPTIONAL) ||
+      spread_arguments(n) || !array_elements(m, callee->a, &own)) {
+    return 0;
+  }
+  const char *name = callee->text;
+  Node *function = n->items ? frontend_reference(n->items) : NULL;
+  if (!strcmp(name, "map")) {
+    *elements = (own & K_NOTHING) |
+                (arrow_callback(function, 2) ? callback_result(m, function) : K_ALL);
+    return 1;
+  }
+  if (!named_in(name,
+                " filter slice sort reverse toSorted toReversed copyWithin splice "
+                "fill ")) {
+    return 0;
+  }
+  *elements = own;
+  int skip = !strcmp(name, "splice") ? 2 : !strcmp(name, "fill") ? 0 : -1;
+  for (Node *item = n->items; skip >= 0 && item; item = item->next, skip--) {
+    if (skip <= 0) {
+      *elements |= expression_kinds(m, item);
+    }
+    if (!strcmp(name, "fill")) {
+      break;
+    }
+  }
+  return 1;
+}
+
+/* A call that makes a new array of its receiver's elements or values. */
+static int new_array(Node *n) {
+  n = frontend_reference(n);
+  Node *callee = n->kind == N_CALL ? frontend_reference(n->a) : NULL;
+  return n->kind == N_ARRAY ||
+         (callee && callee->kind == N_GET && callee->text &&
+          named_in(callee->text, " map filter slice splice toSorted toReversed "));
+}
+
+static void find_arrays(KindScan *scan, Node *n) {
+  if (n->kind == N_EXPORT || (n->flags & F_EXPORT && n->kind == N_VARIABLES)) {
+    return; /* Importers that are not followed can change it. */
+  }
+  if (n->kind == N_BIND && !(n->flags & (F_VAR | F_EXPORT)) && n->a &&
+      n->a->kind == N_NAME && n->b && !scan->module->script && new_array(n->b)) {
+    Symbol *symbol = frontend_resolve(n->a->symbol);
+    if (symbol && !symbol->written && !symbol->array) {
+      KindArray *array = source_alloc(&scan->frontend->arena, sizeof *array);
+      *array = (KindArray){
+          .module = scan->module, .initializer = n->b, .next = scan->arrays};
+      symbol->array = array;
+      scan->arrays = array;
+    }
+  }
+  visit_children(scan, n, find_arrays);
+}
+
+static void add_value(KindScan *scan, KindValue **list, Node *value) {
+  KindValue *entry = source_alloc(&scan->frontend->arena, sizeof *entry);
+  *entry = (KindValue){.module = scan->module, .value = value, .next = *list};
+  *list = entry;
+}
+
+typedef struct UseChain {
+  Node *n;
+  const struct UseChain *up;
+} UseChain;
+
+/* Whether N is written by its parent: an assignment, an update, a deletion, or
+ * a target of destructuring or of a loop. */
+static int written_by(Node *n, Node *parent) {
+  if (!parent) {
+    return 0;
+  }
+  switch (parent->kind) {
+  case N_BINARY:
+    return parent->a == n && parse_assignment_operator(parent->text);
+  case N_UNARY:
+  case N_POSTFIX:
+    return !strcmp(parent->text, "++") || !strcmp(parent->text, "--") ||
+           !strcmp(parent->text, "delete");
+  case N_ARRAY:
+  case N_OBJECT:
+  case N_PROPERTY:
+  case N_FOR_OF:
+  case N_FOR_IN:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+/* One use of an array variable, or of the array a reordering method gives back. */
+static void array_use(KindScan *scan, KindArray *array, Node *use, const UseChain *up) {
+  while (up && (up->n->kind == N_CAST || up->n->kind == N_NON_NULL) &&
+         up->n->a == use) {
+    use = up->n;
+    up = up->up;
+  }
+  Node *parent = up ? up->n : NULL;
+  Node *outer = up && up->up ? up->up->n : NULL;
+  if (parent &&
+      ((parent->kind == N_BIND && parent->a == use) || parent->kind == N_EXPR)) {
+    return;
+  }
+  if (parent && parent->kind == N_INDEX && parent->a == use) {
+    add_value(scan, &array->keys, parent->b);
+    if (outer && outer->kind == N_BINARY && outer->a == parent &&
+        !strcmp(outer->text, "=")) {
+      add_value(scan, &array->writes, outer->b);
+      array->holes = 1; /* A key past the end leaves holes. */
+      return;
+    }
+    if (!written_by(parent, outer)) {
+      return;
+    }
+  }
+  if (parent && parent->kind == N_GET && parent->a == use && parent->text &&
+      !(parent->flags & F_OPTIONAL)) {
+    const char *name = parent->text;
+    if (outer && outer->kind == N_CALL && outer->a == parent &&
+        !(outer->flags & (F_CONSTRUCT | F_OPTIONAL)) && !spread_arguments(outer)) {
+      Node *first = outer->items ? frontend_reference(outer->items) : NULL;
+      int most = callback_parameters(name);
+      if (most && !named_in(name, " sort toSorted ")) {
+        /* Any other callback can reach the array. */
+        if (arrow_callback(first, most)) {
+          return;
+        }
+      } else if (named_in(name, " at includes indexOf join lastIndexOf slice toString "
+                                "toSorted toReversed pop shift ")) {
+        return;
+      } else if (named_in(name, " push unshift splice fill ")) {
+        int skip = !strcmp(name, "splice") ? 2 : 0;
+        for (Node *item = outer->items; item; item = item->next, skip--) {
+          if (skip <= 0) {
+            add_value(scan, &array->writes, item);
+          }
+          if (!strcmp(name, "fill")) {
+            break;
+          }
+        }
+        if (strcmp(name, "fill")) {
+          return;
+        }
+      }
+      if (named_in(name, " sort reverse fill copyWithin ")) {
+        /* They give back the array itself. */
+        array_use(scan, array, outer, up->up->up);
+        return;
+      }
+    } else if (!strcmp(name, "length") && !written_by(parent, outer)) {
+      return;
+    }
+  }
+  array->refuted = 1;
+}
+
+static void array_uses(KindScan *scan, Node *n, const UseChain *up) {
+  if (n->kind == N_EXPORT) {
+    for (Node *item = n->items; item; item = item->next) {
+      Symbol *symbol = frontend_resolve(item->symbol);
+      if (symbol && symbol->array) {
+        symbol->array->refuted = 1;
+      }
+    }
+  }
+  if (n->kind == N_NAME) {
+    Symbol *symbol = frontend_resolve(n->symbol);
+    if (symbol && symbol->array) {
+      array_use(scan, symbol->array, n, up);
+    }
+    return;
+  }
+  UseChain here = {n, up};
+  for (Node *child = n->a; child; child = n->kind == N_JSX ? child->next : NULL) {
+    array_uses(scan, child, &here);
+  }
+  Node *const rest[] = {n->b, n->c, n->d};
+  for (int i = 0; i < 3; i++) {
+    if (rest[i]) {
+      array_uses(scan, rest[i], &here);
+    }
+  }
+  for (Node *item = n->items; item; item = item->next) {
+    array_uses(scan, item, &here);
+  }
+}
+
+/* Grows each array's elements by what is stored in it now. */
+static void update_arrays(KindScan *scan) {
+  for (KindArray *array = scan->arrays; array; array = array->next) {
+    unsigned kinds;
+    int known =
+        !array->refuted && array_elements(array->module, array->initializer, &kinds);
+    for (KindValue *key = array->keys; known && key; key = key->next) {
+      known = !(expression_kinds(key->module, key->value) & ~(unsigned)K_NUMBER);
+    }
+    if (!known) {
+      scan->changed |= !array->refuted;
+      array->refuted = 1;
+      continue;
+    }
+    kinds |= array->elements | (array->holes ? K_NOTHING : 0);
+    for (KindValue *write = array->writes; write; write = write->next) {
+      kinds |= expression_kinds(write->module, write->value);
+    }
+    if (kinds != array->elements) {
+      array->elements = kinds;
+      scan->changed = 1;
+    }
+  }
+}
+
+/* An array method's arrow callback gets the elements and their index, two
+ * elements, or what reduce gathers. Returns whether it scanned the call. */
+static void scan_kinds(KindScan *scan, Node *n);
+
+static int array_callback(KindScan *scan, Node *call) {
+  Node *callee = frontend_reference(call->a);
+  if (callee->kind != N_GET || !callee->text ||
+      (call->flags & (F_CONSTRUCT | F_OPTIONAL)) || (callee->flags & F_OPTIONAL) ||
+      spread_arguments(call)) {
+    return 0;
+  }
+  const char *name = callee->text;
+  Node *function = call->items ? frontend_reference(call->items) : NULL;
+  if (!arrow_callback(function, callback_parameters(name))) {
+    return 0;
+  }
+  unsigned elements;
+  int known = array_elements(scan->module, callee->a, &elements);
+  unsigned kinds[3] = {elements,
+                       named_in(name, " sort toSorted ") ? elements : K_NUMBER};
+  if (named_in(name, " reduce reduceRight ")) {
+    kinds[0] = callback_result(scan->module, function) |
+               (call->items->next ? expression_kinds(scan->module, call->items->next)
+                                  : elements);
+    kinds[1] = elements;
+    kinds[2] = K_NUMBER;
+  }
+  int i = 0;
+  for (Node *p = function->items; p; p = p->next, i++) {
+    add_kinds(scan, p->a->symbol, K_SEEN | (known ? kinds[i] : K_ALL));
+  }
+  scan_kinds(scan, call->a);
+  for (Node *item = call->items; item; item = item->next) {
+    scan->callback = item == call->items ? function : NULL;
+    scan_kinds(scan, item);
+  }
+  scan->callback = NULL;
+  return 1;
+}
+
 static void call_arguments(KindScan *scan, Node *call) {
   Symbol *symbol = followed_call(call) ? frontend_resolve(call->a->symbol) : NULL;
   Node *function = named_function(symbol);
@@ -940,8 +1384,9 @@ static void call_arguments(KindScan *scan, Node *call) {
   }
 }
 
-static void parameter_kinds(KindScan *scan, Node *function, Symbol *name) {
-  int first = 1, closed = closed_function(scan->module, name, function);
+static void parameter_kinds(KindScan *scan, Node *function, Symbol *name,
+                            int callback) {
+  int first = 1, closed = callback || closed_function(scan->module, name, function);
   for (Node *p = function->items; p; p = p->next, first = 0) {
     if (!p->a || p->a->kind != N_NAME) {
       add_unknown(scan, p->a);
@@ -986,7 +1431,9 @@ static void scan_kinds(KindScan *scan, Node *n) {
   switch (n->kind) {
   case N_FUNCTION: {
     Symbol *symbol = named ? named : n->symbol;
-    parameter_kinds(scan, n, symbol);
+    int callback = n == scan->callback;
+    scan->callback = NULL;
+    parameter_kinds(scan, n, symbol, callback);
     scan->function = named_function(symbol) == n ? symbol : NULL;
     if (scan->function && n->a) {
       Node *last = n->a->kind == N_BLOCK ? n->a->items : NULL;
@@ -1006,6 +1453,10 @@ static void scan_kinds(KindScan *scan, Node *n) {
     break;
   case N_CALL:
     call_arguments(scan, n);
+    if (array_callback(scan, n)) {
+      scan->function = outer;
+      return;
+    }
     break;
   case N_JSX: {
     /* A component tag calls the component with one object of properties. */
@@ -1242,6 +1693,13 @@ unsigned frontend_operand_rules(Frontend *f) {
     if (ecmascript_operators(m)) {
       scan.module = m;
       record_uses(&scan, m->tree, NULL, NULL, NULL);
+      find_arrays(&scan, m->tree);
+    }
+  }
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (ecmascript_operators(m)) {
+      scan.module = m;
+      array_uses(&scan, m->tree, NULL);
     }
   }
   do {
@@ -1253,6 +1711,7 @@ unsigned frontend_operand_rules(Frontend *f) {
       }
     }
     update_records(&scan);
+    update_arrays(&scan);
   } while (scan.changed);
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (ecmascript_operators(m)) {

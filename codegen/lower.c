@@ -1149,6 +1149,13 @@ static int one_of(const char *name, const char *const *names) {
  * a method of one of the three prototypes. */
 static int may_be_wrapper_kind(Function *, Node *);
 
+/* An array whose elements the operand kinds prove to be no objects. */
+static int primitive_elements(Function *f, Node *receiver) {
+  unsigned elements;
+  return ecmascript_operators(f->module) &&
+         array_elements(f->module, receiver, &elements) && !(elements & K_OTHER);
+}
+
 static void note_prototype_member(Function *f, Node *receiver, const char *name) {
   if (!f->module->prototype_ranges || !receiver) {
     return;
@@ -1177,7 +1184,8 @@ static void note_prototype_member(Function *f, Node *receiver, const char *name)
       (!strcmp(name, "toString") && may_be_object(type)) ||
       (!strcmp(name, "valueOf") && kind != ZX_NUMBER && kind != ZX_STRING &&
        kind != ZX_BOOLEAN) ||
-      (one_of(name, reads) && may_hold_object(type));
+      (one_of(name, reads) && may_hold_object(type) &&
+       !primitive_elements(f, receiver));
   if (object) {
     demand_prototype(f, PROTOTYPE_OBJECT);
   }
@@ -1233,7 +1241,7 @@ static int library_name(Node *n) {
  * one, by the operand kinds that follow untyped code through its calls. */
 static int may_be_wrapper_kind(Function *f, Node *n) {
   return !ecmascript_operators(f->module) ||
-         (expression_kinds(f->module, n) & (K_BOOL | K_OTHER));
+         (expression_kinds(f->module, n) & (K_BOOL | K_BIGINT | K_OTHER));
 }
 
 /* Code that may make a Boolean, Symbol or BigInt wrapper object keeps their

@@ -317,6 +317,9 @@ struct Symbol {
   unsigned kinds, content;
   /* A parameter read only by named members, and the calls that feed it. */
   struct KindRecord *record;
+  /* An array that the variable always holds and the program only reads,
+     fills with known values or passes to callbacks that cannot reach it. */
+  struct KindArray *array;
   int written;            /* The module tree assigns this binding somewhere. */
   uint32_t lexical_ready; /* Standalone JS cycles read this before a lexical slot. */
   uint32_t script_initializer; /* Separate from assignment for script let/const. */
