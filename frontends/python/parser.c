@@ -2110,7 +2110,6 @@ static void expr(Python *p, Tree *n) {
   } else if (is(n, "Attribute")) {
     /* A saved C callback can reach this scope through a parameter, even when
        the calling module is the only one that imports its provider. */
-    emit(p, "$zxAttribute(");
     const char *attr = text(n, "attr"), *types = method_receivers(attr);
     if (types) {
       int codec = !strcmp(attr, "encode") || !strcmp(attr, "decode");
@@ -2119,11 +2118,10 @@ static void expr(Python *p, Tree *n) {
       emit(p, ",'%s','%s',%s%s)", attr, types, codec ? "$codecMethod" : "$method",
            p->uses_tk ? ",$tkAttribute" : "");
     } else {
-      emit(p, p->uses_tk ? "$tkAttribute(" : "(");
+      emit(p, p->uses_tk ? "$tkAttribute(" : "$zxAttribute(");
       expr(p, value);
-      emit(p, p->uses_tk ? ",\"%s\")" : ").%s", attr);
+      emit(p, ",\"%s\")", attr);
     }
-    emit(p, ")");
   } else if (is(n, "Subscript")) {
     Tree *index = field(n, "slice");
     const char *id = is(value, "Name") ? text(value, "id") : "";
@@ -3440,17 +3438,14 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         }
         emit(p->imports, "import {%s as $export%u} from '%s';\n", text(a, "name"), id,
              path);
-        emit(p, "$v_%s=$typedImport.member($export%u)", name, id);
+        emit(p, "$v_%s=$foreign.receive($export%u)", name, id);
       } else {
         const char *extension = local_module_suffix(p, module);
         int foreign = !strcmp(extension, ".c");
         emit(p->imports, "import * as $module%u from './%s%s';\n", id, module,
              extension);
         emit(p, "$v_%s=", name);
-        if (foreign) {
-          emit(p, from ? "$typedImport.member(" : "$typedImport.namespaceView(");
-        }
-        emit(p, "$module%u", id);
+        emit(p, foreign ? "$foreign.receive($module%u" : "$module%u", id);
         if (from) {
           emit(p, ".%s", text(a, "name"));
         }
@@ -3647,6 +3642,7 @@ static const struct {
                            {"$descriptors", "python/descriptors.c"},
                            {"$dictionaryAPI", "python/dictionary.c"},
                            {"$errors", "python/exception_registry.c"},
+                           {"$edge", "python/edge.c"},
                            {"$fiGzip", "python-compression/gzip.c"},
                            {"$fiIo", "python-io/io.c"},
                            {"$floatRepr", "python/floats.c"},

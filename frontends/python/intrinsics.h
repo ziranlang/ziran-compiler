@@ -33,6 +33,10 @@ static const struct {
             "  };\n"
             "})();\n"},
     {"$dictCache", "let $dictCache;\n"},
+    /* Where values enter and leave Python. Only a file that imports a package of
+     * another language links it; $edge tells every other file that one exists. */
+    {"$foreign", "const $foreign = $typedImport.boundary(() => new WeakMap(),\n"
+                 "  (value) => value instanceof Map, (map) => [...map]);\n"},
     /* Calls fn(...args) with a receiver. Binding Function.prototype's methods
      * ignores a Python attribute named call or apply on the function, and does
      * not link the ECMAScript Reflect adapter for every Python method call. */
@@ -843,6 +847,8 @@ static const struct {
              "  return $sequencePut(a,i,v);\n"
              "}\n"
              "function $sequencePut(a,i,v) {\n"
+             "  const edge = $edge.state.api;\n"
+             "  if (edge !== undefined && edge.known.has(a)) v = edge.send(v);\n"
              "  if (a != null && a.__setitem__) a.__setitem__(i, v);\n"
              "  else if (Array.isArray(a) && !a.$tuple) a[$index(a, i)] = v;\n"
              "  else if (a != null && typeof a === \"object\" && !Array.isArray(a) && "
@@ -1246,7 +1252,7 @@ static const struct {
      "  else if (x instanceof Set) kind = 'set';\n"
      "  else if (x instanceof Uint8Array) kind = 'bytes';\n"
      "  else if (typeof x === 'string') kind = 'str';\n"
-     "  if (!kind || !types.includes(kind)) return x[name];\n"
+     "  if (!kind || !types.includes(kind)) return $zxAttribute(x, name);\n"
      "  const bound = (...args) => invoke(x, name, ...args);\n"
      "  bound.__self__ = x;\n"
      "  bound.__name__ = name;\n"
@@ -1318,8 +1324,16 @@ static const struct {
                     "  return result;\n"
                     "}\n"},
     {"$zxAttribute",
+     "function $zxAttribute(x, name) {\n"
+     "  const edge = $edge.state.api;\n"
+     "  let value;\n"
+     "  if (edge === undefined || !edge.known.has(x)) value = x[name];\n"
+     "  else value = edge.receive(edge.target(x)[name]);\n"
+     "  return typeof value === 'function' ? $zxValue(value) : value;\n"
+     "}\n"},
+    {"$zxValue",
      "let $zxJsonBindings;\n"
-     "function $zxAttribute(value) {\n"
+     "function $zxValue(value) {\n"
      "  if (typeof value !== 'function' || value.$zx_json !== true) return value;\n"
      "  if (!$zxJsonBindings) $zxJsonBindings = new WeakMap();\n"
      "  let bound = $zxJsonBindings.get(value);\n"
@@ -1451,7 +1465,11 @@ static const struct {
      "    if (name === \"setdefault\") { if (!Object.hasOwn(x, args[0])) x[args[0]] = "
      "args.length > 1 ? args[1] : null; return x[args[0]]; }\n"
      "  }\n"
-     "  const fn = x[name], result = $callWith(fn, x, args);\n"
+     "  const edge = $edge.state.api, known = edge !== undefined && "
+     "edge.known.has(x);\n"
+     "  if (known && typeof x === 'function') x = edge.target(x);\n"
+     "  const fn = x[name], result = known && typeof fn === 'function' ? "
+     "edge.method(x, fn, args) : $callWith(fn, x, args);\n"
      "  return fn.$zx_json === true ? $zxFromJson(result) : result;\n"
      "}\n"
      "$method=$dictionaryAPI.dispatch($method,false);\n"},
@@ -1873,11 +1891,15 @@ static const struct {
      "  } else self[key] = typeof fn === 'function' && (!assigned || "
      "fn.$pythonFunction) ? $bindMethod(fn, self) : fn;\n"
      "}\n"},
-    {"$writeAttr",
-     "function $writeAttr(x,key,v) {\n"
-     "  if (x.__setattr__ && typeof x !== 'function') return x.__setattr__(key,v);\n"
-     "  return $objectSetAttr(x,key,v);\n"
-     "}\n"},
+    {"$writeAttr", "function $writeAttr(x,key,v) {\n"
+                   "  const edge = $edge.state.api;\n"
+                   "  if (edge !== undefined && edge.known.has(x)) {\n"
+                   "    x = edge.target(x);\n"
+                   "    v = edge.send(v);\n"
+                   "  } else if (x.__setattr__ && typeof x !== 'function') return "
+                   "x.__setattr__(key,v);\n"
+                   "  return $objectSetAttr(x,key,v);\n"
+                   "}\n"},
     {"$objectSetAttr",
      "function $objectSetAttr(x,key,v) {\n"
      "  if (x.$slots && !x.$slots.has(key)) throw $errors.types.AttributeError(key);\n"

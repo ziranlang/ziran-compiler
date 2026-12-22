@@ -50,7 +50,7 @@ static const char tk_source[] =
     "  }\n"
     "  if (calling && value && value.$tkVariable) return value[name];\n"
     "  if (calling) return (...args) => $method(value, name, ...args);\n"
-    "  return value[name];\n"
+    "  return $zxAttribute(value, name);\n"
     "}\n"
     "const $tkinter = (() => {\n"
     "  let current = null,\n"
