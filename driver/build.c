@@ -834,6 +834,7 @@ void driver_native(Driver *d, const char *target, const char *output,
   }
   int ui_host = p->view >= 0 || ui_service || driver_native_ui_host(d, target);
   if (ui_host) {
+    driver_argument(d, "-DZIRAN_UI_HOST");
     driver_ui_sources(d);
   }
   if (p->view >= 0 || ui_service) {
