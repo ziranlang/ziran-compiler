@@ -54,7 +54,7 @@ static const struct {
      "    "
      "value=$dictionaryAPI.adopt($dictionaryAPI.create($dictionaryAPI.primitiveHash($"
      "hash),"
-     "$dictionaryAPI.primitiveEqual((a,b)=>$compare('==',a,b)),"
+     "(a,b)=>$compare('==',a,b),"
      "$dict,$repr,$bool,$NotImplemented,$dictIterator,$itemGet,$dictViewTypes()),"
      "mapping);\n"
      "    $dictCache.set(mapping,value);\n"
