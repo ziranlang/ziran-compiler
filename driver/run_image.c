@@ -1020,6 +1020,16 @@ void driver_aot(Driver *d, const char *output, CompilerImage image) {
 #endif
 }
 
+#ifndef _WIN32
+/* The host files and program.so are compiled one after the other from the same
+ * headers. An edit in between would give them different layouts. */
+static void check_host_file(Driver *d, const char *file) {
+  if (file && make_runner(d, strrchr(file, '/') + 1, "-srq")) {
+    zx_error("sources of the SDK changed during the build, run it again");
+  }
+}
+#endif
+
 void driver_package_host(Driver *d, const char *input, const char *output,
                          CompilerImage image) {
   int discover = 0;
@@ -1053,6 +1063,11 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   write_launch(d, output, ".", name, libraries, 1);
 #else
   write_launch(d, output, ".", name, libraries, 0);
+#endif
+#ifndef _WIN32
+  check_host_file(d, runner);
+  check_host_file(d, data);
+  check_host_file(d, html);
 #endif
   puts(output);
 }
