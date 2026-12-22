@@ -934,6 +934,12 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
         return assignable(from->result, to->result, depth + 1, path);
       }
     }
+    if (!strcmp(to->name, "AsyncIterable") && to->result && from->name &&
+        from->result &&
+        (!strcmp(from->name, "AsyncGenerator") ||
+         !strcmp(from->name, "AsyncIterable"))) {
+      return assignable(from->result, to->result, depth + 1, path);
+    }
     if (!strcmp(to->name, "Object")) {
       /* A declared member can hide the inherited Object method. */
       for (Symbol *p = from->properties; p; p = p->next) {

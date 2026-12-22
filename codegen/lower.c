@@ -1704,13 +1704,13 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
   Function child;
   /* Generators get a prototype explicitly in generator_function, but like
    * methods they have no [[Construct]], even after a prototype change. */
-  if (name && (node->flags & F_GENERATOR) && frontend_javascript(f->module)) {
+  if (name && (node->flags & F_GENERATOR)) {
     name = lambda_name(f, name);
   }
   start(&child, f->frontend, f->module, f, name ? name : "<lambda>", node->start);
   child.function = node;
   Type *type = frontend_infer(f->frontend, node->scope, node);
-  if ((node->flags & F_GENERATOR) && frontend_javascript(f->module)) {
+  if (node->flags & F_GENERATOR) {
     child.generator = source_alloc(&f->frontend->arena, sizeof *child.generator);
     child.generator->name = node->a->flags & F_ASYNC ? "AsyncGenerator" : "Generator";
     uint32_t slot = local(f, child.generator);

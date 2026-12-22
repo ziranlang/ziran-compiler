@@ -4961,9 +4961,11 @@ Type *frontend_from_element(Frontend *f, Type *source) {
        collection_id(source->name) == ZX_BUILTIN_MAP)) {
     return source->result;
   }
-  if (source->kind != ZX_OBJECT ||
-      frontend_kind(get_property(f, source, "length")) != ZX_NUMBER) {
+  if (source->kind != ZX_OBJECT) {
     return NULL;
+  }
+  if (frontend_kind(get_property(f, source, "length")) != ZX_NUMBER) {
+    return frontend_iteration_element(f, source);
   }
   Type *element = source->element;
   for (Symbol *field = source->properties; field; field = field->next) {

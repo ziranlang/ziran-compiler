@@ -2903,7 +2903,13 @@ static Type *array_factory(Check *c, Node *n, int id) {
       source_error(n->source, n->start,
                    "TS2554: Array.from requires a source and optional mapper");
     }
-    Type *item = frontend_from_element(f, check_expression(c, arg, NULL));
+    Type *source = check_expression(c, arg, NULL);
+    Type *item = id == FRONTEND_ARRAY_FROM_ASYNC
+                     ? frontend_async_iteration_element(f, source)
+                     : NULL;
+    if (!item) {
+      item = frontend_from_element(f, source);
+    }
     if (!item) {
       source_error(arg->source, arg->start,
                    "TS2769: expected an iterable or array-like source");
