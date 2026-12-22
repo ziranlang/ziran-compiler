@@ -1137,6 +1137,50 @@ int package_project_source(Frontend *f, const char *path) {
   return root && !strncmp(path, root, length) && path[length] == '/';
 }
 
+/* Index the sibling checkouts of every dependency in `directory`'s manifest,
+   and of theirs: a dependency's sources import packages that only its own
+   manifest names, as a lock lists for an app. */
+static void index_sibling_dependencies(Frontend *f, const char *root,
+                                       const char *directory) {
+  Arena *arena = &f->arena;
+  ZxRuntime *r = f->runtime;
+  const char *manifest = package_path(arena, directory, PACKAGE_ROOT_MANIFEST);
+  if (!package_exists(manifest)) {
+    return;
+  }
+  ZxValue dependencies =
+      package_field(r, package_json(r, arena, manifest), "dependencies");
+  if (dependencies.type != ZX_OBJECT) {
+    return;
+  }
+  for (size_t i = 0; i < dependencies.heap->length; i++) {
+    const char *name =
+        package_string(r, arena, dependencies.heap->keys[i], "package name");
+    const char *slug = package_slug(name);
+    PackageSource *s = f->package_sources;
+    while (s && strcmp(s->name, name)) {
+      s = s->next;
+    }
+    if (s) {
+      continue;
+    }
+    char *sibling = source_alloc(arena, strlen(root) + strlen(slug) + 4);
+    sprintf(sibling, "%s/../%s", root, slug);
+    char *resolved = host_realpath(sibling);
+    if (!resolved) {
+      continue;
+    }
+    s = source_alloc(arena, sizeof *s);
+    s->name = name;
+    s->directory = source_text(arena, resolved, strlen(resolved));
+    free(resolved);
+    s->linked = 1;
+    s->next = f->package_sources;
+    f->package_sources = s;
+    index_sibling_dependencies(f, root, s->directory);
+  }
+}
+
 /* A relative import can reach a sibling package before its first named
    import. Index all source roots before loading the entry, using the same
    canonical paths as relative import resolution. */
@@ -1176,31 +1220,8 @@ void package_source_roots(Frontend *f) {
   /* A package checkout locks nothing: the manifest names its dependencies
      and an entry build resolves them against the sibling checkouts that
      carry them in the same repository. */
-  const char *own = root ? package_path(arena, root, PACKAGE_ROOT_MANIFEST) : NULL;
-  if (!own || !package_exists(own)) {
-    return;
-  }
-  ZxValue dependencies = package_field(r, package_json(r, arena, own), "dependencies");
-  if (dependencies.type != ZX_OBJECT) {
-    return;
-  }
-  for (size_t i = 0; i < dependencies.heap->length; i++) {
-    const char *name =
-        package_string(r, arena, dependencies.heap->keys[i], "package name");
-    const char *slug = package_slug(name);
-    char *sibling = source_alloc(arena, strlen(root) + strlen(slug) + 4);
-    sprintf(sibling, "%s/../%s", root, slug);
-    char *resolved = host_realpath(sibling);
-    if (!resolved) {
-      continue;
-    }
-    PackageSource *s = source_alloc(arena, sizeof *s);
-    s->name = name;
-    s->directory = source_text(arena, resolved, strlen(resolved));
-    free(resolved);
-    s->linked = 1;
-    s->next = f->package_sources;
-    f->package_sources = s;
+  if (root) {
+    index_sibling_dependencies(f, root, root);
   }
 }
 

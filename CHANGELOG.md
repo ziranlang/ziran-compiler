@@ -8,6 +8,7 @@
 - Direct Lua calls, constant reads and short functions run faster in native code.
 - Small captured Lua functions, their loops and string calls run without a frame.
 - Linked packages supply Android services through relative and symlinked links.
+- A package checkout finds the packages its dependencies import.
 - Lua gains `debug`, `xpcall`, `package` and fiber support through its module.
 - String and array lengths, comparisons and type checks compile to direct native reads.
 - Linux app builds reuse unchanged modules and spread work across build workers.
