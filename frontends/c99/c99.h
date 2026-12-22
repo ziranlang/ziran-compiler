@@ -309,8 +309,9 @@ struct CFn {
      match. Otherwise index holds an adapter that calls typed_index. */
   int typed;
   uint32_t typed_index;
-  int reached;       /* a root or a body that can run references this function */
-  int needs_closure; /* exported, used as a value or called by a runtime hook */
+  int reached;         /* a root or a body that can run references this function */
+  int needs_closure;   /* exported, used as a value or called by a runtime hook */
+  int reads_arguments; /* calls zxv_arguments: no fixed arity in the image */
   CFn *next;
 };
 

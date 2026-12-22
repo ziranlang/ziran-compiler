@@ -190,8 +190,10 @@ static uint32_t string(Emit *e, const char *text, size_t length) {
   uint32_t index = string_index(e, text, length, &ascii);
   uint32_t value = TEMP(e, STRING, index);
   /* Non-ASCII text needs the Lua byte string now; plain text converts when
-     a module entry first needs its bytes. */
-  return ascii ? value : TEMP(e, CALL, entry(e, LUA_LIB_LITERAL), value);
+     a module entry first needs its bytes. A long text is data, not a name:
+     convert it once here instead of in every operation on it. */
+  return ascii && length <= 64 ? value
+                               : TEMP(e, CALL, entry(e, LUA_LIB_LITERAL), value);
 }
 
 /* The source line of a byte offset, 1-based. */
@@ -467,6 +469,14 @@ static uint32_t module_call(Emit *e, LuaNode *n, int keep, int expands, uint32_t
   return temporary(e, ZX_OP_CALL, all.data, all.count);
 }
 
+static const LuaNode *last_argument(const LuaNode *n) {
+  const LuaNode *last = n->list;
+  while (last && last->next) {
+    last = last->next;
+  }
+  return last;
+}
+
 /* Lowers a call as a ziran/lua module entry call. The plain entries hand
    back the call's first result and the keep entries its whole pack; the
    module expands a trailing pack argument, so multi-value adjustments stay
@@ -501,13 +511,27 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
       push(e, &args, expression(e, arg));
     }
   }
+  /* A nested call almost always gives one value, and only an array can be a
+     result pack. Test the value, so a single one is passed like any other
+     argument; the fixed entry expands a pack. */
+  int nested = expands && n->kind == LUA_CALL && args.count <= 3 &&
+               last_argument(n)->kind != LUA_VARARG;
+  if (nested) {
+    expands = 0;
+  }
   /* A Lua function takes its arguments as they are: it declares no parameter
      conversions and raises no argument errors, so a call site needs only the
      engine call. Everything else, including nil, keeps the module entry. */
-  uint32_t direct = 0, finished = 0, plain = 0;
+  uint32_t direct = 0, finished = 0, plain = 0, pack = 0;
   int guarded = !expands && (n->kind != LUA_METHOD || found);
   if (guarded) {
     direct = fresh(e);
+    if (nested) {
+      uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE),
+                          args.data[args.count - 1]);
+      pack =
+          EMIT(e, BRANCH, compare_numbers(e, ZX_LUA_NE, tag, number(e, ZX_ARRAY)), 0);
+    }
     uint32_t other = EMIT(e, BRANCH, lua_function_test(e, callee), 0);
     Words now = {0};
     push(e, &now, callee);
@@ -523,9 +547,14 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
     uint32_t test = compare_numbers(e, ZX_LUA_EQ, tag, number(e, ZX_ARRAY));
     plain = EMIT(e, BRANCH, test, 0);
     move(e, direct,
-         TEMP(e, CALL, entry(e, LUA_LIB_RESULT), number(e, keep ? 1 : 0), direct));
+         TEMP(e, CALL, entry(e, LUA_LIB_RESULT),
+              number(e, (keep ? 1 : 0) + (found ? 2 : 0)), direct,
+              found ? string(e, n->text, n->length) : name_value(e, n->a)));
     finished = jump(e);
     patch(e, other, 1, here(e));
+    if (nested) {
+      patch(e, pack, 1, here(e));
+    }
   }
   uint32_t result = module_call(e, n, keep, expands, callee, object, found, &args);
   if (guarded) {
@@ -1177,6 +1206,30 @@ static void local_function(Emit *e, LuaNode *n) {
   }
 }
 
+/* Lua keeps the caller's frame for a library function. The module names the
+   one it last met in a tail call, so the same call runs it directly. */
+static void tail_library(Emit *e, LuaNode *n, uint32_t callee, const Words *args) {
+  uint32_t last = TEMP(e, GET, entry(e, LUA_LIB_TAIL_LIBRARY), number(e, 0));
+  uint32_t known = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_SAME_VALUE), callee, last);
+  uint32_t other =
+      EMIT(e, BRANCH, compare_numbers(e, ZX_LUA_EQ, known, number(e, 1)), 0);
+  Words now = {0};
+  push(e, &now, callee);
+  for (size_t i = 0; i < args->count; i++) {
+    push(e, &now, args->data[i]);
+  }
+  uint32_t direct = temporary(e, ZX_OP_CALL, now.data, now.count);
+  uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE), direct);
+  uint32_t array =
+      EMIT(e, BRANCH, compare_numbers(e, ZX_LUA_NE, tag, number(e, ZX_ARRAY)), 0);
+  EMIT(e, RETURN, direct);
+  patch(e, array, 1, here(e));
+  EMIT(e, RETURN,
+       TEMP(e, CALL, entry(e, LUA_LIB_RESULT), number(e, 1), direct,
+            name_value(e, n->a)));
+  patch(e, other, 1, here(e));
+}
+
 /* return f(...) reuses the caller's C stack: the module entry returns a
    tail-call request that zx_call_values follows. */
 static void tail_call(Emit *e, LuaNode *n) {
@@ -1196,7 +1249,11 @@ static void tail_call(Emit *e, LuaNode *n) {
       push(e, &args, expression(e, arg));
     }
   }
-  if (n->kind != LUA_METHOD && !expands && args.count <= 3) {
+  if (n->kind != LUA_METHOD && args.count <= 3 &&
+      (!expands || last_argument(n)->kind != LUA_VARARG)) {
+    if (!expands) {
+      tail_library(e, n, callee, &args);
+    }
     uint32_t operands[7];
     operands[1] = number(e, (double)args.count);
     operands[2] = callee;
@@ -1280,7 +1337,7 @@ static void return_statement(Emit *e, LuaNode *n) {
       push(e, &values, expression(e, v));
     }
   }
-  if (!expands && values.count <= 3) {
+  if (values.count <= 3 && (!expands || last_argument(n)->kind != LUA_VARARG)) {
     EMIT(e, RETURN, fixed_values(e, values.data, values.count));
     return;
   }
@@ -1697,7 +1754,8 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
     e.environment = TEMP(&e, CALL, entry(&e, LUA_LIB_TABLE), number(&e, 0));
   } else {
     uint32_t base = (uint32_t)lua->families[LUA_FAMILY_BASE]->index;
-    e.environment = TEMP(&e, CALL, TEMP(&e, GLOBAL_GET, base, (uint32_t)lua->bootstrap->slot));
+    e.environment =
+        TEMP(&e, CALL, TEMP(&e, GLOBAL_GET, base, (uint32_t)lua->bootstrap->slot));
     uint32_t install = TEMP(&e, GLOBAL_GET, base, (uint32_t)lua->install->slot);
     for (size_t k = 0; k < lua->install_count; k++) {
       const char *name = lua->install_names[k];

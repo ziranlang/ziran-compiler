@@ -171,7 +171,9 @@ typedef struct {
   size_t references;
   /* The ziran/lua exports a host module's native code reads by name, as
      "family:export" (base:rawset, lua:concat), from its native.json. */
-  const char *requires[LUA_REQUIRE_LIMIT];
+  const char *
+    requires[
+        LUA_REQUIRE_LIMIT];
   size_t require_count;
 } LuaGlobal;
 
@@ -210,6 +212,7 @@ typedef enum {
   LUA_LIB_LENGTH,
   LUA_LIB_RECORD,
   LUA_LIB_METHOD_FOUND,
+  LUA_LIB_TAIL_LIBRARY,
   LUA_LIB_COUNT
 } LuaEntry;
 
@@ -217,12 +220,12 @@ typedef enum {
    compile-time loader and the runtime chunk compiler resolve entries
    against this list. */
 #define LUA_LIBRARY_ENTRIES                                                            \
-  {"index",        "set_index", "arith",       "unary",       "compare",               \
-   "test",         "literal",   "select",      "call",        "call_keep",             \
-   "tail",         "method",    "method_keep", "method_tail", "table",                 \
-   "values",       "concat",    "for_number",  "call_fixed",  "method_fixed",          \
-   "values_fixed", "pack",      "ascii_field", "result",      "tail_fixed",            \
-   "ascii_store",  "length",    "record",      "method_found"}
+  {"index",        "set_index", "arith",       "unary",        "compare",              \
+   "test",         "literal",   "select",      "call",         "call_keep",            \
+   "tail",         "method",    "method_keep", "method_tail",  "table",                \
+   "values",       "concat",    "for_number",  "call_fixed",   "method_fixed",         \
+   "values_fixed", "pack",      "ascii_field", "result",       "tail_fixed",           \
+   "ascii_store",  "length",    "record",      "method_found", "tail_library"}
 
 /* Standard library families outside the semantics module, each its own
    ziran/lua source with an "open" export. A module links a family only

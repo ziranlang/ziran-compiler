@@ -238,6 +238,8 @@ static uint32_t number(Emit *e, double value) {
   return TEMP(e, NUMBER, (uint32_t)bits, (uint32_t)(bits >> 32));
 }
 
+static int shared_value_entry(const CFn *fn);
+
 static uint32_t undefined_value(Emit *e) {
   return TEMP(e, UNDEFINED);
 }
@@ -1120,6 +1122,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   } operations[] = {{"number", 1},
                     {"as_number", 1},
                     {"undefined", 0},
+                    {"arguments", 0},
                     {"empty_string", 0},
                     {"literal_string", 1},
                     {"null", 0},
@@ -1302,6 +1305,9 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     result = TEMP(e, UNARY, UNARY_POS, a);
   } else if (!strcmp(op, "undefined")) {
     result = undefined_value(e);
+  } else if (!strcmp(op, "arguments")) {
+    uint32_t all = TEMP(e, VARARGS, 0);
+    result = TEMP(e, SPREAD_ARRAY, all, TEMP(e, BOOLEAN, 1));
   } else if (!strcmp(op, "literal_string")) {
     result = TEMP(e, GET, a, TEMP(e, STRING, name_index(e, "s")));
   } else if (!strcmp(op, "empty_string")) {
@@ -2764,6 +2770,10 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
       c99_error(e->m->c, x->line, x->file,
                 "undefined reference to '%s' in portable ZX image", var->name);
     }
+    if (direct->reads_arguments) {
+      c99_error(e->m->c, x->line, x->file,
+                "'%s' uses zxv_arguments: call it as a ZX value", var->name);
+    }
   }
   CType *result = signature->base;
   int sret = result->kind == C_RECORD;
@@ -3199,8 +3209,17 @@ static void emit_linear_body(CModule *m, CFn *fn) {
   e.static_reg = fresh(&e);
   e.frame_reg = fresh(&e);
   size_t arity = linear_arity(fn);
-  out->arity = out->locals = (uint32_t)arity;
+  if (fn->reads_arguments && !shared_value_entry(fn)) {
+    c99_error(m->c, fn->line, fn->file,
+              "a function using zxv_arguments must take and return zx_value");
+  }
+  /* A function that reads its whole argument list has no fixed arity. Its
+     parameters are the first arguments, and undefined past the last one. */
+  out->arity = out->locals = fn->reads_arguments ? 0 : (uint32_t)arity;
   out->parameters = resize_array(NULL, arity ? arity : 1, 1);
+  if (fn->reads_arguments) {
+    out->result = ZX_RESULT_PACK;
+  }
   uint32_t position = 0;
   if (result->kind == C_RECORD) {
     out->parameters[position] = ZX01_TYPED_TAG | ZX01_I32;
@@ -3209,7 +3228,8 @@ static void emit_linear_body(CModule *m, CFn *fn) {
   }
   for (CVar *v = fn->params; v; v = v->next, position++) {
     out->parameters[position] = linear_tag(&e, v->type);
-    uint32_t incoming = TEMP(&e, LOCAL_GET, position);
+    uint32_t incoming = fn->reads_arguments ? TEMP(&e, ARGUMENT, position)
+                                            : TEMP(&e, LOCAL_GET, position);
     v->reg = fresh(&e);
     if (v->type->kind != C_RECORD && variable_memory(v)) {
       move(&e, v->reg, linear_frame(&e, v->type));

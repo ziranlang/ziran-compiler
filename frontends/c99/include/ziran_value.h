@@ -65,6 +65,9 @@ zx_value __zxv_number(double number);
 double __zxv_as_number(zx_value value);
 zx_value __zxv_boolean(int value);
 zx_value __zxv_undefined(void);
+/* A new array of every argument the enclosing function was called with,
+ * including any beyond its declared parameters. */
+zx_value __zxv_arguments(void);
 zx_value __zxv_null(void);
 zx_value __zxv_array(void);
 zx_value __zxv_object(void);
@@ -191,6 +194,7 @@ zx_value __zxv_method3(zx_value receiver, const char *method, zx_value a, zx_val
 #define zxv_as_number __zxv_as_number
 #define zxv_boolean __zxv_boolean
 #define zxv_undefined __zxv_undefined
+#define zxv_arguments __zxv_arguments
 #define zxv_null __zxv_null
 #define zxv_array __zxv_array
 #define zxv_object __zxv_object

@@ -92,6 +92,7 @@ typedef struct {
   uint32_t *operand_ops, operand_count, words;
   int direct_frames;
   int storage_path;
+  uint64_t path_cells; /* Captured variables a path keeps in registers. */
 } Emitter;
 
 static void address(FILE *out, uint32_t pc, const char *name, uint32_t reg) {
@@ -259,6 +260,24 @@ static void context_reads(FILE *out) {
           "  %%both = and i1 %%closure, %%same\n"
           "  %%result = zext i1 %%both to i32\n"
           "  ret i32 %%result\n}\n"
+          "define internal ptr @zx_capture_place(ptr %%callee, i32 %%i) "
+          "alwaysinline {\n"
+          "entry:\n"
+          "  %%p = getelementptr %%Value, ptr %%callee, i32 0, i32 1\n"
+          "  %%closure = load ptr, ptr %%p\n"
+          "  %%ip = getelementptr %%Heap, ptr %%closure, i32 0, i32 7\n"
+          "  %%items = load ptr, ptr %%ip\n"
+          "  %%item = getelementptr %%Value, ptr %%items, i32 %%i\n"
+          "  %%tag = load i32, ptr %%item\n"
+          "  %%cell = icmp eq i32 %%tag, %u\n"
+          "  br i1 %%cell, label %%read, label %%bad, !prof !8\n"
+          "bad:\n  ret ptr null\n"
+          "read:\n"
+          "  %%hp = getelementptr %%Value, ptr %%item, i32 0, i32 1\n"
+          "  %%heap = load ptr, ptr %%hp\n"
+          "  %%vp = getelementptr %%Heap, ptr %%heap, i32 0, i32 7\n"
+          "  %%value = load ptr, ptr %%vp\n"
+          "  ret ptr %%value\n}\n"
           "define internal i1 @zx_read_capture(ptr %%callee, ptr %%d, ptr %%ops) "
           "alwaysinline {\n"
           "entry:\n"
@@ -280,7 +299,7 @@ static void context_reads(FILE *out) {
           "  %%value = load ptr, ptr %%vp\n"
           "  call void @zx_value_copy(ptr %%d, ptr %%value)\n"
           "  ret i1 true\n}\n",
-          ZX_FUNCTION, ZX_HEAP_CLOSURE, ZX_CELL);
+          ZX_FUNCTION, ZX_HEAP_CLOSURE, ZX_CELL, ZX_CELL);
   fprintf(out,
           "define internal i32 @zx_closure_is(ptr %%a, i32 %%id) alwaysinline {\n"
           "entry:\n"
@@ -455,6 +474,10 @@ static uint32_t call_target(const NativeCalls *calls, uint32_t id);
 static uint32_t binding_target(const NativeCalls *calls, uint32_t module,
                                uint32_t slot);
 static uint32_t member_target(const NativeCalls *calls, uint32_t text);
+static uint32_t capture_target(const NativeCalls *calls, const ZxFunction *f,
+                               uint32_t capture);
+static uint32_t local_target(const NativeCalls *calls, const ZxFunction *f,
+                             uint32_t local);
 
 /* A sum or difference of two words has magnitude below 2^33. This only
  * proves that fptosi to i64 is safe, not that the result is a word. */
@@ -522,6 +545,12 @@ static void flow_step(const ZxFunction *f, const ZxInstruction *op, FlowFact *st
         target = member_target(calls, state[a[i]].target);
       }
     }
+    role = target ? FLOW_MEMBER : FLOW_TARGET;
+    break;
+  case ZX_OP_CAPTURE_GET:
+  case ZX_OP_LOCAL_GET:
+    target = op->op == ZX_OP_LOCAL_GET ? local_target(calls, f, a[1])
+                                       : capture_target(calls, f, a[1]);
     role = target ? FLOW_MEMBER : FLOW_TARGET;
     break;
   case ZX_OP_GLOBAL_GET:
@@ -1276,6 +1305,11 @@ static void same_value_call(Emitter *e, const ZxInstruction *builtin,
     operation(e, builtin);
   }
   clear_fact(e, builtin->args[0]);
+  if (call != builtin + 1) {
+    const uint32_t *move = builtin[1].args;
+    copy_register(out, pc + 1, move[0], move[1]);
+    e->facts[move[0]] = get_fact(e, move[1]);
+  }
   address(out, pc, "a", call->args[2]);
   address(out, pc, "b", call->args[3]);
   address(out, pc, "d", dst);
@@ -2189,6 +2223,56 @@ static void dense_slot(FILE *out) {
         "  ret i1 true\n"
         "miss:\n"
         "  ret i1 false\n"
+        "}\n",
+        out);
+}
+
+/* The code unit at an exact index inside a string, or -1. A string's length
+   and text are at the offsets dense_slot checks for an array. */
+static void string_unit(FILE *out) {
+  _Static_assert(offsetof(ZxHeap, text) == offsetof(ZxHeap, data),
+                 "update the LLVM string prefix for this heap layout");
+  fprintf(out,
+          "define internal i32 @zx_string_unit(ptr %%base, ptr %%key) alwaysinline {\n"
+          "entry:\n"
+          "  %%tag = load i32, ptr %%base\n"
+          "  %%ktag = load i32, ptr %%key\n"
+          "  %%string = icmp eq i32 %%tag, %u\n"
+          "  %%number = icmp eq i32 %%ktag, %u\n",
+          ZX_STRING, ZX_NUMBER);
+  fputs("  %tags = and i1 %string, %number\n"
+        "  br i1 %tags, label %index, label %miss\n"
+        "index:\n"
+        "  %kp = getelementptr %Value, ptr %key, i32 0, i32 1\n"
+        "  %x = load double, ptr %kp\n"
+        "  %lo = fcmp oge double %x, 0.0\n"
+        "  %hi = fcmp olt double %x, 0x41EFFFFFFFE00000\n"
+        "  %range = and i1 %lo, %hi\n"
+        "  br i1 %range, label %shape, label %miss\n"
+        "shape:\n"
+        "  %i = fptoui double %x to i32\n"
+        "  %back = uitofp i32 %i to double\n"
+        "  %exact = fcmp oeq double %back, %x\n"
+        "  %hp = getelementptr %Value, ptr %base, i32 0, i32 1\n"
+        "  %h = load ptr, ptr %hp\n"
+        "  %lp = getelementptr %Array, ptr %h, i32 0, i32 4\n"
+        "  %size = load ptr, ptr %lp\n"
+        "  %length = ptrtoint ptr %size to i64\n"
+        "  %offset = zext i32 %i to i64\n"
+        "  %inside = icmp ult i64 %offset, %length\n"
+        "  %dp = getelementptr %Array, ptr %h, i32 0, i32 6\n"
+        "  %text = load ptr, ptr %dp\n"
+        "  %held = icmp ne ptr %text, null\n"
+        "  %bounded = and i1 %exact, %inside\n"
+        "  %valid = and i1 %bounded, %held\n"
+        "  br i1 %valid, label %read, label %miss\n"
+        "read:\n"
+        "  %up = getelementptr i16, ptr %text, i64 %offset\n"
+        "  %unit = load i16, ptr %up\n"
+        "  %wide = zext i16 %unit to i32\n"
+        "  ret i32 %wide\n"
+        "miss:\n"
+        "  ret i32 -1\n"
         "}\n",
         out);
 }
@@ -4410,16 +4494,18 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
                       a[1] == ZX_BUILTIN_IS_CLOSURE;
       int unit = a[1] == ZX_BUILTIN_UNIT_AT;
       int storage = unit || a[1] == ZX_BUILTIN_LENGTH_OF;
-      if ((tag_query || storage) && op[1].op == ZX_OP_MOVE && op[1].args[0] != a[0] &&
-          op[1].args[1] != a[0] && f->length - i >= 3 && !label[i + 2]) {
+      int same = a[1] == ZX_BUILTIN_SAME_VALUE;
+      if ((tag_query || storage || same) && op[1].op == ZX_OP_MOVE &&
+          op[1].args[0] != a[0] && op[1].args[1] != a[0] && f->length - i >= 3 &&
+          !label[i + 2]) {
         offset = 2;
       }
       const ZxInstruction *call = op + offset;
-      int same = a[1] == ZX_BUILTIN_SAME_VALUE;
       if (call->op == ZX_OP_CALL && call->count == (same || unit ? 4u : 3u) &&
           call->args[1] == a[0] && call->args[2] != a[0] &&
           (!(same || unit) || call->args[3] != a[0]) &&
-          (offset == 1 || call->args[2] == op[1].args[0])) {
+          (offset == 1 || call->args[2] == op[1].args[0] ||
+           (same && call->args[3] == op[1].args[0]))) {
         int dead =
             call->args[0] == a[0] || register_dead_after(f, i + offset + 1, a[0]);
         if (same) {
@@ -4458,6 +4544,9 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       clear_fact(&e, a[0]);
       if (op->op == ZX_OP_STRING && a[0] < f->registers) {
         facts[a[0]].text = a[1] + 1;
+      }
+      if (op->op == ZX_OP_CAPTURE_GET) {
+        facts[a[0]].member = capture_target(calls, f, a[1]);
       }
       break;
     case ZX_OP_GLOBAL_GET:
@@ -4559,6 +4648,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
         operation(&e, op);
         if (read) {
           clear_fact(&e, a[0]);
+          facts[a[0]].member = local_target(calls, f, slot);
         }
         break;
       }
@@ -4935,6 +5025,7 @@ static void declarations(FILE *out) {
       "declare hidden void @zx_ir_scalar_enter(ptr,ptr,ptr,ptr,ptr,ptr,i32)\n"
       "declare hidden void @zx_ir_scalar_leave(ptr,ptr)\n"
       "declare hidden i32 @zx_ir_scalar_leaf(ptr,i32,i32)\n"
+      "declare hidden i32 @zx_ir_units(ptr,ptr,ptr,ptr,ptr)\n"
       "declare hidden void @zx_ir_rest_array(ptr,i32,i32)\n"
       "declare hidden ptr @zx_ir_byte_get(ptr,ptr)\n"
       "declare hidden i32 @zx_ir_truth(ptr, i32)\ndeclare hidden void "
@@ -4973,6 +5064,7 @@ void compiler_llvm_body(FILE *out, const ZxFunction *f, uint32_t id) {
   declarations(out);
   if (body(out, f, id, 1, 1, NULL)) {
     dense_slot(out);
+    string_unit(out);
   }
 }
 
@@ -5011,6 +5103,7 @@ void compiler_llvm_guest(FILE *out, const ZxFunction *functions,
   }
   if (uses_dense_slot) {
     dense_slot(out);
+    string_unit(out);
   }
   free(calls.scalar);
   free(calls.number_result);
@@ -5086,6 +5179,7 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
   uses_dense_slot |= emit_storage_paths(out, &calls);
   if (uses_dense_slot) {
     dense_slot(out);
+    string_unit(out);
   }
   fprintf(out, "@zx_bodies = hidden constant [%u x ptr] [", p->function_count);
   for (uint32_t i = 0; i < p->function_count; i++) {
@@ -5299,6 +5393,7 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
       uses_dense_slot |= emit_storage_paths(out, &calls);
       if (uses_dense_slot) {
         dense_slot(out);
+        string_unit(out);
       }
       char name[80];
       snprintf(name, sizeof name, "module-%s.ll", names.modules[m]);

@@ -1,13 +1,21 @@
-/* A frameless path executes a bounded acyclic part of a synchronous body.
- * Before admission it can only read live values and write private registers.
- * It may run other paths that write nothing at all.
+/* A frameless path executes a bounded part of a synchronous body.
+ * Before admission it can only read live values, make new strings and write
+ * private registers. It may run other paths that write nothing at all.
  * Any missing guard goes back to the original call with its inputs intact.
- * The only permitted heap write immediately precedes a proven return. */
+ * A loop gives up after a fixed number of turns, so the managed body polls.
+ * A body with a loop can give up after much work, which then runs again. It
+ * leaves the next calls to the managed body before it tries once more.
+ * Captured variables it assigns are written back once, after admission. The
+ * only other permitted heap write immediately precedes a proven return.
+ * Allocation never collects, so private registers need no roots. */
 enum {
-  STORAGE_LIMIT = 384,
+  STORAGE_LIMIT = 512,
   STORAGE_REGISTERS = 96,
   STORAGE_HEIGHT = 8,
   STORAGE_ARGUMENTS = 8,
+  STORAGE_CELLS = 64,
+  STORAGE_TURNS = 4096,
+  STORAGE_SKIPS = 64,
   CAN_RETURN = 1,
   CAN_READ = 2
 };
@@ -17,7 +25,8 @@ typedef struct {
   unsigned char width[STORAGE_LIMIT];
   unsigned char entry[STORAGE_LIMIT + 1];
   uint32_t end, arguments;
-  int writes;
+  uint64_t cells; /* The captured variables it assigns. */
+  int writes, reads_cells, loops;
   unsigned height; /* Calls deep, itself included. */
 } StoragePlan;
 
@@ -25,7 +34,7 @@ typedef struct {
  * per consuming LLVM unit. No module scans the whole program for its calls. */
 enum { STORAGE_UNKNOWN, STORAGE_REJECTED, STORAGE_READY, STORAGE_QUEUED };
 
-enum { PATH_WRITES = 1, PATH_BOUND = 2 };
+enum { PATH_WRITES = 1, PATH_BOUND = 2, PATH_READS_CELLS = 4 };
 
 typedef struct {
   unsigned char state, flags, arguments, height;
@@ -36,29 +45,76 @@ typedef struct StorageTargets {
   StoragePath *paths;
   uint32_t *ids, count, finished;
   uint32_t *members; /* Per string constant: the one function stored by it, plus one. */
+  uint32_t *cells;   /* The same for each function's locals and captures. */
+  size_t *cell_base;
 } StorageTargets;
 
 static int pure_path(const NativeCalls *calls, uint32_t user, uint32_t id);
 
-/* The function a call inside a path reaches, plus one. A straight look back is
- * enough to choose it, because the path checks the live callee. */
-static uint32_t storage_callee(const NativeCalls *calls, const ZxFunction *f,
-                               uint32_t pc) {
-  uint32_t reg = f->code[pc].args[1];
+/* The string constant a register holds at PC, plus one. */
+static uint32_t storage_text(const ZxFunction *f, uint32_t pc, uint32_t reg) {
+  for (uint32_t i = pc, seen = 0; i-- && seen < 32; ++seen) {
+    const ZxInstruction *op = f->code + i;
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_RETURN) {
+      break;
+    }
+    if (op->op == ZX_OP_LINE || op->op == ZX_OP_BRANCH || !op->count ||
+        op->args[0] != reg) {
+      continue;
+    }
+    return op->op == ZX_OP_STRING ? op->args[1] + 1 : 0;
+  }
+  return 0;
+}
+
+/* The function a register holds at PC, plus one. A straight look back is enough
+ * to choose it, because the path checks the live callee. */
+static uint32_t storage_target(const NativeCalls *calls, const ZxFunction *f,
+                               uint32_t pc, uint32_t reg) {
   for (uint32_t i = pc, seen = 0; i-- && seen < 32; ++seen) {
     const ZxInstruction *op = f->code + i;
     const uint32_t *a = op->args;
-    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH || op->op == ZX_OP_RETURN) {
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_RETURN) {
       break;
     }
-    if (op->op == ZX_OP_LINE || !op->count || a[0] != reg) {
+    if (op->op == ZX_OP_LINE || op->op == ZX_OP_BRANCH || !op->count || a[0] != reg) {
       continue;
     }
     if (op->op == ZX_OP_MOVE) {
       reg = a[1];
       continue;
     }
-    return op->op == ZX_OP_GLOBAL_GET ? binding_target(calls, a[1], a[2]) : 0;
+    if (op->op == ZX_OP_CALL || op->op == ZX_OP_GET) {
+      uint32_t target = 0;
+      for (uint32_t j = 2; j < op->count && !target; ++j) {
+        target = member_target(calls, storage_text(f, i, a[j]));
+      }
+      return target;
+    }
+    return op->op == ZX_OP_GLOBAL_GET    ? binding_target(calls, a[1], a[2])
+           : op->op == ZX_OP_CAPTURE_GET ? capture_target(calls, f, a[1])
+                                         : 0;
+  }
+  return 0;
+}
+
+static uint32_t storage_callee(const NativeCalls *calls, const ZxFunction *f,
+                               uint32_t pc) {
+  const ZxInstruction *op = f->code + pc;
+  if (op->op == ZX_OP_DIRECT) {
+    return op->args[1] < calls->program->function_count &&
+                   !calls->program->functions[op->args[1]].captures
+               ? op->args[1] + 1
+               : 0;
+  }
+  return storage_target(calls, f, pc, f->code[pc].args[1]);
+}
+
+static int stores_cells(const ZxFunction *f, uint32_t end) {
+  for (uint32_t i = 0; i < end; ++i) {
+    if (f->code[i].op == ZX_OP_CAPTURE_SET) {
+      return 1;
+    }
   }
   return 0;
 }
@@ -68,22 +124,33 @@ static uint32_t storage_callee(const NativeCalls *calls, const ZxFunction *f,
 static unsigned storage_builtin(const ZxFunction *f, uint32_t pc, uint32_t end) {
   const ZxInstruction *op = f->code + pc;
   uint32_t reg = op->args[0], kind = op->args[1];
-  int same = kind == ZX_BUILTIN_SAME_VALUE;
+  int same = kind == ZX_BUILTIN_SAME_VALUE || kind == ZX_BUILTIN_UNIT_AT;
+  unsigned count = kind == ZX_BUILTIN_UNITS ? 5 : same ? 4 : 3;
+  same |= kind == ZX_BUILTIN_UNITS;
   if (pc + 1 >= end ||
-      (!same && kind != ZX_BUILTIN_VALUE_TYPE && kind != ZX_BUILTIN_IS_BYTES &&
-       kind != ZX_BUILTIN_IS_CLOSURE && kind != ZX_BUILTIN_LENGTH_OF)) {
+      (!same && kind != ZX_BUILTIN_RESULT_TYPE && kind != ZX_BUILTIN_VALUE_TYPE &&
+       kind != ZX_BUILTIN_IS_BYTES && kind != ZX_BUILTIN_IS_CLOSURE &&
+       kind != ZX_BUILTIN_LENGTH_OF)) {
     return 0;
   }
-  unsigned at = 1;
-  if (!same && op[1].op == ZX_OP_MOVE && op[1].args[0] != reg && op[1].args[1] != reg &&
-      pc + 2 < end) {
-    at = 2;
-  }
+  /* One argument can be copied into place between the two. */
+  unsigned at = op[1].op == ZX_OP_MOVE && op[1].args[0] != reg &&
+                        op[1].args[1] != reg && pc + 2 < end
+                    ? 2
+                    : 1;
   const ZxInstruction *call = op + at;
-  if (call->op != ZX_OP_CALL || call->count != (same ? 4u : 3u) ||
-      call->args[1] != reg || call->args[2] == reg || (same && call->args[3] == reg) ||
-      (at == 2 && call->args[2] != op[1].args[0]) ||
+  if (call->op != ZX_OP_CALL || call->count != count || call->args[1] != reg ||
       (call->args[0] != reg && !register_dead_after(f, pc + at + 1, reg))) {
+    return 0;
+  }
+  int copied = at == 1;
+  for (unsigned n = 2; n < count; ++n) {
+    if (call->args[n] == reg) {
+      return 0;
+    }
+    copied |= call->args[n] == op[1].args[0];
+  }
+  if (!copied) {
     return 0;
   }
   return at + 1;
@@ -141,10 +208,14 @@ static unsigned storage_width(const NativeCalls *calls, const ZxFunction *f,
     return a[1] < p->string_count;
   case ZX_OP_CAPTURE_GET:
     return a[1] < f->captures;
-  case ZX_OP_CALL: {
+  case ZX_OP_CALL:
+  case ZX_OP_DIRECT: {
     uint32_t target = storage_callee(calls, f, pc);
+    /* A called path must not read a variable this one has yet to write back. */
     return target && op->count - 2 >= p->functions[target - 1].arity &&
-           pure_path(calls, (uint32_t)(f - p->functions), target - 1);
+           pure_path(calls, (uint32_t)(f - p->functions), target - 1) &&
+           (!(calls->storage->paths[target - 1].flags & PATH_READS_CELLS) ||
+            !stores_cells(f, end));
   }
   case ZX_OP_GLOBAL_GET:
     return a[1] < p->module_count && a[2] < p->modules[a[1]].slots;
@@ -152,15 +223,24 @@ static unsigned storage_width(const NativeCalls *calls, const ZxFunction *f,
     return a[1] <= 3;
   case ZX_OP_TYPED_UNBOX:
     return a[1] == ZX01_F64 || a[1] == ZX01_BOOL;
-  case ZX_OP_BUILTIN:
-    return storage_builtin(f, pc, end);
+  case ZX_OP_CAPTURE_SET:
+    return a[0] < f->captures && a[0] < STORAGE_CELLS;
+  case ZX_OP_BUILTIN: {
+    unsigned width = storage_builtin(f, pc, end);
+    /* Only a predicted function has a known declared result. */
+    return a[1] != ZX_BUILTIN_RESULT_TYPE || !width ||
+                   storage_target(calls, f, pc, f->code[pc + width - 1].args[2])
+               ? width
+               : 0;
+  }
   default:
     return 0;
   }
 }
 
 static unsigned storage_edge(const StoragePlan *plan, uint32_t pc, uint32_t to) {
-  return to > pc && to < plan->end ? plan->viable[to] : 0;
+  (void)pc;
+  return to < plan->end ? plan->viable[to] : 0;
 }
 
 static int plan_storage(const NativeCalls *calls, const ZxFunction *f,
@@ -176,29 +256,46 @@ static int plan_storage(const NativeCalls *calls, const ZxFunction *f,
   plan->end = f->length < STORAGE_LIMIT ? f->length : STORAGE_LIMIT;
   for (uint32_t i = plan->end; i--;) {
     const ZxInstruction *op = f->code + i;
-    unsigned width = storage_width(calls, f, i, plan->end);
-    if (!width) {
+    plan->width[i] = storage_width(calls, f, i, plan->end);
+    if (!plan->width[i]) {
       continue;
     }
-    plan->width[i] = width;
-    if (op->op == ZX_OP_CALL) {
-      unsigned inner = calls->storage->paths[storage_callee(calls, f, i) - 1].height;
-      plan->height = inner >= plan->height ? inner + 1 : plan->height;
+    if (op->op == ZX_OP_CALL || op->op == ZX_OP_DIRECT) {
+      const StoragePath *path = calls->storage->paths + storage_callee(calls, f, i) - 1;
+      plan->height = path->height >= plan->height ? path->height + 1u : plan->height;
+      plan->reads_cells |= path->flags & PATH_READS_CELLS;
     }
-    unsigned viable = plan->viable[i + width];
-    if (op->op == ZX_OP_RETURN || op->op == ZX_OP_SET) {
-      viable = CAN_RETURN;
-    } else if (op->op == ZX_OP_JUMP) {
-      viable = storage_edge(plan, i, op->args[0]);
-    } else if (op->op == ZX_OP_BRANCH) {
-      viable |= storage_edge(plan, i, op->args[1]);
-    } else if (op->op == ZX_OP_GET && viable) {
-      viable |= CAN_READ;
+    plan->reads_cells |= op->op == ZX_OP_CAPTURE_GET;
+    if (op->op == ZX_OP_CAPTURE_SET) {
+      plan->cells |= UINT64_C(1) << op->args[0];
+      plan->writes = 1;
     }
-    plan->viable[i] = viable;
     plan->writes |= op->op == ZX_OP_SET;
     if (op->op == ZX_OP_ARGUMENT && op->args[1] >= plan->arguments) {
       plan->arguments = op->args[1] + 1;
+    }
+  }
+  /* A loop's end learns that its start can return only after a whole pass. */
+  for (int changed = 1; changed;) {
+    changed = 0;
+    for (uint32_t i = plan->end; i--;) {
+      const ZxInstruction *op = f->code + i;
+      unsigned width = plan->width[i];
+      if (!width) {
+        continue;
+      }
+      unsigned viable = plan->viable[i + width];
+      if (op->op == ZX_OP_RETURN || op->op == ZX_OP_SET) {
+        viable = CAN_RETURN;
+      } else if (op->op == ZX_OP_JUMP) {
+        viable = storage_edge(plan, i, op->args[0]);
+      } else if (op->op == ZX_OP_BRANCH) {
+        viable |= storage_edge(plan, i, op->args[1]);
+      } else if (op->op == ZX_OP_GET && viable) {
+        viable |= CAN_READ;
+      }
+      changed |= plan->viable[i] != viable;
+      plan->viable[i] = viable;
     }
   }
   /* A pure leaf gains as much as one that reads storage: neither needs a frame. */
@@ -208,27 +305,32 @@ static int plan_storage(const NativeCalls *calls, const ZxFunction *f,
   /* Mark actual block entries. A CALL reached without the matching BUILTIN
    * has width zero and cannot become an entry. */
   plan->entry[0] = 1;
-  for (uint32_t i = 0; i < plan->end; ++i) {
-    if (!plan->entry[i]) {
-      continue;
-    }
-    for (;;) {
-      const ZxInstruction *op = f->code + i;
-      if (op->op == ZX_OP_BRANCH || op->op == ZX_OP_JUMP) {
-        uint32_t to = op->args[op->op == ZX_OP_BRANCH];
-        if (storage_edge(plan, i, to)) {
-          plan->entry[to] = 1;
-        }
-        if (op->op == ZX_OP_BRANCH && plan->viable[i + 1]) {
-          plan->entry[i + 1] = 1;
-        }
-        break;
+  for (int again = 1; again;) {
+    again = 0;
+    for (uint32_t start = 0; start < plan->end; ++start) {
+      if (!plan->entry[start]) {
+        continue;
       }
-      if (op->op == ZX_OP_RETURN || op->op == ZX_OP_SET ||
-          plan->entry[i + plan->width[i]]) {
-        break;
+      for (uint32_t i = start;;) {
+        const ZxInstruction *op = f->code + i;
+        if (op->op == ZX_OP_BRANCH || op->op == ZX_OP_JUMP) {
+          uint32_t to = op->args[op->op == ZX_OP_BRANCH];
+          if (storage_edge(plan, i, to)) {
+            again |= to <= start && !plan->entry[to];
+            plan->loops |= to <= i;
+            plan->entry[to] = 1;
+          }
+          if (op->op == ZX_OP_BRANCH && plan->viable[i + 1]) {
+            plan->entry[i + 1] = 1;
+          }
+          break;
+        }
+        if (op->op == ZX_OP_RETURN || op->op == ZX_OP_SET ||
+            plan->entry[i + plan->width[i]]) {
+          break;
+        }
+        i += plan->width[i];
       }
-      i += plan->width[i];
     }
   }
   return 1;
@@ -246,6 +348,67 @@ static void storage_get(Emitter *e, uint32_t i, const uint32_t *a) {
           "  call void @zx_value_copy(ptr %%d%u, ptr %%slot%u)\n",
           i, i, i, i, i, i, i, i, i, i);
   clear_fact(e, a[0]);
+}
+
+/* One code unit of a string at an exact index inside it. */
+static void storage_unit(Emitter *e, uint32_t i, const uint32_t *a) {
+  FILE *out = e->out;
+  address(out, i, "base", a[2]);
+  address(out, i, "key", a[3]);
+  address(out, i, "d", a[0]);
+  fprintf(out,
+          "  %%unit%u = call i32 @zx_string_unit(ptr %%base%u, ptr %%key%u)\n"
+          "  %%ok%u = icmp sge i32 %%unit%u, 0\n"
+          "  br i1 %%ok%u, label %%hit%u, label %%reject\nhit%u:\n"
+          "  %%code%u = uitofp i32 %%unit%u to double\n"
+          "  %%dx%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n"
+          "  store i32 %u, ptr %%d%u\n  store double %%code%u, ptr %%dx%u\n",
+          i, i, i, i, i, i, i, i, i, i, i, i, ZX_NUMBER, i, i, i);
+  clear_fact(e, a[0]);
+  e->facts[a[0]] = (RegFact){.known = 1, .tag = ZX_NUMBER};
+}
+
+/* A run of code units. The runtime refuses operands of any other type. */
+static void storage_units(Emitter *e, uint32_t i, const uint32_t *a) {
+  FILE *out = e->out;
+  static const char *const names[] = {"base", "from", "size"};
+  for (uint32_t n = 0; n < 3; ++n) {
+    fprintf(out,
+            "  %%%s%u = getelementptr %%Value, ptr %%pass, i32 %u\n"
+            "  %%unit%u_%u = getelementptr %%Value, ptr %%regs, i32 %u\n"
+            "  call void @zx_value_copy(ptr %%%s%u, ptr %%unit%u_%u)\n",
+            names[n], i, n, i, n, a[n + 2], names[n], i, i, n);
+  }
+  fprintf(out, "  %%d%u = getelementptr %%Value, ptr %%pass, i32 3\n", i);
+  fprintf(out,
+          "  %%made%u = call i32 @zx_ir_units(ptr %%ctx, ptr %%d%u, ptr %%base%u, ptr "
+          "%%from%u, ptr %%size%u)\n"
+          "  %%ok%u = icmp ne i32 %%made%u, 0\n"
+          "  br i1 %%ok%u, label %%hit%u, label %%reject\nhit%u:\n",
+          i, i, i, i, i, i, i, i, i, i);
+  address(out, i, "kept", a[0]);
+  fprintf(out, "  call void @zx_value_copy(ptr %%kept%u, ptr %%d%u)\n", i, i);
+  clear_fact(e, a[0]);
+}
+
+/* The declared result of the predicted function, once the register holds it. */
+static void storage_result_type(Emitter *e, uint32_t i, const uint32_t *a,
+                                uint32_t target) {
+  FILE *out = e->out;
+  char text[64];
+  const char *runtime = runtime_operand(out, e->calls, target, i * 3 + 1, text);
+  address(out, i, "a", a[2]);
+  address(out, i, "d", a[0]);
+  fprintf(out,
+          "  %%same%u = call i32 @zx_closure_runs(ptr %%a%u, i32 %s)\n"
+          "  %%ok%u = icmp ne i32 %%same%u, 0\n"
+          "  br i1 %%ok%u, label %%hit%u, label %%reject\nhit%u:\n"
+          "  %%dx%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n"
+          "  store i32 %u, ptr %%d%u\n  store double %u.0, ptr %%dx%u\n",
+          i, i, runtime, i, i, i, i, i, i, i, ZX_NUMBER, i,
+          e->calls->program->functions[target].result, i);
+  clear_fact(e, a[0]);
+  e->facts[a[0]] = (RegFact){.known = 1, .tag = ZX_NUMBER};
 }
 
 static void storage_global(Emitter *e, uint32_t i, const uint32_t *a) {
@@ -291,8 +454,17 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
             i, e->id, operands(e, op));
     clear_fact(e, a[0]);
     break;
+  case ZX_OP_CAPTURE_SET:
+    address(out, i, "a", a[1]);
+    fprintf(out, "  call void @zx_value_copy(ptr %%var%u, ptr %%a%u)\n", a[0], i);
+    break;
   case ZX_OP_CAPTURE_GET:
     address(out, i, "d", a[0]);
+    if (a[1] < STORAGE_CELLS && (e->path_cells >> a[1] & 1)) {
+      fprintf(out, "  call void @zx_value_copy(ptr %%d%u, ptr %%var%u)\n", i, a[1]);
+      clear_fact(e, a[0]);
+      break;
+    }
     fprintf(out,
             "  %%cell%u = call i1 @zx_read_capture(ptr %%callee, ptr %%d%u, ptr "
             "getelementptr (i32, ptr @path_args%u, i32 %u))\n"
@@ -301,6 +473,7 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
     clear_fact(e, a[0]);
     break;
   case ZX_OP_CALL:
+  case ZX_OP_DIRECT:
     storage_call(e, i, op);
     clear_fact(e, a[0]);
     break;
@@ -316,8 +489,22 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
     break;
   case ZX_OP_BUILTIN: {
     const ZxInstruction *call = op + width - 1;
+    int query = call->count == 3 && a[1] != ZX_BUILTIN_RESULT_TYPE &&
+                a[1] != ZX_BUILTIN_LENGTH_OF;
+    query |= a[1] == ZX_BUILTIN_SAME_VALUE || a[1] == ZX_BUILTIN_LENGTH_OF;
+    if (width == 3 && !query) {
+      copy_register(out, i + 1, op[1].args[0], op[1].args[1]);
+      e->facts[op[1].args[0]] = get_fact(e, op[1].args[1]);
+    }
     if (a[1] == ZX_BUILTIN_SAME_VALUE) {
       same_value_call(e, op, call, i, 1);
+    } else if (a[1] == ZX_BUILTIN_UNIT_AT) {
+      storage_unit(e, i, call->args);
+    } else if (a[1] == ZX_BUILTIN_UNITS) {
+      storage_units(e, i, call->args);
+    } else if (a[1] == ZX_BUILTIN_RESULT_TYPE) {
+      storage_result_type(e, i, call->args,
+                          storage_target(e->calls, e->f, i, call->args[2]) - 1);
     } else if (a[1] == ZX_BUILTIN_LENGTH_OF) {
       emit_storage_read(e, op, call, i, 1);
     } else {
@@ -357,47 +544,41 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
 
 static void storage_destination(FILE *out, const StoragePlan *plan, uint32_t i,
                                 uint32_t to) {
-  if (storage_edge(plan, i, to)) {
+  if (to <= i && storage_edge(plan, i, to)) {
+    fprintf(out, "label %%back%u", i);
+  } else if (storage_edge(plan, i, to)) {
     fprintf(out, "label %%L%u", to);
   } else {
     fputs("label %reject", out);
   }
 }
 
+/* Count one turn of a loop, then go back to its start. */
+static void storage_backedge(FILE *out, uint32_t i, uint32_t to) {
+  fprintf(out,
+          "back%u:\n"
+          "  %%turns%u = load i32, ptr %%fuel\n"
+          "  %%left%u = sub i32 %%turns%u, 1\n"
+          "  store i32 %%left%u, ptr %%fuel\n"
+          "  %%more%u = icmp ne i32 %%left%u, 0\n"
+          "  br i1 %%more%u, label %%L%u, label %%reject\n",
+          i, i, i, i, i, i, i, i, to);
+}
+
 /* The leaf guard checks stack space, depth, profiling and collection debt.
  * It counts the entry only after the last guard has passed. A miss takes
  * the caller's normal poll and rechecks the target before using its frame.
  * A path inside another path passes -1 and leaves the guard to the outer one. */
-static void emit_storage_path(FILE *out, const NativeCalls *calls, uint32_t id,
-                              const StoragePlan *plan) {
-  const ZxFunction *f = calls->program->functions + id;
-  RegFact facts[STORAGE_REGISTERS];
-  Emitter e = {
-      .out = out, .calls = calls, .f = f, .id = id, .facts = facts, .storage_path = 1};
-  e.operand_ops = calloc(f->length, sizeof *e.operand_ops);
-  if (!e.operand_ops) {
-    zx_error("out of memory");
-  }
-  fprintf(out,
-          "define internal i1 @storage_zx_%u(ptr %%ctx, i32 %%target, ptr %%callee, "
-          "ptr %%out",
-          id);
-  for (uint32_t n = 0; n < plan->arguments; ++n) {
-    fprintf(out, ", ptr %%arg%u", n);
-  }
-  fprintf(out,
-          ") {\nentry:\n  %%regs = alloca [%u x %%Value], align 16\n"
-          "  store [%u x %%Value] zeroinitializer, ptr %%regs\n"
-          "  br label %%L0\nreject:\n  ret i1 false\n",
-          f->registers, f->registers);
+static void path_blocks(Emitter *e, const StoragePlan *plan) {
+  FILE *out = e->out;
   for (uint32_t i = 0; i < plan->end; ++i) {
     if (!plan->entry[i]) {
       continue;
     }
-    invalidate_all(&e);
+    invalidate_all(e);
     fprintf(out, "L%u:\n", i);
     for (;;) {
-      const ZxInstruction *op = f->code + i;
+      const ZxInstruction *op = e->f->code + i;
       const uint32_t *a = op->args;
       if (op->op == ZX_OP_RETURN || op->op == ZX_OP_SET) {
         int store = op->op == ZX_OP_SET;
@@ -425,6 +606,12 @@ static void emit_storage_path(FILE *out, const NativeCalls *calls, uint32_t id,
           fprintf(out, "  call void @zx_value_copy(ptr %%slot%u, ptr %%item%u)\n", i,
                   i);
         }
+        for (uint32_t n = 0; n < STORAGE_CELLS; ++n) {
+          if (plan->cells >> n & 1) {
+            fprintf(out, "  call void @zx_value_copy(ptr %%place%u, ptr %%var%u)\n", n,
+                    n);
+          }
+        }
         fprintf(out,
                 "  call void @zx_value_copy(ptr %%out, ptr %%rv%u)\n"
                 "  ret i1 true\n",
@@ -432,26 +619,175 @@ static void emit_storage_path(FILE *out, const NativeCalls *calls, uint32_t id,
         break;
       }
       if (op->op == ZX_OP_BRANCH) {
-        predicate(&e, i, a[0]);
+        predicate(e, i, a[0]);
         fprintf(out, "  br i1 %%cond%u, ", i);
         storage_destination(out, plan, i, i + 1);
         fputs(", ", out);
         storage_destination(out, plan, i, a[1]);
         fputc('\n', out);
+        if (a[1] <= i && storage_edge(plan, i, a[1])) {
+          storage_backedge(out, i, a[1]);
+        }
         break;
       }
       if (op->op == ZX_OP_JUMP) {
-        fprintf(out, "  br label %%L%u\n", a[0]);
+        if (a[0] <= i) {
+          fprintf(out, "  br label %%back%u\n", i);
+          storage_backedge(out, i, a[0]);
+        } else {
+          fprintf(out, "  br label %%L%u\n", a[0]);
+        }
         break;
       }
       unsigned width = plan->width[i];
-      storage_instruction(&e, i, width);
+      storage_instruction(e, i, width);
       if (plan->entry[i + width]) {
         fprintf(out, "  br label %%L%u\n", i + width);
         break;
       }
       i += width;
     }
+  }
+}
+
+/* Names every block of a path shares: its parameters, registers, loop budget
+ * and captured variables. */
+static int shared_name(const char *name, size_t length) {
+  static const char *const names[] = {"ctx",  "target", "callee", "out",
+                                      "regs", "fuel",   "reject", "pass"};
+  static const char *const numbered[] = {"arg", "var", "place"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
+    if (strlen(names[i]) == length && !memcmp(names[i], name, length)) {
+      return 1;
+    }
+  }
+  for (size_t i = 0; i < sizeof numbered / sizeof *numbered; ++i) {
+    size_t at = strlen(numbered[i]);
+    if (length > at && !memcmp(numbered[i], name, at)) {
+      while (at < length && name[at] >= '0' && name[at] <= '9') {
+        ++at;
+      }
+      return at == length;
+    }
+  }
+  return 0;
+}
+
+static size_t name_length(const char *text) {
+  return strspn(text,
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+}
+
+/* Write one turn of a path's blocks. The first turn runs straight through and
+ * its back edges enter the second copy, whose names end in ".r" and which holds
+ * the loop. A loop that ends on its first turn then costs nothing extra. */
+static void path_turn(FILE *out, const char *text, int again) {
+  int back = 0;
+  for (const char *at = text; *at;) {
+    size_t length = 0;
+    if (at == text || at[-1] == '\n') {
+      length = name_length(at);
+      if (length && at[length] == ':') {
+        back = !strncmp(at, "back", 4);
+        fprintf(out, "%.*s%s", (int)length, at, again ? ".r" : "");
+        at += length;
+        continue;
+      }
+    }
+    if (*at != '%' || !(length = name_length(at + 1))) {
+      fputc(*at++, out);
+      continue;
+    }
+    const char *name = at + 1;
+    int type = name[0] >= 'A' && name[0] <= 'Z' && !(name[1] >= '0' && name[1] <= '9');
+    int repeat = again || (back && name[0] == 'L');
+    fprintf(out, "%%%.*s%s", (int)length, name,
+            repeat && !type && !shared_name(name, length) ? ".r" : "");
+    at = name + length;
+  }
+}
+
+static void looping_blocks(Emitter *e, const StoragePlan *plan) {
+  FILE *out = e->out, *stream = host_tmpfile();
+  if (!stream) {
+    zx_error("cannot create a native code buffer");
+  }
+  e->out = stream;
+  path_blocks(e, plan);
+  e->out = out;
+  long size = ftell(stream);
+  char *text = size < 0 ? NULL : malloc((size_t)size + 1);
+  rewind(stream);
+  if (!text || fread(text, 1, (size_t)size, stream) != (size_t)size) {
+    zx_error("cannot read a native code buffer");
+  }
+  fclose(stream);
+  text[size] = 0;
+  path_turn(out, text, 0);
+  path_turn(out, text, 1);
+  free(text);
+}
+
+static void emit_storage_path(FILE *out, const NativeCalls *calls, uint32_t id,
+                              const StoragePlan *plan) {
+  const ZxFunction *f = calls->program->functions + id;
+  RegFact facts[STORAGE_REGISTERS];
+  Emitter e = {.out = out,
+               .calls = calls,
+               .f = f,
+               .id = id,
+               .facts = facts,
+               .storage_path = 1,
+               .path_cells = plan->cells};
+  e.operand_ops = calloc(f->length, sizeof *e.operand_ops);
+  if (!e.operand_ops) {
+    zx_error("out of memory");
+  }
+  if (plan->loops) {
+    fprintf(out, "@path_skips%u = internal global i32 0\n", id);
+  }
+  fprintf(out,
+          "define internal i1 @storage_zx_%u(ptr %%ctx, i32 %%target, ptr %%callee, "
+          "ptr %%out",
+          id);
+  for (uint32_t n = 0; n < plan->arguments; ++n) {
+    fprintf(out, ", ptr %%arg%u", n);
+  }
+  fprintf(out,
+          ") {\nentry:\n  %%regs = alloca [%u x %%Value], align 16\n"
+          "  store [%u x %%Value] zeroinitializer, ptr %%regs\n"
+          "  %%pass = alloca [%u x %%Value], align 16\n"
+          "  %%fuel = alloca i32\n  store i32 %u, ptr %%fuel\n",
+          f->registers, f->registers, STORAGE_ARGUMENTS + 2, STORAGE_TURNS);
+  for (uint32_t n = 0; n < STORAGE_CELLS; ++n) {
+    if (plan->cells >> n & 1) {
+      fprintf(out,
+              "  %%var%u = alloca %%Value, align 16\n"
+              "  %%place%u = call ptr @zx_capture_place(ptr %%callee, i32 %u)\n"
+              "  %%bound%u = icmp ne ptr %%place%u, null\n"
+              "  br i1 %%bound%u, label %%bind%u, label %%reject\nbind%u:\n"
+              "  call void @zx_value_copy(ptr %%var%u, ptr %%place%u)\n",
+              n, n, n, n, n, n, n, n, n, n);
+    }
+  }
+  if (plan->loops) {
+    fprintf(out,
+            "  %%skips = load atomic i32, ptr @path_skips%u monotonic, align 4\n"
+            "  %%rest = icmp eq i32 %%skips, 0\n"
+            "  br i1 %%rest, label %%L0, label %%skip\nskip:\n"
+            "  %%fewer = sub i32 %%skips, 1\n"
+            "  store atomic i32 %%fewer, ptr @path_skips%u monotonic, align 4\n"
+            "  ret i1 false\nreject:\n"
+            "  store atomic i32 %u, ptr @path_skips%u monotonic, align 4\n"
+            "  ret i1 false\n",
+            id, id, STORAGE_SKIPS, id);
+  } else {
+    fputs("  br label %L0\nreject:\n  ret i1 false\n", out);
+  }
+  if (plan->loops) {
+    looping_blocks(&e, plan);
+  } else {
+    path_blocks(&e, plan);
   }
   fputs("}\n", out);
   emit_operands(&e);
@@ -462,6 +798,8 @@ static void storage_dispose(StorageTargets *targets) {
   free(targets->paths);
   free(targets->ids);
   free(targets->members);
+  free(targets->cells);
+  free(targets->cell_base);
 }
 
 /* Rejected while its own plan is open, so recursion never nests in itself. */
@@ -484,7 +822,8 @@ static unsigned char storage_state(const NativeCalls *calls, uint32_t id) {
       path->state = STORAGE_READY;
       path->arguments = (unsigned char)plan.arguments;
       path->height = (unsigned char)plan.height;
-      path->flags = plan.writes ? PATH_WRITES : 0;
+      path->flags =
+          (plan.writes ? PATH_WRITES : 0) | (plan.reads_cells ? PATH_READS_CELLS : 0);
       path->order = targets->finished++;
     }
   }
@@ -523,6 +862,101 @@ static void member_store(uint32_t *member, uint32_t target) {
   *member = !*member || *member == target ? target : UINT32_MAX;
 }
 
+/* The function each captured variable holds, when its scope stores only one.
+ * Like a member, this is a guess that every use checks. CELLS holds each
+ * function's locals and then its captures, from CELL_BASE. */
+static void cell_table(const NativeCalls *calls) {
+  const ZxProgram *p = calls->program;
+  StorageTargets *targets = calls->storage;
+  size_t total = 0, most = 0;
+  targets->cell_base =
+      calloc((size_t)p->function_count + 1, sizeof *targets->cell_base);
+  if (!targets->cell_base) {
+    zx_error("out of memory");
+  }
+  for (uint32_t id = 0; id < p->function_count; id++) {
+    const ZxFunction *f = p->functions + id;
+    targets->cell_base[id] = total;
+    total += (size_t)f->locals + f->captures;
+    most = f->registers > most ? f->registers : most;
+  }
+  targets->cells = calloc(total + 1, sizeof *targets->cells);
+  uint32_t *made = calloc(most + 1, sizeof *made);
+  size_t *cell = calloc(most + 1, sizeof *cell);
+  if (!targets->cells || !made || !cell) {
+    zx_error("out of memory");
+  }
+  /* A variable can pass through several functions before its user. */
+  for (int pass = 0; pass < 3; pass++) {
+    for (uint32_t id = 0; id < p->function_count; id++) {
+      const ZxFunction *f = p->functions + id;
+      size_t base = targets->cell_base[id];
+      memset(made, 0, f->registers * sizeof *made);
+      memset(cell, 0, f->registers * sizeof *cell);
+      for (uint32_t pc = 0; pc < f->length; pc++) {
+        const ZxInstruction *op = f->code + pc;
+        const uint32_t *a = op->args;
+        if (op->op == ZX_OP_LOCAL_NEW || op->op == ZX_OP_LOCAL_SET) {
+          if (a[0] < f->locals && a[1] < f->registers && made[a[1]]) {
+            member_store(targets->cells + base + a[0], made[a[1]]);
+          }
+          continue;
+        }
+        if (!op->count || a[0] >= f->registers || op->op == ZX_OP_LINE ||
+            op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
+          continue;
+        }
+        uint32_t target = 0;
+        size_t from = 0;
+        if (op->op == ZX_OP_CLOSURE && a[1] < p->function_count) {
+          const ZxFunction *made_function = p->functions + a[1];
+          size_t inner = targets->cell_base[a[1]] + made_function->locals;
+          for (uint32_t j = 2; j < op->count && j - 2 < made_function->captures; j++) {
+            size_t source = a[j] < f->registers ? cell[a[j]] : 0;
+            if (source && targets->cells[source - 1]) {
+              member_store(targets->cells + inner + j - 2, targets->cells[source - 1]);
+            }
+          }
+          target = a[1] + 1;
+        } else if (op->op == ZX_OP_MOVE && a[1] < f->registers) {
+          target = made[a[1]];
+          from = cell[a[1]];
+        } else if (op->op == ZX_OP_CELL_LOCAL && a[1] < f->locals) {
+          from = base + a[1] + 1;
+        } else if (op->op == ZX_OP_CELL_CAPTURE && a[1] < f->captures) {
+          from = base + f->locals + a[1] + 1;
+        }
+        made[a[0]] = target;
+        cell[a[0]] = from;
+      }
+    }
+  }
+  free(made);
+  free(cell);
+}
+
+static uint32_t cell_target(const NativeCalls *calls, const ZxFunction *f, size_t at) {
+  if (!calls || !calls->storage) {
+    return 0;
+  }
+  if (!calls->storage->cells) {
+    cell_table(calls);
+  }
+  size_t base = calls->storage->cell_base[f - calls->program->functions];
+  uint32_t target = calls->storage->cells[base + at];
+  return target == UINT32_MAX ? 0 : target;
+}
+
+static uint32_t capture_target(const NativeCalls *calls, const ZxFunction *f,
+                               uint32_t capture) {
+  return capture < f->captures ? cell_target(calls, f, (size_t)f->locals + capture) : 0;
+}
+
+static uint32_t local_target(const NativeCalls *calls, const ZxFunction *f,
+                             uint32_t local) {
+  return local < f->locals ? cell_target(calls, f, local) : 0;
+}
+
 static uint32_t *member_table(const NativeCalls *calls) {
   const ZxProgram *p = calls->program;
   uint32_t *members = calloc((size_t)p->string_count + 1, sizeof *members);
@@ -545,7 +979,7 @@ static uint32_t *member_table(const NativeCalls *calls) {
     for (uint32_t pc = 0; pc < f->length; pc++) {
       const ZxInstruction *op = f->code + pc;
       const uint32_t *a = op->args;
-      if (op->op == ZX_OP_SET || op->op == ZX_OP_CALL) {
+      if (op->op == ZX_OP_SET || op->op == ZX_OP_CALL || op->op == ZX_OP_DIRECT) {
         uint32_t target = 0, first = op->op == ZX_OP_SET ? 0 : 2;
         for (uint32_t i = first; i < op->count && !target; i++) {
           target = a[i] < f->registers ? made[a[i]] : 0;
@@ -564,9 +998,10 @@ static uint32_t *member_table(const NativeCalls *calls) {
         continue;
       }
       int move = op->op == ZX_OP_MOVE && a[1] < f->registers;
-      uint32_t target = move                      ? made[a[1]]
-                        : op->op == ZX_OP_CLOSURE ? call_target(calls, a[1])
-                                                  : 0;
+      uint32_t target = move                         ? made[a[1]]
+                        : op->op == ZX_OP_CLOSURE    ? call_target(calls, a[1])
+                        : op->op == ZX_OP_GLOBAL_GET ? binding_target(calls, a[1], a[2])
+                                                     : 0;
       uint32_t name = move ? text[a[1]] : op->op == ZX_OP_STRING ? a[1] + 1 : 0;
       made[a[0]] = target;
       text[a[0]] = name;
@@ -614,8 +1049,22 @@ static void run_path(Emitter *e, uint32_t pc, uint32_t target, const char *admis
                      uint32_t count, const uint32_t *a) {
   FILE *out = e->out;
   uint32_t arguments = e->calls->storage->paths[target].arguments;
-  address(out, pc, "result", a[0]);
+  if (e->storage_path) {
+    fprintf(out, "  %%result%u = getelementptr %%Value, ptr %%pass, i32 %u\n", pc,
+            STORAGE_ARGUMENTS);
+  } else {
+    address(out, pc, "result", a[0]);
+  }
   for (uint32_t n = 0; n < arguments && n < count; ++n) {
+    if (e->storage_path) {
+      /* A pointer into the registers would keep all of them in memory. */
+      fprintf(out,
+              "  %%from%u_%u = getelementptr %%Value, ptr %%regs, i32 %u\n"
+              "  %%arg%u_%u = getelementptr %%Value, ptr %%pass, i32 %u\n"
+              "  call void @zx_value_copy(ptr %%arg%u_%u, ptr %%from%u_%u)\n",
+              pc, n, a[n + 2], pc, n, n, pc, n, pc, n);
+      continue;
+    }
     fprintf(out, "  %%arg%u_%u = getelementptr %%Value, ptr %%regs, i32 %u\n", pc, n,
             a[n + 2]);
   }
@@ -640,15 +1089,26 @@ static void storage_call(Emitter *e, uint32_t pc, const ZxInstruction *op) {
   }
   FILE *out = e->out;
   char text[64];
-  const char *runtime = runtime_operand(out, e->calls, target, pc * 3, text);
-  address(out, pc, "who", op->args[1]);
-  fprintf(out,
-          "  %%match%u = call i32 @zx_closure_runs(ptr %%who%u, i32 %s)\n"
-          "  %%live%u = icmp ne i32 %%match%u, 0\n"
-          "  br i1 %%live%u, label %%try%u, label %%reject\ntry%u:\n",
-          pc, pc, runtime, pc, pc, pc, pc, pc);
+  if (op->op == ZX_OP_DIRECT) {
+    /* The target is fixed and captures nothing, so its closure is not read. */
+    fprintf(out, "  %%who%u = getelementptr i8, ptr null, i32 0\n", pc);
+  } else {
+    const char *runtime = runtime_operand(out, e->calls, target, pc * 3, text);
+    address(out, pc, "held", op->args[1]);
+    fprintf(out,
+            "  %%who%u = getelementptr %%Value, ptr %%pass, i32 %u\n"
+            "  call void @zx_value_copy(ptr %%who%u, ptr %%held%u)\n",
+            pc, STORAGE_ARGUMENTS + 1, pc, pc);
+    fprintf(out,
+            "  %%match%u = call i32 @zx_closure_runs(ptr %%who%u, i32 %s)\n"
+            "  %%live%u = icmp ne i32 %%match%u, 0\n"
+            "  br i1 %%live%u, label %%try%u, label %%reject\ntry%u:\n",
+            pc, pc, runtime, pc, pc, pc, pc, pc);
+  }
   run_path(e, pc, target, "-1", op->count - 2, op->args);
   fprintf(out, "  br i1 %%hit%u, label %%ran%u, label %%reject\nran%u:\n", pc, pc, pc);
+  address(out, pc, "kept", op->args[0]);
+  fprintf(out, "  call void @zx_value_copy(ptr %%kept%u, ptr %%result%u)\n", pc, pc);
 }
 
 /* On a miss the original call polls and rechecks the target before
