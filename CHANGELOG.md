@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- C modules can keep hidden state in an object with `zxv_state_set` and `zxv_state_get`.
 - Python imports local modules in folders, such as `from shapes.area import square`.
 - `--sdk-from CHECKOUT` takes every package import from that checkout.
 - In C, `flag ? NULL : pointer` has the type of the pointer.

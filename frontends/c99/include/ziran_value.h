@@ -467,6 +467,14 @@ zx_value __zxv_exotic_new(zx_value methods, zx_value state, zx_value kind,
                           zx_value backing);
 zx_value __zxv_exotic_state(zx_value value);
 zx_value __zxv_exotic_revoke(zx_value value);
+/* Hidden object state. state_set gives an ordinary OBJECT a VALUE that no
+ * property operation or copy can see, and the class NAME it reports. KEY is an
+ * object the module keeps to itself: only the same object reads or replaces
+ * the state, and setting it with another is a type error. state_get gives
+ * undefined for a value without a state under KEY; check the state's type
+ * before use. */
+zx_value __zxv_state_set(zx_value object, zx_value key, zx_value name, zx_value value);
+zx_value __zxv_state_get(zx_value value, zx_value key);
 #define zxv_splice __zxv_splice
 #define zxv_range __zxv_range
 #define zxv_index __zxv_index
@@ -486,6 +494,8 @@ zx_value __zxv_exotic_revoke(zx_value value);
 #define zxv_exotic_new __zxv_exotic_new
 #define zxv_exotic_state __zxv_exotic_state
 #define zxv_exotic_revoke __zxv_exotic_revoke
+#define zxv_state_set __zxv_state_set
+#define zxv_state_get __zxv_state_get
 #define zxv_unit_data __zxv_unit_data
 
 #define zxv_frame_at __zxv_frame_at
