@@ -14,7 +14,8 @@ C99_FRONTEND_HEADERS := $(wildcard $(C99_FRONTEND_ROOT)/*.h $(C99_FRONTEND_ROOT)
 $(C99_FRONTEND_ARCHIVE): $(C99_FRONTEND_SOURCES) $(C99_FRONTEND_HEADERS) $(C99_FRONTEND_ROOT)/frontend.mk $(COMPILER_HEADERS) $(ZX_HEADERS)
 	@mkdir -p "$(C99_FRONTEND_BUILD)" "$(C99_FRONTEND_CACHE)"
 	@set -e; objects=$$(mktemp -d "$(C99_FRONTEND_CACHE)/c99.XXXXXXXX"); \
-	trap 'rm -rf "$$objects"' EXIT; \
+	archive=$$(mktemp "$(@D)/.libziran-c99.XXXXXXXX"); \
+	trap 'rm -rf "$$objects"; rm -f "$$archive"' EXIT; \
 	for unit in $(C99_FRONTEND_UNITS); do \
 	  $(C99_FRONTEND_CC) $(C99_FRONTEND_FLAGS) -I$(C99_FRONTEND_SDK)/src \
 	    -MMD -MF "$$objects/$$unit.d" -MT "$@" \
@@ -22,7 +23,8 @@ $(C99_FRONTEND_ARCHIVE): $(C99_FRONTEND_SOURCES) $(C99_FRONTEND_HEADERS) $(C99_F
 	done; \
 	$(AR) rcs "$$objects/libziran-c99.a" $(C99_FRONTEND_UNITS:%="$$objects/%.o"); \
 	cat $(C99_FRONTEND_UNITS:%="$$objects/%.d") > "$$objects/c99.d"; \
-	mv "$$objects/libziran-c99.a" "$@"; \
+	cat "$$objects/libziran-c99.a" > "$$archive"; \
+	mv -f "$$archive" "$@"; \
 	mv "$$objects/c99.d" "$(C99_FRONTEND_DEPENDENCIES)"
 
 -include $(C99_FRONTEND_DEPENDENCIES)

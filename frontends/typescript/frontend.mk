@@ -14,7 +14,8 @@ TYPESCRIPT_FRONTEND_HEADERS := $(wildcard $(TYPESCRIPT_FRONTEND_ROOT)/*.h $(TYPE
 $(TYPESCRIPT_FRONTEND_ARCHIVE): $(TYPESCRIPT_FRONTEND_SOURCES) $(TYPESCRIPT_FRONTEND_HEADERS) $(TYPESCRIPT_FRONTEND_ROOT)/frontend.mk $(COMPILER_HEADERS) $(ZX_HEADERS)
 	@mkdir -p "$(TYPESCRIPT_FRONTEND_BUILD)" "$(TYPESCRIPT_FRONTEND_CACHE)"
 	@set -e; objects=$$(mktemp -d "$(TYPESCRIPT_FRONTEND_CACHE)/typescript.XXXXXXXX"); \
-	trap 'rm -rf "$$objects"' EXIT; \
+	archive=$$(mktemp "$(@D)/.libziran-typescript.XXXXXXXX"); \
+	trap 'rm -rf "$$objects"; rm -f "$$archive"' EXIT; \
 	for unit in $(TYPESCRIPT_FRONTEND_UNITS); do \
 	  $(TYPESCRIPT_FRONTEND_CC) $(TYPESCRIPT_FRONTEND_FLAGS) -I$(TYPESCRIPT_FRONTEND_SDK)/src \
 	    -MMD -MF "$$objects/$$unit.d" -MT "$@" \
@@ -22,7 +23,8 @@ $(TYPESCRIPT_FRONTEND_ARCHIVE): $(TYPESCRIPT_FRONTEND_SOURCES) $(TYPESCRIPT_FRON
 	done; \
 	$(AR) rcs "$$objects/libziran-typescript.a" $(TYPESCRIPT_FRONTEND_UNITS:%="$$objects/%.o"); \
 	cat $(TYPESCRIPT_FRONTEND_UNITS:%="$$objects/%.d") > "$$objects/typescript.d"; \
-	mv "$$objects/libziran-typescript.a" "$@"; \
+	cat "$$objects/libziran-typescript.a" > "$$archive"; \
+	mv -f "$$archive" "$@"; \
 	mv "$$objects/typescript.d" "$(TYPESCRIPT_FRONTEND_DEPENDENCIES)"
 
 -include $(TYPESCRIPT_FRONTEND_DEPENDENCIES)

@@ -12,11 +12,13 @@ JAVA_FRONTEND_HEADERS := $(wildcard $(JAVA_FRONTEND_ROOT)/*.h)
 $(JAVA_FRONTEND_ARCHIVE): $(JAVA_FRONTEND_ROOT)/parser.c $(JAVA_FRONTEND_HEADERS) $(JAVA_FRONTEND_ROOT)/frontend.mk $(COMPILER_HEADERS) $(ZX_HEADERS)
 	@mkdir -p "$(JAVA_FRONTEND_BUILD)" "$(JAVA_FRONTEND_CACHE)"
 	@set -e; objects=$$(mktemp -d "$(JAVA_FRONTEND_CACHE)/java.XXXXXXXX"); \
-	trap 'rm -rf "$$objects"' EXIT; \
+	archive=$$(mktemp "$(@D)/.libziran-java.XXXXXXXX"); \
+	trap 'rm -rf "$$objects"; rm -f "$$archive"' EXIT; \
 	$(JAVA_FRONTEND_CC) $(JAVA_FRONTEND_FLAGS) -I$(JAVA_FRONTEND_SDK)/src \
 	  -MMD -MF "$$objects/java.d" -MT "$@" -c "$(JAVA_FRONTEND_ROOT)/parser.c" -o "$$objects/java.o"; \
 	$(AR) rcs "$$objects/libziran-java.a" "$$objects/java.o"; \
-	mv "$$objects/libziran-java.a" "$@"; \
+	cat "$$objects/libziran-java.a" > "$$archive"; \
+	mv -f "$$archive" "$@"; \
 	mv "$$objects/java.d" "$(JAVA_FRONTEND_DEPENDENCIES)"
 
 -include $(JAVA_FRONTEND_DEPENDENCIES)
