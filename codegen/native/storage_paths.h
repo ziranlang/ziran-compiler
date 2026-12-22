@@ -497,10 +497,9 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
     break;
   case ZX_OP_STRING:
     address(out, i, "d", a[0]);
-    fprintf(out,
-            "  call void @zx_load_string(ptr %%ctx, ptr %%d%u, ptr getelementptr (i32, "
-            "ptr @%s_args%u, i32 %u))\n",
-            i, e->loop_path ? "loop" : "path", e->id, operands(e, op));
+    fprintf(out, "  call void @zx_load_string(ptr %%ctx, ptr %%d%u, ", i);
+    index_operand(e, a + 1, 1);
+    fputs(")\n", out);
     clear_fact(e, a[0]);
     break;
   case ZX_OP_CAPTURE_SET:
@@ -514,11 +513,11 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
       clear_fact(e, a[0]);
       break;
     }
-    fprintf(out,
-            "  %%cell%u = call i1 @zx_read_capture(ptr %%callee, ptr %%d%u, ptr "
-            "getelementptr (i32, ptr @%s_args%u, i32 %u))\n"
-            "  br i1 %%cell%u, label %%held%u, label %%reject\nheld%u:\n",
-            i, i, e->loop_path ? "loop" : "path", e->id, operands(e, op), i, i, i);
+    fprintf(out, "  %%cell%u = call i1 @zx_read_capture(ptr %%callee, ptr %%d%u, ", i,
+            i);
+    index_operand(e, a, 2);
+    fprintf(out, ")\n  br i1 %%cell%u, label %%held%u, label %%reject\nheld%u:\n", i, i,
+            i);
     clear_fact(e, a[0]);
     break;
   case ZX_OP_CALL:
@@ -850,6 +849,7 @@ static void emit_storage_path(FILE *out, const NativeCalls *calls, uint32_t id,
   fputs("}\n", out);
   emit_operands(&e);
   operands_dispose(&e.operands);
+  operands_dispose(&e.indices);
 }
 
 static void storage_dispose(StorageTargets *targets) {
@@ -1198,19 +1198,23 @@ static int guarded_call(Emitter *e, const ZxInstruction *op, uint32_t target,
     return 0;
   }
   StorageCall call = {target, op->count, any_closure, {0}};
-  uint32_t words[CALL_OPERANDS * 3];
-  ZxInstruction operand = {.op = op->op, .args = words};
+  uint32_t words[CALL_OPERANDS * 4], count = 0;
   for (uint32_t k = 0; k < op->count; k++) {
     uint32_t load = k && e->pending ? e->pending[op->args[k]] : 0;
     if (!load) {
       call.kinds[k] = 'r';
-      words[operand.count++] = op->args[k];
+      words[count++] = op->args[k];
       continue;
     }
     const ZxInstruction *def = e->f->code + load - 1;
     call.kinds[k] = def->op == ZX_OP_STRING ? 's' : def->op == ZX_OP_NUMBER ? 'n' : 'g';
     for (uint32_t j = call.kinds[k] != 'g'; j < def->count; j++) {
-      words[operand.count++] = def->args[j];
+      if (call.kinds[k] == 'n' && narrow_indices(calls)) {
+        words[count++] = def->args[j] & UINT16_MAX;
+        words[count++] = def->args[j] >> 16;
+      } else {
+        words[count++] = def->args[j];
+      }
     }
     e->pending[op->args[k]] = 0;
   }
@@ -1232,20 +1236,19 @@ static int guarded_call(Emitter *e, const ZxInstruction *op, uint32_t target,
     }
     targets->calls[targets->call_count++] = call;
   }
-  fprintf(e->out,
-          "  call void @try_zx_%u_%u_%s(ptr %%ctx, ptr %%regs, ptr getelementptr "
-          "(i32, ptr @args%u, i32 %u))\n",
-          target, any_closure, call.kinds, e->id, operands(e, &operand));
+  fprintf(e->out, "  call void @try_zx_%u_%u_%s(ptr %%ctx, ptr %%regs, ", target,
+          any_closure, call.kinds);
+  index_operand(e, words, count);
+  fputs(")\n", e->out);
   return 1;
 }
 
 /* Point NAME at operand K, whose words start at WORD. */
-static uint32_t guarded_operand(FILE *out, char kind, const char *name, uint32_t k,
-                                uint32_t word) {
-  fprintf(out,
-          "  %%word%u = getelementptr i32, ptr %%words, i32 %u\n"
-          "  %%index%u = load i32, ptr %%word%u\n",
-          k, word, k, k);
+static uint32_t guarded_operand(FILE *out, const NativeCalls *calls, char kind,
+                                const char *name, uint32_t k, uint32_t word) {
+  if (kind != 'n') {
+    fprintf(out, "  %%index%u = call i32 @zx_index(ptr %%words, i32 %u)\n", k, word);
+  }
   switch (kind) {
   case 'r':
     fprintf(out, "  %%%s = getelementptr %%Value, ptr %%regs, i32 %%index%u\n", name,
@@ -1261,28 +1264,26 @@ static uint32_t guarded_operand(FILE *out, char kind, const char *name, uint32_t
   case 'g':
     fprintf(out,
             "  %%keep%u = getelementptr %%Value, ptr %%regs, i32 %%index%u\n"
-            "  %%from%u = getelementptr i32, ptr %%words, i32 %u\n"
-            "  %%module%u = load i32, ptr %%from%u\n"
-            "  %%at%u = getelementptr i32, ptr %%words, i32 %u\n"
-            "  %%slot%u = load i32, ptr %%at%u\n"
+            "  %%module%u = call i32 @zx_index(ptr %%words, i32 %u)\n"
+            "  %%slot%u = call i32 @zx_index(ptr %%words, i32 %u)\n"
             "  %%table%u = getelementptr %%Context, ptr %%ctx, i32 0, i32 2\n"
             "  %%modules%u = load ptr, ptr %%table%u\n"
             "  %%home%u = getelementptr %%Module, ptr %%modules%u, i32 %%module%u, "
             "i32 5\n"
             "  %%slots%u = load ptr, ptr %%home%u\n"
             "  %%%s = getelementptr %%Value, ptr %%slots%u, i32 %%slot%u\n",
-            k, k, k, word + 1, k, k, k, word + 2, k, k, k, k, k, k, k, k, k, k, name, k,
-            k);
+            k, k, k, word + 1, k, word + 2, k, k, k, k, k, k, k, k, name, k, k);
     return 3;
   default:
     fprintf(out,
             "  %%%s = alloca %%Value, align 16\n"
             "  store i32 %u, ptr %%%s\n"
-            "  %%bits%u = load i64, ptr %%word%u, align 4\n"
+            "  %%word%u = getelementptr %s, ptr %%words, i32 %u\n"
+            "  %%bits%u = load i64, ptr %%word%u, align 2\n"
             "  %%number%u = getelementptr %%Value, ptr %%%s, i32 0, i32 1\n"
             "  store i64 %%bits%u, ptr %%number%u\n",
-            name, ZX_NUMBER, name, k, k, k, name, k, k);
-    return 2;
+            name, ZX_NUMBER, name, k, index_type(calls), word, k, k, k, name, k, k);
+    return narrow_indices(calls) ? 4 : 2;
   }
 }
 
@@ -1301,7 +1302,7 @@ static void emit_storage_call(FILE *out, const NativeCalls *calls, StorageCall c
     } else {
       snprintf(name, sizeof name, "arg%u", k - 2);
     }
-    word += guarded_operand(out, call.kinds[k], name, k, word);
+    word += guarded_operand(out, calls, call.kinds[k], name, k, word);
   }
   const char *runtime = runtime_operand(out, calls, call.target, 0, text);
   fprintf(out,

@@ -4,7 +4,7 @@
 
 - C calls to small number functions are up to five times faster in native code, calls through function pointers four times and `qsort` five times; errors name the function that failed.
 - Python programs with lists, classes or text methods start again.
-- Phone apps are smaller: native code calls predicted functions through one shared helper, drops register copies nothing reads, carries no unwind tables and leaves module start-up to the interpreter.
+- Phone apps are smaller: native code calls predicted functions through one shared helper, drops register copies nothing reads, carries no unwind tables, leaves module start-up to the interpreter and keeps register and constant numbers in 16 bits.
 - Android apps with X25519 or device secrets link only the parts of OpenSSL that Ziran modules use, 2.8 MB less on arm64.
 - ECMAScript's operator rules are linked only into programs whose operands may be no numbers or text. Tests such as `typeof x === "number"` count.
 - The linker names the number and string methods a program can reach; other operands link a small language function. A class can extend `Number`.

@@ -65,6 +65,7 @@ typedef struct {
   struct StorageTargets *storage;
   FILE *unit_bindings;
   int leaf;
+  int wide; /* Some register or constant number needs more than 16 bits. */
 } NativeCalls;
 
 /* The binding unit owns image-wide indices. ThinLTO folds these constants
@@ -104,6 +105,7 @@ typedef struct {
   const ZxInstruction *line;
   uint32_t line_offset;
   OperandTable operands;
+  OperandTable indices; /* Words that only generated helpers read. */
   int storage_path, loop_path;
   const uint32_t *reader; /* The later call that names each constant itself. */
   uint32_t *pending;      /* Per register: the load its call still has to name. */
@@ -152,10 +154,9 @@ static void operands_reserve(OperandTable *t, const ZxFunction *f, uint32_t coun
  * both sides of guarded operations, and reuse words that are already there. LLVM
  * permits the constant definition to follow its uses, so directly lowered
  * operations need no slots. */
-static uint32_t operands(Emitter *e, const ZxInstruction *op) {
+static uint32_t pooled(OperandTable *t, const Emitter *e, const ZxInstruction *op) {
   enum { OPERAND_PROBES = 64 };
 
-  OperandTable *t = &e->operands;
   uint32_t count = op->count;
   operands_reserve(t, e->f, count);
   uint32_t at = 0;
@@ -188,6 +189,31 @@ static uint32_t operands(Emitter *e, const ZxInstruction *op) {
   return offset;
 }
 
+static uint32_t operands(Emitter *e, const ZxInstruction *op) {
+  return pooled(&e->operands, e, op);
+}
+
+/* Generated helpers read register and constant numbers in half the space. */
+static int narrow_indices(const NativeCalls *calls) {
+  return calls && calls->program && !calls->wide;
+}
+
+static const char *index_type(const NativeCalls *calls) {
+  return narrow_indices(calls) ? "i16" : "i32";
+}
+
+/* The place of WORDS in the function's index table, as a call argument. */
+static void index_operand(Emitter *e, const uint32_t *words, uint32_t count) {
+  ZxInstruction op = {.args = (uint32_t *)words, .count = count};
+  uint32_t at = pooled(&e->indices, e, &op);
+  fprintf(e->out, "ptr getelementptr (%s, ptr @%sindices%u, i32 %u)",
+          index_type(e->calls),
+          e->loop_path      ? "loop_"
+          : e->storage_path ? "path_"
+                            : "",
+          e->id, at);
+}
+
 /* Name the operand words of an instruction for a helper all call sites share. */
 static void shared_call(Emitter *e, const ZxInstruction *op, const char *helper) {
   fprintf(e->out,
@@ -217,7 +243,7 @@ static void operation(Emitter *e, const ZxInstruction *op) {
 /* Read constants, module slots and captures in place, and store the source
    line, through the prefix every native call context starts with. These
    operations cannot grow the heap or call user code, so they need no poll. */
-static void context_reads(FILE *out) {
+static void context_reads(FILE *out, const NativeCalls *calls) {
   _Static_assert(
       sizeof(size_t) == sizeof(void *) && offsetof(ZxNativeContext, frame) == 0 &&
           offsetof(ZxNativeContext, modules) ==
@@ -235,6 +261,14 @@ static void context_reads(FILE *out) {
                      offsetof(ZxHeap, length) == sizeof(void *) + 8 &&
                      offsetof(ZxHeap, items) == 4 * sizeof(void *) + 8,
                  "update the LLVM closure layout");
+  fprintf(out,
+          "define internal i32 @zx_index(ptr %%table, i32 %%n) alwaysinline {\n"
+          "  %%p = getelementptr %s, ptr %%table, i32 %%n\n"
+          "  %%word = load %s, ptr %%p\n"
+          "  %%index = %s\n"
+          "  ret i32 %%index\n}\n",
+          index_type(calls), index_type(calls),
+          narrow_indices(calls) ? "zext i16 %word to i32" : "add i32 %word, 0");
   fputs(
       "@zx_undefined = private unnamed_addr constant %Value zeroinitializer\n"
       "%Frame = type {ptr, %Value, ptr, ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i32}\n"
@@ -243,8 +277,7 @@ static void context_reads(FILE *out) {
       "%Heap = type {ptr, i16, i16, i32, ptr, ptr, ptr, ptr}\n"
       "define internal void @zx_load_string(ptr %ctx, ptr %d, ptr %ops) alwaysinline "
       "{\n"
-      "  %ip = getelementptr i32, ptr %ops, i32 1\n"
-      "  %i = load i32, ptr %ip\n"
+      "  %i = call i32 @zx_index(ptr %ops, i32 0)\n"
       "  %p = getelementptr %Context, ptr %ctx, i32 0, i32 1\n"
       "  %strings = load ptr, ptr %p\n"
       "  %s = getelementptr %Value, ptr %strings, i32 %i\n"
@@ -261,10 +294,8 @@ static void context_reads(FILE *out) {
       "  ret void\n}\n"
       "define internal void @zx_load_global(ptr %ctx, ptr %d, ptr %ops) alwaysinline "
       "{\n"
-      "  %mp = getelementptr i32, ptr %ops, i32 1\n"
-      "  %m = load i32, ptr %mp\n"
-      "  %ip = getelementptr i32, ptr %ops, i32 2\n"
-      "  %i = load i32, ptr %ip\n"
+      "  %m = call i32 @zx_index(ptr %ops, i32 0)\n"
+      "  %i = call i32 @zx_index(ptr %ops, i32 1)\n"
       "  call void @zx_load_slot(ptr %ctx, ptr %d, i32 %m, i32 %i)\n"
       "  ret void\n}\n"
       "define internal void @zx_set_line(ptr %ctx, ptr %ops) alwaysinline {\n"
@@ -277,8 +308,7 @@ static void context_reads(FILE *out) {
           "define internal void @zx_load_capture(ptr %%ctx, ptr %%d, ptr %%ops) "
           "alwaysinline {\n"
           "entry:\n"
-          "  %%np = getelementptr i32, ptr %%ops, i32 1\n"
-          "  %%i = load i32, ptr %%np\n"
+          "  %%i = call i32 @zx_index(ptr %%ops, i32 1)\n"
           "  %%p = getelementptr %%Context, ptr %%ctx, i32 0, i32 0, i32 1, i32 1\n"
           "  %%closure = load ptr, ptr %%p\n"
           "  %%ip = getelementptr %%Heap, ptr %%closure, i32 0, i32 7\n"
@@ -288,7 +318,7 @@ static void context_reads(FILE *out) {
           "  %%cell = icmp eq i32 %%tag, %u\n"
           "  br i1 %%cell, label %%read, label %%bad, !prof !8\n"
           "bad:\n"
-          "  call void @zx_op_CAPTURE_GET(ptr %%ctx, ptr %%ops, i32 2)\n"
+          "  call void @zx_shared_capture(ptr %%ctx, ptr %%ops)\n"
           "  ret void\n"
           "read:\n"
           "  %%hp = getelementptr %%Value, ptr %%item, i32 0, i32 1\n"
@@ -338,8 +368,7 @@ static void context_reads(FILE *out) {
           "define internal i1 @zx_read_capture(ptr %%callee, ptr %%d, ptr %%ops) "
           "alwaysinline {\n"
           "entry:\n"
-          "  %%np = getelementptr i32, ptr %%ops, i32 1\n"
-          "  %%i = load i32, ptr %%np\n"
+          "  %%i = call i32 @zx_index(ptr %%ops, i32 1)\n"
           "  %%p = getelementptr %%Value, ptr %%callee, i32 0, i32 1\n"
           "  %%closure = load ptr, ptr %%p\n"
           "  %%ip = getelementptr %%Heap, ptr %%closure, i32 0, i32 7\n"
@@ -405,10 +434,11 @@ static int context_read(Emitter *e, const ZxInstruction *op, uint32_t pc) {
     return 0;
   }
   address(e->out, pc, "d", a[0]);
-  fprintf(e->out,
-          "  call void @zx_load_%s(ptr %%ctx, ptr %%d%u, ptr getelementptr (i32, ptr "
-          "@args%u, i32 %u))\n",
-          read, pc, e->id, operands(e, op));
+  fprintf(e->out, "  call void @zx_load_%s(ptr %%ctx, ptr %%d%u, ", read, pc);
+  /* A failed capture read names its register; the others need only the source. */
+  uint32_t skipped = op->op != ZX_OP_CAPTURE_GET;
+  index_operand(e, a + skipped, op->count - skipped);
+  fputs(")\n", e->out);
   return 1;
 }
 
@@ -433,30 +463,41 @@ static void flush_line(Emitter *e) {
 
 static int bound_path(const NativeCalls *calls, uint32_t id, int loops);
 
-static void emit_operands(const Emitter *e) {
-  const OperandTable *t = &e->operands;
+static void emit_table(const Emitter *e, const OperandTable *t, const char *name,
+                       const char *type, int bound) {
   if (!t->first) {
     return;
   }
   /* A frameless path reads a table of its own: the body and the path can be
      emitted into different units. */
-  const char *table = e->loop_path      ? "loop_args"
-                      : e->storage_path ? "path_args"
-                                        : "args";
+  char table[24];
+  snprintf(table, sizeof table, "%s%s",
+           e->loop_path      ? "loop_"
+           : e->storage_path ? "path_"
+                             : "",
+           name);
   FILE *out = e->calls && e->calls->unit_bindings ? e->calls->unit_bindings : e->out;
   if (out != e->out) {
-    fprintf(e->out, "@%s%u = external hidden constant [%u x i32]\n", table, e->id,
-            t->count);
-    if (e->storage_path && bound_path(e->calls, e->id, e->loop_path)) {
+    fprintf(e->out, "@%s%u = external hidden constant [%u x %s]\n", table, e->id,
+            t->count, type);
+    if (bound) {
       return;
     }
   }
-  fprintf(out, "@%s%u = %sconstant [%u x i32] [", table, e->id,
-          out == e->out ? "private unnamed_addr " : "hidden ", t->count);
+  fprintf(out, "@%s%u = %sconstant [%u x %s] [", table, e->id,
+          out == e->out ? "private unnamed_addr " : "hidden ", t->count, type);
   for (uint32_t i = 0; i < t->count; i++) {
-    fprintf(out, "%si32 %u", i ? "," : "", t->words[i]);
+    fprintf(out, "%s%s %u", i ? "," : "", type, t->words[i]);
   }
   fputs("]\n", out);
+}
+
+static void emit_operands(const Emitter *e) {
+  int bound = e->storage_path && e->calls && e->calls->unit_bindings &&
+              (e->operands.first || e->indices.first) &&
+              bound_path(e->calls, e->id, e->loop_path);
+  emit_table(e, &e->operands, "args", "i32", bound);
+  emit_table(e, &e->indices, "indices", index_type(e->calls), bound);
 }
 
 static void invalidate_all(Emitter *e) {
@@ -2960,6 +3001,14 @@ static uint32_t slot_writer(const ZxProgram *p, uint32_t module) {
 static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selected,
                                 const unsigned char *typed) {
   NativeCalls calls = {.program = p, .selected = selected, .typed = typed};
+  calls.wide = p->string_count > UINT16_MAX || p->module_count > UINT16_MAX;
+  for (uint32_t m = 0; m < p->module_count; m++) {
+    calls.wide |= p->modules[m].slots > UINT16_MAX;
+  }
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    calls.wide |= p->functions[i].registers > UINT16_MAX;
+    calls.wide |= p->functions[i].captures > UINT16_MAX;
+  }
   calls.bindings = calloc(p->module_count, sizeof *calls.bindings);
   calls.scalar = calloc(p->function_count, 1);
   calls.number_result = calloc(p->function_count, 1);
@@ -5241,6 +5290,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   free(flow.entry);
   free(flow.storage);
   operands_dispose(&e.operands);
+  operands_dispose(&e.indices);
   free(e.pending);
   free(facts);
   free(boxed);
@@ -5295,7 +5345,7 @@ static void heap_query(FILE *out, const char *name, int type, int builtin) {
 }
 
 static void declarations(FILE *out, const NativeCalls *calls) {
-  context_reads(out);
+  context_reads(out, calls);
   heap_query(out, "byte_string", ZX_STRING, ZX_HEAP_BYTES);
   heap_query(out, "closure", ZX_FUNCTION, ZX_HEAP_CLOSURE);
   /* Compare immutable short keys without constructing a builtin call. The
@@ -5490,6 +5540,18 @@ static void declarations(FILE *out, const NativeCalls *calls) {
       "  call void @zx_run_body(ptr %child, ptr %regs, ptr %words, ptr %arguments, "
       "i32 %n, ptr %body, ptr %rp, ptr %lp)\n  ret void\n}\n",
       out);
+  /* Report a failed capture read. The runtime reads its operands as words. */
+  fprintf(out,
+          "define %s void @zx_shared_capture(ptr %%ctx, ptr %%ops) noinline {\n"
+          "  %%words = alloca [2 x i32]\n"
+          "  %%d = call i32 @zx_index(ptr %%ops, i32 0)\n"
+          "  %%i = call i32 @zx_index(ptr %%ops, i32 1)\n"
+          "  store i32 %%d, ptr %%words\n"
+          "  %%ip = getelementptr i32, ptr %%words, i32 1\n"
+          "  store i32 %%i, ptr %%ip\n"
+          "  call void @zx_op_CAPTURE_GET(ptr %%ctx, ptr %%words, i32 2)\n"
+          "  ret void\n}\n",
+          shared_linkage(calls));
   /* The truth of register SLOT, at A. Units share one body. */
   fprintf(
       out,
