@@ -23,6 +23,7 @@ enum {
   REGEXP_BASE = 16384 /* What every other part and each string method needs. */
 };
 
+/* A browser runs its own matchAll and replaceAll, which read the flags. */
 static const struct {
   const char *name;
   unsigned parts;
@@ -40,9 +41,9 @@ static const struct {
                     {"sticky", REGEXP_FLAGS},
                     {"toString", REGEXP_TEXT},
                     {"match", REGEXP_MATCH},
-                    {"matchAll", REGEXP_MATCH_ALL},
+                    {"matchAll", REGEXP_MATCH_ALL | REGEXP_FLAGS},
                     {"replace", REGEXP_REPLACE},
-                    {"replaceAll", REGEXP_REPLACE},
+                    {"replaceAll", REGEXP_REPLACE | REGEXP_FLAGS},
                     {"search", REGEXP_SEARCH},
                     {"split", REGEXP_SPLIT},
                     {"constructor", REGEXP_CONSTRUCTOR | REGEXP_TRANSLATOR}};
