@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Python `math.log` takes a base, and `math` reports domain and range errors.
 - Python folds simple numeric and string calls and links direct C callbacks without unused helpers.
 - Run Lua programs from any project without naming `ziran/host`.
 - Hello World compiles to the same 172-byte image in every source language.
