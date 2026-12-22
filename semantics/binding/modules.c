@@ -3,7 +3,6 @@
 #include "../../../platform/image.h"
 #include "../../../zx/image.h"
 #include "../../../zx/link_strings.h"
-#include "binding_name.h"
 #include "../../../zx/opcodes.h"
 #include "../../core/frontend.h"
 #include "../../driver/web/resource_mime.h"
@@ -917,6 +916,9 @@ static char *declared_types_text(Frontend *f, SourceModule *m, C99 *c) {
      references dangling. A later walk interns the same shapes again and
      the table simply carries both copies. */
   TypeRecorder *records = type_records_start(runtime);
+  if (c->type_source) {
+    type_records_source(records, f, m, c->type_source);
+  }
   type_records_c99(records, f, m, c);
   uint32_t root_count = 0;
   /* Snapshot the declared roots before finish frees the capture map. */
@@ -1613,12 +1615,13 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  "javascript/json");
     }
     SourceModule *types = NULL;
-    char *types_text = c->type_source;
+    const char *types_text = c->type_source;
+    char *generated = NULL;
     if (c->declared_public) {
       /* A converting module's own declarations win: the synthetic module
          generates from the declared walk instead of the hand-written
          text, exactly as the descriptor table does on the bindings side. */
-      types_text = declared_types_text(f, m, c);
+      types_text = generated = declared_types_text(f, m, c);
     }
     if (types_text) {
       /* The module's public types load as a synthetic TypeScript module
@@ -1628,12 +1631,8 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
       char *id = source_alloc(&f->arena, strlen(m->path) + sizeof "#types");
       sprintf(id, "%s#types", m->path);
       types = load_module(f, id, builtins, 0, types_text);
-      if (types_text != c->type_source) {
-        /* The generated text is heap memory; load_module copied it into
-           the frontend arena. The hand-written text lives in the C99
-           node pool and must not be freed here. */
-        free(types_text);
-      }
+      /* load_module copied the text into the frontend's arena. */
+      free(generated);
       for (Node *n = types->tree->items; n; n = n->next) {
         /* An ambient `declare function` parses as a variables binding whose
            annotation carries the signature. */
@@ -1718,6 +1717,9 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
            inferred public type, matching the descriptor the image records
            for the export. */
         Symbol *declared = frontend_find(types->scope, binding->name, 0);
+        if (declared && declared->scope != types->scope) {
+          declared = NULL; /* A built-in of the same name, such as Array. */
+        }
         if (!declared && types->scope->queries) {
           declared = frontend_find(types->scope->queries, binding->name, 0);
         }
@@ -2491,8 +2493,8 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   TypeRecorder *records = type_records_start(runtime);
   /* Declared public types come first: the table's entries must precede
      the shapes that reference them, and a declared signature overrides
-     what inference alone reached. The C-declaration mapper runs after the
-     zxv_type_source text so a converting module's own declarations win. */
+     what inference alone reached. A type both forms name is the C one; an
+     export both declare keeps the text's signature. */
   if (f.entry->c99 && ((C99 *)f.entry->c99)->type_source) {
     type_records_source(records, &f, f.entry, ((C99 *)f.entry->c99)->type_source);
   }
@@ -2558,6 +2560,14 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
             : type_records_export(records, &f, f.entry, t, s ? s->declaration : NULL);
     free(name);
   }
+  /* The entry's own named types, before other modules add theirs. */
+  uint32_t type_count = 0;
+  uint32_t *types = NULL;
+  if (f.entry->c99) {
+    types = type_records_declared(records, &type_count);
+  } else if (f.entry->tree && p->entry < 0 && p->view < 0) {
+    types = type_records_types(records, &f, f.entry, &type_count);
+  }
   /* A package compiled from source is not the entry, yet its exports are
      still the public API a consumer binds against: record them the same
      way, or the built image loses the package's types on the way in.
@@ -2567,6 +2577,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
       continue;
     }
     ZxModule *zm = &p->modules[sm->index];
+    type_records_module(records);
     if (sm->c99 && ((C99 *)sm->c99)->type_source) {
       type_records_source(records, &f, sm, ((C99 *)sm->c99)->type_source);
     }
@@ -2590,23 +2601,23 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   if (getenv("ZIRAN_DUMP_TYPES")) {
     type_records_dump(runtime, stderr);
   }
-  /* Snapshot the declared public types before the capture map frees; the
-     bindings view prints them beside the export-reachable ones. */
-  uint32_t declared_count = 0;
-  uint32_t *declared_roots =
-      bindings ? type_records_declared(records, &declared_count) : NULL;
+  if (p->entry < 0 && p->view < 0) {
+    type_records_publish(records, types, type_count);
+  }
   type_records_finish(records);
   if (p->entry >= 0 && p->view >= 0) {
     source_error(&f.entry->source, 0, "choose a main function or a default UI export");
   }
+  type_records_compact(p, types, type_count, bindings && f.entry->c99);
   frontend_link(&f, external_packages);
   if (bindings) {
     /* The descriptors are final after the link; the TS view reads them
        like any other consumer language view, with the module's declared
        public types as extra roots. */
-    type_views_ts_roots(f.runtime, bindings, declared_roots, declared_count);
-    free(declared_roots);
+    type_views_ts_roots(f.runtime, bindings, f.entry->c99 ? types : NULL,
+                        f.entry->c99 ? type_count : 0);
   }
+  free(types);
   /* Attach after reachability compaction, before the website trailer. An
      image without a descriptor reads as edition "unknown" with no
      capabilities (zx/distribution.h), so only a real edition writes one. */

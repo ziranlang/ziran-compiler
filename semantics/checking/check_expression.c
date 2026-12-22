@@ -1298,6 +1298,18 @@ static void binding_excess(Node *pattern, Node *literal) {
   }
 }
 
+/* Counts the arrays among a union's members and gives the last one. */
+static size_t array_members(Type *t, Type **array) {
+  if (t->kind == TYPE_UNION) {
+    return array_members(t->element, array) + array_members(t->result, array);
+  }
+  if (t->kind == ZX_ARRAY) {
+    *array = t;
+    return 1;
+  }
+  return 0;
+}
+
 /* A destructuring declaration contextually types a literal as a tuple. Reuse
  * the checked elements, descending only where the target also destructures. */
 static Type *binding_source(Frontend *f, Scope *scope, Node *target, Node *value,
@@ -5135,11 +5147,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     int tuple_union =
         expected && expected->kind == TYPE_UNION && tuple_alternatives(expected);
     if (expected && expected->kind == TYPE_UNION && !tuple_union) {
-      if (expected->element->kind == ZX_ARRAY && expected->result->kind != ZX_ARRAY) {
-        expected = expected->element;
-      } else if (expected->result->kind == ZX_ARRAY &&
-                 expected->element->kind != ZX_ARRAY) {
-        expected = expected->result;
+      Type *only = NULL;
+      if (array_members(expected, &only) == 1) {
+        expected = only;
       }
     }
     Type *element = expected && expected->kind == ZX_ARRAY ? expected->element

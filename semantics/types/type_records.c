@@ -9,11 +9,13 @@
 #include "type_views.h"
 #include "../../core/frontend.h"
 #include "../../frontends/c99/c99.h"
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define TYPE_RECORD_MAX_DEPTH 128
 #define TYPE_RECORD_TAG_MASK 0xffffu
+#define PRINT_BUDGET 65536u
 
 typedef struct ParameterScope {
   Node *parameters;
@@ -32,6 +34,7 @@ struct TypeRecorder {
   uint32_t *offsets;
   uint32_t *lens;
   uint32_t entries, entries_capacity;
+  uint32_t first_word; /* where this program's own records begin */
   uint32_t count_base; /* entries merged from imported images before capture */
   uint32_t *slots;     /* descriptor ordinal + 1, 0 = empty */
   uint32_t slot_count;
@@ -48,6 +51,12 @@ struct TypeRecorder {
   uint32_t *sig_offsets;
   uint32_t sig_count, sig_capacity;
   ParameterScope *parameters;
+  /* Finished types by address. A type is only finished when nothing in it was
+     cut short because of the types around it: CUTS counts those places. */
+  Type **known_types; /* open addressing, a power of two */
+  uint32_t *known_offsets;
+  size_t known_count, known_capacity;
+  size_t cuts, steps;
 };
 
 static void *grow(void *data, size_t count, size_t width) {
@@ -141,10 +150,23 @@ static uint32_t scalar(TypeRecorder *r, uint32_t kind) {
   return intern_at(r, mark);
 }
 
+/* An infinite literal has no spelling, so it is any number. */
+static uint32_t literal_record(TypeRecorder *r, Frontend *f, uint32_t kind,
+                               const char *text) {
+  if (kind == ZX_NUMBER && !(text[*text == '-'] >= '0' && text[*text == '-'] <= '9')) {
+    return scalar(r, ZX_NUMBER);
+  }
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_LITERAL);
+  emit(r, kind);
+  emit(r, frontend_name(f, text));
+  return intern_at(r, mark);
+}
+
 /* The public name of a declaration, mirroring the declaration walk's
  * recursive_name: the node's own text when it is an exported declaration
  * of this module, otherwise the exported type symbol that declares it. */
-static const char *named_of(Frontend *f, SourceModule *m, Node *decl) {
+static const char *named_of(SourceModule *m, Node *decl) {
   if (!decl) {
     return NULL;
   }
@@ -181,6 +203,20 @@ static uint32_t parameter_record(TypeRecorder *r, Frontend *f, const char *name)
   return intern_at(r, mark);
 }
 
+static uint32_t readonly_record(TypeRecorder *r, uint32_t list) {
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_NOTE);
+  emit(r, list);
+  emit(r, ZX_TYPE_NOTE_READONLY);
+  emit(r, UINT32_MAX);
+  return intern_at(r, mark);
+}
+
+/* The list itself: a rest parameter collects into an array of its own. */
+static uint32_t writable_record(TypeRecorder *r, uint32_t at) {
+  return r->p->descriptors[at] == ZX_TYPE_NOTE ? r->p->descriptors[at + 1] : at;
+}
+
 static uint32_t generic_record(TypeRecorder *r, const uint32_t *parameters,
                                size_t count, uint32_t body) {
   uint32_t mark = r->pending_count;
@@ -204,32 +240,66 @@ static int seen_contains(Type **seen, size_t depth, Type *t) {
 
 static uint32_t describe(TypeRecorder *, Frontend *, Type *, Type **seen, size_t depth);
 
+/* The declaration that names a record: an interface, an object type alias or an
+ * exported class, whose instances share its name. NULL when nothing does. */
+static Node *naming_declaration(const Type *t) {
+  Node *decl = t->syntax;
+  if (decl && decl->kind == N_TYPE_OBJECT && (decl->flags & F_CLASS) && decl->symbol) {
+    decl = decl->symbol->declaration;
+    Node *body = decl && decl->kind == N_BIND ? decl->b : decl;
+    return decl && (decl->flags & F_EXPORT) && decl->text && body &&
+                   !body->type_parameters
+               ? decl
+               : NULL;
+  }
+  return decl && (decl->kind == N_INTERFACE || decl->kind == N_TYPE) &&
+                 !decl->type_parameters
+             ? decl
+             : NULL;
+}
+
+/* CONSTRUCT is the signature `new` runs, UINT32_MAX for a value without one.
+ * It is stored first, as a member named `new`. */
 static uint32_t object_record(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
-                              size_t depth) {
+                              size_t depth, uint32_t construct) {
   uint32_t mark = r->pending_count;
   /* A string indexer has no record vocabulary yet; keep the honest unknown. */
   if (t->element) {
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
-  uint32_t count = 0;
+  uint32_t count = construct != UINT32_MAX;
   for (Symbol *p = t->properties; p; p = p->next) {
     count++;
   }
-  int has_name = t->syntax &&
-                 (t->syntax->kind == N_INTERFACE || t->syntax->kind == N_TYPE) &&
-                 !t->syntax->type_parameters;
+  Node *decl = naming_declaration(t);
   emit(r, ZX_TYPE_OBJECT);
-  if (has_name) {
-    const char *name = named_of(f, r->module, t->syntax);
+  if (decl) {
+    const char *name = named_of(r->module, decl);
     emit(r, name ? frontend_name(f, name) : UINT32_MAX);
   } else {
     emit(r, UINT32_MAX);
   }
   emit(r, count);
+  if (construct != UINT32_MAX) {
+    emit(r, frontend_name(f, "new"));
+    emit(r, construct);
+    emit(r, 0);
+  }
   for (Symbol *p = t->properties; p; p = p->next) {
     emit(r, frontend_name(f, p->name));
-    emit(r, describe(r, f, p->type, seen, depth));
-    emit(r, p->optional ? 1u : 0u);
+    uint32_t type = describe(r, f, p->type, seen, depth);
+    if (!strcmp(p->name, "new") && p->type && p->type->kind == ZX_FUNCTION) {
+      /* An ordinary property that happens to be called `new`. A union of one
+         keeps it apart from a construct signature. */
+      uint32_t at = r->pending_count;
+      emit(r, ZX_TYPE_UNION);
+      emit(r, 1);
+      emit(r, type);
+      type = intern_at(r, at);
+    }
+    emit(r, type);
+    int readonly = p->declaration && (p->declaration->flags & F_READONLY);
+    emit(r, (p->optional ? 1u : 0u) | (readonly ? 2u : 0u));
   }
   return intern_at(r, mark);
 }
@@ -242,8 +312,10 @@ static uint32_t optional_parameter_bit(TypeRecorder *r, size_t index) {
   return UINT32_C(1) << index;
 }
 
+/* OWN are the value's properties; CONSTRUCT is the signature of `new` for a
+ * value that can also be called, or UINT32_MAX. */
 static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
-                                size_t depth) {
+                                size_t depth, Symbol *own, uint32_t construct) {
   ParameterScope *previous_parameters = r->parameters;
   Node *parameters = t->syntax ? t->syntax->type_parameters : NULL;
   size_t generic_count = 0;
@@ -280,22 +352,29 @@ static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **se
               : i >= t->required) {
         optional_mask |= optional_parameter_bit(r, i);
       }
-      emit(r, describe(r, f, t->parameters[i], seen, depth));
+      uint32_t parameter = describe(r, f, t->parameters[i], seen, depth);
+      emit(r, t->rest && i + 1 == t->arity ? writable_record(r, parameter) : parameter);
     }
   }
-  if (t->predicate || t->assertion) {
-    emit(r, scalar(r, ZX_BOOLEAN));
+  int guard = (t->predicate || t->assertion) && t->predicate_parameter < t->arity;
+  if (guard) {
+    emit(r, scalar(r, t->assertion ? ZX_VOID : ZX_BOOLEAN));
   } else {
     emit(r, describe(r, f, t->result, seen, depth));
   }
   uint32_t properties = UINT32_MAX;
-  if (t->properties) {
-    Type record = {.kind = ZX_OBJECT, .properties = t->properties};
-    properties = object_record(r, f, &record, seen, depth);
+  if (own || construct != UINT32_MAX) {
+    Type record = {.kind = ZX_OBJECT, .properties = own};
+    properties = object_record(r, f, &record, seen, depth, construct);
   }
-  uint32_t flags = t->takes_arguments ? 2u : 0u;
+  uint32_t flags = t->takes_arguments ? 2u : t->rest && t->arity ? ZX_TYPE_FN_REST : 0u;
   if (properties != UINT32_MAX) {
     flags |= ZX_TYPE_FN_PROPERTIES;
+  }
+  uint32_t proved = UINT32_MAX;
+  if (guard) {
+    flags |= ZX_TYPE_FN_GUARD;
+    proved = t->predicate ? describe(r, f, t->predicate, seen, depth) : UINT32_MAX;
   }
   emit(r, flags | (optional_mask ? ZX_TYPE_FN_PARAM_FLAGS : 0u));
   if (optional_mask) {
@@ -304,56 +383,144 @@ static uint32_t function_record(TypeRecorder *r, Frontend *f, Type *t, Type **se
   if (properties != UINT32_MAX) {
     emit(r, properties);
   }
+  if (guard) {
+    emit(r, (uint32_t)t->predicate_parameter);
+    emit(r, t->assertion ? 1 : 0);
+    emit(r, proved);
+  }
   uint32_t body = intern_at(r, mark);
   r->parameters = previous_parameters;
   return generic_count ? generic_record(r, generics, generic_count, body) : body;
 }
 
-static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
-                         size_t depth) {
+static int constructs(const Type *fn, int construct) {
+  /* Only its body uses the implementation signature of overloaded constructors. */
+  if (fn->constructor && fn->next && fn->syntax && fn->syntax->kind == N_FUNCTION &&
+      fn->syntax->c) {
+    return 0;
+  }
+  return construct ? fn->constructor : !fn->constructor || fn->callable_constructor;
+}
+
+/* The properties written with FN, a signature of T. The first ordinary call
+ * carries those a construct signature ahead of it holds. */
+static Symbol *own_properties(const Type *t, const Type *fn, int construct) {
+  const Type *first = t;
+  while (first && !constructs(first, 0)) {
+    first = first->next;
+  }
+  return construct                        ? NULL
+         : !fn->properties && fn == first ? t->properties
+                                          : fn->properties;
+}
+
+/* The signatures a value offers to `new`, or to an ordinary call: one record,
+ * or an ordered overload. UINT32_MAX when it has none. */
+static uint32_t signature_records(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
+                                  size_t depth, int construct, uint32_t with) {
+  size_t count = 0;
+  Type *only = NULL;
+  for (Type *fn = t; fn; fn = fn->next) {
+    if (constructs(fn, construct)) {
+      only = fn;
+      count++;
+    }
+  }
+  if (count < 2) {
+    return only ? function_record(r, f, only, seen, depth,
+                                  own_properties(t, only, construct), with)
+                : UINT32_MAX;
+  }
+  /* Overloads preserve selection order separately from value unions.
+     Repeated identical signatures have no extra selection behavior. */
+  uint32_t *members = grow(NULL, count, sizeof *members);
+  size_t distinct = 0;
+  for (Type *fn = t; fn; fn = fn->next) {
+    if (!constructs(fn, construct)) {
+      continue;
+    }
+    uint32_t member =
+        function_record(r, f, fn, seen, depth, own_properties(t, fn, construct),
+                        distinct ? UINT32_MAX : with);
+    size_t i = 0;
+    while (i < distinct && members[i] != member) {
+      i++;
+    }
+    if (i == distinct) {
+      members[distinct++] = member;
+    }
+  }
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_OVERLOAD);
+  emit(r, (uint32_t)distinct);
+  for (size_t i = 0; i < distinct; i++) {
+    emit(r, members[i]);
+  }
+  free(members);
+  return intern_at(r, mark);
+}
+
+/* A type the source language has: its name, and the arguments of a collection. */
+static uint32_t language_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
+                              size_t depth) {
+  Type **arguments = t->collection_arguments;
+  uint32_t count = arguments ? 1 + !!arguments[1] : 0;
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_APPLICATION);
+  emit(r, frontend_name(f, t->name));
+  emit(r, count);
+  for (uint32_t i = 0; i < count; i++) {
+    emit(r, describe(r, f, arguments[i], seen, depth));
+  }
+  return intern_at(r, mark);
+}
+
+static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
+                              size_t depth) {
   if (!t) {
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
   t = frontend_expand_application(f, t);
-  Node *decl = t->syntax;
-  int class_shape =
-      decl && decl->kind == N_TYPE_OBJECT && (decl->flags & F_CLASS) && decl->symbol;
-  if (class_shape) {
-    decl = decl->symbol->declaration;
-  }
-  int named_decl = decl && (decl->kind == N_INTERFACE || decl->kind == N_TYPE) &&
-                   !decl->type_parameters;
+  Node *decl = naming_declaration(t);
   Node *application = t->scope ? t->scope->owner : NULL;
-  /* A recursive generic application keeps its name instead of reopening
-   * its argument scope; the arguments ride in a later pass. */
-  if (depth && application && application->symbol && application->type_parameters &&
+  /* An application of a generic declaration is written out once. Inside itself it
+   * keeps only its name, or a list of lists would never end. */
+  if (application && application->symbol && application->type_parameters &&
       (application->kind == N_INTERFACE || application->kind == N_TYPE)) {
-    if (depth == TYPE_RECORD_MAX_DEPTH) {
-      return scalar(r, ZX_TYPE_UNKNOWN);
+    for (size_t i = 0; i < depth; i++) {
+      if (seen[i]->scope && seen[i]->scope->owner == application) {
+        r->cuts++;
+        return named(r, f, named_of(r->module, application));
+      }
     }
-    return named(r, f, named_of(f, r->module, application));
   }
   /* A named recursive edge refers to the exported declaration beside the
    * value; anything else keeps the honest unknown. */
-  if (depth && t->kind == ZX_OBJECT && named_decl) {
+  if (depth && t->kind == ZX_OBJECT && decl) {
     for (Symbol *property = t->properties; property; property = property->next) {
       if (seen_contains(seen, depth, property->type)) {
-        return named(r, f, named_of(f, r->module, decl));
+        r->cuts++;
+        return named(r, f, named_of(r->module, decl));
       }
     }
   }
   if (seen_contains(seen, depth, t)) {
-    if (named_decl) {
-      return named(r, f, named_of(f, r->module, decl));
+    r->cuts++;
+    if (decl) {
+      return named(r, f, named_of(r->module, decl));
     }
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
   if (depth == TYPE_RECORD_MAX_DEPTH) {
+    r->cuts++;
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
   seen[depth++] = t;
-  if (t->library_name || t->kind == TYPE_BIGINT) {
-    if (t->library_name && !strcmp(t->library_name, "Uint8Array")) {
+  if (t->kind == TYPE_BIGINT) {
+    return scalar(r, ZX_TYPE_BIGINT);
+  }
+  if (t->library_name) {
+    if (!strcmp(t->library_name, "Uint8Array")) {
       return scalar(r, ZX_TYPE_BYTES);
     }
     return scalar(r, ZX_TYPE_UNKNOWN);
@@ -369,15 +536,16 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
   if (t->numeric_view && t->name) {
-    /* Byte arrays are byte sequences; other packed views ride in a later
-       pass and read as numbers for now. */
     if (!strcmp(t->name, "Uint8Array")) {
       return scalar(r, ZX_TYPE_BYTES);
     }
-    return scalar(r, ZX_NUMBER);
+    return language_type(r, f, t, seen, depth);
   }
-  if (t->kind == ZX_OBJECT && t->collection_arguments) {
-    return named(r, f, t->name);
+  if (t->kind == ZX_OBJECT &&
+      (t->collection_arguments ||
+       (!decl && t->name &&
+        (!strcmp(t->name, "Date") || !strcmp(t->name, "RegExp"))))) {
+    return language_type(r, f, t, seen, depth);
   }
   if (t->kind == TYPE_PROMISE) {
     if (!t->element) {
@@ -393,15 +561,15 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
     return scalar(r, ZX_TYPE_TOP);
   }
   if (t->kind == TYPE_LITERAL && t->element && t->name) {
-    uint32_t mark = r->pending_count;
-    emit(r, ZX_TYPE_LITERAL);
-    emit(r, (uint32_t)t->element->kind);
-    emit(r, frontend_name(f, t->name));
-    return intern_at(r, mark);
+    return literal_record(r, f, (uint32_t)t->element->kind, t->name);
   }
   if (t->kind == TYPE_NEVER || t->kind == TYPE_SYMBOL ||
-      t->kind == TYPE_NON_PRIMITIVE || t->kind == TYPE_ANY || t->kind == TYPE_ELEMENT ||
-      t->kind == TYPE_LITERAL) {
+      t->kind == TYPE_NON_PRIMITIVE) {
+    return scalar(r, t->kind == TYPE_NEVER    ? ZX_TYPE_NEVER
+                     : t->kind == TYPE_SYMBOL ? ZX_TYPE_SYMBOL
+                                              : ZX_TYPE_NON_PRIMITIVE);
+  }
+  if (t->kind == TYPE_ANY || t->kind == TYPE_ELEMENT || t->kind == TYPE_LITERAL) {
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
   if (t->kind == TYPE_UNION) {
@@ -438,9 +606,14 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
     }
     return at;
   }
+  if (t->kind == ZX_ARRAY && t->readonly_array) {
+    Type list = *t;
+    list.readonly_array = 0;
+    return readonly_record(r, describe_type(r, f, &list, seen, depth));
+  }
   if (t->kind == ZX_ARRAY) {
     if (t->syntax && t->syntax->kind == N_TYPE_TUPLE) {
-      int positional = !t->readonly_array;
+      int positional = 1;
       size_t positions = 0;
       for (Node *item = t->syntax->items; item; item = item->next) {
         positional &= item->kind != N_TYPE_TUPLE_ITEM;
@@ -493,38 +666,18 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
     return intern_at(r, mark);
   }
   if (t->kind == ZX_OBJECT) {
-    return object_record(r, f, t, seen, depth);
+    return object_record(r, f, t, seen, depth, UINT32_MAX);
   }
   if (t->kind == ZX_FUNCTION) {
-    if (!t->next) {
-      return function_record(r, f, t, seen, depth);
+    /* A class is an object with a `new` member and its static properties. A
+     * value that can also be called keeps `new` among the call's properties. */
+    uint32_t construct = signature_records(r, f, t, seen, depth, 1, UINT32_MAX);
+    uint32_t call = signature_records(r, f, t, seen, depth, 0, construct);
+    if (call != UINT32_MAX) {
+      return call;
     }
-    /* Overloads preserve selection order separately from value unions.
-       Repeated identical signatures have no extra selection behavior. */
-    size_t count = 0;
-    for (Type *fn = t; fn; fn = fn->next) {
-      count++;
-    }
-    uint32_t *members = grow(NULL, count, sizeof *members);
-    size_t distinct = 0;
-    for (Type *fn = t; fn; fn = fn->next) {
-      uint32_t member = function_record(r, f, fn, seen, depth);
-      size_t i = 0;
-      while (i < distinct && members[i] != member) {
-        i++;
-      }
-      if (i == distinct) {
-        members[distinct++] = member;
-      }
-    }
-    uint32_t mark = r->pending_count;
-    emit(r, ZX_TYPE_OVERLOAD);
-    emit(r, (uint32_t)distinct);
-    for (size_t i = 0; i < distinct; i++) {
-      emit(r, members[i]);
-    }
-    free(members);
-    return intern_at(r, mark);
+    Type record = {.kind = ZX_OBJECT, .properties = t->properties};
+    return object_record(r, f, &record, seen, depth, construct);
   }
   if (t->kind == ZX_VOID && t->name) {
     return scalar(r, ZX_VOID);
@@ -535,6 +688,66 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
   return scalar(r, ZX_TYPE_UNKNOWN);
 }
 
+static size_t known_slot(const TypeRecorder *r, const Type *t) {
+  size_t at = ((uintptr_t)t >> 4) * 2654435761u & (r->known_capacity - 1);
+  while (r->known_types[at] && r->known_types[at] != t) {
+    at = (at + 1) & (r->known_capacity - 1);
+  }
+  return at;
+}
+
+static void know(TypeRecorder *r, Type *t, uint32_t offset) {
+  if (r->known_count * 2 >= r->known_capacity) {
+    Type **types = r->known_types;
+    uint32_t *offsets = r->known_offsets;
+    size_t capacity = r->known_capacity;
+    r->known_capacity = capacity ? capacity * 2 : 256;
+    r->known_types = calloc(r->known_capacity, sizeof(Type *));
+    r->known_offsets = calloc(r->known_capacity, sizeof *r->known_offsets);
+    if (!r->known_types || !r->known_offsets) {
+      zx_error("out of memory");
+    }
+    for (size_t i = 0; i < capacity; i++) {
+      if (types[i]) {
+        size_t at = known_slot(r, types[i]);
+        r->known_types[at] = types[i];
+        r->known_offsets[at] = offsets[i];
+      }
+    }
+    free(types);
+    free(offsets);
+  }
+  size_t at = known_slot(r, t);
+  r->known_count += !r->known_types[at];
+  r->known_types[at] = t;
+  r->known_offsets[at] = offset;
+}
+
+static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
+                         size_t depth) {
+  /* Inside a generic signature a type may stand for its parameters. */
+  int lasting = t && t->kind >= ZX_OBJECT;
+  for (ParameterScope *s = r->parameters; s; s = s->parent) {
+    lasting &= !s->parameters;
+  }
+  if (lasting && r->known_capacity) {
+    size_t at = known_slot(r, t);
+    if (r->known_types[at]) {
+      return r->known_offsets[at];
+    }
+  }
+  if (r->steps++ == 4000000) {
+    zx_error("the exported types of %s are too entangled to write down",
+             r->module && r->module->path ? r->module->path : "this module");
+  }
+  size_t cuts = r->cuts;
+  uint32_t offset = describe_type(r, f, t, seen, depth);
+  if (lasting && cuts == r->cuts) {
+    know(r, t, offset);
+  }
+  return offset;
+}
+
 TypeRecorder *type_records_start(ZxRuntime *runtime) {
   TypeRecorder *r = calloc(1, sizeof *r);
   if (!r) {
@@ -543,6 +756,7 @@ TypeRecorder *type_records_start(ZxRuntime *runtime) {
   r->runtime = runtime;
   r->p = &runtime->program;
   r->count_base = r->p->descriptor_count;
+  r->first_word = r->p->descriptor_words;
   r->slot_count = 256;
   r->slots = calloc(r->slot_count, sizeof *r->slots);
   if (!r->slots) {
@@ -554,7 +768,7 @@ TypeRecorder *type_records_start(ZxRuntime *runtime) {
 /* Entries are self-delimiting by tag, so one sequential walk covers the
    table. Returns the next entry's offset, 0 when the table ends or a
    validated reader would never have produced the shape. */
-static uint32_t entry_next(ZxProgram *p, uint32_t at) {
+uint32_t type_records_next(ZxProgram *p, uint32_t at) {
   if (at + 2 > p->descriptor_words) {
     return 0;
   }
@@ -573,17 +787,26 @@ static uint32_t entry_next(ZxProgram *p, uint32_t at) {
   case ZX_TYPE_FUNCTION:
     /* A signature with optional parameters carries one extra word of
        per-parameter optional bits behind its flags. */
-    next =
-        at + 4 + p->descriptors[at + 1] +
-        ((p->descriptors[at + 3 + p->descriptors[at + 1]] & ZX_TYPE_FN_PARAM_FLAGS)
-             ? 1
-             : 0) +
-        ((p->descriptors[at + 3 + p->descriptors[at + 1]] & ZX_TYPE_FN_PROPERTIES) ? 1
-                                                                                   : 0);
+    next = at + 4 + p->descriptors[at + 1] +
+           zx_type_function_extra(p->descriptors[at + 3 + p->descriptors[at + 1]]);
     break;
   case ZX_TYPE_GENERIC:
     next = at + 3 + p->descriptors[at + 1];
     break;
+  case ZX_TYPE_NOTE:
+    next = at + 4;
+    break;
+  case ZX_TYPE_TEMPLATE:
+    next = at + 4 + p->descriptors[at + 2];
+    break;
+  case ZX_TYPE_APPLICATION:
+    next = at + 3 + p->descriptors[at + 2];
+    break;
+  case ZX_TYPE_VARIABLE:
+    next = at + 3 + (p->descriptors[at + 2] & 1) + (p->descriptors[at + 2] >> 1);
+    break;
+  case ZX_TYPE_INTERSECTION:
+  case ZX_TYPE_PUBLIC:
   case ZX_TYPE_TUPLE:
   case ZX_TYPE_OVERLOAD:
   case ZX_TYPE_UNION:
@@ -597,6 +820,105 @@ static uint32_t entry_next(ZxProgram *p, uint32_t at) {
     return 0;
   }
   return next > at && next <= p->descriptor_words ? next : 0;
+}
+
+/* Visits the words of the record at AT that hold offsets of other records. */
+static void walk_children(ZxProgram *p, uint32_t at, void *ctx,
+                          void (*visit)(void *, uint32_t *)) {
+  uint32_t *record = p->descriptors + at, first = 0, count = 0, step = 1;
+  switch (record[0] & TYPE_RECORD_TAG_MASK) {
+  case ZX_TYPE_ARRAY:
+  case ZX_TYPE_NOTE:
+  case ZX_TYPE_PROMISE:
+    first = 1;
+    count = 1;
+    break;
+  case ZX_TYPE_ALIAS:
+    first = 2;
+    count = 1;
+    break;
+  case ZX_TYPE_OBJECT:
+    first = 4;
+    count = record[2];
+    step = 3;
+    break;
+  case ZX_TYPE_FUNCTION: {
+    uint32_t flags = record[3 + record[1]];
+    if (flags & ZX_TYPE_FN_PROPERTIES) {
+      visit(ctx, record + 4 + record[1] + !!(flags & ZX_TYPE_FN_PARAM_FLAGS));
+    }
+    if (flags & ZX_TYPE_FN_GUARD) {
+      uint32_t *type = record + 3 + record[1] + zx_type_function_extra(flags);
+      if (*type != UINT32_MAX) {
+        visit(ctx, type);
+      }
+    }
+    first = 2;
+    count = record[1] + 1;
+    break;
+  }
+  case ZX_TYPE_GENERIC:
+    first = 2;
+    count = record[1] + 1;
+    break;
+  case ZX_TYPE_TEMPLATE:
+    first = 3;
+    count = record[2] + 1;
+    break;
+  case ZX_TYPE_APPLICATION:
+    first = 3;
+    count = record[2];
+    break;
+  case ZX_TYPE_VARIABLE:
+    visit(ctx, record + 1);
+    first = 3;
+    count = (record[2] & 1) + (record[2] >> 1);
+    break;
+  case ZX_TYPE_INTERSECTION:
+  case ZX_TYPE_OVERLOAD:
+  case ZX_TYPE_PUBLIC:
+  case ZX_TYPE_TUPLE:
+  case ZX_TYPE_UNION:
+    first = 2;
+    count = record[1];
+    break;
+  }
+  for (uint32_t i = 0; i < count; i++) {
+    visit(ctx, record + first + i * step);
+  }
+}
+
+/* The offset of the record that lists a library's further public types, or
+   UINT32_MAX. It can only be the last one. */
+uint32_t type_records_public(ZxProgram *p) {
+  uint32_t last = UINT32_MAX;
+  for (uint32_t at = 0, next = 1; next && at < p->descriptor_words; at = next) {
+    last = at;
+    next = type_records_next(p, at);
+  }
+  return last != UINT32_MAX && p->descriptors[last] == ZX_TYPE_PUBLIC ? last
+                                                                      : UINT32_MAX;
+}
+
+static int word_order(const void *a, const void *b) {
+  uint32_t left = *(const uint32_t *)a, right = *(const uint32_t *)b;
+  return (left > right) - (left < right);
+}
+
+/* Lists those of the entry's named types that no exported value leads to. Runs
+   once every other record is written. */
+void type_records_publish(TypeRecorder *r, const uint32_t *types, uint32_t count) {
+  uint32_t *hidden = type_views_unreached(r->runtime, types, &count);
+  if (count) {
+    qsort(hidden, count, sizeof *hidden, word_order);
+    emit(r, ZX_TYPE_PUBLIC);
+    emit(r, count);
+    for (uint32_t i = 0; i < count; i++) {
+      emit(r, hidden[i]);
+    }
+    intern_at(r, 0);
+  }
+  free(hidden);
 }
 
 /* Visits every word position that carries a string index, in table order,
@@ -617,14 +939,16 @@ static void walk_string_refs(ZxProgram *p, uint32_t start, void *ctx,
            k < count && next + 3 <= p->descriptor_words; k++, next += 3) {
         visit(ctx, next);
       }
-    } else if (tag == ZX_TYPE_NAMED || tag == ZX_TYPE_PARAMETER) {
-      visit(ctx, at + 1);
-    } else if (tag == ZX_TYPE_ALIAS) {
+    } else if (tag == ZX_TYPE_NAMED || tag == ZX_TYPE_PARAMETER ||
+               tag == ZX_TYPE_ALIAS || tag == ZX_TYPE_TEMPLATE ||
+               tag == ZX_TYPE_APPLICATION) {
       visit(ctx, at + 1);
     } else if (tag == ZX_TYPE_LITERAL) {
       visit(ctx, at + 2);
+    } else if (tag == ZX_TYPE_NOTE && p->descriptors[at + 3] != UINT32_MAX) {
+      visit(ctx, at + 3);
     }
-    uint32_t next = entry_next(p, at);
+    uint32_t next = type_records_next(p, at);
     if (!next) {
       return;
     }
@@ -699,6 +1023,8 @@ void type_records_finish(TypeRecorder *r) {
   free(r->decl_state);
   free(r->sig_names);
   free(r->sig_offsets);
+  free(r->known_types);
+  free(r->known_offsets);
   free(r);
 }
 
@@ -713,129 +1039,103 @@ uint32_t type_records_export(TypeRecorder *r, Frontend *f, SourceModule *m, Type
   return describe(r, f, t, seen, 0);
 }
 
+static uint32_t decl_alias(TypeRecorder *r, const char *name, uint32_t target);
+
+/* Whether the table already names a record NAME. */
+static uint32_t type_recorded(TypeRecorder *r, const char *name) {
+  uint32_t text = frontend_name(r->f, name);
+  for (uint32_t at = r->first_word, next = 1; next && at < r->p->descriptor_words;
+       at = next) {
+    uint32_t tag = r->p->descriptors[at] & TYPE_RECORD_TAG_MASK;
+    if ((tag == ZX_TYPE_OBJECT || tag == ZX_TYPE_ALIAS) &&
+        r->p->descriptors[at + 1] == text) {
+      return at;
+    }
+    next = type_records_next(r->p, at);
+  }
+  return UINT32_MAX;
+}
+
+/* The named record of a type a library exports. */
+static uint32_t record_type(TypeRecorder *r, const char *name, Type *t) {
+  uint32_t at = type_recorded(r, name);
+  if (at == UINT32_MAX) {
+    Type *seen[TYPE_RECORD_MAX_DEPTH];
+    uint32_t described = describe(r, r->f, t, seen, 0);
+    /* An interface or object alias already carries the name. */
+    at = type_recorded(r, name);
+    if (at == UINT32_MAX) {
+      at = decl_alias(r, name, described);
+    }
+  }
+  return at;
+}
+
+uint32_t *type_records_types(TypeRecorder *r, Frontend *f, SourceModule *m,
+                             uint32_t *count) {
+  uint32_t *types = NULL, capacity = 0;
+  *count = 0;
+  r->f = f;
+  r->module = m;
+  Scope *scopes[] = {m->scope, m->type_exports};
+  for (size_t i = 0; i < 2; i++) {
+    for (Symbol *s = scopes[i] ? scopes[i]->symbols : NULL; s; s = s->next) {
+      Type *t = NULL;
+      if (!i && !(s->declaration->flags & F_EXPORT)) {
+        continue;
+      }
+      if (!s->is_type) {
+        /* A class also names the type of its instances. */
+        Type *made = frontend_symbol_type(f, s);
+        Node *shape =
+            made && made->constructor && made->result ? made->result->syntax : NULL;
+        if (shape && shape->kind == N_TYPE_OBJECT && (shape->flags & F_CLASS) &&
+            !(made->syntax && made->syntax->type_parameters)) {
+          t = made->result;
+        }
+      } else if (s->is_type == 1) {
+        Symbol *original = frontend_resolve(s);
+        Node *decl = original->declaration;
+        if (!decl->type_parameters && original->scope) {
+          Node use = {.kind = N_TYPE_NAME,
+                      .source = decl->source,
+                      .start = decl->start,
+                      .text = original->name};
+          t = original->type ? original->type : frontend_type(f, original->scope, &use);
+        }
+      }
+      if (t) {
+        if (*count == capacity) {
+          capacity = capacity ? capacity * 2 : 16;
+          types = grow(types, capacity, sizeof *types);
+        }
+        types[(*count)++] = record_type(r, s->name, t);
+      }
+    }
+  }
+  return types;
+}
+
 /* ---------- declared public types: zxv_type_source text ---------- */
 
-/* C modules declare their public types beside their exports: the text reads
-   exactly like the TypeScript views it replaces (interfaces with extends,
-   type aliases, unions with string literals, function signatures), and this
-   parser captures it into the same descriptor vocabulary. Nothing here is
-   stored as TypeScript: the image carries structured records only. */
+/* C modules declare their public types beside their exports in TypeScript's
+   declaration grammar. The compiler's own parser reads the text and this walk
+   turns the syntax into the same records a TypeScript module gets. Nothing here
+   is stored as TypeScript: the image carries structured records only. */
 
 typedef struct {
   TypeRecorder *r;
   Frontend *f;
-  const char *p;
+  Node *tree;               /* Every declaration of the text. */
+  ParameterScope *generics; /* Type parameters in scope. */
 } DeclParser;
-
-static void decl_skip(DeclParser *d) {
-  for (;;) {
-    while (*d->p == ' ' || *d->p == '\t' || *d->p == '\n' || *d->p == '\r') {
-      d->p++;
-    }
-    if (d->p[0] == '/' && d->p[1] == '/') {
-      while (*d->p && *d->p != '\n') {
-        d->p++;
-      }
-      continue;
-    }
-    if (d->p[0] == '/' && d->p[1] == '*') {
-      d->p += 2;
-      while (*d->p && !(d->p[0] == '*' && d->p[1] == '/')) {
-        d->p++;
-      }
-      if (*d->p) {
-        d->p += 2;
-      }
-      continue;
-    }
-    return;
-  }
-}
-
-static int decl_word(DeclParser *d, const char **begin, size_t *length) {
-  decl_skip(d);
-  const char *start = d->p;
-  while ((*d->p >= 'a' && *d->p <= 'z') || (*d->p >= 'A' && *d->p <= 'Z') ||
-         (*d->p >= '0' && *d->p <= '9') || *d->p == '_' || *d->p == '$') {
-    d->p++;
-  }
-  *begin = start;
-  *length = (size_t)(d->p - start);
-  return *length != 0;
-}
-
-static int decl_accept(DeclParser *d, const char *word) {
-  const char *begin;
-  size_t length;
-  const char *save = d->p;
-  if (!decl_word(d, &begin, &length) || strlen(word) != length ||
-      strncmp(begin, word, length)) {
-    d->p = save;
-    return 0;
-  }
-  return 1;
-}
-
-static void decl_expect(DeclParser *d, char c) {
-  decl_skip(d);
-  if (*d->p != c) {
-    zx_error("declared type text expected '%c' near \"%.16s\"", c, d->p);
-  }
-  d->p++;
-}
-
-/* A string literal with escapes; the decoded text is arena-owned. */
-static const char *decl_string(DeclParser *d) {
-  decl_skip(d);
-  if (*d->p != '"' && *d->p != '\'') {
-    return NULL;
-  }
-  char quote = *d->p++;
-  const char *start = d->p;
-  while (*d->p && *d->p != quote) {
-    d->p += *d->p == '\\' ? 2 : 1;
-  }
-  if (!*d->p) {
-    zx_error("declared type text ends inside a string literal");
-  }
-  size_t length = (size_t)(d->p++ - start);
-  const char *raw = source_text(&d->f->arena, start, length);
-  char *out = raw;
-  for (const char *c = raw; *c; c++) {
-    if (c[0] == '\\' && c[1]) {
-      c++;
-      switch (*c) {
-      case 'n':
-        *out++ = '\n';
-        break;
-      case 't':
-        *out++ = '\t';
-        break;
-      case 'r':
-        *out++ = '\r';
-        break;
-      default:
-        *out++ = *c;
-        break;
-      }
-      continue;
-    }
-    *out++ = *c;
-  }
-  *out = 0;
-  return raw;
-}
 
 static char *decl_text(TypeRecorder *r, uint32_t index) {
   return zx_to_utf8(r->runtime, r->p->strings[index]);
 }
 
 static uint32_t decl_literal(DeclParser *d, uint32_t kind, const char *text) {
-  uint32_t mark = d->r->pending_count;
-  emit(d->r, ZX_TYPE_LITERAL);
-  emit(d->r, kind);
-  emit(d->r, frontend_name(d->f, text));
-  return intern_at(d->r, mark);
+  return literal_record(d->r, d->f, kind, text);
 }
 
 static uint32_t decl_alias(TypeRecorder *r, const char *name, uint32_t target) {
@@ -855,43 +1155,35 @@ static int32_t decl_find(TypeRecorder *r, const char *name) {
   return -1;
 }
 
+static int32_t decl_slot(DeclParser *d, const char *name) {
+  TypeRecorder *r = d->r;
+  int32_t i = decl_find(r, name);
+  if (i >= 0) {
+    return i;
+  }
+  if (r->decl_count == r->decl_capacity) {
+    r->decl_capacity = r->decl_capacity ? r->decl_capacity * 2 : 8;
+    r->decl_names = grow(r->decl_names, r->decl_capacity, sizeof *r->decl_names);
+    r->decl_offsets = grow(r->decl_offsets, r->decl_capacity, sizeof *r->decl_offsets);
+    r->decl_state = grow(r->decl_state, r->decl_capacity, sizeof *r->decl_state);
+  }
+  i = (int32_t)r->decl_count++;
+  r->decl_names[i] = source_text(&d->f->arena, name, strlen(name));
+  r->decl_state[i] = 0;
+  return i;
+}
+
 /* Marks a name as being captured before its shape is interned, so a
    recursive reference inside the shape reads as a NAMED edge. */
 static void decl_mark(DeclParser *d, const char *name) {
-  TypeRecorder *r = d->r;
-  int32_t i = decl_find(r, name);
-  if (i < 0) {
-    if (r->decl_count == r->decl_capacity) {
-      r->decl_capacity = r->decl_capacity ? r->decl_capacity * 2 : 8;
-      r->decl_names = grow(r->decl_names, r->decl_capacity, sizeof *r->decl_names);
-      r->decl_offsets =
-          grow(r->decl_offsets, r->decl_capacity, sizeof *r->decl_offsets);
-      r->decl_state = grow(r->decl_state, r->decl_capacity, sizeof *r->decl_state);
-    }
-    i = (int32_t)r->decl_count++;
-    r->decl_names[i] = source_text(&d->f->arena, name, strlen(name));
-    r->decl_state[i] = 0;
-  }
-  r->decl_state[i] = 1;
+  int32_t i = decl_slot(d, name);
+  d->r->decl_state[i] = 1;
 }
 
 static void decl_register(DeclParser *d, const char *name, uint32_t offset) {
-  TypeRecorder *r = d->r;
-  int32_t i = decl_find(r, name);
-  if (i < 0) {
-    if (r->decl_count == r->decl_capacity) {
-      r->decl_capacity = r->decl_capacity ? r->decl_capacity * 2 : 8;
-      r->decl_names = grow(r->decl_names, r->decl_capacity, sizeof *r->decl_names);
-      r->decl_offsets =
-          grow(r->decl_offsets, r->decl_capacity, sizeof *r->decl_offsets);
-      r->decl_state = grow(r->decl_state, r->decl_capacity, sizeof *r->decl_state);
-    }
-    i = (int32_t)r->decl_count++;
-    r->decl_names[i] = source_text(&d->f->arena, name, strlen(name));
-    r->decl_state[i] = 0;
-  }
-  r->decl_offsets[i] = offset;
-  r->decl_state[i] = 2;
+  int32_t i = decl_slot(d, name);
+  d->r->decl_offsets[i] = offset;
+  d->r->decl_state[i] = 2;
 }
 
 /* A declared shape by name, or a NAMED edge when the shape is still being
@@ -920,22 +1212,8 @@ static uint32_t decl_record(DeclParser *d, const char *name, const char **fields
   return intern_at(r, mark);
 }
 
-static uint32_t decl_signature(DeclParser *d, uint32_t *params, size_t count,
-                               uint32_t result, uint32_t optional_mask, int variadic) {
-  uint32_t mark = d->r->pending_count;
-  emit(d->r, ZX_TYPE_FUNCTION);
-  emit(d->r, (uint32_t)count);
-  for (size_t i = 0; i < count; i++) {
-    emit(d->r, params[i]);
-  }
-  emit(d->r, result);
-  /* The flags word: bit 4 announces the per-parameter optional bits right
-     behind it; bit 1 is the packed rest (C varargs). */
-  emit(d->r, (optional_mask ? ZX_TYPE_FN_PARAM_FLAGS : 0u) | (variadic ? 2u : 0u));
-  if (optional_mask) {
-    emit(d->r, optional_mask);
-  }
-  return intern_at(d->r, mark);
+void type_records_module(TypeRecorder *r) {
+  r->sig_count = 0;
 }
 
 static void decl_sign(DeclParser *d, const char *name, uint32_t offset) {
@@ -974,546 +1252,654 @@ static uint32_t decl_field_of(TypeRecorder *r, uint32_t at, const char *name) {
   return UINT32_MAX;
 }
 
-/* Skips a balanced generic argument list starting at '<'. */
-static void decl_generics(DeclParser *d) {
-  if (*d->p != '<') {
-    return;
+/* Signatures of one name, in declaration order. */
+static uint32_t decl_overload(TypeRecorder *r, uint32_t first, uint32_t next) {
+  uint32_t many = (r->p->descriptors[first] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_OVERLOAD;
+  uint32_t count = many ? r->p->descriptors[first + 1] : 1;
+  for (uint32_t i = 0; i < count; i++) {
+    if ((many ? r->p->descriptors[first + 2 + i] : first) == next) {
+      return first;
+    }
   }
-  int depth = 0;
-  do {
-    if (*d->p == '<') {
-      depth++;
-    }
-    if (*d->p == '>') {
-      depth--;
-    }
-    d->p++;
-  } while (*d->p && depth);
+  uint32_t mark = r->pending_count;
+  emit(r, ZX_TYPE_OVERLOAD);
+  emit(r, count + 1);
+  for (uint32_t i = 0; i < count; i++) {
+    emit(r, many ? r->p->descriptors[first + 2 + i] : first);
+  }
+  emit(r, next);
+  return intern_at(r, mark);
 }
 
-static uint32_t decl_type(DeclParser *d);
-static uint32_t decl_union(DeclParser *d);
-
-/* One parameter: "[...][readonly] name[?]: Type". */
-static uint32_t decl_param(DeclParser *d, uint32_t *optional) {
-  decl_skip(d);
-  if (d->p[0] == '.' && d->p[1] == '.' && d->p[2] == '.') {
-    d->p += 3;
-  }
-  if (decl_accept(d, "readonly")) {
-    decl_skip(d);
-  }
-  const char *begin;
-  size_t length;
-  if (!decl_word(d, &begin, &length)) {
-    zx_error("declared type text expected a parameter name near \"%.16s\"", d->p);
-  }
-  decl_skip(d);
-  if (*d->p == '?') {
-    *optional = 1;
-    d->p++;
-  }
-  decl_expect(d, ':');
-  return decl_union(d);
-}
-
-/* A parameter list, shared by function types, methods and signatures.
-   Optional parameters pack into a mask the descriptor carries beside the
-   flags word. */
-static size_t decl_params(DeclParser *d, uint32_t *params, size_t max,
-                          uint32_t *optional_mask) {
-  size_t count = 0;
-  decl_skip(d);
-  if (*d->p == ')') {
-    return 0;
-  }
-  for (;;) {
-    if (count == max) {
-      zx_error("declared type text has too many parameters");
-    }
-    uint32_t optional = 0;
-    params[count] = decl_param(d, &optional);
-    if (optional) {
-      *optional_mask |= optional_parameter_bit(d->r, count);
-    }
-    count++;
-    decl_skip(d);
-    if (*d->p == ',') {
-      d->p++;
-      continue;
-    }
-    return count;
-  }
-}
-
-/* A member list: fields, methods and indexer declarations, appended at
-   the caller's count so inherited fields survive. */
-static void decl_members(DeclParser *d, const char ***fields, uint32_t **types,
-                         unsigned char **optional, size_t *capacity, size_t *count) {
-  for (;;) {
-    decl_skip(d);
-    if (*d->p == '}' || !*d->p) {
-      return;
-    }
-    if (*count == *capacity) {
-      *capacity = *capacity ? *capacity * 2 : 8;
-      *fields = (const char **)grow((void *)*fields, *capacity, sizeof **fields);
-      *types = grow(*types, *capacity, sizeof **types);
-      *optional = grow(*optional, *capacity, sizeof **optional);
-    }
-    if (*d->p == '[') {
-      /* An indexer has no descriptor vocabulary in this pass; keep the
-         honest unknown as an extra optional property. */
-      const char *open = d->p;
-      while (*d->p && *d->p != ']') {
-        d->p++;
-      }
-      if (*d->p) {
-        d->p++;
-      }
-      (*fields)[*count] = source_text(&d->f->arena, open, (size_t)(d->p - open));
-      decl_expect(d, ':');
-      (*types)[*count] = decl_union(d);
-      (*optional)[*count] = 1;
-      (*count)++;
-      decl_skip(d);
-      if (*d->p == ';') {
-        d->p++;
-      }
-      continue;
-    }
-    /* The readonly bit rides the member word (bit 1) beside the optional
-       bit, and the view printers render it again. */
-    int member_readonly = decl_accept(d, "readonly");
-    if (member_readonly) {
-      decl_skip(d);
-    }
-    const char *begin;
-    size_t length;
-    if (!decl_word(d, &begin, &length)) {
-      zx_error("declared type text expected a member name near \"%.16s\"", d->p);
-    }
-    char *name = source_text(&d->f->arena, begin, length);
-    decl_skip(d);
-    if (*d->p == '(') {
-      /* A method reads as a function-typed property. */
-      d->p++;
-      uint32_t params[64];
-      uint32_t optional_mask = 0;
-      size_t params_count = decl_params(d, params, 64, &optional_mask);
-      decl_expect(d, ')');
-      decl_expect(d, ':');
-      (*types)[*count] =
-          decl_signature(d, params, params_count, decl_union(d), optional_mask, 0);
-      (*fields)[*count] = name;
-      (*optional)[*count] = member_readonly ? 3 : 0;
-      (*count)++;
-      decl_skip(d);
-      if (*d->p == ';') {
-        d->p++;
-      }
-      continue;
-    }
-    int optional_member = 0;
-    if (*d->p == '?') {
-      optional_member = 1;
-      d->p++;
-    } else if (*d->p == '!') {
-      d->p++;
-    }
-    decl_expect(d, ':');
-    (*types)[*count] = decl_union(d);
-    (*fields)[*count] = name;
-    (*optional)[*count] = (unsigned char)(optional_member | (member_readonly ? 2 : 0));
-    (*count)++;
-    decl_skip(d);
-    if (*d->p == ';') {
-      d->p++;
-    } else if (*d->p == ',') {
-      d->p++;
-    }
-  }
-}
-
-static uint32_t decl_primary(DeclParser *d);
-
-static uint32_t decl_type(DeclParser *d) {
-  uint32_t at = decl_primary(d);
-  for (;;) {
-    decl_skip(d);
-    if (d->p[0] == '[') {
-      d->p++;
-      decl_skip(d);
-      if (*d->p == ']') {
-        d->p++;
-        uint32_t mark = d->r->pending_count;
-        emit(d->r, ZX_TYPE_ARRAY);
-        emit(d->r, at);
-        at = intern_at(d->r, mark);
-        continue;
-      }
-      /* An indexed access: resolve the member at capture, so the record
-         carries the resolved type in every consumer language. */
-      const char *text = decl_string(d);
-      if (!text) {
-        const char *begin;
-        size_t length;
-        if (!decl_word(d, &begin, &length)) {
-          zx_error("declared type text expected ']' near \"%.16s\"", d->p);
-        }
-        text = source_text(&d->f->arena, begin, length);
-      }
-      decl_expect(d, ']');
-      at = decl_field_of(d->r, at, text);
-      if (at == UINT32_MAX) {
-        zx_error("declared type text has no member '%s' to index", text);
-      }
-      continue;
-    }
-    return at;
-  }
-}
-
-static uint32_t decl_union(DeclParser *d) {
-  uint32_t members[64];
-  size_t count = 0;
-  /* A leading bar is declaration style, not an empty member. */
-  decl_skip(d);
-  if (d->p[0] == '|' && d->p[1] != '|') {
-    d->p++;
-  }
-  members[count++] = decl_type(d);
-  for (;;) {
-    decl_skip(d);
-    if (!(d->p[0] == '|' && d->p[1] != '|')) {
-      break;
-    }
-    d->p++;
-    if (count == 64) {
-      zx_error("declared type text has too many union members");
-    }
-    members[count++] = decl_type(d);
-  }
-  if (count == 1) {
-    return members[0];
-  }
+/* A record that lists other records: a union, tuple, intersection or, with
+   NAME, the application of a generic declaration. */
+static uint32_t decl_list(DeclParser *d, uint32_t tag, const char *name,
+                          const uint32_t *items, size_t count) {
   uint32_t mark = d->r->pending_count;
-  emit(d->r, ZX_TYPE_UNION);
+  emit(d->r, tag);
+  if (name) {
+    emit(d->r, frontend_name(d->f, name));
+  }
   emit(d->r, (uint32_t)count);
   for (size_t i = 0; i < count; i++) {
-    emit(d->r, members[i]);
+    emit(d->r, items[i]);
   }
   return intern_at(d->r, mark);
 }
 
-static uint32_t decl_primary(DeclParser *d) {
-  decl_skip(d);
-  if (*d->p == '(') {
-    /* Either a parenthesized type or a function signature: find the
-       matching ')' and read what follows it. */
-    const char *save = d->p;
-    int depth = 0;
-    const char *scan = d->p;
-    for (;;) {
-      if (*scan == '(') {
-        depth++;
-      } else if (*scan == ')') {
-        depth--;
-        if (!depth) {
-          break;
-        }
-      } else if (!*scan) {
-        zx_error("declared type text ends inside parentheses");
+static uint32_t decl_array(TypeRecorder *r, uint32_t tag, uint32_t element) {
+  uint32_t mark = r->pending_count;
+  emit(r, tag);
+  emit(r, element);
+  return intern_at(r, mark);
+}
+
+static uint32_t decl_type(DeclParser *d, Node *n);
+static void decl_declaration(DeclParser *d, Node *n);
+
+/* The variables a declaration or signature binds; returns their number. */
+static size_t decl_generics(DeclParser *d, Node *parameters, uint32_t *generics) {
+  size_t count = 0;
+  for (Node *p = parameters; p; p = p->next) {
+    if (count == 64) {
+      zx_error("declared type text has too many type parameters");
+    }
+    uint32_t at = parameter_record(d->r, d->f, p->text);
+    if (p->annotation || p->a) {
+      uint32_t mark = d->r->pending_count;
+      emit(d->r, ZX_TYPE_VARIABLE);
+      emit(d->r, at);
+      emit(d->r, (p->annotation ? ZX_TYPE_VARIABLE_CONSTRAINT : 0u) |
+                     (p->a ? ZX_TYPE_VARIABLE_DEFAULT : 0u));
+      if (p->annotation) {
+        emit(d->r, decl_type(d, p->annotation));
       }
-      scan++;
+      if (p->a) {
+        emit(d->r, decl_type(d, p->a));
+      }
+      at = intern_at(d->r, mark);
     }
-    scan++;
-    decl_skip(d);
-    while (*scan == ' ' || *scan == '\n' || *scan == '\t' || *scan == '\r') {
-      scan++;
+    generics[count++] = at;
+  }
+  return count;
+}
+
+static const char *parameter_name(Node *parameter) {
+  Node *name = parameter->a;
+  return name && name->kind == N_NAME ? name->text : "";
+}
+
+/* PROPERTIES is the object record of a callable's own members, or
+   UINT32_MAX. */
+static uint32_t decl_function(DeclParser *d, Node *n, uint32_t properties) {
+  TypeRecorder *r = d->r;
+  ParameterScope scope = {n->type_parameters, d->generics};
+  uint32_t generics[64];
+  d->generics = &scope;
+  size_t generic_count = decl_generics(d, n->type_parameters, generics);
+  Node *first = n->items;
+  if (first && !strcmp(parameter_name(first), "this")) {
+    first = first->next; /* The receiver is not an argument. */
+  }
+  size_t count = 0;
+  for (Node *p = first; p; p = p->next) {
+    count++;
+  }
+  uint32_t mark = r->pending_count, mask = 0, flags = 0;
+  emit(r, ZX_TYPE_FUNCTION);
+  emit(r, (uint32_t)count);
+  size_t i = 0;
+  for (Node *p = first; p; p = p->next, i++) {
+    uint32_t at =
+        p->annotation ? decl_type(d, p->annotation) : scalar(r, ZX_TYPE_UNKNOWN);
+    if (p->flags & F_REST) {
+      flags |= ZX_TYPE_FN_REST;
+      at = writable_record(r, at);
+      uint32_t tag = r->p->descriptors[at];
+      if (tag != ZX_TYPE_ARRAY && tag != ZX_TYPE_PARAMETER) {
+        at = decl_array(r, ZX_TYPE_ARRAY, scalar(r, ZX_TYPE_UNKNOWN));
+      }
+    } else if (p->flags & F_OPTIONAL) {
+      mask |= optional_parameter_bit(r, i);
     }
-    if (scan[0] == '=' && scan[1] == '>') {
-      d->p = save + 1;
-      uint32_t params[64];
-      uint32_t optional_mask = 0;
-      size_t count = decl_params(d, params, 64, &optional_mask);
-      decl_expect(d, ')');
-      decl_expect(d, '=');
-      decl_expect(d, '>');
-      /* The arrow's return type extends as far as TypeScript's: a `|`
-         after it belongs to the return union, not the enclosing one. */
-      return decl_signature(d, params, count, decl_union(d), optional_mask, 0);
+    emit(r, at);
+  }
+  Node *guard = n->a && n->a->kind == N_TYPE_PREDICATE ? n->a : NULL;
+  uint32_t guarded = 0, proved = UINT32_MAX;
+  for (Node *p = guard ? first : NULL; p && strcmp(parameter_name(p), guard->text);
+       p = p->next) {
+    guarded++;
+  }
+  if (guarded == count) {
+    guard = NULL; /* A guard of the receiver has no record. */
+  }
+  emit(r, n->a ? decl_type(d, n->a) : scalar(r, ZX_TYPE_UNKNOWN));
+  if (guard) {
+    flags |= ZX_TYPE_FN_GUARD;
+    proved = guard->a ? decl_type(d, guard->a) : UINT32_MAX;
+  }
+  emit(r, flags | (mask ? ZX_TYPE_FN_PARAM_FLAGS : 0u) |
+              (properties != UINT32_MAX ? ZX_TYPE_FN_PROPERTIES : 0u));
+  if (mask) {
+    emit(r, mask);
+  }
+  if (properties != UINT32_MAX) {
+    emit(r, properties);
+  }
+  if (guard) {
+    emit(r, guarded);
+    emit(r, guard->flags & F_ASSERTS ? 1 : 0);
+    emit(r, proved);
+  }
+  uint32_t at = intern_at(r, mark);
+  d->generics = scope.parent;
+  return generic_count ? generic_record(r, generics, generic_count, at) : at;
+}
+
+/* Overloads of N that construct, or that do not. PROPERTIES go with the first. */
+static uint32_t decl_signatures(DeclParser *d, Node *n, int construct,
+                                uint32_t properties) {
+  uint32_t at = UINT32_MAX;
+  for (; n; n = n->next) {
+    if (!(n->flags & F_CONSTRUCT) == !construct) {
+      uint32_t next = decl_function(d, n, at == UINT32_MAX ? properties : UINT32_MAX);
+      at = at == UINT32_MAX ? next : decl_overload(d->r, at, next);
     }
-    /* A parenthesized type. */
-    d->p = save + 1;
-    uint32_t at = decl_union(d);
-    decl_expect(d, ')');
-    return at;
   }
-  if (*d->p == '{') {
-    d->p++;
-    const char **fields = NULL;
-    uint32_t *types = NULL;
-    unsigned char *optional = NULL;
-    size_t capacity = 0, count = 0;
-    decl_members(d, &fields, &types, &optional, &capacity, &count);
-    decl_expect(d, '}');
-    uint32_t at = decl_record(d, NULL, fields, types, optional, count);
-    free((void *)fields);
-    free(types);
-    free(optional);
-    return at;
-  }
-  const char *text = decl_string(d);
-  if (text) {
-    return decl_literal(d, 3, text);
-  }
-  decl_skip(d);
-  if ((*d->p >= '0' && *d->p <= '9') ||
-      (d->p[0] == '-' && d->p[1] >= '0' && d->p[1] <= '9')) {
-    const char *start = d->p;
-    d->p += *d->p == '-' ? 1 : 0;
-    while ((*d->p >= '0' && *d->p <= '9') || *d->p == '.' || *d->p == 'e' ||
-           *d->p == 'E' || *d->p == 'x' || *d->p == 'X' || *d->p == 'b' ||
-           (*d->p >= 'a' && *d->p <= 'f') || (*d->p >= 'A' && *d->p <= 'F')) {
-      d->p++;
+  return at;
+}
+
+typedef struct {
+  const char **names;
+  uint32_t *types;
+  unsigned char *flags;
+  size_t count, capacity;
+} DeclFields;
+
+/* Adds a member, or replaces the inherited one of that name. */
+static void decl_field(DeclFields *fields, const char *name, uint32_t type,
+                       unsigned flags) {
+  for (size_t i = 0; i < fields->count; i++) {
+    if (!strcmp(fields->names[i], name)) {
+      size_t after = fields->count - i - 1;
+      memmove((void *)(fields->names + i), fields->names + i + 1,
+              after * sizeof *fields->names);
+      memmove(fields->types + i, fields->types + i + 1, after * sizeof *fields->types);
+      memmove(fields->flags + i, fields->flags + i + 1, after * sizeof *fields->flags);
+      fields->count--;
+      break;
     }
-    text = source_text(&d->f->arena, start, (size_t)(d->p - start));
-    return decl_literal(d, 1, text);
   }
-  const char *begin;
-  size_t length;
-  if (!decl_word(d, &begin, &length)) {
-    zx_error("declared type text expected a type near \"%.16s\"", d->p);
+  if (fields->count == fields->capacity) {
+    fields->capacity = fields->capacity ? fields->capacity * 2 : 8;
+    fields->names =
+        (const char **)grow((void *)fields->names, fields->capacity, sizeof(char *));
+    fields->types = grow(fields->types, fields->capacity, sizeof *fields->types);
+    fields->flags = grow(fields->flags, fields->capacity, 1);
   }
-  text = source_text(&d->f->arena, begin, length);
-  if (!strcmp(text, "string")) {
-    return scalar(d->r, 3);
+  fields->names[fields->count] = name;
+  fields->types[fields->count] = type;
+  fields->flags[fields->count++] = (unsigned char)flags;
+}
+
+/* The name a member with an index signature is stored under. */
+static const char *decl_indexer(DeclParser *d, Node *member) {
+  const char *begin = member->source->text + member->a->name_start, *end = begin;
+  while (*end && (isalnum((unsigned char)*end) || *end == '_' || *end == '$' ||
+                  (unsigned char)*end >= 0x80)) {
+    end++;
   }
-  if (!strcmp(text, "number")) {
-    return scalar(d->r, 1);
+  const char *key = member->a->kind == N_TYPE_NAME ? member->a->text : "string";
+  if (strcmp(key, "number") && strcmp(key, "symbol")) {
+    key = "string";
   }
-  if (!strcmp(text, "boolean")) {
-    return scalar(d->r, 2);
+  size_t length = (size_t)(end - begin) + strlen(key) + 5;
+  char *text = source_alloc(&d->f->arena, length);
+  snprintf(text, length, "[%.*s: %s]", (int)(end - begin), begin, key);
+  return text;
+}
+
+/* An object type's record. FIELDS holds the members it inherits. */
+static uint32_t decl_object(DeclParser *d, Node *n, const char *name,
+                            DeclFields *fields) {
+  TypeRecorder *r = d->r;
+  uint32_t construct = decl_signatures(d, n->a, 1, UINT32_MAX);
+  if (construct != UINT32_MAX) {
+    decl_field(fields, "new", construct, 0);
   }
-  if (!strcmp(text, "void")) {
-    return scalar(d->r, 0);
+  for (Node *member = n->items; member; member = member->next) {
+    if (member->flags & F_MAPPED) {
+      return scalar(r, ZX_TYPE_UNKNOWN);
+    }
+    int method = (member->flags & F_METHOD_NAME) && member->annotation &&
+                 member->annotation->kind == N_TYPE_FUNCTION;
+    int repeated = 0;
+    for (Node *prior = n->items; method && prior != member; prior = prior->next) {
+      repeated |= (prior->flags & F_METHOD_NAME) && !strcmp(prior->text, member->text);
+    }
+    if (repeated) {
+      continue; /* The first signature of an overload took them all. */
+    }
+    int index = !strcmp(member->text, "[]");
+    const char *field = index ? decl_indexer(d, member) : member->text;
+    uint32_t type = member->annotation ? decl_type(d, member->annotation)
+                                       : scalar(r, ZX_TYPE_UNKNOWN);
+    for (Node *next = method ? member->next : NULL; next; next = next->next) {
+      if ((next->flags & F_METHOD_NAME) && !strcmp(next->text, member->text)) {
+        type = decl_overload(r, type, decl_type(d, next->annotation));
+      }
+    }
+    uint32_t tag = r->p->descriptors[type];
+    if (!strcmp(field, "new") && (tag == ZX_TYPE_FUNCTION || tag == ZX_TYPE_GENERIC ||
+                                  tag == ZX_TYPE_OVERLOAD)) {
+      /* A union of one keeps an ordinary property apart from a constructor. */
+      type = decl_list(d, ZX_TYPE_UNION, NULL, &type, 1);
+    }
+    decl_field(fields, field, type,
+               (index || (member->flags & F_OPTIONAL) ? 1u : 0u) |
+                   (member->flags & F_READONLY ? 2u : 0u));
   }
-  /* Declared undefined keeps its own kind so nullable unions render
-     faithfully; void stays the absent result. */
-  if (!strcmp(text, "undefined")) {
-    return scalar(d->r, ZX_TYPE_UNDEFINED);
+  int callable = 0;
+  for (Node *call = n->a; call; call = call->next) {
+    callable |= !(call->flags & F_CONSTRUCT);
   }
-  /* A declared unknown reads as unknown; the opaque scalar (13) stays the
-     honest dynamic boundary inference records. */
-  if (!strcmp(text, "unknown")) {
-    return scalar(d->r, ZX_TYPE_TOP);
+  if (!callable) {
+    return decl_record(d, name, fields->names, fields->types, fields->flags,
+                       fields->count);
   }
-  if (!strcmp(text, "null")) {
-    return scalar(d->r, 7);
+  uint32_t properties = fields->count
+                            ? decl_record(d, NULL, fields->names, fields->types,
+                                          fields->flags, fields->count)
+                            : UINT32_MAX;
+  uint32_t at = decl_signatures(d, n->a, 0, properties);
+  return name ? decl_alias(r, name, at) : at;
+}
+
+/* The declaration of NAME in the text, or NULL. */
+static Node *decl_find_node(DeclParser *d, const char *name) {
+  for (Node *n = d->tree ? d->tree->items : NULL; n; n = n->next) {
+    if ((n->kind == N_INTERFACE || n->kind == N_TYPE) && !strcmp(n->text, name)) {
+      return n;
+    }
   }
-  if (!strcmp(text, "Uint8Array") || !strcmp(text, "ArrayBuffer") ||
-      !strcmp(text, "Buffer")) {
-    return scalar(d->r, ZX_TYPE_BYTES);
+  return NULL;
+}
+
+static int decl_imported(DeclParser *d, const char *name) {
+  for (Node *n = d->tree ? d->tree->items : NULL; n; n = n->next) {
+    for (Node *item = n->kind == N_IMPORT ? n->items : NULL; item; item = item->next) {
+      if (item->a && item->a->text && !strcmp(item->a->text, name)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static uint32_t decl_reference(DeclParser *d, Node *n) {
+  TypeRecorder *r = d->r;
+  const char *text = n->text;
+
+  static const struct {
+    const char *name;
+    uint32_t kind;
+  } scalars[] = {{"string", 3},
+                 {"number", 1},
+                 {"boolean", 2},
+                 {"void", 0},
+                 /* Declared undefined keeps its own kind so nullable unions
+                    render faithfully; void stays the absent result. */
+                 {"undefined", ZX_TYPE_UNDEFINED},
+                 /* A declared unknown reads as unknown; the opaque scalar stays
+                    the honest dynamic boundary inference records. */
+                 {"unknown", ZX_TYPE_TOP},
+                 {"null", 7},
+                 {"bigint", ZX_TYPE_BIGINT},
+                 {"Uint8Array", ZX_TYPE_BYTES},
+                 {"ArrayBuffer", ZX_TYPE_BYTES},
+                 {"Buffer", ZX_TYPE_BYTES},
+                 {"any", ZX_TYPE_UNKNOWN},
+                 {"never", ZX_TYPE_NEVER},
+                 {"object", ZX_TYPE_NON_PRIMITIVE},
+                 {"symbol", ZX_TYPE_SYMBOL},
+                 {"unique symbol", ZX_TYPE_SYMBOL},
+                 {"this", ZX_TYPE_UNKNOWN}};
+
+  for (ParameterScope *s = d->generics; s; s = s->parent) {
+    for (Node *p = s->parameters; p; p = p->next) {
+      if (!strcmp(p->text, text)) {
+        return parameter_record(r, d->f, text);
+      }
+    }
+  }
+  for (size_t i = 0; i < sizeof scalars / sizeof *scalars; i++) {
+    if (!strcmp(scalars[i].name, text)) {
+      return scalar(r, scalars[i].kind);
+    }
   }
   if (!strcmp(text, "true") || !strcmp(text, "false")) {
     return decl_literal(d, 2, text);
   }
-  if (!strcmp(text, "any") || !strcmp(text, "never") || !strcmp(text, "object") ||
-      !strcmp(text, "symbol") || !strcmp(text, "bigint")) {
-    return scalar(d->r, ZX_TYPE_UNKNOWN);
+  if (strchr(text, '.') || decl_imported(d, text)) {
+    return scalar(r, ZX_TYPE_UNKNOWN); /* Another module's type. */
   }
-  if (*d->p == '<') {
-    /* A generic application. Promise and Array resolve here; every other
-       application keeps the honest unknown until its pass. */
-    if (!strcmp(text, "Promise") || !strcmp(text, "Array")) {
-      d->p++;
-      uint32_t element = decl_union(d);
-      decl_skip(d);
-      if (*d->p != '>') {
-        zx_error("declared %s expects exactly one type argument", text);
-      }
-      d->p++;
-      uint32_t mark = d->r->pending_count;
-      emit(d->r, !strcmp(text, "Promise") ? ZX_TYPE_PROMISE : ZX_TYPE_ARRAY);
-      emit(d->r, element);
-      return intern_at(d->r, mark);
+  Node *declaration = decl_find_node(d, text);
+  int promise = !strcmp(text, "Promise");
+  if (!declaration &&
+      (promise || !strcmp(text, "Array") || !strcmp(text, "ReadonlyArray"))) {
+    if (!n->items || n->items->next) {
+      zx_error("declared type text: '%s' takes one type argument", text);
     }
-    decl_generics(d);
-    return scalar(d->r, ZX_TYPE_UNKNOWN);
+    uint32_t at = decl_array(r, promise ? ZX_TYPE_PROMISE : ZX_TYPE_ARRAY,
+                             decl_type(d, n->items));
+    return !strcmp(text, "ReadonlyArray") ? readonly_record(r, at) : at;
   }
-  return decl_named(d, text);
+  int32_t known = declaration ? -1 : decl_find(r, text);
+  int builtin = !declaration && known < 0 && type_views_builtin(text) &&
+                frontend_find(d->f->builtins, text, 1);
+  if (!n->items && !builtin && !(declaration && declaration->type_parameters)) {
+    return decl_named(d, text);
+  }
+  uint32_t arguments[64];
+  size_t count = 0;
+  for (Node *item = n->items; item; item = item->next) {
+    if (count == 64) {
+      zx_error("declared type text gives '%s' too many type arguments", text);
+    }
+    arguments[count++] = decl_type(d, item);
+  }
+  size_t most = 0, least = 0;
+  for (Node *p = declaration ? declaration->type_parameters : NULL; p; p = p->next) {
+    most++;
+    least += !p->a;
+  }
+  if (declaration && (count < least || count > most)) {
+    zx_error("declared type text gives '%s' %zu type arguments, not %zu", text, count,
+             count < least ? least : most);
+  }
+  return decl_list(d, ZX_TYPE_APPLICATION, text, arguments, count);
 }
 
-/* The fields of a declared base interface, flattened into the derived
-   shape: the descriptor records the resolved structure, which stays
-   assignable in every consumer language. */
-static void decl_extends(DeclParser *d, const char ***fields, uint32_t **types,
-                         unsigned char **optional, size_t *capacity, size_t *count) {
-  for (;;) {
-    const char *begin;
-    size_t length;
-    if (!decl_word(d, &begin, &length)) {
-      zx_error("declared type text expected a base interface near \"%.16s\"", d->p);
+/* Unions and intersections nest to the left; this lists their members. */
+static uint32_t decl_members(DeclParser *d, Node *n, uint32_t tag) {
+  size_t count = 1;
+  for (Node *part = n; part->kind == n->kind; part = part->a) {
+    count++;
+  }
+  Node **members = malloc(count * sizeof *members);
+  uint32_t *types = malloc(count * sizeof *types);
+  if (!members || !types) {
+    zx_error("out of memory");
+  }
+  size_t i = count;
+  Node *part = n;
+  for (; part->kind == n->kind; part = part->a) {
+    members[--i] = part->b;
+  }
+  members[0] = part;
+  for (i = 0; i < count; i++) {
+    types[i] = decl_type(d, members[i]);
+  }
+  uint32_t at = decl_list(d, tag, NULL, types, count);
+  free(members);
+  free(types);
+  return at;
+}
+
+static uint32_t decl_tuple(DeclParser *d, Node *n) {
+  size_t count = 0;
+  int positional = 1;
+  for (Node *item = n->items; item; item = item->next) {
+    positional &= item->kind != N_TYPE_TUPLE_ITEM;
+    count++;
+  }
+  uint32_t *types = malloc((count ? count : 1) * sizeof *types);
+  if (!types) {
+    zx_error("out of memory");
+  }
+  size_t i = 0;
+  for (Node *item = n->items; item; item = item->next, i++) {
+    types[i] = decl_type(d, item->kind == N_TYPE_TUPLE_ITEM ? item->a : item);
+    if (item->kind == N_TYPE_TUPLE_ITEM && (item->flags & F_REST)) {
+      types[i] = writable_record(d->r, types[i]);
+      types[i] = d->r->p->descriptors[types[i]] == ZX_TYPE_ARRAY
+                     ? d->r->p->descriptors[types[i] + 1]
+                     : scalar(d->r, ZX_TYPE_UNKNOWN);
     }
-    char *base = source_text(&d->f->arena, begin, length);
-    decl_generics(d);
-    int32_t i = decl_find(d->r, base);
-    if (i < 0 || d->r->decl_state[i] != 2) {
-      zx_error("declared type text extends '%s' before its declaration", base);
+  }
+  /* Optional and variadic positions have no record; read them as a list. */
+  uint32_t at =
+      positional
+          ? decl_list(d, ZX_TYPE_TUPLE, NULL, types, count)
+          : decl_array(d->r, ZX_TYPE_ARRAY,
+                       count == 1 ? types[0]
+                                  : decl_list(d, ZX_TYPE_UNION, NULL, types, count));
+  free(types);
+  return at;
+}
+
+static uint32_t decl_type(DeclParser *d, Node *n) {
+  TypeRecorder *r = d->r;
+  switch (n->kind) {
+  case N_TYPE_NAME:
+    return decl_reference(d, n);
+  case N_TYPE_ARRAY:
+  case N_TYPE_TUPLE: {
+    uint32_t at = n->kind == N_TYPE_TUPLE
+                      ? decl_tuple(d, n)
+                      : decl_array(r, ZX_TYPE_ARRAY, decl_type(d, n->a));
+    return n->flags & F_READONLY ? readonly_record(r, at) : at;
+  }
+  case N_TYPE_UNION:
+    return decl_members(d, n, ZX_TYPE_UNION);
+  case N_TYPE_INTERSECTION:
+    return decl_members(d, n, ZX_TYPE_INTERSECTION);
+  case N_TYPE_LITERAL: {
+    char number[48];
+    if (n->flags == TOK_NUMBER) {
+      zx_format_number(n->number, number, sizeof number);
+      return decl_literal(d, ZX_NUMBER, number);
     }
-    uint32_t at = d->r->decl_offsets[i];
-    ZxProgram *p = d->r->p;
-    if ((p->descriptors[at] & TYPE_RECORD_TAG_MASK) != ZX_TYPE_OBJECT) {
-      zx_error("declared type text extends non-interface '%s'", base);
+    return decl_literal(d, n->flags == TOK_STRING ? 3 : 2, n->text);
+  }
+  case N_TYPE_FUNCTION: {
+    if (!(n->flags & F_CONSTRUCT)) {
+      return decl_function(d, n, UINT32_MAX);
     }
-    uint32_t base_count = p->descriptors[at + 2];
-    while (*count + base_count > *capacity) {
-      *capacity = *capacity ? *capacity * 2 : 8;
-      *fields = (const char **)grow((void *)*fields, *capacity, sizeof **fields);
-      *types = grow(*types, *capacity, sizeof **types);
-      *optional = grow(*optional, *capacity, sizeof **optional);
+    const char *name = "new";
+    uint32_t construct = decl_function(d, n, UINT32_MAX);
+    return decl_record(d, NULL, &name, &construct, NULL, 1);
+  }
+  case N_TYPE_OBJECT: {
+    DeclFields fields = {0};
+    uint32_t at = decl_object(d, n, NULL, &fields);
+    free((void *)fields.names);
+    free(fields.types);
+    free(fields.flags);
+    return at;
+  }
+  case N_TYPE_INDEX: {
+    /* Resolved here, so the record carries the member's type in every
+       consumer language. */
+    uint32_t object = decl_type(d, n->a);
+    if (n->b->kind != N_TYPE_LITERAL || r->p->descriptors[object] != ZX_TYPE_OBJECT) {
+      return scalar(r, ZX_TYPE_UNKNOWN);
     }
-    for (uint32_t k = 0; k < base_count; k++) {
-      char *text = decl_text(d->r, p->descriptors[at + 3 + 3 * k]);
-      (*fields)[*count] = source_text(&d->f->arena, text, strlen(text));
-      free(text);
-      (*types)[*count] = p->descriptors[at + 3 + 3 * k + 1];
-      (*optional)[*count] = (unsigned char)(p->descriptors[at + 3 + 3 * k + 2] & 1);
-      (*count)++;
+    uint32_t at = decl_field_of(r, object, n->b->text);
+    if (at == UINT32_MAX) {
+      zx_error("declared type text has no member '%s' to index", n->b->text);
     }
-    decl_skip(d);
-    if (*d->p == ',') {
-      d->p++;
-      continue;
+    return at;
+  }
+  case N_TYPE_PREDICATE:
+    return scalar(r, n->flags & F_ASSERTS ? 0 : ZX_BOOLEAN);
+  case N_TYPE_TEMPLATE:
+    return scalar(r, ZX_STRING);
+  default:
+    return scalar(r, ZX_TYPE_UNKNOWN);
+  }
+}
+
+/* Copies the members of the declared interface BASE, or returns the type an
+   interface has beside its own members. */
+static uint32_t decl_inherit(DeclParser *d, Node *base, DeclFields *fields,
+                             const char *heir) {
+  Node *declaration = base->kind == N_TYPE_NAME ? decl_find_node(d, base->text) : NULL;
+  int32_t i = declaration ? decl_find(d->r, base->text) : -1;
+  if (declaration && (i < 0 || d->r->decl_state[i] != 2)) {
+    if (i >= 0 && d->r->decl_state[i] == 1) {
+      zx_error("declared type text extends '%s' in a circle", heir);
+    }
+    decl_declaration(d, declaration);
+    i = decl_find(d->r, base->text);
+  }
+  uint32_t at = decl_type(d, base);
+  const uint32_t *record = d->r->p->descriptors + at;
+  if (base->items || (declaration && declaration->type_parameters) ||
+      record[0] != ZX_TYPE_OBJECT) {
+    if (record[0] == ZX_TYPE_NAMED) {
+      zx_error("declared type text extends '%s' without its declaration", base->text);
+    }
+    return at;
+  }
+  for (uint32_t k = 0, count = record[2]; k < count; k++) {
+    record = d->r->p->descriptors + at + 3 + 3 * k;
+    char *text = decl_text(d->r, record[0]);
+    const char *name = source_text(&d->f->arena, text, strlen(text));
+    free(text);
+    decl_field(fields, name, record[1], record[2]);
+  }
+  return UINT32_MAX;
+}
+
+static uint32_t decl_interface(DeclParser *d, Node *n, const char *name) {
+  DeclFields fields = {0};
+  uint32_t bases[65];
+  size_t count = 0;
+  Node *list[64];
+  size_t length = 0;
+  for (Node *base = n->a; base;
+       base = base->kind == N_TYPE_INTERSECTION ? base->a : NULL) {
+    if (length == 64) {
+      zx_error("declared type text extends too many interfaces");
+    }
+    list[length++] = base->kind == N_TYPE_INTERSECTION ? base->b : base;
+  }
+  while (length) {
+    uint32_t base = decl_inherit(d, list[--length], &fields, n->text);
+    if (base != UINT32_MAX) {
+      bases[count++] = base;
+    }
+  }
+  uint32_t at = decl_object(d, n->annotation, count ? NULL : name, &fields);
+  if (count) {
+    bases[count++] = at;
+    at = decl_list(d, ZX_TYPE_INTERSECTION, NULL, bases, count);
+    if (name) {
+      at = decl_alias(d->r, name, at);
+    }
+  }
+  free((void *)fields.names);
+  free(fields.types);
+  free(fields.flags);
+  return at;
+}
+
+static void decl_declaration(DeclParser *d, Node *n) {
+  TypeRecorder *r = d->r;
+  if (n->kind == N_IMPORT) {
+    return;
+  }
+  if (n->kind == N_VARIABLES && (n->flags & F_AMBIENT)) {
+    /* A C module publishes a typed value beside its export: the declared type
+       replaces what inference captured for the export. */
+    for (Node *bind = n->items; bind; bind = bind->next) {
+      const char *name = bind->a ? bind->a->text : bind->text;
+      if (!name || !bind->annotation) {
+        zx_error("declared type text expected a name and a type");
+      }
+      uint32_t at = decl_type(d, bind->annotation);
+      Node *prior = d->tree->items;
+      int repeated = 0;
+      for (; prior != n; prior = prior->next) {
+        repeated |= prior->kind == N_VARIABLES && prior->items && prior->items->a &&
+                    prior->items->a->text && !strcmp(prior->items->a->text, name);
+      }
+      decl_sign(d, name,
+                repeated ? decl_overload(r, type_records_signature(r, name), at) : at);
     }
     return;
   }
-}
-
-static void decl_declaration(DeclParser *d) {
-  decl_skip(d);
-  if (decl_accept(d, "export")) {
-    decl_skip(d);
+  if (n->kind != N_INTERFACE && n->kind != N_TYPE) {
+    zx_error("declared type text expected an interface, a type or a declared value");
   }
-  if (decl_accept(d, "declare")) {
-    decl_skip(d);
-  }
-  if (decl_accept(d, "interface")) {
-    const char *begin;
-    size_t length;
-    if (!decl_word(d, &begin, &length)) {
-      zx_error("declared type text expected an interface name");
-    }
-    char *name = source_text(&d->f->arena, begin, length);
-    decl_generics(d);
-    decl_skip(d);
-    const char **fields = NULL;
-    uint32_t *types = NULL;
-    unsigned char *optional = NULL;
-    size_t capacity = 0, count = 0;
-    if (decl_accept(d, "extends")) {
-      decl_extends(d, &fields, &types, &optional, &capacity, &count);
-    }
-    decl_expect(d, '{');
-    decl_members(d, &fields, &types, &optional, &capacity, &count);
-    decl_expect(d, '}');
-    /* A derived member replaces the same-named inherited one. */
+  decl_mark(d, n->text);
+  uint32_t generics[64];
+  ParameterScope scope = {n->type_parameters, d->generics};
+  d->generics = &scope;
+  size_t count = decl_generics(d, n->type_parameters, generics);
+  const char *name = count ? NULL : n->text;
+  uint32_t at =
+      n->kind == N_INTERFACE ? decl_interface(d, n, name) : decl_type(d, n->annotation);
+  d->generics = scope.parent;
+  if (count) {
+    uint32_t mark = r->pending_count;
+    emit(r, ZX_TYPE_TEMPLATE);
+    emit(r, frontend_name(d->f, n->text));
+    emit(r, (uint32_t)count);
     for (size_t i = 0; i < count; i++) {
-      for (size_t k = 0; k < i; k++) {
-        if (!strcmp(fields[k], fields[i])) {
-          memmove((void *)(fields + k), fields + k + 1,
-                  (count - k - 1) * sizeof *fields);
-          memmove(types + k, types + k + 1, (count - k - 1) * sizeof *types);
-          memmove(optional + k, optional + k + 1, (count - k - 1) * sizeof *optional);
-          count--;
-          i--;
-          break;
-        }
-      }
+      emit(r, generics[i]);
     }
-    decl_mark(d, name);
-    uint32_t at = decl_record(d, name, fields, types, optional, count);
-    free((void *)fields);
-    free(types);
-    free(optional);
-    decl_register(d, name, at);
-    return;
+    emit(r, at);
+    at = intern_at(r, mark);
+  } else if (n->kind == N_TYPE) {
+    at = decl_alias(r, n->text, at);
   }
-  if (decl_accept(d, "type")) {
-    const char *begin;
-    size_t length;
-    if (!decl_word(d, &begin, &length)) {
-      zx_error("declared type text expected an alias name");
-    }
-    char *name = source_text(&d->f->arena, begin, length);
-    decl_generics(d);
-    decl_expect(d, '=');
-    decl_mark(d, name);
-    uint32_t target = decl_union(d);
-    decl_skip(d);
-    if (*d->p == ';') {
-      d->p++;
-    }
-    uint32_t at = decl_alias(d->r, name, target);
-    decl_register(d, name, at);
-    return;
-  }
-  if (decl_accept(d, "function")) {
-    const char *begin;
-    size_t length;
-    if (!decl_word(d, &begin, &length)) {
-      zx_error("declared type text expected a function name");
-    }
-    char *name = source_text(&d->f->arena, begin, length);
-    decl_expect(d, '(');
-    uint32_t params[64];
-    uint32_t optional_mask = 0;
-    size_t count = decl_params(d, params, 64, &optional_mask);
-    decl_expect(d, ')');
-    decl_expect(d, ':');
-    uint32_t result = decl_union(d);
-    decl_skip(d);
-    if (*d->p == ';') {
-      d->p++;
-    }
-    decl_sign(d, name, decl_signature(d, params, count, result, optional_mask, 0));
-    return;
-  }
-  if (decl_accept(d, "const")) {
-    /* A C module publishes a typed constant beside its export: the named
-       record replaces what inference captured for the export. */
-    const char *begin;
-    size_t length;
-    if (!decl_word(d, &begin, &length)) {
-      zx_error("declared type text expected a constant name");
-    }
-    char *name = source_text(&d->f->arena, begin, length);
-    decl_skip(d);
-    decl_expect(d, ':');
-    decl_sign(d, name, decl_union(d));
-    decl_skip(d);
-    if (*d->p == ';') {
-      d->p++;
-    }
-    return;
-  }
-  zx_error("declared type text expected interface, type or function near \"%.16s\"",
-           d->p);
+  decl_register(d, n->text, at);
 }
 
 void type_records_source(TypeRecorder *r, Frontend *f, SourceModule *m,
                          const char *text) {
   r->f = f;
   r->module = m;
-  DeclParser d = {r, f, text};
-  for (;;) {
-    decl_skip(&d);
-    if (!*d.p) {
-      return;
+  Source *source = source_alloc(&f->arena, sizeof *source);
+  *source = (Source){"#types.d.ts", source_text(&f->arena, text, strlen(text)),
+                     strlen(text), &f->arena};
+  DeclParser d = {.r = r, .f = f, .tree = source_parse(source, 0)};
+  /* Another module may have declared the same names. */
+  for (uint32_t i = 0; i < r->decl_count; i++) {
+    if (decl_find_node(&d, r->decl_names[i])) {
+      r->decl_state[i] = 0;
     }
-    decl_declaration(&d);
   }
+  for (Node *n = d.tree->items; n; n = n->next) {
+    /* An interface that extends a later one has already read it. */
+    int32_t i =
+        n->kind == N_INTERFACE || n->kind == N_TYPE ? decl_find(r, n->text) : -1;
+    if (i < 0 || r->decl_state[i] != 2) {
+      decl_declaration(&d, n);
+    }
+  }
+}
+
+/* A function record from finished parts, for the C declarations below. */
+static uint32_t decl_signature(DeclParser *d, uint32_t *params, size_t count,
+                               uint32_t result, uint32_t optional_mask,
+                               uint32_t flags) {
+  uint32_t mark = d->r->pending_count;
+  emit(d->r, ZX_TYPE_FUNCTION);
+  emit(d->r, (uint32_t)count);
+  for (size_t i = 0; i < count; i++) {
+    emit(d->r, params[i]);
+  }
+  emit(d->r, result);
+  /* The flags word: bit 4 announces the per-parameter optional bits right
+     behind it; bit 1 is the packed rest (C varargs) and bit 0 a typed one. */
+  emit(d->r, (optional_mask ? ZX_TYPE_FN_PARAM_FLAGS : 0u) | flags);
+  if (optional_mask) {
+    emit(d->r, optional_mask);
+  }
+  return intern_at(d->r, mark);
 }
 
 /* ---------- declared public types: C declarations ---------- */
@@ -1555,6 +1941,13 @@ typedef struct {
   CDeclShape *shapes;
   size_t shape_count, shape_capacity;
 } CDecl;
+
+/* The module's type text says more than C can, so what it declares stays. */
+static void cdecl_sign(CDecl *d, const char *name, uint32_t at) {
+  if (type_records_signature(d->r, name) == UINT32_MAX) {
+    decl_sign(&d->shim, name, at);
+  }
+}
 
 static void cdecl_fail(CDecl *d, const char *what) {
   zx_error("declared public type %s in %s", what,
@@ -1801,7 +2194,7 @@ static uint32_t cdecl_function(CDecl *d, CType *t, size_t result_line) {
     }
   }
   return decl_signature(&d->shim, params, (uint32_t)t->param_count, result,
-                        optional_mask, t->variadic);
+                        optional_mask, t->variadic ? 2u : 0u);
 }
 
 /* An enum reads as a union of its enumerators' string literals, each
@@ -2370,7 +2763,7 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
         emit(d.r, at);
         at = intern_at(d.r, mark);
       }
-      decl_sign(&d.shim, e->name, at);
+      cdecl_sign(&d, e->name, at);
       continue;
     }
     uint32_t signature = cdecl_type(&d, t, var->line);
@@ -2381,7 +2774,7 @@ void type_records_c99(TypeRecorder *r, Frontend *f, SourceModule *m, C99 *c) {
       }
       signature = cdecl_bind(&d, t, signature);
     }
-    decl_sign(&d.shim, e->name, signature);
+    cdecl_sign(&d, e->name, signature);
   }
   free(d.done);
   free(d.shapes);
@@ -2402,6 +2795,101 @@ uint32_t type_records_signature(TypeRecorder *r, const char *name) {
   return UINT32_MAX;
 }
 
+typedef struct {
+  ZxProgram *p;
+  uint32_t *places; /* for each old offset the new one + 1, or KEEP */
+  uint32_t *queue, count, capacity;
+} Compaction;
+
+enum { COMPACT_KEEP = UINT32_MAX };
+
+static void keep_record(void *ctx, uint32_t *child) {
+  Compaction *c = ctx;
+  if (c->places[*child]) {
+    return;
+  }
+  c->places[*child] = COMPACT_KEEP;
+  if (c->count == c->capacity) {
+    c->capacity = c->capacity ? c->capacity * 2 : 64;
+    c->queue = grow(c->queue, c->capacity, sizeof *c->queue);
+  }
+  c->queue[c->count++] = *child;
+}
+
+static void place_child(void *ctx, uint32_t *child) {
+  *child = ((Compaction *)ctx)->places[*child] - 1;
+}
+
+/* An image explains the values it exports itself. The types of modules within it
+   and of packages it was built from served this compilation, and go. */
+void type_records_compact(ZxProgram *p, uint32_t *types, uint32_t count, int keep) {
+  if (!p->descriptor_words) {
+    return;
+  }
+  uint32_t *names = type_views_names(p, types, count);
+  Compaction c = {.p = p, .places = calloc(p->descriptor_words, sizeof *c.places)};
+  if (!c.places) {
+    zx_error("out of memory");
+  }
+  for (uint32_t i = 0; i < p->module_count; i++) {
+    for (uint32_t k = 0; k < p->modules[i].export_count; k++) {
+      uint32_t *descriptor = &p->modules[i].exports[k].descriptor;
+      if (i != p->root) {
+        *descriptor = UINT32_MAX;
+      } else if (*descriptor != UINT32_MAX) {
+        keep_record(&c, descriptor);
+      }
+    }
+  }
+  for (uint32_t i = 0; keep && i < count; i++) {
+    keep_record(&c, &types[i]);
+  }
+  uint32_t listed = type_records_public(p);
+  if (listed != UINT32_MAX) {
+    keep_record(&c, &listed);
+  }
+  while (c.count) {
+    uint32_t at = c.queue[--c.count];
+    uint32_t tag = p->descriptors[at] & TYPE_RECORD_TAG_MASK;
+    walk_children(p, at, &c, keep_record);
+    if (tag == ZX_TYPE_NAMED || tag == ZX_TYPE_APPLICATION) {
+      uint32_t record = names[p->descriptors[at + 1]];
+      if (record--) {
+        keep_record(&c, &record);
+      }
+    }
+  }
+  /* Children come first, so one pass in table order moves every record. */
+  uint32_t words = 0;
+  p->descriptor_count = 0;
+  for (uint32_t at = 0, next = 1; next && at < p->descriptor_words; at = next) {
+    next = type_records_next(p, at);
+    if (!c.places[at]) {
+      continue;
+    }
+    uint32_t length = (next ? next : p->descriptor_words) - at;
+    walk_children(p, at, &c, place_child);
+    memmove(p->descriptors + words, p->descriptors + at,
+            length * sizeof *p->descriptors);
+    c.places[at] = words + 1;
+    words += length;
+    p->descriptor_count++;
+  }
+  p->descriptor_words = words;
+  ZxModule *root = &p->modules[p->root];
+  for (uint32_t k = 0; k < root->export_count; k++) {
+    if (root->exports[k].descriptor != UINT32_MAX) {
+      place_child(&c, &root->exports[k].descriptor);
+    }
+  }
+  for (uint32_t i = 0; keep && i < count; i++) {
+    place_child(&c, &types[i]);
+  }
+  free(c.places);
+  free(c.queue);
+  free(names);
+}
+
 /* The dump mirrors the table a reader would walk: every entry is
    self-delimiting by tag, so sequential parsing needs no side table. */
 static const char *scalar_name(uint32_t kind) {
@@ -2410,6 +2898,10 @@ static const char *scalar_name(uint32_t kind) {
   }
   if (kind == ZX_TYPE_UNDEFINED) {
     return "undefined";
+  }
+  if (kind >= ZX_TYPE_BIGINT) {
+    static const char *const names[] = {"bigint", "never", "object", "symbol"};
+    return kind <= ZX_TYPE_SYMBOL ? names[kind - ZX_TYPE_BIGINT] : "invalid";
   }
   static const char *names[] = {"void",   "number",   "boolean", "string", "array",
                                 "object", "function", "null",    "cell",   "userdata",
@@ -2425,15 +2917,25 @@ static void json_text(FILE *out, const char *text) {
       fprintf(out, "\\%c", *c);
     } else if (*c < 0x20) {
       fprintf(out, "\\u%04x", *c);
+    } else if (*c == '/' && c > (const unsigned char *)text && c[-1] == '*') {
+      fputs("\\/", out); /* The text may stand in a C comment. */
     } else {
       fputc(*c, out);
     }
   }
 }
 
+static void print_text(FILE *out, const char *text, uint32_t *budget) {
+  size_t cost = strlen(text) / 16;
+  json_text(out, text);
+  *budget -= cost < *budget ? (uint32_t)cost : *budget;
+}
+
+/* Named types are written out wherever they occur, so types that mention each
+   other twice double with every step. BUDGET is what is left to print. */
 static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *out,
-                         int depth) {
-  if (depth > 32 || at >= p->descriptor_words) {
+                         int depth, uint32_t *budget) {
+  if (depth > 32 || at >= p->descriptor_words || !*budget || !--*budget) {
     fputs("?", out);
     return;
   }
@@ -2445,8 +2947,14 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
   case ZX_TYPE_TUPLE:
   case ZX_TYPE_GENERIC:
   case ZX_TYPE_OVERLOAD:
+  case ZX_TYPE_APPLICATION:
+  case ZX_TYPE_INTERSECTION: {
+    /* Each of these looks through the whole table. */
+    uint32_t cost = p->descriptor_words / 64;
+    *budget -= cost < *budget ? cost : *budget;
     type_views_ts_type(runtime, at, out);
     return;
+  }
   case ZX_TYPE_SCALAR:
     if (left < 2) {
       fputs("?", out);
@@ -2460,8 +2968,18 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       return;
     }
     fputc('[', out);
-    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1);
+    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1, budget);
     fputc(']', out);
+    return;
+  case ZX_TYPE_NOTE:
+    if (left < 4) {
+      fputs("?", out);
+      return;
+    }
+    if (p->descriptors[at + 2] == ZX_TYPE_NOTE_READONLY) {
+      fputs("readonly ", out);
+    }
+    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1, budget);
     return;
   case ZX_TYPE_PROMISE:
     if (left < 2) {
@@ -2469,7 +2987,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       return;
     }
     fputs("Promise<", out);
-    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1);
+    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1, budget);
     fputc('>', out);
     return;
   case ZX_TYPE_NAMED:
@@ -2478,7 +2996,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       return;
     }
     text = zx_to_utf8(runtime, p->strings[p->descriptors[at + 1]]);
-    json_text(out, text);
+    print_text(out, text, budget);
     free(text);
     return;
   case ZX_TYPE_OBJECT: {
@@ -2489,7 +3007,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
     uint32_t name = p->descriptors[at + 1], count = p->descriptors[at + 2];
     if (name != UINT32_MAX && name < p->string_count) {
       text = zx_to_utf8(runtime, p->strings[name]);
-      json_text(out, text);
+      print_text(out, text, budget);
       free(text);
       fputc(' ', out);
     }
@@ -2502,7 +3020,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       uint32_t field = p->descriptors[at2];
       if (field < p->string_count) {
         text = zx_to_utf8(runtime, p->strings[field]);
-        json_text(out, text);
+        print_text(out, text, budget);
         free(text);
       } else {
         fputs("?", out);
@@ -2512,7 +3030,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       } else {
         fputs(": ", out);
       }
-      print_record(runtime, p, p->descriptors[at2 + 1], out, depth + 1);
+      print_record(runtime, p, p->descriptors[at2 + 1], out, depth + 1, budget);
       at2 += 3;
     }
     fputs(" }", out);
@@ -2535,8 +3053,11 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       if (i) {
         fputs(", ", out);
       }
+      if ((flags & ZX_TYPE_FN_REST) && i + 1 == count) {
+        fputs("...", out);
+      }
       uint32_t param = p->descriptors[at2++];
-      print_record(runtime, p, param, out, depth + 1);
+      print_record(runtime, p, param, out, depth + 1, budget);
     }
     if (at + 3 + count < p->descriptor_words && (p->descriptors[at + 3 + count] & 2)) {
       /* The packed-arguments bit: the callable accepts any count. */
@@ -2544,12 +3065,12 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
     }
     fputs(") => ", out);
     if (at2 < p->descriptor_words) {
-      print_record(runtime, p, p->descriptors[at2++], out, depth + 1);
+      print_record(runtime, p, p->descriptors[at2++], out, depth + 1, budget);
     }
     if (flags & ZX_TYPE_FN_PROPERTIES) {
       uint32_t property_at = flags_at + 1 + !!(flags & ZX_TYPE_FN_PARAM_FLAGS);
       fputs(") & ", out);
-      print_record(runtime, p, p->descriptors[property_at], out, depth + 1);
+      print_record(runtime, p, p->descriptors[property_at], out, depth + 1, budget);
     }
     return;
   }
@@ -2563,7 +3084,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       if (i) {
         fputs(" | ", out);
       }
-      print_record(runtime, p, p->descriptors[at2++], out, depth + 1);
+      print_record(runtime, p, p->descriptors[at2++], out, depth + 1, budget);
     }
     return;
   }
@@ -2573,7 +3094,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       return;
     }
     text = zx_to_utf8(runtime, p->strings[p->descriptors[at + 1]]);
-    json_text(out, text);
+    print_text(out, text, budget);
     free(text);
     return;
   case ZX_TYPE_LITERAL: {
@@ -2584,7 +3105,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
     text = zx_to_utf8(runtime, p->strings[p->descriptors[at + 2]]);
     if (p->descriptors[at + 1] == 3) {
       fputc('"', out);
-      json_text(out, text);
+      print_text(out, text, budget);
       fputc('"', out);
     } else if (p->descriptors[at + 1] == 2) {
       fputs(text, out);
@@ -2611,18 +3132,22 @@ void type_records_dump(ZxRuntime *runtime, FILE *out) {
       continue;
     }
     fprintf(out, "export %s = ", zx_to_utf8(runtime, p->strings[e->name]));
-    print_record(runtime, p, e->descriptor, out, 0);
+    uint32_t budget = PRINT_BUDGET;
+    print_record(runtime, p, e->descriptor, out, 0, &budget);
     fputc('\n', out);
   }
 }
 
-void type_records_print(ZxRuntime *runtime, uint32_t descriptor, FILE *out) {
+void type_records_print(ZxRuntime *runtime, uint32_t descriptor, uint32_t *budget,
+                        FILE *out) {
   ZxProgram *p = &runtime->program;
   if (descriptor >= p->descriptor_words) {
     fputs("?", out);
     return;
   }
-  print_record(runtime, p, descriptor, out, 0);
+  uint32_t part = *budget < PRINT_BUDGET ? *budget : PRINT_BUDGET, left = part;
+  print_record(runtime, p, descriptor, out, 0, &left);
+  *budget -= part - left;
 }
 
 typedef struct {
@@ -2639,6 +3164,10 @@ static void merge_ref(void *ctx, uint32_t pos) {
   }
 }
 
+static void rebase_child(void *ctx, uint32_t *child) {
+  *child += *(uint32_t *)ctx;
+}
+
 void type_records_merge(ZxProgram *p, ZxProgram *q,
                         uint32_t (*resolve)(void *, uint32_t), void *ctx) {
   if (!q->descriptor_words || !q->descriptors) {
@@ -2646,6 +3175,12 @@ void type_records_merge(ZxProgram *p, ZxProgram *q,
   }
   if (p->descriptor_words > UINT32_MAX - q->descriptor_words) {
     zx_error("too many type descriptors");
+  }
+  /* Only the image itself exports the types its last record lists. */
+  uint32_t listed = type_records_public(q);
+  if (listed != UINT32_MAX) {
+    q->descriptor_words = listed;
+    q->descriptor_count--;
   }
   uint32_t base = p->descriptor_words;
   p->descriptors =
@@ -2657,41 +3192,8 @@ void type_records_merge(ZxProgram *p, ZxProgram *q,
   /* Child offsets are local to the imported table, just like export roots.
      Rebase only appended records; string names, counts and flags are not edges. */
   for (uint32_t at = base; base && at < p->descriptor_words;) {
-    uint32_t next = entry_next(p, at);
-    uint32_t *record = p->descriptors + at;
-    switch (record[0] & TYPE_RECORD_TAG_MASK) {
-    case ZX_TYPE_ARRAY:
-    case ZX_TYPE_PROMISE:
-      record[1] += base;
-      break;
-    case ZX_TYPE_OBJECT:
-      for (uint32_t i = 0; i < record[2]; i++) {
-        record[4 + i * 3] += base;
-      }
-      break;
-    case ZX_TYPE_FUNCTION:
-      for (uint32_t i = 0; i <= record[1]; i++) {
-        record[2 + i] += base;
-      }
-      if (record[3 + record[1]] & ZX_TYPE_FN_PROPERTIES) {
-        uint32_t flags = record[3 + record[1]];
-        record[4 + record[1] + !!(flags & ZX_TYPE_FN_PARAM_FLAGS)] += base;
-      }
-      break;
-    case ZX_TYPE_GENERIC:
-      record[2 + record[1]] += base;
-      /* fall through */
-    case ZX_TYPE_TUPLE:
-    case ZX_TYPE_OVERLOAD:
-    case ZX_TYPE_UNION:
-      for (uint32_t i = 0; i < record[1]; i++) {
-        record[2 + i] += base;
-      }
-      break;
-    case ZX_TYPE_ALIAS:
-      record[2] += base;
-      break;
-    }
+    uint32_t next = type_records_next(p, at);
+    walk_children(p, at, &base, rebase_child);
     if (!next) {
       break;
     }
@@ -2714,7 +3216,6 @@ struct TypeViews {
   ZxRuntime *runtime;
   ZxProgram *p;
   Type **memo; /* by word offset */
-  const char **names;
   Type **named;
   uint32_t named_count, named_capacity;
   /* Aliases register in pass one and take their target's type after the
@@ -2722,6 +3223,9 @@ struct TypeViews {
   Symbol **alias_syms;
   uint32_t *alias_at;
   uint32_t alias_count, alias_capacity;
+  uint32_t *records; /* type_views_names */
+  size_t projection; /* What generic types may still be projected, in bytes. */
+  uint32_t *slots;   /* for each string, its place in named + 1 */
   Scope *scope;
 };
 
@@ -2738,14 +3242,18 @@ static Type *read_type(TypeViews *r, uint32_t at);
    binder through the same frontend declaration grammar used for C surfaces;
    this constructs the syntax needed by ordinary generic inference rather
    than adding special library rules to the checker. No sidecar is read. */
-static Type *read_generic(TypeViews *r, uint32_t at) {
+static Node *read_declaration(TypeViews *r, uint32_t at) {
   FILE *out = tmpfile();
   if (!out) {
     zx_error("cannot project a generic descriptor");
   }
-  fputs("type _ZXDescriptor = ", out);
-  type_views_ts_type(r->runtime, at, out);
-  fputs(";\n", out);
+  if (r->p->descriptors[at] == ZX_TYPE_TEMPLATE) {
+    type_views_ts_template(r->runtime, at, r->records, &r->projection, out);
+  } else {
+    fputs("type _ZXDescriptor = ", out);
+    type_views_ts_signature(r->runtime, at, r->records, &r->projection, out);
+    fputs(";\n", out);
+  }
   long length = ftell(out);
   if (length < 0 || fseek(out, 0, SEEK_SET)) {
     fclose(out);
@@ -2761,25 +3269,137 @@ static Type *read_generic(TypeViews *r, uint32_t at) {
   Source *source = source_alloc(&r->f->arena, sizeof *source);
   *source = (Source){"#descriptor.ts", text, (size_t)length, &r->f->arena};
   Node *tree = source_parse(source, 0);
-  if (!tree || !tree->items || tree->items->kind != N_TYPE) {
+  if (!tree || !tree->items || tree->items->kind != N_TYPE || tree->items->next) {
     zx_error("invalid generic descriptor projection");
   }
-  return frontend_type(r->f, r->scope ? r->scope : r->f->builtins,
-                       tree->items->annotation);
+  return tree->items;
+}
+
+static Type *read_named(TypeViews *r, uint32_t name) {
+  uint32_t slot = name < r->p->string_count ? r->slots[name] : 0;
+  return slot ? r->named[slot - 1] : NULL;
+}
+
+static Type *read_syntax(TypeViews *r, Node *n) {
+  return frontend_type(r->f, r->scope ? r->scope : r->f->builtins, n);
+}
+
+/* Syntax for types that are already read. */
+static Node *read_node(TypeViews *r, int kind) {
+  Source *source = source_alloc(&r->f->arena, sizeof *source);
+  *source = (Source){"#descriptor.ts", "", 0, &r->f->arena};
+  return source_node(source, kind, 0);
+}
+
+static Node *read_item(TypeViews *r, uint32_t at) {
+  Node *item = read_node(r, N_TYPE_NAME);
+  item->text = "unknown";
+  item->type = read_type(r, at);
+  return item;
+}
+
+/* The member's key kind when it is an index signature, or -1. */
+static int read_indexer(const char *name) {
+  if (type_views_bracket(name) != TYPE_VIEWS_INDEX) {
+    return -1;
+  }
+  const char *key = strchr(name, ':') + 2;
+  return !strncmp(key, "number", 6)   ? ZX_NUMBER
+         : !strncmp(key, "symbol", 6) ? TYPE_SYMBOL
+                                      : ZX_STRING;
+}
+
+static void read_indexes(TypeViews *r, Type *t, uint32_t at) {
+  for (uint32_t k = 0, count = r->p->descriptors[at + 2]; k < count; k++) {
+    const uint32_t *field = r->p->descriptors + at + 3 + 3 * k;
+    int key = read_indexer(descriptor_text(r, field[0]));
+    if (key < 0) {
+      continue;
+    }
+    Type *value = read_type(r, field[1]);
+    unsigned readonly = field[2] >> 1;
+    if (key == ZX_NUMBER) {
+      t->number_index = value;
+      t->readonly_number_index = readonly;
+    } else if (key == TYPE_SYMBOL) {
+      t->symbol_index = value;
+      t->readonly_symbol_index = readonly;
+    } else {
+      t->element = value;
+      t->readonly_string_index = readonly;
+    }
+  }
 }
 
 static Symbol *read_properties(TypeViews *r, uint32_t at, uint32_t count) {
   Symbol *first = NULL, **link = &first;
   for (uint32_t k = 0; k < count; k++) {
     uint32_t at2 = at + 3 + 3 * k;
+    uint32_t tag = r->p->descriptors[r->p->descriptors[at2 + 1]] & TYPE_RECORD_TAG_MASK;
+    if ((tag == ZX_TYPE_FUNCTION || tag == ZX_TYPE_GENERIC ||
+         tag == ZX_TYPE_OVERLOAD) &&
+        !strcmp(descriptor_text(r, r->p->descriptors[at2]), "new")) {
+      continue; /* read_construct takes it. */
+    }
+    if (read_indexer(descriptor_text(r, r->p->descriptors[at2])) >= 0) {
+      continue; /* read_indexes takes it. */
+    }
     Symbol *field = source_alloc(&r->f->arena, sizeof *field);
     *field = (Symbol){.name = descriptor_text(r, r->p->descriptors[at2]),
                       .type = read_type(r, r->p->descriptors[at2 + 1]),
                       .optional = (int)(r->p->descriptors[at2 + 2] & 1)};
+    if (r->p->descriptors[at2 + 2] >> 1) {
+      field->declaration = read_node(r, N_PROPERTY);
+      field->declaration->flags = F_READONLY;
+    }
     *link = field;
     link = &field->next;
   }
   return first;
+}
+
+/* The signatures `new` runs, taken from a record's member of that name. */
+static Type *read_construct(TypeViews *r, uint32_t at) {
+  ZxProgram *p = r->p;
+  for (uint32_t k = 0, count = p->descriptors[at + 2]; k < count; k++) {
+    uint32_t member = p->descriptors[at + 4 + 3 * k];
+    uint32_t tag = p->descriptors[member] & TYPE_RECORD_TAG_MASK;
+    if ((tag != ZX_TYPE_FUNCTION && tag != ZX_TYPE_GENERIC &&
+         tag != ZX_TYPE_OVERLOAD) ||
+        strcmp(descriptor_text(r, p->descriptors[at + 3 + 3 * k]), "new")) {
+      continue;
+    }
+    Type *first = NULL, **link = &first;
+    for (Type *fn = read_type(r, member); fn; fn = fn->next) {
+      Type *copy = source_alloc(&r->f->arena, sizeof *copy);
+      *copy = *fn;
+      copy->constructor = 1;
+      copy->next = NULL;
+      *link = copy;
+      link = &copy->next;
+    }
+    return first;
+  }
+  return NULL;
+}
+
+/* Gives a callable the properties of OBJECT and the signatures `new` runs. */
+static void read_value(TypeViews *r, Type *t, uint32_t object) {
+  Type *construct = read_construct(r, object);
+  Symbol *properties = read_properties(r, object, r->p->descriptors[object + 2]);
+  if (construct) {
+    /* The checker looks for construct signatures at the head. */
+    Type *call = source_alloc(&r->f->arena, sizeof *call);
+    *call = *t;
+    *t = *construct;
+    Type *last = t;
+    while (last->next) {
+      last = last->next;
+    }
+    last->next = call;
+  }
+  t->properties = properties;
+  read_indexes(r, t, object);
 }
 
 static Type *read_type(TypeViews *r, uint32_t at) {
@@ -2794,36 +3414,86 @@ static Type *read_type(TypeViews *r, uint32_t at) {
        not independent exported types or globally shared inference variables. */
     t = frontend_primitive(r->f, TYPE_UNKNOWN);
     break;
-  case ZX_TYPE_GENERIC:
-  case ZX_TYPE_OVERLOAD:
-    t = read_generic(r, at);
+  case ZX_TYPE_OVERLOAD: {
+    /* Each member may hold several signatures; construct signatures come with
+       the first one and stay ahead of every call. */
+    Type **link = &t;
+    for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
+      for (Type *fn = read_type(r, p->descriptors[at + 2 + k]); fn; fn = fn->next) {
+        Type *copy = source_alloc(&r->f->arena, sizeof *copy);
+        *copy = *fn;
+        copy->next = NULL;
+        *link = copy;
+        link = &copy->next;
+      }
+    }
     break;
+  }
+  case ZX_TYPE_GENERIC: {
+    uint32_t body = p->descriptors[at + 2 + p->descriptors[at + 1]];
+    uint32_t flags_at = body + 3 + p->descriptors[body + 1];
+    uint32_t flags = p->descriptors[flags_at];
+    t = read_syntax(r, read_declaration(r, at)->annotation);
+    if (flags & ZX_TYPE_FN_PROPERTIES) {
+      read_value(r, t,
+                 p->descriptors[flags_at + 1 + !!(flags & ZX_TYPE_FN_PARAM_FLAGS)]);
+    }
+    break;
+  }
   case ZX_TYPE_TUPLE: {
-    Source *source = source_alloc(&r->f->arena, sizeof *source);
-    *source = (Source){"#tuple.ts", "", 0, &r->f->arena};
-    Node *tuple = source_node(source, N_TYPE_TUPLE, 0);
+    Node *tuple = read_node(r, N_TYPE_TUPLE);
     Node **tail = &tuple->items;
     for (uint32_t k = 0, count = p->descriptors[at + 1]; k < count; k++) {
-      Node *item = source_node(source, N_TYPE_NAME, 0);
-      item->text = "unknown";
-      item->type = read_type(r, p->descriptors[at + 2 + k]);
-      *tail = item;
-      tail = &item->next;
+      *tail = read_item(r, p->descriptors[at + 2 + k]);
+      tail = &(*tail)->next;
     }
-    t = frontend_type(r->f, r->scope ? r->scope : r->f->builtins, tuple);
+    t = read_syntax(r, tuple);
+    break;
+  }
+  case ZX_TYPE_INTERSECTION: {
+    Node *all = read_item(r, p->descriptors[at + 2]);
+    for (uint32_t k = 1, count = p->descriptors[at + 1]; k < count; k++) {
+      Node *both = read_node(r, N_TYPE_INTERSECTION);
+      both->a = all;
+      both->b = read_item(r, p->descriptors[at + 2 + k]);
+      all = both;
+    }
+    t = read_syntax(r, all);
+    break;
+  }
+  case ZX_TYPE_APPLICATION: {
+    Node *use = read_node(r, N_TYPE_NAME);
+    use->text = descriptor_text(r, p->descriptors[at + 1]);
+    uint32_t record = r->records[p->descriptors[at + 1]];
+    if (!(record && p->descriptors[record - 1] == ZX_TYPE_TEMPLATE) &&
+        !type_views_builtin(use->text)) {
+      t = frontend_primitive(r->f, TYPE_ANY);
+      break;
+    }
+    Node **tail = &use->items;
+    for (uint32_t k = 0, count = p->descriptors[at + 2]; k < count; k++) {
+      *tail = read_item(r, p->descriptors[at + 3 + k]);
+      tail = &(*tail)->next;
+    }
+    t = read_syntax(r, use);
     break;
   }
   case ZX_TYPE_SCALAR: {
     uint32_t kind = p->descriptors[at + 1];
     if (kind == ZX_TYPE_BYTES) {
-      t = frontend_primitive(r->f, ZX_OBJECT);
-      t->library_name = "Uint8Array";
+      Node *bytes = read_node(r, N_TYPE_NAME);
+      bytes->text = "Uint8Array";
+      t = frontend_type(r->f, r->f->builtins, bytes);
     } else if (kind == ZX_TYPE_UNDEFINED) {
       t = frontend_primitive(r->f, ZX_VOID);
     } else if (kind == ZX_TYPE_TOP) {
       t = frontend_primitive(r->f, TYPE_UNKNOWN);
     } else if (kind == ZX_PROMISE) {
       t = frontend_promise(r->f, NULL);
+    } else if (kind >= ZX_TYPE_BIGINT && kind <= ZX_TYPE_SYMBOL) {
+      static const int kinds[] = {TYPE_BIGINT, TYPE_NEVER, TYPE_NON_PRIMITIVE,
+                                  TYPE_SYMBOL};
+      t = frontend_primitive(r->f, kinds[kind - ZX_TYPE_BIGINT]);
     } else if (kind > ZX_PROMISE) {
       /* The opaque scalar is the dynamic boundary: read it as any. */
       t = frontend_primitive(r->f, TYPE_ANY);
@@ -2832,6 +3502,21 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     }
     break;
   }
+  case ZX_TYPE_NOTE:
+    t = read_type(r, p->descriptors[at + 1]);
+    if (p->descriptors[at + 2] == ZX_TYPE_NOTE_READONLY && t && t->kind == ZX_ARRAY) {
+      Type *list = frontend_primitive(r->f, ZX_ARRAY);
+      *list = *t;
+      list->readonly_array = 1;
+      if (t->syntax) {
+        list->syntax =
+            source_node(t->syntax->source, t->syntax->kind, t->syntax->start);
+        *list->syntax = *t->syntax;
+        list->syntax->flags |= F_READONLY;
+      }
+      t = list;
+    }
+    break;
   case ZX_TYPE_ARRAY:
     t = frontend_primitive(r->f, ZX_ARRAY);
     t->element = read_type(r, p->descriptors[at + 1]);
@@ -2842,18 +3527,20 @@ static Type *read_type(TypeViews *r, uint32_t at) {
   case ZX_TYPE_OBJECT: {
     uint32_t name = p->descriptors[at + 1];
     if (name != UINT32_MAX && name < p->string_count) {
-      const char *text = descriptor_text(r, name);
-      for (uint32_t i = 0; i < r->named_count && !t; i++) {
-        if (!strcmp(r->names[i], text)) {
-          t = r->named[i];
-        }
-      }
+      t = read_named(r, name);
     }
     if (!t) {
       t = frontend_primitive(r->f, ZX_OBJECT);
     }
     r->memo[at] = t;
-    t->properties = read_properties(r, at, p->descriptors[at + 2]);
+    Type *construct = read_construct(r, at);
+    Symbol *properties = read_properties(r, at, p->descriptors[at + 2]);
+    if (construct) {
+      /* Edges to this record hold its address, so the shape changes in place. */
+      *t = *construct;
+    }
+    t->properties = properties;
+    read_indexes(r, t, at);
     break;
   }
   case ZX_TYPE_FUNCTION: {
@@ -2892,11 +3579,24 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     for (uint32_t k = 0; k < count; k++) {
       t->parameters[k] = read_type(r, p->descriptors[at + 2 + k]);
     }
+    if ((flags & ZX_TYPE_FN_REST) && count) {
+      /* The checker holds the type of one collected argument. */
+      t->rest = 1;
+      Type *each = t->parameters[count - 1]->element;
+      t->parameters[count - 1] = each ? each : frontend_primitive(r->f, TYPE_ANY);
+      t->required = t->required < count ? t->required : count - 1;
+    }
     t->result = read_type(r, p->descriptors[at + 2 + count]);
+    if (flags & ZX_TYPE_FN_GUARD) {
+      const uint32_t *guard =
+          p->descriptors + flags_at + zx_type_function_extra(flags) - 2;
+      t->predicate_parameter = guard[0];
+      t->assertion = (int)guard[1];
+      t->predicate = guard[2] != UINT32_MAX ? read_type(r, guard[2]) : NULL;
+    }
     if (flags & ZX_TYPE_FN_PROPERTIES) {
-      uint32_t property_at = flags_at + 1 + !!(flags & ZX_TYPE_FN_PARAM_FLAGS);
-      Type *properties = read_type(r, p->descriptors[property_at]);
-      t->properties = properties->properties;
+      read_value(r, t,
+                 p->descriptors[flags_at + 1 + !!(flags & ZX_TYPE_FN_PARAM_FLAGS)]);
     }
     break;
   }
@@ -2924,12 +3624,7 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     break;
   }
   case ZX_TYPE_NAMED: {
-    const char *name = descriptor_text(r, p->descriptors[at + 1]);
-    for (uint32_t i = 0; i < r->named_count && !t; i++) {
-      if (!strcmp(r->names[i], name)) {
-        t = r->named[i];
-      }
-    }
+    t = read_named(r, p->descriptors[at + 1]);
     if (!t) {
       t = frontend_primitive(r->f, TYPE_UNKNOWN);
     }
@@ -2939,13 +3634,7 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     /* The target precedes the alias; NAMED edges hold the registered
        placeholder, so the target's shape is copied into it in place. */
     Type *target = read_type(r, p->descriptors[at + 2]);
-    const char *name = descriptor_text(r, p->descriptors[at + 1]);
-    Type *placeholder = NULL;
-    for (uint32_t i = 0; i < r->named_count && !placeholder; i++) {
-      if (!strcmp(r->names[i], name)) {
-        placeholder = r->named[i];
-      }
-    }
+    Type *placeholder = read_named(r, p->descriptors[at + 1]);
     if (placeholder && placeholder != target) {
       *placeholder = *target;
       t = placeholder;
@@ -2983,12 +3672,13 @@ TypeViews *type_records_bind(Frontend *f, ZxRuntime *runtime, Scope *type_export
       .runtime = runtime,
       .p = p,
       .memo = calloc(p->descriptor_words ? p->descriptor_words : 1, sizeof *r->memo),
-      .names =
-          malloc((p->descriptor_count ? p->descriptor_count : 1) * sizeof *r->names),
       .named =
-          malloc((p->descriptor_count ? p->descriptor_count : 1) * sizeof *r->named)};
+          malloc((p->descriptor_count ? p->descriptor_count : 1) * sizeof *r->named),
+      .records = type_views_names(p, NULL, 0),
+      .projection = 4 * 1024 * 1024,
+      .slots = calloc(p->string_count ? p->string_count : 1, sizeof *r->slots)};
   r->scope = type_exports;
-  if (!r->memo || !r->names || !r->named) {
+  if (!r->memo || !r->slots || !r->named) {
     zx_error("out of memory");
   }
   /* Pass one registers every named record so NAMED edges resolve before
@@ -2999,11 +3689,7 @@ TypeViews *type_records_bind(Frontend *f, ZxRuntime *runtime, Scope *type_export
       uint32_t name = p->descriptors[at + 1];
       if (name != UINT32_MAX && name < p->string_count) {
         const char *text = descriptor_text(r, name);
-        int known = 0;
-        for (uint32_t i = 0; i < r->named_count; i++) {
-          known |= !strcmp(r->names[i], text);
-        }
-        if (!known) {
+        if (!r->slots[name]) {
           Source *source = source_alloc(&f->arena, sizeof *source);
           *source = (Source){"", text, strlen(text), &f->arena};
           Node *node =
@@ -3012,9 +3698,10 @@ TypeViews *type_records_bind(Frontend *f, ZxRuntime *runtime, Scope *type_export
           if (tag == ZX_TYPE_ALIAS) {
             /* The alias registers a placeholder so NAMED edges to the name
                resolve; it takes its target's shape once the table is read. */
+            node->annotation = source_node(source, N_TYPE_OBJECT, 0);
             Type *record = frontend_primitive(f, TYPE_UNKNOWN);
-            r->names[r->named_count] = text;
             r->named[r->named_count++] = record;
+            r->slots[name] = r->named_count;
             if (r->alias_count == r->alias_capacity) {
               r->alias_capacity = r->alias_capacity ? r->alias_capacity * 2 : 8;
               r->alias_syms =
@@ -3034,8 +3721,8 @@ TypeViews *type_records_bind(Frontend *f, ZxRuntime *runtime, Scope *type_export
             node->annotation = source_node(source, N_TYPE_OBJECT, 0);
             Type *record = frontend_primitive(f, ZX_OBJECT);
             record->syntax = node;
-            r->names[r->named_count] = text;
             r->named[r->named_count++] = record;
+            r->slots[name] = r->named_count;
             if (type_exports) {
               Symbol *s = frontend_declare(f, type_exports, text, node, 1);
               s->type = record;
@@ -3044,16 +3731,27 @@ TypeViews *type_records_bind(Frontend *f, ZxRuntime *runtime, Scope *type_export
         }
       }
     }
-    uint32_t next = entry_next(p, at);
+    if (tag == ZX_TYPE_TEMPLATE && type_exports) {
+      Node *declaration = read_declaration(r, at);
+      declaration->symbol =
+          frontend_declare(f, type_exports, declaration->text, declaration, 1);
+    }
+    uint32_t next = type_records_next(p, at);
     if (!next) {
       break;
     }
     at = next;
   }
-  /* Pass two fills every record: named skeletons get their fields here. */
+  /* Pass two fills the named skeletons and what they mention. Exported values
+     are read when asked for. A record that mentions a type parameter is only
+     read within the declaration that binds it. */
   for (uint32_t at = 0; at + 2 <= p->descriptor_words;) {
-    read_type(r, at);
-    uint32_t next = entry_next(p, at);
+    uint32_t tag = p->descriptors[at] & TYPE_RECORD_TAG_MASK;
+    if (tag == ZX_TYPE_ALIAS ||
+        (tag == ZX_TYPE_OBJECT && p->descriptors[at + 1] != UINT32_MAX)) {
+      read_type(r, at);
+    }
+    uint32_t next = type_records_next(p, at);
     if (!next) {
       break;
     }
@@ -3076,9 +3774,10 @@ Type *type_records_bound(TypeViews *r, uint32_t descriptor) {
 
 void type_records_unbind(TypeViews *r) {
   free(r->memo);
-  free(r->names);
   free(r->named);
   free(r->alias_syms);
   free(r->alias_at);
+  free(r->records);
+  free(r->slots);
   free(r);
 }

@@ -1683,7 +1683,8 @@ static Type *intersect_types(Frontend *f, Type *a, Type *b, unsigned depth) {
     *out = *a;
     out->properties = NULL;
   }
-  if (!decorated) {
+  /* A callable keeps its string index in the same place as an object. */
+  if (!decorated || a->kind == ZX_FUNCTION) {
     out->element = a->element && b->element
                        ? intersect_types(f, a->element, b->element, depth + 1)
                    : a->element ? a->element
@@ -2231,12 +2232,39 @@ static Type *heritage_signatures(Frontend *f, Scope *scope, Node *query, Type *v
   return first;
 }
 
+/* The members of a union or an intersection nest to the left, one step for each.
+   Resolves them from the innermost out, so that a long list needs no deep stack. */
+static void member_types(Frontend *f, Scope *scope, Node *n) {
+  size_t count = 0;
+  for (Node *part = n->a; part->kind == n->kind && !part->type; part = part->a) {
+    count++;
+  }
+  if (count < 2) {
+    return;
+  }
+  Node **parts = malloc(count * sizeof *parts);
+  if (!parts) {
+    zx_error("out of memory");
+  }
+  size_t i = 0;
+  for (Node *part = n->a; i < count; part = part->a) {
+    parts[i++] = part;
+  }
+  while (i) {
+    frontend_type(f, scope, parts[--i]);
+  }
+  free(parts);
+}
+
 Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   if (!n) {
     return frontend_primitive(f, TYPE_UNKNOWN);
   }
   if (n->type) {
     return n->type;
+  }
+  if (n->kind == N_TYPE_UNION || n->kind == N_TYPE_INTERSECTION) {
+    member_types(f, scope, n);
   }
   Type *t = NULL;
   switch (n->kind) {

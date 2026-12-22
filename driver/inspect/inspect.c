@@ -180,6 +180,7 @@ void driver_inspect(Driver *d, const ZxImageLayout *layout, const unsigned char 
     first[owner] = i;
   }
   fputs("{\n  \"modules\": [", stdout);
+  uint32_t budget = TYPE_RECORDS_BUDGET;
   for (uint32_t i = 0; i < p->module_count; i++) {
     ZxModule *m = &p->modules[i];
     fputs(i ? ",\n    {\"id\": " : "\n    {\"id\": ", stdout);
@@ -208,14 +209,14 @@ void driver_inspect(Driver *d, const ZxImageLayout *layout, const unsigned char 
         if (!memo) {
           zx_error("cannot stage the rendered export type");
         }
-        type_records_print(d->runtime, e->descriptor, memo);
+        type_records_print(d->runtime, e->descriptor, &budget, memo);
         fclose(memo);
 #else
         FILE *memo = tmpfile();
         if (!memo) {
           zx_error("cannot stage the rendered export type");
         }
-        type_records_print(d->runtime, e->descriptor, memo);
+        type_records_print(d->runtime, e->descriptor, &budget, memo);
         long size = ftell(memo);
         if (size < 0) {
           zx_error("cannot size the rendered export type");
@@ -292,17 +293,30 @@ void driver_declarations(Driver *d, const char *image) {
   static const char *const suffixes[] = {".d.ts", ".h", ".lua", ".pyi"};
   void (*const writers[])(ZxRuntime *, FILE *) = {type_views_ts, type_views_header,
                                                   type_views_lua, type_views_python};
-  for (size_t i = 0; i < sizeof suffixes / sizeof *suffixes; i++) {
-    char *file = source_alloc(&d->arena, strlen(image) + strlen(suffixes[i]) + 1);
-    strcpy(file, image);
-    strcat(file, suffixes[i]);
-    FILE *out = host_fopen(file, "wb");
+
+  enum { COUNT = sizeof suffixes / sizeof *suffixes };
+
+  char *written[COUNT];
+  /* An error may stop a writer. Publish nothing before all of them are done. */
+  char *scratch = driver_build_scratch(d);
+  for (size_t i = 0; i < COUNT; i++) {
+    written[i] = driver_path(d, scratch, suffixes[i] + 1);
+    FILE *out = host_fopen(written[i], "wb");
     if (!out) {
-      zx_error("cannot write %s", file);
+      zx_error("cannot write %s", written[i]);
     }
     writers[i](d->runtime, out);
     if (fclose(out)) {
-      zx_error("cannot finish %s", file);
+      zx_error("cannot finish %s", written[i]);
     }
   }
+  for (size_t i = 0; i < COUNT; i++) {
+    char *file = source_alloc(&d->arena, strlen(image) + strlen(suffixes[i]) + 1);
+    strcpy(file, image);
+    strcat(file, suffixes[i]);
+    if (host_copy(written[i], file, 0)) {
+      zx_error("cannot write %s", file);
+    }
+  }
+  driver_remove_build(scratch);
 }

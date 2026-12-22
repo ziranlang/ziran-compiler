@@ -69,7 +69,7 @@ static int regexp_property(Source *source, size_t start, size_t end, int strings
   return 0;
 }
 
-static int regexp_identifier(uint32_t point, int first) {
+int lex_identifier_point(uint32_t point, int first) {
   size_t lo = 0,
          hi = sizeof regexp_identifier_ranges / sizeof *regexp_identifier_ranges;
   while (lo < hi) {
@@ -142,7 +142,7 @@ static size_t regexp_name(Source *source, size_t start, size_t end, RegexpName *
     name->points[name->length++] = point;
   }
   for (size_t i = 0; i < name->length; i++) {
-    if (!regexp_identifier(name->points[i], !i)) {
+    if (!lex_identifier_point(name->points[i], !i)) {
       source_error(source, start, "TS1514: Invalid capturing group name.");
     }
   }

@@ -23,8 +23,27 @@ TypeRecorder *type_records_start(ZxRuntime *runtime);
 /* Describes one exported value's type and returns the descriptor index,
  * UINT32_MAX when there is no symbol. Optional parameters must fit the
  * single ZX01 mask word. */
+uint32_t type_records_next(ZxProgram *, uint32_t at);
+
+/* Records every type a TypeScript library exports. Returns their offsets, freed
+   by the caller. */
+uint32_t *type_records_types(TypeRecorder *, Frontend *, SourceModule *,
+                             uint32_t *count);
+
+/* Lists the entry's named TYPES that its values do not mention, after the last
+   other record. type_records_public finds that list in a program. */
+void type_records_publish(TypeRecorder *, const uint32_t *types, uint32_t count);
+uint32_t type_records_public(ZxProgram *);
+
+/* Drops every record that the root's exports do not lead to. The COUNT named TYPES
+ * are the root's own; with KEEP they stay and TYPES gets their new places. */
+void type_records_compact(ZxProgram *, uint32_t *types, uint32_t count, int keep);
 uint32_t type_records_export(TypeRecorder *, Frontend *, SourceModule *module, Type *,
                              Node *node);
+
+/* Starts another module. Export names repeat between modules, so the signatures
+ * declared for the last one no longer count. */
+void type_records_module(TypeRecorder *);
 
 /* Captures a C module's declared public types (the zxv_type_source text)
  * into named entries: interfaces with flattened extends, type aliases,
@@ -38,11 +57,10 @@ void type_records_source(TypeRecorder *, Frontend *, SourceModule *module,
    exports, typedef struct records, enums naming string literals, unions
    over callback-or-nothing, and value aliases. Annotations (ZX_OPTIONAL,
    ZX_ARRAY, ZX_STRING_INDEX, ZX_NUMBER_INDEX) and the scalar spellings
-   attach by source line. Runs after type_records_source, overriding it
-   name by name. */
+   attach by source line. Runs after type_records_source, whose exports it
+   keeps. */
 struct C99;
-void type_records_c99(TypeRecorder *, Frontend *, SourceModule *module,
-                      struct C99 *c);
+void type_records_c99(TypeRecorder *, Frontend *, SourceModule *module, struct C99 *c);
 
 /* The declared signature for an export name, UINT32_MAX when the module's
  * declared text does not give one. */
@@ -66,8 +84,10 @@ uint32_t *type_records_declared(TypeRecorder *, uint32_t *count);
 void type_records_dump(ZxRuntime *, FILE *out);
 
 /* Prints one descriptor's text form (identifiers JSON-escaped) for readers
-   such as the inspector. */
-void type_records_print(ZxRuntime *, uint32_t descriptor, FILE *out);
+   such as the inspector. BUDGET is what is left to print of the whole image. */
+enum { TYPE_RECORDS_BUDGET = 4 * 1024 * 1024 };
+
+void type_records_print(ZxRuntime *, uint32_t descriptor, uint32_t *budget, FILE *out);
 
 /* Appends an imported image's whole descriptor table to the host program's,
    remapping every string reference through resolve. Import-time type binding

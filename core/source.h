@@ -80,6 +80,8 @@ int token_is(Lexer *, const char *);
 int token_take(Lexer *, const char *);
 void token_expect(Lexer *, const char *);
 int lex_identifier_part(const Source *, size_t);
+/* Whether POINT may stand in an ECMAScript identifier, or begin one if FIRST. */
+int lex_identifier_point(uint32_t point, int first);
 
 enum {
   N_BLOCK,
