@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Lua scalar branches keep earlier numeric operations when a local later changes type, so their images need fewer compatibility helpers.
 - Loops over plain numbers run up to 15 times faster in native code, and images carry no unused dynamic copies of numbers.
 - `RegExp` comes from `ziran/javascript/regexp`, in the parts a program uses. Searches with a literal run without an object, and `new RegExp` of a fixed text is a literal. A pattern that can match otherwise than in other engines gives a warning.
 - C modules lose `zxv_regexp`; they import `newRegExp` from `ziran/javascript/regexp.c`.
@@ -56,24 +57,3 @@
 - A sound, image or font that a `*.d.ts` file declares as a number is imported as a number, as in React Native.
 - TypeScript narrows inside optional calls and matches computed constant keys to properties.
 - Python and Java programs can open a window with `zx_view`, as C programs do.
-- `return`, `break` and `continue` work inside `finally` in TypeScript and Java too.
-- Python `map`, `zip`, `enumerate`, `pow` and `round` follow CPython for every argument.
-- Python `math.log` takes a base, and `math` reports domain and range errors.
-- Python folds simple numeric and string calls and links direct C callbacks without unused helpers.
-- Lua runs in any project without naming `ziran/host`, supports `debug`, `xpcall`, `package` and fibers, and keeps editor previews separate.
-- Hello World compiles to the same 172-byte image in every source language.
-- C views build elements, signals and bindings directly with `zx_element`, `zx_signal` and `zx_binding`, like JSX.
-- C programs and re-exports keep only used members, formatting, console writers and private string data; value literals avoid startup copies.
-- An image stores equal function signatures and resources once.
-- Private Lua imports and fixed global fields keep used members and initialization; UTF-8 literal output and unused Lua, JavaScript and console helpers add no compatibility overhead.
-- Lua calls and loops run faster; private scalar chunks keep arithmetic typed and omit unused formatting and table interoperability helpers.
-- Package checkouts find imported dependencies and supply Android services through relative and symlinked links.
-- String and array lengths, comparisons and type checks compile to direct native reads.
-- Linux app builds reuse unchanged modules and spread work across build workers.
-- C modules get neutral string, item, fiber, collector and reflection operations; joining a non-string reports an error.
-- Overloads, generics, tuples, Promise results and optional parameters survive in images.
-- TypeScript infers nested Map types, stops control flow after never-returning calls and accepts different writes to an untyped element.
-- Regular expressions and JSX text parse correctly in nested expressions.
-- C99 static data initializes in declaration order before deferred expressions.
-- Frontends build as separate packages, publish complete archives atomically, and clean caches without blocking builds.
-- Call `Math` and common `Reflect` methods without building an argument list.

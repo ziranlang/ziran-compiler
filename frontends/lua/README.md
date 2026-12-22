@@ -80,12 +80,16 @@ and uncaptured numeric-for bindings with numeric bounds and no assignment to
 the binding anywhere in the body. Loop bodies that might call user code are
 excluded, including indexing, global lookup, metamethod-capable arithmetic
 and nested loops. An indirect call could otherwise change a debugger-visible
-local. Ordinary mutable locals and captured cells do not inherit a proof from
-their initializers. Dynamic bounds still use the module's numeric conversion.
+local. Outside a closed scalar root, ordinary mutable locals and captured cells
+do not inherit a proof from their initializers. Dynamic bounds still use the
+module's numeric conversion.
 
 A private root with only scalar local computations can also prove numeric
-bindings across assignments, branches and loops. Every assignment must preserve
-Number for those bindings; failure discards the whole proof. Scalar-only root
+bindings across assignments, branches and loops. With no loops or jumps, each
+read uses the assignments preceding it; a branch join keeps Number only when
+both paths prove it. A later type change does not invalidate an earlier numeric
+operation. Loops and jumps still require every assignment to preserve Number;
+failure discards their whole proof. Scalar-only root
 results do not retain table interoperability helpers. The SDK's
 `tests/compiler/lua_reachability.py` checks returned values in saved and AOT
 execution, standalone native behavior and retained helpers for coercion and
