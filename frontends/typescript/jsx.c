@@ -30,7 +30,8 @@ static Symbol *preserved_jsx(SourceModule *module) {
  * checked on its own. The project declaration never initializes a renderer. */
 static Symbol *project_renderer(Frontend *f) {
   const char *root = package_find_root(&f->arena, f->entry_dir);
-  if (!root) {
+  /* A package checkout may have only its package manifest, which names no renderer. */
+  if (!root || !package_exists(package_path(&f->arena, root, PACKAGE_MANIFEST))) {
     return NULL;
   }
   ZxValue jsx = package_map(f->runtime, &f->arena, root, "jsx");
