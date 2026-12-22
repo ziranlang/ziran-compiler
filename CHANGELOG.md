@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Native apps are smaller: large functions compile in far fewer pieces.
 - Editor previews of Lua programs no longer reuse the page engine of another program.
 - Python `map`, `zip`, `enumerate`, `pow` and `round` follow CPython for every argument.
 - Python `math.log` takes a base, and `math` reports domain and range errors.

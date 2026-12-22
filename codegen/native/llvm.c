@@ -3474,7 +3474,7 @@ static void typed_store_memory(TypedEmitter *t, uint32_t kind, uint32_t address,
  * neither enter guest frames nor increase guest depth. Each used typed slot
  * occupies one aligned eight-byte word; argument snapshots and the result have
  * private words so writes to registers never replace the original arguments. */
-enum { NATIVE_REGION_LINES = 2048, TYPED_REGION_OPS = 128 };
+enum { NATIVE_REGION_LINES = 8192, TYPED_REGION_OPS = 128 };
 
 typedef struct {
   uint32_t *end;
@@ -3504,10 +3504,10 @@ static NativeRegions native_regions(const ZxFunction *f, const char *text,
     }
     size_t cost = 3;
     if (!arity && (f->code[pc].op == ZX_OP_CALL || f->code[pc].op == ZX_OP_DIRECT)) {
-      /* An ordinary managed call keeps up to 64 unrolled three-line copies.
-       * The remaining fixed fast path is below 64 lines. Larger copies use a
-       * counted native helper and never expand with operand count. */
-      cost += 256;
+      /* The sizing pass counts the call's own lines below. Add the unrolled
+       * three-line copies its counted helper stands for, at most 64. */
+      uint32_t copies = f->code[pc].count;
+      cost += 3 * (size_t)(copies < 64 ? copies : 64);
     }
     for (size_t at = offsets[pc]; at < offsets[pc + 1]; at++) {
       cost += text[at] == '\n';
