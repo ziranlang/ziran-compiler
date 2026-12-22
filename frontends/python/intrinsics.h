@@ -255,9 +255,10 @@ static const struct {
      "const $StopAsyncIteration = $error(\"StopAsyncIteration\");\n"},
     {"$ZeroDivisionError",
      "const $ZeroDivisionError = $error(\"ZeroDivisionError\");\n"},
-    {"$ExceptionGroup", "function $ExceptionGroup(message, exceptions) {\n"
-                        "  return { kind: \"ExceptionGroup\", message, exceptions };\n"
-                        "}\n"},
+    {"$ExceptionGroup",
+     "function $ExceptionGroup(message, exceptions) {\n"
+     "  return $errors.types.BaseExceptionGroup(message, exceptions);\n"
+     "}\n"},
     {"$chain",
      "function $chain(e, explicit = false) {\n"
      "  if (e == null || typeof e !== 'object') return e;\n"
@@ -731,6 +732,8 @@ static const struct {
      "  if (x.__repr__) return x.__repr__();\n"
      "  if (x.kind && x.args && x.args.$tuple && x.message !== undefined) {\n"
      "    if (x.args.length === 0) return '';\n"
+     "    if (x.$group) return $str(x.message) + ' (' + x.exceptions.length +\n"
+     "      ' sub-exception' + (x.exceptions.length > 1 ? 's)' : ')');\n"
      "    if (x.args.length > 1) return $str(x.args);\n"
      "    return x.kind === 'KeyError' ? $repr(x.args[0]) : $str(x.args[0]);\n"
      "  }\n"
