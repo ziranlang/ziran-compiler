@@ -3535,6 +3535,114 @@ static uint32_t template_text(Function *f, Node *n, uint32_t prefix, uint32_t va
   return TEMP(f, METHOD, prefix, frontend_name(f->frontend, "concat"), value);
 }
 
+/* Whether no module can replace what the class does, nor, for a pattern that
+ * REMEMBERS its last match, where that ended. */
+static int regexp_untouched(Function *f, int remembers) {
+  for (SourceModule *module = f->frontend->modules; module; module = module->next) {
+    if (!sdk_module(f, module) &&
+        (module->changes_regexp || module->reflects_prototypes ||
+         (remembers && module->changes_last_index))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* What the program can see of a match object besides its texts. */
+enum {
+  MATCH_LENGTH = 1,
+  MATCH_INDEX = 2,
+  MATCH_INPUT = 4,
+  MATCH_GROUPS = 8,
+  MATCH_ANY = 15
+};
+
+/* What N reads of the match object MATCH, which has COUNT texts. */
+static unsigned match_reads(Node *n, Symbol *match, double count) {
+  if (!n) {
+    return 0;
+  }
+  Node *object = n->kind == N_GET || n->kind == N_INDEX ? frontend_reference(n->a) : n;
+  if (object != n && object->symbol && frontend_resolve(object->symbol) == match) {
+    if (n->kind == N_INDEX) {
+      Node *key = frontend_reference(n->b);
+      double at = key->kind == N_NUMBER ? key->number : -1;
+      return at >= 0 && at < count && at == floor(at) ? 0 : MATCH_ANY;
+    }
+    return !strcmp(n->text, "index")    ? MATCH_INDEX
+           : !strcmp(n->text, "input")  ? MATCH_INPUT
+           : !strcmp(n->text, "groups") ? MATCH_GROUPS
+                                        : MATCH_ANY;
+  }
+  if (n->symbol && frontend_resolve(n->symbol) == match) {
+    return MATCH_ANY;
+  }
+  unsigned reads = 0;
+  for (Node *child = n->a; child; child = n->kind == N_JSX ? child->next : NULL) {
+    reads |= match_reads(child, match, count);
+  }
+  reads |= match_reads(n->b, match, count) | match_reads(n->c, match, count) |
+           match_reads(n->d, match, count);
+  for (Node *item = n->items; item; item = item->next) {
+    reads |= match_reads(item, match, count);
+  }
+  return reads;
+}
+
+/* Makes the match object from FOUND, the texts of a match and then its start, with
+ * the properties that READS asks for. Returns the start. */
+static uint32_t complete_match(Function *f, uint32_t found, double shape, uint32_t text,
+                               unsigned reads) {
+  uint32_t last = number(f, regexp_groups(shape) + 1.0);
+  uint32_t index = TEMP(f, GET, found, last);
+  if (reads & MATCH_LENGTH) {
+    EMIT(f, SET, found, string(f, "length"), last);
+  }
+  if (reads & MATCH_INDEX) {
+    EMIT(f, SET, found, string(f, "index"), index);
+  }
+  if (reads & MATCH_INPUT) {
+    EMIT(f, SET, found, string(f, "input"), text);
+  }
+  if (reads & MATCH_GROUPS) {
+    EMIT(f, SET, found, string(f, "groups"), undefined(f));
+  }
+  return index;
+}
+
+/* All matches of text.matchAll(literal), the iterable CALL of a loop, for
+ * complete_match: 0 where the class must do it. */
+static uint32_t matched_rows(Function *f, Node *call, double *shape, uint32_t *text) {
+  if (!f->module->javascript_regexp || call->kind != N_CALL ||
+      (call->flags & (F_CONSTRUCT | F_OPTIONAL)) || call->a->kind != N_GET ||
+      (call->a->flags & F_OPTIONAL) || call->a->c ||
+      strcmp(call->a->text, "matchAll") || !call->items || call->items->next ||
+      (call->items->flags & F_SPREAD)) {
+    return 0;
+  }
+  Node *literal = regexp_value(f, call->items), *subject = call->a->a;
+  /* A constant keeps where its last match ended, and matchAll starts there. */
+  if (!literal || literal != frontend_reference(call->items) ||
+      !strchr(literal->a->text, 'g') || strpbrk(literal->a->text, "dy")) {
+    return 0;
+  }
+  Type *type = frontend_infer(f->frontend, subject->scope, subject);
+  int plain = 0;
+  if (!type || frontend_kind(type) != ZX_STRING || !regexp_untouched(f, 0)) {
+    return 0;
+  }
+  *shape = regexp_form(f, literal, &plain);
+  if (*shape < 0 || !plain) {
+    return 0;
+  }
+  *text = expression(f, subject);
+  uint32_t state = regexp_state(f, literal, shape);
+  uint32_t pattern = TEMP(f, GET, state, number(f, 0));
+  uint32_t match = TEMP(f, BUILTIN, ZX_BUILTIN_PATTERN_MATCH);
+  uint32_t options = number(f, 4 + 8 + (regexp_from_start(*shape) ? 2 : 0));
+  return TEMP(f, CALL, match, pattern, *text, number(f, 0), options);
+}
+
 /* What only the engine's search answers, without an object of the class. */
 typedef enum { SEARCH_NONE, SEARCH_TEST, SEARCH_EXEC, SEARCH_INDEX } PatternSearch;
 
@@ -3573,14 +3681,8 @@ static int regexp_search(Function *f, Node *call, uint32_t *result) {
   if (of_text && !textual) {
     return 0;
   }
-  for (SourceModule *module = f->frontend->modules; module; module = module->next) {
-    if (sdk_module(f, module)) {
-      continue;
-    }
-    if (module->changes_regexp || module->reflects_prototypes ||
-        (remembers && module->changes_last_index)) {
-      return 0;
-    }
+  if (!regexp_untouched(f, remembers)) {
+    return 0;
   }
   int plain = 0;
   double shape = regexp_form(f, literal, &plain);
@@ -3630,13 +3732,7 @@ static int regexp_search(Function *f, Node *call, uint32_t *result) {
     output(f)->code[end].args[0] = output(f)->length;
     return 1;
   }
-  /* The start of the match follows its texts. */
-  uint32_t last = number(f, regexp_groups(shape) + 1.0);
-  uint32_t index = TEMP(f, GET, found, last);
-  EMIT(f, SET, found, string(f, "length"), last);
-  EMIT(f, SET, found, string(f, "index"), index);
-  EMIT(f, SET, found, string(f, "input"), text);
-  EMIT(f, SET, found, string(f, "groups"), undefined(f));
+  uint32_t index = complete_match(f, found, shape, text, MATCH_ANY);
   if (remembers) {
     uint32_t matched = TEMP(f, GET, found, number(f, 0));
     uint32_t size = TEMP(f, GET, matched, string(f, "length"));
@@ -5041,17 +5137,23 @@ static void statement(Function *f, Node *n, int global) {
     if (frontend_javascript(f->module) && !(n->a->flags & F_VAR)) {
       allocate_pattern(f, pattern, 0);
     }
-    uint32_t collection = expression(f, n->b);
+    double shape = 0;
+    uint32_t text = 0;
+    uint32_t rows = n->kind == N_FOR_OF && !(n->flags & F_ASYNC)
+                        ? matched_rows(f, n->b, &shape, &text)
+                        : 0;
+    uint32_t collection = rows ? rows : expression(f, n->b);
     uint32_t next_key = 0;
     if (n->kind == N_FOR_IN) {
       uint32_t keys = TEMP(f, BUILTIN, ZX_BUILTIN_FOR_IN_KEYS);
       collection = TEMP(f, CALL, keys, collection, TEMP(f, BOOLEAN, 1));
       next_key = TEMP(f, GET, collection, string(f, "next"));
-    } else {
+    } else if (!rows) {
       collection = list_value(f, collection);
     }
-    Type *source =
-        n->kind == N_FOR_OF ? frontend_infer(f->frontend, n->scope, n->b) : NULL;
+    Type *source = n->kind == N_FOR_OF && !rows
+                       ? frontend_infer(f->frontend, n->scope, n->b)
+                       : NULL;
     int kind = source ? frontend_kind(source) : ZX_ARRAY;
     if (kind != ZX_ARRAY && kind != ZX_STRING) {
       /* Pull lazily so changes made by the loop body affect the next step.
@@ -5102,7 +5204,14 @@ static void statement(Function *f, Node *n, int global) {
     uint32_t skip = EMIT(f, BRANCH, more, 0);
     uint32_t item = n->kind == N_FOR_IN ? TEMP(f, GET, record, string(f, "value"))
                                         : property_read(f, collection, index, 0);
-    if (n->kind == N_FOR_OF && frontend_kind(n->b->type) == ZX_STRING) {
+    if (rows) {
+      double count = regexp_groups(shape) + 1.0;
+      complete_match(f, item, shape, text,
+                     pattern->kind == N_NAME && pattern->symbol
+                         ? match_reads(n->d, frontend_resolve(pattern->symbol), count)
+                     : pattern->kind == N_ARRAY ? MATCH_LENGTH
+                                                : MATCH_ANY);
+    } else if (n->kind == N_FOR_OF && frontend_kind(n->b->type) == ZX_STRING) {
       /* A string iterator consumes a valid UTF-16 surrogate pair as one
        * value, but yields lone surrogates unchanged. */
       uint32_t code = frontend_name(f->frontend, "charCodeAt");

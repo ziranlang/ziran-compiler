@@ -20,10 +20,10 @@ enum {
   REGEXP_OBJECTS = 4096,
   REGEXP_TEXT = 8192, /* toString. */
   REGEXP_ALL = 16383,
-  REGEXP_BASE = 16384 /* What every other part and each string method needs. */
+  REGEXP_BASE = 16384, /* What every other part and each string method needs. */
+  REGEXP_HOST = 32768  /* flags for a browser's own matchAll and replaceAll. */
 };
 
-/* A browser runs its own matchAll and replaceAll, which read the flags. */
 static const struct {
   const char *name;
   unsigned parts;
@@ -41,9 +41,9 @@ static const struct {
                     {"sticky", REGEXP_FLAGS},
                     {"toString", REGEXP_TEXT},
                     {"match", REGEXP_MATCH},
-                    {"matchAll", REGEXP_MATCH_ALL | REGEXP_FLAGS},
+                    {"matchAll", REGEXP_MATCH_ALL | REGEXP_HOST},
                     {"replace", REGEXP_REPLACE},
-                    {"replaceAll", REGEXP_REPLACE | REGEXP_FLAGS},
+                    {"replaceAll", REGEXP_REPLACE | REGEXP_HOST},
                     {"search", REGEXP_SEARCH},
                     {"split", REGEXP_SPLIT},
                     {"constructor", REGEXP_CONSTRUCTOR | REGEXP_TRANSLATOR}};
@@ -64,6 +64,7 @@ static const struct {
     {"installText", REGEXP_TEXT},
     {"installExec", REGEXP_EXEC},
     {"installFlags", REGEXP_FLAGS},
+    {"installHostFlags", REGEXP_HOST},
     {"installSource", REGEXP_SOURCE},
     {"installTest", REGEXP_TEST},
     {"installMatch", REGEXP_MATCH},
