@@ -49,7 +49,7 @@ typedef struct Python {
   struct AsyncName *async_names;
   /* The function being written returns its value in a box. */
   int boxed;
-  int async_entry, uses_tk, uses_namespace, uses_builtins;
+  int async_entry, asyncio_sync, uses_tk, uses_namespace, uses_builtins;
   /* The module imports or names a way to run code that could redirect
      standard output or rebind print. */
   int redirects;
@@ -3169,6 +3169,7 @@ static const char *stdlib_module(const char *module) {
     const char *name, *file;
   } entries[] = {
       {"asyncio", "python/asyncio.c"},
+      {"_asyncio", "python/asyncio.c"},
       {"queue", "python-collections/queue.c"},
       {"_queue", "python-collections/simple_queue.c"},
       {"codecs", "python-codecs/codecs.c"},
@@ -3535,7 +3536,9 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       module = "urllib.parse";
     }
     int submodule = from && strcmp(module, text(n, "module"));
-    const char *stdlib = stdlib_module(module);
+    const char *stdlib = p->asyncio_sync && !strcmp(module, "asyncio")
+                             ? "python/asyncio_sync.py"
+                             : stdlib_module(module);
     int package = from && !strncmp(module, "ziran.", 6);
     /* A bare dotted import binds the package, which has no local module. */
     int bare = !from && !asname;
