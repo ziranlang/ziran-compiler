@@ -1507,6 +1507,7 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   Node *import = source_node(&m->source, N_IMPORT, 0);
   char *identity = source_alloc(&f->arena, strlen(entry) + sizeof "ziran/");
   sprintf(identity, "ziran/%s", entry);
+  import->flags = F_IMPORT_LIBRARY;
   import->text = identity;
   import->a = source_node(&m->source, N_STRING, 0);
   import->a->text = library;
@@ -2245,7 +2246,8 @@ SourceModule *frontend_script(Frontend *f, const char *path, const char *source,
   }
   if (classic) {
     for (Node *n = m->tree->items; n; n = n->next) {
-      if (n->kind == N_IMPORT || n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
+      if ((n->kind == N_IMPORT && !(n->flags & F_IMPORT_LIBRARY)) ||
+          n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
         source_error(n->source, n->start,
                      "imports and exports require a module script");
       }
