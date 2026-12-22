@@ -30,6 +30,33 @@ void driver_windows_headers(Driver *d) {
   driver_argument(d, driver_path(d, d->root, "src/zx"));
 }
 
+#ifdef _WIN32
+/* The Makefile's WINDOWS_TOOLCHAIN: an absolute XDG_CACHE_HOME, else the .cache
+   folder in the user's profile, then ziran/windows-toolchain. */
+static const char *toolchain_file(Driver *d, const char *name) {
+  const char *cache = driver_environment(d, "XDG_CACHE_HOME");
+  if (!cache || !host_absolute(cache)) {
+    char *home = host_home();
+    if (!home) {
+      return NULL;
+    }
+    cache = driver_path(d, home, ".cache");
+    free(home);
+  }
+  return driver_path(d, driver_path(d, cache, "ziran/windows-toolchain"), name);
+}
+
+const char *driver_windows_tool(Driver *d, const char *variable, const char *tool,
+                                const char *fallback) {
+  const char *configured = driver_environment(d, variable);
+  if (configured && *configured) {
+    return configured;
+  }
+  const char *path = toolchain_file(d, tool);
+  return path && host_readable(path) ? path : fallback;
+}
+#endif
+
 void driver_windows_libraries(Driver *d, int data) {
   static const char *const files[] = {"windows/include/EGL/egl.h",
                                       "windows/lib/libangle.a", "av_libglesv2.dll",

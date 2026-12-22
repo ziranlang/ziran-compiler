@@ -521,21 +521,33 @@ int main(int argc, char **argv) {
     if (dot) {
       *dot = 0;
     }
-    if (!output) {
-      const char *extension = image_target(target) ? ".zx"
-                              : (!strcmp(target, "windows")
+    const char *extension = image_target(target) ? ".zx"
+                            : (!strcmp(target, "windows")
 #ifdef _WIN32
-                                 || !strcmp(target, "native")
+                               || !strcmp(target, "native")
 #endif
-                                     )
-                                  ? ".exe"
-                                  : "";
+                                   )
+                                ? ".exe"
+                                : "";
+    if (!output) {
       char *filename = source_alloc(&d.arena, strlen(name) + strlen(extension) + 1);
       strcpy(filename, name);
       strcat(filename, extension);
       output = driver_path(
           &d, driver_path(&d, d.project_root ? d.project_root : d.root, "build"),
           filename);
+    } else if (!strcmp(extension, ".exe")) {
+      /* Explorer and the Command Prompt start a Windows program only by its
+         extension, so -o dist/app means dist/app.exe. */
+      const char *file = strrchr(output, '/');
+      const char *slash = strrchr(output, '\\');
+      file = slash && (!file || slash > file) ? slash : file;
+      if (!strchr(file ? file + 1 : output, '.')) {
+        char *named = source_alloc(&d.arena, strlen(output) + 5);
+        strcpy(named, output);
+        strcat(named, ".exe");
+        output = named;
+      }
     }
     if (!strcmp(target, "native") || !strcmp(target, "windows")) {
       driver_native(&d, target, output, image);
