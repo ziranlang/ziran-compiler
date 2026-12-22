@@ -727,9 +727,39 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
   }
 }
 
-static int returns_value(const LuaNode *body) {
+/* A scalar chunk result cannot expose a Lua table to another image. The
+ * initializer exports only the first result, while still evaluating the rest.
+ * Keep unknown results (including functions that may later return tables), and
+ * inspect returns in chunk blocks without entering nested function bodies. */
+static int scalar_result(const LuaNode *value) {
+  while (value && value->kind == LUA_PAREN) {
+    value = value->a;
+  }
+  return value && (value->kind == LUA_NIL || value->kind == LUA_TRUE ||
+                   value->kind == LUA_FALSE || value->kind == LUA_NUMBER ||
+                   value->kind == LUA_STRING);
+}
+
+static int returns_foreign_value(const LuaNode *body) {
   for (; body; body = body->next) {
-    if (body->kind == LUA_RETURN && body->list) {
+    if (body->kind == LUA_RETURN && body->list && !scalar_result(body->list)) {
+      return 1;
+    }
+    if (body->kind == LUA_DO && returns_foreign_value(body->a)) {
+      return 1;
+    }
+    if ((body->kind == LUA_WHILE || body->kind == LUA_REPEAT) &&
+        returns_foreign_value(body->b->a)) {
+      return 1;
+    }
+    if ((body->kind == LUA_NUMERIC_FOR || body->kind == LUA_GENERIC_FOR) &&
+        returns_foreign_value(body->d->a)) {
+      return 1;
+    }
+    if (body->kind == LUA_IF &&
+        (returns_foreign_value(body->b->a) ||
+         (body->c &&
+          returns_foreign_value(body->c->kind == LUA_IF ? body->c : body->c->a)))) {
       return 1;
     }
   }
@@ -824,7 +854,7 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
       lua->needs_math = 1;
     }
   }
-  if (root && returns_value(lua->chunk->body)) {
+  if (root && returns_foreign_value(lua->chunk->body)) {
     keep_foreign(lua);
   }
   return lua;
