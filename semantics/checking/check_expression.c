@@ -4319,6 +4319,21 @@ static Type *call(Check *c, Node *n, Type *context) {
   return result;
 }
 
+/* A select of several choices gives its handlers the list of their values. */
+static Type *select_value(Check *c, const Node *select) {
+  Type *one = primitive(c, ZX_STRING);
+  for (const Node *a = select->items; a; a = a->next) {
+    if ((a->flags & F_SPREAD) || strcmp(a->text, "multiple") ||
+        (a->a->kind == N_BOOL && !a->a->number)) {
+      continue;
+    }
+    Type *several = primitive(c, ZX_ARRAY);
+    several->element = one;
+    return a->a->kind == N_BOOL ? several : check_union(c->frontend, one, several);
+  }
+  return one;
+}
+
 static Type *jsx(Check *c, Node *n) {
   Type *props = NULL;
   Symbol *renderer = frontend_jsx_runtime(c->frontend);
@@ -4443,6 +4458,8 @@ static Type *jsx(Check *c, Node *n) {
               handler->parameters[0] = primitive(c, ZX_BOOLEAN);
             }
           }
+        } else if (!strcmp(n->text, "select")) {
+          handler->parameters[0] = select_value(c, n);
         }
       } else {
         Node type = {.kind = N_TYPE_NAME,
