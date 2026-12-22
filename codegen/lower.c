@@ -490,55 +490,6 @@ static int builtin_method(Function *f, Node *call) {
          !frontend_declared_method(f->frontend, call->scope, receiver, call->a->text);
 }
 
-/* Math.name(x) and Reflect.name(x) call a small function of the ECMAScript
- * adapter. That function still honours a replaced method, and converts its
- * arguments as the method does. Other argument counts, spreads and aliases use
- * the ordinary method. */
-static int primitive_operand(Node *n) {
-  int kind = n->type ? frontend_kind(n->type) : -1;
-  return kind == ZX_NUMBER || kind == ZX_STRING || kind == ZX_BOOLEAN;
-}
-
-/* JavaScript reads Math.name before it evaluates the arguments. A direct
- * function reads it afterwards, so an argument that can run code (and replace
- * the method) takes the ordinary call. Operators count only on primitives,
- * whose conversions call nothing. */
-static int runs_no_code(Node *n) {
-  switch (n->kind) {
-  case N_NUMBER:
-  case N_STRING:
-  case N_BOOL:
-  case N_NULL:
-  case N_UNDEFINED:
-  case N_BIGINT:
-  case N_NAME:
-    return 1;
-  case N_CAST:
-  case N_NON_NULL:
-    return runs_no_code(n->a);
-  case N_UNARY:
-    if (!strcmp(n->text, "!") || !strcmp(n->text, "typeof")) {
-      return runs_no_code(n->a);
-    }
-    return (!strcmp(n->text, "+") || !strcmp(n->text, "-") || !strcmp(n->text, "~")) &&
-           primitive_operand(n->a) && runs_no_code(n->a);
-  case N_BINARY:
-    if (parse_assignment_operator(n->text) || !strcmp(n->text, "in") ||
-        !strcmp(n->text, "instanceof")) {
-      return 0;
-    }
-    if (!strcmp(n->text, "&&") || !strcmp(n->text, "||") || !strcmp(n->text, "??")) {
-      return runs_no_code(n->a) && runs_no_code(n->b);
-    }
-    return primitive_operand(n->a) && primitive_operand(n->b) && runs_no_code(n->a) &&
-           runs_no_code(n->b);
-  case N_CONDITIONAL:
-    return runs_no_code(n->a) && runs_no_code(n->b) && runs_no_code(n->c);
-  default:
-    return 0;
-  }
-}
-
 /* A function that one of the ECMAScript C modules exports. */
 static uint32_t library_export(Function *f, SourceModule *library, const char *name) {
   Symbol *symbol = library ? frontend_find(library->scope, name, 0) : NULL;
@@ -647,6 +598,11 @@ static uint32_t await_value(Function *f, Node *source, uint32_t value) {
   return TEMP(f, AWAIT, value);
 }
 
+/* Math.name(x) and Reflect.name(x) call a small function of the ECMAScript
+ * adapter. That function still honours a replaced method, and converts its
+ * arguments as the method does. The method is read before the arguments, which
+ * may replace it, and is passed first. Other argument counts, spreads and aliases
+ * use the ordinary method. */
 static uint32_t namespace_call(Function *f, Node *n) {
   static const struct {
     const char *space, *names;
@@ -681,7 +637,7 @@ static uint32_t namespace_call(Function *f, Node *n) {
   }
   size_t count = 0;
   for (Node *a = n->items; a; a = a->next) {
-    if ((a->flags & F_SPREAD) || !runs_no_code(a)) {
+    if (a->flags & F_SPREAD) {
       return 0;
     }
     count++;
@@ -698,6 +654,8 @@ static uint32_t namespace_call(Function *f, Node *n) {
     }
     Words args = {0};
     push(&args, TEMP(f, GLOBAL_GET, library->index, function->slot));
+    uint32_t method = expression(f, callee);
+    push(&args, method);
     for (Node *a = n->items; a; a = a->next) {
       uint32_t value = expression(f, a);
       push(&args, value);
