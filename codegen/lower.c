@@ -489,6 +489,72 @@ static int builtin_method(Function *f, Node *call) {
          !frontend_declared_method(f->frontend, call->scope, receiver, call->a->text);
 }
 
+/* Math.name(x) and Reflect.name(x) call a small function of the ECMAScript
+ * adapter. That function still honours a replaced method, and converts its
+ * arguments as the method does. Other argument counts, spreads and aliases use
+ * the ordinary method. */
+static uint32_t namespace_call(Function *f, Node *n) {
+  static const struct {
+    const char *space, *names;
+    size_t arity;
+  } calls[] = {{"Math", " random ", 0},
+               {"Math",
+                " abs acos acosh asin asinh atan atanh cbrt ceil clz32 cos cosh exp "
+                "expm1 floor fround f16round log log10 log1p log2 round sign sin sinh "
+                "sqrt tan tanh trunc ",
+                1},
+               {"Math", " atan2 hypot imul max min pow ", 2},
+               {"Reflect", " get has ", 2},
+               {"Reflect", " apply set ", 3}};
+
+  Node *callee = n->a;
+  if (callee->kind != N_GET || callee->a->kind != N_NAME ||
+      ((n->flags | callee->flags) & F_OPTIONAL) || (n->flags & F_CONSTRUCT)) {
+    return 0;
+  }
+  Symbol *space = frontend_resolve(callee->a->symbol);
+  SourceModule *library = NULL;
+  if (space && space->builtin == -2 && !strcmp(space->name, "Math")) {
+    library = f->module->javascript_math;
+  } else if (space && space->builtin == FRONTEND_WINDOW_MEMBER &&
+             !strcmp(space->name, "Reflect")) {
+    library = f->module->javascript_reflect;
+  }
+  char word[32], name[40];
+  if (!library ||
+      snprintf(word, sizeof word, " %s ", callee->text) >= (int)sizeof word) {
+    return 0;
+  }
+  size_t count = 0;
+  for (Node *a = n->items; a; a = a->next) {
+    if (a->flags & F_SPREAD) {
+      return 0;
+    }
+    count++;
+  }
+  for (size_t i = 0; i < sizeof calls / sizeof *calls; i++) {
+    if (calls[i].arity != count || strcmp(calls[i].space, space->name) ||
+        !strstr(calls[i].names, word)) {
+      continue;
+    }
+    snprintf(name, sizeof name, "direct_%s", callee->text);
+    Symbol *function = frontend_find(library->scope, name, 0);
+    if (!function) {
+      source_error(n->source, n->start, "ECMAScript adapter has no '%s'", name);
+    }
+    Words args = {0};
+    push(&args, TEMP(f, GLOBAL_GET, library->index, function->slot));
+    for (Node *a = n->items; a; a = a->next) {
+      uint32_t value = expression(f, a);
+      push(&args, value);
+    }
+    uint32_t result = temporary(f, ZX_OP_CALL, args.data, args.count);
+    free(args.data);
+    return result;
+  }
+  return 0;
+}
+
 static uint32_t chain_call(Function *f, Node *original, Chain *chain) {
   Node unwrapped = *original;
   unwrapped.a = frontend_reference(original->a);
@@ -2624,6 +2690,10 @@ static uint32_t expression(Function *f, Node *n) {
       uint32_t result = temporary(f, ZX_OP_CALL, values.data, values.count);
       free(values.data);
       return result;
+    }
+    uint32_t adapted = namespace_call(f, n);
+    if (adapted) {
+      return adapted;
     }
     int id = frontend_builtin(n->a);
     Symbol *callee_symbol =

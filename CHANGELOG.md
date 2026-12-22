@@ -33,3 +33,4 @@
 - The C99, Java, Lua, Python and TypeScript frontends build as separate packages.
 - Identical resources in an image are stored once.
 - Cache cleanup no longer blocks running builds.
+- Call `Math` and common `Reflect` methods without building an argument list.
