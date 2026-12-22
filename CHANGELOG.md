@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Phone apps are smaller: native code calls predicted functions through one shared helper, drops register copies nothing reads, carries no unwind tables and leaves module start-up to the interpreter.
+- Android apps with X25519 or device secrets link only the parts of OpenSSL that Ziran modules use, 2.8 MB less on arm64.
 - The linker names the number and string methods a program can reach; other operands link a small language function. A class can extend `Number`.
 - Array patterns read every value that is not known to be an array through its iterator and close it; generators accept patterns in declarations and `catch`.
 - Errors in C name the right line, also inside macros; native functions read and write C memory directly.

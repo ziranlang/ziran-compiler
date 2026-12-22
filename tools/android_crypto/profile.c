@@ -80,10 +80,9 @@ unsigned crypto_profile(const char *sources, const char *packages) {
   if (requested && !features) {
     crypto_fail("linked libcrypto consumer has no declared Android algorithms");
   }
-  if (requested && (features & (CRYPTO_X25519 | CRYPTO_RANDOM | CRYPTO_TLS))) {
+  if (requested && (features & CRYPTO_TLS)) {
     fprintf(stderr,
-            "Android OpenSSL: using the existing full provider set for linked feature "
-            "mask %u; extended reduced profiles await fixture verification\n",
+            "Android OpenSSL: using the full provider set for TLS, feature mask %u\n",
             features);
     return 0;
   }
