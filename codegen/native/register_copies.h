@@ -1,0 +1,344 @@
+#ifndef ZIRAN_NATIVE_REGISTER_COPIES_H
+#define ZIRAN_NATIVE_REGISTER_COPIES_H
+
+/* The image reader turns reads and writes of private locals into register
+ * copies. Read the original register instead, let an operation write its final
+ * register, and drop copies nothing reads. A dropped copy becomes a copy onto
+ * itself, so positions, branch targets and fused patterns stay as they were.
+ * Registers keep their values wherever another block, a loop path or the
+ * interpreter can take over. */
+typedef struct {
+  ZxFunction f;
+  uint32_t *words;
+} ForwardedCode;
+
+enum { OPERAND_READS = 1, OPERAND_WRITES = 2 };
+
+/* What OP does with operand K. Operations not listed may do anything with every
+ * operand, so nothing moves past them unseen. */
+static int copy_operand(const ZxInstruction *op, uint32_t k) {
+  uint32_t first, last = UINT32_MAX;
+  int writes = 1;
+  switch (op->op) {
+  case ZX_OP_LINE:
+  case ZX_OP_JUMP:
+  case ZX_OP_CLEAR:
+    return 0;
+  case ZX_OP_UNDEFINED:
+  case ZX_OP_NUMBER:
+  case ZX_OP_BOOLEAN:
+  case ZX_OP_STRING:
+  case ZX_OP_NULL:
+  case ZX_OP_LOCAL_GET:
+  case ZX_OP_GLOBAL_GET:
+  case ZX_OP_CAPTURE_GET:
+  case ZX_OP_BUILTIN:
+  case ZX_OP_ARGUMENT:
+  case ZX_OP_I32_ARGUMENT:
+  case ZX_OP_TYPED_CONST:
+    first = UINT32_MAX;
+    break;
+  case ZX_OP_MOVE:
+  case ZX_OP_GET:
+  case ZX_OP_CALL:
+  case ZX_OP_ARRAY:
+  case ZX_OP_TYPED_SELECT:
+    first = 1;
+    break;
+  case ZX_OP_BINARY:
+  case ZX_OP_UNARY:
+  case ZX_OP_DIRECT:
+  case ZX_OP_TYPED_UNBOX:
+    first = 2;
+    break;
+  case ZX_OP_I32:
+  case ZX_OP_TYPED:
+  case ZX_OP_TYPED_COMPARE:
+    first = 3;
+    break;
+  case ZX_OP_TYPED_CONVERT:
+    first = 4;
+    break;
+  case ZX_OP_SET:
+    first = writes = 0;
+    break;
+  case ZX_OP_BRANCH:
+  case ZX_OP_RETURN:
+  case ZX_OP_THROW:
+    first = last = writes = 0;
+    break;
+  case ZX_OP_LOCAL_SET:
+  case ZX_OP_LOCAL_NEW:
+  case ZX_OP_CAPTURE_SET:
+    writes = 0;
+    first = 1;
+    break;
+  case ZX_OP_GLOBAL_SET:
+    writes = 0;
+    first = 2;
+    break;
+  default:
+    return -1;
+  }
+  return (writes && !k ? OPERAND_WRITES : 0) |
+         (k >= first && k <= last ? OPERAND_READS : 0);
+}
+
+typedef struct {
+  const ZxFunction *f;
+  unsigned char *label;
+  uint32_t *block; /* Block number of each labelled position. */
+  uint64_t *entry; /* Registers read before they are written, per block. */
+  uint32_t count, width;
+} CopyFlow;
+
+static void copy_bit(uint64_t *set, const ZxFunction *f, uint32_t reg, int on) {
+  if (reg < f->registers) {
+    uint64_t bit = UINT64_C(1) << reg % 64;
+    set[reg / 64] = on ? set[reg / 64] | bit : set[reg / 64] & ~bit;
+  }
+}
+
+static int copy_live(const uint64_t *set, uint32_t reg) {
+  return set[reg / 64] >> reg % 64 & 1;
+}
+
+/* Step LIVE from after OP to before it. */
+static void copy_step(const ZxFunction *f, const ZxInstruction *op, uint64_t *live) {
+  if (op->op == ZX_OP_MOVE && op->args[0] == op->args[1]) {
+    return;
+  }
+  if (op->op == ZX_OP_CLEAR) {
+    for (uint32_t n = 0; n < op->args[1]; n++) {
+      copy_bit(live, f, op->args[0] + n, 0);
+    }
+    return;
+  }
+  for (uint32_t k = 0; k < op->count; k++) {
+    if (copy_operand(op, k) == OPERAND_WRITES) {
+      copy_bit(live, f, op->args[k], 0);
+    }
+  }
+  for (uint32_t k = 0; k < op->count; k++) {
+    if (copy_operand(op, k) & OPERAND_READS) {
+      copy_bit(live, f, op->args[k], 1);
+    }
+  }
+}
+
+/* Registers read after the block that ends before END. */
+static void copy_exit(const CopyFlow *flow, uint32_t end, uint64_t *live) {
+  const ZxInstruction *last = flow->f->code + end - 1;
+  memset(live, 0, flow->width * sizeof *live);
+  uint32_t next[2], count = 0;
+  if (last->op == ZX_OP_JUMP || last->op == ZX_OP_BRANCH) {
+    next[count++] = last->args[last->op == ZX_OP_BRANCH];
+  }
+  if (end < flow->f->length && last->op != ZX_OP_JUMP && last->op != ZX_OP_RETURN &&
+      last->op != ZX_OP_THROW) {
+    next[count++] = end;
+  }
+  while (count--) {
+    const uint64_t *entry =
+        flow->entry + (size_t)flow->block[next[count]] * flow->width;
+    for (uint32_t w = 0; w < flow->width; w++) {
+      live[w] |= entry[w];
+    }
+  }
+}
+
+static void copy_liveness(CopyFlow *flow, uint64_t *live) {
+  const ZxFunction *f = flow->f;
+  memset(flow->entry, 0, (size_t)flow->count * flow->width * sizeof *flow->entry);
+  for (int changed = 1; changed;) {
+    changed = 0;
+    for (uint32_t end = f->length, pc; end; end = pc) {
+      copy_exit(flow, end, live);
+      pc = end;
+      do {
+        copy_step(f, f->code + --pc, live);
+      } while (!flow->label[pc]);
+      uint64_t *entry = flow->entry + (size_t)flow->block[pc] * flow->width;
+      for (uint32_t w = 0; w < flow->width; w++) {
+        changed |= entry[w] != live[w];
+        entry[w] = live[w];
+      }
+    }
+  }
+}
+
+static int copy_reads(const ZxInstruction *op, uint32_t reg) {
+  for (uint32_t k = 0; k < op->count; k++) {
+    if (copy_operand(op, k) & OPERAND_READS && op->args[k] == reg) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* An operation whose result is only copied on writes the copy's register, unless
+ * it also reads that register: helpers may store a result before a late read. */
+static void copy_results(const CopyFlow *flow, uint64_t *live) {
+  const ZxFunction *f = flow->f;
+  for (uint32_t end = f->length, pc; end; end = pc) {
+    copy_exit(flow, end, live);
+    pc = end;
+    do {
+      ZxInstruction *op = f->code + --pc;
+      uint32_t *a = op->args;
+      if (op->op == ZX_OP_MOVE && a[0] != a[1] && !flow->label[pc] &&
+          !copy_live(live, a[1]) && op[-1].op != ZX_OP_MOVE && op[-1].count &&
+          copy_operand(op - 1, 0) == OPERAND_WRITES && op[-1].args[0] == a[1] &&
+          !copy_reads(op - 1, a[0])) {
+        op[-1].args[0] = a[0];
+        a[1] = a[0];
+      }
+      copy_step(f, op, live);
+    } while (!flow->label[pc]);
+  }
+}
+
+/* Read the source of a copy for as long as both registers keep their value. */
+static void copy_sources(const CopyFlow *flow, uint32_t *source,
+                         unsigned char *constant, unsigned char *releases) {
+  const ZxFunction *f = flow->f;
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    ZxInstruction *op = f->code + pc;
+    uint32_t *a = op->args;
+    if (flow->label[pc]) {
+      for (uint32_t r = 0; r < f->registers; r++) {
+        source[r] = r;
+      }
+      memset(constant, 0, f->registers);
+    }
+    int known = !op->count || copy_operand(op, 0) >= 0;
+    for (uint32_t k = 0; known && k < op->count; k++) {
+      if (copy_operand(op, k) & OPERAND_READS && a[k] < f->registers) {
+        a[k] = source[a[k]];
+      }
+    }
+    uint32_t first = a && op->count ? a[0] : 0, count = 0;
+    if (op->op == ZX_OP_CLEAR) {
+      count = a[1];
+    } else if (op->count && copy_operand(op, 0) & OPERAND_WRITES) {
+      count = 1; /* Also for an unknown operation, whose operand is negative. */
+    }
+    if (op->op == ZX_OP_MOVE && a[0] == a[1]) {
+      continue;
+    }
+    for (uint32_t r = 0; count && r < f->registers; r++) {
+      if (source[r] - first < count || r - first < count) {
+        source[r] = r;
+      }
+    }
+    if (count && first < f->registers) {
+      constant[first] = op->op == ZX_OP_UNDEFINED || op->op == ZX_OP_NULL ||
+                        op->op == ZX_OP_NUMBER || op->op == ZX_OP_BOOLEAN ||
+                        op->op == ZX_OP_STRING;
+    }
+    if (op->op == ZX_OP_MOVE) {
+      source[a[0]] = a[1];
+      constant[a[0]] = constant[a[1]];
+      /* Overwriting a variable with a constant releases what it held. */
+      releases[pc] = constant[a[1]];
+    }
+  }
+}
+
+static void copy_unused(const CopyFlow *flow, uint64_t *live,
+                        const unsigned char *releases) {
+  const ZxFunction *f = flow->f;
+  for (uint32_t end = f->length, pc; end; end = pc) {
+    copy_exit(flow, end, live);
+    pc = end;
+    do {
+      ZxInstruction *op = f->code + --pc;
+      uint32_t *a = op->args;
+      if (op->op == ZX_OP_MOVE && !releases[pc] && !copy_live(live, a[0])) {
+        a[0] = a[1];
+      }
+      copy_step(f, op, live);
+    } while (!flow->label[pc]);
+  }
+}
+
+static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *out) {
+  if (!f->length || !f->registers) {
+    return f;
+  }
+  size_t words = 0, copies = 0;
+  uint32_t blocks = 1;
+  unsigned char *label = calloc((size_t)f->length + 1, 1);
+  uint32_t *block = calloc((size_t)f->length + 1, sizeof *block);
+  if (!label || !block) {
+    zx_error("out of memory");
+  }
+  label[0] = 1;
+  for (uint32_t i = 0; i < f->length; i++) {
+    const ZxInstruction *op = f->code + i;
+    words += op->count;
+    copies += op->op == ZX_OP_MOVE;
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
+      uint32_t target = op->args[op->op == ZX_OP_BRANCH];
+      if (target >= f->length) {
+        zx_error("bad native jump");
+      }
+      label[target] = 1;
+    }
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH || op->op == ZX_OP_RETURN ||
+        op->op == ZX_OP_THROW) {
+      label[i + 1] = 1;
+    }
+  }
+  for (uint32_t i = 1; i < f->length; i++) {
+    blocks += label[i];
+    block[i] = blocks - 1;
+  }
+  uint32_t width = (f->registers + 63) / 64;
+  if (!copies || (size_t)blocks * width > (1u << 20)) {
+    free(label);
+    free(block);
+    return f;
+  }
+  out->f = *f;
+  out->f.code = malloc(f->length * sizeof *f->code);
+  out->words = malloc((words + 1) * sizeof *out->words);
+  uint64_t *entry = malloc((size_t)blocks * width * sizeof *entry);
+  uint64_t *live = malloc(width * sizeof *live);
+  uint32_t *source = malloc(f->registers * sizeof *source);
+  unsigned char *constant = malloc(f->registers);
+  unsigned char *releases = calloc(f->length, 1);
+  if (!out->f.code || !out->words || !entry || !live || !source || !constant ||
+      !releases) {
+    zx_error("out of memory");
+  }
+  uint32_t *next = out->words;
+  for (uint32_t i = 0; i < f->length; i++) {
+    out->f.code[i] = f->code[i];
+    out->f.code[i].args = next;
+    if (f->code[i].count) {
+      memcpy(next, f->code[i].args, f->code[i].count * sizeof *next);
+    }
+    next += f->code[i].count;
+  }
+  CopyFlow flow = {&out->f, label, block, entry, blocks, width};
+  copy_liveness(&flow, live);
+  copy_results(&flow, live);
+  copy_sources(&flow, source, constant, releases);
+  copy_liveness(&flow, live);
+  copy_unused(&flow, live, releases);
+  free(label);
+  free(block);
+  free(entry);
+  free(live);
+  free(source);
+  free(constant);
+  free(releases);
+  return &out->f;
+}
+
+static void forwarded_dispose(ForwardedCode *code) {
+  free(code->f.code);
+  free(code->words);
+}
+#endif

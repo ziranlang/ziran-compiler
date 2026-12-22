@@ -49,7 +49,15 @@ typedef struct StorageTargets {
   size_t *cell_base;
   unsigned char *loops; /* Functions whose loops are queued or written. */
   uint32_t *loop_ids, loop_count;
+  struct StorageCall *calls; /* Guarded calls this unit still has to write. */
+  uint32_t call_count, call_capacity;
 } StorageTargets;
+
+/* One kind of guarded call: its predicted function, the number of operand words,
+ * and whether the closure or only its code has to match. */
+typedef struct StorageCall {
+  uint32_t target, words, any_closure;
+} StorageCall;
 
 static int pure_path(const NativeCalls *calls, uint32_t user, uint32_t id);
 
@@ -780,12 +788,12 @@ static void emit_storage_path(FILE *out, const NativeCalls *calls, uint32_t id,
                .storage_path = 1,
                .path_cells = plan->cells};
   if (plan->loops) {
-    fprintf(out, "@path_skips%u = internal global i32 0\n", id);
+    fprintf(out, "@path_skips%u = %s global i32 0\n", id, shared_linkage(calls));
   }
   fprintf(out,
-          "define internal i1 @storage_zx_%u(ptr %%ctx, i32 %%target, ptr %%callee, "
+          "define %s i1 @storage_zx_%u(ptr %%ctx, i32 %%target, ptr %%callee, "
           "ptr %%out",
-          id);
+          shared_linkage(calls), id);
   for (uint32_t n = 0; n < plan->arguments; ++n) {
     fprintf(out, ", ptr %%arg%u", n);
   }
@@ -848,6 +856,7 @@ static void storage_dispose(StorageTargets *targets) {
   free(targets->cell_base);
   free(targets->loops);
   free(targets->loop_ids);
+  free(targets->calls);
 }
 
 /* Rejected while its own plan is open, so recursion never nests in itself. */
@@ -1073,6 +1082,7 @@ static uint32_t member_target(const NativeCalls *calls, uint32_t text) {
 }
 
 static void emit_loops(FILE *out, const NativeCalls *calls, uint32_t id);
+static void emit_storage_call(FILE *out, const NativeCalls *calls, StorageCall call);
 
 static int emit_storage_paths(FILE *out, const NativeCalls *calls) {
   const ZxProgram *p = calls->program;
@@ -1083,6 +1093,10 @@ static int emit_storage_paths(FILE *out, const NativeCalls *calls) {
     targets->loops[targets->loop_ids[i]] = 0;
   }
   targets->loop_count = 0;
+  for (uint32_t i = 0; i < targets->call_count; i++) {
+    emit_storage_call(out, calls, targets->calls[i]);
+  }
+  targets->call_count = 0;
   /* A path can queue the paths it runs. */
   for (; count < targets->count; ++count) {
     uint32_t id = targets->ids[count];
@@ -1168,36 +1182,92 @@ static void storage_call(Emitter *e, uint32_t pc, const ZxInstruction *op) {
   fprintf(out, "  call void @zx_value_copy(ptr %%kept%u, ptr %%result%u)\n", pc, pc);
 }
 
-/* On a miss the original call polls and rechecks the target before
- * constructing its managed argument buffer. */
-static int try_path(Emitter *e, uint32_t pc, uint32_t target, const char *check,
-                    uint32_t count, const uint32_t *a) {
+static void shared_call(Emitter *e, const ZxInstruction *op, const char *helper);
+
+/* Call the predicted function TARGET through the helper all such calls share.
+ * Carrying the guard, the path and the original call at every site multiplied
+ * the size of programs that call small library functions for each operation. */
+static int guarded_call(Emitter *e, const ZxInstruction *op, uint32_t target,
+                        uint32_t any_closure) {
   const NativeCalls *calls = e->calls;
-  if (!calls || !calls->storage || count < calls->program->functions[target].arity ||
+  if (!calls || !calls->storage ||
+      op->count - 2 < calls->program->functions[target].arity ||
       !use_storage_path(calls, target)) {
     return 0;
   }
-  FILE *out = e->out;
-  char text[64];
-  const char *runtime = runtime_operand(out, calls, target, pc * 3, text);
-  address(out, pc, "who", a[1]);
-  fprintf(out,
-          "  %%match%u = call i32 @%s(ptr %%who%u, i32 %s)\n"
-          "  %%live%u = icmp ne i32 %%match%u, 0\n"
-          "  br i1 %%live%u, label %%try%u, label %%orig%u, !prof !8\ntry%u:\n",
-          pc, check, pc, runtime, pc, pc, pc, pc, pc, pc);
-  run_path(e, pc, target, runtime, count, a);
-  fprintf(out, "  br i1 %%hit%u, label %%c%u_done, label %%orig%u, !prof !8\norig%u:\n",
-          pc, pc, pc, pc);
+  StorageTargets *targets = calls->storage;
+  StorageCall call = {target, op->count, any_closure};
+  uint32_t i = 0;
+  while (i < targets->call_count && memcmp(targets->calls + i, &call, sizeof call)) {
+    i++;
+  }
+  if (i == targets->call_count) {
+    if (i == targets->call_capacity) {
+      targets->call_capacity = i ? i * 2 : 16;
+      targets->calls =
+          realloc(targets->calls, targets->call_capacity * sizeof *targets->calls);
+      if (!targets->calls) {
+        zx_error("out of memory");
+      }
+    }
+    targets->calls[targets->call_count++] = call;
+  }
+  char helper[64];
+  snprintf(helper, sizeof helper, "try_zx_%u_%u_%u", target, op->count, any_closure);
+  shared_call(e, op, helper);
+  fputs(")\n", e->out);
   return 1;
 }
 
-static void try_storage_call(Emitter *e, uint32_t pc, uint32_t target, uint32_t count,
-                             const uint32_t *a) {
-  try_path(e, pc, target, "zx_closure_is", count, a);
-}
-
-static int try_member_call(Emitter *e, uint32_t pc, uint32_t target, uint32_t count,
-                           const uint32_t *a) {
-  return try_path(e, pc, target, "zx_closure_runs", count, a);
+/* On a miss the original call polls and rechecks the target before
+ * constructing its managed argument buffer. */
+static void emit_storage_call(FILE *out, const NativeCalls *calls, StorageCall call) {
+  uint32_t arguments = calls->storage->paths[call.target].arguments;
+  char text[64];
+  fprintf(out,
+          "define %s void @try_zx_%u_%u_%u(ptr %%ctx, ptr %%regs, ptr %%words) "
+          "noinline {\nentry:\n",
+          shared_linkage(calls), call.target, call.words, call.any_closure);
+  for (uint32_t n = 0; n < arguments + 2 && n < call.words; n++) {
+    char name[16];
+    if (n < 2) {
+      snprintf(name, sizeof name, "%s", n ? "who" : "out");
+    } else {
+      snprintf(name, sizeof name, "arg%u", n - 2);
+    }
+    fprintf(out,
+            "  %%word%u = getelementptr i32, ptr %%words, i32 %u\n"
+            "  %%index%u = load i32, ptr %%word%u\n"
+            "  %%%s = getelementptr %%Value, ptr %%regs, i32 %%index%u\n",
+            n, n, n, n, name, n);
+  }
+  const char *runtime = runtime_operand(out, calls, call.target, 0, text);
+  fprintf(out,
+          "  %%match = call i32 @%s(ptr %%who, i32 %s)\n"
+          "  %%live = icmp ne i32 %%match, 0\n"
+          "  br i1 %%live, label %%try, label %%original, !prof !8\ntry:\n"
+          "  %%hit = call i1 @storage_zx_%u(ptr %%ctx, i32 %s, ptr %%who, ptr %%out",
+          call.any_closure ? "zx_closure_runs" : "zx_closure_is", runtime, call.target,
+          runtime);
+  for (uint32_t n = 0; n < arguments; n++) {
+    if (n + 2 < call.words) {
+      fprintf(out, ", ptr %%arg%u", n);
+    } else {
+      fputs(", ptr @zx_undefined", out);
+    }
+  }
+  fputs(")\n  br i1 %hit, label %done, label %original, !prof !8\noriginal:\n", out);
+  if (call.any_closure) {
+    fprintf(out,
+            "  call void @zx_call_value(ptr %%ctx, ptr %%regs, ptr %%words, i32 %u)\n",
+            call.words);
+  } else {
+    uint32_t id = calls->runtime_ids ? calls->runtime_ids[call.target] : call.target;
+    runtime = runtime_operand(out, calls, id, 1, text);
+    fprintf(out,
+            "  call void @zx_call_known(ptr %%ctx, ptr %%regs, ptr %%words, i32 %u, "
+            "i32 %s, ptr @fn_zx_%u)\n",
+            call.words, runtime, call.target);
+  }
+  fputs("  br label %done\ndone:\n  ret void\n}\n", out);
 }
