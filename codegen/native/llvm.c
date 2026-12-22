@@ -90,7 +90,6 @@ typedef struct {
   const ZxInstruction *line;
   uint32_t line_offset;
   uint32_t *operand_ops, operand_count, words;
-  int direct_frames;
   int storage_path;
   uint64_t path_cells; /* Captured variables a path keeps in registers. */
 } Emitter;
@@ -112,31 +111,12 @@ static uint32_t operands(Emitter *e, const ZxInstruction *op) {
   return offset;
 }
 
-static void copy_arguments(Emitter *e, const ZxInstruction *op, uint32_t pc,
-                           const char *prefix) {
-  uint32_t count = op->count - 2;
-  if (!count) {
-    return;
-  }
-  if (count <= 64) {
-    for (uint32_t j = 0; j < count; j++) {
-      fprintf(e->out,
-              "  %%%s%u_%u_r = getelementptr %%Value, ptr %%regs, i32 %u\n"
-              "  %%%s%u_%u_b = getelementptr %%Value, ptr %%dbuf, i32 %u\n"
-              "  call void @zx_value_copy(ptr %%%s%u_%u_b, ptr %%%s%u_%u_r)\n",
-              prefix, pc, j, op->args[j + 2], prefix, pc, j, j, prefix, pc, j, prefix,
-              pc, j);
-    }
-    return;
-  }
-  uint32_t offset = e->operand_count && e->operand_ops[e->operand_count - 1] ==
-                                            (uint32_t)(op - e->f->code)
-                        ? e->words - op->count
-                        : operands(e, op);
+/* Name the operand words of an instruction for a helper all call sites share. */
+static void shared_call(Emitter *e, const ZxInstruction *op, const char *helper) {
   fprintf(e->out,
-          "  call void @zx_copy_arguments(ptr %%regs, ptr %%dbuf, "
-          "ptr getelementptr (i32, ptr @args%u, i32 %u), i32 %u)\n",
-          e->id, offset + 2, count);
+          "  call void @%s(ptr %%ctx, ptr %%regs, ptr getelementptr (i32, ptr "
+          "@args%u, i32 %u), i32 %u",
+          helper, e->id, operands(e, op), op->count);
 }
 
 static void operation(Emitter *e, const ZxInstruction *op) {
@@ -1221,7 +1201,7 @@ static int try_member_call(Emitter *e, uint32_t pc, uint32_t target, uint32_t co
 /* A call whose callee is not proven. Pass the arguments in order, so the
    runtime does not decode the operands a second time. */
 static void dynamic_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
-  if (e->storage_path || !e->direct_frames) {
+  if (e->storage_path) {
     operation(e, op);
     return;
   }
@@ -1231,19 +1211,8 @@ static void dynamic_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   }
   uint32_t member = get_fact(e, op->args[1]).member;
   int tried = member && try_member_call(e, pc, member - 1, count, op->args);
-  for (uint32_t j = 0; j < count; j++) {
-    fprintf(e->out,
-            "  %%y%u_%u_r = getelementptr %%Value, ptr %%regs, i32 %u\n"
-            "  %%y%u_%u_b = getelementptr %%Value, ptr %%dbuf, i32 %u\n"
-            "  call void @zx_value_copy(ptr %%y%u_%u_b, ptr %%y%u_%u_r)\n",
-            pc, j, op->args[j + 2], pc, j, j, pc, j, pc, j);
-  }
-  fprintf(e->out,
-          "  %%y%u_d = getelementptr %%Value, ptr %%regs, i32 %u\n"
-          "  %%y%u_f = getelementptr %%Value, ptr %%regs, i32 %u\n"
-          "  call void @zx_ir_call(ptr %%ctx, ptr %%y%u_d, ptr %%y%u_f, ptr %%dbuf, "
-          "i32 %u)\n",
-          pc, op->args[0], pc, op->args[1], pc, pc, count);
+  shared_call(e, op, "zx_call_value");
+  fputs(")\n", e->out);
   if (tried) {
     fprintf(e->out, "  br label %%c%u_done\nc%u_done:\n", pc, pc);
   }
@@ -2671,6 +2640,24 @@ typedef struct {
   uint32_t module, slot, from_module, from_slot;
 } SlotCopy;
 
+/* The function that fills a module's slots. The linker gives a C unit whose static
+ * data another unit may need early an entry that only calls the real one. */
+static uint32_t slot_writer(const ZxProgram *p, uint32_t module) {
+  uint32_t init = p->modules[module].init;
+  if (init < p->function_count) {
+    const ZxFunction *f = p->functions + init;
+    const ZxInstruction *op = f->code;
+    if (f->length && f->length <= 4 && op->count == 2 &&
+        (op->op == ZX_OP_DIRECT ||
+         (op->op == ZX_OP_CLOSURE && f->length > 1 && op[1].op == ZX_OP_CALL &&
+          op[1].count == 2 && op[1].args[1] == op->args[0])) &&
+        p->functions[op->args[1]].module == module) {
+      return op->args[1];
+    }
+  }
+  return init;
+}
+
 /* Select candidate identities from module slots whose sole write publishes a
  * fresh capture-free closure, or copies a slot that does. Exported slots
  * qualify the same way, so calls that cross a module boundary through an
@@ -2685,7 +2672,12 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
   if (!calls.bindings || !calls.scalar || !calls.number_result) {
     zx_error("out of memory");
   }
+  uint32_t *writers = calloc(p->module_count + (size_t)1, sizeof *writers);
+  if (!writers) {
+    zx_error("out of memory");
+  }
   for (uint32_t m = 0; m < p->module_count; m++) {
+    writers[m] = slot_writer(p, m);
     calls.bindings[m] =
         calloc(p->modules[m].slots ? p->modules[m].slots : 1, sizeof **calls.bindings);
     if (!calls.bindings[m]) {
@@ -2707,7 +2699,7 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
       uint32_t *slot = &calls.bindings[a[0]][a[1]];
       uint32_t target = 0;
       const ZxInstruction *make = pc ? op - 1 : NULL;
-      if (make && p->modules[a[0]].init == id && make->op == ZX_OP_CLOSURE &&
+      if (make && writers[a[0]] == id && make->op == ZX_OP_CLOSURE &&
           make->count == 2 && make->args[0] == a[2] &&
           !p->functions[make->args[1]].captures) {
         target = make->args[1] + 1;
@@ -2743,6 +2735,7 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
     }
   }
   free(copies);
+  free(writers);
   for (uint32_t m = 0; m < p->module_count; m++) {
     for (uint32_t i = 0; i < p->modules[m].slots; i++) {
       if (calls.bindings[m][i] == UINT32_MAX || calls.bindings[m][i] == SLOT_COPY) {
@@ -3503,12 +3496,6 @@ static NativeRegions native_regions(const ZxFunction *f, const char *text,
       zx_error("invalid native sizing offsets");
     }
     size_t cost = 3;
-    if (!arity && (f->code[pc].op == ZX_OP_CALL || f->code[pc].op == ZX_OP_DIRECT)) {
-      /* The sizing pass counts the call's own lines below. Add the unrolled
-       * three-line copies its counted helper stands for, at most 64. */
-      uint32_t copies = f->code[pc].count;
-      cost += 3 * (size_t)(copies < 64 ? copies : 64);
-    }
     for (size_t at = offsets[pc]; at < offsets[pc + 1]; at++) {
       cost += text[at] == '\n';
       cost += text[at] == '%' && text[at + 1] == 'r' && text[at + 2] >= '0' &&
@@ -4275,9 +4262,8 @@ static void region_begin(FILE *out, uint32_t id, uint32_t start, uint32_t end,
                          const unsigned char *label) {
   fprintf(out,
           "define internal i64 @zx_region_%u_%u(ptr %%ctx, ptr %%regs, "
-          "ptr %%args, ptr %%locals, i32 %%argc, i32 %%pc, ptr %%borrow, "
-          "ptr %%dctxa, ptr %%dbuf, ptr %%drp, ptr %%dlp, ptr %%dres, "
-          "ptr %%cres) noinline {\nentry:\n"
+          "ptr %%args, ptr %%locals, i32 %%argc, i32 %%pc, ptr %%borrow) "
+          "noinline {\nentry:\n"
           "  switch i32 %%pc, label %%invalid [\n",
           id, start);
   for (uint32_t i = start; i < end; i++) {
@@ -4355,35 +4341,6 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
                .id = id,
                .operand_ops = operand_ops,
                .facts = facts};
-  /* Fast direct frames need a child invocation, one shared argument buffer
-     sized by the largest fast call in the body, and the register/locals
-     out-pointers — all allocated once at entry so a loop of fast calls never
-     grows the C stack. */
-  uint32_t direct_args = 0;
-  e.direct_frames = 0;
-  for (uint32_t i = 0; i < f->length; i++) {
-    const ZxInstruction *pre_op = f->code + i;
-    int fast = pre_op->op == ZX_OP_CALL || (pre_op->op == ZX_OP_DIRECT &&
-                                            direct_body_target(calls, pre_op->args[1]));
-    if (fast) {
-      e.direct_frames = 1;
-      uint32_t n = pre_op->count - 2;
-      if (n > direct_args) {
-        direct_args = n;
-      }
-    }
-  }
-  if (e.direct_frames) {
-    fprintf(out,
-            "  %%dsz = load i32, ptr @zx_ir_context_size\n"
-            "  %%dctxa = alloca i8, i32 %%dsz, align 16\n"
-            "  %%dbuf = alloca [%u x %%Value], align 16\n"
-            "  %%drp = alloca ptr\n"
-            "  %%dlp = alloca ptr\n"
-            "  %%dres = alloca %%Value, align 16\n"
-            "  %%cres = alloca %%Value, align 16\n",
-            direct_args ? direct_args : 1);
-  }
   if (regions) {
     fputs("  br label %dispatch\ndispatch:\n"
           "  %pc = phi i32 [0, %entry], [%next, %dispatch]\n",
@@ -4391,12 +4348,8 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     region_target(out, f, id, plan, "");
     fprintf(out,
             "  %%result = call i64 %%helper(ptr %%ctx, ptr %%regs, ptr %%args, "
-            "ptr %%locals, i32 %%argc, i32 %%pc, ptr %s, ptr %s, ptr %s, ptr %s, "
-            "ptr %s, ptr %s, ptr %s)\n",
-            has_set ? "%borrow" : "null", e.direct_frames ? "%dctxa" : "null",
-            e.direct_frames ? "%dbuf" : "null", e.direct_frames ? "%drp" : "null",
-            e.direct_frames ? "%dlp" : "null", e.direct_frames ? "%dres" : "null",
-            e.direct_frames ? "%cres" : "null");
+            "ptr %%locals, i32 %%argc, i32 %%pc, ptr %s)\n",
+            has_set ? "%borrow" : "null");
     fputs("  %next = trunc i64 %result to i32\n"
           "  %done = icmp uge i64 %result, 4294967296\n"
           "  br i1 %done, label %returned, label %dispatch\n"
@@ -4717,28 +4670,11 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       if (direct_body_target(calls, a[1])) {
         uint32_t t = a[1];
         uint32_t rt = calls->runtime_ids ? calls->runtime_ids[t] : t;
-        uint32_t n = op->count - 2;
         char runtime_text[64];
         const char *runtime =
             runtime_operand(e.out, calls, rt, i * 3 + 1, runtime_text);
-        fputs("  call void @zx_ir_poll(ptr %ctx)\n", e.out);
-        copy_arguments(&e, op, i, "d");
-        fprintf(e.out,
-                "  call void @zx_ir_direct_enter_id(ptr %%ctx, ptr %%dctxa, i32 %s, "
-                "ptr %%dbuf, i32 %u, ptr %%drp, ptr %%dlp)\n",
-                runtime, n);
-        fprintf(
-            e.out,
-            "  %%d%u_regs_v = load ptr, ptr %%drp\n"
-            "  %%d%u_locv = load ptr, ptr %%dlp\n"
-            "  %%d%u_slot = call i32 @fn_zx_%u(ptr %%dctxa, ptr %%d%u_regs_v, "
-            "ptr %%dbuf, ptr %%d%u_locv, i32 %u)\n"
-            "  %%d%u_res = getelementptr %%Value, ptr %%d%u_regs_v, i32 %%d%u_slot\n"
-            "  call void @zx_value_copy(ptr %%dres, ptr %%d%u_res)\n"
-            "  call void @zx_ir_direct_leave(ptr %%dctxa, ptr %%dres)\n",
-            i, i, i, t, i, i, n, i, i, i, i);
-        address(e.out, i, "d", a[0]);
-        fprintf(e.out, "  call void @zx_value_copy(ptr %%d%u, ptr %%dres)\n", i);
+        shared_call(&e, op, "zx_call_direct");
+        fprintf(e.out, ", i32 %s, ptr @fn_zx_%u)\n", runtime, t);
         clear_fact(&e, a[0]);
         break;
       }
@@ -4760,42 +4696,16 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
         if (callee->result != ZX_RESULT_ASYNC && callee->result != ZX_RESULT_PACK) {
           uint32_t t = target - 1;
           uint32_t rt = calls->runtime_ids ? calls->runtime_ids[t] : t;
-          uint32_t n = op->count - 2;
           flush_line(&e);
-          try_storage_call(&e, i, t, n, a);
-          fputs("  call void @zx_ir_poll(ptr %ctx)\n", e.out);
-          address(e.out, i, "callee", a[1]);
+          try_storage_call(&e, i, t, op->count - 2, a);
+          if (e.byte_store) {
+            fputs("  store ptr null, ptr %borrow\n", e.out);
+          }
           char runtime_text[64];
           const char *runtime =
               runtime_operand(e.out, calls, rt, i * 3 + 2, runtime_text);
-          fprintf(e.out,
-                  "  %%c%u_ok = call i32 @zx_closure_is(ptr %%callee%u, i32 "
-                  "%s)\n"
-                  "  %%c%u_live = icmp ne i32 %%c%u_ok, 0\n"
-                  "  br i1 %%c%u_live, label %%c%u_fast, label %%c%u_slow, !prof !8\n"
-                  "c%u_slow:\n",
-                  i, i, runtime, i, i, i, i, i, i);
-          flush_line(&e);
-          operation(&e, op);
-          fprintf(e.out, "  br label %%c%u_done\nc%u_fast:\n", i, i);
-          copy_arguments(&e, op, i, "c");
-          fprintf(e.out,
-                  "  call void @zx_ir_direct_enter_value(ptr %%ctx, ptr %%dctxa, "
-                  "ptr %%callee%u, ptr %%dbuf, i32 %u, i32 %s, ptr %%drp, "
-                  "ptr %%dlp)\n",
-                  i, n, runtime);
-          fprintf(e.out,
-                  "  %%c%u_regs_v = load ptr, ptr %%drp\n"
-                  "  %%c%u_locv = load ptr, ptr %%dlp\n"
-                  "  %%c%u_slot = call i32 @fn_zx_%u(ptr %%dctxa, ptr %%c%u_regs_v, "
-                  "ptr %%dbuf, ptr %%c%u_locv, i32 %u)\n"
-                  "  %%c%u_res = getelementptr %%Value, ptr %%c%u_regs_v, i32 "
-                  "%%c%u_slot\n"
-                  "  call void @zx_value_copy(ptr %%cres, ptr %%c%u_res)\n"
-                  "  call void @zx_ir_direct_leave(ptr %%dctxa, ptr %%cres)\n"
-                  "  %%c%u_dst = getelementptr %%Value, ptr %%regs, i32 %u\n"
-                  "  call void @zx_value_copy(ptr %%c%u_dst, ptr %%cres)\n",
-                  i, i, i, t, i, i, n, i, i, i, i, i, a[0], i);
+          shared_call(&e, op, "zx_call_known");
+          fprintf(e.out, ", i32 %s, ptr @fn_zx_%u)\n", runtime, t);
           fprintf(e.out, "  br label %%c%u_done\nc%u_done:\n", i, i);
           clear_fact(&e, a[0]);
           facts[a[0]].member = member;
@@ -5022,6 +4932,69 @@ static void declarations(FILE *out) {
       "  %more = icmp ult i32 %next, %count\n"
       "  br i1 %more, label %copy, label %done\ndone:\n  ret void\n}\n"
       "@zx_ir_context_size = external hidden constant i32\n"
+      /* One body per kind of call and unit. A call site passes its operand words
+       * (destination, callee, arguments) instead of carrying the sequence. */
+      "define internal void @zx_run_body(ptr %child, ptr %regs, ptr %words, "
+      "ptr %arguments, i32 %n, ptr %body, ptr %rp, ptr %lp) alwaysinline {\n"
+      "  %child_regs = load ptr, ptr %rp\n  %child_locals = load ptr, ptr %lp\n"
+      "  %result = alloca %Value, align 16\n"
+      "  %slot = call i32 %body(ptr %child, ptr %child_regs, ptr %arguments, "
+      "ptr %child_locals, i32 %n)\n"
+      "  %returned = getelementptr %Value, ptr %child_regs, i32 %slot\n"
+      "  call void @zx_value_copy(ptr %result, ptr %returned)\n"
+      "  call void @zx_ir_direct_leave(ptr %child, ptr %result)\n"
+      "  %dst = load i32, ptr %words\n"
+      "  %d = getelementptr %Value, ptr %regs, i32 %dst\n"
+      "  call void @zx_value_copy(ptr %d, ptr %result)\n  ret void\n}\n"
+      "define internal void @zx_call_direct(ptr %ctx, ptr %regs, ptr %words, "
+      "i32 %count, i32 %runtime, ptr %body) noinline {\n"
+      "  call void @zx_ir_poll(ptr %ctx)\n"
+      "  %n = sub i32 %count, 2\n"
+      "  %size = load i32, ptr @zx_ir_context_size\n"
+      "  %child = alloca i8, i32 %size, align 16\n"
+      "  %arguments = alloca %Value, i32 %n, align 16\n"
+      "  %rp = alloca ptr\n  %lp = alloca ptr\n"
+      "  %from = getelementptr i32, ptr %words, i32 2\n"
+      "  call void @zx_copy_arguments(ptr %regs, ptr %arguments, ptr %from, i32 %n)\n"
+      "  call void @zx_ir_direct_enter_id(ptr %ctx, ptr %child, i32 %runtime, "
+      "ptr %arguments, i32 %n, ptr %rp, ptr %lp)\n"
+      "  call void @zx_run_body(ptr %child, ptr %regs, ptr %words, ptr %arguments, "
+      "i32 %n, ptr %body, ptr %rp, ptr %lp)\n  ret void\n}\n"
+      "define internal void @zx_call_known(ptr %ctx, ptr %regs, ptr %words, "
+      "i32 %count, i32 %runtime, ptr %body) noinline {\nentry:\n"
+      "  call void @zx_ir_poll(ptr %ctx)\n"
+      "  %callee_word = getelementptr i32, ptr %words, i32 1\n"
+      "  %callee_index = load i32, ptr %callee_word\n"
+      "  %callee = getelementptr %Value, ptr %regs, i32 %callee_index\n"
+      "  %same = call i32 @zx_closure_is(ptr %callee, i32 %runtime)\n"
+      "  %live = icmp ne i32 %same, 0\n"
+      "  br i1 %live, label %fast, label %slow, !prof !8\n"
+      "slow:\n  call void @zx_op_CALL(ptr %ctx, ptr %words, i32 %count)\n"
+      "  ret void\nfast:\n"
+      "  %n = sub i32 %count, 2\n"
+      "  %size = load i32, ptr @zx_ir_context_size\n"
+      "  %child = alloca i8, i32 %size, align 16\n"
+      "  %arguments = alloca %Value, i32 %n, align 16\n"
+      "  %rp = alloca ptr\n  %lp = alloca ptr\n"
+      "  %from = getelementptr i32, ptr %words, i32 2\n"
+      "  call void @zx_copy_arguments(ptr %regs, ptr %arguments, ptr %from, i32 %n)\n"
+      "  call void @zx_ir_direct_enter_value(ptr %ctx, ptr %child, ptr %callee, "
+      "ptr %arguments, i32 %n, i32 %runtime, ptr %rp, ptr %lp)\n"
+      "  call void @zx_run_body(ptr %child, ptr %regs, ptr %words, ptr %arguments, "
+      "i32 %n, ptr %body, ptr %rp, ptr %lp)\n  ret void\n}\n"
+      "define internal void @zx_call_value(ptr %ctx, ptr %regs, ptr %words, "
+      "i32 %count) noinline {\n"
+      "  %n = sub i32 %count, 2\n"
+      "  %arguments = alloca %Value, i32 %n, align 16\n"
+      "  %from = getelementptr i32, ptr %words, i32 2\n"
+      "  call void @zx_copy_arguments(ptr %regs, ptr %arguments, ptr %from, i32 %n)\n"
+      "  %dst = load i32, ptr %words\n"
+      "  %d = getelementptr %Value, ptr %regs, i32 %dst\n"
+      "  %callee_word = getelementptr i32, ptr %words, i32 1\n"
+      "  %callee_index = load i32, ptr %callee_word\n"
+      "  %callee = getelementptr %Value, ptr %regs, i32 %callee_index\n"
+      "  call void @zx_ir_call(ptr %ctx, ptr %d, ptr %callee, ptr %arguments, i32 %n)\n"
+      "  ret void\n}\n"
       "declare hidden void @zx_ir_scalar_enter(ptr,ptr,ptr,ptr,ptr,ptr,i32)\n"
       "declare hidden void @zx_ir_scalar_leave(ptr,ptr)\n"
       "declare hidden i32 @zx_ir_scalar_leaf(ptr,i32,i32)\n"

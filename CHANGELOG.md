@@ -5,6 +5,8 @@
 - Python `except Exception` catches errors thrown by packages.
 - Python floats reach every function, method and callback of a package as plain numbers.
 - Page scripts without `type="module"` can use `console`, `Math`, `JSON` and `Object` again.
+- `import type * as name` imports the types of a module without loading it.
+- JSX compiles in a package folder without a `ziran.toml`.
 - JSX components in apps that import `AppRegistry` keep their own hooks and see their real parent context.
 - C modules can name public types `Namespace.Member` or `default` and declare Promise results.
 - A sound, image or font that a `*.d.ts` file declares as a number is imported as a number, as in React Native.
@@ -12,6 +14,7 @@
 - Python and Java programs can open a window with `zx_view`, as C programs do.
 - `return`, `break` and `continue` work inside `finally` in TypeScript and Java too.
 - Native apps are smaller: large functions compile in far fewer pieces.
+- Native apps are smaller again: call sites share one call sequence instead of repeating it.
 - Editor previews of Lua programs no longer reuse the page engine of another program.
 - Python `map`, `zip`, `enumerate`, `pow` and `round` follow CPython for every argument.
 - Python `math.log` takes a base, and `math` reports domain and range errors.

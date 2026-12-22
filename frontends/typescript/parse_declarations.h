@@ -513,6 +513,9 @@ static void namespace_import(Parser *p, Node *request, Node **tail, int exported
   binding->a->text = parse_name(p);
   binding->b = make(p, N_OBJECT);
   parse_append(&request->items, tail, binding);
+  if (request->flags & F_TYPE_ONLY) {
+    return; /* it names types and has no value */
+  }
   request->next = class_binding(binding->a, binding->b);
   request->next->flags |= exported ? F_EXPORT : 0;
 }
