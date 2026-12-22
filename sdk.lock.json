@@ -1,6 +1,6 @@
 {
   "repository": "https://git.waozi.xyz/ziran/ziran.git",
-  "revision": "91744eacb4631f8447ab953f57d826eb368deb53",
+  "revision": "c0eac4bef13cf6d1927045d37598f07e656228d5",
   "modules": {
     "bytes": "0847116f626f56eb972a52086e4a75115bdd0dcc",
     "crypto": "165255f29b8761847a707531646498811b78e935",
