@@ -129,6 +129,69 @@ int driver_has_natives(Driver *d) {
   return module_names(d, 1).heap->length > 0;
 }
 
+/* The compiler links some packages from its own modules folder, such as the
+   ziran/lua libraries behind every Lua program, without an entry in the project's
+   lock. Their native calls use the provider their own manifest declares. A call
+   from any other module needs a provider in the project packages, so it returns
+   NULL even when an SDK package calls the same provider. */
+static char *sdk_package_provider(Driver *d, ZxValue lock, const char *name) {
+  static const char scheme[] = "package://";
+  ZxProgram *p = &d->runtime->program;
+  size_t length = strlen(name);
+  char *checked = NULL, *directory = NULL;
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    for (uint32_t j = 0; j < p->functions[i].length; j++) {
+      ZxInstruction *op = &p->functions[i].code[j];
+      if (op->op != ZX_OP_NATIVE) {
+        continue;
+      }
+      char *binding = text(d, p->strings[op->args[1]], "native name");
+      if (strncmp(binding, name, length) ||
+          (binding[length] && binding[length] != '.')) {
+        continue;
+      }
+      char *package =
+          text(d, p->strings[p->modules[p->functions[i].module].id], "module");
+      if (strncmp(package, scheme, sizeof scheme - 1)) {
+        return NULL;
+      }
+      package += sizeof scheme - 1;
+      char *slash = strchr(package, '/');
+      slash = slash ? strchr(slash + 1, '/') : NULL;
+      if (!slash) {
+        return NULL;
+      }
+      *slash = 0;
+      if (checked && !strcmp(checked, package)) {
+        continue;
+      }
+      if (get(d, lock, package).type != ZX_VOID) {
+        return NULL;
+      }
+      char *modules = driver_path(d, d->root, "modules");
+      char *manifest = driver_path(d, driver_path(d, modules, package_slug(package)),
+                                   PACKAGE_ROOT_MANIFEST);
+      if (!host_readable(manifest)) {
+        return NULL;
+      }
+      ZxValue dependencies = package_manifest_dependencies(
+          d->runtime, package_json(d->runtime, &d->arena, manifest), package);
+      directory = NULL;
+      for (size_t k = 0; k < dependencies.heap->length && !directory; k++) {
+        char *id = text(d, dependencies.heap->keys[k], "dependency");
+        if (!strcmp(package_provider_name(&d->arena, id, "native.json"), name)) {
+          directory = driver_path(d, modules, package_slug(id));
+        }
+      }
+      if (!directory) {
+        return NULL;
+      }
+      checked = package;
+    }
+  }
+  return directory;
+}
+
 static char *module_directory(Driver *d, ZxValue lock, const char *name,
                               const char **identity) {
   if (!package_component(name, strlen(name))) {
@@ -156,6 +219,10 @@ static char *module_directory(Driver *d, ZxValue lock, const char *name,
     return core;
   }
   if (d->sdk_lock) {
+    char *provided = sdk_package_provider(d, lock, name);
+    if (provided) {
+      return provided;
+    }
     zx_error("native module %s is missing from the project packages; add its provider "
              "and run ziran update",
              name);

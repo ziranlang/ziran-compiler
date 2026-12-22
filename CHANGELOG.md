@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Small Python programs omit unused numeric, error and container helpers.
+- Run Lua programs from any project without naming `ziran/host`.
 - Hello World compiles to the same 172-byte image in every source language.
 - C views build elements, signals and bindings directly with `zx_element`, `zx_signal` and `zx_binding`, like JSX.
 - C re-exports link only the members a program reads.

@@ -249,8 +249,9 @@ static const char *const bit_globals[] = {"bit", NULL};
 static const char *const io_globals[] = {"io", NULL};
 static const char *const os_globals[] = {"os", NULL};
 static const char *const table_globals[] = {"table", NULL};
-static const char *const package_family_globals[] = {"package", "require", "module",
-                                                     NULL};
+/* Not require: a call the build resolves is an import, and any other use of
+   it links every family (see reaches_globals). */
+static const char *const package_family_globals[] = {"package", "module", NULL};
 static const char *const coroutine_globals[] = {"coroutine", NULL};
 static const char *const debug_globals[] = {"debug", NULL};
 
@@ -364,13 +365,13 @@ static int names_family(LuaModule *lua, size_t family) {
 }
 
 /* The base library's globals. Each is its own export of base.c, so an
- * image keeps only the functions some chunk installs. */
+ * image keeps only the entries some chunk installs. */
 static const char *const base_names[] = {
     "assert",       "collectgarbage", "error",    "gcinfo",   "getfenv",
     "getmetatable", "ipairs",         "next",     "pairs",    "pcall",
     "print",        "rawequal",       "rawget",   "rawset",   "select",
     "setfenv",      "setmetatable",   "tonumber", "tostring", "type",
-    "unpack",       "xpcall",         NULL};
+    "unpack",       "xpcall",         "_VERSION", NULL};
 
 static void select_base(LuaModule *lua) {
   Scope *scope = lua->families[LUA_FAMILY_BASE]->scope;
