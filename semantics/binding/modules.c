@@ -2521,8 +2521,10 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
     type_views_ts_roots(f.runtime, bindings, declared_roots, declared_count);
     free(declared_roots);
   }
-  /* Attach after reachability compaction, before the website trailer. */
-  if (!zx_image_is_library(f.runtime)) {
+  /* Attach after reachability compaction, before the website trailer. An
+     image without a descriptor reads as edition "unknown" with no
+     capabilities (zx/distribution.h), so only a real edition writes one. */
+  if (!zx_image_is_library(f.runtime) && strcmp(distribution_edition(), "unknown")) {
     ZxProgram *program = &f.runtime->program;
     char descriptor[128];
     int length = snprintf(descriptor, sizeof descriptor,

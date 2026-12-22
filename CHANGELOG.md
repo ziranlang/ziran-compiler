@@ -31,6 +31,9 @@
 - Link only the Lua base functions a chunk uses, plus what they call, and the string
   family only when the chunk names `string`. Read native `requires` from native.json.
 
+- Write the distribution descriptor only for a real edition. Local builds read as
+  edition "unknown" without it, which saves about 100 bytes per image.
+
 - Build print-only programs' trees directly in core instead of parsing generated
   TypeScript, so no frontend depends on another for Hello World.
 
