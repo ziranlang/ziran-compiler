@@ -595,6 +595,16 @@ static uint32_t library_export(Function *f, SourceModule *library, const char *n
   return TEMP(f, GLOBAL_GET, library->index, symbol->slot);
 }
 
+/* A member of the window. Timers and the clock belong to every runner's timer
+ * host; anything else needs the HTML document. */
+static uint32_t window_member(Function *f, const char *name, int timer) {
+  uint32_t document =
+      timer ? TEMP(f, BUILTIN, ZX_BUILTIN_DOCUMENT)
+            : TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
+  uint32_t window = TEMP(f, GET, TEMP(f, CALL, document), string(f, "defaultView"));
+  return TEMP(f, GET, window, string(f, name));
+}
+
 /* An export of the module that gives awaitables ECMAScript's promise behavior. */
 static uint32_t promise_export(Function *f, const char *name) {
   return library_export(f, f->module->javascript_promise, name);
@@ -3693,6 +3703,10 @@ static uint32_t expression(Function *f, Node *n) {
       return TEMP(f, CALL,
                   library_export(f, f->module->javascript_temporal, "getTemporal"));
     }
+    if (s && s->builtin == FRONTEND_WINDOW_MEMBER &&
+        !strcmp(s->name, "structuredClone") && f->module->javascript_clone) {
+      return TEMP(f, CALL, library_export(f, f->module->javascript_clone, "getClone"));
+    }
     /* The HTML document is a platform import, html.document. Timers and the clock
        are a host service of every runner and stay on the window of the timer host. */
     if (s && s->builtin == -2 && !strcmp(s->name, "document")) {
@@ -3713,12 +3727,7 @@ static uint32_t expression(Function *f, Node *n) {
       for (size_t i = 0; i < sizeof timers / sizeof *timers; i++) {
         timer |= !strcmp(s->name, timers[i]);
       }
-      uint32_t document =
-          timer ? TEMP(f, BUILTIN, ZX_BUILTIN_DOCUMENT)
-                : TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
-      uint32_t active = TEMP(f, CALL, document);
-      uint32_t window = TEMP(f, GET, active, string(f, "defaultView"));
-      return TEMP(f, GET, window, string(f, s->name));
+      return window_member(f, s->name, timer);
     }
     if (!s && frontend_javascript(f->module) && strcmp(n->text, "super")) {
       uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_REFERENCE_ERROR);
@@ -5322,6 +5331,28 @@ static void install_regexp(Function *f, SourceModule *library) {
   install_pattern_methods(f, library);
 }
 
+/* The library may be linked after the module that starts it. Its initializer is
+ * guarded, so running it here and again at its own place is safe. */
+static void start_library(Function *f, SourceModule *library) {
+  uint32_t init = f->frontend->runtime->program.modules[library->index].init;
+  TEMP(f, CALL, TEMP(f, CLOSURE, init));
+}
+
+/* Tells structuredClone how to copy the objects of a class with a hidden state,
+ * in a program that uses both. */
+static void register_clone(Function *f, SourceModule *owner, const char *state,
+                           const char *copier) {
+  SourceModule *library = f->frontend->clone_library;
+  if (!owner || !library) {
+    return;
+  }
+  if (library->index > f->module->index) {
+    start_library(f, library);
+  }
+  TEMP(f, CALL, library_export(f, library, "registerState"), string(f, state),
+       library_export(f, owner, copier));
+}
+
 void frontend_lower(Frontend *frontend, SourceModule *module) {
   Function f;
   if (module->linked_target || module->script_entry || module->dynamic_target ||
@@ -5563,6 +5594,23 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     install_state_class(&f, module->javascript_date, "installDate",
                         TEMP(&f, BUILTIN, ZX_BUILTIN_LOCAL_TIME), "");
   }
+  if (module->javascript_clone) {
+    uint32_t function = library_export(&f, module->javascript_clone, "installClone");
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t values[] = {function,
+                         TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR),
+                         TEMP(&f, CALL, symbols, string(&f, "toPrimitive")),
+                         TEMP(&f, CALL, symbols, string(&f, "iterator")),
+                         TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE),
+                         TEMP(&f, BUILTIN, ZX_BUILTIN_IS_ERROR),
+                         TEMP(&f, BUILTIN, ZX_BUILTIN_STATE_NAME),
+                         TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT),
+                         frontend->website ? window_member(&f, "structuredClone", 0)
+                                           : undefined(&f)};
+    temporary(&f, ZX_OP_CALL, values, sizeof values / sizeof *values);
+  }
+  register_clone(&f, module->javascript_date, "Date", "copyDate");
+  register_clone(&f, module->javascript_regexp, "RegExp", "copyRegExp");
   if (module->javascript_temporal) {
     install_state_class(&f, module->javascript_temporal, "installTemporal",
                         TEMP(&f, BUILTIN, ZX_BUILTIN_BIGINT), "toStringTag");

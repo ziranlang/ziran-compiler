@@ -3162,6 +3162,25 @@ static Type *call(Check *c, Node *n, Type *context) {
   if (view) {
     return view_constructor(c, n, view, op);
   }
+  if (frontend_clone_call(n)) {
+    size_t count = argument_count(n->items);
+    if (!count || count > 2 || (n->flags & F_CONSTRUCT)) {
+      source_error(n->source, n->start,
+                   "TS2554: structuredClone takes a value and options");
+    }
+    /* The copy has the type of its source, or the one it was asked for. */
+    Type *wanted = n->a->annotation
+                       ? frontend_type(c->frontend, c->scope, n->a->annotation)
+                       : NULL;
+    Type *source = check_expression(c, n->items, wanted ? wanted : context);
+    if (wanted) {
+      require_type(n->items, source, wanted);
+    }
+    if (n->items->next) {
+      check_expression(c, n->items->next, NULL);
+    }
+    return wanted ? wanted : widen(source);
+  }
   int id = frontend_builtin(n->a);
   if ((id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
       id == FRONTEND_MAP_GROUP_BY || id == ZX_BUILTIN_OBJECT_GROUP_BY) {

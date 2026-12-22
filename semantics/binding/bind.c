@@ -231,6 +231,9 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
              !strcmp(resolved->name, "Temporal")) {
     m->needs_javascript_temporal = 1;
+  } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
+             !strcmp(resolved->name, "structuredClone")) {
+    m->needs_javascript_clone = 1;
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Intl")) {
     m->needs_javascript_intl = 1;
   }
@@ -276,13 +279,14 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
   int window =
       global && (!strcmp(global->name, "window") || !strcmp(global->name, "self"));
   if (!global || global->builtin != FRONTEND_WINDOW_MEMBER || !key ||
-      (strcmp(global->name, "globalThis") && (!window || strcmp(key, "Temporal"))) ||
+      (strcmp(global->name, "globalThis") &&
+       (!window || (strcmp(key, "Temporal") && strcmp(key, "structuredClone")))) ||
       (strcmp(key, "Math") && strcmp(key, "Object") && strcmp(key, "JSON") &&
        strcmp(key, "console") && strcmp(key, "Reflect") && strcmp(key, "Proxy") &&
        strcmp(key, "Promise") && strcmp(key, "DisposableStack") &&
        strcmp(key, "AsyncDisposableStack") && strcmp(key, "Iterator") &&
        strcmp(key, "Date") && strcmp(key, "Temporal") && strcmp(key, "Intl") &&
-       strcmp(key, "RegExp"))) {
+       strcmp(key, "RegExp") && strcmp(key, "structuredClone"))) {
     return 0;
   }
   n->kind = N_NAME;

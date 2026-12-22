@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `structuredClone` works in every program, native ones included, and keeps the type of its value.
 - Patterns in the source can be translated while compiling, for the new `RegExp` module. The old way stays the default until it is complete.
 - Native Windows programs and ahead-of-time libraries no longer crash on imported constants and captured variables.
 - C calls to small number functions are up to five times faster in native code, calls through function pointers four times and `qsort` five times; errors name the function that failed.

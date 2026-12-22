@@ -2403,6 +2403,11 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_intl,
                                  "javascript/intl");
     }
+    if (m->needs_javascript_clone) {
+      require_javascript_library(f, m, builtins, &m->javascript_clone,
+                                 "javascript/clone");
+      f->clone_library = m->javascript_clone;
+    }
     if (m->needs_javascript_temporal) {
       require_javascript_library(f, m, builtins, &m->javascript_temporal,
                                  "javascript/temporal");

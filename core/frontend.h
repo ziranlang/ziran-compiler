@@ -226,6 +226,8 @@ Type *frontend_write_index(Frontend *, Type *, Type *);
 Type *frontend_indexed(Frontend *, Type *, Type *);
 Type *frontend_logical(Frontend *, Type *, Type *, Node *);
 int frontend_builtin(Node *);
+/* Whether CALL calls the global structuredClone. */
+int frontend_clone_call(const Node *call);
 int frontend_math_constant(Node *, double *value);
 Type *frontend_index_type(Frontend *, Type *, size_t index);
 Type *frontend_spread_member(Frontend *, Type *owner, Symbol *);

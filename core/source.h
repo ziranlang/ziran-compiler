@@ -452,6 +452,7 @@ struct SourceModule {
   Node *iterated; /* The operand whose reader binding just reached. */
   int needs_javascript_temporal;
   int needs_javascript_intl;
+  int needs_javascript_clone;
   int needs_javascript_locale; /* toLocaleString, localeCompare, normalize. */
   int needs_javascript_regexp;
   int changes_regexp;        /* Code may replace a method of RegExp objects. */
@@ -497,6 +498,7 @@ struct SourceModule {
   SourceModule *javascript_regexp;
   SourceModule *javascript_temporal;
   SourceModule *javascript_intl;
+  SourceModule *javascript_clone;
   SourceModule *javascript_locale;
   SourceModule *next;
   uint32_t *line_blocks; /* Source lines at fixed byte intervals during lowering. */
@@ -555,6 +557,8 @@ struct Frontend {
    * after checking when some operand can need them. */
   SourceModule *operand_rules, *operator_rules;
   int operator_rules_scheduled;
+  SourceModule
+      *clone_library; /* structuredClone, when a module of the program uses it. */
   /* The module whose foreign_* exports read and write Lua tables for other
    * languages: the Lua library of this program, or else of an imported image. */
   SourceModule *lua_tables;

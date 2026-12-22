@@ -4864,7 +4864,8 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
        * available independently of the host DOM declarations. */
       if (f->exclude_dom && strcmp(names[i], "eval") && strcmp(names[i], "import") &&
           strcmp(names[i], "Temporal") && strcmp(names[i], "Reflect") &&
-          strcmp(names[i], "globalThis") && strcmp(names[i], "Function")) {
+          strcmp(names[i], "structuredClone") && strcmp(names[i], "globalThis") &&
+          strcmp(names[i], "Function")) {
         continue;
       }
       Node *n = source_node(&(Source){"ziran", "", 0, &f->arena}, N_NAME, 0);
@@ -4972,6 +4973,12 @@ Type *frontend_from_element(Frontend *f, Type *source) {
     }
   }
   return element ? element : frontend_primitive(f, TYPE_UNKNOWN);
+}
+
+int frontend_clone_call(const Node *call) {
+  Symbol *s = call->a->kind == N_NAME ? frontend_resolve(call->a->symbol) : NULL;
+  return s && s->builtin == FRONTEND_WINDOW_MEMBER &&
+         !strcmp(s->name, "structuredClone");
 }
 
 static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
@@ -6294,6 +6301,12 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
   }
   case N_CALL: {
     int op;
+    if (frontend_clone_call(n) && n->items) {
+      /* A copy has the type of its source. */
+      t = n->a->annotation ? frontend_type(f, scope, n->a->annotation)
+                           : frontend_infer(f, scope, n->items);
+      break;
+    }
     int view = frontend_view_call(n->a, &op);
     if (view) {
       t = op == ZX_TA_IS_VIEW ? frontend_primitive(f, ZX_BOOLEAN)
