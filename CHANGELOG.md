@@ -11,6 +11,7 @@
 - Array patterns read every value that is not known to be an array through its iterator and close it; generators accept patterns in declarations and `catch`.
 - Errors in C name the right line, also inside macros; native functions read and write C memory directly.
 - TypeScript generators carry their iterator method, as in JavaScript; `Array.from`, `Array.fromAsync`, `Set`, `Map` and `Promise.all` take every iterable.
+- A second build on Windows compiles only what changed: C objects are kept by the content of all files they read, and new ones compile several at a time.
 - A misspelled name in `[package]`, such as `verison`, gets a warning with its line and the right name.
 - Windows programs get their icon, version and publisher from `[package]` in `ziran.toml`; no resource compiler is needed.
 - `Map.groupBy`, `getOrInsert` and the set operations of `Set` come from `ziran/javascript/collections`, linked only when a program names one.

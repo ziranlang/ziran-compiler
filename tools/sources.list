@@ -12,6 +12,7 @@ driver/natives.c
 driver/build.c
 driver/windows_program.c
 driver/windows_details.c
+driver/windows_objects.c
 driver/png.c
 driver/inspect/inspect.c
 driver/packages/packages.c
