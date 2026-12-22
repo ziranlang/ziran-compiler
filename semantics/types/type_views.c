@@ -972,7 +972,7 @@ static void ts_reserved(Views *v, const char *local, uint32_t name, int odd,
 static void ts_open(const char *keyword, const char *name, FILE *out) {
   const char *dot = strrchr(name, '.');
   if (dot) {
-    fprintf(out, "export declare namespace %.*s { ", (int)(dot - name), name);
+    fprintf(out, "export namespace %.*s {\n", (int)(dot - name), name);
   }
   if (!dot && !strcmp(name, "default")) {
     fprintf(out, "%s %s", keyword, ts_export_name(name));
@@ -982,7 +982,7 @@ static void ts_open(const char *keyword, const char *name, FILE *out) {
 }
 
 static void ts_close(const char *name, FILE *out) {
-  fputs(strchr(name, '.') ? " }\n" : "\n", out);
+  fputs(strchr(name, '.') ? "\n}\n" : "\n", out);
 }
 
 /* The declaration of a generic type. */
