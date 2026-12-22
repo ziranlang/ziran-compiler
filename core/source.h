@@ -427,7 +427,9 @@ struct SourceModule {
   unsigned iterators; /* ITERATORS_KEPT and ITERATOR_METHODS */
   Node *iterated;     /* The operand whose reader binding just reached. */
   int needs_javascript_temporal;
-  int needs_javascript_date; /* More than Date.now(), which is the clock. */
+  int needs_javascript_intl;
+  int needs_javascript_locale; /* toLocaleString, localeCompare, normalize. */
+  int needs_javascript_date;   /* More than Date.now(), which is the clock. */
   // Browser scripts publish a callable body. Normal VM initialization only
   // installs that closure, so pages can share imports without starting each other.
   int script, classic, inline_script;
@@ -464,6 +466,8 @@ struct SourceModule {
   struct SourceMethodRange *method_ranges;
   SourceModule *javascript_date;
   SourceModule *javascript_temporal;
+  SourceModule *javascript_intl;
+  SourceModule *javascript_locale;
   SourceModule *next;
   uint32_t *line_blocks; /* Source lines at fixed byte intervals during lowering. */
 };

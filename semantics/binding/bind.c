@@ -99,6 +99,10 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
                !strcmp(name, "__lookupSetter__"))) {
     m->needs_javascript_object = 1;
   }
+  if (name && (!strcmp(name, "toLocaleString") || !strcmp(name, "localeCompare") ||
+               !strcmp(name, "normalize"))) {
+    m->needs_javascript_locale = 1;
+  }
   /* This method of a Date returns an object of the other class. */
   if (name && !strcmp(name, "toTemporalInstant")) {
     m->needs_javascript_temporal = 1;
@@ -180,6 +184,8 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
              !strcmp(resolved->name, "Temporal")) {
     m->needs_javascript_temporal = 1;
+  } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Intl")) {
+    m->needs_javascript_intl = 1;
   }
 }
 
@@ -206,7 +212,7 @@ static int uses_promises(Node *n) {
 
 /* The intrinsic property still resolves through the global binding. A local
  * name must not shadow globalThis.Math, Object, Reflect, Proxy, Promise, Iterator,
- * Date, Temporal or the disposable stacks, and a local globalThis must not select
+ * Date, Temporal, Intl or the disposable stacks, and a local globalThis must not select
  * the compatibility module. Resolve before web-script name rewriting.
  */
 static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Node *n,
@@ -228,7 +234,7 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
        strcmp(key, "console") && strcmp(key, "Reflect") && strcmp(key, "Proxy") &&
        strcmp(key, "Promise") && strcmp(key, "DisposableStack") &&
        strcmp(key, "AsyncDisposableStack") && strcmp(key, "Iterator") &&
-       strcmp(key, "Date") && strcmp(key, "Temporal"))) {
+       strcmp(key, "Date") && strcmp(key, "Temporal") && strcmp(key, "Intl"))) {
     return 0;
   }
   n->kind = N_NAME;

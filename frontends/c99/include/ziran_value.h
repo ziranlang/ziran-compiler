@@ -475,6 +475,9 @@ zx_value __zxv_digits(zx_value integer, double radix);
 zx_value __zxv_pattern_compile(zx_value text, double options);
 zx_value __zxv_pattern_match(zx_value pattern, zx_value text, double start,
                              double options);
+/* The host's locale data: an operation and the array of its operands, as the
+ * specification of the LOCALE builtin lists them. */
+zx_value __zxv_locale(double operation, zx_value operands);
 /* A delegating object: every object operation calls METHODS[operation] (in
  * ZX_OPERATION order) as method(STATE, operands...). KIND bit 1 makes it
  * callable and bit 2 constructible. exotic_state gives STATE, or undefined
@@ -532,6 +535,7 @@ zx_value __zxv_table_changes(zx_value table);
 #define zxv_digits __zxv_digits
 #define zxv_pattern_compile __zxv_pattern_compile
 #define zxv_pattern_match __zxv_pattern_match
+#define zxv_locale __zxv_locale
 #define zxv_exotic_new __zxv_exotic_new
 #define zxv_exotic_state __zxv_exotic_state
 #define zxv_exotic_revoke __zxv_exotic_revoke

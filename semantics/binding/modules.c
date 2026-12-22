@@ -2328,6 +2328,14 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_date,
                                  "javascript/date");
     }
+    if (m->needs_javascript_locale) {
+      require_javascript_library(f, m, builtins, &m->javascript_locale,
+                                 "javascript/locale");
+    }
+    if (m->needs_javascript_intl) {
+      require_javascript_library(f, m, builtins, &m->javascript_intl,
+                                 "javascript/intl");
+    }
     if (m->needs_javascript_temporal) {
       require_javascript_library(f, m, builtins, &m->javascript_temporal,
                                  "javascript/temporal");

@@ -1010,7 +1010,8 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"key_description", ZX_BUILTIN_KEY_DESCRIPTION},
                  {"digits", ZX_BUILTIN_DIGITS},
                  {"pattern_compile", ZX_BUILTIN_PATTERN_COMPILE},
-                 {"pattern_match", ZX_BUILTIN_PATTERN_MATCH}};
+                 {"pattern_match", ZX_BUILTIN_PATTERN_MATCH},
+                 {"locale", ZX_BUILTIN_LOCALE}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1423,7 +1424,8 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"key_description", 1},
                     {"digits", 2},
                     {"pattern_compile", 2},
-                    {"pattern_match", 4}};
+                    {"pattern_match", 4},
+                    {"locale", 2}};
 
   size_t expected = (size_t)-1;
   for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {

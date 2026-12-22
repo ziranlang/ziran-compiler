@@ -2809,8 +2809,7 @@ static uint32_t expression(Function *f, Node *n) {
       return TEMP(f, CALL, ns);
     }
     if (s && s->builtin == -2 && !strcmp(s->name, "Intl")) {
-      uint32_t ns = TEMP(f, BUILTIN, ZX_BUILTIN_INTL);
-      return TEMP(f, CALL, ns);
+      return TEMP(f, CALL, library_export(f, f->module->javascript_intl, "getIntl"));
     }
     if (s && s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "eval") &&
         frontend_javascript(f->module) && !f->module->script) {
@@ -4515,6 +4514,21 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_async_disposable) {
     install_disposable(&f, module->javascript_async_disposable, 1);
+  }
+  if (module->javascript_locale) {
+    uint32_t function = library_export(&f, module->javascript_locale, "installLocale");
+    uint32_t table = engine_operations(&f);
+    uint32_t prototype = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+    uint32_t numbers = TEMP(&f, CALL, prototype, string(&f, "Number"));
+    uint32_t bigints = TEMP(&f, CALL, prototype, string(&f, "BigInt"));
+    uint32_t strings = TEMP(&f, CALL, prototype, string(&f, "String"));
+    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
+    TEMP(&f, CALL, function, table, primitive, numbers, bigints, strings);
+  }
+  if (module->javascript_intl) {
+    install_state_class(&f, module->javascript_intl, "installIntl",
+                        TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL), "toStringTag");
   }
   if (module->javascript_date) {
     install_state_class(&f, module->javascript_date, "installDate",
