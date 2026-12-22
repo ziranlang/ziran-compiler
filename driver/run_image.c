@@ -91,6 +91,28 @@ static void key_headers(Driver *d, ZxValue key, const char *root, const char *pr
   free(entries);
 }
 
+/* The project's installed package tree, or NULL when it installs nothing:
+   a project whose dependencies are all local links, or that has none, has no
+   snapshot. package_check has already refused a lock whose installs are
+   missing, so an absent tree means there are no installed headers. */
+static const char *installed_packages(Driver *d) {
+  if (!d->sdk_lock) {
+    return NULL;
+  }
+  const char *root = package_snapshot_root(&d->arena, d->sdk_lock);
+  HostFileInfo status;
+  if (host_stat(root, 0, &status)) {
+    if (errno == ENOENT) {
+      return NULL;
+    }
+    zx_error("cannot examine installed package tree %s: %s", root, strerror(errno));
+  }
+  if (status.kind != HOST_DIRECTORY) {
+    zx_error("installed package tree %s is not a directory", root);
+  }
+  return root;
+}
+
 static char *key_digest(Driver *d, ZxValue key) {
   ZxValue json = compiler_json_write(d->runtime, key, "compiler driver/run_image.c");
   size_t length;
@@ -139,11 +161,12 @@ static char *host_abi(Driver *d) {
   key_text(d, key, provider_compiler(d));
   key_headers(d, key, driver_path(d, d->root, "src"), "");
   key_headers(d, key, driver_path(d, d->root, "modules/host"), "");
-  if (d->sdk_lock) {
+  const char *installed = installed_packages(d);
+  if (installed) {
     /* App providers can include public headers from their exact package graph.
        Include these bytes in the ABI key so header changes rebuild consumers. */
     key_text(d, key, "locked-package-headers-v1");
-    key_headers(d, key, package_snapshot_root(&d->arena, d->sdk_lock), "");
+    key_headers(d, key, installed, "");
   }
   return key_digest(d, key);
 }
@@ -423,9 +446,10 @@ static void plan_library(Driver *d, const HostProviders *providers,
   driver_argument(&compile, driver_path(d, d->root, "src"));
   driver_argument(&compile, "-I");
   driver_argument(&compile, driver_path(d, d->root, "modules/host"));
-  if (d->sdk_lock) {
+  const char *installed = installed_packages(d);
+  if (installed) {
     driver_argument(&compile, "-I");
-    driver_argument(&compile, package_snapshot_root(&d->arena, d->sdk_lock));
+    driver_argument(&compile, installed);
   }
   driver_argument(&compile, "-iquote");
   driver_argument(&compile, provider->directory);
