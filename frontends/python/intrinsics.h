@@ -529,6 +529,7 @@ static const struct {
      "$dict.fromkeys=(...args)=>$dictNative($asDict(new Map()).fromkeys(...args));\n"
      "$dict.__name__='dict';\n"},
     {"$len", "function $len(x) {\n"
+             "  if (Array.isArray(x) && x.__len__ === undefined) return x.length;\n"
              "  if (typeof x === 'string') return x.length < 2 ? x.length : "
              "$stringAPI.scalarLength(x);\n"
              "  if (x instanceof Map || x instanceof Set) return x.size;\n"
@@ -539,6 +540,7 @@ static const struct {
              "  return x.length;\n"
              "}\n"},
     {"$bool", "function $bool(x) {\n"
+              "  if (x === true || x === false) return x;\n"
               "  if ($isFloat(x)) return Number(x) !== 0;\n"
               "  if (!x) return false;\n"
               "  if (x.__bool__) return x.__bool__();\n"
@@ -825,21 +827,45 @@ static const struct {
      "  };\n"
      "}\n"
      "$range.__name__='range';\n"},
-    {"$index", "function $index(a, i) {\n"
-               "  if (i < 0) i += a.length;\n"
-               "  if (!Number.isInteger(i) || i < 0 || i >= a.length)\n"
-               "    throw $IndexError(\"index out of range\");\n"
-               "  return i;\n"
-               "}\n"},
+    {"$index",
+     "function $index(a, i, use) {\n"
+     "  if (typeof i === 'boolean') i = Number(i);\n"
+     "  else if (i != null && typeof i.__index__ === 'function') i = i.__index__();\n"
+     "  const kind = a instanceof Uint8Array ? 'byte' : a.$tuple ? 'tuple' : 'list';\n"
+     "  if ((typeof i !== 'number' && typeof i !== 'bigint') || $isFloat(i))\n"
+     "    throw $TypeError(kind + ' indices must be integers or slices, not ' +\n"
+     "                     $pythonType(i).__name__);\n"
+     "  const at = i < 0 ? Number(i) + a.length : Number(i);\n"
+     "  if (at < 0 || at >= a.length)\n"
+     "    throw $IndexError(use === 'pop' ? a.length ? 'pop index out of range' :\n"
+     "      'pop from empty list' : (kind === 'byte' ? '' : kind + ' ') +\n"
+     "      (use ? 'assignment ' : '') + 'index out of range');\n"
+     "  return at;\n"
+     "}\n"},
+    {"$character",
+     "function $character(text, i) {\n"
+     "  if (typeof i === 'boolean') i = Number(i);\n"
+     "  else if (i != null && typeof i.__index__ === 'function') i = i.__index__();\n"
+     "  if ((typeof i !== 'number' && typeof i !== 'bigint') || $isFloat(i))\n"
+     "    throw $TypeError(\"string indices must be integers, not '\" +\n"
+     "                     $pythonType(i).__name__ + \"'\");\n"
+     "  const all = $stringAPI.characters(text), at = i < 0 ? Number(i) + all.length : "
+     "Number(i);\n"
+     "  if (at < 0 || at >= all.length) throw $IndexError('string index out of "
+     "range');\n"
+     "  return all[at];\n"
+     "}\n"},
     {"$get",
      "function $get(a, i) {\n"
+     "  if (typeof i === 'number' && Array.isArray(a) && (i | 0) === i && i >= 0 &&\n"
+     "      i < a.length && a.__getitem__ === undefined) return a[i];\n"
      "  if (a instanceof Map) return $dictGet(a, i);\n"
      "  return $sequenceGet(a,i);\n"
      "}\n"
      "function $sequenceGet(a,i) {\n"
      "  if (i != null && i.$slice && (typeof a === 'string' || Array.isArray(a) || a "
      "instanceof Uint8Array)) return $slice(a, i.start, i.stop, i.step);\n"
-     "  if (typeof a === \"string\") a = $stringAPI.characters(a);\n"
+     "  if (typeof a === \"string\") return $character(a, i);\n"
      "  return $itemGet(a,i);\n"
      "}\n"},
     /* A plain key that the Map holds itself needs no hash or equality rule. */
@@ -873,7 +899,7 @@ static const struct {
              "  const edge = $edge.state.api;\n"
              "  if (edge !== undefined && edge.known.has(a)) v = edge.send(v);\n"
              "  if (a != null && a.__setitem__) a.__setitem__(i, v);\n"
-             "  else if (Array.isArray(a) && !a.$tuple) a[$index(a, i)] = v;\n"
+             "  else if (Array.isArray(a) && !a.$tuple) a[$index(a, i, 'set')] = v;\n"
              "  else if (a != null && typeof a === \"object\" && !Array.isArray(a) && "
              "!(a instanceof Uint8Array) && a.length === undefined) a[i] = v;\n"
              "  else throw $TypeError(\"immutable value\");\n"
@@ -882,7 +908,7 @@ static const struct {
                 "  if (a != null && a.__delitem__) return a.__delitem__(i);\n"
                 "  if (a instanceof Map) {\n"
                 "    $asDict(a).__delitem__(i);\n"
-                "  } else a.splice($index(a, i), 1);\n"
+                "  } else a.splice($index(a, i, 'set'), 1);\n"
                 "}\n"},
     {"$slice",
      "function $slice(a, lo, hi, step) {\n"
@@ -931,6 +957,100 @@ static const struct {
                  "  if (a != null && op === '*' && a.__imul__) return a.__imul__(b);\n"
                  "  return $binary(op, a, b);\n"
                  "}\n"},
+    /* The parser calls these for operators in a program. Two numbers need no
+     * rule beyond their range; everything else keeps the general path. */
+    {"$opAdd", "function $opAdd(a, b) {\n"
+               "  if (typeof a === 'number' && typeof b === 'number') {\n"
+               "    const value = a + b;\n"
+               "    if ((a | 0) === a && (b | 0) === b && (a !== 0 || 1 / a > 0) && (b "
+               "!== 0 || 1 / b > 0)) return value;\n"
+               "  }\n"
+               "  return $binary('+', a, b);\n"
+               "}\n"},
+    {"$opSub", "function $opSub(a, b) {\n"
+               "  if (typeof a === 'number' && typeof b === 'number') {\n"
+               "    const value = a - b;\n"
+               "    if ((a | 0) === a && (b | 0) === b && (a !== 0 || 1 / a > 0) && (b "
+               "!== 0 || 1 / b > 0)) return value;\n"
+               "  }\n"
+               "  return $binary('-', a, b);\n"
+               "}\n"},
+    {"$opMul", "function $opMul(a, b) {\n"
+               "  if (typeof a === 'number' && typeof b === 'number') {\n"
+               "    const value = a * b;\n"
+               "    if (value <= 9007199254740991 && value >= -9007199254740991 &&\n"
+               "        (a | 0) === a && (b | 0) === b && (a !== 0 || 1 / a > 0) && (b "
+               "!== 0 || 1 / b > 0)) return value || 0;\n"
+               "  }\n"
+               "  return $binary('*', a, b);\n"
+               "}\n"},
+    {"$opMod", "function $opMod(a, b) {\n"
+               "  if (typeof a === 'number' && typeof b === 'number') {\n"
+               "    if (a >= 0 && b > 0 && (a | 0) === a && (b | 0) === b && (a !== 0 "
+               "|| 1 / a > 0) && (b !== 0 || 1 / b > 0)) return a % b;\n"
+               "  }\n"
+               "  return $binary('%', a, b);\n"
+               "}\n"},
+    {"$opFloor", "function $opFloor(a, b) {\n"
+                 "  if (typeof a === 'number' && typeof b === 'number') {\n"
+                 "    if (a >= 0 && b > 0 && (a | 0) === a && (b | 0) === b && (a !== "
+                 "0 || 1 / a > 0) && (b !== 0 || 1 / b > 0)) return (a - a % b) / b;\n"
+                 "  }\n"
+                 "  return $binary('//', a, b);\n"
+                 "}\n"},
+    {"$opAnd", "function $opAnd(a, b) {\n"
+               "  if (typeof a === 'number' && typeof b === 'number') {\n"
+               "    if ((a | 0) === a && (b | 0) === b && (a !== 0 || 1 / a > 0) && (b "
+               "!== 0 || 1 / b > 0)) return a & b;\n"
+               "  }\n"
+               "  return $binary('&', a, b);\n"
+               "}\n"},
+    {"$opXor", "function $opXor(a, b) {\n"
+               "  if (typeof a === 'number' && typeof b === 'number') {\n"
+               "    if ((a | 0) === a && (b | 0) === b && (a !== 0 || 1 / a > 0) && (b "
+               "!== 0 || 1 / b > 0)) return a ^ b;\n"
+               "  }\n"
+               "  return $binary('^', a, b);\n"
+               "}\n"},
+    {"$opShr", "function $opShr(a, b) {\n"
+               "  if (typeof a === 'number' && typeof b === 'number') {\n"
+               "    if (b >= 0 && b < 32 && (a | 0) === a && (b | 0) === b && (a !== 0 "
+               "|| 1 / a > 0) && (b !== 0 || 1 / b > 0)) return a >> b;\n"
+               "  }\n"
+               "  return $binary('>>', a, b);\n"
+               "}\n"},
+    {"$inAdd", "function $inAdd(a, b) {\n"
+               "  return typeof a === 'number' ? $opAdd(a, b) : $inplace('+', a, b);\n"
+               "}\n"},
+    {"$inMul", "function $inMul(a, b) {\n"
+               "  return typeof a === 'number' ? $opMul(a, b) : $inplace('*', a, b);\n"
+               "}\n"},
+    {"$opLt", "function $opLt(a, b) {\n"
+              "  return typeof a === 'number' && typeof b === 'number' ? a < b : "
+              "$compare('<', a, b);\n"
+              "}\n"},
+    {"$opGt", "function $opGt(a, b) {\n"
+              "  return typeof a === 'number' && typeof b === 'number' ? a > b : "
+              "$compare('>', a, b);\n"
+              "}\n"},
+    {"$opLe", "function $opLe(a, b) {\n"
+              "  return typeof a === 'number' && typeof b === 'number' ? a <= b : "
+              "$compare('<=', a, b);\n"
+              "}\n"},
+    {"$opGe", "function $opGe(a, b) {\n"
+              "  return typeof a === 'number' && typeof b === 'number' ? a >= b : "
+              "$compare('>=', a, b);\n"
+              "}\n"},
+    {"$opEq", "function $opEq(a, b) {\n"
+              "  return (typeof a === 'number' && typeof b === 'number') || (typeof a "
+              "=== 'string' && typeof b === 'string')\n"
+              "    ? a === b : $compare('==', a, b);\n"
+              "}\n"},
+    {"$opNe", "function $opNe(a, b) {\n"
+              "  return (typeof a === 'number' && typeof b === 'number') || (typeof a "
+              "=== 'string' && typeof b === 'string')\n"
+              "    ? a !== b : $compare('!=', a, b);\n"
+              "}\n"},
     {"$binary",
      "function $binary(op, a, b) {\n"
      "  const at = typeof a, bt = typeof b;\n"
@@ -1448,7 +1568,8 @@ static const struct {
      "      x.splice(args[0], 0, args[1]);\n"
      "      return null;\n"
      "    }\n"
-     "    if (name === \"pop\") return x.splice($index(x, args.length ? args[0] : -1), "
+     "    if (name === \"pop\") return x.splice($index(x, args.length ? args[0] : -1, "
+     "'pop'), "
      "1)[0];\n"
      "    if (name === \"sort\") {\n"
      "      const options = $bind(args, ['key','reverse'], 0, 0, [null,false], false, "

@@ -1501,6 +1501,29 @@ static const char *operator_name(Python *p, Tree *op) {
   unsupported(p, op, "operator");
 }
 
+/* Common operators have a helper of their own, so no operator name is compared
+   while the program runs. Emits the call up to its first operand. */
+static void operator_call(Python *p, const char *symbol, const char *general) {
+  static const struct {
+    const char *symbol, *helper, *inplace;
+  } helpers[] = {
+      {"+", "$opAdd", "$inAdd"}, {"*", "$opMul", "$inMul"}, {"-", "$opSub", NULL},
+      {"%", "$opMod", NULL},     {"//", "$opFloor", NULL},  {"&", "$opAnd", NULL},
+      {"^", "$opXor", NULL},     {">>", "$opShr", NULL},    {"<", "$opLt", NULL},
+      {">", "$opGt", NULL},      {"<=", "$opLe", NULL},     {">=", "$opGe", NULL},
+      {"==", "$opEq", NULL},     {"!=", "$opNe", NULL}};
+
+  int inplace = !strcmp(general, "$inplace");
+  for (size_t i = 0; i < sizeof helpers / sizeof *helpers; i++) {
+    const char *helper = inplace ? helpers[i].inplace : helpers[i].helper;
+    if (helper && !strcmp(symbol, helpers[i].symbol)) {
+      emit(p, "%s(", helper);
+      return;
+    }
+  }
+  emit(p, "%s('%s',", general, symbol);
+}
+
 int python_operator_guard(const char *name, size_t length, int compare) {
   if (!compare) {
     static const char *const bits[] = {"&", "|", "^", "<<", ">>"};
@@ -1576,12 +1599,14 @@ static void comparison(Python *p, Tree *n) {
   if (chain) {
     emit(p, "(()=>{let $left=");
   } else {
-    emit(p, "$compare(\"%s\",", operator_name(p, op));
+    operator_call(p, operator_name(p, op), "$compare");
   }
   expr(p, field(n, "left"));
   for (; op; op = more(op), rhs = more(rhs)) {
     if (chain) {
-      emit(p, ";if(!$compare(\"%s\",$left,$left=", operator_name(p, op));
+      emit(p, ";if(!");
+      operator_call(p, operator_name(p, op), "$compare");
+      emit(p, "$left,$left=");
     } else {
       emit(p, ",");
     }
@@ -2041,7 +2066,7 @@ static void expr(Python *p, Tree *n) {
     if (is(op, "BitOr")) {
       emit(p, "$typeOr(");
     } else {
-      emit(p, "$binary(\"%s\",", operator_name(p, op));
+      operator_call(p, operator_name(p, op), "$binary");
     }
     expr(p, field(n, "left"));
     emit(p, ",");
@@ -3504,19 +3529,23 @@ static void block(Python *p, Tree *body) {
         expr(p, field(t, "value"));
         emit(p, ",$key=");
         expr(p, field(t, "slice"));
-        emit(p, ";$put($obj,$key,%s('%s',$get($obj,$key),", apply, op);
+        emit(p, ";$put($obj,$key,");
+        operator_call(p, op, apply);
+        emit(p, "$get($obj,$key),");
         expr(p, v);
         emit(p, "));}");
       } else if (is(t, "Attribute")) {
         emit(p, "{const $obj=");
         expr(p, field(t, "value"));
-        emit(p, ";$writeAttr($obj,'%s',%s('%s',$obj.%s,", text(t, "attr"), apply, op,
-             text(t, "attr"));
+        emit(p, ";$writeAttr($obj,'%s',", text(t, "attr"));
+        operator_call(p, op, apply);
+        emit(p, "$obj.%s,", text(t, "attr"));
         expr(p, v);
         emit(p, "));}");
       } else {
         target(p, t);
-        emit(p, "=%s('%s',", apply, op);
+        emit(p, "=");
+        operator_call(p, op, apply);
         target(p, t);
         emit(p, ",");
         expr(p, v);
