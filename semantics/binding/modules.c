@@ -2305,9 +2305,11 @@ imports:
                                  "javascript/promise");
     }
     /* Only JavaScript and TypeScript reach these prototypes: Python and Java
-     * values have their own methods and conversions. */
+     * values have their own methods and conversions. Python's own runtime is
+     * written in JavaScript and calls and binds functions. */
     int prototypes = ecmascript_source(m);
-    if (m->needs_javascript_primitive && prototypes) {
+    int python = ends(m->source.path, ".py");
+    if (m->needs_javascript_primitive && (prototypes || python)) {
       require_javascript_library(f, m, builtins, &m->javascript_primitive,
                                  "javascript/primitive");
     }
@@ -2317,7 +2319,7 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_object_prototype,
                                  "javascript/object-prototype");
     }
-    if (m->needs_javascript_function && prototypes) {
+    if (m->needs_javascript_function && (prototypes || python)) {
       require_javascript_library(f, m, builtins, &m->javascript_function,
                                  "javascript/function");
     }

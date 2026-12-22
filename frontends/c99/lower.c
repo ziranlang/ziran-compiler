@@ -3594,17 +3594,29 @@ static void emit_linear_body(CModule *m, CFn *fn) {
   free(e.parents);
 }
 
-/* Closures, exports and calls through function pointers enter here with
-   dynamic values, which convert to and from the typed body's ABI. */
+/* Whether a value of this type crosses to other languages as one Number. */
+static int linear_plain_number(CType *t) {
+  return t->kind != C_VOID && !linear_dynamic(t) && !c99_is_complex(t) &&
+         !c99_is_wide_integer(t);
+}
+
+/* Closures, exports and calls through function pointers enter here. Numbers
+   have their declared type, so native code needs no frame for the entry. Other
+   values are dynamic and convert to and from the typed body's ABI. */
 static void emit_linear_entry(CModule *m, CFn *fn) {
   Emit e;
   linear_emitter(&e, m, fn, (uint32_t)fn->index);
   ZxFunction *out = &m->program->functions[e.index];
   CType *result = fn->type->base;
-  *out = (ZxFunction){.name = frontend_name(m->frontend, fn->name),
-                      .module = (uint32_t)m->module->index,
-                      .source_line = (uint32_t)fn->line,
-                      .result = 255};
+  *out =
+      (ZxFunction){.name = frontend_name(m->frontend, fn->name),
+                   .module = (uint32_t)m->module->index,
+                   .source_line = (uint32_t)fn->line,
+                   .result = result->kind == C_VOID ? ZX01_TYPED_TAG | ZX01_VOID
+                             : result->kind == C_RECORD || linear_plain_number(result)
+                                 ? ZX01_TYPED_TAG | ZX01_F64
+                                 : 255};
+  CType *real = c99_int_type(C_DOUBLE);
   size_t arity = linear_arity(fn);
   out->arity = out->locals = (uint32_t)arity;
   out->parameters = resize_array(NULL, arity ? arity : 1, 1);
@@ -3612,16 +3624,20 @@ static void emit_linear_entry(CModule *m, CFn *fn) {
   words_push(&words, fn->typed_index);
   uint32_t position = 0;
   if (result->kind == C_RECORD) {
-    out->parameters[position] = ZX_NUMBER;
+    out->parameters[position] = ZX01_TYPED_TAG | ZX01_F64;
     uint32_t incoming = TEMP(&e, LOCAL_GET, position++);
-    words_push(&words, linear_unbox(&e, incoming, linear_word()));
+    words_push(&words, typed_cast(&e, incoming, real, linear_word()));
   }
   for (CVar *v = fn->params; v; v = v->next, position++) {
-    out->parameters[position] = linear_dynamic(v->type)        ? 255
+    int plain = linear_plain_number(v->type);
+    out->parameters[position] = plain                     ? ZX01_TYPED_TAG | ZX01_F64
+                                : linear_dynamic(v->type) ? 255
                                 : c99_is_wide_integer(v->type) ? ZX_OBJECT
                                                                : ZX_NUMBER;
     uint32_t incoming = TEMP(&e, LOCAL_GET, position);
-    words_push(&words, linear_abi_unbox(&e, incoming, v->type));
+    CType *target = linear_address_type(v->type) ? linear_word() : v->type;
+    words_push(&words, plain ? typed_cast(&e, incoming, real, target)
+                             : linear_abi_unbox(&e, incoming, v->type));
   }
   uint32_t value = temporary(&e, ZX_OP_DIRECT, words.data, words.count);
   words_free(&words);

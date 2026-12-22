@@ -18,7 +18,8 @@ enum {
   NATIVE_UNIT_BODY = 1,
   NATIVE_UNIT_SCALAR = 2,
   NATIVE_UNIT_TYPED = 4,
-  NATIVE_UNIT_RUNTIME = 8
+  NATIVE_UNIT_RUNTIME = 8,
+  NATIVE_UNIT_CALLER = 16
 };
 
 static NativeUnitNames native_unit_names(const ZxProgram *p) {
@@ -122,6 +123,7 @@ static void native_unit_symbol(FILE *out, const NativeUnitNames *names,
                {"storage_zx_", "storage_zxu_", 0, 0, 0},
                {"try_zx_", "try_zxu_", 0, 0, 1},
                {"zx_t", "zx_tu_", NATIVE_UNIT_TYPED, 0, 0},
+               {"typed_zx_", "typed_zxu_", NATIVE_UNIT_CALLER, 0, 0},
                {"args", "zx_args_", 0, 0, 0},
                {"path_args", "zx_path_args_", 0, 0, 0},
                {"loop_args", "zx_loop_args_", 0, 0, 0},
