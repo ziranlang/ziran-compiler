@@ -24,7 +24,16 @@ static char *program_text(Driver *d, const ZxProgram *p, uint32_t id) {
   return text;
 }
 
+/* The folder the program's sources of package NAME come from. */
 static const char *package_folder(Driver *d, const char *name) {
+  if (d->project_root) {
+    const char *link =
+        package_link_path(d->runtime, &d->arena, d->project_root,
+                          package_links(d->runtime, &d->arena, d->project_root), name);
+    if (link) {
+      return link;
+    }
+  }
   if (d->sdk_lock) {
     const char *installed = package_directory(&d->arena, d->sdk_lock, name);
     if (host_exists(installed)) {
