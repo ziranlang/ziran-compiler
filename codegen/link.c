@@ -83,7 +83,7 @@ typedef struct LiteralInit {
 } LiteralInit;
 
 typedef struct {
-  int local, effect, live, dirty, c, early_init;
+  int local, effect, live, dirty, c, early_init, list;
   LiteralInit *literals;
   SourceInitializer *initializers;
   const char *package;
@@ -106,6 +106,8 @@ typedef struct {
   Dependency **dependencies;
   uint32_t *queue, end;
   int external;
+  uint32_t own_list; /* The method list of a library's image; 0 without one. */
+  unsigned char listed[SOURCE_METHOD_KINDS * SOURCE_METHOD_KIND]; /* By core number. */
 } Link;
 
 /* Images carry no source-language types. A package stub matches its source
@@ -481,7 +483,7 @@ static void trace(Link *link, int library) {
   ZxProgram *p = link->program;
   for (uint32_t i = 0; i < p->module_count; i++) {
     Module *m = &link->modules[i];
-    if (m->target_slots || (link->external && !m->local && !m->package)) {
+    if (m->target_slots || m->list || (link->external && !m->local && !m->package)) {
       continue;
     }
     if (i == p->root || library || m->effect) {
@@ -643,6 +645,32 @@ static void trim_init(Arena *arena, ZxFunction *fn, const unsigned char *pairs) 
   }
 }
 
+static void link_op(ZxFunction *fn, uint32_t op, uint32_t count, const uint32_t *args) {
+  ZxInstruction *code = &fn->code[fn->length++];
+  *code = (ZxInstruction){op, count, malloc((count ? count : 1) * sizeof *args)};
+  if (!code->args) {
+    zx_error("out of memory");
+  }
+  memcpy(code->args, args, count * sizeof *args);
+}
+
+/* A start function of two instructions; the first can name a string. */
+static ZxFunction start_function(uint32_t module, uint32_t name, uint32_t first,
+                                 uint32_t count, uint32_t last) {
+  ZxFunction fn = {.module = module,
+                   .name = name,
+                   .result = ZX_VOID,
+                   .registers = 1,
+                   .code = calloc(2, sizeof(ZxInstruction)),
+                   .parameters = calloc(1, 1)};
+  if (!fn.code || !fn.parameters) {
+    zx_error("out of memory");
+  }
+  link_op(&fn, first, count, (uint32_t[]){0, name});
+  link_op(&fn, last, 1, (uint32_t[]){0});
+  return fn;
+}
+
 /* An unlinked library must fail explicitly if started by an ordinary runner.
  * The host compiler consumes this contract and discards the entire stub. */
 static void external_module(Link *link, uint32_t index) {
@@ -669,22 +697,7 @@ static void external_module(Link *link, uint32_t index) {
   module->export_count = n;
   ZxFunction *fn = &link->program->functions[module->init];
   zx_dispose_function(fn);
-  *fn = (ZxFunction){.module = index,
-                     .name = module->id,
-                     .result = ZX_VOID,
-                     .registers = 1,
-                     .length = 2,
-                     .code = calloc(2, sizeof(ZxInstruction)),
-                     .parameters = calloc(1, 1)};
-  if (!fn->code || !fn->parameters) {
-    zx_error("out of memory");
-  }
-  fn->code[0] = (ZxInstruction){ZX_OP_STRING, 2, calloc(2, sizeof(uint32_t))};
-  fn->code[1] = (ZxInstruction){ZX_OP_THROW, 1, calloc(1, sizeof(uint32_t))};
-  if (!fn->code[0].args || !fn->code[1].args) {
-    zx_error("out of memory");
-  }
-  fn->code[0].args[1] = module->id;
+  *fn = start_function(index, module->id, ZX_OP_STRING, 2, ZX_OP_THROW);
   link->live[module->init] = 1;
 }
 
@@ -999,6 +1012,9 @@ static const uint32_t *initialization_order(const Link *link) {
   Arena *arena = &link->frontend->arena;
   ModuleOrder order = {.items = source_alloc(arena, count * sizeof(uint32_t)),
                        .visited = source_alloc(arena, count)};
+  if (link->own_list) {
+    order_target(link, &order, link->own_list);
+  }
   for (uint32_t i = 0; i < count; i++) {
     if (link->modules[i].target_slots) {
       order_target(link, &order, link->modules[i].target);
@@ -1009,15 +1025,6 @@ static const uint32_t *initialization_order(const Link *link) {
     }
   }
   return order.items;
-}
-
-static void link_op(ZxFunction *fn, uint32_t op, uint32_t count, const uint32_t *args) {
-  ZxInstruction *code = &fn->code[fn->length++];
-  *code = (ZxInstruction){op, count, malloc((count ? count : 1) * sizeof *args)};
-  if (!code->args) {
-    zx_error("out of memory");
-  }
-  memcpy(code->args, args, count * sizeof *args);
 }
 
 /* Which methods of plain values live code can reach: those it names, all of a kind
@@ -1057,6 +1064,7 @@ static void reached_methods(Link *link, unsigned char *reached) {
   }
   for (size_t k = 0; k < SOURCE_METHOD_COUNT; k++) {
     reached[k] |=
+        link->listed[source_methods[k].core] ||
         (f->dynamic_methods >> (source_methods[k].core / SOURCE_METHOD_KIND) & 1) ||
         (wraps && (!strcmp(source_methods[k].name, "valueOf") ||
                    !strcmp(source_methods[k].name, "toString")));
@@ -1314,6 +1322,50 @@ ZxProgram frontend_script_image(Arena *arena, const ZxProgram *source,
   return p;
 }
 
+/* A library's image registers its methods in a file of its own, so that every other
+ * file is alike in all images. */
+static uint32_t add_method_list(Frontend *f) {
+  ZxProgram *p = &f->runtime->program;
+  uint32_t index = p->module_count++, id = frontend_name(f, METHOD_LIST_ID);
+  p->modules = realloc(p->modules, p->module_count * sizeof *p->modules);
+  p->functions = realloc(p->functions, (p->function_count + 1) * sizeof *p->functions);
+  if (!p->modules || !p->functions) {
+    zx_error("out of memory");
+  }
+  p->modules[index] = (ZxModule){.id = id, .source = id, .init = p->function_count};
+  p->functions[p->function_count++] =
+      start_function(index, id, ZX_OP_UNDEFINED, 1, ZX_OP_RETURN);
+  return index;
+}
+
+/* A program registers the methods of the images it takes in with its own. */
+static void take_method_lists(Link *link) {
+  const ZxProgram *p = link->program;
+  for (uint32_t i = 0; i < p->module_count; i++) {
+    const ZxHeap *id = p->strings[p->modules[i].id].heap;
+    size_t n = 0;
+    while (n < id->length && id->text[n] == (unsigned char)METHOD_LIST_ID[n]) {
+      n++;
+    }
+    if (n != sizeof METHOD_LIST_ID - 1 || n == id->length) {
+      continue;
+    }
+    link->modules[i].list = 1;
+    const ZxFunction *fn = &p->functions[p->modules[i].init];
+    const ZxHeap *list = NULL;
+    for (uint32_t j = 0; j < fn->length && !list; j++) {
+      list =
+          fn->code[j].op == ZX_OP_STRING ? p->strings[fn->code[j].args[1]].heap : NULL;
+    }
+    for (size_t j = 1; list && j < list->length; j++) {
+      unsigned core = list->text[j - 1] - 256u;
+      if (list->text[j] >= 256 && core < sizeof link->listed) {
+        link->listed[core] = 1;
+      }
+    }
+  }
+}
+
 void frontend_link(Frontend *f, int flags) {
   int external = flags & LINK_EXTERNAL_PACKAGES;
   ZxProgram *p = &f->runtime->program;
@@ -1323,8 +1375,10 @@ void frontend_link(Frontend *f, int flags) {
   if (external && !library) {
     zx_error("--external-packages requires a library entry with named exports");
   }
+  uint32_t own_list = library ? add_method_list(f) : 0;
   Link link = {
       .frontend = f,
+      .own_list = own_list,
       .program = p,
       .external = external,
       .modules = source_alloc(&f->arena, p->module_count * sizeof(Module)),
@@ -1381,6 +1435,10 @@ void frontend_link(Frontend *f, int flags) {
       }
       memset(link.omitted[span->function] + span->first, 2, span->end - span->first);
     }
+  }
+  take_method_lists(&link);
+  if (library) {
+    link.modules[own_list].local = link.modules[own_list].effect = 1;
   }
   // Script entries and dynamic imports are looked up by name at runtime.
   // Keep their namespace exports even without static instruction references.

@@ -66,4 +66,8 @@ enum {
   SOURCE_METHOD_COUNT = sizeof source_methods / sizeof *source_methods
 };
 
+/* The file of a library's image that registers its methods. An importing program
+ * adds the path of the image. */
+#define METHOD_LIST_ID "package://ziran/methods"
+
 #endif

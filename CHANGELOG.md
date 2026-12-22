@@ -4,6 +4,7 @@
 
 - Phone apps are smaller: native code calls predicted functions through one shared helper, drops register copies nothing reads and carries no unwind tables.
 - The linker names the number and string methods a program can reach; other operands link a small language function. A class can extend `Number`.
+- Two packages that hold the same file fit into one app whatever methods each uses; Python list and dictionary methods work again.
 - Array patterns read every value that is not known to be an array through its iterator and close it; generators accept patterns in declarations and `catch`.
 - Errors in C name the right line, also inside macros; native functions read and write C memory directly.
 - TypeScript generators carry their iterator method, as in JavaScript; `Array.from`, `Array.fromAsync`, `Set`, `Map` and `Promise.all` take every iterable.
