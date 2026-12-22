@@ -1027,6 +1027,17 @@ static const uint32_t *initialization_order(const Link *link) {
   return order.items;
 }
 
+/* Marks the methods that an instruction calls or whose name it makes. */
+static void note_name(const ZxInstruction *op, const uint32_t *names,
+                      unsigned char *used) {
+  uint32_t name = op->op == ZX_OP_METHOD || op->op == ZX_OP_METHOD_SPREAD ? op->args[2]
+                  : op->op == ZX_OP_STRING                                ? op->args[1]
+                                                                          : UINT32_MAX;
+  for (size_t k = 0; name != UINT32_MAX && k < SOURCE_METHOD_COUNT; k++) {
+    used[k] |= name == names[k];
+  }
+}
+
 /* Which methods of plain values live code can reach: those it names, all of a kind
  * whose prototype or computed names the source uses, and the two that convert a
  * wrapped value when it can create one. */
@@ -1042,24 +1053,10 @@ static void reached_methods(Link *link, unsigned char *reached) {
     const ZxFunction *fn = &p->functions[i];
     for (uint32_t j = 0; j < fn->length; j++) {
       const ZxInstruction *op = &fn->code[j];
-      uint32_t name = UINT32_MAX;
-      switch (op->op) {
-      case ZX_OP_BUILTIN:
-        wraps |= op->args[1] == ZX_BUILTIN_OBJECT ||
-                 op->args[1] == ZX_BUILTIN_CONSTRUCT ||
-                 op->args[1] == ZX_BUILTIN_FUNCTION_WRAP;
-        break;
-      case ZX_OP_METHOD:
-      case ZX_OP_METHOD_SPREAD:
-        name = op->args[2];
-        break;
-      case ZX_OP_STRING:
-        name = op->args[1];
-        break;
-      }
-      for (size_t k = 0; name != UINT32_MAX && k < SOURCE_METHOD_COUNT; k++) {
-        reached[k] |= name == names[k];
-      }
+      wraps |= op->op == ZX_OP_BUILTIN && (op->args[1] == ZX_BUILTIN_OBJECT ||
+                                           op->args[1] == ZX_BUILTIN_CONSTRUCT ||
+                                           op->args[1] == ZX_BUILTIN_FUNCTION_WRAP);
+      note_name(op, names, reached);
     }
   }
   for (size_t k = 0; k < SOURCE_METHOD_COUNT; k++) {
@@ -1068,6 +1065,42 @@ static void reached_methods(Link *link, unsigned char *reached) {
         (f->dynamic_methods >> (source_methods[k].core / SOURCE_METHOD_KIND) & 1) ||
         (wraps && (!strcmp(source_methods[k].name, "valueOf") ||
                    !strcmp(source_methods[k].name, "toString")));
+  }
+}
+
+/* Any array may then need the language's function of a method, so each one that the
+ * program names keeps it. */
+static void demand_array_methods(Frontend *f) {
+  const ZxProgram *p = &f->runtime->program;
+  uint32_t names[SOURCE_METHOD_COUNT];
+  unsigned char used[SOURCE_METHOD_COUNT] = {0};
+  for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
+    names[i] = frontend_name(f, source_methods[i].name);
+  }
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *fn = &p->functions[i];
+    for (uint32_t j = 0; j < fn->length; j++) {
+      note_name(&fn->code[j], names, used);
+    }
+  }
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    for (size_t i = 0; m->method_ranges && i < SOURCE_METHOD_COUNT; i++) {
+      int array = source_methods[i].core / SOURCE_METHOD_KIND == SOURCE_ARRAY_METHOD;
+      const SourceMethodRange *ranges[] = {
+          &m->method_ranges[i],
+          &m->method_ranges[SOURCE_METHOD_COUNT + SOURCE_ARRAY_METHOD]};
+      for (size_t j = 0; array && used[i] && ranges[0]->end && j < 2; j++) {
+        SourceInitializer *span = source_alloc(&f->arena, sizeof *span);
+        uint32_t init = p->modules[m->index].init;
+        *span = (SourceInitializer){.function = init,
+                                    .first = ranges[j]->first,
+                                    .end = ranges[j]->end,
+                                    .slot = UINT32_MAX,
+                                    .demanded_function = init,
+                                    .next = m->initializers};
+        m->initializers = span;
+      }
+    }
   }
 }
 
@@ -1374,6 +1407,9 @@ void frontend_link(Frontend *f, int flags) {
   int library = zx_image_is_library(f->runtime) || f->package_entry;
   if (external && !library) {
     zx_error("--external-packages requires a library entry with named exports");
+  }
+  if (f->unusual_arrays) {
+    demand_array_methods(f);
   }
   uint32_t own_list = library ? add_method_list(f) : 0;
   Link link = {

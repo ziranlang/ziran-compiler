@@ -676,7 +676,7 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
   ZxValue arguments = zx_array(d->runtime, NULL, 0);
   for (size_t i = 0; i < d->count; i++) {
     ZxValue arg = zx_utf8(d->runtime, d->args[i]);
-    zx_method(d->runtime, arguments, zx_utf8(d->runtime, "push"), &arg, 1);
+    zx_array_push(d->runtime, arguments, arg);
   }
   ZxValue entry =
       zx_utf8(d->runtime, driver_path(d, d->root, "src/zx/compiled_main.c"));
