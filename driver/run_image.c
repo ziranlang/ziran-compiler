@@ -778,9 +778,10 @@ static const char *prepare_data(Driver *d, int *discover) {
   return driver_path(d, driver_path(d, d->root, build_directory(d)), name);
 }
 
-/* A program that uses the HTML document loads it from beside the runner. */
-static const char *prepare_html(Driver *d, int *discover) {
-  if (!driver_uses_html(&d->runtime->program)) {
+/* A program or provider that uses the HTML document loads it from beside the
+ * runner. */
+static const char *prepare_html(Driver *d, int *discover, int provider) {
+  if (!provider && !driver_uses_html(&d->runtime->program)) {
     return NULL;
   }
   const char *name = "zx-html.so";
@@ -855,8 +856,9 @@ static ZxValue prepare_providers(Driver *d, const char *output, int discover,
 #endif
   const char *directory = cache_directory(d), *abi = host_abi(d);
   CachedLibrary *libraries = cache_providers(d, &providers, directory, abi);
-  ZxValue keys[] = {zx_utf8(r, "path"), zx_utf8(r, "name"), zx_utf8(r, "entry"),
-                    zx_utf8(r, "stringService"), zx_utf8(r, "ui")};
+  ZxValue keys[] = {zx_utf8(r, "path"),  zx_utf8(r, "name"),
+                    zx_utf8(r, "entry"), zx_utf8(r, "stringService"),
+                    zx_utf8(r, "ui"),    zx_utf8(r, "html")};
   for (size_t i = 0; i < providers.count; i++) {
     HostProvider *provider = &providers.items[i];
     const char *path = libraries[i].path;
@@ -870,10 +872,13 @@ static ZxValue prepare_providers(Driver *d, const char *output, int discover,
       }
       path = relative;
     }
-    ZxValue values[] = {zx_utf8(r, path), zx_utf8(r, provider->name),
+    ZxValue values[] = {zx_utf8(r, path),
+                        zx_utf8(r, provider->name),
                         zx_utf8(r, provider->entry),
-                        zx_boolean(provider->string_service), zx_boolean(provider->ui)};
-    append(r, modules, zx_object(r, keys, values, 5));
+                        zx_boolean(provider->string_service),
+                        zx_boolean(provider->ui),
+                        zx_boolean(provider->html)};
+    append(r, modules, zx_object(r, keys, values, 6));
   }
   free(libraries);
   free(providers.items);
@@ -917,7 +922,7 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
   const char *runner = prepare_runner(d, &discover, &providers);
 #ifndef _WIN32
   prepare_data(d, &discover);
-  prepare_html(d, &discover);
+  prepare_html(d, &discover, providers.html);
 #endif
   ZxValue modules = prepare_providers(d, NULL, discover, providers);
 
@@ -1035,7 +1040,7 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   if (data && host_copy(data, driver_path(d, output, "zx-data.so"), 0)) {
     zx_error("cannot package data provider %s: %s", data, strerror(errno));
   }
-  const char *html = prepare_html(d, &discover);
+  const char *html = prepare_html(d, &discover, providers.html);
   if (html && host_copy(html, driver_path(d, output, "zx-html.so"), 0)) {
     zx_error("cannot package the HTML document %s: %s", html, strerror(errno));
   }

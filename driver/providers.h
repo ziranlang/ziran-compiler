@@ -5,13 +5,14 @@
 typedef struct {
   const char *name, *entry, *directory, *identity;
   ZxValue sources, packages, dependencies;
-  int string_service, native, ui;
+  int string_service, native, ui, html;
 } HostProvider;
 
 struct HostProviders {
   HostProvider *items;
   ZxValue external_services;
   size_t count, capacity;
+  int html; /* A provider calls the HTML document from its own C code. */
 };
 
 void driver_add_provider(HostProviders *, HostProvider);

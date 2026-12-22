@@ -936,6 +936,8 @@ static int services(Driver *d, const char *target, const char *output,
       }
     }
     if (providers) {
+      host.html = zx_truth(get(d, descriptor, "html"));
+      providers->html |= host.html;
       host.entry = initializer;
       driver_add_provider(providers, host);
     }
