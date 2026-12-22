@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Modules name the browser features and the engine they need in `native.json`.
 - Native method calls whose arguments run code first take less space, through one shared function.
 - `fn.name` gives the name JavaScript gives, also for default exports, class fields and anonymous classes, in TypeScript too.
 - Built-in functions, methods and constructors take spread arguments, as in `new Date(...parts)` or `Array.of(...set)`; `new Map([...map, pair])` works.

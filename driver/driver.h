@@ -15,6 +15,8 @@ typedef struct {
   CompilerImage web_image;
   ZxValue web_service_modules;
   ZxValue web_files;
+  /* What the linked modules ask of the web build in native.json. */
+  ZxValue web_features, web_engine;
   /* NDK system libraries an Android build links, as "name\tmodule" texts. */
   ZxValue android_libraries;
   ZxValue windows_libraries;
@@ -64,6 +66,7 @@ char *driver_locked_host(Driver *d, ZxValue lock, const char *name, const char *
 unsigned char *driver_compiled_functions(Driver *, const ZxProgram *);
 int driver_has_natives(Driver *);
 int driver_native_ui_host(Driver *, const char *target);
+int driver_uses_web_engine(Driver *);
 void driver_native_services(Driver *, ZxValue names);
 void driver_system_libraries(Driver *, const char *target, ZxValue provider,
                              const char *name, const char *manifest);

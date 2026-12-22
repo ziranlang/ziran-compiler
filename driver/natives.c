@@ -586,6 +586,32 @@ void driver_web_files(Driver *d, const char *directory, const char *name,
   }
 }
 
+/* A module's web provider lists the browser "features" that its C code needs, and
+   under "engine" the natives whose values and callbacks live in the C engine, so an
+   image that uses one of them runs there as a whole, whatever language calls it. */
+static void web_needs(Driver *d, ZxValue provider, const char *key, ZxValue collected,
+                      const char *manifest) {
+  ZxValue list = get(d, provider, key);
+  if (list.type != ZX_VOID && list.type != ZX_ARRAY) {
+    zx_error("invalid %s list in %s", key, manifest);
+  }
+  for (size_t i = 0; list.type == ZX_ARRAY && i < list.heap->length; i++) {
+    text(d, list.heap->items[i], key);
+    if (!listed(collected, list.heap->items[i])) {
+      push(d, collected, list.heap->items[i]);
+    }
+  }
+}
+
+int driver_uses_web_engine(Driver *d) {
+  for (size_t i = 0; i < d->web_engine.heap->length; i++) {
+    if (references_native(d, text(d, d->web_engine.heap->items[i], "engine"))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 void driver_natives(Driver *d, const char *target, FILE *header, ZxValue initializers,
                     ZxValue packages, FILE *sources, int append_sources,
                     ZxValue collected, ZxValue includes, ZxValue required,
@@ -662,6 +688,8 @@ void driver_natives(Driver *d, const char *target, FILE *header, ZxValue initial
     native_sources(d, directory, list, module_sources, sources, append_sources);
     if (!strcmp(target, "web") && d->web_files.type == ZX_ARRAY) {
       driver_web_files(d, directory, name, provider);
+      web_needs(d, provider, "features", d->web_features, manifest);
+      web_needs(d, provider, "engine", d->web_engine, manifest);
     }
     driver_system_libraries(d, target, provider, name, manifest);
     driver_link_options(d, target, provider, directory, manifest);

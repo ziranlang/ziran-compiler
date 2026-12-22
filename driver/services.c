@@ -569,23 +569,15 @@ char *driver_web_natives(Driver *d) {
   ZxRuntime *r = d->runtime;
   ZxValue initializers = zx_array(r, NULL, 0), sources = zx_array(r, NULL, 0),
           packages = zx_array(r, NULL, 0), includes = zx_array(r, NULL, 0);
+  ZxValue features = d->web_features = zx_array(r, NULL, 0);
+  d->web_engine = zx_array(r, NULL, 0);
   driver_natives(d, "web", NULL, initializers, packages, NULL, 0, sources, includes,
                  zx_void(), NULL);
-  ZxValue features = zx_array(r, NULL, 0);
   int c_executor = driver_native_ui_host(d, "web");
   if (c_executor) {
     driver_ui_core_sources(d, sources);
   }
-  for (size_t i = 0; i < initializers.heap->length; i++) {
-    char *name = zx_to_utf8(r, zx_get(r, initializers, zx_number(i)));
-    if (!strcmp(name, "zx_love_register")) {
-      /* love.open returns a live ZX table. Keep the entry and its callbacks
-       * in the same C executor even when the caller is C or TypeScript. */
-      c_executor |= compiler_uses_native(&r->program, "love.open");
-      zx_set(r, features, zx_number(features.heap->length), zx_utf8(r, "webgl2"));
-    }
-    free(name);
-  }
+  c_executor |= driver_uses_web_engine(d);
   if (c_executor) {
     zx_set(r, features, zx_number(features.heap->length), zx_utf8(r, "c-executor"));
   }
@@ -608,10 +600,11 @@ char *driver_web_natives(Driver *d) {
   }
   ZxValue keys[] = {zx_utf8(r, "initializers"), zx_utf8(r, "sources"),
                     zx_utf8(r, "includes"),     zx_utf8(r, "ports"),
-                    zx_utf8(r, "features"),     zx_utf8(r, "files")};
-  ZxValue values[] = {initializers, sources,  includes,
-                      packages,     features, d->web_files};
-  return text(d, compiler_json_write(r, zx_object(r, keys, values, 6),
+                    zx_utf8(r, "features"),     zx_utf8(r, "files"),
+                    zx_utf8(r, "engine")};
+  ZxValue values[] = {initializers, sources,      includes,     packages,
+                      features,     d->web_files, d->web_engine};
+  return text(d, compiler_json_write(r, zx_object(r, keys, values, 7),
                                      "compiler driver/services.c"));
 }
 
