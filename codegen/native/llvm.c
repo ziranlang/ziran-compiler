@@ -104,7 +104,9 @@ typedef struct {
   uint32_t line_offset;
   OperandTable operands;
   int storage_path, loop_path;
-  uint64_t path_cells; /* Captured variables a path keeps in registers. */
+  const uint32_t *reader; /* The later call that names each constant itself. */
+  uint32_t *pending;      /* Per register: the load its call still has to name. */
+  uint64_t path_cells;    /* Captured variables a path keeps in registers. */
 } Emitter;
 
 static void address(FILE *out, uint32_t pc, const char *name, uint32_t reg) {
@@ -1291,6 +1293,78 @@ static void dynamic_call(Emitter *e, const ZxInstruction *op) {
     shared_call(e, op, "zx_call_value");
     fputs(")\n", e->out);
   }
+}
+
+/* Leave a constant to the call that reads it. */
+static int defer_load(Emitter *e, const ZxInstruction *op, uint32_t pc) {
+  if (!e->reader || !e->reader[pc]) {
+    return 0;
+  }
+  const uint32_t *a = op->args;
+  clear_fact(e, a[0]);
+  if (op->op == ZX_OP_STRING) {
+    e->facts[a[0]].text = a[1] + 1;
+  } else if (op->op == ZX_OP_GLOBAL_GET) {
+    e->facts[a[0]].target = e->calls ? binding_target(e->calls, a[1], a[2]) : 0;
+  } else {
+    e->facts[a[0]] = fact_number_const(((uint64_t)a[2] << 32) | a[1]);
+  }
+  e->pending[a[0]] = pc + 1;
+  return 1;
+}
+
+static void literal(Emitter *e, const ZxInstruction *op, uint32_t i);
+static int direct_body_target(const NativeCalls *calls, uint32_t id);
+
+/* Finish a call with constants left to it. Without a shared helper, load them
+ * now and report the call as still to be written. */
+static int deferred_call(Emitter *e, const ZxInstruction *op, uint32_t member) {
+  if (!e->pending || op->op != ZX_OP_CALL) {
+    return 0;
+  }
+  const uint32_t *a = op->args;
+  uint32_t left = 0;
+  for (uint32_t k = 1; k < op->count; k++) {
+    left |= e->pending[a[k]];
+  }
+  if (!left) {
+    return 0;
+  }
+  RegFact callee = get_fact(e, a[1]);
+  uint32_t target = callee.target;
+  if (target && direct_body_target(e->calls, target - 1)) {
+    int result = e->calls->program->functions[target - 1].result;
+    if (e->calls->scalar[target - 1] || result == ZX_RESULT_ASYNC ||
+        result == ZX_RESULT_PACK) {
+      target = 0;
+    }
+  } else {
+    target = 0;
+  }
+  flush_line(e);
+  if (e->byte_store) {
+    fputs("  store ptr null, ptr %borrow\n", e->out);
+  }
+  if (target                            ? guarded_call(e, op, target - 1, 0)
+      : callee.member && !callee.target ? guarded_call(e, op, callee.member - 1, 1)
+                                        : 0) {
+    clear_fact(e, a[0]);
+    e->facts[a[0]].member = member;
+    return 1;
+  }
+  for (uint32_t k = 1; k < op->count; k++) {
+    uint32_t load = e->pending[a[k]];
+    if (load) {
+      const ZxInstruction *def = e->f->code + load - 1;
+      e->pending[a[k]] = 0;
+      if (def->op == ZX_OP_NUMBER) {
+        literal(e, def, load - 1);
+      } else if (!context_read(e, def, load - 1)) {
+        operation(e, def);
+      }
+    }
+  }
+  return 0;
 }
 
 /* Round a numeric argument exactly once. Preserve the original call for
@@ -4490,7 +4564,8 @@ static void region_begin(FILE *out, uint32_t id, uint32_t start, uint32_t end,
 
 static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
                         int exported, const NativeCalls *calls,
-                        const NativeRegions *plan, size_t *offsets, int sizing) {
+                        const NativeRegions *plan, size_t *offsets, int sizing,
+                        const uint32_t *reader) {
   unsigned char *label = calloc((size_t)f->length + 1, 1);
   unsigned char *boxed = calloc(f->locals ? f->locals : 1, 1);
   RegFact *facts = calloc(f->registers ? f->registers : 1, sizeof *facts);
@@ -4560,6 +4635,13 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     fputs("  %borrow = alloca ptr\n", out);
   }
   Emitter e = {.out = out, .calls = calls, .f = f, .id = id, .facts = facts};
+  if (reader) {
+    e.reader = reader;
+    e.pending = calloc(f->registers + (size_t)1, sizeof *e.pending);
+    if (!e.pending) {
+      zx_error("out of memory");
+    }
+  }
   if (regions) {
     fputs("  br label %dispatch\ndispatch:\n"
           "  %pc = phi i32 [0, %entry], [%next, %dispatch]\n",
@@ -4706,6 +4788,18 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       imul_call(&e, op, op + 1, i);
       i++;
       continue;
+    }
+    if (defer_load(&e, op, i)) {
+      continue;
+    }
+    if (e.pending && op->op == ZX_OP_CALL) {
+      uint32_t member = 0;
+      for (uint32_t j = 2; j < op->count && !member; j++) {
+        member = member_target(calls, get_fact(&e, a[j]).text);
+      }
+      if (deferred_call(&e, op, member)) {
+        continue;
+      }
     }
     if (scalar_call(&e, op, i)) {
       continue;
@@ -4999,6 +5093,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   free(flow.entry);
   free(flow.storage);
   operands_dispose(&e.operands);
+  free(e.pending);
   free(facts);
   free(boxed);
   free(label);
@@ -5016,12 +5111,14 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
   if (!offsets || !sizing) {
     zx_error("out of memory");
   }
-  body_planned(sizing, f, id, heat, exported, calls, NULL, offsets, 1);
+  body_planned(sizing, f, id, heat, exported, calls, NULL, offsets, 1,
+               forwarded.reader);
   text = native_read_stream(sizing, &size);
   NativeRegions plan = native_regions(f, text, offsets, 0);
   free(text);
   free(offsets);
-  int result = body_planned(out, f, id, heat, exported, calls, &plan, NULL, 0);
+  int result =
+      body_planned(out, f, id, heat, exported, calls, &plan, NULL, 0, forwarded.reader);
   free(plan.end);
   forwarded_dispose(&forwarded);
   return result;
@@ -5242,6 +5339,30 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "ptr %arguments, i32 %n, i32 %runtime, ptr %rp, ptr %lp)\n"
         "  call void @zx_run_body(ptr %child, ptr %regs, ptr %words, ptr %arguments, "
         "i32 %n, ptr %body, ptr %rp, ptr %lp)\n  ret void\n}\n",
+        out);
+  /* The same for arguments that are already in place. */
+  fprintf(out, "define %s ", shared_linkage(calls));
+  fputs("void @zx_call_passed(ptr %ctx, ptr %d, ptr %callee, ptr %arguments, "
+        "i32 %n, i32 %runtime, ptr %body) noinline {\nentry:\n"
+        "  call void @zx_ir_poll(ptr %ctx)\n"
+        "  %same = call i32 @zx_closure_is(ptr %callee, i32 %runtime)\n"
+        "  %live = icmp ne i32 %same, 0\n"
+        "  br i1 %live, label %fast, label %slow, !prof !8\n"
+        "slow:\n  call void @zx_ir_call(ptr %ctx, ptr %d, ptr %callee, "
+        "ptr %arguments, i32 %n)\n  ret void\nfast:\n"
+        "  %size = load i32, ptr @zx_ir_context_size\n"
+        "  %child = alloca i8, i32 %size, align 16\n"
+        "  %result = alloca %Value, align 16\n"
+        "  %rp = alloca ptr\n  %lp = alloca ptr\n"
+        "  call void @zx_ir_direct_enter_value(ptr %ctx, ptr %child, ptr %callee, "
+        "ptr %arguments, i32 %n, i32 %runtime, ptr %rp, ptr %lp)\n"
+        "  %child_regs = load ptr, ptr %rp\n  %child_locals = load ptr, ptr %lp\n"
+        "  %slot = call i32 %body(ptr %child, ptr %child_regs, ptr %arguments, "
+        "ptr %child_locals, i32 %n)\n"
+        "  %returned = getelementptr %Value, ptr %child_regs, i32 %slot\n"
+        "  call void @zx_value_copy(ptr %result, ptr %returned)\n"
+        "  call void @zx_ir_direct_leave(ptr %child, ptr %result)\n"
+        "  call void @zx_value_copy(ptr %d, ptr %result)\n  ret void\n}\n",
         out);
   fprintf(out, "define %s ", shared_linkage(calls));
   fputs(

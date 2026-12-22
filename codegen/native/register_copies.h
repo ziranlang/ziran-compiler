@@ -10,6 +10,7 @@
 typedef struct {
   ZxFunction f;
   uint32_t *words;
+  uint32_t *reader; /* The one call that reads a constant, plus one, or 0. */
 } ForwardedCode;
 
 enum { OPERAND_READS = 1, OPERAND_WRITES = 2 };
@@ -262,11 +263,69 @@ static void copy_unused(const CopyFlow *flow, uint64_t *live,
   }
 }
 
+/* Loads that cannot be told from a load just before a later call. */
+static int copy_load(const ZxInstruction *op) {
+  return op->op == ZX_OP_STRING || op->op == ZX_OP_NUMBER || op->op == ZX_OP_GLOBAL_GET;
+}
+
+/* Find the constants and globals only one later call of their block reads. The
+ * call can name them itself, so no register has to carry them. READ holds each
+ * register's next reader while it is the only one. A call that may be fused with
+ * the builtin before it reads registers. */
+static void copy_constants(const CopyFlow *flow, uint64_t *live, uint32_t *read,
+                           uint32_t *reader) {
+  const ZxFunction *f = flow->f;
+  for (uint32_t end = f->length, pc; end; end = pc) {
+    copy_exit(flow, end, live);
+    memset(read, 0, f->registers * sizeof *read);
+    uint32_t effect = f->length; /* The next operation that may set a global. */
+    pc = end;
+    do {
+      const ZxInstruction *op = f->code + --pc;
+      const uint32_t *a = op->args;
+      if (op->op == ZX_OP_MOVE && a[0] == a[1]) {
+        continue;
+      }
+      if (copy_load(op) && a[0] < f->registers && read[a[0]] &&
+          (op->op != ZX_OP_GLOBAL_GET || effect >= read[a[0]] - 1)) {
+        reader[pc] = read[a[0]];
+      }
+      if (op->op == ZX_OP_CLEAR) {
+        memset(read + a[0], 0, a[1] * sizeof *read);
+      }
+      for (uint32_t k = 0; k < op->count; k++) {
+        if (copy_operand(op, k) == OPERAND_WRITES && a[k] < f->registers) {
+          read[a[k]] = 0;
+        }
+      }
+      for (uint32_t k = 0; k < op->count; k++) {
+        if (copy_operand(op, k) & OPERAND_READS && a[k] < f->registers) {
+          uint32_t seen = 0;
+          for (uint32_t j = 1; j < op->count; j++) {
+            seen += a[j] == a[k];
+          }
+          read[a[k]] = op->op == ZX_OP_CALL && seen == 1 &&
+                               (a[0] == a[k] || !copy_live(live, a[k])) &&
+                               !(pc && op[-1].op == ZX_OP_BUILTIN) &&
+                               !(pc > 1 && op[-2].op == ZX_OP_BUILTIN)
+                           ? pc + 1
+                           : 0;
+        }
+      }
+      if (!copy_load(op) && op->op != ZX_OP_MOVE && op->op != ZX_OP_LINE &&
+          op->op != ZX_OP_CAPTURE_GET && op->op != ZX_OP_BUILTIN) {
+        effect = pc;
+      }
+      copy_step(f, op, live);
+    } while (!flow->label[pc]);
+  }
+}
+
 static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *out) {
   if (!f->length || !f->registers) {
     return f;
   }
-  size_t words = 0, copies = 0;
+  size_t words = 0;
   uint32_t blocks = 1;
   unsigned char *label = calloc((size_t)f->length + 1, 1);
   uint32_t *block = calloc((size_t)f->length + 1, sizeof *block);
@@ -277,7 +336,6 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
   for (uint32_t i = 0; i < f->length; i++) {
     const ZxInstruction *op = f->code + i;
     words += op->count;
-    copies += op->op == ZX_OP_MOVE;
     if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
       uint32_t target = op->args[op->op == ZX_OP_BRANCH];
       if (target >= f->length) {
@@ -295,7 +353,7 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
     block[i] = blocks - 1;
   }
   uint32_t width = (f->registers + 63) / 64;
-  if (!copies || (size_t)blocks * width > (1u << 20)) {
+  if ((size_t)blocks * width > (1u << 20)) {
     free(label);
     free(block);
     return f;
@@ -308,8 +366,9 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
   uint32_t *source = malloc(f->registers * sizeof *source);
   unsigned char *constant = malloc(f->registers);
   unsigned char *releases = calloc(f->length, 1);
-  if (!out->f.code || !out->words || !entry || !live || !source || !constant ||
-      !releases) {
+  out->reader = calloc(f->length, sizeof *out->reader);
+  if (!out->f.code || !out->words || !out->reader || !entry || !live || !source ||
+      !constant || !releases) {
     zx_error("out of memory");
   }
   uint32_t *next = out->words;
@@ -327,6 +386,8 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
   copy_sources(&flow, source, constant, releases);
   copy_liveness(&flow, live);
   copy_unused(&flow, live, releases);
+  copy_liveness(&flow, live);
+  copy_constants(&flow, live, source, out->reader);
   free(label);
   free(block);
   free(entry);
@@ -340,5 +401,6 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
 static void forwarded_dispose(ForwardedCode *code) {
   free(code->f.code);
   free(code->words);
+  free(code->reader);
 }
 #endif
