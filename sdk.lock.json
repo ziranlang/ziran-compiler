@@ -1,6 +1,6 @@
 {
   "repository": "https://git.waozi.xyz/ziran/ziran.git",
-  "revision": "980bb29942856402b38138d1f5e9bd1e2fad5729",
+  "revision": "ee9a6bd55e6d817dd391e9c1b47fc16e7bc95064",
   "modules": {
     "bytes": "088119b7cfea01cd8d94c22e28276c6c62181f70",
     "crypto": "116a47f5c40fccab383102b158623a94950d6673",
@@ -20,6 +20,6 @@
   },
   "runtime": {
     "repository": "https://git.waozi.xyz/ziran/zx-runtime.git",
-    "revision": "6366790e6cdd65f9f2b81d3548e7e037e09582b9"
+    "revision": "7b1c4d35823d0a695b64cc1592c2173056bb9d9c"
   }
 }
