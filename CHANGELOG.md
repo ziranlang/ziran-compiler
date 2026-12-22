@@ -5,7 +5,7 @@
 - Patterns in the source can be translated while compiling, for the new `RegExp` module. The old way stays the default until it is complete.
 - Native Windows programs and ahead-of-time libraries no longer crash on imported constants and captured variables.
 - C calls to small number functions are up to five times faster in native code, calls through function pointers four times and `qsort` five times; errors name the function that failed.
-- Python programs with lists, classes or text methods start again, without the JavaScript function and wrapper methods. The `Symbol` function's own properties are linked only where a program reads them.
+- Python programs with lists, classes or text methods start again, without the JavaScript function and wrapper methods. The `Symbol` function's own properties are linked only where a program reads them, and untyped JavaScript that converts only texts and numbers links no `Object.prototype` methods.
 - Phone apps are smaller: native code calls predicted functions through one shared helper, drops register copies nothing reads, carries no unwind tables, leaves module start-up to the interpreter and keeps register and constant numbers in 16 bits.
 - Android apps with X25519 or device secrets link only the parts of OpenSSL that Ziran modules use, 2.8 MB less on arm64.
 - The linker names the number, string and array methods a program can reach. Operator rules and functions for other operands are linked only where they may be needed; tests such as `typeof x === "number"` count. A class can extend `Number`.

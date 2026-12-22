@@ -931,6 +931,12 @@ static void note_conversion(Function *f, Node *operand) {
   if (!f->module->prototype_ranges || !operand) {
     return;
   }
+  /* A number, text, boolean or nothing converts without these methods. The
+   * operand kinds follow the values of untyped code through its calls. */
+  if (ecmascript_operators(f->module) &&
+      !(expression_kinds(f->module, operand) & K_OTHER)) {
+    return;
+  }
   Type *type = frontend_infer(f->frontend, operand->scope, operand);
   if (may_be_object(type) || may_hold_object(type)) {
     demand_prototype(f, PROTOTYPE_OBJECT);
