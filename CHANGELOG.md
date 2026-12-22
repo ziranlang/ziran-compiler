@@ -3,8 +3,7 @@
 ## [Unreleased]
 
 - Array patterns read every value that is not known to be an array through its iterator and close it; generators accept patterns in declarations and `catch`.
-- Errors in C name the right line, also inside macros.
-- Native code reads and writes C memory directly in every function.
+- Errors in C name the right line, also inside macros; native functions read and write C memory directly.
 - TypeScript generators carry their iterator method, as in JavaScript; `Array.from`, `Array.fromAsync`, `Set`, `Map` and `Promise.all` take every iterable.
 - A misspelled name in `[package]`, such as `verison`, gets a warning with its line and the right name.
 - Windows programs get their icon, version and publisher from `[package]` in `ziran.toml`; no resource compiler is needed.
@@ -44,7 +43,7 @@
 - C programs and re-exports keep only used members, formatting, console writers and private string data; value literals avoid startup copies.
 - An image stores equal function signatures and resources once.
 - Private Lua imports, including captures without live reflection, drop unread exports while keeping initialization even with no members read; images carry only the Lua, JavaScript and console functions a program uses.
-- Direct Lua calls, constant reads, short functions and captured loops run faster in native code.
+- Direct Lua calls, constant reads, short functions and captured loops run faster; proven scalar integers need no formatter.
 - Package checkouts find imported dependencies and supply Android services through relative and symlinked links.
 - Lua gains `debug`, `xpcall`, `package` and fiber support through its module.
 - String and array lengths, comparisons and type checks compile to direct native reads.
