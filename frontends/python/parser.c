@@ -2849,13 +2849,14 @@ static void with_statement(Python *p, Tree *n, Tree *item) {
   with_statement(p, n, more(item));
   emit(p,
        "}catch($withError%u){$normal%u=false;const $saved%u=$errors.handled;"
-       "$errors.handled=$chain($withError%u);try{if(!$bool(%s$ctx%u.exit($pythonType($"
+       "$errors.handled=$withError%u=$chain($withError%u);"
+       "try{if(!$bool(%s$ctx%u.exit($pythonType($"
        "withError%u),"
        "$withError%u,$withError%u.__traceback__??null)))throw "
        "$withError%u;}catch($exitError%u){"
        "throw $chain($exitError%u);}finally{$errors.handled=$saved%u;}}"
        "finally{if($normal%u)%s$ctx%u.exit(null,null,null);}}",
-       id, id, id, id, wait, id, id, id, id, id, id, id, id, id, wait, id);
+       id, id, id, id, id, wait, id, id, id, id, id, id, id, id, id, wait, id);
 }
 
 /* The linked exception registry is shared by Python modules. Save its dynamic
@@ -2875,8 +2876,8 @@ static void try_statement(Python *p, Tree *n, unsigned id) {
   if (handlers) {
     emit(p,
          "$ok%u=true;}catch($error%u){const $saved%u=$errors.handled;"
-         "$errors.handled=$chain($error%u);try{",
-         id, id, id, id);
+         "$errors.handled=$error%u=$chain($error%u);try{",
+         id, id, id, id, id);
     if (star) {
       emit(p, "let $pending=$error%u.exceptions||[$error%u];", id, id);
     }

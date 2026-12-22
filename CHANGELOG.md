@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Python's `except RecursionError` and Java's `catch (StackOverflowError e)` catch a call that is too deep.
 - `import type * as name` imports the types of a module without loading it.
 - JSX compiles in a package folder without a `ziran.toml`.
 - JSX components in apps that import `AppRegistry` keep their own hooks and see their real parent context.
