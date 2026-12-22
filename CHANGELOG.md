@@ -5,6 +5,8 @@
 - `Iterator` and methods such as `map` and `take` on iterators come from `ziran/javascript`, linked only when a program uses them.
 - Python's `asyncio` has tasks, `gather`, `wait_for`, `timeout`, `TaskGroup`, `Lock`, `Event` and `Queue`, in CPython's order.
 - Python exception groups choose their class and show their size as in CPython.
+- Loops that only read and compute run faster in native code, and read what no turn changes only once.
+- A program links one copy of `ziran/host`, also when it is linked from outside the SDK.
 - Python's `except TypeError` and `except ValueError` catch errors of C modules and the runner.
 - Python `except Exception` catches errors thrown by packages.
 - Python floats reach every function, method and callback of a package as plain numbers.

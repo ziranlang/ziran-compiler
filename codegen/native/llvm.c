@@ -90,8 +90,9 @@ typedef struct {
   const ZxInstruction *line;
   uint32_t line_offset;
   uint32_t *operand_ops, operand_count, words;
-  int storage_path;
-  uint64_t path_cells; /* Captured variables a path keeps in registers. */
+  int storage_path, loop_path;
+  uint32_t operand_limit; /* Of a body that repeats instructions. */
+  uint64_t path_cells;    /* Captured variables a path keeps in registers. */
 } Emitter;
 
 static void address(FILE *out, uint32_t pc, const char *name, uint32_t reg) {
@@ -103,7 +104,8 @@ static void address(FILE *out, uint32_t pc, const char *name, uint32_t reg) {
  * definition to follow its uses, so directly lowered operations need no slots. */
 static uint32_t operands(Emitter *e, const ZxInstruction *op) {
   uint32_t offset = e->words;
-  if (e->operand_count >= e->f->length || op->count > INT32_MAX - offset) {
+  uint32_t limit = e->operand_limit ? e->operand_limit : e->f->length;
+  if (e->operand_count >= limit || op->count > INT32_MAX - offset) {
     zx_error("native operand limit");
   }
   e->operand_ops[e->operand_count++] = (uint32_t)(op - e->f->code);
@@ -354,7 +356,7 @@ static void flush_line(Emitter *e) {
   }
 }
 
-static int bound_path(const NativeCalls *calls, uint32_t id);
+static int bound_path(const NativeCalls *calls, uint32_t id, int loops);
 
 static void emit_operands(const Emitter *e) {
   if (!e->operand_count) {
@@ -362,12 +364,14 @@ static void emit_operands(const Emitter *e) {
   }
   /* A frameless path reads a table of its own: the body and the path can be
      emitted into different units. */
-  const char *table = e->storage_path ? "path_args" : "args";
+  const char *table = e->loop_path      ? "loop_args"
+                      : e->storage_path ? "path_args"
+                                        : "args";
   FILE *out = e->calls && e->calls->unit_bindings ? e->calls->unit_bindings : e->out;
   if (out != e->out) {
     fprintf(e->out, "@%s%u = external hidden constant [%u x i32]\n", table, e->id,
             e->words);
-    if (e->storage_path && bound_path(e->calls, e->id)) {
+    if (e->storage_path && bound_path(e->calls, e->id, e->loop_path)) {
       return;
     }
   }
@@ -2833,6 +2837,7 @@ static void unbox_value(Emitter *e, const ZxInstruction *op, uint32_t i) {
 }
 
 #include "storage_paths.h"
+#include "loop_paths.h"
 
 /* A direct edge or a proven module-slot call runs its capture-free target
  * through the frame fast path when the target carries a general-shape body:
@@ -4309,6 +4314,17 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     }
   }
   int regions = plan && plan->end;
+  unsigned char *loop = calloc((size_t)f->length + 1, 1);
+  if (!loop) {
+    zx_error("out of memory");
+  }
+  for (uint32_t i = 0; i < f->length; i++) {
+    const ZxInstruction *op = f->code + i;
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
+      uint32_t to = op->args[op->op == ZX_OP_BRANCH];
+      loop[to] |= to <= i;
+    }
+  }
   if (regions) {
     for (uint32_t i = 0; i < f->length; i = plan->end[i]) {
       label[i] = 1;
@@ -4404,6 +4420,9 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
         }
       } else {
         invalidate_all(&e);
+      }
+      if (loop[i]) {
+        run_loop(&e, boxed, i);
       }
     }
     terminated = 0;
@@ -4729,6 +4748,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       break;
     }
   }
+  free(loop);
   if (offsets) {
     offsets[f->length] = (size_t)ftell(out);
   }
