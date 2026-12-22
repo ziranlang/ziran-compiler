@@ -4370,8 +4370,14 @@ static void emit_helper(CModule *m, int helper, uint32_t index) {
   case HELPER_NUMBER: {
     static const unsigned char any[] = {255};
     helper_begin(&h, m, index, helper, 1, any);
-    uint32_t number = TEMP(&h.e, BUILTIN, ZX_BUILTIN_NUMBER);
-    EMIT(&h.e, RETURN, TEMP(&h.e, CALL, number, TEMP(&h.e, LOCAL_GET, 0)));
+    /* An integer of any size is no operand of plus: the runner says so. */
+    uint32_t value = TEMP(&h.e, LOCAL_GET, 0);
+    uint32_t kind = TEMP(&h.e, CALL, TEMP(&h.e, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
+    uint32_t integer = TEMP(&h.e, STRING, name_index(&h.e, "bigint"));
+    uint32_t other = EMIT(&h.e, BRANCH, TEMP(&h.e, ARITH, BIN_EQ, kind, integer), 0);
+    EMIT(&h.e, RETURN, TEMP(&h.e, UNARY, UNARY_POS, value));
+    patch(&h.e, other, 1, here(&h.e));
+    EMIT(&h.e, RETURN, TEMP(&h.e, CALL, TEMP(&h.e, BUILTIN, ZX_BUILTIN_NUMBER), value));
     break;
   }
   default:
