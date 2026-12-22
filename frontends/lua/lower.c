@@ -192,8 +192,9 @@ static uint32_t string(Emit *e, const char *text, size_t length) {
   /* Non-ASCII text needs the Lua byte string now; plain text converts when
      a module entry first needs its bytes. A long text is data, not a name:
      convert it once here instead of in every operation on it. */
-  return ascii && length <= 64 ? value
-                               : TEMP(e, CALL, entry(e, LUA_LIB_LITERAL), value);
+  return ascii && (length <= 64 || ((LuaModule *)e->module->lua)->scalar_output)
+             ? value
+             : TEMP(e, CALL, entry(e, LUA_LIB_LITERAL), value);
 }
 
 /* The source line of a byte offset, 1-based. */
@@ -477,11 +478,28 @@ static const LuaNode *last_argument(const LuaNode *n) {
   return last;
 }
 
+static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
+  if (node->scalar_kind == LUA_SCALAR_NUMBER) {
+    LuaModule *lua = e->module->lua;
+    uint32_t format = TEMP(e, GLOBAL_GET, (uint32_t)lua->number_format->index,
+                           (uint32_t)lua->number_text->slot);
+    return TEMP(e, CALL, format, value);
+  }
+  return value;
+}
+
 /* Lowers a call as a ziran/lua module entry call. The plain entries hand
    back the call's first result and the keep entries its whole pack; the
    module expands a trailing pack argument, so multi-value adjustments stay
    exact. */
 static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
+  if (((LuaModule *)e->module->lua)->scalar_output) {
+    /* The whole private chunk proves this is the unchanged one-argument
+     * print, receiving only an ASCII string or a number formatted by Lua. */
+    uint32_t text = scalar_text(e, n->list, expression(e, n->list));
+    TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_PRINT), text);
+    return nil(e);
+  }
   int keep = flags & ZX_LUA_KEEP;
   uint32_t callee = 0, object = 0;
   int found = 0;
@@ -778,6 +796,10 @@ static int numeric_expression(Emit *e, const LuaNode *n) {
   if (!n) {
     return 0;
   }
+  if (((LuaModule *)e->module->lua)->scalar_output &&
+      n->scalar_kind == LUA_SCALAR_NUMBER) {
+    return 1;
+  }
   switch (n->kind) {
   case LUA_NUMBER:
     return 1;
@@ -951,6 +973,12 @@ static uint32_t expression(Emit *e, LuaNode *n) {
     return table(e, n);
   case LUA_BINARY:
     if (n->op == LUA_OP_CONCAT) {
+      if (((LuaModule *)e->module->lua)->scalar_output) {
+        uint32_t a = expression(e, n->a), b = expression(e, n->b);
+        a = scalar_text(e, n->a, a);
+        b = scalar_text(e, n->b, b);
+        return TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_JOIN), a, b);
+      }
       Words operands = {0};
       concat_operands(e, n, &operands);
       Words all = {0};

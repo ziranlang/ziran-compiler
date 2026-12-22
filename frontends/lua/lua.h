@@ -110,6 +110,8 @@ enum {
 /* Binary operators beyond the shared arithmetic and comparison numbers. */
 enum { LUA_OP_CONCAT = 100 };
 
+enum { LUA_SCALAR_NUMBER = 1, LUA_SCALAR_STRING };
+
 /* a/b/c/d are kind-specific children; list is an owned child list linked
    through next. Index: a=object, b=key. Call: a=callee, list=arguments.
    Method: a=object, text=name, list=arguments. If: a=condition, b=then
@@ -119,6 +121,7 @@ enum { LUA_OP_CONCAT = 100 };
    Assign: a=targets, list=values. Block statements are lists in a. */
 struct LuaNode {
   int kind, op;
+  int scalar_kind; /* Whole private-chunk proof; ignored outside scalar_output. */
   size_t start;
   const char *text;
   size_t length;
@@ -270,6 +273,9 @@ typedef struct {
   Symbol *kept[LUA_BASE_LIMIT];
   size_t kept_count;
   int closed_environment, needs_string, needs_math, indexes;
+  int scalar_output;
+  SourceModule *number_format;
+  Symbol *number_text;
   /* The linked standard library families and their open exports. Runtime
      chunks link none: the program that loads them already opened all. */
   SourceModule *families[LUA_FAMILY_COUNT];

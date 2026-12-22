@@ -1,6 +1,7 @@
 /* Only the build-time frontend discovers files, packages and native Lua
  * globals. The parser and ZX emitter are also used by the Lua chunk loader. */
 #include "lua.h"
+#include "operations.h"
 #include "../../driver/packages/packages.h"
 #include "../../../platform/files.h"
 #include "../../../../modules/json/host.h"
@@ -351,6 +352,125 @@ static int indexes(const LuaNode *node) {
   return 0;
 }
 
+typedef struct ScalarLocal {
+  LuaVar *var;
+  int kind;
+  struct ScalarLocal *next;
+} ScalarLocal;
+
+/* A root containing only scalar local computations and calls to the original
+ * print has no way to expose its environment, change tostring/stdout or run
+ * a metamethod. Prove the whole chunk before removing any global machinery.
+ * Types are carried in source order, including local reassignments. */
+static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
+  if (!node) {
+    return 0;
+  }
+  int kind = 0;
+  switch (node->kind) {
+  case LUA_NUMBER:
+    kind = LUA_SCALAR_NUMBER;
+    break;
+  case LUA_STRING:
+    for (size_t i = 0; i < node->length; i++) {
+      if (!node->text[i] || (unsigned char)node->text[i] >= 128) {
+        return 0;
+      }
+    }
+    kind = LUA_SCALAR_STRING;
+    break;
+  case LUA_LOCAL:
+    if (node->var->captured) {
+      return 0;
+    }
+    for (ScalarLocal *local = locals; local; local = local->next) {
+      if (local->var == node->var) {
+        kind = local->kind;
+        break;
+      }
+    }
+    break;
+  case LUA_PAREN:
+    kind = scalar_expression(node->a, locals, numbers);
+    break;
+  case LUA_UNARY:
+    if (node->op == ZX_LUA_UNM &&
+        scalar_expression(node->a, locals, numbers) == LUA_SCALAR_NUMBER) {
+      kind = LUA_SCALAR_NUMBER;
+    }
+    break;
+  case LUA_BINARY: {
+    int left = scalar_expression(node->a, locals, numbers);
+    int right = scalar_expression(node->b, locals, numbers);
+    if (node->op == LUA_OP_CONCAT && left && right) {
+      *numbers |= left == LUA_SCALAR_NUMBER || right == LUA_SCALAR_NUMBER;
+      kind = LUA_SCALAR_STRING;
+    } else if (node->op <= ZX_LUA_DIV && left == LUA_SCALAR_NUMBER &&
+               right == LUA_SCALAR_NUMBER) {
+      kind = LUA_SCALAR_NUMBER;
+    }
+    break;
+  }
+  default:
+    break;
+  }
+  node->scalar_kind = kind;
+  return kind;
+}
+
+static int scalar_output(Frontend *f, LuaModule *lua, int *numbers) {
+  ScalarLocal *locals = NULL;
+  int prints = 0;
+  for (LuaNode *node = lua->chunk->body; node; node = node->next) {
+    if (node->kind == LUA_LOCAL_STATEMENT || node->kind == LUA_ASSIGN) {
+      if (!node->list || node->list->next) {
+        return 0;
+      }
+      LuaVar *var;
+      if (node->kind == LUA_LOCAL_STATEMENT) {
+        var = node->vars;
+        if (!var || var->next || var->captured) {
+          return 0;
+        }
+      } else {
+        if (!node->a || node->a->next || node->a->kind != LUA_LOCAL) {
+          return 0;
+        }
+        var = node->a->var;
+      }
+      int kind = scalar_expression(node->list, locals, numbers);
+      if (!kind) {
+        return 0;
+      }
+      ScalarLocal *local = locals;
+      while (local && local->var != var) {
+        local = local->next;
+      }
+      if (!local) {
+        local = source_alloc(&f->arena, sizeof *local);
+        *local = (ScalarLocal){var, kind, locals};
+        locals = local;
+      }
+      local->kind = kind;
+    } else if (node->kind == LUA_CALL_STATEMENT) {
+      LuaNode *call = node->a;
+      if (call->kind != LUA_CALL || call->a->kind != LUA_GLOBAL ||
+          strcmp(call->a->text, "print") || !call->list || call->list->next) {
+        return 0;
+      }
+      int kind = scalar_expression(call->list, locals, numbers);
+      if (!kind) {
+        return 0;
+      }
+      *numbers |= kind == LUA_SCALAR_NUMBER;
+      prints++;
+    } else {
+      return 0;
+    }
+  }
+  return prints != 0;
+}
+
 static int names_family(LuaModule *lua, size_t family) {
   if (lua->closed_environment && family == LUA_FAMILY_BASE) {
     return 0;
@@ -541,9 +661,27 @@ LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
   }
   lua->closed_environment =
       root && !lua->global_count && closed_body(lua->chunk->body, &lua->needs_string);
+  int scalar_numbers = 0;
+  lua->scalar_output = root && scalar_output(f, lua, &scalar_numbers);
+  if (lua->scalar_output) {
+    lua->closed_environment = 1;
+    lua->needs_string = 0;
+  }
   lua->indexes = indexes(lua->chunk->body);
   lua->needs_math = reaches_globals(lua) || global_index(lua, "math") >= 0;
   load_library(f, lua, m);
+  if (lua->scalar_output && scalar_numbers) {
+    const char *root_path =
+        f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
+    char *path = source_alloc(&f->arena, strlen(root_path) +
+                                             sizeof "/modules/lua/number_format.c");
+    sprintf(path, "%s/modules/lua/number_format.c", root_path);
+    lua->number_format = frontend_load_path(f, path, 1);
+    lua->number_text = frontend_find(lua->number_format->scope, "format", 0);
+    if (!lua->number_text) {
+      source_error(&m->source, 0, "the ziran/lua number formatter has no format entry");
+    }
+  }
   load_families(f, lua,
                 f->compiler_root && *f->compiler_root ? f->compiler_root
                                                       : getenv("ZIRAN_ROOT"));
