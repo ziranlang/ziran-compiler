@@ -181,6 +181,14 @@ static _Noreturn void fatal_diagnostic(Source *s, size_t at, int syntax,
   exit(1);
 }
 
+void source_warning(Source *s, size_t at, const char *message) {
+  if (s->arena && s->arena->trial && s->arena->trial_silent) {
+    return;
+  }
+  print_position(s, at);
+  fprintf(stderr, "warning: %s\n", message);
+}
+
 _Noreturn void source_error(Source *s, size_t at, const char *format, ...) {
   va_list args;
   va_start(args, format);

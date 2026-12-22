@@ -224,7 +224,7 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
   } else if (resolved && resolved->builtin == FRONTEND_ASYNC_DISPOSABLE_STACK) {
     m->needs_javascript_promise = m->needs_javascript_async_disposable = 1;
   } else if (resolved && resolved->builtin == FRONTEND_REGEXP) {
-    m->needs_javascript_regexp |= getenv("ZIRAN_REGEXP_MODULE") != NULL;
+    m->needs_javascript_regexp = 1;
     m->changes_regexp |=
         !parent || parent->kind != N_CALL || !(parent->flags & F_CONSTRUCT);
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Date")) {
@@ -1625,7 +1625,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   if (uses_promises(n)) {
     m->needs_javascript_promise = 1;
   }
-  m->needs_javascript_regexp |= n->kind == N_REGEXP && getenv("ZIRAN_REGEXP_MODULE");
+  m->needs_javascript_regexp |= n->kind == N_REGEXP;
   m->changes_regexp |= changes_regexp(n);
   m->changes_last_index |= changes_last_index(n);
   note_iterators(m, n);
@@ -1633,8 +1633,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   note_tables(m, n);
   unsigned kinds = converts_operand(m, n);
   m->needs_javascript_methods |= kinds & ~(unsigned)PATTERN_OPERANDS;
-  m->needs_javascript_regexp |=
-      (kinds & PATTERN_OPERANDS) && getenv("ZIRAN_REGEXP_MODULE");
+  m->needs_javascript_regexp |= (kinds & PATTERN_OPERANDS) != 0;
   if (names_view(n)) {
     m->needs_javascript_methods |= 1u << SOURCE_VIEW_METHOD;
     f->names_views = 1;

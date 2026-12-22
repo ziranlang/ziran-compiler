@@ -38,13 +38,11 @@ void __zxv_type_source(const char *declaration, ...);
 void __zxv_declared_public(void);
 #define zxv_declared_public __zxv_declared_public
 
-zx_value __zxv_regexp(zx_value source, zx_value flags);
 zx_value __zxv_new_map(zx_value entries);
 zx_value __zxv_new_set(zx_value iterable);
 zx_value __zxv_error(zx_value message);
 zx_value __zxv_type_error(zx_value message);
 zx_value __zxv_range_error(zx_value message);
-#define zxv_regexp __zxv_regexp
 #define zxv_new_map __zxv_new_map
 #define zxv_new_set __zxv_new_set
 #define zxv_error __zxv_error

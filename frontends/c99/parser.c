@@ -1129,6 +1129,8 @@ static CExpr *postfix_expression(C99 *c) {
         }
         const char *name = source_text(&c->frontend->arena, path->text, path->length);
         call->import = frontend_import(c->frontend, c->module, name);
+        c->module->needs_javascript_regexp |=
+            !strcmp(name, "ziran/javascript/regexp.c");
       }
       e = call;
       continue;

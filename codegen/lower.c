@@ -609,14 +609,15 @@ int frontend_console_json(SourceModule *m) {
 /* console.log, info or debug whose arguments print by themselves: one line of
  * them separated by spaces. The result is undefined. */
 static uint32_t console_line(Function *f, Node *call) {
-  uint32_t line = 0;
+  /* The order that print has in the other languages, for the same bytes. */
+  uint32_t print = TEMP(f, BUILTIN, ZX_BUILTIN_PRINT), line = 0;
   for (Node *item = call->items; item; item = item->next) {
     uint32_t text = console_text(f, item);
     line = item == call->items
                ? text
                : TEMP(f, ARITH, 0, TEMP(f, ARITH, 0, line, string(f, " ")), text);
   }
-  TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PRINT), call->items ? line : string(f, ""));
+  TEMP(f, CALL, print, call->items ? line : string(f, ""));
   return undefined(f);
 }
 
@@ -831,7 +832,11 @@ static void install_methods(Function *f, int kind, SourceModule *library) {
   } else {
     operand = TEMP(f, BUILTIN, ZX_BUILTIN_NUMBER);
   }
-  TEMP(f, CALL, installer, operand);
+  if (kind == SOURCE_TEXT_METHOD) {
+    TEMP(f, CALL, installer, operand, TEMP(f, BUILTIN, ZX_BUILTIN_STATE_NAME));
+  } else {
+    TEMP(f, CALL, installer, operand);
+  }
   install->end = output(f)->length;
   demand_range(f, *install, UINT32_MAX);
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
@@ -907,7 +912,7 @@ static int regexp_type(Type *type) {
 
 /* A method that makes a RegExp from its operand unless that already is one. */
 static void note_pattern(Function *f, const char *name, Node *operand) {
-  if (f->module->javascript_regexp &&
+  if (f->module->javascript_regexp && !python_module(f->module) &&
       (!name || !strcmp(name, "match") || !strcmp(name, "matchAll") ||
        !strcmp(name, "search")) &&
       !(operand && regexp_type(frontend_infer(f->frontend, operand->scope, operand)))) {
@@ -1041,7 +1046,9 @@ static void note_member(Function *f, Node *member) {
   if (key && (key->kind == TYPE_SYMBOL || frontend_kind(key) == ZX_NUMBER)) {
     return;
   }
-  if (frontend_kind(owner) >= TYPE_ANY || regexp_type(owner)) {
+  /* Python indexes its own values, never a RegExp object. */
+  if (!python_module(f->module) &&
+      (frontend_kind(owner) >= TYPE_ANY || regexp_type(owner))) {
     f->frontend->regexp_parts |= REGEXP_ALL & ~REGEXP_OBJECTS;
   }
   for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
@@ -1073,7 +1080,7 @@ static void demand_prototype(Function *f, int which) {
   }
 }
 
-static int python_module(const SourceModule *module) {
+int python_module(const SourceModule *module) {
   const char *extension = strrchr(module->source.path, '.');
   return extension && !strcmp(extension, ".py");
 }
@@ -3534,6 +3541,11 @@ static uint32_t regexp_state(Function *f, Node *n, double *given) {
     return undefined(f);
   }
   *given = literal.shape;
+  if (literal.uncertain) {
+    source_warning(n->source, n->start,
+                   "this pattern repeats a group that prefers to match nothing. It can "
+                   "end earlier here than in other JavaScript engines");
+  }
   uint32_t module = f->module->index;
   uint32_t slot = regexp_slot(f, n);
   uint32_t cached = TEMP(f, GLOBAL_GET, module, slot);
@@ -3595,8 +3607,12 @@ static double regexp_form(Function *f, Node *n, int *plain) {
   return literal.shape;
 }
 
-/* The SDK's own modules never replace a method of RegExp objects. */
+/* The SDK's own modules never replace a method of RegExp objects. Nor does a module
+ * that only has types, which gets no number. */
 static int sdk_module(Function *f, const SourceModule *module) {
+  if (module->index < 0) {
+    return 1;
+  }
   static const char scheme[] = "package://ziran/";
   const ZxProgram *p = &f->frontend->runtime->program;
   const ZxHeap *id = p->strings[p->modules[module->index].id].heap;
@@ -3606,6 +3622,71 @@ static int sdk_module(Function *f, const SourceModule *module) {
     i++;
   }
   return i == sizeof scheme - 1;
+}
+
+/* N as one string, when it is that or a sum of strings. */
+static Node *constant_text(Function *f, Node *n) {
+  if (n->kind != N_BINARY || strcmp(n->text, "+")) {
+    return n->kind == N_STRING ? n : NULL;
+  }
+  Node *left = constant_text(f, n->a), *right = left ? constant_text(f, n->b) : NULL;
+  if (!right) {
+    return NULL;
+  }
+  char *text = source_alloc(&f->frontend->arena,
+                            left->text_length + right->text_length + (size_t)1);
+  memcpy(text, left->text, left->text_length);
+  memcpy(text + left->text_length, right->text, right->text_length);
+  Node *sum = source_node(n->source, N_STRING, n->start);
+  sum->text = text;
+  sum->text_length = left->text_length + right->text_length;
+  sum->scope = n->scope;
+  return sum;
+}
+
+/* Turns new RegExp("text", "flags") into the literal of the same pattern, which
+ * needs no translator in the program. An invalid one stays and throws. */
+static void regexp_constant(Function *f, Node *n) {
+  if (n->kind != N_CALL || !(n->flags & F_CONSTRUCT) || !n->items ||
+      frontend_builtin(n->a) != FRONTEND_REGEXP) {
+    return;
+  }
+  Node *pattern = constant_text(f, n->items), *flags = n->items->next;
+  if (!pattern || !pattern->text_length ||
+      (flags && (flags->kind != N_STRING || flags->next))) {
+    return;
+  }
+  Frontend *frontend = f->frontend;
+  uint32_t source = frontend_string(frontend, pattern->text, pattern->text_length);
+  uint32_t letters = flags ? frontend_string(frontend, flags->text, flags->text_length)
+                           : frontend_string(frontend, "", 0);
+  ZxHeap *text = frontend->runtime->program.strings[source].heap;
+  ZxHeap *modes = frontend->runtime->program.strings[letters].heap;
+  for (size_t i = 0; i < text->length; i++) {
+    /* The source of the object would show these escaped. */
+    if (text->text[i] == '/' || text->text[i] == '\n' || text->text[i] == '\r' ||
+        text->text[i] == 0x2028 || text->text[i] == 0x2029) {
+      return;
+    }
+  }
+  RegExpLiteral literal;
+  regexp_translate(text->text, text->length, modes->text, modes->length, &literal);
+  if (*literal.error) {
+    return;
+  }
+  regexp_free(&literal);
+  if (!flags) {
+    flags = source_node(n->source, N_STRING, n->start);
+    flags->text = "";
+    flags->scope = n->scope;
+  }
+  n->kind = N_REGEXP;
+  n->flags &= ~F_CONSTRUCT;
+  n->text = pattern->text;
+  n->text_length = pattern->text_length;
+  n->a = flags;
+  n->items = NULL;
+  n->direct_ready = 0;
 }
 
 /* The literal that N is, or that a constant of this module holds. */
@@ -3621,6 +3702,7 @@ static Node *regexp_value(Function *f, Node *n) {
     }
     n = frontend_reference(declared->b);
   }
+  regexp_constant(f, n);
   return n->kind == N_REGEXP ? n : NULL;
 }
 
@@ -3882,20 +3964,13 @@ static uint32_t expression(Function *f, Node *n) {
     return member_read(f, n, date_constructor(f));
   }
   if (built == FRONTEND_REGEXP) {
-    if (!f->module->javascript_regexp) {
-      return TEMP(f, BUILTIN, ZX_BUILTIN_REGEXP);
-    }
     return TEMP(f, CALL, regexp_export(f, "getRegExp"));
   }
   if (built == FRONTEND_REGEXP_ESCAPE) {
-    if (!f->module->javascript_regexp) {
-      return TEMP(f, BUILTIN, ZX_BUILTIN_REGEXP_ESCAPE);
-    }
     return member_read(f, n, expression(f, n->a));
   }
   if (built == ZX_BUILTIN_PROTOTYPE &&
-      (!strcmp(n->a->text, "Date") ||
-       (f->module->javascript_regexp && frontend_builtin(n->a) == FRONTEND_REGEXP))) {
+      (!strcmp(n->a->text, "Date") || frontend_builtin(n->a) == FRONTEND_REGEXP)) {
     return TEMP(f, GET, expression(f, n->a), string(f, "prototype"));
   }
   if (built == ZX_BUILTIN_WELL_KNOWN_SYMBOL) {
@@ -3953,24 +4028,16 @@ static uint32_t expression(Function *f, Node *n) {
     free(chain.jumps.data);
     return chain.out;
   }
+  regexp_constant(f, n);
   switch (n->kind) {
   case N_UNDEFINED:
     return undefined(f);
   case N_NUMBER:
     return number(f, n->module_reference ? n->module_reference->index : n->number);
   case N_REGEXP: {
-    if (f->module->javascript_regexp) {
-      double shape;
-      uint32_t state = regexp_state(f, n, &shape);
-      return TEMP(f, CALL, regexp_export(f, "literalRegExp"), state);
-    }
-    uint32_t make = TEMP(f, BUILTIN, ZX_BUILTIN_REGEXP);
-    uint32_t pattern =
-        TEMP(f, STRING, frontend_string(f->frontend, n->text, n->text_length));
-    uint32_t flags = expression(f, n->a);
-    uint32_t values = TEMP(f, ARRAY, pattern, flags);
-    uint32_t construct = TEMP(f, BUILTIN, ZX_BUILTIN_CONSTRUCT);
-    return TEMP(f, CALL, construct, make, values, make);
+    double shape;
+    uint32_t state = regexp_state(f, n, &shape);
+    return TEMP(f, CALL, regexp_export(f, "literalRegExp"), state);
   }
   case N_BIGINT: {
     uint32_t fn = TEMP(f, BUILTIN, ZX_BUILTIN_BIGINT);
@@ -4370,7 +4437,7 @@ static uint32_t expression(Function *f, Node *n) {
     }
     if (!(n->flags & F_CONSTRUCT) &&
         (id == FRONTEND_DATE_PARSE || id == FRONTEND_DATE_UTC ||
-         (id == FRONTEND_REGEXP_ESCAPE && f->module->javascript_regexp))) {
+         id == FRONTEND_REGEXP_ESCAPE)) {
       return call_member(f, n, expression(f, n->a->a), NULL);
     }
     note_method(f, n);
@@ -4383,8 +4450,7 @@ static uint32_t expression(Function *f, Node *n) {
     /* JavaScript new must check the evaluated target, including known builtins.
      * DOMParser uses a host factory. */
     int construct_builtin = (js_construct && id >= 0 && id != ZX_BUILTIN_DOM_PARSER) ||
-                            id == FRONTEND_DATE ||
-                            (id == FRONTEND_REGEXP && f->module->javascript_regexp);
+                            id == FRONTEND_DATE || id == FRONTEND_REGEXP;
     /* Temporal and Intl constructors require [[Construct]] in typed code too,
      * even when the constructor is reached through a local alias. */
     Type *ctor = (n->flags & F_CONSTRUCT) && id < 0
@@ -4403,8 +4469,7 @@ static uint32_t expression(Function *f, Node *n) {
       note_table_source(f, n, id);
       /* Read a replaceable static method before the argument list. A getter
        * or replacement constructor must be observed exactly once. */
-      int direct_class = id == FRONTEND_DATE ||
-                         (id == FRONTEND_REGEXP && f->module->javascript_regexp);
+      int direct_class = id == FRONTEND_DATE || id == FRONTEND_REGEXP;
       uint32_t target =
           id == FRONTEND_DATE ? date_export(f, "newDate")
           : direct_class      ? regexp_export(f, "newRegExp")
@@ -4566,8 +4631,7 @@ static uint32_t expression(Function *f, Node *n) {
         uint32_t expected = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
         uint32_t proto = TEMP(f, CALL, get, value);
         uint32_t target =
-            id == FRONTEND_DATE ||
-                    (id == FRONTEND_REGEXP && f->module->javascript_regexp)
+            id == FRONTEND_DATE || id == FRONTEND_REGEXP
                 ? TEMP(f, GET, expression(f, n->b), string(f, "prototype"))
                 : TEMP(f, CALL, expected, string(f, n->b->text));
         return TEMP(f, ARITH, 6, proto, target);

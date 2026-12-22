@@ -16,7 +16,8 @@ typedef struct {
   uint16_t *pattern, *names;
   size_t length, name_count, group_count, parent_count, engine_groups;
   double shape;
-  int options; /* Of PATTERN_COMPILE. */
+  int options;   /* Of PATTERN_COMPILE. */
+  int uncertain; /* Whether some texts can match otherwise than in ECMAScript. */
   RegExpName *name;
   uint32_t *groups, *parents; /* From 1, or no count when they say nothing. */
 } RegExpLiteral;

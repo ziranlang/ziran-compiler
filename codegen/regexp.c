@@ -86,6 +86,7 @@ void regexp_translate(const uint16_t *source, size_t length, const uint16_t *fla
   }
   out->shape = mode + (rx.leading ? LEADING_BIT : 0) + (double)rx.total * COUNT_BIT;
   out->options = RX_OPTIONS(mode);
+  out->uncertain = rx.uncertain;
   out->group_count = rx_renumbered(&rx) ? rx.total : 0;
   out->parent_count = rx_nested(&rx) ? rx.engine : 0;
   out->engine_groups = rx.engine;

@@ -113,6 +113,8 @@ int frontend_javascript(SourceModule *);
 void frontend_check(Frontend *, SourceModule *);
 unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);
+/* Whether MODULE is Python, whose own runtime reflects on Python values only. */
+int python_module(const SourceModule *module);
 void frontend_declare_type_parameters(Frontend *, Scope *, Node *);
 Type *frontend_type(Frontend *, Scope *, Node *);
 Node *frontend_copy_type_syntax(Arena *, Node *);

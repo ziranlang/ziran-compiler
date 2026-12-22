@@ -567,8 +567,15 @@ static void regexp_demands(Link *link, int library) {
   }
   link->regexp_strings =
       source_alloc(&f->arena, p->string_count * sizeof *link->regexp_strings);
+  /* Python's own runtime never asks a pattern for its class. */
+  int python = 1;
+  for (SourceModule *source = f->modules; source; source = source->next) {
+    python &= !source->javascript_regexp || python_module(source);
+  }
   for (size_t i = 0; i < REGEXP_NAMES; i++) {
-    link->regexp_strings[names[i]] = (uint16_t)regexp_names[i].parts;
+    unsigned parts = regexp_names[i].parts;
+    link->regexp_strings[names[i]] =
+        (uint16_t)(python && parts & REGEXP_CONSTRUCTOR ? 0 : parts);
   }
   const ZxModule *module = &p->modules[link->regexp];
   link->regexp_slots =
@@ -588,8 +595,9 @@ static void regexp_demands(Link *link, int library) {
     }
   }
   for (SourceModule *source = f->modules; source; source = source->next) {
-    link->regexp_parts |=
-        source->reflects_prototypes ? REGEXP_ALL & ~REGEXP_OBJECTS : 0;
+    link->regexp_parts |= source->reflects_prototypes && !python_module(source)
+                              ? REGEXP_ALL & ~REGEXP_OBJECTS
+                              : 0;
   }
 }
 

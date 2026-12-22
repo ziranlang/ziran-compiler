@@ -55,6 +55,8 @@ void source_range_diagnostic(Source *, size_t, size_t, const char *, ...);
 _Noreturn void source_syntax_error(Source *, size_t, const char *, ...);
 void source_finish_diagnostics(Arena *);
 _Noreturn void source_error(Source *, size_t, const char *, ...);
+/* Reports a doubt about valid source text and goes on. */
+void source_warning(Source *, size_t, const char *);
 
 /* Files that a project declares as numbers are numbered from here, clear of the
  * small numbers a packager hands out. modules/react counts from it too. */

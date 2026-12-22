@@ -1294,7 +1294,6 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"protect", 1},
                     {"handle_call", 2},
                     {"promise_info", 1},
-                    {"regexp", 2},
                     {"new_map", 1},
                     {"new_set", 1},
                     {"error", 1},
@@ -1566,14 +1565,10 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_JSX_BINDING), &args);
   } else if (!strcmp(op, "to_string") || !strcmp(op, "keys")) {
     result = call_closure(e, TEMP(e, BUILTIN, !strcmp(op, "keys") ? 21 : 2), &args);
-  } else if (!strcmp(op, "regexp") || !strcmp(op, "new_map") ||
-             !strcmp(op, "new_set")) {
-    int regex = !strcmp(op, "regexp");
-    unsigned id = regex                    ? ZX_BUILTIN_REGEXP
-                  : !strcmp(op, "new_map") ? ZX_BUILTIN_MAP
-                                           : ZX_BUILTIN_SET;
+  } else if (!strcmp(op, "new_map") || !strcmp(op, "new_set")) {
+    unsigned id = !strcmp(op, "new_map") ? ZX_BUILTIN_MAP : ZX_BUILTIN_SET;
     uint32_t constructor = TEMP(e, BUILTIN, id);
-    uint32_t parameters = regex ? TEMP(e, ARRAY, a, b) : TEMP(e, ARRAY, a);
+    uint32_t parameters = TEMP(e, ARRAY, a);
     uint32_t construct = TEMP(e, BUILTIN, ZX_BUILTIN_CONSTRUCT);
     result = TEMP(e, CALL, construct, constructor, parameters, constructor);
   } else if (!strcmp(op, "error") || !strcmp(op, "type_error") ||
