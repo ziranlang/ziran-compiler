@@ -453,7 +453,8 @@ static int indexes(const LuaNode *node) {
 
 typedef struct ScalarLocal {
   LuaVar *var;
-  int kind;
+  int kind, known;
+  double number;
   struct ScalarLocal *next;
 } ScalarLocal;
 
@@ -466,9 +467,11 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
     return 0;
   }
   int kind = 0;
+  node->scalar_known = 0;
   switch (node->kind) {
   case LUA_NUMBER:
     kind = LUA_SCALAR_NUMBER;
+    node->scalar_known = 1;
     break;
   case LUA_STRING:
     for (size_t i = 0; i < node->length; i++) {
@@ -485,28 +488,58 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
     for (ScalarLocal *local = locals; local; local = local->next) {
       if (local->var == node->var) {
         kind = local->kind;
+        node->scalar_known = local->known;
+        node->number = local->number;
         break;
       }
     }
     break;
   case LUA_PAREN:
     kind = scalar_expression(node->a, locals, numbers);
+    node->scalar_known = node->a->scalar_known;
+    node->number = node->a->number;
     break;
   case LUA_UNARY:
     if (node->op == ZX_LUA_UNM &&
         scalar_expression(node->a, locals, numbers) == LUA_SCALAR_NUMBER) {
       kind = LUA_SCALAR_NUMBER;
+      node->scalar_known = node->a->scalar_known;
+      node->number = -node->a->number;
     }
     break;
   case LUA_BINARY: {
     int left = scalar_expression(node->a, locals, numbers);
     int right = scalar_expression(node->b, locals, numbers);
     if (node->op == LUA_OP_CONCAT && left && right) {
-      *numbers |= left == LUA_SCALAR_NUMBER || right == LUA_SCALAR_NUMBER;
+      *numbers |= (left == LUA_SCALAR_NUMBER && !lua_scalar_integer(node->a)) ||
+                  (right == LUA_SCALAR_NUMBER && !lua_scalar_integer(node->b));
       kind = LUA_SCALAR_STRING;
     } else if (node->op <= ZX_LUA_DIV && left == LUA_SCALAR_NUMBER &&
                right == LUA_SCALAR_NUMBER) {
       kind = LUA_SCALAR_NUMBER;
+      node->scalar_known = node->a->scalar_known && node->b->scalar_known &&
+                           (node->op != ZX_LUA_DIV || node->b->number != 0.0);
+      if (node->scalar_known) {
+        /* Round each operation to binary64, as the runtime does. A zero
+         * divisor stays dynamic rather than raising a host FP exception. */
+        double a = node->a->number, b = node->b->number;
+        volatile double value;
+        switch (node->op) {
+        case ZX_LUA_ADD:
+          value = a + b;
+          break;
+        case ZX_LUA_SUB:
+          value = a - b;
+          break;
+        case ZX_LUA_MUL:
+          value = a * b;
+          break;
+        default:
+          value = a / b;
+          break;
+        }
+        node->number = value;
+      }
     }
     break;
   }
@@ -547,10 +580,12 @@ static int scalar_output(Frontend *f, LuaModule *lua, int *numbers) {
       }
       if (!local) {
         local = source_alloc(&f->arena, sizeof *local);
-        *local = (ScalarLocal){var, kind, locals};
+        *local = (ScalarLocal){.var = var, .next = locals};
         locals = local;
       }
       local->kind = kind;
+      local->known = node->list->scalar_known;
+      local->number = node->list->number;
     } else if (node->kind == LUA_CALL_STATEMENT) {
       LuaNode *call = node->a;
       if (call->kind != LUA_CALL || call->a->kind != LUA_GLOBAL ||
@@ -561,7 +596,7 @@ static int scalar_output(Frontend *f, LuaModule *lua, int *numbers) {
       if (!kind) {
         return 0;
       }
-      *numbers |= kind == LUA_SCALAR_NUMBER;
+      *numbers |= kind == LUA_SCALAR_NUMBER && !lua_scalar_integer(call->list);
       prints++;
     } else {
       return 0;

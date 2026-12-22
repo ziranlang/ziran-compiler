@@ -465,6 +465,16 @@ int __zxv_boxed_is(zx_value value, double kind);
 zx_value __zxv_boxed_value(zx_value object);
 zx_value __zxv_key_description(zx_value key);
 zx_value __zxv_digits(zx_value integer, double radix);
+/* A pattern in PCRE2's default syntax over code units, or the reason as a
+ * string. OPTIONS: 1 ignores case, 2 matches code points, 4 lets a back
+ * reference to an unset group match the empty string, 8 allows a group set
+ * only in an earlier repetition to be left unset. pattern_match gives a
+ * start and an end offset per group, -1 for an unset one, or null; its
+ * OPTIONS: 1 matches at START only, 2 searches from 0 and leaves START to
+ * callout 2. ZX_BUILTIN_PATTERN_MATCH describes the callouts. */
+zx_value __zxv_pattern_compile(zx_value text, double options);
+zx_value __zxv_pattern_match(zx_value pattern, zx_value text, double start,
+                             double options);
 /* A delegating object: every object operation calls METHODS[operation] (in
  * ZX_OPERATION order) as method(STATE, operands...). KIND bit 1 makes it
  * callable and bit 2 constructible. exotic_state gives STATE, or undefined
@@ -520,6 +530,8 @@ zx_value __zxv_table_changes(zx_value table);
 #define zxv_boxed_value __zxv_boxed_value
 #define zxv_key_description __zxv_key_description
 #define zxv_digits __zxv_digits
+#define zxv_pattern_compile __zxv_pattern_compile
+#define zxv_pattern_match __zxv_pattern_match
 #define zxv_exotic_new __zxv_exotic_new
 #define zxv_exotic_state __zxv_exotic_state
 #define zxv_exotic_revoke __zxv_exotic_revoke

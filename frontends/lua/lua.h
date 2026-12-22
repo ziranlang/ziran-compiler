@@ -121,7 +121,8 @@ enum { LUA_SCALAR_NUMBER = 1, LUA_SCALAR_STRING };
    Assign: a=targets, list=values. Block statements are lists in a. */
 struct LuaNode {
   int kind, op;
-  int scalar_kind; /* Whole private-chunk proof; ignored outside scalar_output. */
+  int scalar_kind;  /* Whole private-chunk proof; ignored outside scalar_output. */
+  int scalar_known; /* number holds the value proven in source order. */
   size_t start;
   const char *text;
   size_t length;
@@ -132,6 +133,14 @@ struct LuaNode {
   int upvalue;
   SourceModule *module;
 };
+
+/* Lua's %.14g uses plain exact digits for integers strictly inside this range.
+ * The range test precedes conversion, excluding infinities and NaNs too. */
+static inline int lua_scalar_integer(const LuaNode *node) {
+  return node->scalar_kind == LUA_SCALAR_NUMBER && node->scalar_known &&
+         node->number > -1e14 && node->number < 1e14 &&
+         node->number == (double)(int64_t)node->number;
+}
 
 struct LuaVar {
   const char *name;

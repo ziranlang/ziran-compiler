@@ -492,6 +492,14 @@ static const LuaNode *last_argument(const LuaNode *n) {
 
 static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
   if (node->scalar_kind == LUA_SCALAR_NUMBER) {
+    if (lua_scalar_integer(node)) {
+      char text[32];
+      int length = snprintf(text, sizeof text, "%.0f", node->number);
+      if (length < 0 || (size_t)length >= sizeof text) {
+        zx_error("invalid constant integer text");
+      }
+      return string(e, text, (size_t)length);
+    }
     LuaModule *lua = e->module->lua;
     uint32_t format = TEMP(e, GLOBAL_GET, (uint32_t)lua->number_format->index,
                            (uint32_t)lua->number_text->slot);
