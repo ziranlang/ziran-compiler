@@ -13,7 +13,8 @@ UNITS = (
 )
 GUEST_SOURCES = ()
 EXPORTS = (
-    "compiler_parse_type", "frontend_jsx_alias", "frontend_jsx_form_event",
+    "compiler_parse_type", "frontend_jsx_alias", "frontend_jsx_components",
+    "frontend_jsx_form_event",
     "frontend_jsx_runtime", "frontend_jsx_text_control", "frontend_library_type",
     "lex_identifier_part", "lex_identifier_point", "lex_next", "parse_append",
     "parse_assertion_type", "parse_assignment_operator", "parse_binding_name",
