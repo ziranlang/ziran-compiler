@@ -145,6 +145,18 @@ static int chain_optional(Node *n) {
   return 0;
 }
 
+/* Whether VALUE is null or undefined, by identity: no language's rules for
+ * equality take part. */
+static uint32_t is_nothing(Function *f, uint32_t value) {
+  uint32_t null = TEMP(f, NULL), result = TEMP(f, BINARY, 6, value, null);
+  uint32_t other = EMIT(f, BRANCH, result, 0), end = EMIT(f, JUMP, 0);
+  output(f)->code[other].args[1] = output(f)->length;
+  uint32_t absent = undefined(f);
+  EMIT(f, MOVE, result, TEMP(f, BINARY, 6, value, absent));
+  output(f)->code[end].args[0] = output(f)->length;
+  return result;
+}
+
 typedef struct {
   uint32_t out;
   Words jumps;
@@ -213,7 +225,7 @@ static uint32_t super_base(Function *f, Node *member) {
   uint32_t home = expression(f, member->c);
   uint32_t prototype = TEMP(f, BUILTIN, ZX_BUILTIN_GET_PROTOTYPE_OF);
   uint32_t base = TEMP(f, CALL, prototype, home);
-  uint32_t missing = TEMP(f, BINARY, binary_id("=="), base, TEMP(f, NULL));
+  uint32_t missing = is_nothing(f, base);
   uint32_t present = EMIT(f, BRANCH, missing, 0);
   uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
   EMIT(f, THROW, TEMP(f, CALL, error, string(f, "super base is null")));
@@ -471,7 +483,7 @@ static uint32_t chain_expr(Function *f, Node *n, Chain *chain) {
     uint32_t key = n->kind == N_GET ? string(f, n->text) : expression(f, n->b);
     /* Box primitives for property deletion. Object(null) and Object(undefined)
      * allocate a fresh object, so keep those invalid bases for the TypeError. */
-    uint32_t present = TEMP(f, BINARY, 20, base, TEMP(f, NULL));
+    uint32_t present = TEMP(f, UNARY, 0, is_nothing(f, base));
     uint32_t skip = EMIT(f, BRANCH, present, 0);
     uint32_t box = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT);
     EMIT(f, MOVE, base, TEMP(f, CALL, box, base));
@@ -1382,7 +1394,7 @@ static void pattern_close(Function *f, uint32_t record) {
   uint32_t exhausted = EMIT(f, BRANCH, iterator, 0);
   EMIT(f, SET, record, slot, undefined(f));
   uint32_t close = TEMP(f, GET, iterator, string(f, "return"));
-  uint32_t present = TEMP(f, BINARY, binary_id("!="), close, TEMP(f, NULL));
+  uint32_t present = TEMP(f, UNARY, 0, is_nothing(f, close));
   uint32_t skip = EMIT(f, BRANCH, present, 0);
   iterator_call(f, iterator, close, 0);
   output(f)->code[skip].args[1] = output(f)->length;
@@ -3173,7 +3185,7 @@ static uint32_t expression(Function *f, Node *n) {
         uint32_t symbol = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
         uint32_t key = TEMP(f, CALL, symbol, string(f, "hasInstance"));
         uint32_t test = TEMP(f, GET, constructor, key);
-        uint32_t missing = TEMP(f, BINARY, binary_id("=="), test, TEMP(f, NULL));
+        uint32_t missing = is_nothing(f, test);
         uint32_t present = EMIT(f, BRANCH, missing, 0);
         uint32_t kind =
             TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), constructor);
@@ -3645,7 +3657,7 @@ static uint32_t iterator_close(Function *f, Node *n, Symbol *iter) {
   start(&child, f->frontend, f->module, f, "<iterator close>", n->start);
   uint32_t iterator = read_symbol(&child, iter, n);
   uint32_t close = TEMP(&child, GET, iterator, string(&child, "return"));
-  uint32_t present = TEMP(&child, BINARY, binary_id("!="), close, TEMP(&child, NULL));
+  uint32_t present = TEMP(&child, UNARY, 0, is_nothing(&child, close));
   uint32_t skip = EMIT(&child, BRANCH, present, 0);
   iterator_step(&child, n, iterator, close);
   output(&child)->code[skip].args[1] = output(&child)->length;
@@ -3850,7 +3862,7 @@ static void statement(Function *f, Node *n, int global) {
         uint32_t symbol = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
         uint32_t key = TEMP(f, CALL, symbol, string(f, "asyncIterator"));
         uint32_t method = TEMP(f, GET, collection, key);
-        uint32_t missing = TEMP(f, BINARY, binary_id("=="), method, TEMP(f, NULL));
+        uint32_t missing = is_nothing(f, method);
         sync = source_alloc(&f->frontend->arena, sizeof *sync);
         EMIT(f, LOCAL_NEW, local(f, sync), missing);
         uint32_t async = EMIT(f, BRANCH, missing, 0);
