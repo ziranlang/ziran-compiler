@@ -545,6 +545,63 @@ static void trace(Link *link, int library) {
   } while (pending || cursor < link->end);
 }
 
+/* Tentatively remove private record fields before tracing slot demand. If
+ * reachable reflection observes locals or captures, restore the full records
+ * and trace the added loads. A dead reflection helper is not an observer. */
+static void private_records(Link *link, int restore) {
+  Arena *arena = &link->frontend->arena;
+  for (SourceModule *source = link->frontend->modules; source; source = source->next) {
+    for (SourcePrivateRecord *record = source->private_records; record;
+         record = record->next) {
+      ZxFunction *fn = &link->program->functions[record->function];
+      ZxInstruction *object = &fn->code[record->object];
+      if (object->op != ZX_OP_OBJECT) {
+        zx_error("invalid compiler private record");
+      }
+      if (!link->omitted[record->function]) {
+        link->omitted[record->function] = source_alloc(arena, fn->length);
+      }
+      unsigned char *omitted = link->omitted[record->function];
+      uint32_t count = 1;
+      for (uint32_t i = 0; i < record->count; i++) {
+        if (!record->used[i]) {
+          omitted[record->loads[i]] = restore ? 0 : 2;
+          if (!restore) {
+            continue;
+          }
+          if (link->live[record->function]) {
+            trace_op(link, fn->code[record->loads[i]]);
+          }
+        }
+        object->args[count++] = record->arguments[1 + i * 2];
+        object->args[count++] = record->arguments[2 + i * 2];
+      }
+      object->count = count;
+    }
+  }
+}
+
+static int observes_private_records(const Link *link) {
+  const ZxProgram *p = link->program;
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    if (!link->live[i]) {
+      continue;
+    }
+    const ZxFunction *fn = &p->functions[i];
+    for (uint32_t j = 0; j < fn->length; j++) {
+      const ZxInstruction *op = &fn->code[j];
+      if ((!link->omitted[i] || !link->omitted[i][j]) && op->op == ZX_OP_BUILTIN &&
+          (op->args[1] == ZX_BUILTIN_FRAME_LOCAL ||
+           op->args[1] == ZX_BUILTIN_SET_FRAME_LOCAL ||
+           op->args[1] == ZX_BUILTIN_CAPTURE ||
+           op->args[1] == ZX_BUILTIN_SET_CAPTURE)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 static void trim_init(Arena *arena, ZxFunction *fn, const unsigned char *pairs) {
   uint32_t *pc = source_alloc(arena, fn->length * sizeof *pc);
   uint32_t n = 0;
@@ -1202,6 +1259,14 @@ void frontend_link(Frontend *f, int flags) {
       m->dirty = 1;
     }
   }
+  /* An exported closure may be inspected by a later image. */
+  if (!library) {
+    private_records(&link, 0);
+  }
   trace(&link, library && !external);
+  if (!library && observes_private_records(&link)) {
+    private_records(&link, 1);
+    trace(&link, library && !external);
+  }
   compact(&link, library && !external);
 }
