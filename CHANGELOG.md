@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Python `except Exception` catches errors thrown by packages.
 - Python floats reach every function, method and callback of a package as plain numbers.
 - Page scripts without `type="module"` can use `console`, `Math`, `JSON` and `Object` again.
 - Editor previews of Lua programs no longer reuse the page engine of another program.
