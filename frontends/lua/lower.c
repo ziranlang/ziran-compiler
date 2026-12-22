@@ -1799,7 +1799,7 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
       uint32_t open = TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
                            (uint32_t)lua->family_opens[k]->slot);
       TEMP(&e, CALL, open, e.environment, provided);
-      if (lua->family_install[k]) {
+      if (lua->family_install[k] && lua->family_count[k]) {
         uint32_t install = TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
                                 (uint32_t)lua->family_install[k]->slot);
         for (size_t n = 0; n < lua->family_count[k]; n++) {
