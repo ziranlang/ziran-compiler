@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Python: a task that awaits a promise of another language can be cancelled.
 - `Temporal` comes from `ziran/javascript/temporal`.
 - `Date` comes from `ziran/javascript/date`; `Date.now()` alone needs no module.
 - Native code stores equal argument lists once per function.

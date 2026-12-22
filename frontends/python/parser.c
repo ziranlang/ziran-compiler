@@ -49,7 +49,8 @@ typedef struct Python {
   struct AsyncName *async_names;
   /* The function being written returns its value in a box. */
   int boxed;
-  int async_entry, asyncio_sync, uses_tk, uses_namespace, uses_builtins;
+  int async_entry, asyncio_sync, awaits_cancellable, uses_tk, uses_namespace,
+      uses_builtins;
   /* The module imports or names a way to run code that could redirect
      standard output or rebind print. */
   int redirects;
@@ -2343,9 +2344,14 @@ static void expr(Python *p, Tree *n) {
   } else if (is(n, "Lambda")) {
     define(p, n, 0);
   } else if (is(n, "Await") || is(n, "Yield") || is(n, "YieldFrom")) {
-    emit(p, is(n, "Await") ? "(await " : is(n, "Yield") ? "(yield " : "(yield* ");
+    int cancellable = is(n, "Await") && p->async_entry;
+    p->awaits_cancellable |= cancellable;
+    emit(p, cancellable      ? "(await $cancellable("
+            : is(n, "Await") ? "(await "
+            : is(n, "Yield") ? "(yield "
+                             : "(yield* ");
     expr(p, value);
-    emit(p, ")");
+    emit(p, cancellable ? "))" : ")");
   } else if (is(n, "JoinedStr")) {
     emit(p, "[ ");
     list(p, field(n, "values"));
@@ -4081,6 +4087,13 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
     for (Binding *b = module.bindings; b; b = b->next) {
       emit(p, "export {$v_%s as %s};\n", b->name, b->name);
     }
+  }
+  if (p->awaits_cancellable) {
+    const char *root =
+        p->compiler_root && *p->compiler_root ? p->compiler_root : getenv("ZIRAN_ROOT");
+    emit(p->imports,
+         "import {cancellable as $cancellable} from '%s/modules/python/asyncio.c';\n",
+         root);
   }
   size_t helpers = link_intrinsics(p, entry_start);
   p->generated->text = p->buffer;
