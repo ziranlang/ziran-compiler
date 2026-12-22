@@ -127,7 +127,7 @@ typedef struct {
   CStatic *statics, *statics_tail;
   size_t static_bytes;
   int in_static_data; /* pre-scanning an object's static initializer */
-  uint32_t slots; /* one static slot plus helpers plus functions */
+  uint32_t slots;     /* one static slot plus helpers plus functions */
   uint32_t shared_module;
   int nonlocal_jumps;
   CFn *exit_handlers;
@@ -4156,6 +4156,13 @@ static uint32_t typed_functions(C99 *c, uint32_t first) {
  * inline functions; lowering every one of them would decode, compile and
  * allocate an initializer closure for code no body calls, in each image that
  * carries the unit. The walk mirrors prescan_expr and prescan_stmt. */
+enum { WRITE_PRINTF, WRITE_PUTS, WRITE_PUTCHAR, WRITE_COUNT };
+
+enum { PIECE_BYTE, PIECE_TEXT, PIECE_UNSIGNED, PIECE_INT, PIECE_COUNT };
+
+/* Beyond this many pieces one shared formatter makes the smaller image. */
+enum { PRINT_PIECES = 48 };
+
 typedef struct {
   C99 *c;
   CFn **pending;
@@ -4163,6 +4170,22 @@ typedef struct {
   CVar *printf_var;
   CFn *plain, *format;
   int plain_calls;
+
+  /* The SDK's console writers, each with a form that needs no FILE. A direct
+     call waits until every other use of the stdout object has been seen. */
+  struct {
+    CVar *var;
+    CFn *direct;
+    int called;
+  } writers[3];
+
+  CVar *output;
+  CFn *at_exit, *exit_handlers;
+  /* printf statements with a plain format, a matching argument for each
+     conversion and an unused result. */
+  CStmt **prints;
+  size_t print_count, print_capacity, print_pieces;
+  CVar *pieces[PIECE_COUNT];
 } Reach;
 
 static void reach_stmt(Reach *r, CStmt *s);
@@ -4212,6 +4235,205 @@ static int plain_format(CExpr *arg) {
   return 1;
 }
 
+static void reach_expr(Reach *r, CExpr *e);
+
+/* Evaluating the expression can neither print, exit nor change an object. */
+static int quiet_expr(const CExpr *e) {
+  if (!e) {
+    return 1;
+  }
+  switch (e->kind) {
+  case CX_INT:
+  case CX_FLOAT:
+  case CX_STRING:
+  case CX_NAME:
+  case CX_SIZEOF_TYPE:
+  case CX_ALIGNOF_TYPE:
+    return 1;
+  case CX_MEMBER:
+  case CX_CAST:
+    return quiet_expr(e->a);
+  case CX_INDEX:
+  case CX_BINARY:
+  case CX_LOGICAL:
+  case CX_CONDITIONAL:
+    return quiet_expr(e->a) && quiet_expr(e->b) && quiet_expr(e->c);
+  default:
+    return 0;
+  }
+}
+
+/* Records a printf statement that can print its pieces one after another. */
+static int reach_print(Reach *r, CStmt *s) {
+  CExpr *call = s->expr;
+  if (!call || call->kind != CX_CALL || call->a->kind != CX_NAME ||
+      (CVar *)call->a->cast != r->printf_var || !call->args ||
+      !plain_format(call->args)) {
+    return 0;
+  }
+  size_t length, pieces = 0;
+  const char *fmt = constant_ascii(call->args, &length);
+  CExpr *arg = call->args->next;
+  for (size_t i = 0; i < length; i++) {
+    if (fmt[i] != '%' || fmt[++i] == '%') {
+      pieces += !i || fmt[i - 1] == '%';
+      continue;
+    }
+    if (!arg || (fmt[i] == 's'
+                     ? arg->type->kind != C_POINTER
+                     : !c99_is_integer(arg->type) || c99_is_wide_integer(arg->type))) {
+      return 0;
+    }
+    arg = arg->next;
+    pieces++;
+  }
+  if (r->print_count == r->print_capacity) {
+    r->print_capacity = r->print_capacity ? r->print_capacity * 2 : 16;
+    r->prints = resize_array(r->prints, r->print_capacity, sizeof *r->prints);
+  }
+  r->prints[r->print_count++] = s;
+  r->print_pieces += pieces;
+  for (arg = call->args; arg; arg = arg->next) {
+    reach_expr(r, arg);
+  }
+  return 1;
+}
+
+static CExpr *print_node(Reach *r, const CExpr *at, int kind, CType *type) {
+  CExpr *e = source_alloc(&r->c->frontend->arena, sizeof *e);
+  *e = (CExpr){.kind = kind, .type = type, .line = at->line, .file = at->file};
+  return e;
+}
+
+static CExpr *print_integer(Reach *r, const CExpr *at, CType *type, unsigned value) {
+  CExpr *e = print_node(r, at, CX_INT, type);
+  e->integer = value;
+  return e;
+}
+
+/* Appends a call of one piece with an argument for each parameter. */
+static CStmt **print_piece(Reach *r, CStmt **tail, const CStmt *s, int piece,
+                           CExpr *value, unsigned base, int letter) {
+  CVar *var = r->pieces[piece];
+  CType *type = var->type;
+  CExpr *name = print_node(r, s->expr, CX_NAME, type);
+  name->text = var->name;
+  name->cast = (CType *)var;
+  CExpr *call = print_node(r, s->expr, CX_CALL, type->base);
+  call->a = name;
+  if (value->type != type->params[0] && value->kind != CX_STRING) {
+    CExpr *cast = print_node(r, value, CX_CAST, type->params[0]);
+    cast->cast = type->params[0];
+    cast->a = value;
+    value = cast;
+  }
+  value->next = NULL;
+  call->args = value;
+  if (piece == PIECE_UNSIGNED) {
+    value->next = print_integer(r, s->expr, type->params[1], base);
+    value->next->next = print_integer(r, s->expr, type->params[2], (unsigned)letter);
+  }
+  reach_function(r, var->function);
+  CStmt *next = source_alloc(&r->c->frontend->arena, sizeof *next);
+  *next = (CStmt){.kind = CS_EXPR, .expr = call, .line = s->line, .file = s->file};
+  *tail = next;
+  return &next->next;
+}
+
+/* Turns the statement into a block. C evaluates every argument before printf
+ * prints, so arguments that can have an effect are kept in locals first. */
+static void expand_print(Reach *r, CStmt *s) {
+  Arena *arena = &r->c->frontend->arena;
+  CExpr *call = s->expr, *args = call->args->next;
+  size_t length;
+  const char *fmt = constant_ascii(call->args, &length);
+  CStmt *list = NULL, **tail = &list;
+  int quiet = 1;
+  for (CExpr *arg = args; arg; arg = arg->next) {
+    quiet = quiet && quiet_expr(arg);
+  }
+  if (!quiet && (args->next || fmt[0] != '%' || fmt[1] == '%')) {
+    CExpr **link = &args;
+    for (CExpr *arg = args, *next; arg; arg = next) {
+      next = arg->next;
+      CVar *var = source_alloc(arena, sizeof *var);
+      *var = (CVar){.name = "",
+                    .type = arg->type,
+                    .init = arg,
+                    .slot = -1,
+                    .defined = 1,
+                    .line = arg->line,
+                    .file = arg->file,
+                    .unit = r->c};
+      CStmt *entry = source_alloc(arena, sizeof *entry);
+      *entry = (CStmt){
+          .kind = CS_DECL, .expr = (CExpr *)var, .line = s->line, .file = s->file};
+      CStmt *decl = source_alloc(arena, sizeof *decl);
+      *decl = *entry;
+      decl->expr = NULL;
+      decl->list = entry;
+      *tail = decl;
+      tail = &decl->next;
+      CExpr *name = print_node(r, arg, CX_NAME, arg->type);
+      name->text = var->name;
+      name->cast = (CType *)var;
+      *link = name;
+      link = &name->next;
+      arg->next = NULL;
+    }
+  }
+  char *text = source_alloc(arena, length + 1);
+  size_t used = 0;
+  for (size_t i = 0; i <= length; i++) {
+    int conversion = i < length && fmt[i] == '%' ? fmt[++i] : 0;
+    if (i < length && (!conversion || conversion == '%')) {
+      text[used++] = fmt[i];
+      continue;
+    }
+    if (used == 1) {
+      tail = print_piece(
+          r, tail, s, PIECE_BYTE,
+          print_integer(r, call, c99_int_type(C_INT), (unsigned char)text[0]), 0, 0);
+    } else if (used) {
+      CExpr *literal =
+          print_node(r, call, CX_STRING, r->pieces[PIECE_TEXT]->type->params[0]);
+      char *copy = source_alloc(arena, used + 1);
+      memcpy(copy, text, used);
+      copy[used] = 0;
+      literal->text = copy;
+      literal->length = used;
+      tail = print_piece(r, tail, s, PIECE_TEXT, literal, 0, 0);
+    }
+    used = 0;
+    if (conversion) {
+      CExpr *arg = args;
+      args = args->next;
+      int piece = conversion == 's'                        ? PIECE_TEXT
+                  : conversion == 'c'                      ? PIECE_BYTE
+                  : conversion == 'd' || conversion == 'i' ? PIECE_INT
+                                                           : PIECE_UNSIGNED;
+      unsigned base = conversion == 'o' ? 8 : (conversion | 32) == 'x' ? 16 : 10;
+      int letter = conversion == 'X' ? 'A' : conversion == 'x' ? 'a' : 0;
+      tail = print_piece(r, tail, s, piece, arg, base, letter);
+    }
+  }
+  s->kind = CS_BLOCK;
+  s->expr = NULL;
+  s->list = list;
+}
+
+/* A file-scope static object needs storage and its initial value only when a
+ * reachable body or initial value names it. */
+static void reach_object(Reach *r, CVar *var) {
+  while (var && !var->reached) {
+    var->reached = 1;
+    if (var->is_global || var->storage) {
+      reach_expr(r, var->init);
+    }
+    var = var->definition;
+  }
+}
+
 static void reach_expr(Reach *r, CExpr *e) {
   if (!e) {
     return;
@@ -4225,8 +4447,14 @@ static void reach_expr(Reach *r, CExpr *e) {
     }
     /* Direct calls use the typed body. Defer only known plain printf calls
      * until all function-pointer and formatter uses have been seen. */
+    int writer = 0;
+    while (writer < WRITE_COUNT && var != r->writers[writer].var) {
+      writer++;
+    }
     if (var == r->printf_var && e->args && plain_format(e->args)) {
       r->plain_calls = 1;
+    } else if (writer == WRITE_PUTS || writer == WRITE_PUTCHAR) {
+      r->writers[writer].called = 1;
     } else {
       reach_function(r, named_function(r->c, var));
     }
@@ -4244,6 +4472,8 @@ static void reach_expr(Reach *r, CExpr *e) {
         fn->needs_closure = 1;
         reach_function(r, fn);
       }
+    } else {
+      reach_object(r, var);
     }
     return;
   }
@@ -4297,6 +4527,10 @@ static void reach_stmt(Reach *r, CStmt *s) {
     }
     break;
   case CS_EXPR:
+    if (!reach_print(r, s)) {
+      reach_expr(r, s->expr);
+    }
+    break;
   case CS_RETURN:
     reach_expr(r, s->expr);
     break;
@@ -4326,6 +4560,12 @@ static void reach_stmt(Reach *r, CStmt *s) {
   }
 }
 
+static void reach_pending(Reach *r) {
+  while (r->count) {
+    reach_stmt(r, r->pending[--r->count]->body);
+  }
+}
+
 /* Roots: external functions, the module initializer, main, the runtime hooks
    the lowering finds by name and every file-scope initializer. An unreached
    function is dropped as if never defined: no ID, slot, closure or body. */
@@ -4333,7 +4573,15 @@ static void drop_unreachable(C99 *c) {
   Reach r = {.c = c};
   const char *root = c->frontend->compiler_root;
   size_t root_len = strlen(root);
+  static const char *const writers[] = {"printf", "puts", "putchar"};
+  static const char *const direct[] = {"__c_printf_direct", "__c_puts_direct",
+                                       "__c_putchar_direct"};
+  static const char *const pieces[] = {"__c_putchar_direct", "__c_print_text",
+                                       "__c_print_unsigned", "__c_print_int"};
   for (CVar *var = c->file_scope->vars; var; var = var->next) {
+    if (!strcmp(var->name, "__c_stdout")) {
+      r.output = var;
+    }
     CFn *fn = var->function;
     if (!fn || !fn->is_static || !fn->defined || strncmp(fn->file, root, root_len)) {
       continue;
@@ -4345,6 +4593,24 @@ static void drop_unreachable(C99 *c) {
       } else if (!strcmp(fn->name, "__c_printf_plain")) {
         r.plain = fn;
       }
+      for (int i = 0; i < WRITE_COUNT; i++) {
+        if (!strcmp(fn->name, writers[i])) {
+          r.writers[i].var = var;
+        } else if (!strcmp(fn->name, direct[i])) {
+          r.writers[i].direct = fn;
+        }
+      }
+      for (int i = 0; i < PIECE_COUNT; i++) {
+        if (!strcmp(fn->name, pieces[i])) {
+          r.pieces[i] = var;
+        }
+      }
+    } else if (!strcmp(path, "/src/compiler/frontends/c99/include/stdlib.h")) {
+      if (!strcmp(fn->name, "atexit")) {
+        r.at_exit = fn;
+      } else if (!strcmp(fn->name, "__c_run_exit_handlers")) {
+        r.exit_handlers = fn;
+      }
     } else if (!strcmp(fn->name, "__print") &&
                !strcmp(path, "/src/compiler/frontends/c99/include/__format.h")) {
       r.format = fn;
@@ -4355,19 +4621,47 @@ static void drop_unreachable(C99 *c) {
   }
   for (CFn *fn = c->functions; fn; fn = fn->next) {
     if (!fn->is_static || fn == c->initializer || !strcmp(fn->name, "main") ||
-        !strcmp(fn->name, "__c_run_exit_handlers") ||
         !strcmp(fn->name, "__zxv_c_setjmp")) {
       fn->needs_closure = fn != c->initializer;
       reach_function(&r, fn);
     }
   }
   for (CVar *var = c->file_scope->vars; var; var = var->next) {
-    if (var->type->kind != C_FUNCTION) {
-      reach_expr(&r, var->init);
+    if (var->type->kind != C_FUNCTION && var->storage != 1) {
+      reach_object(&r, var);
     }
   }
-  while (r.count) {
-    reach_stmt(&r, r.pending[--r.count]->body);
+  reach_pending(&r);
+  /* Only a unit that can register a handler has any to run. */
+  if (r.at_exit && r.exit_handlers && r.at_exit->reached) {
+    r.exit_handlers->needs_closure = 1;
+    reach_function(&r, r.exit_handlers);
+    reach_pending(&r);
+  }
+  /* A unit that formats some other way already carries the stream. */
+  int stream = !r.output || r.output->reached || !r.format || r.format->reached;
+  if (!stream && !r.plain_calls && r.print_pieces <= PRINT_PIECES) {
+    for (size_t i = 0; i < r.print_count; i++) {
+      expand_print(&r, r.prints[i]);
+    }
+  } else if (r.print_count) {
+    r.plain_calls = 1;
+  }
+  free(r.prints);
+  r.writers[WRITE_PRINTF].called = !stream && r.plain_calls;
+  r.plain_calls = stream && r.plain_calls;
+  reach_pending(&r);
+  for (int i = 0; i < WRITE_COUNT; i++) {
+    if (r.writers[i].called) {
+      r.writers[i].called = 0;
+      if (!stream) {
+        r.writers[i].var->function = r.writers[i].direct;
+      }
+      reach_function(&r, r.writers[i].var->function);
+      reach_pending(&r);
+      /* One writer can call another. */
+      i = -1;
+    }
   }
   if (r.plain_calls && !r.printf_var->function->reached) {
     /* Keep one formatter per unit. An escaped printf was already reached. */
@@ -4375,9 +4669,7 @@ static void drop_unreachable(C99 *c) {
       r.printf_var->function = r.plain;
     }
     reach_function(&r, r.printf_var->function);
-    while (r.count) {
-      reach_stmt(&r, r.pending[--r.count]->body);
-    }
+    reach_pending(&r);
   }
   free(r.pending);
   for (CFn *fn = c->functions; fn; fn = fn->next) {
@@ -4391,7 +4683,8 @@ void c99_prepare(C99 *c) {
   ZxProgram *p = &c->frontend->runtime->program;
   drop_unreachable(c);
   for (CVar *var = c->file_scope->vars; var; var = var->next) {
-    if (var->type->kind == C_FUNCTION || (var->storage != 1 && var->storage != 2)) {
+    if (var->type->kind == C_FUNCTION || (var->storage != 1 && var->storage != 2) ||
+        (var->storage == 1 && !var->reached)) {
       continue;
     }
     if (var->storage == 2) {
@@ -4454,7 +4747,8 @@ void c99_lower(C99 *c) {
     }
     C99 *parsed = unit->c99;
     for (CVar *v = parsed->file_scope->vars; v; v = v->next) {
-      if (!strcmp(v->name, "__c_run_exit_handlers") && v->function) {
+      if (!strcmp(v->name, "__c_run_exit_handlers") && v->function &&
+          v->function->defined && v->function->needs_closure) {
         mod->exit_handlers = v->function;
       }
       if (!strcmp(v->name, "__zxv_c_setjmp")) {

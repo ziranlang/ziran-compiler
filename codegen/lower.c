@@ -1992,6 +1992,8 @@ static uint32_t jsx(Function *f, Node *n) {
   int preserve = frontend_jsx_runtime(f->frontend) != NULL;
   int fragment = !tag_name[0];
   int intrinsic = !n->b && (fragment || (n->text[0] >= 'a' && n->text[0] <= 'z'));
+  /* A component tag that makes an element takes its children as they are. */
+  int element = preserve || (!intrinsic && frontend_jsx_components(f->frontend));
   int svg = !strncmp(tag_name, "svg:", 4);
   if (svg) {
     tag_name += 4;
@@ -2012,7 +2014,7 @@ static uint32_t jsx(Function *f, Node *n) {
     }
   }
   int object_op = spreads ? ZX_OP_SPREAD_OBJECT : ZX_OP_OBJECT;
-  if (!preserve && spreads && !intrinsic && !n->a) {
+  if (!element && spreads && !intrinsic && !n->a) {
     /* Explicit children take precedence. Without nested content the spread
      * may itself supply children, so initialize the default first. */
     push(&props, TEMP(f, BOOLEAN, 0));
@@ -2116,9 +2118,9 @@ static uint32_t jsx(Function *f, Node *n) {
   }
   for (Node *c = n->a; c; c = c->next) {
     Node *item = c->kind == N_JSX_EXPR ? c->a : c;
-    uint32_t value = (n->flags & F_THUNK)                 ? thunk(f, item)
-                     : !preserve && c->kind == N_JSX_EXPR ? jsx_binding(f, item)
-                                                          : expression(f, item);
+    uint32_t value = (n->flags & F_THUNK)                ? thunk(f, item)
+                     : !element && c->kind == N_JSX_EXPR ? jsx_binding(f, item)
+                                                         : expression(f, item);
     push(&children, value);
   }
   uint32_t kids = temporary(f, ZX_OP_ARRAY, children.data, children.count);
@@ -2127,7 +2129,7 @@ static uint32_t jsx(Function *f, Node *n) {
     return kids;
   }
   uint32_t result;
-  if (preserve) {
+  if (element) {
     /* Store components as values. The renderer owns child evaluation, keys,
      * lifetimes and event delivery, including JSX kept in an inactive branch. */
     uint32_t tag = intrinsic ? string(f, tag_name)
@@ -3312,6 +3314,20 @@ static void patch_loop(Function *f, Loop *loop, uint32_t step) {
   f->loop = loop->parent;
 }
 
+/* What the import of a binary file yields: the resource, its URL or its number. */
+static uint32_t resource_value(Function *f, Node *n, uint32_t index) {
+  uint32_t value = TEMP(f, RESOURCE, index);
+  if (n->flags & F_IMPORT_URL) {
+    return TEMP(f, GET, value, string(f, "url"));
+  }
+  if (n->flags & F_IMPORT_ASSET) {
+    return TEMP(f, BINARY, binary_id("+"),
+                TEMP(f, GET, value, string(f, "__ziranResource")),
+                number(f, ZX_ASSET_NUMBER));
+  }
+  return value;
+}
+
 static void resource_import(Function *f, Node *n) {
   /* An embedded HTML stylesheet has a literal body in place of a path. */
   if (n->b) {
@@ -3340,10 +3356,7 @@ static void resource_import(Function *f, Node *n) {
   if (asset) {
     if (!css) {
       uint32_t value =
-          resource ? TEMP(f, RESOURCE, asset->index) : TEMP(f, STRING, asset->index);
-      if (n->flags & F_IMPORT_URL) {
-        value = TEMP(f, GET, value, string(f, "url"));
-      }
+          resource ? resource_value(f, n, asset->index) : TEMP(f, STRING, asset->index);
       write_symbol(f, n->items->a->symbol, value, n);
     }
     return;
@@ -3374,10 +3387,7 @@ static void resource_import(Function *f, Node *n) {
     p->resources[index] =
         (ZxResource){.mime = strdup(mime), .bytes = bytes, .length = size};
     asset->index = index;
-    value = TEMP(f, RESOURCE, index);
-    if (n->flags & F_IMPORT_URL) {
-      value = TEMP(f, GET, value, string(f, "url"));
-    }
+    value = resource_value(f, n, index);
   } else {
     uint32_t index = frontend_string(f->frontend, (const char *)bytes, size);
     free(bytes);

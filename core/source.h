@@ -52,6 +52,10 @@ _Noreturn void source_syntax_error(Source *, size_t, const char *, ...);
 void source_finish_diagnostics(Arena *);
 _Noreturn void source_error(Source *, size_t, const char *, ...);
 
+/* Files that a project declares as numbers are numbered from here, clear of the
+ * small numbers a packager hands out. modules/react counts from it too. */
+#define ZX_ASSET_NUMBER 1073741824
+
 /* The private name of a JSON module whose members an import names. */
 #define JSON_MODULE "[[Json"
 
@@ -238,7 +242,9 @@ enum {
   F_IMPORT_TEXT = 1 << 24,
   F_IMPORT_URL = 1 << 25,
   /* N_IMPORT the compiler adds for a library, which no source line wrote. */
-  F_IMPORT_LIBRARY = 1 << 26
+  F_IMPORT_LIBRARY = 1 << 26,
+  /* The project declares the file as a number: import its asset number. */
+  F_IMPORT_ASSET = 1 << 20
 };
 
 /* Lists use next. a/b/c/d are kind-specific children; items is an owned list.
@@ -454,6 +460,7 @@ struct Frontend {
   Scope *builtins, *library;
   Type *bigint;
   Symbol *jsx_renderer;
+  int jsx_components; /* 0 unresolved, 1 elements, -1 direct calls */
   int jsx_resolved;
   int lua_bridge_scheduled;
   int exclude_dom; /* Explicit TypeScript library list without DOM. */

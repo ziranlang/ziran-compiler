@@ -5,6 +5,10 @@
 - Python `except Exception` catches errors thrown by packages.
 - Python floats reach every function, method and callback of a package as plain numbers.
 - Page scripts without `type="module"` can use `console`, `Math`, `JSON` and `Object` again.
+- JSX components in apps that import `AppRegistry` keep their own hooks and see their real parent context.
+- C modules can name public types `Namespace.Member` or `default` and declare Promise results.
+- A sound, image or font that a `*.d.ts` file declares as a number is imported as a number, as in React Native.
+- TypeScript narrows inside optional calls and matches computed constant keys to properties.
 - Native apps are smaller: large functions compile in far fewer pieces.
 - Editor previews of Lua programs no longer reuse the page engine of another program.
 - Python `map`, `zip`, `enumerate`, `pow` and `round` follow CPython for every argument.
@@ -31,6 +35,7 @@
 - TypeScript accepts several different writes to one element of an untyped value.
 - Regular expressions and JSX text parse correctly in nested expressions.
 - C99 static data initializes in declaration order before deferred expressions.
+- C programs carry only the formatting code, static data and console writers they use.
 - The C99, Java, Lua, Python and TypeScript frontends build as separate packages.
 - Identical resources in an image are stored once.
 - Cache cleanup no longer blocks running builds.

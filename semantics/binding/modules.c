@@ -564,6 +564,87 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
   return path;
 }
 
+static int pattern_matches(const char *pattern, const char *name) {
+  const char *star = strchr(pattern, '*');
+  if (!star) {
+    return !strcmp(pattern, name);
+  }
+  size_t before = star - pattern, after = strlen(star + 1), length = strlen(name);
+  return length >= before + after && !strncmp(pattern, name, before) &&
+         !strcmp(name + length - after, star + 1);
+}
+
+/* Whether a `declare module` block for NAME in FILE exports a number. */
+static int declares_number(Frontend *f, const char *file, const char *name) {
+  Source source = {.path = file, .arena = &f->arena};
+  source.text = frontend_read_source(f, file, &source.length);
+  Lexer l = {.source = &source};
+  lex_next(&l);
+  while (l.token.kind != TOK_END) {
+    if (!token_take(&l, "declare") || !token_take(&l, "module") ||
+        l.token.kind != TOK_STRING) {
+      lex_next(&l);
+      continue;
+    }
+    int matches = pattern_matches(l.token.text, name);
+    lex_next(&l);
+    if (!token_take(&l, "{")) {
+      continue;
+    }
+    const char *number = NULL, *exported = NULL;
+    for (size_t depth = 1; depth && l.token.kind != TOK_END;) {
+      if (token_take(&l, "const")) {
+        const char *binding = l.token.text;
+        lex_next(&l);
+        if (token_take(&l, ":") && token_take(&l, "number")) {
+          number = binding;
+        }
+      } else if (token_take(&l, "export")) {
+        if (token_take(&l, "default") || token_take(&l, "=")) {
+          exported = l.token.text;
+        }
+      } else {
+        depth += token_is(&l, "{");
+        depth -= token_is(&l, "}");
+        lex_next(&l);
+      }
+    }
+    if (matches) {
+      return number && exported && !strcmp(number, exported);
+    }
+  }
+  return 0;
+}
+
+/* React Native projects describe imported files in a declaration file, and its
+ * packager gives them numbers. Look beside the module and up to the folder that
+ * holds the project's own configuration. */
+static int number_asset(Frontend *f, SourceModule *m, const char *name) {
+  static const char *const markers[] = {"tsconfig.json", "package.json", "ziran.toml"};
+  char *folder = source_text(&f->arena, m->path, strlen(m->path));
+  while (host_parent(folder)) {
+    char **names = NULL;
+    int count = host_list(folder, &names), found = 0, root = 0;
+    for (int i = 0; i < count; i++) {
+      for (size_t k = 0; k < sizeof markers / sizeof *markers; k++) {
+        root |= !strcmp(names[i], markers[k]);
+      }
+      if (!found && ends(names[i], ".d.ts")) {
+        size_t size = strlen(folder) + strlen(names[i]) + 2;
+        char *file = source_alloc(&f->arena, size);
+        snprintf(file, size, "%s/%s", folder, names[i]);
+        found = declares_number(f, file, name);
+      }
+      free(names[i]);
+    }
+    free(names);
+    if (found || root || count < 0) {
+      return found;
+    }
+  }
+  return 0;
+}
+
 static void append_module(Frontend *f, SourceModule *m) {
   ZxProgram *p = &f->runtime->program;
   m->index = p->module_count++;
@@ -1692,7 +1773,9 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
            annotation carries the signature. */
         if (n->kind != N_TYPE && n->kind != N_INTERFACE &&
             !(n->kind == N_IMPORT && (n->flags & F_TYPE_ONLY)) &&
-            !(n->kind == N_VARIABLES && (n->flags & F_AMBIENT))) {
+            !(n->kind == N_VARIABLES && (n->flags & F_AMBIENT)) &&
+            !((n->kind == N_EMPTY || n->kind == N_BLOCK) && (n->flags & F_NAMESPACE)) &&
+            !(c->declared_public && n->kind == N_EXPORT)) {
           source_error(n->source, n->start, "expected type declarations only");
         }
       }
@@ -1702,7 +1785,10 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
       frontend_check(f, types);
       m->scope->parent = types->scope;
       for (Symbol *s = types->scope->symbols; s; s = s->next) {
-        if (s->is_type && (s->declaration->flags & F_EXPORT)) {
+        if (s->is_type && !strcmp(s->name, "_kw_default")) {
+          s->declaration->flags |= F_EXPORT;
+          frontend_declare(f, m->scope, "default", s->declaration, 1)->alias = s;
+        } else if (s->is_type && (s->declaration->flags & (F_EXPORT | F_NAMESPACE))) {
           frontend_declare(f, m->scope, s->name, s->declaration, 1)->alias = s;
         }
       }
@@ -1770,12 +1856,14 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
         /* A written `declare function` or `declare const` overrides the
            inferred public type, matching the descriptor the image records
            for the export. */
-        Symbol *declared = frontend_find(types->scope, binding->name, 0);
+        const char *name =
+            strcmp(binding->name, "default") ? binding->name : "_kw_default";
+        Symbol *declared = frontend_find(types->scope, name, 0);
         if (declared && declared->scope != types->scope) {
           declared = NULL; /* A built-in of the same name, such as Array. */
         }
         if (!declared && types->scope->queries) {
-          declared = frontend_find(types->scope->queries, binding->name, 0);
+          declared = frontend_find(types->scope->queries, name, 0);
         }
         if (declared && declared->type) {
           t = declared->type;
@@ -1926,6 +2014,9 @@ imports:
           n->items->a->symbol = s;
           if (text || (n->flags & F_IMPORT_URL)) {
             s->type = frontend_primitive(f, ZX_STRING);
+          } else if (!m->script && number_asset(f, m, n->text)) {
+            n->flags |= F_IMPORT_ASSET;
+            s->type = frontend_primitive(f, ZX_NUMBER);
           } else {
             Node resource = {.kind = N_TYPE_NAME,
                              .text = "Resource",

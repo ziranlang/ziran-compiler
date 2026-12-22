@@ -641,6 +641,12 @@ static void ts_member(Views *v, uint32_t name, FILE *out) {
   free(text);
 }
 
+/* A default export has no type name of its own; it is declared locally as
+   _kw_default, which the compiler reads back as the default export. */
+static const char *ts_export_name(const char *name) {
+  return strcmp(name, "default") ? name : "_kw_default";
+}
+
 static void ts_parameters(Views *v, uint32_t at, FILE *out) {
   ZxProgram *p = v->p;
   uint32_t count = p->descriptors[at + 1];
@@ -851,7 +857,7 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
     uint32_t name = p->descriptors[at + 1];
     if (name != UINT32_MAX) {
       char *text = view_text(v, name);
-      fputs(find_record(v, name) ? text : "unknown", out);
+      fputs(find_record(v, name) ? ts_export_name(text) : "unknown", out);
       free(text);
       return;
     }
@@ -925,13 +931,13 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
   }
   case ZX_TYPE_NAMED: {
     char *text = view_text(v, p->descriptors[at + 1]);
-    fputs(find_record(v, p->descriptors[at + 1]) ? text : "unknown", out);
+    fputs(find_record(v, p->descriptors[at + 1]) ? ts_export_name(text) : "unknown", out);
     free(text);
     return;
   }
   case ZX_TYPE_ALIAS: {
     char *text = view_text(v, p->descriptors[at + 1]);
-    fputs(text, out);
+    fputs(ts_export_name(text), out);
     free(text);
     return;
   }
@@ -967,6 +973,10 @@ static void ts_open(const char *keyword, const char *name, FILE *out) {
   const char *dot = strrchr(name, '.');
   if (dot) {
     fprintf(out, "export declare namespace %.*s { ", (int)(dot - name), name);
+  }
+  if (!dot && !strcmp(name, "default")) {
+    fprintf(out, "%s %s", keyword, ts_export_name(name));
+    return;
   }
   fprintf(out, "export %s %s", keyword, dot ? dot + 1 : name);
 }
@@ -1253,6 +1263,12 @@ static char *py_name(Views *v, uint32_t index) {
     if (*c == '.' || *c == '$') {
       *c = '_';
     }
+  }
+  if (!strcmp(text, "default")) {
+    /* A module cannot use one name for a type and a value. */
+    text = grow(text, sizeof "_default", 1);
+    memcpy(text, "_default", sizeof "_default");
+    return text;
   }
   if (!py_identifier(text)) {
     size_t length = strlen(text);
