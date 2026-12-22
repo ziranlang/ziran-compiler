@@ -81,7 +81,7 @@ static uint32_t numeric_body(Lower *l, const ZxFunction *f, const uint32_t *args
       cost++;
       values[a[0]] = l ? EMIT(CONST, F64, a[1], a[2]) + 1 : 1;
       break;
-    case ZX_OP_BINARY:
+    case ZX_OP_ARITH:
       if (a[1] > 4 || a[2] >= f->registers || a[3] >= f->registers || !values[a[2]] ||
           !values[a[3]]) {
         return 0;

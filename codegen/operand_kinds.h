@@ -1,0 +1,915 @@
+#ifndef ZIRAN_OPERAND_KINDS_H
+#define ZIRAN_OPERAND_KINDS_H
+
+/* Which values an expression can have at run time. The runner computes with two
+ * numbers, or joins and orders two strings, by itself. An operator whose operands
+ * can be anything else names a function of the ECMAScript modules, and a program
+ * links only the functions it needs.
+ *
+ * A declared type is no proof. `list[9]` is missing though the list holds
+ * numbers, so a declared number is a number or nothing. */
+enum {
+  K_NUMBER = 1,
+  K_STRING = 2,
+  K_BOOL = 4,
+  K_NOTHING = 8, /* null and undefined */
+  K_OTHER = 16,
+  K_ALL = 31,
+  K_SEEN = 32,   /* On a symbol: every write has been collected. */
+  K_ESCAPED = 64 /* On content: code that is not followed can reach it. */
+};
+
+/* The module with an operator's rules. */
+enum { RULES_NONE, RULES_OPERANDS = 1, RULES_OPERATORS = 2 };
+
+typedef struct {
+  int rules;
+  const char *name;
+} OperandRule;
+
+static Type *declared_member(Node *member);
+
+static unsigned type_kinds(Type *type) {
+  if (!type) {
+    return K_ALL;
+  }
+  switch (type->kind) {
+  case TYPE_UNION:
+    return type_kinds(type->element) | type_kinds(type->result);
+  case TYPE_LITERAL:
+    return type_kinds(type->element);
+  case ZX_NUMBER:
+    return K_NUMBER | K_NOTHING;
+  case ZX_STRING:
+    return K_STRING | K_NOTHING;
+  case ZX_BOOLEAN:
+    return K_BOOL | K_NOTHING;
+  case ZX_VOID:
+  case ZX_NULL:
+    return K_NOTHING;
+  default:
+    return K_ALL;
+  }
+}
+
+static int path_ends(const SourceModule *m, const char *extension) {
+  size_t length = strlen(m->path), size = strlen(extension);
+  return length > size && !strcmp(m->path + length - size, extension);
+}
+
+/* The values of an expression with a declared type. A Java primitive is never
+ * missing. */
+static unsigned declared_kinds(SourceModule *m, Type *type) {
+  unsigned kinds = type_kinds(frontend_javascript(m) ? NULL : type);
+  return path_ends(m, ".java") && !(kinds & (K_STRING | K_OTHER)) && kinds != K_NOTHING
+             ? kinds & ~(unsigned)K_NOTHING
+             : kinds;
+}
+
+static unsigned binary_kinds(int id, unsigned a, unsigned b) {
+  if (!a || !b) {
+    return 0;
+  }
+  if (id >= 6 && id <= 11) {
+    return K_BOOL;
+  }
+  if (id == 17) {
+    return K_NUMBER;
+  }
+  if (id) {
+    /* A BigInt with anything else is an error. */
+    return a & b & K_OTHER ? K_NUMBER | K_OTHER : K_NUMBER;
+  }
+  if (a == K_STRING || b == K_STRING) {
+    return K_STRING;
+  }
+  unsigned both = a | b;
+  return K_NUMBER | (both & (K_STRING | K_OTHER) ? K_STRING : 0) | (a & b & K_OTHER);
+}
+
+static OperandRule binary_rule(int id, unsigned a, unsigned b, Node *right) {
+  static const char *const names[] = {"add",        "subtract",     "multiply",
+                                      "divide",     "remainder_of", "power",
+                                      NULL,         NULL,           "less",
+                                      "less_equal", "greater",      "greater_equal",
+                                      "bit_and",    "bit_or",       "bit_xor",
+                                      "shift_left", "shift_right",  "unsigned_right"};
+  unsigned both = a | b;
+  if (!a || !b || id == 6 || id == 7) {
+    return (OperandRule){0};
+  }
+  if (both == K_NUMBER) {
+    /* IEEE 754 gives 1 ** NaN and 1 ** Infinity the value 1, ECMAScript NaN. */
+    return id == 5 && !(right && right->kind == N_NUMBER)
+               ? (OperandRule){RULES_OPERANDS, names[id]}
+               : (OperandRule){0};
+  }
+  int order = id >= 8 && id <= 11;
+  if (both == K_STRING && (!id || order)) {
+    return (OperandRule){0};
+  }
+  int text = both & K_STRING;
+  if ((both & K_OTHER) || (text && id && !(order && !(both & (K_NUMBER | K_BOOL))))) {
+    return (OperandRule){RULES_OPERATORS, names[id]};
+  }
+  if (!id && (a == K_STRING || b == K_STRING)) {
+    /* One operand is text and the other a primitive, which converts to text. */
+    return (OperandRule){0};
+  }
+  return (OperandRule){RULES_OPERANDS, text && !id ? "join" : names[id]};
+}
+
+/* ID counts like the runner's selectors: 1 minus, 2 plus and 3 complement. */
+static OperandRule unary_rule(int id, unsigned a) {
+  static const char *const names[] = {NULL, "negate", "numeric", "invert"};
+  return !id || !a || a == K_NUMBER ? (OperandRule){0}
+         : a & (K_OTHER | K_STRING) ? (OperandRule){RULES_OPERATORS, names[id]}
+                                    : (OperandRule){RULES_OPERANDS, names[id]};
+}
+
+static int named_in(const char *name, const char *list) {
+  char word[32];
+  int length = snprintf(word, sizeof word, " %s ", name);
+  return length > 0 && length < (int)sizeof word && strstr(list, word);
+}
+
+static unsigned expression_kinds(SourceModule *m, Node *n);
+
+/* The function that a name always means, or NULL. */
+static Node *named_function(Symbol *symbol) {
+  Node *n = symbol && !symbol->written ? symbol->declaration : NULL;
+  if (n && n->kind == N_BIND && !(n->flags & F_VAR)) {
+    n = n->a && n->a->kind == N_NAME ? n->b : NULL;
+  }
+  return n && n->kind == N_FUNCTION && !(n->flags & (F_ASYNC | F_GENERATOR | F_CLASS))
+             ? n
+             : NULL;
+}
+
+/* The variable of a signal that only `name.value` uses, for that expression. */
+static Symbol *signal_value(Node *n) {
+  n = frontend_reference(n);
+  if (n->kind != N_GET || !n->text || strcmp(n->text, "value") ||
+      n->a->kind != N_NAME) {
+    return NULL;
+  }
+  Symbol *symbol = frontend_resolve(n->a->symbol);
+  Node *bind = symbol && !symbol->written ? symbol->declaration : NULL;
+  return bind && bind->kind == N_BIND && bind->b && bind->b->kind == N_CALL &&
+                 !(bind->flags & F_VAR) && bind->a && bind->a->kind == N_NAME &&
+                 frontend_builtin(bind->b->a) == ZX_BUILTIN_SIGNAL &&
+                 (symbol->content & (K_SEEN | K_ESCAPED)) == K_SEEN
+             ? symbol
+             : NULL;
+}
+
+/* A function's declared result is checked when it returns. */
+static unsigned call_kinds(SourceModule *m, Node *n) {
+  Node *callee = frontend_reference(n->a);
+  if ((n->flags & (F_CONSTRUCT | F_OPTIONAL)) || (callee->flags & F_OPTIONAL)) {
+    return K_ALL;
+  }
+  if (callee->kind == N_NAME) {
+    Symbol *symbol = frontend_resolve(callee->symbol);
+    Node *function = symbol && !symbol->written ? symbol->declaration : NULL;
+    if (function && function->kind == N_FUNCTION && function->annotation &&
+        !frontend_javascript_source(function->source) &&
+        !(function->flags & (F_ASYNC | F_GENERATOR | F_CLASS)) && callee->type &&
+        callee->type->kind == ZX_FUNCTION) {
+      unsigned kinds = type_kinds(callee->type->result);
+      return kinds == (K_NUMBER | K_NOTHING) ? K_NUMBER
+             : kinds == (K_BOOL | K_NOTHING) ? K_BOOL
+                                             : kinds;
+    }
+    if (named_function(symbol) && (symbol->content & K_SEEN)) {
+      return symbol->content & K_ALL;
+    }
+    switch (frontend_builtin(callee)) {
+    case ZX_BUILTIN_NUMBER:
+    case ZX_BUILTIN_PARSE_INT:
+    case ZX_BUILTIN_PARSE_FLOAT:
+      return K_NUMBER;
+    case ZX_BUILTIN_STRING:
+      return K_STRING;
+    default:
+      return K_ALL;
+    }
+  }
+  if (callee->kind != N_GET || !callee->text) {
+    return K_ALL;
+  }
+  Symbol *space =
+      callee->a->kind == N_NAME ? frontend_resolve(callee->a->symbol) : NULL;
+  if (space && space->builtin == -2 && !strcmp(space->name, "Math")) {
+    return K_NUMBER;
+  }
+  unsigned owner = expression_kinds(m, callee->a);
+  /* The call itself fails on a missing receiver. */
+  if ((owner & ~K_NOTHING) == K_STRING) {
+    if (named_in(callee->text,
+                 " charCodeAt indexOf lastIndexOf search localeCompare ")) {
+      return K_NUMBER;
+    }
+    if (named_in(callee->text,
+                 " charAt concat normalize padEnd padStart repeat replace replaceAll "
+                 "slice substr substring toLowerCase toUpperCase toString trim trimEnd "
+                 "trimStart ")) {
+      return K_STRING;
+    }
+  }
+  if ((owner & ~K_NOTHING) == K_NUMBER &&
+      named_in(callee->text,
+               " toExponential toFixed toLocaleString toPrecision toString ")) {
+    return K_STRING;
+  }
+  return K_ALL;
+}
+
+/* `text.length` and `list.length` are numbers unless a cast gave the wrong type,
+ * which the runner reports. */
+static int length_read(SourceModule *m, Node *n) {
+  if (n->kind != N_GET || !n->text || strcmp(n->text, "length") ||
+      (n->flags & F_OPTIONAL)) {
+    return 0;
+  }
+  if ((expression_kinds(m, n->a) & ~K_NOTHING) == K_STRING) {
+    return 1;
+  }
+  Type *owner = frontend_javascript(m) ? NULL : n->a->type;
+  return owner && owner->kind == ZX_ARRAY;
+}
+
+/* An operator that reads and writes a property reads it without a check. */
+static unsigned operand_kinds(SourceModule *m, Node *owner, Node *n) {
+  Node *target = frontend_reference(n);
+  int update = owner->kind == N_BINARY
+                   ? n == owner->a && parse_assignment_operator(owner->text)
+                   : !strcmp(owner->text, "++") || !strcmp(owner->text, "--");
+  return update && (target->kind == N_GET || target->kind == N_INDEX) &&
+                 !signal_value(target)
+             ? declared_kinds(m, n->type)
+             : expression_kinds(m, n);
+}
+
+static unsigned uncapped_kinds(SourceModule *m, Node *n) {
+  double value;
+  switch (n->kind) {
+  case N_NUMBER:
+    return K_NUMBER;
+  case N_STRING:
+    return K_STRING;
+  case N_BOOL:
+    return K_BOOL;
+  case N_NULL:
+  case N_UNDEFINED:
+    return K_NOTHING;
+  case N_ARRAY:
+  case N_OBJECT:
+  case N_FUNCTION:
+  case N_REGEXP:
+  case N_BIGINT:
+  case N_JSX:
+    return K_OTHER;
+  case N_CAST:
+  case N_NON_NULL:
+    return expression_kinds(m, n->a);
+  case N_CONDITIONAL:
+    return expression_kinds(m, n->b) | expression_kinds(m, n->c);
+  case N_NAME: {
+    Symbol *symbol = frontend_resolve(n->symbol);
+    if (symbol && symbol->builtin == FRONTEND_GLOBAL_CONSTANT) {
+      return !strcmp(symbol->name, "undefined") ? K_NOTHING : K_NUMBER;
+    }
+    unsigned kinds = symbol && (symbol->kinds & K_SEEN) ? symbol->kinds : K_ALL;
+    return kinds & K_ALL & ~(unsigned)n->excluded;
+  }
+  case N_GET:
+  case N_INDEX: {
+    if (frontend_math_constant(n, &value) || length_read(m, n)) {
+      return K_NUMBER;
+    }
+    Symbol *signal = signal_value(n);
+    if (signal) {
+      return signal->content & K_ALL;
+    }
+    /* The read checks a declared number or boolean. */
+    Type *type = frontend_javascript(m) ? NULL : declared_member(n);
+    int kind = type ? signature_kind(type) : TYPE_UNKNOWN;
+    return kind == ZX_NUMBER ? K_NUMBER : kind == ZX_BOOLEAN ? K_BOOL : K_ALL;
+  }
+  case N_CALL:
+    return call_kinds(m, n);
+  case N_UNARY:
+  case N_POSTFIX: {
+    const char *op = n->text;
+    if (op[0] == '[') {
+      return K_ALL;
+    }
+    if (!strcmp(op, "!") || !strcmp(op, "delete")) {
+      return K_BOOL;
+    }
+    if (!strcmp(op, "typeof")) {
+      return K_STRING;
+    }
+    if (!strcmp(op, "void")) {
+      return K_NOTHING;
+    }
+    if (!strcmp(op, "+")) {
+      return K_NUMBER;
+    }
+    unsigned kinds = operand_kinds(m, n, n->a);
+    return !kinds ? 0 : kinds & K_OTHER ? K_NUMBER | K_OTHER : K_NUMBER;
+  }
+  case N_BINARY: {
+    const char *op = n->text;
+    unsigned a, b;
+    if (!strcmp(op, "=") || !strcmp(op, ",")) {
+      return expression_kinds(m, n->b);
+    }
+    if (!strcmp(op, "in") || !strcmp(op, "instanceof")) {
+      return K_BOOL;
+    }
+    a = operand_kinds(m, n, n->a);
+    b = expression_kinds(m, n->b);
+    if (!strncmp(op, "&&", 2)) {
+      return a | b;
+    }
+    if (!strncmp(op, "||", 2) || !strncmp(op, "??", 2)) {
+      return (a & ~(unsigned)K_NOTHING) | b;
+    }
+    char name[8] = {0};
+    size_t length = strlen(op);
+    if (parse_assignment_operator(op)) {
+      length--;
+    }
+    if (length >= sizeof name) {
+      return K_ALL;
+    }
+    memcpy(name, op, length);
+    int id = binary_id(name);
+    return id < 0 ? K_ALL : id > 17 ? K_BOOL : binary_kinds(id, a, b);
+  }
+  default:
+    return K_ALL;
+  }
+}
+
+static unsigned expression_kinds(SourceModule *m, Node *n) {
+  unsigned kinds = uncapped_kinds(m, n);
+  if (!kinds || frontend_javascript(m) || !n->type) {
+    return kinds;
+  }
+  unsigned declared = declared_kinds(m, n->type);
+  return kinds & declared ? kinds & declared : declared;
+}
+
+/* What the tests around a name say about a variable that is never assigned. */
+typedef struct Narrowed {
+  const Symbol *symbol;
+  unsigned excluded;
+  const struct Narrowed *outer;
+} Narrowed;
+
+enum { NARROWED_TESTS = 8 };
+
+typedef struct {
+  Narrowed items[NARROWED_TESTS];
+  int count;
+  const Narrowed *last;
+} NarrowedTests;
+
+static void exclude_kinds(NarrowedTests *tests, Node *name, unsigned excluded) {
+  Symbol *symbol = name->kind == N_NAME ? frontend_resolve(name->symbol) : NULL;
+  if (!excluded || !symbol || symbol->written || tests->count == NARROWED_TESTS ||
+      (symbol->declaration && (symbol->declaration->flags & F_VAR))) {
+    return;
+  }
+  Narrowed *item = &tests->items[tests->count++];
+  *item = (Narrowed){symbol, excluded, tests->last};
+  tests->last = item;
+}
+
+/* The kinds that `typeof value === NAME` rules out, or its opposite. */
+static unsigned typeof_excludes(const char *name, int same) {
+  unsigned kind = !strcmp(name, "number")      ? K_NUMBER
+                  : !strcmp(name, "string")    ? K_STRING
+                  : !strcmp(name, "boolean")   ? K_BOOL
+                  : !strcmp(name, "undefined") ? K_NOTHING
+                  : !strcmp(name, "object")    ? K_OTHER | K_NOTHING
+                                               : K_OTHER;
+  if (same) {
+    return K_ALL & ~kind;
+  }
+  return kind & (K_NUMBER | K_STRING | K_BOOL);
+}
+
+/* Adds what holds after TEST came out as TRUTH. */
+static void test_narrows(NarrowedTests *tests, Node *test, int truth) {
+  test = frontend_reference(test);
+  if (test->kind == N_NAME) {
+    exclude_kinds(tests, test, truth ? K_NOTHING : 0);
+    return;
+  }
+  if (test->kind == N_UNARY && !strcmp(test->text, "!")) {
+    test_narrows(tests, test->a, !truth);
+    return;
+  }
+  if (test->kind != N_BINARY) {
+    return;
+  }
+  const char *op = test->text;
+  if (!strcmp(op, truth ? "&&" : "||")) {
+    test_narrows(tests, test->a, truth);
+    test_narrows(tests, test->b, truth);
+    return;
+  }
+  int equal = !strcmp(op, "===") || !strcmp(op, "==");
+  if (!equal && strcmp(op, "!==") && strcmp(op, "!=")) {
+    return;
+  }
+  Node *a = frontend_reference(test->a), *b = frontend_reference(test->b);
+  int same = equal == truth;
+  if (a->kind == N_UNARY && !strcmp(a->text, "typeof") && b->kind == N_STRING) {
+    exclude_kinds(tests, frontend_reference(a->a), typeof_excludes(b->text, same));
+  } else if (b->kind == N_NULL || b->kind == N_UNDEFINED) {
+    exclude_kinds(tests, a,
+                  same              ? K_ALL & ~(unsigned)K_NOTHING
+                  : strlen(op) == 2 ? K_NOTHING
+                                    : 0);
+  }
+}
+
+/* Whether nothing after the statement runs. */
+static int leaves(const Node *n) {
+  while (n && n->kind == N_BLOCK) {
+    n = n->items;
+    while (n && n->next) {
+      n = n->next;
+    }
+  }
+  return n && (n->kind == N_RETURN || n->kind == N_THROW || n->kind == N_BREAK ||
+               n->kind == N_CONTINUE);
+}
+
+static void narrow_names(Node *n, const Narrowed *known);
+
+static void narrow_after(Node *n, Node *test, int truth, const Narrowed *known) {
+  NarrowedTests tests = {.last = known};
+  if (n) {
+    test_narrows(&tests, test, truth);
+    narrow_names(n, tests.last);
+  }
+}
+
+static void narrow_items(Node *n, const Narrowed *known) {
+  for (; n; n = n->next) {
+    narrow_names(n, known);
+    if (n->kind == N_IF && !n->c && leaves(n->b)) {
+      NarrowedTests tests = {.last = known};
+      test_narrows(&tests, n->a, 0);
+      if (tests.count) {
+        narrow_items(n->next, tests.last);
+        return;
+      }
+    }
+  }
+}
+
+static void narrow_names(Node *n, const Narrowed *known) {
+  switch (n->kind) {
+  case N_NAME: {
+    const Symbol *symbol = known ? frontend_resolve(n->symbol) : NULL;
+    for (; known; known = known->outer) {
+      if (known->symbol == symbol) {
+        n->excluded |= (unsigned char)known->excluded;
+      }
+    }
+    return;
+  }
+  case N_IF:
+  case N_CONDITIONAL:
+    narrow_names(n->a, known);
+    narrow_after(n->b, n->a, 1, known);
+    narrow_after(n->c, n->a, 0, known);
+    return;
+  case N_WHILE:
+    narrow_names(n->a, known);
+    narrow_after(n->b, n->a, 1, known);
+    return;
+  case N_BINARY:
+    if (!strcmp(n->text, "&&") || !strcmp(n->text, "||")) {
+      narrow_names(n->a, known);
+      narrow_after(n->b, n->a, n->text[0] == '&', known);
+      return;
+    }
+    break;
+  }
+  for (Node *child = n->a; child; child = n->kind == N_JSX ? child->next : NULL) {
+    narrow_names(child, known);
+  }
+  Node *const rest[] = {n->b, n->c, n->d};
+  for (int i = 0; i < 3; i++) {
+    if (rest[i]) {
+      narrow_names(rest[i], known);
+    }
+  }
+  narrow_items(n->items, known);
+}
+
+/* Collects what is stored in each variable until nothing changes. */
+typedef struct {
+  SourceModule *module;
+  Symbol *named;    /* The variable whose initializer comes next. */
+  Symbol *function; /* The enclosing function, when its name always means it. */
+  int changed;
+  unsigned rules;
+} KindScan;
+
+typedef void KindVisit(KindScan *, Node *);
+
+static void visit_children(KindScan *scan, Node *n, KindVisit *visit) {
+  for (Node *child = n->a; child; child = n->kind == N_JSX ? child->next : NULL) {
+    visit(scan, child);
+  }
+  Node *const rest[] = {n->b, n->c, n->d};
+  for (int i = 0; i < 3; i++) {
+    if (rest[i]) {
+      visit(scan, rest[i]);
+    }
+  }
+  for (Node *item = n->items; item; item = item->next) {
+    visit(scan, item);
+  }
+}
+
+static void add_content(KindScan *scan, Symbol *symbol, unsigned kinds) {
+  if (symbol && (symbol->content | kinds) != symbol->content) {
+    symbol->content |= kinds;
+    scan->changed = 1;
+  }
+}
+
+static void escape(KindScan *scan, Symbol *symbol) {
+  add_content(scan, frontend_resolve(symbol), K_ESCAPED);
+}
+
+/* Everything a module exports, for importers that are not followed. */
+static void escape_exports(KindScan *scan, SourceModule *m) {
+  for (Node *n = m && m->tree ? m->tree->items : NULL; n; n = n->next) {
+    if (n->kind != N_EXPORT && !(n->flags & F_EXPORT)) {
+      continue;
+    }
+    escape(scan, n->symbol);
+    for (Node *item = n->kind == N_FUNCTION ? NULL : n->items; item;
+         item = item->next) {
+      escape(scan, item->symbol);
+      if (item->a && item->a->kind == N_NAME) {
+        escape(scan, item->a->symbol);
+      }
+    }
+  }
+}
+
+static int followed_call(Node *n) {
+  if (n->a->kind != N_NAME || (n->flags & (F_CONSTRUCT | F_OPTIONAL))) {
+    return 0;
+  }
+  for (Node *item = n->items; item; item = item->next) {
+    if (item->flags & F_SPREAD) {
+      return 0;
+    }
+  }
+  return named_function(frontend_resolve(n->a->symbol)) != NULL;
+}
+
+/* A signal or function used other than by `name.value` or a plain call can be
+ * written or called by any code. */
+static void scan_escapes(KindScan *scan, Node *n) {
+  if (n->kind == N_IMPORT || (n->kind == N_EXPORT && !(n->flags & F_DEFAULT))) {
+    return;
+  }
+  if ((n->kind == N_NAME || n->kind == N_OBJECT) && n->symbol &&
+      n->symbol->namespace_module) {
+    escape_exports(scan, n->symbol->namespace_module);
+  }
+  if (n->kind == N_NAME) {
+    escape(scan, n->symbol);
+    return;
+  }
+  if ((n->kind == N_BIND || n->kind == N_PARAM) && n->a && n->a->kind == N_NAME) {
+    if (n->b) {
+      scan_escapes(scan, n->b);
+    }
+    return;
+  }
+  if (n->kind == N_GET && n->text && !strcmp(n->text, "value") &&
+      n->a->kind == N_NAME) {
+    return;
+  }
+  if (n->kind == N_JSX &&
+      (n->b || !n->text || !named_in(n->text, " meter progress "))) {
+    /* A control can write to the signal it shows. */
+    for (Node *prop = n->items; prop; prop = prop->next) {
+      Node *value = prop->a ? frontend_reference(prop->a) : NULL;
+      if (value && value->kind == N_GET && value->a->kind == N_NAME) {
+        escape(scan, value->a->symbol);
+      }
+    }
+  }
+  if (n->kind == N_CALL && followed_call(n)) {
+    for (Node *item = n->items; item; item = item->next) {
+      scan_escapes(scan, item);
+    }
+    return;
+  }
+  visit_children(scan, n, scan_escapes);
+}
+
+static void add_kinds(KindScan *scan, Symbol *symbol, unsigned kinds) {
+  symbol = frontend_resolve(symbol);
+  if (symbol && (symbol->kinds | kinds) != symbol->kinds) {
+    symbol->kinds |= kinds;
+    scan->changed = 1;
+  }
+}
+
+static void add_unknown(KindScan *scan, Node *n) {
+  if (!n) {
+    return;
+  }
+  if (n->kind == N_NAME) {
+    add_kinds(scan, n->symbol, K_ALL);
+    return;
+  }
+  add_unknown(scan, n->a);
+  add_unknown(scan, n->b);
+  add_unknown(scan, n->c);
+  add_unknown(scan, n->d);
+  for (Node *item = n->items; item; item = item->next) {
+    add_unknown(scan, item);
+  }
+}
+
+/* Whether every call of the function is known. */
+static int closed_function(SourceModule *m, Symbol *symbol, Node *function) {
+  return symbol && !m->script && named_function(symbol) == function &&
+         !(symbol->content & K_ESCAPED) &&
+         !(function->items && function->items->a &&
+           function->items->a->kind == N_NAME &&
+           !strcmp(function->items->a->text, "this"));
+}
+
+static void call_arguments(KindScan *scan, Node *call) {
+  Symbol *symbol = followed_call(call) ? frontend_resolve(call->a->symbol) : NULL;
+  Node *function = named_function(symbol);
+  Node *argument = call->items;
+  for (Node *p = function ? function->items : NULL; p; p = p->next) {
+    if (p->a && p->a->kind == N_NAME && !(p->flags & F_REST)) {
+      add_kinds(scan, p->a->symbol,
+                argument ? expression_kinds(scan->module, argument) : K_NOTHING);
+    }
+    argument = argument ? argument->next : NULL;
+  }
+}
+
+static void parameter_kinds(KindScan *scan, Node *function, Symbol *name) {
+  int first = 1, closed = closed_function(scan->module, name, function);
+  for (Node *p = function->items; p; p = p->next, first = 0) {
+    if (!p->a || p->a->kind != N_NAME) {
+      add_unknown(scan, p->a);
+      continue;
+    }
+    /* The runner checks an argument against the declared type. */
+    unsigned kinds = !closed || (p->flags & F_REST) ? K_ALL
+                     : p->b ? expression_kinds(scan->module, p->b)
+                            : 0;
+    Symbol *symbol = frontend_resolve(p->a->symbol);
+    if (!frontend_javascript(scan->module) && !p->b && symbol && symbol->type &&
+        !(p->flags & (F_OPTIONAL | F_REST)) &&
+        !(first && !strcmp(p->a->text, "this"))) {
+      switch (signature_kind(symbol->type)) {
+      case ZX_NUMBER:
+        kinds = K_NUMBER;
+        break;
+      case ZX_STRING:
+        kinds = K_STRING;
+        break;
+      case ZX_BOOLEAN:
+        kinds = K_BOOL;
+        break;
+      }
+    }
+    add_kinds(scan, p->a->symbol, K_SEEN | kinds);
+  }
+}
+
+/* `[signal.value] = list` */
+static void escape_targets(KindScan *scan, Node *n) {
+  if (n->kind == N_GET && n->a->kind == N_NAME) {
+    escape(scan, n->a->symbol);
+  }
+  visit_children(scan, n, escape_targets);
+}
+
+static void scan_kinds(KindScan *scan, Node *n) {
+  SourceModule *m = scan->module;
+  Symbol *named = scan->named, *outer = scan->function;
+  scan->named = NULL;
+  switch (n->kind) {
+  case N_FUNCTION: {
+    Symbol *symbol = named ? named : n->symbol;
+    parameter_kinds(scan, n, symbol);
+    scan->function = named_function(symbol) == n ? symbol : NULL;
+    if (scan->function && n->a) {
+      Node *last = n->a->kind == N_BLOCK ? n->a->items : NULL;
+      while (last && last->next) {
+        last = last->next;
+      }
+      add_content(scan, symbol,
+                  K_SEEN | (n->a->kind != N_BLOCK ? expression_kinds(m, n->a)
+                            : last && (last->kind == N_RETURN || last->kind == N_THROW)
+                                ? 0
+                                : K_NOTHING));
+    }
+    break;
+  }
+  case N_RETURN:
+    add_content(scan, scan->function, n->a ? expression_kinds(m, n->a) : K_NOTHING);
+    break;
+  case N_CALL:
+    call_arguments(scan, n);
+    break;
+  case N_BIND:
+    if (!n->a || n->a->kind != N_NAME) {
+      add_unknown(scan, n->a);
+    } else {
+      Symbol *symbol = frontend_resolve(n->a->symbol);
+      int known = symbol && symbol->module != NULL ? !symbol->module->script : 1;
+      if (symbol && symbol->declaration && symbol->declaration->kind == N_FUNCTION) {
+        known = 0;
+      }
+      unsigned kinds = !known ? K_ALL
+                              : (n->b ? expression_kinds(m, n->b) : K_NOTHING) |
+                                    (n->flags & F_VAR ? K_NOTHING : 0);
+      add_kinds(scan, symbol, K_SEEN | kinds);
+      if (n->b && n->b->kind == N_FUNCTION && !(n->flags & F_VAR)) {
+        scan->named = symbol;
+        scan_kinds(scan, n->b);
+        return;
+      }
+      if (symbol && n->b && n->b->kind == N_CALL &&
+          frontend_builtin(n->b->a) == ZX_BUILTIN_SIGNAL) {
+        add_content(scan, symbol,
+                    K_SEEN |
+                        (n->b->items ? expression_kinds(m, n->b->items) : K_NOTHING));
+      }
+    }
+    break;
+  case N_FOR_OF:
+  case N_FOR_IN:
+    if (n->a && n->a->kind == N_VARIABLES) {
+      for (Node *bind = n->a->items; bind; bind = bind->next) {
+        add_unknown(scan, bind->a);
+      }
+    } else {
+      add_unknown(scan, n->a);
+    }
+    break;
+  case N_BINARY:
+    if (parse_assignment_operator(n->text)) {
+      Node *target = frontend_reference(n->a);
+      if (target->kind == N_NAME) {
+        add_kinds(scan, target->symbol,
+                  n->flags & (F_FOR_IN_WRITE | F_FOR_OF_WRITE) ? K_ALL
+                                                               : uncapped_kinds(m, n));
+      } else if (target->kind == N_ARRAY || target->kind == N_OBJECT) {
+        add_unknown(scan, target);
+        escape_targets(scan, target);
+      } else {
+        add_content(scan, signal_value(target), uncapped_kinds(m, n));
+      }
+    }
+    break;
+  case N_UNARY:
+  case N_POSTFIX:
+    if (!strcmp(n->text, "++") || !strcmp(n->text, "--")) {
+      Node *target = frontend_reference(n->a);
+      if (target->kind == N_NAME) {
+        add_kinds(scan, target->symbol, uncapped_kinds(m, n));
+      } else {
+        add_content(scan, signal_value(target), uncapped_kinds(m, n));
+      }
+    }
+    break;
+  }
+  visit_children(scan, n, scan_kinds);
+  scan->function = outer;
+}
+
+/* Whether `==` means the same as `===`: one side is a literal null, or both are
+ * declared as the same primitive. */
+static int identity_equality(unsigned a, unsigned b) {
+  unsigned x = a & ~(unsigned)K_NOTHING, y = b & ~(unsigned)K_NOTHING;
+  return x == y && (x == K_NUMBER || x == K_STRING || x == K_BOOL);
+}
+
+static OperandRule node_rule(SourceModule *m, Node *n) {
+  const char *op = n->text;
+  if (n->kind == N_UNARY || n->kind == N_POSTFIX) {
+    unsigned kinds = operand_kinds(m, n, n->a);
+    if (!strcmp(op, "++") || !strcmp(op, "--")) {
+      /* The old value becomes a number or a BigInt first. */
+      return kinds & (K_OTHER | K_STRING) ? (OperandRule){RULES_OPERATORS, "to_numeric"}
+                                          : unary_rule(2, kinds);
+    }
+    int id = !strcmp(op, "-") ? 1 : !strcmp(op, "+") ? 2 : !strcmp(op, "~") ? 3 : 0;
+    return unary_rule(id, kinds);
+  }
+  if (n->kind != N_BINARY) {
+    return (OperandRule){0};
+  }
+  char name[8] = {0};
+  size_t length = strlen(op) - !!parse_assignment_operator(op);
+  if (!length || length >= sizeof name) {
+    return (OperandRule){0};
+  }
+  memcpy(name, op, length);
+  int id = binary_id(name);
+  if (id < 0 || id == 18) {
+    return (OperandRule){0};
+  }
+  unsigned a = operand_kinds(m, n, n->a), b = expression_kinds(m, n->b);
+  if (id > 18) {
+    return a == K_NOTHING || b == K_NOTHING || identity_equality(a, b)
+               ? (OperandRule){0}
+               : (OperandRule){RULES_OPERATORS, "equal"};
+  }
+  return binary_rule(id, a, b, n->b);
+}
+
+static void scan_rules(KindScan *scan, Node *n) {
+  scan->rules |= (unsigned)node_rule(scan->module, n).rules;
+  visit_children(scan, n, scan_rules);
+}
+
+/* Host web scripts keep their own operators. Python's rules are written in
+ * JavaScript, so its modules use the same operators. */
+static int ecmascript_operators(SourceModule *m) {
+  return m->tree && m->index >= 0 && !(m->tree->flags & F_WEB_SCRIPT);
+}
+
+/* The C units of the SDK import no application code. */
+static int library_unit(Frontend *f, SourceModule *m) {
+  const char *root =
+      f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
+  size_t length = root ? strlen(root) : 0;
+  return length && !strncmp(m->path, root, length) &&
+         !strncmp(m->path + length, "/modules/", 9);
+}
+
+unsigned frontend_operand_rules(Frontend *f) {
+  KindScan scan = {0};
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (ecmascript_operators(m)) {
+      mark_writes(m->tree);
+    }
+  }
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (ecmascript_operators(m)) {
+      narrow_names(m->tree, NULL);
+    }
+  }
+  int foreign = !f->entry->tree;
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    foreign |= m->index >= 0 && (m->lua || (m->c99 && !library_unit(f, m)));
+  }
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (!m->tree) {
+      continue;
+    }
+    scan.module = m;
+    if (foreign || m == f->entry || m->script || m->dynamic_target ||
+        m->linked_target || m->script_entry) {
+      escape_exports(&scan, m);
+    }
+    scan_escapes(&scan, m->tree);
+  }
+  do {
+    scan.changed = 0;
+    for (SourceModule *m = f->modules; m; m = m->next) {
+      if (ecmascript_operators(m)) {
+        scan.module = m;
+        scan_kinds(&scan, m->tree);
+      }
+    }
+  } while (scan.changed);
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (ecmascript_operators(m)) {
+      scan.module = m;
+      scan_rules(&scan, m->tree);
+    }
+  }
+  return scan.rules;
+}
+
+#endif

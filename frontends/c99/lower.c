@@ -51,6 +51,8 @@ enum {
   HELPER_VALUE_FORWARD,
   HELPER_BIND_METHOD,
   HELPER_METHOD,
+  HELPER_NUMBER, /* the number of any other value, for __zxv_as_number */
+  HELPER_ORDER,  /* the order of values of two kinds, for __zxv_less_equal */
   HELPER_COUNT
 };
 
@@ -78,8 +80,8 @@ static uint32_t helper_offset(const C99 *c, int helper) {
 }
 
 static const char *const helper_names[HELPER_COUNT] = {
-    "__c_value_bind",    "__c_value_callback", "__c_value_partial",
-    "__c_value_forward", "__c_bind_method",    "<lambda>"};
+    "__c_value_bind",  "__c_value_callback", "__c_value_partial", "__c_value_forward",
+    "__c_bind_method", "<lambda>",           "__c_number",        "__c_order"};
 
 typedef struct {
   uint32_t *data;
@@ -732,9 +734,9 @@ static uint32_t complex_binary(Emit *e, int op, uint32_t a, uint32_t b, CType *t
   uint32_t real, imag;
   if (op == C_TOK_EQUAL || op == C_TOK_NOT_EQUAL) {
     unsigned compare = op == C_TOK_EQUAL ? BIN_EQ : BIN_NE;
-    real = branch_select(e, TEMP(e, BINARY, compare, x, u));
-    imag = branch_select(e, TEMP(e, BINARY, compare, y, v));
-    return TEMP(e, BINARY, op == C_TOK_EQUAL ? BIN_BAND : BIN_BOR, real, imag);
+    real = branch_select(e, TEMP(e, ARITH, compare, x, u));
+    imag = branch_select(e, TEMP(e, ARITH, compare, y, v));
+    return TEMP(e, ARITH, op == C_TOK_EQUAL ? BIN_BAND : BIN_BOR, real, imag);
   }
   /* These components are C numbers. Use typed arithmetic rather than the
    * dynamic language operator/coercion path. */
@@ -772,7 +774,7 @@ static uint32_t complex_binary(Emit *e, int op, uint32_t a, uint32_t b, CType *t
 /* A complex value incremented in its real part. */
 static uint32_t complex_increment(Emit *e, uint32_t v, CType *type, int up) {
   uint32_t real = component(e, v, "real"), imag = component(e, v, "imag");
-  real = TEMP(e, BINARY, up ? BIN_ADD : BIN_SUB, real, const32(e, 1));
+  real = TEMP(e, ARITH, up ? BIN_ADD : BIN_SUB, real, const32(e, 1));
   return complex_value(e, type, real, imag);
 }
 
@@ -1479,7 +1481,9 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   if (!strcmp(op, "number")) {
     result = a;
   } else if (!strcmp(op, "as_number")) {
-    result = TEMP(e, UNARY, UNARY_POS, a);
+    C99 *c = e->m->c;
+    result = TEMP(e, UNARY, UNARY_POS, a,
+                  c->function_base + helper_offset(c, HELPER_NUMBER));
   } else if (!strcmp(op, "undefined")) {
     result = undefined_value(e);
   } else if (!strcmp(op, "arguments")) {
@@ -1515,8 +1519,12 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   } else if (!strcmp(op, "truth")) {
     result = branch_select(e, a);
   } else if (!strcmp(op, "equal") || !strcmp(op, "less_equal")) {
-    unsigned operation = !strcmp(op, "equal") ? BIN_EQ : BIN_LE;
-    result = branch_select(e, TEMP(e, BINARY, operation, a, b));
+    C99 *c = e->m->c;
+    result = !strcmp(op, "equal")
+                 ? TEMP(e, ARITH, BIN_EQ, a, b)
+                 : TEMP(e, ARITH, 9, a, b,
+                        c->function_base + helper_offset(c, HELPER_ORDER));
+    result = branch_select(e, result);
   } else if (!strncmp(op, "integer_", 8)) {
     static const struct {
       const char *name;
@@ -1530,7 +1538,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     while (strcmp(op + 8, integers[i].name)) {
       i++;
     }
-    result = TEMP(e, BINARY, integers[i].operation, a, b);
+    result = TEMP(e, ARITH, integers[i].operation, a, b);
     if (integers[i].operation == 8) {
       result = branch_select(e, result);
     }
@@ -1543,7 +1551,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   } else if (!strcmp(op, "is_number") || !strcmp(op, "is_string")) {
     uint32_t kind = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_TYPE_NAME), &args);
     uint32_t expected = TEMP(e, STRING, name_index(e, op + 3));
-    result = branch_select(e, TEMP(e, BINARY, BIN_EQ, kind, expected));
+    result = branch_select(e, TEMP(e, ARITH, BIN_EQ, kind, expected));
   } else if (!strcmp(op, "element") || !strcmp(op, "signal")) {
     /* The neutral view builtins a JSX element and signal() lower to (the
      * "ziran" core scope numbers signal 1; every intrinsic element is 4). */
@@ -2628,7 +2636,7 @@ static uint32_t linear_compare(Emit *e, CExpr *x) {
     uint32_t a = linear_value(e, x->a), b = linear_value(e, x->b);
     a = linear_dynamic(x->a->type) ? a : number(e, 0.0);
     b = linear_dynamic(x->b->type) ? b : number(e, 0.0);
-    uint32_t equal = TEMP(e, BINARY, BIN_EQ, a, b);
+    uint32_t equal = TEMP(e, ARITH, BIN_EQ, a, b);
     uint32_t truth = linear_dynamic_truth(e, equal);
     return typed_compare(e, ZX01_I32, x->op == C_TOK_EQUAL ? 1 : 0, truth,
                          linear_word_const(e, 0));
@@ -4226,13 +4234,13 @@ static void emit_unwind(Emit *e) {
       uint32_t pending = TEMP(e, GLOBAL_GET, e->m->shared_module, SLOT_JUMP);
       uint32_t saved = TEMP(e, GET, pending, const32(e, 0));
       uint32_t owner = TEMP(e, GET, saved, const32(e, 0));
-      uint32_t outer = EMIT(e, BRANCH, TEMP(e, BINARY, BIN_EQ, owner, e->frame), 0);
+      uint32_t outer = EMIT(e, BRANCH, TEMP(e, ARITH, BIN_EQ, owner, e->frame), 0);
       uint32_t site = TEMP(e, GET, saved, const32(e, 1));
       uint32_t value = TEMP(e, GET, pending, const32(e, 1));
       EMIT(e, GLOBAL_SET, e->m->shared_module, SLOT_JUMP, undefined_value(e));
       for (size_t i = 0; i < e->continuations.count; i += 2) {
         uint32_t next =
-            EMIT(e, BRANCH, TEMP(e, BINARY, BIN_EQ, site, const32(e, i / 2)), 0);
+            EMIT(e, BRANCH, TEMP(e, ARITH, BIN_EQ, site, const32(e, i / 2)), 0);
         move(e, e->continuations.data[i + 1],
              linear_unbox(e, value, c99_int_type(C_INT)));
         EMIT(e, JUMP, e->continuations.data[i]);
@@ -4291,6 +4299,32 @@ static void helper_end(Helper *h) {
   free(h->e.parents);
 }
 
+/* Whether A is at most B when their kinds differ. Both become numbers, which keeps
+ * the order. An integer of any size can round to the other number: then the exact
+ * integers decide, and an infinity lies beyond every integer. */
+static void emit_order(Emit *e) {
+  uint32_t a = TEMP(e, LOCAL_GET, 0), b = TEMP(e, LOCAL_GET, 1);
+  uint32_t number = TEMP(e, BUILTIN, ZX_BUILTIN_NUMBER);
+  uint32_t x = TEMP(e, CALL, number, a), y = TEMP(e, CALL, number, b);
+  uint32_t same = EMIT(e, BRANCH, TEMP(e, ARITH, 7, x, y), 0);
+  EMIT(e, RETURN, TEMP(e, ARITH, 9, x, y));
+  patch(e, same, 1, here(e));
+  uint32_t kind = TEMP(e, BUILTIN, ZX_BUILTIN_TYPE_NAME);
+  uint32_t integer = TEMP(e, STRING, name_index(e, "bigint"));
+  uint32_t first = TEMP(e, ARITH, 6, TEMP(e, CALL, kind, a), integer);
+  uint32_t second = TEMP(e, ARITH, 6, TEMP(e, CALL, kind, b), integer);
+  uint32_t mixed = EMIT(e, BRANCH, TEMP(e, ARITH, 6, first, second), 0);
+  EMIT(e, RETURN, TEMP(e, BOOLEAN, 1));
+  patch(e, mixed, 1, here(e));
+  uint32_t zero = TEMP(e, ARITH, 1, x, x);
+  uint32_t infinite = EMIT(e, BRANCH, TEMP(e, ARITH, 6, zero, zero), 0);
+  uint32_t exact = TEMP(e, BUILTIN, ZX_BUILTIN_BIGINT);
+  EMIT(e, RETURN, TEMP(e, ARITH, 9, TEMP(e, CALL, exact, a), TEMP(e, CALL, exact, b)));
+  patch(e, infinite, 1, here(e));
+  uint32_t positive = TEMP(e, ARITH, 10, x, TEMP(e, NUMBER, 0, 0));
+  EMIT(e, RETURN, TEMP(e, ARITH, 6, first, positive));
+}
+
 static void emit_helper(CModule *m, int helper, uint32_t index) {
   Helper h;
   switch (helper) {
@@ -4325,6 +4359,19 @@ static void emit_helper(CModule *m, int helper, uint32_t index) {
      * A C callback exposes an ordinary ZX array, including when returned. */
     uint32_t values = TEMP(&h.e, SPREAD_ARRAY, arguments, TEMP(&h.e, BOOLEAN, 1));
     EMIT(&h.e, RETURN, TEMP(&h.e, CALL, function, context, values));
+    break;
+  }
+  case HELPER_ORDER: {
+    static const unsigned char any_two[] = {255, 255};
+    helper_begin(&h, m, index, helper, 2, any_two);
+    emit_order(&h.e);
+    break;
+  }
+  case HELPER_NUMBER: {
+    static const unsigned char any[] = {255};
+    helper_begin(&h, m, index, helper, 1, any);
+    uint32_t number = TEMP(&h.e, BUILTIN, ZX_BUILTIN_NUMBER);
+    EMIT(&h.e, RETURN, TEMP(&h.e, CALL, number, TEMP(&h.e, LOCAL_GET, 0)));
     break;
   }
   default:
@@ -4725,6 +4772,10 @@ static void reach_expr(Reach *r, CExpr *e) {
     int helper = closure_helper(var->name);
     if (helper >= 0) {
       r->c->helper_mask |= 3u << helper;
+    } else if (!strcmp(var->name, "__zxv_as_number")) {
+      r->c->helper_mask |= 1u << HELPER_NUMBER;
+    } else if (!strcmp(var->name, "__zxv_less_equal")) {
+      r->c->helper_mask |= 1u << HELPER_ORDER;
     }
     /* Direct calls use the typed body. Defer only known plain printf calls
      * until all function-pointer and formatter uses have been seen. */
@@ -5002,6 +5053,16 @@ void c99_prepare(C99 *c) {
   uint32_t first = module->init + 2;
   p->function_count += c->function_count + 2 + typed_functions(c, first);
   p->functions = resize_array(p->functions, p->function_count, sizeof *p->functions);
+}
+
+/* The ZX function of a C function, known once the unit is prepared, or -1. */
+int c99_function_index(void *unit, const char *name) {
+  for (CFn *fn = unit ? ((C99 *)unit)->functions : NULL; fn; fn = fn->next) {
+    if (fn->defined && !strcmp(fn->name, name)) {
+      return fn->index;
+    }
+  }
+  return -1;
 }
 
 static void c99_exports(C99 *c, CModule *mod);

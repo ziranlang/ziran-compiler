@@ -193,7 +193,7 @@ static unsigned storage_width(const NativeCalls *calls, const ZxFunction *f,
   case ZX_OP_TYPED_SELECT:
   case ZX_OP_TYPED_CONVERT:
   case ZX_OP_I32:
-  case ZX_OP_BINARY:
+  case ZX_OP_ARITH:
   case ZX_OP_JUMP:
   case ZX_OP_BRANCH:
   case ZX_OP_RETURN:
@@ -579,7 +579,7 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
   case ZX_OP_I32:
     i32_op(e, op, i);
     break;
-  case ZX_OP_BINARY:
+  case ZX_OP_ARITH:
     binary(e, op, i);
     break;
   case ZX_OP_UNARY:

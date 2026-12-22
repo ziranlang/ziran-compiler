@@ -139,23 +139,25 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
       return type == ZX01_F64 || type == ZX01_BOOL ? type : ZX01_DYN;
     }
     return ZX01_DYN;
-  case ZX_OP_BINARY:
-    /* JavaScript comparisons always return bool, whatever the operands.
-     * + can concatenate and the other arithmetic can produce BigInt, so
-     * they need both inputs proved. Only + - * / % lower to f64 operations;
+  case ZX_OP_ARITH:
+    /* Identity gives bool, and so does an order unless a function takes over.
+     * + can join text and the other arithmetic can produce BigInt, so they
+     * need both inputs proved. Only + - * / % lower to f64 operations;
      * exponent and bitwise results stay dynamic values. */
-    if (a[1] >= 6 && a[1] <= 11) {
+    if (a[1] >= 6 && a[1] <= 11 &&
+        (op->count == 4 || a[1] <= 7 ||
+         (state[a[2]] == ZX01_F64 && state[a[3]] == ZX01_F64))) {
       return ZX01_BOOL;
     }
     return a[1] <= 4 && state[a[2]] == ZX01_F64 && state[a[3]] == ZX01_F64 ? ZX01_F64
                                                                            : ZX01_DYN;
   case ZX_OP_UNARY:
-    /* not is bool and unary plus coerces to number whatever the operand;
-     * unary minus can negate a BigInt, so it needs its input proved. */
-    return a[1] == 0                              ? ZX01_BOOL
-           : a[1] == 2                            ? ZX01_F64
-           : a[1] == 1 && state[a[2]] == ZX01_F64 ? ZX01_F64
-                                                  : ZX01_DYN;
+    /* not is bool and plus without a function takes only numbers. Minus can
+     * negate a BigInt, so it needs its input proved. */
+    return a[1] == 0                                                  ? ZX01_BOOL
+           : a[1] == 2 && (op->count == 3 || state[a[2]] == ZX01_F64) ? ZX01_F64
+           : a[1] == 1 && state[a[2]] == ZX01_F64                     ? ZX01_F64
+                                                                      : ZX01_DYN;
   default:
     return ZX01_DYN;
   }
