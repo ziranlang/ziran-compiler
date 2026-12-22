@@ -1,25 +1,25 @@
 {
   "repository": "https://git.waozi.xyz/ziran/ziran.git",
-  "revision": "a6cde1c4a10ef50243551158770d6fd84f9bd228",
+  "revision": "0b1de17920031087b5870f6173501e91b935917d",
   "modules": {
-    "bytes": "8ec7b4c502d6a4b9e674dffd35f39e8bf215c7a7",
-    "crypto": "c2b11b34de83de427ed3b1e0559942ffd0a0bc78",
-    "javascript": "69c7c62197fb8f096f0a4c5e38541d0e6a086fcd",
-    "json": "6717981d474e1ea2531fb9f3b226283fdba9ce88",
-    "lua": "d2e53880d179fff06a7485b40b2b2cf26a1c88f0",
-    "math": "bb31c0e8c218284d3176a470028165bd48bd1cf7",
+    "bytes": "0259f8a1ff0814eb959433fa3fa3d6dc00a8b651",
+    "crypto": "9fc2c951f703b261d78bbe7b405180b7ed8519fa",
+    "javascript": "c92c168491b1d6012b738879f3b0248beca653f8",
+    "json": "804ea221d84fa03a22bf5226080d5008e3784784",
+    "lua": "5f8b8d37bb43afd748218970c6d1720a43c2da46",
+    "math": "10fce0c9a6300611bfbab8043c6a4f94e419aaa6",
     "pcre2": "135eeb6e4d15cec22b99a967c9e24e4cfcfba3b1",
-    "python": "654d436de48a69e2aa632ffe72c3531b64c57a7f",
+    "python": "c887a9bf07b01e629e42fc0e3b19ece6ae1e76f4",
     "records": "afd4e40422c3056686630cf89432d94dae605144",
     "text": "36598bf949aca3b064d7bd66d022afbe58ac1916",
     "time": "98619327d2cc4bc8fad47bab843e1b4ae39a4b6e"
   },
   "spec": {
     "repository": "https://git.waozi.xyz/ziran/zx-spec.git",
-    "revision": "846e3c7196ecc21005225b1f27a0758e6c332772"
+    "revision": "3194e1b4a41421a2509b3da7499b653be9607501"
   },
   "runtime": {
     "repository": "https://git.waozi.xyz/ziran/zx-runtime.git",
-    "revision": "8308f642e99ecfaff9b1b22d77464eb8b7e5a150"
+    "revision": "45bbb3b4df6044cba6aef84219f1a7402781285c"
   }
 }
