@@ -65,6 +65,27 @@ int frontend_console_line(Node *call) {
   return s && s->builtin == -2 && !strcmp(s->name, "console");
 }
 
+/* Prototype methods can be read through member expressions, destructuring,
+ * membership tests and reflection. A successful numeric conversion can never
+ * spell one of these property keys. */
+static void require_object_key(SourceModule *m, const char *name, const Node *key) {
+  if (key) {
+    if (key->kind == N_NUMBER || (key->kind == N_UNARY && !strcmp(key->text, "+"))) {
+      return;
+    }
+    if (key->kind != N_STRING) {
+      m->needs_javascript_object = 1;
+      return;
+    }
+    name = key->text;
+  }
+  if (name && (!strcmp(name, "constructor") || !strcmp(name, "__defineGetter__") ||
+               !strcmp(name, "__defineSetter__") || !strcmp(name, "__lookupGetter__") ||
+               !strcmp(name, "__lookupSetter__"))) {
+    m->needs_javascript_object = 1;
+  }
+}
+
 static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
                               Node *outer) {
   Symbol *resolved = frontend_resolve(symbol);
@@ -97,6 +118,16 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
              !strcmp(resolved->name, "Reflect")) {
     m->needs_javascript_reflect = 1;
+    /* An escaped Reflect namespace can inspect all inherited properties. */
+    if (!parent || parent->kind != N_GET || !outer || outer->kind != N_CALL ||
+        outer->a != parent) {
+      m->needs_javascript_object = 1;
+    } else if (!strcmp(parent->text, "get") || !strcmp(parent->text, "has") ||
+               !strcmp(parent->text, "getOwnPropertyDescriptor")) {
+      require_object_key(m, NULL, outer->items ? outer->items->next : NULL);
+    } else if (!strcmp(parent->text, "ownKeys")) {
+      m->needs_javascript_object = 1;
+    }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Proxy")) {
     m->needs_javascript_proxy = 1;
   } else if (resolved && resolved->builtin == -2 &&
@@ -1330,6 +1361,9 @@ static void bind_defaults(Frontend *f, SourceModule *m, Scope *scope, Node *targ
   }
   for (Node *item = target->items; item; item = item->next) {
     if (item->kind != N_EMPTY) {
+      if (target->kind == N_OBJECT) {
+        require_object_key(m, item->text, item->c);
+      }
       bind_node(f, m, scope, item->c);
       bind_node(f, m, scope, item->b);
       if (item->b && !frontend_javascript(m)) {
@@ -1597,14 +1631,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     return;
   case N_GET:
   case N_INDEX:
-    /* The intrinsic also escapes through a prototype's constructor, even
-     * when no lexical Object reference appears in this module. */
-    if ((n->kind == N_GET && !strcmp(n->text, "constructor")) ||
-        (n->kind == N_INDEX && n->b &&
-         (n->b->kind == N_STRING ? !strcmp(n->b->text, "constructor")
-                                 : n->b->kind != N_NUMBER))) {
-      m->needs_javascript_object = 1;
-    }
+    require_object_key(m, n->text, n->kind == N_INDEX ? n->b : NULL);
     if (bind_global_namespace(f, m, scope, n, parent, outer)) {
       return;
     }
@@ -1617,7 +1644,14 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       return;
     }
     break;
+  case N_BIND:
+    /* Assignment patterns reach the normal expression walker. */
+    require_object_key(m, n->text, n->c);
+    break;
   case N_BINARY:
+    if (!strcmp(n->text, "in")) {
+      require_object_key(m, NULL, n->a);
+    }
     if (parse_assignment_operator(n->text)) {
       writable_global(f, m, scope, n->a);
     }
