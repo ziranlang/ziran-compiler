@@ -3110,6 +3110,17 @@ static const char *stdlib_module(const char *module) {
   return NULL;
 }
 
+/* The file path of a dotted module name. */
+static const char *module_path(Python *p, const char *module) {
+  char *path = source_text(p->arena, module, strlen(module));
+  for (char *c = path; *c; c++) {
+    if (*c == '.') {
+      *c = '/';
+    }
+  }
+  return path;
+}
+
 /* A local module may be a Python source or a portable C99 entry. Resolve
  * the suffix before linking, so an error in a Python file always belongs
  * to that file and cannot redirect the import to a different language. */
@@ -3386,7 +3397,9 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     int submodule = from && strcmp(module, text(n, "module"));
     const char *stdlib = stdlib_module(module);
     int package = from && !strncmp(module, "ziran.", 6);
-    if (!strcmp(name, "*") || (!package && !stdlib && strchr(module, '.')) ||
+    /* A bare dotted import binds the package, which has no local module. */
+    int bare = !from && !asname;
+    if (!strcmp(name, "*") || (!package && !stdlib && strchr(module, '.') && bare) ||
         !*module || atoi(text(n, "level")) > 1) {
       unsupported(p, n, "import path");
     }
@@ -3431,20 +3444,15 @@ static void import_module(Python *p, Tree *n, unsigned id) {
           }
         }
       } else if (package) {
-        char *path = source_text(p->arena, module, strlen(module));
-        for (char *c = path; *c; c++) {
-          if (*c == '.') {
-            *c = '/';
-          }
-        }
+        const char *path = module_path(p, module);
         emit(p->imports, "import {%s as $export%u} from '%s';\n", text(a, "name"), id,
              path);
         emit(p, "$v_%s=$foreign.receive($export%u)", name, id);
       } else {
-        const char *extension = local_module_suffix(p, module);
+        const char *path = module_path(p, module);
+        const char *extension = local_module_suffix(p, path);
         int foreign = !strcmp(extension, ".c");
-        emit(p->imports, "import * as $module%u from './%s%s';\n", id, module,
-             extension);
+        emit(p->imports, "import * as $module%u from './%s%s';\n", id, path, extension);
         emit(p, "$v_%s=", name);
         emit(p, foreign ? "$foreign.receive($module%u" : "$module%u", id);
         if (from) {

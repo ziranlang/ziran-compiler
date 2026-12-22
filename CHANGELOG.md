@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Python imports local modules in folders, such as `from shapes.area import square`.
 - `--sdk-from CHECKOUT` takes every package import from that checkout.
 - In C, `flag ? NULL : pointer` has the type of the pointer.
 - Loops, spreads, array patterns and list methods in TypeScript and JavaScript work on Lua tables.
