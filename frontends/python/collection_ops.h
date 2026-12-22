@@ -55,7 +55,7 @@ static const char collection_op_source[] =
 /* The error of an operator that neither operand supports. */
 static const char unsupported_source[] =
     "function $unsupported(op, a, b) {\n"
-    "  const left = $pythonType(a).__name__, right = $pythonType(b).__name__;\n"
+    "  const left = $typeName(a), right = $typeName(b);\n"
     "  if (op === '+' && (left === 'str' || left === 'list' || left === 'tuple'))\n"
     "    return $TypeError('can only concatenate ' + left + ' (not \"' + right + '\") "
     "to ' "
@@ -136,7 +136,7 @@ static const char no_attribute_source[] =
     "x.__name__ + \"'\" :\n"
     "    x != null && typeof x === 'object' && !x.$type && typeof x.__name__ === "
     "'string' ?\n"
-    "      \"module '\" + x.__name__ + \"'\" : \"'\" + $pythonType(x).__name__ + \"' "
+    "      \"module '\" + x.__name__ + \"'\" : \"'\" + $typeName(x) + \"' "
     "object\";\n"
     "  return $errors.types.AttributeError(own + \" has no attribute '\" + name + "
     "\"'\");\n"

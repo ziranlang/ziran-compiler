@@ -234,7 +234,7 @@ static const char math_source[] =
     "      if (typeof x === 'boolean') return Number(x);\n"
     "      x = $floatPrimitive(x);\n"
     "      if (typeof x !== 'number') throw $TypeError(\"type \" +\n"
-    "        $pythonType(x).__name__ + \" doesn't define __trunc__ method\");\n"
+    "        $typeName(x) + \" doesn't define __trunc__ method\");\n"
     "      return $floatInteger(x);\n"
     "    },\n"
     "    sqrt: real('sqrt', Math.sqrt),\n"

@@ -114,7 +114,7 @@ static const char slice_source[] =
     "    return;\n"
     "  }\n"
     "  if (!target.__delitem__ && (!Array.isArray(target) || target.$tuple))\n"
-    "    throw $TypeError(\"'\" + $pythonType(target).__name__ + \"' object does not "
+    "    throw $TypeError(\"'\" + $typeName(target) + \"' object does not "
     "support item deletion\");\n"
     "  for (let i = 0; i < n; i++) $remove(target, lo + (stride > 0 ? n - i - 1 : i) * "
     "stride);\n"

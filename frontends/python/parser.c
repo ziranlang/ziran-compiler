@@ -3838,6 +3838,10 @@ static int require_intrinsics(Python *, Prelude *, const char *);
 static void prelude_references(Python *p, Prelude *links, const Node *nodes,
                                int *raises) {
   for (const Node *n = nodes; n; n = n->next) {
+    if (n->kind == N_CALL && n->a && n->a->kind == N_NAME &&
+        !strcmp(n->a->text, "$weak")) {
+      continue;
+    }
     if (n->kind == N_THROW || n->kind == N_AWAIT || n->kind == N_GET ||
         n->kind == N_INDEX || n->kind == N_FOR_OF ||
         (n->kind == N_CALL &&
@@ -3886,6 +3890,23 @@ static void prelude_references(Python *p, Prelude *links, const Node *nodes,
       }
     }
   }
+}
+
+/* Writes a template. `$weak($name)` names a template without linking it: the name
+ * when something else links it, or undefined. */
+static void emit_intrinsic(Python *p, const Prelude *links, const char *body) {
+  static const char mark[] = "$weak(";
+  for (const char *at; (at = strstr(body, mark));) {
+    const char *name = at + sizeof mark - 1;
+    size_t length = strcspn(name, ")"), i = 0;
+    while (strncmp(intrinsics[i].name, name, length) || intrinsics[i].name[length]) {
+      i++;
+    }
+    emit(p, "%.*s%.*s", (int)(at - body), body, links->used[i] ? (int)length : 9,
+         links->used[i] ? name : "undefined");
+    body = name + length + 1;
+  }
+  emit(p, "%s", body);
 }
 
 static int require_intrinsics(Python *p, Prelude *links, const char *code) {
@@ -3958,7 +3979,7 @@ static size_t link_intrinsics(Python *p, size_t entry_start) {
   }
   for (size_t i = 0; i < sizeof intrinsics / sizeof *intrinsics; i++) {
     if (links.used[i]) {
-      emit(p, "%s", intrinsics[i].body);
+      emit_intrinsic(p, &links, intrinsics[i].body);
       const char *name = intrinsics[i].name;
       /* Only tag linked builtins. A class pattern must not pull in the
          buffer module merely to check whether a subject is a bytearray. */
