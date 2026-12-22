@@ -2,21 +2,7 @@
 
 ## [Unreleased]
 
-- Web builds compile the functions that `compiled-functions.txt` names in a package or project.
-- C modules can keep hidden state in an object with `zxv_state_set` and `zxv_state_get`.
-- Python imports local modules in folders, such as `from shapes.area import square`.
-- `--sdk-from CHECKOUT` takes every package import from that checkout.
-- In C, `flag ? NULL : pointer` has the type of the pointer.
-- Loops, spreads, array patterns and list methods in TypeScript and JavaScript work on Lua tables.
-- Lua files a program loads by name, and code written as text for them, are built into it.
-- TypeScript and Python reach every LÖVE function through the table `open()` returns.
-- TypeScript, JavaScript and C can use a Lua package from its image again.
-- C reads and writes Lua tables with `zxv_get`, `zxv_set` and `zxv_length` again.
-- C functions that choose an int on two paths can be imported from an image.
-- C conditions branch directly, so Lua library calls run fewer steps.
-- C modules make awaitables with `zxv_awaitable_new`; `zxv_promise_resolve`, `zxv_promise_all` and `zxv_promise_with_resolvers` are gone.
-- `Array.fromAsync` and both disposable stacks come from `ziran/javascript`, linked only when a program uses them.
-- C modules can make and settle awaitables and queue jobs: `zxv_awaitable_*`, `zxv_job_enqueue` and `zxv_task_finish`.
+- Python's `except TypeError` and `except ValueError` catch errors of C modules and the runner.
 - Python `except Exception` catches errors thrown by packages.
 - Python floats reach every function, method and callback of a package as plain numbers.
 - Page scripts without `type="module"` can use `console`, `Math`, `JSON` and `Object` again.
