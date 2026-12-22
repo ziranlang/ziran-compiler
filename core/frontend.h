@@ -62,6 +62,7 @@ extern const char *const frontend_console_names[CONSOLE_COUNT];
 int frontend_console_call(Node *);
 int frontend_console_direct(SourceModule *, Node *);
 int frontend_console_text_only(SourceModule *);
+int frontend_console_json(SourceModule *);
 
 void frontend_web_globals(Frontend *, Scope *);
 Node *frontend_html(Source *);

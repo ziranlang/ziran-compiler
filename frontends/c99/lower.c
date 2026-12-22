@@ -1612,6 +1612,13 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     SourceModule *library = e->m->module->javascript_json;
     const char *name = !strcmp(op, "json_parse_safe") ? "parseSafe" : "stringifyValue";
     Symbol *function = library ? frontend_find(library->scope, name, 0) : NULL;
+    if (!library && e->frontend->console_without_json &&
+        !strcmp(op, "json_stringify")) {
+      /* Only javascript/console goes without JSON, when no console call of the
+       * program can format %j. */
+      EMIT(e, THROW, TEMP(e, STRING, name_index(e, "%j needs the JSON module")));
+      return a;
+    }
     if (!function) {
       c99_error(e->m->c, expr->line, expr->file,
                 "JSON compatibility entry is not linked");

@@ -1879,7 +1879,8 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
       goto parsed;
     }
     m->c99 = c;
-    if (m->needs_javascript_json) {
+    if (m->needs_javascript_json &&
+        !(f->console_without_json && ends(m->path, "/javascript/console.c"))) {
       require_javascript_library(f, m, builtins, &m->javascript_json,
                                  "javascript/json");
     }
@@ -2786,6 +2787,9 @@ static void link_operator_rules(Frontend *f) {
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (m->console_text_only && !frontend_console_text_only(m)) {
       m->console_text_only = 0;
+      /* This module's log, info and debug calls are the program's only uses of
+       * console. */
+      f->console_without_json = !frontend_console_json(m);
       require_javascript_library(f, m, f->builtins, &m->javascript_console,
                                  "javascript/console");
     }
