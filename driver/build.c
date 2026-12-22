@@ -4,6 +4,7 @@
 #include "windows_program.h"
 #include "../core/frontend.h"
 #include "../../zx/heap.h"
+#include "../../zx/host_bindings.h"
 #include "../../zx/opcodes.h"
 #include "../../zx/sha256.h"
 #include "packages/packages.h"
@@ -77,7 +78,7 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     return NULL;
   }
   ZxProgram *p = &d->runtime->program;
-  int engine = 0;
+  int engine = 0, document = 0;
   for (uint32_t i = 0; i < p->function_count; i++) {
     ZxFunction *fn = &p->functions[i];
     if (fn->result == ZX_RESULT_ASYNC) {
@@ -94,7 +95,13 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
       }
       engine |= (op == ZX_OP_BUILTIN && !browser_builtin(fn->code[j].args[1])) ||
                 (op == ZX_OP_TYPED_MEMORY && fn->code[j].args[1] == ZX_MEMORY_BYTES);
+      document |=
+          op == ZX_OP_NATIVE && zx_html_binding(p->strings[fn->code[j].args[1]].heap);
     }
+  }
+  /* The full builder reports a page that needs both the engine and a DOM. */
+  if (engine && document && p->view < 0) {
+    return NULL;
   }
   ZxSha256 hash = zx_sha256_begin();
   const char *emcc = driver_environment(d, "EMCC");
