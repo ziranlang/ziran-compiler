@@ -1400,6 +1400,35 @@ static void install_collections(Function *f, SourceModule *library) {
        TEMP(f, CALL, symbols, string(f, "toPrimitive")));
 }
 
+/* The function that fills tables by the language's rules. Without changes to a class,
+ * only the code that can meet unusual pairs keeps it. */
+static void install_table_fill(Function *f, SourceModule *library) {
+  SourceMethodRange *range = source_alloc(&f->frontend->arena, sizeof *range);
+  range->first = output(f)->length;
+  uint32_t symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
+  uint32_t fill = TEMP(f, CALL, library_export(f, library, "installTableFill"),
+                       TEMP(f, CALL, symbols, string(f, "iterator")));
+  TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_METHOD_DEFINE),
+       number(f, SOURCE_TABLE_FILL), string(f, ""), number(f, 0), fill);
+  range->end = output(f)->length;
+  if (!f->module->changes_tables) {
+    demand_range(f, *range, UINT32_MAX);
+    f->module->table_fill = range;
+  }
+}
+
+/* Whether the entries of a new map may hold something else than arrays. */
+static void note_table_source(Function *f, Node *n, int id) {
+  if (f->module->table_fill && n->items &&
+      (id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP)) {
+    Type *source = frontend_infer(f->frontend, n->scope, n->items);
+    Type *item = source ? frontend_from_element(f->frontend, source) : NULL;
+    if (!item || frontend_kind(item) != ZX_ARRAY) {
+      demand_range(f, *f->module->table_fill, f->index);
+    }
+  }
+}
+
 static void install_disposable(Function *f, SourceModule *library, int async) {
   uint32_t install = library_export(
       f, library, async ? "installAsyncDisposable" : "installDisposable");
@@ -4295,6 +4324,7 @@ static uint32_t expression(Function *f, Node *n) {
           ((callee_symbol && callee_symbol->builtin == FRONTEND_WINDOW_CONSTRUCTOR) ||
            (js_construct && !typed_import(n->a) &&
             (!f->module->script || !ctor->constructor)))))) {
+      note_table_source(f, n, id);
       /* Read a replaceable static method before the argument list. A getter
        * or replacement constructor must be observed exactly once. */
       int direct_class = id == FRONTEND_DATE ||
@@ -5831,6 +5861,9 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_collections) {
     install_collections(&f, module->javascript_collections);
+  }
+  if (module->javascript_tables) {
+    install_table_fill(&f, module->javascript_tables);
   }
   if (module->javascript_disposable) {
     install_disposable(&f, module->javascript_disposable, 0);

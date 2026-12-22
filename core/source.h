@@ -447,10 +447,13 @@ struct SourceModule {
   int needs_javascript_disposable, needs_javascript_async_disposable;
   int needs_javascript_iterator;
   int needs_javascript_collections;
+  int needs_javascript_tables; /* A Map or Set may be filled by the language's rules. */
+  int changes_tables;          /* Code may change how one of those adds entries. */
   unsigned needs_javascript_methods; /* A bit for each kind of plain value. */
   const Node *called_member;         /* The member whose call is being bound. */
   unsigned iterators;                /* ITERATORS_KEPT and ITERATOR_METHODS */
-  Node *iterated; /* The operand whose reader binding just reached. */
+  Node *iterated;    /* The operand whose reader binding just reached. */
+  Node *known_table; /* Map or Set as the operand of a use that changes nothing. */
   int needs_javascript_temporal;
   int needs_javascript_intl;
   int needs_javascript_clone;
@@ -491,7 +494,9 @@ struct SourceModule {
   SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *javascript_iterator;
   SourceModule *javascript_collections;
-  SourceModule *javascript_methods[4]; /* By kind of plain value. */
+  SourceModule *javascript_tables;
+  struct SourceMethodRange *table_fill; /* Start code that registers it. */
+  SourceModule *javascript_methods[4];  /* By kind of plain value. */
   /* Start code that supplies a method's function for unusual operands. */
   struct SourceMethodRange *method_ranges;
   struct SourceMethodRange *prototype_ranges; /* Object, Function, wrappers. */

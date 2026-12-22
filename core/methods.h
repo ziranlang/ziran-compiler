@@ -145,6 +145,33 @@ enum {
   SOURCE_METHOD_COUNT = sizeof source_methods / sizeof *source_methods
 };
 
+/* The operations of keyed tables: every image that can make one lists those of its
+ * class. CLASSES has a bit for the four of Map and Set, for WeakRef and for
+ * FinalizationRegistry. */
+enum {
+  SOURCE_TABLE_METHOD = 256,
+  SOURCE_TABLE_FILL = SOURCE_TABLE_METHOD + 14,
+  SOURCE_TABLES = 1,
+  SOURCE_REFERENCES = 2,
+  SOURCE_REGISTRIES = 4
+};
+
+static const struct {
+  const char *name;
+  unsigned char length, classes;
+} source_table_methods[] = {
+    {"get", 1, SOURCE_TABLES},          {"set", 2, SOURCE_TABLES},
+    {"add", 1, SOURCE_TABLES},          {"has", 1, SOURCE_TABLES},
+    {"delete", 1, SOURCE_TABLES},       {"clear", 0, SOURCE_TABLES},
+    {"size", 0, SOURCE_TABLES},         {"forEach", 1, SOURCE_TABLES},
+    {"keys", 0, SOURCE_TABLES},         {"values", 0, SOURCE_TABLES},
+    {"entries", 0, SOURCE_TABLES},      {"deref", 0, SOURCE_REFERENCES},
+    {"register", 2, SOURCE_REGISTRIES}, {"unregister", 1, SOURCE_REGISTRIES}};
+
+enum {
+  SOURCE_TABLE_METHODS = sizeof source_table_methods / sizeof *source_table_methods
+};
+
 /* The file of a library's image that registers its methods. An importing program
  * adds the path of the image. */
 #define METHOD_LIST_ID "package://ziran/methods"

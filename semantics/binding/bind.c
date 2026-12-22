@@ -1616,6 +1616,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   m->changes_last_index |= changes_last_index(n);
   note_iterators(m, n);
   m->needs_javascript_collections |= names_collection_method(n);
+  note_tables(m, n);
   unsigned kinds = converts_operand(m, n);
   m->needs_javascript_methods |= kinds & ~(unsigned)PATTERN_OPERANDS;
   m->needs_javascript_regexp |=

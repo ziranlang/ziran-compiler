@@ -87,6 +87,33 @@ static int names_collection_method(Node *n) {
            literal_member(n, "prototype")));
 }
 
+static int names_table(Node *n) {
+  return n->kind == N_NAME &&
+         (!strcmp(n->text, "Map") || !strcmp(n->text, "Set") ||
+          !strcmp(n->text, "WeakMap") || !strcmp(n->text, "WeakSet"));
+}
+
+/* Making a plain table from entries needs no function of the language, except for pairs
+ * that are not arrays. A subclass, a prototype and a class passed on as a value can add
+ * entries in ways of their own. */
+static void note_tables(SourceModule *m, Node *n) {
+  Node *table = NULL;
+  if (n->kind == N_CALL && (n->flags & F_CONSTRUCT)) {
+    table = frontend_reference(n->a);
+    m->needs_javascript_tables |=
+        n->items && names_table(table) && strstr(table->text, "Map");
+  } else if (n->kind == N_BINARY && !strcmp(n->text, "instanceof")) {
+    table = frontend_reference(n->b);
+  } else if (literal_member(n, "groupBy")) {
+    table = frontend_reference(n->a);
+  }
+  if (table && names_table(table)) {
+    m->known_table = table;
+  } else if (names_table(n) && n != m->known_table) {
+    m->needs_javascript_tables = m->changes_tables = 1;
+  }
+}
+
 /* Whether N names a typed array or something else that gives one. */
 static int names_view(Node *n) {
   if (literal_member(n, "bytes")) {

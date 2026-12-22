@@ -118,7 +118,7 @@ typedef struct {
   uint32_t method_names[SOURCE_METHOD_COUNT];
   unsigned regexp_parts;
   uint32_t own_list; /* The method list of a library's image; 0 without one. */
-  unsigned char listed[SOURCE_METHOD_KINDS * SOURCE_METHOD_KIND]; /* By core number. */
+  unsigned char listed[SOURCE_TABLE_FILL]; /* By core number. */
 } Link;
 
 /* Images carry no source-language types. A package stub matches its source
@@ -1259,6 +1259,58 @@ static void demand_view_methods(Link *link) {
   }
 }
 
+/* The classes of keyed tables that the program or an image it takes in can make or
+ * whose prototypes it reads by name. */
+static unsigned table_classes(const Link *link) {
+  static const struct {
+    const char *name;
+    unsigned classes;
+  } tables[] = {
+      {"Map", SOURCE_TABLES},         {"Set", SOURCE_TABLES},
+      {"WeakMap", SOURCE_TABLES},     {"WeakSet", SOURCE_TABLES},
+      {"WeakRef", SOURCE_REFERENCES}, {"FinalizationRegistry", SOURCE_REGISTRIES}};
+
+  const ZxProgram *p = link->program;
+  uint32_t names[6];
+  unsigned classes = 0, named = 0, prototypes = 0;
+  for (unsigned i = 0; i < 6; i++) {
+    names[i] = frontend_name(link->frontend, tables[i].name);
+  }
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *fn = &p->functions[i];
+    for (uint32_t j = 0; j < fn->length; j++) {
+      uint32_t value = fn->code[j].count > 1 ? fn->code[j].args[1] : 0;
+      if (fn->code[j].op == ZX_OP_BUILTIN) {
+        prototypes |= value == ZX_BUILTIN_PROTOTYPE;
+        if (value >= ZX_BUILTIN_MAP && value <= ZX_BUILTIN_FINALIZATION_REGISTRY) {
+          classes |= tables[value - ZX_BUILTIN_MAP].classes;
+        }
+      }
+      for (unsigned k = 0; fn->code[j].op == ZX_OP_STRING && k < 6; k++) {
+        named |= names[k] == value ? tables[k].classes : 0;
+      }
+    }
+  }
+  classes |= prototypes ? named : 0;
+  for (size_t i = 0; i < SOURCE_TABLE_METHODS; i++) {
+    if (link->listed[SOURCE_TABLE_METHOD + i]) {
+      classes |= source_table_methods[i].classes;
+    }
+  }
+  return classes;
+}
+
+static char *list_method(char *end, const char *name, unsigned core, unsigned length) {
+  const unsigned units[] = {core, length};
+  end += sprintf(end, "%s", name);
+  for (int i = 0; i < 2; i++) {
+    /* UTF-8 of the number plus 256. */
+    *end++ = (char)(0xc4 + (units[i] >> 6));
+    *end++ = (char)(0x80 + (units[i] & 63));
+  }
+  return end;
+}
+
 /* The first initializer registers the core operation of every method that the
  * program can reach, before any other code runs. One text lists them: a name, and
  * then its core number and length as units from 256 up. */
@@ -1266,19 +1318,22 @@ static void register_methods(Link *link, ZxFunction *fn) {
   enum { ADDED = 3 };
 
   unsigned char reached[SOURCE_METHOD_COUNT] = {0};
-  char list[SOURCE_METHOD_COUNT * 24], *end = list;
+  char list[(SOURCE_METHOD_COUNT + SOURCE_TABLE_METHODS) * 24], *end = list;
   reached_methods(link, reached);
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
     /* The engine gives views the operations of the arrays that the image lists. */
     if (reached[i] &&
         (source_methods[i].core < SOURCE_VIEW_METHOD * SOURCE_METHOD_KIND ||
          source_methods[i].core >= SOURCE_VIEW_ONLY)) {
-      const unsigned units[] = {source_methods[i].core, source_methods[i].length};
-      end += sprintf(end, "%s", source_methods[i].name);
-      for (int j = 0; j < 2; j++) {
-        *end++ = (char)(0xc4 + (units[j] >> 6));
-        *end++ = (char)(0x80 + (units[j] & 63));
-      }
+      end = list_method(end, source_methods[i].name, source_methods[i].core,
+                        source_methods[i].length);
+    }
+  }
+  unsigned classes = table_classes(link);
+  for (unsigned i = 0; i < SOURCE_TABLE_METHODS; i++) {
+    if (source_table_methods[i].classes & classes) {
+      end = list_method(end, source_table_methods[i].name, SOURCE_TABLE_METHOD + i,
+                        source_table_methods[i].length);
     }
   }
   if (end == list) {

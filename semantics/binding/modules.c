@@ -2374,6 +2374,11 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_collections,
                                  "javascript/collections");
     }
+    if (m->needs_javascript_tables && !ends(m->source.path, ".py") &&
+        !ends(m->source.path, ".java")) {
+      require_javascript_library(f, m, builtins, &m->javascript_tables,
+                                 "javascript/collection-source");
+    }
     for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
       if ((m->needs_javascript_methods >> kind & 1) && !ends(m->source.path, ".py") &&
           !ends(m->source.path, ".java")) {
