@@ -1639,6 +1639,9 @@ static Type *combine_signatures(Frontend *f, Type *left, Type *right) {
                                   : right->receiver;
   fn->intersection_receiver =
       fn->receiver && fn->receiver != left->receiver && fn->receiver != right->receiver;
+  /* Library methods have no receiver type, only the need for one. */
+  fn->implicit_receiver =
+      !fn->receiver && (left->implicit_receiver || right->implicit_receiver);
   Type *common = common_call_shape(left, right)   ? left
                  : common_call_shape(right, left) ? right
                                                   : NULL;
