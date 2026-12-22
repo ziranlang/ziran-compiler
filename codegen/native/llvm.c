@@ -1754,6 +1754,8 @@ static int typed_convert_valid(uint32_t mode, uint32_t from, uint32_t to) {
     return (from == ZX01_I32 && to == ZX01_F32) ||
            (from == ZX01_F32 && to == ZX01_I32) ||
            (from == ZX01_I64 && to == ZX01_F64) || (from == ZX01_F64 && to == ZX01_I64);
+  case 10:
+    return from_float && to == ZX01_I32;
   default:
     return 0;
   }
@@ -1774,10 +1776,12 @@ static void typed_convert_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
     return;
   }
   /* A signed word already held in SSA, including a value tag, survives
-     a signed double-to-i32 conversion exactly. Store its unsigned pattern. */
+     a signed double-to-i32 conversion exactly, and every word survives the
+     modulo one. Store its unsigned pattern. */
   RegFact input = get_fact(e, a[4]);
-  if (mode == 5 && from == ZX01_F64 && to == ZX01_I32 && (input.word & WORD_I32) &&
-      input.has_i32) {
+  if (from == ZX01_F64 && to == ZX01_I32 && input.has_i32 &&
+      ((mode == 5 && (input.word & WORD_I32)) ||
+       (mode == 10 && (input.word & (WORD_I32 | WORD_U32))))) {
     address(out, pc, "d", dst);
     fprintf(out,
             "  %%n%u = uitofp i32 %%res%u to double\n"
@@ -1849,6 +1853,9 @@ static void typed_convert_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
     break;
   case 8:
     fprintf(out, "  %%r%u = fptrunc double %s to float\n", pc, x);
+    break;
+  case 10:
+    fprintf(out, "  %%r%u = call i32 @zx_ir_word(double %s)\n", pc, x);
     break;
   default:
     fprintf(out, "  %%r%u = bitcast %s %s to %s\n", pc, typed_convert_ir(from), x,
@@ -3826,6 +3833,16 @@ static uint32_t typed_convert(TypedEmitter *t, uint32_t mode, uint32_t from,
   if (mode == 5 || mode == 6) {
     return typed_float_integer(t, from, x, to, mode == 5, code);
   }
+  if (mode == 10) {
+    uint32_t wide = x;
+    if (from == ZX01_F32) {
+      wide = typed_temp(t);
+      typed_printf(t->out, "  %%t%u = fpext float %%t%u to double\n", wide, x);
+    }
+    uint32_t word = typed_temp(t);
+    typed_printf(t->out, "  %%t%u = call i32 @zx_ir_word(double %%t%u)\n", word, wide);
+    return word;
+  }
   static const char *const casts[] = {"trunc", "sext", "zext",  "sitofp",  "uitofp",
                                       "",      "",     "fpext", "fptrunc", "bitcast"};
   uint32_t result = typed_temp(t);
@@ -5707,6 +5724,20 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare i32 @llvm.fptoui.sat.i32.f64(double)\n"
         "declare hidden ptr @zx_ir_typed_globals(ptr,i32)\n"
         "declare hidden i32 @zx_ir_memory(ptr,i32,i32,i32,i32)\n"
+        /* zx_to_uint32: every double strictly inside +-2^63 keeps its low word
+           through i64. Larger ones are integers already, so their remainder is
+           exact. The saturating cast turns NaN and infinities into zero. */
+        "declare i64 @llvm.fptosi.sat.i64.f64(double)\n"
+        "define internal i32 @zx_ir_word(double %x) alwaysinline nounwind {\n"
+        "  %above = fcmp ogt double %x, 0xC3E0000000000000\n"
+        "  %below = fcmp olt double %x, 0x43E0000000000000\n"
+        "  %near = and i1 %above, %below\n"
+        "  br i1 %near, label %fits, label %far, !prof !8\n"
+        "fits:\n  %whole = fptosi double %x to i64\n"
+        "  %word = trunc i64 %whole to i32\n  ret i32 %word\n"
+        "far:\n  %rest = frem double %x, 0x41F0000000000000\n"
+        "  %exact = call i64 @llvm.fptosi.sat.i64.f64(double %rest)\n"
+        "  %low = trunc i64 %exact to i32\n  ret i32 %low\n}\n"
         "!0 = !{!\"zx linear memory\"}\n!1 = !{!\"zx memory base\", !0, i64 0}\n"
         "!2 = !{!1, !1, i64 0}\n!3 = !{!\"zx memory data\", !0, i64 0}\n"
         "!4 = !{!3, !3, i64 0}\n!5 = !{!\"zx module slot\", !0, i64 0}\n"

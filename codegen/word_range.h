@@ -17,7 +17,8 @@ enum {
 
 typedef struct {
   uint32_t id, flags, possible;
-  uint32_t bits; /* i32 SSA value plus one, including signed projections */
+  uint32_t bits;   /* i32 SSA value plus one, including signed projections */
+  uint32_t number; /* f64 SSA value plus one, for a conversion modulo 2^32 */
 } WordFact;
 
 typedef struct {
@@ -31,7 +32,7 @@ static WordFact word_fact(const WordRanges *ranges, uint32_t id) {
   if (id < ranges->capacity && ranges->values[id].flags) {
     return ranges->values[id];
   }
-  return (WordFact){id, 0, UINT32_MAX, 0};
+  return (WordFact){id, 0, UINT32_MAX, 0, 0};
 }
 
 static void word_record(WordRanges *ranges, WordFact fact) {
@@ -53,7 +54,7 @@ static void word_record(WordRanges *ranges, WordFact fact) {
 
 static void word_number(WordRanges *ranges, uint32_t id, uint32_t op,
                         const uint32_t *args) {
-  WordFact fact = {id, WORD_NUMBER, UINT32_MAX, 0};
+  WordFact fact = {id, WORD_NUMBER, UINT32_MAX, 0, id + 1};
   if (op == ZX01_CONST) {
     uint64_t bits = (uint64_t)args[1] << 32 | args[0];
     double x;
@@ -80,7 +81,7 @@ static uint32_t word_binary(WordFact x, WordFact y, uint32_t op, WordFact *out) 
   if (op != 17 && !((x.flags | y.flags) & WORD_NUMBER)) {
     return id;
   }
-  WordFact result = {id, WORD_NUMBER | WORD_SIGNED, UINT32_MAX, 0};
+  WordFact result = {id, WORD_NUMBER | WORD_SIGNED, UINT32_MAX, 0, 0};
   switch (op) {
   case 12: /* & */
     result.possible = x.possible & y.possible;

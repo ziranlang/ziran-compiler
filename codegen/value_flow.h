@@ -122,6 +122,43 @@ static const ZxFunction *promote_locals(const ZxFunction *f, int pack, Promoted 
 
 static uint32_t parameter(const ZxFunction *fn, uint32_t k);
 
+/* A Number that is the signed or the unsigned reading of a word on every path
+ * enters a block as that i32. A constant below 2^31 is both. These states exist
+ * only during the analysis, next to the portable types. */
+enum { FLOW_SIGNED = 0x40, FLOW_UNSIGNED = 0x41, FLOW_WORD = 0x42 };
+
+static int flow_word(uint32_t state) {
+  return state >= FLOW_SIGNED && state <= FLOW_WORD;
+}
+
+static int flow_number(uint32_t state) {
+  return state == ZX01_F64 || flow_word(state);
+}
+
+/* Zero is a path without the register and 0xff a dynamic value. */
+static unsigned char merge_states(uint32_t x, uint32_t y) {
+  if (x == y || !y) {
+    return (unsigned char)x;
+  }
+  if (!x) {
+    return (unsigned char)y;
+  }
+  if (!flow_number(x) || !flow_number(y)) {
+    return 0xff;
+  }
+  return (unsigned char)(x == FLOW_WORD ? y : y == FLOW_WORD ? x : ZX01_F64);
+}
+
+static uint32_t constant_state(const uint32_t *words) {
+  uint64_t bits = (uint64_t)words[1] << 32 | words[0];
+  double x;
+  memcpy(&x, &bits, sizeof x);
+  if ((x == 0 && signbit(x)) || !(x >= INT32_MIN && x <= UINT32_MAX) || x != floor(x)) {
+    return ZX01_F64;
+  }
+  return x < 0 ? FLOW_SIGNED : x <= INT32_MAX ? FLOW_WORD : FLOW_UNSIGNED;
+}
+
 /* The f64 or bool result a dynamic-language operation proves from its own
  * semantics or from its inputs' proofs, or ZX01_DYN. lower_function emits
  * exactly these as typed values, so a proof never outlives its value. */
@@ -130,7 +167,7 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
   const uint32_t *a = op->args;
   switch (op->op) {
   case ZX_OP_NUMBER:
-    return ZX01_F64;
+    return constant_state(a + 1);
   case ZX_OP_BOOLEAN:
     return ZX01_BOOL;
   case ZX_OP_ARGUMENT:
@@ -142,22 +179,32 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
   case ZX_OP_ARITH:
     /* Identity gives bool, and so does an order unless a function takes over.
      * + can join text and the other arithmetic can produce BigInt, so they
-     * need both inputs proved. Only + - * / % lower to f64 operations;
-     * exponent and bitwise results stay dynamic values. */
+     * need both inputs proved. The bitwise operations read the words of two
+     * proved Numbers; an exponent stays a dynamic value. */
     if (a[1] >= 6 && a[1] <= 11 &&
         (op->count == 4 || a[1] <= 7 ||
-         (state[a[2]] == ZX01_F64 && state[a[3]] == ZX01_F64))) {
+         (flow_number(state[a[2]]) && flow_number(state[a[3]])))) {
       return ZX01_BOOL;
     }
-    return a[1] <= 4 && state[a[2]] == ZX01_F64 && state[a[3]] == ZX01_F64 ? ZX01_F64
-                                                                           : ZX01_DYN;
+    if (!flow_number(state[a[2]]) || !flow_number(state[a[3]])) {
+      return ZX01_DYN;
+    }
+    if (a[1] >= 12 && a[1] <= 17 && op->count == 4) {
+      return a[1] == 17 ? FLOW_UNSIGNED
+             : a[1] == 12 && (state[a[2]] == FLOW_WORD || state[a[3]] == FLOW_WORD)
+                 ? FLOW_WORD
+                 : FLOW_SIGNED;
+    }
+    return a[1] <= 4 ? ZX01_F64 : ZX01_DYN;
   case ZX_OP_UNARY:
     /* not is bool and plus without a function takes only numbers. Minus can
      * negate a BigInt, so it needs its input proved. */
-    return a[1] == 0                                                  ? ZX01_BOOL
-           : a[1] == 2 && (op->count == 3 || state[a[2]] == ZX01_F64) ? ZX01_F64
-           : a[1] == 1 && state[a[2]] == ZX01_F64                     ? ZX01_F64
-                                                                      : ZX01_DYN;
+    return a[1] == 0                                                 ? ZX01_BOOL
+           : a[1] == 2 && flow_number(state[a[2]])                   ? state[a[2]]
+           : a[1] == 2 && op->count == 3                             ? ZX01_F64
+           : a[1] == 1 && flow_number(state[a[2]])                   ? ZX01_F64
+           : a[1] == 3 && op->count == 3 && flow_number(state[a[2]]) ? FLOW_SIGNED
+                                                                     : ZX01_DYN;
   default:
     return ZX01_DYN;
   }
