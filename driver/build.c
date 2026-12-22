@@ -42,10 +42,7 @@ static const char *preview_executable(Driver *d, const char *command) {
 static int browser_builtin(uint32_t id) {
   switch (id) {
   case ZX_BUILTIN_BYTES_OF:
-  case ZX_BUILTIN_INVOKE_VALUES:
   case ZX_BUILTIN_VALUE_ID:
-  case ZX_BUILTIN_IS_CLOSURE:
-  case ZX_BUILTIN_PARAMETER_TYPE:
   case ZX_BUILTIN_USERDATA_STATE:
   case ZX_BUILTIN_IS_ACCESSOR:
   case ZX_BUILTIN_FRAME_AT:
@@ -62,12 +59,6 @@ static int browser_builtin(uint32_t id) {
   case ZX_BUILTIN_FIBER_YIELD:
   case ZX_BUILTIN_FIBER_STATE:
   case ZX_BUILTIN_FIBER_CURRENT:
-  case ZX_BUILTIN_AWAITABLE_NEW:
-  case ZX_BUILTIN_AWAITABLE_SETTLE:
-  case ZX_BUILTIN_AWAITABLE_REACT:
-  case ZX_BUILTIN_AWAITABLE_PARENT:
-  case ZX_BUILTIN_JOB_ENQUEUE:
-  case ZX_BUILTIN_TASK_FINISH:
     return 0;
   default:
     return 1;

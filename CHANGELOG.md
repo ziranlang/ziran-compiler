@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Web pages with `Promise`, `await` or React DOM run where the page has a document.
 - Python: a task that awaits a promise of another language can be cancelled.
 - `Temporal` comes from `ziran/javascript/temporal`.
 - `Date` comes from `ziran/javascript/date`; `Date.now()` alone needs no module.
