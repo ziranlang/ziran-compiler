@@ -673,6 +673,26 @@ int driver_uses_html(const ZxProgram *p) {
   return 0;
 }
 
+/* One JSON line per component that the Android build adds to the manifest. */
+static void write_components(Driver *d, ZxValue provider, const char *key,
+                             const char *manifest, FILE *file) {
+  ZxValue entries = file ? get(d, provider, key) : zx_void();
+  if (entries.type == ZX_VOID) {
+    return;
+  }
+  if (entries.type != ZX_ARRAY) {
+    zx_error("invalid Android %s in %s", key, manifest);
+  }
+  for (size_t i = 0; i < entries.heap->length; i++) {
+    if (entries.heap->items[i].type != ZX_OBJECT) {
+      zx_error("invalid Android %s in %s", key, manifest);
+    }
+    fprintf(file, "%s\n",
+            text(d, compiler_json_write(d->runtime, entries.heap->items[i],
+                                        "compiler driver/services.c")));
+  }
+}
+
 static int services(Driver *d, const char *target, const char *output,
                     int append_sources, HostProviders *providers) {
   ZxProgram *p = &d->runtime->program;
@@ -711,7 +731,8 @@ static int services(Driver *d, const char *target, const char *output,
           includes = zx_array(d->runtime, NULL, 0),
           required = zx_array(d->runtime, NULL, 0);
   FILE *sources = NULL, *java = NULL, *permissions = NULL, *package_file = NULL,
-       *include_file = NULL, *library_file = NULL, *provider_file = NULL;
+       *include_file = NULL, *library_file = NULL, *provider_file = NULL,
+       *receiver_file = NULL;
   if (!strcmp(target, "android")) {
     char *directory = source_text(&d->arena, output, strlen(output));
     if (!host_parent(directory)) {
@@ -724,8 +745,9 @@ static int services(Driver *d, const char *target, const char *output,
     include_file = host_fopen(driver_path(d, directory, "services.includes"), "wb");
     library_file = host_fopen(driver_path(d, directory, "services.libraries"), "wb");
     provider_file = host_fopen(driver_path(d, directory, "services.providers"), "wb");
+    receiver_file = host_fopen(driver_path(d, directory, "services.receivers"), "wb");
     if (!sources || !java || !permissions || !package_file || !include_file ||
-        !library_file || !provider_file) {
+        !library_file || !provider_file || !receiver_file) {
       zx_error("cannot write Android service files");
     }
     if (names.heap->length) {
@@ -930,20 +952,8 @@ static int services(Driver *d, const char *target, const char *output,
         }
       }
     }
-    if (provider_file) {
-      ZxValue entries = get(d, provider, "providers");
-      if (entries.type != ZX_VOID && entries.type != ZX_ARRAY) {
-        zx_error("invalid Android providers in %s", manifest);
-      }
-      for (size_t j = 0; entries.type == ZX_ARRAY && j < entries.heap->length; j++) {
-        if (entries.heap->items[j].type != ZX_OBJECT) {
-          zx_error("invalid Android provider in %s", manifest);
-        }
-        fprintf(provider_file, "%s\n",
-                text(d, compiler_json_write(d->runtime, entries.heap->items[j],
-                                            "compiler driver/services.c")));
-      }
-    }
+    write_components(d, provider, "providers", manifest, provider_file);
+    write_components(d, provider, "receivers", manifest, receiver_file);
     if (providers) {
       host.html = zx_truth(get(d, descriptor, "html"));
       providers->html |= host.html;
@@ -986,7 +996,7 @@ static int services(Driver *d, const char *target, const char *output,
     }
     if (fclose(sources) || fclose(java) || fclose(permissions) ||
         fclose(package_file) || fclose(include_file) || fclose(library_file) ||
-        fclose(provider_file)) {
+        fclose(provider_file) || fclose(receiver_file)) {
       zx_error("cannot finish Android service files");
     }
   }
