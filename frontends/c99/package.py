@@ -17,7 +17,7 @@ EXPORTS = (
     "c99_frontend", "c99_host_type", "c99_int_type", "c99_is_arithmetic",
     "c99_is_complex", "c99_is_integer", "c99_is_scalar", "c99_is_wide_integer",
     "c99_lex", "c99_lower", "c99_new_type", "c99_number_token", "c99_parse",
-    "c99_prepare", "c99_preprocess", "c99_promote", "c99_scalar", "c99_sizeof",
+    "c99_prepare", "c99_preprocess", "c99_print_program", "c99_promote", "c99_scalar", "c99_sizeof",
     "c99_string_initializer", "c99_usual", "c99_width",
 )
 # C99 needs only the neutral compiler core, never another frontend.

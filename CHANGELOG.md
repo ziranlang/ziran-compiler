@@ -31,6 +31,9 @@
 - Link only the Lua base functions a chunk uses, plus what they call, and the string
   family only when the chunk names `string`. Read native `requires` from native.json.
 
+- Build print-only programs' trees directly in core instead of parsing generated
+  TypeScript, so no frontend depends on another for Hello World.
+
 - Give a program's entry module its file stem as identity. A program that only prints
   literal text compiles to the same image in every source language.
 
