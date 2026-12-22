@@ -125,8 +125,19 @@ static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *o
   if (!aot_valid(path, receipt)) {
     char *temporary = aot_stage(d, path);
     driver_argument(cc, temporary);
+    size_t count = cc->count;
     int status = driver_run_status(cc);
     char digest[65];
+    /* The key names what was read before. An edit meanwhile would leave a
+     * library of the new sources under the name of the old ones. */
+    cc->count = count - 2;
+    const char *now = aot_cache_path(d, cc, scratch);
+    cc->count = 0;
+    if (!status && (!now || strcmp(now, path))) {
+      host_unlink(temporary);
+      host_unlock(lock);
+      zx_error("sources of the SDK changed during the build, run it again");
+    }
     if (status || !aot_checksum(temporary, digest) || host_rename(temporary, path)) {
       host_unlink(temporary);
       host_unlock(lock);
