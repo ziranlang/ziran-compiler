@@ -86,7 +86,7 @@ static const char extra_source[] =
     "    const n = c.codePointAt(0);\n"
     "    const width = n <= 255 ? 2 : n <= 65535 ? 4 : 8;\n"
     "    result += n < 128 ? c : (width === 2 ? \"\\\\x\" : width === 4 ? \"\\\\u\" : "
-    "\"\\\\U\") + n.toString(16).padStart(width, \"0\");\n"
+    "\"\\\\U\") + Number(n).toString(16).padStart(width, \"0\");\n"
     "  }\n"
     "  return result;\n"
     "}\n"
