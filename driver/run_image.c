@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "json.h"
 #include "providers.h"
+#include "windows_program.h"
 #include "packages/packages.h"
 #include "zx/run_config.h"
 #include "zx/sha256.h"
@@ -446,6 +447,9 @@ static void plan_library(Driver *d, const HostProviders *providers,
   driver_argument(&compile, driver_path(d, d->root, "src"));
   driver_argument(&compile, "-I");
   driver_argument(&compile, driver_path(d, d->root, "modules/host"));
+#ifdef _WIN32
+  driver_windows_headers(&compile);
+#endif
   const char *installed = installed_packages(d);
   if (installed) {
     driver_argument(&compile, "-I");
@@ -480,7 +484,7 @@ static void plan_library(Driver *d, const HostProviders *providers,
   driver_argument(&link, "-static");
 #else
   if (provider->ui) {
-    driver_ui_sources(&sources);
+    driver_ui_sources(&sources, 1);
     driver_ui_libraries(&compile, &link);
   }
 #endif
@@ -606,7 +610,7 @@ static CachedLibrary cache_provider(Driver *d, const HostProviders *providers,
   if (provider->ui) {
     key_text(d, key, "custom-ui");
     Driver ui = {.runtime = d->runtime, .root = d->root};
-    driver_ui_sources(&ui);
+    driver_ui_sources(&ui, 1);
     for (size_t i = 0; i < ui.count; i++) {
       key_file(d, key, ui.args[i], ui.args[i] + strlen(d->root));
     }
@@ -1016,7 +1020,9 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   if (host_copy(runner, copy, 0) || host_executable(copy)) {
     zx_error("cannot package runner %s: %s", runner, strerror(errno));
   }
-#ifndef _WIN32
+#ifdef _WIN32
+  driver_windows_dlls(d, runner, output);
+#else
   const char *data = prepare_data(d, &discover);
   if (data && host_copy(data, driver_path(d, output, "zx-data.so"), 0)) {
     zx_error("cannot package data provider %s: %s", data, strerror(errno));

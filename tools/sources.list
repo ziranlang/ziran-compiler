@@ -9,6 +9,7 @@ driver/run_image.c
 driver/services.c
 driver/natives.c
 driver/build.c
+driver/windows_program.c
 driver/inspect/inspect.c
 driver/packages/packages.c
 driver/packages/package_update.c
