@@ -473,6 +473,15 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
     kind = LUA_SCALAR_NUMBER;
     node->scalar_known = 1;
     break;
+  case LUA_TRUE:
+  case LUA_FALSE:
+    kind = LUA_SCALAR_BOOLEAN;
+    node->scalar_known = 1;
+    node->number = node->kind == LUA_TRUE;
+    break;
+  case LUA_NIL:
+    kind = LUA_SCALAR_NIL;
+    break;
   case LUA_STRING:
     for (size_t i = 0; i < node->length; i++) {
       if (!node->text[i] || (unsigned char)node->text[i] >= 128) {
@@ -510,7 +519,9 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
   case LUA_BINARY: {
     int left = scalar_expression(node->a, locals, numbers);
     int right = scalar_expression(node->b, locals, numbers);
-    if (node->op == LUA_OP_CONCAT && left && right) {
+    if (node->op == LUA_OP_CONCAT &&
+        (left == LUA_SCALAR_STRING || left == LUA_SCALAR_NUMBER) &&
+        (right == LUA_SCALAR_STRING || right == LUA_SCALAR_NUMBER)) {
       *numbers |= (left == LUA_SCALAR_NUMBER && !lua_scalar_integer(node->a)) ||
                   (right == LUA_SCALAR_NUMBER && !lua_scalar_integer(node->b));
       kind = LUA_SCALAR_STRING;
@@ -589,14 +600,16 @@ static int scalar_output(Frontend *f, LuaModule *lua, int *numbers) {
     } else if (node->kind == LUA_CALL_STATEMENT) {
       LuaNode *call = node->a;
       if (call->kind != LUA_CALL || call->a->kind != LUA_GLOBAL ||
-          strcmp(call->a->text, "print") || !call->list || call->list->next) {
+          strcmp(call->a->text, "print")) {
         return 0;
       }
-      int kind = scalar_expression(call->list, locals, numbers);
-      if (!kind) {
-        return 0;
+      for (LuaNode *arg = call->list; arg; arg = arg->next) {
+        int kind = scalar_expression(arg, locals, numbers);
+        if (!kind) {
+          return 0;
+        }
+        *numbers |= kind == LUA_SCALAR_NUMBER && !lua_scalar_integer(arg);
       }
-      *numbers |= kind == LUA_SCALAR_NUMBER && !lua_scalar_integer(call->list);
       prints++;
     } else {
       return 0;

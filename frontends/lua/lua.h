@@ -110,7 +110,7 @@ enum {
 /* Binary operators beyond the shared arithmetic and comparison numbers. */
 enum { LUA_OP_CONCAT = 100 };
 
-enum { LUA_SCALAR_NUMBER = 1, LUA_SCALAR_STRING };
+enum { LUA_SCALAR_NUMBER = 1, LUA_SCALAR_STRING, LUA_SCALAR_BOOLEAN, LUA_SCALAR_NIL };
 
 /* a/b/c/d are kind-specific children; list is an owned child list linked
    through next. Index: a=object, b=key. Call: a=callee, list=arguments.

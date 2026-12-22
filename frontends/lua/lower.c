@@ -491,6 +491,12 @@ static const LuaNode *last_argument(const LuaNode *n) {
 }
 
 static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
+  if (node->scalar_kind == LUA_SCALAR_BOOLEAN) {
+    return node->number ? string(e, "true", 4) : string(e, "false", 5);
+  }
+  if (node->scalar_kind == LUA_SCALAR_NIL) {
+    return string(e, "nil", 3);
+  }
   if (node->scalar_kind == LUA_SCALAR_NUMBER) {
     if (lua_scalar_integer(node)) {
       char text[32];
@@ -514,9 +520,18 @@ static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
    exact. */
 static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
   if (((LuaModule *)e->module->lua)->scalar_output) {
-    /* The whole private chunk proves this is the unchanged one-argument
-     * print, receiving only an ASCII string or a number formatted by Lua. */
-    uint32_t text = scalar_text(e, n->list, expression(e, n->list));
+    /* The whole private chunk proves this is the unchanged print. Each
+     * argument is a scalar, with no multiple results or observable calls. */
+    uint32_t text = n->list ? 0 : string(e, "", 0);
+    for (LuaNode *arg = n->list; arg; arg = arg->next) {
+      uint32_t part = scalar_text(e, arg, expression(e, arg));
+      if (arg != n->list) {
+        text = TEMP(e, BINARY, BINARY_ADD, text, string(e, "\t", 1));
+        text = TEMP(e, BINARY, BINARY_ADD, text, part);
+      } else {
+        text = part;
+      }
+    }
     TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_PRINT), text);
     return nil(e);
   }
