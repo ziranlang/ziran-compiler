@@ -172,7 +172,7 @@ static void python_selectors(Node *root, const char *function, const char *param
    helpers. Keep every initializer and all user code as roots. References
    include first-class values and callbacks, not just direct calls. */
 typedef struct {
-  const Node *functions[128];
+  const Node **functions;
   unsigned count, live, budget;
 } PythonHelpers;
 
@@ -207,13 +207,20 @@ static int helper_references(PythonHelpers *set, const Node *n, unsigned depth) 
   return 1;
 }
 
-static void python_prune_helpers(Node *root, size_t prefix) {
+static void python_prune_helpers(Arena *arena, Node *root, size_t prefix) {
   PythonHelpers set = {.budget = 65536};
+  size_t count = 0;
   for (Node *n = root->items; n; n = n->next) {
     if (private_helper(n, prefix)) {
-      if (set.count == sizeof set.functions / sizeof *set.functions) {
-        return;
-      }
+      count++;
+    }
+  }
+  if (!count) {
+    return;
+  }
+  set.functions = source_alloc(arena, count * sizeof *set.functions);
+  for (Node *n = root->items; n; n = n->next) {
+    if (private_helper(n, prefix)) {
       set.functions[set.count++] = n;
     }
   }

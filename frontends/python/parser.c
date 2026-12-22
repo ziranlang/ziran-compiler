@@ -1243,9 +1243,9 @@ static void collect_globals(Python *p, Tree *n) {
     p->redirects = 1;
   }
   if (is(n, "Name")) {
-    static const char *const dynamic[] = {"exec",    "eval",   "compile",
+    static const char *const dynamic[] = {"exec",       "eval",         "compile",
                                           "__import__", "__builtins__", "globals",
-                                          "vars",    "locals", NULL};
+                                          "vars",       "locals",       NULL};
     for (size_t i = 0; dynamic[i]; i++) {
       if (!strcmp(text(n, "id"), dynamic[i])) {
         p->redirects = 1;
@@ -1521,12 +1521,72 @@ int python_operator_guard(const char *name, size_t length, int compare) {
   return -1;
 }
 
+typedef struct IntegerFact {
+  const char *name;
+  double value;
+  struct IntegerFact *next;
+} IntegerFact;
+
+static IntegerFact *integer_fact(IntegerFact *facts, const char *name) {
+  for (; facts; facts = facts->next) {
+    if (!strcmp(facts->name, name)) {
+      return facts;
+    }
+  }
+  return NULL;
+}
+
+static int fold_integer_op(Python *p, Tree *operation, double x, double y,
+                           double *out) {
+  const char *name = operator_name(p, operation);
+  int op = python_operator_guard(name, strlen(name), 0);
+  if (op < 0 || op == ZX_GUARD_DIV || op == ZX_GUARD_FLOOR_DIV ||
+      op == ZX_GUARD_FLOOR_MOD) {
+    return 0;
+  }
+  return zx_guard_number(op, x, y, out);
+}
+
 /* Decide literal integer subtrees before selecting the dynamic operator
    library. User-defined operators, floats, large integers and errors keep
    the original dispatch. Limit work on deep, partially constant trees. */
-static int constant_integer(Python *p, Tree *n, unsigned depth, double *out) {
+static int constant_integer(Python *p, IntegerFact *facts, Tree *n, unsigned depth,
+                            double *out) {
   if (!depth) {
     return 0;
+  }
+  if (is(n, "Name")) {
+    IntegerFact *fact = integer_fact(facts, text(n, "id"));
+    if (!fact) {
+      return 0;
+    }
+    *out = fact->value;
+    return 1;
+  }
+  if (is(n, "Call") && !field(n, "keywords") && !p->redirects &&
+      !p->scope->class_name) {
+    Tree *fn = field(n, "func"), *arg = field(n, "args");
+    const char *name = text(fn, "id");
+    if (!is(fn, "Name") || name_bound(p, name) || integer_fact(facts, name) ||
+        (!is(arg, "List") && !is(arg, "Tuple")) || more(arg)) {
+      return 0;
+    }
+    int length = !strcmp(name, "len");
+    if (!length && strcmp(name, "sum")) {
+      return 0;
+    }
+    *out = 0;
+    for (Tree *item = field(arg, "elts"); item; item = more(item)) {
+      double value;
+      if (!(length && is(item, "Constant") && is(field(item, "value"), "str")) &&
+          !constant_integer(p, facts, item, depth - 1, &value)) {
+        return 0;
+      }
+      if (!zx_guard_number(ZX_GUARD_ADD, *out, length ? 1 : value, out)) {
+        return 0;
+      }
+    }
+    return 1;
   }
   if (is(n, "Constant")) {
     Tree *value = field(n, "value");
@@ -1543,7 +1603,7 @@ static int constant_integer(Python *p, Tree *n, unsigned depth, double *out) {
   if (is(n, "UnaryOp")) {
     Tree *op = field(n, "op");
     if ((!is(op, "USub") && !is(op, "UAdd")) ||
-        !constant_integer(p, field(n, "operand"), depth - 1, out)) {
+        !constant_integer(p, facts, field(n, "operand"), depth - 1, out)) {
       return 0;
     }
     if (is(op, "USub")) {
@@ -1552,17 +1612,72 @@ static int constant_integer(Python *p, Tree *n, unsigned depth, double *out) {
     return 1;
   }
   double x, y;
-  if (!is(n, "BinOp") || !constant_integer(p, field(n, "left"), depth - 1, &x) ||
-      !constant_integer(p, field(n, "right"), depth - 1, &y)) {
+  if (!is(n, "BinOp") || !constant_integer(p, facts, field(n, "left"), depth - 1, &x) ||
+      !constant_integer(p, facts, field(n, "right"), depth - 1, &y)) {
     return 0;
   }
-  const char *name = operator_name(p, field(n, "op"));
-  int op = python_operator_guard(name, strlen(name), 0);
-  if (op < 0 || op == ZX_GUARD_DIV || op == ZX_GUARD_FLOOR_DIV ||
-      op == ZX_GUARD_FLOOR_MOD) {
-    return 0;
+  return fold_integer_op(p, field(n, "op"), x, y, out);
+}
+
+/* Propagate exact values only through straight-line, side-effect-free code.
+ * If every observable effect is a line of primitive output, no operation can
+ * raise a Python exception or observe the module bindings. */
+static int output_entry(Python *p, Tree *body) {
+  int printed = 0;
+  IntegerFact *facts = NULL;
+  emit(p, "import {print} from 'ziran';");
+  for (Tree *n = body; n; n = more(n)) {
+    Tree *value = field(n, "value");
+    if (is(n, "Assign") || is(n, "AugAssign")) {
+      int augmented = is(n, "AugAssign");
+      Tree *target = field(n, augmented ? "target" : "targets");
+      double number;
+      if (!is(target, "Name") || more(target) ||
+          !constant_integer(p, facts, value, 24, &number)) {
+        return 0;
+      }
+      const char *name = text(target, "id");
+      IntegerFact *fact = integer_fact(facts, name);
+      if (augmented && (!fact || !fold_integer_op(p, field(n, "op"), fact->value,
+                                                  number, &number))) {
+        return 0;
+      }
+      if (!fact) {
+        fact = source_alloc(p->arena, sizeof *fact);
+        *fact = (IntegerFact){name, number, facts};
+        facts = fact;
+      }
+      fact->value = number;
+      continue;
+    }
+    Tree *fn = field(value, "func"), *args = field(value, "args");
+    if (!is(n, "Expr") || !is(value, "Call") || !is(fn, "Name") ||
+        strcmp(text(fn, "id"), "print") || integer_fact(facts, "print") ||
+        field(value, "keywords")) {
+      return 0;
+    }
+    printed = 1;
+    emit(p, "print(");
+    if (!args) {
+      emit(p, "''");
+    }
+    for (Tree *a = args; a; a = more(a)) {
+      if (a != args) {
+        emit(p, "+' '+");
+      }
+      if (is(a, "Constant") && is(field(a, "value"), "str")) {
+        emit(p, "%s", field(a, "value")->text);
+      } else {
+        double number;
+        if (!constant_integer(p, facts, a, 24, &number)) {
+          return 0;
+        }
+        emit(p, "'%lld'", (long long)number);
+      }
+    }
+    emit(p, ");");
   }
-  return zx_guard_number(op, x, y, out);
+  return printed;
 }
 
 static void comparison(Python *p, Tree *n) {
@@ -2029,7 +2144,7 @@ static void expr(Python *p, Tree *n) {
     name_ref(p, n);
   } else if (is(n, "BinOp")) {
     double folded;
-    if (constant_integer(p, n, 24, &folded)) {
+    if (constant_integer(p, NULL, n, 24, &folded)) {
       emit(p, "(%lld)", (long long)folded);
       return;
     }
@@ -3241,6 +3356,15 @@ static void module_metadata(Python *p, const char *module, const char *const *na
   }
 }
 
+/* These C adapters export _python_numeric. All other namespaces already
+ * have their final representation and need no floating-point factory. */
+static int numeric_adapter(const char *file) {
+  return !strcmp(file, "python-datetime/datetime.c") ||
+         !strcmp(file, "python-itertools/operator.c") ||
+         !strcmp(file, "python-statistics/statistics.c") ||
+         !strcmp(file, "python-struct/struct.c");
+}
+
 /* Keep a single Python namespace per linked C library. All import forms
  * share the exported functions and the mutable public name list. */
 static void link_library(Python *p, const char *module, const char *file,
@@ -3260,7 +3384,10 @@ static void link_library(Python *p, const char *module, const char *file,
   b->next = p->libraries;
   p->libraries = b;
   emit(p->imports, "import * as $c_%s from '%s/modules/%s';\n", module, root, file);
-  emit(p->imports, "const $lib_%s={...$numericModule($c_%s)", module, module);
+  emit(p->imports,
+       numeric_adapter(file) ? "const $lib_%s={...$numericModule($c_%s)"
+                             : "const $lib_%s={...$c_%s",
+       module, module);
   if (!strcmp(module, "hashlib") || !strcmp(module, "hmac")) {
     emit(p->imports, ",new:$c_%s.create", module);
   }
@@ -3397,9 +3524,13 @@ static void import_module(Python *p, Tree *n, unsigned id) {
           source_error(p->source, n->offset,
                        "Python stdlib import requires ZIRAN_ROOT: %s", module);
         }
-        emit(p->imports, "import * as $module%u_native from '%s/modules/%s';\n", id,
-             root, stdlib);
-        emit(p->imports, "const $module%u=$numericModule($module%u_native);\n", id, id);
+        int numeric = numeric_adapter(stdlib);
+        emit(p->imports, "import * as $module%u%s from '%s/modules/%s';\n", id,
+             numeric ? "_native" : "", root, stdlib);
+        if (numeric) {
+          emit(p->imports, "const $module%u=$numericModule($module%u_native);\n", id,
+               id);
+        }
         const char *dot = !from && !asname ? strchr(module, '.') : NULL;
         if (dot) {
           emit(p, "$v_%.*s={...($v_%.*s||{}),%s:$module%u}", (int)(dot - module),
@@ -3615,107 +3746,138 @@ static void block(Python *p, Tree *body) {
 
 /* Include just the language operations referenced by the module, and their
  * transitive dependencies. User names have a separate $v_ prefix. */
-static void require_intrinsics(const char *code, unsigned char *used) {
-  /* Generated helpers have ASCII identifiers. Match each whole name so
-     $integer does not also pull in $int, or $order pull in $ord. */
-  static const char identifier[] =
-      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
-  for (const char *name = strchr(code, '$'); name; name = strchr(name + 1, '$')) {
-    size_t length = 1 + strspn(name + 1, identifier);
-    for (size_t i = 0; i < sizeof intrinsics / sizeof *intrinsics; i++) {
-      if (!used[i] && !strncmp(name, intrinsics[i].name, length) &&
-          !intrinsics[i].name[length]) {
-        used[i] = 1;
-        require_intrinsics(intrinsics[i].body, used);
+static const struct {
+  const char *reference, *file;
+} python_dependencies[] = {{"$archivePaths", "python-pathlib/pathlib.c"},
+                           {"$archiveZlib", "python-compression/zlib.c"},
+                           {"$buffers", "python/buffers.c"},
+                           {"$builtin_io", "python/builtin_io.c"},
+                           {"$codecs", "python-codecs/codecs.c"},
+                           {"$dates", "python-datetime/datetime.c"},
+                           {"$descriptors", "python/descriptors.c"},
+                           {"$dictionaryAPI", "python/dictionary.c"},
+                           {"$errors", "python/exception_registry.c"},
+                           {"$fiGzip", "python-compression/gzip.c"},
+                           {"$fiIo", "python-io/io.c"},
+                           {"$floatRepr", "python/floats.c"},
+                           {"$hashAPI", "python/hashlib.c"},
+                           {"$macAPI", "python/hmac.c"},
+                           {"$randomAPI", "python-random/random.c"},
+                           {"$json_strings", "python/json_strings.c"},
+                           {"$pathOps", "python-pathlib/os_path.c"},
+                           {"$xmlBase64", "python-binascii/base64.c"},
+                           {"$patterns", "python-pathlib/fnmatch.c"},
+                           {"$schedHeap", "python-collections/heapq.c"},
+                           {"$sliceAPI", "python/slices.c"},
+                           {"$stringAPI", "python/string_methods.c"},
+                           {"$textCase", "text/casing.c"},
+                           {"$typedImport", "python/typed_import.c"},
+                           {"$binaryStruct", "python-struct/struct.c"},
+                           {"$stats", "python-statistics/statistics.c"},
+                           {"$system", "python/system.c"},
+                           {"$urlparse", "python-urllib/urllib_parse.c"}};
+
+typedef struct {
+  unsigned char used[sizeof intrinsics / sizeof *intrinsics];
+  unsigned char native[sizeof python_dependencies / sizeof *python_dependencies];
+  int extra, slice, class_pattern;
+  size_t pending[sizeof intrinsics / sizeof *intrinsics], count;
+} Prelude;
+
+/* Walk parsed references so comments, strings, regexp literals and property
+ * names cannot accidentally select a template. Queue each template once so cycles
+ * terminate and temporary syntax trees can be released between templates. Only the
+ * entry itself needs an exception boundary. */
+static int require_intrinsics(Python *, Prelude *, const char *);
+
+static void prelude_references(Python *p, Prelude *links, const Node *nodes,
+                               int *raises) {
+  for (const Node *n = nodes; n; n = n->next) {
+    if (n->kind == N_THROW || n->kind == N_AWAIT || n->kind == N_GET ||
+        n->kind == N_INDEX || n->kind == N_FOR_OF ||
+        (n->kind == N_CALL &&
+         !(n->a && n->a->kind == N_NAME && !strcmp(n->a->text, "$line")))) {
+      *raises = 1;
+    }
+    const Node *children[] = {n->a, n->b, n->c, n->d, n->items};
+    for (size_t k = 0; k < sizeof children / sizeof *children; k++) {
+      if (children[k]) {
+        prelude_references(p, links, children[k], raises);
+      }
+    }
+    if (n->kind != N_NAME || !n->text || n->text[0] != '$') {
+      continue;
+    }
+    const char *name = n->text;
+    if (!strcmp(name, "$classPattern")) {
+      links->class_pattern = 1;
+    }
+    if (!links->slice &&
+        (!strcmp(name, "$assignSlice") || !strcmp(name, "$deleteSlice"))) {
+      links->slice = 1;
+      require_intrinsics(p, links, slice_source);
+    }
+    if (!links->extra && (links->slice || !strncmp(name, "$py_", 4))) {
+      links->extra = 1;
+      require_intrinsics(p, links, extra_source);
+    }
+    for (size_t i = 0; i < sizeof links->used; i++) {
+      if (!links->used[i] && !strcmp(name, intrinsics[i].name)) {
+        links->used[i] = 1;
+        links->pending[links->count++] = i;
+        break;
+      }
+    }
+    for (size_t d = 0; d < sizeof links->native; d++) {
+      if (!links->native[d] && !strcmp(name, python_dependencies[d].reference)) {
+        links->native[d] = 1;
+        if (numeric_adapter(python_dependencies[d].file)) {
+          require_intrinsics(p, links, "$numericModule");
+        }
         break;
       }
     }
   }
 }
 
-/* A member access in a generated helper can wrap after the namespace.
- * Match the separator as well so a longer identifier is not a dependency. */
-static int uses_namespace(const char *code, const char *name) {
-  size_t length = strlen(name);
-  while ((code = strstr(code, name))) {
-    code += length;
-    const char *next = code + strspn(code, " \t\r\n");
-    if (*next == '.' || *next == '[') {
-      return 1;
-    }
-  }
-  return 0;
+static int require_intrinsics(Python *p, Prelude *links, const char *code) {
+  Arena arena = {0};
+  Source source = {p->source->path, code, strlen(code), &arena};
+  int raises = 0;
+  prelude_references(p, links, source_parse(&source, 0), &raises);
+  source_free(&arena);
+  return raises;
 }
 
-static size_t link_intrinsics(Python *p) {
-  unsigned char used[sizeof intrinsics / sizeof *intrinsics] = {0};
+static size_t link_intrinsics(Python *p, size_t entry_start) {
+  Prelude links = {0};
+  if (require_intrinsics(p, &links, p->buffer) && entry_start) {
+    /* The reserved space keeps all source positions valid. */
+    memcpy(p->buffer + entry_start, "try{", 4);
+    emit(p, "catch($thrown){$uncaught($thrown);}}\n");
+    require_intrinsics(p, &links, "$uncaught");
+  }
   char *body = p->buffer;
-  require_intrinsics(body, used);
+  require_intrinsics(p, &links, p->imports->buffer);
   if (p->floats) {
-    require_intrinsics("$floatBox", used);
+    require_intrinsics(p, &links, "$floatBox");
   }
-  require_intrinsics("$numericModule", used);
   if (p->uses_tk) {
-    require_intrinsics(tk_source, used);
+    require_intrinsics(p, &links, tk_source);
   }
-  int slice = strstr(body, "$assignSlice(") || strstr(body, "$deleteSlice(");
-  int extra = slice || strstr(body, "$py_") != NULL;
-  int class_pattern = strstr(body, "$classPattern(") != NULL;
-  if (extra) {
-    require_intrinsics(extra_source, used);
-  }
-  if (slice) {
-    require_intrinsics(slice_source, used);
+  while (links.count) {
+    size_t i = links.pending[--links.count];
+    require_intrinsics(p, &links, intrinsics[i].body);
   }
   p->buffer = NULL;
   p->capacity = 0;
   p->generated->length = 0;
   emit(p, "%s", p->imports->buffer);
-
-  /* Link only the C99 libraries used by this image and its selected templates. */
-  static const struct {
-    const char *reference, *file;
-  } dependencies[] = {{"$archivePaths", "python-pathlib/pathlib.c"},
-                      {"$archiveZlib", "python-compression/zlib.c"},
-                      {"$buffers", "python/buffers.c"},
-                      {"$builtin_io", "python/builtin_io.c"},
-                      {"$codecs", "python-codecs/codecs.c"},
-                      {"$dates", "python-datetime/datetime.c"},
-                      {"$descriptors", "python/descriptors.c"},
-                      {"$dictionaryAPI", "python/dictionary.c"},
-                      {"$errors", "python/exception_registry.c"},
-                      {"$fiGzip", "python-compression/gzip.c"},
-                      {"$fiIo", "python-io/io.c"},
-                      {"$floatRepr", "python/floats.c"},
-                      {"$hashAPI", "python/hashlib.c"},
-                      {"$macAPI", "python/hmac.c"},
-                      {"$randomAPI", "python-random/random.c"},
-                      {"$json_strings", "python/json_strings.c"},
-                      {"$pathOps", "python-pathlib/os_path.c"},
-                      {"$xmlBase64", "python-binascii/base64.c"},
-                      {"$patterns", "python-pathlib/fnmatch.c"},
-                      {"$schedHeap", "python-collections/heapq.c"},
-                      {"$sliceAPI", "python/slices.c"},
-                      {"$stringAPI", "python/string_methods.c"},
-                      {"$textCase", "text/casing.c"},
-                      {"$typedImport", "python/typed_import.c"},
-                      {"$binaryStruct", "python-struct/struct.c"},
-                      {"$stats", "python-statistics/statistics.c"},
-                      {"$system", "python/system.c"},
-                      {"$urlparse", "python-urllib/urllib_parse.c"}};
-
-  for (size_t d = 0; d < sizeof dependencies / sizeof *dependencies; d++) {
-    const char *ref = dependencies[d].reference;
-    int needed = uses_namespace(body, ref) ||
-                 (extra && uses_namespace(extra_source, ref)) ||
-                 (slice && uses_namespace(slice_source, ref)) ||
-                 (p->uses_tk && uses_namespace(tk_source, ref));
-    for (size_t i = 0; !needed && i < sizeof intrinsics / sizeof *intrinsics; i++) {
-      needed = used[i] && uses_namespace(intrinsics[i].body, ref);
-    }
-    if (!needed) {
+  for (size_t d = 0; d < sizeof links.native; d++) {
+    if (!links.native[d]) {
       continue;
     }
+    const char *ref = python_dependencies[d].reference;
     const char *root =
         p->compiler_root && *p->compiler_root ? p->compiler_root : getenv("ZIRAN_ROOT");
     if (!root || !*root) {
@@ -3723,20 +3885,23 @@ static size_t link_intrinsics(Python *p) {
     }
     if (!strcmp(ref, "$errors")) {
       emit(p, "import {registry as %s} from '%s/modules/%s';\n", ref, root,
-           dependencies[d].file);
+           python_dependencies[d].file);
+    } else if (!numeric_adapter(python_dependencies[d].file)) {
+      emit(p, "import * as %s from '%s/modules/%s';\n", ref, root,
+           python_dependencies[d].file);
     } else {
       emit(p, "import * as %s_native from '%s/modules/%s';\n", ref, root,
-           dependencies[d].file);
+           python_dependencies[d].file);
       emit(p, "const %s=$numericModule(%s_native);\n", ref, ref);
     }
   }
   for (size_t i = 0; i < sizeof intrinsics / sizeof *intrinsics; i++) {
-    if (used[i]) {
+    if (links.used[i]) {
       emit(p, "%s", intrinsics[i].body);
       const char *name = intrinsics[i].name;
       /* Only tag linked builtins. A class pattern must not pull in the
          buffer module merely to check whether a subject is a bytearray. */
-      if (class_pattern) {
+      if (links.class_pattern) {
         static const char *const self_patterns[] = {
             "$bool", "$bytearray", "$bytes", "$dict", "$float", "$frozenset",
             "$int",  "$list",      "$set",   "$str",  "$tuple", NULL};
@@ -3755,10 +3920,10 @@ static size_t link_intrinsics(Python *p) {
       }
     }
   }
-  if (extra) {
+  if (links.extra) {
     emit(p, "%s", extra_source);
   }
-  if (slice) {
+  if (links.slice) {
     emit(p, "%s", slice_source);
   }
   if (p->uses_tk) {
@@ -3787,28 +3952,13 @@ Node *python_parse(const char *compiler_root, Source *source, int entry) {
   Python *p = &state;
   *p->generated = (Source){source->path, NULL, 0, p->arena};
   Tree *body = field(parse_tree(p), "body");
-  /* A complete module consisting solely of a literal print cannot rebind
-   * print, redirect output or throw a Python exception. CPython supplied
-   * JSON string literals, so keep their original escape handling. */
-  if (entry && is(body, "Expr") && !more(body)) {
-    Tree *call = field(body, "value"), *fn = field(call, "func");
-    Tree *args = field(call, "args");
-    if (is(call, "Call") && is(fn, "Name") && !strcmp(text(fn, "id"), "print") &&
-        !field(call, "keywords") && literal_strings(args)) {
-      emit(p, "import {print} from 'ziran'; print(");
-      if (!args) {
-        emit(p, "''");
-      }
-      for (Tree *a = args; a; a = more(a)) {
-        emit(p, "%s%s", a == args ? "" : "+' '+", field(a, "value")->text);
-      }
-      emit(p, ");");
-      p->generated->text = p->buffer;
-      Node *root = source_parse(p->generated, 0);
-      root->neutral_output = 1;
-      return root;
-    }
+  if (entry && output_entry(p, body)) {
+    p->generated->text = p->buffer;
+    Node *root = source_parse(p->generated, 0);
+    root->neutral_output = 1;
+    return root;
   }
+  p->generated->length = 0;
   Source prefix = {0};
   Python imports = {.generated = &prefix, .source = source, .arena = p->arena};
   p->imports = &imports;
@@ -3836,25 +3986,28 @@ Node *python_parse(const char *compiler_root, Source *source, int entry) {
   if (p->uses_namespace) {
     global_names(p, &module);
   }
+  size_t entry_start = 0;
   if (entry) {
-    emit(p, "export %sfunction main(){\ntry{\n", p->async_entry ? "async " : "");
+    emit(p, "export %sfunction main(){\n", p->async_entry ? "async " : "");
+    entry_start = p->generated->length;
+    emit(p, "    \n");
   }
   block(p, body);
   if (entry) {
-    emit(p, "}catch($thrown){$uncaught($thrown);}\n}\n");
+    emit(p, "}\n");
   } else {
     for (Binding *b = module.bindings; b; b = b->next) {
       emit(p, "export {$v_%s as %s};\n", b->name, b->name);
     }
   }
-  size_t helpers = link_intrinsics(p);
+  size_t helpers = link_intrinsics(p, entry_start);
   p->generated->text = p->buffer;
   Node *root = source_parse(p->generated, 0);
   if (root) {
     python_selectors(root, "$method", "name", 1);
     python_selectors(root, "$compare", "op", 0);
     python_selectors(root, "$binary", "op", 0);
-    python_prune_helpers(root, helpers);
+    python_prune_helpers(p->arena, root, helpers);
   }
   return root;
 }

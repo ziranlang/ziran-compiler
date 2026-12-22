@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Small Python programs omit unused numeric, error and container helpers.
 - Hello World compiles to the same 172-byte image in every source language.
 - Images carry only the Lua, JavaScript and console functions a program uses.
 - Direct Lua calls, constant reads and short functions run faster in native code.

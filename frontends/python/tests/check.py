@@ -8,13 +8,17 @@ PACKAGE = Path(__file__).resolve().parent.parent
 TOOLS = PACKAGE.parents[1] / "tools/frontend_package.py"
 
 
-def cpython_output(package, output):
+def cpython_output(package, output, filename="main.py"):
     # -I -S keeps the oracle independent of site packages and the environment.
-    return subprocess.check_output(["python3", "-I", "-S", str(package / "tests/main.py")],
+    return subprocess.check_output(["python3", "-I", "-S", str(package / "tests" / filename)],
                                    cwd=output, text=True)
 
 
-FIXTURES = (("python-frontend", "tests/main.py", cpython_output),)
+FIXTURES = (
+    ("python-frontend", "tests/main.py", cpython_output),
+    ("python-output", "tests/output.py", lambda p, o: cpython_output(p, o, "output.py")),
+    ("python-references", "tests/references.py", lambda p, o: cpython_output(p, o, "references.py")),
+)
 
 
 def tools():
@@ -24,8 +28,13 @@ def tools():
 
 
 def verify(compiler, runner, validator, package, output, env):
-    return tools()["verify_fixtures"](package, FIXTURES, compiler, runner, validator,
-                                      output, env)
+    results = tools()["verify_fixtures"](package, FIXTURES, compiler, runner, validator,
+                                         output, env)
+    for name in ("python-output", "python-references"):
+        size = (Path(output) / f"{name}.zx").stat().st_size
+        if size >= 1024:
+            raise AssertionError(f"{name} pulled in unused Python helpers ({size} bytes)")
+    return results
 
 
 if __name__ == "__main__":
