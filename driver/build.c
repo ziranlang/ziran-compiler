@@ -970,6 +970,9 @@ void driver_native(Driver *d, const char *target, const char *output,
   }
   driver_search_paths(d, d, d);
   if (d->windows) {
+    if (ui_host && data && p->view < 0 && !ui_service) {
+      driver_windows_store(d);
+    }
     driver_argument(d, "-lbcrypt");
     ZxValue libraries = d->windows_libraries;
     for (size_t i = 0; libraries.type == ZX_ARRAY && i < libraries.heap->length; i++) {
