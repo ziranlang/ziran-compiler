@@ -373,6 +373,9 @@ typedef struct ReceiverImport {
 typedef struct SourceInitializer {
   uint32_t function, first, end, slot;
   struct SourceInitializer *next;
+  /* With slot UINT32_MAX, this private data is needed only by this body.
+   * Several records can name the same range, with any live user keeping it. */
+  uint32_t demanded_function;
 } SourceInitializer;
 
 struct SourceModule {
