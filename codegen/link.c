@@ -621,6 +621,7 @@ static void trace(Link *link, int library) {
       mark_module(link, fn->module);
       for (Dependency *dep = link->dependencies[id]; dep; dep = dep->next) {
         mark_module(link, dep->module);
+        link->modules[dep->module].dirty = 1;
       }
       Module *m = &link->modules[fn->module];
       int init = id == p->modules[fn->module].init;
@@ -1245,10 +1246,12 @@ static void note_methods(Link *link, int library) {
 
 /* A module that calls a view's method need not be the one that names views and so
  * has the library. */
-static void demand_view_methods(Frontend *f) {
+static void demand_view_methods(Link *link) {
+  Frontend *f = link->frontend;
   SourceModule *m = f->modules;
-  while (m && !(m->method_ranges &&
-                m->method_ranges[SOURCE_METHOD_COUNT + SOURCE_VIEW_METHOD].end)) {
+  while (m &&
+         !(m->method_ranges && m->index >= 0 && !link->modules[m->index].target_slots &&
+           m->method_ranges[SOURCE_METHOD_COUNT + SOURCE_VIEW_METHOD].end)) {
     m = m->next;
   }
   for (SourceViewDemand *demand = f->view_demands; m && demand; demand = demand->next) {
@@ -1563,10 +1566,6 @@ void frontend_link(Frontend *f, int flags) {
   if (external && !library) {
     zx_error("--external-packages requires a library entry with named exports");
   }
-  demand_view_methods(f);
-  if (f->unusual_arrays || f->unusual_views) {
-    demand_named_methods(f);
-  }
   uint32_t own_list = library ? add_method_list(f) : 0;
   Link link = {
       .frontend = f,
@@ -1581,6 +1580,10 @@ void frontend_link(Frontend *f, int flags) {
   resolve_packages(&link);
   if (external) {
     local_imports(&link, f->entry);
+  }
+  demand_view_methods(&link);
+  if (f->unusual_arrays || f->unusual_views) {
+    demand_named_methods(f);
   }
   uint32_t c_init = frontend_name(f, "__c_init");
   link.services = source_alloc(&f->arena, p->string_count);
@@ -1613,14 +1616,18 @@ void frontend_link(Frontend *f, int flags) {
     }
     for (SourceInitializer *span = source->initializers; span; span = span->next) {
       ZxFunction *fn = &p->functions[span->function];
-      int valid_demand = span->slot == UINT32_MAX
-                             ? span->demanded_function == UINT32_MAX ||
-                                   (span->demanded_function < p->function_count &&
-                                    p->functions[span->demanded_function].module ==
-                                        (uint32_t)source->index)
-                             : span->slot < p->modules[source->index].slots;
+      uint32_t wanted = span->demanded_function;
+      int valid_demand = span->slot != UINT32_MAX
+                             ? span->slot < p->modules[source->index].slots
+                             : wanted == UINT32_MAX || wanted < p->function_count;
       if (span->first >= span->end || span->end > fn->length || !valid_demand) {
         zx_error("invalid compiler initializer range");
+      }
+      if (span->slot == UINT32_MAX && wanted != UINT32_MAX &&
+          p->functions[wanted].module != (uint32_t)source->index) {
+        Dependency *dep = source_alloc(&f->arena, sizeof *dep);
+        *dep = (Dependency){(uint32_t)source->index, link.dependencies[wanted]};
+        link.dependencies[wanted] = dep;
       }
       if (!link.omitted[span->function]) {
         link.omitted[span->function] = source_alloc(&f->arena, fn->length);
