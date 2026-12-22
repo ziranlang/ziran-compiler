@@ -3168,6 +3168,7 @@ static const char *stdlib_module(const char *module) {
   static const struct {
     const char *name, *file;
   } entries[] = {
+      {"asyncio", "python/asyncio.c"},
       {"queue", "python-collections/queue.c"},
       {"_queue", "python-collections/simple_queue.c"},
       {"codecs", "python-codecs/codecs.c"},
@@ -3542,13 +3543,13 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         !*module || atoi(text(n, "level")) > 1) {
       unsupported(p, n, "import path");
     }
-    if (!strcmp(module, "math") || !strcmp(module, "asyncio")) {
+    if (!strcmp(module, "math")) {
       emit(p, "$v_%s=$%s", name, module);
       if (from) {
         emit(p, ".%s", text(a, "name"));
       }
     } else {
-      if (p->scope->parent) {
+      if (p->scope->parent && strcmp(module, "asyncio")) {
         unsupported(p, n, "function local module import");
       }
       if (stdlib) {

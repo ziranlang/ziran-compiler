@@ -132,7 +132,10 @@ static _Noreturn void run_place(Python *p, Tree *n) {
 }
 
 static void asyncio_member(Python *p, Tree *n, const char *name) {
-  static const char *const known[] = {"run", "sleep", "CancelledError", "TimeoutError"};
+  static const char *const known[] = {
+      "run",         "sleep",          "gather",
+      "create_task", "CancelledError", "InvalidStateError",
+      "TimeoutError"};
   for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
     if (!strcmp(known[i], name)) {
       return;
