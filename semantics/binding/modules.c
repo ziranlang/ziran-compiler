@@ -2001,12 +2001,11 @@ imports:
           }
           int is_type = !!((n->flags | b->flags) & F_TYPE_ONLY);
           if (!strcmp(b->text, "*")) {
-            if (is_type) {
-              source_error(b->source, b->start,
-                           "type-only namespace imports are unsupported");
-            }
             if (!(n->flags & F_ASYNC)) {
               import_module_types(f, m, b, dependency);
+            }
+            if (is_type) {
+              continue;
             }
             if (runtime && m->script) {
               // The browser installs a live namespace before evaluation. The
