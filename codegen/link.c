@@ -1020,96 +1020,89 @@ static void link_op(ZxFunction *fn, uint32_t op, uint32_t count, const uint32_t 
   memcpy(code->args, args, count * sizeof *args);
 }
 
-/* Which methods of plain values live code can reach: those it names, and the two
- * that convert a wrapped value when it can create one. */
+/* Which methods of plain values live code can reach: those it names, all of a kind
+ * whose prototype or computed names the source uses, and the two that convert a
+ * wrapped value when it can create one. */
 static void reached_methods(Link *link, unsigned char *reached) {
   const ZxProgram *p = link->program;
   Frontend *f = link->frontend;
   uint32_t names[SOURCE_METHOD_COUNT];
-  uint32_t prototype = frontend_name(f, "prototype"), type = frontend_name(f, "Number");
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
     names[i] = frontend_name(f, source_methods[i].name);
   }
-  int wraps = 0, numbers = 0, reflects = f->dynamic_methods;
+  int wraps = 0;
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
     for (uint32_t j = 0; j < fn->length; j++) {
       const ZxInstruction *op = &fn->code[j];
-      if (op->op == ZX_OP_BUILTIN) {
+      uint32_t name = UINT32_MAX;
+      switch (op->op) {
+      case ZX_OP_BUILTIN:
         wraps |= op->args[1] == ZX_BUILTIN_OBJECT ||
                  op->args[1] == ZX_BUILTIN_CONSTRUCT ||
                  op->args[1] == ZX_BUILTIN_FUNCTION_WRAP;
-        numbers |= op->args[1] == ZX_BUILTIN_NUMBER;
-        reflects |= op->args[1] == ZX_BUILTIN_PROTOTYPE ? 2 : 0;
+        break;
+      case ZX_OP_METHOD:
+      case ZX_OP_METHOD_SPREAD:
+        name = op->args[2];
+        break;
+      case ZX_OP_STRING:
+        name = op->args[1];
+        break;
       }
-      uint32_t name = op->op == ZX_OP_METHOD || op->op == ZX_OP_METHOD_SPREAD
-                          ? op->args[2]
-                      : op->op == ZX_OP_STRING ? op->args[1]
-                                               : UINT32_MAX;
-      numbers |= name == type;
-      reflects |= name == prototype && op->op == ZX_OP_STRING ? 2 : 0;
       for (size_t k = 0; name != UINT32_MAX && k < SOURCE_METHOD_COUNT; k++) {
         reached[k] |= name == names[k];
       }
     }
   }
   for (size_t k = 0; k < SOURCE_METHOD_COUNT; k++) {
-    reached[k] |= (reflects & 1) || ((reflects & 2) && numbers) ||
-                  (wraps && (!strcmp(source_methods[k].name, "valueOf") ||
-                             !strcmp(source_methods[k].name, "toString")));
+    reached[k] |=
+        (f->dynamic_methods >> (source_methods[k].core / SOURCE_METHOD_KIND) & 1) ||
+        (wraps && (!strcmp(source_methods[k].name, "valueOf") ||
+                   !strcmp(source_methods[k].name, "toString")));
   }
 }
 
 /* The first initializer registers the core operation of every method that the
- * program can reach, before any other code runs. */
+ * program can reach, before any other code runs. One text lists them: a name, and
+ * then its core number and length as units from 256 up. */
 static void register_methods(Link *link, ZxFunction *fn) {
+  enum { ADDED = 3 };
+
   unsigned char reached[SOURCE_METHOD_COUNT] = {0};
+  char list[SOURCE_METHOD_COUNT * 24], *end = list;
   reached_methods(link, reached);
-  uint32_t count = 0;
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
-    count += reached[i];
+    if (reached[i]) {
+      const unsigned units[] = {source_methods[i].core, source_methods[i].length};
+      end += sprintf(end, "%s", source_methods[i].name);
+      for (int j = 0; j < 2; j++) {
+        *end++ = (char)(0xc4 + (units[j] >> 6));
+        *end++ = (char)(0x80 + (units[j] & 63));
+      }
+    }
   }
-  if (!count) {
+  if (end == list) {
     return;
   }
-  uint32_t added = 3 + count * 3, base = fn->registers, length = fn->length;
+  *end = 0;
+  uint32_t length = fn->length, base = fn->registers;
   ZxInstruction *old = fn->code;
-  fn->code = calloc((size_t)length + added, sizeof *fn->code);
-  uint32_t *call = source_alloc(&link->frontend->arena, (2 + count * 4) * sizeof *call);
+  fn->code = calloc((size_t)length + ADDED, sizeof *fn->code);
   if (!fn->code) {
     zx_error("out of memory");
   }
   fn->length = 0;
-  uint32_t next = base;
-  link_op(fn, ZX_OP_BUILTIN, 2, (uint32_t[]){next, ZX_BUILTIN_METHOD_DEFINE});
-  call[1] = next++;
-  link_op(fn, ZX_OP_UNDEFINED, 1, &next);
-  uint32_t none = next++, at = 2;
-  for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
-    if (!reached[i]) {
-      continue;
-    }
-    const double values[] = {source_methods[i].core, source_methods[i].length};
-    for (int j = 0; j < 2; j++) {
-      uint64_t bits;
-      memcpy(&bits, &values[j], sizeof bits);
-      link_op(fn, ZX_OP_NUMBER, 3,
-              (uint32_t[]){next, (uint32_t)bits, (uint32_t)(bits >> 32)});
-      call[at + (j ? 2 : 0)] = next++;
-    }
-    link_op(fn, ZX_OP_STRING, 2,
-            (uint32_t[]){next, frontend_name(link->frontend, source_methods[i].name)});
-    call[at + 1] = next++;
-    call[at + 3] = none;
-    at += 4;
-  }
-  call[0] = next++;
-  link_op(fn, ZX_OP_CALL, at, call);
+  fn->registers += ADDED;
+  link_op(fn, ZX_OP_BUILTIN, 2, (uint32_t[]){base, ZX_BUILTIN_METHOD_DEFINE});
+  link_op(fn, ZX_OP_STRING, 2,
+          (uint32_t[]){base + 1, frontend_name(link->frontend, list)});
+  link_op(fn, ZX_OP_CALL, 3, (uint32_t[]){base + 2, base, base + 1});
   /* A decoded function's operands can share the allocation of its code. */
   for (uint32_t i = 0; i < length; i++) {
     link_op(fn, old[i].op, old[i].count, old[i].args);
     if (old[i].op == ZX_OP_BRANCH || old[i].op == ZX_OP_JUMP) {
-      fn->code[fn->length - 1].args[old[i].op == ZX_OP_BRANCH] += added;
+      fn->code[fn->length - 1].args[old[i].op == ZX_OP_BRANCH] += ADDED;
     }
     if (!fn->packed_operands) {
       free(old[i].args);
@@ -1119,9 +1112,6 @@ static void register_methods(Link *link, ZxFunction *fn) {
   free(fn->types);
   fn->types = NULL;
   fn->packed_operands = fn->decoded = 0;
-  if (next > fn->registers) {
-    fn->registers = next;
-  }
 }
 
 static void compact(Link *link, int library) {

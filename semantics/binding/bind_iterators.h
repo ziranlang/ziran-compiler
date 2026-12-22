@@ -87,25 +87,47 @@ static int names_collection_method(Node *n) {
            literal_member(n, "prototype")));
 }
 
-/* A text method of a number whose operand may need conversion first, which a
- * number literal never does, or the object that holds these methods. */
-static int converts_number_operand(Node *n) {
-  static const char *const names[] = {"toFixed", "toExponential", "toPrecision",
-                                      "toString"};
+/* The kinds of plain value whose method in the call may need its operands converted,
+ * which literals of the right type never do, or whose prototype or method the code
+ * reads as a value, which can be called with any receiver. */
+static unsigned converts_operand(SourceModule *m, Node *n) {
+  unsigned kinds = 0;
   if (n->kind == N_GET || n->kind == N_INDEX) {
     Node *owner = frontend_reference(n->a);
-    return literal_member(n, "prototype") && owner->kind == N_NAME &&
-           !strcmp(owner->text, "Number");
+    for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
+      if (owner->kind == N_NAME && literal_member(n, "prototype") &&
+          !strcmp(owner->text, source_method_owners[kind])) {
+        kinds |= 1u << kind;
+      }
+    }
+    for (size_t i = 0; n != m->called_member && i < SOURCE_METHOD_COUNT; i++) {
+      if (source_methods[i].export && literal_member(n, source_methods[i].name)) {
+        kinds |= 1u << (source_methods[i].core / SOURCE_METHOD_KIND);
+      }
+    }
+    return kinds;
   }
-  if (n->kind != N_CALL || !n->items || n->items->kind == N_NUMBER) {
+  if (n->kind != N_CALL || !n->a || (n->a->kind != N_GET && n->a->kind != N_INDEX)) {
     return 0;
   }
-  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
-    if (literal_member(n->a, names[i])) {
-      return 1;
+  m->called_member = n->a;
+  for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
+    const SourceMethod *method = &source_methods[i];
+    if (!method->export || !literal_member(n->a, method->name)) {
+      continue;
+    }
+    Node *operand = n->items;
+    const char *takes = method->operands;
+    while (operand && *takes &&
+           operand->kind == (*takes == 'n' ? N_NUMBER : N_STRING) && *takes != '-') {
+      operand = operand->next;
+      takes += *takes != '*';
+    }
+    if (*takes == '-' || *takes == 't' || *takes == 'p' || (operand && *takes)) {
+      kinds |= 1u << (method->core / SOURCE_METHOD_KIND);
     }
   }
-  return 0;
+  return kinds;
 }
 
 /* The operand that N reads to its end or steps itself, so that no method of the

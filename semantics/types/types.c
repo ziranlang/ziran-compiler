@@ -2022,9 +2022,7 @@ char *frontend_map_string(const char *mapping, const char *text) {
   ZxValue part = first && input.heap->length > 1
                      ? zx_string(&runtime, input.heap->text, 1)
                      : input;
-  ZxValue result =
-      zx_method(&runtime, part,
-                zx_utf8(&runtime, upper ? "toUpperCase" : "toLowerCase"), NULL, 0);
+  ZxValue result = zx_text_case(&runtime, part, upper);
   if (first && input.heap->length > 1) {
     ZxValue tail = zx_string(&runtime, input.heap->text + 1, input.heap->length - 1);
     result = zx_binary(&runtime, 0, result, tail);
@@ -6430,6 +6428,8 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
           }
           t = frontend_array_result(f, signature, receiver, mapped, accumulator,
                                     n->items);
+        } else if (frontend_javascript_source(n->source)) {
+          t = frontend_primitive(f, TYPE_ANY); /* The program can add one. */
         } else {
           source_error(n->source, n->start, "unsupported array method %s", method);
         }

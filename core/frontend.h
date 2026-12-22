@@ -2,7 +2,7 @@
 #define ZIRAN_FRONTEND_H
 #include "source.h"
 #include "zx/numeric_views.h"
-#include "zx/string_api.h"
+#include "string_api.h"
 
 /* Frontend-only builtin numbers for host bindings lowered to instructions. */
 #define ZX_BUILTIN_NATIVE_BINDING (ZX_BUILTIN_COUNT + 1)

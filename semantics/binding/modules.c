@@ -5,6 +5,7 @@
 #include "../../../zx/link_strings.h"
 #include "../../../zx/opcodes.h"
 #include "../../core/frontend.h"
+#include "../../core/methods.h"
 #include "../../driver/web/resource_mime.h"
 #include "../../frontends/typescript/parser.h"
 #include "../../frontends/c99/c99.h"
@@ -2335,10 +2336,12 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_collections,
                                  "javascript/collections");
     }
-    if (m->needs_javascript_number && !ends(m->source.path, ".py") &&
-        !ends(m->source.path, ".java")) {
-      require_javascript_library(f, m, builtins, &m->javascript_number,
-                                 "javascript/number-methods");
+    for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
+      if ((m->needs_javascript_methods >> kind & 1) && !ends(m->source.path, ".py") &&
+          !ends(m->source.path, ".java")) {
+        require_javascript_library(f, m, builtins, &m->javascript_methods[kind],
+                                   source_method_libraries[kind]);
+      }
     }
     if (m->needs_javascript_disposable) {
       require_javascript_library(f, m, builtins, &m->javascript_disposable,

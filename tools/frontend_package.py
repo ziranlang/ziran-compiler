@@ -64,7 +64,7 @@ def build_archive(package, sdk, output, cache):
     sdk, output, cache = Path(sdk).resolve(), Path(output).resolve(), Path(cache).resolve()
     output.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
-    depfile = cache / f"{package.NAME}-frontend.d"
+    depfile = cache / f"{package.NAME}-headers.d"
     depfile.unlink(missing_ok=True)
     command = make_command(package, sdk, output, cache)
     subprocess.run([*command[:2], "-B", *command[2:]], cwd=sdk, check=True)

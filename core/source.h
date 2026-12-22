@@ -424,9 +424,10 @@ struct SourceModule {
   int needs_javascript_disposable, needs_javascript_async_disposable;
   int needs_javascript_iterator;
   int needs_javascript_collections;
-  int needs_javascript_number;
-  unsigned iterators; /* ITERATORS_KEPT and ITERATOR_METHODS */
-  Node *iterated;     /* The operand whose reader binding just reached. */
+  unsigned needs_javascript_methods; /* A bit for each kind of plain value. */
+  const Node *called_member;         /* The member whose call is being bound. */
+  unsigned iterators;                /* ITERATORS_KEPT and ITERATOR_METHODS */
+  Node *iterated; /* The operand whose reader binding just reached. */
   int needs_javascript_temporal;
   int needs_javascript_intl;
   int needs_javascript_locale; /* toLocaleString, localeCompare, normalize. */
@@ -463,7 +464,7 @@ struct SourceModule {
   SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *javascript_iterator;
   SourceModule *javascript_collections;
-  SourceModule *javascript_number;
+  SourceModule *javascript_methods[2]; /* By kind of plain value. */
   /* Start code that supplies a method's function for unusual operands. */
   struct SourceMethodRange *method_ranges;
   struct SourceMethodRange *prototype_ranges; /* Object, Function, wrappers. */
@@ -537,8 +538,9 @@ struct Frontend {
   struct ClassIndexResolution *class_indexes;
   struct ReturnInference *inferring_returns;
   SourceModule *modules, *tail, *entry;
-  unsigned iterators;  /* The flags of every module bound so far. */
-  int dynamic_methods; /* Some call computes the name of a plain value's method. */
+  unsigned iterators;       /* The flags of every module bound so far. */
+  /* Kinds of plain value whose prototype or computed method names the code uses. */
+  unsigned dynamic_methods;
   char *entry_dir;
   SourceAsset *assets;
   struct FrontendStringPool *string_pool;
