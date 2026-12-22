@@ -372,6 +372,20 @@ static void region_fixture(FILE *out) {
   free(args);
 }
 
+/* A body too long to search keeps its values. */
+static void check_long_search(void) {
+  static ZxInstruction code[DEAD_STEPS + 2];
+  static uint32_t clear[] = {2, 1}, result[] = {2};
+  for (uint32_t i = 0; i <= DEAD_STEPS; i++) {
+    code[i] = (ZxInstruction){.op = ZX_OP_CLEAR, .count = 2, .args = clear};
+  }
+  code[DEAD_STEPS + 1] =
+      (ZxInstruction){.op = ZX_OP_RETURN, .count = 1, .args = result};
+  ZxFunction f = {.code = code, .length = DEAD_STEPS + 2, .registers = 3};
+  assert(!register_dead_after(&f, 0, 1));
+  assert(register_dead_after(&f, 8, 1));
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--region-fixture")) {
     region_fixture(stdout);
@@ -410,15 +424,18 @@ int main(int argc, char **argv) {
   assert(!register_dead_after(&f, 2, 1));
   code[4] = OP(METHOD, 1, 2, 0, 1);
   assert(!register_dead_after(&f, 2, 1));
+  /* A loop keeps a value only when one of its turns reads it. */
   code[4] = OP(JUMP, 3);
-  assert(!register_dead_after(&f, 2, 1));
+  assert(register_dead_after(&f, 2, 1));
+  code[3] = OP(BRANCH, 1, 6);
+  assert(!register_dead_after(&f, 4, 1));
+  code[3] = OP(BRANCH, 2, 6);
   code[4] = OP(RETURN, 2);
   assert(register_dead_after(&f, 2, 1));
   code[3] = OP(BRANCH, 1, 6);
   assert(!register_dead_after(&f, 2, 1));
   code[3] = OP(BRANCH, 2, 4);
-  unsigned budget = 2;
-  assert(!dead_on_paths(&f, 3, 1, &budget));
+  check_long_search();
   check_same_operands();
   check_outline();
   check_argument_copies();

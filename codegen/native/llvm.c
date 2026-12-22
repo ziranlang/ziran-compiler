@@ -1079,13 +1079,33 @@ static void unary_number(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   }
 }
 
-/* Follow both successors of short forward diamonds. A read on either path
- * keeps the value live. Bound the entire search, including repeated visits
- * to joins, and conservatively retain values at backedges and unknown ops. */
-static int dead_on_paths(const ZxFunction *f, uint32_t pc, uint32_t reg,
-                         unsigned *budget) {
-  while (pc < f->length && *budget) {
-    --*budget;
+enum { DEAD_STEPS = 2048, DEAD_PLACES = 64 };
+
+/* The jump targets one search has reached, and how much it may still read. */
+typedef struct {
+  uint32_t places[DEAD_PLACES], count, next, steps;
+} DeadSearch;
+
+/* Search a jump target once. Loops and joins lead back to the same places. */
+static int dead_visit(DeadSearch *search, uint32_t pc) {
+  for (uint32_t i = 0; i < search->count; i++) {
+    if (search->places[i] == pc) {
+      return 1;
+    }
+  }
+  if (search->count == DEAD_PLACES) {
+    return 0;
+  }
+  search->places[search->count++] = pc;
+  return 1;
+}
+
+/* Follow one path until it writes REG, returns or jumps. A read keeps the value
+ * live, and so do unknown operations and the end of the search's budget. */
+static int dead_on_path(const ZxFunction *f, uint32_t pc, uint32_t reg,
+                        DeadSearch *search) {
+  while (pc < f->length && search->steps) {
+    --search->steps;
     const ZxInstruction *op = f->code + pc++;
     const uint32_t *a = op->args;
     uint32_t first = op->count;
@@ -1102,13 +1122,9 @@ static int dead_on_paths(const ZxFunction *f, uint32_t pc, uint32_t reg,
     case ZX_OP_THROW:
       return a[0] != reg;
     case ZX_OP_JUMP:
-      if (a[0] < pc) {
-        return 0;
-      }
-      pc = a[0];
-      continue;
+      return dead_visit(search, a[0]);
     case ZX_OP_BRANCH:
-      if (a[0] == reg || a[1] < pc || !dead_on_paths(f, a[1], reg, budget)) {
+      if (a[0] == reg || !dead_visit(search, a[1])) {
         return 0;
       }
       continue;
@@ -1188,9 +1204,18 @@ static int dead_on_paths(const ZxFunction *f, uint32_t pc, uint32_t reg,
   return 0;
 }
 
+/* Whether nothing reads what REG holds at START. */
 static int register_dead_after(const ZxFunction *f, uint32_t start, uint32_t reg) {
-  unsigned budget = 128;
-  return dead_on_paths(f, start, reg, &budget);
+  DeadSearch search = {.steps = DEAD_STEPS};
+  if (!dead_on_path(f, start, reg, &search)) {
+    return 0;
+  }
+  while (search.next < search.count) {
+    if (!dead_on_path(f, search.places[search.next++], reg, &search)) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 /* Read the tag and any string metadata before writing the result, since
