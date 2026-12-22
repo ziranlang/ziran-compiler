@@ -47,7 +47,7 @@
 - C views build elements, signals and bindings directly with `zx_element`, `zx_signal` and `zx_binding`, like JSX.
 - C programs and re-exports keep only used members, formatting, console writers and private string data; value literals avoid startup copies.
 - An image stores equal function signatures and resources once.
-- Private Lua imports and fixed global fields keep used members and initialization, including captures without live reflection; Lua, JavaScript and console images omit unused helpers.
+- Private Lua imports and fixed global fields keep used members and initialization; UTF-8 literal output and unused Lua, JavaScript and console helpers add no compatibility overhead.
 - Lua calls and loops run faster; private scalar chunks keep arithmetic typed and omit unused formatting and table interoperability helpers.
 - Package checkouts find imported dependencies and supply Android services through relative and symlinked links.
 - String and array lengths, comparisons and type checks compile to direct native reads.

@@ -96,8 +96,9 @@ members. Computed keys, aliases and environment reflection retain all families.
 Imports, native host entry points, startup configuration, library publication
 and returned closures keep the shared environment observable and do not use
 this narrowing.
-An isolated ASCII literal print uses the shared print lowering; spelling it
+An isolated valid UTF-8 literal print uses the shared print lowering; spelling it
 `_G.print` in a private root produces the same image bytes as `print`.
+Embedded NULs retain their bytes. Invalid UTF-8 stays on Lua's raw byte path.
 
 Proven loop-variable reads explicitly unbox f64 across debugger-visible storage;
 the one shared optimizer emits ordinary ZX01 add, sub, mul, fdiv and neg.

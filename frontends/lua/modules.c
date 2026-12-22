@@ -5,6 +5,7 @@
 #include "../../driver/packages/packages.h"
 #include "../../../platform/files.h"
 #include "../../../../modules/json/host.h"
+#include "../../../../modules/text/ziran_text.h"
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1058,8 +1059,8 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
     resolve_global(f, &lua->globals[i]);
     host_environment |= lua->globals[i].open || lua->globals[i].run;
   }
-  /* No other statement can replace print, tostring or stdout. Byte strings
-   * outside ASCII still need the Lua output adapter. */
+  /* No other statement can replace print, tostring or stdout. Strict UTF-8
+   * round-trips through neutral text without changing the output bytes. */
   LuaNode *stmt = lua->chunk->body;
   if (root && stmt && !stmt->next && stmt->kind == LUA_CALL_STATEMENT) {
     LuaNode *call = stmt->a, *arg = call->list;
@@ -1068,11 +1069,7 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
          (!f->package_entry && !host_environment &&
           text_is(global_field(call->a), "print"))) &&
         arg && !arg->next && arg->kind == LUA_STRING) {
-      size_t i = 0;
-      while (i < arg->length && arg->text[i] && (unsigned char)arg->text[i] < 128) {
-        i++;
-      }
-      if (i == arg->length) {
+      if (zx_text_utf8_valid((const unsigned char *)arg->text, arg->length)) {
         m->tree = source_print_line(&m->source, arg->text, arg->length);
         return NULL;
       }
