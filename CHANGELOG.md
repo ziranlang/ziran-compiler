@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Class fields and defaults without a type know what `new Set(...)`, `new Map(...)`, `[...] as const` and callbacks that unpack pairs hold; an empty `new Map()` holds anything, as in TypeScript.
 - A method that uses `this` works when it is called through an interface, an object type or a ref. Method calls through `any` take half the time.
 - Programs that call typed array methods from several files build again.
 - A small change to an app no longer makes the linker optimize a hundred unchanged modules again.

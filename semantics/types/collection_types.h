@@ -82,8 +82,11 @@ Type *frontend_collection(Frontend *f, const char *name, Type *key, Type *value)
   property(f, t, "has", library_function(f, boolean, 1, key, NULL, NULL), 0);
   if (map) {
     property(f, t, "get",
-             library_function(f, frontend_union(f, value, frontend_undefined(f)), 1,
-                              key, NULL, NULL),
+             library_function(f,
+                              value->kind == TYPE_ANY
+                                  ? value
+                                  : frontend_union(f, value, frontend_undefined(f)),
+                              1, key, NULL, NULL),
              0);
   }
   if (!readonly) {

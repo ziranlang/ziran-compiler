@@ -5,6 +5,7 @@ static Type *entry_context(Check *c, Node *arg, Type *key, Type *value) {
     return NULL;
   }
   Node *pair = source_node(arg->source, N_TYPE_TUPLE, arg->start);
+  pair->flags |= F_READONLY;
   pair->items = source_node(arg->source, N_TYPE_NAME, arg->start);
   pair->items->type = key ? key : primitive(c, TYPE_UNKNOWN);
   pair->items->next = source_node(arg->source, N_TYPE_NAME, arg->start);
@@ -85,7 +86,11 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
     if (!key) {
       key = target;
     }
-  } else if (arg && arg->kind != N_NULL) {
+  } else if (!arg || arg->kind == N_NULL) {
+    /* Without entries and types, a collection takes and gives anything. */
+    key = key || weak ? key : primitive(c, TYPE_ANY);
+    value = value ? value : primitive(c, TYPE_ANY);
+  } else {
     Type *context = map ? entry_context(c, arg, key, value) : NULL;
     Type *source = check_expression(c, arg, context);
     Type *item = frontend_from_element(f, source);

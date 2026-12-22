@@ -4981,6 +4981,47 @@ int frontend_clone_call(const Node *call) {
          !strcmp(s->name, "structuredClone");
 }
 
+static Type *widened_literal(Frontend *, Type *);
+
+/* new Set([1, 2]) and its like outside a checked function, such as in a field
+ * without a type: the argument tells the types of the keys and values. */
+static Type *inferred_collection(Frontend *f, int id, Node *arg, Scope *scope) {
+  static const char *const names[] = {"Map",     "Set",     "WeakMap",
+                                      "WeakSet", "WeakRef", "FinalizationRegistry"};
+  int map = id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP;
+  Type *key = NULL, *value = NULL;
+  if (!arg || arg->kind == N_NULL) {
+    Type *any = frontend_primitive(f, TYPE_ANY);
+    return frontend_collection(
+        f, names[id - ZX_BUILTIN_MAP],
+        id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_SET ? any : NULL, any);
+  }
+  if ((arg->flags & F_SPREAD) || id == ZX_BUILTIN_FINALIZATION_REGISTRY) {
+    return frontend_collection(f, names[id - ZX_BUILTIN_MAP], NULL, NULL);
+  }
+  if (map && arg->kind == N_ARRAY) {
+    for (Node *pair = arg->items; pair; pair = pair->next) {
+      Node *first = pair->kind == N_ARRAY ? pair->items : NULL;
+      if (!first || !first->next || ((first->flags | first->next->flags) & F_SPREAD)) {
+        key = value = NULL;
+        break;
+      }
+      Type *k = widened_literal(f, frontend_infer(f, scope, first));
+      Type *v = widened_literal(f, frontend_infer(f, scope, first->next));
+      key = key ? frontend_union(f, key, k) : k;
+      value = value ? frontend_union(f, value, v) : v;
+    }
+  } else {
+    Type *source = frontend_infer(f, scope, arg);
+    Type *item = id == ZX_BUILTIN_WEAK_REF ? source : frontend_from_element(f, source);
+    key = item && map ? frontend_index_type(f, item, 0) : item;
+    value = item && map ? frontend_index_type(f, item, 1) : NULL;
+    key = key ? widened_literal(f, key) : NULL;
+    value = value ? widened_literal(f, value) : NULL;
+  }
+  return frontend_collection(f, names[id - ZX_BUILTIN_MAP], key, value);
+}
+
 static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   if (ZX_ERROR_CONSTRUCTOR(id)) {
     return error_type(f, id);
@@ -5078,11 +5119,8 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_WEAK_MAP:
   case ZX_BUILTIN_WEAK_SET:
   case ZX_BUILTIN_WEAK_REF:
-  case ZX_BUILTIN_FINALIZATION_REGISTRY: {
-    static const char *const names[] = {"Map",     "Set",     "WeakMap",
-                                        "WeakSet", "WeakRef", "FinalizationRegistry"};
-    return frontend_collection(f, names[id - ZX_BUILTIN_MAP], NULL, NULL);
-  }
+  case ZX_BUILTIN_FINALIZATION_REGISTRY:
+    return inferred_collection(f, id, args, scope);
   case ZX_BUILTIN_ARRAY:
     return array(f, frontend_primitive(f, TYPE_ANY));
   case FRONTEND_ARRAY_FROM_ASYNC:
@@ -5844,6 +5882,63 @@ Type *frontend_array_result(Frontend *f, const ArrayMethod *method, Type *receiv
 
 static Type *infer_part(Frontend *f, Scope *scope, Node *n);
 
+/* Gives the names in the parameter PATTERN of a callback their parts of TYPE. */
+static void infer_pattern(Frontend *f, Node *pattern, Type *type) {
+  if (pattern->kind == N_NAME) {
+    if (pattern->symbol) {
+      pattern->symbol->type = type;
+    }
+    return;
+  }
+  size_t index = 0;
+  for (Node *b = pattern->items; b; b = b->next, index++) {
+    Type *part = NULL;
+    if (b->a && !b->b && !b->c && !(b->flags & F_REST)) {
+      part = pattern->kind == N_ARRAY ? frontend_index_type(f, type, index)
+             : b->text                ? check_property(f, type, b->text)
+                                      : NULL;
+    }
+    if (part) {
+      infer_pattern(f, b->a, part);
+    }
+  }
+}
+
+/* A list `as const` is a readonly tuple of its literals. */
+static Type *infer_constant(Frontend *f, Scope *scope, Node *n) {
+  if (n->kind == N_STRING || n->kind == N_NUMBER || n->kind == N_BOOL) {
+    return frontend_literal(f, n, frontend_kind(frontend_infer(f, scope, n)));
+  }
+  if (n->kind == N_OBJECT) {
+    Type *object = frontend_infer(f, scope, n);
+    for (Node *p = object->kind == ZX_OBJECT ? n->items : NULL; p; p = p->next) {
+      for (Symbol *member = object->properties; member; member = member->next) {
+        if (!(p->flags & F_SPREAD) && !p->b && p->text &&
+            !strcmp(p->text, member->name)) {
+          member->type = infer_constant(f, scope, p->a);
+        }
+      }
+    }
+    return object;
+  }
+  int fixed = n->kind == N_ARRAY && !n->b;
+  for (Node *item = fixed ? n->items : NULL; item; item = item->next) {
+    fixed &= !(item->flags & F_SPREAD);
+  }
+  if (!fixed) {
+    return frontend_infer(f, scope, n);
+  }
+  Node *tuple = source_node(n->source, N_TYPE_TUPLE, n->start);
+  tuple->flags |= F_READONLY;
+  Node **tail = &tuple->items;
+  for (Node *item = n->items; item; item = item->next) {
+    *tail = source_node(n->source, N_TYPE_NAME, item->start);
+    (*tail)->type = infer_constant(f, scope, item);
+    tail = &(*tail)->next;
+  }
+  return frontend_type(f, scope, tuple);
+}
+
 /* Metro's static asset form is a frontend operation, not a CommonJS loader.
  * An ordinary lexical binding named require keeps its ordinary call behavior. */
 int frontend_asset_require(Frontend *f, Scope *scope, Node *n) {
@@ -6195,9 +6290,8 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     t = frontend_type(f, scope, n->annotation);
     if (t->kind == TYPE_UNKNOWN && !t->syntax) {
       t = frontend_infer(f, scope, n->a);
-      if (n->annotation->text && !strcmp(n->annotation->text, "const") &&
-          (n->a->kind == N_STRING || n->a->kind == N_NUMBER || n->a->kind == N_BOOL)) {
-        t = frontend_literal(f, n->a, frontend_kind(t));
+      if (n->annotation->text && !strcmp(n->annotation->text, "const")) {
+        t = infer_constant(f, scope, n->a);
       }
     }
     break;
@@ -6207,14 +6301,19 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     if (n->b) {
       return n->type = frontend_template_strings(f);
     }
-    Type *element = n->items ? frontend_infer(f, scope, n->items)
-                             : frontend_primitive(f, TYPE_UNKNOWN);
-    for (Node *item = n->items ? n->items->next : NULL; item; item = item->next) {
-      if (frontend_kind(element) != frontend_kind(frontend_infer(f, scope, item))) {
-        element = frontend_union(f, element, frontend_infer(f, scope, item));
+    Type *element = NULL;
+    for (Node *item = n->items; item; item = item->next) {
+      Type *each = item->flags & F_SPREAD
+                       ? frontend_from_element(f, frontend_infer(f, scope, item->a))
+                       : frontend_infer(f, scope, item);
+      if (!each) {
+        each = frontend_primitive(f, TYPE_UNKNOWN);
+      }
+      if (!element || frontend_kind(element) != frontend_kind(each)) {
+        element = element ? frontend_union(f, element, each) : each;
       }
     }
-    t = array(f, element);
+    t = array(f, element ? element : frontend_primitive(f, TYPE_UNKNOWN));
     break;
   }
   case N_OBJECT:
@@ -6428,10 +6527,12 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
                      signature->result == ARRAY_FLAT_MAPPED ||
                      (!strcmp(method, "filter") && n->items)) {
             if (n->items && n->items->kind == N_FUNCTION && n->items->items) {
-              n->items->items->type = accumulator;
-              Symbol *s = n->items->items->a->symbol;
-              if (s) {
-                s->type = accumulator;
+              Node *item = n->items->items, *index = item->next;
+              item->type = accumulator;
+              infer_pattern(f, item->a, accumulator);
+              if (index && !index->annotation && index->a->kind == N_NAME) {
+                index->type = frontend_primitive(f, ZX_NUMBER);
+                infer_pattern(f, index->a, index->type);
               }
             }
             mapped = frontend_infer(f, scope, n->items)->result;
