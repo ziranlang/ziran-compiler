@@ -6,7 +6,6 @@ int main(int argc, char **argv) {
   cache_begin();
   if (argc < 2) {
     cache_force = 0;
-    cache_finish();
     if (cache_before || cache_after) {
       printf("ziran cache: %s; before=%llu after=%llu bytes\n", cache_status,
              (unsigned long long)cache_before, (unsigned long long)cache_after);
