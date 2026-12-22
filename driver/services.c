@@ -852,13 +852,10 @@ static int services(Driver *d, const char *target, const char *output,
         provider.type == ZX_VOID) {
       continue;
     }
-    if (p->view < 0 && driver_native_ui_host(d, target)) {
-      /* A program that conditionally loads a UI provider (ui: true under
-         load) needs the graphical runner even without its own view. */
-      needs_view = 1;
-    }
-    if (zx_truth(get(d, descriptor, "ui")) && p->view < 0 &&
-        !driver_native_ui_host(d, target)) {
+    /* A game that shows views in its own window brings the platform layer, so
+       it must not get the window toolkit too. */
+    int own_window = p->view < 0 && driver_native_ui_host(d, target);
+    if (zx_truth(get(d, descriptor, "ui")) && p->view < 0 && !own_window) {
       /* A console entry or callable library may import UI components. Link
        * the real host, but only an explicit view starts the window loop. */
       if (strcmp(target, "native")) {
@@ -868,7 +865,7 @@ static int services(Driver *d, const char *target, const char *output,
     }
     if (!strcmp(target, "native") && zx_truth(get(d, descriptor, "html"))) {
       /* The HTML reader and the CSS values beside it belong to the UI host. */
-      needs_view |= p->view < 0;
+      needs_view |= p->view < 0 && !own_window;
     }
     if (provider.type != ZX_OBJECT) {
       zx_error("host service %s has no %s provider", name, target);
