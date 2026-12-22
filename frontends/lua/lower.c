@@ -909,6 +909,11 @@ static unsigned char *private_import(Emit *e, LuaNode *require,
     return NULL;
   }
   for (SourceModule *source = e->frontend->modules; source; source = source->next) {
+    /* A later module has not emitted its code yet. It could introduce a
+     * frame observer through another source language or an imported image. */
+    if (source->index > e->module->index) {
+      return NULL;
+    }
     if (strstr(source->path, "/lua/debug.c") ||
         strstr(source->path, "/lua/package.c")) {
       return NULL;
@@ -921,6 +926,16 @@ static unsigned char *private_import(Emit *e, LuaNode *require,
   }
   /* Imported images can carry observers without a parsed SourceModule. */
   const ZxProgram *program = &e->frontend->runtime->program;
+  for (uint32_t i = 0; i < program->function_count; i++) {
+    const ZxFunction *function = &program->functions[i];
+    for (uint32_t j = 0; j < function->length; j++) {
+      const ZxInstruction *op = &function->code[j];
+      if (op->op == ZX_OP_BUILTIN && (op->args[1] == ZX_BUILTIN_FRAME_LOCAL ||
+                                      op->args[1] == ZX_BUILTIN_SET_FRAME_LOCAL)) {
+        return NULL;
+      }
+    }
+  }
   for (uint32_t i = 0; i < program->module_count; i++) {
     char *identity =
         zx_to_utf8(e->frontend->runtime, program->strings[program->modules[i].id]);
