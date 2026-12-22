@@ -52,6 +52,9 @@ _Noreturn void source_syntax_error(Source *, size_t, const char *, ...);
 void source_finish_diagnostics(Arena *);
 _Noreturn void source_error(Source *, size_t, const char *, ...);
 
+/* The private name of a JSON module whose members an import names. */
+#define JSON_MODULE "[[Json"
+
 enum { TOK_END = 256, TOK_NAME, TOK_NUMBER, TOK_STRING, TOK_OPERATOR, TOK_BIGINT };
 
 typedef struct {

@@ -381,13 +381,38 @@ int check_statement(Check *c, Node *n) {
   }
   case N_DO: {
     Check body = *c;
+    Narrow *entry = c->flow;
+    BreakTarget exits = {.collect = 1, .entry = entry}, repeats = exits;
     body.in_loop++;
-    BreakTarget exits = {0};
     body.break_target = &exits;
-    check_statement(&body, n->b);
-    terminal = !exits.reached && n->a->kind == N_BOOL && n->a->number;
+    body.continue_target = &repeats;
+    if (labeled) {
+      label.breaks = &exits;
+      label.repeats = &repeats;
+    }
+    int ended = check_statement(&body, n->b);
+    /* The condition follows the end of the body and every continue. */
+    if (repeats.reached) {
+      if (!ended) {
+        check_record_exit(&body, &repeats);
+      }
+      body.flow = repeats.flow;
+      ended = 0;
+    }
     check_statement_condition(&body, n, n->a);
-    join_array_writes(c, &body, c->flow);
+    Check done = body, breaks = *c;
+    check_narrow(&done, n->a, 0);
+    breaks.flow = exits.flow;
+    /* The body runs at least once, so its assignments hold after the loop. */
+    if (!ended && !(n->a->kind == N_BOOL && n->a->number)) {
+      check_join_assignments(c, entry, &done, entry, exits.reached ? &breaks : &done);
+    } else {
+      terminal = !exits.reached;
+      if (exits.reached) {
+        check_join_assignments(c, entry, &breaks, entry, &breaks);
+      }
+    }
+    join_array_writes(c, &body, entry);
     c->result = check_union(c->frontend, c->result, body.result);
     break;
   }
@@ -395,7 +420,7 @@ int check_statement(Check *c, Node *n) {
   case N_FOR_IN: {
     Check body = *c;
     body.in_loop++;
-    body.break_target = NULL;
+    body.break_target = body.continue_target = NULL;
     check_iteration(&body, n);
     check_statement(&body, n->d);
     join_array_writes(c, &body, c->flow);
@@ -408,6 +433,7 @@ int check_statement(Check *c, Node *n) {
     BreakTarget exits = {0};
     body.in_loop++;
     body.break_target = &exits;
+    body.continue_target = NULL;
     if (n->kind == N_FOR && n->a) {
       if (n->a->kind == N_VARIABLES) {
         check_statement(&body, n->a);
@@ -503,12 +529,20 @@ int check_statement(Check *c, Node *n) {
                           "TS1116: A %s statement can only jump to a label of an "
                           "enclosing statement.",
                           n->kind == N_BREAK ? "break" : "continue");
-      } else if (n->kind == N_BREAK && !c->unreachable) {
-        found->exits = 1;
+      } else if (!c->unreachable) {
+        BreakTarget *target = n->kind == N_BREAK ? found->breaks : found->repeats;
+        found->exits |= n->kind == N_BREAK;
+        if (target) {
+          check_record_exit(c, target);
+        }
       }
     } else if (n->kind == N_BREAK && c->break_target) {
       if (!c->unreachable) {
         check_record_exit(c, c->break_target);
+      }
+    } else if (n->kind == N_CONTINUE && c->continue_target) {
+      if (!c->unreachable) {
+        check_record_exit(c, c->continue_target);
       }
     } else if (!c->in_loop) {
       source_diagnostic(n->source, n->start,

@@ -3440,6 +3440,7 @@ static Node *import(Parser *p) {
   }
 from:
   import_path(p, n);
+  json_members(p, n);
   return n;
 }
 
@@ -4853,6 +4854,14 @@ Node *source_parse(Source *s, int website) {
     source_finish_diagnostics(s->arena);
   }
   parse_append(&root->items, &tail, p.synthetic_imports);
+  if (p.json_members) {
+    Node *last = p.json_members;
+    while (last->next) {
+      last = last->next;
+    }
+    last->next = root->items;
+    root->items = p.json_members;
+  }
   // A browser cache key is not part of the name on disk. Document modules
   // have their own URL resolver and keep the complete specifier.
   if (frontend_javascript_source(s) && !web_script(s)) {

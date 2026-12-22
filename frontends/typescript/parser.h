@@ -33,7 +33,7 @@ typedef struct {
   enum { YIELD_BODY, YIELD_PARAMETER, YIELD_FIELD } yield_scope;
 
   Node *local_classes, *constructor, *home;
-  Node *module_body, *synthetic_imports;
+  Node *module_body, *synthetic_imports, *json_members;
   Node *strict_identifiers, *global_augmentations;
   struct PrivateSlot *private_slots;
   /* Early-error context: module strictness, the statement stack for

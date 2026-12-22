@@ -1013,6 +1013,30 @@ static void binary_types(Frontend *f, SourceModule *m, ZxRuntime *input) {
   type_records_unbind(bound);
 }
 
+/* The parser reads the members that an import names from the JSON module's
+ * default value. Report the names that value lacks. */
+static void check_json_members(SourceModule *m, Node *request, SourceModule *json) {
+  Node *value = json->tree->items->a, *whole = request->items;
+  while (whole && strncmp(whole->a->text, JSON_MODULE, strlen(JSON_MODULE))) {
+    whole = whole->next;
+  }
+  for (Node *n = whole ? m->tree->items : NULL; n; n = n->next) {
+    Node *read = n->kind == N_VARIABLES && n->items ? n->items->b : NULL;
+    if (!read || read->kind != N_GET || read->a->kind != N_NAME ||
+        strcmp(read->a->text, whole->a->text)) {
+      continue;
+    }
+    Node *entry = value->kind == N_OBJECT ? value->items : NULL;
+    while (entry && strcmp(entry->text, read->text)) {
+      entry = entry->next;
+    }
+    if (!entry) {
+      source_error(read->source, read->start, "TS2305: module %s does not export %s",
+                   request->text, read->text);
+    }
+  }
+}
+
 // Type re-exports are visible to importers without creating lexical bindings or
 // promoting their dependencies to runtime modules.
 static Symbol *module_export(SourceModule *m, const char *name, int is_type) {
@@ -1862,6 +1886,9 @@ imports:
         }
         SourceModule *dependency =
             load_module(f, target, builtins, runtime && values, NULL);
+        if (ends(target, ".json")) {
+          check_json_members(m, n, dependency);
+        }
         if (runtime && (n->flags & F_ASYNC)) {
           if (n->items) {
             dependency->dynamic_target = 1;
@@ -1989,8 +2016,10 @@ imports:
        * dependency that could replace a method before a call. */
       m->console_text_only = !m->console_requires_object && !m->next && !m->script &&
                              !m->receiver_imports && !f->website;
-      for (SourceModule *dep = f->modules; dep && m->console_text_only; dep = dep->next) {
-        if (dep != m && (dep->needs_javascript_console || ends(dep->path, "/javascript/console.c"))) {
+      for (SourceModule *dep = f->modules; dep && m->console_text_only;
+           dep = dep->next) {
+        if (dep != m && (dep->needs_javascript_console ||
+                         ends(dep->path, "/javascript/console.c"))) {
           m->console_text_only = 0;
         }
       }

@@ -408,6 +408,13 @@ static Type *non_nullish_unknown(Frontend *f, Node *value) {
   return present;
 }
 
+/* The widest type that typeof can prove for one result. A bare function kind has no
+ * signature, so a function narrows to the global Function interface. */
+static Type *kind_type(Frontend *f, int kind) {
+  return kind == ZX_FUNCTION ? frontend_untyped_function(f)
+                             : frontend_primitive(f, kind);
+}
+
 static Type *select_kind(Frontend *f, Type *t, int kind, int match) {
   if (!t) {
     return NULL;
@@ -425,14 +432,13 @@ static Type *select_kind(Frontend *f, Type *t, int kind, int match) {
                        frontend_primitive(f, ZX_NULL));
   }
   if (frontend_empty_structure(t) && kind != ZX_NULL && kind != ZX_VOID) {
-    return match ? frontend_primitive(f, kind == ZX_OBJECT ? TYPE_NON_PRIMITIVE : kind)
-                 : t;
+    return match ? kind_type(f, kind == ZX_OBJECT ? TYPE_NON_PRIMITIVE : kind) : t;
   }
   if (t->kind == TYPE_UNKNOWN || t->kind == TYPE_INDEXED) {
     if (match && kind == ZX_VOID) {
       return frontend_undefined(f);
     }
-    return match ? frontend_primitive(f, kind) : t;
+    return match ? kind_type(f, kind) : t;
   }
   int fits = actual == kind || t->kind == kind;
   if (kind == TYPE_NON_PRIMITIVE || kind == ZX_OBJECT) {

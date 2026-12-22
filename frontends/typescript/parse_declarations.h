@@ -548,6 +548,38 @@ static void import_path(Parser *p, Node *request) {
   parse_semicolon(p);
 }
 
+/* A JSON module exports one default value. Named imports read its members into
+ * constants, which run before the statements of the module like any import. */
+static void json_members(Parser *p, Node *request) {
+  size_t length = strlen(request->text);
+  if (p->website || web_script(p->lex.source) || length < 5 ||
+      strcmp(request->text + length - 5, ".json")) {
+    return;
+  }
+  char *local = source_alloc(p->lex.source->arena, 48);
+  snprintf(local, 48, JSON_MODULE "%zu]]", request->start);
+  Node **link = &request->items, *first = NULL;
+  while (*link) {
+    Node *binding = *link;
+    if (!strcmp(binding->text, "default") || !strcmp(binding->text, "*") ||
+        ((request->flags | binding->flags) & F_TYPE_ONLY)) {
+      link = &binding->next;
+      continue;
+    }
+    *link = binding->next;
+    Node *member = class_node(binding, N_GET, binding->text);
+    member->a = class_node(binding, N_NAME, local);
+    Node *constant = class_binding(binding->a, member);
+    constant->next = p->json_members;
+    p->json_members = constant;
+    first = first ? first : binding;
+  }
+  if (first) {
+    Node *whole = *link = class_node(first, N_BIND, "default");
+    whole->a = class_node(first, N_NAME, local);
+  }
+}
+
 /* Give re-exported imports private local names so they never collide with or
  * become visible as a lexical binding in the forwarding module. */
 static Node *value_reexports(Parser *p, Node *exports) {
@@ -574,5 +606,6 @@ static Node *value_reexports(Parser *p, Node *exports) {
     e->text = slot;
   }
   last->next = exports;
+  json_members(p, request);
   return request;
 }

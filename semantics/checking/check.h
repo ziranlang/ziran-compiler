@@ -15,10 +15,11 @@ struct Narrow {
 struct CheckLabel {
   const char *name;
   int loopish, exits;
+  struct BreakTarget *breaks, *repeats;
   CheckLabel *next;
 };
 
-typedef struct {
+typedef struct BreakTarget {
   int reached, collect;
   Narrow *entry, *flow;
 } BreakTarget;
@@ -46,7 +47,7 @@ typedef struct {
   Type **yielded; /* Shared with the lowered resume function. */
   int in_loop, in_async, const_context, unreachable;
   int in_member_name, external_module, implicit_this;
-  BreakTarget *break_target, *returns;
+  BreakTarget *break_target, *continue_target, *returns;
   CheckLabel *labels;
 } Check;
 

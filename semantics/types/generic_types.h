@@ -824,6 +824,8 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
                                                     : 0;
             if (kind) {
               actual = frontend_literal(f, entry->a, kind);
+            } else if (entry->a->kind == N_NAME && entry->a->type) {
+              actual = entry->a->type;
             }
             break;
           }

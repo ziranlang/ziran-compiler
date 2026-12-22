@@ -2249,6 +2249,7 @@ static Type *function(Check *c, Node *n, Type *expected) {
           : NULL;
   child.in_loop = 0;
   child.break_target = NULL;
+  child.continue_target = NULL;
   child.returns =
       c->invocation && c->invocation->function == n ? &c->invocation->exits : NULL;
   child.in_async = !!(n->flags & F_ASYNC);

@@ -107,6 +107,8 @@ int frontend_has_instance_method(Type *t) {
   return 0;
 }
 
+static Type *mutable_type(Frontend *, Node *, Type *);
+
 /* The type of a string, number or boolean literal node. */
 Type *frontend_literal(Frontend *f, Node *n, int kind) {
   Type *t = frontend_primitive(f, TYPE_LITERAL);
@@ -479,7 +481,8 @@ static Type *generator_callable(Frontend *f, Scope *scope, Node *use, int async,
   return fn;
 }
 
-static Type *untyped_function(Frontend *f) {
+/* The global Function interface: callable, with no concrete signature. */
+Type *frontend_untyped_function(Frontend *f) {
   Type *any = frontend_primitive(f, TYPE_ANY);
   Type *fn = library_function(f, any, 0, any, NULL, NULL);
   fn->name = "Function";
@@ -491,7 +494,7 @@ Type *frontend_arguments(Frontend *f) {
   Type *object = frontend_primitive(f, ZX_OBJECT);
   object->number_index = frontend_primitive(f, TYPE_ANY);
   property(f, object, "length", frontend_primitive(f, ZX_NUMBER), 0);
-  property(f, object, "callee", untyped_function(f), 0);
+  property(f, object, "callee", frontend_untyped_function(f), 0);
   return object;
 }
 
@@ -539,7 +542,7 @@ Type *frontend_function_member(Frontend *f, Type *fn, const char *name) {
     return frontend_primitive(f, TYPE_ANY);
   }
   if (!strcmp(name, "caller")) {
-    return untyped_function(f);
+    return frontend_untyped_function(f);
   }
   if (!strcmp(name, "toString")) {
     return library_function(f, frontend_primitive(f, ZX_STRING), 0, NULL, NULL, NULL);
@@ -692,7 +695,7 @@ static Type *descriptor_type(Frontend *f, Type *value) {
 Type *frontend_object_member(Frontend *f, Type *receiver, const char *name) {
   Type *result = NULL, *arg = NULL;
   if (!strcmp(name, "constructor")) {
-    return untyped_function(f);
+    return frontend_untyped_function(f);
   }
   if (!strcmp(name, "valueOf")) {
     result = receiver;
@@ -2455,7 +2458,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           source_error(n->source, n->start, "TS2315: type %s is not generic", name);
         }
         return n->type = !strcmp(name, "IArguments") ? frontend_arguments(f)
-                                                     : untyped_function(f);
+                                                     : frontend_untyped_function(f);
       }
       if (!strcmp(name, "Disposable") || !strcmp(name, "AsyncDisposable") ||
           !strcmp(name, "DisposableStack") || !strcmp(name, "AsyncDisposableStack")) {
@@ -4137,14 +4140,8 @@ static Type *function_type(Frontend *f, Node *n) {
     }
     // A parameter initialized from a plain const literal is mutable, just as
     // if the literal appeared here. Preserve explicit types and const assertions.
-    if (!p->annotation && p->b && p->b->kind == N_NAME && pt->kind == TYPE_LITERAL) {
-      Symbol *source = frontend_resolve(p->b->symbol);
-      Node *binding = source ? source->declaration : NULL;
-      if (binding && binding->kind == N_BIND && !binding->annotation && binding->b &&
-          (binding->b->kind == N_NUMBER || binding->b->kind == N_STRING ||
-           binding->b->kind == N_BOOL)) {
-        pt = pt->element;
-      }
+    if (!p->annotation && p->b) {
+      pt = mutable_type(f, p->b, pt);
     }
     if (p->flags & F_REST) {
       if (((n->flags & F_ARROW) && p->name_start && (p->flags & F_OPTIONAL) && !p->b) ||
@@ -5828,6 +5825,38 @@ static Type *infer_receiver(Frontend *f, Scope *scope, Node *link) {
   return t ? t : frontend_primitive(f, TYPE_NEVER);
 }
 
+/* A constant keeps its literal type, but that type is as mutable as the literal it
+ * was initialized with. An annotation or a const assertion fixes the type. */
+static int widening_literal(Node *n, int depth) {
+  if (n->kind == N_NUMBER || n->kind == N_STRING || n->kind == N_BOOL) {
+    return 1;
+  }
+  if (depth && n->kind == N_CONDITIONAL) {
+    return widening_literal(n->b, depth - 1) && widening_literal(n->c, depth - 1);
+  }
+  Symbol *source = depth && n->kind == N_NAME ? frontend_resolve(n->symbol) : NULL;
+  Node *binding = source ? source->declaration : NULL;
+  return binding && binding->kind == N_BIND && !binding->annotation && binding->b &&
+         binding->a && binding->a->kind == N_NAME &&
+         widening_literal(binding->b, depth - 1);
+}
+
+static Type *widened_literal(Frontend *f, Type *t) {
+  if (t->kind == TYPE_UNION) {
+    return frontend_union(f, widened_literal(f, t->element),
+                          widened_literal(f, t->result));
+  }
+  return t->kind == TYPE_LITERAL && !t->result ? t->element : t;
+}
+
+/* A property or parameter without its own type can change after initialization. */
+static Type *mutable_type(Frontend *f, Node *value, Type *t) {
+  return (t->kind == TYPE_LITERAL || t->kind == TYPE_UNION) &&
+                 widening_literal(value, 16)
+             ? widened_literal(f, t)
+             : t;
+}
+
 static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
   if (!n) {
     return frontend_primitive(f, ZX_VOID);
@@ -6153,7 +6182,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         Type **slot = key->kind == TYPE_SYMBOL ? &t->symbol_index : &t->element;
         *slot = *slot ? frontend_union(f, *slot, value) : value;
       } else {
-        own_property(f, t, p->text, value, 0);
+        own_property(f, t, p->text, mutable_type(f, p->a, value), 0);
       }
     }
     break;

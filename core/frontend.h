@@ -30,7 +30,15 @@ static inline int frontend_object_method(int id) {
 enum { FRONTEND_WINDOW_MEMBER = -4, FRONTEND_WINDOW_CONSTRUCTOR = -5 };
 
 /* The Console type, binder and installer share one declaration. */
-enum { CONSOLE_LOG, CONSOLE_INFO, CONSOLE_DEBUG, CONSOLE_WARN, CONSOLE_ERROR, CONSOLE_COUNT };
+enum {
+  CONSOLE_LOG,
+  CONSOLE_INFO,
+  CONSOLE_DEBUG,
+  CONSOLE_WARN,
+  CONSOLE_ERROR,
+  CONSOLE_COUNT
+};
+
 extern const char *const frontend_console_names[CONSOLE_COUNT];
 int frontend_console_line(Node *);
 
@@ -122,6 +130,7 @@ Type *frontend_primitive_member(Frontend *, Scope *, Type *, const char *);
 const char *frontend_suggest_binding(Scope *, const char *);
 const char *frontend_suggest_namespace(Scope *, const char *);
 const char *frontend_suggest_member(Frontend *, Type *, const char *);
+Type *frontend_untyped_function(Frontend *);
 Type *frontend_function_member(Frontend *, Type *, const char *);
 Type *frontend_bound_function(Frontend *, Type *, size_t);
 Type *frontend_arguments(Frontend *);
