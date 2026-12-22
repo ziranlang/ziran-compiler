@@ -638,7 +638,7 @@ void driver_ui_core_sources(Driver *d, ZxValue sources) {
 
 void driver_ui_sources(Driver *d, int data) {
   driver_ui_core_sources(d, zx_void());
-  /* React's native document provider uses the renderer's script-free parser. */
+  /* The script-free HTML reader, for providers that ask for it. */
   static const char *const html[] = {"src/ui/html/attributes.c",
                                      "src/ui/html/reflection.c",
                                      "src/ui/html/document.c",
@@ -646,7 +646,7 @@ void driver_ui_sources(Driver *d, int data) {
                                      "src/ui/html/tokenizer.c",
                                      "src/ui/html/references.c",
                                      NULL};
-  for (size_t i = 0; html[i]; i++) {
+  for (size_t i = 0; d->html && html[i]; i++) {
     driver_argument(d, driver_path(d, d->root, html[i]));
   }
   driver_argument(d, driver_path(d, d->root, "src/platform/posix/zx_data.c"));
