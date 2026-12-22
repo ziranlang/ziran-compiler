@@ -4,6 +4,12 @@
 
 /* Let GCC on Windows find the headers in src/zx, which link to other folders. */
 void driver_windows_headers(Driver *);
+#ifdef _WIN32
+/* VARIABLE when it is set, else TOOL in the folder tests/windows/toolchain.py
+   fills when it is there, else FALLBACK, which Windows looks for on PATH. */
+const char *driver_windows_tool(Driver *, const char *variable, const char *tool,
+                                const char *fallback);
+#endif
 /* Link a program that has a window; DATA adds the SQLite store. */
 void driver_windows_libraries(Driver *, int data);
 /* Put the DLLs that PROGRAM imports, and that Windows doesn't bring along, into
