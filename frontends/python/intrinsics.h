@@ -833,7 +833,7 @@ static const struct {
                "}\n"},
     {"$get",
      "function $get(a, i) {\n"
-     "  if (a instanceof Map) return $asDict(a).__getitem__(i);\n"
+     "  if (a instanceof Map) return $dictGet(a, i);\n"
      "  return $sequenceGet(a,i);\n"
      "}\n"
      "function $sequenceGet(a,i) {\n"
@@ -842,8 +842,19 @@ static const struct {
      "  if (typeof a === \"string\") a = $stringAPI.characters(a);\n"
      "  return $itemGet(a,i);\n"
      "}\n"},
+    /* A plain key that the Map holds itself needs no hash or equality rule. */
+    {"$dictFind",
+     "function $dictFind(map, key) {\n"
+     "  if (typeof key === 'string' || (typeof key === 'number' && key === "
+     "key)) return map.get(key);\n"
+     "}\n"},
+    {"$dictGet",
+     "function $dictGet(map, key) {\n"
+     "  const value = $dictFind(map, key);\n"
+     "  return value !== undefined ? value : $asDict(map).__getitem__(key);\n"
+     "}\n"},
     {"$itemGet", "function $itemGet(a,i) {\n"
-                 "  if (a instanceof Map) return $asDict(a).__getitem__(i);\n"
+                 "  if (a instanceof Map) return $dictGet(a, i);\n"
                  "  if (typeof a === 'function' && a.__class_getitem__) return "
                  "a.__class_getitem__(i);\n"
                  "  if (a != null && a.__getitem__) return a.__getitem__(i);\n"
@@ -866,8 +877,7 @@ static const struct {
              "  else if (a != null && typeof a === \"object\" && !Array.isArray(a) && "
              "!(a instanceof Uint8Array) && a.length === undefined) a[i] = v;\n"
              "  else throw $TypeError(\"immutable value\");\n"
-             "}\n"
-             "$put=$dictionaryAPI.dispatch($put,true);\n"},
+             "}\n"},
     {"$remove", "function $remove(a, i) {\n"
                 "  if (a != null && a.__delitem__) return a.__delitem__(i);\n"
                 "  if (a instanceof Map) {\n"
@@ -1093,7 +1103,8 @@ static const struct {
      "  }\n"
      "  if (op === \"not in\") return !$compare(\"in\", a, b);\n"
      "  if (op === \"in\") {\n"
-     "    if (b instanceof Map) return $asDict(b).__contains__(a);\n"
+     "    if (b instanceof Map) return $dictFind(b, a) !== undefined || "
+     "$asDict(b).__contains__(a);\n"
      "    if (b instanceof Set) return b.has(a);\n"
      "    if (typeof b === \"string\") return $stringAPI.method(b, 'find', [a]) >= 0;\n"
      "    if (b != null && b.__contains__) return $bool(b.__contains__(a));\n"
@@ -1400,6 +1411,11 @@ static const struct {
      "    }\n"
      "  }\n"
      "  if (x instanceof Map) {\n"
+     "    if (name === 'get' && (args.length === 1 || (args.length === 2 && "
+     "args[1]?.$keywords === undefined))) {\n"
+     "      const value = $dictFind(x, args[0]);\n"
+     "      if (value !== undefined) return $dictNative(value);\n"
+     "    }\n"
      "    const dictionary=$asDict(x), fn=dictionary[name];\n"
      "    if(typeof fn==='function') return $dictNative(fn(...((name==='update' || "
      "name==='__or__' || name==='__ior__' || name==='__eq__') ? $dictArgs(args) : "
@@ -1483,8 +1499,7 @@ static const struct {
      "  const fn = x[name], result = known && typeof fn === 'function' ? "
      "edge.method(x, fn, args) : $callWith(fn, x, args);\n"
      "  return fn.$zx_json === true ? $zxFromJson(result) : result;\n"
-     "}\n"
-     "$method=$dictionaryAPI.dispatch($method,false);\n"},
+     "}\n"},
     {"$order", "function $order(a, b) {\n"
                "  return $compare('<', a, b) ? -1 : $compare('>', a, b) ? 1 : 0;\n"
                "}\n"},
