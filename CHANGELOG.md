@@ -35,19 +35,17 @@
 - TypeScript narrows inside optional calls and matches computed constant keys to properties.
 - Python and Java programs can open a window with `zx_view`, as C programs do.
 - `return`, `break` and `continue` work inside `finally` in TypeScript and Java too.
-- Editor previews of Lua programs no longer reuse the page engine of another program.
 - Python `map`, `zip`, `enumerate`, `pow` and `round` follow CPython for every argument.
 - Python `math.log` takes a base, and `math` reports domain and range errors.
 - Python folds simple numeric and string calls and links direct C callbacks without unused helpers.
-- Run Lua programs from any project without naming `ziran/host`.
+- Lua runs in any project without naming `ziran/host`, supports `debug`, `xpcall`, `package` and fibers, and keeps editor previews separate.
 - Hello World compiles to the same 172-byte image in every source language.
 - C views build elements, signals and bindings directly with `zx_element`, `zx_signal` and `zx_binding`, like JSX.
 - C programs and re-exports keep only used members, formatting, console writers and private string data; value literals avoid startup copies.
 - An image stores equal function signatures and resources once.
 - Private Lua imports, including captures without live reflection, drop unread exports while keeping initialization even with no members read; images carry only the Lua, JavaScript and console functions a program uses.
-- Direct Lua calls, constant reads, short functions and captured loops run faster; scalar output keeps only the formatting it uses.
+- Direct Lua calls, constant reads, short functions and captured loops run faster; scalar output keeps only its formatting, and private numeric loops need no table helpers.
 - Package checkouts find imported dependencies and supply Android services through relative and symlinked links.
-- Lua gains `debug`, `xpcall`, `package` and fiber support through its module.
 - String and array lengths, comparisons and type checks compile to direct native reads.
 - Linux app builds reuse unchanged modules and spread work across build workers.
 - C modules get neutral string, item, fiber, collector and reflection operations.

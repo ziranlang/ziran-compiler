@@ -618,6 +618,90 @@ static int scalar_output(Frontend *f, LuaModule *lua, int *numbers) {
   return prints != 0;
 }
 
+/* A closed numeric chunk cannot acquire a metatable or expose a function.
+ * Every assignment preserves Number, including across zero or more loop
+ * iterations. This is a type proof only; no loop is evaluated here. */
+static int numeric_local_expression(LuaNode *node, const ScalarLocal *locals) {
+  if (!node) {
+    return 0;
+  }
+  int numeric = 0;
+  switch (node->kind) {
+  case LUA_NUMBER:
+    numeric = 1;
+    break;
+  case LUA_LOCAL:
+    if (node->var->captured) {
+      return 0;
+    }
+    for (const ScalarLocal *local = locals; local; local = local->next) {
+      if (local->var == node->var) {
+        numeric = 1;
+        break;
+      }
+    }
+    break;
+  case LUA_PAREN:
+    numeric = numeric_local_expression(node->a, locals);
+    break;
+  case LUA_UNARY:
+    numeric = node->op == ZX_LUA_UNM && numeric_local_expression(node->a, locals);
+    break;
+  case LUA_BINARY:
+    numeric = node->op <= ZX_LUA_DIV && numeric_local_expression(node->a, locals) &&
+              numeric_local_expression(node->b, locals);
+    break;
+  }
+  node->scalar_kind = numeric ? LUA_SCALAR_NUMBER : 0;
+  node->scalar_known = 0;
+  return numeric;
+}
+
+static int numeric_body(Frontend *f, LuaNode *node, ScalarLocal *locals) {
+  for (; node; node = node->next) {
+    if (node->kind == LUA_LOCAL_STATEMENT || node->kind == LUA_ASSIGN) {
+      if (!node->list || node->list->next ||
+          !numeric_local_expression(node->list, locals)) {
+        return 0;
+      }
+      LuaVar *var = node->kind == LUA_LOCAL_STATEMENT ? node->vars
+                    : node->a && node->a->kind == LUA_LOCAL && !node->a->next
+                        ? node->a->var
+                        : NULL;
+      if (!var || var->captured || (node->kind == LUA_LOCAL_STATEMENT && var->next)) {
+        return 0;
+      }
+      ScalarLocal *local = source_alloc(&f->arena, sizeof *local);
+      *local = (ScalarLocal){.var = var, .kind = LUA_SCALAR_NUMBER, .next = locals};
+      locals = local;
+    } else if (node->kind == LUA_NUMERIC_FOR) {
+      if (!node->vars || node->vars->captured ||
+          !numeric_local_expression(node->a, locals) ||
+          !numeric_local_expression(node->b, locals) ||
+          (node->c && !numeric_local_expression(node->c, locals))) {
+        return 0;
+      }
+      ScalarLocal binding = {.var = node->vars, .next = locals};
+      if (!numeric_body(f, node->d->a, &binding)) {
+        return 0;
+      }
+    } else if (node->kind == LUA_DO) {
+      if (!numeric_body(f, node->a, locals)) {
+        return 0;
+      }
+    } else if (node->kind == LUA_RETURN) {
+      for (LuaNode *value = node->list; value; value = value->next) {
+        if (!numeric_local_expression(value, locals)) {
+          return 0;
+        }
+      }
+    } else if (node->kind != LUA_BREAK) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static int names_family(LuaModule *lua, size_t family) {
   if (lua->closed_environment && family == LUA_FAMILY_BASE) {
     return 0;
@@ -863,6 +947,8 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
       root && !lua->global_count && closed_body(lua->chunk->body, &lua->needs_string);
   int scalar_numbers = 0;
   lua->scalar_output = root && scalar_output(f, lua, &scalar_numbers);
+  lua->numeric_locals =
+      root && lua->closed_environment && numeric_body(f, lua->chunk->body, NULL);
   if (lua->scalar_output) {
     lua->closed_environment = 1;
     lua->needs_string = 0;
@@ -901,7 +987,7 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
       lua->needs_math = 1;
     }
   }
-  if (root && returns_foreign_value(lua->chunk->body)) {
+  if (root && !lua->numeric_locals && returns_foreign_value(lua->chunk->body)) {
     keep_foreign(lua);
   }
   return lua;

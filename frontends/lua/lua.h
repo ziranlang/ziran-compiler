@@ -121,7 +121,7 @@ enum { LUA_SCALAR_NUMBER = 1, LUA_SCALAR_STRING, LUA_SCALAR_BOOLEAN, LUA_SCALAR_
    Assign: a=targets, list=values. Block statements are lists in a. */
 struct LuaNode {
   int kind, op;
-  int scalar_kind;  /* Whole private-chunk proof; ignored outside scalar_output. */
+  int scalar_kind;  /* Ignored unless the whole private-chunk proof succeeds. */
   int scalar_known; /* number holds the value proven in source order. */
   size_t start;
   const char *text;
@@ -292,7 +292,7 @@ typedef struct {
   Symbol *kept[LUA_BASE_LIMIT];
   size_t kept_count;
   int closed_environment, needs_string, needs_math, indexes;
-  int scalar_output;
+  int scalar_output, numeric_locals;
   SourceModule *number_format;
   Symbol *number_text;
   int loadable; /* The program can load this file by name while it runs. */

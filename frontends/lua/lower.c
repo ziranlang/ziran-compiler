@@ -1034,13 +1034,15 @@ static uint32_t require_value(Emit *e, LuaNode *n, int discarded) {
 }
 
 /* Frontend proofs, not guesses from initializers or current register contents.
-   Numeric loop bindings qualify only when their whole body leaves them alone.
+   A private numeric chunk preserves Number through every assignment. Otherwise
+   loop bindings qualify only when their whole body leaves them alone.
    Captured bindings remain cells and never acquire this proof. */
 static int numeric_expression(Emit *e, const LuaNode *n) {
   if (!n) {
     return 0;
   }
-  if (((LuaModule *)e->module->lua)->scalar_output &&
+  const LuaModule *lua = e->module->lua;
+  if ((lua->scalar_output || lua->numeric_locals) &&
       n->scalar_kind == LUA_SCALAR_NUMBER) {
     return 1;
   }
