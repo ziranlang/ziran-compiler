@@ -14,7 +14,8 @@ PYTHON_FRONTEND_HEADERS := $(wildcard $(PYTHON_FRONTEND_ROOT)/*.h $(PYTHON_FRONT
 $(PYTHON_FRONTEND_ARCHIVE): $(PYTHON_FRONTEND_SOURCES) $(PYTHON_FRONTEND_HEADERS) $(PYTHON_FRONTEND_ROOT)/frontend.mk $(COMPILER_HEADERS) $(ZX_HEADERS)
 	@mkdir -p "$(PYTHON_FRONTEND_BUILD)" "$(PYTHON_FRONTEND_CACHE)"
 	@set -e; objects=$$(mktemp -d "$(PYTHON_FRONTEND_CACHE)/python.XXXXXXXX"); \
-	trap 'rm -rf "$$objects"' EXIT; \
+	archive=$$(mktemp "$(@D)/.libziran-python.XXXXXXXX"); \
+	trap 'rm -rf "$$objects"; rm -f "$$archive"' EXIT; \
 	for unit in $(PYTHON_FRONTEND_UNITS); do \
 	  $(PYTHON_FRONTEND_CC) $(PYTHON_FRONTEND_FLAGS) -I$(PYTHON_FRONTEND_SDK)/src \
 	    -MMD -MF "$$objects/$$unit.d" -MT "$@" \
@@ -22,7 +23,8 @@ $(PYTHON_FRONTEND_ARCHIVE): $(PYTHON_FRONTEND_SOURCES) $(PYTHON_FRONTEND_HEADERS
 	done; \
 	$(AR) rcs "$$objects/libziran-python.a" $(PYTHON_FRONTEND_UNITS:%="$$objects/%.o"); \
 	cat $(PYTHON_FRONTEND_UNITS:%="$$objects/%.d") > "$$objects/python.d"; \
-	mv "$$objects/libziran-python.a" "$@"; \
+	cat "$$objects/libziran-python.a" > "$$archive"; \
+	mv -f "$$archive" "$@"; \
 	mv "$$objects/python.d" "$(PYTHON_FRONTEND_DEPENDENCIES)"
 
 -include $(PYTHON_FRONTEND_DEPENDENCIES)

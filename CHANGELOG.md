@@ -6,14 +6,12 @@
 - `Date` comes from `ziran/javascript/date`; `Date.now()` alone needs no module.
 - Native code stores equal argument lists once per function.
 - `(x as any).f?.()` and `(x as any)?.f()` work when `x` is a plain name.
-- Python's `asyncio.gather` and `asyncio.create_task` work, and tasks can be cancelled, in the same order as in CPython.
 - `Iterator` and methods such as `map` and `take` on iterators come from `ziran/javascript`, linked only when a program uses them.
 - Python's `asyncio` has tasks, `gather`, `wait_for`, `timeout`, `TaskGroup`, `Lock`, `Event` and `Queue`, in CPython's order.
 - Python exception groups choose their class and show their size as in CPython.
 - Loops that only read and compute run faster in native code, and read what no turn changes only once.
 - A program links one copy of `ziran/host`, also when it is linked from outside the SDK.
-- Python's `except TypeError` and `except ValueError` catch errors of C modules and the runner.
-- Python `except Exception` catches errors thrown by packages.
+- Python's `except TypeError`, `except ValueError` and `except Exception` catch matching errors of C modules and the runner.
 - Python floats reach every function, method and callback of a package as plain numbers.
 - Page scripts without `type="module"` can use `console`, `Math`, `JSON` and `Object` again.
 - Python's `except RecursionError` and Java's `catch (StackOverflowError e)` catch a call that is too deep.
@@ -55,7 +53,7 @@
 - Regular expressions and JSX text parse correctly in nested expressions.
 - C99 static data initializes in declaration order before deferred expressions.
 - C programs carry only the formatting code, static data and console writers they use.
-- The C99, Java, Lua, Python and TypeScript frontends build as separate packages.
+- Frontends build as separate packages and publish complete archives atomically during simultaneous builds.
 - Identical resources in an image are stored once.
 - Cache cleanup no longer blocks running builds.
 - Call `Math` and common `Reflect` methods without building an argument list.
