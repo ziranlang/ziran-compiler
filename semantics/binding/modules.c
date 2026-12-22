@@ -709,9 +709,10 @@ static void append_module(Frontend *f, SourceModule *m) {
 static uint32_t binary_module_id(Frontend *f, SourceModule *m, ZxValue id) {
   char *name = zx_to_utf8(f->runtime, id);
   if (!strncmp(name, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
-    if (!strncmp(name + sizeof(PACKAGE_ID) - 1, "ziran/lua/", 10)) {
-      /* Each image holds only the parts of the Lua library its program uses, so
-         two copies differ. Every image keeps its own. */
+    if (!strncmp(name + sizeof(PACKAGE_ID) - 1, "ziran/lua/", 10) ||
+        !strcmp(name, METHOD_LIST_ID)) {
+      /* Each image holds only the parts of the Lua library its program uses, and
+         lists only its own methods, so two copies differ. Every image keeps its own. */
       char *own = source_alloc(&f->arena, strlen(name) + strlen(m->path) + 2);
       sprintf(own, "%s?%s", name, m->path);
       uint32_t index = frontend_name(f, own);
