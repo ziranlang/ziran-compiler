@@ -4693,9 +4693,16 @@ static void typed_caller(FILE *out, const ZxFunction *f, uint32_t id,
   fputs("  ret void\n}\n", out);
 }
 
+/* Tables that change with almost every edit of an app. The linker may inline a
+ * runtime function that reads one into every module, together with the table,
+ * and then has to optimize all these modules again. It never inlines the
+ * contents of a weak symbol. */
+#define TABLE_LINKAGE "weak hidden"
+
 /* Which bodies read their arguments and write their result without a frame. */
-static void typed_table(FILE *out, const ZxProgram *p, const unsigned char *typed) {
-  fprintf(out, "@zx_frameless = hidden constant [%u x i8] [", p->function_count);
+static void typed_table(FILE *out, const ZxProgram *p, const unsigned char *typed,
+                        const char *linkage) {
+  fprintf(out, "@zx_frameless = %s constant [%u x i8] [", linkage, p->function_count);
   for (uint32_t i = 0; i < p->function_count; i++) {
     fprintf(out, "%si8 %u", i ? "," : "", typed[i] ? 1u : 0u);
   }
@@ -5788,7 +5795,7 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
     }
   }
   fputs("]\n", out);
-  typed_table(out, p, typed);
+  typed_table(out, p, typed, "hidden");
   for (uint32_t i = 0; i < p->module_count; i++) {
     free(calls.bindings[i]);
   }
@@ -5961,8 +5968,8 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
   calls.unit_bindings = bindings;
   fprintf(bindings,
           "source_filename = \"ZX-bindings\"\n%%Value = type {i32, double}\n"
-          "@zx_image_digest = hidden constant [65 x i8] c\"%s\\00\"\n"
-          "@zx_body_count = hidden constant i32 %u\n",
+          "@zx_image_digest = " TABLE_LINKAGE " constant [65 x i8] c\"%s\\00\"\n"
+          "@zx_body_count = " TABLE_LINKAGE " constant i32 %u\n",
           digest, p->function_count);
   native_unit_pic(bindings);
   if (!functions_only) {
@@ -6041,7 +6048,8 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
                        &names, &calls, UINT32_MAX);
     fprintf(manifest, "%s\n", binding_name);
   }
-  fprintf(bindings, "@zx_bodies = hidden constant [%u x ptr] [", p->function_count);
+  fprintf(bindings, "@zx_bodies = " TABLE_LINKAGE " constant [%u x ptr] [",
+          p->function_count);
   for (uint32_t f = 0; f < p->function_count; f++) {
     if (f) {
       fputc(',', bindings);
@@ -6053,7 +6061,7 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
     }
   }
   fputs("]\n", bindings);
-  typed_table(bindings, p, typed);
+  typed_table(bindings, p, typed, TABLE_LINKAGE);
   calls.unit_bindings = bindings;
   native_unit_finish(directory, "app.ll", "bindings.emit", bindings, &names, &calls,
                      UINT32_MAX);

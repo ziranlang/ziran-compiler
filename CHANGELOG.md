@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- A small change to an app no longer makes the linker optimize a hundred unchanged modules again.
 - `structuredClone` works in every program, native ones included, and keeps the type of its value.
 - Patterns in the source can be translated while compiling, for the new `RegExp` module. The old way stays the default until it is complete.
 - Native Windows programs and ahead-of-time libraries no longer crash on imported constants and captured variables.
