@@ -830,6 +830,9 @@ static void note_member(Function *f, Node *member) {
   int prototype = name ? prototype_kind(member->a) : -1;
   if (prototype >= 0) {
     demand_methods(f, prototype, name);
+    if (prototype == SOURCE_TEXT_METHOD) {
+      note_pattern(f, name, NULL);
+    }
     return;
   }
   if (name) {
@@ -3250,14 +3253,18 @@ static uint32_t regexp_state(Function *f, Node *n, double *given) {
     uint32_t names = undefined(f);
     if (literal.name_count) {
       frontend->regexp_parts |= REGEXP_GROUPS;
-      names = TEMP(f, ARRAY);
+      uint32_t *pairs = malloc(literal.name_count * sizeof *pairs);
+      if (!pairs) {
+        zx_error("out of memory");
+      }
       for (size_t i = 0; i < literal.name_count; i++) {
         RegExpName name = literal.name[i];
         uint32_t units =
             frontend_units(frontend, literal.names + name.start, name.length);
-        EMIT(f, SET, names, number(f, (double)i),
-             TEMP(f, ARRAY, TEMP(f, STRING, units), number(f, name.group)));
+        pairs[i] = TEMP(f, ARRAY, TEMP(f, STRING, units), number(f, name.group));
       }
+      names = temporary(f, ZX_OP_ARRAY, pairs, literal.name_count);
+      free(pairs);
     }
     values[3] = TEMP(f, ARRAY, groups, parents, names,
                      number(f, (double)literal.engine_groups));
