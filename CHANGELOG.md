@@ -2,8 +2,7 @@
 
 ## [Unreleased]
 
-- `Iterator` and methods such as `map` and `take` on iterators come from `ziran/javascript`, linked only when a program uses them.
-- Python's `asyncio.gather` and `asyncio.create_task` work, and tasks can be cancelled, in the same order as in CPython.
+- A program links one copy of `ziran/host`, also when it is linked from outside the SDK.
 - Python's `except TypeError` and `except ValueError` catch errors of C modules and the runner.
 - Python `except Exception` catches errors thrown by packages.
 - Python floats reach every function, method and callback of a package as plain numbers.
