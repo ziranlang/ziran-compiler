@@ -1564,6 +1564,17 @@ static CExpr *binary_expression(C99 *c, int min_precedence) {
   }
 }
 
+static int constant_condition(CExpr *e);
+
+/* An integer constant 0, alone or cast to void *. */
+static int null_constant(C99 *c, CExpr *e) {
+  while (e->kind == CX_CAST && e->cast->kind == C_POINTER &&
+         e->cast->base->kind == C_VOID) {
+    e = e->a;
+  }
+  return c99_is_integer(e->type) && constant_condition(e) && !const_eval(c, e);
+}
+
 static CExpr *conditional_expression(C99 *c) {
   CExpr *cond = binary_expression(c, 0);
   if (kind(c) != '?') {
@@ -1583,8 +1594,14 @@ static CExpr *conditional_expression(C99 *c) {
     result = c99_usual(c, left, right);
     then_branch = cast_expr(c, then_branch, result);
     else_branch = cast_expr(c, else_branch, result);
-  } else if (left->kind == C_POINTER && right->kind == C_POINTER) {
+  } else if (left->kind == C_POINTER && null_constant(c, else_branch)) {
     result = left;
+    else_branch = cast_expr(c, else_branch, result);
+  } else if (right->kind == C_POINTER && null_constant(c, then_branch)) {
+    result = right;
+    then_branch = cast_expr(c, then_branch, result);
+  } else if (left->kind == C_POINTER && right->kind == C_POINTER) {
+    result = right->base->kind == C_VOID ? right : left;
   } else if (left->kind == C_POINTER && right->kind == C_ARRAY) {
     result = left;
   } else if (left->kind == C_ARRAY && right->kind == C_POINTER) {
@@ -1604,6 +1621,9 @@ static CExpr *conditional_expression(C99 *c) {
   e->b = then_branch;
   e->c = else_branch;
   e->type = result;
+  if (constant_condition(cond)) {
+    e->integer = const_eval(c, cond) ? 1 : 2; /* the only arm that runs */
+  }
   return e;
 }
 
