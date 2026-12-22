@@ -154,6 +154,14 @@ void source_finish_diagnostics(Arena *arena) {
 
 static _Noreturn void fatal_diagnostic(Source *s, size_t at, int syntax,
                                        const char *format, va_list args) {
+  if (s->arena && s->arena->trial) {
+    if (!s->arena->trial_silent) {
+      print_position(s, at);
+      vfprintf(stderr, format, args);
+      fputc('\n', stderr);
+    }
+    longjmp(*s->arena->trial, 1);
+  }
   /* Only a parser diagnostic inside a constant script belongs to the runtime
    * call. Unsupported compiler operations and binding failures remain fatal. */
   if (s->arena && s->arena->script_syntax &&

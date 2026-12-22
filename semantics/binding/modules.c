@@ -663,6 +663,12 @@ static void append_module(Frontend *f, SourceModule *m) {
       identity = source_text(&f->arena, file, dot - file);
     }
   }
+  if (m->file_only) {
+    /* The program can also have an ordinary module of this file. */
+    char *copy = source_alloc(&f->arena, strlen(file) + sizeof "#file");
+    sprintf(copy, "%s#file", file);
+    identity = copy;
+  }
   uint32_t id = frontend_name(f, identity);
   p->modules[m->index].id = id;
   /* Only the root has a different source spelling. Pure output entries
@@ -688,6 +694,15 @@ static void append_module(Frontend *f, SourceModule *m) {
 static uint32_t binary_module_id(Frontend *f, SourceModule *m, ZxValue id) {
   char *name = zx_to_utf8(f->runtime, id);
   if (!strncmp(name, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
+    if (!strncmp(name + sizeof(PACKAGE_ID) - 1, "ziran/lua/", 10)) {
+      /* Each image holds only the parts of the Lua library its program uses, so
+         two copies differ. Every image keeps its own. */
+      char *own = source_alloc(&f->arena, strlen(name) + strlen(m->path) + 2);
+      sprintf(own, "%s?%s", name, m->path);
+      uint32_t index = frontend_name(f, own);
+      free(name);
+      return index;
+    }
     uint32_t index = frontend_name(f, name);
     free(name);
     return index;
@@ -777,6 +792,46 @@ static int same_operands(const ZxProgram *p, const ZxInstruction *a,
     }
   }
   return 1;
+}
+
+/* Remembers module INDEX of an imported image when it has the entries for reading
+ * Lua tables, so that this program's property accesses use them. */
+static void lua_table_access(Frontend *f, SourceModule *image, uint32_t index,
+                             SourceModule *source) {
+  static const char *const names[] = {"foreign_table", "foreign_get", "foreign_has",
+                                      "foreign_set", "foreign_list"};
+  if (source) {
+    if (source->scope && frontend_find(source->scope, names[0], 0)) {
+      f->lua_tables = source;
+    }
+    return;
+  }
+  ZxProgram *p = &f->runtime->program;
+  const ZxModule *module = &p->modules[index];
+  uint32_t slots[sizeof names / sizeof *names];
+  for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
+    uint32_t name = frontend_name(f, names[k]), e = 0;
+    while (e < module->export_count && module->exports[e].name != name) {
+      e++;
+    }
+    if (e == module->export_count) {
+      return;
+    }
+    slots[k] = module->exports[e].slot;
+  }
+  SourceModule *library = source_alloc(&f->arena, sizeof *library);
+  library->path = image->path;
+  library->index = (int)index;
+  library->source = image->source;
+  library->scope = frontend_scope(f, NULL, NULL);
+  for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
+    Node *n = source_node(&image->source, N_NAME, 0);
+    n->text = names[k];
+    Symbol *symbol = frontend_declare(f, library->scope, names[k], n, 0);
+    symbol->slot = slots[k];
+    symbol->module = library;
+  }
+  f->lua_tables = library;
 }
 
 static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
@@ -1014,6 +1069,9 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
     memcpy(r.bytes, q->resources[i].bytes, r.length);
     r.value = zx_void();
     p->resources[rb + i] = r;
+  }
+  for (uint32_t i = 0; i < q->module_count && !f->lua_tables; i++) {
+    lua_table_access(f, m, modules[i], targets[i]);
   }
   m->index = modules[q->root];
   ZxModule *root = &p->modules[m->index];
@@ -1667,8 +1725,9 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
 static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  int runtime, const char *inline_source) {
   SourceModule *m = NULL;
+  int file_only = f->lua_files && ends(path, ".lua");
   for (m = f->modules; m; m = m->next) {
-    if (!strcmp(m->path, path)) {
+    if (m->file_only == file_only && !strcmp(m->path, path)) {
       if (m->state == 1) {
         if (!runtime || (m->tree && frontend_javascript(m))) {
           return m;
@@ -1690,6 +1749,7 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
   m->path = source_text(&f->arena, path, strlen(path));
   m->index = -1;
   m->state = 1;
+  m->file_only = file_only;
   m->source = (Source){m->path, NULL, 0, &f->arena};
   m->scope = frontend_scope(f, builtins, NULL);
   m->next = f->modules;
@@ -1724,7 +1784,12 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
     goto imports;
   }
   if (ends(path, ".lua")) {
-    m->source.text = frontend_read_source(f, path, &m->source.length);
+    if (inline_source) {
+      m->source.length = strlen(inline_source);
+      m->source.text = source_text(&f->arena, inline_source, m->source.length);
+    } else {
+      m->source.text = frontend_read_source(f, path, &m->source.length);
+    }
     m->lua = lua_parse_file(f, m);
     if (m->tree) {
       goto parsed;
@@ -1742,6 +1807,10 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
   }
   if (ends(path, ".c")) {
     m->source.text = frontend_read_source(f, path, &m->source.length);
+    if (runtime && !strcmp(module_id(f, path), PACKAGE_ID "ziran/lua/lua.c")) {
+      /* A module written in C can return Lua tables without any Lua source. */
+      f->lua_tables = m;
+    }
     C99 *c = source_alloc(&f->arena, sizeof *c);
     c->frontend = f;
     c->module = m;
@@ -2407,6 +2476,10 @@ int frontend_forwarded_member(SourceModule *module, const char *object,
 
 SourceModule *frontend_load_path(Frontend *f, const char *path, int runtime) {
   return load_module(f, path, f->builtins, runtime, NULL);
+}
+
+SourceModule *frontend_load_text(Frontend *f, const char *path, const char *text) {
+  return load_module(f, path, f->builtins, 1, text);
 }
 
 SourceModule *frontend_script(Frontend *f, const char *path, const char *source,

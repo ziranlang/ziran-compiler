@@ -1915,7 +1915,9 @@ static const struct {
     {"$objectSetAttr",
      "function $objectSetAttr(x,key,v) {\n"
      "  if (x.$slots && !x.$slots.has(key)) throw $errors.types.AttributeError(key);\n"
-     "  if (!Reflect.set(x,key,v)) throw $attributeMutationError(x,key,'setter');\n"
+     "  if (Array.isArray(x)) x[key] = v;\n"
+     "  else if (!Reflect.set(x,key,v)) throw $attributeMutationError(x,key,'setter');"
+     "\n"
      "  return null;\n"
      "}\n"},
     {"$deleteAttr",

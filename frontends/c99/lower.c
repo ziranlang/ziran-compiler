@@ -1041,6 +1041,73 @@ static int pure_export_value(CExpr *x) {
   }
 }
 
+/* The Lua library, when a C file of the program itself may see Lua tables. The
+ * SDK's own C modules handle them by name. Before the library has started, no
+ * Lua table exists. */
+static SourceModule *lua_tables(Emit *e) {
+  Frontend *f = e->m->frontend;
+  SourceModule *library = f->lua_tables;
+  if (!library || library->index >= e->m->module->index) {
+    return NULL;
+  }
+  ZxProgram *p = &f->runtime->program;
+  char *id = zx_to_utf8(f->runtime, p->strings[p->modules[e->m->module->index].id]);
+  int package = !strncmp(id, "package://", 10);
+  free(id);
+  return package ? NULL : library;
+}
+
+static uint32_t lua_length(Emit *e, uint32_t object, const CWords *args) {
+  SourceModule *library = lua_tables(e);
+  uint32_t result = fresh(e);
+  uint32_t table = TEMP(e, GLOBAL_GET, (uint32_t)library->index,
+                        frontend_find(library->scope, "foreign_table", 0)->slot);
+  uint32_t ordinary = EMIT(e, BRANCH, call_closure(e, table, args), 0);
+  uint32_t get = TEMP(e, GLOBAL_GET, (uint32_t)library->index,
+                      frontend_find(library->scope, "foreign_get", 0)->slot);
+  CWords both = {0};
+  words_push(&both, object);
+  words_push(&both, TEMP(e, STRING, name_index(e, "length")));
+  move(e, result, call_closure(e, get, &both));
+  words_free(&both);
+  uint32_t done = jump(e);
+  patch(e, ordinary, 1, here(e));
+  move(e, result, call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_LENGTH_OF), args));
+  patch(e, done, 0, here(e));
+  return result;
+}
+
+/* Reads, or with VALUE writes, a property as TypeScript does in such a program. */
+static uint32_t property(Emit *e, uint32_t object, uint32_t key, uint32_t value,
+                         int write) {
+  SourceModule *library = lua_tables(e);
+  uint32_t result = fresh(e);
+  CWords args = {0};
+  words_push(&args, object);
+  uint32_t table = TEMP(e, GLOBAL_GET, (uint32_t)library->index,
+                        frontend_find(library->scope, "foreign_table", 0)->slot);
+  uint32_t ordinary = EMIT(e, BRANCH, call_closure(e, table, &args), 0);
+  words_push(&args, key);
+  if (write) {
+    words_push(&args, value);
+  }
+  uint32_t access = TEMP(
+      e, GLOBAL_GET, (uint32_t)library->index,
+      frontend_find(library->scope, write ? "foreign_set" : "foreign_get", 0)->slot);
+  move(e, result, call_closure(e, access, &args));
+  words_free(&args);
+  uint32_t done = jump(e);
+  patch(e, ordinary, 1, here(e));
+  if (write) {
+    EMIT(e, SET, object, key, value);
+    move(e, result, undefined_value(e));
+  } else {
+    EMIT(e, GET, result, object, key);
+  }
+  patch(e, done, 0, here(e));
+  return result;
+}
+
 static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   const char *op = name + 6;
   if (!strcmp(op, "export") || !strcmp(op, "types") || !strcmp(op, "type_source") ||
@@ -1383,10 +1450,18 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   } else if (!strcmp(op, "object")) {
     result = TEMP(e, OBJECT);
   } else if (!strcmp(op, "get")) {
-    result = TEMP(e, GET, a, b);
+    result = lua_tables(e) ? property(e, a, b, 0, 0) : TEMP(e, GET, a, b);
   } else if (!strcmp(op, "set")) {
-    EMIT(e, SET, a, b, args.data[2]);
-    result = undefined_value(e);
+    if (lua_tables(e)) {
+      result = property(e, a, b, args.data[2], 1);
+    } else {
+      EMIT(e, SET, a, b, args.data[2]);
+      result = undefined_value(e);
+    }
+  } else if (!strcmp(op, "length") && lua_tables(e)) {
+    /* A Lua table's length is a property for other languages. Everything else
+       keeps the ordinary length. */
+    result = lua_length(e, a, &args);
   } else if (!strcmp(op, "length")) {
     result = call_closure(e, TEMP(e, BUILTIN, ZX_BUILTIN_LENGTH_OF), &args);
   } else if (!strcmp(op, "concat")) {
@@ -1541,10 +1616,8 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
  * must materialize a numeric 0 or 1. Floating conditions still compare with
  * zero explicitly because C treats NaN as true. */
 static uint32_t typed_condition(Emit *e, CExpr *expr);
-
-static uint32_t branch_condition(Emit *e, CExpr *expr) {
-  return typed_condition(e, expr);
-}
+static void branch_unless(Emit *e, CExpr *expr, CWords *exits);
+static void patch_exits(Emit *e, CWords *exits, uint32_t target);
 
 /* ---------- typed scalar lowering ---------- */
 
@@ -1799,6 +1872,97 @@ static uint32_t typed_condition(Emit *e, CExpr *expr) {
   return typed_nonzero(e, typed_value(e, expr), expr->type);
 }
 
+static void patch_exits(Emit *e, CWords *exits, uint32_t target) {
+  for (size_t i = 0; i < exits->count; i++) {
+    uint32_t at = exits->data[i];
+    patch(e, at, output(e)->code[at].op == ZX_OP_BRANCH, target);
+  }
+  words_free(exits);
+}
+
+/* These value operations return 0 or 1, which a branch can test as it is. */
+static int truth_intrinsic(const char *name) {
+  return !strcmp(name, "__zxv_same") || !strcmp(name, "__zxv_is_closure") ||
+         !strcmp(name, "__zxv_is_bytes");
+}
+
+/* Continues when EXPR is true. The branches taken when it is false are added
+ * to EXITS, which patch_exits later sends to one place. */
+static void branch_unless(Emit *e, CExpr *expr, CWords *exits) {
+  if (expr->kind == CX_LOGICAL && expr->op == C_TOK_LOGICAL_AND) {
+    branch_unless(e, expr->a, exits);
+    branch_unless(e, expr->b, exits);
+    return;
+  }
+  if (expr->kind == CX_LOGICAL) {
+    CWords left = {0};
+    branch_unless(e, expr->a, &left);
+    uint32_t done = jump(e);
+    patch_exits(e, &left, here(e));
+    branch_unless(e, expr->b, exits);
+    patch(e, done, 0, here(e));
+    return;
+  }
+  if (expr->kind == CX_UNARY && expr->op == '!' && !c99_is_complex(expr->a->type)) {
+    CExpr *a = expr->a;
+    if (linear_dynamic(a->type) || a->kind == CX_LOGICAL ||
+        (a->kind == CX_UNARY && a->op == '!') ||
+        (a->kind == CX_BINARY && typed_comparison(a->op))) {
+      CWords inner = {0};
+      branch_unless(e, a, &inner);
+      words_push(exits, jump(e));
+      patch_exits(e, &inner, here(e));
+      return;
+    }
+    uint32_t type = typed_kind(a->type);
+    uint32_t v = typed_value(e, a);
+    words_push(exits, EMIT(e, BRANCH,
+                           typed_compare(e, type, 0, v, typed_const(e, type, 0)), 0));
+    return;
+  }
+  if (expr->kind == CX_CALL && expr->a->kind == CX_NAME &&
+      truth_intrinsic(((CVar *)expr->a->cast)->name)) {
+    uint32_t truth = value_intrinsic(e, expr, ((CVar *)expr->a->cast)->name);
+    words_push(exits, EMIT(e, BRANCH, truth, 0));
+    return;
+  }
+  if (expr->kind == CX_CONDITIONAL) {
+    if (expr->integer) {
+      branch_unless(e, expr->integer == 1 ? expr->b : expr->c, exits);
+      return;
+    }
+    CWords other = {0};
+    branch_unless(e, expr->a, &other);
+    branch_unless(e, expr->b, exits);
+    uint32_t done = jump(e);
+    patch_exits(e, &other, here(e));
+    branch_unless(e, expr->c, exits);
+    patch(e, done, 0, here(e));
+    return;
+  }
+  uint32_t condition =
+      linear_dynamic(expr->type) ? typed_value(e, expr) : typed_condition(e, expr);
+  words_push(exits, EMIT(e, BRANCH, condition, 0));
+}
+
+/* The value of an int or unsigned int constant, also behind such casts. */
+static int constant_word(CExpr *expr, double *value) {
+  CType *t = expr->type;
+  if (!c99_is_integer(t) || t->kind == C_BOOL || c99_width(t) != 4) {
+    return 0;
+  }
+  uint32_t word;
+  if (expr->kind == CX_INT) {
+    word = (uint32_t)expr->integer;
+  } else if (expr->kind == CX_CAST && constant_word(expr->a, value)) {
+    word = (uint32_t)(int64_t)*value;
+  } else {
+    return 0;
+  }
+  *value = typed_signed(t) ? (double)(int32_t)word : (double)word;
+  return 1;
+}
+
 static uint32_t typed_value(Emit *e, CExpr *expr) {
   uint32_t linear;
   if (linear_special(e, expr, &linear)) {
@@ -1840,39 +2004,32 @@ static uint32_t typed_value(Emit *e, CExpr *expr) {
     return typed_binary(e, expr->op, a, b, expr->type);
   }
   case CX_LOGICAL: {
-    int is_and = expr->op == C_TOK_LOGICAL_AND;
     uint32_t result = fresh(e);
-    move(e, result, typed_const(e, ZX01_I32, is_and ? 0 : 1));
-    uint32_t left = typed_condition(e, expr->a);
-    uint32_t left_decides = EMIT(e, BRANCH, left, 0);
-    uint32_t done = 0;
-    if (!is_and) {
-      done = jump(e);
-      patch(e, left_decides, 1, here(e));
-    }
-    move(e, result, typed_truth(e, typed_condition(e, expr->b)));
-    if (is_and) {
-      patch(e, left_decides, 1, here(e));
-    } else {
-      patch(e, done, 0, here(e));
-    }
+    CWords exits = {0};
+    move(e, result, typed_const(e, ZX01_I32, 0));
+    branch_unless(e, expr, &exits);
+    move(e, result, typed_const(e, ZX01_I32, 1));
+    patch_exits(e, &exits, here(e));
     return result;
   }
   case CX_CONDITIONAL: {
-    uint32_t condition = typed_condition(e, expr->a);
+    if (expr->integer) {
+      return typed_value(e, expr->integer == 1 ? expr->b : expr->c);
+    }
+    CWords exits = {0};
+    branch_unless(e, expr->a, &exits);
     uint32_t result = fresh(e);
-    uint32_t skip_then = EMIT(e, BRANCH, condition, 0);
     if (expr->type->kind == C_VOID) {
       typed_value(e, expr->b);
       uint32_t done = jump(e);
-      patch(e, skip_then, 1, here(e));
+      patch_exits(e, &exits, here(e));
       typed_value(e, expr->c);
       patch(e, done, 0, here(e));
       return result;
     }
     move(e, result, typed_value(e, expr->b));
     uint32_t done = jump(e);
-    patch(e, skip_then, 1, here(e));
+    patch_exits(e, &exits, here(e));
     move(e, result, typed_value(e, expr->c));
     patch(e, done, 0, here(e));
     return result;
@@ -1881,6 +2038,10 @@ static uint32_t typed_value(Emit *e, CExpr *expr) {
     if (expr->cast->kind == C_VOID) {
       typed_value(e, expr->a);
       return undefined_value(e);
+    }
+    double constant;
+    if (expr->cast->kind == C_DOUBLE && constant_word(expr->a, &constant)) {
+      return typed_number(e, expr->cast, constant);
     }
     return typed_cast(e, typed_value(e, expr->a), expr->a->type, expr->cast);
   case CX_COMMA:
@@ -3752,29 +3913,29 @@ static void statement(Emit *e, CStmt *stmt) {
     }
     break;
   case CS_IF: {
-    uint32_t condition = branch_condition(e, stmt->expr);
-    uint32_t at = EMIT(e, BRANCH, condition, 0);
+    CWords exits = {0};
+    branch_unless(e, stmt->expr, &exits);
     statement(e, stmt->body);
     if (stmt->else_body) {
       uint32_t done = jump(e);
-      patch(e, at, 1, here(e));
+      patch_exits(e, &exits, here(e));
       statement(e, stmt->else_body);
       patch(e, done, 0, here(e));
     } else {
-      patch(e, at, 1, here(e));
+      patch_exits(e, &exits, here(e));
     }
     break;
   }
   case CS_WHILE: {
     uint32_t top = here(e);
-    uint32_t condition = branch_condition(e, stmt->expr);
-    uint32_t at = EMIT(e, BRANCH, condition, 0);
+    CWords exits = {0};
+    branch_unless(e, stmt->expr, &exits);
     CLoopCtx ctx = {0};
     ctx.parent = e->loops;
     e->loops = &ctx;
     statement(e, stmt->body);
     EMIT(e, JUMP, top);
-    patch(e, at, 1, here(e));
+    patch_exits(e, &exits, here(e));
     for (size_t i = 0; i < ctx.breaks.count; i++) {
       patch(e, ctx.breaks.data[i], 0, here(e));
     }
@@ -3793,10 +3954,10 @@ static void statement(Emit *e, CStmt *stmt) {
     e->loops = &ctx;
     statement(e, stmt->body);
     uint32_t condition_at = here(e);
-    uint32_t condition = branch_condition(e, stmt->expr);
-    uint32_t at = EMIT(e, BRANCH, condition, 0);
+    CWords exits = {0};
+    branch_unless(e, stmt->expr, &exits);
     EMIT(e, JUMP, top);
-    patch(e, at, 1, here(e));
+    patch_exits(e, &exits, here(e));
     for (size_t i = 0; i < ctx.breaks.count; i++) {
       patch(e, ctx.breaks.data[i], 0, here(e));
     }
@@ -3813,10 +3974,9 @@ static void statement(Emit *e, CStmt *stmt) {
       statement(e, stmt->list);
     }
     uint32_t top = here(e);
-    uint32_t exit_patch = 0;
+    CWords exits = {0};
     if (stmt->expr) {
-      uint32_t condition = branch_condition(e, stmt->expr);
-      exit_patch = EMIT(e, BRANCH, condition, 0);
+      branch_unless(e, stmt->expr, &exits);
     }
     CLoopCtx ctx = {0};
     ctx.parent = e->loops;
@@ -3827,9 +3987,7 @@ static void statement(Emit *e, CStmt *stmt) {
       typed_value(e, stmt->else_body->expr);
     }
     EMIT(e, JUMP, top);
-    if (exit_patch) {
-      patch(e, exit_patch, 1, here(e));
-    }
+    patch_exits(e, &exits, here(e));
     for (size_t i = 0; i < ctx.breaks.count; i++) {
       patch(e, ctx.breaks.data[i], 0, here(e));
     }

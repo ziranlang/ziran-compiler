@@ -331,6 +331,12 @@ static uint32_t property_read(Function *f, uint32_t object, uint32_t key, int ha
   return result;
 }
 
+/* VALUE where an ordinary list is needed: its methods, a loop or a spread. The
+ * module turns a table's sequence into an array and returns the rest as it is. */
+static uint32_t list_value(Function *f, uint32_t value) {
+  return f->lua_library ? TEMP(f, CALL, lua_bridge(f, "foreign_list"), value) : value;
+}
+
 static void property_write(Function *f, uint32_t object, uint32_t key, uint32_t value) {
   if (!f->lua_library) {
     EMIT(f, SET, object, key, value);
@@ -667,6 +673,13 @@ static uint32_t namespace_call(Function *f, Node *n) {
   return 0;
 }
 
+/* The receiver of a built-in method. A table declared as an array becomes one. */
+static uint32_t method_owner(Function *f, Node *call, uint32_t value) {
+  Type *type =
+      f->lua_library ? frontend_infer(f->frontend, call->scope, call->a->a) : 0;
+  return type && frontend_kind(type) == ZX_ARRAY ? list_value(f, value) : value;
+}
+
 static uint32_t chain_call(Function *f, Node *original, Chain *chain) {
   Node unwrapped = *original;
   unwrapped.a = frontend_reference(original->a);
@@ -702,6 +715,9 @@ static uint32_t chain_call(Function *f, Node *original, Chain *chain) {
     if ((!method || (n->flags & F_OPTIONAL)) && needs_receiver(f, n)) {
       return call_member(f, n, receiver, chain);
     }
+    if (method) {
+      receiver = method_owner(f, n, receiver);
+    }
     /* A typed callback can omit `this` and still be absent. Resolve it once,
      * before evaluating any arguments (including spreads), and guard the
      * function value independently of the optional receiver. */
@@ -723,7 +739,7 @@ static uint32_t chain_call(Function *f, Node *original, Chain *chain) {
     Words pairs = {0};
     for (Node *a = n->items; a; a = a->next) {
       if (a->flags & F_SPREAD) {
-        push(&pairs, expression(f, a->a));
+        push(&pairs, list_value(f, expression(f, a->a)));
         push(&pairs, TEMP(f, BOOLEAN, 1));
       } else {
         push(&pairs, expression(f, a));
@@ -940,6 +956,9 @@ static void start(Function *f, Frontend *frontend, SourceModule *module,
         f->lua_library = ((LuaModule *)m->lua)->library;
         break;
       }
+    }
+    if (!f->lua_library) {
+      f->lua_library = frontend->lua_tables;
     }
   }
   f->index = p->function_count++;
@@ -1293,6 +1312,7 @@ static const char *binding_name(Node *target) {
  * is undefined once done, including while IteratorStepValue runs. A failed
  * step never closes its own iterator, but a failed assignment must. */
 static uint32_t pattern_iterator(Function *f, uint32_t value) {
+  value = list_value(f, value);
   uint32_t symbol = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
   uint32_t key = TEMP(f, CALL, symbol, string(f, "iterator"));
   uint32_t iterator = iterator_call(f, value, TEMP(f, GET, value, key), 0);
@@ -1456,7 +1476,7 @@ static void bind_items(Function *f, Node *p, uint32_t value, BindMode mode) {
   uint32_t iterator = 0, next = 0, active = 0;
   if (iterate) {
     uint32_t from = TEMP(f, BUILTIN, ZX_BUILTIN_ITERATOR_FROM);
-    iterator = TEMP(f, CALL, from, value);
+    iterator = TEMP(f, CALL, from, list_value(f, value));
     next = TEMP(f, GET, iterator, string(f, "next"));
     active = TEMP(f, BOOLEAN, 1);
   }
@@ -2736,7 +2756,7 @@ static uint32_t expression(Function *f, Node *n) {
       Words entries = {0};
       for (Node *item = n->items; item; item = item->next) {
         if (item->flags & F_SPREAD) {
-          push(&entries, expression(f, item->a));
+          push(&entries, list_value(f, expression(f, item->a)));
           push(&entries, TEMP(f, BOOLEAN, 1));
         } else {
           push(&entries, expression(f, item));
@@ -2968,10 +2988,13 @@ static uint32_t expression(Function *f, Node *n) {
                      "spread arguments are unsupported for builtin calls");
       }
       uint32_t callee = expression(f, method ? n->a->a : n->a);
+      if (method) {
+        callee = method_owner(f, n, callee);
+      }
       Words pairs = {0};
       for (Node *a = n->items; a; a = a->next) {
         if (a->flags & F_SPREAD) {
-          push(&pairs, expression(f, a->a));
+          push(&pairs, list_value(f, expression(f, a->a)));
           push(&pairs, TEMP(f, BOOLEAN, 1));
         } else {
           push(&pairs, expression(f, a));
@@ -3009,6 +3032,9 @@ static uint32_t expression(Function *f, Node *n) {
       callee = promise_export(f, "create");
     } else {
       callee = expression(f, method ? n->a->a : n->a);
+      if (method) {
+        callee = method_owner(f, n, callee);
+      }
     }
     /* A plain identifier calling a capture-free function declaration that no
        write in the module can rebind calls the emitted function by id. */
@@ -3765,6 +3791,8 @@ static void statement(Function *f, Node *n, int global) {
       uint32_t keys = TEMP(f, BUILTIN, ZX_BUILTIN_FOR_IN_KEYS);
       collection = TEMP(f, CALL, keys, collection, TEMP(f, BOOLEAN, 1));
       next_key = TEMP(f, GET, collection, string(f, "next"));
+    } else {
+      collection = list_value(f, collection);
     }
     Type *source =
         n->kind == N_FOR_OF ? frontend_infer(f->frontend, n->scope, n->b) : NULL;

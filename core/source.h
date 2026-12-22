@@ -25,6 +25,10 @@ typedef struct SourcePosition {
 typedef struct {
   Allocation *allocations;
   jmp_buf *script_syntax;
+  /* Set while a file that the program may not need is tried: every error is
+   * printed and returns here. */
+  jmp_buf *trial;
+  int trial_silent;
   char *script_error;
 #ifdef __linux__
   struct PythonParser *python_parser;
@@ -406,6 +410,9 @@ struct SourceModule {
   unsigned visit, ancestor;
   uint32_t failure_slot;
   void *lua;
+  /* This copy of a Lua file runs only when it is loaded by name or required by
+   * such a file. A normal import of the same file has its own module. */
+  int file_only;
   void *c99;
   SourceModule *javascript_json;
   SourceModule *javascript_object;
@@ -469,8 +476,15 @@ struct Frontend {
   int jsx_components; /* 0 unresolved, 1 elements, -1 direct calls */
   int jsx_resolved;
   int lua_bridge_scheduled;
-  int exclude_dom; /* Explicit TypeScript library list without DOM. */
-  int checking;    /* Only the semantic pass can recover before lowering. */
+  /* The module whose foreign_* exports read and write Lua tables for other
+   * languages: the Lua library of this program, or else of an imported image. */
+  SourceModule *lua_tables;
+  /* Nested Lua files being read, and whether a loadable file is among them. */
+  int lua_depth, lua_files;
+  void *lua_skipped;  /* files that do not parse */
+  unsigned lua_texts; /* loadable code given as text, for its names */
+  int exclude_dom;    /* Explicit TypeScript library list without DOM. */
+  int checking;       /* Only the semantic pass can recover before lowering. */
   struct GenericExpansion *expansions;
   struct ClassIndexResolution *class_indexes;
   struct ReturnInference *inferring_returns;
@@ -482,6 +496,8 @@ struct Frontend {
 
 int frontend_forwarded_member(SourceModule *, const char *object, const char *member);
 SourceModule *frontend_load_path(Frontend *, const char *path, int runtime);
+/* A module that is written as text in another file. PATH only names it. */
+SourceModule *frontend_load_text(Frontend *, const char *path, const char *text);
 FILE *frontend_open(Frontend *, const char *path);
 char *frontend_read_source(Frontend *, const char *path, size_t *length);
 

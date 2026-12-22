@@ -453,6 +453,18 @@ static uint32_t module_call(Emit *e, LuaNode *n, int keep, int expands, uint32_t
     operands[0] = entry(e, fixed);
     return temporary(e, ZX_OP_CALL, operands, 7);
   }
+  if (!expands && n->kind != LUA_METHOD && list->count <= 8) {
+    uint32_t operands[12];
+    operands[1] = number(e, (double)((keep ? 16 : 0) + list->count));
+    operands[2] = callee;
+    operands[3] = name_value(e, n->a);
+    uint32_t none = list->count < 8 ? nil(e) : 0;
+    for (size_t i = 0; i < 8; i++) {
+      operands[4 + i] = i < list->count ? list->data[i] : none;
+    }
+    operands[0] = entry(e, LUA_LIB_CALL_MANY);
+    return temporary(e, ZX_OP_CALL, operands, 12);
+  }
   Words all = {0};
   push(e, &all,
        entry(e, keep ? (n->kind == LUA_METHOD ? LUA_LIB_METHOD_KEEP : LUA_LIB_CALL_KEEP)
@@ -767,8 +779,29 @@ static uint32_t logical(Emit *e, LuaNode *n) {
   return result;
 }
 
+/* Contents identify a loadable file, as love_compile_chunk computes them for the
+   text it is asked to run. */
+static uint32_t chunk_key(Emit *e, const Source *source) {
+  uint32_t a = 2166136261u, b = 0;
+  for (size_t i = 0; i < source->length; i++) {
+    unsigned char c = (unsigned char)source->text[i];
+    a = (a ^ c) * 16777619u;
+    b = (b ^ c) * 0x5bd1e995u;
+    b ^= b >> 15;
+  }
+  char key[48];
+  int length = snprintf(key, sizeof key, "%zu:%08x%08x", source->length, a, b);
+  return string(e, key, (size_t)length);
+}
+
 static uint32_t require_value(Emit *e, LuaNode *n) {
   SourceModule *m = n->module;
+  if (m->file_only) {
+    /* Nothing runs this file at the start. The first require does. */
+    uint32_t key = chunk_key(e, &m->source);
+    return TEMP(e, CALL, entry(e, LUA_LIB_CHUNK_REQUIRE), number(e, m->index), key,
+                environment(e));
+  }
   ZxProgram *p = &e->frontend->runtime->program;
   if (m->lua) {
     return TEMP(e, GLOBAL_GET, (uint32_t)m->index, MODULE_RESULT);
@@ -877,6 +910,39 @@ static uint32_t comparison(Emit *e, LuaNode *n, int op) {
   resolve_branches(e, &other, here(e));
   move(e, result, TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), number(e, op), a, b));
   patch(e, done, 0, here(e));
+  return result;
+}
+
+/* Numbers need no call for + - * and /. Everything else goes to the module,
+   which converts strings, calls metamethods and names the operands. */
+static uint32_t arithmetic(Emit *e, LuaNode *n) {
+  uint32_t a = expression(e, n->a), b = expression(e, n->b);
+  int left = numeric_expression(e, n->a), right = numeric_expression(e, n->b);
+  int direct = n->op <= ZX_LUA_DIV;
+  if (direct && left && right) {
+    return TEMP(e, BINARY, (uint32_t)n->op, a, b);
+  }
+  direct = direct && !nonnumeric_expression(n->a) && !nonnumeric_expression(n->b);
+  Words other = {0};
+  uint32_t result = fresh(e), done = 0;
+  if (direct) {
+    if (!left) {
+      guard_number(e, &other, a);
+    }
+    if (!right) {
+      guard_number(e, &other, b);
+    }
+    move(e, result, TEMP(e, BINARY, (uint32_t)n->op, a, b));
+    done = jump(e);
+    resolve_branches(e, &other, here(e));
+  }
+  uint32_t first = name_value(e, n->a), second = name_value(e, n->b);
+  move(e, result,
+       TEMP(e, CALL, entry(e, LUA_LIB_ARITH), number(e, (double)n->op), a, b, first,
+            second));
+  if (direct) {
+    patch(e, done, 0, here(e));
+  }
   return result;
 }
 
@@ -990,14 +1056,7 @@ static uint32_t expression(Emit *e, LuaNode *n) {
     } else if (n->op >= LUA_COMPARE_BASE) {
       return comparison(e, n, n->op - LUA_COMPARE_BASE);
     } else {
-      uint32_t a = expression(e, n->a), b = expression(e, n->b);
-      if (n->op <= ZX_LUA_DIV && numeric_expression(e, n->a) &&
-          numeric_expression(e, n->b)) {
-        return TEMP(e, BINARY, (uint32_t)n->op, a, b);
-      }
-      uint32_t left = name_value(e, n->a), right = name_value(e, n->b);
-      return TEMP(e, CALL, entry(e, LUA_LIB_ARITH), number(e, (double)n->op), a, b,
-                  left, right);
+      return arithmetic(e, n);
     }
   case LUA_UNARY: {
     uint32_t a = expression(e, n->a);
@@ -1467,17 +1526,27 @@ static void numeric_for(Emit *e, LuaNode *n) {
   uint32_t step = n->c ? for_number(e, n->c, 2) : number(e, 1);
   uint32_t counter = fresh(e);
   move(e, counter, start);
-  uint32_t zero = number(e, 0);
-  uint32_t ascending = TEMP(e, BINARY, BINARY_GREATER, step, zero);
   Loop loop;
-  uint32_t top = here(e);
-  uint32_t proceed = fresh(e);
-  uint32_t descending = EMIT(e, BRANCH, ascending, 0);
-  move(e, proceed, TEMP(e, BINARY, BINARY_LESS_EQUAL, counter, limit));
-  uint32_t tested = jump(e);
-  patch(e, descending, 1, here(e));
-  move(e, proceed, TEMP(e, BINARY, BINARY_GREATER_EQUAL, counter, limit));
-  patch(e, tested, 0, here(e));
+  uint32_t top, proceed;
+  int negative = n->c && n->c->kind == LUA_UNARY && n->c->op == ZX_LUA_UNM;
+  const LuaNode *literal = negative ? n->c->a : n->c;
+  if (!literal || literal->kind == LUA_NUMBER) {
+    /* The step is a literal, so its sign is known. */
+    int up = !literal || (negative ? -literal->number : literal->number) > 0;
+    top = here(e);
+    proceed =
+        TEMP(e, BINARY, up ? BINARY_LESS_EQUAL : BINARY_GREATER_EQUAL, counter, limit);
+  } else {
+    uint32_t ascending = TEMP(e, BINARY, BINARY_GREATER, step, number(e, 0));
+    top = here(e);
+    proceed = fresh(e);
+    uint32_t descending = EMIT(e, BRANCH, ascending, 0);
+    move(e, proceed, TEMP(e, BINARY, BINARY_LESS_EQUAL, counter, limit));
+    uint32_t tested = jump(e);
+    patch(e, descending, 1, here(e));
+    move(e, proceed, TEMP(e, BINARY, BINARY_GREATER_EQUAL, counter, limit));
+    patch(e, tested, 0, here(e));
+  }
   uint32_t exit = EMIT(e, BRANCH, proceed, 0);
   int numeric = numeric_expression(e, n->a) && numeric_expression(e, n->b) &&
                 (!n->c || numeric_expression(e, n->c));
@@ -1508,11 +1577,12 @@ static void generic_for(Emit *e, LuaNode *n) {
   Loop loop;
   uint32_t top = here(e);
   mark_line(e, n->start);
-  uint32_t results =
-      TEMP(e, CALL, entry(e, LUA_LIB_CALL_KEEP), state[0], nil(e), state[1], control);
-  uint32_t first = TEMP(e, CALL, entry(e, LUA_LIB_SELECT), results, number(e, 0));
-  uint32_t more = TEMP(e, CALL, entry(e, LUA_LIB_COMPARE), number(e, (double)ZX_LUA_NE),
-                       first, nil(e));
+  /* The module keeps the other results until the loop variables have them,
+     before anything else can run. It returns nil in one form only. */
+  uint32_t first =
+      TEMP(e, CALL, entry(e, LUA_LIB_LOOP_NEXT), state[0], state[1], control);
+  uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE), first);
+  uint32_t more = compare_numbers(e, ZX_LUA_NE, tag, number(e, ZX_VOID));
   uint32_t exit = EMIT(e, BRANCH, more, 0);
   move(e, control, first);
   enter_loop(e, &loop);
@@ -1521,9 +1591,9 @@ static void generic_for(Emit *e, LuaNode *n) {
   uint32_t index = 0;
   for (LuaVar *var = n->vars; var; var = var->next, index++) {
     declare(e, var,
-            index ? TEMP(e, CALL, entry(e, LUA_LIB_SELECT), results,
-                         number(e, (double)index))
-                  : first);
+            index
+                ? TEMP(e, CALL, entry(e, LUA_LIB_LOOP_VALUE), number(e, (double)index))
+                : first);
   }
   lower_block(e, n->d->a);
   clear_registers(e, mark);
@@ -1737,6 +1807,66 @@ static uint32_t function_value(Emit *e, LuaFunction *function) {
   return temporary(e, ZX_OP_CLOSURE, args.data, args.count);
 }
 
+/* The globals of this program, with every library the file names in them.
+   PROVIDED is the environment that existed before, or nil. */
+static void open_environment(Emit *e, uint32_t provided) {
+  LuaModule *lua = e->module->lua;
+  if (lua->closed_environment) {
+    /* Without globals, calls, functions or string indexing, nothing can
+     * observe an environment. Do not root the general table constructor. */
+    e->environment = lua->needs_string
+                         ? TEMP(e, CALL, entry(e, LUA_LIB_TABLE), number(e, 0))
+                         : nil(e);
+  } else {
+    uint32_t base = (uint32_t)lua->families[LUA_FAMILY_BASE]->index;
+    e->environment =
+        TEMP(e, CALL, TEMP(e, GLOBAL_GET, base, (uint32_t)lua->bootstrap->slot));
+    uint32_t install = TEMP(e, GLOBAL_GET, base, (uint32_t)lua->install->slot);
+    for (size_t k = 0; k < lua->install_count; k++) {
+      const char *name = lua->install_names[k];
+      uint32_t function = TEMP(e, GLOBAL_GET, base, (uint32_t)lua->installs[k]->slot);
+      TEMP(e, CALL, install, e->environment, string(e, name, strlen(name)), function);
+    }
+  }
+  /* The ziran/lua module owns the math library: each chunk binds the family
+     through its export, passing its environment and the pre-open capture.
+     Provided environments reuse verbatim (no binding), the first setup binds
+     math once and records package.loaded, and no later chunk re-binds after
+     user deletions. Dynamic global access retains the facility even without
+     a direct math reference. The facility name stays
+     frontend-owned and resolves through generic module export handling. */
+  if (lua->needs_math) {
+    TEMP(e, CALL, named_entry(e), e->environment, provided);
+  }
+  /* Each standard library family the frontend linked for this module binds
+     itself the same way: once per state, never into a provided
+     environment, recording package.loaded. */
+  for (size_t k = 0; k < LUA_FAMILY_COUNT; k++) {
+    if (lua->families[k] && lua->family_opens[k]) {
+      uint32_t open = TEMP(e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
+                           (uint32_t)lua->family_opens[k]->slot);
+      TEMP(e, CALL, open, e->environment, provided);
+      if (lua->family_install[k] && lua->family_count[k]) {
+        uint32_t install = TEMP(e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
+                                (uint32_t)lua->family_install[k]->slot);
+        for (size_t n = 0; n < lua->family_count[k]; n++) {
+          const char *name = lua->family_names[k][n];
+          uint32_t function = TEMP(e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
+                                   (uint32_t)lua->family_members[k][n]->slot);
+          TEMP(e, CALL, install, e->environment, provided,
+               string(e, name, strlen(name)), function);
+        }
+      }
+    }
+  }
+  /* Host modules call these ziran/lua exports by name: reading each slot
+     keeps it in the image. */
+  for (size_t k = 0; k < lua->kept_count; k++) {
+    TEMP(e, GLOBAL_GET, (uint32_t)lua->kept_modules[k]->index,
+         (uint32_t)lua->kept[k]->slot);
+  }
+}
+
 /* A global X provided by a module whose native.json has "lua": {"global":
    "X", "open": ..., "run": ...} is opened before the chunk runs; the entry
    module calls its run function after its chunk. */
@@ -1756,22 +1886,73 @@ static void global_modules(Emit *e, LuaModule *lua, int after) {
   }
 }
 
+/* The file's main chunk. It gets its environment from the cell it captures.
+   With LOADED it returns its results like any function; otherwise it opens the
+   environment, when the cell is empty, and stores the module's value. */
+static uint32_t lower_chunk(Frontend *f, SourceModule *m, int loaded, Arena *scratch,
+                            const size_t *lines, size_t line_count) {
+  LuaModule *lua = m->lua;
+  Emit e;
+  start_function(&e, f, m, lua->chunk, 1, scratch);
+  e.runtime_chunk = loaded;
+  e.lines = lines;
+  e.line_count = line_count;
+  function_debug_info(&e);
+  uint32_t provided = TEMP(&e, CAPTURE_GET, 0);
+  if (loaded) {
+    e.environment = provided;
+  } else {
+    open_environment(&e, provided);
+  }
+  EMIT(&e, GLOBAL_SET, (uint32_t)m->index, MODULE_ENVIRONMENT, e.environment);
+  EMIT(&e, CAPTURE_SET, 0, e.environment);
+  if (!loaded) {
+    global_modules(&e, lua, 0);
+  }
+  prologue(&e);
+  for (LuaNode *n = lua->chunk->body; n; n = n->next) {
+    uint32_t mark = e.registers;
+    statement(&e, n);
+    clear_registers(&e, mark + kept_registers(n));
+  }
+  if (f->entry == m && !loaded) {
+    global_modules(&e, lua, 1);
+  }
+  finish_function(&e);
+  return e.index;
+}
+
+/* A closure of the chunk with the environment in register ENVIRONMENT. */
+static uint32_t chunk_closure(Emit *e, uint32_t chunk, uint32_t environment) {
+  EMIT(e, LOCAL_NEW, 0, environment);
+  uint32_t cell = TEMP(e, CELL_LOCAL, 0);
+  return TEMP(e, CLOSURE, chunk, cell);
+}
+
+static uint32_t finish_adapter(Emit *e, uint32_t result, uint32_t type) {
+  EMIT(e, RETURN, result);
+  ZxFunction *fn = output(e);
+  fn->captures = 0;
+  fn->registers = e->registers;
+  fn->locals = 1;
+  fn->result = type;
+  return e->index;
+}
+
 void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
   LuaModule *lua = m->lua;
   ZxProgram *p = &f->runtime->program;
-  Emit e;
   /* Dynamic load can abandon nested emitters on a syntax error. Its caller
      releases the frontend arena on both success and failure. For a static
      build release temporary storage as soon as the module is lowered. */
   Arena scratch = {0};
-  start_function(&e, f, m, lua->chunk, 1, runtime_chunk ? &f->arena : &scratch);
-  e.runtime_chunk = runtime_chunk;
+  Arena *arena = runtime_chunk ? &f->arena : &scratch;
   /* Debug records need source line numbers: index every line start. */
   size_t count = 1;
   for (size_t i = 0; i < m->source.length; i++) {
     count += m->source.text[i] == '\n';
   }
-  size_t *lines = scratch_array(&e, NULL, 0, count, sizeof *lines);
+  size_t *lines = source_alloc(arena, count * sizeof *lines);
   lines[0] = 0;
   size_t at = 1;
   for (size_t i = 0; i < m->source.length; i++) {
@@ -1779,108 +1960,57 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
       lines[at++] = i + 1;
     }
   }
-  e.lines = lines;
-  e.line_count = count;
-  function_debug_info(&e);
+  p->modules[m->index].slots = MODULE_SLOTS;
+  uint32_t run = 0, load = 0;
+  if (!lua->loadable) {
+    run = lower_chunk(f, m, runtime_chunk, arena, lines, count);
+  }
+  if (lua->loadable) {
+    load = lower_chunk(f, m, 1, arena, lines, count);
+  }
   ZxModule *module = &p->modules[m->index];
-  module->init = e.index;
-  module->slots = MODULE_SLOTS;
-  /* The compatibility module owns the global environment. Captures are
-     supplied by the explicit initializer wrapper below. */
-  uint32_t provided = TEMP(&e, CAPTURE_GET, 0);
-  if (runtime_chunk) {
-    e.environment = provided;
-  } else if (lua->closed_environment) {
-    /* Without globals, calls, functions or string indexing, nothing can
-     * observe an environment. Do not root the general table constructor. */
-    e.environment = lua->needs_string
-                        ? TEMP(&e, CALL, entry(&e, LUA_LIB_TABLE), number(&e, 0))
-                        : nil(&e);
-  } else {
-    uint32_t base = (uint32_t)lua->families[LUA_FAMILY_BASE]->index;
-    e.environment =
-        TEMP(&e, CALL, TEMP(&e, GLOBAL_GET, base, (uint32_t)lua->bootstrap->slot));
-    uint32_t install = TEMP(&e, GLOBAL_GET, base, (uint32_t)lua->install->slot);
-    for (size_t k = 0; k < lua->install_count; k++) {
-      const char *name = lua->install_names[k];
-      uint32_t function = TEMP(&e, GLOBAL_GET, base, (uint32_t)lua->installs[k]->slot);
-      TEMP(&e, CALL, install, e.environment, string(&e, name, strlen(name)), function);
-    }
-  }
-  EMIT(&e, GLOBAL_SET, (uint32_t)m->index, MODULE_ENVIRONMENT, e.environment);
-  EMIT(&e, CAPTURE_SET, 0, e.environment);
-  /* The ziran/lua module owns the math library: each chunk binds the family
-     through its export, passing its environment and the pre-open capture.
-     Provided environments reuse verbatim (no binding), the first setup binds
-     math once and records package.loaded, and no later chunk re-binds after
-     user deletions. Dynamic global access retains the facility even without
-     a direct math reference. The facility name stays
-     frontend-owned and resolves through generic module export handling. */
-  if (!runtime_chunk && lua->needs_math) {
-    TEMP(&e, CALL, named_entry(&e), e.environment, provided);
-  }
-  /* Each standard library family the frontend linked for this module binds
-     itself the same way: once per state, never into a provided
-     environment, recording package.loaded. */
-  for (size_t k = 0; k < LUA_FAMILY_COUNT; k++) {
-    if (lua->families[k] && lua->family_opens[k]) {
-      uint32_t open = TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
-                           (uint32_t)lua->family_opens[k]->slot);
-      TEMP(&e, CALL, open, e.environment, provided);
-      if (lua->family_install[k] && lua->family_count[k]) {
-        uint32_t install = TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
-                                (uint32_t)lua->family_install[k]->slot);
-        for (size_t n = 0; n < lua->family_count[k]; n++) {
-          const char *name = lua->family_names[k][n];
-          uint32_t function = TEMP(&e, GLOBAL_GET, (uint32_t)lua->families[k]->index,
-                                   (uint32_t)lua->family_members[k][n]->slot);
-          TEMP(&e, CALL, install, e.environment, provided,
-               string(&e, name, strlen(name)), function);
-        }
-      }
-    }
-  }
-  /* Host modules call these ziran/lua exports by name: reading each slot
-     keeps it in the image. */
-  if (!runtime_chunk) {
-    for (size_t k = 0; k < lua->kept_count; k++) {
-      TEMP(&e, GLOBAL_GET, (uint32_t)lua->kept_modules[k]->index,
-           (uint32_t)lua->kept[k]->slot);
-    }
-  }
-  global_modules(&e, lua, 0);
-  prologue(&e);
-  for (LuaNode *n = lua->chunk->body; n; n = n->next) {
-    uint32_t mark = e.registers;
-    statement(&e, n);
-    clear_registers(&e, mark + kept_registers(n));
-  }
-  if (f->entry == m) {
-    global_modules(&e, lua, 1);
-  }
-  finish_function(&e);
-  module = &p->modules[m->index];
+  module->init = run;
   module->exports = resize(NULL, 1, sizeof *module->exports);
   module->exports[0] =
       (ZxExport){frontend_name(f, "default"), MODULE_RESULT, 255, UINT32_MAX};
   module->export_count = 1;
   if (!runtime_chunk) {
+    uint32_t make = 0;
+    if (lua->loadable) {
+      /* environment -> a new main chunk, for each load of the file */
+      Emit factory;
+      start_function(&factory, f, m, lua->chunk, 1, &scratch);
+      uint32_t environment = TEMP(&factory, ARGUMENT, 0);
+      make = finish_adapter(&factory, chunk_closure(&factory, load, environment),
+                            ZX_RESULT_PACK);
+    }
     /* Every module initializer has an ordinary zero-capture entry. The
        frontend explicitly allocates the Lua chunk's environment cell. */
     Emit init;
     start_function(&init, f, m, lua->chunk, 1, &scratch);
     uint32_t empty = nil(&init);
-    EMIT(&init, LOCAL_NEW, 0, empty);
-    uint32_t cell = TEMP(&init, CELL_LOCAL, 0);
-    uint32_t chunk = TEMP(&init, CLOSURE, e.index, cell);
-    TEMP(&init, CALL, chunk);
-    EMIT(&init, RETURN, empty);
-    ZxFunction *fn = output(&init);
-    fn->captures = 0;
-    fn->registers = init.registers;
-    fn->locals = 1;
-    fn->result = ZX_VOID;
-    p->modules[m->index].init = init.index;
+    if (lua->loadable) {
+      open_environment(&init, empty);
+      uint32_t key = chunk_key(&init, &m->source);
+      TEMP(&init, CALL, entry(&init, LUA_LIB_CHUNK_ADD), key,
+           TEMP(&init, CLOSURE, make));
+      if (!m->file_only) {
+        /* The program also runs the file: call the same chunk once. */
+        global_modules(&init, lua, 0);
+        uint32_t chunk = chunk_closure(&init, load, init.environment);
+        /* No arguments and one result, as after a tail call. */
+        uint32_t value = TEMP(&init, CALL, entry(&init, LUA_LIB_CALL_FIXED),
+                              number(&init, 0), chunk, empty, empty, empty, empty);
+        EMIT(&init, GLOBAL_SET, (uint32_t)m->index, MODULE_RESULT, value);
+        if (f->entry == m) {
+          global_modules(&init, lua, 1);
+        }
+      }
+    } else {
+      TEMP(&init, CALL, chunk_closure(&init, run, empty));
+    }
+    uint32_t index = finish_adapter(&init, empty, ZX_VOID);
+    p->modules[m->index].init = index;
   }
   source_free(&scratch);
 }

@@ -471,6 +471,11 @@ static uint32_t read_typed(Lower *l, uint32_t reg, uint32_t type) {
   if (type == ZX01_F64 && !l->typed[reg] && l->numbers[reg]) {
     return l->numbers[reg] - 1;
   }
+  if (type == ZX01_I32 && l->typed[reg] == ZX01_F64 && l->fn->decoded) {
+    /* An i32 that two paths of a decoded function agree on arrives as its
+     * unsigned Number. */
+    return EMIT(CONVERT, I32, 6, l->value[reg]);
+  }
   if ((type == ZX01_BOOL || type == ZX01_F64) && !l->typed[reg]) {
     /* A decoded image carries booleans and Numbers as dynamic values. */
     uint32_t boxed = read_value(l, reg);

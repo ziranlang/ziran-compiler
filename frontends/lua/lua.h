@@ -166,7 +166,7 @@ struct LuaRequire {
 
 typedef SourceModule *(*LuaResolve)(Frontend *, SourceModule *, const char *);
 
-enum { LUA_REQUIRE_LIMIT = 16 };
+enum { LUA_REQUIRE_LIMIT = 16, LUA_LOADER_LIMIT = 4 };
 
 typedef struct {
   const char *name, *open, *run;
@@ -178,6 +178,10 @@ typedef struct {
     requires[
         LUA_REQUIRE_LIMIT];
   size_t require_count;
+  /* The host module's functions that load a Lua file of the project by name,
+     as the last fields of an access: "filesystem.load". */
+  const char *loaders[LUA_LOADER_LIMIT];
+  size_t loader_count;
 } LuaGlobal;
 
 /* Slots of the ziran/lua semantics module. Every Lua operation lowers to a
@@ -216,6 +220,11 @@ typedef enum {
   LUA_LIB_RECORD,
   LUA_LIB_METHOD_FOUND,
   LUA_LIB_TAIL_LIBRARY,
+  LUA_LIB_LOOP_NEXT,
+  LUA_LIB_LOOP_VALUE,
+  LUA_LIB_CALL_MANY,
+  LUA_LIB_CHUNK_ADD,
+  LUA_LIB_CHUNK_REQUIRE,
   LUA_LIB_COUNT
 } LuaEntry;
 
@@ -223,12 +232,13 @@ typedef enum {
    compile-time loader and the runtime chunk compiler resolve entries
    against this list. */
 #define LUA_LIBRARY_ENTRIES                                                            \
-  {"index",        "set_index", "arith",       "unary",        "compare",              \
-   "test",         "literal",   "select",      "call",         "call_keep",            \
-   "tail",         "method",    "method_keep", "method_tail",  "table",                \
-   "values",       "concat",    "for_number",  "call_fixed",   "method_fixed",         \
-   "values_fixed", "pack",      "ascii_field", "result",       "tail_fixed",           \
-   "ascii_store",  "length",    "record",      "method_found", "tail_library"}
+  {"index",        "set_index",  "arith",       "unary",        "compare",             \
+   "test",         "literal",    "select",      "call",         "call_keep",           \
+   "tail",         "method",     "method_keep", "method_tail",  "table",               \
+   "values",       "concat",     "for_number",  "call_fixed",   "method_fixed",        \
+   "values_fixed", "pack",       "ascii_field", "result",       "tail_fixed",          \
+   "ascii_store",  "length",     "record",      "method_found", "tail_library",        \
+   "loop_next",    "loop_value", "call_many",   "chunk_add",    "chunk_require"}
 
 /* Standard library families outside the semantics module, each its own
    ziran/lua source with an "open" export. A module links a family only
@@ -276,6 +286,7 @@ typedef struct {
   int scalar_output;
   SourceModule *number_format;
   Symbol *number_text;
+  int loadable; /* The program can load this file by name while it runs. */
   /* The linked standard library families and their open exports. Runtime
      chunks link none: the program that loads them already opened all. */
   SourceModule *families[LUA_FAMILY_COUNT];

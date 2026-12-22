@@ -5,6 +5,7 @@
 #include "../../driver/packages/packages.h"
 #include "../../../platform/files.h"
 #include "../../../../modules/json/host.h"
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,69 @@ static char *search(Frontend *f, const char *base) {
     }
   }
   return NULL;
+}
+
+typedef struct Skipped {
+  const char *path;
+  struct Skipped *next;
+} Skipped;
+
+/* A file that no source names may be no Lua file for this program at all. Read
+ * it apart first, so that an error in it only leaves it out. */
+static int parses(Frontend *f, char *path, const char *text) {
+  Frontend apart = {.runtime = f->runtime};
+  jmp_buf failure;
+  apart.arena.trial = &failure;
+  apart.arena.trial_silent = text != NULL;
+  volatile int valid = 0;
+  if (!setjmp(failure)) {
+    SourceModule m = {.path = path, .source = {.path = path, .arena = &apart.arena}};
+    if (text) {
+      m.source.text = (char *)text;
+      m.source.length = strlen(text);
+    } else {
+      m.source.text = frontend_read_source(&apart, path, &m.source.length);
+    }
+    lua_parse(&apart, &m, NULL);
+    valid = 1;
+  } else if (!text) {
+    fprintf(stderr, "warning: %s cannot be loaded by name: it has an error\n", path);
+  }
+  source_free(&apart.arena);
+  return valid;
+}
+
+/* The Lua file at PATH for a program that loads it, or requires it from such a
+ * file: the module the program runs anyway, or a copy that waits to be loaded. */
+static SourceModule *loadable_module(Frontend *f, char *path, int named) {
+  SourceModule *copy = NULL;
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (!strcmp(m->path, path)) {
+      if (!m->file_only) {
+        return m->state == 1 ? NULL : m;
+      }
+      copy = m;
+    }
+  }
+  if (copy) {
+    return copy;
+  }
+  for (Skipped *s = f->lua_skipped; s; s = s->next) {
+    if (!strcmp(s->path, path)) {
+      return NULL;
+    }
+  }
+  if (!named && !parses(f, path, NULL)) {
+    Skipped *s = source_alloc(&f->arena, sizeof *s);
+    *s = (Skipped){path, f->lua_skipped};
+    f->lua_skipped = s;
+    return NULL;
+  }
+  f->lua_files++;
+  copy = frontend_load_path(f, path, 1);
+  f->lua_files--;
+  ((LuaModule *)copy->lua)->loadable = 1;
+  return copy;
 }
 
 static SourceModule *resolve_module(Frontend *f, SourceModule *source,
@@ -98,7 +162,19 @@ static SourceModule *resolve_module(Frontend *f, SourceModule *source,
   if (!found) {
     return NULL;
   }
-  return frontend_load_path(f, found, 1);
+  if (!f->lua_files) {
+    return frontend_load_path(f, found, 1);
+  }
+  size_t length = strlen(found);
+  if (length > 4 && !strcmp(found + length - 4, ".lua")) {
+    return loadable_module(f, found, 0);
+  }
+  /* Other modules of a loadable file are ordinary ones. */
+  int files = f->lua_files;
+  f->lua_files = 0;
+  SourceModule *m = frontend_load_path(f, found, 1);
+  f->lua_files = files;
+  return m;
 }
 
 static const char *native_function(Frontend *f, ZxValue entry, const char *key) {
@@ -178,6 +254,29 @@ static void keep_required(LuaModule *lua, SourceModule *m, LuaGlobal *global) {
   }
 }
 
+/* native.json "lua": {"loaders": ["filesystem.load"]} */
+static void read_loaders(Frontend *f, const char *path, ZxValue entry,
+                         LuaGlobal *global) {
+  ZxRuntime *r = f->runtime;
+  ZxValue names = zx_get(r, entry, zx_utf8(r, "loaders"));
+  if (names.type == ZX_VOID) {
+    return;
+  }
+  if (names.type != ZX_ARRAY || names.heap->length > LUA_LOADER_LIMIT) {
+    zx_error("lua: %s: \"loaders\" must be a list of at most %d names", path,
+             LUA_LOADER_LIMIT);
+  }
+  for (uint32_t i = 0; i < names.heap->length; i++) {
+    if (names.heap->items[i].type != ZX_STRING) {
+      zx_error("lua: %s: invalid \"loaders\" entry %u", path, i);
+    }
+    char *text = zx_to_utf8(r, names.heap->items[i]);
+    global->loaders[global->loader_count++] =
+        source_text(&f->arena, text, strlen(text));
+    free(text);
+  }
+}
+
 static void resolve_global(Frontend *f, LuaGlobal *global) {
   const char *root = f->compiler_root;
   if (!root || !*root) {
@@ -213,6 +312,7 @@ static void resolve_global(Frontend *f, LuaGlobal *global) {
     global->open = native_function(f, entry, "open");
     global->run = native_function(f, entry, "run");
     read_requires(f, path, entry, global);
+    read_loaders(f, path, entry, global);
   }
   free(name);
 }
@@ -234,7 +334,7 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
     source_error(&m->source, 0,
                  "CompatibilityModuleUnavailable: Lua support lives in ziran/lua");
   }
-  lua->library = frontend_load_path(f, path, 1);
+  lua->library = f->lua_tables = frontend_load_path(f, path, 1);
   static const char *const names[] = LUA_LIBRARY_ENTRIES;
   for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
     lua->entries[i] = frontend_find(lua->library->scope, names[i], 0);
@@ -627,7 +727,30 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
   }
 }
 
-LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
+static int returns_value(const LuaNode *body) {
+  for (; body; body = body->next) {
+    if (body->kind == LUA_RETURN && body->list) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Another language can import this image. Its property reads and writes on a Lua
+ * table then use these exports of the image's own library. */
+static void keep_foreign(LuaModule *lua) {
+  static const char *const names[] = {"foreign_table", "foreign_get", "foreign_has",
+                                      "foreign_set", "foreign_list"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    Symbol *symbol = lua->library ? frontend_find(lua->library->scope, names[i], 0) : 0;
+    if (symbol && lua->kept_count < LUA_BASE_LIMIT) {
+      lua->kept_modules[lua->kept_count] = lua->library;
+      lua->kept[lua->kept_count++] = symbol;
+    }
+  }
+}
+
+static LuaModule *parse_module(Frontend *f, SourceModule *m) {
   int root = f->modules == m && !m->next;
   if (root) {
     const char *slash = strrchr(m->path, '/');
@@ -701,5 +824,253 @@ LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
       lua->needs_math = 1;
     }
   }
+  if (root && returns_value(lua->chunk->body)) {
+    keep_foreign(lua);
+  }
+  return lua;
+}
+
+/* Files a program loads by name
+
+   A host module names its functions that load a Lua file (LuaGlobal.loaders). A
+   call with a literal name adds that file to the program. Every other use can
+   name any file, so it adds each Lua file of the project. */
+
+typedef struct {
+  Frontend *frontend;
+  Skipped **seen; /* code given as text */
+  LuaModule *entry;
+  SourceModule *entry_module;
+  const LuaGlobal *global;
+  const char *owner, *function; /* "filesystem" (or NULL) and "load" */
+  size_t owner_length;
+  int escapes; /* the owner is also used as a value: local fs = love.filesystem */
+  int every;   /* a name is not known: any file of the project */
+  int texts;   /* the code may be text of the source, also after writing a file */
+  int added;
+} Loader;
+
+static int is_field(const LuaNode *n, const char *name, size_t length) {
+  return n->kind == LUA_INDEX && n->b && n->b->kind == LUA_STRING &&
+         n->b->length == length && !memcmp(n->b->text, name, length);
+}
+
+static int is_loader(const Loader *l, const LuaNode *n) {
+  if (!is_field(n, l->function, strlen(l->function))) {
+    return 0;
+  }
+  if (!l->owner || is_field(n->a, l->owner, l->owner_length)) {
+    return 1;
+  }
+  return l->escapes &&
+         !(n->a->kind == LUA_GLOBAL && !strcmp(n->a->text, l->global->name));
+}
+
+static void find_escapes(Loader *l, const LuaNode *n, int held) {
+  for (; n; n = n->next) {
+    if (!held && is_field(n, l->owner, l->owner_length)) {
+      l->escapes = 1;
+    }
+    find_escapes(l, n->a, n->kind == LUA_INDEX && n->b && n->b->kind == LUA_STRING);
+    find_escapes(l, n->b, 0);
+    find_escapes(l, n->c, 0);
+    find_escapes(l, n->d, 0);
+    find_escapes(l, n->list, 0);
+    if (n->function) {
+      find_escapes(l, n->function->body, 0);
+    }
+  }
+}
+
+static void add_file(Loader *l, const char *path, int named) {
+  Frontend *f = l->frontend;
+  char *found = existing_file(f, path);
+  if (!found) {
+    l->texts = 1;
+  }
+  size_t length = found ? strlen(found) : 0;
+  if (length < 4 || strcmp(found + length - 4, ".lua")) {
+    return;
+  }
+  if (!strcmp(found, l->entry_module->path)) {
+    l->entry->loadable = 1;
+    return;
+  }
+  SourceModule *newest = f->modules, *m = loadable_module(f, found, named);
+  if (m && m->lua) {
+    ((LuaModule *)m->lua)->loadable = 1;
+  }
+  l->added |= f->modules != newest;
+}
+
+/* Text in the source that may be code: newThread([[ ... ]]). Every Lua file
+ * that does something has a call, an assignment or several lines. */
+static int is_code(const LuaNode *n) {
+  return n->kind == LUA_STRING && !memchr(n->text, 0, n->length) &&
+         (memchr(n->text, '\n', n->length) || memchr(n->text, '(', n->length) ||
+          memchr(n->text, '=', n->length));
+}
+
+static void add_text(Loader *l, const LuaNode *n) {
+  Frontend *f = l->frontend;
+  char *text = source_text(&f->arena, n->text, n->length);
+  for (Skipped *s = *l->seen; s; s = s->next) {
+    if (!strcmp(s->path, text)) {
+      return;
+    }
+  }
+  Skipped *s = source_alloc(&f->arena, sizeof *s);
+  *s = (Skipped){text, *l->seen};
+  *l->seen = s;
+  char path[32];
+  snprintf(path, sizeof path, "code %u.lua", f->lua_texts + 1);
+  if (!parses(f, path, text)) {
+    return;
+  }
+  f->lua_files++;
+  f->lua_texts++;
+  SourceModule *m = frontend_load_text(f, path, text);
+  f->lua_files--;
+  ((LuaModule *)m->lua)->loadable = 1;
+  l->added = 1;
+}
+
+/* When it is unknown what a loader gets, any text in the source may be it. */
+static void add_texts(Loader *l, const LuaNode *n) {
+  for (; n; n = n->next) {
+    if (is_code(n)) {
+      add_text(l, n);
+    }
+    add_texts(l, n->a);
+    add_texts(l, n->b);
+    add_texts(l, n->c);
+    add_texts(l, n->d);
+    add_texts(l, n->list);
+    if (n->function) {
+      add_texts(l, n->function->body);
+    }
+  }
+}
+
+static void add_folder(Loader *l, const char *folder, int depth) {
+  Frontend *f = l->frontend;
+  char **names;
+  int count = host_list(folder, &names);
+  for (int i = 0; i < count; i++) {
+    size_t length = strlen(names[i]);
+    char *path =
+        source_alloc(&f->arena, strlen(folder) + length + sizeof "//ziran.toml");
+    sprintf(path, "%s/%s", folder, names[i]);
+    HostFileInfo status;
+    if (names[i][0] == '.' || host_stat(path, 0, &status)) {
+      free(names[i]);
+      continue;
+    }
+    if (status.kind == HOST_DIRECTORY) {
+      /* Leave out built files, installed packages and other projects. */
+      char *end = path + strlen(path);
+      strcpy(end, "/ziran.toml");
+      int skip = depth == 32 || !strcmp(names[i], "build") ||
+                 !strcmp(names[i], "node_modules") || host_readable(path);
+      *end = 0;
+      if (!skip) {
+        add_folder(l, path, depth + 1);
+      }
+    } else if (length > 4 && !strcmp(names[i] + length - 4, ".lua")) {
+      add_file(l, path, 0);
+    }
+    free(names[i]);
+  }
+  if (count >= 0) {
+    free(names);
+  }
+}
+
+static void find_loads(Loader *l, const LuaNode *n) {
+  for (; n; n = n->next) {
+    const LuaNode *object = n->a;
+    if (n->kind == LUA_CALL && is_loader(l, n->a) && n->list &&
+        n->list->kind == LUA_STRING) {
+      const char *name = n->list->text;
+      if (!memchr(name, '\n', n->list->length) && !memchr(name, 0, n->list->length)) {
+        const char *folder = l->frontend->entry_dir;
+        char *path =
+            source_alloc(&l->frontend->arena, strlen(folder) + n->list->length + 2);
+        sprintf(path, "%s/%.*s", folder, (int)n->list->length, name);
+        add_file(l, path, 1);
+      }
+      if (is_code(n->list)) {
+        add_text(l, n->list);
+      }
+      object = n->a->a;
+    } else if (is_loader(l, n)) {
+      l->every = l->texts = 1;
+    }
+    find_loads(l, object);
+    find_loads(l, n->b);
+    find_loads(l, n->c);
+    find_loads(l, n->d);
+    find_loads(l, n->list);
+    if (n->function) {
+      find_loads(l, n->function->body);
+    }
+  }
+}
+
+static LuaModule *module_at(const Loader *l, const SourceModule *m) {
+  return m == l->entry_module ? l->entry : m->lua;
+}
+
+/* Added files can load further ones, so repeat until nothing is new. */
+static void add_loads(Loader *l) {
+  do {
+    l->added = 0;
+    for (SourceModule *m = l->frontend->modules; m && l->owner; m = m->next) {
+      if (module_at(l, m)) {
+        find_escapes(l, module_at(l, m)->chunk->body, 0);
+      }
+    }
+    for (SourceModule *m = l->frontend->modules; m; m = m->next) {
+      if (module_at(l, m)) {
+        find_loads(l, module_at(l, m)->chunk->body);
+      }
+    }
+    for (SourceModule *m = l->frontend->modules; m && l->texts; m = m->next) {
+      if (module_at(l, m)) {
+        add_texts(l, module_at(l, m)->chunk->body);
+      }
+    }
+    if (l->every) {
+      add_folder(l, l->frontend->entry_dir, 0);
+    }
+  } while (l->added);
+}
+
+LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
+  f->lua_depth++;
+  LuaModule *lua = parse_module(f, m);
+  if (f->lua_depth == 1 && lua) {
+    Skipped *seen = NULL;
+    Loader base = {.frontend = f, .seen = &seen, .entry = lua, .entry_module = m};
+    const LuaGlobal *global = NULL;
+    for (SourceModule *s = f->modules; s && !global; s = s->next) {
+      LuaModule *module = module_at(&base, s);
+      for (size_t i = 0; module && i < module->global_count; i++) {
+        if (module->globals[i].loader_count) {
+          global = &module->globals[i];
+        }
+      }
+    }
+    for (size_t i = 0; global && i < global->loader_count; i++) {
+      Loader l = base;
+      const char *dot = strrchr(global->loaders[i], '.');
+      l.global = global;
+      l.owner = dot ? global->loaders[i] : NULL;
+      l.owner_length = dot ? (size_t)(dot - l.owner) : 0;
+      l.function = dot ? dot + 1 : global->loaders[i];
+      add_loads(&l);
+    }
+  }
+  f->lua_depth--;
   return lua;
 }
