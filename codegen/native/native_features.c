@@ -75,13 +75,16 @@ static void record_c_element_key(const ZxProgram *p, CElementUnit *unit,
   unit->children |= c_string_is(p, index, "children");
 }
 
-static void merge_c_element_unit(CElementUnit *dst, CElementUnit src) {
+/* Returns whether DST got anything new. */
+static int merge_c_element_unit(CElementUnit *dst, CElementUnit src) {
+  const CElementUnit before = *dst;
   dst->svg |= src.svg;
   dst->image |= src.image;
   dst->three |= src.three;
   dst->tag |= src.tag;
   dst->props |= src.props;
   dst->children |= src.children;
+  return memcmp(&before, dst, sizeof before) != 0;
 }
 
 static unsigned c_element_features(const ZxProgram *p) {
@@ -118,23 +121,31 @@ static unsigned c_element_features(const ZxProgram *p) {
         }
       }
     }
-    merge_c_element_unit(&units[f->module], *fn);
   }
-  /* Identical C helper functions (such as static inline element builders) can
-     be deduplicated across C modules by the linker; retain their element keys
-     for every C module that references them. */
-  for (uint32_t i = 0; i < p->function_count; i++) {
-    const ZxFunction *f = &p->functions[i];
-    if (f->module >= p->module_count || !units[f->module].c) {
-      continue;
-    }
-    CElementUnit *unit = &units[f->module];
-    for (uint32_t j = 0; j < f->length; j++) {
-      const ZxInstruction *op = &f->code[j];
-      if ((op->op == ZX_OP_CLOSURE || op->op == ZX_OP_DIRECT) && op->count >= 2 &&
-          op->args[1] < p->function_count) {
-        merge_c_element_unit(unit, functions[op->args[1]]);
+  /* The linker keeps one copy of identical C helpers, such as static inline element
+     builders, in any of the C modules that use them. A function therefore has the
+     element keys of everything it calls, however deep. The keys only grow, so
+     recursion ends too. */
+  for (int changed = 1; changed;) {
+    changed = 0;
+    for (uint32_t i = 0; i < p->function_count; i++) {
+      const ZxFunction *f = &p->functions[i];
+      if (f->module >= p->module_count || !units[f->module].c) {
+        continue;
       }
+      for (uint32_t j = 0; j < f->length; j++) {
+        const ZxInstruction *op = &f->code[j];
+        if ((op->op == ZX_OP_CLOSURE || op->op == ZX_OP_DIRECT) && op->count >= 2 &&
+            op->args[1] < p->function_count) {
+          changed |= merge_c_element_unit(&functions[i], functions[op->args[1]]);
+        }
+      }
+    }
+  }
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    uint32_t module = p->functions[i].module;
+    if (module < p->module_count && units[module].c) {
+      merge_c_element_unit(&units[module], functions[i]);
     }
   }
   unsigned flags = 0;
