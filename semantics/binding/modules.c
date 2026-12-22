@@ -2623,6 +2623,13 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
       }
       p->view = e->slot;
     }
+    if (f.entry->tree && !strcmp(name, "zx_view")) {
+      if (!t || t->kind != ZX_FUNCTION || t->arity) {
+        source_error(&f.entry->source, 0,
+                     "zx_view must be a function taking no arguments");
+      }
+      p->view = e->slot;
+    }
     if (f.entry->lua && !strcmp(name, "default") &&
         !strncmp(f.entry->source.text, "--!view", 7) &&
         strchr("\r\n", f.entry->source.text[7])) {
@@ -2689,7 +2696,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
       bindings ? type_records_declared(records, &declared_count) : NULL;
   type_records_finish(records);
   if (p->entry >= 0 && p->view >= 0) {
-    source_error(&f.entry->source, 0, "choose a main function or a default UI export");
+    source_error(&f.entry->source, 0, "choose a main function or a view, not both");
   }
   frontend_link(&f, external_packages);
   if (bindings) {

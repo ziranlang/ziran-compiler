@@ -6,6 +6,8 @@
 - C modules can name public types `Namespace.Member` or `default` and declare Promise results.
 - A sound, image or font that a `*.d.ts` file declares as a number is imported as a number, as in React Native.
 - TypeScript narrows inside optional calls and matches computed constant keys to properties.
+- Python and Java programs can open a window with `zx_view`, as C programs do.
+- `return`, `break` and `continue` work inside `finally` in TypeScript and Java too.
 - Native apps are smaller: large functions compile in far fewer pieces.
 - Editor previews of Lua programs no longer reuse the page engine of another program.
 - Python `map`, `zip`, `enumerate`, `pow` and `round` follow CPython for every argument.

@@ -48,7 +48,7 @@ typedef struct {
   Token last;
   char *buffer;
   size_t length, capacity, consumed;
-  const char *owner, *entry, *result, *package;
+  const char *owner, *entry, *view, *result, *package;
   Name *members, *locals, *declared_types, *type_parameters;
   Reference *references;
   Name *imports, *static_imports, *patterns, *qualified;
@@ -2636,6 +2636,12 @@ static void member(Java *j, int interface) {
     }
     j->entry = j->owner;
   }
+  if (is_static && !strcmp(name, "zx_view")) {
+    if (j->view || !strcmp(kind, "void") || j->locals) {
+      error(j, "expected one static Object zx_view()");
+    }
+    j->view = j->owner;
+  }
   j->in_main = enclosing_main;
   j->locals = NULL;
   j->type_parameters = scope;
@@ -3021,6 +3027,11 @@ Node *java_parse(Frontend *frontend, Source *source) {
     write_word(&j, j.entry);
     write_word(&j, j.threads ? ".main([]); $finishThreads(); }" : ".main([]); }");
   }
+  if (j.view) {
+    /* A static zx_view() makes the program a window, as in C. */
+    write_word(
+        &j, format(&j, "export function zx_view() { return %s.zx_view(); }", j.view));
+  }
   package_imports(&j);
   if (j.numeric) {
     const char *root = frontend->compiler_root;
@@ -3032,7 +3043,8 @@ Node *java_parse(Frontend *frontend, Source *source) {
     for (unsigned i = 0; i < 3; i++) {
       if (j.numeric & (1u << i)) {
         wrap(&j, 0,
-             format(&j, "import { %s } from \"%s/src/compiler/frontends/java/numeric.c\"; ",
+             format(&j,
+                    "import { %s } from \"%s/src/compiler/frontends/java/numeric.c\"; ",
                     names[i], root),
              "");
       }
