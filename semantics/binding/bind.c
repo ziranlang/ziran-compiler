@@ -34,28 +34,17 @@ static int console_method(Node *member) {
   return -1;
 }
 
-/* Prove the value without consulting type annotations: binding runs before
- * checking, and a string assertion must not change console formatting. */
-static int console_string(Node *value) {
-  value = frontend_reference(value);
-  if (!value) {
+/* A call of console.log, info or debug that names the method directly. After
+ * the operand kinds are known, frontend_console_direct says whether it can
+ * print by itself. */
+int frontend_console_call(Node *call) {
+  if (!call || call->kind != N_CALL || (call->flags & (F_CONSTRUCT | F_OPTIONAL))) {
     return 0;
   }
-  if (value->kind == N_STRING) {
-    return 1;
-  }
-  if (value->kind == N_BINARY && !strcmp(value->text, "+")) {
-    return console_string(value->a) || console_string(value->b);
-  }
-  return value->kind == N_CONDITIONAL && console_string(value->b) &&
-         console_string(value->c);
-}
-
-int frontend_console_line(Node *call) {
-  if (!call || call->kind != N_CALL || (call->flags & (F_CONSTRUCT | F_OPTIONAL)) ||
-      !call->items || call->items->next || !console_string(call->items) ||
-      (call->items->flags & F_SPREAD)) {
-    return 0;
+  for (Node *item = call->items; item; item = item->next) {
+    if (item->flags & F_SPREAD) {
+      return 0;
+    }
   }
   Node *member = frontend_reference(call->a);
   int method = console_method(member);
@@ -165,7 +154,7 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
       if (method >= 0) {
         m->console_members |= 1u << method;
       }
-      if (!frontend_console_line(outer)) {
+      if (!frontend_console_call(outer)) {
         m->console_requires_object = 1;
       }
     } else {

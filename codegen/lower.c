@@ -473,6 +473,45 @@ static uint32_t call_member(Function *f, Node *call, uint32_t receiver, Chain *c
 
 static uint32_t chain_call(Function *, Node *, Chain *);
 
+/* One argument of a console line as Node writes it: -0 keeps its sign and a
+ * big integer its n. */
+static uint32_t console_text(Function *f, Node *item) {
+  uint32_t value = expression(f, item);
+  if (known_bigint(f->module, item)) {
+    uint32_t text = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_STRING), value);
+    return TEMP(f, ARITH, 0, text, string(f, "n"));
+  }
+  unsigned kinds = expression_kinds(f->module, item);
+  if (kinds == K_STRING) {
+    return value;
+  }
+  uint32_t out = f->registers++;
+  EMIT(f, MOVE, out, TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_STRING), value));
+  if (kinds & K_NUMBER) {
+    uint32_t zero = TEMP(f, ARITH, binary_id("==="), value, number(f, 0));
+    uint32_t skip = EMIT(f, BRANCH, zero, 0);
+    uint32_t inverse = TEMP(f, ARITH, binary_id("/"), number(f, 1), value);
+    uint32_t negative = TEMP(f, ARITH, binary_id("<"), inverse, number(f, 0));
+    uint32_t positive = EMIT(f, BRANCH, negative, 0);
+    EMIT(f, MOVE, out, string(f, "-0"));
+    output(f)->code[skip].args[1] = output(f)->code[positive].args[1] = output(f)->length;
+  }
+  return out;
+}
+
+/* console.log, info or debug whose arguments print by themselves: one line of
+ * them separated by spaces. The result is undefined. */
+static uint32_t console_line(Function *f, Node *call) {
+  uint32_t line = 0;
+  for (Node *item = call->items; item; item = item->next) {
+    uint32_t text = console_text(f, item);
+    line = item == call->items ? text
+                               : TEMP(f, ARITH, 0, TEMP(f, ARITH, 0, line, string(f, " ")), text);
+  }
+  TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PRINT), call->items ? line : string(f, ""));
+  return undefined(f);
+}
+
 /* The function id a call can target directly: a plain identifier reading a
    capture-free function declaration that no write in the module tree can
    rebind, in this module, outside an optional chain. Zero when none. */
@@ -3912,12 +3951,8 @@ static uint32_t expression(Function *f, Node *n) {
                     .a = &path};
       return resource_import(f, &asset);
     }
-    if (f->module->console_text_only && frontend_console_line(n)) {
-      /* One guaranteed string is already the formatted line, even with %
-       * directives. The ZX stdout line operation sees only that string. */
-      uint32_t output_line = TEMP(f, BUILTIN, ZX_BUILTIN_PRINT);
-      uint32_t line = expression(f, n->items);
-      return TEMP(f, CALL, output_line, line);
+    if (f->module->console_text_only && frontend_console_call(n)) {
+      return console_line(f, n);
     }
     Node unwrapped = *n;
     unwrapped.a = frontend_reference(n->a);
@@ -5635,6 +5670,15 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     Symbol *install = frontend_find(library->scope, "installConsole", 0);
     if (!install) {
       source_error(&module->source, 0, "Console adapter has no installer");
+    }
+    /* Linked after the operand kinds, so after this module: start it and the
+     * modules it brought now, in their order. C initializers are guarded. */
+    for (int index = module->index + 1; index <= library->index; index++) {
+      for (SourceModule *later = frontend->modules; later; later = later->next) {
+        if (later->index == index && later->c99) {
+          TEMP(&f, CALL, TEMP(&f, CLOSURE, frontend->runtime->program.modules[index].init));
+        }
+      }
     }
     uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
     uint32_t descriptor = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
