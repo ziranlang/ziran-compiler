@@ -120,6 +120,7 @@ static void native_unit_symbol(FILE *out, const NativeUnitNames *names,
   } kinds[] = {{"fn_zx_", "fn_zxu_", NATIVE_UNIT_BODY, 0, 0},
                {"scalar_zx_", "scalar_zxu_", NATIVE_UNIT_SCALAR, 0, 0},
                {"storage_zx_", "storage_zxu_", 0, 0, 0},
+               {"try_zx_", "try_zxu_", 0, 0, 1},
                {"zx_t", "zx_tu_", NATIVE_UNIT_TYPED, 0, 0},
                {"args", "zx_args_", 0, 0, 0},
                {"path_args", "zx_path_args_", 0, 0, 0},
@@ -182,6 +183,16 @@ static void native_unit_rewrite(FILE *input, FILE *out, const NativeUnitNames *n
         } else if (ch == (quote == ';' ? '\n' : '"')) {
           break;
         }
+      }
+      continue;
+    }
+    if (ch == '{') {
+      /* Nothing unwinds through ZX functions. Unmarked, each one would carry an
+       * unwind table entry. */
+      ch = fgetc(input);
+      fputs(ch == '\n' ? "nounwind {" : "{", out);
+      if (ch != EOF) {
+        ungetc(ch, input);
       }
       continue;
     }

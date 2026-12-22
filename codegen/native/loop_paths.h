@@ -286,11 +286,12 @@ static unsigned char *loop_boxed(const ZxFunction *f) {
 /* Let the loop at HEAD run turns before the managed body starts the next one. */
 static void run_loop(Emitter *e, const unsigned char *boxed, uint32_t head) {
   const NativeCalls *calls = e->calls;
-  const ZxFunction *f = e->f;
   LoopPlan plan;
-  if (!calls || !calls->storage || !f->decoded) {
+  if (!calls || !calls->storage || !e->f->decoded) {
     return;
   }
+  /* The helper runs the original code, whatever copies this body dropped. */
+  const ZxFunction *f = calls->program->functions + e->id;
   StorageTargets *targets = calls->storage;
   /* Its own plan orders the paths a body may run. */
   storage_state(calls, e->id);
