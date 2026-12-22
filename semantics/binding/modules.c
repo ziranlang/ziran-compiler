@@ -3,7 +3,7 @@
 #include "../../../platform/image.h"
 #include "../../../zx/image.h"
 #include "../../../zx/link_strings.h"
-#include "../../../zx/opcodes.h"
+#include "../../../zx/ops01.h"
 #include "../../core/frontend.h"
 #include "../../core/methods.h"
 #include "../../driver/web/resource_mime.h"
@@ -709,10 +709,13 @@ static void append_module(Frontend *f, SourceModule *m) {
 static uint32_t binary_module_id(Frontend *f, SourceModule *m, ZxValue id) {
   char *name = zx_to_utf8(f->runtime, id);
   if (!strncmp(name, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
-    if (!strncmp(name + sizeof(PACKAGE_ID) - 1, "ziran/lua/", 10) ||
-        !strcmp(name, METHOD_LIST_ID)) {
-      /* Each image holds only the parts of the Lua library its program uses, and
-         lists only its own methods, so two copies differ. Every image keeps its own. */
+    const char *package = name + sizeof(PACKAGE_ID) - 1;
+    if (!strncmp(package, "ziran/lua/", 10) || !strcmp(name, METHOD_LIST_ID) ||
+        !strcmp(package, "ziran/javascript/operands.c") ||
+        !strcmp(package, "ziran/javascript/operators.c")) {
+      /* Each image holds only the parts of the Lua library and of the operator
+         rules its program uses, and lists only its own methods, so two copies
+         differ. Every image keeps its own. */
       char *own = source_alloc(&f->arena, strlen(name) + strlen(m->path) + 2);
       sprintf(own, "%s?%s", name, m->path);
       uint32_t index = frontend_name(f, own);
@@ -1017,8 +1020,9 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
       if (op.op == ZX_OP_RESOURCE) {
         a[1] += rb;
       }
-      if (op.op == ZX_OP_CLOSURE || op.op == ZX_OP_DIRECT) {
-        a[1] = functions[a[1]];
+      uint32_t *function = zx_function_operand(op.op, a, op.count);
+      if (function) {
+        *function = functions[*function];
       }
       if (op.op == ZX_OP_GLOBAL_GET) {
         a[1] = modules[a[1]];
@@ -2737,6 +2741,26 @@ static Scope *core(Frontend *f) {
   return scope;
 }
 
+/* The declared and inferred types say which operators need ECMAScript's rules. */
+static void link_operator_rules(Frontend *f) {
+  unsigned rules = frontend_operand_rules(f);
+  static const char *const names[] = {"operands", "operators"};
+  SourceModule **modules[] = {&f->operand_rules, &f->operator_rules};
+  for (int i = 0; i < 2; i++) {
+    if (!(rules & (1u << i))) {
+      continue;
+    }
+    const char *root =
+        f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
+    if (!root || !*root) {
+      source_error(&f->entry->source, 0, "ECMAScript operators require ZIRAN_ROOT");
+    }
+    char *path = source_alloc(&f->arena, strlen(root) + 64);
+    sprintf(path, "%s/modules/javascript/%s.c", root, names[i]);
+    *modules[i] = load_module(f, path, f->builtins, 1, NULL);
+  }
+}
+
 void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler_root,
                      FILE *bindings, SourceOverlay *overlays, int external_packages,
                      PythonScript *script) {
@@ -2779,6 +2803,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
     }
   }
   source_finish_diagnostics(&f.arena);
+  link_operator_rules(&f);
   /* Reserve C function IDs before lowering any translation unit. Then publish
    * each module's exports in dependency order, including C importing TS/Lua. */
   for (SourceModule *m = f.modules; m; m = m->next) {

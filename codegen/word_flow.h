@@ -8,12 +8,12 @@ static int normalized_sum(const Lower *l, uint32_t pc) {
   uint32_t r = op->args[0];
   if (pc + 2 >= l->fn->length || l->blocks[pc + 1] != NONE ||
       l->blocks[pc + 2] != NONE || l->named[r] || l->reads[pc] != 1 || l->flow[r] ||
-      l->spill[r] != NONE || op[1].op != ZX_OP_NUMBER || op[2].op != ZX_OP_BINARY) {
+      l->spill[r] != NONE || op[1].op != ZX_OP_NUMBER || op[2].op != ZX_OP_ARITH) {
     return 0;
   }
   const uint32_t *n = op[1].args, *shift = op[2].args;
   return n[0] != r && !l->named[n[0]] && !n[1] && !n[2] && shift[1] == 17 &&
-         shift[2] == r && shift[3] == n[0];
+         op[2].count == 4 && shift[2] == r && shift[3] == n[0];
 }
 
 static int word_input(const Lower *l, uint32_t block, uint32_t reg) {
@@ -32,8 +32,8 @@ static int word_definition(const Lower *l, uint32_t pc, const uint32_t *known) {
   }
   case ZX_OP_MOVE:
     return word_bit(known, a[1]);
-  case ZX_OP_BINARY:
-    return (a[1] == 17 || (a[1] <= 1 && normalized_sum(l, pc))) &&
+  case ZX_OP_ARITH:
+    return ((a[1] == 17 && op->count == 4) || (a[1] <= 1 && normalized_sum(l, pc))) &&
            word_bit(known, a[2]) && word_bit(known, a[3]);
   case ZX_OP_I32:
     return a[1] != ZX01_COMPARE && !(a[1] == ZX01_CONVERT && a[2] <= 4);
@@ -54,7 +54,7 @@ static void word_flow(Lower *l, uint32_t count, const uint32_t *end) {
   int words = 0, decoded = 0;
   for (uint32_t i = 0; i < f->length; ++i) {
     const ZxInstruction *op = &f->code[i];
-    words |= op->op == ZX_OP_BINARY && op->args[1] >= 12 && op->args[1] <= 17;
+    words |= op->op == ZX_OP_ARITH && op->args[1] >= 12 && op->args[1] <= 17;
     decoded |= op->op == ZX_OP_I32;
   }
   if ((!words && !decoded) || count < 2) {
@@ -72,7 +72,7 @@ static void word_flow(Lower *l, uint32_t count, const uint32_t *end) {
     }
     const ZxInstruction *op = &f->code[i];
     const uint32_t *a = op->args;
-    if (op->op == ZX_OP_BINARY &&
+    if (op->op == ZX_OP_ARITH &&
         ((a[1] >= 12 && a[1] <= 17) || (a[1] <= 1 && normalized_sum(l, i)))) {
       for (int k = 2; k <= 3; ++k) {
         wanted[a[k] / 32] |= 1u << (a[k] % 32);
@@ -135,7 +135,7 @@ static void word_flow(Lower *l, uint32_t count, const uint32_t *end) {
         uint32_t r = a[0];
         uint32_t mask = 1u << (r % 32);
         int raw = !l->named[r] && word_definition(l, i, known);
-        int normalized = (code == ZX_OP_BINARY && a[1] == 17) ||
+        int normalized = (code == ZX_OP_ARITH && a[1] == 17 && op->count == 4) ||
                          (code == ZX_OP_MOVE && word_bit(exact, a[1]));
         known[r / 32] = (known[r / 32] & ~mask) | (raw ? mask : 0);
         exact[r / 32] =

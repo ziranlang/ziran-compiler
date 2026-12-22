@@ -278,6 +278,8 @@ struct Node {
   unsigned char direct_ready, neutral_output;
   /* Array patterns: PATTERN_INDEX when every checked source is an array. */
   unsigned char pattern_source;
+  /* The kinds of value that a test before this name rules out. */
+  unsigned char excluded;
 };
 
 enum { PATTERN_UNKNOWN, PATTERN_INDEX, PATTERN_ITERATE };
@@ -308,6 +310,9 @@ struct Symbol {
   Symbol *next, *alias, *bucket_next;
   SourceModule *module, *namespace_module;
   int slot, builtin, is_type, checking, optional, numeric_key;
+  /* Values it can hold, and what a signal in it holds or a function gives.
+     See codegen/operand_kinds.h. */
+  unsigned kinds, content;
   int written;            /* The module tree assigns this binding somewhere. */
   uint32_t lexical_ready; /* Standalone JS cycles read this before a lexical slot. */
   uint32_t script_initializer; /* Separate from assignment for script let/const. */
@@ -525,6 +530,10 @@ struct Frontend {
   int jsx_components; /* 0 unresolved, 1 elements, -1 direct calls */
   int jsx_resolved;
   int lua_bridge_scheduled;
+  /* The rules for operators on anything but two numbers or two strings, linked
+   * after checking when some operand can need them. */
+  SourceModule *operand_rules, *operator_rules;
+  int operator_rules_scheduled;
   /* The module whose foreign_* exports read and write Lua tables for other
    * languages: the Lua library of this program, or else of an imported image. */
   SourceModule *lua_tables;

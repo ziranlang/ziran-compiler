@@ -526,8 +526,8 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
     for (LuaNode *arg = n->list; arg; arg = arg->next) {
       uint32_t part = scalar_text(e, arg, expression(e, arg));
       if (arg != n->list) {
-        text = TEMP(e, BINARY, BINARY_ADD, text, string(e, "\t", 1));
-        text = TEMP(e, BINARY, BINARY_ADD, text, part);
+        text = TEMP(e, ARITH, BINARY_ADD, text, string(e, "\t", 1));
+        text = TEMP(e, ARITH, BINARY_ADD, text, part);
       } else {
         text = part;
       }
@@ -1133,7 +1133,7 @@ static uint32_t arithmetic(Emit *e, LuaNode *n) {
   int left = numeric_expression(e, n->a), right = numeric_expression(e, n->b);
   int direct = n->op <= ZX_LUA_DIV;
   if (direct && left && right) {
-    return TEMP(e, BINARY, (uint32_t)n->op, a, b);
+    return TEMP(e, ARITH, (uint32_t)n->op, a, b);
   }
   direct = direct && !nonnumeric_expression(n->a) && !nonnumeric_expression(n->b);
   Words other = {0};
@@ -1145,7 +1145,7 @@ static uint32_t arithmetic(Emit *e, LuaNode *n) {
     if (!right) {
       guard_number(e, &other, b);
     }
-    move(e, result, TEMP(e, BINARY, (uint32_t)n->op, a, b));
+    move(e, result, TEMP(e, ARITH, (uint32_t)n->op, a, b));
     done = jump(e);
     resolve_branches(e, &other, here(e));
   }
@@ -1748,16 +1748,16 @@ static void numeric_for(Emit *e, LuaNode *n) {
     int up = !literal || (negative ? -literal->number : literal->number) > 0;
     top = here(e);
     proceed =
-        TEMP(e, BINARY, up ? BINARY_LESS_EQUAL : BINARY_GREATER_EQUAL, counter, limit);
+        TEMP(e, ARITH, up ? BINARY_LESS_EQUAL : BINARY_GREATER_EQUAL, counter, limit);
   } else {
-    uint32_t ascending = TEMP(e, BINARY, BINARY_GREATER, step, number(e, 0));
+    uint32_t ascending = TEMP(e, ARITH, BINARY_GREATER, step, number(e, 0));
     top = here(e);
     proceed = fresh(e);
     uint32_t descending = EMIT(e, BRANCH, ascending, 0);
-    move(e, proceed, TEMP(e, BINARY, BINARY_LESS_EQUAL, counter, limit));
+    move(e, proceed, TEMP(e, ARITH, BINARY_LESS_EQUAL, counter, limit));
     uint32_t tested = jump(e);
     patch(e, descending, 1, here(e));
-    move(e, proceed, TEMP(e, BINARY, BINARY_GREATER_EQUAL, counter, limit));
+    move(e, proceed, TEMP(e, ARITH, BINARY_GREATER_EQUAL, counter, limit));
     patch(e, tested, 0, here(e));
   }
   uint32_t exit = EMIT(e, BRANCH, proceed, 0);
@@ -1776,7 +1776,7 @@ static void numeric_for(Emit *e, LuaNode *n) {
   lower_block(e, n->d->a);
   clear_registers(e, mark);
   leave_block(e);
-  move(e, counter, TEMP(e, BINARY, BINARY_ADD, counter, step));
+  move(e, counter, TEMP(e, ARITH, BINARY_ADD, counter, step));
   EMIT(e, JUMP, top);
   patch(e, exit, 1, here(e));
   leave_loop(e, &loop, here(e));

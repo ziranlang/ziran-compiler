@@ -640,18 +640,20 @@ static void flow_step(const ZxFunction *f, const ZxInstruction *op, FlowFact *st
   case ZX_OP_UNARY:
     if (!a[1]) {
       kind = FLOW_BOOL;
-    } else if (a[1] == 2 || (state[a[2]].kind & FLOW_NUMBER)) {
+    } else if ((a[1] == 2 && op->count == 3) || (state[a[2]].kind & FLOW_NUMBER)) {
       kind = a[1] == 3 ? FLOW_SIGNED : FLOW_NUMBER;
     }
     break;
-  case ZX_OP_BINARY: {
+  case ZX_OP_ARITH: {
     unsigned x = state[a[2]].kind, y = state[a[3]].kind;
-    if (a[1] >= 6 && a[1] <= 11) {
+    int numbers = !!(x & y & FLOW_NUMBER);
+    if (a[1] >= 6 && a[1] <= 11 && (op->count == 4 || a[1] <= 7 || numbers)) {
       kind = FLOW_BOOL;
     } else if (a[1] <= 5 && (x & y & FLOW_NUMBER)) {
       kind = word_sum(a[1], x >> FLOW_WORD_SHIFT, y >> FLOW_WORD_SHIFT) ? FLOW_FITS
                                                                         : FLOW_NUMBER;
-    } else if (a[1] >= 12 && a[1] <= 17 && ((x | y) & FLOW_NUMBER)) {
+    } else if (a[1] >= 12 && a[1] <= 17 &&
+               (numbers || (op->count == 4 && ((x | y) & FLOW_NUMBER)))) {
       kind = a[1] == 17 ? FLOW_UNSIGNED : FLOW_SIGNED;
     }
     break;
@@ -842,7 +844,7 @@ static const char *const number_ops[] = {
 static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   FILE *out = e->out;
   uint32_t k = op->args[1];
-  int word = op->op == ZX_OP_BINARY && k >= 12 && k <= 17;
+  int word = op->op == ZX_OP_ARITH && k >= 12 && k <= 17;
   if (!word && (k >= sizeof number_ops / sizeof *number_ops || !number_ops[k])) {
     flush_line(e);
     operation(e, op);
@@ -968,8 +970,11 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
     operation(e, op);
     fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
   }
-  if (comparison) {
+  int called = need_dyn && op->count > 4; /* the function may return anything */
+  if (comparison && (!called || k == 6 || k == 7)) {
     e->facts[dst] = (RegFact){.known = 1, .tag = ZX_BOOLEAN};
+  } else if (called) {
+    clear_fact(e, dst);
   } else if (word) {
     if (!need_dyn || a_num || b_num) {
       unsigned char w = k == 17 ? (b_const_word && (yw & 31u) ? WORD_BOTH : WORD_U32)
@@ -1080,13 +1085,33 @@ static void unary_number(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   }
 }
 
-/* Follow both successors of short forward diamonds. A read on either path
- * keeps the value live. Bound the entire search, including repeated visits
- * to joins, and conservatively retain values at backedges and unknown ops. */
-static int dead_on_paths(const ZxFunction *f, uint32_t pc, uint32_t reg,
-                         unsigned *budget) {
-  while (pc < f->length && *budget) {
-    --*budget;
+enum { DEAD_STEPS = 2048, DEAD_PLACES = 64 };
+
+/* The jump targets one search has reached, and how much it may still read. */
+typedef struct {
+  uint32_t places[DEAD_PLACES], count, next, steps;
+} DeadSearch;
+
+/* Search a jump target once. Loops and joins lead back to the same places. */
+static int dead_visit(DeadSearch *search, uint32_t pc) {
+  for (uint32_t i = 0; i < search->count; i++) {
+    if (search->places[i] == pc) {
+      return 1;
+    }
+  }
+  if (search->count == DEAD_PLACES) {
+    return 0;
+  }
+  search->places[search->count++] = pc;
+  return 1;
+}
+
+/* Follow one path until it writes REG, returns or jumps. A read keeps the value
+ * live, and so do unknown operations and the end of the search's budget. */
+static int dead_on_path(const ZxFunction *f, uint32_t pc, uint32_t reg,
+                        DeadSearch *search) {
+  while (pc < f->length && search->steps) {
+    --search->steps;
     const ZxInstruction *op = f->code + pc++;
     const uint32_t *a = op->args;
     uint32_t first = op->count;
@@ -1103,13 +1128,9 @@ static int dead_on_paths(const ZxFunction *f, uint32_t pc, uint32_t reg,
     case ZX_OP_THROW:
       return a[0] != reg;
     case ZX_OP_JUMP:
-      if (a[0] < pc) {
-        return 0;
-      }
-      pc = a[0];
-      continue;
+      return dead_visit(search, a[0]);
     case ZX_OP_BRANCH:
-      if (a[0] == reg || a[1] < pc || !dead_on_paths(f, a[1], reg, budget)) {
+      if (a[0] == reg || !dead_visit(search, a[1])) {
         return 0;
       }
       continue;
@@ -1147,7 +1168,8 @@ static int dead_on_paths(const ZxFunction *f, uint32_t pc, uint32_t reg,
     case ZX_OP_TYPED_SELECT:
       first = 1;
       break;
-    case ZX_OP_BINARY:
+    case ZX_OP_ARITH:
+    case ZX_OP_UNARY:
     case ZX_OP_DIRECT:
     case ZX_OP_TYPED_UNBOX:
     case ZX_OP_TYPED_LOAD:
@@ -1189,9 +1211,18 @@ static int dead_on_paths(const ZxFunction *f, uint32_t pc, uint32_t reg,
   return 0;
 }
 
+/* Whether nothing reads what REG holds at START. */
 static int register_dead_after(const ZxFunction *f, uint32_t start, uint32_t reg) {
-  unsigned budget = 128;
-  return dead_on_paths(f, start, reg, &budget);
+  DeadSearch search = {.steps = DEAD_STEPS};
+  if (!dead_on_path(f, start, reg, &search)) {
+    return 0;
+  }
+  while (search.next < search.count) {
+    if (!dead_on_path(f, search.places[search.next++], reg, &search)) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 /* Read the tag and any string metadata before writing the result, since
@@ -2518,7 +2549,7 @@ static uint32_t paired_store(const ZxFunction *f, const unsigned char *label,
     if (op->op == ZX_OP_SET) {
       return a[0] == get[1] && a[1] == get[2] ? i : 0;
     }
-    if ((op->op != ZX_OP_MOVE && op->op != ZX_OP_NUMBER && op->op != ZX_OP_BINARY) ||
+    if ((op->op != ZX_OP_MOVE && op->op != ZX_OP_NUMBER && op->op != ZX_OP_ARITH) ||
         ((op->op != ZX_OP_MOVE || a[0] != a[1]) &&
          (a[0] == get[1] || a[0] == get[2]))) {
       break;
@@ -2805,7 +2836,7 @@ static int scalar_leaf(FILE *out, const ZxFunction *f) {
       }
       regs[a[0]] = value;
       break;
-    case ZX_OP_BINARY:
+    case ZX_OP_ARITH:
       if (a[1] > 2 || !regs[a[2]] || !regs[a[3]]) {
         valid = 0;
         break;
@@ -3359,7 +3390,7 @@ static int typed_operation(const ZxFunction *f, const unsigned char *typed,
   case ZX_OP_CLEAR:
   case ZX_OP_UNDEFINED:
     return 1;
-  case ZX_OP_BINARY:
+  case ZX_OP_ARITH:
     return op->args[1] <= 4 || (op->args[1] >= 6 && op->args[1] <= 11);
   case ZX_OP_TYPED_LOAD:
     return op->args[1] != ZX_LOAD_VALUE;
@@ -4144,7 +4175,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       typed_store(&t, a[0], type, v);
       break;
     }
-    case ZX_OP_BINARY: {
+    case ZX_OP_ARITH: {
       uint32_t x = typed_load(&t, a[2], ZX01_F64), y = typed_load(&t, a[3], ZX01_F64);
       if (a[1] <= 4) {
         static const uint32_t ops[] = {ZX01_ADD, ZX01_SUB, ZX01_MUL, ZX01_DIV,
@@ -5078,7 +5109,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
         facts[a[0]] = get_fact(&e, a[1]);
       }
       break;
-    case ZX_OP_BINARY:
+    case ZX_OP_ARITH:
       binary(&e, op, i);
       break;
     case ZX_OP_TYPED_UNBOX:

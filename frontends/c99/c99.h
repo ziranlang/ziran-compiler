@@ -390,6 +390,7 @@ CExpr *c99_string_initializer(CType *type, CExpr *init);
 Node *c99_print_program(C99 *);
 void c99_parse(C99 *c);
 void c99_prepare(C99 *c);
+int c99_function_index(void *c, const char *name);
 void c99_lower(C99 *c);
 Type *c99_host_type(Frontend *f, CType *t);
 

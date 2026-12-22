@@ -19,6 +19,7 @@ enum { OPERAND_READS = 1, OPERAND_WRITES = 2 };
  * operand, so nothing moves past them unseen. */
 static int copy_operand(const ZxInstruction *op, uint32_t k) {
   uint32_t first, last = UINT32_MAX;
+  uint32_t named = UINT32_MAX; /* The word that names a function. */
   int writes = 1;
   switch (op->op) {
   case ZX_OP_LINE:
@@ -46,8 +47,11 @@ static int copy_operand(const ZxInstruction *op, uint32_t k) {
   case ZX_OP_TYPED_SELECT:
     first = 1;
     break;
-  case ZX_OP_BINARY:
+  case ZX_OP_ARITH:
   case ZX_OP_UNARY:
+    first = 2;
+    named = op->op == ZX_OP_ARITH ? 4 : 3;
+    break;
   case ZX_OP_DIRECT:
   case ZX_OP_TYPED_UNBOX:
     first = 2;
@@ -82,7 +86,7 @@ static int copy_operand(const ZxInstruction *op, uint32_t k) {
     return -1;
   }
   return (writes && !k ? OPERAND_WRITES : 0) |
-         (k >= first && k <= last ? OPERAND_READS : 0);
+         (k >= first && k <= last && k != named ? OPERAND_READS : 0);
 }
 
 typedef struct {

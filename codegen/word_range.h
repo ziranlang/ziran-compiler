@@ -72,7 +72,7 @@ static void word_number(WordRanges *ranges, uint32_t id, uint32_t op,
   word_record(ranges, fact);
 }
 
-/* These are the Number bitwise operations of ZX_OP_BINARY. A successful
+/* These are the Number bitwise operations of ZX_OP_ARITH. A successful
  * operation with one Number cannot produce BigInt. Keep the original
  * operation whenever a conversion could still invoke user code or throw. */
 static uint32_t word_binary(WordFact x, WordFact y, uint32_t op, WordFact *out) {

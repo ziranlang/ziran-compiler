@@ -113,7 +113,7 @@ int main(int argc, char **argv) {
   ZxInstruction string_code[] = {OP(STRING, 0, literal), OP(RETURN, 0)};
   ZxInstruction leaf_code[] = {OP(ARGUMENT, 0, 0),
                                OP(NUMBER, 1, 0, changed == 2 ? 0x40458000 : 0x40450000),
-                               OP(BINARY, 2, 0, 0, 1), OP(RETURN, 2)};
+                               OP(ARITH, 2, 0, 0, 1), OP(RETURN, 2)};
   ZxInstruction extra_code[] = {OP(NUMBER, 0, 0, 0x40310000), OP(RETURN, 0)};
   unsigned char parameter = ZX_NUMBER;
   ZxFunction functions[4] = {0};
@@ -137,7 +137,7 @@ int main(int argc, char **argv) {
                                OP(DIRECT, 1, dependency_leaf, 0), OP(RETURN, 1)};
   ZxInstruction typed_leaf[] = {OP(ARGUMENT, 0, 0),
                                 OP(GLOBAL_GET, 1, dependency_module, 0),
-                                OP(BINARY, 2, 0, 0, 1), OP(RETURN, 2)};
+                                OP(ARITH, 2, 0, 0, 1), OP(RETURN, 2)};
   unsigned char app_types[] = {ZX01_F64, ZX01_F64, ZX01_F64, ZX01_DYN};
   unsigned char leaf_types[] = {ZX01_F64, ZX01_F64, ZX01_F64,
                                 ZX01_F64, ZX01_F64, ZX01_DYN};
