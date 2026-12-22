@@ -169,6 +169,19 @@ static Node *gen_call(Generator *g, Node *callee, Node *args) {
   return n;
 }
 
+/* function.call(receiver, ...args) as the engine's own call with a receiver,
+ * which needs no method of Function.prototype and which a program cannot
+ * change. Generators call their iterators' methods this way. */
+static Node *gen_call_this(Generator *g, const char *function, Node *receiver,
+                           Node *args) {
+  Node *list = gen_node(g, N_ARRAY, NULL);
+  list->items = args;
+  Node *callee = gen_name(g, function);
+  callee->next = receiver;
+  receiver->next = list;
+  return gen_call(g, gen_get(g, "Iterator", "#call"), callee);
+}
+
 static Node *gen_missing(Generator *g, Node *method, Node *steps) {
   Node *n = gen_node(g, N_IF, NULL);
   n->a = gen_node(g, N_BINARY, "==");
@@ -209,7 +222,7 @@ static Node *gen_delegate_close(Generator *g, int rejecting) {
   present->a = gen_node(g, N_BINARY, "!=");
   present->a->a = gen_name(g, "#method");
   present->a->b = gen_node(g, N_NULL, NULL);
-  Node *call = gen_call(g, gen_get(g, "#method", "call"), gen_name(g, "#delegate"));
+  Node *call = gen_call_this(g, "#method", gen_name(g, "#delegate"), NULL);
   present->b = gen_delegate_result(g, call, g->async && !rejecting);
   if (!rejecting) {
     return gen_block(g, read);
@@ -276,9 +289,8 @@ static int gen_delegate(Generator *g, Node *value, int next, GeneratorFlow flow)
   cleanup->next->a = gen_call(g, gen_name(g, "TypeError"), NULL);
   fail->next = gen_missing(g, gen_name(g, "#method"), cleanup);
   method->next->next = gen_test(g, 2, fail);
-  Node *args = gen_name(g, "#delegate");
-  args->next = gen_name(g, "#sent");
-  Node *step = gen_call(g, gen_get(g, "#method", "call"), args);
+  Node *step =
+      gen_call_this(g, "#method", gen_name(g, "#delegate"), gen_name(g, "#sent"));
   Node *advance = method->next->next->next = gen_delegate_result(g, step, g->async);
   if (g->async) {
     advance = gen_async_delegate_step(g, advance);
@@ -312,7 +324,7 @@ static int gen_delegate(Generator *g, Node *value, int next, GeneratorFlow flow)
     lookup->a = gen_name(g, "#sync");
     lookup->b = gen_iterator_method(g, "iterator");
   }
-  Node *call = gen_call(g, gen_get(g, "#method", "call"), gen_name(g, "#delegate"));
+  Node *call = gen_call_this(g, "#method", gen_name(g, "#delegate"), NULL);
   Node *select = gen_assign(g, "#delegate", call);
   select->flags |= F_GENERATOR;
   if (!g->async || !frontend_javascript_source(g->at->source)) {
@@ -783,8 +795,7 @@ static int gen_close_iterator(Generator *g, const char *iterator, Node *completi
   Node *save = gen_assign(g, close, gen_get(g, iterator, "return"));
   Node *branch = save->next = gen_node(g, N_IF, NULL);
   branch->a = gen_name(g, close);
-  branch->b =
-      gen_expr(g, gen_call(g, gen_get(g, close, "call"), gen_name(g, iterator)));
+  branch->b = gen_expr(g, gen_call_this(g, close, gen_name(g, iterator), NULL));
   branch->next = completion;
   return gen_state(g, save, handler);
 }
@@ -802,8 +813,8 @@ static int gen_for_of(Generator *g, Node *n, int next, GeneratorFlow flow) {
   int body = gen_statement(g, n->d, loop, inner);
   n->a->items->b = gen_get(g, record, "value");
   body = gen_statement(g, n->a, body, inner);
-  Node *step = gen_assign(
-      g, record, gen_call(g, gen_get(g, advance, "call"), gen_name(g, iterator)));
+  Node *step =
+      gen_assign(g, record, gen_call_this(g, advance, gen_name(g, iterator), NULL));
   Node *branch = step->next = gen_node(g, N_IF, NULL);
   branch->a = gen_get(g, record, "done");
   branch->b = gen_block(g, gen_jump(g, next));

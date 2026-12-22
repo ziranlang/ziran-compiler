@@ -5,10 +5,11 @@
  * CORE is the number of the neutral operation in METHOD_DEFINE and holds the
  * receiver's kind above its low six bits. OPERANDS lists what the operation
  * takes: n a number or nothing, t a text, p a text but no pattern, o a text or nothing,
- * l an array or a numeric view, * any number of plain values, a any value, + any number
- * of them and - none. EXPORT names the function of the kind's library that converts
- * other operands and receivers. A numeric view's method has the array's number plus 64;
- * the engine adds it by itself where the image lists the array's.
+ * f a text or a function, l an array or a numeric view, * any number of plain values,
+ * a any value, + any number of them and - none. EXPORT names the function of the kind's
+ * library that converts other operands and receivers. A numeric view's method has the
+ * array's number plus 64; the engine adds it by itself where the image lists the
+ * array's.
  */
 typedef struct {
   const char *name, *export;
@@ -29,6 +30,15 @@ static const char *const source_method_owners[] = {"Number", "String", "Array", 
 static const char *const source_method_libraries[] = {
     "javascript/number-methods", "javascript/string-methods",
     "javascript/array-methods", "javascript/typed-array-methods"};
+
+/* The methods that take patterns. Their functions are in ziran/javascript/regexp. */
+enum { SOURCE_PATTERN_METHOD = 91, SOURCE_PATTERN_METHODS_END = 97 };
+
+static inline int source_pattern_method(const SourceMethod *method) {
+  return method->core >= SOURCE_PATTERN_METHOD &&
+         method->core < SOURCE_PATTERN_METHODS_END;
+}
+
 static const char *const source_method_installers[] = {"installNumber", "installText",
                                                        "installArray", "installView"};
 
@@ -66,12 +76,12 @@ static const SourceMethod source_methods[] = {
     {"toLocaleUpperCase", "languageOperand", 88, 0, "-"},
     {"isWellFormed", "textReceiver", 89, 0, ""},
     {"toWellFormed", "textReceiver", 90, 0, ""},
-    {"split", "textReceiver", 91, 2, ""},
-    {"replace", "textReceiver", 92, 2, ""},
-    {"replaceAll", "textReceiver", 93, 2, ""},
-    {"match", "textReceiver", 94, 1, ""},
-    {"matchAll", "textReceiver", 95, 1, ""},
-    {"search", "textReceiver", 96, 1, ""},
+    {"split", "splitOperand", 91, 2, "on"},
+    {"replace", "replaceOperand", 92, 2, "tf"},
+    {"replaceAll", "replaceAllOperand", 93, 2, "tf"},
+    {"match", "matchOperand", 94, 1, "-"},
+    {"matchAll", "matchAllOperand", 95, 1, "-"},
+    {"search", "searchOperand", 96, 1, "-"},
     {"keys", 0, 129, 0, ""},
     {"values", 0, 130, 0, ""},
     {"entries", 0, 131, 0, ""},

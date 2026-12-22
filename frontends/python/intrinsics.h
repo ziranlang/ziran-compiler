@@ -41,11 +41,11 @@ static const struct {
      * another language links it; $edge tells every other file that one exists. */
     {"$foreign", "const $foreign = $typedImport.boundary(() => new WeakMap(),\n"
                  "  (value) => value instanceof Map, (map) => [...map]);\n"},
-    /* Calls fn(...args) with a receiver. Binding Function.prototype's methods
-     * ignores a Python attribute named call or apply on the function, and does
-     * not link the ECMAScript Reflect adapter for every Python method call. */
+    /* Calls fn(...args) with a receiver. Reflect.apply is the engine's own call
+     * with a receiver: it ignores a Python attribute named call or apply on the
+     * function and needs no method of Function.prototype. */
     {"$callWith",
-     "const $callWith = Function.prototype.call.bind(Function.prototype.apply);\n"},
+     "const $callWith = (fn, receiver, args) => Reflect.apply(fn, receiver, args);\n"},
     {"$asDict",
      "function $asDict(mapping) {\n"
      "  if($dictCache===undefined) $dictCache=new WeakMap();\n"
@@ -557,26 +557,28 @@ static const struct {
               "  return Array.from($iter(x));\n"
               "}\n"
               "$list.__name__='list';\n"},
-    {"$set", "function $set(x = []) {\n"
-             "  const result = new Set(), index = $asDict(new Map());\n"
-             "  const add = result.add.bind(result), remove = "
-             "result.delete.bind(result), clear = result.clear.bind(result);\n"
-             "  result.has = value => index.__contains__(value);\n"
-             "  result.add = value => {\n"
-             "    if (!index.__contains__(value)) { index.__setitem__(value,value); "
-             "add(value); }\n"
-             "    return result;\n"
-             "  };\n"
-             "  result.delete = value => {\n"
-             "    if (!index.__contains__(value)) return false;\n"
-             "    const original = index.__getitem__(value);\n"
-             "    index.__delitem__(value); remove(original); return true;\n"
-             "  };\n"
-             "  result.clear = () => { index.clear(); clear(); };\n"
-             "  for (const value of $iter(x)) result.add(value);\n"
-             "  return result;\n"
-             "}\n"
-             "$set.__name__='set';\n"},
+    {"$set",
+     "function $set(x = []) {\n"
+     "  const result = new Set(), index = $asDict(new Map());\n"
+     "  const add = value => Reflect.apply(Set.prototype.add, result, [value]);\n"
+     "  const remove = value => Reflect.apply(Set.prototype.delete, result, [value]);\n"
+     "  const clear = () => Reflect.apply(Set.prototype.clear, result, []);\n"
+     "  result.has = value => index.__contains__(value);\n"
+     "  result.add = value => {\n"
+     "    if (!index.__contains__(value)) { index.__setitem__(value,value); "
+     "add(value); }\n"
+     "    return result;\n"
+     "  };\n"
+     "  result.delete = value => {\n"
+     "    if (!index.__contains__(value)) return false;\n"
+     "    const original = index.__getitem__(value);\n"
+     "    index.__delitem__(value); remove(original); return true;\n"
+     "  };\n"
+     "  result.clear = () => { index.clear(); clear(); };\n"
+     "  for (const value of $iter(x)) result.add(value);\n"
+     "  return result;\n"
+     "}\n"
+     "$set.__name__='set';\n"},
     {"$dict",
      "function $dict(...args) {\n"
      "  const result=new Map();\n"
@@ -772,7 +774,7 @@ static const struct {
      "$nonprinting.test(c))) {\n"
      "      const width = n <= 255 ? 2 : n <= 65535 ? 4 : 8;\n"
      "      result += (width === 2 ? \"\\\\x\" : width === 4 ? \"\\\\u\" : \"\\\\U\") "
-     "+ n.toString(16).padStart(width, \"0\");\n"
+     "+ Number(n).toString(16).padStart(width, \"0\");\n"
      "    } else result += c;\n"
      "  }\n"
      "  return result + quote;\n"

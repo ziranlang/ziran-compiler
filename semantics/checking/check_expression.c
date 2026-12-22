@@ -3207,8 +3207,8 @@ static Type *call(Check *c, Node *n, Type *context) {
     }
     return frontend_disposable(c->frontend, id == FRONTEND_ASYNC_DISPOSABLE_STACK, 1);
   }
-  if (id == ZX_BUILTIN_REGEXP || id == ZX_BUILTIN_REGEXP_ESCAPE) {
-    int escape = id == ZX_BUILTIN_REGEXP_ESCAPE;
+  if (id == FRONTEND_REGEXP || id == FRONTEND_REGEXP_ESCAPE) {
+    int escape = id == FRONTEND_REGEXP_ESCAPE;
     size_t count = argument_count(n->items);
     if (n->a->annotation ||
         (escape ? count != 1 || (n->flags & F_CONSTRUCT) : count > 2)) {

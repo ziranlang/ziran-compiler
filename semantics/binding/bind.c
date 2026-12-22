@@ -1,5 +1,7 @@
 #include "../../core/frontend.h"
 #include "../../core/methods.h"
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void bind_node(Frontend *, SourceModule *, Scope *, Node *);
@@ -85,6 +87,29 @@ static int prototype_method_name(const char *name) {
     }
   }
   return 0;
+}
+
+/* The Boolean, Symbol, BigInt or Object function used other than as a
+ * callee or a static member's base, so code can make wrapper objects with it
+ * or read the Symbol function's own properties. */
+static void note_prototype_escape(SourceModule *m, Node *n, Node *parent) {
+  Symbol *s = n->symbol ? frontend_resolve(n->symbol) : NULL;
+  if (!s || s->builtin == -1) {
+    return;
+  }
+  int symbol = !strcmp(s->name, "Symbol");
+  if (!symbol && strcmp(s->name, "Boolean") && strcmp(s->name, "BigInt") &&
+      strcmp(s->name, "Object")) {
+    return;
+  }
+  if (parent && ((parent->kind == N_GET && parent->a == n) ||
+                 (parent->kind == N_CALL && parent->a == n) ||
+                 (parent->kind == N_BINARY && parent->b == n &&
+                  !strcmp(parent->text, "instanceof")))) {
+    return;
+  }
+  m->escapes_wrappers = 1;
+  m->escapes_symbol |= symbol;
 }
 
 /* Prototype methods can be read through member expressions, destructuring,
@@ -182,8 +207,9 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     m->needs_javascript_promise = 1;
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "Iterator")) {
-    /* "#open" is the engine's own function, for generated code. */
-    m->needs_javascript_iterator |= !parent || !literal_member(parent, "#open");
+    /* "#open" and "#call" are the engine's own functions, for generated code. */
+    m->needs_javascript_iterator |= !parent || (!literal_member(parent, "#open") &&
+                                                !literal_member(parent, "#call"));
   } else if (resolved &&
              ((resolved->builtin == ZX_BUILTIN_BOOLEAN &&
                !strcmp(resolved->name, "Boolean")) ||
@@ -195,6 +221,10 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     m->iterators |= ITERATOR_METHODS;
   } else if (resolved && resolved->builtin == FRONTEND_ASYNC_DISPOSABLE_STACK) {
     m->needs_javascript_promise = m->needs_javascript_async_disposable = 1;
+  } else if (resolved && resolved->builtin == FRONTEND_REGEXP) {
+    m->needs_javascript_regexp |= getenv("ZIRAN_REGEXP_MODULE") != NULL;
+    m->changes_regexp |=
+        !parent || parent->kind != N_CALL || !(parent->flags & F_CONSTRUCT);
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Date")) {
     m->needs_javascript_date |=
         !parent || parent->kind != N_GET || strcmp(parent->text, "now");
@@ -251,7 +281,8 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
        strcmp(key, "console") && strcmp(key, "Reflect") && strcmp(key, "Proxy") &&
        strcmp(key, "Promise") && strcmp(key, "DisposableStack") &&
        strcmp(key, "AsyncDisposableStack") && strcmp(key, "Iterator") &&
-       strcmp(key, "Date") && strcmp(key, "Temporal") && strcmp(key, "Intl"))) {
+       strcmp(key, "Date") && strcmp(key, "Temporal") && strcmp(key, "Intl") &&
+       strcmp(key, "RegExp"))) {
     return 0;
   }
   n->kind = N_NAME;
@@ -1534,6 +1565,40 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
   bind_reference(f, m, scope, n, NULL, NULL);
 }
 
+/* Whether N may lead to a RegExp method being replaced: a write to a member of
+ * its name, that name as a text, or a way to the prototype. */
+static int changes_regexp(Node *n) {
+  static const char *const names[] = {"exec", "test", "match", "search", "flags"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if ((n->kind == N_STRING && !strcmp(n->text, names[i])) ||
+        (n->kind == N_BINARY && parse_assignment_operator(n->text) &&
+         literal_member(n->a, names[i]))) {
+      return 1;
+    }
+  }
+  static const char *const ways[] = {"constructor",      "__proto__", "defineProperty",
+                                     "defineProperties", "assign",    "setPrototypeOf"};
+  for (size_t i = 0; i < sizeof ways / sizeof *ways; i++) {
+    if (literal_member(n, ways[i])) {
+      return 1;
+    }
+  }
+  return n->kind == N_GET && n->a->kind == N_NAME && !strcmp(n->a->text, "Symbol") &&
+         (literal_member(n, "match") || literal_member(n, "search"));
+}
+
+/* Whether N may give lastIndex something else than a count. */
+static int changes_last_index(Node *n) {
+  static const char name[] = "lastIndex";
+  if (n->kind == N_BINARY && parse_assignment_operator(n->text) &&
+      literal_member(n->a, name)) {
+    return strcmp(n->text, "=") || n->b->kind != N_NUMBER || n->b->number < 0 ||
+           n->b->number != floor(n->b->number);
+  }
+  return ((n->kind == N_POSTFIX || n->kind == N_UNARY) && literal_member(n->a, name)) ||
+         (n->kind == N_STRING && !strcmp(n->text, name));
+}
+
 /* Carry the immediate member and call only along the receiver/callee edge.
  * Arguments, index expressions and other children are independent uses. */
 static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
@@ -1553,9 +1618,15 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   if (uses_promises(n)) {
     m->needs_javascript_promise = 1;
   }
+  m->needs_javascript_regexp |= n->kind == N_REGEXP && getenv("ZIRAN_REGEXP_MODULE");
+  m->changes_regexp |= changes_regexp(n);
+  m->changes_last_index |= changes_last_index(n);
   note_iterators(m, n);
   m->needs_javascript_collections |= names_collection_method(n);
-  m->needs_javascript_methods |= converts_operand(m, n);
+  unsigned kinds = converts_operand(m, n);
+  m->needs_javascript_methods |= kinds & ~(unsigned)PATTERN_OPERANDS;
+  m->needs_javascript_regexp |=
+      (kinds & PATTERN_OPERANDS) && getenv("ZIRAN_REGEXP_MODULE");
   if (names_view(n)) {
     m->needs_javascript_methods |= 1u << SOURCE_VIEW_METHOD;
     f->names_views = 1;
@@ -1785,6 +1856,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     }
     n->symbol = frontend_find(scope, n->text, 0);
     require_namespace(m, n->symbol, parent, outer);
+    note_prototype_escape(m, n, parent);
     if (n->symbol && n->symbol->declaration && n->symbol->declaration->kind == N_GET &&
         (n->symbol->declaration->flags & F_NAMESPACE)) {
       Node *receiver = n->symbol->declaration->a;

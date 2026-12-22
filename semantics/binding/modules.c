@@ -1741,7 +1741,8 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   int template_object =
       ends(path, ".py") &&
       (dependency == &m->javascript_object || dependency == &m->javascript_reflect ||
-       dependency == &m->javascript_promise || dependency == &m->javascript_primitive ||
+       dependency == &m->javascript_regexp || dependency == &m->javascript_promise ||
+       dependency == &m->javascript_primitive ||
        dependency == &m->javascript_function ||
        dependency == &m->javascript_object_prototype);
   int explicit_json =
@@ -2336,12 +2337,13 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_promise,
                                  "javascript/promise");
     }
-    /* Only JavaScript and TypeScript reach these prototypes: Python and Java
-     * values have their own methods and conversions. Python's own runtime is
-     * written in JavaScript and calls and binds functions. */
+    /* Only JavaScript and TypeScript reach Object.prototype and
+     * Function.prototype: Python and Java values have their own methods and
+     * conversions, and Python's own runtime calls functions directly. That
+     * runtime does use the methods of big integers, which lowering keeps only
+     * where a site may reach them. */
     int prototypes = ecmascript_source(m);
-    int python = ends(m->source.path, ".py");
-    if (m->needs_javascript_primitive && (prototypes || python)) {
+    if (m->needs_javascript_primitive) {
       require_javascript_library(f, m, builtins, &m->javascript_primitive,
                                  "javascript/primitive");
     }
@@ -2351,7 +2353,7 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_object_prototype,
                                  "javascript/object-prototype");
     }
-    if (m->needs_javascript_function && (prototypes || python)) {
+    if (m->needs_javascript_function && prototypes) {
       require_javascript_library(f, m, builtins, &m->javascript_function,
                                  "javascript/function");
     }
@@ -2384,6 +2386,10 @@ imports:
     if (m->needs_javascript_async_disposable) {
       require_javascript_library(f, m, builtins, &m->javascript_async_disposable,
                                  "javascript/async-disposable");
+    }
+    if (m->needs_javascript_regexp) {
+      require_javascript_library(f, m, builtins, &m->javascript_regexp,
+                                 "javascript/regexp");
     }
     if (m->needs_javascript_date) {
       require_javascript_library(f, m, builtins, &m->javascript_date,
@@ -2727,7 +2733,7 @@ static Scope *core(Frontend *f) {
                {"decodeURIComponent", ZX_BUILTIN_DECODE_COMPONENT},
                {"parseFloat", ZX_BUILTIN_PARSE_FLOAT},
                {"parseInt", ZX_BUILTIN_PARSE_INT},
-               {"RegExp", ZX_BUILTIN_REGEXP},
+               {"RegExp", FRONTEND_REGEXP},
                {"DisposableStack", FRONTEND_DISPOSABLE_STACK},
                {"AsyncDisposableStack", FRONTEND_ASYNC_DISPOSABLE_STACK},
                {"Atomics", -2},
