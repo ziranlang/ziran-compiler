@@ -1034,7 +1034,7 @@ static uint32_t require_value(Emit *e, LuaNode *n, int discarded) {
 }
 
 /* Frontend proofs, not guesses from initializers or current register contents.
-   A private numeric chunk preserves Number through every assignment. Otherwise
+   A private scalar chunk proves numeric bindings preserve Number. Otherwise
    loop bindings qualify only when their whole body leaves them alone.
    Captured bindings remain cells and never acquire this proof. */
 static int numeric_expression(Emit *e, const LuaNode *n) {
