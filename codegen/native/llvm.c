@@ -65,7 +65,7 @@ typedef struct {
   struct StorageTargets *storage;
   FILE *unit_bindings;
   int leaf;
-  int wide; /* Some register or constant number needs more than 16 bits. */
+  int narrow; /* Every register and constant number fits 16 bits. */
 } NativeCalls;
 
 /* The binding unit owns image-wide indices. ThinLTO folds these constants
@@ -193,9 +193,11 @@ static uint32_t operands(Emitter *e, const ZxInstruction *op) {
   return pooled(&e->operands, e, op);
 }
 
-/* Generated helpers read register and constant numbers in half the space. */
+/* Generated helpers read register and constant numbers in half the space when
+ * all fit. declarations() writes these helpers and must get the calls that the
+ * bodies use, or both would disagree about the width. */
 static int narrow_indices(const NativeCalls *calls) {
-  return calls && calls->program && !calls->wide;
+  return calls && calls->narrow;
 }
 
 static const char *index_type(const NativeCalls *calls) {
@@ -3001,14 +3003,15 @@ static uint32_t slot_writer(const ZxProgram *p, uint32_t module) {
 static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selected,
                                 const unsigned char *typed) {
   NativeCalls calls = {.program = p, .selected = selected, .typed = typed};
-  calls.wide = p->string_count > UINT16_MAX || p->module_count > UINT16_MAX;
+  int wide = p->string_count > UINT16_MAX || p->module_count > UINT16_MAX;
   for (uint32_t m = 0; m < p->module_count; m++) {
-    calls.wide |= p->modules[m].slots > UINT16_MAX;
+    wide |= p->modules[m].slots > UINT16_MAX;
   }
   for (uint32_t i = 0; i < p->function_count; i++) {
-    calls.wide |= p->functions[i].registers > UINT16_MAX;
-    calls.wide |= p->functions[i].captures > UINT16_MAX;
+    wide |= p->functions[i].registers > UINT16_MAX;
+    wide |= p->functions[i].captures > UINT16_MAX;
   }
+  calls.narrow = !wide;
   calls.bindings = calloc(p->module_count, sizeof *calls.bindings);
   calls.scalar = calloc(p->function_count, 1);
   calls.number_result = calloc(p->function_count, 1);
@@ -5679,7 +5682,7 @@ void compiler_llvm_guest(FILE *out, const ZxFunction *functions,
     zx_error("out of memory");
   }
   fputs("%Value = type {i32, double}\n", out);
-  declarations(out, NULL);
+  declarations(out, &calls);
   for (uint32_t i = 0; i < count; i++) {
     calls.scalar[i] = scalar_function(functions + i);
     calls.number_result[i] = calls.scalar[i] && number_result(functions + i);
@@ -5742,9 +5745,9 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
     }
   }
   native_feature_comments(out, p);
-  declarations(out, NULL);
   unsigned char *typed = typed_functions(p, selected);
   NativeCalls calls = native_calls(p, selected, typed);
+  declarations(out, &calls);
   StorageTargets storage = {0};
   calls.storage = &storage;
   for (uint32_t i = 0; i < p->function_count; i++) {
