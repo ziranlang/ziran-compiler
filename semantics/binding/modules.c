@@ -799,14 +799,41 @@ static uint32_t binary_string_ref(void *ctx, uint32_t index) {
 /* A module of another package can stand twice in the table: from an image read
    before its source was loaded and from one read after. Both end up bound to
    that source, so its identity counts here, not its number. */
-static int same_operands(const ZxProgram *p, const ZxInstruction *a,
-                         const ZxInstruction *b) {
+/* Whether function A of P and function B of the image Q are the same one in two
+ * copies of a library that every image keeps for itself (binary_module_id). */
+static int same_library_function(const ZxProgram *p, uint32_t a, const ZxProgram *q,
+                                 uint32_t b, const uint32_t *strings) {
+  const ZxFunction *first = &p->functions[a], *second = &q->functions[b];
+  const ZxHeap *owner = p->strings[p->modules[first->module].id].heap;
+  const ZxHeap *other = q->strings[q->modules[second->module].id].heap;
+  if (first->name != strings[second->name] || first->arity != second->arity ||
+      first->length != second->length) {
+    return 0;
+  }
+  for (size_t i = 0;; i++) {
+    int end = i == owner->length || owner->text[i] == '?';
+    if (end || i == other->length || other->text[i] == '?') {
+      return end && (i == other->length || other->text[i] == '?');
+    }
+    if (owner->text[i] != other->text[i]) {
+      return 0;
+    }
+  }
+}
+
+/* Compares A of P with B, which came from RAW in the image Q. */
+static int same_operands(const ZxProgram *p, ZxInstruction *a, const ZxInstruction *b,
+                         const ZxProgram *q, const ZxInstruction *raw,
+                         const uint32_t *strings) {
   uint32_t module = a->op == ZX_OP_GLOBAL_GET   ? 1
                     : a->op == ZX_OP_GLOBAL_SET ? 0
                                                 : a->count;
+  const uint32_t *function = zx_function_operand(a->op, a->args, a->count);
   for (uint32_t i = 0; i < a->count; i++) {
     if (a->args[i] != b->args[i] &&
-        (i != module || p->modules[a->args[i]].id != p->modules[b->args[i]].id)) {
+        (i != module || p->modules[a->args[i]].id != p->modules[b->args[i]].id) &&
+        (function != a->args + i ||
+         !same_library_function(p, *function, q, raw->args[i], strings))) {
       return 0;
     }
   }
@@ -1063,7 +1090,7 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
                                      &q->resources[b->args[1] - rb])) {
             binary_conflict(f, m, value.module, "resource contents");
           }
-        } else if (!same_operands(p, a, b)) {
+        } else if (!same_operands(p, a, b, q, &q->functions[i].code[j], strings)) {
           binary_conflict(f, m, value.module, "instruction operands");
         }
         free(b->args);
