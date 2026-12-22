@@ -210,11 +210,18 @@ static int method_receiver(Type *method) {
   return method->receiver || method->implicit_receiver || method->kind == TYPE_ANY;
 }
 
+static Symbol *namespace_export(Node *);
+
 /* A dynamic JavaScript property can be a host method or a function using
- * `this`, even when its inferred type has no receiver. Evaluate the object
- * and key once, then the arguments, keeping `this` out of the argument list. */
+ * `this`, even when its inferred type has no receiver. A declared type does not
+ * tell either whether the function behind it uses `this`; only an export of a
+ * module never does. Evaluate the object and key once, then the arguments,
+ * keeping `this` out of the argument list. */
 static int needs_receiver(Function *f, Node *call) {
   if (frontend_javascript(f->module)) {
+    return 1;
+  }
+  if (call->a->kind != N_GET || !namespace_export(call->a)) {
     return 1;
   }
   Type *method = frontend_infer(f->frontend, call->scope, call->a);
@@ -456,7 +463,77 @@ static uint32_t member_read(Function *f, Node *member, uint32_t receiver) {
   return constructor_value(f, member->symbol, declared_read(f, member, value));
 }
 
+/* Whether evaluating N leaves every method where it is, so that the method can
+ * be read after it. */
+static int keeps_methods(Node *n) {
+  if (!n) {
+    return 1;
+  }
+  switch (n->kind) {
+  case N_NAME:
+  case N_NUMBER:
+  case N_STRING:
+  case N_BOOL:
+  case N_NULL:
+  case N_UNDEFINED:
+    return 1;
+  case N_FUNCTION:
+    return !(n->flags & F_CLASS);
+  case N_CAST:
+  case N_NON_NULL:
+    return keeps_methods(n->a);
+  case N_GET:
+    return !n->c && !private_lookup(n) && keeps_methods(n->a);
+  case N_UNARY:
+    return n->text[0] != '[' && strcmp(n->text, "++") && strcmp(n->text, "--") &&
+           strcmp(n->text, "delete") && keeps_methods(n->a);
+  case N_BINARY:
+    return !parse_assignment_operator(n->text) && keeps_methods(n->a) &&
+           keeps_methods(n->b);
+  case N_CONDITIONAL:
+    return keeps_methods(n->a) && keeps_methods(n->b) && keeps_methods(n->c);
+  case N_ARRAY:
+    for (Node *item = n->items; item; item = item->next) {
+      if ((item->flags & F_SPREAD) || !keeps_methods(item)) {
+        return 0;
+      }
+    }
+    return 1;
+  }
+  return 0;
+}
+
+/* One instruction reads and calls an ordinary method of a typed module. The
+ * tables of a Lua library have their own way to read a member, and toString in
+ * that instruction gives the text of any value. */
+static int plain_method(Function *f, Node *call, Chain *chain) {
+  if (frontend_javascript(f->module) || f->lua_library || call->a->kind != N_GET ||
+      call->a->c || private_lookup(call->a) || !strcmp(call->a->text, "toString") ||
+      (chain && (call->flags & F_OPTIONAL))) {
+    return 0;
+  }
+  for (Node *a = call->items; a; a = a->next) {
+    if ((a->flags & F_SPREAD) || !keeps_methods(a)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static uint32_t call_member(Function *f, Node *call, uint32_t receiver, Chain *chain) {
+  if (plain_method(f, call, chain)) {
+    note_member(f, call->a);
+    note_prototype_read(f, call->a);
+    Words args = {0};
+    push(&args, receiver);
+    push(&args, frontend_name(f->frontend, call->a->text));
+    for (Node *a = call->items; a; a = a->next) {
+      push(&args, expression(f, a));
+    }
+    uint32_t result = temporary(f, ZX_OP_METHOD, args.data, args.count);
+    free(args.data);
+    return result;
+  }
   uint32_t target = member_read(f, call->a, receiver);
   if (chain && (call->flags & F_OPTIONAL)) {
     chain_guard(f, target, chain);
@@ -2657,29 +2734,32 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
  * constructors. JavaScript calls a constructor it imports from typed source,
  * by name or through the module namespace, the same way. */
 static int typed_import(Node *callee) {
-  Node *owner = callee->kind == N_GET ? callee->a : callee;
-  if (owner->kind != N_NAME || !owner->symbol) {
-    return 0;
+  Symbol *symbol = callee->kind == N_GET ? namespace_export(callee)
+                   : callee->kind == N_NAME && callee->symbol
+                       ? frontend_resolve(callee->symbol)
+                       : NULL;
+  return symbol && symbol->module &&
+         !frontend_javascript_source(&symbol->module->source);
+}
+
+/* A namespace import is an object of aliases for the module's exports. */
+static Symbol *namespace_export(Node *member) {
+  if (member->a->kind != N_NAME || !member->a->symbol) {
+    return NULL;
   }
-  Symbol *symbol = frontend_resolve(owner->symbol);
-  if (callee->kind == N_GET) {
-    /* A namespace import is an object of aliases for the module's exports. */
-    Node *exports = symbol->declaration ? symbol->declaration->b : NULL;
-    symbol = NULL;
-    if (exports && exports->kind == N_OBJECT) {
-      for (Node *member = exports->items; member && !symbol; member = member->next) {
-        if (member->kind == N_PROPERTY && member->a && member->a->kind == N_NAME &&
-            member->a->symbol && !strncmp(member->a->text, "[[Namespace", 11) &&
-            !strcmp(member->text, callee->text)) {
-          symbol = frontend_resolve(member->a->symbol);
-        }
-      }
-    }
-    if (!symbol) {
-      return 0;
+  Symbol *symbol = frontend_resolve(member->a->symbol);
+  Node *exports = symbol->declaration ? symbol->declaration->b : NULL;
+  if (!exports || exports->kind != N_OBJECT) {
+    return NULL;
+  }
+  for (Node *item = exports->items; item; item = item->next) {
+    if (item->kind == N_PROPERTY && item->a && item->a->kind == N_NAME &&
+        item->a->symbol && !strncmp(item->a->text, "[[Namespace", 11) &&
+        !strcmp(item->text, member->text)) {
+      return frontend_resolve(item->a->symbol);
     }
   }
-  return symbol->module && !frontend_javascript_source(&symbol->module->source);
+  return NULL;
 }
 
 static Reference reference(Function *f, Node *n) {

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- A method that uses `this` works when it is called through an interface, an object type or a ref. Method calls through `any` take half the time.
 - Programs that call typed array methods from several files build again.
 - A small change to an app no longer makes the linker optimize a hundred unchanged modules again.
 - `structuredClone` works in every program, native ones included, and keeps the type of its value.
