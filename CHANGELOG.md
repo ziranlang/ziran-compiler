@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Native Windows programs and ahead-of-time libraries no longer crash on imported constants and captured variables.
 - C calls to small number functions are up to five times faster in native code, calls through function pointers four times and `qsort` five times; errors name the function that failed.
 - Python programs with lists, classes or text methods start again.
 - Phone apps are smaller: native code calls predicted functions through one shared helper, drops register copies nothing reads, carries no unwind tables, leaves module start-up to the interpreter and keeps register and constant numbers in 16 bits.
