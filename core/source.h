@@ -590,6 +590,7 @@ struct Frontend {
   /* The rules for operators on anything but two numbers or two strings, linked
    * after checking when some operand can need them. */
   SourceModule *operand_rules, *operator_rules;
+  SourceModule *value_parents, *promise_library; /* They make parents by kind. */
   int operator_rules_scheduled;
   int changes_math; /* The program may replace a function of Math. */
 

@@ -2939,6 +2939,28 @@ static void link_operator_rules(Frontend *f) {
   }
 }
 
+/* The maker of the parents that ECMAScript's plain values share, where the program has
+ * code of that language. */
+static void link_value_parents(Frontend *f) {
+  static const char library[] = "/modules/javascript/";
+  const char *root =
+      f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
+  int needed = 0;
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    const char *at = strstr(m->path, library);
+    needed |= m->tree != NULL || at != NULL;
+    if (at && !strcmp(at + sizeof library - 1, "promise.c")) {
+      f->promise_library = m;
+    }
+  }
+  if (!needed || !root || !*root || f->package_entry) {
+    return;
+  }
+  char *path = source_alloc(&f->arena, strlen(root) + 64);
+  sprintf(path, "%s%sparents.c", root, library);
+  f->value_parents = load_module(f, path, f->builtins, 1, NULL);
+}
+
 void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler_root,
                      FILE *bindings, SourceOverlay *overlays, int external_packages,
                      PythonScript *script) {
@@ -2982,6 +3004,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   }
   source_finish_diagnostics(&f.arena);
   link_operator_rules(&f);
+  link_value_parents(&f);
   /* Reserve C function IDs before lowering any translation unit. Then publish
    * each module's exports in dependency order, including C importing TS/Lua. */
   for (SourceModule *m = f.modules; m; m = m->next) {

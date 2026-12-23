@@ -5,6 +5,7 @@
 #include "../core/regexp.h"
 #include "../driver/packages/packages.h"
 #include "../semantics/types/type_records.h"
+#include "../frontends/c99/c99.h"
 #include "../frontends/lua/lua.h"
 #include "parents.h"
 #include "../../zx/ops01.h"
@@ -120,6 +121,7 @@ typedef struct {
   unsigned regexp_parts;
   uint32_t own_list; /* The method list of a library's image; 0 without one. */
   unsigned char listed[SOURCE_TABLE_FILL]; /* By core number. */
+  unsigned char parents[128];              /* Kinds of values whose parent is needed. */
 } Link;
 
 /* Images carry no source-language types. A package stub matches its source
@@ -611,6 +613,8 @@ static void regexp_demands(Link *link, int library) {
   }
 }
 
+#include "value_parents.h"
+
 /* Retain all initializers with effects. A pure declaration contributes its
  * references only after some live code (or the public ABI) reads its slot. */
 static void trace(Link *link, int library) {
@@ -696,6 +700,9 @@ static void trace(Link *link, int library) {
           trace_op(link, fn->module, fn->code[j]);
         }
       }
+    }
+    if (!pending && cursor == link->end && !library) {
+      demand_parents(link);
     }
   } while (pending || cursor < link->end);
 }
@@ -1157,6 +1164,10 @@ static const uint32_t *initialization_order(const Link *link) {
                        .visited = source_alloc(arena, count)};
   if (link->own_list) {
     order_target(link, &order, link->own_list);
+  }
+  /* Start code of any module can need a parent. */
+  if (link->frontend->value_parents) {
+    order_target(link, &order, (uint32_t)link->frontend->value_parents->index);
   }
   for (uint32_t i = 0; i < count; i++) {
     if (link->modules[i].target_slots) {
@@ -1744,5 +1755,6 @@ void frontend_link(Frontend *f, int flags) {
     private_records(&link, 1);
     trace(&link, library && !external);
   }
+  write_parents(&link);
   compact(&link, library && !external);
 }
