@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- An element that `document.getElementById` or `querySelector` finds has all members in TypeScript, such as `classList`.
 - TypeScript keeps declared literal types where `tsc` does: `let mode = settings.mode` stays `"on" | "off"`, while a written `"on"` becomes any string. Properties narrow by comparison, and `useState(PAGE)` holds any number.
 - `new Map` and `new Set` take conditional and missing entries, read-only targets, pairs and functions typed by their context, and generic functions can return them.
 - A function with thousands of `return`s is checked in under a second; before, time doubled with each `if` that returned.

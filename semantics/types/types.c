@@ -4858,6 +4858,9 @@ Type *frontend_dom_element(Frontend *f, const char *name) {
     property(f, element, "open", frontend_primitive(f, ZX_BOOLEAN), 0);
     property(f, element, "name", frontend_primitive(f, ZX_STRING), 0);
   }
+  /* The host answers for all other members, such as classList. */
+  record_keys(f, element, frontend_primitive(f, ZX_STRING),
+              frontend_primitive(f, TYPE_ANY));
   return element;
 }
 
