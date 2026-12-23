@@ -118,6 +118,7 @@ static void note_prototype_escape(SourceModule *m, Node *n, Node *parent, Node *
   m->escapes_symbol |= symbol;
   m->escapes_big |= !strcmp(s->name, "BigInt");
   m->escapes_object_statics |= object;
+  m->escapes_object |= object;
 }
 
 static unsigned object_part(const char *name) {
@@ -2046,6 +2047,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
             !(owner->owner->flags & F_ARROW)) {
           n->symbol = frontend_declare(f, owner, "arguments", owner->owner, 0);
           n->symbol->type = frontend_arguments(f);
+          m->needs_javascript_arguments = 1;
           break;
         }
       }

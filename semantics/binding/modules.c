@@ -2562,10 +2562,10 @@ imports:
           } else {
             dependency->linked_target = 1;
           }
-        } else if (runtime && values && dependency->tree &&
-                   (frontend_javascript(m) == frontend_javascript(dependency))) {
+        } else if (runtime && values && dependency->tree) {
           *tail = source_alloc(&f->arena, sizeof **tail);
           (*tail)->target = dependency;
+          (*tail)->mixed = frontend_javascript(m) != frontend_javascript(dependency);
           tail = &(*tail)->next;
         }
         if (dependency->c99 && !m->next && m->tree && values) {
@@ -2713,7 +2713,7 @@ imports:
     if (m->needs_javascript_object & OBJECT_ACCESSORS) {
       m->needs_javascript_object |= m->needs_javascript_object >> OBJECT_NAMED;
     }
-    if (m->escapes_object_statics) {
+    if (m->escapes_object) {
       m->needs_javascript_object = OBJECT_ALL;
     }
     m->needs_javascript_object &= OBJECT_ALL;
@@ -2773,6 +2773,10 @@ imports:
         !ends(m->source.path, ".java")) {
       require_javascript_library(f, m, builtins, &m->javascript_collections,
                                  "javascript/collections");
+    }
+    if (m->needs_javascript_arguments) {
+      require_javascript_library(f, m, builtins, &m->javascript_arguments,
+                                 "javascript/arguments");
     }
     if (m->needs_javascript_tables && !ends(m->source.path, ".py") &&
         !ends(m->source.path, ".java")) {
@@ -2854,6 +2858,9 @@ static void javascript_cycles(SourceModule *m, SourceModule **stack, unsigned *v
   m->stack_next = *stack;
   *stack = m;
   for (ModuleImport *edge = m->imports; edge; edge = edge->next) {
+    if (edge->mixed) {
+      continue;
+    }
     SourceModule *dep = edge->target;
     unsigned low = dep->visit;
     if (!low) {
@@ -2888,6 +2895,37 @@ static void javascript_cycles(SourceModule *m, SourceModule **stack, unsigned *v
   }
 }
 
+static int awaits(const Node *n) {
+  if (!n || n->kind == N_FUNCTION) {
+    return 0;
+  }
+  if (n->kind == N_AWAIT || (n->kind == N_FOR_OF && (n->flags & F_ASYNC)) ||
+      awaits(n->a) || awaits(n->b) || awaits(n->c) || awaits(n->d)) {
+    return 1;
+  }
+  for (const Node *item = n->items; item; item = item->next) {
+    if (awaits(item)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* A module with a top-level await makes the ones that import it wait too. */
+static void mark_waiting(Frontend *f) {
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    m->waits = !m->script && m->index >= 0 && m->tree && awaits(m->tree);
+  }
+  for (int again = 1; again;) {
+    again = 0;
+    for (SourceModule *m = f->modules; m; m = m->next) {
+      for (ModuleImport *e = m->imports; !m->script && !m->waits && e; e = e->next) {
+        again |= m->waits = e->target->waits;
+      }
+    }
+  }
+}
+
 static void mark_evaluation(SourceModule *module, int eager) {
   if (module->eager || (!eager && module->deferred)) {
     return;
@@ -2895,12 +2933,17 @@ static void mark_evaluation(SourceModule *module, int eager) {
   module->eager = eager;
   module->deferred = !eager;
   for (ModuleImport *edge = module->imports; edge; edge = edge->next) {
-    mark_evaluation(edge->target, eager);
+    if (!edge->mixed || edge->target->waits) {
+      mark_evaluation(edge->target, eager);
+    }
   }
 }
 
 static void link_javascript(Frontend *f) {
-  mark_evaluation(f->entry, 1);
+  mark_waiting(f);
+  /* A waiting entry and what it imports run when the program starts, in the order of
+   * the imports, and not with the initializers. */
+  mark_evaluation(f->entry, !f->entry->waits);
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (m->dynamic_target) {
       m->namespace_slot = f->runtime->program.modules[m->index].slots++;
@@ -3518,6 +3561,10 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   type_records_finish(records);
   if (p->entry >= 0 && p->view >= 0) {
     source_error(&f.entry->source, 0, "choose a main function or a view, not both");
+  }
+  if (f.entry->start_slot) {
+    /* It ends with the main function, or gives the view. */
+    *(p->view >= 0 ? &p->view : &p->entry) = (int)f.entry->start_slot - 1;
   }
   type_records_compact(p, types, type_count, bindings && f.entry->c99);
   frontend_link(&f, flags);

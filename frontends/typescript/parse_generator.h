@@ -1337,15 +1337,6 @@ static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
   return gen_state(g, n, flow.handler);
 }
 
-static Node *gen_binding(Generator *g, const char *name, Node *value) {
-  Node *n = gen_node(g, N_VARIABLES, NULL);
-  n->items = gen_node(g, N_BIND, NULL);
-  n->items->a = gen_name(g, name);
-  n->items->b = value;
-  n->items->annotation = gen_node(g, N_TYPE_NAME, "any");
-  return n;
-}
-
 static Node *gen_arrow(Generator *g, Node *body) {
   Node *fn = gen_node(g, N_FUNCTION, NULL);
   fn->flags = F_ARROW;

@@ -674,6 +674,12 @@ static void trace(Link *link, int library) {
         m->slots[p->modules[i].exports[j].slot] = 1;
         m->dirty = 1;
       }
+      /* The entry is no export when the program starts by waiting for a module. */
+      int32_t start = p->entry >= 0 ? p->entry : p->view;
+      if (i == p->root && start >= 0) {
+        m->slots[start] = 1;
+        m->dirty = 1;
+      }
     }
   }
   uint32_t cursor = 0;

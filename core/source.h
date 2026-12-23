@@ -398,6 +398,7 @@ enum ScriptEntry { SCRIPT_DEPENDENCY, SCRIPT_IMPORT, SCRIPT_HANDLER, SCRIPT_TAG 
 
 typedef struct ModuleImport {
   SourceModule *target;
+  int mixed; /* One of the two is JavaScript and the other is not. */
   struct ModuleImport *next;
 } ModuleImport;
 
@@ -507,12 +508,14 @@ struct SourceModule {
   int escapes_symbol;               /* The Symbol function as a value. */
   int escapes_big;                  /* The BigInt function is used as a value. */
   int escapes_object_statics;       /* Object's static methods are read at run time. */
+  int escapes_object;               /* Any of them, not only those named. */
   int reads_object_statics;         /* Object.name for a static method. */
   int lists_exports;                /* Its exports are being listed. */
   int needs_javascript_array_async; /* Array.fromAsync */
   int needs_javascript_disposable, needs_javascript_async_disposable;
   int needs_javascript_iterator;
   int needs_javascript_collections;
+  int needs_javascript_arguments; /* A function names its arguments. */
   int needs_javascript_tables; /* A Map or Set may be filled by the language's rules. */
   int changes_tables;          /* Code may change how one of those adds entries. */
   unsigned needs_javascript_methods; /* A bit for each kind of plain value. */
@@ -532,6 +535,8 @@ struct SourceModule {
   // installs that closure, so pages can share imports without starting each other.
   int script, classic, inline_script;
   int dynamic_target, linked_target, deferred, eager;
+  int waits;           /* It awaits at the top level, or imports a module that does. */
+  uint32_t start_slot; /* The function that runs a waiting entry, plus one. */
   uint32_t namespace_slot;
   enum ScriptEntry script_entry;
   uint32_t evaluator;
@@ -559,6 +564,7 @@ struct SourceModule {
   SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *javascript_iterator;
   SourceModule *javascript_collections;
+  SourceModule *javascript_arguments;
   SourceModule *javascript_tables;
   struct SourceMethodRange *table_fill; /* Start code that registers it. */
   SourceModule *javascript_methods[4];  /* By kind of plain value. */

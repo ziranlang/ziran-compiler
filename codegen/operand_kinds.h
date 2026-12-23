@@ -870,7 +870,7 @@ static void record_uses(KindScan *scan, Node *n, Node *parent, Node *outer,
                         Node *function) {
   if (n->kind == N_NAME) {
     Symbol *symbol = frontend_resolve(n->symbol);
-    if (!strcmp(n->text, "arguments")) {
+    if (n->text && !strcmp(n->text, "arguments")) {
       /* The arguments object can replace or change a parameter. */
       for (Node *p = function ? function->items : NULL; p; p = p->next) {
         if (p->a && p->a->kind == N_NAME) {
@@ -934,6 +934,52 @@ static void record_uses(KindScan *scan, Node *n, Node *parent, Node *outer,
   for (Node *item = n->items; item; item = item->next) {
     record_uses(scan, item, n, parent, function);
   }
+}
+
+/* Whether N is a function's arguments, or an argument by its number. */
+static int names_arguments(Node *n, Symbol *arguments) {
+  n = n->kind == N_INDEX || n->kind == N_GET ? n->a : n;
+  return n->kind == N_NAME && frontend_resolve(n->symbol) == arguments;
+}
+
+/* Whether a program can tell the arguments object from the list of arguments. It cannot
+ * when it only reads the length, one argument by its number, or all in turn. */
+static int needs_arguments_object(SourceModule *m, Node *n, Symbol *arguments) {
+  int changes =
+      n->kind == N_CALL || (n->kind == N_BINARY && parse_assignment_operator(n->text)) ||
+      n->kind == N_POSTFIX ||
+      (n->kind == N_UNARY && (!strcmp(n->text, "++") || !strcmp(n->text, "--") ||
+                              !strcmp(n->text, "delete")));
+  if (n->a && changes && names_arguments(n->a, arguments)) {
+    return 1; /* Also a call, which gives the object as its receiver. */
+  }
+  if (n->a && names_arguments(n, arguments) &&
+      (n->kind == N_GET ? n->text && !strcmp(n->text, "length")
+                        : n->kind == N_INDEX &&
+                              expression_kinds(m, n->b) == K_NUMBER)) {
+    return n->kind == N_INDEX && needs_arguments_object(m, n->b, arguments);
+  }
+  if (n->kind == N_NAME) {
+    return frontend_resolve(n->symbol) == arguments && !(n->flags & F_SPREAD);
+  }
+  for (Node *child = n->a; child; child = n->kind == N_JSX ? child->next : NULL) {
+    if (needs_arguments_object(m, child, arguments)) {
+      return 1;
+    }
+  }
+  Node *const rest[] = {n->b, n->c, n->d};
+  for (int i = 0; i < 3; i++) {
+    int in_turn = !i && n->kind == N_FOR_OF && rest[0] && rest[0]->kind == N_NAME;
+    if (rest[i] && !in_turn && needs_arguments_object(m, rest[i], arguments)) {
+      return 1;
+    }
+  }
+  for (Node *item = n->items; item; item = item->next) {
+    if (needs_arguments_object(m, item, arguments)) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 /* What one call gives a member. */

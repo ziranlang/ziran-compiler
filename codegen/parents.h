@@ -17,8 +17,6 @@ void parents_add(ZxProgram *, uint32_t kind, uint32_t initializer, uint32_t base
 /* Drops the entries of plain values, which came with imported images. The program names
  * those that its whole code needs. */
 void parents_forget_values(ZxProgram *);
-/* Whether FUNCTION makes a parent, which keeps it in the image. */
-int parents_initializer(const ZxProgram *, uint32_t function);
 /* Marks the texts the entries name in USED, by text number. */
 void parents_texts(const ZxProgram *, uint32_t *used);
 /* New function and text numbers; UINT32_MAX for a function that is gone, whose

@@ -102,15 +102,6 @@ void parents_forget_values(ZxProgram *p) {
   p->parent_count = kept;
 }
 
-int parents_initializer(const ZxProgram *p, uint32_t function) {
-  for (uint32_t i = 0; i < p->parent_count; i++) {
-    if (p->parents[i].initializer == function) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
 void parents_texts(const ZxProgram *p, uint32_t *used) {
   for (uint32_t i = 0; i < p->parent_count; i++) {
     for (uint32_t j = 0; j < p->parents[i].name_count; j++) {

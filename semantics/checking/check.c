@@ -698,6 +698,7 @@ void frontend_check(Frontend *f, SourceModule *module) {
       break;
     }
   }
+  check.in_async = 1; /* Every file is a module, which can wait. */
   /* Resolve forward references on demand. Eagerly walking the reverse
    * symbol list can report errors from later declarations before earlier ones. */
   check_prepare_flow(&check, module->tree);

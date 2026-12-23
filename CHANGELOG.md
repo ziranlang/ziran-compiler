@@ -3,7 +3,11 @@
 ## [Unreleased]
 - Python's `json` reads and writes as CPython's: `2.0` stays a float, large integers keep their digits, keys keep their order, and it has `load`, `dump`, `default=`, hooks and `JSONEncoder`. Generators have `send`, `throw` and `close`, and dictionary keys combine with any iterable by `&`, `|`, `-` and `^`.
 - An app that exports nothing takes its window from a C module it imports: beside `AppRegistry` that is `zx_view_AppRegistry`.
+- A program that reads one function of `Object` as a value gets only that one: `const f = Object.keys` adds 6 KB instead of 23.
+- `arguments` can be iterated and spread, and a function that only reads its length, its elements or all in turn gets a plain list instead of an object.
 - A missing attribute in Python raises `AttributeError` with CPython's text, on every kind of value. Classes can hold classes, a function is no instance of `type`, and builtins keep their `__name__` as values.
+- A file can `await` at its top level, in JavaScript and TypeScript. The files that import it wait, and a window opens when its view is there.
+- `const { a } = await import("./x.ts")` in TypeScript no longer stops the compiler.
 - Native loops leave out overflow checks where a comparison keeps a counter in range, and check indexes such as `y * width + x` once before they start: a matrix product takes 0.62 ms instead of 0.87, a sieve 2.7 instead of 3.5.
 - `export * from "./x.js"` works, with types and classes, and `export { Box } from` forwards the type of a class too.
 - `for await` in an async generator waits for its source; it read an async one without waiting and never ended.

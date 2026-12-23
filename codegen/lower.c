@@ -2929,6 +2929,17 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     allocate_pattern(&child, allocation->items->a, 0);
     statement(&child, allocation, 0);
   }
+  if (type->takes_arguments) {
+    Symbol *arguments = frontend_find(node->scope, "arguments", 0);
+    if (needs_arguments_object(f->module, node, arguments)) {
+      uint32_t list = TEMP(&child, LOCAL_GET, arity - 1);
+      EMIT(&child, LOCAL_SET, arity - 1,
+           TEMP(&child, CALL,
+                library_export(&child, f->module->javascript_arguments,
+                               "argumentsObject"),
+                list));
+    }
+  }
   size_t i = 0;
   for (Node *p = node->items; p; p = p->next, i++) {
     Type *parameter =
@@ -2981,7 +2992,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     }
   }
   if (type->takes_arguments || type->rest) {
-    output(&child)->parameters[arity - 1] = direct_rest ? ZX_ARRAY : ZX_OBJECT;
+    output(&child)->parameters[arity - 1] = ZX_ARRAY;
   }
   if (node->a->kind == N_BLOCK) {
     /* Allocate each hoisted cell before creating any nested closures. A
@@ -3583,7 +3594,7 @@ static uint32_t compiled_constructor(Function *f, Node *ctor) {
   fn->arity = 2;
   fn->parameters = resize(NULL, 2, 1);
   fn->parameters[0] = TYPE_UNKNOWN;
-  fn->parameters[1] = ZX_OBJECT;
+  fn->parameters[1] = ZX_ARRAY;
   uint32_t target = TEMP(&child, LOCAL_GET, 0);
   uint32_t args = TEMP(&child, LOCAL_GET, 1);
   uint32_t length = TEMP(&child, GET, args, string(&child, "length"));
@@ -4512,7 +4523,7 @@ static uint32_t expression_value(Function *f, Node *n) {
       if (target->deferred) {
         uint32_t evaluate = TEMP(f, GLOBAL_GET, module, target->evaluator);
         uint32_t completion = TEMP(f, CALL, evaluate);
-        if (frontend_javascript(target)) {
+        if (frontend_javascript(target) || target->waits) {
           TEMP(f, AWAIT, completion);
         }
       }
@@ -5960,7 +5971,7 @@ static void lower_script(Function *init, SourceModule *module) {
   }
   Function body;
   start(&body, frontend, module, NULL, "<script>", 0);
-  int async = module->deferred && frontend_javascript(module);
+  int async = module->deferred && (frontend_javascript(module) || module->waits);
   if (async && !module->cycle) {
     /* Publish this task before the first dependency or top-level await.
      * Concurrent imports share both the pending job and its eventual error. */
@@ -5973,17 +5984,25 @@ static void lower_script(Function *init, SourceModule *module) {
     uint32_t current = TEMP(&body, BUILTIN, ZX_BUILTIN_TASK_AWAITABLE);
     EMIT(&body, GLOBAL_SET, module->index, slot, TEMP(&body, CALL, current));
   }
+  /* What waits does not hold up the imports after it. */
+  Words waiting = {0};
   for (ModuleImport *edge = module->imports; edge; edge = edge->next) {
     SourceModule *dep = edge->target;
-    if (!dep->script && !dep->deferred) {
+    if ((!dep->script && !dep->deferred) || (edge->mixed && !dep->waits)) {
       continue;
     }
     uint32_t evaluate = TEMP(&body, GLOBAL_GET, dep->index, dep->evaluator);
     uint32_t completion = TEMP(&body, CALL, evaluate);
-    if (async) {
+    if (async && dep->waits) {
+      push(&waiting, completion);
+    } else if (async) {
       TEMP(&body, AWAIT, completion);
     }
   }
+  for (size_t i = 0; i < waiting.count; i++) {
+    TEMP(&body, AWAIT, waiting.data[i]);
+  }
+  free(waiting.data);
   if (module->classic) {
     block_declarations(&body, module->tree, 1);
   }
@@ -6320,6 +6339,41 @@ static uint32_t realm_start(Function *f, Node *n) {
   return result;
 }
 
+/* The start of a program whose entry waits: an async body that runs the module and then
+ * its main function, or gives its view. */
+static void waiting_entry(Function *init, SourceModule *module) {
+  Function body;
+  start(&body, init->frontend, module, NULL, "<start>", 0);
+  output(&body)->result = ZX_RESULT_ASYNC;
+  uint32_t evaluate = TEMP(&body, GLOBAL_GET, module->index, module->evaluator);
+  TEMP(&body, AWAIT, TEMP(&body, CALL, evaluate));
+  const char *const names[] = {"main", "zx_view", "default"};
+  uint32_t result = undefined(&body);
+  for (unsigned i = 0; i < 3; i++) {
+    Symbol *s = frontend_find(module->scope, names[i], 0);
+    if (!s || s->scope != module->scope || !(s->declaration->flags & F_EXPORT)) {
+      continue;
+    }
+    Type *t = frontend_symbol_type(init->frontend, s);
+    int function = t && t->kind == ZX_FUNCTION;
+    if (i == 2 && (!t || (t->kind != TYPE_ELEMENT &&
+                          (!function || t->arity || !t->result ||
+                           t->result->kind != TYPE_ELEMENT)))) {
+      break; /* An ordinary default export. */
+    }
+    result = read_symbol(&body, s, module->tree);
+    if (function) {
+      result = TEMP(&body, CALL, result);
+    }
+    break;
+  }
+  EMIT(&body, RETURN, result);
+  finish(&body);
+  uint32_t slot = init->frontend->runtime->program.modules[module->index].slots++;
+  EMIT(init, GLOBAL_SET, module->index, slot, TEMP(init, CLOSURE, body.index));
+  module->start_slot = slot + 1;
+}
+
 void frontend_lower(Frontend *frontend, SourceModule *module) {
   Function f;
   if (module->linked_target || module->script_entry || module->dynamic_target ||
@@ -6365,6 +6419,9 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->script || module->deferred) {
     lower_script(&f, module);
+    if (module->waits && module == frontend->entry) {
+      waiting_entry(&f, module);
+    }
   } else if (module->cycle) {
     // Standalone ZX executes initializers in image order. Instantiate every
     // function in the component before the first member's top-level code.
