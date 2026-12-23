@@ -691,8 +691,8 @@
     {"$defaultText",
      "function $defaultText(x) {\n"
      "  const type = $pythonType(x);\n"
-     "  return '<' + (type.__module__ ? type.__module__ + '.' : '') + "
-     "(type.__qualname__ ?? type.__name__) +\n"
+     "  return '<' + (type.__module__ && type.__module__ !== 'builtins' ? "
+     "type.__module__ + '.' : '') + (type.__qualname__ ?? type.__name__) +\n"
      "    ' object at 0x' + (140000000000000 + $id(x) * 16).toString(16) + '>';\n"
      "}\n"},
     {"$libraryClass",

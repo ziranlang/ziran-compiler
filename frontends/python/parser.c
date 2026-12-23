@@ -97,6 +97,8 @@ typedef struct Python {
   int uses_names;
   /* int, str, bytes, max ... get more than one value, or keywords, or could. */
   int converts;
+  /* Something reads where an error was raised. */
+  int names_traces;
   const char *outer_name;
   /* Nothing can read the annotations of functions, so they are left out. The names that
    * the program reads then tell which imported types it needs. */
@@ -419,6 +421,14 @@ static void mark(Python *p, Tree *n) {
   *pos = (SourcePosition){p->arena->positions, p->generated, p->source,
                           p->generated->length, n->offset};
   p->arena->positions = pos;
+}
+
+static unsigned line_at(const Source *source, size_t offset) {
+  unsigned line = 1;
+  for (size_t i = 0; i < offset && i < source->length; i++) {
+    line += source->text[i] == '\n';
+  }
+  return line;
 }
 
 static Binding *lookup(ScopePy *scope, const char *name) {
@@ -796,11 +806,25 @@ static const char *const *library_exports(const char *module) {
                                              "no_type_check",
                                              "no_type_check_decorator",
                                              NULL};
-  static const char *const types_names[] = {
-      "SimpleNamespace", "MappingProxyType", "GenericAlias",        "UnionType",
-      "NoneType",        "EllipsisType",     "NotImplementedType",  "FunctionType",
-      "LambdaType",      "MethodType",       "BuiltinFunctionType", "BuiltinMethodType",
-      "GeneratorType",   "ModuleType",       "new_class",           NULL};
+  static const char *const types_names[] = {"SimpleNamespace",
+                                            "MappingProxyType",
+                                            "GenericAlias",
+                                            "UnionType",
+                                            "NoneType",
+                                            "EllipsisType",
+                                            "NotImplementedType",
+                                            "FunctionType",
+                                            "LambdaType",
+                                            "MethodType",
+                                            "BuiltinFunctionType",
+                                            "BuiltinMethodType",
+                                            "GeneratorType",
+                                            "ModuleType",
+                                            "new_class",
+                                            "CodeType",
+                                            "FrameType",
+                                            "TracebackType",
+                                            NULL};
   static const char *const dataclasses_names[] = {
       "dataclass",    "field",   "Field",          "FrozenInstanceError",
       "InitVar",      "KW_ONLY", "MISSING",        "fields",
@@ -902,6 +926,7 @@ static const char *const *library_exports(const char *module) {
                                           "__stdout__",
                                           "argv",
                                           "byteorder",
+                                          "_getframe",
                                           "exc_info",
                                           "exception",
                                           "executable",
@@ -1647,6 +1672,9 @@ static void collect_globals(Python *p, Tree *n) {
     read = quoted_name;
   }
   if (*read && !strchr(read, ' ')) {
+    p->names_traces |= listed(" __traceback__ with_traceback tb_next tb_lineno "
+                              "tb_frame exc_info _getframe ",
+                              read);
     p->uses_percent |= !strcmp(read, "__mod__") || !strcmp(read, "__rmod__");
     p->names_operators |=
         listed(OPERATOR_METHODS, read) &&
@@ -2661,8 +2689,11 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
       !generator && range_call(p, outer) ? range_arity(field(outer, "args")) : 0;
   unsigned outer_id = bounds ? ++p->serial : 0;
   int waits = !generator && suspends(p, n);
+  /* A traceback names a generator, also where its consumer runs it in place. */
+  int named = consumer && !waits && p->names_traces;
   emit(p, generator ? "$generatorTypes.mark((function*("
           : waits   ? "(await (async("
+          : named   ? "(function genexpr("
                     : "((");
   if (bounds) {
     for (int i = 0; i < bounds; i++) {
@@ -2671,7 +2702,7 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
   } else {
     emit(p, "$outer");
   }
-  emit(p, generator ? "){" : ")=>{let $out=");
+  emit(p, generator ? "){" : named ? "){let $out=" : ")=>{let $out=");
   if (!generator) {
     emit(p, "%s;",
          consumer ? consumer->initial
@@ -3455,7 +3486,12 @@ static void define(Python *p, Tree *n, int method) {
     emit(p, "(($fn,$annotations)=>{$fn.__annotations__=$annotations;return $fn;})(");
   }
   if (generator && !async) {
-    emit(p, "(($gen)=>(...$params)=>$generatorTypes.mark($gen(...$params)))(");
+    emit(p, "(($gen)=>(");
+    if (p->names_traces) {
+      emit(p, "$generatorLines[%u]='%s',", line_at(p->source, n->offset),
+           lambda ? "<lambda>" : text(n, "name"));
+    }
+    emit(p, "(...$params)=>$generatorTypes.mark($gen(...$params))))(");
   }
   emit(p, "(($defaults)=>%sfunction%s", boxed || (async && generator) ? "async " : "",
        generator ? "*" : "");
@@ -4765,6 +4801,7 @@ static const struct {
                            {"$dates", "python-datetime/datetime.c"},
                            {"$dictionaryAPI", "python/dictionary.c"},
                            {"$errors", "python/exception_registry.c"},
+                           {"$frames", "python/frames.c"},
                            {"$edge", "python/edge.c"},
                            {"$fiGzip", "python-compression/gzip.c"},
                            {"$fiIo", "python-io/io.c"},
@@ -4799,7 +4836,7 @@ static const char *const link_events[] = {
     "Map",      "raise",       "positional", "__dict__", "__repr__",
     "__eq__",   "__delattr__", "special",    "member",   "__getattribute__",
     "extended", "metaclass",   "IntEnum",    "StrEnum",  "Flag",
-    "operator", "conversion"};
+    "operator", "conversion",  "traceback"};
 
 enum {
   EVENT_MAP = 1,
@@ -4818,7 +4855,8 @@ enum {
   EVENT_STR_ENUM = 1 << 13,
   EVENT_FLAG = 1 << 14,
   EVENT_OPERATOR = 1 << 15,
-  EVENT_CONVERSION = 1 << 16
+  EVENT_CONVERSION = 1 << 16,
+  EVENT_TRACEBACK = 1 << 17
 };
 
 static unsigned link_event(const char *name) {
@@ -4873,9 +4911,9 @@ static size_t find_intrinsic(const char *name, size_t length) {
  * module, or a library that is written in C. */
 static int opaque_native(const char *name) {
   static const char *const plain[] = {
-      "$dictionaryAPI", "$edge",      "$errors",      "$floatRepr",  "$formatAPI",
-      "$sliceAPI",      "$stringAPI", "$textAPI",     "$jsonErrors", "$printable",
-      "$system",        "$textCase",  "$typedImport", NULL};
+      "$dictionaryAPI", "$edge",     "$errors",    "$floatRepr",   "$frames",
+      "$formatAPI",     "$sliceAPI", "$stringAPI", "$textAPI",     "$jsonErrors",
+      "$printable",     "$system",   "$textCase",  "$typedImport", NULL};
   for (size_t i = 0; plain[i]; i++) {
     if (!strcmp(name, plain[i])) {
       return 0;
@@ -5093,6 +5131,7 @@ static void close_links(Python *p, Prelude *links, const char *body,
   links->events |= p->names_member ? EVENT_MEMBER : 0;
   links->events |= p->names_getattribute ? EVENT_GETATTRIBUTE : 0;
   links->events |= p->names_enums * EVENT_INT_ENUM;
+  links->events |= p->names_traces ? EVENT_TRACEBACK : 0;
   links->events |= p->converts ? EVENT_CONVERSION : 0;
   links->events |= p->names_operators ? EVENT_OPERATOR : 0;
   if (namespace_positional(p, body)) {
