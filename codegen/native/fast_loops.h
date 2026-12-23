@@ -18,6 +18,7 @@ enum {
   FAST_SOURCES = 32,
   FAST_FIELDS = 32,
   FAST_GUARDS = 16,
+  FAST_INNERS = 8,
   FAST_WAIT = 63,
   /* What an array view shows besides the kinds of typed arrays. */
   FAST_DENSE = 32,
@@ -68,6 +69,16 @@ typedef struct {
   double low, high;
 } FastWeb;
 
+/* An inner loop, see fast_inner.h. */
+typedef struct {
+  const FastWeb *counter;
+  uint32_t head, step; /* STEP adds BY to the counter. */
+  int64_t by;
+  uint32_t at, side; /* The comparison that ends it, and which operand counts. */
+  int relation;      /* What the counter is to the other one: <, <=, > or >=. */
+  int whole;         /* The other one is an integer. */
+} FastInner;
+
 typedef struct {
   Emitter *e;
   const ForwardedCode *code;
@@ -96,6 +107,10 @@ typedef struct {
   const FastWeb *sides[FAST_GUARDS][2];      /* What they compare. */
   uint32_t *outer;         /* By register: see fast_outer_numbers(). */
   uint64_t *known, beyond; /* By position: what they say. Those that say too much. */
+  FastInner inners[FAST_INNERS];
+  uint32_t inner_count, free;      /* Of the blocks being written without checks. */
+  unsigned char *within, *bounded; /* By position: the inner loop it is part of, and
+                                      the one that checks its index beforehand. */
   uint32_t fields[FAST_FIELDS], names_of[FAST_FIELDS], field_count;
   unsigned char kept[FAST_FIELDS]; /* 1 in a variable, 2 to be written back. */
   int copies[FAST_KINDS],
@@ -139,6 +154,8 @@ static int fast_leaf_assigns(const FastLoop *l, uint32_t id);
 static uint32_t fast_list_method(const FastLoop *l, uint32_t pc);
 static void fast_spares(FastLoop *l);
 static unsigned fast_ring(const FastLoop *l, uint32_t pc);
+static void fast_inner(FastLoop *l);
+static void fast_inner_start(FastLoop *l, const FastInner *in);
 
 static uint32_t fast_definition(const FastLoop *l, uint32_t pc) {
   return l->registers + 1 + pc - l->head;
@@ -1280,5 +1297,6 @@ static void fast_copy_kinds(FastLoop *l) {
 #include "fast_calls.h"
 #include "fast_spares.h"
 #include "fast_limits.h"
+#include "fast_inner.h"
 #include "typed_loops.h"
 #endif

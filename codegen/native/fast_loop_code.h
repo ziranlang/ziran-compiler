@@ -867,8 +867,10 @@ static FastText fast_index(FastLoop *l, uint32_t pc, uint32_t k, uint32_t web) {
     i = fast_whole_of(l, fast_double(l, pc, k), 0);
     i = fast_emit(l, "sext i32 %s to i64", i.s);
   }
-  FastText n = fast_emit(l, "load i64, ptr %%length%u", web);
-  fast_check(l, fast_emit(l, "icmp ult i64 %s, %s", i.s, n.s));
+  if (!l->free || l->bounded[pc - l->head] != l->free) {
+    FastText n = fast_emit(l, "load i64, ptr %%length%u", web);
+    fast_check(l, fast_emit(l, "icmp ult i64 %s, %s", i.s, n.s));
+  }
   return i;
 }
 
@@ -1669,6 +1671,29 @@ static void fast_operation(FastLoop *l, uint32_t pc, FILE *before) {
   }
 }
 
+/* The block at PC for the kind of array being written, and the one that checks fewer
+ * indexes if it is FREE. */
+static FastText fast_block_name(const FastLoop *l, uint32_t pc, int free) {
+  char kind[16] = "";
+  if (l->kind) {
+    snprintf(kind, sizeof kind, ".%d", l->kind);
+  }
+  return fast_text_of("b%u%s%s", pc, kind, free ? ".free" : "");
+}
+
+/* The inner loop that PC is part of, plus one, if it has two versions here. */
+static uint32_t fast_inner_of(const FastLoop *l, uint32_t pc) {
+  return l->inner_count && (l->kind || !l->copy_count) ? l->within[pc - l->head] : 0;
+}
+
+/* Where to go for the block at PC from outside of an inner loop. */
+static FastText fast_door(const FastLoop *l, uint32_t pc) {
+  uint32_t inner = fast_inner_of(l, pc);
+  FastText name = fast_block_name(l, pc, 0);
+  return fast_text_of("%%%s%s", inner && l->inners[inner - 1].head == pc ? "in." : "",
+                      name.s);
+}
+
 static FastText fast_way(const FastLoop *l, uint32_t from, uint32_t to) {
   if (l->leaf && (to <= from || l->in[l->flow->block[to]] != 1)) {
     return fast_text_of("%%refuse");
@@ -1677,21 +1702,26 @@ static FastText fast_way(const FastLoop *l, uint32_t from, uint32_t to) {
     zx_error("the fast loop at %u in function %u goes to %u, which it has not written",
              l->head, l->e->id, to);
   }
-  return l->in[l->flow->block[to]] != 1 ? fast_text_of("%%past%u", to)
-         : l->kind                      ? fast_text_of("%%b%u.%d", to, l->kind)
-                                        : fast_text_of("%%b%u", to);
+  if (l->in[l->flow->block[to]] != 1) {
+    return fast_text_of("%%past%u", to);
+  }
+  uint32_t inner = fast_inner_of(l, to);
+  return !inner || inner != fast_inner_of(l, from)
+             ? fast_door(l, to)
+             : fast_text_of("%%%s", fast_block_name(l, to, l->free != 0).s);
 }
 
+/* Write the blocks, or those of the inner loop that is written without checks. */
 static void fast_blocks(FastLoop *l, FILE *before) {
   for (uint32_t start = l->head; start < l->end; start = fast_block_end(l, start)) {
-    if (!fast_inside(l, start)) {
+    if (!fast_inside(l, start) || (l->free && fast_inner_of(l, start) != l->free)) {
       continue;
     }
     uint32_t end = fast_block_end(l, start);
     const ZxInstruction *last = l->f->code + end - 1;
     memcpy(l->now, l->entry + (size_t)l->flow->block[start] * l->registers,
            l->registers * sizeof *l->now);
-    fprintf(l->out, l->kind ? "b%u.%d:\n" : "b%u:\n", start, l->kind);
+    fprintf(l->out, "%s:\n", fast_block_name(l, start, l->free != 0).s);
     l->safe = FAST_NONE;
     for (uint32_t pc = start; pc < end; pc++) {
       l->pc = pc;
@@ -1714,6 +1744,20 @@ static void fast_blocks(FastLoop *l, FILE *before) {
     if (last->op != ZX_OP_BRANCH && last->op != ZX_OP_RETURN) {
       fprintf(l->out, "  br label %s\n",
               fast_way(l, end - 1, last->op == ZX_OP_JUMP ? last->args[0] : end).s);
+    }
+  }
+}
+
+/* Write all blocks for the kind of array in l->kind. */
+static void fast_versions(FastLoop *l, FILE *before) {
+  fast_blocks(l, before);
+  for (uint32_t n = 0; n < l->inner_count; n++) {
+    if (fast_inner_of(l, l->inners[n].head)) {
+      fprintf(l->out, "in.%s:\n", fast_block_name(l, l->inners[n].head, 0).s);
+      fast_inner_start(l, l->inners + n);
+      l->free = n + 1;
+      fast_blocks(l, before);
+      l->free = 0;
     }
   }
 }
@@ -1907,8 +1951,8 @@ static void fast_function(FastLoop *l, FILE *out, const FastPart parts[4],
           "  ret i32 0\nrefuse:\n"
           "  call void @zx_fast_wait(ptr @fast_wait_%u_%u)\n  ret i32 0\nstart:\n",
           id, l->head, id, l->head, id, l->head);
-  fprintf(out, "%s%s  br label %%b%u\n%s%s}\n", parts[0].text, parts[1].text, l->head,
-          parts[2].text, parts[3].text);
+  fprintf(out, "%s%s  br label %s\n%s%s}\n", parts[0].text, parts[1].text,
+          fast_door(l, l->head).s, parts[2].text, parts[3].text);
   for (uint32_t n = 0; n < l->field_count; n++) {
     if (!(l->names_of[n] & FAST_METHOD)) {
       fprintf(out, "@fast_field_%u_%u_%u = internal global i32 0, align 4\n", id,
@@ -1939,6 +1983,8 @@ static void fast_dispose(FastLoop *l) {
   free(l->leave);
   free(l->known);
   free(l->outer);
+  free(l->within);
+  free(l->bounded);
   free(l->makes);
   free(l->made);
   free(l);
@@ -2023,6 +2069,7 @@ static uint32_t fast_find(FastLoop *l) {
   if (!l->leaf) {
     fast_keep(l);
     fast_copy_kinds(l);
+    fast_inner(l);
     l->brief = fast_brief(l);
     fast_spares(l);
   }
@@ -2077,8 +2124,10 @@ static void fast_choose(FastLoop *l) {
       }
     }
     free(seen);
-    fprintf(l->out, "  br i1 %s, label %%b%u.%d, label %%not%d\nnot%d:\n", all.s,
-            l->head, l->copies[i], l->copies[i], l->copies[i]);
+    l->kind = l->copies[i];
+    fprintf(l->out, "  br i1 %s, label %s, label %%not%d\nnot%d:\n", all.s,
+            fast_door(l, l->head).s, l->kind, l->kind);
+    l->kind = 0;
   }
 }
 
@@ -2094,10 +2143,10 @@ static void fast_parts(FastLoop *l, FastPart parts[4]) {
   l->out = parts[2].stream;
   for (int i = 0; i < l->copy_count; i++) {
     l->kind = l->copies[i];
-    fast_blocks(l, parts[1].stream);
+    fast_versions(l, parts[1].stream);
   }
   l->kind = 0;
-  fast_blocks(l, parts[1].stream);
+  fast_versions(l, parts[1].stream);
   l->out = parts[1].stream;
   fast_choose(l);
   l->out = parts[3].stream;

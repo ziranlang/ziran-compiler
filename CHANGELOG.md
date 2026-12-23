@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- A native inner loop looks at its first and last index when it starts, and no longer at each one: a matrix product takes 0.5 ms instead of 0.64.
 - Python's `json` reads and writes as CPython's: `2.0` stays a float, large integers keep their digits, keys keep their order, and it has `load`, `dump`, `default=`, hooks and `JSONEncoder`. Generators have `send`, `throw` and `close`, and dictionary keys combine with any iterable by `&`, `|`, `-` and `^`.
 - An app that exports nothing takes its window from a C module it imports: beside `AppRegistry` that is `zx_view_AppRegistry`.
 - A program that reads one function of `Object` as a value gets only that one: `const f = Object.keys` adds 6 KB instead of 23.
