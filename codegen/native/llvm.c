@@ -679,14 +679,15 @@ enum {
   FLOW_UNSIGNED = FLOW_FITS | (WORD_U32 << FLOW_WORD_SHIFT)
 };
 
-/* A register holds at most one of these: a function identity, a string constant,
- * a value read by a name that only one function is stored under, or one read by the
- * name of an operation of Map or Set. */
-enum { FLOW_TARGET, FLOW_TEXT, FLOW_MEMBER, FLOW_TABLE };
+/* A register holds at most one of these: a function identity, a string constant
+ * or a value read by a name that only one function is stored under. */
+enum { FLOW_TARGET, FLOW_TEXT, FLOW_MEMBER };
 
 typedef struct {
   uint32_t target;
   unsigned char kind, role;
+  /* The value was read by the name of this operation of a Map or Set, plus one. */
+  unsigned char table;
 } FlowFact;
 
 typedef struct {
@@ -712,9 +713,9 @@ static int word_sum(unsigned op, unsigned x, unsigned y) {
 static RegFact flow_fact(FlowFact value) {
   unsigned char kind = value.kind;
   if (value.role) {
-    return value.role == FLOW_TEXT    ? (RegFact){.text = value.target}
-           : value.role == FLOW_TABLE ? (RegFact){.table = value.target}
-                                      : (RegFact){.member = value.target};
+    return value.role == FLOW_TEXT
+               ? (RegFact){.text = value.target}
+               : (RegFact){.member = value.target, .table = value.table};
   }
   if (kind & FLOW_NUMBER) {
     return (RegFact){.known = 1,
@@ -726,7 +727,7 @@ static RegFact flow_fact(FlowFact value) {
   if (kind == FLOW_BOOL) {
     return (RegFact){.known = 1, .tag = ZX_BOOLEAN, .target = value.target};
   }
-  return (RegFact){.target = value.target};
+  return (RegFact){.target = value.target, .table = value.table};
 }
 
 /* Classify successful results only. Dynamic operations still run, including
@@ -734,7 +735,7 @@ static RegFact flow_fact(FlowFact value) {
 static void flow_step(const ZxFunction *f, const ZxInstruction *op, FlowFact *state,
                       const NativeCalls *calls, const ZxFunction *home) {
   const uint32_t *a = op->args;
-  unsigned char kind = 0, role = FLOW_TARGET;
+  unsigned char kind = 0, role = FLOW_TARGET, table = 0;
   uint32_t target = 0;
   switch (op->op) {
   case ZX_OP_JUMP:
@@ -758,6 +759,7 @@ static void flow_step(const ZxFunction *f, const ZxInstruction *op, FlowFact *st
     kind = state[a[1]].kind;
     target = state[a[1]].target;
     role = state[a[1]].role;
+    table = state[a[1]].table;
     break;
   case ZX_OP_STRING:
     role = FLOW_TEXT;
@@ -771,10 +773,9 @@ static void flow_step(const ZxFunction *f, const ZxInstruction *op, FlowFact *st
       }
     }
     role = target ? FLOW_MEMBER : FLOW_TARGET;
-    if (!target && calls && op->op == ZX_OP_GET && a[2] < f->registers &&
+    if (calls && op->op == ZX_OP_GET && a[2] < f->registers &&
         state[a[2]].role == FLOW_TEXT) {
-      target = (uint32_t)(table_name(calls, state[a[2]].target - 1) + 1);
-      role = target ? FLOW_TABLE : FLOW_TARGET;
+      table = (unsigned char)(table_name(calls, state[a[2]].target - 1) + 1);
     }
     break;
   case ZX_OP_CAPTURE_GET:
@@ -838,7 +839,8 @@ static void flow_step(const ZxFunction *f, const ZxInstruction *op, FlowFact *st
     break;
   }
   if (op->count && a[0] < f->registers) {
-    state[a[0]] = (FlowFact){.kind = kind, .target = target, .role = role};
+    state[a[0]] =
+        (FlowFact){.kind = kind, .target = target, .role = role, .table = table};
   }
 }
 
@@ -900,9 +902,11 @@ static RegisterFlow register_flow(const ZxFunction *f, const unsigned char *labe
           int same = old[k].target == state[k].target && old[k].role == state[k].role;
           uint32_t target = same ? old[k].target : 0;
           unsigned char role = target ? old[k].role : FLOW_TARGET;
-          changed |=
-              old[k].kind != kind || old[k].target != target || old[k].role != role;
-          old[k] = (FlowFact){.kind = kind, .target = target, .role = role};
+          unsigned char table = old[k].table == state[k].table ? old[k].table : 0;
+          changed |= old[k].kind != kind || old[k].target != target ||
+                     old[k].role != role || old[k].table != table;
+          old[k] =
+              (FlowFact){.kind = kind, .target = target, .role = role, .table = table};
         }
       }
       if (changed && !queued[dest]) {
@@ -5452,7 +5456,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     case ZX_OP_SET: {
       uint32_t text = op->op == ZX_OP_GET ? get_fact(&e, a[2]).text : 0;
       uint32_t member = member_target(calls, text);
-      int table = text && !member ? table_name(calls, text - 1) : -1;
+      int table = text ? table_name(calls, text - 1) : -1;
       if (table >= 0 && !e.storage_path) {
         table_read(&e, op, i, table);
       }
@@ -5460,10 +5464,8 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       if (table >= 0 && !e.storage_path) {
         fprintf(out, "  br label %%tableend%u\ntableend%u:\n", i, i);
       }
-      if (member) {
-        facts[a[0]] = (RegFact){.member = member};
-      } else if (table >= 0) {
-        facts[a[0]] = (RegFact){.table = (uint32_t)table + 1};
+      if (member || table >= 0) {
+        facts[a[0]] = (RegFact){.member = member, .table = (uint32_t)(table + 1)};
       }
       break;
     }

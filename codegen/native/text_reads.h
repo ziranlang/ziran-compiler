@@ -272,6 +272,11 @@ static int table_apply_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   }
   address(e, pc, "callee", call->args[2]);
   address(e, pc, "base", call->args[3]);
+  fprintf(e->out,
+          "  %%ttag%u = load i32, ptr %%base%u\n"
+          "  %%thost%u = icmp eq i32 %%ttag%u, %u\n"
+          "  br i1 %%thost%u, label %%apply%u, label %%dyn%u\napply%u:\n",
+          pc, pc, pc, pc, ZX_USERDATA, pc, pc, pc, pc);
   address(e, pc, "key", op->args[1]);
   if (operation == 1) {
     address(e, pc, "more", op->args[2]);
