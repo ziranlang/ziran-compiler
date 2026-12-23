@@ -883,6 +883,31 @@ static void lua_table_access(Frontend *f, SourceModule *image, uint32_t index,
   f->lua_tables = library;
 }
 
+/* What an image's own parents of plain values have, the program's need too. */
+static void image_prototypes(Frontend *f, const ZxImageParent *parent,
+                             const uint32_t *strings) {
+  static const struct {
+    int prototype;
+    uint32_t kind;
+    const char *name; /* Of one of the methods, NULL where the names tell nothing. */
+  } parts[] = {{PROTOTYPE_OBJECT, 1, "hasOwnProperty"},
+               {PROTOTYPE_FUNCTION, 3, "apply"},
+               {PROTOTYPE_WRAPPER, 7, "valueOf"},
+               {PROTOTYPE_WRAPPER, 10, "valueOf"},
+               {PROTOTYPE_WRAPPER, 11, "valueOf"},
+               {PROTOTYPE_SYMBOL, 11, NULL}};
+  for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+    int has = parts[i].kind == parent->kind && !parts[i].name;
+    for (uint32_t j = 0; parts[i].kind == parent->kind && j < parent->name_count; j++) {
+      has |= parts[i].name &&
+             strings[parent->names[j]] == frontend_name(f, parts[i].name);
+    }
+    if (has) {
+      frontend_ask_prototype(f, UINT32_MAX, parts[i].prototype);
+    }
+  }
+}
+
 static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
   ZxRuntime local = {0};
   ZxRuntime *input = given ? given : &local;
@@ -965,6 +990,7 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
       source_alloc(&f->arena, (q->parent_count + 1) * sizeof *new_kinds);
   for (uint32_t i = 0; i < q->parent_count; i++) {
     const ZxImageParent *parent = &q->parents[i];
+    image_prototypes(f, parent, strings);
     uint32_t init = functions[parent->initializer], kind = 0, base = parent->base;
     for (uint32_t j = 0; j < i; j++) {
       if (old_kinds[j] == base) {
@@ -1785,10 +1811,7 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
       ends(path, ".py") &&
       (dependency == &m->javascript_object || dependency == &m->javascript_reflect ||
        dependency == &m->javascript_regexp || dependency == &m->python_awaiting ||
-       dependency == &m->javascript_primitive ||
-       dependency == &m->javascript_object_statics ||
-       dependency == &m->javascript_function ||
-       dependency == &m->javascript_object_prototype);
+       dependency == &m->javascript_object_statics);
   int explicit_json =
       dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c"));
   int explicit_regexp = dependency == &m->javascript_regexp && ends(path, ".c");
@@ -2398,9 +2421,8 @@ imports:
      * runtime does use the methods of big integers, which lowering keeps only
      * where a site may reach them. */
     int prototypes = ecmascript_source(m);
-    if (m->needs_javascript_primitive) {
-      require_javascript_library(f, m, builtins, &m->javascript_primitive,
-                                 "javascript/primitive");
+    if (m->needs_javascript_primitive && !ends(m->path, ".java")) {
+      m->prototypes |= 1u << PROTOTYPE_WRAPPER | 1u << PROTOTYPE_SYMBOL;
     }
     if (m->escapes_object_statics) {
       require_javascript_library(f, m, builtins, &m->javascript_object_statics,
@@ -2409,12 +2431,10 @@ imports:
     /* Any conversion of a value the compiler cannot tell may need
      * Object.prototype's methods. Lowering keeps them where one may. */
     if (prototypes) {
-      require_javascript_library(f, m, builtins, &m->javascript_object_prototype,
-                                 "javascript/object-prototype");
+      m->prototypes |= 1u << PROTOTYPE_OBJECT;
     }
     if (m->needs_javascript_function && prototypes) {
-      require_javascript_library(f, m, builtins, &m->javascript_function,
-                                 "javascript/function");
+      m->prototypes |= 1u << PROTOTYPE_FUNCTION;
     }
     if (m->needs_javascript_array_async) {
       require_javascript_library(f, m, builtins, &m->javascript_array_async,
@@ -3012,6 +3032,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
     }
   }
   source_finish_diagnostics(&f.arena);
+  f.late_modules = (int)runtime->program.module_count;
   link_operator_rules(&f);
   link_value_parents(&f);
   /* Reserve C function IDs before lowering any translation unit. Then publish

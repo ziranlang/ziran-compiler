@@ -116,6 +116,8 @@ void frontend_check(Frontend *, SourceModule *);
 unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);
 uint32_t frontend_regexp_installer(Frontend *, SourceModule *);
+/* FUNCTION, or any code when it is UINT32_MAX, may reach a part PROTOTYPE_ of a parent. */
+void frontend_ask_prototype(Frontend *, uint32_t function, int prototype);
 /* Whether MODULE is Python, whose own runtime reflects on Python values only. */
 int python_module(const SourceModule *module);
 void frontend_declare_type_parameters(Frontend *, Scope *, Node *);

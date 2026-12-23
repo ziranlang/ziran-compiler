@@ -404,6 +404,24 @@ typedef struct ReceiverImport {
   struct ReceiverImport *next;
 } ReceiverImport;
 
+/* The methods that the parents of plain values can have, each kept where live code may
+ * reach one: those of Object.prototype, of Function.prototype and of the Boolean, Symbol
+ * and BigInt prototypes, and the own properties of the Symbol function. */
+enum {
+  PROTOTYPE_OBJECT,
+  PROTOTYPE_FUNCTION,
+  PROTOTYPE_WRAPPER,
+  PROTOTYPE_SYMBOL,
+  PROTOTYPE_COUNT
+};
+
+/* FUNCTION may reach the part PROTOTYPE, or any code when it is UINT32_MAX. */
+typedef struct SourcePrototypeDemand {
+  uint32_t function;
+  int prototype;
+  struct SourcePrototypeDemand *next;
+} SourcePrototypeDemand;
+
 /* Start code from FIRST up to END that registers methods. */
 typedef struct SourceViewDemand {
   uint32_t function, method;
@@ -512,10 +530,7 @@ struct SourceModule {
   SourceModule *javascript_proxy;
   SourceModule *javascript_promise; /* Also gives awaitables their members. */
   SourceModule *python_awaiting;    /* What Python's `await` takes. */
-  SourceModule *javascript_primitive;
   SourceModule *javascript_object_statics;
-  SourceModule *javascript_function;
-  SourceModule *javascript_object_prototype;
   SourceModule *javascript_array_async;
   SourceModule *javascript_disposable, *javascript_async_disposable;
   SourceModule *javascript_iterator;
@@ -525,7 +540,10 @@ struct SourceModule {
   SourceModule *javascript_methods[4];  /* By kind of plain value. */
   /* Start code that supplies a method's function for unusual operands. */
   struct SourceMethodRange *method_ranges;
-  struct SourceMethodRange *prototype_ranges; /* Object, Function, wrappers. */
+  /* The parts of the parents that this module's code can reach at all, a bit each, and
+   * the start code that asks for them in a library's image. */
+  unsigned prototypes;
+  struct SourceMethodRange *prototype_ranges;
   SourceModule *javascript_date;
   SourceModule *javascript_regexp;
   SourceModule *javascript_temporal;
@@ -594,6 +612,7 @@ struct Frontend {
   SourceModule *value_parents, *promise_library; /* They make parents by kind. */
   int only_asked_parents; /* No code of ECMAScript can meet any other. */
   int operator_rules_scheduled;
+  int late_modules; /* Modules from this one on were linked after the operand kinds. */
   int changes_math; /* The program may replace a function of Math. */
   /* Whether a package can give Python a dictionary, and whether some Python module was
    * read as if none could. The linked program decides, see frontend_gives_maps. */
@@ -637,6 +656,7 @@ struct Frontend {
   int names_views;    /* Some module makes typed arrays by name. */
   /* Functions that call a view's method with operands that may need conversion. */
   struct SourceViewDemand *view_demands;
+  struct SourcePrototypeDemand *prototype_demands;
   /* The library of RegExp, and the parts of it that lowering asks for. */
   struct SourceModule *regexp;
   unsigned regexp_parts;

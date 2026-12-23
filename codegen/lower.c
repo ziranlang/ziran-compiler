@@ -1054,22 +1054,23 @@ static void note_member(Function *f, Node *member) {
   }
 }
 
-/* The installers of Object.prototype's methods, of Function.prototype's and
- * of the Boolean, Symbol and BigInt methods. Each is a range of the module's
- * start code that live code keeps where it may reach one of those methods. */
-/* PROTOTYPE_SYMBOL is the Symbol function's own properties, for code that
- * reads that function as a value. */
-enum {
-  PROTOTYPE_OBJECT,
-  PROTOTYPE_FUNCTION,
-  PROTOTYPE_WRAPPER,
-  PROTOTYPE_SYMBOL,
-  PROTOTYPE_COUNT
-};
+void frontend_ask_prototype(Frontend *f, uint32_t function, int prototype) {
+  SourcePrototypeDemand *known = f->prototype_demands;
+  if (known && known->function == function && known->prototype == prototype) {
+    return;
+  }
+  SourcePrototypeDemand *demand = source_alloc(&f->arena, sizeof *demand);
+  *demand = (SourcePrototypeDemand){function, prototype, known};
+  f->prototype_demands = demand;
+}
 
 static void demand_prototype(Function *f, int which) {
+  if (which >= PROTOTYPE_COUNT || !(f->module->prototypes >> which & 1)) {
+    return;
+  }
+  frontend_ask_prototype(f->frontend, f->index, which);
   SourceMethodRange *ranges = f->module->prototype_ranges;
-  if (ranges && which < PROTOTYPE_COUNT && ranges[which].end > ranges[which].first) {
+  if (ranges && ranges[which].end > ranges[which].first) {
     demand_range(f, ranges[which], f->index);
   }
 }
@@ -1117,7 +1118,7 @@ static void note_conversion(Function *f, Node *operand) {
       f->frontend->regexp_parts |= REGEXP_TEXT;
     }
   }
-  if (!f->module->prototype_ranges || !operand) {
+  if (!f->module->prototypes || !operand) {
     return;
   }
   /* A number, text, boolean or nothing converts without these methods. The
@@ -1158,7 +1159,7 @@ static int primitive_elements(Function *f, Node *receiver) {
 }
 
 static void note_prototype_member(Function *f, Node *receiver, const char *name) {
-  if (!f->module->prototype_ranges || !receiver) {
+  if (!f->module->prototypes || !receiver) {
     return;
   }
   Type *type = frontend_infer(f->frontend, receiver->scope, receiver);
@@ -1213,7 +1214,7 @@ static int converting_operator(const char *op) {
 /* A member read: a literal name, or a computed key that is no number or
  * symbol and converts with ToPropertyKey. */
 static void note_prototype_read(Function *f, Node *member) {
-  if (!f->module->prototype_ranges) {
+  if (!f->module->prototypes) {
     return;
   }
   const char *name = member_name(member);
@@ -1281,7 +1282,7 @@ static void note_wrapper(Function *f, Node *call) {
 
 /* A method call, and the arguments that a builtin converts. */
 static void note_prototype_call(Function *f, Node *call) {
-  if (!f->module->prototype_ranges || !call->a) {
+  if (!f->module->prototypes || !call->a) {
     return;
   }
   note_wrapper(f, call);
@@ -1366,23 +1367,34 @@ static void note_prototype_call(Function *f, Node *call) {
   }
 }
 
-/* Records the installer's range for the sites that may need it. Reflection
- * can reach every method, so a module that reflects keeps it as ordinary
- * start code. A value of unknown type demands it wherever it converts. */
-static void prototype_range(Function *f, SourceModule *module, int which,
-                            uint32_t first) {
-  SourceMethodRange *range = &module->prototype_ranges[which];
-  range->first = first;
-  range->end = output(f)->length;
+/* Reflection can reach every method, so a module that reflects keeps the part. A
+ * library's image has no parents. Its start code asks for the kind instead, which tells
+ * a program that takes in the image. */
+static void ask_prototype(Function *f, int which, const char *name) {
+  SourceModule *module = f->module;
+  if (!(module->prototypes >> which & 1)) {
+    return;
+  }
   int escapes = (which == PROTOTYPE_WRAPPER && module->escapes_wrappers) ||
                 (which == PROTOTYPE_SYMBOL && module->escapes_symbol);
   /* Python's own runtime reflects on Python values, which never expose
    * these methods; it reaches them only by literal name. */
-  int reflects = module->reflects_prototypes && !python_module(module);
-  if (!reflects && !escapes) {
-    demand_range(f, *range, UINT32_MAX);
-  } else {
-    range->end = range->first;
+  int always = escapes || (module->reflects_prototypes && !python_module(module));
+  if (always) {
+    frontend_ask_prototype(f->frontend, UINT32_MAX, which);
+  }
+  if (f->frontend->package_entry) {
+    SourceMethodRange range = {.first = output(f)->length};
+    TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE), string(f, name));
+    range.end = output(f)->length;
+    if (!always) {
+      if (!module->prototype_ranges) {
+        module->prototype_ranges = source_alloc(
+            &f->frontend->arena, PROTOTYPE_COUNT * sizeof *module->prototype_ranges);
+      }
+      module->prototype_ranges[which] = range;
+      demand_range(f, range, UINT32_MAX);
+    }
   }
 }
 
@@ -3618,11 +3630,14 @@ static int module_constructor(int id) {
 
 /* A static method of Object that the program may replace: then it is read at
  * run time. */
-/* A library linked after the operand kinds, so after MODULE: start it and the
- * modules it brought now, in their order. C initializers are guarded. */
-static void start_late_library(Function *f, Frontend *frontend, SourceModule *module,
+/* A library linked after the operand kinds, so after every module of the program: start
+ * it and the modules it brought now, in their order. C initializers are guarded. */
+static void start_late_library(Function *f, SourceModule *module,
                                SourceModule *library) {
-  for (int index = module->index + 1; index <= library->index; index++) {
+  Frontend *frontend = f->frontend;
+  int first = frontend->late_modules > module->index ? frontend->late_modules
+                                                     : module->index + 1;
+  for (int index = first; index <= library->index; index++) {
     for (SourceModule *later = frontend->modules; later; later = later->next) {
       if (later->index == index && later->c99) {
         TEMP(f, CALL, TEMP(f, CLOSURE, frontend->runtime->program.modules[index].init));
@@ -4190,6 +4205,12 @@ static uint32_t expression_value(Function *f, Node *n) {
   }
   if (built == ZX_BUILTIN_NATIVE_BINDING) {
     source_error(n->source, n->start, "call native directly with a literal name");
+  }
+  if (built == ZX_BUILTIN_SYMBOL && f->module->escapes_symbol) {
+    /* Its own properties come with its parent. */
+    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+    uint32_t parent = TEMP(f, CALL, get, string(f, "Symbol"));
+    return TEMP(f, GET, parent, string(f, "constructor"));
   }
   if (built >= 0) {
     return TEMP(f, BUILTIN, built);
@@ -5972,43 +5993,18 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (frontend->operator_rules && !frontend->operator_rules_scheduled &&
       ecmascript_operators(module)) {
-    /* The rules are linked after every other module, so start them early. */
-    uint32_t init =
-        frontend->runtime->program.modules[frontend->operator_rules->index].init;
-    TEMP(&f, CALL, TEMP(&f, CLOSURE, init));
+    start_late_library(&f, module, frontend->operator_rules);
     install_library(&f, frontend->operator_rules, "installOperators");
     frontend->operator_rules_scheduled = 1;
   }
-  /* Before the other adapters: JSON reads the wrapper methods it installs. */
-  if (module->javascript_primitive || module->javascript_object_prototype ||
-      module->javascript_function) {
-    module->prototype_ranges = source_alloc(
-        &frontend->arena, PROTOTYPE_COUNT * sizeof *module->prototype_ranges);
-    memset(module->prototype_ranges, 0,
-           PROTOTYPE_COUNT * sizeof *module->prototype_ranges);
-  }
-  if (module->javascript_primitive) {
-    uint32_t first = output(&f)->length;
-    install_library(&f, module->javascript_primitive, "installPrimitive");
-    prototype_range(&f, module, PROTOTYPE_WRAPPER, first);
-    first = output(&f)->length;
-    install_library(&f, module->javascript_primitive, "installSymbolStatics");
-    prototype_range(&f, module, PROTOTYPE_SYMBOL, first);
-  }
+  ask_prototype(&f, PROTOTYPE_OBJECT, "Object");
+  ask_prototype(&f, PROTOTYPE_FUNCTION, "Function");
+  ask_prototype(&f, PROTOTYPE_WRAPPER, "Boolean");
+  ask_prototype(&f, PROTOTYPE_SYMBOL, "Symbol");
   if (module->javascript_object_statics) {
     SourceModule *library = module->javascript_object_statics;
-    start_late_library(&f, frontend, module, library);
+    start_late_library(&f, module, library);
     install_library(&f, library, "installObjectStatics");
-  }
-  if (module->javascript_object_prototype) {
-    uint32_t first = output(&f)->length;
-    install_library(&f, module->javascript_object_prototype, "installObjectPrototype");
-    prototype_range(&f, module, PROTOTYPE_OBJECT, first);
-  }
-  if (module->javascript_function) {
-    uint32_t first = output(&f)->length;
-    install_library(&f, module->javascript_function, "installFunction");
-    prototype_range(&f, module, PROTOTYPE_FUNCTION, first);
   }
   if (module->javascript_object) {
     install_library(&f, module->javascript_object, "installObject");
@@ -6082,7 +6078,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_console) {
     SourceModule *library = module->javascript_console;
-    start_late_library(&f, frontend, module, library);
+    start_late_library(&f, module, library);
     install_library(&f, library, "installConsole");
     Symbol *attach = frontend_find(library->scope, "installConsoleMember", 0);
     if (!attach) {
@@ -6104,7 +6100,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_math) {
     SourceModule *library = module->javascript_math;
-    start_late_library(&f, frontend, module, library);
+    start_late_library(&f, module, library);
     install_library(&f, library, "installMath");
   }
   Scope *globals = module->scope->parent;

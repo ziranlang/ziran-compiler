@@ -90,6 +90,7 @@ typedef struct {
   int adapter; /* Of the SDK, so its strings ask for nothing. */
   int library; /* Of the SDK and in C: it calls the methods of lists by their number. */
   int python;  /* Python's own code: its frontend knows which dictionaries it makes. */
+  int image;   /* From an image that the program imports, not from source. */
   LiteralInit *literals;
   SourceInitializer *initializers;
   const char *package;
@@ -126,6 +127,7 @@ typedef struct {
   unsigned char listed[SOURCE_TABLE_FILL]; /* By core number. */
   unsigned char parents[128];              /* Kinds of values whose parent is needed. */
   unsigned char **part_calls; /* By instruction: the maker's part that it adds. */
+  unsigned parts;             /* The parts that the image has. */
 } Link;
 
 /* Images carry no source-language types. A package stub matches its source
@@ -576,6 +578,7 @@ static void find_adapters(Link *link) {
       length++;
     }
     link->modules[i].adapter = length == sizeof scheme - 1;
+    link->modules[i].image = 1;
     char *name = zx_to_utf8(link->frontend->runtime, p->strings[p->modules[i].id]);
     size_t end = strlen(name);
     link->modules[i].library = !link->modules[i].adapter && end > 2 &&
@@ -587,8 +590,10 @@ static void find_adapters(Link *link) {
     free(name);
   }
   for (SourceModule *m = link->frontend->modules; m; m = m->next) {
-    if (m->index >= 0 && python_module(m)) {
-      link->modules[m->index].python = 1;
+    size_t end = strlen(m->path);
+    if (m->index >= 0) {
+      link->modules[m->index].python |= python_module(m);
+      link->modules[m->index].image = end > 3 && !strcmp(m->path + end - 3, ".zx");
     }
   }
   link->json_mark = frontend_name(link->frontend, "$zx_json");
@@ -1242,6 +1247,10 @@ static void reached_methods(Link *link, unsigned char *reached) {
   int wraps = 0;
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
+    /* What gives a parent its methods only defines them. */
+    if (parent_part(f, fn)) {
+      continue;
+    }
     for (uint32_t j = 0; j < fn->length; j++) {
       const ZxInstruction *op = &fn->code[j];
       wraps |= op->op == ZX_OP_BUILTIN && (op->args[1] == ZX_BUILTIN_OBJECT ||

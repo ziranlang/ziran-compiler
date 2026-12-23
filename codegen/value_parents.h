@@ -111,10 +111,23 @@ static const ValueParent value_parents[] = {
  * engine calls the makers by their number. */
 static const struct {
   const char *function, *names;
+  int kind, prototype; /* Kept where code asks for that part, if a kind is given. */
+  const char *adds;    /* Names that the parent then has. */
 } value_parts[] = {
-    {"add_parent_access", "__proto__"}, {"add_iterator_tag", "toStringTag"},
-    {"add_items_tag", "toStringTag"},   {"add_error_text", "toString"},
-    {"add_error_stack", "stack"},       {"zx_module_init", ""}};
+    {"add_parent_access", "__proto__", 0, 0, ""},
+    {"add_iterator_tag", "toStringTag", 0, 0, ""},
+    {"add_items_tag", "toStringTag", 0, 0, ""},
+    {"add_error_text", "toString", 0, 0, ""},
+    {"add_error_stack", "stack", 0, 0, ""},
+    {"zx_module_init", "", 0, 0, ""},
+    {"add_record_methods", "", 1, PROTOTYPE_OBJECT,
+     "hasOwnProperty isPrototypeOf propertyIsEnumerable toLocaleString toString "
+     "valueOf"},
+    {"add_function_methods", "", 3, PROTOTYPE_FUNCTION, "call apply bind toString"},
+    {"add_truth_methods", "", 7, PROTOTYPE_WRAPPER, "toString valueOf"},
+    {"add_big_methods", "", 10, PROTOTYPE_WRAPPER, "toString valueOf"},
+    {"add_symbol_methods", "", 11, PROTOTYPE_WRAPPER, "description toString valueOf"},
+    {"add_symbol_statics", "", 11, PROTOTYPE_SYMBOL, ""}};
 
 /* The kinds by the names that PROTOTYPE takes for them. */
 static const char *const value_parent_names[] = {[EVERY] = "ShadowRealmConstructor",
@@ -186,6 +199,7 @@ typedef struct {
   unsigned char builtins[UINT16_MAX + 1];
   uint32_t name_count;
   int reflects, waits, bytes, catches;
+  unsigned prototypes; /* The parts asked for. */
 } ParentUse;
 
 /* PROTOTYPE with a kind or name that the code gives itself asks for that one only. */
@@ -242,6 +256,16 @@ static void note_key(ParentUse *use, const ZxInstruction *key, int way) {
   }
 }
 
+static void note_image_part(Frontend *f, ParentUse *use, uint32_t name) {
+  static const char *const names[] = {[PROTOTYPE_OBJECT] = "Object",
+                                      [PROTOTYPE_FUNCTION] = "Function",
+                                      [PROTOTYPE_WRAPPER] = "Boolean",
+                                      [PROTOTYPE_SYMBOL] = "Symbol"};
+  for (int i = 0; i < PROTOTYPE_COUNT; i++) {
+    use->prototypes |= (unsigned)(name == frontend_name(f, names[i])) << i;
+  }
+}
+
 static void note_parent_use(const Link *link, uint32_t function, ParentUse *use) {
   /* They give or follow parents of any value, or read its keys by names made at run
    * time. */
@@ -292,7 +316,12 @@ static void note_parent_use(const Link *link, uint32_t function, ParentUse *use)
       const ZxInstruction *callee = op->args[1] < registers ? def[op->args[1]] : NULL;
       if (callee && callee->op == ZX_OP_BUILTIN &&
           callee->args[1] == ZX_BUILTIN_PROTOTYPE && op->count > 2) {
-        note_asked(p, use, op->args[2] < registers ? def[op->args[2]] : NULL);
+        const ZxInstruction *what = op->args[2] < registers ? def[op->args[2]] : NULL;
+        note_asked(p, use, what);
+        /* So a library's image says what it needs. */
+        if (what && what->op == ZX_OP_STRING && link->modules[fn->module].image) {
+          note_image_part(link->frontend, use, what->args[1]);
+        }
       }
       /* A function that gets PROTOTYPE itself can ask for any kind. */
       for (uint32_t i = 2; i < op->count; i++) {
@@ -347,9 +376,6 @@ static int names_method(Link *link, const ParentUse *use, unsigned kind) {
 }
 
 static int can_occur(Frontend *f, const ParentUse *use, const ValueParent *parent) {
-  if (f->only_asked_parents && parent->source != BYTES) {
-    return 0;
-  }
   switch (parent->source) {
   case LATER:
     return use->waits || use->builtins[ZX_BUILTIN_ASYNC_RUN];
@@ -391,6 +417,17 @@ static int can_occur(Frontend *f, const ParentUse *use, const ValueParent *paren
   default:
     return 1;
   }
+}
+
+/* Whether code asks for methods that the parent of KIND has. */
+static int asked_part(const ParentUse *use, unsigned kind, int occurs) {
+  for (size_t i = 0; occurs && i < sizeof value_parts / sizeof *value_parts; i++) {
+    if (value_parts[i].kind == (int)kind &&
+        use->prototypes >> value_parts[i].prototype & 1) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 /* Whether code whose operand has an unknown type reads KIND by a computed name. */
@@ -438,6 +475,27 @@ static void ask_parent(Link *link, unsigned kind) {
 }
 
 /* Leaves out the calls of the maker's parts at first. */
+/* Whether PATH is a script of a document. */
+static int page_script(const char *path) {
+  size_t n = strlen(path);
+  return (n > 7 && !strcmp(path + n - 7, ".web.js")) ||
+         (n > 8 && !strcmp(path + n - 8, ".web.mjs"));
+}
+
+/* Whether FN, whose module still has its first number, adds one of those parts. */
+static int parent_part(Frontend *f, const ZxFunction *fn) {
+  if (!f->value_parents || fn->module != (uint32_t)f->value_parents->index) {
+    return 0;
+  }
+  for (size_t part = 0; part < sizeof value_parts / sizeof *value_parts; part++) {
+    if (value_parts[part].kind &&
+        fn->name == frontend_name(f, value_parts[part].function)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void omit_parts(Link *link) {
   Frontend *f = link->frontend;
   ZxProgram *p = link->program;
@@ -471,6 +529,7 @@ static void omit_parts(Link *link) {
 }
 
 static void restore_part(Link *link, size_t part) {
+  link->parts |= 1u << part;
   ZxProgram *p = link->program;
   for (uint32_t i = 0; i < p->function_count; i++) {
     for (uint32_t pc = 0; link->part_calls[i] && pc < p->functions[i].length; pc++) {
@@ -497,6 +556,12 @@ static void demand_parents(Link *link) {
   }
   use->names = names;
   use->name_count = p->string_count;
+  for (SourcePrototypeDemand *demand = f->prototype_demands; demand;
+       demand = demand->next) {
+    if (demand->function == UINT32_MAX || link->live[demand->function]) {
+      use->prototypes |= 1u << demand->prototype;
+    }
+  }
   if (f->own_read_count) {
     qsort(f->own_reads, f->own_read_count, sizeof *f->own_reads, compare_own_reads);
   }
@@ -508,6 +573,15 @@ static void demand_parents(Link *link) {
   }
   int all = use->builtins[ZX_BUILTIN_CREATE_REALM] ||
             (use->asked[EVERY] && !f->only_asked_parents);
+  /* The document or an earlier script can have made a parent. Then a script finds only
+   * the parts that it has, so what a script makes is whole. */
+  int script = page_script(f->entry->path);
+  /* A page's own scripts come later. */
+  if (all || script || f->website ||
+      (!f->only_asked_parents &&
+       f->dynamic_methods == (1u << SOURCE_METHOD_KINDS) - 1)) {
+    use->prototypes = UINT32_MAX;
+  }
   int tests = names_one(f, use, "prototype hasInstance @@hasInstance", AS_VALUE);
   int library_tests =
       f->only_asked_parents && names_one(f, use, "prototype", AS_VALUE | IN_LIBRARY);
@@ -520,7 +594,9 @@ static void demand_parents(Link *link) {
       wanted[kind] =
           all || use->asked[kind] ||
           (library_tests && parent->builtin && use->builtins[parent->builtin]) ||
-          (can_occur(f, use, parent) &&
+          asked_part(use, kind, can_occur(f, use, parent)) ||
+          ((!f->only_asked_parents || parent->source == BYTES) &&
+           can_occur(f, use, parent) &&
            (wanted[parent->base] || use->reflects || computed(f, kind) ||
             (tests && (!parent->builtin || use->builtins[parent->builtin])) ||
             names_one(f, use, parent->names,
@@ -533,18 +609,33 @@ static void demand_parents(Link *link) {
       }
     }
   }
-  int whole = all || (!f->only_asked_parents &&
-                      (tests || use->reflects ||
-                       f->dynamic_methods == (1u << SOURCE_METHOD_KINDS) - 1));
+  int whole = all || script ||
+              (!f->only_asked_parents &&
+               (tests || use->reflects ||
+                f->dynamic_methods == (1u << SOURCE_METHOD_KINDS) - 1));
   for (size_t i = 0; i < sizeof value_parts / sizeof *value_parts; i++) {
     /* The language's own code asks for texts too. */
     if ((whole && *value_parts[i].names) ||
+        (value_parts[i].kind && use->prototypes >> value_parts[i].prototype & 1) ||
         names_one(f, use, value_parts[i].names, AS_VALUE | AS_METHOD | IN_LIBRARY)) {
       restore_part(link, i);
     }
   }
   free(names);
   free(use);
+}
+
+static uint32_t add_names(Frontend *f, const char *list, uint32_t *names,
+                          uint32_t count) {
+  for (const char *at = list; *at; at += *at == ' ') {
+    at += *at == '*';
+    size_t length = strcspn(at, " ");
+    char name[32];
+    snprintf(name, sizeof name, "%.*s", (int)length, at);
+    names[count++] = frontend_name(f, name);
+    at += length;
+  }
+  return count;
 }
 
 /* The entries of the parents asked for, in the image's table. */
@@ -558,14 +649,11 @@ static void write_parents(Link *link) {
   }
   for (size_t i = 0; i < sizeof value_parents / sizeof *value_parents; i++) {
     const ValueParent *parent = &value_parents[i];
-    uint32_t names[40], count = 0;
-    for (const char *at = parent->names; *at; at += *at == ' ') {
-      at += *at == '*';
-      size_t length = strcspn(at, " ");
-      char name[32];
-      snprintf(name, sizeof name, "%.*s", (int)length, at);
-      names[count++] = frontend_name(f, name);
-      at += length;
+    uint32_t names[40], count = add_names(f, parent->names, names, 0);
+    for (size_t part = 0; part < sizeof value_parts / sizeof *value_parts; part++) {
+      if (value_parts[part].kind == parent->kind && link->parts >> part & 1) {
+        count = add_names(f, value_parts[part].adds, names, count);
+      }
     }
     for (unsigned kind = parent->kind; kind <= parent->last; kind++) {
       if (link->parents[kind]) {
