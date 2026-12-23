@@ -17,6 +17,7 @@ enum {
   FAST_LENGTH = 512,
   FAST_SOURCES = 32,
   FAST_FIELDS = 32,
+  FAST_GUARDS = 16,
   FAST_WAIT = 63,
   /* What an array view shows besides the kinds of typed arrays. */
   FAST_DENSE = 32,
@@ -59,8 +60,10 @@ typedef struct {
   unsigned char number, boolean, maybe; /* What it can be, and whether to check. */
   unsigned char word, other;
   unsigned char late; /* Checked where it is read, because a call that wrote gave it. */
-  unsigned char counts; /* Always a length, or counted from one. */
-  unsigned char fixed;
+  unsigned char counts;  /* Always a length, or counted from one. */
+  unsigned char fixed;   /* Checked, so that it lies within 32 bits. */
+  unsigned char natural; /* Starts with 0 or more, which the loop checks. */
+  unsigned char limited; /* Checked once for the whole loop, see fast_limits.h. */
   uint32_t defs, def;
   double low, high;
 } FastWeb;
@@ -89,6 +92,10 @@ typedef struct {
   uint32_t *held;    /* The definition each register held at SAFE. */
   uint32_t resume[FAST_LENGTH], resumes;
   uint32_t pc;
+  uint32_t guards[FAST_GUARDS], guard_count; /* Comparisons, see fast_ranges.h. */
+  const FastWeb *sides[FAST_GUARDS][2];      /* What they compare. */
+  uint32_t *outer;         /* By register: see fast_outer_numbers(). */
+  uint64_t *known, beyond; /* By position: what they say. Those that say too much. */
   uint32_t fields[FAST_FIELDS], names_of[FAST_FIELDS], field_count;
   unsigned char kept[FAST_FIELDS]; /* 1 in a variable, 2 to be written back. */
   int copies[FAST_KINDS],
@@ -572,20 +579,45 @@ static uint32_t fast_text(const FastLoop *l, uint32_t pc, uint32_t k) {
   return l->f->code[at].args[1] + 1;
 }
 
+/* Find the registers that hold the same number for as long as the function runs, as it
+ * starts with giving them one and never does so again: where, plus one. */
+static void fast_outer_numbers(FastLoop *l) {
+  const ZxFunction *f = l->f;
+  l->outer = calloc((size_t)l->registers + 1, sizeof *l->outer);
+  if (!l->outer) {
+    zx_error("out of memory");
+  }
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    if (f->code[pc].count && copy_operand(f->code + pc, 0) & OPERAND_WRITES) {
+      uint32_t *at = l->outer + f->code[pc].args[0];
+      *at = *at || pc >= l->head || l->flow->block[pc] != l->flow->block[0] ? UINT32_MAX
+                                                                            : pc + 1;
+    }
+  }
+  for (uint32_t r = 0; r < l->registers; r++) {
+    uint32_t at = l->outer[r];
+    l->outer[r] = at && at != UINT32_MAX && f->code[at - 1].op == ZX_OP_NUMBER ? at : 0;
+  }
+}
+
 /* The number constant an operand always holds. */
 static int fast_constant(const FastLoop *l, uint32_t pc, uint32_t k, double *value) {
-  uint32_t def = fast_operand(l, pc, k);
+  uint32_t def = fast_operand(l, pc, k), at;
   if (def <= l->registers) {
-    return 0;
+    if (!def || !l->outer[def - 1]) {
+      return 0;
+    }
+    at = l->outer[def - 1] - 1;
+  } else {
+    at = def - l->registers - 1 + l->head;
+    const FastWeb *w = fast_web(l, def);
+    if (l->f->code[at].op != ZX_OP_NUMBER ||
+        !((w->defs == 1 && !w->entry) ||
+          (at < pc && l->flow->block[at] == l->flow->block[pc]))) {
+      return 0;
+    }
   }
-  uint32_t at = def - l->registers - 1 + l->head;
   const ZxInstruction *op = l->f->code + at;
-  const FastWeb *w = fast_web(l, def);
-  if (op->op != ZX_OP_NUMBER ||
-      !((w->defs == 1 && !w->entry) ||
-        (at < pc && l->flow->block[at] == l->flow->block[pc]))) {
-    return 0;
-  }
   uint64_t bits = ((uint64_t)op->args[2] << 32) | op->args[1];
   memcpy(value, &bits, sizeof bits);
   return 1;
@@ -639,6 +671,11 @@ static void fast_quotients(const FastLoop *l, uint32_t pc, uint32_t from, double
   *high = way == ZX01_FLOOR  ? floor(*high)
           : way == ZX01_CEIL ? ceil(*high)
                              : trunc(*high);
+}
+
+static int fast_defines(const ZxInstruction *op) {
+  return op->count && copy_operand(op, 0) & OPERAND_WRITES &&
+         !(op->op == ZX_OP_MOVE && op->args[0] == op->args[1]);
 }
 
 static int fast_names(const FastLoop *l, uint32_t text, const char *name) {
@@ -863,196 +900,30 @@ static void fast_lengths(FastLoop *l) {
   } while (again);
 }
 
-/* Whether the operation can work with integers alone, and between which its
- * result then lies. Reads from memory are taken for integers where a reader
- * needs one, and checked. */
-static int fast_whole(FastLoop *l, uint32_t pc, double *low, double *high) {
+/* The one definition an operation only copies, or 0. */
+static uint32_t fast_copied(const FastLoop *l, uint32_t pc) {
   const ZxInstruction *op = l->f->code + pc;
-  const uint32_t *a = op->args;
+  return (op->op == ZX_OP_MOVE && op->args[0] != op->args[1]) || fast_source(l, op)
+             ? fast_operand(l, pc, 1)
+             : 0;
+}
+
+/* The variable that W always is a copy of. */
+static const FastWeb *fast_origin(const FastLoop *l, const FastWeb *w) {
+  while (w->defs == 1 && !w->entry && fast_copied(l, w->def)) {
+    w = fast_web(l, fast_copied(l, w->def));
+  }
+  return w;
+}
+
+static int fast_integral(const FastLoop *l, uint32_t pc, uint32_t k) {
   double c;
-  uint32_t first, last;
-  *low = INT32_MIN;
-  *high = INT32_MAX;
-  if (fast_copies(l, op, &first, &last)) {
-    const FastWeb *x = fast_at(l, pc, first), *y = fast_at(l, pc, last);
-    *low = fmin(x->low, y->low);
-    *high = fmax(x->high, y->high);
-    return fast_whole_class(x) && fast_whole_class(y);
-  }
-  switch (op->op) {
-  case ZX_OP_NUMBER: {
-    uint64_t bits = ((uint64_t)a[2] << 32) | a[1];
-    memcpy(&c, &bits, sizeof c);
-    *low = *high = c;
-    return c >= INT32_MIN && c <= INT32_MAX && trunc(c) == c && !(!c && signbit(c));
-  }
-  case ZX_OP_GET:
-    *low = fast_at(l, pc, 0)->counts ? 0 : INT32_MIN;
-    return 1;
-  case ZX_OP_LOCAL_GET:
-  case ZX_OP_GLOBAL_GET:
-  case ZX_OP_CAPTURE_GET:
-    return 1;
-  case ZX_OP_METHOD:
-  case ZX_OP_CALL:
-  case ZX_OP_DIRECT:
-    return !fast_call_writes(l, pc);
-  case ZX_OP_TYPED: {
-    uint32_t from = fast_quotient(l, pc);
-    if (from != FAST_NONE && fast_whole_class(fast_at(l, from, 2))) {
-      fast_quotients(l, pc, from, low, high);
-    }
-    return a[2] != ZX01_SQRT;
-  }
-  case ZX_OP_TYPED_CONVERT:
-    if (fast_widens(op) && a[1] == 4) {
-      *low = 0;
-      *high = UINT32_MAX;
-    }
-    return fast_widens(op);
-  case ZX_OP_I32:
-    if (a[1] == ZX01_CONVERT && a[2] == 4) {
-      *low = 0;
-      *high = UINT32_MAX;
-    }
-    return a[1] == ZX01_CONVERT;
-  case ZX_OP_UNARY: {
-    const FastWeb *x = fast_at(l, pc, 2);
-    if (a[1] == 1) {
-      *low = -x->high;
-      *high = -x->low;
-    }
-    return a[1] == 3 || fast_whole_class(x);
-  }
-  case ZX_OP_ARITH: {
-    const FastWeb *x = fast_at(l, pc, 2), *y = fast_at(l, pc, 3);
-    int whole = fast_whole_class(x) && fast_whole_class(y);
-    switch (a[1]) {
-    case 0:
-      *low = x->low + y->low;
-      *high = x->high + y->high;
-      return whole;
-    case 1:
-      *low = x->low - y->high;
-      *high = x->high - y->low;
-      return whole;
-    case 2: {
-      double p[] = {x->low * y->low, x->low * y->high, x->high * y->low,
-                    x->high * y->high};
-      *low = fmin(fmin(p[0], p[1]), fmin(p[2], p[3]));
-      *high = fmax(fmax(p[0], p[1]), fmax(p[2], p[3]));
-      return whole;
-    }
-    case 3: {
-      /* What a reader with 32 bits needs of it, or all if nothing is left over. */
-      unsigned wants = fast_at(l, pc, 0)->wants;
-      c = fast_divides(l, pc);
-      *low = trunc(x->low / c);
-      *high = trunc(x->high / c);
-      return whole && c && (wants & WANTS_EXACT || !(wants & WANTS_REST));
-    }
-    case 4: {
-      double most = fmax(fabs(y->low), fabs(y->high)) - 1;
-      *low = x->low < 0 ? fmax(-most, x->low) : 0;
-      *high = x->high > 0 ? fmin(most, x->high) : 0;
-      return whole && most >= 0;
-    }
-    case 12:
-      for (uint32_t k = 2; k <= 3; k++) {
-        if (fast_constant(l, pc, k, &c) && c >= 0 && c <= INT32_MAX && trunc(c) == c) {
-          *low = 0;
-          *high = c;
-        }
-      }
-      return 1;
-    case 17:
-      *low = 0;
-      *high = UINT32_MAX;
-      if (fast_constant(l, pc, 3, &c) && c >= 0 && c <= 31 && trunc(c) == c) {
-        *high = (double)(UINT32_MAX >> (unsigned)c);
-      }
-      return 1;
-    }
-    return a[1] >= 12;
-  }
-  }
-  return 0;
+  return fast_constant(l, pc, k, &c) ? c >= INT32_MIN && c <= INT32_MAX && trunc(c) == c
+                                     : fast_whole_class(fast_at(l, pc, k));
 }
 
-static const double fast_exact = 9007199254740992.0;
-
-/* Demote what can't be an integer, then see which need no more than 32 bits
- * and which stay exact in 64 without a check. */
-static void fast_integers(FastLoop *l, uint32_t count) {
-  double low, high;
-  do {
-    l->changed = 0;
-    for (uint32_t pc = l->head; pc < l->end; pc++) {
-      const ZxInstruction *op = l->f->code + pc;
-      if (!fast_inside(l, pc) || !op->count ||
-          !(copy_operand(op, 0) & OPERAND_WRITES) ||
-          (op->op == ZX_OP_MOVE && op->args[0] == op->args[1])) {
-        continue;
-      }
-      FastWeb *d = fast_at(l, pc, 0);
-      if (d->cls == FAST_INT && !fast_whole(l, pc, &low, &high)) {
-        d->cls = FAST_NUMBER;
-        l->changed = 1;
-      }
-    }
-  } while (l->changed);
-  double *range = malloc(2 * (size_t)count * sizeof *range);
-  if (!range) {
-    zx_error("out of memory");
-  }
-  for (uint32_t pass = 0, again = 1; again; pass++) {
-    again = 0;
-    for (uint32_t i = 0; i < count; i++) {
-      range[2 * i] = l->webs[i].entry ? INT32_MIN : INFINITY;
-      range[2 * i + 1] = l->webs[i].entry ? INT32_MAX : -INFINITY;
-    }
-    for (uint32_t pc = l->head; pc < l->end; pc++) {
-      const ZxInstruction *op = l->f->code + pc;
-      if (!fast_inside(l, pc) || !op->count ||
-          !(copy_operand(op, 0) & OPERAND_WRITES) ||
-          (op->op == ZX_OP_MOVE && op->args[0] == op->args[1]) ||
-          !fast_whole_class(fast_at(l, pc, 0))) {
-        continue;
-      }
-      fast_whole(l, pc, &low, &high);
-      double *r = range + 2 * (fast_at(l, pc, 0) - l->webs);
-      r[0] = fmin(r[0], low);
-      r[1] = fmax(r[1], high);
-    }
-    for (uint32_t i = 0; i < count; i++) {
-      FastWeb *w = l->webs + i;
-      double *r = range + 2 * i;
-      if (!fast_whole_class(w) || w->fixed || !(r[0] <= r[1])) {
-        continue;
-      }
-      int cls = FAST_INT;
-      if (r[0] < INT32_MIN || r[1] > INT32_MAX) {
-        cls = FAST_WIDE;
-        if (r[0] < -fast_exact || r[1] > fast_exact || w->entry) {
-          w->fixed = 1;
-        }
-      }
-      if (w->cls != cls || w->low != r[0] || w->high != r[1]) {
-        w->fixed |= pass >= 8;
-        again = 1;
-      }
-      if (w->fixed) {
-        cls = FAST_INT;
-        r[0] = INT32_MIN;
-        r[1] = INT32_MAX;
-      }
-      w->cls = (unsigned char)cls;
-      w->low = r[0];
-      w->high = r[1];
-    }
-  }
-  free(range);
-}
+static int fast_limitable(FastLoop *l, uint32_t pc);
+#include "fast_ranges.h"
 
 /* What the function reads after the loop, it may read all of. */
 static void fast_shown(FastLoop *l, unsigned wants) {
@@ -1114,14 +985,6 @@ static uint32_t fast_field(FastLoop *l, const FastWeb *w, uint32_t text, int add
   l->field_count++;
   l->changed = 1;
   return n;
-}
-
-/* The one definition an operation only copies, or 0. */
-static uint32_t fast_copied(const FastLoop *l, uint32_t pc) {
-  const ZxInstruction *op = l->f->code + pc;
-  return (op->op == ZX_OP_MOVE && op->args[0] != op->args[1]) || fast_source(l, op)
-             ? fast_operand(l, pc, 1)
-             : 0;
 }
 
 /* Whether every operand has a class its operation can work with. */
@@ -1281,14 +1144,6 @@ static int fast_classes(FastLoop *l, uint32_t count) {
   return 1;
 }
 
-/* The variable that W always is a copy of. */
-static const FastWeb *fast_origin(const FastLoop *l, const FastWeb *w) {
-  while (w->defs == 1 && !w->entry && fast_copied(l, w->def)) {
-    w = fast_web(l, fast_copied(l, w->def));
-  }
-  return w;
-}
-
 /* Mark the operations that every turn reaches unless it leaves. */
 static void fast_always(const FastLoop *l, unsigned char *always) {
   uint32_t pc = l->head, next[2];
@@ -1424,5 +1279,6 @@ static void fast_copy_kinds(FastLoop *l) {
 #include "fast_loop_code.h"
 #include "fast_calls.h"
 #include "fast_spares.h"
+#include "fast_limits.h"
 #include "typed_loops.h"
 #endif

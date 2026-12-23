@@ -1174,12 +1174,6 @@ static void fast_length(FastLoop *l, uint32_t pc) {
   fast_set_int(l, fast_at(l, pc, 0), n, 0, INT32_MAX);
 }
 
-static int fast_integral(const FastLoop *l, uint32_t pc, uint32_t k) {
-  double c;
-  return fast_constant(l, pc, k, &c) ? c >= INT32_MIN && c <= INT32_MAX && trunc(c) == c
-                                     : fast_whole_class(fast_at(l, pc, k));
-}
-
 /* Compare an integer with a number that the loop never changes: against the
  * integer next to it, found once before the loop. */
 static int fast_bound(FastLoop *l, uint32_t pc, FILE *before, FastText *result) {
@@ -1188,7 +1182,7 @@ static int fast_bound(FastLoop *l, uint32_t pc, FILE *before, FastText *result) 
   int left = fast_whole_class(x); /* The integer is the left operand. */
   const FastWeb *b = left ? y : x;
   b = fast_origin(l, b);
-  if (b->set || b->cls != FAST_NUMBER || a[1] < 8) {
+  if (b->set || b->cls != FAST_NUMBER || a[1] < 8 || !fast_whole_class(left ? x : y)) {
     return 0;
   }
   /* As if the integer were always on the left. */
@@ -1205,14 +1199,15 @@ static int fast_bound(FastLoop *l, uint32_t pc, FILE *before, FastText *result) 
           n, fast_number(l, b), n, k == 8 || k == 11 ? "ceil" : "floor", n, n, n, n, n,
           n, n, less ? "-9223372036854775808" : "9223372036854775807", n);
   FastText i = fast_int(l, pc, left ? 2 : 3);
-  if (!less || (left ? x : y)->cls != FAST_INT) {
+  if (!fast_near(l, pc)) {
     *result = fast_emit(l, "icmp %s i64 %s, %%bound%u", compare[k - 8], i.s, n);
     return 1;
   }
-  /* Compare with what 32 bits can hold, so that the next step needs no check. A loop
-     that goes on beyond that leaves here. */
-  fprintf(before, "  %%near%u = call i64 @llvm.smin.i64(i64 %%bound%u, i64 %d)\n", n, n,
-          INT32_MAX - (k == 9));
+  /* Compare with what 32 bits can hold, or 2^52, so that the next step needs no check.
+     A loop that goes on beyond that leaves here. */
+  fprintf(before,
+          "  %%near%u = call i64 @llvm.smin.i64(i64 %%bound%u, i64 %" PRId64 ")\n", n,
+          n, (int64_t)fast_nearest((left ? x : y)->cls == FAST_WIDE) - (k == 9));
   fprintf(l->out,
           "  %%in%u = icmp %s i64 %s, %%near%u\n"
           "  br i1 %%in%u, label %%on%u, label %%end%u, !prof !8\nend%u:\n"
@@ -1375,6 +1370,11 @@ static void fast_arithmetic(FastLoop *l, uint32_t pc, FILE *before) {
     r = fast_emit(l, "sext i32 %s to i64", r.s);
     low = INT32_MIN;
     high = INT32_MAX;
+  } else if (d->cls == FAST_INT && narrow) {
+    /* In 32 bits LLVM sees that nothing is lost, and can count in 64 itself. */
+    FastText p = fast_word(l, pc, 2), q = fast_word(l, pc, 3);
+    r = fast_emit(l, "%s nsw i32 %s, %s", whole[k], p.s, q.s);
+    r = fast_emit(l, "sext i32 %s to i64", r.s);
   } else if (low < -0x1p62 || high > 0x1p62) {
     FastText both =
         fast_emit(l, "call {i64, i1} @llvm.s%s.with.overflow.i64(i64 %s, i64 %s)",
@@ -1724,11 +1724,16 @@ static void fast_take(FastLoop *l, const FastWeb *w, FastPair v) {
     fast_check(l, fast_emit(l, "icmp eq i32 %s, %u", v.tag.s, ZX_NUMBER));
     FastText x = fast_emit(l, "bitcast i64 %s to double", v.payload.s);
     x = fast_whole_of(l, x, 1);
+    if (w->natural && !w->fixed) {
+      fast_check(l, fast_emit(l, "icmp sge i32 %s, 0", x.s));
+    }
     fprintf(l->out, "  store i32 %s, ptr %%w%u\n", x.s, fast_number(l, w));
   } else {
     fast_set_pair(l, w, v);
   }
 }
+
+static void fast_limits(FastLoop *l);
 
 /* Take in the registers, and what stays the same for as long as the loop runs. */
 static void fast_enter(FastLoop *l) {
@@ -1818,6 +1823,7 @@ static void fast_enter(FastLoop *l) {
       fprintf(out, "  store double %s, ptr %%kept%u\n", slot.s, n);
     }
   }
+  fast_limits(l);
 }
 
 typedef struct {
@@ -1931,6 +1937,8 @@ static void fast_dispose(FastLoop *l) {
   free(l->held);
   free(l->live);
   free(l->leave);
+  free(l->known);
+  free(l->outer);
   free(l->makes);
   free(l->made);
   free(l);
@@ -2004,6 +2012,7 @@ static uint32_t fast_find(FastLoop *l) {
     l->web[i] = i;
   }
   fast_webs(l, work);
+  fast_outer_numbers(l);
   free(work);
   if (!l->leaf) {
     fast_liveness(l);

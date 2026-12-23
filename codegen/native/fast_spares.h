@@ -86,11 +86,6 @@ static uint64_t fast_source_of(FastLoop *l, uint32_t pc) {
   return found;
 }
 
-static int fast_defines(const ZxInstruction *op) {
-  return op->count && copy_operand(op, 0) & OPERAND_WRITES &&
-         !(op->op == ZX_OP_MOVE && op->args[0] == op->args[1]);
-}
-
 /* Learn what a leaf does with its parameters, and whether it always answers what one
  * position in it made, which nothing else holds. COUNT is the number of webs. */
 static void leaf_facts(FastLoop *l, uint32_t count, FastLeaf *leaf) {
