@@ -44,6 +44,7 @@ typedef struct Python {
   Source *source, *generated;
   Arena *arena;
   ScopePy *scope;
+  Frontend *frontend;
   const char *compiler_root;
   unsigned serial, loop;
   struct AsyncName *async_names;
@@ -3980,7 +3981,8 @@ static void prelude_references(Python *p, Prelude *links, const Node *nodes,
     if (!strcmp(name, "$KeyError")) {
       links->events |= EVENT_RAISE;
     } else if (!strcmp(name, "$foreign")) {
-      links->events |= EVENT_MAP;
+      links->events |= p->frontend->python_maps ? EVENT_MAP : 0;
+      p->frontend->python_without_maps |= !p->frontend->python_maps;
     } else if (!strcmp(name, "$py_getattr") ||
                (!strncmp(name, "$lib_", 5) && strcmp(name, "$lib_types"))) {
       links->events |= EVENT_ALL;
@@ -4317,6 +4319,7 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   Python state = {.arena = source->arena,
                   .source = source,
                   .scope = &module,
+                  .frontend = frontend,
                   .compiler_root = frontend->compiler_root,
                   .generated = source_alloc(source->arena, sizeof(Source))};
   Python *p = &state;

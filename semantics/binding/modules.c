@@ -2962,9 +2962,12 @@ static void link_value_parents(Frontend *f) {
   f->value_parents = load_module(f, path, f->builtins, 1, NULL);
 }
 
-void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler_root,
-                     FILE *bindings, SourceOverlay *overlays, int external_packages,
-                     PythonScript *script) {
+/* Compiles INPUT into RUNTIME, or returns 0 when a package can give Python dictionaries
+ * and PYTHON_MAPS says that none does. */
+static int compile_source(ZxRuntime *runtime, const char *input,
+                          const char *compiler_root, FILE *bindings,
+                          SourceOverlay *overlays, int external_packages,
+                          PythonScript *script, int python_maps) {
   char *resolved = host_realpath(input);
   if (!resolved) {
     zx_error("source does not exist: %s", input);
@@ -2973,6 +2976,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   Frontend f = {.runtime = runtime,
                 .compiler_root = compiler_root,
                 .overlays = overlays,
+                .python_maps = python_maps,
                 .string_pool = &pool};
   SourceOverlay *headers = NULL;
   if (script) {
@@ -3168,6 +3172,15 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   }
   type_records_compact(p, types, type_count, bindings && f.entry->c99);
   frontend_link(&f, external_packages);
+  if (f.python_maps && !python_maps) {
+    free(types);
+#ifdef __linux__
+    python_parser_wait(&f.arena);
+#endif
+    free(pool.slots);
+    source_free(&f.arena);
+    return 0;
+  }
   if (bindings) {
     /* The descriptors are final after the link; the TS view reads them
        like any other consumer language view, with the module's declared
@@ -3205,4 +3218,18 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   }
   free(pool.slots);
   source_free(&f.arena);
+  return 1;
+}
+
+void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler_root,
+                     FILE *bindings, SourceOverlay *overlays, int external_packages,
+                     PythonScript *script) {
+  /* Few packages give Python dictionaries, and the support code for them is large. */
+  if (!compile_source(runtime, input, compiler_root, bindings, overlays,
+                      external_packages, script, 0)) {
+    zx_dispose(runtime);
+    *runtime = (ZxRuntime){0};
+    compile_source(runtime, input, compiler_root, bindings, overlays, external_packages,
+                   script, 1);
+  }
 }

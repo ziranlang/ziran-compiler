@@ -594,6 +594,9 @@ struct Frontend {
   int only_view_parents;
   int operator_rules_scheduled;
   int changes_math; /* The program may replace a function of Math. */
+  /* Whether a package can give Python a dictionary, and whether some Python module was
+   * read as if none could. The linked program decides, see frontend_gives_maps. */
+  int python_maps, python_without_maps;
 
   /* The kind that each class with a parent in the image's table has, by its shape. */
   struct ClassKind {

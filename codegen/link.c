@@ -88,6 +88,7 @@ typedef struct LiteralInit {
 typedef struct {
   int local, effect, live, dirty, c, early_init, list;
   int adapter; /* Of the SDK, so its strings ask for nothing. */
+  int python;  /* Python's own code: its frontend knows which dictionaries it makes. */
   LiteralInit *literals;
   SourceInitializer *initializers;
   const char *package;
@@ -119,7 +120,8 @@ typedef struct {
   unsigned char *method_strings, named[SOURCE_METHOD_COUNT];
   uint32_t method_names[SOURCE_METHOD_COUNT];
   unsigned regexp_parts;
-  uint32_t own_list; /* The method list of a library's image; 0 without one. */
+  uint32_t json_mark; /* The name $zx_json. */
+  uint32_t own_list;  /* The method list of a library's image; 0 without one. */
   unsigned char listed[SOURCE_TABLE_FILL]; /* By core number. */
   unsigned char parents[128];              /* Kinds of values whose parent is needed. */
 } Link;
@@ -485,7 +487,19 @@ static void ask_method(Link *link, uint32_t name) {
   look_again(link);
 }
 
+/* Whether a package can hand a dictionary to Python: it makes a Map, it marks a
+ * function whose records become dictionaries, or a host can. */
+static int gives_maps(const Link *link, ZxInstruction op) {
+  return op.op == ZX_OP_NATIVE ||
+         (op.op == ZX_OP_BUILTIN && op.args[1] == ZX_BUILTIN_MAP) ||
+         (op.op == ZX_OP_STRING && op.args[1] == link->json_mark);
+}
+
 static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
+  if (link->frontend->python_without_maps && !link->modules[module].python &&
+      gives_maps(link, op)) {
+    link->frontend->python_maps = 1;
+  }
   uint32_t name = op.op == ZX_OP_STRING                                   ? op.args[1]
                   : op.op == ZX_OP_METHOD || op.op == ZX_OP_METHOD_SPREAD ? op.args[2]
                                                                           : UINT32_MAX;
@@ -545,6 +559,12 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
 
 static void find_adapters(Link *link) {
   static const char scheme[] = "package://ziran/javascript/";
+  /* The boundary copies only the dictionaries that Python gives it, and its own
+   * dictionaries come with the code for them. The parents of plain values are made
+   * from a Map that nobody gets. */
+  static const char *const own[] = {"package://ziran/python/typed_import.c",
+                                    "package://ziran/python/dictionary.c",
+                                    "package://ziran/javascript/parents.c"};
   const ZxProgram *p = link->program;
   for (uint32_t i = 0; i < p->module_count; i++) {
     const ZxHeap *id = p->strings[p->modules[i].id].heap;
@@ -554,7 +574,18 @@ static void find_adapters(Link *link) {
       length++;
     }
     link->modules[i].adapter = length == sizeof scheme - 1;
+    char *name = zx_to_utf8(link->frontend->runtime, p->strings[p->modules[i].id]);
+    for (size_t at = 0; at < sizeof own / sizeof *own; at++) {
+      link->modules[i].python |= !strcmp(name, own[at]);
+    }
+    free(name);
   }
+  for (SourceModule *m = link->frontend->modules; m; m = m->next) {
+    if (m->index >= 0 && python_module(m)) {
+      link->modules[m->index].python = 1;
+    }
+  }
+  link->json_mark = frontend_name(link->frontend, "$zx_json");
 }
 
 /* Prepares the choice of the RegExp class's parts. A library's image can be used
