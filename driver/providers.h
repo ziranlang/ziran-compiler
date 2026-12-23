@@ -19,6 +19,8 @@ void driver_add_provider(HostProviders *, HostProvider);
 int driver_standalone(Driver *);
 int driver_host_providers(Driver *, HostProviders *);
 int driver_scalar_data(const ZxProgram *);
+/* Whether the program matches text patterns, or can open another image that does. */
+int driver_patterns(Driver *);
 /* Whether the program uses the HTML document, which runs from zx-html.so. */
 int driver_uses_html(const ZxProgram *);
 const char *driver_windows_clipboard_source(const char *initializer);

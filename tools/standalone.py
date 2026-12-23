@@ -16,7 +16,7 @@ import types
 
 ROOT = Path(__file__).resolve().parent.parent
 CORE = """value native protect frontend number load resources
-verified apps async fiber context""".split()
+verified apps async fiber context pattern""".split()
 HOST = """platform/files platform/streams platform/posix/environment
 platform/posix/files platform/posix/process""".split()
 HTML = "attributes reflection document storage tokenizer references".split()

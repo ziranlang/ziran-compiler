@@ -666,6 +666,34 @@ int driver_uses_html(const ZxProgram *p) {
   return 0;
 }
 
+/* Decided from the linked program, so packages and C modules count too. The
+ * installed applications, embedded applications, workers and dynamic imports
+ * open images that are not known here. */
+int driver_patterns(Driver *d) {
+  const ZxProgram *p = &d->runtime->program;
+  if (driver_uses_html(p)) {
+    return 1;
+  }
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *function = &p->functions[i];
+    for (uint32_t j = 0; j < function->length; j++) {
+      const ZxInstruction *op = function->code + j;
+      if (op->op == ZX_OP_BUILTIN && (op->args[1] == ZX_BUILTIN_PATTERN_COMPILE ||
+                                      op->args[1] == ZX_BUILTIN_PATTERN_MATCH)) {
+        return 1;
+      }
+    }
+  }
+  ZxValue names = service_names(d);
+  for (size_t i = 0; i < names.heap->length; i++) {
+    const char *name = text(d, names.heap->items[i]);
+    if (!strcmp(name, "apps") || !strcmp(name, "embedded-app")) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* One JSON line per component that the Android build adds to the manifest. */
 static void write_components(Driver *d, ZxValue provider, const char *key,
                              const char *manifest, FILE *file) {
@@ -711,6 +739,9 @@ static int services(Driver *d, const char *target, const char *output,
     }
     if (driver_scalar_data(p)) {
       fputs("#define ZIRAN_APP_SCALAR_DATA 1\n", header);
+    }
+    if (driver_patterns(d)) {
+      fputs("#define ZIRAN_APP_PATTERNS 1\n", header);
     }
   }
   int has_c_service = 0;

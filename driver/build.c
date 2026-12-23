@@ -860,9 +860,15 @@ void driver_native(Driver *d, const char *target, const char *output,
       "src/zx/frontend.c",  "src/zx/number.c",   "src/zx/load.c",
       "src/zx/resources.c", "src/zx/verified.c", "src/zx/execute.c",
       "src/zx/apps.c",      "src/zx/async.c",    "src/zx/fiber.c",
-      "src/zx/context.c",   "src/pcre2.c",       NULL};
+      "src/zx/context.c",   NULL};
   for (size_t i = 0; core[i]; i++) {
     driver_argument(d, driver_path(d, d->root, core[i]));
+  }
+  if (driver_patterns(d)) {
+    driver_argument(d, driver_path(d, d->root, "src/zx/pattern.c"));
+    driver_argument(d, driver_path(d, d->root, "src/pcre2.c"));
+  } else {
+    driver_argument(d, driver_path(d, d->root, "src/zx/pattern_missing.c"));
   }
   driver_argument(d, driver_path(d, d->root,
                                  d->windows ? "src/platform/windows/host.c"
