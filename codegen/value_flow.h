@@ -209,6 +209,9 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
                  ? FLOW_WORD
                  : FLOW_SIGNED;
     }
+    if (l->counters && l->counters[op - l->fn->code]) {
+      return l->counters[op - l->fn->code];
+    }
     return a[1] <= 4 ? ZX01_F64 : ZX01_DYN;
   case ZX_OP_UNARY:
     if (a[1] >= NUMERIC) {
@@ -242,6 +245,7 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
  * The result holds the word state of the value each instruction defines, by
  * instruction, or is NULL when no register qualifies. */
 #define COUNTER_INFINITY ((int64_t)1 << 60)
+#define COUNTER_CELLS ((size_t)1 << 20)
 
 typedef struct {
   int64_t lo, hi; /* lo > hi: no value reaches here */
@@ -489,21 +493,22 @@ static void counter_pass(const CounterFlow *c, const CounterRange *in,
   free(version);
 }
 
-static inline unsigned char *counter_words(const ZxFunction *f, const uint32_t *blocks,
-                                           uint32_t count, const uint32_t *end) {
+static unsigned char *counter_words(const ZxFunction *f, const uint32_t *blocks,
+                                    uint32_t count, const uint32_t *end) {
   if (!f->length || !count) {
     return NULL;
   }
   unsigned char *candidate = counter_candidates(f);
+  size_t width = (size_t)f->registers + 1, cells = (count + 1) * width;
   int any = 0;
-  for (uint32_t r = 0; r < f->registers; r++) {
-    any |= candidate[r];
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    any |= f->code[pc].op == ZX_OP_ARITH && candidate[f->code[pc].args[0]];
   }
-  if (!any) {
+  /* Module code can have many registers and blocks, but no loop to speed up. */
+  if (!any || cells > COUNTER_CELLS) {
     free(candidate);
     return NULL;
   }
-  size_t width = f->registers + 1, cells = (count + 1) * width;
   uint32_t *start = calloc(count + 1, sizeof *start);
   unsigned char *reached = calloc(count + 1, 1), *reaches = calloc(count + 1, 1);
   unsigned *grown = calloc(cells, sizeof *grown);

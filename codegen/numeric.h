@@ -20,14 +20,73 @@ static uint32_t f64_select(Lower *l, uint32_t predicate, uint32_t x, uint32_t y,
   return EMIT(SELECT, F64, test, yes, no);
 }
 
-/* The first operand is an integer constant or a word, so neither NaN nor -0. */
+/* Whether x is a 32-bit integer, so neither NaN nor -0. */
 static int plain_number(WordFact x) {
-  return (x.flags & (WORD_SIGNED | WORD_UNSIGNED)) != 0;
+  return (x.flags & WORD_EXACT) != 0;
+}
+
+/* An i32 result as a Number with the range that RESULT gives. */
+static uint32_t ranged_word(Lower *l, uint32_t raw, WordFact result) {
+  WordFact fact = word_fact(&l->ranges, raw);
+  int sign = result.flags & WORD_SIGNED;
+  if (result.lo >= 0) {
+    fact.possible = result.hi >= 0x1p31 ? UINT32_MAX : INT32_MAX;
+    while (fact.possible && fact.possible >> 1 >= result.hi) {
+      fact.possible >>= 1;
+    }
+  }
+  fact.lo = result.lo;
+  fact.hi = result.hi;
+  word_record(&l->ranges, fact);
+  return EMIT(CONVERT, F64, sign ? 3 : 4, raw);
+}
+
+/* Two Numbers added, subtracted, multiplied, divided or their remainder. The
+ * result is an i32 where the operands' ranges, or STATE from a loop, prove that. */
+static uint32_t number_arithmetic(Lower *l, uint32_t op, uint32_t x, uint32_t y,
+                                  uint32_t state) {
+  static const uint32_t words[] = {ZX01_ADD, ZX01_SUB, ZX01_MUL};
+  WordFact a = word_fact(&l->ranges, x), b = word_fact(&l->ranges, y);
+  WordFact result = {0};
+  int constant = a.flags & b.flags & WORD_CONSTANT;
+  if (op <= 2 && !constant) {
+    if (!integer_range(words[op], a, b, &result) || !(result.flags & WORD_EXACT)) {
+      result.flags = state == FLOW_UNSIGNED ? WORD_UNSIGNED : state ? WORD_SIGNED : 0;
+      result.lo = state == FLOW_SIGNED ? INT32_MIN : 0;
+      result.hi = state == FLOW_UNSIGNED ? UINT32_MAX : INT32_MAX;
+    }
+    if (result.flags & WORD_EXACT) {
+      uint32_t left = word_bits(l, a), right = word_bits(l, b);
+      return ranged_word(
+          l, instruction(l, words[op], ZX01_I32, 2, (uint32_t[]){left, right}), result);
+    }
+  }
+  if (op == 4 && !constant && divides_words(a, b) && a.lo >= 0) {
+    result.flags = WORD_UNSIGNED;
+    result.hi = a.hi < b.hi ? a.hi : b.hi - 1;
+    uint32_t left = word_bits(l, a), right = word_bits(l, b);
+    return ranged_word(l, EMIT(UREM, I32, left, right), result);
+  }
+  return numeric_binary(l, op, x + 1, y + 1);
+}
+
+/* PREDICATE is that of two f64 values. */
+static uint32_t number_compare(Lower *l, uint32_t predicate, uint32_t x, uint32_t y) {
+  WordFact a = word_fact(&l->ranges, x), b = word_fact(&l->ranges, y);
+  uint32_t both = a.flags & b.flags & WORD_EXACT;
+  if (!both || !(a.bits || b.bits)) {
+    return EMIT(COMPARE, BOOL, predicate, x, y);
+  }
+  if (predicate >= LESS) {
+    predicate -= both & WORD_SIGNED ? LESS - 2 : LESS - 6;
+  }
+  uint32_t left = word_bits(l, a), right = word_bits(l, b);
+  return EMIT(COMPARE, BOOL, predicate, left, right);
 }
 
 static uint32_t numeric_order(Lower *l, int maximum, uint32_t x, uint32_t y) {
   WordFact a = word_fact(&l->ranges, x), b = word_fact(&l->ranges, y);
-  uint32_t both = a.flags & b.flags & (WORD_SIGNED | WORD_UNSIGNED);
+  uint32_t both = a.flags & b.flags & WORD_EXACT;
   if (both && (a.bits || b.bits)) {
     uint32_t left = word_bits(l, a), right = word_bits(l, b);
     int sign = both & WORD_SIGNED;
@@ -62,6 +121,14 @@ static uint32_t numeric_operation(Lower *l, uint32_t operation, uint32_t x,
   WordFact fact = word_fact(&l->ranges, x);
   switch (operation) {
   case NUMERIC_FLOOR:
+    if (fact.op == ZX01_DIV) {
+      WordFact a = word_fact(&l->ranges, fact.left),
+               b = word_fact(&l->ranges, fact.right);
+      if (a.lo >= 0) {
+        WordFact result = {.flags = WORD_UNSIGNED, .hi = floor(a.hi / b.lo)};
+        return ranged_word(l, low_word(l, fact), result);
+      }
+    }
     return plain_number(fact) ? x : EMIT(FLOOR, F64, x);
   case NUMERIC_CEIL:
     return plain_number(fact) ? x : EMIT(CEIL, F64, x);
@@ -99,7 +166,7 @@ static uint32_t numeric_operation(Lower *l, uint32_t operation, uint32_t x,
     uint32_t none = EMIT(COMPARE, BOOL, 0, word, EMIT(CONST, I32, 0));
     uint32_t count = EMIT(SELECT, I32, none, EMIT(CONST, I32, 32), zeros);
     WordFact result = word_fact(&l->ranges, count);
-    result.flags |= WORD_SIGNED | WORD_UNSIGNED;
+    result.flags |= WORD_EXACT;
     result.possible = 63;
     word_record(&l->ranges, result);
     return EMIT(CONVERT, F64, 3, count);

@@ -8,6 +8,7 @@
 - C modules can read the parent of a kind of value and make instances of a class: `zxv_kind_parent` and `zxv_instance`.
 - C modules turn a whole plain value into bytes and back with `zxv_tree_data` and `zxv_tree_from`.
 - `|`, `&`, `^`, `~` and the shifts of numbers are machine operations, and a value that stays a 32-bit integer through a loop is one in the image too. Such loops take an eighth to half of the time.
+- Sums, products, remainders and comparisons of whole numbers are integer operations where every possible result fits 32 bits.
 - Lua scalar branches, loops, comparisons and primitive equality keep proven operations and print without unused global machinery, retaining exact formatting, truth and type changes.
 - `Math.floor`, `ceil`, `trunc`, `round`, `sqrt`, `abs`, `sign`, `min`, `max`, `imul`, `clz32` and `fround` are arithmetic, unless a program replaces a function of `Math`. A program that uses only these links no Math library.
 - TypeScript functions call themselves and later functions of their file directly: recursion over numbers is up to 12 times faster in native code.

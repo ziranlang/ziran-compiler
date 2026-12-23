@@ -11,6 +11,7 @@
 #include <string.h>
 
 #define NONE UINT32_MAX
+#define ENTRY_BOTH 8u
 
 typedef struct {
   uint32_t *words;
@@ -129,6 +130,8 @@ typedef struct {
      one, and its word on the edge being written. */
   unsigned char *entry_words;
   uint32_t *edge_raw;
+  /* The word state each instruction's sum has in every round of a loop, or NULL. */
+  unsigned char *counters;
   /* No typed register can be absent: every block entry state starts dynamic. */
   int precise;
 } Lower;
@@ -272,7 +275,10 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
     l->expression_count++;
   }
   if (type == ZX01_I32) {
-    WordFact fact = {l->next, WORD_NUMBER | WORD_UNSIGNED, UINT32_MAX, l->next + 1, 0};
+    WordFact fact = {.id = l->next,
+                     .flags = WORD_NUMBER | WORD_UNSIGNED,
+                     .possible = UINT32_MAX,
+                     .bits = l->next + 1};
     if (op == ZX01_CONST) {
       fact.flags |= WORD_CONSTANT | (words[0] <= INT32_MAX ? WORD_SIGNED : 0);
       fact.possible = words[0];
@@ -282,12 +288,9 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
     word_number(&l->ranges, l->next, op, words);
     if (op == ZX01_CONVERT && words[0] >= 3 && words[0] <= 4 &&
         value_type(l, words[1]) == ZX01_I32) {
-      WordFact fact = word_fact(&l->ranges, words[1]);
-      int both = fact.possible <= INT32_MAX;
+      WordFact fact = word_projection(word_fact(&l->ranges, words[1]), words[0] == 3);
       fact.id = l->next;
       fact.number = l->next + 1;
-      fact.flags = WORD_NUMBER | (both || words[0] == 3 ? WORD_SIGNED : 0) |
-                   (both || words[0] == 4 ? WORD_UNSIGNED : 0);
       word_record(&l->ranges, fact);
     }
   } else if (op == ZX01_BOX) {
@@ -296,7 +299,8 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
     word_record(&l->ranges, fact);
   } else if (op == ZX01_INTRINSIC && n == 2 && words[0] == ZX_OP_BUILTIN &&
              words[1] == ZX_BUILTIN_IMUL) {
-    word_record(&l->ranges, (WordFact){l->next, WORD_IMUL, UINT32_MAX, 0, 0});
+    word_record(&l->ranges,
+                (WordFact){.id = l->next, .flags = WORD_IMUL, .possible = UINT32_MAX});
   } else if (op == ZX01_INTRINSIC && n == 4 && words[0] == ZX_OP_ARITH &&
              words[1] >= 12 && words[1] <= 17) {
     uint32_t value = lower_word(l, words[1], words[2], words[3]);
@@ -353,12 +357,33 @@ static int number_operand(const Lower *l, uint32_t reg) {
   return word_fact(&l->ranges, l->value[reg]).flags & WORD_NUMBER;
 }
 
+static uint32_t word_bits(Lower *l, WordFact x);
+
+static uint32_t low_word(Lower *l, WordFact x) {
+  if (x.low && x.block == l->instructions) {
+    return x.low - 1;
+  }
+  WordFact left = word_fact(&l->ranges, x.left), right = word_fact(&l->ranges, x.right);
+  int sign = left.flags & right.flags & WORD_SIGNED;
+  uint32_t op = x.op == ZX01_DIV    ? (sign ? ZX01_SDIV : ZX01_UDIV)
+                : x.op == ZX01_FREM ? (sign ? ZX01_SREM : ZX01_UREM)
+                                    : x.op;
+  uint32_t a = word_bits(l, left), b = word_bits(l, right);
+  x.low = instruction(l, op, ZX01_I32, 2, (uint32_t[]){a, b}) + 1;
+  x.block = l->instructions;
+  word_record(&l->ranges, x);
+  return x.low - 1;
+}
+
 static uint32_t word_bits(Lower *l, WordFact x) {
   if (x.bits) {
     return x.bits - 1;
   }
   if (x.flags & WORD_CONSTANT) {
     return EMIT(CONST, I32, x.possible);
+  }
+  if (x.op) {
+    return low_word(l, x);
   }
   if (x.number) {
     return EMIT(CONVERT, I32, 10, x.number - 1);
@@ -388,7 +413,7 @@ static uint32_t box_word(Lower *l, uint32_t raw, WordFact result) {
 static uint32_t lower_word(Lower *l, uint32_t selector, uint32_t left, uint32_t right) {
   WordFact x = word_fact(&l->ranges, left), y = word_fact(&l->ranges, right);
   uint32_t id = l->next;
-  WordFact result = {id, 0, UINT32_MAX, 0, 0};
+  WordFact result = {.id = id, .possible = UINT32_MAX};
   uint32_t alias = word_binary(x, y, selector, &result);
   if (alias != id) {
     return alias;
@@ -428,8 +453,9 @@ static int word_bit(const uint32_t *row, uint32_t reg) {
  * A proven unsigned Number can skip >>> 0 even without an i32 definition. */
 static void unsigned_input(Lower *l, uint32_t reg) {
   if (l->unsigned_entry && word_bit(l->unsigned_entry, reg)) {
-    word_record(&l->ranges, (WordFact){l->value[reg], WORD_NUMBER | WORD_UNSIGNED,
-                                       UINT32_MAX, 0, 0});
+    word_record(&l->ranges, (WordFact){.id = l->value[reg],
+                                       .flags = WORD_NUMBER | WORD_UNSIGNED,
+                                       .possible = UINT32_MAX});
   }
 }
 
@@ -780,7 +806,9 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end) {
       if (*type == 0xff) {
         *type = ZX01_DYN;
       } else if (flow_word(*type)) {
-        words[b * width + r] = *type == FLOW_UNSIGNED ? 4 : 3;
+        words[b * width + r] = *type == FLOW_UNSIGNED ? 4
+                               : *type == FLOW_WORD   ? 3 | ENTRY_BOTH
+                                                      : 3;
         *type = ZX01_F64;
       }
       if (zx01_scalar(*type) && word_bit(l->live + b * l->width, r) &&
@@ -803,7 +831,8 @@ static uint32_t typed_input(const Lower *l, uint32_t block, uint32_t reg) {
   return zx01_scalar(type) ? type : 0;
 }
 
-/* The conversion that reads a typed Number entering this block as an i32. */
+/* The conversion that reads a typed Number entering this block as an i32. With
+ * ENTRY_BOTH it is between 0 and INT32_MAX. */
 static uint32_t entry_word(const Lower *l, uint32_t block, uint32_t reg) {
   return typed_input(l, block, reg)
              ? l->entry_words[(size_t)block * l->fn->registers + reg]
@@ -827,7 +856,8 @@ static int same_inputs(const Lower *l, uint32_t from, uint32_t to) {
   for (uint32_t i = 0; i < l->fn->registers; ++i) {
     if (l->flow[i] == FLOW_ARGUMENT && word_bit(live, i) &&
         (typed_input(l, from, i) != typed_input(l, to, i) || word_input(l, from, i) ||
-         word_input(l, to, i) || entry_word(l, from, i) != entry_word(l, to, i))) {
+         word_input(l, to, i) ||
+         ((entry_word(l, from, i) ^ entry_word(l, to, i)) & ~ENTRY_BOTH))) {
       return 0;
     }
   }
@@ -1138,6 +1168,9 @@ static uint32_t *analyze(Lower *l) {
       l->spill[i] = NONE;
     }
   }
+  if (!l->fn->debug_scope) {
+    l->counters = counter_words(l->fn, l->blocks, count, end);
+  }
   typed_flow(l, count, end);
   free(defined);
   word_flow(l, count, end);
@@ -1233,8 +1266,11 @@ static void flow_block(Lower *l, uint32_t block) {
     if (mode) {
       uint32_t raw = l->value[i];
       word_record(&l->ranges,
-                  (WordFact){raw, WORD_NUMBER | WORD_UNSIGNED, UINT32_MAX, raw + 1, 0});
-      l->value[i] = EMIT(CONVERT, F64, mode, raw);
+                  (WordFact){.id = raw,
+                             .flags = WORD_NUMBER | WORD_UNSIGNED,
+                             .possible = mode & ENTRY_BOTH ? INT32_MAX : UINT32_MAX,
+                             .bits = raw + 1});
+      l->value[i] = EMIT(CONVERT, F64, mode & 7, raw);
       l->numbers[i] = l->value[i] + 1;
     }
   }
@@ -1246,7 +1282,8 @@ static void flow_block(Lower *l, uint32_t block) {
       if (word_input(l, block, i)) {
         uint32_t raw = l->value[i];
         l->value[i] = box_word(
-            l, raw, (WordFact){0, WORD_NUMBER | WORD_UNSIGNED, UINT32_MAX, 0, 0});
+            l, raw,
+            (WordFact){.flags = WORD_NUMBER | WORD_UNSIGNED, .possible = UINT32_MAX});
       } else {
         unsigned_input(l, i);
       }
@@ -1705,9 +1742,10 @@ static void lower_function(Lower *l) {
         uint32_t left = word_bits(l, x), right = word_bits(l, y);
         uint32_t kind = mul ? ZX01_MUL : a[1] ? ZX01_SUB : ZX01_ADD;
         raw = instruction(l, kind, ZX01_I32, 2, (uint32_t[]){left, right});
-        v = box_word(l, raw,
-                     (WordFact){0, WORD_NUMBER | (mul ? WORD_SIGNED : WORD_UNSIGNED),
-                                UINT32_MAX, 0, 0});
+        v = box_word(
+            l, raw,
+            (WordFact){.flags = WORD_NUMBER | (mul ? WORD_SIGNED : WORD_UNSIGNED),
+                       .possible = UINT32_MAX});
         l->numbers[a[0]] = word_result(l, v);
         write_value(l, a[0], v);
         continue;
@@ -1716,7 +1754,8 @@ static void lower_function(Lower *l) {
     /* Raw IDs come from checked parameters or a local or dominating
        definition. Never infer types from source names. */
     if (code == ZX_OP_ARITH && a[1] <= 4 && l->numbers[a[2]] && l->numbers[a[3]]) {
-      raw = numeric_binary(l, a[1], l->numbers[a[2]], l->numbers[a[3]]);
+      raw = number_arithmetic(l, a[1], l->numbers[a[2]] - 1, l->numbers[a[3]] - 1,
+                              l->counters ? l->counters[i] : 0);
       l->numbers[a[0]] = raw + 1;
       write_value(l, a[0], NONE);
       continue;
@@ -1748,7 +1787,7 @@ static void lower_function(Lower *l) {
         l->numbers[a[3]]) {
       const uint32_t predicates[] = {0, 1, 10, 11, 12, 13};
       uint32_t predicate = predicates[a[1] - 6];
-      raw = EMIT(COMPARE, BOOL, predicate, l->numbers[a[2]] - 1, l->numbers[a[3]] - 1);
+      raw = number_compare(l, predicate, l->numbers[a[2]] - 1, l->numbers[a[3]] - 1);
       uint32_t reg = a[0];
       l->numbers[reg] = 0;
       /* A sole adjacent branch can consume the bool directly. The frontend
@@ -2253,7 +2292,8 @@ static void lower_function(Lower *l) {
   free(l->entry_types);
   free(l->entry_words);
   free(l->edge_raw);
-  l->typed = l->entry_types = l->entry_words = NULL;
+  free(l->counters);
+  l->typed = l->entry_types = l->entry_words = l->counters = NULL;
   l->edge_raw = NULL;
   free(l->types.words);
   free(l->expressions);
