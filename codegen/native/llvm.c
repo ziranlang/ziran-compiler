@@ -109,6 +109,7 @@ typedef struct {
   OperandTable operands;
   OperandTable indices; /* Words that only generated helpers read. */
   int storage_path, loop_path, leaf_path;
+  const struct TextAppends *appends;
   const uint32_t *reader; /* The later call that names each constant itself. */
   uint32_t *pending;      /* Per register: the load its call still has to name. */
   uint64_t path_cells;    /* Captured variables a path keeps in registers. */
@@ -973,8 +974,11 @@ static void word_binary(FILE *out, uint32_t k, uint32_t pc, int a_const, uint32_
 /* Tagged operations on non-numbers still have the language's coercion and
  * exception semantics. Only the proven numeric edge uses IEEE operations. */
 static const char *const number_ops[] = {
-    "fadd",     "fsub",     "fmul",     "fdiv",     NULL,       NULL,
+    "fadd",     "fsub",     "fmul",     "fdiv",     "",         NULL,
     "fcmp oeq", "fcmp une", "fcmp olt", "fcmp ole", "fcmp ogt", "fcmp oge"};
+
+static uint32_t append_try(const Emitter *e, uint32_t pc);
+static void append_made(const Emitter *e, uint32_t group, uint32_t pc);
 
 static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   FILE *out = e->out;
@@ -1085,6 +1089,10 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   if (word) {
     word_binary(out, k, pc, a_const_word, xw, a_ssa, fa.i32_id, b_const_word, yw, b_ssa,
                 fb.i32_id, check_x, check_y);
+  } else if (k == 4) {
+    e->uses_dense_slot = 1;
+    fprintf(out, "  %%v%u = call double @zx_remainder(double %%x%u, double %%y%u)\n",
+            pc, pc, pc);
   } else {
     fprintf(out, "  %%v%u = %s double %%x%u, %%y%u\n", pc, number_ops[k], pc, pc);
   }
@@ -1098,8 +1106,10 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
           "ptr %%d%u\n  store double %%%s%u, ptr %%dx%u\n",
           pc, pc, comparison ? ZX_BOOLEAN : ZX_NUMBER, pc, comparison ? "bool" : "v",
           pc, pc);
+  uint32_t append = 0;
   if (need_dyn) {
     fprintf(out, "  br label %%join%u\ndyn%u:\n", pc, pc);
+    append = append_try(e, pc);
     if (texts) {
       e->uses_dense_slot = 1;
       fprintf(out,
@@ -1112,6 +1122,7 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
       emit_line_call(e);
     }
     slow_operation(e, op);
+    append_made(e, append, pc);
     fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
   }
   int called = need_dyn && op->count > 4; /* the function may return anything */
@@ -3359,6 +3370,8 @@ static void unbox_value(Emitter *e, const ZxInstruction *op, uint32_t i) {
 
 #include "storage_paths.h"
 #include "register_copies.h"
+#include "text_append.h"
+#include "builtin_calls.h"
 #include "number_homes.h"
 #include "loop_paths.h"
 
@@ -5070,6 +5083,12 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   if (e.homes) {
     fprintf(out, "  %%homes = alloca [%u x %%Value], align 16\n", e.homes);
   }
+  TextAppends appends = {0};
+  if (!regions && !sizing && !f->debug_scope) {
+    appends = text_appends(calls, f, loop);
+    e.appends = &appends;
+    append_begin(&e, &appends);
+  }
   FILE *functions = NULL; /* Fast loops, which follow the body. */
   CopyFlow blocks = {0};
   unsigned char *covered = NULL; /* What the fast loops written so far hold. */
@@ -5110,7 +5129,8 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   const ZxFunction *home = calls && calls->program ? calls->program->functions + id : f;
   RegisterFlow flow = register_flow(f, label, calls, home);
   int terminated = 0;
-  uint32_t typed_end = 0, region_start = 0;
+  uint32_t typed_end = 0, region_start = 0, reads = 0;
+  uint32_t *called = NULL; /* By call: the builtin left to it, plus one. */
   for (uint32_t i = 0; i < f->length; i++) {
     if (offsets) {
       offsets[i] = (size_t)ftell(out);
@@ -5151,6 +5171,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       }
       fprintf(out, "L%u:\n", i);
       e.line = NULL;
+      append_label(&e, &appends, i);
       if (flow.entry && flow.entry[i]) {
         for (uint32_t j = 0; j < f->registers; ++j) {
           facts[j] = flow_fact(flow.entry[i][j]);
@@ -5248,6 +5269,19 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
         (op[1].args[0] == a[0] || register_dead_after(f, i + 2, a[0]))) {
       imul_call(&e, op, op + 1, i);
       i++;
+      continue;
+    }
+    if (regions || sizing || f->debug_scope) {
+      reads = 0;
+    } else if (op->op == ZX_OP_CALL && called && called[i]) {
+      builtin_call(&e, f->code + called[i] - 1, op, i);
+      continue;
+    } else if ((reads = builtin_reader(&e, label, i))) {
+      if (!called && !(called = calloc(f->length, sizeof *called))) {
+        zx_error("out of memory");
+      }
+      called[reads] = i + 1;
+      clear_fact(&e, a[0]);
       continue;
     }
     if (method_call(&e, op, i, label)) {
@@ -5545,6 +5579,9 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     }
   }
   free(loop);
+  free(called);
+  free(appends.group);
+  free(appends.loops);
   if (offsets) {
     offsets[f->length] = (size_t)ftell(out);
   }
@@ -5948,6 +5985,8 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden ptr @zx_ir_room(ptr,ptr,ptr,i32)\n"
         "declare hidden ptr @zx_ir_list(ptr,ptr,i32)\n"
         "declare hidden i32 @zx_ir_text_order(ptr,ptr) nounwind memory(read)\n"
+        "declare hidden i32 @zx_ir_text_append(ptr,ptr,ptr,ptr) nounwind\n"
+        "declare hidden ptr @zx_ir_text_made(ptr,ptr,ptr) nounwind memory(read)\n"
         "declare hidden void @zx_ir_rest_array(ptr,i32,i32)\n"
         "declare hidden ptr @zx_ir_byte_get(ptr,ptr)\n"
         "declare hidden i32 @zx_ir_truth(ptr, i32)\ndeclare hidden void "
@@ -6008,6 +6047,7 @@ void compiler_llvm_body(FILE *out, const ZxFunction *f, uint32_t id) {
     dense_slot(out);
     string_unit(out);
     text_helpers(out);
+    builtin_helpers(out);
   }
 }
 
@@ -6048,6 +6088,7 @@ void compiler_llvm_guest(FILE *out, const ZxFunction *functions,
     dense_slot(out);
     string_unit(out);
     text_helpers(out);
+    builtin_helpers(out);
   }
   free(calls.scalar);
   free(calls.number_result);
@@ -6126,6 +6167,7 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
     dense_slot(out);
     string_unit(out);
     text_helpers(out);
+    builtin_helpers(out);
   }
   fprintf(out, "@zx_bodies = hidden constant [%u x ptr] [", p->function_count);
   for (uint32_t i = 0; i < p->function_count; i++) {
@@ -6381,6 +6423,7 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
         dense_slot(out);
         string_unit(out);
         text_helpers(out);
+        builtin_helpers(out);
       }
       char name[80];
       snprintf(name, sizeof name, "module-%s.ll", names.modules[m]);

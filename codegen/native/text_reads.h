@@ -38,8 +38,11 @@ static void text_helpers(FILE *out) {
   fprintf(out,
           "define internal i1 @zx_text_letter(ptr %%ctx, ptr %%base, ptr %%key, ptr "
           "%%dst) alwaysinline {\n"
-          "entry:\n"
           "  %%unit = call i32 @zx_string_unit(ptr %%base, ptr %%key)\n"
+          "  %%hit = call i1 @zx_text_of_unit(ptr %%ctx, i32 %%unit, ptr %%dst)\n"
+          "  ret i1 %%hit\n}\n"
+          "define internal i1 @zx_text_of_unit(ptr %%ctx, i32 %%unit, ptr %%dst) "
+          "alwaysinline {\n"
           "  %%ascii = icmp ult i32 %%unit, 128\n"
           "  br i1 %%ascii, label %%letter, label %%miss\n"
           "letter:\n"

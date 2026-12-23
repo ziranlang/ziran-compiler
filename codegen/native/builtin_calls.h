@@ -1,0 +1,155 @@
+#ifndef ZIRAN_NATIVE_BUILTIN_CALLS_H
+#define ZIRAN_NATIVE_BUILTIN_CALLS_H
+
+/* Calls of Number, String and String.fromCharCode, whose usual answer needs no call:
+ * a number or text is itself, and the runner keeps the texts of the ASCII letters. */
+
+/* The call that alone reads the builtin that the operation at PC loads, or 0. */
+static uint32_t builtin_reader(const Emitter *e, const unsigned char *label,
+                               uint32_t pc) {
+  enum { NEAR = 32 };
+
+  const ZxFunction *f = e->f;
+  const ZxInstruction *op = f->code + pc;
+  if (op->op != ZX_OP_BUILTIN ||
+      (op->args[1] != ZX_BUILTIN_NUMBER && op->args[1] != ZX_BUILTIN_STRING &&
+       op->args[1] != ZX_BUILTIN_FROM_CHAR_CODE)) {
+    return 0;
+  }
+  uint32_t reg = op->args[0];
+  for (uint32_t at = pc + 1; at < f->length && at - pc < NEAR && !label[at]; at++) {
+    const ZxInstruction *next = f->code + at;
+    if (next->op == ZX_OP_CALL && next->args[1] == reg) {
+      return next->count == 3 && next->args[2] != reg &&
+                     (next->args[0] == reg || register_dead_after(f, at + 1, reg))
+                 ? at
+                 : 0;
+    }
+    if (e->reader && e->reader[at]) {
+      return 0;
+    }
+    for (uint32_t k = 0; k < next->count; k++) {
+      if (next->args[k] == reg && copy_operand(next, k)) {
+        return 0;
+      }
+    }
+  }
+  return 0;
+}
+
+/* The CALL at PC of the builtin that LOAD would have loaded. */
+static void builtin_call(Emitter *e, const ZxInstruction *load,
+                         const ZxInstruction *call, uint32_t pc) {
+  FILE *out = e->out;
+  uint32_t dst = call->args[0], src = call->args[2];
+  int number = load->args[1] == ZX_BUILTIN_NUMBER;
+  uint32_t itself = number                               ? ZX_NUMBER
+                    : load->args[1] == ZX_BUILTIN_STRING ? ZX_STRING
+                                                         : 0;
+  RegFact input = get_fact(e, src);
+  clear_fact(e, load->args[0]);
+  if (number && input.known && input.tag == ZX_NUMBER) {
+    copy_register(e, pc, dst, src);
+    e->facts[dst] = input;
+    return;
+  }
+  e->uses_dense_slot = 1;
+  address(e, pc, "a", src);
+  address(e, pc, "d", dst);
+  if (itself) {
+    fprintf(out, "  %%hit%u = call i1 @zx_value_itself(ptr %%a%u, ptr %%d%u, i32 %u)\n",
+            pc, pc, pc, itself);
+  } else {
+    fprintf(out,
+            "  %%hit%u = call i1 @zx_text_of_code(ptr %%ctx, ptr %%a%u, ptr %%d%u)\n",
+            pc, pc, pc);
+  }
+  fprintf(out, "  br i1 %%hit%u, label %%join%u, label %%dyn%u\ndyn%u:\n", pc, pc, pc,
+          pc);
+  if (e->line) {
+    emit_line_call(e);
+  }
+  slow_operation(e, load);
+  slow_operation(e, call);
+  fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
+  if (number) {
+    e->facts[dst] = (RegFact){.known = 1, .tag = ZX_NUMBER};
+  } else {
+    clear_fact(e, dst);
+  }
+}
+
+static void builtin_helpers(FILE *out) {
+  fprintf(out,
+          "define internal i1 @zx_value_itself(ptr %%a, ptr %%d, i32 %%kind) "
+          "alwaysinline {\n"
+          "  %%tag = load i32, ptr %%a\n"
+          "  %%same = icmp eq i32 %%tag, %%kind\n"
+          "  br i1 %%same, label %%kinds, label %%miss\n"
+          "kinds:\n"
+          "  %%number = icmp eq i32 %%kind, %u\n"
+          "  br i1 %%number, label %%hit, label %%text\n"
+          "text:\n" /* Byte strings and symbols are marked. */
+          "  %%p = getelementptr %%Value, ptr %%a, i32 0, i32 1\n"
+          "  %%heap = load ptr, ptr %%p\n"
+          "  %%mark = getelementptr %%Heap, ptr %%heap, i32 0, i32 2\n"
+          "  %%marked = load i16, ptr %%mark\n"
+          "  %%plain = icmp eq i16 %%marked, 0\n"
+          "  br i1 %%plain, label %%hit, label %%miss\n"
+          "hit:\n"
+          "  call void @zx_value_copy(ptr %%d, ptr %%a)\n"
+          "  ret i1 true\n"
+          "miss:\n  ret i1 false\n}\n"
+          "define internal i1 @zx_text_of_code(ptr %%ctx, ptr %%a, ptr %%d) "
+          "alwaysinline {\n"
+          "  %%tag = load i32, ptr %%a\n"
+          "  %%number = icmp eq i32 %%tag, %u\n"
+          "  br i1 %%number, label %%code, label %%miss\n"
+          "code:\n"
+          "  %%p = getelementptr %%Value, ptr %%a, i32 0, i32 1\n"
+          "  %%x = load double, ptr %%p\n"
+          "  %%low = fcmp oge double %%x, 0.0\n"
+          "  %%high = fcmp olt double %%x, 128.0\n"
+          "  %%ascii = and i1 %%low, %%high\n"
+          "  br i1 %%ascii, label %%letter, label %%miss\n"
+          "letter:\n"
+          "  %%unit = fptoui double %%x to i32\n"
+          "  %%hit = call i1 @zx_text_of_unit(ptr %%ctx, i32 %%unit, ptr %%d)\n"
+          "  ret i1 %%hit\n"
+          "miss:\n  ret i1 false\n}\n",
+          ZX_NUMBER, ZX_NUMBER);
+  /* The steps of zx_number_remainder. */
+  fputs("define internal double @zx_remainder(double %x, double %y) nounwind {\n"
+        "  %x0 = fcmp oge double %x, 0.0\n"
+        "  %y0 = fcmp ogt double %y, 0.0\n"
+        "  %positive = and i1 %x0, %y0\n"
+        "  br i1 %positive, label %near, label %far\n"
+        "near:\n"
+        "  %less = fcmp olt double %x, %y\n"
+        "  br i1 %less, label %same, label %range\n"
+        "same:\n  ret double %x\n"
+        "range:\n"
+        "  %xs = fcmp ole double %x, 4294967295.0\n"
+        "  %ys = fcmp oge double %y, 1.0\n"
+        "  %words = and i1 %xs, %ys\n"
+        "  br i1 %words, label %whole, label %far\n"
+        "whole:\n"
+        "  %xi = fptoui double %x to i32\n"
+        "  %yi = fptoui double %y to i32\n"
+        "  %xd = uitofp i32 %xi to double\n"
+        "  %yd = uitofp i32 %yi to double\n"
+        "  %xe = fcmp oeq double %xd, %x\n"
+        "  %ye = fcmp oeq double %yd, %y\n"
+        "  %exact = and i1 %xe, %ye\n"
+        "  br i1 %exact, label %divide, label %far\n"
+        "divide:\n"
+        "  %ri = urem i32 %xi, %yi\n"
+        "  %r = uitofp i32 %ri to double\n"
+        "  ret double %r\n"
+        "far:\n"
+        "  %f = frem double %x, %y\n"
+        "  ret double %f\n}\n",
+        out);
+}
+
+#endif
