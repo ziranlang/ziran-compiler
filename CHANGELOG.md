@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- `a < (b >> (c))` is a comparison again; it was taken for a call with type arguments and refused.
 - Native loops keep the number fields of a record in registers and write them back when they end: a loop over two fields takes 0.55 ms instead of 2.2.
 - Native loops run `push` and `pop` in place: a `push` takes 1.5 ns instead of 31.
 - Functions on numbers count in integers where their numbers are whole, and `x % 3`, `(x / 2) | 0` and `Math.floor(x / 2)` are integer operations there: a hash over 20 million numbers takes as long as in C.

@@ -2518,6 +2518,9 @@ static int generic_ahead(Lexer l, int mode) {
     if (token_is(&l, ">") || token_is(&l, ">>") || token_is(&l, ">>>")) {
       depth -= (int)strlen(l.token.text);
       if (depth <= 0) {
+        if (parens || brackets) {
+          return 0; /* `a < (b >> (c))` compares with a shifted number. */
+        }
         lex_next(&l);
         return arrow ? depth == 0 && arrow_ahead(l)
                      : mode < 0 || token_is(&l, "(") || token_is(&l, "`") ||
