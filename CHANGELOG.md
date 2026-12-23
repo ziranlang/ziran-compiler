@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Functions on numbers count in integers where their numbers are whole, and `x % 3`, `(x / 2) | 0` and `Math.floor(x / 2)` are integer operations there: a hash over 20 million numbers takes as long as in C.
 - Native loops call known methods, constructors and passed functions without the runtime and make their records in one step: a million method calls take 1 to 2 ms instead of 37, 300,000 new objects 5 instead of 27.
 - Native programs call methods of maps, sets and other objects without a list of the arguments: counting 45,000 words in a `Map` takes a third less time.
 

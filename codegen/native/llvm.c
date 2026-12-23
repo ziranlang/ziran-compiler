@@ -4288,6 +4288,14 @@ static uint32_t typed_call_weight(const ZxFunction *f) {
   return weight < 4096 ? weight : 4096;
 }
 
+/* See typed_loops.h. */
+typedef struct TypedLoops TypedLoops;
+static TypedLoops *typed_loops(const ZxFunction *f, uint32_t id,
+                               const NativeCalls *calls);
+static void typed_loop(TypedLoops *t, TypedEmitter *e, uint32_t head,
+                       unsigned char *label);
+static int typed_loops_finish(TypedLoops *l, FILE *out);
+
 static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *f,
                                uint32_t id, const NativeCalls *calls,
                                const NativeRegions *plan) {
@@ -4324,6 +4332,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   TypedText body = {.text = NULL, .used = 0, .size = 0};
   TypedEmitter t = {
       .out = &body, .f = f, .p = p, .calls = calls, .slots = slots, .id = id};
+  TypedLoops *loops = plan ? NULL : typed_loops(f, id, calls);
   int terminated = 0;
   uint32_t region_start = 0;
   for (uint32_t pc = 0; pc < f->length; pc++) {
@@ -4346,6 +4355,9 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
         typed_printf(&body, "  br label %%L%u\n", pc);
       }
       typed_printf(&body, "L%u:\n", pc);
+      if (loops) {
+        typed_loop(loops, &t, pc, label);
+      }
     }
     terminated = 0;
     switch (op->op) {
@@ -4583,6 +4595,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     boundaries[f->length] = body.used;
     NativeRegions bounded = native_regions(f, body.text, boundaries, f->arity);
     if (bounded.end) {
+      typed_loops_finish(loops, NULL);
       free(body.text);
       free(boundaries);
       free(label);
@@ -4595,6 +4608,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   if (!regions && !terminated) {
     typed_puts(&body, "  call void @zx_ir_missing_return()\n  unreachable\n");
   }
+  int fast = typed_loops_finish(loops, out);
   fprintf(out, "define %s%s @zx_t%u(i32 %%calls, ptr %%mem",
           calls && calls->unit_bindings ? "hidden " : "internal ",
           typed_ir(result_type), id);
@@ -4624,6 +4638,9 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
         }
       }
     }
+  }
+  if (fast) {
+    fprintf(out, "  %%fast_frame = alloca [%u x %%Value], align 16\n", f->registers);
   }
   uint32_t first_line = 0;
   for (uint32_t pc = 0; pc < f->length && !first_line; pc++) {

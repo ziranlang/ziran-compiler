@@ -36,7 +36,14 @@ typedef enum {
   FAST_WIDE    /* i64 up to 2^53 */
 } FastClass;
 
-enum { WANTS_NUMBER = 1, WANTS_INT = 2, WANTS_SIGN = 4, WANTS_VIEW = 8 };
+enum {
+  WANTS_NUMBER = 1,
+  WANTS_INT = 2,
+  WANTS_SIGN = 4,
+  WANTS_VIEW = 8,
+  WANTS_EXACT = 16, /* Of an integer: a reader has no use for anything else. */
+  WANTS_REST = 32   /* A reader sees what lies behind the point. */
+};
 
 /* Definitions that reach a common read. */
 typedef struct {
@@ -74,7 +81,8 @@ typedef struct {
   uint32_t pc;
   uint32_t fields[FAST_FIELDS], names_of[FAST_FIELDS], field_count;
   int changed, lines;
-  int leaf; /* The whole of a function instead, see fast_calls.h. */
+  int leaf;  /* The whole of a function instead, see fast_calls.h. */
+  int typed; /* Of a function that only knows numbers, see typed_loops.h. */
   int calls, writes;
   unsigned char *makes; /* By position, of a leaf. */
   uint32_t *made;       /* The instance it belongs to: where the record is made. */
@@ -267,7 +275,7 @@ static int fast_body(FastLoop *l) {
   if (!l->in[flow->block[l->head]]) {
     return 0;
   }
-  int elements = 0;
+  int elements = l->typed;
   for (uint32_t pc = 0; pc < f->length; pc = fast_block_end(l, pc)) {
     uint32_t end = fast_block_end(l, pc);
     if (l->in[flow->block[pc]] == 1) {
@@ -475,6 +483,56 @@ static int fast_constant(const FastLoop *l, uint32_t pc, uint32_t k, double *val
   return 1;
 }
 
+/* The positive whole number that an operation divides by, or 0. */
+static double fast_divides(const FastLoop *l, uint32_t pc) {
+  double c;
+  return fast_constant(l, pc, 3, &c) && c >= 1 && c <= INT32_MAX && trunc(c) == c ? c
+                                                                                  : 0;
+}
+
+static int fast_whole_class(const FastWeb *w) {
+  return w->cls == FAST_INT || w->cls == FAST_WIDE;
+}
+
+/* The division by a positive whole number whose result PC rounds, if what it
+ * divides is still there, or FAST_NONE. */
+static uint32_t fast_quotient(const FastLoop *l, uint32_t pc) {
+  const ZxInstruction *code = l->f->code;
+  uint32_t way = code[pc].args[2], def = fast_operand(l, pc, 3);
+  if (def <= l->registers ||
+      (way != ZX01_FLOOR && way != ZX01_CEIL && way != ZX01_TRUNC)) {
+    return FAST_NONE;
+  }
+  uint32_t from = def - l->registers - 1 + l->head;
+  if (from >= pc || l->flow->block[from] != l->flow->block[pc] ||
+      code[from].op != ZX_OP_ARITH || code[from].args[1] != 3 ||
+      !fast_divides(l, from)) {
+    return FAST_NONE;
+  }
+  for (uint32_t i = from; i < pc; i++) {
+    if (code[i].count && copy_operand(code + i, 0) & OPERAND_WRITES &&
+        !(code[i].op == ZX_OP_MOVE && code[i].args[0] == code[i].args[1]) &&
+        fast_at(l, i, 0) == fast_at(l, from, 2)) {
+      return FAST_NONE;
+    }
+  }
+  return from;
+}
+
+/* Between which numbers the rounded quotient lies. */
+static void fast_quotients(const FastLoop *l, uint32_t pc, uint32_t from, double *low,
+                           double *high) {
+  double c = fast_divides(l, from);
+  const FastWeb *x = fast_at(l, from, 2);
+  uint32_t way = l->f->code[pc].args[2];
+  *low = x->low / c;
+  *high = x->high / c;
+  *low = way == ZX01_FLOOR ? floor(*low) : way == ZX01_CEIL ? ceil(*low) : trunc(*low);
+  *high = way == ZX01_FLOOR  ? floor(*high)
+          : way == ZX01_CEIL ? ceil(*high)
+                             : trunc(*high);
+}
+
 static int fast_names(const FastLoop *l, uint32_t text, const char *name) {
   const ZxHeap *heap = l->e->calls->program->strings[text - 1].heap;
   size_t n = strlen(name);
@@ -522,6 +580,7 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
     }
     if (l->makes[pc] >= MAKES_FIELD && op->op == ZX_OP_SET) {
       fast_at(l, pc, 2)->other = 1;
+      fast_want(l, fast_at(l, pc, 2), WANTS_REST);
     }
     return;
   }
@@ -545,7 +604,7 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
     d->other = 1;
     if (!fast_text(l, pc, 2)) {
       fast_want(l, fast_at(l, pc, 1), WANTS_VIEW);
-      fast_want(l, fast_at(l, pc, 2), WANTS_NUMBER | WANTS_INT);
+      fast_want(l, fast_at(l, pc, 2), WANTS_NUMBER | WANTS_INT | WANTS_EXACT);
     } else if (fast_names(l, fast_text(l, pc, 2), "length")) {
       fast_want(l, fast_at(l, pc, 1), WANTS_VIEW);
     }
@@ -553,7 +612,7 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
   case ZX_OP_SET:
     if (!fast_text(l, pc, 1)) {
       fast_want(l, fast_at(l, pc, 0), WANTS_VIEW);
-      fast_want(l, fast_at(l, pc, 1), WANTS_NUMBER | WANTS_INT);
+      fast_want(l, fast_at(l, pc, 1), WANTS_NUMBER | WANTS_INT | WANTS_EXACT);
     }
     break;
   case ZX_OP_METHOD:
@@ -563,6 +622,10 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
     break;
   case ZX_OP_RETURN:
     fast_at(l, pc, 0)->other = 1;
+    fast_want(l, fast_at(l, pc, 0), WANTS_REST);
+    return;
+  case ZX_OP_BRANCH:
+    fast_want(l, fast_at(l, pc, 0), WANTS_REST);
     return;
   case ZX_OP_TYPED_UNBOX:
     fast_limit(l, d, a[1] == ZX01_F64, a[1] == ZX01_BOOL, 0);
@@ -570,10 +633,15 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
       fast_want(l, fast_at(l, pc, 2), WANTS_NUMBER | (d->wants & WANTS_INT));
     }
     break;
-  case ZX_OP_TYPED:
+  case ZX_OP_TYPED: {
+    uint32_t from = l->typed ? fast_quotient(l, pc) : FAST_NONE;
+    if (from != FAST_NONE) {
+      fast_want(l, fast_at(l, from, 2), WANTS_NUMBER | WANTS_INT);
+    }
     fast_limit(l, d, 1, 0, 0);
     all = WANTS_NUMBER;
     break;
+  }
   case ZX_OP_TYPED_CONVERT:
     fast_limit(l, d, 1, 0, 0);
     if (fast_widens(op)) {
@@ -595,7 +663,7 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
     }
     for (uint32_t k = 3; k < op->count; k++) {
       if (copy_operand(op, k) & OPERAND_READS) {
-        fast_want(l, fast_at(l, pc, k), WANTS_NUMBER);
+        fast_want(l, fast_at(l, pc, k), WANTS_NUMBER | WANTS_REST);
         fast_at(l, pc, k)->word = 1;
       }
     }
@@ -610,7 +678,13 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
     all = a[1] >= 12               ? WANTS_NUMBER | WANTS_INT
           : a[1] == 6 || a[1] == 7 ? 0
                                    : WANTS_NUMBER;
-    all |= a[1] <= 4 && a[1] != 3 ? d->wants & WANTS_INT : 0;
+    all |= a[1] <= 4 && (a[1] != 3 || l->typed || d->wants & WANTS_EXACT)
+               ? d->wants & WANTS_INT
+               : 0;
+    all |= a[1] < 2 ? d->wants & WANTS_EXACT : 0;
+    if (a[1] == 4 && l->typed && fast_divides(l, pc) != 1) {
+      all |= WANTS_INT | WANTS_EXACT;
+    }
     break;
   default:
     return;
@@ -618,16 +692,13 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
   if (d) {
     d->other = 1;
   }
+  all |= op->op == ZX_OP_ARITH && a[1] >= 12 ? 0 : WANTS_REST;
   for (uint32_t k = 0; k < op->count; k++) {
     if (copy_operand(op, k) & OPERAND_READS) {
       fast_want(l, fast_at(l, pc, k), all);
       fast_at(l, pc, k)->other = 1;
     }
   }
-}
-
-static int fast_whole_class(const FastWeb *w) {
-  return w->cls == FAST_INT || w->cls == FAST_WIDE;
 }
 
 static int fast_number_class(const FastWeb *w) {
@@ -668,8 +739,13 @@ static int fast_whole(FastLoop *l, uint32_t pc, double *low, double *high) {
   case ZX_OP_CALL:
   case ZX_OP_DIRECT:
     return !fast_call_writes(l, pc);
-  case ZX_OP_TYPED:
+  case ZX_OP_TYPED: {
+    uint32_t from = fast_quotient(l, pc);
+    if (from != FAST_NONE && fast_whole_class(fast_at(l, from, 2))) {
+      fast_quotients(l, pc, from, low, high);
+    }
     return a[2] != ZX01_SQRT;
+  }
   case ZX_OP_TYPED_CONVERT:
     if (fast_widens(op) && a[1] == 4) {
       *low = 0;
@@ -708,6 +784,14 @@ static int fast_whole(FastLoop *l, uint32_t pc, double *low, double *high) {
       *low = fmin(fmin(p[0], p[1]), fmin(p[2], p[3]));
       *high = fmax(fmax(p[0], p[1]), fmax(p[2], p[3]));
       return whole;
+    }
+    case 3: {
+      /* What a reader with 32 bits needs of it, or all if nothing is left over. */
+      unsigned wants = fast_at(l, pc, 0)->wants;
+      c = fast_divides(l, pc);
+      *low = trunc(x->low / c);
+      *high = trunc(x->high / c);
+      return whole && c && (wants & WANTS_EXACT || !(wants & WANTS_REST));
     }
     case 4: {
       double most = fmax(fabs(y->low), fabs(y->high)) - 1;
@@ -812,15 +896,21 @@ static void fast_integers(FastLoop *l, uint32_t count) {
   free(range);
 }
 
-/* An integer has no negative zero. Find where a reader could tell. */
-static void fast_signs(FastLoop *l) {
+/* What the function reads after the loop, it may read all of. */
+static void fast_shown(FastLoop *l, unsigned wants) {
   for (uint32_t b = 0; b < l->flow->count; b++) {
     for (uint32_t r = 0; l->in[b] == 2 && r < l->f->registers; r++) {
       if (copy_live(l->flow->entry + (size_t)b * l->flow->width, r)) {
-        fast_web(l, l->entry[(size_t)b * l->registers + r])->wants |= WANTS_SIGN;
+        fast_web(l, l->entry[(size_t)b * l->registers + r])->wants |=
+            (unsigned char)wants;
       }
     }
   }
+}
+
+/* An integer has no negative zero. Find where a reader could tell. */
+static void fast_signs(FastLoop *l) {
+  fast_shown(l, WANTS_SIGN);
   do {
     l->changed = 0;
     for (uint32_t pc = l->head; pc < l->end; pc++) {
@@ -981,6 +1071,7 @@ static int fast_classes(FastLoop *l, uint32_t count) {
     fast_limit(l, w, !fact.known || fact.tag == ZX_NUMBER,
                fact.known && fact.tag == ZX_BOOLEAN, !fact.known);
   }
+  fast_shown(l, WANTS_REST);
   do {
     l->changed = 0;
     for (uint32_t pc = l->head; pc < l->end; pc++) {
@@ -1030,4 +1121,5 @@ static int fast_classes(FastLoop *l, uint32_t count) {
 
 #include "fast_loop_code.h"
 #include "fast_calls.h"
+#include "typed_loops.h"
 #endif

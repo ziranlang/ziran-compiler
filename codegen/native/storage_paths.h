@@ -58,6 +58,7 @@ typedef struct StorageTargets {
   size_t *passed_base;
   struct FastLeaf *leaves; /* Per function, see fast_calls.h. */
   uint32_t *leaf_ids, leaf_count, leaf_finished;
+  int helpers; /* A number function of this unit has a fast loop. */
 } StorageTargets;
 
 enum { METHOD_TARGETS = 4 };
@@ -1217,7 +1218,9 @@ static int emit_storage_paths(FILE *out, const NativeCalls *calls) {
     targets->paths[targets->ids[i]].state = STORAGE_READY;
   }
   targets->count = 0;
-  return (emit_leaves(out, calls) > 0) | (count || loops);
+  int helpers = targets->helpers;
+  targets->helpers = 0;
+  return (emit_leaves(out, calls) > 0) | (count || loops || helpers);
 }
 
 /* Run a path with the caller's live registers. The result is the last write, so

@@ -226,6 +226,7 @@ static void fast_helpers(FILE *out) {
     }
   }
   fputs("declare i32 @llvm.fptosi.sat.i32.f64(double)\n"
+        "declare double @llvm.copysign.f64(double, double)\n"
         "declare i64 @llvm.smax.i64(i64, i64)\ndeclare i64 @llvm.smin.i64(i64, i64)\n",
         out);
 }
@@ -587,9 +588,13 @@ static FastText fast_whole_of(FastLoop *l, FastText x, int sign) {
 
 static void fast_set_double(FastLoop *l, const FastWeb *d, FastText x) {
   uint32_t web = fast_number(l, d);
-  if (d->cls == FAST_INT) {
+  if (fast_whole_class(d)) {
     FastText i = fast_whole_of(l, x, d->wants & WANTS_SIGN);
-    fprintf(l->out, "  store i32 %s, ptr %%w%u\n", i.s, web);
+    if (d->cls == FAST_WIDE) {
+      i = fast_emit(l, "sext i32 %s to i64", i.s);
+    }
+    fprintf(l->out, "  store %s %s, ptr %%w%u\n", d->cls == FAST_WIDE ? "i64" : "i32",
+            i.s, web);
   } else if (d->cls == FAST_NUMBER) {
     fprintf(l->out, "  store double %s, ptr %%w%u\n", x.s, web);
   } else {
@@ -1061,11 +1066,21 @@ static void fast_arithmetic(FastLoop *l, uint32_t pc, FILE *before) {
   if (!fast_whole_class(d)) {
     static const char *const real[] = {"fadd", "fsub", "fmul", "fdiv", "frem"};
     FastText x, y;
-    if (k == 4 && able && fast_constant(l, pc, 3, &c) && c &&
-        !(d->wants & WANTS_SIGN) && fast_at(l, pc, 2)->low >= 0) {
+    if (k == 4 && able && fast_constant(l, pc, 3, &c) && c) {
       x = fast_int(l, pc, 2);
       y = fast_int(l, pc, 3);
-      fast_set_int(l, d, fast_emit(l, "srem i64 %s, %s", x.s, y.s), low, high);
+      y = fast_emit(l, "srem i64 %s, %s", x.s, y.s);
+      if (!(d->wants & WANTS_SIGN) || fast_at(l, pc, 2)->low >= 0) {
+        fast_set_int(l, d, y, low, high);
+        return;
+      }
+      /* Nothing left of something negative is a negative zero. */
+      x = fast_emit(l, "sitofp i64 %s to double", x.s);
+      y = fast_emit(l, "sitofp i64 %s to double", y.s);
+      fast_set_double(l, d,
+                      fast_emit(l,
+                                "call double @llvm.copysign.f64(double %s, double %s)",
+                                y.s, x.s));
       return;
     }
     x = fast_double(l, pc, 2);
@@ -1076,7 +1091,13 @@ static void fast_arithmetic(FastLoop *l, uint32_t pc, FILE *before) {
   FastText x = fast_int(l, pc, 2), y = fast_int(l, pc, 3), r;
   static const char *const whole[] = {"add", "sub", "mul"};
   int narrow = fast_at(l, pc, 2)->cls == FAST_INT && fast_at(l, pc, 3)->cls == FAST_INT;
-  if (k == 4) {
+  if (k == 3) {
+    if (d->wants & WANTS_EXACT) {
+      FastText rest = fast_emit(l, "srem i64 %s, %s", x.s, y.s);
+      fast_check(l, fast_emit(l, "icmp eq i64 %s, 0", rest.s));
+    }
+    r = fast_emit(l, "sdiv i64 %s, %s", x.s, y.s);
+  } else if (k == 4) {
     if (!(fast_constant(l, pc, 3, &c) && c)) {
       fast_check(l, fast_emit(l, "icmp ne i64 %s, 0", y.s));
     }
@@ -1160,6 +1181,33 @@ static void fast_words(FastLoop *l, uint32_t pc) {
                      : a[1] == ZX01_LSHR ? "lshr"
                                          : "ashr";
   fast_set_word(l, d, fast_emit(l, "%s i32 %s, %s", name, x.s, y.s));
+}
+
+/* Round the quotient of two whole numbers as part of its division. */
+static int fast_rounded(FastLoop *l, uint32_t pc) {
+  uint32_t from = fast_quotient(l, pc), way = l->f->code[pc].args[2];
+  if (from == FAST_NONE || !fast_whole_class(fast_at(l, from, 2))) {
+    return 0;
+  }
+  const FastWeb *d = fast_at(l, pc, 0), *n = fast_at(l, from, 2);
+  FastText x = fast_int(l, from, 2), c = fast_int(l, from, 3), q, rest, more;
+  double low, high;
+  q = fast_emit(l, "sdiv i64 %s, %s", x.s, c.s);
+  if (way != ZX01_TRUNC && (way == ZX01_CEIL || n->low < 0)) {
+    rest = fast_emit(l, "srem i64 %s, %s", x.s, c.s);
+    more = fast_emit(l, "icmp s%s i64 %s, 0", way == ZX01_CEIL ? "gt" : "lt", rest.s);
+    more = fast_emit(l, "zext i1 %s to i64", more.s);
+    q = fast_emit(l, "%s i64 %s, %s", way == ZX01_CEIL ? "add" : "sub", q.s, more.s);
+  }
+  if (way != ZX01_FLOOR && d->wants & WANTS_SIGN && n->low < 0) {
+    /* What is left of something negative is a negative zero. */
+    FastText some = fast_emit(l, "icmp ne i64 %s, 0", q.s);
+    FastText plus = fast_emit(l, "icmp sge i64 %s, 0", x.s);
+    fast_check(l, fast_emit(l, "or i1 %s, %s", some.s, plus.s));
+  }
+  fast_quotients(l, pc, from, &low, &high);
+  fast_set_int(l, d, q, low, high);
+  return 1;
 }
 
 static void fast_unary(FastLoop *l, uint32_t pc) {
@@ -1353,6 +1401,9 @@ static void fast_operation(FastLoop *l, uint32_t pc, FILE *before) {
     fast_copy(l, pc, 2);
     return;
   case ZX_OP_TYPED: {
+    if (fast_rounded(l, pc)) {
+      return;
+    }
     FastText x = fast_double(l, pc, 3);
     fast_set_double(
         l, fast_at(l, pc, 0),
