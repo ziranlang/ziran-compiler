@@ -4,6 +4,7 @@
 #include "../../zx/host_bindings.h"
 #include "providers.h"
 #include "packages/packages.h"
+#include "windows_program.h"
 #include <ctype.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -1051,7 +1052,10 @@ static int services(Driver *d, const char *target, const char *output,
       Driver pkg = {.root = d->root, .runtime = d->runtime};
       const char *config = d->windows ? getenv("ZIRAN_WINDOWS_PKG_CONFIG") : NULL;
       if (d->windows && !config) {
-        zx_error("set ZIRAN_WINDOWS_PKG_CONFIG to the Windows dependency resolver");
+        for (size_t i = 0; i < packages.heap->length; i++) {
+          driver_windows_package(d, text(d, packages.heap->items[i]));
+        }
+        return needs_view;
       }
       driver_argument(&pkg, config ? config : "pkg-config");
       driver_argument(&pkg, "--cflags");

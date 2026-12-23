@@ -1,5 +1,5 @@
-/* What a Windows program needs around it: the graphics and storage libraries it
-   links with, and the DLLs that must lie beside its executable. */
+/* What a Windows program needs around it: the graphics, storage and network
+   libraries it links with, and the DLLs that must lie beside its executable. */
 #define _GNU_SOURCE
 #include "windows_program.h"
 #include "../../platform/files.h"
@@ -18,8 +18,8 @@ static const char *build_file(Driver *d, const char *name) {
 }
 
 static _Noreturn void missing_library(Driver *d, const char *path) {
-  zx_error("cannot find %s, which programs with a window need. Run "
-           "\"make compiler-windows\" in %s to download it",
+  zx_error("cannot find %s, which this program needs. Run \"make compiler-windows\" "
+           "in %s to download it",
            path, d->root);
 }
 
@@ -88,6 +88,38 @@ void driver_windows_store(Driver *d) {
     driver_argument(d, build_file(d, "windows/lib"));
   }
   driver_argument(d, "-lsqlite3");
+}
+
+void driver_windows_package(Driver *d, const char *package) {
+  static const struct {
+    const char *name, *flag, *files[3];
+  } supplied[] = {
+      {"libcurl",
+       "-lcurl",
+       {"windows/include/curl/curl.h", "windows/lib/libcurl.a", "libcurl-x64.dll"}}};
+
+  size_t length = strcspn(package, " <>="), i = 0;
+  while (i < sizeof supplied / sizeof *supplied &&
+         (strlen(supplied[i].name) != length ||
+          strncmp(supplied[i].name, package, length))) {
+    i++;
+  }
+  if (i == sizeof supplied / sizeof *supplied) {
+    zx_error("this program needs %s, which Ziran does not supply for Windows. Set "
+             "ZIRAN_WINDOWS_PKG_CONFIG to a pkg-config that finds it",
+             package);
+  }
+  for (size_t k = 0; k < 3; k++) {
+    const char *path = build_file(d, supplied[i].files[k]);
+    if (!host_readable(path)) {
+      missing_library(d, path);
+    }
+  }
+  driver_argument(d, "-I");
+  driver_argument(d, build_file(d, "windows/include"));
+  driver_argument(d, "-L");
+  driver_argument(d, build_file(d, "windows/lib"));
+  driver_argument(d, supplied[i].flag);
 }
 
 /* The checksum that libraries.txt records for a DLL, or NULL for other names. */

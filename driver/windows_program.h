@@ -14,6 +14,9 @@ const char *driver_windows_tool(Driver *, const char *variable, const char *tool
 void driver_windows_libraries(Driver *, int data);
 /* Link only the SQLite store, for a program whose native module draws its window. */
 void driver_windows_store(Driver *);
+
+/* Links a package that a provider names, from the libraries in the build folder. */
+void driver_windows_package(Driver *, const char *package);
 /* Put the DLLs that PROGRAM imports, and that Windows doesn't bring along, into
    DIRECTORY with their licences. */
 void driver_windows_dlls(Driver *, const char *program, const char *directory);
