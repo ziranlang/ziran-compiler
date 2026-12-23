@@ -14,6 +14,7 @@
 #include "../frontends/lua/lua.h"
 #include "../frontends/typescript/namespace.h"
 #include "../frontends/typescript/parser.h"
+#include "../semantics/checking/check.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -448,6 +449,27 @@ static void note_prototype_read(Function *, Node *);
 static void note_conversion(Function *, Node *);
 static int converting_operator(const char *);
 
+/* VALUE is a member that no list, text or number can have. */
+static void note_own_read(Function *f, uint32_t value) {
+  Frontend *front = f->frontend;
+  if (front->own_read_count == front->own_read_capacity) {
+    front->own_read_capacity =
+        front->own_read_capacity ? front->own_read_capacity * 2 : 64;
+    front->own_reads =
+        resize(front->own_reads, front->own_read_capacity, sizeof *front->own_reads);
+  }
+  front->own_reads[front->own_read_count++] = (struct OwnRead){f->index, value};
+}
+
+static void note_own_member(Function *f, Node *member, uint32_t value) {
+  if (member->kind == N_GET && !f->lua_library && !private_lookup(member) &&
+      check_own_member(f->frontend,
+                       frontend_infer(f->frontend, member->a->scope, member->a),
+                       member->text)) {
+    note_own_read(f, value);
+  }
+}
+
 static uint32_t member_read(Function *f, Node *member, uint32_t receiver) {
   note_member(f, member);
   note_prototype_read(f, member);
@@ -463,6 +485,7 @@ static uint32_t member_read(Function *f, Node *member, uint32_t receiver) {
     return TEMP(f, CALL, get, base, member_key(f, member, key), receiver);
   }
   uint32_t value = property_read(f, base, key, 0);
+  note_own_member(f, member, value);
   return constructor_value(f, member->symbol, declared_read(f, member, value));
 }
 
@@ -2592,6 +2615,9 @@ static void bind_items(Function *f, Node *p, uint32_t value, BindMode mode) {
                      : b->c             ? computed[i]
                                         : string(f, b->text);
       item = property_read(f, value, key, 0);
+      if (b->pattern_source == PATTERN_OWN && !f->lua_library) {
+        note_own_read(f, item);
+      }
     }
     if (b->kind == N_EMPTY) {
       continue;
@@ -3148,8 +3174,12 @@ static uint32_t read_reference(Function *f, Reference *ref) {
     uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_GET);
     return TEMP(f, CALL, get, r.object, member_key(f, r.node, r.key), r.receiver);
   }
-  return r.symbol ? read_symbol(f, r.symbol, r.node)
-                  : property_read(f, r.object, r.key, 0);
+  if (r.symbol) {
+    return read_symbol(f, r.symbol, r.node);
+  }
+  uint32_t value = property_read(f, r.object, r.key, 0);
+  note_own_member(f, r.node, value);
+  return value;
 }
 
 /* Strictness follows the parser's per-source rule: modules are strict and

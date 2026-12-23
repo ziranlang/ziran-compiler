@@ -167,9 +167,17 @@ static const char *const value_parent_names[] = {[EVERY] = "ShadowRealmConstruct
                                                  "SuppressedError"};
 
 /* How live code has a text: as a value, as the name of a called method, as a value in
- * the language's own code, or as a key to read by. Keys made at run time
- * are noted while the code is checked. */
-enum { AS_VALUE = 1, AS_METHOD = 2, IN_LIBRARY = 4, AS_KEY = 8 };
+ * the language's own code, or as a key to read by: of any value, in C code of the SDK,
+ * or of a record that declares it and no function there. Keys made at run time are
+ * noted while the code is checked. */
+enum {
+  AS_VALUE = 1,
+  AS_METHOD = 2,
+  IN_LIBRARY = 4,
+  AS_KEY = 8,
+  AS_FIELD = 16,
+  AS_OWN = 32
+};
 
 /* What live code does that can lead to a parent. */
 typedef struct {
@@ -216,9 +224,21 @@ static int one_builtin(uint32_t id, const uint16_t *ids, size_t count) {
   return 0;
 }
 
-static void note_key(ParentUse *use, const ZxInstruction *key) {
+static int compare_own_reads(const void *left, const void *right) {
+  const struct OwnRead *a = left, *b = right;
+  return a->function != b->function ? (a->function < b->function ? -1 : 1)
+                                    : (a->result > b->result) - (a->result < b->result);
+}
+
+static int is_own_read(const Frontend *f, uint32_t function, const ZxInstruction *op) {
+  struct OwnRead read = {function, op->args[0]};
+  return f->own_read_count && bsearch(&read, f->own_reads, f->own_read_count,
+                                      sizeof read, compare_own_reads);
+}
+
+static void note_key(ParentUse *use, const ZxInstruction *key, int way) {
   if (key && key->op == ZX_OP_STRING) {
-    use->names[key->args[1]] |= AS_KEY;
+    use->names[key->args[1]] |= way;
   }
 }
 
@@ -236,6 +256,7 @@ static void note_parent_use(const Link *link, uint32_t function, ParentUse *use)
   if (!def) {
     zx_error("out of memory");
   }
+  int way = link->modules[fn->module].library ? AS_FIELD : AS_KEY;
   use->waits |= fn->result == ZX_RESULT_ASYNC;
   for (uint32_t pc = 0; pc < fn->length; pc++) {
     const ZxInstruction *op = &fn->code[pc];
@@ -264,7 +285,8 @@ static void note_parent_use(const Link *link, uint32_t function, ParentUse *use)
       use->catches = 1;
       break;
     case ZX_OP_GET:
-      note_key(use, op->args[2] < registers ? def[op->args[2]] : NULL);
+      note_key(use, op->args[2] < registers ? def[op->args[2]] : NULL,
+               is_own_read(link->frontend, function, op) ? AS_OWN : way);
       break;
     case ZX_OP_CALL: {
       const ZxInstruction *callee = op->args[1] < registers ? def[op->args[1]] : NULL;
@@ -275,7 +297,7 @@ static void note_parent_use(const Link *link, uint32_t function, ParentUse *use)
       /* A function that gets PROTOTYPE itself can ask for any kind. */
       for (uint32_t i = 2; i < op->count; i++) {
         const ZxInstruction *value = op->args[i] < registers ? def[op->args[i]] : NULL;
-        note_key(use, value);
+        note_key(use, value, way);
         use->asked[EVERY] |= value && value->op == ZX_OP_BUILTIN &&
                              value->args[1] == ZX_BUILTIN_PROTOTYPE;
       }
@@ -309,14 +331,15 @@ static int names_one(Frontend *f, const ParentUse *use, const char *list, int wa
 /* Whether live code names a method that the image registers for KIND as a value. */
 static int names_method(Link *link, const ParentUse *use, unsigned kind) {
   static const unsigned char kinds[] = {8, 9, 2, 17};
+  int ways = kind < 17 ? AS_KEY : AS_KEY | AS_FIELD | AS_OWN;
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
     if (kinds[source_methods[i].core / SOURCE_METHOD_KIND] == kind &&
-        names_one(link->frontend, use, source_methods[i].name, AS_KEY)) {
+        names_one(link->frontend, use, source_methods[i].name, ways)) {
       return 1;
     }
   }
   for (size_t i = 0; kind >= 32 && kind < 38 && i < SOURCE_TABLE_METHODS; i++) {
-    if (names_one(link->frontend, use, source_table_methods[i].name, AS_KEY)) {
+    if (names_one(link->frontend, use, source_table_methods[i].name, ways)) {
       return 1;
     }
   }
@@ -474,6 +497,9 @@ static void demand_parents(Link *link) {
   }
   use->names = names;
   use->name_count = p->string_count;
+  if (f->own_read_count) {
+    qsort(f->own_reads, f->own_read_count, sizeof *f->own_reads, compare_own_reads);
+  }
   for (uint32_t i = 0; i < p->function_count; i++) {
     /* The makers' own needs are the bases of their kinds. */
     if (link->live[i] && p->functions[i].module != (uint32_t)f->value_parents->index) {
@@ -497,7 +523,9 @@ static void demand_parents(Link *link) {
           (can_occur(f, use, parent) &&
            (wanted[parent->base] || use->reflects || computed(f, kind) ||
             (tests && (!parent->builtin || use->builtins[parent->builtin])) ||
-            names_one(f, use, parent->names, AS_VALUE | AS_METHOD) ||
+            names_one(f, use, parent->names,
+                      parent->source == ITEMS ? AS_METHOD | AS_KEY | AS_FIELD
+                                              : AS_VALUE | AS_METHOD) ||
             names_one(f, use, parent->symbols, AS_VALUE) ||
             names_method(link, use, kind)));
       if (wanted[kind]) {

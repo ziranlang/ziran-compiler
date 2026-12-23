@@ -88,6 +88,7 @@ typedef struct LiteralInit {
 typedef struct {
   int local, effect, live, dirty, c, early_init, list;
   int adapter; /* Of the SDK, so its strings ask for nothing. */
+  int library; /* Of the SDK and in C: it calls the methods of lists by their number. */
   int python;  /* Python's own code: its frontend knows which dictionaries it makes. */
   LiteralInit *literals;
   SourceInitializer *initializers;
@@ -576,6 +577,10 @@ static void find_adapters(Link *link) {
     }
     link->modules[i].adapter = length == sizeof scheme - 1;
     char *name = zx_to_utf8(link->frontend->runtime, p->strings[p->modules[i].id]);
+    size_t end = strlen(name);
+    link->modules[i].library = !link->modules[i].adapter && end > 2 &&
+                               !strncmp(name, "package://ziran/", 16) &&
+                               !strcmp(name + end - 2, ".c");
     for (size_t at = 0; at < sizeof own / sizeof *own; at++) {
       link->modules[i].python |= !strcmp(name, own[at]);
     }

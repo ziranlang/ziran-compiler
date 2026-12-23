@@ -300,7 +300,8 @@ struct Node {
   unsigned char excluded;
 };
 
-enum { PATTERN_UNKNOWN, PATTERN_INDEX, PATTERN_ITERATE };
+/* The last two are for an item of an object pattern: whether a record declares it. */
+enum { PATTERN_UNKNOWN, PATTERN_INDEX, PATTERN_ITERATE, PATTERN_OWN, PATTERN_OTHER };
 
 Node *source_node(Source *, int, size_t);
 Node *source_print_line(Source *, const char *, size_t);
@@ -623,6 +624,14 @@ struct Frontend {
   unsigned iterators; /* The flags of every module bound so far. */
   /* Kinds of plain value whose prototype or computed method names the code uses. */
   unsigned dynamic_methods;
+
+  /* Reads of a field that the type of a record declares, so no shared method answers.
+   */
+  struct OwnRead {
+    uint32_t function, result;
+  } *own_reads;
+
+  size_t own_read_count, own_read_capacity;
   int unusual_arrays; /* A class, a proxy or a species may stand behind an array. */
   int unusual_views;  /* A class may extend a typed array. */
   int names_views;    /* Some module makes typed arrays by name. */

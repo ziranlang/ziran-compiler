@@ -1466,6 +1466,13 @@ static Type *pattern_source(Check *c, Node *n, Type *type) {
   if (n->kind == N_ARRAY && n->pattern_source != PATTERN_ITERATE) {
     n->pattern_source = array_only(type) ? PATTERN_INDEX : PATTERN_ITERATE;
   }
+  /* A pattern can be checked again with another type. */
+  for (Node *b = n->kind == N_OBJECT ? n->items : NULL; b; b = b->next) {
+    if (b->text && !b->c && b->pattern_source != PATTERN_OTHER) {
+      b->pattern_source =
+          check_own_member(c->frontend, type, b->text) ? PATTERN_OWN : PATTERN_OTHER;
+    }
+  }
   if (n->kind == N_OBJECT && !n->items && type->kind == TYPE_UNKNOWN && !type->syntax) {
     source_diagnostic(n->source, n->start, "TS2571: Object is of type 'unknown'.");
   }

@@ -366,3 +366,29 @@ const char *frontend_suggest_member(Frontend *f, Type *object, const char *name)
   }
   return suggest_name(&(Scope){.symbols = object->properties}, name, 1, 0);
 }
+
+static int never_function(Type *type) {
+  if (type && type->kind == TYPE_UNION) {
+    return never_function(type->element) && never_function(type->result);
+  }
+  int kind = frontend_kind(type);
+  return kind == ZX_NUMBER || kind == ZX_BOOLEAN || kind == ZX_STRING ||
+         kind == ZX_ARRAY || kind == ZX_VOID || kind == ZX_NULL ||
+         (kind == ZX_OBJECT && type->properties);
+}
+
+int check_own_member(Frontend *f, Type *type, const char *name) {
+  if (type && type->kind == TYPE_UNION) {
+    return check_own_member(f, type->element, name) &&
+           check_own_member(f, type->result, name);
+  }
+  int kind = frontend_kind(type);
+  if (kind == ZX_VOID || kind == ZX_NULL) {
+    return 1;
+  }
+  if (kind != ZX_OBJECT || !type->properties) {
+    return 0;
+  }
+  Type *member = check_property(f, type, name);
+  return member && never_function(member);
+}

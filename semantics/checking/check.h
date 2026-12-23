@@ -78,6 +78,9 @@ int check_missing_properties(Node *, Type *, Type *);
 void require_type(Node *, Type *, Type *);
 Type *check_union(Frontend *, Type *, Type *);
 Type *check_property(Frontend *, Type *, const char *);
+/* Whether TYPE is a record or an instance that declares a member which is no function.
+ * A list or a text can stand for a record type only where the member is a method. */
+int check_own_member(Frontend *, Type *, const char *);
 Type *check_context_property(Frontend *, Type *, const char *);
 int check_index_signature(Type *, int);
 int check_declared_member(Type *, const char *);
