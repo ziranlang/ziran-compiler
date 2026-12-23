@@ -3570,6 +3570,8 @@ static uint32_t compiled_constructor(Function *f, Node *ctor) {
   return TEMP(f, ARRAY, original, constructor);
 }
 
+static uint32_t realm_start(Function *, Node *);
+
 /* A standalone image has no host evaluator. An indirect eval value calls
  * the compiled script for its source argument, in the global environment.
  * Evaluating the callee normally preserves ordinary property replacement. */
@@ -3583,6 +3585,9 @@ static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
   memset(fn->parameters, TYPE_UNKNOWN, fn->arity);
   uint32_t source = TEMP(&child, LOCAL_GET, 0);
   for (Node *body = n->items; body; body = body->next) {
+    if (body->text == frontend_realm_names) {
+      continue;
+    }
     uint32_t literal = TEMP(
         &child, STRING, frontend_string(f->frontend, body->text, body->text_length));
     uint32_t match = TEMP(&child, ARITH, binary_id("==="), source, literal);
@@ -3634,8 +3639,11 @@ static int module_constructor(int id) {
  * run time. */
 /* A library linked after the operand kinds, so after every module of the program: start
  * it and the modules it brought now, in their order. C initializers are guarded. */
-static void start_late_library(Function *f, SourceModule *module,
-                               SourceModule *library) {
+static void start_late_library(Function *f, SourceModule *module, SourceModule *library,
+                               int started) {
+  if (started) {
+    return;
+  }
   Frontend *frontend = f->frontend;
   int first = frontend->late_modules > module->index ? frontend->late_modules
                                                      : module->index + 1;
@@ -4749,7 +4757,8 @@ static uint32_t expression_value(Function *f, Node *n) {
          * ordinary instance properties, even with a spread argument. */
         uint32_t link = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
         uint32_t scripts = indirect_eval(f, n->a, 1);
-        return TEMP(f, CALL, link, string(f, "ShadowRealm"), instance, scripts);
+        return TEMP(f, CALL, link, string(f, "ShadowRealm"), instance, scripts,
+                    realm_start(f, n->a));
       }
       return instance;
     }
@@ -5970,9 +5979,9 @@ static void regexp_range(Function *f, uint32_t first, unsigned parts) {
 }
 
 /* The RegExp class, with a range of start code for each part. */
-static void install_regexp(Function *f, SourceModule *library) {
+static void install_regexp(Function *f, SourceModule *library, int realm) {
   f->frontend->regexp = library;
-  if (installs_regexp(f->frontend, f->module)) {
+  if (realm || installs_regexp(f->frontend, f->module)) {
     uint32_t base = output(f)->length;
     install_library(f, library, "installRegExp");
     regexp_range(f, base, REGEXP_BASE);
@@ -5995,7 +6004,7 @@ uint32_t frontend_regexp_installer(Frontend *frontend, SourceModule *module) {
   }
   Function f;
   start(&f, frontend, module, NULL, "installRegExp", 0);
-  install_regexp(&f, module->javascript_regexp);
+  install_regexp(&f, module->javascript_regexp, 0);
   finish(&f);
   return f.index;
 }
@@ -6022,6 +6031,174 @@ static void register_clone(Function *f, SourceModule *owner, const char *state,
        library_export(f, owner, copier));
 }
 
+/* Lets the libraries of the module of F add what they have. In a new REALM they started
+ * already, and what they give the runner for all realms stays as it is. */
+static void install_libraries(Function *f, int realm) {
+  Frontend *frontend = f->frontend;
+  SourceModule *module = f->module;
+  if (module->javascript_object_statics) {
+    SourceModule *library = module->javascript_object_statics;
+    start_late_library(f, module, library, realm);
+    install_library(f, library, "installObjectStatics");
+  }
+  if (module->javascript_object) {
+    install_library(f, module->javascript_object, "installObject");
+  }
+  if (module->javascript_json) {
+    install_library(f, module->javascript_json, "installJSON");
+  }
+  if (module->javascript_reflect) {
+    install_library(f, module->javascript_reflect, "installReflect");
+  }
+  if (module->javascript_proxy) {
+    install_library(f, module->javascript_proxy, "installProxy");
+  }
+  if (module->javascript_promise) {
+    uint32_t prototype = TEMP(f, CALL, promise_export(f, "installPromise"));
+    TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_AWAITABLE_PARENT), prototype);
+  }
+  if (module->javascript_array_async) {
+    TEMP(f, CALL, library_export(f, module->javascript_array_async, "installFromAsync"),
+         promise_export(f, "adopt"));
+  }
+  if (module->javascript_iterator) {
+    install_library(f, module->javascript_iterator, "installIterator");
+  }
+  for (int kind = 0; kind < SOURCE_METHOD_KINDS && !realm; kind++) {
+    if (module->javascript_methods[kind]) {
+      install_methods(f, kind, module->javascript_methods[kind]);
+    }
+  }
+  if (module->javascript_collections) {
+    install_library(f, module->javascript_collections, "installCollections");
+  }
+  if (module->javascript_tables && realm) {
+    install_library(f, module->javascript_tables, "installTableFill");
+  } else if (module->javascript_tables) {
+    install_table_fill(f, module->javascript_tables);
+  }
+  if (module->javascript_disposable) {
+    install_library(f, module->javascript_disposable, "installDisposable");
+  }
+  if (module->javascript_async_disposable) {
+    TEMP(f, CALL,
+         library_export(f, module->javascript_async_disposable,
+                        "installAsyncDisposable"),
+         promise_export(f, "adopt"));
+  }
+  if (module->javascript_locale) {
+    install_library(f, module->javascript_locale, "installLocale");
+  }
+  if (module->javascript_intl) {
+    install_library(f, module->javascript_intl, "installIntl");
+  }
+  if (module->javascript_regexp) {
+    install_regexp(f, module->javascript_regexp, realm);
+    if (!realm) {
+      install_pattern_methods(f, module->javascript_regexp);
+    }
+  }
+  if (module->javascript_date) {
+    install_library(f, module->javascript_date, "installDate");
+  }
+  if (module->javascript_clone) {
+    TEMP(f, CALL, library_export(f, module->javascript_clone, "installClone"),
+         frontend->website ? window_member(f, "structuredClone", 0) : undefined(f));
+  }
+  register_clone(f, module->javascript_date, "Date", "copyDate");
+  register_clone(f, module->javascript_regexp, "RegExp", "copyRegExp");
+  if (module->javascript_temporal) {
+    install_library(f, module->javascript_temporal, "installTemporal");
+  }
+  if (module->javascript_date && module->javascript_temporal) {
+    TEMP(f, CALL, library_export(f, module->javascript_date, "connectTemporal"),
+         library_export(f, module->javascript_temporal, "instantFromMilliseconds"));
+  }
+  if (module->javascript_console && !realm) {
+    SourceModule *library = module->javascript_console;
+    start_late_library(f, module, library, realm);
+    install_library(f, library, "installConsole");
+    Symbol *attach = frontend_find(library->scope, "installConsoleMember", 0);
+    if (!attach) {
+      source_error(&module->source, 0, "Console adapter has no member installer");
+    }
+    uint32_t add = TEMP(f, GLOBAL_GET, library->index, attach->slot);
+    for (int i = 0; i < CONSOLE_COUNT; i++) {
+      if (!(module->console_members & (1u << i))) {
+        continue;
+      }
+      const char *name = frontend_console_names[i];
+      Symbol *member = frontend_find(library->scope, name, 0);
+      if (!member) {
+        source_error(&module->source, 0, "Console adapter has no '%s' export", name);
+      }
+      uint32_t value = TEMP(f, GLOBAL_GET, library->index, member->slot);
+      TEMP(f, CALL, add, string(f, name), value);
+    }
+  }
+  if (module->javascript_math) {
+    SourceModule *library = module->javascript_math;
+    start_late_library(f, module, library, realm);
+    install_library(f, library, "installMath");
+  }
+}
+
+/* Whether a library keeps what belongs to one realm. The makers of shared objects, the
+ * operators, the methods of plain values and the console serve all. */
+static int realm_library(Frontend *frontend, const SourceModule *library) {
+  const char *directory = strstr(library->path, "/modules/javascript/");
+  if (!library->c99 || library->index < 0 || !directory ||
+      library == frontend->value_parents || library == frontend->operator_rules) {
+    return 0;
+  }
+  for (SourceModule *user = frontend->modules; user; user = user->next) {
+    for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
+      if (user->javascript_methods[kind] == library &&
+          user->javascript_regexp != library) {
+        return 0;
+      }
+    }
+    if (user->javascript_console == library) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* What prepares a realm for the scripts of N: the functions that start its own copies
+ * of the libraries, and one that installs them and runs the script that names what the
+ * realm's global object has. */
+static uint32_t realm_start(Function *f, Node *n) {
+  Function child;
+  start(&child, f->frontend, f->module, f, "startRealm", n->start);
+  child.locals = 1;
+  ZxFunction *fn = output(&child);
+  fn->arity = 1;
+  fn->parameters = resize(NULL, 1, 1);
+  fn->parameters[0] = TYPE_UNKNOWN;
+  install_libraries(&child, 1);
+  for (Node *body = n->items; body; body = body->next) {
+    if (body->text == frontend_realm_names) {
+      TEMP(&child, CALL, expression(&child, body->a), TEMP(&child, LOCAL_GET, 0));
+    }
+  }
+  EMIT(&child, RETURN, undefined(&child));
+  finish(&child);
+  Words starts = {0};
+  const ZxProgram *program = &f->frontend->runtime->program;
+  for (uint32_t i = 0; i < program->module_count; i++) {
+    for (SourceModule *m = f->frontend->modules; m; m = m->next) {
+      if (m->index == (int)i && realm_library(f->frontend, m)) {
+        push(&starts, TEMP(f, CLOSURE, program->modules[i].init));
+      }
+    }
+  }
+  push(&starts, close_child(f, &child, n));
+  uint32_t result = temporary(f, ZX_OP_ARRAY, starts.data, starts.count);
+  free(starts.data);
+  return result;
+}
+
 void frontend_lower(Frontend *frontend, SourceModule *module) {
   Function f;
   if (module->linked_target || module->script_entry || module->dynamic_target ||
@@ -6043,7 +6220,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (frontend->operator_rules && !frontend->operator_rules_scheduled &&
       ecmascript_operators(module)) {
-    start_late_library(&f, module, frontend->operator_rules);
+    start_late_library(&f, module, frontend->operator_rules, 0);
     install_library(&f, frontend->operator_rules, "installOperators");
     frontend->operator_rules_scheduled = 1;
   }
@@ -6052,108 +6229,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   ask_prototype(&f, PROTOTYPE_WRAPPER, "Boolean");
   ask_prototype(&f, PROTOTYPE_SYMBOL, "Symbol");
   ask_prototype(&f, PROTOTYPE_BIG, "BigInt");
-  if (module->javascript_object_statics) {
-    SourceModule *library = module->javascript_object_statics;
-    start_late_library(&f, module, library);
-    install_library(&f, library, "installObjectStatics");
-  }
-  if (module->javascript_object) {
-    install_library(&f, module->javascript_object, "installObject");
-  }
-  if (module->javascript_json) {
-    install_library(&f, module->javascript_json, "installJSON");
-  }
-  if (module->javascript_reflect) {
-    install_library(&f, module->javascript_reflect, "installReflect");
-  }
-  if (module->javascript_proxy) {
-    install_library(&f, module->javascript_proxy, "installProxy");
-  }
-  if (module->javascript_promise) {
-    uint32_t prototype = TEMP(&f, CALL, promise_export(&f, "installPromise"));
-    TEMP(&f, CALL, TEMP(&f, BUILTIN, ZX_BUILTIN_AWAITABLE_PARENT), prototype);
-  }
-  if (module->javascript_array_async) {
-    TEMP(&f, CALL,
-         library_export(&f, module->javascript_array_async, "installFromAsync"),
-         promise_export(&f, "adopt"));
-  }
-  if (module->javascript_iterator) {
-    install_library(&f, module->javascript_iterator, "installIterator");
-  }
-  for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
-    if (module->javascript_methods[kind]) {
-      install_methods(&f, kind, module->javascript_methods[kind]);
-    }
-  }
-  if (module->javascript_collections) {
-    install_library(&f, module->javascript_collections, "installCollections");
-  }
-  if (module->javascript_tables) {
-    install_table_fill(&f, module->javascript_tables);
-  }
-  if (module->javascript_disposable) {
-    install_library(&f, module->javascript_disposable, "installDisposable");
-  }
-  if (module->javascript_async_disposable) {
-    TEMP(&f, CALL,
-         library_export(&f, module->javascript_async_disposable,
-                        "installAsyncDisposable"),
-         promise_export(&f, "adopt"));
-  }
-  if (module->javascript_locale) {
-    install_library(&f, module->javascript_locale, "installLocale");
-  }
-  if (module->javascript_intl) {
-    install_library(&f, module->javascript_intl, "installIntl");
-  }
-  if (module->javascript_regexp) {
-    install_regexp(&f, module->javascript_regexp);
-    install_pattern_methods(&f, module->javascript_regexp);
-  }
-  if (module->javascript_date) {
-    install_library(&f, module->javascript_date, "installDate");
-  }
-  if (module->javascript_clone) {
-    TEMP(&f, CALL, library_export(&f, module->javascript_clone, "installClone"),
-         frontend->website ? window_member(&f, "structuredClone", 0) : undefined(&f));
-  }
-  register_clone(&f, module->javascript_date, "Date", "copyDate");
-  register_clone(&f, module->javascript_regexp, "RegExp", "copyRegExp");
-  if (module->javascript_temporal) {
-    install_library(&f, module->javascript_temporal, "installTemporal");
-  }
-  if (module->javascript_date && module->javascript_temporal) {
-    TEMP(&f, CALL, library_export(&f, module->javascript_date, "connectTemporal"),
-         library_export(&f, module->javascript_temporal, "instantFromMilliseconds"));
-  }
-  if (module->javascript_console) {
-    SourceModule *library = module->javascript_console;
-    start_late_library(&f, module, library);
-    install_library(&f, library, "installConsole");
-    Symbol *attach = frontend_find(library->scope, "installConsoleMember", 0);
-    if (!attach) {
-      source_error(&module->source, 0, "Console adapter has no member installer");
-    }
-    uint32_t add = TEMP(&f, GLOBAL_GET, library->index, attach->slot);
-    for (int i = 0; i < CONSOLE_COUNT; i++) {
-      if (!(module->console_members & (1u << i))) {
-        continue;
-      }
-      const char *name = frontend_console_names[i];
-      Symbol *member = frontend_find(library->scope, name, 0);
-      if (!member) {
-        source_error(&module->source, 0, "Console adapter has no '%s' export", name);
-      }
-      uint32_t value = TEMP(&f, GLOBAL_GET, library->index, member->slot);
-      TEMP(&f, CALL, add, string(&f, name), value);
-    }
-  }
-  if (module->javascript_math) {
-    SourceModule *library = module->javascript_math;
-    start_late_library(&f, module, library);
-    install_library(&f, library, "installMath");
-  }
+  install_libraries(&f, 0);
   Scope *globals = module->scope->parent;
   if (globals && globals->owner == module->tree) {
     for (Symbol *s = globals->symbols; s; s = s->next) {

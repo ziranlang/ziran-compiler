@@ -116,6 +116,7 @@ int frontend_javascript(SourceModule *);
 void frontend_check(Frontend *, SourceModule *);
 unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);
+extern const char frontend_realm_names[];
 uint32_t frontend_regexp_installer(Frontend *, SourceModule *);
 /* FUNCTION, or any code when it is UINT32_MAX, may reach a part PROTOTYPE_ of a parent. */
 void frontend_ask_prototype(Frontend *, uint32_t function, int prototype);

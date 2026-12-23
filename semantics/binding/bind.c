@@ -461,6 +461,37 @@ static Node *constant_script(Node *arg) {
 
 static Node *literal_target(Node *, Node **);
 
+/* A realm's global object starts with what the runner has. This script adds the rest.
+ */
+const char frontend_realm_names[] =
+    "for (const [name, value] of Object.entries({AsyncDisposableStack, Atomics, Date, "
+    "DisposableStack, Intl, Iterator, JSON, Promise, Proxy, Reflect, RegExp, Temporal, "
+    "decodeURI, decodeURIComponent, encodeURI, encodeURIComponent, eval, isFinite, "
+    "isNaN, parseFloat, parseInt}))\n"
+    "  Object.defineProperty(globalThis, name, {value, writable: true, configurable: "
+    "true});\n"
+    "for (const [name, value] of Object.entries({Infinity, NaN, undefined}))\n"
+    "  Object.defineProperty(globalThis, name, {value});\n";
+
+/* The call of eval that compiles LITERAL for a new realm or for the scripts of M. */
+static Node *add_script(Frontend *f, SourceModule *m, Node *call, Node *target,
+                        Node *literal, int isolated) {
+  Node *body = source_node(call->source, N_CALL, call->start);
+  body->a = source_node(call->source, N_NAME, call->start);
+  body->a->text = "eval";
+  body->items = literal;
+  body->text = literal->text;
+  body->text_length = literal->text_length;
+  Scope *globals = isolated ? f->builtins : script_globals(f, m);
+  body->scope = globals;
+  if (!bind_literal_call(f, m, globals, body, isolated)) {
+    source_error(call->source, call->start, "cannot compile indirect eval source");
+  }
+  body->next = target->items;
+  target->items = body;
+  return body;
+}
+
 static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call) {
   Node *target = eval_reference(call->a);
   int isolated = 0;
@@ -486,22 +517,21 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call) {
       return;
     }
   }
-  Node *body = source_node(call->source, N_CALL, call->start);
-  body->a = source_node(call->source, N_NAME, call->start);
-  body->a->text = "eval";
-  body->items = literal;
-  body->text = text;
-  body->text_length = length;
-  Scope *globals = isolated ? f->builtins : script_globals(f, m);
-  body->scope = globals;
-  if (!bind_literal_call(f, m, globals, body, isolated)) {
-    source_error(call->source, call->start, "cannot compile indirect eval source");
-  }
-  body->next = target->items;
-  target->items = body;
+  Node *body = add_script(f, m, call, target, literal, isolated);
   if (isolated) {
+    int named = !strstr(text, "this") && !strstr(text, "This");
+    for (Node *other = target->items; other; other = other->next) {
+      named |= other->text == frontend_realm_names;
+    }
+    if (!named) {
+      Node *names = source_node(call->source, N_STRING, call->start);
+      names->text = frontend_realm_names;
+      names->text_length = strlen(frontend_realm_names);
+      add_script(f, m, call, target, names, 1);
+    }
     return;
   }
+  Scope *globals = body->scope;
   /* Reuse the literal binder's duplicate declaration and hoisting rules,
    * but publish var/function declarations in the script environment. Each
    * script retains its own lexical bindings and declaration order. */

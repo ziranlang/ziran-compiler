@@ -128,6 +128,8 @@ static const struct {
     {"add_truth_methods", "", 7, PROTOTYPE_WRAPPER, "toString valueOf"},
     {"add_big_methods", "", 10, PROTOTYPE_WRAPPER, "toString valueOf"},
     {"add_symbol_methods", "", 11, PROTOTYPE_WRAPPER, "description toString valueOf"},
+    {"add_big_function", "constructor", 10, PROTOTYPE_BIG, ""},
+    {"add_symbol_function", "constructor", 11, PROTOTYPE_SYMBOL, ""},
     {"add_symbol_statics", "", 11, PROTOTYPE_SYMBOL, ""},
     {"add_big_statics", "", 10, PROTOTYPE_BIG, ""}};
 
@@ -200,7 +202,7 @@ typedef struct {
   unsigned char asked[VALUE_KINDS];
   unsigned char builtins[UINT16_MAX + 1];
   uint32_t name_count;
-  int reflects, waits, bytes, catches, document, script;
+  int reflects, searches, waits, bytes, catches, document, script;
   unsigned prototypes; /* The parts asked for. */
 } ParentUse;
 
@@ -300,8 +302,11 @@ static void note_parent_use(const Link *link, uint32_t function, ParentUse *use)
       break;
     case ZX_OP_BUILTIN:
       use->builtins[op->args[1] & UINT16_MAX] = 1;
-      use->reflects |=
-          one_builtin(op->args[1], reflecting, sizeof reflecting / sizeof *reflecting);
+      if (one_builtin(op->args[1], reflecting,
+                      sizeof reflecting / sizeof *reflecting)) {
+        use->reflects = 1;
+        use->searches |= !adapter && !link->modules[fn->module].library;
+      }
       break;
     case ZX_OP_NATIVE:
       use->document |= zx_html_binding(p->strings[op->args[1]].heap);
@@ -634,17 +639,24 @@ static void demand_parents(Link *link) {
       }
     }
   }
+  for (const SourceModule *m = f->modules; m; m = m->next) {
+    use->searches |= m->javascript_reflect != NULL;
+  }
   int whole = all || whole_kinds ||
               (!f->only_asked_parents &&
                (tests || use->reflects ||
                 f->dynamic_methods == (1u << SOURCE_METHOD_KINDS) - 1));
   for (size_t i = 0; i < sizeof value_parts / sizeof *value_parts; i++) {
-    /* The language's own code asks for texts too. */
-    if ((whole && *value_parts[i].names) ||
+    /* The language's own code asks for texts too. It names constructors when it makes
+     * others, and no library searches for these two. */
+    int constructor = !strcmp(value_parts[i].names, "constructor");
+    int ways = AS_VALUE | AS_METHOD | (constructor ? AS_KEY : IN_LIBRARY);
+    if ((whole && *value_parts[i].names &&
+         (!constructor || all || whole_kinds || tests || use->searches)) ||
         (value_parts[i].kind &&
          (use->prototypes >> value_parts[i].prototype & 1 ||
           (whole_kinds && link->parents[value_parts[i].kind]))) ||
-        names_one(f, use, value_parts[i].names, AS_VALUE | AS_METHOD | IN_LIBRARY)) {
+        names_one(f, use, value_parts[i].names, ways)) {
       restore_part(link, i);
     }
   }
