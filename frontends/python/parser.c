@@ -14,12 +14,15 @@
 typedef struct Tree {
   const char *field, *kind, *text;
   size_t offset;
+  int unset; /* A read of a name that may have no value. */
   struct Tree *child, *next;
 } Tree;
 
 typedef struct Binding {
   const char *name;
   int outer, parameter, global;
+  int unset; /* The name may have no value when an inner function reads it. */
+  size_t index;
   struct Binding *next;
 } Binding;
 
@@ -1587,6 +1590,8 @@ static void collect_globals(Python *p, Tree *n) {
   }
 }
 
+#include "name_flow.h"
+
 static void declarations(Python *p, Tree *body) {
   for (Tree *n = body; n; n = more(n)) {
     if (!p->scope->parent) {
@@ -1598,6 +1603,9 @@ static void declarations(Python *p, Tree *body) {
     if (!b->outer) {
       emit(p, "let $v_%s;\n", b->name);
     }
+  }
+  if (!p->plain_view) {
+    name_flow(p, body);
   }
 }
 
@@ -1621,13 +1629,18 @@ static const char *slot(Python *p, const char *name) {
   return result;
 }
 
-static int name_bound(Python *p, const char *id) {
+/* The scope that ID belongs to. A class body is seen only from itself. */
+static ScopePy *name_scope(Python *p, const char *id) {
   for (ScopePy *s = p->scope; s; s = s->parent) {
     if ((!s->class_name || s == p->scope) && lookup(s, id)) {
-      return 1;
+      return s;
     }
   }
-  return 0;
+  return NULL;
+}
+
+static int name_bound(Python *p, const char *id) {
+  return name_scope(p, id) != NULL;
 }
 
 static const char *const exceptions[] = {"ArithmeticError",
@@ -1776,6 +1789,45 @@ static int known_name(Python *p, const char *id) {
   return 0;
 }
 
+static void name_ref(Python *p, Tree *n);
+
+/* A read of ID that raises NameError without a value. A module's name without a value
+ * lets the built-in one through. */
+static void checked_name(Python *p, Tree *n, ScopePy *scope) {
+  const char *id = text(n, "id");
+  ScopePy *own = p->scope, none = {0};
+  ScopePy *module = scope;
+  while (module->parent) {
+    module = module->parent;
+  }
+  Binding *b = lookup(scope, id);
+  int global = scope == module || b->global;
+  emit(p, "($v_%s!==undefined?$v_%s:", id, id);
+  p->scope = &none;
+  if (global && known_name(p, id)) {
+    name_ref(p, n);
+  } else {
+    emit(p, "$unbound('%s',%d)", id, global ? 0 : scope == own ? 1 : 2);
+  }
+  p->scope = own;
+  emit(p, ")");
+}
+
+/* Whether the read N of a name of SCOPE needs a check. */
+static int unset_read(Python *p, Tree *n, ScopePy *scope) {
+  Binding *b = lookup(scope, text(n, "id"));
+  if (scope == p->scope && !b->global) {
+    return n->unset;
+  }
+  if (b->global) {
+    while (scope->parent) {
+      scope = scope->parent;
+    }
+    b = lookup(scope, text(n, "id"));
+  }
+  return !b || b->unset;
+}
+
 static void name_ref(Python *p, Tree *n) {
   const char *id = text(n, "id");
   Binding *member = p->scope->class_name ? lookup(p->scope, id) : NULL;
@@ -1796,9 +1848,12 @@ static void name_ref(Python *p, Tree *n) {
     emit(p, "$cls%zu", p->class_id - 1);
     return;
   }
-  if (name_bound(p, id)) {
+  ScopePy *scope = name_scope(p, id);
+  if (scope) {
     if (p->lazy_type) {
       emit(p, "$lib__typing.$resolve('%s',$v_%s)", id, id);
+    } else if (!p->plain_view && unset_read(p, n, scope)) {
+      checked_name(p, n, scope);
     } else {
       emit(p, "$v_%s", id);
     }
@@ -3633,6 +3688,10 @@ static void try_statement(Python *p, Tree *n, unsigned id) {
         emit(p, "%s=$errors.handled;", slot(p, text(h, "name")));
       }
       block(p, field(h, "body"));
+      if (field(h, "name")) {
+        emit(p, "%s=undefined;", slot(p, text(h, "name")));
+        publish_name(p, text(h, "name"));
+      }
       emit(p, star ? "}}" : "}else ");
     }
     emit(p,
@@ -4313,7 +4372,7 @@ static void block(Python *p, Tree *body) {
         target(p, t);
         emit(p, "=");
         operator_call(p, op, apply);
-        target(p, t);
+        expr(p, t);
         emit(p, ",");
         expr(p, v);
         emit(p, ");");
@@ -4336,6 +4395,11 @@ static void block(Python *p, Tree *body) {
           }
           emit(p, ");");
         } else if (is(a, "Name")) {
+          ScopePy *scope = name_scope(p, text(a, "id"));
+          if (scope && !p->scope->class_name && unset_read(p, a, scope)) {
+            name_ref(p, a);
+            emit(p, ";");
+          }
           target(p, a);
           emit(p, "=undefined;");
           publish_name(p, text(a, "id"));

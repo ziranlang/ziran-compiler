@@ -2846,6 +2846,16 @@ static const struct {
      "$pythonType.__name__ = \"type\";\n"},
     {"$functionType", "function $functionType() {}\n"
                       "$functionType.__name__ = 'function';\n"},
+    {"$unbound", "// A name without a value, of a module, of a function or of a "
+                 "function around it.\n"
+                 "function $unbound(name, kind) {\n"
+                 "  throw kind ? $errors.types[kind === 1 ? 'UnboundLocalError' : "
+                 "'NameError']('cannot access ' +\n"
+                 "    (kind === 1 ? 'local' : 'free') + \" variable '\" + name + \"' "
+                 "where it is not associated with a value\" +\n"
+                 "    (kind === 1 ? '' : ' in enclosing scope')) : "
+                 "$errors.types.NameError(\"name '\" + name + \"' is not defined\");\n"
+                 "}\n"},
     {"$isinstance", "function $isinstance(v, t) {\n"
                     "  if (v != null && typeof v !== \"function\" && v.kind && "
                     "$errors.matches(v,t)) return true;\n"

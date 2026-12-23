@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python: reading a name without a value raises NameError, and an exception's name ends with its handler.
 - Native code lets go of what a Lua variable held when its block ends or it is set to `nil`; before, the last big table stayed until the function ended.
 - Python: all of typing works, with NamedTuple, TypedDict, Protocol and Callable. Types that only annotations name add nothing to a program.
 - Python: Counter, OrderedDict, defaultdict, deque and named tuples are classes that programs can extend, and a program links only those it names.
