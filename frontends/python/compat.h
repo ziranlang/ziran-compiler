@@ -1,7 +1,7 @@
 /* Additional builtins and list assignment lower to ordinary ZX operations. */
 static const char *const extra_builtins[] = {
     "bin",     "oct",     "hex",      "ascii",  "hasattr",        "getattr",
-    "setattr", "delattr", "callable", "format", "AttributeError", "slice"};
+    "setattr", "delattr", "callable", "format", "AttributeError", "slice", "dir", "__import__"};
 static const char format_builtin_source[] =
     "const $py_format = (x, spec = \"\") => $format(x, spec);\n";
 static const char hasattr_source[] =

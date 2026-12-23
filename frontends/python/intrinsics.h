@@ -1215,6 +1215,12 @@ static const struct {
      "  if (typeof key === 'string' || (typeof key === 'number' && key === "
      "key)) return map.get(key);\n"
      "}\n"},
+    {"$ownFind",
+     "// As $dictFind, for a class that may have a get() of its own.\n"
+     "function $ownFind(map, key) {\n"
+     "  if (typeof key === 'string' || (typeof key === 'number' && key === key))\n"
+     "    return Map.prototype.get.call(map, key);\n"
+     "}\n"},
     {"$dictGet", "function $dictGet(map, key) {\n"
                  "  const value = $dictFind(map, key);\n"
                  "  return value !== undefined ? value : $when('Map', "
@@ -2896,6 +2902,7 @@ static const struct {
     {"$lib_types", types_source},
     {"$lib__typing", core_source},
 #include "typing_module.h"
+#include "module_support.h"
     {"$lib_dataclasses", dataclasses_source},
     {"$lib_array", array_source},
     {"$lib_cmath", cmath_source},

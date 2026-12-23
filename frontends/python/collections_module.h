@@ -245,7 +245,7 @@
     {"$dictStore",
      "// Stores a value under a key that the dict may already have.\n"
      "function $dictStore(x, key, value) {\n"
-     "  if ($dictFind(x, key) !== undefined) Map.prototype.set.call(x, key, value);\n"
+     "  if ($ownFind(x, key) !== undefined) Map.prototype.set.call(x, key, value);\n"
      "  else $asDict(x).__setitem__(key, value);\n"
      "}\n"},
     {"$takeKeywords",
@@ -279,7 +279,7 @@
      "        [key, last] = $bind(args, ['key', 'last'], 0, 2, [undefined, true], "
      "false, false);\n"
      "      const dict = $asDict(self);\n"
-     "      let value = $dictFind(self, key);\n"
+     "      let value = $ownFind(self, key);\n"
      "      if (value === undefined) {\n"
      "        if (!dict.__contains__(key)) throw $errors.types.KeyError(key);\n"
      "        value = $dictNative(dict.__getitem__(key));\n"
@@ -363,7 +363,7 @@
     {"$collections_Counter",
      "const $collections_Counter = (() => {\n"
      "  const plain = $dictClass.$members;\n"
-     "  const count = (self, key) => $dictFind(self, key) ?? $get(self, key);\n"
+     "  const count = (self, key) => $ownFind(self, key) ?? $get(self, key);\n"
      "  const add = (a, b) => (typeof a === 'number' && typeof b === 'number' ? "
      "$safeSum(a, b) : $binary('+', a, b));\n"
      "  const mapping = (x) => x instanceof Map || (x !== null && typeof x === "
@@ -382,7 +382,7 @@
      "      }\n"
      "    } else\n"
      "      for (const x of $iter(items)) {\n"
-     "        const known = $dictFind(self, x);\n"
+     "        const known = $ownFind(self, x);\n"
      "        if (typeof known === 'number' && put === $dictStore) {\n"
      "          self.set(x, $safeSum(known, sign));\n"
      "          continue;\n"

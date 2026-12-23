@@ -30,6 +30,7 @@ typedef struct ScopePy {
   Binding *bindings;
   const char *class_name; /* The members of the class whose body this is. */
   Tree *definition;       /* The function of a plain view. */
+  const char *prefix;     /* What the variables of a module begin with. */
   struct ScopePy *parent;
 } ScopePy;
 
@@ -61,6 +62,12 @@ typedef struct Python {
   const char *compiler_root;
   unsigned serial, loop;
   struct AsyncName *async_names;
+  /* The files of the program, first the entry, and the one that is written now. */
+  struct PyModule *modules, *module;
+  const char *directory; /* Where the program finds them, or NULL. */
+  int nesting;           /* The blocks around the statement. */
+  int finds_modules;     /* The program looks for modules by name. */
+  int trying;            /* The try statements around it that catch something. */
   /* The function being written returns its value in a box. */
   int boxed;
   int async_entry, asyncio_sync, awaits_cancellable, uses_tk, uses_namespace,
@@ -93,7 +100,7 @@ typedef struct Python {
    * the program reads then tell which imported types it needs. */
   int drops_annotations;
   struct Python *read;
-  int module_annotations, uses_annotations, uses_type_params, lazy_type;
+  int uses_annotations, uses_type_params, lazy_type;
   size_t capacity;
   char *buffer;
 } Python;
@@ -419,6 +426,45 @@ static Binding *lookup(ScopePy *scope, const char *name) {
     }
   }
   return NULL;
+}
+
+/* NAMES has a space before and after every name. */
+static int listed(const char *names, const char *name) {
+  size_t length = strlen(name);
+  for (const char *at = strstr(names, name); at; at = strstr(at + 1, name)) {
+    if (at[-1] == ' ' && at[length] == ' ') {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* The scope that ID belongs to. A class body is seen only from itself. */
+static ScopePy *name_scope(Python *p, const char *id) {
+  for (ScopePy *s = p->scope; s; s = s->parent) {
+    if ((!s->class_name || s == p->scope) && lookup(s, id)) {
+      return s;
+    }
+  }
+  return NULL;
+}
+
+/* The scope that keeps the variable, behind `global` and `nonlocal`. */
+static ScopePy *name_owner(Python *p, const char *id) {
+  ScopePy *scope = name_scope(p, id);
+  Binding *b = scope ? lookup(scope, id) : NULL;
+  while (b && b->outer && !b->parameter && scope->parent) {
+    int global = b->global;
+    do {
+      scope = scope->parent;
+      b = scope->class_name || (global && scope->parent) ? NULL : lookup(scope, id);
+    } while (!b && scope->parent);
+  }
+  return scope;
+}
+
+static const char *variables(ScopePy *scope) {
+  return scope && scope->prefix ? scope->prefix : "$v_";
 }
 
 static void bind_name(Python *p, const char *name, int outer) {
@@ -1098,6 +1144,10 @@ static const char *const *library_exports(const char *module) {
   if (!strcmp(module, "_typing")) {
     return core_typing_names;
   }
+  if (!strcmp(module, "importlib")) {
+    static const char *const importlib_names[] = {"import_module", NULL};
+    return importlib_names;
+  }
   if (!strcmp(module, "typing")) {
     return typing_names;
   }
@@ -1288,10 +1338,26 @@ static const char *const *library_exports(const char *module) {
   return NULL;
 }
 
+static void async_functions(Python *p, Tree *body, int entry);
+static void declarations(Python *p, Tree *body);
+static const char *slot(Python *p, const char *name);
+static void block(Python *p, Tree *body);
+static Tree *parse_tree(Python *p);
+static const char *stdlib_module(const char *module);
+static const char *module_path(Python *p, const char *module);
+static const char *local_module_suffix(Python *p, const char *module);
+#include "program_modules.h"
+
 static void collect(Python *p, Tree *n) {
   if (!p->scope->parent && is(n, "AnnAssign")) {
-    p->module_annotations = 1;
     bind_name(p, "__annotations__", 0);
+  }
+  PyModule *star = star_module(p, n);
+  if (star) {
+    for (Binding *b = star_names(p, star); b; b = b->next) {
+      bind_name(p, b->name, 0);
+    }
+    return;
   }
   if (is(n, "ImportFrom")) {
     const char *const *exports = library_exports(text(n, "module"));
@@ -1359,19 +1425,6 @@ static void collect(Python *p, Tree *n) {
   }
 }
 
-/* A global declaration can create a binding even if the only assignment is
- * inside a function. Reserve its module slot before lowering nested scopes. */
-/* NAMES has a space before and after every name. */
-static int listed(const char *names, const char *name) {
-  size_t length = strlen(name);
-  for (const char *at = strstr(names, name); at; at = strstr(at + 1, name)) {
-    if (at[-1] == ' ' && at[length] == ' ') {
-      return 1;
-    }
-  }
-  return 0;
-}
-
 /* operator and sys are made of single members. */
 static int by_member(const char *module) {
   return listed(" operator _operator sys collections _collections typing ", module);
@@ -1381,7 +1434,7 @@ static const char *stdlib_module(const char *module);
 
 /* Whether something in the program could read the annotations of a function. A module
  * of the program itself isn't looked into. */
-static int reads_annotations(Tree *n) {
+static int reads_annotations(Python *p, Tree *n) {
   static const char readers[] =
       " __annotations__ get_type_hints get_annotations signature getfullargspec "
       "singledispatch singledispatchmethod exec eval globals vars ";
@@ -1389,10 +1442,7 @@ static int reads_annotations(Tree *n) {
     for (Tree *a = field(n, "names"); a; a = more(a)) {
       const char *module = is(n, "Import") ? text(a, "name") : text(n, "module");
       if (!strcmp(module, "inspect") ||
-          (is(n, "ImportFrom") && atoi(text(n, "level"))) ||
-          (!library_exports(module) && !stdlib_module(module) &&
-           !listed(" __future__ builtins math json string contextlib asyncio ",
-                   module))) {
+          (!library_name(module) && !program_import(p, n, module))) {
         return 1;
       }
     }
@@ -1409,7 +1459,7 @@ static int reads_annotations(Tree *n) {
     return 1;
   }
   for (Tree *child = n->child; child; child = child->next) {
-    if (reads_annotations(child)) {
+    if (reads_annotations(p, child)) {
       return 1;
     }
   }
@@ -1601,7 +1651,7 @@ static void declarations(Python *p, Tree *body) {
   }
   for (Binding *b = p->scope->bindings; b; b = b->next) {
     if (!b->outer) {
-      emit(p, "let $v_%s;\n", b->name);
+      emit(p, "let %s%s;\n", variables(p->scope), b->name);
     }
   }
   if (!p->plain_view) {
@@ -1623,20 +1673,11 @@ static const char *slot(Python *p, const char *name) {
   const char *members = p->scope->class_name;
   Binding *b = members ? lookup(p->scope, name) : NULL;
   int member = b && !b->outer;
-  size_t size = strlen(name) + 32;
+  const char *before = member ? members : variables(name_owner(p, name));
+  size_t size = strlen(name) + strlen(before) + 1;
   char *result = source_alloc(p->arena, size);
-  snprintf(result, size, "%s%s", member ? members : "$v_", name);
+  snprintf(result, size, "%s%s", before, name);
   return result;
-}
-
-/* The scope that ID belongs to. A class body is seen only from itself. */
-static ScopePy *name_scope(Python *p, const char *id) {
-  for (ScopePy *s = p->scope; s; s = s->parent) {
-    if ((!s->class_name || s == p->scope) && lookup(s, id)) {
-      return s;
-    }
-  }
-  return NULL;
 }
 
 static int name_bound(Python *p, const char *id) {
@@ -1768,7 +1809,7 @@ static int plain_builtin(Python *p, const char *id) {
 
 /* Whether NAME means something outside the class body that binds it too. */
 static int known_name(Python *p, const char *id) {
-  if (name_bound(p, id) || listed(" object type iter __name__ ", id)) {
+  if (name_bound(p, id) || listed(" object type iter __name__ __file__ ", id)) {
     return 1;
   }
   for (size_t i = 0; i < sizeof exceptions / sizeof *exceptions; i++) {
@@ -1802,7 +1843,8 @@ static void checked_name(Python *p, Tree *n, ScopePy *scope) {
   }
   Binding *b = lookup(scope, id);
   int global = scope == module || b->global;
-  emit(p, "($v_%s!==undefined?$v_%s:", id, id);
+  const char *own_name = slot(p, id);
+  emit(p, "(%s!==undefined?%s:", own_name, own_name);
   p->scope = &none;
   if (global && known_name(p, id)) {
     name_ref(p, n);
@@ -1851,11 +1893,11 @@ static void name_ref(Python *p, Tree *n) {
   ScopePy *scope = name_scope(p, id);
   if (scope) {
     if (p->lazy_type) {
-      emit(p, "$lib__typing.$resolve('%s',$v_%s)", id, id);
+      emit(p, "$lib__typing.$resolve('%s',%s)", id, slot(p, id));
     } else if (!p->plain_view && unset_read(p, n, scope)) {
       checked_name(p, n, scope);
     } else {
-      emit(p, "$v_%s", id);
+      emit(p, "%s", slot(p, id));
     }
     return;
   }
@@ -1868,7 +1910,15 @@ static void name_ref(Python *p, Tree *n) {
     return;
   }
   if (!strcmp(id, "__name__")) {
-    emit(p, "$moduleName");
+    emit(p, p->module->name && *p->module->name ? "'%s'" : "$moduleName",
+         p->module->name);
+    return;
+  }
+  if (!strcmp(id, "__file__")) {
+    const char *directory = p->directory ? p->directory : "";
+    size_t length = strlen(directory);
+    const char *path = p->source->path;
+    emit(p, "'%s'", strncmp(path, directory, length) ? path : path + length);
     return;
   }
   for (size_t i = 0; i < sizeof exceptions / sizeof *exceptions; i++) {
@@ -1885,12 +1935,22 @@ static void name_ref(Python *p, Tree *n) {
   }
   for (size_t i = 0; i < sizeof extra_builtins / sizeof *extra_builtins; i++) {
     if (!strcmp(id, extra_builtins[i])) {
+      p->finds_modules |= !strcmp(id, "__import__");
       emit(p, "$py_%s", id);
       return;
     }
   }
   if (p->lazy_type) {
     emit(p, "$lib__typing.$resolve('%s',undefined)", id);
+    return;
+  }
+  if (p->uses_namespace) {
+    emit(p, "$globalName($module%u,'%s')", p->module->id, id);
+    return;
+  }
+  /* A program can try whether a name exists. */
+  if (p->trying) {
+    emit(p, "$unbound('%s',0)", id);
     return;
   }
   source_error(p->source, n->offset, "Python: unknown name '%s'", id);
@@ -2110,7 +2170,7 @@ static void comp(Python *, Tree *, const PyConsumer *);
  * snapshot on every call. Unassigned slots are not part of the mapping. */
 static void local_names(Python *p, int names_only) {
   if (!p->scope->parent) {
-    emit(p, names_only ? "Object.keys($globals()).sort()" : "$globals()");
+    emit(p, names_only ? "$dir($module%u)" : "$globalsOf($module%u)", p->module->id);
     return;
   }
   size_t count = 0;
@@ -2135,39 +2195,6 @@ static void local_names(Python *p, int names_only) {
   emit(p, "])");
   if (names_only) {
     emit(p, ".keys()).sort()");
-  }
-}
-
-/* One module mapping shared by globals(), locals() and vars() at module
- * scope. Accessors read and update the actual exported bindings. */
-static void global_names(Python *p, ScopePy *module) {
-  emit(p, "const $namespace = {__name__: $moduleName};\n");
-  for (Binding *b = module->bindings; b; b = b->next) {
-    emit(p,
-         "function $publish_%s() {\n"
-         "  if ($v_%s === undefined) { delete $namespace['%s']; }\n"
-         "  else if (!Object.hasOwn($namespace, '%s')) {\n"
-         "    Object.defineProperty($namespace, '%s', {enumerable: true, configurable: "
-         "true,\n"
-         "      get: () => $v_%s, set: (value) => { $v_%s = value; }});\n"
-         "  }\n}\n",
-         b->name, b->name, b->name, b->name, b->name, b->name, b->name);
-  }
-  emit(p, "function $globals() {\n");
-  for (Binding *b = module->bindings; b; b = b->next) {
-    emit(p, "  $publish_%s();\n", b->name);
-  }
-  emit(p, "  return $namespace;\n}\n");
-}
-
-/* A previously returned globals dictionary must observe later bindings,
- * including stores through a global declaration in an inner function. */
-static void publish_name(Python *p, const char *name) {
-  if (p->uses_namespace) {
-    Binding *b = lookup(p->scope, name);
-    if (b && (!p->scope->parent || b->global)) {
-      emit(p, "$publish_%s();", name);
-    }
   }
 }
 
@@ -2304,7 +2331,7 @@ static void call(Python *p, Tree *n) {
       !name_bound(p, text(fn, "id"))) {
     const char *id = text(fn, "id");
     if (!strcmp(id, "globals")) {
-      emit(p, "$globals()");
+      emit(p, "$globalsOf($module%u)", p->module->id);
       return;
     }
     if (!strcmp(id, "locals") || !strcmp(id, "vars") || !strcmp(id, "dir")) {
@@ -3392,7 +3419,6 @@ static void assign(Python *p, Tree *t, unsigned id) {
     target(p, t);
     emit(p, "=$tmp%u);", id);
     if (is(t, "Name")) {
-      publish_name(p, text(t, "id"));
     }
   }
 }
@@ -3567,6 +3593,9 @@ static void class_def(Python *p, Tree *n, const char *variable) {
   if (p->uses_names || outer_name) {
     emit(p, "%s__qualname__='%s';", members_name, qualified(p, name, ""));
   }
+  if (*p->module->name) {
+    emit(p, "%s__module__='%s';", members_name, p->module->name);
+  }
   if (p->names_special) {
     emit(p, "%s__doc__=", members_name);
     expr(p, documentation(p, n));
@@ -3659,8 +3688,10 @@ static void try_statement(Python *p, Tree *n, unsigned id) {
   }
   if (handlers) {
     emit(p, "let $ok%u=false;try{", id);
+    p->trying++;
   }
   block(p, field(n, "body"));
+  p->trying -= handlers != NULL;
   if (handlers) {
     emit(p,
          "$ok%u=true;}catch($error%u){const $saved%u=$errors.handled;"
@@ -3690,7 +3721,6 @@ static void try_statement(Python *p, Tree *n, unsigned id) {
       block(p, field(h, "body"));
       if (field(h, "name")) {
         emit(p, "%s=undefined;", slot(p, text(h, "name")));
-        publish_name(p, text(h, "name"));
       }
       emit(p, star ? "}}" : "}else ");
     }
@@ -4028,7 +4058,8 @@ static void module_metadata(Python *p, const char *module, const char *const *na
       !strcmp(module, "abc") || !strcmp(module, "ipaddress") ||
       !strcmp(module, "_abc") || !strcmp(module, "_py_abc") ||
       !strcmp(module, "_statistics") || !strcmp(module, "_typing") ||
-      !strcmp(module, "_opcode") || !strcmp(module, "sys")) {
+      !strcmp(module, "_opcode") || !strcmp(module, "sys") ||
+      !strcmp(module, "importlib")) {
     emit(p, "$lib_%s.__name__='%s';\n", module, module);
     return;
   }
@@ -4142,10 +4173,18 @@ static void link_members(Python *p, const char *module, const char *const *names
 
 static void import_module(Python *p, Tree *n, unsigned id) {
   int from = is(n, "ImportFrom");
+  if (from && program_import(p, n, text(n, "module"))) {
+    import_program(p, n, NULL);
+    return;
+  }
   for (Tree *a = field(n, "names"); a; a = more(a)) {
     const char *module = from ? text(n, "module") : text(a, "name");
     const char *asname = field(a, "asname") ? text(a, "asname") : NULL;
     const char *name = asname ? asname : text(a, "name");
+    if (!from && program_import(p, n, module)) {
+      import_program(p, n, a);
+      continue;
+    }
     if (only_annotates(p, n, module, name)) {
       continue;
     }
@@ -4182,6 +4221,7 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       }
     }
     const char *const *exports = library_exports(module);
+    p->finds_modules |= !strcmp(module, "importlib");
     if (!strcmp(module, "dataclasses")) {
       link_library(p, "keyword", stdlib_module("keyword"), library_exports("keyword"));
     }
@@ -4207,11 +4247,14 @@ static void import_module(Python *p, Tree *n, unsigned id) {
              p->plain_view ? "$fields" : "$types_SimpleNamespace");
         continue;
       }
-      emit(p, "%s=$lib_%s", slot(p, name), module);
-      if (from) {
-        emit(p, ".%s", text(a, "name"));
+      const char *member = from ? text(a, "name") : "";
+      int known = !from || !exports;
+      for (size_t i = 0; !known && exports[i]; i++) {
+        known = !strcmp(member, exports[i]);
       }
-      emit(p, ";");
+      emit(p, known ? "%s=$lib_%s" : "%s=$imported($lib_%s", slot(p, name), module);
+      emit(p, from ? ".%s" : "", member);
+      emit(p, known ? ";" : ",'%s','%s');", member, module);
       continue;
     }
     const char *suffix = tk_module(module);
@@ -4222,13 +4265,13 @@ static void import_module(Python *p, Tree *n, unsigned id) {
           unsupported(p, n, "wildcard Tk import");
         }
         for (size_t i = 0; names[i]; ++i) {
-          emit(p, "$v_%s=$tkinter%s.%s;", names[i], suffix, names[i]);
+          emit(p, "%s=$tkinter%s.%s;", slot(p, names[i]), suffix, names[i]);
         }
       } else {
         if (!from && !asname) {
           name = "tkinter";
         }
-        emit(p, "$v_%s=$tkinter%s", name, from || asname ? suffix : "");
+        emit(p, "%s=$tkinter%s", slot(p, name), from || asname ? suffix : "");
         if (from) {
           emit(p, ".%s", text(a, "name"));
         }
@@ -4254,14 +4297,11 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       unsupported(p, n, "import path");
     }
     if (!strcmp(module, "math")) {
-      emit(p, "%s=$%s", slot(p, name), module);
+      emit(p, from ? "%s=$imported($%s" : "%s=$%s", slot(p, name), module);
       if (from) {
-        emit(p, ".%s", text(a, "name"));
+        emit(p, ".%s,'%s','math')", text(a, "name"), text(a, "name"));
       }
     } else {
-      if (p->scope->parent && strcmp(module, "asyncio")) {
-        unsupported(p, n, "function local module import");
-      }
       if (stdlib) {
         const char *root = p->compiler_root && *p->compiler_root ? p->compiler_root
                                                                  : getenv("ZIRAN_ROOT");
@@ -4277,8 +4317,9 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         }
         const char *dot = !from && !asname ? strchr(module, '.') : NULL;
         if (dot) {
-          emit(p, "$v_%.*s={...($v_%.*s||{}),%s:$module%u}", (int)(dot - module),
-               module, (int)(dot - module), module, dot + 1, id);
+          const char *top =
+              slot(p, source_text(p->arena, module, (size_t)(dot - module)));
+          emit(p, "%s={...(%s||{}),%s:$module%u}", top, top, dot + 1, id);
         } else {
           emit(p, "%s=$module%u", slot(p, name), id);
           if (from && !submodule) {
@@ -4312,6 +4353,7 @@ static void import_module(Python *p, Tree *n, unsigned id) {
 }
 
 static void block(Python *p, Tree *body) {
+  p->nesting++;
   for (Tree *n = body; n; n = more(n)) {
     mark(p, n);
     unsigned id = ++p->serial;
@@ -4339,7 +4381,8 @@ static void block(Python *p, Tree *body) {
       if ((!p->scope->parent || p->scope->class_name) && is(n, "AnnAssign") &&
           atoi(text(n, "simple"))) {
         emit(p, "%s__annotations__.set('%s',",
-             p->scope->class_name ? p->scope->class_name : "$v_", text(t, "id"));
+             p->scope->class_name ? p->scope->class_name : variables(p->scope),
+             text(t, "id"));
         annotation(p, field(n, "annotation"));
         emit(p, ");");
       }
@@ -4402,13 +4445,14 @@ static void block(Python *p, Tree *body) {
           }
           target(p, a);
           emit(p, "=undefined;");
-          publish_name(p, text(a, "id"));
         } else {
           emit(p, "$deleteAttr(");
           expr(p, field(a, "value"));
           emit(p, ",'%s');", text(a, "attr"));
         }
       }
+    } else if (is(n, "If") && never_runs(field(n, "test"))) {
+      block(p, field(n, "orelse"));
     } else if (is(n, "If")) {
       if (p->plain_view) {
         emit(p, "if(");
@@ -4448,10 +4492,8 @@ static void block(Python *p, Tree *body) {
         define(p, n, 0);
       }
       emit(p, ";");
-      publish_name(p, text(n, "name"));
     } else if (is(n, "ClassDef")) {
       class_def(p, n, slot(p, text(n, "name")));
-      publish_name(p, text(n, "name"));
     } else if (is(n, "Assert")) {
       emit(p, "if(!$bool(");
       expr(p, field(n, "test"));
@@ -4476,9 +4518,6 @@ static void block(Python *p, Tree *body) {
       with_statement(p, n, field(n, "items"));
     } else if (is(n, "Import") || is(n, "ImportFrom")) {
       import_module(p, n, id);
-      if (p->uses_namespace) {
-        emit(p, "$globals();");
-      }
     } else if (is(n, "TypeAlias")) {
       Tree *alias = field(n, "name");
       Tree *params = field(n, "type_params");
@@ -4490,7 +4529,6 @@ static void block(Python *p, Tree *body) {
       lazy_type_expression(p, v);
       emit(p, ");})();");
       p->scope = parameters.parent;
-      publish_name(p, text(alias, "id"));
     } else if (is(n, "Match")) {
       emit(p, "{const $subject=");
       expr(p, field(n, "subject"));
@@ -4513,6 +4551,7 @@ static void block(Python *p, Tree *body) {
     }
     emit(p, "\n");
   }
+  p->nesting--;
 }
 
 /* Include just the language operations referenced by the module, and their
@@ -5038,10 +5077,8 @@ static Tree *view_entry(Python *p, Tree *body) {
 }
 
 Node *python_parse(Frontend *frontend, Source *source, int entry) {
-  ScopePy module = {0};
   Python state = {.arena = source->arena,
                   .source = source,
-                  .scope = &module,
                   .frontend = frontend,
                   .compiler_root = frontend->compiler_root,
                   .generated = source_alloc(source->arena, sizeof(Source))};
@@ -5070,8 +5107,16 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   emit(&imports, "import {print as $line,native as $native} from 'ziran';\n");
   const char *base = strrchr(source->path, '/');
   base = base ? base + 1 : source->path;
+  PyModule *main = source_alloc(p->arena, sizeof *main);
+  *main = (PyModule){.name = "", .path = source->path, .source = source, .body = body};
+  p->modules = p->module = main;
+  p->scope = &main->scope;
+  if (entry && !p->plain_view) {
+    p->directory = source_text(p->arena, source->path, (size_t)(base - source->path));
+    read_imports(p, body);
+  }
   if (entry) {
-    emit(p, "const $moduleName='__main__';\n");
+    emit(p, "%s $moduleName='__main__';\n", main->next ? "let" : "const");
   } else {
     for (const char *c = base; *c; c++) {
       if (*c == '\'' || *c == '\\' || *c == '\n' || *c == '\r') {
@@ -5086,22 +5131,36 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   p->read = &read;
   emit(p->read, " ");
   p->drops_annotations = entry;
-  for (Tree *n = body; n && p->drops_annotations; n = more(n)) {
-    p->drops_annotations = !reads_annotations(n);
+  for (PyModule *m = main; m; m = m->next) {
+    enter_module(p, m);
+    for (Tree *n = m->body; n && p->drops_annotations; n = more(n)) {
+      p->drops_annotations = !reads_annotations(p, n);
+    }
   }
-  for (Tree *n = body; n && p->drops_annotations; n = more(n)) {
-    collect_read(p, n);
+  for (PyModule *m = main; m; m = m->next) {
+    for (Tree *n = m->body; n && p->drops_annotations; n = more(n)) {
+      collect_read(p, n);
+    }
   }
+  enter_module(p, main);
   async_functions(p, body, entry);
   declarations(p, body);
-  if (p->module_annotations) {
+  main->declared = 1;
+  for (PyModule *m = main->next; m; m = m->next) {
+    declare_module(p, m);
+  }
+  for (PyModule *m = main->next; m; m = m->next) {
+    define_module(p, m);
+  }
+  if (lookup(p->scope, "__annotations__")) {
     emit(p, "$v___annotations__=new Map();\n");
   }
   if (p->uses_builtins) {
     builtins_module(p);
   }
   if (p->uses_namespace) {
-    global_names(p, &module);
+    module_object(p, main);
+    emit(p, ");\n");
   }
   size_t entry_start = 0;
   if (entry) {
@@ -5119,8 +5178,11 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   block(p, body);
   if (entry) {
     emit(p, "}\n");
+    if (p->finds_modules) {
+      module_table(p);
+    }
   } else {
-    for (Binding *b = module.bindings; b; b = b->next) {
+    for (Binding *b = main->scope.bindings; b; b = b->next) {
       emit(p, "export {$v_%s as %s};\n", b->name, b->name);
     }
   }
