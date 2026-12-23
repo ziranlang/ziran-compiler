@@ -566,6 +566,19 @@ char *driver_web_services(Driver *d) {
       d, compiler_json_write(d->runtime, directories, "compiler driver/services.c"));
 }
 
+/* Installed and embedded applications are images that are not known here, so a host
+ * for them needs every part of the engine. */
+static int opens_images(Driver *d) {
+  ZxValue names = service_names(d);
+  for (size_t i = 0; i < names.heap->length; i++) {
+    const char *name = text(d, names.heap->items[i]);
+    if (!strcmp(name, "apps") || !strcmp(name, "embedded-app")) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 char *driver_web_natives(Driver *d) {
   ZxRuntime *r = d->runtime;
   ZxValue initializers = zx_array(r, NULL, 0), sources = zx_array(r, NULL, 0),
@@ -584,6 +597,9 @@ char *driver_web_natives(Driver *d) {
   }
   if (!driver_patterns(d)) {
     zx_set(r, features, zx_number(features.heap->length), zx_utf8(r, "no-patterns"));
+  }
+  if (opens_images(d)) {
+    zx_set(r, features, zx_number(features.heap->length), zx_utf8(r, "opens-images"));
   }
   if (compiler_ui_features(&r->program) & COMPILER_UI_3D) {
     zx_set(r, initializers, zx_number(initializers.heap->length),
@@ -670,9 +686,7 @@ int driver_uses_html(const ZxProgram *p) {
   return 0;
 }
 
-/* Decided from the linked program, so packages and C modules count too. The
- * installed applications, embedded applications, workers and dynamic imports
- * open images that are not known here. */
+/* Decided from the linked program, so packages and C modules count too. */
 int driver_patterns(Driver *d) {
   const ZxProgram *p = &d->runtime->program;
   if (driver_uses_html(p)) {
@@ -688,14 +702,7 @@ int driver_patterns(Driver *d) {
       }
     }
   }
-  ZxValue names = service_names(d);
-  for (size_t i = 0; i < names.heap->length; i++) {
-    const char *name = text(d, names.heap->items[i]);
-    if (!strcmp(name, "apps") || !strcmp(name, "embedded-app")) {
-      return 1;
-    }
-  }
-  return 0;
+  return opens_images(d);
 }
 
 /* One JSON line per component that the Android build adds to the manifest. */
