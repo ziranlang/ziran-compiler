@@ -436,7 +436,8 @@ static const char math_source[] =
     "      if (n - k < k) k = n - k;\n"
     "      small(k, 'min(n - k, k)');\n"
     "      return whole(product(n - k, n) / product(0n, k));\n"
-    "    }\n"
+    "    },\n"
+    "    __name__: 'math'\n"
     "  };\n"
     "})();\n";
 

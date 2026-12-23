@@ -187,6 +187,7 @@ static const struct {
     {"$unsupported", unsupported_source},
     {"$setMethod", set_method_source},
     {"$sequenceIndex", sequence_index_source},
+    {"$isClass", is_class_source},
     {"$missingAttribute", missing_attribute_source},
     {"$missingMethod", missing_method_source},
     {"$noAttribute", no_attribute_source},
@@ -802,7 +803,8 @@ static const struct {
      "\"'>\";\n"
      "  if (typeof x === 'function' && x.__name__ && !x.$function) {\n"
      "    const prefix = x.__module__ ? x.__module__ + '.' : '';\n"
-     "    return \"<class '\" + prefix + x.__name__ + \"'>\";\n"
+     "    return \"<class '\" + prefix + (x.__qualname__ ?? x.__name__) + "
+     "\"'>\";\n"
      "  }\n"
      "  if (x.__str__) return x.__str__();\n"
      "  if (x.__repr__) return x.__repr__();\n"
@@ -1851,7 +1853,8 @@ static const struct {
      "  const edge = $edge.state.api;\n"
      "  const known = edge !== undefined && edge.known.has(x);\n"
      "  const own = known ? edge.target(x) : x;\n"
-     "  let value = own[name];\n"
+     "  let value = own == null ? undefined : own[name];\n"
+     "  if (value === undefined && !known) return $missingAttribute(own, name);\n"
      "  // A method on the prototype of another language's class is bound, as in\n"
      "  // Python.\n"
      "  const proto = typeof value === 'function' && typeof own === 'object' &&\n"
@@ -2481,7 +2484,7 @@ static const struct {
      "  const member = x.$type && x.$type[key];\n"
      "  if (member && (member.$isProperty || member.$descriptor === 'property')) throw "
      "$attributeMutationError(x,key,'deleter');\n"
-     "  if (!Object.hasOwn(x,key)) throw $errors.types.AttributeError(key);\n"
+     "  if (!Object.hasOwn(x,key)) throw $noAttribute(x, key);\n"
      "  if (!Reflect.deleteProperty(x,key)) throw "
      "$attributeMutationError(x,key,'deleter');\n"
      "  return null;\n"
@@ -2560,7 +2563,7 @@ static const struct {
      "    }\n"
      "    if (v.$type) return v.$type.__name__;\n"
      "  }\n"
-     "  if (typeof v === 'function') return 'type';\n"
+     "  if (typeof v === 'function') return $isClass(v) ? 'type' : 'function';\n"
      "  if (v?.kind && $errors.types[v.kind]) return $errors.types[v.kind].__name__;\n"
      "  if (Array.isArray(v)) return v.$tuple ? 'tuple' : 'list';\n"
      "  if (v instanceof Uint8Array) return 'bytes';\n"
@@ -2581,7 +2584,8 @@ static const struct {
      "$generatorTypes.of(v.$iteratorName ? "
      "$generatorTypes.markIterator(v,v.$iteratorName) : v);\n"
      "  if (v != null && v.$type) return v.$type;\n"
-     "  if (typeof v === \"function\") return $pythonType;\n"
+     "  if (typeof v === \"function\") return $isClass(v) ? $pythonType : "
+     "$functionType;\n"
      "  if (v != null && v.kind && $errors.types[v.kind]) return "
      "$errors.types[v.kind];\n"
      "  if (Array.isArray(v)) return v.$tuple ? $tuple : $list;\n"
@@ -2600,6 +2604,8 @@ static const struct {
      "function $noneType() { return null; }\n"
      "$noneType.__name__ = \"NoneType\";\n"
      "$pythonType.__name__ = \"type\";\n"},
+    {"$functionType", "function $functionType() {}\n"
+                      "$functionType.__name__ = 'function';\n"},
     {"$isinstance", "function $isinstance(v, t) {\n"
                     "  if (v != null && typeof v !== \"function\" && v.kind && "
                     "$errors.matches(v,t)) return true;\n"

@@ -128,11 +128,16 @@ static const char sequence_index_source[] =
     "  return -1;\n"
     "}\n";
 
-/* Missing attributes. Records of packages may leave out optional fields, so reading one
- * of theirs still gives undefined. */
+/* A class has a name. A function has none, or it is marked. */
+static const char is_class_source[] =
+    "const $isClass = (x) => typeof x === 'function' && !x.$pythonFunction &&\n"
+    "  !x.$function && typeof x.__name__ === 'string';\n";
+
+/* Missing attributes. Records and functions of packages may leave out optional fields,
+ * so reading one of theirs still gives undefined. */
 static const char no_attribute_source[] =
     "function $noAttribute(x, name) {\n"
-    "  const own = typeof x === 'function' && x.__name__ && !x.$function ? \"type "
+    "  const own = $isClass(x) ? \"type "
     "object '\" + "
     "x.__name__ + \"'\" :\n"
     "    x != null && typeof x === 'object' && !x.$type && typeof x.__name__ === "
@@ -147,9 +152,10 @@ static const char missing_attribute_source[] =
     "function $missingAttribute(x, name) {\n"
     "  if (x != null && typeof x.__getattr__ === 'function') return "
     "x.__getattr__(name);\n"
-    "  if (x != null && (typeof x === 'function' ? !x.$members || "
-    "name.startsWith('__') :\n"
-    "      typeof x === 'object' && !x.$type && !$builtinKind(x))) return undefined;\n"
+    "  if (x != null && (typeof x === 'function' ? !x.$pythonFunction && "
+    "!x.$function && !x.__name__ :\n"
+    "      typeof x === 'object' && !x.$type && !$builtinKind(x) &&\n"
+    "        typeof x.__name__ !== 'string')) return undefined;\n"
     "  throw $noAttribute(x, name);\n"
     "}\n";
 

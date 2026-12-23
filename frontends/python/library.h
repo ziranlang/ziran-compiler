@@ -612,6 +612,7 @@ static const char collections_abc_source[] =
     "    protocols.get(Reversible).add(cls);\n"
     "  }\n"
     "  protocols.get(Callable).add($pythonType);\n"
+    "  protocols.get(Callable).add($functionType);\n"
     "  protocols.get(IteratorABC).add($generatorTypes.iterator);\n"
     "  protocols.get(Generator).add($generatorTypes.generator);\n"
     "  // Preserve the type of C-backed instances, including aliases imported before\n"

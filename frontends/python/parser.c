@@ -1488,10 +1488,21 @@ static const char *builtin_name(Python *p, Tree *n, const char *attr) {
   return NULL;
 }
 
+/* Builtin functions have no name of their own. A program that asks for names gets them
+ * where it uses such a function as a value. */
+static int plain_builtin(Python *p, const char *id) {
+  return !name_bound(p, id) &&
+         listed(
+             " print len sum min max abs round sorted any all repr next iter chr ord "
+             "pow divmod isinstance issubclass aiter anext id hash input open bin oct "
+             "hex ascii hasattr getattr setattr delattr callable format ",
+             id);
+}
+
 static void name_ref(Python *p, Tree *n) {
   const char *id = text(n, "id");
   if (p->scope->class_name && lookup(p->scope, id)) {
-    emit(p, "$v_%s.$members.%s.value", p->scope->class_name, id);
+    emit(p, "%s.$members.%s.value", p->scope->class_name, id);
     return;
   }
   if (name_bound(p, id)) {
@@ -1929,7 +1940,11 @@ static void call(Python *p, Tree *n) {
     }
     arguments(p, n, !tk);
   } else {
-    expr(p, fn);
+    if (is(fn, "Name")) {
+      name_ref(p, fn);
+    } else {
+      expr(p, fn);
+    }
     emit(p, "(");
     arguments(p, n, 0);
   }
@@ -2235,7 +2250,13 @@ static void expr(Python *p, Tree *n) {
     int big = is(value, "int") && strtoull(value->text, NULL, 10) > 9007199254740991ULL;
     emit(p, "%s%s", value->text, big ? "n" : "");
   } else if (is(n, "Name")) {
+    const char *id = text(n, "id");
+    int named = p->uses_names && plain_builtin(p, id);
+    emit(p, named ? "$named(" : "");
     name_ref(p, n);
+    if (named) {
+      emit(p, ",'%s','%s')", id, id);
+    }
   } else if (is(n, "BinOp")) {
     double folded;
     if (constant_integer(p, n, 24, &folded)) {
@@ -2969,8 +2990,13 @@ static void loop_statement(Python *p, Tree *n, unsigned id) {
   }
 }
 
-static void class_def(Python *p, Tree *n) {
+/* The class N becomes the value of VARIABLE. BODY is the scope of the class that
+ * encloses it, or NULL: decorators and the base see the names of that class, but
+ * methods don't. */
+static void class_def(Python *p, Tree *n, const char *variable, ScopePy *body) {
   const char *name = text(n, "name");
+  ScopePy *outer_scope = p->scope;
+  p->scope = body ? body : outer_scope;
   Tree *base = field(n, "bases");
   Tree *option = field(n, "keywords");
   Tree *decorators = field(n, "decorator_list");
@@ -2994,7 +3020,7 @@ static void class_def(Python *p, Tree *n) {
   }
   emit(p,
        "const "
-       "$cls%zu=$v_%s=function(...$args){if($cls%zu.$construct)return "
+       "$cls%zu=%s=function(...$args){if($cls%zu.$construct)return "
        "$cls%zu.$construct(...$args);"
        "if($cls%zu.$checkAbstract)$cls%zu.$"
        "checkAbstract();const "
@@ -3002,9 +3028,9 @@ static void class_def(Python *p, Tree *n) {
        "init__(.."
        ".$"
        "args);return "
-       "$self;};$v_%s.$setup=function($self,$initArgs){",
-       n->offset, name, n->offset, n->offset, n->offset, n->offset, n->offset,
-       n->offset, name);
+       "$self;};%s.$setup=function($self,$initArgs){",
+       n->offset, variable, n->offset, n->offset, n->offset, n->offset, n->offset,
+       n->offset, variable);
   if (base) {
     emit(p, "$cls%zu.__base__.$setup($self,$initArgs);$self.$super%zu={...$self};",
          n->offset, n->offset);
@@ -3057,22 +3083,26 @@ static void class_def(Python *p, Tree *n) {
       const char *key = text(field(v, "targets"), "id");
       emit(p, "$bindClassMember($cls%zu.$members.%s,$self,'%s',true);", n->offset, key,
            key);
+    } else if (is(v, "ClassDef")) {
+      const char *key = text(v, "name");
+      emit(p, "$bindClassMember($cls%zu.$members.%s,$self,'%s',true);", n->offset, key,
+           key);
     } else if (!is(v, "Pass") &&
                !(is(v, "Expr") && is(field(v, "value"), "Constant"))) {
       unsupported(p, v, "class member");
     }
   }
   const char *outer_name = p->outer_name;
-  if (p->uses_names) {
-    emit(p, "};$v_%s.__qualname__='%s'", name, qualified(p, name, ""));
+  if (p->uses_names || outer_name) {
+    emit(p, "};%s.__qualname__='%s'", variable, qualified(p, name, ""));
   } else {
     emit(p, "}");
   }
   p->outer_name = qualified(p, name, ".");
-  emit(p, ";$v_%s.__name__='%s';$v_%s.__module__=$moduleName;$v_%s.__base__=", name,
-       name, name, name);
+  emit(p, ";%s.__name__='%s';%s.__module__=$moduleName;%s.__base__=", variable, name,
+       variable, variable);
   if (params || is(base, "Subscript")) {
-    emit(p, "$lib__typing.$generic($v_%s,", name);
+    emit(p, "$lib__typing.$generic(%s,", variable);
     expr(p, base);
     emit(p, params ? ",$params)" : ",$tuple([]))");
   } else if (base) {
@@ -3080,16 +3110,21 @@ static void class_def(Python *p, Tree *n) {
   } else {
     emit(p, "$baseObject");
   }
-  emit(p, ";$v_%s.$members={...$v_%s.__base__.$members};", name, name);
+  emit(p, ";%s.$members={...%s.__base__.$members};", variable, variable);
+  if (params) {
+    parameters.parent = outer_scope;
+  } else {
+    p->scope = outer_scope;
+  }
   if (!params && p->uses_type_params) {
-    emit(p, "$v_%s.__type_params__=$tuple([]);", name);
+    emit(p, "%s.__type_params__=$tuple([]);", variable);
   }
   /* A class assignment can read earlier entries of its own namespace.
    * Methods retain their enclosing lexical scope instead. */
-  ScopePy members = {.parent = p->scope, .class_name = name};
+  ScopePy members = {.parent = p->scope, .class_name = variable};
   int annotations = p->uses_annotations;
   if (annotations) {
-    emit(p, "$v_%s.__annotations__=new Map();", name);
+    emit(p, "%s.__annotations__=new Map();", variable);
   }
   for (Tree *v = field(n, "body"); v; v = more(v)) {
     if (function(v)) {
@@ -3105,30 +3140,39 @@ static void class_def(Python *p, Tree *n) {
         emit(p, ";");
         p->derived_method = outer;
         if (binding == INSTANCE_METHOD) {
-          emit(p, "$v_%s.$members.%s={bind:false,value:$method%zu};", name, key,
+          emit(p, "%s.$members.%s={bind:false,value:$method%zu};", variable, key,
                v->offset);
         } else if (binding == PROPERTY_GET) {
-          emit(
-              p,
-              "$v_%s.$members.%s={bind:false,value:{$isProperty:true,fget:$method%zu,__"
-              "isabstractmethod__:!!$method%zu.__isabstractmethod__}};",
-              name, key, v->offset, v->offset);
+          emit(p,
+               "%s.$members.%s={bind:false,value:{$isProperty:true,fget:$method%zu,__"
+               "isabstractmethod__:!!$method%zu.__isabstractmethod__}};",
+               variable, key, v->offset, v->offset);
         } else {
           emit(p,
-               "$v_%s.$members.%s.value.fset=$method%zu;if($method%zu.__"
-               "isabstractmethod__)$v_%s.$members.%s.value.__isabstractmethod__=true;",
-               name, key, v->offset, v->offset, name, key);
+               "%s.$members.%s.value.fset=$method%zu;if($method%zu.__"
+               "isabstractmethod__)%s.$members.%s.value.__isabstractmethod__=true;",
+               variable, key, v->offset, v->offset, variable, key);
         }
         continue;
       }
-      emit(p, "$v_%s.$members.%s={bind:%s,value:", name, key,
+      emit(p, "%s.$members.%s={bind:%s,value:", variable, key,
            binding == CLASS_METHOD ? "true" : "false");
       define(p, v, binding);
       emit(p, "};");
+    } else if (is(v, "ClassDef")) {
+      const char *key = text(v, "name");
+      char nested[32];
+      snprintf(nested, sizeof nested, "$nested%zu", v->offset);
+      emit(p, "let %s;", nested);
+      class_def(p, v, nested, &members);
+      emit(p, "%s.$members.%s={bind:false,value:%s};", variable, key, nested);
+      p->scope = &members;
+      bind_name(p, key, 0);
+      p->scope = members.parent;
     } else if (is(v, "Assign") || is(v, "AnnAssign")) {
       const char *key = text(field(v, is(v, "Assign") ? "targets" : "target"), "id");
       if (field(v, "value")) {
-        emit(p, "$v_%s.$members.%s={bind:false,value:", name, key);
+        emit(p, "%s.$members.%s={bind:false,value:", variable, key);
         p->scope = &members;
         expr(p, field(v, "value"));
         bind_name(p, key, 0);
@@ -3137,40 +3181,43 @@ static void class_def(Python *p, Tree *n) {
       }
       if (is(v, "AnnAssign") && atoi(text(v, "simple"))) {
         if (!annotations) {
-          emit(p, "$v_%s.__annotations__=new Map();", name);
+          emit(p, "%s.__annotations__=new Map();", variable);
         }
         annotations = 1;
-        emit(p, "$v_%s.__annotations__.set('%s',", name, key);
+        emit(p, "%s.__annotations__.set('%s',", variable, key);
         annotation(p, field(v, "annotation"));
         emit(p, ");");
       }
     }
   }
   p->outer_name = outer_name;
-  emit(p, "$bindMembers($v_%s);", name);
+  emit(p, "$bindMembers(%s);", variable);
   if (option) {
     emit(p, "const $meta%zu=", n->offset);
+    ScopePy *scope = p->scope;
+    p->scope = body ? body : scope;
     expr(p, field(option, "value"));
+    p->scope = scope;
     emit(p,
-         ";if($meta%zu.$initialize)$meta%zu.$initialize($v_%s);else "
+         ";if($meta%zu.$initialize)$meta%zu.$initialize(%s);else "
          "if($meta%zu!==$pythonType)throw $TypeError('unsupported Python metaclass');",
-         n->offset, n->offset, name, n->offset);
+         n->offset, n->offset, variable, n->offset);
   } else if (base) {
     emit(p,
-         "if($v_%s.__base__.$type && "
-         "$v_%s.__base__.$type.$initialize)$v_%s.__base__.$type.$initialize($v_%s);",
-         name, name, name, name);
+         "if(%s.__base__.$type && "
+         "%s.__base__.$type.$initialize)%s.__base__.$type.$initialize(%s);",
+         variable, variable, variable, variable);
   }
+  p->scope = outer_scope;
   if (params) {
-    p->scope = parameters.parent;
     emit(p, "}");
   }
   if (decorators) {
-    emit(p, "$v_%s=", name);
+    emit(p, "%s=", variable);
     for (Tree *dec = decorators; dec; dec = more(dec)) {
       emit(p, "$decorator%zu(", dec->offset);
     }
-    emit(p, "$v_%s", name);
+    emit(p, "%s", variable);
     for (Tree *dec = decorators; dec; dec = more(dec)) {
       emit(p, ")");
     }
@@ -3947,7 +3994,9 @@ static void block(Python *p, Tree *body) {
       emit(p, ";");
       publish_name(p, text(n, "name"));
     } else if (is(n, "ClassDef")) {
-      class_def(p, n);
+      char variable[256];
+      snprintf(variable, sizeof variable, "$v_%s", text(n, "name"));
+      class_def(p, n, variable, NULL);
       publish_name(p, text(n, "name"));
     } else if (is(n, "Assert")) {
       emit(p, "if(!$bool(");
