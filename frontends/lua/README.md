@@ -120,6 +120,8 @@ and escaping values retain general Lua semantics.
 is known, or a shared scalar type when both operands have that type. Their
 lowering still selects Lua's actual operand. Proven numbers and strings are
 true in conditions, including zero, NaN and empty text; nil is false.
+`not` preserves known scalar truth through local bindings and nested negation;
+an unknown Boolean remains unknown, including across branches and loop writes.
 Numeric for, while and repeat
 loops discard incoming constants for every assigned binding, then check that
 each normal backedge preserves its incoming scalar type. The for control

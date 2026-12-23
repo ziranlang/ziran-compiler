@@ -4,10 +4,9 @@
 
 - Native programs keep the numbers of loops in machine registers and reach typed array elements directly: a sieve over a `Uint8Array` takes 30 ms instead of 186, a matrix product 5 ms instead of 37.
 - `ziran run` lets the runner compile the busiest functions while a program runs; `--target aot` honors `ZIRAN_NATIVE_PROFILE`.
-- `const [first, ...rest] = list` collects the rest in one pass: a million numbers take about 25 ms instead of a second.
-- Methods, getters, setters and private members have the names JavaScript gives them, such as `get size` or `#send`, also under computed keys and symbols. Classes can have static members called `name` and `length`.
+- `fn.name` follows JavaScript for methods, getters, setters, private members, computed keys, symbols, default exports, class fields and anonymous classes, also in TypeScript. Classes can have static members called `name` and `length`.
 - A component library can list properties that its components ignore in the exported type `JSXIgnored`; the compiler warns at a tag that sets one.
-- Text in JSX after `condition ? (name) : (` may hold any character, also apostrophes and `·`.
+- JSX compiles in a package folder without a `ziran.toml`; text after `condition ? (name) : (` may hold any character, also apostrophes and `·`.
 - Array methods, `Array.from`, `String.fromCharCode`, `Promise.resolve` and similar functions have TypeScript's types when read as values. `call`, `apply` and `bind` use the last overload, with constraints for type parameters.
 - Native programs link PCRE2 only when they use text patterns or open other images. C modules import `newRegExp` from `ziran/javascript/regexp.c` instead of `zxv_regexp`, also in programs that never use RegExp themselves.
 - Pages and apps no longer carry unused parts of the JavaScript library: a small HTML page shrinks by a third.
@@ -15,19 +14,18 @@
 - Array methods work again on an object whose parent is an array, as after `Object.create([1, 2])`.
 - `|`, `&`, `^`, `~` and the shifts of numbers are machine operations, and a value that stays a 32-bit integer through a loop is one in the image too. Such loops take an eighth to half of the time.
 - Sums, products, remainders and comparisons of whole numbers are integer operations where every possible result fits 32 bits.
-- Lua scalar roots run directly, retaining local debug records; proven branches, loops, comparisons, byte lengths and logical operands print without unused global machinery, preserving formatting, truth and type changes.
+- Lua scalar roots run directly, retaining local debug records; proven branches, loops, comparisons, byte lengths, negated truth and logical operands print without unused global machinery, preserving formatting, truth and type changes.
 - `Math.floor`, `ceil`, `trunc`, `round`, `sqrt`, `abs`, `sign`, `min`, `max`, `imul`, `clz32` and `fround` are arithmetic, unless a program replaces a function of `Math`. A program that uses only these links no Math library.
 - TypeScript functions call themselves and later functions of their file directly: recursion over numbers is up to 12 times faster in native code.
 - Loops over plain numbers run up to 15 times faster in native code, and images carry no unused dynamic copies of numbers.
-- `RegExp` comes from `ziran/javascript/regexp`, in the parts a program uses. Searches with a literal run without an object, and `new RegExp` of a fixed text is a literal. A pattern that can match otherwise than in other engines gives a warning.
+- `RegExp` comes from `ziran/javascript/regexp`, in the parts a program uses. Literal searches need no object, and fixed `new RegExp` text becomes a literal. Patterns with differences across engines warn; source-pattern translation is available, with the old path the default until complete.
 - Python's `await` follows Python's rules: objects with `__await__` work, and other values raise a TypeError. `yield from` takes every iterator and gives its result.
 - Async generators no longer call `Promise.prototype.then`, which a program can replace.
-- Array patterns read the elements of an untouched array directly instead of through a result object for each.
+- Array patterns read untouched arrays directly, collect rest elements in one pass (25 ms instead of a second for a million numbers), and use and close iterators for other values; generators accept patterns in declarations and `catch`.
 - `Object.keys` and the other static methods of `Object` are called directly; a program that reads one as a value or replaces one links `ziran/javascript/object-statics`.
 - A compiled call with too few arguments gives undefined for the others, like every other call.
 - Modules name the browser features and the engine they need in `native.json`.
 - Native method calls whose arguments run code first take less space, through one shared function.
-- `fn.name` gives the name JavaScript gives, also for default exports, class fields and anonymous classes, in TypeScript too.
 - Built-in functions, methods and constructors take spread arguments, as in `new Date(...parts)` or `Array.of(...set)`; `new Map([...map, pair])` works.
 - Untyped arrays keep the kinds of their elements through `map`, `filter`, `sort`, `reduce` and the other methods, so `a.map((x) => x * 2).join()` needs no operator rules: 112,024 bytes become 496.
 - Class fields and defaults without a type know what `new Set(...)`, `new Map(...)`, `[...] as const` and callbacks that unpack pairs hold; an empty `new Map()` holds anything, as in TypeScript.
@@ -35,7 +33,6 @@
 - Programs that call typed array methods from several files build again.
 - A small change to an app no longer makes the linker optimize a hundred unchanged modules again.
 - `structuredClone` works in every program, native ones included, and keeps the type of its value.
-- Patterns in the source can be translated while compiling, for the new `RegExp` module. The old way stays the default until it is complete.
 - Native Windows programs and ahead-of-time libraries no longer crash on imported constants and captured variables.
 - C calls to small number functions are up to five times faster in native code, calls through function pointers four times and `qsort` five times; errors name the function that failed.
 - Python programs with lists, classes or text methods start again, without the JavaScript function and wrapper methods. Untyped JavaScript, including members of object literals and JSX properties, links `Symbol` properties, `Object.prototype` methods, the console module and operator rules only where its values need them.
@@ -43,7 +40,6 @@
 - Android apps with X25519 or device secrets link only the parts of OpenSSL that Ziran modules use, 2.8 MB less on arm64.
 - The linker names the number, string, array and typed array methods a program can reach. Operator rules and functions for other operands are linked only where they may be needed; tests such as `typeof x === "number"` count. A class can extend `Number`.
 - Two packages that hold the same file fit into one app whatever methods each uses.
-- Array patterns read every value that is not known to be an array through its iterator and close it; generators accept patterns in declarations and `catch`.
 - Errors in C name the right line, also inside macros; native functions read and write C memory directly.
 - TypeScript generators carry their iterator method, as in JavaScript; `Array.from`, `Array.fromAsync`, `Set`, `Map` and `Promise.all` take every iterable.
 - Windows builds reuse C objects by the content of all files they read and compile new ones in parallel; programs get their icon, version and publisher from `[package]` in `ziran.toml` without a resource compiler.
@@ -61,4 +57,3 @@
 - Python floats reach every function, method and callback of a package as plain numbers.
 - Page scripts without `type="module"` can use `console`, `Math`, `JSON` and `Object` again.
 - `import type * as name` imports the types of a module without loading it.
-- JSX compiles in a package folder without a `ziran.toml`.

@@ -513,6 +513,20 @@ typedef struct ScalarLocal {
   struct ScalarLocal *next;
 } ScalarLocal;
 
+static int scalar_truth(const LuaNode *node) {
+  switch (node->scalar_kind) {
+  case LUA_SCALAR_NUMBER:
+  case LUA_SCALAR_STRING:
+    return 1;
+  case LUA_SCALAR_NIL:
+    return 0;
+  case LUA_SCALAR_BOOLEAN:
+    return node->scalar_known ? node->number != 0.0 : -1;
+  default:
+    return -1;
+  }
+}
+
 /* A root containing only scalar local computations and calls to the original
  * print has no way to expose its environment, change tostring/stdout or run
  * a metamethod. Prove the whole chunk before removing any global machinery.
@@ -576,6 +590,9 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
       node->number = -node->a->number;
     } else if (node->op == ZX_LUA_NOT && scalar_expression(node->a, locals, numbers)) {
       kind = LUA_SCALAR_BOOLEAN;
+      int truth = scalar_truth(node->a);
+      node->scalar_known = truth >= 0;
+      node->number = truth == 0;
     } else if (node->op == ZX_LUA_LEN &&
                scalar_expression(node->a, locals, numbers) == LUA_SCALAR_STRING &&
                node->a->scalar_length_known &&
@@ -640,11 +657,7 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
   case LUA_OR: {
     int left = scalar_expression(node->a, locals, numbers);
     int right = scalar_expression(node->b, locals, numbers);
-    int truth = left == LUA_SCALAR_NUMBER || left == LUA_SCALAR_STRING ? 1
-                : left == LUA_SCALAR_NIL                               ? 0
-                : left == LUA_SCALAR_BOOLEAN && node->a->scalar_known
-                    ? node->a->number != 0.0
-                    : -1;
+    int truth = scalar_truth(node->a);
     if (left && right && truth >= 0) {
       /* Zero and empty text are true in Lua. Keep the selected operand's
        * proof even when its type differs from the unused operand. Lowering
