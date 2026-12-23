@@ -5313,6 +5313,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     e.line_edges = line_edges(f);
   }
   int terminated = 0;
+  uint32_t released = 0;
   uint32_t typed_end = 0, region_start = 0, reads = 0;
   uint32_t *called = NULL; /* By call: the builtin left to it, plus one. */
   for (uint32_t i = 0; i < f->length; i++) {
@@ -5329,6 +5330,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       }
       region_start = i;
       region_begin(out, id, i, plan->end[i], label);
+      released = i;
       e.line = NULL;
       e.stored = 0;
       e.byte_store = 0;
@@ -5567,7 +5569,14 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     case ZX_OP_BOOLEAN:
     case ZX_OP_NULL:
     case ZX_OP_UNDEFINED:
-      literal(&e, op, i);
+      if (op->op == ZX_OP_UNDEFINED && op->count == RELEASE_COUNT) {
+        clear_fact(&e, a[0]);
+        if (i >= released) {
+          released = release_registers(&e, i, label);
+        }
+      } else {
+        literal(&e, op, i);
+      }
       release_frame(&e, code, a[0]);
       break;
     case ZX_OP_UNARY:
@@ -6000,6 +6009,21 @@ static void declarations(FILE *out, const NativeCalls *calls) {
       "declare float @llvm.sqrt.f32(float)\n"
       /* Copy a register as its tag and payload words. An aggregate copy spans
          both separately stored fields and so defeats store forwarding. */
+      /* Empties each register from the first on that has its bit in the mask. */
+      "define internal void @zx_release_registers(ptr %first, i64 %mask) noinline {\n"
+      "entry:\n  br label %next\n"
+      "next:\n"
+      "  %reg = phi ptr [ %first, %entry ], [ %after, %done ]\n"
+      "  %bits = phi i64 [ %mask, %entry ], [ %rest, %done ]\n"
+      "  %bit = trunc i64 %bits to i1\n"
+      "  br i1 %bit, label %empty, label %done\n"
+      "empty:\n  store i32 0, ptr %reg\n  br label %done\n"
+      "done:\n"
+      "  %after = getelementptr %Value, ptr %reg, i32 1\n"
+      "  %rest = lshr i64 %bits, 1\n"
+      "  %more = icmp ne i64 %rest, 0\n"
+      "  br i1 %more, label %next, label %end\n"
+      "end:\n  ret void\n}\n"
       "define internal void @zx_value_copy(ptr %d, ptr %a) alwaysinline {\n"
       "  %t = load i32, ptr %a\n"
       "  store i32 %t, ptr %d\n"

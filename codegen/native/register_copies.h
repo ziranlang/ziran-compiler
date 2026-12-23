@@ -221,9 +221,164 @@ static void copy_results(const CopyFlow *flow, uint64_t *live) {
   }
 }
 
+enum { ONLY_CONSTANTS = 1, ONLY_PLAIN = 2, ONLY_UNDEFINED = 4 };
+
+enum { RELEASE = 1, RELEASE_UNDEFINED = 2 };
+
+/* The operands of an UNDEFINED that only empties a register which nothing reads. */
+enum { RELEASE_COUNT = 2 };
+
+/* Is the result of OP always a number or a boolean? Arithmetic gives a text, a BigInt
+ * or what a language's own operator returns, unless both operands are PLAIN. */
+static int plain_result(const ZxInstruction *op, int left, int right) {
+  switch (op->op) {
+  case ZX_OP_I32:
+  case ZX_OP_I32_ARGUMENT:
+  case ZX_OP_TYPED:
+  case ZX_OP_TYPED_COMPARE:
+  case ZX_OP_TYPED_CONVERT:
+  case ZX_OP_TYPED_CONST:
+  case ZX_OP_TYPED_UNBOX:
+    return 1;
+  case ZX_OP_ARITH:
+    return (left && right) || (op->count == 4 && op->args[1] >= 6 && op->args[1] <= 11);
+  case ZX_OP_UNARY:
+    return !op->args[1] || left;
+  default:
+    return 0;
+  }
+}
+
+static int plain_operand(const ZxFunction *f, const unsigned char *only,
+                         const ZxInstruction *op, uint32_t k) {
+  return (op->op == ZX_OP_ARITH || op->op == ZX_OP_UNARY) && k < op->count &&
+         op->args[k] < f->registers && only[op->args[k]] & ONLY_PLAIN;
+}
+
+/* What F ever writes into each register: only constants, only undefined, or only
+ * constants, numbers and booleans, which hold no memory. */
+static unsigned char *copy_contents(const ZxFunction *f) {
+  unsigned char *only = malloc(f->registers);
+  if (!only) {
+    zx_error("out of memory");
+  }
+  memset(only, ONLY_CONSTANTS | ONLY_PLAIN | ONLY_UNDEFINED, f->registers);
+  for (int again = 1; again;) {
+    again = 0;
+    for (uint32_t pc = 0; pc < f->length; pc++) {
+      const ZxInstruction *op = f->code + pc;
+      unsigned kind = 0;
+      if (!op->count || op->op == ZX_OP_CLEAR || op->args[0] >= f->registers ||
+          !(copy_operand(op, 0) & OPERAND_WRITES)) {
+        continue; /* An unknown operation has a negative operand and counts. */
+      }
+      switch (op->op) {
+      case ZX_OP_UNDEFINED:
+        kind = ONLY_CONSTANTS | ONLY_PLAIN | ONLY_UNDEFINED;
+        break;
+      case ZX_OP_NULL:
+      case ZX_OP_NUMBER:
+      case ZX_OP_BOOLEAN:
+        kind = ONLY_CONSTANTS | ONLY_PLAIN;
+        break;
+      case ZX_OP_STRING:
+        kind = ONLY_CONSTANTS;
+        break;
+      case ZX_OP_MOVE:
+        kind = op->args[1] < f->registers ? only[op->args[1]] & ONLY_PLAIN : 0;
+        break;
+      default:
+        kind = plain_result(op, plain_operand(f, only, op, 2),
+                            plain_operand(f, only, op, 3))
+                   ? ONLY_PLAIN
+                   : 0;
+      }
+      if (only[op->args[0]] & ~kind) {
+        only[op->args[0]] &= (unsigned char)kind;
+        again = 1;
+      }
+    }
+  }
+  return only;
+}
+
+/* A copy of a constant to a variable releases what the variable held. Mark those where
+ * it may hold memory, as nothing else would ever empty the register. The constant can
+ * stand in a register that the whole function shares. A copy without a mark can go when
+ * nothing reads it, and leaves the old value where it was. */
+static void copy_releases(const CopyFlow *flow, unsigned char *releases) {
+  const ZxFunction *f = flow->f;
+  unsigned char *only = copy_contents(f);
+  uint64_t *entry = calloc((size_t)flow->count * flow->width, sizeof *entry);
+  uint64_t *held = malloc(flow->width * sizeof *held);
+  uint64_t *constant = malloc(flow->width * sizeof *constant);
+  if (!entry || !held || !constant) {
+    zx_error("out of memory");
+  }
+  for (int changed = 1; changed;) {
+    changed = 0;
+    for (uint32_t pc = 0; pc < f->length; pc++) {
+      const ZxInstruction *op = f->code + pc;
+      const uint32_t *a = op->args;
+      if (flow->label[pc]) {
+        memcpy(held, entry + (size_t)flow->block[pc] * flow->width,
+               flow->width * sizeof *held);
+        memset(constant, 0, flow->width * sizeof *constant);
+      }
+      if (op->op == ZX_OP_CLEAR) {
+        for (uint32_t n = 0; n < a[1]; n++) {
+          copy_bit(held, f, a[0] + n, 0);
+          copy_bit(constant, f, a[0] + n, 0);
+        }
+      } else if (op->op == ZX_OP_MOVE && a[0] < f->registers && a[1] < f->registers) {
+        int same = copy_live(constant, a[1]) || only[a[1]] & ONLY_CONSTANTS;
+        if (a[0] != a[1]) {
+          releases[pc] = !same || !copy_live(held, a[0]) ? 0
+                         : only[a[1]] & ONLY_UNDEFINED   ? RELEASE_UNDEFINED
+                                                         : RELEASE;
+          copy_bit(held, f, a[0],
+                   !releases[pc] && (copy_live(held, a[0]) || copy_live(held, a[1])));
+          copy_bit(constant, f, a[0], same);
+        }
+      } else if (op->count && a[0] < f->registers &&
+                 copy_operand(op, 0) & OPERAND_WRITES) {
+        int fixed = op->op == ZX_OP_UNDEFINED || op->op == ZX_OP_NULL ||
+                    op->op == ZX_OP_NUMBER || op->op == ZX_OP_BOOLEAN ||
+                    op->op == ZX_OP_STRING;
+        int plain =
+            only[a[0]] & ONLY_PLAIN || plain_result(op, plain_operand(f, only, op, 2),
+                                                    plain_operand(f, only, op, 3));
+        copy_bit(held, f, a[0], !fixed && !plain);
+        copy_bit(constant, f, a[0], fixed);
+      }
+      if (pc + 1 < f->length && !flow->label[pc + 1]) {
+        continue;
+      }
+      uint32_t next[2], count = 0;
+      if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
+        next[count++] = a[op->op == ZX_OP_BRANCH];
+      }
+      if (pc + 1 < f->length && op->op != ZX_OP_JUMP && op->op != ZX_OP_RETURN &&
+          op->op != ZX_OP_THROW) {
+        next[count++] = pc + 1;
+      }
+      while (count--) {
+        uint64_t *into = entry + (size_t)flow->block[next[count]] * flow->width;
+        for (uint32_t w = 0; w < flow->width; w++) {
+          changed |= (held[w] & ~into[w]) != 0;
+          into[w] |= held[w];
+        }
+      }
+    }
+  }
+  free(only);
+  free(entry);
+  free(held);
+  free(constant);
+}
+
 /* Read the source of a copy for as long as both registers keep their value. */
-static void copy_sources(const CopyFlow *flow, uint32_t *source,
-                         unsigned char *constant, unsigned char *releases) {
+static void copy_sources(const CopyFlow *flow, uint32_t *source) {
   const ZxFunction *f = flow->f;
   for (uint32_t pc = 0; pc < f->length; pc++) {
     ZxInstruction *op = f->code + pc;
@@ -232,7 +387,6 @@ static void copy_sources(const CopyFlow *flow, uint32_t *source,
       for (uint32_t r = 0; r < f->registers; r++) {
         source[r] = r;
       }
-      memset(constant, 0, f->registers);
     }
     int known = !op->count || copy_operand(op, 0) >= 0;
     for (uint32_t k = 0; known && k < op->count; k++) {
@@ -254,16 +408,8 @@ static void copy_sources(const CopyFlow *flow, uint32_t *source,
         source[r] = r;
       }
     }
-    if (count && first < f->registers) {
-      constant[first] = op->op == ZX_OP_UNDEFINED || op->op == ZX_OP_NULL ||
-                        op->op == ZX_OP_NUMBER || op->op == ZX_OP_BOOLEAN ||
-                        op->op == ZX_OP_STRING;
-    }
     if (op->op == ZX_OP_MOVE) {
       source[a[0]] = a[1];
-      constant[a[0]] = constant[a[1]];
-      /* Overwriting a variable with a constant releases what it held. */
-      releases[pc] = constant[a[1]];
     }
   }
 }
@@ -279,6 +425,9 @@ static void copy_unused(const CopyFlow *flow, uint64_t *live,
       uint32_t *a = op->args;
       if (op->op == ZX_OP_MOVE && !releases[pc] && !copy_live(live, a[0])) {
         a[0] = a[1];
+      } else if (releases[pc] == RELEASE_UNDEFINED && !copy_live(live, a[0])) {
+        op->op = ZX_OP_UNDEFINED;
+        op->count = RELEASE_COUNT;
       }
       copy_step(f, op, live);
     } while (!flow->label[pc]);
@@ -412,11 +561,9 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
   out->words = malloc((words + 1) * sizeof *out->words);
   uint64_t *live = malloc(flow.width * sizeof *live);
   uint32_t *source = malloc(f->registers * sizeof *source);
-  unsigned char *constant = malloc(f->registers);
   unsigned char *releases = calloc(f->length, 1);
   out->reader = calloc(f->length, sizeof *out->reader);
-  if (!out->f.code || !out->words || !out->reader || !live || !source || !constant ||
-      !releases) {
+  if (!out->f.code || !out->words || !out->reader || !live || !source || !releases) {
     zx_error("out of memory");
   }
   uint32_t *next = out->words;
@@ -430,7 +577,8 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
   }
   flow.f = &out->f;
   copy_results(&flow, live);
-  copy_sources(&flow, source, constant, releases);
+  copy_releases(&flow, releases);
+  copy_sources(&flow, source);
   copy_liveness(&flow, live);
   copy_unused(&flow, live, releases);
   copy_liveness(&flow, live);
@@ -441,7 +589,6 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
   copy_flow_dispose(&flow);
   free(live);
   free(source);
-  free(constant);
   free(releases);
   return &out->f;
 }

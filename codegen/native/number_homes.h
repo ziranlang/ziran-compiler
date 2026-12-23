@@ -270,6 +270,51 @@ static void number_homes(const CopyFlow *flow, ForwardedCode *out, size_t words,
   free(now);
 }
 
+/* Empties the registers of the releases from PC on that stand side by side, and gives
+ * the position after them. Three or more take one call with a bit for each. */
+static uint32_t release_registers(Emitter *e, uint32_t pc, const unsigned char *label) {
+  const ZxInstruction *code = e->f->code;
+  uint32_t frame = e->homes ? frame_registers(e) : e->f->registers;
+  uint32_t first = UINT32_MAX, last = 0, end = pc, count = 0;
+  for (uint32_t i = pc;
+       i < e->f->length && (i == pc || !(label[i] || (e->resume && e->resume[i])));
+       i++) {
+    uint32_t reg = code[i].args ? code[i].args[0] : 0;
+    if (code[i].op == ZX_OP_UNDEFINED && code[i].count == RELEASE_COUNT) {
+      if (reg < frame) {
+        uint32_t low = first < reg ? first : reg, high = last > reg ? last : reg;
+        if (high - low > 63) {
+          break;
+        }
+        first = low;
+        last = high;
+        count++;
+      }
+      end = i + 1;
+    } else if (code[i].op != ZX_OP_MOVE || reg != code[i].args[1]) {
+      break;
+    }
+  }
+  uint64_t mask = 0;
+  for (uint32_t i = pc; i < end; i++) {
+    uint32_t reg = code[i].args[0];
+    if (code[i].op != ZX_OP_UNDEFINED || reg >= frame) {
+      continue;
+    }
+    mask |= UINT64_C(1) << (reg - first);
+    if (count < 3) {
+      address(e, i, "d", reg);
+      fprintf(e->out, "  store i32 %d, ptr %%d%u\n", ZX_VOID, i);
+    }
+  }
+  if (count >= 3) {
+    address(e, pc, "d", first);
+    fprintf(e->out, "  call void @zx_release_registers(ptr %%d%u, i64 %" PRIu64 ")\n",
+            pc, mask);
+  }
+  return end;
+}
+
 /* A variable that is set to a number lets go of the object it held, whose place
  * is still in the frame. */
 static void release_frame(Emitter *e, const ForwardedCode *code, uint32_t reg) {
