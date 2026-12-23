@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Native code of Lua programs is as small again as before the table of source lines (496 KB instead of 509 for the test program).
 - Error traces name the source line of every function, in all languages, interpreted and native. Lines of C modules appear with `ziran run` only. The lines are in a table of their own, which adds about 0.2 % to an image and never changes its code.
 - Native code calls the operations of Map and Set, and makes the text of a template, without looking a method up.
 - A `let` without a type takes the types of all turns of a loop, so `if (!best || x > best) best = x` is accepted, also with `continue`, `break` and labels. The types after a `switch` join those of its cases, and `while ((m = next()) !== null)` rules out `null` for `m`.

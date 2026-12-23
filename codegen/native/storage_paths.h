@@ -9,7 +9,7 @@
  * only other permitted heap write immediately precedes a proven return.
  * Allocation never collects, so private registers need no roots. */
 enum {
-  STORAGE_LIMIT = 512,
+  STORAGE_LIMIT = 448,
   STORAGE_REGISTERS = 96,
   STORAGE_HEIGHT = 8,
   STORAGE_ARGUMENTS = 8,
