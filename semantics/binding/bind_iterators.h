@@ -133,7 +133,24 @@ enum { PATTERN_OPERANDS = 1 << SOURCE_METHOD_KINDS };
 
 /* Whether N can lead to an array that has a class of its own, that is a proxy or that
  * says how it takes part in concat. */
-static int unusual_array(Node *n) {
+/* Whether N can make an object whose parent is an array: Object.create of anything but
+ * null, a literal object or a prototype, or that function as a value. */
+static int inherits_array(const SourceModule *m, Node *n) {
+  Node *member = n->kind == N_CALL ? n->a : n;
+  if (!literal_member(member, "create") ||
+      member == (n->kind == N_CALL ? NULL : m->called_member)) {
+    return 0;
+  }
+  Node *owner = frontend_reference(member->a);
+  if (owner->kind != N_NAME || strcmp(owner->text, "Object")) {
+    return 0;
+  }
+  Node *parent = n->kind == N_CALL ? n->items : NULL;
+  return !parent || (parent->kind != N_NULL && parent->kind != N_OBJECT &&
+                     !literal_member(parent, "prototype"));
+}
+
+static int unusual_array(const SourceModule *m, Node *n) {
   static const char *const names[] = {"species", "isConcatSpreadable", "setPrototypeOf",
                                       "__proto__"};
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
@@ -149,9 +166,13 @@ static int unusual_array(Node *n) {
     Node *base = frontend_reference(n->a);
     return base->kind == N_NAME && !strcmp(base->text, "Array");
   }
-  return n->kind == N_BINARY && !strcmp(n->text, "=") &&
-         literal_member(n->a, "constructor") &&
-         !literal_member(frontend_reference(n->a->a), "prototype");
+  if (n->kind == N_BINARY && !strcmp(n->text, "=")) {
+    return (literal_member(n->a, "prototype") && n->b->kind != N_OBJECT &&
+            n->b->kind != N_CALL && !literal_member(n->b, "prototype")) ||
+           (literal_member(n->a, "constructor") &&
+            !literal_member(frontend_reference(n->a->a), "prototype"));
+  }
+  return inherits_array(m, n);
 }
 
 /* The kinds of plain value whose method in the call may need its operands converted,
