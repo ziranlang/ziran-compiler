@@ -49,9 +49,19 @@ typedef struct {
   Narrow *before, *flow;
 } OptionalChain;
 
-typedef struct {
+typedef struct Check Check;
+
+/* A block whose function declarations wait until its other statements are checked. */
+typedef struct DeferredBlock {
+  struct DeferredBlock *outer;
+  Check *declarations;
+  Scope *scope;
+} DeferredBlock;
+
+struct Check {
   Frontend *frontend;
   Scope *scope;
+  DeferredBlock *deferred;
   Narrow *flow;
   OptionalChain *chain;
   Scope *execution; /* Outermost scope of this synchronous execution. */
@@ -67,7 +77,7 @@ typedef struct {
   int in_member_name, external_module, implicit_this;
   BreakTarget *break_target, *continue_target, *returns;
   CheckLabel *labels;
-} Check;
+};
 
 Type *check_expression(Check *, Node *, Type *);
 void check_pattern(Check *, Node *, Type *, int);

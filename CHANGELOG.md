@@ -10,6 +10,7 @@
 - `arguments` can be iterated and spread, and a function that only reads its length, its elements or all in turn gets a plain list instead of an object.
 - A missing attribute in Python raises `AttributeError` with CPython's text, on every kind of value. Classes can hold classes, a function is no instance of `type`, and builtins keep their `__name__` as values.
 - A JavaScript function can use `new.target` beside `this`, and `new.target` is undefined in async functions and generators.
+- The result type of a function without annotation follows the flow of its body wherever it is first used, so names stay narrowed after `if (!p) throw …`. Arrows and function expressions that only throw return `never`.
 - Blocks of a generator can reuse names, and each turn of a loop that yields has its own variables for closures.
 - `a ? (b) : (c) => d` and a template with a backslash after `(b) :` are read as written.
 - A file can `await` at its top level, in JavaScript and TypeScript. The files that import it wait, and a window opens when its view is there.

@@ -2405,7 +2405,9 @@ static Type *function(Check *c, Node *n, Type *expected) {
                               "'undefined', 'void', nor 'any' must return a value.");
     }
     if (!n->annotation) {
-      t->result = child.result ? child.result : primitive(c, ZX_VOID);
+      t->result = child.result                            ? child.result
+                  : terminal && frontend_never_returns(n) ? primitive(c, TYPE_NEVER)
+                                                          : primitive(c, ZX_VOID);
       if (!terminal && child.result) {
         t->result =
             check_union(c->frontend, t->result, frontend_undefined(c->frontend));
@@ -2450,6 +2452,24 @@ static Type *function(Check *c, Node *n, Type *expected) {
     }
   }
   return t;
+}
+
+/* The result that a function declaration infers follows the flow of its body, which is
+ * checked at the first use when that comes before the block is done. */
+static void declared_function(Check *c, Node *name) {
+  Symbol *s = name->symbol ? name->symbol : frontend_find(c->scope, name->text, 0);
+  s = s ? frontend_resolve(s) : NULL;
+  Node *n = s ? s->declaration : NULL;
+  if (!n || n->kind != N_FUNCTION || n->annotation || n->c || n->type_parameters ||
+      (n->flags & (F_CLASS | F_GENERATOR | F_CHECKED))) {
+    return;
+  }
+  for (DeferredBlock *block = c->deferred; block; block = block->outer) {
+    if (block->scope == s->scope) {
+      check_expression(block->declarations, n, NULL);
+      return;
+    }
+  }
 }
 
 static size_t argument_count(Node *list) {
@@ -5428,6 +5448,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         !frontend_javascript_source(n->source)) {
       script_receiver(c, n);
     }
+    declared_function(c, n);
     t = frontend_infer(c->frontend, c->scope, n);
     t = check_var_read(c, n, t);
     t = array_read(c, n, NULL, t);

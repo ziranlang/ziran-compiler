@@ -3960,6 +3960,30 @@ static Type *infer_returns(Frontend *f, Scope *scope, Node *n) {
   return result;
 }
 
+/* An arrow or function expression whose end cannot be reached returns `never`. A
+ * declaration or a method of a class keeps `void`. */
+int frontend_never_returns(const Node *fn) {
+  return fn->flags & F_ARROW || ((fn->flags & F_ORDINARY_FUNCTION) &&
+                                 !(fn->symbol && fn->symbol->declaration == fn));
+}
+
+/* Whether N ends in a throw, as far as its statements alone tell. */
+static int ends_in_throw(const Node *n) {
+  if (!n) {
+    return 0;
+  }
+  if (n->kind == N_BLOCK) {
+    for (const Node *item = n->items; item; item = item->next) {
+      if (ends_in_throw(item)) {
+        return 1;
+      }
+    }
+    return 0;
+  }
+  return n->kind == N_THROW ||
+         (n->kind == N_IF && ends_in_throw(n->b) && ends_in_throw(n->c));
+}
+
 /* Infer the caller's parameter shape independently of the individual
  * variables bound in the body. A missing annotation on a leaf implies any,
  * but does not erase the required properties and tuple positions around it. */
@@ -4294,7 +4318,11 @@ static Type *function_type(Frontend *f, Node *n) {
           "referenced in one of its return expressions.");
       result = frontend_primitive(f, TYPE_ANY);
     }
-    t->result = result ? result : frontend_primitive(f, ZX_VOID);
+    t->result =
+        result ? result
+        : n->a->kind == N_BLOCK && ends_in_throw(n->a) && frontend_never_returns(n)
+            ? frontend_primitive(f, TYPE_NEVER)
+            : frontend_primitive(f, ZX_VOID);
     if (n->flags & F_ASYNC) {
       t->result = frontend_promise(f, frontend_awaited(f, t->result));
     }

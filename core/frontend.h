@@ -127,7 +127,8 @@ unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);
 extern const char frontend_realm_names[];
 uint32_t frontend_regexp_installer(Frontend *, SourceModule *);
-/* FUNCTION, or any code when it is UINT32_MAX, may reach a part PROTOTYPE_ of a parent. */
+/* FUNCTION, or any code when it is UINT32_MAX, may reach a part PROTOTYPE_ of a parent.
+ */
 void frontend_ask_prototype(Frontend *, uint32_t function, int prototype);
 /* Whether MODULE is Python, whose own runtime reflects on Python values only. */
 int python_module(const SourceModule *module);
@@ -257,6 +258,8 @@ Type *frontend_index_type(Frontend *, Type *, size_t index);
 Type *frontend_spread_member(Frontend *, Type *owner, Symbol *);
 Type *frontend_rest_type(Frontend *, Type *, Node *pattern, size_t index);
 void frontend_implicit_bindings(Node *pattern);
+/* Whether a function whose end cannot be reached returns `never` and not `void`. */
+int frontend_never_returns(const Node *function);
 Type *frontend_tuple_member(Frontend *, Type *, Node *index);
 void frontend_exports(Frontend *, SourceModule *);
 #endif

@@ -362,6 +362,8 @@ int check_statement(Check *c, Node *n) {
     // Signatures are hoisted; captured const initializers need their checked
     // types before deferred bodies are checked. Do not inherit later flow.
     Check declarations = *c;
+    DeferredBlock deferred = {c->deferred, &declarations, c->scope};
+    c->deferred = declarations.deferred = &deferred;
     for (Node *item = n->items; item; item = item->next) {
       if (item->kind == N_FUNCTION && item->annotation && item->type_parameters) {
         check_expression(&declarations, item, NULL);
@@ -378,6 +380,7 @@ int check_statement(Check *c, Node *n) {
         check_statement(&declarations, item);
       }
     }
+    c->deferred = deferred.outer;
     c->implicit_this = implicit_this;
     break;
   }
@@ -399,7 +402,12 @@ int check_statement(Check *c, Node *n) {
       target->properties = result->properties;
     }
     check_assertion(c, n->a);
-    terminal = n->a->kind == N_CALL && result->kind == TYPE_NEVER;
+    /* As in TypeScript, only a declared `never` ends the flow of its caller. */
+    Symbol *callee = n->a->kind == N_CALL ? frontend_resolve(n->a->a->symbol) : NULL;
+    Node *bound = callee ? callee->declaration : NULL;
+    bound = bound && bound->kind == N_BIND && !bound->annotation ? bound->b : NULL;
+    terminal = n->a->kind == N_CALL && result->kind == TYPE_NEVER &&
+               !(bound && bound->kind == N_FUNCTION && !bound->annotation);
     break;
   }
   case N_RETURN: {
