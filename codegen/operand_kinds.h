@@ -1543,6 +1543,32 @@ static int identity_equality(unsigned a, unsigned b) {
   return x == y && (x == K_NUMBER || x == K_STRING || x == K_BOOL || x == K_BIGINT);
 }
 
+/* Whether a value that can be missing can be null, and not only undefined. */
+static int null_type(Type *type) {
+  if (!type) {
+    return 1;
+  }
+  switch (type->kind) {
+  case TYPE_UNION:
+    return null_type(type->element) || null_type(type->result);
+  case TYPE_LITERAL:
+  case ZX_NUMBER:
+  case ZX_STRING:
+  case ZX_BOOLEAN:
+  case ZX_VOID:
+    return 0;
+  default:
+    return 1;
+  }
+}
+
+static int nullable(SourceModule *m, Node *n, unsigned kinds) {
+  while (n->kind == N_NON_NULL || n->kind == N_CAST) {
+    n = n->a;
+  }
+  return kinds & K_NOTHING && (frontend_javascript(m) || null_type(n->type));
+}
+
 static OperandRule node_rule(SourceModule *m, Node *n) {
   const char *op = n->text;
   if (n->kind == N_UNARY || n->kind == N_POSTFIX) {
@@ -1575,7 +1601,13 @@ static OperandRule node_rule(SourceModule *m, Node *n) {
                ? (OperandRule){0}
                : (OperandRule){RULES_OPERATORS, "equal"};
   }
-  return binary_rule(id, a, b, n->b);
+  OperandRule rule = binary_rule(id, a, b, n->b);
+  if (rule.rules == RULES_OPERANDS && id >= 8 && id <= 11 && (a | b) & K_STRING &&
+      (nullable(m, n->a, a) || nullable(m, n->b, b))) {
+    /* Text has no order with undefined, but becomes a number beside null. */
+    rule.rules = RULES_OPERATORS;
+  }
+  return rule;
 }
 
 /* An argument of an operation on Numbers becomes one, as with unary +. */

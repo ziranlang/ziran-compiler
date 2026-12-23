@@ -92,9 +92,9 @@ typedef struct {
   int changed, lines;
   int leaf;  /* The whole of a function instead, see fast_calls.h. */
   int typed; /* Of a function that only knows numbers, see typed_loops.h. */
-  int calls, writes;
-  unsigned char *makes; /* By position, of a leaf. */
-  uint32_t *made;       /* The instance it belongs to: where the record is made. */
+  int calls, writes, assigns; /* Whether it assigns variables that others see. */
+  unsigned char *makes;       /* By position, of a leaf. */
+  uint32_t *made; /* The instance it belongs to: where the record is made. */
   uint32_t made_at[FAST_SOURCES], made_size[FAST_SOURCES], made_count;
   uint32_t order, height, size; /* Of what it calls, itself included. */
   uint32_t undos, undo_sizes;
@@ -177,6 +177,21 @@ static int fast_calls(const ZxInstruction *op) {
   return op->op == ZX_OP_METHOD || op->op == ZX_OP_CALL || op->op == ZX_OP_DIRECT;
 }
 
+/* Whether a leaf can assign the variable that PC assigns: it must not read it again,
+ * because it reads all variables when it starts. */
+static int fast_assigns(const FastLoop *l, uint32_t pc) {
+  const ZxInstruction *op = l->f->code + pc;
+  int capture = op->op == ZX_OP_CAPTURE_SET;
+  while (l->leaf && ++pc < l->f->length) {
+    const ZxInstruction *read = l->f->code + pc;
+    if (read->op == (capture ? ZX_OP_CAPTURE_GET : ZX_OP_GLOBAL_GET) &&
+        read->args[1] == op->args[0] && (capture || read->args[2] == op->args[1])) {
+      return 0;
+    }
+  }
+  return l->leaf;
+}
+
 static int fast_supported(FastLoop *l, uint32_t pc) {
   const ZxInstruction *op = l->f->code + pc;
   const uint32_t *a = op->args;
@@ -192,6 +207,9 @@ static int fast_supported(FastLoop *l, uint32_t pc) {
     return l->leaf;
   case ZX_OP_ARGUMENT:
     return l->leaf && a[1] < l->f->arity;
+  case ZX_OP_CAPTURE_SET:
+  case ZX_OP_GLOBAL_SET:
+    return fast_assigns(l, pc);
   case ZX_OP_METHOD:
   case ZX_OP_CALL:
   case ZX_OP_DIRECT:
@@ -544,17 +562,7 @@ static void fast_quotients(const FastLoop *l, uint32_t pc, uint32_t from, double
 }
 
 static int fast_names(const FastLoop *l, uint32_t text, const char *name) {
-  const ZxHeap *heap = l->e->calls->program->strings[text - 1].heap;
-  size_t n = strlen(name);
-  if (heap->length != n) {
-    return 0;
-  }
-  for (size_t i = 0; i < n; i++) {
-    if (heap->text[i] != (unsigned char)name[i]) {
-      return 0;
-    }
-  }
-  return 1;
+  return native_name(l->e->calls->program, text - 1, name);
 }
 
 /* Learn what every definition can be and what its readers need. */
@@ -631,9 +639,13 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
     fast_learn_call(l, pc, d);
     break;
   case ZX_OP_RETURN:
-    fast_at(l, pc, 0)->other = 1;
-    fast_want(l, fast_at(l, pc, 0), WANTS_REST);
+  case ZX_OP_CAPTURE_SET:
+  case ZX_OP_GLOBAL_SET: {
+    FastWeb *s = fast_at(l, pc, op->count - 1);
+    s->other = 1;
+    fast_want(l, s, WANTS_REST);
     return;
+  }
   case ZX_OP_BRANCH:
     fast_want(l, fast_at(l, pc, 0), WANTS_REST);
     return;
@@ -692,6 +704,10 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
                ? d->wants & WANTS_INT
                : 0;
     all |= a[1] < 2 ? d->wants & WANTS_EXACT : 0;
+    if (a[1] >= 8 && a[1] <= 11 && l->leaf && fast_at(l, pc, 2)->maybe &&
+        fast_at(l, pc, 3)->maybe) {
+      all = 0; /* They may as well be texts. */
+    }
     if (a[1] == 4 && l->typed && fast_divides(l, pc) != 1) {
       all |= WANTS_INT | WANTS_EXACT;
     }
@@ -1055,7 +1071,7 @@ static int fast_fits(FastLoop *l, uint32_t pc) {
   }
   case ZX_OP_ARITH: {
     const FastWeb *x = fast_at(l, pc, 2), *y = fast_at(l, pc, 3);
-    if (a[1] == 6 || a[1] == 7) {
+    if (a[1] == 6 || a[1] == 7 || (l->leaf && a[1] >= 8 && a[1] <= 11)) {
       return fast_number_class(x) == fast_number_class(y) || x->cls == FAST_VALUE ||
              y->cls == FAST_VALUE;
     }

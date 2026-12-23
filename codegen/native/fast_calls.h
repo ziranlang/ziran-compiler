@@ -16,6 +16,7 @@ enum { LEAF_UNKNOWN, LEAF_REJECTED, LEAF_READY, LEAF_QUEUED };
 typedef struct FastLeaf {
   unsigned char state, result; /* The type of what it answers, or 255. */
   unsigned char writes, height, bound, typed;
+  unsigned char assigns; /* Variables that a loop could have read before it. */
   uint16_t size;
   uint32_t order; /* When it was found. A leaf calls only earlier ones. */
 } FastLeaf;
@@ -111,6 +112,7 @@ static uint32_t fast_callees(FastLoop *l, uint32_t pc, uint32_t ids[FAST_TARGETS
   for (uint32_t i = 0; i < FAST_TARGETS && found[i]; i++) {
     const FastLeaf *leaf = leaf_state(calls, found[i] - 1);
     if (leaf->state >= LEAF_READY && leaf->order < l->order &&
+        (l->leaf || !leaf->assigns) &&
         (!l->leaf || !leaf->writes || fast_tail(l, pc))) {
       ids[count++] = found[i] - 1;
     }
@@ -166,6 +168,7 @@ static uint32_t fast_height(FastLoop *l) {
       height = leaf->height > height ? leaf->height : height;
       l->size += leaf->size;
       l->writes |= leaf->writes;
+      l->assigns |= leaf->assigns;
     }
   }
   return height;
@@ -495,7 +498,9 @@ static int leaf_body(FastLoop *l) {
     for (uint32_t i = pc; i < end; i++) {
       const ZxInstruction *op = f->code + i;
       l->size += op->op != ZX_OP_LINE;
-      l->writes += op->op == ZX_OP_SET && !l->makes[i];
+      int assigns = op->op == ZX_OP_CAPTURE_SET || op->op == ZX_OP_GLOBAL_SET;
+      l->writes += assigns || (op->op == ZX_OP_SET && !l->makes[i]);
+      l->assigns |= assigns;
       l->calls |= fast_calls(op) && !l->makes[i];
       returns |= op->op == ZX_OP_RETURN;
     }
@@ -714,6 +719,7 @@ static FastLeaf *leaf_state(const NativeCalls *calls, uint32_t id) {
       leaf->state = LEAF_READY;
       leaf->result = (unsigned char)leaf_result(plan.l);
       leaf->writes = plan.l->writes != 0;
+      leaf->assigns = (unsigned char)plan.l->assigns;
       leaf->height = (unsigned char)plan.l->height;
       leaf->size = (uint16_t)plan.l->size;
       leaf->order = targets->leaf_finished++;

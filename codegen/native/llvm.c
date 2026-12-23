@@ -1100,7 +1100,8 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   if (comparison) {
     fprintf(out, "  %%bool%u = uitofp i1 %%v%u to double\n", pc, pc);
   }
-  int texts = !a_num && !b_num && comparison && op->op == ZX_OP_ARITH && op->count == 4;
+  /* These need no function of the language either; see zx_arith_direct. */
+  int texts = !a_num && !b_num && comparison && op->op == ZX_OP_ARITH;
   fprintf(out,
           "  %%dx%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n  store i32 %u, "
           "ptr %%d%u\n  store double %%%s%u, ptr %%dx%u\n",
@@ -4999,6 +5000,7 @@ static void region_begin(FILE *out, uint32_t id, uint32_t start, uint32_t end,
 }
 
 #include "fast_loops.h"
+#include "callbacks.h"
 
 static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
                         int exported, const NativeCalls *calls,
@@ -5985,6 +5987,9 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden ptr @zx_ir_room(ptr,ptr,ptr,i32)\n"
         "declare hidden ptr @zx_ir_list(ptr,ptr,i32)\n"
         "declare hidden i32 @zx_ir_text_order(ptr,ptr) nounwind memory(read)\n"
+        "declare hidden i32 @zx_ir_text_part(ptr,ptr,ptr,ptr,ptr,i32)\n"
+        "declare hidden i32 @zx_ir_number_text(ptr,ptr,ptr)\n"
+        "declare hidden i32 @zx_ir_digits(ptr,ptr) nounwind\n"
         "declare hidden i32 @zx_ir_text_append(ptr,ptr,ptr,ptr) nounwind\n"
         "declare hidden ptr @zx_ir_text_made(ptr,ptr,ptr) nounwind memory(read)\n"
         "declare hidden void @zx_ir_rest_array(ptr,i32,i32)\n"
@@ -6162,6 +6167,11 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
       }
     }
   }
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    if (callback_leaf(&calls, i)) {
+      emit_callback(out, &calls, i);
+    }
+  }
   uses_dense_slot |= emit_storage_paths(out, &calls);
   if (uses_dense_slot) {
     dense_slot(out);
@@ -6169,6 +6179,7 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
     text_helpers(out);
     builtin_helpers(out);
   }
+  callback_table(out, &calls, "hidden");
   fprintf(out, "@zx_bodies = hidden constant [%u x ptr] [", p->function_count);
   for (uint32_t i = 0; i < p->function_count; i++) {
     if (i) {
@@ -6239,6 +6250,11 @@ static void native_unit_declarations(FILE *out, const NativeUnitNames *names,
       fputs("declare hidden i32 @", out);
       native_unit_function_name(out, names, "fn_zxu_", f);
       fputs("(ptr,ptr,ptr,ptr,i32)\n", out);
+    }
+    if (refs & NATIVE_UNIT_CALLBACK) {
+      fputs("declare hidden i32 @", out);
+      native_unit_function_name(out, names, "call_zxu_", f);
+      fputs("(ptr,ptr,ptr,ptr)\n", out);
     }
     if (refs & NATIVE_UNIT_SCALAR) {
       fprintf(out, "declare hidden %s @",
@@ -6418,6 +6434,11 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
           uses_dense_slot |= body(out, p->functions + f - 1, f - 1, 0, 0, &calls);
         }
       }
+      for (uint32_t f = first[m]; f; f = next[f - 1]) {
+        if (callback_leaf(&calls, f - 1)) {
+          emit_callback(out, &calls, f - 1);
+        }
+      }
       uses_dense_slot |= emit_storage_paths(out, &calls);
       if (uses_dense_slot) {
         dense_slot(out);
@@ -6450,6 +6471,7 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
   }
   fputs("]\n", bindings);
   typed_table(bindings, p, typed, TABLE_LINKAGE);
+  callback_table(bindings, &calls, TABLE_LINKAGE);
   calls.unit_bindings = bindings;
   native_unit_finish(directory, "app.ll", "bindings.emit", bindings, &names, &calls,
                      UINT32_MAX);

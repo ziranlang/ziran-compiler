@@ -56,6 +56,8 @@ typedef struct StorageTargets {
   /* The functions that calls pass for each parameter of each function. */
   struct MethodTargets *passed;
   size_t *passed_base;
+  unsigned char
+      *callbacks;          /* Functions given to a method that calls them repeatedly. */
   struct FastLeaf *leaves; /* Per function, see fast_calls.h. */
   uint32_t *leaf_ids, leaf_count, leaf_finished;
   int helpers; /* A number function of this unit has a fast loop. */
@@ -885,6 +887,7 @@ static void storage_dispose(StorageTargets *targets) {
   free(targets->methods);
   free(targets->passed);
   free(targets->passed_base);
+  free(targets->callbacks);
   free(targets->leaves);
   free(targets->leaf_ids);
 }
@@ -1057,6 +1060,34 @@ static void method_store(MethodTargets *method, uint32_t target) {
   method->many = 1;
 }
 
+/* Whether text TEXT is NAME. */
+static int native_name(const ZxProgram *p, uint32_t text, const char *name) {
+  const ZxHeap *heap = p->strings[text].heap;
+  size_t n = strlen(name);
+  if (heap->length != n) {
+    return 0;
+  }
+  for (size_t i = 0; i < n; i++) {
+    if (heap->text[i] != (unsigned char)name[i]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* Whether a method called NAME calls its first argument once for each item. */
+static int repeats(const ZxProgram *p, uint32_t name) {
+  static const char *const names[] = {
+      "sort", "toSorted", "map",  "filter",    "reduce",   "reduceRight",   "forEach",
+      "some", "every",    "find", "findIndex", "findLast", "findLastIndex", "flatMap"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if (native_name(p, name, names[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static uint32_t *member_table(const NativeCalls *calls) {
   const ZxProgram *p = calls->program;
   uint32_t *members = calloc((size_t)p->string_count + 1, sizeof *members);
@@ -1067,6 +1098,7 @@ static uint32_t *member_table(const NativeCalls *calls) {
   }
   MethodTargets *passed =
       base ? calloc(base[p->function_count] + 1, sizeof *passed) : 0;
+  unsigned char *callbacks = calloc((size_t)p->function_count + 1, 1);
   /* Per register: a function, the text it has for a name, a wrapped function,
      and the builtin function it holds. */
   uint32_t *made = NULL, *text = NULL, *wrapped = NULL, *builtin = NULL;
@@ -1080,7 +1112,7 @@ static uint32_t *member_table(const NativeCalls *calls) {
       wrapped = realloc(wrapped, capacity * sizeof *wrapped);
       builtin = realloc(builtin, capacity * sizeof *builtin);
     }
-    if (!members || !methods || !passed ||
+    if (!members || !methods || !passed || !callbacks ||
         (capacity && (!made || !text || !wrapped || !builtin))) {
       zx_error("out of memory");
     }
@@ -1125,6 +1157,10 @@ static uint32_t *member_table(const NativeCalls *calls) {
           }
         }
       }
+      if (op->op == ZX_OP_METHOD && op->count > 3 && a[3] < f->registers &&
+          made[a[3]] && repeats(p, a[2])) {
+        callbacks[made[a[3]] - 1] = 1;
+      }
       if (!op->count || a[0] >= f->registers || op->op == ZX_OP_LINE ||
           op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
         continue;
@@ -1157,6 +1193,7 @@ static uint32_t *member_table(const NativeCalls *calls) {
   calls->storage->methods = methods;
   calls->storage->passed = passed;
   calls->storage->passed_base = base;
+  calls->storage->callbacks = callbacks;
   return members;
 }
 

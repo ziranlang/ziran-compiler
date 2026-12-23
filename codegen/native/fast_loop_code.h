@@ -272,6 +272,28 @@ static void fast_helpers(FILE *out) {
           "yes:\n  ret i32 1\nno:\n  ret i32 0\nunknown:\n  ret i32 -1\n}\n",
           ZX_VOID, ZX_NULL, ZX_NUMBER, ZX_BOOLEAN, ZX_ARRAY, ZX_OBJECT, ZX_FUNCTION,
           ZX_STRING);
+  /* Compares two texts as the operation OP of ARITH does, or -1 for other values. */
+  fputs("define internal i32 @zx_fast_texts(i32 %s, i64 %x, i32 %t, i64 %y, i32 %op) "
+        "noinline {\nentry:\n"
+        "  %a = alloca %Value\n  %b = alloca %Value\n  %d = alloca %Value\n"
+        "  store i32 %s, ptr %a\n"
+        "  %ap = getelementptr %Value, ptr %a, i32 0, i32 1\n  store i64 %x, ptr %ap\n"
+        "  store i32 %t, ptr %b\n"
+        "  %bp = getelementptr %Value, ptr %b, i32 0, i32 1\n  store i64 %y, ptr %bp\n"
+        "  %done = call i1 @zx_texts_compare(ptr %a, ptr %b, ptr %d, i32 %op)\n"
+        "  br i1 %done, label %yes, label %no\nno:\n  ret i32 -1\nyes:\n"
+        "  %dp = getelementptr %Value, ptr %d, i32 0, i32 1\n"
+        "  %n = load double, ptr %dp\n  %r = fptoui double %n to i32\n"
+        "  ret i32 %r\n}\n"
+        "define internal ptr @zx_fast_variable(ptr %ctx, ptr %ops) alwaysinline {\n"
+        "  %m = call i32 @zx_index(ptr %ops, i32 0)\n"
+        "  %i = call i32 @zx_index(ptr %ops, i32 1)\n"
+        "  %p = getelementptr %Context, ptr %ctx, i32 0, i32 2\n"
+        "  %modules = load ptr, ptr %p\n"
+        "  %g = getelementptr %Module, ptr %modules, i32 %m, i32 5\n"
+        "  %slots = load ptr, ptr %g\n"
+        "  %s = getelementptr %Value, ptr %slots, i32 %i\n  ret ptr %s\n}\n",
+        out);
   /* The items of an array for an operation of ZX_LIST, with room for one more, or
      null. The runner has said that the operation is what it seems when its bit is
      set. */
@@ -1203,6 +1225,30 @@ static int fast_nothing(const FastLoop *l, uint32_t pc, uint32_t k) {
   return op == ZX_OP_NULL || op == ZX_OP_UNDEFINED;
 }
 
+/* Whether two numbers or two texts have the order that PC asks for. */
+static FastText fast_order(FastLoop *l, uint32_t pc) {
+  static const char *const real[] = {"olt", "ole", "ogt", "oge"};
+  uint32_t op = l->f->code[pc].args[1], n = l->names++;
+  FastPair p = fast_pair(l, pc, 2), q = fast_pair(l, pc, 3);
+  FastText x = fast_emit(l, "icmp eq i32 %s, %u", p.tag.s, ZX_NUMBER);
+  FastText y = fast_emit(l, "icmp eq i32 %s, %u", q.tag.s, ZX_NUMBER);
+  x = fast_emit(l, "and i1 %s, %s", x.s, y.s);
+  fprintf(l->out,
+          "  br i1 %s, label %%numbers%u, label %%texts%u, !prof !8\nnumbers%u:\n", x.s,
+          n, n, n);
+  x = fast_emit(l, "bitcast i64 %s to double", p.payload.s);
+  y = fast_emit(l, "bitcast i64 %s to double", q.payload.s);
+  x = fast_emit(l, "fcmp %s double %s, %s", real[op - 8], x.s, y.s);
+  fprintf(l->out, "  br label %%ordered%u\ntexts%u:\n", n, n);
+  y = fast_emit(l, "call i32 @zx_fast_texts(i32 %s, i64 %s, i32 %s, i64 %s, i32 %u)",
+                p.tag.s, p.payload.s, q.tag.s, q.payload.s, op);
+  fast_check(l, fast_emit(l, "icmp sge i32 %s, 0", y.s));
+  y = fast_emit(l, "icmp ne i32 %s, 0", y.s);
+  fprintf(l->out, "  br label %%text%u\ntext%u:\n  br label %%ordered%u\nordered%u:\n",
+          n, n, n, n);
+  return fast_emit(l, "phi i1 [%s, %%numbers%u], [%s, %%text%u]", x.s, n, y.s, n);
+}
+
 static void fast_compare(FastLoop *l, uint32_t pc, FILE *before) {
   const uint32_t *a = l->f->code[pc].args;
   const FastWeb *d = fast_at(l, pc, 0), *x = fast_at(l, pc, 2), *y = fast_at(l, pc, 3);
@@ -1210,6 +1256,13 @@ static void fast_compare(FastLoop *l, uint32_t pc, FILE *before) {
   static const char *const real[] = {"oeq", "une", "olt", "ole", "ogt", "oge"};
   FastText result;
   /* An order asks for numbers, also of a value that is only checked here. */
+  int values =
+      a[1] >= 8 && l->leaf &&
+      ((x->cls == FAST_VALUE && !x->late) || (y->cls == FAST_VALUE && !y->late));
+  if (values) {
+    fast_set_bool(l, d, fast_order(l, pc));
+    return;
+  }
   if (a[1] >= 8 || (fast_number_class(x) && fast_number_class(y))) {
     int left = fast_integral(l, pc, 2), right = fast_integral(l, pc, 3);
     if (left && right) {
@@ -1500,6 +1553,36 @@ static void fast_literal_value(FastLoop *l, uint32_t pc) {
   }
 }
 
+static void fast_indices(FastLoop *l, const uint32_t *words, uint32_t count) {
+  FILE *body = l->e->out;
+  l->e->out = l->out;
+  index_operand(l->e, words, count);
+  l->e->out = body;
+}
+
+/* Assign a captured variable or one of a module, and remember what it held. */
+static void fast_assign(FastLoop *l, uint32_t pc) {
+  const ZxInstruction *op = l->f->code + pc;
+  uint32_t n = l->names++;
+  FastPair v = fast_pair(l, pc, op->count - 1);
+  if (op->op == ZX_OP_CAPTURE_SET) {
+    fprintf(l->out,
+            "  %%place%u.v = call ptr @zx_capture_place(ptr %%callee, i32 %u)\n", n,
+            op->args[0]);
+    fast_check(l, fast_emit(l, "icmp ne ptr %%place%u.v, null", n));
+  } else {
+    fprintf(l->out, "  %%place%u.v = call ptr @zx_fast_variable(ptr %%ctx, ", n);
+    fast_indices(l, op->args, 2);
+    fputs(")\n", l->out);
+  }
+  FastText place = fast_text_of("%%place%u.v", n);
+  fast_remember(l, l->undos++, place, FAST_DENSE);
+  FastText at = fast_emit(l, "getelementptr %%Value, ptr %s, i64 0, i32 1", place.s);
+  fprintf(l->out,
+          "  store i32 %s, ptr %s, !tbaa !14\n  store i64 %s, ptr %s, !tbaa !14\n",
+          v.tag.s, place.s, v.payload.s, at.s);
+}
+
 static void fast_operation(FastLoop *l, uint32_t pc, FILE *before) {
   const ZxInstruction *op = l->f->code + pc;
   const uint32_t *a = op->args;
@@ -1541,6 +1624,10 @@ static void fast_operation(FastLoop *l, uint32_t pc, FILE *before) {
     fprintf(l->out, "  ret {i32, i64} %s\n", r.s);
     return;
   }
+  case ZX_OP_CAPTURE_SET:
+  case ZX_OP_GLOBAL_SET:
+    fast_assign(l, pc);
+    return;
   case ZX_OP_STRING:
   case ZX_OP_GLOBAL_GET:
   case ZX_OP_CAPTURE_GET:
@@ -1705,13 +1792,6 @@ static void fast_take(FastLoop *l, const FastWeb *w, FastPair v) {
   } else {
     fast_set_pair(l, w, v);
   }
-}
-
-static void fast_indices(FastLoop *l, const uint32_t *words, uint32_t count) {
-  FILE *body = l->e->out;
-  l->e->out = l->out;
-  index_operand(l->e, words, count);
-  l->e->out = body;
 }
 
 /* Take in the registers, and what stays the same for as long as the loop runs. */

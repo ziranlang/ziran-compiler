@@ -19,7 +19,8 @@ enum {
   NATIVE_UNIT_SCALAR = 2,
   NATIVE_UNIT_TYPED = 4,
   NATIVE_UNIT_RUNTIME = 8,
-  NATIVE_UNIT_CALLER = 16
+  NATIVE_UNIT_CALLER = 16,
+  NATIVE_UNIT_CALLBACK = 32
 };
 
 static NativeUnitNames native_unit_names(const ZxProgram *p) {
@@ -132,6 +133,7 @@ static void native_unit_symbol(FILE *out, const NativeUnitNames *names,
                {"loop_indices", "zx_loop_indices_", 0, 0, 0},
                {"path_skips", "zx_path_skips_", 0, 0, 0},
                {"leaf_zx_", "leaf_zxu_", 0, 0, 0},
+               {"call_zx_", "call_zxu_", NATIVE_UNIT_CALLBACK, 0, 0},
                {"leaf_args", "zx_leaf_args_", 0, 0, 0},
                {"leaf_indices", "zx_leaf_indices_", 0, 0, 0},
                {"leaf_field_", "zx_leaf_field_", 0, 0, 1},

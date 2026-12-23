@@ -1,11 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+- Small functions passed to `map`, `sort`, `forEach` and the like run without a frame; they may also assign variables around them and compare texts.
+- `null < "text"` no longer ends in a TypeError when the compiler knows that one side is text and the other can be `null`.
 - Python windows with state, handlers, whole numbers and texts are written without Python's support code while every type is known: a counter is 54 KB, close to the 51 KB in TypeScript. Calls with a wrong number of values fail with CPython's own message.
 - `v > 3` in a native loop no longer tests for equality when `v` comes from a small function that writes something and gives numbers and other values.
 - Native loops that build a text extend it in place, and `%`, `String.fromCharCode`, `String(text)` and `Number(number)` need no call: 100,000 appended letters take 0.8 ms instead of 5.
 - A shape such as `<text>` or `<line>` directly in an HTML element gives a warning: it shows nothing outside `<svg>`.
-- Native loops know the kind of their arrays and count up to an array's length in integers: a matrix product takes 1 ms instead of 1.5, the sum of a list a quarter less. They add a third less code than before.
+- Native loops know the kind of their arrays and count up to an array's length in integers: a matrix product takes 1.1 ms instead of 1.9, the sum of a list a quarter less. They add 30 % less code than before.
 - Python programs link only the operators, methods and text functions that they reach: a window with a list is 327 KB instead of 708, and `text.upper()` no longer brings its own tables.
 - Python programs bring the code for dictionaries only when they use some or a package can return one: a counter is 203 KB instead of 309.
 - `a < (b >> (c))` is a comparison again; it was taken for a call with type arguments and refused.
