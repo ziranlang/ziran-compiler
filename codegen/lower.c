@@ -5424,15 +5424,17 @@ static void statement(Function *f, Node *n, int global) {
       return;
     }
     uint32_t index = number(f, 0), one = number(f, 1);
-    uint32_t length_name = string(f, "length"), start = output(f)->length;
+    uint32_t start = output(f)->length;
     uint32_t more, record = 0;
     if (n->kind == N_FOR_IN) {
       record = iterator_call(f, collection, next_key, 0);
       uint32_t done = TEMP(f, GET, record, string(f, "done"));
       more = TEMP(f, UNARY, 0, done);
     } else {
-      /* Re-read the length each time, including after mutation in the body. */
-      uint32_t length = property_read(f, collection, length_name, 0);
+      /* Re-read the length each time, including after mutation in the body.
+       * The key comes right before the read, which native code then loads
+       * from an array directly. */
+      uint32_t length = property_read(f, collection, string(f, "length"), 0);
       more = TEMP(f, ARITH, binary_id("<"), index, length);
     }
     uint32_t skip = EMIT(f, BRANCH, more, 0);
