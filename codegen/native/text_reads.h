@@ -59,7 +59,8 @@ static void text_helpers(FILE *out) {
           "  ret i1 true\n"
           "miss:\n  ret i1 false\n}\n",
           ZX_STRING);
-  /* Compares two texts by the selector OP of ARITH. Refuses other operands. */
+  /* Compares two texts, or for equality two plain values, by the selector OP of ARITH.
+   * Refuses other operands. */
   fprintf(
       out,
       "define internal i1 @zx_texts_compare(ptr %%a, ptr %%b, ptr %%d, i32 %%op) {\n"
@@ -69,9 +70,37 @@ static void text_helpers(FILE *out) {
       "  %%sa = icmp eq i32 %%ta, %u\n"
       "  %%sb = icmp eq i32 %%tb, %u\n"
       "  %%both = and i1 %%sa, %%sb\n"
-      "  br i1 %%both, label %%texts, label %%miss\n"
-      "miss:\n  ret i1 false\n",
-      ZX_STRING, ZX_STRING);
+      "  br i1 %%both, label %%texts, label %%values\n"
+      "values:\n"
+      "  %%whether = icmp ult i32 %%op, 8\n"
+      "  %%za = icmp ule i32 %%ta, %u\n"
+      "  %%zb = icmp ule i32 %%tb, %u\n"
+      "  %%plain = and i1 %%za, %%zb\n"
+      "  %%decided = and i1 %%whether, %%plain\n"
+      "  br i1 %%decided, label %%kinds, label %%miss\n"
+      "miss:\n  ret i1 false\n"
+      "kinds:\n"
+      "  %%alike = icmp eq i32 %%ta, %%tb\n"
+      "  br i1 %%alike, label %%payload, label %%apart\n"
+      "apart:\n  br label %%done\n"
+      "payload:\n"
+      "  %%xap = getelementptr %%Value, ptr %%a, i32 0, i32 1\n"
+      "  %%xbp = getelementptr %%Value, ptr %%b, i32 0, i32 1\n"
+      "  %%xad = load double, ptr %%xap\n"
+      "  %%xbd = load double, ptr %%xbp\n"
+      "  %%xaw = load ptr, ptr %%xap\n"
+      "  %%xbw = load ptr, ptr %%xbp\n"
+      "  %%heaps = icmp eq ptr %%xaw, %%xbw\n"
+      "  %%numbers = fcmp oeq double %%xad, %%xbd\n"
+      "  %%number = icmp ule i32 %%ta, %u\n"
+      "  %%none = icmp eq i32 %%ta, %u\n"
+      "  %%null = icmp eq i32 %%ta, %u\n"
+      "  %%empty2 = or i1 %%none, %%null\n"
+      "  %%by = select i1 %%number, i1 %%numbers, i1 %%heaps\n"
+      "  %%match = select i1 %%empty2, i1 true, i1 %%by\n"
+      "  %%unlike = select i1 %%match, i32 0, i32 1\n"
+      "  br label %%done\n",
+      ZX_STRING, ZX_STRING, ZX_NULL, ZX_NULL, ZX_BOOLEAN, ZX_VOID, ZX_NULL);
   fputs(
       "texts:\n"
       "  %pa = getelementptr %Value, ptr %a, i32 0, i32 1\n"
@@ -110,7 +139,8 @@ static void text_helpers(FILE *out) {
       "  %whole = call i32 @zx_ir_text_order(ptr %a, ptr %b)\n"
       "  br label %done\n"
       "done:\n"
-      "  %order = phi i32 [0, %texts], [1, %lengths], [%gap, %units], [%whole, %all]\n"
+      "  %order = phi i32 [0, %texts], [1, %lengths], [%gap, %units], [%whole, %all], "
+      "[1, %apart], [%unlike, %payload]\n"
       "  switch i32 %op, label %ge [i32 6, label %eq i32 7, label %ne i32 8, label %lt "
       "i32 9, label %le i32 10, label %gt]\n"
       "eq:\n  %r6 = icmp eq i32 %order, 0\n  br label %store\n"
@@ -136,10 +166,9 @@ static uint32_t text_method(const NativeCalls *calls, uint32_t name) {
   static const struct {
     const char *name;
     uint32_t bit;
-  } methods[] = {{"charCodeAt", ZX_TEXT_UNIT},
-                 {"charAt", ZX_TEXT_LETTER},
-                 {"at", ZX_TEXT_AT},
-                 {"codePointAt", ZX_TEXT_POINT}};
+  } methods[] = {{"charCodeAt", ZX_TEXT_UNIT}, {"charAt", ZX_TEXT_LETTER},
+                 {"at", ZX_TEXT_AT},           {"codePointAt", ZX_TEXT_POINT},
+                 {"slice", ZX_TEXT_SLICE},     {"substring", ZX_TEXT_SPAN}};
 
   if (name >= calls->program->string_count) {
     return 0;
@@ -166,14 +195,51 @@ static void text_miss(Emitter *e, uint32_t pc) {
   }
 }
 
+/* A call of slice or substring with one or two arguments. */
+static void text_part_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
+                           uint32_t bit) {
+  const uint32_t *a = op->args;
+  address(e, pc, "base", a[1]);
+  address(e, pc, "from", a[3]);
+  if (op->count == 5) {
+    address(e, pc, "to", a[4]);
+  }
+  address(e, pc, "reg", a[0]);
+  fprintf(
+      e->out,
+      "  %%part%u = call i32 @zx_ir_text_part(ptr %%ctx, ptr %%reg%u, ptr %%base%u, "
+      "ptr %%from%u, ptr ",
+      pc, pc, pc, pc);
+  if (op->count == 5) {
+    fprintf(e->out, "%%to%u", pc);
+  } else {
+    fputs("null", e->out);
+  }
+  fprintf(e->out, ", i32 %u)\n  %%read%u = icmp ne i32 %%part%u, 0\n", bit, pc, pc);
+}
+
 static void text_method_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   FILE *out = e->out;
   const uint32_t *a = op->args;
-  uint32_t bit = op->count == 4 && !e->storage_path ? text_method(e->calls, a[2]) : 0;
+  uint32_t bit = (op->count == 4 || op->count == 5) && !e->storage_path
+                     ? text_method(e->calls, a[2])
+                     : 0;
+  int part = (bit & (ZX_TEXT_SLICE | ZX_TEXT_SPAN)) != 0;
+  if (op->count == 5 && !part) {
+    bit = 0;
+  }
   RegFact key = bit ? get_fact(e, a[3]) : (RegFact){0};
   if (!bit || (key.known && key.tag != ZX_NUMBER)) {
     flush_line(e);
     operation(e, op);
+    clear_fact(e, a[0]);
+    return;
+  }
+  if (part) {
+    text_part_call(e, op, pc, bit);
+    text_miss(e, pc);
+    slow_operation(e, op);
+    fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
     clear_fact(e, a[0]);
     return;
   }

@@ -66,6 +66,15 @@ static void builtin_call(Emitter *e, const ZxInstruction *load,
   }
   fprintf(out, "  br i1 %%hit%u, label %%join%u, label %%dyn%u\ndyn%u:\n", pc, pc, pc,
           pc);
+  if (itself) {
+    /* The plain digits of a text, or the text of a number. */
+    fprintf(out,
+            "  %%made%u = call i32 @%sptr %%a%u, ptr %%d%u)\n"
+            "  %%whole%u = icmp ne i32 %%made%u, 0\n"
+            "  br i1 %%whole%u, label %%join%u, label %%other%u\nother%u:\n",
+            pc, number ? "zx_ir_digits(" : "zx_ir_number_text(ptr %ctx, ", pc, pc, pc,
+            pc, pc, pc, pc, pc);
+  }
   if (e->line) {
     emit_line_call(e);
   }
