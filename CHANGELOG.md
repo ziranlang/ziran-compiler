@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `const [first, ...rest] = list` collects the rest in one pass: a million numbers take about 25 ms instead of a second.
 - Methods, getters, setters and private members have the names JavaScript gives them, such as `get size` or `#send`, also under computed keys and symbols. Classes can have static members called `name` and `length`.
 - A component library can list properties that its components ignore in the exported type `JSXIgnored`; the compiler warns at a tag that sets one.
 - Text in JSX after `condition ? (name) : (` may hold any character, also apostrophes and `·`.

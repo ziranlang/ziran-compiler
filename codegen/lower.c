@@ -2324,6 +2324,8 @@ static uint32_t pattern_step(Function *f, uint32_t record, int rest, int elision
   if (rest) {
     EMIT(f, SET, record, slot, undefined(f));
   }
+  /* No code can see the list of a rest element before it is complete. */
+  uint32_t append = rest ? TEMP(f, BUILTIN, ZX_BUILTIN_ITEMS_APPEND) : 0;
   uint32_t top = output(f)->length;
   /* The next element of an untouched array needs no result object. A miss
    * leaves the iterator where it was. */
@@ -2343,13 +2345,7 @@ static uint32_t pattern_step(Function *f, uint32_t record, int rest, int elision
     /* A rest element consumes the same iterator, without re-reading next
      * or asking the iterator for a second Symbol.iterator method. */
     output(f)->code[ready].args[1] = output(f)->length;
-    uint32_t index = TEMP(f, GET, item, string(f, "length"));
-    uint32_t yes = TEMP(f, BOOLEAN, 1);
-    uint32_t data = TEMP(f, OBJECT, frontend_name(f->frontend, "value"), value,
-                         frontend_name(f->frontend, "enumerable"), yes,
-                         frontend_name(f->frontend, "writable"), yes,
-                         frontend_name(f->frontend, "configurable"), yes);
-    TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE), item, index, data);
+    TEMP(f, CALL, append, item, value);
     EMIT(f, JUMP, top);
   } else {
     EMIT(f, SET, record, slot, iterator);
@@ -2376,10 +2372,18 @@ static void pattern_close(Function *f, uint32_t record) {
 }
 
 /* JavaScript reads every array pattern through the iterator its value
- * provides. Typed sources index a value that is known to be an array. */
+ * provides. Typed sources index a value that is known to be an array, unless
+ * a rest element collects the remaining items. */
 static int iterates_pattern(Function *f, Node *p) {
-  return p->kind == N_ARRAY &&
-         (frontend_javascript(f->module) || p->pattern_source != PATTERN_INDEX);
+  if (p->kind != N_ARRAY) {
+    return 0;
+  }
+  Node *last = p->items;
+  while (last && last->next) {
+    last = last->next;
+  }
+  return frontend_javascript(f->module) || p->pattern_source != PATTERN_INDEX ||
+         (last && (last->flags & F_REST));
 }
 
 static void bind_items(Function *, Node *, uint32_t, BindMode);
@@ -2481,21 +2485,7 @@ static void bind_pattern(Function *f, Node *p, uint32_t value, BindMode mode) {
 static void bind_items(Function *f, Node *p, uint32_t value, BindMode mode) {
   /* Pull the prefix in order, interleaving its defaults with iterator steps.
    * Only the remaining elements are materialized into the fresh rest array. */
-  Node *last = p->items;
-  while (last && last->next) {
-    last = last->next;
-  }
-  /* A known array is indexed unless a rest element collects the remaining
-   * items. */
   int protocol = iterates_pattern(f, p);
-  int iterate = !protocol && p->kind == N_ARRAY && last && (last->flags & F_REST);
-  uint32_t iterator = 0, next = 0, active = 0;
-  if (iterate) {
-    uint32_t from = TEMP(f, BUILTIN, ZX_BUILTIN_ITERATOR_OPEN);
-    iterator = TEMP(f, CALL, from, list_value(f, value));
-    next = TEMP(f, GET, iterator, string(f, "next"));
-    active = TEMP(f, BOOLEAN, 1);
-  }
   /* A rest element leaves out the converted computed keys before it. */
   size_t entries = 0;
   for (Node *b = p->items; b; b = b->next) {
@@ -2517,26 +2507,6 @@ static void bind_items(Function *f, Node *p, uint32_t value, BindMode mode) {
     uint32_t item;
     if (protocol) {
       item = pattern_step(f, value, b->flags & F_REST, b->kind == N_EMPTY);
-    } else if (iterate) {
-      item = b->flags & F_REST ? temporary(f, ZX_OP_ARRAY, NULL, 0) : undefined(f);
-      uint32_t exhausted = EMIT(f, BRANCH, active, 0);
-      if (b->flags & F_REST) {
-        uint32_t remaining[] = {iterator, TEMP(f, BOOLEAN, 1)};
-        EMIT(f, MOVE, item, temporary(f, ZX_OP_SPREAD_ARRAY, remaining, 2));
-        EMIT(f, MOVE, active, TEMP(f, BOOLEAN, 0));
-      } else {
-        uint32_t record = iterator_call(f, iterator, next, 0);
-        uint32_t done = TEMP(f, GET, record, string(f, "done"));
-        uint32_t more = TEMP(f, UNARY, 0, done);
-        EMIT(f, MOVE, active, more);
-        if (b->kind != N_EMPTY) {
-          uint32_t skip = EMIT(f, BRANCH, active, 0);
-          uint32_t current = TEMP(f, GET, record, string(f, "value"));
-          EMIT(f, MOVE, item, current);
-          output(f)->code[skip].args[1] = output(f)->length;
-        }
-      }
-      output(f)->code[exhausted].args[1] = output(f)->length;
     } else if (b->kind == N_EMPTY) {
       continue;
     } else if (b->flags & F_REST) {
