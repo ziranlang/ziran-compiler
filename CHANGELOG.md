@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+- `export * from "./x.js"` works, with types and classes, and `export { Box } from` forwards the type of a class too.
+- `for await` in an async generator waits for its source; it read an async one without waiting and never ended.
+- `break` and `continue` in a generator run the `finally` blocks they leave. Generators can also use labels, `switch` and `for...in` around `yield`.
+- JavaScript that is no valid program is refused in many more cases, such as `arguments` in a class field or `3in x`.
+- A file with an enum and an import no longer stops the compiler when only its types are read.
 - Native code calls `indexOf`, `lastIndexOf`, `includes`, `startsWith` and `endsWith` of a text without looking the method up.
 - A native loop that makes a record or a short array each turn uses the memory of an earlier one again once nothing can reach it: adding up small vectors takes 1.7 ms instead of 3.0.
 - An error that a Python program doesn't catch shows its trace, and traces of Python and Java name the lines of the source.

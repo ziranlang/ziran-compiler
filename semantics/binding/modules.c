@@ -1486,7 +1486,8 @@ static int type_mentions(Node *type, const char *name) {
     if (type_mentions(n->annotation, name) || type_mentions(n->items, name) ||
         type_mentions(n->a, name) || type_mentions(n->b, name) ||
         type_mentions(n->c, name) || type_mentions(n->d, name) ||
-        type_mentions(n->type_parameters, name)) {
+        /* The literal type of an enum member marks itself. */
+        (n->type_parameters != n && type_mentions(n->type_parameters, name))) {
       return 1;
     }
   }
@@ -1507,7 +1508,8 @@ static int names_binding(Node *tree, const char *name) {
     if (names_binding(n->annotation, name) || names_binding(n->items, name) ||
         names_binding(n->a, name) || names_binding(n->b, name) ||
         names_binding(n->c, name) || names_binding(n->d, name) ||
-        names_binding(n->type_parameters, name)) {
+        /* The literal type of an enum member marks itself. */
+        (n->type_parameters != n && names_binding(n->type_parameters, name))) {
       return 1;
     }
   }
@@ -1858,6 +1860,261 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   m->tree->items = import;
 }
 
+/* One name that a module exports. FILE and TEXT tell where it comes from, so that a
+ * name which arrives on two ways from one place is no conflict. */
+typedef struct ExportName {
+  const char *name, *file, *text;
+  int is_type, twice;
+  struct ExportName *next;
+} ExportName;
+
+static int star_export(const Node *n) {
+  return n->kind == N_IMPORT && (n->flags & F_EXPORT);
+}
+
+static void add_export_name(Frontend *f, ExportName **list, const char *name,
+                            int is_type, const char *file, const char *text) {
+  for (ExportName *e = *list; e; e = e->next) {
+    if (e->is_type == is_type && !strcmp(e->name, name)) {
+      e->twice |= strcmp(e->file, file) || strcmp(e->text, text);
+      return;
+    }
+  }
+  ExportName *e = source_alloc(&f->arena, sizeof *e);
+  *e = (ExportName){name, file, text, is_type, 0, *list};
+  *list = e;
+}
+
+static void add_pattern_names(Frontend *f, ExportName **list, SourceModule *m,
+                              Node *target) {
+  if (target && target->kind == N_NAME) {
+    add_export_name(f, list, target->text, 0, m->path, target->text);
+  }
+  for (Node *part = target && target->kind != N_NAME ? target->items : NULL; part;
+       part = part->next) {
+    add_pattern_names(f, list, m, part->a);
+  }
+}
+
+/* The module that a request of M names, read for its names only. */
+static SourceModule *requested_module(Frontend *f, SourceModule *m, Node *request) {
+  const char *target = request->a   ? request->a->text
+                       : m->script ? frontend_script_path(f, m, request)
+                                   : resolve_path(f, m, request, request->text, 1);
+  if (!target) {
+    return NULL;
+  }
+  for (SourceModule *known = f->modules; known; known = known->next) {
+    if (!strcmp(known->path, target)) {
+      return known;
+    }
+  }
+  return load_module(f, target, f->builtins, 0, NULL);
+}
+
+/* An export of the imported name LOCAL comes from the module that has it. */
+static void export_origin(Frontend *f, SourceModule *m, const char *local,
+                          const char **file, const char **text) {
+  const char *place = !strncmp(local, "[[ExportSlot", 12) ? local + 12 : NULL;
+  *file = m->path;
+  *text = local;
+  for (int depth = 0; m->tree && depth < 64; depth++) {
+    Node *found = NULL, *request = NULL;
+    for (Node *n = m->tree->items; n && !found; n = n->next) {
+      request = n;
+      for (Node *b = n->kind == N_IMPORT ? n->items : NULL; b && !found; b = b->next) {
+        const char *name = b->a ? b->a->text : NULL;
+        if (name &&
+            (place ? !strncmp(name, "[[Reexport", 10) && !strcmp(name + 10, place)
+                   : !strcmp(name, local))) {
+          found = b;
+        }
+      }
+    }
+    SourceModule *next = found ? requested_module(f, m, request) : NULL;
+    if (!next) {
+      return;
+    }
+    if (!strcmp(found->text, "*")) {
+      *file = next->path;
+      *text = "*";
+      return;
+    }
+    m = next;
+    *file = m->path;
+    *text = local = found->text;
+    place = NULL;
+    for (Node *n = m->tree ? m->tree->items : NULL; n; n = n->next) {
+      for (Node *e = n->kind == N_EXPORT && !(n->flags & F_DEFAULT) ? n->items : NULL;
+           e; e = e->next) {
+        if (!strcmp(e->a->text, found->text)) {
+          *text = local = e->text;
+          place = !strncmp(local, "[[ExportSlot", 12) ? local + 12 : NULL;
+        }
+      }
+    }
+  }
+}
+
+/* What M exports by its own statements, except default. */
+static void own_export_names(Frontend *f, SourceModule *m, ExportName **list) {
+  for (Node *n = m->tree->items; n; n = n->next) {
+    if (n->kind == N_EXPORT && !(n->flags & F_DEFAULT)) {
+      for (Node *e = n->items; e; e = e->next) {
+        const char *file, *text;
+        export_origin(f, m, e->text, &file, &text);
+        add_export_name(f, list, e->a->text, !!(n->flags & F_TYPE_ONLY), file, text);
+      }
+    } else if ((n->flags & F_EXPORT) && !(n->flags & F_DEFAULT) && !star_export(n)) {
+      if (n->kind == N_VARIABLES) {
+        for (Node *b = n->items; b; b = b->next) {
+          add_pattern_names(f, list, m, b->a);
+        }
+      } else if (n->text) {
+        add_export_name(f, list, n->text, n->kind == N_TYPE || n->kind == N_INTERFACE,
+                        m->path, n->text);
+      }
+    }
+  }
+}
+
+static void module_export_names(Frontend *f, SourceModule *m, ExportName **list) {
+  if (!m->tree) {
+    for (Symbol *s = m->scope->symbols; s; s = s->next) {
+      add_export_name(f, list, s->name, s->is_type, m->path, s->name);
+    }
+    return;
+  }
+  if (m->lists_exports) {
+    return;
+  }
+  m->lists_exports = 1;
+  ExportName *own = NULL, *others = NULL;
+  own_export_names(f, m, &own);
+  for (Node *n = m->tree->items; n; n = n->next) {
+    SourceModule *target = star_export(n) ? requested_module(f, m, n) : NULL;
+    if (target) {
+      module_export_names(f, target, &others);
+    }
+  }
+  for (ExportName *e = own; e; e = e->next) {
+    add_export_name(f, list, e->name, e->is_type, e->file, e->text);
+  }
+  for (ExportName *e = others; e; e = e->next) {
+    int hidden = e->twice;
+    for (ExportName *o = own; o && !hidden; o = o->next) {
+      hidden = o->is_type == e->is_type && !strcmp(o->name, e->name);
+    }
+    if (!hidden) {
+      add_export_name(f, list, e->name, e->is_type, e->file, e->text);
+    }
+  }
+  m->lists_exports = 0;
+}
+
+/* Turns each `export * from` of M into exports of the names that its module has now.
+ * The module's own exports hide them, and a name that two modules define differently is
+ * not exported. The modules are only read here, so they still start in the order of the
+ * imports. */
+static void expand_star_exports(Frontend *f, SourceModule *m, Scope *builtins) {
+  int stars = 0;
+  for (Node *n = m->tree->items; n; n = n->next) {
+    if (star_export(n) && !n->a) {
+      stars = 1;
+      const char *target =
+          m->script ? frontend_script_path(f, m, n) : resolve_path(f, m, n, n->text, 1);
+      if (!target) {
+        source_error(n->source, n->start, "cannot find module %s", n->text);
+      }
+      n->a = source_node(&m->source, N_STRING, n->start);
+      n->a->text = target;
+      load_module(f, target, builtins, 0, NULL);
+    }
+  }
+  if (!stars) {
+    return;
+  }
+  ExportName *all = NULL;
+  module_export_names(f, m, &all);
+  ExportName *own = NULL;
+  own_export_names(f, m, &own);
+  for (Node *n = m->tree->items; n; n = n->next) {
+    if (!star_export(n)) {
+      continue;
+    }
+    ExportName *names = NULL;
+    module_export_names(f, requested_module(f, m, n), &names);
+    Node *lists[2] = {NULL, NULL}, *tails[2] = {NULL, NULL};
+    for (ExportName *e = names; e; e = e->next) {
+      int wanted = 0;
+      for (ExportName *a = all; a && !wanted; a = a->next) {
+        wanted = a->is_type == e->is_type && !a->twice && !strcmp(a->name, e->name) &&
+                 !strcmp(a->file, e->file) && !strcmp(a->text, e->text);
+      }
+      /* A class is a value and a type of one name; the value brings its type along. */
+      for (ExportName *a = own; a && wanted; a = a->next) {
+        wanted = strcmp(a->name, e->name) || (e->is_type && !a->is_type);
+      }
+      for (ExportName *v = names; v && wanted && e->is_type; v = v->next) {
+        wanted = v->is_type || strcmp(v->name, e->name);
+      }
+      if (!wanted || !strcmp(e->name, "default")) {
+        continue;
+      }
+      add_export_name(f, &own, e->name, e->is_type, e->file, e->text);
+      Node *name = source_node(&m->source, N_NAME, n->start);
+      name->text = e->name;
+      name->a = source_node(&m->source, N_NAME, n->start);
+      name->a->text = e->name;
+      Node **end = tails[e->is_type] ? &tails[e->is_type]->next : &lists[e->is_type];
+      *end = tails[e->is_type] = name;
+    }
+    n->flags &= ~F_EXPORT;
+    if (lists[1]) {
+      Node *types = source_node(&m->source, N_EXPORT, n->start);
+      types->flags = F_EXPORT | F_TYPE_ONLY;
+      types->text = n->text;
+      types->items = lists[1];
+      types->next = n->next;
+      n->next = types;
+    }
+    if (lists[0]) {
+      Node *values = source_node(&m->source, N_EXPORT, n->start);
+      values->flags = F_EXPORT;
+      values->items = lists[0];
+      source_reexports(n, values, m->script);
+    }
+  }
+}
+
+/* `export { Box } from` forwards a class, and with it the type of the same name. */
+static void forward_class_types(Frontend *f, SourceModule *m) {
+  for (Node *n = m->script ? NULL : m->tree->items; n; n = n->next) {
+    if (n->kind != N_IMPORT || !n->items ||
+        strncmp(n->items->a->text ? n->items->a->text : "", "[[Reexport", 10)) {
+      continue;
+    }
+    Node *exports = n->next;
+    while (exports && exports->kind != N_EXPORT) {
+      exports = exports->next;
+    }
+    SourceModule *target = exports ? requested_module(f, m, n) : NULL;
+    Node *e = target ? exports->items : NULL;
+    for (Node *b = n->items; b && e; b = b->next, e = e->next) {
+      Symbol *type = type_export(target, b->text);
+      if (!type) {
+        continue;
+      }
+      if (!m->type_exports) {
+        m->type_exports = frontend_scope(f, NULL, NULL);
+      }
+      if (!frontend_find(m->type_exports, e->a->text, 1)) {
+        frontend_declare(f, m->type_exports, e->a->text, exports, 1)->alias = type;
+      }
+    }
+  }
+}
+
 static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  int runtime, const char *inline_source) {
   SourceModule *m = NULL;
@@ -2153,6 +2410,7 @@ parsed:
       n->symbol = frontend_declare(f, m->scope, n->text, n, 1);
     }
   }
+  expand_star_exports(f, m, builtins);
 imports:
   if (!runtime && !m->scope->queries) {
     m->scope->queries = frontend_scope(f, m->scope, NULL);
@@ -2350,6 +2608,7 @@ imports:
       }
     }
   }
+  forward_class_types(f, m);
   for (Node *n = m->tree->items; n; n = n->next) {
     if (n->kind != N_EXPORT || !(n->flags & F_TYPE_ONLY)) {
       continue;

@@ -22,7 +22,7 @@ typedef struct {
   unsigned depth, for_head_depth;
   size_t missing_expression;
   int ambient, class_depth, derived, computed_name, namespace_body, enum_initializer,
-      async_body;
+      async_body, async_parameters, class_field;
 
   enum { THIS_TYPE_NORMAL, THIS_TYPE_INTERFACE, THIS_TYPE_INVALID } this_type_context;
 
@@ -64,6 +64,7 @@ const char *parse_name(Parser *);
 int parse_keyword(Lexer *);
 void parse_binding_name(Parser *);
 void parse_strict_identifier(Parser *);
+void parse_reserved(Parser *, const char *name, size_t at);
 const char *parse_property_name(Parser *);
 void parse_semicolon(Parser *);
 void parse_expected(Parser *, const char *);

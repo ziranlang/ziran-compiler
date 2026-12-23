@@ -65,6 +65,32 @@ void parse_strict_identifier(Parser *p) {
   }
 }
 
+/* JavaScript: NAME at AT cannot be an identifier here. Unicode escapes do not make
+ * another word of it. */
+void parse_reserved(Parser *p, const char *name, size_t at) {
+  Source *s = p->lex.source;
+  if (!frontend_javascript_source(s)) {
+    return;
+  }
+  Lexer word = {.source = s, .token = {.kind = TOK_NAME, .text = (char *)name}};
+  int await = p->module || p->async_body || p->async_parameters || p->static_block;
+  if (parse_keyword(&word) || (await && !strcmp(name, "await")) ||
+      (p->generator && !strcmp(name, "yield"))) {
+    source_error(s, at, "TS1359: Identifier expected. '%s' is a reserved word here.",
+                 name);
+  }
+  if (p->strict && (!strcmp(name, "let") || !strcmp(name, "yield"))) {
+    source_error(s, at,
+                 "TS1212: Identifier expected. '%s' is a reserved word in strict mode.",
+                 name);
+  }
+  if (p->class_field && !strcmp(name, "arguments")) {
+    source_error(s, at,
+                 "TS2815: 'arguments' cannot be referenced in property initializers or "
+                 "class static initialization blocks.");
+  }
+}
+
 void parse_binding_name(Parser *p) {
   if (p->lex.token.kind != TOK_NAME) {
     return;
@@ -81,6 +107,9 @@ void parse_binding_name(Parser *p) {
     if (parse_keyword(&p->lex)) {
       source_error(p->lex.source, p->lex.token.start,
                    "TS1389: '%s' is not allowed as a variable declaration name.", raw);
+    }
+    if (token_is(&p->lex, "await") || (p->generator && token_is(&p->lex, "yield"))) {
+      parse_reserved(p, p->lex.token.text, p->lex.token.start);
     }
     /* Module code and directive-strict script code reject the remaining
      * reserved names. Sloppy script code keeps the Annex B exceptions. */
@@ -1338,6 +1367,10 @@ Node *parse_pattern(Parser *p) {
       b->a = parse_pattern(p);
     } else if (token_is(l, "#")) {
       size_t hash_at = l->token.start;
+      if (frontend_javascript_source(l->source)) {
+        source_error(l->source, hash_at,
+                     "TS18016: Private identifiers are not allowed in patterns.");
+      }
       token_take(l, "#");
       const char *key = private_identifier(p, hash_at);
       b->name_start = hash_at;
@@ -1381,6 +1414,7 @@ Node *parse_pattern(Parser *p) {
           source_syntax_diagnostic(l->source, l->token.start, "TS1005: ':' expected.");
           p->syntax_error = 1;
         }
+        parse_reserved(p, b->text, b->start);
         b->a = source_node(l->source, N_NAME, b->start);
         b->a->text = b->text;
       }
@@ -1683,7 +1717,13 @@ Node *parse_parameters(Parser *p, int allow_rest) {
 }
 
 Node *parse_constructor_parameters(Parser *p) {
-  return parameters(p, 1, 1);
+  int static_block = p->static_block;
+  if (frontend_javascript_source(p->lex.source)) {
+    p->static_block = 0; /* A constructor is a function of its own. */
+  }
+  Node *list = parameters(p, 1, 1);
+  p->static_block = static_block;
+  return list;
 }
 
 Node *compiler_parse_type(Source *s) {

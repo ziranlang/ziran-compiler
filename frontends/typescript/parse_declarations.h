@@ -583,32 +583,39 @@ static void json_members(Parser *p, Node *request) {
   }
 }
 
-/* Give re-exported imports private local names so they never collide with or
- * become visible as a lexical binding in the forwarding module. */
-static Node *value_reexports(Parser *p, Node *exports) {
-  Node *request = class_node(exports, N_IMPORT, NULL), *tail = NULL;
-  Node *last = request;
-  import_path(p, request);
+/* Fills REQUEST, an import, with what EXPORTS forwards, and links the statements that
+ * forward it. The imports get private local names so they never collide with or become
+ * visible as a lexical binding in the forwarding module. */
+void source_reexports(Node *request, Node *exports, int website) {
+  Node *last = request, *tail = NULL, *after = request->next;
   for (Node *e = exports->items; e; e = e->next) {
     Node *binding = class_node(e, N_BIND, e->text);
-    char *alias = source_alloc(e->source->arena, 48);
-    snprintf(alias, 48, "[[Reexport%zu]]", e->start);
+    size_t size = strlen(e->a->text) + 48;
+    char *alias = source_alloc(e->source->arena, size);
+    snprintf(alias, size, "[[Reexport%zu %s]]", e->start, e->a->text);
     binding->a = class_node(e, N_NAME, alias);
     parse_append(&request->items, &tail, binding);
-    if (p->website) {
+    if (website) {
       // The document linker forwards the import's live slot. Reading the
       // binding here would snapshot its value during module evaluation.
       e->text = alias;
       continue;
     }
     /* Standalone ZX exports point at a slot owned by the forwarding module. */
-    char *slot = source_alloc(e->source->arena, 48);
-    snprintf(slot, 48, "[[ExportSlot%zu]]", e->start);
+    char *slot = source_alloc(e->source->arena, size);
+    snprintf(slot, size, "[[ExportSlot%zu %s]]", e->start, e->a->text);
     last = last->next =
         class_binding(class_node(e, N_NAME, slot), class_node(e, N_NAME, alias));
     e->text = slot;
   }
   last->next = exports;
+  exports->next = after;
+}
+
+static Node *value_reexports(Parser *p, Node *exports) {
+  Node *request = class_node(exports, N_IMPORT, NULL);
+  import_path(p, request);
+  source_reexports(request, exports, p->website);
   json_members(p, request);
   return request;
 }

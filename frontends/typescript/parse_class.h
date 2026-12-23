@@ -253,7 +253,7 @@ static void target_parameter(Node *factory, Node *name) {
 
 static int member_prefix(Lexer *l, const char *word) {
   Lexer look = *l;
-  if (!token_take(&look, word)) {
+  if (l->token.escaped || !token_take(&look, word)) {
     return 0;
   }
   if (look.token.kind != TOK_NAME && look.token.kind != TOK_STRING &&
@@ -2188,12 +2188,14 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       }
       int outer_static_block = p->static_block;
       unsigned outer_loops = p->loop_depth, outer_switch = p->switch_depth;
-      p->static_block = 1;
+      int outer_field = p->class_field;
+      p->static_block = p->class_field = 1;
       p->loop_depth = p->switch_depth = 0;
       p->jump_depth++;
       Node *block = parse_statement(p);
       p->jump_depth--;
       p->static_block = outer_static_block;
+      p->class_field = outer_field;
       p->loop_depth = outer_loops;
       p->switch_depth = outer_switch;
       if (js_class) {
@@ -2268,6 +2270,14 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       }
     } else {
       parse_member_name(p, member);
+      if (js_class && is_static && !computed && member->text &&
+          (!strcmp(member->text, "prototype") ||
+           (!strcmp(member->text, "constructor") && !token_is(l, "(")))) {
+        source_error(l->source, member->name_start,
+                     "TS2699: Static property '%s' conflicts with built-in property of "
+                     "the class.",
+                     member->text);
+      }
       computed_key_types(member->d, factory->type_parameters, 0);
       check_yield_result(p, member->d);
     }
@@ -2900,8 +2910,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         int yield_scope = p->yield_scope;
         int outer_static = p->static_block;
         p->yield_scope = YIELD_FIELD;
+        int outer_field = p->class_field;
         p->static_block = 0;
+        p->class_field = 1;
         member->b = parse_expression(p, 2);
+        p->class_field = outer_field;
         p->static_block = outer_static;
         p->yield_scope = yield_scope;
       } else if (js_class) {

@@ -9,8 +9,16 @@ typedef struct {
   int waits; /* An async generator of ECMAScript waits for what it is given. */
 } Generator;
 
+/* Where `break NAME` and `continue NAME` go. */
+typedef struct GeneratorLabel {
+  const char *name;
+  int exit, repeat;
+  struct GeneratorLabel *outer;
+} GeneratorLabel;
+
 typedef struct {
   int handler, finish, exit, repeat;
+  GeneratorLabel *labels;
 } GeneratorFlow;
 
 static Node *gen_node(Generator *g, int kind, const char *name) {
@@ -790,42 +798,254 @@ static Node *gen_operands(Generator *g, Node **slot) {
   }
 }
 
-static int gen_close_iterator(Generator *g, const char *iterator, Node *completion,
-                              int handler) {
+/* Leaves a loop before its source has ended. SYNC names the variable that says whether
+ * a `for await` reads an ordinary iterator, whose return has nothing to await. When an
+ * error leaves the loop, that error stays the one that is thrown. */
+static int gen_close_iterator(Generator *g, const char *iterator, const char *sync,
+                              Node *completion, int failed, int handler) {
   const char *close = gen_temp(g);
   Node *save = gen_assign(g, close, gen_get(g, iterator, "return"));
   Node *branch = save->next = gen_node(g, N_IF, NULL);
   branch->a = gen_name(g, close);
-  branch->b = gen_expr(g, gen_call_this(g, close, gen_name(g, iterator), NULL));
+  Node *call = gen_call_this(g, close, gen_name(g, iterator), NULL);
+  Node *ended = gen_assign(g, close, call);
+  branch->b = gen_block(g, ended);
+  if (sync) {
+    Node *wait = ended->next = gen_node(g, N_IF, NULL);
+    wait->a = gen_node(g, N_UNARY, "!");
+    wait->a->a = gen_name(g, sync);
+    wait->b = gen_assign(g, close, gen_await(g, gen_name(g, close)));
+    ended = wait;
+  }
+  if (failed) {
+    Node *ignore = gen_node(g, N_TRY, NULL);
+    ignore->a = gen_block(g, save);
+    ignore->c = gen_block(g, NULL);
+    save = branch = ignore;
+  } else {
+    ended->next = gen_expr(g, gen_name(g, close));
+    ended->next->flags |= F_GENERATOR; /* an object, or a TypeError */
+  }
   branch->next = completion;
   return gen_state(g, save, handler);
 }
 
+/* Opens the source of a `for await`: its async iterator, or else its ordinary one. */
+static Node *gen_open_async(Generator *g, const char *iterator, const char *sync,
+                            Node *source) {
+  const char *method = gen_temp(g);
+  Node *open = gen_assign(g, iterator, source);
+  Node *lookup = gen_node(g, N_INDEX, NULL);
+  lookup->a = gen_name(g, iterator);
+  lookup->b = gen_get(g, "Symbol", "asyncIterator");
+  Node *save = open->next = gen_assign(g, method, lookup);
+  Node *missing = gen_node(g, N_BINARY, "==");
+  missing->a = gen_name(g, method);
+  missing->b = gen_node(g, N_NULL, NULL);
+  save = save->next = gen_assign(g, sync, missing);
+  Node *branch = save->next = gen_node(g, N_IF, NULL);
+  branch->a = gen_name(g, sync);
+  branch->b = gen_assign(
+      g, iterator, gen_call(g, gen_get(g, "Iterator", "#open"), gen_name(g, iterator)));
+  Node *call =
+      gen_assign(g, iterator, gen_call_this(g, method, gen_name(g, iterator), NULL));
+  call->flags |= F_GENERATOR;
+  branch->c = gen_block(g, call);
+  return open;
+}
+
+static Node *gen_last(Node *n) {
+  while (n->next) {
+    n = n->next;
+  }
+  return n;
+}
+
+/* Whether N has a jump of KIND that leaves it: to LABEL, or else to the nearest loop.
+ */
+static int gen_leaves(const Node *n, int kind, const char *label) {
+  if (!n || n->kind == N_FUNCTION) {
+    return 0;
+  }
+  if (n->kind == kind) {
+    return label ? n->text && !strcmp(n->text, label) : !n->text;
+  }
+  if (!label && (n->kind == N_FOR || n->kind == N_FOR_OF || n->kind == N_FOR_IN ||
+                 n->kind == N_WHILE || n->kind == N_DO ||
+                 (n->kind == N_SWITCH && kind == N_BREAK))) {
+    return 0;
+  }
+  if (gen_leaves(n->a, kind, label) || gen_leaves(n->b, kind, label) ||
+      gen_leaves(n->c, kind, label) || gen_leaves(n->d, kind, label)) {
+    return 1;
+  }
+  for (const Node *item = n->items; item; item = item->next) {
+    if (gen_leaves(item, kind, label)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static GeneratorLabel *gen_label(Generator *g, const char *name, int exit, int repeat,
+                                 GeneratorLabel *outer) {
+  GeneratorLabel *label = outer;
+  if (name) {
+    label = source_alloc(g->at->source->arena, sizeof *label);
+    *label = (GeneratorLabel){name, exit, repeat, outer};
+  }
+  return label;
+}
+
+typedef struct {
+  const char *iterator, *sync, *route;
+  int finish, handler;
+} GeneratorExit;
+
+/* A state that closes the iterator, or runs the finally block, and then goes to TARGET.
+ */
+static int gen_exit(Generator *g, const GeneratorExit *way, int target) {
+  if (way->iterator) {
+    return gen_close_iterator(g, way->iterator, way->sync, gen_jump(g, target), 0,
+                              way->handler);
+  }
+  Node *set = gen_assign(g, way->route, gen_number(g, target));
+  set->next = gen_jump(g, way->finish);
+  return gen_state(g, set, way->handler);
+}
+
+/* The labels as BODY sees them, whose jumps have to go through WAY first. */
+static GeneratorLabel *gen_exit_labels(Generator *g, const GeneratorExit *way,
+                                       const Node *body, GeneratorLabel *labels) {
+  if (!labels) {
+    return NULL;
+  }
+  GeneratorLabel *outer = gen_exit_labels(g, way, body, labels->outer);
+  int exit = gen_leaves(body, N_BREAK, labels->name) ? gen_exit(g, way, labels->exit)
+                                                     : labels->exit;
+  int repeat = labels->repeat && gen_leaves(body, N_CONTINUE, labels->name)
+                   ? gen_exit(g, way, labels->repeat)
+                   : labels->repeat;
+  return gen_label(g, labels->name, exit, repeat, outer);
+}
+
+static Node *gen_pattern_assign(Generator *, Node *, Node *);
+
 static int gen_for_of(Generator *g, Node *n, int next, GeneratorFlow flow) {
   const char *iterator = gen_temp(g), *advance = gen_temp(g), *record = gen_temp(g);
+  const char *sync = n->flags & F_ASYNC ? gen_temp(g) : NULL;
   int loop = ++g->states;
   GeneratorFlow inner = flow;
   inner.repeat = loop;
-  inner.exit = gen_close_iterator(g, iterator, gen_jump(g, next), flow.handler);
-  inner.finish = gen_close_iterator(
-      g, iterator, gen_complete(g, flow, gen_name(g, "#return")), flow.handler);
-  inner.handler =
-      gen_close_iterator(g, iterator, gen_throw(g, "#exception"), flow.handler);
+  inner.exit =
+      gen_close_iterator(g, iterator, sync, gen_jump(g, next), 0, flow.handler);
+  inner.finish = gen_close_iterator(g, iterator, sync,
+                                    gen_complete(g, flow, gen_name(g, "#return")), 0,
+                                    flow.handler);
+  inner.handler = gen_close_iterator(g, iterator, sync, gen_throw(g, "#exception"), 1,
+                                     flow.handler);
+  GeneratorExit way = {.iterator = iterator, .sync = sync, .handler = flow.handler};
+  inner.labels = gen_label(g, n->text, inner.exit, loop,
+                           gen_exit_labels(g, &way, n->d, flow.labels));
   int body = gen_statement(g, n->d, loop, inner);
-  n->a->items->b = gen_get(g, record, "value");
+  n->a->items->b = sync ? gen_name(g, record) : gen_get(g, record, "value");
   body = gen_statement(g, n->a, body, inner);
   Node *step =
       gen_assign(g, record, gen_call_this(g, advance, gen_name(g, iterator), NULL));
-  Node *branch = step->next = gen_node(g, N_IF, NULL);
+  Node *branch = gen_node(g, N_IF, NULL);
   branch->a = gen_get(g, record, "done");
   branch->b = gen_block(g, gen_jump(g, next));
-  branch->c = gen_block(g, gen_jump(g, body));
+  if (sync) {
+    /* An async iterator promises the record, an ordinary one may hold a promise as the
+     * value. A promise that fails closes the ordinary iterator. */
+    Node *wait = step->next = gen_node(g, N_IF, NULL);
+    wait->a = gen_node(g, N_UNARY, "!");
+    wait->a->a = gen_name(g, sync);
+    wait->b = gen_assign(g, record, gen_await(g, gen_name(g, record)));
+    Node *check = wait->next = gen_expr(g, gen_name(g, record));
+    check->flags |= F_GENERATOR;
+    check->next = branch;
+    Node *unwrap = gen_node(g, N_IF, NULL);
+    unwrap->a = gen_name(g, sync);
+    unwrap->b = gen_assign(g, record, gen_await(g, gen_name(g, record)));
+    unwrap->next = gen_jump(g, body);
+    Node *read = gen_assign(g, record, gen_get(g, record, "value"));
+    read->next = gen_jump(g, gen_state(g, unwrap, inner.handler));
+    branch->c = gen_block(g, read);
+  } else {
+    step->next = branch;
+    branch->c = gen_block(g, gen_jump(g, body));
+  }
   gen_case(g, loop, step, flow.handler);
-  Node *open =
-      gen_assign(g, iterator, gen_call(g, gen_get(g, "Iterator", "#open"), n->b));
-  open->next = gen_assign(g, advance, gen_get(g, iterator, "next"));
-  open->next->next = gen_jump(g, loop);
+  Node *open = sync ? gen_open_async(g, iterator, sync, n->b)
+                    : gen_assign(g, iterator,
+                                 gen_call(g, gen_get(g, "Iterator", "#open"), n->b));
+  Node *last = gen_last(open)->next =
+      gen_assign(g, advance, gen_get(g, iterator, "next"));
+  last->next = gen_jump(g, loop);
   return gen_state(g, open, flow.handler);
+}
+
+/* A loop over property names that suspends lists the names first. A name whose property
+ * is gone when its turn comes is left out, as in an ordinary loop. */
+static int gen_for_in(Generator *g, Node *n, int next, GeneratorFlow flow) {
+  const char *object = gen_temp(g), *names = gen_temp(g), *index = gen_temp(g);
+  const char *name = gen_temp(g);
+  int loop = ++g->states;
+  GeneratorFlow inner = flow;
+  inner.exit = next;
+  inner.repeat = loop;
+  inner.labels = gen_label(g, n->text, next, loop, flow.labels);
+  int body = gen_statement(g, n->d, loop, inner);
+  n->a->items->b = gen_name(g, name);
+  body = gen_statement(g, n->a, body, inner);
+
+  Node *step = gen_node(g, N_IF, NULL);
+  step->a = gen_node(g, N_BINARY, ">=");
+  step->a->a = gen_name(g, index);
+  step->a->b = gen_get(g, names, "length");
+  step->b = gen_block(g, gen_jump(g, next));
+  Node *read = gen_node(g, N_INDEX, NULL);
+  read->a = gen_name(g, names);
+  read->b = gen_name(g, index);
+  Node *take = step->next = gen_assign(g, name, read);
+  Node *more = gen_node(g, N_BINARY, "+");
+  more->a = gen_name(g, index);
+  more->b = gen_number(g, 1);
+  take = take->next = gen_assign(g, index, more);
+  Node *gone = take->next = gen_node(g, N_IF, NULL);
+  Node *text = gen_node(g, N_UNARY, "typeof");
+  text->a = gen_name(g, object);
+  gone->a = gen_node(g, N_BINARY, "&&");
+  gone->a->a = gen_node(g, N_BINARY, "!==");
+  gone->a->a->a = text;
+  gone->a->a->b = gen_node(g, N_STRING, "string");
+  gone->a->a->b->text_length = 6;
+  gone->a->b = gen_node(g, N_UNARY, "!");
+  gone->a->b->a = gen_node(g, N_BINARY, "in");
+  gone->a->b->a->a = gen_name(g, name);
+  gone->a->b->a->b = gen_name(g, object);
+  gone->b = gen_block(g, gen_jump(g, loop));
+  gone->next = gen_jump(g, body);
+  gen_case(g, loop, step, flow.handler);
+
+  const char *key = "#key";
+  Node *list = gen_node(g, N_FOR_IN, NULL);
+  list->a = gen_node(g, N_VARIABLES, NULL);
+  list->a->flags = F_CONST;
+  list->a->items = gen_node(g, N_BIND, NULL);
+  list->a->items->a = gen_name(g, key);
+  list->b = gen_name(g, object);
+  Node *place = gen_node(g, N_INDEX, NULL);
+  place->a = gen_name(g, names);
+  place->b = gen_get(g, names, "length");
+  list->d = gen_block(g, gen_pattern_assign(g, place, gen_name(g, key)));
+  Node *start = gen_assign(g, names, gen_node(g, N_ARRAY, NULL));
+  start->next = gen_assign(g, index, gen_number(g, 0));
+  start->next->next = list;
+  list->next = gen_jump(g, loop);
+  return gen_statement(g, gen_assign(g, object, n->b),
+                       gen_state(g, start, flow.handler), flow);
 }
 
 /* Every name of a pattern lives in the generator's frame. */
@@ -849,13 +1069,89 @@ static Node *gen_pattern_assign(Generator *g, Node *pattern, Node *value) {
   return gen_expr(g, write);
 }
 
+/* Whether a switch has to be split: it suspends, or jumps past itself. */
+static int gen_switch_leaves(const Node *n) {
+  if (!n || n->kind == N_FUNCTION) {
+    return 0;
+  }
+  if (n->kind == N_YIELD || n->kind == N_RETURN || n->kind == N_CONTINUE ||
+      (n->kind == N_BREAK && n->text) || gen_switch_leaves(n->a) ||
+      gen_switch_leaves(n->b) || gen_switch_leaves(n->c) || gen_switch_leaves(n->d)) {
+    return 1;
+  }
+  for (const Node *item = n->items; item; item = item->next) {
+    if (gen_switch_leaves(item)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* The clauses run into each other, so they are built backwards like a sequence. The
+ * tests come first, in their order, and the default clause applies when none matches.
+ */
+static int gen_switch(Generator *g, Node *n, int next, GeneratorFlow flow) {
+  const char *value = gen_temp(g);
+  GeneratorFlow inner = flow;
+  inner.exit = next;
+  inner.labels = gen_label(g, n->text, next, 0, flow.labels);
+  Node *reverse = NULL;
+  for (Node *item = n->b->items, *after; item; item = after) {
+    after = item->next;
+    item->next = reverse;
+    reverse = item;
+  }
+  Node *tests = NULL;
+  int body = next, none = next;
+  for (Node *item = reverse, *after; item; item = after) {
+    after = item->next;
+    item->next = NULL;
+    if (item->kind != N_CASE) {
+      body = gen_statement(g, item, body, inner);
+    } else if (!item->a) {
+      none = body;
+    } else {
+      Node *test = gen_node(g, N_IF, NULL);
+      test->a = gen_node(g, N_BINARY, "===");
+      test->a->a = gen_name(g, value);
+      test->a->b = item->a;
+      test->b = gen_block(g, gen_jump(g, body));
+      test->next = tests;
+      tests = test;
+    }
+  }
+  reverse = NULL;
+  for (Node *test = tests, *after; test; test = after) {
+    after = test->next;
+    test->next = reverse;
+    reverse = test;
+  }
+  for (Node *test = reverse, *after; test; test = after) {
+    after = test->next;
+    test->next = NULL;
+    Node *before = gen_suspends(test->a->b) ? gen_spill(g, &test->a->b) : NULL;
+    test->c = gen_block(g, gen_jump(g, none));
+    none = gen_state(g, test, flow.handler);
+    if (before) {
+      none = gen_statement(g, before, none, flow);
+    }
+  }
+  return gen_statement(g, gen_assign(g, value, n->a), none, flow);
+}
+
 static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
   if (!n) {
     return next;
   }
   switch (n->kind) {
   case N_BLOCK:
+    flow.labels = gen_label(g, n->text, next, 0, flow.labels);
     return gen_sequence(g, n->items, next, flow);
+  case N_SWITCH:
+    if (!gen_suspends(n->a) && !gen_switch_leaves(n->b)) {
+      break; /* It fits into one state. */
+    }
+    return gen_switch(g, n, next, flow);
   case N_VARIABLES: {
     Node *head = NULL, *tail = NULL;
     for (Node *b = n->items; b; b = b->next) {
@@ -899,6 +1195,8 @@ static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
   }
   case N_FOR_OF:
     return gen_for_of(g, n, next, flow);
+  case N_FOR_IN:
+    return gen_for_in(g, n, next, flow);
   case N_DO:
   case N_WHILE:
   case N_FOR: {
@@ -908,6 +1206,7 @@ static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
     inner.repeat = n->kind == N_FOR && n->c
                        ? gen_statement(g, gen_expr(g, n->c), loop, flow)
                        : loop;
+    inner.labels = gen_label(g, n->text, next, inner.repeat, flow.labels);
     int body = gen_statement(g, n->kind == N_FOR ? n->d : n->b, inner.repeat, inner);
     Node *branch = gen_node(g, N_IF, NULL);
     branch->a = n->kind == N_FOR ? n->b : n->a;
@@ -925,8 +1224,16 @@ static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
   }
   case N_BREAK:
   case N_CONTINUE: {
+    GeneratorLabel *label = n->text ? flow.labels : NULL;
+    while (label && strcmp(label->name, n->text)) {
+      label = label->outer;
+    }
+    if (n->text) {
+      flow.exit = label ? label->exit : 0;
+      flow.repeat = label ? label->repeat : 0;
+    }
     int target = n->kind == N_BREAK ? flow.exit : flow.repeat;
-    if (!target || n->text) {
+    if (!target) {
       source_error(n->source, n->start, "invalid generator loop target");
     }
     return target;
@@ -952,6 +1259,15 @@ static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
         set->next = gen_jump(g, finish);
         *entries[i] = gen_state(g, set, flow.handler);
       }
+      GeneratorExit way = {.route = route, .finish = finish, .handler = flow.handler};
+      Node inside = {.kind = N_BLOCK, .a = n->a, .b = n->c};
+      if (flow.exit && gen_leaves(&inside, N_BREAK, NULL)) {
+        body.exit = gen_exit(g, &way, flow.exit);
+      }
+      if (flow.repeat && gen_leaves(&inside, N_CONTINUE, NULL)) {
+        body.repeat = gen_exit(g, &way, flow.repeat);
+      }
+      body.labels = gen_exit_labels(g, &way, &inside, flow.labels);
     }
     if (n->c) {
       int handler = gen_statement(g, n->c, next, body);

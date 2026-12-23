@@ -307,6 +307,7 @@ enum { PATTERN_UNKNOWN, PATTERN_INDEX, PATTERN_ITERATE, PATTERN_OWN, PATTERN_OTH
 Node *source_node(Source *, int, size_t);
 Node *source_print_line(Source *, size_t at, const char *, size_t);
 Node *source_parse(Source *, int website);
+void source_reexports(Node *request, Node *exports, int website);
 int source_enum_number(Node *, double *);
 
 struct Scope {
@@ -507,6 +508,7 @@ struct SourceModule {
   int escapes_big;                  /* The BigInt function is used as a value. */
   int escapes_object_statics;       /* Object's static methods are read at run time. */
   int reads_object_statics;         /* Object.name for a static method. */
+  int lists_exports;                /* Its exports are being listed. */
   int needs_javascript_array_async; /* Array.fromAsync */
   int needs_javascript_disposable, needs_javascript_async_disposable;
   int needs_javascript_iterator;

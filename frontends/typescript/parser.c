@@ -5,6 +5,8 @@
 #include <string.h>
 #include <strings.h>
 
+static void check_escaped_keyword(Lexer *);
+
 static Node *make(Parser *p, int kind) {
   return source_node(p->lex.source, kind, p->lex.token.start);
 }
@@ -252,8 +254,13 @@ static Node *function_body(Parser *p, Node *function, int generator, int express
   }
   int outer_computed = p->computed_name;
   int outer_async = p->async_body;
-  int outer_static = p->static_block;
+  int outer_static = p->static_block, outer_parameters = p->async_parameters;
+  int outer_field = p->class_field;
   unsigned outer_loops = p->loop_depth, outer_switches = p->switch_depth;
+  p->async_parameters = 0;
+  if (!(function->flags & F_ARROW)) {
+    p->class_field = 0;
+  }
   p->async_body = !!(function->flags & F_ASYNC);
   p->generator = generator ? function : NULL;
   p->namespace_body = p->computed_name = 0;
@@ -291,6 +298,8 @@ static Node *function_body(Parser *p, Node *function, int generator, int express
   p->enum_initializer = outer_enum;
   p->computed_name = outer_computed;
   p->static_block = outer_static;
+  p->async_parameters = outer_parameters;
+  p->class_field = outer_field;
   p->loop_depth = outer_loops;
   p->switch_depth = outer_switches;
   if (!expression) {
@@ -356,10 +365,20 @@ void signature_parameters(Node *params, int function_type) {
  * suspend. A nested function body gets its own yield scope. */
 static Node *function_parameters(Parser *p, Node *fn, int generator) {
   Node *outer = p->generator;
-  int scope = p->yield_scope;
+  int scope = p->yield_scope, field = p->class_field;
+  int async_body = p->async_body, async_parameters = p->async_parameters;
+  int static_block = p->static_block;
   p->generator = generator ? fn : NULL;
   p->yield_scope = YIELD_PARAMETER;
+  if (frontend_javascript_source(p->lex.source)) {
+    p->class_field = p->async_body = p->static_block = 0;
+    p->async_parameters = !!(fn->flags & F_ASYNC);
+  }
   Node *params = parse_parameters(p, 1);
+  p->class_field = field;
+  p->async_body = async_body;
+  p->static_block = static_block;
+  p->async_parameters = async_parameters;
   p->yield_scope = scope;
   p->generator = outer;
   return params;
@@ -404,6 +423,12 @@ static Node *function(Parser *p, int declaration, int is_async) {
   size_t name_start = n->start;
   if (l->token.kind == TOK_NAME) {
     parse_binding_name(p);
+    if (!declaration && frontend_javascript_source(l->source) &&
+        ((is_async && token_is(l, "await")) || (generator && token_is(l, "yield")))) {
+      source_error(l->source, l->token.start,
+                   "TS1359: Identifier expected. '%s' is a reserved word here.",
+                   l->token.text);
+    }
     name_start = l->token.start;
     n->text = parse_name(p);
   }
@@ -780,6 +805,10 @@ static Node *arrow(Parser *p, int single, int is_async) {
     n->flags |= F_ASYNC;
   }
   n->type_parameters = parse_type_parameters(p);
+  int async_parameters = p->async_parameters;
+  if (frontend_javascript_source(l->source)) {
+    p->async_parameters |= is_async || p->async_body;
+  }
   if (single) {
     Node *param = make(p, N_PARAM);
     param->a = parse_pattern(p);
@@ -787,6 +816,7 @@ static Node *arrow(Parser *p, int single, int is_async) {
   } else {
     n->items = parse_parameters(p, 1);
   }
+  p->async_parameters = async_parameters;
   size_t colon = l->token.start;
   if (token_take(l, ":")) {
     if (token_is(l, "=>")) {
@@ -836,6 +866,8 @@ static Node *raw_chunk(Source *s, size_t from, size_t to) {
 }
 
 static void check_yield_result(Parser *, Node *);
+static void check_import_expression(Lexer, int);
+static void check_literal_text(Parser *);
 
 static Node *template(Parser *p, Node *tag) {
   Lexer *l = &p->lex;
@@ -1411,6 +1443,8 @@ static Node *primary(Parser *p) {
   if (token_is(l, "/") || token_is(l, "/=")) {
     return regexp_literal(p);
   }
+  check_import_expression(*l, 0);
+  check_literal_text(p);
   /* A literal script or constructed function never inherits the enclosing
    * module goal. Recognize the meta-property only in expression position. */
   if (p->script_literal && token_is(l, "import")) {
@@ -1493,7 +1527,12 @@ static Node *primary(Parser *p) {
                    "TS1260: Keywords cannot contain escape characters.");
     }
     lex_next(l);
+    check_import_expression(*l, 1);
     if (token_take(l, ".")) {
+      if (l->token.escaped) {
+        source_error(l->source, l->token.start,
+                     "TS1260: Keywords cannot contain escape characters.");
+      }
       token_expect(l, "target");
       if (!p->constructor && p->home && frontend_javascript_source(l->source)) {
         n->kind = N_UNDEFINED;
@@ -1904,6 +1943,7 @@ static Node *primary(Parser *p) {
         if (typed && p->static_block && !strcmp(prop->text, "await")) {
           parse_expected(p, ":");
         }
+        parse_reserved(p, prop->text, prop->start);
         if (frontend_javascript_source(l->source) &&
             (p->module || p->async_body || p->static_block) &&
             !strcmp(prop->text, "await")) {
@@ -2255,6 +2295,9 @@ static Node *primary(Parser *p) {
     if (token_is(&look, "=>")) {
       return arrow(p, 1, 0);
     }
+    if (!token_is(l, "import") && !token_is(l, "super") && !token_is(l, "this")) {
+      parse_reserved(p, l->token.text, n->start);
+    }
     n->text = parse_name(p);
     return n;
   }
@@ -2295,10 +2338,15 @@ static void assignment_pattern(Node *pattern) {
           source_diagnostic(entry->source, entry->start,
                             "TS2462: rest element must be last");
         }
-        if (!items && !frontend_javascript_source(entry->source)) {
+        if (!items) {
           Lexer after = {.source = entry->source, .at = entry->a->end};
           lex_next(&after);
           if (token_is(&after, ",")) {
+            if (frontend_javascript_source(entry->source)) {
+              source_error(entry->source, after.token.start,
+                           "TS1013: A rest parameter or binding pattern may not have a "
+                           "trailing comma.");
+            }
             source_diagnostic(entry->source, after.token.start,
                               "TS1013: A rest parameter or binding pattern may not "
                               "have a trailing comma.");
@@ -2544,12 +2592,84 @@ static void assignment_after_block(Parser *p, size_t at) {
   p->syntax_error = 1;
 }
 
+static void check_escaped_keyword(Lexer *l) {
+  if (l->token.escaped && l->token.kind == TOK_NAME && parse_keyword(l) &&
+      frontend_javascript_source(l->source)) {
+    source_error(l->source, l->token.start,
+                 "TS1260: Keywords cannot contain escape characters.");
+  }
+}
+
+/* What the lexer reads more freely: a number ends before a name or a digit, and strict
+ * code has no octal escapes and no \8 and \9 in its strings. */
+static void check_literal_text(Parser *p) {
+  Source *s = p->lex.source;
+  Token *token = &p->lex.token;
+  if (!frontend_javascript_source(s)) {
+    return;
+  }
+  if (token->kind == TOK_NUMBER || token->kind == TOK_BIGINT) {
+    unsigned char next = token->end < s->length ? s->text[token->end] : 0;
+    if (isalnum(next) || next == '_' || next == '$' || next == '\\') {
+      source_error(s, token->end,
+                   "TS1351: An identifier or keyword cannot immediately follow a "
+                   "numeric literal.");
+    }
+  }
+  for (size_t i = token->start;
+       p->strict && token->kind == TOK_STRING && i + 1 < token->end; i++) {
+    if (s->text[i] != '\\') {
+      continue;
+    }
+    i++;
+    if (isdigit((unsigned char)s->text[i]) &&
+        (s->text[i] != '0' || isdigit((unsigned char)s->text[i + 1]))) {
+      source_error(s, i - 1, "TS1488: Escape sequence '\\%c' is not allowed.",
+                   s->text[i]);
+    }
+  }
+}
+
+/* The only forms of import inside an expression are a call, import.meta and the
+ * calls of import.source and import.defer. None of the calls is a constructor. */
+static void check_import_expression(Lexer look, int constructor) {
+  size_t at = look.token.start;
+  if (!frontend_javascript_source(look.source) || !token_take(&look, "import")) {
+    return;
+  }
+  int call = token_is(&look, "(");
+  if (token_take(&look, ".")) {
+    if (token_is(&look, "meta") && !look.token.escaped) {
+      return;
+    }
+    int phase = token_is(&look, "source") || token_is(&look, "defer");
+    lex_next(&look);
+    call = phase && token_is(&look, "(");
+  }
+  if (!call) {
+    source_error(look.source, at,
+                 "TS17012: This is not a valid meta-property for keyword 'import'.");
+  }
+  if (constructor) {
+    source_error(look.source, at,
+                 "TS1326: This use of 'import' is invalid. 'import()' calls can be "
+                 "written, but they must have parentheses and cannot have type "
+                 "arguments.");
+  }
+  lex_next(&look);
+  if (token_is(&look, "...")) {
+    source_error(look.source, look.token.start,
+                 "TS1325: Argument of dynamic import cannot be spread element.");
+  }
+}
+
 Node *parse_expression(Parser *p, int minimum) {
   Lexer *l = &p->lex;
   size_t expression_start = l->token.start;
   if (++p->depth > 512) {
     source_error(l->source, l->token.start, "expression nesting too deep");
   }
+  check_escaped_keyword(l);
   Node *left;
   if (minimum == 2 && token_is(l, "...")) {
     left = make(p, N_EMPTY);
@@ -2575,6 +2695,9 @@ Node *parse_expression(Parser *p, int minimum) {
     goto done;
   }
   if (p->generator && token_is(l, "yield")) {
+    if (minimum > 2) {
+      parse_reserved(p, "yield", l->token.start);
+    }
     left = make(p, N_YIELD);
     lex_next(l);
     if (!l->token.line_break_before && !token_is(l, ";") && !token_is(l, "}") &&
@@ -2622,6 +2745,9 @@ Node *parse_expression(Parser *p, int minimum) {
       await_operator = 0;
     }
   }
+  if (p->async_parameters && token_is(l, "await")) {
+    parse_reserved(p, "await", l->token.start);
+  }
   if (await_operator) {
     /* An awaited value is an operand of the binary operators that follow. */
     left = make(p, N_AWAIT);
@@ -2653,6 +2779,12 @@ Node *parse_expression(Parser *p, int minimum) {
     left->name_start = l->token.start;
     int update = !strcmp(left->text, "++") || !strcmp(left->text, "--");
     left->a = parse_expression(p, update ? 16 : 15);
+    if (!strcmp(left->text, "delete") && left->a->kind == N_GET && left->a->text &&
+        left->a->text[0] == '#' && frontend_javascript_source(l->source)) {
+      source_error(l->source, left->a->start,
+                   "TS18011: The operand of a 'delete' operator cannot be a private "
+                   "identifier.");
+    }
     if (update) {
       Node *operand = left->a;
       if ((operand->kind == N_AWAIT || operand->kind == N_UNARY) &&
@@ -2954,6 +3086,10 @@ Node *parse_expression(Parser *p, int minimum) {
           }
           source_error(l->source, target->start,
                        "TS1100: Invalid use of '%s' in strict mode.", target->text);
+        }
+        if (target->kind == N_NAME && !strcmp(target->text, "[[NewTarget]]")) {
+          source_error(l->source, target->start,
+                       "TS1181: Invalid left-hand side of an assignment expression.");
         }
         if ((target->kind == N_GET || target->kind == N_INDEX) &&
             (target->flags & F_OPTIONAL)) {
@@ -3679,6 +3815,7 @@ Node *parse_statement(Parser *p) {
 
 static Node *parse_statement_body(Parser *p) {
   Lexer *l = &p->lex;
+  check_escaped_keyword(l);
   Node *n = make(p, N_EMPTY);
   if (token_take(l, ";")) {
     if (p->ambient) {
@@ -3827,6 +3964,10 @@ static Node *parse_statement_body(Parser *p) {
       source_error(l->source, n->start,
                    "TS1315: global module exports require a declaration file");
     }
+    if (l->token.escaped && token_is(l, "default")) {
+      source_error(l->source, l->token.start,
+                   "TS1260: Keywords cannot contain escape characters.");
+    }
     if (token_take(l, "default")) {
       if (p->namespace_body) {
         source_diagnostic(
@@ -3853,6 +3994,12 @@ static Node *parse_statement_body(Parser *p) {
     if (token_take(l, "*")) {
       Node *tail = NULL;
       n->kind = N_IMPORT;
+      if (token_is(l, "from")) {
+        /* The names are known when the module is loaded: see expand_star_exports. */
+        n->flags = F_EXPORT;
+        import_path(p, n);
+        return n;
+      }
       namespace_import(p, n, &tail, 1);
       import_path(p, n);
       return n;
@@ -3876,6 +4023,10 @@ static Node *parse_statement_body(Parser *p) {
         if (!token_is(l, "}")) {
           token_expect(l, ",");
         }
+      }
+      if (l->token.escaped && token_is(l, "from")) {
+        source_error(l->source, l->token.start,
+                     "TS1260: Keywords cannot contain escape characters.");
       }
       if (!type_only && token_is(l, "from")) {
         return value_reexports(p, n);
@@ -4057,6 +4208,10 @@ static Node *parse_statement_body(Parser *p) {
       source_syntax_diagnostic(l->source, type_look.token.start,
                                "TS1109: Expression expected.");
       p->syntax_error = 1;
+    }
+    parse_reserved(p, l->token.text, l->token.start);
+    if (p->strict && token_is(l, "yield")) {
+      parse_binding_name(p);
     }
     const char *label = parse_name(p);
     token_expect(l, ":");
@@ -4438,6 +4593,11 @@ static Node *parse_statement_body(Parser *p) {
                                    "TS1130: 'case' or 'default' expected.");
           p->syntax_error = 1;
           break;
+        }
+        if (using_declaration(p, 0)) {
+          source_error(l->source, l->token.start,
+                       "TS1547: 'using' declarations are not allowed in 'case' or "
+                       "'default' clauses unless contained within a block.");
         }
         parse_append(&n->b->items, &tail, parse_statement(p));
       }
