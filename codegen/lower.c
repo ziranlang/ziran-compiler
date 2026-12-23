@@ -1,6 +1,7 @@
 #include "../../elements.h"
 #include "emit.h"
 #include "regexp.h"
+#include "parents.h"
 #include "../../zx/heap.h"
 #include "../../zx/opcodes.h"
 #include "../../zx/ops01.h"
@@ -2209,6 +2210,61 @@ static uint32_t thunk(Function *f, Node *node) {
   EMIT(&child, RETURN, value);
   finish(&child);
   return close_child(f, &child, node);
+}
+
+/* The kind of a class whose parent the image's table names. */
+static uint32_t class_kind(Function *f, Node *shape) {
+  for (struct ClassKind *c = f->frontend->class_kinds; c; c = c->next) {
+    if (c->shape == shape) {
+      return c->kind;
+    }
+  }
+  struct ClassKind *c = source_alloc(&f->frontend->arena, sizeof *c);
+  *c = (struct ClassKind){shape, parents_new_kind(&f->frontend->runtime->program),
+                          f->frontend->class_kinds};
+  f->frontend->class_kinds = c;
+  return c->kind;
+}
+
+/* A new instance of a class: its record with the class's kind, and room for the
+ * fields its constructor adds. Or the class's parent, which the definition has
+ * made: a function of the image hands it to the runner, which then gives it to
+ * every instance by kind. */
+static uint32_t class_marker(Function *f, Node *n) {
+  uint32_t kind = class_kind(f, n->declaring_class);
+  uint32_t value = expression(f, n->a);
+  if (!strcmp(n->text, "[[ClassInstance]]")) {
+    uint32_t make = TEMP(f, BUILTIN, ZX_BUILTIN_INSTANCE);
+    return n->number > 0
+               ? TEMP(f, CALL, make, number(f, kind), value, number(f, n->number))
+               : TEMP(f, CALL, make, number(f, kind), value);
+  }
+  ZxProgram *p = &f->frontend->runtime->program;
+  uint32_t module = f->module->index;
+  uint32_t slot = p->modules[module].slots++;
+  EMIT(f, GLOBAL_SET, module, slot, value);
+  Function maker;
+  start(&maker, f->frontend, f->module, f, "<parent>", n->start);
+  maker.locals = 1;
+  ZxFunction *fn = output(&maker);
+  fn->arity = 1;
+  fn->parameters = resize(NULL, 1, 1);
+  fn->parameters[0] = 255;
+  EMIT(&maker, RETURN, TEMP(&maker, GLOBAL_GET, module, slot));
+  finish(&maker);
+  uint32_t count = 0;
+  for (Node *name = n->items; name; name = name->next) {
+    count++;
+  }
+  uint32_t *names =
+      source_alloc(&f->frontend->arena, (count ? count : 1) * sizeof *names);
+  count = 0;
+  for (Node *name = n->items; name; name = name->next) {
+    names[count++] = frontend_name(f->frontend, name->text);
+  }
+  parents_add(p, kind, maker.index, 0, names, count);
+  TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE), number(f, kind));
+  return value;
 }
 
 /* An object pattern that reads no property still rejects null and undefined. */
@@ -4957,6 +5013,9 @@ static uint32_t expression_value(Function *f, Node *n) {
         uint32_t value = TEMP(f, GLOBAL_GET, s->module->index, s->slot);
         return TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
       }
+    }
+    if (!strcmp(n->text, "[[ClassInstance]]") || !strcmp(n->text, "[[ClassParent]]")) {
+      return class_marker(f, n);
     }
     uint32_t value = expression(f, n->a);
     if (!strcmp(n->text, "[[PrivateBrandReceiver]]")) {

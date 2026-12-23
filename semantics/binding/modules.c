@@ -6,6 +6,7 @@
 #include "../../../zx/ops01.h"
 #include "../../core/frontend.h"
 #include "../../core/methods.h"
+#include "../../codegen/parents.h"
 #include "../../driver/web/resource_mime.h"
 #include "../../frontends/typescript/parser.h"
 #include "../../frontends/c99/c99.h"
@@ -953,6 +954,43 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
     }
     functions[i] = index;
   }
+  /* The image's classes get kinds of the program; a file that two images share
+   * keeps the kind that its first copy got. Kinds below 128 mean the same in
+   * every image. */
+  uint32_t *old_kinds =
+      source_alloc(&f->arena, (q->parent_count + 1) * sizeof *old_kinds);
+  uint32_t *new_kinds =
+      source_alloc(&f->arena, (q->parent_count + 1) * sizeof *new_kinds);
+  for (uint32_t i = 0; i < q->parent_count; i++) {
+    const ZxImageParent *parent = &q->parents[i];
+    uint32_t init = functions[parent->initializer], kind = 0, base = parent->base;
+    for (uint32_t j = 0; j < i; j++) {
+      if (old_kinds[j] == base) {
+        base = new_kinds[j];
+      }
+    }
+    for (uint32_t j = 0; j < p->parent_count; j++) {
+      if (p->parents[j].initializer == init ||
+          (parent->kind < PARENTS_FIRST_CLASS && p->parents[j].kind == parent->kind)) {
+        if (p->parents[j].initializer != init) {
+          binary_conflict(f, m, q->functions[parent->initializer].module,
+                          "the function that makes a parent");
+        }
+        kind = p->parents[j].kind;
+      }
+    }
+    if (!kind) {
+      uint32_t *names =
+          source_alloc(&f->arena, (parent->name_count + 1) * sizeof *names);
+      for (uint32_t j = 0; j < parent->name_count; j++) {
+        names[j] = strings[parent->names[j]];
+      }
+      kind = parent->kind < PARENTS_FIRST_CLASS ? parent->kind : parents_new_kind(p);
+      parents_add(p, kind, init, base, names, parent->name_count);
+    }
+    old_kinds[i] = parent->kind;
+    new_kinds[i] = kind;
+  }
   for (uint32_t i = 0; i < q->module_count; i++) {
     ZxModule *old = &p->modules[modules[i]], value = q->modules[i];
     value.source = value.source == value.id ? old->id : strings[value.source];
@@ -1058,6 +1096,9 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
         a[0] = modules[a[0]];
       }
       value.code[j] = op;
+    }
+    if (q->parent_count) {
+      parents_rewrite(&value, old_kinds, new_kinds, q->parent_count);
     }
     if (functions[i] < fb) {
       ZxFunction *old = &p->functions[functions[i]];

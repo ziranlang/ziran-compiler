@@ -6,6 +6,7 @@
 #include "../driver/packages/packages.h"
 #include "../semantics/types/type_records.h"
 #include "../frontends/lua/lua.h"
+#include "parents.h"
 #include "../../zx/ops01.h"
 #include "../../zx/host_bindings.h"
 #include "../../zx/image.h"
@@ -407,6 +408,14 @@ static void mark_module(Link *link, uint32_t index) {
                         link->program->strings[link->program->modules[index].id]));
   }
   mark_function(link, link->program->modules[index].init);
+  /* Only the table of parents names the functions that make them. */
+  const ZxProgram *p = link->program;
+  for (uint32_t i = 0; i < p->parent_count; i++) {
+    uint32_t initializer = p->parents[i].initializer;
+    if (initializer < p->function_count && p->functions[initializer].module == index) {
+      mark_function(link, initializer);
+    }
+  }
 }
 
 /* A service provider can call its portable zx_<service>_* entry points by
@@ -1000,6 +1009,7 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
       strings[p->descriptors[pos]] = 1;
     }
   }
+  parents_texts(p, strings);
   compact_resources(arena, p, resources);
   for (uint32_t i = 0; i < p->string_count; i++) {
     if (strings[i]) {
@@ -1007,6 +1017,7 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
       p->strings[ns++] = p->strings[i];
     }
   }
+  parents_relocate(p, functions.items, functions.count, strings);
   for (uint32_t i = 0; i < nm; i++) {
     ZxModule *m = &p->modules[i];
     m->source = strings[m->source];

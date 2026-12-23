@@ -6656,6 +6656,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                value->kind != TYPE_BIGINT && value->kind != TYPE_SYMBOL &&
                value->kind != TYPE_UNKNOWN) {
       t = primitive(c, ZX_NUMBER);
+    } else if (!strncmp(n->text, "[[", 2)) {
+      /* The parser's own operators take any operand. */
+      t = primitive(c, TYPE_ANY);
     } else {
       require_type(n->a, widen(value), primitive(c, ZX_NUMBER));
       t = primitive(c, ZX_NUMBER);

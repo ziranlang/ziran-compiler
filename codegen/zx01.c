@@ -6,6 +6,7 @@
 #include "../../zx/ops01.h"
 #include "../../zx/ssa.h"
 #include "word_range.h"
+#include "parents.h"
 #include "../core/numeric.h"
 #include <stdlib.h>
 #include <string.h>
@@ -2370,6 +2371,7 @@ typedef struct PrunedProgram {
   ZxProgram program;
   uint32_t ***args;
   uint32_t *counts;
+  ZxImageParent *parents; /* With the new numbers of their functions. */
 } PrunedProgram;
 
 /* Drop functions and whole modules the root initializer and reachable
@@ -2421,6 +2423,14 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
         keep[init] = 1;
         pending[top++] = init;
       }
+    }
+  }
+  /* The table of parents names the functions that make them. */
+  for (uint32_t i = 0; i < p->parent_count; i++) {
+    uint32_t init = p->parents[i].initializer;
+    if (init < n && !keep[init]) {
+      keep[init] = 1;
+      pending[top++] = init;
     }
   }
   while (top) {
@@ -2565,6 +2575,20 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
   owned->program.module_count = kept_m;
   owned->program.modules = modules;
   owned->program.root = m_remap[owned->program.root];
+  owned->parents = NULL;
+  if (p->parent_count) {
+    owned->parents = malloc(p->parent_count * sizeof *owned->parents);
+    if (!owned->parents) {
+      zx_error("out of memory");
+    }
+    memcpy(owned->parents, p->parents, p->parent_count * sizeof *owned->parents);
+    for (uint32_t i = 0; i < p->parent_count; i++) {
+      if (owned->parents[i].initializer < n) {
+        owned->parents[i].initializer = remap[owned->parents[i].initializer];
+      }
+    }
+    owned->program.parents = owned->parents;
+  }
   /* Entry and view stay root-module slot indices; compaction only moves
      functions and whole modules, never a live module's slots. */
   free(remap);
@@ -2587,6 +2611,7 @@ static void free_pruned_program(PrunedProgram *owned) {
   free(owned->counts);
   free(owned->program.functions);
   free(owned->program.modules);
+  free(owned->parents);
   free(owned);
 }
 
@@ -3417,6 +3442,24 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
       push(g, 1);
       push(g, 1);
       push(g, 0);
+    }
+  }
+  /* The parents that the image names for kinds of values, sorted by kind. */
+  if (p->parent_count) {
+    g->words[3] |= ZX01_FEATURE_PARENTS;
+    push(g, p->parent_count);
+    for (uint32_t i = 0; i < p->parent_count; i++) {
+      const ZxImageParent *parent = &p->parents[i];
+      if (parent->initializer >= p->function_count) {
+        zx_error("no function makes the parent of kind %u", (unsigned)parent->kind);
+      }
+      push(g, parent->kind);
+      push(g, parent->initializer);
+      push(g, parent->base);
+      push(g, parent->name_count);
+      for (uint32_t j = 0; j < parent->name_count; j++) {
+        push(g, parent->names[j]);
+      }
     }
   }
   g->words[2] = g->size * 4;

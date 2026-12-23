@@ -592,6 +592,14 @@ struct Frontend {
   SourceModule *operand_rules, *operator_rules;
   int operator_rules_scheduled;
   int changes_math; /* The program may replace a function of Math. */
+
+  /* The kind that each class with a parent in the image's table has, by its shape. */
+  struct ClassKind {
+    Node *shape;
+    uint32_t kind;
+    struct ClassKind *next;
+  } *class_kinds;
+
   SourceModule
       *clone_library; /* structuredClone, when a module of the program uses it. */
   /* The module whose foreign_* exports read and write Lua tables for other
