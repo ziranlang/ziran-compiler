@@ -1978,6 +1978,14 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
           break;
         }
         Node *fn = owner->owner;
+        if (fn && fn == m->tree->items && (m->tree->flags & F_WEB_SCRIPT)) {
+          /* The body of a page's script: its window, or nothing in a module. */
+          if (strrchr(m->source.path, '.')[1] == 'j') {
+            n->text = "[[GlobalObject]]";
+            n->symbol = frontend_find(scope, n->text, 0);
+          }
+          break;
+        }
         if (fn && fn->kind == N_FUNCTION && !(fn->flags & F_ARROW)) {
           /* A typed ordinary function can receive its this type from its
            * context. Keep the implicit parameter distinct from source text. */
@@ -2080,6 +2088,12 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       if (property) {
         n->kind = N_GET;
         n->symbol = NULL;
+        n->a = source_node(n->source, N_NAME, n->start);
+        n->a->text = "[[GlobalObject]]";
+        n->a->scope = scope;
+        n->a->symbol = frontend_find(scope, n->a->text, 0);
+      } else if (!n->symbol && n->text[0] != '[' && strcmp(n->text, "super")) {
+        /* The page or another script can give the window this name. */
         n->a = source_node(n->source, N_NAME, n->start);
         n->a->text = "[[GlobalObject]]";
         n->a->scope = scope;

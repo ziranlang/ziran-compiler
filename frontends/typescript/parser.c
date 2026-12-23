@@ -420,6 +420,11 @@ static Node *function(Parser *p, int declaration, int is_async) {
   p->this_type_context = THIS_TYPE_INVALID;
   n->type_parameters = parse_type_parameters(p);
   n->items = function_parameters(p, n, generator);
+  if (!declaration && !is_async && !generator && n->items &&
+      n->items->a->kind == N_NAME && !strcmp(n->items->a->text, "this")) {
+    /* A function that names its receiver can construct one. */
+    n->flags |= F_CONSTRUCT;
+  }
   if (token_take(l, ":")) {
     n->annotation = parse_type(p);
     if (!l->token.line_break_before && token_is(l, "is")) {
@@ -4830,6 +4835,64 @@ static void web_module_statement(Node *item) {
   }
 }
 
+/* The variables and functions at the top of a page's script belong to its window, where
+ * the page and later scripts find them. A name without a declaration in the script
+ * means the window's, so only the declarations change: functions are there from the
+ * start, and a variable is there before it gets its value. */
+static void window_declarations(Node *body) {
+  Node *functions = NULL, *last_function = NULL, *names = NULL, *last_name = NULL;
+  for (Node **at = &body->items, *item; (item = *at);) {
+    Node *next = item->next;
+    if (item->kind == N_FUNCTION && item->text && !(item->flags & F_CLASS)) {
+      Node *statement = class_node(item, N_EXPR, NULL);
+      statement->a = class_node(item, N_BINARY, "=");
+      statement->a->a = class_node(item, N_NAME, item->text);
+      statement->a->b = item;
+      item->next = NULL;
+      parse_append(&functions, &last_function, statement);
+      *at = next;
+      continue;
+    }
+    int simple = item->kind == N_VARIABLES && item->flags & F_VAR;
+    for (Node *b = simple ? item->items : NULL; b; b = b->next) {
+      simple &= b->a->kind == N_NAME && b->a->text[0] != '[';
+    }
+    if (!simple) {
+      at = &item->next;
+      continue;
+    }
+    for (Node *b = item->items; b; b = b->next) {
+      Node *known = class_node(b, N_EXPR, NULL);
+      known->a = class_node(b, N_BINARY, "||");
+      known->a->a = class_node(b, N_BINARY, "in");
+      known->a->a->a = class_node(b, N_STRING, b->a->text);
+      known->a->a->b = class_node(b, N_NAME, "[[GlobalObject]]");
+      Node *set = known->a->b = class_node(b, N_BINARY, "=");
+      set->a = class_node(b, N_GET, b->a->text);
+      set->a->a = class_node(b, N_NAME, "[[GlobalObject]]");
+      set->b = class_node(b, N_UNDEFINED, NULL);
+      parse_append(&names, &last_name, known);
+      if (b->b) {
+        Node *statement = class_node(b, N_EXPR, NULL);
+        statement->a = class_node(b, N_BINARY, "=");
+        statement->a->a = b->a;
+        statement->a->b = b->b;
+        *at = statement;
+        at = &statement->next;
+      }
+    }
+    *at = next;
+  }
+  if (last_function) {
+    last_function->next = body->items;
+    body->items = functions;
+  }
+  if (last_name) {
+    last_name->next = body->items;
+    body->items = names;
+  }
+}
+
 /* A closed program whose only effect is a line of text. Bind the same
  * import and call as a source program, keeping literal bytes out of syntax. */
 Node *source_parse(Source *s, int website) {
@@ -4964,6 +5027,9 @@ Node *source_parse(Source *s, int website) {
     /* The host populates this private realm with module, worker or worklet
      * bindings at execution time. It is not the source module's globalThis. */
     binding->items->annotation = class_node(entry, N_TYPE_NAME, "any");
+    if (web_script(s) == 1) {
+      window_declarations(body);
+    }
     binding->next = body->items;
     body->items = binding;
     for (Node *item = body->items; item; item = item->next) {

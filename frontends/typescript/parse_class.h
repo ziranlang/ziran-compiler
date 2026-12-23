@@ -1823,6 +1823,15 @@ static const char *class_base_name(Node *base) {
   return name;
 }
 
+/* Whether a class of a page's script extends a class of the host that makes its
+ * instances itself. */
+static int extends_host(Lexer *l) {
+  Lexer look = *l;
+  return web_script(l->source) && token_take(&look, "extends") &&
+         (token_is(&look, "HTMLElement") || token_is(&look, "HTMLButtonElement") ||
+          token_is(&look, "AudioWorkletProcessor"));
+}
+
 static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                               Node **allocation) {
   Lexer *l = &p->lex;
@@ -1857,7 +1866,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   factory->type_parameters = parse_type_parameters(p);
   Node *base = NULL, *parent = NULL, *base_arguments = NULL;
   Node *inline_base = NULL, *before_super = NULL, *super_branch = NULL;
-  int js_class = frontend_javascript_source(l->source) && !web_script(l->source);
+  int js_class = frontend_javascript_source(l->source) && !extends_host(l);
   int deferred_super = 0, constructor_uses_base_member = 0;
   Node *interfaces = NULL, *last_interface = NULL;
   if (!js_class && heritage_clause(l, "implements")) {
@@ -1912,7 +1921,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       char *key = source_alloc(l->source->arena, 48);
       snprintf(key, 48, "[[Base%zu]]", factory->start);
       base = class_node(factory, N_NAME, key);
-    } else if (!js_class && !p->ambient && !token_is(l, "void")) {
+    } else if (js_class || (!p->ambient && !token_is(l, "void"))) {
       /* The extends expression may be a factory call, optional chain or
        * parenthesized expression. Type arguments without a following call
        * belong to the selected constructor, not to its factory. */
@@ -2073,7 +2082,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
    * class agree on where a method is. super then reads the base prototype
    * through the home object. Host adapters, Java bases and ambient classes
    * keep their own conventions. */
-  int shared_methods = !js_class && !p->ambient && !java_base && !null_base &&
+  int shared_methods = !js_class && !frontend_javascript_source(l->source) &&
+                       !p->ambient && !java_base && !null_base &&
                        (!base || source_base || error_base);
   /* Its instances then find the prototype by their kind, without an own parent. */
   int kinded = shared_methods && !base && top_level && declaration == 1 && !decorators;
@@ -2174,7 +2184,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         source_error(l->source, l->token.start,
                      "expected a source class for a static block");
       }
-      if (js_class || shared_methods || !frontend_javascript_source(l->source)) {
+      if (js_class || !frontend_javascript_source(l->source)) {
         p->home = static_home;
       }
       int outer_static_block = p->static_block;
@@ -2383,7 +2393,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                           member->text);
       }
     }
-    if (js_class || shared_methods || !frontend_javascript_source(l->source)) {
+    if (js_class || !frontend_javascript_source(l->source)) {
       p->home = is_static ? static_home : instance_home;
     } else {
       p->home = NULL;
@@ -2441,6 +2451,10 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
             "index signature.");
       }
       Node *method = class_node(member, N_FUNCTION, NULL);
+      if (!js_class && frontend_javascript_source(l->source)) {
+        /* The host made this instance; its methods all belong to that one. */
+        method->flags |= F_ARROW;
+      }
       method->flags |= member->flags & (F_ASYNC | F_METHOD_NAME);
       Lexer type_start = *l;
       method->type_parameters = parse_type_parameters(p);

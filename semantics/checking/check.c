@@ -603,8 +603,7 @@ int frontend_javascript_source(const Source *source) {
 }
 
 int frontend_javascript(SourceModule *module) {
-  return !(module->tree->flags & F_WEB_SCRIPT) &&
-         frontend_javascript_source(&module->source);
+  return frontend_javascript_source(&module->source);
 }
 
 void frontend_check(Frontend *f, SourceModule *module) {

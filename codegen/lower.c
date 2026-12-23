@@ -1757,7 +1757,7 @@ static void bind_pattern(Function *, Node *, uint32_t, BindMode);
 static void allocate_pattern(Function *, Node *, int);
 static uint32_t named_value(Function *, Node *, const char *);
 static uint32_t property_key(Function *, uint32_t);
-static uint32_t unresolved_name(Function *, Node *);
+static uint32_t unresolved_name(Function *, Node *, int);
 static uint32_t closure(Function *, Node *, const char *);
 static void start(Function *, Frontend *, SourceModule *, Function *, const char *,
                   size_t);
@@ -2469,7 +2469,7 @@ static void bind_pattern(Function *f, Node *p, uint32_t value, BindMode mode) {
       return;
     }
     if (!p->symbol && mode == BIND_EXISTING && frontend_javascript(f->module)) {
-      unresolved_name(f, p);
+      write_reference(f, reference(f, p), value);
       return;
     }
     if (mode == BIND_LEXICAL) {
@@ -3061,10 +3061,26 @@ static uint32_t property_key(Function *f, uint32_t key) {
   return TEMP(f, CALL, convert, string(f, "PropertyKey"), key);
 }
 
-static uint32_t unresolved_name(Function *f, Node *n) {
+static uint32_t missing_name(Function *f, Node *n) {
   uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_REFERENCE_ERROR);
   EMIT(f, THROW, TEMP(f, CALL, error, string(f, n->text)));
   return undefined(f);
+}
+
+/* A name that the program does not declare. In a page's script the window can have it:
+ * then this gives its value, or without an error undefined when TESTED. */
+static uint32_t unresolved_name(Function *f, Node *n, int tested) {
+  if (!n->a) {
+    return tested ? undefined(f) : missing_name(f, n);
+  }
+  uint32_t global = expression(f, n->a), key = string(f, n->text);
+  if (!tested) {
+    uint32_t absent = TEMP(f, UNARY, 0, property_read(f, global, key, 1));
+    uint32_t known = EMIT(f, BRANCH, absent, 0);
+    missing_name(f, n);
+    output(f)->code[known].args[1] = output(f)->length;
+  }
+  return property_read(f, global, key, 0);
 }
 
 /* Evaluate the receiver once. A simple private write checks the brand after
@@ -3079,7 +3095,7 @@ static void private_reference(Function *f, Reference *ref) {
 static uint32_t read_reference(Function *f, Reference *ref) {
   private_reference(f, ref);
   if (ref->node->kind == N_NAME && !ref->symbol) {
-    return unresolved_name(f, ref->node);
+    return unresolved_name(f, ref->node, 0);
   }
   if (frontend_javascript(f->module) && ref->node->kind == N_INDEX &&
       ref->node->b->kind != N_NUMBER && ref->node->b->kind != N_STRING) {
@@ -3141,7 +3157,14 @@ static int strict_context(Function *f) {
 static void write_reference(Function *f, Reference r, uint32_t value) {
   private_reference(f, &r);
   if (r.node->kind == N_NAME && !r.symbol) {
-    unresolved_name(f, r.node);
+    if (!r.node->a) {
+      missing_name(f, r.node);
+    } else if (strict_context(f)) {
+      unresolved_name(f, r.node, 0);
+    }
+    if (r.node->a) {
+      property_write(f, expression(f, r.node->a), string(f, r.node->text), value);
+    }
     return;
   }
   if (r.symbol) {
@@ -4400,9 +4423,7 @@ static uint32_t expression_value(Function *f, Node *n) {
       return window_member(f, s->name, timer);
     }
     if (!s && frontend_javascript(f->module) && strcmp(n->text, "super")) {
-      uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_REFERENCE_ERROR);
-      EMIT(f, THROW, TEMP(f, CALL, error, string(f, n->text)));
-      return undefined(f);
+      return unresolved_name(f, n, 0);
     }
     uint32_t value = read_symbol(f, n->symbol, n);
     return n->d ? constructor_value(f, n->d->symbol, value) : value;
@@ -4716,6 +4737,7 @@ static uint32_t expression_value(Function *f, Node *n) {
          id == FRONTEND_DISPOSABLE_STACK || id == FRONTEND_ASYNC_DISPOSABLE_STACK ||
          (id < 0 &&
           ((callee_symbol && callee_symbol->builtin == FRONTEND_WINDOW_CONSTRUCTOR) ||
+           ctor->kind == TYPE_ANY ||
            (js_construct && !typed_import(n->a) &&
             (!f->module->script || !ctor->constructor)))))) {
       note_table_source(f, n, id);
@@ -4900,7 +4922,9 @@ static uint32_t expression_value(Function *f, Node *n) {
       uint32_t constructor = expression(f, n->b);
       Type *target = frontend_infer(f->frontend, n->scope, n->b);
       /* A constructor of any type can be a class with a test of its own or not. */
-      int untyped = !frontend_javascript(f->module) && target->kind == TYPE_ANY;
+      int untyped =
+          target->kind == TYPE_ANY &&
+          (!frontend_javascript(f->module) || (f->module->tree->flags & F_WEB_SCRIPT));
       uint32_t out = 0, tested = 0;
       if (untyped) {
         out = TEMP(f, GET, constructor, string(f, "@@hasInstance"));
@@ -5053,7 +5077,9 @@ static uint32_t expression_value(Function *f, Node *n) {
         frontend_javascript(f->module)) {
       Symbol *s = n->a->symbol;
       if (!s) {
-        return string(f, "undefined");
+        return n->a->a ? TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME),
+                              unresolved_name(f, n->a, 1))
+                       : string(f, "undefined");
       }
       /* Before execution a script's global names are still unresolvable. */
       if (s->lexical_ready && s->scope == f->module->scope->parent) {
