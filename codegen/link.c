@@ -654,14 +654,15 @@ static void trace(Link *link, int library) {
       pending = 1;
       for (SourceInitializer *span = m->initializers; span; span = span->next) {
         unsigned char *omitted = link->omitted[span->function];
-        int demanded = span->slot != UINT32_MAX ? m->slots[span->slot]
-                       : span->regexp_parts
-                           ? (link->regexp_parts & span->regexp_parts) &&
-                                 (link->regexp_parts & REGEXP_OBJECTS ||
-                                  span->regexp_parts == REGEXP_BASE)
-                       : span->method ? link->named[span->method - 1]
-                                      : span->demanded_function != UINT32_MAX &&
-                                            link->live[span->demanded_function];
+        int demanded =
+            span->slot != UINT32_MAX ? m->slots[span->slot]
+            : span->regexp_parts
+                ? (link->regexp_parts & span->regexp_parts) &&
+                      (span->regexp_parts == REGEXP_BASE ||
+                       !(~link->regexp_parts & (REGEXP_BASE | REGEXP_OBJECTS)))
+            : span->method ? link->named[span->method - 1]
+                           : span->demanded_function != UINT32_MAX &&
+                                 link->live[span->demanded_function];
         if (link->live[span->function] && demanded && omitted[span->first]) {
           memset(omitted + span->first, 0, span->end - span->first);
           ZxFunction *body = &p->functions[span->function];
