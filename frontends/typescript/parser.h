@@ -33,6 +33,8 @@ typedef struct {
   enum { YIELD_BODY, YIELD_PARAMETER, YIELD_FIELD } yield_scope;
 
   Node *local_classes, *constructor, *home;
+  size_t branch_start; /* Where the first branch of the last conditional starts. */
+  int unconstructed; /* Nothing constructs this body: new.target is undefined. */
   Node *module_body, *synthetic_imports, *json_members;
   Node *strict_identifiers, *global_augmentations;
   struct PrivateSlot *private_slots;

@@ -2878,6 +2878,10 @@ static unsigned result_kind(Function *f, Node *node, Type *type) {
 
 static uint32_t closure(Function *f, Node *node, const char *name) {
   Function child;
+  const char *apart = name ? strchr(name, '\x1f') : NULL;
+  if (apart) { /* The frame of a generator told variables of one name apart. */
+    name = source_text(&f->frontend->arena, name, (size_t)(apart - name));
+  }
   /* Generators get a prototype explicitly in generator_function, but like
    * methods they have no [[Construct]], even after a prototype change. */
   if (name && (node->flags & F_GENERATOR)) {
@@ -2928,6 +2932,15 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
   if (allocation) {
     allocate_pattern(&child, allocation->items->a, 0);
     statement(&child, allocation, 0);
+  }
+  Symbol *self = type->receiver && (node->flags & F_NEW_TARGET)
+                     ? frontend_find(node->scope, "this", 0)
+                     : NULL;
+  self = self && self->scope == node->scope && self->declaration == node ? self : NULL;
+  if (self) {
+    uint32_t both = TEMP(&child, LOCAL_GET, 0), slot = local(&child, self);
+    EMIT(&child, LOCAL_NEW, slot, TEMP(&child, GET, both, number(&child, 0)));
+    EMIT(&child, LOCAL_SET, 0, TEMP(&child, GET, both, number(&child, 1)));
   }
   if (type->takes_arguments) {
     Symbol *arguments = frontend_find(node->scope, "arguments", 0);
@@ -3040,7 +3053,8 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     length++;
   }
   uint32_t wrapper = TEMP(f, BUILTIN, ZX_BUILTIN_FUNCTION_WRAP),
-           receiver = number(f, (node->flags & F_NEW_TARGET) && type->receiver
+           receiver = number(f, self                             ? 4
+                                : (node->flags & F_NEW_TARGET) && type->receiver
                                     ? 2
                                     : !!type->receiver),
            arguments = number(f, direct_rest ? ZX_WRAP_REST

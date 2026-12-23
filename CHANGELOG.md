@@ -8,6 +8,9 @@
 - A program that reads one function of `Object` as a value gets only that one: `const f = Object.keys` adds 6 KB instead of 23.
 - `arguments` can be iterated and spread, and a function that only reads its length, its elements or all in turn gets a plain list instead of an object.
 - A missing attribute in Python raises `AttributeError` with CPython's text, on every kind of value. Classes can hold classes, a function is no instance of `type`, and builtins keep their `__name__` as values.
+- A JavaScript function can use `new.target` beside `this`, and `new.target` is undefined in async functions and generators.
+- Blocks of a generator can reuse names, and each turn of a loop that yields has its own variables for closures.
+- `a ? (b) : (c) => d` and a template with a backslash after `(b) :` are read as written.
 - A file can `await` at its top level, in JavaScript and TypeScript. The files that import it wait, and a window opens when its view is there.
 - `const { a } = await import("./x.ts")` in TypeScript no longer stops the compiler.
 - Native loops leave out overflow checks where a comparison keeps a counter in range, and check indexes such as `y * width + x` once before they start: a matrix product takes 0.62 ms instead of 0.87, a sieve 2.7 instead of 3.5.

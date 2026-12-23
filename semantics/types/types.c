@@ -4648,9 +4648,11 @@ Type *frontend_symbol_type(Frontend *f, Symbol *s) {
       Node *binding = pattern_binding(decl->a, s->name);
       void (*report)(Source *, size_t, const char *, ...) =
           f->checking ? source_diagnostic : source_error;
-      report(decl->source, binding ? binding->start : decl->start,
-             "TS7022: %s is referenced in its own initializer and needs a type",
-             s->name);
+      if (!frontend_javascript_source(decl->source)) {
+        report(decl->source, binding ? binding->start : decl->start,
+               "TS7022: %s is referenced in its own initializer and needs a type",
+               s->name);
+      }
       Type *cycle = frontend_primitive(f, TYPE_ANY);
       if (decl->kind == N_BIND && decl->b && decl->a->kind == N_NAME) {
         cycle->syntax = decl;

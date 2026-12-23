@@ -2012,7 +2012,10 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
             break;
           }
           if (fn->flags & F_NEW_TARGET) {
-            source_error(n->source, n->start, "cannot combine this and new.target");
+            /* One leading parameter brings both. */
+            n->symbol = frontend_declare(f, owner, "this", fn, 0);
+            n->symbol->type = frontend_primitive(f, TYPE_ANY);
+            break;
           }
           Node *param = source_node(n->source, N_PARAM, n->start);
           param->scope = owner;

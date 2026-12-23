@@ -527,9 +527,12 @@ static Node *function(Parser *p, int declaration, int is_async) {
         "TS1183: An implementation cannot be declared in ambient contexts.");
   }
   Node *outer_constructor = p->constructor;
-  p->constructor = !generator && !is_async ? n : NULL;
+  int outer_unconstructed = p->unconstructed;
+  p->unconstructed = generator || is_async;
+  p->constructor = p->unconstructed ? NULL : n;
   n->a = function_body(p, n, generator, 0);
   p->constructor = outer_constructor;
+  p->unconstructed = outer_unconstructed;
   p->home = outer_home;
   p->this_type_context = outer_this;
   if (n->flags & F_NEW_TARGET) {
@@ -682,7 +685,7 @@ static void template_ahead(Lexer *l, unsigned depth) {
   source_error(s, s->length, "TS1160: Unterminated template literal.");
 }
 
-static int arrow_ahead(Lexer from);
+static int arrow_ahead(Lexer from, int branch);
 
 /* A generic function type may name one bare parameter, which generic_ahead
  * leaves to JSX in TSX. Read past its ">" only where "(" follows. */
@@ -703,7 +706,7 @@ static int generic_type_ahead(Lexer l) {
       Arena *arena = l.source->arena;
       struct SourceDiagnostic *reported = arena->diagnostics;
       lex_next(&name);
-      int is_type = arrow_ahead(name);
+      int is_type = arrow_ahead(name, 0);
       arena->diagnostics = reported;
       return is_type;
     }
@@ -711,7 +714,36 @@ static int generic_type_ahead(Lexer l) {
   return generic_ahead(l, 1);
 }
 
-static int arrow_ahead(Lexer from) {
+/* The colon that ends the first branch of a conditional follows its expression. */
+static int branch_ends(Lexer l) {
+  unsigned nested = 0, conditionals = 0;
+  int operand = 1;
+  while (l.token.kind != TOK_END) {
+    if (token_is(&l, "`")) {
+      template_ahead(&l, 1);
+      operand = 0;
+      continue;
+    }
+    if (token_is(&l, "(") || token_is(&l, "[") || token_is(&l, "{")) {
+      nested++;
+    } else if (token_is(&l, ")") || token_is(&l, "]") || token_is(&l, "}")) {
+      if (!nested--) {
+        return 0;
+      }
+    } else if (!nested && (token_is(&l, ",") || token_is(&l, ";"))) {
+      return 0;
+    } else if (!nested && token_is(&l, "?")) {
+      conditionals++;
+    } else if (!nested && token_is(&l, ":") && !conditionals--) {
+      return 1;
+    }
+    expression_ahead(&l, &operand);
+  }
+  return 0;
+}
+
+/* BRANCH: the parenthesis starts the first branch of a conditional. */
+static int arrow_ahead(Lexer from, int branch) {
   Lexer l = from;
   if (!token_is(&l, "(")) {
     return 0;
@@ -763,19 +795,39 @@ static int arrow_ahead(Lexer from) {
   if (token_is(&l, "=>")) {
     return 1;
   }
+  /* Only a typed source can name a result, and only after something that can be
+   * a list of parameters. Else the colon belongs to a conditional. */
   int empty = token_is(&first, ")");
-  if (!token_is(&l, ":")) {
+  if (!token_is(&l, ":") || frontend_javascript_source(l.source) ||
+      !(empty || first.token.kind == TOK_NAME || token_is(&first, "{") ||
+        token_is(&first, "[") || token_is(&first, "..."))) {
     return 0;
   }
   /* The actual parameter and return type grammar is checked by the parser.
      Members of an object type in the return type end with semicolons. */
   unsigned nested = 0;
-  int type_start = 1;
+  int type_start = 1, extends = 0;
+  /* The rest of a conditional is no type. What is wrong is reported when it is
+   * read for good. */
+  Arena *arena = l.source->arena;
+  struct SourceDiagnostic *reported = arena->diagnostics;
   lex_next(&l);
   while (l.token.kind != TOK_END) {
+    if (token_is(&l, "`")) {
+      template_ahead(&l, 1);
+      type_start = 0;
+      continue;
+    }
+    extends |= !nested && token_is(&l, "extends");
+    if (token_is(&l, "/") || token_is(&l, "/=") ||
+        (!nested && !extends && token_is(&l, "?"))) {
+      arena->diagnostics = reported;
+      return 0;
+    }
     /* Where a type starts, "<" can only open a generic function type. Else the
        colon belongs to a conditional and JSX follows, whose text is no code. */
     if (type_start && token_is(&l, "<") && !generic_type_ahead(l)) {
+      arena->diagnostics = reported;
       return 0;
     }
     type_start = token_is(&l, "(") || token_is(&l, "[") || token_is(&l, "|") ||
@@ -791,6 +843,11 @@ static int arrow_ahead(Lexer from) {
       nested--;
     }
     lex_next(&l);
+  }
+  arena->diagnostics = reported;
+  if (branch && token_is(&l, "=>")) {
+    lex_next(&l);
+    return branch_ends(l);
   }
   return empty || token_is(&l, "=>");
 }
@@ -843,6 +900,9 @@ static Node *arrow(Parser *p, int single, int is_async) {
    * property name recorded in name_start for object literal members. */
   if (token_is(l, "(")) {
     n->text_length = l->token.start;
+  }
+  if (n->start == p->branch_start) {
+    p->branch_start = l->token.start; /* Its expression ends the branch too. */
   }
   n->a = function_body(p, n, 0, !token_is(l, "{"));
   return n;
@@ -1534,7 +1594,8 @@ static Node *primary(Parser *p) {
                      "TS1260: Keywords cannot contain escape characters.");
       }
       token_expect(l, "target");
-      if (!p->constructor && p->home && frontend_javascript_source(l->source)) {
+      if (!p->constructor && (p->home || p->unconstructed) &&
+          frontend_javascript_source(l->source)) {
         n->kind = N_UNDEFINED;
         return n;
       }
@@ -1634,7 +1695,7 @@ static Node *primary(Parser *p) {
       is_arrow = !after.token.line_break_before && token_is(&after, "=>");
       single = 1;
     } else if (!look.token.line_break_before && token_is(&look, "(")) {
-      is_arrow = arrow_ahead(look);
+      is_arrow = arrow_ahead(look, p->branch_start == l->token.start);
     } else if (token_is(&look, "<") && !look.token.line_break_before) {
       is_arrow = generic_ahead(look, 1);
     }
@@ -1672,7 +1733,7 @@ static Node *primary(Parser *p) {
     return template(p, NULL);
   }
   if (token_is(l, "(")) {
-    if (arrow_ahead(p->lex)) {
+    if (arrow_ahead(p->lex, p->branch_start == l->token.start)) {
       if (p->static_block && !frontend_javascript_source(l->source)) {
         Lexer look = *l;
         lex_next(&look);
@@ -2575,7 +2636,7 @@ static int generic_ahead(Lexer l, int mode) {
           return 0; /* `a < (b >> (c))` compares with a shifted number. */
         }
         lex_next(&l);
-        return arrow ? depth == 0 && arrow_ahead(l)
+        return arrow ? depth == 0 && arrow_ahead(l, 0)
                      : mode < 0 || token_is(&l, "(") || token_is(&l, "`") ||
                            token_is(&l, ".");
       }
@@ -3063,6 +3124,7 @@ Node *parse_expression(Parser *p, int minimum) {
       Node *conditional = source_node(l->source, N_CONDITIONAL, start);
       conditional->name_start = expression_start;
       conditional->a = left;
+      p->branch_start = l->token.start;
       conditional->b = parse_expression(p, 2);
       token_expect(l, ":");
       conditional->c = parse_expression(p, 2);

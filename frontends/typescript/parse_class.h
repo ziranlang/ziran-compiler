@@ -2693,9 +2693,12 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         overloads = last_overload = NULL;
       }
       Node *outer = p->constructor;
+      int outer_unconstructed = p->unconstructed;
+      p->unconstructed = !is_constructor;
       p->constructor = is_constructor ? factory : NULL;
       method->a = function_body(p, method, generator, 0);
       p->constructor = outer;
+      p->unconstructed = outer_unconstructed;
       if (accessor && !strcmp(accessor, "get") &&
           !frontend_javascript_source(l->source)) {
         method->flags |= F_GETTER;

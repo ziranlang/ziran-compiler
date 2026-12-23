@@ -948,7 +948,7 @@ static int gen_for_of(Generator *g, Node *n, int next, GeneratorFlow flow) {
   inner.labels = gen_label(g, n->text, inner.exit, loop,
                            gen_exit_labels(g, &way, n->d, flow.labels));
   int body = gen_statement(g, n->d, loop, inner);
-  n->a->items->b = sync ? gen_name(g, record) : gen_get(g, record, "value");
+  gen_last(n->a->items)->b = sync ? gen_name(g, record) : gen_get(g, record, "value");
   body = gen_statement(g, n->a, body, inner);
   Node *step =
       gen_assign(g, record, gen_call_this(g, advance, gen_name(g, iterator), NULL));
@@ -997,7 +997,7 @@ static int gen_for_in(Generator *g, Node *n, int next, GeneratorFlow flow) {
   inner.repeat = loop;
   inner.labels = gen_label(g, n->text, next, loop, flow.labels);
   int body = gen_statement(g, n->d, loop, inner);
-  n->a->items->b = gen_name(g, name);
+  gen_last(n->a->items)->b = gen_name(g, name);
   body = gen_statement(g, n->a, body, inner);
 
   Node *step = gen_node(g, N_IF, NULL);
@@ -1087,6 +1087,8 @@ static int gen_switch_leaves(const Node *n) {
   return 0;
 }
 
+#include "parse_generator_scopes.h"
+
 /* The clauses run into each other, so they are built backwards like a sequence. The
  * tests come first, in their order, and the default clause applies when none matches.
  */
@@ -1142,6 +1144,10 @@ static int gen_switch(Generator *g, Node *n, int next, GeneratorFlow flow) {
 static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
   if (!n) {
     return next;
+  }
+  if (gen_whole(n)) {
+    n->next = gen_jump(g, next);
+    return gen_state(g, n, flow.handler);
   }
   switch (n->kind) {
   case N_BLOCK:
@@ -1418,6 +1424,9 @@ static void generator_body(Node *fn) {
   g.body = gen_block(&g, NULL);
   g.dispatch = gen_block(&g, NULL);
   GeneratorFlow root = {0};
+  if (!(extension && !strcmp(extension, ".py"))) {
+    gen_name_scopes(&g, fn);
+  }
   int end = gen_state(&g, gen_record(&g, NULL, 0), 0);
   int first = gen_statement(&g, fn->a, end, root);
   int begin = gen_resume(&g, first, root);
