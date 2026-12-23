@@ -927,6 +927,7 @@ void driver_native(Driver *d, const char *target, const char *output,
                                                "src/platform/gpu/scene.c",
                                                "src/platform/gpu/pace.c",
                                                "src/platform/gpu/renderer.c",
+                                               "src/platform/gpu/raster.c",
                                                "src/platform/gpu/three_snapshot.c",
                                                "src/runtime/threading.c",
                                                NULL};
