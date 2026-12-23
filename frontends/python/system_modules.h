@@ -1,0 +1,384 @@
+/* The members of Python's operator and sys modules, one by one, so a program links
+ * only those it names. A sys member is a function that gives the value. */
+{"$operator_abs", "function $operator_abs(...x) {\n"
+                  "  return $abs($bind(x, ['a'], 1, 1, [], false, false)[0]);\n"
+                  "}\n"},
+    {"$operator_add", "function $operator_add(...x) {\n"
+                      "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                      "  return $opAdd(a, b);\n"
+                      "}\n"},
+    {"$operator_and_",
+     "function $operator_and_(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $opAnd(a, b);\n"
+     "}\n"},
+    {"$operator_attrgetter",
+     "function $operator_attrgetter(...names) {\n"
+     "  if (!names.length) throw $TypeError('attrgetter expected 1 argument, got 0');\n"
+     "  for (const name of names)\n"
+     "    if (typeof name !== 'string') throw $TypeError('attribute name must be a "
+     "string');\n"
+     "  return x => {\n"
+     "    const all = names.map(name =>\n"
+     "      name.split('.').reduce((value, part) => $py_getattr(value, part), x));\n"
+     "    return all.length === 1 ? all[0] : $tuple(all);\n"
+     "  };\n"
+     "}\n"},
+    {"$operator_call", "function $operator_call(f, ...x) {\n"
+                       "  return f(...x);\n"
+                       "}\n"},
+    {"$operator_concat",
+     "function $operator_concat(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  if ($numericValue(a) || a === null)\n"
+     "    throw $TypeError(\"'\" + $typeName(a) + \"' object can't be "
+     "concatenated\");\n"
+     "  return $opAdd(a, b);\n"
+     "}\n"},
+    {"$operator_contains",
+     "function $operator_contains(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $compare('in', b, a);\n"
+     "}\n"},
+    {"$operator_countOf",
+     "function $operator_countOf(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  let count = 0;\n"
+     "  for (const item of $iter(a)) if (item === b || $compare('==', item, b)) "
+     "count++;\n"
+     "  return count;\n"
+     "}\n"},
+    {"$operator_delitem",
+     "function $operator_delitem(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  $remove(a, b);\n"
+     "  return null;\n"
+     "}\n"},
+    {"$operator_eq", "function $operator_eq(...x) {\n"
+                     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                     "  return $rich('==', a, b);\n"
+                     "}\n"},
+    {"$operator_floordiv",
+     "function $operator_floordiv(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $opFloor(a, b);\n"
+     "}\n"},
+    {"$operator_ge", "function $operator_ge(...x) {\n"
+                     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                     "  return $rich('>=', a, b);\n"
+                     "}\n"},
+    {"$operator_getitem",
+     "function $operator_getitem(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $get(a, b);\n"
+     "}\n"},
+    {"$operator_gt", "function $operator_gt(...x) {\n"
+                     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                     "  return $rich('>', a, b);\n"
+                     "}\n"},
+    {"$operator_iadd",
+     "function $operator_iadd(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('+', a, b);\n"
+     "}\n"},
+    {"$operator_iand",
+     "function $operator_iand(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('&', a, b);\n"
+     "}\n"},
+    {"$operator_iconcat",
+     "function $operator_iconcat(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  if ($numericValue(a) || a === null)\n"
+     "    throw $TypeError(\"'\" + $typeName(a) + \"' object can't be "
+     "concatenated\");\n"
+     "  return $inplace('+', a, b);\n"
+     "}\n"},
+    {"$operator_ifloordiv",
+     "function $operator_ifloordiv(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('//', a, b);\n"
+     "}\n"},
+    {"$operator_ilshift",
+     "function $operator_ilshift(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('<<', a, b);\n"
+     "}\n"},
+    {"$operator_imatmul",
+     "function $operator_imatmul(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('@', a, b);\n"
+     "}\n"},
+    {"$operator_imod",
+     "function $operator_imod(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('%', a, b);\n"
+     "}\n"},
+    {"$operator_imul",
+     "function $operator_imul(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('*', a, b);\n"
+     "}\n"},
+    {"$operator_index",
+     "function $operator_index(...x) {\n"
+     "  return $asIndex($bind(x, ['a'], 1, 1, [], false, false)[0]);\n"
+     "}\n"},
+    {"$operator_indexOf",
+     "function $operator_indexOf(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  let at = 0;\n"
+     "  for (const item of $iter(a)) {\n"
+     "    if (item === b || $compare('==', item, b)) return at;\n"
+     "    at++;\n"
+     "  }\n"
+     "  throw $ValueError('sequence.index(x): x not in sequence');\n"
+     "}\n"},
+    {"$operator_inv",
+     "function $operator_inv(...x) {\n"
+     "  return $numberUnary('~', $bind(x, ['a'], 1, 1, [], false, false)[0]);\n"
+     "}\n"},
+    {"$operator_invert",
+     "function $operator_invert(...x) {\n"
+     "  return $numberUnary('~', $bind(x, ['a'], 1, 1, [], false, false)[0]);\n"
+     "}\n"},
+    {"$operator_ior", "function $operator_ior(...x) {\n"
+                      "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                      "  return $inplace('|', a, b);\n"
+                      "}\n"},
+    {"$operator_ipow",
+     "function $operator_ipow(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('**', a, b);\n"
+     "}\n"},
+    {"$operator_irshift",
+     "function $operator_irshift(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('>>', a, b);\n"
+     "}\n"},
+    {"$operator_is_", "function $operator_is_(...x) {\n"
+                      "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                      "  return a === b;\n"
+                      "}\n"},
+    {"$operator_is_not",
+     "function $operator_is_not(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return a !== b;\n"
+     "}\n"},
+    {"$operator_isub",
+     "function $operator_isub(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('-', a, b);\n"
+     "}\n"},
+    {"$operator_itemgetter",
+     "function $operator_itemgetter(...items) {\n"
+     "  if (!items.length) throw $TypeError('itemgetter expected 1 argument, got 0');\n"
+     "  return x => {\n"
+     "    const all = items.map(item => $get(x, item));\n"
+     "    return all.length === 1 ? all[0] : $tuple(all);\n"
+     "  };\n"
+     "}\n"},
+    {"$operator_itruediv",
+     "function $operator_itruediv(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('/', a, b);\n"
+     "}\n"},
+    {"$operator_ixor",
+     "function $operator_ixor(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $inplace('^', a, b);\n"
+     "}\n"},
+    {"$operator_le", "function $operator_le(...x) {\n"
+                     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                     "  return $rich('<=', a, b);\n"
+                     "}\n"},
+    {"$operator_length_hint",
+     "function $operator_length_hint(...x) {\n"
+     "  const [a, b] = $bind(x, ['obj', 'default'], 2, 2, [undefined, 0], false, "
+     "false);\n"
+     "  if (a != null && a.__length_hint__) return a.__length_hint__();\n"
+     "  return a != null && typeof a === 'object' && typeof a.next === 'function' ? b "
+     ":\n"
+     "    $len(a);\n"
+     "}\n"},
+    {"$operator_lshift",
+     "function $operator_lshift(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $binary('<<', a, b);\n"
+     "}\n"},
+    {"$operator_lt", "function $operator_lt(...x) {\n"
+                     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                     "  return $rich('<', a, b);\n"
+                     "}\n"},
+    {"$operator_matmul",
+     "function $operator_matmul(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $binary('@', a, b);\n"
+     "}\n"},
+    {"$operator_methodcaller", "function $operator_methodcaller(name, ...args) {\n"
+                               "  return x => $py_getattr(x, name)(...args);\n"
+                               "}\n"},
+    {"$operator_mod", "function $operator_mod(...x) {\n"
+                      "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                      "  return typeof a === 'string' || a instanceof Uint8Array ? "
+                      "$percentFormat(a, b) :\n"
+                      "    $opMod(a, b);\n"
+                      "}\n"},
+    {"$operator_mul", "function $operator_mul(...x) {\n"
+                      "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                      "  return $opMul(a, b);\n"
+                      "}\n"},
+    {"$operator_ne", "function $operator_ne(...x) {\n"
+                     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                     "  return $rich('!=', a, b);\n"
+                     "}\n"},
+    {"$operator_neg",
+     "function $operator_neg(...x) {\n"
+     "  return $numberUnary('-', $bind(x, ['a'], 1, 1, [], false, false)[0]);\n"
+     "}\n"},
+    {"$operator_not_", "function $operator_not_(...x) {\n"
+                       "  return !$bool($bind(x, ['a'], 1, 1, [], false, false)[0]);\n"
+                       "}\n"},
+    {"$operator_or_", "function $operator_or_(...x) {\n"
+                      "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                      "  return $binary('|', a, b);\n"
+                      "}\n"},
+    {"$operator_pos",
+     "function $operator_pos(...x) {\n"
+     "  return $numberUnary('+', $bind(x, ['a'], 1, 1, [], false, false)[0]);\n"
+     "}\n"},
+    {"$operator_pow", "function $operator_pow(...x) {\n"
+                      "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                      "  return $binary('**', a, b);\n"
+                      "}\n"},
+    {"$operator_rshift",
+     "function $operator_rshift(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $opShr(a, b);\n"
+     "}\n"},
+    {"$operator_setitem",
+     "function $operator_setitem(...x) {\n"
+     "  const [a, b, c] = $bind(x, ['a', 'b', 'c'], 3, 3, [], false, false);\n"
+     "  $put(a, b, c);\n"
+     "  return null;\n"
+     "}\n"},
+    {"$operator_sub", "function $operator_sub(...x) {\n"
+                      "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                      "  return $opSub(a, b);\n"
+                      "}\n"},
+    {"$operator_truediv",
+     "function $operator_truediv(...x) {\n"
+     "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+     "  return $binary('/', a, b);\n"
+     "}\n"},
+    {"$operator_truth", "function $operator_truth(...x) {\n"
+                        "  return $bool($bind(x, ['a'], 1, 1, [], false, false)[0]);\n"
+                        "}\n"},
+    {"$operator_xor", "function $operator_xor(...x) {\n"
+                      "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
+                      "  return $opXor(a, b);\n"
+                      "}\n"},
+    {"$sys_byteorder", "function $sys_byteorder() {\n"
+                       "  return 'little';\n"
+                       "}\n"},
+    {"$sys_exc_info",
+     "function $sys_exc_info() {\n"
+     "  return () => {\n"
+     "    const error = $errors.handled ?? null;\n"
+     "    return $tuple(error === null ? [null, null, null] :\n"
+     "      [$pythonType(error), error, error.__traceback__ ?? null]);\n"
+     "  };\n"
+     "}\n"},
+    {"$sys_exception",
+     "function $sys_exception() {\n"
+     "  return (...args) => {\n"
+     "    if (args.length) throw $TypeError('sys.exception() takes no arguments');\n"
+     "    return $errors.handled ?? null;\n"
+     "  };\n"
+     "}\n"},
+    {"$sys_exit",
+     "function $sys_exit() {\n"
+     "  return (...args) => {\n"
+     "    if (args.length > 1 || args[0]?.$keywords)\n"
+     "      throw $TypeError('sys.exit() takes at most one positional argument');\n"
+     "    const code = args[0];\n"
+     "    throw $chain(code == null ? $errors.types.SystemExit() :\n"
+     "      code.$tuple ? $errors.types.SystemExit(...code) : "
+     "$errors.types.SystemExit(code),\n"
+     "      true);\n"
+     "  };\n"
+     "}\n"},
+    {"$sys_float_info",
+     "function $sys_float_info() {\n"
+     "  return $sysFields('sys.float_info', {\n"
+     "    max: 1.7976931348623157e308, max_exp: 1024, max_10_exp: 308,\n"
+     "    min: 2.2250738585072014e-308, min_exp: -1021, min_10_exp: -307, dig: 15,\n"
+     "    mant_dig: 53, epsilon: 2.220446049250313e-16, radix: 2, rounds: 1});\n"
+     "}\n"},
+    {"$sys_getrecursionlimit", "function $sys_getrecursionlimit() {\n"
+                               "  return () => 1000;\n"
+                               "}\n"},
+    {"$sys_intern", "function $sys_intern() {\n"
+                    "  return text => text;\n"
+                    "}\n"},
+    {"$sys_maxsize", "function $sys_maxsize() {\n"
+                     "  return 9223372036854775807n;\n"
+                     "}\n"},
+    {"$sys_maxunicode", "function $sys_maxunicode() {\n"
+                        "  return 1114111;\n"
+                        "}\n"},
+    {"$sys_setrecursionlimit", "function $sys_setrecursionlimit() {\n"
+                               "  return () => null;\n"
+                               "}\n"},
+    {"$sys_stderr",
+     "function $sys_stderr() {\n"
+     "  return $standardStream('<stderr>', text => $system.write_error(text));\n"
+     "}\n"},
+    {"$sys_stdout",
+     "function $sys_stdout() {\n"
+     "  if ($sys_stdout.$stream === undefined)\n"
+     "    $sys_stdout.$stream = $standardStream('<stdout>', text => "
+     "$system.write_output(text));\n"
+     "  return $print.$redirect ?? $sys_stdout.$stream;\n"
+     "}\n"
+     "$sys_stdout.set = stream => {\n"
+     "  $print.$redirect = stream === $sys_stdout.$stream ? undefined : stream;\n"
+     "};\n"},
+    {"$sys_version_info",
+     "function $sys_version_info() {\n"
+     "  return $sysFields('sys.version_info',\n"
+     "    {major: 3, minor: 13, micro: 5, releaselevel: 'final', serial: 0});\n"
+     "}\n"},
+    {"$sysFields",
+     "function $sysFields(name, fields) {\n"
+     "  const values = $tuple(Object.values(fields));\n"
+     "  for (const key of Object.keys(fields)) values[key] = fields[key];\n"
+     "  values.__repr__ = () => name + '(' +\n"
+     "    Object.keys(fields).map(key => key + '=' + $repr(fields[key])).join(', ') + "
+     "')';\n"
+     "  return values;\n"
+     "}\n"},
+    {"$standardStream",
+     "function $standardStream(name, write) {\n"
+     "  const put = text => {\n"
+     "    if (typeof text !== 'string')\n"
+     "      throw $TypeError('write() argument must be str, not ' + $typeName(text));\n"
+     "    write(text);\n"
+     "    return $stringAPI.scalarLength(text);\n"
+     "  };\n"
+     "  return {\n"
+     "    $type: $textStream, name, encoding: 'utf-8', errors: 'strict', closed: "
+     "false,\n"
+     "    write: put,\n"
+     "    writelines: lines => {\n"
+     "      for (const line of $iter(lines)) put(line);\n"
+     "      return null;\n"
+     "    },\n"
+     "    flush: () => null,\n"
+     "    isatty: () => false,\n"
+     "    writable: () => true,\n"
+     "    readable: () => false\n"
+     "  };\n"
+     "}\n"
+     "function $textStream() { throw $TypeError('cannot create a standard stream'); }\n"
+     "$textStream.__name__ = 'TextIOWrapper';\n"
+     "$textStream.__module__ = '_io';\n"},

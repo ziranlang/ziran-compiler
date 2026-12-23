@@ -6,6 +6,9 @@
 static const char text_method_source[] =
     "// The methods of str that need Unicode data. ASCII texts take the shorter way.\n"
     "function $textMethod(x, name, ...args) {\n"
+    "  if (x?.$value !== undefined && x[name] === undefined) x = x.$value;\n"
+    "  if ($when('extended', $extended) !== undefined) args = "
+    "args.map($when('extended', $plain));\n"
     "  if (typeof x !== 'string') {\n"
     "    if (x && x.$tkInvoke && x[name] === undefined) return x.$tkInvoke(name, "
     "...args);\n"
@@ -310,6 +313,7 @@ static const char type_method_source[] =
 
 static const char number_method_source[] =
     "function $numberMethod(x, name, ...args) {\n"
+    "  if (x?.$value !== undefined && x[name] === undefined) x = x.$value;\n"
     "  const kind = $builtinKind(x);\n"
     "  if (kind !== 'int' && kind !== 'float' || !$builtinMethod(x, name)) {\n"
     "    if (x && x.$tkInvoke && x[name] === undefined) return x.$tkInvoke(name, "

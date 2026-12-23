@@ -25,8 +25,8 @@ typedef struct Binding {
 
 typedef struct ScopePy {
   Binding *bindings;
-  const char *class_name;
-  Tree *definition; /* The function of a plain view. */
+  const char *class_name; /* The members of the class whose body this is. */
+  Tree *definition;       /* The function of a plain view. */
   struct ScopePy *parent;
 } ScopePy;
 
@@ -68,11 +68,20 @@ typedef struct Python {
   /* The module imports or names a way to run code that could redirect
      standard output or rebind print. */
   int redirects;
+  /* The attributes and imported names of the source, each between spaces. The members
+   * of operator and sys are linked by name, or all when a module is used as a value. */
+  struct Python *members;
+  Binding *member_modules;
+  int all_members;
   /* A % whose left side may be a str. */
   int uses_percent;
   /* Text constants that name a method, for getattr. */
   int names_text, names_format, names_number;
-  Tree *derived_method;
+  /* One more than the number of the class around the function being written, and
+     whether the program reads what Python works out for an object: its class, its
+     fields or its text. */
+  size_t class_id;
+  int names_special, names_member, names_getattribute, names_enums;
   /* The program asks for the names of functions. OUTER_NAME precedes those made here.
    */
   int uses_names;
@@ -770,7 +779,24 @@ static const char *const *library_exports(const char *module) {
                                               "algorithms_available",
                                               "file_digest",
                                               NULL};
-  static const char *const sys_names[] = {"exception", "exit", NULL};
+  static const char *const sys_names[] = {"byteorder",    "exc_info",
+                                          "exception",    "exit",
+                                          "float_info",   "getrecursionlimit",
+                                          "intern",       "maxsize",
+                                          "maxunicode",   "setrecursionlimit",
+                                          "stderr",       "stdout",
+                                          "version_info", NULL};
+  static const char *const operator_names[] = {
+      "abs",         "add",     "and_",       "attrgetter", "call",         "concat",
+      "contains",    "countOf", "delitem",    "eq",         "floordiv",     "ge",
+      "getitem",     "gt",      "iadd",       "iand",       "iconcat",      "ifloordiv",
+      "ilshift",     "imatmul", "imod",       "imul",       "index",        "indexOf",
+      "inv",         "invert",  "ior",        "ipow",       "irshift",      "is_",
+      "is_not",      "isub",    "itemgetter", "itruediv",   "ixor",         "le",
+      "length_hint", "lshift",  "lt",         "matmul",     "methodcaller", "mod",
+      "mul",         "ne",      "neg",        "not_",       "or_",          "pos",
+      "pow",         "rshift",  "setitem",    "sub",        "truediv",      "truth",
+      "xor",         NULL};
   static const char *const sha3_names[] = {
       "sha3_224", "sha3_256", "sha3_384", "sha3_512", "shake_128", "shake_256", NULL};
   static const char *const blake2_names[] = {"blake2b",
@@ -1073,6 +1099,9 @@ static const char *const *library_exports(const char *module) {
   if (!strcmp(module, "sys")) {
     return sys_names;
   }
+  if (!strcmp(module, "operator") || !strcmp(module, "_operator")) {
+    return operator_names;
+  }
   if (!strcmp(module, "secrets")) {
     return secrets_names;
   }
@@ -1274,7 +1303,36 @@ static int listed(const char *names, const char *name) {
   return 0;
 }
 
+/* operator and sys are made of single members. */
+static int by_member(const char *module) {
+  return listed(" operator _operator sys ", module);
+}
+
+static void collect_members(Python *p, Tree *n) {
+  if (is(n, "Attribute")) {
+    emit(p->members, "%s ", text(n, "attr"));
+  } else if (is(n, "Import") || is(n, "ImportFrom")) {
+    for (Tree *a = field(n, "names"); a; a = more(a)) {
+      const char *name = text(a, "name");
+      if (is(n, "ImportFrom")) {
+        emit(p->members, "%s ", name);
+        p->all_members |= !strcmp(name, "*") && by_member(text(n, "module"));
+      } else if (by_member(name)) {
+        Binding *b = source_alloc(p->arena, sizeof *b);
+        b->name = field(a, "asname") ? text(a, "asname") : name;
+        b->next = p->member_modules;
+        p->member_modules = b;
+      }
+    }
+  } else if (is(n, "Name")) {
+    for (Binding *b = p->member_modules; b; b = b->next) {
+      p->all_members |= !strcmp(b->name, text(n, "id"));
+    }
+  }
+}
+
 static void collect_globals(Python *p, Tree *n) {
+  collect_members(p, n);
   if (is(n, "Constant") && is(field(n, "value"), "str")) {
     const char *quoted = field(n, "value")->text;
     size_t length = strlen(quoted);
@@ -1296,6 +1354,40 @@ static void collect_globals(Python *p, Tree *n) {
   }
   if (is(n, "Attribute") && listed(" __name__ __qualname__ ", text(n, "attr"))) {
     p->uses_names = 1;
+  }
+  const char *read = is(n, "Attribute") ? text(n, "attr") : "";
+  char quoted_name[32] = "";
+  if (is(n, "Constant") && is(field(n, "value"), "str") &&
+      strlen(field(n, "value")->text) < sizeof quoted_name) {
+    const char *value = field(n, "value")->text;
+    snprintf(quoted_name, sizeof quoted_name, "%.*s", (int)strlen(value) - 2,
+             value + 1);
+    read = quoted_name;
+  }
+  if (*read && !strchr(read, ' ')) {
+    p->names_special |= listed(" __class__ __dict__ __doc__ __mro__ mro __bases__ "
+                               "__type_params__ __annotations__ ",
+                               read);
+    p->names_member |= listed(" __repr__ __str__ __eq__ __ne__ __hash__ __setattr__ "
+                              "__delattr__ __getattribute__ __format__ __init__ "
+                              "__subclasshook__ __init_subclass__ ",
+                              read) &&
+                       strcmp(read, "__init__");
+  }
+  if (is(n, "Name") && !strcmp(text(n, "id"), "vars")) {
+    p->names_special = 1;
+  }
+  if (is(n, "alias")) {
+    read = text(n, "name");
+  }
+  p->names_enums |= !strcmp(read, "IntEnum")               ? 1
+                    : !strcmp(read, "StrEnum")             ? 2
+                    : !strcmp(read, "Flag")                ? 4
+                    : !strcmp(read, "IntFlag")             ? 5
+                    : is(n, "alias") && !strcmp(read, "*") ? 7
+                                                           : 0;
+  if (function(n) && !strcmp(text(n, "name"), "__getattribute__")) {
+    p->names_getattribute = 1;
   }
   if (is(n, "Constant") && is(field(n, "value"), "str") &&
       (!strcmp(field(n, "value")->text, "\"__name__\"") ||
@@ -1341,6 +1433,10 @@ static void collect_globals(Python *p, Tree *n) {
     }
   }
   for (Tree *child = n->child; child; child = child->next) {
+    /* `module.member` names the member, not the module as a value. */
+    if (is(n, "Attribute") && is(child, "Name") && !strcmp(child->field, "value")) {
+      continue;
+    }
     collect_globals(p, child);
   }
 }
@@ -1366,6 +1462,18 @@ static void plain_loop_statement(Python *p, Tree *n);
 static int plain_marked(const Python *p, const Tree *n);
 static int plain_expression(Python *p, Tree *n);
 static void define(Python *, Tree *, int);
+static void class_def(Python *, Tree *, const char *);
+
+/* The variable of NAME where a statement stores it: a member in the body of a class. */
+static const char *slot(Python *p, const char *name) {
+  const char *members = p->scope->class_name;
+  Binding *b = members ? lookup(p->scope, name) : NULL;
+  int member = b && !b->outer;
+  size_t size = strlen(name) + 32;
+  char *result = source_alloc(p->arena, size);
+  snprintf(result, size, "%s%s", member ? members : "$v_", name);
+  return result;
+}
 
 static int name_bound(Python *p, const char *id) {
   for (ScopePy *s = p->scope; s; s = s->parent) {
@@ -1499,10 +1607,47 @@ static int plain_builtin(Python *p, const char *id) {
              id);
 }
 
+/* Whether NAME means something outside the class body that binds it too. */
+static int known_name(Python *p, const char *id) {
+  if (name_bound(p, id) || listed(" object type iter __name__ ", id)) {
+    return 1;
+  }
+  for (size_t i = 0; i < sizeof exceptions / sizeof *exceptions; i++) {
+    if (!strcmp(id, exceptions[i])) {
+      return 1;
+    }
+  }
+  for (size_t i = 0; i < sizeof builtins / sizeof *builtins; i++) {
+    if (!strcmp(id, builtins[i])) {
+      return 1;
+    }
+  }
+  for (size_t i = 0; i < sizeof extra_builtins / sizeof *extra_builtins; i++) {
+    if (!strcmp(id, extra_builtins[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void name_ref(Python *p, Tree *n) {
   const char *id = text(n, "id");
-  if (p->scope->class_name && lookup(p->scope, id)) {
-    emit(p, "%s.$members.%s.value", p->scope->class_name, id);
+  Binding *member = p->scope->class_name ? lookup(p->scope, id) : NULL;
+  if (member && !member->outer) {
+    ScopePy *scope = p->scope;
+    const char *name = slot(p, id);
+    p->scope = scope->parent;
+    int known = known_name(p, id);
+    emit(p, known ? "(%s!==undefined?%s:" : "%s", name, name);
+    if (known) {
+      name_ref(p, n);
+      emit(p, ")");
+    }
+    p->scope = scope;
+    return;
+  }
+  if (p->class_id && !strcmp(id, "__class__")) {
+    emit(p, "$cls%zu", p->class_id - 1);
     return;
   }
   if (name_bound(p, id)) {
@@ -1561,7 +1706,7 @@ static void list(Python *p, Tree *n) {
 
 static void target(Python *p, Tree *n) {
   if (is(n, "Name")) {
-    emit(p, "$v_%s", text(n, "id"));
+    emit(p, "%s", slot(p, text(n, "id")));
   } else if (is(n, "Attribute")) {
     expr(p, field(n, "value"));
     emit(p, ".%s", text(n, "attr"));
@@ -1848,6 +1993,15 @@ static const char *method_helper(const char *name) {
 
 static const char *method_receivers(const char *name);
 
+/* dict.get(d, k) and the like go through the methods of the value itself. */
+static int type_method_known(Python *p, Tree *n) {
+  char names[96];
+  const char *types = method_receivers(text(n, "attr"));
+  snprintf(names, sizeof names, " %s ", types ? types : "");
+  return name_bound(p, text(field(n, "value"), "id")) ||
+         listed(names, text(field(n, "value"), "id"));
+}
+
 /* A method read from a builtin type: str.strip, int.from_bytes. */
 static int type_method(Python *p, Tree *n) {
   static const char *const functions[][3] = {
@@ -1878,6 +2032,54 @@ static int type_method(Python *p, Tree *n) {
   }
   emit(p, "$typeMethod('%s','%s',%s)", type, name, method_helper(name));
   return 1;
+}
+
+/* A built-in type that a class extends has to be prepared for it. */
+static void class_base(Python *p, Tree *n) {
+  static const char *const types[] = {"dict", "list",  "tuple", "str",       "bytes",
+                                      "int",  "float", "set",   "frozenset", "type"};
+  Tree *value = is(n, "Subscript") ? field(n, "value") : n;
+  const char *id = is(value, "Name") ? text(value, "id") : "";
+  for (size_t i = 0; i < sizeof types / sizeof *types; i++) {
+    if (!strcmp(id, types[i]) && !name_bound(p, id)) {
+      emit(p, value == n ? "$%sClass" : "($%sClass,", id);
+      if (value != n) {
+        expr(p, n);
+        emit(p, ")");
+      }
+      return;
+    }
+  }
+  expr(p, n);
+}
+
+/* super() or super(C, self), as far as the comma before the name that is read. */
+static int super_call(Python *p, Tree *n, const char *helper) {
+  Tree *fn = field(n, "func"), *args = field(n, "args");
+  if (!is(n, "Call") || !is(fn, "Name") || strcmp(text(fn, "id"), "super") ||
+      name_bound(p, "super") || field(n, "keywords") || (!args && !p->class_id) ||
+      (args && (!more(args) || more(more(args))))) {
+    return 0;
+  }
+  emit(p, "%s(", helper);
+  if (args) {
+    list(p, args);
+  } else {
+    emit(p, "$cls%zu,$me%zu", p->class_id - 1, p->class_id - 1);
+  }
+  return 1;
+}
+
+/* The function reads super() or __class__, itself or in a function inside it. */
+static int uses_super(Tree *n) {
+  for (; n; n = n->next) {
+    if ((is(n, "Call") && is(field(n, "func"), "Name") && !field(n, "args") &&
+         !strcmp(text(field(n, "func"), "id"), "super")) ||
+        (!is(n, "ClassDef") && uses_super(n->child))) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 static void call(Python *p, Tree *n) {
@@ -1918,9 +2120,56 @@ static void call(Python *p, Tree *n) {
       }
     }
   }
-  if (p->derived_method && is(fn, "Name") && !strcmp(text(fn, "id"), "super") &&
-      !field(n, "args") && !field(n, "keywords") && !name_bound(p, "super")) {
-    emit(p, "$super");
+  if (super_call(p, n, "$superObject")) {
+    emit(p, ")");
+    return;
+  }
+  if (is(fn, "Attribute") && super_call(p, field(fn, "value"), "$superGet")) {
+    emit(p, ",'%s')(", text(fn, "attr"));
+    arguments(p, n, 0);
+    emit(p, ")");
+    return;
+  }
+  if (is(fn, "Name") && !strcmp(text(fn, "id"), "type") && !name_bound(p, "type") &&
+      (more(arg) || is(arg, "Starred"))) {
+    emit(p, "$typeOf(");
+    if (more(arg) && is(more(arg), "Tuple") && !more(more(more(arg)))) {
+      expr(p, arg);
+      emit(p, ",$tuple([");
+      for (Tree *base = field(more(arg), "elts"); base; base = more(base)) {
+        class_base(p, base);
+        emit(p, ",");
+      }
+      emit(p, "]),");
+      expr(p, more(more(arg)));
+      Tree *kw = field(n, "keywords");
+      if (kw) {
+        emit(p, ",{$keywords:{");
+        for (; kw; kw = more(kw)) {
+          emit(p, "%s:", text(kw, "arg"));
+          expr(p, field(kw, "value"));
+          emit(p, ",");
+        }
+        emit(p, "}}");
+      }
+    } else {
+      arguments(p, n, 0);
+    }
+    emit(p, ")");
+    return;
+  }
+  if (is(fn, "Name") && field(n, "keywords") && listed(" max min ", text(fn, "id")) &&
+      !name_bound(p, text(fn, "id"))) {
+    emit(p, "$extreme('%s',", text(fn, "id"));
+    arguments(p, n, 0);
+    emit(p, ")");
+    return;
+  }
+  if (is(fn, "Name") && !strcmp(text(fn, "id"), "vars") && arg && !more(arg) &&
+      !name_bound(p, "vars")) {
+    emit(p, "$zxAttribute(");
+    expr(p, arg);
+    emit(p, ",'__dict__')");
     return;
   }
   int run = run_call(p, n), boxed = async_function_call(p, n);
@@ -2343,7 +2592,18 @@ static void expr(Python *p, Tree *n) {
     /* A saved C callback can reach this scope through a parameter, even when
        the calling module is the only one that imports its provider. */
     const char *attr = text(n, "attr"), *types = method_receivers(attr);
-    if (type_method(p, n)) {
+    if (super_call(p, value, "$superGet")) {
+      emit(p, ",'%s')", attr);
+    } else if (is(value, "Name") &&
+               listed(" type int str float dict list tuple set ", text(value, "id")) &&
+               attr[0] == '_' && attr[1] == '_' && strcmp(attr, "__name__") &&
+               strcmp(attr, "__qualname__") && strcmp(attr, "__doc__") &&
+               strcmp(attr, "__module__") &&
+               (p->scope->class_name || !type_method_known(p, n))) {
+      emit(p, "$zxAttribute(");
+      class_base(p, value);
+      emit(p, ",'%s')", attr);
+    } else if (type_method(p, n)) {
     } else if (builtin_name(p, value, attr)) {
       emit(p, "'%s'", builtin_name(p, value, attr));
     } else if (!p->uses_tk && listed(" real imag numerator denominator ", attr)) {
@@ -2508,7 +2768,8 @@ static int method_binding(Python *p, Tree *n) {
       return CLASS_METHOD;
     }
   }
-  if (is(dec, "Attribute") && !strcmp(text(dec, "attr"), "setter") &&
+  if (is(dec, "Attribute") && !more(dec) &&
+      listed(" getter setter deleter ", text(dec, "attr")) &&
       is(field(dec, "value"), "Name") &&
       !strcmp(text(field(dec, "value"), "id"), text(n, "name"))) {
     return PROPERTY_SET;
@@ -2720,6 +2981,23 @@ static const char *qualified(Python *p, const char *name, const char *end) {
   return result;
 }
 
+/* The text at the start of a function or class, which only __doc__ reads. */
+static Tree *documentation(Python *p, Tree *n) {
+  Tree *body = field(n, "body"), *value = field(body, "value");
+  return p->names_special && is(body, "Expr") && is(value, "Constant") &&
+                 is(field(value, "value"), "str")
+             ? value
+             : NULL;
+}
+
+static void function_text(Python *p, Tree *n) {
+  if (documentation(p, n)) {
+    emit(p, "$fn.__doc__=");
+    expr(p, documentation(p, n));
+    emit(p, ";");
+  }
+}
+
 static void define(Python *p, Tree *n, int method) {
   if (p->plain_view) {
     define_plain(p, n);
@@ -2745,10 +3023,13 @@ static void define(Python *p, Tree *n, int method) {
   const char *own_name = lambda ? "<lambda>" : text(n, "name");
   const char *outer_name = p->outer_name;
   if (p->uses_names) {
-    emit(p, "(($fn)=>{$fn.$pythonFunction=true;return $named($fn,'%s','%s');})(",
-         own_name, qualified(p, own_name, ""));
+    emit(p, "(($fn)=>{$fn.$pythonFunction=true;");
+    function_text(p, n);
+    emit(p, "return $named($fn,'%s','%s');})(", own_name, qualified(p, own_name, ""));
   } else {
-    emit(p, "(($fn)=>{$fn.$pythonFunction=true;return $fn;})(");
+    emit(p, "(($fn)=>{$fn.$pythonFunction=true;");
+    function_text(p, n);
+    emit(p, "return $fn;})(");
   }
   Tree *params = field(n, "type_params");
   ScopePy parameters = {0};
@@ -2777,9 +3058,13 @@ static void define(Python *p, Tree *n, int method) {
   if (async && !generator) {
     emit(p, "return $awaiting.coroutine(async()=>{");
   }
-  if (p->derived_method &&
-      (method == INSTANCE_METHOD || method == PROPERTY_GET || method == PROPERTY_SET)) {
-    emit(p, "const $super=$args[0].$super%zu;", p->derived_method->offset);
+  size_t class_id = p->class_id;
+  if (p->scope->class_name) {
+    /* The members' name ends in the number of the class: $ns12. */
+    p->class_id = strtoul(p->scope->class_name + 3, NULL, 10) + 1;
+    if (uses_super(body)) {
+      emit(p, "const $me%zu=$args[0];", p->class_id - 1);
+    }
   }
   emit(p, "const $values=$bind($args,[");
   for (int j = 0; j < 3; j++) {
@@ -2823,6 +3108,7 @@ static void define(Python *p, Tree *n, int method) {
     }
   }
   p->boxed = outer_box;
+  p->class_id = class_id;
   p->outer_name = outer_name;
   if (async && !generator) {
     emit(p, "});");
@@ -2997,239 +3283,132 @@ static void loop_statement(Python *p, Tree *n, unsigned id) {
   }
 }
 
-/* The class N becomes the value of VARIABLE. BODY is the scope of the class that
- * encloses it, or NULL: decorators and the base see the names of that class, but
- * methods don't. */
-static void class_def(Python *p, Tree *n, const char *variable, ScopePy *body) {
-  const char *name = text(n, "name");
-  ScopePy *outer_scope = p->scope;
-  p->scope = body ? body : outer_scope;
-  Tree *base = field(n, "bases");
-  Tree *option = field(n, "keywords");
+/* A function in the body of a class. The built-in decorators need no call. */
+static void class_function(Python *p, Tree *n) {
+  int binding = method_binding(p, n);
   Tree *decorators = field(n, "decorator_list");
-  if (more(base) || more(option) ||
-      (option && strcmp(text(option, "arg"), "metaclass"))) {
-    unsupported(p, n, "class options");
+  int wrapped = binding == INSTANCE_METHOD && decorators;
+  if (binding == PROPERTY_SET) {
+    emit(p, "%s.%s(", slot(p, text(n, "name")), text(decorators, "attr"));
+  } else if (binding != INSTANCE_METHOD) {
+    emit(p, binding == PROPERTY_GET    ? "$prop("
+            : binding == STATIC_METHOD ? "$describe('static',"
+                                       : "$describe('class',");
+  } else if (wrapped) {
+    emit(p, "$decorated(");
   }
-  /* Evaluate decorator expressions in source order. Apply them inside out
-   * after the metaclass has seen the complete class namespace. The setup
-   * closure retains the actual class even if a decorator replaces its name. */
+  define(p, n, binding);
+  emit(p, binding == PROPERTY_GET                 ? ",null,null)"
+          : binding != INSTANCE_METHOD || wrapped ? ")"
+                                                  : "");
+}
+
+static int annotated_members(Tree *n) {
+  for (; n; n = n->next) {
+    if (is(n, "AnnAssign") ||
+        (!function(n) && !is(n, "ClassDef") && annotated_members(n->child))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* The class N becomes the value of VARIABLE. Its body is a block of statements that
+ * store their names in $nsN. A class body inside a function sees the variables of the
+ * function, and methods don't see the names of the body. */
+static void class_def(Python *p, Tree *n, const char *variable) {
+  const char *name = text(n, "name");
+  Tree *bases = field(n, "bases"), *body = field(n, "body");
+  Tree *option = field(n, "keywords"), *params = field(n, "type_params");
+  /* Decorators are read first and applied last, from the inside out. */
+  Tree *decorators = field(n, "decorator_list");
   for (Tree *dec = decorators; dec; dec = more(dec)) {
     emit(p, "const $decorator%zu=", dec->offset);
     expr(p, dec);
     emit(p, ";");
   }
-  Tree *params = field(n, "type_params");
   ScopePy parameters = {0};
+  emit(p, "let $cls%zu;{", n->offset);
   if (params) {
-    emit(p, "{");
     type_parameters(p, params, &parameters);
   }
-  emit(p,
-       "const "
-       "$cls%zu=%s=function(...$args){if($cls%zu.$construct)return "
-       "$cls%zu.$construct(...$args);"
-       "if($cls%zu.$checkAbstract)$cls%zu.$"
-       "checkAbstract();const "
-       "$self={$type:$cls%zu};$cls%zu.$setup($self,$args);if($self.__init__)$self.__"
-       "init__(.."
-       ".$"
-       "args);return "
-       "$self;};%s.$setup=function($self,$initArgs){",
-       n->offset, variable, n->offset, n->offset, n->offset, n->offset, n->offset,
-       n->offset, variable);
-  if (base) {
-    emit(p, "$cls%zu.__base__.$setup($self,$initArgs);$self.$super%zu={...$self};",
-         n->offset, n->offset);
+  int generic = params != NULL, several = 0;
+  emit(p, "const $bases%zu=[", n->offset);
+  for (Tree *base = bases; base; base = more(base)) {
+    generic |= is(base, "Subscript");
+    several |= base != bases || is(base, "Starred");
+    class_base(p, base);
+    emit(p, ",");
   }
-  for (Tree *v = field(n, "body"); v; v = more(v)) {
-    if (function(v)) {
-      int binding = method_binding(p, v);
-      if (binding == PROPERTY_SET) {
-        continue;
+  emit(p, "]");
+  if (option) {
+    emit(p, ",$options%zu={", n->offset);
+    for (Tree *kw = option; kw; kw = more(kw)) {
+      if (*text(kw, "arg")) {
+        emit(p, "%s:", text(kw, "arg"));
+      } else {
+        emit(p, "...$object(");
       }
-      if (binding == PROPERTY_GET) {
-        const char *key = text(v, "name");
-        Tree *setter = NULL;
-        for (Tree *next = more(v); next; next = more(next)) {
-          if (function(next) && !strcmp(text(next, "name"), key) &&
-              method_binding(p, next) == PROPERTY_SET) {
-            setter = next;
-            break;
-          }
-        }
-        emit(p,
-             "if($self.$type.%s && "
-             "$self.$type.%s.$isProperty){Object.defineProperty($self,'%s',{"
-             "configurable:"
-             "true,get:$bindMethod($"
-             "method%zu,$self),set:",
-             key, key, key, v->offset);
-        if (setter) {
-          emit(p, "$bindMethod($method%zu,$self)", setter->offset);
-        } else {
-          emit(p, "undefined");
-        }
-        emit(p, "});}else{$self.%s=$self.$type.%s;}", key, key);
-        continue;
-      }
-      if (binding != INSTANCE_METHOD) {
-        emit(p, "$self.%s=$self.$type.%s;", text(v, "name"), text(v, "name"));
-        continue;
-      }
-      emit(p, "$bindClassMember($cls%zu.$members.%s,$self,'%s');", n->offset,
-           text(v, "name"), text(v, "name"));
-    } else if (is(v, "AnnAssign") && is(field(v, "target"), "Name")) {
-      if (field(v, "value")) {
-        const char *key = text(field(v, "target"), "id");
-        emit(p, "$bindClassMember($cls%zu.$members.%s,$self,'%s',true);", n->offset,
-             key, key);
-      }
-    } else if (is(v, "Assign") && is(field(v, "targets"), "Name") &&
-               !more(field(v, "targets"))) {
-      const char *key = text(field(v, "targets"), "id");
-      emit(p, "$bindClassMember($cls%zu.$members.%s,$self,'%s',true);", n->offset, key,
-           key);
-    } else if (is(v, "ClassDef")) {
-      const char *key = text(v, "name");
-      emit(p, "$bindClassMember($cls%zu.$members.%s,$self,'%s',true);", n->offset, key,
-           key);
-    } else if (!is(v, "Pass") &&
-               !(is(v, "Expr") && is(field(v, "value"), "Constant"))) {
-      unsupported(p, v, "class member");
+      class_base(p, field(kw, "value"));
+      emit(p, *text(kw, "arg") ? "," : "),");
     }
+    emit(p, "}");
   }
+  emit(p, ",$ns%zu=Object.create(null);", n->offset);
+  char members_name[32];
+  snprintf(members_name, sizeof members_name, "$ns%zu.", n->offset);
   const char *outer_name = p->outer_name;
   if (p->uses_names || outer_name) {
-    emit(p, "};%s.__qualname__='%s'", variable, qualified(p, name, ""));
-  } else {
-    emit(p, "}");
+    emit(p, "%s__qualname__='%s';", members_name, qualified(p, name, ""));
   }
-  p->outer_name = qualified(p, name, ".");
-  emit(p, ";%s.__name__='%s';%s.__module__=$moduleName;%s.__base__=", variable, name,
-       variable, variable);
-  if (params || is(base, "Subscript")) {
-    emit(p, "$lib__typing.$generic(%s,", variable);
-    expr(p, base);
-    emit(p, params ? ",$params)" : ",$tuple([]))");
-  } else if (base) {
-    expr(p, base);
-  } else {
-    emit(p, "$baseObject");
-  }
-  emit(p, ";%s.$members={...%s.__base__.$members};", variable, variable);
-  if (params) {
-    parameters.parent = outer_scope;
-  } else {
-    p->scope = outer_scope;
-  }
-  if (!params && p->uses_type_params) {
-    emit(p, "%s.__type_params__=$tuple([]);", variable);
-  }
-  /* A class assignment can read earlier entries of its own namespace.
-   * Methods retain their enclosing lexical scope instead. */
-  ScopePy members = {.parent = p->scope, .class_name = variable};
-  int annotations = p->uses_annotations;
-  if (annotations) {
-    emit(p, "%s.__annotations__=new Map();", variable);
-  }
-  for (Tree *v = field(n, "body"); v; v = more(v)) {
-    if (function(v)) {
-      const char *key = text(v, "name");
-      int binding = method_binding(p, v);
-      if (binding != STATIC_METHOD && binding != CLASS_METHOD) {
-        /* Evaluate decorators, defaults and annotations once in class order.
-         * Each instance binds the same function to a different receiver. */
-        Tree *outer = p->derived_method;
-        p->derived_method = base ? n : NULL;
-        emit(p, "const $method%zu=", v->offset);
-        define(p, v, binding);
-        emit(p, ";");
-        p->derived_method = outer;
-        if (binding == INSTANCE_METHOD) {
-          emit(p, "%s.$members.%s={bind:false,value:$method%zu};", variable, key,
-               v->offset);
-        } else if (binding == PROPERTY_GET) {
-          emit(p,
-               "%s.$members.%s={bind:false,value:{$isProperty:true,fget:$method%zu,__"
-               "isabstractmethod__:!!$method%zu.__isabstractmethod__}};",
-               variable, key, v->offset, v->offset);
-        } else {
-          emit(p,
-               "%s.$members.%s.value.fset=$method%zu;if($method%zu.__"
-               "isabstractmethod__)%s.$members.%s.value.__isabstractmethod__=true;",
-               variable, key, v->offset, v->offset, variable, key);
-        }
-        continue;
-      }
-      emit(p, "%s.$members.%s={bind:%s,value:", variable, key,
-           binding == CLASS_METHOD ? "true" : "false");
-      define(p, v, binding);
-      emit(p, "};");
-    } else if (is(v, "ClassDef")) {
-      const char *key = text(v, "name");
-      char nested[32];
-      snprintf(nested, sizeof nested, "$nested%zu", v->offset);
-      emit(p, "let %s;", nested);
-      class_def(p, v, nested, &members);
-      emit(p, "%s.$members.%s={bind:false,value:%s};", variable, key, nested);
-      p->scope = &members;
-      bind_name(p, key, 0);
-      p->scope = members.parent;
-    } else if (is(v, "Assign") || is(v, "AnnAssign")) {
-      const char *key = text(field(v, is(v, "Assign") ? "targets" : "target"), "id");
-      if (field(v, "value")) {
-        emit(p, "%s.$members.%s={bind:false,value:", variable, key);
-        p->scope = &members;
-        expr(p, field(v, "value"));
-        bind_name(p, key, 0);
-        p->scope = members.parent;
-        emit(p, "};");
-      }
-      if (is(v, "AnnAssign") && atoi(text(v, "simple"))) {
-        if (!annotations) {
-          emit(p, "%s.__annotations__=new Map();", variable);
-        }
-        annotations = 1;
-        emit(p, "%s.__annotations__.set('%s',", variable, key);
-        annotation(p, field(v, "annotation"));
-        emit(p, ");");
-      }
-    }
-  }
-  p->outer_name = outer_name;
-  emit(p, "$bindMembers(%s);", variable);
-  if (option) {
-    emit(p, "const $meta%zu=", n->offset);
-    ScopePy *scope = p->scope;
-    p->scope = body ? body : scope;
-    expr(p, field(option, "value"));
-    p->scope = scope;
-    emit(p,
-         ";if($meta%zu.$initialize)$meta%zu.$initialize(%s);else "
-         "if($meta%zu!==$pythonType)throw $TypeError('unsupported Python metaclass');",
-         n->offset, n->offset, variable, n->offset);
-  } else if (base) {
-    emit(p,
-         "if(%s.__base__.$type && "
-         "%s.__base__.$type.$initialize)%s.__base__.$type.$initialize(%s);",
-         variable, variable, variable, variable);
-  }
-  p->scope = outer_scope;
-  if (params) {
-    emit(p, "}");
-  }
-  if (decorators) {
-    emit(p, "%s=", variable);
-    for (Tree *dec = decorators; dec; dec = more(dec)) {
-      emit(p, "$decorator%zu(", dec->offset);
-    }
-    emit(p, "%s", variable);
-    for (Tree *dec = decorators; dec; dec = more(dec)) {
-      emit(p, ")");
-    }
+  if (p->names_special) {
+    emit(p, "%s__doc__=", members_name);
+    expr(p, documentation(p, n));
     emit(p, ";");
   }
+  if (p->uses_annotations || annotated_members(body)) {
+    emit(p, "%s__annotations__=new Map();", members_name);
+  }
+  p->outer_name = qualified(p, name, ".");
+  ScopePy members = {.parent = p->scope, .class_name = members_name};
+  p->scope = &members;
+  for (Tree *part = body; part; part = more(part)) {
+    collect(p, part);
+  }
+  unsigned loop = p->loop;
+  p->loop = 0;
+  block(p, body);
+  p->loop = loop;
+  p->scope = members.parent;
+  p->outer_name = outer_name;
+  emit(p, "$cls%zu=", n->offset);
+  if (generic) {
+    emit(p, "$lib__typing.$generic(");
+  }
+  emit(p, "$makeClass('%s',$bases%zu%s,$ns%zu", name, n->offset,
+       generic ? ".slice()" : "", n->offset);
+  if (option) {
+    emit(p, ",$options%zu", n->offset);
+  } else if (several) {
+    emit(p, ",undefined");
+  }
+  emit(p, several ? ",$mergeBases)" : ")");
+  if (generic) {
+    emit(p, ",$bases%zu,%s)", n->offset, params ? "$params" : "$tuple([])");
+  }
+  emit(p, ";}");
+  if (params) {
+    p->scope = parameters.parent;
+  }
+  emit(p, "%s=", variable);
+  for (Tree *dec = decorators; dec; dec = more(dec)) {
+    emit(p, "$decorator%zu(", dec->offset);
+  }
+  emit(p, "$cls%zu", n->offset);
+  for (Tree *dec = decorators; dec; dec = more(dec)) {
+    emit(p, ")");
+  }
+  emit(p, ";");
 }
 
 static void with_statement(Python *p, Tree *n, Tree *item) {
@@ -3300,7 +3479,7 @@ static void try_statement(Python *p, Tree *n, unsigned id) {
         emit(p, ")){");
       }
       if (field(h, "name")) {
-        emit(p, "$v_%s=$errors.handled;", text(h, "name"));
+        emit(p, "%s=$errors.handled;", slot(p, text(h, "name")));
       }
       block(p, field(h, "body"));
       emit(p, star ? "}}" : "}else ");
@@ -3344,7 +3523,7 @@ static void pattern(Python *p, Tree *n, const char *subject) {
       emit(p, "&&");
     }
     if (field(n, "name")) {
-      emit(p, "(($v_%s=%s),true)", text(n, "name"), subject);
+      emit(p, "((%s=%s),true)", slot(p, text(n, "name")), subject);
     } else {
       emit(p, "true");
     }
@@ -3422,7 +3601,7 @@ static void pattern(Python *p, Tree *n, const char *subject) {
       emit(p, ")return false;}");
     }
     if (rest) {
-      emit(p, "$v_%s=$rest;", text(n, "rest"));
+      emit(p, "%s=$rest;", slot(p, text(n, "rest")));
     }
     emit(p, "return true;})(%s)", subject);
   } else {
@@ -3468,11 +3647,9 @@ static const char *stdlib_module(const char *module) {
       {"_datetime", "python-datetime/datetime.c"},
       {"_functools", "python-itertools/functools.c"},
       {"_heapq", "python-collections/heapq.c"},
-      {"_operator", "python-itertools/operator.c"},
       {"_pydatetime", "python-datetime/datetime.c"},
       {"_random", "python-random/random.c"},
       {"_struct", "python-struct/struct.c"},
-      {"operator", "python-itertools/operator.c"},
       {"csv", "python-csv/csv.c"},
       {"zlib", "python-compression/zlib.c"},
       {"gzip", "python-compression/gzip.c"},
@@ -3667,11 +3844,12 @@ static void module_metadata(Python *p, const char *module, const char *const *na
  * itertools takes Python's `+`. All others already have their final form (NULL). */
 static const char *library_adapter(const char *file) {
   return !strcmp(file, "python-datetime/datetime.c") ||
-                 !strcmp(file, "python-itertools/operator.c") ||
+                 !strcmp(file, "python-random/random.c") ||
                  !strcmp(file, "python-statistics/statistics.c") ||
                  !strcmp(file, "python-struct/struct.c")
              ? "$numericModule"
          : !strcmp(file, "python-itertools/itertools.c") ? "$plusModule"
+         : !strcmp(file, "python-itertools/functools.c") ? "$functoolsModule"
          : !strcmp(file, "numpy/numpy.c") || !strcmp(file, "numpy/numpy_linalg.c")
              ? "$arrayModule"
              : NULL;
@@ -3712,6 +3890,39 @@ static void link_library(Python *p, const char *module, const char *file,
   }
 }
 
+/* Makes a module of the members that the program names. */
+static void link_members(Python *p, const char *module, const char *const *names) {
+  for (Binding *b = p->libraries; b; b = b->next) {
+    if (!strcmp(b->name, module)) {
+      return;
+    }
+  }
+  Binding *b = source_alloc(p->arena, sizeof *b);
+  b->name = module;
+  b->next = p->libraries;
+  p->libraries = b;
+  int is_sys = !strcmp(module, "sys");
+  emit(p->imports, "const $lib_%s={", module);
+  for (size_t i = 0; names[i]; i++) {
+    char special[32];
+    size_t length = strcspn(names[i], "_");
+    snprintf(special, sizeof special, "__%.*s__", (int)length, names[i]);
+    int plain = p->all_members || listed(p->members->buffer, names[i]);
+    if (is_sys && plain && !strcmp(names[i], "stdout")) {
+      emit(p->imports, "get stdout(){return $sys_stdout();},"
+                       "set stdout(stream){$sys_stdout.set(stream);},");
+    } else if (plain) {
+      emit(p->imports, is_sys ? "%s:$sys_%s()," : "%s:$operator_%s,", names[i],
+           names[i]);
+    }
+    if (!is_sys && (p->all_members || listed(p->members->buffer, special))) {
+      emit(p->imports, "%s:$operator_%s,", special, names[i]);
+    }
+  }
+  emit(p->imports, "};\n");
+  module_metadata(p->imports, module, names);
+}
+
 static void import_module(Python *p, Tree *n, unsigned id) {
   int from = is(n, "ImportFrom");
   for (Tree *a = field(n, "names"); a; a = more(a)) {
@@ -3719,7 +3930,7 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     const char *asname = field(a, "asname") ? text(a, "asname") : NULL;
     const char *name = asname ? asname : text(a, "name");
     if (!strcmp(module, "__future__") && strcmp(name, "*")) {
-      emit(p, "$v_%s=$future", name);
+      emit(p, "%s=$future", slot(p, name));
       if (from) {
         emit(p, ".%s", text(a, "name"));
       }
@@ -3727,7 +3938,7 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       continue;
     }
     if (!strcmp(module, "builtins") && strcmp(name, "*")) {
-      emit(p, "$v_%s=$builtins", name);
+      emit(p, "%s=$builtins", slot(p, name));
       if (from) {
         emit(p, ".%s", text(a, "name"));
       }
@@ -3754,6 +3965,9 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     if (!strcmp(module, "dataclasses")) {
       link_library(p, "keyword", stdlib_module("keyword"), library_exports("keyword"));
     }
+    if (exports && by_member(module)) {
+      link_members(p, module, exports);
+    }
     const char *library = exports ? stdlib_module(module) : NULL;
     if (library) {
       link_library(p, module, library, exports);
@@ -3763,7 +3977,7 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     }
     if (exports && !strcmp(name, "*")) {
       for (size_t i = 0; exports[i]; i++) {
-        emit(p, "$v_%s=$lib_%s.%s;", exports[i], module, exports[i]);
+        emit(p, "%s=$lib_%s.%s;", slot(p, exports[i]), module, exports[i]);
       }
       continue;
     }
@@ -3772,11 +3986,11 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         strcmp(name, "*")) {
       if (from && !strcmp(module, "types") &&
           !strcmp(text(a, "name"), "SimpleNamespace")) {
-        emit(p, "$v_%s=%s;", name,
+        emit(p, "%s=%s;", slot(p, name),
              p->plain_view ? "$fields" : "$types_SimpleNamespace");
         continue;
       }
-      emit(p, "$v_%s=$lib_%s", name, module);
+      emit(p, "%s=$lib_%s", slot(p, name), module);
       if (from) {
         emit(p, ".%s", text(a, "name"));
       }
@@ -3823,7 +4037,7 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       unsupported(p, n, "import path");
     }
     if (!strcmp(module, "math")) {
-      emit(p, "$v_%s=$%s", name, module);
+      emit(p, "%s=$%s", slot(p, name), module);
       if (from) {
         emit(p, ".%s", text(a, "name"));
       }
@@ -3849,7 +4063,7 @@ static void import_module(Python *p, Tree *n, unsigned id) {
           emit(p, "$v_%.*s={...($v_%.*s||{}),%s:$module%u}", (int)(dot - module),
                module, (int)(dot - module), module, dot + 1, id);
         } else {
-          emit(p, "$v_%s=$module%u", name, id);
+          emit(p, "%s=$module%u", slot(p, name), id);
           if (from && !submodule) {
             emit(p, ".%s", text(a, "name"));
           }
@@ -3858,14 +4072,14 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         const char *path = module_path(p, module);
         emit(p->imports, "import {%s as $export%u} from '%s';\n", text(a, "name"), id,
              path);
-        emit(p, p->plain_view ? "$v_%s=$export%u" : "$v_%s=$foreign.receive($export%u)",
-             name, id);
+        emit(p, p->plain_view ? "%s=$export%u" : "%s=$foreign.receive($export%u)",
+             slot(p, name), id);
       } else {
         const char *path = module_path(p, module);
         const char *extension = local_module_suffix(p, path);
         int foreign = !strcmp(extension, ".c");
         emit(p->imports, "import * as $module%u from './%s%s';\n", id, path, extension);
-        emit(p, "$v_%s=", name);
+        emit(p, "%s=", slot(p, name));
         emit(p, foreign ? "$foreign.receive($module%u" : "$module%u", id);
         if (from) {
           emit(p, ".%s", text(a, "name"));
@@ -3905,8 +4119,10 @@ static void block(Python *p, Tree *body) {
         }
       }
       /* Function-local annotations are neither evaluated nor published. */
-      if (!p->scope->parent && is(n, "AnnAssign") && atoi(text(n, "simple"))) {
-        emit(p, "$v___annotations__.set('%s',", text(t, "id"));
+      if ((!p->scope->parent || p->scope->class_name) && is(n, "AnnAssign") &&
+          atoi(text(n, "simple"))) {
+        emit(p, "%s__annotations__.set('%s',",
+             p->scope->class_name ? p->scope->class_name : "$v_", text(t, "id"));
         annotation(p, field(n, "annotation"));
         emit(p, ");");
       }
@@ -3931,7 +4147,8 @@ static void block(Python *p, Tree *body) {
         expr(p, field(t, "value"));
         emit(p, ";$writeAttr($obj,'%s',", text(t, "attr"));
         operator_call(p, op, apply);
-        emit(p, "$obj.%s,", text(t, "attr"));
+        emit(p, "($obj?.%s??$zxAttribute($obj,'%s')),", text(t, "attr"),
+             text(t, "attr"));
         expr(p, v);
         emit(p, "));}");
       } else {
@@ -4002,14 +4219,16 @@ static void block(Python *p, Tree *body) {
       expr(p, v);
       emit(p, p->boxed ? "};" : ";");
     } else if (function(n)) {
-      emit(p, "$v_%s=", text(n, "name"));
-      define(p, n, 0);
+      emit(p, "%s=", slot(p, text(n, "name")));
+      if (p->scope->class_name) {
+        class_function(p, n);
+      } else {
+        define(p, n, 0);
+      }
       emit(p, ";");
       publish_name(p, text(n, "name"));
     } else if (is(n, "ClassDef")) {
-      char variable[256];
-      snprintf(variable, sizeof variable, "$v_%s", text(n, "name"));
-      class_def(p, n, variable, NULL);
+      class_def(p, n, slot(p, text(n, "name")));
       publish_name(p, text(n, "name"));
     } else if (is(n, "Assert")) {
       emit(p, "if(!$bool(");
@@ -4085,7 +4304,6 @@ static const struct {
                            {"$builtin_io", "python/builtin_io.c"},
                            {"$codecs", "python-codecs/codecs.c"},
                            {"$dates", "python-datetime/datetime.c"},
-                           {"$descriptors", "python/descriptors.c"},
                            {"$dictionaryAPI", "python/dictionary.c"},
                            {"$errors", "python/exception_registry.c"},
                            {"$edge", "python/edge.c"},
@@ -4119,14 +4337,26 @@ static const struct {
  * program can reach, an exception whose text is not a plain string, a
  * SimpleNamespace made from a mapping, or a read of the named method. */
 static const char *const link_events[] = {
-    "Map", "raise", "positional", "__dict__", "__repr__", "__eq__", "__delattr__"};
+    "Map",      "raise",       "positional", "__dict__", "__repr__",
+    "__eq__",   "__delattr__", "special",    "member",   "__getattribute__",
+    "extended", "metaclass",   "IntEnum",    "StrEnum",  "Flag"};
 
 enum {
   EVENT_MAP = 1,
   EVENT_RAISE = 2,
   EVENT_POSITIONAL = 4,
   EVENT_DICT = 8,
-  EVENT_ALL = (1 << sizeof link_events / sizeof *link_events) - 1
+  EVENT_ALL = (1 << 7) - 1,
+  /* These follow from the program itself, and from the types that its classes extend.
+   */
+  EVENT_SPECIAL = 1 << 7,
+  EVENT_MEMBER = 1 << 8,
+  EVENT_GETATTRIBUTE = 1 << 9,
+  EVENT_EXTENDED = 1 << 10,
+  EVENT_METACLASS = 1 << 11,
+  EVENT_INT_ENUM = 1 << 12,
+  EVENT_STR_ENUM = 1 << 13,
+  EVENT_FLAG = 1 << 14
 };
 
 static unsigned link_event(const char *name) {
@@ -4141,7 +4371,7 @@ static unsigned link_event(const char *name) {
 typedef struct {
   unsigned char used[sizeof intrinsics / sizeof *intrinsics];
   /* The events that link each template, and those seen so far. */
-  unsigned char when[sizeof intrinsics / sizeof *intrinsics];
+  unsigned short when[sizeof intrinsics / sizeof *intrinsics];
   unsigned events;
   int throws;
   unsigned char native[sizeof python_dependencies / sizeof *python_dependencies];
@@ -4216,7 +4446,7 @@ static void prelude_references(Python *p, Prelude *links, const Node *nodes,
     links->throws |= n->kind == N_THROW;
     if (n->kind == N_GET || n->kind == N_STRING) {
       unsigned event = link_event(n->text);
-      links->events |= event >= EVENT_DICT ? event : 0;
+      links->events |= event >= EVENT_DICT && event <= EVENT_ALL ? event : 0;
       links->events |= event == EVENT_DICT ? EVENT_MAP : 0;
     }
     if (n->kind == N_THROW || n->kind == N_AWAIT || n->kind == N_GET ||
@@ -4235,7 +4465,11 @@ static void prelude_references(Python *p, Prelude *links, const Node *nodes,
       continue;
     }
     const char *name = n->text;
-    if (!strcmp(name, "$KeyError")) {
+    if (!strcmp(name, "$builtinClass")) {
+      links->events |= EVENT_EXTENDED;
+    } else if (!strcmp(name, "$typeClass")) {
+      links->events |= EVENT_METACLASS;
+    } else if (!strcmp(name, "$KeyError")) {
       links->events |= EVENT_RAISE;
     } else if (!strcmp(name, "$foreign")) {
       links->events |= p->frontend->python_maps ? EVENT_MAP : 0;
@@ -4389,6 +4623,14 @@ static void close_links(Python *p, Prelude *links, const char *body,
       strstr(p->imports->buffer, "$c_") || p->uses_tk) {
     links->events = EVENT_ALL;
   }
+  /* A class of another module of the program can extend anything. */
+  if (strstr(p->imports->buffer, " from './")) {
+    links->events |= EVENT_EXTENDED | EVENT_GETATTRIBUTE | EVENT_METACLASS;
+  }
+  links->events |= p->names_special || p->names_member ? EVENT_SPECIAL : 0;
+  links->events |= p->names_member ? EVENT_MEMBER : 0;
+  links->events |= p->names_getattribute ? EVENT_GETATTRIBUTE : 0;
+  links->events |= p->names_enums * EVENT_INT_ENUM;
   if (namespace_positional(p, body)) {
     links->events |= EVENT_POSITIONAL;
   }
@@ -4599,6 +4841,10 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   Source prefix = {0};
   Python imports = {.generated = &prefix, .source = source, .arena = p->arena};
   p->imports = &imports;
+  Source member_names = {0};
+  Python members = {.generated = &member_names, .source = source, .arena = p->arena};
+  p->members = &members;
+  emit(p->members, " ");
   emit(&imports, "import {print as $line,native as $native} from 'ziran';\n");
   const char *base = strrchr(source->path, '/');
   base = base ? base + 1 : source->path;
@@ -4656,6 +4902,7 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   p->generated->text = p->buffer;
   Node *root = source_parse(p->generated, 0);
   if (root) {
+    python_prune_absent(root, helpers);
     python_selectors(root, "$method", "name", 1);
     python_selectors(root, "$compare", "op", 0);
     python_selectors(root, "$binary", "op", 0);

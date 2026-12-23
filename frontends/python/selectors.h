@@ -316,6 +316,106 @@ static int helper_references(PythonHelpers *set, const Node *n, unsigned depth) 
   return 1;
 }
 
+/* An event that the program can't cause leaves `undefined` in the place of the helper
+   for it. The names are constants of the helper that hold such a value. */
+typedef struct {
+  const char *names[16];
+  unsigned count;
+} PythonAbsent;
+
+static int absent_value(const PythonAbsent *set, const Node *n) {
+  if (!n) {
+    return 0;
+  }
+  if (n->kind == N_NAME && n->text) {
+    for (unsigned i = 0; i < set->count; i++) {
+      if (!strcmp(n->text, set->names[i])) {
+        return 1;
+      }
+    }
+    return !strcmp(n->text, "undefined");
+  }
+  /* The rest of an optional chain is skipped with its start. */
+  return n->kind == N_UNDEFINED ||
+         ((n->kind == N_CALL || n->kind == N_GET) &&
+          ((n->flags & F_OPTIONAL) || (n->a && n->a->kind == N_CALL)) &&
+          absent_value(set, n->a));
+}
+
+/* What the condition N is: 1 or -1 when the absent values decide it. */
+static int absent_truth(const PythonAbsent *set, const Node *n) {
+  if (absent_value(set, n)) {
+    return -1;
+  }
+  if (n->kind == N_UNARY && n->text && !strcmp(n->text, "!")) {
+    return -absent_truth(set, n->a);
+  }
+  if (n->kind != N_BINARY) {
+    return 0;
+  }
+  int same = !strcmp(n->text, "==="), other = !strcmp(n->text, "!==");
+  if ((same || other) && absent_value(set, n->a) && absent_value(set, n->b)) {
+    return same ? 1 : -1;
+  }
+  int stop = !strcmp(n->text, "&&") ? -1 : !strcmp(n->text, "||") ? 1 : 0;
+  int left = stop ? absent_truth(set, n->a) : 0;
+  return !left ? 0 : left == stop ? stop : absent_truth(set, n->b);
+}
+
+static void replace_node(Node *n, const Node *value) {
+  Node *next = n->next;
+  *n = *value;
+  n->next = next;
+}
+
+static void prune_absent(PythonAbsent *set, Node *list) {
+  for (Node *n = list; n; n = n->next) {
+    if (n->kind == N_BIND && n->a && n->a->kind == N_NAME && n->b &&
+        absent_value(set, n->b) &&
+        set->count < sizeof set->names / sizeof *set->names) {
+      set->names[set->count++] = n->a->text;
+    }
+    if (n->kind == N_IF) {
+      int result = absent_truth(set, n->a);
+      Node *branch = result > 0 ? n->b : n->c;
+      if (result && branch) {
+        replace_node(n, branch);
+      } else if (result) {
+        n->kind = N_EMPTY;
+        n->a = n->b = n->c = NULL;
+      }
+    } else if (n->kind == N_CONDITIONAL) {
+      int result = absent_truth(set, n->a);
+      if (result) {
+        replace_node(n, result > 0 ? n->b : n->c);
+      }
+    } else if (n->kind == N_BINARY && !strcmp(n->text, "??") &&
+               absent_value(set, n->a)) {
+      replace_node(n, n->b);
+    } else if (n->kind == N_BINARY && !strcmp(n->text, "&&") &&
+               absent_truth(set, n->a) > 0) {
+      replace_node(n, n->b);
+    }
+    prune_absent(set, n->a);
+    prune_absent(set, n->b);
+    prune_absent(set, n->c);
+    prune_absent(set, n->d);
+    prune_absent(set, n->items);
+  }
+}
+
+static void python_prune_absent(Node *root, size_t prefix) {
+  for (Node *n = root->items; n; n = n->next) {
+    if (n->start < prefix) {
+      PythonAbsent set = {0};
+      Node *next = n->next;
+      n->next = NULL;
+      prune_absent(&set, n);
+      n->next = next;
+    }
+  }
+}
+
 static void python_prune_helpers(Arena *arena, Node *root, size_t prefix) {
   PythonHelpers set = {.budget = 1u << 20};
   size_t count = 0;

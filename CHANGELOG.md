@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python: classes have several bases with CPython's method order, `super()` in every form, `__new__`, metaclasses, descriptors and members that can change later, and can extend `dict`, `list`, `tuple`, `str`, `int`, `float`, `set` and errors. `enum` has `Flag`, `IntFlag` and `StrEnum`, and `max` and `min` take `key` and `default`.
 - `TextEncoder`, `TextDecoder`, `escape`, `unescape`, `trimLeft` and `trimRight` work, and `hasOwnProperty` and the other names that the global object inherits.
 - A JavaScript program without a page answers `typeof window` and `typeof document` with `"undefined"`, so libraries see where they run.
 - Lua and other library modules load once also when the SDK sits behind a link or in the program's folder; they ended with "table expected".
