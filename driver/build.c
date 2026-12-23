@@ -561,6 +561,8 @@ void driver_ui_core_sources(Driver *d, ZxValue sources) {
                                    "src/zx/ui/hover.c",
                                    "src/zx/ui/view.c",
                                    "src/zx/ui/pan.c",
+                                   "src/zx/ui/scroll_rules.c",
+                                   "src/zx/ui/touch.c",
                                    "src/zx/ui/ahead.c",
                                    "src/zx/ui/motion.c",
                                    "src/zx/ui/timers.c",
