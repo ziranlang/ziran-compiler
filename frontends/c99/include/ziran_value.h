@@ -467,6 +467,8 @@ int __zxv_boxed_is(zx_value value, double kind);
  * radix from 2 to 36. */
 zx_value __zxv_boxed_value(zx_value object);
 zx_value __zxv_key_description(zx_value key);
+/* The unique key that every module and language gets for the text NAME. */
+zx_value __zxv_shared_key(zx_value name);
 zx_value __zxv_digits(zx_value integer, double radix);
 /* A pattern in PCRE2's default syntax over code units, or the reason as a
  * string. OPTIONS: 1 ignores case, 2 matches code points, 4 allows a group
@@ -530,6 +532,7 @@ zx_value __zxv_table_changes(zx_value table);
 #define zxv_property_set __zxv_property_set
 #define zxv_property_has __zxv_property_has
 #define zxv_property_keys __zxv_property_keys
+#define zxv_shared_key __zxv_shared_key
 #define zxv_prevent_extensions __zxv_prevent_extensions
 #define zxv_call_this __zxv_call_this
 #define zxv_construct __zxv_construct
