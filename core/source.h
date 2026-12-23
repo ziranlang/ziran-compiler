@@ -264,6 +264,15 @@ enum {
  * Switch: a=value,b=one shared block with case labels. Case: a=test or NULL. */
 enum { DIRECT_RESERVED = 2 };
 
+/* The name that a member of a class or an object literal gives its function. KEY is
+ * the evaluated expression of a computed name and SOURCE the written one. The record
+ * of a key itself has no text and holds the register of its value. */
+typedef struct {
+  const char *prefix, *text;
+  Node *key, *source;
+  uint32_t value;
+} MemberName;
+
 struct Node {
   int kind, flags;
   size_t start, end, text_length;
@@ -273,6 +282,7 @@ struct Node {
   Node *a, *b, *c, *d, *items, *next, *annotation, *type_parameters;
   /* Non-owning class identity for restricted members and lowered initializers. */
   Node *declaring_class;
+  MemberName *member_name;
   Type *type;
   Symbol *symbol;
   Scope *scope;

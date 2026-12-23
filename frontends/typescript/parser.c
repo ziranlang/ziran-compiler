@@ -2026,6 +2026,21 @@ static Node *primary(Parser *p) {
         }
       }
     }
+    for (Node *prop = n->items; prop; prop = prop->next) {
+      /* An accessor or prototype turns the members after it into descriptors. */
+      if ((prop->b || accessors || prototype) && !(prop->flags & F_SPREAD)) {
+        Node *written = prop->b;
+        if (written && written->kind == N_UNARY &&
+            !strcmp(written->text, "[[ToPropertyKey]]")) {
+          written = written->a;
+        }
+        name_member(prop->a,
+                    !prop->c                        ? ""
+                    : !strcmp(prop->c->text, "get") ? "get "
+                                                    : "set ",
+                    prop->text, prop->b, written);
+      }
+    }
     if (literal_receiver) {
       literal_receiver_fields(literal_receiver, n, prototype);
     }

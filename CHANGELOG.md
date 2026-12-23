@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Methods, getters, setters and private members have the names JavaScript gives them, such as `get size` or `#send`, also under computed keys and symbols. Classes can have static members called `name` and `length`.
 - A component library can list properties that its components ignore in the exported type `JSXIgnored`; the compiler warns at a tag that sets one.
 - Text in JSX after `condition ? (name) : (` may hold any character, also apostrophes and `·`.
 - Array methods, `Array.from`, `String.fromCharCode`, `Promise.resolve` and similar functions have TypeScript's types when read as values. `call`, `apply` and `bind` use the last overload, with constraints for type parameters.

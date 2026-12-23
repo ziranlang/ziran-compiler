@@ -119,6 +119,7 @@ static uint32_t string(Function *f, const char *s) {
 }
 
 static uint32_t expression(Function *, Node *);
+static uint32_t expression_value(Function *, Node *);
 static uint32_t resource_import(Function *, Node *);
 static void statement(Function *, Node *, int);
 static void block(Function *, Node *, int);
@@ -2597,7 +2598,7 @@ static Node *class_function(Node *n) {
  * it initializes. An arrow or method keeps the lambda marker that leaves it
  * without a prototype, followed by that name. Bindings the compiler made for
  * itself, written in double brackets, name nothing. */
-static uint32_t named_value(Function *f, Node *value, const char *name) {
+static uint32_t bind_name(Function *f, Node *value, const char *name) {
   /* Typed classes use plain factories. Preserve the constructor metadata
    * even when the factory has no argument wrapper. */
   if (value && name && value->kind == N_FUNCTION && (value->flags & F_CLASS) &&
@@ -2615,7 +2616,7 @@ static uint32_t named_value(Function *f, Node *value, const char *name) {
     factory->text = name;
   }
   if (!value || !name || !strncmp(name, "[[", 2) || value->kind != N_FUNCTION) {
-    return expression(f, value);
+    return expression_value(f, value);
   }
   if (value->flags & F_CLASS) {
     return closure(f, value, value->text ? value->text : name);
@@ -2625,12 +2626,100 @@ static uint32_t named_value(Function *f, Node *value, const char *name) {
     return closure(f, value, value->text);
   }
   if (value->text) {
-    return expression(f, value);
+    return expression_value(f, value);
   }
   if (value->flags & (F_CONSTRUCT | F_GENERATOR)) {
     return closure(f, value, name);
   }
   return closure(f, value, lambda_name(f, name));
+}
+
+/* The name of a member whose key is known now, else NULL. */
+static const char *fixed_member_name(Function *f, const MemberName *member) {
+  const char *text = member->text, *end = "";
+  Node *key = member->source;
+  if (key) {
+    int symbol =
+        key->kind == N_GET && frontend_builtin(key) == ZX_BUILTIN_WELL_KNOWN_SYMBOL;
+    Type *type = key->kind == N_NAME && !frontend_javascript(f->module)
+                     ? frontend_infer(f->frontend, key->scope, key)
+                     : NULL;
+    text = symbol || key->kind == N_STRING ? key->text
+           : type && type->kind == TYPE_LITERAL && frontend_kind(type) == ZX_STRING
+               ? type->name
+               : NULL;
+    if (!text) {
+      return NULL;
+    }
+    if (symbol) {
+      size_t size = strlen(text) + sizeof "[Symbol.";
+      char *named = source_alloc(&f->frontend->arena, size);
+      snprintf(named, size, "[Symbol.%s", text);
+      text = named;
+      end = "]";
+    }
+  }
+  size_t size = strlen(member->prefix) + strlen(text) + strlen(end) + 1;
+  char *name = source_alloc(&f->frontend->arena, size);
+  snprintf(name, size, "%s%s%s", member->prefix, text, end);
+  return name;
+}
+
+/* SetFunctionName for a member whose key is known only when it is defined. A class
+ * keeps the name that a static member of its own gave it. */
+static void name_by_key(Function *f, uint32_t fn, const MemberName *member,
+                        int is_class) {
+  uint32_t key = member->key->member_name->value, own = 0;
+  if (is_class) {
+    uint32_t unnamed = TEMP(f, ARITH, binary_id("==="),
+                            TEMP(f, GET, fn, string(f, "name")), string(f, ""));
+    own = EMIT(f, BRANCH, unnamed, 0);
+  }
+  uint32_t name = TEMP(f, MOVE, string(f, ""));
+  uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), key);
+  uint32_t symbol = TEMP(f, ARITH, binary_id("==="), kind, string(f, "symbol"));
+  uint32_t plain = EMIT(f, BRANCH, symbol, 0);
+  uint32_t join = TEMP(f, BUILTIN, ZX_BUILTIN_JOIN);
+  uint32_t text = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_KEY_DESCRIPTION), key);
+  uint32_t described = EMIT(f, BRANCH, TEMP(f, UNARY, 0, is_nothing(f, text)), 0);
+  EMIT(f, MOVE, name,
+       TEMP(f, CALL, join, TEMP(f, CALL, join, string(f, "["), text), string(f, "]")));
+  output(f)->code[described].args[1] = output(f)->length;
+  uint32_t done = EMIT(f, JUMP, 0);
+  output(f)->code[plain].args[1] = output(f)->length;
+  EMIT(f, MOVE, name, TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_STRING), key));
+  output(f)->code[done].args[0] = output(f)->length;
+  if (*member->prefix) {
+    name = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_JOIN), string(f, member->prefix),
+                name);
+  }
+  uint32_t desc = TEMP(f, OBJECT, frontend_name(f->frontend, "value"), name,
+                       frontend_name(f->frontend, "configurable"), TEMP(f, BOOLEAN, 1));
+  TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE), fn, string(f, "name"),
+       desc);
+  if (is_class) {
+    output(f)->code[own].args[1] = output(f)->length;
+  }
+}
+
+static uint32_t named_value(Function *f, Node *value, const char *name) {
+  const MemberName *member = value ? value->member_name : NULL;
+  if (!member || !member->text) {
+    return value && member ? expression(f, value) : bind_name(f, value, name);
+  }
+  Node *factory = class_function(value);
+  int unnamed =
+      factory ? !factory->text || !strncmp(factory->text, "[[", 2)
+              : value->kind == N_FUNCTION && (!value->text || (value->flags & F_ARROW));
+  if (!unnamed) {
+    return expression_value(f, value);
+  }
+  const char *fixed = fixed_member_name(f, member);
+  uint32_t fn = bind_name(f, value, fixed ? fixed : "");
+  if (!fixed) {
+    name_by_key(f, fn, member, factory != NULL);
+  }
+  return fn;
 }
 
 /* A generator captures its own function identity. Its public binding may be
@@ -3985,6 +4074,17 @@ static int regexp_search(Function *f, Node *call, uint32_t *result) {
 }
 
 static uint32_t expression(Function *f, Node *n) {
+  if (!n || !n->member_name) {
+    return expression_value(f, n);
+  }
+  if (n->member_name->text) {
+    return named_value(f, n, NULL);
+  }
+  /* A computed key: naming its functions must not evaluate it again. */
+  return n->member_name->value = expression_value(f, n);
+}
+
+static uint32_t expression_value(Function *f, Node *n) {
   if (!n) {
     return undefined(f);
   }

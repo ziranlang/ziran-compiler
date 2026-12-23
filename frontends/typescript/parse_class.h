@@ -59,6 +59,21 @@ static Node *heritage_part(Node *base, int index) {
   return part;
 }
 
+/* Lets VALUE, the function of a member, take that member's name. */
+static void name_member(Node *value, const char *prefix, const char *text, Node *key,
+                        Node *source) {
+  if (!value || (value->kind != N_FUNCTION && value->kind != N_CALL)) {
+    return;
+  }
+  MemberName *name = source_alloc(value->source->arena, sizeof *name);
+  *name = (MemberName){
+      .prefix = prefix, .text = text ? text : "", .key = key, .source = source};
+  value->member_name = name;
+  if (key && !key->member_name) {
+    key->member_name = source_alloc(value->source->arena, sizeof *name);
+  }
+}
+
 static Node *class_initializer(Node *member, Node *value) {
   Node *statement = class_node(member, N_EXPR, NULL);
   Node *assign = statement->a = class_node(member, N_BINARY, "=");
@@ -75,6 +90,9 @@ static Node *class_initializer(Node *member, Node *value) {
   assign->a = class_node(member, member->d ? N_INDEX : N_GET, member->text);
   if (member->d) {
     assign->a->b = class_key(member);
+  }
+  if (member->d || (member->flags & F_METHOD_NAME)) {
+    name_member(value, "", member->text, assign->a->b, member->d);
   }
   assign->a->a = class_node(member, N_NAME, "this");
   assign->b = value;
@@ -119,6 +137,13 @@ static Node *accessor_definition(Node *member) {
       member->d ? class_key(member) : class_node(member, N_STRING, member->text);
   key->text_length = strlen(key->text);
   member->c = key->next = class_node(member, N_OBJECT, NULL);
+  if (member->d) {
+    /* The getter and the setter find the key here. */
+    key->member_name = source_alloc(member->source->arena, sizeof *key->member_name);
+    member->c->member_name =
+        source_alloc(member->source->arena, sizeof *member->c->member_name);
+    member->c->member_name->key = key;
+  }
   Node *config = member->c->items = class_node(member, N_PROPERTY, "configurable");
   config->a = class_node(member, N_BOOL, NULL);
   config->a->number = 1;
@@ -147,6 +172,8 @@ static void class_accessor(Node *member, const char *kind, Node *method) {
   part->a = method;
   part->next = member->c->items;
   member->c->items = part;
+  name_member(method, setter ? "set " : "get ", member->text,
+              member->c->member_name ? member->c->member_name->key : NULL, member->d);
   if (setter) {
     member->flags &= ~F_READONLY;
     member->annotation = method->items ? method->items->annotation : NULL;
@@ -791,6 +818,7 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
     } else {
       box->items = class_node(member, N_PROPERTY, "value");
       box->items->a = member->b ? member->b : class_node(member, N_UNDEFINED, NULL);
+      name_member(member->b, "", member->text, NULL, NULL);
       if (member->annotation && member->b) {
         Node *checked = class_node(member, N_CAST, "satisfies");
         checked->annotation = member->annotation;
@@ -905,11 +933,18 @@ static void static_method_receiver(Node *method, Node *name) {
   method->items->annotation = class_node(method, N_TYPE_QUERY, name->text);
 }
 
+static Node *class_definition(Node *, Node *, int);
+
 /* Static and instance methods share the same non-enumerable descriptor. */
 static Node *class_method_definition(Node *member, Node *method) {
   if (method->kind == N_FUNCTION) {
     class_method_receiver(method);
   }
+  return class_definition(member, method, 0);
+}
+
+/* Defines a member, also where an inherited one could not be assigned. */
+static Node *class_definition(Node *member, Node *method, int enumerable) {
   Node *call = class_call(member, "Object", "defineProperty",
                           class_node(member, N_NAME, "this"));
   Node *key = call->items->next =
@@ -918,12 +953,18 @@ static Node *class_method_definition(Node *member, Node *method) {
   Node *descriptor = key->next = class_node(member, N_OBJECT, NULL);
   Node *value = descriptor->items = class_node(member, N_PROPERTY, "value");
   value->a = method;
+  name_member(method, "", member->text, member->d ? key : NULL, member->d);
   Node *write = value->next = class_node(member, N_PROPERTY, "writable");
   write->a = class_node(member, N_BOOL, NULL);
   write->a->number = 1;
   Node *config = write->next = class_node(member, N_PROPERTY, "configurable");
   config->a = class_node(member, N_BOOL, NULL);
   config->a->number = 1;
+  if (enumerable) {
+    Node *listed = config->next = class_node(member, N_PROPERTY, "enumerable");
+    listed->a = class_node(member, N_BOOL, NULL);
+    listed->a->number = 1;
+  }
   return call;
 }
 
@@ -2840,6 +2881,16 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         Node *init = class_initializer(member, member->a);
         if (js_class && is_method) {
           init->a = class_method_definition(member, member->a);
+        } else if (!member->d &&
+                   (!strcmp(member->text, "name") || !strcmp(member->text, "length"))) {
+          /* Every function has these already, and they cannot be assigned. */
+          Node *value = member->a;
+          if (member->annotation && !is_method) {
+            value = class_node(member, N_CAST, "satisfies");
+            value->annotation = member->annotation;
+            value->a = member->a;
+          }
+          init->a = class_definition(member, value, !is_method);
         }
         parse_append(&static_body->items, &static_tail, init);
       }
