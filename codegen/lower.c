@@ -3655,6 +3655,12 @@ static uint32_t value_constructor(Function *f, int id) {
   return TEMP(f, GET, parent, string(f, "constructor"));
 }
 
+/* Whether code of this module converts what it gives those functions. The runtime of
+ * Python gives them plain values only. */
+static int converts_values(const Function *f) {
+  return ecmascript_operators(f->module) && !python_module(f->module);
+}
+
 /* Whether the operands of this call need no conversion, so that the runner's own
  * operation ID can take them. */
 static int unconverted_operands(Function *f, Node *n, int id) {
@@ -4239,14 +4245,14 @@ static uint32_t expression_value(Function *f, Node *n) {
     source_error(n->source, n->start, "call native directly with a literal name");
   }
   if ((built == ZX_BUILTIN_SYMBOL || built == ZX_BUILTIN_BIGINT) &&
-      ecmascript_operators(f->module)) {
+      converts_values(f)) {
     demand_prototype(f, built == ZX_BUILTIN_SYMBOL ? PROTOTYPE_SYMBOL : PROTOTYPE_BIG);
     return value_constructor(f, built);
   }
   if (built == FRONTEND_SYMBOL_KEY_FOR ||
       ((built == ZX_BUILTIN_SYMBOL_FOR || built == ZX_BUILTIN_BIGINT_AS_INT_N ||
         built == ZX_BUILTIN_BIGINT_AS_UINT_N) &&
-       ecmascript_operators(f->module))) {
+       converts_values(f))) {
     return TEMP(f, GET, expression(f, n->a), string(f, n->text));
   }
   if (built >= 0) {
@@ -4787,11 +4793,11 @@ static uint32_t expression_value(Function *f, Node *n) {
     if (id == FRONTEND_PROMISE && !frontend_javascript(f->module)) {
       callee = promise_export(f, "create");
     } else {
-      callee = !method && unconverted_operands(f, n, id) ? TEMP(f, BUILTIN, id)
-               : (id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_BIGINT) &&
-                       ecmascript_operators(f->module)
-                   ? value_constructor(f, id)
-                   : expression(f, method ? n->a->a : n->a);
+      callee =
+          !method && unconverted_operands(f, n, id) ? TEMP(f, BUILTIN, id)
+          : (id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_BIGINT) && converts_values(f)
+              ? value_constructor(f, id)
+              : expression(f, method ? n->a->a : n->a);
       if (method) {
         callee = method_owner(f, n, callee);
       }
