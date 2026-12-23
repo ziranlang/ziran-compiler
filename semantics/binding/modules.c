@@ -1101,7 +1101,7 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
       value.code[j] = op;
     }
     if (q->parent_count) {
-      parents_rewrite(&value, old_kinds, new_kinds, q->parent_count);
+      zx_link_kinds(&value, old_kinds, new_kinds, q->parent_count);
     }
     if (functions[i] < fb) {
       ZxFunction *old = &p->functions[functions[i]];

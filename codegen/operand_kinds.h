@@ -1626,10 +1626,9 @@ static void scan_rules(KindScan *scan, Node *n) {
   visit_children(scan, n, scan_rules);
 }
 
-/* Host web scripts keep their own operators. Python's rules are written in
- * JavaScript, so its modules use the same operators. */
+/* Python's rules are written in JavaScript, so its modules use the same operators. */
 static int ecmascript_operators(SourceModule *m) {
-  return m->tree && m->index >= 0 && !(m->tree->flags & F_WEB_SCRIPT);
+  return m->tree && m->index >= 0;
 }
 
 /* The C units of the SDK import no application code. */

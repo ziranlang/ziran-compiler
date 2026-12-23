@@ -270,6 +270,23 @@ static int uses_promises(Node *n) {
 
 #include "bind_iterators.h"
 
+/* Every runner has a clock, performance.now. The rest of performance belongs to a
+ * document, so another member takes it from the window. */
+static void document_clock(Scope *scope, Node *clock) {
+  if (clock->kind != N_NAME || strcmp(clock->text, "performance")) {
+    return;
+  }
+  Symbol *global = frontend_resolve(frontend_find(scope, "performance", 0));
+  Symbol *window = frontend_resolve(frontend_find(scope, "window", 0));
+  if (global && global->builtin == FRONTEND_WINDOW_MEMBER && window &&
+      window->builtin == FRONTEND_WINDOW_MEMBER) {
+    Node *owner = source_node(clock->source, N_NAME, clock->start);
+    owner->text = "window";
+    clock->kind = N_GET;
+    clock->a = owner;
+  }
+}
+
 /* The intrinsic property still resolves through the global binding. A local
  * name must not shadow globalThis.Math, Object, Reflect, Proxy, Promise, Iterator,
  * Date, Temporal, Intl or the disposable stacks, and a local globalThis must not select
@@ -1801,6 +1818,9 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     require_object_key(m, n->text, n->kind == N_INDEX ? n->b : NULL);
     if (bind_global_namespace(f, m, scope, n, parent, outer)) {
       return;
+    }
+    if (n->kind == N_GET && strcmp(n->text, "now")) {
+      document_clock(scope, n->a);
     }
     if (n->kind == N_GET && m->script && !strcmp(n->text, "meta") &&
         n->a->kind == N_NAME && !strcmp(n->a->text, "import")) {

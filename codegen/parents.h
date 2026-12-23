@@ -25,9 +25,6 @@ void parents_texts(const ZxProgram *, uint32_t *used);
  * entry goes too. */
 void parents_relocate(ZxProgram *, const uint32_t *functions, uint32_t function_count,
                       const uint32_t *texts);
-/* Gives kinds NEW instead of OLD where FN makes instances or asks for parents. */
-void parents_rewrite(ZxFunction *fn, const uint32_t *old, const uint32_t *new,
-                     uint32_t count);
 void parents_free(ZxProgram *);
 
 #endif

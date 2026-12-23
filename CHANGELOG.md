@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Scripts of a document have JavaScript's operators again, such as `1 + text`, and `performance` has all its members where a program uses a document.
 - Python windows with lists, loops, comprehensions, text fields and `.2f` formats also do without the support code: the list example is 45 KB instead of 221, the text field 53 KB instead of 279.
 - Python functions and generators made in a comprehension share its variables, so all see the last item, as in CPython.
 - Native loops write the fields of a new record straight into it.
