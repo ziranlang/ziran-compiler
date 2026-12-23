@@ -272,6 +272,22 @@ static void fast_spared(FastLoop *l, uint32_t pc) {
   fprintf(l->out, "  store ptr %s, ptr %%spare%u.%u\n", made.s, pc, ring - 1);
 }
 
+#ifdef ZIRAN_SPOIL
+/* For tests: what could still reach the SIZE values of SPARE finds nonsense there. */
+static void fast_spoil(FastLoop *l, FastText spare, uint32_t size) {
+  FastText at = fast_emit(l, "getelementptr %%Heap, ptr %s, i32 0, i32 7", spare.s);
+  FastText items = fast_emit(l, "load ptr, ptr %s, !tbaa !10", at.s);
+  for (uint32_t i = 0; i < size; i++) {
+    FastText tag = fast_emit(l, "getelementptr %%Value, ptr %s, i64 %u", items.s, i);
+    FastText bits = fast_emit(l, "getelementptr %%Value, ptr %s, i64 0, i32 1", tag.s);
+    fprintf(l->out,
+            "  store i32 77, ptr %s, !tbaa !14\n"
+            "  store i64 6148914691236517205, ptr %s, !tbaa !14\n",
+            tag.s, bits.s);
+  }
+}
+#endif
+
 /* An object of KIND with room for SIZE values for what PC makes, or the spare one, if
  * the runner has no wish to collect first. A spare record still has its class and its
  * names, because nothing in a loop can add or take one, but an array can have grown. */
@@ -300,7 +316,12 @@ static FastText fast_make(FastLoop *l, uint32_t pc, unsigned type, uint32_t kind
     FastText count = fast_emit(l, "inttoptr i64 %u to ptr", size);
     fprintf(l->out, "  store ptr %s, ptr %s, !tbaa !10\n", count.s, at.s);
   }
+#ifdef ZIRAN_SPOIL
+  fast_spoil(l, spare, size);
+  fprintf(l->out, "  br label %%first%u\nmade%u.0:\n", n, n);
+#else
   fprintf(l->out, "  br label %%made%u.0\nmade%u.0:\n", n, n);
+#endif
   return fast_emit(l, "load ptr, ptr %%making%u", pc);
 }
 #endif
