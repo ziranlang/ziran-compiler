@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python's `json` reads and writes as CPython's: `2.0` stays a float, large integers keep their digits, keys keep their order, and it has `load`, `dump`, `default=`, hooks and `JSONEncoder`. Generators have `send`, `throw` and `close`, and dictionary keys combine with any iterable by `&`, `|`, `-` and `^`.
 - An app that exports nothing takes its window from a C module it imports: beside `AppRegistry` that is `zx_view_AppRegistry`.
 - A missing attribute in Python raises `AttributeError` with CPython's text, on every kind of value. Classes can hold classes, a function is no instance of `type`, and builtins keep their `__name__` as values.
 - Native loops leave out overflow checks where a comparison keeps a counter in range, and check indexes such as `y * width + x` once before they start: a matrix product takes 0.62 ms instead of 0.87, a sieve 2.7 instead of 3.5.

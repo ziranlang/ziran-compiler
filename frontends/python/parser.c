@@ -1842,7 +1842,8 @@ static const char *method_helper(const char *name) {
          : listed(" " PY_UNICODE_METHODS, name)                   ? "$textMethod"
          : listed(PY_INT_METHODS, name) || listed(PY_FLOAT_METHODS, name)
              ? "$numberMethod"
-             : "$method";
+         : listed(" send throw close ", name) ? "$generatorMethod"
+                                              : "$method";
 }
 
 static const char *method_receivers(const char *name);
@@ -2349,6 +2350,10 @@ static void expr(Python *p, Tree *n) {
       emit(p, "$numberAttribute(");
       expr(p, value);
       emit(p, ",'%s')", attr);
+    } else if (!p->uses_tk && listed(" send throw close ", attr)) {
+      emit(p, "$generatorValue(");
+      expr(p, value);
+      emit(p, ",'%s')", attr);
     } else if (types) {
       emit(p, "$readAttribute(");
       expr(p, value);
@@ -2448,10 +2453,12 @@ static void expr(Python *p, Tree *n) {
     p->awaits_cancellable |= cancellable;
     emit(p, cancellable      ? "(await $cancellable("
             : is(n, "Await") ? "(await "
-            : is(n, "Yield") ? "(yield "
+            : is(n, "Yield") ? "((yield "
                              : "(yield* $yieldFrom(");
     expr(p, value);
-    emit(p, cancellable || is(n, "YieldFrom") ? "))" : ")");
+    emit(p, is(n, "Yield")                      ? ")??null)"
+            : cancellable || is(n, "YieldFrom") ? "))"
+                                                : ")");
   } else if (is(n, "JoinedStr")) {
     emit(p, "[ ");
     list(p, field(n, "values"));
@@ -3878,7 +3885,11 @@ static void block(Python *p, Tree *body) {
     if (is(n, "Pass") || is(n, "Global") || is(n, "Nonlocal")) {
       continue;
     }
-    if (is(n, "Expr")) {
+    if (is(n, "Expr") && is(v, "Yield")) {
+      emit(p, "yield ");
+      expr(p, field(v, "value"));
+      emit(p, ";");
+    } else if (is(n, "Expr")) {
       expr(p, v);
       emit(p, ";");
     } else if (is(n, "Assign") || is(n, "AnnAssign")) {
@@ -4086,6 +4097,7 @@ static const struct {
                            {"$randomAPI", "python-random/random.c"},
                            {"$json_strings", "python/json_strings.c"},
                            {"$jsonErrors", "python/json_errors.c"},
+                           {"$jsonReader", "json/reader.c"},
                            {"$pathOps", "python-pathlib/os_path.c"},
                            {"$xmlBase64", "python-binascii/base64.c"},
                            {"$patterns", "python-pathlib/fnmatch.c"},
