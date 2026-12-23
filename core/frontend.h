@@ -124,6 +124,9 @@ int frontend_relative_script(const char *);
 int frontend_javascript(SourceModule *);
 int frontend_page_name(const Symbol *);
 void frontend_check(Frontend *, SourceModule *);
+/* Follows the check of every module: see checking/held_types.h. */
+void frontend_held_types(Frontend *);
+void frontend_find_accessors(Frontend *);
 unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);
 extern const char frontend_realm_names[];

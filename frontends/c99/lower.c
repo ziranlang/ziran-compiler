@@ -5039,6 +5039,8 @@ static void drop_unreachable(C99 *c) {
   }
 }
 
+#include "only_reads.h"
+
 void c99_prepare(C99 *c) {
   ZxProgram *p = &c->frontend->runtime->program;
   drop_unreachable(c);

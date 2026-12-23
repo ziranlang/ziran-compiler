@@ -1604,7 +1604,16 @@ static Type *pattern_read(Check *c, Node *source, Node *pattern, Node *part,
                  .a = source,
                  .b = &key,
                  .text = part->text};
-  Type *known = check_known(c, &access);
+  Narrow *fact = check_fact(c, &access);
+  Type *known = fact ? fact->type : NULL;
+  if (known && part->a && part->a->kind == N_NAME && !check_covers(item, known)) {
+    Node *read = source_alloc(&c->frontend->arena, sizeof *read);
+    Node *place = source_alloc(&c->frontend->arena, sizeof *place);
+    *read = access;
+    *place = key;
+    read->b = place;
+    check_doubt(c, read, fact->since, frontend_resolve(part->a->symbol), item);
+  }
   return known ? known : item;
 }
 
@@ -1718,6 +1727,7 @@ static void pattern(Check *c, Node *n, Type *t, int annotated, Node *source) {
     return;
   }
   t = pattern_source(c, n, t);
+  n->plain_items = check_plain_items(t);
   size_t index = 0;
   for (Node *b = n->items; b; b = b->next, index++) {
     if (b->kind != N_EMPTY) {
@@ -3873,6 +3883,7 @@ static Type *call(Check *c, Node *n, Type *context) {
             }
             member->name = name;
             member->type = field;
+            member->accessor = getter || setter;
             member->next = result->properties;
             result->properties = member;
           } else {
@@ -5411,7 +5422,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     c->scope = n->scope;
   }
   /* `value!` is the same location as `value`, but its type is narrower. */
-  Type *t = n->kind == N_NON_NULL ? NULL : check_known(c, n);
+  Narrow *fact = n->kind == N_NON_NULL ? NULL : check_fact(c, n);
+  Type *t = fact ? fact->type : NULL;
+  n->loose = 0;
+  n->narrowed = 0;
   if (t) {
     if (n->kind == N_NAME && n->symbol) {
       Type *declared =
@@ -5424,6 +5438,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         check_expression(c, n->b, NULL);
       }
     }
+    check_doubt(c, n, fact->since, NULL, NULL);
     n->type = t;
     c->scope = previous;
     return t;
@@ -5478,9 +5493,21 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     t = check_var_read(c, n, t);
     t = array_read(c, n, NULL, t);
     break;
-  case N_FUNCTION:
+  case N_FUNCTION: {
+    Frontend *f = c->frontend;
+    FlowChange *change = f->flow_change;
+    uint32_t turn = f->flow_turn;
+    int runs_now = c->invocation && c->invocation->function == n;
+    if (!runs_now) {
+      check_changes(c, NULL, 0); /* Anything can run before the function does. */
+    }
     t = function(c, n, expected);
+    if (!runs_now) {
+      f->flow_change = change;
+      f->flow_turn = turn;
+    }
     break;
+  }
   case N_ARRAY: {
     if (n->b) {
       t = frontend_template_strings(c->frontend);
@@ -5910,6 +5937,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     int optional = (n->flags & F_OPTIONAL) != 0;
     if (optional) {
       object = strip_nullish(c->frontend, object);
+      object = object ? object : primitive(c, TYPE_NEVER);
     }
     check_function_member_read(c, n, object);
     t = property(c, n, object, n->text);
@@ -5964,6 +5992,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     if (optional) {
       object = strip_nullish(c->frontend, object);
+      if (!object) {
+        t = primitive(c, TYPE_NEVER);
+        break;
+      }
     }
     int kind = frontend_kind(object);
     if (kind == ZX_STRING || kind == ZX_ARRAY) {
@@ -6817,6 +6849,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
   }
   n->type = t;
   c->scope = previous;
+  check_effects(c, n);
   return t;
 }
 

@@ -10,6 +10,7 @@ struct Narrow {
   Type *type;
   Narrow *next;
   int assigned, written;
+  uint32_t since; /* The flow clock when the value had this type. */
   Scope *execution;
 };
 
@@ -67,6 +68,8 @@ struct Check {
   Scope *execution; /* Outermost scope of this synchronous execution. */
   Invocation *invocation;
   struct FlowWrite *writes;
+  size_t repeated; /* Where the innermost loop or try around a write starts. */
+  int leaves;      /* The value of an expression only leaves the function. */
   LoopWrite *loop_writes;
   LoopVariable *loop_breaks, *loop_repeats; /* Of the loop that such a jump leaves. */
   FunctionMember *function_members;
@@ -111,9 +114,20 @@ int check_same_class(Node *, Node *);
 int check_receiver_value(Node *);
 int check_derives_from(Node *, Node *);
 int check_assignable(Type *, Type *, unsigned);
+int check_covers(Type *part, Type *);
 int check_implementation(Type *, Type *);
 Type *check_without(Frontend *, Type *, int);
 int check_unwritten_local(Check *, Symbol *);
+int check_doubtful(Check *, Node *, uint32_t since);
+void check_doubt(Check *, Node *, uint32_t since, Symbol *name, Type *);
+int check_settle_doubts(Frontend *);
+int check_plain_items(const Type *);
+void check_joined(Check *, Check *, Check *);
+void check_changes(Check *, Node *cause, int writes);
+void check_effects(Check *, Node *);
+void check_join_changes(Check *, FlowChange *before, FlowChange *, FlowChange *);
+void check_turn(Check *, Node *loop);
+Narrow *check_fact(Check *, Node *);
 void check_prepare_flow(Check *, Node *);
 Node *check_invoked_function(Node *);
 void check_enter_function(Check *, Node *);

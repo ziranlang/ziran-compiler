@@ -1,4 +1,5 @@
 #include "check.h"
+#include "../../frontends/c99/c99.h"
 #include "../../frontends/typescript/parser.h"
 #include <string.h>
 
@@ -102,6 +103,8 @@ static Scope *enclosing_function(Scope *scope) {
   return scope;
 }
 
+#include "flow_effects.h"
+
 static void record_write(Check *c, Node *target) {
   target = frontend_reference(target);
   if (!target) {
@@ -117,17 +120,19 @@ static void record_write(Check *c, Node *target) {
   }
   Symbol *s = target->kind == N_NAME ? target->symbol : NULL;
   Node *decl = s ? s->declaration : NULL;
+  int nested =
+      decl && enclosing_function(s->scope) != enclosing_function(target->scope);
+  if (decl) {
+    frontend_resolve(s)->shared |=
+        (nested ? SHARED_FUNCTION : 0) | (c->repeated > decl->start ? SHARED_TURNS : 0);
+  }
   if (!decl || (decl->kind != N_PARAM && decl->kind != N_TRY &&
                 (decl->kind != N_BIND || (decl->flags & (F_CONST | F_VAR))))) {
     return;
   }
   /* A nested writer can run at any time after its creation. */
   FlowWrite *write = source_alloc(&c->frontend->arena, sizeof *write);
-  *write = (FlowWrite){s,
-                       enclosing_function(s->scope) == enclosing_function(target->scope)
-                           ? target->start
-                           : SIZE_MAX,
-                       c->writes};
+  *write = (FlowWrite){s, nested ? SIZE_MAX : target->start, c->writes};
   c->writes = write;
 }
 
@@ -171,6 +176,31 @@ static void collect_loop_writes(Check *c, Node *n, FlowWrite *base) {
   }
 }
 
+/* Whether calling the method N of an array neither returns the array nor hands it to
+ * another function. */
+static int keeps_array(const Node *n) {
+  const ArrayMethod *method = frontend_array_method(n->text);
+  return method && method->result != ARRAY_SELF && method->arguments != ARRAY_VISITOR &&
+         method->arguments != ARRAY_REDUCER && method->arguments != ARRAY_COMPARATOR;
+}
+
+/* Notes where N, a child of PARENT, uses a variable otherwise than to reach a member of
+ * its value. What a function returns no longer matters to it. */
+static void record_use(Check *c, const Node *parent, Node *n, int first) {
+  int made = parent->kind == N_OBJECT || parent->kind == N_ARRAY ||
+             parent->kind == N_PROPERTY || parent->kind == N_CAST;
+  c->leaves = parent->kind == N_RETURN || (c->leaves && made);
+  if (n->kind == N_NAME && n->symbol && !c->leaves &&
+      !(first && (parent->kind == N_GET || parent->kind == N_INDEX ||
+                  parent->kind == N_BIND || parent->kind == N_PARAM))) {
+    frontend_resolve(n->symbol)->shared |= SHARED_VALUE;
+  }
+  if (first && parent->kind == N_CALL && n->kind == N_GET && n->a->kind == N_NAME &&
+      n->a->symbol && !keeps_array(n)) {
+    frontend_resolve(n->a->symbol)->shared |= SHARED_VALUE;
+  }
+}
+
 /* A write in a branch or loop cannot be treated as final until the whole
  * statement has completed. Statement nodes need not carry an end offset, so
  * compute the last enclosed source position during the same traversal. */
@@ -201,22 +231,41 @@ static size_t collect_writes(Check *c, Node *n) {
        (!strcmp(n->text, "++") || !strcmp(n->text, "--")))) {
     record_write(c, n->a);
   }
-  size_t last = n->start;
+  size_t last = n->start, outer = c->repeated;
+  int leaves = c->leaves;
   Node *children[] = {n->a, n->b, n->c, n->d};
+  int turns = n->kind == N_WHILE || n->kind == N_DO || n->kind == N_FOR ||
+              n->kind == N_FOR_IN || n->kind == N_FOR_OF;
+  if (turns || n->kind == N_TRY || (n->kind == N_BLOCK && n->text)) {
+    c->repeated = n->start;
+  }
   for (size_t i = 0; i < 4; i++) {
-    size_t pos = collect_writes(c, children[i]);
-    if (pos > last) {
-      last = pos;
+    if (n->kind == N_FOR && i && children[i]) {
+      /* A variable of the first part lives on from turn to turn. */
+      Node *step = n->c ? n->c : n->d;
+      c->repeated = n->b ? n->b->start : step->start;
+    }
+    /* The children of an element are a list. */
+    for (Node *child = children[i]; child;
+         child = n->kind == N_JSX && !i ? child->next : NULL) {
+      c->leaves = leaves;
+      record_use(c, n, child, !i);
+      size_t pos = collect_writes(c, child);
+      if (pos > last) {
+        last = pos;
+      }
     }
   }
   for (Node *item = n->items; item; item = item->next) {
+    c->leaves = leaves;
+    record_use(c, n, item, 0);
     size_t pos = collect_writes(c, item);
     if (pos > last) {
       last = pos;
     }
   }
-  if (n->kind == N_WHILE || n->kind == N_DO || n->kind == N_FOR ||
-      n->kind == N_FOR_IN || n->kind == N_FOR_OF) {
+  c->repeated = outer;
+  if (turns) {
     collect_loop_writes(c, n, base);
   }
   if (n->kind == N_EXPR || n->kind == N_VARIABLES || n->kind == N_IF ||
@@ -286,6 +335,46 @@ static int stable_since(Check *c, Symbol *s, size_t position) {
   return 1;
 }
 
+/* A turn of LOOP or another part of a try begins, after code that the checker may not
+ * have seen yet. */
+void check_turn(Check *c, Node *loop) {
+  c->frontend->flow_turn = ++c->frontend->flow_clock;
+  check_changes(c, loop, 0);
+}
+
+/* Whether the variable N can have been written SINCE then: 2 if only the place tells,
+ * 1 if it depends on the code that ran. */
+static int doubtful_name(Check *c, Node *n, uint32_t since) {
+  Symbol *s = n->symbol ? frontend_resolve(n->symbol) : NULL;
+  Node *decl = s ? s->declaration : NULL;
+  if (!decl || decl->kind == N_FUNCTION ||
+      (decl->kind == N_BIND && (decl->flags & F_CONST))) {
+    return 0;
+  }
+  Frontend *f = c->frontend;
+  int shared = decl->source == n->source ? s->shared : SHARED_FUNCTION;
+  if ((shared & SHARED_TURNS) && since < f->flow_turn) {
+    return 2;
+  }
+  return (shared & SHARED_FUNCTION) && f->flow_change && since < f->flow_change->at;
+}
+
+/* tsc keeps a narrowed type until it sees the next write. Whether the value of N can
+ * have another type than it had SINCE then. */
+int check_doubtful(Check *c, Node *n, uint32_t since) {
+  int doubt = 0;
+  for (; n->kind == N_GET || n->kind == N_INDEX || n->kind == N_NON_NULL; n = n->a) {
+    int key = n->kind == N_INDEX && n->b->kind == N_NAME ? doubtful_name(c, n->b, since)
+              : runs_accessor(c->frontend, n)            ? 2
+                                                         : 0;
+    int changed = n->kind != N_NON_NULL && c->frontend->flow_change &&
+                  since < c->frontend->flow_change->at;
+    doubt |= key | changed;
+  }
+  doubt |= n->kind == N_NAME ? doubtful_name(c, n, since) : 0;
+  return doubt & 2 ? 2 : doubt;
+}
+
 int check_unwritten_local(Check *c, Symbol *s) {
   return stable_since(c, s, 0);
 }
@@ -324,9 +413,24 @@ void check_remember(Check *c, Node *n, Type *t) {
   if (declares_literal(s ? s->type : n->type)) {
     t = frontend_kept(c->frontend, t);
   }
+  /* What is derived from a doubtful type stays doubtful. */
+  Narrow *prior = check_fact(c, n);
+  uint32_t since = prior && check_doubtful(c, n, prior->since)
+                       ? prior->since
+                       : ++c->frontend->flow_clock;
   Narrow *value = source_alloc(&c->frontend->arena, sizeof *value);
-  *value = (Narrow){n, t, c->flow, check_assigned(c, n), 0, c->execution};
+  *value = (Narrow){n, t, c->flow, check_assigned(c, n), 0, since, c->execution};
   c->flow = value;
+}
+
+/* The fact just remembered joins what holds in A and B. */
+void check_joined(Check *c, Check *a, Check *b) {
+  for (int pass = 0; pass < 2; pass++) {
+    Narrow *fact = check_fact(pass ? b : a, c->flow->expression);
+    if (fact && fact->since < c->flow->since) {
+      c->flow->since = fact->since;
+    }
+  }
 }
 
 int check_assigned(Check *c, Node *n) {
@@ -355,15 +459,24 @@ void check_assign(Check *c, Node *n, Type *t) {
         (s->declaration->annotation || s->declaration->kind == N_TRY)) {
       t = s->type;
     }
+    if (n->kind == N_GET || n->kind == N_INDEX) {
+      check_changes(c, n, 1);
+    }
     prove_assigned(c, n, t);
     c->flow->written = 1;
+    c->flow->since = ++c->frontend->flow_clock;
   }
 }
 
 Type *check_known(Check *c, Node *n) {
+  Narrow *fact = check_fact(c, n);
+  return fact ? fact->type : NULL;
+}
+
+Narrow *check_fact(Check *c, Node *n) {
   for (Narrow *v = c->flow; v; v = v->next) {
     if (same(v->expression, n)) {
-      return visible(c, v) ? v->type : NULL;
+      return visible(c, v) ? v : NULL;
     }
     /* Replacing a receiver or key invalidates its descendants. A guard on
      * the same receiver leaves the earlier property facts intact. */
@@ -432,6 +545,7 @@ void check_join_writes(Check *c, Narrow *base, Check *left, Check *right) {
       }
       if (a && b) {
         check_remember(c, name, check_flow_union(c->frontend, a, b));
+        check_joined(c, left, right);
         c->flow->written = 1;
         c->flow->assigned = check_assigned(left, name) && check_assigned(right, name);
       }
@@ -632,7 +746,10 @@ void check_join_flow(Check *c, Check *left, Check *right) {
                         check_assigned(left, v->expression) &&
                             check_assigned(right, v->expression),
                         v->written,
+                        UINT32_MAX,
                         c->execution};
+      Check joined = {.frontend = c->frontend, .flow = value};
+      check_joined(&joined, left, right);
       merged = value;
     }
   }
@@ -640,6 +757,7 @@ void check_join_flow(Check *c, Check *left, Check *right) {
     check_remember(c, v->expression, v->type);
     c->flow->assigned = v->assigned;
     c->flow->written = v->written;
+    c->flow->since = v->since < c->flow->since ? v->since : c->flow->since;
   }
 }
 
@@ -835,6 +953,7 @@ static Node *tested(Check *c, Node *n) {
 }
 
 void check_narrow(Check *c, Node *n, int truth) {
+  Node direct;
   if (!n) {
     return;
   }
@@ -874,7 +993,7 @@ void check_narrow(Check *c, Node *n, int truth) {
       check_join_flow(c, &left, &right);
       return;
     }
-    Node direct = *n;
+    direct = *n;
     direct.a = tested(c, n->a);
     direct.b = tested(c, n->b);
     n = &direct;

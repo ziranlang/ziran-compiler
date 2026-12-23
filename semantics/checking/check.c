@@ -1,5 +1,7 @@
 #include "check.h"
 #include <string.h>
+#include "../../frontends/typescript/parser.h"
+#include "held_types.h"
 
 void check_binding(Check *, Node *);
 void check_iteration(Check *, Node *);
@@ -99,6 +101,7 @@ void check_join_assignments(Check *c, Narrow *base, Check *first, Narrow *entry,
     }
     if (!other) {
       check_remember(c, name, v->type);
+      check_joined(c, first, first);
       c->flow->assigned = v->assigned;
       c->flow->written = v->written;
     } else {
@@ -111,6 +114,7 @@ void check_join_assignments(Check *c, Narrow *base, Check *first, Narrow *entry,
           joined = declared;
         }
         check_remember(c, name, joined);
+        check_joined(c, first, other);
         c->flow->assigned = v->assigned && check_assigned(other, name);
         c->flow->written = v->written;
       }
@@ -163,6 +167,7 @@ static void finally_locals(Check *finish, Narrow *base, Check *branch) {
       Type *prior = check_known(finish, name);
       if (prior && prior != v->type) {
         check_remember(finish, name, check_union(finish->frontend, prior, v->type));
+        check_joined(finish, branch, finish);
       }
     }
   }
@@ -214,6 +219,7 @@ static Check part_of(const Check *c) {
 /* One round over the loop N. */
 static int check_loop(Check *c, Node *n, CheckLabel *label, LoopVariable *variables) {
   int terminal = 0;
+  check_turn(c, n);
   switch (n->kind) {
   case N_DO: {
     loop_heads(c, variables);
@@ -286,6 +292,9 @@ static int check_loop(Check *c, Node *n, CheckLabel *label, LoopVariable *variab
     body.loop_breaks = body.loop_repeats = variables;
     body.break_target = &exits;
     body.continue_target = NULL;
+    if (label) {
+      label->breaks = &exits;
+    }
     if (n->kind == N_FOR && n->a) {
       if (n->a->kind == N_VARIABLES) {
         check_statement(&body, n->a);
@@ -294,6 +303,7 @@ static int check_loop(Check *c, Node *n, CheckLabel *label, LoopVariable *variab
       }
       /* The initializer executes even when the loop body never runs. */
       c->flow = body.flow;
+      check_turn(c, n);
     }
     loop_heads(c, variables);
     body.flow = c->flow;
@@ -338,7 +348,24 @@ static int check_loop(Check *c, Node *n, CheckLabel *label, LoopVariable *variab
   default:
     break;
   }
+  check_turn(c, n);
   return terminal;
+}
+
+typedef struct {
+  FlowChange *change;
+  uint32_t turn;
+} FlowPoint;
+
+/* Checks a branch that begins at BEFORE. What only runs in a branch that does not go on
+ * changes nothing after it. */
+static int check_branch(Check *c, Node *n, FlowPoint before, FlowPoint *after) {
+  Frontend *f = c->frontend;
+  f->flow_change = before.change;
+  f->flow_turn = before.turn;
+  int ended = check_statement(c, n);
+  *after = ended ? before : (FlowPoint){f->flow_change, f->flow_turn};
+  return ended;
 }
 
 int check_statement(Check *c, Node *n) {
@@ -364,6 +391,8 @@ int check_statement(Check *c, Node *n) {
   switch (n->kind) {
   case N_BLOCK: {
     int implicit_this = c->implicit_this;
+    BreakTarget exits = {.collect = 1, .entry = c->flow};
+    label.breaks = &exits;
     if (n->declaring_class) {
       /* A lowered static initializer has its own class receiver. */
       c->implicit_this = 0;
@@ -391,11 +420,21 @@ int check_statement(Check *c, Node *n) {
     }
     c->deferred = deferred.outer;
     c->implicit_this = implicit_this;
+    if (exits.reached) {
+      if (!terminal) {
+        check_record_exit(c, &exits);
+      }
+      c->flow = exits.flow;
+    }
+    if (labeled) {
+      check_turn(c, n);
+    }
     break;
   }
   case N_VARIABLES:
     for (Node *b = n->items; b; b = b->next) {
       check_binding(c, b);
+      check_effects(c, b);
     }
     /* Enum member values carry their declaration's identity even when
      * the enclosing enum is never used in a type annotation. */
@@ -483,7 +522,11 @@ int check_statement(Check *c, Node *n) {
     }
     check_narrow(&yes, n->a, 1);
     check_narrow(&no, n->a, 0);
-    int a = check_statement(&yes, n->b), b = n->c ? check_statement(&no, n->c) : 0;
+    FlowPoint before = {c->frontend->flow_change, c->frontend->flow_turn}, left, right;
+    int a = check_branch(&yes, n->b, before, &left);
+    int b = check_branch(&no, n->c, before, &right);
+    check_join_changes(c, before.change, left.change, right.change);
+    c->frontend->flow_turn = left.turn > right.turn ? left.turn : right.turn;
     c->result = check_union(c->frontend, c->result, yes.result);
     c->result = check_union(c->frontend, c->result, no.result);
     if (a && !b) {
@@ -507,7 +550,7 @@ int check_statement(Check *c, Node *n) {
     int has_default = 0, terminated = 1;
     Check branch = part_of(c);
     branch.scope = n->b->scope;
-    branch.break_target = &exits;
+    branch.break_target = label.breaks = &exits;
     branch.loop_breaks = NULL;
     Check declarations = branch, remaining = branch;
     for (Node *item = n->b->items; item; item = item->next) {
@@ -560,6 +603,7 @@ int check_statement(Check *c, Node *n) {
     if (exits.reached) {
       c->flow = exits.flow;
     }
+    check_changes(c, n, 0); /* Also what led to a break. */
     break;
   }
   case N_DO:
@@ -576,6 +620,7 @@ int check_statement(Check *c, Node *n) {
   case N_TRY: {
     Check body = part_of(c), catch_branch = body, finish = body;
     int caught = check_statement(&body, n->a);
+    check_turn(c, n);
     if (n->b && (n->b->kind == N_OBJECT || n->b->kind == N_ARRAY)) {
       /* The thrown value is unknown before destructuring. An explicit any
        * permits dynamic reads. An invalid annotation was diagnosed at parse time. */
@@ -588,6 +633,7 @@ int check_statement(Check *c, Node *n) {
                     1);
     }
     int handled = n->c ? check_statement(&catch_branch, n->c) : 0;
+    check_turn(c, n);
     if (n->d) {
       finally_locals(&finish, c->flow, &body);
       finally_locals(&finish, c->flow, &catch_branch);
@@ -607,6 +653,7 @@ int check_statement(Check *c, Node *n) {
     } else if (n->c && !handled) {
       check_join_assignments(c, base, &catch_branch, base, NULL);
     }
+    check_turn(c, n);
     terminal = finalized || (caught && (!n->c || handled));
     break;
   }
@@ -721,6 +768,7 @@ void frontend_check(Frontend *f, SourceModule *module) {
   /* Resolve forward references on demand. Eagerly walking the reverse
    * symbol list can report errors from later declarations before earlier ones. */
   check_prepare_flow(&check, module->tree);
+  f->flow_change = NULL;
   f->checking = 1;
   check_statement(&check, module->tree);
   f->checking = 0;

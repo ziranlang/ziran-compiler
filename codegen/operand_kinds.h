@@ -187,8 +187,8 @@ static unsigned call_kinds(SourceModule *m, Node *n) {
     Node *function = symbol && !symbol->written ? symbol->declaration : NULL;
     if (function && function->kind == N_FUNCTION && function->annotation &&
         !frontend_javascript_source(function->source) &&
-        !(function->flags & (F_ASYNC | F_GENERATOR | F_CLASS)) && callee->type &&
-        callee->type->kind == ZX_FUNCTION) {
+        !(function->flags & (F_ASYNC | F_GENERATOR | F_CLASS)) && !n->loose &&
+        callee->type && callee->type->kind == ZX_FUNCTION) {
       unsigned kinds = type_kinds(callee->type->result);
       return kinds == (K_NUMBER | K_NOTHING) ? K_NUMBER
              : kinds == (K_BOOL | K_NOTHING) ? K_BOOL
@@ -1444,7 +1444,7 @@ static void parameter_kinds(KindScan *scan, Node *function, Symbol *name,
                             : 0;
     Symbol *symbol = frontend_resolve(p->a->symbol);
     if (!frontend_javascript(scan->module) && !p->b && symbol && symbol->type &&
-        !(p->flags & (F_OPTIONAL | F_REST)) &&
+        !symbol->held && !(p->flags & (F_OPTIONAL | F_REST)) &&
         !(first && !strcmp(p->a->text, "this"))) {
       switch (signature_kind(symbol->type)) {
       case ZX_NUMBER:
@@ -1612,7 +1612,8 @@ static int nullable(SourceModule *m, Node *n, unsigned kinds) {
   while (n->kind == N_NON_NULL || n->kind == N_CAST) {
     n = n->a;
   }
-  return kinds & K_NOTHING && (frontend_javascript(m) || null_type(n->type));
+  return kinds & K_NOTHING &&
+         (frontend_javascript(m) || n->nullable || null_type(n->type));
 }
 
 static OperandRule node_rule(SourceModule *m, Node *n) {

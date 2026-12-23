@@ -3417,6 +3417,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   python_parser_finish(&f.arena);
 #endif
   free(resolved);
+  frontend_find_accessors(&f);
   /* Dependency initialization follows program module order, not registry order.
    */
   for (uint32_t i = 0; i < runtime->program.module_count; i++) {
@@ -3428,6 +3429,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   }
   source_finish_diagnostics(&f.arena);
   f.late_modules = (int)runtime->program.module_count;
+  frontend_held_types(&f);
   link_operator_rules(&f);
   link_value_parents(&f);
   /* Reserve C function IDs before lowering any translation unit. Then publish

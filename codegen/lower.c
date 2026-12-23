@@ -320,9 +320,12 @@ static Type *declared_member(Node *member) {
       }
     }
   }
+  /* An object of another type can stand where the checker saw this one. */
+  int other =
+      type && member->loose && signature_kind(member->type) != signature_kind(type);
   /* Optionality lives on the field's symbol, not on its type; a declared
      optional read may legally miss, so it stays dynamic. */
-  return type && !type->optional && !optional ? type : NULL;
+  return type && !type->optional && !optional && !other ? type : NULL;
 }
 
 static uint32_t declared_read(Function *f, Node *member, uint32_t value) {

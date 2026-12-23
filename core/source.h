@@ -12,6 +12,9 @@ typedef struct Scope Scope;
 typedef struct SourceModule SourceModule;
 typedef struct Frontend Frontend;
 typedef struct Allocation Allocation;
+typedef struct FlowChange FlowChange;
+typedef struct FlowDoubt FlowDoubt;
+typedef struct Accessor Accessor;
 
 /* Frontends which normalize syntax can map generated tokens back to the
  * original input without attaching a location to every syntax node. */
@@ -296,7 +299,13 @@ struct Node {
   uint32_t function_index;
   unsigned char direct_ready, neutral_output;
   /* Array patterns: PATTERN_INDEX when every checked source is an array. */
-  unsigned char pattern_source;
+  unsigned char pattern_source : 3;
+  /* A read with a type from the flow that another function can undo, and an expression
+   * whose value can differ from what the checker says, or only be null besides. See
+   * held_types.h. */
+  unsigned char narrowed : 1, loose : 1, nullable : 1;
+  /* An array pattern that only takes items of arrays and texts. */
+  unsigned char plain_items : 1;
   /* The kinds of value that a test before this name rules out. */
   unsigned char excluded;
 };
@@ -318,10 +327,18 @@ struct Scope {
   size_t symbol_count, bucket_count;
   Node *owner;
   int external_module;
+  int measured;     /* Whether EFFECTS tells what a call of this function can write. */
+  uint64_t effects; /* See checking/flow_effects.h. */
 };
 
 /* Erased namespaces coexist with both type and value declarations. */
 enum { SYMBOL_NAMESPACE = 2 };
+
+enum {
+  SHARED_FUNCTION = 1, /* In a nested function. */
+  SHARED_TURNS = 2,    /* In a loop, try or labelled block that it outlives. */
+  SHARED_VALUE = 4     /* No assignment: the value itself goes elsewhere. */
+};
 
 struct Symbol {
   const char *name;
@@ -340,6 +357,9 @@ struct Symbol {
      fills with known values or passes to callbacks that cannot reach it. */
   struct KindArray *array;
   int written;            /* The module tree assigns this binding somewhere. */
+  int accessor;           /* A member of a literal that a function gives or takes. */
+  int shared;             /* SHARED_ bits: where an assignment to it stands, */
+  Type *held;             /* What it can hold beside its type. See held_types.h. */
   uint32_t lexical_ready; /* Standalone JS cycles read this before a lexical slot. */
   uint32_t script_initializer; /* Separate from assignment for script let/const. */
 };
@@ -635,6 +655,14 @@ struct FrontendStringPool {
 };
 
 struct Frontend {
+  /* Counts what the flow learns, and when the last turn of a loop or part of a try
+   * began. Then the code that ran, latest first, and the reads that rely on what was
+   * known before it. See flow_effects.h. */
+  uint32_t flow_clock, flow_turn;
+  FlowChange *flow_change;
+  FlowDoubt *doubts;
+  Accessor *accessors;     /* Of every module, */
+  uint64_t accessor_names; /* and a bit for each of their names. */
   /* No console call can format %j, so javascript/console links no JSON. */
   int console_without_json;
   int module_lines; /* Error traces also name the lines of C modules. */

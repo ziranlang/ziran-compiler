@@ -81,6 +81,7 @@ static void loop_heads(Check *c, LoopVariable *v) {
     if (v->head != known) {
       check_remember(c, v->name, v->head);
       c->flow->written = 1;
+      c->flow->since = 0;
     }
   }
 }
@@ -211,6 +212,7 @@ static int check_settled_loop(Check *c, Node *n, CheckLabel *label) {
         if (v->out && check_known(c, v->name) != v->out) {
           check_remember(c, v->name, v->out);
           c->flow->written = 1;
+          c->flow->since = 0;
         }
       }
       return terminal;

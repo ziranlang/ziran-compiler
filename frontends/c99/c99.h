@@ -295,6 +295,8 @@ typedef struct CEnumTag {
   struct CEnumTag *next;
 } CEnumTag;
 
+enum { READS_UNKNOWN, READS_PENDING, READS_ONLY, READS_NOT };
+
 struct CFn {
   const char *name;
   CType *type;
@@ -313,6 +315,7 @@ struct CFn {
   int reached;         /* a root or a body that can run references this function */
   int needs_closure;   /* exported, used as a value or called by a runtime hook */
   int reads_arguments; /* calls zxv_arguments: no fixed arity in the image */
+  int only_reads;      /* READS_: see only_reads.h */
   CFn *next;
 };
 
@@ -391,6 +394,7 @@ Node *c99_print_program(C99 *);
 void c99_parse(C99 *c);
 void c99_prepare(C99 *c);
 int c99_function_index(void *c, const char *name);
+int c99_only_reads(void *c, const char *name);
 void c99_lower(C99 *c);
 Type *c99_host_type(Frontend *f, CType *t);
 
