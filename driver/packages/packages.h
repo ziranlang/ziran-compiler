@@ -55,6 +55,9 @@ void package_warn_names(Arena *, const char *root);
 /* The text of FIELD in the project's [package] table and its line, or NULL. */
 char *package_detail(ZxRuntime *, Arena *, const char *root, const char *field,
                      int *line);
+/* The same for the project's [app] table. */
+char *package_app_detail(ZxRuntime *, Arena *, const char *root, const char *field,
+                         int *line);
 const char *package_run_entry(ZxRuntime *, Arena *, const char *folder);
 ZxValue package_locked(ZxRuntime *runtime, Arena *arena, const char *path,
                        ZxValue requests);

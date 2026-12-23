@@ -2,6 +2,7 @@
    libraries it links with, and the DLLs that must lie beside its executable. */
 #define _GNU_SOURCE
 #include "windows_program.h"
+#include "packages/packages.h"
 #include "../../platform/files.h"
 #include "../../zx/sha256.h"
 #include <errno.h>
@@ -56,6 +57,23 @@ const char *driver_windows_tool(Driver *d, const char *variable, const char *too
   return path && host_readable(path) ? path : fallback;
 }
 #endif
+
+int driver_windows_cpu(Driver *d) {
+  if (!d->project_root) {
+    return 0;
+  }
+  int line = 0;
+  const char *renderer =
+      package_app_detail(d->runtime, &d->arena, d->project_root, "renderer", &line);
+  if (!renderer || !strcmp(renderer, "gpu")) {
+    return 0;
+  }
+  if (strcmp(renderer, "cpu")) {
+    zx_error("%s:%d: renderer is \"gpu\" or \"cpu\", not \"%s\"",
+             driver_path(d, d->project_root, PACKAGE_MANIFEST), line, renderer);
+  }
+  return 1;
+}
 
 void driver_windows_libraries(Driver *d, int data) {
   static const char *const files[] = {"windows/include/EGL/egl.h",

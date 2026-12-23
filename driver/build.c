@@ -934,6 +934,10 @@ void driver_native(Driver *d, const char *target, const char *output,
       for (size_t i = 0; windows_ui[i]; i++) {
         driver_argument(d, driver_path(d, d->root, windows_ui[i]));
       }
+      driver_argument(d, driver_path(d, d->root,
+                                     driver_windows_cpu(d)
+                                         ? "src/platform/windows/renderer_cpu.c"
+                                         : "src/platform/windows/renderer_gpu.c"));
       if (features & (COMPILER_UI_AVIF | COMPILER_UI_3D)) {
         zx_error("the Windows target does not yet provide the AVIF or 3D UI "
                  "providers");

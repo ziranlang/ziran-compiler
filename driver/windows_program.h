@@ -10,6 +10,9 @@ void driver_windows_headers(Driver *);
 const char *driver_windows_tool(Driver *, const char *variable, const char *tool,
                                 const char *fallback);
 #endif
+/* Whether the project's [app] renderer is "cpu": its windows then start drawing on
+   the CPU. "gpu", the default, draws through ANGLE. */
+int driver_windows_cpu(Driver *);
 /* Link a program that has a window; DATA adds the SQLite store. */
 void driver_windows_libraries(Driver *, int data);
 /* Link only the SQLite store, for a program whose native module draws its window. */
