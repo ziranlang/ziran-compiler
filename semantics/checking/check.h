@@ -67,6 +67,7 @@ int check_optional_descent(Node *);
 int check_accepts_void(Type *);
 int check_equality_overlap(Type *, Type *);
 int check_tracks_assignment(const Node *);
+int check_no_value(const Node *);
 void check_join_assignments(Check *, Narrow *, Check *, Narrow *, Check *);
 void check_record_exit(Check *, BreakTarget *);
 void check_join_writes(Check *, Narrow *, Check *, Check *);

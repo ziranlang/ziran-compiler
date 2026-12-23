@@ -124,7 +124,9 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
         value = values;
       }
     } else if (map) {
-      Type *k = frontend_index_type(f, item, 0), *v = frontend_index_type(f, item, 1);
+      int any = item->kind == TYPE_ANY;
+      Type *k = any ? item : frontend_index_type(f, item, 0);
+      Type *v = any ? item : frontend_index_type(f, item, 1);
       if (!k || !v) {
         source_error(arg->source, arg->start, "TS2769: expected key-value pairs");
       }

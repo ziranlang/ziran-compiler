@@ -24,6 +24,9 @@ Type *frontend_union(Frontend *f, Type *a, Type *b) {
   if (!b || b->kind == TYPE_NEVER || a == b) {
     return a;
   }
+  if (a->kind == TYPE_ANY || b->kind == TYPE_ANY) {
+    return a->kind == TYPE_ANY ? a : b;
+  }
   if (absorbs_literals(a, b)) {
     return a;
   }

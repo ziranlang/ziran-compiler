@@ -4,6 +4,11 @@
 void check_binding(Check *, Node *);
 void check_iteration(Check *, Node *);
 
+/* Whether a variable with this initializer still waits for its first value. */
+int check_no_value(const Node *initial) {
+  return !initial || initial->kind == N_NULL || initial->kind == N_UNDEFINED;
+}
+
 int check_tracks_assignment(const Node *decl) {
   return decl && !(decl->flags & (F_AMBIENT | F_DEFINITE)) &&
          ((decl->flags & F_VAR) ||
@@ -43,7 +48,7 @@ static int case_overlaps(Type *subject, Type *test) {
 }
 
 static int inferred_local(Node *decl) {
-  return decl && decl->kind == N_BIND && !decl->b && !decl->annotation &&
+  return decl && decl->kind == N_BIND && check_no_value(decl->b) && !decl->annotation &&
          !(decl->flags & (F_VAR | F_CONST | F_AMBIENT)) && decl->a &&
          decl->a->kind == N_NAME && decl->a->symbol && decl->a->symbol->type &&
          decl->a->symbol->type->kind == TYPE_UNKNOWN;

@@ -6631,7 +6631,9 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
                 infer_pattern(f, index->a, index->type);
               }
             }
-            mapped = frontend_infer(f, scope, n->items)->result;
+            Type *callback = frontend_infer(f, scope, n->items);
+            mapped = callback->kind == TYPE_ANY ? frontend_primitive(f, TYPE_UNKNOWN)
+                                                : callback->result;
           } else if (signature->result == ARRAY_ACCUMULATOR && n->items &&
                      n->items->next) {
             accumulator = n->a->annotation ? frontend_type(f, scope, n->a->annotation)

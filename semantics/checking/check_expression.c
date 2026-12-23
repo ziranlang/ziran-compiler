@@ -457,6 +457,25 @@ static Type *assigned_union(Frontend *f, Type *target, Type *value) {
   return accepting ? accepting : value;
 }
 
+/* Whether TARGET has no type of its own and takes that of each value written to it: a
+ * variable declared without a type and value, or an element of []. */
+static int evolves(Node *target) {
+  if (target->kind == N_INDEX) {
+    return check_evolving_literal(target->a) != NULL;
+  }
+  Node *decl =
+      target->kind == N_NAME && target->symbol ? target->symbol->declaration : NULL;
+  return decl && decl->kind == N_BIND && !decl->annotation && check_no_value(decl->b) &&
+         ((decl->flags & F_VAR) || target->symbol->type->kind == TYPE_UNKNOWN);
+}
+
+/* What a read gives after a write of VALUE to TARGET. A declared any or unknown keeps
+ * its type, which also ends an earlier typeof narrowing. */
+static Type *assigned_top(Node *target, Type *declared, Type *value) {
+  int top = declared && (declared->kind == TYPE_ANY || declared->kind == TYPE_UNKNOWN);
+  return top && !evolves(target) ? declared : value;
+}
+
 /* An assignment evaluates to the written value. An empty array literal has
  * no elements, even when its destination accepts a wider mutable array. */
 static Type *assignment_value(Check *c, Node *rhs, Type *value) {
@@ -1234,8 +1253,8 @@ static Type *writable_member(Check *c, Node *member, Type *current) {
                       "TS2542: cannot write to a readonly array");
     return NULL;
   }
-  if (member->kind == N_INDEX && object->kind == TYPE_ANY) {
-    /* An earlier write narrows later reads, never what the element accepts. */
+  if (object->kind == TYPE_ANY) {
+    /* A guard narrows later reads, never what the member accepts. */
     return object;
   }
   if (member->kind == N_GET) {
@@ -1567,6 +1586,12 @@ static int optional_target(Node *n) {
   return 0;
 }
 
+/* A part of a pattern takes ITEM or, where that is undefined, its default. */
+static Type *defaulted(Check *c, Type *item, Type *initial) {
+  Type *present = check_without(c->frontend, item, ZX_VOID);
+  return present ? check_flow_union(c->frontend, present, initial) : initial;
+}
+
 /* A destructuring read uses the same flow location as an ordinary access.
  * These temporary references are only looked up, never added to the flow. */
 static Type *pattern_read(Check *c, Node *source, Node *pattern, Node *part,
@@ -1601,7 +1626,7 @@ static void assign_pattern(Check *c, Node *n, Type *t, Node *value) {
     }
     Type *declared = frontend_symbol_type(c->frontend, symbol);
     require_type(n, t, declared);
-    check_assign(c, n, t);
+    check_assign(c, n, assigned_top(n, declared, t));
     return;
   }
   t = pattern_source(c, n, t);
@@ -1660,8 +1685,7 @@ static void assign_pattern(Check *c, Node *n, Type *t, Node *value) {
     }
     if (part->b) {
       Type *initial = check_expression(c, part->b, NULL);
-      item =
-          check_union(c->frontend, check_without(c->frontend, item, ZX_VOID), initial);
+      item = defaulted(c, item, initial);
     }
     if (optional_target(part->a)) {
       check_expression(c, part->a, NULL);
@@ -1739,7 +1763,7 @@ static void pattern(Check *c, Node *n, Type *t, int annotated, Node *source) {
           /* An inferred binding can take either the present value or its default. */
           initial =
               binding_source(c->frontend, c->scope, b->a, b->b, widen(initial), 0);
-          present = check_union(c->frontend, present, initial);
+          present = defaulted(c, item, initial);
         } else {
           require_type(b, initial, present ? present : item);
           if (!present) {
@@ -2613,6 +2637,10 @@ static Type *array_call(Check *c, Node *n, Type *receiver, const ArrayMethod *me
       if (kind == ARRAY_COMPARATOR && fn->kind == ZX_VOID) {
         break;
       }
+      if (fn->kind == TYPE_ANY) {
+        mapped = callback->result;
+        break;
+      }
       if (fn->kind != ZX_FUNCTION || !check_assignable(fn, callback, 0)) {
         source_error(arg->source, arg->start, "TS2345: incompatible callback for %s",
                      method->name);
@@ -2667,6 +2695,9 @@ static Type *array_call(Check *c, Node *n, Type *receiver, const ArrayMethod *me
 }
 
 static Type *check_numeric_source(Check *c, Node *arg, Type *source, Type *expected) {
+  if (source->kind == TYPE_ANY) {
+    return source;
+  }
   Type *element = frontend_element(c->frontend, source);
   if (!element || !check_assignable(element, expected, 0)) {
     source_error(arg->source, arg->start,
@@ -2727,7 +2758,7 @@ static Type *view_constructor(Check *c, Node *n, int kind, int op) {
     if (count == 1) {
       check_numeric_source(c, arg, source, item);
     } else {
-      Type *element = frontend_element(f, source);
+      Type *element = source->kind == TYPE_ANY ? source : frontend_element(f, source);
       if (!element) {
         source_error(arg->source, arg->start, "TS2345: from requires an array source");
       }
@@ -2753,15 +2784,12 @@ static Type *view_constructor(Check *c, Node *n, int kind, int op) {
     source_error(n->source, n->start, "TS2554: DataView requires an ArrayBuffer");
   } else if (arg) {
     Type *first = check_expression(c, arg, NULL);
-    /* Dynamic host properties such as WebAssembly.Memory.buffer are
-     * validated against the actual backing store by the typed array runtime. */
-    int host_buffer =
-        first->kind == TYPE_ANY && first->name && !strcmp(first->name, "WebIDL");
-    if (kind == ZX_TA_DATA_VIEW && !zx_buffer_kind(first->numeric_view) &&
-        !host_buffer) {
+    /* Dynamic values are validated by the typed array runtime. */
+    int dynamic = first->kind == TYPE_ANY;
+    if (kind == ZX_TA_DATA_VIEW && !zx_buffer_kind(first->numeric_view) && !dynamic) {
       source_error(arg->source, arg->start, "TS2345: DataView requires an ArrayBuffer");
     }
-    if (zx_buffer_kind(first->numeric_view) || host_buffer) {
+    if (zx_buffer_kind(first->numeric_view) || dynamic) {
       if (count > 3) {
         source_error(n->source, n->start,
                      "TS2554: expected a buffer, byte offset and length");
@@ -2951,11 +2979,13 @@ static Type *array_factory(Check *c, Node *n, int id) {
                            ? frontend_type(f, c->scope, annotation->next)
                            : primitive(c, TYPE_UNKNOWN);
       Type *fn = check_expression(c, arg->next, mapper);
-      if (fn->kind != ZX_FUNCTION || !check_assignable(fn, mapper, 0)) {
+      int any = fn->kind == TYPE_ANY;
+      if (!any && (fn->kind != ZX_FUNCTION || !check_assignable(fn, mapper, 0))) {
         source_error(arg->next->source, arg->next->start,
                      "TS2345: incompatible Array.from mapper");
       }
-      element = annotation && annotation->next ? mapper->result : widen(fn->result);
+      element =
+          any || (annotation && annotation->next) ? mapper->result : widen(fn->result);
     }
   }
   Type *result = primitive(c, ZX_ARRAY);
@@ -6303,7 +6333,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           right = assigned_union(c->frontend, a, right);
         }
         t = frontend_logical(c->frontend, read, right, n);
-        check_assign(c, n->a, t);
+        check_assign(c, n->a, assigned_top(n->a, a, t));
         if (op[0] == '&') {
           /* The expression includes the declared falsy alternatives, while
            * the binding keeps its control-flow narrowing after the write. */
@@ -6406,12 +6436,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       } else if (a && a->kind == TYPE_UNION && known != a) {
         known = assigned_union(c->frontend, a, t);
       }
-      /* Only an unannotated binding evolves with each write. A write to
-       * an explicit any also invalidates an earlier typeof narrowing. */
-      if (a && a->kind == TYPE_ANY && n->a->kind == N_NAME && n->a->symbol &&
-          n->a->symbol->declaration && n->a->symbol->declaration->annotation) {
-        known = a;
-      }
+      known = assigned_top(n->a, a, known);
       if (empty && t->kind == ZX_ARRAY) {
         known = n->b->kind == N_ARRAY && !n->b->items ? array_flow(c, empty, NULL) : t;
       }
@@ -6429,7 +6454,6 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       }
       if (!(base != n->a && base->kind == N_NAME &&
             (base->flags & F_UNASSIGNED_READ)) &&
-          (n->a->kind != N_GET || (n->a->a->type && n->a->a->type->kind != TYPE_ANY)) &&
           ((n->a->kind != N_GET && n->a->kind != N_INDEX) ||
            !setter_parameter(n->a, n->a->a->type))) {
         check_assign(c, n->a, known);
@@ -7303,11 +7327,12 @@ void check_binding(Check *c, Node *n) {
       return;
     }
   }
-  if (!declared && !n->b && n->a->kind == N_NAME && !(n->flags & F_AMBIENT)) {
+  if (!declared && check_no_value(n->b) && n->a->kind == N_NAME &&
+      !(n->flags & (n->b ? F_CONST | F_EXPORT : F_AMBIENT))) {
     // An unannotated let can take different types over its lifetime. Reads
-    // see undefined until an assignment supplies its current value.
+    // see undefined, or its null, until an assignment supplies its current value.
     check_pattern(c, n->a, primitive(c, TYPE_UNKNOWN), 0);
-    check_remember(c, n->a, frontend_undefined(c->frontend));
+    check_remember(c, n->a, n->b ? value : frontend_undefined(c->frontend));
     return;
   }
   // A const binding keeps its initializer's literal alternatives. Widen only
