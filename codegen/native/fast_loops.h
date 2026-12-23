@@ -80,6 +80,7 @@ typedef struct {
   uint32_t resume[FAST_LENGTH], resumes;
   uint32_t pc;
   uint32_t fields[FAST_FIELDS], names_of[FAST_FIELDS], field_count;
+  unsigned char kept[FAST_FIELDS]; /* 1 in a variable, 2 to be written back. */
   int changed, lines;
   int leaf;  /* The whole of a function instead, see fast_calls.h. */
   int typed; /* Of a function that only knows numbers, see typed_loops.h. */
@@ -1121,6 +1122,85 @@ static int fast_classes(FastLoop *l, uint32_t count) {
     }
   } while (l->changed);
   return 1;
+}
+
+/* The variable that W always is a copy of. */
+static const FastWeb *fast_origin(const FastLoop *l, const FastWeb *w) {
+  while (w->defs == 1 && !w->entry && fast_copied(l, w->def)) {
+    w = fast_web(l, fast_copied(l, w->def));
+  }
+  return w;
+}
+
+/* Mark the operations that every turn reaches unless it leaves. */
+static void fast_always(const FastLoop *l, unsigned char *always) {
+  uint32_t pc = l->head, next[2];
+  while (!always[pc - l->head]) {
+    uint32_t end = fast_block_end(l, pc), to = FAST_NONE;
+    memset(always + pc - l->head, 1, end - pc);
+    for (uint32_t n = fast_targets(l->f, end, next); n--;) {
+      if (fast_inside(l, next[n]) && next[n] >= l->head && next[n] < l->end) {
+        to = to == FAST_NONE ? next[n] : l->head;
+      }
+    }
+    pc = to == FAST_NONE ? l->head : to;
+  }
+}
+
+/* The number of the field that the member operation at PC reaches, as its record is
+ * known outside the loop. */
+static uint32_t fast_outer(FastLoop *l, uint32_t pc) {
+  int read = l->f->code[pc].op == ZX_OP_GET;
+  uint32_t text = fast_text(l, pc, read ? 2 : 1);
+  return text ? fast_field(l, fast_origin(l, fast_at(l, pc, read)), text, 0)
+              : FAST_NONE;
+}
+
+/* Keep the numbers of a record's fields in variables while the loop runs, where
+ * nothing else in it could reach them and each turn needs them. */
+static void fast_keep(FastLoop *l) {
+  unsigned char *always = calloc(l->end - l->head, 1);
+  if (!always) {
+    zx_error("out of memory");
+  }
+  fast_always(l, always);
+  for (uint32_t n = 0; n < l->field_count; n++) {
+    const FastWeb *o = l->webs + l->fields[n];
+    int needed = 0, written = 0, others = 0, writes = 0, able = 1;
+    if (l->names_of[n] & FAST_METHOD || !o->entry || o->set) {
+      continue;
+    }
+    for (uint32_t pc = l->head; pc < l->end && able; pc++) {
+      const ZxInstruction *op = l->f->code + pc;
+      int read = op->op == ZX_OP_GET;
+      if (!fast_inside(l, pc)) {
+        continue;
+      }
+      if (fast_calls(op) && !fast_list_method(l, pc)) {
+        others = 1;
+        writes |= fast_call_writes(l, pc);
+      }
+      if ((!read && op->op != ZX_OP_SET) ||
+          fast_text(l, pc, read ? 2 : 1) != l->names_of[n]) {
+        continue;
+      }
+      const FastWeb *v = fast_at(l, pc, read ? 0 : 2);
+      if (fast_outer(l, pc) != n) {
+        others = 1;
+        writes |= !read;
+      } else if (read) {
+        needed |= always[pc - l->head] && fast_number_class(v);
+        able = v->cls != FAST_BOOL;
+      } else {
+        written = 1;
+        able = fast_number_class(v);
+      }
+    }
+    if (able && needed && !writes && !(written && others)) {
+      l->kept[n] = written ? 2 : 1;
+    }
+  }
+  free(always);
 }
 
 #include "fast_loop_code.h"

@@ -317,6 +317,16 @@ static void fast_store(FastLoop *l, const uint32_t *now, const uint64_t *set) {
               n, l->code->slots[r - frame], n);
     }
   }
+  for (uint32_t i = 0; i < l->field_count; i++) {
+    if (l->kept[i] == 2) {
+      uint32_t n = l->names++;
+      fprintf(out,
+              "  %%k%u = load double, ptr %%kept%u\n  %%f%u = load ptr, ptr %%field%u\n"
+              "  %%p%u = getelementptr %%Value, ptr %%f%u, i64 0, i32 1\n"
+              "  store double %%k%u, ptr %%p%u, !tbaa !14\n",
+              n, i, n, i, n, n, n, n);
+    }
+  }
   if (l->lines) {
     uint32_t n = l->names++;
     fprintf(out,
@@ -967,6 +977,17 @@ static void fast_put(FastLoop *l, uint32_t pc) {
 /* Read or write a record's field at the place found for it. */
 static void fast_member(FastLoop *l, uint32_t pc) {
   int read = l->f->code[pc].op == ZX_OP_GET;
+  uint32_t outer = l->leaf ? FAST_NONE : fast_outer(l, pc);
+  if (outer != FAST_NONE && l->kept[outer]) {
+    if (read) {
+      fast_set_double(l, fast_at(l, pc, 0),
+                      fast_emit(l, "load double, ptr %%kept%u", outer));
+    } else {
+      fprintf(l->out, "  store double %s, ptr %%kept%u\n", fast_double(l, pc, 2).s,
+              outer);
+    }
+    return;
+  }
   uint32_t text = fast_text(l, pc, read ? 2 : 1);
   uint32_t n = fast_field(l, fast_at(l, pc, read), text, 0);
   FastText slot =
@@ -1011,9 +1032,7 @@ static int fast_bound(FastLoop *l, uint32_t pc, FILE *before, FastText *result) 
   const FastWeb *x = fast_at(l, pc, 2), *y = fast_at(l, pc, 3);
   int left = fast_whole_class(x); /* The integer is the left operand. */
   const FastWeb *b = left ? y : x;
-  while (b->defs == 1 && !b->entry && fast_copied(l, b->def)) {
-    b = fast_web(l, fast_copied(l, b->def));
-  }
+  b = fast_origin(l, b);
   if (b->set || b->cls != FAST_NUMBER || a[1] < 8) {
     return 0;
   }
@@ -1625,6 +1644,17 @@ static void fast_enter(FastLoop *l) {
       fast_look(l, fast_web(l, r + 1));
     }
   }
+  for (uint32_t n = 0; n < l->field_count; n++) {
+    if (l->kept[n]) {
+      FastText slot = fast_emit(l, "load ptr, ptr %%field%u", n);
+      fast_check(l, fast_emit(l, "icmp ne ptr %s, null", slot.s));
+      FastText tag = fast_emit(l, "load i32, ptr %s, !tbaa !14", slot.s);
+      fast_check(l, fast_emit(l, "icmp eq i32 %s, %u", tag.s, ZX_NUMBER));
+      slot = fast_emit(l, "getelementptr %%Value, ptr %s, i64 0, i32 1", slot.s);
+      slot = fast_emit(l, "load double, ptr %s, !tbaa !14", slot.s);
+      fprintf(out, "  store double %s, ptr %%kept%u\n", slot.s, n);
+    }
+  }
 }
 
 typedef struct {
@@ -1675,6 +1705,9 @@ static void fast_function(FastLoop *l, FILE *out, const FastPart parts[4],
   fast_variables(l, out, count);
   for (uint32_t n = 0; n < l->field_count; n++) {
     fprintf(out, "  %%field%u = alloca ptr\n", n);
+    if (l->kept[n]) {
+      fprintf(out, "  %%kept%u = alloca double\n", n);
+    }
     if (l->names_of[n] & FAST_METHOD) {
       fprintf(out, "  %%like%u = alloca ptr\n  store ptr null, ptr %%like%u\n", n, n);
     }
@@ -1789,7 +1822,13 @@ static uint32_t fast_find(FastLoop *l) {
   if (!l->leaf) {
     fast_liveness(l);
   }
-  return fast_classes(l, count) ? count : 0;
+  if (!fast_classes(l, count)) {
+    return 0;
+  }
+  if (!l->leaf) {
+    fast_keep(l);
+  }
+  return count;
 }
 
 /* The ways out at the start of a block: the loop did all its turns, or comes to an
