@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python's `time` has `perf_counter`, `monotonic`, `process_time`, their `_ns` forms, `sleep`, `localtime`, `mktime`, `timezone`, `altzone` and `daylight`. `process_time` counts the time that a program did not sleep.
 - Python: reading attributes and calling methods of ordinary classes takes less time than before, and `functools.total_ordering` accepts comparisons from `operator`.
 - Python: classes have several bases with CPython's method order, `super()` in every form, `__new__`, metaclasses, descriptors and members that can change later, and can extend `dict`, `list`, `tuple`, `str`, `int`, `float`, `set` and errors. `enum` has `Flag`, `IntFlag` and `StrEnum`, and `max` and `min` take `key` and `default`.
 - `TextEncoder`, `TextDecoder`, `escape`, `unescape`, `trimLeft` and `trimRight` work, and `hasOwnProperty` and the other names that the global object inherits.
