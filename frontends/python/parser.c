@@ -1014,7 +1014,7 @@ static const char *const *library_exports(const char *module) {
   if (!strcmp(module, "_statistics")) {
     return statistics_helper_names;
   }
-  if (!strcmp(module, "collections")) {
+  if (!strcmp(module, "collections") || !strcmp(module, "_collections")) {
     return collection_names;
   }
   if (!strcmp(module, "_collections_abc") || !strcmp(module, "collections.abc")) {
@@ -1305,7 +1305,7 @@ static int listed(const char *names, const char *name) {
 
 /* operator and sys are made of single members. */
 static int by_member(const char *module) {
-  return listed(" operator _operator sys ", module);
+  return listed(" operator _operator sys collections _collections ", module);
 }
 
 static void collect_members(Python *p, Tree *n) {
@@ -3644,7 +3644,6 @@ static const char *stdlib_module(const char *module) {
       {"textwrap", "python-string/textwrap.c"},
       {"genericpath", "python-pathlib/genericpath.c"},
       {"_bisect", "python-collections/bisect.c"},
-      {"_collections", "python-collections/collections.c"},
       {"_csv", "python-csv/csv.c"},
       {"_datetime", "python-datetime/datetime.c"},
       {"_functools", "python-itertools/functools.c"},
@@ -3662,7 +3661,6 @@ static const char *stdlib_module(const char *module) {
       {"pathlib", "python-pathlib/pathlib.c"},
       {"os.path", "python-pathlib/os_path.c"},
       {"posixpath", "python-pathlib/os_path.c"},
-      {"collections", "python-collections/collections.c"},
       {"heapq", "python-collections/heapq.c"},
       {"bisect", "python-collections/bisect.c"},
       {"datetime", "python-datetime/datetime.c"},
@@ -3903,7 +3901,7 @@ static void link_members(Python *p, const char *module, const char *const *names
   b->name = module;
   b->next = p->libraries;
   p->libraries = b;
-  int is_sys = !strcmp(module, "sys");
+  int is_sys = !strcmp(module, "sys"), is_collections = strstr(module, "coll") != NULL;
   emit(p->imports, "const $lib_%s={", module);
   for (size_t i = 0; names[i]; i++) {
     char special[32];
@@ -3914,12 +3912,19 @@ static void link_members(Python *p, const char *module, const char *const *names
       emit(p->imports, "get stdout(){return $sys_stdout();},"
                        "set stdout(stream){$sys_stdout.set(stream);},");
     } else if (plain) {
-      emit(p->imports, is_sys ? "%s:$sys_%s()," : "%s:$operator_%s,", names[i],
-           names[i]);
+      emit(p->imports,
+           is_sys           ? "%s:$sys_%s(),"
+           : is_collections ? "get %s(){return $collections_%s;},"
+                            : "%s:$operator_%s,",
+           names[i], names[i]);
     }
-    if (!is_sys && (p->all_members || listed(p->members->buffer, special))) {
+    if (!is_sys && !is_collections &&
+        (p->all_members || listed(p->members->buffer, special))) {
       emit(p->imports, "%s:$operator_%s,", special, names[i]);
     }
+  }
+  if (is_collections && listed(p->members->buffer, "abc")) {
+    emit(p->imports, "get abc(){return $collections_abc;},");
   }
   emit(p->imports, "};\n");
   module_metadata(p->imports, module, names);
@@ -3973,9 +3978,6 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     const char *library = exports ? stdlib_module(module) : NULL;
     if (library) {
       link_library(p, module, library, exports);
-      if (!strcmp(module, "collections")) {
-        emit(p, "$lib__collections_abc.$attach($lib_collections);");
-      }
     }
     if (exports && !strcmp(name, "*")) {
       for (size_t i = 0; exports[i]; i++) {

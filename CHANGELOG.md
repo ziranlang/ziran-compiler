@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python: Counter, OrderedDict, defaultdict, deque and named tuples are classes that programs can extend, and a program links only those it names.
 - Python's `time` has `perf_counter`, `monotonic`, `process_time`, their `_ns` forms, `sleep`, `localtime`, `mktime`, `timezone`, `altzone` and `daylight`. `process_time` counts the time that a program did not sleep.
 - Python: reading attributes and calling methods of ordinary classes takes less time than before, and `functools.total_ordering` accepts comparisons from `operator`.
 - Python: classes have several bases with CPython's method order, `super()` in every form, `__new__`, metaclasses, descriptors and members that can change later, and can extend `dict`, `list`, `tuple`, `str`, `int`, `float`, `set` and errors. `enum` has `Flag`, `IntFlag` and `StrEnum`, and `max` and `min` take `key` and `default`.
