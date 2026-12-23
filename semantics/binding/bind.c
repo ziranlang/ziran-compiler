@@ -369,8 +369,8 @@ static int uses_promises(Node *n) {
 
 #include "bind_iterators.h"
 
-/* Every runner has a clock, performance.now. The rest of performance belongs to a
- * document, so another member takes it from the window. */
+/* Every runner has a clock, performance.now and performance.timeOrigin. The rest of
+ * performance belongs to a document, so another member takes it from the window. */
 static void document_clock(Scope *scope, Node *clock) {
   if (clock->kind != N_NAME || strcmp(clock->text, "performance")) {
     return;
@@ -1950,7 +1950,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     if (bind_global_namespace(f, m, scope, n, parent, outer)) {
       return;
     }
-    if (n->kind == N_GET && strcmp(n->text, "now")) {
+    if (n->kind == N_GET && strcmp(n->text, "now") && strcmp(n->text, "timeOrigin")) {
       document_clock(scope, n->a);
     }
     if (n->kind == N_GET && m->script && !strcmp(n->text, "meta") &&
