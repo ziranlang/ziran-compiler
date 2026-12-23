@@ -51,7 +51,22 @@ typedef struct StorageTargets {
   uint32_t *loop_ids, loop_count;
   struct StorageCall *calls; /* Guarded calls this unit still has to write. */
   uint32_t call_count, call_capacity;
+  /* Per string constant: the functions stored by it that take a receiver. */
+  struct MethodTargets *methods;
+  /* The functions that calls pass for each parameter of each function. */
+  struct MethodTargets *passed;
+  size_t *passed_base;
+  struct FastLeaf *leaves; /* Per function, see fast_calls.h. */
+  uint32_t *leaf_ids, leaf_count, leaf_finished;
 } StorageTargets;
+
+enum { METHOD_TARGETS = 4 };
+
+/* Each plus one. More than there is room for predict nothing. */
+typedef struct MethodTargets {
+  uint32_t id[METHOD_TARGETS];
+  int many;
+} MethodTargets;
 
 enum { CALL_OPERANDS = 12 };
 
@@ -86,9 +101,10 @@ static uint32_t storage_text(const ZxFunction *f, uint32_t pc, uint32_t reg) {
 }
 
 /* The function a register holds at PC, plus one. A straight look back is enough
- * to choose it, because the path checks the live callee. */
-static uint32_t storage_target(const NativeCalls *calls, const ZxFunction *f,
-                               uint32_t pc, uint32_t reg) {
+ * to choose it, because the path checks the live callee. HOME is F as the program
+ * has it. */
+static uint32_t storage_target(const NativeCalls *calls, const ZxFunction *home,
+                               const ZxFunction *f, uint32_t pc, uint32_t reg) {
   for (uint32_t i = pc, seen = 0; i-- && seen < 32; ++seen) {
     const ZxInstruction *op = f->code + i;
     const uint32_t *a = op->args;
@@ -110,7 +126,7 @@ static uint32_t storage_target(const NativeCalls *calls, const ZxFunction *f,
       return target;
     }
     return op->op == ZX_OP_GLOBAL_GET    ? binding_target(calls, a[1], a[2])
-           : op->op == ZX_OP_CAPTURE_GET ? capture_target(calls, f, a[1])
+           : op->op == ZX_OP_CAPTURE_GET ? capture_target(calls, home, a[1])
                                          : 0;
   }
   return 0;
@@ -125,7 +141,7 @@ static uint32_t storage_callee(const NativeCalls *calls, const ZxFunction *f,
                ? op->args[1] + 1
                : 0;
   }
-  return storage_target(calls, f, pc, f->code[pc].args[1]);
+  return storage_target(calls, f, f, pc, f->code[pc].args[1]);
 }
 
 static int stores_cells(const ZxFunction *f, uint32_t end) {
@@ -250,7 +266,7 @@ static unsigned storage_width(const NativeCalls *calls, const ZxFunction *f,
     unsigned width = storage_builtin(f, pc, end);
     /* Only a predicted function has a known declared result. */
     return a[1] != ZX_BUILTIN_RESULT_TYPE || !width ||
-                   storage_target(calls, f, pc, f->code[pc + width - 1].args[2])
+                   storage_target(calls, f, f, pc, f->code[pc + width - 1].args[2])
                ? width
                : 0;
   }
@@ -556,7 +572,7 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
       storage_units(e, i, call->args);
     } else if (a[1] == ZX_BUILTIN_RESULT_TYPE) {
       storage_result_type(e, i, call->args,
-                          storage_target(e->calls, e->f, i, call->args[2]) - 1);
+                          storage_target(e->calls, e->f, e->f, i, call->args[2]) - 1);
     } else if (a[1] == ZX_BUILTIN_LENGTH_OF) {
       emit_storage_read(e, op, call, i, 1);
     } else {
@@ -865,6 +881,11 @@ static void storage_dispose(StorageTargets *targets) {
   free(targets->loops);
   free(targets->loop_ids);
   free(targets->calls);
+  free(targets->methods);
+  free(targets->passed);
+  free(targets->passed_base);
+  free(targets->leaves);
+  free(targets->leaf_ids);
 }
 
 /* Rejected while its own plan is open, so recursion never nests in itself. */
@@ -1023,10 +1044,31 @@ static uint32_t local_target(const NativeCalls *calls, const ZxFunction *f,
   return local < f->locals ? cell_target(calls, f, local) : 0;
 }
 
+/* A method of a class has the receiver as its first parameter. It goes into the
+ * class inside a wrapper that hands the receiver over. */
+static void method_store(MethodTargets *method, uint32_t target) {
+  for (int i = 0; i < METHOD_TARGETS; i++) {
+    if (!method->id[i] || method->id[i] == target) {
+      method->id[i] = target;
+      return;
+    }
+  }
+  method->many = 1;
+}
+
 static uint32_t *member_table(const NativeCalls *calls) {
   const ZxProgram *p = calls->program;
   uint32_t *members = calloc((size_t)p->string_count + 1, sizeof *members);
-  uint32_t *made = NULL, *text = NULL;
+  MethodTargets *methods = calloc((size_t)p->string_count + 1, sizeof *methods);
+  size_t *base = calloc((size_t)p->function_count + 1, sizeof *base);
+  for (uint32_t id = 0; base && id < p->function_count; id++) {
+    base[id + 1] = base[id] + p->functions[id].arity;
+  }
+  MethodTargets *passed =
+      base ? calloc(base[p->function_count] + 1, sizeof *passed) : 0;
+  /* Per register: a function, the text it has for a name, a wrapped function,
+     and the builtin function it holds. */
+  uint32_t *made = NULL, *text = NULL, *wrapped = NULL, *builtin = NULL;
   size_t capacity = 0;
   for (uint32_t id = 0; id < p->function_count; id++) {
     const ZxFunction *f = p->functions + id;
@@ -1034,13 +1076,18 @@ static uint32_t *member_table(const NativeCalls *calls) {
       capacity = f->registers;
       made = realloc(made, capacity * sizeof *made);
       text = realloc(text, capacity * sizeof *text);
+      wrapped = realloc(wrapped, capacity * sizeof *wrapped);
+      builtin = realloc(builtin, capacity * sizeof *builtin);
     }
-    if (!members || (capacity && (!made || !text))) {
+    if (!members || !methods || !passed ||
+        (capacity && (!made || !text || !wrapped || !builtin))) {
       zx_error("out of memory");
     }
     if (f->registers) {
       memset(made, 0, f->registers * sizeof *made);
       memset(text, 0, f->registers * sizeof *text);
+      memset(wrapped, 0, f->registers * sizeof *wrapped);
+      memset(builtin, 0, f->registers * sizeof *builtin);
     }
     for (uint32_t pc = 0; pc < f->length; pc++) {
       const ZxInstruction *op = f->code + pc;
@@ -1055,8 +1102,26 @@ static uint32_t *member_table(const NativeCalls *calls) {
             member_store(members + text[a[i]] - 1, target);
           }
         }
+        uint32_t method = 0;
+        for (uint32_t i = first; i < op->count && !method; i++) {
+          method = a[i] < f->registers ? wrapped[a[i]] : 0;
+        }
+        for (uint32_t i = first; i < op->count && method; i++) {
+          if (a[i] < f->registers && text[a[i]]) {
+            method_store(methods + text[a[i]] - 1, method);
+          }
+        }
         if (op->op == ZX_OP_SET) {
           continue;
+        }
+        uint32_t callee = op->op == ZX_OP_DIRECT ? a[1] + 1
+                          : a[1] < f->registers  ? made[a[1]]
+                                                 : 0;
+        for (uint32_t k = 0; callee && k < p->functions[callee - 1].arity; k++) {
+          target = k + 2 < op->count && a[k + 2] < f->registers ? made[a[k + 2]] : 0;
+          if (target) {
+            method_store(passed + base[callee - 1] + k, target);
+          }
         }
       }
       if (!op->count || a[0] >= f->registers || op->op == ZX_OP_LINE ||
@@ -1069,12 +1134,28 @@ static uint32_t *member_table(const NativeCalls *calls) {
                         : op->op == ZX_OP_GLOBAL_GET ? binding_target(calls, a[1], a[2])
                                                      : 0;
       uint32_t name = move ? text[a[1]] : op->op == ZX_OP_STRING ? a[1] + 1 : 0;
+      uint32_t method = move ? wrapped[a[1]] : 0;
+      if (op->op == ZX_OP_CALL && op->count > 2 && a[1] < f->registers &&
+          a[2] < f->registers && builtin[a[1]] == ZX_BUILTIN_FUNCTION_WRAP + 1) {
+        method = made[a[2]];
+      }
+      /* A descriptor holds it as its value. */
+      for (uint32_t i = 2; op->op == ZX_OP_OBJECT && i < op->count && !method; i += 2) {
+        method = a[i] < f->registers ? wrapped[a[i]] : 0;
+      }
+      builtin[a[0]] = op->op == ZX_OP_BUILTIN ? a[1] + 1 : move ? builtin[a[1]] : 0;
       made[a[0]] = target;
       text[a[0]] = name;
+      wrapped[a[0]] = method;
     }
   }
   free(made);
   free(text);
+  free(wrapped);
+  free(builtin);
+  calls->storage->methods = methods;
+  calls->storage->passed = passed;
+  calls->storage->passed_base = base;
   return members;
 }
 
@@ -1089,7 +1170,25 @@ static uint32_t member_target(const NativeCalls *calls, uint32_t text) {
   return target == UINT32_MAX ? 0 : target;
 }
 
+/* The functions that a method called by this text may be. */
+static const MethodTargets *method_targets(const NativeCalls *calls, uint32_t text) {
+  if (!calls->storage->members) {
+    calls->storage->members = member_table(calls);
+  }
+  return calls->storage->methods + text;
+}
+
+/* The functions that calls of function ID pass for its parameter K. */
+static const MethodTargets *passed_targets(const NativeCalls *calls, uint32_t id,
+                                           uint32_t k) {
+  if (!calls->storage->members) {
+    calls->storage->members = member_table(calls);
+  }
+  return calls->storage->passed + calls->storage->passed_base[id] + k;
+}
+
 static void emit_loops(FILE *out, const NativeCalls *calls, uint32_t id);
+static uint32_t emit_leaves(FILE *out, const NativeCalls *calls);
 static void emit_storage_call(FILE *out, const NativeCalls *calls, StorageCall call);
 
 static int emit_storage_paths(FILE *out, const NativeCalls *calls) {
@@ -1118,7 +1217,7 @@ static int emit_storage_paths(FILE *out, const NativeCalls *calls) {
     targets->paths[targets->ids[i]].state = STORAGE_READY;
   }
   targets->count = 0;
-  return count || loops;
+  return (emit_leaves(out, calls) > 0) | (count || loops);
 }
 
 /* Run a path with the caller's live registers. The result is the last write, so

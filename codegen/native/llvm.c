@@ -108,7 +108,7 @@ typedef struct {
   uint32_t line_offset;
   OperandTable operands;
   OperandTable indices; /* Words that only generated helpers read. */
-  int storage_path, loop_path;
+  int storage_path, loop_path, leaf_path;
   const uint32_t *reader; /* The later call that names each constant itself. */
   uint32_t *pending;      /* Per register: the load its call still has to name. */
   uint64_t path_cells;    /* Captured variables a path keeps in registers. */
@@ -231,6 +231,7 @@ static void index_operand(Emitter *e, const uint32_t *words, uint32_t count) {
           index_type(e->calls),
           e->loop_path      ? "loop_"
           : e->storage_path ? "path_"
+          : e->leaf_path    ? "leaf_"
                             : "",
           e->id, at);
 }
@@ -568,6 +569,7 @@ static void emit_table(const Emitter *e, const OperandTable *t, const char *name
   snprintf(table, sizeof table, "%s%s",
            e->loop_path      ? "loop_"
            : e->storage_path ? "path_"
+           : e->leaf_path    ? "leaf_"
                              : "",
            name);
   FILE *out = e->calls && e->calls->unit_bindings ? e->calls->unit_bindings : e->out;
@@ -3112,6 +3114,39 @@ static uint32_t binding_target(const NativeCalls *calls, uint32_t module,
   return 0;
 }
 
+/* The operation that gives the register REG its value at PC, if every way to PC has
+ * run it. TARGETS marks where jumps go. A class has some work between the function
+ * and the slot it goes into. */
+static const ZxInstruction *slot_value(const ZxFunction *f,
+                                       const unsigned char *targets, uint32_t pc,
+                                       uint32_t reg) {
+  for (uint32_t seen = 0; pc && !targets[pc] && seen < 64; seen++) {
+    const ZxInstruction *op = f->code + --pc;
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH || op->op == ZX_OP_CLEAR) {
+      break;
+    }
+    if (op->op != ZX_OP_LINE && op->count && op->args[0] == reg) {
+      /* The first word of some operations is no register that they write. */
+      return op->op == ZX_OP_SET || op->op == ZX_OP_GLOBAL_SET ? NULL : op;
+    }
+  }
+  return NULL;
+}
+
+static unsigned char *jump_targets(const ZxFunction *f) {
+  unsigned char *targets = calloc((size_t)f->length + 1, 1);
+  if (!targets) {
+    zx_error("out of memory");
+  }
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    const ZxInstruction *op = f->code + pc;
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
+      targets[op->args[op->op == ZX_OP_BRANCH]] = 1;
+    }
+  }
+  return targets;
+}
+
 /* A slot whose sole write copies another slot, as an export publishing a
  * module function does, until the copied slot's candidate is known. */
 enum { SLOT_COPY = UINT32_MAX - 1 };
@@ -3179,6 +3214,7 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
     const ZxFunction *f = p->functions + id;
     calls.scalar[id] = scalar_function(f) && (!selected || selected[id]);
     calls.number_result[id] = calls.scalar[id] && number_result(f);
+    unsigned char *targets = NULL;
     for (uint32_t pc = 0; pc < f->length; pc++) {
       const ZxInstruction *op = f->code + pc;
       if (op->op != ZX_OP_GLOBAL_SET) {
@@ -3187,13 +3223,12 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
       const uint32_t *a = op->args;
       uint32_t *slot = &calls.bindings[a[0]][a[1]];
       uint32_t target = 0;
-      const ZxInstruction *make = pc ? op - 1 : NULL;
+      targets = targets ? targets : jump_targets(f);
+      const ZxInstruction *make = slot_value(f, targets, pc, a[2]);
       if (make && writers[a[0]] == id && make->op == ZX_OP_CLOSURE &&
-          make->count == 2 && make->args[0] == a[2] &&
-          !p->functions[make->args[1]].captures) {
+          make->count == 2 && !p->functions[make->args[1]].captures) {
         target = make->args[1] + 1;
-      } else if (make && make->op == ZX_OP_GLOBAL_GET && make->count == 3 &&
-                 make->args[0] == a[2]) {
+      } else if (make == op - 1 && make->op == ZX_OP_GLOBAL_GET && make->count == 3) {
         if (copy_count == copy_capacity) {
           copy_capacity = copy_capacity ? copy_capacity * 2 : 16;
           copies = realloc(copies, copy_capacity * sizeof *copies);
@@ -3206,6 +3241,7 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
       }
       *slot = *slot ? UINT32_MAX : target ? target : UINT32_MAX;
     }
+    free(targets);
   }
   /* Resolve copies of copies in order; each pass settles at least one link. */
   for (int changed = 1; changed;) {
@@ -5019,16 +5055,17 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   }
   FILE *functions = NULL; /* Fast loops, which follow the body. */
   CopyFlow blocks = {0};
-  uint32_t fast_end = 0;
+  unsigned char *covered = NULL; /* What the fast loops written so far hold. */
   if (e.homes && !regions && !sizing && !f->debug_scope) {
     functions = host_tmpfile();
     e.resume = calloc((size_t)f->length + 1, 1);
-    if (!functions || !e.resume) {
+    covered = calloc((size_t)f->length + 1, 1);
+    if (!functions || !e.resume || !covered) {
       zx_error("out of memory");
     }
     e.has_borrow = has_set;
     if (!copy_flow(f, &blocks)) {
-      fast_end = f->length;
+      memset(covered, 1, f->length);
     }
   }
   if (reader) {
@@ -5108,9 +5145,8 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       if (loop[i] && !e.homes) {
         run_loop(&e, boxed, i);
       }
-      if (loop[i] && functions && i >= fast_end) {
-        uint32_t end = fast_loop(&e, code, &blocks, i, functions);
-        fast_end = end ? end : fast_end;
+      if (loop[i] && functions && !covered[i]) {
+        fast_loop(&e, code, &blocks, i, functions, covered);
       }
     } else if (e.resume && e.resume[i]) {
       fprintf(out, "  br label %%X%u\nX%u:\n", i, i);
@@ -5518,6 +5554,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     fputs(text, out);
     free(text);
     free(e.resume);
+    free(covered);
     copy_flow_dispose(&blocks);
   }
   if (!sizing) {
@@ -5889,6 +5926,9 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden void @zx_ir_scalar_leave(ptr,ptr)\n"
         "declare hidden i32 @zx_ir_scalar_leaf(ptr,i32,i32)\n"
         "declare hidden i32 @zx_ir_units(ptr,ptr,ptr,ptr,ptr)\n"
+        "declare hidden ptr @zx_ir_method(ptr,i32,i64,ptr)\n"
+        "declare hidden ptr @zx_ir_record(ptr,i32,ptr,ptr,i32)\n"
+        "declare hidden ptr @zx_ir_list(ptr,ptr,i32)\n"
         "declare hidden i32 @zx_ir_text_order(ptr,ptr) nounwind memory(read)\n"
         "declare hidden void @zx_ir_rest_array(ptr,i32,i32)\n"
         "declare hidden ptr @zx_ir_byte_get(ptr,ptr)\n"

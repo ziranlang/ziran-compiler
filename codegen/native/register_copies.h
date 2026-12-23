@@ -25,7 +25,7 @@ static void number_homes(const struct CopyFlow *, ForwardedCode *, size_t,
  * operand, so nothing moves past them unseen. */
 static int copy_operand(const ZxInstruction *op, uint32_t k) {
   uint32_t first, last = UINT32_MAX;
-  uint32_t named = UINT32_MAX; /* The word that names a function. */
+  uint32_t named = UINT32_MAX; /* The word that names a function or a method. */
   int writes = 1;
   switch (op->op) {
   case ZX_OP_LINE:
@@ -62,6 +62,10 @@ static int copy_operand(const ZxInstruction *op, uint32_t k) {
   case ZX_OP_TYPED_UNBOX:
     first = 2;
     break;
+  case ZX_OP_METHOD:
+    first = 1;
+    named = 2;
+    break;
   case ZX_OP_I32:
   case ZX_OP_TYPED:
   case ZX_OP_TYPED_COMPARE:
@@ -69,6 +73,11 @@ static int copy_operand(const ZxInstruction *op, uint32_t k) {
     break;
   case ZX_OP_TYPED_CONVERT:
     first = 4;
+    break;
+  case ZX_OP_OBJECT:
+    /* A name before each value. */
+    first = 1;
+    named = k | 1;
     break;
   case ZX_OP_SET:
     first = writes = 0;
