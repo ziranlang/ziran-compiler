@@ -278,6 +278,27 @@ int frontend_page_name(const Symbol *s) {
   return 1;
 }
 
+static void note_page_name(Frontend *f, SourceModule *m, const Symbol *s, int asked) {
+  if (!frontend_page_name(s)) {
+    return;
+  }
+  if (asked && (!strcmp(s->name, "window") || !strcmp(s->name, "document") ||
+                !strcmp(s->name, "self"))) {
+    m->asks_page = 1;
+  }
+  struct PageName *at = m->page_names;
+  while (at && strcmp(at->name, s->name)) {
+    at = at->next;
+  }
+  if (!at) {
+    at = source_alloc(&f->arena, sizeof *at);
+    *at = (struct PageName){.name = s->name, .next = m->page_names};
+    m->page_names = at;
+  }
+  at->asked |= asked;
+  at->used |= !asked;
+}
+
 static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
                               Node *outer) {
   Symbol *resolved = frontend_resolve(symbol);
@@ -2034,9 +2055,8 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   case N_POSTFIX:
   case N_UNARY:
     if (!strcmp(n->text, "typeof") && n->a->kind == N_NAME &&
-        !(m->tree->flags & F_WEB_SCRIPT) &&
-        frontend_page_name(frontend_resolve(frontend_find(scope, n->a->text, 0)))) {
-      m->asks_page = 1;
+        !(m->tree->flags & F_WEB_SCRIPT)) {
+      note_page_name(f, m, frontend_resolve(frontend_find(scope, n->a->text, 0)), 1);
     }
     if (!strcmp(n->text, "++") || !strcmp(n->text, "--") ||
         (!strcmp(n->text, "delete") &&
@@ -2083,6 +2103,9 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     }
     n->symbol = frontend_find(scope, n->text, 0);
     require_namespace(m, n->symbol, parent, outer);
+    if (!parent || parent->kind != N_UNARY || strcmp(parent->text, "typeof")) {
+      note_page_name(f, m, frontend_resolve(n->symbol), 0);
+    }
     note_prototype_escape(m, n, parent, outer);
     if (n->symbol && n->symbol->declaration && n->symbol->declaration->kind == N_GET &&
         (n->symbol->declaration->flags & F_NAMESPACE)) {

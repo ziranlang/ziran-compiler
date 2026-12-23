@@ -3160,10 +3160,21 @@ static uint32_t shown_page(Function *f) {
   return TEMP(f, CALL, document, shown);
 }
 
-/* Whether S can be missing here: a name of the page in code that asks for such names,
- * as libraries do to learn where they run. Code that never asks needs its page. */
+/* Whether S can be missing here: a name of the page in code that asks whether there is
+ * one, as libraries do to learn where they run. A question about another name is only
+ * about that name, and code that uses the page without asking needs its page. */
 static int page_question(Function *f, const Symbol *s) {
-  return f->module->asks_page && frontend_page_name(s);
+  if (!frontend_page_name(s) || f->module->asks_page) {
+    return f->module->asks_page && frontend_page_name(s);
+  }
+  int asked = 0;
+  for (struct PageName *at = f->module->page_names; at; at = at->next) {
+    if (at->used && !at->asked) {
+      return 0;
+    }
+    asked |= at->asked && !strcmp(at->name, s->name);
+  }
+  return asked;
 }
 
 static uint32_t missing_name(Function *f, Node *n) {

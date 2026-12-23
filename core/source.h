@@ -528,7 +528,13 @@ struct SourceModule {
   int needs_javascript_temporal;
   int needs_javascript_intl;
   int needs_javascript_clone;
-  int asks_page;                 /* typeof with a name of the page, as window */
+  int asks_page; /* typeof with window, document or self */
+  /* The other names of the page in this module, asked about with typeof or used. */
+  struct PageName {
+    const char *name;
+    int asked, used;
+    struct PageName *next;
+  } *page_names;
   int needs_javascript_encoding; /* TextEncoder or TextDecoder */
   int needs_javascript_escape;   /* escape or unescape */
   int needs_javascript_locale;   /* toLocaleString, localeCompare, normalize. */
