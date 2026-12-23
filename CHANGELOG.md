@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- `items = None` and `del items` free a big Python list at once, in functions and at the top of a file.
 - Python programs can use `unittest`, `traceback` and all of `difflib`, and read operator methods such as `{1}.__contains__` from built-in values.
 - `list = undefined`, `list = null` and the end of a block free a big list at once, not when the function returns. Inside a loop its next turn does.
 - `escape` and `unescape` work in a page's scripts.

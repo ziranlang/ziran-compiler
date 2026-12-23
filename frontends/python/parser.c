@@ -3523,8 +3523,6 @@ static void assign(Python *p, Tree *t, unsigned id) {
     emit(p, "(");
     target(p, t);
     emit(p, "=$tmp%u);", id);
-    if (is(t, "Name")) {
-    }
   }
 }
 
@@ -4477,13 +4475,25 @@ static void block(Python *p, Tree *body) {
       expr(p, v);
       emit(p, ";");
     } else if (is(n, "Assign") || is(n, "AnnAssign")) {
-      if (v && !unpack_literal(p, t ? t : field(n, "targets"), v)) {
-        emit(p, "const $tmp%u=", id);
+      Tree *only = t ? t : field(n, "targets");
+      if (v && is(only, "Name") && !more(only)) {
+        /* Nothing else may hold the value: the next assignment frees it. */
+        target(p, only);
+        emit(p, "=");
         expr(p, v);
         emit(p, ";");
-        for (Tree *a = t ? t : field(n, "targets"); a; a = more(a)) {
-          assign(p, a, id);
+      } else if (v) {
+        /* The values taken on the way end with this block. */
+        emit(p, p->plain_view ? "" : "{");
+        if (!unpack_literal(p, only, v)) {
+          emit(p, "const $tmp%u=", id);
+          expr(p, v);
+          emit(p, ";");
+          for (Tree *a = only; a; a = more(a)) {
+            assign(p, a, id);
+          }
         }
+        emit(p, p->plain_view ? "" : "}");
       }
       /* Function-local annotations are neither evaluated nor published. */
       if ((!p->scope->parent || p->scope->class_name) && is(n, "AnnAssign") &&
