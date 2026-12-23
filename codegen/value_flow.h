@@ -206,14 +206,402 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
   case ZX_OP_UNARY:
     /* not is bool and plus without a function takes only numbers. Minus can
      * negate a BigInt, so it needs its input proved. */
-    return a[1] == 0                                                 ? ZX01_BOOL
-           : a[1] == 2 && flow_number(state[a[2]])                   ? state[a[2]]
-           : a[1] == 2 && op->count == 3                             ? ZX01_F64
-           : a[1] == 1 && flow_number(state[a[2]])                   ? ZX01_F64
+    return a[1] == 0                               ? ZX01_BOOL
+           : a[1] == 2 && flow_number(state[a[2]]) ? state[a[2]]
+           : a[1] == 2 && op->count == 3           ? ZX01_F64
+           : a[1] == 1 && flow_number(state[a[2]]) ? ZX01_F64
            : a[1] == 3 && flow_number(state[a[2]]) ? FLOW_SIGNED
-                                                                     : ZX01_DYN;
+                                                   : ZX01_DYN;
   default:
     return ZX01_DYN;
   }
 }
+
+/* Counters. A register that only ever holds integer constants and sums or
+ * differences of such registers has an exact integer range. Interval analysis
+ * over the blocks gives it: refined on the true and false edges of an order
+ * test, widened at a block entry that keeps growing, then narrowed again.
+ * `for (let i = 0; i < 1000; i++)` makes i a word on every path, exactly,
+ * without assuming anything about how often a loop runs. A register that can
+ * be read before its first write holds undefined and has no range.
+ *
+ * The result holds the word state of the value each instruction defines, by
+ * instruction, or is NULL when no register qualifies. */
+#define COUNTER_INFINITY ((int64_t)1 << 60)
+
+typedef struct {
+  int64_t lo, hi; /* lo > hi: no value reaches here */
+  int undefined;  /* some path reaches here before the first write */
+} CounterRange;
+
+static int defines_register(uint32_t code);
+
+static const CounterRange counter_none = {1, 0, 0};
+
+static int counter_constant(const ZxInstruction *op, int64_t *value) {
+  if (op->op != ZX_OP_NUMBER) {
+    return 0;
+  }
+  uint64_t bits = (uint64_t)op->args[2] << 32 | op->args[1];
+  double x;
+  memcpy(&x, &bits, sizeof x);
+  if (!(x >= -(double)UINT32_MAX && x <= (double)UINT32_MAX) || x != floor(x) ||
+      (x == 0 && signbit(x))) {
+    return 0;
+  }
+  *value = (int64_t)x;
+  return 1;
+}
+
+static int64_t counter_clamp(int64_t x) {
+  return x > COUNTER_INFINITY    ? COUNTER_INFINITY
+         : x < -COUNTER_INFINITY ? -COUNTER_INFINITY
+                                 : x;
+}
+
+static CounterRange counter_join(CounterRange a, CounterRange b) {
+  int undefined = a.undefined || b.undefined;
+  if (a.lo > a.hi) {
+    b.undefined = undefined;
+    return b;
+  }
+  if (b.lo > b.hi) {
+    a.undefined = undefined;
+    return a;
+  }
+  return (CounterRange){a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi,
+                        undefined};
+}
+
+/* Registers whose every definition is an integer constant, a copy of another
+ * such register, + or - of two of them, or undefined, as a binding has before
+ * its declaration runs. */
+static unsigned char *counter_candidates(const ZxFunction *f) {
+  unsigned char *candidate = malloc(f->registers + 1);
+  if (!candidate) {
+    zx_error("out of memory");
+  }
+  memset(candidate, 1, f->registers + 1);
+  for (int changed = 1; changed;) {
+    changed = 0;
+    for (uint32_t pc = 0; pc < f->length; pc++) {
+      const ZxInstruction *op = &f->code[pc];
+      const uint32_t *a = op->args;
+      int64_t constant;
+      if (!defines_register(op->op) || !candidate[a[0]]) {
+        continue;
+      }
+      if (!counter_constant(op, &constant) && op->op != ZX_OP_UNDEFINED &&
+          !(op->op == ZX_OP_MOVE && candidate[a[1]]) &&
+          !(op->op == ZX_OP_ARITH && (a[1] == 0 || a[1] == 1) && candidate[a[2]] &&
+            candidate[a[3]])) {
+        candidate[a[0]] = 0;
+        changed = 1;
+      }
+    }
+  }
+  return candidate;
+}
+
+static CounterRange counter_value(const ZxInstruction *op, const CounterRange *range) {
+  const uint32_t *a = op->args;
+  int64_t constant;
+  if (counter_constant(op, &constant)) {
+    return (CounterRange){constant, constant, 0};
+  }
+  if (op->op == ZX_OP_UNDEFINED) {
+    return (CounterRange){1, 0, 1};
+  }
+  if (op->op == ZX_OP_MOVE) {
+    return range[a[1]];
+  }
+  CounterRange x = range[a[2]], y = range[a[3]];
+  if (x.lo > x.hi || y.lo > y.hi) {
+    return (CounterRange){1, 0, x.undefined || y.undefined};
+  }
+  return a[1] == 0
+             ? (CounterRange){counter_clamp(x.lo + y.lo), counter_clamp(x.hi + y.hi),
+                              x.undefined || y.undefined}
+             : (CounterRange){counter_clamp(x.lo - y.hi), counter_clamp(x.hi - y.lo),
+                              x.undefined || y.undefined};
+}
+
+/* The values of x that pass `x op y`, or fail it when truth is 0. */
+static CounterRange counter_refine(CounterRange x, uint32_t selector, CounterRange y,
+                                   int truth) {
+  if (x.lo > x.hi || y.lo > y.hi || x.undefined || y.undefined) {
+    return x;
+  }
+  if (!truth) {
+    selector = selector == 8 ? 11 : selector == 9 ? 10 : selector == 10 ? 9 : 8;
+  }
+  if (selector == 8 && y.hi - 1 < x.hi) {
+    x.hi = y.hi - 1;
+  } else if (selector == 9 && y.hi < x.hi) {
+    x.hi = y.hi;
+  } else if (selector == 10 && y.lo + 1 > x.lo) {
+    x.lo = y.lo + 1;
+  } else if (selector == 11 && y.lo > x.lo) {
+    x.lo = y.lo;
+  }
+  return x;
+}
+
+typedef struct {
+  const ZxFunction *f;
+  const uint32_t *blocks, *end, *start;
+  uint32_t count;
+  size_t width;
+  const unsigned char *candidate;
+} CounterFlow;
+
+/* One pass over every reached block with the entry ranges `in`. It joins what
+ * leaves each block into `out`, and records each defined value in `results`
+ * when that is given. */
+static void counter_pass(const CounterFlow *c, const CounterRange *in,
+                         CounterRange *out, const unsigned char *reached,
+                         unsigned char *reaches, CounterRange *results) {
+  const ZxFunction *f = c->f;
+  CounterRange *range = malloc(c->width * sizeof *range);
+  /* copy[r] is the register r was copied from in this block, while neither
+   * has been written again; version[r] counts the writes of r. */
+  CounterRange *scratch = malloc(c->width * sizeof *scratch);
+  uint32_t *copy = malloc(c->width * sizeof *copy);
+  uint32_t *copied = malloc(c->width * sizeof *copied);
+  uint32_t *version = calloc(c->width, sizeof *version);
+  if (!range || !scratch || !copy || !copied || !version) {
+    zx_error("out of memory");
+  }
+  for (uint32_t b = 1; b <= c->count; b++) {
+    if (!reached[b]) {
+      continue;
+    }
+    memcpy(range, in + b * c->width, c->width * sizeof *range);
+    for (size_t r = 0; r < c->width; r++) {
+      copy[r] = NONE;
+    }
+    uint32_t compare = NONE;
+    for (uint32_t pc = c->start[b]; pc <= c->end[b]; pc++) {
+      const ZxInstruction *op = &f->code[pc];
+      if (op->op == ZX_OP_CLEAR) {
+        for (uint32_t r = 0; r < op->args[1]; r++) {
+          range[op->args[0] + r] = (CounterRange){1, 0, 1};
+        }
+        compare = NONE;
+        continue;
+      }
+      if (!defines_register(op->op)) {
+        continue;
+      }
+      uint32_t target = op->args[0];
+      if (compare != NONE) {
+        const uint32_t *t = f->code[compare].args;
+        if (target == t[0] || target == t[2] || target == t[3]) {
+          compare = NONE;
+        }
+      }
+      version[target]++;
+      copy[target] = NONE;
+      if (op->op == ZX_OP_MOVE && c->candidate[op->args[1]]) {
+        copy[target] = op->args[1];
+        copied[target] = version[op->args[1]];
+      }
+      if (c->candidate[target]) {
+        range[target] = counter_value(op, range);
+        if (results) {
+          results[pc] = range[target];
+        }
+      }
+      if (op->op == ZX_OP_ARITH && op->args[1] >= 8 && op->args[1] <= 11 &&
+          c->candidate[op->args[2]]) {
+        compare = pc;
+      }
+    }
+    const ZxInstruction *last = &f->code[c->end[b]];
+    uint32_t next[2] = {0, 0};
+    if (last->op == ZX_OP_JUMP) {
+      next[0] = c->blocks[last->args[0]];
+    } else if (last->op == ZX_OP_BRANCH) {
+      next[0] = c->blocks[c->end[b] + 1];
+      next[1] = c->blocks[last->args[1]];
+      if (compare != NONE && f->code[compare].args[0] != last->args[0]) {
+        compare = NONE;
+      }
+    } else if (!ends_block(last->op)) {
+      next[0] = c->blocks[c->end[b] + 1];
+      compare = NONE;
+    } else {
+      compare = NONE;
+    }
+    for (int k = 0; k < 2; k++) {
+      uint32_t t = next[k];
+      if (!t || t == NONE) {
+        continue;
+      }
+      reaches[t] = 1;
+      CounterRange *target = out + t * c->width;
+      CounterRange *edge = range;
+      if (compare != NONE) {
+        /* The tested register and every live copy of the same value. */
+        const uint32_t *a = f->code[compare].args;
+        uint32_t x = a[2];
+        while (copy[x] != NONE && copied[x] == version[copy[x]]) {
+          x = copy[x];
+        }
+        CounterRange bound = c->candidate[a[3]] ? range[a[3]] : counter_none;
+        edge = scratch;
+        memcpy(edge, range, c->width * sizeof *edge);
+        for (uint32_t r = 0; r < f->registers; r++) {
+          uint32_t y = r;
+          while (y != x && copy[y] != NONE && copied[y] == version[copy[y]]) {
+            y = copy[y];
+          }
+          if (y == x && c->candidate[r]) {
+            edge[r] = counter_refine(range[r], a[1], bound, !k);
+          }
+        }
+      }
+      for (uint32_t r = 0; r < f->registers; r++) {
+        if (c->candidate[r]) {
+          target[r] = counter_join(target[r], edge[r]);
+        }
+      }
+    }
+  }
+  free(range);
+  free(scratch);
+  free(copy);
+  free(copied);
+  free(version);
+}
+
+static inline unsigned char *counter_words(const ZxFunction *f, const uint32_t *blocks,
+                                           uint32_t count, const uint32_t *end) {
+  if (!f->length || !count) {
+    return NULL;
+  }
+  unsigned char *candidate = counter_candidates(f);
+  int any = 0;
+  for (uint32_t r = 0; r < f->registers; r++) {
+    any |= candidate[r];
+  }
+  if (!any) {
+    free(candidate);
+    return NULL;
+  }
+  size_t width = f->registers + 1, cells = (count + 1) * width;
+  uint32_t *start = calloc(count + 1, sizeof *start);
+  unsigned char *reached = calloc(count + 1, 1), *reaches = calloc(count + 1, 1);
+  unsigned *grown = calloc(cells, sizeof *grown);
+  CounterRange *in = malloc(cells * sizeof *in), *out = malloc(cells * sizeof *out);
+  CounterRange *results = malloc((f->length + 1) * sizeof *results);
+  if (!start || !reached || !reaches || !grown || !in || !out || !results) {
+    zx_error("out of memory");
+  }
+  for (uint32_t i = 0; i < f->length; i++) {
+    if (blocks[i] && blocks[i] != NONE) {
+      start[blocks[i]] = i;
+    }
+  }
+  for (size_t i = 0; i < cells; i++) {
+    in[i] = counter_none;
+  }
+  for (uint32_t i = 0; i <= f->length; i++) {
+    results[i] = counter_none;
+  }
+  CounterFlow flow = {f, blocks, end, start, count, width, candidate};
+  /* The entry block sees every register before its first write. */
+  CounterRange *first = malloc(width * sizeof *first);
+  if (!first) {
+    zx_error("out of memory");
+  }
+  for (size_t r = 0; r < width; r++) {
+    first[r] = (CounterRange){1, 0, 1};
+  }
+  memcpy(in + width, first, width * sizeof *first);
+  reached[1] = 1;
+  /* Ascend with widening until the entries stop changing. */
+  for (int changed = 1; changed;) {
+    changed = 0;
+    for (size_t i = 0; i < cells; i++) {
+      out[i] = counter_none;
+    }
+    memset(reaches, 0, count + 1);
+    counter_pass(&flow, in, out, reached, reaches, NULL);
+    memcpy(out + width, first, width * sizeof *first);
+    reaches[1] = 1;
+    for (uint32_t b = 1; b <= count; b++) {
+      changed |= reaches[b] && !reached[b];
+      reached[b] |= reaches[b];
+      for (uint32_t r = 0; r < f->registers; r++) {
+        size_t i = b * width + r;
+        CounterRange merged = counter_join(in[i], out[i]);
+        if (merged.lo == in[i].lo && merged.hi == in[i].hi &&
+            merged.undefined == in[i].undefined) {
+          continue;
+        }
+        if (in[i].lo <= in[i].hi && ++grown[i] > 2) {
+          if (merged.hi > in[i].hi) {
+            merged.hi = COUNTER_INFINITY;
+          }
+          if (merged.lo < in[i].lo) {
+            merged.lo = -COUNTER_INFINITY;
+          }
+        }
+        in[i] = merged;
+        changed = 1;
+      }
+    }
+  }
+  /* Descend: what the blocks give with sound entries is sound and no wider.
+   * Each step can narrow one more block of a loop, so repeat a few times.
+   * Then record every defined value under the narrowed entries. */
+  for (int step = 0; step < 16; step++) {
+    for (size_t i = 0; i < cells; i++) {
+      out[i] = counter_none;
+    }
+    counter_pass(&flow, in, out, reached, reaches, NULL);
+    memcpy(out + width, first, width * sizeof *first);
+    int same = 1;
+    for (size_t i = 0; i < cells && same; i++) {
+      same = out[i].lo == in[i].lo && out[i].hi == in[i].hi &&
+             out[i].undefined == in[i].undefined;
+    }
+    CounterRange *swap = in;
+    in = out;
+    out = swap;
+    if (same) {
+      break;
+    }
+  }
+  for (size_t i = 0; i < cells; i++) {
+    out[i] = counter_none;
+  }
+  counter_pass(&flow, in, out, reached, reaches, results);
+  unsigned char *words = calloc(f->length + 1, 1);
+  if (!words) {
+    zx_error("out of memory");
+  }
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    CounterRange v = results[pc];
+    if (v.lo > v.hi || v.undefined) {
+      continue;
+    }
+    words[pc] = v.lo >= 0 && v.hi <= INT32_MAX             ? FLOW_WORD
+                : v.lo >= INT32_MIN && v.hi <= INT32_MAX   ? FLOW_SIGNED
+                : v.lo >= 0 && v.hi <= (int64_t)UINT32_MAX ? FLOW_UNSIGNED
+                                                           : 0;
+  }
+  free(first);
+  free(candidate);
+  free(start);
+  free(reached);
+  free(reaches);
+  free(grown);
+  free(in);
+  free(out);
+  free(results);
+  return words;
+}
+
 #endif
