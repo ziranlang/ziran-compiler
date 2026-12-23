@@ -5057,14 +5057,60 @@ static void web_module_statement(Node *item) {
   }
 }
 
+/* The scripts of a page declare a name at their top once. A let, const or class passes
+ * two functions too, with which other scripts read and write it. */
+static void declare_name(Node *declare, Node **last, Node *at, const char *name,
+                         int own) {
+  Node *key = class_node(at, N_STRING, name);
+  key->text_length = strlen(name);
+  parse_append(&declare->items, last, key);
+  if (!own) {
+    parse_append(&declare->items, last, class_node(at, N_UNDEFINED, NULL));
+    parse_append(&declare->items, last, class_node(at, N_UNDEFINED, NULL));
+    return;
+  }
+  Node *read = class_node(at, N_FUNCTION, NULL);
+  read->flags = F_ARROW;
+  read->a = class_node(at, N_NAME, name);
+  parse_append(&declare->items, last, read);
+  Node *write = class_node(at, N_FUNCTION, NULL);
+  write->flags = F_ARROW;
+  write->items = class_node(at, N_PARAM, NULL);
+  write->items->a = class_node(at, N_NAME, "[[Value]]");
+  write->a = class_node(at, N_BINARY, "=");
+  write->a->a = class_node(at, N_NAME, name);
+  write->a->b = class_node(at, N_NAME, "[[Value]]");
+  parse_append(&declare->items, last, write);
+}
+
+static void declare_names(Node *declare, Node **last, Node *target, int own) {
+  if (target && target->kind == N_NAME) {
+    if (target->text[0] != '[') {
+      declare_name(declare, last, target, target->text, own);
+    }
+    return;
+  }
+  for (Node *part = target ? target->items : NULL; part; part = part->next) {
+    declare_names(declare, last, part->a, own);
+  }
+}
+
 /* The variables and functions at the top of a page's script belong to its window, where
  * the page and later scripts find them. A name without a declaration in the script
  * means the window's, so only the declarations change: functions are there from the
- * start, and a variable is there before it gets its value. */
+ * start, and a variable is there before it gets its value. The window does not have the
+ * other names, but later scripts do. */
 static void window_declarations(Node *body) {
   Node *functions = NULL, *last_function = NULL, *names = NULL, *last_name = NULL;
+  Node *declare = class_node(body, N_CALL, NULL), *last_declared = NULL;
   for (Node **at = &body->items, *item; (item = *at);) {
     Node *next = item->next;
+    if (item->kind == N_FUNCTION && item->text) {
+      declare_name(declare, &last_declared, item, item->text, item->flags & F_CLASS);
+    }
+    for (Node *b = item->kind == N_VARIABLES ? item->items : NULL; b; b = b->next) {
+      declare_names(declare, &last_declared, b->a, !(item->flags & F_VAR));
+    }
     if (item->kind == N_FUNCTION && item->text && !(item->flags & F_CLASS)) {
       Node *statement = class_node(item, N_EXPR, NULL);
       statement->a = class_node(item, N_BINARY, "=");
@@ -5113,6 +5159,14 @@ static void window_declarations(Node *body) {
   if (last_name) {
     last_name->next = body->items;
     body->items = names;
+  }
+  if (last_declared) {
+    Node *statement = class_node(body, N_EXPR, NULL);
+    statement->a = declare;
+    declare->a = class_node(body, N_GET, "[[Declare]]");
+    declare->a->a = class_node(body, N_NAME, "[[GlobalObject]]");
+    statement->next = body->items;
+    body->items = statement;
   }
 }
 
@@ -5253,7 +5307,11 @@ Node *source_parse(Source *s, int website) {
     if (web_script(s) == 1) {
       window_declarations(body);
     }
-    binding->next = body->items;
+    /* The names that the scripts of a page share without its window. */
+    Node *shared = class_node(entry, N_GET, "[[Names]]");
+    shared->a = class_node(entry, N_NAME, "[[GlobalObject]]");
+    binding->next = class_binding(class_node(entry, N_NAME, "[[Names]]"), shared);
+    binding->next->next = body->items;
     body->items = binding;
     for (Node *item = body->items; item; item = item->next) {
       if (web_script(s) == 2) {

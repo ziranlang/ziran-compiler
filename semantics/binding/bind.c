@@ -70,6 +70,15 @@ static void reach_prototype_methods(SourceModule *m, int reflects) {
   m->reflects_prototypes |= reflects;
 }
 
+/* What every script of a page has under NAME. */
+static Node *realm_name(Node *at, Scope *scope, const char *name) {
+  Node *n = source_node(at->source, N_NAME, at->start);
+  n->text = name;
+  n->scope = scope;
+  n->symbol = frontend_find(scope, name, 0);
+  return n;
+}
+
 /* The global object is a record, so these are names too. */
 static int inherited_global(const char *name) {
   static const char *const names[] = {
@@ -2193,16 +2202,20 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       if (property) {
         n->kind = N_GET;
         n->symbol = NULL;
-        n->a = source_node(n->source, N_NAME, n->start);
-        n->a->text = "[[GlobalObject]]";
-        n->a->scope = scope;
-        n->a->symbol = frontend_find(scope, n->a->text, 0);
+        n->a = realm_name(n, scope, "[[GlobalObject]]");
       } else if (!n->symbol && n->text[0] != '[' && strcmp(n->text, "super")) {
-        /* The page or another script can give the window this name. */
-        n->a = source_node(n->source, N_NAME, n->start);
-        n->a->text = "[[GlobalObject]]";
-        n->a->scope = scope;
-        n->a->symbol = frontend_find(scope, n->a->text, 0);
+        /* Another script can have declared this name, or the page or a script can have
+         * given it to the window. */
+        n->a = source_node(n->source, N_CONDITIONAL, n->start);
+        n->a->a = source_node(n->source, N_BINARY, n->start);
+        n->a->a->text = "in";
+        n->a->a->a = source_node(n->source, N_STRING, n->start);
+        n->a->a->a->text = n->text;
+        n->a->a->a->text_length = strlen(n->text);
+        n->a->a->b = realm_name(n, scope, "[[Names]]");
+        n->a->b = realm_name(n, scope, "[[Names]]");
+        n->a->c = realm_name(n, scope, "[[GlobalObject]]");
+        n->a->scope = n->a->a->scope = n->a->a->a->scope = scope;
       }
     }
     return;
