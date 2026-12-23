@@ -207,6 +207,47 @@ static void fast_helpers(FILE *out) {
           "  %%equal = icmp eq ptr %%x, %%y\n  %%next = add i64 %%j, 1\n"
           "  br i1 %%equal, label %%scan, label %%other\n}\n",
           ZX_OBJECT);
+  /* The items of an array for an operation of ZX_LIST, with room for one more, or
+     null. The runner has said that the operation is what it seems when its bit is
+     set. */
+  fprintf(out,
+          "define internal ptr @zx_fast_room(ptr %%ctx, i32 %%tag, i64 %%payload, ptr "
+          "%%name, i32 %%bit) alwaysinline {\nentry:\n"
+          "  %%list = icmp eq i32 %%tag, %u\n"
+          "  br i1 %%list, label %%array, label %%none\narray:\n"
+          "  %%h = inttoptr i64 %%payload to ptr\n"
+          "  %%bp = getelementptr %%Array, ptr %%h, i32 0, i32 2\n"
+          "  %%builtin = load i16, ptr %%bp, !tbaa !10\n"
+          "  %%plain = icmp eq i16 %%builtin, 0\n"
+          "  %%sp = getelementptr %%Array, ptr %%h, i32 0, i32 6\n"
+          "  %%side = load ptr, ptr %%sp, !tbaa !10\n"
+          "  %%simple = icmp eq ptr %%side, null\n"
+          "  %%pp = getelementptr %%Record, ptr %%h, i32 0, i32 8\n"
+          "  %%parent = load ptr, ptr %%pp, !tbaa !10\n"
+          "  %%usual = icmp eq ptr %%parent, null\n",
+          ZX_ARRAY);
+  fprintf(out,
+          "  %%tp = getelementptr %%Context, ptr %%ctx, i32 0, i32 3\n"
+          "  %%texts = load ptr, ptr %%tp\n"
+          "  %%methods = load i32, ptr %%texts\n"
+          "  %%both = and i32 %%methods, %%bit\n"
+          "  %%known = icmp ne i32 %%both, 0\n"
+          "  %%lp = getelementptr %%Array, ptr %%h, i32 0, i32 4\n"
+          "  %%size = load ptr, ptr %%lp, !tbaa !10\n"
+          "  %%cp = getelementptr %%Array, ptr %%h, i32 0, i32 5\n"
+          "  %%capacity = load ptr, ptr %%cp, !tbaa !10\n"
+          "  %%space = icmp ult ptr %%size, %%capacity\n"
+          "  %%shrinks = icmp eq i32 %%bit, %u\n"
+          "  %%room = or i1 %%space, %%shrinks\n"
+          "  %%a = and i1 %%plain, %%simple\n  %%b = and i1 %%usual, %%known\n"
+          "  %%c = and i1 %%a, %%room\n  %%d = and i1 %%b, %%c\n"
+          "  br i1 %%d, label %%ready, label %%ask, !prof !8\nready:\n"
+          "  %%ip = getelementptr %%Array, ptr %%h, i32 0, i32 7\n"
+          "  %%items = load ptr, ptr %%ip, !tbaa !10\n  ret ptr %%items\nask:\n"
+          "  %%asked = call ptr @zx_ir_room(ptr %%ctx, ptr %%h, ptr %%name, i32 "
+          "%%bit)\n"
+          "  ret ptr %%asked\nnone:\n  ret ptr null\n}\n",
+          ZX_LIST_POP);
   fprintf(out,
           "define internal void @zx_fast_wait(ptr %%state) noinline cold {\n"
           "  %%p = getelementptr i32, ptr %%state, i32 1\n"

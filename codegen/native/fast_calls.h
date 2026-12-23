@@ -21,6 +21,23 @@ typedef struct FastLeaf {
 } FastLeaf;
 
 /* The operand that holds argument N of a call, or 0. */
+/* The operation on an array that a call of a method can only mean, because no function
+ * of the program has the method's name, or 0. A leaf could not take it back. */
+static uint32_t fast_list_method(const FastLoop *l, uint32_t pc) {
+  const ZxInstruction *op = l->f->code + pc;
+  const NativeCalls *calls = l->e->calls;
+  if (op->op != ZX_OP_METHOD || l->leaf || !calls->storage ||
+      (op->count != 3 && op->count != 4)) {
+    return 0;
+  }
+  const MethodTargets *methods = method_targets(calls, op->args[2]);
+  uint32_t bit = op->count == 4 ? ZX_LIST_PUSH : ZX_LIST_POP;
+  return !methods->many && !methods->id[0] &&
+                 fast_names(l, op->args[2] + 1, bit == ZX_LIST_PUSH ? "push" : "pop")
+             ? bit
+             : 0;
+}
+
 static uint32_t fast_argument(const ZxInstruction *op, uint32_t n) {
   uint32_t k = op->op == ZX_OP_METHOD && !n ? 1 : n + 2;
   return k < op->count ? k : 0;
@@ -103,7 +120,7 @@ static uint32_t fast_callees(FastLoop *l, uint32_t pc, uint32_t ids[FAST_TARGETS
 
 static int fast_call_writes(FastLoop *l, uint32_t pc) {
   uint32_t ids[FAST_TARGETS], count = fast_callees(l, pc, ids);
-  int writes = 0;
+  int writes = fast_list_method(l, pc) == ZX_LIST_POP;
   while (count--) {
     writes |= leaf_state(l->e->calls, ids[count])->writes;
   }
@@ -113,6 +130,14 @@ static int fast_call_writes(FastLoop *l, uint32_t pc) {
 /* What the call can answer. After a call that wrote, nothing may go back to its
  * start, so its answer is only checked where it is used. */
 static void fast_learn_call(FastLoop *l, uint32_t pc, FastWeb *d) {
+  uint32_t list = fast_list_method(l, pc);
+  if (list) {
+    fast_limit(l, d, list == ZX_LIST_PUSH, 0, 0);
+    if (list == ZX_LIST_POP && !d->late) {
+      l->changed = d->late = 1;
+    }
+    return;
+  }
   uint32_t ids[FAST_TARGETS], count = fast_callees(l, pc, ids);
   unsigned type = leaf_state(l->e->calls, ids[0])->result;
   int writes = 0;
@@ -166,7 +191,89 @@ static void leaf_queue(const NativeCalls *calls, uint32_t id) {
 }
 
 /* Call the leaf of the function that is really there, if it has one. */
+/* The array of web W has SIZE items at ITEMS now: tell every view of it. */
+static void fast_resized(FastLoop *l, FastText heap, FastText items, FastText size) {
+  for (uint32_t i = 0; i < l->registers + 1 + l->end - l->head; i++) {
+    const FastWeb *w = l->webs + i;
+    if (!w->used || w->cls != FAST_VALUE || !(w->wants & WANTS_VIEW)) {
+      continue;
+    }
+    FastText x = fast_emit(l, "load i64, ptr %%x.w%u", i);
+    FastText same = fast_emit(l, "icmp eq i64 %s, %s", x.s, heap.s);
+    FastText n = fast_emit(l, "load i64, ptr %%length%u", i);
+    n = fast_emit(l, "select i1 %s, i64 %s, i64 %s", same.s, size.s, n.s);
+    FastText p = fast_emit(l, "load ptr, ptr %%place%u", i);
+    p = fast_emit(l, "select i1 %s, ptr %s, ptr %s", same.s, items.s, p.s);
+    fprintf(l->out, "  store i64 %s, ptr %%length%u\n  store ptr %s, ptr %%place%u\n",
+            n.s, i, p.s, i);
+  }
+}
+
+/* Put V behind the last item of the array BASE. */
+static FastText fast_append(FastLoop *l, FastPair base, FastPair v, FastText name,
+                            uint32_t bit) {
+  FastText items =
+      fast_emit(l, "call ptr @zx_fast_room(ptr %%ctx, i32 %s, i64 %s, ptr %s, i32 %u)",
+                base.tag.s, base.payload.s, name.s, bit);
+  fast_check(l, fast_emit(l, "icmp ne ptr %s, null", items.s));
+  FastText heap = fast_emit(l, "inttoptr i64 %s to ptr", base.payload.s);
+  FastText at = fast_emit(l, "getelementptr %%Heap, ptr %s, i32 0, i32 4", heap.s);
+  FastText size = fast_emit(l, "load ptr, ptr %s, !tbaa !10", at.s);
+  size = fast_emit(l, "ptrtoint ptr %s to i64", size.s);
+  FastText slot =
+      fast_emit(l, "getelementptr %%Value, ptr %s, i64 %s", items.s, size.s);
+  FastText payload =
+      fast_emit(l, "getelementptr %%Value, ptr %s, i64 0, i32 1", slot.s);
+  size = fast_emit(l, "add nuw nsw i64 %s, 1", size.s);
+  FastText count = fast_emit(l, "inttoptr i64 %s to ptr", size.s);
+  fprintf(l->out,
+          "  store i32 %s, ptr %s, !tbaa !14\n  store i64 %s, ptr %s, !tbaa !14\n"
+          "  store ptr %s, ptr %s, !tbaa !10\n",
+          v.tag.s, slot.s, v.payload.s, payload.s, count.s, at.s);
+  fast_resized(l, base.payload, items, size);
+  return size;
+}
+
+/* push and pop */
+static void fast_list(FastLoop *l, uint32_t pc, uint32_t bit) {
+  const ZxInstruction *op = l->f->code + pc;
+  const FastWeb *d = fast_at(l, pc, 0);
+  FastPair base = fast_pair(l, pc, 1), v;
+  FastText name = fast_emit(l, "load ptr, ptr %%key%u", op->args[2]);
+  if (bit == ZX_LIST_PUSH) {
+    v = fast_pair(l, pc, 3);
+    fast_set_int(l, d, fast_append(l, base, v, name, bit), 0, INT32_MAX);
+    return;
+  }
+  FastText items =
+      fast_emit(l, "call ptr @zx_fast_room(ptr %%ctx, i32 %s, i64 %s, ptr %s, i32 %u)",
+                base.tag.s, base.payload.s, name.s, bit);
+  fast_check(l, fast_emit(l, "icmp ne ptr %s, null", items.s));
+  FastText heap = fast_emit(l, "inttoptr i64 %s to ptr", base.payload.s);
+  FastText at = fast_emit(l, "getelementptr %%Heap, ptr %s, i32 0, i32 4", heap.s);
+  FastText size = fast_emit(l, "load ptr, ptr %s, !tbaa !10", at.s);
+  fast_check(l, fast_emit(l, "icmp ne ptr %s, null", size.s));
+  size = fast_emit(l, "ptrtoint ptr %s to i64", size.s);
+  size = fast_emit(l, "sub nuw nsw i64 %s, 1", size.s);
+  FastText slot =
+      fast_emit(l, "getelementptr %%Value, ptr %s, i64 %s", items.s, size.s);
+  FastText payload =
+      fast_emit(l, "getelementptr %%Value, ptr %s, i64 0, i32 1", slot.s);
+  v.tag = fast_emit(l, "load i32, ptr %s, !tbaa !14", slot.s);
+  fast_check(l, fast_emit(l, "icmp ne i32 %s, %u", v.tag.s, ZX_VOID));
+  v.payload = fast_emit(l, "load i64, ptr %s, !tbaa !14", payload.s);
+  FastText count = fast_emit(l, "inttoptr i64 %s to ptr", size.s);
+  fprintf(l->out, "  store ptr %s, ptr %s, !tbaa !10\n", count.s, at.s);
+  fast_resized(l, base.payload, items, size);
+  fast_set_pair(l, d, v);
+}
+
 static void fast_call(FastLoop *l, uint32_t pc) {
+  uint32_t list = fast_list_method(l, pc);
+  if (list) {
+    fast_list(l, pc, list);
+    return;
+  }
   FILE *out = l->out;
   const NativeCalls *calls = l->e->calls;
   const ZxInstruction *op = l->f->code + pc;
@@ -315,7 +422,7 @@ static void fast_makes(FastLoop *l, uint32_t pc, uint32_t end) {
         while (n < count && names[n] != key->args[1]) {
           n++;
         }
-        if (n < count) {
+        if (n < count || fast_names(l, key->args[1] + 1, "__proto__")) {
           break;
         }
         names[count++] = key->args[1];

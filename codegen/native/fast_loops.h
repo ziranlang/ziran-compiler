@@ -108,6 +108,7 @@ static uint32_t fast_callees(FastLoop *l, uint32_t pc, uint32_t ids[FAST_TARGETS
 static void fast_makes(FastLoop *l, uint32_t pc, uint32_t end);
 static void fast_learn_call(FastLoop *l, uint32_t pc, FastWeb *d);
 static int fast_call_writes(FastLoop *l, uint32_t pc);
+static uint32_t fast_list_method(const FastLoop *l, uint32_t pc);
 
 static uint32_t fast_definition(const FastLoop *l, uint32_t pc) {
   return l->registers + 1 + pc - l->head;
@@ -185,7 +186,7 @@ static int fast_supported(FastLoop *l, uint32_t pc) {
   case ZX_OP_METHOD:
   case ZX_OP_CALL:
   case ZX_OP_DIRECT:
-    return fast_callees(l, pc, ids) != 0;
+    return fast_list_method(l, pc) || fast_callees(l, pc, ids);
   case ZX_OP_LINE:
   case ZX_OP_JUMP:
   case ZX_OP_BRANCH:
@@ -992,6 +993,9 @@ static int fast_fits(FastLoop *l, uint32_t pc) {
     return fast_field(l, fast_at(l, pc, base), text, 1) != FAST_NONE;
   }
   case ZX_OP_METHOD:
+    if (fast_list_method(l, pc)) {
+      return fast_at(l, pc, 1)->cls == FAST_VALUE;
+    }
     return fast_at(l, pc, 1)->cls == FAST_VALUE &&
            fast_field(l, fast_at(l, pc, 1), (a[2] + 1) | FAST_METHOD, 1) != FAST_NONE;
   case ZX_OP_CALL:
