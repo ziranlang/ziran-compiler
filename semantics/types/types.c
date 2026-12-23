@@ -1364,6 +1364,13 @@ static Type *core_type(Frontend *f, const char *name, Type *argument) {
     }
     property(f, t, "currentTarget", target, 0);
     property(f, t, "target", target, 0);
+  } else if (!strcmp(name, "ToggleEvent")) {
+    Type *target = frontend_primitive(f, ZX_OBJECT);
+    property(f, target, "open", frontend_primitive(f, ZX_BOOLEAN), 0);
+    property(f, t, "oldState", frontend_primitive(f, ZX_STRING), 0);
+    property(f, t, "newState", frontend_primitive(f, ZX_STRING), 0);
+    property(f, t, "currentTarget", target, 0);
+    property(f, t, "target", target, 0);
   } else if (!strcmp(name, "SelectionEvent")) {
     property(f, t, "anchor", frontend_primitive(f, ZX_NUMBER), 0);
     property(f, t, "caret", frontend_primitive(f, ZX_NUMBER), 0);

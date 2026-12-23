@@ -8,6 +8,7 @@
 - A file with an enum and an import no longer stops the compiler when only its types are read.
 - Native code calls `indexOf`, `lastIndexOf`, `includes`, `startsWith` and `endsWith` of a text without looking the method up.
 - A native loop that makes a record or a short array each turn uses the memory of an earlier one again once nothing can reach it: adding up small vectors takes 1.7 ms instead of 3.0.
+- `<details>` takes `onToggle`.
 - An error that a Python program doesn't catch shows its trace, and traces of Python and Java name the lines of the source.
 - Native code of Lua programs is as small again as before the table of source lines (496 KB instead of 509 for the test program).
 - Error traces name the source line of every function, in all languages, interpreted and native. Lines of packages written in C appear with `ziran run` only. The lines are in a table of their own, which adds about 0.2 % to an image and never changes its code.
