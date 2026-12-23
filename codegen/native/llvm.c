@@ -1110,6 +1110,7 @@ static const char *const number_ops[] = {
 
 static uint32_t append_try(const Emitter *e, uint32_t pc);
 static void append_made(const Emitter *e, uint32_t group, uint32_t pc);
+static int end_needs_fence(uint32_t k, const double *x, const double *y);
 
 static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   FILE *out = e->out;
@@ -1225,7 +1226,17 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
     fprintf(out, "  %%v%u = call double @zx_remainder(double %%x%u, double %%y%u)\n",
             pc, pc, pc);
   } else {
-    fprintf(out, "  %%v%u = %s double %%x%u, %%y%u\n", pc, number_ops[k], pc, pc);
+    double x, y;
+    memcpy(&x, &fa.bits, sizeof x);
+    memcpy(&y, &fb.bits, sizeof y);
+    int fence = !(fa.word && fb.word) &&
+                end_needs_fence(k, fa.is_const ? &x : NULL, fb.is_const ? &y : NULL);
+    if (fence) {
+      fprintf(out, "  %%end%u = call double @llvm.arithmetic.fence.f64(double %%y%u)\n",
+              pc, pc);
+    }
+    fprintf(out, "  %%v%u = %s double %%x%u, %%%s%u\n", pc, number_ops[k], pc,
+            fence ? "end" : "y", pc);
   }
   int comparison = !word && k >= 6;
   if (comparison) {
@@ -3509,6 +3520,7 @@ static void unbox_value(Emitter *e, const ZxInstruction *op, uint32_t i) {
 
 #include "storage_paths.h"
 #include "register_copies.h"
+#include "counted_ends.h"
 #include "text_append.h"
 #include "builtin_calls.h"
 #include "number_homes.h"
@@ -4440,6 +4452,25 @@ static uint32_t typed_call_weight(const ZxFunction *f) {
   return weight < 4096 ? weight : 4096;
 }
 
+/* Y, the second operand of the comparison of doubles at PC, ready to be compared. */
+static uint32_t typed_end(TypedEmitter *t, const unsigned char *label, uint32_t pc,
+                          uint32_t y) {
+  const uint32_t *a = t->f->code[pc].args;
+  int typed = t->f->code[pc].op == ZX_OP_TYPED_COMPARE;
+  uint32_t k = typed && a[2] >= 10 ? a[2] - 2 : typed ? a[2] + 6 : a[1];
+  double p, q;
+  int left = end_literal(t->f, label, pc, a[typed ? 3 : 2], &p);
+  int right = end_literal(t->f, label, pc, a[typed ? 4 : 3], &q);
+  if (!end_needs_fence(k, left ? &p : NULL, right ? &q : NULL)) {
+    return y;
+  }
+  uint32_t end = typed_temp(t);
+  typed_printf(t->out,
+               "  %%t%u = call double @llvm.arithmetic.fence.f64(double %%t%u)\n", end,
+               y);
+  return end;
+}
+
 /* See typed_loops.h. */
 typedef struct TypedLoops TypedLoops;
 static TypedLoops *typed_loops(const ZxFunction *f, uint32_t id,
@@ -4581,6 +4612,9 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     }
     case ZX_OP_TYPED_COMPARE: {
       uint32_t x = typed_load(&t, a[3], a[1]), y = typed_load(&t, a[4], a[1]);
+      if (a[1] == ZX01_F64) {
+        y = typed_end(&t, label, pc, y);
+      }
       typed_store(&t, a[0], ZX01_BOOL, typed_compare(&t, a[1], a[2], x, y));
       break;
     }
@@ -4606,6 +4640,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
         typed_store(&t, a[0], ZX01_F64, typed_float_op(&t, ZX01_F64, ops[a[1]], x, y));
       } else {
         static const uint32_t predicates[] = {0, 1, 10, 11, 12, 13};
+        y = typed_end(&t, label, pc, y);
         typed_store(&t, a[0], ZX01_BOOL,
                     typed_compare(&t, ZX01_F64, predicates[a[1] - 6], x, y));
       }
@@ -5954,6 +5989,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
           ZX_VOID, ZX_NULL, ZX_NUMBER, ZX_BOOLEAN, ZX_STRING);
   fputs(
       "declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)\n"
+      "declare double @llvm.arithmetic.fence.f64(double)\n"
       "declare double @llvm.trunc.f64(double)\n"
       "declare double @llvm.floor.f64(double)\n"
       "declare double @llvm.ceil.f64(double)\n"

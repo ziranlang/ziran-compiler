@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Native loops that count to 2147483647 or down to -2147483648 end, although LLVM makes them endless.
 - Python's `zip`, `enumerate`, `map`, `filter`, `reversed` and all of `itertools` take one item at a time, once, as CPython's: `zip(count(), text)` ends, and `len(zip(a))` is refused. Objects with only `__getitem__` can be iterated.
 - A native inner loop looks at its first and last index when it starts, and no longer at each one: a matrix product takes 0.5 ms instead of 0.64.
 - Python's `json` reads and writes as CPython's: `2.0` stays a float, large integers keep their digits, keys keep their order, and it has `load`, `dump`, `default=`, hooks and `JSONEncoder`. Generators have `send`, `throw` and `close`, and dictionary keys combine with any iterable by `&`, `|`, `-` and `^`.

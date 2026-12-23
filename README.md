@@ -63,3 +63,19 @@ The source hierarchy follows compiler stages:
 - [tools](tools/): standalone build, cache retention and Android crypto tooling.
 
 [tools/sources.list](tools/sources.list) is the ordered production compiler source manifest used by the standalone build and SDK consumers.
+
+## Faults of other compilers
+
+This code avoids two faults of the compilers that build it or its output.
+
+Clang up to 21 makes an endless loop of `for (double i = 0; i <= 2147483647; i++)`. It
+counts in 32 bits instead of with doubles and forgets the number after the last one;
+`i >= -2147483648` has the same fault when counting down. It also finds the end by
+itself, as in `i <= size - 1`. `codegen/native/counted_ends.h` puts a fence into such
+comparisons. LLVM's main branch counts that number too (`tryConvertToIntegerIV`).
+Test: `tests/zx-image/counted_ends.py`.
+
+GCC 14.2 takes the wrong side of `(bits >> x) & 1 ? x : 8` for x86-64 at `-O2`, when one
+of the two results is the number of the bit. It makes that of `x == 7 || x == 1 ? x : 8`
+as well, if it knows that `x` is small. `codegen/value_flow.h` uses a `switch` there. The
+fault is GCC's PR118623, repaired in 14.3.

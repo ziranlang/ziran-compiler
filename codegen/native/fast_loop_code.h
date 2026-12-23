@@ -1176,6 +1176,19 @@ static void fast_length(FastLoop *l, uint32_t pc) {
   fast_set_int(l, fast_at(l, pc, 0), n, 0, INT32_MAX);
 }
 
+/* The second operand of the comparison at PC as a double, see counted_ends.h. */
+static FastText fast_end(FastLoop *l, uint32_t pc) {
+  double x, y;
+  int left = fast_constant(l, pc, 2, &x), right = fast_constant(l, pc, 3, &y);
+  int words =
+      fast_at(l, pc, 2)->cls == FAST_WORD && fast_at(l, pc, 3)->cls == FAST_WORD;
+  FastText end = fast_double(l, pc, 3);
+  return !words && end_needs_fence(l->f->code[pc].args[1], left ? &x : NULL,
+                                   right ? &y : NULL)
+             ? fast_emit(l, "call double @llvm.arithmetic.fence.f64(double %s)", end.s)
+             : end;
+}
+
 /* Compare an integer with a number that the loop never changes: against the
  * integer next to it, found once before the loop. */
 static int fast_bound(FastLoop *l, uint32_t pc, FILE *before, FastText *result) {
@@ -1241,6 +1254,7 @@ static FastText fast_order(FastLoop *l, uint32_t pc) {
           n, n, n);
   x = fast_emit(l, "bitcast i64 %s to double", p.payload.s);
   y = fast_emit(l, "bitcast i64 %s to double", q.payload.s);
+  y = fast_emit(l, "call double @llvm.arithmetic.fence.f64(double %s)", y.s);
   x = fast_emit(l, "fcmp %s double %s, %s", real[op - 8], x.s, y.s);
   fprintf(l->out, "  br label %%ordered%u\ntexts%u:\n", n, n);
   y = fast_emit(l, "call i32 @zx_fast_texts(i32 %s, i64 %s, i32 %s, i64 %s, i32 %u)",
@@ -1272,7 +1286,7 @@ static void fast_compare(FastLoop *l, uint32_t pc, FILE *before) {
       FastText p = fast_int(l, pc, 2), q = fast_int(l, pc, 3);
       result = fast_emit(l, "icmp %s i64 %s, %s", whole[a[1] - 6], p.s, q.s);
     } else if (left == right || !fast_bound(l, pc, before, &result)) {
-      FastText p = fast_double(l, pc, 2), q = fast_double(l, pc, 3);
+      FastText p = fast_double(l, pc, 2), q = fast_end(l, pc);
       result = fast_emit(l, "fcmp %s double %s, %s", real[a[1] - 6], p.s, q.s);
     }
     fast_set_bool(l, d, result);
