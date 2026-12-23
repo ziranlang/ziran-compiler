@@ -279,6 +279,10 @@ static int64_t counter_clamp(int64_t x) {
 
 static CounterRange counter_join(CounterRange a, CounterRange b) {
   int undefined = a.undefined || b.undefined;
+  /* No value has one spelling, or two of them could go round a loop forever. */
+  if (a.lo > a.hi && b.lo > b.hi) {
+    return (CounterRange){1, 0, undefined};
+  }
   if (a.lo > a.hi) {
     b.undefined = undefined;
     return b;
