@@ -642,6 +642,24 @@ static int scalar_condition(LuaNode *node, ScalarLocal *locals, int *numbers) {
   return scalar_expression(node, locals, numbers) != 0;
 }
 
+static int scalar_assigns(const LuaNode *node, const LuaVar *var) {
+  for (; node; node = node->next) {
+    if (node->kind == LUA_ASSIGN) {
+      for (const LuaNode *target = node->a; target; target = target->next) {
+        if (target->kind == LUA_LOCAL && target->var == var) {
+          return 1;
+        }
+      }
+    }
+    if (scalar_assigns(node->a, var) || scalar_assigns(node->b, var) ||
+        scalar_assigns(node->c, var) || scalar_assigns(node->d, var) ||
+        scalar_assigns(node->list, var)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int scalar_output_body(Frontend *f, LuaNode *node, ScalarLocal **state,
                               int *numbers, int *prints) {
   ScalarLocal *locals = *state;
@@ -710,6 +728,54 @@ static int scalar_output_body(Frontend *f, LuaNode *node, ScalarLocal **state,
         merged = local;
       }
       locals = merged;
+    } else if (node->kind == LUA_NUMERIC_FOR || node->kind == LUA_WHILE ||
+               node->kind == LUA_REPEAT) {
+      int counted = node->kind == LUA_NUMERIC_FOR;
+      LuaNode *body = counted ? node->d->a : node->b->a;
+      if (counted &&
+          (!node->vars || node->vars->captured ||
+           scalar_expression(node->a, locals, numbers) != LUA_SCALAR_NUMBER ||
+           scalar_expression(node->b, locals, numbers) != LUA_SCALAR_NUMBER ||
+           (node->c &&
+            scalar_expression(node->c, locals, numbers) != LUA_SCALAR_NUMBER))) {
+        return 0;
+      }
+      /* A repeated assignment invalidates its incoming constant before the
+       * first read, even when the first iteration would see that constant.
+       * The type is an invariant checked against every normal backedge below.
+       * Breaks, jumps, returns and unproven calls reject the whole proof. */
+      ScalarLocal *head = locals;
+      for (const ScalarLocal *prior = locals; prior; prior = prior->next) {
+        if (numeric_local_binding(locals, prior->var) == prior &&
+            scalar_assigns(body, prior->var)) {
+          ScalarLocal *local = source_alloc(&f->arena, sizeof *local);
+          *local = (ScalarLocal){.var = prior->var, .kind = prior->kind, .next = head};
+          head = local;
+        }
+      }
+      ScalarLocal *after = head;
+      if (counted) {
+        ScalarLocal *local = source_alloc(&f->arena, sizeof *local);
+        *local =
+            (ScalarLocal){.var = node->vars, .kind = LUA_SCALAR_NUMBER, .next = after};
+        after = local;
+      } else if (node->kind == LUA_WHILE && !scalar_condition(node->a, head, numbers)) {
+        return 0;
+      }
+      if (!scalar_output_body(f, body, &after, numbers, prints) ||
+          (node->kind == LUA_REPEAT && !scalar_condition(node->a, after, numbers))) {
+        return 0;
+      }
+      for (const ScalarLocal *prior = head; prior; prior = prior->next) {
+        if (numeric_local_binding(head, prior->var) != prior) {
+          continue;
+        }
+        const ScalarLocal *last = numeric_local_binding(after, prior->var);
+        if (!last || last->kind != prior->kind) {
+          return 0;
+        }
+      }
+      locals = head;
     } else if (node->kind == LUA_CALL_STATEMENT) {
       LuaNode *call = node->a;
       if (call->kind != LUA_CALL || call->a->kind != LUA_GLOBAL ||

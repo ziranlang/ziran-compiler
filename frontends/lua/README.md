@@ -109,8 +109,12 @@ conditions or numeric comparisons. Each branch carries its own local state;
 a join keeps a type only when both paths agree, and keeps a formatting constant
 only when both values have identical bits, including signed zero. Unknown
 numbers still use the Lua number-format module. Mixed types and unknown Boolean
-output retain the general compatibility path. Calls other than the original
-`print`, loops, jumps and binary strings exclude this proof.
+output retain the general compatibility path. Numeric for, while and repeat
+loops discard incoming constants for every assigned binding, then check that
+each normal backedge preserves its incoming scalar type. The for control
+binding is a fresh unknown Number on each iteration. Nested loops and prints
+inside loops use the same analysis. Calls other than the original `print`,
+breaks, jumps, returns and binary strings exclude this proof.
 
 Proven loop-variable reads explicitly unbox f64 across debugger-visible storage;
 the one shared optimizer emits ordinary ZX01 add, sub, mul, fdiv and neg.
