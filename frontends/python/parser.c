@@ -51,6 +51,8 @@ typedef struct Python {
   int boxed;
   int async_entry, asyncio_sync, awaits_cancellable, uses_tk, uses_namespace,
       uses_builtins;
+  /* See plain_view.h. */
+  int plain_view;
   /* The module imports or names a way to run code that could redirect
      standard output or rebind print. */
   int redirects;
@@ -2513,7 +2515,29 @@ static void function_defaults(Python *p, int positional, Tree *defaults, Tree *k
   emit(p, "]");
 }
 
+/* A function of a plain view. Every call gives it exactly its parameters. */
+static void define_plain(Python *p, Tree *n) {
+  ScopePy local = {.parent = p->scope};
+  p->scope = &local;
+  emit(p, "function(");
+  for (Tree *a = field(field(n, "args"), "args"); a; a = more(a)) {
+    const char *name = text(a, "arg");
+    bind_name(p, name, 1);
+    lookup(p->scope, name)->parameter = 1;
+    emit(p, "$v_%s,", name);
+  }
+  emit(p, "){");
+  declarations(p, field(n, "body"));
+  block(p, field(n, "body"));
+  emit(p, "return null;}");
+  p->scope = local.parent;
+}
+
 static void define(Python *p, Tree *n, int method) {
+  if (p->plain_view) {
+    define_plain(p, n);
+    return;
+  }
   Tree *args = field(n, "args"), *body = field(n, "body");
   int lambda = is(n, "Lambda"), generator = yields(body),
       async = is(n, "AsyncFunctionDef");
@@ -3508,7 +3532,8 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         strcmp(name, "*")) {
       if (from && !strcmp(module, "types") &&
           !strcmp(text(a, "name"), "SimpleNamespace")) {
-        emit(p, "$v_%s=$types_SimpleNamespace;", name);
+        emit(p, "$v_%s=%s;", name,
+             p->plain_view ? "$fields" : "$types_SimpleNamespace");
         continue;
       }
       emit(p, "$v_%s=$lib_%s", name, module);
@@ -3594,7 +3619,8 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         const char *path = module_path(p, module);
         emit(p->imports, "import {%s as $export%u} from '%s';\n", text(a, "name"), id,
              path);
-        emit(p, "$v_%s=$foreign.receive($export%u)", name, id);
+        emit(p, p->plain_view ? "$v_%s=$export%u" : "$v_%s=$foreign.receive($export%u)",
+             name, id);
       } else {
         const char *path = module_path(p, module);
         const char *extension = local_module_suffix(p, path);
@@ -4051,7 +4077,7 @@ static int namespace_positional(Python *p, const char *body) {
 
 static size_t link_intrinsics(Python *p, size_t entry_start) {
   Prelude links = {0};
-  if (require_intrinsics(p, &links, p->buffer) && entry_start) {
+  if (require_intrinsics(p, &links, p->buffer) && entry_start && !p->plain_view) {
     /* The reserved space keeps all source positions valid. */
     memcpy(p->buffer + entry_start, "try{", 4);
     emit(p, "catch($thrown){$uncaught($thrown);}}\n");
@@ -4173,6 +4199,7 @@ static size_t link_intrinsics(Python *p, size_t entry_start) {
   return prefix;
 }
 
+#include "plain_view.h"
 #include "scalar.h"
 
 /* A top-level zx_view() makes the program a window, as in C. */
@@ -4208,6 +4235,7 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
     return root;
   }
   p->generated->length = 0;
+  p->plain_view = view && plain_view(p, body);
   Source prefix = {0};
   Python imports = {.generated = &prefix, .source = source, .arena = p->arena};
   p->imports = &imports;
@@ -4240,10 +4268,13 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   if (entry) {
     if (view) {
       /* A window draws again after changes. Run the module body only once. */
-      emit(p, "let $started=false;\nexport function zx_view(){"
-              "if(!$started){$started=true;$start();}"
-              "try{return $v_zx_view();}catch($thrown){$uncaught($thrown);}}\n"
-              "function $start(){\n");
+      emit(p,
+           "let $started=false;\nexport function zx_view(){"
+           "if(!$started){$started=true;$start();}%s}\n"
+           "function $start(){\n",
+           p->plain_view
+               ? "return $v_zx_view();"
+               : "try{return $v_zx_view();}catch($thrown){$uncaught($thrown);}");
     } else {
       emit(p, "export %sfunction main(){\n", p->async_entry ? "async " : "");
     }

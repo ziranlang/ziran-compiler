@@ -362,6 +362,8 @@ static const struct {
     {"$dictEqual",
      "const $dictEqual = (a, b) => $compare('==', $asDict(a), $asDict(b));\n"},
     {"$types_SimpleNamespace", types_namespace_source},
+    /* SimpleNamespace in a plain view: only the fields. */
+    {"$fields", "const $fields = (given) => given ? given.$keywords : {};\n"},
     {"$bind",
      "function $bind(args, names, posOnly, positional, defaults, rest, kw) {\n"
      "  const last = args[args.length - 1];\n"
