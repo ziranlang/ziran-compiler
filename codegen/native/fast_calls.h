@@ -16,7 +16,7 @@ enum { LEAF_UNKNOWN, LEAF_REJECTED, LEAF_READY, LEAF_QUEUED };
 typedef struct FastLeaf {
   unsigned char state, result; /* The type of what it answers, or 255. */
   unsigned char writes, height, bound, typed;
-  unsigned char assigns; /* Variables that a loop could have read before it. */
+  unsigned char assigns; /* Variables that others see, see FAST_CAPTURED. */
   uint16_t size;
   uint32_t order; /* When it was found. A leaf calls only earlier ones. */
 } FastLeaf;
@@ -66,6 +66,13 @@ static int fast_tail(const FastLoop *l, uint32_t pc) {
 
 static FastLeaf *leaf_state(const NativeCalls *calls, uint32_t id);
 
+/* What a call of the leaf assigns, for the caller. */
+static int fast_leaf_assigns(const FastLoop *l, uint32_t id) {
+  int assigns = leaf_state(l->e->calls, id)->assigns;
+  return (assigns & FAST_CAPTURED) |
+         (assigns & (FAST_SHARED | FAST_ANYWHERE) ? FAST_ANYWHERE : 0);
+}
+
 /* The parameter whose value REG holds everywhere, plus one. */
 static uint32_t fast_parameter(const ZxFunction *f, uint32_t reg) {
   uint32_t found = 0, writes = 0;
@@ -79,6 +86,52 @@ static uint32_t fast_parameter(const ZxFunction *f, uint32_t reg) {
     }
   }
   return writes == 1 ? found : 0;
+}
+
+/* The closure that REG can only have been given at PC, plus one: made there, read from
+ * a variable that holds no other, or made by the function that was called. */
+static uint32_t fast_made_target(const NativeCalls *calls, const ZxFunction *home,
+                                 const ZxFunction *f, uint32_t pc, uint32_t reg,
+                                 uint32_t depth) {
+  for (uint32_t seen = 0; depth && pc-- && seen < LEAF_LENGTH; seen++) {
+    const ZxInstruction *op = f->code + pc;
+    const uint32_t *a = op->args;
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_RETURN || op->op == ZX_OP_THROW) {
+      return 0;
+    }
+    if (!op->count || !(copy_operand(op, 0) & OPERAND_WRITES) || a[0] != reg) {
+      continue;
+    }
+    if (op->op == ZX_OP_MOVE) {
+      reg = a[1];
+      continue;
+    }
+    if (op->op == ZX_OP_LOCAL_GET) {
+      return local_target(calls, home, a[1]);
+    }
+    if (op->op != ZX_OP_CALL && op->op != ZX_OP_DIRECT) {
+      return op->op == ZX_OP_CLOSURE ? a[1] + 1 : 0;
+    }
+    uint32_t callee = op->op == ZX_OP_DIRECT ? a[1] + 1 : 0;
+    if (!callee && !(callee = storage_target(calls, home, f, pc, a[1]))) {
+      callee = fast_made_target(calls, home, f, pc, a[1], depth - 1);
+    }
+    if (!callee || callee > calls->program->function_count) {
+      return 0;
+    }
+    const ZxFunction *made = calls->program->functions + callee - 1;
+    for (uint32_t i = 0; i < made->length && i < LEAF_LENGTH; i++) {
+      uint32_t target =
+          made->code[i].op == ZX_OP_RETURN
+              ? fast_made_target(calls, made, made, i, made->code[i].args[0], depth - 1)
+              : 0;
+      if (target) {
+        return target;
+      }
+    }
+    return 0;
+  }
+  return 0;
 }
 
 /* The leaves that the call at PC may run. The choice is only a guess: the call
@@ -99,8 +152,11 @@ static uint32_t fast_callees(FastLoop *l, uint32_t pc, uint32_t ids[FAST_TARGETS
   } else if (op->op == ZX_OP_DIRECT) {
     found[0] = storage_callee(calls, l->f, pc);
   } else {
-    found[0] = storage_target(calls, calls->program->functions + l->e->id, l->f, pc,
-                              op->args[1]);
+    const ZxFunction *home = calls->program->functions + l->e->id;
+    found[0] = storage_target(calls, home, l->f, pc, op->args[1]);
+    if (!found[0]) {
+      found[0] = fast_made_target(calls, home, l->f, pc, op->args[1], 4);
+    }
     uint32_t parameter = found[0] ? 0 : fast_parameter(l->f, op->args[1]);
     if (parameter) {
       const MethodTargets *passed = passed_targets(calls, l->e->id, parameter - 1);
@@ -112,7 +168,6 @@ static uint32_t fast_callees(FastLoop *l, uint32_t pc, uint32_t ids[FAST_TARGETS
   for (uint32_t i = 0; i < FAST_TARGETS && found[i]; i++) {
     const FastLeaf *leaf = leaf_state(calls, found[i] - 1);
     if (leaf->state >= LEAF_READY && leaf->order < l->order &&
-        (l->leaf || !leaf->assigns) &&
         (!l->leaf || !leaf->writes || fast_tail(l, pc))) {
       ids[count++] = found[i] - 1;
     }
@@ -168,7 +223,6 @@ static uint32_t fast_height(FastLoop *l) {
       height = leaf->height > height ? leaf->height : height;
       l->size += leaf->size;
       l->writes |= leaf->writes;
-      l->assigns |= leaf->assigns;
     }
   }
   return height;
@@ -500,7 +554,8 @@ static int leaf_body(FastLoop *l) {
       l->size += op->op != ZX_OP_LINE;
       int assigns = op->op == ZX_OP_CAPTURE_SET || op->op == ZX_OP_GLOBAL_SET;
       l->writes += assigns || (op->op == ZX_OP_SET && !l->makes[i]);
-      l->assigns |= assigns;
+      l->assigns |= fast_assigned(l, i);
+      l->locals |= fast_binds(op);
       l->calls |= fast_calls(op) && !l->makes[i];
       returns |= op->op == ZX_OP_RETURN;
     }
@@ -754,6 +809,19 @@ static void emit_leaf(FILE *out, const NativeCalls *calls, uint32_t id) {
           "  store ptr %%closure, ptr %%callee.p\n",
           ZX_FUNCTION);
   fast_variables(l, out, plan.count);
+  if (l->locals) {
+    fprintf(out, "  %%locals = alloca [%u x %%Value], align 16\n", l->f->locals);
+  }
+  for (uint32_t n = 0; l->locals && n < l->f->locals; n++) {
+    char tag[16], bits[16];
+    snprintf(tag, sizeof tag, n < l->f->arity ? "%%tag.%u" : "%u",
+             n < l->f->arity ? n : (unsigned)ZX_VOID);
+    snprintf(bits, sizeof bits, n < l->f->arity ? "%%bits.%u" : "0", n);
+    fprintf(out,
+            "  %%local%u = getelementptr %%Value, ptr %%locals, i32 %u\n"
+            "  call void @zx_local_new(ptr %%local%u, i32 %s, i64 %s)\n",
+            n, n, n, tag, bits);
+  }
   for (uint32_t n = 0; n < l->undos; n++) {
     fprintf(out,
             "  %%undo.bits%u = alloca i32\n  store i32 0, ptr %%undo.bits%u\n"

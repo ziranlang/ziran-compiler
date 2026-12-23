@@ -25,6 +25,11 @@ enum {
   FAST_TARGETS = METHOD_TARGETS,
   FAST_ITEMS = 33, /* Words of a literal. */
   FAST_KINDS = 3,
+  FAST_LOCALS = 32, /* Local variables of a leaf that closures can capture. */
+  /* What assigns: captured variables, those of modules, or a call one of those. */
+  FAST_CAPTURED = 1,
+  FAST_SHARED = 2,
+  FAST_ANYWHERE = 4,
   FAST_NONE = UINT32_MAX
 };
 
@@ -90,11 +95,13 @@ typedef struct {
   int kind;       /* Of the blocks being written, or 0 for any. */
   int brief; /* It does no arithmetic, so its helpers need not be copied into it. */
   int changed, lines;
-  int leaf;  /* The whole of a function instead, see fast_calls.h. */
-  int typed; /* Of a function that only knows numbers, see typed_loops.h. */
-  int calls, writes, assigns; /* Whether it assigns variables that others see. */
-  unsigned char *makes;       /* By position, of a leaf. */
-  uint32_t *made; /* The instance it belongs to: where the record is made. */
+  int leaf;   /* The whole of a function instead, see fast_calls.h. */
+  int locals; /* Of a leaf that has variables of its own that closures can capture. */
+  int typed;  /* Of a function that only knows numbers, see typed_loops.h. */
+  int calls, writes;
+  int assigns; /* Which variables that others see it assigns, see FAST_CAPTURED. */
+  unsigned char *makes; /* By position, of a leaf. */
+  uint32_t *made;       /* The instance it belongs to: where the record is made. */
   uint32_t made_at[FAST_SOURCES], made_size[FAST_SOURCES], made_count;
   uint32_t order, height, size; /* Of what it calls, itself included. */
   uint32_t undos, undo_sizes;
@@ -117,6 +124,7 @@ static uint32_t fast_callees(FastLoop *l, uint32_t pc, uint32_t ids[FAST_TARGETS
 static void fast_makes(FastLoop *l, uint32_t pc, uint32_t end);
 static void fast_learn_call(FastLoop *l, uint32_t pc, FastWeb *d);
 static int fast_call_writes(FastLoop *l, uint32_t pc);
+static int fast_leaf_assigns(const FastLoop *l, uint32_t id);
 static uint32_t fast_list_method(const FastLoop *l, uint32_t pc);
 
 static uint32_t fast_definition(const FastLoop *l, uint32_t pc) {
@@ -160,10 +168,37 @@ static uint32_t fast_block_end(const FastLoop *l, uint32_t pc) {
   return pc;
 }
 
+/* Whether something in the loop can assign the variable that OP reads. A leaf reads all
+ * its variables when it starts, because it assigns none that it reads later. */
+static int fast_moves(const FastLoop *l, const ZxInstruction *op) {
+  const uint32_t *a = op->args;
+  if (l->leaf || !l->assigns) {
+    return 0;
+  }
+  if (op->op == ZX_OP_CAPTURE_GET) {
+    return l->assigns & FAST_CAPTURED;
+  }
+  if (op->op != ZX_OP_GLOBAL_GET) {
+    return 0;
+  }
+  if (l->assigns & FAST_ANYWHERE && !binding_target(l->e->calls, a[1], a[2])) {
+    return 1;
+  }
+  for (uint32_t pc = l->head; l->assigns & FAST_SHARED && pc < l->end; pc++) {
+    const ZxInstruction *set = l->f->code + pc;
+    if (set->op == ZX_OP_GLOBAL_SET && set->args[0] == a[1] && set->args[1] == a[2] &&
+        fast_inside(l, pc)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* A value that nothing in the loop can change. */
-static int fast_source(const ZxInstruction *op) {
-  return op->op == ZX_OP_STRING || op->op == ZX_OP_GLOBAL_GET ||
-         op->op == ZX_OP_CAPTURE_GET || op->op == ZX_OP_ARGUMENT;
+static int fast_source(const FastLoop *l, const ZxInstruction *op) {
+  return op->op == ZX_OP_STRING || op->op == ZX_OP_ARGUMENT ||
+         ((op->op == ZX_OP_GLOBAL_GET || op->op == ZX_OP_CAPTURE_GET) &&
+          !fast_moves(l, op));
 }
 
 /* From a word of 32 bits to the number it means, with or without a sign. */
@@ -173,11 +208,16 @@ static int fast_widens(const ZxInstruction *op) {
          a[2] == ZX01_I32 && a[3] == ZX01_F64;
 }
 
+static int fast_binds(const ZxInstruction *op) {
+  return op->op == ZX_OP_LOCAL_GET || op->op == ZX_OP_LOCAL_SET ||
+         op->op == ZX_OP_LOCAL_NEW || op->op == ZX_OP_CELL_LOCAL;
+}
+
 static int fast_calls(const ZxInstruction *op) {
   return op->op == ZX_OP_METHOD || op->op == ZX_OP_CALL || op->op == ZX_OP_DIRECT;
 }
 
-/* Whether a leaf can assign the variable that PC assigns: it must not read it again,
+/* Whether the variable that PC assigns can be assigned. A leaf must not read it again,
  * because it reads all variables when it starts. */
 static int fast_assigns(const FastLoop *l, uint32_t pc) {
   const ZxInstruction *op = l->f->code + pc;
@@ -189,7 +229,7 @@ static int fast_assigns(const FastLoop *l, uint32_t pc) {
       return 0;
     }
   }
-  return l->leaf;
+  return 1;
 }
 
 static int fast_supported(FastLoop *l, uint32_t pc) {
@@ -210,6 +250,20 @@ static int fast_supported(FastLoop *l, uint32_t pc) {
   case ZX_OP_CAPTURE_SET:
   case ZX_OP_GLOBAL_SET:
     return fast_assigns(l, pc);
+  case ZX_OP_LOCAL_NEW:
+  case ZX_OP_LOCAL_SET:
+  case ZX_OP_LOCAL_GET:
+  case ZX_OP_CELL_LOCAL:
+    return (op->op == ZX_OP_LOCAL_GET || op->op == ZX_OP_CELL_LOCAL ? a[1] : a[0]) <
+               l->f->locals &&
+           (!l->leaf || l->f->locals <= FAST_LOCALS);
+  case ZX_OP_CELL_CAPTURE:
+    return a[1] < l->f->captures;
+  case ZX_OP_CLOSURE: {
+    const ZxProgram *p = l->e->calls->program;
+    return op->count >= 2 && op->count - 2 <= FAST_ITEMS && a[1] < p->function_count &&
+           op->count - 2 == p->functions[a[1]].captures;
+  }
   case ZX_OP_METHOD:
   case ZX_OP_CALL:
   case ZX_OP_DIRECT:
@@ -262,6 +316,22 @@ static int fast_able(FastLoop *l, uint32_t pc, uint32_t end) {
   return pc == end;
 }
 
+/* The variables that PC assigns where others see them. */
+static int fast_assigned(FastLoop *l, uint32_t pc) {
+  const ZxInstruction *op = l->f->code + pc;
+  uint32_t ids[FAST_TARGETS];
+  int assigns = op->op == ZX_OP_CAPTURE_SET  ? FAST_CAPTURED
+                : op->op == ZX_OP_GLOBAL_SET ? FAST_SHARED
+                                             : 0;
+  if (!fast_calls(op) || (l->makes && l->makes[pc])) {
+    return assigns;
+  }
+  for (uint32_t n = fast_callees(l, pc, ids); n--;) {
+    assigns |= fast_leaf_assigns(l, ids[n]);
+  }
+  return assigns;
+}
+
 /* Find the blocks from which the loop's head is reached again. A block with an
  * operation that needs the runner lies outside. */
 static int fast_body(FastLoop *l) {
@@ -312,6 +382,7 @@ static int fast_body(FastLoop *l) {
         elements |= op->op == ZX_OP_GET || op->op == ZX_OP_SET || fast_calls(op);
         l->calls |= fast_calls(op);
         l->lines |= op->op == ZX_OP_LINE;
+        l->assigns |= fast_assigned(l, i);
       }
     }
   }
@@ -327,7 +398,7 @@ static int fast_sources(FastLoop *l) {
       l->named[l->source_count].op = (ZxInstruction){
           .op = ZX_OP_STRING, .count = 2, .args = l->named[l->source_count].args};
       op = &l->named[l->source_count].op;
-    } else if (!fast_inside(l, pc) || !fast_source(op)) {
+    } else if (!fast_inside(l, pc) || !fast_source(l, op)) {
       continue;
     }
     while (n < l->source_count && (l->sources[n]->op != op->op ||
@@ -452,7 +523,8 @@ static void fast_want(FastLoop *l, FastWeb *w, unsigned wants) {
 }
 
 /* The operands a result may simply take over: from FIRST to LAST. */
-static int fast_copies(const ZxInstruction *op, uint32_t *first, uint32_t *last) {
+static int fast_copies(const FastLoop *l, const ZxInstruction *op, uint32_t *first,
+                       uint32_t *last) {
   *first = *last = 1;
   switch (op->op) {
   case ZX_OP_MOVE:
@@ -461,7 +533,7 @@ static int fast_copies(const ZxInstruction *op, uint32_t *first, uint32_t *last)
   case ZX_OP_GLOBAL_GET:
   case ZX_OP_CAPTURE_GET:
   case ZX_OP_ARGUMENT:
-    return 1;
+    return fast_source(l, op);
   case ZX_OP_TYPED_SELECT:
     *first = 2;
     *last = 3;
@@ -574,7 +646,7 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
                    ? fast_at(l, pc, 0)
                    : NULL;
   uint32_t first, last;
-  int copies = d && fast_copies(op, &first, &last);
+  int copies = d && fast_copies(l, op, &first, &last);
   if (copies && op->op != ZX_OP_TYPED_UNBOX && op->op != ZX_OP_UNARY) {
     for (uint32_t k = first; k <= last; k++) {
       FastWeb *s = fast_at(l, pc, k);
@@ -605,7 +677,15 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
   switch (op->op) {
   case ZX_OP_OBJECT:
   case ZX_OP_ARRAY:
+  case ZX_OP_CLOSURE:
+  case ZX_OP_CELL_LOCAL:
+  case ZX_OP_CELL_CAPTURE:
     fast_limit(l, d, 0, 0, 0);
+    break;
+  case ZX_OP_LOCAL_GET:
+  case ZX_OP_GLOBAL_GET:
+  case ZX_OP_CAPTURE_GET:
+    fast_limit(l, d, 1, 0, 1);
     break;
   case ZX_OP_NUMBER:
     fast_limit(l, d, 1, 0, 0);
@@ -639,6 +719,8 @@ static void fast_learn(FastLoop *l, uint32_t pc) {
     fast_learn_call(l, pc, d);
     break;
   case ZX_OP_RETURN:
+  case ZX_OP_LOCAL_NEW:
+  case ZX_OP_LOCAL_SET:
   case ZX_OP_CAPTURE_SET:
   case ZX_OP_GLOBAL_SET: {
     FastWeb *s = fast_at(l, pc, op->count - 1);
@@ -783,7 +865,7 @@ static int fast_whole(FastLoop *l, uint32_t pc, double *low, double *high) {
   uint32_t first, last;
   *low = INT32_MIN;
   *high = INT32_MAX;
-  if (fast_copies(op, &first, &last)) {
+  if (fast_copies(l, op, &first, &last)) {
     const FastWeb *x = fast_at(l, pc, first), *y = fast_at(l, pc, last);
     *low = fmin(x->low, y->low);
     *high = fmax(x->high, y->high);
@@ -798,6 +880,10 @@ static int fast_whole(FastLoop *l, uint32_t pc, double *low, double *high) {
   }
   case ZX_OP_GET:
     *low = fast_at(l, pc, 0)->counts ? 0 : INT32_MIN;
+    return 1;
+  case ZX_OP_LOCAL_GET:
+  case ZX_OP_GLOBAL_GET:
+  case ZX_OP_CAPTURE_GET:
     return 1;
   case ZX_OP_METHOD:
   case ZX_OP_CALL:
@@ -1025,7 +1111,7 @@ static uint32_t fast_field(FastLoop *l, const FastWeb *w, uint32_t text, int add
 /* The one definition an operation only copies, or 0. */
 static uint32_t fast_copied(const FastLoop *l, uint32_t pc) {
   const ZxInstruction *op = l->f->code + pc;
-  return (op->op == ZX_OP_MOVE && op->args[0] != op->args[1]) || fast_source(op)
+  return (op->op == ZX_OP_MOVE && op->args[0] != op->args[1]) || fast_source(l, op)
              ? fast_operand(l, pc, 1)
              : 0;
 }
@@ -1101,8 +1187,8 @@ static int fast_classes(FastLoop *l, uint32_t count) {
     if (!fast_inside(l, pc) || (op->op == ZX_OP_MOVE && op->args[0] == op->args[1])) {
       continue;
     }
-    if (fast_source(op) || op->op == ZX_OP_METHOD) {
-      fast_at(l, pc, fast_source(op) ? 1 : 2)->used = 1;
+    if (fast_source(l, op) || op->op == ZX_OP_METHOD) {
+      fast_at(l, pc, fast_source(l, op) ? 1 : 2)->used = 1;
     }
     for (uint32_t k = 0; k < op->count; k++) {
       int use = copy_operand(op, k);

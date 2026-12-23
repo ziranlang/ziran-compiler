@@ -32,6 +32,8 @@ static FastText fast_emit(FastLoop *l, const char *format, ...) {
 
 /* The kind, length and elements of an array, a typed array or a text, or kind 0.
  * Then the place of a record's own field, by the same rules as @zx_field_slot. */
+static void fast_makers(FILE *out);
+
 static void fast_helpers(FILE *out) {
   fprintf(out,
           "define internal {i32, i64, ptr} @zx_array_view(i32 %%tag, i64 %%payload) "
@@ -274,87 +276,7 @@ static void fast_helpers(FILE *out) {
           "yes:\n  ret i32 1\nno:\n  ret i32 0\nunknown:\n  ret i32 -1\n}\n",
           ZX_VOID, ZX_NULL, ZX_NUMBER, ZX_BOOLEAN, ZX_ARRAY, ZX_OBJECT, ZX_FUNCTION,
           ZX_STRING);
-  /* WHAT the ZX_SHAPE says, a record or an array, from the free memory that the runner
-     has laid out, when shape SLOT knows how. The caller writes its values. */
-  _Static_assert(sizeof(ZxRun) == 4 * sizeof(void *) &&
-                     offsetof(ZxShape, what) == 3 * sizeof(void *) &&
-                     offsetof(ZxHeap, mark) == offsetof(ZxHeap, keys) + sizeof(void *),
-                 "update the LLVM code that makes records");
-  fprintf(out,
-          "%%Slot = type {double}\n"
-          "%%Fixed = type {ptr, i16, i16, i32, ptr, ptr, ptr, ptr, ptr, ptr, "
-          "[0 x %%Value]}\n"
-          "define internal ptr @zx_fast_made(ptr %%ctx, i32 %%what, ptr %%names, "
-          "i32 %%slot) noinline {\nentry:\n"
-          "  %%kind = trunc i32 %%what to i16\n"
-          "  %%count = lshr i32 %%what, 16\n"
-          "  %%tp = getelementptr %%Context, ptr %%ctx, i32 0, i32 3\n"
-          "  %%texts = load ptr, ptr %%tp\n"
-          "  %%rp = getelementptr %%Texts, ptr %%texts, i32 0, i32 1\n"
-          "  %%round = load i32, ptr %%rp\n"
-          "  %%shape = getelementptr %%Texts, ptr %%texts, i32 0, i32 4, i32 %%slot\n"
-          "  %%known = load ptr, ptr %%shape\n"
-          "  %%kp = getelementptr %%Shape, ptr %%shape, i32 0, i32 3\n"
-          "  %%made = load i32, ptr %%kp\n"
-          "  %%op = getelementptr %%Shape, ptr %%shape, i32 0, i32 4\n"
-          "  %%at = load i32, ptr %%op\n"
-          "  %%x = icmp eq ptr %%known, %%names\n"
-          "  %%y = icmp eq i32 %%made, %%what\n"
-          "  %%z = icmp eq i32 %%at, %%round\n"
-          "  %%xy = and i1 %%x, %%y\n  %%xyz = and i1 %%xy, %%z\n"
-          "  br i1 %%xyz, label %%look, label %%slow, !prof !8\nlook:\n"
-          "  %%up = getelementptr %%Shape, ptr %%shape, i32 0, i32 2\n"
-          "  %%run = load ptr, ptr %%up\n"
-          "  %%next = load ptr, ptr %%run\n"
-          "  %%ep = getelementptr %%Run, ptr %%run, i32 0, i32 1\n"
-          "  %%end = load ptr, ptr %%ep\n"
-          "  %%room = icmp ne ptr %%next, %%end\n"
-          "  br i1 %%room, label %%make, label %%slow, !prof !8\nmake:\n"
-          "  %%sp = getelementptr %%Run, ptr %%run, i32 0, i32 3\n"
-          "  %%stride = load ptr, ptr %%sp\n"
-          "  %%by = ptrtoint ptr %%stride to i64\n"
-          "  %%after = getelementptr i8, ptr %%next, i64 %%by\n"
-          "  store ptr %%after, ptr %%run\n"
-          "  %%gp = getelementptr %%Run, ptr %%run, i32 0, i32 2\n"
-          "  %%page = load ptr, ptr %%gp\n"
-          "  store ptr %%page, ptr %%next\n"
-          "  %%h = getelementptr %%Slot, ptr %%next, i32 1\n"
-          "  store ptr null, ptr %%h\n"
-          "  %%h1 = getelementptr %%Fixed, ptr %%h, i32 0, i32 1\n"
-          "  %%list = icmp eq i16 %%kind, %d\n"
-          "  %%type = select i1 %%list, i16 %u, i16 %u\n"
-          "  store i16 %%type, ptr %%h1\n"
-          "  %%builtin = select i1 %%list, i16 0, i16 %%kind\n"
-          "  %%h2 = getelementptr %%Fixed, ptr %%h, i32 0, i32 2\n"
-          "  store i16 %%builtin, ptr %%h2\n"
-          "  %%h3 = getelementptr %%Fixed, ptr %%h, i32 0, i32 3\n"
-          "  store i32 0, ptr %%h3\n"
-          "  %%n = inttoptr i32 %%count to ptr\n"
-          "  %%h4 = getelementptr %%Fixed, ptr %%h, i32 0, i32 4\n"
-          "  store ptr %%n, ptr %%h4\n"
-          "  %%h5 = getelementptr %%Fixed, ptr %%h, i32 0, i32 5\n"
-          "  store ptr %%n, ptr %%h5\n"
-          "  %%h6 = getelementptr %%Fixed, ptr %%h, i32 0, i32 6\n"
-          "  store ptr null, ptr %%h6\n"
-          "  %%items = getelementptr %%Fixed, ptr %%h, i32 0, i32 10\n"
-          "  %%h7 = getelementptr %%Fixed, ptr %%h, i32 0, i32 7\n"
-          "  store ptr %%items, ptr %%h7\n"
-          "  %%np = getelementptr %%Shape, ptr %%shape, i32 0, i32 1\n"
-          "  %%keys = load ptr, ptr %%np\n"
-          "  %%h8 = getelementptr %%Fixed, ptr %%h, i32 0, i32 8\n"
-          "  store ptr %%keys, ptr %%h8\n"
-          "  %%h9 = getelementptr %%Fixed, ptr %%h, i32 0, i32 9\n"
-          "  store ptr null, ptr %%h9\n"
-          "  ret ptr %%h\nslow:\n"
-          "  %%array = icmp eq i16 %%kind, %d\n"
-          "  br i1 %%array, label %%slow.list, label %%slow.record\nslow.list:\n"
-          "  %%all = call ptr @zx_ir_list(ptr %%ctx, i32 %%count, i32 %%slot)\n"
-          "  ret ptr %%all\nslow.record:\n"
-          "  %%class = zext i16 %%kind to i32\n"
-          "  %%new = call ptr @zx_ir_record(ptr %%ctx, i32 %%class, ptr %%names, "
-          "i32 %%count, i32 %%slot)\n"
-          "  ret ptr %%new\n}\n",
-          ZX_LIST_KIND, ZX_ARRAY, ZX_OBJECT, ZX_LIST_KIND);
+  fast_makers(out);
   /* Compares two texts as the operation OP of ARITH does, or -1 for other values. */
   fputs("define internal i32 @zx_fast_texts(i32 %s, i64 %x, i32 %t, i64 %y, i32 %op) "
         "noinline {\nentry:\n"
@@ -564,7 +486,8 @@ static FastText fast_leave(FastLoop *l) {
  * could tell, or it changed a variable that the body reads from there. */
 static int fast_settles(FastLoop *l, uint32_t pc) {
   const ZxInstruction *op = l->f->code + pc;
-  if (op->op == ZX_OP_SET ||
+  if (op->op == ZX_OP_SET || op->op == ZX_OP_LOCAL_NEW || op->op == ZX_OP_LOCAL_SET ||
+      op->op == ZX_OP_CAPTURE_SET || op->op == ZX_OP_GLOBAL_SET ||
       (fast_calls(op) && (fast_list_method(l, pc) || fast_call_writes(l, pc)))) {
     return 1;
   }
@@ -1572,121 +1495,7 @@ static void fast_unary(FastLoop *l, uint32_t pc) {
 static void fast_call(FastLoop *l, uint32_t pc);
 static void fast_instance(FastLoop *l, uint32_t pc);
 static FastText fast_admission(FastLoop *l);
-
-/* Room for the values of a new record or array, by the position that makes it. */
-static void fast_room(FastLoop *l, uint32_t pc, uint32_t size) {
-  for (uint32_t n = 0; n < l->made_count; n++) {
-    if (l->made_at[n] == pc) {
-      return; /* The blocks for another kind of array have it already. */
-    }
-  }
-  if (l->made_count == FAST_SOURCES) {
-    zx_error("too many new values in a native loop");
-  }
-  l->made_at[l->made_count] = pc;
-  l->made_size[l->made_count++] = size ? size : 1;
-}
-
-static void fast_item(FastLoop *l, uint32_t room, uint32_t n, FastPair v) {
-  FastText at = fast_emit(l, "getelementptr %%Value, ptr %%made%u, i32 %u", room, n);
-  FastText bits = fast_emit(l, "getelementptr %%Value, ptr %s, i32 0, i32 1", at.s);
-  fprintf(l->out, "  store i32 %s, ptr %s\n  store i64 %s, ptr %s\n", v.tag.s, at.s,
-          v.payload.s, bits.s);
-}
-
-/* The runner makes the value, unless it wants to collect first. */
-static void fast_made(FastLoop *l, const FastWeb *d, unsigned type, FastText made) {
-  fast_check(l, fast_emit(l, "icmp ne ptr %s, null", made.s));
-  FastPair v = {fast_text_of("%u", type), {{0}}};
-  v.payload = fast_emit(l, "ptrtoint ptr %s to i64", made.s);
-  fast_set_pair(l, d, v);
-}
-
-/* Give a new record or array the values that wait in ROOM. */
-static void fast_fill(FastLoop *l, FastText made, uint32_t room, uint32_t count) {
-  if (!count) {
-    return;
-  }
-  FastText items = fast_emit(l, "getelementptr %%Heap, ptr %s, i32 0, i32 7", made.s);
-  items = fast_emit(l, "load ptr, ptr %s", items.s);
-  for (uint32_t i = 0; i < count; i++) {
-    FastText from =
-        fast_emit(l, "getelementptr %%Value, ptr %%made%u, i32 %u", room, i);
-    FastText to = fast_emit(l, "getelementptr %%Value, ptr %s, i32 %u", items.s, i);
-    FastText tag = fast_emit(l, "load i32, ptr %s", from.s);
-    fprintf(l->out, "  store i32 %s, ptr %s, !tbaa !14\n", tag.s, to.s);
-    from = fast_emit(l, "getelementptr %%Value, ptr %s, i32 0, i32 1", from.s);
-    to = fast_emit(l, "getelementptr %%Value, ptr %s, i32 0, i32 1", to.s);
-    FastText bits = fast_emit(l, "load i64, ptr %s", from.s);
-    fprintf(l->out, "  store i64 %s, ptr %s, !tbaa !14\n", bits.s, to.s);
-  }
-}
-
-/* Make a record of a class, or a plain one for kind 0. NAMES are text numbers. */
-static void fast_record(FastLoop *l, const FastWeb *d, uint32_t room, uint32_t kind,
-                        uint32_t *names, uint32_t count) {
-  ZxInstruction op = {.args = names, .count = count};
-  FastText table = fast_text_of("null");
-  if (count) {
-    table = fast_emit(l, "getelementptr i32, ptr @%sargs%u, i32 %u",
-                      l->leaf ? "leaf_" : "", l->e->id, operands(l->e, &op));
-  }
-  FastText made =
-      fast_emit(l, "call ptr @zx_fast_made(ptr %%ctx, i32 %u, ptr %s, i32 %u)",
-                ZX_SHAPE(kind, count), table.s, (l->e->id + room) % ZX_SHAPES);
-  fast_made(l, d, ZX_OBJECT, made);
-  fast_fill(l, made, room, count);
-}
-
-static void fast_literal_value(FastLoop *l, uint32_t pc) {
-  const ZxInstruction *op = l->f->code + pc;
-  uint32_t names[FAST_ITEMS], count = 0, step = op->op == ZX_OP_OBJECT ? 2 : 1;
-  for (uint32_t k = step; k < op->count; k += step) {
-    names[count] = op->args[k - 1];
-    fast_item(l, pc, count++, fast_pair(l, pc, k));
-  }
-  fast_room(l, pc, count);
-  const FastWeb *d = fast_at(l, pc, 0);
-  if (op->op == ZX_OP_OBJECT) {
-    fast_record(l, d, pc, 0, names, count);
-  } else {
-    FastText made =
-        fast_emit(l, "call ptr @zx_fast_made(ptr %%ctx, i32 %u, ptr null, i32 %u)",
-                  ZX_SHAPE(ZX_LIST_KIND, count), (l->e->id + pc) % ZX_SHAPES);
-    fast_made(l, d, ZX_ARRAY, made);
-    fast_fill(l, made, pc, count);
-  }
-}
-
-static void fast_indices(FastLoop *l, const uint32_t *words, uint32_t count) {
-  FILE *body = l->e->out;
-  l->e->out = l->out;
-  index_operand(l->e, words, count);
-  l->e->out = body;
-}
-
-/* Assign a captured variable or one of a module, and remember what it held. */
-static void fast_assign(FastLoop *l, uint32_t pc) {
-  const ZxInstruction *op = l->f->code + pc;
-  uint32_t n = l->names++;
-  FastPair v = fast_pair(l, pc, op->count - 1);
-  if (op->op == ZX_OP_CAPTURE_SET) {
-    fprintf(l->out,
-            "  %%place%u.v = call ptr @zx_capture_place(ptr %%callee, i32 %u)\n", n,
-            op->args[0]);
-    fast_check(l, fast_emit(l, "icmp ne ptr %%place%u.v, null", n));
-  } else {
-    fprintf(l->out, "  %%place%u.v = call ptr @zx_fast_variable(ptr %%ctx, ", n);
-    fast_indices(l, op->args, 2);
-    fputs(")\n", l->out);
-  }
-  FastText place = fast_text_of("%%place%u.v", n);
-  fast_remember(l, l->undos++, place, FAST_DENSE);
-  FastText at = fast_emit(l, "getelementptr %%Value, ptr %s, i64 0, i32 1", place.s);
-  fprintf(l->out,
-          "  store i32 %s, ptr %s, !tbaa !14\n  store i64 %s, ptr %s, !tbaa !14\n",
-          v.tag.s, place.s, v.payload.s, at.s);
-}
+#include "fast_values.h"
 
 static void fast_operation(FastLoop *l, uint32_t pc, FILE *before) {
   const ZxInstruction *op = l->f->code + pc;
@@ -1733,6 +1542,18 @@ static void fast_operation(FastLoop *l, uint32_t pc, FILE *before) {
   case ZX_OP_GLOBAL_SET:
     fast_assign(l, pc);
     return;
+  case ZX_OP_LOCAL_NEW:
+  case ZX_OP_LOCAL_SET:
+    fast_variable(l, pc);
+    return;
+  case ZX_OP_LOCAL_GET:
+  case ZX_OP_CELL_LOCAL:
+  case ZX_OP_CELL_CAPTURE:
+    fast_variable(l, pc);
+    break;
+  case ZX_OP_CLOSURE:
+    fast_closure(l, pc);
+    break;
   case ZX_OP_STRING:
   case ZX_OP_GLOBAL_GET:
   case ZX_OP_CAPTURE_GET:
@@ -1742,8 +1563,10 @@ static void fast_operation(FastLoop *l, uint32_t pc, FILE *before) {
   case ZX_OP_NULL:
   case ZX_OP_UNDEFINED: {
     const FastWeb *d = fast_at(l, pc, 0);
-    if (fast_source(op)) {
+    if (fast_source(l, op)) {
       fast_copy(l, pc, 1);
+    } else if (op->op == ZX_OP_GLOBAL_GET || op->op == ZX_OP_CAPTURE_GET) {
+      fast_reread(l, pc);
     } else if (op->op == ZX_OP_NUMBER) {
       uint64_t bits = ((uint64_t)a[2] << 32) | a[1];
       uint32_t word;
@@ -2047,6 +1870,10 @@ static void fast_function(FastLoop *l, FILE *out, const FastPart parts[4],
   if (l->lines) {
     fputs("  %line = alloca ptr\n  store ptr null, ptr %line\n", out);
   }
+  fputs("  %callee = getelementptr %Context, ptr %ctx, i32 0, i32 0, i32 1\n"
+        "  %locals.p = getelementptr %Context, ptr %ctx, i32 0, i32 0, i32 3\n"
+        "  %locals = load ptr, ptr %locals.p\n",
+        out);
   fprintf(out,
           "  %%wait = load atomic i32, ptr @fast_wait_%u_%u monotonic, align 4\n"
           "  %%ready = icmp eq i32 %%wait, 0\n"
@@ -2116,7 +1943,13 @@ static FastLoop *fast_open(Emitter *e, const ForwardedCode *code, const CopyFlow
 static uint32_t fast_find(FastLoop *l) {
   const ZxFunction *f = l->f;
   const CopyFlow *flow = l->flow;
-  if (!fast_sources(l) ||
+  uint32_t makes = 0;
+  for (uint32_t pc = l->head; pc < l->end; pc++) {
+    unsigned op = f->code[pc].op;
+    makes += fast_inside(l, pc) &&
+             (op == ZX_OP_OBJECT || op == ZX_OP_ARRAY || op == ZX_OP_CLOSURE);
+  }
+  if (makes > FAST_SOURCES || !fast_sources(l) ||
       (size_t)flow->count * (f->registers + l->source_count) > 1u << 20) {
     return 0;
   }
@@ -2131,8 +1964,8 @@ static uint32_t fast_find(FastLoop *l) {
   }
   for (uint32_t i = 0, at = 0; i < length; i++) {
     const ZxInstruction *op = f->code + l->head + i;
-    if (fast_inside(l, l->head + i) && (fast_source(op) || op->op == ZX_OP_METHOD)) {
-      l->operand[at + (fast_source(op) ? 1 : 2)] = f->registers + l->first[i] + 1;
+    if (fast_inside(l, l->head + i) && (fast_source(l, op) || op->op == ZX_OP_METHOD)) {
+      l->operand[at + (fast_source(l, op) ? 1 : 2)] = f->registers + l->first[i] + 1;
     }
     l->first[i] = at;
     at += op->count + 2;

@@ -44,6 +44,8 @@ static int copy_operand(const ZxInstruction *op, uint32_t k) {
   case ZX_OP_ARGUMENT:
   case ZX_OP_I32_ARGUMENT:
   case ZX_OP_TYPED_CONST:
+  case ZX_OP_CELL_LOCAL:
+  case ZX_OP_CELL_CAPTURE:
     first = UINT32_MAX;
     break;
   case ZX_OP_MOVE:
@@ -60,6 +62,7 @@ static int copy_operand(const ZxInstruction *op, uint32_t k) {
     break;
   case ZX_OP_DIRECT:
   case ZX_OP_TYPED_UNBOX:
+  case ZX_OP_CLOSURE:
     first = 2;
     break;
   case ZX_OP_METHOD:

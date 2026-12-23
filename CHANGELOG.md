@@ -1,7 +1,7 @@
 # Changelog
 
 ## [Unreleased]
-- Native code makes records and short arrays in small functions without a call into the runner.
+- Native code makes records, short arrays, closures and the cells of captured variables without a call into the runner. Its fast loops assign variables of modules and captured ones in place.
 - Python exceptions raised in a handler of a window show their type and message, `sys.exit()` there ends the program, and traces name Python functions.
 - The text of an error, as in `String(error)`, is "Error: …" again. Pages that can run scripts keep the shared objects of the language whole, so scripts find all of their methods.
 - Scripts of a document have JavaScript's operators again, such as `1 + text`, and `performance` has all its members where a program uses a document.
