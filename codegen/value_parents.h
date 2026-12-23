@@ -283,7 +283,11 @@ static int names_method(Link *link, const ParentUse *use, unsigned kind) {
   return 0;
 }
 
-static int can_occur(const ParentUse *use, const ValueParent *parent) {
+static int can_occur(const Frontend *f, const ParentUse *use,
+                     const ValueParent *parent) {
+  if (f->only_view_parents && parent->source != BYTES) {
+    return 0;
+  }
   switch (parent->source) {
   case LATER:
     return use->waits || use->builtins[ZX_BUILTIN_ASYNC_RUN];
@@ -320,6 +324,10 @@ static uint32_t parent_maker(const Frontend *f, const ValueParent *parent) {
   return index < 0 ? UINT32_MAX : (uint32_t)index;
 }
 
+static unsigned parent_base(const Frontend *f, const ValueParent *parent) {
+  return f->only_view_parents && parent->base == RECORDS ? 0 : parent->base;
+}
+
 static void ask_parent(Link *link, unsigned kind) {
   for (size_t i = 0; i < sizeof value_parents / sizeof *value_parents; i++) {
     const ValueParent *parent = &value_parents[i];
@@ -330,7 +338,7 @@ static void ask_parent(Link *link, unsigned kind) {
     }
     link->parents[kind] = 1;
     mark_function(link, maker);
-    if (parent->base) {
+    if (parent_base(link->frontend, parent)) {
       ask_parent(link, parent->base);
     }
     /* The functions that make generators and the generators' parent name each other. */
@@ -360,7 +368,8 @@ static void demand_parents(Link *link) {
       note_parent_use(link, i, use);
     }
   }
-  int all = use->builtins[ZX_BUILTIN_CREATE_REALM] || use->asked[EVERY];
+  int all = !f->only_view_parents &&
+            (use->builtins[ZX_BUILTIN_CREATE_REALM] || use->asked[EVERY]);
   int tests = names_one(f, use, "prototype hasInstance @@hasInstance", 1);
   /* Bases come before what goes on at them. A search reaches a base only from a kind
    * that the image names. */
@@ -369,8 +378,9 @@ static void demand_parents(Link *link) {
     const ValueParent *parent = &value_parents[i];
     for (unsigned kind = parent->kind; kind <= parent->last; kind++) {
       wanted[kind] =
-          all || use->asked[kind] ||
-          (can_occur(use, parent) &&
+          all ||
+          (use->asked[kind] && (!f->only_view_parents || parent->source == BYTES)) ||
+          (can_occur(f, use, parent) &&
            (wanted[parent->base] || use->reflects || computed(f, kind) ||
             (tests && (!parent->builtin || use->builtins[parent->builtin])) ||
             names_one(f, use, parent->names, 1 | 2) ||
@@ -406,8 +416,8 @@ static void write_parents(Link *link) {
     }
     for (unsigned kind = parent->kind; kind <= parent->last; kind++) {
       if (link->parents[kind]) {
-        parents_add(link->program, kind, parent_maker(f, parent), parent->base, names,
-                    count);
+        parents_add(link->program, kind, parent_maker(f, parent),
+                    parent_base(f, parent), names, count);
       }
     }
   }

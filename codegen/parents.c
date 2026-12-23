@@ -88,6 +88,20 @@ void parents_add(ZxProgram *p, uint32_t kind, uint32_t initializer, uint32_t bas
   p->parent_count++;
 }
 
+void parents_forget_values(ZxProgram *p) {
+  uint32_t kept = 0;
+  for (uint32_t i = 0; i < p->parent_count; i++) {
+    ZxImageParent parent = p->parents[i];
+    if (parent.kind < PARENTS_FIRST_CLASS) {
+      free(parent.names);
+      continue;
+    }
+    parent.base = parent.base < PARENTS_FIRST_CLASS ? 0 : parent.base;
+    p->parents[kept++] = parent;
+  }
+  p->parent_count = kept;
+}
+
 int parents_initializer(const ZxProgram *p, uint32_t function) {
   for (uint32_t i = 0; i < p->parent_count; i++) {
     if (p->parents[i].initializer == function) {

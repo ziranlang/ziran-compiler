@@ -591,6 +591,7 @@ struct Frontend {
    * after checking when some operand can need them. */
   SourceModule *operand_rules, *operator_rules;
   SourceModule *value_parents, *promise_library; /* They make parents by kind. */
+  int only_view_parents;
   int operator_rules_scheduled;
   int changes_math; /* The program may replace a function of Math. */
 

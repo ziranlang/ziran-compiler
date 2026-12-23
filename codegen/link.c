@@ -701,7 +701,7 @@ static void trace(Link *link, int library) {
         }
       }
     }
-    if (!pending && cursor == link->end && !library) {
+    if (!pending && cursor == link->end) {
       demand_parents(link);
     }
   } while (pending || cursor < link->end);
@@ -1745,6 +1745,9 @@ void frontend_link(Frontend *f, int flags) {
   regexp_demands(&link, library);
   if (f->unusual_arrays || f->unusual_views) {
     note_methods(&link, library);
+  }
+  if (f->value_parents) {
+    parents_forget_values(p);
   }
   /* An exported closure may be inspected by a later image. */
   if (!library) {

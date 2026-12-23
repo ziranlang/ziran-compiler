@@ -2939,8 +2939,8 @@ static void link_operator_rules(Frontend *f) {
   }
 }
 
-/* The maker of the parents that ECMAScript's plain values share, where the program has
- * code of that language. */
+/* The maker of the parents that ECMAScript's plain values share. Without code of that
+ * language only buffers and numeric arrays have one, for their members. */
 static void link_value_parents(Frontend *f) {
   static const char library[] = "/modules/javascript/";
   const char *root =
@@ -2953,9 +2953,10 @@ static void link_value_parents(Frontend *f) {
       f->promise_library = m;
     }
   }
-  if (!needed || !root || !*root || f->package_entry) {
+  if (!root || !*root || f->package_entry) {
     return;
   }
+  f->only_view_parents = !needed;
   char *path = source_alloc(&f->arena, strlen(root) + 64);
   sprintf(path, "%s%sparents.c", root, library);
   f->value_parents = load_module(f, path, f->builtins, 1, NULL);

@@ -14,6 +14,9 @@ uint32_t parents_new_kind(ZxProgram *);
 /* Adds an entry. NAMES are text numbers of the program, in any order. */
 void parents_add(ZxProgram *, uint32_t kind, uint32_t initializer, uint32_t base,
                  const uint32_t *names, uint32_t count);
+/* Drops the entries of plain values, which came with imported images. The program names
+ * those that its whole code needs. */
+void parents_forget_values(ZxProgram *);
 /* Whether FUNCTION makes a parent, which keeps it in the image. */
 int parents_initializer(const ZxProgram *, uint32_t function);
 /* Marks the texts the entries name in USED, by text number. */
