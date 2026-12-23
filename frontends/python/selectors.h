@@ -8,7 +8,6 @@
 typedef struct {
   const char *function, *parameter;
   unsigned argument, count, budget;
-  int arithmetic;
   const Node *names[64];
 } PythonSelectors;
 
@@ -34,17 +33,80 @@ static int selector_present(const PythonSelectors *set, const Node *name) {
   return 0;
 }
 
-/* The arithmetic dispatcher forwards the same op through its general and
-   integer paths, including reversed repetition. Collect the union of their
-   literal calls. A name is only a forwarded selector inside these helpers. */
+/* The helpers that take a selector and pass it on: arithmetic through its general and
+   integer paths, including reversed repetition and augmented assignment, and methods
+   through the helpers of each kind of value. Collect the union of their literal calls.
+   A name is only a forwarded selector inside these helpers. */
 static int dispatcher(const PythonSelectors *set, const char *name) {
-  return name && (!strcmp(name, set->function) ||
-                  (set->arithmetic &&
-                   (!strcmp(name, "$binaryGeneral") || !strcmp(name, "$integer"))));
+  static const char *const families[][8] = {
+      {"$binary", "$binaryGeneral", "$integer", "$inplace"},
+      {"$method", "$textMethod", "$codecMethod", "$formatMethod", "$numberMethod",
+       "$bytesMethod", "$setMethod"}};
+  if (!name || !strcmp(name, set->function)) {
+    return name != NULL;
+  }
+  for (size_t i = 0; i < sizeof families / sizeof *families; i++) {
+    for (size_t j = 1; !strcmp(families[i][0], set->function) && families[i][j]; j++) {
+      if (!strcmp(families[i][j], name)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* The names in `' a b c '.includes(' ' + name + ' ')`, or NULL. */
+static const Node *listed_selectors(const PythonSelectors *set, const Node *test) {
+  const Node *sum = test->kind == N_CALL ? test->items : NULL;
+  if (!sum || sum->next || test->a->kind != N_GET ||
+      strcmp(test->a->text, "includes") || test->a->a->kind != N_STRING ||
+      sum->kind != N_BINARY || strcmp(sum->text, "+") || sum->a->kind != N_BINARY ||
+      strcmp(sum->a->text, "+") || sum->a->b->kind != N_NAME ||
+      strcmp(sum->a->b->text, set->parameter)) {
+    return NULL;
+  }
+  return test->a->a;
+}
+
+static int selector_listed(const PythonSelectors *set, const Node *list) {
+  for (unsigned i = 0; i < set->count; i++) {
+    const Node *name = set->names[i];
+    size_t n = name->text_length;
+    for (size_t at = 1; at + n < list->text_length; at++) {
+      if (list->text[at - 1] == ' ' && list->text[at + n] == ' ' &&
+          !memcmp(list->text + at, name->text, n)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* What TEST is for the selectors found so far: -1 when it cannot hold. */
+static int selector_truth(const PythonSelectors *set, const Node *test) {
+  const Node *list = listed_selectors(set, test);
+  if (list) {
+    return selector_listed(set, list) ? 0 : -1;
+  }
+  if (test->kind != N_BINARY) {
+    return 0;
+  }
+  const Node *name = tested_selector(set, test);
+  if (name) {
+    return selector_present(set, name) ? 0 : -1;
+  }
+  if (!strcmp(test->text, "&&")) {
+    return selector_truth(set, test->a) < 0 || selector_truth(set, test->b) < 0 ? -1
+                                                                                : 0;
+  }
+  return !strcmp(test->text, "||") && selector_truth(set, test->a) < 0 &&
+                 selector_truth(set, test->b) < 0
+             ? -1
+             : 0;
 }
 
 static int selector_calls(PythonSelectors *set, const Node *node, unsigned depth,
-                          int forwarding, const Node *guard) {
+                          int forwarding) {
   for (const Node *n = node; n; n = n->next) {
     if (depth > 256 || !set->budget ||
         (n->kind == N_NAME && (!n->text || dispatcher(set, n->text)))) {
@@ -54,10 +116,13 @@ static int selector_calls(PythonSelectors *set, const Node *node, unsigned depth
     if (n->kind == N_CALL && n->a && n->a->kind == N_NAME &&
         dispatcher(set, n->a->text)) {
       const Node *arg = n->items;
+      /* Arguments behind the selector may be spread. */
+      int spread = arg && (arg->flags & F_SPREAD);
       if (arg && set->argument) {
         arg = arg->next;
+        spread |= arg && (arg->flags & F_SPREAD);
       }
-      if ((n->flags & (F_SPREAD | F_CONSTRUCT)) || !arg) {
+      if (spread || (n->flags & F_CONSTRUCT) || !arg) {
         return 0;
       }
       if (arg->kind != N_STRING) {
@@ -65,28 +130,26 @@ static int selector_calls(PythonSelectors *set, const Node *node, unsigned depth
             strcmp(arg->text, set->parameter)) {
           return 0;
         }
-      } else if (!same_selector(guard, arg) && !selector_present(set, arg)) {
+      } else if (!selector_present(set, arg)) {
         if (set->count == sizeof set->names / sizeof *set->names) {
           return 0;
         }
         set->names[set->count++] = arg;
       }
     } else {
-      int body = n->kind == N_FUNCTION
-                     ? set->arithmetic && depth == 1 && dispatcher(set, n->text)
-                     : forwarding;
-      if (!selector_calls(set, n->a, depth + 1, body, body ? guard : NULL)) {
+      int body =
+          n->kind == N_FUNCTION ? depth == 1 && dispatcher(set, n->text) : forwarding;
+      if (!selector_calls(set, n->a, depth + 1, body)) {
         return 0;
       }
     }
     /* A recursive call under op === "*" cannot introduce multiplication
        into a module that never requests it. */
-    const Node *tested =
-        forwarding && n->kind == N_IF ? tested_selector(set, n->a) : NULL;
-    if (!selector_calls(set, n->items, depth + 1, forwarding, guard) ||
-        !selector_calls(set, n->b, depth + 1, forwarding, tested ? tested : guard) ||
-        !selector_calls(set, n->c, depth + 1, forwarding, guard) ||
-        !selector_calls(set, n->d, depth + 1, forwarding, guard)) {
+    int reached = !(forwarding && n->kind == N_IF && selector_truth(set, n->a) < 0);
+    if (!selector_calls(set, n->items, depth + 1, forwarding) ||
+        (reached && !selector_calls(set, n->b, depth + 1, forwarding)) ||
+        !selector_calls(set, n->c, depth + 1, forwarding) ||
+        !selector_calls(set, n->d, depth + 1, forwarding)) {
       return 0;
     }
   }
@@ -98,6 +161,10 @@ static int selector_calls(PythonSelectors *set, const Node *node, unsigned depth
    even when the right operand would determine the result. */
 static int selector_condition(const PythonSelectors *set, Node **condition) {
   Node *test = *condition;
+  const Node *list = listed_selectors(set, test);
+  if (list) {
+    return selector_listed(set, list) ? 0 : -1;
+  }
   if (test->kind != N_BINARY) {
     return 0;
   }
@@ -151,20 +218,39 @@ static void prune_dispatch(const PythonSelectors *set, Node **link) {
   }
 }
 
+/* A selector found late can reach a branch that was skipped before it. */
+static int collect_selectors(PythonSelectors *set, const Node *root) {
+  unsigned count;
+  do {
+    count = set->count;
+    if (!selector_calls(set, root, 0, 0)) {
+      return 0;
+    }
+  } while (set->count != count);
+  return count > 0;
+}
+
+static PythonSelectors selector_set(const char *function, const char *parameter,
+                                    unsigned argument) {
+  return (PythonSelectors){.function = function,
+                           .parameter = parameter,
+                           .argument = argument,
+                           .budget = 1u << 20};
+}
+
+static void prune_selectors(const PythonSelectors *set, Node *root) {
+  for (Node *n = root->items; n; n = n->next) {
+    if (n->kind == N_FUNCTION && dispatcher(set, n->text)) {
+      prune_dispatch(set, &n->a);
+    }
+  }
+}
+
 static void python_selectors(Node *root, const char *function, const char *parameter,
                              unsigned argument) {
-  PythonSelectors set = {.function = function,
-                         .parameter = parameter,
-                         .argument = argument,
-                         .budget = 65536,
-                         .arithmetic = !strcmp(function, "$binary")};
-  for (Node *n = root->items; n; n = n->next) {
-    if (n->kind == N_FUNCTION && dispatcher(&set, n->text)) {
-      if (!set.count && (!selector_calls(&set, root, 0, 0, NULL) || !set.count)) {
-        return;
-      }
-      prune_dispatch(&set, &n->a);
-    }
+  PythonSelectors set = selector_set(function, parameter, argument);
+  if (collect_selectors(&set, root)) {
+    prune_selectors(&set, root);
   }
 }
 
@@ -179,6 +265,29 @@ typedef struct {
 static int private_helper(const Node *n, size_t prefix) {
   return n->start < prefix && n->kind == N_FUNCTION && n->text && n->text[0] == '$' &&
          !(n->flags & (F_EXPORT | F_DEFAULT | F_CLASS));
+}
+
+/* A property that a private helper gets at the start, such as its name in Python.
+   It matters only where the helper itself is used. */
+static const Node *helper_property(const Node *n, size_t prefix) {
+  const Node *set = n->kind == N_EXPR && n->start < prefix ? n->a : NULL;
+  if (!set || set->kind != N_BINARY || strcmp(set->text, "=") ||
+      set->a->kind != N_GET || set->a->a->kind != N_NAME) {
+    return NULL;
+  }
+  int value = set->b->kind;
+  return value == N_STRING || value == N_BOOL || value == N_NAME || value == N_FUNCTION
+             ? set->a->a
+             : NULL;
+}
+
+static int live_helper(const PythonHelpers *set, const Node *name) {
+  for (unsigned i = 0; i < set->count; ++i) {
+    if (!strcmp(name->text, set->functions[i]->text)) {
+      return i < set->live;
+    }
+  }
+  return 1;
 }
 
 static int helper_references(PythonHelpers *set, const Node *n, unsigned depth) {
@@ -208,7 +317,7 @@ static int helper_references(PythonHelpers *set, const Node *n, unsigned depth) 
 }
 
 static void python_prune_helpers(Arena *arena, Node *root, size_t prefix) {
-  PythonHelpers set = {.budget = 65536};
+  PythonHelpers set = {.budget = 1u << 20};
   size_t count = 0;
   for (Node *n = root->items; n; n = n->next) {
     if (private_helper(n, prefix)) {
@@ -225,23 +334,36 @@ static void python_prune_helpers(Arena *arena, Node *root, size_t prefix) {
     }
   }
   for (Node *n = root->items; n; n = n->next) {
-    if (!private_helper(n, prefix) && !helper_references(&set, n, 0)) {
+    if (!private_helper(n, prefix) && !helper_property(n, prefix) &&
+        !helper_references(&set, n, 0)) {
       return;
     }
   }
-  /* The live prefix doubles as a queue, including mutually recursive groups. */
-  for (unsigned i = 0; i < set.live; ++i) {
-    if (!helper_references(&set, set.functions[i], 0)) {
-      return;
+  /* The live prefix doubles as a queue, including mutually recursive groups. The
+     properties of a helper can reach further ones. */
+  unsigned done = 0, before;
+  do {
+    before = set.live;
+    for (; done < set.live; ++done) {
+      if (!helper_references(&set, set.functions[done], 0)) {
+        return;
+      }
     }
-  }
+    for (Node *n = root->items; n; n = n->next) {
+      const Node *owner = private_helper(n, prefix) ? NULL : helper_property(n, prefix);
+      if (owner && live_helper(&set, owner) && !helper_references(&set, n, 0)) {
+        return;
+      }
+    }
+  } while (set.live != before || done < set.live);
   Node **link = &root->items;
   while (*link) {
     unsigned i = set.live;
     while (i < set.count && set.functions[i] != *link) {
       ++i;
     }
-    if (i < set.count) {
+    const Node *owner = i < set.count ? NULL : helper_property(*link, prefix);
+    if (i < set.count || (owner && !live_helper(&set, owner))) {
       *link = (*link)->next;
     } else {
       link = &(*link)->next;

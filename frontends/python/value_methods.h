@@ -22,11 +22,11 @@ static const char text_method_source[] =
     "/^[A-Za-z_][A-Za-z0-9_]*$/.test(x);\n"
     "    const same = args.length ? name : name === 'casefold' ? 'lower' :\n"
     "      name === 'isdecimal' || name === 'isnumeric' ? 'isdigit' : name;\n"
-    "    return $stringAPI.method(x, same, args);\n"
+    "    return $textAPI.method(x, same, args);\n"
     "  }\n"
     "  if (name.startsWith('is')) return $textClass(x, name);\n"
-    "  const upper = (c) => $textCase.uppercase(c, 0), lower = (c) => "
-    "$textCase.lowercase(c, 0);\n"
+    "  const upper = (c) => c.toUpperCase(), lower = (c) => "
+    "c.toLowerCase();\n"
     "  let out = '';\n"
     "  if (name === 'casefold') {\n"
     "    for (const c of x) {\n"
@@ -63,7 +63,7 @@ static const char text_title_source[] =
     "with an\n"
     "// iota below differ from the upper case.\n"
     "function $textTitle(c) {\n"
-    "  const n = c.codePointAt(0), upper = $textCase.uppercase(c, 0);\n"
+    "  const n = c.codePointAt(0), upper = c.toUpperCase();\n"
     "  if (n === 0x149 || upper === c && n < 0x1c4) return upper;\n"
     "  if (n >= 0x1c4 && n <= 0x1cc)\n"
     "    return String.fromCharCode(0x1c5 + 3 * Math.floor((n - 0x1c4) / 3));\n"
@@ -76,7 +76,7 @@ static const char text_title_source[] =
     "  if (n >= 0x1fb2 && n <= 0x1ff7 && n !== 0x1fbe && upper.endsWith('\\u0399'))\n"
     "    return upper.slice(0, -1) + '\\u0345';\n"
     "  const size = upper.codePointAt(0) > 0xffff ? 2 : 1;\n"
-    "  return upper.slice(0, size) + $textCase.lowercase(upper.slice(size), 0);\n"
+    "  return upper.slice(0, size) + upper.slice(size).toLowerCase();\n"
     "}\n";
 
 static const char text_class_source[] =
@@ -287,7 +287,7 @@ static const char bytes_method_source[] =
     "    }\n"
     "    return v;\n"
     "  };\n"
-    "  return back($stringAPI.method(text(data), name, args.map(operand), true));\n"
+    "  return back($textAPI.method(text(data), name, args.map(operand), true));\n"
     "}\n";
 
 static const char type_method_source[] =

@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python programs link only the operators, methods and text functions that they reach: a window with a list is 327 KB instead of 708, and `text.upper()` no longer brings its own tables.
 - `a < (b >> (c))` is a comparison again; it was taken for a call with type arguments and refused.
 - Native loops keep the number fields of a record in registers and write them back when they end: a loop over two fields takes 0.55 ms instead of 2.2.
 - Native loops run `push` and `pop` in place: a `push` takes 1.5 ns instead of 31.

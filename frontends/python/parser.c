@@ -3841,13 +3841,15 @@ static const struct {
                            {"$macAPI", "python/hmac.c"},
                            {"$randomAPI", "python-random/random.c"},
                            {"$json_strings", "python/json_strings.c"},
+                           {"$jsonErrors", "python/json_errors.c"},
                            {"$pathOps", "python-pathlib/os_path.c"},
                            {"$xmlBase64", "python-binascii/base64.c"},
                            {"$patterns", "python-pathlib/fnmatch.c"},
                            {"$schedHeap", "python-collections/heapq.c"},
                            {"$printable", "python/printable.c"},
                            {"$sliceAPI", "python/slices.c"},
-                           {"$stringAPI", "python/string_methods.c"},
+                           {"$stringAPI", "python/strings.c"},
+                           {"$textAPI", "python/string_methods.c"},
                            {"$textCase", "text/casing.c"},
                            {"$typedImport", "python/typed_import.c"},
                            {"$binaryStruct", "python-struct/struct.c"},
@@ -3885,8 +3887,21 @@ typedef struct {
   unsigned events;
   int throws;
   unsigned char native[sizeof python_dependencies / sizeof *python_dependencies];
+  /* Classes that code only compares or tags a value with, and never calls. */
+  unsigned char named[sizeof intrinsics / sizeof *intrinsics];
   int extra, slice, class_pattern;
   size_t pending[sizeof intrinsics / sizeof *intrinsics], count;
+  /* Everything read so far, each source parsed once. A branch for an operator that
+   * the program cannot reach is taken out of it. */
+  Arena *arena;
+
+  struct PreludeTree {
+    const char *code;
+    Node *nodes;
+    int read;
+  } *trees;
+
+  size_t tree_count, tree_capacity;
 } Prelude;
 
 /* Walk parsed references so comments, strings, regexp literals and property
@@ -3907,10 +3922,10 @@ static size_t find_intrinsic(const char *name, size_t length) {
 /* Code whose Python values, errors and reads the templates cannot see: another
  * module, or a library that is written in C. */
 static int opaque_native(const char *name) {
-  static const char *const plain[] = {"$dictionaryAPI", "$errors",   "$floatRepr",
-                                      "$formatAPI",     "$sliceAPI", "$stringAPI",
-                                      "$printable",     "$system",   "$textCase",
-                                      "$typedImport",   NULL};
+  static const char *const plain[] = {
+      "$dictionaryAPI", "$edge",      "$errors",      "$floatRepr",  "$formatAPI",
+      "$sliceAPI",      "$stringAPI", "$textAPI",     "$jsonErrors", "$printable",
+      "$system",        "$textCase",  "$typedImport", NULL};
   for (size_t i = 0; plain[i]; i++) {
     if (!strcmp(name, plain[i])) {
       return 0;
@@ -3925,6 +3940,11 @@ static void prelude_references(Python *p, Prelude *links, const Node *nodes,
     const char *callee =
         n->kind == N_CALL && n->a && n->a->kind == N_NAME ? n->a->text : NULL;
     if (callee && (!strcmp(callee, "$weak") || !strcmp(callee, "$private"))) {
+      continue;
+    }
+    if (callee && !strcmp(callee, "$class")) {
+      const char *name = n->items->text;
+      links->named[find_intrinsic(name, strlen(name))] = 1;
       continue;
     }
     if (callee && !strcmp(callee, "$when")) {
@@ -4010,6 +4030,8 @@ static void emit_intrinsic(Python *p, const Prelude *links, const char *body) {
     emit(p, "%.*s", (int)(at - body), body);
     if (!strncmp(at, "$private(", 9)) {
       at += 8;
+    } else if (!strncmp(at, "$class(", 7)) {
+      at += 6;
     } else if (!strncmp(at, "$weak(", 6) || !strncmp(at, "$when(", 6)) {
       const char *name = strchr(at + 6, '$');
       size_t length = strcspn(name, ")");
@@ -4025,11 +4047,26 @@ static void emit_intrinsic(Python *p, const Prelude *links, const char *body) {
 }
 
 static int require_intrinsics(Python *p, Prelude *links, const char *code) {
-  Arena arena = {0};
-  Source source = {p->source->path, code, strlen(code), &arena};
+  size_t i = 0;
+  while (i < links->tree_count && links->trees[i].code != code) {
+    i++;
+  }
+  if (i == links->tree_count) {
+    if (i == links->tree_capacity) {
+      links->tree_capacity = i ? i * 2 : 64;
+      links->trees = realloc(links->trees, links->tree_capacity * sizeof *links->trees);
+      if (!links->trees) {
+        abort();
+      }
+    }
+    Source *source = source_alloc(links->arena, sizeof *source);
+    *source = (Source){p->source->path, code, strlen(code), links->arena};
+    links->trees[links->tree_count++] =
+        (struct PreludeTree){code, source_parse(source, 0), 0};
+  }
+  links->trees[i].read = 1;
   int raises = 0;
-  prelude_references(p, links, source_parse(&source, 0), &raises);
-  source_free(&arena);
+  prelude_references(p, links, links->trees[i].nodes, &raises);
   return raises;
 }
 
@@ -4077,57 +4114,110 @@ static int namespace_positional(Python *p, const char *body) {
   return positional;
 }
 
-static size_t link_intrinsics(Python *p, size_t entry_start) {
-  Prelude links = {0};
-  if (require_intrinsics(p, &links, p->buffer) && entry_start && !p->plain_view) {
-    /* The reserved space keeps all source positions valid. */
-    memcpy(p->buffer + entry_start, "try{", 4);
-    emit(p, "catch($thrown){$uncaught($thrown);}}\n");
-    require_intrinsics(p, &links, "$uncaught");
+/* Links what BODY can reach, reading the templates as they are now. */
+static void close_links(Python *p, Prelude *links, const char *body,
+                        size_t entry_start) {
+  memset(links, 0, offsetof(Prelude, arena));
+  for (size_t i = 0; i < links->tree_count; i++) {
+    links->trees[i].read = 0;
   }
-  char *body = p->buffer;
-  if (links.throws) {
-    links.events |= EVENT_RAISE;
+  if (require_intrinsics(p, links, body) && entry_start && !p->plain_view) {
+    require_intrinsics(p, links, "$uncaught");
+  }
+  if (links->throws) {
+    links->events |= EVENT_RAISE;
   }
   if (!entry_start || strstr(p->imports->buffer, "$module") ||
       strstr(p->imports->buffer, "$c_") || p->uses_tk) {
-    links.events = EVENT_ALL;
+    links->events = EVENT_ALL;
   }
   if (namespace_positional(p, body)) {
-    links.events |= EVENT_POSITIONAL;
+    links->events |= EVENT_POSITIONAL;
   }
-  require_intrinsics(p, &links, p->imports->buffer);
+  require_intrinsics(p, links, p->imports->buffer);
   if (p->floats) {
-    require_intrinsics(p, &links, "$floatBox");
+    require_intrinsics(p, links, "$floatBox");
   }
   if (p->uses_tk) {
-    require_intrinsics(p, &links, tk_source);
+    require_intrinsics(p, links, tk_source);
   }
   if (p->uses_percent) {
-    require_intrinsics(p, &links, "$percentFormat");
+    require_intrinsics(p, links, "$percentFormat");
   }
   /* getattr itself is an intrinsic, so check after the program's own names. */
   size_t getattr = 0;
   while (strcmp(intrinsics[getattr].name, "$py_getattr")) {
     getattr++;
   }
-  if (links.used[getattr]) {
-    require_intrinsics(p, &links, p->names_text ? "$namedText" : "");
-    require_intrinsics(p, &links, p->names_format ? "$namedFormat" : "");
-    require_intrinsics(p, &links, p->names_number ? "$namedNumber" : "");
+  if (links->used[getattr]) {
+    require_intrinsics(p, links, p->names_text ? "$namedText" : "");
+    require_intrinsics(p, links, p->names_format ? "$namedFormat" : "");
+    require_intrinsics(p, links, p->names_number ? "$namedNumber" : "");
   }
   do {
-    while (links.count) {
-      size_t i = links.pending[--links.count];
-      require_intrinsics(p, &links, intrinsics[i].body);
+    while (links->count) {
+      size_t i = links->pending[--links->count];
+      require_intrinsics(p, links, intrinsics[i].body);
     }
-    for (size_t i = 0; i < sizeof links.used; i++) {
-      if (!links.used[i] && links.when[i] & links.events) {
-        links.used[i] = 1;
-        links.pending[links.count++] = i;
+    for (size_t i = 0; i < sizeof links->used; i++) {
+      if (!links->used[i] && links->when[i] & links->events) {
+        links->used[i] = 1;
+        links->pending[links->count++] = i;
       }
     }
-  } while (links.count);
+  } while (links->count);
+}
+
+static size_t linked_count(const Prelude *links) {
+  size_t count = 0;
+  for (size_t i = 0; i < sizeof links->used; i++) {
+    count += links->used[i];
+  }
+  return count;
+}
+
+/* Takes the branches of a dispatcher that no code read so far selects out of it. */
+static void prune_templates(Prelude *links, const char *function, const char *parameter,
+                            unsigned argument) {
+  PythonSelectors set = selector_set(function, parameter, argument);
+  unsigned count;
+  do {
+    count = set.count;
+    for (size_t i = 0; i < links->tree_count; i++) {
+      if (links->trees[i].read && links->trees[i].nodes &&
+          !selector_calls(&set, links->trees[i].nodes, 0, 0)) {
+        return;
+      }
+    }
+  } while (set.count != count);
+  for (size_t i = 0; count && i < links->tree_count; i++) {
+    if (links->trees[i].read && links->trees[i].nodes) {
+      prune_selectors(&set, links->trees[i].nodes);
+    }
+  }
+}
+
+static size_t link_intrinsics(Python *p, size_t entry_start) {
+  Arena arena = {0};
+  Prelude links = {.arena = &arena};
+  if (entry_start && !p->plain_view && require_intrinsics(p, &links, p->buffer)) {
+    /* The reserved space keeps all source positions valid. */
+    memcpy(p->buffer + entry_start, "try{", 4);
+    emit(p, "catch($thrown){$uncaught($thrown);}}\n");
+    links.tree_count = 0;
+  }
+  char *body = p->buffer;
+  close_links(p, &links, body, entry_start);
+  /* A template can be linked only for operators that the program never uses. */
+  for (size_t before = 0; before != linked_count(&links);) {
+    before = linked_count(&links);
+    prune_templates(&links, "$method", "name", 1);
+    prune_templates(&links, "$compare", "op", 0);
+    prune_templates(&links, "$binary", "op", 0);
+    close_links(p, &links, body, entry_start);
+  }
+  source_free(&arena);
+  free(links.trees);
   p->buffer = NULL;
   p->capacity = 0;
   p->generated->length = 0;
@@ -4155,6 +4245,10 @@ static size_t link_intrinsics(Python *p, size_t entry_start) {
     }
   }
   for (size_t i = 0; i < sizeof intrinsics / sizeof *intrinsics; i++) {
+    if (links.named[i] && !links.used[i]) {
+      const char *name = intrinsics[i].name;
+      emit(p, "function %s(){}\n%s.__name__='%s';\n", name, name, name + 1);
+    }
     if (links.used[i]) {
       emit_intrinsic(p, &links, intrinsics[i].body);
       const char *name = intrinsics[i].name;
