@@ -6052,6 +6052,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden i32 @zx_ir_text_order(ptr,ptr) nounwind memory(read)\n"
         "declare hidden i32 @zx_ir_text_part(ptr,ptr,ptr,ptr,ptr,i32)\n"
         "declare hidden i32 @zx_ir_table(ptr,ptr,ptr,ptr,ptr,i32)\n"
+        "declare hidden i32 @zx_ir_text_search(ptr,ptr,ptr,ptr,ptr,i32)\n"
         "declare hidden i32 @zx_ir_text_concat(ptr,ptr,ptr,ptr,ptr,i32)\n"
         "declare hidden i32 @zx_ir_table_method(ptr,ptr,ptr,i32)\n"
         "declare hidden i32 @zx_ir_table_apply(ptr,ptr,ptr,ptr,ptr,ptr,i32)\n"

@@ -207,6 +207,22 @@ static int table_name(const NativeCalls *calls, uint32_t name) {
   return -1;
 }
 
+/* The search in a text called NAME, or -1. */
+static int search_name(const NativeCalls *calls, uint32_t name) {
+  static const char *const names[] = {"indexOf", "lastIndexOf", "includes",
+                                      "startsWith", "endsWith"};
+  if (name >= calls->program->string_count) {
+    return -1;
+  }
+  const ZxHeap *text = calls->program->strings[name].heap;
+  for (int i = 0; i <= ZX_SEARCH_ENDS; i++) {
+    if (named_text(text, names[i])) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 /* What it takes: set a key and a value, the others a key. */
 static int table_takes(int operation, uint32_t arguments) {
   return operation >= 0 && arguments == (operation == 1 ? 2u : 1u);
@@ -297,8 +313,9 @@ static int table_apply_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   return 1;
 }
 
-static void table_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
-                       int operation) {
+/* FUNCTION is the runner's, for a call of the method with one or two arguments. */
+static void method_entry_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
+                              const char *function, int operation) {
   const uint32_t *a = op->args;
   address(e, pc, "base", a[1]);
   address(e, pc, "key", a[3]);
@@ -307,9 +324,9 @@ static void table_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
   }
   address(e, pc, "reg", a[0]);
   fprintf(e->out,
-          "  %%table%u = call i32 @zx_ir_table(ptr %%ctx, ptr %%reg%u, ptr %%base%u, "
+          "  %%table%u = call i32 @%s(ptr %%ctx, ptr %%reg%u, ptr %%base%u, "
           "ptr %%key%u, ptr ",
-          pc, pc, pc, pc);
+          pc, function, pc, pc, pc);
   if (op->count == 5) {
     fprintf(e->out, "%%more%u", pc);
   } else {
@@ -358,7 +375,14 @@ static void text_method_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
     return;
   }
   if (table_takes(table, op->count - 3)) {
-    table_call(e, op, pc, table);
+    method_entry_call(e, op, pc, "zx_ir_table", table);
+    return;
+  }
+  int search = bit || e->storage_path || op->count < 4 || op->count > 5
+                   ? -1
+                   : search_name(e->calls, a[2]);
+  if (search >= 0) {
+    method_entry_call(e, op, pc, "zx_ir_text_search", search);
     return;
   }
   RegFact key = bit ? get_fact(e, a[3]) : (RegFact){0};

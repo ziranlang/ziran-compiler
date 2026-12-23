@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Native code calls `indexOf`, `lastIndexOf`, `includes`, `startsWith` and `endsWith` of a text without looking the method up.
 - A native loop that makes a record or a short array each turn uses the memory of an earlier one again once nothing can reach it: adding up small vectors takes 1.7 ms instead of 3.0.
 - An error that a Python program doesn't catch shows its trace, and traces of Python and Java name the lines of the source.
 - Native code of Lua programs is as small again as before the table of source lines (496 KB instead of 509 for the test program).
