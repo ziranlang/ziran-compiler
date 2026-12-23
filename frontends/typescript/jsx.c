@@ -128,8 +128,8 @@ int frontend_jsx_components(Frontend *f) {
 
 typedef struct JsxIgnored {
   struct JsxIgnored *next;
-  const Symbol *component;
-  const char *property;
+  const SourceModule *module;
+  const char *component, *property;
 } JsxIgnored;
 
 static int names_text(Frontend *f, Type *type, const char *text) {
@@ -141,35 +141,52 @@ static int names_text(Frontend *f, Type *type, const char *text) {
 }
 
 /* A component library lists what its components accept without effect in the exported
- * type JSXIgnored: the names of the properties, by component. */
+ * type JSXIgnored: the names of the properties, by component. A component can also be a
+ * member of the library or of one of its values, such as <Animated.View>. */
 void frontend_jsx_ignored(Frontend *f, const Node *element, const Node *attribute) {
-  Symbol *component =
-      element->b ? NULL
-                 : frontend_resolve(frontend_find(element->scope, element->text, 0));
-  SourceModule *m = component ? f->modules : NULL;
-  while (m && m->scope != component->scope) {
+  const Node *member = element->b && element->b->kind == N_GET ? element->b : NULL;
+  if (element->b && (!member || member->a->kind != N_NAME)) {
+    return;
+  }
+  Symbol *symbol = frontend_resolve(
+      frontend_find(element->scope, member ? member->a->text : element->text, 0));
+  /* A star import is also an object whose fields name the exports. */
+  Node *star = member && symbol && symbol->declaration ? symbol->declaration->b : NULL;
+  for (Node *p = star && star->kind == N_OBJECT ? star->items : NULL; p; p = p->next) {
+    if (p->text && !strcmp(p->text, member->text) && p->a && p->a->kind == N_NAME) {
+      symbol = frontend_resolve(frontend_find(symbol->scope, p->a->text, 0));
+      break;
+    }
+  }
+  SourceModule *m = symbol ? f->modules : NULL;
+  while (m && m->scope != symbol->scope) {
     m = m->next;
   }
-  Symbol *list = m ? jsx_export(m, "JSXIgnored") : NULL;
-  if (!list && m && m->type_exports) {
+  if (!m) {
+    return;
+  }
+  const char *component = member ? member->text : symbol->name;
+  Symbol *list = jsx_export(m, "JSXIgnored");
+  if (!list && m->type_exports) {
     list = frontend_find(m->type_exports, "JSXIgnored", 1);
   }
   if (!list ||
-      !names_text(f, check_property(f, frontend_symbol_type(f, list), component->name),
+      !names_text(f, check_property(f, frontend_symbol_type(f, list), component),
                   attribute->text)) {
     return;
   }
   for (JsxIgnored *known = f->jsx_ignored; known; known = known->next) {
-    if (known->component == component && !strcmp(known->property, attribute->text)) {
+    if (known->module == m && !strcmp(known->component, component) &&
+        !strcmp(known->property, attribute->text)) {
       return;
     }
   }
   JsxIgnored *known = source_alloc(&f->arena, sizeof *known);
-  *known = (JsxIgnored){f->jsx_ignored, component, attribute->text};
+  *known = (JsxIgnored){f->jsx_ignored, m, component, attribute->text};
   f->jsx_ignored = known;
   char message[256];
   snprintf(message, sizeof message, "%s has no effect on %s yet", attribute->text,
-           component->name);
+           component);
   source_warning(attribute->source, attribute->start, message);
 }
 
