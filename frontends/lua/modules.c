@@ -1354,7 +1354,7 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
           text_is(global_field(call->a), "print"))) &&
         arg && !arg->next && arg->kind == LUA_STRING) {
       if (zx_text_utf8_valid((const unsigned char *)arg->text, arg->length)) {
-        m->tree = source_print_line(&m->source, arg->text, arg->length);
+        m->tree = source_print_line(&m->source, stmt->start, arg->text, arg->length);
         return NULL;
       }
     }

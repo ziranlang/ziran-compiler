@@ -305,7 +305,7 @@ struct Node {
 enum { PATTERN_UNKNOWN, PATTERN_INDEX, PATTERN_ITERATE, PATTERN_OWN, PATTERN_OTHER };
 
 Node *source_node(Source *, int, size_t);
-Node *source_print_line(Source *, const char *, size_t);
+Node *source_print_line(Source *, size_t at, const char *, size_t);
 Node *source_parse(Source *, int website);
 int source_enum_number(Node *, double *);
 

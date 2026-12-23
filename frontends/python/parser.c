@@ -4520,6 +4520,7 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   *p->generated = (Source){source->path, NULL, 0, p->arena};
   Tree *body = field(parse_tree(p), "body");
   Tree *view = entry ? view_entry(p, body) : NULL;
+  SourcePosition *positions = p->arena->positions;
   if (entry && !view &&
       (scalar_entry(frontend, p, body) || binding_entry(frontend, p, body))) {
     p->generated->text = p->buffer;
@@ -4527,6 +4528,7 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
     root->neutral_output = 1;
     return root;
   }
+  p->arena->positions = positions;
   p->generated->length = 0;
   p->plain_view = view && plain_view(p, body);
   Source prefix = {0};

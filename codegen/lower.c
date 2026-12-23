@@ -1907,13 +1907,10 @@ static int source_origin(Frontend *frontend, SourceModule *module, size_t *at) {
 /* Lowering visits nested bodies and hoisted declarations out of source order.
    Index each complete block once, then scan at most one partial block per
    function. Keep offsets local to the module, including in import cycles. */
-static uint32_t function_line(Frontend *frontend, SourceModule *module, size_t at) {
+static uint32_t source_line(Frontend *frontend, SourceModule *module, size_t at) {
   enum { STRIDE = 256 };
 
   const Source *src = &module->source;
-  if (!source_origin(frontend, module, &at)) {
-    return 0;
-  }
   if (at > src->length) {
     at = src->length;
   }
@@ -1943,9 +1940,23 @@ static uint32_t function_line(Frontend *frontend, SourceModule *module, size_t a
   return line;
 }
 
+static uint32_t function_line(Frontend *frontend, SourceModule *module, size_t at) {
+  return source_origin(frontend, module, &at) ? source_line(frontend, module, at) : 0;
+}
+
+/* Nodes that the compiler made, or took from another module, keep the line of the code
+   around them. */
 static void code_at(Function *f, const Node *n) {
-  if (n && n->start) {
-    f->code.line = function_line(f->frontend, f->module, n->start);
+  if (!n || !(n->start || n->end)) {
+    return;
+  }
+  if (n->source == &f->module->source) {
+    f->code.line = source_line(f->frontend, f->module, n->start);
+  } else {
+    size_t at = n->start;
+    if (source_origin(f->frontend, f->module, &at) && f->module->anchor_count) {
+      f->code.line = source_line(f->frontend, f->module, at);
+    }
   }
 }
 

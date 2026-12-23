@@ -99,6 +99,15 @@ static void words_push(CWords *w, uint32_t value) {
   w->data[w->count++] = value;
 }
 
+/* Whether MODULE belongs to the program and not to a package it uses. */
+static int own_module(Frontend *f, const SourceModule *module) {
+  const ZxProgram *p = &f->runtime->program;
+  char *id = zx_to_utf8(f->runtime, p->strings[p->modules[module->index].id]);
+  int package = !strncmp(id, "package://", 10);
+  free(id);
+  return !package;
+}
+
 static void words_free(CWords *w) {
   free(w->data);
   w->data = NULL;
@@ -134,6 +143,7 @@ typedef struct {
   uint32_t slots;     /* one static slot plus helpers plus functions */
   uint32_t shared_module;
   int nonlocal_jumps;
+  int own; /* A module of the program, not of a package it uses. */
   CFn *exit_handlers;
 } CModule;
 
@@ -1084,11 +1094,7 @@ static SourceModule *lua_tables(Emit *e) {
   if (!library || library->index >= e->m->module->index) {
     return NULL;
   }
-  ZxProgram *p = &f->runtime->program;
-  char *id = zx_to_utf8(f->runtime, p->strings[p->modules[e->m->module->index].id]);
-  int package = !strncmp(id, "package://", 10);
-  free(id);
-  return package ? NULL : library;
+  return own_module(f, e->m->module) ? library : NULL;
 }
 
 static uint32_t lua_length(Emit *e, uint32_t object, const CWords *args) {
@@ -4009,7 +4015,7 @@ static void normal_termination(Emit *e) {
 }
 
 static void statement(Emit *e, CStmt *stmt) {
-  if (stmt && stmt->line && e->frontend->module_lines) {
+  if (stmt && stmt->line && (e->m->own || e->frontend->module_lines)) {
     e->code.line = (uint32_t)stmt->line;
   }
   switch (stmt ? stmt->kind : CS_EMPTY) {
@@ -5099,6 +5105,7 @@ void c99_lower(C99 *c) {
                 .c = c,
                 .program = p,
                 .zm = zm,
+                .own = own_module(f, m),
                 .static_bytes = c->file_static_bytes};
   CModule *mod = &cm;
   mod->shared_module = (uint32_t)m->index;

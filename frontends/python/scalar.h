@@ -342,6 +342,7 @@ static int scalar_entry(Frontend *f, Python *p, Tree *body) {
       continue;
     }
     Tree *args = field(field(stmt, "value"), "args");
+    mark(p, stmt);
     emit(p, "print(");
     if (!args) {
       emit(p, "''");
@@ -403,8 +404,10 @@ static int binding_entry(Frontend *f, Python *p, Tree *body) {
     return 0;
   }
   p->generated->length = 0;
-  emit(p, "import {%s as $api} from './%s.c'; export function main(){$api.%s(", object,
-       text(body, "module"), method);
+  emit(p, "import {%s as $api} from './%s.c'; export function main(){", object,
+       text(body, "module"));
+  mark(p, stmt);
+  emit(p, "$api.%s(", method);
   Tree *args = field(call, "args");
   for (Tree *arg = args; arg; arg = more(arg)) {
     if (arg != args) {

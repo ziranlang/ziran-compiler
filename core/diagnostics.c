@@ -226,7 +226,7 @@ Node *source_node(Source *s, int kind, size_t start) {
 /* The whole program `import {print} from "ziran"; print(text);`, built
  * directly so every frontend that recognizes a program which only prints
  * literal text produces the same tree without any language's parser. */
-Node *source_print_line(Source *source, const char *text, size_t length) {
+Node *source_print_line(Source *source, size_t at, const char *text, size_t length) {
   Source *s = source_alloc(source->arena, sizeof *s);
   *s = (Source){source->path, "", 0, source->arena};
   Node *root = source_node(s, N_BLOCK, 0);
@@ -237,7 +237,8 @@ Node *source_print_line(Source *source, const char *text, size_t length) {
   binding->a = source_node(s, N_NAME, 0);
   binding->a->text = "print";
   Node *statement = import->next = source_node(s, N_EXPR, 0);
-  Node *call = statement->a = source_node(s, N_CALL, 0);
+  Node *call = statement->a = source_node(source, N_CALL, at);
+  call->end = at + 1;
   call->a = source_node(s, N_NAME, 0);
   call->a->text = "print";
   Node *literal = call->items = source_node(s, N_STRING, 0);

@@ -2541,7 +2541,12 @@ Node *c99_print_program(C99 *c) {
   } else if (strcmp(fn->name, "puts")) {
     return NULL;
   }
-  return source_print_line(&c->module->source, arg->text, length);
+  const Source *source = &c->module->source;
+  size_t at = 0;
+  for (size_t line = 1; line < stmt->line && at < source->length; at++) {
+    line += source->text[at] == '\n';
+  }
+  return source_print_line(&c->module->source, at, arg->text, length);
 }
 
 void c99_parse(C99 *c) {

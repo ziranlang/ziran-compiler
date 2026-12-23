@@ -2974,8 +2974,11 @@ static Node *print_entry(Source *source, Lexer tokens) {
     return NULL;
   }
   lex_next(&tokens);
-  if (!token_take(&tokens, ")") || !token_take(&tokens, "{") ||
-      !token_take(&tokens, "System") || !token_take(&tokens, ".") ||
+  if (!token_take(&tokens, ")") || !token_take(&tokens, "{")) {
+    return NULL;
+  }
+  size_t at = tokens.token.start;
+  if (!token_take(&tokens, "System") || !token_take(&tokens, ".") ||
       !token_take(&tokens, "out") || !token_take(&tokens, ".") ||
       !token_take(&tokens, "println") || !token_take(&tokens, "(")) {
     return NULL;
@@ -2992,7 +2995,7 @@ static Node *print_entry(Source *source, Lexer tokens) {
       tokens.token.kind != TOK_END) {
     return NULL;
   }
-  return source_print_line(source, literal.text, literal.text_length);
+  return source_print_line(source, at, literal.text, literal.text_length);
 }
 
 Node *java_parse(Frontend *frontend, Source *source) {

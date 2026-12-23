@@ -107,10 +107,17 @@ typedef struct {
   uint32_t byte_store;
   const ZxInstruction *line;
   uint32_t line_offset;
-  /* A line from the function's table is pending in the same way. KNOWN is the last one
-     of this straight run. */
+  /* A line from the function's table is pending in the same way. STORED is the one that
+     the frame has on every path to this point, or 0. */
   ZxInstruction listed;
-  uint32_t known;
+  uint32_t stored;
+
+  /* By label: the line that the jumps written so far leave in the frame, and how many
+     are still to come. NULL when others can enter the body as well. */
+  struct LineEdge {
+    uint32_t line, left;
+  } *line_edges;
+
   OperandTable operands;
   OperandTable indices; /* Words that only generated helpers read. */
   int storage_path, loop_path, leaf_path;
@@ -561,15 +568,54 @@ static void emit_line_call(Emitter *e) {
 static void flush_line(Emitter *e) {
   if (e->line) {
     emit_line_call(e);
+    e->stored = e->line->args[0];
     e->line = NULL;
+  }
+}
+
+/* No error and no call comes from these, so nothing asks for their line. */
+static int silent_operation(uint32_t op) {
+  switch (op) {
+  case ZX_OP_UNDEFINED:
+  case ZX_OP_NUMBER:
+  case ZX_OP_BOOLEAN:
+  case ZX_OP_STRING:
+  case ZX_OP_NULL:
+  case ZX_OP_MOVE:
+  case ZX_OP_CLEAR:
+  case ZX_OP_ARGUMENT:
+  case ZX_OP_VARARGS:
+  case ZX_OP_LOCAL_GET:
+  case ZX_OP_LOCAL_SET:
+  case ZX_OP_LOCAL_NEW:
+  case ZX_OP_GLOBAL_GET:
+  case ZX_OP_GLOBAL_SET:
+  case ZX_OP_CAPTURE_GET:
+  case ZX_OP_CAPTURE_SET:
+  case ZX_OP_CELL_LOCAL:
+  case ZX_OP_CELL_CAPTURE:
+  case ZX_OP_CLOSURE:
+  case ZX_OP_ARRAY:
+  case ZX_OP_OBJECT:
+  case ZX_OP_BUILTIN:
+    return 1;
+  default:
+    return 0;
   }
 }
 
 /* Makes the line of the instruction at PC pending when the table has a new one. */
 static void list_line(Emitter *e, uint32_t pc) {
+  if (silent_operation(e->f->code[pc].op)) {
+    if (e->line == &e->listed) {
+      e->line = NULL;
+    }
+    return;
+  }
   uint32_t *line = e->f->code_lines ? e->f->code_lines + pc : NULL;
-  if (line && *line && *line != e->known) {
-    e->known = *line;
+  if (line && *line == e->stored) {
+    e->line = NULL;
+  } else if (line && *line && (!e->line || e->line->args[0] != *line)) {
     e->listed = (ZxInstruction){ZX_OP_LINE, 1, line};
     e->line = &e->listed;
     e->line_offset = UINT32_MAX;
@@ -582,7 +628,52 @@ static void end_line(Emitter *e) {
     flush_line(e);
   }
   e->line = NULL;
-  e->known = 0;
+}
+
+/* Counts the jumps to each label. */
+static struct LineEdge *line_edges(const ZxFunction *f) {
+  struct LineEdge *edges = calloc((size_t)f->length + 1, sizeof *edges);
+  if (!edges) {
+    zx_error("out of memory");
+  }
+  for (uint32_t i = 0; i < f->length; i++) {
+    const ZxInstruction *op = f->code + i;
+    if (op->op == ZX_OP_JUMP) {
+      edges[op->args[0]].left++;
+    } else if (op->op == ZX_OP_BRANCH) {
+      edges[op->args[1]].left++;
+      edges[i + 1].left++;
+    }
+  }
+  for (uint32_t i = 0; i <= f->length; i++) {
+    edges[i].line = UINT32_MAX; /* No jump has been written. */
+  }
+  return edges;
+}
+
+static uint32_t join_lines(uint32_t a, uint32_t b) {
+  return a == UINT32_MAX ? b : a == b ? a : 0;
+}
+
+/* A jump to the label at PC. */
+static void leave_line(Emitter *e, uint32_t pc) {
+  if (e->line_edges) {
+    struct LineEdge *edge = e->line_edges + pc;
+    edge->line = join_lines(edge->line, e->stored);
+    edge->left -= edge->left != 0;
+  }
+}
+
+/* The label at PC. A jump that is still to come can bring any line. */
+static void enter_line(Emitter *e, uint32_t pc, int falls) {
+  uint32_t line = UINT32_MAX;
+  if (e->line_edges && pc && !e->line_edges[pc].left && !(e->resume && e->resume[pc])) {
+    line = e->line_edges[pc].line;
+    if (falls) {
+      line = join_lines(line, e->stored);
+    }
+  }
+  e->stored = line == UINT32_MAX ? 0 : line;
 }
 
 static int bound_path(const NativeCalls *calls, uint32_t id, int loops);
@@ -5183,6 +5274,9 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   }
   const ZxFunction *home = calls && calls->program ? calls->program->functions + id : f;
   RegisterFlow flow = register_flow(f, label, calls, home);
+  if (f->code_lines && !regions) {
+    e.line_edges = line_edges(f);
+  }
   int terminated = 0;
   uint32_t typed_end = 0, region_start = 0, reads = 0;
   uint32_t *called = NULL; /* By call: the builtin left to it, plus one. */
@@ -5201,7 +5295,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       region_start = i;
       region_begin(out, id, i, plan->end[i], label);
       e.line = NULL;
-      e.known = 0;
+      e.stored = 0;
       e.byte_store = 0;
       terminated = 1;
     }
@@ -5227,7 +5321,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       }
       fprintf(out, "L%u:\n", i);
       e.line = NULL;
-      e.known = 0;
+      enter_line(&e, i, !terminated);
       append_label(&e, &appends, i);
       if (flow.entry && flow.entry[i]) {
         for (uint32_t j = 0; j < f->registers; ++j) {
@@ -5245,7 +5339,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       }
     } else if (e.resume && e.resume[i]) {
       fprintf(out, "  br label %%X%u\nX%u:\n", i, i);
-      e.known = 0;
+      e.stored = 0;
       for (uint32_t j = 0; j < f->registers; j++) {
         facts[j].has_i32 = 0;
       }
@@ -5411,6 +5505,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       } else if (needs_poll(&e, a[0], i)) {
         fputs("  call void @zx_ir_poll(ptr %ctx)\n", out);
       }
+      leave_line(&e, a[0]);
       fprintf(out, "  br label %%L%u\n", a[0]);
       terminated = 1;
       break;
@@ -5424,6 +5519,8 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
         end_line(&e);
       }
       e.line = NULL;
+      leave_line(&e, i + 1);
+      leave_line(&e, a[1]);
       fprintf(out, "  br i1 %%cond%u, label %%L%u, label %%L%u\n", i, i + 1, a[1]);
       terminated = 1;
       break;
@@ -5648,6 +5745,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   free(called);
   free(appends.group);
   free(appends.loops);
+  free(e.line_edges);
   if (offsets) {
     offsets[f->length] = (size_t)ftell(out);
   }

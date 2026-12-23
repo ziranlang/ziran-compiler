@@ -2772,6 +2772,15 @@ static int clean_pure(const CleanOp *op) {
 /* No error and no call comes from these, so nothing asks for their line. */
 static int clean_silent(const CleanOp *op) {
   switch (op->op) {
+  case ZX01_INTRINSIC:
+    return op->a[0] == ZX_OP_ARRAY || op->a[0] == ZX_OP_OBJECT ||
+           op->a[0] == ZX_OP_BUILTIN || op->a[0] == ZX_OP_VARARGS;
+  case ZX01_NEW:
+  case ZX01_GET:
+  case ZX01_SET:
+  case ZX01_GLOBAL_SET:
+  case ZX01_CLOSURE:
+  case ZX01_REST:
   case ZX01_JUMP:
   case ZX01_BRANCH:
   case ZX01_SCOPE_EXIT:
