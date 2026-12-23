@@ -17,11 +17,63 @@ static int absorbs_literals(Type *primitive, Type *members) {
   return members->kind == TYPE_LITERAL && members->element->kind == primitive->kind;
 }
 
+/* Whether MEMBERS has the literal VALUE: 2 if as a declared type, 1 if written. */
+static int has_literal(Type *members, Type *value) {
+  if (members->kind == TYPE_UNION) {
+    int a = has_literal(members->element, value),
+        b = a == 2 ? a : has_literal(members->result, value);
+    return a > b ? a : b;
+  }
+  return members->kind == TYPE_LITERAL &&
+                 members->element->kind == value->element->kind &&
+                 members->result == value->result && !strcmp(members->name, value->name)
+             ? 2 - members->written_value
+             : 0;
+}
+
+static Type *union_of(Frontend *f, Type *a, Type *b) {
+  Type *t = frontend_primitive(f, TYPE_UNION);
+  t->element = a;
+  t->result = b;
+  t->written_value = a->written_value | b->written_value;
+  return t;
+}
+
+/* MEMBERS without the written literals that OTHER has too, or only without those that
+ * it has as declared types. */
+static Type *without_written(Frontend *f, Type *members, Type *other, int declared) {
+  if (!members->written_value) {
+    return members;
+  }
+  if (members->kind == TYPE_UNION) {
+    Type *a = without_written(f, members->element, other, declared),
+         *b = without_written(f, members->result, other, declared);
+    return a == members->element && b == members->result ? members
+           : a && b                                      ? union_of(f, a, b)
+           : a                                           ? a
+                                                         : b;
+  }
+  return members->kind == TYPE_LITERAL && has_literal(other, members) > declared
+             ? NULL
+             : members;
+}
+
 Type *frontend_union(Frontend *f, Type *a, Type *b) {
   if (!a || (b && a->kind == TYPE_NEVER)) {
     return b;
   }
   if (!b || b->kind == TYPE_NEVER || a == b) {
+    return a;
+  }
+  /* A declared literal type takes the place of the same literal written here, so
+   * that `kind || "x"` still has the type of `kind` if that includes "x". A literal
+   * written twice is there once. */
+  a = without_written(f, a, b, 1);
+  if (!a) {
+    return b;
+  }
+  b = without_written(f, b, a, 0);
+  if (!b) {
     return a;
   }
   if (a->kind == TYPE_ANY || b->kind == TYPE_ANY) {
@@ -44,10 +96,7 @@ Type *frontend_union(Frontend *f, Type *a, Type *b) {
       !a->syntax && !b->syntax && !a->name && !b->name) {
     return a;
   }
-  Type *t = frontend_primitive(f, TYPE_UNION);
-  t->element = a;
-  t->result = b;
-  return t;
+  return union_of(f, a, b);
 }
 
 /* Values from the left operand which can actually be returned by a logical

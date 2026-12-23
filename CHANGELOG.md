@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- TypeScript keeps declared literal types where `tsc` does: `let mode = settings.mode` stays `"on" | "off"`, while a written `"on"` becomes any string. Properties narrow by comparison, and `useState(PAGE)` holds any number.
+- `new Map` and `new Set` take conditional and missing entries, read-only targets, pairs and functions typed by their context, and generic functions can return them.
+- A function with thousands of `return`s is checked in under a second; before, time doubled with each `if` that returned.
 - A variable that a condition or a write has narrowed chooses the overload and the type arguments of a call with that type: `if (typeof v === "string") f(v)` was refused with TS2769.
 - Python: reading a name without a value raises NameError, and an exception's name ends with its handler.
 - Native code lets go of what a Lua variable held when its block ends or it is set to `nil`; before, the last big table stayed until the function ended.

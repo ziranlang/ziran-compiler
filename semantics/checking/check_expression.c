@@ -426,8 +426,29 @@ static int accepts_array_item(Type *value, Type *array) {
   return check_assignable(value, array->element, 0);
 }
 
+/* What typeof gives. */
+static Type *typeof_names(Frontend *f) {
+  static const char *const names[] = {"string", "number",    "bigint", "boolean",
+                                      "symbol", "undefined", "object", "function"};
+  Type *all = NULL;
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    all = frontend_union(f, all,
+                         frontend_literal(f, &(Node){.text = names[i]}, ZX_STRING));
+  }
+  return all;
+}
+
+/* A cast may leave the set of literals that its operand is declared with. */
+static Type *literal_base(Frontend *f, Type *t) {
+  return t->kind == TYPE_UNION
+             ? check_union(f, literal_base(f, t->element), literal_base(f, t->result))
+         : t->kind == TYPE_LITERAL ? t->element
+                                   : t;
+}
+
 static Type *literal(Check *c, Node *n, int kind) {
-  return frontend_literal(c->frontend, n, kind);
+  return c->const_context ? frontend_literal(c->frontend, n, kind)
+                          : frontend_written_literal(c->frontend, n, kind);
 }
 
 /* After a write, a union target holds one of the alternatives that accept
@@ -486,27 +507,6 @@ static Type *assignment_value(Check *c, Node *rhs, Type *value) {
     return empty;
   }
   return value;
-}
-
-/* Keys have a declared set of possible names. Copying them into a mutable
- * object does not turn them into unrestricted strings. */
-static int declared_keys(const Type *type) {
-  if (type->kind == TYPE_UNION) {
-    return declared_keys(type->element) && declared_keys(type->result);
-  }
-  return type->kind == TYPE_LITERAL && type->syntax &&
-         type->syntax->kind == N_TYPE_KEYOF;
-}
-
-static Type *widen(Type *t) {
-  if (t && declared_keys(t)) {
-    return t;
-  }
-  if (t && t->kind == TYPE_UNION && frontend_kind(t) <= ZX_STRING) {
-    return widen(t->element);
-  }
-  /* A marked enum member widens to its whole enum, not its primitive. */
-  return t && t->kind == TYPE_LITERAL ? (t->result ? t->result : t->element) : t;
 }
 
 static Type *strip_nullish(Frontend *f, Type *t) {
@@ -1438,8 +1438,8 @@ static Type *binding_source(Frontend *f, Scope *scope, Node *target, Node *value
       part = part->a->kind == N_ARRAY ? part->a->items : NULL;
     }
     *tail = source_node(value->source, N_TYPE_NAME, p->start);
-    (*tail)->type =
-        binding_source(f, scope, part ? part->a : NULL, p, widen(p->type), parameter);
+    (*tail)->type = binding_source(f, scope, part ? part->a : NULL, p,
+                                   frontend_widen(f, p->type), parameter);
     tail = &(*tail)->next;
     part = part ? part->next : NULL;
   }
@@ -1450,7 +1450,7 @@ static Type *binding_source(Frontend *f, Scope *scope, Node *target, Node *value
     for (; part && !(part->flags & F_REST); part = part->next) {
       Type *item = frontend_primitive(f, TYPE_ANY);
       if (part->b) {
-        item = widen(frontend_infer(f, scope, part->b));
+        item = frontend_widen(f, frontend_infer(f, scope, part->b));
         item = frontend_union(f, item, frontend_undefined(f));
       } else if (part->kind != N_EMPTY) {
         if (part->a->kind == N_NAME) {
@@ -1761,13 +1761,17 @@ static void pattern(Check *c, Node *n, Type *t, int annotated, Node *source) {
         Type *initial = check_expression(c, b->b, annotated ? present : NULL);
         if (!annotated) {
           /* An inferred binding can take either the present value or its default. */
+          Node *decl =
+              b->a->kind == N_NAME && b->a->symbol ? b->a->symbol->declaration : NULL;
+          int fixed = decl && decl->kind == N_BIND && (decl->flags & F_CONST);
           initial =
-              binding_source(c->frontend, c->scope, b->a, b->b, widen(initial), 0);
+              binding_source(c->frontend, c->scope, b->a, b->b,
+                             fixed ? initial : frontend_widen(c->frontend, initial), 0);
           present = defaulted(c, item, initial);
         } else {
           require_type(b, initial, present ? present : item);
           if (!present) {
-            present = widen(initial);
+            present = frontend_widen(c->frontend, initial);
           }
         }
         item = present;
@@ -1918,7 +1922,7 @@ static void check_class_key(Check *c, Node *key, Node *factory, int nested) {
 /* Override checks use the public method signature. The implicit receiver
  * refers to a different class on each side and method parameters are
  * bivariant, unlike parameters of a function-valued field. */
-static int override_assignable(Symbol *actual, Symbol *expected) {
+static int override_assignable(Frontend *f, Symbol *actual, Symbol *expected) {
   Node *decl = actual->declaration;
   if (!(decl->flags & F_METHOD_NAME) || actual->type->kind != ZX_FUNCTION ||
       expected->type->kind != ZX_FUNCTION || actual->type->next ||
@@ -1928,11 +1932,11 @@ static int override_assignable(Symbol *actual, Symbol *expected) {
   Type from = *actual->type, to = *expected->type;
   from.receiver = to.receiver = NULL;
   if (decl->b && !decl->b->annotation) {
-    from.result = widen(from.result);
+    from.result = frontend_widen(f, from.result);
   }
   if (expected->declaration && expected->declaration->b &&
       !expected->declaration->b->annotation) {
-    to.result = widen(to.result);
+    to.result = frontend_widen(f, to.result);
   }
   if (check_assignable(&from, &to, 0)) {
     return 1;
@@ -1948,7 +1952,7 @@ static int override_assignable(Symbol *actual, Symbol *expected) {
 
 /* Report incompatible overrides on their declarations. A missing member
  * or a private member from another class remains a class-level error. */
-static int check_overrides(Type *instance, Type *base, Node *constructor) {
+static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constructor) {
   int incompatible = 0;
   for (Symbol *expected = base->properties; expected; expected = expected->next) {
     Symbol *actual = instance->properties;
@@ -1989,7 +1993,7 @@ static int check_overrides(Type *instance, Type *base, Node *constructor) {
                         "TS2426: Base class defines an accessor that the derived class "
                         "defines as a method.");
     }
-    if (!override_assignable(actual, expected)) {
+    if (!override_assignable(f, actual, expected)) {
       Node *member = actual->declaration;
       source_diagnostic(member->source,
                         member->name_start ? member->name_start : member->start,
@@ -2172,6 +2176,23 @@ void frontend_implicit_bindings(Node *pattern) {
   }
 }
 
+/* Whether a literal keeps its type where WANTED is expected. A type parameter bound to
+ * strings is inferred from the literal itself. */
+static int expects_literal(Type *wanted) {
+  if (!wanted) {
+    return 0;
+  }
+  if (wanted->kind == TYPE_UNION) {
+    return expects_literal(wanted->element) || expects_literal(wanted->result);
+  }
+  if (wanted->syntax && wanted->syntax->kind == N_TYPE_PARAMETER) {
+    Type *bound = wanted->element;
+    return bound && (frontend_kind(bound) == ZX_STRING ||
+                     frontend_kind(bound) == ZX_NUMBER || expects_literal(bound));
+  }
+  return wanted->kind == TYPE_LITERAL;
+}
+
 static Type *function(Check *c, Node *n, Type *expected) {
   expected = contextual_function(c, expected);
   if ((n->flags & F_CLASS) && !(n->flags & F_CHECKED)) {
@@ -2196,18 +2217,17 @@ static Type *function(Check *c, Node *n, Type *expected) {
   if (n->flags & F_CHECKED) {
     return t;
   }
-  Type *inferred_result = t->result;
   n->flags |= F_CHECKED;
   if ((n->flags & F_CLASS) && n->annotation && n->annotation->kind == N_TYPE_OBJECT) {
     Node *shape = n->annotation;
     if (shape->c && shape->c->type) {
-      check_overrides(t->result, shape->c->type, n);
+      check_overrides(c->frontend, t->result, shape->c->type, n);
     }
     for (Node *implementation = shape->d; implementation;
          implementation = implementation->next) {
       Type *target = frontend_type(c->frontend, n->scope, implementation);
       if (!check_assignable(n->type->result, target, 0) &&
-          !check_overrides(t->result, target, NULL)) {
+          !check_overrides(c->frontend, t->result, target, NULL)) {
         if (check_disjoint_weak_type(n->type->result, target)) {
           source_diagnostic(
               n->source, shape->name_start,
@@ -2258,7 +2278,7 @@ static Type *function(Check *c, Node *n, Type *expected) {
           expected->parameters[i < expected->arity ? i : expected->arity - 1];
       if (p->b) {
         /* Contextual defaults widen literal parameters in the body. */
-        value = t->parameters[i] = widen(value);
+        value = t->parameters[i] = frontend_widen(c->frontend, value);
       }
     } else if (value->kind == TYPE_UNKNOWN && !p->annotation && expected &&
                expected->kind == TYPE_ANY && expected->name &&
@@ -2431,15 +2451,11 @@ static Type *function(Check *c, Node *n, Type *expected) {
   if (child.returns && n->a->kind != N_BLOCK) {
     check_record_exit(&child, child.returns);
   }
-  /* Checking literal expressions retains their values for flow analysis.
-   * An unconstrained function return still uses its inferred primitive;
-   * explicit literal annotations and const assertions stay narrow. */
-  if (!n->annotation && !child.expected_result && inferred_result &&
-      (inferred_result->kind == ZX_NUMBER || inferred_result->kind == ZX_STRING ||
-       inferred_result->kind == ZX_BOOLEAN) &&
-      (t->result->kind == TYPE_LITERAL || t->result->kind == TYPE_UNION) &&
-      frontend_kind(t->result) == inferred_result->kind) {
-    t->result = inferred_result;
+  /* A function that returns one written literal returns any value of its kind, unless a
+   * literal is expected of it. Several literals stay a union of them, as in tsc. */
+  if (!n->annotation && t->result->kind == TYPE_LITERAL &&
+      !expects_literal(child.expected_result)) {
+    t->result = frontend_widen(c->frontend, t->result);
   }
   if (n->flags & F_ASYNC) {
     if (n->annotation && t->result->kind != TYPE_PROMISE) {
@@ -2556,7 +2572,8 @@ static void add_array_element(Check *c, Node *name, Type *element) {
   Node *origin = check_evolving_literal(name);
   Type *prior = origin ? check_known(c, name) : NULL;
   if (prior && prior->kind == ZX_ARRAY && prior->syntax == origin) {
-    Type *items = check_union(c->frontend, prior->element, widen(element));
+    Type *items =
+        check_union(c->frontend, prior->element, frontend_widen(c->frontend, element));
     check_assign(c, name, array_flow(c, origin, items));
   }
 }
@@ -2619,7 +2636,8 @@ static Type *array_call(Check *c, Node *n, Type *receiver, const ArrayMethod *me
     Node *initial = n->items->next;
     require_type(initial, check_expression(c, initial, accumulator), accumulator);
   } else if (kind == ARRAY_REDUCER && count == 2) {
-    accumulator = widen(check_expression(c, n->items->next, NULL));
+    accumulator =
+        frontend_widen(c->frontend, check_expression(c, n->items->next, NULL));
   }
   size_t i = 0;
   for (Node *arg = n->items; arg; arg = arg->next, i++) {
@@ -2923,7 +2941,7 @@ static Type *promise_call(Check *c, Node *n, int id, Type *expected) {
       }
       require_type(arg ? arg : n, value, element);
       if (!element) {
-        element = widen(value);
+        element = frontend_widen(c->frontend, value);
       }
     } else if (!element) {
       element = primitive(c, TYPE_NEVER);
@@ -2956,11 +2974,11 @@ static Type *array_factory(Check *c, Node *n, int id) {
     for (; arg; arg = arg->next) {
       Type *value = check_expression(c, arg, element);
       if (!element) {
-        element = widen(value);
+        element = frontend_widen(c->frontend, value);
       } else if (!annotation &&
                  (value->kind == ZX_NULL || value->kind == ZX_VOID ||
                   element->kind == ZX_NULL || element->kind == ZX_VOID)) {
-        element = check_union(f, element, widen(value));
+        element = check_union(f, element, frontend_widen(c->frontend, value));
       } else if (!invalid && !check_assignable(value, element, 0)) {
         source_diagnostic(
             arg->source, arg->start,
@@ -3006,8 +3024,9 @@ static Type *array_factory(Check *c, Node *n, int id) {
         source_error(arg->next->source, arg->next->start,
                      "TS2345: incompatible Array.from mapper");
       }
-      element =
-          any || (annotation && annotation->next) ? mapper->result : widen(fn->result);
+      element = any || (annotation && annotation->next)
+                    ? mapper->result
+                    : frontend_widen(c->frontend, fn->result);
     }
   }
   Type *result = primitive(c, ZX_ARRAY);
@@ -3130,7 +3149,7 @@ static Type *invocation_context(Check *c, Node *fn, Node *arguments) {
     while (arg) {
       if (!p->annotation && !p->b) {
         Type *actual = frontend_infer(c->frontend, c->scope, arg);
-        value = check_union(c->frontend, value, widen(actual));
+        value = check_union(c->frontend, value, frontend_widen(c->frontend, actual));
       }
       arg = arg->next;
       if (!rest) {
@@ -3305,7 +3324,7 @@ static int call_with_spread(Check *c, Node *n, Type *context, Type **result) {
         item = tuple->type;
         break;
       }
-      *tail = typed_argument(a, widen(tuple->type));
+      *tail = typed_argument(a, frontend_widen(c->frontend, tuple->type));
       tail = &(*tail)->next;
       position++;
     }
@@ -3381,7 +3400,7 @@ static Type *call(Check *c, Node *n, Type *context) {
     if (n->items->next) {
       check_expression(c, n->items->next, NULL);
     }
-    return wanted ? wanted : widen(source);
+    return wanted ? wanted : frontend_widen(c->frontend, source);
   }
   int id = frontend_builtin(n->a);
   if ((id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
@@ -3410,7 +3429,7 @@ static Type *call(Check *c, Node *n, Type *context) {
     if (!element) {
       source_error(n->source, n->start, "TS2345: expected an iterator or iterable");
     }
-    return frontend_iterator(c->frontend, widen(element));
+    return frontend_iterator(c->frontend, frontend_widen(c->frontend, element));
   }
   if (id == ZX_BUILTIN_ARRAY_FROM || id == ZX_BUILTIN_ARRAY_OF ||
       id == ZX_BUILTIN_ARRAY || id == FRONTEND_ARRAY_FROM_ASYNC) {
@@ -3784,7 +3803,7 @@ static Type *call(Check *c, Node *n, Type *context) {
       Type *hint = expected;
       if (id == FRONTEND_FROM_ENTRIES) {
         Type *item = context && context->kind == ZX_OBJECT ? context->element : NULL;
-        hint = entry_context(c, a, NULL, item);
+        hint = a->kind == N_CALL ? entry_context(c, a, 1, NULL, item) : NULL;
       }
       Type *value =
           index == 1 && (n->flags & F_LITERAL_DESCRIPTOR) && (n->flags & F_METHOD_NAME)
@@ -3865,7 +3884,7 @@ static Type *call(Check *c, Node *n, Type *context) {
     }
     if (id == ZX_BUILTIN_SIGNAL && !n->a->annotation) {
       for (Symbol *p = value->properties; p; p = p->next) {
-        p->type = widen(p->type);
+        p->type = frontend_widen(c->frontend, p->type);
       }
     }
     if (id == ZX_BUILTIN_SIGNAL && n->a->annotation) {
@@ -3946,7 +3965,7 @@ static Type *call(Check *c, Node *n, Type *context) {
         Type *fn = primitive(c, ZX_FUNCTION);
         fn->arity = fn->required = 1;
         fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
-        fn->parameters[0] = widen(item);
+        fn->parameters[0] = frontend_widen(c->frontend, item);
         fn->result = signature->parameters[1]->result;
         Node *cleanup = n->items->next;
         require_type(cleanup, check_expression(c, cleanup, fn), fn);
@@ -3959,7 +3978,8 @@ static Type *call(Check *c, Node *n, Type *context) {
     if (receiver->name && !strcmp(receiver->name, "ArrayIterator") &&
         !strcmp(method, "reduce") && n->items && n->items->next &&
         !n->items->next->next) {
-      Type *accumulator = widen(check_expression(c, n->items->next, NULL));
+      Type *accumulator =
+          frontend_widen(c->frontend, check_expression(c, n->items->next, NULL));
       Type *callback = primitive(c, ZX_FUNCTION);
       callback->arity = callback->required = 3;
       callback->parameters = source_alloc(&f->arena, 3 * sizeof *callback->parameters);
@@ -3986,7 +4006,7 @@ static Type *call(Check *c, Node *n, Type *context) {
         }
         item = element;
       }
-      return frontend_iterator(f, widen(item));
+      return frontend_iterator(f, frontend_widen(c->frontend, item));
     }
     if ((kind == ZX_ARRAY || (kind == ZX_STRING && frontend_string_method(method)) ||
          (kind == ZX_NUMBER && !strcmp(method, "toLocaleString"))) &&
@@ -5292,7 +5312,7 @@ static Symbol *function_member(Check *c, Type *object, const char *name) {
     }
     if (!field) {
       Type *value = frontend_infer(c->frontend, m->target->scope, m->value);
-      type = check_union(c->frontend, type, widen(value));
+      type = check_union(c->frontend, type, frontend_widen(c->frontend, value));
       declaration = m->target;
     }
   }
@@ -5545,7 +5565,8 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           continue;
         }
         require_type(item, item_element, element);
-        inferred = check_union(c->frontend, inferred, widen(item_element));
+        inferred = check_union(c->frontend, inferred,
+                               frontend_widen(c->frontend, item_element));
         position = tuple = NULL;
         continue;
       }
@@ -5584,15 +5605,17 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         /* An invalid member already has its own diagnostic. Preserve the
          * position for length checking without cascading to the whole tuple. */
         invalid_position |= invalid && !rest;
-        (*tail)->type = invalid && invalid_position              ? target
-                        : target && target->kind == TYPE_UNKNOWN ? widen(value)
-                                                                 : value;
+        (*tail)->type = invalid && invalid_position ? target
+                        : target && target->kind == TYPE_UNKNOWN
+                            ? frontend_widen(c->frontend, value)
+                            : value;
         tail = &(*tail)->next;
         position = position ? position->next : NULL;
       }
-      inferred =
-          check_union(c->frontend, inferred,
-                      c->const_context || const_assertion(item) ? value : widen(value));
+      inferred = check_union(c->frontend, inferred,
+                             c->const_context || const_assertion(item)
+                                 ? value
+                                 : frontend_widen(c->frontend, value));
     }
     if (tuple) {
       t = spread_context ? spread_result(c, n, tuple, expected)
@@ -5703,7 +5726,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
             }
           }
           Type *target = context ? check_index(c->frontend, context, key) : NULL;
-          Type *value = widen(check_expression(c, p->a, target));
+          Type *value = frontend_widen(c->frontend, check_expression(c, p->a, target));
           if (name) {
             if (literal) {
               if (!context_only && !excess && excess_field(context, target)) {
@@ -5765,8 +5788,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       }
       Symbol *prop = source_alloc(&c->frontend->arena, sizeof *prop);
       prop->name = p->text;
-      prop->type =
-          target || c->const_context || const_assertion(p->a) ? value : widen(value);
+      prop->type = target || c->const_context || const_assertion(p->a)
+                       ? value
+                       : frontend_widen(c->frontend, value);
       check_object_property(c, t, prop);
     }
     /* A later spread can replace an explicit field. Validate only the
@@ -5889,6 +5913,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     check_function_member_read(c, n, object);
     t = property(c, n, object, n->text);
+    if (!c->const_context) {
+      t = frontend_member_value(c->frontend, object, t);
+    }
     break;
   }
   case N_INDEX: {
@@ -5965,7 +5992,8 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         }
       }
       if (index->kind != N_NUMBER && !numeric_loop_key(index) &&
-          !check_assignable(widen(key), primitive(c, ZX_NUMBER), 0)) {
+          !check_assignable(frontend_widen(c->frontend, key), primitive(c, ZX_NUMBER),
+                            0)) {
         if (!frontend_property_key(key)) {
           source_diagnostic(n->source, n->b->start,
                             "TS2538: This type cannot be used as an index type.");
@@ -6178,7 +6206,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       t = value;
     } else {
       if (!assertion && (n->flags & F_ASSERTS) && target->kind != TYPE_NEVER &&
-          !operands_overlap(widen(value), target, 1, NULL)) {
+          !operands_overlap(literal_base(c->frontend, value), target, 1, NULL)) {
         source_diagnostic(n->source, n->start,
                           "TS2352: Conversion may be a mistake because the types do "
                           "not sufficiently overlap.");
@@ -6249,7 +6277,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         if (member && member->declaration->kind == N_GET) {
           Type *value = check_expression(c, n->b, NULL);
           n->a->type = member->type;
-          check_assign(c, n->a, widen(value));
+          check_assign(c, n->a, frontend_widen(c->frontend, value));
           t = value;
           break;
         }
@@ -6258,7 +6286,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           Type *value = check_expression(c, n->b, NULL);
           Symbol *field = source_alloc(&c->frontend->arena, sizeof *field);
           field->name = n->a->text;
-          field->type = widen(value);
+          field->type = frontend_widen(c->frontend, value);
           field->next = object->properties;
           object->properties = field;
           n->a->type = field->type;
@@ -6691,7 +6719,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     } else if (!strcmp(n->text, "void")) {
       t = frontend_undefined(c->frontend);
     } else if (!strcmp(n->text, "typeof")) {
-      t = primitive(c, ZX_STRING);
+      t = typeof_names(c->frontend);
     } else if (!present_operand(c, operand, at, value)) {
       t = primitive(c, ZX_NUMBER);
     } else if (value->kind == TYPE_SYMBOL) {
@@ -6720,7 +6748,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       /* The parser's own operators take any operand. */
       t = primitive(c, TYPE_ANY);
     } else {
-      require_type(n->a, widen(value), primitive(c, ZX_NUMBER));
+      require_type(n->a, frontend_widen(c->frontend, value), primitive(c, ZX_NUMBER));
       t = primitive(c, ZX_NUMBER);
     }
     break;
@@ -7329,7 +7357,7 @@ void check_binding(Check *c, Node *n) {
     if (s->declaration->kind == N_TRY) {
       Symbol *outer = frontend_find(s->scope->parent, s->name, 0);
       if (outer && outer->declaration == n) {
-        outer->type = declared ? declared : widen(value);
+        outer->type = declared ? declared : frontend_widen(c->frontend, value);
       }
       return;
     }
@@ -7345,7 +7373,7 @@ void check_binding(Check *c, Node *n) {
         return;
       }
       Type *previous = frontend_symbol_type(c->frontend, s);
-      Type *next = declared ? declared : widen(value);
+      Type *next = declared ? declared : frontend_widen(c->frontend, value);
       check_redeclaration(c, n, previous, next);
       if (n->b) {
         /* Even an invalid redeclaration executes its initializer. Retain
@@ -7366,8 +7394,9 @@ void check_binding(Check *c, Node *n) {
   // A const binding keeps its initializer's literal alternatives. Widen only
   // mutable bindings, whose later writes need the primitive type.
   if (!declared) {
-    value = binding_source(c->frontend, c->scope, n->a, n->b,
-                           (n->flags & F_CONST) ? value : widen(value), 0);
+    value = binding_source(
+        c->frontend, c->scope, n->a, n->b,
+        (n->flags & F_CONST) ? value : frontend_widen(c->frontend, value), 0);
   }
   pattern(c, n->a, declared ? declared : value, declared != NULL,
           declared ? NULL : n->b);

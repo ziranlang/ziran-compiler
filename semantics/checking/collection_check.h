@@ -1,8 +1,14 @@
-// Give iterable-producing calls such as array.map separate key and value
-// positions. Unspecified positions are inferred from the checked callback.
-static Type *entry_context(Check *c, Node *arg, Type *key, Type *value) {
-  if (arg->kind != N_CALL) {
+/* What is expected of the argument of a collection: entries with the types KEY and
+ * VALUE, as far as they are known. A pair or function written there takes its type from
+ * them, and a call such as array.map gives separate positions. */
+static Type *entry_context(Check *c, Node *arg, int map, Type *key, Type *value) {
+  if (map ? !key && !value && arg->kind == N_ARRAY : !key) {
     return NULL;
+  }
+  Type *entries = primitive(c, ZX_ARRAY);
+  if (!map) {
+    entries->element = key;
+    return entries;
   }
   Node *pair = source_node(arg->source, N_TYPE_TUPLE, arg->start);
   pair->flags |= F_READONLY;
@@ -10,9 +16,35 @@ static Type *entry_context(Check *c, Node *arg, Type *key, Type *value) {
   pair->items->type = key ? key : primitive(c, TYPE_UNKNOWN);
   pair->items->next = source_node(arg->source, N_TYPE_NAME, arg->start);
   pair->items->next->type = value ? value : primitive(c, TYPE_UNKNOWN);
-  Type *entries = primitive(c, ZX_ARRAY);
   entries->element = frontend_type(c->frontend, c->scope, pair);
   return entries;
+}
+
+typedef struct {
+  Check *c;
+  int map;
+  Type *key, *value;   /* The types that are given, or NULL. */
+  Type *keys, *values; /* Those of the entries. */
+} CheckedEntries;
+
+static void check_entry(void *state, Node *at, Type *key, Type *value) {
+  CheckedEntries *e = state;
+  Frontend *f = e->c->frontend;
+  if (!key || !value) {
+    source_error(at->source, at->start,
+                 e->map ? "TS2769: expected a key-value pair"
+                        : "TS2769: expected an iterable");
+  }
+  require_type(at, key, e->key);
+  if (!e->key) {
+    e->keys = check_union(f, e->keys, frontend_widen(f, key));
+  }
+  if (e->map) {
+    require_type(at, value, e->value);
+    if (!e->value) {
+      e->values = check_union(f, e->values, frontend_widen(f, value));
+    }
+  }
 }
 
 static Type *collection_call(Check *c, Node *n, int id, Type *context) {
@@ -41,8 +73,8 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
                     : NULL;
   if (!annotation && !group && context) {
     Type *target = check_without(f, check_without(f, context, ZX_VOID), ZX_NULL);
-    if (target && target->collection_arguments && target->name &&
-        !strcmp(target->name, n->a->text)) {
+    const char *name = target && target->collection_arguments ? target->name : "";
+    if (!strcmp(strncmp(name, "Readonly", 8) ? name : name + 8, n->a->text)) {
       key = target->collection_arguments[0];
       value = target->collection_arguments[1];
     }
@@ -71,7 +103,8 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
       record->element = check_union(f, bucket, frontend_undefined(f));
       return record;
     }
-    return frontend_collection(f, "Map", key ? key : widen(select->result), bucket);
+    return frontend_collection(f, "Map", key ? key : frontend_widen(f, select->result),
+                               bucket);
   }
   if (registry) {
     Type *callback = primitive(c, ZX_FUNCTION);
@@ -86,64 +119,16 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
     if (!key) {
       key = target;
     }
-  } else if (!arg || arg->kind == N_NULL) {
+  } else if (!arg || arg->kind == N_NULL || arg->kind == N_UNDEFINED) {
     /* Without entries and types, a collection takes and gives anything. */
     key = key || weak ? key : primitive(c, TYPE_ANY);
     value = value ? value : primitive(c, TYPE_ANY);
   } else {
-    Type *context = map ? entry_context(c, arg, key, value) : NULL;
-    Type *source = check_expression(c, arg, context);
-    Type *item = frontend_from_element(f, source);
-    if (!item) {
-      source_error(arg->source, arg->start, "TS2769: expected an iterable");
-    }
-    if (map && arg->kind == N_ARRAY) {
-      Type *keys = NULL, *values = NULL;
-      for (Node *pair = arg->items; pair; pair = pair->next) {
-        int written = pair->kind == N_ARRAY && argument_count(pair->items) == 2 &&
-                      !((pair->items->flags | pair->items->next->flags) & F_SPREAD);
-        Type *whole = pair->flags & F_SPREAD
-                          ? frontend_iteration_element(f, pair->a->type)
-                          : pair->type;
-        Type *k = written ? pair->items->type : frontend_index_type(f, whole, 0);
-        Type *v = written ? pair->items->next->type : frontend_index_type(f, whole, 1);
-        if (!k || !v || (pair->kind == N_ARRAY && !written)) {
-          source_error(pair->source, pair->start, "TS2769: expected a key-value pair");
-        }
-        k = widen(k);
-        v = widen(v);
-        require_type(pair, k, key);
-        require_type(pair, v, value);
-        keys = check_union(f, keys, k);
-        values = check_union(f, values, v);
-      }
-      if (!key) {
-        key = keys;
-      }
-      if (!value) {
-        value = values;
-      }
-    } else if (map) {
-      int any = item->kind == TYPE_ANY;
-      Type *k = any ? item : frontend_index_type(f, item, 0);
-      Type *v = any ? item : frontend_index_type(f, item, 1);
-      if (!k || !v) {
-        source_error(arg->source, arg->start, "TS2769: expected key-value pairs");
-      }
-      require_type(arg, k, key);
-      require_type(arg, v, value);
-      if (!key) {
-        key = k;
-      }
-      if (!value) {
-        value = v;
-      }
-    } else {
-      require_type(arg, item, key);
-      if (!key) {
-        key = item;
-      }
-    }
+    check_expression(c, arg, entry_context(c, arg, map, key, value));
+    CheckedEntries entries = {.c = c, .map = map, .key = key, .value = value};
+    frontend_entries(f, c->scope, arg, map, check_entry, &entries);
+    key = key ? key : entries.keys;
+    value = value ? value : entries.values;
   }
   if ((ref || weak) && key) {
     require_type(

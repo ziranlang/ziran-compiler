@@ -131,6 +131,15 @@ static void narrow_tag(Check *c, Node *value, Type *literal, int equal) {
     selected = frontend_primitive(c->frontend, TYPE_NEVER);
   }
   check_remember(c, object, selected);
+  if (name && literal && selected) {
+    /* What the property itself can still be. Another function can write to it at any
+     * time, so this only chooses between values of one kind. */
+    Type *field = check_known(c, value);
+    field = field ? field : check_property(c->frontend, selected, name);
+    if (field && field->kind == TYPE_UNION && frontend_kind(field) != TYPE_UNKNOWN) {
+      check_remember(c, value, select_tag(c->frontend, field, NULL, literal, equal));
+    }
+  }
   if (selected && !name && equal && literal && literal->kind != ZX_VOID) {
     c->flow->assigned = 1;
   }

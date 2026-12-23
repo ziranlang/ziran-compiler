@@ -153,6 +153,15 @@ Type *frontend_call_signatures(Frontend *, Node *, Type *);
 Type *frontend_explicit_candidate(Frontend *, Scope *, Node *, Type *);
 Type *frontend_instantiate_call(Frontend *, Scope *, Node *, Type *, Type *);
 Type *frontend_literal(Frontend *, Node *, int);
+/* The same for a literal in an expression, which a changeable place widens. */
+Type *frontend_written_literal(Frontend *, Node *, int);
+/* What a place that can change holds after a value of this type: `let a = "x"` is any
+ * string. A literal type from an annotation or `as const` stays as it is. */
+Type *frontend_widen(Frontend *, Type *);
+/* MEMBER of OBJECT as an expression reads it: a member of an enum is a literal too. */
+Type *frontend_member_value(Frontend *, Type *object, Type *member);
+/* The type without the marks that let its literals widen. */
+Type *frontend_kept(Frontend *, Type *);
 char *frontend_map_string(const char *mapping, const char *text);
 int frontend_declared_method(Frontend *, Scope *, Type *, const char *);
 int frontend_has_instance_method(Type *);
@@ -168,6 +177,11 @@ Type *frontend_undefined(Frontend *);
 Type *frontend_promise(Frontend *, Type *element);
 Type *frontend_awaited(Frontend *, Type *value);
 Type *frontend_collection(Frontend *, const char *, Type *, Type *);
+/* What a collection made from an argument reads: PART gets each written pair or other
+ * source with the types of its keys and values, which are NULL if it has none. */
+typedef void EntryPart(void *, Node *at, Type *key, Type *value);
+void frontend_entries(Frontend *, Scope *, Node *argument, int map, EntryPart *,
+                      void *);
 Type *frontend_promise_executor(Frontend *, Type *);
 Type *frontend_resolvers(Frontend *, Type *);
 Type *frontend_symbol_type(Frontend *, Symbol *);

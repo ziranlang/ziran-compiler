@@ -818,7 +818,7 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
                        : entry->a->kind == N_BOOL   ? ZX_BOOLEAN
                                                     : 0;
             if (kind) {
-              actual = frontend_literal(f, entry->a, kind);
+              actual = frontend_written_literal(f, entry->a, kind);
             } else if (entry->a->kind == N_NAME && entry->a->type) {
               actual = entry->a->type;
             }
@@ -1136,6 +1136,15 @@ static Type *substitute_result(Frontend *f, Scope *local, Type *result, unsigned
     Type *read = frontend_indexed(f, object, key);
     return read ? read : result;
   }
+  if (result->collection_arguments) {
+    Type *key = result->collection_arguments[0],
+         *value = result->collection_arguments[1];
+    Type *new_key = substitute_result(f, local, key, depth + 1, bindings),
+         *new_value = substitute_result(f, local, value, depth + 1, bindings);
+    return new_key == key && new_value == value
+               ? result
+               : frontend_collection(f, result->name, new_key, new_value);
+  }
   if (result->kind != ZX_FUNCTION && !(result->kind == ZX_OBJECT && !result->name) &&
       result->kind != TYPE_UNION && result->kind != ZX_ARRAY &&
       result->kind != TYPE_PROMISE) {
@@ -1362,13 +1371,13 @@ static int overload_accepts(Frontend *f, Scope *scope, Node *call, Type *signatu
     int kind = 0;
     switch (arg->kind) {
     case N_STRING:
-      value = frontend_literal(f, arg, ZX_STRING);
+      value = frontend_written_literal(f, arg, ZX_STRING);
       break;
     case N_NUMBER:
-      value = frontend_literal(f, arg, ZX_NUMBER);
+      value = frontend_written_literal(f, arg, ZX_NUMBER);
       break;
     case N_BOOL:
-      value = frontend_literal(f, arg, ZX_BOOLEAN);
+      value = frontend_written_literal(f, arg, ZX_BOOLEAN);
       break;
     case N_BIGINT:
     case N_NULL:
@@ -1495,27 +1504,34 @@ static int direct_rest_parameter(Node *pattern, const char *name) {
          !strcmp(pattern->text, name);
 }
 
-/* Repeated direct occurrences contribute together, e.g. (x: T, y: T)
+/* The literal type of an argument that is a literal, or NULL. */
+static Type *argument_literal(Frontend *f, Node *arg) {
+  int kind = arg->kind == N_STRING   ? ZX_STRING
+             : arg->kind == N_NUMBER ? ZX_NUMBER
+             : arg->kind == N_BOOL   ? ZX_BOOLEAN
+                                     : 0;
+  return kind ? frontend_written_literal(f, arg, kind) : NULL;
+}
+
+/* Repeated direct occurrences contribute together, e.g. (x: T, y: T) or (...x: T[])
  * infers 1 | 2 for (1, 2) when T extends number. */
 static Type *literal_candidates(Frontend *f, Scope *scope, Node *formal, Node *arg,
                                 Node *param, Type *inferred) {
   Type *values = NULL;
-  for (; formal && arg; formal = formal->next, arg = arg->next) {
+  for (Node *next; formal && arg; formal = next, arg = arg->next) {
     Node *pattern = formal->annotation;
-    if (!pattern || pattern->kind != N_TYPE_NAME || pattern->items ||
-        strcmp(pattern->text, param->text) || (arg->flags & F_SPREAD)) {
+    int rest = (formal->flags & F_REST) && pattern && pattern->kind == N_TYPE_ARRAY;
+    next = rest ? formal : formal->next;
+    if (!bare_parameter(rest ? pattern->a : pattern, param->text) ||
+        (arg->flags & F_SPREAD)) {
       continue;
     }
     Type *value = frontend_infer(f, scope, arg);
     if (!values && value != inferred) {
       return inferred;
     }
-    if (arg->kind == N_STRING || arg->kind == N_NUMBER || arg->kind == N_BOOL) {
-      value = frontend_literal(f, arg,
-                               arg->kind == N_STRING   ? ZX_STRING
-                               : arg->kind == N_NUMBER ? ZX_NUMBER
-                                                       : ZX_BOOLEAN);
-    }
+    Type *literal = argument_literal(f, arg);
+    value = literal ? literal : value;
     /* Different primitive families have no common literal base. Leave
      * the incompatible argument for the normal call-site diagnostic. */
     if (values && frontend_kind(values) != frontend_kind(value)) {
@@ -1560,8 +1576,8 @@ static Type *infer_key_record(Frontend *f, Scope *scope, Node *formal, Node *arg
         strcmp(key->a->text, param->text) || (arg->flags & F_SPREAD)) {
       continue;
     }
-    Type *actual = arg->kind == N_STRING   ? frontend_literal(f, arg, ZX_STRING)
-                   : arg->kind == N_NUMBER ? frontend_literal(f, arg, ZX_NUMBER)
+    Type *actual = arg->kind == N_STRING   ? frontend_written_literal(f, arg, ZX_STRING)
+                   : arg->kind == N_NUMBER ? frontend_written_literal(f, arg, ZX_NUMBER)
                                            : frontend_infer(f, scope, arg);
     if (!actual || !frontend_property_key(actual)) {
       continue;
@@ -1803,13 +1819,9 @@ static Type *argument_tuple(Frontend *f, Scope *scope, Node *origin, Node *items
     if (item->flags & F_SPREAD) {
       return NULL;
     }
-    int kind = item->kind == N_STRING   ? ZX_STRING
-               : item->kind == N_NUMBER ? ZX_NUMBER
-               : item->kind == N_BOOL   ? ZX_BOOLEAN
-                                        : 0;
+    Type *literal = argument_literal(f, item);
     *tail = source_node(origin->source, N_TYPE_NAME, item->start);
-    (*tail)->type =
-        kind ? frontend_literal(f, item, kind) : frontend_infer(f, scope, item);
+    (*tail)->type = literal ? literal : frontend_infer(f, scope, item);
     tail = &(*tail)->next;
   }
   return frontend_type(f, scope, tuple);
@@ -1865,7 +1877,7 @@ static Type *infer_const_argument(Frontend *f, Scope *scope, Node *formal, Node 
     tuple->readonly_array = 1;
     tuple->syntax->flags |= F_READONLY;
   }
-  return infer_argument(f, scope, pattern, param->text, tuple);
+  return frontend_kept(f, infer_argument(f, scope, pattern, param->text, tuple));
 }
 
 /* A fresh object argument retains literal discriminants for branch selection.
@@ -1902,6 +1914,7 @@ static void complete_literal(Frontend *f, Type *object, Type *other) {
 static Type *direct_candidates(Frontend *f, Scope *scope, Node *formal, Node *arg,
                                Node *param, Type *first) {
   Type *value = NULL, *nullish = NULL, *objects = NULL;
+  Type *written = NULL; /* All literals so far, while VALUE comes from them only. */
   Type keys = {0};
   for (; formal && arg; formal = formal->next, arg = arg->next) {
     Node *pattern = formal->annotation;
@@ -1913,6 +1926,15 @@ static Type *direct_candidates(Frontend *f, Scope *scope, Node *formal, Node *ar
     if (item->kind == TYPE_ANY) {
       return item;
     }
+    Type *literal = argument_literal(f, arg);
+    if (literal && value && !written && check_assignable(literal, value, 0)) {
+      continue;
+    }
+    if (written && !literal && check_assignable(written, item, 0)) {
+      value = NULL; /* A declared type that has them all. */
+    }
+    written =
+        literal && (written || !value) ? frontend_union(f, written, literal) : NULL;
     if (item->kind == ZX_NULL || item->kind == ZX_VOID) {
       nullish = check_union(f, nullish, item);
     } else if (arg->kind == N_OBJECT && item->kind == ZX_OBJECT) {
@@ -2232,6 +2254,19 @@ static Type *inferred_bound(Frontend *f, Scope *local, Node *param) {
   return frontend_type(f, local, copy_type_syntax(f, bound));
 }
 
+/* Whether a call gives a value of type PARAM itself, or a union with it. */
+static int returns_parameter(const Node *annotation, const Type *result,
+                             const char *param) {
+  if (!annotation) {
+    return result && result->syntax && result->syntax->kind == N_TYPE_PARAMETER &&
+           !strcmp(result->syntax->text, param);
+  }
+  return annotation->kind == N_TYPE_UNION
+             ? returns_parameter(annotation->a, result, param) ||
+                   returns_parameter(annotation->b, result, param)
+             : bare_parameter(annotation, param);
+}
+
 static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *fn,
                                    Type *context, Type *failure_result,
                                    ArgumentCheck mode) {
@@ -2388,6 +2423,14 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
       if (!value) {
         value = infer_key_record(f, scope, first, call->items, param);
       }
+      if (value && (param->flags & F_CONST)) {
+        value = frontend_kept(
+            f, literal_candidates(f, scope, first, call->items, param, value));
+      } else if (!param->annotation &&
+                 !returns_parameter(decl->annotation, fn->result, param->text)) {
+        /* state(START) keeps any number, although START is one. */
+        value = frontend_widen(f, value);
+      }
     }
     /* With no inference candidates an unconstrained parameter is unknown.
      * Explicit lists still require the full set of non-defaulted arguments. */
@@ -2413,7 +2456,10 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
         if (primitive_constraint(bound, 0)) {
           Node *first = fn->receiver ? decl->items->next : decl->items;
           binding->type =
-              literal_candidates(f, scope, first, call->items, param, binding->type);
+              frontend_kept(f, literal_candidates(f, scope, first, call->items, param,
+                                                  binding->type));
+        } else if (!returns_parameter(decl->annotation, fn->result, param->text)) {
+          binding->type = frontend_widen(f, binding->type);
         }
         if (!satisfies_constraint(binding->type, bound)) {
           binding->type = bound;

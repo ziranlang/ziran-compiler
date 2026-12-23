@@ -307,9 +307,22 @@ static int visible(Check *c, Narrow *v) {
   return fn && !(fn->flags & F_CLASS) && stable_since(c, s, fn->start);
 }
 
+/* Whether T has a literal from a declared type. */
+static int declares_literal(Type *t) {
+  return t && (t->kind == TYPE_UNION
+                   ? declares_literal(t->element) || declares_literal(t->result)
+                   : t->kind == TYPE_LITERAL && !t->written_value);
+}
+
 void check_remember(Check *c, Node *n, Type *t) {
   if (!n || !t) {
     return;
+  }
+  /* A place that is declared with literals holds one of those, even right after a
+   * written one was assigned to it or compared with it. */
+  Symbol *s = n->kind == N_NAME ? n->symbol : NULL;
+  if (declares_literal(s ? s->type : n->type)) {
+    t = frontend_kept(c->frontend, t);
   }
   Narrow *value = source_alloc(&c->frontend->arena, sizeof *value);
   *value = (Narrow){n, t, c->flow, check_assigned(c, n), 0, c->execution};

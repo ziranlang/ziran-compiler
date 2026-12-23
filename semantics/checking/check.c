@@ -202,13 +202,22 @@ static void check_generator_return(Frontend *f, Node *fn, Type *value, Type *exp
 
 #include "loop_types.h"
 
+/* A copy of C for a branch or loop body. What that returns is joined afterwards, so it
+ * starts without the results so far, which would be joined with themselves each time.
+ */
+static Check part_of(const Check *c) {
+  Check part = *c;
+  part.result = NULL;
+  return part;
+}
+
 /* One round over the loop N. */
 static int check_loop(Check *c, Node *n, CheckLabel *label, LoopVariable *variables) {
   int terminal = 0;
   switch (n->kind) {
   case N_DO: {
     loop_heads(c, variables);
-    Check body = *c;
+    Check body = part_of(c);
     Narrow *entry = c->flow;
     BreakTarget exits = {.collect = 1, .entry = entry}, repeats = exits;
     body.in_loop++;
@@ -257,7 +266,7 @@ static int check_loop(Check *c, Node *n, CheckLabel *label, LoopVariable *variab
   case N_FOR_IN: {
     loop_heads(c, variables);
     loop_edge(c, variables, 1);
-    Check body = *c;
+    Check body = part_of(c);
     body.in_loop++;
     body.loop_breaks = body.loop_repeats = variables;
     body.break_target = body.continue_target = NULL;
@@ -271,7 +280,7 @@ static int check_loop(Check *c, Node *n, CheckLabel *label, LoopVariable *variab
   }
   case N_WHILE:
   case N_FOR: {
-    Check body = *c;
+    Check body = part_of(c);
     BreakTarget exits = {0};
     body.in_loop++;
     body.loop_breaks = body.loop_repeats = variables;
@@ -467,7 +476,7 @@ int check_statement(Check *c, Node *n) {
   }
   case N_IF: {
     check_statement_condition(c, n, n->a);
-    Check yes = *c, no = *c;
+    Check yes = part_of(c), no = yes;
     if (n->a->kind == N_BOOL) {
       yes.unreachable |= !n->a->number;
       no.unreachable |= !!n->a->number;
@@ -475,7 +484,8 @@ int check_statement(Check *c, Node *n) {
     check_narrow(&yes, n->a, 1);
     check_narrow(&no, n->a, 0);
     int a = check_statement(&yes, n->b), b = n->c ? check_statement(&no, n->c) : 0;
-    c->result = check_union(c->frontend, yes.result, no.result);
+    c->result = check_union(c->frontend, c->result, yes.result);
+    c->result = check_union(c->frontend, c->result, no.result);
     if (a && !b) {
       c->flow = no.flow;
     } else if (b && !a) {
@@ -495,7 +505,7 @@ int check_statement(Check *c, Node *n) {
     Type *subject = switch_type(c, n->a, NULL);
     BreakTarget exits = {.collect = 1, .entry = c->flow};
     int has_default = 0, terminated = 1;
-    Check branch = *c;
+    Check branch = part_of(c);
     branch.scope = n->b->scope;
     branch.break_target = &exits;
     branch.loop_breaks = NULL;
@@ -564,7 +574,7 @@ int check_statement(Check *c, Node *n) {
     terminal = 1;
     break;
   case N_TRY: {
-    Check body = *c, catch_branch = *c, finish = *c;
+    Check body = part_of(c), catch_branch = body, finish = body;
     int caught = check_statement(&body, n->a);
     if (n->b && (n->b->kind == N_OBJECT || n->b->kind == N_ARRAY)) {
       /* The thrown value is unknown before destructuring. An explicit any
@@ -584,7 +594,8 @@ int check_statement(Check *c, Node *n) {
     }
     Narrow *finish_base = finish.flow;
     int finalized = n->d ? check_statement(&finish, n->d) : 0;
-    c->result = check_union(c->frontend, body.result, catch_branch.result);
+    c->result = check_union(c->frontend, c->result, body.result);
+    c->result = check_union(c->frontend, c->result, catch_branch.result);
     c->result = check_union(c->frontend, c->result, finish.result);
     // Finally also runs on exceptional exits, so check it from the entry
     // flow. Its assignments take precedence on every normal exit.

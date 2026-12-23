@@ -109,8 +109,6 @@ int frontend_has_instance_method(Type *t) {
   return 0;
 }
 
-static Type *mutable_type(Frontend *, Node *, Type *);
-
 /* The type of a string, number or boolean literal node. */
 Type *frontend_literal(Frontend *f, Node *n, int kind) {
   Type *t = frontend_primitive(f, TYPE_LITERAL);
@@ -125,6 +123,48 @@ Type *frontend_literal(Frontend *f, Node *n, int kind) {
     t->name = source_text(&f->arena, name, strlen(name));
   }
   return t;
+}
+
+Type *frontend_written_literal(Frontend *f, Node *n, int kind) {
+  Type *t = frontend_literal(f, n, kind);
+  t->written_value = 1;
+  return t;
+}
+
+Type *frontend_widen(Frontend *f, Type *t) {
+  if (!t || !t->written_value) {
+    return t;
+  }
+  if (t->kind == TYPE_UNION) {
+    Type *a = frontend_widen(f, t->element), *b = frontend_widen(f, t->result);
+    return a == t->element && b == t->result ? t : check_union(f, a, b);
+  }
+  return t->result ? t->result : t->element;
+}
+
+Type *frontend_member_value(Frontend *f, Type *object, Type *member) {
+  if (!member || member->kind != TYPE_LITERAL || !member->result || !object->syntax ||
+      !(object->syntax->flags & F_ENUM) || object->syntax->kind != N_TYPE_OBJECT) {
+    return member;
+  }
+  Type *value = frontend_primitive(f, TYPE_LITERAL);
+  *value = *member;
+  value->written_value = 1;
+  return value;
+}
+
+Type *frontend_kept(Frontend *f, Type *t) {
+  if (!t || !t->written_value) {
+    return t;
+  }
+  if (t->kind == TYPE_UNION) {
+    Type *a = frontend_kept(f, t->element), *b = frontend_kept(f, t->result);
+    return a == t->element && b == t->result ? t : check_union(f, a, b);
+  }
+  Type *kept = frontend_primitive(f, TYPE_LITERAL);
+  *kept = *t;
+  kept->written_value = 0;
+  return kept;
 }
 
 static Symbol *property(Frontend *, Type *, const char *, Type *, int);
@@ -3426,9 +3466,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       Type *pt = prop->b && !prop->annotation
                      ? infer_field(f, scope, n, prop, prop->b)
                      : frontend_type(f, annotation_scope, prop->annotation);
-      if ((prop->flags & F_PRIVATE_RECEIVER) && !(prop->flags & F_READONLY) &&
-          pt->kind == TYPE_LITERAL && prop->b && prop->b->kind != N_CAST) {
-        pt = pt->result ? pt->result : pt->element;
+      if (prop->b && !(prop->flags & F_READONLY)) {
+        pt = frontend_widen(f, pt);
       }
       if (!prop->annotation && prop->b && (prop->flags & F_READONLY) &&
           !(prop->flags & F_PARAMETER_PROPERTY)) {
@@ -3437,7 +3476,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                    : prop->b->kind == N_BOOL   ? ZX_BOOLEAN
                                                : -1;
         if (kind >= 0) {
-          pt = frontend_literal(f, prop->b, kind);
+          pt = frontend_written_literal(f, prop->b, kind);
         }
       }
       /* Method bodies are bound to the original class. Specialize the
@@ -4010,9 +4049,7 @@ static Type *binding_parameter(Frontend *f, Scope *scope, Node *pattern) {
     Type *value = b->b   ? frontend_infer(f, scope, b->b)
                   : b->a ? binding_parameter(f, scope, b->a)
                          : frontend_primitive(f, TYPE_ANY);
-    if (b->b && value->kind == TYPE_LITERAL) {
-      value = value->element;
-    }
+    value = frontend_widen(f, value);
     if (array) {
       int rest = !!(b->flags & F_REST);
       int optional = !last_required && b->b;
@@ -4248,7 +4285,7 @@ static Type *function_type(Frontend *f, Node *n) {
     // A parameter initialized from a plain const literal is mutable, just as
     // if the literal appeared here. Preserve explicit types and const assertions.
     if (!p->annotation && p->b) {
-      pt = mutable_type(f, p->b, pt);
+      pt = frontend_widen(f, pt);
     }
     if (p->flags & F_REST) {
       if (((n->flags & F_ARROW) && p->name_start && (p->flags & F_OPTIONAL) && !p->b) ||
@@ -5068,55 +5105,106 @@ int frontend_clone_call(const Node *call) {
          !strcmp(s->name, "structuredClone");
 }
 
-static Type *widened_literal(Frontend *, Type *);
+typedef struct {
+  Frontend *f;
+  Scope *scope;
+  int map;
+  EntryPart *part;
+  void *state;
+} EntryWalk;
+
+/* ARG as it is read by the operator OP when that takes it for its result, or by the
+ * collection itself. A null or undefined source has no entries. */
+static void walk_entries(EntryWalk *w, Node *arg, const char *op) {
+  Frontend *f = w->f;
+  if (arg->kind == N_CONDITIONAL) {
+    walk_entries(w, arg->b, op);
+    walk_entries(w, arg->c, op);
+    return;
+  }
+  if (arg->kind == N_BINARY && (!strcmp(arg->text, "||") || !strcmp(arg->text, "??"))) {
+    walk_entries(w, arg->a, arg->text);
+    walk_entries(w, arg->b, op);
+    return;
+  }
+  Type *source = frontend_infer(f, w->scope, arg);
+  if (op) {
+    source = frontend_logical_left(f, source, op);
+  }
+  source = check_without(f, check_without(f, source, ZX_NULL), ZX_VOID);
+  if (!source) {
+    return;
+  }
+  if (!w->map || arg->kind != N_ARRAY || arg->b) {
+    Type *item = frontend_from_element(f, source);
+    int pair = w->map && item && item->kind != TYPE_ANY;
+    w->part(w->state, arg, pair ? frontend_index_type(f, item, 0) : item,
+            pair ? frontend_index_type(f, item, 1) : item);
+    return;
+  }
+  for (Node *pair = arg->items; pair; pair = pair->next) {
+    Node *first = pair->kind == N_ARRAY ? pair->items : NULL,
+         *second = first ? first->next : NULL;
+    if (second && !second->next && !((first->flags | second->flags) & F_SPREAD)) {
+      w->part(w->state, pair, frontend_infer(f, w->scope, first),
+              frontend_infer(f, w->scope, second));
+      continue;
+    }
+    Type *whole = pair->kind == N_ARRAY ? NULL
+                  : pair->flags & F_SPREAD
+                      ? frontend_from_element(f, frontend_infer(f, w->scope, pair->a))
+                      : frontend_infer(f, w->scope, pair);
+    int any = whole && whole->kind == TYPE_ANY;
+    w->part(w->state, pair, any || !whole ? whole : frontend_index_type(f, whole, 0),
+            any || !whole ? whole : frontend_index_type(f, whole, 1));
+  }
+}
+
+void frontend_entries(Frontend *f, Scope *scope, Node *argument, int map,
+                      EntryPart *part, void *state) {
+  EntryWalk walk = {f, scope, map, part, state};
+  walk_entries(&walk, argument, NULL);
+}
+
+typedef struct {
+  Frontend *f;
+  Type *key, *value;
+  int unknown;
+} InferredEntries;
+
+static void infer_entry(void *state, Node *at, Type *key, Type *value) {
+  InferredEntries *e = state;
+  (void)at;
+  if (!key || !value) {
+    e->unknown = 1;
+    return;
+  }
+  e->key = check_union(e->f, e->key, frontend_widen(e->f, key));
+  e->value = check_union(e->f, e->value, frontend_widen(e->f, value));
+}
 
 /* new Set([1, 2]) and its like outside a checked function, such as in a field
  * without a type: the argument tells the types of the keys and values. */
 static Type *inferred_collection(Frontend *f, int id, Node *arg, Scope *scope) {
   static const char *const names[] = {"Map",     "Set",     "WeakMap",
                                       "WeakSet", "WeakRef", "FinalizationRegistry"};
+  const char *name = names[id - ZX_BUILTIN_MAP];
   int map = id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP;
-  Type *key = NULL, *value = NULL;
-  if (!arg || arg->kind == N_NULL) {
+  if (!arg || arg->kind == N_NULL || arg->kind == N_UNDEFINED) {
     Type *any = frontend_primitive(f, TYPE_ANY);
     return frontend_collection(
-        f, names[id - ZX_BUILTIN_MAP],
-        id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_SET ? any : NULL, any);
+        f, name, id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_SET ? any : NULL, any);
   }
   if ((arg->flags & F_SPREAD) || id == ZX_BUILTIN_FINALIZATION_REGISTRY) {
-    return frontend_collection(f, names[id - ZX_BUILTIN_MAP], NULL, NULL);
+    return frontend_collection(f, name, NULL, NULL);
   }
-  if (map && arg->kind == N_ARRAY) {
-    for (Node *pair = arg->items; pair; pair = pair->next) {
-      Node *first = pair->kind == N_ARRAY ? pair->items : NULL;
-      int written =
-          first && first->next && !((first->flags | first->next->flags) & F_SPREAD);
-      Type *whole = written ? NULL
-                    : pair->flags & F_SPREAD
-                        ? frontend_from_element(f, frontend_infer(f, scope, pair->a))
-                        : frontend_infer(f, scope, pair);
-      Type *k =
-          written ? frontend_infer(f, scope, first) : frontend_index_type(f, whole, 0);
-      Type *v = written ? frontend_infer(f, scope, first->next)
-                        : frontend_index_type(f, whole, 1);
-      if (!k || !v) {
-        key = value = NULL;
-        break;
-      }
-      k = widened_literal(f, k);
-      v = widened_literal(f, v);
-      key = key ? frontend_union(f, key, k) : k;
-      value = value ? frontend_union(f, value, v) : v;
-    }
-  } else {
-    Type *source = frontend_infer(f, scope, arg);
-    Type *item = id == ZX_BUILTIN_WEAK_REF ? source : frontend_from_element(f, source);
-    key = item && map ? frontend_index_type(f, item, 0) : item;
-    value = item && map ? frontend_index_type(f, item, 1) : NULL;
-    key = key ? widened_literal(f, key) : NULL;
-    value = value ? widened_literal(f, value) : NULL;
+  if (id == ZX_BUILTIN_WEAK_REF) {
+    return frontend_collection(f, name, frontend_infer(f, scope, arg), NULL);
   }
-  return frontend_collection(f, names[id - ZX_BUILTIN_MAP], key, value);
+  InferredEntries entries = {.f = f};
+  frontend_entries(f, scope, arg, map, infer_entry, &entries);
+  return frontend_collection(f, name, entries.unknown ? NULL : entries.key,
+                             map && !entries.unknown ? entries.value : NULL);
 }
 
 static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
@@ -6131,38 +6219,6 @@ static Type *infer_receiver(Frontend *f, Scope *scope, Node *link) {
   return t ? t : frontend_primitive(f, TYPE_NEVER);
 }
 
-/* A constant keeps its literal type, but that type is as mutable as the literal it
- * was initialized with. An annotation or a const assertion fixes the type. */
-static int widening_literal(Node *n, int depth) {
-  if (n->kind == N_NUMBER || n->kind == N_STRING || n->kind == N_BOOL) {
-    return 1;
-  }
-  if (depth && n->kind == N_CONDITIONAL) {
-    return widening_literal(n->b, depth - 1) && widening_literal(n->c, depth - 1);
-  }
-  Symbol *source = depth && n->kind == N_NAME ? frontend_resolve(n->symbol) : NULL;
-  Node *binding = source ? source->declaration : NULL;
-  return binding && binding->kind == N_BIND && !binding->annotation && binding->b &&
-         binding->a && binding->a->kind == N_NAME &&
-         widening_literal(binding->b, depth - 1);
-}
-
-static Type *widened_literal(Frontend *f, Type *t) {
-  if (t->kind == TYPE_UNION) {
-    return frontend_union(f, widened_literal(f, t->element),
-                          widened_literal(f, t->result));
-  }
-  return t->kind == TYPE_LITERAL && !t->result ? t->element : t;
-}
-
-/* A property or parameter without its own type can change after initialization. */
-static Type *mutable_type(Frontend *f, Node *value, Type *t) {
-  return (t->kind == TYPE_LITERAL || t->kind == TYPE_UNION) &&
-                 widening_literal(value, 16)
-             ? widened_literal(f, t)
-             : t;
-}
-
 static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
   if (!n) {
     return frontend_primitive(f, ZX_VOID);
@@ -6180,10 +6236,8 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     break;
   case N_EMPTY:
     if (n->flags & F_SPREAD) {
-      t = frontend_iteration_element(f, frontend_infer(f, scope, n->a));
-      if (t && t->kind == TYPE_LITERAL) {
-        t = t->element;
-      }
+      t = frontend_widen(f,
+                         frontend_iteration_element(f, frontend_infer(f, scope, n->a)));
     }
     if (!t) {
       t = frontend_primitive(f, TYPE_UNKNOWN);
@@ -6497,7 +6551,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         Type **slot = key->kind == TYPE_SYMBOL ? &t->symbol_index : &t->element;
         *slot = *slot ? frontend_union(f, *slot, value) : value;
       } else {
-        own_property(f, t, p->text, mutable_type(f, p->a, value), 0);
+        own_property(f, t, p->text, frontend_widen(f, value), 0);
       }
     }
     break;
@@ -6512,7 +6566,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       Type *receiver = infer_receiver(f, scope, n);
       t = frontend_primitive_member(f, scope, receiver, n->text);
       if (!t) {
-        t = get_property(f, receiver, n->text);
+        t = frontend_member_value(f, receiver, get_property(f, receiver, n->text));
       }
     }
     break;
