@@ -508,6 +508,8 @@ typedef struct ScalarLocal {
   LuaVar *var;
   int kind, known;
   double number;
+  int length_known;
+  size_t length;
   struct ScalarLocal *next;
 } ScalarLocal;
 
@@ -521,6 +523,7 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
   }
   int kind = 0;
   node->scalar_known = 0;
+  node->scalar_length_known = 0;
   switch (node->kind) {
   case LUA_NUMBER:
     kind = LUA_SCALAR_NUMBER;
@@ -540,6 +543,8 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
       return 0;
     }
     kind = LUA_SCALAR_STRING;
+    node->scalar_length_known = 1;
+    node->scalar_length = node->length;
     break;
   case LUA_LOCAL:
     if (node->var->captured) {
@@ -550,6 +555,8 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
         kind = local->kind;
         node->scalar_known = local->known;
         node->number = local->number;
+        node->scalar_length_known = local->length_known;
+        node->scalar_length = local->length;
         break;
       }
     }
@@ -558,6 +565,8 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
     kind = scalar_expression(node->a, locals, numbers);
     node->scalar_known = node->a->scalar_known;
     node->number = node->a->number;
+    node->scalar_length_known = node->a->scalar_length_known;
+    node->scalar_length = node->a->scalar_length;
     break;
   case LUA_UNARY:
     if (node->op == ZX_LUA_UNM &&
@@ -567,6 +576,13 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
       node->number = -node->a->number;
     } else if (node->op == ZX_LUA_NOT && scalar_expression(node->a, locals, numbers)) {
       kind = LUA_SCALAR_BOOLEAN;
+    } else if (node->op == ZX_LUA_LEN &&
+               scalar_expression(node->a, locals, numbers) == LUA_SCALAR_STRING &&
+               node->a->scalar_length_known &&
+               (double)node->a->scalar_length <= 9007199254740991.0) {
+      kind = LUA_SCALAR_NUMBER;
+      node->scalar_known = 1;
+      node->number = (double)node->a->scalar_length;
     }
     break;
   case LUA_BINARY: {
@@ -578,6 +594,12 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
       *numbers |= (left == LUA_SCALAR_NUMBER && !lua_scalar_integer(node->a)) ||
                   (right == LUA_SCALAR_NUMBER && !lua_scalar_integer(node->b));
       kind = LUA_SCALAR_STRING;
+      if (left == LUA_SCALAR_STRING && right == LUA_SCALAR_STRING &&
+          node->a->scalar_length_known && node->b->scalar_length_known &&
+          node->a->scalar_length <= SIZE_MAX - node->b->scalar_length) {
+        node->scalar_length_known = 1;
+        node->scalar_length = node->a->scalar_length + node->b->scalar_length;
+      }
     } else if (node->op <= ZX_LUA_DIV && left == LUA_SCALAR_NUMBER &&
                right == LUA_SCALAR_NUMBER) {
       kind = LUA_SCALAR_NUMBER;
@@ -624,6 +646,10 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
           node->a->scalar_known && node->b->scalar_known &&
           !memcmp(&node->a->number, &node->b->number, sizeof node->a->number);
       node->number = node->a->number;
+      node->scalar_length_known = node->a->scalar_length_known &&
+                                  node->b->scalar_length_known &&
+                                  node->a->scalar_length == node->b->scalar_length;
+      node->scalar_length = node->a->scalar_length;
     }
     break;
   }
@@ -705,6 +731,8 @@ static int scalar_output_body(Frontend *f, LuaNode *node, ScalarLocal **state,
                              .kind = kind,
                              .known = node->list->scalar_known,
                              .number = node->list->number,
+                             .length_known = node->list->scalar_length_known,
+                             .length = node->list->scalar_length,
                              .next = locals};
       locals = local;
     } else if (node->kind == LUA_DO) {
@@ -739,6 +767,9 @@ static int scalar_output_body(Frontend *f, LuaNode *node, ScalarLocal **state,
             .known = left->known && right->known &&
                      !memcmp(&left->number, &right->number, sizeof left->number),
             .number = left->number,
+            .length_known = left->length_known && right->length_known &&
+                            left->length == right->length,
+            .length = left->length,
             .next = merged};
         merged = local;
       }

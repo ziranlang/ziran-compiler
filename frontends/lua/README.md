@@ -127,6 +127,8 @@ inside loops use the same analysis. Calls other than the original `print`,
 breaks, jumps, returns and invalid UTF-8 strings exclude this proof.
 These proven roots run directly as module initializers, retaining their local
 debug records without an unused environment capture or a wrapper closure.
+Known string lengths count original Lua bytes, including NUL and multi-byte
+UTF-8, through local assignments, concatenation and agreeing branch results.
 
 Proven loop-variable reads explicitly unbox f64 across debugger-visible storage;
 the one shared optimizer emits ordinary ZX01 add, sub, mul, fdiv and neg.

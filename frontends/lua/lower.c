@@ -1308,6 +1308,10 @@ static uint32_t expression(Emit *e, LuaNode *n) {
       return TEMP(e, UNARY, 1, a);
     }
     if (n->op == ZX_LUA_LEN) {
+      if (((LuaModule *)e->module->lua)->scalar_output && n->scalar_known &&
+          n->scalar_kind == LUA_SCALAR_NUMBER) {
+        return number(e, n->number);
+      }
       return TEMP(e, CALL, entry(e, LUA_LIB_LENGTH), a);
     }
     return TEMP(e, CALL, entry(e, LUA_LIB_UNARY), number(e, (double)n->op), a);

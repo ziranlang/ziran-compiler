@@ -123,6 +123,8 @@ struct LuaNode {
   int kind, op;
   int scalar_kind;  /* Ignored unless the whole private-chunk proof succeeds. */
   int scalar_known; /* number holds the value proven in source order. */
+  int scalar_length_known;
+  size_t scalar_length; /* Lua byte length, independent of neutral text units. */
   size_t start;
   const char *text;
   size_t length;
