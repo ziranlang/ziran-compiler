@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+- Python windows with lists, loops, comprehensions, text fields and `.2f` formats also do without the support code: the list example is 45 KB instead of 221, the text field 53 KB instead of 279.
+- Python functions and generators made in a comprehension share its variables, so all see the last item, as in CPython.
 - Native loops write the fields of a new record straight into it.
 - Small functions passed to `map`, `sort`, `forEach` and the like run without a frame; they may also assign variables around them and compare texts.
 - `null < "text"` no longer ends in a TypeError when the compiler knows that one side is text and the other can be `null`.

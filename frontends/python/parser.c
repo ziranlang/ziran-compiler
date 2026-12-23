@@ -38,8 +38,12 @@ typedef struct FloatConstant {
   struct FloatConstant *next;
 } FloatConstant;
 
+/* What the writer of a plain view has to know about a node. */
+enum { CALLED = 1, TEXTS, LISTS, MEASURED, LISTENS };
+
 typedef struct PlainMark {
   Tree *node;
+  int kind;
   struct PlainMark *next;
 } PlainMark;
 
@@ -1341,6 +1345,8 @@ static void declarations(Python *p, Tree *body) {
 
 static void expr(Python *, Tree *);
 static void block(Python *, Tree *);
+static void plain_tested(Python *p, Tree *parent, Tree *n);
+static void plain_loop_statement(Python *p, Tree *n);
 static int plain_marked(const Python *p, const Tree *n);
 static int plain_expression(Python *p, Tree *n);
 static void define(Python *, Tree *, int);
@@ -1977,6 +1983,16 @@ static void range_loop(Python *p, Tree *args, int n, unsigned id, int parameters
   }
 }
 
+/* Whether something that can run later is made in N. */
+static int makes_functions(Tree *n) {
+  for (; n; n = n->next) {
+    if (is(n, "Lambda") || is(n, "GeneratorExp") || makes_functions(n->child)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
   int generator = !consumer && is(n, "GeneratorExp"), dict = is(n, "DictComp"),
       set = is(n, "SetComp");
@@ -2005,7 +2021,18 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
          : set    ? "$set()"
                   : "[]");
   }
-  ScopePy local = {.parent = p->scope};
+  ScopePy local = {.parent = p->scope}, names = {0};
+  /* Functions made for the items share the variables, so they all see the last item. */
+  int shared = makes_functions(n->child);
+  if (shared) {
+    p->scope = &names;
+    for (Tree *g = first; g; g = more(g)) {
+      collect(p, field(g, "target"));
+    }
+    for (Binding *b = names.bindings; b; b = b->next) {
+      emit(p, "let $v_%s;", b->name);
+    }
+  }
   p->scope = &local;
   for (Tree *g = first; g; g = more(g)) {
     if (strcmp(text(g, "is_async"), "0")) {
@@ -2025,7 +2052,7 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
       }
       emit(p, ")){");
     }
-    emit(p, "let ");
+    emit(p, shared ? "" : "let ");
     target(p, field(g, "target"));
     emit(p, "=$tmp%u;", id);
     collect(p, field(g, "target"));
@@ -2584,7 +2611,7 @@ static void define_plain(Python *p, Tree *n) {
     emit(p, "$v_%s,", name);
   }
   emit(p, "){");
-  if (plain_marked(p, n)) {
+  if (plain_marked(p, n) == CALLED) {
     plain_arguments(p, n);
   }
   if (is(n, "Lambda")) {
@@ -3799,17 +3826,30 @@ static void block(Python *p, Tree *body) {
         }
       }
     } else if (is(n, "If")) {
-      emit(p, p->plain_view ? "if((" : "if($bool(");
-      expr(p, field(n, "test"));
-      emit(p, ")){");
+      if (p->plain_view) {
+        emit(p, "if(");
+        plain_tested(p, n, field(n, "test"));
+        emit(p, "){");
+      } else {
+        emit(p, "if($bool(");
+        expr(p, field(n, "test"));
+        emit(p, ")){");
+      }
       block(p, field(n, "body"));
       emit(p, "}else{");
       block(p, field(n, "orelse"));
       emit(p, "}");
     } else if (is(n, "For") || is(n, "While") || is(n, "AsyncFor")) {
-      loop_statement(p, n, id);
+      if (p->plain_view) {
+        plain_loop_statement(p, n);
+      } else {
+        loop_statement(p, n, id);
+      }
     } else if (is(n, "Break")) {
-      emit(p, "$broke%u=true;break;", p->loop);
+      if (!p->plain_view) {
+        emit(p, "$broke%u=true;", p->loop);
+      }
+      emit(p, "break;");
     } else if (is(n, "Continue")) {
       emit(p, "continue;");
     } else if (is(n, "Return")) {

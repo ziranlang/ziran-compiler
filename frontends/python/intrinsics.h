@@ -368,6 +368,13 @@ static const struct {
     {"$misfit", "function $misfit(...text) {\n"
                 "  throw TypeError(text.join(''));\n"
                 "}\n"},
+    /* Python rounds an exact half to the even digit, toFixed away from zero. */
+    {"$fixed", "function $fixed(x, digits) {\n"
+               "  const exact = x.toFixed(digits + 30), cut = exact.length - 30;\n"
+               "  return exact.slice(cut) === '500000000000000000000000000000' &&\n"
+               "    '02468'.includes(exact.slice(cut - 1, cut))\n"
+               "    ? exact.slice(0, cut) : x.toFixed(digits);\n"
+               "}\n"},
     /* Whole numbers of a plain view, exact at every size. */
     {"$wholeAdd",
      "function $wholeAdd(a, b) {\n"
