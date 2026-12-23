@@ -117,6 +117,7 @@ typedef struct {
    * asks for, and those that live code has asked for. */
   uint32_t regexp;
   uint16_t *regexp_strings, *regexp_slots;
+  uint32_t text_method; /* toString. */
   /* Which strings name methods of plain values, and the methods that live code outside
    * the language's own modules has named. */
   unsigned char *method_strings, named[SOURCE_METHOD_COUNT];
@@ -514,6 +515,12 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
       !link->modules[module].adapter) {
     ask_method(link, name);
   }
+  /* The language's own code calls toString of values it knows nothing about, as the
+   * console does to show a pattern. */
+  if (link->regexp_strings && name == link->text_method &&
+      (op.op == ZX_OP_METHOD || op.op == ZX_OP_METHOD_SPREAD)) {
+    ask_regexp(link, REGEXP_TEXT);
+  }
   /* The keys of a literal, as in { flags: {...} } for defineProperties. */
   if (link->regexp_strings && op.op == ZX_OP_OBJECT && !link->modules[module].adapter) {
     for (uint32_t i = 1; i + 1 < op.count; i += 2) {
@@ -619,6 +626,7 @@ static void regexp_demands(Link *link, int library) {
   for (size_t i = 0; i < REGEXP_EXPORTS; i++) {
     exports[i] = frontend_name(f, regexp_exports[i].name);
   }
+  link->text_method = frontend_name(f, "toString");
   link->regexp_strings =
       source_alloc(&f->arena, p->string_count * sizeof *link->regexp_strings);
   /* Python's own runtime never asks a pattern for its class. */

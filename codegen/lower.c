@@ -3163,8 +3163,7 @@ static uint32_t shown_page(Function *f) {
 /* Whether S can be missing here: a name of the page in code that asks for such names,
  * as libraries do to learn where they run. Code that never asks needs its page. */
 static int page_question(Function *f, const Symbol *s) {
-  return f->module->asks_page && frontend_javascript(f->module) &&
-         frontend_page_name(s);
+  return f->module->asks_page && frontend_page_name(s);
 }
 
 static uint32_t missing_name(Function *f, Node *n) {
@@ -5201,7 +5200,8 @@ static uint32_t expression_value(Function *f, Node *n) {
       return n->kind == N_POSTFIX ? before : next;
     }
     if (!strcmp(n->text, "typeof") && n->a->kind == N_NAME &&
-        frontend_javascript(f->module)) {
+        (frontend_javascript(f->module) ||
+         page_question(f, frontend_resolve(n->a->symbol)))) {
       Symbol *s = n->a->symbol;
       if (!s) {
         return n->a->a ? TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME),
