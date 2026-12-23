@@ -536,10 +536,8 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
     kind = LUA_SCALAR_NIL;
     break;
   case LUA_STRING:
-    for (size_t i = 0; i < node->length; i++) {
-      if (!node->text[i] || (unsigned char)node->text[i] >= 128) {
-        return 0;
-      }
+    if (!zx_text_utf8_valid((const unsigned char *)node->text, node->length)) {
+      return 0;
     }
     kind = LUA_SCALAR_STRING;
     break;

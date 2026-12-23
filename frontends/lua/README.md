@@ -111,9 +111,11 @@ only when both values have identical bits, including signed zero. Unknown
 numbers still use the Lua number-format module; proven Booleans select their
 literal text through ordinary branches. Mixed types retain the general
 compatibility path. Numeric comparisons, equality of proven primitives and
-`not` produce proven Booleans. The equality proof admits ASCII strings and the
-single nil representation produced by the closed root; binary strings,
-other Unicode text and escaping values retain general Lua equality.
+`not` produce proven Booleans. Valid UTF-8 strings use the shared text lowering,
+including embedded NULs and supplementary characters, without normalization.
+The equality proof admits these strings and the single nil representation
+produced by the closed root. Invalid UTF-8, byte operations, string ordering
+and escaping values retain general Lua semantics.
 `and` and `or` keep a scalar type when both operands have that type. Their
 lowering still selects Lua's actual operand. Proven numbers and strings are
 true in conditions, including zero, NaN and empty text; nil is false.
@@ -122,7 +124,7 @@ loops discard incoming constants for every assigned binding, then check that
 each normal backedge preserves its incoming scalar type. The for control
 binding is a fresh unknown Number on each iteration. Nested loops and prints
 inside loops use the same analysis. Calls other than the original `print`,
-breaks, jumps, returns and binary strings exclude this proof.
+breaks, jumps, returns and invalid UTF-8 strings exclude this proof.
 
 Proven loop-variable reads explicitly unbox f64 across debugger-visible storage;
 the one shared optimizer emits ordinary ZX01 add, sub, mul, fdiv and neg.

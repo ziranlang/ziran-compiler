@@ -184,15 +184,20 @@ static uint32_t text_hash(const char *text, size_t length) {
 }
 
 static uint32_t string(Emit *e, const char *text, size_t length) {
+  if (((LuaModule *)e->module->lua)->scalar_output) {
+    /* The whole-root proof excludes byte operations and validates every
+     * literal. Decode with the shared frontend path, preserving NULs and
+     * supplementary characters rather than treating UTF-8 bytes as units. */
+    return TEMP(e, STRING, frontend_string(e->frontend, text, length));
+  }
   int ascii;
   uint32_t index = string_index(e, text, length, &ascii);
   uint32_t value = TEMP(e, STRING, index);
   /* Non-ASCII text needs the Lua byte string now; plain text converts when
      a module entry first needs its bytes. A long text is data, not a name:
      convert it once here instead of in every operation on it. */
-  return ascii && (length <= 64 || ((LuaModule *)e->module->lua)->scalar_output)
-             ? value
-             : TEMP(e, CALL, entry(e, LUA_LIB_LITERAL), value);
+  return ascii && length <= 64 ? value
+                               : TEMP(e, CALL, entry(e, LUA_LIB_LITERAL), value);
 }
 
 /* The source line of a byte offset, 1-based. */
@@ -1112,9 +1117,8 @@ static uint32_t comparison(Emit *e, LuaNode *n, int op) {
   }
   if (op == ZX_LUA_EQ || op == ZX_LUA_NE) {
     const LuaModule *lua = e->module->lua;
-    if ((lua->scalar_output || lua->numeric_locals) && n->a->scalar_kind &&
-        n->b->scalar_kind) {
-      /* This closed proof admits only primitives, with ASCII-only strings
+    if (lua->scalar_output && n->a->scalar_kind && n->b->scalar_kind) {
+      /* This closed proof admits only primitives, with valid UTF-8 strings
        * and one nil representation. Equality needs neither conversion nor
        * a metamethod, including when the operands have different types. */
       uint32_t same = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_SAME_VALUE), a, b);
