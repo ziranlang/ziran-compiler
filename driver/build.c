@@ -62,7 +62,6 @@ static int browser_builtin(uint32_t id) {
   case ZX_BUILTIN_FIBER_YIELD:
   case ZX_BUILTIN_FIBER_STATE:
   case ZX_BUILTIN_FIBER_CURRENT:
-  case ZX_BUILTIN_METHODS:
     return 0;
   default:
     return 1;
