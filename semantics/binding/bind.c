@@ -20,6 +20,11 @@ static void declare_global(Frontend *f, SourceModule *m, Symbol *s) {
   s->slot = module_slot(f, m);
 }
 
+void frontend_declare_default(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
+  n->symbol = frontend_declare(f, scope, "default", n, 0);
+  declare_global(f, m, n->symbol);
+}
+
 const char *const frontend_console_names[CONSOLE_COUNT] = {"log", "info", "debug",
                                                            "warn", "error"};
 
@@ -1236,9 +1241,7 @@ static void predeclare(Frontend *f, SourceModule *m, Scope *scope, Node *list,
         n->symbol = frontend_declare(f, scope, n->text, n, 1);
       }
     } else if (global && n->kind == N_EXPORT && (n->flags & F_DEFAULT)) {
-      Symbol *s = frontend_declare(f, scope, "default", n, 0);
-      declare_global(f, m, s);
-      n->symbol = s;
+      frontend_declare_default(f, m, scope, n);
     }
   }
 }

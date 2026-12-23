@@ -2115,6 +2115,48 @@ static void forward_class_types(Frontend *f, SourceModule *m) {
   }
 }
 
+/* A C module can give the window of an app that exports nothing itself: beside
+ * AppRegistry it exports zx_view_AppRegistry. An entry that imports the first
+ * then reads as if it exported the second as its default. */
+static void export_imported_view(Frontend *f, SourceModule *m,
+                                 SourceModule *dependency, Node *import) {
+  for (const Node *n = m->tree->items; n; n = n->next) {
+    if (n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
+      return;
+    }
+  }
+  for (Node *b = import->items; b; b = b->next) {
+    size_t size = sizeof "zx_view_" + strlen(b->text);
+    char *name = source_alloc(m->source.arena, size);
+    snprintf(name, size, "zx_view_%s", b->text);
+    Symbol *window = module_export(dependency, name, 0);
+    if (!window) {
+      continue;
+    }
+    Node *view = source_node(&m->source, N_NAME, b->start);
+    view->text = name;
+    view->a = source_node(&m->source, N_NAME, b->start);
+    view->a->text = name;
+    view->next = b->next;
+    b->next = view;
+    Node *export = source_node(&m->source, N_EXPORT, b->start);
+    export->flags = F_EXPORT | F_DEFAULT;
+    export->a = source_node(&m->source, N_NAME, b->start);
+    export->a->text = name;
+    Node *last = import;
+    while (last->next) {
+      last = last->next;
+    }
+    last->next = export;
+    /* JavaScript has its names before its imports and is not type-checked. */
+    if (frontend_javascript(m)) {
+      frontend_declare_default(f, m, m->scope, export);
+      export->symbol->type = frontend_symbol_type(f, window);
+    }
+    return;
+  }
+}
+
 static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  int runtime, const char *inline_source) {
   SourceModule *m = NULL;
@@ -2525,6 +2567,9 @@ imports:
           *tail = source_alloc(&f->arena, sizeof **tail);
           (*tail)->target = dependency;
           tail = &(*tail)->next;
+        }
+        if (dependency->c99 && !m->next && m->tree && values) {
+          export_imported_view(f, m, dependency, n);
         }
         for (Node *b = n->items; b; b = b->next) {
           if (b->a->symbol && strcmp(b->text, "*")) {

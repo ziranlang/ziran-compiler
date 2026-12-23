@@ -116,6 +116,7 @@ Symbol *frontend_declare(Frontend *, Scope *, const char *, Node *, int);
 Symbol *frontend_find(Scope *, const char *, int);
 Symbol *frontend_resolve(Symbol *);
 void frontend_declare_javascript(Frontend *, SourceModule *);
+void frontend_declare_default(Frontend *, SourceModule *, Scope *, Node *);
 void frontend_bind(Frontend *, SourceModule *);
 void frontend_bind_queries(Frontend *, SourceModule *);
 int frontend_javascript_source(const Source *);
