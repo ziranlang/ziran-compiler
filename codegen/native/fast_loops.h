@@ -24,6 +24,7 @@ enum {
   FAST_METHOD = 1 << 30,
   FAST_TARGETS = METHOD_TARGETS,
   FAST_ITEMS = 33, /* Words of a literal. */
+  FAST_KINDS = 3,
   FAST_NONE = UINT32_MAX
 };
 
@@ -52,6 +53,7 @@ typedef struct {
   unsigned char number, boolean, maybe; /* What it can be, and whether to check. */
   unsigned char word, other;
   unsigned char late; /* Checked where it is read, because a call that wrote gave it. */
+  unsigned char counts; /* Always a length, or counted from one. */
   unsigned char fixed;
   uint32_t defs, def;
   double low, high;
@@ -77,10 +79,16 @@ typedef struct {
   uint32_t *now;     /* The definition each register holds at PC. */
   uint64_t *live;    /* The registers read after each position. */
   uint32_t *leave;   /* By position: how the body learns to resume there. */
+  uint32_t safe;     /* From there to PC nothing happened that can't happen twice. */
+  uint32_t *held;    /* The definition each register held at SAFE. */
   uint32_t resume[FAST_LENGTH], resumes;
   uint32_t pc;
   uint32_t fields[FAST_FIELDS], names_of[FAST_FIELDS], field_count;
   unsigned char kept[FAST_FIELDS]; /* 1 in a variable, 2 to be written back. */
+  int copies[FAST_KINDS],
+      copy_count; /* The kinds of arrays with blocks of their own. */
+  int kind;       /* Of the blocks being written, or 0 for any. */
+  int brief; /* It does no arithmetic, so its helpers need not be copied into it. */
   int changed, lines;
   int leaf;  /* The whole of a function instead, see fast_calls.h. */
   int typed; /* Of a function that only knows numbers, see typed_loops.h. */
@@ -712,6 +720,43 @@ static int fast_countable(const FastWeb *w) {
   return w->cls >= FAST_NUMBER || (w->cls == FAST_VALUE && w->late);
 }
 
+/* Whether PC gives the length of an array or a text, or counts on from one. */
+static int fast_counts(const FastLoop *l, uint32_t pc) {
+  const ZxInstruction *op = l->f->code + pc;
+  double c;
+  switch (op->op) {
+  case ZX_OP_MOVE:
+    return op->args[0] != op->args[1] && fast_at(l, pc, 1)->counts;
+  case ZX_OP_GET: {
+    uint32_t text = fast_text(l, pc, 2);
+    return text && fast_names(l, text, "length");
+  }
+  case ZX_OP_ARITH:
+    return op->args[1] < 2 && fast_at(l, pc, 2)->counts &&
+           (fast_constant(l, pc, 3, &c) ? fabs(c) <= INT32_MAX && trunc(c) == c
+                                        : fast_at(l, pc, 3)->counts);
+  }
+  return 0;
+}
+
+/* A length is a whole number whoever reads it, so keep it as an integer. */
+static void fast_lengths(FastLoop *l) {
+  uint32_t again;
+  do {
+    again = 0;
+    for (uint32_t pc = l->head; pc < l->end; pc++) {
+      const ZxInstruction *op = l->f->code + pc;
+      if (fast_inside(l, pc) && op->count && copy_operand(op, 0) & OPERAND_WRITES) {
+        FastWeb *d = fast_at(l, pc, 0);
+        if (d->defs == 1 && !d->entry && !d->counts && fast_counts(l, pc)) {
+          d->counts = again = 1;
+          d->wants |= WANTS_INT;
+        }
+      }
+    }
+  } while (again);
+}
+
 /* Whether the operation can work with integers alone, and between which its
  * result then lies. Reads from memory are taken for integers where a reader
  * needs one, and checked. */
@@ -736,6 +781,7 @@ static int fast_whole(FastLoop *l, uint32_t pc, double *low, double *high) {
     return c >= INT32_MIN && c <= INT32_MAX && trunc(c) == c && !(!c && signbit(c));
   }
   case ZX_OP_GET:
+    *low = fast_at(l, pc, 0)->counts ? 0 : INT32_MIN;
     return 1;
   case ZX_OP_METHOD:
   case ZX_OP_CALL:
@@ -1085,6 +1131,7 @@ static int fast_classes(FastLoop *l, uint32_t count) {
       }
     }
   } while (l->changed);
+  fast_lengths(l);
   for (uint32_t i = 0; i < count; i++) {
     FastWeb *w = l->webs + i;
     if (!w->used) {
@@ -1201,6 +1248,67 @@ static void fast_keep(FastLoop *l) {
     }
   }
   free(always);
+}
+
+/* The array that the operation at PC reads or changes by an index, if it is the same
+ * one for the whole loop. */
+static const FastWeb *fast_steady(const FastLoop *l, uint32_t pc) {
+  const ZxInstruction *op = l->f->code + pc;
+  int read = op->op == ZX_OP_GET;
+  if (l->leaf || (!read && op->op != ZX_OP_SET) || fast_text(l, pc, read ? 2 : 1)) {
+    return NULL;
+  }
+  const FastWeb *w = fast_origin(l, fast_at(l, pc, read));
+  return w->entry && !w->set && w->cls == FAST_VALUE && w->wants & WANTS_VIEW ? w
+                                                                              : NULL;
+}
+
+/* Whether the loop only looks things up: it neither calculates more than its next index
+ * nor holds another loop. */
+static int fast_brief(const FastLoop *l) {
+  for (uint32_t pc = l->head; pc < l->end; pc++) {
+    const ZxInstruction *op = l->f->code + pc;
+    uint32_t next[2];
+    double c;
+    if (!fast_inside(l, pc)) {
+      continue;
+    }
+    if (op->op == ZX_OP_TYPED || op->op == ZX_OP_I32 || op->op == ZX_OP_TYPED_CONVERT ||
+        (op->op == ZX_OP_ARITH &&
+         (op->args[1] >= 12 || (op->args[1] && op->args[1] < 6) ||
+          (!op->args[1] && !fast_constant(l, pc, 2, &c) &&
+           !fast_constant(l, pc, 3, &c))))) {
+      return 0;
+    }
+    if (fast_block_end(l, pc) == pc + 1) {
+      for (uint32_t n = fast_targets(l->f, pc + 1, next); n--;) {
+        if (next[n] <= pc && next[n] != l->head) {
+          return 0;
+        }
+      }
+    }
+  }
+  return 1;
+}
+
+/* A loop asks for the kind of an array at every access. Choose the kinds that deserve
+ * blocks where it is known. */
+static void fast_copy_kinds(FastLoop *l) {
+  int some = 0, numbers = 0, others = 0;
+  for (uint32_t pc = l->head; pc < l->end; pc++) {
+    if (fast_inside(l, pc) && fast_steady(l, pc)) {
+      int read = l->f->code[pc].op == ZX_OP_GET;
+      int number = fast_number_class(fast_at(l, pc, read ? 0 : 2));
+      some = 1;
+      numbers |= number;
+      others |= !read && !number;
+    }
+  }
+  if (some && numbers && !others) {
+    l->copies[l->copy_count++] = FAST_DENSE;
+    l->copies[l->copy_count++] = ZX_TA_F64;
+    l->copies[l->copy_count++] = ZX_TA_U8;
+  }
 }
 
 #include "fast_loop_code.h"

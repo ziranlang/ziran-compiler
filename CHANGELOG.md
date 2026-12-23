@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Native loops know the kind of their arrays and count up to an array's length in integers: a matrix product takes 1 ms instead of 1.5, the sum of a list a quarter less. They add a third less code than before.
 - Python programs link only the operators, methods and text functions that they reach: a window with a list is 327 KB instead of 708, and `text.upper()` no longer brings its own tables.
 - Python programs bring the code for dictionaries only when they use some or a package can return one: a counter is 203 KB instead of 309.
 - `a < (b >> (c))` is a comparison again; it was taken for a call with type arguments and refused.

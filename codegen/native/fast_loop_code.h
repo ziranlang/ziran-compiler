@@ -207,6 +207,71 @@ static void fast_helpers(FILE *out) {
           "  %%equal = icmp eq ptr %%x, %%y\n  %%next = add i64 %%j, 1\n"
           "  br i1 %%equal, label %%scan, label %%other\n}\n",
           ZX_OBJECT);
+  /* An element of a list or a typed array, or nothing. */
+  fprintf(out,
+          "define internal {i32, i64} @zx_fast_number(i32 %%kind, ptr %%bytes, i64 "
+          "%%wide) noinline {\nentry:\n");
+  element_switch(out);
+  for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
+    element_slot(out, k);
+    element_number(out, k);
+    fputs("  br label %held\n", out);
+  }
+  fputs("held:\n  %n = phi double ", out);
+  for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
+    fprintf(out, "%s[%%n%d, %%kind%d]", k == ZX_TA_I8 ? "" : ", ", k, k);
+  }
+  fprintf(out,
+          "\n  %%bits = bitcast double %%n to i64\n"
+          "  %%r = insertvalue {i32, i64} {i32 %u, i64 0}, i64 %%bits, 1\n"
+          "  ret {i32, i64} %%r\nmiss:\n  ret {i32, i64} {i32 %u, i64 0}\n}\n",
+          ZX_NUMBER, ZX_VOID);
+  fprintf(out,
+          "define internal {i32, i64} @zx_fast_element(i32 %%kind, ptr %%place, i64 "
+          "%%i) alwaysinline {\nentry:\n"
+          "  %%dense = icmp eq i32 %%kind, %d\n"
+          "  br i1 %%dense, label %%list, label %%other, !prof !8\nlist:\n"
+          "  %%slot = getelementptr %%Value, ptr %%place, i64 %%i\n"
+          "  %%tag = load i32, ptr %%slot, !tbaa !14\n"
+          "  %%at = getelementptr %%Value, ptr %%slot, i64 0, i32 1\n"
+          "  %%x = load i64, ptr %%at, !tbaa !14\n"
+          "  %%a = insertvalue {i32, i64} poison, i32 %%tag, 0\n"
+          "  %%b = insertvalue {i32, i64} %%a, i64 %%x, 1\n"
+          "  ret {i32, i64} %%b\nother:\n"
+          "  %%c = call {i32, i64} @zx_fast_number(i32 %%kind, ptr %%place, i64 %%i)\n"
+          "  ret {i32, i64} %%c\n}\n",
+          FAST_DENSE);
+  /* Puts a number into a typed array and says whether it could. */
+  fprintf(out,
+          "define internal i1 @zx_fast_put(i32 %%kind, ptr %%bytes, i64 %%wide, i32 "
+          "%%tag, i64 %%payload) noinline {\nentry:\n"
+          "  %%v = bitcast i64 %%payload to double\n"
+          "  %%numeric = icmp eq i32 %%tag, %u\n"
+          "  br i1 %%numeric, label %%write, label %%miss\nwrite:\n",
+          ZX_NUMBER);
+  element_switch(out);
+  element_stores(out);
+  fputs("miss:\n  ret i1 false\n}\n", out);
+  /* Whether two values are the same, or -1 where only the runner knows. */
+  fprintf(out,
+          "define internal i32 @zx_fast_same(i32 %%s, i64 %%x, i32 %%t, i64 %%y) "
+          "noinline {\nentry:\n"
+          "  %%alike = icmp eq i32 %%s, %%t\n"
+          "  br i1 %%alike, label %%kind, label %%no\nkind:\n"
+          "  switch i32 %%s, label %%unknown [i32 %u, label %%yes i32 %u, label %%yes "
+          "i32 %u, label %%number i32 %u, label %%number i32 %u, label %%it i32 %u, "
+          "label %%it i32 %u, label %%it i32 %u, label %%text]\nnumber:\n"
+          "  %%f = bitcast i64 %%x to double\n  %%g = bitcast i64 %%y to double\n"
+          "  %%equal = fcmp oeq double %%f, %%g\n  %%n = zext i1 %%equal to i32\n"
+          "  ret i32 %%n\nit:\n  %%one = icmp eq i64 %%x, %%y\n"
+          "  %%i = zext i1 %%one to i32\n  ret i32 %%i\ntext:\n"
+          "  %%itself = icmp eq i64 %%x, %%y\n"
+          "  br i1 %%itself, label %%yes, label %%units\nunits:\n"
+          "  %%p = inttoptr i64 %%x to ptr\n  %%q = inttoptr i64 %%y to ptr\n"
+          "  %%u = call i32 @zx_same_units(ptr %%p, ptr %%q)\n  ret i32 %%u\n"
+          "yes:\n  ret i32 1\nno:\n  ret i32 0\nunknown:\n  ret i32 -1\n}\n",
+          ZX_VOID, ZX_NULL, ZX_NUMBER, ZX_BOOLEAN, ZX_ARRAY, ZX_OBJECT, ZX_FUNCTION,
+          ZX_STRING);
   /* The items of an array for an operation of ZX_LIST, with room for one more, or
      null. The runner has said that the operation is what it seems when its bit is
      set. */
@@ -356,19 +421,24 @@ static uint32_t fast_resume(const FastLoop *l, uint32_t pc) {
              : pc;
 }
 
-/* The way out at the operation being written, once for all its checks. */
+/* The way out at the operation being written. The body starts again where its last run
+ * of operations without effect began. */
 static FastText fast_leave(FastLoop *l) {
   if (l->pc == FAST_NONE || l->leaf) {
     return fast_text_of("%%refuse");
   }
-  uint32_t *leave = l->leave + l->pc - l->head;
+  if (l->safe == FAST_NONE) {
+    l->safe = l->pc;
+    memcpy(l->held, l->now, l->registers * sizeof *l->held);
+  }
+  uint32_t *leave = l->leave + l->safe - l->head;
   if (!*leave) {
     *leave = 1;
     FILE *out = l->out;
     l->out = l->leaves;
-    uint32_t at = fast_resume(l, l->pc), n = 0;
-    fprintf(l->out, "leave%u:\n", l->pc);
-    fast_store(l, l->now, l->live + (size_t)(at - l->head) * l->flow->width);
+    uint32_t at = fast_resume(l, l->safe), n = 0;
+    fprintf(l->out, "leave%u:\n", l->safe);
+    fast_store(l, l->held, l->live + (size_t)(at - l->head) * l->flow->width);
     if (at != l->head) {
       while (n < l->resumes && l->resume[n] != at) {
         n++;
@@ -382,7 +452,30 @@ static FastText fast_leave(FastLoop *l) {
             l->e->id, l->head, n);
     l->out = out;
   }
-  return fast_text_of("%%leave%u", l->pc);
+  return fast_text_of("%%leave%u", l->safe);
+}
+
+/* Whether the body can't start again at SAFE once the operation at PC has run: others
+ * could tell, or it changed a variable that the body reads from there. */
+static int fast_settles(FastLoop *l, uint32_t pc) {
+  const ZxInstruction *op = l->f->code + pc;
+  if (op->op == ZX_OP_SET ||
+      (fast_calls(op) && (fast_list_method(l, pc) || fast_call_writes(l, pc)))) {
+    return 1;
+  }
+  if (l->safe == FAST_NONE || !op->count || !(copy_operand(op, 0) & OPERAND_WRITES) ||
+      (op->op == ZX_OP_MOVE && op->args[0] == op->args[1])) {
+    return 0;
+  }
+  const uint64_t *live =
+      l->live + (size_t)(fast_resume(l, l->safe) - l->head) * l->flow->width;
+  const FastWeb *d = fast_at(l, pc, 0);
+  for (uint32_t r = 0; r < l->f->registers; r++) {
+    if (fast_bit(l, live, r) && fast_web(l, l->held[r]) == d) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 static void fast_check(FastLoop *l, FastText condition) {
@@ -527,15 +620,23 @@ static FastPair fast_value(FastLoop *l, const FastWeb *w) {
   return v;
 }
 
+/* Call a helper on the way into the loop, and in a loop that only looks things up. */
+static const char *fast_apart(const FastLoop *l) {
+  return !l->leaf && (l->brief || l->pc == FAST_NONE) ? " noinline" : "";
+}
+
 /* The kind, length and place of the elements that a value has. */
 static void fast_view(FastLoop *l, const FastWeb *w) {
   FastPair v = fast_value(l, w);
-  FastText view = fast_emit(l, "call {i32, i64, ptr} @zx_array_view(i32 %s, i64 %s)",
-                            v.tag.s, v.payload.s);
+  FastText view = fast_emit(l, "call {i32, i64, ptr} @zx_array_view(i32 %s, i64 %s)%s",
+                            v.tag.s, v.payload.s, fast_apart(l));
   static const char *const part[] = {"kind", "length", "place"};
   static const char *const type[] = {"i32", "i64", "ptr"};
   for (int i = 0; i < 3; i++) {
     FastText x = fast_emit(l, "extractvalue {i32, i64, ptr} %s, %d", view.s, i);
+    if (i == 1) {
+      x = fast_emit(l, "and i64 %s, %d", x.s, INT32_MAX); /* It is no more than that. */
+    }
     fprintf(l->out, "  store %s %s, ptr %%%s%u\n", type[i], x.s, part[i],
             fast_number(l, w));
   }
@@ -553,9 +654,9 @@ static FastText fast_place(FastLoop *l, uint32_t n) {
   }
   return fast_emit(l,
                    "call ptr @zx_field_place(i32 %s, i64 %s, ptr %s, ptr "
-                   "@%s_field_%u_%u_%u)",
+                   "@%s_field_%u_%u_%u)%s",
                    v.tag.s, v.payload.s, key.s, l->leaf ? "leaf" : "fast", l->e->id,
-                   l->head, n);
+                   l->head, n, fast_apart(l));
 }
 
 /* What the loop keeps at hand of an array, a text or a record. A leaf looks when
@@ -625,7 +726,10 @@ static void fast_look_copy(FastLoop *l, const FastWeb *d, const FastWeb *s) {
 
 /* The integer of 32 bits that a double is. */
 static FastText fast_whole_of(FastLoop *l, FastText x, int sign) {
-  FastText i = fast_emit(l, "call i32 @llvm.fptosi.sat.i32.f64(double %s)", x.s);
+  /* No integer equals a number that has none, so it doesn't matter which one freeze
+     makes up for it. */
+  FastText i = fast_emit(l, "fptosi double %s to i32", x.s);
+  i = fast_emit(l, "freeze i32 %s", i.s);
   FastText back = fast_emit(l, "sitofp i32 %s to double", i.s);
   if (sign) {
     FastText a = fast_emit(l, "bitcast double %s to i64", back.s);
@@ -740,11 +844,15 @@ static FastText fast_index(FastLoop *l, uint32_t pc, uint32_t k, uint32_t web) {
   return i;
 }
 
-/* Divide the ways of the kinds of arrays. */
-static uint32_t fast_kinds(FastLoop *l, uint32_t web, FastText *place) {
+/* Go to the block of the kind that the array has, or of ONLY if that is known. */
+static uint32_t fast_kinds(FastLoop *l, uint32_t web, FastText *place, int only) {
   FastText kind = fast_emit(l, "load i32, ptr %%kind%u", web);
   *place = fast_emit(l, "load ptr, ptr %%place%u", web);
   uint32_t n = l->names++;
+  if (only) {
+    fprintf(l->out, "  br label %%k%d.%u\n", only, n);
+    return n;
+  }
   fprintf(l->out, "  switch i32 %s, label %s [", kind.s, fast_leave(l).s);
   for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
     fprintf(l->out, "i32 %d, label %%k%d.%u ", k, k, n);
@@ -761,16 +869,34 @@ static void fast_get(FastLoop *l, uint32_t pc) {
     fast_view(l, l->webs + web);
   }
   FastText i = fast_index(l, pc, 2, web), place;
-  uint32_t n = fast_kinds(l, web, &place);
+  int only = fast_steady(l, pc) ? l->kind : 0;
+  if (d->cls == FAST_VALUE && (!only || only == FAST_DENSE)) {
+    /* Most likely from a list. The others hold numbers only. */
+    FastText kind = fast_emit(l, "load i32, ptr %%kind%u", web);
+    place = fast_emit(l, "load ptr, ptr %%place%u", web);
+    FastText read =
+        fast_emit(l, "call {i32, i64} @zx_fast_element(i32 %s, ptr %s, i64 %s)", kind.s,
+                  place.s, i.s);
+    FastPair v;
+    v.tag = fast_emit(l, "extractvalue {i32, i64} %s, 0", read.s);
+    v.payload = fast_emit(l, "extractvalue {i32, i64} %s, 1", read.s);
+    fast_check(l, fast_emit(l, "icmp ne i32 %s, %u", v.tag.s, ZX_VOID));
+    fast_set_pair(l, d, v);
+    return;
+  }
+  uint32_t n = fast_kinds(l, web, &place, only);
   int whole = d->cls == FAST_INT;
-  FastText value[ZX_TA_F64 + 1], from[ZX_TA_F64 + 1];
+  FastText value[ZX_TA_F64 + 1], x;
   for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
+    if (only && only != k) {
+      continue;
+    }
     const char *type = element_type(k);
     int real = k >= ZX_TA_F32, sign = k == ZX_TA_I8 || k == ZX_TA_I16 || k == ZX_TA_I32;
     fprintf(out, "k%d.%u:\n", k, n);
     FastText slot =
         fast_emit(l, "getelementptr %s, ptr %s, i64 %s", type, place.s, i.s);
-    FastText x = fast_emit(l, "load %s, ptr %s, align 1, !tbaa !12", type, slot.s);
+    x = fast_emit(l, "load %s, ptr %s, align 1, !tbaa !12", type, slot.s);
     if (whole && real) {
       x = k == ZX_TA_F32 ? fast_emit(l, "fpext float %s to double", x.s) : x;
       x = fast_whole_of(l, x, d->wants & WANTS_SIGN);
@@ -789,55 +915,30 @@ static void fast_get(FastLoop *l, uint32_t pc) {
                     type, x.s);
     }
     value[k] = x;
-    from[k] = fast_text_of("e%d.%u", k, n);
-    fprintf(out, "  br label %%%s\n%s:\n  br label %%join%u\n", from[k].s, from[k].s,
-            n);
+    fprintf(out, "  br label %%e%d.%u\ne%d.%u:\n  br label %%join%u\n", k, n, k, n, n);
   }
-  fprintf(out, "k%d.%u:\n", FAST_DENSE, n);
-  FastText slot = fast_emit(l, "getelementptr %%Value, ptr %s, i64 %s", place.s, i.s);
-  FastPair v;
-  v.tag = fast_emit(l, "load i32, ptr %s, !tbaa !14", slot.s);
-  FastText at = fast_emit(l, "getelementptr %%Value, ptr %s, i64 0, i32 1", slot.s);
-  FastText x;
-  if (d->cls == FAST_VALUE) {
-    fast_check(l, fast_emit(l, "icmp ne i32 %s, %u", v.tag.s, ZX_VOID));
-    x = v.payload = fast_emit(l, "load i64, ptr %s, !tbaa !14", at.s);
-  } else {
-    fast_check(l, fast_emit(l, "icmp eq i32 %s, %u", v.tag.s, ZX_NUMBER));
+  x = fast_text_of("undef");
+  if (!only || only == FAST_DENSE) {
+    fprintf(out, "k%d.%u:\n", FAST_DENSE, n);
+    FastText slot = fast_emit(l, "getelementptr %%Value, ptr %s, i64 %s", place.s, i.s);
+    FastText tag = fast_emit(l, "load i32, ptr %s, !tbaa !14", slot.s);
+    FastText at = fast_emit(l, "getelementptr %%Value, ptr %s, i64 0, i32 1", slot.s);
+    fast_check(l, fast_emit(l, "icmp eq i32 %s, %u", tag.s, ZX_NUMBER));
     x = fast_emit(l, "load double, ptr %s, !tbaa !14", at.s);
     x = whole ? fast_whole_of(l, x, d->wants & WANTS_SIGN) : x;
+    fprintf(out, "  br label %%e%d.%u\ne%d.%u:\n  br label %%join%u\n", FAST_DENSE, n,
+            FAST_DENSE, n, n);
   }
-  fprintf(out, "  br label %%e%d.%u\ne%d.%u:\n", FAST_DENSE, n, FAST_DENSE, n);
-  if (d->cls == FAST_VALUE) {
-    /* A typed array holds numbers only, an array whatever it was given. */
-    fprintf(out, "  br label %%join%u\njoin%u:\n  %%t%u = phi i32 [%s, %%e%d.%u]", n, n,
-            n, v.tag.s, FAST_DENSE, n);
-    for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
-      fprintf(out, ", [%u, %%%s]", ZX_NUMBER, from[k].s);
+  fprintf(out, "join%u:\n", n);
+  const char *between = "";
+  fprintf(out, "  %%f%u = phi %s ", n, whole ? "i32" : "double");
+  for (int k = ZX_TA_I8; k <= (int)FAST_DENSE;
+       k = k == ZX_TA_F64 ? (int)FAST_DENSE : k + 1) {
+    if (!only || only == k) {
+      fprintf(out, "%s[%s, %%e%d.%u]", between, k == FAST_DENSE ? x.s : value[k].s, k,
+              n);
+      between = ", ";
     }
-    fprintf(out, "\n  %%f%u = phi double [0.0, %%e%d.%u]", n, FAST_DENSE, n);
-    for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
-      fprintf(out, ", [%s, %%%s]", value[k].s, from[k].s);
-    }
-    fprintf(out, "\n  %%o%u = phi i64 [%s, %%e%d.%u]", n, x.s, FAST_DENSE, n);
-    for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
-      fprintf(out, ", [0, %%%s]", from[k].s);
-    }
-    fprintf(out, "\n  %%m%u = phi i1 [true, %%e%d.%u]", n, FAST_DENSE, n);
-    for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
-      fprintf(out, ", [false, %%%s]", from[k].s);
-    }
-    fputc('\n', out);
-    FastText bits = fast_emit(l, "bitcast double %%f%u to i64", n);
-    v.payload = fast_emit(l, "select i1 %%m%u, i64 %%o%u, i64 %s", n, n, bits.s);
-    v.tag = fast_text_of("%%t%u", n);
-    fast_set_pair(l, d, v);
-    return;
-  }
-  fprintf(out, "  br label %%join%u\njoin%u:\n  %%f%u = phi %s [%s, %%e%d.%u]", n, n, n,
-          whole ? "i32" : "double", x.s, FAST_DENSE, n);
-  for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
-    fprintf(out, ", [%s, %%%s]", value[k].s, from[k].s);
   }
   fputc('\n', out);
   if (whole) {
@@ -921,8 +1022,30 @@ static void fast_put(FastLoop *l, uint32_t pc) {
   /* A value that is no number only goes into an array. */
   FastPair v = fast_pair(l, pc, 2);
   uint32_t undo = l->undos++;
-  uint32_t n = fast_kinds(l, web, &place);
+  int only = fast_steady(l, pc) ? l->kind : 0, value = s->cls <= FAST_BOOL && !l->leaf;
+  uint32_t n;
+  if (value) {
+    /* Most likely into a list. The others take numbers only. */
+    FastText kind = fast_emit(l, "load i32, ptr %%kind%u", web);
+    place = fast_emit(l, "load ptr, ptr %%place%u", web);
+    n = l->names++;
+    only = FAST_DENSE;
+    fprintf(out,
+            "  %%dense%u = icmp eq i32 %s, %d\n"
+            "  br i1 %%dense%u, label %%k%d.%u, label %%other%u, !prof !8\nother%u:\n",
+            n, kind.s, FAST_DENSE, n, FAST_DENSE, n, n, n);
+    fast_check(l, fast_emit(l,
+                            "call i1 @zx_fast_put(i32 %s, ptr %s, i64 %s, i32 %s, i64 "
+                            "%s)",
+                            kind.s, place.s, i.s, v.tag.s, v.payload.s));
+    fprintf(out, "  br label %%join%u\n", n);
+  } else {
+    n = fast_kinds(l, web, &place, only);
+  }
   for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
+    if (only && only != k) {
+      continue;
+    }
     const char *type = element_type(k);
     fprintf(out, "k%d.%u:\n", k, n);
     FastText x;
@@ -961,6 +1084,10 @@ static void fast_put(FastLoop *l, uint32_t pc) {
     fast_remember(l, undo, slot, k);
     fprintf(out, "  store %s %s, ptr %s, align 1, !tbaa !12\n  br label %%join%u\n",
             type, x.s, slot.s, n);
+  }
+  if (only && only != FAST_DENSE) {
+    fprintf(out, "join%u:\n", n);
+    return;
   }
   fprintf(out, "k%d.%u:\n", FAST_DENSE, n);
   FastText slot = fast_emit(l, "getelementptr %%Value, ptr %s, i64 %s", place.s, i.s);
@@ -1050,8 +1177,30 @@ static int fast_bound(FastLoop *l, uint32_t pc, FILE *before, FastText *result) 
           n, fast_number(l, b), n, k == 8 || k == 11 ? "ceil" : "floor", n, n, n, n, n,
           n, n, less ? "-9223372036854775808" : "9223372036854775807", n);
   FastText i = fast_int(l, pc, left ? 2 : 3);
-  *result = fast_emit(l, "icmp %s i64 %s, %%bound%u", compare[k - 8], i.s, n);
+  if (!less || (left ? x : y)->cls != FAST_INT) {
+    *result = fast_emit(l, "icmp %s i64 %s, %%bound%u", compare[k - 8], i.s, n);
+    return 1;
+  }
+  /* Compare with what 32 bits can hold, so that the next step needs no check. A loop
+     that goes on beyond that leaves here. */
+  fprintf(before, "  %%near%u = call i64 @llvm.smin.i64(i64 %%bound%u, i64 %d)\n", n, n,
+          INT32_MAX - (k == 9));
+  fprintf(l->out,
+          "  %%in%u = icmp %s i64 %s, %%near%u\n"
+          "  br i1 %%in%u, label %%on%u, label %%end%u, !prof !8\nend%u:\n"
+          "  %%far%u = icmp %s i64 %s, %%bound%u\n"
+          "  br i1 %%far%u, label %s, label %%on%u\non%u:\n",
+          n, compare[k - 8], i.s, n, n, n, n, n, n, compare[k - 8], i.s, n, n,
+          fast_leave(l).s, n, n);
+  *result = fast_text_of("%%in%u", n);
   return 1;
+}
+
+/* Whether operand K always is null, or always undefined. */
+static int fast_nothing(const FastLoop *l, uint32_t pc, uint32_t k) {
+  const FastWeb *w = fast_origin(l, fast_at(l, pc, k));
+  uint32_t op = w->defs == 1 && !w->entry ? l->f->code[w->def].op : ZX_OP_MOVE;
+  return op == ZX_OP_NULL || op == ZX_OP_UNDEFINED;
 }
 
 static void fast_compare(FastLoop *l, uint32_t pc, FILE *before) {
@@ -1075,27 +1224,14 @@ static void fast_compare(FastLoop *l, uint32_t pc, FILE *before) {
   /* Numbers and truth values compare by value, objects by identity. Texts and
      large integers may be equal without being the same. */
   FastPair p = fast_pair(l, pc, 2), q = fast_pair(l, pc, 3);
-  uint32_t n = l->names++;
-  FastText same = fast_emit(l, "icmp eq i32 %s, %s", p.tag.s, q.tag.s);
-  fprintf(l->out,
-          "  br i1 %s, label %%alike%u, label %%apart%u\napart%u:\n"
-          "  br label %%equal%u\nalike%u:\n",
-          same.s, n, n, n, n, n);
-  fprintf(l->out,
-          "  switch i32 %s, label %s [i32 %u, label %%one%u i32 %u, label %%one%u "
-          "i32 %u, label %%number%u i32 %u, label %%number%u i32 %u, label %%it%u "
-          "i32 %u, label %%it%u i32 %u, label %%it%u]\n"
-          "one%u:\n  br label %%equal%u\nnumber%u:\n"
-          "  %%x%u = bitcast i64 %s to double\n  %%y%u = bitcast i64 %s to double\n"
-          "  %%f%u = fcmp oeq double %%x%u, %%y%u\n  br label %%equal%u\nit%u:\n"
-          "  %%i%u = icmp eq i64 %s, %s\n  br label %%equal%u\nequal%u:\n",
-          p.tag.s, fast_leave(l).s, ZX_VOID, n, ZX_NULL, n, ZX_NUMBER, n, ZX_BOOLEAN, n,
-          ZX_ARRAY, n, ZX_OBJECT, n, ZX_FUNCTION, n, n, n, n, n, p.payload.s, n,
-          q.payload.s, n, n, n, n, n, n, p.payload.s, q.payload.s, n, n);
-  result = fast_emit(l,
-                     "phi i1 [false, %%apart%u], [true, %%one%u], [%%f%u, %%number%u], "
-                     "[%%i%u, %%it%u]",
-                     n, n, n, n, n, n);
+  if (fast_nothing(l, pc, 2) || fast_nothing(l, pc, 3)) {
+    result = fast_emit(l, "icmp eq i32 %s, %s", p.tag.s, q.tag.s);
+  } else {
+    result = fast_emit(l, "call i32 @zx_fast_same(i32 %s, i64 %s, i32 %s, i64 %s)",
+                       p.tag.s, p.payload.s, q.tag.s, q.payload.s);
+    fast_check(l, fast_emit(l, "icmp sge i32 %s, 0", result.s));
+    result = fast_emit(l, "icmp ne i32 %s, 0", result.s);
+  }
   if (a[1] == 7) {
     result = fast_emit(l, "xor i1 %s, true", result.s);
   }
@@ -1302,6 +1438,11 @@ static FastText fast_admission(FastLoop *l);
 
 /* Room for the values of a new record or array, by the position that makes it. */
 static void fast_room(FastLoop *l, uint32_t pc, uint32_t size) {
+  for (uint32_t n = 0; n < l->made_count; n++) {
+    if (l->made_at[n] == pc) {
+      return; /* The blocks for another kind of array have it already. */
+    }
+  }
   if (l->made_count == FAST_SOURCES) {
     zx_error("too many new values in a native loop");
   }
@@ -1516,8 +1657,9 @@ static FastText fast_way(const FastLoop *l, uint32_t from, uint32_t to) {
     zx_error("the fast loop at %u in function %u goes to %u, which it has not written",
              l->head, l->e->id, to);
   }
-  return l->in[l->flow->block[to]] == 1 ? fast_text_of("%%b%u", to)
-                                        : fast_text_of("%%past%u", to);
+  return l->in[l->flow->block[to]] != 1 ? fast_text_of("%%past%u", to)
+         : l->kind                      ? fast_text_of("%%b%u.%d", to, l->kind)
+                                        : fast_text_of("%%b%u", to);
 }
 
 static void fast_blocks(FastLoop *l, FILE *before) {
@@ -1529,7 +1671,8 @@ static void fast_blocks(FastLoop *l, FILE *before) {
     const ZxInstruction *last = l->f->code + end - 1;
     memcpy(l->now, l->entry + (size_t)l->flow->block[start] * l->registers,
            l->registers * sizeof *l->now);
-    fprintf(l->out, "b%u:\n", start);
+    fprintf(l->out, l->kind ? "b%u.%d:\n" : "b%u:\n", start, l->kind);
+    l->safe = FAST_NONE;
     for (uint32_t pc = start; pc < end; pc++) {
       l->pc = pc;
       if (l->f->code[pc].op != ZX_OP_JUMP && l->f->code[pc].op != ZX_OP_BRANCH) {
@@ -1538,6 +1681,9 @@ static void fast_blocks(FastLoop *l, FILE *before) {
         FastText x = fast_truth(l, pc, 0);
         fprintf(l->out, "  br i1 %s, label %s, label %s\n", x.s, fast_way(l, pc, end).s,
                 fast_way(l, pc, last->args[1]).s);
+      }
+      if (!l->leaf && fast_settles(l, pc)) {
+        l->safe = FAST_NONE;
       }
       fast_step(l, pc, l->now);
     }
@@ -1751,6 +1897,7 @@ static void fast_dispose(FastLoop *l) {
   free(l->webs);
   free(l->entry);
   free(l->now);
+  free(l->held);
   free(l->live);
   free(l->leave);
   free(l->makes);
@@ -1808,10 +1955,12 @@ static uint32_t fast_find(FastLoop *l) {
   l->webs = calloc(count, sizeof *l->webs);
   l->entry = calloc((size_t)flow->count * l->registers, sizeof *l->entry);
   l->now = calloc(l->registers, sizeof *l->now);
+  l->held = calloc(l->registers, sizeof *l->held);
   l->live = calloc((size_t)length * flow->width, sizeof *l->live);
   l->leave = calloc(length, sizeof *l->leave);
   uint32_t *work = malloc(flow->count * sizeof *work);
-  if (!l->web || !l->webs || !l->entry || !l->now || !l->live || !l->leave || !work) {
+  if (!l->web || !l->webs || !l->entry || !l->now || !l->held || !l->live ||
+      !l->leave || !work) {
     zx_error("out of memory");
   }
   for (uint32_t i = 0; i < count; i++) {
@@ -1827,6 +1976,8 @@ static uint32_t fast_find(FastLoop *l) {
   }
   if (!l->leaf) {
     fast_keep(l);
+    fast_copy_kinds(l);
+    l->brief = fast_brief(l);
   }
   return count;
 }
@@ -1861,6 +2012,29 @@ static void fast_exits(FastLoop *l) {
   }
 }
 
+/* Go to the blocks for a kind of array if all of them have it. */
+static void fast_choose(FastLoop *l) {
+  for (int i = 0; i < l->copy_count; i++) {
+    unsigned char *seen = calloc(l->registers + 1 + l->end - l->head, 1);
+    if (!seen) {
+      zx_error("out of memory");
+    }
+    FastText all = fast_text_of("true");
+    for (uint32_t pc = l->head; pc < l->end; pc++) {
+      const FastWeb *w = fast_inside(l, pc) ? fast_steady(l, pc) : NULL;
+      if (w && !seen[w - l->webs]) {
+        seen[w - l->webs] = 1;
+        FastText kind = fast_emit(l, "load i32, ptr %%kind%u", fast_number(l, w));
+        kind = fast_emit(l, "icmp eq i32 %s, %d", kind.s, l->copies[i]);
+        all = fast_emit(l, "and i1 %s, %s", all.s, kind.s);
+      }
+    }
+    free(seen);
+    fprintf(l->out, "  br i1 %s, label %%b%u.%d, label %%not%d\nnot%d:\n", all.s,
+            l->head, l->copies[i], l->copies[i], l->copies[i]);
+  }
+}
+
 /* Write the variables' start, what is found before the first block, the blocks and
  * the ways out. */
 static void fast_parts(FastLoop *l, FastPart parts[4]) {
@@ -1871,7 +2045,14 @@ static void fast_parts(FastLoop *l, FastPart parts[4]) {
   l->out = parts[0].stream;
   fast_enter(l);
   l->out = parts[2].stream;
+  for (int i = 0; i < l->copy_count; i++) {
+    l->kind = l->copies[i];
+    fast_blocks(l, parts[1].stream);
+  }
+  l->kind = 0;
   fast_blocks(l, parts[1].stream);
+  l->out = parts[1].stream;
+  fast_choose(l);
   l->out = parts[3].stream;
   if (!l->leaf) {
     fast_exits(l);

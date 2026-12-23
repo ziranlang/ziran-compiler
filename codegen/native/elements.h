@@ -81,22 +81,27 @@ static void element_slot(FILE *out, int kind) {
           kind, kind, element_type(kind));
 }
 
+/* Loads the element at the slot of kind K as the number %nK. */
+static void element_number(FILE *out, int k) {
+  fprintf(out, "  %%bits%d = load %s, ptr %%slot%d, align 1, !tbaa !12\n", k,
+          element_type(k), k);
+  if (k == ZX_TA_F64) {
+    fprintf(out, "  %%n%d = bitcast double %%bits%d to double\n", k, k);
+  } else {
+    fprintf(out, "  %%n%d = %s %s %%bits%d to double\n", k,
+            k == ZX_TA_F32                                      ? "fpext"
+            : k == ZX_TA_I8 || k == ZX_TA_I16 || k == ZX_TA_I32 ? "sitofp"
+                                                                : "uitofp",
+            element_type(k), k);
+  }
+}
+
 static void element_read(FILE *out) {
   element_place(out, "zx_read_element", "br label %read\nread:");
   element_switch(out);
   for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
     element_slot(out, k);
-    fprintf(out, "  %%bits%d = load %s, ptr %%slot%d, align 1, !tbaa !12\n", k,
-            element_type(k), k);
-    if (k == ZX_TA_F64) {
-      fprintf(out, "  %%n%d = bitcast double %%bits%d to double\n", k, k);
-    } else {
-      fprintf(out, "  %%n%d = %s %s %%bits%d to double\n", k,
-              k == ZX_TA_F32                                      ? "fpext"
-              : k == ZX_TA_I8 || k == ZX_TA_I16 || k == ZX_TA_I32 ? "sitofp"
-                                                                  : "uitofp",
-              element_type(k), k);
-    }
+    element_number(out, k);
     fputs("  br label %held\n", out);
   }
   fputs("held:\n  %n = phi double ", out);
@@ -112,14 +117,7 @@ static void element_read(FILE *out) {
 /* zx_to_uint32 truncates toward zero before wrapping. Numbers out of the range
  * of an i64 take the runtime's way. A clamped byte rounds halves to even, which
  * adding and subtracting 2^52 does. */
-static void element_write(FILE *out) {
-  element_place(out, "zx_write_element", "%type = load i32, ptr %reg");
-  fprintf(out,
-          "  %%numeric = icmp eq i32 %%type, %u\n"
-          "  br i1 %%numeric, label %%write, label %%miss\nwrite:\n"
-          "  %%v = load double, ptr %%payload\n",
-          ZX_NUMBER);
-  element_switch(out);
+static void element_stores(FILE *out) {
   for (int k = ZX_TA_I8; k <= ZX_TA_F64; k++) {
     element_slot(out, k);
     const char *type = element_type(k);
@@ -150,6 +148,17 @@ static void element_write(FILE *out) {
     fprintf(out, "  store %s %%x%d, ptr %%slot%d, align 1, !tbaa !12\n  ret i1 true\n",
             type, k, k);
   }
+}
+
+static void element_write(FILE *out) {
+  element_place(out, "zx_write_element", "%type = load i32, ptr %reg");
+  fprintf(out,
+          "  %%numeric = icmp eq i32 %%type, %u\n"
+          "  br i1 %%numeric, label %%write, label %%miss\nwrite:\n"
+          "  %%v = load double, ptr %%payload\n",
+          ZX_NUMBER);
+  element_switch(out);
+  element_stores(out);
   fputs("miss:\n  ret i1 false\n}\n", out);
 }
 

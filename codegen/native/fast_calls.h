@@ -212,9 +212,9 @@ static void fast_resized(FastLoop *l, FastText heap, FastText items, FastText si
 /* Put V behind the last item of the array BASE. */
 static FastText fast_append(FastLoop *l, FastPair base, FastPair v, FastText name,
                             uint32_t bit) {
-  FastText items =
-      fast_emit(l, "call ptr @zx_fast_room(ptr %%ctx, i32 %s, i64 %s, ptr %s, i32 %u)",
-                base.tag.s, base.payload.s, name.s, bit);
+  FastText items = fast_emit(
+      l, "call ptr @zx_fast_room(ptr %%ctx, i32 %s, i64 %s, ptr %s, i32 %u)%s",
+      base.tag.s, base.payload.s, name.s, bit, fast_apart(l));
   fast_check(l, fast_emit(l, "icmp ne ptr %s, null", items.s));
   FastText heap = fast_emit(l, "inttoptr i64 %s to ptr", base.payload.s);
   FastText at = fast_emit(l, "getelementptr %%Heap, ptr %s, i32 0, i32 4", heap.s);
@@ -245,9 +245,9 @@ static void fast_list(FastLoop *l, uint32_t pc, uint32_t bit) {
     fast_set_int(l, d, fast_append(l, base, v, name, bit), 0, INT32_MAX);
     return;
   }
-  FastText items =
-      fast_emit(l, "call ptr @zx_fast_room(ptr %%ctx, i32 %s, i64 %s, ptr %s, i32 %u)",
-                base.tag.s, base.payload.s, name.s, bit);
+  FastText items = fast_emit(
+      l, "call ptr @zx_fast_room(ptr %%ctx, i32 %s, i64 %s, ptr %s, i32 %u)%s",
+      base.tag.s, base.payload.s, name.s, bit, fast_apart(l));
   fast_check(l, fast_emit(l, "icmp ne ptr %s, null", items.s));
   FastText heap = fast_emit(l, "inttoptr i64 %s to ptr", base.payload.s);
   FastText at = fast_emit(l, "getelementptr %%Heap, ptr %s, i32 0, i32 4", heap.s);
