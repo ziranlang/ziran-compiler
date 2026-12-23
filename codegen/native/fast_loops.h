@@ -379,7 +379,9 @@ static int fast_body(FastLoop *l) {
     if (l->in[flow->block[pc]] == 1) {
       for (uint32_t i = pc; i < end; i++) {
         const ZxInstruction *op = f->code + i;
-        elements |= op->op == ZX_OP_GET || op->op == ZX_OP_SET || fast_calls(op);
+        elements |= op->op == ZX_OP_GET || op->op == ZX_OP_SET ||
+                    op->op == ZX_OP_GLOBAL_SET || op->op == ZX_OP_CAPTURE_SET ||
+                    fast_binds(op) || fast_calls(op);
         l->calls |= fast_calls(op);
         l->lines |= op->op == ZX_OP_LINE;
         l->assigns |= fast_assigned(l, i);
