@@ -101,8 +101,7 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
           op == ZX_OP_NATIVE && zx_html_binding(p->strings[fn->code[j].args[1]].heap);
       lookup |= op == ZX_OP_BUILTIN &&
                 (fn->code[j].args[1] == ZX_BUILTIN_QUERY_SELECTOR ||
-                 fn->code[j].args[1] == ZX_BUILTIN_ELEMENT_BY_ID ||
-                 fn->code[j].args[1] == ZX_BUILTIN_LOCALE);
+                 fn->code[j].args[1] == ZX_BUILTIN_ELEMENT_BY_ID);
     }
   }
   /* The full builder reports a page that needs both the engine and a DOM. */
