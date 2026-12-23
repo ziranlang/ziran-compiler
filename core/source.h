@@ -465,9 +465,16 @@ enum {
   OBJECT_SAME = 2,
   OBJECT_OWN = 4,
   OBJECT_ACCESSORS = 8,
-  OBJECT_ALL = 15,
+  OBJECT_ANY = 15, /* What code that reflects on values may reach. */
+  OBJECT_GROUP = 16,
+  OBJECT_DESCRIPTORS = 32,
+  OBJECT_DEFINE = 64,
+  OBJECT_SEAL = 128,
+  OBJECT_CLOSED = 256,
+  OBJECT_NAMES = 512,
+  OBJECT_ALL = 1023,
   OBJECT_NAMED =
-      4 /* Shift: named on any value, which a computed key can make Object. */
+      10 /* Shift: named on any value, which a computed key can make Object. */
 };
 
 struct SourceModule {

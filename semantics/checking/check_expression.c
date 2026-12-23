@@ -3364,7 +3364,7 @@ static Type *call(Check *c, Node *n, Type *context) {
   }
   int id = frontend_builtin(n->a);
   if ((id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
-      id == FRONTEND_MAP_GROUP_BY || id == ZX_BUILTIN_OBJECT_GROUP_BY) {
+      id == FRONTEND_MAP_GROUP_BY || id == FRONTEND_OBJECT_GROUP_BY) {
     return collection_call(c, n, id, context);
   }
   if (id == FRONTEND_PROXY || id == FRONTEND_REVOCABLE) {
@@ -3633,17 +3633,17 @@ static Type *call(Check *c, Node *n, Type *context) {
       min = max = 3;
       break;
     case ZX_BUILTIN_OBJECT_DESCRIPTOR:
-    case ZX_BUILTIN_OBJECT_DEFINE_MANY:
+    case FRONTEND_OBJECT_DEFINE_MANY:
     case ZX_BUILTIN_OBJECT_SET_PROTOTYPE:
       min = max = 2;
       break;
-    case ZX_BUILTIN_OBJECT_DESCRIPTORS:
+    case FRONTEND_OBJECT_DESCRIPTORS:
     case ZX_BUILTIN_OBJECT_FREEZE:
-    case ZX_BUILTIN_OBJECT_SEAL:
+    case FRONTEND_OBJECT_SEAL:
     case ZX_BUILTIN_OBJECT_PREVENT:
     case ZX_BUILTIN_OBJECT_EXTENSIBLE:
-    case ZX_BUILTIN_OBJECT_FROZEN:
-    case ZX_BUILTIN_OBJECT_SEALED:
+    case FRONTEND_OBJECT_FROZEN:
+    case FRONTEND_OBJECT_SEALED:
       min = max = 1;
       break;
     case ZX_BUILTIN_OBJECT_ASSIGN:
@@ -3654,10 +3654,10 @@ static Type *call(Check *c, Node *n, Type *context) {
       min = max = 2;
       break;
     case ZX_BUILTIN_OBJECT_VALUES:
-    case ZX_BUILTIN_OBJECT_NAMES:
+    case FRONTEND_OBJECT_NAMES:
     case ZX_BUILTIN_OBJECT_ENTRIES:
     case FRONTEND_FROM_ENTRIES:
-    case ZX_BUILTIN_OBJECT_SYMBOLS:
+    case FRONTEND_OBJECT_SYMBOLS:
     case ZX_BUILTIN_IS_ERROR:
     case ZX_BUILTIN_GET_PROTOTYPE_OF:
     case ZX_BUILTIN_PARSE_HTML_UNSAFE:

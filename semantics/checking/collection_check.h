@@ -20,7 +20,7 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
   Node *arg = n->items, *annotation = n->a->annotation;
   int map = id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_WEAK_MAP;
   int weak = id == ZX_BUILTIN_WEAK_MAP || id == ZX_BUILTIN_WEAK_SET;
-  int group = id == FRONTEND_MAP_GROUP_BY || id == ZX_BUILTIN_OBJECT_GROUP_BY;
+  int group = id == FRONTEND_MAP_GROUP_BY || id == FRONTEND_OBJECT_GROUP_BY;
   int ref = id == ZX_BUILTIN_WEAK_REF,
       registry = id == ZX_BUILTIN_FINALIZATION_REGISTRY;
   if (group ? ((n->flags & F_CONSTRUCT) || !arg || !arg->next || arg->next->next)
@@ -62,7 +62,7 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
     require_type(arg->next, select, callback);
     Type *bucket = primitive(c, ZX_ARRAY);
     bucket->element = item;
-    if (id == ZX_BUILTIN_OBJECT_GROUP_BY) {
+    if (id == FRONTEND_OBJECT_GROUP_BY) {
       Type *keys = check_union(
           f, check_union(f, primitive(c, ZX_STRING), primitive(c, ZX_NUMBER)),
           primitive(c, TYPE_SYMBOL));

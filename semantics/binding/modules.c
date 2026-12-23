@@ -2409,6 +2409,9 @@ imports:
     if (m->needs_javascript_object & OBJECT_ACCESSORS) {
       m->needs_javascript_object |= m->needs_javascript_object >> OBJECT_NAMED;
     }
+    if (m->escapes_object_statics) {
+      m->needs_javascript_object = OBJECT_ALL;
+    }
     m->needs_javascript_object &= OBJECT_ALL;
     if (m->needs_javascript_object) {
       require_javascript_library(f, m, builtins, &m->javascript_object,

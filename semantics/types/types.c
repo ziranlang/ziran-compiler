@@ -5229,9 +5229,9 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_OBJECT_SET_PROTOTYPE:
     return frontend_primitive(f, TYPE_ANY);
   case ZX_BUILTIN_OBJECT_DEFINE:
-  case ZX_BUILTIN_OBJECT_DEFINE_MANY:
+  case FRONTEND_OBJECT_DEFINE_MANY:
   case ZX_BUILTIN_OBJECT_FREEZE:
-  case ZX_BUILTIN_OBJECT_SEAL:
+  case FRONTEND_OBJECT_SEAL:
   case ZX_BUILTIN_OBJECT_PREVENT:
     return args ? frontend_infer(f, scope, args) : frontend_primitive(f, ZX_OBJECT);
   case ZX_BUILTIN_OBJECT_DESCRIPTOR: {
@@ -5242,7 +5242,7 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     Type *desc = descriptor_type(f, frontend_primitive(f, TYPE_ANY));
     return frontend_union(f, desc, frontend_undefined(f));
   }
-  case ZX_BUILTIN_OBJECT_DESCRIPTORS: {
+  case FRONTEND_OBJECT_DESCRIPTORS: {
     Type *record = frontend_primitive(f, ZX_OBJECT);
     record->element = descriptor_type(f, frontend_primitive(f, TYPE_ANY));
     return record;
@@ -5268,12 +5268,12 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_CALL_THIS:
     return frontend_primitive(f, TYPE_ANY);
   case ZX_BUILTIN_OBJECT_EXTENSIBLE:
-  case ZX_BUILTIN_OBJECT_FROZEN:
-  case ZX_BUILTIN_OBJECT_SEALED:
+  case FRONTEND_OBJECT_FROZEN:
+  case FRONTEND_OBJECT_SEALED:
   case FRONTEND_IS:
   case FRONTEND_HAS_OWN:
     return frontend_primitive(f, ZX_BOOLEAN);
-  case ZX_BUILTIN_OBJECT_NAMES:
+  case FRONTEND_OBJECT_NAMES:
     return array(f, frontend_primitive(f, ZX_STRING));
   case ZX_BUILTIN_OBJECT_VALUES:
   case ZX_BUILTIN_OBJECT_ENTRIES: {
@@ -5356,9 +5356,9 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     }
     return record;
   }
-  case ZX_BUILTIN_OBJECT_GROUP_BY:
+  case FRONTEND_OBJECT_GROUP_BY:
     return frontend_primitive(f, ZX_OBJECT);
-  case ZX_BUILTIN_OBJECT_SYMBOLS:
+  case FRONTEND_OBJECT_SYMBOLS:
     return array(f, symbol_type(f));
   case ZX_BUILTIN_GET_PROTOTYPE_OF:
     return frontend_primitive(f, TYPE_ANY);
@@ -5465,25 +5465,25 @@ static const struct {
 } object_methods[] = {
     {"assign", ZX_BUILTIN_OBJECT_ASSIGN, 1, 2},
     {"create", ZX_BUILTIN_OBJECT_CREATE, 1, 2},
-    {"defineProperties", ZX_BUILTIN_OBJECT_DEFINE_MANY, 2, 2},
+    {"defineProperties", FRONTEND_OBJECT_DEFINE_MANY, 2, 2},
     {"defineProperty", ZX_BUILTIN_OBJECT_DEFINE, 3, 3},
     {"entries", ZX_BUILTIN_OBJECT_ENTRIES, 1, 1},
     {"freeze", ZX_BUILTIN_OBJECT_FREEZE, 1, 1},
     {"fromEntries", FRONTEND_FROM_ENTRIES, 1, 1},
     {"getOwnPropertyDescriptor", ZX_BUILTIN_OBJECT_DESCRIPTOR, 2, 2},
-    {"getOwnPropertyDescriptors", ZX_BUILTIN_OBJECT_DESCRIPTORS, 1, 1},
-    {"getOwnPropertyNames", ZX_BUILTIN_OBJECT_NAMES, 1, 1},
-    {"getOwnPropertySymbols", ZX_BUILTIN_OBJECT_SYMBOLS, 1, 1},
+    {"getOwnPropertyDescriptors", FRONTEND_OBJECT_DESCRIPTORS, 1, 1},
+    {"getOwnPropertyNames", FRONTEND_OBJECT_NAMES, 1, 1},
+    {"getOwnPropertySymbols", FRONTEND_OBJECT_SYMBOLS, 1, 1},
     {"getPrototypeOf", ZX_BUILTIN_GET_PROTOTYPE_OF, 1, 1},
-    {"groupBy", ZX_BUILTIN_OBJECT_GROUP_BY, 2, 2},
+    {"groupBy", FRONTEND_OBJECT_GROUP_BY, 2, 2},
     {"hasOwn", FRONTEND_HAS_OWN, 2, 2},
     {"is", FRONTEND_IS, 2, 2},
     {"isExtensible", ZX_BUILTIN_OBJECT_EXTENSIBLE, 1, 1},
-    {"isFrozen", ZX_BUILTIN_OBJECT_FROZEN, 1, 1},
-    {"isSealed", ZX_BUILTIN_OBJECT_SEALED, 1, 1},
+    {"isFrozen", FRONTEND_OBJECT_FROZEN, 1, 1},
+    {"isSealed", FRONTEND_OBJECT_SEALED, 1, 1},
     {"keys", 21, 1, 1},
     {"preventExtensions", ZX_BUILTIN_OBJECT_PREVENT, 1, 1},
-    {"seal", ZX_BUILTIN_OBJECT_SEAL, 1, 1},
+    {"seal", FRONTEND_OBJECT_SEAL, 1, 1},
     {"setPrototypeOf", ZX_BUILTIN_OBJECT_SET_PROTOTYPE, 2, 2},
     {"values", ZX_BUILTIN_OBJECT_VALUES, 1, 1},
 };

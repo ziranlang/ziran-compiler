@@ -116,10 +116,27 @@ static void note_prototype_escape(SourceModule *m, Node *n, Node *parent, Node *
 }
 
 static unsigned object_part(const char *name) {
-  return !strcmp(name, "fromEntries") ? OBJECT_ENTRIES
-         : !strcmp(name, "is")        ? OBJECT_SAME
-         : !strcmp(name, "hasOwn")    ? OBJECT_OWN
-                                      : 0;
+  static const struct {
+    const char *name;
+    unsigned part;
+  } parts[] = {{"fromEntries", OBJECT_ENTRIES},
+               {"is", OBJECT_SAME},
+               {"hasOwn", OBJECT_OWN},
+               {"groupBy", OBJECT_GROUP},
+               {"getOwnPropertyDescriptors", OBJECT_DESCRIPTORS | OBJECT_ANY},
+               {"defineProperties", OBJECT_DEFINE},
+               {"seal", OBJECT_SEAL},
+               {"isFrozen", OBJECT_CLOSED},
+               {"isSealed", OBJECT_CLOSED},
+               {"getOwnPropertyNames", OBJECT_NAMES | OBJECT_ANY},
+               {"getOwnPropertySymbols", OBJECT_NAMES | OBJECT_ANY}};
+
+  for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+    if (!strcmp(name, parts[i].name)) {
+      return parts[i].part;
+    }
+  }
+  return 0;
 }
 
 /* Prototype methods can be read through member expressions, destructuring,
@@ -152,7 +169,7 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
                !strcmp(name, "__defineSetter__") || !strcmp(name, "__lookupGetter__") ||
                !strcmp(name, "__lookupSetter__"))) {
     m->needs_javascript_object |=
-        !strcmp(name, "constructor") ? OBJECT_ALL : OBJECT_ACCESSORS;
+        !strcmp(name, "constructor") ? OBJECT_ANY : OBJECT_ACCESSORS;
   }
   if (name && (!strcmp(name, "toLocaleString") || !strcmp(name, "localeCompare") ||
                !strcmp(name, "normalize"))) {
@@ -168,11 +185,8 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
  * functions itself, and only some of those lead to a method of all objects. */
 static unsigned object_parts(const Node *use) {
   static const char *const engine[] = {
-      "assign",         "create",         "defineProperties",
-      "defineProperty", "entries",        "freeze",
-      "groupBy",        "isExtensible",   "isFrozen",
-      "isSealed",       "keys",           "preventExtensions",
-      "seal",           "setPrototypeOf", "values"};
+      "assign",       "create", "defineProperty",    "entries",        "freeze",
+      "isExtensible", "keys",   "preventExtensions", "setPrototypeOf", "values"};
   const char *name = use && use->kind == N_GET ? use->text : "";
   for (size_t i = 0; i < sizeof engine / sizeof *engine; i++) {
     if (!strcmp(name, engine[i])) {
@@ -180,7 +194,7 @@ static unsigned object_parts(const Node *use) {
     }
   }
   unsigned part = object_part(name);
-  return part ? part : OBJECT_ALL;
+  return part ? part : OBJECT_ANY;
 }
 
 static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
@@ -232,13 +246,13 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     /* An escaped Reflect namespace can inspect all inherited properties. */
     if (!parent || parent->kind != N_GET || !outer || outer->kind != N_CALL ||
         outer->a != parent) {
-      m->needs_javascript_object = OBJECT_ALL;
+      m->needs_javascript_object |= OBJECT_ANY;
       reach_prototype_methods(m, 1);
     } else if (!strcmp(parent->text, "get") || !strcmp(parent->text, "has") ||
                !strcmp(parent->text, "getOwnPropertyDescriptor")) {
       require_object_key(m, NULL, outer->items ? outer->items->next : NULL);
     } else if (!strcmp(parent->text, "ownKeys")) {
-      m->needs_javascript_object = OBJECT_ALL;
+      m->needs_javascript_object |= OBJECT_ANY;
       reach_prototype_methods(m, 1);
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Proxy")) {

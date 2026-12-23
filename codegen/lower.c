@@ -6140,9 +6140,12 @@ static void install_libraries(Function *f, int realm) {
     install_library(f, library, "installObjectStatics");
   }
   if (module->javascript_object) {
-    static const char *const parts[] = {"installFromEntries", "installSameValue",
-                                        "installHasOwn", "installAccessors"};
-    for (int i = 0; i < 4; i++) {
+    static const char *const parts[] = {"installFromEntries",      "installSameValue",
+                                        "installHasOwn",           "installAccessors",
+                                        "installGroupBy",          "installDescriptors",
+                                        "installDefineProperties", "installSeal",
+                                        "installClosed",           "installNames"};
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
       if (module->needs_javascript_object >> i & 1) {
         install_library(f, module->javascript_object, parts[i]);
       }
