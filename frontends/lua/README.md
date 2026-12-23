@@ -108,8 +108,9 @@ Scalar output proofs also cover nested blocks and branches with scalar truth
 conditions or numeric comparisons. Each branch carries its own local state;
 a join keeps a type only when both paths agree, and keeps a formatting constant
 only when both values have identical bits, including signed zero. Unknown
-numbers still use the Lua number-format module. Mixed types and unknown Boolean
-output retain the general compatibility path. Numeric for, while and repeat
+numbers still use the Lua number-format module; proven Booleans select their
+literal text through ordinary branches. Mixed types retain the general
+compatibility path. Numeric for, while and repeat
 loops discard incoming constants for every assigned binding, then check that
 each normal backedge preserves its incoming scalar type. The for control
 binding is a fresh unknown Number on each iteration. Nested loops and prints

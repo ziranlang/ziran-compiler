@@ -4,7 +4,7 @@
 
 - C modules turn a whole plain value into bytes and back with `zxv_tree_data` and `zxv_tree_from`.
 - `|`, `&`, `^`, `~` and the shifts of numbers are machine operations, and a value that stays a 32-bit integer through a loop is one in the image too. Such loops take an eighth to half of the time.
-- Lua scalar branches and loops keep proven numeric operations and print without unused global machinery, while retaining number formatting and type changes.
+- Lua scalar branches and loops keep proven numeric operations and print numbers and Booleans without unused global machinery, retaining exact formatting and type changes.
 - Loops over plain numbers run up to 15 times faster in native code, and images carry no unused dynamic copies of numbers.
 - `RegExp` comes from `ziran/javascript/regexp`, in the parts a program uses. Searches with a literal run without an object, and `new RegExp` of a fixed text is a literal. A pattern that can match otherwise than in other engines gives a warning.
 - C modules lose `zxv_regexp`; they import `newRegExp` from `ziran/javascript/regexp.c`.
@@ -57,5 +57,3 @@
 - JSX components in apps that import `AppRegistry` keep their own hooks and see their real parent context.
 - C modules can name public types `Namespace.Member` or `default` and declare Promise results.
 - A sound, image or font that a `*.d.ts` file declares as a number is imported as a number, as in React Native.
-- TypeScript narrows inside optional calls and matches computed constant keys to properties.
-- Python and Java programs can open a window with `zx_view`, as C programs do.

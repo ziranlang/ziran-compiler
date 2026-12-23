@@ -490,7 +490,17 @@ static const LuaNode *last_argument(const LuaNode *n) {
 
 static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
   if (node->scalar_kind == LUA_SCALAR_BOOLEAN) {
-    return node->number ? string(e, "true", 4) : string(e, "false", 5);
+    if (node->scalar_known) {
+      return node->number ? string(e, "true", 4) : string(e, "false", 5);
+    }
+    uint32_t result = fresh(e);
+    uint32_t no = EMIT(e, BRANCH, value, 0);
+    move(e, result, string(e, "true", 4));
+    uint32_t done = jump(e);
+    patch(e, no, 1, here(e));
+    move(e, result, string(e, "false", 5));
+    patch(e, done, 0, here(e));
+    return result;
   }
   if (node->scalar_kind == LUA_SCALAR_NIL) {
     return string(e, "nil", 3);

@@ -784,7 +784,7 @@ static int scalar_output_body(Frontend *f, LuaNode *node, ScalarLocal **state,
       }
       for (LuaNode *arg = call->list; arg; arg = arg->next) {
         int kind = scalar_expression(arg, locals, numbers);
-        if (!kind || (kind == LUA_SCALAR_BOOLEAN && !arg->scalar_known)) {
+        if (!kind) {
           return 0;
         }
         *numbers |= kind == LUA_SCALAR_NUMBER && !lua_scalar_integer(arg);
