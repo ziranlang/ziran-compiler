@@ -3933,6 +3933,29 @@ static uint32_t template_text(Function *f, Node *n, uint32_t prefix, uint32_t va
   return TEMP(f, METHOD, prefix, frontend_name(f->frontend, "concat"), value);
 }
 
+/* Adds the parts of the template N to the operands of one concat. A value that can be
+ * a symbol ends that operation, so that its error comes before the next substitution
+ * is evaluated. */
+static void template_parts(Function *f, Node *n, Words *args) {
+  if (n->kind != N_BINARY || !(n->flags & F_TEMPLATE)) {
+    push(args, expression(f, n));
+    push(args, frontend_name(f->frontend, "concat"));
+    return;
+  }
+  template_parts(f, n->a, args);
+  if (n->b->kind == N_STRING && !n->b->text_length) {
+    return;
+  }
+  note_conversion(f, n->b);
+  uint32_t value = expression(f, n->b);
+  int plain = plain_type(frontend_infer(f->frontend, n->b->scope, n->b));
+  push(args, plain ? value : property_key(f, value));
+  if (!plain) {
+    args->data[0] = temporary(f, ZX_OP_METHOD, args->data, args->count);
+    args->count = 2;
+  }
+}
+
 /* Whether no module can replace what the class does, nor, for a pattern that
  * REMEMBERS its last match, where that ended. */
 static int regexp_untouched(Function *f, int remembers) {
@@ -4831,8 +4854,12 @@ static uint32_t expression_value(Function *f, Node *n) {
     if (n->flags & F_TEMPLATE) {
       /* Template substitutions use ToString, whereas + first requests the
        * default primitive hint. The prefix is always a primitive string. */
-      uint32_t prefix = expression(f, n->a);
-      return template_text(f, n->b, prefix, expression(f, n->b));
+      Words args = {0};
+      template_parts(f, n, &args);
+      uint32_t text = args.count > 2 ? temporary(f, ZX_OP_METHOD, args.data, args.count)
+                                     : args.data[0];
+      free(args.data);
+      return text;
     }
     if (!strcmp(op, ",")) {
       expression(f, n->a);

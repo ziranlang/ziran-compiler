@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Native programs read letters and compare texts without a call, and a template text is one operation.
 - Small programs get the methods and operators they need for `new Array(…)` as a prototype, wrappers from `Object.assign`, and generators and async functions made from text.
 - A list can stand where TypeScript asks for an object with some of its methods, such as `{ map(...) }`, and functions with such parameters also take texts and numbers.
 - Compiled functions on numbers nest up to 4,000 calls, as far as the stack allows; Windows programs ask for 8 MB of it.

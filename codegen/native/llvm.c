@@ -366,7 +366,7 @@ static void context_reads(FILE *out, const NativeCalls *calls) {
   fputs(
       "@zx_undefined = private unnamed_addr constant %Value zeroinitializer\n"
       "%Frame = type {ptr, %Value, ptr, ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i32}\n"
-      "%Context = type {%Frame, ptr, ptr}\n"
+      "%Context = type {%Frame, ptr, ptr, ptr}\n"
       "%Module = type {i32, i32, i32, i32, ptr, ptr, ptr, i32}\n"
       "%Heap = type {ptr, i16, i16, i32, ptr, ptr, ptr, ptr}\n"
       "define internal void @zx_load_string(ptr %ctx, ptr %d, ptr %ops) alwaysinline "
@@ -1090,6 +1090,7 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   if (comparison) {
     fprintf(out, "  %%bool%u = uitofp i1 %%v%u to double\n", pc, pc);
   }
+  int texts = !a_num && !b_num && comparison && op->op == ZX_OP_ARITH && op->count == 4;
   fprintf(out,
           "  %%dx%u = getelementptr %%Value, ptr %%d%u, i32 0, i32 1\n  store i32 %u, "
           "ptr %%d%u\n  store double %%%s%u, ptr %%dx%u\n",
@@ -1097,6 +1098,14 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
           pc, pc);
   if (need_dyn) {
     fprintf(out, "  br label %%join%u\ndyn%u:\n", pc, pc);
+    if (texts) {
+      e->uses_dense_slot = 1;
+      fprintf(out,
+              "  %%read%u = call i1 @zx_texts_compare(ptr %%a%u, ptr %%b%u, ptr %%d%u, "
+              "i32 %u)\n"
+              "  br i1 %%read%u, label %%join%u, label %%other%u\nother%u:\n",
+              pc, pc, pc, pc, k, pc, pc, pc, pc);
+    }
     if (e->line) {
       emit_line_call(e);
     }
@@ -2664,6 +2673,8 @@ static void string_unit(FILE *out) {
         out);
 }
 
+#include "text_reads.h"
+
 /* A borrowed slot is valid only on a straight-line edge where neither input
    is replaced. Only direct numeric operations and register copies may intervene.
    operation() clears the slot on the dynamic edge of each guarded operation. */
@@ -2833,9 +2844,18 @@ static void indexed(Emitter *e, const ZxInstruction *op, uint32_t pc,
             "  br label %%direct%u\ntyped%u:\n"
             "  %%done%u = call i1 @zx_%s_element(ptr %%base%u, ptr %%key%u, ptr "
             "%%reg%u, i1 %s)\n"
-            "  br i1 %%done%u, label %%direct%u, label %%dyn%u\ndirect%u:\n",
+            "  br i1 %%done%u, label %%direct%u, label %%%s%u\n",
             pc, pc, pc, read ? "read" : "write", pc, pc, pc,
-            fact.word & WORD_U32 ? "true" : "false", pc, pc, pc, pc);
+            fact.word & WORD_U32 ? "true" : "false", pc, pc, read ? "text" : "dyn", pc);
+    if (read) {
+      fprintf(out,
+              "text%u:\n"
+              "  %%letter%u = call i1 @zx_text_letter(ptr %%ctx, ptr %%base%u, ptr "
+              "%%key%u, ptr %%reg%u)\n"
+              "  br i1 %%letter%u, label %%direct%u, label %%dyn%u\n",
+              pc, pc, pc, pc, pc, pc, pc, pc);
+    }
+    fprintf(out, "direct%u:\n", pc);
     if (pair) {
       fputs("  store ptr null, ptr %borrow\n", out);
     }
@@ -5341,6 +5361,9 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     case ZX_OP_ARITH:
       binary(&e, op, i);
       break;
+    case ZX_OP_METHOD:
+      text_method_call(&e, op, i);
+      break;
     case ZX_OP_TYPED_UNBOX:
       unbox_value(&e, op, i);
       break;
@@ -5831,6 +5854,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden void @zx_ir_scalar_leave(ptr,ptr)\n"
         "declare hidden i32 @zx_ir_scalar_leaf(ptr,i32,i32)\n"
         "declare hidden i32 @zx_ir_units(ptr,ptr,ptr,ptr,ptr)\n"
+        "declare hidden i32 @zx_ir_text_order(ptr,ptr) nounwind memory(read)\n"
         "declare hidden void @zx_ir_rest_array(ptr,i32,i32)\n"
         "declare hidden ptr @zx_ir_byte_get(ptr,ptr)\n"
         "declare hidden i32 @zx_ir_truth(ptr, i32)\ndeclare hidden void "
@@ -5890,6 +5914,7 @@ void compiler_llvm_body(FILE *out, const ZxFunction *f, uint32_t id) {
   if (body(out, f, id, 1, 1, NULL)) {
     dense_slot(out);
     string_unit(out);
+    text_helpers(out);
   }
 }
 
@@ -5929,6 +5954,7 @@ void compiler_llvm_guest(FILE *out, const ZxFunction *functions,
   if (uses_dense_slot) {
     dense_slot(out);
     string_unit(out);
+    text_helpers(out);
   }
   free(calls.scalar);
   free(calls.number_result);
@@ -6006,6 +6032,7 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
   if (uses_dense_slot) {
     dense_slot(out);
     string_unit(out);
+    text_helpers(out);
   }
   fprintf(out, "@zx_bodies = hidden constant [%u x ptr] [", p->function_count);
   for (uint32_t i = 0; i < p->function_count; i++) {
@@ -6260,6 +6287,7 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
       if (uses_dense_slot) {
         dense_slot(out);
         string_unit(out);
+        text_helpers(out);
       }
       char name[80];
       snprintf(name, sizeof name, "module-%s.ll", names.modules[m]);
