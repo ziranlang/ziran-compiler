@@ -8,8 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { LUA_COMPARE_BASE = 10 };
-
 /* Lua module globals: slot 0 holds the chunk's returned value (the default
    export) and slot 1 the global environment table. */
 enum { MODULE_RESULT, MODULE_ENVIRONMENT, MODULE_SLOTS };

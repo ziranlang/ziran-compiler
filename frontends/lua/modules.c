@@ -614,10 +614,38 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
   return kind;
 }
 
-static int scalar_output(Frontend *f, LuaModule *lua, int *numbers) {
-  ScalarLocal *locals = NULL;
-  int prints = 0;
-  for (LuaNode *node = lua->chunk->body; node; node = node->next) {
+static const ScalarLocal *numeric_local_binding(const ScalarLocal *locals,
+                                                const LuaVar *var) {
+  for (; locals; locals = locals->next) {
+    if (locals->var == var) {
+      return locals;
+    }
+  }
+  return NULL;
+}
+
+/* Conditions may use scalar truth or numeric comparisons without exposing an
+ * environment or running a metamethod. They do not acquire a constant value. */
+static int scalar_condition(LuaNode *node, ScalarLocal *locals, int *numbers) {
+  if (node->kind == LUA_PAREN || (node->kind == LUA_UNARY && node->op == ZX_LUA_NOT)) {
+    return scalar_condition(node->a, locals, numbers);
+  }
+  if (node->kind == LUA_AND || node->kind == LUA_OR) {
+    return scalar_condition(node->a, locals, numbers) &&
+           scalar_condition(node->b, locals, numbers);
+  }
+  if (node->kind == LUA_BINARY && node->op >= LUA_COMPARE_BASE &&
+      node->op <= LUA_COMPARE_BASE + ZX_LUA_GE) {
+    return scalar_expression(node->a, locals, numbers) == LUA_SCALAR_NUMBER &&
+           scalar_expression(node->b, locals, numbers) == LUA_SCALAR_NUMBER;
+  }
+  return scalar_expression(node, locals, numbers) != 0;
+}
+
+static int scalar_output_body(Frontend *f, LuaNode *node, ScalarLocal **state,
+                              int *numbers, int *prints) {
+  ScalarLocal *locals = *state;
+  for (; node; node = node->next) {
     if (node->kind == LUA_LOCAL_STATEMENT || node->kind == LUA_ASSIGN) {
       if (!node->list || node->list->next) {
         return 0;
@@ -638,18 +666,50 @@ static int scalar_output(Frontend *f, LuaModule *lua, int *numbers) {
       if (!kind) {
         return 0;
       }
-      ScalarLocal *local = locals;
-      while (local && local->var != var) {
-        local = local->next;
+      /* Persistent bindings keep sibling branch states independent. */
+      ScalarLocal *local = source_alloc(&f->arena, sizeof *local);
+      *local = (ScalarLocal){.var = var,
+                             .kind = kind,
+                             .known = node->list->scalar_known,
+                             .number = node->list->number,
+                             .next = locals};
+      locals = local;
+    } else if (node->kind == LUA_DO) {
+      if (!scalar_output_body(f, node->a, &locals, numbers, prints)) {
+        return 0;
       }
-      if (!local) {
-        local = source_alloc(&f->arena, sizeof *local);
-        *local = (ScalarLocal){.var = var, .next = locals};
-        locals = local;
+    } else if (node->kind == LUA_IF) {
+      if (!scalar_condition(node->a, locals, numbers)) {
+        return 0;
       }
-      local->kind = kind;
-      local->known = node->list->scalar_known;
-      local->number = node->list->number;
+      ScalarLocal *yes = locals, *no = locals;
+      if (!scalar_output_body(f, node->b->a, &yes, numbers, prints) ||
+          (node->c &&
+           !scalar_output_body(f, node->c->kind == LUA_IF ? node->c : node->c->a, &no,
+                               numbers, prints))) {
+        return 0;
+      }
+      ScalarLocal *merged = locals;
+      for (const ScalarLocal *prior = locals; prior; prior = prior->next) {
+        if (numeric_local_binding(locals, prior->var) != prior) {
+          continue;
+        }
+        const ScalarLocal *left = numeric_local_binding(yes, prior->var);
+        const ScalarLocal *right = numeric_local_binding(no, prior->var);
+        if (!left || !right || left->kind != right->kind) {
+          return 0;
+        }
+        ScalarLocal *local = source_alloc(&f->arena, sizeof *local);
+        *local = (ScalarLocal){
+            .var = prior->var,
+            .kind = left->kind,
+            .known = left->known && right->known &&
+                     !memcmp(&left->number, &right->number, sizeof left->number),
+            .number = left->number,
+            .next = merged};
+        merged = local;
+      }
+      locals = merged;
     } else if (node->kind == LUA_CALL_STATEMENT) {
       LuaNode *call = node->a;
       if (call->kind != LUA_CALL || call->a->kind != LUA_GLOBAL ||
@@ -658,32 +718,30 @@ static int scalar_output(Frontend *f, LuaModule *lua, int *numbers) {
       }
       for (LuaNode *arg = call->list; arg; arg = arg->next) {
         int kind = scalar_expression(arg, locals, numbers);
-        if (!kind) {
+        if (!kind || (kind == LUA_SCALAR_BOOLEAN && !arg->scalar_known)) {
           return 0;
         }
         *numbers |= kind == LUA_SCALAR_NUMBER && !lua_scalar_integer(arg);
       }
-      prints++;
+      (*prints)++;
     } else {
       return 0;
     }
   }
-  return prints != 0;
+  *state = locals;
+  return 1;
+}
+
+static int scalar_output(Frontend *f, LuaModule *lua, int *numbers) {
+  ScalarLocal *locals = NULL;
+  int prints = 0;
+  return scalar_output_body(f, lua->chunk->body, &locals, numbers, &prints) &&
+         prints != 0;
 }
 
 /* A closed scalar chunk cannot acquire a metatable or expose a function.
  * Record numeric operand proofs on expression nodes for shared lowering.
  * Loops additionally require stable bindings across every backedge. */
-static const ScalarLocal *numeric_local_binding(const ScalarLocal *locals,
-                                                const LuaVar *var) {
-  for (; locals; locals = locals->next) {
-    if (locals->var == var) {
-      return locals;
-    }
-  }
-  return NULL;
-}
-
 static int numeric_local_expression(LuaNode *node, const ScalarLocal *locals) {
   if (!node) {
     return 0;

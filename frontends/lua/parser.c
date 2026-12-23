@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { LUA_COMPARE_BASE = 10, LUA_UNARY_PRIORITY = 8 };
+enum { LUA_UNARY_PRIORITY = 8 };
 
 typedef struct BlockScope BlockScope;
 

@@ -104,6 +104,14 @@ An isolated valid UTF-8 literal print uses the shared print lowering; spelling i
 `_G.print` in a private root produces the same image bytes as `print`.
 Embedded NULs retain their bytes. Invalid UTF-8 stays on Lua's raw byte path.
 
+Scalar output proofs also cover nested blocks and branches with scalar truth
+conditions or numeric comparisons. Each branch carries its own local state;
+a join keeps a type only when both paths agree, and keeps a formatting constant
+only when both values have identical bits, including signed zero. Unknown
+numbers still use the Lua number-format module. Mixed types and unknown Boolean
+output retain the general compatibility path. Calls other than the original
+`print`, loops, jumps and binary strings exclude this proof.
+
 Proven loop-variable reads explicitly unbox f64 across debugger-visible storage;
 the one shared optimizer emits ordinary ZX01 add, sub, mul, fdiv and neg.
 The frontend does not fold, reassociate or replace arithmetic identities.
