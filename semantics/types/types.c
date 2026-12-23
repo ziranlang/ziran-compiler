@@ -518,6 +518,24 @@ Type *frontend_bound_function(Frontend *f, Type *fn, size_t bound) {
 
 static Type *instantiate_inferred_result(Frontend *, Scope *, Type *);
 
+/* call(), apply() and bind() see the last overload of a function, and each of its
+ * type parameters as the constraint, or as unknown without one. */
+static Type *last_signature(Frontend *f, Type *fn) {
+  while (fn->next && fn->next->kind == ZX_FUNCTION) {
+    fn = fn->next;
+  }
+  if (!fn->syntax || !fn->syntax->type_parameters || (fn->syntax->flags & F_CLASS)) {
+    return fn;
+  }
+  Scope *local = frontend_scope(f, fn->syntax->scope, fn->syntax);
+  for (Node *p = fn->syntax->type_parameters; p; p = p->next) {
+    frontend_declare(f, local, p->text, p, 1)->type =
+        p->annotation ? frontend_type(f, local, p->annotation)
+                      : frontend_primitive(f, TYPE_UNKNOWN);
+  }
+  return instantiate_inferred_result(f, local, fn);
+}
+
 Type *frontend_function_member(Frontend *f, Type *fn, const char *name) {
   if (!strcmp(name, "name")) {
     return frontend_primitive(f, ZX_STRING);
@@ -553,6 +571,7 @@ Type *frontend_function_member(Frontend *f, Type *fn, const char *name) {
   if (!apply && !bind && strcmp(name, "call")) {
     return frontend_object_member(f, fn, name);
   }
+  fn = last_signature(f, fn);
   Type *receiver = fn->receiver               ? fn->receiver
                    : fn->constructor && !bind ? fn->result
                                               : frontend_primitive(f, TYPE_UNKNOWN);
@@ -819,6 +838,8 @@ static Type *math_namespace_type(Frontend *f) {
 
 static Type *instantiate_alias(Frontend *, Scope *, Symbol *, Node *);
 
+#include "member_values.h"
+
 /* Primitive values see the members of their global wrapper interface. A
  * module-local declaration with the same spelling does not augment it. */
 Type *frontend_primitive_member(Frontend *f, Scope *scope, Type *receiver,
@@ -910,6 +931,12 @@ Type *frontend_primitive_member(Frontend *f, Scope *scope, Type *receiver,
     Type *digits =
         frontend_union(f, frontend_primitive(f, ZX_NUMBER), frontend_undefined(f));
     return library_function(f, frontend_primitive(f, ZX_STRING), 0, digits, NULL, NULL);
+  }
+  if (kind == ZX_ARRAY) {
+    Type *value = member_value(f, "Array", receiver, name);
+    if (value) {
+      return value;
+    }
   }
   return frontend_object_member(f, frontend_primitive(f, kind), name);
 }
@@ -5780,7 +5807,7 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
   int parse = id == ZX_BUILTIN_PARSE_INT || id == ZX_BUILTIN_PARSE_FLOAT;
   unsigned inputs = zx_fixed_numeric_arity(id);
   if (!inputs && id != ZX_BUILTIN_RANDOM && !predicate && !parse) {
-    return NULL;
+    return constructor_member_value(f, n);
   }
   Type *t = frontend_primitive(f, ZX_FUNCTION);
   t->result = frontend_primitive(f, predicate ? ZX_BOOLEAN : ZX_NUMBER);

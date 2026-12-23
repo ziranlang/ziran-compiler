@@ -898,8 +898,11 @@ static void demand_methods(Function *f, int kind, const char *name) {
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
     if (ranges[i].end && (int)(source_methods[i].core / SOURCE_METHOD_KIND) == kind &&
         (!name || !strcmp(source_methods[i].name, name))) {
-      /* Only the check for a pattern needs the text library's installer. */
-      if (kind != SOURCE_TEXT_METHOD || *source_methods[i].operands == 'p') {
+      /* Of the text library only the checks for a pattern or an Intl.Locale need the
+       * installer. */
+      char takes = *source_methods[i].operands;
+      if (kind != SOURCE_TEXT_METHOD || takes == 'p' ||
+          (takes == '-' && !source_pattern_method(&source_methods[i]))) {
         demand_range(f, ranges[SOURCE_METHOD_COUNT + kind], f->index);
       }
       demand_range(f, ranges[i], f->index);
