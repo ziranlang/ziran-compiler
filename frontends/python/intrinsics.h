@@ -806,7 +806,7 @@ static const struct {
      "  }\n"
      "  if (typeof x === 'function' && x.$enum) return \"<enum '\" + x.__name__ + "
      "\"'>\";\n"
-     "  if (typeof x === 'function' && x.__name__) {\n"
+     "  if (typeof x === 'function' && x.__name__ && !x.$function) {\n"
      "    const prefix = x.__module__ ? x.__module__ + '.' : '';\n"
      "    return \"<class '\" + prefix + x.__name__ + \"'>\";\n"
      "  }\n"
@@ -2422,8 +2422,16 @@ static const struct {
      "  if (fn.__annotations__) bound.__annotations__ = fn.__annotations__;\n"
      "  if (fn.__type_params__) bound.__type_params__ = fn.__type_params__;\n"
      "  if (fn.__isabstractmethod__) bound.__isabstractmethod__ = true;\n"
+     "  if (fn.$function) $named(bound, fn.__name__, fn.__qualname__);\n"
      "  return bound;\n"
      "}\n"},
+    /* Classes have a __name__ too, so functions with one are marked. */
+    {"$named", "function $named(fn, name, qualified) {\n"
+               "  fn.$function = true;\n"
+               "  fn.__name__ = name;\n"
+               "  fn.__qualname__ = qualified;\n"
+               "  return fn;\n"
+               "}\n"},
     {"$bindMembers", "function $bindMembers(cls) {\n"
                      "  for (const key of Object.keys(cls.$members)) {\n"
                      "    const member = cls.$members[key];\n"

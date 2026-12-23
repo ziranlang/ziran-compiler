@@ -132,7 +132,8 @@ static const char sequence_index_source[] =
  * of theirs still gives undefined. */
 static const char no_attribute_source[] =
     "function $noAttribute(x, name) {\n"
-    "  const own = typeof x === 'function' && x.__name__ ? \"type object '\" + "
+    "  const own = typeof x === 'function' && x.__name__ && !x.$function ? \"type "
+    "object '\" + "
     "x.__name__ + \"'\" :\n"
     "    x != null && typeof x === 'object' && !x.$type && typeof x.__name__ === "
     "'string' ?\n"

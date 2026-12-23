@@ -73,6 +73,10 @@ typedef struct Python {
   /* Text constants that name a method, for getattr. */
   int names_text, names_format, names_number;
   Tree *derived_method;
+  /* The program asks for the names of functions. OUTER_NAME precedes those made here.
+   */
+  int uses_names;
+  const char *outer_name;
   int module_annotations, uses_annotations, uses_type_params, lazy_type;
   size_t capacity;
   char *buffer;
@@ -1290,6 +1294,14 @@ static void collect_globals(Python *p, Tree *n) {
   if (is(n, "Attribute") && !strcmp(text(n, "attr"), "__annotations__")) {
     p->uses_annotations = 1;
   }
+  if (is(n, "Attribute") && listed(" __name__ __qualname__ ", text(n, "attr"))) {
+    p->uses_names = 1;
+  }
+  if (is(n, "Constant") && is(field(n, "value"), "str") &&
+      (!strcmp(field(n, "value")->text, "\"__name__\"") ||
+       !strcmp(field(n, "value")->text, "\"__qualname__\""))) {
+    p->uses_names = 1;
+  }
   if (is(n, "Import") || is(n, "ImportFrom")) {
     p->redirects = 1;
   }
@@ -1308,6 +1320,10 @@ static void collect_globals(Python *p, Tree *n) {
       const char *module = is(n, "Import") ? text(a, "name") : text(n, "module");
       if (!strcmp(module, "builtins")) {
         p->uses_builtins = 1;
+      }
+      /* wraps and update_wrapper copy names. */
+      if (!strcmp(module, "functools")) {
+        p->uses_names = 1;
       }
     }
   }
@@ -1451,6 +1467,25 @@ static void builtins_module(Python *p) {
     emit(p, "%s:$errors.types.%s,", exceptions[i], exceptions[i]);
   }
   emit(p, "};\n");
+}
+
+/* The name of a builtin function that ATTR asks N for, or NULL. */
+static const char *builtin_name(Python *p, Tree *n, const char *attr) {
+  if (!is(n, "Name") || !listed(" __name__ __qualname__ ", attr) ||
+      name_bound(p, text(n, "id"))) {
+    return NULL;
+  }
+  for (size_t i = 0; i < sizeof builtins / sizeof *builtins; i++) {
+    if (!strcmp(text(n, "id"), builtins[i])) {
+      return builtins[i];
+    }
+  }
+  for (size_t i = 0; i < sizeof extra_builtins / sizeof *extra_builtins; i++) {
+    if (!strcmp(text(n, "id"), extra_builtins[i])) {
+      return extra_builtins[i];
+    }
+  }
+  return NULL;
 }
 
 static void name_ref(Python *p, Tree *n) {
@@ -2287,6 +2322,8 @@ static void expr(Python *p, Tree *n) {
        the calling module is the only one that imports its provider. */
     const char *attr = text(n, "attr"), *types = method_receivers(attr);
     if (type_method(p, n)) {
+    } else if (builtin_name(p, value, attr)) {
+      emit(p, "'%s'", builtin_name(p, value, attr));
     } else if (!p->uses_tk && listed(" real imag numerator denominator ", attr)) {
       emit(p, "$numberAttribute(");
       expr(p, value);
@@ -2646,6 +2683,15 @@ static void define_plain(Python *p, Tree *n) {
   p->scope = local.parent;
 }
 
+/* The qualified NAME of something made here, followed by END. */
+static const char *qualified(Python *p, const char *name, const char *end) {
+  const char *outer = p->outer_name ? p->outer_name : "";
+  size_t size = strlen(outer) + strlen(name) + strlen(end) + 1;
+  char *result = source_alloc(p->arena, size);
+  snprintf(result, size, "%s%s%s", outer, name, end);
+  return result;
+}
+
 static void define(Python *p, Tree *n, int method) {
   if (p->plain_view) {
     define_plain(p, n);
@@ -2668,7 +2714,14 @@ static void define(Python *p, Tree *n, int method) {
     expr(p, dec);
     emit(p, "(");
   }
-  emit(p, "(($fn)=>{$fn.$pythonFunction=true;return $fn;})(");
+  const char *own_name = lambda ? "<lambda>" : text(n, "name");
+  const char *outer_name = p->outer_name;
+  if (p->uses_names) {
+    emit(p, "(($fn)=>{$fn.$pythonFunction=true;return $named($fn,'%s','%s');})(",
+         own_name, qualified(p, own_name, ""));
+  } else {
+    emit(p, "(($fn)=>{$fn.$pythonFunction=true;return $fn;})(");
+  }
   Tree *params = field(n, "type_params");
   ScopePy parameters = {0};
   if (params) {
@@ -2713,6 +2766,7 @@ static void define(Python *p, Tree *n, int method) {
   unsigned loop = p->loop;
   p->loop = 0;
   p->boxed = boxed;
+  p->outer_name = qualified(p, own_name, ".<locals>.");
   int index = 0;
   for (Tree *a = args->child; a; a = a->next) {
     if (!is(a, "arg")) {
@@ -2741,6 +2795,7 @@ static void define(Python *p, Tree *n, int method) {
     }
   }
   p->boxed = outer_box;
+  p->outer_name = outer_name;
   if (async && !generator) {
     emit(p, "});");
   }
@@ -3007,7 +3062,14 @@ static void class_def(Python *p, Tree *n) {
       unsupported(p, v, "class member");
     }
   }
-  emit(p, "};$v_%s.__name__='%s';$v_%s.__module__=$moduleName;$v_%s.__base__=", name,
+  const char *outer_name = p->outer_name;
+  if (p->uses_names) {
+    emit(p, "};$v_%s.__qualname__='%s'", name, qualified(p, name, ""));
+  } else {
+    emit(p, "}");
+  }
+  p->outer_name = qualified(p, name, ".");
+  emit(p, ";$v_%s.__name__='%s';$v_%s.__module__=$moduleName;$v_%s.__base__=", name,
        name, name, name);
   if (params || is(base, "Subscript")) {
     emit(p, "$lib__typing.$generic($v_%s,", name);
@@ -3084,6 +3146,7 @@ static void class_def(Python *p, Tree *n) {
       }
     }
   }
+  p->outer_name = outer_name;
   emit(p, "$bindMembers($v_%s);", name);
   if (option) {
     emit(p, "const $meta%zu=", n->offset);

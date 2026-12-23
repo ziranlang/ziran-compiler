@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python functions, methods and lambdas have `__name__` and `__qualname__`, as builtins and classes do.
 - `any` behaves as in TypeScript: it stays `any` after an assignment to a variable, field or element, also when a member is optional, and is accepted by typed arrays, `Map`, `Array.from`, `map`, `sort` and the like. A `let` that starts as `null` takes the type of later values.
 - Native code makes records, short arrays, closures and the cells of captured variables without a call into the runner. Its fast loops assign variables of modules and captured ones in place.
 - Python exceptions raised in a handler of a window show their type and message, `sys.exit()` there ends the program, and traces name Python functions.
