@@ -414,10 +414,10 @@ static void loop_blocks(Emitter *e, const LoopPlan *plan) {
       }
       unsigned width = plan->width[i];
       if (op->op == ZX_OP_LOCAL_GET) {
-        copy_register(out, i, a[0], f->registers + a[1]);
+        copy_register(e, i, a[0], f->registers + a[1]);
         clear_fact(e, a[0]);
       } else if (op->op == ZX_OP_LOCAL_SET || op->op == ZX_OP_LOCAL_NEW) {
-        copy_register(out, i, f->registers + a[0], a[1]);
+        copy_register(e, i, f->registers + a[0], a[1]);
       } else if (plan->steady[i]) {
         loop_once(e, plan, i);
       } else {

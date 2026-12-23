@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Native programs keep the numbers of loops in machine registers and reach typed array elements directly: a sieve over a `Uint8Array` takes 30 ms instead of 186, a matrix product 5 ms instead of 37.
 - `ziran run` lets the runner compile the busiest functions while a program runs; `--target aot` honors `ZIRAN_NATIVE_PROFILE`.
 - `const [first, ...rest] = list` collects the rest in one pass: a million numbers take about 25 ms instead of a second.
 - Methods, getters, setters and private members have the names JavaScript gives them, such as `get size` or `#send`, also under computed keys and symbols. Classes can have static members called `name` and `length`.

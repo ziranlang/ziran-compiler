@@ -140,11 +140,13 @@ static void field_access(Emitter *e, const ZxInstruction *op, uint32_t pc, int r
   }
   e->field_sites[e->field_count++] = pc;
   e->uses_dense_slot = 1;
+  runtime_runs(e);
+  const ZxInstruction *wire = frame_operands(e, op);
   fprintf(e->out,
           "  call void @zx_field_%s(ptr %%ctx, ptr %%regs, ptr getelementptr "
           "(i32, ptr "
           "@args%u, i32 %u), i32 %u, ptr @field%u.%u)\n",
-          read ? "get" : "set", e->id, operands(e, op), op->count, e->id, pc);
+          read ? "get" : "set", e->id, operands(e, wire), op->count, e->id, pc);
 }
 
 /* One remembered position per site of the function just written. */

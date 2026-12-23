@@ -11,9 +11,15 @@ typedef struct {
   ZxFunction f;
   uint32_t *words;
   uint32_t *reader; /* The one call that reads a constant, plus one, or 0. */
+  /* Of the registers of F, the last HOMES are homes of numbers (number_homes.h).
+     SLOTS names the frame register each one stands for. */
+  uint32_t homes, *slots;
+  unsigned char *heap; /* Registers whose place in the frame may hold an object. */
 } ForwardedCode;
 
-enum { OPERAND_READS = 1, OPERAND_WRITES = 2 };
+struct CopyFlow;
+static void number_homes(const struct CopyFlow *, ForwardedCode *, size_t,
+                         const NativeCalls *, const ZxFunction *);
 
 /* What OP does with operand K. Operations not listed may do anything with every
  * operand, so nothing moves past them unseen. */
@@ -89,7 +95,7 @@ static int copy_operand(const ZxInstruction *op, uint32_t k) {
          (k >= first && k <= last && k != named ? OPERAND_READS : 0);
 }
 
-typedef struct {
+typedef struct CopyFlow {
   const ZxFunction *f;
   unsigned char *label;
   uint32_t *block; /* Block number of each labelled position. */
@@ -325,7 +331,9 @@ static void copy_constants(const CopyFlow *flow, uint64_t *live, uint32_t *read,
   }
 }
 
-static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *out) {
+static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *out,
+                                           const NativeCalls *calls,
+                                           const ZxFunction *home, int homes) {
   if (!f->length || !f->registers) {
     return f;
   }
@@ -392,6 +400,9 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
   copy_unused(&flow, live, releases);
   copy_liveness(&flow, live);
   copy_constants(&flow, live, source, out->reader);
+  if (homes) {
+    number_homes(&flow, out, words, calls, home);
+  }
   free(label);
   free(block);
   free(entry);
@@ -406,5 +417,7 @@ static void forwarded_dispose(ForwardedCode *code) {
   free(code->f.code);
   free(code->words);
   free(code->reader);
+  free(code->slots);
+  free(code->heap);
 }
 #endif

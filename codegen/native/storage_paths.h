@@ -360,24 +360,28 @@ static int plan_storage(const NativeCalls *calls, const ZxFunction *f,
 
 static void storage_get(Emitter *e, uint32_t i, const uint32_t *a) {
   FILE *out = e->out;
-  address(out, i, "base", a[1]);
-  address(out, i, "key", a[2]);
-  address(out, i, "d", a[0]);
+  address(e, i, "base", a[1]);
+  address(e, i, "key", a[2]);
+  address(e, i, "d", a[0]);
   fprintf(out,
           "  %%slot%u = call ptr @zx_dense_slot(ptr %%base%u, ptr %%key%u, i1 false)\n"
           "  %%ok%u = icmp ne ptr %%slot%u, null\n"
-          "  br i1 %%ok%u, label %%hit%u, label %%reject\nhit%u:\n"
-          "  call void @zx_value_copy(ptr %%d%u, ptr %%slot%u)\n",
-          i, i, i, i, i, i, i, i, i, i);
+          "  br i1 %%ok%u, label %%hit%u, label %%typed%u\nhit%u:\n"
+          "  call void @zx_value_copy(ptr %%d%u, ptr %%slot%u)\n"
+          "  br label %%held%u\ntyped%u:\n"
+          "  %%element%u = call i1 @zx_read_element(ptr %%base%u, ptr %%key%u, ptr "
+          "%%d%u, i1 false)\n"
+          "  br i1 %%element%u, label %%held%u, label %%reject\nheld%u:\n",
+          i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i);
   clear_fact(e, a[0]);
 }
 
 /* One code unit of a string at an exact index inside it. */
 static void storage_unit(Emitter *e, uint32_t i, const uint32_t *a) {
   FILE *out = e->out;
-  address(out, i, "base", a[2]);
-  address(out, i, "key", a[3]);
-  address(out, i, "d", a[0]);
+  address(e, i, "base", a[2]);
+  address(e, i, "key", a[3]);
+  address(e, i, "d", a[0]);
   fprintf(out,
           "  %%unit%u = call i32 @zx_string_unit(ptr %%base%u, ptr %%key%u)\n"
           "  %%ok%u = icmp sge i32 %%unit%u, 0\n"
@@ -408,7 +412,7 @@ static void storage_units(Emitter *e, uint32_t i, const uint32_t *a) {
           "  %%ok%u = icmp ne i32 %%made%u, 0\n"
           "  br i1 %%ok%u, label %%hit%u, label %%reject\nhit%u:\n",
           i, i, i, i, i, i, i, i, i, i);
-  address(out, i, "kept", a[0]);
+  address(e, i, "kept", a[0]);
   fprintf(out, "  call void @zx_value_copy(ptr %%kept%u, ptr %%d%u)\n", i, i);
   clear_fact(e, a[0]);
 }
@@ -419,8 +423,8 @@ static void storage_result_type(Emitter *e, uint32_t i, const uint32_t *a,
   FILE *out = e->out;
   char text[64];
   const char *runtime = runtime_operand(out, e->calls, target, i * 3 + 1, text);
-  address(out, i, "a", a[2]);
-  address(out, i, "d", a[0]);
+  address(e, i, "a", a[2]);
+  address(e, i, "d", a[0]);
   fprintf(out,
           "  %%same%u = call i32 @zx_closure_runs(ptr %%a%u, i32 %s)\n"
           "  %%ok%u = icmp ne i32 %%same%u, 0\n"
@@ -442,7 +446,7 @@ static void storage_global(Emitter *e, uint32_t i, const uint32_t *a) {
   } else {
     snprintf(module, sizeof module, "%u", a[1]);
   }
-  address(out, i, "d", a[0]);
+  address(e, i, "d", a[0]);
   fprintf(out, "  call void @zx_load_slot(ptr %%ctx, ptr %%d%u, i32 %s, i32 %u)\n", i,
           module, a[2]);
   clear_fact(e, a[0]);
@@ -464,7 +468,7 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
     literal(e, op, i);
     break;
   case ZX_OP_ARGUMENT:
-    address(out, i, "d", a[0]);
+    address(e, i, "d", a[0]);
     fprintf(out, "  call void @zx_value_copy(ptr %%d%u, ptr %%arg%u)\n", i, a[1]);
     clear_fact(e, a[0]);
     if (a[1] < e->f->arity && e->f->parameters[a[1]] != 255) {
@@ -473,7 +477,7 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
     break;
   case ZX_OP_I32_ARGUMENT:
     /* The normal call reports a number that is no 32-bit integer. */
-    address(out, i, "d", a[0]);
+    address(e, i, "d", a[0]);
     fprintf(out,
             "  %%tag%u = load i32, ptr %%arg%u\n"
             "  %%num%u = icmp eq i32 %%tag%u, %u\n"
@@ -496,18 +500,18 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
     e->facts[a[0]] = (RegFact){.known = 1, .tag = ZX_NUMBER};
     break;
   case ZX_OP_STRING:
-    address(out, i, "d", a[0]);
+    address(e, i, "d", a[0]);
     fprintf(out, "  call void @zx_load_string(ptr %%ctx, ptr %%d%u, ", i);
     index_operand(e, a + 1, 1);
     fputs(")\n", out);
     clear_fact(e, a[0]);
     break;
   case ZX_OP_CAPTURE_SET:
-    address(out, i, "a", a[1]);
+    address(e, i, "a", a[1]);
     fprintf(out, "  call void @zx_value_copy(ptr %%var%u, ptr %%a%u)\n", a[0], i);
     break;
   case ZX_OP_CAPTURE_GET:
-    address(out, i, "d", a[0]);
+    address(e, i, "d", a[0]);
     if (a[1] < STORAGE_CELLS && (e->path_cells >> a[1] & 1)) {
       fprintf(out, "  call void @zx_value_copy(ptr %%d%u, ptr %%var%u)\n", i, a[1]);
       clear_fact(e, a[0]);
@@ -526,7 +530,7 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
     clear_fact(e, a[0]);
     break;
   case ZX_OP_MOVE:
-    copy_register(out, i, a[0], a[1]);
+    copy_register(e, i, a[0], a[1]);
     e->facts[a[0]] = get_fact(e, a[1]);
     break;
   case ZX_OP_GET:
@@ -541,7 +545,7 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
                 a[1] != ZX_BUILTIN_LENGTH_OF;
     query |= a[1] == ZX_BUILTIN_SAME_VALUE || a[1] == ZX_BUILTIN_LENGTH_OF;
     if (width == 3 && !query) {
-      copy_register(out, i + 1, op[1].args[0], op[1].args[1]);
+      copy_register(e, i + 1, op[1].args[0], op[1].args[1]);
       e->facts[op[1].args[0]] = get_fact(e, op[1].args[1]);
     }
     if (a[1] == ZX_BUILTIN_SAME_VALUE) {
@@ -634,9 +638,9 @@ static void path_blocks(Emitter *e, const StoragePlan *plan) {
       if (op->op == ZX_OP_RETURN || op->op == ZX_OP_SET) {
         int store = op->op == ZX_OP_SET;
         if (store) {
-          address(out, i, "base", a[0]);
-          address(out, i, "key", a[1]);
-          address(out, i, "item", a[2]);
+          address(e, i, "base", a[0]);
+          address(e, i, "key", a[1]);
+          address(e, i, "item", a[2]);
           fprintf(out,
                   "  %%slot%u = call ptr @zx_dense_slot(ptr %%base%u, ptr %%key%u, i1 "
                   "false)\n"
@@ -644,7 +648,7 @@ static void path_blocks(Emitter *e, const StoragePlan *plan) {
                   "  br i1 %%ok%u, label %%hit%u, label %%reject\nhit%u:\n",
                   i, i, i, i, i, i, i, i);
         }
-        address(out, i, "rv", op[plan->width[i] - 1].args[0]);
+        address(e, i, "rv", op[plan->width[i] - 1].args[0]);
         fprintf(out,
                 "  %%inner%u = icmp eq i32 %%target, -1\n"
                 "  br i1 %%inner%u, label %%commit%u, label %%outer%u\nouter%u:\n"
@@ -1127,7 +1131,7 @@ static void run_path(Emitter *e, uint32_t pc, uint32_t target, const char *admis
     fprintf(out, "  %%result%u = getelementptr %%Value, ptr %%pass, i32 %u\n", pc,
             STORAGE_ARGUMENTS);
   } else {
-    address(out, pc, "result", a[0]);
+    address(e, pc, "result", a[0]);
   }
   for (uint32_t n = 0; n < arguments && n < count; ++n) {
     if (e->storage_path) {
@@ -1169,7 +1173,7 @@ static void storage_call(Emitter *e, uint32_t pc, const ZxInstruction *op) {
     fprintf(out, "  %%who%u = getelementptr i8, ptr null, i32 0\n", pc);
   } else {
     const char *runtime = runtime_operand(out, e->calls, target, pc * 3, text);
-    address(out, pc, "held", op->args[1]);
+    address(e, pc, "held", op->args[1]);
     fprintf(out,
             "  %%who%u = getelementptr %%Value, ptr %%pass, i32 %u\n"
             "  call void @zx_value_copy(ptr %%who%u, ptr %%held%u)\n",
@@ -1182,7 +1186,7 @@ static void storage_call(Emitter *e, uint32_t pc, const ZxInstruction *op) {
   }
   run_path(e, pc, target, "-1", op->count - 2, op->args);
   fprintf(out, "  br i1 %%hit%u, label %%ran%u, label %%reject\nran%u:\n", pc, pc, pc);
-  address(out, pc, "kept", op->args[0]);
+  address(e, pc, "kept", op->args[0]);
   fprintf(out, "  call void @zx_value_copy(ptr %%kept%u, ptr %%result%u)\n", pc, pc);
 }
 
@@ -1203,7 +1207,7 @@ static int guarded_call(Emitter *e, const ZxInstruction *op, uint32_t target,
     uint32_t load = k && e->pending ? e->pending[op->args[k]] : 0;
     if (!load) {
       call.kinds[k] = 'r';
-      words[count++] = op->args[k];
+      words[count++] = frame_copy(e, op->args[k], 1);
       continue;
     }
     const ZxInstruction *def = e->f->code + load - 1;
@@ -1236,6 +1240,7 @@ static int guarded_call(Emitter *e, const ZxInstruction *op, uint32_t target,
     }
     targets->calls[targets->call_count++] = call;
   }
+  runtime_runs(e);
   fprintf(e->out, "  call void @try_zx_%u_%u_%s(ptr %%ctx, ptr %%regs, ", target,
           any_closure, call.kinds);
   index_operand(e, words, count);
