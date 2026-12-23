@@ -487,7 +487,7 @@ static FastText fast_leave(FastLoop *l) {
 static int fast_settles(FastLoop *l, uint32_t pc) {
   const ZxInstruction *op = l->f->code + pc;
   if (op->op == ZX_OP_SET || op->op == ZX_OP_LOCAL_NEW || op->op == ZX_OP_LOCAL_SET ||
-      op->op == ZX_OP_CAPTURE_SET || op->op == ZX_OP_GLOBAL_SET ||
+      op->op == ZX_OP_CAPTURE_SET || op->op == ZX_OP_GLOBAL_SET || fast_ring(l, pc) ||
       (fast_calls(op) && (fast_list_method(l, pc) || fast_call_writes(l, pc)))) {
     return 1;
   }
@@ -1495,6 +1495,9 @@ static void fast_unary(FastLoop *l, uint32_t pc) {
 static void fast_call(FastLoop *l, uint32_t pc);
 static void fast_instance(FastLoop *l, uint32_t pc);
 static FastText fast_admission(FastLoop *l);
+static void fast_spared(FastLoop *l, uint32_t pc);
+static FastText fast_make(FastLoop *l, uint32_t pc, unsigned type, uint32_t kind,
+                          uint32_t size, FastText names);
 #include "fast_values.h"
 
 static void fast_operation(FastLoop *l, uint32_t pc, FILE *before) {
@@ -1654,6 +1657,7 @@ static void fast_operation(FastLoop *l, uint32_t pc, FILE *before) {
   default:
     return;
   }
+  fast_spared(l, pc);
   /* The value may be an array or a record. */
   from = fast_copied(l, pc);
   if (from && fast_web(l, from)->cls == FAST_VALUE) {
@@ -1691,6 +1695,10 @@ static void fast_blocks(FastLoop *l, FILE *before) {
     l->safe = FAST_NONE;
     for (uint32_t pc = start; pc < end; pc++) {
       l->pc = pc;
+      if (fast_ring(l, pc)) {
+        /* What was made earlier is gone when this has begun. */
+        l->safe = FAST_NONE;
+      }
       if (l->f->code[pc].op != ZX_OP_JUMP && l->f->code[pc].op != ZX_OP_BRANCH) {
         fast_operation(l, pc, before);
       } else if (last->op == ZX_OP_BRANCH) {
@@ -1847,6 +1855,16 @@ static void fast_variables(FastLoop *l, FILE *out, uint32_t count) {
     fprintf(out, "  %%made%u = alloca [%u x %%Value], align 16\n", l->made_at[n],
             l->made_size[n]);
   }
+  for (uint32_t n = 0; n < l->spare_count; n++) {
+    for (uint32_t i = 0; i < l->rings[n]; i++) {
+      fprintf(out, "  %%spare%u.%u = alloca ptr\n  store ptr null, ptr %%spare%u.%u\n",
+              l->spares[n], i, l->spares[n], i);
+    }
+    fprintf(out, "  %%making%u = alloca ptr\n", l->spares[n]);
+  }
+  if (l->fresh) {
+    fprintf(out, "  %%making%u = alloca ptr\n", l->fresh - 1);
+  }
 }
 
 static void fast_function(FastLoop *l, FILE *out, const FastPart parts[4],
@@ -1997,6 +2015,7 @@ static uint32_t fast_find(FastLoop *l) {
     fast_keep(l);
     fast_copy_kinds(l);
     l->brief = fast_brief(l);
+    fast_spares(l);
   }
   return count;
 }

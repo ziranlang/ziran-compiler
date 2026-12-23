@@ -22,9 +22,7 @@ static void fast_item(FastLoop *l, uint32_t room, uint32_t n, FastPair v) {
           v.payload.s, bits.s);
 }
 
-/* The runner makes the value, unless it wants to collect first. */
 static void fast_made(FastLoop *l, const FastWeb *d, unsigned type, FastText made) {
-  fast_check(l, fast_emit(l, "icmp ne ptr %s, null", made.s));
   FastPair v = {fast_text_of("%u", type), {{0}}};
   v.payload = fast_emit(l, "ptrtoint ptr %s to i64", made.s);
   fast_set_pair(l, d, v);
@@ -59,9 +57,7 @@ static void fast_record(FastLoop *l, const FastWeb *d, uint32_t room, uint32_t k
     table = fast_emit(l, "getelementptr i32, ptr @%sargs%u, i32 %u",
                       l->leaf ? "leaf_" : "", l->e->id, operands(l->e, &op));
   }
-  FastText made =
-      fast_emit(l, "call ptr @zx_fast_record(ptr %%ctx, i32 %u, ptr %s, i32 0, i32 %u)",
-                ZX_SHAPE(kind, count), table.s, (l->e->id + room) % ZX_SHAPES);
+  FastText made = fast_make(l, room, ZX_OBJECT, kind, count, table);
   fast_made(l, d, ZX_OBJECT, made);
   fast_fill(l, made, room, count);
 }
@@ -78,9 +74,8 @@ static void fast_literal_value(FastLoop *l, uint32_t pc) {
   if (op->op == ZX_OP_OBJECT) {
     fast_record(l, d, pc, 0, names, count);
   } else {
-    FastText made = fast_emit(
-        l, "call ptr @zx_fast_list(ptr %%ctx, i32 %u, ptr null, i32 0, i32 %u)",
-        ZX_SHAPE(ZX_LIST_KIND, count), (l->e->id + pc) % ZX_SHAPES);
+    FastText made =
+        fast_make(l, pc, ZX_ARRAY, ZX_LIST_KIND, count, fast_text_of("null"));
     fast_made(l, d, ZX_ARRAY, made);
     fast_fill(l, made, pc, count);
   }
@@ -169,6 +164,7 @@ static void fast_closure(FastLoop *l, uint32_t pc) {
   FastText made = fast_emit(
       l, "call ptr @zx_fast_closure(ptr %%ctx, i32 %u, ptr null, i32 %s, i32 %u)",
       ZX_SHAPE(ZX_CLOSURE_KIND, count), id, (l->e->id + pc) % ZX_SHAPES);
+  fast_check(l, fast_emit(l, "icmp ne ptr %s, null", made.s));
   fast_made(l, fast_at(l, pc, 0), ZX_FUNCTION, made);
   fast_fill(l, made, pc, count);
 }
@@ -179,6 +175,7 @@ static void fast_variable(FastLoop *l, uint32_t pc) {
   const ZxInstruction *op = l->f->code + pc;
   const uint32_t *a = op->args;
   FastPair v;
+  FastText made;
   switch (op->op) {
   case ZX_OP_LOCAL_GET:
     fast_read(l, pc,
@@ -193,9 +190,10 @@ static void fast_variable(FastLoop *l, uint32_t pc) {
             v.payload.s);
     break;
   case ZX_OP_CELL_LOCAL:
-    fast_made(l, fast_at(l, pc, 0), ZX_CELL,
-              fast_emit(l, "call ptr @zx_local_cell(ptr %%ctx, ptr %s, i32 %u)",
-                        fast_local(l, a[1]).s, (l->e->id + pc) % ZX_SHAPES));
+    made = fast_emit(l, "call ptr @zx_local_cell(ptr %%ctx, ptr %s, i32 %u)",
+                     fast_local(l, a[1]).s, (l->e->id + pc) % ZX_SHAPES);
+    fast_check(l, fast_emit(l, "icmp ne ptr %s, null", made.s));
+    fast_made(l, fast_at(l, pc, 0), ZX_CELL, made);
     break;
   case ZX_OP_CELL_CAPTURE:
     v = fast_parted(l, fast_emit(l,

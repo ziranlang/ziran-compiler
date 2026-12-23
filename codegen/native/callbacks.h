@@ -38,6 +38,7 @@ static void emit_callback(FILE *out, const NativeCalls *calls, uint32_t id) {
   for (uint32_t k = 0; k < arity; k++) {
     fprintf(out, ", i32 %%t%u, i64 %%x%u", k, k);
   }
+  fputs(leaf_state(calls, id)->fresh ? ", ptr null" : "", out);
   fprintf(out,
           ")\n  %%t = extractvalue {i32, i64} %%r, 0\n"
           "  %%refused = icmp eq i32 %%t, %d\n"

@@ -18,7 +18,10 @@ typedef struct FastLeaf {
   unsigned char writes, height, bound, typed;
   unsigned char assigns; /* Variables that others see, see FAST_CAPTURED. */
   uint16_t size;
-  uint32_t order; /* When it was found. A leaf calls only earlier ones. */
+  uint32_t order;        /* When it was found. A leaf calls only earlier ones. */
+  uint16_t keeps, gives; /* Parameters that it stores, and that it can answer. */
+  uint32_t fresh; /* The position that makes all its answers, plus one. A call then */
+  uint64_t maker; /* passes one to use again or null. See fast_source_of(). */
 } FastLeaf;
 
 /* The operand that holds argument N of a call, or 0. */
@@ -65,6 +68,8 @@ static int fast_tail(const FastLoop *l, uint32_t pc) {
 }
 
 static FastLeaf *leaf_state(const NativeCalls *calls, uint32_t id);
+static FastText fast_spare(FastLoop *l, uint32_t pc);
+static void leaf_facts(FastLoop *l, uint32_t count, FastLeaf *leaf);
 
 /* What a call of the leaf assigns, for the caller. */
 static int fast_leaf_assigns(const FastLoop *l, uint32_t id) {
@@ -335,7 +340,7 @@ static void fast_call(FastLoop *l, uint32_t pc) {
   const NativeCalls *calls = l->e->calls;
   const ZxInstruction *op = l->f->code + pc;
   uint32_t ids[FAST_TARGETS], count = fast_callees(l, pc, ids), n = l->names++;
-  FastText body = fast_text_of("null"), runs = {{0}};
+  FastText body = fast_text_of("null"), runs = {{0}}, spare = fast_spare(l, pc);
   if (op->op == ZX_OP_METHOD) {
     uint32_t field =
         fast_field(l, fast_at(l, pc, 1), (op->args[2] + 1) | FAST_METHOD, 0);
@@ -386,6 +391,9 @@ static void fast_call(FastLoop *l, uint32_t pc) {
             i, n, i, ids[i], body.s);
     for (uint32_t k = 0; k < calls->program->functions[ids[i]].arity; k++) {
       fprintf(out, ", i32 %s, i64 %s", given[k].tag.s, given[k].payload.s);
+    }
+    if (leaf_state(calls, ids[i])->fresh) {
+      fprintf(out, ", ptr %s", spare.s[0] ? spare.s : "null");
     }
     fprintf(out, ")\n  br label %%ran%u\n", n);
     if (i + 1 < count) {
@@ -777,6 +785,7 @@ static FastLeaf *leaf_state(const NativeCalls *calls, uint32_t id) {
       leaf->assigns = (unsigned char)plan.l->assigns;
       leaf->height = (unsigned char)plan.l->height;
       leaf->size = (uint16_t)plan.l->size;
+      leaf_facts(plan.l, plan.count, leaf);
       leaf->order = targets->leaf_finished++;
     }
     leaf_dispose(&plan);
@@ -796,6 +805,7 @@ static void emit_leaf(FILE *out, const NativeCalls *calls, uint32_t id) {
   }
   FastLoop *l = plan.l;
   FastPart parts[4];
+  l->fresh = leaf->fresh;
   plan.e.out = out;
   fast_parts(l, parts);
   fprintf(out, "define %s {i32, i64} @leaf_zx_%u(ptr %%ctx, ptr %%closure",
@@ -803,6 +813,7 @@ static void emit_leaf(FILE *out, const NativeCalls *calls, uint32_t id) {
   for (uint32_t k = 0; k < l->f->arity; k++) {
     fprintf(out, ", i32 %%tag.%u, i64 %%bits.%u", k, k);
   }
+  fputs(l->fresh ? ", ptr %reuse" : "", out);
   fprintf(out,
           ") {\nentry:\n  %%callee = alloca %%Value\n  store i32 %u, ptr %%callee\n"
           "  %%callee.p = getelementptr %%Value, ptr %%callee, i32 0, i32 1\n"

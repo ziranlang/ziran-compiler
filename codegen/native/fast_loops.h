@@ -6,8 +6,9 @@
  * A fast loop takes the registers it reads into typed variables of its own.
  * Whole numbers stay integers, an array keeps its length and the place of its
  * elements at hand, a record the place of a field and the methods of its class.
- * Nothing in the loop allocates, collects or calls anything but the small
- * functions of fast_calls.h, so all of this stays true and no value needs a root.
+ * Nothing in the loop collects or calls anything but the small functions of
+ * fast_calls.h, so all of this stays true and no value needs a root. What it makes
+ * over and over takes the place of what it made before, see fast_spares.h.
  * Anything else, such as a hole, another type or a counter past 32 bits, leaves
  * at that very operation: the live registers go back to their places and the
  * body continues there. The body tries again on the next turn, and waits longer
@@ -103,7 +104,10 @@ typedef struct {
   unsigned char *makes; /* By position, of a leaf. */
   uint32_t *made;       /* The instance it belongs to: where the record is made. */
   uint32_t made_at[FAST_SOURCES], made_size[FAST_SOURCES], made_count;
-  uint32_t order, height, size; /* Of what it calls, itself included. */
+  uint32_t spares[FAST_SOURCES], spare_count; /* What makes a value again and again, */
+  unsigned char rings[FAST_SOURCES]; /* and how many it needs, see fast_spares.h. */
+  uint32_t fresh;                    /* What makes the answer of a leaf, plus one. */
+  uint32_t order, height, size;      /* Of what it calls, itself included. */
   uint32_t undos, undo_sizes;
 
   struct {
@@ -126,6 +130,8 @@ static void fast_learn_call(FastLoop *l, uint32_t pc, FastWeb *d);
 static int fast_call_writes(FastLoop *l, uint32_t pc);
 static int fast_leaf_assigns(const FastLoop *l, uint32_t id);
 static uint32_t fast_list_method(const FastLoop *l, uint32_t pc);
+static void fast_spares(FastLoop *l);
+static unsigned fast_ring(const FastLoop *l, uint32_t pc);
 
 static uint32_t fast_definition(const FastLoop *l, uint32_t pc) {
   return l->registers + 1 + pc - l->head;
@@ -1417,5 +1423,6 @@ static void fast_copy_kinds(FastLoop *l) {
 
 #include "fast_loop_code.h"
 #include "fast_calls.h"
+#include "fast_spares.h"
 #include "typed_loops.h"
 #endif
