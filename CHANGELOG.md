@@ -5,6 +5,7 @@
 - C modules turn a whole plain value into bytes and back with `zxv_tree_data` and `zxv_tree_from`.
 - `|`, `&`, `^`, `~` and the shifts of numbers are machine operations, and a value that stays a 32-bit integer through a loop is one in the image too. Such loops take an eighth to half of the time.
 - Lua scalar branches and loops keep proven numeric operations and print numbers and Booleans without unused global machinery, retaining exact formatting and type changes.
+- TypeScript functions call themselves and later functions of their file directly: recursion over numbers is up to 12 times faster in native code.
 - Loops over plain numbers run up to 15 times faster in native code, and images carry no unused dynamic copies of numbers.
 - `RegExp` comes from `ziran/javascript/regexp`, in the parts a program uses. Searches with a literal run without an object, and `new RegExp` of a fixed text is a literal. A pattern that can match otherwise than in other engines gives a warning.
 - C modules lose `zxv_regexp`; they import `newRegExp` from `ziran/javascript/regexp.c`.

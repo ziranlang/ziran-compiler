@@ -1887,10 +1887,19 @@ static uint32_t function_line(Frontend *frontend, SourceModule *module, size_t a
   return line;
 }
 
-static void start(Function *f, Frontend *frontend, SourceModule *module,
-                  Function *parent, const char *name, size_t at) {
-  *f = (Function){.frontend = frontend, .module = module, .parent = parent};
+static uint32_t reserve_function(Frontend *frontend) {
   ZxProgram *p = &frontend->runtime->program;
+  uint32_t index = p->function_count++;
+  p->functions = resize(p->functions, p->function_count, sizeof *p->functions);
+  p->functions[index] = (ZxFunction){0};
+  return index;
+}
+
+static void start_reserved(Function *f, Frontend *frontend, SourceModule *module,
+                           Function *parent, const char *name, size_t at,
+                           uint32_t index) {
+  *f = (Function){
+      .frontend = frontend, .module = module, .parent = parent, .index = index};
   if (parent) {
     f->lua_library = parent->lua_library;
   } else {
@@ -1904,12 +1913,14 @@ static void start(Function *f, Frontend *frontend, SourceModule *module,
       f->lua_library = frontend->lua_tables;
     }
   }
-  f->index = p->function_count++;
-  p->functions = resize(p->functions, p->function_count, sizeof *p->functions);
-  ZxFunction *fn = output(f);
-  *fn = (ZxFunction){.name = frontend_name(frontend, name),
-                     .module = module->index,
-                     .source_line = function_line(frontend, module, at)};
+  *output(f) = (ZxFunction){.name = frontend_name(frontend, name),
+                            .module = module->index,
+                            .source_line = function_line(frontend, module, at)};
+}
+
+static void start(Function *f, Frontend *frontend, SourceModule *module,
+                  Function *parent, const char *name, size_t at) {
+  start_reserved(f, frontend, module, parent, name, at, reserve_function(frontend));
 }
 
 static void finish(Function *f) {
@@ -2660,7 +2671,10 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
   if (name && (node->flags & F_GENERATOR)) {
     name = lambda_name(f, name);
   }
-  start(&child, f->frontend, f->module, f, name ? name : "<lambda>", node->start);
+  int reserved = node->direct_ready == DIRECT_RESERVED;
+  start_reserved(&child, f->frontend, f->module, f, name ? name : "<lambda>",
+                 node->start,
+                 reserved ? node->function_index : reserve_function(f->frontend));
   child.function = node;
   Type *type = frontend_infer(f->frontend, node->scope, node);
   if (node->flags & F_GENERATOR) {
@@ -2782,6 +2796,9 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
      bodies carry a special result or wrapper the direct path would skip, and
      JavaScript argument counts are not checked, so only typed source with an
      exact call shape qualifies. */
+  if (reserved && child.ncaptures) {
+    zx_error("%s: a function of the module captures a local", f->module->path);
+  }
   node->function_index = child.index;
   node->direct_ready = child.ncaptures == 0 &&
                        !(node->flags & (F_ASYNC | F_GENERATOR)) &&
@@ -4902,6 +4919,17 @@ static void allocate_pattern(Function *f, Node *n, int renew) {
 }
 
 static void block_declarations(Function *f, Node *node, int global) {
+  /* The functions of a module capture nothing: their names are its slots. Give
+     each its index first, so that calls to itself and to later ones are direct. */
+  if (global && !frontend_javascript(f->module)) {
+    for (Node *n = node->items; n; n = n->next) {
+      if (n->kind == N_FUNCTION && n->symbol->declaration == n && n->symbol->module &&
+          !(n->flags & (F_ASYNC | F_GENERATOR))) {
+        n->function_index = reserve_function(f->frontend);
+        n->direct_ready = DIRECT_RESERVED;
+      }
+    }
+  }
   if (!global) {
     for (Node *n = node->items; n; n = n->next) {
       if (n->kind == N_FUNCTION && !n->symbol->module && n->symbol->declaration == n) {

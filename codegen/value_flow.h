@@ -172,8 +172,15 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
     return ZX01_BOOL;
   case ZX_OP_ARGUMENT:
     if (!l->pack && a[1] < l->fn->arity) {
-      uint32_t type = parameter(l->fn, a[1]);
-      return type == ZX01_F64 || type == ZX01_BOOL ? type : ZX01_DYN;
+      /* GCC 14.2 inverts `x == 7 || x == 1 ? x : 8` at -O2. */
+      switch (parameter(l->fn, a[1])) {
+      case ZX01_F64:
+        return ZX01_F64;
+      case ZX01_BOOL:
+        return ZX01_BOOL;
+      default:
+        return ZX01_DYN;
+      }
     }
     return ZX01_DYN;
   case ZX_OP_ARITH:
@@ -189,7 +196,7 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
     if (!flow_number(state[a[2]]) || !flow_number(state[a[3]])) {
       return ZX01_DYN;
     }
-    if (a[1] >= 12 && a[1] <= 17 && op->count == 4) {
+    if (a[1] >= 12 && a[1] <= 17) {
       return a[1] == 17 ? FLOW_UNSIGNED
              : a[1] == 12 && (state[a[2]] == FLOW_WORD || state[a[3]] == FLOW_WORD)
                  ? FLOW_WORD
@@ -203,7 +210,7 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
            : a[1] == 2 && flow_number(state[a[2]])                   ? state[a[2]]
            : a[1] == 2 && op->count == 3                             ? ZX01_F64
            : a[1] == 1 && flow_number(state[a[2]])                   ? ZX01_F64
-           : a[1] == 3 && op->count == 3 && flow_number(state[a[2]]) ? FLOW_SIGNED
+           : a[1] == 3 && flow_number(state[a[2]]) ? FLOW_SIGNED
                                                                      : ZX01_DYN;
   default:
     return ZX01_DYN;

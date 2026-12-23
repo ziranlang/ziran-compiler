@@ -262,6 +262,8 @@ enum {
  * a=body,annotation=result. For: a=init,b=test,c=step,d=body.
  * For-of/in: a=declaration,b=source,d=body. Do: a=test,b=body.
  * Switch: a=value,b=one shared block with case labels. Case: a=test or NULL. */
+enum { DIRECT_RESERVED = 2 };
+
 struct Node {
   int kind, flags;
   size_t start, end, text_length;
@@ -279,7 +281,7 @@ struct Node {
   SourceModule *module_reference;
   /* Emitted ZX function for a definition node, valid once direct_ready is
      set: the lowered body takes no captures, so a call site may target it
-     directly by function id. */
+     directly by function id. DIRECT_RESERVED is one whose body follows. */
   uint32_t function_index;
   unsigned char direct_ready, neutral_output;
   /* Array patterns: PATTERN_INDEX when every checked source is an array. */
@@ -496,7 +498,7 @@ struct SourceModule {
   SourceModule *javascript_reflect;
   SourceModule *javascript_proxy;
   SourceModule *javascript_promise; /* Also gives awaitables their members. */
-  SourceModule *python_awaiting; /* What Python's `await` takes. */
+  SourceModule *python_awaiting;    /* What Python's `await` takes. */
   SourceModule *javascript_primitive;
   SourceModule *javascript_object_statics;
   SourceModule *javascript_function;

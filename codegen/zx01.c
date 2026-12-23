@@ -648,7 +648,8 @@ static uint32_t defined_type(const Lower *l, const ZxInstruction *op,
   case ZX_OP_ARGUMENT:
     return !l->pack && a[1] < f->arity && typed_parameter(f, a[1])
                ? typed_parameter(f, a[1])
-               : ZX01_DYN;
+           : l->precise ? inferred_type(l, op, state)
+                        : ZX01_DYN;
   case ZX_OP_DIRECT: {
     uint32_t type = typed_result(&l->link->program->functions[a[1]]);
     return type ? type : 0;
@@ -1718,6 +1719,16 @@ static void lower_function(Lower *l) {
       write_value(l, a[0], NONE);
       continue;
     }
+    /* The function an operator names converts other values. Two Numbers never
+       call it. */
+    if (code == ZX_OP_ARITH && a[1] >= 12 && a[1] <= 17 && l->numbers[a[2]] &&
+        l->numbers[a[3]]) {
+      uint32_t left = l->numbers[a[2]] - 1, right = l->numbers[a[3]] - 1;
+      v = lower_word(l, a[1], left, right);
+      l->numbers[a[0]] = v == left || v == right ? v + 1 : word_result(l, v);
+      write_value(l, a[0], NONE);
+      continue;
+    }
     if (code == ZX_OP_UNARY && a[1] == 1 && l->numbers[a[2]]) {
       raw = EMIT(NEG, F64, l->numbers[a[2]] - 1);
       l->numbers[a[0]] = raw + 1;
@@ -1753,7 +1764,7 @@ static void lower_function(Lower *l) {
       write_typed(l, a[0], EMIT(NOT, BOOL, l->value[a[2]]), ZX01_BOOL);
       continue;
     }
-    if (code == ZX_OP_UNARY && a[1] == 3 && op->count == 3 && l->numbers[a[2]]) {
+    if (code == ZX_OP_UNARY && a[1] == 3 && l->numbers[a[2]]) {
       uint32_t bits = word_bits(l, word_fact(&l->ranges, l->numbers[a[2]] - 1));
       raw = EMIT(XOR, I32, bits, EMIT(CONST, I32, UINT32_MAX));
       l->numbers[a[0]] = EMIT(CONVERT, F64, 3, raw) + 1;
@@ -2078,6 +2089,10 @@ static void lower_function(Lower *l) {
       continue;
     }
     case ZX_OP_TYPED_UNBOX: {
+      if (l->typed[a[2]] == a[1] || (a[1] == ZX01_F64 && l->numbers[a[2]])) {
+        write_typed(l, a[0], read_typed(l, a[2], a[1]), a[1]);
+        continue;
+      }
       uint32_t x = read_value(l, a[2]);
       write_typed(l, a[0], instruction(l, ZX01_UNBOX, a[1], 1, &x), a[1]);
       continue;
@@ -2642,6 +2657,7 @@ static int clean_pure(const CleanOp *op) {
     /* The checked float to integer modes trap. */
     return op->a[0] != 5 && op->a[0] != 6;
   case ZX01_BOX:
+  case ZX01_GLOBAL_GET:
   case ZX01_CONST:
   case ZX01_STRING:
   case ZX01_UNDEFINED:
