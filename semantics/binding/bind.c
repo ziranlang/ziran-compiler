@@ -79,6 +79,35 @@ static Node *realm_name(Node *at, Scope *scope, const char *name) {
   return n;
 }
 
+/* The object that has the name AT, which a page's script does not declare: another
+ * script can have declared it, or the page or a script can have given it to the window.
+ */
+static Node *script_owner(Node *at, Scope *scope) {
+  /* No script can declare these. */
+  static const char *const fixed[] = {"document", "import.meta", "location", "top",
+                                      "window"};
+  Node *window = realm_name(at, scope, "[[GlobalObject]]");
+  for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) {
+    if (!strcmp(fixed[i], at->text)) {
+      return window;
+    }
+  }
+  if (at->text[0] == '[') {
+    return window;
+  }
+  Node *owner = source_node(at->source, N_CONDITIONAL, at->start);
+  Node *known = owner->a = source_node(at->source, N_BINARY, at->start);
+  known->text = "in";
+  known->a = source_node(at->source, N_STRING, at->start);
+  known->a->text = at->text;
+  known->a->text_length = strlen(at->text);
+  known->b = realm_name(at, scope, "[[Names]]");
+  owner->b = realm_name(at, scope, "[[Names]]");
+  owner->c = window;
+  owner->scope = known->scope = known->a->scope = scope;
+  return owner;
+}
+
 /* The global object is a record, so these are names too. */
 static int inherited_global(const char *name) {
   static const char *const names[] = {
@@ -2192,7 +2221,8 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
                                           "AudioWorkletProcessor",
                                           "sampleRate",
                                           "currentTime",
-                                          "currentFrame"};
+                                          "currentFrame",
+                                          "Document"};
       /* Reflect is the explicit compatibility module in scripts too. */
       int property = n->symbol && n->symbol->builtin == FRONTEND_WINDOW_MEMBER &&
                      strcmp(n->symbol->name, "Reflect");
@@ -2202,20 +2232,9 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       if (property) {
         n->kind = N_GET;
         n->symbol = NULL;
-        n->a = realm_name(n, scope, "[[GlobalObject]]");
+        n->a = script_owner(n, scope);
       } else if (!n->symbol && n->text[0] != '[' && strcmp(n->text, "super")) {
-        /* Another script can have declared this name, or the page or a script can have
-         * given it to the window. */
-        n->a = source_node(n->source, N_CONDITIONAL, n->start);
-        n->a->a = source_node(n->source, N_BINARY, n->start);
-        n->a->a->text = "in";
-        n->a->a->a = source_node(n->source, N_STRING, n->start);
-        n->a->a->a->text = n->text;
-        n->a->a->a->text_length = strlen(n->text);
-        n->a->a->b = realm_name(n, scope, "[[Names]]");
-        n->a->b = realm_name(n, scope, "[[Names]]");
-        n->a->c = realm_name(n, scope, "[[GlobalObject]]");
-        n->a->scope = n->a->a->scope = n->a->a->a->scope = scope;
+        n->a = script_owner(n, scope);
       }
     }
     return;
