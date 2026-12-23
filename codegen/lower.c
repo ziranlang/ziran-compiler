@@ -2736,6 +2736,30 @@ static uint32_t generator_instance(Function *f, Node *at, uint32_t instance) {
   return TEMP(f, CALL, set, instance, prototype);
 }
 
+/* Whether lists, texts, numbers or booleans have every method of a structural type. */
+static int builtin_supplies(const Type *type) {
+  static const int kinds[] = {ZX_ARRAY, ZX_STRING, ZX_NUMBER, ZX_BOOLEAN};
+  for (Symbol *field = type->properties; field; field = field->next) {
+    if (frontend_kind(field->type) != ZX_FUNCTION && strcmp(field->name, "length") &&
+        !frontend_numeric_member_name(field->name)) {
+      return 0;
+    }
+  }
+  Frontend scratch = {0};
+  int supplied = 0;
+  for (size_t i = 0; i < sizeof kinds / sizeof *kinds && !supplied; i++) {
+    Type *value = frontend_primitive(&scratch, kinds[i]);
+    supplied = 1;
+    for (Symbol *field = type->properties; field && supplied; field = field->next) {
+      supplied = field->optional || !strcmp(field->name, "length") ||
+                 frontend_numeric_member_name(field->name) ||
+                 frontend_primitive_member(&scratch, NULL, value, field->name);
+    }
+  }
+  source_free(&scratch.arena);
+  return supplied;
+}
+
 /* Structural types can be implemented by values with different ZX tags.
  * In particular, a tuple and an object can supply the same indexed fields. */
 static int signature_kind(Type *type) {
@@ -2749,7 +2773,7 @@ static int signature_kind(Type *type) {
       if (!field->optional && strcmp(field->name, "length") &&
           strcmp(field->name, "toString") &&
           !frontend_numeric_member_name(field->name)) {
-        return ZX_OBJECT;
+        return builtin_supplies(type) ? TYPE_UNKNOWN : ZX_OBJECT;
       }
     }
     return TYPE_UNKNOWN;

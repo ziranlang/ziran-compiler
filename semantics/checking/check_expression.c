@@ -148,6 +148,7 @@ int check_missing_properties(Node *node, Type *value, Type *expected) {
       !(expected->syntax && expected->syntax->kind == N_TYPE_PARAMETER)) {
     size_t count = 0;
     const char *name = NULL;
+    Frontend scratch = {0};
     for (Symbol *p = expected->properties; p; p = p->next) {
       if (p->optional || !p->name || !strcmp(p->name, "toString") ||
           !strcmp(p->name, "valueOf") ||
@@ -158,11 +159,13 @@ int check_missing_properties(Node *node, Type *value, Type *expected) {
       while (q && strcmp(q->name, p->name)) {
         q = q->next;
       }
-      if (!q) {
+      if (!q && !(value->kind == ZX_ARRAY && expected->kind == ZX_OBJECT &&
+                  frontend_primitive_member(&scratch, NULL, value, p->name))) {
         count++;
         name = p->name;
       }
     }
+    source_free(&scratch.arena);
     if (count == 1) {
       source_diagnostic(
           node->source, node->start,

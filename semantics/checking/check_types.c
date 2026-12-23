@@ -531,7 +531,7 @@ static int mapped_presence(Type *type) {
   return !strcmp(type->mapped_presence->text, "Partial") ? -1 : 1;
 }
 
-/* A structural view of a primitive uses the same method signatures as a
+/* A structural view of a primitive or a list uses the same method signatures as a
  * property read. The relation owns only the temporary built-in signatures,
  * never the declarations or the source type. */
 static int primitive_shape(Type *from, Type *to, unsigned depth, const TypePair *path) {
@@ -541,7 +541,9 @@ static int primitive_shape(Type *from, Type *to, unsigned depth, const TypePair 
   const char *wrapper = from->kind == ZX_STRING   ? "String"
                         : from->kind == ZX_NUMBER ? "Number"
                                                   : "Boolean";
-  Symbol *box = frontend_find(to->syntax ? to->syntax->scope : NULL, wrapper, 1);
+  Symbol *box = from->kind == ZX_ARRAY
+                    ? NULL
+                    : frontend_find(to->syntax ? to->syntax->scope : NULL, wrapper, 1);
   if (box && box->type && !box->scope->owner && !box->scope->external_module &&
       box->declaration && box->declaration->kind == N_INTERFACE) {
     if (box->type == to) {
@@ -560,7 +562,8 @@ static int primitive_shape(Type *from, Type *to, unsigned depth, const TypePair 
     if (check_declared_member(&shape, p->name)) {
       continue;
     }
-    Type *member = from->kind == ZX_STRING && !strcmp(p->name, "length")
+    int list = from->kind == ZX_STRING || from->kind == ZX_ARRAY;
+    Type *member = list && !strcmp(p->name, "length")
                        ? &length
                        : frontend_primitive_member(&scratch, NULL, from, p->name);
     if (member) {
@@ -573,6 +576,8 @@ static int primitive_shape(Type *from, Type *to, unsigned depth, const TypePair 
   }
   if (from->kind == ZX_STRING) {
     shape.number_index = from;
+  } else if (from->kind == ZX_ARRAY) {
+    shape.number_index = from->element;
   }
   int compatible = assignable(&shape, to, depth + 1, path);
   source_free(&scratch.arena);
@@ -1006,6 +1011,11 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
   if (primitive && to->kind == ZX_OBJECT && !to->name && !to->library_name &&
       !to->element && (!to->number_index || from->kind == ZX_STRING) &&
       !to->symbol_index && (to->properties || to->number_index)) {
+    return primitive_shape(from, to, depth, path);
+  }
+  if (from->kind == ZX_ARRAY && !from->numeric_view && to->kind == ZX_OBJECT &&
+      !to->name && !to->library_name && !to->element && !to->symbol_index &&
+      to->properties) {
     return primitive_shape(from, to, depth, path);
   }
   if (to->properties &&
