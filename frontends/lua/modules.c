@@ -322,6 +322,15 @@ static void resolve_global(Frontend *f, LuaGlobal *global) {
    indexing, arithmetic, comparison, calls, tables, packs and the numeric
    for all go through its entries. Load the module unconditionally and
    resolve every entry once; there is no engine fallback. */
+/* A file of ziran/lua, or NULL. Imports find the same path when modules/ or one module
+ * is a link, so that each file is loaded once. */
+static char *library_file(Frontend *f, const char *root, const char *name) {
+  char *path =
+      source_alloc(&f->arena, strlen(root) + strlen(name) + sizeof "/modules/lua/");
+  sprintf(path, "%s/modules/lua/%s", root, name);
+  return existing_file(f, path);
+}
+
 static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
   const char *root =
       f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
@@ -329,9 +338,8 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
     source_error(&m->source, 0,
                  "CompatibilityModuleUnavailable: Lua support lives in ziran/lua");
   }
-  char *path = source_alloc(&f->arena, strlen(root) + sizeof "/modules/lua/lua.c");
-  sprintf(path, "%s/modules/lua/lua.c", root);
-  if (!existing_file(f, path)) {
+  char *path = library_file(f, root, "lua.c");
+  if (!path) {
     source_error(&m->source, 0,
                  "CompatibilityModuleUnavailable: Lua support lives in ziran/lua");
   }
@@ -1205,9 +1213,10 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
     if (!all && !names_family(lua, k)) {
       continue;
     }
-    size_t size = strlen(root) + strlen(families[k].source) + sizeof "/modules/lua/";
-    char *path = source_alloc(&f->arena, size);
-    snprintf(path, size, "%s/modules/lua/%s", root, families[k].source);
+    char *path = library_file(f, root, families[k].source);
+    if (!path) {
+      zx_error("ziran/lua has no %s", families[k].source);
+    }
     lua->families[k] = frontend_load_path(f, path, 1);
     if (k == LUA_FAMILY_BASE) {
       continue; /* The prologue installs base functions one by one. */
@@ -1387,9 +1396,10 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
   if (lua->scalar_output && scalar_numbers) {
     const char *root_path =
         f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
-    char *path = source_alloc(&f->arena, strlen(root_path) +
-                                             sizeof "/modules/lua/number_format.c");
-    sprintf(path, "%s/modules/lua/number_format.c", root_path);
+    char *path = library_file(f, root_path, "number_format.c");
+    if (!path) {
+      zx_error("ziran/lua has no number_format.c");
+    }
     lua->number_format = frontend_load_path(f, path, 1);
     lua->number_text = frontend_find(lua->number_format->scope, "format", 0);
     if (!lua->number_text) {
