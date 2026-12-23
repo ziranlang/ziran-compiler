@@ -1354,6 +1354,16 @@ static Type *core_type(Frontend *f, const char *name, Type *argument) {
     property(f, t, "preventDefault", action, 0);
     property(f, t, "stopPropagation", action, 0);
     property(f, t, "submitted", action, 0);
+  } else if (!strcmp(name, "ScrollEvent")) {
+    static const char *const numbers[] = {"scrollLeft",  "scrollTop",
+                                          "clientWidth", "clientHeight",
+                                          "scrollWidth", "scrollHeight"};
+    Type *target = frontend_primitive(f, ZX_OBJECT);
+    for (size_t i = 0; i < sizeof numbers / sizeof *numbers; i++) {
+      property(f, target, numbers[i], frontend_primitive(f, ZX_NUMBER), 0);
+    }
+    property(f, t, "currentTarget", target, 0);
+    property(f, t, "target", target, 0);
   } else if (!strcmp(name, "SelectionEvent")) {
     property(f, t, "anchor", frontend_primitive(f, ZX_NUMBER), 0);
     property(f, t, "caret", frontend_primitive(f, ZX_NUMBER), 0);

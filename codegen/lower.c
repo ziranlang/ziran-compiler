@@ -3307,6 +3307,7 @@ static uint32_t jsx(Function *f, Node *n) {
                                            "onCloseRequest",
                                            "onPinch",
                                            "onWheel",
+                                           "onScroll",
                                            "onContextMenu",
                                            "onSubmit",
                                            "onDocumentKeyDown",

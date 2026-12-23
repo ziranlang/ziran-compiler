@@ -4621,6 +4621,7 @@ static Type *jsx(Check *c, Node *n) {
                                  ? "KeyEvent"
                              : !strcmp(p->text, "onPinch")           ? "PinchEvent"
                              : !strcmp(p->text, "onWheel")           ? "WheelEvent"
+                             : !strcmp(p->text, "onScroll")          ? "ScrollEvent"
                              : !strcmp(p->text, "onSelectionChange") ? "SelectionEvent"
                              : !strcmp(p->text, "onSubmit")          ? "FormEvent"
                              : !strncmp(p->text, "onPointer", 9) ||

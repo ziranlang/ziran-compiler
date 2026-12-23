@@ -244,10 +244,10 @@ int type_views_builtin(const char *name) {
                                       "WeakMap",
                                       "WeakRef",
                                       "WeakSet"};
-  static const char *const host[] = {"ClickEvent",   "Element",   "FormEvent",
-                                     "ImageHandle",  "KeyEvent",  "PinchEvent",
-                                     "PointerEvent", "Resource",  "SelectionEvent",
-                                     "Signal",       "WheelEvent"};
+  static const char *const host[] = {"ClickEvent",     "Element",  "FormEvent",
+                                     "ImageHandle",    "KeyEvent", "PinchEvent",
+                                     "PointerEvent",   "Resource", "ScrollEvent",
+                                     "SelectionEvent", "Signal",   "WheelEvent"};
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
     if (!strcmp(names[i], name)) {
       return TYPE_VIEWS_LANGUAGE;
@@ -931,7 +931,8 @@ static void ts_type(Views *v, uint32_t at, FILE *out) {
   }
   case ZX_TYPE_NAMED: {
     char *text = view_text(v, p->descriptors[at + 1]);
-    fputs(find_record(v, p->descriptors[at + 1]) ? ts_export_name(text) : "unknown", out);
+    fputs(find_record(v, p->descriptors[at + 1]) ? ts_export_name(text) : "unknown",
+          out);
     free(text);
     return;
   }
