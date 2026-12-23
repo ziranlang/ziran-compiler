@@ -1698,24 +1698,24 @@ static void comparison(Python *p, Tree *n) {
   Tree *op = field(n, "ops"), *rhs = field(n, "comparators");
   int chain = more(op) != NULL, waits = chain && suspends(p, n);
   if (chain) {
-    emit(p, waits ? "(await (async()=>{let $left=" : "(()=>{let $left=");
+    emit(p, waits ? "(await (async()=>{let $r,$left=" : "(()=>{let $r,$left=");
   } else {
     operator_call(p, operator_name(p, op), "$compare");
   }
   expr(p, field(n, "left"));
   for (; op; op = more(op), rhs = more(rhs)) {
     if (chain) {
-      emit(p, ";if(!");
+      emit(p, ";$r=");
       operator_call(p, operator_name(p, op), "$compare");
       emit(p, "$left,$left=");
     } else {
       emit(p, ",");
     }
     expr(p, rhs);
-    emit(p, chain ? "))return false;" : ")");
+    emit(p, !chain ? ")" : more(op) ? ");if(!$bool($r))return $r" : ");");
   }
   if (chain) {
-    emit(p, waits ? "return true;})())" : "return true;})()");
+    emit(p, waits ? "return $r;})())" : "return $r;})()");
   }
 }
 
@@ -3672,7 +3672,9 @@ static const char *library_adapter(const char *file) {
                  !strcmp(file, "python-struct/struct.c")
              ? "$numericModule"
          : !strcmp(file, "python-itertools/itertools.c") ? "$plusModule"
-                                                         : NULL;
+         : !strcmp(file, "numpy/numpy.c") || !strcmp(file, "numpy/numpy_linalg.c")
+             ? "$arrayModule"
+             : NULL;
 }
 
 /* Keep a single Python namespace per linked C library. All import forms
@@ -3913,8 +3915,7 @@ static void block(Python *p, Tree *body) {
         p->uses_percent = 1;
       }
       const char *op = operator_name(p, field(n, "op"));
-      const char *apply =
-          strchr("+*|&-^", *op) && strcmp(op, "**") ? "$inplace" : "$binary";
+      const char *apply = "$inplace";
       if (is(t, "Subscript")) {
         emit(p, "{const $obj=");
         expr(p, field(t, "value"));
