@@ -963,6 +963,7 @@ void driver_native(Driver *d, const char *target, const char *output,
       if (features & COMPILER_UI_IMAGES) {
         driver_argument(d, "-DZIRAN_APP_IMAGES");
         driver_argument(d, driver_path(d, d->root, "src/platform/x11/images.c"));
+        driver_argument(d, driver_path(d, d->root, "src/platform/gpu/pictures.c"));
         static const char *const codecs[] = {"libpng", "libwebp", "gdk-pixbuf-2.0",
                                              NULL};
         packages(d, codecs);
