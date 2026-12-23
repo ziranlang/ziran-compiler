@@ -1885,6 +1885,10 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
       require_javascript_library(f, m, builtins, &m->javascript_json,
                                  "javascript/json");
     }
+    if (m->needs_javascript_regexp) {
+      require_javascript_library(f, m, builtins, &m->javascript_regexp,
+                                 "javascript/regexp");
+    }
     SourceModule *types = NULL;
     const char *types_text = c->type_source;
     char *generated = NULL;

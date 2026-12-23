@@ -113,6 +113,7 @@ int frontend_javascript(SourceModule *);
 void frontend_check(Frontend *, SourceModule *);
 unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);
+uint32_t frontend_regexp_installer(Frontend *, SourceModule *);
 /* Whether MODULE is Python, whose own runtime reflects on Python values only. */
 int python_module(const SourceModule *module);
 void frontend_declare_type_parameters(Frontend *, Scope *, Node *);

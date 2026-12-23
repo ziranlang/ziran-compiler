@@ -5788,19 +5788,25 @@ static int installs_regexp(Frontend *frontend, SourceModule *module) {
   return 1;
 }
 
+/* Start code of F that stays when the program asks for one of PARTS. */
+static void regexp_range(Function *f, uint32_t first, unsigned parts) {
+  demand_range(f, (SourceMethodRange){.first = first, .end = output(f)->length},
+               UINT32_MAX);
+  f->module->initializers->function = f->index;
+  f->module->initializers->regexp_parts = parts;
+}
+
 /* The RegExp class, with a range of start code for each part. */
 static void install_regexp(Function *f, SourceModule *library) {
   f->frontend->regexp = library;
   if (installs_regexp(f->frontend, f->module)) {
-    SourceMethodRange base = {.first = output(f)->length};
+    uint32_t base = output(f)->length;
     TEMP(f, CALL, library_export(f, library, "installRegExp"),
          TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL));
-    base.end = output(f)->length;
-    demand_range(f, base, UINT32_MAX);
-    f->module->initializers->regexp_parts = REGEXP_BASE;
+    regexp_range(f, base, REGEXP_BASE);
     for (size_t i = 0; i < REGEXP_INSTALLERS; i++) {
       const char *name = regexp_installers[i].name;
-      SourceMethodRange range = {.first = output(f)->length};
+      uint32_t first = output(f)->length;
       uint32_t install = library_export(f, library, name);
       switch (regexp_installers[i].parts) {
       case REGEXP_CONSTRUCTOR: {
@@ -5823,12 +5829,25 @@ static void install_regexp(Function *f, SourceModule *library) {
           TEMP(f, CALL, install);
         }
       }
-      range.end = output(f)->length;
-      demand_range(f, range, UINT32_MAX);
-      f->module->initializers->regexp_parts = regexp_installers[i].parts;
+      regexp_range(f, first, regexp_installers[i].parts);
     }
   }
-  install_pattern_methods(f, library);
+}
+
+/* The function that installs the RegExp class for a C module, or none. */
+uint32_t frontend_regexp_installer(Frontend *frontend, SourceModule *module) {
+  if (!module->javascript_regexp) {
+    return UINT32_MAX;
+  }
+  frontend->regexp = module->javascript_regexp;
+  if (!installs_regexp(frontend, module)) {
+    return UINT32_MAX;
+  }
+  Function f;
+  start(&f, frontend, module, NULL, "installRegExp", 0);
+  install_regexp(&f, module->javascript_regexp);
+  finish(&f);
+  return f.index;
 }
 
 /* The library may be linked after the module that starts it. Its initializer is
@@ -6116,6 +6135,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_regexp) {
     install_regexp(&f, module->javascript_regexp);
+    install_pattern_methods(&f, module->javascript_regexp);
   }
   if (module->javascript_date) {
     install_state_class(&f, module->javascript_date, "installDate",

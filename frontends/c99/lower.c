@@ -3763,6 +3763,7 @@ static int static_data(CExpr *x) {
  * initializers in declaration order before the explicit module initializer. */
 static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   C99 *c = m->c;
+  uint32_t regexp = frontend_regexp_installer(m->frontend, m->module);
   Emit e;
   linear_emitter(&e, m, init, index);
   ZxFunction *out = &m->program->functions[index];
@@ -3830,6 +3831,10 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
     }
   }
 
+  if (regexp != UINT32_MAX) {
+    TEMP(&e, CALL, TEMP(&e, CLOSURE, regexp));
+    clear_above(&e, e.reserved);
+  }
   if (m->module->javascript_json) {
     SourceModule *library = m->module->javascript_json;
     Symbol *install = frontend_find(library->scope, "installJSON", 0);
