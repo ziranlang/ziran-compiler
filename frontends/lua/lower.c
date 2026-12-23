@@ -1111,6 +1111,15 @@ static uint32_t comparison(Emit *e, LuaNode *n, int op) {
     return compare_numbers(e, op, a, b);
   }
   if (op == ZX_LUA_EQ || op == ZX_LUA_NE) {
+    const LuaModule *lua = e->module->lua;
+    if ((lua->scalar_output || lua->numeric_locals) && n->a->scalar_kind &&
+        n->b->scalar_kind) {
+      /* This closed proof admits only primitives, with ASCII-only strings
+       * and one nil representation. Equality needs neither conversion nor
+       * a metamethod, including when the operands have different types. */
+      uint32_t same = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_SAME_VALUE), a, b);
+      return compare_numbers(e, op, same, number(e, 1));
+    }
     /* With a number or Boolean on either side, neither nil equivalence,
        byte conversion nor __eq can apply. SAME_VALUE returns zero or one. */
     if (left || right || boolean_expression(n->a) || boolean_expression(n->b)) {

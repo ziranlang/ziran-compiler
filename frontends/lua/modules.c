@@ -607,8 +607,11 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
         node->number = value;
       }
     } else if (node->op >= LUA_COMPARE_BASE &&
-               node->op <= LUA_COMPARE_BASE + ZX_LUA_GE && left == LUA_SCALAR_NUMBER &&
-               right == LUA_SCALAR_NUMBER) {
+               node->op <= LUA_COMPARE_BASE + ZX_LUA_GE &&
+               ((left == LUA_SCALAR_NUMBER && right == LUA_SCALAR_NUMBER) ||
+                (left && right &&
+                 (node->op == LUA_COMPARE_BASE + ZX_LUA_EQ ||
+                  node->op == LUA_COMPARE_BASE + ZX_LUA_NE)))) {
       kind = LUA_SCALAR_BOOLEAN;
     }
     break;
@@ -643,7 +646,7 @@ static const ScalarLocal *numeric_local_binding(const ScalarLocal *locals,
   return NULL;
 }
 
-/* Conditions may use scalar truth or numeric comparisons without exposing an
+/* Conditions may use scalar truth or proven comparisons without exposing an
  * environment or running a metamethod. They do not acquire a constant value. */
 static int scalar_condition(LuaNode *node, ScalarLocal *locals, int *numbers) {
   if (node->kind == LUA_PAREN || (node->kind == LUA_UNARY && node->op == ZX_LUA_NOT)) {
@@ -652,11 +655,6 @@ static int scalar_condition(LuaNode *node, ScalarLocal *locals, int *numbers) {
   if (node->kind == LUA_AND || node->kind == LUA_OR) {
     return scalar_condition(node->a, locals, numbers) &&
            scalar_condition(node->b, locals, numbers);
-  }
-  if (node->kind == LUA_BINARY && node->op >= LUA_COMPARE_BASE &&
-      node->op <= LUA_COMPARE_BASE + ZX_LUA_GE) {
-    return scalar_expression(node->a, locals, numbers) == LUA_SCALAR_NUMBER &&
-           scalar_expression(node->b, locals, numbers) == LUA_SCALAR_NUMBER;
   }
   return scalar_expression(node, locals, numbers) != 0;
 }

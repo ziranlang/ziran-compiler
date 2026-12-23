@@ -6,7 +6,7 @@
 - C modules get the unique key that all modules share for a name with `zxv_shared_key`.
 - C modules turn a whole plain value into bytes and back with `zxv_tree_data` and `zxv_tree_from`.
 - `|`, `&`, `^`, `~` and the shifts of numbers are machine operations, and a value that stays a 32-bit integer through a loop is one in the image too. Such loops take an eighth to half of the time.
-- Lua scalar branches, loops and comparisons keep proven operations and print without unused global machinery, retaining exact formatting, truth and type changes.
+- Lua scalar branches, loops, comparisons and primitive equality keep proven operations and print without unused global machinery, retaining exact formatting, truth and type changes.
 - `Math.floor`, `ceil`, `trunc`, `round`, `sqrt`, `abs`, `sign`, `min`, `max`, `imul`, `clz32` and `fround` are arithmetic, unless a program replaces a function of `Math`. A program that uses only these links no Math library.
 - TypeScript functions call themselves and later functions of their file directly: recursion over numbers is up to 12 times faster in native code.
 - Loops over plain numbers run up to 15 times faster in native code, and images carry no unused dynamic copies of numbers.
@@ -57,6 +57,3 @@
 - Python's `except RecursionError` and Java's `catch (StackOverflowError e)` catch a call that is too deep.
 - `import type * as name` imports the types of a module without loading it.
 - JSX compiles in a package folder without a `ziran.toml`.
-- C modules can ask with `zxv_boxed_is` whether an object wraps a plain value.
-- JSX components in apps that import `AppRegistry` keep their own hooks and see their real parent context.
-- C modules can name public types `Namespace.Member` or `default` and declare Promise results.

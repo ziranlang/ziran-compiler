@@ -105,12 +105,15 @@ An isolated valid UTF-8 literal print uses the shared print lowering; spelling i
 Embedded NULs retain their bytes. Invalid UTF-8 stays on Lua's raw byte path.
 
 Scalar output proofs also cover nested blocks and branches with scalar truth
-conditions or numeric comparisons. Each branch carries its own local state;
+conditions or proven comparisons. Each branch carries its own local state;
 a join keeps a type only when both paths agree, and keeps a formatting constant
 only when both values have identical bits, including signed zero. Unknown
 numbers still use the Lua number-format module; proven Booleans select their
 literal text through ordinary branches. Mixed types retain the general
-compatibility path. Numeric comparisons and `not` produce proven Booleans;
+compatibility path. Numeric comparisons, equality of proven primitives and
+`not` produce proven Booleans. The equality proof admits ASCII strings and the
+single nil representation produced by the closed root; binary strings,
+other Unicode text and escaping values retain general Lua equality.
 `and` and `or` keep a scalar type when both operands have that type. Their
 lowering still selects Lua's actual operand. Proven numbers and strings are
 true in conditions, including zero, NaN and empty text; nil is false.
