@@ -117,7 +117,8 @@ static const struct {
     {"add_parent_access", "__proto__", 0, 0, ""},
     {"add_iterator_tag", "toStringTag", 0, 0, ""},
     {"add_items_tag", "toStringTag", 0, 0, ""},
-    {"add_error_text", "toString", 0, 0, ""},
+    /* What takes the text of any record takes that of an error too. */
+    {"add_error_text", "toString", 64, PROTOTYPE_OBJECT, ""},
     {"add_error_stack", "stack", 0, 0, ""},
     {"zx_module_init", "", 0, 0, ""},
     {"add_record_methods", "", 1, PROTOTYPE_OBJECT,
@@ -198,7 +199,7 @@ typedef struct {
   unsigned char asked[VALUE_KINDS];
   unsigned char builtins[UINT16_MAX + 1];
   uint32_t name_count;
-  int reflects, waits, bytes, catches;
+  int reflects, waits, bytes, catches, document, script;
   unsigned prototypes; /* The parts asked for. */
 } ParentUse;
 
@@ -301,6 +302,8 @@ static void note_parent_use(const Link *link, uint32_t function, ParentUse *use)
           one_builtin(op->args[1], reflecting, sizeof reflecting / sizeof *reflecting);
       break;
     case ZX_OP_NATIVE:
+      use->document |= zx_html_binding(p->strings[op->args[1]].heap);
+      /* fall through */
     case ZX_OP_SERVICE:
     case ZX_OP_VALUE_SERVICE:
       use->bytes = use->waits = 1;
@@ -376,6 +379,15 @@ static int names_method(Link *link, const ParentUse *use, unsigned kind) {
 }
 
 static int can_occur(Frontend *f, const ParentUse *use, const ValueParent *parent) {
+  /* A script of a page takes constructors from the window by their names. */
+  for (unsigned kind = parent->kind; use->script && kind <= parent->last; kind++) {
+    const char *name = kind < sizeof value_parent_names / sizeof *value_parent_names
+                           ? value_parent_names[kind]
+                           : NULL;
+    if (name && names_one(f, use, name, AS_VALUE | AS_METHOD | AS_KEY | AS_FIELD)) {
+      return 1;
+    }
+  }
   switch (parent->source) {
   case LATER:
     return use->waits || use->builtins[ZX_BUILTIN_ASYNC_RUN];
@@ -417,6 +429,15 @@ static int can_occur(Frontend *f, const ParentUse *use, const ValueParent *paren
   default:
     return 1;
   }
+}
+
+/* Whether a page's code names what can bring scripts into its document. */
+static int runs_scripts(Frontend *f, const ParentUse *use) {
+  return names_one(f, use,
+                   "script SCRIPT iframe IFRAME srcdoc innerHTML outerHTML "
+                   "insertAdjacentHTML setHTMLUnsafe createContextualFragment write "
+                   "writeln eval Function",
+                   AS_VALUE | AS_METHOD | AS_KEY | AS_FIELD | AS_OWN);
 }
 
 /* Whether code asks for methods that the parent of KIND has. */
@@ -573,9 +594,11 @@ static void demand_parents(Link *link) {
   }
   int all = use->builtins[ZX_BUILTIN_CREATE_REALM] ||
             (use->asked[EVERY] && !f->only_asked_parents);
-  /* The document or an earlier script can have made a parent. Then a script finds only
-   * the parts that it has, so what a script makes is whole. */
+  /* The page or an earlier script can have made a parent. Then a script finds only the
+   * parts that it has, so what such a page or a script makes is whole. */
   int script = page_script(f->entry->path);
+  int whole_kinds = script || (use->document && runs_scripts(f, use));
+  use->script = script;
   /* A page's own scripts come later. */
   if (all || script || f->website ||
       (!f->only_asked_parents &&
@@ -609,14 +632,16 @@ static void demand_parents(Link *link) {
       }
     }
   }
-  int whole = all || script ||
+  int whole = all || whole_kinds ||
               (!f->only_asked_parents &&
                (tests || use->reflects ||
                 f->dynamic_methods == (1u << SOURCE_METHOD_KINDS) - 1));
   for (size_t i = 0; i < sizeof value_parts / sizeof *value_parts; i++) {
     /* The language's own code asks for texts too. */
     if ((whole && *value_parts[i].names) ||
-        (value_parts[i].kind && use->prototypes >> value_parts[i].prototype & 1) ||
+        (value_parts[i].kind &&
+         (use->prototypes >> value_parts[i].prototype & 1 ||
+          (whole_kinds && link->parents[value_parts[i].kind]))) ||
         names_one(f, use, value_parts[i].names, AS_VALUE | AS_METHOD | IN_LIBRARY)) {
       restore_part(link, i);
     }
