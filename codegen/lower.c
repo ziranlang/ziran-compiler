@@ -3621,15 +3621,20 @@ static int module_constructor(int id) {
 /* A static method of Object that the program may replace: then it is read at
  * run time. */
 /* A library linked after the operand kinds, so after every module of the program: start
- * it and the modules it brought now, in their order. C initializers are guarded. */
+ * it and the modules it brought now, in their order. A module after this one may have
+ * brought the library before; then only the library is missing. C initializers are
+ * guarded. */
 static void start_late_library(Function *f, SourceModule *module, SourceModule *library,
                                int started) {
-  if (started) {
+  if (started || library->index < module->index) {
     return;
   }
   Frontend *frontend = f->frontend;
   int first = frontend->late_modules > module->index ? frontend->late_modules
                                                      : module->index + 1;
+  if (library->index < first) {
+    first = library->index;
+  }
   for (int index = first; index <= library->index; index++) {
     for (SourceModule *later = frontend->modules; later; later = later->next) {
       if (later->index == index && later->c99) {
