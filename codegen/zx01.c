@@ -2850,6 +2850,16 @@ static unsigned char *outlived_blocks(const CleanOp *ops, const CleanBlock *bs,
   return outlived;
 }
 
+/* Whether BLOCK only returns. That frees every value, so nothing has to be freed
+ * before. */
+static int only_returns(const CleanOp *ops, const CleanBlock *block) {
+  const CleanOp *op = ops + block->start, *last = op + block->count - 1;
+  while (op < last && clean_pure(op)) {
+    op++;
+  }
+  return op == last && op->op == ZX01_RETURN;
+}
+
 /* Work on final typed SSA once, independent of source-language lowering.
  * Assign new IDs only after liveness so late dominating definitions survive. */
 static void clean_body(Graph *body, Graph *lines) {
@@ -2884,7 +2894,12 @@ static void clean_body(Graph *body, Graph *lines) {
       op->result = op->type ? values++ : NONE;
       op->line = count <= lines->size ? lines->words[count - 1] : 0;
     }
-    CleanOp *term = &ops[count - 1];
+  }
+  for (uint32_t b = 0; b < blocks; b++) {
+    CleanOp *term = &ops[bs[b].start + bs[b].count - 1];
+    if (term->op == ZX01_SCOPE_EXIT && only_returns(ops, bs + term->a[0])) {
+      term->op = ZX01_JUMP;
+    }
     /* Both paths transfer the same immutable values. Evaluating the condition
      * has already happened; its effectful or trapping producers remain roots. */
     if (term->op == ZX01_BRANCH) {
