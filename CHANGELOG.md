@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Native programs call methods of maps, sets and other objects without a list of the arguments: counting 45,000 words in a `Map` takes a third less time.
 
 - Native programs read letters and compare texts without a call, and a template text is one operation.
 - Small programs get the methods and operators they need for `new Array(…)` as a prototype, wrappers from `Object.assign`, and generators and async functions made from text.

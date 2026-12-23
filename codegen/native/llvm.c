@@ -1293,6 +1293,13 @@ static int dead_on_path(const ZxFunction *f, uint32_t pc, uint32_t reg,
         return 0;
       }
       continue;
+    case ZX_OP_SET:
+      if (a[0] == reg || a[1] == reg || a[2] == reg) {
+        return 0;
+      }
+      continue;
+    case ZX_OP_CELL_LOCAL:
+    case ZX_OP_CELL_CAPTURE:
     case ZX_OP_BUILTIN:
     case ZX_OP_LOCAL_GET:
     case ZX_OP_GLOBAL_GET:
@@ -1308,8 +1315,18 @@ static int dead_on_path(const ZxFunction *f, uint32_t pc, uint32_t reg,
     case ZX_OP_CALL:
     case ZX_OP_MOVE:
     case ZX_OP_TYPED_SELECT:
+    /* Names among these words can only keep a value longer. */
+    case ZX_OP_ARRAY:
+    case ZX_OP_OBJECT:
+    case ZX_OP_METHOD:
+    case ZX_OP_SPREAD_ARRAY:
+    case ZX_OP_SPREAD_OBJECT:
+    case ZX_OP_CALL_SPREAD:
+    case ZX_OP_METHOD_SPREAD:
+    case ZX_OP_GUARDED:
       first = 1;
       break;
+    case ZX_OP_CLOSURE:
     case ZX_OP_ARITH:
     case ZX_OP_UNARY:
     case ZX_OP_DIRECT:
@@ -1470,7 +1487,8 @@ static void dynamic_call(Emitter *e, const ZxInstruction *op) {
 }
 
 /* A method whose object is known before its arguments collects them in an array
- * and calls through CALL_THIS. Let one shared helper take those three steps. */
+ * and calls through CALL_THIS. When nothing else reads that array, let one shared
+ * helper make the call without it. */
 static int method_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
                        const unsigned char *label) {
   const ZxFunction *f = e->f;
@@ -1481,7 +1499,12 @@ static int method_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
   const ZxInstruction *apply = op + 1, *call = op + 2;
   if (apply->op != ZX_OP_BUILTIN || apply->args[1] != ZX_BUILTIN_CALL_THIS ||
       call->op != ZX_OP_CALL || call->count != 5 || call->args[1] != apply->args[0] ||
-      call->args[4] != op->args[0]) {
+      call->args[4] != op->args[0] || call->args[2] == op->args[0] ||
+      call->args[3] == op->args[0] || call->args[2] == apply->args[0] ||
+      call->args[3] == apply->args[0] || op->args[0] == apply->args[0] ||
+      (call->args[0] != op->args[0] && !register_dead_after(f, pc + 3, op->args[0])) ||
+      (call->args[0] != apply->args[0] &&
+       !register_dead_after(f, pc + 3, apply->args[0]))) {
     return 0;
   }
   uint32_t count = op->count + apply->count + call->count;
@@ -5843,13 +5866,25 @@ static void declarations(FILE *out, const NativeCalls *calls) {
   fprintf(out, "define %s ", shared_linkage(calls));
   fputs("void @zx_shared_call_method(ptr %ctx, ptr %regs, ptr %words, "
         "i32 %count) noinline {\n"
-        "  %items = sub i32 %count, 7\n"
-        "  call void @zx_op_ARRAY(ptr %ctx, ptr %words, i32 %items)\n"
-        "  %apply = getelementptr i32, ptr %words, i32 %items\n"
-        "  call void @zx_op_BUILTIN(ptr %ctx, ptr %apply, i32 2)\n"
-        "  %call = getelementptr i32, ptr %apply, i32 2\n"
-        "  call void @zx_shared_call_value(ptr %ctx, ptr %regs, ptr %call, i32 5)\n"
+        "  %n = sub i32 %count, 8\n"
+        "  %arguments = alloca %Value, i32 %n, align 16\n"
+        "  %from = getelementptr i32, ptr %words, i32 1\n"
+        "  call void @zx_shared_arguments(ptr %regs, ptr %arguments, ptr %from, "
+        "i32 %n)\n"
+        "  %call = getelementptr i32, ptr %from, i32 %n\n"
+        "  %dst_word = getelementptr i32, ptr %call, i32 2\n"
+        "  %dst = load i32, ptr %dst_word\n"
+        "  %d = getelementptr %Value, ptr %regs, i32 %dst\n"
+        "  %callee_word = getelementptr i32, ptr %call, i32 4\n"
+        "  %callee_index = load i32, ptr %callee_word\n"
+        "  %callee = getelementptr %Value, ptr %regs, i32 %callee_index\n"
+        "  %this_word = getelementptr i32, ptr %call, i32 5\n"
+        "  %this_index = load i32, ptr %this_word\n"
+        "  %this = getelementptr %Value, ptr %regs, i32 %this_index\n"
+        "  call void @zx_ir_call_this(ptr %ctx, ptr %d, ptr %callee, ptr %this, "
+        "ptr %arguments, i32 %n)\n"
         "  ret void\n}\n"
+        "declare hidden void @zx_ir_call_this(ptr,ptr,ptr,ptr,ptr,i32)\n"
         "declare hidden void @zx_ir_scalar_enter(ptr,ptr,ptr,ptr,ptr,ptr,i32)\n"
         "declare hidden void @zx_ir_scalar_leave(ptr,ptr)\n"
         "declare hidden i32 @zx_ir_scalar_leaf(ptr,i32,i32)\n"
