@@ -3845,6 +3845,7 @@ static const struct {
                            {"$xmlBase64", "python-binascii/base64.c"},
                            {"$patterns", "python-pathlib/fnmatch.c"},
                            {"$schedHeap", "python-collections/heapq.c"},
+                           {"$printable", "python/printable.c"},
                            {"$sliceAPI", "python/slices.c"},
                            {"$stringAPI", "python/string_methods.c"},
                            {"$textCase", "text/casing.c"},
@@ -3906,9 +3907,10 @@ static size_t find_intrinsic(const char *name, size_t length) {
 /* Code whose Python values, errors and reads the templates cannot see: another
  * module, or a library that is written in C. */
 static int opaque_native(const char *name) {
-  static const char *const plain[] = {
-      "$dictionaryAPI", "$errors", "$floatRepr", "$formatAPI",   "$sliceAPI",
-      "$stringAPI",     "$system", "$textCase",  "$typedImport", NULL};
+  static const char *const plain[] = {"$dictionaryAPI", "$errors",   "$floatRepr",
+                                      "$formatAPI",     "$sliceAPI", "$stringAPI",
+                                      "$printable",     "$system",   "$textCase",
+                                      "$typedImport",   NULL};
   for (size_t i = 0; plain[i]; i++) {
     if (!strcmp(name, plain[i])) {
       return 0;
