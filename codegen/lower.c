@@ -1633,6 +1633,16 @@ static uint32_t namespace_call(Function *f, Node *n) {
         !strstr(calls[i].names, word)) {
       continue;
     }
+    if (path_ends(f->module, ".py") && !strcmp(callee->text, "apply")) {
+      /* Only the Python support code says this, with a list of arguments, and no
+         program can replace the method: the engine's own call does it. */
+      uint32_t call[4] = {TEMP(f, BUILTIN, ZX_BUILTIN_CALL_WITH_RECEIVER)};
+      uint32_t used = 1;
+      for (Node *a = n->items; a; a = a->next) {
+        call[used++] = expression(f, a);
+      }
+      return temporary(f, ZX_OP_CALL, call, used);
+    }
     snprintf(name, sizeof name, "direct_%s", callee->text);
     Symbol *function = frontend_find(library->scope, name, 0);
     if (!function) {

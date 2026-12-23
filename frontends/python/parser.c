@@ -2150,7 +2150,7 @@ static void expr(Python *p, Tree *n) {
       return;
     }
     if (is(value, "bytes")) {
-      emit(p, "$bytes(%s)", value->text);
+      emit(p, "$bytesLiteral(%s)", value->text);
       return;
     }
     if (is(value, "float")) {

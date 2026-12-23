@@ -529,6 +529,8 @@ static const struct {
     {"$memoryview", "function $memoryview(...args) { const "
                     "a=$buffers.memoryview(...args); a.$type=$memoryview; return a; }\n"
                     "$memoryview.__name__='memoryview';\n"},
+    /* A literal: the parser has only bytes in it. */
+    {"$bytesLiteral", "const $bytesLiteral = (items) => new Uint8Array(items);\n"},
     {"$bytes",
      "function $bytes(x) {\n"
      "  if (x === undefined) return new Uint8Array(0);\n"
@@ -2118,7 +2120,7 @@ static const struct {
      "    throw $TypeError('number required');\n"
      "  if (n !== null) n = $asIndex(n);\n"
      "  if (typeof x === 'bigint' && (n === null || n >= 0)) return x;\n"
-     "  if (n > 0 && n <= 70) {\n"
+     "  if (n !== null && n > 0 && n <= 70) {\n"
      "    // Round the exact binary value; scaling first would round twice.\n"
      "    const value = Number(x), size = Math.abs(value);\n"
      "    if (!(size < 4503599627370496)) return x;\n"
