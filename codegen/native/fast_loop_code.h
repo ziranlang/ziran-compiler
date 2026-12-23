@@ -1209,7 +1209,8 @@ static void fast_compare(FastLoop *l, uint32_t pc, FILE *before) {
   static const char *const whole[] = {"eq", "ne", "slt", "sle", "sgt", "sge"};
   static const char *const real[] = {"oeq", "une", "olt", "ole", "ogt", "oge"};
   FastText result;
-  if (fast_number_class(x) && fast_number_class(y)) {
+  /* An order asks for numbers, also of a value that is only checked here. */
+  if (a[1] >= 8 || (fast_number_class(x) && fast_number_class(y))) {
     int left = fast_integral(l, pc, 2), right = fast_integral(l, pc, 3);
     if (left && right) {
       FastText p = fast_int(l, pc, 2), q = fast_int(l, pc, 3);
