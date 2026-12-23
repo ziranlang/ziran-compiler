@@ -40,8 +40,8 @@ static const char *preview_executable(Driver *d, const char *command) {
   return result;
 }
 
-/* Whether the browser runner has a builtin. Programs with another one get the
-   Wasm C executor. Keep equal to src/platform/web/operations.ts. */
+/* Whether the browser runner has a builtin. A page with another one gets the C
+   engine too. Keep equal to src/platform/web/operations.ts. */
 static int browser_builtin(uint32_t id) {
   switch (id) {
   case ZX_BUILTIN_BYTES_OF:
@@ -80,7 +80,7 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     return NULL;
   }
   ZxProgram *p = &d->runtime->program;
-  int engine = 0, document = 0;
+  int engine = 0, document = 0, lookup = 0;
   for (uint32_t i = 0; i < p->function_count; i++) {
     ZxFunction *fn = &p->functions[i];
     if (fn->result == ZX_RESULT_ASYNC) {
@@ -99,12 +99,17 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
                 (op == ZX_OP_TYPED_MEMORY && fn->code[j].args[1] == ZX_MEMORY_BYTES);
       document |=
           op == ZX_OP_NATIVE && zx_html_binding(p->strings[fn->code[j].args[1]].heap);
+      lookup |= op == ZX_OP_BUILTIN &&
+                (fn->code[j].args[1] == ZX_BUILTIN_QUERY_SELECTOR ||
+                 fn->code[j].args[1] == ZX_BUILTIN_ELEMENT_BY_ID);
     }
   }
   /* The full builder reports a page that needs both the engine and a DOM. */
   if (engine && document && p->view < 0) {
     return NULL;
   }
+  /* Only a program that uses the elements of the page runs in the browser runner. */
+  engine |= !document && !lookup;
   ZxSha256 hash = zx_sha256_begin();
   const char *emcc = driver_environment(d, "EMCC");
   const char *compiler = preview_executable(d, emcc && *emcc ? emcc : "emcc");
