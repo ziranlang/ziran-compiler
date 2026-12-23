@@ -1259,24 +1259,22 @@ static void reached_methods(Link *link, unsigned char *reached) {
   }
 }
 
-/* Keeps the start code of METHOD in M, and its library's, for the body FUNCTION or for
- * any code that names it. */
+/* Keeps the start code of METHOD in M for the body FUNCTION or for any code that names
+ * it. */
 static void keep_method(Frontend *f, SourceModule *m, uint32_t method,
                         uint32_t function) {
-  uint32_t library =
-      SOURCE_METHOD_COUNT + source_methods[method].core / SOURCE_METHOD_KIND;
-  const uint32_t ranges[] = {method, library};
-  for (int i = 0; m->method_ranges[method].end && i < 2; i++) {
-    SourceInitializer *span = source_alloc(&f->arena, sizeof *span);
-    *span = (SourceInitializer){.function = f->runtime->program.modules[m->index].init,
-                                .first = m->method_ranges[ranges[i]].first,
-                                .end = m->method_ranges[ranges[i]].end,
-                                .slot = UINT32_MAX,
-                                .demanded_function = function,
-                                .method = function == UINT32_MAX ? method + 1 : 0,
-                                .next = m->initializers};
-    m->initializers = span;
+  if (!m->method_ranges[method].end) {
+    return;
   }
+  SourceInitializer *span = source_alloc(&f->arena, sizeof *span);
+  *span = (SourceInitializer){.function = f->runtime->program.modules[m->index].init,
+                              .first = m->method_ranges[method].first,
+                              .end = m->method_ranges[method].end,
+                              .slot = UINT32_MAX,
+                              .demanded_function = function,
+                              .method = function == UINT32_MAX ? method + 1 : 0,
+                              .next = m->initializers};
+  m->initializers = span;
 }
 
 /* Any array or view may then need the language's function of a method, so each one that
@@ -1320,7 +1318,7 @@ static void demand_view_methods(Link *link) {
   SourceModule *m = f->modules;
   while (m &&
          !(m->method_ranges && m->index >= 0 && !link->modules[m->index].target_slots &&
-           m->method_ranges[SOURCE_METHOD_COUNT + SOURCE_VIEW_METHOD].end)) {
+           m->javascript_methods[SOURCE_VIEW_METHOD])) {
     m = m->next;
   }
   for (SourceViewDemand *demand = f->view_demands; m && demand; demand = demand->next) {

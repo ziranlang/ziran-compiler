@@ -39,9 +39,6 @@ static inline int source_pattern_method(const SourceMethod *method) {
          method->core < SOURCE_PATTERN_METHODS_END;
 }
 
-static const char *const source_method_installers[] = {"installNumber", "installText",
-                                                       "installArray", "installView"};
-
 static const SourceMethod source_methods[] = {
     {"valueOf", 0, 1, 0, ""},
     {"toString", "numberOperand", 2, 1, "n"},

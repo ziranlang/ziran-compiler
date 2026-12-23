@@ -769,6 +769,16 @@ static uint32_t library_export(Function *f, SourceModule *library, const char *n
   return TEMP(f, GLOBAL_GET, library->index, symbol->slot);
 }
 
+/* A symbol that the language gives by a name. */
+static uint32_t well_known(Function *f, const char *name) {
+  return TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL), string(f, name));
+}
+
+/* Lets LIBRARY add what it has. It gets the engine's functions itself. */
+static uint32_t install_library(Function *f, SourceModule *library, const char *name) {
+  return TEMP(f, CALL, library_export(f, library, name));
+}
+
 /* A member of the window. Timers and the clock belong to every runner's timer
  * host; anything else needs the HTML document. */
 static uint32_t window_member(Function *f, const char *name, int timer) {
@@ -799,9 +809,8 @@ static void demand_range(Function *f, SourceMethodRange range, uint32_t function
 
 static SourceMethodRange *method_ranges(Function *f) {
   if (!f->module->method_ranges) {
-    f->module->method_ranges =
-        source_alloc(&f->frontend->arena, (SOURCE_METHOD_COUNT + SOURCE_METHOD_KINDS) *
-                                              sizeof *f->module->method_ranges);
+    f->module->method_ranges = source_alloc(
+        &f->frontend->arena, SOURCE_METHOD_COUNT * sizeof *f->module->method_ranges);
   }
   return f->module->method_ranges;
 }
@@ -824,47 +833,10 @@ static void install_pattern_methods(Function *f, SourceModule *library) {
   }
 }
 
-/* What the array methods of the source language ask of the engine. */
-static uint32_t array_operations(Function *f) {
-  static const unsigned operations[] = {
-      ZX_BUILTIN_PROPERTY_HAS, ZX_BUILTIN_PROPERTY_DEFINE, ZX_BUILTIN_PROPERTY_DELETE,
-      ZX_BUILTIN_CONSTRUCT,    ZX_BUILTIN_IS_CONSTRUCTOR,  ZX_BUILTIN_IS_ARRAY,
-      ZX_BUILTIN_OBJECT,       ZX_BUILTIN_NUMERIC_ARRAY};
-
-  enum { COUNT = sizeof operations / sizeof *operations };
-
-  uint32_t values[COUNT + 2], symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-  for (size_t i = 0; i < COUNT; i++) {
-    values[i] = TEMP(f, BUILTIN, operations[i]);
-  }
-  values[COUNT] = TEMP(f, CALL, symbols, string(f, "species"));
-  values[COUNT + 1] = TEMP(f, CALL, symbols, string(f, "isConcatSpreadable"));
-  return temporary(f, ZX_OP_ARRAY, values, COUNT + 2);
-}
-
 /* A range of start code for each method whose operands may need conversion. The
  * linker drops those that no call in live code asks for. */
 static void install_methods(Function *f, int kind, SourceModule *library) {
   SourceMethodRange *ranges = method_ranges(f);
-  SourceMethodRange *install = &ranges[SOURCE_METHOD_COUNT + kind];
-  install->first = output(f)->length;
-  uint32_t installer = library_export(f, library, source_method_installers[kind]);
-  uint32_t operand;
-  if (kind == SOURCE_ARRAY_METHOD || kind == SOURCE_VIEW_METHOD) {
-    operand = array_operations(f);
-  } else if (kind == SOURCE_TEXT_METHOD) {
-    operand = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL),
-                   string(f, "match"));
-  } else {
-    operand = TEMP(f, BUILTIN, ZX_BUILTIN_NUMBER);
-  }
-  if (kind == SOURCE_TEXT_METHOD) {
-    TEMP(f, CALL, installer, operand, TEMP(f, BUILTIN, ZX_BUILTIN_STATE_NAME));
-  } else {
-    TEMP(f, CALL, installer, operand);
-  }
-  install->end = output(f)->length;
-  demand_range(f, *install, UINT32_MAX);
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
     const SourceMethod *method = &source_methods[i];
     if (!method->export || (int)(method->core / SOURCE_METHOD_KIND) != kind ||
@@ -923,13 +895,6 @@ static void demand_methods(Function *f, int kind, const char *name) {
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
     if (ranges[i].end && (int)(source_methods[i].core / SOURCE_METHOD_KIND) == kind &&
         (!name || !strcmp(source_methods[i].name, name))) {
-      /* Of the text library only the checks for a pattern or an Intl.Locale need the
-       * installer. */
-      char takes = *source_methods[i].operands;
-      if (kind != SOURCE_TEXT_METHOD || takes == 'p' ||
-          (takes == '-' && !source_pattern_method(&source_methods[i]))) {
-        demand_range(f, ranges[SOURCE_METHOD_COUNT + kind], f->index);
-      }
       demand_range(f, ranges[i], f->index);
     }
   }
@@ -1421,47 +1386,12 @@ static void prototype_range(Function *f, SourceModule *module, int which,
   }
 }
 
-static void install_iterator(Function *f, SourceModule *library) {
-  uint32_t prototype =
-      TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE), string(f, "Iterator"));
-  uint32_t symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-  uint32_t iterator = TEMP(f, CALL, symbols, string(f, "iterator"));
-  uint32_t tag = TEMP(f, CALL, symbols, string(f, "toStringTag"));
-  uint32_t primitive = TEMP(f, CALL, symbols, string(f, "toPrimitive"));
-  uint32_t dispose = TEMP(f, CALL, symbols, string(f, "dispose"));
-  uint32_t keys = TEMP(f, ARRAY, iterator, tag, primitive, dispose);
-  uint32_t weak = TEMP(f, BUILTIN, ZX_BUILTIN_WEAK_MAP), empty = TEMP(f, ARRAY);
-  uint32_t map =
-      TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_CONSTRUCT), weak, empty, weak);
-  TEMP(f, CALL, library_export(f, library, "installIterator"), prototype,
-       TEMP(f, BUILTIN, ZX_BUILTIN_FUNCTION_WRAP),
-       TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR), map, keys);
-}
-
-static void install_collections(Function *f, SourceModule *library) {
-  uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-  uint32_t map = TEMP(f, CALL, get, string(f, "Map"));
-  uint32_t set = TEMP(f, CALL, get, string(f, "Set"));
-  uint32_t weak_map = TEMP(f, CALL, get, string(f, "WeakMap"));
-  uint32_t symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-  uint32_t weak = TEMP(f, BUILTIN, ZX_BUILTIN_WEAK_MAP), empty = TEMP(f, ARRAY);
-  uint32_t probe =
-      TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_CONSTRUCT), weak, empty, weak);
-  TEMP(f, CALL, library_export(f, library, "installCollections"),
-       TEMP(f, ARRAY, map, set, weak_map),
-       TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR), probe,
-       TEMP(f, CALL, symbols, string(f, "iterator")),
-       TEMP(f, CALL, symbols, string(f, "toPrimitive")));
-}
-
 /* The function that fills tables by the language's rules. Without changes to a class,
  * only the code that can meet unusual pairs keeps it. */
 static void install_table_fill(Function *f, SourceModule *library) {
   SourceMethodRange *range = source_alloc(&f->frontend->arena, sizeof *range);
   range->first = output(f)->length;
-  uint32_t symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-  uint32_t fill = TEMP(f, CALL, library_export(f, library, "installTableFill"),
-                       TEMP(f, CALL, symbols, string(f, "iterator")));
+  uint32_t fill = install_library(f, library, "installTableFill");
   TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_METHOD_DEFINE),
        number(f, SOURCE_TABLE_FILL), string(f, ""), number(f, 0), fill);
   range->end = output(f)->length;
@@ -1480,29 +1410,6 @@ static void note_table_source(Function *f, Node *n, int id) {
     if (!item || frontend_kind(item) != ZX_ARRAY) {
       demand_range(f, *f->module->table_fill, f->index);
     }
-  }
-}
-
-static void install_disposable(Function *f, SourceModule *library, int async) {
-  uint32_t install = library_export(
-      f, library, async ? "installAsyncDisposable" : "installDisposable");
-  uint32_t wrap = TEMP(f, BUILTIN, ZX_BUILTIN_FUNCTION_WRAP);
-  uint32_t construct = TEMP(f, BUILTIN, ZX_BUILTIN_CONSTRUCT);
-  uint32_t weak = TEMP(f, BUILTIN, ZX_BUILTIN_WEAK_MAP), empty = TEMP(f, ARRAY);
-  uint32_t map = TEMP(f, CALL, construct, weak, empty, weak);
-  uint32_t reference = TEMP(f, BUILTIN, ZX_BUILTIN_REFERENCE_ERROR);
-  uint32_t suppressed = TEMP(f, BUILTIN, ZX_BUILTIN_SUPPRESSED_ERROR);
-  uint32_t symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-  uint32_t tag = TEMP(f, CALL, symbols, string(f, "toStringTag"));
-  uint32_t dispose = TEMP(f, CALL, symbols, string(f, "dispose"));
-  if (async) {
-    uint32_t later = TEMP(f, CALL, symbols, string(f, "asyncDispose"));
-    uint32_t prototype = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    uint32_t iterator = TEMP(f, CALL, prototype, string(f, "AsyncIterator"));
-    TEMP(f, CALL, install, wrap, map, reference, suppressed, tag, dispose, later,
-         promise_export(f, "adopt"), iterator);
-  } else {
-    TEMP(f, CALL, install, wrap, map, reference, suppressed, tag, dispose);
   }
 }
 
@@ -2408,9 +2315,8 @@ static const char *binding_name(Node *target) {
  * step never closes its own iterator, but a failed assignment must. */
 static uint32_t pattern_iterator(Function *f, uint32_t value) {
   value = list_value(f, value);
-  uint32_t symbol = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-  uint32_t key = TEMP(f, CALL, symbol, string(f, "iterator"));
-  uint32_t iterator = iterator_call(f, value, TEMP(f, GET, value, key), 0);
+  uint32_t open = TEMP(f, GET, value, well_known(f, "iterator"));
+  uint32_t iterator = iterator_call(f, value, open, 0);
   uint32_t next = TEMP(f, GET, iterator, string(f, "next"));
   return TEMP(f, ARRAY, iterator, next);
 }
@@ -4256,8 +4162,7 @@ static uint32_t expression_value(Function *f, Node *n) {
     return TEMP(f, GET, expression(f, n->a), string(f, "prototype"));
   }
   if (built == ZX_BUILTIN_WELL_KNOWN_SYMBOL) {
-    uint32_t get = TEMP(f, BUILTIN, built), key = string(f, n->text);
-    return TEMP(f, CALL, get, key);
+    return well_known(f, n->text);
   }
   if (built == ZX_BUILTIN_PROTOTYPE && module_constructor(frontend_builtin(n->a))) {
     return TEMP(f, GET, expression(f, n->a), string(f, "prototype"));
@@ -4933,8 +4838,7 @@ static uint32_t expression_value(Function *f, Node *n) {
           (owner && frontend_view_call(n->b, &view_op))) {
         /* InstanceofOperator invokes the actual symbol method with the
          * right operand as this, then coerces its result to boolean. */
-        uint32_t symbol = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-        uint32_t key = TEMP(f, CALL, symbol, string(f, "hasInstance"));
+        uint32_t key = well_known(f, "hasInstance");
         uint32_t test = TEMP(f, GET, constructor, key);
         uint32_t missing = is_nothing(f, test);
         uint32_t present = EMIT(f, BRANCH, missing, 0);
@@ -5634,9 +5538,7 @@ static void statement(Function *f, Node *n, int global) {
         EMIT(f, LOCAL_NEW, local(f, sync), TEMP(f, BOOLEAN, 1));
       } else if ((n->flags & F_ASYNC) &&
                  (!source->name || strcmp(source->name, "AsyncGenerator"))) {
-        uint32_t symbol = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-        uint32_t key = TEMP(f, CALL, symbol, string(f, "asyncIterator"));
-        uint32_t method = TEMP(f, GET, collection, key);
+        uint32_t method = TEMP(f, GET, collection, well_known(f, "asyncIterator"));
         uint32_t missing = is_nothing(f, method);
         sync = source_alloc(&f->frontend->arena, sizeof *sync);
         EMIT(f, LOCAL_NEW, local(f, sync), missing);
@@ -5975,41 +5877,6 @@ static void mark_writes(Node *node) {
   }
 }
 
-/* The strict object operations in the order the ECMAScript object model
- * adapters receive them: get, set, has, own descriptor, own keys, define,
- * delete, get and set parent, is-extensible, prevent extensions, call,
- * construct and is-constructor. */
-static uint32_t engine_operations(Function *f) {
-  static const unsigned operations[] = {
-      ZX_BUILTIN_PROPERTY_GET,       ZX_BUILTIN_PROPERTY_SET,
-      ZX_BUILTIN_PROPERTY_HAS,       ZX_BUILTIN_OBJECT_DESCRIPTOR,
-      ZX_BUILTIN_PROPERTY_KEYS,      ZX_BUILTIN_PROPERTY_DEFINE,
-      ZX_BUILTIN_PROPERTY_DELETE,    ZX_BUILTIN_GET_PROTOTYPE_OF,
-      ZX_BUILTIN_PARENT_SET,         ZX_BUILTIN_OBJECT_EXTENSIBLE,
-      ZX_BUILTIN_EXTENSIONS_PREVENT, ZX_BUILTIN_CALL_THIS,
-      ZX_BUILTIN_CONSTRUCT,          ZX_BUILTIN_IS_CONSTRUCTOR};
-  uint32_t values[sizeof operations / sizeof *operations];
-  for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {
-    values[i] = TEMP(f, BUILTIN, operations[i]);
-  }
-  return temporary(f, ZX_OP_ARRAY, values, sizeof values / sizeof *values);
-}
-
-/* A class whose objects carry hidden state: the engine operations, the three
- * operations behind such a class, one more and up to two symbols. */
-static void install_state_class(Function *f, SourceModule *library, const char *name,
-                                uint32_t operation, const char *symbol) {
-  uint32_t function = library_export(f, library, name);
-  uint32_t table = engine_operations(f);
-  uint32_t exotic = TEMP(f, BUILTIN, ZX_BUILTIN_EXOTIC_NEW);
-  uint32_t set = TEMP(f, BUILTIN, ZX_BUILTIN_STATE_SET);
-  uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_STATE_GET);
-  uint32_t symbols = TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-  uint32_t primitive = TEMP(f, CALL, symbols, string(f, "toPrimitive"));
-  uint32_t second = *symbol ? TEMP(f, CALL, symbols, string(f, symbol)) : undefined(f);
-  TEMP(f, CALL, function, table, exotic, set, get, operation, primitive, second);
-}
-
 /* Whether MODULE starts before every other one with patterns, or by itself. */
 static int installs_regexp(Frontend *frontend, SourceModule *module) {
   if (module->linked_target || module->script_entry || module->dynamic_target) {
@@ -6036,34 +5903,11 @@ static void install_regexp(Function *f, SourceModule *library) {
   f->frontend->regexp = library;
   if (installs_regexp(f->frontend, f->module)) {
     uint32_t base = output(f)->length;
-    TEMP(f, CALL, library_export(f, library, "installRegExp"),
-         TEMP(f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL));
+    install_library(f, library, "installRegExp");
     regexp_range(f, base, REGEXP_BASE);
     for (size_t i = 0; i < REGEXP_INSTALLERS; i++) {
-      const char *name = regexp_installers[i].name;
       uint32_t first = output(f)->length;
-      uint32_t install = library_export(f, library, name);
-      switch (regexp_installers[i].parts) {
-      case REGEXP_CONSTRUCTOR: {
-        uint32_t table = engine_operations(f);
-        TEMP(f, CALL, install, table, TEMP(f, BUILTIN, ZX_BUILTIN_EXOTIC_NEW));
-        break;
-      }
-      case REGEXP_TRANSLATOR:
-        TEMP(f, CALL, install, TEMP(f, BUILTIN, ZX_BUILTIN_SYNTAX_ERROR));
-        break;
-      case REGEXP_MATCH_ALL:
-        TEMP(f, CALL, install,
-             TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE),
-                  string(f, "Iterator")));
-        break;
-      default:
-        if (regexp_installers[i].parts & REGEXP_GROUPS) {
-          TEMP(f, CALL, install, TEMP(f, BUILTIN, ZX_BUILTIN_PARENT_SET));
-        } else {
-          TEMP(f, CALL, install);
-        }
-      }
+      install_library(f, library, regexp_installers[i].name);
       regexp_range(f, first, regexp_installers[i].parts);
     }
   }
@@ -6132,10 +5976,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     uint32_t init =
         frontend->runtime->program.modules[frontend->operator_rules->index].init;
     TEMP(&f, CALL, TEMP(&f, CLOSURE, init));
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    TEMP(&f, CALL, library_export(&f, frontend->operator_rules, "installOperators"),
-         TEMP(&f, CALL, symbols, string(&f, "toPrimitive")),
-         TEMP(&f, BUILTIN, ZX_BUILTIN_BIGINT));
+    install_library(&f, frontend->operator_rules, "installOperators");
     frontend->operator_rules_scheduled = 1;
   }
   /* Before the other adapters: JSON reads the wrapper methods it installs. */
@@ -6148,193 +5989,50 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_primitive) {
     uint32_t first = output(&f)->length;
-    SourceModule *library = module->javascript_primitive;
-    Symbol *install = frontend_find(library->scope, "installPrimitive", 0);
-    if (!install) {
-      source_error(&module->source, 0, "ECMAScript primitive adapter has no installer");
-    }
-    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
-    uint32_t prototype = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    uint32_t booleans = TEMP(&f, CALL, prototype, string(&f, "Boolean"));
-    uint32_t symbols_proto = TEMP(&f, CALL, prototype, string(&f, "Symbol"));
-    uint32_t bigints = TEMP(&f, CALL, prototype, string(&f, "BigInt"));
-    uint32_t own = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
-    uint32_t number = TEMP(&f, BUILTIN, ZX_BUILTIN_NUMBER);
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
-    TEMP(&f, CALL, function, booleans, symbols_proto, bigints, own, number, primitive,
-         tag);
+    install_library(&f, module->javascript_primitive, "installPrimitive");
     prototype_range(&f, module, PROTOTYPE_WRAPPER, first);
     first = output(&f)->length;
-    Symbol *statics = frontend_find(library->scope, "installSymbolStatics", 0);
-    if (!statics) {
-      source_error(&module->source, 0,
-                   "ECMAScript primitive adapter has no Symbol installer");
-    }
-    uint32_t install_statics = TEMP(&f, GLOBAL_GET, library->index, statics->slot);
-    uint32_t symbol = TEMP(&f, BUILTIN, ZX_BUILTIN_SYMBOL);
-    uint32_t descriptor = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
-    uint32_t well_known = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t symbol_for = TEMP(&f, BUILTIN, ZX_BUILTIN_SYMBOL_FOR);
-    uint32_t key_for = TEMP(&f, BUILTIN, ZX_BUILTIN_SYMBOL_KEY_FOR);
-    TEMP(&f, CALL, install_statics, symbol, descriptor, well_known, symbol_for,
-         key_for);
+    install_library(&f, module->javascript_primitive, "installSymbolStatics");
     prototype_range(&f, module, PROTOTYPE_SYMBOL, first);
   }
   if (module->javascript_object_statics) {
     SourceModule *library = module->javascript_object_statics;
     start_late_library(&f, frontend, module, library);
-    /* In the order of the adapter's names. */
-    static const unsigned ids[] = {
-        ZX_BUILTIN_OBJECT_ASSIGN,        ZX_BUILTIN_OBJECT_CREATE,
-        ZX_BUILTIN_OBJECT_DEFINE_MANY,   ZX_BUILTIN_OBJECT_DEFINE,
-        ZX_BUILTIN_OBJECT_ENTRIES,       ZX_BUILTIN_OBJECT_FREEZE,
-        ZX_BUILTIN_OBJECT_DESCRIPTOR,    ZX_BUILTIN_OBJECT_DESCRIPTORS,
-        ZX_BUILTIN_OBJECT_NAMES,         ZX_BUILTIN_OBJECT_SYMBOLS,
-        ZX_BUILTIN_GET_PROTOTYPE_OF,     ZX_BUILTIN_OBJECT_GROUP_BY,
-        ZX_BUILTIN_OBJECT_EXTENSIBLE,    ZX_BUILTIN_OBJECT_FROZEN,
-        ZX_BUILTIN_OBJECT_SEALED,        ZX_BUILTIN_OBJECT_KEYS,
-        ZX_BUILTIN_OBJECT_PREVENT,       ZX_BUILTIN_OBJECT_SEAL,
-        ZX_BUILTIN_OBJECT_SET_PROTOTYPE, ZX_BUILTIN_OBJECT_VALUES};
-    uint32_t methods[sizeof ids / sizeof *ids];
-    for (size_t i = 0; i < sizeof ids / sizeof *ids; i++) {
-      methods[i] = TEMP(&f, BUILTIN, ids[i]);
-    }
-    uint32_t list = temporary(&f, ZX_OP_ARRAY, methods, sizeof ids / sizeof *ids);
-    TEMP(&f, CALL, library_export(&f, library, "installObjectStatics"),
-         TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT),
-         TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR), list);
+    install_library(&f, library, "installObjectStatics");
   }
   if (module->javascript_object_prototype) {
     uint32_t first = output(&f)->length;
-    uint32_t function = library_export(&f, module->javascript_object_prototype,
-                                       "installObjectPrototype");
-    uint32_t prototype = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    uint32_t objects = TEMP(&f, CALL, prototype, string(&f, "Object"));
-    uint32_t table = engine_operations(&f);
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
-    uint32_t error = TEMP(&f, BUILTIN, ZX_BUILTIN_IS_ERROR);
-    uint32_t name = TEMP(&f, BUILTIN, ZX_BUILTIN_STATE_NAME);
-    uint32_t object = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT);
-    TEMP(&f, CALL, function, objects, table, primitive, tag, error, name, object);
+    install_library(&f, module->javascript_object_prototype, "installObjectPrototype");
     prototype_range(&f, module, PROTOTYPE_OBJECT, first);
   }
   if (module->javascript_function) {
     uint32_t first = output(&f)->length;
-    SourceModule *library = module->javascript_function;
-    Symbol *install = frontend_find(library->scope, "installFunction", 0);
-    if (!install) {
-      source_error(&module->source, 0, "ECMAScript Function adapter has no installer");
-    }
-    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
-    uint32_t prototype = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    uint32_t functions = TEMP(&f, CALL, prototype, string(&f, "Function"));
-    uint32_t table = engine_operations(&f);
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    uint32_t bind = TEMP(&f, BUILTIN, ZX_BUILTIN_BIND);
-    TEMP(&f, CALL, function, functions, table, primitive, bind);
+    install_library(&f, module->javascript_function, "installFunction");
     prototype_range(&f, module, PROTOTYPE_FUNCTION, first);
   }
   if (module->javascript_object) {
-    SourceModule *library = module->javascript_object;
-    Symbol *install = frontend_find(library->scope, "installObject", 0);
-    if (!install) {
-      source_error(&module->source, 0, "ECMAScript Object adapter has no installer");
-    }
-    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
-    uint32_t object = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT);
-    uint32_t descriptor = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t key = TEMP(&f, CALL, symbols, string(&f, "iterator"));
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    TEMP(&f, CALL, function, object, descriptor, key, primitive);
+    install_library(&f, module->javascript_object, "installObject");
   }
   if (module->javascript_json) {
-    SourceModule *library = module->javascript_json;
-    Symbol *install = frontend_find(library->scope, "installJSON", 0);
-    if (!install) {
-      source_error(&module->source, 0, "ECMAScript JSON adapter has no installer");
-    }
-    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
-    uint32_t syntax = TEMP(&f, BUILTIN, ZX_BUILTIN_SYNTAX_ERROR);
-    uint32_t freeze = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_FREEZE);
-    uint32_t prototype = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    uint32_t number_proto = TEMP(&f, CALL, prototype, string(&f, "Number"));
-    uint32_t string_proto = TEMP(&f, CALL, prototype, string(&f, "String"));
-    uint32_t boolean_proto = TEMP(&f, CALL, prototype, string(&f, "Boolean"));
-    uint32_t bigint_proto = TEMP(&f, CALL, prototype, string(&f, "BigInt"));
-    uint32_t number_value = TEMP(&f, GET, number_proto, string(&f, "valueOf"));
-    uint32_t string_value = TEMP(&f, GET, string_proto, string(&f, "valueOf"));
-    uint32_t boolean_value = TEMP(&f, GET, boolean_proto, string(&f, "valueOf"));
-    uint32_t bigint_value = TEMP(&f, GET, bigint_proto, string(&f, "valueOf"));
-    uint32_t construct = TEMP(&f, BUILTIN, ZX_BUILTIN_CONSTRUCT);
-    uint32_t weak_map = TEMP(&f, BUILTIN, ZX_BUILTIN_WEAK_MAP);
-    uint32_t empty = TEMP(&f, ARRAY);
-    uint32_t registry = TEMP(&f, CALL, construct, weak_map, empty, weak_map);
-    TEMP(&f, CALL, function, primitive, tag, syntax, freeze, number_value, string_value,
-         boolean_value, bigint_value, registry);
+    install_library(&f, module->javascript_json, "installJSON");
   }
   if (module->javascript_reflect) {
-    SourceModule *library = module->javascript_reflect;
-    Symbol *install = frontend_find(library->scope, "installReflect", 0);
-    if (!install) {
-      source_error(&module->source, 0, "ECMAScript Reflect adapter has no installer");
-    }
-    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
-    uint32_t table = engine_operations(&f);
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    TEMP(&f, CALL, function, table, tag, primitive);
+    install_library(&f, module->javascript_reflect, "installReflect");
   }
   if (module->javascript_proxy) {
-    SourceModule *library = module->javascript_proxy;
-    Symbol *install = frontend_find(library->scope, "installProxy", 0);
-    if (!install) {
-      source_error(&module->source, 0, "ECMAScript Proxy adapter has no installer");
-    }
-    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
-    uint32_t table = engine_operations(&f);
-    uint32_t exotic = TEMP(&f, BUILTIN, ZX_BUILTIN_EXOTIC_NEW);
-    uint32_t state = TEMP(&f, BUILTIN, ZX_BUILTIN_EXOTIC_STATE);
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    TEMP(&f, CALL, function, table, exotic, state, primitive);
+    install_library(&f, module->javascript_proxy, "installProxy");
   }
   if (module->javascript_promise) {
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t wrap = TEMP(&f, BUILTIN, ZX_BUILTIN_FUNCTION_WRAP);
-    uint32_t own = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
-    uint32_t aggregate = TEMP(&f, BUILTIN, ZX_BUILTIN_AGGREGATE_ERROR);
-    uint32_t species = TEMP(&f, CALL, symbols, string(&f, "species"));
-    uint32_t iterator = TEMP(&f, CALL, symbols, string(&f, "iterator"));
-    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
-    uint32_t prototype = TEMP(&f, CALL, promise_export(&f, "installPromise"), wrap, own,
-                              aggregate, species, iterator, tag);
+    uint32_t prototype = TEMP(&f, CALL, promise_export(&f, "installPromise"));
     TEMP(&f, CALL, TEMP(&f, BUILTIN, ZX_BUILTIN_AWAITABLE_PARENT), prototype);
   }
   if (module->javascript_array_async) {
-    uint32_t install =
-        library_export(&f, module->javascript_array_async, "installFromAsync");
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t get = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    uint32_t array = TEMP(&f, GET, TEMP(&f, CALL, get, string(&f, "Array")),
-                          string(&f, "constructor"));
-    uint32_t iterator = TEMP(&f, CALL, symbols, string(&f, "iterator"));
-    uint32_t later = TEMP(&f, CALL, symbols, string(&f, "asyncIterator"));
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    TEMP(&f, CALL, install, array, promise_export(&f, "adopt"), iterator, later,
-         primitive);
+    TEMP(&f, CALL,
+         library_export(&f, module->javascript_array_async, "installFromAsync"),
+         promise_export(&f, "adopt"));
   }
   if (module->javascript_iterator) {
-    install_iterator(&f, module->javascript_iterator);
+    install_library(&f, module->javascript_iterator, "installIterator");
   }
   for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
     if (module->javascript_methods[kind]) {
@@ -6342,60 +6040,41 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     }
   }
   if (module->javascript_collections) {
-    install_collections(&f, module->javascript_collections);
+    install_library(&f, module->javascript_collections, "installCollections");
   }
   if (module->javascript_tables) {
     install_table_fill(&f, module->javascript_tables);
   }
   if (module->javascript_disposable) {
-    install_disposable(&f, module->javascript_disposable, 0);
+    install_library(&f, module->javascript_disposable, "installDisposable");
   }
   if (module->javascript_async_disposable) {
-    install_disposable(&f, module->javascript_async_disposable, 1);
+    TEMP(&f, CALL,
+         library_export(&f, module->javascript_async_disposable,
+                        "installAsyncDisposable"),
+         promise_export(&f, "adopt"));
   }
   if (module->javascript_locale) {
-    uint32_t function = library_export(&f, module->javascript_locale, "installLocale");
-    uint32_t table = engine_operations(&f);
-    uint32_t prototype = TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    uint32_t numbers = TEMP(&f, CALL, prototype, string(&f, "Number"));
-    uint32_t bigints = TEMP(&f, CALL, prototype, string(&f, "BigInt"));
-    uint32_t strings = TEMP(&f, CALL, prototype, string(&f, "String"));
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    TEMP(&f, CALL, function, table, primitive, numbers, bigints, strings);
+    install_library(&f, module->javascript_locale, "installLocale");
   }
   if (module->javascript_intl) {
-    install_state_class(&f, module->javascript_intl, "installIntl",
-                        TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL), "toStringTag");
+    install_library(&f, module->javascript_intl, "installIntl");
   }
   if (module->javascript_regexp) {
     install_regexp(&f, module->javascript_regexp);
     install_pattern_methods(&f, module->javascript_regexp);
   }
   if (module->javascript_date) {
-    install_state_class(&f, module->javascript_date, "installDate",
-                        TEMP(&f, BUILTIN, ZX_BUILTIN_LOCAL_TIME), "");
+    install_library(&f, module->javascript_date, "installDate");
   }
   if (module->javascript_clone) {
-    uint32_t function = library_export(&f, module->javascript_clone, "installClone");
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t values[] = {function,
-                         TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR),
-                         TEMP(&f, CALL, symbols, string(&f, "toPrimitive")),
-                         TEMP(&f, CALL, symbols, string(&f, "iterator")),
-                         TEMP(&f, BUILTIN, ZX_BUILTIN_PROTOTYPE),
-                         TEMP(&f, BUILTIN, ZX_BUILTIN_IS_ERROR),
-                         TEMP(&f, BUILTIN, ZX_BUILTIN_STATE_NAME),
-                         TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT),
-                         frontend->website ? window_member(&f, "structuredClone", 0)
-                                           : undefined(&f)};
-    temporary(&f, ZX_OP_CALL, values, sizeof values / sizeof *values);
+    TEMP(&f, CALL, library_export(&f, module->javascript_clone, "installClone"),
+         frontend->website ? window_member(&f, "structuredClone", 0) : undefined(&f));
   }
   register_clone(&f, module->javascript_date, "Date", "copyDate");
   register_clone(&f, module->javascript_regexp, "RegExp", "copyRegExp");
   if (module->javascript_temporal) {
-    install_state_class(&f, module->javascript_temporal, "installTemporal",
-                        TEMP(&f, BUILTIN, ZX_BUILTIN_BIGINT), "toStringTag");
+    install_library(&f, module->javascript_temporal, "installTemporal");
   }
   if (module->javascript_date && module->javascript_temporal) {
     TEMP(&f, CALL, library_export(&f, module->javascript_date, "connectTemporal"),
@@ -6403,18 +6082,8 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_console) {
     SourceModule *library = module->javascript_console;
-    Symbol *install = frontend_find(library->scope, "installConsole", 0);
-    if (!install) {
-      source_error(&module->source, 0, "Console adapter has no installer");
-    }
     start_late_library(&f, frontend, module, library);
-    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
-    uint32_t descriptor = TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR);
-    uint32_t integer = TEMP(&f, BUILTIN, ZX_BUILTIN_PARSE_INT);
-    uint32_t floating = TEMP(&f, BUILTIN, ZX_BUILTIN_PARSE_FLOAT);
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    TEMP(&f, CALL, function, descriptor, integer, floating, primitive);
+    install_library(&f, library, "installConsole");
     Symbol *attach = frontend_find(library->scope, "installConsoleMember", 0);
     if (!attach) {
       source_error(&module->source, 0, "Console adapter has no member installer");
@@ -6436,16 +6105,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   if (module->javascript_math) {
     SourceModule *library = module->javascript_math;
     start_late_library(&f, frontend, module, library);
-    Symbol *install = frontend_find(library->scope, "installMath", 0);
-    if (!install) {
-      source_error(&module->source, 0, "ECMAScript Math adapter has no installer");
-    }
-    uint32_t function = TEMP(&f, GLOBAL_GET, library->index, install->slot);
-    uint32_t symbols = TEMP(&f, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t key = TEMP(&f, CALL, symbols, string(&f, "iterator"));
-    uint32_t primitive = TEMP(&f, CALL, symbols, string(&f, "toPrimitive"));
-    uint32_t tag = TEMP(&f, CALL, symbols, string(&f, "toStringTag"));
-    TEMP(&f, CALL, function, key, primitive, tag);
+    install_library(&f, library, "installMath");
   }
   Scope *globals = module->scope->parent;
   if (globals && globals->owner == module->tree) {

@@ -211,7 +211,7 @@ static void note_asked(const ZxProgram *p, ParentUse *use, const ZxInstruction *
       }
     }
   } else {
-    use->reflects = 1;
+    use->reflects = use->asked[EVERY] = 1;
   }
 }
 
@@ -526,7 +526,7 @@ static void demand_parents(Link *link) {
             names_one(f, use, parent->names,
                       parent->source == ITEMS ? AS_METHOD | AS_KEY | AS_FIELD
                                               : AS_VALUE | AS_METHOD) ||
-            names_one(f, use, parent->symbols, AS_VALUE) ||
+            names_one(f, use, parent->symbols, AS_VALUE | IN_LIBRARY) ||
             names_method(link, use, kind)));
       if (wanted[kind]) {
         ask_parent(link, kind);

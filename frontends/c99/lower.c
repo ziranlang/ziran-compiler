@@ -3860,36 +3860,7 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
       c99_error(c, 1, m->module->path, "JSON compatibility installer is not linked");
     }
     uint32_t function = TEMP(&e, GLOBAL_GET, library->index, install->slot);
-    uint32_t symbols = TEMP(&e, BUILTIN, ZX_BUILTIN_WELL_KNOWN_SYMBOL);
-    uint32_t primitive =
-        TEMP(&e, CALL, symbols, TEMP(&e, STRING, name_index(&e, "toPrimitive")));
-    uint32_t tag =
-        TEMP(&e, CALL, symbols, TEMP(&e, STRING, name_index(&e, "toStringTag")));
-    uint32_t syntax = TEMP(&e, BUILTIN, ZX_BUILTIN_SYNTAX_ERROR);
-    uint32_t freeze = TEMP(&e, BUILTIN, ZX_BUILTIN_OBJECT_FREEZE);
-    uint32_t prototype = TEMP(&e, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    uint32_t number_proto =
-        TEMP(&e, CALL, prototype, TEMP(&e, STRING, name_index(&e, "Number")));
-    uint32_t number_value =
-        TEMP(&e, GET, number_proto, TEMP(&e, STRING, name_index(&e, "valueOf")));
-    uint32_t string_proto =
-        TEMP(&e, CALL, prototype, TEMP(&e, STRING, name_index(&e, "String")));
-    uint32_t string_value =
-        TEMP(&e, GET, string_proto, TEMP(&e, STRING, name_index(&e, "valueOf")));
-    uint32_t boolean_proto =
-        TEMP(&e, CALL, prototype, TEMP(&e, STRING, name_index(&e, "Boolean")));
-    uint32_t boolean_value =
-        TEMP(&e, GET, boolean_proto, TEMP(&e, STRING, name_index(&e, "valueOf")));
-    uint32_t bigint_proto =
-        TEMP(&e, CALL, prototype, TEMP(&e, STRING, name_index(&e, "BigInt")));
-    uint32_t bigint_value =
-        TEMP(&e, GET, bigint_proto, TEMP(&e, STRING, name_index(&e, "valueOf")));
-    uint32_t construct = TEMP(&e, BUILTIN, ZX_BUILTIN_CONSTRUCT);
-    uint32_t weak_map = TEMP(&e, BUILTIN, ZX_BUILTIN_WEAK_MAP);
-    uint32_t empty = TEMP(&e, ARRAY);
-    uint32_t registry = TEMP(&e, CALL, construct, weak_map, empty, weak_map);
-    TEMP(&e, CALL, function, primitive, tag, syntax, freeze, number_value, string_value,
-         boolean_value, bigint_value, registry);
+    TEMP(&e, CALL, function);
     clear_above(&e, e.reserved);
   }
   for (int deferred = 0; deferred < 2; deferred++) {
