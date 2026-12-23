@@ -115,6 +115,13 @@ static void note_prototype_escape(SourceModule *m, Node *n, Node *parent, Node *
   m->escapes_object_statics |= object;
 }
 
+static unsigned object_part(const char *name) {
+  return !strcmp(name, "fromEntries") ? OBJECT_ENTRIES
+         : !strcmp(name, "is")        ? OBJECT_SAME
+         : !strcmp(name, "hasOwn")    ? OBJECT_OWN
+                                      : 0;
+}
+
 /* Prototype methods can be read through member expressions, destructuring,
  * membership tests and reflection. A successful numeric conversion can never
  * spell one of these property keys. */
@@ -124,7 +131,7 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
       return;
     }
     if (key->kind != N_STRING) {
-      m->needs_javascript_object = 1;
+      m->needs_javascript_object |= OBJECT_ACCESSORS;
       reach_prototype_methods(m, 0);
       return;
     }
@@ -138,10 +145,14 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
                !strcmp(name, "bind") || !strcmp(name, "toString"))) {
     m->needs_javascript_function = 1;
   }
+  if (name) {
+    m->needs_javascript_object |= object_part(name) << OBJECT_NAMED;
+  }
   if (name && (!strcmp(name, "constructor") || !strcmp(name, "__defineGetter__") ||
                !strcmp(name, "__defineSetter__") || !strcmp(name, "__lookupGetter__") ||
                !strcmp(name, "__lookupSetter__"))) {
-    m->needs_javascript_object = 1;
+    m->needs_javascript_object |=
+        !strcmp(name, "constructor") ? OBJECT_ALL : OBJECT_ACCESSORS;
   }
   if (name && (!strcmp(name, "toLocaleString") || !strcmp(name, "localeCompare") ||
                !strcmp(name, "normalize"))) {
@@ -151,6 +162,25 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
   if (name && !strcmp(name, "toTemporalInstant")) {
     m->needs_javascript_temporal = 1;
   }
+}
+
+/* The parts of the library that this use of Object reaches. The engine has the other
+ * functions itself, and only some of those lead to a method of all objects. */
+static unsigned object_parts(const Node *use) {
+  static const char *const engine[] = {
+      "assign",         "create",         "defineProperties",
+      "defineProperty", "entries",        "freeze",
+      "groupBy",        "isExtensible",   "isFrozen",
+      "isSealed",       "keys",           "preventExtensions",
+      "seal",           "setPrototypeOf", "values"};
+  const char *name = use && use->kind == N_GET ? use->text : "";
+  for (size_t i = 0; i < sizeof engine / sizeof *engine; i++) {
+    if (!strcmp(name, engine[i])) {
+      return 0;
+    }
+  }
+  unsigned part = object_part(name);
+  return part ? part : OBJECT_ALL;
 }
 
 static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
@@ -185,7 +215,7 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
       m->console_requires_object = 1;
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Object")) {
-    m->needs_javascript_object = 1;
+    m->needs_javascript_object |= object_parts(parent);
     /* Object(value) makes wrapper objects, and these members list the
      * non-enumerable methods of a prototype. Other members never reach them. */
     if (!parent || parent->kind != N_GET || !strcmp(parent->text, "getPrototypeOf") ||
@@ -202,13 +232,13 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     /* An escaped Reflect namespace can inspect all inherited properties. */
     if (!parent || parent->kind != N_GET || !outer || outer->kind != N_CALL ||
         outer->a != parent) {
-      m->needs_javascript_object = 1;
+      m->needs_javascript_object = OBJECT_ALL;
       reach_prototype_methods(m, 1);
     } else if (!strcmp(parent->text, "get") || !strcmp(parent->text, "has") ||
                !strcmp(parent->text, "getOwnPropertyDescriptor")) {
       require_object_key(m, NULL, outer->items ? outer->items->next : NULL);
     } else if (!strcmp(parent->text, "ownKeys")) {
-      m->needs_javascript_object = 1;
+      m->needs_javascript_object = OBJECT_ALL;
       reach_prototype_methods(m, 1);
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Proxy")) {

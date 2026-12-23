@@ -457,6 +457,16 @@ typedef struct SourcePrivateRecord {
   struct SourcePrivateRecord *next;
 } SourcePrivateRecord;
 
+/* Functions of Object that a library has, and the accessor methods of all objects. */
+enum {
+  OBJECT_ENTRIES = 1,
+  OBJECT_SAME = 2,
+  OBJECT_OWN = 4,
+  OBJECT_ACCESSORS = 8,
+  OBJECT_ALL = 15,
+  OBJECT_NAMED = 4 /* Shift: named on any value, which a computed key can make Object. */
+};
+
 struct SourceModule {
   SourceInitializer *initializers;
   SourcePrivateRecord *private_records;
@@ -470,7 +480,7 @@ struct SourceModule {
   int index, state;
   uint32_t pending_slots; /* Reserved before dependency registration. */
   int needs_javascript_json;
-  int needs_javascript_object;
+  unsigned needs_javascript_object; /* The parts of the library, as below. */
   unsigned console_members;
   int needs_javascript_console, console_requires_object, console_text_only;
   int needs_javascript_math; /* Resolved value references only. */

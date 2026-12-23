@@ -2397,6 +2397,10 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_json,
                                  "javascript/json");
     }
+    if (m->needs_javascript_object & OBJECT_ACCESSORS) {
+      m->needs_javascript_object |= m->needs_javascript_object >> OBJECT_NAMED;
+    }
+    m->needs_javascript_object &= OBJECT_ALL;
     if (m->needs_javascript_object) {
       require_javascript_library(f, m, builtins, &m->javascript_object,
                                  "javascript/object");

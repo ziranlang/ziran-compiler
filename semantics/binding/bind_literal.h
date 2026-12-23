@@ -63,6 +63,62 @@ static Node *literal_parameters(Node *call, Node *body, unsigned flags) {
   return parameters;
 }
 
+static Node *completion_node(Node *at, int kind, const char *text) {
+  Node *n = source_node(at->source, kind, at->start);
+  n->text = text;
+  return n;
+}
+
+/* The statement that keeps VALUE, or undefined, as the value of the script. */
+static Node *keep_completion(Node *at, Node *value) {
+  Node *statement = completion_node(at, N_EXPR, NULL);
+  Node *assign = statement->a = completion_node(at, N_BINARY, "=");
+  assign->a = completion_node(at, N_NAME, "[[Completion]]");
+  assign->b = value ? value : completion_node(at, N_UNDEFINED, NULL);
+  return statement;
+}
+
+/* Lets the expression statements below N keep their values. A statement that can end
+ * without one, as an if without else, starts from undefined. Returns whether there is
+ * a value, and leaves the script as it is without CHANGE. */
+static int keep_completions(Node *n, int change) {
+  int found = 0;
+  for (Node *previous = NULL; n; previous = n, n = n->next) {
+    switch (n->kind) {
+    case N_EXPR:
+      if (change) {
+        n->a = keep_completion(n, n->a)->a;
+      }
+      found = 1;
+      break;
+    case N_IF:
+    case N_SWITCH:
+    case N_WHILE:
+    case N_DO:
+    case N_FOR:
+    case N_FOR_OF:
+    case N_FOR_IN:
+    case N_TRY:
+      /* What runs in finally does not count. */
+      found |= keep_completions(n->b, change) | keep_completions(n->c, change);
+      found |= n->kind == N_TRY ? keep_completions(n->a, change)
+                                : keep_completions(n->d, change);
+      if (previous && change) {
+        Node *reset = keep_completion(n, NULL);
+        reset->next = n;
+        previous->next = reset;
+      }
+      break;
+    case N_BLOCK:
+      found |= keep_completions(n->a, change) | keep_completions(n->items, change);
+      break;
+    default:
+      break;
+    }
+  }
+  return found;
+}
+
 /* Parse the entire script before binding it. A syntax error prevents even
  * statements earlier in the string from running. All partial nodes are owned
  * by the source arena and can be discarded together. */
@@ -97,10 +153,20 @@ static Node *literal_script(Node *call, Node *body, unsigned flags) {
     parse_append(&fn->a->items, &tail, item);
   }
   arena->script_syntax = outer;
-  /* Direct eval sees local bindings. Its completion value is the result of
-   * the final expression; other statements still execute in order. */
+  /* Direct eval sees local bindings. Its value is that of the last expression
+   * statement which ran. */
   if (tail && tail->kind == N_EXPR) {
     tail->kind = N_RETURN;
+  } else if (keep_completions(fn->a->items, 0)) {
+    keep_completions(fn->a->items, 1);
+    Node *binding = completion_node(fn, N_VARIABLES, NULL);
+    binding->items = completion_node(fn, N_BIND, NULL);
+    binding->items->a = completion_node(fn, N_NAME, "[[Completion]]");
+    binding->items->annotation = completion_node(fn, N_TYPE_NAME, "any");
+    binding->next = fn->a->items;
+    fn->a->items = binding;
+    tail->next = completion_node(fn, N_RETURN, NULL);
+    tail->next->a = completion_node(fn, N_NAME, "[[Completion]]");
   }
   return fn;
 }

@@ -3289,30 +3289,13 @@ static uint32_t jsx(Function *f, Node *n) {
     }
     const char *key = !preserve && !strcmp(p->text, "htmlFor") ? "for" : p->text;
     if (!preserve && intrinsic && frontend_jsx_event(p)) {
-      static const char *const events[] = {"onClick",
-                                           "onKeyDown",
-                                           "onInput",
-                                           "onChange",
-                                           "onCancel",
-                                           "onDismiss",
-                                           "onSelectionChange",
-                                           "onBlur",
-                                           "onPointerDown",
-                                           "onPointerMove",
-                                           "onPointerUp",
-                                           "onPointerCancel",
-                                           "onPointerEnter",
-                                           "onPointerLeave",
-                                           "onFrame",
-                                           "onCloseRequest",
-                                           "onPinch",
-                                           "onWheel",
-                                           "onScroll",
-                                           "onContextMenu",
-                                           "onSubmit",
-                                           "onDocumentKeyDown",
-                                           "onClickOutside",
-                                           NULL};
+      static const char *const events[] = {
+          "onClick",        "onKeyDown",         "onInput",           "onChange",
+          "onCancel",       "onDismiss",         "onSelectionChange", "onBlur",
+          "onPointerDown",  "onPointerMove",     "onPointerUp",       "onPointerCancel",
+          "onPointerEnter", "onPointerLeave",    "onFrame",           "onCloseRequest",
+          "onPinch",        "onWheel",           "onScroll",          "onContextMenu",
+          "onSubmit",       "onDocumentKeyDown", "onClickOutside",    NULL};
       int valid = 0;
       for (size_t i = 0; events[i]; i++) {
         if (!strcmp(events[i], key)) {
@@ -6042,7 +6025,13 @@ static void install_libraries(Function *f, int realm) {
     install_library(f, library, "installObjectStatics");
   }
   if (module->javascript_object) {
-    install_library(f, module->javascript_object, "installObject");
+    static const char *const parts[] = {"installFromEntries", "installSameValue",
+                                        "installHasOwn", "installAccessors"};
+    for (int i = 0; i < 4; i++) {
+      if (module->needs_javascript_object >> i & 1) {
+        install_library(f, module->javascript_object, parts[i]);
+      }
+    }
   }
   if (module->javascript_json) {
     install_library(f, module->javascript_json, "installJSON");
