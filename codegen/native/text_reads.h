@@ -4,11 +4,11 @@
 static void text_helpers(FILE *out) {
   _Static_assert(offsetof(ZxNativeContext, texts) ==
                          offsetof(ZxNativeContext, modules) + sizeof(void *) &&
-                     offsetof(ZxTexts, methods) == 0 &&
-                     offsetof(ZxTexts, letters) == sizeof(void *),
+                     offsetof(ZxTexts, methods) == 0 && offsetof(ZxTexts, round) == 4 &&
+                     offsetof(ZxTexts, letters) == 8 && ZX_SIZE_CLASSES == 64 &&
+                     ZX_SHAPES == 64,
                  "update the LLVM layout of the texts");
   fprintf(out,
-          "%%Texts = type {i32, [128 x ptr]}\n"
           "define internal i1 @zx_text_method(ptr %%ctx, i32 %%bit) alwaysinline {\n"
           "  %%p = getelementptr %%Context, ptr %%ctx, i32 0, i32 3\n"
           "  %%texts = load ptr, ptr %%p\n"
@@ -48,7 +48,7 @@ static void text_helpers(FILE *out) {
           "letter:\n"
           "  %%p = getelementptr %%Context, ptr %%ctx, i32 0, i32 3\n"
           "  %%texts = load ptr, ptr %%p\n"
-          "  %%lp = getelementptr %%Texts, ptr %%texts, i32 0, i32 1, i32 %%unit\n"
+          "  %%lp = getelementptr %%Texts, ptr %%texts, i32 0, i32 2, i32 %%unit\n"
           "  %%text = load ptr, ptr %%lp\n"
           "  %%made = icmp ne ptr %%text, null\n"
           "  br i1 %%made, label %%hit, label %%miss\n"

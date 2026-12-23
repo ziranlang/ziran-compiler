@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Native code makes records and short arrays in small functions without a call into the runner.
 - Python exceptions raised in a handler of a window show their type and message, `sys.exit()` there ends the program, and traces name Python functions.
 - Scripts of a document have JavaScript's operators again, such as `1 + text`, and `performance` has all its members where a program uses a document.
 - Python windows with lists, loops, comprehensions, text fields and `.2f` formats also do without the support code: the list example is 45 KB instead of 221, the text field 53 KB instead of 279.
