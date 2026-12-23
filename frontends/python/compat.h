@@ -1,7 +1,8 @@
 /* Additional builtins and list assignment lower to ordinary ZX operations. */
 static const char *const extra_builtins[] = {
-    "bin",     "oct",     "hex",      "ascii",  "hasattr",        "getattr",
-    "setattr", "delattr", "callable", "format", "AttributeError", "slice", "dir", "__import__"};
+    "bin",     "oct",       "hex",      "ascii",  "hasattr",        "getattr",
+    "setattr", "delattr",   "callable", "format", "AttributeError", "slice",
+    "dir",     "__import__"};
 static const char format_builtin_source[] =
     "const $py_format = (x, spec = \"\") => $format(x, spec);\n";
 static const char hasattr_source[] =
@@ -68,8 +69,7 @@ static const char extra_source[] =
     "  let rest = x < 0n ? -x : x, digits = \"\";\n"
     "  const base = BigInt(radix);\n"
     "  do { digits = \"0123456789abcdef\"[Number(rest % base)] + digits; rest /= base; "
-    "} "
-    "while (rest > 0n);\n"
+    "} while (rest > 0n);\n"
     "  return sign + prefix + digits;\n"
     "}\n"
     "const $py_bin = (x) => $radix(x, 2, \"0b\");\n"
@@ -99,8 +99,15 @@ static const char extra_source[] =
     "  return $deleteAttr(x,name);\n"
     "}\n"
     "function $py_slice(...args) {\n"
-    "  return $sliceAPI.slice(...args);\n"
-    "}\n";
+    "  const made = $sliceAPI.slice(...args);\n"
+    "  made.$iteratorType = $py_slice;\n"
+    "  made.__eq__ = (other) => other?.$slice === true && $compare('==', "
+    "$tuple([made.start, made.stop, made.step]), $tuple([other.start, other.stop, "
+    "other.step]));\n"
+    "  made.__hash__ = () => $hash($tuple([made.start, made.stop, made.step]));\n"
+    "  return made;\n"
+    "}\n"
+    "$py_slice.__name__ = 'slice';\n";
 static const char slice_source[] =
     "function $deleteSlice(target, start, stop, step) {\n"
     "  if (target != null && target.__delitem__) "

@@ -505,7 +505,8 @@ static const struct {
      "  return (yield* own ? it : $iter(it)) ?? null;\n"
      "}\n"},
     {"$iterator",
-     "function $iterator(x) {\n"
+     "function $iterator(x, stop) {\n"
+     "  if (stop !== undefined) return $when('conversion', $callIterator)(x, stop);\n"
      "  if (x instanceof Map && !$when('extended', $extended)?.(x)) return "
      "$when('Map', $asDict)(x).__iter__();\n"
      "  const constructor = $generatorTypes.bytearray;\n"
@@ -562,8 +563,12 @@ static const struct {
      "  }\n"
      "  return new Uint8Array(result);\n"
      "}\n"},
-    {"$bytearray", "function $bytearray(...args) { const "
-                   "a=$buffers.bytearray(...args); a.$type=$bytearray; "
+    {"$bytearray", "function $bytearray(...args) {\n"
+                   "  if (args.length > 1 || args[0]?.$keywords !== undefined) args = "
+                   "[$when('conversion', $bytesFrom)(...args)];\n"
+                   "  else if (typeof args[0] === 'string') throw $TypeError('string "
+                   "argument without an encoding');\n"
+                   "  const a=$buffers.bytearray(...args); a.$type=$bytearray; "
                    "$generatorTypes.bytearray=$bytearray; return a; }\n"
                    "$bytearray.__name__='bytearray';\n"
                    "$bytearray.fromhex = (...args) => $bytearray($fromHex(args));\n"},
@@ -573,7 +578,10 @@ static const struct {
     /* A literal: the parser has only bytes in it. */
     {"$bytesLiteral", "const $bytesLiteral = (items) => new Uint8Array(items);\n"},
     {"$bytes",
-     "function $bytes(x) {\n"
+     "function $bytes(x, ...more) {\n"
+     "  if (typeof more[0] === 'string' || more[0]?.$keywords !== undefined || "
+     "x?.$keywords !== undefined)\n"
+     "    return $when('conversion', $bytesFrom)(x, ...more);\n"
      "  if (x === undefined) return new Uint8Array(0);\n"
      "  if (x != null && x.__bytes__) return x.__bytes__();\n"
      "  if (x instanceof Uint8Array) return new Uint8Array(x);\n"
@@ -746,7 +754,11 @@ static const struct {
                    "  return $floatRepr.repr(Number(x));\n"
                    "}\n"},
     {"$str",
-     "function $str(x = \"\") {\n"
+     "function $str(x = \"\", encoding, errors) {\n"
+     "  if (typeof encoding === 'string' || encoding?.$keywords !== undefined || "
+     "x?.$keywords !== undefined)\n"
+     "    return $when('conversion', $textFrom)(...[x, encoding, errors].filter((v) => "
+     "v !== undefined));\n"
      "  if (typeof x === 'string') return x;\n"
      "  if ($isFloat(x)) return $floatText(Number(x));\n"
      "  if (x === 0 && 1 / x < 0) return '-0.0';\n"
@@ -813,6 +825,10 @@ static const struct {
      "  }\n"
      "  if (x.kind && x.message !== undefined) return String(x.message);\n"
      "  if (typeof x === \"object\" && !x.$type) {\n"
+     "    if (x.$slice === true) return 'slice' + $repr($tuple([x.start, x.stop, "
+     "x.step]));\n"
+     "    if (typeof x.next === 'function' && (x.__next__ || x[Symbol.iterator])) "
+     "return $iteratorText(x);\n"
      "    const items = [];\n"
      "    for (const k of Object.keys(x)) items.push($repr(k) + \": \" + "
      "$repr(x[k]));\n"
@@ -1268,7 +1284,8 @@ static const struct {
      "function $slice(a, lo, hi, step) {\n"
      "  if (a != null && a.__getslice__) return a.__getslice__(lo, hi, step);\n"
      "  const key = $sliceAPI.slice(lo, hi, step);\n"
-     "  if (a != null && a.__getitem__) return a.__getitem__(key);\n"
+     "  if (a != null && a.__getitem__) return a.__getitem__(($weak($py_slice) ?? "
+     "$sliceAPI.slice)(lo, hi, step));\n"
      "  const data = typeof a === \"string\" ? $stringAPI.characters(a) : a;\n"
      "  const [start, end, stride] = key.indices(data.length);\n"
      "  const out = [];\n"
@@ -2283,6 +2300,7 @@ static const struct {
      "$zip.__name__ = 'zip';\n"},
     {"$sum",
      "function $sum(xs, start = 0) {\n"
+     "  if (start?.$keywords !== undefined) start = start.$keywords.start ?? 0;\n"
      "  if (typeof start === 'string')\n"
      "    throw $TypeError(\"sum() can't sum strings [use ''.join(seq) instead]\");\n"
      "  // An integer start has no observable addition hooks or rounding steps.\n"
@@ -2299,6 +2317,8 @@ static const struct {
      "}\n"},
     {"$min",
      "function $min(...args) {\n"
+     "  if (args[args.length - 1]?.$keywords !== undefined) return $when('conversion', "
+     "$extreme)('min', ...args);\n"
      "  const items = args.length === 1 ? $list(args[0]) : args;\n"
      "  if (!items.length) throw $ValueError('min() iterable argument is empty');\n"
      "  return items.reduce((a, b) => ($compare('<', b, a) ? b : a));\n"
@@ -2306,6 +2326,8 @@ static const struct {
      "$min.__name__ = 'min'; $min.$function = true;\n"},
     {"$max",
      "function $max(...args) {\n"
+     "  if (args[args.length - 1]?.$keywords !== undefined) return $when('conversion', "
+     "$extreme)('max', ...args);\n"
      "  const items = args.length === 1 ? $list(args[0]) : args;\n"
      "  if (!items.length) throw $ValueError('max() iterable argument is empty');\n"
      "  return items.reduce((a, b) => ($compare('>', b, a) ? b : a));\n"
@@ -2314,7 +2336,8 @@ static const struct {
     {"$extreme",
      "// max() and min() with key or default.\n"
      "function $extreme(name, ...args) {\n"
-     "  const { key, default: other, ...rest } = args.pop().$keywords;\n"
+     "  const { key, default: other, ...rest } = args[args.length - 1]?.$keywords ? "
+     "args.pop().$keywords : {};\n"
      "  for (const word of Object.keys(rest))\n"
      "    throw $TypeError(name + \"() got an unexpected keyword argument '\" + word + "
      "\"'\");\n"
@@ -2392,6 +2415,9 @@ static const struct {
      "}\n"},
     {"$round",
      "function $round(x, n = null) {\n"
+     "  if (x?.$keywords !== undefined) return $round(x.$keywords.number, "
+     "x.$keywords.ndigits);\n"
+     "  if (n?.$keywords !== undefined) n = n.$keywords.ndigits ?? null;\n"
      "  if (x != null && x.__round__) return n === null ? x.__round__() : "
      "x.__round__(n);\n"
      "  if (!(x != null && x.$python_float === true) && !$numericValue(x))\n"
@@ -2447,7 +2473,10 @@ static const struct {
      "  return Number.isSafeInteger(integer) ? integer : BigInt(integer);\n"
      "}\n"},
     {"$int",
-     "function $int(x = 0) {\n"
+     "function $int(x = 0, base) {\n"
+     "  if (base !== undefined || x?.$keywords !== undefined)\n"
+     "    return $when('conversion', $integerFrom)(...(base === undefined ? [x] : [x, "
+     "base]));\n"
      "  if (typeof x === 'number') return Number.isSafeInteger(x) ? x || 0 : "
      "$floatInteger(x);\n"
      "  if (typeof x === 'boolean') return x ? 1 : 0;\n"
@@ -2830,7 +2859,8 @@ static const struct {
      "  return v instanceof Error ? 'Exception' : 'object';\n"
      "}\n"},
     {"$pythonType",
-     "function $pythonType(v) {\n"
+     "function $pythonType(v, ...more) {\n"
+     "  if (more.length > 1) return $when('conversion', $typeOf)(v, ...more);\n"
      "  if ($isFloat(v)) return $float;\n"
      "  if (v != null && v.$isRange) return $range;\n"
      "  if (v != null && v.$iteratorType) return v.$iteratorType;\n"

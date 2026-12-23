@@ -95,6 +95,8 @@ typedef struct Python {
   /* The program asks for the names of functions. OUTER_NAME precedes those made here.
    */
   int uses_names;
+  /* int, str, bytes, max ... get more than one value, or keywords, or could. */
+  int converts;
   const char *outer_name;
   /* Nothing can read the annotations of functions, so they are left out. The names that
    * the program reads then tell which imported types it needs. */
@@ -1578,6 +1580,38 @@ static void collect_members(Python *p, Tree *n) {
   }
 }
 
+/* A function that converts its first argument in a way that others can choose. */
+static int conversion(Tree *n) {
+  return is(n, "Name") &&
+         listed(" int str bytes bytearray max min type iter ", text(n, "id"));
+}
+
+/* Whether such a function gets more than one argument at N, or goes to where that can
+ * happen. What takes a type or calls it with one value doesn't count. */
+static int converts(Tree *n) {
+  Tree *value = field(n, "value");
+  if ((is(n, "Assign") || is(n, "Return")) && value) {
+    return conversion(value);
+  }
+  if (!is(n, "Call")) {
+    return 0;
+  }
+  Tree *fn = field(n, "func"), *arg = field(n, "args");
+  const char *name = is(fn, "Name") ? text(fn, "id") : "";
+  if (*name && conversion(fn) && !listed(" max min type iter ", name)) {
+    return arg && (more(arg) || is(arg, "Starred")) ? 1 : field(n, "keywords") != NULL;
+  }
+  if (*name && listed(" isinstance issubclass map defaultdict print ", name)) {
+    return 0;
+  }
+  for (; arg; arg = more(arg)) {
+    if (conversion(arg)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void collect_globals(Python *p, Tree *n) {
   collect_members(p, n);
   if (is(n, "Constant") && is(field(n, "value"), "str")) {
@@ -1665,6 +1699,7 @@ static void collect_globals(Python *p, Tree *n) {
       }
     }
   }
+  p->converts |= converts(n);
   if (is(n, "Import") || is(n, "ImportFrom")) {
     for (Tree *a = field(n, "names"); a; a = more(a)) {
       const char *module = is(n, "Import") ? text(a, "name") : text(n, "module");
@@ -2186,6 +2221,19 @@ static void arguments(Python *p, Tree *n, int prefix) {
     emit(p, ",");
   }
   list(p, args);
+  int names = 0;
+  for (Tree *k = kw; k; k = more(k)) {
+    names |= field(k, "arg") != NULL;
+  }
+  if (kw && !names) {
+    emit(p, "%s...$spreadKeywords(", args ? "," : "");
+    for (; kw; kw = more(kw)) {
+      expr(p, field(kw, "value"));
+      emit(p, ",");
+    }
+    emit(p, ")");
+    return;
+  }
   if (kw) {
     emit(p, "%s{$keywords:{", args ? "," : "");
     for (; kw; kw = more(kw)) {
@@ -2366,6 +2414,25 @@ static int uses_super(Tree *n) {
   return 0;
 }
 
+/* The function that a direct call of a conversion needs, or NULL. */
+static const char *conversion_call(Python *p, Tree *n) {
+  Tree *fn = field(n, "func"), *arg = field(n, "args");
+  const char *name = is(fn, "Name") ? text(fn, "id") : "";
+  if (!*name || !listed(" int str bytes iter ", name) || name_bound(p, name)) {
+    return NULL;
+  }
+  if (!strcmp(name, "iter")) {
+    return arg && more(arg) ? "$callIterator" : NULL;
+  }
+  if ((arg && (more(arg) || is(arg, "Starred"))) || field(n, "keywords")) {
+    return !strcmp(name, "int")   ? "$integerFrom"
+           : !strcmp(name, "str") ? "$textFrom"
+                                  : "$bytesFrom";
+  }
+  return arg && !strcmp(name, "bytes") && !is(field(arg, "value"), "int") ? "$bytesOf"
+                                                                          : NULL;
+}
+
 static void call(Python *p, Tree *n) {
   Tree *fn = field(n, "func"), *arg = field(n, "args");
   /* print of string literals, in a module that cannot redirect standard
@@ -2454,6 +2521,13 @@ static void call(Python *p, Tree *n) {
     emit(p, "$zxAttribute(");
     expr(p, arg);
     emit(p, ",'__dict__')");
+    return;
+  }
+  const char *direct = conversion_call(p, n);
+  if (direct) {
+    emit(p, "%s(", direct);
+    arguments(p, n, 0);
+    emit(p, ")");
     return;
   }
   int run = run_call(p, n), boxed = async_function_call(p, n);
@@ -4419,7 +4493,13 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         emit(p->imports, "import * as $module%u%s from '%s/modules/%s';\n", id,
              adapter ? "_native" : "", root, stdlib);
         if (adapter) {
-          emit(p->imports, "const $module%u=%s($module%u_native);\n", id, adapter, id);
+          int partial = strstr(stdlib, "functools") &&
+                        (p->all_members || listed(p->members->buffer, "partial"));
+          emit(p->imports,
+               partial ? "const $module%u={...%s($module%u_native),"
+                         "get partial(){return $functools_partial;}};\n"
+                       : "const $module%u=%s($module%u_native);\n",
+               id, adapter, id);
         }
         const char *dot = !from && !asname ? strchr(module, '.') : NULL;
         if (dot) {
@@ -4716,9 +4796,10 @@ static const struct {
  * program can reach, an exception whose text is not a plain string, a
  * SimpleNamespace made from a mapping, or a read of the named method. */
 static const char *const link_events[] = {
-    "Map",         "raise",   "positional", "__dict__",         "__repr__", "__eq__",
-    "__delattr__", "special", "member",     "__getattribute__", "extended", "metaclass",
-    "IntEnum",     "StrEnum", "Flag",       "operator"};
+    "Map",      "raise",       "positional", "__dict__", "__repr__",
+    "__eq__",   "__delattr__", "special",    "member",   "__getattribute__",
+    "extended", "metaclass",   "IntEnum",    "StrEnum",  "Flag",
+    "operator", "conversion"};
 
 enum {
   EVENT_MAP = 1,
@@ -4736,7 +4817,8 @@ enum {
   EVENT_INT_ENUM = 1 << 12,
   EVENT_STR_ENUM = 1 << 13,
   EVENT_FLAG = 1 << 14,
-  EVENT_OPERATOR = 1 << 15
+  EVENT_OPERATOR = 1 << 15,
+  EVENT_CONVERSION = 1 << 16
 };
 
 static unsigned link_event(const char *name) {
@@ -4751,7 +4833,7 @@ static unsigned link_event(const char *name) {
 typedef struct {
   unsigned char used[sizeof intrinsics / sizeof *intrinsics];
   /* The events that link each template, and those seen so far. */
-  unsigned short when[sizeof intrinsics / sizeof *intrinsics];
+  unsigned when[sizeof intrinsics / sizeof *intrinsics];
   unsigned events;
   int throws;
   unsigned char native[sizeof python_dependencies / sizeof *python_dependencies];
@@ -5011,6 +5093,7 @@ static void close_links(Python *p, Prelude *links, const char *body,
   links->events |= p->names_member ? EVENT_MEMBER : 0;
   links->events |= p->names_getattribute ? EVENT_GETATTRIBUTE : 0;
   links->events |= p->names_enums * EVENT_INT_ENUM;
+  links->events |= p->converts ? EVENT_CONVERSION : 0;
   links->events |= p->names_operators ? EVENT_OPERATOR : 0;
   if (namespace_positional(p, body)) {
     links->events |= EVENT_POSITIONAL;
