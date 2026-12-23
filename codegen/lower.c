@@ -1859,6 +1859,51 @@ static void try_dispatch(Function *f, uint32_t tag, uint32_t value) {
   }
 }
 
+/* Collects the positions that the module's frontend kept, newest last. */
+static void source_anchors(Frontend *frontend, SourceModule *module) {
+  const char *text = module->source.text;
+  size_t count = 0;
+  module->anchored = 1;
+  for (SourcePosition *p = frontend->arena.positions; p; p = p->previous) {
+    count += p->original->text == text;
+  }
+  if (!count) {
+    return;
+  }
+  module->anchors = source_alloc(&frontend->arena, count * sizeof *module->anchors);
+  module->anchor_count = count;
+  for (SourcePosition *p = frontend->arena.positions; p; p = p->previous) {
+    if (p->original->text == text) {
+      module->anchors[--count] = (struct SourceAnchor){p->offset, p->origin};
+    }
+  }
+}
+
+/* Turns AT into an offset in the source. Support code before the first statement of a
+   program has none. */
+static int source_origin(Frontend *frontend, SourceModule *module, size_t *at) {
+  if (!module->anchored) {
+    source_anchors(frontend, module);
+  }
+  if (!module->anchor_count) {
+    return 1;
+  }
+  size_t low = 0, high = module->anchor_count;
+  while (low < high) {
+    size_t middle = low + (high - low) / 2;
+    if (module->anchors[middle].offset <= *at) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  if (!low) {
+    return 0;
+  }
+  *at = module->anchors[low - 1].origin;
+  return 1;
+}
+
 /* Lowering visits nested bodies and hoisted declarations out of source order.
    Index each complete block once, then scan at most one partial block per
    function. Keep offsets local to the module, including in import cycles. */
@@ -1866,6 +1911,9 @@ static uint32_t function_line(Frontend *frontend, SourceModule *module, size_t a
   enum { STRIDE = 256 };
 
   const Source *src = &module->source;
+  if (!source_origin(frontend, module, &at)) {
+    return 0;
+  }
   if (at > src->length) {
     at = src->length;
   }

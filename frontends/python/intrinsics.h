@@ -314,12 +314,6 @@ static const struct {
                  "exception to reraise');\n"
                  "  return $errors.handled;\n"
                  "}\n"},
-    {"$uncaught", "function $uncaught(e) {\n"
-                  "  const text = $exceptionText(e);\n"
-                  "  if (text === undefined) throw e;\n"
-                  "  $system.write_error(text + '\\n');\n"
-                  "  $system.exit(1);\n"
-                  "}\n"},
     /* What an exception that nothing catches says. SystemExit ends the program. */
     {"$exceptionText",
      "function $exceptionText(e) {\n"

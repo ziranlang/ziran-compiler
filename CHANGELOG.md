@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- An error that a Python program doesn't catch shows its trace, and traces of Python and Java name the lines of the source.
 - Native code of Lua programs is as small again as before the table of source lines (496 KB instead of 509 for the test program).
 - Error traces name the source line of every function, in all languages, interpreted and native. Lines of C modules appear with `ziran run` only. The lines are in a table of their own, which adds about 0.2 % to an image and never changes its code.
 - Native code calls the operations of Map and Set, and makes the text of a template, without looking a method up.

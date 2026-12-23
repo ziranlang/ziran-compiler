@@ -567,6 +567,14 @@ struct SourceModule {
   SourceModule *javascript_locale;
   SourceModule *next;
   uint32_t *line_blocks; /* Source lines at fixed byte intervals during lowering. */
+
+  /* Where a frontend's generated code comes from, by offset in that code. */
+  struct SourceAnchor {
+    size_t offset, origin;
+  } *anchors;
+
+  size_t anchor_count;
+  int anchored;
 };
 typedef struct SourceAsset SourceAsset;
 

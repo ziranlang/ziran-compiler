@@ -4317,9 +4317,7 @@ static void close_links(Python *p, Prelude *links, const char *body,
   for (size_t i = 0; i < links->tree_count; i++) {
     links->trees[i].read = 0;
   }
-  if (require_intrinsics(p, links, body) && entry_start && !p->plain_view) {
-    require_intrinsics(p, links, "$uncaught");
-  }
+  require_intrinsics(p, links, body);
   if (links->throws) {
     links->events |= EVENT_RAISE;
   }
@@ -4393,13 +4391,15 @@ static void prune_templates(Prelude *links, const char *function, const char *pa
   }
 }
 
+/* The runner reports what nothing catches, in the words of this function. */
+#define DESCRIBE "$system.describe($exceptionText);"
+
 static size_t link_intrinsics(Python *p, size_t entry_start) {
   Arena arena = {0};
   Prelude links = {.arena = &arena};
   if (entry_start && !p->plain_view && require_intrinsics(p, &links, p->buffer)) {
     /* The reserved space keeps all source positions valid. */
-    memcpy(p->buffer + entry_start, "try{", 4);
-    emit(p, "catch($thrown){$uncaught($thrown);}}\n");
+    memcpy(p->buffer + entry_start, DESCRIBE, sizeof DESCRIBE - 1);
     links.tree_count = 0;
   }
   char *body = p->buffer;
@@ -4561,19 +4561,14 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   if (entry) {
     if (view) {
       /* A window draws again after changes. Run the module body only once. */
-      emit(p,
-           "let $started=false;\nexport function zx_view(){"
-           "if(!$started){$started=true;%s$start();}%s}\n"
-           "function $start(){\n",
-           p->plain_view ? "" : "$system.describe($exceptionText);",
-           p->plain_view
-               ? "return $v_zx_view();"
-               : "try{return $v_zx_view();}catch($thrown){$uncaught($thrown);}");
+      emit(p, "let $started=false;\nexport function zx_view(){"
+              "if(!$started){$started=true;$start();}return $v_zx_view();}\n"
+              "function $start(){\n");
     } else {
       emit(p, "export %sfunction main(){\n", p->async_entry ? "async " : "");
     }
     entry_start = p->generated->length;
-    emit(p, "    \n");
+    emit(p, "%*s\n", (int)sizeof DESCRIBE - 1, "");
   }
   block(p, body);
   if (entry) {
