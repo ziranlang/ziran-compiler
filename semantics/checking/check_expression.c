@@ -4566,6 +4566,9 @@ static Type *jsx(Check *c, Node *n) {
       continue;
     }
     Type *expected = props ? check_property(c->frontend, props, p->text) : NULL;
+    if (!intrinsic) {
+      frontend_jsx_ignored(c->frontend, n, p);
+    }
     if (intrinsic && frontend_jsx_event(p)) {
       Type *handler = primitive(c, ZX_FUNCTION);
       handler->arity = handler->required =

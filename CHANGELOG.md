@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- A component library can list properties that its components ignore in the exported type `JSXIgnored`; the compiler warns at a tag that sets one.
 - Text in JSX after `condition ? (name) : (` may hold any character, also apostrophes and `·`.
 - Native programs link PCRE2 only when something in them uses text patterns or opens other images.
 - C modules can use `ziran/javascript/regexp` in programs that never use RegExp themselves.

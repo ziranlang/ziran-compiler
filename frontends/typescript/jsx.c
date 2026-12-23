@@ -2,6 +2,7 @@
 #include "../../core/frontend.h"
 #include "../../driver/packages/packages.h"
 #include "../../../ui/html/document.h"
+#include "../../semantics/checking/check.h"
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
@@ -123,6 +124,53 @@ int frontend_jsx_components(Frontend *f) {
     f->jsx_components = found ? 1 : -1;
   }
   return f->jsx_components > 0;
+}
+
+typedef struct JsxIgnored {
+  struct JsxIgnored *next;
+  const Symbol *component;
+  const char *property;
+} JsxIgnored;
+
+static int names_text(Frontend *f, Type *type, const char *text) {
+  type = type ? frontend_expand_application(f, type) : NULL;
+  return type &&
+         (type->kind == TYPE_UNION
+              ? names_text(f, type->element, text) || names_text(f, type->result, text)
+              : type->kind == TYPE_LITERAL && type->name && !strcmp(type->name, text));
+}
+
+/* A component library lists what its components accept without effect in the exported
+ * type JSXIgnored: the names of the properties, by component. */
+void frontend_jsx_ignored(Frontend *f, const Node *element, const Node *attribute) {
+  Symbol *component =
+      element->b ? NULL
+                 : frontend_resolve(frontend_find(element->scope, element->text, 0));
+  SourceModule *m = component ? f->modules : NULL;
+  while (m && m->scope != component->scope) {
+    m = m->next;
+  }
+  Symbol *list = m ? jsx_export(m, "JSXIgnored") : NULL;
+  if (!list && m && m->type_exports) {
+    list = frontend_find(m->type_exports, "JSXIgnored", 1);
+  }
+  if (!list ||
+      !names_text(f, check_property(f, frontend_symbol_type(f, list), component->name),
+                  attribute->text)) {
+    return;
+  }
+  for (JsxIgnored *known = f->jsx_ignored; known; known = known->next) {
+    if (known->component == component && !strcmp(known->property, attribute->text)) {
+      return;
+    }
+  }
+  JsxIgnored *known = source_alloc(&f->arena, sizeof *known);
+  *known = (JsxIgnored){f->jsx_ignored, component, attribute->text};
+  f->jsx_ignored = known;
+  char message[256];
+  snprintf(message, sizeof message, "%s has no effect on %s yet", attribute->text,
+           component->name);
+  source_warning(attribute->source, attribute->start, message);
 }
 
 /* A view library that adapts intrinsic form events exports JSXFormEvent. Its

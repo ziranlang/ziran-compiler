@@ -575,6 +575,7 @@ struct Frontend {
   Symbol *jsx_renderer;
   int jsx_components; /* 0 unresolved, 1 elements, -1 direct calls */
   int jsx_resolved;
+  struct JsxIgnored *jsx_ignored; /* Properties already warned about. */
   int lua_bridge_scheduled;
   /* The rules for operators on anything but two numbers or two strings, linked
    * after checking when some operand can need them. */
