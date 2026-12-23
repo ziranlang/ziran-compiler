@@ -363,6 +363,31 @@ static const char *tag_name(Parser *p, Node *element) {
   return name;
 }
 
+static int named_in(const char *name, const char *const *names) {
+  while (*names && strcmp(*names, name)) {
+    names++;
+  }
+  return *names != NULL;
+}
+
+/* A browser shows nothing for a shape that stands in an HTML element. */
+static void check_shape(const Node *parent, const Node *child) {
+  static const char *const shapes[] = {"circle",  "ellipse",  "g",    "line", "path",
+                                       "polygon", "polyline", "rect", "text", NULL};
+  static const char *const blocks[] = {
+      "article", "aside", "body", "button", "div",    "footer", "form",
+      "h1",      "h2",    "h3",   "h4",     "h5",     "h6",     "header",
+      "label",   "li",    "main", "nav",    "ol",     "p",      "section",
+      "span",    "td",    "th",   "ul",     "window", NULL};
+  if (!child->b && !parent->b && named_in(child->text, shapes) &&
+      named_in(parent->text, blocks)) {
+    char message[128];
+    snprintf(message, sizeof message,
+             "<%s> is an SVG shape and shows nothing outside <svg>", child->text);
+    source_warning(child->source, child->start, message);
+  }
+}
+
 Node *parse_jsx(Parser *p) {
   Lexer *l = &p->lex;
   Source *s = l->source;
@@ -431,7 +456,9 @@ Node *parse_jsx(Parser *p) {
     if (s->text[at] == '<') {
       l->at = at;
       lex_next(l);
-      parse_append(&children, &last, parse_jsx(p));
+      Node *child = parse_jsx(p);
+      check_shape(n, child);
+      parse_append(&children, &last, child);
       at = l->at;
       continue;
     }
