@@ -215,7 +215,14 @@ static inline double scalbn(double x, int n) {
     x *= 0x1p-969;
     n += 969;
   }
-  return x * pow(2.0, n);
+
+  /* Two to the power n is only an exponent. */
+  union {
+    unsigned long long bits;
+    double value;
+  } power = {(unsigned long long)(n + 1023) << 52};
+
+  return x * power.value;
 }
 
 static inline double ldexp(double x, int n) {

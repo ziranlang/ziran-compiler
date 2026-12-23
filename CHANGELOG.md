@@ -9,6 +9,7 @@
 - Text in JSX after `condition ? (name) : (` may hold any character, also apostrophes and `·`.
 - Array methods, `Array.from`, `String.fromCharCode`, `Promise.resolve` and similar functions have TypeScript's types when read as values. `call`, `apply` and `bind` use the last overload, with constraints for type parameters.
 - Native programs link PCRE2 only when they use text patterns or open other images. C modules import `newRegExp` from `ziran/javascript/regexp.c` instead of `zxv_regexp`, also in programs that never use RegExp themselves.
+- Pages and apps no longer carry unused parts of the JavaScript library: a small HTML page shrinks by a third.
 - C modules share named keys with `zxv_shared_key`, read kind parents and make class instances with `zxv_kind_parent` and `zxv_instance`, and turn plain values into bytes and back with `zxv_tree_data` and `zxv_tree_from`.
 - `|`, `&`, `^`, `~` and the shifts of numbers are machine operations, and a value that stays a 32-bit integer through a loop is one in the image too. Such loops take an eighth to half of the time.
 - Sums, products, remainders and comparisons of whole numbers are integer operations where every possible result fits 32 bits.

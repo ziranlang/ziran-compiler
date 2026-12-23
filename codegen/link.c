@@ -492,11 +492,12 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
     }
   }
   if (op.op == ZX_OP_NATIVE) {
-    /* Arbitrary host code can look up exports by name through zx_export. */
+    /* Arbitrary host code can look up exports by name through zx_export. The
+     * JavaScript library serves compiled code only. */
     for (uint32_t i = 0; i < link->program->module_count; i++) {
       Module *m = &link->modules[i];
       ZxModule *module = &link->program->modules[i];
-      if (!m->c || m->target_slots) {
+      if (!m->c || m->target_slots || m->adapter) {
         continue;
       }
       for (uint32_t j = 0; j < module->export_count; j++) {
