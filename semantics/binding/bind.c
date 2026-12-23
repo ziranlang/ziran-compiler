@@ -2246,9 +2246,11 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
                                           "currentTime",
                                           "currentFrame",
                                           "Document"};
-      /* Reflect is the explicit compatibility module in scripts too. */
+      /* These belong to the language and not to the page. */
       int property = n->symbol && n->symbol->builtin == FRONTEND_WINDOW_MEMBER &&
-                     strcmp(n->symbol->name, "Reflect");
+                     strcmp(n->symbol->name, "Reflect") &&
+                     strcmp(n->symbol->name, "escape") &&
+                     strcmp(n->symbol->name, "unescape");
       for (size_t i = 0; !property && i < sizeof names / sizeof *names; i++) {
         property = !strcmp(names[i], n->text);
       }
