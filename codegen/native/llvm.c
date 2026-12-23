@@ -2780,13 +2780,11 @@ static void indexed(Emitter *e, const ZxInstruction *op, uint32_t pc,
   int dense = fact.known && fact.tag == ZX_NUMBER;
   uint32_t pair = read ? paired_store(e->f, label, pc) : 0;
   int reuse = !read && e->byte_store && e->byte_store == pc && get_fact(e, a[2]).word;
-  int field = !dense && !pair && !reuse && field_site(e, key);
+  int field = !dense && !pair && !reuse && !e->storage_path && !e->byte_store &&
+              field_site(e, key);
   e->byte_store = 0;
   if (reuse) {
     store_byte(e, pc, a[2]);
-  }
-  if (field) {
-    field_access(e, pc, read, a, key);
   }
   if (dense) {
     e->uses_dense_slot = 1;
@@ -2811,7 +2809,7 @@ static void indexed(Emitter *e, const ZxInstruction *op, uint32_t pc,
     }
     fprintf(out, "  br label %%join%u\ndyn%u:\n", pc, pc);
   }
-  if (dense || reuse || field) {
+  if (dense || reuse) {
     if (e->line) {
       emit_line_call(e);
     }
@@ -2825,10 +2823,12 @@ static void indexed(Emitter *e, const ZxInstruction *op, uint32_t pc,
             pc, e->id, operands(e, op));
     fprintf(out, "  store ptr %%access%u, ptr %%borrow\n", pc);
     e->byte_store = pair;
+  } else if (field) {
+    field_access(e, op, pc, read);
   } else {
     operation(e, op);
   }
-  if (dense || reuse || field) {
+  if (dense || reuse) {
     fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
   }
   if (read) {

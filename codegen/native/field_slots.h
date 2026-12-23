@@ -16,7 +16,8 @@ static void field_slot(FILE *out) {
                      offsetof(ZxHeap, keys) == 5 * sizeof(void *) + 8,
                  "update the LLVM record prefix for this heap layout");
   fputs("%Record = type {ptr, i16, i16, i32, ptr, ptr, ptr, ptr, ptr}\n"
-        "define internal ptr @zx_field_slot(ptr %base, ptr %key, ptr %cache) {\n"
+        "define internal ptr @zx_field_slot(ptr %base, ptr %key, ptr %cache) "
+        "alwaysinline {\n"
         "entry:\n"
         "  %tag = load i32, ptr %base\n"
         "  %ktag = load i32, ptr %key\n",
@@ -81,6 +82,34 @@ static void field_slot(FILE *out) {
           "  ret ptr null\n"
           "}\n",
           FIELD_SLOT_SEARCH);
+  /* GET is (result, record, key) and SET (record, key, value). */
+  for (int read = 1; read >= 0; read--) {
+    fprintf(out,
+            "define internal void @zx_field_%s(ptr %%ctx, ptr %%regs, ptr %%args, "
+            "i32 "
+            "%%count, ptr %%cache) noinline {\n"
+            "entry:\n"
+            "  %%w0 = load i32, ptr %%args\n"
+            "  %%p1 = getelementptr i32, ptr %%args, i32 1\n"
+            "  %%w1 = load i32, ptr %%p1\n"
+            "  %%p2 = getelementptr i32, ptr %%args, i32 2\n"
+            "  %%w2 = load i32, ptr %%p2\n"
+            "  %%r0 = getelementptr %%Value, ptr %%regs, i32 %%w0\n"
+            "  %%r1 = getelementptr %%Value, ptr %%regs, i32 %%w1\n"
+            "  %%r2 = getelementptr %%Value, ptr %%regs, i32 %%w2\n"
+            "  %%slot = call ptr @zx_field_slot(ptr %%%s, ptr %%%s, ptr %%cache)\n"
+            "  %%ok = icmp ne ptr %%slot, null\n"
+            "  br i1 %%ok, label %%hit, label %%general\n"
+            "hit:\n"
+            "  call void @zx_value_copy(ptr %%%s, ptr %%%s)\n"
+            "  ret void\n"
+            "general:\n"
+            "  call void @zx_op_%s(ptr %%ctx, ptr %%args, i32 %%count)\n"
+            "  ret void\n"
+            "}\n",
+            read ? "get" : "set", read ? "r1" : "r0", read ? "r2" : "r1",
+            read ? "r0" : "slot", read ? "slot" : "r2", read ? "GET" : "SET");
+  }
 }
 
 /* Whether GET or SET at PC can try the remembered field first: its key is a
@@ -98,10 +127,9 @@ static int field_site(const Emitter *e, uint32_t key) {
          memcmp(text->text, proto, sizeof proto);
 }
 
-/* Try the remembered field and fall back to the general operation at dyn. */
-static void field_access(Emitter *e, uint32_t pc, int read, const uint32_t *a,
-                         uint32_t key) {
-  FILE *out = e->out;
+/* The general GET or SET at PC, through a helper that tries the remembered
+ * field first. The call has the size of the general one. */
+static void field_access(Emitter *e, const ZxInstruction *op, uint32_t pc, int read) {
   if (e->field_count == e->field_capacity) {
     e->field_capacity = e->field_capacity ? 2 * e->field_capacity : 8;
     e->field_sites =
@@ -112,18 +140,11 @@ static void field_access(Emitter *e, uint32_t pc, int read, const uint32_t *a,
   }
   e->field_sites[e->field_count++] = pc;
   e->uses_dense_slot = 1;
-  address(out, pc, "base", a[read ? 1 : 0]);
-  address(out, pc, "key", key);
-  address(out, pc, "reg", a[read ? 0 : 2]);
-  fprintf(out,
-          "  %%slot%u = call ptr @zx_field_slot(ptr %%base%u, ptr %%key%u, "
-          "ptr @field%u.%u)\n"
-          "  %%ok%u = icmp ne ptr %%slot%u, null\n"
-          "  br i1 %%ok%u, label %%hit%u, label %%dyn%u\nhit%u:\n"
-          "  call void @zx_value_copy(ptr %%%s%u, ptr %%%s%u)\n"
-          "  br label %%join%u\ndyn%u:\n",
-          pc, pc, pc, e->id, pc, pc, pc, pc, pc, pc, pc, read ? "reg" : "slot", pc,
-          read ? "slot" : "reg", pc, pc, pc);
+  fprintf(e->out,
+          "  call void @zx_field_%s(ptr %%ctx, ptr %%regs, ptr getelementptr "
+          "(i32, ptr "
+          "@args%u, i32 %u), i32 %u, ptr @field%u.%u)\n",
+          read ? "get" : "set", e->id, operands(e, op), op->count, e->id, pc);
 }
 
 /* One remembered position per site of the function just written. */
