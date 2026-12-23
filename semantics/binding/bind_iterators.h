@@ -175,6 +175,14 @@ static int unusual_array(const SourceModule *m, Node *n) {
     Node *base = frontend_reference(n->a);
     return base->kind == N_NAME && !strcmp(base->text, "Array");
   }
+  if (n->kind == N_CALL && n->items && n->items->next) {
+    /* As in Object.defineProperty(list, "constructor", ...). */
+    Node *key = n->items->next;
+    if (key->kind == N_STRING && !strcmp(key->text, "constructor") &&
+        !literal_member(frontend_reference(n->items), "prototype")) {
+      return 1;
+    }
+  }
   if (n->kind == N_BINARY && !strcmp(n->text, "=")) {
     return (literal_member(n->a, "prototype") && n->b->kind != N_OBJECT &&
             (n->b->kind != N_CALL || makes_array(n->b)) &&

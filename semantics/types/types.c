@@ -6608,7 +6608,9 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       t = op == ZX_TA_IS_VIEW ? frontend_primitive(f, ZX_BOOLEAN)
                               : frontend_backed_view(
                                     f, view,
-                                    op == ZX_TA_NEW && n->items && !zx_buffer_kind(view)
+                                    op == ZX_TA_NEW && n->items &&
+                                            !(n->items->flags & F_SPREAD) &&
+                                            !zx_buffer_kind(view)
                                         ? frontend_infer(f, scope, n->items)
                                         : NULL);
       break;
