@@ -314,9 +314,16 @@ static const struct {
                  "exception to reraise');\n"
                  "  return $errors.handled;\n"
                  "}\n"},
-    {"$uncaught",
-     "function $uncaught(e) {\n"
-     "  if (e === null || typeof e !== 'object' || !(e.kind || e.$type)) throw e;\n"
+    {"$uncaught", "function $uncaught(e) {\n"
+                  "  const text = $exceptionText(e);\n"
+                  "  if (text === undefined) throw e;\n"
+                  "  $system.write_error(text + '\\n');\n"
+                  "  $system.exit(1);\n"
+                  "}\n"},
+    /* What an exception that nothing catches says. SystemExit ends the program. */
+    {"$exceptionText",
+     "function $exceptionText(e) {\n"
+     "  if (e === null || typeof e !== 'object' || !(e.kind || e.$type)) return;\n"
      "  // The support code raises errors with one text only.\n"
      "  const text = $when('raise', $str);\n"
      "  if (e.kind === 'SystemExit') {\n"
@@ -328,10 +335,14 @@ static const struct {
      "    $system.write_error((text ? text(code) : String(code)) + '\\n');\n"
      "    $system.exit(1);\n"
      "  }\n"
-     "  const message = text ? text(e) : String(e.message);\n"
+     "  let message;\n"
+     "  try {\n"
+     "    message = text ? text(e) : String(e.message);\n"
+     "  } catch {\n"
+     "    message = '<exception str() failed>';\n"
+     "  }\n"
      "  const kind = e.$type ? e.$type.__name__ : e.kind;\n"
-     "  $system.write_error(kind + (message === '' ? '' : ': ' + message) + '\\n');\n"
-     "  $system.exit(1);\n"
+     "  return kind + (message === '' ? '' : ': ' + message);\n"
      "}\n"},
     {"$lib_sys",
      "const $lib_sys = {\n"

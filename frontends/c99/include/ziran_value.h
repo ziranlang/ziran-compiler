@@ -426,6 +426,10 @@ void __zxv_awaitable_parent(zx_value parent);
 void __zxv_job_enqueue(zx_value function, zx_value arguments);
 void __zxv_task_finish(zx_value function);
 
+/* Adds a function that gives the text for a thrown value that nothing catches, or
+ * undefined for one that it does not know. */
+void __zxv_error_text(zx_value function);
+
 #define zxv_same __zxv_same
 #define zxv_bytes_of __zxv_bytes_of
 #define zxv_invoke_values __zxv_invoke_values
@@ -704,4 +708,5 @@ static inline zx_value __zxv_repeat(zx_value text, double count) {
 #define zxv_awaitable_parent __zxv_awaitable_parent
 #define zxv_job_enqueue __zxv_job_enqueue
 #define zxv_task_finish __zxv_task_finish
+#define zxv_error_text __zxv_error_text
 #endif

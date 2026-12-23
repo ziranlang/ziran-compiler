@@ -2600,10 +2600,30 @@ static void plain_arguments(Python *p, Tree *n) {
 }
 
 /* A function of a plain view. The view itself gives it exactly its parameters. */
+/* The name of a function in error traces. JavaScript keeps some for itself,
+ * and its own functions, such as Array, start with a capital. */
+static void traced_name(Python *p, Tree *n) {
+  static const char *const reserved[] = {
+      "arguments", "case",     "catch",   "const",      "debugger",  "default",
+      "delete",    "do",       "enum",    "eval",       "export",    "extends",
+      "false",     "function", "let",     "instanceof", "interface", "new",
+      "null",      "package",  "private", "protected",  "public",    "static",
+      "super",     "switch",   "this",    "throw",      "true",      "typeof",
+      "undefined", "var",      "void",    "implements"};
+  const char *name = is(n, "Lambda") ? "lambda" : text(n, "name");
+  int taken = *name >= 'A' && *name <= 'Z';
+  for (size_t i = 0; i < sizeof reserved / sizeof *reserved; i++) {
+    taken |= !strcmp(name, reserved[i]);
+  }
+  emit(p, " %s%s", name, taken ? "_" : "");
+}
+
 static void define_plain(Python *p, Tree *n) {
   ScopePy local = {.parent = p->scope, .definition = n};
   p->scope = &local;
-  emit(p, "function(");
+  emit(p, "function");
+  traced_name(p, n);
+  emit(p, "(");
   for (Tree *a = field(field(n, "args"), "args"); a; a = more(a)) {
     const char *name = text(a, "arg");
     bind_name(p, name, 1);
@@ -2669,8 +2689,10 @@ static void define(Python *p, Tree *n, int method) {
   if (generator && !async) {
     emit(p, "(($gen)=>(...$params)=>$generatorTypes.mark($gen(...$params)))(");
   }
-  emit(p, "(($defaults)=>%sfunction%s(...$args){",
-       boxed || (async && generator) ? "async " : "", generator ? "*" : "");
+  emit(p, "(($defaults)=>%sfunction%s", boxed || (async && generator) ? "async " : "",
+       generator ? "*" : "");
+  traced_name(p, n);
+  emit(p, "(...$args){");
   if (async && !generator) {
     emit(p, "return $awaiting.coroutine(async()=>{");
   }
@@ -4478,8 +4500,9 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
       /* A window draws again after changes. Run the module body only once. */
       emit(p,
            "let $started=false;\nexport function zx_view(){"
-           "if(!$started){$started=true;$start();}%s}\n"
+           "if(!$started){$started=true;%s$start();}%s}\n"
            "function $start(){\n",
+           p->plain_view ? "" : "$system.describe($exceptionText);",
            p->plain_view
                ? "return $v_zx_view();"
                : "try{return $v_zx_view();}catch($thrown){$uncaught($thrown);}");
