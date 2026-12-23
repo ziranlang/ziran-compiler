@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python windows with state, handlers, whole numbers and texts are written without Python's support code while every type is known: a counter is 54 KB, close to the 51 KB in TypeScript. Calls with a wrong number of values fail with CPython's own message.
 - `v > 3` in a native loop no longer tests for equality when `v` comes from a small function that writes something and gives numbers and other values.
 - Native loops that build a text extend it in place, and `%`, `String.fromCharCode`, `String(text)` and `Number(number)` need no call: 100,000 appended letters take 0.8 ms instead of 5.
 - A shape such as `<text>` or `<line>` directly in an HTML element gives a warning: it shows nothing outside `<svg>`.

@@ -26,6 +26,7 @@ typedef struct Binding {
 typedef struct ScopePy {
   Binding *bindings;
   const char *class_name;
+  Tree *definition; /* The function of a plain view. */
   struct ScopePy *parent;
 } ScopePy;
 
@@ -36,6 +37,11 @@ typedef struct FloatConstant {
   int negative;
   struct FloatConstant *next;
 } FloatConstant;
+
+typedef struct PlainMark {
+  Tree *node;
+  struct PlainMark *next;
+} PlainMark;
 
 typedef struct Python {
   struct Python *imports;
@@ -54,6 +60,7 @@ typedef struct Python {
       uses_builtins;
   /* See plain_view.h. */
   int plain_view;
+  PlainMark *plain_marks;
   /* The module imports or names a way to run code that could redirect
      standard output or rebind print. */
   int redirects;
@@ -1334,6 +1341,8 @@ static void declarations(Python *p, Tree *body) {
 
 static void expr(Python *, Tree *);
 static void block(Python *, Tree *);
+static int plain_marked(const Python *p, const Tree *n);
+static int plain_expression(Python *p, Tree *n);
 static void define(Python *, Tree *, int);
 
 static int name_bound(Python *p, const char *id) {
@@ -2140,6 +2149,9 @@ static void expr(Python *p, Tree *n) {
     emit(p, "null");
     return;
   }
+  if (p->plain_view && plain_expression(p, n)) {
+    return;
+  }
   Tree *value = field(n, "value"), *op = field(n, "op");
   if (is(n, "Constant") || is(n, "MatchSingleton")) {
     if (is(value, "complex")) {
@@ -2516,9 +2528,53 @@ static void function_defaults(Python *p, int positional, Tree *defaults, Tree *k
   emit(p, "]");
 }
 
-/* A function of a plain view. Every call gives it exactly its parameters. */
+/* The name that Python gives a function, such as counter.<locals>.<lambda>. */
+static void plain_qualified(Python *p, Tree *n) {
+  Tree *definitions[64];
+  int depth = 0;
+  for (ScopePy *scope = p->scope; scope; scope = scope->parent) {
+    if (scope->definition && scope->definition != n && depth < 64) {
+      definitions[depth++] = scope->definition;
+    }
+  }
+  while (depth--) {
+    emit(p, "%s.<locals>.",
+         is(definitions[depth], "Lambda") ? "<lambda>"
+                                          : text(definitions[depth], "name"));
+  }
+  emit(p, "%s()", is(n, "Lambda") ? "<lambda>" : text(n, "name"));
+}
+
+/* A package can call the function with any number of values. Python's own errors. */
+static void plain_arguments(Python *p, Tree *n) {
+  Tree *args = field(field(n, "args"), "args");
+  int wanted = count(args), given = 0;
+  for (Tree *first = args; first; first = more(first), given++) {
+    int missing = wanted - given, at = 0;
+    emit(p, "if(arguments.length===%d)$misfit(\"", given);
+    plain_qualified(p, n);
+    emit(p, " missing %d required positional argument%s: ", missing,
+         missing > 1 ? "s" : "");
+    for (Tree *a = first; a; a = more(a), at++) {
+      emit(p, "%s%s'%s'", at && missing > 2 ? "," : "",
+           !at        ? ""
+           : !more(a) ? " and "
+                      : " ",
+           text(a, "arg"));
+    }
+    emit(p, "\");");
+  }
+  emit(p, "if(arguments.length!==%d)$misfit(\"", wanted);
+  plain_qualified(p, n);
+  emit(p,
+       " takes %d positional argument%s but \",arguments.length,"
+       "arguments.length===1?\" was given\":\" were given\");",
+       wanted, wanted == 1 ? "" : "s");
+}
+
+/* A function of a plain view. The view itself gives it exactly its parameters. */
 static void define_plain(Python *p, Tree *n) {
-  ScopePy local = {.parent = p->scope};
+  ScopePy local = {.parent = p->scope, .definition = n};
   p->scope = &local;
   emit(p, "function(");
   for (Tree *a = field(field(n, "args"), "args"); a; a = more(a)) {
@@ -2528,9 +2584,18 @@ static void define_plain(Python *p, Tree *n) {
     emit(p, "$v_%s,", name);
   }
   emit(p, "){");
-  declarations(p, field(n, "body"));
-  block(p, field(n, "body"));
-  emit(p, "return null;}");
+  if (plain_marked(p, n)) {
+    plain_arguments(p, n);
+  }
+  if (is(n, "Lambda")) {
+    emit(p, "return ");
+    expr(p, field(n, "body"));
+    emit(p, ";}");
+  } else {
+    declarations(p, field(n, "body"));
+    block(p, field(n, "body"));
+    emit(p, "return null;}");
+  }
   p->scope = local.parent;
 }
 
@@ -2668,7 +2733,11 @@ static void assign(Python *p, Tree *t, unsigned id) {
       }
     }
     unsigned unpack = ++p->serial;
-    emit(p, "const $unpack%u=$unpack($tmp%u,%d,%d);", unpack, id, index, star);
+    /* A plain view takes only useState apart, which gives two values. */
+    emit(p,
+         p->plain_view ? "const $unpack%u=$tmp%u;"
+                       : "const $unpack%u=$unpack($tmp%u,%d,%d);",
+         unpack, id, index, star);
     index = 0;
     for (Tree *a = items; a; a = more(a), index++) {
       unsigned part = ++p->serial;
@@ -3730,7 +3799,7 @@ static void block(Python *p, Tree *body) {
         }
       }
     } else if (is(n, "If")) {
-      emit(p, "if($bool(");
+      emit(p, p->plain_view ? "if((" : "if($bool(");
       expr(p, field(n, "test"));
       emit(p, ")){");
       block(p, field(n, "body"));

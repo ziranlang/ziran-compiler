@@ -364,6 +364,48 @@ static const struct {
     {"$types_SimpleNamespace", types_namespace_source},
     /* SimpleNamespace in a plain view: only the fields. */
     {"$fields", "const $fields = (given) => given ? given.$keywords : {};\n"},
+    /* A package called a function of a plain view with too few or too many values. */
+    {"$misfit", "function $misfit(...text) {\n"
+                "  throw TypeError(text.join(''));\n"
+                "}\n"},
+    /* Whole numbers of a plain view, exact at every size. */
+    {"$wholeAdd",
+     "function $wholeAdd(a, b) {\n"
+     "  if (typeof a === 'number' && typeof b === 'number') {\n"
+     "    const value = a + b;\n"
+     "    if (value >= -9007199254740991 && value <= 9007199254740991) return value;\n"
+     "  }\n"
+     "  const whole = BigInt(a) + BigInt(b);\n"
+     "  return whole >= -9007199254740991n && whole <= 9007199254740991n\n"
+     "    ? Number(whole) : whole;\n"
+     "}\n"},
+    {"$wholeSubtract",
+     "function $wholeSubtract(a, b) {\n"
+     "  if (typeof a === 'number' && typeof b === 'number') {\n"
+     "    const value = a - b;\n"
+     "    if (value >= -9007199254740991 && value <= 9007199254740991) return value;\n"
+     "  }\n"
+     "  const whole = BigInt(a) - BigInt(b);\n"
+     "  return whole >= -9007199254740991n && whole <= 9007199254740991n\n"
+     "    ? Number(whole) : whole;\n"
+     "}\n"},
+    {"$wholeMultiply",
+     "function $wholeMultiply(a, b) {\n"
+     "  if (typeof a === 'number' && typeof b === 'number') {\n"
+     "    const value = a * b;\n"
+     "    if (value === 0) return 0;\n"
+     "    if (value >= -9007199254740991 && value <= 9007199254740991) return value;\n"
+     "  }\n"
+     "  const whole = BigInt(a) * BigInt(b);\n"
+     "  return whole >= -9007199254740991n && whole <= 9007199254740991n\n"
+     "    ? Number(whole) : whole;\n"
+     "}\n"},
+    {"$wholeOrder", "function $wholeOrder(a, b) {\n"
+                    "  if (typeof a === 'number' && typeof b === 'number')\n"
+                    "    return a < b ? -1 : a > b ? 1 : 0;\n"
+                    "  const x = BigInt(a), y = BigInt(b);\n"
+                    "  return x < y ? -1 : x > y ? 1 : 0;\n"
+                    "}\n"},
     {"$bind",
      "function $bind(args, names, posOnly, positional, defaults, rest, kw) {\n"
      "  const last = args[args.length - 1];\n"
