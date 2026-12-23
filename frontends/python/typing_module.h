@@ -25,7 +25,7 @@
      "  for (const key of Object.keys(type))\n"
      "    Object.defineProperty(callable, key, { value: type[key], writable: true, "
      "configurable: true, enumerable: true });\n"
-     "  callable.$instance = true;\n"
+     "  callable.$instance = callable.$valued = true;\n"
      "  return callable;\n"
      "}\n"},
     {"$typingAlias",

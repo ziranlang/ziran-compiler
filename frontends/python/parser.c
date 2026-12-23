@@ -894,13 +894,36 @@ static const char *const *library_exports(const char *module) {
                                               "algorithms_available",
                                               "file_digest",
                                               NULL};
-  static const char *const sys_names[] = {"byteorder",    "exc_info",
-                                          "exception",    "exit",
-                                          "float_info",   "getrecursionlimit",
-                                          "intern",       "maxsize",
-                                          "maxunicode",   "setrecursionlimit",
-                                          "stderr",       "stdout",
-                                          "version_info", NULL};
+  static const char *const sys_names[] = {"__stderr__",
+                                          "__stdout__",
+                                          "argv",
+                                          "byteorder",
+                                          "exc_info",
+                                          "exception",
+                                          "executable",
+                                          "exit",
+                                          "float_info",
+                                          "float_repr_style",
+                                          "get_int_max_str_digits",
+                                          "getdefaultencoding",
+                                          "getfilesystemencoding",
+                                          "getrecursionlimit",
+                                          "hash_info",
+                                          "hexversion",
+                                          "int_info",
+                                          "intern",
+                                          "is_finalizing",
+                                          "maxsize",
+                                          "maxunicode",
+                                          "modules",
+                                          "path",
+                                          "setrecursionlimit",
+                                          "stderr",
+                                          "stdout",
+                                          "version",
+                                          "version_info",
+                                          "warnoptions",
+                                          NULL};
   static const char *const operator_names[] = {
       "abs",         "add",     "and_",       "attrgetter", "call",         "concat",
       "contains",    "countOf", "delitem",    "eq",         "floordiv",     "ge",
@@ -1144,6 +1167,10 @@ static const char *const *library_exports(const char *module) {
   if (!strcmp(module, "_typing")) {
     return core_typing_names;
   }
+  if (!strcmp(module, "_warnings")) {
+    static const char *const place_names[] = {"_caller", NULL};
+    return place_names;
+  }
   if (!strcmp(module, "importlib")) {
     static const char *const importlib_names[] = {"import_module", NULL};
     return importlib_names;
@@ -1347,6 +1374,12 @@ static const char *stdlib_module(const char *module);
 static const char *module_path(Python *p, const char *module);
 static const char *local_module_suffix(Python *p, const char *module);
 #include "program_modules.h"
+
+/* A path as the folder of the program sees it. */
+static const char *short_path(Python *p, const char *path) {
+  size_t length = p->directory ? strlen(p->directory) : 0;
+  return length && !strncmp(path, p->directory, length) ? path + length : path;
+}
 
 static void collect(Python *p, Tree *n) {
   if (!p->scope->parent && is(n, "AnnAssign")) {
@@ -1915,10 +1948,7 @@ static void name_ref(Python *p, Tree *n) {
     return;
   }
   if (!strcmp(id, "__file__")) {
-    const char *directory = p->directory ? p->directory : "";
-    size_t length = strlen(directory);
-    const char *path = p->source->path;
-    emit(p, "'%s'", strncmp(path, directory, length) ? path : path + length);
+    emit(p, "'%s'", short_path(p, p->source->path));
     return;
   }
   for (size_t i = 0; i < sizeof exceptions / sizeof *exceptions; i++) {
@@ -1935,7 +1965,6 @@ static void name_ref(Python *p, Tree *n) {
   }
   for (size_t i = 0; i < sizeof extra_builtins / sizeof *extra_builtins; i++) {
     if (!strcmp(id, extra_builtins[i])) {
-      p->finds_modules |= !strcmp(id, "__import__");
       emit(p, "$py_%s", id);
       return;
     }
@@ -4059,7 +4088,7 @@ static void module_metadata(Python *p, const char *module, const char *const *na
       !strcmp(module, "_abc") || !strcmp(module, "_py_abc") ||
       !strcmp(module, "_statistics") || !strcmp(module, "_typing") ||
       !strcmp(module, "_opcode") || !strcmp(module, "sys") ||
-      !strcmp(module, "importlib")) {
+      !strcmp(module, "_warnings") || !strcmp(module, "importlib")) {
     emit(p, "$lib_%s.__name__='%s';\n", module, module);
     return;
   }
@@ -4151,6 +4180,10 @@ static void link_members(Python *p, const char *module, const char *const *names
     if (is_sys && plain && !strcmp(names[i], "stdout")) {
       emit(p->imports, "get stdout(){return $sys_stdout();},"
                        "set stdout(stream){$sys_stdout.set(stream);},");
+    } else if (is_sys && plain && !strcmp(names[i], "argv")) {
+      emit(p->imports, "argv:['%s'],", short_path(p, p->modules->path));
+    } else if (is_sys && plain && !strcmp(names[i], "modules")) {
+      emit(p->imports, "get modules(){return $sys_modules();},");
     } else if (plain) {
       emit(p->imports,
            is_sys           ? "%s:$sys_%s(),"
@@ -4221,7 +4254,6 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       }
     }
     const char *const *exports = library_exports(module);
-    p->finds_modules |= !strcmp(module, "importlib");
     if (!strcmp(module, "dataclasses")) {
       link_library(p, "keyword", stdlib_module("keyword"), library_exports("keyword"));
     }
@@ -5152,13 +5184,19 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   for (PyModule *m = main->next; m; m = m->next) {
     define_module(p, m);
   }
+  for (PyModule *m = main->next; m; m = m->next) {
+    if (!m->library && find_module(p, "warnings")) {
+      emit(p, "$lib__warnings.$files=true;\n");
+      break;
+    }
+  }
   if (lookup(p->scope, "__annotations__")) {
     emit(p, "$v___annotations__=new Map();\n");
   }
   if (p->uses_builtins) {
     builtins_module(p);
   }
-  if (p->uses_namespace) {
+  if (p->uses_namespace || p->finds_modules) {
     module_object(p, main);
     emit(p, ");\n");
   }

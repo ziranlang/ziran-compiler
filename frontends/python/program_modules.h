@@ -12,6 +12,7 @@ typedef struct PyModule {
   ScopePy scope;
   struct AsyncName *async_names;
   int package, declared, declaring;
+  int library; /* From the standard library, not of the program. */
   unsigned id;
   struct PyModule *next;
 } PyModule;
@@ -80,28 +81,48 @@ static PyModule *enter_module(Python *p, PyModule *m) {
 
 static void read_imports(Python *p, Tree *n);
 
-/* Reads the file of a module once. A folder without __init__.py is a package too. */
+/* The file of a module in DIRECTORY, or NULL. A folder without __init__.py is a package
+ * too, which has no file. */
+static const char *module_file(Python *p, const char *directory, const char *name,
+                               int *package) {
+  static const char *const forms[] = {".py", "/__init__.py", ""};
+  for (*package = 0; *package < 3; ++*package) {
+    HostFileInfo info;
+    const char *path = join(p, directory, module_path(p, name), forms[*package]);
+    if (!host_stat(path, 1, &info) &&
+        info.kind == (*package < 2 ? HOST_FILE : HOST_DIRECTORY)) {
+      return path;
+    }
+  }
+  return NULL;
+}
+
+/* Reads the file of a module once. Some modules of the standard library are Python
+ * files as well, which the program's own files come before. */
 static PyModule *read_module(Python *p, const char *name) {
   PyModule *m = find_module(p, name);
   if (m || library_name(name) || !p->directory) {
     return m;
   }
-  const char *path = join(p, p->directory, module_path(p, name), ".py");
-  HostFileInfo info;
-  int package = 0;
-  if (host_stat(path, 1, &info) || info.kind != HOST_FILE) {
-    path = join(p, p->directory, module_path(p, name), "/__init__.py");
-    package = 1;
-    if (host_stat(path, 1, &info) || info.kind != HOST_FILE) {
-      path = join(p, p->directory, module_path(p, name), "");
-      if (host_stat(path, 1, &info) || info.kind != HOST_DIRECTORY) {
-        return NULL;
-      }
-      package = 2;
+  int package, library = 0;
+  const char *path = module_file(p, p->directory, name, &package);
+  if (!path) {
+    const char *root =
+        p->compiler_root && *p->compiler_root ? p->compiler_root : getenv("ZIRAN_ROOT");
+    path = root ? module_file(p, join(p, root, "/modules/python/library/", ""), name,
+                              &package)
+                : NULL;
+    if (!path || package == 2) {
+      return NULL;
     }
+    library = 1;
   }
   m = source_alloc(p->arena, sizeof *m);
-  *m = (PyModule){.name = name, .path = path, .package = package, .id = ++p->serial};
+  *m = (PyModule){.name = name,
+                  .path = path,
+                  .package = package,
+                  .library = library,
+                  .id = ++p->serial};
   PyModule **end = &p->modules;
   while (*end) {
     end = &(*end)->next;
@@ -176,6 +197,12 @@ static void read_imports(Python *p, Tree *n) {
         read_dotted(p, source_text(p->arena, arg->text + 1, strlen(arg->text) - 2));
       }
     }
+    /* What looks for modules by name needs a table of them. */
+    p->finds_modules |=
+        (is(n, "Name") && !strcmp(text(n, "id"), "__import__")) ||
+        (is(n, "Attribute") && !strcmp(text(n, "attr"), "modules")) ||
+        (is(n, "alias") && listed(" importlib modules ", text(n, "name"))) ||
+        (is(n, "ImportFrom") && !strcmp(text(n, "module"), "importlib"));
     read_imports(p, n->child);
   }
 }
@@ -358,11 +385,16 @@ static void define_module(Python *p, PyModule *m) {
 
 /* Finds a module by its name, for importlib. */
 static void module_table(Python *p) {
-  emit(p, "function $programModule(name){switch(name){");
+  emit(p,
+       "function $programModule(name){switch(name){case '__main__':return $module0;");
   for (PyModule *m = p->modules->next; m; m = m->next) {
     emit(p, "case '%s':return $module%u;", m->name, m->id);
   }
-  emit(p, "}}\n");
+  emit(p, "}}\nfunction $programNames(){return ['__main__'");
+  for (PyModule *m = p->modules->next; m; m = m->next) {
+    emit(p, ",'%s'", m->name);
+  }
+  emit(p, "];}\n");
 }
 
 #endif

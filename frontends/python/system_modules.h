@@ -277,6 +277,55 @@
                       "  const [a, b] = $bind(x, ['a', 'b'], 2, 2, [], false, false);\n"
                       "  return $opXor(a, b);\n"
                       "}\n"},
+    {"$sys___stderr__", "function $sys___stderr__() {\n"
+                        "  return $sys_stderr();\n"
+                        "}\n"},
+    {"$sys___stdout__", "function $sys___stdout__() {\n"
+                        "  $sys_stdout();\n"
+                        "  return $sys_stdout.$stream ?? $standardStream('<stdout>', "
+                        "text => $system.write_output(text));\n"
+                        "}\n"},
+    {"$sys_executable", "function $sys_executable() {\n"
+                        "  return '';\n"
+                        "}\n"},
+    {"$sys_float_repr_style", "function $sys_float_repr_style() {\n"
+                              "  return 'short';\n"
+                              "}\n"},
+    {"$sys_get_int_max_str_digits", "function $sys_get_int_max_str_digits() {\n"
+                                    "  return () => 4300;\n"
+                                    "}\n"},
+    {"$sys_getdefaultencoding", "function $sys_getdefaultencoding() {\n"
+                                "  return () => 'utf-8';\n"
+                                "}\n"},
+    {"$sys_getfilesystemencoding", "function $sys_getfilesystemencoding() {\n"
+                                   "  return () => 'utf-8';\n"
+                                   "}\n"},
+    {"$sys_hash_info", "function $sys_hash_info() {\n"
+                       "  return $sysFields('sys.hash_info', { width: 64, modulus: "
+                       "2305843009213693951n, inf: 314159, nan: 0,\n"
+                       "    imag: 1000003, algorithm: 'siphash13', hash_bits: 64, "
+                       "seed_bits: 128, cutoff: 0 });\n"
+                       "}\n"},
+    {"$sys_hexversion", "function $sys_hexversion() {\n"
+                        "  return 0x030d05f0;\n"
+                        "}\n"},
+    {"$sys_int_info", "function $sys_int_info() {\n"
+                      "  return $sysFields('sys.int_info', { bits_per_digit: 30, "
+                      "sizeof_digit: 4, default_max_str_digits: 4300,\n"
+                      "    str_digits_check_threshold: 640 });\n"
+                      "}\n"},
+    {"$sys_is_finalizing", "function $sys_is_finalizing() {\n"
+                           "  return () => false;\n"
+                           "}\n"},
+    {"$sys_path", "function $sys_path() {\n"
+                  "  return [''];\n"
+                  "}\n"},
+    {"$sys_version", "function $sys_version() {\n"
+                     "  return '3.13.5 (Ziran)';\n"
+                     "}\n"},
+    {"$sys_warnoptions", "function $sys_warnoptions() {\n"
+                         "  return [];\n"
+                         "}\n"},
     {"$sys_byteorder", "function $sys_byteorder() {\n"
                        "  return 'little';\n"
                        "}\n"},

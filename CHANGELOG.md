@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python: the warnings module, len(), isinstance() and the other operators of a class with a metaclass, sys.argv, sys.modules and sys.version.
 - Python: packages, relative imports, import * from own files, imports inside functions, globals(), dir() and importlib work, a file runs when it is imported, and the files share their support code.
 - TypeScript programs without a page learn that from `typeof window` too, and a regular expression has its text wherever the console shows it.
 - An element that `document.getElementById` or `querySelector` finds has all members in TypeScript, such as `classList`.
