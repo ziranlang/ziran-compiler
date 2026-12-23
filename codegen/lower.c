@@ -1376,7 +1376,8 @@ static void ask_prototype(Function *f, int which, const char *name) {
     return;
   }
   int escapes = (which == PROTOTYPE_WRAPPER && module->escapes_wrappers) ||
-                (which == PROTOTYPE_SYMBOL && module->escapes_symbol);
+                (which == PROTOTYPE_SYMBOL && module->escapes_symbol) ||
+                (which == PROTOTYPE_BIG && module->escapes_big);
   /* Python's own runtime reflects on Python values, which never expose
    * these methods; it reaches them only by literal name. */
   int always = escapes || (module->reflects_prototypes && !python_module(module));
@@ -3646,6 +3647,37 @@ static void start_late_library(Function *f, SourceModule *module,
   }
 }
 
+/* The function Symbol or BigInt itself, which comes with what its values share. */
+static uint32_t value_constructor(Function *f, int id) {
+  uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+  uint32_t parent =
+      TEMP(f, CALL, get, string(f, id == ZX_BUILTIN_SYMBOL ? "Symbol" : "BigInt"));
+  return TEMP(f, GET, parent, string(f, "constructor"));
+}
+
+/* Whether the operands of this call need no conversion, so that the runner's own
+ * operation ID can take them. */
+static int unconverted_operands(Function *f, Node *n, int id) {
+  Node *first = n->items;
+  switch (id) {
+  case ZX_BUILTIN_SYMBOL:
+    return !first || (!first->next && expression_kinds(f->module, first) == K_STRING);
+  case ZX_BUILTIN_SYMBOL_FOR:
+    return first && !first->next && expression_kinds(f->module, first) == K_STRING;
+  case ZX_BUILTIN_BIGINT:
+    return first && !first->next &&
+           !(expression_kinds(f->module, first) &
+             ~(K_NUMBER | K_STRING | K_BOOL | K_BIGINT));
+  case ZX_BUILTIN_BIGINT_AS_INT_N:
+  case ZX_BUILTIN_BIGINT_AS_UINT_N:
+    return first && first->next && !first->next->next && first->kind == N_NUMBER &&
+           first->number == (uint32_t)first->number &&
+           expression_kinds(f->module, first->next) == K_BIGINT;
+  default:
+    return 0;
+  }
+}
+
 static int replaceable_static_method(Function *f, Node *member, int id) {
   if (member->kind != N_GET || !f->module->escapes_object_statics) {
     return 0;
@@ -4206,11 +4238,16 @@ static uint32_t expression_value(Function *f, Node *n) {
   if (built == ZX_BUILTIN_NATIVE_BINDING) {
     source_error(n->source, n->start, "call native directly with a literal name");
   }
-  if (built == ZX_BUILTIN_SYMBOL && f->module->escapes_symbol) {
-    /* Its own properties come with its parent. */
-    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
-    uint32_t parent = TEMP(f, CALL, get, string(f, "Symbol"));
-    return TEMP(f, GET, parent, string(f, "constructor"));
+  if ((built == ZX_BUILTIN_SYMBOL || built == ZX_BUILTIN_BIGINT) &&
+      ecmascript_operators(f->module)) {
+    demand_prototype(f, built == ZX_BUILTIN_SYMBOL ? PROTOTYPE_SYMBOL : PROTOTYPE_BIG);
+    return value_constructor(f, built);
+  }
+  if (built == FRONTEND_SYMBOL_KEY_FOR ||
+      ((built == ZX_BUILTIN_SYMBOL_FOR || built == ZX_BUILTIN_BIGINT_AS_INT_N ||
+        built == ZX_BUILTIN_BIGINT_AS_UINT_N) &&
+       ecmascript_operators(f->module))) {
+    return TEMP(f, GET, expression(f, n->a), string(f, n->text));
   }
   if (built >= 0) {
     return TEMP(f, BUILTIN, built);
@@ -4661,7 +4698,8 @@ static uint32_t expression_value(Function *f, Node *n) {
     /* JavaScript new must check the evaluated target, including known builtins.
      * DOMParser uses a host factory. */
     int construct_builtin = (js_construct && id >= 0 && id != ZX_BUILTIN_DOM_PARSER) ||
-                            id == FRONTEND_DATE || id == FRONTEND_REGEXP;
+                            id == FRONTEND_DATE || id == FRONTEND_REGEXP ||
+                            id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_BIGINT;
     /* Temporal and Intl constructors require [[Construct]] in typed code too,
      * even when the constructor is reached through a local alias. */
     Type *ctor = (n->flags & F_CONSTRUCT) && id < 0
@@ -4749,7 +4787,11 @@ static uint32_t expression_value(Function *f, Node *n) {
     if (id == FRONTEND_PROMISE && !frontend_javascript(f->module)) {
       callee = promise_export(f, "create");
     } else {
-      callee = expression(f, method ? n->a->a : n->a);
+      callee = !method && unconverted_operands(f, n, id) ? TEMP(f, BUILTIN, id)
+               : (id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_BIGINT) &&
+                       ecmascript_operators(f->module)
+                   ? value_constructor(f, id)
+                   : expression(f, method ? n->a->a : n->a);
       if (method) {
         callee = method_owner(f, n, callee);
       }
@@ -4854,6 +4896,7 @@ static uint32_t expression_value(Function *f, Node *n) {
       uint32_t constructor = expression(f, n->b);
       int view_op;
       if (frontend_javascript(f->module) || id == FRONTEND_PROMISE || library ||
+          id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_BIGINT ||
           frontend_has_instance_method(n->b->type) ||
           library_class(frontend_infer(f->frontend, n->scope, n->b)) ||
           (owner && frontend_view_call(n->b, &view_op))) {
@@ -6001,6 +6044,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   ask_prototype(&f, PROTOTYPE_FUNCTION, "Function");
   ask_prototype(&f, PROTOTYPE_WRAPPER, "Boolean");
   ask_prototype(&f, PROTOTYPE_SYMBOL, "Symbol");
+  ask_prototype(&f, PROTOTYPE_BIG, "BigInt");
   if (module->javascript_object_statics) {
     SourceModule *library = module->javascript_object_statics;
     start_late_library(&f, module, library);

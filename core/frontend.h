@@ -37,7 +37,8 @@ enum {
   FRONTEND_DATE_PARSE,
   FRONTEND_DATE_UTC,
   FRONTEND_REGEXP,
-  FRONTEND_REGEXP_ESCAPE
+  FRONTEND_REGEXP_ESCAPE,
+  FRONTEND_SYMBOL_KEY_FOR
 };
 
 static inline int frontend_object_method(int id) {

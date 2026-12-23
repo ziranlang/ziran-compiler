@@ -895,12 +895,14 @@ static void image_prototypes(Frontend *f, const ZxImageParent *parent,
                {PROTOTYPE_WRAPPER, 7, "valueOf"},
                {PROTOTYPE_WRAPPER, 10, "valueOf"},
                {PROTOTYPE_WRAPPER, 11, "valueOf"},
-               {PROTOTYPE_SYMBOL, 11, NULL}};
+               {PROTOTYPE_SYMBOL, 11, NULL},
+               {PROTOTYPE_BIG, 10, NULL}};
+
   for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
     int has = parts[i].kind == parent->kind && !parts[i].name;
     for (uint32_t j = 0; parts[i].kind == parent->kind && j < parent->name_count; j++) {
-      has |= parts[i].name &&
-             strings[parent->names[j]] == frontend_name(f, parts[i].name);
+      has |=
+          parts[i].name && strings[parent->names[j]] == frontend_name(f, parts[i].name);
     }
     if (has) {
       frontend_ask_prototype(f, UINT32_MAX, parts[i].prototype);
@@ -2422,7 +2424,8 @@ imports:
      * where a site may reach them. */
     int prototypes = ecmascript_source(m);
     if (m->needs_javascript_primitive && !ends(m->path, ".java")) {
-      m->prototypes |= 1u << PROTOTYPE_WRAPPER | 1u << PROTOTYPE_SYMBOL;
+      m->prototypes |=
+          1u << PROTOTYPE_WRAPPER | 1u << PROTOTYPE_SYMBOL | 1u << PROTOTYPE_BIG;
     }
     if (m->escapes_object_statics) {
       require_javascript_library(f, m, builtins, &m->javascript_object_statics,

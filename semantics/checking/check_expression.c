@@ -3588,7 +3588,7 @@ static Type *call(Check *c, Node *n, Type *context) {
       max = 1;
       break;
     case ZX_BUILTIN_SYMBOL_FOR:
-    case ZX_BUILTIN_SYMBOL_KEY_FOR:
+    case FRONTEND_SYMBOL_KEY_FOR:
     case ZX_BUILTIN_OBJECT:
       max = 1;
       break;
@@ -3699,7 +3699,7 @@ static Type *call(Check *c, Node *n, Type *context) {
             f, check_union(f, primitive(c, ZX_STRING), primitive(c, ZX_NUMBER)),
             frontend_undefined(f));
       }
-      if (id == ZX_BUILTIN_SYMBOL_KEY_FOR) {
+      if (id == FRONTEND_SYMBOL_KEY_FOR) {
         expected = primitive(c, TYPE_SYMBOL);
       }
       if (id == ZX_BUILTIN_SYMBOL_FOR || id == ZX_BUILTIN_BOUNDS ||

@@ -406,12 +406,13 @@ typedef struct ReceiverImport {
 
 /* The methods that the parents of plain values can have, each kept where live code may
  * reach one: those of Object.prototype, of Function.prototype and of the Boolean, Symbol
- * and BigInt prototypes, and the own properties of the Symbol function. */
+ * and BigInt prototypes, and the own properties of the functions Symbol and BigInt. */
 enum {
   PROTOTYPE_OBJECT,
   PROTOTYPE_FUNCTION,
   PROTOTYPE_WRAPPER,
   PROTOTYPE_SYMBOL,
+  PROTOTYPE_BIG,
   PROTOTYPE_COUNT
 };
 
@@ -483,6 +484,7 @@ struct SourceModule {
   int reflects_prototypes;          /* Reflection or a pattern can reach any of them. */
   int escapes_wrappers;             /* Boolean, Symbol, BigInt or Object as a value. */
   int escapes_symbol;               /* The Symbol function as a value. */
+  int escapes_big;                  /* The BigInt function is used as a value. */
   int escapes_object_statics;       /* Object's static methods are read at run time. */
   int reads_object_statics;         /* Object.name for a static method. */
   int needs_javascript_array_async; /* Array.fromAsync */

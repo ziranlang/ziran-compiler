@@ -5191,7 +5191,7 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_SYMBOL:
   case ZX_BUILTIN_SYMBOL_FOR:
     return symbol_type(f);
-  case ZX_BUILTIN_SYMBOL_KEY_FOR:
+  case FRONTEND_SYMBOL_KEY_FOR:
     return frontend_union(f, frontend_primitive(f, ZX_STRING), frontend_undefined(f));
   case FRONTEND_MAP_GROUP_BY:
     return frontend_collection(f, "Map", NULL, NULL);
@@ -5634,7 +5634,7 @@ int frontend_builtin(Node *n) {
                    {"Iterator", "#open", ZX_BUILTIN_ITERATOR_OPEN},
                    {"Iterator", "#call", ZX_BUILTIN_CALL_THIS},
                    {"Symbol", "for", ZX_BUILTIN_SYMBOL_FOR},
-                   {"Symbol", "keyFor", ZX_BUILTIN_SYMBOL_KEY_FOR},
+                   {"Symbol", "keyFor", FRONTEND_SYMBOL_KEY_FOR},
                    {"Promise", "all", FRONTEND_PROMISE_ALL},
                    {"Promise", "allSettled", FRONTEND_PROMISE_ALL_SETTLED},
                    {"Promise", "any", FRONTEND_PROMISE_ANY},
@@ -5780,9 +5780,9 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
   if (id == ZX_BUILTIN_WELL_KNOWN_SYMBOL) {
     return symbol_type(f);
   }
-  if (id == ZX_BUILTIN_SYMBOL_FOR || id == ZX_BUILTIN_SYMBOL_KEY_FOR) {
-    Type *arg = id == ZX_BUILTIN_SYMBOL_KEY_FOR ? symbol_type(f)
-                                                : frontend_primitive(f, ZX_STRING);
+  if (id == ZX_BUILTIN_SYMBOL_FOR || id == FRONTEND_SYMBOL_KEY_FOR) {
+    Type *arg = id == FRONTEND_SYMBOL_KEY_FOR ? symbol_type(f)
+                                              : frontend_primitive(f, ZX_STRING);
     return library_function(f, builtin_result(f, id, NULL, NULL), 1, arg, NULL, NULL);
   }
   if (id == ZX_BUILTIN_PROTOTYPE) {

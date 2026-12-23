@@ -111,6 +111,7 @@ static void note_prototype_escape(SourceModule *m, Node *n, Node *parent, Node *
   }
   m->escapes_wrappers = 1;
   m->escapes_symbol |= symbol;
+  m->escapes_big |= !strcmp(s->name, "BigInt");
   m->escapes_object_statics |= object;
 }
 

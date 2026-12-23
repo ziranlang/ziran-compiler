@@ -128,7 +128,8 @@ static const struct {
     {"add_truth_methods", "", 7, PROTOTYPE_WRAPPER, "toString valueOf"},
     {"add_big_methods", "", 10, PROTOTYPE_WRAPPER, "toString valueOf"},
     {"add_symbol_methods", "", 11, PROTOTYPE_WRAPPER, "description toString valueOf"},
-    {"add_symbol_statics", "", 11, PROTOTYPE_SYMBOL, ""}};
+    {"add_symbol_statics", "", 11, PROTOTYPE_SYMBOL, ""},
+    {"add_big_statics", "", 10, PROTOTYPE_BIG, ""}};
 
 /* The kinds by the names that PROTOTYPE takes for them. */
 static const char *const value_parent_names[] = {[EVERY] = "ShadowRealmConstructor",
@@ -261,7 +262,8 @@ static void note_image_part(Frontend *f, ParentUse *use, uint32_t name) {
   static const char *const names[] = {[PROTOTYPE_OBJECT] = "Object",
                                       [PROTOTYPE_FUNCTION] = "Function",
                                       [PROTOTYPE_WRAPPER] = "Boolean",
-                                      [PROTOTYPE_SYMBOL] = "Symbol"};
+                                      [PROTOTYPE_SYMBOL] = "Symbol",
+                                      [PROTOTYPE_BIG] = "BigInt"};
   for (int i = 0; i < PROTOTYPE_COUNT; i++) {
     use->prototypes |= (unsigned)(name == frontend_name(f, names[i])) << i;
   }
