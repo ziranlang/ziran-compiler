@@ -5,6 +5,7 @@
 - Native loops call known methods, constructors and passed functions without the runtime and make their records in one step: a million method calls take 1 to 2 ms instead of 37, 300,000 new objects 5 instead of 27.
 - Native programs call methods of maps, sets and other objects without a list of the arguments: counting 45,000 words in a `Map` takes a third less time.
 
+- An image names the shared objects of plain values, such as `Array.prototype`, that its JavaScript or TypeScript code can ask for; small programs stay as small as before.
 - Native programs read letters and compare texts without a call, and a template text is one operation.
 - Small programs get the methods and operators they need for `new Array(…)` as a prototype, wrappers from `Object.assign`, and generators and async functions made from text.
 - A list can stand where TypeScript asks for an object with some of its methods, such as `{ map(...) }`, and functions with such parameters also take texts and numbers.
