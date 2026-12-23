@@ -2812,6 +2812,10 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_date,
                                  "javascript/date");
     }
+    if (m->needs_javascript_date && m->needs_date_locale) {
+      require_javascript_library(f, m, builtins, &m->javascript_date_locale,
+                                 "javascript/date-locale");
+    }
     if (m->needs_javascript_locale) {
       require_javascript_library(f, m, builtins, &m->javascript_locale,
                                  "javascript/locale");

@@ -526,10 +526,11 @@ struct SourceModule {
   int needs_javascript_temporal;
   int needs_javascript_intl;
   int needs_javascript_clone;
-  int asks_page, uses_page;      /* names of a page after typeof, and anywhere */
+  int asks_page;                 /* typeof with a name of the page, as window */
   int needs_javascript_encoding; /* TextEncoder or TextDecoder */
   int needs_javascript_escape;   /* escape or unescape */
   int needs_javascript_locale;   /* toLocaleString, localeCompare, normalize. */
+  int needs_date_locale;         /* toLocaleString and the like with operands */
   int needs_javascript_regexp;
   int changes_regexp;        /* Code may replace a method of RegExp objects. */
   int changes_last_index;    /* Code may give lastIndex something else than a count. */
@@ -585,6 +586,7 @@ struct SourceModule {
   SourceModule *javascript_encoding;
   SourceModule *javascript_escape;
   SourceModule *javascript_locale;
+  SourceModule *javascript_date_locale;
   SourceModule *next;
   uint32_t *line_blocks; /* Source lines at fixed byte intervals during lowering. */
 
@@ -679,7 +681,6 @@ struct Frontend {
   void *lua_skipped;  /* files that do not parse */
   unsigned lua_texts; /* loadable code given as text, for its names */
   int exclude_dom;    /* Explicit TypeScript library list without DOM. */
-  int without_page;   /* 1 for a program without a page, -1 for any other. */
   int checking;       /* Only the semantic pass can recover before lowering. */
   struct GenericExpansion *expansions;
   struct ClassIndexResolution *class_indexes;

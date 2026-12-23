@@ -678,7 +678,8 @@ int driver_uses_html(const ZxProgram *p) {
            id == ZX_BUILTIN_DYNAMIC_IMPORT)) {
         return 1;
       }
-      if (op->op == ZX_OP_NATIVE && zx_html_binding(p->strings[id].heap)) {
+      if (op->op == ZX_OP_NATIVE && zx_html_binding(p->strings[id].heap) &&
+          !zx_page_question(p, op, function->length - j)) {
         return 1;
       }
     }

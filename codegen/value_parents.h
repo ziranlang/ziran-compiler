@@ -310,6 +310,9 @@ static void note_parent_use(const Link *link, uint32_t function, ParentUse *use)
       }
       break;
     case ZX_OP_NATIVE:
+      if (zx_page_question(p, op, fn->length - pc)) {
+        break;
+      }
       use->document |= zx_html_binding(p->strings[op->args[1]].heap);
       /* fall through */
     case ZX_OP_SERVICE:

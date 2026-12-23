@@ -97,8 +97,9 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
       }
       engine |= (op == ZX_OP_BUILTIN && !browser_builtin(fn->code[j].args[1])) ||
                 (op == ZX_OP_TYPED_MEMORY && fn->code[j].args[1] == ZX_MEMORY_BYTES);
-      document |=
-          op == ZX_OP_NATIVE && zx_html_binding(p->strings[fn->code[j].args[1]].heap);
+      document |= op == ZX_OP_NATIVE &&
+                  zx_html_binding(p->strings[fn->code[j].args[1]].heap) &&
+                  !zx_page_question(p, fn->code + j, fn->length - j);
       lookup |= op == ZX_OP_BUILTIN &&
                 (fn->code[j].args[1] == ZX_BUILTIN_QUERY_SELECTOR ||
                  fn->code[j].args[1] == ZX_BUILTIN_ELEMENT_BY_ID);

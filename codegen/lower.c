@@ -3152,44 +3152,19 @@ static uint32_t property_key(Function *f, uint32_t key) {
   return TEMP(f, CALL, convert, string(f, "PropertyKey"), key);
 }
 
-static int is_suffix(const char *path, const char *end) {
-  size_t length = strlen(path), n = strlen(end);
-  return length >= n && !strcmp(path + length - n, end);
+/* The document if the program shows a page, otherwise undefined. The host knows. */
+static uint32_t shown_page(Function *f) {
+  uint32_t shown = TEMP(f, BOOLEAN, 1);
+  uint32_t document =
+      TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
+  return TEMP(f, CALL, document, shown);
 }
 
-/* Whether this is a JavaScript program that shows nothing. Libraries ask by the names
- * of the page, such as `document`, whether there is one. Code that uses them without
- * asking needs one, and a module that exports something can belong to a program with
- * a page. */
-static int without_page(Frontend *f) {
-  if (f->without_page) {
-    return f->without_page > 0;
-  }
-  const char *entry = f->entry->path;
-  int none = !f->website && (is_suffix(entry, ".js") || is_suffix(entry, ".mjs") ||
-                             is_suffix(entry, ".cjs"));
-  for (Symbol *s = f->entry->scope->symbols; s && none; s = s->next) {
-    none = !s->declaration || !(s->declaration->flags & F_EXPORT) ||
-           !strcmp(s->name, "main");
-  }
-  static const char *const views[] = {"/modules/react", "/modules/ui/", "/modules/app/",
-                                      "/modules/html/", "/react-native"};
-  for (SourceModule *m = f->modules; m && none; m = m->next) {
-    none = !is_suffix(m->path, ".tsx") && !is_suffix(m->path, ".jsx") &&
-           !is_suffix(m->path, ".zx") &&
-           (!m->uses_page || m->asks_page || strstr(m->path, "/node_modules/"));
-    for (size_t i = 0; i < sizeof views / sizeof *views; i++) {
-      none &= !strstr(m->path, views[i]);
-    }
-  }
-  f->without_page = none ? 1 : -1;
-  return none;
-}
-
-/* Whether S names a part of a page that this program doesn't have. */
-static int absent_page_name(Function *f, const Symbol *s) {
-  return frontend_javascript(f->module) && frontend_page_name(s) &&
-         without_page(f->frontend);
+/* Whether S can be missing here: a name of the page in code that asks for such names,
+ * as libraries do to learn where they run. Code that never asks needs its page. */
+static int page_question(Function *f, const Symbol *s) {
+  return f->module->asks_page && frontend_javascript(f->module) &&
+         frontend_page_name(s);
 }
 
 static uint32_t missing_name(Function *f, Node *n) {
@@ -4483,8 +4458,11 @@ static uint32_t expression_value(Function *f, Node *n) {
       uint32_t function = TEMP(f, GLOBAL_GET, library->index, getter->slot);
       return parse_json ? function : TEMP(f, CALL, function);
     }
-    if (absent_page_name(f, s)) {
-      return missing_name(f, n);
+    if (page_question(f, s)) {
+      uint32_t missing = TEMP(f, ARITH, 6, shown_page(f), undefined(f));
+      uint32_t known = EMIT(f, BRANCH, missing, 0);
+      missing_name(f, n);
+      output(f)->code[known].args[1] = output(f)->length;
     }
     if (s && s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Reflect")) {
       SourceModule *library = f->module->javascript_reflect;
@@ -5230,8 +5208,22 @@ static uint32_t expression_value(Function *f, Node *n) {
                               unresolved_name(f, n->a, 1))
                        : string(f, "undefined");
       }
-      if (absent_page_name(f, frontend_resolve(s))) {
-        return string(f, "undefined");
+      Symbol *asked = frontend_resolve(s);
+      if (page_question(f, asked)) {
+        /* An answer about the page itself needs none of its members. */
+        int page = !strcmp(asked->name, "window") || !strcmp(asked->name, "document") ||
+                   !strcmp(asked->name, "self");
+        uint32_t missing = TEMP(f, ARITH, 6, shown_page(f), undefined(f));
+        uint32_t skip = EMIT(f, BRANCH, missing, 0), out = f->registers++;
+        EMIT(f, MOVE, out, string(f, "undefined"));
+        uint32_t done = EMIT(f, JUMP, 0);
+        output(f)->code[skip].args[1] = output(f)->length;
+        uint32_t type = page ? string(f, "object")
+                             : TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME),
+                                    expression(f, n->a));
+        EMIT(f, MOVE, out, type);
+        output(f)->code[done].args[0] = output(f)->length;
+        return out;
       }
       /* Before execution a script's global names are still unresolvable. */
       if (s->lexical_ready && s->scope == f->module->scope->parent) {
@@ -6320,6 +6312,10 @@ static void install_libraries(Function *f, int realm) {
   register_clone(f, module->javascript_regexp, "RegExp", "copyRegExp");
   if (module->javascript_temporal) {
     install_library(f, module->javascript_temporal, "installTemporal");
+  }
+  if (module->javascript_date && module->javascript_date_locale) {
+    TEMP(f, CALL, library_export(f, module->javascript_date, "connectLocale"),
+         library_export(f, module->javascript_date_locale, "formatDate"));
   }
   if (module->javascript_date && module->javascript_temporal) {
     TEMP(f, CALL, library_export(f, module->javascript_date, "connectTemporal"),

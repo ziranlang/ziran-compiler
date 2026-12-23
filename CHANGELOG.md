@@ -3,7 +3,7 @@
 ## [Unreleased]
 - Python: classes have several bases with CPython's method order, `super()` in every form, `__new__`, metaclasses, descriptors and members that can change later, and can extend `dict`, `list`, `tuple`, `str`, `int`, `float`, `set` and errors. `enum` has `Flag`, `IntFlag` and `StrEnum`, and `max` and `min` take `key` and `default`.
 - `TextEncoder`, `TextDecoder`, `escape`, `unescape`, `trimLeft` and `trimRight` work, and `hasOwnProperty` and the other names that the global object inherits.
-- A JavaScript program without a page answers `typeof window` and `typeof document` with `"undefined"`, so libraries see where they run.
+- `typeof window` and `typeof document` in JavaScript tell where the program runs: `"object"` in a browser or a window, `"undefined"` in the console. A program that only asks keeps the fast web engine.
 - Lua and other library modules load once also when the SDK sits behind a link or in the program's folder; they ended with "table expected".
 - Python: comparisons give what the class returns, in-place operators use all of a class's methods, and NumPy arrays have their own types, operators, masks, slices and text.
 - Native loops that count to 2147483647 or down to -2147483648 end, although LLVM makes them endless.

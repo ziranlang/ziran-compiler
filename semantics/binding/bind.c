@@ -216,7 +216,7 @@ static unsigned object_parts(const Node *use) {
   return part ? part : OBJECT_ANY;
 }
 
-/* Whether S names a part of a page, which a program that shows nothing lacks. */
+/* Whether S names a part of a page, which a program without one lacks. */
 int frontend_page_name(const Symbol *s) {
   static const char others[] =
       " eval import performance WebAssembly Temporal atob btoa fetch Reflect "
@@ -243,9 +243,6 @@ int frontend_page_name(const Symbol *s) {
 static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
                               Node *outer) {
   Symbol *resolved = frontend_resolve(symbol);
-  if (frontend_page_name(resolved)) {
-    m->uses_page = 1;
-  }
   if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
     double constant;
     if (parent && parent->kind == N_GET && !(m->tree->flags & F_WEB_SCRIPT) &&
@@ -346,6 +343,22 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Intl")) {
     m->needs_javascript_intl = 1;
   }
+}
+
+/* Whether this call can write a date for a certain locale or with options. The Date
+ * library knows the common texts; others need the locale data. */
+static int locale_date_call(Node *n) {
+  static const char *const names[] = {"toLocaleString", "toLocaleDateString",
+                                      "toLocaleTimeString"};
+  const Node *locale = n->items;
+  for (size_t i = 0; locale && i < sizeof names / sizeof *names; i++) {
+    if (literal_member(n->a, names[i])) {
+      return locale->next || locale->kind != N_STRING ||
+             (strcmp(locale->text, "en-US") && strcmp(locale->text, "en-GB") &&
+              strcmp(locale->text, "de-DE"));
+    }
+  }
+  return 0;
 }
 
 /* Code that makes, awaits or looks at a promise without naming Promise. */
@@ -1805,6 +1818,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     m->needs_javascript_methods |= 1u << SOURCE_ARRAY_METHOD;
     f->unusual_arrays = 1;
   }
+  m->needs_date_locale |= n->kind == N_CALL && locale_date_call(n);
   switch (n->kind) {
   case N_BLOCK:
     block(f, m, frontend_scope(f, scope, n), n, 0);
@@ -1982,6 +1996,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   case N_POSTFIX:
   case N_UNARY:
     if (!strcmp(n->text, "typeof") && n->a->kind == N_NAME &&
+        !(m->tree->flags & F_WEB_SCRIPT) &&
         frontend_page_name(frontend_resolve(frontend_find(scope, n->a->text, 0)))) {
       m->asks_page = 1;
     }
