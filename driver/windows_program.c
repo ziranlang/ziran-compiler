@@ -76,12 +76,17 @@ int driver_windows_cpu(Driver *d) {
 }
 
 void driver_windows_libraries(Driver *d, int data) {
+  /* A program that draws on the CPU loads ANGLE only at its first call, which it
+     never makes unless ZIRAN_RENDERER=gpu. Its DLL is then a delayed import, which
+     driver_windows_dlls leaves out. */
+  int cpu = driver_windows_cpu(d);
   static const char *const files[] = {"windows/include/EGL/egl.h",
                                       "windows/lib/libangle.a", "av_libglesv2.dll",
                                       "windows/lib/libsqlite3.a", "sqlite3.dll"};
   size_t count = data ? 5 : 3;
   for (size_t i = 0; i < count; i++) {
-    const char *path = build_file(d, files[i]);
+    const char *path =
+        build_file(d, i == 1 && cpu ? "windows/lib/libangle_delay.a" : files[i]);
     if (!host_readable(path)) {
       missing_library(d, path);
     }
@@ -90,8 +95,9 @@ void driver_windows_libraries(Driver *d, int data) {
   driver_argument(d, build_file(d, "windows/include"));
   driver_argument(d, "-L");
   driver_argument(d, build_file(d, "windows/lib"));
-  static const char *const libraries[] = {
-      "-langle", "-lshell32", "-limm32", "-ld2d1", "-lwindowscodecs", "-lole32", NULL};
+  driver_argument(d, cpu ? "-langle_delay" : "-langle");
+  static const char *const libraries[] = {"-lshell32",       "-limm32", "-ld2d1",
+                                          "-lwindowscodecs", "-lole32", NULL};
   for (size_t i = 0; libraries[i]; i++) {
     driver_argument(d, libraries[i]);
   }
