@@ -14337,6 +14337,7 @@ static const char enum_source[] =
     "    if (base?.$integers) cls.$integers = true;\n"
     "    cls.__members__ = $mappingProxy(names);\n"
     "    cls.__iter__ = () => members.values();\n"
+    "    cls.__reversed__ = () => members.slice().reverse().values();\n"
     "    cls.__len__ = () => members.length;\n"
     "    cls.__getitem__ = (key) => $get(names, key);\n"
     "    function lookup(value) {\n"

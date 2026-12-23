@@ -3663,13 +3663,16 @@ static void module_metadata(Python *p, const char *module, const char *const *na
   }
 }
 
-/* These C adapters export _python_numeric. All other namespaces already
- * have their final representation and need no floating-point factory. */
-static int numeric_adapter(const char *file) {
+/* The helper that adapts a C library to Python: some take the class of Python's floats,
+ * itertools takes Python's `+`. All others already have their final form (NULL). */
+static const char *library_adapter(const char *file) {
   return !strcmp(file, "python-datetime/datetime.c") ||
-         !strcmp(file, "python-itertools/operator.c") ||
-         !strcmp(file, "python-statistics/statistics.c") ||
-         !strcmp(file, "python-struct/struct.c");
+                 !strcmp(file, "python-itertools/operator.c") ||
+                 !strcmp(file, "python-statistics/statistics.c") ||
+                 !strcmp(file, "python-struct/struct.c")
+             ? "$numericModule"
+         : !strcmp(file, "python-itertools/itertools.c") ? "$plusModule"
+                                                         : NULL;
 }
 
 /* Keep a single Python namespace per linked C library. All import forms
@@ -3691,10 +3694,9 @@ static void link_library(Python *p, const char *module, const char *file,
   b->next = p->libraries;
   p->libraries = b;
   emit(p->imports, "import * as $c_%s from '%s/modules/%s';\n", module, root, file);
-  emit(p->imports,
-       numeric_adapter(file) ? "const $lib_%s={...$numericModule($c_%s)"
-                             : "const $lib_%s={...$c_%s",
-       module, module);
+  const char *adapter = library_adapter(file);
+  emit(p->imports, "const $lib_%s={...%s($c_%s)", module, adapter ? adapter : "",
+       module);
   if (!strcmp(module, "hashlib") || !strcmp(module, "hmac")) {
     emit(p->imports, ",new:$c_%s.create", module);
   }
@@ -3834,12 +3836,11 @@ static void import_module(Python *p, Tree *n, unsigned id) {
           source_error(p->source, n->offset,
                        "Python stdlib import requires ZIRAN_ROOT: %s", module);
         }
-        int numeric = numeric_adapter(stdlib);
+        const char *adapter = library_adapter(stdlib);
         emit(p->imports, "import * as $module%u%s from '%s/modules/%s';\n", id,
-             numeric ? "_native" : "", root, stdlib);
-        if (numeric) {
-          emit(p->imports, "const $module%u=$numericModule($module%u_native);\n", id,
-               id);
+             adapter ? "_native" : "", root, stdlib);
+        if (adapter) {
+          emit(p->imports, "const $module%u=%s($module%u_native);\n", id, adapter, id);
         }
         const char *dot = !from && !asname ? strchr(module, '.') : NULL;
         if (dot) {
@@ -4270,8 +4271,9 @@ static void prelude_references(Python *p, Prelude *links, const Node *nodes,
         if (opaque_native(name)) {
           links->events |= EVENT_ALL;
         }
-        if (numeric_adapter(python_dependencies[d].file)) {
-          require_intrinsics(p, links, "$numericModule");
+        const char *adapter = library_adapter(python_dependencies[d].file);
+        if (adapter) {
+          require_intrinsics(p, links, adapter);
         }
         break;
       }
@@ -4492,13 +4494,14 @@ static size_t link_intrinsics(Python *p, size_t entry_start) {
     if (!strcmp(ref, "$errors")) {
       emit(p, "import {registry as %s} from '%s/modules/%s';\n", ref, root,
            python_dependencies[d].file);
-    } else if (!numeric_adapter(python_dependencies[d].file)) {
+    } else if (!library_adapter(python_dependencies[d].file)) {
       emit(p, "import * as %s from '%s/modules/%s';\n", ref, root,
            python_dependencies[d].file);
     } else {
       emit(p, "import * as %s_native from '%s/modules/%s';\n", ref, root,
            python_dependencies[d].file);
-      emit(p, "const %s=$numericModule(%s_native);\n", ref, ref);
+      emit(p, "const %s=%s(%s_native);\n", ref,
+           library_adapter(python_dependencies[d].file), ref);
     }
   }
   for (size_t i = 0; i < sizeof intrinsics / sizeof *intrinsics; i++) {
