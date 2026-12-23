@@ -146,26 +146,30 @@ static const char is_class_source[] =
  * so reading one of theirs still gives undefined. */
 static const char no_attribute_source[] =
     "function $noAttribute(x, name) {\n"
-    "  const own = $isClass(x) ? \"type "
-    "object '\" + "
-    "x.__name__ + \"'\" :\n"
+    "  const own = $isClass(x) ? \"type object '\" + x.__name__ + \"'\" :\n"
     "    x != null && typeof x === 'object' && typeof x.__name__ === 'string' &&\n"
     "      (!x.$type || x.$type === $weak($moduleType)) ?\n"
-    "      \"module '\" + x.__name__ + \"'\" : \"'\" + $typeName(x) + \"' "
-    "object\";\n"
+    "      \"module '\" + x.__name__ + \"'\" : \"'\" + (x?.__func__ !== undefined ? "
+    "'function' : $typeName(x)) + \"' object\";\n"
     "  return $errors.types.AttributeError(own + \" has no attribute '\" + name + "
     "\"'\");\n"
     "}\n";
 
 static const char missing_attribute_source[] =
     "function $missingAttribute(x, name) {\n"
-    "  const special = $when('special', $specialAttribute)?.(x, name) ?? "
-    "$when('metaclass', $metaMember)?.(x, name);\n"
+    "  // A method has the attributes of its function.\n"
+    "  if (typeof x === 'function' && x.__func__?.[name] !== undefined) return "
+    "x.__func__[name];\n"
+    "  const operator = $when('operator', $valueOperator)?.(x, name);\n"
+    "  if (operator !== undefined) return operator;\n"
+    "  const inherited = $when('metaclass', $metaMember)?.(x, name);\n"
+    "  if (inherited !== undefined) return inherited;\n"
+    "  const special = $when('special', $specialAttribute)?.(x, name);\n"
     "  if (special !== undefined) return special;\n"
     "  if (x != null && (typeof x !== 'function' || x.$instance) && typeof "
     "x.__getattr__ === 'function') return x.__getattr__(name);\n"
-    "  if (x != null && (typeof x === 'function' ? !x.$pythonFunction && "
-    "!x.$function && !x.__name__ && x !== $weak($len) && x !== $weak($print) :\n"
+    "  if (x != null && (typeof x === 'function' ? !x.$pythonFunction && !x.$function "
+    "&& !x.__name__ && x !== $weak($len) && x !== $weak($print) :\n"
     "      typeof x === 'object' && !x.$type && !$builtinKind(x) &&\n"
     "        typeof x.__name__ !== 'string')) return undefined;\n"
     "  throw $noAttribute(x, name);\n"
@@ -173,7 +177,7 @@ static const char missing_attribute_source[] =
 
 static const char missing_method_source[] =
     "function $missingMethod(x, name) {\n"
-    "  const method = x == null ? undefined : $missingAttribute(x, name);\n"
+    "  const method = x === undefined ? undefined : $missingAttribute(x, name);\n"
     "  if (method === undefined) throw $noAttribute(x, name);\n"
     "  return method;\n"
     "}\n";

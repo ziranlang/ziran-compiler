@@ -91,7 +91,7 @@ typedef struct Python {
      whether the program reads what Python works out for an object: its class, its
      fields or its text. */
   size_t class_id;
-  int names_special, names_member, names_getattribute, names_enums;
+  int names_special, names_member, names_getattribute, names_enums, names_operators;
   /* The program asks for the names of functions. OUTER_NAME precedes those made here.
    */
   int uses_names;
@@ -795,8 +795,10 @@ static const char *const *library_exports(const char *module) {
                                              "no_type_check_decorator",
                                              NULL};
   static const char *const types_names[] = {
-      "SimpleNamespace", "MappingProxyType", "GenericAlias",       "UnionType",
-      "NoneType",        "EllipsisType",     "NotImplementedType", NULL};
+      "SimpleNamespace", "MappingProxyType", "GenericAlias",        "UnionType",
+      "NoneType",        "EllipsisType",     "NotImplementedType",  "FunctionType",
+      "LambdaType",      "MethodType",       "BuiltinFunctionType", "BuiltinMethodType",
+      "GeneratorType",   "ModuleType",       "new_class",           NULL};
   static const char *const dataclasses_names[] = {
       "dataclass",    "field",   "Field",          "FrozenInstanceError",
       "InitVar",      "KW_ONLY", "MISSING",        "fields",
@@ -1460,7 +1462,8 @@ static void collect(Python *p, Tree *n) {
 
 /* operator and sys are made of single members. */
 static int by_member(const char *module) {
-  return listed(" operator _operator sys collections _collections typing ", module);
+  return listed(" operator _operator sys collections _collections typing types ",
+                module);
 }
 
 static const char *stdlib_module(const char *module);
@@ -1536,6 +1539,18 @@ static int only_annotates(Python *p, Tree *n, const char *module, const char *na
          !listed(p->read->buffer, name);
 }
 
+/* The methods behind the operators and functions of the built-in types. */
+#define OPERATOR_METHODS                                                               \
+  " __len__ __iter__ __next__ __reversed__ __contains__ __getitem__ __setitem__ "      \
+  "__delitem__ "                                                                       \
+  "__hash__ __str__ __repr__ __format__ __bool__ __int__ __index__ __trunc__ "         \
+  "__float__ __abs__ __neg__ __pos__ __invert__ __round__ __divmod__ __rdivmod__ "     \
+  "__eq__ __ne__ __lt__ __le__ __gt__ __ge__ __add__ __sub__ __mul__ __truediv__ "     \
+  "__floordiv__ __mod__ __pow__ __lshift__ __rshift__ __and__ __or__ __xor__ "         \
+  "__radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rpow__ "           \
+  "__rlshift__ __rrshift__ __rand__ __ror__ __rxor__ __iadd__ __imul__ __iand__ "      \
+  "__ior__ __ixor__ __isub__ "
+
 static void collect_members(Python *p, Tree *n) {
   if (is(n, "Attribute")) {
     emit(p->members, "%s ", text(n, "attr"));
@@ -1584,7 +1599,8 @@ static void collect_globals(Python *p, Tree *n) {
   if (is(n, "Attribute") && !strcmp(text(n, "attr"), "__annotations__")) {
     p->uses_annotations = 1;
   }
-  if (is(n, "Attribute") && listed(" __name__ __qualname__ ", text(n, "attr"))) {
+  if (is(n, "Attribute") &&
+      listed(" __name__ __qualname__ __module__ ", text(n, "attr"))) {
     p->uses_names = 1;
   }
   const char *read = is(n, "Attribute") ? text(n, "attr") : "";
@@ -1597,9 +1613,18 @@ static void collect_globals(Python *p, Tree *n) {
     read = quoted_name;
   }
   if (*read && !strchr(read, ' ')) {
-    p->names_special |= listed(" __class__ __dict__ __doc__ __mro__ mro __bases__ "
-                               "__type_params__ __annotations__ ",
-                               read);
+    p->uses_percent |= !strcmp(read, "__mod__") || !strcmp(read, "__rmod__");
+    p->names_operators |=
+        listed(OPERATOR_METHODS, read) &&
+        !(is(field(n, "value"), "Call") &&
+          is(field(field(n, "value"), "func"), "Name") &&
+          !strcmp(text(field(field(n, "value"), "func"), "id"), "super"));
+    p->names_special |= listed(
+        " __name__ __qualname__ __class__ __dict__ __doc__ __mro__ mro __bases__ "
+        "__cause__ __context__ __suppress_context__ "
+        "__module__ __traceback__ add_note with_traceback "
+        "__type_params__ __annotations__ ",
+        read);
     p->names_member |= listed(" __repr__ __str__ __eq__ __ne__ __hash__ __setattr__ "
                               "__delattr__ __getattribute__ __format__ __init__ "
                               "__subclasshook__ __init_subclass__ ",
@@ -1623,7 +1648,8 @@ static void collect_globals(Python *p, Tree *n) {
   }
   if (is(n, "Constant") && is(field(n, "value"), "str") &&
       (!strcmp(field(n, "value")->text, "\"__name__\"") ||
-       !strcmp(field(n, "value")->text, "\"__qualname__\""))) {
+       !strcmp(field(n, "value")->text, "\"__qualname__\"") ||
+       !strcmp(field(n, "value")->text, "\"__module__\""))) {
     p->uses_names = 1;
   }
   if (is(n, "Import") || is(n, "ImportFrom")) {
@@ -2194,6 +2220,7 @@ static const PyConsumer consumers[] = {
 };
 
 static void comp(Python *, Tree *, const PyConsumer *);
+static void assign(Python *p, Tree *t, unsigned id);
 
 /* Optimized Python function scopes expose a fresh, insertion-ordered
  * snapshot on every call. Unassigned slots are not part of the mapping. */
@@ -2248,12 +2275,12 @@ static const char *method_helper(const char *name) {
                                               : "$method";
 }
 
-static const char *method_receivers(const char *name);
+static const char *method_receivers(Python *p, const char *name);
 
 /* dict.get(d, k) and the like go through the methods of the value itself. */
 static int type_method_known(Python *p, Tree *n) {
   char names[96];
-  const char *types = method_receivers(text(n, "attr"));
+  const char *types = method_receivers(p, text(n, "attr"));
   snprintf(names, sizeof names, " %s ", types ? types : "");
   return name_bound(p, text(field(n, "value"), "id")) ||
          listed(names, text(field(n, "value"), "id"));
@@ -2282,7 +2309,7 @@ static int type_method(Python *p, Tree *n) {
     type = "set";
   }
   char names[96];
-  const char *types = method_receivers(name);
+  const char *types = method_receivers(p, name);
   snprintf(names, sizeof names, " %s ", types ? types : "");
   if (!strcmp(type, "dict") || !listed(names, type)) {
     return 0;
@@ -2609,9 +2636,21 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
       }
       emit(p, ")){");
     }
-    emit(p, shared ? "" : "let ");
-    target(p, field(g, "target"));
-    emit(p, "=$tmp%u;", id);
+    Tree *to = field(g, "target");
+    if (is(to, "Name")) {
+      emit(p, shared ? "" : "let ");
+      target(p, to);
+      emit(p, "=$tmp%u;", id);
+    } else {
+      ScopePy own = {0};
+      p->scope = &own;
+      collect(p, to);
+      p->scope = &local;
+      for (Binding *b = shared ? NULL : own.bindings; b; b = b->next) {
+        emit(p, "let $v_%s;", b->name);
+      }
+      assign(p, to, id);
+    }
     collect(p, field(g, "target"));
     for (Tree *test = field(g, "ifs"); test; test = more(test)) {
       emit(p, "if(!$bool(");
@@ -2651,7 +2690,7 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
 
 /* Direct attribute calls already dispatch through $method. Only link the
  * receiver binding code for a method that is read as a value. */
-static const char *method_receivers(const char *name) {
+static const char *method_receivers(Python *p, const char *name) {
   static const struct {
     const char *type, *names;
   } builtins[] = {{"list", PY_LIST_METHODS},
@@ -2665,15 +2704,14 @@ static const char *method_receivers(const char *name) {
                   {"int", PY_INT_METHODS},
                   {"float", PY_FLOAT_METHODS}};
 
-  static char types[80];
-  types[0] = '\0';
+  char types[80] = "";
   for (size_t i = 0; i < sizeof builtins / sizeof *builtins; i++) {
     if (listed(builtins[i].names, name)) {
       snprintf(types + strlen(types), sizeof types - strlen(types), "%s%s",
                *types ? " " : "", builtins[i].type);
     }
   }
-  return *types ? types : NULL;
+  return *types ? source_text(p->arena, types, strlen(types)) : NULL;
 }
 
 /* CPython keeps float literals in the code object's constant table. Preserve
@@ -2848,7 +2886,7 @@ static void expr(Python *p, Tree *n) {
   } else if (is(n, "Attribute")) {
     /* A saved C callback can reach this scope through a parameter, even when
        the calling module is the only one that imports its provider. */
-    const char *attr = text(n, "attr"), *types = method_receivers(attr);
+    const char *attr = text(n, "attr"), *types = method_receivers(p, attr);
     if (super_call(p, value, "$superGet")) {
       emit(p, ",'%s')", attr);
     } else if (is(value, "Name") &&
@@ -3250,10 +3288,43 @@ static Tree *documentation(Python *p, Tree *n) {
              : NULL;
 }
 
+/* The next line break in a quoted text, or NULL. */
+static const char *line_end(const char *at) {
+  while (*at && strncmp(at, "\\n", 2)) {
+    at += *at == '\\' ? 2 : 1;
+  }
+  return *at ? at : NULL;
+}
+
+/* CPython takes the indentation that the later lines share out of a text. */
+static void documentation_text(Python *p, Tree *n) {
+  Tree *value = documentation(p, n);
+  if (!value) {
+    emit(p, "null");
+    return;
+  }
+  const char *text = field(value, "value")->text;
+  size_t margin = SIZE_MAX;
+  for (const char *at = line_end(text); at; at = line_end(at)) {
+    size_t spaces = strspn(at += 2, " ");
+    if (strncmp(at + spaces, "\\n", 2) && at[spaces] != '"' && spaces < margin) {
+      margin = spaces;
+    }
+  }
+  emit(p, "\"");
+  const char *at = text + 1 + strspn(text + 1, " ");
+  for (const char *end; (end = line_end(at));) {
+    emit(p, "%.*s", (int)(end + 2 - at), at);
+    size_t spaces = strspn(end + 2, " ");
+    at = end + 2 + (spaces < margin ? spaces : margin);
+  }
+  emit(p, "%s", at);
+}
+
 static void function_text(Python *p, Tree *n) {
   if (documentation(p, n)) {
     emit(p, "$fn.__doc__=");
-    expr(p, documentation(p, n));
+    documentation_text(p, n);
     emit(p, ";");
   }
 }
@@ -3285,7 +3356,8 @@ static void define(Python *p, Tree *n, int method) {
   if (p->uses_names) {
     emit(p, "(($fn)=>{$fn.$pythonFunction=true;");
     function_text(p, n);
-    emit(p, "return $named($fn,'%s','%s');})(", own_name, qualified(p, own_name, ""));
+    emit(p, "return $named($fn,'%s','%s'", own_name, qualified(p, own_name, ""));
+    emit(p, *p->module->name ? ",'%s');})(" : ");})(", p->module->name);
   } else {
     emit(p, "(($fn)=>{$fn.$pythonFunction=true;");
     function_text(p, n);
@@ -3416,11 +3488,15 @@ static void assign(Python *p, Tree *t, unsigned id) {
          p->plain_view ? "const $unpack%u=$tmp%u;"
                        : "const $unpack%u=$unpack($tmp%u,%d,%d);",
          unpack, id, index, star);
+    /* All values are taken before the first one is stored. */
+    unsigned first = p->serial + 1;
+    p->serial += (unsigned)index;
     index = 0;
     for (Tree *a = items; a; a = more(a), index++) {
-      unsigned part = ++p->serial;
-      emit(p, "const $tmp%u=$unpack%u[%d];", part, unpack, index);
-      assign(p, is(a, "Starred") ? field(a, "value") : a, part);
+      emit(p, "const $tmp%u=$unpack%u[%d];", first + (unsigned)index, unpack, index);
+    }
+    for (Tree *a = items; a; a = more(a)) {
+      assign(p, is(a, "Starred") ? field(a, "value") : a, first++);
     }
   } else if (is(t, "Subscript")) {
     Tree *index = field(t, "slice");
@@ -3627,7 +3703,7 @@ static void class_def(Python *p, Tree *n, const char *variable) {
   }
   if (p->names_special) {
     emit(p, "%s__doc__=", members_name);
-    expr(p, documentation(p, n));
+    documentation_text(p, n);
     emit(p, ";");
   }
   if (p->uses_annotations || annotated_members(body)) {
@@ -3905,7 +3981,6 @@ static const char *stdlib_module(const char *module) {
       {"colorsys", "python-colorsys/colorsys.c"},
       {"fnmatch", "python-pathlib/fnmatch.c"},
       {"shlex", "python-shlex/shlex.c"},
-      {"difflib", "python-difflib/difflib.c"},
       {"_string", "python-string/formatter.c"},
       {"_json", "python/json_strings.c"},
       {"textwrap", "python-string/textwrap.c"},
@@ -4170,7 +4245,7 @@ static void link_members(Python *p, const char *module, const char *const *names
   b->next = p->libraries;
   p->libraries = b;
   int is_sys = !strcmp(module, "sys"), is_collections = strstr(module, "coll") != NULL;
-  int is_typing = !strcmp(module, "typing");
+  int is_typing = !strcmp(module, "typing"), is_types = !strcmp(module, "types");
   emit(p->imports, "const $lib_%s={", module);
   for (size_t i = 0; names[i]; i++) {
     char special[32];
@@ -4189,10 +4264,11 @@ static void link_members(Python *p, const char *module, const char *const *names
            is_sys           ? "%s:$sys_%s(),"
            : is_collections ? "get %s(){return $collections_%s;},"
            : is_typing      ? "get %s(){return $typing_%s;},"
+           : is_types       ? "get %s(){return $types_%s;},"
                             : "%s:$operator_%s,",
            names[i], names[i]);
     }
-    if (!is_sys && !is_collections && !is_typing &&
+    if (!is_sys && !is_collections && !is_typing && !is_types &&
         (p->all_members || listed(p->members->buffer, special))) {
       emit(p->imports, "%s:$operator_%s,", special, names[i]);
     }
@@ -4257,7 +4333,7 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     if (!strcmp(module, "dataclasses")) {
       link_library(p, "keyword", stdlib_module("keyword"), library_exports("keyword"));
     }
-    if (exports && by_member(module)) {
+    if (exports && by_member(module) && !(p->plain_view && !strcmp(module, "types"))) {
       link_members(p, module, exports);
     }
     const char *library = exports ? stdlib_module(module) : NULL;
@@ -4630,9 +4706,9 @@ static const struct {
  * program can reach, an exception whose text is not a plain string, a
  * SimpleNamespace made from a mapping, or a read of the named method. */
 static const char *const link_events[] = {
-    "Map",      "raise",       "positional", "__dict__", "__repr__",
-    "__eq__",   "__delattr__", "special",    "member",   "__getattribute__",
-    "extended", "metaclass",   "IntEnum",    "StrEnum",  "Flag"};
+    "Map",         "raise",   "positional", "__dict__",         "__repr__", "__eq__",
+    "__delattr__", "special", "member",     "__getattribute__", "extended", "metaclass",
+    "IntEnum",     "StrEnum", "Flag",       "operator"};
 
 enum {
   EVENT_MAP = 1,
@@ -4649,7 +4725,8 @@ enum {
   EVENT_METACLASS = 1 << 11,
   EVENT_INT_ENUM = 1 << 12,
   EVENT_STR_ENUM = 1 << 13,
-  EVENT_FLAG = 1 << 14
+  EVENT_FLAG = 1 << 14,
+  EVENT_OPERATOR = 1 << 15
 };
 
 static unsigned link_event(const char *name) {
@@ -4924,6 +5001,7 @@ static void close_links(Python *p, Prelude *links, const char *body,
   links->events |= p->names_member ? EVENT_MEMBER : 0;
   links->events |= p->names_getattribute ? EVENT_GETATTRIBUTE : 0;
   links->events |= p->names_enums * EVENT_INT_ENUM;
+  links->events |= p->names_operators ? EVENT_OPERATOR : 0;
   if (namespace_positional(p, body)) {
     links->events |= EVENT_POSITIONAL;
   }

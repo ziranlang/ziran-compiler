@@ -308,6 +308,7 @@ static const char type_method_source[] =
     "    return invoke(args[0], name, ...args.slice(1));\n"
     "  };\n"
     "  method.__name__ = name;\n"
+    "  method.$function = true;\n"
     "  return method;\n"
     "}\n";
 

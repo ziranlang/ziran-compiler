@@ -1,6 +1,6 @@
 /* The modules of a Python program at run time. */
 {"$moduleType", "function $moduleType(name) {\n"
-                "  return $makeModule(name, {});\n"
+                "  return $weak($makeModule)(name, {});\n"
                 "}\n"
                 "$moduleType.__name__ = 'module';\n"},
     {"$makeModule",
@@ -257,3 +257,110 @@
                      "  }\n"
                      "  return known;\n"
                      "}\n"},
+    {"$types_MappingProxyType", "const $types_MappingProxyType = $mappingProxy;\n"},
+    {"$types_GenericAlias", "const $types_GenericAlias = $genericAlias;\n"},
+    {"$types_UnionType", "const $types_UnionType = $unionType;\n"},
+    {"$types_NoneType", "const $types_NoneType = $pythonType(null);\n"},
+    {"$types_EllipsisType", "const $types_EllipsisType = $Ellipsis.$type;\n"},
+    {"$types_NotImplementedType",
+     "const $types_NotImplementedType = $NotImplemented.$type;\n"},
+    {"$types_FunctionType", "const $types_FunctionType = $functionType;\n"},
+    {"$types_LambdaType", "const $types_LambdaType = $functionType;\n"},
+    {"$types_MethodType", "const $types_MethodType = $methodType;\n"},
+    {"$types_BuiltinFunctionType",
+     "const $types_BuiltinFunctionType = $builtinFunctionType;\n"},
+    {"$types_BuiltinMethodType",
+     "const $types_BuiltinMethodType = $builtinFunctionType;\n"},
+    {"$types_GeneratorType",
+     "const $types_GeneratorType = $generatorTypes.generator;\n"},
+    {"$types_ModuleType", "const $types_ModuleType = ($makeModule, $moduleType);\n"},
+    {"$types_new_class",
+     "function $types_new_class(...args) {\n"
+     "  const [name, bases, keywords, body] = $bind(args, ['name', 'bases', 'kwds', "
+     "'exec_body'], 0, 4,\n"
+     "    [undefined, $tuple([]), null, null], false, false);\n"
+     "  const space = new Map();\n"
+     "  if (body !== null) body(space);\n"
+     "  const members = { __module__: 'types' };\n"
+     "  for (const pair of space) members[pair[0]] = pair[1];\n"
+     "  return $makeClass(name, Array.from($iter(bases)), members,\n"
+     "    keywords === null ? undefined : $object(keywords), $mergeBases);\n"
+     "}\n"},
+    {"$valueOperator",
+     "// The operator methods of the built-in types: (5).__add__, {}.__contains__ or "
+     "str.__len__.\n"
+     "function $valueOperator(x, name) {\n"
+     "  if (typeof x === 'function') {\n"
+     "    if (!$typeNames[x.__name__] || x.$members !== undefined || "
+     "!$hasOperator(x.__name__, name)) return undefined;\n"
+     "    const method = (self, ...args) => $valueOperator(self, name)(...args);\n"
+     "    method.__name__ = name;\n"
+     "    method.$function = true;\n"
+     "    return method;\n"
+     "  }\n"
+     "  if (typeof x?.next === 'function' && !x.$type && (name === '__next__' || name "
+     "=== '__iter__'))\n"
+     "    return () => name === '__iter__' ? x : $next(x);\n"
+     "  let kind = $typeName(x);\n"
+     "  if (kind === 'bool') kind = 'int';\n"
+     "  if (x?.$type?.$members !== undefined || !$hasOperator(kind, name)) return "
+     "undefined;\n"
+     "  const word = name.slice(2, -2), number = kind === 'int' || kind === 'float';\n"
+     "  // What the type itself can work with: anything else is left to the other "
+     "value.\n"
+     "  const fits = (y) => {\n"
+     "    const other = $typeName(y);\n"
+     "    return other === kind || (number && (other === 'bool' || other === 'int')) "
+     "|| (kind.endsWith('set') && other.endsWith('set'));\n"
+     "  };\n"
+     "  const strict = number || kind.endsWith('set') || kind === 'dict';\n"
+     "  const compare = { eq: '==', ne: '!=', lt: '<', le: '<=', gt: '>', ge: '>=' "
+     "}[word];\n"
+     "  const symbols = { add: '+', sub: '-', mul: '*', truediv: '/', floordiv: '//', "
+     "mod: '%', pow: '**', lshift: '<<',\n"
+     "    rshift: '>>', and: '&', or: '|', xor: '^' };\n"
+     "  const plain = {\n"
+     "    len: () => $len(x), iter: () => $iterator(x), reversed: () => $reversed(x), "
+     "contains: (y) => $compare('in', y, x),\n"
+     "    getitem: (key) => $get(x, key), setitem: (key, value) => { $put(x, key, "
+     "value); return null; },\n"
+     "    delitem: (key) => { $remove(x, key); return null; }, hash: () => $hash(x), "
+     "str: () => $str(x), repr: () => $repr(x),\n"
+     "    format: (text) => $format(x, text), bool: () => $bool(x), int: () => "
+     "$int(x), index: () => $int(x), trunc: () => $int(x),\n"
+     "    float: () => $float(x), abs: () => $abs(x), neg: () => $numberUnary('-', x), "
+     "pos: () => $numberUnary('+', x),\n"
+     "    invert: () => $numberUnary('~', x), round: (...digits) => $round(x, "
+     "...digits),\n"
+     "    divmod: (y) => fits(y) ? $divmod(x, y) : $NotImplemented, rdivmod: (y) => "
+     "fits(y) ? $divmod(y, x) : $NotImplemented\n"
+     "  };\n"
+     "  let run;\n"
+     "  if (compare !== undefined) run = (y) => fits(y) ? $compare(compare, x, y) : "
+     "$NotImplemented;\n"
+     "  else if (Object.hasOwn(plain, word)) run = plain[word];\n"
+     "  else if (symbols[word] !== undefined) run = (y) => strict && !fits(y) ? "
+     "$NotImplemented : $binary(symbols[word], x, y);\n"
+     "  else if (word[0] === 'r' && symbols[word.slice(1)] !== undefined)\n"
+     "    run = (y) => strict && !fits(y) ? $NotImplemented : "
+     "$binary(symbols[word.slice(1)], y, x);\n"
+     "  else if (word[0] === 'i' && symbols[word.slice(1)] !== undefined) run = (y) => "
+     "$inplace(symbols[word.slice(1)], x, y);\n"
+     "  else return undefined;\n"
+     "  const method = (...args) => run(...args);\n"
+     "  method.__self__ = x;\n"
+     "  method.__name__ = name;\n"
+     "  method.$function = true;\n"
+     "  return method;\n"
+     "}\n"},
+    {"$hasOperator",
+     "function $hasOperator(kind, name) {\n"
+     "  return name.startsWith('__') && (['__eq__', '__ne__', '__hash__', '__str__', "
+     "'__repr__', '__format__'].includes(name) ||\n"
+     "    ['__lt__', '__le__', '__gt__', '__ge__'].includes(name) && kind !== 'dict' "
+     "&& kind !== 'range' && kind !== 'NoneType' ||\n"
+     "    ($typeNames[kind] ?? '').split(' ').includes(name) || kind === 'NoneType' && "
+     "name === '__bool__') &&\n"
+     "    !(name === '__hash__' && ['list', 'dict', 'set', "
+     "'bytearray'].includes(kind));\n"
+     "}\n"},

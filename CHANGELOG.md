@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python programs can use `unittest`, `traceback` and all of `difflib`, and read operator methods such as `{1}.__contains__` from built-in values.
 - `list = undefined`, `list = null` and the end of a block free a big list at once, not when the function returns. Inside a loop its next turn does.
 - `escape` and `unescape` work in a page's scripts.
 - Python: the warnings module, len(), isinstance() and the other operators of a class with a metaclass, sys.argv, sys.modules and sys.version.

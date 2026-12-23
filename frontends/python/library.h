@@ -588,6 +588,8 @@ static const char collections_abc_source[] =
     "  }\n"
     "  protocols.get(Callable).add($pythonType);\n"
     "  protocols.get(Callable).add($functionType);\n"
+    "  protocols.get(Callable).add($methodType);\n"
+    "  protocols.get(Callable).add($builtinFunctionType);\n"
     "  protocols.get(IteratorABC).add($generatorTypes.iterator);\n"
     "  protocols.get(Generator).add($generatorTypes.generator);\n"
     "  if ($weak($collections_deque) !== undefined)\n"
@@ -13716,6 +13718,7 @@ static const char contextlib_source[] =
     "      return decorate;\n"
     "    }\n"
     "    create.__name__ = fn.__name__;\n"
+    "    create.$function = true;\n"
     "    create.__wrapped__ = fn;\n"
     "    return create;\n"
     "  }\n"
@@ -13761,6 +13764,7 @@ static const char contextlib_source[] =
     "      return decorate;\n"
     "    }\n"
     "    create.__name__ = fn.__name__;\n"
+    "    create.$function = true;\n"
     "    create.__wrapped__ = fn;\n"
     "    return create;\n"
     "  }\n"
@@ -14731,18 +14735,6 @@ static const char types_namespace_source[] =
     "  SimpleNamespace.__module__ = 'types';\n"
     "  return SimpleNamespace;\n"
     "})();\n";
-
-static const char types_source[] = "const $lib_types = (() => {\n"
-                                   "  return {\n"
-                                   "    SimpleNamespace: $types_SimpleNamespace,\n"
-                                   "    MappingProxyType: $mappingProxy,\n"
-                                   "    GenericAlias: $genericAlias,\n"
-                                   "    UnionType: $unionType,\n"
-                                   "    NoneType: $pythonType(null),\n"
-                                   "    EllipsisType: $Ellipsis.$type,\n"
-                                   "    NotImplementedType: $NotImplemented.$type\n"
-                                   "  };\n"
-                                   "})();\n";
 
 /* Type parameters and aliases share runtime identities across both imports. */
 static const char core_source[] =

@@ -818,7 +818,8 @@ static const struct {
      "$repr(x[k]));\n"
      "    return \"{\" + items.join(\", \") + \"}\";\n"
      "  }\n"
-     "  return typeof x === 'object' || x?.$valued ? $defaultText(x) : String(x);\n"
+     "  return typeof x === 'object' || x?.$valued ? $defaultText(x) :\n"
+     "    typeof x === 'function' ? $functionText(x) : String(x);\n"
      "}\n"
      "$str.__name__='str';\n"},
     {"$repr",
@@ -1836,6 +1837,7 @@ static const struct {
      "  const bound = (...args) => invoke(x, name, ...args);\n"
      "  bound.__self__ = x;\n"
      "  bound.__name__ = name;\n"
+     "  bound.$function = true;\n"
      "  return bound;\n"
      "}\n"},
     {"$hexBytes",
@@ -2301,14 +2303,14 @@ static const struct {
      "  if (!items.length) throw $ValueError('min() iterable argument is empty');\n"
      "  return items.reduce((a, b) => ($compare('<', b, a) ? b : a));\n"
      "}\n"
-     "$min.__name__ = 'min';\n"},
+     "$min.__name__ = 'min'; $min.$function = true;\n"},
     {"$max",
      "function $max(...args) {\n"
      "  const items = args.length === 1 ? $list(args[0]) : args;\n"
      "  if (!items.length) throw $ValueError('max() iterable argument is empty');\n"
      "  return items.reduce((a, b) => ($compare('>', b, a) ? b : a));\n"
      "}\n"
-     "$max.__name__ = 'max';\n"},
+     "$max.__name__ = 'max'; $max.$function = true;\n"},
     {"$extreme",
      "// max() and min() with key or default.\n"
      "function $extreme(name, ...args) {\n"
@@ -2659,14 +2661,19 @@ static const struct {
      "  if (fn.__annotations__) bound.__annotations__ = fn.__annotations__;\n"
      "  if (fn.__type_params__) bound.__type_params__ = fn.__type_params__;\n"
      "  if (fn.__isabstractmethod__) bound.__isabstractmethod__ = true;\n"
-     "  if (fn.$function) $named(bound, fn.__name__, fn.__qualname__);\n"
+     "  if (fn.$function) $named(bound, fn.__name__, fn.__qualname__, fn.__module__);\n"
+     "  if ($weak($functionKind)) {\n"
+     "    bound.__self__ = receiver;\n"
+     "    bound.__func__ = fn;\n"
+     "  }\n"
      "  return bound;\n"
      "}\n"},
     /* Classes have a __name__ too, so functions with one are marked. */
-    {"$named", "function $named(fn, name, qualified) {\n"
+    {"$named", "function $named(fn, name, qualified, module) {\n"
                "  fn.$function = true;\n"
                "  fn.__name__ = name;\n"
                "  fn.__qualname__ = qualified;\n"
+               "  if (module !== undefined) fn.__module__ = module;\n"
                "  return fn;\n"
                "}\n"},
     {"$writeAttr", "function $writeAttr(x, key, v) {\n"
@@ -2808,7 +2815,8 @@ static const struct {
      "    }\n"
      "    if (v.$type) return v.$type.__name__;\n"
      "  }\n"
-     "  if (typeof v === 'function') return $isClass(v) ? 'type' : 'function';\n"
+     "  if (typeof v === 'function') return $isClass(v) ? 'type' : "
+     "$functionKind(v).__name__;\n"
      "  if (v?.kind && $errors.types[v.kind]) return $errors.types[v.kind].__name__;\n"
      "  if (Array.isArray(v)) return v.$tuple ? 'tuple' : 'list';\n"
      "  if (v instanceof Uint8Array) return 'bytes';\n"
@@ -2831,7 +2839,7 @@ static const struct {
      "$generatorTypes.markIterator(v,v.$iteratorName) : v);\n"
      "  if (v != null && v.$type) return v.$type;\n"
      "  if (typeof v === \"function\") return $isClass(v) ? $pythonType : "
-     "$functionType;\n"
+     "$functionKind(v);\n"
      "  if (v != null && v.kind && $errors.types[v.kind]) return "
      "$errors.types[v.kind];\n"
      "  if (Array.isArray(v)) return v.$tuple ? $tuple : $list;\n"
@@ -2845,13 +2853,56 @@ static const struct {
      "  if (typeof v === \"number\") return $float;\n"
      "  if (v === null) return $noneType;\n"
      "  if (v instanceof Error) return $errors.types.Exception;\n"
-     "  return $baseObject;\n"
+     "  return typeof v === 'object' && typeof v.__name__ === 'string' ? $moduleType : "
+     "$baseObject;\n"
      "}\n"
      "function $noneType() { return null; }\n"
      "$noneType.__name__ = \"NoneType\";\n"
      "$pythonType.__name__ = \"type\";\n"},
     {"$functionType", "function $functionType() {}\n"
                       "$functionType.__name__ = 'function';\n"},
+    {"$methodType", "function $methodType(fn, self) {\n"
+                    "  const bound = (...args) => fn(self, ...args);\n"
+                    "  bound.__self__ = self;\n"
+                    "  bound.__func__ = fn;\n"
+                    "  return $named(bound, fn.__name__ ?? fn.name, fn.__qualname__ ?? "
+                    "fn.name, fn.__module__);\n"
+                    "}\n"
+                    "$methodType.__name__ = 'method';\n"},
+    {"$builtinFunctionType",
+     "function $builtinFunctionType() {}\n"
+     "$builtinFunctionType.__name__ = 'builtin_function_or_method';\n"},
+    {"$functionKind",
+     "// The type of a function that is no class. The functions of a program keep "
+     "their name, those of\n"
+     "// the support code start with a dollar sign, and those written in C have no "
+     "prototype.\n"
+     "function $functionKind(x) {\n"
+     "  if (x.__func__ !== undefined && x.__self__ !== undefined) return $methodType;\n"
+     "  if (x.$pythonFunction) return $functionType;\n"
+     "  if (x.name[0] === '$' || x.$function) return $builtinFunctionType;\n"
+     "  return x.name === 'lambda' || Object.hasOwn(x, 'prototype') || "
+     "String(x).startsWith('async') ?\n"
+     "    $functionType : $builtinFunctionType;\n"
+     "}\n"},
+    {"$functionText",
+     "function $functionText(x) {\n"
+     "  const kind = $functionKind(x);\n"
+     "  let name = x.__qualname__ ?? x.__name__ ?? x.name;\n"
+     "  if (name[0] === '$') name = name.slice(name.startsWith('$py_') ? 4 : 1);\n"
+     "  if (kind === $methodType) {\n"
+     "    const type = x.__qualname__ === undefined && "
+     "$weak($mroOf)?.($isClass(x.__self__) ? x.__self__ : x.__self__.$type)\n"
+     "      .find((cls) => cls.$members !== undefined && Object.hasOwn(cls.$members, "
+     "name));\n"
+     "    return '<bound method ' + (type ? type.__qualname__ + '.' : '') + name + ' "
+     "of ' + $repr(x.__self__) + '>';\n"
+     "  }\n"
+     "  return kind === $functionType ? '<function ' + (name === 'lambda' ? '<lambda>' "
+     ": name) + ' at 0x' +\n"
+     "    (140000000000000 + $id(x) * 16).toString(16) + '>' : '<built-in function ' + "
+     "name + '>';\n"
+     "}\n"},
     {"$unbound", "// A name without a value, of a module, of a function or of a "
                  "function around it.\n"
                  "function $unbound(name, kind) {\n"
@@ -2903,7 +2954,6 @@ static const struct {
     {"$lib_filecmp", filecmp_source},
     {"$lib_fileinput", fileinput_source},
     {"$lib_linecache", linecache_source},
-    {"$lib_types", types_source},
     {"$lib__typing", core_source},
 #include "typing_module.h"
 #include "module_support.h"
@@ -2978,10 +3028,25 @@ static const struct {
                  "}\n"},
     {"$math", math_source},
     {"$unpack", "function $unpack(value, count, star) {\n"
-                "  const items = $list(value);\n"
-                "  if (star < 0 ? items.length !== count : items.length < count - 1)\n"
-                "    throw $ValueError(\"unpack length mismatch\");\n"
+                "  let items = value;\n"
+                "  if (!Array.isArray(value) || value.__iter__ !== undefined) {\n"
+                "    items = [];\n"
+                "    if (value === null || typeof value !== 'object' && typeof value "
+                "!== 'string' && !value.__iter__)\n"
+                "      throw $TypeError('cannot unpack non-iterable ' + "
+                "$typeName(value) + ' object');\n"
+                "    // One value too many is enough to know.\n"
+                "    for (const item of $iter(value)) if (items.push(item) > count && "
+                "star < 0) break;\n"
+                "  }\n"
+                "  if (star < 0 && items.length > count) throw $ValueError('too many "
+                "values to unpack (expected ' + count + ')');\n"
+                "  if (items.length < (star < 0 ? count : count - 1))\n"
+                "    throw $ValueError('not enough values to unpack (expected ' + "
+                "(star < 0 ? count : 'at least ' + (count - 1)) +\n"
+                "      ', got ' + items.length + ')');\n"
                 "  if (star >= 0) {\n"
+                "    items = items.slice();\n"
                 "    const size = items.length - count + 1;\n"
                 "    items.splice(star, size, items.slice(star, star + size));\n"
                 "  }\n"
