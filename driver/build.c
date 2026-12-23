@@ -572,6 +572,8 @@ void driver_ui_core_sources(Driver *d, ZxValue sources) {
                                    "src/zx/styles.c",
                                    "src/ui/text_input.c",
                                    "src/ui/text_layout.c",
+                                   "src/ui/text_field.c",
+                                   "src/ui/bidi.c",
                                    "src/ui/masks.c",
                                    "src/ui/select.c",
                                    "src/ui/choice.c",
