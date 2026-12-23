@@ -711,13 +711,73 @@ static int memory_file(const char *name, const void *data, size_t length) {
   return fd;
 }
 
-static void pass_descriptors(Driver *d, int image_fd, ZxValue modules) {
+#ifdef __linux__
+static void hot_code_file(Driver *d, ZxValue key, const char *path) {
+  HostFileInfo st;
+  if (host_stat(path, 1, &st)) {
+    zx_error("cannot read %s: %s", path, strerror(errno));
+  }
+  char stamp[96];
+  snprintf(stamp, sizeof stamp, "%llu %lld %llu", (unsigned long long)st.size,
+           (long long)st.changed_ns, (unsigned long long)st.inode);
+  key_text(d, key, path);
+  key_text(d, key, stamp);
+}
+
+/* Lets the runner compile the busiest functions of a program that keeps computing,
+ * and start with them the next time. */
+static ZxValue hot_code(Driver *d, const char *runner, CompilerImage image) {
+  static const char *const measured[] = {
+      "ZIRAN_ZX01_JIT",       "ZIRAN_EXECUTION_PROFILE", "ZIRAN_ZX01_TRAIN",
+      "ZIRAN_MODULE_PROFILE", "ZIRAN_NATIVE_PROFILE",    "ZIRAN_CPU_PROFILE",
+      "ZIRAN_HEAP_PROFILE"};
   ZxRuntime *r = d->runtime;
-  ZxValue keys[] = {zx_utf8(r, "root"), zx_utf8(r, "libraries"), zx_utf8(r, "imageFd")};
+  const char *setting = driver_environment(d, "ZIRAN_HOT_CODE");
+  if (setting && !strcmp(setting, "0")) {
+    return zx_void();
+  }
+  for (size_t i = 0; i < sizeof measured / sizeof *measured; i++) {
+    if (getenv(measured[i])) {
+      return zx_void();
+    }
+  }
+  const char *configured = driver_environment(d, "ZIRAN_CLANG");
+  char *clang = host_find_program(configured && *configured ? configured : "clang");
+  char *compiler = host_realpath("/proc/self/exe");
+  if (!clang || !compiler) {
+    free(clang);
+    free(compiler);
+    return zx_void();
+  }
+  char digest[65], name[80];
+  zx_sha256_hex((const char *)image.data, image.length, digest);
+  ZxValue key = zx_array(r, NULL, 0);
+  key_text(d, key, "zx-hot-code-1");
+  key_text(d, key, digest);
+  hot_code_file(d, key, runner);
+  hot_code_file(d, key, compiler);
+  hot_code_file(d, key, clang);
+  snprintf(name, sizeof name, "aot-%s.so", key_digest(d, key));
+  ZxValue keys[] = {zx_utf8(r, "digest"), zx_utf8(r, "library"),
+                    zx_utf8(r, "compiler")};
+  ZxValue values[] = {zx_utf8(r, digest),
+                      zx_utf8(r, driver_path(d, cache_directory(d), name)),
+                      zx_utf8(r, compiler)};
+  free(clang);
+  free(compiler);
+  return zx_object(r, keys, values, 3);
+}
+#endif
+
+static void pass_descriptors(Driver *d, int image_fd, ZxValue modules, ZxValue hot) {
+  ZxRuntime *r = d->runtime;
+  ZxValue keys[] = {zx_utf8(r, "root"), zx_utf8(r, "libraries"), zx_utf8(r, "imageFd"),
+                    zx_utf8(r, "hotCode")};
   ZxValue values[] = {zx_utf8(r, d->app_root ? d->app_root : "."), modules,
-                      zx_number(image_fd)};
-  ZxValue config = compiler_json_write(r, zx_object(r, keys, values, 3),
-                                       "compiler driver/run_image.c");
+                      zx_number(image_fd), hot};
+  ZxValue config =
+      compiler_json_write(r, zx_object(r, keys, values, hot.type == ZX_VOID ? 3 : 4),
+                          "compiler driver/run_image.c");
   size_t length;
   char *bytes = zx_to_utf8_bytes(r, config, &length);
   int fd = memory_file("ziran-launch", bytes, length);
@@ -948,7 +1008,11 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
   driver_argument(d, file);
 #else
   int image_fd = memory_file("ziran-image", image.data, image.length);
-  pass_descriptors(d, image_fd, modules);
+  ZxValue hot = zx_void();
+#ifdef __linux__
+  hot = hot_code(d, runner, image);
+#endif
+  pass_descriptors(d, image_fd, modules, hot);
   driver_argument(d, input);
 #endif
   for (size_t i = 0; args[i]; i++) {

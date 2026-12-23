@@ -5840,7 +5840,7 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
                    const char *profile) {
   char digest[65];
   zx_sha256_hex((const char *)image.data, image.length, digest);
-  unsigned char *selected = profile ? NULL : compiler_native_selection(p, digest);
+  unsigned char *selected = heat ? NULL : compiler_native_selection(p, digest);
   fprintf(out,
           "source_filename = \"ZX-%s\"\n%%Value = type {i32, double}\n@zx_image_digest "
           "= hidden constant [65 x i8] c\"%s\\00\"\n@zx_body_count = hidden constant "
