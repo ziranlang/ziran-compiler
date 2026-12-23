@@ -118,7 +118,9 @@ typedef struct {
   uint32_t at;            /* The operation being written, */
   int slow;               /* and whether on a way it rarely takes. */
   uint32_t runtime_end;   /* One past the last operation the runtime always runs. */
-  ZxInstruction wire;     /* An operation with its homes back in the frame. */
+  unsigned char *resume;  /* Where a fast loop may hand over. */
+  int has_borrow;
+  ZxInstruction wire; /* An operation with its homes back in the frame. */
 } Emitter;
 
 /* Registers of the frame come first, then homes for numbers. */
@@ -2447,6 +2449,8 @@ static void test_value(Emitter *e, const ZxInstruction *op, uint32_t i) {
 #include "field_slots.h"
 #include "elements.h"
 
+static void fast_helpers(FILE *out);
+
 /* Match the ZxHeap prefix through items. Its two size_t fields take a pointer
    slot each, so the target data layout determines their offsets and widths.
    Reject all special arrays, side records (including property descriptors),
@@ -2607,6 +2611,7 @@ static void dense_slot(FILE *out) {
           ZX_STRING, ZX_NUMBER, ZX_NUMBER);
   fixed_elements(out);
   field_slot(out);
+  fast_helpers(out);
 }
 
 /* The code unit at an exact index inside a string, or -1. A string's length
@@ -4878,6 +4883,8 @@ static void region_begin(FILE *out, uint32_t id, uint32_t start, uint32_t end,
   fputs("  ]\ninvalid:\n  unreachable\n", out);
 }
 
+#include "fast_loops.h"
+
 static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
                         int exported, const NativeCalls *calls,
                         const NativeRegions *plan, size_t *offsets, int sizing,
@@ -4961,6 +4968,20 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   if (e.homes) {
     fprintf(out, "  %%homes = alloca [%u x %%Value], align 16\n", e.homes);
   }
+  FILE *functions = NULL; /* Fast loops, which follow the body. */
+  CopyFlow blocks = {0};
+  uint32_t fast_end = 0;
+  if (e.homes && !regions && !sizing && !f->debug_scope) {
+    functions = host_tmpfile();
+    e.resume = calloc((size_t)f->length + 1, 1);
+    if (!functions || !e.resume) {
+      zx_error("out of memory");
+    }
+    e.has_borrow = has_set;
+    if (!copy_flow(f, &blocks)) {
+      fast_end = f->length;
+    }
+  }
   if (reader) {
     e.reader = reader;
     e.pending = calloc(f->registers + (size_t)1, sizeof *e.pending);
@@ -5037,6 +5058,15 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       /* Numbers in registers leave a copy of the loop nothing to save. */
       if (loop[i] && !e.homes) {
         run_loop(&e, boxed, i);
+      }
+      if (loop[i] && functions && i >= fast_end) {
+        uint32_t end = fast_loop(&e, code, &blocks, i, functions);
+        fast_end = end ? end : fast_end;
+      }
+    } else if (e.resume && e.resume[i]) {
+      fprintf(out, "  br label %%X%u\nX%u:\n", i, i);
+      for (uint32_t j = 0; j < f->registers; j++) {
+        facts[j].has_i32 = 0;
       }
     }
     terminated = 0;
@@ -5429,6 +5459,14 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   }
   if (!regions) {
     fputs("}\n", out);
+  }
+  if (functions) {
+    size_t size;
+    char *text = native_read_stream(functions, &size);
+    fputs(text, out);
+    free(text);
+    free(e.resume);
+    copy_flow_dispose(&blocks);
   }
   if (!sizing) {
     emit_operands(&e);
@@ -5827,7 +5865,8 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "!4 = !{!3, !3, i64 0}\n!5 = !{!\"zx module slot\", !0, i64 0}\n"
         "!6 = !{!5, !5, i64 0}\n!8 = !{!\"branch_weights\", i32 2000, i32 1}\n"
         "!9 = !{!\"zx header\", !0, i64 0}\n!10 = !{!9, !9, i64 0}\n"
-        "!11 = !{!\"zx element\", !0, i64 0}\n!12 = !{!11, !11, i64 0}\n",
+        "!11 = !{!\"zx element\", !0, i64 0}\n!12 = !{!11, !11, i64 0}\n"
+        "!13 = !{!\"zx item\", !0, i64 0}\n!14 = !{!13, !13, i64 0}\n",
         out);
 #define ZX_COMPILED_OPS
 #define ZX_INSTRUCTION(name, id, count, ...)                                           \

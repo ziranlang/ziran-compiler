@@ -331,13 +331,8 @@ static void copy_constants(const CopyFlow *flow, uint64_t *live, uint32_t *read,
   }
 }
 
-static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *out,
-                                           const NativeCalls *calls,
-                                           const ZxFunction *home, int homes) {
-  if (!f->length || !f->registers) {
-    return f;
-  }
-  size_t words = 0;
+/* Number the blocks of F and find what each of them reads. */
+static int copy_flow(const ZxFunction *f, CopyFlow *flow) {
   uint32_t blocks = 1;
   unsigned char *label = calloc((size_t)f->length + 1, 1);
   uint32_t *block = calloc((size_t)f->length + 1, sizeof *block);
@@ -347,7 +342,6 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
   label[0] = 1;
   for (uint32_t i = 0; i < f->length; i++) {
     const ZxInstruction *op = f->code + i;
-    words += op->count;
     if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
       uint32_t target = op->args[op->op == ZX_OP_BRANCH];
       if (target >= f->length) {
@@ -368,19 +362,49 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
   if ((size_t)blocks * width > (1u << 20)) {
     free(label);
     free(block);
+    return 0;
+  }
+  uint64_t *entry = malloc((size_t)blocks * width * sizeof *entry);
+  uint64_t *live = malloc(width * sizeof *live);
+  if (!entry || !live) {
+    zx_error("out of memory");
+  }
+  *flow = (CopyFlow){f, label, block, entry, blocks, width};
+  copy_liveness(flow, live);
+  free(live);
+  return 1;
+}
+
+static void copy_flow_dispose(CopyFlow *flow) {
+  free(flow->label);
+  free(flow->block);
+  free(flow->entry);
+}
+
+static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *out,
+                                           const NativeCalls *calls,
+                                           const ZxFunction *home, int homes) {
+  if (!f->length || !f->registers) {
+    return f;
+  }
+  size_t words = 0;
+  CopyFlow flow;
+  for (uint32_t i = 0; i < f->length; i++) {
+    words += f->code[i].count;
+  }
+  if (!copy_flow(f, &flow)) {
     return f;
   }
   out->f = *f;
   out->f.code = malloc(f->length * sizeof *f->code);
   out->words = malloc((words + 1) * sizeof *out->words);
-  uint64_t *entry = malloc((size_t)blocks * width * sizeof *entry);
-  uint64_t *live = malloc(width * sizeof *live);
+  uint64_t *live = malloc(flow.width * sizeof *live);
   uint32_t *source = malloc(f->registers * sizeof *source);
   unsigned char *constant = malloc(f->registers);
   unsigned char *releases = calloc(f->length, 1);
   out->reader = calloc(f->length, sizeof *out->reader);
-  if (!out->f.code || !out->words || !out->reader || !entry || !live || !source ||
-      !constant || !releases) {
+  if (!out->f.code || !out->words || !out->reader || !live || !source || !constant ||
+      !releases) {
     zx_error("out of memory");
   }
   uint32_t *next = out->words;
@@ -392,8 +416,7 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
     }
     next += f->code[i].count;
   }
-  CopyFlow flow = {&out->f, label, block, entry, blocks, width};
-  copy_liveness(&flow, live);
+  flow.f = &out->f;
   copy_results(&flow, live);
   copy_sources(&flow, source, constant, releases);
   copy_liveness(&flow, live);
@@ -403,9 +426,7 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
   if (homes) {
     number_homes(&flow, out, words, calls, home);
   }
-  free(label);
-  free(block);
-  free(entry);
+  copy_flow_dispose(&flow);
   free(live);
   free(source);
   free(constant);

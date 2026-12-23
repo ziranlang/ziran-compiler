@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Native programs run loops over arrays, records and numbers without calling the runtime until something unusual comes: a matrix product takes 2 ms instead of 6, a million changes of a record's fields 2 ms instead of 10.
 - The compiler no longer runs forever on some functions where an inner `for…of` follows a loop that never runs.
 - Native programs reach array elements that hold `undefined` directly. With faster appends, Shovey's hint test takes a quarter less time.
 - Native programs keep the numbers of loops in machine registers and reach typed array elements directly: a sieve over a `Uint8Array` takes 30 ms instead of 186, a matrix product 5 ms instead of 37.
