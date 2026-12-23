@@ -7,6 +7,7 @@
 - `v > 3` in a native loop no longer tests for equality when `v` comes from a small function that writes something and gives numbers and other values.
 - Native loops that build a text extend it in place, and `%`, `String.fromCharCode`, `String(text)` and `Number(number)` need no call: 100,000 appended letters take 0.8 ms instead of 5.
 - `slice`, `substring`, `Number(digits)`, `String(number)` and comparisons of texts and plain values need no call either.
+- A computed setter such as `set [key.name](v)` takes the type of its getter again.
 - A shape such as `<text>` or `<line>` directly in an HTML element gives a warning: it shows nothing outside `<svg>`.
 - Native loops know the kind of their arrays and count up to an array's length in integers: a matrix product takes 1.1 ms instead of 1.9, the sum of a list a quarter less. They add 30 % less code than before.
 - Python programs link only the operators, methods and text functions that they reach: a window with a list is 327 KB instead of 708, and `text.upper()` no longer brings its own tables.

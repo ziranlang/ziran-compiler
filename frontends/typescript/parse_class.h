@@ -229,7 +229,11 @@ void parse_pair_computed_accessors(Node *getter, Node *setter) {
   }
   for (Node *part = setter->c->items; part; part = part->next) {
     if (!strcmp(part->text, "set") && part->a->items) {
-      setter->annotation = part->a->items->annotation = getter_type(getter->b);
+      Node *value = part->a->items;
+      while (value->next) { /* A method on the prototype has its receiver first. */
+        value = value->next;
+      }
+      setter->annotation = value->annotation = getter_type(getter->b);
       setter->flags &= ~F_OMITTED;
     }
   }
