@@ -122,6 +122,7 @@ static uint32_t string(Function *f, const char *s) {
 
 static uint32_t expression(Function *, Node *);
 static uint32_t expression_value(Function *, Node *);
+static void code_at(Function *, const Node *);
 static uint32_t resource_import(Function *, Node *);
 static void statement(Function *, Node *, int);
 static void block(Function *, Node *, int);
@@ -1892,6 +1893,12 @@ static uint32_t function_line(Frontend *frontend, SourceModule *module, size_t a
     line += src->text[pos++] == '\n';
   }
   return line;
+}
+
+static void code_at(Function *f, const Node *n) {
+  if (n && n->start) {
+    f->code.line = function_line(f->frontend, f->module, n->start);
+  }
 }
 
 static uint32_t reserve_function(Frontend *frontend) {
@@ -4175,7 +4182,7 @@ static int regexp_search(Function *f, Node *call, uint32_t *result) {
   return 1;
 }
 
-static uint32_t expression(Function *f, Node *n) {
+static uint32_t expression_at(Function *f, Node *n) {
   if (!n || !n->member_name) {
     return expression_value(f, n);
   }
@@ -5475,10 +5482,20 @@ static void for_of_iterator(Function *f, Node *n, uint32_t iterator, Symbol *syn
   try_dispatch(f, tag, value);
 }
 
+/* Instructions carry the line of the innermost expression that they come from. */
+static uint32_t expression(Function *f, Node *n) {
+  uint32_t line = f->code.line;
+  code_at(f, n);
+  uint32_t value = expression_at(f, n);
+  f->code.line = line;
+  return value;
+}
+
 static void statement(Function *f, Node *n, int global) {
   if (!n) {
     return;
   }
+  code_at(f, n);
   switch (n->kind) {
   case N_BLOCK:
     if (n->text) {

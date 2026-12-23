@@ -9,7 +9,30 @@
  * Neither an instruction nor an operand pointer survives the next emit. */
 typedef struct {
   size_t capacity, used;
+  /* The line that the next instructions come from, or 0, and the room for lines. */
+  uint32_t line, lines;
 } CodeBuffer;
+
+/* The lines are beside the code, and only exist once one is known. */
+static inline void append_line(CodeBuffer *buffer, ZxFunction *fn, uint32_t index) {
+  if (!buffer->line && !fn->code_lines) {
+    return;
+  }
+  if (index >= buffer->lines) {
+    size_t count = buffer->lines ? buffer->lines : 32;
+    while (count <= index) {
+      count *= 2;
+    }
+    uint32_t *lines = realloc(fn->code_lines, count * sizeof *lines);
+    if (!lines || count > UINT32_MAX) {
+      zx_error("out of memory");
+    }
+    memset(lines + buffer->lines, 0, (count - buffer->lines) * sizeof *lines);
+    fn->code_lines = lines;
+    buffer->lines = (uint32_t)count;
+  }
+  fn->code_lines[index] = buffer->line;
+}
 
 static inline uint32_t append_instruction(CodeBuffer *buffer, ZxFunction *fn,
                                           uint32_t op, const uint32_t *args,
@@ -56,6 +79,7 @@ static inline uint32_t append_instruction(CodeBuffer *buffer, ZxFunction *fn,
   }
   uint32_t index = fn->length++;
   fn->code[index] = (ZxInstruction){op, (uint32_t)count + result, out};
+  append_line(buffer, fn, index);
   return index;
 }
 #endif

@@ -3511,7 +3511,9 @@ static void linear_prologue(Emit *e) {
   ZxFunction *out = output(e);
   ZxInstruction *body = out->code;
   uint32_t length = out->length;
+  uint32_t *lines = out->code_lines;
   out->code = NULL;
+  out->code_lines = NULL;
   out->length = 0;
   e->code = (CodeBuffer){0};
   e->registers = e->peak;
@@ -3540,6 +3542,7 @@ static void linear_prologue(Emit *e) {
   }
   for (uint32_t i = 0; i < length; i++) {
     ZxInstruction *op = &body[i];
+    e->code.line = lines ? lines[i] : 0;
     if (op->op == ZX_OP_RETURN && size) {
       EMIT(e, TYPED_MEMORY, left, ZX_MEMORY_LEAVE, size, size, size);
     }
@@ -3553,6 +3556,7 @@ static void linear_prologue(Emit *e) {
   }
   free(map);
   free(body);
+  free(lines);
 }
 
 static void linear_emitter(Emit *e, CModule *m, CFn *fn, uint32_t index) {
@@ -4005,8 +4009,8 @@ static void normal_termination(Emit *e) {
 }
 
 static void statement(Emit *e, CStmt *stmt) {
-  if (stmt && stmt->line) {
-    EMIT(e, LINE, (uint32_t)stmt->line);
+  if (stmt && stmt->line && e->frontend->module_lines) {
+    e->code.line = (uint32_t)stmt->line;
   }
   switch (stmt ? stmt->kind : CS_EMPTY) {
   case CS_BLOCK: {

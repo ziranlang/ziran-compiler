@@ -135,6 +135,9 @@ typedef struct {
   unsigned char *counters;
   /* No typed register can be absent: every block entry state starts dynamic. */
   int precise;
+  /* The line of the instruction being lowered, and that of every one written. */
+  uint32_t line;
+  Graph *lines;
 } Lower;
 
 /* Facts belong to immutable graph values, never mutable execution slots.
@@ -319,6 +322,7 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
     record_type(l, l->next, known);
   }
   g->words[l->instructions]++;
+  push(l->lines, l->line);
   uint32_t *out = reserve(g, n + prefix);
   out[0] = header;
   if (prefix == 2) {
@@ -1368,6 +1372,7 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
   }
   Graph *g = l->out;
   g->words[l->instructions]++;
+  push(l->lines, 0);
   size_t count = g->size;
   push(g, 0);
   if (op == ZX01_BRANCH) {
@@ -1721,6 +1726,7 @@ static void lower_function(Lower *l) {
     }
     const ZxInstruction *op = &f->code[i];
     const uint32_t *a = op->args;
+    l->line = f->code_lines ? f->code_lines[i] : 0;
     uint32_t v = 0, raw = 0, code = op->op, number = 0;
     /* Literal fields have already been evaluated. A recycled register may
      * escape in another block. Check this definition and both outgoing edges
@@ -2288,6 +2294,7 @@ static void lower_function(Lower *l) {
   free(end);
   free(promoted.code);
   free(promoted.words);
+  free(promoted.lines);
   l->fn = source;
   free(l->typed);
   free(l->entry_types);
@@ -2667,7 +2674,7 @@ static uint32_t *emit_payloads(Graph *g, const ZxProgram *p) {
 
 /* Lowering keeps mutable word offsets until this final shared SSA pass. */
 typedef struct {
-  uint32_t op, type, n, result, *a;
+  uint32_t op, type, n, result, line, *a;
   int live;
 } CleanOp;
 
@@ -2762,6 +2769,25 @@ static int clean_pure(const CleanOp *op) {
   }
 }
 
+/* No error and no call comes from these, so nothing asks for their line. */
+static int clean_silent(const CleanOp *op) {
+  switch (op->op) {
+  case ZX01_JUMP:
+  case ZX01_BRANCH:
+  case ZX01_SCOPE_EXIT:
+  case ZX01_RETURN:
+  case ZX01_DEBUG_INFO:
+  case ZX01_DEBUG_SCOPE:
+  case ZX01_LINE:
+  case ZX01_ENV_CELL:
+  case ZX01_CAPTURE:
+  case ZX01_ARGUMENT:
+    return 1;
+  default:
+    return clean_pure(op);
+  }
+}
+
 static uint32_t clean_alias(uint32_t *alias, uint32_t id) {
   uint32_t root = id;
   while (alias[root] != root) {
@@ -2777,7 +2803,7 @@ static uint32_t clean_alias(uint32_t *alias, uint32_t id) {
 
 /* Work on final typed SSA once, independent of source-language lowering.
  * Assign new IDs only after liveness so late dominating definitions survive. */
-static void clean_body(Graph *body) {
+static void clean_body(Graph *body, Graph *lines) {
   uint32_t blocks = body->words[0], values = 0, count = 0;
   CleanBlock *bs = calloc(blocks, sizeof *bs);
   CleanOp *ops = calloc(body->size, sizeof *ops);
@@ -2807,6 +2833,7 @@ static void clean_body(Graph *body) {
       op->a = src;
       src += op->n;
       op->result = op->type ? values++ : NONE;
+      op->line = count <= lines->size ? lines->words[count - 1] : 0;
     }
     CleanOp *term = &ops[count - 1];
     /* Both paths transfer the same immutable values. Evaluating the condition
@@ -3003,6 +3030,7 @@ static void clean_body(Graph *body) {
   }
   Graph out = {0};
   push(&out, kept);
+  lines->size = 0;
   size_t instruction_count = 0;
   Graph args = {0};
   for (uint32_t b = 0; b < blocks; b++) {
@@ -3051,6 +3079,7 @@ static void clean_body(Graph *body) {
         }
       }
       out.words[instruction_count]++;
+      push(lines, clean_silent(op) ? 0 : op->line);
       push(&out, lower_header(op->op, op->type, args.size));
       if (args.size >= UINT16_MAX) {
         push(&out, args.size);
@@ -3079,9 +3108,60 @@ static void clean_body(Graph *body) {
   *body = out;
 }
 
+/* The table of lines: a list for each function, which is empty when none is known. */
+typedef struct {
+  Graph lines; /* By instruction of the function being written. */
+  Graph steps, bytes;
+  size_t length;
+  uint32_t line; /* The first line of the last function that has one. */
+  int used;
+} LineTable;
+
+/* Room for COUNT more bytes after the first SIZE of G. */
+static unsigned char *line_bytes(Graph *g, size_t size, size_t count) {
+  size_t words = (size + count + 3) / 4;
+  if (words > g->size) {
+    reserve(g, words - g->size);
+  }
+  return (unsigned char *)g->words + size;
+}
+
+static void emit_lines(LineTable *table) {
+  enum { STEP_BYTES = 11, WORD_BYTES = 5 };
+
+  size_t size = 0;
+  uint32_t line = 0, after = 0;
+  table->steps.size = 0;
+  for (uint32_t i = 0; i < table->lines.size; i++) {
+    uint32_t next = table->lines.words[i];
+    if (!next || next == line || next > ZX01_LINE_MAX) {
+      continue;
+    }
+    if (!line) {
+      int32_t step = (int32_t)next - (int32_t)table->line;
+      size += zx01_write_u32(line_bytes(&table->steps, size, WORD_BYTES),
+                             step < 0 ? 2 * (uint32_t)-step - 1 : 2 * (uint32_t)step);
+      table->line = line = next;
+    }
+    size += zx01_write_line(line_bytes(&table->steps, size, STEP_BYTES), i - after,
+                            (int32_t)next - (int32_t)line);
+    line = next;
+    after = i + 1;
+    table->used = 1;
+  }
+  table->length += zx01_write_u32(line_bytes(&table->bytes, table->length, WORD_BYTES),
+                                  (uint32_t)size);
+  if (size) {
+    memcpy(line_bytes(&table->bytes, table->length, size), table->steps.words, size);
+    table->length += size;
+  }
+  table->lines.size = 0;
+}
+
 /* Serialize only after all counts, operands and aliases are resolved. */
-static void emit_body(Graph *image, Graph *body) {
-  clean_body(body);
+static void emit_body(Graph *image, Graph *body, LineTable *table) {
+  clean_body(body, &table->lines);
+  emit_lines(table);
   const uint32_t *src = body->words;
   size_t frame = image->size - 5;
   uint32_t blocks = *src++, next = 0;
@@ -3350,6 +3430,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   }
   push(g, link.next);
   Graph body = {0};
+  LineTable listing = {0};
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
     int init = initializer(p, i);
@@ -3364,9 +3445,10 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
                    .imports = imports,
                    .init = init,
                    .packs = packs,
-                   .pack = packs[i]};
+                   .pack = packs[i],
+                   .lines = &listing.lines};
     lower_function(&lower);
-    emit_body(g, &body);
+    emit_body(g, &body, &listing);
   }
   for (int set = 0; set < 2; set++) {
     for (uint32_t i = 0; i < p->module_count; i++) {
@@ -3398,7 +3480,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
           if (!set) {
             push(&body, 0);
           }
-          emit_body(g, &body);
+          emit_body(g, &body, &listing);
         }
       }
       free(map);
@@ -3462,6 +3544,19 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
       }
     }
   }
+  if (listing.used) {
+    g->words[3] |= ZX01_FEATURE_LINES;
+    push(g, (uint32_t)listing.length);
+    size_t words = (listing.length + 3) / 4;
+    unsigned char *bytes = line_bytes(&listing.bytes, listing.length, 3);
+    memset(bytes, 0, 3);
+    for (size_t i = 0; i < words; i++) {
+      push(g, zx_image_word((unsigned char *)listing.bytes.words + 4 * i));
+    }
+  }
+  free(listing.lines.words);
+  free(listing.steps.words);
+  free(listing.bytes.words);
   g->words[2] = g->size * 4;
   unsigned char *data = (unsigned char *)g->words;
   const uint32_t one = 1;

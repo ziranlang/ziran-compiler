@@ -464,7 +464,9 @@ int main(int argc, char **argv) {
       buffers = &snapshot;
     }
     compiler_source(&runtime, script.source.path ? script.source.path : input, d.root,
-                    bindings ? stdout : NULL, buffers, external_packages,
+                    bindings ? stdout : NULL, buffers,
+                    (external_packages ? LINK_EXTERNAL_PACKAGES : 0) |
+                        (strcmp(command, "run") ? 0 : LINK_MODULE_LINES),
                     script.source.path ? &script : NULL);
   } else if (native || aot || !strcmp(command, "run") || !strcmp(command, "package") ||
              (!strcmp(command, "build") &&

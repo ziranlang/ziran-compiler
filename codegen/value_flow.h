@@ -8,7 +8,7 @@
 typedef struct {
   ZxFunction fn;
   ZxInstruction *code;
-  uint32_t *words;
+  uint32_t *words, *lines;
 } Promoted;
 
 static const ZxFunction *promote_locals(const ZxFunction *f, int pack, Promoted *out) {
@@ -116,6 +116,14 @@ static const ZxFunction *promote_locals(const ZxFunction *f, int pack, Promoted 
     }
   }
   free(slot);
+  if (f->code_lines) {
+    out->lines = calloc(out->fn.length, sizeof *out->lines);
+    if (!out->lines) {
+      zx_error("out of memory");
+    }
+    memcpy(out->lines + prologue, f->code_lines, f->length * sizeof *out->lines);
+    out->fn.code_lines = out->lines;
+  }
   out->fn.code = out->code;
   return &out->fn;
 }

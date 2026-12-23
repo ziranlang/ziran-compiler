@@ -821,6 +821,9 @@ static void trim_init(Arena *arena, ZxFunction *fn, const unsigned char *pairs) 
         pc[++i] = n;
       }
     } else {
+      if (fn->code_lines) {
+        fn->code_lines[n] = fn->code_lines[i];
+      }
       fn->code[n++] = fn->code[i];
     }
   }
@@ -1428,6 +1431,15 @@ static void register_methods(Link *link, ZxFunction *fn) {
   link_op(fn, ZX_OP_STRING, 2,
           (uint32_t[]){base + 1, frontend_name(link->frontend, list)});
   link_op(fn, ZX_OP_CALL, 3, (uint32_t[]){base + 2, base, base + 1});
+  if (fn->code_lines) {
+    uint32_t *lines = calloc((size_t)length + ADDED, sizeof *lines);
+    if (!lines) {
+      zx_error("out of memory");
+    }
+    memcpy(lines + ADDED, fn->code_lines, length * sizeof *lines);
+    free(fn->code_lines);
+    fn->code_lines = lines;
+  }
   /* A decoded function's operands can share the allocation of its code. */
   for (uint32_t i = 0; i < length; i++) {
     link_op(fn, old[i].op, old[i].count, old[i].args);

@@ -406,8 +406,9 @@ typedef struct ReceiverImport {
 } ReceiverImport;
 
 /* The methods that the parents of plain values can have, each kept where live code may
- * reach one: those of Object.prototype, of Function.prototype and of the Boolean, Symbol
- * and BigInt prototypes, and the own properties of the functions Symbol and BigInt. */
+ * reach one: those of Object.prototype, of Function.prototype and of the Boolean,
+ * Symbol and BigInt prototypes, and the own properties of the functions Symbol and
+ * BigInt. */
 enum {
   PROTOTYPE_OBJECT,
   PROTOTYPE_FUNCTION,
@@ -465,7 +466,8 @@ enum {
   OBJECT_OWN = 4,
   OBJECT_ACCESSORS = 8,
   OBJECT_ALL = 15,
-  OBJECT_NAMED = 4 /* Shift: named on any value, which a computed key can make Object. */
+  OBJECT_NAMED =
+      4 /* Shift: named on any value, which a computed key can make Object. */
 };
 
 struct SourceModule {
@@ -597,6 +599,7 @@ struct FrontendStringPool {
 struct Frontend {
   /* No console call can format %j, so javascript/console links no JSON. */
   int console_without_json;
+  int module_lines; /* Error traces also name the lines of C modules. */
   struct PackageBinding *bindings;
   struct PackageSource *package_sources;
   ZxValue package_snapshot;
@@ -685,10 +688,10 @@ SourceModule *frontend_load_text(Frontend *, const char *path, const char *text)
 FILE *frontend_open(Frontend *, const char *path);
 char *frontend_read_source(Frontend *, const char *path, size_t *length);
 
-enum { LINK_EXTERNAL_PACKAGES = 1 };
+enum { LINK_EXTERNAL_PACKAGES = 1, LINK_MODULE_LINES = 2 };
 
 struct PythonScript;
 void compiler_source(ZxRuntime *, const char *input, const char *compiler_root,
-                     FILE *bindings, SourceOverlay *overlays, int external_packages,
+                     FILE *bindings, SourceOverlay *overlays, int flags,
                      struct PythonScript *script);
 #endif

@@ -1104,6 +1104,14 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
     if (!value.code) {
       zx_error("out of memory");
     }
+    if (value.code_lines) {
+      size_t size = value.length * sizeof *value.code_lines;
+      value.code_lines = malloc(size);
+      if (!value.code_lines) {
+        zx_error("out of memory");
+      }
+      memcpy(value.code_lines, q->functions[i].code_lines, size);
+    }
     for (uint32_t j = 0; j < value.length; j++) {
       ZxInstruction op = q->functions[i].code[j];
       op.args = malloc(op.count * sizeof *op.args);
@@ -1168,6 +1176,7 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
         free(b->args);
       }
       free(value.code);
+      free(value.code_lines);
       free(value.parameters);
       free(value.signature);
     } else {
@@ -2997,8 +3006,8 @@ static void link_value_parents(Frontend *f) {
  * and PYTHON_MAPS says that none does. */
 static int compile_source(ZxRuntime *runtime, const char *input,
                           const char *compiler_root, FILE *bindings,
-                          SourceOverlay *overlays, int external_packages,
-                          PythonScript *script, int python_maps) {
+                          SourceOverlay *overlays, int flags, PythonScript *script,
+                          int python_maps) {
   char *resolved = host_realpath(input);
   if (!resolved) {
     zx_error("source does not exist: %s", input);
@@ -3008,6 +3017,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
                 .compiler_root = compiler_root,
                 .overlays = overlays,
                 .python_maps = python_maps,
+                .module_lines = (flags & LINK_MODULE_LINES) != 0,
                 .string_pool = &pool};
   SourceOverlay *headers = NULL;
   if (script) {
@@ -3203,7 +3213,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
     source_error(&f.entry->source, 0, "choose a main function or a view, not both");
   }
   type_records_compact(p, types, type_count, bindings && f.entry->c99);
-  frontend_link(&f, external_packages);
+  frontend_link(&f, flags);
   if (f.python_maps && !python_maps) {
     free(types);
 #ifdef __linux__
@@ -3254,14 +3264,13 @@ static int compile_source(ZxRuntime *runtime, const char *input,
 }
 
 void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler_root,
-                     FILE *bindings, SourceOverlay *overlays, int external_packages,
+                     FILE *bindings, SourceOverlay *overlays, int flags,
                      PythonScript *script) {
   /* Few packages give Python dictionaries, and the support code for them is large. */
-  if (!compile_source(runtime, input, compiler_root, bindings, overlays,
-                      external_packages, script, 0)) {
+  if (!compile_source(runtime, input, compiler_root, bindings, overlays, flags, script,
+                      0)) {
     zx_dispose(runtime);
     *runtime = (ZxRuntime){0};
-    compile_source(runtime, input, compiler_root, bindings, overlays, external_packages,
-                   script, 1);
+    compile_source(runtime, input, compiler_root, bindings, overlays, flags, script, 1);
   }
 }

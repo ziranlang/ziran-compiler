@@ -107,6 +107,10 @@ typedef struct {
   uint32_t byte_store;
   const ZxInstruction *line;
   uint32_t line_offset;
+  /* A line from the function's table is pending in the same way. KNOWN is the last one
+     of this straight run. */
+  ZxInstruction listed;
+  uint32_t known;
   OperandTable operands;
   OperandTable indices; /* Words that only generated helpers read. */
   int storage_path, loop_path, leaf_path;
@@ -559,6 +563,26 @@ static void flush_line(Emitter *e) {
     emit_line_call(e);
     e->line = NULL;
   }
+}
+
+/* Makes the line of the instruction at PC pending when the table has a new one. */
+static void list_line(Emitter *e, uint32_t pc) {
+  uint32_t *line = e->f->code_lines ? e->f->code_lines + pc : NULL;
+  if (line && *line && *line != e->known) {
+    e->known = *line;
+    e->listed = (ZxInstruction){ZX_OP_LINE, 1, line};
+    e->line = &e->listed;
+    e->line_offset = UINT32_MAX;
+  }
+}
+
+/* The end of a straight run. The next one lists its lines itself. */
+static void end_line(Emitter *e) {
+  if (e->line != &e->listed) {
+    flush_line(e);
+  }
+  e->line = NULL;
+  e->known = 0;
 }
 
 static int bound_path(const NativeCalls *calls, uint32_t id, int loops);
@@ -4393,6 +4417,9 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       }
     }
     terminated = 0;
+    if (f->code_lines && f->code_lines[pc]) {
+      t.line = f->code_lines[pc];
+    }
     switch (op->op) {
     case ZX_OP_LINE:
       t.line = a[0];
@@ -4679,6 +4706,8 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   for (uint32_t pc = 0; pc < f->length && !first_line; pc++) {
     if (f->code[pc].op == ZX_OP_LINE) {
       first_line = f->code[pc].args[0];
+    } else if (f->code_lines) {
+      first_line = f->code_lines[pc];
     }
   }
   char identity[32];
@@ -4727,6 +4756,7 @@ static void scalar_leaf_bounded(FILE *out, const ZxFunction *f, uint32_t id,
   native.registers += f->locals;
   native.length += f->arity;
   native.code = calloc(native.length, sizeof *native.code);
+  native.code_lines = NULL; /* A leaf has no frame to give a line. */
   native.types = malloc((size_t)native.arity + 1 + native.length);
   uint32_t *operands = calloc((size_t)native.length, 2 * sizeof *operands);
   if (!native.code || !native.types || !operands) {
@@ -5161,12 +5191,13 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     const uint32_t *a = op->args;
     if (regions && (i == 0 || i == plan->end[region_start])) {
       if (i) {
-        flush_line(&e);
+        end_line(&e);
         region_end(out, f, region_start, i, terminated);
       }
       region_start = i;
       region_begin(out, id, i, plan->end[i], label);
       e.line = NULL;
+      e.known = 0;
       e.byte_store = 0;
       terminated = 1;
     }
@@ -5186,12 +5217,13 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     if (label[i]) {
       if (!terminated) {
         if (op->op != ZX_OP_LINE) {
-          flush_line(&e);
+          end_line(&e);
         }
         fprintf(out, "  br label %%L%u\n", i);
       }
       fprintf(out, "L%u:\n", i);
       e.line = NULL;
+      e.known = 0;
       append_label(&e, &appends, i);
       if (flow.entry && flow.entry[i]) {
         for (uint32_t j = 0; j < f->registers; ++j) {
@@ -5209,11 +5241,13 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       }
     } else if (e.resume && e.resume[i]) {
       fprintf(out, "  br label %%X%u\nX%u:\n", i, i);
+      e.known = 0;
       for (uint32_t j = 0; j < f->registers; j++) {
         facts[j].has_i32 = 0;
       }
     }
     terminated = 0;
+    list_line(&e, i);
     if (op->op == ZX_OP_STRING) {
       uint32_t offset = length_property(&e, op, i, label);
       if (offset) {
@@ -5354,7 +5388,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       }
       break;
     case ZX_OP_RETURN:
-      flush_line(&e);
+      end_line(&e);
       if (regions) {
         fprintf(out, "  ret i64 %" PRIu64 "\n", UINT64_C(4294967296) + a[0]);
       } else {
@@ -5364,7 +5398,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       break;
     case ZX_OP_JUMP:
       if (f->code[a[0]].op != ZX_OP_LINE) {
-        flush_line(&e);
+        end_line(&e);
       }
       e.line = NULL;
       if (a[0] < i && a[0] >= typed_end && !e.homes) {
@@ -5383,7 +5417,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       predicate(&e, i, a[0]);
       if (i + 1 >= f->length || f->code[i + 1].op != ZX_OP_LINE ||
           f->code[a[1]].op != ZX_OP_LINE) {
-        flush_line(&e);
+        end_line(&e);
       }
       e.line = NULL;
       fprintf(out, "  br i1 %%cond%u, label %%L%u, label %%L%u\n", i, i + 1, a[1]);
@@ -5616,7 +5650,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
     offsets[f->length] = (size_t)ftell(out);
   }
   if (regions) {
-    flush_line(&e);
+    end_line(&e);
     region_end(out, f, region_start, f->length, terminated);
     region_table(out, f, id, plan, "");
   }
