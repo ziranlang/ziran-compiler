@@ -582,6 +582,9 @@ char *driver_web_natives(Driver *d) {
   if (c_executor) {
     zx_set(r, features, zx_number(features.heap->length), zx_utf8(r, "c-executor"));
   }
+  if (!driver_patterns(d)) {
+    zx_set(r, features, zx_number(features.heap->length), zx_utf8(r, "no-patterns"));
+  }
   if (compiler_ui_features(&r->program) & COMPILER_UI_3D) {
     zx_set(r, initializers, zx_number(initializers.heap->length),
            zx_utf8(r, "zx_three_web_register"));
