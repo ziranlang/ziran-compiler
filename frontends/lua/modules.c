@@ -567,6 +567,8 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
       kind = LUA_SCALAR_NUMBER;
       node->scalar_known = node->a->scalar_known;
       node->number = -node->a->number;
+    } else if (node->op == ZX_LUA_NOT && scalar_expression(node->a, locals, numbers)) {
+      kind = LUA_SCALAR_BOOLEAN;
     }
     break;
   case LUA_BINARY: {
@@ -604,6 +606,23 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
         }
         node->number = value;
       }
+    } else if (node->op >= LUA_COMPARE_BASE &&
+               node->op <= LUA_COMPARE_BASE + ZX_LUA_GE && left == LUA_SCALAR_NUMBER &&
+               right == LUA_SCALAR_NUMBER) {
+      kind = LUA_SCALAR_BOOLEAN;
+    }
+    break;
+  }
+  case LUA_AND:
+  case LUA_OR: {
+    int left = scalar_expression(node->a, locals, numbers);
+    int right = scalar_expression(node->b, locals, numbers);
+    if (left && left == right) {
+      kind = left;
+      node->scalar_known =
+          node->a->scalar_known && node->b->scalar_known &&
+          !memcmp(&node->a->number, &node->b->number, sizeof node->a->number);
+      node->number = node->a->number;
     }
     break;
   }

@@ -110,7 +110,11 @@ a join keeps a type only when both paths agree, and keeps a formatting constant
 only when both values have identical bits, including signed zero. Unknown
 numbers still use the Lua number-format module; proven Booleans select their
 literal text through ordinary branches. Mixed types retain the general
-compatibility path. Numeric for, while and repeat
+compatibility path. Numeric comparisons and `not` produce proven Booleans;
+`and` and `or` keep a scalar type when both operands have that type. Their
+lowering still selects Lua's actual operand. Proven numbers and strings are
+true in conditions, including zero, NaN and empty text; nil is false.
+Numeric for, while and repeat
 loops discard incoming constants for every assigned binding, then check that
 each normal backedge preserves its incoming scalar type. The for control
 binding is a fresh unknown Number on each iteration. Nested loops and prints

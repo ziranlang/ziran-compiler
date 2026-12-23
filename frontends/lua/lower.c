@@ -749,10 +749,17 @@ static int boolean_expression(const LuaNode *n) {
          n->kind == LUA_FALSE;
 }
 
-/* Negate only a proven Boolean. The Lua module decides the truth of
-   dynamic operands, including zero and empty strings. */
+/* A whole-chunk proof gives scalar truth without a module call: every Number
+ * and String is true, including zero, NaN and empty text. Unproven values keep
+ * the Lua module's predicate. The expression has already been evaluated. */
 static uint32_t predicate(Emit *e, const LuaNode *n, uint32_t value, int invert) {
-  if (!boolean_expression(n)) {
+  const LuaModule *lua = e->module->lua;
+  int scalar = (lua->scalar_output || lua->numeric_locals) ? n->scalar_kind : 0;
+  if (scalar == LUA_SCALAR_NUMBER || scalar == LUA_SCALAR_STRING) {
+    value = TEMP(e, BOOLEAN, 1);
+  } else if (scalar == LUA_SCALAR_NIL) {
+    value = TEMP(e, BOOLEAN, 0);
+  } else if (scalar != LUA_SCALAR_BOOLEAN && !boolean_expression(n)) {
     value = TEMP(e, CALL, entry(e, LUA_LIB_TEST), value);
   }
   return invert ? TEMP(e, UNARY, 0, value) : value;
