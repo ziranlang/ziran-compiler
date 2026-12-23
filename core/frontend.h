@@ -122,6 +122,7 @@ void frontend_bind_queries(Frontend *, SourceModule *);
 int frontend_javascript_source(const Source *);
 int frontend_relative_script(const char *);
 int frontend_javascript(SourceModule *);
+int frontend_page_name(const Symbol *);
 void frontend_check(Frontend *, SourceModule *);
 unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);

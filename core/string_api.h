@@ -52,6 +52,8 @@ static const ZxStringMethod zx_string_api[] = {
     {"toWellFormed", 0, 0, 0, 0, ZX_STRING, 0},
     {"trim", 0, 0, 0, 0, ZX_STRING, 0},
     {"trimEnd", 0, 0, 0, 0, ZX_STRING, 0},
+    {"trimLeft", 0, 0, 0, 0, ZX_STRING, 0},
+    {"trimRight", 0, 0, 0, 0, ZX_STRING, 0},
     {"trimStart", 0, 0, 0, 0, ZX_STRING, 0},
     {"valueOf", 0, 0, 0, 0, ZX_STRING, 0}};
 

@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- `TextEncoder`, `TextDecoder`, `escape`, `unescape`, `trimLeft` and `trimRight` work, and `hasOwnProperty` and the other names that the global object inherits.
+- A JavaScript program without a page answers `typeof window` and `typeof document` with `"undefined"`, so libraries see where they run.
+- Lua and other library modules load once also when the SDK sits behind a link or in the program's folder; they ended with "table expected".
 - Python: comparisons give what the class returns, in-place operators use all of a class's methods, and NumPy arrays have their own types, operators, masks, slices and text.
 - Native loops that count to 2147483647 or down to -2147483648 end, although LLVM makes them endless.
 - Python's `zip`, `enumerate`, `map`, `filter`, `reversed` and all of `itertools` take one item at a time, once, as CPython's: `zip(count(), text)` ends, and `len(zip(a))` is refused. Objects with only `__getitem__` can be iterated.

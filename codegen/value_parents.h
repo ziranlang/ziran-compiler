@@ -87,8 +87,8 @@ static const ValueParent value_parents[] = {
      0},
     {"numericParent", "constructor byteLength maxByteLength growable slice grow",
      "toStringTag", 63, 63, 1, BYTES, 0},
-    {"errorParent", "constructor name message toString stack", "", 64, 64, 1, ERRORS,
-     ZX_BUILTIN_ERROR},
+    {"errorParent", "constructor name message toString stack captureStackTrace", "", 64,
+     64, 1, ERRORS, ZX_BUILTIN_ERROR},
     {"evalErrorParent", "constructor name message", "", 65, 65, 64, NAMED,
      ZX_BUILTIN_EVAL_ERROR},
     {"rangeErrorParent", "constructor name message", "", 66, 66, 64, ERRORS,
@@ -120,6 +120,7 @@ static const struct {
     /* What takes the text of any record takes that of an error too. */
     {"add_error_text", "toString", 64, PROTOTYPE_OBJECT, ""},
     {"add_error_stack", "stack", 0, 0, ""},
+    {"add_error_capture", "captureStackTrace", 0, 0, ""},
     {"zx_module_init", "", 0, 0, ""},
     {"add_record_methods", "", 1, PROTOTYPE_OBJECT,
      "hasOwnProperty isPrototypeOf propertyIsEnumerable toLocaleString toString "

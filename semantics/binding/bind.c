@@ -70,6 +70,19 @@ static void reach_prototype_methods(SourceModule *m, int reflects) {
   m->reflects_prototypes |= reflects;
 }
 
+/* The global object is a record, so these are names too. */
+static int inherited_global(const char *name) {
+  static const char *const names[] = {
+      "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
+      "toLocaleString", "toString",      "valueOf"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if (!strcmp(name, names[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int prototype_method_name(const char *name) {
   static const char *const names[] = {
       "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
@@ -203,9 +216,36 @@ static unsigned object_parts(const Node *use) {
   return part ? part : OBJECT_ANY;
 }
 
+/* Whether S names a part of a page, which a program that shows nothing lacks. */
+int frontend_page_name(const Symbol *s) {
+  static const char others[] =
+      " eval import performance WebAssembly Temporal atob btoa fetch Reflect "
+      "globalThis AbortSignal crypto structuredClone setTimeout clearTimeout "
+      "setInterval clearInterval queueMicrotask navigator "
+      "requestAnimationFrame Function cancelAnimationFrame AbortController "
+      "BroadcastChannel Response URL MessageChannel WebSocket Event "
+      "MessageEvent CustomEvent EventTarget Blob FormData URLSearchParams "
+      "TextEncoder TextDecoder escape unescape ";
+  if (!s || (s->builtin != FRONTEND_WINDOW_MEMBER &&
+             s->builtin != FRONTEND_WINDOW_CONSTRUCTOR &&
+             (s->builtin != -2 || strcmp(s->name, "document")))) {
+    return 0;
+  }
+  size_t length = strlen(s->name);
+  for (const char *at = others; (at = strstr(at, s->name)); at += length) {
+    if (at[-1] == ' ' && at[length] == ' ') {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
                               Node *outer) {
   Symbol *resolved = frontend_resolve(symbol);
+  if (frontend_page_name(resolved)) {
+    m->uses_page = 1;
+  }
   if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
     double constant;
     if (parent && parent->kind == N_GET && !(m->tree->flags & F_WEB_SCRIPT) &&
@@ -295,6 +335,14 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
              !strcmp(resolved->name, "structuredClone")) {
     m->needs_javascript_clone = 1;
+  } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
+             (!strcmp(resolved->name, "escape") ||
+              !strcmp(resolved->name, "unescape"))) {
+    m->needs_javascript_escape = 1;
+  } else if (resolved && resolved->builtin == FRONTEND_WINDOW_CONSTRUCTOR &&
+             (!strcmp(resolved->name, "TextEncoder") ||
+              !strcmp(resolved->name, "TextDecoder"))) {
+    m->needs_javascript_encoding = 1;
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Intl")) {
     m->needs_javascript_intl = 1;
   }
@@ -358,13 +406,17 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
       global && (!strcmp(global->name, "window") || !strcmp(global->name, "self"));
   if (!global || global->builtin != FRONTEND_WINDOW_MEMBER || !key ||
       (strcmp(global->name, "globalThis") &&
-       (!window || (strcmp(key, "Temporal") && strcmp(key, "structuredClone")))) ||
+       (!window || (strcmp(key, "Temporal") && strcmp(key, "structuredClone") &&
+                    strcmp(key, "TextEncoder") && strcmp(key, "TextDecoder") &&
+                    strcmp(key, "escape") && strcmp(key, "unescape")))) ||
       (strcmp(key, "Math") && strcmp(key, "Object") && strcmp(key, "JSON") &&
        strcmp(key, "console") && strcmp(key, "Reflect") && strcmp(key, "Proxy") &&
        strcmp(key, "Promise") && strcmp(key, "DisposableStack") &&
        strcmp(key, "AsyncDisposableStack") && strcmp(key, "Iterator") &&
        strcmp(key, "Date") && strcmp(key, "Temporal") && strcmp(key, "Intl") &&
-       strcmp(key, "RegExp") && strcmp(key, "structuredClone"))) {
+       strcmp(key, "RegExp") && strcmp(key, "structuredClone") &&
+       strcmp(key, "TextEncoder") && strcmp(key, "TextDecoder") &&
+       strcmp(key, "escape") && strcmp(key, "unescape"))) {
     return 0;
   }
   n->kind = N_NAME;
@@ -1929,6 +1981,10 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     break;
   case N_POSTFIX:
   case N_UNARY:
+    if (!strcmp(n->text, "typeof") && n->a->kind == N_NAME &&
+        frontend_page_name(frontend_resolve(frontend_find(scope, n->a->text, 0)))) {
+      m->asks_page = 1;
+    }
     if (!strcmp(n->text, "++") || !strcmp(n->text, "--") ||
         (!strcmp(n->text, "delete") &&
          (n->a->kind == N_GET || n->a->kind == N_INDEX))) {
@@ -2068,6 +2124,18 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       ref->slot = module_slot(f, m);
       ref->type = frontend_primitive(f, TYPE_ANY);
       n->symbol = ref;
+    }
+    if (!n->symbol && frontend_javascript(m) && !(m->tree->flags & F_WEB_SCRIPT) &&
+        inherited_global(n->text)) {
+      Node *owner = source_node(n->source, N_NAME, n->start);
+      owner->text = "Object";
+      n->a = source_node(n->source, N_GET, n->start);
+      n->a->text = "prototype";
+      n->a->a = owner;
+      n->a->name_start = n->name_start = n->start;
+      n->kind = N_GET;
+      bind_reference(f, m, scope, n, parent, outer);
+      return;
     }
     if ((m->tree->flags & F_WEB_SCRIPT) && (!n->symbol || n->symbol->builtin != -1)) {
       if (!strcmp(n->text, "[[HostGlobal]]")) {

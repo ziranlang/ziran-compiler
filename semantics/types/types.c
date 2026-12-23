@@ -4868,6 +4868,8 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                         "dispatchEvent",
                                         "pageYOffset",
                                         "structuredClone",
+                                        "escape",
+                                        "unescape",
                                         "isSecureContext",
                                         "crossOriginIsolated",
                                         "origin",
@@ -4934,7 +4936,9 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "VTTCue",
                                              "Blob",
                                              "FormData",
-                                             "URLSearchParams"};
+                                             "URLSearchParams",
+                                             "TextEncoder",
+                                             "TextDecoder"};
   static Source source = {"ziran", "", 0, NULL};
   for (int ctor = 0; ctor <= 1; ctor++) {
     const char *const *names = ctor ? constructors : globals;
@@ -4946,6 +4950,8 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
       if (f->exclude_dom && strcmp(names[i], "eval") && strcmp(names[i], "import") &&
           strcmp(names[i], "Temporal") && strcmp(names[i], "Reflect") &&
           strcmp(names[i], "structuredClone") && strcmp(names[i], "globalThis") &&
+          strcmp(names[i], "TextEncoder") && strcmp(names[i], "TextDecoder") &&
+          strcmp(names[i], "escape") && strcmp(names[i], "unescape") &&
           strcmp(names[i], "Function")) {
         continue;
       }

@@ -3152,6 +3152,46 @@ static uint32_t property_key(Function *f, uint32_t key) {
   return TEMP(f, CALL, convert, string(f, "PropertyKey"), key);
 }
 
+static int is_suffix(const char *path, const char *end) {
+  size_t length = strlen(path), n = strlen(end);
+  return length >= n && !strcmp(path + length - n, end);
+}
+
+/* Whether this is a JavaScript program that shows nothing. Libraries ask by the names
+ * of the page, such as `document`, whether there is one. Code that uses them without
+ * asking needs one, and a module that exports something can belong to a program with
+ * a page. */
+static int without_page(Frontend *f) {
+  if (f->without_page) {
+    return f->without_page > 0;
+  }
+  const char *entry = f->entry->path;
+  int none = !f->website && (is_suffix(entry, ".js") || is_suffix(entry, ".mjs") ||
+                             is_suffix(entry, ".cjs"));
+  for (Symbol *s = f->entry->scope->symbols; s && none; s = s->next) {
+    none = !s->declaration || !(s->declaration->flags & F_EXPORT) ||
+           !strcmp(s->name, "main");
+  }
+  static const char *const views[] = {"/modules/react", "/modules/ui/", "/modules/app/",
+                                      "/modules/html/", "/react-native"};
+  for (SourceModule *m = f->modules; m && none; m = m->next) {
+    none = !is_suffix(m->path, ".tsx") && !is_suffix(m->path, ".jsx") &&
+           !is_suffix(m->path, ".zx") &&
+           (!m->uses_page || m->asks_page || strstr(m->path, "/node_modules/"));
+    for (size_t i = 0; i < sizeof views / sizeof *views; i++) {
+      none &= !strstr(m->path, views[i]);
+    }
+  }
+  f->without_page = none ? 1 : -1;
+  return none;
+}
+
+/* Whether S names a part of a page that this program doesn't have. */
+static int absent_page_name(Function *f, const Symbol *s) {
+  return frontend_javascript(f->module) && frontend_page_name(s) &&
+         without_page(f->frontend);
+}
+
 static uint32_t missing_name(Function *f, Node *n) {
   uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_REFERENCE_ERROR);
   EMIT(f, THROW, TEMP(f, CALL, error, string(f, n->text)));
@@ -4443,6 +4483,9 @@ static uint32_t expression_value(Function *f, Node *n) {
       uint32_t function = TEMP(f, GLOBAL_GET, library->index, getter->slot);
       return parse_json ? function : TEMP(f, CALL, function);
     }
+    if (absent_page_name(f, s)) {
+      return missing_name(f, n);
+    }
     if (s && s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Reflect")) {
       SourceModule *library = f->module->javascript_reflect;
       if (!library) {
@@ -4493,6 +4536,17 @@ static uint32_t expression_value(Function *f, Node *n) {
     if (s && s->builtin == FRONTEND_WINDOW_MEMBER &&
         !strcmp(s->name, "structuredClone") && f->module->javascript_clone) {
       return TEMP(f, CALL, library_export(f, f->module->javascript_clone, "getClone"));
+    }
+    if (s && s->builtin == FRONTEND_WINDOW_MEMBER && f->module->javascript_escape &&
+        (!strcmp(s->name, "escape") || !strcmp(s->name, "unescape"))) {
+      return library_export(f, f->module->javascript_escape, s->name);
+    }
+    if (s && s->builtin == FRONTEND_WINDOW_CONSTRUCTOR &&
+        f->module->javascript_encoding && !strncmp(s->name, "Text", 4)) {
+      return TEMP(
+          f, CALL,
+          library_export(f, f->module->javascript_encoding,
+                         s->name[4] == 'E' ? "getTextEncoder" : "getTextDecoder"));
     }
     /* The HTML document is a platform import, html.document. Timers and the clock
        are a host service of every runner and stay on the window of the timer host. */
@@ -5175,6 +5229,9 @@ static uint32_t expression_value(Function *f, Node *n) {
         return n->a->a ? TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME),
                               unresolved_name(f, n->a, 1))
                        : string(f, "undefined");
+      }
+      if (absent_page_name(f, frontend_resolve(s))) {
+        return string(f, "undefined");
       }
       /* Before execution a script's global names are still unresolvable. */
       if (s->lexical_ready && s->scope == f->module->scope->parent) {

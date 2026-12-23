@@ -67,6 +67,8 @@ static const SourceMethod source_methods[] = {
     {"trim", "textReceiver", 82, 0, ""},
     {"trimStart", "textReceiver", 83, 0, ""},
     {"trimEnd", "textReceiver", 84, 0, ""},
+    {"trimLeft", "textReceiver", 83, 0, ""},
+    {"trimRight", "textReceiver", 84, 0, ""},
     {"toLowerCase", "textReceiver", 85, 0, ""},
     {"toUpperCase", "textReceiver", 86, 0, ""},
     {"toLocaleLowerCase", "languageOperand", 87, 0, "-"},

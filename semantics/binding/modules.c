@@ -455,11 +455,17 @@ static const char *module_id(Frontend *f, const char *path) {
   }
   const char *base = f->entry_dir;
   size_t length = strlen(base);
+  /* A package of the SDK has the same identity wherever the SDK sits, also inside the
+   * entry folder. A program that belongs to the package counts from its own folder. */
+  package = sdk_package(f, path, &prefix);
+  int own =
+      package && !strncmp(base, path, prefix) && (base[prefix] == '/' || !base[prefix]);
+  if (package && !own) {
+    return package_id(f, package, path + prefix);
+  }
   if (!strncmp(path, base, length) && path[length] == '/') {
     return path + length + 1;
   }
-  /* A path outside the entry folder must not record where the SDK sits. */
-  package = sdk_package(f, path, &prefix);
   if (package) {
     return package_id(f, package, path + prefix);
   }
@@ -2819,6 +2825,14 @@ imports:
                                  "javascript/clone");
       f->clone_library = m->javascript_clone;
     }
+    if (m->needs_javascript_escape) {
+      require_javascript_library(f, m, builtins, &m->javascript_escape,
+                                 "javascript/escape");
+    }
+    if (m->needs_javascript_encoding) {
+      require_javascript_library(f, m, builtins, &m->javascript_encoding,
+                                 "javascript/encoding");
+    }
     if (m->needs_javascript_temporal) {
       require_javascript_library(f, m, builtins, &m->javascript_temporal,
                                  "javascript/temporal");
@@ -3369,6 +3383,16 @@ static int compile_source(ZxRuntime *runtime, const char *input,
                 .python_maps = python_maps,
                 .module_lines = (flags & LINK_MODULE_LINES) != 0,
                 .string_pool = &pool};
+  /* Files are known by their real paths, also those of an SDK behind a link. */
+  if (!compiler_root || !*compiler_root) {
+    compiler_root = getenv("ZIRAN_ROOT");
+  }
+  char *real_root =
+      compiler_root && *compiler_root ? host_realpath(compiler_root) : NULL;
+  if (real_root) {
+    f.compiler_root = source_text(&f.arena, real_root, strlen(real_root));
+    free(real_root);
+  }
   SourceOverlay *headers = NULL;
   if (script) {
     f.include_inputs = &headers;
