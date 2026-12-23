@@ -101,6 +101,8 @@ typedef struct {
   uint32_t id;
   RegFact *facts;
   int uses_dense_slot;
+  uint32_t *field_sites; /* Instructions that remember a record field. */
+  uint32_t field_count, field_capacity;
   uint32_t byte_store;
   const ZxInstruction *line;
   uint32_t line_offset;
@@ -2349,6 +2351,8 @@ static void test_value(Emitter *e, const ZxInstruction *op, uint32_t i) {
   e->facts[op->args[0]] = (RegFact){.known = 1, .tag = ZX_BOOLEAN};
 }
 
+#include "field_slots.h"
+
 /* Match the ZxHeap prefix through items. Its two size_t fields take a pointer
    slot each, so the target data layout determines their offsets and widths.
    Reject all special arrays, side records (including property descriptors),
@@ -2576,6 +2580,7 @@ static void dense_slot(FILE *out) {
         "  ret i1 false\n"
         "}\n",
         out);
+  field_slot(out);
 }
 
 /* The code unit at an exact index inside a string, or -1. A string's length
@@ -2775,9 +2780,13 @@ static void indexed(Emitter *e, const ZxInstruction *op, uint32_t pc,
   int dense = fact.known && fact.tag == ZX_NUMBER;
   uint32_t pair = read ? paired_store(e->f, label, pc) : 0;
   int reuse = !read && e->byte_store && e->byte_store == pc && get_fact(e, a[2]).word;
+  int field = !dense && !pair && !reuse && field_site(e, key);
   e->byte_store = 0;
   if (reuse) {
     store_byte(e, pc, a[2]);
+  }
+  if (field) {
+    field_access(e, pc, read, a, key);
   }
   if (dense) {
     e->uses_dense_slot = 1;
@@ -2802,7 +2811,7 @@ static void indexed(Emitter *e, const ZxInstruction *op, uint32_t pc,
     }
     fprintf(out, "  br label %%join%u\ndyn%u:\n", pc, pc);
   }
-  if (dense || reuse) {
+  if (dense || reuse || field) {
     if (e->line) {
       emit_line_call(e);
     }
@@ -2819,7 +2828,7 @@ static void indexed(Emitter *e, const ZxInstruction *op, uint32_t pc,
   } else {
     operation(e, op);
   }
-  if (dense || reuse) {
+  if (dense || reuse || field) {
     fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
   }
   if (read) {
@@ -5364,12 +5373,14 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
   }
   if (!sizing) {
     emit_operands(&e);
+    field_caches(&e);
   }
   free(flow.entry);
   free(flow.storage);
   operands_dispose(&e.operands);
   operands_dispose(&e.indices);
   free(e.pending);
+  free(e.field_sites);
   free(facts);
   free(boxed);
   free(label);
