@@ -971,7 +971,7 @@ static Node *class_definition(Node *member, Node *method, int enumerable) {
 /* Install JavaScript methods once on the class prototype.
  * Ordinary method calls and accessors receive their own dynamic this. */
 static Node *class_prototype_body(Node *name, Node *base, Node *shape, Node *methods,
-                                  Node *type_parameters) {
+                                  Node *type_parameters, const char *base_prototype) {
   Node *body = class_node(name, N_BLOCK, NULL), *tail = NULL;
   parse_append(&body->items, &tail,
                class_binding(class_node(name, N_NAME, "this"), class_prototype(name)));
@@ -981,7 +981,7 @@ static Node *class_prototype_body(Node *name, Node *base, Node *shape, Node *met
         class_call(name, "Object", "setPrototypeOf", class_node(name, N_NAME, "this"));
     link->a->items->next = base->kind == N_NULL
                                ? class_node(base, N_NULL, NULL)
-                               : class_node(base, N_NAME, "[[BasePrototype]]");
+                               : class_node(base, N_NAME, base_prototype);
     parse_append(&body->items, &tail, link);
   }
   for (Node *member = shape->items; member; member = member->next) {
@@ -991,15 +991,18 @@ static Node *class_prototype_body(Node *name, Node *base, Node *shape, Node *met
           class_method_receiver(part->a);
         }
       }
-    } else if (member->b && member->b->kind == N_FUNCTION &&
-               !(member->b->flags & F_ARROW)) {
+    } else if (member->b &&
+               ((member->b->kind == N_FUNCTION && !(member->b->flags & F_ARROW)) ||
+                !frontend_javascript_source(name->source))) {
+      /* A TypeScript method can also be the result of its decorators. */
       for (Node *step = methods; step; step = step->next) {
         Node *assignment = step->a;
         if (assignment->kind != N_BINARY || assignment->b != member->b) {
           continue;
         }
         step->a = class_method_definition(member, member->b);
-        if (!frontend_javascript_source(name->source) && shape->text) {
+        if (!frontend_javascript_source(name->source) && shape->text &&
+            member->b->kind == N_FUNCTION) {
           Node *instance = class_node(name, N_TYPE_NAME, shape->text);
           Node *end = NULL;
           for (Node *param = type_parameters; param; param = param->next) {
@@ -1016,6 +1019,114 @@ static Node *class_prototype_body(Node *name, Node *base, Node *shape, Node *met
     parse_append(&body->items, &tail, methods);
   }
   return body;
+}
+
+/* A statement that installs a public method or accessor on the receiver. */
+static int prototype_member(Node *step) {
+  if (step->kind != N_EXPR || !step->a) {
+    return 0;
+  }
+  Node *a = step->a;
+  if (a->kind == N_BINARY) {
+    return (a->flags & F_METHOD_INSTALL) != 0;
+  }
+  return a->kind == N_CALL && a->a && a->a->kind == N_GET && a->a->text &&
+         !strcmp(a->a->text, "defineProperty") && a->a->a && a->a->a->kind == N_NAME &&
+         !strcmp(a->a->a->text, "Object") && a->items && a->items->kind == N_NAME &&
+         !strcmp(a->items->text, "this");
+}
+
+/* Move the public methods and accessors of a TypeScript class to its
+ * prototype. Private methods stay with each instance. A derived instance,
+ * made by its base, takes this prototype as its parent first. */
+/* The text key that STEP installs on the prototype, or NULL for a computed one. */
+static Node *prototype_key(Node *step) {
+  Node *a = step->a;
+  Node *key =
+      a->kind == N_BINARY ? (a->a->kind == N_GET ? a->a : NULL) : a->items->next;
+  return key && (key->kind == N_GET || key->kind == N_STRING) && key->text ? key : NULL;
+}
+
+/* Hands the finished prototype to the runner as the parent of the class's kind,
+ * before any static part runs: an instance made there finds it already. */
+static Node *class_parent(Node *name, Node *shape, Node *shared, int *kinded) {
+  Node *marker = class_node(name, N_UNARY, "[[ClassParent]]");
+  marker->a = class_prototype(name);
+  marker->declaring_class = shape;
+  Node *last = NULL;
+  parse_append(&marker->items, &last, class_node(name, N_STRING, "constructor"));
+  for (Node *step = shared; step; step = step->next) {
+    Node *key = prototype_key(step);
+    if (!key) {
+      *kinded = 0;
+      return NULL;
+    }
+    parse_append(&marker->items, &last, class_node(key, N_STRING, key->text));
+  }
+  Node *statement = class_node(name, N_EXPR, NULL);
+  statement->a = marker;
+  return statement;
+}
+
+static void shared_prototype(Node *name, Node *base, Node *shape, Node *factory,
+                             Node *home, Node **methods, Node **last_method,
+                             Node **keys, Node **last_key, int *kinded) {
+  Node *shared = NULL, *last_shared = NULL, *own = NULL, *last_own = NULL;
+  /* Classes of one module share its scope, so each names its base's prototype. */
+  char *base_prototype = source_alloc(factory->source->arena, 48);
+  snprintf(base_prototype, 48, "[[BasePrototype%zu]]", factory->start);
+  for (Node *step = *methods, *next; step; step = next) {
+    next = step->next;
+    step->next = NULL;
+    if (prototype_member(step)) {
+      parse_append(&shared, &last_shared, step);
+    } else {
+      parse_append(&own, &last_own, step);
+    }
+  }
+  if (base) {
+    parse_append(
+        keys, last_key,
+        class_binding(class_node(base, N_NAME, base_prototype), class_prototype(base)));
+    Node *link = class_node(factory, N_EXPR, NULL);
+    link->a = class_call(factory, "Object", "setPrototypeOf",
+                         class_node(factory, N_NAME, "this"));
+    link->a->items->next = class_prototype(name);
+    link->next = own;
+    own = link;
+    if (!last_own) {
+      last_own = link;
+    }
+  }
+  if (home->text) {
+    parse_append(keys, last_key, class_binding(home, class_prototype(name)));
+  }
+  if (shared || base) {
+    Node *parent = *kinded ? class_parent(name, shape, shared, kinded) : NULL;
+    Node *body = class_prototype_body(name, base, shape, shared,
+                                      factory->type_parameters, base_prototype);
+    body->declaring_class = shape;
+    body->type_parameters = factory->type_parameters;
+    /* Its methods see the class's type parameters and its instance type, as an
+     * instance member does. */
+    body->flags |= F_NULL_BASE;
+    if (shape->text) {
+      Node *instance = body->annotation = class_node(name, N_TYPE_NAME, shape->text);
+      Node *end = NULL;
+      for (Node *param = factory->type_parameters; param; param = param->next) {
+        parse_append(&instance->items, &end,
+                     class_node(param, N_TYPE_NAME, param->text));
+      }
+    }
+    parse_append(keys, last_key, body);
+    if (parent) {
+      parse_append(keys, last_key, parent);
+    }
+  } else if (*kinded) {
+    parse_append(keys, last_key, class_parent(name, shape, NULL, kinded));
+  }
+  *methods = own;
+  *last_method = last_own;
 }
 
 static Node *class_throw(Node *at, const char *error) {
@@ -1041,11 +1152,29 @@ static Node *class_brand_add(Node *at, const char *brand) {
   return add;
 }
 
-static void class_brand(Node *name, const char *brand, Node **keys, Node **last) {
-  Node *create = class_node(name, N_CALL, NULL);
-  create->flags = F_CONSTRUCT;
-  create->a = class_node(name, N_NAME, "WeakSet");
-  parse_append(keys, last, class_binding(class_node(name, N_NAME, brand), create));
+/* A class whose methods are on its prototype finds its instances through
+ * their parents, as OrdinaryHasInstance does, and needs no brand. */
+static Node *prototype_test(Node *name) {
+  Node *object = class_node(name, N_GET, "prototype");
+  object->a = class_node(name, N_NAME, "Object");
+  Node *method = class_node(name, N_GET, "isPrototypeOf");
+  method->a = object;
+  Node *call = class_node(name, N_CALL, NULL);
+  call->a = class_node(name, N_GET, "call");
+  call->a->a = method;
+  call->items = class_prototype(name);
+  call->items->next = class_node(name, N_NAME, "value");
+  return call;
+}
+
+static void class_brand(Node *name, const char *brand, int shared, Node **keys,
+                        Node **last) {
+  if (!shared) {
+    Node *create = class_node(name, N_CALL, NULL);
+    create->flags = F_CONSTRUCT;
+    create->a = class_node(name, N_NAME, "WeakSet");
+    parse_append(keys, last, class_binding(class_node(name, N_NAME, brand), create));
+  }
   Node *test = class_node(name, N_FUNCTION, NULL);
   test->flags = F_ARROW;
   test->items = class_node(name, N_PARAM, NULL);
@@ -1054,7 +1183,9 @@ static void class_brand(Node *name, const char *brand, Node **keys, Node **last)
   test->annotation = class_node(name, N_TYPE_NAME, "boolean");
   test->a = class_node(name, N_BLOCK, NULL);
   test->a->items = class_node(name, N_RETURN, NULL);
-  test->a->items->a = class_call(name, brand, "has", class_node(name, N_NAME, "value"));
+  test->a->items->a =
+      shared ? prototype_test(name)
+             : class_call(name, brand, "has", class_node(name, N_NAME, "value"));
   Node *define = class_node(name, N_EXPR, NULL);
   define->a = class_call(name, "Object", "defineProperty",
                          class_node(name, N_NAME, name->text));
@@ -1691,6 +1822,10 @@ static const char *class_base_name(Node *base) {
 static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                               Node **allocation) {
   Lexer *l = &p->lex;
+  /* Only a class of the module itself can have a parent in the image's table: the
+   * function that hands it to the runner reads it from the module. */
+  int top_level = !p->function_depth && !p->nested_statement && !p->class_depth &&
+                  !p->namespace_body;
   Node *factory = make(p, N_FUNCTION);
   if (allocation) {
     *allocation = factory;
@@ -1929,6 +2064,20 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     base = class_node(factory, N_NAME, key);
   }
   Node *outer_home = p->home, *instance_home = class_node(factory, N_NAME, NULL);
+  /* TypeScript keeps its public methods once on the prototype, the parent of
+   * every instance, as JavaScript does, so that a base and each derived
+   * class agree on where a method is. super then reads the base prototype
+   * through the home object. Host adapters, Java bases and ambient classes
+   * keep their own conventions. */
+  int shared_methods = !js_class && !frontend_javascript_source(l->source) &&
+                       !p->ambient && !java_base && !null_base &&
+                       (!base || source_base || error_base);
+  /* Its instances then find the prototype by their kind, without an own parent. */
+  int kinded = shared_methods && !base && top_level && declaration == 1 && !decorators;
+  if (shared_methods && base) {
+    instance_home->flags |= F_METHOD_NAME;
+    instance_home->annotation = shape->c;
+  }
   Node *static_home = class_node(shape, N_NAME, NULL);
   if (!js_class && (parent || value_base) && base && base->kind == N_NAME) {
     static_home->annotation = class_node(base, N_TYPE_QUERY, "super");
@@ -3019,6 +3168,12 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       static_uses = private_static_accesses(static_body->items, static_uses);
       static_uses = private_static_accesses(decorations[0], static_uses);
     }
+    if (shared_methods) {
+      /* Methods on the prototype reach private state through the receiver. */
+      for (PrivateSlot *slot = slots; slot; slot = slot->next) {
+        slot->shared = 1;
+      }
+    }
     private_finish(p, slots, &keys, &last_key, js_class, name, static_uses);
     /* A superclass can return an already branded object. Private methods
      * and accessor pairs are installed before the first field initializer. */
@@ -3096,7 +3251,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   if (dynamic_base && !constructor && !null_base) {
     factory->items = base_parameters(factory);
   }
-  if ((js_class || null_base || declaration == OPTIONAL_DECLARATION_NAME) && !name) {
+  if ((js_class || null_base || shared_methods ||
+       declaration == OPTIONAL_DECLARATION_NAME) &&
+      !name) {
     char *key = source_alloc(l->source->arena, 48);
     snprintf(key, 48, "[[Class%zu]]", factory->start);
     name = class_node(factory, N_NAME, key);
@@ -3106,6 +3263,13 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     for (int phase = 0; phase < 4; phase++) {
       parse_append(&keys, &last_key, decorations[phase]);
     }
+  }
+  for (int phase = 0; phase < 4; phase++) {
+    kinded &= !decorations[phase];
+  }
+  if (shared_methods) {
+    shared_prototype(name, base, shape, factory, instance_home, &methods, &last_method,
+                     &keys, &last_key, &kinded);
   }
   if (js_class) {
     factory->text = name->text;
@@ -3159,8 +3323,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       parse_append(&keys, &last_key, decorations[phase]);
     }
     if (base || methods) {
-      parse_append(&keys, &last_key,
-                   class_prototype_body(name, base, shape, methods, NULL));
+      parse_append(
+          &keys, &last_key,
+          class_prototype_body(name, base, shape, methods, NULL, "[[BasePrototype]]"));
     }
     /* Public methods are shared. Only private elements are installed on
      * each receiver before its field initializers run. */
@@ -3302,8 +3467,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
        * allocate this, so executing the implicit allocation always throws,
        * before any field initialization can take effect. */
       factory->flags |= F_NULL_BASE;
-      Node *prototype =
-          class_prototype_body(name, base, shape, methods, factory->type_parameters);
+      Node *prototype = class_prototype_body(
+          name, base, shape, methods, factory->type_parameters, "[[BasePrototype]]");
       prototype->type_parameters = factory->type_parameters;
       prototype->flags |= F_NULL_BASE;
       parse_append(&keys, &last_key, prototype);
@@ -3360,6 +3525,18 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     } else if (js_class) {
       Node *target = class_node(factory, N_NAME, "[[NewTarget]]");
       receiver->a = class_call(factory, "Object", "create", class_prototype(target));
+    } else if (kinded) {
+      Node *instance = class_node(factory, N_UNARY, "[[ClassInstance]]");
+      instance->a = class_node(factory, N_OBJECT, NULL);
+      instance->declaring_class = shape;
+      for (Node *field = fields; field; field = field->next) {
+        instance->number++;
+      }
+      receiver->a = class_node(factory, N_CAST, "as");
+      receiver->a->a = instance;
+      receiver->a->annotation = class_node(factory, N_TYPE_NAME, "any");
+    } else if (shared_methods) {
+      receiver->a = class_call(factory, "Object", "create", class_prototype(name));
     } else {
       receiver->a = class_node(factory, N_OBJECT, NULL);
     }
@@ -3373,12 +3550,13 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     } else {
       parse_append(&body->items, &tail,
                    class_binding(class_node(factory, N_NAME, "this"), receiver));
-      if (brand) {
+      if (brand && !shared_methods) {
         parse_append(&body->items, &tail, class_brand_add(factory, brand));
       }
     }
   }
-  if (!js_class && source_base && (methods || constructor_uses_base_member)) {
+  if (!js_class && !shared_methods && source_base &&
+      (methods || constructor_uses_base_member)) {
     /* Save the base methods before installing overrides on this instance. */
     Node *snapshot = class_node(base, N_OBJECT, NULL);
     Node *spread = snapshot->items = class_node(base, N_PROPERTY, NULL);
@@ -3419,7 +3597,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     return value;
   }
   if (brand) {
-    class_brand(name, brand, &keys, &last_key);
+    class_brand(name, brand, shared_methods, &keys, &last_key);
   }
   Node *binding = class_binding(name, value);
   if (declaration && !js_class && frontend_javascript_source(l->source)) {

@@ -2322,6 +2322,11 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
             return n->type = body->type ? body->type : body->a->type;
           }
         }
+        /* Methods on the prototype of a TypeScript class see its instance type. */
+        if (owner && owner->kind == N_BLOCK && (owner->flags & F_NULL_BASE) &&
+            owner->declaring_class && owner->annotation) {
+          return n->type = frontend_type(f, current, owner->annotation);
+        }
         if (owner && owner->annotation &&
             ((owner->kind == N_FUNCTION && (owner->flags & F_CLASS)) ||
              (owner->kind == N_TYPE && (owner->annotation->flags & F_CLASS)))) {
