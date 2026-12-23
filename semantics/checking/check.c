@@ -28,6 +28,23 @@ static Type *switch_type(Check *c, Node *n, Type *context) {
 }
 
 /* A case can match if any pair of union constituents is comparable. */
+/* Whether the cases of a switch over SUBJECT left nothing for a default. */
+static int exhausted(Check *remaining, Node *subject) {
+  if (subject->kind == N_UNARY) {
+    subject = subject->a;
+  }
+  for (; subject; subject = subject->a) {
+    Type *rest = check_known(remaining, subject);
+    if (rest && rest->kind == TYPE_NEVER) {
+      return 1;
+    }
+    if (subject->kind != N_GET && subject->kind != N_INDEX) {
+      return 0;
+    }
+  }
+  return 0;
+}
+
 static int case_overlaps(Type *subject, Type *test) {
   if (subject->syntax && subject->syntax->kind == N_TYPE_PARAMETER &&
       subject->element) {
@@ -183,6 +200,138 @@ static void check_generator_return(Frontend *f, Node *fn, Type *value, Type *exp
   require_type(at, value, expected);
 }
 
+#include "loop_types.h"
+
+/* One round over the loop N. */
+static int check_loop(Check *c, Node *n, CheckLabel *label, LoopVariable *variables) {
+  int terminal = 0;
+  switch (n->kind) {
+  case N_DO: {
+    loop_heads(c, variables);
+    Check body = *c;
+    Narrow *entry = c->flow;
+    BreakTarget exits = {.collect = 1, .entry = entry}, repeats = exits;
+    body.in_loop++;
+    body.loop_breaks = variables; /* What repeats still sees the condition. */
+    body.loop_repeats = NULL;
+    body.break_target = &exits;
+    body.continue_target = &repeats;
+    if (label) {
+      label->breaks = &exits;
+      label->repeats = &repeats;
+    }
+    int ended = check_statement(&body, n->b);
+    /* The condition follows the end of the body and every continue. */
+    if (repeats.reached) {
+      if (!ended) {
+        check_record_exit(&body, &repeats);
+      }
+      body.flow = repeats.flow;
+      ended = 0;
+    }
+    check_statement_condition(&body, n, n->a);
+    Check done = body, breaks = *c, again = body;
+    check_narrow(&done, n->a, 0);
+    if (!ended && variables) {
+      check_narrow(&again, n->a, 1);
+      loop_edge(&again, variables, 0);
+      if (!(n->a->kind == N_BOOL && n->a->number)) {
+        loop_edge(&done, variables, 1);
+      }
+    }
+    breaks.flow = exits.flow;
+    /* The body runs at least once, so its assignments hold after the loop. */
+    if (!ended && !(n->a->kind == N_BOOL && n->a->number)) {
+      check_join_assignments(c, entry, &done, entry, exits.reached ? &breaks : &done);
+    } else {
+      terminal = !exits.reached;
+      if (exits.reached) {
+        check_join_assignments(c, entry, &breaks, entry, &breaks);
+      }
+    }
+    join_array_writes(c, &body, entry);
+    c->result = check_union(c->frontend, c->result, body.result);
+    break;
+  }
+  case N_FOR_OF:
+  case N_FOR_IN: {
+    loop_heads(c, variables);
+    loop_edge(c, variables, 1);
+    Check body = *c;
+    body.in_loop++;
+    body.loop_breaks = body.loop_repeats = variables;
+    body.break_target = body.continue_target = NULL;
+    check_iteration(&body, n);
+    if (!check_statement(&body, n->d)) {
+      loop_edge(&body, variables, 0);
+    }
+    join_array_writes(c, &body, c->flow);
+    c->result = check_union(c->frontend, c->result, body.result);
+    break;
+  }
+  case N_WHILE:
+  case N_FOR: {
+    Check body = *c;
+    BreakTarget exits = {0};
+    body.in_loop++;
+    body.loop_breaks = body.loop_repeats = variables;
+    body.break_target = &exits;
+    body.continue_target = NULL;
+    if (n->kind == N_FOR && n->a) {
+      if (n->a->kind == N_VARIABLES) {
+        check_statement(&body, n->a);
+      } else {
+        check_expression(&body, n->a, NULL);
+      }
+      /* The initializer executes even when the loop body never runs. */
+      c->flow = body.flow;
+    }
+    loop_heads(c, variables);
+    body.flow = c->flow;
+    exits.collect = 1;
+    exits.entry = c->flow;
+    Node *condition = n->kind == N_FOR ? n->b : n->a;
+    Check done = body;
+    if (condition) {
+      check_statement_condition(&body, n, condition);
+      done.flow = body.flow;
+      check_narrow(&done, condition, 0);
+      check_narrow(&body, condition, 1);
+      if (condition->kind == N_BOOL && !condition->number) {
+        body.unreachable = 1;
+      }
+    }
+    int ended = check_statement(&body, n->kind == N_FOR ? n->d : n->b);
+    int forever = !condition || (condition->kind == N_BOOL && condition->number);
+    if (!forever) {
+      loop_edge(&done, variables, 1);
+    }
+    terminal = forever && !exits.reached;
+    Check breaks = *c;
+    breaks.flow = exits.flow;
+    if (!forever) {
+      check_join_assignments(c, exits.entry, &done, exits.entry,
+                             exits.reached ? &breaks : NULL);
+    } else if (exits.reached) {
+      check_join_assignments(c, exits.entry, &breaks, exits.entry, NULL);
+    }
+    if (n->kind == N_FOR && n->c) {
+      check_expression(&body, n->c, NULL);
+    }
+    /* The step of a for loop also follows every continue. */
+    if (!ended || (variables && variables->back)) {
+      loop_edge(&body, variables, 0);
+    }
+    join_array_writes(c, &body, exits.entry);
+    c->result = check_union(c->frontend, c->result, body.result);
+    break;
+  }
+  default:
+    break;
+  }
+  return terminal;
+}
+
 int check_statement(Check *c, Node *n) {
   if (!n) {
     return 0;
@@ -336,11 +485,12 @@ int check_statement(Check *c, Node *n) {
   }
   case N_SWITCH: {
     Type *subject = switch_type(c, n->a, NULL);
-    BreakTarget exits = {0};
+    BreakTarget exits = {.collect = 1, .entry = c->flow};
     int has_default = 0, terminated = 1;
     Check branch = *c;
     branch.scope = n->b->scope;
     branch.break_target = &exits;
+    branch.loop_breaks = NULL;
     Check declarations = branch, remaining = branch;
     for (Node *item = n->b->items; item; item = item->next) {
       if (item->kind == N_CASE) {
@@ -353,9 +503,11 @@ int check_statement(Check *c, Node *n) {
                 item->source, item->name_start ? item->name_start : item->a->start,
                 item->end, "TS2678: case expression is not comparable to switch value");
           }
-          Node match = {.kind = N_BINARY, .text = "===", .a = n->a, .b = item->a};
-          check_narrow(&branch, &match, 1);
-          check_narrow(&remaining, &match, 0);
+          Node equal = {.kind = N_BINARY, .text = "===", .a = n->a, .b = item->a};
+          int chosen = n->a->kind == N_BOOL, is = chosen ? !!n->a->number : 1;
+          Node *match = chosen ? item->a : &equal; /* As in switch (true). */
+          check_narrow(&branch, match, is);
+          check_narrow(&remaining, match, !is);
         } else {
           branch.flow = remaining.flow;
           has_default = 1;
@@ -378,107 +530,27 @@ int check_statement(Check *c, Node *n) {
       }
     }
     c->result = check_union(c->frontend, c->result, branch.result);
-    if (!has_default && terminated && !exits.reached) {
-      c->flow = remaining.flow;
+    if (!terminated) {
+      check_record_exit(&branch, &exits);
     }
-    terminal = has_default && terminated && !exits.reached;
-    break;
-  }
-  case N_DO: {
-    Check body = *c;
-    Narrow *entry = c->flow;
-    BreakTarget exits = {.collect = 1, .entry = entry}, repeats = exits;
-    body.in_loop++;
-    body.break_target = &exits;
-    body.continue_target = &repeats;
-    if (labeled) {
-      label.breaks = &exits;
-      label.repeats = &repeats;
-    }
-    int ended = check_statement(&body, n->b);
-    /* The condition follows the end of the body and every continue. */
-    if (repeats.reached) {
-      if (!ended) {
-        check_record_exit(&body, &repeats);
-      }
-      body.flow = repeats.flow;
-      ended = 0;
-    }
-    check_statement_condition(&body, n, n->a);
-    Check done = body, breaks = *c;
-    check_narrow(&done, n->a, 0);
-    breaks.flow = exits.flow;
-    /* The body runs at least once, so its assignments hold after the loop. */
-    if (!ended && !(n->a->kind == N_BOOL && n->a->number)) {
-      check_join_assignments(c, entry, &done, entry, exits.reached ? &breaks : &done);
-    } else {
-      terminal = !exits.reached;
-      if (exits.reached) {
-        check_join_assignments(c, entry, &breaks, entry, &breaks);
+    if (!has_default) {
+      if (!exits.reached || !exhausted(&remaining, n->a)) {
+        check_record_exit(&remaining, &exits);
       }
     }
-    join_array_writes(c, &body, entry);
-    c->result = check_union(c->frontend, c->result, body.result);
+    terminal = !exits.reached;
+    if (exits.reached) {
+      c->flow = exits.flow;
+    }
     break;
   }
+  case N_DO:
   case N_FOR_OF:
-  case N_FOR_IN: {
-    Check body = *c;
-    body.in_loop++;
-    body.break_target = body.continue_target = NULL;
-    check_iteration(&body, n);
-    check_statement(&body, n->d);
-    join_array_writes(c, &body, c->flow);
-    c->result = check_union(c->frontend, c->result, body.result);
-    break;
-  }
+  case N_FOR_IN:
   case N_WHILE:
-  case N_FOR: {
-    Check body = *c;
-    BreakTarget exits = {0};
-    body.in_loop++;
-    body.break_target = &exits;
-    body.continue_target = NULL;
-    if (n->kind == N_FOR && n->a) {
-      if (n->a->kind == N_VARIABLES) {
-        check_statement(&body, n->a);
-      } else {
-        check_expression(&body, n->a, NULL);
-      }
-      /* The initializer executes even when the loop body never runs. */
-      c->flow = body.flow;
-    }
-    exits.collect = 1;
-    exits.entry = c->flow;
-    Node *condition = n->kind == N_FOR ? n->b : n->a;
-    Check done = body;
-    if (condition) {
-      check_statement_condition(&body, n, condition);
-      done.flow = body.flow;
-      check_narrow(&done, condition, 0);
-      check_narrow(&body, condition, 1);
-      if (condition->kind == N_BOOL && !condition->number) {
-        body.unreachable = 1;
-      }
-    }
-    check_statement(&body, n->kind == N_FOR ? n->d : n->b);
-    int forever = !condition || (condition->kind == N_BOOL && condition->number);
-    terminal = forever && !exits.reached;
-    Check breaks = *c;
-    breaks.flow = exits.flow;
-    if (!forever) {
-      check_join_assignments(c, exits.entry, &done, exits.entry,
-                             exits.reached ? &breaks : NULL);
-    } else if (exits.reached) {
-      check_join_assignments(c, exits.entry, &breaks, exits.entry, NULL);
-    }
-    if (n->kind == N_FOR && n->c) {
-      check_expression(&body, n->c, NULL);
-    }
-    join_array_writes(c, &body, exits.entry);
-    c->result = check_union(c->frontend, c->result, body.result);
+  case N_FOR:
+    terminal = check_settled_loop(c, n, labeled ? &label : NULL);
     break;
-  }
   case N_THROW:
     check_expression(c, n->a, NULL);
     terminal = 1;
@@ -521,6 +593,10 @@ int check_statement(Check *c, Node *n) {
   }
   case N_BREAK:
   case N_CONTINUE:
+    if (!n->text && !c->unreachable) {
+      loop_edge(c, n->kind == N_BREAK ? c->loop_breaks : c->loop_repeats,
+                n->kind == N_BREAK);
+    }
     if (n->text) {
       CheckLabel *found = NULL;
       for (CheckLabel *l = c->labels; l; l = l->next) {
@@ -537,6 +613,7 @@ int check_statement(Check *c, Node *n) {
       } else if (!c->unreachable) {
         BreakTarget *target = n->kind == N_BREAK ? found->breaks : found->repeats;
         found->exits |= n->kind == N_BREAK;
+        loop_edge(c, found->variables, n->kind == N_BREAK);
         if (target) {
           check_record_exit(c, target);
         }

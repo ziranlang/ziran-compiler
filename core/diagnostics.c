@@ -7,6 +7,7 @@ typedef struct SourceDiagnostic {
   Source *source;
   size_t at, end;
   int syntax;
+  size_t order;
   unsigned long code;
   char message[];
 } SourceDiagnostic;
@@ -85,7 +86,7 @@ static void record_diagnostic(Source *s, size_t at, size_t end, int syntax,
   }
   item->next = *slot;
   *slot = item;
-  arena->diagnostic_count++;
+  item->order = ++arena->diagnostic_count;
 }
 
 void source_diagnostic(Source *s, size_t at, const char *format, ...) {
@@ -115,6 +116,19 @@ void source_syntax_diagnostic(Source *s, size_t at, const char *format, ...) {
   va_start(args, format);
   record_diagnostic(s, at, at, 1, format, args);
   va_end(args);
+}
+
+/* Forget the diagnostics after the first COUNT, which came from checking something with
+ * types that turned out too narrow. */
+void source_discard_diagnostics(Arena *arena, size_t count) {
+  for (SourceDiagnostic **slot = &arena->diagnostics; *slot;) {
+    if ((*slot)->order > count) {
+      *slot = (*slot)->next;
+    } else {
+      slot = &(*slot)->next;
+    }
+  }
+  arena->diagnostic_count = count;
 }
 
 static void print_diagnostics(Arena *arena) {

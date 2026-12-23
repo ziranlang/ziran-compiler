@@ -54,6 +54,7 @@ void source_syntax_diagnostic(Source *, size_t, const char *, ...);
 void source_range_diagnostic(Source *, size_t, size_t, const char *, ...);
 _Noreturn void source_syntax_error(Source *, size_t, const char *, ...);
 void source_finish_diagnostics(Arena *);
+void source_discard_diagnostics(Arena *, size_t count);
 _Noreturn void source_error(Source *, size_t, const char *, ...);
 /* Reports a doubt about valid source text and goes on. */
 void source_warning(Source *, size_t, const char *);

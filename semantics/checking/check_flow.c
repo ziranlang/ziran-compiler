@@ -149,6 +149,28 @@ static void collect_function_member(Check *c, Node *owner, Node *target, Node *v
   c->function_members = member;
 }
 
+/* The variables without a type that the loop N writes, from the writes after BASE. A
+ * nested function runs at any time, and tsc wants a type for what it writes. */
+static void collect_loop_writes(Check *c, Node *n, FlowWrite *base) {
+  LoopWrite *before = c->loop_writes;
+  for (FlowWrite *w = c->writes; w != base; w = w->next) {
+    Node *decl = w->symbol->declaration;
+    if (w->last == SIZE_MAX || decl->kind != N_BIND || decl->annotation ||
+        !check_no_value(decl->b) || decl->start >= n->start) {
+      continue;
+    }
+    LoopWrite *known = c->loop_writes;
+    while (known != before && known->symbol != w->symbol) {
+      known = known->next;
+    }
+    if (known == before) {
+      LoopWrite *write = source_alloc(&c->frontend->arena, sizeof *write);
+      *write = (LoopWrite){n, w->symbol, c->loop_writes};
+      c->loop_writes = write;
+    }
+  }
+}
+
 /* A write in a branch or loop cannot be treated as final until the whole
  * statement has completed. Statement nodes need not carry an end offset, so
  * compute the last enclosed source position during the same traversal. */
@@ -192,6 +214,10 @@ static size_t collect_writes(Check *c, Node *n) {
     if (pos > last) {
       last = pos;
     }
+  }
+  if (n->kind == N_WHILE || n->kind == N_DO || n->kind == N_FOR ||
+      n->kind == N_FOR_IN || n->kind == N_FOR_OF) {
+    collect_loop_writes(c, n, base);
   }
   if (n->kind == N_EXPR || n->kind == N_VARIABLES || n->kind == N_IF ||
       n->kind == N_SWITCH || n->kind == N_TRY || n->kind == N_WHILE ||
@@ -778,6 +804,23 @@ static Type *unknown_equal(Frontend *f, Node *operand) {
   }
 }
 
+/* A test of an assignment, as in `(m = next()) !== null`, is one of its target. */
+static Node *tested(Check *c, Node *n) {
+  Node *target = n;
+  while (target && target->kind == N_BINARY && !strcmp(target->text, "=")) {
+    target = target->a;
+  }
+  if (target == n || !target ||
+      (target->kind != N_NAME && target->kind != N_GET && target->kind != N_INDEX)) {
+    return n;
+  }
+  Node *read = source_alloc(&c->frontend->arena, sizeof *read);
+  *read = *target;
+  read->type = n->type;
+  read->next = NULL;
+  return read;
+}
+
 void check_narrow(Check *c, Node *n, int truth) {
   if (!n) {
     return;
@@ -789,10 +832,19 @@ void check_narrow(Check *c, Node *n, int truth) {
   }
   if (n->kind == N_BINARY) {
     const char *op = n->text;
-    if (!strcmp(op, "=") && n->b->kind == N_NAME && n->b->type) {
+    if (!strcmp(op, "=")) {
       /* The result of an assignment has its right operand's value. */
-      Type *selected = frontend_logical_left(f, n->b->type, truth ? "||" : "&&");
-      check_remember(c, n->b, selected ? selected : frontend_primitive(f, TYPE_NEVER));
+      if (n->b->kind == N_NAME && n->b->type) {
+        Type *selected = frontend_logical_left(f, n->b->type, truth ? "||" : "&&");
+        check_remember(c, n->b,
+                       selected ? selected : frontend_primitive(f, TYPE_NEVER));
+      } else {
+        check_narrow(c, n->b, truth);
+      }
+      Node *target = tested(c, n);
+      if (target != n) {
+        check_narrow(c, target, truth);
+      }
       return;
     }
     if ((!strcmp(op, "&&") && truth) || (!strcmp(op, "||") && !truth)) {
@@ -809,6 +861,10 @@ void check_narrow(Check *c, Node *n, int truth) {
       check_join_flow(c, &left, &right);
       return;
     }
+    Node direct = *n;
+    direct.a = tested(c, n->a);
+    direct.b = tested(c, n->b);
+    n = &direct;
     if (truth && !strcmp(op, "instanceof") && n->b->kind == N_NAME) {
       Symbol *ctor = frontend_resolve(n->b->symbol);
       if (ctor && ctor->builtin == FRONTEND_WINDOW_MEMBER &&
@@ -1000,7 +1056,7 @@ void check_narrow(Check *c, Node *n, int truth) {
                    : !strcmp(literal->text, "symbol")    ? TYPE_SYMBOL
                    : !strcmp(literal->text, "bigint")    ? TYPE_BIGINT
                                                          : ZX_OBJECT;
-        value = value->a;
+        value = tested(c, value->a);
         type = check_known(c, value);
         if (!type && value->kind == N_NAME && (value->flags & F_UNASSIGNED_READ)) {
           /* The branch that admits undefined cannot establish assignment.

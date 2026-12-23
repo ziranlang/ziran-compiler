@@ -878,7 +878,7 @@ static Type *arithmetic(Check *c, Node *n, Type *a, Type *b) {
             "TS2363: the right operand of an arithmetic operation must be numeric");
       }
     }
-    return primitive(c, TYPE_ANY);
+    return primitive(c, add ? TYPE_ANY : ZX_NUMBER);
   }
   if (!a || !b) {
     return primitive(c, TYPE_ANY);
@@ -2356,6 +2356,7 @@ static Type *function(Check *c, Node *n, Type *expected) {
           : NULL;
   child.in_loop = 0;
   child.break_target = NULL;
+  child.loop_breaks = child.loop_repeats = NULL;
   child.continue_target = NULL;
   child.returns =
       c->invocation && c->invocation->function == n ? &c->invocation->exits : NULL;

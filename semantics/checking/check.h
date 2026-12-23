@@ -3,6 +3,7 @@
 #include "../../core/frontend.h"
 typedef struct Narrow Narrow;
 typedef struct CheckLabel CheckLabel;
+typedef struct LoopVariable LoopVariable; /* See loop_types.h. */
 
 struct Narrow {
   Node *expression;
@@ -16,6 +17,7 @@ struct CheckLabel {
   const char *name;
   int loopish, exits;
   struct BreakTarget *breaks, *repeats;
+  LoopVariable *variables;
   CheckLabel *next;
 };
 
@@ -28,6 +30,13 @@ typedef struct {
   Node *function;
   BreakTarget exits;
 } Invocation;
+
+/* A loop that writes a variable declared before it without a type. */
+typedef struct LoopWrite {
+  Node *loop;
+  Symbol *symbol;
+  struct LoopWrite *next;
+} LoopWrite;
 
 typedef struct FunctionMember {
   Node *function, *target, *value;
@@ -48,6 +57,8 @@ typedef struct {
   Scope *execution; /* Outermost scope of this synchronous execution. */
   Invocation *invocation;
   struct FlowWrite *writes;
+  LoopWrite *loop_writes;
+  LoopVariable *loop_breaks, *loop_repeats; /* Of the loop that such a jump leaves. */
   FunctionMember *function_members;
   Node *array_target; /* Receiver of a write or length access. */
   Type *result, *expected_result, *yield_context, *context_only;
