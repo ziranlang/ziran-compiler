@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python: reading attributes and calling methods of ordinary classes takes less time than before, and `functools.total_ordering` accepts comparisons from `operator`.
 - Python: classes have several bases with CPython's method order, `super()` in every form, `__new__`, metaclasses, descriptors and members that can change later, and can extend `dict`, `list`, `tuple`, `str`, `int`, `float`, `set` and errors. `enum` has `Flag`, `IntFlag` and `StrEnum`, and `max` and `min` take `key` and `default`.
 - `TextEncoder`, `TextDecoder`, `escape`, `unescape`, `trimLeft` and `trimRight` work, and `hasOwnProperty` and the other names that the global object inherits.
 - `typeof window` and `typeof document` in JavaScript tell where the program runs: `"object"` in a browser or a window, `"undefined"` in the console. A program that only asks keeps the fast web engine.

@@ -3178,7 +3178,9 @@ static void assign(Python *p, Tree *t, unsigned id) {
     }
     emit(p, ",$tmp%u);", id);
   } else if (is(t, "Attribute")) {
-    emit(p, "$writeAttr(");
+    const char *name = text(t, "attr");
+    int whole = !strcmp(name, "__class__") || !strcmp(name, "__dict__");
+    emit(p, whole ? "$writeWhole(" : "$writeAttr(");
     expr(p, field(t, "value"));
     emit(p, ",'%s',$tmp%u);", text(t, "attr"), id);
   } else {
