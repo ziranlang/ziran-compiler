@@ -4866,6 +4866,7 @@ static void window_declarations(Node *body) {
       known->a = class_node(b, N_BINARY, "||");
       known->a->a = class_node(b, N_BINARY, "in");
       known->a->a->a = class_node(b, N_STRING, b->a->text);
+      known->a->a->a->text_length = strlen(b->a->text);
       known->a->a->b = class_node(b, N_NAME, "[[GlobalObject]]");
       Node *set = known->a->b = class_node(b, N_BINARY, "=");
       set->a = class_node(b, N_GET, b->a->text);
