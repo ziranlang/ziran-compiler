@@ -6,19 +6,15 @@
 - A component library can list properties that its components ignore in the exported type `JSXIgnored`; the compiler warns at a tag that sets one.
 - Text in JSX after `condition ? (name) : (` may hold any character, also apostrophes and `·`.
 - Array methods, `Array.from`, `String.fromCharCode`, `Promise.resolve` and similar functions have TypeScript's types when read as values. `call`, `apply` and `bind` use the last overload, with constraints for type parameters.
-- Native programs link PCRE2 only when something in them uses text patterns or opens other images.
-- C modules can use `ziran/javascript/regexp` in programs that never use RegExp themselves.
-- C modules get the unique key that all modules share for a name with `zxv_shared_key`.
-- C modules can read the parent of a kind of value and make instances of a class: `zxv_kind_parent` and `zxv_instance`.
-- C modules turn a whole plain value into bytes and back with `zxv_tree_data` and `zxv_tree_from`.
+- Native programs link PCRE2 only when they use text patterns or open other images. C modules import `newRegExp` from `ziran/javascript/regexp.c` instead of `zxv_regexp`, also in programs that never use RegExp themselves.
+- C modules share named keys with `zxv_shared_key`, read kind parents and make class instances with `zxv_kind_parent` and `zxv_instance`, and turn plain values into bytes and back with `zxv_tree_data` and `zxv_tree_from`.
 - `|`, `&`, `^`, `~` and the shifts of numbers are machine operations, and a value that stays a 32-bit integer through a loop is one in the image too. Such loops take an eighth to half of the time.
 - Sums, products, remainders and comparisons of whole numbers are integer operations where every possible result fits 32 bits.
-- Lua scalar branches, loops, comparisons and primitive equality keep proven operations and print without unused global machinery, retaining exact formatting, truth and type changes.
+- Lua scalar roots run directly, retaining local debug records; proven branches, loops, comparisons, byte lengths and logical operands print without unused global machinery, preserving formatting, truth and type changes.
 - `Math.floor`, `ceil`, `trunc`, `round`, `sqrt`, `abs`, `sign`, `min`, `max`, `imul`, `clz32` and `fround` are arithmetic, unless a program replaces a function of `Math`. A program that uses only these links no Math library.
 - TypeScript functions call themselves and later functions of their file directly: recursion over numbers is up to 12 times faster in native code.
 - Loops over plain numbers run up to 15 times faster in native code, and images carry no unused dynamic copies of numbers.
 - `RegExp` comes from `ziran/javascript/regexp`, in the parts a program uses. Searches with a literal run without an object, and `new RegExp` of a fixed text is a literal. A pattern that can match otherwise than in other engines gives a warning.
-- C modules lose `zxv_regexp`; they import `newRegExp` from `ziran/javascript/regexp.c`.
 - Python's `await` follows Python's rules: objects with `__await__` work, and other values raise a TypeError. `yield from` takes every iterator and gives its result.
 - Async generators no longer call `Promise.prototype.then`, which a program can replace.
 - Array patterns read the elements of an untouched array directly instead of through a result object for each.
@@ -45,22 +41,19 @@
 - Array patterns read every value that is not known to be an array through its iterator and close it; generators accept patterns in declarations and `catch`.
 - Errors in C name the right line, also inside macros; native functions read and write C memory directly.
 - TypeScript generators carry their iterator method, as in JavaScript; `Array.from`, `Array.fromAsync`, `Set`, `Map` and `Promise.all` take every iterable.
-- A second build on Windows compiles only what changed: C objects are kept by the content of all files they read, and new ones compile several at a time.
+- Windows builds reuse C objects by the content of all files they read and compile new ones in parallel; programs get their icon, version and publisher from `[package]` in `ziran.toml` without a resource compiler.
 - A misspelled name in `[package]`, such as `verison`, gets a warning with its line and the right name.
-- Windows programs get their icon, version and publisher from `[package]` in `ziran.toml`; no resource compiler is needed.
 - `Temporal`, `Date`, iterator helpers, set operations, `Map.groupBy` and the methods of `Boolean`, `Symbol` and `BigInt` come from `ziran/javascript`, linked only when used.
 - C `floor`, `ceil`, `trunc` and `sqrt` compile to one typed operation, so functions that use them stay fast to call.
 - C modules can calculate with integers of any size (`zxv_integer_add` and eleven more) and read wrapped values, key descriptions and digits.
-- Python: a task that awaits a promise of another language can be cancelled.
 - Native apps store equal argument lists and call sequences once, and split large functions into fewer pieces.
 - `(x as any).f?.()` and `(x as any)?.f()` work when `x` is a plain name.
-- Python's `asyncio` has tasks, `gather`, `wait_for`, `timeout`, `TaskGroup`, `Lock`, `Event` and `Queue`, in CPython's order.
+- Python's `asyncio` has tasks, `gather`, `wait_for`, `timeout`, `TaskGroup`, `Lock`, `Event` and `Queue`, in CPython's order; a task awaiting another language's promise can be cancelled.
 - Python exception groups choose their class and show their size as in CPython.
 - Loops that only read and compute run faster in native code, and read what no turn changes only once.
 - A program links one copy of `ziran/host`, also when it is linked from outside the SDK.
-- Python's `except TypeError`, `except ValueError` and `except Exception` catch matching errors of C modules and the runner.
+- Python's `except TypeError`, `except ValueError` and `except Exception` catch matching errors of C modules and the runner; Python's `except RecursionError` and Java's `catch (StackOverflowError e)` catch a call that is too deep.
 - Python floats reach every function, method and callback of a package as plain numbers.
 - Page scripts without `type="module"` can use `console`, `Math`, `JSON` and `Object` again.
-- Python's `except RecursionError` and Java's `catch (StackOverflowError e)` catch a call that is too deep.
 - `import type * as name` imports the types of a module without loading it.
 - JSX compiles in a package folder without a `ziran.toml`.

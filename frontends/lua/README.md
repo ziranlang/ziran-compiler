@@ -109,14 +109,15 @@ conditions or proven comparisons. Each branch carries its own local state;
 a join keeps a type only when both paths agree, and keeps a formatting constant
 only when both values have identical bits, including signed zero. Unknown
 numbers still use the Lua number-format module; proven Booleans select their
-literal text through ordinary branches. Mixed types retain the general
+literal text through ordinary branches. Unproven mixed types retain the general
 compatibility path. Numeric comparisons, equality of proven primitives and
 `not` produce proven Booleans. Valid UTF-8 strings use the shared text lowering,
 including embedded NULs and supplementary characters, without normalization.
 The equality proof admits these strings and the single nil representation
 produced by the closed root. Invalid UTF-8, byte operations, string ordering
 and escaping values retain general Lua semantics.
-`and` and `or` keep a scalar type when both operands have that type. Their
+`and` and `or` retain the selected operand's proof when the left operand's truth
+is known, or a shared scalar type when both operands have that type. Their
 lowering still selects Lua's actual operand. Proven numbers and strings are
 true in conditions, including zero, NaN and empty text; nil is false.
 Numeric for, while and repeat

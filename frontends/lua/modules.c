@@ -640,7 +640,23 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
   case LUA_OR: {
     int left = scalar_expression(node->a, locals, numbers);
     int right = scalar_expression(node->b, locals, numbers);
-    if (left && left == right) {
+    int truth = left == LUA_SCALAR_NUMBER || left == LUA_SCALAR_STRING ? 1
+                : left == LUA_SCALAR_NIL                               ? 0
+                : left == LUA_SCALAR_BOOLEAN && node->a->scalar_known
+                    ? node->a->number != 0.0
+                    : -1;
+    if (left && right && truth >= 0) {
+      /* Zero and empty text are true in Lua. Keep the selected operand's
+       * proof even when its type differs from the unused operand. Lowering
+       * still evaluates the expression with its original short circuit. */
+      const LuaNode *selected =
+          (node->kind == LUA_AND ? truth : !truth) ? node->b : node->a;
+      kind = selected->scalar_kind;
+      node->scalar_known = selected->scalar_known;
+      node->number = selected->number;
+      node->scalar_length_known = selected->scalar_length_known;
+      node->scalar_length = selected->scalar_length;
+    } else if (left && left == right) {
       kind = left;
       node->scalar_known =
           node->a->scalar_known && node->b->scalar_known &&
