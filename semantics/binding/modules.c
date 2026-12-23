@@ -2795,9 +2795,64 @@ static Scope *core(Frontend *f) {
   return scope;
 }
 
+/* Whether code below N may replace a function of Math: it writes a member of
+ * Math, or passes Math on. PARENT and OUTER are the nodes around N. */
+static int changes_math(Node *n, Node *parent, Node *outer) {
+  if (!n) {
+    return 0;
+  }
+  Symbol *symbol = n->kind == N_NAME ? frontend_resolve(n->symbol) : NULL;
+  if (symbol && symbol->builtin == -2 && !strcmp(symbol->name, "Math")) {
+    if (!parent || parent->kind != N_GET || !outer) {
+      return 1;
+    }
+    switch (outer->kind) {
+    case N_CALL:
+    case N_GET:
+    case N_BIND:
+    case N_EXPR:
+    case N_RETURN:
+    case N_CONDITIONAL:
+      return 0;
+    case N_BINARY:
+      return outer->a == parent && parse_assignment_operator(outer->text);
+    case N_UNARY:
+      return !strcmp(outer->text, "delete") || !strcmp(outer->text, "++") ||
+             !strcmp(outer->text, "--");
+    default:
+      return 1;
+    }
+  }
+  if (changes_math(n->a, n, parent) || changes_math(n->b, n, parent) ||
+      changes_math(n->c, n, parent) || changes_math(n->d, n, parent)) {
+    return 1;
+  }
+  for (Node *item = n->items; item; item = item->next) {
+    if (changes_math(item, n, parent)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* The declared and inferred types say which operators need ECMAScript's rules. */
 static void link_operator_rules(Frontend *f) {
+  int math = 0;
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    math |= m->inlines_math;
+    f->changes_math |= m->changes_math;
+  }
+  for (SourceModule *m = f->modules; math && m && !f->changes_math; m = m->next) {
+    f->changes_math = (m->inlines_math || m->needs_javascript_math) &&
+                      changes_math(m->tree, NULL, NULL);
+  }
   unsigned rules = frontend_operand_rules(f);
+  for (SourceModule *m = f->modules; f->changes_math && m; m = m->next) {
+    if (m->inlines_math && !m->javascript_math) {
+      require_javascript_library(f, m, f->builtins, &m->javascript_math,
+                                 "javascript/math");
+    }
+  }
   /* Where a static method of Object can be replaced or read as a value, every
    * module reads them at run time, and ziran/javascript/object-statics defines
    * them. */

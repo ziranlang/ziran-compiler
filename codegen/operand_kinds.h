@@ -1578,8 +1578,19 @@ static OperandRule node_rule(SourceModule *m, Node *n) {
   return binary_rule(id, a, b, n->b);
 }
 
+/* An argument of an operation on Numbers becomes one, as with unary +. */
+static OperandRule argument_rule(SourceModule *m, Node *argument) {
+  return unary_rule(2, expression_kinds(m, argument));
+}
+
 static void scan_rules(KindScan *scan, Node *n) {
   scan->rules |= (unsigned)node_rule(scan->module, n).rules;
+  if (n->kind == N_CALL && !scan->frontend->changes_math &&
+      frontend_math_operation(n)) {
+    for (Node *argument = n->items; argument; argument = argument->next) {
+      scan->rules |= (unsigned)argument_rule(scan->module, argument).rules;
+    }
+  }
   visit_children(scan, n, scan_rules);
 }
 

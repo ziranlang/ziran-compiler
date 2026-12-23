@@ -156,7 +156,15 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
                               Node *outer) {
   Symbol *resolved = frontend_resolve(symbol);
   if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
-    m->needs_javascript_math = 1;
+    double constant;
+    if (parent && parent->kind == N_GET && !(m->tree->flags & F_WEB_SCRIPT) &&
+        (frontend_math_constant(parent, &constant) ||
+         (outer && outer->a == parent && frontend_math_operation(outer)))) {
+      m->inlines_math = 1;
+    } else {
+      m->needs_javascript_math = 1;
+      m->changes_math |= !parent;
+    }
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "console")) {
     m->needs_javascript_console = 1;

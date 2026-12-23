@@ -6,6 +6,7 @@
 #include "../../zx/ops01.h"
 #include "../core/frontend.h"
 #include "../core/methods.h"
+#include "../core/numeric.h"
 #include "../core/regexp.h"
 #include "../driver/web/resource_mime.h"
 #include "../frontends/c99/c99.h"
@@ -1545,6 +1546,40 @@ static uint32_t await_value(Function *f, Node *source, uint32_t value) {
   return TEMP(f, AWAIT, value);
 }
 
+/* A call Math.name(...) as an operation on Numbers, or 0. All arguments are
+ * evaluated before the first becomes a Number. */
+static uint32_t math_operation(Function *f, Node *call) {
+  int operation = f->frontend->changes_math || !ecmascript_operators(f->module)
+                      ? 0
+                      : frontend_math_operation(call);
+  if (!operation) {
+    return 0;
+  }
+  Words values = {0};
+  for (Node *argument = call->items; argument; argument = argument->next) {
+    note_conversion(f, argument);
+    push(&values, expression(f, argument));
+  }
+  size_t i = 0;
+  for (Node *argument = call->items; argument; argument = argument->next, i++) {
+    OperandRule rule = argument_rule(f->module, argument);
+    if (rule.rules) {
+      values.data[i] = TEMP(f, UNARY, 2, values.data[i], rule_function(f, rule));
+    } else if (values.count == 1) {
+      values.data[i] = TEMP(f, UNARY, 2, values.data[i]);
+    }
+  }
+  uint32_t result = values.data[0];
+  if (operation < NUMERIC_BINARY) {
+    result = TEMP(f, UNARY, (uint32_t)operation, result);
+  }
+  for (i = 1; i < values.count; i++) {
+    result = TEMP(f, ARITH, (uint32_t)operation, result, values.data[i]);
+  }
+  free(values.data);
+  return result;
+}
+
 /* Math.name(x) and Reflect.name(x) call a small function of the ECMAScript
  * adapter. That function still honours a replaced method, and converts its
  * arguments as the method does. The method is read before the arguments, which
@@ -1622,6 +1657,10 @@ static uint32_t method_owner(Function *f, Node *call, uint32_t value) {
 }
 
 static uint32_t chain_call(Function *f, Node *original, Chain *chain) {
+  uint32_t computed = math_operation(f, original);
+  if (computed) {
+    return computed;
+  }
   Node unwrapped = *original;
   unwrapped.a = frontend_reference(original->a);
   Node *n = &unwrapped;
@@ -4376,7 +4415,10 @@ static uint32_t expression(Function *f, Node *n) {
       free(values.data);
       return result;
     }
-    uint32_t adapted = namespace_call(f, n);
+    uint32_t adapted = math_operation(f, n);
+    if (!adapted) {
+      adapted = namespace_call(f, n);
+    }
     if (adapted) {
       return adapted;
     }
@@ -6138,6 +6180,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->javascript_math) {
     SourceModule *library = module->javascript_math;
+    start_late_library(&f, frontend, module, library);
     Symbol *install = frontend_find(library->scope, "installMath", 0);
     if (!install) {
       source_error(&module->source, 0, "ECMAScript Math adapter has no installer");

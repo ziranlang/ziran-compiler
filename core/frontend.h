@@ -234,6 +234,9 @@ int frontend_builtin(Node *);
 /* Whether CALL calls the global structuredClone. */
 int frontend_clone_call(const Node *call);
 int frontend_math_constant(Node *, double *value);
+/* The operation of core/numeric.h that a call Math.name(...) stands for while the
+ * program replaces no function of Math, or 0. */
+int frontend_math_operation(const Node *call);
 Type *frontend_index_type(Frontend *, Type *, size_t index);
 Type *frontend_spread_member(Frontend *, Type *owner, Symbol *);
 Type *frontend_rest_type(Frontend *, Type *, Node *pattern, size_t index);

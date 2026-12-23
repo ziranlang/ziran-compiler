@@ -6,6 +6,7 @@
 #include "../../zx/ops01.h"
 #include "../../zx/ssa.h"
 #include "word_range.h"
+#include "../core/numeric.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -1426,6 +1427,7 @@ static uint32_t numeric_binary(Lower *l, uint32_t op, uint32_t x, uint32_t y) {
 }
 
 #include "inline_number.h"
+#include "numeric.h"
 
 /* The entry dominates every use. Count distinct reachable blocks because
  * instruction() already shares exact literals inside a block. Compare the
@@ -1726,6 +1728,13 @@ static void lower_function(Lower *l) {
       uint32_t left = l->numbers[a[2]] - 1, right = l->numbers[a[3]] - 1;
       v = lower_word(l, a[1], left, right);
       l->numbers[a[0]] = v == left || v == right ? v + 1 : word_result(l, v);
+      write_value(l, a[0], NONE);
+      continue;
+    }
+    if ((code == ZX_OP_ARITH || code == ZX_OP_UNARY) && a[1] >= NUMERIC) {
+      uint32_t x = read_typed(l, a[2], ZX01_F64);
+      uint32_t y = code == ZX_OP_ARITH ? read_typed(l, a[3], ZX01_F64) : x;
+      l->numbers[a[0]] = numeric_operation(l, a[1], x, y) + 1;
       write_value(l, a[0], NONE);
       continue;
     }

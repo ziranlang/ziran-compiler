@@ -1,5 +1,6 @@
 #include "../checking/check.h"
 #include "../../driver/web/resource_mime.h"
+#include "../../core/numeric.h"
 #include "date_types.h"
 #include <ctype.h>
 #include <float.h>
@@ -5630,6 +5631,45 @@ int frontend_builtin(Node *n) {
     }
   }
   return -1;
+}
+
+int frontend_math_operation(const Node *call) {
+  static const struct {
+    const char *name;
+    int operation;
+  } functions[] = {
+      {"floor", NUMERIC_FLOOR},  {"ceil", NUMERIC_CEIL},    {"trunc", NUMERIC_TRUNC},
+      {"sqrt", NUMERIC_SQRT},    {"abs", NUMERIC_ABS},      {"round", NUMERIC_ROUND},
+      {"sign", NUMERIC_SIGN},    {"fround", NUMERIC_FLOAT}, {"clz32", NUMERIC_ZEROS},
+      {"imul", NUMERIC_PRODUCT}, {"min", NUMERIC_MINIMUM},  {"max", NUMERIC_MAXIMUM}};
+
+  const Node *callee = call->kind == N_CALL ? call->a : NULL;
+  if (!callee || callee->kind != N_GET || callee->a->kind != N_NAME ||
+      ((call->flags | callee->flags) & F_OPTIONAL) || (call->flags & F_CONSTRUCT)) {
+    return 0;
+  }
+  Symbol *space = frontend_resolve(callee->a->symbol);
+  if (!space || space->builtin != -2 || strcmp(space->name, "Math")) {
+    return 0;
+  }
+  int count = 0;
+  for (const Node *argument = call->items; argument; argument = argument->next) {
+    if (argument->flags & F_SPREAD) {
+      return 0;
+    }
+    count++;
+  }
+  for (size_t i = 0; i < sizeof functions / sizeof *functions; i++) {
+    int operation = functions[i].operation;
+    if (!strcmp(callee->text, functions[i].name)) {
+      return (operation >= NUMERIC_MINIMUM   ? count > 0
+              : operation == NUMERIC_PRODUCT ? count == 2
+                                             : count == 1)
+                 ? operation
+                 : 0;
+    }
+  }
+  return 0;
 }
 
 int frontend_math_constant(Node *n, double *value) {

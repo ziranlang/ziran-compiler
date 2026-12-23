@@ -193,6 +193,13 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
          (flow_number(state[a[2]]) && flow_number(state[a[3]])))) {
       return ZX01_BOOL;
     }
+    if (a[1] == NUMERIC_PRODUCT) {
+      return FLOW_SIGNED;
+    }
+    if (a[1] >= NUMERIC) {
+      uint32_t both = merge_states(state[a[2]], state[a[3]]);
+      return flow_word(both) ? both : ZX01_F64;
+    }
     if (!flow_number(state[a[2]]) || !flow_number(state[a[3]])) {
       return ZX01_DYN;
     }
@@ -204,6 +211,13 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
     }
     return a[1] <= 4 ? ZX01_F64 : ZX01_DYN;
   case ZX_OP_UNARY:
+    if (a[1] >= NUMERIC) {
+      return a[1] == NUMERIC_ZEROS ? FLOW_WORD
+             : (a[1] <= NUMERIC_TRUNC || a[1] == NUMERIC_ROUND) &&
+                     flow_word(state[a[2]])
+                 ? state[a[2]]
+                 : ZX01_F64;
+    }
     /* not is bool and plus without a function takes only numbers. Minus can
      * negate a BigInt, so it needs its input proved. */
     return a[1] == 0                               ? ZX01_BOOL

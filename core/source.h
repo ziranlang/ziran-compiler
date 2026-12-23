@@ -444,6 +444,8 @@ struct SourceModule {
   unsigned console_members;
   int needs_javascript_console, console_requires_object, console_text_only;
   int needs_javascript_math; /* Resolved value references only. */
+  int inlines_math;          /* Calls that are operations, unless Math changes. */
+  int changes_math;          /* Math itself is a value here. */
   int needs_javascript_reflect;
   int needs_javascript_proxy;
   int needs_javascript_promise, awaits;
@@ -578,6 +580,7 @@ struct Frontend {
    * after checking when some operand can need them. */
   SourceModule *operand_rules, *operator_rules;
   int operator_rules_scheduled;
+  int changes_math; /* The program may replace a function of Math. */
   SourceModule
       *clone_library; /* structuredClone, when a module of the program uses it. */
   /* The module whose foreign_* exports read and write Lua tables for other
