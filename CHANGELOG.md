@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Text in JSX after `condition ? (name) : (` may hold any character, also apostrophes and `·`.
 - Native programs link PCRE2 only when something in them uses text patterns or opens other images.
 - C modules can use `ziran/javascript/regexp` in programs that never use RegExp themselves.
 - C modules get the unique key that all modules share for a name with `zxv_shared_key`.

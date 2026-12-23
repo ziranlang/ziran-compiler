@@ -652,6 +652,35 @@ static void template_ahead(Lexer *l, unsigned depth) {
   source_error(s, s->length, "TS1160: Unterminated template literal.");
 }
 
+static int arrow_ahead(Lexer from);
+
+/* A generic function type may name one bare parameter, which generic_ahead
+ * leaves to JSX in TSX. Read past its ">" only where "(" follows. */
+static int generic_type_ahead(Lexer l) {
+  Lexer name = l;
+  lex_next(&name);
+  if (name.token.kind == TOK_NAME) {
+    lex_next(&name);
+    if (token_is(&name, ">")) {
+      size_t at = name.token.end;
+      while (at < l.source->length && isspace((unsigned char)l.source->text[at])) {
+        at++;
+      }
+      if (at == l.source->length || l.source->text[at] != '(') {
+        return 0;
+      }
+      /* The parser reports what is wrong when it reads this for good. */
+      Arena *arena = l.source->arena;
+      struct SourceDiagnostic *reported = arena->diagnostics;
+      lex_next(&name);
+      int is_type = arrow_ahead(name);
+      arena->diagnostics = reported;
+      return is_type;
+    }
+  }
+  return generic_ahead(l, 1);
+}
+
 static int arrow_ahead(Lexer from) {
   Lexer l = from;
   if (!token_is(&l, "(")) {
@@ -711,7 +740,16 @@ static int arrow_ahead(Lexer from) {
   /* The actual parameter and return type grammar is checked by the parser.
      Members of an object type in the return type end with semicolons. */
   unsigned nested = 0;
+  int type_start = 1;
+  lex_next(&l);
   while (l.token.kind != TOK_END) {
+    /* Where a type starts, "<" can only open a generic function type. Else the
+       colon belongs to a conditional and JSX follows, whose text is no code. */
+    if (type_start && token_is(&l, "<") && !generic_type_ahead(l)) {
+      return 0;
+    }
+    type_start = token_is(&l, "(") || token_is(&l, "[") || token_is(&l, "|") ||
+                 token_is(&l, "&") || token_is(&l, ",") || token_is(&l, ":");
     int closes = token_is(&l, "}") || token_is(&l, ")") || token_is(&l, "]");
     if (!nested &&
         (closes || token_is(&l, "=>") || token_is(&l, ";") || token_is(&l, "="))) {
