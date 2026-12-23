@@ -50,7 +50,8 @@ typedef struct {
   uint32_t target; /* Capture-free function identity, plus one. */
   uint32_t text;   /* String constant, plus one. */
   uint32_t
-      member; /* Function stored under the name this value was read by, plus one. */
+      member;     /* Function stored under the name this value was read by, plus one. */
+  uint32_t table; /* Operation of a Map or Set of that name, plus one. */
   uint64_t bits;
 } RegFact;
 
@@ -654,9 +655,10 @@ enum {
   FLOW_UNSIGNED = FLOW_FITS | (WORD_U32 << FLOW_WORD_SHIFT)
 };
 
-/* A register holds at most one of these: a function identity, a string constant
- * or a value read by a name that only one function is stored under. */
-enum { FLOW_TARGET, FLOW_TEXT, FLOW_MEMBER };
+/* A register holds at most one of these: a function identity, a string constant,
+ * a value read by a name that only one function is stored under, or one read by the
+ * name of an operation of Map or Set. */
+enum { FLOW_TARGET, FLOW_TEXT, FLOW_MEMBER, FLOW_TABLE };
 
 typedef struct {
   uint32_t target;
@@ -671,6 +673,7 @@ static uint32_t call_target(const NativeCalls *calls, uint32_t id);
 static uint32_t binding_target(const NativeCalls *calls, uint32_t module,
                                uint32_t slot);
 static uint32_t member_target(const NativeCalls *calls, uint32_t text);
+static int table_name(const NativeCalls *calls, uint32_t name);
 static uint32_t capture_target(const NativeCalls *calls, const ZxFunction *f,
                                uint32_t capture);
 static uint32_t local_target(const NativeCalls *calls, const ZxFunction *f,
@@ -685,8 +688,9 @@ static int word_sum(unsigned op, unsigned x, unsigned y) {
 static RegFact flow_fact(FlowFact value) {
   unsigned char kind = value.kind;
   if (value.role) {
-    return value.role == FLOW_TEXT ? (RegFact){.text = value.target}
-                                   : (RegFact){.member = value.target};
+    return value.role == FLOW_TEXT    ? (RegFact){.text = value.target}
+           : value.role == FLOW_TABLE ? (RegFact){.table = value.target}
+                                      : (RegFact){.member = value.target};
   }
   if (kind & FLOW_NUMBER) {
     return (RegFact){.known = 1,
@@ -743,6 +747,11 @@ static void flow_step(const ZxFunction *f, const ZxInstruction *op, FlowFact *st
       }
     }
     role = target ? FLOW_MEMBER : FLOW_TARGET;
+    if (!target && calls && op->op == ZX_OP_GET && a[2] < f->registers &&
+        state[a[2]].role == FLOW_TEXT) {
+      target = (uint32_t)(table_name(calls, state[a[2]].target - 1) + 1);
+      role = target ? FLOW_TABLE : FLOW_TARGET;
+    }
     break;
   case ZX_OP_CAPTURE_GET:
   case ZX_OP_LOCAL_GET:
@@ -1485,6 +1494,7 @@ static void result_type_query(Emitter *e, const ZxInstruction *builtin,
 
 static int guarded_call(Emitter *e, const ZxInstruction *op, uint32_t target,
                         uint32_t any_closure);
+static int table_apply_call(Emitter *e, const ZxInstruction *op, uint32_t pc);
 
 /* A call whose callee is not proven. Pass the arguments in order, so the
    runtime does not decode the operands a second time. */
@@ -1544,7 +1554,10 @@ static int method_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
   if (e->byte_store) {
     fputs("  store ptr null, ptr %borrow\n", e->out);
   }
-  flush_line(e);
+  int table = table_apply_call(e, op, pc);
+  if (!table) {
+    flush_line(e);
+  }
   next = words;
   for (uint32_t i = 0; i < 3; i++) {
     memcpy(next, frame_operands(e, op + i)->args, op[i].count * sizeof *words);
@@ -1553,6 +1566,9 @@ static int method_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
   ZxInstruction all = {.op = ZX_OP_JUMP, .args = words, .count = count};
   shared_call(e, &all, "zx_shared_call_method");
   fputs(")\n", e->out);
+  if (table) {
+    fprintf(e->out, "  br label %%join%u\njoin%u:\n", pc, pc);
+  }
   free(words);
   clear_fact(e, op->args[0]);
   clear_fact(e, apply->args[0]);
@@ -5400,11 +5416,20 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       break;
     case ZX_OP_GET:
     case ZX_OP_SET: {
-      uint32_t member =
-          op->op == ZX_OP_GET ? member_target(calls, get_fact(&e, a[2]).text) : 0;
+      uint32_t text = op->op == ZX_OP_GET ? get_fact(&e, a[2]).text : 0;
+      uint32_t member = member_target(calls, text);
+      int table = text && !member ? table_name(calls, text - 1) : -1;
+      if (table >= 0 && !e.storage_path) {
+        table_read(&e, op, i, table);
+      }
       indexed(&e, op, i, label);
+      if (table >= 0 && !e.storage_path) {
+        fprintf(out, "  br label %%tableend%u\ntableend%u:\n", i, i);
+      }
       if (member) {
         facts[a[0]] = (RegFact){.member = member};
+      } else if (table >= 0) {
+        facts[a[0]] = (RegFact){.table = (uint32_t)table + 1};
       }
       break;
     }
@@ -5990,6 +6015,10 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden ptr @zx_ir_room(ptr,ptr,ptr,i32)\n"
         "declare hidden i32 @zx_ir_text_order(ptr,ptr) nounwind memory(read)\n"
         "declare hidden i32 @zx_ir_text_part(ptr,ptr,ptr,ptr,ptr,i32)\n"
+        "declare hidden i32 @zx_ir_table(ptr,ptr,ptr,ptr,ptr,i32)\n"
+        "declare hidden i32 @zx_ir_text_concat(ptr,ptr,ptr,ptr,ptr,i32)\n"
+        "declare hidden i32 @zx_ir_table_method(ptr,ptr,ptr,i32)\n"
+        "declare hidden i32 @zx_ir_table_apply(ptr,ptr,ptr,ptr,ptr,ptr,i32)\n"
         "declare hidden i32 @zx_ir_number_text(ptr,ptr,ptr)\n"
         "declare hidden i32 @zx_ir_digits(ptr,ptr) nounwind\n"
         "declare hidden i32 @zx_ir_text_append(ptr,ptr,ptr,ptr) nounwind\n"

@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Native code calls the operations of Map and Set, and makes the text of a template, without looking a method up.
 - A `let` without a type takes the types of all turns of a loop, so `if (!best || x > best) best = x` is accepted, also with `continue`, `break` and labels. The types after a `switch` join those of its cases, and `while ((m = next()) !== null)` rules out `null` for `m`.
 - Python functions, methods and lambdas have `__name__` and `__qualname__`, as builtins and classes do.
 - `any` behaves as in TypeScript: it stays `any` after an assignment to a variable, field or element, also when a member is optional, and is accepted by typed arrays, `Map`, `Array.from`, `map`, `sort` and the like. A `let` that starts as `null` takes the type of later values.

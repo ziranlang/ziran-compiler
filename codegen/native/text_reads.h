@@ -161,6 +161,14 @@ static void text_helpers(FILE *out) {
       ZX_BOOLEAN);
 }
 
+static int named_text(const ZxHeap *text, const char *name) {
+  size_t at = 0;
+  while (at < text->length && (unsigned char)name[at] == text->text[at]) {
+    at++;
+  }
+  return at == text->length && !name[at];
+}
+
 /* The operation behind the method called NAME that compiled code can do in place. */
 static uint32_t text_method(const NativeCalls *calls, uint32_t name) {
   static const struct {
@@ -175,15 +183,33 @@ static uint32_t text_method(const NativeCalls *calls, uint32_t name) {
   }
   const ZxHeap *text = calls->program->strings[name].heap;
   for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
-    size_t at = 0;
-    while (at < text->length && (unsigned char)methods[i].name[at] == text->text[at]) {
-      at++;
-    }
-    if (at == text->length && !methods[i].name[at]) {
+    if (named_text(text, methods[i].name)) {
       return methods[i].bit;
     }
   }
   return 0;
+}
+
+/* The operation of a Map or Set called NAME, by its place in the runner's list, or
+ * -1. */
+static int table_name(const NativeCalls *calls, uint32_t name) {
+  static const char *const names[ZX_TABLE_OPERATIONS] = {"get", "set", "add", "has",
+                                                         "delete"};
+  if (name >= calls->program->string_count) {
+    return -1;
+  }
+  const ZxHeap *text = calls->program->strings[name].heap;
+  for (int i = 0; i < ZX_TABLE_OPERATIONS; i++) {
+    if (named_text(text, names[i])) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/* What it takes: set a key and a value, the others a key. */
+static int table_takes(int operation, uint32_t arguments) {
+  return operation >= 0 && arguments == (operation == 1 ? 2u : 1u);
 }
 
 /* Both take the join from a hit, and leave the block of the ordinary operation open. */
@@ -218,6 +244,98 @@ static void text_part_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
   fprintf(e->out, ", i32 %u)\n  %%read%u = icmp ne i32 %%part%u, 0\n", bit, pc, pc);
 }
 
+/* Reads the function of an operation of a Map or Set, before the read of any value. */
+static void table_read(Emitter *e, const ZxInstruction *op, uint32_t pc,
+                       int operation) {
+  const uint32_t *a = op->args;
+  address(e, pc, "tbase", a[1]);
+  address(e, pc, "treg", a[0]);
+  fprintf(e->out,
+          "  %%ttag%u = load i32, ptr %%tbase%u\n"
+          "  %%thost%u = icmp eq i32 %%ttag%u, %u\n"
+          "  br i1 %%thost%u, label %%table%u, label %%value%u\ntable%u:\n"
+          "  %%kept%u = call i32 @zx_ir_table_method(ptr %%ctx, ptr %%treg%u, ptr "
+          "%%tbase%u, i32 %d)\n"
+          "  %%tknown%u = icmp ne i32 %%kept%u, 0\n"
+          "  br i1 %%tknown%u, label %%tableend%u, label %%value%u\nvalue%u:\n",
+          pc, pc, pc, pc, ZX_USERDATA, pc, pc, pc, pc, pc, pc, pc, operation, pc, pc,
+          pc, pc, pc, pc);
+}
+
+/* Calls the function that table_read gave without collecting its arguments. OP is the
+ * array of them; see method_call. Leaves the block of the ordinary call open. */
+static int table_apply_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
+  const ZxInstruction *call = op + 2;
+  int operation = (int)get_fact(e, call->args[2]).table - 1;
+  if (!table_takes(operation, op->count - 1)) {
+    return 0;
+  }
+  address(e, pc, "callee", call->args[2]);
+  address(e, pc, "base", call->args[3]);
+  address(e, pc, "key", op->args[1]);
+  if (operation == 1) {
+    address(e, pc, "more", op->args[2]);
+  }
+  address(e, pc, "reg", call->args[0]);
+  fprintf(e->out,
+          "  %%table%u = call i32 @zx_ir_table_apply(ptr %%ctx, ptr %%reg%u, ptr "
+          "%%callee%u, ptr %%base%u, ptr %%key%u, ptr ",
+          pc, pc, pc, pc, pc);
+  if (operation == 1) {
+    fprintf(e->out, "%%more%u", pc);
+  } else {
+    fputs("null", e->out);
+  }
+  fprintf(e->out, ", i32 %d)\n  %%read%u = icmp ne i32 %%table%u, 0\n", operation, pc,
+          pc);
+  text_miss(e, pc);
+  return 1;
+}
+
+static void table_call(Emitter *e, const ZxInstruction *op, uint32_t pc,
+                       int operation) {
+  const uint32_t *a = op->args;
+  address(e, pc, "base", a[1]);
+  address(e, pc, "key", a[3]);
+  if (op->count == 5) {
+    address(e, pc, "more", a[4]);
+  }
+  address(e, pc, "reg", a[0]);
+  fprintf(e->out,
+          "  %%table%u = call i32 @zx_ir_table(ptr %%ctx, ptr %%reg%u, ptr %%base%u, "
+          "ptr %%key%u, ptr ",
+          pc, pc, pc, pc);
+  if (op->count == 5) {
+    fprintf(e->out, "%%more%u", pc);
+  } else {
+    fputs("null", e->out);
+  }
+  fprintf(e->out, ", i32 %d)\n  %%read%u = icmp ne i32 %%table%u, 0\n", operation, pc,
+          pc);
+  text_miss(e, pc);
+  slow_operation(e, op);
+  fprintf(e->out, "  br label %%join%u\njoin%u:\n", pc, pc);
+  clear_fact(e, a[0]);
+}
+
+/* Texts and numbers as one text, which is what a template is. */
+static void text_concat_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
+  const ZxInstruction *wire = frame_operands(e, op);
+  uint32_t words = operands(e, wire);
+  address(e, pc, "base", op->args[1]);
+  address(e, pc, "reg", op->args[0]);
+  fprintf(
+      e->out,
+      "  %%whole%u = call i32 @zx_ir_text_concat(ptr %%ctx, ptr %%reg%u, ptr "
+      "%%base%u, ptr %%regs, ptr getelementptr (i32, ptr @args%u, i32 %u), i32 %u)\n",
+      pc, pc, pc, e->id, words + 3, op->count - 3);
+  fprintf(e->out, "  %%read%u = icmp ne i32 %%whole%u, 0\n", pc, pc);
+  text_miss(e, pc);
+  slow_operation(e, op);
+  fprintf(e->out, "  br label %%join%u\njoin%u:\n", pc, pc);
+  clear_fact(e, op->args[0]);
+}
+
 static void text_method_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   FILE *out = e->out;
   const uint32_t *a = op->args;
@@ -227,6 +345,16 @@ static void text_method_call(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   int part = (bit & (ZX_TEXT_SLICE | ZX_TEXT_SPAN)) != 0;
   if (op->count == 5 && !part) {
     bit = 0;
+  }
+  int table = bit || e->storage_path ? -1 : table_name(e->calls, a[2]);
+  if (!e->storage_path && op->count > 3 && a[2] < e->calls->program->string_count &&
+      named_text(e->calls->program->strings[a[2]].heap, "concat")) {
+    text_concat_call(e, op, pc);
+    return;
+  }
+  if (table_takes(table, op->count - 3)) {
+    table_call(e, op, pc, table);
+    return;
   }
   RegFact key = bit ? get_fact(e, a[3]) : (RegFact){0};
   if (!bit || (key.known && key.tag != ZX_NUMBER)) {
