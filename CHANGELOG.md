@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Python: all of typing works, with NamedTuple, TypedDict, Protocol and Callable. Types that only annotations name add nothing to a program.
 - Python: Counter, OrderedDict, defaultdict, deque and named tuples are classes that programs can extend, and a program links only those it names.
 - Python's `time` has `perf_counter`, `monotonic`, `process_time`, their `_ns` forms, `sleep`, `localtime`, `mktime`, `timezone`, `altzone` and `daylight`. `process_time` counts the time that a program did not sleep.
 - Python: reading attributes and calling methods of ordinary classes takes less time than before, and `functools.total_ordering` accepts comparisons from `operator`.

@@ -86,6 +86,10 @@ typedef struct Python {
    */
   int uses_names;
   const char *outer_name;
+  /* Nothing can read the annotations of functions, so they are left out. The names that
+   * the program reads then tell which imported types it needs. */
+  int drops_annotations;
+  struct Python *read;
   int module_annotations, uses_annotations, uses_type_params, lazy_type;
   size_t capacity;
   char *buffer;
@@ -636,19 +640,13 @@ static const char *const *library_exports(const char *module) {
       "Generic",       "NoDefault",       "ParamSpec",
       "ParamSpecArgs", "ParamSpecKwargs", "TypeAliasType",
       "TypeVar",       "TypeVarTuple",    NULL};
-  static const char *const typing_names[] = {"Generic",
-                                             "ParamSpec",
-                                             "ParamSpecArgs",
-                                             "ParamSpecKwargs",
-                                             "TypeAliasType",
-                                             "TypeVarTuple",
+  static const char *const typing_names[] = {"ForwardRef",
                                              "Any",
                                              "Never",
                                              "NoReturn",
                                              "Self",
                                              "LiteralString",
                                              "TypeAlias",
-                                             "NoDefault",
                                              "ClassVar",
                                              "Final",
                                              "Required",
@@ -657,12 +655,55 @@ static const char *const *library_exports(const char *module) {
                                              "TypeGuard",
                                              "TypeIs",
                                              "Unpack",
+                                             "Pattern",
+                                             "Match",
+                                             "IO",
+                                             "BinaryIO",
+                                             "TextIO",
+                                             "Concatenate",
                                              "List",
                                              "Dict",
                                              "Tuple",
                                              "Set",
                                              "FrozenSet",
                                              "Type",
+                                             "Counter",
+                                             "Deque",
+                                             "DefaultDict",
+                                             "OrderedDict",
+                                             "ChainMap",
+                                             "Awaitable",
+                                             "Coroutine",
+                                             "AsyncIterable",
+                                             "AsyncIterator",
+                                             "Iterable",
+                                             "Iterator",
+                                             "Reversible",
+                                             "Container",
+                                             "Collection",
+                                             "AbstractSet",
+                                             "MutableSet",
+                                             "Mapping",
+                                             "MutableMapping",
+                                             "Sequence",
+                                             "MutableSequence",
+                                             "ByteString",
+                                             "MappingView",
+                                             "KeysView",
+                                             "ItemsView",
+                                             "ValuesView",
+                                             "Generator",
+                                             "AsyncGenerator",
+                                             "Hashable",
+                                             "Sized",
+                                             "TypeVar",
+                                             "NoDefault",
+                                             "ParamSpec",
+                                             "TypeVarTuple",
+                                             "ParamSpecArgs",
+                                             "ParamSpecKwargs",
+                                             "TypeAliasType",
+                                             "Generic",
                                              "Union",
                                              "Optional",
                                              "Literal",
@@ -671,13 +712,38 @@ static const char *const *library_exports(const char *module) {
                                              "get_args",
                                              "get_type_hints",
                                              "NewType",
-                                             "TypeVar",
+                                             "Callable",
+                                             "AnyStr",
+                                             "Text",
+                                             "ContextManager",
+                                             "AsyncContextManager",
+                                             "Protocol",
+                                             "runtime_checkable",
+                                             "is_protocol",
+                                             "get_protocol_members",
+                                             "SupportsInt",
+                                             "SupportsFloat",
+                                             "SupportsComplex",
+                                             "SupportsBytes",
+                                             "SupportsIndex",
+                                             "SupportsAbs",
+                                             "SupportsRound",
+                                             "NamedTuple",
+                                             "TypedDict",
+                                             "is_typeddict",
+                                             "overload",
+                                             "get_overloads",
+                                             "clear_overloads",
+                                             "assert_never",
+                                             "reveal_type",
+                                             "dataclass_transform",
                                              "TYPE_CHECKING",
                                              "cast",
                                              "assert_type",
                                              "final",
                                              "override",
                                              "no_type_check",
+                                             "no_type_check_decorator",
                                              NULL};
   static const char *const types_names[] = {
       "SimpleNamespace", "MappingProxyType", "GenericAlias",       "UnionType",
@@ -1305,7 +1371,83 @@ static int listed(const char *names, const char *name) {
 
 /* operator and sys are made of single members. */
 static int by_member(const char *module) {
-  return listed(" operator _operator sys collections _collections ", module);
+  return listed(" operator _operator sys collections _collections typing ", module);
+}
+
+static const char *stdlib_module(const char *module);
+
+/* Whether something in the program could read the annotations of a function. A module
+ * of the program itself isn't looked into. */
+static int reads_annotations(Tree *n) {
+  static const char readers[] =
+      " __annotations__ get_type_hints get_annotations signature getfullargspec "
+      "singledispatch singledispatchmethod exec eval globals vars ";
+  if (is(n, "Import") || is(n, "ImportFrom")) {
+    for (Tree *a = field(n, "names"); a; a = more(a)) {
+      const char *module = is(n, "Import") ? text(a, "name") : text(n, "module");
+      if (!strcmp(module, "inspect") ||
+          (is(n, "ImportFrom") && atoi(text(n, "level"))) ||
+          (!library_exports(module) && !stdlib_module(module) &&
+           !listed(" __future__ builtins math json string contextlib asyncio ",
+                   module))) {
+        return 1;
+      }
+    }
+  }
+  const char *name = is(n, "Name")        ? text(n, "id")
+                     : is(n, "Attribute") ? text(n, "attr")
+                     : is(n, "alias")     ? text(n, "name")
+                                          : "";
+  if (*name && listed(readers, name)) {
+    return 1;
+  }
+  if (is(n, "Constant") && is(field(n, "value"), "str") &&
+      !strcmp(field(n, "value")->text, "\"__annotations__\"")) {
+    return 1;
+  }
+  for (Tree *child = n->child; child; child = child->next) {
+    if (reads_annotations(child)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* An annotation that calls something has an effect of its own. */
+static int calls(Tree *n) {
+  for (; n; n = n->next) {
+    if (is(n, "Call") || is(n, "NamedExpr") || is(n, "Await") || calls(n->child)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int annotation_field(Tree *n, Tree *child) {
+  return (is(n, "arg") && !strcmp(child->field, "annotation")) ||
+         (function(n) && !strcmp(child->field, "returns"));
+}
+
+/* The names that code reads, without the annotations that are left out. */
+static void collect_read(Python *p, Tree *n) {
+  if (is(n, "Name")) {
+    emit(p->read, "%s ", text(n, "id"));
+  }
+  for (Tree *child = n->child; child; child = child->next) {
+    if (annotation_field(n, child)) {
+      p->drops_annotations &= !calls(child);
+    } else {
+      collect_read(p, child);
+    }
+  }
+}
+
+/* A type that only annotations name. */
+static int only_annotates(Python *p, Tree *n, const char *module, const char *name) {
+  return p->drops_annotations && !p->scope->parent && is(n, "ImportFrom") &&
+         strcmp(name, "*") &&
+         listed(" typing _typing collections.abc _collections_abc ", module) &&
+         !listed(p->read->buffer, name);
 }
 
 static void collect_members(Python *p, Tree *n) {
@@ -1314,6 +1456,10 @@ static void collect_members(Python *p, Tree *n) {
   } else if (is(n, "Import") || is(n, "ImportFrom")) {
     for (Tree *a = field(n, "names"); a; a = more(a)) {
       const char *name = text(a, "name");
+      if (only_annotates(p, n, text(n, "module"),
+                         field(a, "asname") ? text(a, "asname") : name)) {
+        continue;
+      }
       if (is(n, "ImportFrom")) {
         emit(p->members, "%s ", name);
         p->all_members |= !strcmp(name, "*") && by_member(text(n, "module"));
@@ -2787,6 +2933,9 @@ static void annotation(Python *p, Tree *value) {
 }
 
 static int has_annotations(Python *p, Tree *n) {
+  if (p->drops_annotations) {
+    return 0;
+  }
   Tree *args = field(n, "args");
   int annotated = p->uses_annotations || field(n, "returns") != NULL;
   for (Tree *a = args->child; a; a = a->next) {
@@ -3902,6 +4051,7 @@ static void link_members(Python *p, const char *module, const char *const *names
   b->next = p->libraries;
   p->libraries = b;
   int is_sys = !strcmp(module, "sys"), is_collections = strstr(module, "coll") != NULL;
+  int is_typing = !strcmp(module, "typing");
   emit(p->imports, "const $lib_%s={", module);
   for (size_t i = 0; names[i]; i++) {
     char special[32];
@@ -3915,10 +4065,11 @@ static void link_members(Python *p, const char *module, const char *const *names
       emit(p->imports,
            is_sys           ? "%s:$sys_%s(),"
            : is_collections ? "get %s(){return $collections_%s;},"
+           : is_typing      ? "get %s(){return $typing_%s;},"
                             : "%s:$operator_%s,",
            names[i], names[i]);
     }
-    if (!is_sys && !is_collections &&
+    if (!is_sys && !is_collections && !is_typing &&
         (p->all_members || listed(p->members->buffer, special))) {
       emit(p->imports, "%s:$operator_%s,", special, names[i]);
     }
@@ -3936,6 +4087,9 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     const char *module = from ? text(n, "module") : text(a, "name");
     const char *asname = field(a, "asname") ? text(a, "asname") : NULL;
     const char *name = asname ? asname : text(a, "name");
+    if (only_annotates(p, n, module, name)) {
+      continue;
+    }
     if (!strcmp(module, "__future__") && strcmp(name, "*")) {
       emit(p, "%s=$future", slot(p, name));
       if (from) {
@@ -4863,6 +5017,17 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
     emit(p, "const $moduleName='%.*s';\n", (int)strlen(base) - 3, base);
   }
 
+  Source read_names = {0};
+  Python read = {.generated = &read_names, .source = source, .arena = p->arena};
+  p->read = &read;
+  emit(p->read, " ");
+  p->drops_annotations = entry;
+  for (Tree *n = body; n && p->drops_annotations; n = more(n)) {
+    p->drops_annotations = !reads_annotations(n);
+  }
+  for (Tree *n = body; n && p->drops_annotations; n = more(n)) {
+    collect_read(p, n);
+  }
   async_functions(p, body, entry);
   declarations(p, body);
   if (p->module_annotations) {

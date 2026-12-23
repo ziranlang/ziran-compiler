@@ -2744,6 +2744,11 @@ static const struct {
      "  if (typeof cls !== \"function\") throw $TypeError(\"issubclass() arg 1 must be "
      "a class\");\n"
      "  if (target != null && target.$union) target = target.__args__;\n"
+     "  if ($weak($typingMarker) && target?.$typing !== undefined) {\n"
+     "    if (target.__args__ !== undefined) throw $TypeError('Subscripted generics "
+     "cannot be used with class and instance checks');\n"
+     "    target = target.__origin__;\n"
+     "  }\n"
      "  if (Array.isArray(target) && target.$tuple) return target.some((t) => "
      "$issubclass(cls, t));\n"
      "  if (typeof target !== \"function\") throw $TypeError(\"issubclass() arg 2 must "
@@ -2844,6 +2849,8 @@ static const struct {
     {"$isinstance", "function $isinstance(v, t) {\n"
                     "  if (v != null && typeof v !== \"function\" && v.kind && "
                     "$errors.matches(v,t)) return true;\n"
+                    "  if ($weak($typing_Protocol) && t?.$instanceCheck !== undefined) "
+                    "return t.$instanceCheck(v);\n"
                     "  return $issubclass($pythonType(v), t);\n"
                     "}\n"},
     {"$makeABC", abc_source},
@@ -2878,7 +2885,7 @@ static const struct {
     {"$lib_linecache", linecache_source},
     {"$lib_types", types_source},
     {"$lib__typing", core_source},
-    {"$lib_typing", typing_source},
+#include "typing_module.h"
     {"$lib_dataclasses", dataclasses_source},
     {"$lib_array", array_source},
     {"$lib_cmath", cmath_source},
