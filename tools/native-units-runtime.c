@@ -78,8 +78,9 @@ void zx_ir_direct_leave(Context *ctx, Value *result) {
   (void)result;
 }
 
-unsigned *zx_ir_typed_depth(Context *ctx) {
-  return &ctx->depth;
+unsigned zx_ir_typed_calls(Context *ctx) {
+  (void)ctx;
+  return 512;
 }
 
 Context *zx_ir_typed_memory(Context *ctx) {

@@ -999,6 +999,8 @@ void driver_native(Driver *d, const char *target, const char *output,
     if (d->windows_libraries.type != ZX_ARRAY && d->library_paths.type != ZX_ARRAY) {
       driver_argument(d, "-static");
     }
+    /* Windows gives a program 1 MB of stack unless its file asks for more. */
+    driver_argument(d, "-Wl,--stack,8388608");
     /* Only some MinGW compilers add this library themselves. */
     driver_argument(d, "-lwinpthread");
     if (d->windowed || p->view >= 0 || ui_service) {

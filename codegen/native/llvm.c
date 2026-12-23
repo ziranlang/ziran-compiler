@@ -3355,7 +3355,7 @@ static void scalar_entry(FILE *out, const ZxFunction *f, uint32_t id,
     if (leaf_lines > 512) {
       fprintf(out,
               "  %%leaf_value = call double @zx_region_%u_leaf_native("
-              "i32 0, ptr null",
+              "i32 4096, ptr null",
               id);
       for (uint32_t k = 0; k < f->arity; k++) {
         fprintf(out, ", double %%arg%u", k);
@@ -4134,7 +4134,7 @@ static void typed_regions(FILE *out, const ZxFunction *f, uint32_t id,
   for (uint32_t start = 0; start < f->length; start = plan->end[start]) {
     uint32_t end = plan->end[start];
     fprintf(out,
-            "define internal i32 @zx_region_%u_typed_%u(i32 %%depth1, "
+            "define internal i32 @zx_region_%u_typed_%u(i32 %%left, "
             "ptr %%mem, ptr %%frame, i32 %%pc) noinline {\nentry:\n",
             id, start);
     memset(used, 0, f->registers);
@@ -4189,7 +4189,7 @@ static void typed_dispatch(FILE *out, const ZxFunction *f, uint32_t id,
         "  %pc = phi i32 [0, %L0], [%next, %dispatch]\n",
         out);
   region_target(out, f, id, plan, "typed_");
-  fputs("  %next = call i32 %helper(i32 %depth1, ptr %mem, ptr %frame, i32 %pc)\n"
+  fputs("  %next = call i32 %helper(i32 %left, ptr %mem, ptr %frame, i32 %pc)\n"
         "  %returned = icmp eq i32 %next, -1\n"
         "  br i1 %returned, label %return, label %dispatch\nreturn:\n",
         out);
@@ -4200,6 +4200,13 @@ static void typed_dispatch(FILE *out, const ZxFunction *f, uint32_t id,
   } else {
     fputs("  ret void\n", out);
   }
+}
+
+/* zx_ir_typed_calls allows 1 KiB of stack for a call. A function with many
+ * registers counts as several calls. */
+static uint32_t typed_call_weight(const ZxFunction *f) {
+  uint32_t weight = 1 + f->registers / 100;
+  return weight < 4096 ? weight : 4096;
 }
 
 static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *f,
@@ -4448,10 +4455,10 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       uint32_t callee_result = callee->types[callee->arity];
       uint32_t v = typed_temp(&t);
       if (callee_result) {
-        typed_printf(&body, "  %%t%u = call %s @zx_t%u(i32 %%depth1, ptr %%mem", v,
+        typed_printf(&body, "  %%t%u = call %s @zx_t%u(i32 %%left, ptr %%mem", v,
                      typed_ir(callee_result), a[1]);
       } else {
-        typed_printf(&body, "  call void @zx_t%u(i32 %%depth1, ptr %%mem", a[1]);
+        typed_printf(&body, "  call void @zx_t%u(i32 %%left, ptr %%mem", a[1]);
       }
       for (uint32_t k = 0; k < callee->arity; k++) {
         typed_printf(&body, ", %s %%t%u", typed_ir(callee->types[k]), args[k]);
@@ -4509,7 +4516,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   if (!regions && !terminated) {
     typed_puts(&body, "  call void @zx_ir_missing_return()\n  unreachable\n");
   }
-  fprintf(out, "define %s%s @zx_t%u(i32 %%depth, ptr %%mem",
+  fprintf(out, "define %s%s @zx_t%u(i32 %%calls, ptr %%mem",
           calls && calls->unit_bindings ? "hidden " : "internal ",
           typed_ir(result_type), id);
   for (uint32_t k = 0; k < f->arity; k++) {
@@ -4549,11 +4556,11 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   TypedText named = {0};
   typed_identity(&named, calls, id, typed_temp(&t), identity);
   fprintf(out,
-          "  %%depth1 = add i32 %%depth, 1\n  %%deep = icmp ugt i32 %%depth1, 512\n"
+          "  %%left = sub i32 %%calls, %u\n  %%deep = icmp slt i32 %%left, 0\n"
           "  br i1 %%deep, label %%overflow, label %%L0\noverflow:\n%s"
           "  call void @zx_ir_typed_trap(ptr %%mem, i32 0, i32 %u, i32 %s)\n"
           "  unreachable\nL0:\n",
-          named.text ? named.text : "", first_line, identity);
+          typed_call_weight(f), named.text ? named.text : "", first_line, identity);
   free(named.text);
   if (regions) {
     typed_dispatch(out, f, id, plan);
@@ -4673,10 +4680,10 @@ static void typed_result(FILE *out, const ZxFunction *f, uint32_t id, const char
   const unsigned char *types = f->types;
   uint32_t result = types[f->arity];
   if (result) {
-    fprintf(out, "  %%v = call %s @zx_t%u(i32 %%depth, ptr %%mem", typed_ir(result),
+    fprintf(out, "  %%v = call %s @zx_t%u(i32 %%calls, ptr %%mem", typed_ir(result),
             id);
   } else {
-    fprintf(out, "  call void @zx_t%u(i32 %%depth, ptr %%mem", id);
+    fprintf(out, "  call void @zx_t%u(i32 %%calls, ptr %%mem", id);
   }
   for (uint32_t k = 0; k < f->arity; k++) {
     fprintf(out, ", %s %%a%u", typed_ir(types[k]), k);
@@ -4721,8 +4728,8 @@ static void typed_result(FILE *out, const ZxFunction *f, uint32_t id, const char
 static void typed_entry(FILE *out, const ZxFunction *f, uint32_t id, int unit) {
   fprintf(out,
           "define %si32 @fn_zx_%u(ptr %%ctx, ptr %%regs, ptr %%args, ptr %%locals, "
-          "i32 %%argc) {\nentry:\n  %%depths = call ptr @zx_ir_typed_depth(ptr %%ctx)\n"
-          "  %%depth = load i32, ptr %%depths\n"
+          "i32 %%argc) {\nentry:\n"
+          "  %%calls = call i32 @zx_ir_typed_calls(ptr %%ctx)\n"
           "  %%mem = call ptr @zx_ir_typed_memory(ptr %%ctx)\n",
           unit ? "hidden " : "internal ", id);
   for (uint32_t k = 0; k < f->arity; k++) {
@@ -4804,8 +4811,7 @@ static void typed_caller(FILE *out, const ZxFunction *f, uint32_t id,
   }
   fprintf(out,
           "  %%mem = call ptr @zx_ir_typed_enter(ptr %%ctx, i32 %s)\n"
-          "  %%depths = call ptr @zx_ir_typed_depth(ptr %%ctx)\n"
-          "  %%depth = load i32, ptr %%depths\n",
+          "  %%calls = call i32 @zx_ir_typed_calls(ptr %%ctx)\n",
           runtime);
   typed_result(out, f, id, "%d");
   fputs("  ret void\n}\n", out);
@@ -5836,7 +5842,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden void @zx_ir_direct_enter_value(ptr,ptr,ptr,ptr,i32,i32,ptr,"
         "ptr)\n"
         "declare hidden void @zx_ir_direct_leave(ptr,ptr)\n"
-        "declare hidden ptr @zx_ir_typed_depth(ptr)\n"
+        "declare hidden i32 @zx_ir_typed_calls(ptr)\n"
         "declare hidden i32 @zx_ir_typed_i32(ptr,i32)\n"
         "declare hidden i64 @zx_ir_typed_i64(ptr,i32)\n"
         "declare hidden void @zx_ir_typed_trap(ptr,i32,i32,i32) noreturn\n"
