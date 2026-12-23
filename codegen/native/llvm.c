@@ -2509,9 +2509,16 @@ static void dense_slot(FILE *out) {
         "  %ip = getelementptr %Array, ptr %h, i32 0, i32 7\n"
         "  %items = load ptr, ptr %ip\n"
         "  %slot = getelementptr %Value, ptr %items, i64 %offset\n"
-        "  %kind = load i32, ptr %slot\n",
+        "  %kind = load i32, ptr %slot\n"
+        "  %vp = getelementptr %Value, ptr %slot, i32 0, i32 1\n"
+        "  %payload = load double, ptr %vp\n"
+        "  %filled = fcmp une double %payload, 1.0\n",
         out);
-  fprintf(out, "  %%present = icmp ne i32 %%kind, %u\n", ZX_VOID);
+  /* A missing element is an undefined with the number 1. */
+  fprintf(out,
+          "  %%defined = icmp ne i32 %%kind, %u\n"
+          "  %%present = or i1 %%defined, %%filled\n",
+          ZX_VOID);
   fputs("  %result = select i1 %present, ptr %slot, ptr null\n"
         "  ret ptr %result\n"
         "miss:\n"

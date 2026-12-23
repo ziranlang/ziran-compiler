@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Native programs reach array elements that hold `undefined` directly. With faster appends, Shovey's hint test takes a quarter less time.
 - Native programs keep the numbers of loops in machine registers and reach typed array elements directly: a sieve over a `Uint8Array` takes 30 ms instead of 186, a matrix product 5 ms instead of 37.
 - C modules can ask for the methods that a program registered for a kind of value: `zxv_kind_methods`.
 - `ziran run` lets the runner compile the busiest functions while a program runs; `--target aot` honors `ZIRAN_NATIVE_PROFILE`.
