@@ -2139,16 +2139,24 @@ static uint32_t lower_chunk(Frontend *f, SourceModule *m, int loaded, Arena *scr
   e.lines = lines;
   e.line_count = line_count;
   function_debug_info(&e);
-  uint32_t provided = TEMP(&e, CAPTURE_GET, 0);
-  if (loaded) {
-    e.environment = provided;
+  int direct = lua->scalar_output && !lua->loadable && !loaded;
+  if (direct) {
+    /* The whole-root proof excludes every environment observer, closure,
+     * return and host entry point. This chunk is already an ordinary module
+     * initializer: it needs no environment cell or calling adapter. */
+    e.environment = nil(&e);
   } else {
-    open_environment(&e, provided);
-  }
-  EMIT(&e, GLOBAL_SET, (uint32_t)m->index, MODULE_ENVIRONMENT, e.environment);
-  EMIT(&e, CAPTURE_SET, 0, e.environment);
-  if (!loaded) {
-    global_modules(&e, lua, 0);
+    uint32_t provided = TEMP(&e, CAPTURE_GET, 0);
+    if (loaded) {
+      e.environment = provided;
+    } else {
+      open_environment(&e, provided);
+    }
+    EMIT(&e, GLOBAL_SET, (uint32_t)m->index, MODULE_ENVIRONMENT, e.environment);
+    EMIT(&e, CAPTURE_SET, 0, e.environment);
+    if (!loaded) {
+      global_modules(&e, lua, 0);
+    }
   }
   prologue(&e);
   for (LuaNode *n = lua->chunk->body; n; n = n->next) {
@@ -2156,10 +2164,14 @@ static uint32_t lower_chunk(Frontend *f, SourceModule *m, int loaded, Arena *scr
     statement(&e, n);
     clear_registers(&e, mark + kept_registers(n));
   }
-  if (f->entry == m && !loaded) {
+  if (f->entry == m && !loaded && !direct) {
     global_modules(&e, lua, 1);
   }
   finish_function(&e);
+  if (direct) {
+    output(&e)->captures = 0;
+    output(&e)->result = ZX_VOID;
+  }
   return e.index;
 }
 
@@ -2215,7 +2227,7 @@ void lua_lower(Frontend *f, SourceModule *m, int runtime_chunk) {
   module->exports[0] =
       (ZxExport){frontend_name(f, "default"), MODULE_RESULT, 255, UINT32_MAX};
   module->export_count = 1;
-  if (!runtime_chunk) {
+  if (!runtime_chunk && !(lua->scalar_output && !lua->loadable)) {
     uint32_t make = 0;
     if (lua->loadable) {
       /* environment -> a new main chunk, for each load of the file */

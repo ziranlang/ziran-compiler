@@ -125,6 +125,8 @@ each normal backedge preserves its incoming scalar type. The for control
 binding is a fresh unknown Number on each iteration. Nested loops and prints
 inside loops use the same analysis. Calls other than the original `print`,
 breaks, jumps, returns and invalid UTF-8 strings exclude this proof.
+These proven roots run directly as module initializers, retaining their local
+debug records without an unused environment capture or a wrapper closure.
 
 Proven loop-variable reads explicitly unbox f64 across debugger-visible storage;
 the one shared optimizer emits ordinary ZX01 add, sub, mul, fdiv and neg.

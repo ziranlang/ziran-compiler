@@ -1285,7 +1285,8 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
   /* No other statement can replace print, tostring or stdout. Strict UTF-8
    * round-trips through neutral text without changing the output bytes. */
   LuaNode *stmt = lua->chunk->body;
-  if (root && stmt && !stmt->next && stmt->kind == LUA_CALL_STATEMENT) {
+  if (root && !host_environment && stmt && !stmt->next &&
+      stmt->kind == LUA_CALL_STATEMENT) {
     LuaNode *call = stmt->a, *arg = call->list;
     if (call->kind == LUA_CALL &&
         ((call->a->kind == LUA_GLOBAL && !strcmp(call->a->text, "print")) ||
@@ -1301,7 +1302,8 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
   lua->closed_environment =
       root && !lua->global_count && closed_body(lua->chunk->body, &lua->needs_string);
   int scalar_numbers = 0;
-  lua->scalar_output = root && scalar_output(f, lua, &scalar_numbers);
+  lua->scalar_output =
+      root && !host_environment && scalar_output(f, lua, &scalar_numbers);
   lua->numeric_locals =
       root && lua->closed_environment && only_scalar_values(lua->chunk->body);
   if (lua->numeric_locals) {
