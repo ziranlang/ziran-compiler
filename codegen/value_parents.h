@@ -11,7 +11,19 @@ enum {
 };
 
 /* Which code can have a value of the kind. */
-enum { ANY_CODE, LATER, TABLES, BYTES, BIG, SYMBOLS, SHARED };
+enum {
+  ANY_CODE,
+  LATER,
+  NAMED,
+  BYTES,
+  BIG,
+  SYMBOLS,
+  SHARED,
+  ITEMS,
+  ERRORS,
+  SYNTAX,
+  LINKS
+};
 
 typedef struct {
   const char *maker, *names, *symbols; /* Texts of well-known symbols. */
@@ -46,18 +58,18 @@ static const ValueParent value_parents[] = {
     {"asyncGeneratorParent", "constructor", "toStringTag", 16, 16, 14, SHARED, 0},
     {"viewParent", "constructor buffer byteLength byteOffset length",
      "iterator toStringTag", 17, 17, 1, BYTES, 0},
-    {"itemsParent", "next", "iterator toStringTag", 20, 23, 13, ANY_CODE, 0},
-    {"mapParent", "constructor", "iterator toStringTag", 32, 32, 1, TABLES,
+    {"itemsParent", "next", "iterator toStringTag", 20, 23, 13, ITEMS, 0},
+    {"mapParent", "constructor", "iterator toStringTag", 32, 32, 1, NAMED,
      ZX_BUILTIN_MAP},
-    {"setParent", "constructor keys", "iterator toStringTag", 33, 33, 1, TABLES,
+    {"setParent", "constructor keys", "iterator toStringTag", 33, 33, 1, NAMED,
      ZX_BUILTIN_SET},
-    {"weakMapParent", "constructor", "toStringTag", 34, 34, 1, TABLES,
+    {"weakMapParent", "constructor", "toStringTag", 34, 34, 1, NAMED,
      ZX_BUILTIN_WEAK_MAP},
-    {"weakSetParent", "constructor", "toStringTag", 35, 35, 1, TABLES,
+    {"weakSetParent", "constructor", "toStringTag", 35, 35, 1, NAMED,
      ZX_BUILTIN_WEAK_SET},
-    {"weakRefParent", "constructor", "toStringTag", 36, 36, 1, TABLES,
+    {"weakRefParent", "constructor", "toStringTag", 36, 36, 1, NAMED,
      ZX_BUILTIN_WEAK_REF},
-    {"registryParent", "constructor", "toStringTag", 37, 37, 1, TABLES,
+    {"registryParent", "constructor", "toStringTag", 37, 37, 1, NAMED,
      ZX_BUILTIN_FINALIZATION_REGISTRY},
     {"numericParent",
      "constructor byteLength maxByteLength resizable detached slice resize transfer "
@@ -75,24 +87,34 @@ static const ValueParent value_parents[] = {
      0},
     {"numericParent", "constructor byteLength maxByteLength growable slice grow",
      "toStringTag", 63, 63, 1, BYTES, 0},
-    {"errorParent", "constructor name message toString stack", "", 64, 64, 1, ANY_CODE,
+    {"errorParent", "constructor name message toString stack", "", 64, 64, 1, ERRORS,
      ZX_BUILTIN_ERROR},
-    {"evalErrorParent", "constructor name message", "", 65, 65, 64, TABLES,
+    {"evalErrorParent", "constructor name message", "", 65, 65, 64, NAMED,
      ZX_BUILTIN_EVAL_ERROR},
-    {"rangeErrorParent", "constructor name message", "", 66, 66, 64, ANY_CODE,
+    {"rangeErrorParent", "constructor name message", "", 66, 66, 64, ERRORS,
      ZX_BUILTIN_RANGE_ERROR},
-    {"referenceErrorParent", "constructor name message", "", 67, 67, 64, ANY_CODE,
+    {"referenceErrorParent", "constructor name message", "", 67, 67, 64, NAMED,
      ZX_BUILTIN_REFERENCE_ERROR},
-    {"syntaxErrorParent", "constructor name message", "", 68, 68, 64, ANY_CODE,
+    {"syntaxErrorParent", "constructor name message", "", 68, 68, 64, SYNTAX,
      ZX_BUILTIN_SYNTAX_ERROR},
-    {"typeErrorParent", "constructor name message", "", 69, 69, 64, ANY_CODE,
+    {"typeErrorParent", "constructor name message", "", 69, 69, 64, ERRORS,
      ZX_BUILTIN_TYPE_ERROR},
-    {"uriErrorParent", "constructor name message", "", 70, 70, 64, ANY_CODE,
+    {"uriErrorParent", "constructor name message", "", 70, 70, 64, LINKS,
      ZX_BUILTIN_URI_ERROR},
-    {"aggregateErrorParent", "constructor name message", "", 71, 71, 64, TABLES,
+    {"aggregateErrorParent", "constructor name message", "", 71, 71, 64, NAMED,
      ZX_BUILTIN_AGGREGATE_ERROR},
-    {"suppressedErrorParent", "constructor name message", "", 72, 72, 64, TABLES,
+    {"suppressedErrorParent", "constructor name message", "", 72, 72, 64, NAMED,
      ZX_BUILTIN_SUPPRESSED_ERROR}};
+
+/* Functions of the maker that add what only some programs can ask for: a call of one
+ * stays when live code names a key that it adds. No code asks for the exports, as the
+ * engine calls the makers by their number. */
+static const struct {
+  const char *function, *names;
+} value_parts[] = {
+    {"add_parent_access", "__proto__"}, {"add_iterator_tag", "toStringTag"},
+    {"add_items_tag", "toStringTag"},   {"add_error_text", "toString"},
+    {"add_error_stack", "stack"},       {"zx_module_init", ""}};
 
 /* The kinds by the names that PROTOTYPE takes for them. */
 static const char *const value_parent_names[] = {[EVERY] = "ShadowRealmConstructor",
@@ -144,13 +166,18 @@ static const char *const value_parent_names[] = {[EVERY] = "ShadowRealmConstruct
                                                  "AggregateError",
                                                  "SuppressedError"};
 
+/* How live code has a text: as a value, as the name of a called method, as a value in
+ * the language's own code, or as a key to read by. Keys made at run time
+ * are noted while the code is checked. */
+enum { AS_VALUE = 1, AS_METHOD = 2, IN_LIBRARY = 4, AS_KEY = 8 };
+
 /* What live code does that can lead to a parent. */
 typedef struct {
-  unsigned char *names; /* By text: 1 as a value, 2 as the name of a called method. */
+  unsigned char *names; /* By text, in the ways below. */
   unsigned char asked[VALUE_KINDS];
   unsigned char builtins[UINT16_MAX + 1];
   uint32_t name_count;
-  int reflects, waits, bytes;
+  int reflects, waits, bytes, catches;
 } ParentUse;
 
 /* PROTOTYPE with a kind or name that the code gives itself asks for that one only. */
@@ -189,6 +216,12 @@ static int one_builtin(uint32_t id, const uint16_t *ids, size_t count) {
   return 0;
 }
 
+static void note_key(ParentUse *use, const ZxInstruction *key) {
+  if (key && key->op == ZX_OP_STRING) {
+    use->names[key->args[1]] |= AS_KEY;
+  }
+}
+
 static void note_parent_use(const Link *link, uint32_t function, ParentUse *use) {
   /* They give or follow parents of any value, or read its keys by names made at run
    * time. */
@@ -211,11 +244,11 @@ static void note_parent_use(const Link *link, uint32_t function, ParentUse *use)
     }
     switch (op->op) {
     case ZX_OP_STRING:
-      use->names[op->args[1]] |= adapter ? 4 : 1;
+      use->names[op->args[1]] |= adapter ? IN_LIBRARY : AS_VALUE;
       break;
     case ZX_OP_METHOD:
     case ZX_OP_METHOD_SPREAD:
-      use->names[op->args[2]] |= 2;
+      use->names[op->args[2]] |= AS_METHOD;
       break;
     case ZX_OP_BUILTIN:
       use->builtins[op->args[1] & UINT16_MAX] = 1;
@@ -227,6 +260,12 @@ static void note_parent_use(const Link *link, uint32_t function, ParentUse *use)
     case ZX_OP_VALUE_SERVICE:
       use->bytes = use->waits = 1;
       break;
+    case ZX_OP_TRY:
+      use->catches = 1;
+      break;
+    case ZX_OP_GET:
+      note_key(use, op->args[2] < registers ? def[op->args[2]] : NULL);
+      break;
     case ZX_OP_CALL: {
       const ZxInstruction *callee = op->args[1] < registers ? def[op->args[1]] : NULL;
       if (callee && callee->op == ZX_OP_BUILTIN &&
@@ -236,6 +275,7 @@ static void note_parent_use(const Link *link, uint32_t function, ParentUse *use)
       /* A function that gets PROTOTYPE itself can ask for any kind. */
       for (uint32_t i = 2; i < op->count; i++) {
         const ZxInstruction *value = op->args[i] < registers ? def[op->args[i]] : NULL;
+        note_key(use, value);
         use->asked[EVERY] |= value && value->op == ZX_OP_BUILTIN &&
                              value->args[1] == ZX_BUILTIN_PROTOTYPE;
       }
@@ -271,27 +311,26 @@ static int names_method(Link *link, const ParentUse *use, unsigned kind) {
   static const unsigned char kinds[] = {8, 9, 2, 17};
   for (size_t i = 0; i < SOURCE_METHOD_COUNT; i++) {
     if (kinds[source_methods[i].core / SOURCE_METHOD_KIND] == kind &&
-        names_one(link->frontend, use, source_methods[i].name, 1)) {
+        names_one(link->frontend, use, source_methods[i].name, AS_KEY)) {
       return 1;
     }
   }
   for (size_t i = 0; kind >= 32 && kind < 38 && i < SOURCE_TABLE_METHODS; i++) {
-    if (names_one(link->frontend, use, source_table_methods[i].name, 1)) {
+    if (names_one(link->frontend, use, source_table_methods[i].name, AS_KEY)) {
       return 1;
     }
   }
   return 0;
 }
 
-static int can_occur(const Frontend *f, const ParentUse *use,
-                     const ValueParent *parent) {
-  if (f->only_view_parents && parent->source != BYTES) {
+static int can_occur(Frontend *f, const ParentUse *use, const ValueParent *parent) {
+  if (f->only_asked_parents && parent->source != BYTES) {
     return 0;
   }
   switch (parent->source) {
   case LATER:
     return use->waits || use->builtins[ZX_BUILTIN_ASYNC_RUN];
-  case TABLES:
+  case NAMED:
     return use->builtins[parent->builtin];
   case BYTES:
     return use->bytes || use->builtins[ZX_BUILTIN_NUMERIC_ARRAY];
@@ -302,6 +341,30 @@ static int can_occur(const Frontend *f, const ParentUse *use,
            use->builtins[ZX_BUILTIN_WELL_KNOWN_SYMBOL];
   case SHARED:
     return 0;
+  case ITEMS:
+    return use->builtins[ZX_BUILTIN_WELL_KNOWN_SYMBOL] ||
+           use->builtins[ZX_BUILTIN_ITERATOR_OPEN] ||
+           names_one(f, use, "values keys entries matchAll iterator",
+                     AS_VALUE | AS_METHOD | IN_LIBRARY);
+  case SYNTAX:
+    return use->builtins[ZX_BUILTIN_SYNTAX_ERROR] || use->builtins[ZX_BUILTIN_BIGINT] ||
+           use->bytes || use->builtins[ZX_BUILTIN_NUMERIC_ARRAY];
+  case LINKS:
+    return use->builtins[ZX_BUILTIN_URI_ERROR] ||
+           use->builtins[ZX_BUILTIN_ENCODE_URI] ||
+           use->builtins[ZX_BUILTIN_ENCODE_COMPONENT] ||
+           use->builtins[ZX_BUILTIN_DECODE_URI] ||
+           use->builtins[ZX_BUILTIN_DECODE_COMPONENT];
+  case ERRORS: {
+    /* Code sees an error that it makes or catches. */
+    int seen = use->waits || use->catches || use->builtins[ZX_BUILTIN_PROTECT] ||
+               use->builtins[ZX_BUILTIN_HANDLE_CALL] ||
+               use->builtins[ZX_BUILTIN_FIBER_RESUME];
+    for (int id = ZX_BUILTIN_ERROR; id <= ZX_BUILTIN_SUPPRESSED_ERROR; id++) {
+      seen |= use->builtins[id];
+    }
+    return seen;
+  }
   default:
     return 1;
   }
@@ -324,8 +387,11 @@ static uint32_t parent_maker(const Frontend *f, const ValueParent *parent) {
   return index < 0 ? UINT32_MAX : (uint32_t)index;
 }
 
-static unsigned parent_base(const Frontend *f, const ValueParent *parent) {
-  return f->only_view_parents && parent->base == RECORDS ? 0 : parent->base;
+/* Without code of the language only an image that has the parent of records for another
+ * reason goes on at it. */
+static unsigned parent_base(const Link *link, const ValueParent *parent) {
+  int without = link->frontend->only_asked_parents && !link->parents[RECORDS];
+  return without && parent->base == RECORDS ? 0 : parent->base;
 }
 
 static void ask_parent(Link *link, unsigned kind) {
@@ -338,7 +404,7 @@ static void ask_parent(Link *link, unsigned kind) {
     }
     link->parents[kind] = 1;
     mark_function(link, maker);
-    if (parent_base(link->frontend, parent)) {
+    if (parent_base(link, parent)) {
       ask_parent(link, parent->base);
     }
     /* The functions that make generators and the generators' parent name each other. */
@@ -348,7 +414,53 @@ static void ask_parent(Link *link, unsigned kind) {
   }
 }
 
-/* Asks for the parents that the code found live so far can reach. */
+/* Leaves out the calls of the maker's parts at first. */
+static void omit_parts(Link *link) {
+  Frontend *f = link->frontend;
+  ZxProgram *p = link->program;
+  if (!f->value_parents) {
+    return;
+  }
+  link->part_calls = source_alloc(&f->arena, p->function_count * sizeof(void *));
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    ZxFunction *fn = &p->functions[i];
+    if (fn->module != (uint32_t)f->value_parents->index) {
+      continue;
+    }
+    for (size_t part = 0; part < sizeof value_parts / sizeof *value_parts; part++) {
+      int index = c99_function_index(f->value_parents->c99, value_parts[part].function);
+      for (uint32_t pc = 0; index >= 0 && pc < fn->length; pc++) {
+        const ZxInstruction *op = &fn->code[pc];
+        if (op->op != ZX_OP_DIRECT || op->args[1] != (uint32_t)index) {
+          continue;
+        }
+        if (!link->part_calls[i]) {
+          link->part_calls[i] = source_alloc(&f->arena, fn->length);
+        }
+        if (!link->omitted[i]) {
+          link->omitted[i] = source_alloc(&f->arena, fn->length);
+        }
+        link->part_calls[i][pc] = part + 1;
+        link->omitted[i][pc] = 2;
+      }
+    }
+  }
+}
+
+static void restore_part(Link *link, size_t part) {
+  ZxProgram *p = link->program;
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    for (uint32_t pc = 0; link->part_calls[i] && pc < p->functions[i].length; pc++) {
+      if (link->part_calls[i][pc] == part + 1 && link->omitted[i][pc]) {
+        link->omitted[i][pc] = 0;
+        if (link->live[i]) {
+          trace_op(link, p->functions[i].module, p->functions[i].code[pc]);
+        }
+      }
+    }
+  }
+}
+
 static void demand_parents(Link *link) {
   Frontend *f = link->frontend;
   const ZxProgram *p = link->program;
@@ -368,9 +480,11 @@ static void demand_parents(Link *link) {
       note_parent_use(link, i, use);
     }
   }
-  int all = !f->only_view_parents &&
-            (use->builtins[ZX_BUILTIN_CREATE_REALM] || use->asked[EVERY]);
-  int tests = names_one(f, use, "prototype hasInstance @@hasInstance", 1);
+  int all = use->builtins[ZX_BUILTIN_CREATE_REALM] ||
+            (use->asked[EVERY] && !f->only_asked_parents);
+  int tests = names_one(f, use, "prototype hasInstance @@hasInstance", AS_VALUE);
+  int library_tests =
+      f->only_asked_parents && names_one(f, use, "prototype", AS_VALUE | IN_LIBRARY);
   /* Bases come before what goes on at them. A search reaches a base only from a kind
    * that the image names. */
   unsigned char wanted[VALUE_KINDS] = {0};
@@ -378,16 +492,27 @@ static void demand_parents(Link *link) {
     const ValueParent *parent = &value_parents[i];
     for (unsigned kind = parent->kind; kind <= parent->last; kind++) {
       wanted[kind] =
-          all ||
-          (use->asked[kind] && (!f->only_view_parents || parent->source == BYTES)) ||
+          all || use->asked[kind] ||
+          (library_tests && parent->builtin && use->builtins[parent->builtin]) ||
           (can_occur(f, use, parent) &&
            (wanted[parent->base] || use->reflects || computed(f, kind) ||
             (tests && (!parent->builtin || use->builtins[parent->builtin])) ||
-            names_one(f, use, parent->names, 1 | 2) ||
-            names_one(f, use, parent->symbols, 1) || names_method(link, use, kind)));
+            names_one(f, use, parent->names, AS_VALUE | AS_METHOD) ||
+            names_one(f, use, parent->symbols, AS_VALUE) ||
+            names_method(link, use, kind)));
       if (wanted[kind]) {
         ask_parent(link, kind);
       }
+    }
+  }
+  int whole = all || (!f->only_asked_parents &&
+                      (tests || use->reflects ||
+                       f->dynamic_methods == (1u << SOURCE_METHOD_KINDS) - 1));
+  for (size_t i = 0; i < sizeof value_parts / sizeof *value_parts; i++) {
+    /* The language's own code asks for texts too. */
+    if ((whole && *value_parts[i].names) ||
+        names_one(f, use, value_parts[i].names, AS_VALUE | AS_METHOD | IN_LIBRARY)) {
+      restore_part(link, i);
     }
   }
   free(names);
@@ -417,7 +542,7 @@ static void write_parents(Link *link) {
     for (unsigned kind = parent->kind; kind <= parent->last; kind++) {
       if (link->parents[kind]) {
         parents_add(link->program, kind, parent_maker(f, parent),
-                    parent_base(f, parent), names, count);
+                    parent_base(link, parent), names, count);
       }
     }
   }

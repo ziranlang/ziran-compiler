@@ -713,10 +713,12 @@ static uint32_t binary_module_id(Frontend *f, SourceModule *m, ZxValue id) {
     const char *package = name + sizeof(PACKAGE_ID) - 1;
     if (!strncmp(package, "ziran/lua/", 10) || !strcmp(name, METHOD_LIST_ID) ||
         !strcmp(package, "ziran/javascript/operands.c") ||
-        !strcmp(package, "ziran/javascript/operators.c")) {
-      /* Each image holds only the parts of the Lua library and of the operator
-         rules its program uses, and lists only its own methods, so two copies
-         differ. Every image keeps its own. */
+        !strcmp(package, "ziran/javascript/operators.c") ||
+        !strcmp(package, "ziran/javascript/parents.c") ||
+        !strcmp(package, "ziran/javascript/string-number.c")) {
+      /* Each image holds only the parts of the Lua library, of the operator rules
+         and of the shared parents its program uses, and lists only its own methods,
+         so two copies differ. Every image keeps its own. */
       char *own = source_alloc(&f->arena, strlen(name) + strlen(m->path) + 2);
       sprintf(own, "%s?%s", name, m->path);
       uint32_t index = frontend_name(f, own);
@@ -972,7 +974,8 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
     for (uint32_t j = 0; j < p->parent_count; j++) {
       if (p->parents[j].initializer == init ||
           (parent->kind < PARENTS_FIRST_CLASS && p->parents[j].kind == parent->kind)) {
-        if (p->parents[j].initializer != init) {
+        /* The program names the parents of plain values itself in the end. */
+        if (p->parents[j].initializer != init && parent->kind >= PARENTS_FIRST_CLASS) {
           binary_conflict(f, m, q->functions[parent->initializer].module,
                           "the function that makes a parent");
         }
@@ -2940,7 +2943,8 @@ static void link_operator_rules(Frontend *f) {
 }
 
 /* The maker of the parents that ECMAScript's plain values share. Without code of that
- * language only buffers and numeric arrays have one, for their members. */
+ * language only buffers and numeric arrays have one, for their members, and the kinds
+ * that a library asks for itself. */
 static void link_value_parents(Frontend *f) {
   static const char library[] = "/modules/javascript/";
   const char *root =
@@ -2948,7 +2952,7 @@ static void link_value_parents(Frontend *f) {
   int needed = 0;
   for (SourceModule *m = f->modules; m; m = m->next) {
     const char *at = strstr(m->path, library);
-    needed |= m->tree != NULL || at != NULL;
+    needed |= m->tree != NULL;
     if (at && !strcmp(at + sizeof library - 1, "promise.c")) {
       f->promise_library = m;
     }
@@ -2956,7 +2960,7 @@ static void link_value_parents(Frontend *f) {
   if (!root || !*root || f->package_entry) {
     return;
   }
-  f->only_view_parents = !needed;
+  f->only_asked_parents = !needed;
   char *path = source_alloc(&f->arena, strlen(root) + 64);
   sprintf(path, "%s%sparents.c", root, library);
   f->value_parents = load_module(f, path, f->builtins, 1, NULL);

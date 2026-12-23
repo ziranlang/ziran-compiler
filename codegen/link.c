@@ -124,6 +124,7 @@ typedef struct {
   uint32_t own_list;  /* The method list of a library's image; 0 without one. */
   unsigned char listed[SOURCE_TABLE_FILL]; /* By core number. */
   unsigned char parents[128];              /* Kinds of values whose parent is needed. */
+  unsigned char **part_calls; /* By instruction: the maker's part that it adds. */
 } Link;
 
 /* Images carry no source-language types. A package stub matches its source
@@ -1779,6 +1780,7 @@ void frontend_link(Frontend *f, int flags) {
   }
   if (f->value_parents) {
     parents_forget_values(p);
+    omit_parts(&link);
   }
   /* An exported closure may be inspected by a later image. */
   if (!library) {

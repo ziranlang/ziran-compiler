@@ -591,7 +591,7 @@ struct Frontend {
    * after checking when some operand can need them. */
   SourceModule *operand_rules, *operator_rules;
   SourceModule *value_parents, *promise_library; /* They make parents by kind. */
-  int only_view_parents;
+  int only_asked_parents; /* No code of ECMAScript can meet any other. */
   int operator_rules_scheduled;
   int changes_math; /* The program may replace a function of Math. */
   /* Whether a package can give Python a dictionary, and whether some Python module was
