@@ -4898,11 +4898,23 @@ static uint32_t expression_value(Function *f, Node *n) {
         return TEMP(f, ARITH, 6, proto, target);
       }
       uint32_t constructor = expression(f, n->b);
+      Type *target = frontend_infer(f->frontend, n->scope, n->b);
+      /* A constructor of any type can be a class with a test of its own or not. */
+      int untyped = !frontend_javascript(f->module) && target->kind == TYPE_ANY;
+      uint32_t out = 0, tested = 0;
+      if (untyped) {
+        out = TEMP(f, GET, constructor, string(f, "@@hasInstance"));
+        uint32_t own = EMIT(f, BRANCH, is_nothing(f, out), 0);
+        uint32_t others = EMIT(f, JUMP, 0);
+        output(f)->code[own].args[1] = output(f)->length;
+        EMIT(f, MOVE, out, TEMP(f, CALL, out, value));
+        tested = EMIT(f, JUMP, 0);
+        output(f)->code[others].args[0] = output(f)->length;
+      }
       int view_op;
-      if (frontend_javascript(f->module) || id == FRONTEND_PROMISE || library ||
-          id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_BIGINT ||
-          frontend_has_instance_method(n->b->type) ||
-          library_class(frontend_infer(f->frontend, n->scope, n->b)) ||
+      if (frontend_javascript(f->module) || untyped || id == FRONTEND_PROMISE ||
+          library || id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_BIGINT ||
+          frontend_has_instance_method(n->b->type) || library_class(target) ||
           (owner && frontend_view_call(n->b, &view_op))) {
         /* InstanceofOperator invokes the actual symbol method with the
          * right operand as this, then coerces its result to boolean. */
@@ -4928,7 +4940,13 @@ static uint32_t expression_value(Function *f, Node *n) {
         uint32_t apply = TEMP(f, BUILTIN, ZX_BUILTIN_CALL_THIS);
         uint32_t arguments = TEMP(f, ARRAY, value);
         uint32_t result = TEMP(f, CALL, apply, test, constructor, arguments);
-        return TEMP(f, UNARY, 0, TEMP(f, UNARY, 0, result));
+        result = TEMP(f, UNARY, 0, TEMP(f, UNARY, 0, result));
+        if (untyped) {
+          EMIT(f, MOVE, out, result);
+          output(f)->code[tested].args[0] = output(f)->length;
+          return out;
+        }
+        return result;
       }
       uint32_t check = TEMP(f, GET, constructor, string(f, "@@hasInstance"));
       return TEMP(f, CALL, check, value);

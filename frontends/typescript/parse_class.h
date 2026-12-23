@@ -2073,8 +2073,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
    * class agree on where a method is. super then reads the base prototype
    * through the home object. Host adapters, Java bases and ambient classes
    * keep their own conventions. */
-  int shared_methods = !js_class && !frontend_javascript_source(l->source) &&
-                       !p->ambient && !java_base && !null_base &&
+  int shared_methods = !js_class && !p->ambient && !java_base && !null_base &&
                        (!base || source_base || error_base);
   /* Its instances then find the prototype by their kind, without an own parent. */
   int kinded = shared_methods && !base && top_level && declaration == 1 && !decorators;
@@ -2175,7 +2174,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         source_error(l->source, l->token.start,
                      "expected a source class for a static block");
       }
-      if (js_class || !frontend_javascript_source(l->source)) {
+      if (js_class || shared_methods || !frontend_javascript_source(l->source)) {
         p->home = static_home;
       }
       int outer_static_block = p->static_block;
@@ -2384,7 +2383,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                           member->text);
       }
     }
-    if (js_class || !frontend_javascript_source(l->source)) {
+    if (js_class || shared_methods || !frontend_javascript_source(l->source)) {
       p->home = is_static ? static_home : instance_home;
     } else {
       p->home = NULL;

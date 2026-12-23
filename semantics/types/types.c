@@ -3604,7 +3604,8 @@ static Type *get_property(Frontend *f, Type *t, const char *name) {
     t = t->element;
   }
   if (t->library_name && !strcmp(t->library_name, "globalThis")) {
-    return check_property(f, t, name);
+    Type *member = check_property(f, t, name);
+    return member ? member : frontend_primitive(f, TYPE_UNKNOWN);
   }
   for (Symbol *s = t->properties; s; s = s->next) {
     if (!strcmp(s->name, name)) {
