@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Native programs keep the numbers of loops in machine registers and reach typed array elements directly: a sieve over a `Uint8Array` takes 30 ms instead of 186, a matrix product 5 ms instead of 37.
+- C modules can ask for the methods that a program registered for a kind of value: `zxv_kind_methods`.
 - `ziran run` lets the runner compile the busiest functions while a program runs; `--target aot` honors `ZIRAN_NATIVE_PROFILE`.
 - `fn.name` follows JavaScript for methods, getters, setters, private members, computed keys, symbols, default exports, class fields and anonymous classes, also in TypeScript. Classes can have static members called `name` and `length`.
 - A component library can list properties that its components ignore in the exported type `JSXIgnored`; the compiler warns at a tag that sets one.

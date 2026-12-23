@@ -1017,7 +1017,8 @@ static int value_machinery(const char *op, unsigned *id) {
                  {"pattern_match", ZX_BUILTIN_PATTERN_MATCH},
                  {"locale", ZX_BUILTIN_LOCALE},
                  {"kind_parent", ZX_BUILTIN_PROTOTYPE},
-                 {"instance", ZX_BUILTIN_INSTANCE}};
+                 {"instance", ZX_BUILTIN_INSTANCE},
+                 {"kind_methods", ZX_BUILTIN_METHODS}};
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
     if (!strcmp(op, entries[i].name)) {
@@ -1394,6 +1395,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"shared_key", 1},
                     {"kind_parent", 1},
                     {"instance", 2},
+                    {"kind_methods", 1},
                     {"integer_add", 2},
                     {"integer_subtract", 2},
                     {"integer_multiply", 2},

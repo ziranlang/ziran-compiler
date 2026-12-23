@@ -470,9 +470,11 @@ zx_value __zxv_key_description(zx_value key);
 /* The unique key that every module and language gets for the text NAME. */
 zx_value __zxv_shared_key(zx_value name);
 /* The parent that the program names for a whole KIND of values, or null; instance makes
- * a new record an instance of the class with that kind. */
+ * a new record an instance of the class with that kind. The methods that the program
+ * registered for values of a KIND are a list of name, core number and function. */
 zx_value __zxv_kind_parent(zx_value kind);
 zx_value __zxv_instance(zx_value kind, zx_value record);
+zx_value __zxv_kind_methods(zx_value kind);
 zx_value __zxv_digits(zx_value integer, double radix);
 /* A pattern in PCRE2's default syntax over code units, or the reason as a
  * string. OPTIONS: 1 ignores case, 2 matches code points, 4 allows a group
@@ -539,6 +541,7 @@ zx_value __zxv_table_changes(zx_value table);
 #define zxv_shared_key __zxv_shared_key
 #define zxv_kind_parent __zxv_kind_parent
 #define zxv_instance __zxv_instance
+#define zxv_kind_methods __zxv_kind_methods
 #define zxv_prevent_extensions __zxv_prevent_extensions
 #define zxv_call_this __zxv_call_this
 #define zxv_construct __zxv_construct
