@@ -150,6 +150,15 @@ static int inherits_array(const SourceModule *m, Node *n) {
                      !literal_member(parent, "prototype"));
 }
 
+/* new Array(...), Array(...) or Array.of(...). */
+static int makes_array(const Node *call) {
+  Node *made = frontend_reference(call->a);
+  if (made->kind == N_GET) {
+    made = frontend_reference(made->a);
+  }
+  return made->kind == N_NAME && !strcmp(made->text, "Array");
+}
+
 static int unusual_array(const SourceModule *m, Node *n) {
   static const char *const names[] = {"species", "isConcatSpreadable", "setPrototypeOf",
                                       "__proto__"};
@@ -168,7 +177,8 @@ static int unusual_array(const SourceModule *m, Node *n) {
   }
   if (n->kind == N_BINARY && !strcmp(n->text, "=")) {
     return (literal_member(n->a, "prototype") && n->b->kind != N_OBJECT &&
-            n->b->kind != N_CALL && !literal_member(n->b, "prototype")) ||
+            (n->b->kind != N_CALL || makes_array(n->b)) &&
+            !literal_member(n->b, "prototype")) ||
            (literal_member(n->a, "constructor") &&
             !literal_member(frontend_reference(n->a->a), "prototype"));
   }

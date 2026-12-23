@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Small programs get the methods and operators they need for `new Array(…)` as a prototype, wrappers from `Object.assign`, and generators and async functions made from text.
 - A list can stand where TypeScript asks for an object with some of its methods, such as `{ map(...) }`, and functions with such parameters also take texts and numbers.
 - Compiled functions on numbers nest up to 4,000 calls, as far as the stack allows; Windows programs ask for 8 MB of it.
 - Native programs run loops over arrays, records and numbers without calling the runtime until something unusual comes: a matrix product takes 2 ms instead of 6, a million changes of a record's fields 2 ms instead of 10.

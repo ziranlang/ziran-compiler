@@ -1231,6 +1231,11 @@ static void note_prototype_read(Function *f, Node *member) {
   if (!name && member->kind == N_INDEX) {
     Type *key = frontend_infer(f->frontend, member->b->scope, member->b);
     if (key && (key->kind == TYPE_SYMBOL || frontend_kind(key) == ZX_NUMBER)) {
+      const char *symbol = member_name(member->b);
+      if (symbol && !strcmp(symbol, "toPrimitive") &&
+          may_be_wrapper_kind(f, member->a)) {
+        demand_prototype(f, PROTOTYPE_WRAPPER);
+      }
       return;
     }
     note_conversion(f, member->b);
@@ -1262,6 +1267,11 @@ static int may_be_wrapper_kind(Function *f, Node *n) {
  * one of these functions escapes as a value keeps them as start code. */
 static void note_wrapper(Function *f, Node *call) {
   Node *callee = call->a;
+  /* Object.assign makes a wrapper of a plain target, as Object does. */
+  if (callee->kind == N_GET && !strcmp(callee->text, "assign") &&
+      callee->a->kind == N_NAME && !strcmp(callee->a->text, "Object")) {
+    callee = callee->a;
+  }
   if (callee->kind != N_NAME || !library_name(callee)) {
     return;
   }

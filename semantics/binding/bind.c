@@ -2047,6 +2047,20 @@ void frontend_bind_queries(Frontend *f, SourceModule *m) {
   }
 }
 
+/* Shows the bodies that a constructor of functions compiles to the walks over the
+ * module's tree, as function values that unknown code calls. */
+static void keep_constructed(Node *tree, Node *constructor) {
+  if (!tree->c) {
+    tree->c = source_node(tree->source, N_ARRAY, tree->start);
+  }
+  for (Node *entry = constructor->items; entry; entry = entry->next) {
+    Node *made = source_node(tree->source, N_EXPR, entry->start);
+    made->a = entry->a;
+    made->next = tree->c->items;
+    tree->c->items = made;
+  }
+}
+
 void frontend_bind(Frontend *f, SourceModule *m) {
   for (Symbol *s = m->scope->symbols; s; s = s->next) {
     if (s->module == m && s->slot < 0 && !s->is_type) {
@@ -2068,6 +2082,7 @@ void frontend_bind(Frontend *f, SourceModule *m) {
         if (decl->kind == N_GET &&
             (decl->flags & (F_GENERATOR | F_ASYNC | F_CONSTRUCT))) {
           resolve_globals(decl, globals);
+          keep_constructed(m->tree, decl);
         }
       }
     }
