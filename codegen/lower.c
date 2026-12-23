@@ -5397,10 +5397,34 @@ static void block_declarations(Function *f, Node *node, int global) {
   }
 }
 
+/* Whether a statement drops values that can be large: a block of its own ends, or a
+ * variable becomes nothing. The next turn of a loop overwrites its values anyway. */
+static int drops_values(Function *f, Node *n) {
+  for (Loop *loop = f->loop; loop; loop = loop->parent) {
+    if (!loop->is_switch) {
+      return 0;
+    }
+  }
+  if (n->kind == N_BLOCK) {
+    return 1;
+  }
+  n = n->kind == N_EXPR ? n->a : n;
+  if (n->kind != N_BINARY || strcmp(n->text, "=") || n->a->kind != N_NAME) {
+    return 0;
+  }
+  return n->b->kind == N_NULL || n->b->kind == N_UNDEFINED ||
+         (n->b->kind == N_NAME && !strcmp(n->b->text, "undefined"));
+}
+
 static void statement_list(Function *f, Node *first, int global) {
+  uint32_t mark = f->registers;
   for (Node *n = first; n; n = n->next) {
-    if (n->kind != N_FUNCTION) {
-      statement(f, n, global);
+    if (n->kind == N_FUNCTION) {
+      continue;
+    }
+    statement(f, n, global);
+    if (f->registers > mark && drops_values(f, n)) {
+      EMIT(f, CLEAR, mark, f->registers - mark);
     }
   }
 }

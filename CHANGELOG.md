@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- `list = undefined`, `list = null` and the end of a block free a big list at once, not when the function returns. Inside a loop its next turn does.
 - `escape` and `unescape` work in a page's scripts.
 - Python: the warnings module, len(), isinstance() and the other operators of a class with a metaclass, sys.argv, sys.modules and sys.version.
 - Python: packages, relative imports, import * from own files, imports inside functions, globals(), dir() and importlib work, a file runs when it is imported, and the files share their support code.

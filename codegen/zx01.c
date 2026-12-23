@@ -2810,6 +2810,46 @@ static uint32_t clean_alias(uint32_t *alias, uint32_t id) {
   return root;
 }
 
+static int exits_scope(const CleanOp *ops, const CleanBlock *block) {
+  return ops[block->start + block->count - 1].op == ZX01_SCOPE_EXIT;
+}
+
+/* The blocks that make a value for a later block which can hold much memory. Null
+ * without a scope exit, which would free it. */
+static unsigned char *outlived_blocks(const CleanOp *ops, const CleanBlock *bs,
+                                      uint32_t blocks, uint32_t *alias,
+                                      const uint32_t *defs, const uint32_t *owner) {
+  uint32_t b = 0;
+  while (b < blocks && !exits_scope(ops, bs + b)) {
+    b++;
+  }
+  if (b == blocks) {
+    return NULL;
+  }
+  unsigned char *outlived = calloc(blocks, 1);
+  if (!outlived) {
+    zx_error("out of memory");
+  }
+  for (b = 0; b < blocks; b++) {
+    for (uint32_t j = bs[b].start; j < bs[b].start + bs[b].count; j++) {
+      const CleanOp *op = &ops[j];
+      for (uint32_t k = 0; op->live && k < op->n; k++) {
+        if (!clean_value(op, k)) {
+          continue;
+        }
+        uint32_t v = clean_alias(alias, op->a[k]);
+        if (owner[v] == b || defs[v] == NONE || clean_pure(&ops[defs[v]])) {
+          continue;
+        }
+        uint32_t type = ops[defs[v]].type;
+        outlived[owner[v]] |=
+            type == ZX01_DYN || type == ZX01_ARRAY || type == ZX01_OBJECT;
+      }
+    }
+  }
+  return outlived;
+}
+
 /* Work on final typed SSA once, independent of source-language lowering.
  * Assign new IDs only after liveness so late dominating definitions survive. */
 static void clean_body(Graph *body, Graph *lines) {
@@ -3016,13 +3056,14 @@ static void clean_body(Graph *body, Graph *lines) {
     }
   }
   uint32_t *block_map = slots(blocks), kept = 0;
+  unsigned char *outlived = outlived_blocks(ops, bs, blocks, alias, defs, owner);
   for (uint32_t b = 0; b < blocks; b++) {
     int merge = 0;
     if (b && !debug && incoming[b] == 1) {
       CleanOp *prev = &ops[bs[b - 1].start + bs[b - 1].count - 1];
       merge = prev->op == ZX01_JUMP && prev->a[0] == b;
-      /* Scope exits are forbidden in the entry block by the wire contract. */
-      if (kept == 1 && ops[bs[b].start + bs[b].count - 1].op == ZX01_SCOPE_EXIT) {
+      /* An entry block has no scope exit, and its values outlive all of them. */
+      if (kept == 1 && outlived && (outlived[b] || exits_scope(ops, bs + b))) {
         merge = 0;
       }
       for (uint32_t k = 0; k < bs[b].params; k++) {
@@ -3103,6 +3144,7 @@ static void clean_body(Graph *body, Graph *lines) {
   free(heads);
   free(pred);
   free(block_map);
+  free(outlived);
   free(live);
   free(incoming);
   free(queue);
