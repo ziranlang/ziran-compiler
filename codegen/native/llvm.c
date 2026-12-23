@@ -3452,14 +3452,55 @@ static void literal(Emitter *e, const ZxInstruction *op, uint32_t i) {
   }
 }
 
-static void clear_registers(Emitter *e, const ZxInstruction *op, uint32_t i) {
+/* Ranges that are emptied one after another take one call with a bit for each register.
+ * Gives the bits from the first register on, or 0. */
+static uint64_t clear_mask(const ZxFunction *f, uint32_t *from,
+                           const unsigned char *label, uint32_t *first) {
+  uint32_t end = *from + 1, last = 0;
+  while (*from && !label[*from] && f->code[*from - 1].op == ZX_OP_CLEAR) {
+    --*from;
+  }
+  while (end < f->length && !label[end] && f->code[end].op == ZX_OP_CLEAR) {
+    end++;
+  }
+  *first = UINT32_MAX;
+  for (uint32_t i = *from; i < end; i++) {
+    const uint32_t *a = f->code[i].args;
+    if (a[1]) {
+      *first = a[0] < *first ? a[0] : *first;
+      last = a[0] + a[1] > last ? a[0] + a[1] : last;
+    }
+  }
+  if (end - *from < 2 || last < *first || last - *first > 64) {
+    return 0;
+  }
+  uint64_t mask = 0;
+  for (uint32_t i = *from; i < end; i++) {
+    for (uint32_t j = 0; j < f->code[i].args[1]; j++) {
+      mask |= UINT64_C(1) << (f->code[i].args[0] + j - *first);
+    }
+  }
+  return mask;
+}
+
+static void clear_registers(Emitter *e, const ZxInstruction *op, uint32_t i,
+                            const unsigned char *label) {
   FILE *out = e->out;
   const ZxFunction *f = e->f;
   const uint32_t *a = op->args;
   if (a[0] > f->registers || a[1] > f->registers - a[0]) {
     zx_error("bad native register range");
   }
-  if (a[1] > 16) {
+  uint32_t from = i, first;
+  /* Without LABEL each range is emptied by itself. */
+  uint64_t mask = label ? clear_mask(f, &from, label, &first) : 0;
+  if (mask) {
+    if (from == i) {
+      address(e, i, "d", first);
+      fprintf(out, "  call void @zx_release_registers(ptr %%d%u, i64 %" PRIu64 ")\n", i,
+              mask);
+    }
+  } else if (a[1] > 16) {
     address(e, i, "d", a[0]);
     fprintf(out,
             "  %%szp%u = getelementptr %%Value, ptr null, i32 %u\n"
@@ -5591,7 +5632,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       }
       break;
     case ZX_OP_CLEAR:
-      clear_registers(&e, op, i);
+      clear_registers(&e, op, i, label);
       break;
     case ZX_OP_GET:
     case ZX_OP_SET: {

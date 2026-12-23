@@ -587,7 +587,7 @@ static void storage_instruction(Emitter *e, uint32_t i, unsigned width) {
     unbox_value(e, op, i);
     break;
   case ZX_OP_CLEAR:
-    clear_registers(e, op, i);
+    clear_registers(e, op, i, NULL);
     break;
   case ZX_OP_TYPED_SELECT:
     typed_select_op(e, op, i);
