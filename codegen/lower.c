@@ -4923,8 +4923,9 @@ static uint32_t expression_value(Function *f, Node *n) {
       Type *target = frontend_infer(f->frontend, n->scope, n->b);
       /* A constructor of any type can be a class with a test of its own or not. */
       int untyped =
-          target->kind == TYPE_ANY &&
-          (!frontend_javascript(f->module) || (f->module->tree->flags & F_WEB_SCRIPT));
+          (target->kind == TYPE_ANY && (!frontend_javascript(f->module) ||
+                                        (f->module->tree->flags & F_WEB_SCRIPT))) ||
+          (owner && owner->builtin == FRONTEND_WINDOW_CONSTRUCTOR);
       uint32_t out = 0, tested = 0;
       if (untyped) {
         out = TEMP(f, GET, constructor, string(f, "@@hasInstance"));
