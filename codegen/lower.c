@@ -433,6 +433,15 @@ static uint32_t list_value(Function *f, uint32_t value) {
   return f->lua_library ? TEMP(f, CALL, lua_bridge(f, "foreign_list"), value) : value;
 }
 
+/* The arguments of a call, each followed by whether it is a list of them. */
+static void spread_operands(Function *f, Node *call, Words *pairs) {
+  for (Node *a = call->items; a; a = a->next) {
+    int spread = (a->flags & F_SPREAD) != 0;
+    push(pairs, spread ? list_value(f, expression(f, a->a)) : expression(f, a));
+    push(pairs, TEMP(f, BOOLEAN, spread));
+  }
+}
+
 static void property_write(Function *f, uint32_t object, uint32_t key, uint32_t value) {
   if (!f->lua_library) {
     EMIT(f, SET, object, key, value);
@@ -4754,16 +4763,24 @@ static uint32_t expression_value(Function *f, Node *n) {
     /* Ordinary calls must reach the constructor's [[Call]] entry, which
      * rejects a missing newTarget before converting the arguments. */
     if (view && (!js_construct || op == ZX_TA_NEW) &&
-        (op != ZX_TA_NEW || !zx_buffer_or_data_view(view) ||
-         (n->flags & F_CONSTRUCT))) {
+        (op != ZX_TA_NEW || (n->flags & F_CONSTRUCT))) {
       Words values = {0};
+      uint32_t selectors[] = {number(f, view), number(f, op)};
       push(&values, TEMP(f, BUILTIN, ZX_BUILTIN_NUMERIC_ARRAY));
-      push(&values, number(f, view));
-      push(&values, number(f, op));
-      for (Node *a = n->items; a; a = a->next) {
+      for (int i = 0; i < 2; i++) {
+        push(&values, selectors[i]);
+        if (spreads) {
+          push(&values, TEMP(f, BOOLEAN, 0));
+        }
+      }
+      if (spreads) {
+        spread_operands(f, n, &values);
+      }
+      for (Node *a = spreads ? NULL : n->items; a; a = a->next) {
         push(&values, expression(f, a));
       }
-      uint32_t result = temporary(f, ZX_OP_CALL, values.data, values.count);
+      uint32_t result = temporary(f, spreads ? ZX_OP_CALL_SPREAD : ZX_OP_CALL,
+                                  values.data, values.count);
       free(values.data);
       return result;
     }
@@ -4917,15 +4934,7 @@ static uint32_t expression_value(Function *f, Node *n) {
         callee = method_owner(f, n, callee);
       }
       Words pairs = {0};
-      for (Node *a = n->items; a; a = a->next) {
-        if (a->flags & F_SPREAD) {
-          push(&pairs, list_value(f, expression(f, a->a)));
-          push(&pairs, TEMP(f, BOOLEAN, 1));
-        } else {
-          push(&pairs, expression(f, a));
-          push(&pairs, TEMP(f, BOOLEAN, 0));
-        }
-      }
+      spread_operands(f, n, &pairs);
       uint32_t result;
       if (method) {
         Words all = {0};

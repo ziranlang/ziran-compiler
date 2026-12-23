@@ -3288,7 +3288,8 @@ static int call_with_spread(Check *c, Node *n, Type *context, Type **result) {
   Frontend *f = c->frontend;
   const ZxStringMethod *text = NULL;
   const ArrayMethod *list = NULL;
-  if (id < 0) {
+  int operation;
+  if (id < 0 && !frontend_view_call(n->a, &operation)) {
     Type *owner = n->a->kind == N_GET ? frontend_infer(f, c->scope, n->a->a) : NULL;
     if (!owner || frontend_declared_method(f, c->scope, owner, n->a->text)) {
       return 0;
