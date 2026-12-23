@@ -1828,8 +1828,7 @@ static const char *class_base_name(Node *base) {
 static int extends_host(Lexer *l) {
   Lexer look = *l;
   return web_script(l->source) && token_take(&look, "extends") &&
-         (token_is(&look, "HTMLElement") || token_is(&look, "HTMLButtonElement") ||
-          token_is(&look, "AudioWorkletProcessor"));
+         token_is(&look, "AudioWorkletProcessor");
 }
 
 static Node *parse_class_impl(Parser *p, int declaration, int abstract,
