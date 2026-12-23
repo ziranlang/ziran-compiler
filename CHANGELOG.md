@@ -5,6 +5,7 @@
 - Native programs link PCRE2 only when something in them uses text patterns or opens other images.
 - C modules can use `ziran/javascript/regexp` in programs that never use RegExp themselves.
 - C modules get the unique key that all modules share for a name with `zxv_shared_key`.
+- C modules can read the parent of a kind of value and make instances of a class: `zxv_kind_parent` and `zxv_instance`.
 - C modules turn a whole plain value into bytes and back with `zxv_tree_data` and `zxv_tree_from`.
 - `|`, `&`, `^`, `~` and the shifts of numbers are machine operations, and a value that stays a 32-bit integer through a loop is one in the image too. Such loops take an eighth to half of the time.
 - Lua scalar branches, loops, comparisons and primitive equality keep proven operations and print without unused global machinery, retaining exact formatting, truth and type changes.
