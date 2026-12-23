@@ -1029,6 +1029,8 @@ static int value_machinery(const char *op, unsigned *id) {
   return 0;
 }
 
+static int constant_word(CExpr *expr, double *value);
+
 /* These operations expose ZX values to portable C without a provider ABI.
  * The opcodes and builtins are shared by the native and browser runners. */
 /* Only compiler intrinsics that construct values qualify. Unknown calls,
@@ -1396,6 +1398,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
                     {"kind_parent", 1},
                     {"instance", 2},
                     {"kind_methods", 1},
+                    {"builtin", 1},
                     {"integer_add", 2},
                     {"integer_subtract", 2},
                     {"integer_multiply", 2},
@@ -1451,6 +1454,15 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   if (method ? count < 2 : (expected == (size_t)-1 || count != expected)) {
     c99_error(e->m->c, expr->line, expr->file,
               "invalid ZX value operation '%s' or argument count", op);
+  }
+  if (!strcmp(op, "builtin")) {
+    double id = -1;
+    if (!constant_word(expr->args, &id) || id < 0 ||
+        !zx_wire_builtin_valid((uint32_t)id)) {
+      c99_error(e->m->c, expr->line, expr->file,
+                "zxv_builtin takes the constant number of a builtin function");
+    }
+    return TEMP(e, BUILTIN, (uint32_t)id);
   }
   /* These names are immediate string indices. Building a C pointer object
    * for the literal on every call would leave an unused allocation. */

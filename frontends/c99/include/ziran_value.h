@@ -475,6 +475,8 @@ zx_value __zxv_shared_key(zx_value name);
 zx_value __zxv_kind_parent(zx_value kind);
 zx_value __zxv_instance(zx_value kind, zx_value record);
 zx_value __zxv_kind_methods(zx_value kind);
+/* The runner's own function with this number, which is a constant. */
+zx_value __zxv_builtin(unsigned int number);
 zx_value __zxv_digits(zx_value integer, double radix);
 /* A pattern in PCRE2's default syntax over code units, or the reason as a
  * string. OPTIONS: 1 ignores case, 2 matches code points, 4 allows a group
@@ -542,6 +544,7 @@ zx_value __zxv_table_changes(zx_value table);
 #define zxv_kind_parent __zxv_kind_parent
 #define zxv_instance __zxv_instance
 #define zxv_kind_methods __zxv_kind_methods
+#define zxv_builtin __zxv_builtin
 #define zxv_prevent_extensions __zxv_prevent_extensions
 #define zxv_call_this __zxv_call_this
 #define zxv_construct __zxv_construct

@@ -6,7 +6,7 @@
 - The compiler no longer runs forever on some functions where an inner `for…of` follows a loop that never runs.
 - Native programs reach array elements that hold `undefined` directly. With faster appends, Shovey's hint test takes a quarter less time.
 - Native programs keep the numbers of loops in machine registers and reach typed array elements directly: a sieve over a `Uint8Array` takes 30 ms instead of 186, a matrix product 5 ms instead of 37.
-- C modules can ask for the methods that a program registered for a kind of value: `zxv_kind_methods`.
+- C modules can ask for the methods that a program registered for a kind of value, `zxv_kind_methods`, and name a function of the runner by number, `zxv_builtin`.
 - `ziran run` lets the runner compile the busiest functions while a program runs; `--target aot` honors `ZIRAN_NATIVE_PROFILE`.
 - `fn.name` follows JavaScript for methods, getters, setters, private members, computed keys, symbols, default exports, class fields and anonymous classes, also in TypeScript. Classes can have static members called `name` and `length`.
 - A component library can list properties that its components ignore in the exported type `JSXIgnored`; the compiler warns at a tag that sets one.
