@@ -2933,6 +2933,7 @@ static Type *promise_call(Check *c, Node *n, int id, Type *expected) {
 }
 
 #include "collection_check.h"
+#include "known_arguments.h"
 
 static Type *array_factory(Check *c, Node *n, int id) {
   Frontend *f = c->frontend;
@@ -4168,6 +4169,10 @@ static Type *call(Check *c, Node *n, Type *context) {
         }
       }
     }
+  }
+  if (target->kind == ZX_FUNCTION &&
+      (target->next || (target->syntax && target->syntax->type_parameters))) {
+    settle_arguments(c, n->items);
   }
   Type *fn = frontend_instantiate_call(f, c->scope, n, target, context);
   if (n->a->kind == N_GET && n->a->a->type) {

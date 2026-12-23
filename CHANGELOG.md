@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- A variable that a condition or a write has narrowed chooses the overload and the type arguments of a call with that type: `if (typeof v === "string") f(v)` was refused with TS2769.
 - Python: reading a name without a value raises NameError, and an exception's name ends with its handler.
 - Native code lets go of what a Lua variable held when its block ends or it is set to `nil`; before, the last big table stayed until the function ended.
 - Python: all of typing works, with NamedTuple, TypedDict, Protocol and Callable. Types that only annotations name add nothing to a program.
