@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- Native loops write the fields of a new record straight into it.
 - Small functions passed to `map`, `sort`, `forEach` and the like run without a frame; they may also assign variables around them and compare texts.
 - `null < "text"` no longer ends in a TypeError when the compiler knows that one side is text and the other can be `null`.
 - Python windows with state, handlers, whole numbers and texts are written without Python's support code while every type is known: a counter is 54 KB, close to the 51 KB in TypeScript. Calls with a wrong number of values fail with CPython's own message.

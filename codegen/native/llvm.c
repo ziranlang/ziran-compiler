@@ -5983,7 +5983,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden i32 @zx_ir_scalar_leaf(ptr,i32,i32)\n"
         "declare hidden i32 @zx_ir_units(ptr,ptr,ptr,ptr,ptr)\n"
         "declare hidden ptr @zx_ir_method(ptr,i32,i64,ptr)\n"
-        "declare hidden ptr @zx_ir_record(ptr,i32,ptr,ptr,i32)\n"
+        "declare hidden ptr @zx_ir_record(ptr,i32,ptr,i32)\n"
         "declare hidden ptr @zx_ir_room(ptr,ptr,ptr,i32)\n"
         "declare hidden ptr @zx_ir_list(ptr,ptr,i32)\n"
         "declare hidden i32 @zx_ir_text_order(ptr,ptr) nounwind memory(read)\n"

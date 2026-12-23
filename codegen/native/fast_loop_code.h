@@ -1528,11 +1528,26 @@ static void fast_record(FastLoop *l, const FastWeb *d, uint32_t room, uint32_t k
     table = fast_emit(l, "getelementptr i32, ptr @%sargs%u, i32 %u",
                       l->leaf ? "leaf_" : "", l->e->id, operands(l->e, &op));
   }
-  fast_made(l, d, ZX_OBJECT,
-            fast_emit(l,
-                      "call ptr @zx_ir_record(ptr %%ctx, i32 %u, ptr %s, ptr %%made%u, "
-                      "i32 %u)",
-                      kind, table.s, room, count));
+  FastText made =
+      fast_emit(l, "call ptr @zx_ir_record(ptr %%ctx, i32 %u, ptr %s, i32 %u)", kind,
+                table.s, count);
+  fast_made(l, d, ZX_OBJECT, made);
+  if (!count) {
+    return;
+  }
+  FastText items = fast_emit(l, "getelementptr %%Heap, ptr %s, i32 0, i32 7", made.s);
+  items = fast_emit(l, "load ptr, ptr %s", items.s);
+  for (uint32_t i = 0; i < count; i++) {
+    FastText from =
+        fast_emit(l, "getelementptr %%Value, ptr %%made%u, i32 %u", room, i);
+    FastText to = fast_emit(l, "getelementptr %%Value, ptr %s, i32 %u", items.s, i);
+    FastText tag = fast_emit(l, "load i32, ptr %s", from.s);
+    fprintf(l->out, "  store i32 %s, ptr %s, !tbaa !14\n", tag.s, to.s);
+    from = fast_emit(l, "getelementptr %%Value, ptr %s, i32 0, i32 1", from.s);
+    to = fast_emit(l, "getelementptr %%Value, ptr %s, i32 0, i32 1", to.s);
+    FastText bits = fast_emit(l, "load i64, ptr %s", from.s);
+    fprintf(l->out, "  store i64 %s, ptr %s, !tbaa !14\n", bits.s, to.s);
+  }
 }
 
 static void fast_literal_value(FastLoop *l, uint32_t pc) {
