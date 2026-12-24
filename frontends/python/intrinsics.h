@@ -1238,6 +1238,22 @@ static const struct {
      "  if (typeof key === 'string' || (typeof key === 'number' && key === "
      "key)) return map.get(key);\n"
      "}\n"},
+    {"$plainKey",
+     "// A key that the Map holds itself: text or a number, never NaN. Booleans\n"
+     "// and other values need the dictionary's own equality rule.\n"
+     "function $plainKey(key) {\n"
+     "  return typeof key === 'string' || (typeof key === 'number' && key === key);\n"
+     "}\n"},
+    {"$plainPut",
+     "// Stores a value under a plain key on the Map itself. The dictionary\n"
+     "// adapter mirrors every write it makes into the Map, so the Map stays\n"
+     "// whole; it marks a Map that took a key with its own equality ($plainKeys\n"
+     "// false), and those maps keep using the adapter.\n"
+     "function $plainPut(map, key, value) {\n"
+     "  if (!$plainKey(key) || map.$plainKeys === false) return false;\n"
+     "  map.set(key, value);\n"
+     "  return true;\n"
+     "}\n"},
     {"$ownFind",
      "// As $dictFind, for a class that may have a get() of its own.\n"
      "function $ownFind(map, key) {\n"
@@ -1263,13 +1279,13 @@ static const struct {
                  "  }\n"
                  "  return a[$index(a, i)];\n"
                  "}\n"},
-    {"$put",
-     "function $put(a,i,v) {\n"
-     "  if ($when('extended', $extended)?.(a)) return $when('extended', "
-     "$extendedPut)(a, i, v);\n"
-     "  if(a instanceof Map) return $when('Map', $asDict)(a).__setitem__(i,v);\n"
-     "  return $sequencePut(a,i,v);\n"
-     "}\n"},
+    {"$put", "function $put(a,i,v) {\n"
+             "  if ($when('extended', $extended)?.(a)) return $when('extended', "
+             "$extendedPut)(a, i, v);\n"
+             "  if(a instanceof Map) { if ($plainPut(a, i, v)) return null; return "
+             "$when('Map', $asDict)(a).__setitem__(i,v); }\n"
+             "  return $sequencePut(a,i,v);\n"
+             "}\n"},
     {"$sequencePut",
      "function $sequencePut(a,i,v) {\n"
      "  const edge = $edge.state.api;\n"

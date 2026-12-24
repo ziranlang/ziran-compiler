@@ -417,6 +417,12 @@ static void emit(Python *p, const char *fmt, ...) {
 }
 
 static void mark(Python *p, Tree *n) {
+  /* Library files keep no positions: their functions answer for no source line,
+     which is what the traceback library itself relies on. */
+  const char *at = p->source ? p->source->path : NULL;
+  if (at && strstr(at, "/modules/python/library/")) {
+    return;
+  }
   SourcePosition *pos = source_alloc(p->arena, sizeof *pos);
   *pos = (SourcePosition){p->arena->positions, p->generated, p->source,
                           p->generated->length, n->offset};

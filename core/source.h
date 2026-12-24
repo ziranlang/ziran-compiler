@@ -555,6 +555,7 @@ struct SourceModule {
     int asked, used;
     struct PageName *next;
   } *page_names;
+
   int needs_javascript_encoding; /* TextEncoder or TextDecoder */
   int needs_javascript_escape;   /* escape or unescape */
   int needs_javascript_locale;   /* toLocaleString, localeCompare, normalize. */
@@ -618,9 +619,11 @@ struct SourceModule {
   SourceModule *next;
   uint32_t *line_blocks; /* Source lines at fixed byte intervals during lowering. */
 
-  /* Where a frontend's generated code comes from, by offset in that code. */
+  /* Where a frontend's generated code comes from, by offset in that code. The
+     file says which file of the program the origin belongs to. */
   struct SourceAnchor {
     size_t offset, origin;
+    const Source *file;
   } *anchors;
 
   size_t anchor_count;
