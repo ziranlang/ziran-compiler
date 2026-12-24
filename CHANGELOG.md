@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument.
 - Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.
 - Python's dict subclasses read and write plain keys on the map itself: Counter, OrderedDict and defaultdict work at the speed before the collections rewrite.
 - A traceback gives the line of a function defined in another file of the program.
