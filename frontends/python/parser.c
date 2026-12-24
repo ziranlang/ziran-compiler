@@ -1732,6 +1732,9 @@ static void collect_globals(Python *p, Tree *n) {
         p->redirects = 1;
       }
     }
+    if (!strcmp(text(n, "id"), "get_type_hints")) {
+      p->uses_namespace = 1;
+    }
   }
   p->converts |= converts(n);
   if (is(n, "Import") || is(n, "ImportFrom")) {
@@ -1750,7 +1753,7 @@ static void collect_globals(Python *p, Tree *n) {
       !field(n, "keywords")) {
     const char *id = text(field(n, "func"), "id");
     if (!strcmp(id, "globals") || !strcmp(id, "locals") || !strcmp(id, "vars") ||
-        !strcmp(id, "dir")) {
+        !strcmp(id, "dir") || !strcmp(id, "get_type_hints")) {
       p->uses_namespace = 1;
     }
   }
@@ -2552,9 +2555,9 @@ static void call(Python *p, Tree *n) {
   }
   if (is(fn, "Name") && !strcmp(text(fn, "id"), "vars") && arg && !more(arg) &&
       !name_bound(p, "vars")) {
-    emit(p, "$zxAttribute(");
+    emit(p, "$py_vars(");
     expr(p, arg);
-    emit(p, ",'__dict__')");
+    emit(p, ")");
     return;
   }
   const char *direct = conversion_call(p, n);
