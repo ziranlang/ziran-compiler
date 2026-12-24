@@ -735,7 +735,8 @@ static const struct {
                      "}\n"},
     {"$numericModule", "function $numericModule(source) {\n"
                        "  return source._python_numeric ? {...source, "
-                       "...source._python_numeric($floatBox, BigInt)} : source;\n"
+                       "...source._python_numeric($floatBox, BigInt, $sortValues, "
+                       "$binary)} : source;\n"
                        "}\n"},
     {"$isFloat", "function $isFloat(value) {\n"
                  "  return typeof value === 'number'\n"
@@ -888,8 +889,8 @@ static const struct {
      "  if (options) {\n"
      "    for (const k of Object.keys(options))\n"
      "      if (!['sep', 'file', 'flush', 'end'].includes(k))\n"
-     "        throw $TypeError($repr(k) + ' is an invalid keyword argument for "
-     "print()');\n"
+     "        throw $TypeError(\"print() got an unexpected keyword argument '\" + k + "
+     "\"'\");\n"
      "    for (const key of ['sep', 'end']) {\n"
      "      const part = options[key];\n"
      "      if (part != null && typeof part !== 'string')\n"
@@ -909,8 +910,7 @@ static const struct {
      "endings.\n"
      "  if (!stream.write)\n"
      "    throw $errors.types.AttributeError(\n"
-     "      \"'\" + $typeName(stream) + \"' object has no attribute "
-     "'write'\"\n"
+     "      \"'\" + $typeName(stream) + \"' object has no attribute 'write'\"\n"
      "    );\n"
      "  for (let i = 0; i < args.length; i++) {\n"
      "    if (i) stream.write(sep);\n"
@@ -1238,6 +1238,22 @@ static const struct {
      "  if (typeof key === 'string' || (typeof key === 'number' && key === "
      "key)) return map.get(key);\n"
      "}\n"},
+    {"$plainKey",
+     "// A key that the Map holds itself: text or a number, never NaN. Booleans\n"
+     "// and other values need the dictionary's own equality rule.\n"
+     "function $plainKey(key) {\n"
+     "  return typeof key === 'string' || (typeof key === 'number' && key === key);\n"
+     "}\n"},
+    {"$plainPut",
+     "// Stores a value under a plain key on the Map itself. The dictionary\n"
+     "// adapter mirrors every write it makes into the Map, so the Map stays\n"
+     "// whole; it marks a Map that took a key with its own equality ($plainKeys\n"
+     "// false), and those maps keep using the adapter.\n"
+     "function $plainPut(map, key, value) {\n"
+     "  if (!$plainKey(key) || map.$plainKeys === false) return false;\n"
+     "  map.set(key, value);\n"
+     "  return true;\n"
+     "}\n"},
     {"$ownFind",
      "// As $dictFind, for a class that may have a get() of its own.\n"
      "function $ownFind(map, key) {\n"
@@ -1263,13 +1279,13 @@ static const struct {
                  "  }\n"
                  "  return a[$index(a, i)];\n"
                  "}\n"},
-    {"$put",
-     "function $put(a,i,v) {\n"
-     "  if ($when('extended', $extended)?.(a)) return $when('extended', "
-     "$extendedPut)(a, i, v);\n"
-     "  if(a instanceof Map) return $when('Map', $asDict)(a).__setitem__(i,v);\n"
-     "  return $sequencePut(a,i,v);\n"
-     "}\n"},
+    {"$put", "function $put(a,i,v) {\n"
+             "  if ($when('extended', $extended)?.(a)) return $when('extended', "
+             "$extendedPut)(a, i, v);\n"
+             "  if(a instanceof Map) { if ($plainPut(a, i, v)) return null; return "
+             "$when('Map', $asDict)(a).__setitem__(i,v); }\n"
+             "  return $sequencePut(a,i,v);\n"
+             "}\n"},
     {"$sequencePut",
      "function $sequencePut(a,i,v) {\n"
      "  const edge = $edge.state.api;\n"
@@ -2170,11 +2186,14 @@ static const struct {
      "  }\n"
      "  return values;\n"
      "}\n"},
-    {"$sorted", "function $sorted(...args) {\n"
-                "  const a = $bind(args, ['iterable','key','reverse'], 1, 1, "
-                "[undefined,null,false], false, false);\n"
-                "  return $sortValues($list(a[0]), a[1], a[2]);\n"
-                "}\n"},
+    {"$sorted",
+     "function $sorted(...args) {\n"
+     "  if (args.length > 1 && args[1]?.$keywords === undefined)\n"
+     "    throw $TypeError('sorted expected 1 argument, got ' + args.length);\n"
+     "  const a = $bind(args, ['iterable','key','reverse'], 1, 1, "
+     "[undefined,null,false], false, false);\n"
+     "  return $sortValues($list(a[0]), a[1], a[2]);\n"
+     "}\n"},
     {"$reversed",
      "function $reversed(x) {\n"
      "  if (x instanceof Map && !$when('extended', $extended)?.(x)) return "
@@ -2534,29 +2553,29 @@ static const struct {
      "}\n"},
     {"$float",
      "function $float(x = 0) {\n"
-     "  if (x !== null && typeof x === 'object' && x.$python_float === true) "
-     "return x;\n"
+     "  if (x !== null && typeof x === 'object' && x.$python_float === true) return "
+     "x;\n"
      "  if (x != null && x.__float__) {\n"
      "    const result=x.__float__();\n"
-     "    if (!$isFloat(result)) throw $TypeError('__float__ returned "
-     "non-float (type ' + $typeName(result) + ')');\n"
+     "    if (!$isFloat(result)) throw $TypeError('__float__ returned non-float (type "
+     "' + $typeName(result) + ')');\n"
      "    return result;\n"
      "  }\n"
      "  if (typeof x === 'string' || x instanceof Uint8Array || x?.$buffer) {\n"
-     "    const invalid = () => $ValueError('could not convert string to "
-     "float: ' + $repr(x));\n"
+     "    const invalid = () => $ValueError('could not convert string to float: ' + "
+     "$repr(x));\n"
      "    const s = $decimalText(x,invalid);\n"
-     "    if (/^[+-]?inf(?:inity)?$/i.test(s)) return $floatBox(s[0]==='-' ? "
-     "-Infinity : Infinity);\n"
+     "    if (/^[+-]?inf(?:inity)?$/i.test(s)) return $floatBox(s[0]==='-' ? -Infinity "
+     ": Infinity);\n"
      "    if (/^[+-]?nan$/i.test(s)) return $floatBox(NaN);\n"
      "    if "
-     "(!/^[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/"
-     ".test(s)) throw invalid();\n"
+     "(!/^[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(s)) throw "
+     "invalid();\n"
      "    return $floatBox(s);\n"
      "  }\n"
      "  if (x != null && x.__index__) x = $asIndex(x);\n"
-     "  if (!$numericValue(x)) throw $TypeError('float() argument must be a "
-     "string or a real number');\n"
+     "  if (!$numericValue(x)) throw $TypeError('float() argument must be a string or "
+     "a real number, not ' + $repr($typeName(x)));\n"
      "  if (typeof x === 'bigint' && !Number.isFinite(Number(x))) throw "
      "$errors.types.OverflowError('int too large to convert to float');\n"
      "  return $floatBox(x);\n"
@@ -2949,15 +2968,31 @@ static const struct {
                  "    (kind === 1 ? '' : ' in enclosing scope')) : "
                  "$errors.types.NameError(\"name '\" + name + \"' is not defined\");\n"
                  "}\n"},
+    {"$py_vars",
+     "function $py_vars(x) {\n"
+     "  if (x == null || (typeof x !== \"object\" && typeof x !== \"function\"))\n"
+     "    throw $TypeError(\"vars() argument must have __dict__ attribute\");\n"
+     "  try {\n"
+     "    return $zxAttribute(x, '__dict__');\n"
+     "  } catch (error) {\n"
+     "    if ($matches(error, $errors.types.AttributeError))\n"
+     "      throw $TypeError(\"vars() argument must have __dict__ attribute\");\n"
+     "    throw error;\n"
+     "  }\n"
+     "}\n"},
     {"$isinstance",
      "function $isinstance(v, t) {\n"
-     "  if (v != null && typeof v !== \"function\" && v.kind && "
-     "$errors.matches(v,t)) return true;\n"
+     "  if (v != null && typeof v !== \"function\" && v.kind && $errors.matches(v,t)) "
+     "return true;\n"
      "  if ($weak($typing_Protocol) || $weak($typeClass)) {\n"
      "    if (Array.isArray(t) && t.$tuple) return t.some((one) => $isinstance(v, "
      "one));\n"
      "    if (t?.$instanceCheck !== undefined) return t.$instanceCheck(v);\n"
      "  }\n"
+     "  if (typeof t !== \"function\" && !(Array.isArray(t) && t.$tuple) &&\n"
+     "      t?.$typing === undefined && t?.$union === undefined)\n"
+     "    throw $TypeError(\n"
+     "      \"isinstance() arg 2 must be a type, a tuple of types, or a union\");\n"
      "  return $issubclass($pythonType(v), t);\n"
      "}\n"},
     {"$makeABC", abc_source},

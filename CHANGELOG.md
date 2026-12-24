@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+- Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.
+- Python's dict subclasses read and write plain keys on the map itself: Counter, OrderedDict and defaultdict work at the speed before the collections rewrite.
+- A traceback gives the line of a function defined in another file of the program.
 - Python errors have `__traceback__` with line, function and `tb_next`, and `traceback` prints them. `int('ff', 16)`, `str(data, 'ascii')`, `bytearray(text, 'utf-8')` and `iter(f, stop)` work, and `functools.partial` is a type.
 - A variable or member that a function, callback, getter or `await` changes after a test is computed as in Node: `x = 1; load(); x + 1` relied on the type of the assignment and gave a wrong result or a TypeError.
 - What is known before `break label` counts after a labelled block, and `o.a = null; o.a?.b` is an error as in `tsc`; it ended the compiler.

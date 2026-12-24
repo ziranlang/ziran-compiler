@@ -1871,13 +1871,17 @@ static void try_dispatch(Function *f, uint32_t tag, uint32_t value) {
   }
 }
 
-/* Collects the positions that the module's frontend kept, newest last. */
+/* Collects the positions that the module's frontend kept, newest last. A
+   frontend that writes one program from several files marks every file, so the
+   positions of the files it merged in are anchors as well. */
 static void source_anchors(Frontend *frontend, SourceModule *module) {
   const char *text = module->source.text;
+  const Source *generated =
+      module->tree && module->tree->source ? module->tree->source : NULL;
   size_t count = 0;
   module->anchored = 1;
   for (SourcePosition *p = frontend->arena.positions; p; p = p->previous) {
-    count += p->original->text == text;
+    count += p->original->text == text || (generated && p->generated == generated);
   }
   if (!count) {
     return;
@@ -1885,20 +1889,23 @@ static void source_anchors(Frontend *frontend, SourceModule *module) {
   module->anchors = source_alloc(&frontend->arena, count * sizeof *module->anchors);
   module->anchor_count = count;
   for (SourcePosition *p = frontend->arena.positions; p; p = p->previous) {
-    if (p->original->text == text) {
-      module->anchors[--count] = (struct SourceAnchor){p->offset, p->origin};
+    if (p->original->text == text || (generated && p->generated == generated)) {
+      module->anchors[--count] =
+          (struct SourceAnchor){p->offset, p->origin, p->original};
     }
   }
 }
 
-/* Turns AT into an offset in the source. Support code before the first statement of a
-   program has none. */
-static int source_origin(Frontend *frontend, SourceModule *module, size_t *at) {
+/* Turns AT into an offset in one of the files the program came from, and gives
+   that file: a merged program keeps the lines of every file it read. Support
+   code before the first statement of a program has none. */
+static const Source *source_origin(Frontend *frontend, SourceModule *module,
+                                   size_t *at) {
   if (!module->anchored) {
     source_anchors(frontend, module);
   }
   if (!module->anchor_count) {
-    return 1;
+    return NULL;
   }
   size_t low = 0, high = module->anchor_count;
   while (low < high) {
@@ -1910,19 +1917,35 @@ static int source_origin(Frontend *frontend, SourceModule *module, size_t *at) {
     }
   }
   if (!low) {
-    return 0;
+    return NULL;
   }
   *at = module->anchors[low - 1].origin;
-  return 1;
+  return module->anchors[low - 1].file;
 }
+
+static uint32_t source_line_of(Frontend *frontend, SourceModule *module,
+                               const Source *src, size_t at);
 
 /* Lowering visits nested bodies and hoisted declarations out of source order.
    Index each complete block once, then scan at most one partial block per
    function. Keep offsets local to the module, including in import cycles. */
 static uint32_t source_line(Frontend *frontend, SourceModule *module, size_t at) {
+  return source_line_of(frontend, module, &module->source, at);
+}
+
+/* A file other than the module's own has no line index; its functions are few
+   and the count from the start is short. */
+static uint32_t source_line_of(Frontend *frontend, SourceModule *module,
+                               const Source *src, size_t at) {
   enum { STRIDE = 256 };
 
-  const Source *src = &module->source;
+  if (src != &module->source) {
+    uint32_t line = 1;
+    for (size_t i = 0; i < at && i < src->length; i++) {
+      line += src->text[i] == '\n';
+    }
+    return line;
+  }
   if (at > src->length) {
     at = src->length;
   }
@@ -1953,7 +1976,8 @@ static uint32_t source_line(Frontend *frontend, SourceModule *module, size_t at)
 }
 
 static uint32_t function_line(Frontend *frontend, SourceModule *module, size_t at) {
-  return source_origin(frontend, module, &at) ? source_line(frontend, module, at) : 0;
+  const Source *file = source_origin(frontend, module, &at);
+  return file ? source_line_of(frontend, module, file, at) : 0;
 }
 
 /* Nodes that the compiler made, or took from another module, keep the line of the code
@@ -1966,8 +1990,9 @@ static void code_at(Function *f, const Node *n) {
     f->code.line = source_line(f->frontend, f->module, n->start);
   } else {
     size_t at = n->start;
-    if (source_origin(f->frontend, f->module, &at) && f->module->anchor_count) {
-      f->code.line = source_line(f->frontend, f->module, at);
+    const Source *file = source_origin(f->frontend, f->module, &at);
+    if (file) {
+      f->code.line = source_line_of(f->frontend, f->module, file, at);
     }
   }
 }
@@ -3065,7 +3090,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     length++;
   }
   uint32_t wrapper = TEMP(f, BUILTIN, ZX_BUILTIN_FUNCTION_WRAP),
-           receiver = number(f, self                             ? 4
+           receiver = number(f, self ? 4
                                 : (node->flags & F_NEW_TARGET) && type->receiver
                                     ? 2
                                     : !!type->receiver),
@@ -6470,9 +6495,9 @@ static void waiting_entry(Function *init, SourceModule *module) {
     }
     Type *t = frontend_symbol_type(init->frontend, s);
     int function = t && t->kind == ZX_FUNCTION;
-    if (i == 2 && (!t || (t->kind != TYPE_ELEMENT &&
-                          (!function || t->arity || !t->result ||
-                           t->result->kind != TYPE_ELEMENT)))) {
+    if (i == 2 &&
+        (!t || (t->kind != TYPE_ELEMENT && (!function || t->arity || !t->result ||
+                                            t->result->kind != TYPE_ELEMENT)))) {
       break; /* An ordinary default export. */
     }
     result = read_symbol(&body, s, module->tree);
