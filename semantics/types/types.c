@@ -4886,6 +4886,7 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                         "self",
                                         "globalThis",
                                         "getComputedStyle",
+                                        "getSelection",
                                         "matchMedia",
                                         "CSS",
                                         "history",
@@ -5036,7 +5037,8 @@ static Type *document_type(Frontend *f) {
   for (size_t i = 0; i < sizeof metadata / sizeof *metadata; i++) {
     property(f, document, metadata[i], frontend_primitive(f, ZX_STRING), 0);
   }
-  const char *factories[] = {"createRange", "createDocumentFragment", "open", "close"};
+  const char *factories[] = {"createRange", "getSelection", "createDocumentFragment",
+                             "open", "close"};
   for (size_t i = 0; i < sizeof factories / sizeof *factories; i++) {
     Type *fn = frontend_primitive(f, ZX_FUNCTION);
     fn->result = !strcmp(factories[i], "close") ? frontend_primitive(f, ZX_VOID) : node;
@@ -6605,14 +6607,14 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     }
     int view = frontend_view_call(n->a, &op);
     if (view) {
-      t = op == ZX_TA_IS_VIEW ? frontend_primitive(f, ZX_BOOLEAN)
-                              : frontend_backed_view(
-                                    f, view,
-                                    op == ZX_TA_NEW && n->items &&
-                                            !(n->items->flags & F_SPREAD) &&
-                                            !zx_buffer_kind(view)
-                                        ? frontend_infer(f, scope, n->items)
-                                        : NULL);
+      t = op == ZX_TA_IS_VIEW
+              ? frontend_primitive(f, ZX_BOOLEAN)
+              : frontend_backed_view(f, view,
+                                     op == ZX_TA_NEW && n->items &&
+                                             !(n->items->flags & F_SPREAD) &&
+                                             !zx_buffer_kind(view)
+                                         ? frontend_infer(f, scope, n->items)
+                                         : NULL);
       break;
     }
     int id = frontend_builtin(n->a);
