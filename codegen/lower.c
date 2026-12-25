@@ -483,6 +483,20 @@ static void note_own_member(Function *f, Node *member, uint32_t value) {
   }
 }
 
+/* The slot lookup has checked the private brand. Unlike an ordinary property,
+ * reading a private accessor without a getter throws before arguments or a
+ * compound assignment's right operand are evaluated. */
+static uint32_t accessor_read(Function *f, Node *member, uint32_t base, uint32_t key,
+                              uint32_t receiver) {
+  if (private_lookup(member) && (member->flags & F_PRIVATE_NO_GETTER)) {
+    uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
+    EMIT(f, THROW, TEMP(f, CALL, error, string(f, "Private accessor has no getter")));
+    return undefined(f);
+  }
+  uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_GET);
+  return TEMP(f, CALL, get, base, member_key(f, member, key), receiver);
+}
+
 static uint32_t member_read(Function *f, Node *member, uint32_t receiver) {
   note_member(f, member);
   note_prototype_read(f, member);
@@ -494,8 +508,7 @@ static uint32_t member_read(Function *f, Node *member, uint32_t receiver) {
     if (!lookup) {
       base = super_base(f, member);
     }
-    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_GET);
-    return TEMP(f, CALL, get, base, member_key(f, member, key), receiver);
+    return accessor_read(f, member, base, key, receiver);
   }
   uint32_t value = property_read(f, base, key, 0);
   note_own_member(f, member, value);
@@ -3259,8 +3272,7 @@ static uint32_t read_reference(Function *f, Reference *ref) {
   }
   Reference r = *ref;
   if (r.node->c) {
-    uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_GET);
-    return TEMP(f, CALL, get, r.object, member_key(f, r.node, r.key), r.receiver);
+    return accessor_read(f, r.node, r.object, r.key, r.receiver);
   }
   if (r.symbol) {
     return read_symbol(f, r.symbol, r.node);

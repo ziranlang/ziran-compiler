@@ -248,6 +248,8 @@ enum {
   F_PRIVATE_WRITE = 1 << 17,
   F_PRIVATE_UPDATE = 1 << 18,
   F_PRIVATE_RECEIVER = 65536,
+  /* On a resolved JavaScript private N_GET with only a setter. */
+  F_PRIVATE_NO_GETTER = 1 << 17,
   /* On N_FUNCTION this bit records strict code before body rewriting. */
   F_STRICT_BODY = 65536,
   /* A hidden this parameter used as an import specifier. */

@@ -728,8 +728,8 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
       }
       continue;
     }
+    int write_only = member->c && !class_accessor_kind(member, "get");
     if (!js_class) {
-      int write_only = member->c && !class_accessor_kind(member, "get");
       if (write_only && !member->annotation) {
         source_diagnostic(member->source, member->name_start,
                           "TS7032: Property lacks a type annotation and its set "
@@ -861,6 +861,9 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
          * Data slots use b for their reader. Like super, accessors use c to
          * look up a descriptor separately from its this binding. */
         access->flags |= F_PRIVATE_RECEIVER;
+        if (write_only) {
+          access->flags |= F_PRIVATE_NO_GETTER;
+        }
         if (slot->is_method) {
           access->flags |= F_READONLY;
         }
