@@ -15,6 +15,19 @@ Node *check_evolving_literal(Node *name) {
              : NULL;
 }
 
+/* A typed private slot is lowered to (reader(receiver) as Box).value. */
+static Node *private_reader(Node *base) {
+  if (base->kind == N_CAST) {
+    base = base->a;
+  }
+  return base->kind == N_CALL && (base->flags & F_PRIVATE_RECEIVER) ? base : NULL;
+}
+
+static Node *flow_receiver(Node *n) {
+  Node *read = n->kind == N_GET ? private_reader(n->a) : NULL;
+  return read ? read->items : n->a;
+}
+
 static int same(Node *a, Node *b) {
   if (a == b) {
     return 1;
@@ -43,6 +56,11 @@ static int same(Node *a, Node *b) {
            frontend_resolve(a->symbol) == frontend_resolve(b->symbol);
   }
   if (a->kind == N_GET) {
+    Node *left = private_reader(a->a), *right = private_reader(b->a);
+    if (left || right) {
+      return left && right && same(left->a, right->a) &&
+             same(left->items, right->items);
+    }
     return !strcmp(a->text, b->text) && same(a->a, b->a);
   }
   if (a->kind == N_INDEX && a->b->kind == N_NUMBER && b->b->kind == N_NUMBER) {
@@ -363,7 +381,8 @@ static int doubtful_name(Check *c, Node *n, uint32_t since) {
  * have another type than it had SINCE then. */
 int check_doubtful(Check *c, Node *n, uint32_t since) {
   int doubt = 0;
-  for (; n->kind == N_GET || n->kind == N_INDEX || n->kind == N_NON_NULL; n = n->a) {
+  for (; n->kind == N_GET || n->kind == N_INDEX || n->kind == N_NON_NULL;
+       n = flow_receiver(n)) {
     int key = n->kind == N_INDEX && n->b->kind == N_NAME ? doubtful_name(c, n->b, since)
               : runs_accessor(c->frontend, n)            ? 2
                                                          : 0;
@@ -481,11 +500,12 @@ Narrow *check_fact(Check *c, Node *n) {
     /* Replacing a receiver or key invalidates its descendants. A guard on
      * the same receiver leaves the earlier property facts intact. */
     if (v->written) {
-      for (Node *p = n; p && (p->kind == N_GET || p->kind == N_INDEX); p = p->a) {
+      for (Node *p = n; p && (p->kind == N_GET || p->kind == N_INDEX);
+           p = flow_receiver(p)) {
         if (p->kind == N_INDEX && p->b->kind == N_NAME && same(v->expression, p->b)) {
           return NULL;
         }
-        if (same(v->expression, p->a)) {
+        if (same(v->expression, flow_receiver(p))) {
           /* Extending an evolving array preserves previously known slots. */
           if (v->type->kind == ZX_ARRAY && v->type->syntax &&
               v->type->syntax->kind == N_ARRAY &&

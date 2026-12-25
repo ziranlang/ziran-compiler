@@ -326,13 +326,14 @@ static int check_loop(Check *c, Node *n, CheckLabel *label, LoopVariable *variab
       loop_edge(&done, variables, 1);
     }
     terminal = forever && !exits.reached;
-    Check breaks = *c;
-    breaks.flow = exits.flow;
-    if (!forever) {
-      check_join_assignments(c, exits.entry, &done, exits.entry,
-                             exits.reached ? &breaks : NULL);
-    } else if (exits.reached) {
-      check_join_assignments(c, exits.entry, &breaks, exits.entry, NULL);
+    /* A sole exit carries guards on members as well as assignments. Multiple
+     * breaks have already been joined by check_record_exit. */
+    if (!forever && exits.reached) {
+      Check breaks = *c;
+      breaks.flow = exits.flow;
+      check_join_assignments(c, exits.entry, &done, exits.entry, &breaks);
+    } else if (!terminal) {
+      c->flow = forever ? exits.flow : done.flow;
     }
     if (n->kind == N_FOR && n->c) {
       check_expression(&body, n->c, NULL);

@@ -75,7 +75,8 @@ static uint64_t key_effect(const Node *key) {
 /* The writes that can change what the narrowed read N gives. */
 static uint64_t read_effects(Node *n) {
   uint64_t effects = 0;
-  for (; n->kind == N_GET || n->kind == N_INDEX || n->kind == N_NON_NULL; n = n->a) {
+  for (; n->kind == N_GET || n->kind == N_INDEX || n->kind == N_NON_NULL;
+       n = flow_receiver(n)) {
     if (n->kind == N_GET) {
       effects |= name_effect(n->text) | EFFECT_KEYED;
     } else if (n->kind == N_INDEX) {

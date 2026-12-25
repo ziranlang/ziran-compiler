@@ -409,6 +409,8 @@ static Node *gen_context(Generator *g, Node *site, Node *value, int returning,
 
 static int gen_statement(Generator *, Node *, int, GeneratorFlow);
 
+static int gen_suspends(Node *n);
+
 static int gen_sequence(Generator *g, Node *list, int next, GeneratorFlow flow) {
   /* Compile the list backwards so every successor is known before its use. */
   Node *reverse = NULL;
@@ -422,7 +424,22 @@ static int gen_sequence(Generator *g, Node *list, int next, GeneratorFlow flow) 
     Node *item = reverse;
     reverse = item->next;
     item->next = NULL;
-    next = gen_statement(g, item, next, flow);
+    /* Straight-line expressions before a yield share its entry and handler.
+     * Keep their assignments visible to the checker up to suspension. */
+    if (item->kind == N_EXPR && item->a->kind == N_YIELD && !item->a->text &&
+        !gen_suspends(item->a->a)) {
+      Node *value = gen_context(g, item->a, item->a->a, 0, 0);
+      Node *steps = gen_record(g, value, gen_resume(g, next, flow));
+      while (reverse && reverse->kind == N_EXPR && !gen_suspends(reverse->a)) {
+        Node *before = reverse;
+        reverse = before->next;
+        before->next = steps;
+        steps = before;
+      }
+      next = gen_state(g, steps, flow.handler);
+    } else {
+      next = gen_statement(g, item, next, flow);
+    }
   }
   return next;
 }
