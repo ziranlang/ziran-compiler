@@ -830,6 +830,14 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
         box->items->a = checked;
       }
     }
+    if (js_class && slot->is_method && !slot->is_static) {
+      /* Evaluate the read-only method once per class. Each instance still
+       * receives its own brand before its fields are initialized. */
+      char *method = source_alloc(member->source->arena, 48);
+      snprintf(method, 48, "[[PrivateMethod%zu]]", member->start);
+      parse_append(keys, last, class_binding(class_node(member, N_NAME, method), box));
+      box = class_node(member, N_NAME, method);
+    }
     Node *init = slot->binding;
     init->kind = N_EXPR;
     init->flags = 0;
