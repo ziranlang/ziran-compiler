@@ -882,6 +882,24 @@ static const char *prepare_runner(Driver *d, int *discover, HostProviders *provi
 
 /* A package receives its own copies of the exact same providers used by run.
  * Only package paths are relative to the launch configuration. */
+/* An installed app may still have this inode mapped. Truncating it, even
+ * to replace a library with identical bytes, can crash the running process. */
+static int package_copy(Driver *d, const char *from, const char *to, int executable) {
+  size_t size = strlen(to) + sizeof ".XXXXXX";
+  char *stage = source_alloc(&d->arena, size);
+  snprintf(stage, size, "%s.XXXXXX", to);
+  FILE *file = host_temp_file(stage);
+  if (!file) return -1;
+  if (fclose(file) || host_copy(from, stage, 0) || (executable && host_executable(stage)) ||
+      host_rename(stage, to)) {
+    int saved = errno;
+    host_unlink(stage);
+    errno = saved;
+    return -1;
+  }
+  return 0;
+}
+
 static ZxValue prepare_providers(Driver *d, const char *output, int discover,
                                  HostProviders providers) {
   ZxRuntime *r = d->runtime;
@@ -927,7 +945,7 @@ static ZxValue prepare_providers(Driver *d, const char *output, int discover,
     }
     if (output) {
       const char *relative = driver_path(d, "providers", strrchr(path, '/') + 1);
-      if (host_copy(path, driver_path(d, output, relative), 0)) {
+      if (package_copy(d, path, driver_path(d, output, relative), 0)) {
         zx_error("cannot package native provider %s: %s", path, strerror(errno));
       }
       path = relative;
@@ -1104,18 +1122,18 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   }
   ZxValue libraries = prepare_providers(d, output, discover, providers);
   const char *copy = driver_path(d, output, strrchr(runner, '/') + 1);
-  if (host_copy(runner, copy, 0) || host_executable(copy)) {
+  if (package_copy(d, runner, copy, 1)) {
     zx_error("cannot package runner %s: %s", runner, strerror(errno));
   }
 #ifdef _WIN32
   driver_windows_dlls(d, runner, output);
 #else
   const char *data = prepare_data(d, &discover);
-  if (data && host_copy(data, driver_path(d, output, "zx-data.so"), 0)) {
+  if (data && package_copy(d, data, driver_path(d, output, "zx-data.so"), 0)) {
     zx_error("cannot package data provider %s: %s", data, strerror(errno));
   }
   const char *html = prepare_html(d, &discover, providers.html);
-  if (html && host_copy(html, driver_path(d, output, "zx-html.so"), 0)) {
+  if (html && package_copy(d, html, driver_path(d, output, "zx-html.so"), 0)) {
     zx_error("cannot package the HTML document %s: %s", html, strerror(errno));
   }
 #endif
