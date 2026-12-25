@@ -3732,7 +3732,8 @@ static uint32_t compiled_constructor(Function *f, Node *ctor) {
   return TEMP(f, ARRAY, original, constructor);
 }
 
-static uint32_t realm_start(Function *, Node *);
+static uint32_t realm_start(Function *, Node *, Symbol *);
+static uint32_t realm_factory(Function *, Node *);
 
 /* A standalone image has no host evaluator. An indirect eval value calls
  * the compiled script for its source argument, in the global environment.
@@ -4347,6 +4348,9 @@ static uint32_t expression_value(Function *f, Node *n) {
     return undefined(f);
   }
   int built = frontend_builtin(n);
+  if (built == ZX_BUILTIN_CREATE_REALM && n->items) {
+    return realm_factory(f, n);
+  }
   if (built == FRONTEND_PROMISE) {
     return TEMP(f, CALL, promise_export(f, "getPromise"));
   }
@@ -4949,7 +4953,7 @@ static uint32_t expression_value(Function *f, Node *n) {
         uint32_t link = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
         uint32_t scripts = indirect_eval(f, n->a, 1);
         return TEMP(f, CALL, link, string(f, "ShadowRealm"), instance, scripts,
-                    realm_start(f, n->a));
+                    realm_start(f, n->a, NULL));
       }
       return instance;
     }
@@ -6447,7 +6451,7 @@ static int realm_library(Frontend *frontend, const SourceModule *library) {
 /* What prepares a realm for the scripts of N: the functions that start its own copies
  * of the libraries, and one that installs them and runs the script that names what the
  * realm's global object has. */
-static uint32_t realm_start(Function *f, Node *n) {
+static uint32_t realm_start(Function *f, Node *n, Symbol *global) {
   Function child;
   start(&child, f->frontend, f->module, f, "startRealm", n->start);
   child.locals = 1;
@@ -6456,6 +6460,9 @@ static uint32_t realm_start(Function *f, Node *n) {
   fn->parameters = resize(NULL, 1, 1);
   fn->parameters[0] = TYPE_UNKNOWN;
   install_libraries(&child, 1);
+  if (global) {
+    write_symbol(&child, global, TEMP(&child, LOCAL_GET, 0), n);
+  }
   for (Node *body = n->items; body; body = body->next) {
     if (body->text == frontend_realm_names) {
       TEMP(&child, CALL, expression(&child, body->a), TEMP(&child, LOCAL_GET, 0));
@@ -6476,6 +6483,28 @@ static uint32_t realm_start(Function *f, Node *n) {
   uint32_t result = temporary(f, ZX_OP_ARRAY, starts.data, starts.count);
   free(starts.data);
   return result;
+}
+
+/* createRealm exposes the global directly. Save it in the factory's own frame
+ * during the same isolated library initialization used by ShadowRealm. */
+static uint32_t realm_factory(Function *f, Node *n) {
+  Function factory;
+  start(&factory, f->frontend, f->module, f, "createRealm", n->start);
+  Symbol *global = source_alloc(&f->frontend->arena, sizeof *global);
+  local(&factory, global);
+  uint32_t link = TEMP(&factory, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+  uint32_t ctor =
+      TEMP(&factory, CALL, link, string(&factory, "ShadowRealmConstructor"));
+  uint32_t args = temporary(&factory, ZX_OP_ARRAY, NULL, 0);
+  uint32_t construct = TEMP(&factory, BUILTIN, ZX_BUILTIN_CONSTRUCT);
+  uint32_t instance = TEMP(&factory, CALL, construct, ctor, args, ctor);
+  uint32_t scripts = indirect_eval(&factory, n, 1);
+  uint32_t starts = realm_start(&factory, n, global);
+  TEMP(&factory, CALL, link, string(&factory, "ShadowRealm"), instance, scripts,
+       starts);
+  EMIT(&factory, RETURN, load_symbol(&factory, global, n));
+  finish(&factory);
+  return close_child(f, &factory, n);
 }
 
 /* The start of a program whose entry waits: an async body that runs the module and then

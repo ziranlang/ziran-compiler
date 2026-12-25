@@ -666,6 +666,39 @@ static Node *add_script(Frontend *f, SourceModule *m, Node *call, Node *target,
   return body;
 }
 
+static void bind_realm_names(Frontend *f, SourceModule *m, Node *target) {
+  for (Node *body = target->items; body; body = body->next) {
+    if (body->text == frontend_realm_names) {
+      return;
+    }
+  }
+  Node *names = source_node(target->source, N_STRING, target->start);
+  names->text = frontend_realm_names;
+  names->text_length = strlen(frontend_realm_names);
+  add_script(f, m, target, target, names, 1);
+}
+
+/* All references, including aliases, see the same factory. Only a use of the
+ * intrinsic needs its initialization script and the libraries named there. */
+static Symbol *realm_binding(Frontend *f, SourceModule *m, Node *at) {
+  Scope *globals = script_globals(f, m);
+  const char *name = "[[createRealm]]";
+  Symbol *cell = frontend_find(globals, name, 0);
+  if (!cell) {
+    Node *decl = source_node(at->source, N_BIND, at->start);
+    decl->scope = globals;
+    Node *factory = decl->b = source_node(at->source, N_NAME, at->start);
+    factory->scope = f->builtins;
+    factory->symbol = frontend_resolve(at->symbol);
+    factory->text = factory->symbol->name;
+    bind_realm_names(f, m, factory);
+    cell = frontend_declare(f, globals, name, decl, 0);
+    declare_global(f, m, cell);
+    cell->type = frontend_primitive(f, TYPE_ANY);
+  }
+  return cell;
+}
+
 static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call) {
   Node *target = eval_reference(call->a);
   int isolated = 0;
@@ -693,15 +726,8 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call) {
   }
   Node *body = add_script(f, m, call, target, literal, isolated);
   if (isolated) {
-    int named = !strstr(text, "this") && !strstr(text, "This");
-    for (Node *other = target->items; other; other = other->next) {
-      named |= other->text == frontend_realm_names;
-    }
-    if (!named) {
-      Node *names = source_node(call->source, N_STRING, call->start);
-      names->text = frontend_realm_names;
-      names->text_length = strlen(frontend_realm_names);
-      add_script(f, m, call, target, names, 1);
+    if (strstr(text, "this") || strstr(text, "This")) {
+      bind_realm_names(f, m, target);
     }
     return;
   }
@@ -2107,6 +2133,11 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       note_page_name(f, m, frontend_resolve(n->symbol), 0);
     }
     note_prototype_escape(m, n, parent, outer);
+    if (frontend_javascript(m) && !m->script &&
+        frontend_builtin(n) == ZX_BUILTIN_CREATE_REALM) {
+      n->symbol = realm_binding(f, m, n);
+      return;
+    }
     if (n->symbol && n->symbol->declaration && n->symbol->declaration->kind == N_GET &&
         (n->symbol->declaration->flags & F_NAMESPACE)) {
       Node *receiver = n->symbol->declaration->a;
