@@ -1,6 +1,7 @@
 #ifndef ZIRAN_FRONTEND_H
 #define ZIRAN_FRONTEND_H
 #include "source.h"
+#include "scope_lookup.h"
 #include "zx/numeric_views.h"
 #include "string_api.h"
 
@@ -113,7 +114,6 @@ uint32_t frontend_name(Frontend *, const char *);
 Scope *frontend_scope(Frontend *, Scope *, Node *);
 Scope *frontend_field_scope(Frontend *, Scope *, Node *);
 Symbol *frontend_declare(Frontend *, Scope *, const char *, Node *, int);
-Symbol *frontend_find(Scope *, const char *, int);
 Symbol *frontend_resolve(Symbol *);
 void frontend_declare_javascript(Frontend *, SourceModule *);
 void frontend_declare_default(Frontend *, SourceModule *, Scope *, Node *);
