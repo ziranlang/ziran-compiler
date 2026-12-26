@@ -72,6 +72,27 @@ static const char *awt_constructor(Java *j, const char *owner, Lexer look) {
   return owner;
 }
 
+static const char *affine_factory(Java *j) {
+  Lexer look;
+  const char *owner = "java.awt.geom.AffineTransform";
+  const char *method = sdk_call(j, owner, &look);
+  if (!method ||
+      (strcmp(method, "getRotateInstance") &&
+       strcmp(method, "getQuadrantRotateInstance") &&
+       strcmp(method, "getShearInstance") && strcmp(method, "getScaleInstance") &&
+       strcmp(method, "getTranslateInstance"))) {
+    return NULL;
+  }
+  while (j->l.token.start < look.token.start) {
+    next(j);
+  }
+  j->awt = j->geometry = 1;
+  j->numeric |= 1;
+  write_word(j, format(j, "$Affine.%s", method));
+  arguments(j);
+  return owner;
+}
+
 static const char awt_support[] =
     "class $Box { "
     "kind:string;x:number=0;y:number=0;width:number=0;height:number=0; "
@@ -246,6 +267,28 @@ static const char awt_support[] =
     "number):void{this.setTransform(1,0,0,1,x,y);} "
     "setToScale(x:number,y:number):void{this.setTransform(x,0,0,y,0,0);}setToShear(x:"
     "number,y:number):void{this.setTransform(1,y,x,1,0,0);} "
+    "static getTranslateInstance(x:number,y:number):$Affine{return new "
+    "$Affine(1,0,0,1,x,y);} "
+    "static getScaleInstance(x:number,y:number):$Affine{return new "
+    "$Affine(x,0,0,y,0,0);} "
+    "static getShearInstance(x:number,y:number):$Affine{return new "
+    "$Affine(1,y,x,1,0,0);} "
+    "static getQuadrantRotateInstance(q:number,x:number=0,y:number=0):$Affine{const "
+    "t=new $Affine();t.setToQuadrantRotation(q,x,y);return t;} "
+    "static getRotateInstance(a:number,b?:number,c?:number,d?:number):$Affine{const "
+    "t=new $Affine();t.setToRotation(a,b,c,d);return t;} "
+    "rotate(a:number,b?:number,c?:number,d?:number):void{this.concatenate($Affine."
+    "getRotateInstance(a,b,c,d));} "
+    "setToRotation(a:number,b?:any,c?:any,d?:any):void{ "
+    "let u=1;let v=0;let x=0;let y=0; "
+    "if(b===undefined||(c!==undefined&&d===undefined)){ "
+    "v=Math.sin(a);u=v===1||v===-1?0:Math.cos(a);if(u===1||u===-1)v=0; "
+    "if(c!==undefined){x=b;y=c;} "
+    "}else{ "
+    "if(b===0)u=a<0?-1:1;else if(a===0){u=0;v=b<0?-1:1;}else{const "
+    "len=Math.sqrt(a*a+b*b);u=a/len;v=b/len;} "
+    "if(d!==undefined){x=c;y=d;}} "
+    "this.setTransform(u,v,-v,u,x*(1-u)+y*v,y*(1-u)-x*v);} "
     "setToQuadrantRotation(q:number,x:number=0,y:number=0):void{const r=q&3;const "
     "u=r===0?1:r===2?-1:0;const "
     "v=r===1?1:r===3?-1:0;this.setTransform(u,v,-v,u,x-u*x+v*y,y-v*x-u*y);} "

@@ -58,6 +58,7 @@ typedef struct {
   int big_numbers;
   int xml_dom;
   int swing_text;
+  int styled;
   int awt;
   int factories;
   int functions;
@@ -1412,6 +1413,12 @@ static const char *operand(Java *j) {
   const char *sdk_type = array_call(j);
   if (!sdk_type) {
     sdk_type = xml_dom_cast(j);
+  }
+  if (!sdk_type) {
+    sdk_type = affine_factory(j);
+  }
+  if (!sdk_type) {
+    sdk_type = style_call(j);
   }
   if (!sdk_type) {
     sdk_type = factory_call(j);
@@ -3696,7 +3703,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.builders || j.redirect) {
     wrap(&j, 0, builder_support, "");
   }
-  if (j.events) {
+  if (j.events || j.swing) {
     wrap(&j, 0, event_support, "");
   }
   if (j.printing) {
@@ -3705,6 +3712,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.atomics) {
     wrap(&j, 0, atomic_support, "");
+  }
+  if (j.styled) {
+    wrap(&j, 0, styled_support, "");
   }
   if (j.swing_text) {
     wrap(&j, 0, swing_text_support, "");
