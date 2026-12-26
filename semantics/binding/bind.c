@@ -383,8 +383,11 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     m->changes_regexp |=
         !parent || parent->kind != N_CALL || !(parent->flags & F_CONSTRUCT);
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Date")) {
-    m->needs_javascript_date |=
-        !parent || parent->kind != N_GET || strcmp(parent->text, "now");
+    /* Direct Date.now() uses the clock operation. A method value needs its
+     * identity and descriptors from the Date adapter. */
+    m->needs_javascript_date |= !parent || parent->kind != N_GET ||
+                                strcmp(parent->text, "now") || !outer ||
+                                outer->kind != N_CALL || outer->a != parent;
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
              !strcmp(resolved->name, "Temporal")) {
     m->needs_javascript_temporal = 1;

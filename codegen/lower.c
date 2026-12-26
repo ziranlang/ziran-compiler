@@ -1154,10 +1154,13 @@ static void note_conversion(Function *f, Node *operand) {
     return;
   }
   Type *type = frontend_infer(f->frontend, operand->scope, operand);
-  if (may_be_object(type) || may_hold_object(type)) {
+  if (may_be_object(type) || frontend_kind(type) == ZX_ARRAY) {
     demand_prototype(f, PROTOTYPE_OBJECT);
   }
-  if (may_be_function(type)) {
+  if (frontend_kind(type) == ZX_FUNCTION && ecmascript_operators(f->module)) {
+    /* The conversion can be the only reference to Function.prototype. */
+    frontend_ask_prototype(f->frontend, f->index, PROTOTYPE_FUNCTION);
+  } else if (may_be_function(type)) {
     demand_prototype(f, PROTOTYPE_FUNCTION);
   }
   /* A Boolean, Symbol or BigInt wrapper converts with the wrapper methods,
@@ -1381,8 +1384,13 @@ static void note_prototype_call(Function *f, Node *call) {
     } else {
       Type *type = frontend_infer(f->frontend, base->scope, base);
       int kind = frontend_kind(type);
-      converts = kind >= TYPE_ANY || kind == ZX_STRING || kind == ZX_NUMBER ||
-                 kind == ZX_BOOLEAN || kind == ZX_ARRAY ||
+      /* A borrowed method converts its explicit receiver too. */
+      const char *name = member_name(callee);
+      int indirect =
+          kind == ZX_FUNCTION && (!name || !strcmp(name, "call") ||
+                                  !strcmp(name, "apply") || !strcmp(name, "bind"));
+      converts = indirect || kind >= TYPE_ANY || kind == ZX_STRING ||
+                 kind == ZX_NUMBER || kind == ZX_BOOLEAN || kind == ZX_ARRAY ||
                  (kind == ZX_OBJECT && type->name && one_of(type->name, hosts));
     }
   }
@@ -4393,7 +4401,8 @@ static uint32_t expression_value(Function *f, Node *n) {
   if (built == FRONTEND_DATE) {
     return date_constructor(f);
   }
-  if (built == FRONTEND_DATE_PARSE || built == FRONTEND_DATE_UTC) {
+  if (built == FRONTEND_DATE_PARSE || built == FRONTEND_DATE_UTC ||
+      (built == ZX_BUILTIN_NOW && n->kind == N_GET && f->module->javascript_date)) {
     return member_read(f, n, date_constructor(f));
   }
   if (built == FRONTEND_REGEXP) {
