@@ -11,17 +11,15 @@
 - C99 and TypeScript lexers share punctuation spellings and C99 reuses repeated names. C99 modules reuse header tokens, skip inactive include guards, index macro and declaration names, and join adjacent string literals without retaining every prefix. Binding static callbacks takes fewer calls and allocations. Small scalar helpers inline, integer tables load in bulk, and `zxv_export_optional` lets the linker skip unused export factories. Python programs link fewer unused module members.
 - TypeScript builds use compact type and replay records, resolve names once during type propagation and avoid unused allocations and argument scans. Repeated imports reuse static file paths, importer paths and SDK package names. Set `ZIRAN_COMPILER_PROFILE=1` to report per-module phase times and work counts.
 - `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument. Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.
-- Python's dict subclasses read and write plain keys on the map itself: Counter, OrderedDict and defaultdict work at the speed before the collections rewrite.
-- Python dynamic imports reuse the linked `math`, `json`, `string`, `contextlib` and `importlib` modules.
+- Tkinter’s `ttk.LabeledScale` uses its own widget path and moves the label when the value changes.
 - Uncaught Python errors show a traceback. Python and Java traces include source lines across files. Python errors have `__traceback__` with line, function and `tb_next`, and `traceback` prints them. `int('ff', 16)`, `str(data, 'ascii')`, `bytearray(text, 'utf-8')` and `iter(f, stop)` work, and `functools.partial` is a type.
 - A variable or member that a function, callback, getter or `await` changes after a test is computed as in Node: `x = 1; load(); x + 1` relied on the type of the assignment and gave a wrong result or a TypeError.
 - What is known before `break label` counts after a labelled block, and `o.a = null; o.a?.b` is an error as in `tsc`; it ended the compiler.
 - `items = None` and `del items` free a big Python list at once, in functions and at the top of a file.
 - Python programs can use `unittest`, `traceback` and all of `difflib`, and read operator methods such as `{1}.__contains__` from built-in values.
 - `list = undefined`, `list = null` and the end of a block free a big list at once, not when the function returns. Inside a loop its next turn does.
-- `escape` and `unescape` work in a page's scripts.
 - Python: the warnings module, len(), isinstance() and the other operators of a class with a metaclass, sys.argv, sys.modules and sys.version.
-- Python: packages, relative imports, import * from own files, imports inside functions, globals(), dir() and importlib work, a file runs when it is imported, and the files share their support code.
+- Python packages support relative, wildcard and local imports, `globals()`, `dir()` and `importlib`. Imported files run and share support code. Dynamic imports reuse linked `math`, `json`, `string`, `contextlib` and `importlib` modules.
 - TypeScript programs without a page learn that from `typeof window` too, and a regular expression has its text wherever the console shows it.
 - An element that `document.getElementById` or `querySelector` finds has all members in TypeScript, such as `classList`.
 - TypeScript keeps declared literal types where `tsc` does: `let mode = settings.mode` stays `"on" | "off"`, while a written `"on"` becomes any string. Properties narrow by comparison, and `useState(PAGE)` holds any number.
@@ -31,11 +29,11 @@
 - Python: reading a name without a value raises NameError, and an exception's name ends with its handler.
 - Native code lets go of what a Lua variable held when its block ends or it is set to `nil`; before, the last big table stayed until the function ended.
 - Python: all of typing works, with NamedTuple, TypedDict, Protocol and Callable. Types that only annotations name add nothing to a program.
-- Python: Counter, OrderedDict, defaultdict, deque and named tuples are classes that programs can extend, and a program links only those it names.
+- Python programs can extend Counter, OrderedDict, defaultdict, deque and named tuples. Only named classes are linked. Dictionary subclasses use direct map access for plain keys.
 - Python's `time` has `perf_counter`, `monotonic`, `process_time`, their `_ns` forms, `sleep`, `localtime`, `mktime`, `timezone`, `altzone` and `daylight`. `process_time` counts the time that a program did not sleep.
 - Python: reading attributes and calling methods of ordinary classes takes less time than before, and `functools.total_ordering` accepts comparisons from `operator`.
 - Python: classes have several bases with CPython's method order, `super()` in every form, `__new__`, metaclasses, descriptors and members that can change later, and can extend `dict`, `list`, `tuple`, `str`, `int`, `float`, `set` and errors. `enum` has `Flag`, `IntFlag` and `StrEnum`, and `max` and `min` take `key` and `default`.
-- `TextEncoder`, `TextDecoder`, `escape`, `unescape`, `trimLeft` and `trimRight` work, and `hasOwnProperty` and the other names that the global object inherits.
+- `TextEncoder`, `TextDecoder`, `escape`, `unescape`, `trimLeft` and `trimRight` work, and `hasOwnProperty` and the other names that the global object inherits. Page scripts also support `escape` and `unescape`.
 - `typeof window` and `typeof document` in JavaScript tell where the program runs: `"object"` in a browser or a window, `"undefined"` in the console. A program that only asks keeps the fast web engine.
 - Lua and other library modules load once also when the SDK sits behind a link or in the program's folder; they ended with "table expected".
 - Python: comparisons give what the class returns, in-place operators use all of a class's methods, and NumPy arrays have their own types, operators, masks, slices and text.
