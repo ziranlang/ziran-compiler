@@ -216,6 +216,8 @@ static const struct {
      "function $boolFromBytes(...args) { return $bool($fromBytes(...args)); }\n"},
     {"$floatHex", float_hex_source},
     {"$floatFromHex", float_from_hex_source},
+    {"$factoryMethod", factory_method_source},
+    {"$namedFactory", named_factory_source},
     {"$namedText", named_text_source},
     {"$namedFormat", named_format_source},
     {"$namedNumber", named_number_source},

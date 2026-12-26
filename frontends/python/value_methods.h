@@ -532,6 +532,30 @@ static const char float_from_hex_source[] =
     "  return $floatBox(sign * value);\n"
     "}\n";
 
+/* Class and static methods reached through a value do not consume it as
+ * their first argument. Reuse the constructors linked for the type spelling. */
+static const char factory_method_source[] =
+    "function $factoryMethod(x, name, ...args) {\n"
+    "  const kind = $builtinKind(x);\n"
+    "  if (name === 'maketrans') {\n"
+    "    if (kind === 'str') return $makeTrans(...args);\n"
+    "    if (kind === 'bytes' || kind === 'bytearray') return "
+    "$bytesMakeTrans(...args);\n"
+    "  }\n"
+    "  if (name === 'from_bytes' && kind === 'int') {\n"
+    "    return typeof x === 'boolean' ? $boolFromBytes(...args) : "
+    "$fromBytes(...args);\n"
+    "  }\n"
+    "  if (name === 'fromhex') {\n"
+    "    if (kind === 'float') return $floatFromHex(...args);\n"
+    "    if (kind === 'bytes') return $fromHex(args);\n"
+    "    if (kind === 'bytearray') return $bytearray($fromHex(args));\n"
+    "  }\n"
+    "  return $method(x, name, ...args);\n"
+    "}\n";
+
+static const char named_factory_source[] = "$method.$factory = $factoryMethod;\n";
+
 static const char named_text_source[] = "$method.$text = $textMethod;\n";
 
 static const char named_format_source[] = "$method.$format = $formatMethod;\n";

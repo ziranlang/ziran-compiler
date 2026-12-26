@@ -17,9 +17,10 @@
 #define PY_SET_METHODS                                                                 \
   PY_FROZENSET_METHODS "add clear difference_update discard intersection_update pop "  \
                        "remove symmetric_difference_update update "
+#define PY_FACTORY_METHODS " maketrans fromhex from_bytes "
 #define PY_STR_METHODS                                                                 \
   " join splitlines encode islower isupper lower upper format "                        \
-  "format_map " PY_SHARED_METHODS PY_UNICODE_METHODS
+  "format_map maketrans " PY_SHARED_METHODS PY_UNICODE_METHODS
 /* These need Unicode data for str. For bytes they are limited to ASCII. */
 #define PY_ASCII_METHODS                                                               \
   "capitalize isalnum isalpha isascii isdigit isspace istitle swapcase title "         \
@@ -32,14 +33,14 @@
   "removesuffix replace rfind rindex rjust rpartition rsplit rstrip split startswith " \
   "strip zfill "
 #define PY_BYTES_METHODS                                                               \
-  " hex join splitlines decode islower isupper lower upper " PY_SHARED_METHODS         \
-      PY_ASCII_METHODS
+  " hex fromhex maketrans join splitlines decode islower isupper lower "               \
+  "upper " PY_SHARED_METHODS PY_ASCII_METHODS
 #define PY_MUTABLE_BYTES_METHODS " append clear copy extend insert pop remove reverse "
 #define PY_BYTEARRAY_METHODS PY_BYTES_METHODS PY_MUTABLE_BYTES_METHODS
 #define PY_INT_METHODS                                                                 \
-  " as_integer_ratio bit_count bit_length conjugate is_integer to_bytes "
+  " as_integer_ratio bit_count bit_length conjugate from_bytes is_integer to_bytes "
 #define PY_COMPLEX_METHODS " conjugate "
-#define PY_FLOAT_METHODS " as_integer_ratio conjugate hex is_integer "
+#define PY_FLOAT_METHODS " as_integer_ratio conjugate fromhex hex is_integer "
 #define PY_MEMORYVIEW_METHODS " hex "
 
 #endif

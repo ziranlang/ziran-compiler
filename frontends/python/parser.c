@@ -90,7 +90,7 @@ typedef struct Python {
   /* A % whose left side may be a str. */
   int uses_percent;
   /* Text constants that name a method, for getattr. */
-  int names_text, names_format, names_number;
+  int names_text, names_format, names_number, names_factory;
   /* One more than the number of the class around the function being written, and
      whether the program reads what Python works out for an object: its class, its
      fields or its text. */
@@ -1794,6 +1794,7 @@ static void collect_globals(Python *p, Tree *n) {
       snprintf(name, sizeof name, "%.*s", (int)length - 2, quoted + 1);
       p->names_text |= listed(" " PY_UNICODE_METHODS, name);
       p->names_format |= listed(" format format_map ", name);
+      p->names_factory |= listed(PY_FACTORY_METHODS, name);
       p->names_number |= listed(PY_INT_METHODS, name) || listed(PY_FLOAT_METHODS, name);
     }
   }
@@ -2492,6 +2493,9 @@ static int literal_strings(Tree *arg) {
 
 /* These methods link their library only when a program names them. */
 static const char *method_helper(const char *name) {
+  if (listed(PY_FACTORY_METHODS, name)) {
+    return "$factoryMethod";
+  }
   return !strcmp(name, "encode") || !strcmp(name, "decode")       ? "$codecMethod"
          : !strcmp(name, "format") || !strcmp(name, "format_map") ? "$formatMethod"
          : listed(" " PY_UNICODE_METHODS, name)                   ? "$textMethod"
@@ -2518,6 +2522,8 @@ static int type_method(Python *p, Tree *n) {
       {"str", "maketrans", "$makeTrans"},
       {"bytes", "maketrans", "$bytesMakeTrans"},
       {"bytearray", "maketrans", "$bytesMakeTrans"},
+      {"bytes", "fromhex", "$bytes.fromhex"},
+      {"bytearray", "fromhex", "$bytearray.fromhex"},
       {"int", "from_bytes", "$fromBytes"},
       {"bool", "from_bytes", "$boolFromBytes"},
       {"float", "fromhex", "$floatFromHex"}};
@@ -3174,7 +3180,7 @@ static void expr(Python *p, Tree *n) {
     } else if (type_method(p, n)) {
     } else if (builtin_name(p, value, attr)) {
       emit(p, "'%s'", builtin_name(p, value, attr));
-    } else if (!p->uses_tk && listed(" real imag numerator denominator ", attr)) {
+    } else if (listed(" real imag numerator denominator ", attr)) {
       emit(p, "$numberAttribute(");
       expr(p, value);
       emit(p, ",'%s')", attr);
@@ -5448,6 +5454,7 @@ static void close_links(Python *p, Prelude *links, const char *body,
   if (links->used[getattr]) {
     require_intrinsics(p, links, p->names_text ? "$namedText" : "");
     require_intrinsics(p, links, p->names_format ? "$namedFormat" : "");
+    require_intrinsics(p, links, p->names_factory ? "$namedFactory" : "");
     require_intrinsics(p, links, p->names_number ? "$namedNumber" : "");
   }
   do {
