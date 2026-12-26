@@ -2068,6 +2068,8 @@ static void statement_body(Java *j) {
     if (strcmp(caught, "Exception") && strcmp(caught, "RuntimeException")) {
       if (strcmp(caught, "UnsatisfiedLinkError") &&
           strcmp(caught, "ReflectiveOperationException") &&
+          strcmp(caught, "IllegalAccessException") &&
+          strcmp(caught, "NoSuchFieldException") &&
           strcmp(caught, "InterruptedException") &&
           strcmp(caught, "IllegalThreadStateException") &&
           strcmp(caught, "IllegalMonitorStateException") &&
