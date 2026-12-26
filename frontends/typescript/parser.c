@@ -2523,62 +2523,59 @@ void parse_infer_class_name(Node *left, Node *rhs) {
   }
 }
 
-int parse_assignment_operator(const char *op) {
-  return !strcmp(op, "=") || !strcmp(op, "+=") || !strcmp(op, "-=") ||
-         !strcmp(op, "*=") || !strcmp(op, "**=") || !strcmp(op, "/=") ||
-         !strcmp(op, "%=") || !strcmp(op, "&=") || !strcmp(op, "|=") ||
-         !strcmp(op, "^=") || !strcmp(op, "&&=") || !strcmp(op, "||=") ||
-         !strcmp(op, "?"
-                     "?=") ||
-         !strcmp(op, "<<=") || !strcmp(op, ">>=") || !strcmp(op, ">>>=");
+/* Only operators that accept an assignment suffix reach this helper. */
+static int operator_suffix(const char *suffix, int precedence) {
+  if (!*suffix) {
+    return precedence;
+  }
+  return suffix[0] == '=' && !suffix[1] ? 2 : 0;
 }
 
 int parse_precedence(const char *op) {
-  if (!strcmp(op, ",")) {
-    return 1;
+  switch (op[0]) {
+  case ',':
+    return !op[1] ? 1 : 0;
+  case '=':
+    if (!op[1]) {
+      return 2;
+    }
+    /* fall through */
+  case '!':
+    return op[1] == '=' && (!op[2] || (op[2] == '=' && !op[3])) ? 9 : 0;
+  case '?':
+    return op[1] == '?' ? operator_suffix(op + 2, 4) : (!op[1] ? 3 : 0);
+  case '|':
+    return op[1] == '|' ? operator_suffix(op + 2, 4) : operator_suffix(op + 1, 6);
+  case '^':
+    return operator_suffix(op + 1, 7);
+  case '&':
+    return op[1] == '&' ? operator_suffix(op + 2, 5) : operator_suffix(op + 1, 8);
+  case 'i':
+    return !strcmp(op, "in") || !strcmp(op, "instanceof") ? 10 : 0;
+  case '<':
+  case '>':
+    if (op[1] != op[0]) {
+      return !op[1] || (op[1] == '=' && !op[2]) ? 10 : 0;
+    }
+    return operator_suffix(op + (op[0] == '>' && op[2] == '>' ? 3 : 2), 11);
+  case '+':
+  case '-':
+    return operator_suffix(op + 1, 12);
+  case '*':
+    if (op[1] == '*') {
+      return operator_suffix(op + 2, 14);
+    }
+    /* fall through */
+  case '/':
+  case '%':
+    return operator_suffix(op + 1, 13);
+  default:
+    return 0;
   }
-  if (parse_assignment_operator(op)) {
-    return 2;
-  }
-  if (!strcmp(op, "?")) {
-    return 3;
-  }
-  if (!strcmp(op, "??") || !strcmp(op, "||")) {
-    return 4;
-  }
-  if (!strcmp(op, "&&")) {
-    return 5;
-  }
-  if (!strcmp(op, "|")) {
-    return 6;
-  }
-  if (!strcmp(op, "^")) {
-    return 7;
-  }
-  if (!strcmp(op, "&")) {
-    return 8;
-  }
-  if (!strcmp(op, "===") || !strcmp(op, "!==") || !strcmp(op, "==") ||
-      !strcmp(op, "!=")) {
-    return 9;
-  }
-  if (!strcmp(op, "<") || !strcmp(op, ">") || !strcmp(op, "<=") || !strcmp(op, ">=") ||
-      !strcmp(op, "in") || !strcmp(op, "instanceof")) {
-    return 10;
-  }
-  if (!strcmp(op, "<<") || !strcmp(op, ">>") || !strcmp(op, ">>>")) {
-    return 11;
-  }
-  if (!strcmp(op, "+") || !strcmp(op, "-")) {
-    return 12;
-  }
-  if (!strcmp(op, "*") || !strcmp(op, "/") || !strcmp(op, "%")) {
-    return 13;
-  }
-  if (!strcmp(op, "**")) {
-    return 14;
-  }
-  return 0;
+}
+
+int parse_assignment_operator(const char *op) {
+  return parse_precedence(op) == 2;
 }
 
 /* A constructor can omit its argument list after a complete type list. */
