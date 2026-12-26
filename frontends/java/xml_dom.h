@@ -86,15 +86,19 @@ static const char *xml_dom_cast(Java *j) {
       lookup(j->locals, look.token.text)) {
     return NULL;
   }
-  static const char *const targets[] = {
-      "org.w3c.dom.traversal.DocumentTraversal", "org.w3c.dom.ranges.DocumentRange",
-      "org.w3c.dom.events.DocumentEvent",        "org.w3c.dom.events.EventTarget",
-      "org.w3c.dom.events.MutationEvent",        "org.w3c.dom.ElementTraversal",
-      "org.w3c.dom.ls.DOMImplementationLS",      NULL};
+  static const char *const targets[] = {"org.w3c.dom.traversal.DocumentTraversal",
+                                        "org.w3c.dom.ranges.DocumentRange",
+                                        "org.w3c.dom.events.DocumentEvent",
+                                        "org.w3c.dom.events.EventTarget",
+                                        "org.w3c.dom.events.MutationEvent",
+                                        "org.w3c.dom.ElementTraversal",
+                                        "org.w3c.dom.ls.DOMImplementationLS",
+                                        "javax.xml.xpath.XPathNodes",
+                                        NULL};
   Name *import = lookup(j->declared_types, look.token.text);
   const char *owner = import && import->type ? import->type : look.token.text;
   lex_next(&look);
-  if (!import && !strcmp(owner, "org")) {
+  if (!import && (!strcmp(owner, "org") || !strcmp(owner, "javax"))) {
     while (token_take(&look, ".")) {
       if (look.token.kind != TOK_NAME) {
         return NULL;
@@ -114,6 +118,13 @@ static const char *xml_dom_cast(Java *j) {
       next(j);
     }
     j->xml_dom = 1;
+    if (!strcmp(owner, "javax.xml.xpath.XPathNodes")) {
+      j->xml_path = 1;
+      write_word(j, "$pathNodesCast(");
+      operation(j, 14);
+      write_word(j, ")");
+      return targets[i];
+    }
     write_word(j, "$domCast(");
     operation(j, 14);
     write_word(j, format(j, ",'%s')", strrchr(owner, '.') + 1));
