@@ -35,8 +35,12 @@ static unsigned type_kinds(Type *type) {
     return K_ALL;
   }
   switch (type->kind) {
-  case TYPE_UNION:
-    return type_kinds(type->element) | type_kinds(type->result);
+  case TYPE_UNION: {
+    unsigned left = type_kinds(type->element);
+    return left == K_ALL || type->element == type->result
+               ? left
+               : left | type_kinds(type->result);
+  }
   case TYPE_LITERAL:
     return type_kinds(type->element);
   case ZX_NUMBER:
@@ -64,8 +68,8 @@ static int path_ends(const SourceModule *m, const char *extension) {
  * missing. */
 static unsigned declared_kinds(SourceModule *m, Type *type) {
   unsigned kinds = type_kinds(frontend_javascript(m) ? NULL : type);
-  return path_ends(m, ".java") && !(kinds & (K_STRING | K_OTHER | K_BIGINT)) &&
-                 kinds != K_NOTHING
+  return !(kinds & (K_STRING | K_OTHER | K_BIGINT)) && kinds != K_NOTHING &&
+                 path_ends(m, ".java")
              ? kinds & ~(unsigned)K_NOTHING
              : kinds;
 }
@@ -437,7 +441,7 @@ static unsigned uncapped_kinds(SourceModule *m, Node *n) {
 
 static unsigned expression_kinds(SourceModule *m, Node *n) {
   unsigned kinds = uncapped_kinds(m, n);
-  if (!kinds || frontend_javascript(m) || !n->type) {
+  if (!kinds || !n->type) {
     return kinds;
   }
   unsigned declared = declared_kinds(m, n->type);
@@ -599,7 +603,35 @@ static void narrow_names(Node *n, const Narrowed *known) {
 }
 
 /* Collects what is stored in each variable until nothing changes. */
+/* The first walk fixes the order and lexical targets of writes. Later rounds
+ * still read live symbol, record, array and type information at each write.
+ * Constant contributions are already present because updates only add bits. */
+typedef enum {
+  KIND_VALUE,
+  KIND_CONTENT,
+  KIND_ASSIGN,
+  KIND_SIGNAL,
+  KIND_PARAMETERS,
+  KIND_ARROW,
+  KIND_ELEMENTS
+} KindAction;
+
+typedef struct KindUpdate {
+  SourceModule *module;
+  Node *node;
+  Symbol *symbol;
+  KindAction action;
+} KindUpdate;
+
+typedef struct KindBatch {
+  struct KindBatch *next;
+  size_t count;
+  KindUpdate updates[128];
+} KindBatch;
+
 typedef struct {
+  Arena scratch;
+  KindBatch *first, *last;
   Frontend *frontend;
   SourceModule *module;
   Symbol *named;    /* The variable whose initializer comes next. */
@@ -946,7 +978,8 @@ static int names_arguments(Node *n, Symbol *arguments) {
  * when it only reads the length, one argument by its number, or all in turn. */
 static int needs_arguments_object(SourceModule *m, Node *n, Symbol *arguments) {
   int changes =
-      n->kind == N_CALL || (n->kind == N_BINARY && parse_assignment_operator(n->text)) ||
+      n->kind == N_CALL ||
+      (n->kind == N_BINARY && parse_assignment_operator(n->text)) ||
       n->kind == N_POSTFIX ||
       (n->kind == N_UNARY && (!strcmp(n->text, "++") || !strcmp(n->text, "--") ||
                               !strcmp(n->text, "delete")));
@@ -954,9 +987,9 @@ static int needs_arguments_object(SourceModule *m, Node *n, Symbol *arguments) {
     return 1; /* Also a call, which gives the object as its receiver. */
   }
   if (n->a && names_arguments(n, arguments) &&
-      (n->kind == N_GET ? n->text && !strcmp(n->text, "length")
-                        : n->kind == N_INDEX &&
-                              expression_kinds(m, n->b) == K_NUMBER)) {
+      (n->kind == N_GET
+           ? n->text && !strcmp(n->text, "length")
+           : n->kind == N_INDEX && expression_kinds(m, n->b) == K_NUMBER)) {
     return n->kind == N_INDEX && needs_arguments_object(m, n->b, arguments);
   }
   if (n->kind == N_NAME) {
@@ -1377,6 +1410,84 @@ static void update_arrays(KindScan *scan) {
   }
 }
 
+static void parameter_kinds(KindScan *, Node *, Symbol *, int);
+
+static void callback_kinds(KindScan *scan, Node *call) {
+  Node *callee = frontend_reference(call->a);
+  const char *name = callee->text;
+  Node *function = frontend_reference(call->items);
+  unsigned elements = 0;
+  int known = array_elements(scan->module, callee->a, &elements);
+  unsigned kinds[3] = {elements,
+                       named_in(name, " sort toSorted ") ? elements : K_NUMBER};
+  if (named_in(name, " reduce reduceRight ")) {
+    kinds[0] = callback_result(scan->module, function) |
+               (call->items->next ? expression_kinds(scan->module, call->items->next)
+                                  : elements);
+    kinds[1] = elements;
+    kinds[2] = K_NUMBER;
+  }
+  int i = 0;
+  for (Node *p = function->items; p; p = p->next, i++) {
+    add_kinds(scan, p->a->symbol, K_SEEN | (known ? kinds[i] : K_ALL));
+  }
+}
+
+static void run_update(KindScan *scan, KindAction action, Symbol *symbol, Node *node) {
+  switch (action) {
+  case KIND_VALUE:
+  case KIND_ASSIGN:
+    if (symbol && (symbol->kinds & K_ALL) != K_ALL) {
+      add_kinds(scan, symbol,
+                action == KIND_VALUE ? expression_kinds(scan->module, node)
+                                     : uncapped_kinds(scan->module, node));
+    }
+    break;
+  case KIND_SIGNAL:
+    symbol = signal_value(node->a);
+    if (symbol) {
+      add_content(scan, symbol, uncapped_kinds(scan->module, node));
+    }
+    break;
+  case KIND_CONTENT:
+    if ((symbol->content & K_ALL) != K_ALL) {
+      add_content(scan, symbol, expression_kinds(scan->module, node));
+    }
+    break;
+  case KIND_PARAMETERS:
+  case KIND_ARROW:
+    parameter_kinds(scan, node, symbol, action == KIND_ARROW);
+    break;
+  case KIND_ELEMENTS:
+    callback_kinds(scan, node);
+    break;
+  }
+}
+
+static void apply_update(KindScan *scan, KindAction action, Symbol *symbol,
+                         Node *node) {
+  if (action == KIND_VALUE || action == KIND_ASSIGN) {
+    symbol = frontend_resolve(symbol);
+  }
+  run_update(scan, action, symbol, node);
+  if (((action == KIND_VALUE || action == KIND_ASSIGN) &&
+       (!symbol || (symbol->kinds & K_ALL) == K_ALL)) ||
+      (action == KIND_CONTENT && (symbol->content & K_ALL) == K_ALL)) {
+    return;
+  }
+  KindBatch *batch = scan->last;
+  if (!batch || batch->count == sizeof batch->updates / sizeof *batch->updates) {
+    batch = source_alloc(&scan->scratch, sizeof *batch);
+    if (scan->last) {
+      scan->last->next = batch;
+    } else {
+      scan->first = batch;
+    }
+    scan->last = batch;
+  }
+  batch->updates[batch->count++] = (KindUpdate){scan->module, node, symbol, action};
+}
+
 /* An array method's arrow callback gets the elements and their index, two
  * elements, or what reduce gathers. Returns whether it scanned the call. */
 static void scan_kinds(KindScan *scan, Node *n);
@@ -1393,21 +1504,7 @@ static int array_callback(KindScan *scan, Node *call) {
   if (!arrow_callback(function, callback_parameters(name))) {
     return 0;
   }
-  unsigned elements;
-  int known = array_elements(scan->module, callee->a, &elements);
-  unsigned kinds[3] = {elements,
-                       named_in(name, " sort toSorted ") ? elements : K_NUMBER};
-  if (named_in(name, " reduce reduceRight ")) {
-    kinds[0] = callback_result(scan->module, function) |
-               (call->items->next ? expression_kinds(scan->module, call->items->next)
-                                  : elements);
-    kinds[1] = elements;
-    kinds[2] = K_NUMBER;
-  }
-  int i = 0;
-  for (Node *p = function->items; p; p = p->next, i++) {
-    add_kinds(scan, p->a->symbol, K_SEEN | (known ? kinds[i] : K_ALL));
-  }
+  apply_update(scan, KIND_ELEMENTS, NULL, call);
   scan_kinds(scan, call->a);
   for (Node *item = call->items; item; item = item->next) {
     scan->callback = item == call->items ? function : NULL;
@@ -1423,8 +1520,11 @@ static void call_arguments(KindScan *scan, Node *call) {
   Node *argument = call->items;
   for (Node *p = function ? function->items : NULL; p; p = p->next) {
     if (p->a && p->a->kind == N_NAME && !(p->flags & F_REST)) {
-      add_kinds(scan, p->a->symbol,
-                argument ? expression_kinds(scan->module, argument) : K_NOTHING);
+      if (argument) {
+        apply_update(scan, KIND_VALUE, p->a->symbol, argument);
+      } else {
+        add_kinds(scan, p->a->symbol, K_NOTHING);
+      }
     }
     argument = argument ? argument->next : NULL;
   }
@@ -1471,7 +1571,6 @@ static void escape_targets(KindScan *scan, Node *n) {
 }
 
 static void scan_kinds(KindScan *scan, Node *n) {
-  SourceModule *m = scan->module;
   Symbol *named = scan->named, *outer = scan->function;
   scan->named = NULL;
   switch (n->kind) {
@@ -1479,23 +1578,30 @@ static void scan_kinds(KindScan *scan, Node *n) {
     Symbol *symbol = named ? named : n->symbol;
     int callback = n == scan->callback;
     scan->callback = NULL;
-    parameter_kinds(scan, n, symbol, callback);
+    if (n->items) {
+      apply_update(scan, callback ? KIND_ARROW : KIND_PARAMETERS, symbol, n);
+    }
     scan->function = named_function(symbol) == n ? symbol : NULL;
     if (scan->function && n->a) {
       Node *last = n->a->kind == N_BLOCK ? n->a->items : NULL;
       while (last && last->next) {
         last = last->next;
       }
-      add_content(scan, symbol,
-                  K_SEEN | (n->a->kind != N_BLOCK ? expression_kinds(m, n->a)
-                            : last && (last->kind == N_RETURN || last->kind == N_THROW)
-                                ? 0
-                                : K_NOTHING));
+      if (n->a->kind != N_BLOCK) {
+        apply_update(scan, KIND_CONTENT, symbol, n->a);
+      } else if (!last || (last->kind != N_RETURN && last->kind != N_THROW)) {
+        add_content(scan, symbol, K_NOTHING);
+      }
+      add_content(scan, symbol, K_SEEN);
     }
     break;
   }
   case N_RETURN:
-    add_content(scan, scan->function, n->a ? expression_kinds(m, n->a) : K_NOTHING);
+    if (scan->function && n->a) {
+      apply_update(scan, KIND_CONTENT, scan->function, n->a);
+    } else {
+      add_content(scan, scan->function, K_NOTHING);
+    }
     break;
   case N_CALL:
     call_arguments(scan, n);
@@ -1524,10 +1630,13 @@ static void scan_kinds(KindScan *scan, Node *n) {
       if (symbol && symbol->declaration && symbol->declaration->kind == N_FUNCTION) {
         known = 0;
       }
-      unsigned kinds = !known ? K_ALL
-                              : (n->b ? expression_kinds(m, n->b) : K_NOTHING) |
-                                    (n->flags & F_VAR ? K_NOTHING : 0);
-      add_kinds(scan, symbol, K_SEEN | kinds);
+      if (known && n->b) {
+        apply_update(scan, KIND_VALUE, symbol, n->b);
+      }
+      add_kinds(scan, symbol,
+                K_SEEN | (!known                        ? K_ALL
+                          : !n->b || (n->flags & F_VAR) ? K_NOTHING
+                                                        : 0));
       if (n->b && n->b->kind == N_FUNCTION && !(n->flags & F_VAR)) {
         scan->named = symbol;
         scan_kinds(scan, n->b);
@@ -1535,9 +1644,10 @@ static void scan_kinds(KindScan *scan, Node *n) {
       }
       if (symbol && n->b && n->b->kind == N_CALL &&
           frontend_builtin(n->b->a) == ZX_BUILTIN_SIGNAL) {
-        add_content(scan, symbol,
-                    K_SEEN |
-                        (n->b->items ? expression_kinds(m, n->b->items) : K_NOTHING));
+        if (n->b->items) {
+          apply_update(scan, KIND_CONTENT, symbol, n->b->items);
+        }
+        add_content(scan, symbol, K_SEEN | (n->b->items ? 0 : K_NOTHING));
       }
     }
     break;
@@ -1555,14 +1665,16 @@ static void scan_kinds(KindScan *scan, Node *n) {
     if (parse_assignment_operator(n->text)) {
       Node *target = frontend_reference(n->a);
       if (target->kind == N_NAME) {
-        add_kinds(scan, target->symbol,
-                  n->flags & (F_FOR_IN_WRITE | F_FOR_OF_WRITE) ? K_ALL
-                                                               : uncapped_kinds(m, n));
+        if (n->flags & (F_FOR_IN_WRITE | F_FOR_OF_WRITE)) {
+          add_kinds(scan, target->symbol, K_ALL);
+        } else {
+          apply_update(scan, KIND_ASSIGN, target->symbol, n);
+        }
       } else if (target->kind == N_ARRAY || target->kind == N_OBJECT) {
         add_unknown(scan, target);
         escape_targets(scan, target);
-      } else {
-        add_content(scan, signal_value(target), uncapped_kinds(m, n));
+      } else if (target->kind == N_GET) {
+        apply_update(scan, KIND_SIGNAL, NULL, n);
       }
     }
     break;
@@ -1571,9 +1683,9 @@ static void scan_kinds(KindScan *scan, Node *n) {
     if (!strcmp(n->text, "++") || !strcmp(n->text, "--")) {
       Node *target = frontend_reference(n->a);
       if (target->kind == N_NAME) {
-        add_kinds(scan, target->symbol, uncapped_kinds(m, n));
-      } else {
-        add_content(scan, signal_value(target), uncapped_kinds(m, n));
+        apply_update(scan, KIND_ASSIGN, target->symbol, n);
+      } else if (target->kind == N_GET) {
+        apply_update(scan, KIND_SIGNAL, NULL, n);
       }
     }
     break;
@@ -1663,6 +1775,9 @@ static OperandRule argument_rule(SourceModule *m, Node *argument) {
 }
 
 static void scan_rules(KindScan *scan, Node *n) {
+  if (scan->rules == (RULES_OPERANDS | RULES_OPERATORS)) {
+    return;
+  }
   scan->rules |= (unsigned)node_rule(scan->module, n).rules;
   if (n->kind == N_CALL && !scan->frontend->changes_math &&
       frontend_math_operation(n)) {
@@ -1791,17 +1906,28 @@ unsigned frontend_operand_rules(Frontend *f) {
       array_uses(&scan, m->tree, NULL);
     }
   }
-  do {
+  scan.changed = 0;
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (ecmascript_operators(m)) {
+      scan.module = m;
+      scan_kinds(&scan, m->tree);
+    }
+  }
+  update_records(&scan);
+  update_arrays(&scan);
+  while (scan.changed) {
     scan.changed = 0;
-    for (SourceModule *m = f->modules; m; m = m->next) {
-      if (ecmascript_operators(m)) {
-        scan.module = m;
-        scan_kinds(&scan, m->tree);
+    for (KindBatch *batch = scan.first; batch; batch = batch->next) {
+      for (size_t i = 0; i < batch->count; i++) {
+        KindUpdate *update = &batch->updates[i];
+        scan.module = update->module;
+        run_update(&scan, update->action, update->symbol, update->node);
       }
     }
     update_records(&scan);
     update_arrays(&scan);
-  } while (scan.changed);
+  }
+  source_free(&scan.scratch);
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (ecmascript_operators(m)) {
       scan.module = m;
