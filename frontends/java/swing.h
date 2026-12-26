@@ -82,6 +82,54 @@ static const char *swing_storage(const char *owner) {
   return "$Swing";
 }
 
+/* Use the canonical descriptor so role identity survives comparisons with JDK fields.
+ */
+static const char *swing_role(Java *j, const char *kind) {
+  static const struct {
+    const char *kind, *key;
+  } roles[] = {
+      {"JButton", "javax.accessibility.AccessibleRole.PUSH_BUTTON"},
+      {"JToggleButton", "javax.accessibility.AccessibleRole.TOGGLE_BUTTON"},
+      {"JCheckBox", "javax.accessibility.AccessibleRole.CHECK_BOX"},
+      {"JRadioButton", "javax.accessibility.AccessibleRole.RADIO_BUTTON"},
+      {"JMenu", "javax.accessibility.AccessibleRole.MENU"},
+      {"JMenuItem", "javax.accessibility.AccessibleRole.MENU_ITEM"},
+      {"JCheckBoxMenuItem", "javax.accessibility.AccessibleRole.CHECK_BOX"},
+      {"JRadioButtonMenuItem", "javax.accessibility.AccessibleRole.RADIO_BUTTON"},
+      {"JSlider", "javax.accessibility.AccessibleRole.SLIDER"},
+      {"JProgressBar", "javax.accessibility.AccessibleRole.PROGRESS_BAR"},
+      {"JScrollBar", "javax.accessibility.AccessibleRole.SCROLL_BAR"},
+      {"JLabel", "javax.accessibility.AccessibleRole.LABEL"},
+      {"JSeparator", "javax.accessibility.AccessibleRole.SEPARATOR"},
+      {"JTabbedPane", "javax.accessibility.AccessibleRole.PAGE_TAB_LIST"},
+      {"JToolBar", "javax.accessibility.AccessibleRole.TOOL_BAR"},
+      {"JToolTip", "javax.accessibility.AccessibleRole.TOOL_TIP"},
+      {"JTextField", "javax.accessibility.AccessibleRole.TEXT"},
+      {"JTextArea", "javax.accessibility.AccessibleRole.TEXT"},
+      {"JPasswordField", "javax.accessibility.AccessibleRole.PASSWORD_TEXT"},
+      {"JTable", "javax.accessibility.AccessibleRole.TABLE"},
+      {"JList", "javax.accessibility.AccessibleRole.LIST"},
+      {"JTree", "javax.accessibility.AccessibleRole.TREE"},
+      {"JSplitPane", "javax.accessibility.AccessibleRole.SPLIT_PANE"},
+      {"JViewport", "javax.accessibility.AccessibleRole.VIEWPORT"},
+      {"JPopupMenu", "javax.accessibility.AccessibleRole.POPUP_MENU"},
+      {"JPanel", "javax.accessibility.AccessibleRole.PANEL"},
+      {"JMenuBar", "javax.accessibility.AccessibleRole.MENU_BAR"},
+      {"JComboBox", "javax.accessibility.AccessibleRole.COMBO_BOX"},
+  };
+
+  for (size_t i = 0; i < sizeof roles / sizeof *roles; i++) {
+    if (!strcmp(kind, roles[i].kind)) {
+      Name *role = sdk_descriptor(j, roles[i].key);
+      if (!role) {
+        error(j, "missing Swing accessibility role");
+      }
+      return role->type;
+    }
+  }
+  return NULL;
+}
+
 static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
   if (token_take(&look, "<")) {
     if (!token_is(&look, ">") && !token_take(&look, "String") &&
@@ -105,6 +153,10 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
     arguments(j);
   } else {
     argument_list(j, format(j, "'%s'", owner + 12));
+    const char *role = swing_role(j, owner + 12);
+    if (role) {
+      write_word(j, format(j, ".withRole(%s)", role));
+    }
   }
   return owner;
 }
@@ -234,7 +286,99 @@ static const char swing_support[] =
     "this.anchor>hi?this.anchor-n:lo-1;if(this.lead>=lo)this.lead=this.lead>hi?this."
     "lead-n:lo-1;} "
     "} "
+    "class $SwingAccess { "
+    "owner:any;name:any=null;description:any=null;parent:any=null; "
+    "constructor(owner:any){this.owner=owner;} "
+    "getAccessibleName():any{const c=this.owner;if(this.name!==null)return "
+    "this.name;const n=c.getClientProperty('AccessibleName');if(n!==null)return "
+    "n;if(this.button()||c.kind==='JLabel')return c.text;return null;} "
+    "setAccessibleName(n:any){this.name=n;} "
+    "getAccessibleDescription():any{if(this.description!==null)return "
+    "this.description;const "
+    "v=this.owner.getClientProperty('AccessibleDescription');return "
+    "v===null?this.owner.ToolTipText:v;} "
+    "setAccessibleDescription(d:any){this.description=d;} "
+    "getAccessibleRole():any{return this.owner.role;} "
+    "getAccessibleParent():any{return "
+    "this.parent===null?this.owner.parent:this.parent;} "
+    "setAccessibleParent(p:any){this.parent=p;} "
+    "getAccessibleIndexInParent():number{const p=this.getAccessibleParent();return "
+    "p===null?-1:p.children.indexOf(this.owner);} "
+    "children():any[]{const c=this.owner;return "
+    "c.kind==='JMenu'?c.getMenuComponents():c.children;} "
+    "getAccessibleChildrenCount():number{return this.children().length;} "
+    "getAccessibleChild(i:number):any{const a=this.children();return "
+    "i<0||i>=a.length?null:a[i];} "
+    "getAccessibleComponent():any{return this;} "
+    "isEnabled(){return "
+    "this.owner.isEnabled();}setEnabled(b:boolean){this.owner.setEnabled(b);} "
+    "isVisible(){return "
+    "this.owner.isVisible();}setVisible(b:boolean){this.owner.setVisible(b);} "
+    "isFocusTraversable(){return this.owner.isFocusable();} "
+    "contains(p:any){return this.owner.contains(p.x,p.y);} "
+    "setLocation(p:any){this.owner.setLocation(p.x,p.y);}setSize(d:any){this.owner."
+    "setSize(d.width,d.height);} "
+    "setBounds(r:any){this.owner.setBounds(r.x,r.y,r.width,r.height);} "
+    "button(){return "
+    "['JButton','JToggleButton','JRadioButton','JCheckBox','JMenu','JMenuItem','"
+    "JRadioButtonMenuItem','JCheckBoxMenuItem'].indexOf(this.owner.kind)>=0;} "
+    "getAccessibleValue():any{const k=this.owner.kind;return "
+    "this.button()||k==='JSlider'||k==='JProgressBar'||k==='JScrollBar'?this:null;} "
+    "getCurrentAccessibleValue():number{return "
+    "this.button()?(this.owner.isSelected()?1:0):this.owner.getValue();} "
+    "getMinimumAccessibleValue():number{return "
+    "this.button()?0:this.owner.getMinimum();} "
+    "getMaximumAccessibleValue():number{return "
+    "this.button()?1:this.owner.getMaximum()-this.owner.getExtent();} "
+    "setCurrentAccessibleValue(n:any):boolean{if(n===null)return "
+    "false;if(this.button())this.owner.setSelected(n!==0);else "
+    "this.owner.setValue(Math.trunc(n));return true;} "
+    "getAccessibleAction():any{return "
+    "this.button()||this.owner.kind==='JSlider'?this:null;} "
+    "getAccessibleActionCount(){return this.owner.kind==='JSlider'?2:1;} "
+    "getAccessibleActionDescription(i:number):any{if(i<0||i>=this."
+    "getAccessibleActionCount())return null;return "
+    "this.button()?'click':i===0?'increment':'decrement';} "
+    "doAccessibleAction(i:number):boolean{if(i<0||i>=this.getAccessibleActionCount())"
+    "return false;const "
+    "c=this.owner;if(c.kind==='JSlider')c.setValue(c.getValue()+(i===0?1:-1));else "
+    "if(c.isEnabled()&&['JToggleButton','JRadioButton','JCheckBox','JCheckBoxMenuItem',"
+    "'JRadioButtonMenuItem'].indexOf(c.kind)>=0)c.setSelected(!c.isSelected());return "
+    "true;} "
+    "getAccessibleText():any{const k=this.owner.kind;return "
+    "k==='JTextArea'||k==='JTextField'||k==='JPasswordField'?this:null;} "
+    "getAccessibleEditableText():any{return this.getAccessibleText();} "
+    "getCharCount():number{return this.owner.text.length;} "
+    "getCaretPosition():number{return this.owner.getCaretPosition();} "
+    "getSelectionStart():number{return "
+    "this.owner.start;}getSelectionEnd():number{return this.owner.end;} "
+    "getSelectedText():any{return "
+    "this.owner.start===this.owner.end?null:this.getTextRange(this.owner.start,this."
+    "owner.end);} "
+    "getTextRange(i:number,j:number):any{if(i<0||j<0||i>this.getCharCount()||j>this."
+    "getCharCount())return null;const text=this.owner.text.substring(i,j);return "
+    "this.owner.kind==='JPasswordField'?'•'.repeat(text.length):text;} "
+    "getAtIndex(part:number,i:number):any{if(i<0||i>=this.getCharCount())return "
+    "null;if(part!==1)throw new Error('Unsupported text boundary');return "
+    "this.getTextRange(i,i+1);} "
+    "getBeforeIndex(part:number,i:number):any{return "
+    "i>=this.getCharCount()?null:this.getAtIndex(part,i-1);} "
+    "getAfterIndex(part:number,i:number):any{return "
+    "i<0?null:this.getAtIndex(part,i+1);} "
+    "selectText(i:number,j:number){const "
+    "c=this.owner;c.setCaretPosition(Math.max(0,Math.min(i,c.text.length)));c."
+    "setSelectionEnd(Math.max(c.start,j));} "
+    "setTextContents(s:string){if(this.owner.Editable)this.owner.setText(s);} "
+    "replaceText(i:number,j:number,s:string){const "
+    "c=this.owner;if(!c.Editable||i<0||i>j||j>c.text.length)return;c.replaceRange(s,i,"
+    "j);c.setCaretPosition(i+s.length);} "
+    "insertTextAtIndex(i:number,s:string){this.replaceText(i,i,s);}delete(i:number,j:"
+    "number){this.replaceText(i,j,'');} "
+    "} "
     "class $Swing { "
+    "role:any=null;context:any=null;withRole(r:any):$Swing{this.role=r;return this;} "
+    "getAccessibleContext():$SwingAccess{if(this.context===null)this.context=new "
+    "$SwingAccess(this);return this.context;} "
     "firstPane:any=null;secondPane:any=null;weight=0; "
     "setLeftComponent(c:any){if(this.firstPane!==null)this.remove(this.firstPane);if(c!"
     "==null)this.attach(c,-1);this.firstPane=c;} "
