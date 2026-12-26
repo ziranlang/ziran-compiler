@@ -17,13 +17,20 @@ typedef struct HeldResult {
   struct HeldResult *next;
 } HeldResult;
 
+enum { HELD_NODE, HELD_RETURN, HELD_NAME, HELD_NARROWED, HELD_SLOTS = 1024 };
+
 typedef struct HeldBlock {
   struct HeldBlock *next;
   size_t count;
 
-  struct {
-    Node *node, *function;
-  } entries[1024];
+  /* Each operation starts with its node. Only returns need the enclosing
+   * function. Names carry their resolved binding, never a snapshot of its type. */
+  unsigned char kind[HELD_SLOTS];
+
+  union {
+    Node *node;
+    Symbol *symbol;
+  } entries[HELD_SLOTS];
 } HeldBlock;
 
 typedef struct {
@@ -414,17 +421,16 @@ static void held_object(HeldTypes *h, Node *n) {
 static void held_types(HeldTypes *h, Node *n);
 
 /* A read whose narrowing another function can undo has its declared type. */
+static void held_name(HeldTypes *h, Node *n, Symbol *name, int narrowed) {
+  if (name->held) {
+    hold(h, n, name->held);
+  } else if (narrowed) {
+    hold(h, n, frontend_symbol_type(h->frontend, name));
+  }
+}
+
 static void held_read(HeldTypes *h, Node *n) {
   Frontend *f = h->frontend;
-  if (n->kind == N_NAME) {
-    Symbol *s = frontend_resolve(n->symbol);
-    if (s && s->held) {
-      hold(h, n, s->held);
-    } else if (s && n->narrowed) {
-      hold(h, n, frontend_symbol_type(f, s));
-    }
-    return;
-  }
   Symbol *field = h->members ? held_field(n) : NULL;
   if (field && field->held) {
     hold(h, n, field->held);
@@ -444,8 +450,17 @@ static void held_read(HeldTypes *h, Node *n) {
 
 static void held_node(HeldTypes *h, Node *n) {
   Frontend *f = h->frontend;
+  Symbol *name = NULL;
+  int kind = HELD_NODE;
   switch (n->kind) {
   case N_NAME:
+    name = frontend_resolve(n->symbol);
+    if (!name) {
+      return;
+    }
+    kind = n->narrowed ? HELD_NARROWED : HELD_NAME;
+    held_name(h, n, name, n->narrowed);
+    break;
   case N_GET:
   case N_INDEX:
     held_read(h, n);
@@ -499,13 +514,17 @@ static void held_node(HeldTypes *h, Node *n) {
     }
     break;
   case N_RETURN:
+    kind = HELD_RETURN;
     if (n->a && n->a->loose) {
       hold_result(h, h->function, n->a->type);
     }
     break;
   case N_BIND:
   case N_PARAM:
-    if (n->a && n->b && n->b->loose) {
+    if (!n->a || !n->b) {
+      return;
+    }
+    if (n->b->loose) {
       hold_pattern(h, n->a, n->b->type);
     }
     break;
@@ -524,12 +543,13 @@ static void held_node(HeldTypes *h, Node *n) {
   default:
     return;
   }
-  /* The tree and enclosing functions are fixed after checking. Record only
+  /* The tree, bindings and narrowing sites are fixed after checking. Record only
    * operations, preserving postorder and repeated visits to shared nodes.
    * Each later round reads the live types and loose flags in the same order. */
   if (h->round == 1) {
     HeldBlock *block = h->last;
-    if (!block || block->count == sizeof block->entries / sizeof *block->entries) {
+    size_t slots = kind == HELD_NODE ? 1 : 2;
+    if (!block || block->count + slots > HELD_SLOTS) {
       block = source_alloc(&h->scratch, sizeof *block);
       if (h->last) {
         h->last->next = block;
@@ -538,8 +558,13 @@ static void held_node(HeldTypes *h, Node *n) {
       }
       h->last = block;
     }
-    block->entries[block->count].node = n;
-    block->entries[block->count++].function = h->function;
+    block->kind[block->count] = kind;
+    block->entries[block->count++].node = n;
+    if (name) {
+      block->entries[block->count++].symbol = name;
+    } else if (kind == HELD_RETURN) {
+      block->entries[block->count++].node = h->function;
+    }
   }
 }
 
@@ -575,8 +600,17 @@ void frontend_held_types(Frontend *f) {
     if (h.round > 1) {
       for (HeldBlock *block = h.first; block; block = block->next) {
         for (size_t i = 0; i < block->count; i++) {
-          h.function = block->entries[i].function;
-          held_node(&h, block->entries[i].node);
+          Node *n = block->entries[i].node;
+          int kind = block->kind[i];
+          if (kind == HELD_NAME || kind == HELD_NARROWED) {
+            Symbol *name = block->entries[++i].symbol;
+            held_name(&h, n, name, kind == HELD_NARROWED);
+            continue;
+          }
+          if (kind == HELD_RETURN) {
+            h.function = block->entries[++i].node;
+          }
+          held_node(&h, n);
         }
       }
       continue;
