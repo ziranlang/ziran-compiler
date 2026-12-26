@@ -1,4 +1,4 @@
-/* String-specialized JDK sequences. Only explicit String type arguments
+/* String-specialized JDK collections. Only explicit String type arguments
  * select this path, so remove(int) stays distinct from remove(Object). */
 static const char *sequence_constructor(Java *j) {
   if (!token_is(&j->l, "new")) {
@@ -23,8 +23,40 @@ static const char *sequence_constructor(Java *j) {
     lex_next(&look);
   }
   if (!token_take(&look, "<") || !token_take(&look, "String") ||
-      !token_take(&look, ">") || !token_is(&look, "(") ||
       lookup(j->declared_types, "String")) {
+    return NULL;
+  }
+  int map = token_take(&look, ",");
+  if ((map && !token_take(&look, "String")) || !token_take(&look, ">") ||
+      !token_is(&look, "(")) {
+    return NULL;
+  }
+  static const char *maps[] = {"java.util.HashMap",
+                               "java.util.LinkedHashMap",
+                               "java.util.TreeMap",
+                               "java.util.Hashtable",
+                               "java.util.concurrent.ConcurrentHashMap",
+                               "java.util.concurrent.ConcurrentSkipListMap",
+                               NULL};
+  static const char *sets[] = {"java.util.HashSet",
+                               "java.util.LinkedHashSet",
+                               "java.util.TreeSet",
+                               "java.util.concurrent.ConcurrentSkipListSet",
+                               "java.util.concurrent.CopyOnWriteArraySet",
+                               NULL};
+  const char **group = map ? maps : sets;
+  for (int i = 0; group[i]; i++) {
+    if (!strcmp(group[i], owner)) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      j->maps = 1;
+      write_word(j, map ? "new $StringMap" : "new $StringSet");
+      argument_list(j, format(j, "'%s'", strrchr(owner, '.') + 1));
+      return owner;
+    }
+  }
+  if (map) {
     return NULL;
   }
   static const char *types[] = {"java.util.ArrayList",
