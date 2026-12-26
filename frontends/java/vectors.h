@@ -5,9 +5,10 @@ static const char *vector_call(Java *j) {
       (!token_is(&j->l, "jdk") && !strstr(j->l.token.text, "Vector"))) {
     return NULL;
   }
-  const char *types[] = {"ByteVector",   "ShortVector", "IntVector",     "FloatVector",
-                         "DoubleVector", "VectorMask",  "VectorShuffle", NULL};
-  const int widths[] = {8, 16, 32, 32, 64, 1};
+  const char *types[] = {"ByteVector",  "ShortVector",   "IntVector",
+                         "FloatVector", "DoubleVector",  "LongVector",
+                         "VectorMask",  "VectorShuffle", NULL};
+  const int widths[] = {8, 16, 32, 32, 64, 64, 1};
   for (int i = 0; types[i]; i++) {
     Lexer look;
     const char *owner = format(j, "jdk.incubator.vector.%s", types[i]);
@@ -17,7 +18,7 @@ static const char *vector_call(Java *j) {
     }
     const char *fn = NULL;
     int bits = 0;
-    if (i < 5 && !strncmp(member, "SPECIES_", 8)) {
+    if (i < 6 && !strncmp(member, "SPECIES_", 8)) {
       const char *sizes[] = {"64", "128", "256", "512", NULL};
       for (int k = 0; sizes[k]; k++) {
         if (!strcmp(member + 8, sizes[k])) {
@@ -29,20 +30,20 @@ static const char *vector_call(Java *j) {
       }
     } else if (token_is(&look, "(")) {
       if (!strcmp(member, "fromArray")) {
-        fn = i == 5 ? "$maskLoad" : i == 6 ? "$shuffleLoad" : "$vectorLoad";
-      } else if (i >= 5 && !strcmp(member, "fromValues")) {
-        fn = i == 5 ? "$maskValues" : "$shuffleValues";
-      } else if (i == 5 && !strcmp(member, "fromLong")) {
+        fn = i == 6 ? "$maskLoad" : i == 7 ? "$shuffleLoad" : "$vectorLoad";
+      } else if (i >= 6 && !strcmp(member, "fromValues")) {
+        fn = i == 6 ? "$maskValues" : "$shuffleValues";
+      } else if (i == 6 && !strcmp(member, "fromLong")) {
         fn = "$maskBits";
-      } else if (i == 6 && !strcmp(member, "iota")) {
+      } else if (i == 7 && !strcmp(member, "iota")) {
         fn = "$shuffleIota";
-      } else if (i == 6 && !strcmp(member, "makeZip")) {
+      } else if (i == 7 && !strcmp(member, "makeZip")) {
         fn = "$zipLanes";
-      } else if (i == 6 && !strcmp(member, "makeUnzip")) {
+      } else if (i == 7 && !strcmp(member, "makeUnzip")) {
         fn = "$unzipLanes";
-      } else if (i < 5 && !strcmp(member, "broadcast")) {
+      } else if (i < 6 && !strcmp(member, "broadcast")) {
         fn = "$vectorBroadcast";
-      } else if (i < 5 && !strcmp(member, "zero")) {
+      } else if (i < 6 && !strcmp(member, "zero")) {
         fn = "$vectorZero";
       }
     }
@@ -75,7 +76,9 @@ static const char vector_support[] =
     "this.w;}vectorBitSize():number{return this.bits;}vectorByteSize():number{return "
     "this.bits/8;}"
     "narrow(x:number):number{if(this.t==='FloatVector')return "
-    "$javaF32(x);if(this.t==='DoubleVector')return x;if(this.w===8)return "
+    "$javaF32(x);if(this.t==='DoubleVector')return "
+    "x;if(this.t==='LongVector'){if(!Number.isSafeInteger(x))throw new Error('long "
+    "outside exact numeric range');return x===0?0:x;}if(this.w===8)return "
     "(x<<24)>>24;if(this.w===16)return (x<<16)>>16;return x|0;}"
     "equals(b:any):boolean{return b instanceof $Species&&this.same(b);} "
     "toString():string{return "
@@ -259,12 +262,22 @@ static const char vector_support[] =
     "$vectorBroadcast(this.s,v);}value(b:any,i:number):number{if(b instanceof "
     "$Lanes){if(!this.s.same(b.s))throw new Error('ClassCastException');return "
     "b.a[i];}return b;}"
-    "compute(op:string,x:number,y:number,z:number):number{if(op==='NEG')return "
+    /* Split exact long operands into signed high and unsigned low parts, so
+     * JS bit operators never discard the upper bits of a lane. */
+    "bits(op:string,x:number,y:number,z:number):number{if(op==='AND')return "
+    "x&y;if(op==='OR')return x|y;if(op==='XOR')return x^y;return x^((x^y)&z);} "
+    "compute(op:string,x:number,y:number,z:number):number{if(this.s.t==='LongVector'){"
+    "if(op==='NOT')return "
+    "-1-x;if(op==='AND'||op==='OR'||op==='XOR'||op==='BITWISE_BLEND'){const "
+    "base=67108864;const "
+    "upper=this.bits(op,Math.floor(x/base),Math.floor(y/base),Math.floor(z/"
+    "base));return upper*base+(this.bits(op,x,y,z)&67108863);}}if(op==='NEG')return "
     "-x;if(op==='ABS')return x===0?0:x<0?-x:x;if(op==='NOT')return "
     "~x;if(op==='ADD')return x+y;if(op==='SUB')return x-y;if(op==='MUL')return "
     "this.s.t==='IntVector'?$javaMul32(x,y):x*y;if(op==='DIV'){if(y===0&&this.s.t!=='"
     "FloatVector'&&this.s.t!=='DoubleVector')throw new "
-    "Error('ArithmeticException');return x/y;}if(op==='AND')return "
+    "Error('ArithmeticException');const q=x/y;return "
+    "this.s.t==='LongVector'?q-q%1:q;}if(op==='AND')return "
     "x&y;if(op==='OR')return x|y;if(op==='XOR')return "
     "x^y;if(op==='BITWISE_BLEND')return "
     "x^((x^y)&z);if(op==='MIN'||op==='MAX'){if(x!==x||y!==y)return "
