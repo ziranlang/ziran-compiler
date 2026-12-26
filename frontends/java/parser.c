@@ -58,6 +58,7 @@ typedef struct {
   int imported_array;
   int math_calls;
   int big_numbers;
+  int xml_stax;
   int xml_sax;
   int xml_dom;
   int swing_text;
@@ -607,6 +608,7 @@ static int print_set_type(const char *owner);
 
 #include "sql_errors.h"
 #include "rows.h"
+#include "xml_stax.h"
 #include "xml_sax.h"
 #include "xml_dom.h"
 static int future_type(const char *name);
@@ -655,6 +657,14 @@ static const char *mapped_type(Java *j, const char *base) {
   if (row_type(base)) {
     j->rows = 1;
     return row_type(base);
+  }
+  if (bean_type(base)) {
+    j->events = 1;
+    return bean_type(base);
+  }
+  if (xml_stax_type(base)) {
+    j->xml_stax = 1;
+    return xml_stax_type(base);
   }
   if (xml_sax_type(base)) {
     j->xml_sax = j->throwables = 1;
@@ -1315,6 +1325,15 @@ static const char *sdk_constructor(Java *j) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
   }
+  if (xml_stax_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->xml_stax = 1;
+    write_word(j, format(j, "new %s", xml_stax_type(owner)));
+    arguments(j);
+    return owner;
+  }
   if (xml_sax_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -1493,6 +1512,9 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    sdk_type = xml_stax_call(j);
+  }
   if (!sdk_type) {
     sdk_type = java_math_call(j);
   }
@@ -2840,8 +2862,9 @@ static void statement_body(Java *j) {
               awt_type(owner) || swing_type(owner) || print_set_type(owner) ||
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
-              xml_sax_type(owner) || xml_dom_type(owner) || tree_type(owner) ||
-              row_type(owner) || sql_error_type(owner))) ||
+              xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
+              tree_type(owner) || bean_type(owner) || row_type(owner) ||
+              sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -3919,6 +3942,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.sql_errors) {
     wrap(&j, 0, sql_error_support, "");
+  }
+  if (j.xml_stax) {
+    wrap(&j, 0, xml_stax_support, "");
   }
   if (j.xml_sax) {
     wrap(&j, 0, xml_sax_support, "");
