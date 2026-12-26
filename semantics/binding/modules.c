@@ -13,6 +13,7 @@
 #include "../../frontends/c99/c99.h"
 #include "../../frontends/lua/lua.h"
 #include "../../frontends/java/parser.h"
+#include "../../frontends/kotlin/parser.h"
 #include "../../frontends/python/parser.h"
 #include "../../driver/packages/packages.h"
 #include "../../driver/distribution.h"
@@ -2420,6 +2421,7 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
   m->tree = ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
             : ends(path, ".java")                     ? java_parse(f, &m->source)
+            : ends(path, ".kt")                       ? kotlin_parse(&m->source)
             : ends(path, ".py") ? python_parse(f, &m->source, !m->next)
                                 : source_parse(&m->source, m->script);
   compiler_profile_leave(&parsing);

@@ -48,6 +48,7 @@ driver/web/html.c
 driver/web/website.c
 driver/environment.c
 frontends/java/parser.c
+frontends/kotlin/parser.c
 frontends/python/parser.c
 frontends/lua/lexer.c
 frontends/lua/parser.c
