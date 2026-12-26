@@ -4342,9 +4342,16 @@ static Type *function_type(Frontend *f, Node *n) {
      * this parameter constrains the caller's receiver. */
     t->implicit_receiver =
         first->start == n->start || !strcmp(first->a->text, "[[NewTarget]]");
-    first->type = t->receiver = first->annotation
-                                    ? frontend_type(f, n->scope, first->annotation)
-                                    : frontend_primitive(f, TYPE_ANY);
+    /* The generated C<T> receiver binds T in the class scope even when
+     * a method introduces its own type parameter with the same name. */
+    Scope *receiver_scope = t->implicit_receiver && outer && outer->owner &&
+                                    outer->owner->kind == N_BLOCK &&
+                                    (outer->owner->flags & F_NULL_BASE)
+                                ? outer
+                                : n->scope;
+    first->type = t->receiver =
+        first->annotation ? frontend_type(f, receiver_scope, first->annotation)
+                          : frontend_primitive(f, TYPE_ANY);
     first = first->next;
   }
   for (Node *p = first; p; p = p->next) {
@@ -6557,6 +6564,16 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     } else if (s->builtin == -2 && !strcmp(s->name, "Intl")) {
       if (!s->type) {
         s->type = intl_namespace(f);
+      }
+      t = s->type;
+    } else if (s->builtin == -2 && !strcmp(s->name, "Iterator")) {
+      if (!s->type) {
+        Type *item = frontend_primitive(f, TYPE_UNKNOWN);
+        Type *prototype = frontend_iterator(f, item);
+        prototype->name = "Iterator";
+        s->type = library_function(f, prototype, 0, NULL, NULL, NULL);
+        s->type->constructor = s->type->abstract_constructor = 1;
+        property(f, s->type, "prototype", prototype, 0);
       }
       t = s->type;
     } else if (s->builtin == -2 && !strcmp(s->name, "Object")) {

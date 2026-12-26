@@ -903,6 +903,11 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
         Node *field = typed->annotation->items =
             class_node(access, N_PROPERTY, "value");
         field->flags = member->flags & F_READONLY;
+        /* Only stored instance fields may be initialized in a constructor.
+         * A getter-only descriptor remains read-only there too. */
+        if (!member->c && !slot->is_method && !slot->is_static) {
+          field->declaring_class = member->declaring_class;
+        }
         if (!annotation && member->b) {
           /* As with a public field, infer once from the initializer. */
           field->flags |= F_PRIVATE_RECEIVER;

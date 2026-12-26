@@ -77,8 +77,11 @@ static int receiver_returns(Node *node, unsigned depth) {
     }
     Node *get = expr && expr->kind == N_CALL ? expr->a : NULL;
     Node *object = get && get->kind == N_GET ? get->a : NULL;
-    if (!object || object->kind != N_NAME || !object->type ||
-        (strcmp(object->text, "super") && strcmp(object->text, "this"))) {
+    /* A super method is looked up on the base but invoked on this. The
+     * parser records the home object in c and casts this to the base. */
+    Node *receiver = object && object->kind == N_CAST && get->c ? object->a : object;
+    if (!receiver || receiver->kind != N_NAME || !object->type ||
+        (strcmp(receiver->text, "super") && strcmp(receiver->text, "this"))) {
       return -1;
     }
     for (Symbol *p = object->type->properties; p; p = p->next) {
@@ -190,7 +193,8 @@ Type *check_property(Frontend *f, Type *t, const char *name) {
   if (t->kind == ZX_FUNCTION) {
     return frontend_function_member(f, t, name);
   }
-  return t->kind == ZX_OBJECT || t->kind == TYPE_NON_PRIMITIVE
+  return t->kind == ZX_OBJECT || t->kind == TYPE_NON_PRIMITIVE ||
+                 t->kind == TYPE_BIGINT || t->kind == TYPE_PROMISE
              ? frontend_object_member(f, t, name)
              : NULL;
 }
