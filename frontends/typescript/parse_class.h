@@ -2562,7 +2562,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       int is_constructor = !accessor && !computed && !(js_class && is_static) &&
                            !strcmp(member->text, "constructor");
       if (is_constructor) {
-        shape->flags |= member->flags & (F_PRIVATE | F_PROTECTED);
+        shape->flags |= F_CONSTRUCT | (member->flags & (F_PRIVATE | F_PROTECTED));
       }
       if (is_constructor && token_take(&type_start, "<")) {
         source_diagnostic(

@@ -981,10 +981,17 @@ static Type *infer_argument(Frontend *f, Scope *scope, Node *pattern, const char
 /* Infer variables belong to this extends pattern. Resolve their candidates
  * through the same structural paths as generic calls before checking the
  * instantiated constraint; nested conditional types create their own scope. */
-static int infer_constraint_variables(Frontend *f, Scope *scope, Node *root, Node *node,
-                                      Type *value, unsigned depth) {
-  if (!node || node->kind == N_TYPE_CONDITIONAL || depth > 128) {
+static int infer_constraint_variables(Frontend *f, Scope *scope, Scope *bounds,
+                                      Node *root, Node *node, Type *value,
+                                      unsigned depth) {
+  if (!node || depth > 128) {
     return 1;
+  }
+  if (node->kind == N_TYPE_CONDITIONAL) {
+    /* Its check type is in the enclosing pattern. The inner extends clause
+     * introduces a separate set of inference variables. */
+    return infer_constraint_variables(f, scope, bounds, root, node->a, value,
+                                      depth + 1);
   }
   if (node->kind == N_TYPE_INFER) {
     Type *candidate = infer_argument(f, scope, root, node->text, value);
@@ -992,8 +999,7 @@ static int infer_constraint_variables(Frontend *f, Scope *scope, Node *root, Nod
       candidate = frontend_primitive(f, TYPE_UNKNOWN);
     }
     /* Sibling infer bindings are only visible in the true branch. */
-    Type *bound =
-        node->annotation ? frontend_type(f, scope->parent, node->annotation) : NULL;
+    Type *bound = node->annotation ? frontend_type(f, bounds, node->annotation) : NULL;
     Symbol *binding = frontend_find(scope, node->text, 1);
     if (!binding || binding->scope != scope) {
       binding = frontend_declare(f, scope, node->text, node, 1);
@@ -1009,21 +1015,32 @@ static int infer_constraint_variables(Frontend *f, Scope *scope, Node *root, Nod
     node->type = binding->type = candidate;
     return !bound || check_assignable(candidate, bound, 0);
   }
+  /* Mapped key names are visible to constraints in the remapping and
+   * value expressions, but not in the domain which declares the key. */
+  int matches =
+      infer_constraint_variables(f, scope, bounds, root, node->a, value, depth + 1);
+  Scope *mapped = bounds;
+  if (node->kind == N_PROPERTY && (node->flags & F_MAPPED) && node->a) {
+    mapped = frontend_scope(f, bounds, node);
+    frontend_declare(f, mapped, node->text, node, 1)->type =
+        frontend_type(f, scope, node->a);
+  }
   /* Check every declaration even when a previous bound ruled out a match. */
-  int matches = 1;
-  Node *children[] = {node->a, node->b, node->c, node->d, node->annotation};
+  Node *children[] = {node->b, node->c, node->d, node->annotation};
   for (size_t i = 0; i < sizeof children / sizeof *children; i++) {
-    matches &=
-        infer_constraint_variables(f, scope, root, children[i], value, depth + 1);
+    matches &= infer_constraint_variables(f, scope, mapped, root, children[i], value,
+                                          depth + 1);
   }
   for (Node *item = node->items; item; item = item->next) {
-    matches &= infer_constraint_variables(f, scope, root, item, value, depth + 1);
+    matches &=
+        infer_constraint_variables(f, scope, bounds, root, item, value, depth + 1);
   }
   return matches;
 }
 
 static int match_constraint(Frontend *f, Scope *scope, Node *pattern, Type *value) {
-  return infer_constraint_variables(f, scope, pattern, pattern, value, 0) &&
+  return infer_constraint_variables(f, scope, scope->parent, pattern, pattern, value,
+                                    0) &&
          check_assignable(value, frontend_type(f, scope, pattern), 0);
 }
 

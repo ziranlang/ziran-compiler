@@ -1173,7 +1173,7 @@ static Node *intersection(Parser *p) {
   return left;
 }
 
-static Node *type_expression(Parser *p, int allow_predicate) {
+static Node *type_expression(Parser *p, int allow_predicate, int extends_pattern) {
   if (token_is(&p->lex, ")") || token_is(&p->lex, ",")) {
     source_syntax_error(p->lex.source, p->lex.token.start, "TS1110: Type expected.");
   }
@@ -1196,13 +1196,14 @@ static Node *type_expression(Parser *p, int allow_predicate) {
   if (!token_take(l, "|")) {
     token_take(l, "&");
   }
+  int starts_infer = token_is(l, "infer");
   Node *n = intersection(p);
   if (allow_predicate && !l->token.line_break_before && token_take(l, "is")) {
     if (n->kind != N_TYPE_NAME || n->items) {
       source_error(l->source, n->start, "expected a predicate parameter name");
     }
     n->kind = N_TYPE_PREDICATE;
-    n->a = type_expression(p, 0);
+    n->a = type_expression(p, 0, 0);
     return n;
   }
   while (token_take(l, "|")) {
@@ -1211,10 +1212,18 @@ static Node *type_expression(Parser *p, int allow_predicate) {
     un->b = intersection(p);
     n = un;
   }
-  if (token_take(l, "extends")) {
+  /* In a nested type, `infer U extends V ? A : B` tests U. In the
+   * immediate extends pattern the same question mark belongs to the outer
+   * conditional and V constrains the inferred variable. */
+  int inferred_test = !extends_pattern && n->kind == N_TYPE_INFER && n->annotation &&
+                      token_is(l, "?") && starts_infer;
+  if (inferred_test || token_take(l, "extends")) {
     Node *test = source_node(l->source, N_TYPE_CONDITIONAL, n->start);
     test->a = n;
-    test->b = parse_type(p);
+    test->b = inferred_test ? n->annotation : type_expression(p, 1, 1);
+    if (inferred_test) {
+      n->annotation = NULL;
+    }
     token_expect(l, "?");
     test->c = parse_type(p);
     token_expect(l, ":");
@@ -1225,7 +1234,7 @@ static Node *type_expression(Parser *p, int allow_predicate) {
 }
 
 Node *parse_type(Parser *p) {
-  return type_expression(p, 1);
+  return type_expression(p, 1, 0);
 }
 
 /* In a declaration the annotation ends before a default or a separator.
@@ -1234,8 +1243,8 @@ Node *parse_type(Parser *p) {
 Node *parse_binding_type(Parser *p, BindingContext context) {
   int parameter = context == BIND_PARAMETER;
   Lexer *l = &p->lex;
-  Node *type =
-      type_expression(p, !parameter || token_is(l, "asserts") || token_is(l, "this"));
+  Node *type = type_expression(
+      p, !parameter || token_is(l, "asserts") || token_is(l, "this"), 0);
   if (context != BIND_FIELD && type->kind == N_TYPE_PREDICATE) {
     source_diagnostic(l->source, type->start,
                       "TS1228: A type predicate is only allowed in return type "
@@ -1333,7 +1342,7 @@ Node *parse_binding_type(Parser *p, BindingContext context) {
 /* Predicates are return annotations, never the asserted type. A nested
  * function type can still have a predicate in its own return position. */
 Node *parse_assertion_type(Parser *p) {
-  return type_expression(p, 0);
+  return type_expression(p, 0, 0);
 }
 
 Node *parse_pattern(Parser *p) {

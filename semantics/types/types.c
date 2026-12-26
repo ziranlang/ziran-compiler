@@ -3250,9 +3250,18 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     }
     break;
   }
-  case N_TYPE_INFER:
+  case N_TYPE_INFER: {
+    /* A mapped property can instantiate a fresh copy of the extends pattern.
+     * Resolve its inference variable from the enclosing match scope. */
+    Symbol *inferred = frontend_find(scope, n->text, 1);
+    if (inferred && inferred->declaration &&
+        inferred->declaration->kind == N_TYPE_INFER && inferred->type) {
+      t = inferred->type;
+      break;
+    }
     source_error(n->source, n->start,
                  "TS1338: infer requires an extends clause in a conditional type");
+  }
   case N_TYPE_QUERY: {
     int array_constructor = 0;
     if (n->a) {

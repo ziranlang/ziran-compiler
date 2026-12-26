@@ -189,14 +189,30 @@ static int substituted_parameter(Type *method, size_t index) {
          binding->declaration->kind == N_TYPE_PARAMETER;
 }
 
+/* A constructor value cannot grant callers wider access than its class. */
+static int constructor_restriction(Type *signature) {
+  Node *shape = signature->result ? signature->result->syntax : NULL;
+  if (!shape || shape->kind != N_TYPE_OBJECT || !(shape->flags & F_CLASS)) {
+    return 0;
+  }
+  return shape->flags & F_PRIVATE ? 2 : !!(shape->flags & F_PROTECTED);
+}
+
 static int signature_assignable(Type *from, Type *to, unsigned depth,
                                 const TypePair *path) {
   if (to->constructor ? !from->constructor
                       : from->constructor && !from->callable_constructor) {
     return 0;
   }
-  if (from->constructor && to->constructor && from->abstract_constructor &&
-      !to->abstract_constructor) {
+  /* An implicit class constructor has no declaration whose accessibility
+   * would constrain the source. A written construct signature is public. */
+  Node *target = to->constructor && to->result ? to->result->syntax : NULL;
+  int implicit = target && target->kind == N_TYPE_OBJECT && (target->flags & F_CLASS) &&
+                 !(target->flags & F_CONSTRUCT) && to->syntax &&
+                 to->syntax->kind == N_FUNCTION;
+  if (from->constructor && to->constructor &&
+      ((from->abstract_constructor && !to->abstract_constructor) ||
+       (!implicit && constructor_restriction(from) > constructor_restriction(to)))) {
     return 0;
   }
   /* A source that ignores its receiver can be called on any object.

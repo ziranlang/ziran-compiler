@@ -963,17 +963,24 @@ static Node *enclosing_class(Scope *scope) {
   return owner && owner->kind == N_BLOCK ? owner->declaring_class : NULL;
 }
 
-static void check_constructor_access(Check *c, Node *n, Node *shape) {
+static int constructor_accessible(Check *c, Node *shape) {
   if (!shape || !(shape->flags & F_CLASS) ||
       !(shape->flags & (F_PRIVATE | F_PROTECTED))) {
-    return;
+    return 1;
   }
   for (Scope *scope = c->scope; scope; scope = scope->parent) {
     Node *owner = enclosing_class(scope);
     if (check_same_class(owner, shape) ||
         ((shape->flags & F_PROTECTED) && check_derives_from(owner, shape))) {
-      return;
+      return 1;
     }
+  }
+  return 0;
+}
+
+static void check_constructor_access(Check *c, Node *n, Node *shape) {
+  if (constructor_accessible(c, shape)) {
+    return;
   }
   source_diagnostic(n->source, n->start,
                     shape->flags & F_PRIVATE
@@ -3754,7 +3761,8 @@ static Type *call(Check *c, Node *n, Type *context) {
     }
     if (n->declaring_class && callee->result && callee->result->syntax &&
         (callee->result->syntax->flags & F_CLASS) &&
-        (callee->result->syntax->flags & F_PRIVATE)) {
+        (callee->result->syntax->flags & F_PRIVATE) &&
+        !constructor_accessible(c, callee->result->syntax)) {
       source_diagnostic(n->source, n->a->start,
                         "TS2675: Cannot extend a class with a private constructor.");
     }

@@ -239,10 +239,13 @@ Symbol *frontend_declare(Frontend *f, Scope *scope, const char *name, Node *node
       if (is_type == 1 && first && node && first != node && first->kind == N_TYPE &&
           node->kind == N_TYPE && first->name_start && node->name_start &&
           !((first->flags | node->flags) & (F_ENUM | F_TEMPLATE))) {
-        source_diagnostic(first->source, first->name_start,
-                          "TS2300: Duplicate identifier '%s'.", name);
-        source_diagnostic(node->source, node->name_start,
-                          "TS2300: Duplicate identifier '%s'.", name);
+        const char *message =
+            (first->flags & F_EXPORT) && !(node->flags & F_EXPORT)
+                ? "TS2395: Individual declarations in merged declaration '%s' must be "
+                  "all exported or all local."
+                : "TS2300: Duplicate identifier '%s'.";
+        source_diagnostic(first->source, first->name_start, message, name);
+        source_diagnostic(node->source, node->name_start, message, name);
         return frontend_declare(f, frontend_scope(f, scope, NULL), name, node, is_type);
       }
       /* Duplicate class declarations cannot merge, but their bodies still need
