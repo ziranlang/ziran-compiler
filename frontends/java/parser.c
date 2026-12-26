@@ -57,6 +57,7 @@ typedef struct {
   Name *descriptor, *literals, *annotations;
   int big_numbers;
   int xml_dom;
+  int swing_text;
   int awt;
   int functions;
   int pipelines, sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps,
@@ -583,6 +584,7 @@ static const char *collection_type(const char *owner) {
   return NULL;
 }
 
+static const char *swing_text_type(const char *owner);
 static const char *awt_type(const char *owner);
 static int swing_type(const char *owner);
 static const char *swing_storage(const char *owner);
@@ -675,6 +677,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (print_set_type(base)) {
     j->printing = 1;
     return "$PrintSet";
+  }
+  if (swing_text_type(base)) {
+    j->swing_text = 1;
+    return swing_text_type(base);
   }
   if (awt_type(base)) {
     j->awt = 1;
@@ -1219,6 +1225,7 @@ static const char *fn_static(Java *j) {
 #include "amounts.h"
 #include "big_numbers.h"
 #include "calendar.h"
+#include "swing_text.h"
 #include "awt.h"
 #include "swing.h"
 #include "atomics.h"
@@ -1374,6 +1381,9 @@ static const char *sdk_constructor(Java *j) {
   }
   if (!strncmp(owner, "java.util.concurrent.atomic.", 28)) {
     return atomic_constructor(j, owner, look);
+  }
+  if (swing_text_type(owner)) {
+    return swing_text_constructor(j, owner, look);
   }
   if (awt_type(owner)) {
     return awt_constructor(j, owner, look);
@@ -2713,11 +2723,12 @@ static void statement_body(Java *j) {
         size_t at = path.token.start;
         lex_next(&path);
         if ((path.token.kind == TOK_NAME &&
-             (function_type(owner) || awt_type(owner) || swing_type(owner) ||
-              print_set_type(owner) || data_buffer_type(owner) >= 0 ||
-              sample_type(owner) || raster_type(owner) || image_type(owner) ||
-              stream_type(owner) || xml_dom_type(owner) || tree_type(owner) ||
-              row_type(owner) || sql_error_type(owner))) ||
+             (function_type(owner) || swing_text_type(owner) || awt_type(owner) ||
+              swing_type(owner) || print_set_type(owner) ||
+              data_buffer_type(owner) >= 0 || sample_type(owner) ||
+              raster_type(owner) || image_type(owner) || stream_type(owner) ||
+              xml_dom_type(owner) || tree_type(owner) || row_type(owner) ||
+              sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -3686,6 +3697,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.atomics) {
     wrap(&j, 0, atomic_support, "");
+  }
+  if (j.swing_text) {
+    wrap(&j, 0, swing_text_support, "");
   }
   if (j.awt) {
     wrap(&j, 0, awt_support, "");
