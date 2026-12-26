@@ -2131,7 +2131,8 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       require_namespace(m, n->symbol, parent, outer);
       return;
     }
-    n->symbol = frontend_find(scope, n->text, 0);
+    n->symbol = frontend_find((n->flags & F_INTRINSIC_OBJECT) ? f->builtins : scope,
+                              n->text, 0);
     require_namespace(m, n->symbol, parent, outer);
     if (!parent || parent->kind != N_UNARY || strcmp(parent->text, "typeof")) {
       note_page_name(f, m, frontend_resolve(n->symbol), 0);

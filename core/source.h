@@ -204,6 +204,8 @@ enum {
   F_OMITTED = 1 << 19,
   /* Only on an N_NAME read diagnosed by definite assignment checking. */
   F_UNASSIGNED_READ = 1 << 17,
+  /* N_NAME referring to Object during class lowering. */
+  F_INTRINSIC_OBJECT = 1 << 21,
   /* Untyped parameter of a function type, resolved in its type scope. */
   F_SIGNATURE_PARAMETER = 1 << 17,
   /* Only on an index signature's N_PROPERTY. */

@@ -8,6 +8,14 @@ static Node *class_node(Node *at, int kind, const char *text) {
   return n;
 }
 
+/* Compiler-generated prototype and descriptor operations must not resolve
+ * to a source declaration named Object. User expressions retain lexical lookup. */
+static Node *class_object(Node *at) {
+  Node *object = class_node(at, N_NAME, "Object");
+  object->flags |= F_INTRINSIC_OBJECT;
+  return object;
+}
+
 static Node *class_binding(Node *name, Node *value) {
   Node *vars = class_node(name, N_VARIABLES, NULL);
   vars->flags = F_CONST;
@@ -131,7 +139,7 @@ static Node *accessor_definition(Node *member) {
   Node *expr = class_node(member, N_EXPR, NULL);
   Node *call = expr->a = class_node(member, N_CALL, NULL);
   call->a = class_node(member, N_GET, "defineProperty");
-  call->a->a = class_node(member, N_NAME, "Object");
+  call->a->a = class_object(member);
   call->items = class_node(member, N_NAME, "this");
   Node *key = call->items->next =
       member->d ? class_key(member) : class_node(member, N_STRING, member->text);
@@ -492,6 +500,12 @@ static Node *class_call(Node *at, const char *map, const char *method, Node *arg
   return call;
 }
 
+static Node *class_object_call(Node *at, const char *method, Node *arg) {
+  Node *call = class_call(at, "Object", method, arg);
+  call->a->a->flags |= F_INTRINSIC_OBJECT;
+  return call;
+}
+
 static Node *private_reader(Node *member, const char *map, const char *reader) {
   Node *fn = class_node(member, N_FUNCTION, reader);
   Node *param = fn->items = class_node(member, N_PARAM, NULL);
@@ -814,7 +828,7 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
           part->a = bind;
         }
       }
-      Node *define = class_call(member, "Object", "defineProperty", box);
+      Node *define = class_object_call(member, "defineProperty", box);
       box->next = class_node(member, N_STRING, "value");
       box->next->text_length = 5;
       box->next->next = member->c;
@@ -965,8 +979,8 @@ static Node *class_method_definition(Node *member, Node *method) {
 
 /* Defines a member, also where an inherited one could not be assigned. */
 static Node *class_definition(Node *member, Node *method, int enumerable) {
-  Node *call = class_call(member, "Object", "defineProperty",
-                          class_node(member, N_NAME, "this"));
+  Node *call =
+      class_object_call(member, "defineProperty", class_node(member, N_NAME, "this"));
   Node *key = call->items->next =
       member->d ? class_key(member) : class_node(member, N_STRING, member->text);
   key->text_length = strlen(key->text);
@@ -998,7 +1012,7 @@ static Node *class_prototype_body(Node *name, Node *base, Node *shape, Node *met
   if (base) {
     Node *link = class_node(name, N_EXPR, NULL);
     link->a =
-        class_call(name, "Object", "setPrototypeOf", class_node(name, N_NAME, "this"));
+        class_object_call(name, "setPrototypeOf", class_node(name, N_NAME, "this"));
     link->a->items->next = base->kind == N_NULL
                                ? class_node(base, N_NULL, NULL)
                                : class_node(base, N_NAME, base_prototype);
@@ -1109,8 +1123,8 @@ static void shared_prototype(Node *name, Node *base, Node *shape, Node *factory,
         keys, last_key,
         class_binding(class_node(base, N_NAME, base_prototype), class_prototype(base)));
     Node *link = class_node(factory, N_EXPR, NULL);
-    link->a = class_call(factory, "Object", "setPrototypeOf",
-                         class_node(factory, N_NAME, "this"));
+    link->a = class_object_call(factory, "setPrototypeOf",
+                                class_node(factory, N_NAME, "this"));
     link->a->items->next = class_prototype(name);
     link->next = own;
     own = link;
@@ -1176,7 +1190,7 @@ static Node *class_brand_add(Node *at, const char *brand) {
  * their parents, as OrdinaryHasInstance does, and needs no brand. */
 static Node *prototype_test(Node *name) {
   Node *object = class_node(name, N_GET, "prototype");
-  object->a = class_node(name, N_NAME, "Object");
+  object->a = class_object(name);
   Node *method = class_node(name, N_GET, "isPrototypeOf");
   method->a = object;
   Node *call = class_node(name, N_CALL, NULL);
@@ -1207,8 +1221,8 @@ static void class_brand(Node *name, const char *brand, int shared, Node **keys,
       shared ? prototype_test(name)
              : class_call(name, brand, "has", class_node(name, N_NAME, "value"));
   Node *define = class_node(name, N_EXPR, NULL);
-  define->a = class_call(name, "Object", "defineProperty",
-                         class_node(name, N_NAME, name->text));
+  define->a =
+      class_object_call(name, "defineProperty", class_node(name, N_NAME, name->text));
   Node *key = define->a->items->next = class_node(name, N_STRING, "@@hasInstance");
   key->text_length = strlen(key->text);
   Node *descriptor = key->next = class_node(name, N_OBJECT, NULL);
@@ -1302,7 +1316,7 @@ static void derived_constructor(Node *factory, Node *receiver, Node *constructor
   branch->b = class_node(factory, N_BLOCK, NULL);
   Node *primitive = class_node(factory, N_BINARY, "!==");
   primitive->a = class_node(factory, N_CALL, NULL);
-  primitive->a->a = class_node(factory, N_NAME, "Object");
+  primitive->a->a = class_object(factory);
   primitive->a->items = class_node(factory, N_NAME, returned);
   primitive->b = class_node(factory, N_NAME, returned);
   Node *check = branch->b->items = class_guard(factory, primitive, "TypeError");
@@ -3383,8 +3397,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         last_key = heritage;
       }
       Node *link = class_node(name, N_EXPR, NULL);
-      link->a = class_call(name, "Object", "setPrototypeOf",
-                           class_node(name, N_NAME, name->text));
+      link->a = class_object_call(name, "setPrototypeOf",
+                                  class_node(name, N_NAME, name->text));
       link->a->items->next = class_node(base, N_NAME, base->text);
       Node *derived = class_node(base, N_IF, NULL);
       derived->a = class_node(base, N_BINARY, "!==");
@@ -3606,7 +3620,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       }
     } else if (js_class) {
       Node *target = class_node(factory, N_NAME, "[[NewTarget]]");
-      receiver->a = class_call(factory, "Object", "create", class_prototype(target));
+      receiver->a = class_object_call(factory, "create", class_prototype(target));
     } else if (kinded) {
       Node *instance = class_node(factory, N_UNARY, "[[ClassInstance]]");
       instance->a = class_node(factory, N_OBJECT, NULL);
@@ -3618,7 +3632,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       receiver->a->a = instance;
       receiver->a->annotation = class_node(factory, N_TYPE_NAME, "any");
     } else if (shared_methods) {
-      receiver->a = class_call(factory, "Object", "create", class_prototype(name));
+      receiver->a = class_object_call(factory, "create", class_prototype(name));
     } else {
       receiver->a = class_node(factory, N_OBJECT, NULL);
     }
@@ -3708,8 +3722,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     /* Static lookup follows the live base constructor. Install the link
      * before running initializers, which can read inherited values. */
     Node *link = class_node(name, N_EXPR, NULL);
-    link->a = class_call(name, "Object", "setPrototypeOf",
-                         class_node(name, N_NAME, name->text));
+    link->a =
+        class_object_call(name, "setPrototypeOf", class_node(name, N_NAME, name->text));
     link->a->items->next = class_node(base, N_NAME, base->text);
     link->next = static_body->items;
     static_body->items = link;
