@@ -1,6 +1,29 @@
 /* The List, Set and Map factories reject nulls and duplicate keys before
  * publishing the immutable value. Bulk algorithms operate on the caller's list. */
 static const char *factory_call(Java *j) {
+  if (token_is(&j->l, "new")) {
+    Lexer look = j->l;
+    lex_next(&look);
+    Name *import =
+        look.token.kind == TOK_NAME ? lookup(j->declared_types, look.token.text) : NULL;
+    if (import && import->type && !strcmp(import->type, "java.util.Properties")) {
+      lex_next(&look);
+    } else if (!token_take(&look, "java") || !token_take(&look, ".") ||
+               !token_take(&look, "util") || !token_take(&look, ".") ||
+               !token_take(&look, "Properties")) {
+      return NULL;
+    }
+    if (!token_is(&look, "(")) {
+      return NULL;
+    }
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->maps = 1;
+    write_word(j, "new $StringMap");
+    argument_list(j, "'Properties'");
+    return "java.util.Properties";
+  }
   if (j->l.token.kind != TOK_NAME ||
       (!token_is(&j->l, "java") && !lookup(j->declared_types, j->l.token.text))) {
     return NULL;
