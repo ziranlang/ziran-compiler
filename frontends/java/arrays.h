@@ -84,7 +84,7 @@ static const char *array_call(Java *j) {
       (i == 9 && argc != 3) || (i >= 10 && argc != 1)) {
     error(j, "unsupported Arrays overload");
   }
-  if ((i >= 10) && (!strcmp(element, "double") || !strcmp(element, "float"))) {
+  if ((i == 11) && (!strcmp(element, "double") || !strcmp(element, "float"))) {
     error(j, "unsupported floating array conversion");
   }
   if (strcmp(element, "boolean") && strcmp(element, "char") &&
@@ -122,6 +122,9 @@ static const char arrays_support[] =
     " if(m==='hashCode'){if(a===null)return 0;let h=1;for(let "
     "k=0;k<a.length;k++){const v=a[k];let x=0;if(t==='String'){if(v!==null)for(let "
     "i=0;i<v.length;i++)x=(31*x+v.charCodeAt(i))|0;}else "
+    "if(t==='float'||t==='double'){const d=new DataView(new ArrayBuffer(8));"
+    "if(t==='float'){d.setFloat32(0,v);x=v!==v?2143289344:d.getInt32(0);}"
+    "else{d.setFloat64(0,v);x=v!==v?2146959360:d.getInt32(0)^d.getInt32(4);}}else "
     "x=t==='boolean'?(v?1231:1237):v;h=(31*h+x)|0;}return h;}"
     " if(m==='toString'){if(a===null)return 'null';let s='[';for(let "
     "k=0;k<a.length;k++){if(k>0)s+=', "
