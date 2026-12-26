@@ -2139,7 +2139,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   size_t constructor_start = 0;
   /* Decorate static methods, instance methods, static fields, then instance fields. */
   Node *decorations[4] = {0}, *last_decoration[4] = {0};
-  Node *invalid_super = NULL;
+  Node *invalid_super = NULL, *constructor_scope = NULL;
   Node *decorated_accessors = NULL;
   Node *definitions = NULL, *last_definition = NULL;
   Node *overloads = NULL, *last_overload = NULL;
@@ -2848,6 +2848,15 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                                 "TS2377: Constructors for derived classes must contain "
                                 "a 'super' call.");
             }
+          }
+          /* Split the original statements at super(), then protect the entire
+           * lowered constructor. A resource registered before super must also
+           * be released if the base constructor or a field initializer throws. */
+          Node *first = method->a->items;
+          Node *guard = first ? first->next : NULL;
+          if (guard && guard->kind == N_TRY && (guard->flags & F_DISPOSAL_GUARD)) {
+            constructor_scope = method->a;
+            method->a = guard->a;
           }
           Node **slot = &method->a->items;
           Node *call = NULL, *binding = NULL;
@@ -3655,6 +3664,10 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     Node *result = class_node(factory, N_RETURN, NULL);
     result->a = class_node(factory, N_NAME, "this");
     parse_append(&body->items, &tail, result);
+  }
+  if (constructor_scope) {
+    constructor_scope->items->next->a = body;
+    factory->a = constructor_scope;
   }
   if (!name && (brand || keys || static_body->items)) {
     char *key = source_alloc(l->source->arena, 48);
