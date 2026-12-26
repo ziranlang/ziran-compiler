@@ -12,21 +12,26 @@ typedef struct {
 } SdkType;
 
 #include "android_types.h"
+#include "android_java_types.h"
 #include "jdk_types.h"
 
 static const SdkType *sdk_type_info(const char *name) {
-  /* The Android enum profile also determines class modifiers. Some enums
-   * have constant-specific subclasses on the JDK but are final on Android. */
+  /* A Java class can be missing or have different modifiers on the host JDK.
+   * Resolve all java.* names against the selected platform, including nested types. */
   const char *profile = getenv("ZIRAN_JAVA_ENUM_SDK");
-  int android = (profile && !strcmp(profile, "android-37.0") &&
-                 !strncmp(name, "java.", 5) && sdk_enum(name)) ||
-                !strncmp(name, "android.", 8) || !strncmp(name, "dalvik.", 7) ||
+  int android_java =
+      profile && !strcmp(profile, "android-37.0") && !strncmp(name, "java.", 5);
+  int android = !strncmp(name, "android.", 8) || !strncmp(name, "dalvik.", 7) ||
                 !strncmp(name, "org.apache.", 11) || !strncmp(name, "org.json.", 9) ||
                 !strncmp(name, "org.xmlpull.", 12) ||
                 !strncmp(name, "javax.microedition.", 19);
   const SdkType *types = android ? android_types : jdk_types;
   size_t lo = 0, hi = android ? sizeof android_types / sizeof *android_types
                               : sizeof jdk_types / sizeof *jdk_types;
+  if (android_java) {
+    types = android_java_types;
+    hi = sizeof android_java_types / sizeof *android_java_types;
+  }
   while (lo < hi) {
     size_t mid = lo + (hi - lo) / 2;
     int order = strcmp(name, types[mid].canonical);
