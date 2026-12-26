@@ -120,6 +120,23 @@ static const char *awt_constructor(Java *j, const char *owner, Lexer look) {
   return owner;
 }
 
+/* Hint tokens also originate inside image operations. Generate their labels
+ * from the same JDK descriptors as the public fields, preserving identity. */
+static void emit_hint_labels(Java *j) {
+  static const char prefix[] = "java.awt.RenderingHints.";
+  Java out = {.l = j->l};
+  write_word(&out, "function $hintLabel(name:string):string{");
+  for (size_t i = 0; i < sizeof jdk_descriptors / sizeof *jdk_descriptors; i++) {
+    const JdkDescriptor *row = &jdk_descriptors[i];
+    if (!strncmp(row->field, prefix, sizeof prefix - 1)) {
+      write_word(&out, format(j, "if(name==='%s')return %s;",
+                              row->field + sizeof prefix - 1, row->arguments));
+    }
+  }
+  write_word(&out, "throw new Error('Unknown rendering hint');}");
+  wrap(j, 0, out.buffer, "");
+}
+
 static const char *rendering_hint(Java *j) {
   Lexer look;
   const char *field = sdk_member(j, "java.awt.RenderingHints", &look);

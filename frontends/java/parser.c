@@ -4054,6 +4054,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.images) {
     wrap(&j, 0, image_support, "");
+    emit_hint_labels(&j);
   }
   if (j.rasters) {
     wrap(&j, 0, raster_support, "");

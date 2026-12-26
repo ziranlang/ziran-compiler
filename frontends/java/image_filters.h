@@ -3,6 +3,7 @@
 "class "
     "$HintToken{group:string;name:string;key:boolean;constructor(g:string,n:string,k:"
     "boolean){this.group=g;this.name=n;this.key=k;} "
+    "toString():string{return $hintLabel(this.name);} "
     "isCompatibleValue(v:any):boolean{if(this.key&&this.group==='TEXT_LCD_CONTRAST')"
     "return typeof v==='number'&&v>=100&&v<=250&&(v|0)===v;return this.key&&v "
     "instanceof $HintToken&&!v.key&&v.group===this.group;}} "
