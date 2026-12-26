@@ -17,14 +17,25 @@ void *source_alloc(Arena *arena, size_t size) {
   size = (size + align - 1) & ~(align - 1);
   Allocation *p = arena->allocations;
   if (!p || size > p->capacity - p->used) {
-    size_t capacity = size > 65536 ? size : 65536;
+    /* Grow long-lived arenas gradually. Keep large standalone buffers out of
+       the growth sequence so small requests can still use the current tail. */
+    size_t capacity = 65536;
+    if (p) {
+      capacity = p->capacity < 1048576 ? p->capacity * 2 : 1048576;
+    }
+    int dedicated = size > capacity;
+    if (dedicated) {
+      capacity = size;
+    }
     p = calloc(1, sizeof *p + capacity);
     if (!p) {
       zx_error("out of memory");
     }
     p->capacity = capacity;
-    p->next = arena->allocations;
-    arena->allocations = p;
+    Allocation **link = dedicated && arena->allocations ? &arena->allocations->next
+                                                        : &arena->allocations;
+    p->next = *link;
+    *link = p;
   }
   void *result = p->data + p->used;
   p->used += size;
