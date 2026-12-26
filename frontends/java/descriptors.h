@@ -5,6 +5,7 @@ typedef struct {
 } JdkDescriptor;
 
 #include "jdk_descriptors.h"
+#include "locale_methods.h"
 
 static const char *class_object(Java *j, const char *name);
 static const char *ipp_name(Java *j, const char *kind);
@@ -117,6 +118,9 @@ static const char *descriptor_class(Java *j, const char *kind) {
            "this.t;}getMediaSubtype():string{return this.s;}";
   }
   if (!strcmp(kind, "Locale")) {
+    if (j->locales) {
+      return locale_methods;
+    }
     return "l:string;c:string;constructor(l:string,c:string){this.l=l;this.c=c;}"
            "stringHash(s:string):number{let h=0;for(let "
            "i=0;i<s.length;i++)h=(31*h+s.charCodeAt(i))|0;return h;}"

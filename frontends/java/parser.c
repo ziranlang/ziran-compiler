@@ -60,6 +60,7 @@ typedef struct {
   int big_numbers;
   int logging;
   int xml_transform;
+  int locales;
   int scan;
   int text_format;
   int xml_stax;
@@ -631,6 +632,7 @@ static void enable_management(Java *j);
 #include "xml_stax.h"
 #include "text_format.h"
 #include "scanner.h"
+#include "locales.h"
 #include "xml_sax.h"
 #include "xml_dom.h"
 #include "xml_transform.h"
@@ -701,6 +703,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (xml_transform_type(base)) {
     j->redirect = j->xml_dom = j->xml_transform = 1;
     return xml_transform_type(base);
+  }
+  if (locale_type(base)) {
+    j->locales = 1;
+    return locale_type(base);
   }
   if (scan_type(base)) {
     j->scan = 1;
@@ -1439,6 +1445,15 @@ static const char *sdk_constructor(Java *j) {
     arguments(j);
     return owner;
   }
+  if (locale_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->locales = 1;
+    write_word(j, format(j, "new %s", locale_type(owner)));
+    arguments(j);
+    return owner;
+  }
   if (scan_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -1665,6 +1680,9 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    sdk_type = locale_call(j);
+  }
   if (!sdk_type) {
     sdk_type = scan_call(j);
   }
@@ -2216,6 +2234,9 @@ static const char *operand(Java *j) {
         kind = pipeline_method(j, kind, name);
         continue;
       }
+      if (instance && !strcmp(kind, "$jdkLocale") && token_is(&j->l, "(")) {
+        j->locales = 1;
+      }
       if (instance && !strcmp(name, "getClass") && take(j, "(")) {
         expect(j, ")");
         class_object(j, "String");
@@ -2762,8 +2783,8 @@ static void expression(Java *j, const char *target) {
   if (target && !strcmp(target, "var") &&
       (builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
        !strcmp(from, "String") || future_type(from) || stream_type(from) ||
-       xml_transform_type(from) || logging_type(from) || scan_type(from) ||
-       text_format_type(from) || pipeline_kind(from)) &&
+       xml_transform_type(from) || logging_type(from) || locale_type(from) ||
+       scan_type(from) || text_format_type(from) || pipeline_kind(from)) &&
       j->locals) {
     j->locals->type = from;
   }
@@ -3072,7 +3093,7 @@ static void statement_body(Java *j) {
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
               !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
-              xml_transform_type(owner) || scan_type(owner) ||
+              xml_transform_type(owner) || locale_type(owner) || scan_type(owner) ||
               text_format_type(owner) || net_type(owner) || management_type(owner) ||
               xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
               xml_library_type(NULL, owner) || tree_type(owner) || bean_type(owner) ||
@@ -4025,6 +4046,11 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.scan) {
     j.java_text = j.builders = j.pipelines = 1;
+  }
+  if (j.locales) {
+    sdk_descriptor(&j, "java.util.Locale.ROOT");
+    wrap(&j, 0, locale_support, "");
+    wrap(&j, 0, locale_data, "");
   }
   emit_descriptors(&j);
   if (j.rows) {
