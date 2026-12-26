@@ -72,6 +72,8 @@ typedef struct {
   int hex_format;
   int java_text;
   int objects;
+  int network_values;
+  int charsets;
   int wrappers;
   int futures;
   int synchronizers;
@@ -617,6 +619,8 @@ static int print_set_type(const char *owner);
 #include "sql_errors.h"
 #include "rows.h"
 #include "logging.h"
+static const char *net_type(const char *owner);
+static void enable_network_values(Java *j);
 #include "xml_stax.h"
 #include "text_format.h"
 #include "xml_sax.h"
@@ -692,6 +696,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (text_format_type(base)) {
     j->text_format = 1;
     return text_format_type(base);
+  }
+  if (net_type(base)) {
+    enable_network_values(j);
+    return net_type(base);
   }
   if (xml_stax_type(base)) {
     j->xml_stax = 1;
@@ -1316,6 +1324,8 @@ static const char *fn_static(Java *j) {
 #include "hex_format.h"
 #include "java_text.h"
 #include "objects.h"
+#include "network_values.h"
+#include "charsets.h"
 #include "wrappers.h"
 #include "factories.h"
 #include "maps.h"
@@ -1410,6 +1420,15 @@ static const char *sdk_constructor(Java *j) {
     }
     j->text_format = 1;
     write_word(j, format(j, "new %s", text_format_type(owner)));
+    arguments(j);
+    return owner;
+  }
+  if (net_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    enable_network_values(j);
+    write_word(j, format(j, "new %s", net_type(owner)));
     arguments(j);
     return owner;
   }
@@ -1638,6 +1657,12 @@ static const char *operand(Java *j) {
   }
   if (!sdk_type) {
     sdk_type = objects_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = network_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = charset_call(j);
   }
   if (!sdk_type) {
     sdk_type = wrapper_call(j);
@@ -3008,7 +3033,7 @@ static void statement_body(Java *j) {
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
               !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
-              xml_transform_type(owner) || text_format_type(owner) ||
+              xml_transform_type(owner) || text_format_type(owner) || net_type(owner) ||
               xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner))) ||
@@ -4124,6 +4149,12 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.objects) {
     wrap(&j, 0, objects_support, "");
+  }
+  if (j.network_values) {
+    wrap(&j, 0, network_value_support, "");
+  }
+  if (j.charsets) {
+    wrap(&j, 0, charset_support, "");
   }
   if (j.wrappers) {
     wrap(&j, 0, wrapper_support, "");
