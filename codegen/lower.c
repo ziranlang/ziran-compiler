@@ -3497,7 +3497,8 @@ static uint32_t jsx(Function *f, Node *n) {
           "onPointerDown",  "onPointerMove",     "onPointerUp",       "onPointerCancel",
           "onPointerEnter", "onPointerLeave",    "onFrame",           "onCloseRequest",
           "onPinch",        "onWheel",           "onScroll",          "onContextMenu",
-          "onSubmit",       "onDocumentKeyDown", "onClickOutside",    "onToggle"};
+          "onSubmit",       "onDocumentKeyDown", "onClickOutside",    "onToggle",
+          "onScrollPhase"};
       int valid = 0;
       for (size_t i = 0; i < sizeof events / sizeof *events; i++) {
         if (!strcmp(events[i], key)) {

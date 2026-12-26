@@ -4707,9 +4707,10 @@ static Type *jsx(Check *c, Node *n) {
                      .text = !strcmp(p->text, "onKeyDown") ||
                                      !strcmp(p->text, "onDocumentKeyDown")
                                  ? "KeyEvent"
-                             : !strcmp(p->text, "onPinch")           ? "PinchEvent"
-                             : !strcmp(p->text, "onWheel")           ? "WheelEvent"
-                             : !strcmp(p->text, "onScroll")          ? "ScrollEvent"
+                             : !strcmp(p->text, "onPinch")       ? "PinchEvent"
+                             : !strcmp(p->text, "onWheel")       ? "WheelEvent"
+                             : !strcmp(p->text, "onScroll")      ? "ScrollEvent"
+                             : !strcmp(p->text, "onScrollPhase") ? "ScrollPhaseEvent"
                              : !strcmp(p->text, "onSelectionChange") ? "SelectionEvent"
                              : !strcmp(p->text, "onSubmit")          ? "FormEvent"
                              : !strcmp(p->text, "onToggle")          ? "ToggleEvent"

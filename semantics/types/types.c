@@ -1422,7 +1422,13 @@ static Type *core_type(Frontend *f, const char *name, Type *argument) {
     property(f, t, "preventDefault", action, 0);
     property(f, t, "stopPropagation", action, 0);
     property(f, t, "submitted", action, 0);
-  } else if (!strcmp(name, "ScrollEvent")) {
+  } else if (!strcmp(name, "ScrollEvent") || !strcmp(name, "ScrollPhaseEvent")) {
+    if (!strcmp(name, "ScrollPhaseEvent")) {
+      property(f, t, "phase", frontend_primitive(f, ZX_STRING), 0);
+      property(f, t, "velocityX", frontend_primitive(f, ZX_NUMBER), 0);
+      property(f, t, "velocityY", frontend_primitive(f, ZX_NUMBER), 0);
+      property(f, t, "distance", frontend_primitive(f, ZX_NUMBER), 0);
+    }
     static const char *const numbers[] = {"scrollLeft",  "scrollTop",
                                           "clientWidth", "clientHeight",
                                           "scrollWidth", "scrollHeight"};

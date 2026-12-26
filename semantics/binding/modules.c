@@ -3215,9 +3215,9 @@ static Scope *core(Frontend *f) {
     frontend_declare(f, scope, zx_view_names[i], n, 0)->builtin = -2;
   }
   static const char *types[] = {
-      "Element",      "Signal",     "FormEvent",   "ClickEvent", "PinchEvent",
-      "PointerEvent", "WheelEvent", "ScrollEvent", "KeyEvent",   "SelectionEvent",
-      "ToggleEvent",  "Resource",   "ImageHandle"};
+      "Element",        "Signal",      "FormEvent",   "ClickEvent",       "PinchEvent",
+      "PointerEvent",   "WheelEvent",  "ScrollEvent", "ScrollPhaseEvent", "KeyEvent",
+      "SelectionEvent", "ToggleEvent", "Resource",    "ImageHandle"};
   for (size_t i = 0; i < sizeof types / sizeof *types; i++) {
     Node *n = source_node(&(Source){"ziran", "", 0, &f->arena}, N_TYPE, 0);
     n->source = &source;

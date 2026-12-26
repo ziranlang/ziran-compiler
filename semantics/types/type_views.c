@@ -245,9 +245,10 @@ int type_views_builtin(const char *name) {
                                       "WeakRef",
                                       "WeakSet"};
   static const char *const host[] = {
-      "ClickEvent", "Element",      "FormEvent", "ImageHandle", "KeyEvent",
-      "PinchEvent", "PointerEvent", "Resource",  "ScrollEvent", "SelectionEvent",
-      "Signal",     "ToggleEvent",  "WheelEvent"};
+      "ClickEvent",  "Element",          "FormEvent",      "ImageHandle",
+      "KeyEvent",    "PinchEvent",       "PointerEvent",   "Resource",
+      "ScrollEvent", "ScrollPhaseEvent", "SelectionEvent", "Signal",
+      "ToggleEvent", "WheelEvent"};
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
     if (!strcmp(names[i], name)) {
       return TYPE_VIEWS_LANGUAGE;
