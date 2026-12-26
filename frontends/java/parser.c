@@ -64,6 +64,7 @@ typedef struct {
   int character_data;
   int midi;
   int image_stream;
+  int image_param;
   int serial_rows;
   int locales;
   int scan;
@@ -642,6 +643,7 @@ static void enable_management(Java *j);
 #include "scanner.h"
 #include "locales.h"
 #include "serial.h"
+#include "image_params.h"
 #include "image_streams.h"
 #include "midi.h"
 #include "naming.h"
@@ -728,6 +730,11 @@ static const char *mapped_type(Java *j, const char *base) {
   if (image_stream_type(base)) {
     j->image_stream = j->inputs = j->redirect = j->buffers = 1;
     return image_stream_type(base);
+  }
+  if (image_param_type(base)) {
+    j->image_param = 1;
+    enable_images(j);
+    return image_param_type(base);
   }
   if (serial_type(base)) {
     j->serial_rows = j->inputs = 1;
@@ -1517,6 +1524,16 @@ static const char *sdk_constructor(Java *j) {
     }
     j->image_stream = j->inputs = j->redirect = j->buffers = 1;
     write_word(j, format(j, "new %s", image_stream_type(owner)));
+    arguments(j);
+    return owner;
+  }
+  if (image_param_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->image_param = 1;
+    enable_images(j);
+    write_word(j, format(j, "new %s", image_param_type(owner)));
     arguments(j);
     return owner;
   }
@@ -2439,6 +2456,27 @@ static const char *operand(Java *j) {
         kind = "String";
         continue;
       }
+      /* LayoutManager2 alignment returns float. Preserve it for binary
+       * numeric promotion even when the receiver was declared using var. */
+      if (instance && token_is(&j->l, "(") &&
+          (!strcmp(kind, "javax.swing.BoxLayout") ||
+           !strcmp(kind, "javax.swing.OverlayLayout") ||
+           !strcmp(kind, "java.awt.LayoutManager2")) &&
+          (!strcmp(name, "getLayoutAlignmentX") ||
+           !strcmp(name, "getLayoutAlignmentY"))) {
+        write_word(j, format(j, ".%s", name));
+        arguments(j);
+        kind = "float";
+        continue;
+      }
+      if (instance && token_is(&j->l, "(") && image_param_type(kind) &&
+          (!strcmp(name, "getCompressionTypes") ||
+           !strcmp(name, "getCompressionQualityDescriptions"))) {
+        write_word(j, format(j, ".%s", name));
+        arguments(j);
+        kind = "String[]";
+        continue;
+      }
       if (instance && image_stream_type(kind) && !strcmp(name, "readFully") &&
           take(j, "(")) {
         write_word(j, ".readFully(");
@@ -2933,11 +2971,11 @@ static void expression(Java *j, const char *target) {
   const char *from = operation(j, 2);
   if (target && !strcmp(target, "var") &&
       (builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
-       !strcmp(from, "String") || future_type(from) || stream_type(from) ||
-       xml_transform_type(from) || logging_type(from) || naming_type(from) ||
-       midi_type(from) || image_stream_type(from) || serial_type(from) ||
-       locale_type(from) || scan_type(from) || text_format_type(from) ||
-       pipeline_kind(from)) &&
+       swing_type(from) || !strcmp(from, "String") || future_type(from) ||
+       stream_type(from) || xml_transform_type(from) || logging_type(from) ||
+       naming_type(from) || midi_type(from) || image_stream_type(from) ||
+       image_param_type(from) || serial_type(from) || locale_type(from) ||
+       scan_type(from) || text_format_type(from) || pipeline_kind(from)) &&
       j->locals) {
     j->locals->type = from;
   }
@@ -3275,7 +3313,7 @@ static void statement_body(Java *j) {
         owner = format(j, "%s.%s", owner, path.token.text);
         size_t at = path.token.start;
         lex_next(&path);
-        if ((path.token.kind == TOK_NAME &&
+        if (((path.token.kind == TOK_NAME || token_is(&path, "[")) &&
              (sync_type(owner) || function_type(owner) || swing_text_type(owner) ||
               awt_type(owner) || swing_type(owner) || print_set_type(owner) ||
               print_value_type(owner) || data_buffer_type(owner) >= 0 ||
@@ -3283,12 +3321,13 @@ static void statement_body(Java *j) {
               stream_type(owner) || !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
               xml_transform_type(owner) || naming_type(owner) || midi_type(owner) ||
-              image_stream_type(owner) || serial_type(owner) || locale_type(owner) ||
-              scan_type(owner) || text_format_type(owner) || net_type(owner) ||
-              management_type(owner) || xml_stax_type(owner) || xml_sax_type(owner) ||
-              xml_dom_type(owner) || archive_type(NULL, owner) ||
-              xml_library_type(NULL, owner) || tree_type(owner) || bean_type(owner) ||
-              row_type(owner) || sql_error_type(owner))) ||
+              image_stream_type(owner) || image_param_type(owner) ||
+              serial_type(owner) || locale_type(owner) || scan_type(owner) ||
+              text_format_type(owner) || net_type(owner) || management_type(owner) ||
+              xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
+              archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
+              tree_type(owner) || bean_type(owner) || row_type(owner) ||
+              sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -4257,6 +4296,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.image_stream) {
     wrap(&j, 0, image_stream_support, "");
+  }
+  if (j.image_param) {
+    wrap(&j, 0, image_param_support, "");
   }
   if (j.serial_rows) {
     wrap(&j, 0, serial_support, "");
