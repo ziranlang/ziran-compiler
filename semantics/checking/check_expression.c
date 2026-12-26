@@ -6814,6 +6814,12 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       if (ordered && (a->kind == TYPE_SYMBOL || b->kind == TYPE_SYMBOL)) {
         source_diagnostic(n->source, a->kind == TYPE_SYMBOL ? n->start : n->name_start,
                           "TS2469: a symbol cannot be used in an ordered comparison");
+      } else if (ordered && left && right && left->kind != TYPE_ANY &&
+                 right->kind != TYPE_ANY &&
+                 numeric_operand(c, left) != numeric_operand(c, right)) {
+        /* If either side is numeric, each alternative on the other side
+         * must also be a number or bigint. Equality only needs overlap. */
+        incompatible_operands(n);
       } else if (!null_test && left && right &&
                  (!operands_overlap(left, right, equality, NULL) ||
                   (equality && (invalid_typeof_test(n->a, n->b) ||
