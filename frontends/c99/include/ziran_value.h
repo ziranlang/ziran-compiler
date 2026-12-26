@@ -384,6 +384,11 @@ zx_value __zxv_function_lines(zx_value function);
 /* [name, value] of a capture or of a named local in a frame's scope, or
  * undefined. The setters store into a shared capture cell or the local and
  * return 1, or 0 when there is no such cell or local. */
+/* Cell identity is opaque. Joining redirects just the destination capture,
+ * leaving other references to its prior cell unchanged. */
+zx_value __zxv_capture_cell(zx_value function, double index, zx_value identity);
+int __zxv_join_capture(zx_value destination, double index, zx_value source,
+                       double from);
 zx_value __zxv_capture(zx_value function, double index);
 int __zxv_set_capture(zx_value function, double index, zx_value value);
 zx_value __zxv_frame_local(double level, double index, zx_value fiber);
@@ -587,6 +592,8 @@ zx_value __zxv_table_changes(zx_value table);
 #define zxv_frame_at __zxv_frame_at
 #define zxv_function_info __zxv_function_info
 #define zxv_function_lines __zxv_function_lines
+#define zxv_capture_cell(fn, i) __zxv_capture_cell((fn), (i), zxv_boolean(1))
+#define zxv_join_capture __zxv_join_capture
 #define zxv_capture __zxv_capture
 #define zxv_set_capture __zxv_set_capture
 #define zxv_frame_local __zxv_frame_local
