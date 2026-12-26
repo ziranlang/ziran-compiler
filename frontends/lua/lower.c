@@ -660,7 +660,8 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
       for (LuaNode *arg = n->list; arg; arg = arg->next) {
         push(e, &args, expression(e, arg));
       }
-      if ((n->op == LUA_OS_DATE || n->op == LUA_OS_ZONE_DATE) &&
+      if ((n->op == LUA_OS_DATE || n->op == LUA_OS_ZONE_DATE ||
+           n->op == LUA_OS_COMPONENT_DATE) &&
           (!n->list || !n->list->next)) {
         push(e, &args, nil(e));
       }

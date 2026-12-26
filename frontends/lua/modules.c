@@ -583,6 +583,20 @@ static int date_directive(const LuaNode *arg, char directive) {
   return 0;
 }
 
+/* Direct calendar fields have bounded UTF-8 output and need no week-year,
+ * epoch or zone conversion. Keep this set in sync with os_component. */
+static int component_date(const LuaNode *arg) {
+  if (!arg || arg->length > 128) {
+    return 0;
+  }
+  for (size_t i = 0; i + 1 < arg->length; i++) {
+    if (arg->text[i] == '%' && !strchr("aAbhBYmdHMSe%", arg->text[++i])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static int scalar_date(LuaNode *call, int table, ScalarLocal *locals, int *numbers) {
   LuaNode *arg = call->list;
   if (arg && (arg->kind != LUA_STRING || memchr(arg->text, 0, arg->length) ||
@@ -595,7 +609,9 @@ static int scalar_date(LuaNode *call, int table, ScalarLocal *locals, int *numbe
   if (table != (text_is(arg, "*t") || text_is(arg, "!*t"))) {
     return 0;
   }
-  call->op = date_directive(arg, 'Z') ? LUA_OS_ZONE_DATE : LUA_OS_DATE;
+  call->op = !table && component_date(arg) ? LUA_OS_COMPONENT_DATE
+             : date_directive(arg, 'Z')    ? LUA_OS_ZONE_DATE
+                                           : LUA_OS_DATE;
   return 1;
 }
 
@@ -1337,8 +1353,8 @@ static void select_family(LuaModule *lua, size_t k) {
   Scope *scope = lua->families[k]->scope;
   if (k == LUA_FAMILY_OS && lua->scalar_output) {
     static const char *const entries[LUA_OS_COUNT] = {
-        "timestamp", "difference", "scalarTime", "scalarDate",
-        "dateField", "civilTime",  "dateType",   "zoneDate"};
+        "timestamp", "difference", "scalarTime", "scalarDate",   "dateField",
+        "civilTime", "dateType",   "zoneDate",   "componentDate"};
     for (size_t i = 0; i < LUA_OS_COUNT; i++) {
       lua->scalar_os[i] = frontend_find(scope, entries[i], 0);
       if (!lua->scalar_os[i]) {
