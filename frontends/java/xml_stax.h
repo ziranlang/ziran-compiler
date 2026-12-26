@@ -1,5 +1,26 @@
 /* StAX events carry supplied data. DTD and entity names never trigger I/O. */
+static inline const char *xml_stax_io_type(const char *owner) {
+  if (!strcmp(owner, "javax.xml.stream.XMLInputFactory")) {
+    return "$XmlInput";
+  }
+  if (!strcmp(owner, "javax.xml.stream.XMLOutputFactory")) {
+    return "$XmlOutput";
+  }
+  if (!strcmp(owner, "javax.xml.stream.XMLStreamReader") ||
+      !strcmp(owner, "javax.xml.stream.util.StreamReaderDelegate")) {
+    return "$XmlReader";
+  }
+  if (!strcmp(owner, "javax.xml.stream.XMLStreamWriter")) {
+    return "$XmlWriter";
+  }
+  return NULL;
+}
+
 static const char *xml_stax_type(const char *owner) {
+  const char *io = xml_stax_io_type(owner);
+  if (io) {
+    return io;
+  }
   if (!strcmp(owner, "javax.xml.namespace.QName")) {
     return "$StaxName";
   }
@@ -41,6 +62,14 @@ static const char *xml_stax_call(Java *j) {
   const char *owner = "javax.xml.stream.XMLEventFactory";
   const char *method = sdk_call(j, owner, &look);
   if (!method) {
+    owner = "javax.xml.stream.XMLInputFactory";
+    method = sdk_call(j, owner, &look);
+  }
+  if (!method) {
+    owner = "javax.xml.stream.XMLOutputFactory";
+    method = sdk_call(j, owner, &look);
+  }
+  if (!method) {
     owner = "javax.xml.namespace.QName";
     method = sdk_call(j, owner, &look);
     if (!method || strcmp(method, "valueOf")) {
@@ -52,6 +81,9 @@ static const char *xml_stax_call(Java *j) {
   }
   while (j->l.token.start < look.token.start) {
     next(j);
+  }
+  if (xml_stax_io_type(owner)) {
+    j->xml_stax_io = j->redirect = 1;
   }
   j->xml_stax = 1;
   write_word(j, format(j, "%s.%s", xml_stax_type(owner), method));
@@ -205,3 +237,5 @@ static const char xml_stax_support[] =
     "createEndElement(...a:any[]):any{let x=this.event(2);x.name=a.length===2?a[0]:new "
     "$StaxName(a[1],a[2],a[0]);return x;} "
     "} ";
+
+#include "xml_stax_io.h"

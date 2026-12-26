@@ -62,6 +62,7 @@ typedef struct {
   int xml_transform;
   int text_format;
   int xml_stax;
+  int xml_stax_io;
   int xml_sax;
   int xml_dom;
   int swing_text;
@@ -702,6 +703,9 @@ static const char *mapped_type(Java *j, const char *base) {
     return net_type(base);
   }
   if (xml_stax_type(base)) {
+    if (xml_stax_io_type(base)) {
+      j->xml_stax_io = j->redirect = 1;
+    }
     j->xml_stax = 1;
     return xml_stax_type(base);
   }
@@ -1435,6 +1439,9 @@ static const char *sdk_constructor(Java *j) {
   if (xml_stax_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
+    }
+    if (xml_stax_io_type(owner)) {
+      j->xml_stax_io = j->redirect = 1;
     }
     j->xml_stax = 1;
     write_word(j, format(j, "new %s", xml_stax_type(owner)));
@@ -4125,6 +4132,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.text_format) {
     wrap(&j, 0, text_format_support, "");
+  }
+  if (j.xml_stax_io) {
+    wrap(&j, 0, xml_stax_io_support, "");
   }
   if (j.xml_stax) {
     wrap(&j, 0, xml_stax_support, "");
