@@ -109,11 +109,11 @@ int frontend_has_instance_method(Type *t) {
   return 0;
 }
 
-/* The type of a string, number or boolean literal node. */
+/* Bigints retain their exact digits, including beyond the double precision range. */
 Type *frontend_literal(Frontend *f, Node *n, int kind) {
   Type *t = frontend_primitive(f, TYPE_LITERAL);
-  t->element = frontend_primitive(f, kind);
-  if (kind == ZX_STRING) {
+  t->element = kind == TYPE_BIGINT ? frontend_bigint(f) : frontend_primitive(f, kind);
+  if (kind == ZX_STRING || kind == TYPE_BIGINT) {
     t->name = n->text;
   } else if (kind == ZX_BOOLEAN) {
     t->name = n->number ? "true" : "false";
@@ -1142,8 +1142,8 @@ Type *frontend_symbol_member(Frontend *f, Type *object, const char *name) {
                             frontend_primitive(f, ZX_STRING), NULL, NULL);
   }
   if (!strcmp(name, "[Symbol.toStringTag]")) {
-    if (object->kind == TYPE_BIGINT || object->kind == TYPE_SYMBOL ||
-        object->kind == TYPE_PROMISE ||
+    if (object->kind == TYPE_BIGINT || frontend_kind(object) == TYPE_BIGINT ||
+        object->kind == TYPE_SYMBOL || object->kind == TYPE_PROMISE ||
         (object->name &&
          (!strcmp(object->name, "JSON") || !strcmp(object->name, "Math") ||
           !strcmp(object->name, "Atomics")))) {
@@ -3545,7 +3545,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     break;
   }
   case N_TYPE_LITERAL:
-    if (n->flags == TOK_NUMBER) {
+    if (n->flags == TOK_BIGINT) {
+      t = frontend_literal(f, n, TYPE_BIGINT);
+    } else if (n->flags == TOK_NUMBER) {
       t = frontend_literal(f, n, ZX_NUMBER);
     } else {
       t = frontend_primitive(f, TYPE_LITERAL);
@@ -7327,8 +7329,9 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
                (frontend_kind(a) == ZX_STRING || frontend_kind(b) == ZX_STRING)) {
       t = frontend_primitive(f, ZX_STRING);
     } else {
-      t = a->kind == TYPE_BIGINT && b->kind == TYPE_BIGINT
-              ? a
+      t = (a->kind == TYPE_BIGINT || frontend_kind(a) == TYPE_BIGINT) &&
+                  (b->kind == TYPE_BIGINT || frontend_kind(b) == TYPE_BIGINT)
+              ? frontend_bigint(f)
               : frontend_primitive(f, ZX_NUMBER);
     }
     break;

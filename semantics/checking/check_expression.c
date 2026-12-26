@@ -581,6 +581,7 @@ static int check_symbol_conversion(Node *n, Type *a, Type *b) {
 
 static int contains_bigint(Type *t) {
   return t->kind == TYPE_BIGINT ||
+         (t->kind == TYPE_LITERAL && t->element->kind == TYPE_BIGINT) ||
          (t->kind == TYPE_UNION &&
           (contains_bigint(t->element) || contains_bigint(t->result)));
 }
@@ -589,8 +590,7 @@ static int numeric_operand(Check *c, Type *type) {
   if (type->kind == TYPE_UNION) {
     return numeric_operand(c, type->element) && numeric_operand(c, type->result);
   }
-  return type->kind == TYPE_BIGINT ||
-         check_assignable(type, primitive(c, ZX_NUMBER), 0);
+  return contains_bigint(type) || check_assignable(type, primitive(c, ZX_NUMBER), 0);
 }
 
 static int property_key_operand(Type *t) {
@@ -884,9 +884,10 @@ static Type *arithmetic(Check *c, Node *n, Type *a, Type *b) {
     return primitive(c, TYPE_ANY);
   }
   if (contains_bigint(a) || contains_bigint(b)) {
-    if (a->kind == TYPE_BIGINT && b->kind == TYPE_BIGINT &&
+    if (literal_base(c->frontend, a)->kind == TYPE_BIGINT &&
+        literal_base(c->frontend, b)->kind == TYPE_BIGINT &&
         strncmp(n->text, ">>>", 3)) {
-      return a;
+      return frontend_bigint(c->frontend);
     }
     if (a->kind != TYPE_ANY && b->kind != TYPE_ANY) {
       incompatible_operands(n);
@@ -3613,7 +3614,8 @@ static Type *call(Check *c, Node *n, Type *context) {
     if (id == ZX_BUILTIN_BIGINT) {
       int kind = frontend_kind(first);
       if (kind != ZX_NUMBER && kind != ZX_STRING && kind != ZX_BOOLEAN &&
-          first->kind != TYPE_BIGINT && first->kind != TYPE_ANY) {
+          kind != TYPE_BIGINT && first->kind != TYPE_BIGINT &&
+          first->kind != TYPE_ANY) {
         source_error(n->source, n->start, "TS2345: invalid BigInt conversion");
       }
     } else {
@@ -5637,7 +5639,8 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     t = frontend_regexp(c->frontend);
     break;
   case N_BIGINT:
-    t = frontend_bigint(c->frontend);
+    t = frontend_javascript_source(n->source) ? frontend_bigint(c->frontend)
+                                              : literal(c, n, TYPE_BIGINT);
     break;
   case N_NUMBER:
     t = literal(c, n, ZX_NUMBER);
@@ -6982,8 +6985,18 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         source_diagnostic(n->source, at,
                           "TS2736: Unary '+' cannot be applied to a bigint.");
         t = primitive(c, ZX_NUMBER);
+      } else if (operand->kind == N_BIGINT && !strcmp(n->text, "-") &&
+                 value->kind == TYPE_LITERAL) {
+        Node negative = *operand;
+        if (strcmp(operand->text, "0")) {
+          char *digits = source_alloc(&c->frontend->arena, operand->text_length + 2);
+          digits[0] = '-';
+          strcpy(digits + 1, operand->text);
+          negative.text = digits;
+        }
+        t = literal(c, &negative, TYPE_BIGINT);
       } else {
-        t = value;
+        t = literal_base(c->frontend, value);
       }
     } else if (n->a->kind == N_NUMBER && !strcmp(n->text, "-")) {
       Node negative = *n->a;

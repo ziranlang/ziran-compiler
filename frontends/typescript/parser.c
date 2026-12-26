@@ -2178,6 +2178,12 @@ static Node *primary(Parser *p) {
   }
   if (l->token.kind == TOK_STRING || l->token.kind == TOK_BIGINT) {
     n->kind = l->token.kind == TOK_BIGINT ? N_BIGINT : N_STRING;
+    if (n->kind == N_BIGINT && !frontend_javascript_source(l->source)) {
+      /* Match the exact decimal spelling used by bigint literal types. */
+      n->text = parse_property_name(p);
+      n->text_length = strlen(n->text);
+      return n;
+    }
     n->text = l->token.text;
     n->text_length = l->token.text_length;
     lex_next(l);

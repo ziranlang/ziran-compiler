@@ -692,11 +692,18 @@ static Node *type_atom(Parser *p) {
       n = member;
     }
     if (!l->token.line_break_before && token_take(l, "<")) {
+      if (token_take(l, ">")) {
+        source_diagnostic(l->source, n->start,
+                          "TS1099: Type argument list cannot be empty.");
+        return type_suffix(p, n);
+      }
       Node *tail = NULL;
       do {
         parse_append(&n->items, &tail, parse_type(p));
       } while (token_take(l, ","));
-      token_expect(l, ">");
+      if (!split_type_close(l)) {
+        token_expect(l, ">");
+      }
     }
     return type_suffix(p, n);
   }
@@ -1021,7 +1028,24 @@ static Node *type_atom(Parser *p) {
       n = parse_type(p);
       token_expect(l, ")");
     }
+  } else if (l->token.kind == TOK_BIGINT) {
+    n->kind = N_TYPE_LITERAL;
+    n->flags = TOK_BIGINT;
+    n->text = parse_property_name(p);
   } else if (token_take(l, "-")) {
+    if (l->token.kind == TOK_BIGINT) {
+      n->kind = N_TYPE_LITERAL;
+      n->flags = TOK_BIGINT;
+      const char *digits = parse_property_name(p);
+      n->text = digits;
+      if (strcmp(digits, "0")) {
+        char *negative = source_alloc(l->source->arena, strlen(digits) + 2);
+        negative[0] = '-';
+        strcpy(negative + 1, digits);
+        n->text = negative;
+      }
+      return type_suffix(p, n);
+    }
     if (l->token.kind != TOK_NUMBER) {
       source_error(l->source, l->token.start, "TS1110: Type expected.");
     }
