@@ -2831,9 +2831,15 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     }
     /* The unqualified DOM interface and an explicit Ziran UI import share a
      * spelling. Keep JSX.Element and explicit imports on the UI type. */
-    if (!f->exclude_dom && !strcmp(name, "Element") && binding &&
-        binding->scope == f->builtins) {
+    if (!f->exclude_dom && !strcmp(name, "Element") &&
+        (scope == f->library || (binding && binding->scope == f->builtins))) {
       return n->type = frontend_dom_element(f, name);
+    }
+    /* As for Element, an explicit import selects the Ziran UI type. */
+    if (!f->exclude_dom && binding && binding->scope == f->builtins &&
+        (!strcmp(name, "PointerEvent") || !strcmp(name, "WheelEvent") ||
+         !strcmp(name, "ToggleEvent"))) {
+      return n->type = frontend_library_type(f, scope, n);
     }
     if (!s && strchr(name, '.')) {
       s = frontend_jsx_alias(f, name);
@@ -2854,6 +2860,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       if (!f->exclude_dom &&
           (!strcmp(name, "Text") || !strcmp(name, "Comment") ||
            !strcmp(name, "DocumentFragment") || !strcmp(name, "WebSocket") ||
+           !strcmp(name, "DataTransfer") || !strcmp(name, "EventTarget") ||
+           !strcmp(name, "FormData") || !strcmp(name, "Window") ||
+           !strcmp(name, "TouchList") || !strcmp(name, "StaticRange") ||
            !strcmp(name, "URLSearchParams"))) {
         t = frontend_primitive(f, TYPE_ANY);
         t->name = "WebIDL";
@@ -5291,6 +5300,19 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "EventSource",
                                              "WebSocket",
                                              "Event",
+                                             "AnimationEvent",
+                                             "ClipboardEvent",
+                                             "CompositionEvent",
+                                             "ErrorEvent",
+                                             "FocusEvent",
+                                             "FormDataEvent",
+                                             "InputEvent",
+                                             "ProgressEvent",
+                                             "SecurityPolicyViolationEvent",
+                                             "TouchEvent",
+                                             "TransitionEvent",
+                                             "UIEvent",
+                                             "WheelEvent",
                                              "KeyboardEvent",
                                              "PointerEvent",
                                              "MouseEvent",
@@ -6865,6 +6887,15 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         fn->constructor = fn->arity = fn->rest = 1;
         fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
         fn->parameters[0] = fn->result = t;
+        size_t length = strlen(s->name);
+        if (!f->exclude_dom && length >= 5 && !strcmp(s->name + length - 5, "Event")) {
+          Node usage = {.text = s->name, .source = n->source, .start = n->start};
+          Type *event = frontend_library_type(f, scope, &usage);
+          if (event) {
+            fn->result = event;
+            property(f, fn, "prototype", event, 0);
+          }
+        }
         if (!strcmp(s->name, "URL")) {
           Type *parse = library_function(
               f, frontend_union(f, t, frontend_primitive(f, ZX_NULL)), 2, t, t, NULL);
