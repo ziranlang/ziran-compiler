@@ -1906,7 +1906,8 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
        dependency == &m->javascript_object_statics);
   int explicit_json =
       dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c"));
-  int explicit_regexp = dependency == &m->javascript_regexp && ends(path, ".c");
+  int explicit_regexp =
+      dependency == &m->javascript_regexp && (ends(path, ".c") || ends(path, ".java"));
   if (*dependency ||
       !(template_object || explicit_json || explicit_regexp || ends(path, ".ts") ||
         ends(path, ".tsx") || ends(path, ".js") || ends(path, ".mjs") ||
