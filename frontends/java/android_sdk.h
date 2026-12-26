@@ -15,7 +15,12 @@ typedef struct {
 #include "jdk_types.h"
 
 static const SdkType *sdk_type_info(const char *name) {
-  int android = !strncmp(name, "android.", 8) || !strncmp(name, "dalvik.", 7) ||
+  /* The Android enum profile also determines class modifiers. Some enums
+   * have constant-specific subclasses on the JDK but are final on Android. */
+  const char *profile = getenv("ZIRAN_JAVA_ENUM_SDK");
+  int android = (profile && !strcmp(profile, "android-37.0") &&
+                 !strncmp(name, "java.", 5) && sdk_enum(name)) ||
+                !strncmp(name, "android.", 8) || !strncmp(name, "dalvik.", 7) ||
                 !strncmp(name, "org.apache.", 11) || !strncmp(name, "org.json.", 9) ||
                 !strncmp(name, "org.xmlpull.", 12) ||
                 !strncmp(name, "javax.microedition.", 19);
