@@ -56,8 +56,9 @@ typedef struct {
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
   int arrays, buffers, sequences, maps, vectors, geometry, calendar, swing, atomics,
-      printing, samples, data_buffers, amounts, events, builders, class_objects,
-      redirect, throwables, exception_types, services, finalization, in_main, weak_refs;
+      printing, rasters, samples, data_buffers, amounts, events, builders,
+      class_objects, redirect, throwables, exception_types, services, finalization,
+      in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -583,6 +584,7 @@ static int print_set_type(const char *owner);
 
 #include "data_buffers.h"
 #include "samples.h"
+#include "rasters.h"
 
 static int builder_type(Java *j, const char *name) {
   if (!strncmp(name, "java.lang.", 10)) {
@@ -594,6 +596,10 @@ static int builder_type(Java *j, const char *name) {
 }
 
 static const char *mapped_type(Java *j, const char *base) {
+  if (raster_type(base)) {
+    enable_rasters(j);
+    return "$Raster";
+  }
   if (sample_type(base)) {
     enable_samples(j);
     return "$Samples";
@@ -1219,6 +1225,24 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type && (token_is(&j->l, "java") || token_is(&j->l, "Raster"))) {
+    Lexer look;
+    const char *name = sdk_call(j, "java.awt.image.Raster", &look);
+    if (name &&
+        (!strcmp(name, "createRaster") || !strcmp(name, "createWritableRaster") ||
+         !strcmp(name, "createBandedRaster") ||
+         !strcmp(name, "createInterleavedRaster") ||
+         !strcmp(name, "createPackedRaster"))) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      enable_rasters(j);
+      write_word(j, "$raster");
+      argument_list(j, format(j, "'%s'", name));
+      sdk_type = !strcmp(name, "createRaster") ? "java.awt.image.Raster"
+                                               : "java.awt.image.WritableRaster";
+    }
+  }
   if (!sdk_type && (token_is(&j->l, "java") || token_is(&j->l, "DataBuffer"))) {
     Lexer look;
     const char *method = sdk_call(j, "java.awt.image.DataBuffer", &look);
@@ -2356,7 +2380,8 @@ static void statement_body(Java *j) {
         lex_next(&path);
         if ((path.token.kind == TOK_NAME &&
              (swing_type(owner) || print_set_type(owner) ||
-              data_buffer_type(owner) >= 0 || sample_type(owner))) ||
+              data_buffer_type(owner) >= 0 || sample_type(owner) ||
+              raster_type(owner))) ||
             (token_is(&path, "<") && collection_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
@@ -3312,6 +3337,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.swing) {
     wrap(&j, 0, swing_support, "");
+  }
+  if (j.rasters) {
+    wrap(&j, 0, raster_support, "");
   }
   if (j.samples) {
     wrap(&j, 0, sample_support, "");
