@@ -23,6 +23,28 @@ static const char *sdk_call(Java *j, const char *owner, Lexer *look);
 
 static const char *border_factory(Java *j) {
   Lexer look;
+  const char *owner_key[] = {"java.awt.Cursor", "javax.swing.KeyStroke",
+                             "java.awt.AWTKeyStroke"};
+  for (int i = 0; i < 3; i++) {
+    const char *key_method = sdk_call(j, owner_key[i], &look);
+    if (!key_method) {
+      continue;
+    }
+    if (i == 0 ? strcmp(key_method, "getDefaultCursor") &&
+                     strcmp(key_method, "getPredefinedCursor")
+               : strcmp(key_method, i == 1 ? "getKeyStroke" : "getAWTKeyStroke") &&
+                     strcmp(key_method, i == 1 ? "getKeyStrokeForEvent"
+                                               : "getAWTKeyStrokeForEvent")) {
+      continue;
+    }
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->swing = 1;
+    write_word(j, i == 0 ? "$cursor" : "$stroke");
+    argument_list(j, i == 0 ? NULL : i == 1 ? "false" : "true");
+    return owner_key[i];
+  }
   const char *method = sdk_call(j, "javax.swing.BorderFactory", &look);
   if (!method || strncmp(method, "create", 6)) {
     return NULL;
@@ -64,7 +86,19 @@ static const char *edit_type(const char *owner) {
   return NULL;
 }
 
-static const char *swing_table_type(const char *owner) {
+static const char *swing_value_type(const char *owner) {
+  if (!strcmp(owner, "java.awt.Cursor")) {
+    return "$Cursor";
+  }
+  if (!strcmp(owner, "javax.swing.KeyStroke") ||
+      !strcmp(owner, "java.awt.AWTKeyStroke")) {
+    return "$Stroke";
+  }
+  if (!strcmp(owner, "javax.swing.InputMap") ||
+      !strcmp(owner, "javax.swing.ComponentInputMap") ||
+      !strcmp(owner, "javax.swing.ActionMap")) {
+    return "$KeyMap";
+  }
   if (!strcmp(owner, "javax.swing.event.TableModelEvent") ||
       !strcmp(owner, "javax.swing.event.TableColumnModelEvent")) {
     return "$TableChange";
@@ -76,7 +110,7 @@ static const char *swing_table_type(const char *owner) {
 }
 
 static int swing_type(const char *owner) {
-  if (swing_table_type(owner)) {
+  if (swing_value_type(owner)) {
     return 2;
   }
   if (edit_type(owner)) {
@@ -166,8 +200,8 @@ static int swing_type(const char *owner) {
 }
 
 static const char *swing_storage(const char *owner) {
-  if (swing_table_type(owner)) {
-    return swing_table_type(owner);
+  if (swing_value_type(owner)) {
+    return swing_value_type(owner);
   }
   if (edit_type(owner)) {
     return edit_type(owner);
@@ -271,7 +305,7 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
   write_word(j, format(j, "new %s", storage));
   if (!strcmp(storage, "$Edit")) {
     argument_list(j, format(j, "'%s'", owner + 17));
-  } else if (edit_type(owner)) {
+  } else if (edit_type(owner) || swing_value_type(owner)) {
     arguments(j);
   } else if (border_type(owner)) {
     argument_list(j, format(j, "'%s'", owner + 19));
@@ -294,6 +328,7 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
 }
 
 static const char swing_support[] =
+#include "component_keys.h"
     "class $EditEvent {source:any;edit:any;constructor(s:any,e:any){if(s===null)throw "
     "new "
     "Error('IllegalArgumentException');this.source=s;this.edit=e;}getSource(){return "
@@ -1007,7 +1042,7 @@ static const char swing_support[] =
     "getInsets(out:any=null):any{if(this.border!==null)return "
     "this.border.getBorderInsets(this,out);if(out===null)out=new "
     "$Insets(0,0,0,0);out.set(0,0,0,0);return out;} "
-    "insets(){return this.getInsets();} "
+    "insets(){return new $Insets(0,0,0,0);} "
     "computeVisibleRect(r:any):void{const "
     "p=this.parent;if(p===null){r.reshape(0,0,this.width,this.height);return;}p."
     "computeVisibleRect(r);const x=r.x-this.x;const y=r.y-this.y;const "
@@ -1119,7 +1154,8 @@ static const char swing_support[] =
     "getComponents():any[]{return this.children.slice();} "
     "getComponentCount():number{return "
     "this.children.length;}countComponents():number{return this.children.length;} "
-    "getComponent(i:number=-1):any{if(i===-1&&(this.kind==='JMenu'||this.kind==='"
+    "getComponent(i:number=-1):any{if(i===-1&&this.kind==='JToolTip')return "
+    "this.tipTarget;if(i===-1&&(this.kind==='JMenu'||this.kind==='"
     "JPopupMenu'||this.kind==='JMenuBar'))return "
     "this;if(i<0||i>=this.children.length)throw new "
     "Error('ArrayIndexOutOfBoundsException');return this.children[i];} "
@@ -1253,7 +1289,10 @@ static const char swing_support[] =
     "else this.selection=m;} "
     "getMaximumRowCount(){return "
     "this.maxRows;}setMaximumRowCount(v:number){this.maxRows=v;} "
-    "getPrototypeDisplayValue(){return "
+    "getPrototypeCellValue():any{return "
+    "this.prototypeValue;}setPrototypeCellValue(v:any):void{const "
+    "old=this.prototypeValue;this.prototypeValue=v;this.firePropertyChange('"
+    "prototypeCellValue',old,v);}getPrototypeDisplayValue(){return "
     "this.prototypeValue;}setPrototypeDisplayValue(v:any){this.prototypeValue=v;} "
     "getItemAt(i:number):any{return "
     "this.model.getElementAt(i);}addItem(v:any){this.model.addElement(v);}insertItemAt("
@@ -1402,7 +1441,9 @@ static const char swing_support[] =
     "JSplitPane'){if(a.length>1&&typeof "
     "a[1]==='boolean')this.ContinuousLayout=a[1];if(a.length>=3){this.setLeftComponent("
     "a[a.length-2]);this.setRightComponent(a[a.length-1]);}}} "
-    "else if(k==='JPanel'){if(a.length)this.DoubleBuffered=a[0];} "
+    "else if(k==='JPanel'){if(a.length&&typeof a[0]!=='boolean')this.manager=a[0];else "
+    "this.manager=new $Layout('FlowLayout');if(a.length&&typeof "
+    "a[a.length-1]==='boolean')this.DoubleBuffered=a[a.length-1];} "
     "else if(k==='JPopupMenu'){this.text=a.length?a[0]:null;} "
     "else{if(a.length)this.text=a[0];if(k==='JLabel'&&a.length>1)this."
     "HorizontalAlignment=a[1];else "
@@ -1643,7 +1684,7 @@ static const char swing_support[] =
     "getTipText():any{return this.TipText;}setTipText(v:any):void{this.TipText=v;} "
     "getToggleClickCount():any{return "
     "this.ToggleClickCount;}setToggleClickCount(v:any):void{this.ToggleClickCount=v;} "
-    "getToolTipText():any{return "
+    "getToolTipText(e:any=null):any{return "
     "this.ToolTipText;}setToolTipText(v:any):void{const "
     "old=this.ToolTipText;this.ToolTipText=v;this.firePropertyChange('ToolTipText',old,"
     "v);} "
@@ -1685,7 +1726,9 @@ static const char swing_support[] =
     "isEditable():any{return this.Editable;}setEditable(v:any):void{this.Editable=v;} "
     "isFloatable():any{return "
     "this.Floatable;}setFloatable(v:any):void{this.Floatable=v;} "
-    "isFocusCycleRoot():any{return "
+    "isFocusCycleRoot(...a:any[]):any{if(a.length)return "
+    "(this.FocusCycleRoot&&a[0]===this)||this.getFocusCycleRootAncestor()===a[0];"
+    "return "
     "this.FocusCycleRoot;}setFocusCycleRoot(v:any):void{this.FocusCycleRoot=v;} "
     "isFocusPainted():any{return "
     "this.FocusPainted;}setFocusPainted(v:any):void{this.FocusPainted=v;} "
