@@ -3750,9 +3750,10 @@ static Node *variables(Parser *p, int terminator) {
       source_diagnostic(b->source, b->start,
                         "TS1182: a destructuring declaration must have an initializer");
     }
-    if (!frontend_javascript_source(l->source) && !p->ambient && !n->text &&
-        (n->flags & F_CONST) && !b->b && b->a->kind == N_NAME &&
-        (terminator || (!token_is(l, "of") && !token_is(l, "in")))) {
+    /* A for head needs its entire declaration list before we can tell
+     * whether the iterator supplies the initializer. */
+    if (terminator && !frontend_javascript_source(l->source) && !p->ambient &&
+        !n->text && (n->flags & F_CONST) && !b->b && b->a->kind == N_NAME) {
       source_diagnostic(b->source, b->start,
                         "TS1155: 'const' declarations must be initialized.");
     }

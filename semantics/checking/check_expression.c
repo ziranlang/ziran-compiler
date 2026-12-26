@@ -7124,6 +7124,52 @@ static void remember_iteration(Check *c, Node *target) {
 
 static void check_redeclaration(Check *, Node *, Type *, Type *);
 
+/* The type of a for-of variable depends on the return types of the
+ * iterable's iterator method and the resulting iterator's next method.
+ * A reference from either inferred return expression closes that cycle. */
+static int iteration_return_reads(Node *n, Symbol *binding, int returning) {
+  if (!n || n->kind == N_FUNCTION) {
+    return 0;
+  }
+  if (returning && n->kind == N_NAME && n->symbol == binding) {
+    return 1;
+  }
+  returning |= n->kind == N_RETURN;
+  for (Node *item = n->items; item; item = item->next) {
+    if (iteration_return_reads(item, binding, returning)) {
+      return 1;
+    }
+  }
+  return iteration_return_reads(n->a, binding, returning) ||
+         iteration_return_reads(n->b, binding, returning) ||
+         iteration_return_reads(n->c, binding, returning) ||
+         iteration_return_reads(n->d, binding, returning);
+}
+
+static void check_iteration_cycle(Type *object, const char *name, Symbol *binding) {
+  for (Symbol *p = object ? object->properties : NULL; p; p = p->next) {
+    if (strcmp(p->name, name)) {
+      continue;
+    }
+    Node *decl = p->declaration;
+    Node *fn = decl && decl->kind == N_PROPERTY ? decl->b : NULL;
+    if (fn && fn->kind == N_FUNCTION && !fn->annotation && !fn->c &&
+        iteration_return_reads(fn->a, binding, 0)) {
+      source_diagnostic(decl->source, decl->name_start ? decl->name_start : decl->start,
+                        "TS7023: '%s' implicitly has return type 'any' because it is "
+                        "referenced in one of its return expressions.",
+                        name);
+      Node *target = binding->declaration;
+      source_diagnostic(
+          target->source, target->start,
+          "TS7022: '%s' implicitly has type 'any' because its initializer "
+          "references it.",
+          binding->name);
+    }
+    return;
+  }
+}
+
 void check_iteration(Check *c, Node *n) {
   if (!n->a->items) {
     if (n->kind == N_FOR_OF && n->c) {
@@ -7164,6 +7210,14 @@ void check_iteration(Check *c, Node *n) {
   Type *source = check_expression(c, n->b, NULL);
   if (pending) {
     pending->checking = 0;
+  }
+  if (pending && n->kind == N_FOR_OF && (n->a->flags & F_VAR) &&
+      !(n->flags & F_ASYNC) && !frontend_javascript_source(n->source)) {
+    Type *method = check_property(c->frontend, source, "[Symbol.iterator]");
+    if (method && method->kind == ZX_FUNCTION) {
+      check_iteration_cycle(source, "[Symbol.iterator]", pending);
+      check_iteration_cycle(method->result, "next", pending);
+    }
   }
   int kind = frontend_kind(source);
   Type *value = primitive(c, ZX_STRING);
