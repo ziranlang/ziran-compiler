@@ -114,6 +114,7 @@ int check_same_class(Node *, Node *);
 int check_receiver_value(Node *);
 int check_derives_from(Node *, Node *);
 int check_assignable(Type *, Type *, unsigned);
+int check_numeric_index(Type *);
 int check_covers(Type *part, Type *);
 int check_implementation(Type *, Type *);
 Type *check_without(Frontend *, Type *, int);

@@ -407,6 +407,13 @@ static void require_initializer(Check *c, Node *at, Node *expr, Type *value,
   if (at->kind == N_CAST && at->name_start && !strcmp(at->text, "satisfies")) {
     Node keyword = *at;
     keyword.start = at->name_start;
+    if (value->kind == ZX_ARRAY && target->kind == ZX_ARRAY &&
+        frontend_readonly_array(value) && !frontend_readonly_array(target)) {
+      source_diagnostic(
+          at->source, keyword.start,
+          "TS4104: A readonly array cannot be assigned to a mutable array.");
+      return;
+    }
     if (!check_assignable(value, target, 0) &&
         !check_missing_properties(&keyword, value, target)) {
       source_diagnostic(at->source, keyword.start,
@@ -5756,7 +5763,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                           spread_context
                       ? source_node(n->source, N_TYPE_TUPLE, n->start)
                       : NULL;
-    if (tuple && c->const_context) {
+    if (tuple && c->const_context &&
+        (!expected || expected->kind != ZX_ARRAY ||
+         frontend_readonly_array(expected))) {
       tuple->flags |= F_READONLY;
     }
     Node **tail = tuple ? &tuple->items : NULL;
@@ -5830,7 +5839,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
          * position for length checking without cascading to the whole tuple. */
         invalid_position |= invalid && !rest;
         (*tail)->type = invalid && invalid_position ? target
-                        : target && target->kind == TYPE_UNKNOWN
+                        : !c->const_context && target && target->kind == TYPE_UNKNOWN
                             ? frontend_widen(c->frontend, value)
                             : value;
         tail = &(*tail)->next;
@@ -6241,6 +6250,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         }
       }
       if (index->kind != N_NUMBER && !numeric_loop_key(index) &&
+          !check_numeric_index(key) &&
           !check_assignable(frontend_widen(c->frontend, key), primitive(c, ZX_NUMBER),
                             0)) {
         if (!frontend_property_key(key)) {
@@ -6414,6 +6424,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       if (c->yielded && n->a->kind == N_ARRAY) {
         context = NULL;
       }
+    } else if (assertion && n->a->kind == N_ARRAY && expected &&
+               expected->kind == ZX_ARRAY) {
+      context = expected;
     } else if (strcmp(n->text, "satisfies")) {
       context = (n->flags & F_ASSERTS) && n->a->kind == N_FUNCTION
                     ? parameter_context(c, target)

@@ -574,10 +574,15 @@ static void class_field_reads(Node *expr, Node *members, Node *owner, Node *init
         if (!field->text || strcmp(field->text, key)) {
           continue;
         }
-        if (expr->kind == N_GET && !(field->flags & (F_METHOD_NAME | F_OPTIONAL)) &&
-            !field->c && !field->d &&
+        /* Instance getters and setters are available on the prototype.
+         * Static accessors and auto-accessor storage follow field order. */
+        int installed = (field->flags & F_METHOD_NAME) && !(owner && field->c);
+        if (expr->kind == N_GET && !installed && !(field->flags & F_OPTIONAL) &&
+            !field->d &&
             (field == initializer || field->start > expr->start ||
-             (field->flags & F_PARAMETER_PROPERTY))) {
+             (field->flags & F_PARAMETER_PROPERTY) ||
+             (!owner && !field->b && field->annotation &&
+              field->annotation->kind == N_TYPE_INITIALIZER))) {
           source_diagnostic(
               expr->source, expr->name_start ? expr->name_start : expr->start,
               "TS2729: Property '%s' is used before its initialization.", expr->text);

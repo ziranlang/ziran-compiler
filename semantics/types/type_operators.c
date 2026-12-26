@@ -207,6 +207,23 @@ int frontend_key_subset(Type *source, Type *target) {
   return key_subset(source, target, 0);
 }
 
+/* A template is a numeric index only when the number placeholder
+ * occupies the whole key. Each member of a union must qualify. */
+int check_numeric_index(Type *key) {
+  if (key->kind == TYPE_UNION) {
+    return check_numeric_index(key->element) && check_numeric_index(key->result);
+  }
+  if (key->kind == TYPE_LITERAL) {
+    return key->element->kind == ZX_NUMBER;
+  }
+  if (key->kind != ZX_STRING || !key->syntax || key->syntax->kind != N_TYPE_TEMPLATE) {
+    return key->kind == ZX_NUMBER;
+  }
+  Node *span = key->syntax->items;
+  return span && !span->text_length && span->type && span->type->kind == ZX_NUMBER &&
+         span->next && !span->next->text_length && !span->next->next;
+}
+
 Type *frontend_indexed(Frontend *f, Type *object, Type *key) {
   if (object->kind == TYPE_NEVER) {
     return object;
@@ -313,7 +330,7 @@ Type *frontend_indexed(Frontend *f, Type *object, Type *key) {
       !strcmp(key->name, "length")) {
     return check_property(f, object, "length");
   }
-  if (object->kind == ZX_ARRAY && kind == ZX_NUMBER) {
+  if (object->kind == ZX_ARRAY && check_numeric_index(key)) {
     if (object->syntax && object->syntax->kind == N_TYPE_TUPLE) {
       return key->kind == TYPE_LITERAL ? object->result : object->element;
     }
