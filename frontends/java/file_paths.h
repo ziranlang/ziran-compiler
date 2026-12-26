@@ -1,8 +1,8 @@
 /* Unix lexical paths. Path operations do not access the host file system. */
 "function $cleanPath(text:string):string{let s='';for(let i=0;i<text.length;i++){const "
-"c=text.charAt(i);if(c==='\\u0000')throw new "
-"Error('InvalidPathException');if(c!=='/'||!s.endsWith('/'))s+=c;}return "
-"s.length>1&&s.endsWith('/')?s.substring(0,s.length-1):s;} "
+    "c=text.charAt(i);if(c==='\\u0000')throw new "
+    "Error('InvalidPathException');if(c!=='/'||!s.endsWith('/'))s+=c;}return "
+    "s.length>1&&s.endsWith('/')?s.substring(0,s.length-1):s;} "
     "function "
     "$fileURIPath(u:$JavaURI):string{if(u.getScheme()===null||u.getScheme()."
     "toLowerCase()!=='file'||u.isOpaque()||u.getAuthority()!==null||u.getQuery()!=="
