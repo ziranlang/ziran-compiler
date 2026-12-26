@@ -155,7 +155,21 @@ static const char *descriptor_class(Java *j, const char *kind) {
     return "c:string;t:string;d:string;constructor(c:string,t:string,d:string){this.c="
            "c;this.t=t;this.d=d;}getClassName():string{return "
            "this.c;}getTypeName():string{return this.t;}getDescription():string{return "
-           "this.d;}isArray():boolean{return this.c.startsWith('[');}";
+           "this.d;}isArray():boolean{return this.c.startsWith('[');}"
+           "equals(v:any):boolean{return this===v;}readResolve():any{return this;}"
+           "hashCode():number{let h=0;for(let "
+           "i=0;i<this.c.length;i++)h=(31*h+this.c.charCodeAt(i))|0;return h;}"
+           "toString():string{return "
+           "'javax.management.openmbean.SimpleType(name='+this.c+')';}"
+           "isValue(v:any):boolean{if(v===null)return "
+           "false;if(this.c==='java.lang.String')return typeof "
+           "v==='string';if(this.c==='java.lang.Boolean')return typeof "
+           "v==='boolean';if(this.c==='java.lang.Character')return typeof "
+           "v==='string'&&v.length===1;if(this.c==='java.lang.Void')return "
+           "false;if(this.c==='javax.management.ObjectName')return typeof "
+           "v==='object'&&typeof "
+           "v.getCanonicalName==='function';if(this.c==='java.util.Date')return v "
+           "&&typeof v.getTime==='function';return typeof v==='number';}";
   }
   if (!strcmp(kind, "QName")) {
     return "u:string;l:string;p:string;constructor(u:string,l:string,p:string){this.u="
