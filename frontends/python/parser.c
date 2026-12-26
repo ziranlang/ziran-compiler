@@ -2531,9 +2531,6 @@ static int type_method(Python *p, Tree *n) {
       return 1;
     }
   }
-  if (!strcmp(type, "frozenset")) {
-    type = "set";
-  }
   char names[96];
   const char *types = method_receivers(p, name);
   snprintf(names, sizeof names, " %s ", types ? types : "");
@@ -2955,6 +2952,8 @@ static const char *method_receivers(Python *p, const char *name) {
     const char *type, *names;
   } builtins[] = {{"list", PY_LIST_METHODS},
                   {"tuple", PY_TUPLE_METHODS},
+                  {"range", PY_RANGE_METHODS},
+                  {"frozenset", PY_FROZENSET_METHODS},
                   {"dict", PY_DICT_METHODS},
                   {"set", PY_SET_METHODS},
                   {"str", PY_STR_METHODS},

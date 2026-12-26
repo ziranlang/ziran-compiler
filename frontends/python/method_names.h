@@ -6,14 +6,17 @@
 #define PY_LIST_METHODS                                                                \
   " append clear copy count extend index insert pop remove reverse sort "
 #define PY_TUPLE_METHODS " count index "
+#define PY_RANGE_METHODS " count index "
 #define PY_DICT_METHODS                                                                \
   " __repr__ __ior__ __ror__ __or__ __eq__ __len__ __reversed__ __iter__ "             \
   "__contains__ __delitem__ __setitem__ __getitem__ clear copy pop get popitem "       \
   "fromkeys items keys setdefault update values "
+#define PY_FROZENSET_METHODS                                                           \
+  " copy difference intersection isdisjoint issubset issuperset symmetric_difference " \
+  "union "
 #define PY_SET_METHODS                                                                 \
-  " add clear copy difference difference_update discard intersection "                 \
-  "intersection_update isdisjoint issubset issuperset pop remove "                     \
-  "symmetric_difference symmetric_difference_update union update "
+  PY_FROZENSET_METHODS "add clear difference_update discard intersection_update pop "  \
+                       "remove symmetric_difference_update update "
 #define PY_STR_METHODS                                                                 \
   " join splitlines encode islower isupper lower upper format "                        \
   "format_map " PY_SHARED_METHODS PY_UNICODE_METHODS

@@ -1136,7 +1136,7 @@ static const struct {
      "  const offset = BigInt(value) - BigInt(start), stride = BigInt(step);\n"
      "  const position = offset / stride;\n"
      "  return offset % stride !== 0n || position < 0n || position >= count ? -1 : "
-     "Number(position);\n"
+     "position <= 9007199254740991n ? Number(position) : position;\n"
      "}\n"
      "function $range(...args) {\n"
      "  const last = args[args.length - 1];\n"

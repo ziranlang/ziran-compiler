@@ -184,6 +184,8 @@ static const char missing_method_source[] =
 
 static const char builtin_kind_source[] =
     "function $builtinKind(x) {\n"
+    "  if (x?.$isRange) return 'range';\n"
+    "  if (x?.$type && x.$type === $weak($frozenset)) return 'frozenset';\n"
     "  if (x?.$type) return x.$buffer ? (x.$view ? 'memoryview' : 'bytearray') :\n"
     "    $isFloat(x) ? 'float' : undefined;\n"
     "  if (Array.isArray(x)) return x.$tuple ? 'tuple' : 'list';\n"
@@ -201,6 +203,8 @@ static const char builtin_method_source[] =
     "  return kind !== undefined && ({\n"
     "    list: '" PY_LIST_METHODS "',\n"
     "    tuple: '" PY_TUPLE_METHODS "',\n"
+    "    range: '" PY_RANGE_METHODS "',\n"
+    "    frozenset: '" PY_FROZENSET_METHODS "',\n"
     "    dict: '" PY_DICT_METHODS "',\n"
     "    set: '" PY_SET_METHODS "',\n"
     "    str: '" PY_STR_METHODS "',\n"
