@@ -49,6 +49,17 @@ static const char *calendar_call(Java *j) {
     Lexer look;
     const char *owner = format(j, "java.time.%s", types[i]);
     const char *name = sdk_member(j, owner, &look);
+    if (name && i >= 4 &&
+        (!strcmp(name, "MIN") || !strcmp(name, "MAX") ||
+         (i == 4 && (!strcmp(name, "NOON") || !strcmp(name, "MIDNIGHT"))) ||
+         (i == 8 && !strcmp(name, "UTC")))) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      j->calendar = 1;
+      write_word(j, format(j, "$calendarLimit('%s','%s')", types[i], name));
+      return owner;
+    }
     if (name && i == 3 &&
         (!strcmp(name, "MIN") || !strcmp(name, "MAX") || !strcmp(name, "EPOCH"))) {
       while (j->l.token.start < look.token.start) {
@@ -70,15 +81,13 @@ static const char *calendar_call(Java *j) {
       arguments(j);
       return "boolean";
     }
-    if (name && !strcmp(types[i], "ZoneOffset") && strcmp(name, "ofHours") &&
-        strcmp(name, "ofHoursMinutes")) {
-      continue;
-    }
-    if (!name || ((i > 3 || strcmp(name, "parse")) && strcmp(name, "of") &&
-                  strcmp(name, "from") && strcmp(name, "ofEpochDay") &&
-                  strcmp(name, "ofNanoOfDay") && strcmp(name, "ofSecondOfDay") &&
-                  strcmp(name, "ofYearDay") && strcmp(name, "ofHours") &&
-                  strcmp(name, "ofHoursMinutes"))) {
+    if (!name ||
+        (strcmp(name, "parse") && strcmp(name, "ofTotalSeconds") &&
+         strcmp(name, "ofEpochSecond") && strcmp(name, "ofHoursMinutesSeconds") &&
+         strcmp(name, "of") && strcmp(name, "from") && strcmp(name, "ofEpochDay") &&
+         strcmp(name, "ofNanoOfDay") && strcmp(name, "ofSecondOfDay") &&
+         strcmp(name, "ofYearDay") && strcmp(name, "ofHours") &&
+         strcmp(name, "ofHoursMinutes"))) {
       continue;
     }
     while (j->l.token.start < look.token.start) {
@@ -123,8 +132,13 @@ static const char calendar_support[] =
     "toEpochDay():number{return "
     "$epoch(this.y,this.m,this.d);}toSecondOfDay():number{return "
     "this.s;}toNanoOfDay():number{return this.s*1000000000+this.n;} "
-    "toEpochSecond():number{return "
-    "this.toEpochDay()*86400+this.s-this.z;}getTotalSeconds():number{return this.z;} "
+    "toEpochSecond(other?:$Calendar,zone?:$Calendar):number{ "
+    "let "
+    "date=other!==undefined&&(this.k==='LocalTime'||this.k==='OffsetTime')?other:this; "
+    "let clock=this.k==='LocalDate'&&other!==undefined?other:this; "
+    "return date.toEpochDay()*86400+clock.s-(zone===undefined?this.z:zone.z);} "
+    "getTotalSeconds():number{return this.z;} "
+    "getId():string{return this.toString();}normalized():$Calendar{return this;} "
     "asType(k:string):$Calendar {const clock=k==='LocalTime'||k==='OffsetTime';const "
     "date=k==='LocalDate'||k==='Year'||k==='YearMonth'||k==='MonthDay';return new "
     "$Calendar(k,clock||k==='MonthDay'?2000:this.y,clock||k==='Year'?1:this.m,clock||k="
@@ -160,9 +174,13 @@ static const char calendar_support[] =
     "getChronology():$IsoChronology{return $isoChronology;} "
     "hashCode():number{if(this.k==='Year')return this.y;if(this.k==='MonthDay')return "
     "(this.m<<6)+this.d; "
-    "if(this.k==='YearMonth')return this.y^(this.m<<27);return "
-    "(this.y&-2048)^((this.y<<11)+(this.m<<6)+this.d);} "
-
+    "if(this.k==='YearMonth')return this.y^(this.m<<27); "
+    "if(this.k==='ZoneOffset')return this.z; "
+    "let day=(this.y&-2048)^((this.y<<11)+(this.m<<6)+this.d); "
+    "if(this.k==='LocalDate')return day; "
+    "let nano=this.toNanoOfDay(),clock=nano^Math.floor(nano/4294967296); "
+    "if(this.k==='LocalTime'||this.k==='OffsetTime')return clock^this.z; "
+    "return day^clock^this.z;} "
     "atDay(d:number):$Calendar{return this.k==='Year'?$yearDay(this.y,d):new "
     "$Calendar('LocalDate',this.y,this.m,d,0,0,0);} "
     "isValidYear(y:number):boolean{return this.d<=$monthLength(y,this.m);} "
@@ -279,7 +297,9 @@ static const char calendar_support[] =
     "Error('UnsupportedTemporalTypeException');} "
     "minus(v:any,u?:any):$Calendar{return "
     "u===undefined?v.subtractFrom(this):this.plus(-v,u);} "
-    "with(f:any,v?:number):$Calendar{if(v===undefined)return f.adjustInto(this);const "
+    "with(f:any,v?:number):$Calendar{if(this.k==='MonthDay'&&v===undefined&&typeof "
+    "f.ordinal==='function')return "
+    "this.withMonth(f.ordinal()+1);if(v===undefined)return f.adjustInto(this);const "
     "cur=this.getLong(f),n=f.name();if(cur===v)return this; "
     "if(n==='YEAR')return this.withYear(v);if(n==='MONTH_OF_YEAR'){if(v<1||v>12)throw "
     "new Error('DateTimeException');return "
@@ -332,7 +352,8 @@ static const char calendar_support[] =
     "compareInstant(b:$Calendar):number{const "
     "diff=this.toEpochSecond()-b.toEpochSecond();return "
     "diff<0?-1:diff>0?1:this.n<b.n?-1:this.n>b.n?1:0;} "
-    "compareTo(b:$Calendar):number{if(this.k==='OffsetTime'||this.k==='OffsetDateTime')"
+    "compareTo(b:$Calendar):number{if(this.k==='ZoneOffset')return "
+    "b.z-this.z;if(this.k==='OffsetTime'||this.k==='OffsetDateTime')"
     "{const order=this.compareInstant(b);if(order!==0)return order;}return "
     "this.y-b.y||this.m-b.m||this.d-b.d||(this.s<b.s?-1:this.s>b.s?1:this.n<b.n?-1:"
     "this.n>b.n?1:0);} "
@@ -385,6 +406,55 @@ static const char calendar_support[] =
     "if(y< -999999999||y>999999999||m<1||m>12||d<1||d>$monthLength(y,m))throw new "
     "Error('DateTimeParseException'); "
     "return new $Calendar(k,y,m,d,0,0,0);} "
+    "function $zone(seconds:number):$Calendar{return new "
+    "$Calendar('ZoneOffset',2000,1,1,0,0,seconds);} "
+    "function $offsetParts(h:number,m:number,s:number):$Calendar{ "
+    "if(Math.abs(m)>59||Math.abs(s)>59||h*m<0||h*s<0||m*s<0)throw new "
+    "Error('DateTimeException');return $zone(h*3600+m*60+s);} "
+    "function $readOffset(t:string):$Calendar{ "
+    "if(t==='Z')return $zone(0);let sign=t.charAt(0);if(sign!=='+'&&sign!=='-')throw "
+    "new Error('DateTimeException'); "
+    "let digits=t.substring(1);if(digits.length===1)digits='0'+digits; "
+    "if(digits.length===5||digits.length===8){if(digits.charAt(2)!==':'||(digits."
+    "length===8&&digits.charAt(5)!==':'))throw new Error('DateTimeException'); "
+    "digits=digits.substring(0,2)+digits.substring(3,5)+digits.substring(6);} "
+    "if(digits.length!==2&&digits.length!==4&&digits.length!==6)throw new "
+    "Error('DateTimeException'); "
+    "let factor=sign==='-'?-1:1;return "
+    "$offsetParts(factor*$dateDigits(digits.substring(0,2)),digits.length>2?factor*$"
+    "dateDigits(digits.substring(2,4)):0,digits.length>4?factor*$dateDigits(digits."
+    "substring(4)):0);} "
+    "function $calendarLimit(k:string,key:string):$Calendar{ "
+    "let max=key==='MAX',date=k==='LocalDateTime'||k==='OffsetDateTime'; "
+    "if(k==='ZoneOffset')return $zone(max?64800:key==='MIN'?-64800:0); "
+    "let z=k==='OffsetTime'||k==='OffsetDateTime'?(max?-64800:64800):0; "
+    "let d=max?$dateMAX:$dateMIN; "
+    "return new "
+    "$Calendar(k,date?d.y:2000,date?d.m:1,date?d.d:1,max?86399:key==='NOON'?43200:0,"
+    "max?999999999:0,z);} "
+    "function $clockParse(k:string,text:string):$Calendar{ "
+    "let "
+    "t=text.toUpperCase(),date=k==='LocalDateTime'||k==='OffsetDateTime',offset=k==='"
+    "OffsetTime'||k==='OffsetDateTime'; "
+    "let d=$dateEPOCH,z=0;if(date){let p=t.indexOf('T');if(p<0)throw new "
+    "Error('DateTimeParseException');d=$dateParse('LocalDate',t.substring(0,p));t=t."
+    "substring(p+1);} "
+    "if(offset){let "
+    "pos=Math.max(t.indexOf('Z'),t.indexOf('+'),t.indexOf('-'));if(pos<0)throw new "
+    "Error('DateTimeParseException'); "
+    "let "
+    "suffix=t.substring(pos);if(suffix!=='Z'&&suffix.length!==6&&suffix.length!==9&&!("
+    "date&&suffix.length===3))throw new Error('DateTimeParseException'); "
+    "z=$readOffset(suffix).z;t=t.substring(0,pos);} "
+    "if(t.length<5||t.charAt(2)!==':'||(t.length>5&&(t.length<8||t.charAt(5)!==':'))||("
+    "t.length>8&&(t.charAt(8)!=='.'||t.length>18)))throw new "
+    "Error('DateTimeParseException'); "
+    "let "
+    "h=$dateDigits(t.substring(0,2)),m=$dateDigits(t.substring(3,5)),s=t.length>5?$"
+    "dateDigits(t.substring(6,8)):0; "
+    "if(h>23||m>59||s>59)throw new Error('DateTimeParseException');let "
+    "n=$dateDigits((t.substring(9)+'000000000').substring(0,9)); "
+    "return new $Calendar(k,date?d.y:2000,date?d.m:1,date?d.d:1,h*3600+m*60+s,n,z);} "
     "function $makeTime(k:string,a:any[]):$Calendar{const "
     "s=a.length>2?a[2]:0;if(a[1]<0||a[1]>59||s<0||s>59)throw new "
     "Error('DateTimeException');return new "
@@ -393,8 +463,21 @@ static const char calendar_support[] =
     "$Calendar('LocalDate',y,1,1,0,0,0).withDayOfYear(d);} "
     "function $calendar(k:string,f:string,...a:any[]):$Calendar{ "
     "if(f==='parse'){if(a.length!==1)throw new "
-    "Error('UnsupportedOperationException');return $dateParse(k,a[0]);} "
+    "Error('UnsupportedOperationException');return "
+    "k.endsWith('Time')?$clockParse(k,a[0]):$dateParse(k,a[0]);} "
+    "if(k==='ZoneOffset'){ "
+    "if(f==='from'){if(a[0].k!=='OffsetDateTime'&&a[0].k!=='OffsetTime'&&a[0].k!=='"
+    "ZoneOffset')throw new Error('DateTimeException');return a[0].getOffset();} "
+    "if(f==='of')return $readOffset(a[0]);if(f==='ofTotalSeconds')return "
+    "$zone(a[0]);return $offsetParts(a[0],a.length>1?a[1]:0,a.length>2?a[2]:0);} "
     "if(f==='from')return a[0].asType(k); "
+    "if(f==='ofEpochSecond'){let "
+    "seconds=a[0]+a[2].z,days=Math.floor(seconds/"
+    "86400),d=$dateEPOCH.plusDays(days);return new "
+    "$Calendar(k,d.y,d.m,d.d,seconds-days*86400,a[1],0);} "
+    "if(f==='of'&&a.length===2&&(k==='OffsetTime'||k==='OffsetDateTime'))return "
+    "a[0].atOffset(a[1]); "
+
     "if(f==='of'){if(k==='MonthDay')a[0]=$monthNumber(a[0]);else "
     "if(k==='YearMonth'||k==='LocalDate'||(k==='LocalDateTime'&&a.length>3))a[1]=$"
     "monthNumber(a[1]);} "
@@ -404,9 +487,6 @@ static const char calendar_support[] =
     "if(f==='ofSecondOfDay')return new $Calendar(k,2000,1,1,a[0],0,0); "
     "if(f==='ofNanoOfDay')return new "
     "$Calendar(k,2000,1,1,(a[0]-a[0]%1000000000)/1000000000,a[0]%1000000000,0); "
-    "if(k==='ZoneOffset'){const m=a.length>1?a[1]:0;if(m< -59||m>59||a[0]*m<0)throw "
-    "new Error('DateTimeException');return new "
-    "$Calendar(k,2000,1,1,0,0,a[0]*3600+m*60);} "
     "if(k==='Year')return new $Calendar(k,a[0],1,1,0,0,0); "
     "if(k==='YearMonth')return new $Calendar(k,a[0],a[1],1,0,0,0); "
     "if(k==='MonthDay')return new $Calendar(k,2000,a[0],a[1],0,0,0); "
