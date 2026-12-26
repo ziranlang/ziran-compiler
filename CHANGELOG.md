@@ -5,12 +5,11 @@
 - Import PDF files as binary resources with the application/pdf media type.
 - TypeScript checks 244 DOM data dictionaries and supports onScrollPhase and ScrollPhaseEvent for native scrolling. TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
 - C99 modules reuse header tokens, skip inactive include guards, index macro and declaration names, and join adjacent string literals without retaining every prefix. Binding static callbacks takes fewer calls and allocations. Small scalar helpers inline, integer tables load in bulk, and `zxv_export_optional` lets the linker skip unused export factories. Python programs link fewer unused module members.
-- TypeScript builds use compact type and replay records, resolve names once during type propagation and avoid unused allocations and argument scans. Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
+- TypeScript builds use compact type and replay records, resolve names once during type propagation and avoid unused allocations and argument scans. Repeated package imports reuse resolved paths and SDK names. Set `ZIRAN_COMPILER_PROFILE=1` to report per-module phase times and work counts.
 - `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument. Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.
 - Python's dict subclasses read and write plain keys on the map itself: Counter, OrderedDict and defaultdict work at the speed before the collections rewrite.
 - Python dynamic imports reuse the linked `math`, `json`, `string`, `contextlib` and `importlib` modules.
-- Builds resolve repeated package imports faster by reusing paths and SDK manifest names within each compilation.
-- A traceback gives the line of a function defined in another file of the program. Python errors have `__traceback__` with line, function and `tb_next`, and `traceback` prints them. `int('ff', 16)`, `str(data, 'ascii')`, `bytearray(text, 'utf-8')` and `iter(f, stop)` work, and `functools.partial` is a type.
+- Uncaught Python errors show a traceback. Python and Java traces include source lines across files. Python errors have `__traceback__` with line, function and `tb_next`, and `traceback` prints them. `int('ff', 16)`, `str(data, 'ascii')`, `bytearray(text, 'utf-8')` and `iter(f, stop)` work, and `functools.partial` is a type.
 - A variable or member that a function, callback, getter or `await` changes after a test is computed as in Node: `x = 1; load(); x + 1` relied on the type of the assignment and gave a wrong result or a TypeError.
 - What is known before `break label` counts after a labelled block, and `o.a = null; o.a?.b` is an error as in `tsc`; it ended the compiler.
 - `items = None` and `del items` free a big Python list at once, in functions and at the top of a file.
@@ -58,4 +57,3 @@
 - Native code calls `indexOf`, `lastIndexOf`, `includes`, `startsWith` and `endsWith` of a text without looking the method up.
 - A native loop that makes a record or a short array each turn uses the memory of an earlier one again once nothing can reach it: adding up small vectors takes 1.7 ms instead of 3.0.
 - `<details>` takes `onToggle`.
-- An error that a Python program doesn't catch shows its trace, and traces of Python and Java name the lines of the source.

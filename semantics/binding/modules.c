@@ -366,6 +366,22 @@ static const char *package_id(Frontend *f, const char *package, const char *rest
   return id;
 }
 
+typedef struct ResolvedImport {
+  struct ResolvedImport *next;
+  const char *name;
+  char *path;
+  PackageImport kind;
+  int sdk;
+} ResolvedImport;
+
+typedef struct ImportCache {
+  const char *project;
+  int searched_project;
+  const char *modules;
+  PackageSource *packages;
+  ResolvedImport *imports[64];
+} ImportCache;
+
 /* The package that owns a source file in the SDK's modules tree, by its
    manifest name. Frontends load compatibility adapters from there by path. */
 static const char *sdk_package(Frontend *f, const char *path, size_t *prefix) {
@@ -374,20 +390,31 @@ static const char *sdk_package(Frontend *f, const char *path, size_t *prefix) {
   if (!root || !*root) {
     return NULL;
   }
-  char *tree = source_alloc(&f->arena, strlen(root) + sizeof "/modules");
-  sprintf(tree, "%s/modules", root);
-  char *modules = host_realpath(tree);
-  if (!modules) {
-    return NULL;
+  ImportCache *cache = f->import_cache;
+  if (!cache->modules) {
+    char *tree = source_alloc(&f->arena, strlen(root) + sizeof "/modules");
+    sprintf(tree, "%s/modules", root);
+    char *modules = host_realpath(tree);
+    if (!modules) {
+      return NULL;
+    }
+    cache->modules = source_text(&f->arena, modules, strlen(modules));
+    free(modules);
   }
-  size_t n = strlen(modules);
-  const char *end =
-      !strncmp(path, modules, n) && path[n] == '/' ? strchr(path + n + 1, '/') : NULL;
-  free(modules);
+  size_t n = strlen(cache->modules);
+  const char *end = !strncmp(path, cache->modules, n) && path[n] == '/'
+                        ? strchr(path + n + 1, '/')
+                        : NULL;
   if (!end) {
     return NULL;
   }
   size_t length = (size_t)(end - path);
+  for (PackageSource *s = cache->packages; s; s = s->next) {
+    if (!strncmp(path, s->directory, length) && !s->directory[length]) {
+      *prefix = length;
+      return s->name;
+    }
+  }
   char *manifest = source_alloc(&f->arena, length + sizeof "/" PACKAGE_ROOT_MANIFEST);
   memcpy(manifest, path, length);
   strcpy(manifest + length, "/" PACKAGE_ROOT_MANIFEST);
@@ -396,8 +423,13 @@ static const char *sdk_package(Frontend *f, const char *path, size_t *prefix) {
   }
   ZxValue name =
       package_field(f->runtime, package_json(f->runtime, &f->arena, manifest), "name");
+  PackageSource *s = source_alloc(&f->arena, sizeof *s);
+  s->name = package_string(f->runtime, &f->arena, name, "package name");
+  s->directory = source_text(&f->arena, path, length);
+  s->next = cache->packages;
+  cache->packages = s;
   *prefix = length;
-  return package_string(f->runtime, &f->arena, name, "package name");
+  return s->name;
 }
 
 /* Keep filesystem paths for resolution and diagnostics. Only the serialized
@@ -479,7 +511,11 @@ static const char *library_sdk(Frontend *f, const char *source) {
       return NULL;
     }
   }
-  const char *project = package_find_root(&f->arena, f->entry_dir);
+  if (!f->import_cache->searched_project) {
+    f->import_cache->project = package_find_root(&f->arena, f->entry_dir);
+    f->import_cache->searched_project = 1;
+  }
+  const char *project = f->import_cache->project;
   size_t n = project ? strlen(project) : 0;
   if (!project || (!strncmp(path, project, n) && path[n] == '/') ||
       !sdk_package(f, path, &length)) {
@@ -499,8 +535,29 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
       kind = PACKAGE_TYPES;
     }
     const char *sdk = library_sdk(f, from->path);
-    return sdk ? package_resolve_sdk(f, name, kind, sdk)
-               : package_resolve(f, name, kind);
+    if (!source) {
+      return sdk ? package_resolve_sdk(f, name, kind, sdk)
+                 : package_resolve(f, name, kind);
+    }
+    /* Only bare imports share a resolution across directories. Recheck the
+     * caller's SDK ownership because package_sources grows during discovery. */
+    uint32_t hash = 0;
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
+      hash = hash * 31 + *p;
+    }
+    ResolvedImport **bucket = &f->import_cache->imports[hash % 64];
+    for (ResolvedImport *item = *bucket; item; item = item->next) {
+      if (item->kind == kind && item->sdk == !!sdk && !strcmp(item->name, name)) {
+        return item->path;
+      }
+    }
+    char *path =
+        sdk ? package_resolve_sdk(f, name, kind, sdk) : package_resolve(f, name, kind);
+    ResolvedImport *item = source_alloc(&f->arena, sizeof *item);
+    *item = (ResolvedImport){*bucket, source_text(&f->arena, name, strlen(name)), path,
+                             kind, !!sdk};
+    *bucket = item;
+    return path;
   }
   if (name[0] != '.' && !source) {
     source_error(node->source, node->start, "module imports must be relative: %s",
@@ -3402,6 +3459,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   char *directory = source_text(&f.arena, resolved, strlen(resolved));
   host_parent(directory);
   f.entry_dir = directory;
+  f.import_cache = source_alloc(&f.arena, sizeof *f.import_cache);
   f.exclude_dom = excludes_dom(&f, resolved);
   package_source_roots(&f);
   package_library_entry(&f, resolved);

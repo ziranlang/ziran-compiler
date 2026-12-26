@@ -679,6 +679,7 @@ struct Frontend {
   int module_lines; /* Error traces also name the lines of C modules. */
   struct PackageBinding *bindings;
   struct PackageSource *package_sources;
+  struct ImportCache *import_cache;
   ZxValue package_snapshot;
   struct Website *website;
   SourceOverlay *overlays;
