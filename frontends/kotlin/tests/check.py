@@ -7,7 +7,12 @@ import tempfile
 fixtures = Path(__file__).resolve().parent
 sdk = fixtures.parents[4]
 with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
-    for name, expected in [("Hours.kts", "420\n"), ("Main.kt", "yes 14 29\n4|9|16\n"), ("Features.kt", "1 17\n7\n3\n")]:
+    for name, expected in [
+        ("Delegation.kt", "24\nvalue\nfalse\n"),
+        ("Hours.kts", "420\n"),
+        ("Main.kt", "yes 14 29\n4|9|16\n"),
+        ("Features.kt", "1 17\n7\n3\n"),
+    ]:
         image = Path(scratch) / f"{name}.zx"
         subprocess.run([sdk / "ziran", "build", fixtures / name, "--target", "zx",
                         "-o", image], cwd=sdk, check=True)

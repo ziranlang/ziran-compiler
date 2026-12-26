@@ -12,6 +12,11 @@ typedef struct Name {
   struct Name *next;
 } Name;
 
+typedef struct Binding {
+  Text name, value;
+  struct Binding *next;
+} Binding;
+
 typedef struct {
   Source *src;
   size_t pos, start;
@@ -20,7 +25,12 @@ typedef struct {
   unsigned depth;
   Name *fields, *locals;
   int ranges, sum, receiver;
-  Name *extensions, *getters;
+  Name *extensions, *getters, *annotations;
+  Binding *imports, *interfaces, *constructors;
+  Text backing, reified;
+  Name *reified_functions;
+
+  unsigned serial;
 } Parser;
 
 static Text fmt(Parser *p, Text format, ...) {
@@ -51,6 +61,21 @@ static int has(Name *list, Text name) {
     }
   }
   return 0;
+}
+
+static void associate(Parser *p, Binding **head, Text name, Text value) {
+  Binding *b = source_alloc(p->src->arena, sizeof *b);
+  *b = (Binding){name, value, *head};
+  *head = b;
+}
+
+static Text lookup(Binding *b, Text key) {
+  for (; b; b = b->next) {
+    if (!strcmp(b->name, key)) {
+      return b->value;
+    }
+  }
+  return NULL;
 }
 
 static int letter(unsigned char c) {
@@ -211,19 +236,92 @@ static void enter(Parser *p) {
   }
 }
 
+static Text expr(Parser *, int);
+static Text block(Parser *);
+static Text statement(Parser *);
+static Text function(Parser *, int);
+
+static Text qualified(Parser *p) {
+  Text n = name(p);
+  while (take(p, ".")) {
+    if (take(p, "*")) {
+      return "*";
+    }
+    n = name(p);
+  }
+  return n;
+}
+
+/* Source annotations are checked as metadata. Their arguments do not execute
+ * as part of the annotated function or property. */
+static void annotation_item(Parser *p) {
+  Text n = qualified(p);
+  if (!has(p->annotations, n) && strcmp(n, "Suppress") && strcmp(n, "Deprecated") &&
+      strcmp(n, "Target") && strcmp(n, "Retention") && strcmp(n, "JvmName") &&
+      strcmp(n, "JvmStatic") && strcmp(n, "MustBeDocumented") &&
+      strcmp(n, "Repeatable")) {
+    source_error(p->src, p->start, "unsupported Kotlin annotation %s", n);
+  }
+  if (take(p, "(")) {
+    while (!take(p, ")")) {
+      expr(p, 0);
+      if (!take(p, ",")) {
+        need(p, ")");
+        break;
+      }
+    }
+  }
+}
+
+static void annotations(Parser *p) {
+  while (take(p, "@")) {
+    if (letter(*p->token)) {
+      Parser q = *p;
+      next(&q);
+      if (at(&q, ":")) {
+        name(p);
+        need(p, ":");
+      }
+    }
+    if (take(p, "[")) {
+      do {
+        annotation_item(p);
+      } while (!take(p, "]"));
+    } else {
+      annotation_item(p);
+    }
+  }
+}
+
 static Text type(Parser *p) {
   enter(p);
+  annotations(p);
+  if (take(p, "*")) {
+    p->depth--;
+    return "any";
+  }
+  int projected = take(p, "out") || take(p, "in");
   if (take(p, "(")) {
+    Text single = NULL;
     Text args = "";
     int index = 0;
     while (!take(p, ")")) {
       Text t = type(p);
+      single = t;
       args = fmt(p, "%s%sarg%d:%s", args, index ? "," : "", index, t);
       index++;
       if (!take(p, ",")) {
         need(p, ")");
         break;
       }
+    }
+    if (index == 1 && !at(p, "->")) {
+      p->depth--;
+      if (take(p, "&")) {
+        need(p, "Any");
+        return fmt(p, "%s & {}", single);
+      }
+      return take(p, "?") ? fmt(p, "(%s)|null", single) : single;
     }
     need(p, "->");
     Text result = type(p);
@@ -237,7 +335,12 @@ static Text type(Parser *p) {
       type(p);
     }
     need(p, ">");
-    t = fmt(p, "%s[]", item);
+    if (!strcmp(n, "Array") || !strcmp(n, "List") || !strcmp(n, "MutableList") ||
+        !strcmp(n, "Collection")) {
+      t = fmt(p, "%s[]", item);
+    } else {
+      t = fmt(p, "%s<%s>", n, item);
+    }
   } else if (!strcmp(n, "Boolean")) {
     t = "boolean";
   } else if (!strcmp(n, "String") || !strcmp(n, "Char")) {
@@ -252,6 +355,13 @@ static Text type(Parser *p) {
   } else if (strstr(n, "Array")) {
     t = "number[]";
   }
+  if (projected && at(p, "&")) {
+    source_error(p->src, p->start, "invalid projected intersection");
+  }
+  if (take(p, "&")) {
+    need(p, "Any");
+    t = fmt(p, "%s & {}", t);
+  }
   if (take(p, "?")) {
     t = fmt(p, "%s|null", t);
   }
@@ -259,8 +369,44 @@ static Text type(Parser *p) {
   return t;
 }
 
-static Text expr(Parser *, int);
-static Text statement(Parser *);
+static Text parameters(Parser *p) {
+  if (!take(p, "<")) {
+    return "";
+  }
+  Text list = "";
+  do {
+    annotations(p);
+    int reify = take(p, "reified");
+    if (!reify && !take(p, "out")) {
+      take(p, "in");
+    }
+    Text n = name(p);
+    if (reify) {
+      p->reified = n;
+    }
+    Text constraint = take(p, ":") ? fmt(p, " extends %s", type(p)) : "";
+    list = fmt(p, "%s%s%s%s", list, *list ? "," : "", n, constraint);
+  } while (take(p, ","));
+  need(p, ">");
+  return fmt(p, "<%s>", list);
+}
+
+static Text constraints(Parser *p, Text generic) {
+  if (!take(p, "where")) {
+    return generic;
+  }
+  Text result = "";
+  do {
+    Text n = name(p);
+    need(p, ":");
+    Text t = type(p);
+    if (!strstr(generic, n)) {
+      source_error(p->src, p->start, "unknown type parameter %s", n);
+    }
+    result = fmt(p, "%s%s%s extends %s", result, *result ? "," : "", n, t);
+  } while (take(p, ","));
+  return fmt(p, "<%s>", result);
+}
 
 static Text arguments(Parser *p) {
   need(p, "(");
@@ -278,7 +424,7 @@ static Text arguments(Parser *p) {
 
 static Text lambda(Parser *p) {
   need(p, "{");
-  Text param = "it";
+  Text param = "it?";
   Parser look = *p;
   next(&look);
   if (at(&look, "->")) {
@@ -347,6 +493,9 @@ static Text literal(Parser *p, Text t) {
 
 static Text test_type(Parser *p, Text x) {
   Text t = type(p);
+  if (p->reified && !strcmp(t, p->reified)) {
+    return fmt(p, "$check(%s)", x);
+  }
   if (!strcmp(t, "number") || !strcmp(t, "boolean") || !strcmp(t, "string")) {
     return fmt(p, "(typeof %s === \"%s\")", x, t);
   }
@@ -389,7 +538,47 @@ static Text choice(Parser *p) {
   return fmt(p, "(($subject:any)=>(%s%s))(%s)", result, other, arg);
 }
 
+static Text object_fields(Parser *p) {
+  need(p, "{");
+  Text fields = "";
+  while (!take(p, "}")) {
+    if (!take(p, "val")) {
+      need(p, "var");
+    }
+    Text field = name(p);
+    if (take(p, ":")) {
+      type(p);
+    }
+    need(p, "=");
+    fields = fmt(p, "%s%s:%s,", fields, field, expr(p, 0));
+    take(p, ";");
+  }
+  return fields;
+}
+
 static Text primary(Parser *p) {
+  if (take(p, "object")) {
+    return fmt(p, "({%s})", object_fields(p));
+  }
+  if (take(p, "[")) {
+    Text items = "";
+    while (!take(p, "]")) {
+      Text v = expr(p, 0);
+      items = fmt(p, "%s%s%s", items, *items ? "," : "", v);
+      if (!take(p, ",")) {
+        need(p, "]");
+        break;
+      }
+    }
+    return fmt(p, "[%s]", items);
+  }
+  if (take(p, ":")) {
+    need(p, ":");
+    return name(p);
+  }
+  if (take(p, "fun")) {
+    return function(p, 2);
+  }
   if (take(p, "when")) {
     return choice(p);
   }
@@ -429,11 +618,23 @@ static Text primary(Parser *p) {
     return literal(p, next(p));
   }
   Text n = name(p);
+  Text imported = lookup(p->imports, n);
+  if (imported && !has(p->locals, n)) {
+    n = imported;
+  }
+  if (p->backing && !strcmp(n, "field")) {
+    return p->backing;
+  }
   if (has(p->getters, n) && !has(p->locals, n)) {
     return fmt(p, "%s()", n);
   }
   if (has(p->fields, n) && !has(p->locals, n)) {
     return fmt(p, "this.%s", n);
+  }
+  if (!strcmp(n, "IllegalStateException") || !strcmp(n, "IllegalArgumentException") ||
+      !strcmp(n, "Exception")) {
+    Text message = arguments(p);
+    return fmt(p, "({$exception:\"%s\",message:%s})", n, *message ? message : "null");
   }
   if (!strcmp(n, "println")) {
     return "$println";
@@ -460,6 +661,18 @@ static Text primary(Parser *p) {
   for (int i = 0; maths[i]; i++) {
     if (!strcmp(n, maths[i])) {
       return fmt(p, "Math.%s", n);
+    }
+  }
+  if (at(p, "{") && !p->newline) {
+    return fmt(p, "%s(%s)", n, lambda(p));
+  }
+  if (at(p, "(") && lookup(p->constructors, n)) {
+    Parser look = *p;
+    next(&look);
+    if (at(&look, ")")) {
+      next(p);
+      next(p);
+      return fmt(p, "%s.$create()", n);
     }
   }
   if (isupper((unsigned char)*n) && at(p, "(")) {
@@ -558,11 +771,21 @@ static Text expr(Parser *p, int min) {
     next(&look);
     if (letter(*look.token)) {
       next(&look);
+      take(&look, "?");
       if (take(&look, ">") && at(&look, "(")) {
         next(p);
         Text t = type(p);
         need(p, ">");
-        x = fmt(p, "%s<%s>", x, t);
+        if (has(p->reified_functions, x)) {
+          Text test =
+              (!strcmp(t, "number") || !strcmp(t, "boolean") || !strcmp(t, "string"))
+                  ? fmt(p, "typeof v===\"%s\"", t)
+                  : fmt(p, "v instanceof %s", t);
+          Text args = arguments(p);
+          x = fmt(p, "%s<%s>((v:any)=>%s%s%s)", x, t, test, *args ? "," : "", args);
+        } else {
+          x = fmt(p, "%s<%s>", x, t);
+        }
       }
     }
   }
@@ -639,13 +862,14 @@ static Text expr(Parser *p, int min) {
 
 static Text block(Parser *p) {
   need(p, "{");
-  Name *saved = p->locals;
+  Name *saved = p->locals, *getters = p->getters;
   Text body = "";
   while (!take(p, "}")) {
     Text s = statement(p);
     body = fmt(p, "%s%s\n", body, s);
   }
   p->locals = saved;
+  p->getters = getters;
   return fmt(p, "{%s}", body);
 }
 
@@ -665,13 +889,73 @@ static Text stmt(Parser *p) {
   if (at(p, "{")) {
     return block(p);
   }
+  if (take(p, "throw")) {
+    return fmt(p, "throw %s;", expr(p, 0));
+  }
+  if (take(p, "try")) {
+    Text b = block(p), handlers = "", cleanup = "";
+    while (take(p, "catch")) {
+      need(p, "(");
+      Text n = name(p);
+      need(p, ":");
+      Text t = type(p);
+      need(p, ")");
+      Text h = block(p);
+      Text test = !strcmp(t, "Exception") || !strcmp(t, "Throwable")
+                      ? "$error.$exception!==undefined"
+                      : fmt(p, "$error.$exception===\"%s\"", t);
+      handlers = fmt(p, "%sif(%s){const %s=$error;%s}else ", handlers, test, n, h);
+    }
+    if (take(p, "finally")) {
+      cleanup = fmt(p, "finally%s", block(p));
+    }
+    if (!*handlers && !*cleanup) {
+      source_error(p->src, p->start, "try requires catch or finally");
+    }
+    return fmt(p, "try%s%s%s", b,
+               *handlers ? fmt(p, "catch($error:any){%s{throw $error;}}", handlers)
+                         : "",
+               cleanup);
+  }
   if (at(p, "val") || at(p, "var")) {
     int immutable = take(p, "val");
     if (!immutable) {
       next(p);
     }
+    if (take(p, "(")) {
+      unsigned temp = p->serial++;
+      int index = 0;
+      Text binds = "";
+      do {
+        Text key = name(p);
+        index++;
+        if (strcmp(key, "_")) {
+          bind_name(p, &p->locals, key);
+          binds = fmt(p, "%s%s %s=$parts%u.component%d();", binds,
+                      immutable ? "const" : "let", key, temp, index);
+        }
+      } while (take(p, ","));
+      need(p, ")");
+      need(p, "=");
+      return fmt(p, "const $parts%u=%s;%s", temp, expr(p, 0), binds);
+    }
     Text n = name(p);
     Text t = take(p, ":") ? fmt(p, ":%s", type(p)) : "";
+    if (take(p, "by")) {
+      if (!immutable) {
+        source_error(p->src, p->start, "lazy requires val");
+      }
+      need(p, "lazy");
+      need(p, "{");
+      Text v = expr(p, 0);
+      need(p, "}");
+      bind_name(p, &p->getters, n);
+      return fmt(
+          p,
+          "let $ready_%s=false;let $value_%s:any;function "
+          "%s()%s{if(!$ready_%s){$value_%s=%s;$ready_%s=true;}return $value_%s;}",
+          n, n, n, t, n, n, v, n, n);
+    }
     if (take(p, "get")) {
       need(p, "(");
       need(p, ")");
@@ -731,12 +1015,14 @@ static Text statement(Parser *p) {
 
 static Text function(Parser *p, int method) {
   Name *saved = p->locals;
-  Text generic = "";
-  if (take(p, "<")) {
-    generic = fmt(p, "<%s>", name(p));
-    need(p, ">");
+  Text outer_reified = p->reified;
+  p->reified = NULL;
+  Text generic = parameters(p);
+  Text n = method == 2 ? "" : name(p), args = "";
+  if (p->reified) {
+    bind_name(p, &p->reified_functions, n);
+    args = "$check:(v:any)=>boolean";
   }
-  Text n = name(p), args = "";
   if (take(p, ".")) {
     args = fmt(p, "$receiver:any");
     n = name(p);
@@ -745,10 +1031,24 @@ static Text function(Parser *p, int method) {
   }
   need(p, "(");
   while (!take(p, ")")) {
+    annotations(p);
+    int rest = take(p, "vararg");
+    if (!take(p, "noinline")) {
+      take(p, "crossinline");
+    }
     Text arg = name(p);
     bind_name(p, &p->locals, arg);
-    need(p, ":");
-    Text t = type(p);
+    Text t;
+    if (method == 2 && !at(p, ":")) {
+      t = "any";
+    } else {
+      need(p, ":");
+      t = type(p);
+    }
+    if (rest) {
+      arg = fmt(p, "...%s", arg);
+      t = fmt(p, "%s[]", t);
+    }
     Text def = take(p, "=") ? fmt(p, "=%s", expr(p, 0)) : "";
     args = fmt(p, "%s%s%s:%s%s", args, *args ? "," : "", arg, t, def);
     if (!take(p, ",")) {
@@ -757,8 +1057,13 @@ static Text function(Parser *p, int method) {
     }
   }
   Text ret = take(p, ":") ? fmt(p, ":%s", type(p)) : "";
+  generic = constraints(p, generic);
   Text body = take(p, "=") ? fmt(p, "{return %s;}", expr(p, 0)) : block(p);
   p->locals = saved;
+  p->reified = outer_reified;
+  if (method == 2) {
+    return fmt(p, "((%s)%s=>%s)", args, ret, body);
+  }
   int main = !method && !strcmp(n, "main");
   p->receiver = 0;
   return fmt(p, "%s%s(%s)%s%s",
@@ -768,61 +1073,48 @@ static Text function(Parser *p, int method) {
              fmt(p, "%s%s", n, generic), args, ret, body);
 }
 
-static Text klass(Parser *p) {
-  Text n = name(p), fields = "", params = "", init = "", methods = "";
-  if (take(p, "(")) {
-    while (!take(p, ")")) {
-      if (!take(p, "val")) {
-        need(p, "var");
-      }
-      Text field = name(p);
-      bind_name(p, &p->fields, field);
-      need(p, ":");
-      Text t = type(p);
-      fields = fmt(p, "%s%s:%s;", fields, field, t);
-      params = fmt(p, "%s%s%s:%s", params, *params ? "," : "", field, t);
-      init = fmt(p, "%sthis.%s=%s;", init, field, field);
-      if (!take(p, ",")) {
-        need(p, ")");
-        break;
-      }
-    }
-  }
-  if (take(p, "{")) {
-    while (!take(p, "}")) {
-      need(p, "fun");
-      methods = fmt(p, "%s%s", methods, function(p, 1));
-      take(p, ";");
-    }
-  }
-  p->fields = NULL;
-  return fmt(p, "class %s{%s constructor(%s){%s}%s}", n, fields, params, init, methods);
-}
+#include "classes.h"
 
 Node *kotlin_parse(Source *source) {
   Parser state = {.src = source}, *p = &state;
   next(p);
   Text body = "";
   while (*p->token) {
+    annotations(p);
+    if (!*p->token) {
+      break;
+    }
+    if (take(p, "inline") || take(p, "actual") || take(p, "open") || take(p, "const") ||
+        take(p, "tailrec")) {
+      continue;
+    }
     if (take(p, ";") || take(p, "public") || take(p, "private") ||
         take(p, "internal")) {
       continue;
     }
-    if (take(p, "package") || take(p, "import")) {
-      name(p);
-      while (take(p, ".")) {
-        if (take(p, "*")) {
-          break;
-        }
-        name(p);
+    if (take(p, "package")) {
+      qualified(p);
+      continue;
+    }
+    if (take(p, "import")) {
+      Text symbol = qualified(p);
+      if (take(p, "as")) {
+        associate(p, &p->imports, name(p), symbol);
       }
       continue;
     }
     Text decl;
+    if (take(p, "annotation")) {
+      need(p, "class");
+      bind_name(p, &p->annotations, name(p));
+      continue;
+    }
     if (take(p, "typealias")) {
       Text alias = name(p);
       need(p, "=");
       decl = fmt(p, "type %s=%s;", alias, type(p));
+    } else if (take(p, "interface")) {
+      decl = interface_decl(p);
     } else if (take(p, "enum")) {
       need(p, "class");
       Text n = name(p);
@@ -841,27 +1133,16 @@ Node *kotlin_parse(Source *source) {
       decl = fmt(p, "const %s={%s};", n, values);
     } else if (take(p, "object")) {
       Text n = name(p);
-      need(p, "{");
-      Text fields = "";
-      while (!take(p, "}")) {
-        need(p, "val");
-        Text field = name(p);
-        if (take(p, ":")) {
-          type(p);
-        }
-        need(p, "=");
-        fields = fmt(p, "%s%s:%s,", fields, field, expr(p, 0));
-        take(p, ";");
-      }
+      Text fields = object_fields(p);
       decl = fmt(p, "const %s={%s};", n, fields);
     } else if (take(p, "fun")) {
       decl = function(p, 0);
     } else if (at(p, "val") || at(p, "var")) {
       decl = statement(p);
     } else {
-      take(p, "data");
+      int data = take(p, "data");
       need(p, "class");
-      decl = klass(p);
+      decl = klass(p, data);
     }
     body = fmt(p, "%s%s\n", body, decl);
   }
