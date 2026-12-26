@@ -66,6 +66,8 @@ typedef struct {
   int xml_stax_io;
   int xml_sax;
   int xml_dom;
+  int xml_data;
+  int xml_path;
   int swing_text;
   int styled;
   int awt;
@@ -632,6 +634,7 @@ static void enable_management(Java *j);
 #include "xml_sax.h"
 #include "xml_dom.h"
 #include "xml_transform.h"
+#include "xml_bindings.h"
 static int future_type(const char *name);
 #include "synchronizers.h"
 #include "functions.h"
@@ -725,6 +728,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (xml_sax_type(base)) {
     j->xml_sax = j->throwables = 1;
     return xml_sax_type(base);
+  }
+  const char *xml = xml_library_type(j, base);
+  if (xml) {
+    return xml;
   }
   if (xml_dom_type(base)) {
     j->xml_dom = 1;
@@ -1722,20 +1729,7 @@ static const char *operand(Java *j) {
     sdk_type = fn_static(j);
   }
   if (!sdk_type) {
-    Lexer look;
-    const char *owner = "javax.xml.parsers.DocumentBuilderFactory";
-    const char *method = sdk_call(j, owner, &look);
-    if (method &&
-        (!strcmp(method, "newInstance") || !strcmp(method, "newDefaultInstance") ||
-         !strcmp(method, "newNSInstance") || !strcmp(method, "newDefaultNSInstance"))) {
-      while (j->l.token.start < look.token.start) {
-        next(j);
-      }
-      j->xml_dom = 1;
-      write_word(j, format(j, "$DomFactory.%s", method));
-      arguments(j);
-      sdk_type = owner;
-    }
+    sdk_type = xml_factory_call(j);
   }
   if (!sdk_type) {
     sdk_type = pipeline_call(j);
@@ -3081,6 +3075,7 @@ static void statement_body(Java *j) {
               xml_transform_type(owner) || scan_type(owner) ||
               text_format_type(owner) || net_type(owner) || management_type(owner) ||
               xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
+              xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner))) ||
             (token_is(&path, "<") &&
@@ -4023,6 +4018,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
         &j, format(&j, "export function zx_view() { return %s.zx_view(); }", j.view));
   }
   package_imports(&j);
+  xml_prepare(&j);
   if (j.logging) {
     j.calendar |= 3;
     logging_levels(&j);

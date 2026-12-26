@@ -1,5 +1,17 @@
 /* StAX in-memory cursor and output. External identifiers are metadata only. */
 static const char xml_stax_io_support[] =
+    "function $xmlSource(x:any,id:any=null):any{let enc:any=null; "
+    "if(x===null||typeof x==='string')throw new Error('IOException'); "
+    "if(typeof "
+    "x.getCharacterStream==='function'){id=x.getSystemId();enc=x.getEncoding();let "
+    "input=x.getCharacterStream();if(input===null)input=x.getByteStream();if(input==="
+    "null&&typeof x.getStringData==='function'&&x.getStringData()!==null)input=new "
+    "$XmlString(x.getStringData());x=input;} "
+    "let r=new $XmlInput().createXMLStreamReader(x,enc);r.state().system=id;return r;} "
+    "class $XmlString "
+    "{s:string;chars:boolean=true;i:number=0;constructor(s:string){this.s=s;}read():"
+    "number{return this.i===this.s.length?-1:this.s.charCodeAt(this.i++);} "
+    "} "
     /* $XmlContext */
     "class $XmlContext { "
     "p:string[]=['xml','xmlns'];u:string[]=['http://www.w3.org/XML/1998/"
