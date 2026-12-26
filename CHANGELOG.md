@@ -8,8 +8,8 @@
 - TypeScript builds use compact type and replay records, resolve names once during type propagation and avoid unused allocations and argument scans. Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
 - `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument. Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.
 - Python's dict subclasses read and write plain keys on the map itself: Counter, OrderedDict and defaultdict work at the speed before the collections rewrite.
-- A traceback gives the line of a function defined in another file of the program.
-- Python errors have `__traceback__` with line, function and `tb_next`, and `traceback` prints them. `int('ff', 16)`, `str(data, 'ascii')`, `bytearray(text, 'utf-8')` and `iter(f, stop)` work, and `functools.partial` is a type.
+- Python dynamic imports reuse the linked `math`, `json`, `string`, `contextlib` and `importlib` modules.
+- A traceback gives the line of a function defined in another file of the program. Python errors have `__traceback__` with line, function and `tb_next`, and `traceback` prints them. `int('ff', 16)`, `str(data, 'ascii')`, `bytearray(text, 'utf-8')` and `iter(f, stop)` work, and `functools.partial` is a type.
 - A variable or member that a function, callback, getter or `await` changes after a test is computed as in Node: `x = 1; load(); x + 1` relied on the type of the assignment and gave a wrong result or a TypeError.
 - What is known before `break label` counts after a labelled block, and `o.a = null; o.a?.b` is an error as in `tsc`; it ended the compiler.
 - `items = None` and `del items` free a big Python list at once, in functions and at the top of a file.

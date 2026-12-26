@@ -55,6 +55,7 @@ typedef struct PlainMark {
 typedef struct Python {
   struct Python *imports;
   Binding *libraries;
+  unsigned intrinsic_modules;
   Binding *projection;
   unsigned projection_id;
   FloatConstant *floats;

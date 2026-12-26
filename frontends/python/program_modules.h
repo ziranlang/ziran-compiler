@@ -152,8 +152,27 @@ static PyModule *read_module(Python *p, const char *name) {
   return m;
 }
 
+/* The support functions supply these module objects directly. Static and
+ * literal dynamic imports must resolve to the same object. */
+static const struct {
+  const char *name, *object;
+} intrinsic_modules[] = {{"math", "$math"},
+                         {"json", "$lib_json"},
+                         {"string", "$lib_string"},
+                         {"contextlib", "$lib_contextlib"},
+                         {"importlib", "$lib_importlib"}};
+
 /* Reads a module after the packages around it. */
 static PyModule *read_dotted(Python *p, const char *name) {
+  if (library_name(name)) {
+    for (size_t i = 0; i < sizeof intrinsic_modules / sizeof *intrinsic_modules; i++) {
+      if (!strcmp(name, intrinsic_modules[i].name)) {
+        p->intrinsic_modules |= 1u << i;
+        break;
+      }
+    }
+    return NULL;
+  }
   PyModule *m;
   const char *end = name - 1;
   do {
@@ -183,7 +202,7 @@ static void read_imports(Python *p, Tree *n) {
       const char *from = is(n, "ImportFrom") ? text(n, "module") : NULL;
       for (Tree *a = field(n, "names"); a; a = more(a)) {
         const char *name = from ? imported_name(p, n, from) : text(a, "name");
-        PyModule *m = *name && !library_name(name) ? read_dotted(p, name) : NULL;
+        PyModule *m = *name ? read_dotted(p, name) : NULL;
         if (from && strcmp(text(a, "name"), "*") && ((m && m->package) || !*name)) {
           read_module(p, *name ? join(p, name, ".", text(a, "name")) : text(a, "name"));
         }
@@ -390,9 +409,21 @@ static void module_table(Python *p) {
   for (PyModule *m = p->modules->next; m; m = m->next) {
     emit(p, "case '%s':return $module%u;", m->name, m->id);
   }
+  size_t count = sizeof intrinsic_modules / sizeof *intrinsic_modules;
+  for (size_t i = 0; i < count; i++) {
+    if (p->intrinsic_modules & (1u << i)) {
+      emit(p, "case '%s':return %s;", intrinsic_modules[i].name,
+           intrinsic_modules[i].object);
+    }
+  }
   emit(p, "}}\nfunction $programNames(){return ['__main__'");
   for (PyModule *m = p->modules->next; m; m = m->next) {
     emit(p, ",'%s'", m->name);
+  }
+  for (size_t i = 0; i < count; i++) {
+    if (p->intrinsic_modules & (1u << i)) {
+      emit(p, ",'%s'", intrinsic_modules[i].name);
+    }
   }
   emit(p, "];}\n");
 }
