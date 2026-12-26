@@ -871,6 +871,8 @@ static const char *mapped_type(Java *j, const char *base) {
   }
   if ((!strcmp(base, "Class") || !strncmp(base, "Class<", 6)) &&
       !lookup(j->declared_types, "Class")) {
+    /* A Class parameter also needs its type when no class literal occurs. */
+    class_object(j, "java.lang.Class");
     return "$JavaClass";
   }
   if (!strcmp(base, "String")) {
