@@ -2925,7 +2925,9 @@ static void mark_waiting(Frontend *f) {
 }
 
 static void mark_evaluation(SourceModule *module, int eager) {
-  if (module->eager || (!eager && module->deferred)) {
+  /* C units can have a synthetic import tree for compatibility libraries.
+   * Their initializer owns the globals and never creates a script evaluator. */
+  if (module->c99 || module->eager || (!eager && module->deferred)) {
     return;
   }
   module->eager = eager;
