@@ -55,10 +55,10 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
-  int rows, trees, inputs, arrays, buffers, sequences, maps, vectors, geometry,
-      calendar, swing, atomics, printing, images, rasters, samples, data_buffers,
-      amounts, events, builders, class_objects, redirect, throwables, exception_types,
-      services, finalization, in_main, weak_refs;
+  int sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps, vectors,
+      geometry, calendar, swing, atomics, printing, images, rasters, samples,
+      data_buffers, amounts, events, builders, class_objects, redirect, throwables,
+      exception_types, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -582,6 +582,7 @@ static const char *collection_type(const char *owner) {
 static int swing_type(const char *owner);
 static int print_set_type(const char *owner);
 
+#include "sql_errors.h"
 #include "rows.h"
 #include "trees.h"
 #include "streams.h"
@@ -613,6 +614,10 @@ static const char *mapped_type(Java *j, const char *base) {
       j->redirect = 1;
     }
     return stream;
+  }
+  if (sql_error_type(base)) {
+    j->sql_errors = j->throwables = 1;
+    return "$SQLException";
   }
   if (row_type(base)) {
     j->rows = 1;
@@ -1218,6 +1223,15 @@ static const char *sdk_constructor(Java *j) {
     argument_list(j, format(j, "'%s'", owner + 15));
     return owner;
   }
+  if (sql_error_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->sql_errors = j->throwables = 1;
+    write_word(j, "new $SQLException");
+    argument_list(j, format(j, "'%s'", owner));
+    return owner;
+  }
   if (!strcmp(owner, "javax.sql.rowset.RowSetMetaDataImpl") && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -1232,7 +1246,7 @@ static const char *sdk_constructor(Java *j) {
       next(j);
     }
     j->trees = 1;
-    write_word(j, format(j, "new %s", tree_type(owner) || row_type(owner)));
+    write_word(j, format(j, "new %s", tree_type(owner)));
     arguments(j);
     return owner;
   }
@@ -2550,7 +2564,7 @@ static void statement_body(Java *j) {
              (swing_type(owner) || print_set_type(owner) ||
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
-              tree_type(owner) || row_type(owner))) ||
+              tree_type(owner) || row_type(owner) || sql_error_type(owner))) ||
             (token_is(&path, "<") && collection_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
@@ -3593,6 +3607,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.services) {
     wrap(&j, 0, service_support, "");
+  }
+  if (j.sql_errors) {
+    wrap(&j, 0, sql_error_support, "");
   }
   if (j.throwables) {
     wrap(&j, 0, throwable_support, "");
