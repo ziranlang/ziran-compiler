@@ -691,10 +691,17 @@ static const struct {
               "  return true;\n"
               "}\n"
               "$bool.__name__='bool';\n"},
+    {"$integerPayload",
+     "// Native integer enums carry a plain value without an int prototype.\n"
+     "function $integerPayload(x) {\n"
+     "  if (typeof x !== 'object' || x?.$value === undefined) return x;\n"
+     "  return x.$extends === undefined && x.$type?.$integers ? x.$value : x;\n"
+     "}\n"},
     {"$numberUnary",
      "function $numberUnary(op, value) {\n"
      "  const name = op === '-' ? '__neg__' : op === '+' ? '__pos__' : '__invert__';\n"
      "  if (value != null && value[name]) return value[name]();\n"
+     "  value = $integerPayload(value);\n"
      "  if (!$numericValue(value) || (op === '~' && $isFloat(value)))\n"
      "    throw $TypeError('bad operand type for unary ' + op);\n"
      "  if (typeof value === 'bigint') return op === '-' ? -value : op === '~' ? "
@@ -1484,6 +1491,7 @@ static const struct {
               "}\n"},
     {"$binary",
      "function $binary(op, a, b) {\n"
+     "  a = $integerPayload(a); b = $integerPayload(b);\n"
      "  const at = typeof a, bt = typeof b;\n"
      "  const af = at === 'number' ? !Number.isInteger(a) || (a === 0 && 1 / a < 0) :\n"
      "    at === 'object' && a !== null && a.$python_float === true;\n"
@@ -1681,8 +1689,11 @@ static const struct {
      "function $rich(op, a, b) {\n"
      "  if (op === \"is\") return a === b;\n"
      "  if (op === \"is not\") return a !== b;\n"
-     "  if (op !== 'in' && op !== 'not in' && $numericValue(a) && $numericValue(b)) {\n"
-     "    a = $floatPrimitive(a); b = $floatPrimitive(b);\n"
+     "  if (op !== 'in' && op !== 'not in') {\n"
+     "    a = $integerPayload(a); b = $integerPayload(b);\n"
+     "    if ($numericValue(a) && $numericValue(b)) {\n"
+     "      a = $floatPrimitive(a); b = $floatPrimitive(b);\n"
+     "    }\n"
      "  }\n"
      "  if (op === \"not in\") return !$compare(\"in\", a, b);\n"
      "  if (op === \"in\") {\n"
@@ -2380,6 +2391,7 @@ static const struct {
      "  return best;\n"
      "}\n"},
     {"$abs", "function $abs(x) {\n"
+             "  x = $integerPayload(x);\n"
              "  if (typeof x === 'number') {\n"
              "    const n = Math.abs(x);\n"
              "    return $isFloat(x) ? $floatBox(n) : n;\n"
@@ -2435,6 +2447,7 @@ static const struct {
      "}\n"},
     {"$round",
      "function $round(x, n = null) {\n"
+     "  x = $integerPayload(x);\n"
      "  if (x?.$keywords !== undefined) return $round(x.$keywords.number, "
      "x.$keywords.ndigits);\n"
      "  if (n?.$keywords !== undefined) n = n.$keywords.ndigits ?? null;\n"
