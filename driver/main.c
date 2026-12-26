@@ -194,14 +194,16 @@ int main(int argc, char **argv) {
   compiler_profile_count("commands", 1);
   cache_begin();
   if (argc == 2 && !strcmp(argv[1], "--checkout-current")) {
-    return checkout_current() ? 0 : 1;
+    return checkout_current(1) ? 0 : 1;
   }
 #ifndef _WIN32
-  if (argc >= 3 && !strcmp(argv[1], "--checkout-run") && !strcmp(argv[2], "run")) {
+  if (argc >= 3 &&
+      ((!strcmp(argv[1], "--checkout-run") && !strcmp(argv[2], "run")) ||
+       (!strcmp(argv[1], "--checkout-build") && !strcmp(argv[2], "build")))) {
     argv[1] = argv[0];
     argv++;
     argc--;
-    checkout_run(argv);
+    checkout_run(argv, !strcmp(argv[1], "run"));
   }
 #endif
   if (argc < 2 || !strcmp(argv[1], "--help")) {

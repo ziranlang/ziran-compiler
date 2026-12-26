@@ -21,16 +21,12 @@ static int checkout_input(const char *path, struct timespec built) {
          (info.st_mtim.tv_sec == built.tv_sec && info.st_mtim.tv_nsec <= built.tv_nsec);
 }
 
-static int checkout_target(int dir, const char *name, char *inputs) {
-  struct stat info;
-  if (fstatat(dir, name, &info, 0) || !S_ISREG(info.st_mode)) {
-    return 0;
-  }
+static int checkout_inputs(char *inputs, struct timespec built) {
   char *state;
   for (char *file = strtok_r(inputs, " ", &state); file;
        file = strtok_r(NULL, " ", &state)) {
     if (!strchr(file, '*')) {
-      if (!checkout_input(file, info.st_mtim)) {
+      if (!checkout_input(file, built)) {
         return 0;
       }
       continue;
@@ -38,7 +34,7 @@ static int checkout_target(int dir, const char *name, char *inputs) {
     glob_t matches = {0};
     int current = glob(file, GLOB_ERR | GLOB_NOSORT, NULL, &matches) == 0;
     for (size_t i = 0; current && i < matches.gl_pathc; i++) {
-      current = checkout_input(matches.gl_pathv[i], info.st_mtim);
+      current = checkout_input(matches.gl_pathv[i], built);
     }
     globfree(&matches);
     if (!current) {
@@ -48,7 +44,7 @@ static int checkout_target(int dir, const char *name, char *inputs) {
   return 1;
 }
 
-static int checkout_current(void) {
+static int checkout_current(int need_runner) {
   const char *root = getenv("ZIRAN_ROOT"), *build = getenv("BUILD_DIR");
   if (!root || !build) {
     return 0;
@@ -67,10 +63,21 @@ static int checkout_current(void) {
     close(cwd);
     return 0;
   }
-  char compiler[] = ZIRAN_COMPILER_INPUTS;
+  /* A concurrent Make may have replaced the driver since exec. Never
+     validate the running code against the replacement's timestamp. */
+  struct stat running, target;
+  int same = !stat("/proc/self/exe", &running) &&
+             !fstatat(dir, "ziran-compile", &target, 0) &&
+             running.st_dev == target.st_dev && running.st_ino == target.st_ino;
+  /* Lua includes Text outside the SDK's compiler header patterns. */
+  char compiler[] =
+      ZIRAN_COMPILER_INPUTS " modules/text/ziran_text.h src/compiler/frontends/*/*.inc";
   char runner[] = ZIRAN_RUNNER_INPUTS;
-  int current = checkout_target(dir, "ziran-compile", compiler) &&
-                checkout_target(dir, "ziran-run", runner);
+  int current = same && checkout_inputs(compiler, running.st_mtim);
+  if (current && need_runner) {
+    current = !fstatat(dir, "ziran-run", &target, 0) && S_ISREG(target.st_mode) &&
+              checkout_inputs(runner, target.st_mtim);
+  }
   close(dir);
   if (fchdir(cwd)) {
     zx_error("cannot restore working directory after checking build inputs");
@@ -79,7 +86,8 @@ static int checkout_current(void) {
   return current;
 }
 #else
-static int checkout_current(void) {
+static int checkout_current(int need_runner) {
+  (void)need_runner;
   return 0;
 }
 #endif
@@ -88,12 +96,12 @@ static int checkout_current(void) {
 /* The launcher has passed the normal command line and an absolute driver
    path. A stale compiler must never handle the source. Let Make update it
    and restart with the original arguments and normal runner check. */
-static void checkout_run(char **argv) {
+static void checkout_run(char **argv, int need_runner) {
   const char *root = getenv("ZIRAN_ROOT");
   if (!root || !*root || !getenv("BUILD_DIR") || argv[0][0] != '/') {
     zx_error("invalid checkout invocation");
   }
-  if (!checkout_current()) {
+  if (!checkout_current(need_runner)) {
     Driver d = {0};
     driver_argument(&d, "make");
     driver_argument(&d, "-sr");
@@ -107,6 +115,9 @@ static void checkout_run(char **argv) {
     }
     execv(argv[0], argv);
     zx_error("cannot restart %s", argv[0]);
+  }
+  if (!need_runner) {
+    return;
   }
   char pid[32];
   snprintf(pid, sizeof pid, "%ld", (long)getpid());
