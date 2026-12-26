@@ -993,6 +993,9 @@ Type *frontend_primitive_member(Frontend *f, Scope *scope, Type *receiver,
               library_function(f, text, 1, text, frontend_primitive(f, TYPE_ANY), NULL);
           callback->rest = 1;
           args[i] = frontend_union(f, text, callback);
+        } else if (parameter == ZX_FONT_SIZE) {
+          args[i] = frontend_union(f, frontend_primitive(f, ZX_STRING),
+                                   frontend_primitive(f, ZX_NUMBER));
         } else if (parameter == ZX_LOCALES) {
           args[i] =
               i == 2 ? frontend_primitive(f, ZX_OBJECT) : frontend_locales_argument(f);

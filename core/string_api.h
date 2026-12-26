@@ -14,7 +14,8 @@ enum {
   ZX_LOCALES,
   ZX_PATTERN,
   ZX_MATCH_RESULT,
-  ZX_MATCH_ITERATOR
+  ZX_MATCH_ITERATOR,
+  ZX_FONT_SIZE
 };
 
 static const ZxStringMethod zx_string_api[] = {
@@ -25,6 +26,18 @@ static const ZxStringMethod zx_string_api[] = {
     {"concat", 0, SIZE_MAX, ZX_STRING, ZX_STRING, ZX_STRING, 0},
     {"endsWith", 1, 2, ZX_STRING, ZX_NUMBER, ZX_BOOLEAN, 0},
     {"fixed", 0, 0, 0, 0, ZX_STRING, 0},
+    {"anchor", 1, 1, ZX_STRING, 0, ZX_STRING, 0},
+    {"big", 0, 0, 0, 0, ZX_STRING, 0},
+    {"blink", 0, 0, 0, 0, ZX_STRING, 0},
+    {"bold", 0, 0, 0, 0, ZX_STRING, 0},
+    {"fontcolor", 1, 1, ZX_STRING, 0, ZX_STRING, 0},
+    {"fontsize", 1, 1, ZX_FONT_SIZE, 0, ZX_STRING, 0},
+    {"italics", 0, 0, 0, 0, ZX_STRING, 0},
+    {"link", 1, 1, ZX_STRING, 0, ZX_STRING, 0},
+    {"small", 0, 0, 0, 0, ZX_STRING, 0},
+    {"strike", 0, 0, 0, 0, ZX_STRING, 0},
+    {"sub", 0, 0, 0, 0, ZX_STRING, 0},
+    {"sup", 0, 0, 0, 0, ZX_STRING, 0},
     {"includes", 1, 2, ZX_STRING, ZX_NUMBER, ZX_BOOLEAN, 0},
     {"indexOf", 1, 2, ZX_STRING, ZX_NUMBER, ZX_NUMBER, 0},
     {"isWellFormed", 0, 0, 0, 0, ZX_BOOLEAN, 0},

@@ -2549,6 +2549,8 @@ static Type *string_call(Check *c, Node *node, const char *name, size_t count) {
       expected = check_union(f, primitive(c, ZX_STRING), frontend_regexp(f));
     } else if (i == 2 && !strcmp(name, "localeCompare")) {
       expected = primitive(c, ZX_OBJECT);
+    } else if (kind == ZX_FONT_SIZE) {
+      expected = check_union(f, primitive(c, ZX_STRING), primitive(c, ZX_NUMBER));
     } else if (kind == ZX_LOCALES) {
       expected = frontend_locales_argument(f);
     } else {
