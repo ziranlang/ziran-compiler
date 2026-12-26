@@ -199,6 +199,7 @@ int main(int argc, char **argv) {
 #ifndef _WIN32
   if (argc >= 3 &&
       ((!strcmp(argv[1], "--checkout-run") && !strcmp(argv[2], "run")) ||
+       (!strcmp(argv[1], "--checkout-check") && !strcmp(argv[2], "check")) ||
        (!strcmp(argv[1], "--checkout-build") && !strcmp(argv[2], "build")))) {
     argv[1] = argv[0];
     argv++;
