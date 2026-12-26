@@ -2523,6 +2523,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
           (is_constructor || private_name_token || accessor)) {
         source_error(l->source, member->start, "unsupported decorated class member");
       }
+      if (is_constructor && !js_class && (member->flags & F_ASYNC)) {
+        source_diagnostic(
+            l->source, modifiers.async_start,
+            "TS1089: 'async' modifier cannot appear on a constructor declaration.");
+      }
       if (is_constructor && is_static) {
         source_diagnostic(
             l->source, modifiers.start,

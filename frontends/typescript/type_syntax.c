@@ -142,7 +142,8 @@ void parse_binding_name(Parser *p) {
     }
     return;
   }
-  if ((p->async_body || p->static_block) && token_is(&p->lex, "await")) {
+  if ((p->async_body || p->async_parameters || p->static_block) &&
+      token_is(&p->lex, "await")) {
     source_diagnostic(p->lex.source, p->lex.token.start,
                       "TS1359: Identifier expected. 'await' is a reserved word here.");
   }

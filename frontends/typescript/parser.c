@@ -371,9 +371,11 @@ static Node *function_parameters(Parser *p, Node *fn, int generator) {
   p->generator = generator ? fn : NULL;
   p->yield_scope = YIELD_PARAMETER;
   if (frontend_javascript_source(p->lex.source)) {
-    p->class_field = p->async_body = p->static_block = 0;
-    p->async_parameters = !!(fn->flags & F_ASYNC);
+    p->class_field = p->static_block = 0;
   }
+  /* A nested ordinary function may bind await even inside an async body. */
+  p->async_body = 0;
+  p->async_parameters = !!(fn->flags & F_ASYNC);
   Node *params = parse_parameters(p, 1);
   p->class_field = field;
   p->async_body = async_body;
@@ -423,8 +425,9 @@ static Node *function(Parser *p, int declaration, int is_async) {
   size_t name_start = n->start;
   if (l->token.kind == TOK_NAME) {
     parse_binding_name(p);
-    if (!declaration && frontend_javascript_source(l->source) &&
-        ((is_async && token_is(l, "await")) || (generator && token_is(l, "yield")))) {
+    if (!declaration && ((is_async && token_is(l, "await")) ||
+                         (generator && frontend_javascript_source(l->source) &&
+                          token_is(l, "yield")))) {
       source_error(l->source, l->token.start,
                    "TS1359: Identifier expected. '%s' is a reserved word here.",
                    l->token.text);
@@ -863,9 +866,7 @@ static Node *arrow(Parser *p, int single, int is_async) {
   }
   n->type_parameters = parse_type_parameters(p);
   int async_parameters = p->async_parameters;
-  if (frontend_javascript_source(l->source)) {
-    p->async_parameters |= is_async || p->async_body;
-  }
+  p->async_parameters |= is_async || p->async_body;
   if (single) {
     Node *param = make(p, N_PARAM);
     param->a = parse_pattern(p);
@@ -2808,8 +2809,9 @@ Node *parse_expression(Parser *p, int minimum) {
   }
   int await_operator = token_is(l, "await") && (!p->function_depth || p->async_body ||
                                                 !frontend_javascript_source(l->source));
-  if (await_operator && (frontend_javascript_source(l->source) ||
-                         (!p->static_block && !p->async_body && !p->module))) {
+  if (await_operator &&
+      (frontend_javascript_source(l->source) ||
+       (!p->static_block && !p->async_body && !p->async_parameters && !p->module))) {
     Lexer next = *l;
     lex_next(&next);
     /* In script code await is also a valid identifier. An expression
@@ -2822,6 +2824,11 @@ Node *parse_expression(Parser *p, int minimum) {
   }
   if (p->async_parameters && token_is(l, "await")) {
     parse_reserved(p, "await", l->token.start);
+    if (!frontend_javascript_source(l->source)) {
+      source_diagnostic(
+          l->source, l->token.start,
+          "TS2524: 'await' expressions cannot be used in a parameter initializer.");
+    }
   }
   if (await_operator) {
     /* An awaited value is an operand of the binary operators that follow. */
@@ -2833,7 +2840,8 @@ Node *parse_expression(Parser *p, int minimum) {
       left->flags |= F_STATIC_BLOCK;
     }
     lex_next(l);
-    if (p->static_block && !frontend_javascript_source(l->source) &&
+    if ((p->static_block || p->async_parameters) &&
+        !frontend_javascript_source(l->source) &&
         (token_is(l, "]") || token_is(l, ")") || token_is(l, "=>"))) {
       source_syntax_diagnostic(l->source, l->token.start,
                                "TS1109: Expression expected.");
@@ -3987,6 +3995,15 @@ static Node *parse_statement_body(Parser *p) {
   if (token_is(l, "declare")) {
     Lexer look = *l;
     lex_next(&look);
+    if (!look.token.line_break_before && token_is(&look, "async") &&
+        !frontend_javascript_source(l->source)) {
+      Lexer after = look;
+      lex_next(&after);
+      if (!after.token.line_break_before && token_is(&after, "function")) {
+        source_error(l->source, look.token.start,
+                     "TS1040: 'async' modifier cannot be used in an ambient context.");
+      }
+    }
     if (!look.token.line_break_before && token_is(&look, "global")) {
       Lexer body = look;
       lex_next(&body);
@@ -4287,7 +4304,27 @@ static Node *parse_statement_body(Parser *p) {
     lex_next(&look);
     if (!look.token.line_break_before && token_is(&look, "function")) {
       lex_next(l);
+      if (p->ambient && !frontend_javascript_source(l->source)) {
+        source_diagnostic(
+            l->source, n->start,
+            "TS1040: 'async' modifier cannot be used in an ambient context.");
+      }
       return function(p, 1, 1);
+    }
+    if (!look.token.line_break_before && !frontend_javascript_source(l->source) &&
+        (token_is(&look, "class") || token_is(&look, "enum") ||
+         token_is(&look, "interface") || token_is(&look, "namespace") ||
+         token_is(&look, "module") || token_is(&look, "type") ||
+         token_is(&look, "var") || token_is(&look, "let") ||
+         token_is(&look, "const"))) {
+      Lexer after = look;
+      lex_next(&after);
+      if (!token_is(&after, "=>")) {
+        source_diagnostic(l->source, n->start,
+                          "TS1042: 'async' modifier cannot be used here.");
+        *l = look;
+        return parse_statement_body(p);
+      }
     }
   }
   if (token_is(l, "function")) {
