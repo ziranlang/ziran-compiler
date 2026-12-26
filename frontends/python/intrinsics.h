@@ -199,6 +199,13 @@ static const struct {
     {"$textTranslate", text_translate_source},
     {"$makeTrans", make_trans_source},
     {"$bytesMakeTrans", bytes_make_trans_source},
+    {"$editBytes", edit_bytes_source},
+    {"$resizeBytes", "function $resizeBytes(x, size) {\n"
+                     "  if (x.$exports && size !== x.$count)\n"
+                     "    throw $errors.types.BufferError('Existing exports of data: "
+                     "object cannot be re-sized');\n"
+                     "  x.$count = size;\n"
+                     "}\n"},
     {"$bytesMethod", bytes_method_source},
     {"$typeMethod", type_method_source},
     {"$numberMethod", number_method_source},
@@ -1357,6 +1364,12 @@ static const struct {
     {"$inplace",
      "function $inplace(op,a,b) {\n"
      "  if (typeof a === 'number') return $binary(op, a, b);\n"
+     "  if (a?.$buffer && !a.$view && (op === '+' || op === '*')) {\n"
+     "    const result = $binary(op, a, b);\n"
+     "    $resizeBytes(a, result.$count);\n"
+     "    if (a.$data.length !== result.$count) a.$data = result.$data;\n"
+     "    return a;\n"
+     "  }\n"
      "  const own = a?.[$inplaceNames[op]];\n"
      "  if (own && (!(a instanceof Map) || $when('extended', $extended)?.(a))) {\n"
      "    const result = own.call(a, b);\n"
@@ -1400,6 +1413,13 @@ static const struct {
                "  }\n"
                "  return $binary('+', a, b);\n"
                "}\n"},
+    {"$addView",
+     "function $addView(left, view) {\n"
+     "  // An overloaded addition may keep the view, builtin concatenation cannot.\n"
+     "  if (!(left instanceof Uint8Array) && !(left?.$buffer && !left.$view))\n"
+     "    return $opAdd(left, view);\n"
+     "  try { return $opAdd(left, view); } finally { view.release(); }\n"
+     "}\n"},
     {"$opSub", "function $opSub(a, b) {\n"
                "  if (typeof a === 'number' && typeof b === 'number') {\n"
                "    const value = a - b;\n"
@@ -1585,11 +1605,17 @@ static const struct {
      "    }\n"
      "  }\n"
      "  if (op === \"+\") {\n"
-     "    if (a instanceof Uint8Array && b instanceof Uint8Array) {\n"
-     "      const out = new Uint8Array(a.length + b.length);\n"
-     "      out.set(a, 0);\n"
-     "      out.set(b, a.length);\n"
-     "      return out;\n"
+     "    if (a instanceof Uint8Array || (a?.$buffer && !a.$view)) {\n"
+     "      if (!(b instanceof Uint8Array) && (!b?.$buffer || b.$released ||\n"
+     "          (b.$view && b.$count > 1 && b.$stride !== 1)))\n"
+     "        throw $TypeError(\"can't concat \" + $typeName(b) + ' to ' + "
+     "$typeName(a));\n"
+     "      const left = a.$buffer ? a.$bytes() : a, right = b.$buffer ? b.$bytes() : "
+     "b;\n"
+     "      const out = new Uint8Array(left.length + right.length);\n"
+     "      out.set(left, 0);\n"
+     "      out.set(right, left.length);\n"
+     "      return a.$buffer ? a.$type(out) : out;\n"
      "    }\n"
      "    if (Array.isArray(a) && Array.isArray(b) && !!a.$tuple === !!b.$tuple)\n"
      "      return a.$tuple ? $tuple(a.concat(b)) : a.concat(b);\n"
@@ -1605,6 +1631,8 @@ static const struct {
      "    throw $unsupported(op, a, b);\n"
      "  }\n"
      "  if (op === \"*\") {\n"
+     "    if (a?.$buffer && !a.$view) return a.$type($binary('*', a.$bytes(), b));\n"
+     "    if (b?.$buffer && !b.$view) return $binary('*', b, a);\n"
      "    if (a instanceof Uint8Array) {\n"
      "      b = $asIndex(b);\n"
      "      if (typeof b === 'bigint') throw $errors.types.OverflowError('repetition "
@@ -2029,6 +2057,9 @@ static const struct {
      "    if (read !== undefined && typeof x !== 'function' && x.__getattribute__) "
      "return read(x, name)(...args);\n"
      "    if (known?.$fn !== undefined) return known.$fn(x, ...args);\n"
+     "    if (x.$buffer && !x.$view && '" PY_MUTABLE_BYTES_METHODS
+     "'.includes(' ' + name + ' '))\n"
+     "      return $editBytes(x, name, args);\n"
      "    if ('" PY_BYTEARRAY_METHODS "'.includes(' ' + name + ' ') && x.$buffer &&\n"
      "        !x.$view && x[name] === undefined) return $bytesMethod(x, name, args);\n"
      "    const layered = $when('extended', $layered);\n"

@@ -34,7 +34,8 @@
 #define PY_BYTES_METHODS                                                               \
   " hex join splitlines decode islower isupper lower upper " PY_SHARED_METHODS         \
       PY_ASCII_METHODS
-#define PY_BYTEARRAY_METHODS PY_BYTES_METHODS
+#define PY_MUTABLE_BYTES_METHODS " append clear copy extend insert pop remove reverse "
+#define PY_BYTEARRAY_METHODS PY_BYTES_METHODS PY_MUTABLE_BYTES_METHODS
 #define PY_INT_METHODS                                                                 \
   " as_integer_ratio bit_count bit_length conjugate is_integer to_bytes "
 #define PY_FLOAT_METHODS " as_integer_ratio conjugate hex is_integer "

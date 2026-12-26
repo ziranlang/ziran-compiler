@@ -2739,14 +2739,18 @@ static void call(Python *p, Tree *n) {
   emit(p, boxed ? ")).$value" : run ? "))" : ")");
 }
 
-/* A direct use of the builtin with fixed arity needs only its induction
-   values. Keep evaluation left to right, including for empty ranges. */
-static int range_call(Python *p, Tree *iter) {
+static int builtin_call_named(Python *p, Tree *iter, const char *name) {
   if (!is(iter, "Call") || field(iter, "keywords")) {
     return 0;
   }
   Tree *fn = field(iter, "func");
-  return is(fn, "Name") && !strcmp(text(fn, "id"), "range") && !name_bound(p, "range");
+  return is(fn, "Name") && !strcmp(text(fn, "id"), name) && !name_bound(p, name);
+}
+
+/* A direct use of the builtin with fixed arity needs only its induction
+   values. Keep evaluation left to right, including for empty ranges. */
+static int range_call(Python *p, Tree *iter) {
+  return builtin_call_named(p, iter, "range");
 }
 
 static int range_arity(Tree *args) {
@@ -3067,7 +3071,11 @@ static void expr(Python *p, Tree *n) {
       emit(p, "(%lld)", (long long)folded);
       return;
     }
-    if (is(op, "BitOr")) {
+    if (is(op, "Add") && builtin_call_named(p, field(n, "right"), "memoryview")) {
+      /* Only a directly constructed view is a temporary. A saved view still
+         prevents its exporter from resizing after concatenation. */
+      emit(p, "$addView(");
+    } else if (is(op, "BitOr")) {
       emit(p, "$typeOr(");
     } else {
       operator_call(p, operator_name(p, op), "$binary");
