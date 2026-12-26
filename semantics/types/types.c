@@ -933,6 +933,12 @@ Type *frontend_primitive_member(Frontend *f, Scope *scope, Type *receiver,
     receiver = receiver->element;
   }
   int kind = frontend_kind(receiver);
+  /* Different primitive wrappers can still provide a common method. */
+  if (receiver && receiver->kind == TYPE_UNION && kind == TYPE_UNKNOWN) {
+    Type *left = frontend_primitive_member(f, scope, receiver->element, name);
+    Type *right = frontend_primitive_member(f, scope, receiver->result, name);
+    return left && right ? frontend_union(f, left, right) : NULL;
+  }
   if (receiver && receiver->kind == ZX_OBJECT && receiver->name) {
     if (!strcmp(receiver->name, "Number")) {
       kind = ZX_NUMBER;
@@ -3217,6 +3223,14 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     t = base->parameters[index];
     break;
   }
+  case N_TYPE_PREDICATE:
+    /* Valid return annotations are consumed by function_result. Keep the
+     * boolean value type for definite-assignment and initializer checks. */
+    source_diagnostic(n->source, n->start,
+                      "TS1228: A type predicate is only allowed in return type "
+                      "position for functions and methods.");
+    t = frontend_primitive(f, ZX_BOOLEAN);
+    break;
   case N_TYPE_TEMPLATE:
     t = frontend_primitive(f, ZX_STRING);
     t->syntax = n;

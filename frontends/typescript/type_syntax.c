@@ -891,7 +891,10 @@ static Node *type_atom(Parser *p) {
         prop->annotation->text = "any";
       } else {
         token_expect(l, ":");
-        prop->annotation = parse_assertion_type(p);
+        /* `this is T` parses as a predicate even in a property signature.
+         * A named parameter predicate here is instead a syntax error. */
+        prop->annotation =
+            token_is(l, "this") ? parse_type(p) : parse_assertion_type(p);
         if (token_is(l, "is") && !l->token.line_break_before) {
           parse_expected(p, ";");
           lex_next(l);
@@ -1244,7 +1247,7 @@ Node *parse_binding_type(Parser *p, BindingContext context) {
   int parameter = context == BIND_PARAMETER;
   Lexer *l = &p->lex;
   Node *type = type_expression(
-      p, !parameter || token_is(l, "asserts") || token_is(l, "this"), 0);
+      p, context == BIND_FIELD || token_is(l, "asserts") || token_is(l, "this"), 0);
   if (context != BIND_FIELD && type->kind == N_TYPE_PREDICATE) {
     source_diagnostic(l->source, type->start,
                       "TS1228: A type predicate is only allowed in return type "

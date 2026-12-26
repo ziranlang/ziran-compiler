@@ -2296,6 +2296,10 @@ static Type *function(Check *c, Node *n, Type *expected) {
     }
     check_class_fields(c, n);
   }
+  if ((n->flags & F_GETTER) && n->annotation &&
+      n->annotation->kind == N_TYPE_PREDICATE) {
+    frontend_type(c->frontend, n->scope, n->annotation);
+  }
   /* A predicate may query typeof on its own contextually typed parameter. */
   if (n->annotation && n->annotation->kind == N_TYPE_PREDICATE && expected &&
       expected->kind == ZX_FUNCTION && !(n->flags & F_CHECKED)) {
