@@ -64,6 +64,7 @@ typedef struct {
   int styled;
   int awt;
   int factories;
+  int wrappers;
   int futures;
   int synchronizers;
   int functions;
@@ -751,6 +752,11 @@ static const char *mapped_type(Java *j, const char *base) {
     j->char_sequences = 1;
     return "$JavaCharSequence";
   }
+  if (!strcmp(base, "Number") && !lookup(j->declared_types, base)) {
+    j->wrappers = j->builders = j->math_calls = 1;
+    j->numeric |= 3;
+    return "$PrimitiveBox";
+  }
   if (!strcmp(base, "Integer") && !lookup(j->declared_types, base)) {
     return "Number";
   }
@@ -1258,6 +1264,7 @@ static const char *fn_static(Java *j) {
 #include "buffers.h"
 #include "sequences.h"
 #include "futures.h"
+#include "wrappers.h"
 #include "factories.h"
 #include "maps.h"
 #include "vectors.h"
@@ -1497,6 +1504,9 @@ static const char *operand(Java *j) {
   }
   if (!sdk_type) {
     sdk_type = style_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = wrapper_call(j);
   }
   if (!sdk_type) {
     sdk_type = future_call(j);
@@ -3918,6 +3928,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.exception_types) {
     wrap(&j, 0, "type Exception = Error; type RuntimeException = Error; ", "");
+  }
+  if (j.wrappers) {
+    wrap(&j, 0, wrapper_support, "");
   }
   if (j.futures) {
     wrap(&j, 0, future_support, "");
