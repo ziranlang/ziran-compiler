@@ -939,6 +939,11 @@ void driver_native(Driver *d, const char *target, const char *output,
       }
       driver_windows_libraries(d, data);
     } else {
+      const char *mascot = driver_path(d, d->root, "src/platform/x11/capybara.png");
+      if (strpbrk(mascot, "\"\\\r\n")) {
+        zx_error("unsupported character in SDK icon path");
+      }
+      driver_argument(d, suffix(d, "-DZIRAN_MASCOT=\"", suffix(d, mascot, "\"")));
       static const char *const x11[] = {
           "src/platform/x11/text.c",        "src/platform/x11/text_field.c",
           "src/platform/x11/platform.c",    "src/platform/x11/clipboard.c",
