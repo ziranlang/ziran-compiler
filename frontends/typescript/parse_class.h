@@ -2222,6 +2222,12 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     ClassDecorator *element_decorators = class_decorators(p, &keys, &last_key);
     p->derived = base != NULL;
     ClassModifiers modifiers = class_modifiers(p);
+    if (!js_class && element_decorators &&
+        (modifiers.declare || p->ambient || (modifiers.flags & F_ABSTRACT))) {
+      source_diagnostic(l->source, element_decorators->start,
+                        "TS1206: Decorators are not valid here.");
+      element_decorators = NULL;
+    }
     int is_static = modifiers.is_static;
     if (is_static && token_is(l, "{")) {
       if (element_decorators) {
@@ -3027,6 +3033,10 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                                      "accessor, or property was expected.");
           }
           call_arguments(p, make(p, N_CALL));
+        } else if (token_is(l, "@")) {
+          source_syntax_error(l->source, l->token.start,
+                              "TS1436: Decorators must precede the name and all "
+                              "keywords of property declarations.");
         } else {
           source_syntax_error(l->source, l->token.start,
                               "TS1442: Expected '=' for property initializer.");

@@ -3423,7 +3423,50 @@ static int call_with_spread(Check *c, Node *n, Type *context, Type **result) {
   return 1;
 }
 
+/* The generated apply call passes two arguments to the decorator: the
+ * member value and a context object. Check the captured callable before
+ * Object.apply erases the signature. Overloads may accept different arities. */
+static void check_member_decorator(Check *c, Node *call) {
+  Type *type = frontend_infer(c->frontend, c->scope, call->items);
+  if (type->kind != ZX_FUNCTION) {
+    return;
+  }
+  const char *kind = call->text;
+  int takes_value = 0;
+  for (Type *sig = type; sig; sig = sig->next) {
+    if (!sig->arity && !sig->rest) {
+      continue;
+    }
+    takes_value = 1;
+    if (sig->required > 2 || (sig->arity >= 2 && !sig->rest &&
+                              primitive_instance_operand(sig->parameters[1]))) {
+      continue;
+    }
+    if (!strcmp(kind, "field") && sig->arity && !sig->rest &&
+        !(sig->syntax && sig->syntax->type_parameters) &&
+        !check_assignable(frontend_undefined(c->frontend), sig->parameters[0], 0)) {
+      continue;
+    }
+    return;
+  }
+  if (!takes_value) {
+    source_diagnostic(call->source, call->name_start,
+                      "TS1329: This function accepts too few arguments to be used as a "
+                      "decorator. Did you mean to call it first?");
+    return;
+  }
+  const char *code =
+      !strcmp(kind, "field") || !strcmp(kind, "accessor") ? "TS1240" : "TS1241";
+  source_diagnostic(
+      call->source, call->name_start,
+      "%s: Unable to resolve signature of %s decorator when called as an expression.",
+      code, kind);
+}
+
 static Type *call(Check *c, Node *n, Type *context) {
+  if (n->flags & F_MEMBER_DECORATOR) {
+    check_member_decorator(c, n);
+  }
   if (frontend_asset_require(c->frontend, c->scope, n)) {
     return n->type;
   }

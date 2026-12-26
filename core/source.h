@@ -204,6 +204,8 @@ enum {
   F_PARAMETER_PROPERTY = 1 << 22,
   F_NEW_TARGET = 1 << 21,
   F_DECORATOR = 1 << 20,
+  /* N_CALL applying a TS member decorator through Object.apply. */
+  F_MEMBER_DECORATOR = 1 << 15,
   F_OMITTED = 1 << 19,
   /* Only on an N_NAME read diagnosed by definite assignment checking. */
   F_UNASSIGNED_READ = 1 << 17,

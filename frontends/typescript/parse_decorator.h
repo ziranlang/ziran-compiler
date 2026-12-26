@@ -284,6 +284,11 @@ static Node *apply_decorators(ClassDecorator *list, Node *member, const char *ki
           class_node(at, d->receiver ? N_NAME : N_UNDEFINED, d->receiver);
       receiver->next = class_node(at, N_ARRAY, NULL);
       receiver->next->items = arg;
+      if (!frontend_javascript_source(member->source) && at->kind != N_FUNCTION) {
+        call->flags |= F_MEMBER_DECORATOR;
+        call->name_start = d->start;
+        call->text = kind;
+      }
     } else {
       call = class_node(at, N_CALL, NULL);
       call->a = class_node(at, N_NAME, d->function);
