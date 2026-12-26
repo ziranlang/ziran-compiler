@@ -116,6 +116,21 @@ static void record_descriptor(Frontend *f, const char *name, Node *descriptor) {
   }
 }
 
+/* Follow constant aliases of a key or descriptor map. A declaration can
+ * refer back to itself, including through a cycle of imports. */
+static Node *descriptor_source(Node *n) {
+  n = frontend_reference(n);
+  for (int i = 0; i < EFFECT_DEPTH && n && n->kind == N_NAME && n->symbol; i++) {
+    Symbol *s = frontend_resolve(n->symbol);
+    Node *decl = s ? s->declaration : NULL;
+    if (!decl || decl->kind != N_BIND || !(decl->flags & F_CONST) || !decl->b) {
+      break;
+    }
+    n = frontend_reference(decl->b);
+  }
+  return n;
+}
+
 static void define_accessor(Frontend *f, Node *call) {
   Node *method = call->a;
   Node *arg = call->items ? call->items->next : NULL;
@@ -123,21 +138,30 @@ static void define_accessor(Frontend *f, Node *call) {
     return;
   }
   if (!strcmp(method->text, "defineProperty")) {
-    if (arg->kind == N_STRING && arg->next) {
-      record_descriptor(f, arg->text, arg->next);
+    Node *key = descriptor_source(arg);
+    if (key && key->kind == N_STRING && arg->next) {
+      record_descriptor(f, key->text, arg->next);
     }
     return;
   }
   /* Both Object.create and Object.defineProperties take a descriptor map
    * as their second argument. Each named entry describes a separate member. */
-  if (arg->kind != N_OBJECT || method->a->kind != N_NAME ||
-      strcmp(method->a->text, "Object") ||
+  if (method->a->kind != N_NAME || strcmp(method->a->text, "Object") ||
       (strcmp(method->text, "defineProperties") && strcmp(method->text, "create"))) {
     return;
   }
-  for (Node *entry = arg->items; entry; entry = entry->next) {
-    if (entry->kind == N_PROPERTY && entry->text && entry->a) {
-      record_descriptor(f, entry->text, entry->a);
+  Node *map = descriptor_source(arg);
+  if (!map || map->kind != N_OBJECT) {
+    return;
+  }
+  for (Node *entry = map->items; entry; entry = entry->next) {
+    if (entry->kind != N_PROPERTY || !entry->a || (entry->flags & F_SPREAD)) {
+      continue;
+    }
+    Node *key = descriptor_source(entry->b);
+    const char *name = !key ? entry->text : key->kind == N_STRING ? key->text : NULL;
+    if (name) {
+      record_descriptor(f, name, entry->a);
     }
   }
 }
