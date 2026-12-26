@@ -195,7 +195,7 @@ static uint32_t text_method(const NativeCalls *calls, uint32_t name) {
 static int table_name(const NativeCalls *calls, uint32_t name) {
   static const char *const names[ZX_TABLE_OPERATIONS] = {"get", "set", "add", "has",
                                                          "delete"};
-  if (name >= calls->program->string_count) {
+  if (!calls || !calls->program || name >= calls->program->string_count) {
     return -1;
   }
   const ZxHeap *text = calls->program->strings[name].heap;

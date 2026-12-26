@@ -28,6 +28,22 @@ def run(*args, **kwargs):
     return subprocess.run(*args, check=True, **kwargs)
 
 
+def build_check_tools(stage, spec_stage, output, flags):
+    # Both helpers are self-contained. The compiler and runner link system objects.
+    cc = [flags[0]]
+    if "CC" not in os.environ and shutil.which("ftlc"):
+        cc = ["ftlc", "-j", "1"]
+    registers = output / "native-registers"
+    run([*cc, *flags[1:], "-ffunction-sections", "-fdata-sections",
+         "src/compiler/tools/native-registers.c", "-Wl,--gc-sections",
+         "-lm", "-o", str(registers)], cwd=stage)
+    run([str(registers)], cwd=stage)
+    validator = output / "zx01-check"
+    run([*cc, "-std=c99", "-pedantic-errors", "-O2", "-Wall", "-Wextra",
+         "-Werror", "-Isrc", "tests/wire-framing.c", "-o", str(validator)], cwd=spec_stage)
+    return validator
+
+
 def archive(repo, revision, output, paths=()):
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile() as stream:
@@ -181,11 +197,7 @@ def main():
             # Runtime-loaded Lua chunks use a bridge outside the main executable.
             run([*flags, "-fsyntax-only", "src/compiler/frontends/lua/compile.c"], cwd=stage)
             result["lua_compiler_unit_checked"] = True
-            registers = output / "native-registers"
-            run([*flags, "-ffunction-sections", "-fdata-sections",
-                 "src/compiler/tools/native-registers.c", "-Wl,--gc-sections",
-                 "-lm", "-o", str(registers)], cwd=stage)
-            run([str(registers)], cwd=stage)
+            validator = build_check_tools(stage, spec_stage, output, flags)
             result["native_registers_checked"] = True
             # Build an independent saved-image consumer from the same pinned SDK.
             runner = output / "zx-core"
@@ -205,10 +217,6 @@ def main():
             run([str(executable), "encode", str(source), "-o", str(image)], env=env)
             run([str(executable), "inspect", str(image), "--graph"], env=env,
                 stdout=subprocess.DEVNULL)
-            validator = output / "zx01-check"
-            run([cc, "-std=c99", "-pedantic-errors", "-O2", "-Wall", "-Wextra",
-                 "-Werror", "-Isrc", "tests/wire-framing.c", "-o", str(validator)],
-                cwd=spec_stage)
             run([str(validator), str(image)])
             # Each frontend package checks its fixtures against its language oracle.
             result["frontend_interoperability"] = {

@@ -200,9 +200,15 @@ static void check_storage_read(ZxFunction *f, const NativeCalls *calls, int fuse
     /* A constant inside the image can be copied in place. */
     key = strstr(ir, "call void @zx_load_string(");
   }
-  assert(key && strstr(key, !builtin ? "call void @zx_op_GET("
-                            : fused  ? "call void @zx_op_CALL("
-                                     : "call void @zx_shared_call_value("));
+  assert(key);
+  if (builtin) {
+    assert(strstr(key, fused ? "call void @zx_op_CALL("
+                             : "call void @zx_shared_call_value("));
+  } else {
+    /* Known property names can use a cached field slot. */
+    assert(strstr(key, "call void @zx_op_GET(") ||
+           strstr(key, "call void @zx_field_get("));
+  }
   assert((read != NULL) == fused);
   if (fused) {
     assert((key < read) == live);

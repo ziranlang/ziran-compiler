@@ -32,6 +32,10 @@ that compiler commit instead. `--build-dir PATH` selects another output folder. 
 success or failure. Cache archives remain outside source; final outputs are in
 `build/`.
 
+When available, FTLC builds the standalone register test and ZX01 validator.
+Set `CC` to select a compiler explicitly. The compiler and runner builds still
+use the system toolchain for their native objects and libraries.
+
 `check` builds a headless saved-image consumer and the pinned specification's
 independent validator. It compiles a TypeScript application, validates and
 inspects its emitted ZX01 image, executes that saved image expecting
