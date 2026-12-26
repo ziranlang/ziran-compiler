@@ -1,6 +1,57 @@
 /* Headless Swing state. Component properties use ordinary JavaBean accessors.
  * Shared models keep a separate identity and enforce range invariants. */
+static int border_type(const char *owner) {
+  if (strncmp(owner, "javax.swing.border.", 19)) {
+    return 0;
+  }
+  const char *k = owner + 19;
+  if (!strcmp(k, "Border") || !strcmp(k, "AbstractBorder")) {
+    return 1;
+  }
+  static const char *names[] = {
+      "LineBorder",      "EmptyBorder", "CompoundBorder", "EtchedBorder", "BevelBorder",
+      "SoftBevelBorder", "MatteBorder", "StrokeBorder",   "TitledBorder", NULL};
+  for (int i = 0; names[i]; i++) {
+    if (!strcmp(k, names[i])) {
+      return 2;
+    }
+  }
+  return 0;
+}
+
+static const char *sdk_call(Java *j, const char *owner, Lexer *look);
+
+static const char *border_factory(Java *j) {
+  Lexer look;
+  const char *method = sdk_call(j, "javax.swing.BorderFactory", &look);
+  if (!method || strncmp(method, "create", 6)) {
+    return NULL;
+  }
+  const char *kind = method + 6, *extra = "";
+  if (!strncmp(kind, "Raised", 6)) {
+    kind += 6;
+    extra = ",0";
+  } else if (!strncmp(kind, "Lowered", 7)) {
+    kind += 7;
+    extra = ",1";
+  }
+  const char *owner = format(j, "javax.swing.border.%s", kind);
+  if (border_type(owner) != 2) {
+    return NULL;
+  }
+  while (j->l.token.start < look.token.start) {
+    next(j);
+  }
+  j->swing = 1;
+  write_word(j, "new $Border");
+  argument_list(j, format(j, "'%s'%s", kind, extra));
+  return owner;
+}
+
 static int swing_type(const char *owner) {
+  if (border_type(owner)) {
+    return border_type(owner);
+  }
   if (!strcmp(owner, "javax.swing.ButtonGroup")) {
     return 2;
   }
@@ -82,6 +133,9 @@ static int swing_type(const char *owner) {
 }
 
 static const char *swing_storage(const char *owner) {
+  if (border_type(owner)) {
+    return "$Border";
+  }
   if (!strcmp(owner, "javax.swing.ButtonGroup")) {
     return "$ButtonGroup";
   }
@@ -176,8 +230,10 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
   j->swing = 1;
   const char *storage = swing_storage(owner);
   write_word(j, format(j, "new %s", storage));
-  if (!strcmp(storage, "$ButtonGroup") || !strcmp(storage, "$ListSelection") ||
-      !strncmp(storage, "$Table", 6)) {
+  if (border_type(owner)) {
+    argument_list(j, format(j, "'%s'", owner + 19));
+  } else if (!strcmp(storage, "$ButtonGroup") || !strcmp(storage, "$ListSelection") ||
+             !strncmp(storage, "$Table", 6)) {
     arguments(j);
   } else {
     argument_list(j, format(j, "'%s'", owner + 12));
@@ -190,6 +246,85 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
 }
 
 static const char swing_support[] =
+    "class $Border { "
+    "k:string;icon:any=null;pad=new "
+    "$Insets(0,0,0,0);mode=0;color:any=null;other:any=null;hi:any=null;lo:any=null;"
+    "inside:any=null;outside:any=null;round=false;stroke:any=null;title:any='';font:"
+    "any=null;position=0;align=4; "
+    "constructor(k:string,...a:any[]){this.k=k; "
+    "if(k==='LineBorder'){this.color=a[0];this.uniform(a.length>1?a[1]:1);this.round=a."
+    "length>2&&a[2];} "
+    "else if(k==='EmptyBorder'||k==='MatteBorder'){if(k==='MatteBorder'){const "
+    "item=a.pop();if(item!==null&&typeof "
+    "item.getIconWidth==='function'){this.icon=item;if(!a.length){const "
+    "w=item.getIconWidth();const h=item.getIconHeight();this.pad.set(h,w,h,w);}}else "
+    "this.color=item;}if(a.length===1){const "
+    "i=a[0];this.pad.set(i.top,i.left,i.bottom,i.right);}else "
+    "if(a.length===4)this.pad.set(a[0],a[1],a[2],a[3]);} "
+    "else if(k==='StrokeBorder'){if(a[0]===null)throw new "
+    "Error('NullPointerException');this.stroke=a[0];this.uniform(Math.ceil(this.stroke."
+    "getLineWidth()));if(a.length>1)this.color=a[1];} "
+    "else "
+    "if(k==='EtchedBorder'){this.uniform(2);this.mode=a.length===1||a.length===3?a."
+    "shift():1;if(a.length){this.hi=a[0];this.lo=a[1];}} "
+    "else "
+    "if(k==='BevelBorder'||k==='SoftBevelBorder'){this.uniform(k==='BevelBorder'?2:3);"
+    "this.mode=a[0];if(a.length===3){this.hi=a[1].brighter();this.color=a[1];this.lo=a["
+    "2];this.other=a[2].brighter();}else "
+    "if(a.length===5){this.hi=a[1];this.color=a[2];this.lo=a[3];this.other=a[4];}} "
+    "else if(k==='CompoundBorder'){if(a.length){this.outside=a[0];this.inside=a[1];}} "
+    "else if(k==='TitledBorder'){if(typeof "
+    "a[0]==='string')this.title=a[0];else{this.inside=a[0];if(a.length>1)this.title=a["
+    "1];if(a.length>3){this.setTitleJustification(a[2]);this.setTitlePosition(a[3]);}"
+    "if(a.length>4)this.font=a[4];if(a.length>5)this.color=a[5];}}} "
+    "uniform(n:number){this.pad.set(n,n,n,n);} "
+    "getBorderInsets(c:any=null,out:any=null):any{const d=out===null?new "
+    "$Insets(0,0,0,0):out;const "
+    "p=this.pad;d.set(p.top,p.left,p.bottom,p.right);if(this.k==='CompoundBorder'){"
+    "const parts=[this.outside,this.inside];for(let i=0;i<2;i++){const "
+    "b=parts[i];if(b!==null){const "
+    "x=b.getBorderInsets(c);d.top+=x.top;d.left+=x.left;d.bottom+=x.bottom;d.right+=x."
+    "right;}}}else "
+    "if(this.k==='TitledBorder'){if(this.title!==null&&this.title.length)throw new "
+    "Error('Titled border needs font "
+    "metrics');if(this.inside!==null)this.inside.getBorderInsets(c,d);}return d;} "
+    "getInteriorRectangle(c:any,x:number,y:number,w:number,h:number){const "
+    "p=this.getBorderInsets(c);return new "
+    "$Box('Rectangle',x+p.left,y+p.top,w-p.left-p.right,h-p.top-p.bottom);} "
+    "isBorderOpaque():boolean{if(this.k==='CompoundBorder')return "
+    "(this.outside===null||this.outside.isBorderOpaque())&&(this.inside===null||this."
+    "inside.isBorderOpaque());return "
+    "this.k==='BevelBorder'||this.k==='EtchedBorder'||(this.k==='LineBorder'&&!this."
+    "round)||(this.k==='MatteBorder'&&this.color!==null);} "
+    "getLineColor(){return this.color;}getRoundedCorners(){return "
+    "this.round;}getThickness(){return this.pad.top;}getMatteColor(){return "
+    "this.color;}getTileIcon():any{return this.icon;} "
+    "getInsideBorder(){return this.inside;}getOutsideBorder(){return "
+    "this.outside;}getStroke(){return this.stroke;}getPaint(){return this.color;} "
+    "getBevelType(){return this.mode;}getEtchType(){return this.mode;} "
+    "getHighlightColor(c:any=null):any{return "
+    "this.hi===null&&c!==null?c.getBackground().brighter():this.hi;} "
+    "getShadowColor(c:any=null):any{return "
+    "this.lo===null&&c!==null?c.getBackground().darker():this.lo;} "
+    "getHighlightInnerColor(c:any=null):any{return "
+    "this.color===null&&c!==null?c.getBackground().brighter():this.color;} "
+    "getHighlightOuterColor(c:any=null):any{return "
+    "this.hi===null&&c!==null?c.getBackground().brighter().brighter():this.hi;} "
+    "getShadowInnerColor(c:any=null):any{return "
+    "this.other===null&&c!==null?c.getBackground().darker():this.other;} "
+    "getShadowOuterColor(c:any=null):any{return "
+    "this.lo===null&&c!==null?c.getBackground().darker().darker():this.lo;} "
+    "getTitle(){return this.title;}setTitle(t:any){this.title=t;}getBorder(){return "
+    "this.inside;}setBorder(b:any){this.inside=b;} "
+    "getTitlePosition(){return "
+    "this.position;}setTitlePosition(p:number){if(p<0||p>6)throw new "
+    "Error('IllegalArgumentException');this.position=p;} "
+    "getTitleJustification(){return "
+    "this.align;}setTitleJustification(p:number){if(p<0||p>5)throw new "
+    "Error('IllegalArgumentException');this.align=p;} "
+    "getTitleFont(){return "
+    "this.font;}setTitleFont(f:any){this.font=f;}getTitleColor(){return "
+    "this.color;}setTitleColor(c:any){this.color=c;}} "
     "class $ListData { "
     "items:any[]=[];limit=10;choice:any=null;combo:boolean; "
     "constructor(k:string,values:any=null){this.combo=k==='DefaultComboBoxModel';if("
@@ -717,7 +852,10 @@ static const char swing_support[] =
     "findComponentAt(p:any,y:number=0):any{const x=typeof p==='number'?p:p.x;if(typeof "
     "p!=='number')y=p.y;if(!this.Visible)return null;const c=this.locate(x,y);return "
     "c===this||c===null?c:c.findComponentAt(x-c.x,y-c.y);} "
-    "getInsets(out:any=null):any{if(out===null)out=new "
+    "border:any=null;getBorder(){return this.border;}setBorder(b:any){const "
+    "old=this.border;this.border=b;this.firePropertyChange('border',old,b);} "
+    "getInsets(out:any=null):any{if(this.border!==null)return "
+    "this.border.getBorderInsets(this,out);if(out===null)out=new "
     "$Insets(0,0,0,0);out.set(0,0,0,0);return out;} "
     "insets(){return this.getInsets();} "
     "computeVisibleRect(r:any):void{const "

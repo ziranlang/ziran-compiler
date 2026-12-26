@@ -572,6 +572,7 @@ static const char *collection_type(const char *owner) {
                {"java.util.concurrent.BlockingQueue", "$Sequence"},
                {"java.util.concurrent.BlockingDeque", "$Sequence"},
                {"java.util.concurrent.TransferQueue", "$Sequence"},
+               {"java.util.Dictionary", "$StringMap"},
                {"java.util.AbstractMap", "$StringMap"},
                {"java.util.Map", "$StringMap"},
                {"java.util.SortedMap", "$StringMap"},
@@ -1512,6 +1513,9 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    sdk_type = border_factory(j);
+  }
   if (!sdk_type) {
     sdk_type = xml_stax_call(j);
   }
