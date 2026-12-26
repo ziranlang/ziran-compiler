@@ -10,7 +10,8 @@
 #endif
 
 typedef struct ProfileRecord {
-  struct ProfileRecord *next;
+  struct ProfileRecord *next, *collision;
+  uint32_t hash;
   char *phase, *module;
   uint64_t calls, inclusive, self, count;
 } ProfileRecord;
@@ -27,6 +28,8 @@ typedef struct ProfileScope {
 static ProfileScope *active;
 static uint64_t next_token, abandoned;
 static ProfileRecord *records, **last = &records;
+static ProfileRecord **buckets;
+static size_t bucket_count, record_count;
 
 static uint64_t now(void) {
 #ifdef _WIN32
@@ -114,6 +117,7 @@ static void report(void) {
     free(r);
     r = next;
   }
+  free(buckets);
   fputs("]}\n", stderr);
 }
 
@@ -143,14 +147,53 @@ static char *copy(const char *value) {
   return result;
 }
 
+/* Hash the phase including its terminator to separate the two byte strings. */
+static uint32_t record_hash(const char *phase, const char *module) {
+  uint32_t hash = 2166136261u;
+  do {
+    hash = (hash ^ (unsigned char)*phase) * 16777619u;
+  } while (*phase++);
+  while (*module) {
+    hash = (hash ^ (unsigned char)*module++) * 16777619u;
+  }
+  return hash;
+}
+
+/* Scopes hold record pointers. Rebuild only the bucket chains, leaving both
+ * those addresses and the first-seen order used by report() unchanged. */
+static void grow_index(void) {
+  size_t size = bucket_count ? bucket_count * 2 : 64;
+  ProfileRecord **table = size > bucket_count && size <= SIZE_MAX / sizeof *table
+                              ? calloc(size, sizeof *table)
+                              : NULL;
+  if (!table) {
+    fputs("ziran: out of memory recording compiler profile\n", stderr);
+    exit(1);
+  }
+  for (ProfileRecord *r = records; r; r = r->next) {
+    size_t slot = r->hash & (size - 1);
+    r->collision = table[slot];
+    table[slot] = r;
+  }
+  free(buckets);
+  buckets = table;
+  bucket_count = size;
+}
+
 static ProfileRecord *record(const char *phase, const char *module) {
   if (!module) {
     module = "";
   }
-  for (ProfileRecord *r = records; r; r = r->next) {
-    if (!strcmp(phase, r->phase) && !strcmp(module, r->module)) {
-      return r;
+  uint32_t hash = record_hash(phase, module);
+  if (bucket_count) {
+    for (ProfileRecord *r = buckets[hash & (bucket_count - 1)]; r; r = r->collision) {
+      if (r->hash == hash && !strcmp(phase, r->phase) && !strcmp(module, r->module)) {
+        return r;
+      }
     }
+  }
+  if (record_count == bucket_count) {
+    grow_index();
   }
   ProfileRecord *r = calloc(1, sizeof *r);
   if (!r) {
@@ -159,6 +202,11 @@ static ProfileRecord *record(const char *phase, const char *module) {
   }
   r->phase = copy(phase);
   r->module = copy(module);
+  size_t slot = hash & (bucket_count - 1);
+  r->hash = hash;
+  r->collision = buckets[slot];
+  buckets[slot] = r;
+  record_count++;
   *last = r;
   last = &r->next;
   return r;
