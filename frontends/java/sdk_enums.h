@@ -11,15 +11,12 @@ static int time_enum_type(const char *owner) {
 }
 
 static const char *sdk_enum(const char *owner) {
-  /* Shared javax enums differ in order and membership between the SDKs. */
+  /* Shared Java enums differ in order and membership between the SDKs. */
   const char *sdk = getenv("ZIRAN_JAVA_ENUM_SDK");
   if (sdk && strcmp(sdk, "android-37.0") && strcmp(sdk, "jdk-21")) {
     zx_error("ZIRAN_JAVA_ENUM_SDK must be android-37.0 or jdk-21");
   }
-  int android = !strncmp(owner, "android.", 8) ||
-                (sdk && !strcmp(sdk, "android-37.0") &&
-                 !strncmp(owner, "javax.net.ssl.SSLEngineResult.",
-                          sizeof "javax.net.ssl.SSLEngineResult." - 1));
+  int android = !strncmp(owner, "android.", 8) || (sdk && !strcmp(sdk, "android-37.0"));
   const char *const *table = android ? android_enums : jdk_enums;
   size_t lo = 0, hi = android ? sizeof android_enums / sizeof *android_enums
                               : sizeof jdk_enums / sizeof *jdk_enums;
