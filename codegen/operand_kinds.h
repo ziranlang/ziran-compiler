@@ -844,7 +844,7 @@ static int prototype_member(const char *name) {
                         "__defineSetter__ __lookupGetter__ __lookupSetter__ ");
 }
 
-static void find_records(KindScan *scan, Node *n) {
+static void find_record(KindScan *scan, Node *n) {
   Symbol *symbol = n->kind == N_FUNCTION ? frontend_resolve(n->symbol) : NULL;
   if (n->kind == N_BIND && n->a && n->a->kind == N_NAME && n->b &&
       n->b->kind == N_FUNCTION) {
@@ -868,6 +868,10 @@ static void find_records(KindScan *scan, Node *n) {
       scan->records = record;
     }
   }
+}
+
+static void find_records(KindScan *scan, Node *n) {
+  find_record(scan, n);
   visit_children(scan, n, find_records);
 }
 
@@ -895,77 +899,6 @@ static void add_site(KindScan *scan, Symbol *parameter, Node *argument) {
   *site =
       (KindSite){.module = scan->module, .argument = argument, .next = record->sites};
   record->sites = site;
-}
-
-/* Records each call's arguments and refutes every other use of a parameter. */
-static void record_uses(KindScan *scan, Node *n, Node *parent, Node *outer,
-                        Node *function) {
-  if (n->kind == N_NAME) {
-    Symbol *symbol = frontend_resolve(n->symbol);
-    if (n->text && !strcmp(n->text, "arguments")) {
-      /* The arguments object can replace or change a parameter. */
-      for (Node *p = function ? function->items : NULL; p; p = p->next) {
-        if (p->a && p->a->kind == N_NAME) {
-          refute(frontend_resolve(p->a->symbol));
-        }
-      }
-    }
-    if (!symbol || !symbol->record ||
-        (parent && parent->kind == N_PARAM && parent->a == n)) {
-      return;
-    }
-    int read = parent && parent->kind == N_GET && parent->a == n && parent->text &&
-               !(outer && outer->kind == N_CALL && outer->a == parent) &&
-               !(outer && outer->kind == N_BINARY && outer->a == parent &&
-                 parse_assignment_operator(outer->text)) &&
-               !(outer && (outer->kind == N_UNARY || outer->kind == N_POSTFIX) &&
-                 (!strcmp(outer->text, "++") || !strcmp(outer->text, "--") ||
-                  !strcmp(outer->text, "delete")));
-    if (!read) {
-      refute(symbol);
-      return;
-    }
-    MemberKinds **member = &symbol->record->members;
-    while (*member && strcmp((*member)->name, parent->text)) {
-      member = &(*member)->next;
-    }
-    if (!*member && !prototype_member(parent->text)) {
-      *member = source_alloc(&scan->frontend->arena, sizeof **member);
-      **member = (MemberKinds){.name = parent->text};
-    }
-    return;
-  }
-  if (n->kind == N_FUNCTION && !(n->flags & F_ARROW)) {
-    function = n;
-  }
-  if (n->kind == N_CALL && followed_call(n)) {
-    Node *callee = named_function(frontend_resolve(n->a->symbol)), *argument = n->items;
-    for (Node *p = callee->items; p; p = p->next) {
-      if (p->a && p->a->kind == N_NAME) {
-        add_site(scan, frontend_resolve(p->a->symbol), argument);
-      }
-      argument = argument ? argument->next : NULL;
-    }
-  }
-  Symbol *component = NULL;
-  Node *callee = jsx_function(scan, n, &component);
-  for (Node *p = callee ? callee->items : NULL; p; p = p->next) {
-    if (p->a && p->a->kind == N_NAME) {
-      add_site(scan, frontend_resolve(p->a->symbol), p == callee->items ? n : NULL);
-    }
-  }
-  for (Node *child = n->a; child; child = n->kind == N_JSX ? child->next : NULL) {
-    record_uses(scan, child, n, parent, function);
-  }
-  Node *const rest[] = {n->b, n->c, n->d};
-  for (int i = 0; i < 3; i++) {
-    if (rest[i]) {
-      record_uses(scan, rest[i], n, parent, function);
-    }
-  }
-  for (Node *item = n->items; item; item = item->next) {
-    record_uses(scan, item, n, parent, function);
-  }
 }
 
 /* Whether N is a function's arguments, or an argument by its number. */
@@ -1235,9 +1168,12 @@ static int new_array(Node *n) {
           named_in(callee->text, " map filter slice splice toSorted toReversed "));
 }
 
-static void find_arrays(KindScan *scan, Node *n) {
+/* Record parameters and array bindings are independent. Exported subtrees
+ * still contribute records, but their arrays may escape to unknown callers. */
+static void find_containers(KindScan *scan, Node *n) {
   if (n->kind == N_EXPORT || (n->flags & F_EXPORT && n->kind == N_VARIABLES)) {
-    return; /* Importers that are not followed can change it. */
+    find_records(scan, n);
+    return;
   }
   if (n->kind == N_BIND && !(n->flags & (F_VAR | F_EXPORT)) && n->a &&
       n->a->kind == N_NAME && n->b && !scan->module->script && new_array(n->b)) {
@@ -1250,7 +1186,8 @@ static void find_arrays(KindScan *scan, Node *n) {
       scan->arrays = array;
     }
   }
-  visit_children(scan, n, find_arrays);
+  find_record(scan, n);
+  visit_children(scan, n, find_containers);
 }
 
 static void add_value(KindScan *scan, KindValue **list, Node *value) {
@@ -1354,7 +1291,9 @@ static void array_use(KindScan *scan, KindArray *array, Node *use, const UseChai
   array->refuted = 1;
 }
 
-static void array_uses(KindScan *scan, Node *n, const UseChain *up) {
+/* Records each call's arguments and refutes every other use of a parameter. */
+static void container_uses(KindScan *scan, Node *n, const UseChain *up,
+                           Node *function) {
   if (n->kind == N_EXPORT) {
     for (Node *item = n->items; item; item = item->next) {
       Symbol *symbol = frontend_resolve(item->symbol);
@@ -1368,20 +1307,72 @@ static void array_uses(KindScan *scan, Node *n, const UseChain *up) {
     if (symbol && symbol->array) {
       array_use(scan, symbol->array, n, up);
     }
+    Node *parent = up ? up->n : NULL;
+    Node *outer = up && up->up ? up->up->n : NULL;
+    if (n->text && !strcmp(n->text, "arguments")) {
+      /* The arguments object can replace or change a parameter. */
+      for (Node *p = function ? function->items : NULL; p; p = p->next) {
+        if (p->a && p->a->kind == N_NAME) {
+          refute(frontend_resolve(p->a->symbol));
+        }
+      }
+    }
+    if (!symbol || !symbol->record ||
+        (parent && parent->kind == N_PARAM && parent->a == n)) {
+      return;
+    }
+    int read = parent && parent->kind == N_GET && parent->a == n && parent->text &&
+               !(outer && outer->kind == N_CALL && outer->a == parent) &&
+               !(outer && outer->kind == N_BINARY && outer->a == parent &&
+                 parse_assignment_operator(outer->text)) &&
+               !(outer && (outer->kind == N_UNARY || outer->kind == N_POSTFIX) &&
+                 (!strcmp(outer->text, "++") || !strcmp(outer->text, "--") ||
+                  !strcmp(outer->text, "delete")));
+    if (!read) {
+      refute(symbol);
+      return;
+    }
+    MemberKinds **member = &symbol->record->members;
+    while (*member && strcmp((*member)->name, parent->text)) {
+      member = &(*member)->next;
+    }
+    if (!*member && !prototype_member(parent->text)) {
+      *member = source_alloc(&scan->frontend->arena, sizeof **member);
+      **member = (MemberKinds){.name = parent->text};
+    }
     return;
+  }
+  if (n->kind == N_FUNCTION && !(n->flags & F_ARROW)) {
+    function = n;
+  }
+  if (n->kind == N_CALL && followed_call(n)) {
+    Node *callee = named_function(frontend_resolve(n->a->symbol)), *argument = n->items;
+    for (Node *p = callee->items; p; p = p->next) {
+      if (p->a && p->a->kind == N_NAME) {
+        add_site(scan, frontend_resolve(p->a->symbol), argument);
+      }
+      argument = argument ? argument->next : NULL;
+    }
+  }
+  Symbol *component = NULL;
+  Node *callee = jsx_function(scan, n, &component);
+  for (Node *p = callee ? callee->items : NULL; p; p = p->next) {
+    if (p->a && p->a->kind == N_NAME) {
+      add_site(scan, frontend_resolve(p->a->symbol), p == callee->items ? n : NULL);
+    }
   }
   UseChain here = {n, up};
   for (Node *child = n->a; child; child = n->kind == N_JSX ? child->next : NULL) {
-    array_uses(scan, child, &here);
+    container_uses(scan, child, &here, function);
   }
   Node *const rest[] = {n->b, n->c, n->d};
   for (int i = 0; i < 3; i++) {
     if (rest[i]) {
-      array_uses(scan, rest[i], &here);
+      container_uses(scan, rest[i], &here, function);
     }
   }
   for (Node *item = n->items; item; item = item->next) {
-    array_uses(scan, item, &here);
+    container_uses(scan, item, &here, function);
   }
 }
 
@@ -1890,20 +1881,13 @@ unsigned frontend_operand_rules(Frontend *f) {
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (ecmascript_operators(m)) {
       scan.module = m;
-      find_records(&scan, m->tree);
+      find_containers(&scan, m->tree);
     }
   }
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (ecmascript_operators(m)) {
       scan.module = m;
-      record_uses(&scan, m->tree, NULL, NULL, NULL);
-      find_arrays(&scan, m->tree);
-    }
-  }
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    if (ecmascript_operators(m)) {
-      scan.module = m;
-      array_uses(&scan, m->tree, NULL);
+      container_uses(&scan, m->tree, NULL, NULL);
     }
   }
   scan.changed = 0;
