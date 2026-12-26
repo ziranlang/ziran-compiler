@@ -5,7 +5,7 @@
 - Import PDF files as binary resources with the application/pdf media type.
 - TypeScript checks 244 DOM data dictionaries and supports onScrollPhase and ScrollPhaseEvent for native scrolling. TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
 - C99 modules reuse header tokens, skip inactive include guards, index macro and declaration names, and join adjacent string literals without retaining every prefix. Binding static callbacks takes fewer calls and allocations. Small scalar helpers inline, integer tables load in bulk, and `zxv_export_optional` lets the linker skip unused export factories. Python programs link fewer unused module members.
-- Compact type records reduce peak memory during TypeScript builds. Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
+- TypeScript builds use compact type records and avoid unused allocations and argument scans during type propagation. Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
 - `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument. Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.
 - Python's dict subclasses read and write plain keys on the map itself: Counter, OrderedDict and defaultdict work at the speed before the collections rewrite.
 - A traceback gives the line of a function defined in another file of the program.

@@ -20,6 +20,7 @@ typedef struct HeldResult {
 typedef struct HeldBlock {
   struct HeldBlock *next;
   size_t count;
+
   struct {
     Node *node, *function;
   } entries[1024];
@@ -228,13 +229,16 @@ static void hold_result(HeldTypes *h, Node *function, Type *t) {
 
 /* A callback that gets a value of another type than the checker gave its parameters. */
 static void hold_parameters(HeldTypes *h, Node *function) {
-  Type *any = frontend_primitive(h->frontend, TYPE_ANY);
+  Type *any = NULL;
   Type *type = function->type;
   size_t i = 0, fixed = type && type->kind == ZX_FUNCTION ? type->arity : 0;
   int own = 0;
   for (Node *p = function->items; p; p = p->next, i++) {
     if (p->annotation || (type && type->receiver && !i)) {
       continue;
+    }
+    if (!any) {
+      any = frontend_primitive(h->frontend, TYPE_ANY);
     }
     hold_pattern(h, p->a, any);
     size_t place = i - (type && type->receiver ? 1 : 0);
@@ -277,8 +281,12 @@ static void held_call(HeldTypes *h, Node *n) {
   Frontend *f = h->frontend;
   Node *callee = frontend_reference(n->a), *function = held_callee(callee);
   int member = callee->kind == N_GET || callee->kind == N_INDEX, loose = 0;
-  for (Node *item = n->items; item; item = item->next) {
-    loose |= holds_loose(item);
+  /* Only an unknown target can widen callback parameters. A known target
+   * uses argument looseness only for a generic result. */
+  if (!callee->loose && (!function || function->type_parameters)) {
+    for (Node *item = n->items; item && !loose; item = item->next) {
+      loose = holds_loose(item);
+    }
   }
   int open = loose || callee->loose || (member && callee->a->loose);
   for (Node *item = open && !function ? n->items : NULL; item; item = item->next) {
@@ -374,13 +382,13 @@ static void held_array(HeldTypes *h, Node *n) {
 }
 
 static void held_object(HeldTypes *h, Node *n) {
-  Type *any = frontend_primitive(h->frontend, TYPE_ANY), *shape = NULL;
+  Type *shape = NULL;
   for (Node *p = n->items; p; p = p->next) {
     if (!p->a || !p->a->loose) {
       continue;
     }
     if ((p->flags & F_SPREAD) || p->b || !n->type || n->type->kind != ZX_OBJECT) {
-      hold(h, n, any);
+      hold(h, n, frontend_primitive(h->frontend, TYPE_ANY));
       return;
     }
     if (!shape) {
