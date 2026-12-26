@@ -55,6 +55,7 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
+  int imported_array;
   int math_calls;
   int big_numbers;
   int xml_dom;
@@ -453,6 +454,13 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
     }
     source_error(j->l.source, at, "Java: unsupported import %s", name);
   }
+  /* Keep Java bindings out of the intrinsic Array namespace used by the
+   * generated helpers. Only type references use the alias, so fields and
+   * local variables keep their Java names. */
+  if (!strcmp(simple, "Array")) {
+    j->imported_array = 1;
+    simple = "Array as $javaImportedArray";
+  }
   emit_import(j, simple, target, 1);
 }
 
@@ -617,7 +625,12 @@ static int builder_type(Java *j, const char *name) {
   return !strcmp(name, "StringBuilder") || !strcmp(name, "StringBuffer");
 }
 
+static const char *imported_type(Java *j, const char *name) {
+  return j->imported_array && !strcmp(name, "Array") ? "$javaImportedArray" : name;
+}
+
 static const char *mapped_type(Java *j, const char *base) {
+  base = imported_type(j, base);
   if ((!strcmp(base, "PrintStream") || !strcmp(base, "ByteArrayOutputStream")) &&
       !lookup(j->declared_types, base)) {
     j->redirect = 1;
@@ -749,6 +762,9 @@ static const char *mapped_type(Java *j, const char *base) {
 /* Unbounded parameters and explicit, non-nested type arguments are handled
  * by the shared checker. They do not allocate runtime type descriptors. */
 static const char *parameterized(Java *j, const char *name, int declaration) {
+  if (!declaration) {
+    name = imported_type(j, name);
+  }
   if (!take(j, "<")) {
     return name;
   }
@@ -1890,7 +1906,7 @@ static const char *operand(Java *j) {
     } else if (token_is(&j->l, "this") || token_is(&j->l, j->owner)) {
       kind = j->owner;
     } else if ((n = lookup(j->static_imports, t.text))) {
-      write_word(j, n->type);
+      write_word(j, imported_type(j, n->type));
       write_word(j, ".");
       n = NULL;
     } else if (after(j, ".")) {
@@ -1914,7 +1930,8 @@ static const char *operand(Java *j) {
       } else if (owner && owner->is_interface && token_is(&j->l, ".")) {
         write_word(j, format(j, "$static$%s", name));
       } else {
-        write_word(j, n && n->base && !token_is(&j->l, "(") ? n->base : name);
+        write_word(j, n && n->base && !token_is(&j->l, "(") ? n->base
+                      : owner ? imported_type(j, name) : name);
       }
     }
   } else {
