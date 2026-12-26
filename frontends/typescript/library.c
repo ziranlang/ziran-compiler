@@ -13,6 +13,7 @@ static const struct {
 } declarations[] = {
 
 #include "library.inc"
+#include "dom.inc"
 };
 
 static Type *plural_units(Frontend *f, Node *usage, Type *units) {

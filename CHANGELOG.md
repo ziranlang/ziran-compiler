@@ -2,7 +2,7 @@
 ## [Unreleased]
 - Build Kotlin .kt programs with top-level functions, classes, loops and collection operations into portable ZX images.
 - Import PDF files as binary resources with the application/pdf media type.
-- TypeScript supports onScrollPhase and ScrollPhaseEvent for native scrolling. TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
+- TypeScript checks 244 DOM data dictionaries and supports onScrollPhase and ScrollPhaseEvent for native scrolling. TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
 - C99 modules reuse header tokens, skip inactive include guards, index macro and declaration names, and join adjacent string literals without retaining every prefix.
 - Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
 - `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument.
