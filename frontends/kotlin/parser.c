@@ -189,6 +189,9 @@ static Text next(Parser *p) {
       source_error(p->src, p->start, "unfinished string");
     }
     i++;
+  } else if (c == '!' && (!strncmp(s + i, "in", 2) || !strncmp(s + i, "is", 2)) &&
+             !letter(s[i + 2]) && !digit(s[i + 2])) {
+    i += 2;
   } else if (c) {
     static Text const ops[] = {"..<", "===", "!==", "..", "?:", "?.", "!!", "++",
                                "--",  "==",  "!=",  "<=", ">=", "&&", "||", "+=",
@@ -502,6 +505,19 @@ static Text test_type(Parser *p, Text x) {
   return fmt(p, "(%s instanceof %s)", x, t);
 }
 
+static Text infix_test(Parser *p, Text value) {
+  int negate = *p->token == '!';
+  Text test;
+  if (take(p, "is") || take(p, "!is")) {
+    test = test_type(p, value);
+  } else if (take(p, "in") || take(p, "!in")) {
+    test = fmt(p, "%s.includes(%s)", expr(p, 7), value);
+  } else {
+    return NULL;
+  }
+  return negate ? fmt(p, "(!%s)", test) : test;
+}
+
 /* Bind the subject once, even when it is a call with side effects. */
 static Text choice(Parser *p) {
   int subject = take(p, "(");
@@ -515,12 +531,8 @@ static Text choice(Parser *p) {
   while (!take(p, "else")) {
     Text cond = "";
     do {
-      Text test;
-      if (subject && take(p, "is")) {
-        test = test_type(p, "$subject");
-      } else if (subject && take(p, "in")) {
-        test = fmt(p, "%s.includes($subject)", expr(p, 0));
-      } else {
+      Text test = subject ? infix_test(p, "$subject") : NULL;
+      if (!test) {
         Text value = expr(p, 0);
         test = subject ? fmt(p, "$subject===%s", value) : value;
       }
@@ -799,8 +811,9 @@ static Text expr(Parser *p, int min) {
       x = fmt(p, "(%s as %s)", x, type(p));
       continue;
     }
-    if (min <= 6 && take(p, "is")) {
-      x = test_type(p, x);
+    Text test = min <= 6 ? infix_test(p, x) : NULL;
+    if (test) {
+      x = test;
       continue;
     }
     if (at(p, ".") || at(p, "?.")) {
@@ -827,15 +840,15 @@ static Text expr(Parser *p, int min) {
       Text op, lower;
       int prec;
     } binary[] = {
-        {"=", "=", 1},    {"+=", "+=", 1},  {"-=", "-=", 1},   {"*=", "*=", 1},
-        {"/=", "/=", 1},  {"%=", "%=", 1},  {"||", "||", 2},   {"&&", "&&", 3},
-        {"==", "===", 4}, {"!=", "!==", 4}, {"===", "===", 4}, {"!==", "!==", 4},
-        {"<", "<", 5},    {">", ">", 5},    {"<=", "<=", 5},   {">=", ">=", 5},
-        {"in", "in", 6},  {"?:", "??", 7},  {"and", "&", 8},   {"or", "|", 8},
-        {"xor", "^", 8},  {"shl", "<<", 8}, {"shr", ">>", 8},  {"ushr", ">>>", 8},
-        {"..", "1", 9},   {"..<", "2", 9},  {"until", "2", 9}, {"downTo", "-1", 9},
-        {"+", "+", 10},   {"-", "-", 10},   {"*", "*", 11},    {"/", "/", 11},
-        {"%", "%", 11},   {NULL, NULL, 0}};
+        {"=", "=", 1},    {"+=", "+=", 1},   {"-=", "-=", 1},     {"*=", "*=", 1},
+        {"/=", "/=", 1},  {"%=", "%=", 1},   {"||", "||", 2},     {"&&", "&&", 3},
+        {"==", "===", 4}, {"!=", "!==", 4},  {"===", "===", 4},   {"!==", "!==", 4},
+        {"<", "<", 5},    {">", ">", 5},     {"<=", "<=", 5},     {">=", ">=", 5},
+        {"?:", "??", 7},  {"and", "&", 8},   {"or", "|", 8},      {"xor", "^", 8},
+        {"shl", "<<", 8}, {"shr", ">>", 8},  {"ushr", ">>>", 8},  {"..", "1", 9},
+        {"..<", "2", 9},  {"until", "2", 9}, {"downTo", "-1", 9}, {"+", "+", 10},
+        {"-", "-", 10},   {"*", "*", 11},    {"/", "/", 11},      {"%", "%", 11},
+        {NULL, NULL, 0}};
 
     int i = 0;
     while (binary[i].op && !at(p, binary[i].op)) {
@@ -850,8 +863,6 @@ static Text expr(Parser *p, int min) {
     if (prec == 9) {
       p->ranges = 1;
       x = fmt(p, "$range(%s,%s,%s)", x, y, op);
-    } else if (prec == 6) {
-      x = fmt(p, "%s.includes(%s)", y, x);
     } else {
       x = fmt(p, "(%s %s %s)", x, op, y);
     }
