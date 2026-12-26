@@ -55,7 +55,7 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
-  int arrays, buffers, sequences, maps, class_objects, redirect, throwables,
+  int arrays, buffers, sequences, maps, vectors, class_objects, redirect, throwables,
       exception_types, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
@@ -1027,6 +1027,7 @@ static const char *type_test(Java *j, const char *name) {
 #include "buffers.h"
 #include "sequences.h"
 #include "maps.h"
+#include "vectors.h"
 #include "finalization.h"
 
 static void class_declaration(Java *j, Name *nested, int local, const char *anonymous,
@@ -1044,6 +1045,9 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    sdk_type = vector_call(j);
+  }
   if (!sdk_type) {
     sdk_type = sequence_constructor(j);
   }
@@ -3064,6 +3068,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   package_imports(&j);
   emit_descriptors(&j);
+  if (j.vectors) {
+    wrap(&j, 0, vector_support, "");
+  }
   if (j.maps) {
     wrap(&j, 0, map_support, "");
   }

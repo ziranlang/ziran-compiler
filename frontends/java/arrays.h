@@ -1,6 +1,6 @@
 /* Recognize qualified and explicitly imported SDK calls before ordinary member
  * lookup. Keep application classes and shadowing variables on the normal path. */
-static const char *sdk_call(Java *j, const char *owner, Lexer *look) {
+static const char *sdk_member(Java *j, const char *owner, Lexer *look) {
   *look = j->l;
   if (look->token.kind != TOK_NAME || lookup(j->locals, look->token.text) ||
       lookup(j->members, look->token.text)) {
@@ -35,7 +35,12 @@ static const char *sdk_call(Java *j, const char *owner, Lexer *look) {
   }
   const char *method = look->token.text;
   lex_next(look);
-  return token_is(look, "(") ? method : NULL;
+  return method;
+}
+
+static const char *sdk_call(Java *j, const char *owner, Lexer *look) {
+  const char *name = sdk_member(j, owner, look);
+  return name && token_is(look, "(") ? name : NULL;
 }
 
 static const char *array_call(Java *j) {
