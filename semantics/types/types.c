@@ -1108,9 +1108,36 @@ Type *frontend_symbol_member(Frontend *f, Type *object, const char *name) {
     Type *right = frontend_symbol_member(f, object->result, name);
     return left && right ? check_union(f, left, right) : NULL;
   }
-  if (object->kind == ZX_ARRAY && !strcmp(name, "[Symbol.iterator]")) {
-    return library_function(f, frontend_iterator(f, frontend_element(f, object)), 0,
-                            NULL, NULL, NULL);
+  if (!strcmp(name, "[Symbol.iterator]")) {
+    Type *item = frontend_element(f, object);
+    if (frontend_kind(object) == ZX_STRING) {
+      item = frontend_primitive(f, ZX_STRING);
+    } else if (object->collection_arguments && object->name &&
+               strcmp(object->name, "ReadonlySetLike")) {
+      /* Maps iterate entry tuples, sets iterate values. Weak collections
+       * have no iteration result. */
+      item = object->result;
+    }
+    if (item) {
+      return library_function(f, frontend_iterator(f, item), 0, NULL, NULL, NULL);
+    }
+  }
+  if (!strcmp(name, "[Symbol.toStringTag]")) {
+    if (object->numeric_view && object->numeric_view != ZX_TA_DATA_VIEW) {
+      Node tag = {.text = zx_view_names[object->numeric_view]};
+      return frontend_literal(f, &tag, ZX_STRING);
+    }
+    if (object->collection_arguments && object->name &&
+        (!strcmp(object->name, "WeakRef") ||
+         !strcmp(object->name, "FinalizationRegistry"))) {
+      Node tag = {.text = object->name};
+      return frontend_literal(f, &tag, ZX_STRING);
+    }
+    if (object->numeric_view == ZX_TA_DATA_VIEW ||
+        (object->collection_arguments && object->name &&
+         strncmp(object->name, "Readonly", 8))) {
+      return frontend_primitive(f, ZX_STRING);
+    }
   }
   for (Symbol *p = object->properties; p; p = p->next) {
     if (strcmp(p->name, name)) {
