@@ -1,0 +1,8 @@
+"scrollRectToVisible(r:any):void{const p=this.parent;if(p===null)return;const "
+"x=r.x+this.x;const y=r.y+this.y;if(p.kind==='JViewport'){const "
+"pos=p.getViewPosition();const w=p.getWidth();const h=p.getHeight();const "
+"dx=x<0?x:Math.max(0,x+r.width-w);const "
+"dy=y<0?y:Math.max(0,y+r.height-h);p.setViewPosition(new "
+"$Box('Point',Math.max(0,Math.min(this.width-w,pos.x+dx)),Math.max(0,Math.min(this."
+"height-h,pos.y+dy))));}else p.scrollRectToVisible(new "
+"$Box('Rectangle',x,y,r.width,r.height));} "

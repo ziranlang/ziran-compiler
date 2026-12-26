@@ -262,7 +262,12 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
              !strncmp(storage, "$Table", 6)) {
     arguments(j);
   } else {
-    argument_list(j, format(j, "'%s'", owner + 12));
+    if (!strcmp(owner, "javax.swing.JTree")) {
+      j->trees = 1;
+      argument_list(j, "'JTree',new $TreeView()");
+    } else {
+      argument_list(j, format(j, "'%s'", owner + 12));
+    }
     const char *role = swing_role(j, owner + 12);
     if (role) {
       write_word(j, format(j, ".withRole(%s)", role));
@@ -825,6 +830,8 @@ static const char swing_support[] =
     "removeAdjustmentListener(v:any){this.unlisten(this.adjustmentListeners,v);}"
     "getAdjustmentListeners():any[]{return this.adjustmentListeners.slice();} "
 
+#include "tree_view.h"
+#include "component_state.h"
     "cols:any=null;rowHeights=new Map<number,number>(); "
     "initTable(a:any[]){const supplied=a.length&&a[0]!==null&&typeof "
     "a[0].getRowCount==='function';this.selection=supplied&&a.length>2&&a[2]!==null?a["
@@ -844,7 +851,8 @@ static const char swing_support[] =
     "removeColumn(this.cols.getColumn(0));for(let "
     "j=0;j<this.model.getColumnCount();j++)this.addColumn(new $TableColumn(j));} "
     "getRowCount():number{return "
-    "this.model.getRowCount();}getColumnCount():number{return "
+    "this.tree!==null?this.tree.rows().length:this.model.getRowCount();}getColumnCount("
+    "):number{return "
     "this.cols.getColumnCount();} "
     "getColumnModel():any{return this.cols;}setColumnModel(m:any){if(m===null)throw "
     "new Error('IllegalArgumentException');this.cols=m;} "
@@ -877,7 +885,8 @@ static const char swing_support[] =
     "this.selection.getSelectedItemsCount();}getSelectedColumnCount():number{return "
     "this.cols.getSelectedColumnCount();} "
     "isRowSelected(i:number):boolean{return "
-    "this.selection.isSelectedIndex(i);}isColumnSelected(i:number):boolean{return "
+    "this.tree!==null?this.selection.isRowSelected(i):this.selection.isSelectedIndex(i)"
+    ";}isColumnSelected(i:number):boolean{return "
     "this.cols.selection.isSelectedIndex(i);} "
     "isCellSelected(i:number,j:number){const "
     "r=this.RowSelectionAllowed,c=this.cols.allowed;return "
@@ -1214,7 +1223,8 @@ static const char swing_support[] =
     "children[i]);}return a;} "
     "selection:any=null;prototypeValue:any=null;maxRows=8; "
     "getSelectionModel():any{return "
-    "this.selection;}setSelectionModel(m:any){this.selection=m;} "
+    "this.selection;}setSelectionModel(m:any){if(this.tree!==null)this.tree.bind(m);"
+    "else this.selection=m;} "
     "getMaximumRowCount(){return "
     "this.maxRows;}setMaximumRowCount(v:number){this.maxRows=v;} "
     "getPrototypeDisplayValue(){return "
@@ -1233,11 +1243,17 @@ static const char swing_support[] =
     "getSelectedObjects():any[]{const v=this.getSelectedItem();return "
     "v===null?[]:[v];} "
     "setListData(v:any){this.setModel(new $ListData('DefaultListModel',v));} "
-    "setSelectionInterval(a:number,b:number){this.selection.setSelectionInterval(a,b);}"
+    "setSelectionInterval(a:number,b:number){if(this.tree!==null){this."
+    "setSelectionPaths(this.tree.interval(a,b));return;}this.selection."
+    "setSelectionInterval(a,b);}"
     " "
-    "addSelectionInterval(a:number,b:number){this.selection.addSelectionInterval(a,b);}"
+    "addSelectionInterval(a:number,b:number){if(this.tree!==null){this."
+    "addSelectionPaths(this.tree.interval(a,b));return;}this.selection."
+    "addSelectionInterval(a,b);}"
     " "
-    "removeSelectionInterval(a:number,b:number){this.selection.removeSelectionInterval("
+    "removeSelectionInterval(a:number,b:number){if(this.tree!==null){this."
+    "removeSelectionPaths(this.tree.interval(a,b));return;}this.selection."
+    "removeSelectionInterval("
     "a,b);} "
     "getSelectedIndices():number[]{return this.selection.getSelectedIndices();} "
     "setSelectedIndices(values:number[]){this.clearSelection();for(let "
@@ -1321,6 +1337,7 @@ static const char swing_support[] =
     "false;this.Opaque=true;this.Pressed=false;this.RequestFocusEnabled=true;this."
     "Rollover=false;this.RolloverEnabled=true;this.RootVisible=true;this.StringPainted="
     "false;this.Visible=k!=='JPopupMenu'; "
+    "if(k==='JTree'){this.tree=a[0];this.tree.init(this,a);}else "
     "if(k==='JTable'){this.initTable(a);}else if(k==='JList'||k==='JComboBox'){const "
     "combo=k==='JComboBox';this.model=a.length&&a[0]&&typeof "
     "a[0].getSize==='function'?a[0]:new "
@@ -1363,10 +1380,12 @@ static const char swing_support[] =
     "HorizontalAlignment=a[1];else "
     "if(k==='JMenuItem'&&a.length>1)this.Mnemonic=a[1];else "
     "if(k!=='JMenu'&&a.length>1)this.Selected=a[1];} "
-    "if(this.model!==this&&this.model.observers)this.model.observers.push(this);} "
+    "if(this.model!==null&&this.model!==this&&this.model.observers)this.model."
+    "observers.push(this);} "
     "getUIClassID():string{return this.kind.substring(1)+'UI';} "
     "getModel():any{return "
-    "this.model;}setModel(m:any):void{if(this.kind==='JTable'){this.bindTable(m);"
+    "this.model;}setModel(m:any):void{if(this.tree!==null){this.tree.model(m);return;}"
+    "if(this.kind==='JTable'){this.bindTable(m);"
     "return;}if(this.model!==this&&this.model.observers)this.unlisten(this.model."
     "observers,this);this.model=m;if(m!==this&&m.observers)m.observers.push(this);if("
     "this.kind==='JList')this."
@@ -1430,7 +1449,8 @@ static const char swing_support[] =
     "this.command===null&&this.kind!=='DefaultButtonModel'?this.text:this.command;} "
     "getState():boolean{return "
     "this.Selected;}setState(s:boolean):void{this.setSelected(s);} "
-    "clearSelection():void{if(this.kind==='DefaultSingleSelectionModel'||this.kind==='"
+    "clearSelection():void{if(this.tree!==null){this.selection.clearSelection();return;"
+    "}if(this.kind==='DefaultSingleSelectionModel'||this.kind==='"
     "JTabbedPane'){this.setSelectedIndex(-1);return;}if(this.kind==='JTable'){this."
     "selection.clearSelection();"
     "this.cols.selection.clearSelection();return;}if(this.kind==='JList')this."
@@ -1674,4 +1694,6 @@ static const char swing_support[] =
     "this.RootVisible;}setRootVisible(v:any):void{this.RootVisible=v;} "
     "isStringPainted():any{return "
     "this.StringPainted;}setStringPainted(v:any):void{this.StringPainted=v;} "
-    "isVisible():any{return this.Visible;}setVisible(v:any):void{this.Visible=v;}} ";
+    "isVisible(...a:any[]):any{if(a.length){const p=a[0];return "
+    "p!==null&&(p.getParentPath()===null||this.isExpanded(p.getParentPath()));}return "
+    "this.Visible;}setVisible(v:any):void{this.Visible=v;}} ";

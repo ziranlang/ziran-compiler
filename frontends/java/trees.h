@@ -1,6 +1,10 @@
 /* Swing tree nodes retain parent links. Paths hold an independent copy of the sequence
  * of nodes. */
 static const char *tree_type(const char *owner) {
+  if (!strcmp(owner, "javax.swing.event.TreeSelectionEvent") ||
+      !strcmp(owner, "javax.swing.event.TreeExpansionEvent")) {
+    return "$TreeChange";
+  }
   if (!strcmp(owner, "javax.swing.tree.TreeNode") ||
       !strcmp(owner, "javax.swing.tree.MutableTreeNode") ||
       !strcmp(owner, "javax.swing.tree.DefaultMutableTreeNode")) {
@@ -152,27 +156,5 @@ static const char tree_support[] =
     "$TreePath&&p.items.length===this.items.length&&this.isDescendant(p);} "
     "toString():string{let s='[';for(let i=0;i<this.items.length;i++){if(i>0)s+=', "
     "';s+=this.items[i].toString();}return s+']';}} "
-    "class "
-    "$TreeSelection{paths:any[]=[];mode:number=4;lead:any=null;setSelectionMode(m:"
-    "number){this.mode=m===1||m===2?m:4;}getSelectionMode():number{return this.mode;} "
-    "getSelectionCount():number{return "
-    "this.paths.length;}isSelectionEmpty():boolean{return "
-    "this.paths.length===0;}getSelectionPaths():any[]{return "
-    "this.paths.slice();}getSelectionPath():any{return "
-    "this.paths.length===0?null:this.paths[0];}getLeadSelectionPath():any{return "
-    "this.lead;} "
-    "index(p:any):number{for(let "
-    "i=0;i<this.paths.length;i++)if(this.paths[i].equals(p))return i;return "
-    "-1;}isPathSelected(p:any):boolean{return "
-    "this.index(p)>=0;}clearSelection(){this.paths=[];this.lead=null;} "
-    "setSelectionPath(p:any){this.setSelectionPaths([p]);}addSelectionPath(p:any){this."
-    "addSelectionPaths([p]);}removeSelectionPath(p:any){this.removeSelectionPaths([p]);"
-    "} "
-    "setSelectionPaths(a:any){this.clearSelection();this.addSelectionPaths(a);}"
-    "addSelectionPaths(a:any){if(a!==null&&a.length>0){if(this.mode===1)this."
-    "clearSelection();for(let i=0;i<(this.mode===1?1:a.length);i++){const "
-    "p=a[i];if(p!==null){if(this.index(p)<0)this.paths.push(p);this.lead=p;}}}} "
-    "removeSelectionPaths(a:any){if(a!==null){let changed=false;for(let "
-    "i=0;i<a.length;i++){const "
-    "j=this.index(a[i]);if(j>=0){this.paths.splice(j,1);changed=true;}}if(changed)this."
-    "lead=this.paths.length===0?null:this.paths[this.paths.length-1];}}} ";
+#include "tree_state.h"
+    ;

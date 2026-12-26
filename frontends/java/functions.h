@@ -70,6 +70,7 @@ static const JavaFn *function_type(const char *type) {
     return NULL;
   }
   static const JavaFn listeners[] = {
+      {"javax.swing.event.TreeSelectionListener", "valueChanged", "void", "any", NULL},
       {"java.util.logging.Filter", "isLoggable", "boolean", "any", NULL},
       {"java.awt.print.Printable", "print", "int", "any", "java.awt.print.PageFormat"},
       {"javax.swing.event.UndoableEditListener", "undoableEditHappened", "void", "any",
@@ -149,6 +150,7 @@ static const char function_support[] =
     "class $JavaFn{ undoableEditHappened(e:any){this.call(e);} "
     "propertyChange(e:any){this.call(e);}hierarchyChanged(e:any){this.call(e);}"
     "mouseWheelMoved(e:any){this.call(e);} "
+    "valueChanged(e:any):void{this.call(e);} "
     "isLoggable(r:any):boolean{return this.call(r);} "
     "print(g:any,p:any,i:number):number{return this.call(g,p,i);} "
     "actionPerformed(event:any):void{this.call(event);} "
