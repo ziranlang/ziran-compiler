@@ -15,6 +15,18 @@ static const char *xml_transform_type(const char *owner) {
   return NULL;
 }
 
+/* Keep chained calls on XML identifiers and output properties on Java String. */
+static inline int xml_transform_string_method(const char *owner, const char *name) {
+  if (!strcmp(owner, "javax.xml.transform.stream.StreamSource")) {
+    return !strcmp(name, "getPublicId") || !strcmp(name, "getSystemId");
+  }
+  if (!strcmp(owner, "javax.xml.transform.stream.StreamResult")) {
+    return !strcmp(name, "getSystemId");
+  }
+  return !strcmp(owner, "javax.xml.transform.Transformer") &&
+         !strcmp(name, "getOutputProperty");
+}
+
 static const char *xml_transform_call(Java *j) {
   Lexer look;
   const char *owner = "javax.xml.transform.TransformerFactory";
