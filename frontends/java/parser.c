@@ -56,8 +56,8 @@ typedef struct {
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
   int arrays, buffers, sequences, maps, vectors, geometry, calendar, swing, atomics,
-      class_objects, redirect, throwables, exception_types, services, finalization,
-      in_main, weak_refs;
+      printing, class_objects, redirect, throwables, exception_types, services,
+      finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -534,8 +534,13 @@ static void path(Java *j, int imported) {
 static int integral(const char *name);
 
 static int swing_type(const char *owner);
+static int print_set_type(const char *owner);
 
 static const char *mapped_type(Java *j, const char *base) {
+  if (print_set_type(base)) {
+    j->printing = 1;
+    return "$PrintSet";
+  }
   if (swing_type(base)) {
     j->swing = 1;
     return "$Swing";
@@ -1039,6 +1044,7 @@ static const char *type_test(Java *j, const char *name) {
 #include "calendar.h"
 #include "swing.h"
 #include "atomics.h"
+#include "printing.h"
 #include "finalization.h"
 
 static void class_declaration(Java *j, Name *nested, int local, const char *anonymous,
@@ -1056,6 +1062,9 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    sdk_type = print_constructor(j);
+  }
   if (!sdk_type) {
     sdk_type = atomic_constructor(j);
   }
@@ -2180,7 +2189,8 @@ static void statement_body(Java *j) {
         owner = format(j, "%s.%s", owner, path.token.text);
         size_t at = path.token.start;
         lex_next(&path);
-        if (path.token.kind == TOK_NAME && swing_type(owner)) {
+        if (path.token.kind == TOK_NAME &&
+            (swing_type(owner) || print_set_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
           }
@@ -3120,6 +3130,10 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   package_imports(&j);
   emit_descriptors(&j);
+  if (j.printing) {
+    class_object(&j, "javax.print.attribute.Attribute");
+    wrap(&j, 0, printing_support, "");
+  }
   if (j.atomics) {
     wrap(&j, 0, atomic_support, "");
   }

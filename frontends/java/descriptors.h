@@ -6,6 +6,9 @@ typedef struct {
 
 #include "jdk_descriptors.h"
 
+static const char *class_object(Java *j, const char *name);
+static const char *ipp_name(Java *j, const char *kind);
+
 static const char *descriptor_class(Java *j, const char *kind) {
   if (!strcmp(kind, "Block") || !strcmp(kind, "Label") || !strcmp(kind, "Attribute")) {
     return "n:string; constructor(n:string){this.n=n;} toString():string{return "
@@ -73,7 +76,10 @@ static const char *descriptor_class(Java *j, const char *kind) {
            "hashCode():number{return this.v;}toString():string{return this.n;}";
   }
   if (!strcmp(kind, "PrintEnum")) {
-    return "v:number;constructor(v:number){this.v=v;}getValue():number{return "
+    return "v:number;cat:any;n:string;constructor(v:number,c:any,n:string){this.v=v;"
+           "this.cat=c;this.n=n;}getName():string{return "
+           "this.n;}getCategory():any{return this.cat;}equals(o:any):boolean{return "
+           "this===o;}getValue():number{return "
            "this.v;}hashCode():number{return this.v;}clone():$jdkPrintEnum{return "
            "this;}";
   }
@@ -112,6 +118,10 @@ static const char *descriptor_class(Java *j, const char *kind) {
   }
   if (!strcmp(kind, "Locale")) {
     return "l:string;c:string;constructor(l:string,c:string){this.l=l;this.c=c;}"
+           "stringHash(s:string):number{let h=0;for(let "
+           "i=0;i<s.length;i++)h=(31*h+s.charCodeAt(i))|0;return h;}"
+           "hashCode():number{return "
+           "(29791*this.stringHash(this.l)+31*this.stringHash(this.c))|0;}"
            "getLanguage():string{return this.l;}getCountry():string{return "
            "this.c;}toString():string{return "
            "this.l+(this.c?'_'+this.c:'');}toLanguageTag():string{return "
@@ -167,6 +177,16 @@ static Name *sdk_descriptor(Java *j, const char *key) {
         item = j->sdk_objects;
         item->base = row->kind;
         item->parameter = row->arguments;
+        if (!strcmp(row->kind, "PrintEnum")) {
+          const char *category =
+              source_text(j->l.source->arena, key, strrchr(key, '.') - key);
+          if (!strncmp(category, "javax.print.attribute.standard.Media", 36)) {
+            category = "javax.print.attribute.standard.Media";
+          }
+          item->parameter =
+              format(j, "%s,%s,'%s'", row->arguments, class_object(j, category),
+                     ipp_name(j, strrchr(category, '.') + 1));
+        }
       }
       return item;
     }
