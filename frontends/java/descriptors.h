@@ -45,6 +45,9 @@ static const char *descriptor_class(Java *j, const char *kind) {
   }
   if (!strcmp(kind, "TextKey")) {
     return "c:string;n:string;constructor(c:string,n:string){this.c=c;this.n=n;} "
+           "getCalendarField():number{return 'era|year|month|week of year|week of "
+           "month|day of month|day of year|day of week|day of week in month|am "
+           "pm|hour|hour of day|minute|second|millisecond'.split('|').indexOf(this.n);}"
            "toString():string{return this.c+'('+this.n+')';}";
   }
   if (!strcmp(kind, "Tag")) {

@@ -629,11 +629,12 @@ static inline const char *calendar_source(Java *j) {
       "function $chronoUnit(n:string):any{return %s(n);} "
       "function $eraValues(s:number):any[]{return s===0?%s():s<0?%s():%s();} "
       "function $chronoField(n:string):any{return %s(n);} function "
-      "$hijrahEras():any[]{return %s();} %s %s %s %s %s %s %s %s",
+      "$hijrahEras():any[]{return %s();} %s %s %s %s %s %s %s %s %s",
       months, days, units, iso, roc, thai, fields, hijrah, time_field_support,
       chronology_support, calendar_support, zoned_support, japanese_support,
       (j->calendar & 2) ? "function $currentZone():any{if($userZone!=null)return "
                           "$userZone.toZoneId();return $systemOffset();}"
                         : "function $currentZone():any{return $systemOffset();}",
-      j->amounts ? "" : amount_support, (j->calendar & 2) ? util_time_support : "");
+      j->amounts ? "" : amount_support, (j->calendar & 2) ? util_time_support : "",
+      (j->calendar & 4) ? date_format_support : "");
 }

@@ -5,6 +5,16 @@ static const char *text_format_type(const char *owner) {
     return NULL;
   }
   const char *name = owner + 10;
+  if (!strcmp(name, "Format")) {
+    return "any";
+  }
+  if (!strcmp(name, "DateFormat") || !strcmp(name, "SimpleDateFormat")) {
+    return "$DatePrinter";
+  }
+  if (!strcmp(name, "DateFormatSymbols")) {
+    return "$DateSymbols";
+  }
+
   if (!strcmp(name, "CharacterIterator") || !strcmp(name, "StringCharacterIterator")) {
     return "$StringCursor";
   }
@@ -25,7 +35,13 @@ static const char *text_format_type(const char *owner) {
 
 static int argument_list(Java *j, const char *first);
 
+#include "date_format.h"
+
 static const char *text_format_call(Java *j) {
+  const char *date = date_format_call(j);
+  if (date) {
+    return date;
+  }
   Lexer look;
   const char *owner = "java.text.DecimalFormatSymbols";
   const char *method = sdk_call(j, owner, &look);
