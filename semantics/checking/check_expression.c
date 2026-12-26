@@ -4334,7 +4334,9 @@ static Type *call(Check *c, Node *n, Type *context) {
   }
   if (fn->constructor && !fn->callable_constructor && !(n->flags & F_CONSTRUCT)) {
     source_diagnostic(n->source, n->start,
-                      n->items && n->items->kind == N_ARRAY && n->items->b
+                      (n->flags & F_DECORATOR)
+                          ? "TS1238: A class decorator must be callable without 'new'."
+                      : n->items && n->items->kind == N_ARRAY && n->items->b
                           ? "TS2349: Template tag is not callable."
                           : "TS2348: class constructor requires new");
     return check_invalid_call(c, n);
@@ -4604,6 +4606,13 @@ static Type *call(Check *c, Node *n, Type *context) {
       }
       if (excess_callback || before == f->arena.diagnostic_count ||
           (a->kind != N_OBJECT && a->kind != N_ARRAY && a->kind != N_FUNCTION)) {
+        if (n->flags & F_DECORATOR) {
+          source_diagnostic(n->source, n->start,
+                            "TS1238: Unable to resolve signature of class decorator "
+                            "when called as an expression.");
+          invalid_arguments = 1;
+          continue;
+        }
         if (overload_candidates <= 1 && check_missing_properties(a, value, expected)) {
           invalid_arguments = 1;
           continue;

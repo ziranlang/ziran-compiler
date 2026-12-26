@@ -2219,15 +2219,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     }
     /* Member decorators are evaluated in the surrounding class context. */
     p->derived = outer_derived;
+    p->namespace_body = outer_namespace;
     ClassDecorator *element_decorators = class_decorators(p, &keys, &last_key);
+    p->namespace_body = 0;
     p->derived = base != NULL;
     ClassModifiers modifiers = class_modifiers(p);
-    if (!js_class && element_decorators &&
-        (modifiers.declare || p->ambient || (modifiers.flags & F_ABSTRACT))) {
-      source_diagnostic(l->source, element_decorators->start,
-                        "TS1206: Decorators are not valid here.");
-      element_decorators = NULL;
-    }
     int is_static = modifiers.is_static;
     if (is_static && token_is(l, "{")) {
       if (element_decorators) {
@@ -2470,6 +2466,13 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       p->home = NULL;
     }
     int is_method = token_is(l, "(") || token_is(l, "<");
+    if (!js_class && element_decorators &&
+        (modifiers.declare || p->ambient ||
+         ((modifiers.flags & F_ABSTRACT) && (!is_method || accessor)))) {
+      source_diagnostic(l->source, element_decorators->start,
+                        "TS1206: Decorators are not valid here.");
+      element_decorators = NULL;
+    }
     if (!is_method && constructor_name && !accessor && !automatic) {
       source_syntax_diagnostic(l->source, l->token.start, "TS1005: '(' expected.");
       p->syntax_error = 1;
@@ -2625,6 +2628,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         signature_tail = &sig->next;
       }
       if (!token_is(l, "{")) {
+        if (!js_class && element_decorators && !is_constructor && !accessor) {
+          source_diagnostic(l->source, element_decorators->start,
+                            "TS1249: A decorator can only decorate a method "
+                            "implementation, not an overload.");
+        }
         parse_semicolon(p);
         if (generator) {
           source_diagnostic(
