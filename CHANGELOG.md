@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- C99 modules share unchanged header lexer tokens while preserving live include resolution, contents and macro state.
 - Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
 - `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument.
 - Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.

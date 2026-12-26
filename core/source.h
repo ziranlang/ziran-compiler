@@ -551,6 +551,7 @@ struct SourceModule {
   int needs_javascript_intl;
   int needs_javascript_clone;
   int asks_page; /* typeof with window, document or self */
+
   /* The other names of the page in this module, asked about with typeof or used. */
   struct PageName {
     const char *name;
@@ -679,6 +680,8 @@ struct Frontend {
   /* When requested, retain the actual bytes consumed by C preprocessing.
      A search depending on a missing file clears the tracking pointer. */
   SourceOverlay **include_inputs;
+  /* Immutable raw C99 header tokens, shared only within this frontend arena. */
+  struct C99HeaderTokens *c99_headers;
   Arena arena;
   ZxRuntime *runtime;
   const char *compiler_root;

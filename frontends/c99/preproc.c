@@ -1,5 +1,6 @@
 #include "c99.h"
 #include "../../driver/packages/packages.h"
+#include "../../core/profile.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1045,6 +1046,49 @@ static char *include_source(C99 *c, const char *spelling, size_t line, const cha
 
 typedef enum { BRANCH_WAITING, BRANCH_ACTIVE, BRANCH_PAST } CBranch;
 
+struct C99HeaderTokens {
+  struct C99HeaderTokens *next;
+  const char *path, *text;
+  size_t length, count;
+  CTok *tokens;
+};
+
+/* Resolution and reading always happen before this lookup. Reusing only the
+ * raw lexer output keeps directives, macro state and include search order live.
+ * Compare the consumed bytes, not timestamps: overlays and same-size edits must
+ * invalidate too. Cached tokens never acquire expansion hide sets. */
+static const CTok *header_tokens(C99 *c, const char *path, const char *text,
+                                 size_t length, size_t *count) {
+  Frontend *f = c->frontend;
+  for (struct C99HeaderTokens *h = f->c99_headers; h; h = h->next) {
+    if (h->length == length && !strcmp(h->path, path) &&
+        !memcmp(h->text, text, length)) {
+      compiler_profile_count("c99.header.lex.hits", 1);
+      compiler_profile_count("c99.header.lex.bytes_reused", length);
+      *count = h->count;
+      return h->tokens;
+    }
+  }
+  compiler_profile_count("c99.header.lex.misses", 1);
+  compiler_profile_count("c99.header.lex.bytes_read", length);
+  C99 nested = {.frontend = f};
+  c99_lex(&nested, path, text, length);
+  struct C99HeaderTokens *h = source_alloc(&f->arena, sizeof *h);
+  h->next = f->c99_headers;
+  h->path = path;
+  h->text = text;
+  h->length = length;
+  h->count = nested.count;
+  h->tokens = source_alloc(&f->arena, (nested.count + 1) * sizeof *h->tokens);
+  if (nested.count) {
+    memcpy(h->tokens, nested.tokens, nested.count * sizeof *h->tokens);
+  }
+  free(nested.tokens);
+  f->c99_headers = h;
+  *count = h->count;
+  return h->tokens;
+}
+
 void c99_preprocess(C99 *c) {
   /* All expansion streams share macros and hide sets. Their lifetime ends
      before parsing, including definitions removed by #undef or replaced. */
@@ -1278,11 +1322,10 @@ void c99_preprocess(C99 *c) {
          * directive so the scan continues through them. */
         const char *resolved = NULL;
         char *text = include_source(c, spelling, t.line, t.file, angle, &resolved);
-        C99 nested = {0};
-        nested.frontend = c->frontend;
-        c99_lex(&nested, resolved, text, strlen(text));
+        size_t count;
+        const CTok *included = header_tokens(c, resolved, text, strlen(text), &count);
         size_t insert = end;
-        size_t needed = c->count + nested.count;
+        size_t needed = c->count + count;
         if (needed > c->capacity_tokens) {
           c->capacity_tokens = needed * 2;
           c->tokens = realloc(c->tokens, c->capacity_tokens * sizeof *c->tokens);
@@ -1291,11 +1334,10 @@ void c99_preprocess(C99 *c) {
           }
           tokens = c->tokens;
         }
-        memmove(c->tokens + insert + nested.count, c->tokens + insert,
+        memmove(c->tokens + insert + count, c->tokens + insert,
                 (c->count - insert) * sizeof *c->tokens);
-        memcpy(c->tokens + insert, nested.tokens, nested.count * sizeof *c->tokens);
-        free(nested.tokens);
-        c->count += nested.count;
+        memcpy(c->tokens + insert, included, count * sizeof *c->tokens);
+        c->count += count;
         i = end;
         continue;
       }

@@ -85,6 +85,15 @@ From the SDK root, `python3 src/compiler/tools/test_compiler_profile.py` checks
 image equivalence, quiet operation, nested accounting and diagnostic unwinding
 against the current `build/ziran-compile`.
 
+C99 includes share immutable raw lexer tokens within one frontend compilation.
+Every include still resolves and reads the actual file before matching its path
+and bytes. Directives and macro expansion run at each include, so macro state,
+overlays and newly shadowing headers remain live. This saves repeated header
+lexing across modules; it is not a persistent preprocessed or module cache.
+Profiles count `c99.header.lex.hits`, `misses`, `bytes_read` (misses only) and
+`bytes_reused`. Run `python3 src/compiler/tools/test_header_reuse.py` from the
+SDK root for macro, include-guard, overlay, content-change and shadowing checks.
+
 ## Faults of other compilers
 
 This code avoids two faults of the compilers that build it or its output.
