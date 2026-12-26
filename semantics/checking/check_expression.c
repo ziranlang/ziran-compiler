@@ -1964,6 +1964,26 @@ static int override_assignable(Frontend *f, Symbol *actual, Symbol *expected) {
  * or a private member from another class remains a class-level error. */
 static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constructor) {
   int incompatible = 0;
+  if (constructor && base->kind != TYPE_UNKNOWN && base->kind != TYPE_ANY) {
+    for (Node *field = constructor->annotation->items; field; field = field->next) {
+      if (!(field->flags & F_OVERRIDE) || !field->text ||
+          check_property(f, base, field->text)) {
+        continue;
+      }
+      const char *suggestion = frontend_suggest_member(f, base, field->text);
+      if (suggestion) {
+        source_diagnostic(
+            field->source, field->name_start,
+            "TS4117: No base member named '%s' to override. Did you mean '%s'?",
+            field->text, suggestion);
+      } else {
+        source_diagnostic(
+            field->source, field->name_start,
+            "TS4113: Member '%s' cannot override a member absent from the base class.",
+            field->text);
+      }
+    }
+  }
   for (Symbol *expected = base->properties; expected; expected = expected->next) {
     Symbol *actual = instance->properties;
     while (actual && strcmp(actual->name, expected->name)) {
@@ -1997,11 +2017,34 @@ static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constr
                         "Add an initializer or a 'declare' modifier.",
                         field->text);
     }
-    if (expected->declaration && expected->declaration->c && !actual->declaration->c &&
-        (actual->declaration->flags & F_METHOD_NAME)) {
-      source_diagnostic(actual->declaration->source, actual->declaration->start,
-                        "TS2426: Base class defines an accessor that the derived class "
-                        "defines as a method.");
+    /* An accessor occupies a prototype descriptor while an instance field
+     * creates an own property. Structural compatibility alone misses this
+     * difference. Abstract members and interface contracts have no storage. */
+    Node *inherited = expected->declaration;
+    if (constructor && inherited && (inherited->flags & F_CLASS_MEMBER) &&
+        inherited->kind == N_PROPERTY && field->kind == N_PROPERTY &&
+        !(inherited->flags & F_ABSTRACT) &&
+        !frontend_javascript_source(field->source)) {
+      int method = !field->c && (field->flags & F_METHOD_NAME);
+      int base_method = !inherited->c && (inherited->flags & F_METHOD_NAME);
+      const char *message = NULL;
+      if (inherited->c && !field->c) {
+        message =
+            method
+                ? "TS2426: Base accessor '%s' is overridden as a method."
+                : "TS2610: Base accessor '%s' is overridden as an instance property.";
+      } else if (!inherited->c && field->c) {
+        message = base_method
+                      ? "TS2423: Base method '%s' is overridden as an accessor."
+                      : "TS2611: Base property '%s' is overridden as an accessor.";
+      } else if (method && !base_method) {
+        message = "TS2425: Base property '%s' is overridden as a method.";
+      }
+      if (message) {
+        source_diagnostic(field->source,
+                          field->name_start ? field->name_start : field->start, message,
+                          actual->name);
+      }
     }
     if (!override_assignable(f, actual, expected)) {
       Node *member = actual->declaration;

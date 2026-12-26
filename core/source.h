@@ -190,6 +190,9 @@ enum {
   F_CONSTRUCT = 8192,
   F_CLASS = 16384,
   F_WEB_SCRIPT = 32768,
+  /* N_PROPERTY declared in a class, including ambient class declarations. */
+  F_CLASS_MEMBER = 32768,
+  F_OVERRIDE = 1 << 29,
   F_AMBIENT = 1 << 24,
   F_DEFINITE = 1 << 25,
   F_ABSTRACT = 1 << 26,

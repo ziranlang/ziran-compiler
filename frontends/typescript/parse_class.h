@@ -2260,6 +2260,14 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     }
     Node *member = make(p, N_PROPERTY);
     member->flags = modifiers.flags;
+    if (modifiers.override) {
+      member->flags |= F_OVERRIDE;
+      if (!base) {
+        source_diagnostic(member->source, member->start,
+                          "TS4112: This member cannot have an 'override' modifier "
+                          "because its class does not extend another class.");
+      }
+    }
     int readonly = !!(member->flags & F_READONLY);
     size_t generator_start = l->token.start;
     int generator = token_take(l, "*");
@@ -3178,6 +3186,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   for (int is_static = 0; is_static < 2; is_static++) {
     for (Node *member = is_static ? statics->items : shape->items; member;
          member = member->next) {
+      member->flags |= F_CLASS_MEMBER;
       if (member->flags & (F_PRIVATE | F_PROTECTED)) {
         member->declaring_class = shape;
       }
