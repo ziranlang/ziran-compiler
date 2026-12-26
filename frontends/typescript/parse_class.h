@@ -1985,10 +1985,14 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       (parent->annotation->c->flags & F_FORWARD_CONSTRUCTOR)) {
     parent = NULL;
   }
+  /* An extends expression can carry a cast or a function return annotation.
+   * Keep those on the expression when capturing its value. Only arguments
+   * following the expression specialize the selected constructor. */
+  Node *heritage_arguments = NULL;
   if (base && token_take(l, "<")) {
     Node *tail = NULL;
     do {
-      parse_append(&base->annotation, &tail, parse_type(p));
+      parse_append(&heritage_arguments, &tail, parse_type(p));
     } while (token_take(l, ","));
     token_expect(l, ">");
   }
@@ -2028,9 +2032,10 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     snprintf(key, 48, "[[Base%zu]]", factory->start);
     inline_base = base;
     base = class_node(inline_base, N_NAME, key);
-    base->annotation = inline_base->annotation;
-    inline_base->annotation = NULL;
     source_base = 1;
+  }
+  if (base && heritage_arguments) {
+    base->annotation = heritage_arguments;
   }
   Node *shape = make(p, N_TYPE_OBJECT), *properties = NULL;
   shape->name_start = name ? name->start : factory->start;
@@ -3714,6 +3719,10 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       inline_base->declaring_class = shape;
     }
     Node *init = class_binding(class_node(base, N_NAME, base->text), inline_base);
+    /* The enclosing expression returns the derived binding after its
+     * initialization. An anonymous base starts at the class keyword, before
+     * the identifier, and must not move that synthetic read before the name. */
+    init->start = name->start;
     init->next = binding;
     binding = init;
   }
