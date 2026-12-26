@@ -5,6 +5,12 @@ static const char *text_format_type(const char *owner) {
     return NULL;
   }
   const char *name = owner + 10;
+  if (!strcmp(name, "ChoiceFormat")) {
+    return "$Choice";
+  }
+  if (!strcmp(name, "MessageFormat")) {
+    return "$Message";
+  }
   if (!strcmp(name, "Format")) {
     return "any";
   }
@@ -35,9 +41,36 @@ static const char *text_format_type(const char *owner) {
 
 static int argument_list(Java *j, const char *first);
 
+#include "message_format.h"
 #include "date_format.h"
 
 static const char *text_format_call(Java *j) {
+  /* sdk_constructor emits the call. Request only the matching dependencies. */
+  Lexer constructor = j->l;
+  if (token_take(&constructor, "new") && constructor.token.kind == TOK_NAME) {
+    Name *import = lookup(j->declared_types, constructor.token.text);
+    const char *name = NULL;
+    if (import && import->type && !strncmp(import->type, "java.text.", 10)) {
+      name = import->type + 10;
+    } else if (!import && token_take(&constructor, "java") &&
+               token_take(&constructor, ".") && token_take(&constructor, "text") &&
+               token_take(&constructor, ".") && constructor.token.kind == TOK_NAME) {
+      name = constructor.token.text;
+    }
+    if (name) {
+      if (!strcmp(name, "MessageFormat") || !strcmp(name, "ChoiceFormat")) {
+        enable_message_format(j);
+      }
+      if (!strcmp(name, "SimpleDateFormat") || !strcmp(name, "DateFormatSymbols")) {
+        j->calendar |= 6;
+      }
+    }
+    return NULL;
+  }
+  const char *message = message_format_call(j);
+  if (message) {
+    return message;
+  }
   const char *date = date_format_call(j);
   if (date) {
     return date;
@@ -172,6 +205,11 @@ static const char text_format_support[] =
     "always=false;scale=1;pre='';post='';neg='-';end=''; "
     "constructor(pattern:string='#,##0.###',symbols:any=new "
     "$NumberSymbols()){this.sym=symbols.clone();this.applyPattern(pattern);} "
+    /* NumberFormat hashes the bounded integer digit count and its legacy
+     * fraction byte. DecimalFormat contributes the positive prefix. */
+    "hashCode():number{let h=0;for(let "
+    "i=0;i<this.pre.length;i++)h=(31*h+this.pre.charCodeAt(i))|0;return "
+    "((Math.min(309,this.maxI)*37+3)*37+h)|0;} "
     "getDecimalFormatSymbols(){return "
     "this.sym.clone();}setDecimalFormatSymbols(v:any){this.sym=v.clone();} "
     "getGroupingSize(){return "

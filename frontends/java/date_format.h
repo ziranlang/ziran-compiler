@@ -1,26 +1,6 @@
 /* Use the existing java.util adapter for Gregorian fields and time zones. */
 static const char *date_format_call(Java *j) {
-  Lexer look = j->l;
-  /* sdk_constructor owns the actual call. Request the calendar adapter only
-   * for date constructors, leaving numeric formatting independent. */
-  if (token_take(&look, "new")) {
-    if (look.token.kind != TOK_NAME) {
-      return NULL;
-    }
-    Name *import = lookup(j->declared_types, look.token.text);
-    if (import && import->type) {
-      if (!strcmp(import->type, "java.text.SimpleDateFormat") ||
-          !strcmp(import->type, "java.text.DateFormatSymbols")) {
-        j->calendar |= 6;
-      }
-    } else if (token_take(&look, "java") && token_take(&look, ".") &&
-               token_take(&look, "text") && token_take(&look, ".") &&
-               (token_is(&look, "SimpleDateFormat") ||
-                token_is(&look, "DateFormatSymbols"))) {
-      j->calendar |= 6;
-    }
-    return NULL;
-  }
+  Lexer look;
   const char *owner = "java.text.DateFormat";
   const char *m = sdk_call(j, owner, &look);
   const char *target = "$dateFactory", *first = NULL;
