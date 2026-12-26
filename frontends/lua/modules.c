@@ -1181,9 +1181,9 @@ static void select_family(LuaModule *lua, size_t k) {
   static const char *const strings[] = {"byte",    "char", "find",  "format", "gmatch",
                                         "gsub",    "len",  "lower", "match",  "rep",
                                         "reverse", "sub",  "upper", NULL};
-  static const char *const tables[] = {"array", "concat", "foreach",  "foreachi",
-                                       "getn",  "insert", "maxn",     "remove",
-                                       "setn",  "sort",   "torecord", NULL};
+  static const char *const tables[] = {
+      "array", "concat", "foreach", "foreachi", "getn",     "insert", "maxn",
+      "move",  "remove", "setn",    "sort",     "torecord", NULL};
   const char *family = k == LUA_FAMILY_STRING ? "string" : "table";
   const char *const *names = k == LUA_FAMILY_STRING ? strings : tables;
   Scope *scope = lua->families[k]->scope;
