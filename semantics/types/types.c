@@ -667,6 +667,34 @@ static Type *accessor_declaration(Frontend *f, Scope *scope, Node *use, int opti
   return object;
 }
 
+/* NodeList is indexed and iterable, but has no Array mutation methods. */
+static Type *web_node_list(Frontend *f, Type *node) {
+  Type *list = frontend_primitive(f, ZX_OBJECT),
+       *number = frontend_primitive(f, ZX_NUMBER);
+  list->name = "NodeList";
+  list->number_index = node;
+  Node *length = source_alloc(&f->arena, sizeof *length);
+  length->flags = F_READONLY;
+  property(f, list, "length", number, 0)->declaration = length;
+  property(f, list, "item", library_function(f, node, 1, number, NULL, NULL), 0);
+  Type *values = library_function(f, frontend_iterator(f, node), 0, NULL, NULL, NULL);
+  property(f, list, "values", values, 0);
+  property(f, list, "[Symbol.iterator]", values, 0);
+  property(f, list, "keys",
+           library_function(f, frontend_iterator(f, number), 0, NULL, NULL, NULL), 0);
+  Type *pair = array(f, frontend_union(f, number, node));
+  property(f, pair, "0", number, 0);
+  property(f, pair, "1", node, 0);
+  property(f, list, "entries",
+           library_function(f, frontend_iterator(f, pair), 0, NULL, NULL, NULL), 0);
+  Type *nothing = frontend_primitive(f, ZX_VOID);
+  Type *visit = library_function(f, nothing, 3, node, number, list);
+  property(
+      f, list, "forEach",
+      library_function(f, nothing, 1, visit, frontend_primitive(f, TYPE_ANY), NULL), 0);
+  return list;
+}
+
 static Type *array_like_declaration(Frontend *f, Scope *scope, Node *use, int concat) {
   if (!use->items || use->items->next) {
     source_error(use->source, use->start,
@@ -2556,12 +2584,29 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       s = frontend_jsx_alias(f, name);
     }
     if (!s || s->scope == f->library) {
-      static const char *const nodes[] = {
-          "HTMLElement",       "HTMLDivElement",     "HTMLFormElement",
-          "HTMLButtonElement", "HTMLDetailsElement", "HTMLCanvasElement",
-          "HTMLInputElement",  "HTMLSelectElement",  "HTMLTextAreaElement",
-          "ShadowRoot",        "DocumentFragment",   "WebSocket",
-          "URLSearchParams"};
+      if (!f->exclude_dom &&
+          (!strcmp(name, "NodeList") || !strcmp(name, "NodeListOf"))) {
+        int generic = !strcmp(name, "NodeListOf");
+        if (generic ? (!n->items || n->items->next) : n->items != NULL) {
+          source_error(n->source, n->start, "wrong number of type arguments for %s",
+                       name);
+        }
+        Type *node = frontend_primitive(f, TYPE_ANY);
+        node->name = "WebIDL";
+        return n->type = web_node_list(
+                   f, generic && n->items ? frontend_type(f, scope, n->items) : node);
+      }
+      static const char *const nodes[] = {"TreeWalker",          "NodeIterator",
+                                          "NodeFilter",          "HTMLSpanElement",
+                                          "HTMLAnchorElement",   "HTMLImageElement",
+                                          "HTMLOptionElement",   "HTMLParagraphElement",
+                                          "HTMLElement",         "HTMLDivElement",
+                                          "HTMLFormElement",     "HTMLButtonElement",
+                                          "HTMLDetailsElement",  "HTMLCanvasElement",
+                                          "HTMLInputElement",    "HTMLSelectElement",
+                                          "HTMLTextAreaElement", "ShadowRoot",
+                                          "DocumentFragment",    "WebSocket",
+                                          "URLSearchParams"};
       for (size_t i = 0; i < sizeof nodes / sizeof *nodes; i++) {
         if (!f->exclude_dom && !strcmp(name, nodes[i])) {
           t = frontend_primitive(f, TYPE_ANY);
@@ -4896,6 +4941,20 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                         "scrollY",
                                         "Node",
                                         "NodeFilter",
+                                        "NodeList",
+                                        "TreeWalker",
+                                        "NodeIterator",
+                                        "HTMLDivElement",
+                                        "HTMLSpanElement",
+                                        "HTMLFormElement",
+                                        "HTMLInputElement",
+                                        "HTMLSelectElement",
+                                        "HTMLTextAreaElement",
+                                        "HTMLCanvasElement",
+                                        "HTMLAnchorElement",
+                                        "HTMLImageElement",
+                                        "HTMLOptionElement",
+                                        "HTMLParagraphElement",
                                         "Element",
                                         "AbortSignal",
                                         "innerWidth",
@@ -5062,7 +5121,8 @@ static Type *document_type(Frontend *f) {
     if (fn->arity == 2) {
       fn->parameters[1] = node;
     }
-    fn->result = !strcmp(methods[i], "querySelectorAll") ? array(f, node) : node;
+    fn->result =
+        !strcmp(methods[i], "querySelectorAll") ? web_node_list(f, node) : node;
     property(f, document, methods[i], fn, 0);
   }
   return document;
