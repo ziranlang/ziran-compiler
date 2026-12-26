@@ -3180,7 +3180,8 @@ Node *parse_expression(Parser *p, int minimum) {
           source_error(l->source, left->start,
                        "TS1181: Invalid left-hand side of an assignment expression.");
         }
-      } else if (left->kind == N_BINARY && !(left->flags & F_ARROW)) {
+      } else if ((left->kind == N_BINARY && !(left->flags & F_ARROW)) ||
+                 (left->kind == N_AWAIT && left->start == expression_start)) {
         source_syntax_diagnostic(l->source, start, "TS1005: ';' expected.");
         p->syntax_error = 1;
       } else if (left->kind == N_NAME && !strcmp(left->text, "super")) {
@@ -3330,7 +3331,9 @@ static int using_declaration(Parser *p, int loop) {
   }
   int of = token_is(&look, "of");
   lex_next(&look);
-  if (loop && of && !async && !token_is(&look, "=")) {
+  if (loop && of && !async && !token_is(&look, "=") &&
+      (js ||
+       (!token_is(&look, ":") && !token_is(&look, ";") && !token_is(&look, ",")))) {
     return 0;
   }
   return !js || token_is(&look, "=") || (loop && token_is(&look, "of"));
@@ -3368,6 +3371,7 @@ static Node *using_scope(Node *block) {
     step->text = NULL;
     for (Node *b = step->items; b; b = b->next) {
       b->b = class_call(b, stack, "use", b->b);
+      b->b->flags |= F_USING_INITIALIZER;
       if (async && !(step->flags & F_ASYNC)) {
         /* In a mixed block a plain using must still select Symbol.dispose.
          * Give each sync registration its own position in the LIFO order. */
@@ -3494,6 +3498,9 @@ static Node *variables(Parser *p, int terminator) {
                      "TS18054: 'await using' statements cannot be used inside a class "
                      "static block.");
       }
+      if (async && !p->function_depth && !p->top_level_await_using) {
+        p->top_level_await_using = n;
+      }
       if (async && p->function_depth && !p->async_body) {
         source_error(l->source, n->start,
                      "TS2853: 'await using' statements are only allowed within async "
@@ -3514,7 +3521,8 @@ static Node *variables(Parser *p, int terminator) {
                  : (n->flags & F_CONST)               ? "const"
                                                       : "let");
   }
-  if (!frontend_javascript_source(l->source) && !n->text) {
+  if (!frontend_javascript_source(l->source) &&
+      (!n->text || (!terminator && token_is(l, "of")))) {
     int empty = token_is(l, ";") || l->token.kind == TOK_END;
     if (!terminator && token_is(l, "in")) {
       empty = 1;
@@ -3648,8 +3656,9 @@ static Node *variables(Parser *p, int terminator) {
     }
     if (n->text && !frontend_javascript_source(l->source)) {
       if (b->a->kind != N_NAME) {
-        source_error(b->source, b->start,
-                     "TS1492: 'using' declarations may not have binding patterns.");
+        source_diagnostic(
+            b->source, b->start,
+            "TS1492: 'using' declarations may not have binding patterns.");
       }
       if (!terminator && token_is(l, "in")) {
         source_error(b->source, b->start,
@@ -3666,8 +3675,10 @@ static Node *variables(Parser *p, int terminator) {
         source_error(b->source, b->start,
                      "TS1155: using requires an initialized identifier.");
       }
-      source_diagnostic(b->source, b->start,
-                        "TS1155: using requires an initialized identifier.");
+      if (b->a->kind == N_NAME) {
+        source_diagnostic(b->source, b->start,
+                          "TS1155: using requires an initialized identifier.");
+      }
     }
     if (p->ambient && !b->annotation && !b->b && b->a->kind == N_NAME) {
       source_diagnostic(b->source, b->a->start,
@@ -4883,7 +4894,8 @@ static Node *parse_statement_body(Parser *p) {
       p->pending_single = 5;
       n->d = parse_statement(p);
       p->loop_depth--;
-      if (n->a->text && !strcmp(n->a->text, "using")) {
+      if (binding && binding->a->kind == N_NAME && n->a->text &&
+          !strcmp(n->a->text, "using")) {
         /* Keep the lexical name in the head so it shadows outer bindings
          * while evaluating the iterable. Register its value in the per-step
          * disposal scope, including on break and continue. */
@@ -5295,13 +5307,18 @@ Node *source_parse(Source *s, int website) {
   }
   /* Imports and exports anywhere at top level change the strict-mode
    * context even for declarations preceding the first module marker. */
-  if (p.strict_identifiers || p.global_augmentations) {
-    int module = 0;
+  if (p.strict_identifiers || p.global_augmentations || p.top_level_await_using) {
+    int module = length >= 4 && !strcmp(s->path + length - 4, ".mts");
     for (Node *item = root->items; item; item = item->next) {
       if (item->kind == N_IMPORT || item->kind == N_EXPORT ||
           (item->flags & F_EXPORT)) {
         module = 1;
       }
+    }
+    if (p.top_level_await_using && !module) {
+      source_diagnostic(s, p.top_level_await_using->start,
+                        "TS2853: Top-level 'await using' requires a module. Add an "
+                        "import or export declaration.");
     }
     for (Node *id = p.strict_identifiers; id; id = id->next) {
       source_diagnostic(

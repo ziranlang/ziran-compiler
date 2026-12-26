@@ -3980,7 +3980,9 @@ static Type *call(Check *c, Node *n, Type *context) {
         source_error(n->source, n->start, "TS2554: incorrect resource argument count");
       }
       Type *signature = check_property(f, receiver, method);
-      Type *item = check_expression(c, n->items, NULL);
+      int registration =
+          (n->flags & F_USING_INITIALIZER) && !frontend_javascript_source(n->source);
+      Type *item = check_expression(c, n->items, registration ? context : NULL);
       if (adopt) {
         Type *fn = primitive(c, ZX_FUNCTION);
         fn->arity = fn->required = 1;
@@ -3989,6 +3991,15 @@ static Type *call(Check *c, Node *n, Type *context) {
         fn->result = signature->parameters[1]->result;
         Node *cleanup = n->items->next;
         require_type(cleanup, check_expression(c, cleanup, fn), fn);
+      } else if (registration && !check_assignable(item, signature->parameters[0], 0)) {
+        const char *message =
+            frontend_stack_type(receiver)
+                ? "TS2851: 'await using' requires an async or synchronous disposable, "
+                  "null or undefined."
+            : item->kind == ZX_OBJECT && !item->disposal[0]
+                ? "TS2741: Property '[Symbol.dispose]' is missing in the initializer."
+                : "TS2850: 'using' requires a disposable, null or undefined.";
+        source_diagnostic(n->source, n->items->start, "%s", message);
       } else {
         require_type(n->items, item, signature->parameters[0]);
       }

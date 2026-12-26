@@ -182,6 +182,8 @@ enum {
   F_ASYNC = 512,
   /* N_TRY generated for a using scope. Its catch always rethrows at disposal. */
   F_DISPOSAL_GUARD = 512,
+  /* N_CALL registering the initializer of a using declaration. */
+  F_USING_INITIALIZER = 1 << 21,
   F_SPREAD = 1024,
   F_REST = 2048,
   F_READONLY = 4096,

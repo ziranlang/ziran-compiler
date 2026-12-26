@@ -34,9 +34,9 @@ typedef struct {
 
   Node *local_classes, *constructor, *home;
   size_t branch_start; /* Where the first branch of the last conditional starts. */
-  int unconstructed; /* Nothing constructs this body: new.target is undefined. */
+  int unconstructed;   /* Nothing constructs this body: new.target is undefined. */
   Node *module_body, *synthetic_imports, *json_members;
-  Node *strict_identifiers, *global_augmentations;
+  Node *strict_identifiers, *global_augmentations, *top_level_await_using;
   struct PrivateSlot *private_slots;
   /* Early-error context: module strictness, the statement stack for
    * top-level-only declarations, single-statement bodies and static
