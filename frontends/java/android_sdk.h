@@ -11,15 +11,21 @@ typedef struct {
   int modifiers;
 } SdkType;
 
+#include "android_types.h"
 #include "jdk_types.h"
 
 static const SdkType *sdk_type_info(const char *name) {
-  size_t lo = 0, hi = sizeof jdk_types / sizeof *jdk_types;
+  int android = !strncmp(name, "android.", 8) || !strncmp(name, "dalvik.", 7) ||
+                !strncmp(name, "org.apache.", 11) || !strncmp(name, "org.json.", 9) ||
+                !strncmp(name, "org.xmlpull.", 12);
+  const SdkType *types = android ? android_types : jdk_types;
+  size_t lo = 0, hi = android ? sizeof android_types / sizeof *android_types
+                              : sizeof jdk_types / sizeof *jdk_types;
   while (lo < hi) {
     size_t mid = lo + (hi - lo) / 2;
-    int order = strcmp(name, jdk_types[mid].canonical);
+    int order = strcmp(name, types[mid].canonical);
     if (!order) {
-      return &jdk_types[mid];
+      return &types[mid];
     }
     if (order < 0) {
       hi = mid;
