@@ -1,0 +1,145 @@
+/* SAM signatures for java.util.function. Generic argument names here have
+ * already passed through mapped_type, which normalizes String to string. */
+typedef struct {
+  const char *name, *method, *result, *a, *b;
+} JavaFn;
+
+static const JavaFn java_functions[] = {
+    {"Comparator", "compare", "int", "$0", "$0"},
+    {"BooleanSupplier", "getAsBoolean", "boolean", NULL, NULL},
+    {"BiConsumer", "accept", "void", "$0", "$1"},
+    {"BiPredicate", "test", "boolean", "$0", "$1"},
+    {"BiFunction", "apply", "$2", "$0", "$1"},
+    {"Function", "apply", "$1", "$0", NULL},
+    {"IntSupplier", "getAsInt", "int", NULL, NULL},
+    {"IntBinaryOperator", "applyAsInt", "int", "int", "int"},
+    {"IntUnaryOperator", "applyAsInt", "int", "int", NULL},
+    {"IntConsumer", "accept", "void", "int", NULL},
+    {"IntPredicate", "test", "boolean", "int", NULL},
+    {"ObjIntConsumer", "accept", "void", "$0", "int"},
+    {"IntFunction", "apply", "$0", "int", NULL},
+    {"ToIntBiFunction", "applyAsInt", "int", "$0", "$1"},
+    {"LongToIntFunction", "applyAsInt", "int", "long", NULL},
+    {"DoubleToIntFunction", "applyAsInt", "int", "double", NULL},
+    {"ToIntFunction", "applyAsInt", "int", "$0", NULL},
+    {"DoubleSupplier", "getAsDouble", "double", NULL, NULL},
+    {"DoubleBinaryOperator", "applyAsDouble", "double", "double", "double"},
+    {"DoubleUnaryOperator", "applyAsDouble", "double", "double", NULL},
+    {"DoubleConsumer", "accept", "void", "double", NULL},
+    {"DoublePredicate", "test", "boolean", "double", NULL},
+    {"ObjDoubleConsumer", "accept", "void", "$0", "double"},
+    {"DoubleFunction", "apply", "$0", "double", NULL},
+    {"ToDoubleBiFunction", "applyAsDouble", "double", "$0", "$1"},
+    {"IntToDoubleFunction", "applyAsDouble", "double", "int", NULL},
+    {"LongToDoubleFunction", "applyAsDouble", "double", "long", NULL},
+    {"ToDoubleFunction", "applyAsDouble", "double", "$0", NULL},
+    {"LongSupplier", "getAsLong", "long", NULL, NULL},
+    {"LongBinaryOperator", "applyAsLong", "long", "long", "long"},
+    {"LongUnaryOperator", "applyAsLong", "long", "long", NULL},
+    {"LongConsumer", "accept", "void", "long", NULL},
+    {"LongPredicate", "test", "boolean", "long", NULL},
+    {"ObjLongConsumer", "accept", "void", "$0", "long"},
+    {"LongFunction", "apply", "$0", "long", NULL},
+    {"ToLongBiFunction", "applyAsLong", "long", "$0", "$1"},
+    {"IntToLongFunction", "applyAsLong", "long", "int", NULL},
+    {"DoubleToLongFunction", "applyAsLong", "long", "double", NULL},
+    {"ToLongFunction", "applyAsLong", "long", "$0", NULL},
+    {"Supplier", "get", "$0", NULL, NULL},
+    {"BinaryOperator", "apply", "$0", "$0", "$0"},
+    {"UnaryOperator", "apply", "$0", "$0", NULL},
+    {"Consumer", "accept", "void", "$0", NULL},
+    {"Predicate", "test", "boolean", "$0", NULL},
+};
+
+static const JavaFn *function_type(const char *type) {
+  if (!type) {
+    return NULL;
+  }
+  if (!strncmp(type, "java.util.function.", 19)) {
+    type += 19;
+  } else if (!strncmp(type, "java.util.Comparator", 20)) {
+    type += 10;
+  } else {
+    return NULL;
+  }
+  size_t n = strcspn(type, "<");
+  for (size_t i = 0; i < sizeof java_functions / sizeof *java_functions; i++) {
+    if (strlen(java_functions[i].name) == n &&
+        !strncmp(type, java_functions[i].name, n)) {
+      return &java_functions[i];
+    }
+  }
+  return NULL;
+}
+
+static const char *fn_arg(Java *j, const char *decl, const char *value) {
+  if (value && !strcmp(value, "long")) {
+    return "number";
+  }
+  if (!value || value[0] != '$') {
+    return value;
+  }
+  const char *p = strchr(decl, '<');
+  if (!p) {
+    return "Object";
+  }
+  for (int i = 0; i < value[1] - '0'; i++) {
+    p = strchr(p + 1, ',');
+    if (!p) {
+      return "Object";
+    }
+  }
+  p++;
+  const char *type = source_text(j->l.source->arena, p, strcspn(p, ",>"));
+  return !strcmp(type, "string") ? "String" : type;
+}
+
+static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {
+  Name *m = source_alloc(j->l.source->arena, sizeof *m);
+  *m = (Name){.name = fn->method,
+              .type = fn_arg(j, target, fn->result),
+              .parameter = fn_arg(j, target, fn->a)};
+  if (fn->b) {
+    declare(j, &m->arguments, "y", fn_arg(j, target, fn->b), 0);
+  }
+  if (fn->a) {
+    declare(j, &m->arguments, "x", m->parameter, 0);
+  }
+  return m;
+}
+
+static const char function_support[] =
+    "class $JavaFn{ "
+    "call:any;constructor(f:any){this.call=f;} "
+    "apply(...a:any[]):any{return a.length===2?this.call(a[0],a[1]):this.call(a[0]);} "
+    "applyAsInt(...a:any[]):number{return "
+    "this.apply(a[0],a[1])|0;}applyAsLong(...a:any[]):number{return "
+    "this.apply(a[0],a[1]);}applyAsDouble(...a:any[]):number{return "
+    "this.apply(a[0],a[1]);} "
+    "accept(...a:any[]){this.call(a[0],a[1]);}test(...a:any[]):boolean{return "
+    "this.call(a[0],a[1]);}compare(a:any,b:any):number{return this.call(a,b);} "
+    "get():any{return this.call();}getAsBoolean():boolean{return "
+    "this.call();}getAsDouble():number{return this.call();}getAsInt():number{return "
+    "this.call();}getAsLong():number{return this.call();} "
+    "compose(before:$JavaFn):$JavaFn{if(before===null)throw new "
+    "Error('NullPointerException');const fn=this.call;return new "
+    "$JavaFn((x:any)=>fn(before.call(x)));} "
+    "andThen(after:$JavaFn):$JavaFn{if(after===null)throw new "
+    "Error('NullPointerException');const fn=this.call;return new "
+    "$JavaFn((x:any,y:any)=>after.call(fn(x,y)));} "
+    "chainConsumer(after:$JavaFn):$JavaFn{if(after===null)throw new "
+    "Error('NullPointerException');const fn=this.call;return new "
+    "$JavaFn((x:any,y:any)=>{fn(x,y);after.call(x,y);});} "
+    "negate():$JavaFn{const fn=this.call;return new $JavaFn((x:any,y:any)=>!fn(x,y));} "
+    "and(other:$JavaFn):$JavaFn{if(other===null)throw new "
+    "Error('NullPointerException');const fn=this.call;return new "
+    "$JavaFn((x:any,y:any)=>fn(x,y)&&other.test(x,y));} "
+    "or(other:$JavaFn):$JavaFn{if(other===null)throw new "
+    "Error('NullPointerException');const fn=this.call;return new "
+    "$JavaFn((x:any,y:any)=>fn(x,y)||other.test(x,y));}} "
+    "function $makeFn(op:string,a?:any):$JavaFn{if(op==='identity')return new "
+    "$JavaFn((x:any)=>x);if(op==='isEqual')return new "
+    "$JavaFn((x:any)=>a===null?x===null:typeof a==='object'&&typeof "
+    "a.equals==='function'?a.equals(x):a===x);if(a===null)throw new "
+    "Error('NullPointerException');if(op==='not')return a.negate();return new "
+    "$JavaFn((x:any,y:any)=>(op==='minBy'?a.compare(x,y)<=0:a.compare(x,y)>=0)?x:y);} ";

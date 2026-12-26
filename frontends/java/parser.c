@@ -58,6 +58,7 @@ typedef struct {
   int big_numbers;
   int xml_dom;
   int awt;
+  int functions;
   int pipelines, sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps,
       vectors, geometry, calendar, swing, atomics, printing, images, rasters, samples,
       data_buffers, amounts, events, builders, class_objects, redirect, throwables,
@@ -590,6 +591,7 @@ static int print_set_type(const char *owner);
 #include "sql_errors.h"
 #include "rows.h"
 #include "xml_dom.h"
+#include "functions.h"
 #include "trees.h"
 #include "streams.h"
 #include "data_buffers.h"
@@ -632,6 +634,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (xml_dom_type(base)) {
     j->xml_dom = 1;
     return xml_dom_type(base);
+  }
+  if (function_type(base)) {
+    j->functions = 1;
+    return "$JavaFn";
   }
   if (tree_type(base)) {
     j->trees = 1;
@@ -1172,6 +1178,39 @@ static const char *type_test(Java *j, const char *name) {
 #include "throwables.h"
 #include "arrays.h"
 #include "pipelines.h"
+
+static const char *fn_static(Java *j) {
+  if (j->l.token.kind != TOK_NAME ||
+      (!token_is(&j->l, "java") && !lookup(j->declared_types, j->l.token.text))) {
+    return NULL;
+  }
+  static const char *fn[] = {
+      "java.util.function.IntUnaryOperator",    "java.util.function.LongUnaryOperator",
+      "java.util.function.DoubleUnaryOperator", "java.util.function.Function",
+      "java.util.function.UnaryOperator",       "java.util.function.Predicate",
+      "java.util.function.BinaryOperator"};
+  for (int i = 0; i < 7; i++) {
+    Lexer look;
+    const char *name = sdk_call(j, fn[i], &look);
+    if (!name) {
+      continue;
+    }
+    if (i < 5    ? strcmp(name, "identity")
+        : i == 5 ? (strcmp(name, "isEqual") && strcmp(name, "not"))
+                 : (strcmp(name, "minBy") && strcmp(name, "maxBy"))) {
+      return NULL;
+    }
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->functions = 1;
+    write_word(j, "$makeFn");
+    argument_list(j, format(j, "'%s'", name));
+    return fn[i];
+  }
+  return NULL;
+}
+
 #include "buffers.h"
 #include "sequences.h"
 #include "maps.h"
@@ -1359,6 +1398,9 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    sdk_type = fn_static(j);
+  }
   if (!sdk_type) {
     Lexer look;
     const char *owner = "javax.xml.parsers.DocumentBuilderFactory";
@@ -1833,6 +1875,18 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance && j->functions && function_type(kind) && token_is(&j->l, "(")) {
+        const JavaFn *fn = function_type(kind);
+        if (!strcmp(name, "andThen") && !strcmp(fn->method, "accept")) {
+          name = "chainConsumer";
+        }
+        write_word(j, format(j, ".%s", name));
+        arguments(j);
+        if (!strcmp(name, fn->method)) {
+          kind = fn_arg(j, kind, fn->result);
+        }
+        continue;
+      }
       if (instance && j->pipelines && pipeline_kind(kind) && token_is(&j->l, "(")) {
         kind = pipeline_method(j, kind, name);
         continue;
@@ -2052,6 +2106,10 @@ static const char *substitute(Java *j, Name *descriptor, const char *target,
 }
 
 static Name *functional_method(Java *j, const char *target) {
+  const JavaFn *fn = function_type(target);
+  if (fn) {
+    return fn_descriptor(j, target, fn);
+  }
   const char *raw = source_text(j->l.source->arena, target, strcspn(target, "<"));
   Name *descriptor = lookup(j->declared_types, raw);
   if (!descriptor || !descriptor->functional) {
@@ -2274,9 +2332,15 @@ static void expression(Java *j, const char *target) {
     if (parenthesized) {
       expect(j, "(");
     }
-    write_word(j, "({");
-    write_word(j, method->name);
-    write_word(j, ": (");
+    int library = function_type(target) != NULL;
+    if (library) {
+      j->functions = 1;
+      write_word(j, "new $JavaFn((");
+    } else {
+      write_word(j, "({");
+      write_word(j, method->name);
+      write_word(j, ": (");
+    }
     Name *argument = method->arguments;
     int count = 0;
     if (!parenthesized || !token_is(&j->l, ")")) {
@@ -2306,7 +2370,10 @@ static void expression(Java *j, const char *target) {
           write_word(j, ",");
         }
         write_word(j, parameter);
-        annotation(j, argument->type);
+        /* Erased reference parameters accept null, including the absent
+         * value supplied to Map.compute. Keep the Java type in locals. */
+        annotation(j, library && !strcmp(argument->type, "String") ? "any"
+                                                                   : argument->type);
         argument = argument->next;
       } while (parenthesized && take(j, ","));
     }
@@ -2332,7 +2399,7 @@ static void expression(Java *j, const char *target) {
     } else {
       expression(j, method->type);
     }
-    write_word(j, "})");
+    write_word(j, library ? ")" : "})");
     j->locals = scope;
     return;
   }
@@ -2646,12 +2713,13 @@ static void statement_body(Java *j) {
         size_t at = path.token.start;
         lex_next(&path);
         if ((path.token.kind == TOK_NAME &&
-             (awt_type(owner) || swing_type(owner) || print_set_type(owner) ||
-              data_buffer_type(owner) >= 0 || sample_type(owner) ||
-              raster_type(owner) || image_type(owner) || stream_type(owner) ||
-              xml_dom_type(owner) || tree_type(owner) || row_type(owner) ||
-              sql_error_type(owner))) ||
-            (token_is(&path, "<") && collection_type(owner))) {
+             (function_type(owner) || awt_type(owner) || swing_type(owner) ||
+              print_set_type(owner) || data_buffer_type(owner) >= 0 ||
+              sample_type(owner) || raster_type(owner) || image_type(owner) ||
+              stream_type(owner) || xml_dom_type(owner) || tree_type(owner) ||
+              row_type(owner) || sql_error_type(owner))) ||
+            (token_is(&path, "<") &&
+             (function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
             next(j);
           }
@@ -3702,6 +3770,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.services) {
     wrap(&j, 0, service_support, "");
+  }
+  if (j.functions) {
+    wrap(&j, 0, function_support, "");
   }
   if (j.pipelines) {
     wrap(&j, 0, pipeline_support, "");
