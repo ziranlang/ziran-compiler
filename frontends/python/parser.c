@@ -4677,7 +4677,8 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         Binding *members = !from && !reexport && suffix && !strcmp(suffix, ".c")
                                ? static_members(p, n, name)
                                : NULL;
-        int narrow = members && (!adapter || !strcmp(adapter, "$arrayModule"));
+        int narrow = members && (!adapter || !strcmp(adapter, "$arrayModule") ||
+                                 !strcmp(adapter, "$numericModule"));
         emit(p->imports, "import * as $module%u%s from '%s/modules/%s';\n", id,
              adapter || narrow ? "_native" : "", root, stdlib);
         if (narrow) {
