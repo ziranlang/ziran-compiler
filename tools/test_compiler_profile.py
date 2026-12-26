@@ -26,6 +26,63 @@ def report(stderr):
     return result
 
 
+def check_records(temporary, env):
+    # Simulate a recoverable diagnostic longjmp, then leave its still-live
+    # ancestor. The report marks the abandoned child rather than using it.
+    fixture = temporary / "unwind.c"
+    fixture.write_text(r'''
+#include "profile.h"
+#include <setjmp.h>
+#include <stdio.h>
+int main(void) {
+  jmp_buf jump;
+  CompilerProfile outer, child;
+  compiler_profile_enter(&outer, "outer", "quoted\"\npath");
+  if (!setjmp(jump)) {
+    compiler_profile_enter(&child, "child", "");
+    CompilerProfile item;
+    char module[32];
+    for (int pass = 0; pass < 2; pass++) {
+      for (int i = 0; i < 4096; i++) {
+        int id = pass ? 4095 - i : i;
+        snprintf(module, sizeof module, "path/%d", id);
+        compiler_profile_enter(&item, "phase", module);
+        compiler_profile_leave(&item);
+        compiler_profile_leave(&item);
+        compiler_profile_count(module, id + 1);
+      }
+      /* These module strings collide for the same phase in the 32-bit index. */
+      compiler_profile_enter(&item, "phase", "module-d1dbb6db");
+      compiler_profile_leave(&item);
+      compiler_profile_enter(&item, "phase", "module-30f3a068");
+      compiler_profile_leave(&item);
+    }
+    compiler_profile_count("child", 3);
+    longjmp(jump, 1);
+  }
+  compiler_profile_leave(&outer);
+  compiler_profile_count("items", 7);
+  return 0;
+}
+''')
+    executable = temporary / "unwind"
+    subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
+                    "-I", str(ROOT / "src/compiler/core"), str(fixture),
+                    str(ROOT / "src/compiler/core/profile.c"), "-o", str(executable)], check=True)
+    quiet = subprocess.run([str(executable)], env=env, capture_output=True, check=True)
+    assert not quiet.stderr and not quiet.stdout
+    done = subprocess.run([str(executable)], env=dict(env, ZIRAN_COMPILER_PROFILE="1"),
+                          capture_output=True, text=True, check=True)
+    result = report(done.stderr)
+    assert result["incomplete"] and result["abandoned_scopes"] == 1
+    expected = [("outer", 'quoted"\npath', 1, 0), ("child", "", 1, 3)]
+    for i in range(4096):
+        expected.extend([("phase", f"path/{i}", 2, 0), (f"path/{i}", "", 0, 2 * (i + 1))])
+    expected.extend([("phase", "module-d1dbb6db", 2, 0), ("phase", "module-30f3a068", 2, 0),
+                     ("items", "", 0, 7)])
+    assert [(r["phase"], r["module"], r["calls"], r["count"]) for r in result["records"]] == expected
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="compiler-profile-", dir=os.environ.get("TMPDIR")) as folder:
         temporary = Path(folder)
@@ -62,35 +119,7 @@ def main():
         assert failed.returncode != 0 and not (temporary / "bad.zx").exists()
         assert report(failed.stderr)["incomplete"]
 
-        # Simulate a recoverable diagnostic longjmp, then leave its still-live
-        # ancestor. The report marks the abandoned child rather than using it.
-        fixture = temporary / "unwind.c"
-        fixture.write_text(r'''
-#include "profile.h"
-#include <setjmp.h>
-int main(void) {
-  jmp_buf jump;
-  CompilerProfile outer, child;
-  compiler_profile_enter(&outer, "outer", "quoted\"\npath");
-  if (!setjmp(jump)) {
-    compiler_profile_enter(&child, "child", "");
-    longjmp(jump, 1);
-  }
-  compiler_profile_leave(&outer);
-  compiler_profile_count("items", 7);
-  return 0;
-}
-''')
-        executable = temporary / "unwind"
-        subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
-                        "-I", str(ROOT / "src/compiler/core"), str(fixture),
-                        str(ROOT / "src/compiler/core/profile.c"), "-o", str(executable)], check=True)
-        done = subprocess.run([str(executable)], env=dict(env, ZIRAN_COMPILER_PROFILE="1"),
-                              capture_output=True, text=True, check=True)
-        result = report(done.stderr)
-        assert result["incomplete"] and result["abandoned_scopes"] == 1
-        assert next(r for r in result["records"] if r["phase"] == "outer")["module"] == 'quoted"\npath'
-        assert next(r for r in result["records"] if r["phase"] == "items")["count"] == 7
+        check_records(temporary, env)
     print("compiler profiling: 7 unchanged images, nested phases, diagnostics and longjmp passed")
 
 
