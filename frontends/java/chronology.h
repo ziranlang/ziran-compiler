@@ -20,6 +20,9 @@ static const char *chronology_call(Java *j) {
       next(j);
     }
     j->calendar |= 1;
+    if (i == 5 && !strcmp(name, "of")) {
+      j->calendar |= 64;
+    }
     if (i < 3) {
       write_word(j, objects[i]);
     } else {
@@ -89,8 +92,10 @@ static const char chronology_support[] =
     "const $isoChronology=new $Chronology('ISO','iso8601',0);const $roc=new "
     "$Chronology('Minguo','roc',-1911);const $thai=new "
     "$Chronology('ThaiBuddhist','buddhist',543); "
+    "const $additionalChronologies:any[]=[]; "
     "function $lookupChronology(s:string):$Chronology{for(const c of "
-    "[$isoChronology,$roc,$thai,$japanese]){if(c.id===s||c.type===s)return c;}throw "
+    "[$isoChronology,$roc,$thai,$japanese,...$additionalChronologies]){if(c.id===s||c."
+    "type===s)return c;}throw "
     "new "
     "Error('DateTimeException');} "
     "function $chronologyFrom(t:any):$Chronology{return "

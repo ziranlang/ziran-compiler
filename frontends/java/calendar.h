@@ -1,4 +1,5 @@
 #include "chronology.h"
+#include "hijrah.h"
 #include "japanese_time.h"
 #include "zoned_time.h"
 #include "util_time.h"
@@ -23,6 +24,10 @@ static const char *calendar_call(Java *j) {
   const char *field = time_field_call(j);
   if (field) {
     return field;
+  }
+  const char *lunar = hijrah_call(j);
+  if (lunar) {
+    return lunar;
   }
   const char *jp = japanese_call(j);
   if (jp) {
@@ -636,13 +641,14 @@ static inline const char *calendar_source(Java *j) {
       "function $chronoUnit(n:string):any{return %s(n);} "
       "function $eraValues(s:number):any[]{return s===0?%s():s<0?%s():%s();} "
       "function $chronoField(n:string):any{return %s(n);} function "
-      "$hijrahEras():any[]{return %s();} %s %s %s %s %s %s %s %s %s %s",
+      "$hijrahEras():any[]{return %s();} %s %s %s %s %s %s %s %s %s %s %s",
       styles,
       resolver ? format(j, "function $resolveStyle(n:string):any{return %s(n);} %s",
                         resolver, time_format_support)
                : "",
       months, days, units, iso, roc, thai, fields, hijrah, time_field_support,
       chronology_support, calendar_support, zoned_support, japanese_support,
+      (j->calendar & 64) ? hijrah_support : "",
       (j->calendar & 2) ? "function $currentZone():any{if($userZone!=null)return "
                           "$userZone.toZoneId();return $systemOffset();}"
                         : "function $currentZone():any{return $systemOffset();}",
