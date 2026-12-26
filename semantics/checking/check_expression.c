@@ -5729,7 +5729,8 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
             name = object_key(p);
             for (Node *prior = n->items; prior != p; prior = prior->next) {
               const char *spelled = prior->flags & F_SPREAD ? NULL : object_key(prior);
-              if (spelled && !((prior->flags | p->flags) & F_METHOD_NAME) &&
+              if (!(n->flags & F_ENUM) && spelled &&
+                  !((prior->flags | p->flags) & F_METHOD_NAME) &&
                   !strcmp(spelled, name)) {
                 source_diagnostic(p->source, p->start,
                                   "TS1117: Duplicate property '%s' in object literal.",
@@ -6454,8 +6455,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         if (read->kind == TYPE_ANY && a && n->a->kind == N_GET) {
           read = a;
         }
+        size_t before = c->frontend->arena.diagnostic_count;
         t = arithmetic(c, n, declared_read(c, n->a, read), right);
-        if (a && !(t->kind == ZX_NUMBER && frontend_kind(a) == ZX_NUMBER)) {
+        if (before == c->frontend->arena.diagnostic_count && a &&
+            !(t->kind == ZX_NUMBER && frontend_kind(a) == ZX_NUMBER)) {
           require_type(n->a, t, a);
         }
         break;

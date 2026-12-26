@@ -13,6 +13,7 @@ static const struct {
 } declarations[] = {
 
 #include "library.inc"
+    {NULL, 0, NULL},
 #include "dom.inc"
 };
 
@@ -58,6 +59,13 @@ Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
     return frontend_type(f, f->library, cached->declaration);
   }
   for (size_t i = 0; i < sizeof declarations / sizeof *declarations; i++) {
+    /* The sentinel separates standard declarations from lib.dom. */
+    if (!declarations[i].name) {
+      if (f->exclude_dom) {
+        break;
+      }
+      continue;
+    }
     if (strcmp(name, declarations[i].name)) {
       continue;
     }

@@ -285,6 +285,7 @@ static Node *parse_enum(Parser *p, int exported, int constant) {
   Node *object = make(p, N_OBJECT), *tail = NULL;
   Node *shape = make(p, N_TYPE_OBJECT), *last_property = NULL;
   Node *body = make(p, N_BLOCK), *last = NULL;
+  object->flags |= F_ENUM;
   shape->flags |= F_ENUM;
   int reverse_index = 0;
   Node *alias = class_node(name, N_TYPE, name->text), *last_type = alias;

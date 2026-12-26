@@ -214,7 +214,8 @@ enum {
   F_METHOD_NAME = 1 << 18,
   F_TEMPLATE = 1 << 18,
   F_VAR = 1 << 17,
-  /* Enum value shape (N_TYPE_OBJECT) or its merged type alias (N_TYPE). */
+  /* Enum object (N_OBJECT), value shape (N_TYPE_OBJECT) or its merged type alias
+     (N_TYPE). */
   F_ENUM = 1 << 17,
   /* N_BIND for a computed enum member before reverse mapping. */
   F_ENUM_INITIALIZER = 1 << 20,
@@ -260,7 +261,7 @@ enum {
   /* N_IMPORT the compiler adds for a library, which no source line wrote. */
   F_IMPORT_LIBRARY = 1 << 26,
   /* The project declares the file as a number: import its asset number. */
-  F_IMPORT_ASSET = 1 << 20
+  F_IMPORT_ASSET = 1 << 22
 };
 
 /* Lists use next. a/b/c/d are kind-specific children; items is an owned list.

@@ -3207,7 +3207,8 @@ static Scope *core(Frontend *f) {
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
     Node *n = source_node(&(Source){"ziran", "", 0, &f->arena}, N_NAME, 0);
     n->source = &source;
-    if (f->exclude_dom && !strcmp(names[i].name, "document")) {
+    if (f->exclude_dom &&
+        (!strcmp(names[i].name, "document") || !strcmp(names[i].name, "console"))) {
       continue;
     }
     Symbol *s = frontend_declare(f, scope, names[i].name, n, 0);

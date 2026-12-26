@@ -6436,7 +6436,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         report(n->source, n->start,
                "TS2662: Cannot find name '%s'. Did you mean the static member '%s'?",
                n->text, n->text);
-      } else if (!strcmp(n->text, "document")) {
+      } else if (!strcmp(n->text, "document") || !strcmp(n->text, "console")) {
         report(n->source, n->start,
                "TS2584: cannot find name '%s' in the selected libraries", n->text);
       } else if (!strcmp(n->text, "module") || !strcmp(n->text, "require") ||
