@@ -4159,6 +4159,12 @@ static const char *stdlib_module(const char *module) {
       {"heapq", "python-collections/heapq.c"},
       {"bisect", "python-collections/bisect.c"},
       {"datetime", "python-datetime/datetime.c"},
+      {"dateutil", "python-datetime/datetime.c"},
+      {"dateutil.relativedelta", "python-datetime/datetime.c"},
+      {"dateutil.parser", "python-datetime/datetime.c"},
+      {"dateutil.easter", "python-datetime/datetime.c"},
+      {"dateutil.tz", "python-datetime/datetime.c"},
+      {"pendulum", "python-datetime/datetime.c"},
       {"zoneinfo", "python-datetime/zoneinfo.c"},
       {"struct", "python-struct/struct.c"},
       {"base64", "python-binascii/base64.c"},
@@ -4574,7 +4580,10 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         const char *adapter = library_adapter(stdlib);
         emit(p->imports, "import * as $module%u%s from '%s/modules/%s';\n", id,
              adapter ? "_native" : "", root, stdlib);
-        if (adapter) {
+        if (!strcmp(module, "pendulum") || !strcmp(module, "dateutil") ||
+            !strncmp(module, "dateutil.", 9)) {
+          emit(p->imports, "const $module%u=$module%u_native._%s;\n", id, id, module);
+        } else if (adapter) {
           int partial = strstr(stdlib, "functools") &&
                         (p->all_members || listed(p->members->buffer, "partial"));
           emit(p->imports,
