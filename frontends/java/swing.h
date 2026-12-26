@@ -87,6 +87,12 @@ static const char *edit_type(const char *owner) {
 }
 
 static const char *swing_value_type(const char *owner) {
+  if (!strcmp(owner, "javax.swing.SpinnerNumberModel") ||
+      !strcmp(owner, "javax.swing.SpinnerListModel") ||
+      !strcmp(owner, "javax.swing.SpinnerModel") ||
+      !strcmp(owner, "javax.swing.AbstractSpinnerModel")) {
+    return "$SpinnerModel";
+  }
   if (!strcmp(owner, "javax.swing.text.DefaultCaret") ||
       !strcmp(owner, "javax.swing.text.Caret")) {
     return "$CaretState";
@@ -156,7 +162,8 @@ static int swing_type(const char *owner) {
                                      "javax.swing.SingleSelectionModel",
                                      "javax.swing.BoundedRangeModel",
                                      NULL};
-  static const char *classes[] = {"JInternalFrame",
+  static const char *classes[] = {"JSpinner",
+                                  "JInternalFrame",
                                   "JInternalFrame.JDesktopIcon",
                                   "JRootPane",
                                   "JDesktopPane",
@@ -319,6 +326,8 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
   write_word(j, format(j, "new %s", storage));
   if (!strcmp(storage, "$Edit")) {
     argument_list(j, format(j, "'%s'", owner + 17));
+  } else if (!strcmp(storage, "$SpinnerModel")) {
+    argument_list(j, !strcmp(owner, "javax.swing.SpinnerListModel") ? "true" : "false");
   } else if (edit_type(owner) || swing_value_type(owner)) {
     arguments(j);
   } else if (border_type(owner)) {
@@ -865,7 +874,11 @@ static const char swing_support[] =
     "applySelection(true);} "
     "} "
 #include "swing_widget_event.h"
+#include "swing_spinner.h"
     "class $Swing { "
+    "getNextValue():any{return "
+    "this.model.getNextValue();}getPreviousValue():any{return "
+    "this.model.getPreviousValue();} "
 #include "swing_frame.h"
 #include "swing_widget_text.h"
 #include "swing_widget_menu.h"
@@ -1439,7 +1452,9 @@ static const char swing_support[] =
     "Rollover=false;this.RolloverEnabled=true;this.RootVisible=true;this.StringPainted="
     "false;this.Visible=k!=='JPopupMenu'; "
     "if(k==='JMenuBar'||k==='JPopupMenu')this.selection=new "
-    "$Swing('DefaultSingleSelectionModel');if(k==='JScrollPane')this.initScroll(a);"
+    "$Swing('DefaultSingleSelectionModel');if(k==='JSpinner'){if(a.length&&a[0]===null)"
+    "throw new Error('NullPointerException');this.model=a.length?a[0]:new "
+    "$SpinnerModel(false);}else if(k==='JScrollPane')this.initScroll(a);"
     "else "
     "if(k==='JOptionPane')this.initOptions(a);else "
     "if(k==='JInternalFrame'||k==='JRootPane'||k==='JDesktopPane'||k==='JLayeredPane'||"
@@ -1494,7 +1509,8 @@ static const char swing_support[] =
     "getUIClassID():string{if(this.kind==='JInternalFrame.JDesktopIcon')return "
     "'DesktopIconUI';return this.kind.substring(1)+'UI';} "
     "getModel():any{return "
-    "this.model;}setModel(m:any):void{if(this.tree!==null){this.tree.model(m);return;}"
+    "this.model;}setModel(m:any):void{if(this.kind==='JSpinner'&&m===null)throw new "
+    "Error('IllegalArgumentException');if(this.tree!==null){this.tree.model(m);return;}"
     "if(this.kind==='JTable'){this.bindTable(m);"
     "return;}if(this.model!==this&&this.model.observers)this.unlisten(this.model."
     "observers,this);this.model=m;if(m!==this&&m.observers)m.observers.push(this);if("
@@ -1502,7 +1518,8 @@ static const char swing_support[] =
     "clearSelection();this.syncTabs();} "
     "getMinimum():number{return this.model.lo;}getMaximum():number{return "
     "this.model.hi;}getValue():any{return "
-    "this.kind==='JOptionPane'?this.optionValue:this.model.v;}getExtent():number{"
+    "this.kind==='JSpinner'?this.model.getValue():this.kind==='JOptionPane'?this."
+    "optionValue:this.model.v;}getExtent():number{"
     "return "
     "this.model.extent;}getValueIsAdjusting():boolean{return "
     "this.kind==='JList'?this.selection.getValueIsAdjusting():this.model.adjust;} "
@@ -1515,7 +1532,8 @@ static const char swing_support[] =
     "m.lo=min;m.hi=max;m.v=v;m.extent=e;m.adjust=a;m.changed();} "
     "setValues(v:number,e:number,l:number,h:number):void{this.setRangeProperties(v,e,l,"
     "h,this.model.adjust);} "
-    "setValue(v:any):void{if(this.kind==='JOptionPane'){const "
+    "setValue(v:any):void{if(this.kind==='JSpinner'){this.model.setValue(v);return;}if("
+    "this.kind==='JOptionPane'){const "
     "old=this.optionValue;this.optionValue=v;this.firePropertyChange('value',old,v);"
     "return;}const "
     "m=this.model;this.setRangeProperties(Math.max(m.lo,Math.min(v,m.hi-m.extent)),m."
