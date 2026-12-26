@@ -6003,6 +6003,24 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       t = primitive(c, TYPE_SYMBOL);
       break;
     }
+    const char *intrinsic_key = frontend_symbol_key(c->frontend, n->b);
+    if (intrinsic_key && !strcmp(intrinsic_key, "[Symbol.hasInstance]") &&
+        frontend_builtin(n->a) >= 0) {
+      t = frontend_symbol_member(c->frontend, frontend_untyped_function(c->frontend),
+                                 intrinsic_key);
+      break;
+    }
+    if (intrinsic_key && !strcmp(intrinsic_key, "[Symbol.species]")) {
+      int id = frontend_builtin(n->a), op;
+      int view = frontend_view_call(n->a, &op);
+      if (id == ZX_BUILTIN_ARRAY || id == ZX_BUILTIN_MAP || id == ZX_BUILTIN_SET ||
+          id == FRONTEND_REGEXP || id == FRONTEND_PROMISE ||
+          (view && zx_buffer_kind(view))) {
+        t = object->kind == TYPE_UNKNOWN ? frontend_untyped_function(c->frontend)
+                                         : object;
+        break;
+      }
+    }
     if (object->kind == TYPE_UNKNOWN && !object->syntax && !(n->flags & F_OPTIONAL) &&
         frontend_builtin(n->a) < 0) {
       source_diagnostic(n->source, n->start,

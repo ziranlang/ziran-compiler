@@ -429,14 +429,17 @@ static Type *promise_tuple(Frontend *f, Scope *scope, Node *arg, Type *input,
 
 static Type *library_function(Frontend *, Type *, int, Type *, Type *, Type *);
 
+static Type *iterator_record(Frontend *, Type *, int);
+
 Type *frontend_iterator(Frontend *f, Type *item) {
-  Type *result = frontend_primitive(f, ZX_OBJECT);
-  property(f, result, "done", frontend_primitive(f, ZX_BOOLEAN), 0);
-  property(f, result, "value", frontend_union(f, item, frontend_undefined(f)), 0);
+  Type *result = frontend_union(f, iterator_record(f, item, 0),
+                                iterator_record(f, frontend_undefined(f), 1));
   Type *next = library_function(f, result, 0, NULL, NULL, NULL);
   Type *iterator = frontend_primitive(f, ZX_OBJECT);
   iterator->name = "ArrayIterator";
   iterator->result = item;
+  property(f, iterator, "[Symbol.iterator]",
+           library_function(f, iterator, 0, NULL, NULL, NULL), 0);
   property(f, iterator, "next", next, 0);
   Type *number = frontend_primitive(f, ZX_NUMBER),
        *boolean = frontend_primitive(f, ZX_BOOLEAN),
@@ -505,6 +508,11 @@ static Type *iteration_protocol(Frontend *f, Scope *scope, Node *use, int async,
   object->name = async ? (generator ? "AsyncGenerator" : "AsyncIterator")
                        : (generator ? "Generator" : "Iterator");
   object->result = item;
+  if (generator || (use->text && (strstr(use->text, "IterableIterator") ||
+                                  strstr(use->text, "IteratorObject")))) {
+    property(f, object, async ? "[Symbol.asyncIterator]" : "[Symbol.iterator]",
+             library_function(f, object, 0, NULL, NULL, NULL), 0);
+  }
   property(f, object, "next", library_function(f, result, 0, sent, NULL, NULL), 0);
   property(f, object, "return", library_function(f, result, generator, end, NULL, NULL),
            !generator);
@@ -1122,7 +1130,22 @@ Type *frontend_symbol_member(Frontend *f, Type *object, const char *name) {
       return library_function(f, frontend_iterator(f, item), 0, NULL, NULL, NULL);
     }
   }
+  if (!strcmp(name, "[Symbol.hasInstance]") && object->kind == ZX_FUNCTION) {
+    return library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1,
+                            frontend_primitive(f, TYPE_ANY), NULL, NULL);
+  }
+  if (!strcmp(name, "[Symbol.toPrimitive]") && object->kind == TYPE_SYMBOL) {
+    return library_function(f, frontend_primitive(f, TYPE_SYMBOL), 1,
+                            frontend_primitive(f, ZX_STRING), NULL, NULL);
+  }
   if (!strcmp(name, "[Symbol.toStringTag]")) {
+    if (object->kind == TYPE_BIGINT || object->kind == TYPE_SYMBOL ||
+        object->kind == TYPE_PROMISE ||
+        (object->name &&
+         (!strcmp(object->name, "JSON") || !strcmp(object->name, "Math") ||
+          !strcmp(object->name, "Atomics")))) {
+      return frontend_primitive(f, ZX_STRING);
+    }
     if (object->numeric_view && object->numeric_view != ZX_TA_DATA_VIEW) {
       Node tag = {.text = zx_view_names[object->numeric_view]};
       return frontend_literal(f, &tag, ZX_STRING);
@@ -1352,6 +1375,26 @@ Type *frontend_regexp(Frontend *f) {
                                            frontend_primitive(f, ZX_NULL)),
                             1, string, NULL, NULL),
            0);
+  Type *number = frontend_primitive(f, ZX_NUMBER);
+  Type *matches = regexp_array(f, "RegExpMatchArray");
+  property(f, re, "[Symbol.match]",
+           library_function(f,
+                            frontend_union(f, matches, frontend_primitive(f, ZX_NULL)),
+                            1, string, NULL, NULL),
+           0);
+  property(f, re, "[Symbol.matchAll]",
+           library_function(f, frontend_iterator(f, regexp_array(f, "RegExpExecArray")),
+                            1, string, NULL, NULL),
+           0);
+  property(f, re, "[Symbol.replace]",
+           library_function(f, string, 2, string,
+                            frontend_union(f, string, frontend_untyped_function(f)),
+                            NULL),
+           0);
+  property(f, re, "[Symbol.search]", library_function(f, number, 1, string, NULL, NULL),
+           0);
+  property(f, re, "[Symbol.split]",
+           library_function(f, array(f, string), 1, string, number, NULL), 0);
   property(f, re, "test", library_function(f, boolean, 1, string, NULL, NULL), 0);
   property(f, re, "toString", library_function(f, string, 0, NULL, NULL, NULL), 0);
   return re;
@@ -2707,6 +2750,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         return n->type = generator_callable(
                    f, scope, n, async,
                    !strcmp(protocol, "GeneratorFunctionConstructor"));
+      }
+      if (!strcmp(name, "IteratorObject") || !strcmp(name, "AsyncIteratorObject")) {
+        return n->type = iteration_protocol(f, scope, n, async, 0, n->items);
       }
       if (!strcmp(name, "ArrayIterator")) {
         if (!n->items || n->items->next) {

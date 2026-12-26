@@ -553,6 +553,7 @@ struct SourceModule {
   Node *known_table; /* Map or Set as the operand of a use that changes nothing. */
   int needs_javascript_temporal;
   int needs_javascript_intl;
+  int needs_atomics_tag;
   int needs_javascript_clone;
   int asks_page; /* typeof with window, document or self */
 
@@ -706,6 +707,7 @@ struct Frontend {
   SourceModule *value_parents, *promise_library; /* They make parents by kind. */
   int only_asked_parents; /* No code of ECMAScript can meet any other. */
   int operator_rules_scheduled;
+  int atomics_tag_scheduled;
   int late_modules; /* Modules from this one on were linked after the operand kinds. */
   int changes_math; /* The program may replace a function of Math. */
   /* Whether a package can give Python a dictionary, and whether some Python module was

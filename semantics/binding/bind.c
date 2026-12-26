@@ -405,6 +405,9 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
              (!strcmp(resolved->name, "TextEncoder") ||
               !strcmp(resolved->name, "TextDecoder"))) {
     m->needs_javascript_encoding = 1;
+  } else if (resolved && resolved->builtin == -2 &&
+             !strcmp(resolved->name, "Atomics")) {
+    m->needs_atomics_tag = 1;
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Intl")) {
     m->needs_javascript_intl = 1;
   }

@@ -1257,7 +1257,8 @@ static void note_prototype_read(Function *f, Node *member) {
     Type *key = frontend_infer(f->frontend, member->b->scope, member->b);
     if (key && (key->kind == TYPE_SYMBOL || frontend_kind(key) == ZX_NUMBER)) {
       const char *symbol = member_name(member->b);
-      if (symbol && !strcmp(symbol, "toPrimitive") &&
+      if (symbol &&
+          (!strcmp(symbol, "toPrimitive") || !strcmp(symbol, "toStringTag")) &&
           may_be_wrapper_kind(f, member->a)) {
         demand_prototype(f, PROTOTYPE_WRAPPER);
       }
@@ -6605,6 +6606,17 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     start_late_library(&f, module, frontend->operator_rules, 0);
     install_library(&f, frontend->operator_rules, "installOperators");
     frontend->operator_rules_scheduled = 1;
+  }
+  /* The shared namespace has one configurable, non-enumerable tag. Install it
+   * once, so subsequent reads respect a program's redefinition or deletion. */
+  if (module->needs_atomics_tag && !frontend->atomics_tag_scheduled) {
+    uint32_t ns = TEMP(&f, CALL, TEMP(&f, BUILTIN, ZX_BUILTIN_ATOMICS));
+    uint32_t desc =
+        TEMP(&f, OBJECT, frontend_name(frontend, "value"), string(&f, "Atomics"),
+             frontend_name(frontend, "configurable"), TEMP(&f, BOOLEAN, 1));
+    TEMP(&f, CALL, TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE), ns,
+         well_known(&f, "toStringTag"), desc);
+    frontend->atomics_tag_scheduled = 1;
   }
   ask_prototype(&f, PROTOTYPE_OBJECT, "Object");
   ask_prototype(&f, PROTOTYPE_FUNCTION, "Function");
