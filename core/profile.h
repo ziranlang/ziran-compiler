@@ -11,4 +11,5 @@ typedef struct CompilerProfile {
 void compiler_profile_enter(CompilerProfile *, const char *phase, const char *module);
 void compiler_profile_leave(CompilerProfile *);
 void compiler_profile_count(const char *name, uint64_t count);
+int compiler_profile_enabled(void);
 #endif

@@ -202,3 +202,7 @@ void compiler_profile_count(const char *name, uint64_t count) {
     record(name, NULL)->count += count;
   }
 }
+
+int compiler_profile_enabled(void) {
+  return profiling();
+}

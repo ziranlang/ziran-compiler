@@ -94,6 +94,12 @@ Profiles count `c99.header.lex.hits`, `misses`, `bytes_read` (misses only) and
 `bytes_reused`. Run `python3 src/compiler/tools/test_header_reuse.py` from the
 SDK root for macro, include-guard, overlay, content-change and shadowing checks.
 
+C99 macro names use a growing hash index shared by nested expansions. Optional
+profiles report `c99.macro.lookups` and bucket-entry `c99.macro.probes`; counters
+are inactive during ordinary builds. Run `python3 src/compiler/tools/test_c99_macros.py`
+for comparison with native C across growth, colliding names, removal/redefinition,
+nested and recursive macros, and preservation of output after a failed build.
+
 ## Faults of other compilers
 
 This code avoids two faults of the compilers that build it or its output.

@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Compare macro table growth, collisions and mutation with the native C oracle."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+COMPILER = ROOT / "build/ziran-compile"
+
+
+def name_hash(name):
+    result = 14695981039346656037
+    for byte in name.encode():
+        result = ((result ^ byte) * 1099511628211) & ((1 << 64) - 1)
+    return result
+
+
+def main():
+    collisions = []
+    number = 0
+    while len(collisions) < 40:
+        name = f"collision_{number}"
+        if name_hash(name) & 4095 == 7:
+            collisions.append(name)
+        number += 1
+    lines = ["#include <stdio.h>", "#define CAT_(a,b) a##b", "#define CAT(a,b) CAT_(a,b)",
+             "#define APPLY(f,x) f(x)", "#define TWICE(x) ((x)+(x))",
+             "#define SELF SELF", "#define LEFT RIGHT", "#define RIGHT LEFT"]
+    lines.extend(f"#define value_{i} {i}" for i in range(1400))
+    lines.extend(f"#define {name} {i + 5000}" for i, name in enumerate(collisions))
+    # Remove the head, interior and tail of one deliberately colliding chain.
+    for i in [0, 19, 39]:
+        lines += [f"#undef {collisions[i]}", f"#if defined({collisions[i]})",
+                  "#error removed name remains present", "#endif",
+                  f"#define {collisions[i]} {i + 7000}"]
+    for i in range(0, 1400, 7):
+        lines += [f"#undef value_{i}", f"#define value_{i} {i + 10000}"]
+    lines += ["#define CHANGE 3", "enum { before = CHANGE };", "#undef CHANGE",
+              "#define CHANGE 17", "enum { after = CHANGE };",
+              "#undef UNKNOWN", "#if defined(UNKNOWN) || !defined(__STDC__)",
+              "#error invalid defined result", "#endif",
+              "int main(void) {", "int SELF = 11, LEFT = 13;", "long sum = 0;"]
+    lines.extend(f"sum += value_{i};" for i in range(1400))
+    lines.extend(f"sum += {name};" for name in collisions)
+    lines += ['printf("%ld %d %d %d %d %d\\n", sum, before, after,',
+              '       APPLY(TWICE, CAT(value_, 31)), SELF, LEFT);', "return 0; }"]
+    with tempfile.TemporaryDirectory(prefix="c99-macros-", dir=os.environ.get("TMPDIR")) as directory:
+        scratch = Path(directory)
+        source = scratch / "macros.c"
+        source.write_text("\n".join(lines) + "\n")
+        native, image = scratch / "native", scratch / "macros.zx"
+        subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-O2", str(source),
+                        "-o", str(native)], check=True)
+        expected = subprocess.check_output([str(native)], text=True)
+        env = dict(os.environ, ZIRAN_ROOT=str(ROOT), XDG_CACHE_HOME=str(scratch / "cache"),
+                   ZIRAN_COMPILER_PROFILE="1")
+        result = subprocess.run([str(COMPILER), "build", str(source), "-o", str(image)],
+                                env=env, capture_output=True, text=True, check=True)
+        counters = {r["phase"]: r["count"] for r in json.loads(result.stderr)["records"]}
+        assert counters["c99.macro.lookups"] > 1400
+        assert counters["c99.macro.probes"] < counters["c99.macro.lookups"] * 8
+        subprocess.run([str(COMPILER), "inspect", str(image)], env=env,
+                       capture_output=True, check=True)
+        actual = subprocess.check_output([str(COMPILER), "run", str(image)],
+                                         env=dict(env, ZIRAN_COMPILER_PROFILE="0"), text=True)
+        assert actual == expected, (actual, expected)
+        saved = image.read_bytes()
+        source.write_text("#define __STDC__ 0\nint main(void) { return 0; }\n")
+        rejected = subprocess.run([str(COMPILER), "build", str(source), "-o", str(image)],
+                                  env=env, capture_output=True, text=True)
+        assert rejected.returncode != 0 and "cannot redefine predefined macro __STDC__" in rejected.stderr
+        assert image.read_bytes() == saved
+    print("C99 macro index: growth, 40 collisions, undef/redefine, recursive/nested expansion and failure publication passed")
+
+
+if __name__ == "__main__":
+    main()

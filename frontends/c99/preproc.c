@@ -21,6 +21,7 @@ typedef struct CMacro CMacro;
 
 struct CMacro {
   const char *name;
+  uint64_t hash;
   int is_function;
   int variadic;
   const char **params;
@@ -31,8 +32,15 @@ struct CMacro {
 };
 
 typedef struct {
+  uint64_t lookups, probes;
+  CMacro **buckets;
+  size_t capacity, count;
+  int measured;
+} CMacros;
+
+typedef struct {
   Arena *scratch;
-  CMacro *macros;
+  CMacros *macros;
   CTok *out;
   size_t out_count, out_capacity;
   int depth;
@@ -49,13 +57,73 @@ static void out_push(CPreproc *p, CTok t) {
   p->out[p->out_count++] = t;
 }
 
+static uint64_t macro_hash(const char *name) {
+  uint64_t hash = UINT64_C(14695981039346656037);
+  for (const unsigned char *at = (const unsigned char *)name; *at; at++) {
+    hash = (hash ^ *at) * UINT64_C(1099511628211);
+  }
+  return hash;
+}
+
 static CMacro *macro_find(CPreproc *p, const char *name) {
-  for (CMacro *m = p->macros; m; m = m->next) {
-    if (!strcmp(m->name, name)) {
+  CMacros *table = p->macros;
+  if (table->measured) {
+    table->lookups++;
+  }
+  if (!table->capacity) {
+    return NULL;
+  }
+  uint64_t hash = macro_hash(name);
+  for (CMacro *m = table->buckets[hash & (table->capacity - 1)]; m; m = m->next) {
+    if (table->measured) {
+      table->probes++;
+    }
+    if (m->hash == hash && !strcmp(m->name, name)) {
       return m;
     }
   }
   return NULL;
+}
+
+static void macro_insert(CPreproc *p, CMacro *m) {
+  CMacros *table = p->macros;
+  if (table->count >= table->capacity * 3 / 4) {
+    size_t capacity = table->capacity ? table->capacity * 2 : 64;
+    CMacro **buckets = source_alloc(p->scratch, capacity * sizeof *buckets);
+    for (size_t i = 0; i < table->capacity; i++) {
+      CMacro *current = table->buckets[i];
+      while (current) {
+        CMacro *next = current->next;
+        size_t slot = current->hash & (capacity - 1);
+        current->next = buckets[slot];
+        buckets[slot] = current;
+        current = next;
+      }
+    }
+    table->buckets = buckets;
+    table->capacity = capacity;
+  }
+  size_t slot = m->hash & (table->capacity - 1);
+  m->next = table->buckets[slot];
+  table->buckets[slot] = m;
+  table->count++;
+}
+
+static void macro_remove(CPreproc *p, const char *name) {
+  CMacros *table = p->macros;
+  if (!table->capacity) {
+    return;
+  }
+  uint64_t hash = macro_hash(name);
+  CMacro **link = &table->buckets[hash & (table->capacity - 1)];
+  while (*link) {
+    if ((*link)->hash == hash && !strcmp((*link)->name, name)) {
+      *link = (*link)->next;
+      table->count--;
+      return;
+    }
+    link = &(*link)->next;
+  }
 }
 
 static int hidden(CTok *t, const char *name) {
@@ -163,6 +231,7 @@ static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
   }
   CMacro *m = source_alloc(p->scratch, sizeof *m);
   m->name = tokens[i].text;
+  m->hash = macro_hash(m->name);
   i++;
   if (i < end && tokens[i].kind == '(' && tokens[i].line == tokens[*at].line &&
       tokens[i].column == tokens[*at].column + strlen(tokens[*at].text)) {
@@ -215,8 +284,7 @@ static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
     m->next = existing->next;
     *existing = *m;
   } else {
-    m->next = p->macros;
-    p->macros = m;
+    macro_insert(p, m);
   }
   *at = i;
 }
@@ -1093,7 +1161,8 @@ void c99_preprocess(C99 *c) {
   /* All expansion streams share macros and hide sets. Their lifetime ends
      before parsing, including definitions removed by #undef or replaced. */
   Arena scratch = {0};
-  CPreproc p = {.scratch = &scratch};
+  CMacros macros = {.measured = compiler_profile_enabled()};
+  CPreproc p = {.scratch = &scratch, .macros = &macros};
   /* ZX is a freestanding C99 target. Predefined macros participate in #if,
    * defined(), and argument expansion exactly like ordinary object macros. */
   const char *names[] = {"__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__"};
@@ -1105,10 +1174,10 @@ void c99_preprocess(C99 *c) {
     constants[n].length = strlen(values[n]);
     c99_number_token(&constants[n]);
     predefined[n].name = names[n];
+    predefined[n].hash = macro_hash(names[n]);
     predefined[n].body = &constants[n];
     predefined[n].body_count = 1;
-    predefined[n].next = p.macros;
-    p.macros = &predefined[n];
+    macro_insert(&p, &predefined[n]);
   }
   CTok *body = malloc((c->count + 1) * sizeof *body);
   size_t body_count = 0, body_capacity = c->count + 1;
@@ -1207,14 +1276,7 @@ void c99_preprocess(C99 *c) {
       }
       if (word_is_word && !strcmp(word_text, "undef")) {
         if (i + 2 < end && tokens[i + 2].kind == C_TOK_NAME) {
-          CMacro **link = &p.macros;
-          while (*link) {
-            if (!strcmp((*link)->name, tokens[i + 2].text)) {
-              *link = (*link)->next;
-              break;
-            }
-            link = &(*link)->next;
-          }
+          macro_remove(&p, tokens[i + 2].text);
         }
         i = end;
         continue;
@@ -1371,6 +1433,8 @@ void c99_preprocess(C99 *c) {
     p.out[k].hideset = NULL;
   }
   source_free(&scratch);
+  compiler_profile_count("c99.macro.lookups", macros.lookups);
+  compiler_profile_count("c99.macro.probes", macros.probes);
   c->tokens = p.out;
   c->count = p.out_count;
   c->capacity_tokens = p.out_capacity;
