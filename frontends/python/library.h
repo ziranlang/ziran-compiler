@@ -10622,7 +10622,7 @@ static const char ipaddress_source[] =
     "spellingParts[2];\n"
     "    });\n"
     "    if (v === 4) {\n"
-    "      getter(obj, 'ipv6_mapped', () => address(6, (65535n << 32n) + n));\n"
+    "      getter(obj, 'ipv6_mapped', () => IPv6Address('::ffff:' + text));\n"
     "    } else {\n"
     "      obj.scope_id = scope;\n"
     "      getter(obj, 'ipv4_mapped', () =>\n"
