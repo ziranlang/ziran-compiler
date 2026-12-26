@@ -2869,6 +2869,93 @@ static uint32_t clean_alias(uint32_t *alias, uint32_t id) {
   return root;
 }
 
+/* Resolve block arguments only after dominance and backedge checks. A folded
+ * instruction keeps its SSA id. The normal liveness walk then drops operands
+ * used only by the calculation, retaining effects and any trapping operations. */
+static const CleanOp *constant_input(const CleanOp *ops, const uint32_t *defs,
+                                     uint32_t *alias, uint32_t value, uint32_t type) {
+  uint32_t index = defs[clean_alias(alias, value)];
+  if (index == NONE || ops[index].op != ZX01_CONST || ops[index].type != type) {
+    return NULL;
+  }
+  return ops + index;
+}
+
+static double constant_double(const CleanOp *op) {
+  uint64_t bits = (uint64_t)op->a[1] << 32 | op->a[0];
+  double x;
+  memcpy(&x, &bits, sizeof x);
+  return x;
+}
+
+/* Each candidate already owns two operand words, enough for binary64. */
+static void folded_double(CleanOp *op, double result) {
+  if (isfinite(result)) {
+    uint64_t bits;
+    memcpy(&bits, &result, sizeof bits);
+    op->op = ZX01_CONST;
+    op->a[0] = (uint32_t)bits;
+    op->a[1] = (uint32_t)(bits >> 32);
+  }
+}
+
+static void fold_binary(CleanOp *ops, CleanOp *op, const uint32_t *defs,
+                        uint32_t *alias) {
+  if (op->n != 2 || (op->type != ZX01_I32 && op->type != ZX01_F64)) {
+    return;
+  }
+  uint32_t code = op->op;
+  if (code == ZX01_CONVERT && op->type == ZX01_F64 &&
+      (op->a[0] == 3 || op->a[0] == 4)) {
+    const CleanOp *x = constant_input(ops, defs, alias, op->a[1], ZX01_I32);
+    if (x) {
+      folded_double(op, op->a[0] == 3 ? zx_i32_signed(x->a[0]) : (int64_t)x->a[0]);
+    }
+    return;
+  }
+  if (code < ZX01_ADD || code > ZX01_ASHR) {
+    return;
+  }
+  const CleanOp *left = constant_input(ops, defs, alias, op->a[0], op->type);
+  const CleanOp *right = constant_input(ops, defs, alias, op->a[1], op->type);
+  if (!left || !right) {
+    return;
+  }
+  if (op->type == ZX01_I32) {
+    if (code >= ZX01_SDIV && code <= ZX01_UREM && !right->a[0]) {
+      return;
+    }
+    ZxValue x = {ZX_NUMBER, .number = left->a[0]};
+    ZxValue y = {ZX_NUMBER, .number = right->a[0]};
+    op->a[0] = (uint32_t)zx_i32(code, 0, x, y).number;
+    op->op = ZX01_CONST;
+    op->n = 1;
+    return;
+  }
+  double x = constant_double(left), y = constant_double(right);
+  if (!isfinite(x) || !isfinite(y) || (code == ZX01_DIV && y == 0)) {
+    return;
+  }
+  double result;
+  switch (code) {
+  case ZX01_ADD:
+    result = x + y;
+    break;
+  case ZX01_SUB:
+    result = x - y;
+    break;
+  case ZX01_MUL:
+    result = x * y;
+    break;
+  case ZX01_DIV:
+    result = x / y;
+    break;
+  default:
+    return;
+  }
+  folded_double(op, result);
+}
+
 static int exits_scope(const CleanOp *ops, const CleanBlock *block) {
   return ops[block->start + block->count - 1].op == ZX01_SCOPE_EXIT;
 }
@@ -3086,6 +3173,7 @@ static void clean_body(Graph *body, Graph *lines) {
   }
   for (uint32_t j = 0; j < count; j++) {
     CleanOp *op = &ops[j];
+    fold_binary(ops, op, defs, alias);
     if (!clean_pure(op)) {
       op->live = 1;
       for (uint32_t k = 0; k < op->n; k++) {
