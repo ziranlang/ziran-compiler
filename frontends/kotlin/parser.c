@@ -494,22 +494,42 @@ static Text literal(Parser *p, Text t) {
   return fmt(p, "%s%.*s`", out, (int)(i - start), t + start);
 }
 
-static Text test_type(Parser *p, Text x) {
-  Text t = type(p);
+/* Nullable tests and safe casts may inspect the operand more than once.
+ * Bind it before checking for null or returning the successful cast. */
+static Text type_predicate(Parser *p, Text t, Text x) {
+  size_t len = strlen(t);
+  int nullable = len >= 5 && !strcmp(t + len - 5, "|null");
+  if (nullable) {
+    t = source_text(p->src->arena, t, len - 5);
+    len -= 5;
+    if (len >= 2 && t[0] == '(' && t[len - 1] == ')') {
+      t = source_text(p->src->arena, t + 1, len - 2);
+    }
+  }
+  Text test;
   if (p->reified && !strcmp(t, p->reified)) {
-    return fmt(p, "$check(%s)", x);
+    test = fmt(p, "$check(%s)", x);
+  } else if (!strcmp(t, "any")) {
+    test = fmt(p, "(%s!==null)", x);
+  } else if (!strcmp(t, "number") || !strcmp(t, "boolean") || !strcmp(t, "string")) {
+    test = fmt(p, "(typeof %s === \"%s\")", x, t);
+  } else {
+    test = fmt(p, "(%s instanceof %s)", x, t);
   }
-  if (!strcmp(t, "number") || !strcmp(t, "boolean") || !strcmp(t, "string")) {
-    return fmt(p, "(typeof %s === \"%s\")", x, t);
-  }
-  return fmt(p, "(%s instanceof %s)", x, t);
+  return nullable ? fmt(p, "(%s===null||%s)", x, test) : test;
+}
+
+static Text checked_value(Parser *p, Text value, int cast) {
+  Text t = type(p);
+  Text test = type_predicate(p, t, "$value");
+  return fmt(p, "(($value:any)=>%s%s)(%s)", test, cast ? "?$value:null" : "", value);
 }
 
 static Text infix_test(Parser *p, Text value) {
   int negate = *p->token == '!';
   Text test;
   if (take(p, "is") || take(p, "!is")) {
-    test = test_type(p, value);
+    test = checked_value(p, value, 0);
   } else if (take(p, "in") || take(p, "!in")) {
     test = fmt(p, "%s.includes(%s)", expr(p, 7), value);
   } else {
@@ -789,10 +809,7 @@ static Text expr(Parser *p, int min) {
         Text t = type(p);
         need(p, ">");
         if (has(p->reified_functions, x)) {
-          Text test =
-              (!strcmp(t, "number") || !strcmp(t, "boolean") || !strcmp(t, "string"))
-                  ? fmt(p, "typeof v===\"%s\"", t)
-                  : fmt(p, "v instanceof %s", t);
+          Text test = type_predicate(p, t, "v");
           Text args = arguments(p);
           x = fmt(p, "%s<%s>((v:any)=>%s%s%s)", x, t, test, *args ? "," : "", args);
         } else {
@@ -808,7 +825,7 @@ static Text expr(Parser *p, int min) {
       break;
     }
     if (take(p, "as")) {
-      x = fmt(p, "(%s as %s)", x, type(p));
+      x = take(p, "?") ? checked_value(p, x, 1) : fmt(p, "(%s as %s)", x, type(p));
       continue;
     }
     Text test = min <= 6 ? infix_test(p, x) : NULL;
