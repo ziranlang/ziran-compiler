@@ -1,0 +1,176 @@
+/* String-specialized JDK sequences. Only explicit String type arguments
+ * select this path, so remove(int) stays distinct from remove(Object). */
+static const char *sequence_constructor(Java *j) {
+  if (!token_is(&j->l, "new")) {
+    return NULL;
+  }
+  Lexer look = j->l;
+  lex_next(&look);
+  if (look.token.kind != TOK_NAME) {
+    return NULL;
+  }
+  const char *owner = look.token.text;
+  Name *import = lookup(j->declared_types, owner);
+  if (import) {
+    if (!import->type) {
+      return NULL;
+    }
+    owner = import->type;
+  }
+  lex_next(&look);
+  while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
+    owner = format(j, "%s.%s", owner, look.token.text);
+    lex_next(&look);
+  }
+  if (!token_take(&look, "<") || !token_take(&look, "String") ||
+      !token_take(&look, ">") || !token_is(&look, "(") ||
+      lookup(j->declared_types, "String")) {
+    return NULL;
+  }
+  static const char *types[] = {"java.util.ArrayList",
+                                "java.util.LinkedList",
+                                "java.util.Vector",
+                                "java.util.Stack",
+                                "java.util.ArrayDeque",
+                                "java.util.concurrent.ConcurrentLinkedDeque",
+                                "java.util.concurrent.ConcurrentLinkedQueue",
+                                "java.util.concurrent.LinkedBlockingDeque",
+                                "java.util.concurrent.LinkedBlockingQueue",
+                                "java.util.concurrent.LinkedTransferQueue",
+                                "java.util.concurrent.ArrayBlockingQueue",
+                                "java.util.concurrent.CopyOnWriteArrayList",
+                                NULL};
+  for (int i = 0; types[i]; i++) {
+    if (!strcmp(types[i], owner)) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      j->sequences = 1;
+      write_word(j, "new $Sequence");
+      argument_list(j, format(j, "'%s'", strrchr(owner, '.') + 1));
+      return owner;
+    }
+  }
+  return NULL;
+}
+
+static const char sequence_support[] =
+    "class "
+    "$SeqIterator{a:any[];i:number;step:number;constructor(a:any[],i:number,s:number){"
+    "this.a=a;this.i=i;this.step=s;}hasNext():boolean{return "
+    "this.i>=0&&this.i<this.a.length;}next():any{if(!this.hasNext())throw new "
+    "Error('NoSuchElementException');const x=this.a[this.i];this.i+=this.step;return "
+    "x;}previous():any{if(this.i<=0)throw new "
+    "Error('NoSuchElementException');this.i--;return "
+    "this.a[this.i];}nextElement():any{return this.next();}} "
+    "class $Sequence{t:string;a:any[];max:number;cap:number;inc:number;list:boolean;"
+    "constructor(t:string,...args:any[]){this.t=t;this.a=[];this.max=2147483647;this."
+    "cap=10;this.inc=0;this.list=t==='Vector'||t==='Stack'||t==='ArrayList'||t==='"
+    "CopyOnWriteArrayList'||t==='LinkedList';"
+    "if(args.length>0){const x=args[0];if(typeof x==='number'){if(x<0)throw new "
+    "Error('IllegalArgumentException');if(t==='Vector'){this.cap=x;if(args.length>1)"
+    "this.inc=args[1];}if(t==='ArrayBlockingQueue'||t==='LinkedBlockingQueue'||t==='"
+    "LinkedBlockingDeque'){if(x===0)throw new "
+    "Error('IllegalArgumentException');this.max=x;if(args.length===3)this.addAll(args["
+    "2]);}}else {const data=x instanceof $Sequence?x.a:x;for(let "
+    "i=0;i<data.length;i++)this.add(data[i]);if(t==='Vector')this.cap=data.length;}}}"
+    "size():number{return this.a.length;}capacity():number{return "
+    "this.cap;}remainingCapacity():number{return "
+    "this.t==='LinkedTransferQueue'?2147483647:this.max-this.size();}isEmpty():boolean{"
+    "return this.size()===0;}empty():boolean{return "
+    "this.isEmpty();}clear():void{this.a=[];}removeAllElements():void{this.clear();}"
+    "check(i:number,n:number):void{if(i<0||i>=n)throw new "
+    "Error('IndexOutOfBoundsException');}"
+    "get(i:number):any{this.check(i,this.size());return "
+    "this.a[i];}elementAt(i:number):any{return this.get(i);}"
+    "set(i:number,v:any):any{const old=this.get(i);this.a[i]=v;return "
+    "old;}setElementAt(v:any,i:number):void{this.set(i,v);}"
+    "insert(i:number,x:any):void{this.check(i,this.size()+1);if(!this.list&&x===null)"
+    "throw new Error('NullPointerException');if(this.size()>=this.max)throw new "
+    "Error('IllegalStateException');if(this.size()===this.cap)this.cap+=this.inc>0?"
+    "this.inc:this.cap>0?this.cap:1;this.a.splice(i,0,x);}"
+    "add(...args:any[]):boolean{if(args.length===1)this.insert(this.size(),args[0]);"
+    "else this.insert(args[0],args[1]);return "
+    "true;}addElement(x:any):void{this.add(x);}insertElementAt(x:any,i:number):void{"
+    "this.insert(i,x);}addFirst(x:any):void{this.insert(0,x);}addLast(x:any):void{this."
+    "add(x);}"
+    "addAll(...args:any[]):boolean{const b=args[args.length-1].a.slice();const "
+    "start=args.length===1?this.size():args[0];this.check(start,this.size()+1);for(let "
+    "i=0;i<b.length;i++)this.insert(start+i,b[i]);return b.length>0;}"
+    "addIfAbsent(x:any):boolean{return "
+    "!this.contains(x)&&this.add(x);}addAllAbsent(b:$Sequence):number{let "
+    "count=0;for(let i=0;i<b.size();i++)if(this.addIfAbsent(b.get(i)))count++;return "
+    "count;}"
+    "setSize(n:number):void{if(n<0)throw new "
+    "Error('ArrayIndexOutOfBoundsException');while(this.size()<n)this.add(null);this.a."
+    "length=n;}"
+    "indexOf(x:any,...args:number[]):number{const start=args.length?args[0]:0;for(let "
+    "i=start;i<this.size();i++)if(this.a[i]===x)return i;return "
+    "-1;}lastIndexOf(x:any,...args:number[]):number{const "
+    "start=args.length?args[0]:this.size()-1;for(let "
+    "i=start;i>=0;i--)if(this.a[i]===x)return i;return -1;}"
+    "contains(x:any):boolean{return "
+    "this.indexOf(x)>=0;}containsAll(b:$Sequence):boolean{for(let "
+    "i=0;i<b.size();i++)if(!this.contains(b.get(i)))return false;return "
+    "true;}search(x:any):number{const i=this.lastIndexOf(x);return "
+    "i<0?-1:this.size()-i;}"
+    "erase(i:number):any{const old=this.get(i);this.a.splice(i,1);return "
+    "old;}removeElementAt(i:number):void{this.erase(i);}remove(...args:any[]):any{if(!"
+    "args.length)return this.removeFirst();const x=args[0];return typeof "
+    "x==='number'&&this.list?this.erase(x):this.removeFirstOccurrence(x);}"
+    "removeFirstOccurrence(x:any):boolean{const i=this.indexOf(x);if(i<0)return "
+    "false;this.erase(i);return true;}removeLastOccurrence(x:any):boolean{const "
+    "i=this.lastIndexOf(x);if(i<0)return false;this.erase(i);return "
+    "true;}removeElement(x:any):boolean{return this.removeFirstOccurrence(x);}"
+    "filterBy(b:$Sequence,keep:boolean):boolean{const n=this.size();for(let "
+    "i=n-1;i>=0;i--)if(b.contains(this.a[i])!==keep)this.erase(i);return "
+    "n!==this.size();}removeAll(b:$Sequence):boolean{return "
+    "this.filterBy(b,false);}retainAll(b:$Sequence):boolean{return "
+    "this.filterBy(b,true);}"
+    "end(last:boolean,remove:boolean,required:boolean):any{if(this.isEmpty()){if("
+    "required)throw new "
+    "Error(this.t==='Stack'?'EmptyStackException':'NoSuchElementException');return "
+    "null;}const i=last?this.size()-1:0;return remove?this.erase(i):this.get(i);}"
+    "getFirst():any{return this.end(false,false,true);}getLast():any{return "
+    "this.end(true,false,true);}firstElement():any{return "
+    "this.getFirst();}lastElement():any{return this.getLast();}element():any{return "
+    "this.getFirst();}removeFirst():any{return "
+    "this.end(false,true,true);}removeLast():any{return this.end(true,true,true);}"
+    "peekFirst():any{return this.end(false,false,false);}peekLast():any{return "
+    "this.end(true,false,false);}peek():any{return "
+    "this.t==='Stack'?this.getLast():this.peekFirst();}pollFirst():any{return "
+    "this.end(false,true,false);}pollLast():any{return "
+    "this.end(true,true,false);}poll():any{return this.pollFirst();}"
+    "offerFirst(x:any):boolean{if(this.size()>=this.max)return "
+    "false;this.addFirst(x);return true;}offerLast(x:any):boolean{return "
+    "this.size()<this.max&&this.add(x);}offer(x:any):boolean{return "
+    "this.offerLast(x);}push(x:any):any{if(this.t==='Stack')this.add(x);else "
+    "this.addFirst(x);return x;}pop():any{return "
+    "this.t==='Stack'?this.removeLast():this.removeFirst();}"
+    "drainTo(b:$Sequence,...args:number[]):number{if(this===b)throw new "
+    "Error('IllegalArgumentException');const n=args.length?args[0]:this.size();let "
+    "i=0;while(i<n&&!this.isEmpty()){b.add(this.getFirst());this.removeFirst();i++;}"
+    "return i;}"
+    "iterator():$SeqIterator{return "
+    "this.listIterator();}elements():$SeqIterator{return "
+    "this.iterator();}listIterator(...args:number[]):$SeqIterator{const "
+    "i=args.length?args[0]:0;this.check(i,this.size()+1);return new "
+    "$SeqIterator(this.t==='CopyOnWriteArrayList'?this.a.slice():this.a,i,1);}"
+    "descendingIterator():$SeqIterator{return new "
+    "$SeqIterator(this.a,this.size()-1,-1);}"
+    "clone():$Sequence{const b=new "
+    "$Sequence(this.t,this);b.cap=this.cap;b.inc=this.inc;return "
+    "b;}copyInto(dst:any[]):void{if(dst.length<this.size())throw new "
+    "Error('IndexOutOfBoundsException');for(let "
+    "i=0;i<this.size();i++)dst[i]=this.a[i];}toArray(...args:any[]):any[]{if(!args."
+    "length||args[0].length<this.size())return this.a.slice();const "
+    "dst=args[0];this.copyInto(dst);if(dst.length>this.size())dst[this.size()]=null;"
+    "return dst;}"
+    "equals(b:any):boolean{if(this===b)return true;if(!this.list||!(b instanceof "
+    "$Sequence)||!b.list||this.size()!==b.size())return false;for(let "
+    "i=0;i<this.size();i++)if(this.a[i]!==b.a[i])return false;return "
+    "true;}hashCode():number{let h=1;for(let i=0;i<this.size();i++){const "
+    "s=this.a[i];let x=0;if(s!==null)for(let "
+    "j=0;j<s.length;j++)x=(31*x+s.charCodeAt(j))|0;h=(31*h+x)|0;}return h;}"
+    "toString():string{let s='[';for(let i=0;i<this.size();i++){if(i>0)s+=', "
+    "';s+=String(this.a[i]);}return s+']';}} ";
