@@ -2389,7 +2389,7 @@ static void assignment_pattern(Node *pattern) {
     if (entry->flags & F_OMITTED) {
       part->kind = N_EMPTY;
     } else {
-      if (entry->c) {
+      if (pattern->kind == N_OBJECT && entry->c) {
         source_error(entry->source, entry->start, "invalid assignment pattern member");
       }
       if (pattern->kind == N_OBJECT) {
