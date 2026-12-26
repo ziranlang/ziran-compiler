@@ -234,6 +234,30 @@ static int literal_ahead(Java *j) {
   return token_take(&l, ".") && token_is(&l, "class");
 }
 
+/* The class table is demand-driven. A literal binary name is enough to
+ * request a descriptor even when the caller cannot write a class literal. */
+static void inspect_class_load(Java *j, Lexer scan) {
+  lex_next(&scan);
+  if (!token_take(&scan, "(") || scan.token.kind != TOK_STRING) {
+    return;
+  }
+  Token name = scan.token;
+  lex_next(&scan);
+  if (!token_is(&scan, ")") || strlen(name.text) != name.text_length) {
+    return;
+  }
+  char *canonical = source_text(j->l.source->arena, name.text, name.text_length);
+  for (char *c = canonical; *c; c++) {
+    if (*c == '$') {
+      *c = '.';
+    }
+  }
+  const SdkType *type = sdk_type_info(canonical);
+  if (type && !strcmp(name.text, type->binary)) {
+    class_object(j, type->canonical);
+  }
+}
+
 /* Ordinary programs that never inspect classes need no per-instance tag. */
 static void inspect_selectors(Java *j) {
   Lexer scan = j->l;
@@ -242,6 +266,9 @@ static void inspect_selectors(Java *j) {
     if (selector && (token_is(&scan, "getClass") || token_is(&scan, "forName") ||
                      token_is(&scan, "class"))) {
       j->class_objects = 1;
+    }
+    if (selector && token_is(&scan, "loadClass")) {
+      inspect_class_load(j, scan);
     }
     if (selector && (token_is(&scan, "gc") || token_is(&scan, "runFinalization"))) {
       j->finalization = 1;

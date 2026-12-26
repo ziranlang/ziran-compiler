@@ -67,8 +67,14 @@ static size_t sdk_lower_bound(const char *name) {
   return low;
 }
 
+/* A binary lookup can see protected members without granting source access. */
+static int sdk_public_type(const char *name) {
+  const SdkType *type = sdk_type_info(name);
+  return type && (type->modifiers & 1);
+}
+
 static int sdk_class(Java *j, const char *name) {
-  if (sdk_type_info(name)) {
+  if (sdk_public_type(name)) {
     return 1;
   }
   const char *prefix = format(j, "%s#", name);
@@ -108,7 +114,7 @@ static const char *sdk_expression(Java *j) {
   }
   while (!constant && token_take(&look, ".") && look.token.kind == TOK_NAME) {
     const char *field = look.token.text;
-    if (!strcmp(field, "class") && sdk_type_info(owner)) {
+    if (!strcmp(field, "class") && sdk_public_type(owner)) {
       lex_next(&look);
       while (j->l.token.start < look.token.start) {
         next(j);

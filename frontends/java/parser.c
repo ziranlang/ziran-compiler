@@ -2384,8 +2384,8 @@ static const char *operand(Java *j) {
         kind = "Class";
         continue;
       }
-      if (instance && !strcmp(kind, "Class") && !strcmp(name, "getName") &&
-          take(j, "(")) {
+      if (instance && (!strcmp(kind, "Class") || !strncmp(kind, "Class<", 6)) &&
+          !strcmp(name, "getName") && take(j, "(")) {
         expect(j, ")");
         write_word(j, ".getName()");
         kind = "String";
