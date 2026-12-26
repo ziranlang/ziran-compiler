@@ -64,7 +64,21 @@ static const char *edit_type(const char *owner) {
   return NULL;
 }
 
+static const char *swing_table_type(const char *owner) {
+  if (!strcmp(owner, "javax.swing.event.TableModelEvent") ||
+      !strcmp(owner, "javax.swing.event.TableColumnModelEvent")) {
+    return "$TableChange";
+  }
+  if (!strcmp(owner, "javax.swing.table.JTableHeader")) {
+    return "$TableHeader";
+  }
+  return NULL;
+}
+
 static int swing_type(const char *owner) {
+  if (swing_table_type(owner)) {
+    return 2;
+  }
   if (edit_type(owner)) {
     return !strcmp(owner, "javax.swing.undo.UndoableEdit") ? 1 : 2;
   }
@@ -152,6 +166,9 @@ static int swing_type(const char *owner) {
 }
 
 static const char *swing_storage(const char *owner) {
+  if (swing_table_type(owner)) {
+    return swing_table_type(owner);
+  }
   if (edit_type(owner)) {
     return edit_type(owner);
   }
@@ -560,6 +577,7 @@ static const char swing_support[] =
     "this.anchor>hi?this.anchor-n:lo-1;if(this.lead>=lo)this.lead=this.lead>hi?this."
     "lead-n:lo-1;} "
     "} "
+#include "table_events.h"
     "class $TableColumn { "
     "index:number; width:number; preferred:number; min:number; max=2147483647; "
     "resizable=true;header:any=null;id:any=null; "
@@ -619,6 +637,7 @@ static const char swing_support[] =
     "Error('NoSuchElementException');return a[i++];}};} "
     "} "
     "class $TableData { "
+#include "table_notify.h"
     "names:any[]=[];rows:any[]=[];views:any[]=[]; "
     "constructor(a:any=0,b:any=0){if(typeof b==='number'){if(typeof "
     "a==='number'){this.setColumnCount(b);this.setRowCount(a);}else{this."
@@ -628,8 +647,8 @@ static const char swing_support[] =
     "Error('ArrayIndexOutOfBoundsException');while(row.length<n)row.push(null);row."
     "length=n;} "
     "shape(){for(let "
-    "i=0;i<this.rows.length;i++)this.fit(this.rows[i],this.names.length);for(let "
-    "i=0;i<this.views.length;i++)this.views[i].structureChanged();} "
+    "i=0;i<this.rows.length;i++)this.fit(this.rows[i],this.names.length);this."
+    "fireTableStructureChanged();} "
     "getRowCount(){return this.rows.length;}getColumnCount(){return "
     "this.names.length;} "
     "setColumnCount(n:number){this.fit(this.names,n);this.shape();} "
@@ -648,12 +667,11 @@ static const char swing_support[] =
     "Error('ArrayIndexOutOfBoundsException');const "
     "old=this.rows.length;while(this.rows.length<n){const "
     "row:any[]=[];this.fit(row,this.names.length);this.rows.push(row);}this.rows."
-    "length=n;if(n<old)this.shift(n,old-n,false);} "
+    "length=n;if(n<old)this.shift(n,old-n,false);else "
+    "if(n>old)this.shift(old,n-old,true);} "
     "setNumRows(n:number){this.setRowCount(n);} "
-    "shift(i:number,n:number,insert:boolean){for(let "
-    "k=0;k<this.views.length;k++){const "
-    "s=this.views[k].selection;if(insert)s.insertIndexInterval(i,n,true);else "
-    "s.removeIndexInterval(i,i+n-1);}} "
+    "shift(i:number,n:number,insert:boolean){if(insert)this.fireTableRowsInserted(i,i+"
+    "n-1);else this.fireTableRowsDeleted(i,i+n-1);} "
     "addColumn(name:any,values:any=null){const a=this.array(values);const "
     "j=this.names.length;this.names.push(name);if(a.length>this.rows.length)this."
     "setRowCount(a.length);for(let "
@@ -668,11 +686,13 @@ static const char swing_support[] =
     "removeRow(i:number){this.row(i);this.rows.splice(i,1);this.shift(i,1,false);} "
     "moveRow(a:number,b:number,to:number){this.row(a);this.row(b);this.row(to);this."
     "row(to+b-a);const part=this.rows.splice(a,b-a+1);for(let "
-    "i=0;i<part.length;i++)this.rows.splice(to+i,0,part[i]);} "
+    "i=0;i<part.length;i++)this.rows.splice(to+i,0,part[i]);this.fireTableRowsUpdated("
+    "Math.min(a,to),Math.max(b,to+b-a));} "
     "getValueAt(i:number,j:number):any{const "
     "row=this.row(i);if(j<0||j>=row.length)throw new "
     "Error('ArrayIndexOutOfBoundsException');return row[j];} "
-    "setValueAt(v:any,i:number,j:number){this.getValueAt(i,j);this.rows[i][j]=v;} "
+    "setValueAt(v:any,i:number,j:number){this.getValueAt(i,j);this.rows[i][j]=v;this."
+    "fireTableCellUpdated(i,j);} "
     "isCellEditable(i:number,j:number){return true;} "
     "} "
     "class $SwingAccess { "
@@ -831,6 +851,7 @@ static const char swing_support[] =
     "getAdjustmentListeners():any[]{return this.adjustmentListeners.slice();} "
 
 #include "tree_view.h"
+#include "table_view.h"
 #include "component_state.h"
     "cols:any=null;rowHeights=new Map<number,number>(); "
     "initTable(a:any[]){const supplied=a.length&&a[0]!==null&&typeof "
@@ -855,7 +876,9 @@ static const char swing_support[] =
     "):number{return "
     "this.cols.getColumnCount();} "
     "getColumnModel():any{return this.cols;}setColumnModel(m:any){if(m===null)throw "
-    "new Error('IllegalArgumentException');this.cols=m;} "
+    "new "
+    "Error('IllegalArgumentException');this.cols=m;if(this.header!==null)this.header."
+    "setColumnModel(m);} "
     "addColumn(c:any){if(c.getHeaderValue()===null)c.setHeaderValue(this.model."
     "getColumnName(c.getModelIndex()));this.cols.addColumn(c);} "
     "removeColumn(c:any){this.cols.removeColumn(c);}moveColumn(i:number,j:number){this."
@@ -901,7 +924,9 @@ static const char swing_support[] =
     "rowAtPoint(p:any){let y=p.y;if(y<0)return -1;for(let "
     "i=0;i<this.getRowCount();i++){y-=this.getRowHeight(i);if(y<0)return i;}return "
     "-1;} "
-    "columnAtPoint(p:any):number{return this.cols.getColumnIndexAtX(p.x);} "
+    "columnAtPoint(p:any):number{return "
+    "this.cols.getColumnIndexAtX(this.direction.isLeftToRight()?p.x:this.width-p.x-1);}"
+    " "
     "setRowSelectionInterval(a:number,b:number){this.interval(true,a,b)."
     "setSelectionInterval(a,b);} "
     "addRowSelectionInterval(a:number,b:number){this.interval(true,a,b)."
@@ -943,7 +968,8 @@ static const char swing_support[] =
     "Error('NullPointerException');this.direction=o;for(let "
     "i=0;i<this.children.length;i++)this.children[i].applyComponentOrientation(o);} "
     "setLayout(m:any):void{this.manager=m;}getLayout():any{return this.manager;} "
-    "doLayout():void{if(this.manager!==null)this.manager.layoutContainer(this);}layout("
+    "doLayout():void{if(this.kind==='JTable')this.fitColumns();else "
+    "if(this.manager!==null)this.manager.layoutContainer(this);}layout("
     "):void{this.doLayout();} "
     "parent:any=null;children:any[]=[];tabs:any[]=[];properties=new Map<any,any>(); "
     "x=0;y=0;width=0;height=0; "
@@ -1338,7 +1364,9 @@ static const char swing_support[] =
     "Rollover=false;this.RolloverEnabled=true;this.RootVisible=true;this.StringPainted="
     "false;this.Visible=k!=='JPopupMenu'; "
     "if(k==='JTree'){this.tree=a[0];this.tree.init(this,a);}else "
-    "if(k==='JTable'){this.initTable(a);}else if(k==='JList'||k==='JComboBox'){const "
+    "if(k==='JTable'){this.initTable(a);this.setTableHeader(new "
+    "$TableHeader(this.cols));this.viewportHint=new $Box('Dimension',450,400);}else "
+    "if(k==='JList'||k==='JComboBox'){const "
     "combo=k==='JComboBox';this.model=a.length&&a[0]&&typeof "
     "a[0].getSize==='function'?a[0]:new "
     "$ListData(combo?'DefaultComboBoxModel':'DefaultListModel',a.length?a[0]:null);"
