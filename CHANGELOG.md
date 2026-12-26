@@ -1,6 +1,6 @@
 # Changelog
 ## [Unreleased]
-- Java supports thread daemon inheritance, JDK enum names and ordinals, values() and valueOf(String), class names and modifiers, floating-point constants, exception messages and causes, and JDK objects including colors, locales, print attributes and Unicode blocks.
+- Java supports thread daemon inheritance, JDK enum names and ordinals, values() and valueOf(String), class names and modifiers, floating-point constants, exception messages and causes, and JDK objects including colors, locales, print attributes and Unicode blocks. Arrays supports range comparisons, searches, sorting, fills and copies.
 - Build Kotlin .kt programs and .kts scripts with classes, delegation, generics, exceptions and collection operations into portable ZX images.
 - Import PDF files as binary resources with the application/pdf media type.
 - TypeScript checks 244 DOM data dictionaries and supports onScrollPhase and ScrollPhaseEvent for native scrolling. TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
