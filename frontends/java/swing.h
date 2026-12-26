@@ -48,7 +48,26 @@ static const char *border_factory(Java *j) {
   return owner;
 }
 
+static const char *edit_type(const char *owner) {
+  if (!strcmp(owner, "javax.swing.event.UndoableEditEvent")) {
+    return "$EditEvent";
+  }
+  if (!strcmp(owner, "javax.swing.undo.UndoableEditSupport")) {
+    return "$EditSupport";
+  }
+  if (!strcmp(owner, "javax.swing.undo.AbstractUndoableEdit") ||
+      !strcmp(owner, "javax.swing.undo.CompoundEdit") ||
+      !strcmp(owner, "javax.swing.undo.UndoManager") ||
+      !strcmp(owner, "javax.swing.undo.UndoableEdit")) {
+    return "$Edit";
+  }
+  return NULL;
+}
+
 static int swing_type(const char *owner) {
+  if (edit_type(owner)) {
+    return !strcmp(owner, "javax.swing.undo.UndoableEdit") ? 1 : 2;
+  }
   if (border_type(owner)) {
     return border_type(owner);
   }
@@ -133,6 +152,9 @@ static int swing_type(const char *owner) {
 }
 
 static const char *swing_storage(const char *owner) {
+  if (edit_type(owner)) {
+    return edit_type(owner);
+  }
   if (border_type(owner)) {
     return "$Border";
   }
@@ -230,7 +252,11 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
   j->swing = 1;
   const char *storage = swing_storage(owner);
   write_word(j, format(j, "new %s", storage));
-  if (border_type(owner)) {
+  if (!strcmp(storage, "$Edit")) {
+    argument_list(j, format(j, "'%s'", owner + 17));
+  } else if (edit_type(owner)) {
+    arguments(j);
+  } else if (border_type(owner)) {
     argument_list(j, format(j, "'%s'", owner + 19));
   } else if (!strcmp(storage, "$ButtonGroup") || !strcmp(storage, "$ListSelection") ||
              !strncmp(storage, "$Table", 6)) {
@@ -246,6 +272,86 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
 }
 
 static const char swing_support[] =
+    "class $EditEvent {source:any;edit:any;constructor(s:any,e:any){if(s===null)throw "
+    "new "
+    "Error('IllegalArgumentException');this.source=s;this.edit=e;}getSource(){return "
+    "this.source;}getEdit(){return this.edit;}} "
+    "class $Edit { "
+    "manager:boolean;compound:boolean;open:boolean;done=true;alive=true;items:any[]=[];"
+    "cursor=0;limit=100; "
+    "constructor(kind:string){this.manager=kind==='UndoManager';this.compound=kind!=='"
+    "AbstractUndoableEdit';this.open=this.compound;} "
+    "isInProgress(){return this.open;}getLimit(){return "
+    "this.limit;}setLimit(n:number){if(!this.open)throw new "
+    "Error('RuntimeException');this.limit=n;this.trim();} "
+    "forget(start:number,n:number){for(let "
+    "i=start+n-1;i>=start;i--)this.items[i].die();this.items.splice(start,n);this."
+    "cursor-=Math.max(0,Math.min(n,this.cursor-start));} "
+    "trim(){const n=this.items.length;if(this.limit<0||n<=this.limit)return;const "
+    "start=Math.max(0,Math.min(n-this.limit,this.cursor-1-Math.floor(this.limit/"
+    "2)+(this.limit%2===0?1:0)));this.forget(start+this.limit,n-start-this.limit);this."
+    "forget(0,start);} "
+    "discardAllEdits(){this.forget(0,this.items.length);} "
+    "end(){if(this.manager)this.forget(this.cursor,this.items.length-this.cursor);this."
+    "open=false;} "
+    "addEdit(e:any):boolean{if(!this.open)return "
+    "false;if(this.manager)this.forget(this.cursor,this.items.length-this.cursor);"
+    "const "
+    "last=this.items.length?this.items[this.items.length-1]:null;if(last===null||!last."
+    "addEdit(e)){if(last!==null&&e.replaceEdit(last))this.items.pop();this.items.push("
+    "e);}this.cursor=this.items.length;if(this.manager)this.trim();return true;} "
+    "replaceEdit(e:any){return "
+    "false;}undoableEditHappened(e:any){this.addEdit(e.getEdit());} "
+    "isSignificant():boolean{if(!this.compound)return true;for(let "
+    "i=0;i<this.items.length;i++)if(this.items[i].isSignificant())return true;return "
+    "false;} "
+    "die(){for(let "
+    "i=this.items.length-1;i>=0;i--)this.items[i].die();this.alive=false;} "
+    "nextEdit(redo:boolean):any{for(let "
+    "i=redo?this.cursor:this.cursor-1;i>=0&&i<this.items.length;i+=redo?1:-1)if(this."
+    "items[i].isSignificant())return this.items[i];return null;} "
+    "canUndo():boolean{if(this.manager&&this.open){const e=this.nextEdit(false);return "
+    "e!==null&&e.canUndo();}return !this.open&&this.alive&&this.done;} "
+    "canRedo():boolean{if(this.manager&&this.open){const e=this.nextEdit(true);return "
+    "e!==null&&e.canRedo();}return !this.open&&this.alive&&!this.done;} "
+    "undo():void{if(!this.canUndo())throw new "
+    "Error('CannotUndoException');if(this.manager&&this.open){const "
+    "target=this.nextEdit(false);while(this.cursor>0){this.cursor--;const "
+    "child=this.items[this.cursor];child.undo();if(child===target)break;}}else{this."
+    "done=false;for(let i=this.items.length-1;i>=0;i--)this.items[i].undo();}} "
+    "redo():void{if(!this.canRedo())throw new "
+    "Error('CannotRedoException');if(this.manager&&this.open){const "
+    "target=this.nextEdit(true);while(this.cursor<this.items.length){const "
+    "child=this.items[this.cursor];this.cursor++;child.redo();if(child===target)break;}"
+    "}else{this.done=true;for(let i=0;i<this.items.length;i++)this.items[i].redo();}} "
+    "canUndoOrRedo(){return "
+    "this.cursor===this.items.length?this.canUndo():this.canRedo();}undoOrRedo(){if("
+    "this.cursor===this.items.length)this.undo();else this.redo();} "
+    "getPresentationName():string{return "
+    "this.items.length?this.items[this.items.length-1].getPresentationName():'';} "
+    "caption(redo:boolean):string{const "
+    "e=this.open&&this.manager?this.nextEdit(redo):this.items.length?this.items[this."
+    "items.length-1]:null;if(e!==null)return "
+    "redo?e.getRedoPresentationName():e.getUndoPresentationName();return "
+    "redo?'Redo':'Undo';} "
+    "getUndoPresentationName(){return "
+    "this.caption(false);}getRedoPresentationName(){return "
+    "this.caption(true);}getUndoOrRedoPresentationName(){return "
+    "this.caption(this.cursor!==this.items.length);}} "
+    "class $EditSupport "
+    "{source:any;level=0;group:any=null;listeners:any[]=[];constructor(s:any=null){"
+    "this.source=s===null?this:s;} "
+    "getUpdateLevel(){return "
+    "this.level;}beginUpdate(){if(this.level===0)this.group=new "
+    "$Edit('CompoundEdit');this.level++;}endUpdate(){this.level--;if(this.level===0){"
+    "this.group.end();const g=this.group;this.group=null;this.postEdit(g);}} "
+    "addUndoableEditListener(f:any){this.listeners.push(f);}removeUndoableEditListener("
+    "f:any){const "
+    "i=this.listeners.indexOf(f);if(i>=0)this.listeners.splice(i,1);}"
+    "getUndoableEditListeners():any[]{return this.listeners.slice();} "
+    "postEdit(e:any){if(this.level!==0){this.group.addEdit(e);return;}const event=new "
+    "$EditEvent(this.source,e);const list=this.listeners.slice();for(let "
+    "i=0;i<list.length;i++)list[i].undoableEditHappened(event);}} "
     "class $Border { "
     "k:string;icon:any=null;pad=new "
     "$Insets(0,0,0,0);mode=0;color:any=null;other:any=null;hi:any=null;lo:any=null;"

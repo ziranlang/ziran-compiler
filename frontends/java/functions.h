@@ -70,6 +70,8 @@ static const JavaFn *function_type(const char *type) {
     return NULL;
   }
   static const JavaFn listeners[] = {
+      {"javax.swing.event.UndoableEditListener", "undoableEditHappened", "void", "any",
+       NULL},
       {"java.beans.PropertyChangeListener", "propertyChange", "void", "any", NULL},
       {"java.awt.event.HierarchyListener", "hierarchyChanged", "void", "any", NULL},
       {"java.awt.event.MouseWheelListener", "mouseWheelMoved", "void", "any", NULL},
@@ -138,7 +140,7 @@ static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {
 }
 
 static const char function_support[] =
-    "class $JavaFn{ "
+    "class $JavaFn{ undoableEditHappened(e:any){this.call(e);} "
     "propertyChange(e:any){this.call(e);}hierarchyChanged(e:any){this.call(e);}"
     "mouseWheelMoved(e:any){this.call(e);} "
     "actionPerformed(event:any):void{this.call(event);} "
