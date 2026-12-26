@@ -1,5 +1,6 @@
 #ifndef ZIRAN_HELD_TYPES_H
 #define ZIRAN_HELD_TYPES_H
+#include <stdint.h>
 
 /* As in tsc, a test or an assignment narrows a variable or member until the next write
  * that the checker sees on that path. Another function can write in between:
@@ -16,10 +17,20 @@ typedef struct HeldResult {
   struct HeldResult *next;
 } HeldResult;
 
+typedef struct HeldBlock {
+  struct HeldBlock *next;
+  size_t count;
+  struct {
+    Node *node, *function;
+  } entries[1024];
+} HeldBlock;
+
 typedef struct {
+  Arena scratch;
+  HeldBlock *first, *last;
   Frontend *frontend;
   Node *function;
-  HeldResult *results;
+  HeldResult *results[256];
   int members; /* A member of some type holds more than it declares. */
   int round, changed;
 } HeldTypes;
@@ -177,6 +188,12 @@ static Node *held_callee(Node *callee) {
   return n && n->kind == N_FUNCTION && !(n->flags & (F_GENERATOR | F_CLASS)) ? n : NULL;
 }
 
+/* There is at most one widened result for each function declaration. */
+static HeldResult **held_slot(HeldTypes *h, Node *function) {
+  size_t bucket = ((uintptr_t)function >> 4) % (sizeof h->results / sizeof *h->results);
+  return &h->results[bucket];
+}
+
 static void hold_result(HeldTypes *h, Node *function, Type *t) {
   Type *type = function && !(function->flags & F_GENERATOR) ? function->type : NULL;
   Type *declared = type && type->kind == ZX_FUNCTION ? type->result : NULL;
@@ -193,14 +210,15 @@ static void hold_result(HeldTypes *h, Node *function, Type *t) {
       (function->annotation && (kind == ZX_NUMBER || kind == ZX_BOOLEAN))) {
     return;
   }
-  HeldResult *known = h->results;
+  HeldResult **slot = held_slot(h, function);
+  HeldResult *known = *slot;
   while (known && known->function != function) {
     known = known->next;
   }
   if (!known) {
-    known = source_alloc(&h->frontend->arena, sizeof *known);
-    *known = (HeldResult){function, t, h->results};
-    h->results = known;
+    known = source_alloc(&h->scratch, sizeof *known);
+    *known = (HeldResult){function, t, *slot};
+    *slot = known;
     h->changed = 1;
   } else if (!check_covers(t, known->type)) {
     known->type = held_union(h, known->type, t);
@@ -275,9 +293,10 @@ static void held_call(HeldTypes *h, Node *n) {
   } else if (loose && (!function || function->type_parameters)) {
     hold(h, n, frontend_primitive(f, TYPE_ANY));
   }
-  for (HeldResult *r = function ? h->results : NULL; r; r = r->next) {
+  for (HeldResult *r = function ? *held_slot(h, function) : NULL; r; r = r->next) {
     if (r->function == function) {
       hold(h, n, function->flags & F_ASYNC ? frontend_promise(f, r->type) : r->type);
+      break;
     }
   }
 }
@@ -299,6 +318,9 @@ static Type *held_arithmetic(HeldTypes *h, Type *a, Type *b, int text) {
 }
 
 static void held_binary(HeldTypes *h, Node *n) {
+  if (!n->a->loose && !n->b->loose) {
+    return;
+  }
   const char *op = n->text;
   int assigns = parse_assignment_operator(op);
   int logical = !strncmp(op, "&&", 2) || !strncmp(op, "||", 2) || !strncmp(op, "??", 2);
@@ -308,8 +330,6 @@ static void held_binary(HeldTypes *h, Node *n) {
       return;
     }
     hold(h, n, b);
-  } else if (!n->a->loose && !n->b->loose) {
-    return;
   } else if (logical) {
     hold(h, n, held_union(h, a, b));
   } else if (assigns || strchr("+-*/%&|^", op[0]) || !strcmp(op, "<<") ||
@@ -331,20 +351,26 @@ static void held_binary(HeldTypes *h, Node *n) {
 }
 
 static void held_array(HeldTypes *h, Node *n) {
+  /* Avoid constructing a union that no item can propagate. */
+  Node *first = n->items;
+  for (; first; first = first->next) {
+    Node *value = first->kind == N_EMPTY ? first->a : first;
+    if (value && value->loose) {
+      break;
+    }
+  }
+  if (!first) {
+    return;
+  }
   Type *element = NULL;
-  int loose = 0;
   for (Node *item = n->items; item; item = item->next) {
-    Node *value = item->kind == N_EMPTY ? item->a : item;
     Type *t = item->kind != N_EMPTY ? held_type(h, item)
                                     : frontend_primitive(h->frontend, TYPE_ANY);
-    loose |= value && value->loose;
     element = element ? held_union(h, element, t) : t;
   }
-  if (loose) {
-    Type *t = frontend_primitive(h->frontend, ZX_ARRAY);
-    t->element = element;
-    hold(h, n, t);
-  }
+  Type *t = frontend_primitive(h->frontend, ZX_ARRAY);
+  t->element = element;
+  hold(h, n, t);
 }
 
 static void held_object(HeldTypes *h, Node *n) {
@@ -456,6 +482,14 @@ static void held_node(HeldTypes *h, Node *n) {
   case N_OBJECT:
     held_object(h, n);
     break;
+  case N_FUNCTION:
+    if (!n->a || n->a->kind == N_BLOCK) {
+      return;
+    }
+    if (n->a->loose) {
+      hold_result(h, n, n->a->type);
+    }
+    break;
   case N_RETURN:
     if (n->a && n->a->loose) {
       hold_result(h, h->function, n->a->type);
@@ -479,6 +513,25 @@ static void held_node(HeldTypes *h, Node *n) {
       }
     }
     break;
+  default:
+    return;
+  }
+  /* The tree and enclosing functions are fixed after checking. Record only
+   * operations, preserving postorder and repeated visits to shared nodes.
+   * Each later round reads the live types and loose flags in the same order. */
+  if (h->round == 1) {
+    HeldBlock *block = h->last;
+    if (!block || block->count == sizeof block->entries / sizeof *block->entries) {
+      block = source_alloc(&h->scratch, sizeof *block);
+      if (h->last) {
+        h->last->next = block;
+      } else {
+        h->first = block;
+      }
+      h->last = block;
+    }
+    block->entries[block->count].node = n;
+    block->entries[block->count++].function = h->function;
   }
 }
 
@@ -503,22 +556,30 @@ static void held_types(HeldTypes *h, Node *n) {
     held_types(h, item);
   }
   h->function = outer;
-  if (n->kind == N_FUNCTION && n->a && n->a->kind != N_BLOCK && n->a->loose) {
-    hold_result(h, n, n->a->type);
-  }
   held_node(h, n);
 }
 
 void frontend_held_types(Frontend *f) {
   HeldTypes h = {.frontend = f, .changed = check_settle_doubts(f)};
-  while (h.changed && h.round++ < HELD_ROUNDS) {
+  while (h.changed && h.round < HELD_ROUNDS) {
+    h.round++;
     h.changed = 0;
+    if (h.round > 1) {
+      for (HeldBlock *block = h.first; block; block = block->next) {
+        for (size_t i = 0; i < block->count; i++) {
+          h.function = block->entries[i].function;
+          held_node(&h, block->entries[i].node);
+        }
+      }
+      continue;
+    }
     for (SourceModule *m = f->modules; m; m = m->next) {
       if (m->tree && m->index >= 0 && !frontend_javascript(m)) {
         held_types(&h, m->tree);
       }
     }
   }
+  source_free(&h.scratch);
 }
 
 #endif
