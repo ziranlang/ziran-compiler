@@ -10,7 +10,12 @@ static inline const char *xml_stax_io_type(const char *owner) {
       !strcmp(owner, "javax.xml.stream.util.StreamReaderDelegate")) {
     return "$XmlReader";
   }
-  if (!strcmp(owner, "javax.xml.stream.XMLStreamWriter")) {
+  if (!strcmp(owner, "javax.xml.stream.XMLEventReader") ||
+      !strcmp(owner, "javax.xml.stream.util.EventReaderDelegate")) {
+    return "$XmlEvents";
+  }
+  if (!strcmp(owner, "javax.xml.stream.XMLStreamWriter") ||
+      !strcmp(owner, "javax.xml.stream.XMLEventWriter")) {
     return "$XmlWriter";
   }
   return NULL;
