@@ -261,7 +261,7 @@ int frontend_page_name(const Symbol *s) {
       "globalThis AbortSignal crypto structuredClone setTimeout clearTimeout "
       "setInterval clearInterval queueMicrotask navigator "
       "requestAnimationFrame Function cancelAnimationFrame AbortController "
-      "BroadcastChannel Response URL MessageChannel WebSocket Event "
+      "BroadcastChannel Response Headers URL MessageChannel WebSocket Event "
       "MessageEvent CustomEvent EventTarget Blob FormData URLSearchParams "
       "TextEncoder TextDecoder escape unescape ";
   if (!s || (s->builtin != FRONTEND_WINDOW_MEMBER &&

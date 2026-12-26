@@ -5109,6 +5109,7 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "AbortController",
                                              "BroadcastChannel",
                                              "Response",
+                                             "Headers",
                                              "URL",
                                              "MessageChannel",
                                              "EventSource",
