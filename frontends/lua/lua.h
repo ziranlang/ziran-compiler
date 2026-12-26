@@ -125,6 +125,9 @@ enum {
   LUA_OS_TIME,
   LUA_OS_DATE,
   LUA_OS_FIELD,
+  LUA_OS_CIVIL,
+  LUA_OS_DATE_TYPE,
+  LUA_OS_ZONE_DATE,
   LUA_OS_COUNT,
   LUA_OS_CLOCK
 };
@@ -138,8 +141,9 @@ enum {
    Assign: a=targets, list=values. Block statements are lists in a. */
 struct LuaNode {
   int kind, op;
-  int scalar_kind;  /* Ignored unless the whole private-chunk proof succeeds. */
-  int scalar_known; /* number holds the value proven in source order. */
+  int scalar_kind;   /* Ignored unless the whole private-chunk proof succeeds. */
+  int scalar_known;  /* number holds the value proven in source order. */
+  int scalar_digits; /* Upper bound on integer digits, excluding negative zero. */
   int scalar_length_known;
   size_t scalar_length; /* Lua byte length, independent of neutral text units. */
   size_t start;

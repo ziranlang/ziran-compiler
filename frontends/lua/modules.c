@@ -544,6 +544,11 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers);
 static int scalar_time_record(LuaNode *arg, ScalarLocal *locals, int *numbers) {
   static const char *const keys[] = {"year", "month", "day",  "hour",
                                      "min",  "sec",   "isdst"};
+  /* Stay clear of both ends of positive 32-bit time_t, even after a
+   * local offset correction. A day past month end still normalizes. */
+  static const int low[] = {1971, 1, 1, 0, 0, 0};
+  static const int high[] = {2037, 12, 31, 23, 59, 59};
+  int civil = 1;
   unsigned seen = 0;
   for (LuaNode *f = arg->list; f; f = f->next) {
     if (f->kind == LUA_ITEM || f->a->kind != LUA_STRING) {
@@ -558,10 +563,24 @@ static int scalar_time_record(LuaNode *arg, ScalarLocal *locals, int *numbers) {
             (i == 6 ? LUA_SCALAR_BOOLEAN : LUA_SCALAR_NUMBER)) {
       return 0;
     }
+    civil = civil && i < 6 && lua_scalar_integer(f->b) && f->b->number >= low[i] &&
+            f->b->number <= high[i];
     seen |= 1u << i;
     f->op = (int)i;
   }
+  arg->op = civil ? LUA_OS_CIVIL : LUA_OS_TIME;
   return (seen & 7) == 7;
+}
+
+static int date_directive(const LuaNode *arg, char directive) {
+  if (arg) {
+    for (size_t i = 0; i + 1 < arg->length; i++) {
+      if (arg->text[i] == '%' && arg->text[++i] == directive) {
+        return 1;
+      }
+    }
+  }
+  return 0;
 }
 
 static int scalar_date(LuaNode *call, int table, ScalarLocal *locals, int *numbers) {
@@ -576,7 +595,7 @@ static int scalar_date(LuaNode *call, int table, ScalarLocal *locals, int *numbe
   if (table != (text_is(arg, "*t") || text_is(arg, "!*t"))) {
     return 0;
   }
-  call->op = LUA_OS_DATE;
+  call->op = date_directive(arg, 'Z') ? LUA_OS_ZONE_DATE : LUA_OS_DATE;
   return 1;
 }
 
@@ -591,6 +610,7 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
   }
   int kind = 0;
   node->scalar_known = 0;
+  node->scalar_digits = 0;
   node->scalar_length_known = 0;
   switch (node->kind) {
   case LUA_INDEX: {
@@ -605,6 +625,7 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
                                          "sec",  "wday",  "yday", NULL};
     for (const char *const *key = fields; *key; key++) {
       if (text_is(node->b, *key)) {
+        node->scalar_digits = 10;
         node->op = (int)(key - fields);
         kind = LUA_SCALAR_NUMBER;
       }
@@ -615,6 +636,10 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
     LuaNode *fn = node->a, *arg = node->list;
     if (fn->kind == LUA_GLOBAL && !strcmp(fn->text, "type") && arg && !arg->next &&
         scalar_expression(arg, locals, numbers)) {
+      if (arg->kind == LUA_CALL && arg->scalar_kind == LUA_OPTIONAL_STRING &&
+          !date_directive(arg->list, 's')) {
+        node->op = LUA_OS_DATE_TYPE;
+      }
       kind = LUA_SCALAR_STRING;
       break;
     }
@@ -627,8 +652,11 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
       kind = LUA_SCALAR_NUMBER;
     } else if (text_is(fn->b, "time") && arg && !arg->next && arg->kind == LUA_TABLE &&
                scalar_time_record(arg, locals, numbers)) {
-      node->op = LUA_OS_TIME;
-      kind = LUA_OPTIONAL_NUMBER;
+      node->op = arg->op;
+      if (node->op == LUA_OS_CIVIL) {
+        node->scalar_digits = 10;
+      }
+      kind = node->op == LUA_OS_CIVIL ? LUA_SCALAR_NUMBER : LUA_OPTIONAL_NUMBER;
     } else if (text_is(fn->b, "date") && scalar_date(node, 0, locals, numbers)) {
       kind = LUA_OPTIONAL_STRING;
     } else if (text_is(fn->b, "difftime") && arg &&
@@ -715,8 +743,10 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
     if (node->op == LUA_OP_CONCAT &&
         (left == LUA_SCALAR_STRING || left == LUA_SCALAR_NUMBER) &&
         (right == LUA_SCALAR_STRING || right == LUA_SCALAR_NUMBER)) {
-      *numbers |= (left == LUA_SCALAR_NUMBER && !lua_scalar_integer(node->a)) ||
-                  (right == LUA_SCALAR_NUMBER && !lua_scalar_integer(node->b));
+      *numbers |= (left == LUA_SCALAR_NUMBER && !node->a->scalar_digits &&
+                   !lua_scalar_integer(node->a)) ||
+                  (right == LUA_SCALAR_NUMBER && !node->b->scalar_digits &&
+                   !lua_scalar_integer(node->b));
       kind = LUA_SCALAR_STRING;
       if (left == LUA_SCALAR_STRING && right == LUA_SCALAR_STRING &&
           node->a->scalar_length_known && node->b->scalar_length_known &&
@@ -728,6 +758,13 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
                (left == LUA_SCALAR_NUMBER || left == LUA_OPTIONAL_NUMBER) &&
                (right == LUA_SCALAR_NUMBER || right == LUA_OPTIONAL_NUMBER)) {
       kind = LUA_SCALAR_NUMBER;
+      /* Adding or subtracting two exact integers without negative zero
+       * needs at most one more digit and cannot introduce negative zero. */
+      int a_digits = node->a->scalar_digits, b_digits = node->b->scalar_digits;
+      if (node->op <= ZX_LUA_SUB && a_digits && b_digits && a_digits < 14 &&
+          b_digits < 14) {
+        node->scalar_digits = 1 + (a_digits > b_digits ? a_digits : b_digits);
+      }
       node->scalar_known = node->a->scalar_known && node->b->scalar_known &&
                            (node->op != ZX_LUA_DIV || node->b->number != 0.0);
       if (node->scalar_known) {
@@ -971,7 +1008,8 @@ static int scalar_output_body(Frontend *f, LuaNode *node, ScalarLocal **state,
           return 0;
         }
         *numbers |= kind == LUA_OPTIONAL_NUMBER ||
-                    (kind == LUA_SCALAR_NUMBER && !lua_scalar_integer(arg));
+                    (kind == LUA_SCALAR_NUMBER && !arg->scalar_digits &&
+                     !lua_scalar_integer(arg));
       }
       (*prints)++;
     } else {
@@ -1299,7 +1337,8 @@ static void select_family(LuaModule *lua, size_t k) {
   Scope *scope = lua->families[k]->scope;
   if (k == LUA_FAMILY_OS && lua->scalar_output) {
     static const char *const entries[LUA_OS_COUNT] = {
-        "timestamp", "difference", "scalarTime", "scalarDate", "dateField"};
+        "timestamp", "difference", "scalarTime", "scalarDate",
+        "dateField", "civilTime",  "dateType",   "zoneDate"};
     for (size_t i = 0; i < LUA_OS_COUNT; i++) {
       lua->scalar_os[i] = frontend_find(scope, entries[i], 0);
       if (!lua->scalar_os[i]) {

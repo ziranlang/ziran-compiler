@@ -597,8 +597,8 @@ static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
     return string(e, "nil", 3);
   }
   if (node->scalar_kind == LUA_SCALAR_NUMBER) {
-    /* Numeric date fields are signed integers well inside %.14g's plain range. */
-    if (node->kind == LUA_INDEX) {
+    /* The proven integer fits the plain-digit range of Lua %.14g. */
+    if (node->scalar_digits) {
       return TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_STRING), value);
     }
     if (lua_scalar_integer(node)) {
@@ -638,14 +638,15 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
       }
       Words args = {0};
       push(e, &args, scalar_os_entry(e, n->op));
-      if (n->op == LUA_OS_TIME) {
+      if (n->op == LUA_OS_TIME || n->op == LUA_OS_CIVIL) {
         uint32_t fields[7];
         unsigned seen = 0;
         for (LuaNode *f = n->list->list; f; f = f->next) {
           fields[f->op] = expression(e, f->b);
           seen |= 1u << f->op;
         }
-        for (int i = 0; i < 7; i++) {
+        int count = n->op == LUA_OS_CIVIL ? 6 : 7;
+        for (int i = 0; i < count; i++) {
           push(e, &args,
                (seen & (1u << i)) ? fields[i]
                : i == 6           ? nil(e)
@@ -659,7 +660,8 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
       for (LuaNode *arg = n->list; arg; arg = arg->next) {
         push(e, &args, expression(e, arg));
       }
-      if (n->op == LUA_OS_DATE && (!n->list || !n->list->next)) {
+      if ((n->op == LUA_OS_DATE || n->op == LUA_OS_ZONE_DATE) &&
+          (!n->list || !n->list->next)) {
         push(e, &args, nil(e));
       }
       if (n->op == LUA_OS_DIFFERENCE && !n->list->next) {
@@ -668,6 +670,13 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
       return temporary(e, ZX_OP_CALL, args.data, args.count);
     }
     if (!strcmp(n->a->text, "type")) {
+      if (n->op == LUA_OS_DATE_TYPE) {
+        LuaNode *format = n->list->list;
+        uint32_t utc =
+            TEMP(e, BOOLEAN, format && format->length && format->text[0] == '!');
+        uint32_t time = format && format->next ? expression(e, format->next) : nil(e);
+        return TEMP(e, CALL, scalar_os_entry(e, LUA_OS_DATE_TYPE), utc, time);
+      }
       static const char *const types[] = {"", "number", "string", "boolean", "nil"};
       uint32_t value = expression(e, n->list);
       if (n->list->scalar_kind == LUA_OPTIONAL_NUMBER ||
