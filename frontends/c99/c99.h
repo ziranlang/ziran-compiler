@@ -224,6 +224,7 @@ struct CExpr {
   CExpr *args;
   SourceModule *import;
   CExpr *next;
+  CFn *bound_target;
   size_t line;
   const char *file;
   CStmt *body; /* compound literals reuse an initializer statement list */
@@ -276,6 +277,8 @@ struct CVar {
   C99 *unit;
   CVar *definition;
   int address_taken;
+  int bound_context, reassigned;
+  uint32_t context_slot;
   int reached;           /* a root or a body that can run references this object */
   uint32_t pointer_slot; /* typed module slot of a promoted static, or zero */
   uint32_t reg;          /* register or address register for automatic storage */
@@ -317,7 +320,8 @@ struct CFn {
      match. Otherwise index holds an adapter that calls typed_index. */
   int typed;
   uint32_t typed_index;
-  int reached;         /* a root or a body that can run references this function */
+  int reached; /* a root or a body that can run references this function */
+  uint32_t bound_entry;
   int needs_closure;   /* exported, used as a value or called by a runtime hook */
   int reads_arguments; /* calls zxv_arguments: no fixed arity in the image */
   int only_reads;      /* READS_: see only_reads.h */

@@ -3,7 +3,7 @@
 - Build Kotlin .kt programs and .kts scripts with classes, delegation, generics, exceptions and collection operations into portable ZX images.
 - Import PDF files as binary resources with the application/pdf media type.
 - TypeScript checks 244 DOM data dictionaries and supports onScrollPhase and ScrollPhaseEvent for native scrolling. TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
-- C99 modules reuse header tokens, skip inactive include guards, index macro and declaration names, and join adjacent string literals without retaining every prefix.
+- C99 modules reuse header tokens, skip inactive include guards, index macro and declaration names, and join adjacent string literals without retaining every prefix. Binding static callbacks takes fewer calls and allocations.
 - Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
 - `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument.
 - Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.

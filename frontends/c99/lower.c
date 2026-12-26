@@ -194,6 +194,7 @@ struct Emit {
   uint32_t static_reg, frame_reg, sret_reg;
   size_t frame_bytes;
   int static_used;
+  uint32_t bind_slot; /* one renewable scratch cell, stored as slot + 1 */
 };
 
 static ZxFunction *output(Emit *e) {
@@ -1576,6 +1577,22 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     emit_words(e, ZX_OP_METHOD, operands.data, operands.count);
     words_free(&operands);
     return result;
+  }
+  if (expr->bound_target) {
+    CExpr *context = expr->args->next;
+    CVar *local = context->kind == CX_NAME ? (CVar *)context->cast : NULL;
+    uint32_t slot;
+    if (local && local->bound_context && !local->reassigned) {
+      slot = local->context_slot;
+    } else {
+      uint32_t value = expression(e, context);
+      if (!e->bind_slot) {
+        e->bind_slot = ++output(e)->locals;
+      }
+      slot = e->bind_slot - 1;
+      EMIT(e, LOCAL_NEW, slot, value);
+    }
+    return TEMP(e, CLOSURE, expr->bound_target->bound_entry, TEMP(e, CELL_LOCAL, slot));
   }
   CWords args = {0};
   for (CExpr *item = expr->args; item; item = item->next) {
@@ -3567,6 +3584,12 @@ static void linear_declare(Emit *e, CVar *var) {
          var->init
              ? typed_cast(e, linear_value(e, var->init), var->init->type, var->type)
              : linear_zero(e, var->type));
+    /* Renew at each declaration, including on each trip through a loop.
+     * Methods on an unchanged automatic value share its snapshot. */
+    if (var->bound_context && !var->reassigned) {
+      var->context_slot = output(e)->locals++;
+      EMIT(e, LOCAL_NEW, var->context_slot, var->reg);
+    }
     return;
   }
   if (linear_aggregate(var->type) && !var->type->count && var->type->kind == C_ARRAY) {
@@ -4454,7 +4477,7 @@ static void emit_order(Emit *e) {
   EMIT(e, RETURN, TEMP(e, ARITH, 6, first, positive));
 }
 
-static void emit_helper(CModule *m, int helper, uint32_t index) {
+static void emit_helper(CModule *m, int helper, uint32_t index, const CFn *target) {
   Helper h;
   switch (helper) {
   case HELPER_BIND_METHOD:
@@ -4472,9 +4495,10 @@ static void emit_helper(CModule *m, int helper, uint32_t index) {
   case HELPER_METHOD:
   case HELPER_VALUE_CALLBACK: {
     helper_begin(&h, m, index, helper, 0, NULL);
-    output(&h.e)->captures = 2;
-    uint32_t function = TEMP(&h.e, CAPTURE_GET, 0);
-    uint32_t context = TEMP(&h.e, CAPTURE_GET, 1);
+    /* A statically known C callback needs only its context. */
+    output(&h.e)->captures = target ? 1 : 2;
+    uint32_t function = target ? target->typed_index : TEMP(&h.e, CAPTURE_GET, 0);
+    uint32_t context = TEMP(&h.e, CAPTURE_GET, target ? 0 : 1);
     uint32_t arguments = TEMP(&h.e, VARARGS, 0);
     if (helper == HELPER_VALUE_FORWARD) {
       /* Pass the context as one argument, even when it is itself an array. */
@@ -4487,7 +4511,9 @@ static void emit_helper(CModule *m, int helper, uint32_t index) {
     /* VARARGS carries Lua's multiple-return marker in the native runtime.
      * A C callback exposes an ordinary ZX array, including when returned. */
     uint32_t values = TEMP(&h.e, SPREAD_ARRAY, arguments, TEMP(&h.e, BOOLEAN, 1));
-    EMIT(&h.e, RETURN, TEMP(&h.e, CALL, function, context, values));
+    uint32_t result = target ? TEMP(&h.e, DIRECT, function, context, values)
+                             : TEMP(&h.e, CALL, function, context, values);
+    EMIT(&h.e, RETURN, result);
     break;
   }
   case HELPER_ORDER: {
@@ -4909,6 +4935,28 @@ static void reach_expr(Reach *r, CExpr *e) {
       ((CVar *)e->a->cast)->type->kind == C_FUNCTION) {
     CVar *var = (CVar *)e->a->cast;
     int helper = closure_helper(var->name);
+    CExpr *target = e->args;
+    if (helper == HELPER_VALUE_BIND && target && target->kind == CX_NAME &&
+        ((CVar *)target->cast)->type->kind == C_FUNCTION && target->next &&
+        !target->next->next && target->next->type->kind == C_VALUE) {
+      CFn *fn = named_function(r->c, (CVar *)target->cast);
+      if (fn && fn->defined && fn->is_static && !fn->reads_arguments &&
+          fn->type->param_count == 2 && shared_value_entry(fn)) {
+        e->bound_target = fn;
+        fn->bound_entry = UINT32_MAX; /* reserve an entry when assigning indices */
+        reach_function(r, fn);
+        CExpr *context = target->next;
+        if (context->kind == CX_NAME) {
+          CVar *local = (CVar *)context->cast;
+          if (local->init && !local->storage && !local->is_global &&
+              !variable_memory(local)) {
+            local->bound_context = 1;
+          }
+        }
+        reach_expr(r, context);
+        return;
+      }
+    }
     if (helper >= 0) {
       r->c->helper_mask |= 3u << helper;
     } else if (!strcmp(var->name, "__zxv_as_number")) {
@@ -4933,6 +4981,9 @@ static void reach_expr(Reach *r, CExpr *e) {
       reach_expr(r, arg);
     }
     return;
+  }
+  if (e->kind == CX_ASSIGN && e->a->kind == CX_NAME) {
+    ((CVar *)e->a->cast)->reassigned = 1;
   }
   switch (e->kind) {
   case CX_NAME: {
@@ -5176,6 +5227,9 @@ void c99_prepare(C99 *c) {
         fn->slot = (int)c->reserved_slots++;
       }
       fn->index = (int)(c->function_base + c->function_count++);
+      if (fn->bound_entry) {
+        fn->bound_entry = c->function_base + c->function_count++;
+      }
       if (!fn->is_static) {
         linked_function(c, fn->name, fn->type, NULL);
       }
@@ -5274,12 +5328,15 @@ void c99_lower(C99 *c) {
   uint32_t index = function_base;
   for (int helper = 0; helper < HELPER_COUNT; helper++) {
     if (c->helper_mask & (1u << helper)) {
-      emit_helper(mod, helper, index++);
+      emit_helper(mod, helper, index++, NULL);
     }
   }
   for (CFn *fn = c->functions; fn; fn = fn->next) {
     if (fn->typed) {
       emit_linear_body(mod, fn);
+      if (fn->bound_entry) {
+        emit_helper(mod, HELPER_VALUE_CALLBACK, fn->bound_entry, fn);
+      }
       if (fn->typed_index != (uint32_t)fn->index) {
         emit_linear_entry(mod, fn);
       }
