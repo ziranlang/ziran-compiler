@@ -58,6 +58,9 @@ typedef struct {
   int imported_array;
   int math_calls;
   int big_numbers;
+  int logging;
+  int xml_transform;
+  int text_format;
   int xml_stax;
   int xml_sax;
   int xml_dom;
@@ -613,9 +616,12 @@ static int print_set_type(const char *owner);
 
 #include "sql_errors.h"
 #include "rows.h"
+#include "logging.h"
 #include "xml_stax.h"
+#include "text_format.h"
 #include "xml_sax.h"
 #include "xml_dom.h"
+#include "xml_transform.h"
 static int future_type(const char *name);
 #include "synchronizers.h"
 #include "functions.h"
@@ -674,6 +680,18 @@ static const char *mapped_type(Java *j, const char *base) {
   if (!strcmp(base, "java.util.HexFormat")) {
     j->hex_format = 1;
     return "$HexFormat";
+  }
+  if (logging_type(base)) {
+    j->logging = 1;
+    return logging_type(base);
+  }
+  if (xml_transform_type(base)) {
+    j->redirect = j->xml_dom = j->xml_transform = 1;
+    return xml_transform_type(base);
+  }
+  if (text_format_type(base)) {
+    j->text_format = 1;
+    return text_format_type(base);
   }
   if (xml_stax_type(base)) {
     j->xml_stax = 1;
@@ -972,6 +990,13 @@ static const char *number_literal(Java *j, Token t) {
   int single = suffix && (take(j, "f") || take(j, "F"));
   int floating = single || (suffix && (take(j, "d") || take(j, "D"))) ||
                  (decimal && strpbrk(text, ".eE"));
+  /* A millisecond timestamp needs more than 32 bits. Accept literal long
+   * arguments only where the shared numeric representation is exact. */
+  int wide = !floating && j->l.token.start == t.end && (take(j, "L") || take(j, "l"));
+  if (wide && t.number > 9007199254740991.0) {
+    source_error(j->l.source, t.start,
+                 "Java: long literal outside exact numeric range");
+  }
   if (single) {
     j->numeric |= 1;
     write_word(j, "$javaF32(");
@@ -992,7 +1017,7 @@ static const char *number_literal(Java *j, Token t) {
   if (single) {
     write_word(j, ")");
   }
-  return single ? "float" : floating ? "double" : "int";
+  return wide ? "long" : single ? "float" : floating ? "double" : "int";
 }
 
 static const char *class_object(Java *j, const char *name);
@@ -1351,6 +1376,43 @@ static const char *sdk_constructor(Java *j) {
     arguments(j);
     return owner;
   }
+  if (logging_type(owner) && token_is(&look, "(") &&
+      strcmp(owner, "java.util.logging.Logger") &&
+      strcmp(owner, "java.util.logging.LogManager") &&
+      strcmp(owner, "java.util.logging.Level") &&
+      strcmp(owner, "java.util.logging.Formatter") &&
+      strcmp(owner, "java.util.logging.Handler")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->logging = 1;
+    const char *type = logging_type(owner);
+    write_word(j, format(j, "new %s", type));
+    if (!strcmp(type, "$LogHandler")) {
+      argument_list(j, format(j, "'%s'", owner + 18));
+    } else {
+      arguments(j);
+    }
+    return owner;
+  }
+  if (xml_transform_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->redirect = j->xml_dom = j->xml_transform = 1;
+    write_word(j, format(j, "new %s", xml_transform_type(owner)));
+    arguments(j);
+    return owner;
+  }
+  if (text_format_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->text_format = 1;
+    write_word(j, format(j, "new %s", text_format_type(owner)));
+    arguments(j);
+    return owner;
+  }
   if (xml_stax_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -1538,6 +1600,15 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    sdk_type = text_format_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = xml_transform_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = logging_call(j);
+  }
   if (!sdk_type) {
     sdk_type = border_factory(j);
   }
@@ -2088,6 +2159,13 @@ static const char *operand(Java *j) {
         kind = "Class";
         continue;
       }
+      if (instance && !strcmp(kind, "Class") && !strcmp(name, "getName") &&
+          take(j, "(")) {
+        expect(j, ")");
+        write_word(j, ".getName()");
+        kind = "String";
+        continue;
+      }
       if (!strcmp(name, "this") && j->descriptor->outer &&
           !strcmp(kind, j->descriptor->outer->name)) {
         j->length = primary_start;
@@ -2140,6 +2218,17 @@ static const char *operand(Java *j) {
         kind = !strcmp(name, "floatValue") ? "float"
                : !strcmp(name, "intValue") ? "int"
                                            : "double";
+        continue;
+      }
+      if (instance && token_is(&j->l, "(") &&
+          (xml_transform_string_method(kind, name) ||
+           (logging_type(kind) &&
+            (!strcmp(name, "getHead") || !strcmp(name, "getTail") ||
+             !strcmp(name, "format") || !strcmp(name, "formatMessage") ||
+             !strcmp(name, "getMessage") || !strcmp(name, "getName"))))) {
+        write_word(j, format(j, ".%s", name));
+        arguments(j);
+        kind = "String";
         continue;
       }
       if (instance && stream_type(kind) &&
@@ -2609,6 +2698,7 @@ static void expression(Java *j, const char *target) {
   if (target && !strcmp(target, "var") &&
       (builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
        !strcmp(from, "String") || future_type(from) || stream_type(from) ||
+       xml_transform_type(from) || logging_type(from) || text_format_type(from) ||
        pipeline_kind(from)) &&
       j->locals) {
     j->locals->type = from;
@@ -2917,9 +3007,11 @@ static void statement_body(Java *j) {
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
               !strcmp(owner, "java.util.BitSet") ||
-              !strcmp(owner, "java.util.HexFormat") || xml_stax_type(owner) ||
-              xml_sax_type(owner) || xml_dom_type(owner) || tree_type(owner) ||
-              bean_type(owner) || row_type(owner) || sql_error_type(owner))) ||
+              !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
+              xml_transform_type(owner) || text_format_type(owner) ||
+              xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
+              tree_type(owner) || bean_type(owner) || row_type(owner) ||
+              sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -3860,6 +3952,11 @@ Node *java_parse(Frontend *frontend, Source *source) {
         &j, format(&j, "export function zx_view() { return %s.zx_view(); }", j.view));
   }
   package_imports(&j);
+  if (j.logging) {
+    j.calendar |= 3;
+    logging_levels(&j);
+    wrap(&j, 0, logging_support, "");
+  }
   emit_descriptors(&j);
   if (j.rows) {
     wrap(&j, 0, row_support, "");
@@ -3873,10 +3970,10 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.inputs) {
     wrap(&j, 0, input_support, "");
   }
-  if (j.redirect) {
+  if (j.redirect || j.logging) {
     wrap(&j, 0, output_support, "");
   }
-  if (j.builders || j.redirect) {
+  if (j.builders || j.redirect || j.logging) {
     wrap(&j, 0, builder_support, "");
   }
   if (j.events || j.swing) {
@@ -3997,6 +4094,12 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.sql_errors) {
     wrap(&j, 0, sql_error_support, "");
+  }
+  if (j.xml_transform) {
+    wrap(&j, 0, xml_transform_support, "");
+  }
+  if (j.text_format) {
+    wrap(&j, 0, text_format_support, "");
   }
   if (j.xml_stax) {
     wrap(&j, 0, xml_stax_support, "");

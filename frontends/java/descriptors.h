@@ -136,8 +136,12 @@ static const char *descriptor_class(Java *j, const char *kind) {
   }
   if (!strcmp(kind, "Level")) {
     return "n:string;v:number;constructor(n:string,v:number){this.n=n;this.v=v;}"
-           "getName():string{return this.n;}intValue():number{return "
-           "this.v;}hashCode():number{return this.v;}toString():string{return this.n;}";
+           "getName():string{return this.n;}intValue():number{return this.v;}"
+           "getLocalizedName():string{return this.n;}"
+           "getResourceBundleName():any{return "
+           "this.n===String(this.v)?null:'sun.util.logging.resources.logging';}"
+           "equals(v:any):boolean{return v instanceof $jdkLevel&&this.v===v.v;}"
+           "hashCode():number{return this.v;}toString():string{return this.n;}";
   }
   if (!strcmp(kind, "SocketOption")) {
     return "n:string;constructor(n:string){this.n=n;}name():string{return "
