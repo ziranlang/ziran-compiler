@@ -2635,7 +2635,10 @@ static const char *operand(Java *j) {
       Name *field = !strcmp(kind, j->owner) ? lookup(j->members, name)
                     : owner                 ? lookup(owner->members, name)
                                             : NULL;
-      kind = field                                          ? field->type
+      kind = !strcmp(kind, "$Lanes") && instance && !strcmp(name, "toDoubleArray") &&
+                     token_is(&j->l, "(")
+                 ? "double[]"
+             : field                                        ? field->type
              : strchr(kind, '[') && !strcmp(name, "length") ? "int"
                                                             : "";
       write_word(j, ".");
@@ -2836,6 +2839,14 @@ static const char *operation(Java *j, int minimum) {
       left = "int";
     } else if (!strcmp(op, "+") &&
                (!strcmp(left, "String") || !strcmp(right, "String"))) {
+      if (!strcmp(right, "double") || !strcmp(right, "float")) {
+        j->builders = 1;
+        wrap(j, rhs, "$builderDecimal(", ")");
+      } else if (!strcmp(left, "double") || !strcmp(left, "float")) {
+        j->builders = 1;
+        wrap(j, operator_at, ")", "");
+        wrap(j, start, "$builderDecimal(", "");
+      }
       left = "String";
     } else if (*left && *right &&
                (!strcmp(left, "double") || !strcmp(right, "double"))) {
@@ -2998,7 +3009,8 @@ static void expression(Java *j, const char *target) {
   size_t start = j->length;
   const char *from = operation(j, 2);
   if (target && !strcmp(target, "var") &&
-      (builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
+      ((!strcmp(from, "$Lanes") || !strcmp(from, "double[]")) ||
+       builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
        swing_type(from) || !strcmp(from, "String") || future_type(from) ||
        stream_type(from) || xml_transform_type(from) || logging_type(from) ||
        naming_type(from) || midi_type(from) || image_stream_type(from) ||
@@ -4356,7 +4368,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
     j.builders = 1;
     j.numeric |= 7;
   }
-  if (j.builders || j.redirect || j.logging) {
+  if (j.builders || j.redirect || j.logging || j.vectors) {
     wrap(&j, 0, builder_support, "");
   }
   if (j.events || j.swing) {

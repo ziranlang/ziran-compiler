@@ -61,7 +61,7 @@ static const char *vector_call(Java *j) {
     }
     write_word(j, fn);
     arguments(j);
-    return types[i];
+    return i < 6 ? "$Lanes" : types[i];
   }
   return NULL;
 }
@@ -349,4 +349,7 @@ static const char vector_support[] =
     "equals(b:any):boolean{if(!(b instanceof $Lanes)||!this.s.same(b.s))return "
     "false;for(let i=0;i<this.length();i++){const x=this.a[i];const "
     "y=b.a[i];if(x===y){if(x===0&&1/x!==1/y)return false;}else if(x===x||y===y)return "
-    "false;}return true;}toString():string{return '['+this.a.join(', ')+']';}} ";
+    "false;}return true;}toString():string{const "
+    "decimal=this.s.t==='DoubleVector'||this.s.t==='FloatVector';return "
+    "'['+(decimal?this.a.map((x:number)=>$builderDecimal(x)):this.a).join(', "
+    "')+']';}} ";

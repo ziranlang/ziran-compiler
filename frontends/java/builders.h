@@ -52,8 +52,18 @@ static const char *builder_method(Java *j, const char *kind, const char *name) {
 }
 
 static const char builder_support[] =
-    "function $builderDecimal(n:number):string{if(n===0&&1/n<0)return '-0.0';let "
-    "s=String(n);return n%1===0&&s.indexOf('e')<0?s+'.0':s;} "
+    /* Java prints a decimal point even for whole values and uses scientific
+     * notation outside [1e-3,1e7). Keep the shortest digits from the engine. */
+    "function $builderDecimal(n:number):string{if(n===0)return "
+    "1/n<0?'-0.0':'0.0';if(!Number.isFinite(n))return String(n);const "
+    "sign=n<0?'-':'';const value=n<0?-n:n;let "
+    "s=String(value);if(value>=0.001&&value<10000000)return "
+    "sign+s+(value%1===0?'.0':'');const e=s.indexOf('e');let "
+    "exp=e<0?0:Number(s.substring(e+1));if(e>=0)s=s.substring(0,e);let "
+    "dot=s.indexOf('.');if(dot<0)dot=s.length;else "
+    "s=s.substring(0,dot)+s.substring(dot+1);exp+=dot-1;while(s.length>1&&s.startsWith("
+    "'0')){s=s.substring(1);exp--;}while(s.length>1&&s.endsWith('0'))s=s.substring(0,s."
+    "length-1);return sign+s.charAt(0)+'.'+(s.length===1?'0':s.substring(1))+'E'+exp;} "
     "function $builderText(v:any):string{ "
     "if(Array.isArray(v)){let s='';for(let "
     "i=0;i<v.length;i++)s+=String.fromCharCode(v[i]);return s;} "
