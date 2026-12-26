@@ -8,7 +8,8 @@ static const struct {
   int arity;
 } view_methods[] = {
     {measure_spec, "makeMeasureSpec", 2}, {measure_spec, "getMode", 1},
-    {measure_spec, "getSize", 1},         {android_view, "combineMeasuredStates", 2},
+    {measure_spec, "getSize", 1},         {measure_spec, "toString", 1},
+    {android_view, "getDefaultSize", 2},  {android_view, "combineMeasuredStates", 2},
     {android_view, "resolveSize", 2},     {android_view, "resolveSizeAndState", 3}};
 
 static const char *view_member(Java *j, const char *owner, const char *member,
@@ -26,11 +27,16 @@ static const char *view_member(Java *j, const char *owner, const char *member,
     expect(j, "(");
     int resolve =
         !strcmp(member, "resolveSize") || !strcmp(member, "resolveSizeAndState");
-    write_word(j, resolve ? "($viewSize(" : "(");
+    int defaults = !strcmp(member, "getDefaultSize");
+    int describe = !strcmp(member, "toString");
+    write_word(j, resolve    ? "($viewSize("
+                  : defaults ? "$viewDefault("
+                  : describe ? "$viewSpecText("
+                             : "(");
     for (int n = 0; n < view_methods[i].arity; ++n) {
       if (n) {
         expect(j, ",");
-        write_word(j, resolve ? "," : "|");
+        write_word(j, resolve || defaults ? "," : "|");
       }
       write_word(j, "(");
       const char *type = operation(j, 2);
@@ -38,24 +44,46 @@ static const char *view_member(Java *j, const char *owner, const char *member,
         error(j, "View sizing requires int arguments");
       }
       write_word(j, ")");
-      if (!strcmp(owner, measure_spec)) {
+      if (!describe && !strcmp(owner, measure_spec)) {
         write_word(j,
                    n || !strcmp(member, "getMode") ? "& -1073741824" : "& 1073741823");
       }
     }
     expect(j, ")");
     if (resolve) {
-      j->view_size = 1;
+      j->view_size |= 1;
       write_word(j, view_methods[i].arity == 2 ? ",0) & 16777215" : ")");
     }
+    if (defaults) {
+      j->view_size |= 2;
+    }
+    if (describe) {
+      j->view_size |= 4;
+    }
     write_word(j, ")");
-    return "int";
+    return describe ? "string" : "int";
   }
   return NULL;
 }
 
 static void emit_view_size(Java *j) {
-  if (j->view_size) {
+  if (j->view_size & 2) {
+    wrap(j, 0,
+         "function $viewDefault(desired:number,spec:number):number{"
+         "const mode=spec & -1073741824;"
+         "return mode===1073741824||mode===-2147483648?(spec & 1073741823):desired;}",
+         "");
+  }
+  if (j->view_size & 4) {
+    wrap(j, 0,
+         "function $viewSpecText(spec:number):string{"
+         "const mode=spec & -1073741824;"
+         "const label=mode===0?'UNSPECIFIED':mode===1073741824?'EXACTLY':"
+         "mode===-2147483648?'AT_MOST':'-1073741824';"
+         "return 'MeasureSpec: '+label+' '+(spec & 1073741823);}",
+         "");
+  }
+  if (j->view_size & 1) {
     wrap(j, 0,
          "function $viewSize(desired:number,spec:number,state:number):number{"
          "const mode=spec & -1073741824;const size=spec & 1073741823;"
