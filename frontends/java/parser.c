@@ -55,10 +55,10 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
-  int trees, inputs, arrays, buffers, sequences, maps, vectors, geometry, calendar,
-      swing, atomics, printing, images, rasters, samples, data_buffers, amounts, events,
-      builders, class_objects, redirect, throwables, exception_types, services,
-      finalization, in_main, weak_refs;
+  int rows, trees, inputs, arrays, buffers, sequences, maps, vectors, geometry,
+      calendar, swing, atomics, printing, images, rasters, samples, data_buffers,
+      amounts, events, builders, class_objects, redirect, throwables, exception_types,
+      services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -582,6 +582,7 @@ static const char *collection_type(const char *owner) {
 static int swing_type(const char *owner);
 static int print_set_type(const char *owner);
 
+#include "rows.h"
 #include "trees.h"
 #include "streams.h"
 #include "data_buffers.h"
@@ -612,6 +613,10 @@ static const char *mapped_type(Java *j, const char *base) {
       j->redirect = 1;
     }
     return stream;
+  }
+  if (row_type(base)) {
+    j->rows = 1;
+    return row_type(base);
   }
   if (tree_type(base)) {
     j->trees = 1;
@@ -1213,12 +1218,21 @@ static const char *sdk_constructor(Java *j) {
     argument_list(j, format(j, "'%s'", owner + 15));
     return owner;
   }
+  if (!strcmp(owner, "javax.sql.rowset.RowSetMetaDataImpl") && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->rows = 1;
+    write_word(j, "new $RowMeta");
+    arguments(j);
+    return owner;
+  }
   if (tree_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
     j->trees = 1;
-    write_word(j, format(j, "new %s", tree_type(owner)));
+    write_word(j, format(j, "new %s", tree_type(owner) || row_type(owner)));
     arguments(j);
     return owner;
   }
@@ -1284,6 +1298,21 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type && token_is(&j->l, "javax")) {
+    Lexer end;
+    const char *method = sdk_call(j, "javax.sql.rowset.RowSetProvider", &end);
+    if (method && !strcmp(method, "newFactory")) {
+      while (j->l.token.start < end.token.start) {
+        next(j);
+      }
+      expect(j, "(");
+      expect(j, ")");
+      j->rows = 1;
+      write_word(j, "new $RowFactory()");
+      sdk_type = "javax.sql.rowset.RowSetFactory";
+    }
+  }
+
   if (!sdk_type && j->l.token.kind == TOK_NAME &&
       (token_is(&j->l, "java") || lookup(j->declared_types, t.text))) {
     static const char *owners[] = {"java.io.InputStream", "java.io.Reader",
@@ -1395,6 +1424,29 @@ static const char *operand(Java *j) {
   } else if (token_is(&j->l, "(")) {
     Lexer look = j->l;
     lex_next(&look);
+    if (token_is(&look, "javax") && !lookup(j->locals, "javax")) {
+      Lexer path = look;
+      const char *owner = path.token.text;
+      lex_next(&path);
+      while (token_take(&path, ".") && path.token.kind == TOK_NAME) {
+        owner = format(j, "%s.%s", owner, path.token.text);
+        lex_next(&path);
+      }
+      if (token_is(&path, ")") && !strcmp(owner, "javax.sql.rowset.BaseRowSet")) {
+        while (j->l.token.start < path.token.start) {
+          next(j);
+        }
+        expect(j, ")");
+        size_t start = j->length;
+        operation(j, 14);
+        j->rows = 1;
+        wrap(j, start,
+             "((v:any)=>{if(v!==null&&!(v instanceof $CachedRows))throw new "
+             "Error('ClassCastException');return v as $CachedRows;})(",
+             ")");
+        return owner;
+      }
+    }
     const char *cast = look.token.text;
     if (look.token.kind == TOK_NAME && !lookup(j->locals, cast) &&
         (lookup(j->declared_types, cast) || !strcmp(cast, "String") ||
@@ -2498,7 +2550,7 @@ static void statement_body(Java *j) {
              (swing_type(owner) || print_set_type(owner) ||
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
-              tree_type(owner))) ||
+              tree_type(owner) || row_type(owner))) ||
             (token_is(&path, "<") && collection_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
@@ -3439,6 +3491,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   package_imports(&j);
   emit_descriptors(&j);
+  if (j.rows) {
+    wrap(&j, 0, row_support, "");
+  }
   if (j.trees) {
     wrap(&j, 0, tree_support, "");
   }
