@@ -523,6 +523,18 @@ int check_disjoint_weak_type(Type *from, Type *to) {
         return 0;
       }
     }
+    /* Primitive methods are supplied by their wrapper. They count as shared
+     * names before primitive_shape checks their actual signatures. */
+    if (from->kind == ZX_STRING || from->kind == ZX_NUMBER ||
+        from->kind == ZX_BOOLEAN || from->kind == ZX_ARRAY ||
+        from->kind == TYPE_SYMBOL) {
+      Frontend scratch = {0};
+      int found = frontend_primitive_member(&scratch, NULL, from, p->name) != NULL;
+      source_free(&scratch.arena);
+      if (found) {
+        return 0;
+      }
+    }
   }
   return 1;
 }
