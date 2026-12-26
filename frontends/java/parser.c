@@ -1409,6 +1409,9 @@ static const char *operand(Java *j) {
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
   if (!sdk_type) {
+    sdk_type = xml_dom_cast(j);
+  }
+  if (!sdk_type) {
     sdk_type = fn_static(j);
   }
   if (!sdk_type) {
