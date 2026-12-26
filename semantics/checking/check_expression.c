@@ -6362,6 +6362,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     break;
   case N_NON_NULL:
     t = check_expression(c, n->a, expected);
+    if (n->items) {
+      t = frontend_infer(c->frontend, c->scope, n);
+      break;
+    }
     t = strip_nullish(c->frontend, t);
     if (!t) {
       t = primitive(c, TYPE_NEVER);

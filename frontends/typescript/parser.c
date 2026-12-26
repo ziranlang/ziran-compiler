@@ -2661,7 +2661,13 @@ static int generic_ahead(Lexer l, int mode) {
         lex_next(&l);
         return arrow ? depth == 0 && arrow_ahead(l, 0)
                      : mode < 0 || token_is(&l, "(") || token_is(&l, "`") ||
-                           token_is(&l, ".");
+                           token_is(&l, ".") ||
+                           (depth == 0 && !frontend_javascript_source(l.source) &&
+                            (l.token.kind == TOK_END || token_is(&l, ";") ||
+                             token_is(&l, ")") || token_is(&l, ",") ||
+                             token_is(&l, "]") || token_is(&l, "}") ||
+                             token_is(&l, "?.") || token_is(&l, "||") ||
+                             token_is(&l, "&&") || token_is(&l, "??")));
       }
     }
     lex_next(&l);
@@ -3042,10 +3048,24 @@ Node *parse_expression(Parser *p, int minimum) {
       }
       lex_next(l);
       Node *types = NULL, *tail = NULL;
+      if (token_take(l, ">")) {
+        source_diagnostic(l->source, type_start,
+                          "TS1099: Type argument list cannot be empty.");
+        continue;
+      }
       do {
         parse_append(&types, &tail, parse_type(p));
       } while (token_take(l, ","));
       token_expect(l, ">");
+      if (!token_is(l, "(") && !token_is(l, "`") && !token_is(l, ".")) {
+        /* Instantiation preserves the runtime expression. Unlike a non-null
+         * assertion it specializes signatures and retains nullish branches. */
+        Node *specialized = class_node(left, N_NON_NULL, NULL);
+        specialized->a = left;
+        specialized->items = types;
+        left = specialized;
+        continue;
+      }
       /* Functions and casts already own a result annotation. Keep explicit
        * call type arguments on a separate, value-preserving expression. */
       if (left->kind == N_FUNCTION || left->kind == N_CAST) {

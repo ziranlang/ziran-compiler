@@ -2412,7 +2412,17 @@ int check_receiver_value(Node *expr) {
 /* A class-like value can have several construct signatures. Heritage selects
  * by the number of type arguments before any super call supplies values.
  * Keep the whole selected overload set for a forwarding constructor. */
-static Type *heritage_signatures(Frontend *f, Scope *scope, Node *query, Type *value) {
+static Type *specialized_signatures(Frontend *f, Scope *scope, Node *query,
+                                    Type *value) {
+  int heritage = query->kind == N_TYPE_QUERY;
+  if (!heritage && value->kind == TYPE_UNION) {
+    return check_union(f, specialized_signatures(f, scope, query, value->element),
+                       specialized_signatures(f, scope, query, value->result));
+  }
+  if (!heritage &&
+      (value->kind == ZX_VOID || value->kind == ZX_NULL || value->kind == TYPE_NEVER)) {
+    return value;
+  }
   Node name = {.kind = N_NAME,
                .source = query->source,
                .start = query->start,
@@ -2425,9 +2435,10 @@ static Type *heritage_signatures(Frontend *f, Scope *scope, Node *query, Type *v
                .a = &name};
   Type *first = NULL, **tail = &first;
   for (Type *sig = value; sig; sig = sig->next) {
-    if (!sig->constructor) {
+    if (sig->kind != ZX_FUNCTION || (heritage && !sig->constructor)) {
       continue;
     }
+    call.flags = sig->constructor ? F_CONSTRUCT : 0;
     int generic = sig->syntax && sig->syntax->type_parameters;
     if (generic ? !explicit_arity(sig, query->items) : query->items != NULL) {
       continue;
@@ -2438,8 +2449,9 @@ static Type *heritage_signatures(Frontend *f, Scope *scope, Node *query, Type *v
     if (match->kind != ZX_FUNCTION) {
       return match;
     }
-    if (first && (!check_assignable(match->result, first->result, 0) ||
-                  !check_assignable(first->result, match->result, 0))) {
+    if (heritage && first &&
+        (!check_assignable(match->result, first->result, 0) ||
+         !check_assignable(first->result, match->result, 0))) {
       source_diagnostic(
           query->source, query->start,
           "TS2510: Base constructors must all have the same return type.");
@@ -2453,7 +2465,9 @@ static Type *heritage_signatures(Frontend *f, Scope *scope, Node *query, Type *v
   if (!first) {
     source_diagnostic(
         query->source, query->start,
-        "TS2508: No base constructor has the specified number of type arguments.");
+        heritage
+            ? "TS2508: No base constructor has the specified number of type arguments."
+            : "TS2635: Type has no signatures accepting these type arguments.");
     for (Node *arg = query->items; arg; arg = arg->next) {
       frontend_type(f, scope, arg);
     }
@@ -3277,7 +3291,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     if (t && (n->flags & F_CONSTRUCT) && t->constructor && !array_constructor &&
         (!t->syntax || t->syntax->kind != N_FUNCTION) &&
         (t->next || n->items || (t->syntax && t->syntax->type_parameters))) {
-      t = heritage_signatures(f, scope, n, t);
+      t = specialized_signatures(f, scope, n, t);
     } else if (t && n->items) {
       /* Specialize a type query using the same explicit arguments as a call. */
       Node target = {.kind = N_NAME,
@@ -6970,6 +6984,10 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     break;
   }
   case N_NON_NULL:
+    if (n->items) {
+      t = specialized_signatures(f, scope, n, frontend_infer(f, scope, n->a));
+      break;
+    }
     t = check_without(f, check_without(f, frontend_infer(f, scope, n->a), ZX_NULL),
                       ZX_VOID);
     if (!t) {

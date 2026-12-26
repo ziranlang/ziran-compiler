@@ -26,7 +26,17 @@ static Node *decorator_expression(Parser *p) {
     source_error(l->source, value->start, "expected a decorator name");
   }
   value->text = parse_name(p);
-  while (token_take(l, ".")) {
+  int typed = !frontend_javascript_source(l->source);
+  for (;;) {
+    if (typed && !l->token.line_break_before && token_take(l, "!")) {
+      Node *assertion = class_node(value, N_NON_NULL, NULL);
+      assertion->a = value;
+      value = assertion;
+      continue;
+    }
+    if (!token_take(l, ".")) {
+      break;
+    }
     if (token_is(l, "#")) {
       size_t hash_at = l->token.start;
       token_take(l, "#");
@@ -41,6 +51,14 @@ static Node *decorator_expression(Parser *p) {
       value = get;
     }
   }
+  if (typed && token_is(l, "<") && generic_ahead(*l, 0)) {
+    lex_next(l);
+    Node *tail = NULL;
+    do {
+      parse_append(&value->annotation, &tail, parse_type(p));
+    } while (token_take(l, ","));
+    token_expect(l, ">");
+  }
   if (token_take(l, "(")) {
     Node *call = class_node(value, N_CALL, NULL), *last = NULL;
     call->a = value;
@@ -51,6 +69,11 @@ static Node *decorator_expression(Parser *p) {
       }
     }
     value = call;
+  }
+  if (typed && (token_is(l, ".") || token_is(l, "?.") || token_is(l, "`"))) {
+    source_error(l->source, value->start,
+                 "TS1497: Expression must be enclosed in parentheses to be used as a "
+                 "decorator.");
   }
   return value;
 }
