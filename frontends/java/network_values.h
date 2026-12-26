@@ -1,6 +1,12 @@
 /* URI and URL component access is local. No connection or name service is
  * involved in parsing paths, form data, or cookie attributes. */
 static const char *net_type(const char *owner) {
+  if (!strcmp(owner, "java.io.File")) {
+    return "$UnixFile";
+  }
+  if (!strcmp(owner, "java.nio.file.Path")) {
+    return "$UnixPath";
+  }
   if (!strcmp(owner, "java.net.URI")) {
     return "$JavaURI";
   }
@@ -65,9 +71,28 @@ static const char *network_call(Java *j) {
     return NULL;
   }
 
+  Lexer end;
+  const char *field = sdk_member(j, "java.io.File", &end);
+  if (field) {
+    const char *names[] = {"separator", "pathSeparator", "separatorChar",
+                           "pathSeparatorChar", NULL};
+    const char *values[] = {"'/'", "':'", "47", "58"};
+    for (int i = 0; names[i]; i++) {
+      if (!strcmp(field, names[i])) {
+        while (j->l.token.start < end.token.start) {
+          next(j);
+        }
+        write_word(j, values[i]);
+        return i < 2 ? "String" : "char";
+      }
+    }
+  }
+
   static const struct {
     const char *type, *member, *call, *arg, *result;
   } calls[] = {
+      {"java.nio.file.Path", "of", "$pathOf", NULL, "java.nio.file.Path"},
+      {"java.nio.file.Paths", "get", "$pathOf", NULL, "java.nio.file.Path"},
       {"java.net.InetAddress", "getByAddress", "$ipBytes", NULL,
        "java.net.InetAddress"},
       {"java.net.InetAddress", "getByName", "$ipParse", NULL, "java.net.InetAddress"},
@@ -351,4 +376,5 @@ static const char network_value_support[] =
     "\"';if(this.domain!==null)s+=';$Domain=\"'+this.domain+'\"';if(this.portlist!=="
     "null)s+=';$Port=\"'+this.portlist+'\"';return s;}} "
 #include "addresses.h"
+#include "file_paths.h"
     ;
