@@ -29,6 +29,17 @@ static int ui_delegate_type(const char *owner) {
 }
 
 static const char *delegate_call(Java *j) {
+  Lexer match;
+  const char *op = sdk_call(j, "javax.swing.ToolTipManager", &match);
+  if (op && !strcmp(op, "sharedInstance")) {
+    while (j->l.token.start < match.token.start) {
+      next(j);
+    }
+    j->swing = 1;
+    write_word(j, "$sharedTips");
+    arguments(j);
+    return "javax.swing.ToolTipManager";
+  }
   Lexer path = j->l;
   if (path.token.kind != TOK_NAME || lookup(j->locals, path.token.text) ||
       lookup(j->members, path.token.text)) {
@@ -59,7 +70,13 @@ static const char *delegate_call(Java *j) {
     return NULL;
   }
   const char *fn = NULL, *arg = NULL, *result = "javax.swing.plaf.ComponentUI";
-  if (ui_delegate_type(owner) && !strcmp(m, "createUI")) {
+  if ((!strcmp(owner, "javax.swing.plaf.basic.BasicBorders") ||
+       !strcmp(owner, "javax.swing.plaf.metal.MetalBorders")) &&
+      !strncmp(m, "get", 3) && strstr(m, "Border")) {
+    fn = "$makeBorder";
+    arg = format(j, "'%s.%s'", owner + 17, m);
+    result = "javax.swing.border.Border";
+  } else if (ui_delegate_type(owner) && !strcmp(m, "createUI")) {
     if (!strncmp(owner + 17, "multi.", 6)) {
       fn = "$defaultUI";
     } else if (!strncmp(owner + 17, "basic.", 6) || !strncmp(owner + 17, "metal.", 6) ||

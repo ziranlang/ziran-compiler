@@ -462,7 +462,11 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
     return owner;
   }
   write_word(j, format(j, "new %s", storage));
-  if (!strcmp(storage, "$UIDelegate")) {
+  if (!strcmp(storage, "$UIBorder") || !strcmp(storage, "$LookValue")) {
+    argument_list(j, format(j, "'%s'", owner + 17));
+  } else if (!strcmp(storage, "$CellRenderer")) {
+    argument_list(j, format(j, "'%s'", owner + 12));
+  } else if (!strcmp(storage, "$UIDelegate")) {
     argument_list(j, class_object(j, owner));
   } else if (!strcmp(storage, "$PlafIcon")) {
     argument_list(j, format(j, "'%s'", strrchr(owner, '.') + 1));
@@ -1054,6 +1058,9 @@ static const char swing_support[] =
 #include "swing_plaf.h"
 #include "swing_delegates.h"
 #include "swing_icons.h"
+#include "swing_measure.h"
+#include "swing_insets.h"
+#include "swing_cellvalues.h"
 #include "swing_choosers.h"
 #include "swing_editors.h"
 #include "swing_box_layout.h"
@@ -1064,6 +1071,7 @@ static const char swing_support[] =
     "this.model.getPreviousValue();} "
 #include "swing_frame.h"
 #include "swing_ui_methods.h"
+#include "swing_cellmethods.h"
 #include "swing_chooser_methods.h"
 #include "swing_widget_text.h"
 #include "swing_editor_methods.h"
@@ -1610,7 +1618,12 @@ static const char swing_support[] =
     "constructor(k:string,...a:any[]){this.kind=k;this.model=this;this.lo=0;this.hi="
     "100;this.v=0;this.extent=0;this.adjust=false;this.text='';this.command=null;this."
     "progress=null;this.start=0;this.end=0; "
-    "if(k==='Panel')this.manager=a.length?a[0]:new $Layout('FlowLayout'); "
+    "if(k==='JToolBar.Separator')this.setSeparatorSize(a.length?a[0]:null);if(k==='"
+    "JButton'||k==='JToggleButton')this.margin=new "
+    "$Insets(2,14,2,14);if(k==='JCheckBox'||k==='JRadioButton')this.margin=new "
+    "$Insets(2,2,2,2);if(k==='JPopupMenu'||k==='JToolBar')this.margin=new "
+    "$Insets(0,0,0,0);if(k==='Panel')this.manager=a.length?a[0]:new "
+    "$Layout('FlowLayout'); "
     "this.AlignmentX=0.5;this.AlignmentY=0.5;this.AutoCreateColumnsFromModel=true;this."
     "AutoCreateRowSorter=false;this.AutoResizeMode=2;this.Autoscrolls=false;this."
     "BlockIncrement=10;this.ColumnSelectionAllowed=false;this.Columns=0;this."

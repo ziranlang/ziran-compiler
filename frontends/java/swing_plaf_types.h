@@ -1,6 +1,11 @@
 #include "swing_delegate_types.h"
 
 static const char *plaf_storage(const char *owner) {
+  if ((!strncmp(owner, "javax.swing.plaf.basic.BasicBorders.", 36) ||
+       !strncmp(owner, "javax.swing.plaf.metal.MetalBorders.", 36)) &&
+      sdk_public_type(owner)) {
+    return "$UIBorder";
+  }
   if (!strcmp(owner, "javax.swing.plaf.IconUIResource")) {
     return "$IconResource";
   }
@@ -15,12 +20,35 @@ static const char *plaf_storage(const char *owner) {
 
   static const struct {
     const char *name, *type;
-  } types[] = {{"UIDefaults", "$UIDefaults"},
+  } types[] = {{"SizeSequence", "$SizeSequence"},
+               {"ToolTipManager", "$ToolTips"},
+               {"plaf.basic.BasicArrowButton", "$Arrow"},
+               {"plaf.metal.MetalScrollButton", "$Arrow"},
+               {"LookAndFeel", "$LookValue"},
+               {"plaf.multi.MultiLookAndFeel", "$LookValue"},
+               {"plaf.nimbus.NimbusLookAndFeel", "$LookValue"},
+               {"plaf.synth.SynthLookAndFeel", "$LookValue"},
+               {"DefaultListCellRenderer", "$CellRenderer"},
+               {"DefaultListCellRenderer.UIResource", "$CellRenderer"},
+               {"plaf.basic.BasicComboBoxRenderer", "$CellRenderer"},
+               {"plaf.basic.BasicComboBoxRenderer.UIResource", "$CellRenderer"},
+               {"table.DefaultTableCellRenderer", "$CellRenderer"},
+               {"table.DefaultTableCellRenderer.UIResource", "$CellRenderer"},
+               {"tree.DefaultTreeCellRenderer", "$CellRenderer"},
+               {"ListCellRenderer", "$CellRenderer"},
+               {"tree.TreeCellRenderer", "$CellRenderer"},
+               {"table.TableCellRenderer", "$CellRenderer"},
+               {"DefaultCellEditor", "$CellEditor"},
+               {"CellEditor", "$CellEditor"},
+               {"tree.TreeCellEditor", "$CellEditor"},
+               {"table.TableCellEditor", "$CellEditor"},
+               {"AbstractCellEditor", "$CellEditor"},
+               {"UIDefaults", "$UIDefaults"},
                {"UIManager.LookAndFeelInfo", "$LookInfo"},
                {"plaf.metal.MetalTheme", "$MetalTheme"},
                {"plaf.metal.OceanTheme", "$MetalTheme"},
                {"plaf.metal.DefaultMetalTheme", "$MetalTheme"},
-               {"plaf.metal.MetalLookAndFeel", "$MetalLook"},
+               {"plaf.metal.MetalLookAndFeel", "$LookValue"},
                {"plaf.InputMapUIResource", "$KeyMap"},
                {"plaf.ActionMapUIResource", "$KeyMap"},
                {"plaf.ComponentInputMapUIResource", "$KeyMap"},
