@@ -1831,7 +1831,7 @@ static void collect_globals(Python *p, Tree *n) {
     p->names_special |= listed(
         " __name__ __qualname__ __class__ __dict__ __doc__ __mro__ mro __bases__ "
         "__cause__ __context__ __suppress_context__ "
-        "__module__ __traceback__ add_note with_traceback "
+        "__module__ __traceback__ args add_note with_traceback "
         "__type_params__ __annotations__ ",
         read);
     p->names_member |= listed(" __repr__ __str__ __eq__ __ne__ __hash__ __setattr__ "
