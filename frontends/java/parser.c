@@ -61,6 +61,7 @@ typedef struct {
   int styled;
   int awt;
   int factories;
+  int synchronizers;
   int functions;
   int pipelines, sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps,
       vectors, geometry, calendar, swing, atomics, printing, images, rasters, samples,
@@ -595,6 +596,7 @@ static int print_set_type(const char *owner);
 #include "sql_errors.h"
 #include "rows.h"
 #include "xml_dom.h"
+#include "synchronizers.h"
 #include "functions.h"
 #include "trees.h"
 #include "streams.h"
@@ -638,6 +640,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (xml_dom_type(base)) {
     j->xml_dom = 1;
     return xml_dom_type(base);
+  }
+  if (sync_type(base)) {
+    j->threads = j->synchronizers = 1;
+    return sync_type(base);
   }
   if (function_type(base)) {
     j->functions = 1;
@@ -1387,6 +1393,15 @@ static const char *sdk_constructor(Java *j) {
   }
   if (swing_text_type(owner)) {
     return swing_text_constructor(j, owner, look);
+  }
+  if (sync_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->threads = j->synchronizers = 1;
+    write_word(j, format(j, "new %s", sync_type(owner)));
+    arguments(j);
+    return owner;
   }
   if (awt_type(owner)) {
     return awt_constructor(j, owner, look);
@@ -2738,8 +2753,8 @@ static void statement_body(Java *j) {
         size_t at = path.token.start;
         lex_next(&path);
         if ((path.token.kind == TOK_NAME &&
-             (function_type(owner) || swing_text_type(owner) || awt_type(owner) ||
-              swing_type(owner) || print_set_type(owner) ||
+             (sync_type(owner) || function_type(owner) || swing_text_type(owner) ||
+              awt_type(owner) || swing_type(owner) || print_set_type(owner) ||
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
               xml_dom_type(owner) || tree_type(owner) || row_type(owner) ||
@@ -3820,6 +3835,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.exception_types) {
     wrap(&j, 0, "type Exception = Error; type RuntimeException = Error; ", "");
+  }
+  if (j.synchronizers) {
+    wrap(&j, 0, synchronizer_support, "");
   }
   if (j.threads) {
     wrap(&j, 0, thread_support, "");
