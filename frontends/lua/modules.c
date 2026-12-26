@@ -1141,7 +1141,8 @@ static void select_base(LuaModule *lua) {
 }
 
 /* Literal fields on any receiver can be string methods. Computed reads
- * and exposed library tables retain all members; no receiver type is guessed. */
+ * and exposed library tables retain all members. With a null member, only
+ * check whether the library table itself escapes literal access. */
 static int family_member(const LuaNode *node, const LuaNode *parent, const char *family,
                          const char *member) {
   int found = 0;
@@ -1152,7 +1153,7 @@ static int family_member(const LuaNode *node, const LuaNode *parent, const char 
                          !parent->b || parent->b->kind != LUA_STRING)) {
       return 1;
     }
-    if (!strcmp(family, "string")) {
+    if (member && !strcmp(family, "string")) {
       if (node->kind == LUA_INDEX && node->b && node->b->kind != LUA_STRING &&
           node->b->kind != LUA_NUMBER) {
         return 1;
@@ -1161,7 +1162,7 @@ static int family_member(const LuaNode *node, const LuaNode *parent, const char 
         found = 1;
       }
     }
-    if (node->kind == LUA_INDEX && node->b && node->b->kind == LUA_STRING &&
+    if (member && node->kind == LUA_INDEX && node->b && node->b->kind == LUA_STRING &&
         !strcmp(node->b->text, member) &&
         (!strcmp(family, "string") ||
          (node->a->kind == LUA_GLOBAL && !strcmp(node->a->text, family)) ||
@@ -1187,8 +1188,15 @@ static void select_family(LuaModule *lua, size_t k) {
   static const char *const tables[] = {
       "array", "concat", "foreach", "foreachi", "getn",     "insert", "maxn",
       "move",  "remove", "setn",    "sort",     "torecord", NULL};
-  const char *family = k == LUA_FAMILY_STRING ? "string" : "table";
-  const char *const *names = k == LUA_FAMILY_STRING ? strings : tables;
+  static const char *const os[] = {"clock",     "date",   "difftime", "execute",
+                                   "exit",      "getenv", "remove",   "rename",
+                                   "setlocale", "time",   "tmpname",  NULL};
+  const char *family = k == LUA_FAMILY_STRING ? "string"
+                       : k == LUA_FAMILY_OS   ? "os"
+                                              : "table";
+  const char *const *names = k == LUA_FAMILY_STRING ? strings
+                             : k == LUA_FAMILY_OS   ? os
+                                                    : tables;
   Scope *scope = lua->families[k]->scope;
   lua->family_opens[k] = frontend_find(scope, "prepare", 0);
   lua->family_install[k] = frontend_find(scope, "install", 0);
@@ -1228,7 +1236,9 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
       continue; /* The prologue installs base functions one by one. */
     }
     if (!all && !names_global(lua, "getmetatable") &&
-        (k == LUA_FAMILY_STRING || k == LUA_FAMILY_TABLE)) {
+        (k == LUA_FAMILY_STRING || k == LUA_FAMILY_TABLE ||
+         (k == LUA_FAMILY_OS && lua->fixed_globals &&
+          !family_member(lua->chunk->body, NULL, "os", NULL)))) {
       select_family(lua, k);
       continue;
     }

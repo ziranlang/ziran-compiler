@@ -500,6 +500,31 @@ static int gives_maps(const Link *link, ZxInstruction op) {
          (op.op == ZX_OP_STRING && op.args[1] == link->json_mark);
 }
 
+/* The standard C host operations in modules/host/clib.c consume arguments
+ * and return values directly. None looks up program exports by name. Do not
+ * extend this to the host namespace as a whole or to arbitrary providers. */
+static int clib_binding(const ZxHeap *name) {
+  static const char *const operations[] = {
+      "stream", "stream_info", "fopen",     "tmpfile",  "popen",  "fclose",
+      "fflush", "fwrite",      "fseek",     "setvbuf",  "fread",  "fgets",
+      "fscanf", "fpeek",       "remove",    "rename",   "tmpnam", "getenv",
+      "system", "exit",        "setlocale", "localtime"};
+  if (name->length <= 5 || memcmp(name->text, u"host.", 5 * sizeof *name->text)) {
+    return 0;
+  }
+  for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {
+    const char *op = operations[i];
+    size_t j = 0;
+    while (op[j] && j + 5 < name->length && name->text[j + 5] == (unsigned char)op[j]) {
+      j++;
+    }
+    if (!op[j] && j + 5 == name->length) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
   if (link->frontend->python_without_maps && !link->modules[module].python &&
       gives_maps(link, op)) {
@@ -528,6 +553,9 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
     }
   }
   if (op.op == ZX_OP_NATIVE) {
+    if (clib_binding(link->program->strings[op.args[1]].heap)) {
+      return;
+    }
     /* Arbitrary host code can look up exports by name through zx_export. The
      * JavaScript library serves compiled code only. */
     for (uint32_t i = 0; i < link->program->module_count; i++) {
