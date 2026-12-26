@@ -2916,10 +2916,10 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       if (!strcmp(name, "IteratorObject") || !strcmp(name, "AsyncIteratorObject")) {
         return n->type = iteration_protocol(f, scope, n, async, 0, n->items);
       }
-      if (!strcmp(name, "ArrayIterator")) {
+      if (!strcmp(name, "ArrayIterator") || !strcmp(name, "Intl.SegmentIterator")) {
         if (!n->items || n->items->next) {
-          source_error(n->source, n->start,
-                       "TS2314: ArrayIterator requires one type argument");
+          source_error(n->source, n->start, "TS2314: %s requires one type argument",
+                       name);
         }
         return n->type = frontend_iterator(f, frontend_type(f, scope, n->items));
       }
@@ -3000,6 +3000,18 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       }
       t = frontend_library_type(f, scope, n);
       if (t) {
+        /* The generated declarations omit computed symbol names. Complete the
+           protocol once, using the same iterator type as explicit annotations. */
+        if (!strcmp(name, "Intl.Segments") &&
+            !check_property(f, t, "[Symbol.iterator]")) {
+          Node data = {
+              .text = "Intl.SegmentData", .source = n->source, .start = n->start};
+          Type *element = frontend_library_type(f, f->library, &data);
+          property(
+              f, t, "[Symbol.iterator]",
+              library_function(f, frontend_iterator(f, element), 0, NULL, NULL, NULL),
+              0);
+        }
         return n->type = t;
       }
       if (frontend_find(scope, name, SYMBOL_NAMESPACE)) {
