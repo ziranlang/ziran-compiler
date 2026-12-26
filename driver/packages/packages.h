@@ -53,6 +53,7 @@ ZxValue package_build_entries(ZxRuntime *, Arena *, const char *root);
 /* Warn about names in [package] that are one slip away from a known one. */
 void package_warn_names(Arena *, const char *root);
 /* The text of FIELD in the project's [package] table and its line, or NULL. */
+char *package_app_id(ZxRuntime *, Arena *, const char *root);
 char *package_detail(ZxRuntime *, Arena *, const char *root, const char *field,
                      int *line);
 const char *package_run_entry(ZxRuntime *, Arena *, const char *folder);

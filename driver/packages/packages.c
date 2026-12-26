@@ -407,6 +407,16 @@ static ZxValue package_toml(ZxRuntime *runtime, Arena *arena, const char *path,
   return read_table(runtime, arena, path, table, required, NULL, NULL);
 }
 
+char *package_app_id(ZxRuntime *r, Arena *arena, const char *root) {
+  const char *manifest = package_path(arena, root, PACKAGE_MANIFEST);
+  if (!package_exists(manifest)) {
+    return NULL;
+  }
+  ZxValue app = read_table(r, arena, manifest, "app", 0, "id", NULL);
+  ZxValue id = package_field(r, app, "id");
+  return id.type == ZX_STRING ? package_string(r, arena, id, "id") : NULL;
+}
+
 char *package_detail(ZxRuntime *r, Arena *arena, const char *root, const char *field,
                      int *line) {
   const char *manifest = package_path(arena, root, PACKAGE_MANIFEST);

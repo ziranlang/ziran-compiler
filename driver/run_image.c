@@ -889,9 +889,11 @@ static int package_copy(Driver *d, const char *from, const char *to, int executa
   char *stage = source_alloc(&d->arena, size);
   snprintf(stage, size, "%s.XXXXXX", to);
   FILE *file = host_temp_file(stage);
-  if (!file) return -1;
-  if (fclose(file) || host_copy(from, stage, 0) || (executable && host_executable(stage)) ||
-      host_rename(stage, to)) {
+  if (!file) {
+    return -1;
+  }
+  if (fclose(file) || host_copy(from, stage, 0) ||
+      (executable && host_executable(stage)) || host_rename(stage, to)) {
     int saved = errno;
     host_unlink(stage);
     errno = saved;
@@ -1112,6 +1114,33 @@ static void check_host_file(Driver *d, const char *file) {
 }
 #endif
 
+#ifdef __linux__
+static void package_desktop(Driver *d, const char *output, const char *image) {
+  const char *root = d->project_root ? d->project_root : d->app_root;
+  const char *id = root ? package_app_id(d->runtime, &d->arena, root) : NULL;
+  if (!id || !*id) {
+    id = source_text(&d->arena, image, strlen(image) - 3);
+  }
+  write_bytes(driver_path(d, output, "ziran-app-id"), id, strlen(id));
+  int line;
+  const char *icon =
+      root ? package_detail(d->runtime, &d->arena, root, "icon", &line) : NULL;
+  if (icon && !package_subpath(icon)) {
+    zx_error("invalid package icon path: %s", icon);
+  }
+  const char *source =
+      root ? driver_path(d, root, icon ? icon : "assets/icon.png") : NULL;
+  const char *target = driver_path(d, output, "ziran-icon.png");
+  if (icon || (source && host_readable(source))) {
+    if (package_copy(d, source, target, 0)) {
+      zx_error("cannot package icon %s: %s", source, strerror(errno));
+    }
+  } else if (host_unlink(target) && errno != ENOENT) {
+    zx_error("cannot remove stale icon %s: %s", target, strerror(errno));
+  }
+}
+#endif
+
 void driver_package_host(Driver *d, const char *input, const char *output,
                          CompilerImage image) {
   int discover = 0;
@@ -1142,6 +1171,9 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   write_bytes(file, image.data, image.length);
 #ifdef __linux__
   driver_aot(d, driver_path(d, output, "program.so"), image);
+  if (!strcmp(strrchr(runner, '/') + 1, "ziran-ui")) {
+    package_desktop(d, output, name);
+  }
   write_launch(d, output, ".", name, libraries, 1);
 #else
   write_launch(d, output, ".", name, libraries, 0);
