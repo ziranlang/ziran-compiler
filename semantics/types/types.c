@@ -6604,6 +6604,13 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
         fn->parameters[0] = fn->result = t;
         if (!strcmp(s->name, "URL")) {
+          Type *parse = library_function(
+              f, frontend_union(f, t, frontend_primitive(f, ZX_NULL)), 2, t, t, NULL);
+          Type *can_parse =
+              library_function(f, frontend_primitive(f, ZX_BOOLEAN), 2, t, t, NULL);
+          parse->required = can_parse->required = 1;
+          property(f, fn, "parse", parse, 0);
+          property(f, fn, "canParse", can_parse, 0);
           property(f, fn, "createObjectURL", t, 0);
           property(f, fn, "revokeObjectURL", t, 0);
         } else if (!strcmp(s->name, "EventSource") || !strcmp(s->name, "WebSocket")) {
