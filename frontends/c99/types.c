@@ -6,30 +6,27 @@
  * int 32, long 64, long long 64, pointer 8, float binary32, double binary64.
  * Layout follows the C alignment rules with natural scalar alignment. */
 CType *c99_int_type(int kind) {
-  /* Direct table lookup without a C99 handle: kinds map to fixed indices. */
-  static CType types[C_DOUBLE_COMPLEX + 1];
-  static int ready = 0;
-  if (!ready) {
-    static const struct {
-      int kind, is_unsigned;
-    } specs[] = {{C_VOID, 0},          {C_BOOL, 1},          {C_CHAR, 0},
-                 {C_SCHAR, 0},         {C_UCHAR, 1},         {C_SHORT, 0},
-                 {C_USHORT, 1},        {C_INT, 0},           {C_UINT, 1},
-                 {C_LONG, 0},          {C_ULONG, 1},         {C_LLONG, 0},
-                 {C_ULLONG, 1},        {C_FLOAT, 0},         {C_DOUBLE, 0},
-                 {C_FLOAT_COMPLEX, 0}, {C_DOUBLE_COMPLEX, 0}};
-
-    for (size_t i = 0; i < sizeof specs / sizeof *specs; i++) {
-      types[i] = (CType){.kind = specs[i].kind, .is_unsigned = specs[i].is_unsigned};
-    }
-    ready = 1;
-  }
-  for (size_t i = 0; i <= C_DOUBLE_COMPLEX; i++) {
-    if (types[i].kind == kind) {
-      return &types[i];
-    }
-  }
-  return NULL;
+  /* Preserve one canonical address per primitive across translation units. */
+  static CType types[C_DOUBLE_COMPLEX + 1] = {
+      [C_VOID] = {.kind = C_VOID},
+      [C_BOOL] = {.kind = C_BOOL, .is_unsigned = 1},
+      [C_CHAR] = {.kind = C_CHAR},
+      [C_SCHAR] = {.kind = C_SCHAR},
+      [C_UCHAR] = {.kind = C_UCHAR, .is_unsigned = 1},
+      [C_SHORT] = {.kind = C_SHORT},
+      [C_USHORT] = {.kind = C_USHORT, .is_unsigned = 1},
+      [C_INT] = {.kind = C_INT},
+      [C_UINT] = {.kind = C_UINT, .is_unsigned = 1},
+      [C_LONG] = {.kind = C_LONG},
+      [C_ULONG] = {.kind = C_ULONG, .is_unsigned = 1},
+      [C_LLONG] = {.kind = C_LLONG},
+      [C_ULLONG] = {.kind = C_ULLONG, .is_unsigned = 1},
+      [C_FLOAT] = {.kind = C_FLOAT},
+      [C_DOUBLE] = {.kind = C_DOUBLE},
+      [C_FLOAT_COMPLEX] = {.kind = C_FLOAT_COMPLEX},
+      [C_DOUBLE_COMPLEX] = {.kind = C_DOUBLE_COMPLEX},
+  };
+  return (unsigned)kind <= C_DOUBLE_COMPLEX ? &types[kind] : NULL;
 }
 
 CType *c99_new_type(C99 *c, int kind) {

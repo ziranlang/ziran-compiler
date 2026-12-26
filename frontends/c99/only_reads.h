@@ -122,13 +122,13 @@ static int function_only_reads(C99 *c, CFn *fn, const CFn *caller) {
 
 static int name_only_reads(C99 *c, const char *name, int passes) {
   for (CExport *binding = c->exports; binding; binding = binding->next) {
+    if (strcmp(binding->name, name)) {
+      continue;
+    }
     const CExpr *value = binding->call->args->next;
     const char *maker = value->kind == CX_CALL && value->a->kind == CX_NAME
                             ? ((CVar *)value->a->cast)->name
                             : "";
-    if (strcmp(binding->name, name)) {
-      continue;
-    }
     if (!strcmp(maker, "__zxv_import")) {
       const CExpr *other = value->args->next;
       C99 *from = passes && value->import ? value->import->c99 : NULL;
@@ -143,12 +143,8 @@ static int name_only_reads(C99 *c, const char *name, int passes) {
                   : NULL;
     return fn && fn->defined && function_only_reads(c, fn, NULL);
   }
-  for (CFn *fn = c->functions; fn; fn = fn->next) {
-    if (fn->defined && !strcmp(fn->name, name)) {
-      return function_only_reads(c, fn, NULL);
-    }
-  }
-  return 0;
+  CFn *fn = local_function(c, name);
+  return fn && function_only_reads(c, fn, NULL);
 }
 
 /* The function that UNIT exports as NAME, maybe passing on one of another unit. */
