@@ -676,6 +676,11 @@ int check_statement(Check *c, Node *n) {
                     1);
     }
     int handled = n->c ? check_statement(&catch_branch, n->c) : 0;
+    /* A generated catch defers its exception to the disposal stack. It
+     * cannot reach the statement after finally, even if cleanup succeeds. */
+    if (n->flags & F_DISPOSAL_GUARD) {
+      handled = 1;
+    }
     check_turn(c, n);
     if (n->d) {
       finally_locals(&finish, c->flow, &body);

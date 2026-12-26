@@ -180,6 +180,8 @@ enum {
   F_CHECKED = 128,
   F_ASSERTS = 256,
   F_ASYNC = 512,
+  /* N_TRY generated for a using scope. Its catch always rethrows at disposal. */
+  F_DISPOSAL_GUARD = 512,
   F_SPREAD = 1024,
   F_REST = 2048,
   F_READONLY = 4096,

@@ -3308,24 +3308,32 @@ void parse_semicolon(Parser *p) {
  * or when it is the assignment target in `for (using of iterable)`. */
 static int using_declaration(Parser *p, int loop) {
   Lexer look = p->lex;
-  if (!frontend_javascript_source(look.source) || web_script(look.source)) {
+  if (web_script(look.source)) {
     return 0;
   }
+  int js = frontend_javascript_source(look.source);
   int async = token_take(&look, "await");
-  if (async && (look.token.line_break_before || p->static_block ||
-                !(p->async_body || (p->module && !p->function_depth)))) {
+  if (async && (look.token.line_break_before ||
+                (js && (p->static_block ||
+                        !(p->async_body || (p->module && !p->function_depth)))))) {
     return 0;
   }
-  if (!token_is(&look, "using")) {
+  if (!token_take(&look, "using") || look.token.line_break_before) {
     return 0;
   }
-  lex_next(&look);
-  if (look.token.line_break_before || look.token.kind != TOK_NAME) {
+  if (!js && token_is(&look, "{")) {
+    source_error(look.source, look.token.start,
+                 "TS1492: 'using' declarations may not have binding patterns.");
+  }
+  if (look.token.kind != TOK_NAME) {
     return 0;
   }
   int of = token_is(&look, "of");
   lex_next(&look);
-  return token_is(&look, "=") || (loop && (async || !of) && token_is(&look, "of"));
+  if (loop && of && !async && !token_is(&look, "=")) {
+    return 0;
+  }
+  return !js || token_is(&look, "=") || (loop && token_is(&look, "of"));
 }
 
 static Node *disposal_stack(Node *at, int async) {
@@ -3374,6 +3382,7 @@ static Node *using_scope(Node *block) {
   Node *scope = class_node(block, N_BLOCK, NULL);
   scope->items = class_binding(class_node(block, N_NAME, stack), create);
   Node *guard = scope->items->next = class_node(block, N_TRY, NULL);
+  guard->flags |= F_DISPOSAL_GUARD;
   guard->a = block;
   guard->b = class_node(block, N_NAME, "[[DisposalError]]");
   guard->c = class_node(block, N_BLOCK, NULL);
@@ -3470,6 +3479,27 @@ static Node *variables(Parser *p, int terminator) {
   }
   if (token_is(l, "using")) {
     n->text = "using";
+    if (!frontend_javascript_source(l->source)) {
+      int async = !!(n->flags & F_ASYNC);
+      if (p->ambient) {
+        source_error(
+            l->source, n->start,
+            async
+                ? "TS1546: 'await using' declarations are not allowed in ambient "
+                  "contexts."
+                : "TS1545: 'using' declarations are not allowed in ambient contexts.");
+      }
+      if (async && p->static_block) {
+        source_error(l->source, n->start,
+                     "TS18054: 'await using' statements cannot be used inside a class "
+                     "static block.");
+      }
+      if (async && p->function_depth && !p->async_body) {
+        source_error(l->source, n->start,
+                     "TS2853: 'await using' statements are only allowed within async "
+                     "functions and at the top levels of modules.");
+      }
+    }
   }
   size_t keyword_end = l->token.end;
   lex_next(l);
@@ -3614,6 +3644,20 @@ static Node *variables(Parser *p, int terminator) {
       if (p->ambient && (!(n->flags & F_CONST) || b->annotation)) {
         source_diagnostic(b->source, b->b->start,
                           "TS1039: Initializers are not allowed in ambient contexts.");
+      }
+    }
+    if (n->text && !frontend_javascript_source(l->source)) {
+      if (b->a->kind != N_NAME) {
+        source_error(b->source, b->start,
+                     "TS1492: 'using' declarations may not have binding patterns.");
+      }
+      if (!terminator && token_is(l, "in")) {
+        source_error(b->source, b->start,
+                     (n->flags & F_ASYNC)
+                         ? "TS1494: The left-hand side of a 'for...in' statement "
+                           "cannot be an 'await using' declaration."
+                         : "TS1493: The left-hand side of a 'for...in' statement "
+                           "cannot be a 'using' declaration.");
       }
     }
     if (n->text &&
@@ -3998,6 +4042,12 @@ static Node *parse_statement_body(Parser *p) {
     return n;
   }
   if (token_take(l, "export")) {
+    if (!frontend_javascript_source(l->source) && using_declaration(p, 0)) {
+      source_error(l->source, l->token.start,
+                   token_is(l, "await")
+                       ? "TS1495: 'await using' declarations cannot be exported."
+                       : "TS1491: 'using' declarations cannot be exported.");
+    }
     if (p->namespace_body && token_take(l, "=")) {
       source_diagnostic(l->source, n->start,
                         "TS1063: An export assignment cannot be used in a namespace.");
@@ -4671,6 +4721,11 @@ static Node *parse_statement_body(Parser *p) {
           break;
         }
         if (using_declaration(p, 0)) {
+          if (token_is(l, "await")) {
+            source_error(l->source, l->token.start,
+                         "TS1548: 'await using' declarations in a switch clause "
+                         "require a block.");
+          }
           source_error(l->source, l->token.start,
                        "TS1547: 'using' declarations are not allowed in 'case' or "
                        "'default' clauses unless contained within a block.");
@@ -5284,9 +5339,7 @@ Node *source_parse(Source *s, int website) {
     last->next = root->items;
     root->items = p.json_members;
   }
-  // A browser cache key is not part of the name on disk. Document modules
-  // have their own URL resolver and keep the complete specifier.
-  if (frontend_javascript_source(s) && !web_script(s)) {
+  if (!web_script(s)) {
     Node *scope = using_scope(root);
     if (scope != root) {
       /* Keep imports and exports visible for module linking. Only execution
@@ -5297,6 +5350,10 @@ Node *source_parse(Source *s, int website) {
       stack->next = root->items;
       root->items = stack;
     }
+  }
+  // A browser cache key is not part of the name on disk. Document modules
+  // have their own URL resolver and keep the complete specifier.
+  if (frontend_javascript_source(s) && !web_script(s)) {
     for (Node *item = root->items; item; item = item->next) {
       if (item->kind == N_IMPORT && item->text && item->text[0] == '.') {
         const char *suffix = strpbrk(item->text, "?#");
