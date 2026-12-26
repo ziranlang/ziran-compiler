@@ -51,7 +51,7 @@ typedef struct {
   const char *owner, *entry, *view, *result, *package;
   Name *members, *locals, *declared_types, *type_parameters;
   Reference *references;
-  Name *imports, *static_imports, *patterns, *qualified;
+  Name *sdk_enums, *imports, *static_imports, *patterns, *qualified;
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
@@ -3062,6 +3062,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
       }
     }
   }
+  emit_sdk_enums(&j);
   emit_class_objects(&j);
   if (j.finalization) {
     finalization_roots(&j);

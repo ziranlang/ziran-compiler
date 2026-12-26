@@ -1,6 +1,6 @@
 # Changelog
 ## [Unreleased]
-- Java reports the main thread as running, rejects changes to its daemon status and inherits daemon status in child threads.
+- Java reports the main thread as running, rejects changes to its daemon status and inherits daemon status in child threads. Java also supports names, ordinals, values() and valueOf(String) for 141 JDK enums.
 - Build Kotlin .kt programs and .kts scripts with classes, delegation, generics, exceptions and collection operations into portable ZX images.
 - Import PDF files as binary resources with the application/pdf media type.
 - TypeScript checks 244 DOM data dictionaries and supports onScrollPhase and ScrollPhaseEvent for native scrolling. TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.

@@ -3,6 +3,7 @@
 #include "android_constants.h"
 
 #include "jdk_constants.h"
+#include "sdk_enums.h"
 
 /* Android keys begin with android., before every exported JDK package. */
 static const size_t android_count =
@@ -32,6 +33,9 @@ static size_t sdk_lower_bound(const char *name) {
 }
 
 static int sdk_class(Java *j, const char *name) {
+  if (sdk_enum(name)) {
+    return 1;
+  }
   const char *prefix = format(j, "%s#", name);
   size_t index = sdk_lower_bound(prefix);
   return index < sdk_count && !strncmp(sdk_name(index), prefix, strlen(prefix));
@@ -67,6 +71,15 @@ static const char *sdk_expression(Java *j) {
   while (!constant && token_take(&look, ".") && look.token.kind == TOK_NAME) {
     const char *field = look.token.text;
     constant = sdk_field(j, owner, field);
+    const char *enumerator = sdk_enum_member(j, owner, field);
+    if (enumerator) {
+      lex_next(&look);
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      write_word(j, enumerator);
+      return owner;
+    }
     if (!constant && !import) {
       if (!strchr(owner, '.')) {
         constant = sdk_field(j, format(j, "java.lang.%s", owner), field);
