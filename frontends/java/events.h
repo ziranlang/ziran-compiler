@@ -193,4 +193,6 @@ static const char event_support[] =
     "'java.beans.PropertyChangeEvent[propertyName='+this.a[1]+'; "
     "oldValue='+this.a[2]+'; newValue='+this.a[3]+'; propagationId='+this.prop+'; "
     "source='+this.a[0]+']';return 'java.util.EventObject[source='+this.a[0]+']';} "
-    "} ";
+    "} "
+#include "bean_values.h"
+    ;

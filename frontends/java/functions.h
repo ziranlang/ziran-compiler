@@ -51,7 +51,54 @@ static const JavaFn java_functions[] = {
     {"Predicate", "test", "boolean", "$0", NULL},
 };
 
+static const char *bean_values_type(const char *owner) {
+  static const struct {
+    const char *owner, *target;
+  } types[] = {
+      {"java.beans.FeatureDescriptor", "$FeatureDescriptor"},
+      {"java.beans.ParameterDescriptor", "$FeatureDescriptor"},
+      {"java.beans.BeanDescriptor", "$BeanDescriptor"},
+      {"java.beans.SimpleBeanInfo", "$SimpleBeanInfo"},
+      {"java.beans.BeanInfo", "$SimpleBeanInfo"},
+      {"java.beans.MethodDescriptor", "$BeanMethod"},
+      {"java.beans.PropertyDescriptor", "$BeanProperty"},
+      {"java.beans.IndexedPropertyDescriptor", "$IndexedBeanProperty"},
+      {"java.beans.EventSetDescriptor", "$BeanEventSet"},
+      {"java.beans.PropertyVetoException", "$PropertyVeto"},
+      {"java.beans.VetoableChangeListenerProxy", "$VetoProxy"},
+      {"java.beans.VetoableChangeSupport", "$VetoSupport"},
+      {"java.beans.DesignMode", "$BeanContext"},
+      {"java.beans.Visibility", "$BeanContext"},
+      {"java.beans.EventHandler", "$BeanHandler"},
+      {"java.beans.Statement", "$BeanStatement"},
+      {"java.beans.Expression", "$BeanStatement"},
+      {"java.beans.beancontext.BeanContextChild", "$BeanChild"},
+      {"java.beans.beancontext.BeanContextChildSupport", "$BeanChild"},
+      {"java.beans.beancontext.BeanContext", "$BeanContext"},
+      {"java.beans.beancontext.BeanContextSupport", "$BeanContext"},
+      {"java.beans.beancontext.BeanContextServices", "$BeanServices"},
+      {"java.beans.beancontext.BeanContextServicesSupport", "$BeanServices"},
+      {"java.beans.beancontext.BeanContextEvent", "$ContextEvent"},
+      {"java.beans.beancontext.BeanContextMembershipEvent", "$MembershipEvent"},
+      {"java.beans.beancontext.BeanContextServiceAvailableEvent", "$ServiceEvent"},
+      {"java.beans.beancontext.BeanContextServiceRevokedEvent", "$ServiceEvent"},
+      {"java.beans.beancontext.BeanContextServicesListener", "any"},
+      {"java.beans.beancontext.BeanContextMembershipListener", "any"},
+  };
+
+  for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    if (!strcmp(owner, types[i].owner)) {
+      return types[i].target;
+    }
+  }
+  return NULL;
+}
+
 static const char *bean_type(const char *owner) {
+  const char *value = bean_values_type(owner);
+  if (value) {
+    return value;
+  }
   if (!strcmp(owner, "java.beans.PropertyEditor") ||
       !strcmp(owner, "java.beans.PropertyEditorSupport")) {
     return "$BeanEditor";
@@ -80,6 +127,10 @@ static const JavaFn *function_type(const char *type) {
       {"java.awt.print.Printable", "print", "int", "any", "java.awt.print.PageFormat"},
       {"javax.swing.event.UndoableEditListener", "undoableEditHappened", "void", "any",
        NULL},
+      {"java.beans.VetoableChangeListener", "vetoableChange", "void", "any", NULL},
+      {"java.beans.ExceptionListener", "exceptionThrown", "void", "any", NULL},
+      {"java.beans.beancontext.BeanContextServiceRevokedListener", "serviceRevoked",
+       "void", "any", NULL},
       {"java.beans.PropertyChangeListener", "propertyChange", "void", "any", NULL},
       {"java.awt.event.HierarchyListener", "hierarchyChanged", "void", "any", NULL},
       {"java.awt.event.MouseWheelListener", "mouseWheelMoved", "void", "any", NULL},
@@ -139,6 +190,9 @@ static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {
   *m = (Name){.name = fn->method,
               .type = fn_arg(j, target, fn->result),
               .parameter = fn_arg(j, target, fn->a)};
+  if (!strcmp(fn->name, "java.beans.VetoableChangeListener")) {
+    m->thrown = "java.beans.PropertyVetoException";
+  }
   if (!strcmp(fn->name, "java.awt.print.Printable")) {
     declare(j, &m->arguments, "pageIndex", "int", 0);
     m->thrown = "java.awt.print.PrinterException";
@@ -157,6 +211,8 @@ static const char function_support[] =
     "undoableEditHappened(e:any){this.call(e);} "
     "handleEvent(e:any):void{this.call(e);}acceptNode(n:any):number{return "
     "this.call(n);} "
+    "vetoableChange(e:any){this.call(e);}exceptionThrown(e:any){this.call(e);}"
+    "serviceRevoked(e:any){this.call(e);}"
     "propertyChange(e:any){this.call(e);}hierarchyChanged(e:any){this.call(e);}"
     "mouseWheelMoved(e:any){this.call(e);} "
     "tableChanged(e:any):void{this.call(e);} "
