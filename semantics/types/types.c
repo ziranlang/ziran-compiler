@@ -5645,8 +5645,15 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_CLOSE:
   case ZX_BUILTIN_WINDOW_BOUNDS:
     return frontend_primitive(f, ZX_BOOLEAN);
-  case ZX_BUILTIN_MONITOR_BOUNDS:
   case ZX_BUILTIN_BOUNDS: {
+    static const char *names[] = {"x",       "y",       "width",       "height",
+                                  "scrollX", "scrollY", "scrollWidth", "scrollHeight",
+                                  NULL};
+    Type *box = object_fields(f, names, ZX_NUMBER);
+    property(f, box, "scrollEdgeActive", frontend_primitive(f, ZX_BOOLEAN), 0);
+    return frontend_union(f, box, frontend_undefined(f));
+  }
+  case ZX_BUILTIN_MONITOR_BOUNDS: {
     static const char *names[] = {"x", "y", "width", "height", NULL};
     return frontend_union(f, object_fields(f, names, ZX_NUMBER), frontend_undefined(f));
   }
