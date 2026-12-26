@@ -17,6 +17,9 @@ static const char *image_type(const char *owner) {
 
 static void enable_images(Java *j) {
   j->images = 1;
+  j->awt = 1;
+  j->geometry = 1;
+  j->numeric |= 1;
   enable_rasters(j);
 }
 
@@ -84,6 +87,8 @@ static const char image_support[] =
     "amask='+(this.getAlphaMask()>>>0).toString(16);}} "
     "const $defaultColor=new $DirectColor(32,16711680,65280,255,-16777216); "
     "class $BufferedImage{ "
+    "createGraphics():$AGraphics{return new "
+    "$AGraphics(this);}getGraphics():$AGraphics{return this.createGraphics();} "
     "r:$Raster;c:$DirectColor;type:number;priority:number=0.5; "
     "constructor(w:any,h:any,t:any,...args:any[]){if(w instanceof "
     "$DirectColor){if(!w.isCompatibleRaster(h)||h.x!==0||h.y!==0||t)throw new "
