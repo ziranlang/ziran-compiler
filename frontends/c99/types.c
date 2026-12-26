@@ -23,6 +23,8 @@ CType *c99_int_type(int kind) {
       [C_ULLONG] = {.kind = C_ULLONG, .is_unsigned = 1},
       [C_FLOAT] = {.kind = C_FLOAT},
       [C_DOUBLE] = {.kind = C_DOUBLE},
+      [C_FLOAT_IMAGINARY] = {.kind = C_FLOAT_IMAGINARY},
+      [C_DOUBLE_IMAGINARY] = {.kind = C_DOUBLE_IMAGINARY},
       [C_FLOAT_COMPLEX] = {.kind = C_FLOAT_COMPLEX},
       [C_DOUBLE_COMPLEX] = {.kind = C_DOUBLE_COMPLEX},
   };
@@ -41,13 +43,13 @@ int c99_is_complex(CType *t) {
 
 int c99_is_integer(CType *t) {
   int k = t->kind;
-  return !c99_is_complex(t) && k != C_VOID && k != C_FLOAT && k != C_DOUBLE &&
+  return !c99_is_nonreal(t) && k != C_VOID && k != C_FLOAT && k != C_DOUBLE &&
          k != C_POINTER && k != C_ARRAY && k != C_FUNCTION && k != C_RECORD &&
          k != C_VALUE;
 }
 
 int c99_is_arithmetic(CType *t) {
-  return c99_is_integer(t) || c99_is_complex(t) || t->kind == C_FLOAT ||
+  return c99_is_integer(t) || c99_is_nonreal(t) || t->kind == C_FLOAT ||
          t->kind == C_DOUBLE;
 }
 
@@ -79,8 +81,10 @@ size_t c99_width(CType *t) {
   case C_LLONG:
   case C_ULLONG:
     return 8;
+  case C_FLOAT_IMAGINARY:
   case C_FLOAT:
     return 4;
+  case C_DOUBLE_IMAGINARY:
   case C_DOUBLE:
   case C_FLOAT_COMPLEX:
     return 8;
@@ -95,8 +99,8 @@ size_t c99_width(CType *t) {
 }
 
 size_t c99_align(CType *t) {
-  if (c99_is_complex(t)) {
-    return c99_width(t) / 2;
+  if (c99_is_nonreal(t)) {
+    return c99_width(c99_component_type(t));
   }
   switch (t->kind) {
   case C_ARRAY:
@@ -233,9 +237,13 @@ CType *c99_usual(C99 *c, CType *a, CType *b) {
   (void)c;
   a = c99_promote(c, a);
   b = c99_promote(c, b);
-  if (c99_is_complex(a) || c99_is_complex(b)) {
-    int full = a->kind == C_DOUBLE_COMPLEX || b->kind == C_DOUBLE_COMPLEX ||
+  if (c99_is_nonreal(a) || c99_is_nonreal(b)) {
+    int full = a->kind == C_DOUBLE_IMAGINARY || b->kind == C_DOUBLE_IMAGINARY ||
+               a->kind == C_DOUBLE_COMPLEX || b->kind == C_DOUBLE_COMPLEX ||
                a->kind == C_DOUBLE || b->kind == C_DOUBLE;
+    if (c99_is_imaginary(a) && c99_is_imaginary(b)) {
+      return c99_int_type(full ? C_DOUBLE_IMAGINARY : C_FLOAT_IMAGINARY);
+    }
     return c99_int_type(full ? C_DOUBLE_COMPLEX : C_FLOAT_COMPLEX);
   }
   if (a->kind == C_DOUBLE || b->kind == C_DOUBLE) {

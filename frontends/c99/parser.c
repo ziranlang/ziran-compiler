@@ -172,6 +172,7 @@ static int is_type_kind(C99 *c) {
   case C_KW_SIGNED:
   case C_KW_UNSIGNED:
   case C_KW_COMPLEX:
+  case C_KW_IMAGINARY:
   case C_KW_BOOL:
   case C_KW_VALUE:
   case C_KW_STRUCT:
@@ -546,7 +547,7 @@ static CType *qualified_type(C99 *c, CType *type, unsigned qualifiers) {
 
 /* Parses declaration-specifiers into a base type; NULL when absent. */
 static CType *parse_type_name(C99 *c) {
-  int storage = 0, longs = 0, saw_complex = 0;
+  int storage = 0, longs = 0, saw_complex = 0, saw_imaginary = 0;
   unsigned qualifiers = 0;
   int saw_void = 0, saw_char = 0, saw_short = 0, saw_int = 0, saw_float = 0;
   int saw_double = 0, saw_signed = 0, saw_unsigned = 0, saw_bool = 0;
@@ -555,8 +556,12 @@ static CType *parse_type_name(C99 *c) {
   CType *enum_type = NULL;
   for (;;) {
     int k = kind(c);
-    if (k == C_KW_COMPLEX) {
-      saw_complex = 1;
+    if (k == C_KW_COMPLEX || k == C_KW_IMAGINARY) {
+      if (saw_complex || saw_imaginary) {
+        c99_error(c, c->line, c->file, "conflicting floating type domains");
+      }
+      saw_complex = k == C_KW_COMPLEX;
+      saw_imaginary = k == C_KW_IMAGINARY;
       c->at++;
       continue;
     }
@@ -656,8 +661,10 @@ static CType *parse_type_name(C99 *c) {
     break;
   }
   c->storage_hint = storage_of(storage);
-  if (saw_complex && ((!saw_float && !saw_double) || saw_unsigned || saw_signed)) {
-    c99_error(c, c->line, c->file, "_Complex needs a floating type");
+  if ((saw_complex || saw_imaginary) &&
+      ((!saw_float && !saw_double) || saw_unsigned || saw_signed)) {
+    c99_error(c, c->line, c->file, "%s needs a floating type",
+              saw_complex ? "_Complex" : "_Imaginary");
   }
   if (saw_int && (longs || saw_short)) {
     saw_int = 0;
@@ -693,9 +700,13 @@ static CType *parse_type_name(C99 *c) {
     } else if (longs == 1) {
       primitive = saw_unsigned ? C_ULONG : C_LONG;
     } else if (saw_float) {
-      primitive = saw_complex ? C_FLOAT_COMPLEX : C_FLOAT;
+      primitive = saw_imaginary ? C_FLOAT_IMAGINARY
+                  : saw_complex ? C_FLOAT_COMPLEX
+                                : C_FLOAT;
     } else if (saw_double) {
-      primitive = saw_complex ? C_DOUBLE_COMPLEX : C_DOUBLE;
+      primitive = saw_imaginary ? C_DOUBLE_IMAGINARY
+                  : saw_complex ? C_DOUBLE_COMPLEX
+                                : C_DOUBLE;
     } else if (saw_int || saw_signed || saw_unsigned) {
       primitive = saw_unsigned ? C_UINT : C_INT;
     } else {
@@ -1011,8 +1022,9 @@ static CExpr *primary_expression(C99 *c) {
         if (!c99_is_arithmetic(input)) {
           c99_error(c, c->line, c->file, "expected arithmetic argument");
         }
-        single &= input->kind == C_FLOAT || input->kind == C_FLOAT_COMPLEX;
-        complex_arg |= c99_is_complex(input);
+        single &= input->kind == C_FLOAT || input->kind == C_FLOAT_COMPLEX ||
+                  input->kind == C_FLOAT_IMAGINARY;
+        complex_arg |= c99_is_nonreal(input);
         expect(c, ',', "',' after generic argument");
       }
       CExpr *calls[4];
@@ -1554,7 +1566,7 @@ static CExpr *binary_expression(C99 *c, int min_precedence) {
     CType *result = NULL;
     int compare = k == '<' || k == '>' || k == C_TOK_LESS_EQUAL ||
                   k == C_TOK_GREATER_EQUAL || k == C_TOK_EQUAL || k == C_TOK_NOT_EQUAL;
-    if ((c99_is_complex(lt) || c99_is_complex(rt)) && k != '+' && k != '-' &&
+    if ((c99_is_nonreal(lt) || c99_is_nonreal(rt)) && k != '+' && k != '-' &&
         k != '*' && k != '/' && k != C_TOK_EQUAL && k != C_TOK_NOT_EQUAL) {
       c99_error(c, left->line, left->file, "invalid operator on complex values");
     }
@@ -1595,9 +1607,22 @@ static CExpr *binary_expression(C99 *c, int min_precedence) {
       int additive = k == '+' || k == '-';
       if (c99_is_arithmetic(lt) && c99_is_arithmetic(rt)) {
         CType *usual = c99_usual(c, lt, rt);
-        left = cast_expr(c, left, usual);
-        right = cast_expr(c, right, usual);
-        result = usual;
+        /* Annex G.5: the product or quotient of two imaginary values is
+         * real. With one real operand it is imaginary. Keep the operand
+         * domains until lowering so a real coefficient is not discarded. */
+        if ((k == '*' || k == '/') && (c99_is_imaginary(lt) || c99_is_imaginary(rt)) &&
+            !c99_is_complex(lt) && !c99_is_complex(rt)) {
+          CType *part = c99_component_type(usual);
+          CType *imag = c99_int_type(part->kind == C_FLOAT ? C_FLOAT_IMAGINARY
+                                                           : C_DOUBLE_IMAGINARY);
+          left = cast_expr(c, left, c99_is_imaginary(lt) ? imag : part);
+          right = cast_expr(c, right, c99_is_imaginary(rt) ? imag : part);
+          result = c99_is_imaginary(lt) && c99_is_imaginary(rt) ? part : imag;
+        } else {
+          left = cast_expr(c, left, usual);
+          right = cast_expr(c, right, usual);
+          result = usual;
+        }
       } else if (additive && lt->kind == C_POINTER && c99_is_integer(rt)) {
         right = cast_expr(c, right, c99_promote(c, rt));
         result = lt;

@@ -3,10 +3,12 @@
 #include <math.h>
 
 #define complex _Complex
+#define imaginary _Imaginary
 double complex __zxv_complex(double, double);
 double __zxv_imag(double complex);
 #define _Complex_I ((float complex)__zxv_complex(0, 1))
-#define I _Complex_I
+#define _Imaginary_I ((const float _Imaginary)_Complex_I)
+#define I _Imaginary_I
 
 static inline double creal(double complex z) {
   return (double)z;

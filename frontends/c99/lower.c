@@ -600,7 +600,10 @@ static int function_pointer(CType *type) {
 /* Complex values are immutable register pairs. Addressable objects store
  * the two components in the same layout as an array of two real values. */
 static uint32_t complex_value(Emit *e, CType *type, uint32_t real, uint32_t imag) {
-  if (type->kind == C_FLOAT_COMPLEX) {
+  if (c99_is_imaginary(type)) {
+    real = number(e, 0.0);
+  }
+  if (c99_component_type(type)->kind == C_FLOAT) {
     real = float_round(e, real);
     imag = float_round(e, imag);
   }
@@ -2022,7 +2025,7 @@ static uint32_t linear_compare(Emit *e, CExpr *x);
 static uint32_t linear_dynamic_truth(Emit *e, uint32_t v);
 
 static uint32_t typed_condition(Emit *e, CExpr *expr) {
-  if (c99_is_complex(expr->type)) {
+  if (c99_is_nonreal(expr->type)) {
     uint32_t truth =
         typed_cast(e, typed_value(e, expr), expr->type, c99_int_type(C_BOOL));
     return typed_compare(e, ZX01_I32, 1, truth, typed_const(e, ZX01_I32, 0));
@@ -2032,7 +2035,7 @@ static uint32_t typed_condition(Emit *e, CExpr *expr) {
     return typed_compare(e, ZX01_I32, 1, truth, typed_const(e, ZX01_I32, 0));
   }
   if (expr->kind == CX_BINARY && typed_comparison(expr->op) &&
-      (c99_is_complex(expr->a->type) || c99_is_complex(expr->b->type))) {
+      (c99_is_nonreal(expr->a->type) || c99_is_nonreal(expr->b->type))) {
     return typed_nonzero(e, typed_value(e, expr), expr->type);
   }
   if (expr->kind == CX_BINARY && typed_comparison(expr->op) &&
@@ -2078,7 +2081,7 @@ static void branch_unless(Emit *e, CExpr *expr, CWords *exits) {
     patch(e, done, 0, here(e));
     return;
   }
-  if (expr->kind == CX_UNARY && expr->op == '!' && !c99_is_complex(expr->a->type)) {
+  if (expr->kind == CX_UNARY && expr->op == '!' && !c99_is_nonreal(expr->a->type)) {
     CExpr *a = expr->a;
     if (linear_dynamic(a->type) || a->kind == CX_LOGICAL ||
         (a->kind == CX_UNARY && a->op == '!') ||
@@ -2267,7 +2270,7 @@ static CType *linear_word(void) {
 /* A complex value is an immutable {real, imag} object, as in scalar code. */
 static uint32_t linear_kind(Emit *e, CType *t) {
   (void)e;
-  if (linear_dynamic(t) || c99_is_complex(t)) {
+  if (linear_dynamic(t) || c99_is_nonreal(t)) {
     return ZX01_DYN;
   }
   return linear_address_type(t) ? ZX01_I32 : typed_kind(t);
@@ -2292,7 +2295,7 @@ static uint32_t linear_zero(Emit *e, CType *t) {
   if (linear_dynamic(t)) {
     return number(e, 0.0);
   }
-  if (c99_is_complex(t)) {
+  if (c99_is_nonreal(t)) {
     return complex_value(e, t, number(e, 0.0), number(e, 0.0));
   }
   return typed_zero(e, linear_address_type(t) ? linear_word() : t);
@@ -2335,7 +2338,7 @@ static uint32_t linear_load_kind(Emit *e, CType *t) {
   if (linear_dynamic(t)) {
     return ZX_LOAD_VALUE;
   }
-  if (c99_is_complex(t)) {
+  if (c99_is_nonreal(t)) {
     linear_unsupported(e, NULL, "a complex value");
   }
   if (t->kind == C_POINTER) {
@@ -2356,7 +2359,7 @@ static uint32_t linear_store_kind(Emit *e, CType *t) {
   if (linear_dynamic(t)) {
     return ZX_STORE_VALUE;
   }
-  if (c99_is_complex(t)) {
+  if (c99_is_nonreal(t)) {
     linear_unsupported(e, NULL, "a complex value");
   }
   if (t->kind == C_POINTER) {
@@ -2381,11 +2384,14 @@ static uint32_t linear_load(Emit *e, uint32_t address, CType *t) {
   if (linear_aggregate(t)) {
     return address;
   }
-  if (c99_is_complex(t)) {
-    CType *part = c99_int_type(t->kind == C_FLOAT_COMPLEX ? C_FLOAT : C_DOUBLE);
+  if (c99_is_nonreal(t)) {
+    CType *part = c99_component_type(t);
     CType *real = c99_int_type(C_DOUBLE);
     size_t width = c99_width(part);
     uint32_t x = TEMP(e, TYPED_LOAD, linear_load_kind(e, part), address);
+    if (c99_is_imaginary(t)) {
+      return complex_value(e, t, number(e, 0.0), typed_cast(e, x, part, real));
+    }
     uint32_t y = TEMP(e, TYPED_LOAD, linear_load_kind(e, part),
                       linear_offset(e, address, width));
     return complex_value(e, t, typed_cast(e, x, part, real),
@@ -2404,11 +2410,15 @@ static void linear_copy(Emit *e, uint32_t to, uint32_t from, size_t bytes) {
 }
 
 static void linear_store(Emit *e, uint32_t address, uint32_t v, CType *t) {
-  if (c99_is_complex(t)) {
-    CType *part = c99_int_type(t->kind == C_FLOAT_COMPLEX ? C_FLOAT : C_DOUBLE);
+  if (c99_is_nonreal(t)) {
+    CType *part = c99_component_type(t);
     CType *real = c99_int_type(C_DOUBLE);
     uint32_t x = typed_cast(e, linear_part(e, v, "real"), real, part);
     uint32_t y = typed_cast(e, linear_part(e, v, "imag"), real, part);
+    if (c99_is_imaginary(t)) {
+      EMIT(e, TYPED_STORE, linear_store_kind(e, part), address, y);
+      return;
+    }
     EMIT(e, TYPED_STORE, linear_store_kind(e, part), address, x);
     EMIT(e, TYPED_STORE, linear_store_kind(e, part),
          linear_offset(e, address, c99_width(part)), y);
@@ -2441,12 +2451,12 @@ static int linear_cast(Emit *e, uint32_t v, CType *from, CType *to, uint32_t *ou
     *out = v;
     return 1;
   }
-  if (c99_is_complex(from) || c99_is_complex(to)) {
+  if (c99_is_nonreal(from) || c99_is_nonreal(to)) {
     CType *real = c99_int_type(C_DOUBLE);
-    if (!c99_is_complex(from)) {
+    if (!c99_is_nonreal(from)) {
       uint32_t x = typed_cast(e, v, from, real);
       *out = complex_value(e, to, x, number(e, 0.0));
-    } else if (!c99_is_complex(to)) {
+    } else if (!c99_is_nonreal(to)) {
       uint32_t x = linear_part(e, v, "real");
       if (to->kind == C_BOOL) {
         uint32_t y = linear_part(e, v, "imag");
@@ -2495,7 +2505,7 @@ static int linear_cast(Emit *e, uint32_t v, CType *from, CType *to, uint32_t *ou
 
 /* A C value as a dynamic operand: numbers and addresses become f64. */
 static uint32_t linear_box(Emit *e, uint32_t v, CType *t) {
-  if (t->kind == C_VOID || linear_dynamic(t) || c99_is_complex(t)) {
+  if (t->kind == C_VOID || linear_dynamic(t) || c99_is_nonreal(t)) {
     return v;
   }
   CType *source = linear_address_type(t) ? linear_word() : t;
@@ -2503,7 +2513,7 @@ static uint32_t linear_box(Emit *e, uint32_t v, CType *t) {
 }
 
 static uint32_t linear_unbox(Emit *e, uint32_t v, CType *t) {
-  if (t->kind == C_VOID || linear_dynamic(t) || c99_is_complex(t)) {
+  if (t->kind == C_VOID || linear_dynamic(t) || c99_is_nonreal(t)) {
     return v;
   }
   uint32_t real = TEMP(e, TYPED_UNBOX, ZX01_F64, v);
@@ -2556,7 +2566,7 @@ static uint32_t linear_argument_value(Emit *e, CExpr *item) {
   if (type->kind == C_VALUE) {
     return linear_value(e, item);
   }
-  if (c99_is_arithmetic(type) && !c99_is_complex(type)) {
+  if (c99_is_arithmetic(type) && !c99_is_nonreal(type)) {
     return linear_box(e, linear_value(e, item), type);
   }
   if (function_pointer(type)) {
@@ -2594,7 +2604,7 @@ static int linear_promotable(CVar *var) {
          (!var->definition || var->definition == var) &&
          (c99_is_arithmetic(t) || t->kind == C_POINTER || t->kind == C_ENUM ||
           t->kind == C_VALUE) &&
-         !c99_is_complex(t);
+         !c99_is_nonreal(t);
 }
 
 static uint32_t linear_slot(CVar *var) {
@@ -2792,8 +2802,8 @@ static uint32_t linear_combine(Emit *e, CExpr *x, uint32_t old, CType *type) {
         linear_scale(e, linear_value(e, x->b), x->b->type, linear_stride(e, type));
     return typed_op(e, ZX01_I32, x->op == '-' ? ZX01_SUB : ZX01_ADD, old, delta);
   }
-  if (c99_is_complex(type) || c99_is_complex(x->b->type)) {
-    CType *operation = c99_is_complex(x->b->type) ? x->b->type : type;
+  if (c99_is_nonreal(type) || c99_is_nonreal(x->b->type)) {
+    CType *operation = c99_is_nonreal(x->b->type) ? x->b->type : type;
     uint32_t left = typed_cast(e, old, type, operation);
     uint32_t right = typed_cast(e, linear_value(e, x->b), x->b->type, operation);
     return typed_cast(e, complex_binary(e, x->op, left, right, operation), operation,
@@ -2846,7 +2856,7 @@ static uint32_t linear_assign(Emit *e, CExpr *x) {
 }
 
 static uint32_t linear_step(Emit *e, uint32_t v, CType *type, int up) {
-  if (c99_is_complex(type)) {
+  if (c99_is_nonreal(type)) {
     return complex_increment(e, v, type, up);
   }
   if (linear_address_type(type)) {
@@ -3373,7 +3383,7 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
       *out = object->kind == C_FUNCTION ? pointer : linear_load(e, pointer, object);
       return 1;
     }
-    if (c99_is_complex(x->a->type) && (x->op == '-' || x->op == '+' || x->op == '!')) {
+    if (c99_is_nonreal(x->a->type) && (x->op == '-' || x->op == '+' || x->op == '!')) {
       uint32_t v = linear_value(e, x->a);
       if (x->op == '!') {
         uint32_t truth = typed_cast(e, v, x->a->type, c99_int_type(C_BOOL));
@@ -3394,8 +3404,27 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
     }
     return 0;
   case CX_BINARY:
-    if (c99_is_complex(x->a->type) || c99_is_complex(x->b->type)) {
-      CType *type = c99_is_complex(x->a->type) ? x->a->type : x->b->type;
+    if (c99_is_nonreal(x->a->type) || c99_is_nonreal(x->b->type)) {
+      if ((x->op == '*' || x->op == '/') &&
+          (c99_is_imaginary(x->a->type) || c99_is_imaginary(x->b->type))) {
+        /* Direct coefficient arithmetic avoids squaring a divisor and
+         * multiplying infinities by the implicit positive zero. */
+        int li = c99_is_imaginary(x->a->type), ri = c99_is_imaginary(x->b->type);
+        CType *real = c99_int_type(C_DOUBLE);
+        uint32_t a = linear_value(e, x->a), b = linear_value(e, x->b);
+        a = li ? linear_part(e, a, "imag") : typed_cast(e, a, x->a->type, real);
+        b = ri ? linear_part(e, b, "imag") : typed_cast(e, b, x->b->type, real);
+        uint32_t value =
+            typed_op(e, ZX01_F64, x->op == '*' ? ZX01_MUL : ZX01_DIV, a, b);
+        if (ri && (li == (x->op == '*'))) {
+          value = typed_op(e, ZX01_F64, ZX01_MUL, value, number(e, -1.0));
+        }
+        *out = c99_is_imaginary(x->type)
+                   ? complex_value(e, x->type, number(e, 0.0), value)
+                   : typed_cast(e, value, real, x->type);
+        return 1;
+      }
+      CType *type = c99_is_nonreal(x->a->type) ? x->a->type : x->b->type;
       uint32_t a = typed_cast(e, linear_value(e, x->a), x->a->type, type);
       uint32_t b = typed_cast(e, linear_value(e, x->b), x->b->type, type);
       uint32_t v = complex_binary(e, x->op, a, b, type);
@@ -3728,7 +3757,7 @@ static void emit_linear_body(CModule *m, CFn *fn) {
 
 /* Whether a value of this type crosses to other languages as one Number. */
 static int linear_plain_number(CType *t) {
-  return t->kind != C_VOID && !linear_dynamic(t) && !c99_is_complex(t) &&
+  return t->kind != C_VOID && !linear_dynamic(t) && !c99_is_nonreal(t) &&
          !c99_is_wide_integer(t);
 }
 
@@ -4503,7 +4532,7 @@ Type *c99_host_type(Frontend *f, CType *t) {
        like a Lua export: the checker reads it as any. */
     return frontend_primitive(f, TYPE_ANY);
   }
-  if (c99_is_complex(t)) {
+  if (c99_is_nonreal(t)) {
     Type *host = frontend_primitive(f, ZX_OBJECT);
     Symbol *real = source_alloc(&f->arena, sizeof *real);
     Symbol *imag = source_alloc(&f->arena, sizeof *imag);

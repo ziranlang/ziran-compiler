@@ -71,6 +71,8 @@ enum {
   C_ULLONG,
   C_FLOAT,
   C_DOUBLE,
+  C_FLOAT_IMAGINARY,
+  C_DOUBLE_IMAGINARY,
   C_FLOAT_COMPLEX,
   C_DOUBLE_COMPLEX,
   C_POINTER,
@@ -383,6 +385,20 @@ void c99_preprocess(C99 *c);
 CType *c99_new_type(C99 *c, int kind);
 CType *c99_int_type(int kind);
 int c99_is_complex(CType *);
+
+static inline int c99_is_imaginary(CType *t) {
+  return t->kind == C_FLOAT_IMAGINARY || t->kind == C_DOUBLE_IMAGINARY;
+}
+
+static inline int c99_is_nonreal(CType *t) {
+  return c99_is_imaginary(t) || c99_is_complex(t);
+}
+
+static inline CType *c99_component_type(CType *t) {
+  return c99_int_type(
+      t->kind == C_FLOAT_IMAGINARY || t->kind == C_FLOAT_COMPLEX ? C_FLOAT : C_DOUBLE);
+}
+
 int c99_is_integer(CType *t);
 int c99_is_wide_integer(CType *t);
 int c99_number_token(CTok *t);
