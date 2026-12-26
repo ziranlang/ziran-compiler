@@ -4,6 +4,22 @@ static const char *swing_text_type(const char *owner) {
     return NULL;
   }
   const char *s = owner + 17;
+  if (!strcmp(s, "ElementIterator")) {
+    return "$ElementIterator";
+  }
+  if (!strcmp(s, "StyleContext") || !strcmp(s, "AbstractDocument.AttributeContext")) {
+    return "$StyleContext";
+  }
+  if (!strcmp(s, "StyleContext.NamedStyle")) {
+    return "$Style";
+  }
+  if (!strcmp(s, "StyleContext.SmallAttributeSet")) {
+    return "$CompactAttrs";
+  }
+  if (!strcmp(s, "EditorKit") || !strcmp(s, "DefaultEditorKit") ||
+      !strcmp(s, "StyledEditorKit")) {
+    return "$EditorKit";
+  }
   if (!strcmp(s, "DefaultStyledDocument") || !strcmp(s, "StyledDocument")) {
     return "$StyledDoc";
   }
@@ -47,9 +63,27 @@ static void enable_styles(Java *j) {
 
 static const char *style_call(Java *j) {
   Lexer look;
+  const char *context = sdk_call(j, "javax.swing.text.StyleContext", &look);
+  if (context && !strcmp(context, "getDefaultStyleContext")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    enable_styles(j);
+    write_word(j, "$defaultContext");
+    arguments(j);
+    return "javax.swing.text.StyleContext";
+  }
   const char *name = sdk_member(j, "javax.swing.text.StyleConstants", &look);
   if (!name) {
     return NULL;
+  }
+  if (!strcmp(name, "NameAttribute")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    enable_styles(j);
+    write_word(j, "$nameAttribute");
+    return "Object";
   }
   const int call = token_is(&look, "(");
   const int set = call && !strncmp(name, "set", 3);
@@ -128,7 +162,14 @@ static const char *swing_text_constructor(Java *j, const char *owner, Lexer look
     next(j);
   }
   j->swing_text = 1;
-  if (!strcmp(type, "$StyledDoc")) {
+  if (!strcmp(type, "$EditorKit")) {
+    enable_styles(j);
+    write_word(j, "new $EditorKit");
+    argument_list(j, !strcmp(owner, "javax.swing.text.StyledEditorKit") ? "true"
+                                                                        : "false");
+    return owner;
+  }
+  if (!strcmp(type, "$StyledDoc") || !strcmp(type, "$StyleContext")) {
     enable_styles(j);
   }
   write_word(j, format(j, "new %s", type));
@@ -246,6 +287,7 @@ static const char swing_text_support[] =
     "getElementIndex(i:number):number{for(let "
     "k=0;k<this.children.length;k++)if(i<this.children[k].end)return k;return "
     "this.children.length-1;}} "
+#include "swing_element_iterator.h"
     "class $PlainDoc{ "
     "content:$TextContent;props:$Attrs=new "
     "$Attrs();root:$TextElement;priority:number=-1; "
@@ -308,10 +350,9 @@ static const char styled_support[] =
     "function $styleGet(k:any,d:any,a:$Attrs):any{const v=a.getAttribute(k);return "
     "v===null?d:v;} "
     "function $styleSet(k:any,a:$Attrs,v:any):void{a.addAttribute(k,v);} "
-    "class $Style extends "
-    "$Attrs{name:any;constructor(n:any,p:any){super();this.name=n;this.parent=p;}"
-    "getName():any{return this.name;}} "
-    "class $StyledDoc{ "
+#include "swing_style_context.h"
+    "class $StyledDoc{ createPosition(i:number):$TextPosition{return "
+    "this.content.createPosition(i);} "
     "content:$TextContent=new $TextContent();root:$TextElement;styles:$Attrs=new "
     "$Attrs();runs:$Attrs[]=[new $Attrs()];paragraphs:any[]=[]; "
     "constructor(){this.root=new $TextElement(this,null,0,1);const a=new "

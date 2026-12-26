@@ -23,7 +23,30 @@ static const char *sdk_call(Java *j, const char *owner, Lexer *look);
 
 #include "swing_plaf_types.h"
 
+#include "swing_layout_calls.h"
+
 static const char *border_factory(Java *j) {
+  const char *cast = swing_style_cast(j);
+  if (cast) {
+    return cast;
+  }
+  const char *layout = swing_layout_call(j);
+  if (layout) {
+    return layout;
+  }
+  Lexer map_look;
+  const char *method_map = sdk_call(j, "javax.swing.text.JTextComponent", &map_look);
+  if (method_map &&
+      (!strcmp(method_map, "addKeymap") || !strcmp(method_map, "removeKeymap") ||
+       !strcmp(method_map, "getKeymap"))) {
+    while (j->l.token.start < map_look.token.start) {
+      next(j);
+    }
+    j->swing = 1;
+    write_word(j, "$keymap");
+    argument_list(j, format(j, "'%s'", method_map));
+    return "javax.swing.text.Keymap";
+  }
   const char *plaf = plaf_call(j);
   if (plaf) {
     return plaf;
@@ -93,6 +116,54 @@ static const char *edit_type(const char *owner) {
 }
 
 static const char *swing_value_type(const char *owner) {
+  if (!strcmp(owner, "javax.swing.BoxLayout") ||
+      !strcmp(owner, "javax.swing.OverlayLayout")) {
+    return "$BoxLayout";
+  }
+  if (!strcmp(owner, "javax.swing.Spring")) {
+    return "$SpringValue";
+  }
+  if (!strcmp(owner, "javax.swing.SizeRequirements")) {
+    return "$SizeReq";
+  }
+  if (!strcmp(owner, "javax.swing.Action") ||
+      !strcmp(owner, "javax.swing.AbstractAction") ||
+      !strcmp(owner, "javax.swing.text.TextAction") ||
+      !strcmp(owner, "javax.swing.text.DefaultEditorKit.InsertBreakAction") ||
+      !strcmp(owner, "javax.swing.text.DefaultEditorKit.InsertContentAction") ||
+      !strcmp(owner, "javax.swing.text.DefaultEditorKit.InsertTabAction") ||
+      !strcmp(owner, "javax.swing.text.DefaultEditorKit.DefaultKeyTypedAction")) {
+    return "$TextAction";
+  }
+  if (!strcmp(owner, "javax.swing.text.Keymap")) {
+    return "$TextKeymap";
+  }
+  if (!strcmp(owner, "javax.swing.text.Highlighter") ||
+      !strcmp(owner, "javax.swing.text.DefaultHighlighter") ||
+      !strcmp(owner, "javax.swing.plaf.basic.BasicTextUI.BasicHighlighter")) {
+    return "$Highlighter";
+  }
+  if (!strcmp(owner, "javax.swing.text.Highlighter.HighlightPainter") ||
+      !strcmp(owner, "javax.swing.text.DefaultHighlighter.DefaultHighlightPainter")) {
+    return "$HighlightPaint";
+  }
+  if (!strcmp(owner, "javax.swing.text.Highlighter.Highlight")) {
+    return "$HighlightRange";
+  }
+  if (!strcmp(owner, "javax.swing.text.NavigationFilter")) {
+    return "$NavigationFilter";
+  }
+  if (!strcmp(owner, "javax.swing.text.DefaultFormatterFactory") ||
+      !strcmp(owner, "javax.swing.JFormattedTextField.AbstractFormatterFactory")) {
+    return "$FormatterFactory";
+  }
+  if (!strcmp(owner, "javax.swing.text.DefaultFormatter") ||
+      !strcmp(owner, "javax.swing.text.InternationalFormatter") ||
+      !strcmp(owner, "javax.swing.text.MaskFormatter") ||
+      !strcmp(owner, "javax.swing.JFormattedTextField.AbstractFormatter")) {
+    return "$FieldFormatter";
+  }
+
   if (!strcmp(owner, "javax.swing.colorchooser.DefaultColorSelectionModel") ||
       !strcmp(owner, "javax.swing.colorchooser.ColorSelectionModel")) {
     return "$ColorModel";
@@ -186,7 +257,12 @@ static int swing_type(const char *owner) {
                                      "javax.swing.SingleSelectionModel",
                                      "javax.swing.BoundedRangeModel",
                                      NULL};
-  static const char *classes[] = {"JColorChooser",
+  static const char *classes[] = {"Box",
+                                  "Box.Filler",
+                                  "JEditorPane",
+                                  "JTextPane",
+                                  "JFormattedTextField",
+                                  "JColorChooser",
                                   "JFileChooser",
                                   "JSpinner",
                                   "JInternalFrame",
@@ -334,6 +410,14 @@ static const char *swing_role(Java *j, const char *kind) {
 }
 
 static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
+  if (token_take(&look, "[") && token_take(&look, "]") && token_is(&look, "{")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->swing = 1;
+    array_initializer(j, owner);
+    return format(j, "%s[]", owner);
+  }
   if (token_take(&look, "<")) {
     if (!token_is(&look, ">") && !token_take(&look, "String") &&
         !token_take(&look, "Object")) {
@@ -376,7 +460,16 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
     return owner;
   }
   write_word(j, format(j, "new %s", storage));
-  if (!strcmp(storage, "$MetalTheme")) {
+  if (!strcmp(storage, "$BoxLayout")) {
+    argument_list(j, format(j, "'%s'", owner + 12));
+  } else if (!strcmp(storage, "$FieldFormatter")) {
+    argument_list(j, format(j, "'%s'", owner + 17));
+  } else if (!strcmp(storage, "$TextAction")) {
+    argument_list(j, strstr(owner, "InsertTabAction")       ? "'insert-tab'"
+                     : strstr(owner, "InsertBreakAction")   ? "'insert-break'"
+                     : strstr(owner, "InsertContentAction") ? "'insert-content'"
+                                                            : "'default-typed'");
+  } else if (!strcmp(storage, "$MetalTheme")) {
     argument_list(j, !strcmp(owner, "javax.swing.plaf.metal.OceanTheme") ? "true"
                                                                          : "false");
   } else if (!strcmp(storage, "$Box")) {
@@ -397,9 +490,16 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
              !strncmp(storage, "$Table", 6)) {
     arguments(j);
   } else {
-    if (!strcmp(owner, "javax.swing.JTextArea") ||
-        !strcmp(owner, "javax.swing.JTextField") ||
-        !strcmp(owner, "javax.swing.JPasswordField")) {
+    if (!strcmp(owner, "javax.swing.JEditorPane") ||
+        !strcmp(owner, "javax.swing.JTextPane")) {
+      enable_styles(j);
+      argument_list(j,
+                    format(j, "'%s',new $EditorKit(%s)", owner + 12,
+                           !strcmp(owner, "javax.swing.JTextPane") ? "true" : "false"));
+    } else if (!strcmp(owner, "javax.swing.JFormattedTextField") ||
+               !strcmp(owner, "javax.swing.JTextArea") ||
+               !strcmp(owner, "javax.swing.JTextField") ||
+               !strcmp(owner, "javax.swing.JPasswordField")) {
       j->swing_text = 1;
       argument_list(j, format(j, "'%s',new $PlainDoc()", owner + 12));
     } else if (!strcmp(owner, "javax.swing.JTree")) {
@@ -943,6 +1043,9 @@ static const char swing_support[] =
 #include "swing_spinner.h"
 #include "swing_plaf.h"
 #include "swing_choosers.h"
+#include "swing_editors.h"
+#include "swing_box_layout.h"
+#include "swing_formatters.h"
     "class $Swing { "
     "getNextValue():any{return "
     "this.model.getNextValue();}getPreviousValue():any{return "
@@ -950,6 +1053,7 @@ static const char swing_support[] =
 #include "swing_frame.h"
 #include "swing_chooser_methods.h"
 #include "swing_widget_text.h"
+#include "swing_editor_methods.h"
 #include "swing_widget_menu.h"
 #include "swing_options.h"
 #include "swing_scroll.h"
@@ -1110,7 +1214,11 @@ static const char swing_support[] =
     "Error('NullPointerException');this.direction=o;if(this.kind==='JMenu'&&this.popup!"
     "==null)this.popup.applyComponentOrientation(o);for(let "
     "i=0;i<this.children.length;i++)this.children[i].applyComponentOrientation(o);} "
-    "setLayout(m:any):void{if(this.kind==='JInternalFrame')this.getContentPane()."
+    "changeShape(a:any,b:any,c:any):void{this.setMinimumSize(a);this.setPreferredSize("
+    "b);this.setMaximumSize(c);if(this.parent!==null&&this.parent.manager instanceof "
+    "$BoxLayout)this.parent.manager.invalidateLayout(this.parent);} "
+    "setLayout(m:any):void{if(this.kind==='Box')throw new "
+    "Error('AWTError');if(this.kind==='JInternalFrame')this.getContentPane()."
     "setLayout(m);else this.manager=m;}getLayout():any{return this.manager;} "
     "doLayout():void{if(this.kind==='JTable')this.fitColumns();else "
     "if(this.manager!==null)this.manager.layoutContainer(this);}layout("
@@ -1196,7 +1304,8 @@ static const char swing_support[] =
     "d=this.getPreferredSize();if(this.Orientation===1)d.height=32767;else "
     "d.width=32767;return d;}if(this.hintMaximum!==null)return new "
     "$Box('Dimension',this.hintMaximum);if(this.manager!==null&&(this.manager.kind==='"
-    "BorderLayout'||this.manager.kind==='CardLayout'))return "
+    "BorderLayout'||this.manager.kind==='CardLayout'||this.manager instanceof "
+    "$BoxLayout))return "
     "this.manager.maximumLayoutSize(this);return new $Box('Dimension',32767,32767);} "
     "hintPreferred:any=null;isPreferredSizeSet(){return "
     "this.hintPreferred!==null;}setPreferredSize(d:any){this.hintPreferred=d;} "
@@ -1521,7 +1630,10 @@ static const char swing_support[] =
     "Rollover=false;this.RolloverEnabled=true;this.RootVisible=true;this.StringPainted="
     "false;this.Visible=k!=='JPopupMenu'; "
     "if(k==='JMenuBar'||k==='JPopupMenu')this.selection=new "
-    "$Swing('DefaultSingleSelectionModel');if(k==='JFileChooser'||k==='JColorChooser')"
+    "$Swing('DefaultSingleSelectionModel');if(k==='Box')this.manager=new "
+    "$BoxLayout('BoxLayout',this,a[0]);else "
+    "if(k==='Box.Filler')this.changeShape(a[0],a[1],a[2]);else "
+    "if(k==='JFileChooser'||k==='JColorChooser')"
     "this.initChooser(k,a);else if(k==='JSpinner'){if(a.length&&a[0]===null)"
     "throw new Error('NullPointerException');this.model=a.length?a[0]:new "
     "$SpinnerModel(false);}else if(k==='JScrollPane')this.initScroll(a);"
@@ -1554,7 +1666,11 @@ static const char swing_support[] =
     "3])throw new "
     "Error('IllegalArgumentException');this.v=a[0];this.extent=a[1];this.lo=a[2];this."
     "hi=a[3];}} "
-    "else if(k==='JTextField'||k==='JPasswordField'||k==='JTextArea')this.initText(a); "
+    "else if(k==='JEditorPane'||k==='JTextPane')this.initEditor(a);else "
+    "if(k==='JFormattedTextField')this.initFormatted(a);else "
+    "if(k==='JTextField'||k==='JPasswordField'||k==='JTextArea'){if(a.length>1&&a[1] "
+    "instanceof $TextAction){const "
+    "action=a.pop();this.initText(a);this.setAction(action);}else this.initText(a);} "
     "else "
     "if(k==='JTabbedPane'){this.model=new "
     "$Swing('DefaultSingleSelectionModel');if(a.length)this.TabPlacement=a[0];if(a."
@@ -1570,7 +1686,9 @@ static const char swing_support[] =
     "this.manager=new $Layout('FlowLayout');if(a.length&&typeof "
     "a[a.length-1]==='boolean')this.DoubleBuffered=a[a.length-1];} "
     "else if(k==='JPopupMenu'){this.text=a.length?a[0]:null;} "
-    "else{if(a.length)this.text=a[0];if(k==='JLabel'&&a.length>1)this."
+    "else if(a.length&&a[0] instanceof "
+    "$TextAction)this.setAction(a[0]);else{if(a.length)this.text=a[0];if(k==='JLabel'&&"
+    "a.length>1)this."
     "HorizontalAlignment=a[1];else "
     "if(k==='JMenuItem'&&a.length>1)this.Mnemonic=a[1];else "
     "if(k!=='JMenu'&&a.length>1)this.Selected=a[1];} "
@@ -1588,7 +1706,8 @@ static const char swing_support[] =
     "clearSelection();this.syncTabs();} "
     "getMinimum():number{return this.model.lo;}getMaximum():number{return "
     "this.model.hi;}getValue():any{return "
-    "this.kind==='JSpinner'?this.model.getValue():this.kind==='JOptionPane'?this."
+    "this.kind==='JFormattedTextField'?this.formattedValue:this.kind==='JSpinner'?this."
+    "model.getValue():this.kind==='JOptionPane'?this."
     "optionValue:this.model.v;}getExtent():number{"
     "return "
     "this.model.extent;}getValueIsAdjusting():boolean{return "
@@ -1602,7 +1721,8 @@ static const char swing_support[] =
     "m.lo=min;m.hi=max;m.v=v;m.extent=e;m.adjust=a;m.changed();} "
     "setValues(v:number,e:number,l:number,h:number):void{this.setRangeProperties(v,e,l,"
     "h,this.model.adjust);} "
-    "setValue(v:any):void{if(this.kind==='JSpinner'){this.model.setValue(v);return;}if("
+    "setValue(v:any):void{if(this.kind==='JFormattedTextField'){this.setFormatted(v);"
+    "return;}if(this.kind==='JSpinner'){this.model.setValue(v);return;}if("
     "this.kind==='JOptionPane'){const "
     "old=this.optionValue;this.optionValue=v;this.firePropertyChange('value',old,v);"
     "return;}const "
@@ -1634,7 +1754,7 @@ static const char swing_support[] =
     "target=this.kind==='JMenu'?this.getPopupMenu():this;if(p<0)throw new "
     "Error('IllegalArgumentException');target.attach(c,Math.min(p,target.children."
     "length));return c;}this.replaceRange(s,p,p);} "
-    "setActionCommand(c:string):void{this.command=c;}getActionCommand():any{return "
+    "setActionCommand(c:any):void{this.command=c;}getActionCommand():any{return "
     "this.command===null&&this.kind!=='DefaultButtonModel'?this.text:this.command;} "
     "getState():boolean{return "
     "this.Selected;}setState(s:boolean):void{this.setSelected(s);} "
@@ -1714,7 +1834,8 @@ static const char swing_support[] =
     "getFixedCellWidth():any{return "
     "this.FixedCellWidth;}setFixedCellWidth(v:any):void{this.FixedCellWidth=v;} "
     "getHideActionText():any{return "
-    "this.HideActionText;}setHideActionText(v:any):void{this.HideActionText=v;} "
+    "this.HideActionText;}setHideActionText(v:any):void{this.HideActionText=v;if(this."
+    "boundAction!==null)this.applyAction('Name');} "
     "getHorizontalAlignment():any{return "
     "this.HorizontalAlignment;}setHorizontalAlignment(v:any):void{this."
     "HorizontalAlignment=v;} "
