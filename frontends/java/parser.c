@@ -3075,9 +3075,8 @@ static void statement_body(Java *j) {
               xml_transform_type(owner) || scan_type(owner) ||
               text_format_type(owner) || net_type(owner) || management_type(owner) ||
               xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
-              xml_library_type(NULL, owner) ||
-              tree_type(owner) || bean_type(owner) || row_type(owner) ||
-              sql_error_type(owner))) ||
+              xml_library_type(NULL, owner) || tree_type(owner) || bean_type(owner) ||
+              row_type(owner) || sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
