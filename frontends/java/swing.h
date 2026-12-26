@@ -87,6 +87,9 @@ static const char *edit_type(const char *owner) {
 }
 
 static const char *swing_value_type(const char *owner) {
+  if (!strcmp(owner, "javax.swing.event.InternalFrameEvent")) {
+    return "$FrameEvent";
+  }
   if (!strcmp(owner, "java.awt.Cursor")) {
     return "$Cursor";
   }
@@ -149,7 +152,14 @@ static int swing_type(const char *owner) {
                                      "javax.swing.SingleSelectionModel",
                                      "javax.swing.BoundedRangeModel",
                                      NULL};
-  static const char *classes[] = {"JButton",
+  static const char *classes[] = {"JInternalFrame",
+                                  "JInternalFrame.JDesktopIcon",
+                                  "JRootPane",
+                                  "JDesktopPane",
+                                  "JLayeredPane",
+                                  "JScrollPane",
+                                  "JOptionPane",
+                                  "JButton",
                                   "JToggleButton",
                                   "JCheckBox",
                                   "JRadioButton",
@@ -846,7 +856,11 @@ static const char swing_support[] =
     "old=this.selected;this.selected=m;if(old!==null)old.applySelection(false);m."
     "applySelection(true);} "
     "} "
+#include "swing_widget_event.h"
     "class $Swing { "
+#include "swing_frame.h"
+#include "swing_options.h"
+#include "swing_scroll.h"
     "changeListeners:any[]=[];actionListeners:any[]=[];itemListeners:any[]=[];"
     "adjustmentListeners:any[]=[];observers:any[]=[];group:any=null; "
     "listen(a:any[],v:any){if(v!==null)a.unshift(v);} "
@@ -1002,7 +1016,8 @@ static const char swing_support[] =
     "applyComponentOrientation(o:any):void{if(o===null)throw new "
     "Error('NullPointerException');this.direction=o;for(let "
     "i=0;i<this.children.length;i++)this.children[i].applyComponentOrientation(o);} "
-    "setLayout(m:any):void{this.manager=m;}getLayout():any{return this.manager;} "
+    "setLayout(m:any):void{if(this.kind==='JInternalFrame')this.getContentPane()."
+    "setLayout(m);else this.manager=m;}getLayout():any{return this.manager;} "
     "doLayout():void{if(this.kind==='JTable')this.fitColumns();else "
     "if(this.manager!==null)this.manager.layoutContainer(this);}layout("
     "):void{this.doLayout();} "
@@ -1173,7 +1188,8 @@ static const char swing_support[] =
     "this&&i===this.children.length))throw new "
     "Error('IllegalArgumentException');this.attach(c,i);} "
     "add(first:any,second:any=null,index:number=-1):any{ "
-    "let child=first;let label:any=null; "
+    "if(this.kind==='JInternalFrame')return "
+    "this.getContentPane().add(first,second,index);let child=first;let label:any=null; "
     "if(typeof first==='string'){if(second===null)child=new "
     "$Swing('JMenuItem',first);else{child=second;label=first;}} "
     "else if(typeof second==='number')index=second;else if(typeof "
@@ -1181,9 +1197,14 @@ static const char swing_support[] =
     "if(this.kind==='JTabbedPane')this.insertTab(label===null?child.Name:label,null,"
     "child,null,index===-1?this.tabs.length:index); "
     "else if(this.kind==='JMenu')this.getPopupMenu().attach(child,index); "
-    "else{this.attach(child,index);if(this.manager!==null)this.manager."
+    "else "
+    "if(this.kind==='JLayeredPane'||this.kind==='JDesktopPane'){this.attach(child,-1);"
+    "this.setLayer(child,child.layer,index);}else{this.attach(child,index);if(this."
+    "manager!==null)this.manager."
     "addLayoutComponent(child,label);}return child;} "
-    "remove(c:any){if(this.kind==='JMenu'){this.getPopupMenu().remove(c);return;} "
+    "remove(c:any){if(this.kind==='JInternalFrame'&&c!==this.frameRoot){this."
+    "getContentPane().remove(c);return;}if(this.kind==='JMenu'){this.getPopupMenu()."
+    "remove(c);return;} "
     "if(this.kind==='JTabbedPane'){const at=typeof "
     "c==='number'?c:this.indexOfComponent(c);if(at>=0||typeof "
     "c==='number')this.removeTabAt(at);return;} "
@@ -1402,6 +1423,10 @@ static const char swing_support[] =
     "false;this.Opaque=true;this.Pressed=false;this.RequestFocusEnabled=true;this."
     "Rollover=false;this.RolloverEnabled=true;this.RootVisible=true;this.StringPainted="
     "false;this.Visible=k!=='JPopupMenu'; "
+    "if(k==='JScrollPane')this.initScroll(a);else "
+    "if(k==='JOptionPane')this.initOptions(a);else "
+    "if(k==='JInternalFrame'||k==='JRootPane'||k==='JDesktopPane'||k==='JLayeredPane'||"
+    "k==='JInternalFrame.JDesktopIcon')this.initFrame(k,a);else "
     "if(k==='JTree'){this.tree=a[0];this.tree.init(this,a);}else "
     "if(k==='JTable'){this.initTable(a);this.setTableHeader(new "
     "$TableHeader(this.cols));this.viewportHint=new $Box('Dimension',450,400);}else "
@@ -1451,7 +1476,8 @@ static const char swing_support[] =
     "if(k!=='JMenu'&&a.length>1)this.Selected=a[1];} "
     "if(this.model!==null&&this.model!==this&&this.model.observers)this.model."
     "observers.push(this);} "
-    "getUIClassID():string{return this.kind.substring(1)+'UI';} "
+    "getUIClassID():string{if(this.kind==='JInternalFrame.JDesktopIcon')return "
+    "'DesktopIconUI';return this.kind.substring(1)+'UI';} "
     "getModel():any{return "
     "this.model;}setModel(m:any):void{if(this.tree!==null){this.tree.model(m);return;}"
     "if(this.kind==='JTable'){this.bindTable(m);"
@@ -1460,7 +1486,9 @@ static const char swing_support[] =
     "this.kind==='JList')this."
     "clearSelection();this.syncTabs();} "
     "getMinimum():number{return this.model.lo;}getMaximum():number{return "
-    "this.model.hi;}getValue():number{return this.model.v;}getExtent():number{return "
+    "this.model.hi;}getValue():any{return "
+    "this.kind==='JOptionPane'?this.optionValue:this.model.v;}getExtent():number{"
+    "return "
     "this.model.extent;}getValueIsAdjusting():boolean{return "
     "this.kind==='JList'?this.selection.getValueIsAdjusting():this.model.adjust;} "
     "setValueIsAdjusting(b:boolean):void{if(this.kind==='JList')this.selection."
@@ -1472,7 +1500,9 @@ static const char swing_support[] =
     "m.lo=min;m.hi=max;m.v=v;m.extent=e;m.adjust=a;m.changed();} "
     "setValues(v:number,e:number,l:number,h:number):void{this.setRangeProperties(v,e,l,"
     "h,this.model.adjust);} "
-    "setValue(v:number):void{const "
+    "setValue(v:any):void{if(this.kind==='JOptionPane'){const "
+    "old=this.optionValue;this.optionValue=v;this.firePropertyChange('value',old,v);"
+    "return;}const "
     "m=this.model;this.setRangeProperties(Math.max(m.lo,Math.min(v,m.hi-m.extent)),m."
     "extent,m.lo,m.hi,m.adjust);} "
     "setExtent(e:number):void{const "
@@ -1480,7 +1510,8 @@ static const char swing_support[] =
     "setMinimum(l:number):void{const "
     "m=this.model;this.setRangeProperties(Math.max(l,m.v),m.extent,l,Math.max(l,m.hi),"
     "m.adjust);} "
-    "setMaximum(h:number):void{const "
+    "setMaximum(h:any):void{if(this.kind==='JInternalFrame'){this.maximizeFrame(h);"
+    "return;}const "
     "m=this.model;const "
     "lo=Math.min(h,m.lo),e=Math.min(h-lo,m.extent);this.setRangeProperties(Math.min(m."
     "v,h-e),e,lo,h,m.adjust);} "
@@ -1526,7 +1557,9 @@ static const char swing_support[] =
     "selection.clearSelection();this."
     "SelectedIndex=-1;}isSelected():boolean{return "
     "this.kind==='DefaultSingleSelectionModel'?this.SelectedIndex!==-1:this.Selected;} "
-    "setSelected(v:boolean):void{if(this.group!==null){this.group.setSelected(this,v);"
+    "setSelected(v:any):void{if(this.kind==='JInternalFrame'&&v&&this."
+    "getTopLevelAncestor()===null)return;if(this.group!==null){this.group.setSelected("
+    "this,v);"
     "return;}this.applySelection(v);} "
     "setEnabled(v:boolean):void{const "
     "old=this.Enabled;this.Enabled=v;this.firePropertyChange('enabled',old,v);if(!v){"
@@ -1729,7 +1762,8 @@ static const char swing_support[] =
     "isFocusCycleRoot(...a:any[]):any{if(a.length)return "
     "(this.FocusCycleRoot&&a[0]===this)||this.getFocusCycleRootAncestor()===a[0];"
     "return "
-    "this.FocusCycleRoot;}setFocusCycleRoot(v:any):void{this.FocusCycleRoot=v;} "
+    "this.FocusCycleRoot;}setFocusCycleRoot(v:any):void{if(this.kind!=='JInternalFrame'"
+    ")this.FocusCycleRoot=v;} "
     "isFocusPainted():any{return "
     "this.FocusPainted;}setFocusPainted(v:any):void{this.FocusPainted=v;} "
     "isFocusTraversalPolicyProvider():any{return "

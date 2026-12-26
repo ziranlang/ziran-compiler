@@ -1,0 +1,8 @@
+"class $FrameEvent{source:any;id:number;constructor(s:any,i:number){if(s===null)throw "
+"new Error('IllegalArgumentException');this.source=s;this.id=i;}getID():number{return "
+"this.id;}getSource():any{return this.source;}getInternalFrame():any{return "
+"this.source;}paramString():string{const "
+"a=['INTERNAL_FRAME_OPENED','INTERNAL_FRAME_CLOSING','INTERNAL_FRAME_CLOSED','INTERNAL_"
+"FRAME_ICONIFIED','INTERNAL_FRAME_DEICONIFIED','INTERNAL_FRAME_ACTIVATED','INTERNAL_"
+"FRAME_DEACTIVATED'];return this.id>=25549&&this.id<=25555?a[this.id-25549]:'unknown "
+"type';}} "
