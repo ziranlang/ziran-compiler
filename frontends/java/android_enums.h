@@ -260,4 +260,8 @@ static const char *const android_enums[] = {
     "CENTER,CENTER_CROP,CENTER_INSIDE,FIT_CENTER,FIT_END,FIT_START,FIT_XY,MATRIX",
     "android.widget.TextView.BufferType\000"
     "EDITABLE,NORMAL,SPANNABLE",
+    "javax.net.ssl.SSLEngineResult.HandshakeStatus\000"
+    "FINISHED,NEED_TASK,NEED_UNWRAP,NEED_WRAP,NOT_HANDSHAKING",
+    "javax.net.ssl.SSLEngineResult.Status\000"
+    "BUFFER_OVERFLOW,BUFFER_UNDERFLOW,CLOSED,OK",
 };
