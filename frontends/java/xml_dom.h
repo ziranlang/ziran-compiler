@@ -14,7 +14,21 @@ static const char *xml_dom_type(const char *owner) {
   }
   if (!strncmp(owner, "org.w3c.dom.", 12)) {
     const char *name = owner + 12;
-    if (!strcmp(name, "traversal.DocumentTraversal") ||
+    if (!strcmp(name, "events.Event") || !strcmp(name, "events.MutationEvent")) {
+      return "$DomEvent";
+    }
+    if (!strcmp(name, "ls.DOMImplementationLS")) {
+      return "$DomImpl";
+    }
+    if (!strcmp(name, "ls.LSInput")) {
+      return "$DomLSInput";
+    }
+    if (!strcmp(name, "ls.LSOutput")) {
+      return "$DomLSOutput";
+    }
+    if (!strcmp(name, "events.EventTarget") || !strcmp(name, "events.DocumentEvent") ||
+        !strcmp(name, "ElementTraversal") ||
+        !strcmp(name, "traversal.DocumentTraversal") ||
         !strcmp(name, "ranges.DocumentRange")) {
       return "$DomNode";
     }
@@ -64,49 +78,110 @@ static const char *xml_dom_type(const char *owner) {
 
 static const char *operation(Java *j, int minimum);
 
-/* The JDK exposes traversal and range creation through secondary interfaces on
- * Document. Probe the entire cast before consuming any source tokens. */
+/* Some DOM capabilities are secondary interfaces. Probe the entire cast before
+ * consuming source tokens, then check the actual DOM object at runtime. */
 static const char *xml_dom_cast(Java *j) {
   Lexer look = j->l;
   if (!token_take(&look, "(") || look.token.kind != TOK_NAME ||
       lookup(j->locals, look.token.text)) {
     return NULL;
   }
-  const char *owner = NULL;
+  static const char *const targets[] = {
+      "org.w3c.dom.traversal.DocumentTraversal", "org.w3c.dom.ranges.DocumentRange",
+      "org.w3c.dom.events.DocumentEvent",        "org.w3c.dom.events.EventTarget",
+      "org.w3c.dom.events.MutationEvent",        "org.w3c.dom.ElementTraversal",
+      "org.w3c.dom.ls.DOMImplementationLS",      NULL};
   Name *import = lookup(j->declared_types, look.token.text);
-  if (import && import->type) {
-    owner = import->type;
-    lex_next(&look);
-  } else if (token_take(&look, "org") && token_take(&look, ".") &&
-             token_take(&look, "w3c") && token_take(&look, ".") &&
-             token_take(&look, "dom") && token_take(&look, ".")) {
-    if (token_take(&look, "traversal") && token_take(&look, ".") &&
-        token_take(&look, "DocumentTraversal")) {
-      owner = "org.w3c.dom.traversal.DocumentTraversal";
-    } else if (token_take(&look, "ranges") && token_take(&look, ".") &&
-               token_take(&look, "DocumentRange")) {
-      owner = "org.w3c.dom.ranges.DocumentRange";
+  const char *owner = import && import->type ? import->type : look.token.text;
+  lex_next(&look);
+  if (!import && !strcmp(owner, "org")) {
+    while (token_take(&look, ".")) {
+      if (look.token.kind != TOK_NAME) {
+        return NULL;
+      }
+      owner = format(j, "%s.%s", owner, look.token.text);
+      lex_next(&look);
     }
   }
-  if (!owner ||
-      (strcmp(owner, "org.w3c.dom.traversal.DocumentTraversal") &&
-       strcmp(owner, "org.w3c.dom.ranges.DocumentRange")) ||
-      !token_take(&look, ")")) {
+  if (!token_take(&look, ")")) {
     return NULL;
   }
-  while (j->l.token.start < look.token.start) {
-    next(j);
+  for (int i = 0; targets[i]; i++) {
+    if (strcmp(owner, targets[i])) {
+      continue;
+    }
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->xml_dom = 1;
+    write_word(j, "$domCast(");
+    operation(j, 14);
+    write_word(j, format(j, ",'%s')", strrchr(owner, '.') + 1));
+    return targets[i];
   }
-  j->xml_dom = 1;
-  write_word(j, "$domDocument(");
-  operation(j, 14);
-  write_word(j, ")");
-  return owner;
+  return NULL;
 }
 
 static const char xml_dom_support[] =
-    "function $domDocument(v:any):any{if(v!==null&&(!(v instanceof "
-    "$DomNode)||v.kind!==9))throw new Error('ClassCastException');return v;} "
+    "class $DomEvent { "
+    "mutation:boolean;type:any=null;bubbles:boolean=false;cancelable:boolean=false;"
+    "timestamp:number=Date.now();phase:number=0;target:any=null;current:any=null;"
+    "stopped:boolean=false;prevented:boolean=false; "
+    "related:any=null;previous:any=null;value:any=null;attribute:any=null;change:"
+    "number=0; "
+    "constructor(m:boolean){this.mutation=m;} "
+    "initEvent(type:string,b:boolean,c:boolean){this.type=type;this.bubbles=b;this."
+    "cancelable=c;} "
+    "getType():any{return this.type;}getBubbles():boolean{return "
+    "this.bubbles;}getCancelable():boolean{return this.cancelable;} "
+    "getTimeStamp():number{return this.timestamp;}getTarget():any{return "
+    "this.target;}getCurrentTarget():any{return "
+    "this.current;}getEventPhase():number{return this.phase;} "
+    "stopPropagation(){this.stopped=true;}preventDefault(){this.prevented=true;} "
+    "initMutationEvent(t:string,b:boolean,c:boolean,n:any,old:any,v:any,a:any,k:number)"
+    "{this.initEvent(t,b,c);this.related=n;this.previous=old;this.value=v;this."
+    "attribute=a;this.change=k;} "
+    "getRelatedNode():any{return this.related;}getPrevValue():any{return "
+    "this.previous;}getNewValue():any{return this.value;}getAttrName():any{return "
+    "this.attribute;}getAttrChange():number{return this.change;} "
+    "} "
+    "function $domCast(v:any,t:string):any{ "
+    "if(v===null)return v; "
+    "if(t==='DOMImplementationLS'&&v instanceof $DomImpl)return v; "
+    "if(t==='MutationEvent'&&v instanceof $DomEvent&&v.mutation)return v; "
+    "if(v instanceof "
+    "$DomNode){if(t==='EventTarget'||t==='ElementTraversal'&&v.kind===1)return "
+    "v;if(v.kind===9&&(t==='DocumentEvent'||t==='DocumentTraversal'||t==='"
+    "DocumentRange'))return v;} "
+    "throw new Error('ClassCastException');} "
+    "class $DomLSOutput { "
+    "SystemId:any=null;getSystemId():any{return "
+    "this.SystemId;}setSystemId(x:any){this.SystemId=x;} "
+    "Encoding:any=null;getEncoding():any{return "
+    "this.Encoding;}setEncoding(x:any){this.Encoding=x;} "
+    "ByteStream:any=null;getByteStream():any{return "
+    "this.ByteStream;}setByteStream(x:any){this.ByteStream=x;} "
+    "CharacterStream:any=null;getCharacterStream():any{return "
+    "this.CharacterStream;}setCharacterStream(x:any){this.CharacterStream=x;} "
+    "} "
+    "class $DomLSInput { "
+    "SystemId:any=null;getSystemId():any{return "
+    "this.SystemId;}setSystemId(x:any){this.SystemId=x;} "
+    "Encoding:any=null;getEncoding():any{return "
+    "this.Encoding;}setEncoding(x:any){this.Encoding=x;} "
+    "ByteStream:any=null;getByteStream():any{return "
+    "this.ByteStream;}setByteStream(x:any){this.ByteStream=x;} "
+    "CharacterStream:any=null;getCharacterStream():any{return "
+    "this.CharacterStream;}setCharacterStream(x:any){this.CharacterStream=x;} "
+    "BaseURI:any=null;getBaseURI():any{return "
+    "this.BaseURI;}setBaseURI(x:any){this.BaseURI=x;} "
+    "CertifiedText:any=false;getCertifiedText():any{return "
+    "this.CertifiedText;}setCertifiedText(x:any){this.CertifiedText=x;} "
+    "PublicId:any=null;getPublicId():any{return "
+    "this.PublicId;}setPublicId(x:any){this.PublicId=x;} "
+    "StringData:any=null;getStringData():any{return "
+    "this.StringData;}setStringData(x:any){this.StringData=x;} "
+    "} "
     "class $DomFactory { "
     "static newInstance():any{return new $DomFactory();} "
     "static newDefaultInstance():any{return new $DomFactory();} "
@@ -142,8 +217,11 @@ static const char xml_dom_support[] =
     "getDOMImplementation():any{return $domImpl;} "
     "} "
     "class $DomImpl { "
+    "createLSInput():any{return new $DomLSInput();}createLSOutput():any{return new "
+    "$DomLSOutput();} "
     "hasFeature(f:string,v:any):boolean{let "
-    "k=f.toLowerCase();if(k.charAt(0)==='+')k=k.substring(1);if(k==='core'||k==='xml')"
+    "k=f.toLowerCase();if(k.charAt(0)==='+')k=k.substring(1);if(k==='ls')return "
+    "!v||v==='3.0';if(k==='core'||k==='xml')"
     "return "
     "!v||v==='1.0'||v==='2.0'||v==='3.0';if(k==='events'||k==='mutationevents'||k==='"
     "traversal'||k==='range')return !v||v==='2.0';return false;} "
@@ -384,6 +462,38 @@ static const char xml_dom_support[] =
     "insertNode(n);n.appendChild(f);this.selectNode(n);} "
     "} "
     "class $DomNode { "
+    "listeners:any[]=[]; "
+    "createEvent(t:string):any{if(t==='Event'||t.toLowerCase()==='events')return new "
+    "$DomEvent(false);if(t==='MutationEvent'||t.toLowerCase()==='mutationevents')"
+    "return new $DomEvent(true);throw new Error('NOT_SUPPORTED_ERR');} "
+    "addEventListener(t:string,fn:any,capture:boolean){if(!t||fn===null)return;this."
+    "removeEventListener(t,fn,capture);this.listeners.push([t,fn,capture]);} "
+    "removeEventListener(t:string,fn:any,capture:boolean){for(let "
+    "i=0;i<this.listeners.length;i++){let "
+    "x=this.listeners[i];if(x[0]===t&&x[1]===fn&&x[2]===capture){this.listeners.splice("
+    "i,1);return;}}} "
+    "deliver(e:any,phase:number){e.phase=phase;e.current=this;let "
+    "a=this.listeners.slice();for(let i=0;i<a.length;i++){let "
+    "x=a[i];if(x[0]===e.type&&x[2]===(phase===1)&&this.listeners.indexOf(x)>=0)x[1]."
+    "handleEvent(e);}} "
+    "dispatchEvent(e:any):boolean{if(!e.type)throw new "
+    "Error('UNSPECIFIED_EVENT_TYPE_ERR');let path:any[]=[];let active=false; "
+    "for(let n:any=this;n!==null;n=n.parent){if(n!==this)path.push(n);for(let "
+    "i=0;i<n.listeners.length;i++)if(n.listeners[i][0]===e.type)active=true;} "
+    "if(!active)return e.prevented;e.target=this;e.stopped=false;e.prevented=false; "
+    "for(let i=path.length-1;i>=0&&!e.stopped;i--)path[i].deliver(e,1); "
+    "if(!e.stopped)this.deliver(e,2);if(e.bubbles)for(let "
+    "j=0;j<path.length&&!e.stopped;j++)path[j].deliver(e,3);return e.prevented;} "
+    "getChildElementCount():number{let n=0;for(let "
+    "i=0;i<this.kids.length;i++)if(this.kids[i].kind===1)n++;return n;} "
+    "element(n:any,forward:boolean):any{while(n!==null&&n.kind!==1)n=forward?n."
+    "getNextSibling():n.getPreviousSibling();return n;} "
+    "getFirstElementChild():any{return "
+    "this.element(this.getFirstChild(),true);}getLastElementChild():any{return "
+    "this.element(this.getLastChild(),false);} "
+    "getNextElementSibling():any{return "
+    "this.element(this.getNextSibling(),true);}getPreviousElementSibling():any{return "
+    "this.element(this.getPreviousSibling(),false);} "
     "ranges:any[]=[];createRange():any{return new $DomRange(this);} "
     "change(i:number,removed:number,added:number,x:any=null,split:any=null){let "
     "d=this.kind===9?this:this.doc;if(d===null)return;for(let "

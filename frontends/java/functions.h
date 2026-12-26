@@ -70,6 +70,8 @@ static const JavaFn *function_type(const char *type) {
     return NULL;
   }
   static const JavaFn listeners[] = {
+      {"org.w3c.dom.events.EventListener", "handleEvent", "void", "any", NULL},
+      {"org.w3c.dom.traversal.NodeFilter", "acceptNode", "short", "any", NULL},
       {"javax.swing.event.TableModelListener", "tableChanged", "void", "any", NULL},
       {"javax.swing.event.TreeSelectionListener", "valueChanged", "void", "any", NULL},
       {"java.util.logging.Filter", "isLoggable", "boolean", "any", NULL},
@@ -149,6 +151,8 @@ static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {
 
 static const char function_support[] =
     "class $JavaFn{ undoableEditHappened(e:any){this.call(e);} "
+    "handleEvent(e:any):void{this.call(e);}acceptNode(n:any):number{return "
+    "this.call(n);} "
     "propertyChange(e:any){this.call(e);}hierarchyChanged(e:any){this.call(e);}"
     "mouseWheelMoved(e:any){this.call(e);} "
     "tableChanged(e:any):void{this.call(e);} "
