@@ -457,6 +457,7 @@ static void property_write(Function *f, uint32_t object, uint32_t key, uint32_t 
 }
 
 static void note_member(Function *, Node *);
+static void demand_prototype(Function *, int);
 static void note_prototype_call(Function *, Node *);
 static void note_prototype_read(Function *, Node *);
 static void note_conversion(Function *, Node *);
@@ -1036,6 +1037,11 @@ static void note_member(Function *f, Node *member) {
   if (prototype >= 0) {
     demand_methods(f, prototype, name);
     if (prototype == SOURCE_TEXT_METHOD) {
+      /* A generic string method can escape onto an unrelated object. The
+       * eventual call need not mention either String or its prototype. */
+      if (strcmp(name, "toString") && strcmp(name, "valueOf")) {
+        demand_prototype(f, PROTOTYPE_OBJECT);
+      }
       note_pattern(f, name, NULL);
     }
     return;
@@ -5176,6 +5182,17 @@ static uint32_t expression_value(Function *f, Node *n) {
     }
     size_t length = strlen(op);
     int assignment = parse_assignment_operator(op);
+    /* Array length assignments convert the value even for a plain store. */
+    if (assignment && (n->a->kind == N_GET || n->a->kind == N_INDEX)) {
+      const char *key = member_name(n->a);
+      if (key && !strcmp(key, "length")) {
+        Node *base = n->a->a;
+        int kind = frontend_kind(frontend_infer(f->frontend, base->scope, base));
+        if (kind == ZX_ARRAY || kind >= TYPE_ANY) {
+          note_conversion(f, n->b);
+        }
+      }
+    }
     if (assignment && (n->a->kind == N_ARRAY || n->a->kind == N_OBJECT)) {
       uint32_t value = expression(f, n->b);
       bind_pattern(f, n->a, value,
