@@ -19,7 +19,7 @@ static const char *chronology_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->calendar = 1;
+    j->calendar |= 1;
     if (i < 3) {
       write_word(j, objects[i]);
     } else {

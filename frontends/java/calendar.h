@@ -1,11 +1,17 @@
 #include "chronology.h"
+#include "util_time.h"
 
 /* java.time immutable components. Keep seconds and nanos separate to preserve
  * nanosecond differences across day and offset boundaries. */
 static const char *calendar_call(Java *j) {
   if (j->l.token.kind != TOK_NAME ||
-      (!token_is(&j->l, "java") && !lookup(j->declared_types, j->l.token.text))) {
+      (!token_is(&j->l, "java") && !token_is(&j->l, "new") &&
+       !lookup(j->declared_types, j->l.token.text))) {
     return NULL;
+  }
+  const char *util = util_time_call(j);
+  if (util || token_is(&j->l, "new")) {
+    return util;
   }
   const char *chrono = chronology_call(j);
   if (chrono) {
@@ -22,7 +28,8 @@ static const char *calendar_call(Java *j) {
       while (j->l.token.start < look.token.start) {
         next(j);
       }
-      j->amounts = j->calendar = 1;
+      j->amounts = 1;
+      j->calendar |= 1;
       write_word(j, period ? "$zeroPeriod" : "$zeroDuration");
       return owner;
     }
@@ -43,7 +50,8 @@ static const char *calendar_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->amounts = j->calendar = 1;
+    j->amounts = 1;
+    j->calendar |= 1;
     write_word(j, period ? "$period" : "$duration");
     argument_list(j, format(j, "'%s'", name));
     return owner;
@@ -62,7 +70,7 @@ static const char *calendar_call(Java *j) {
       while (j->l.token.start < look.token.start) {
         next(j);
       }
-      j->calendar = 1;
+      j->calendar |= 1;
       write_word(j, format(j, "$calendarLimit('%s','%s')", types[i], name));
       return owner;
     }
@@ -71,7 +79,7 @@ static const char *calendar_call(Java *j) {
       while (j->l.token.start < look.token.start) {
         next(j);
       }
-      j->calendar = 1;
+      j->calendar |= 1;
       write_word(j, format(j, "$date%s", name));
       return owner;
     }
@@ -82,7 +90,7 @@ static const char *calendar_call(Java *j) {
       while (j->l.token.start < look.token.start) {
         next(j);
       }
-      j->calendar = 1;
+      j->calendar |= 1;
       write_word(j, "$isLeap");
       arguments(j);
       return "boolean";
@@ -100,7 +108,7 @@ static const char *calendar_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->calendar = 1;
+    j->calendar |= 1;
     write_word(j, "$calendar");
     argument_list(j, format(j, "'%s','%s'", types[i], name));
     return owner;
@@ -570,6 +578,7 @@ static inline const char *calendar_source(Java *j) {
       j,
       "function $months():any[]{return %s();} function $weekdays():any[]{return %s();} "
       "function $chronoUnit(n:string):any{return %s(n);} "
-      "function $eraValues(s:number):any[]{return s===0?%s():s<0?%s():%s();} %s %s",
-      months, days, units, iso, roc, thai, chronology_support, calendar_support);
+      "function $eraValues(s:number):any[]{return s===0?%s():s<0?%s():%s();} %s %s %s",
+      months, days, units, iso, roc, thai, chronology_support, calendar_support,
+      (j->calendar & 2) ? util_time_support : "");
 }
