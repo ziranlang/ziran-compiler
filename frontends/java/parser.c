@@ -55,7 +55,7 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
-  int arrays, buffers, sequences, maps, vectors, geometry, calendar, swing,
+  int arrays, buffers, sequences, maps, vectors, geometry, calendar, swing, atomics,
       class_objects, redirect, throwables, exception_types, services, finalization,
       in_main, weak_refs;
   JavaModule *module, *modules;
@@ -1038,6 +1038,7 @@ static const char *type_test(Java *j, const char *name) {
 #include "geometry.h"
 #include "calendar.h"
 #include "swing.h"
+#include "atomics.h"
 #include "finalization.h"
 
 static void class_declaration(Java *j, Name *nested, int local, const char *anonymous,
@@ -1055,6 +1056,9 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    sdk_type = atomic_constructor(j);
+  }
   if (!sdk_type) {
     sdk_type = swing_constructor(j);
   }
@@ -3116,6 +3120,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   package_imports(&j);
   emit_descriptors(&j);
+  if (j.atomics) {
+    wrap(&j, 0, atomic_support, "");
+  }
   if (j.swing) {
     wrap(&j, 0, swing_support, "");
   }
