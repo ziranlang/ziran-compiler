@@ -568,6 +568,96 @@ static const int errno_values[] = {
 /* Use the same ordered __all__ for lexical bindings, import execution and
  * module introspection. A module may also expose names outside __all__. */
 static const char *const *library_exports(const char *module) {
+  /* stat reexports the accelerator after defining the additional file flags. */
+  static const char *const stat_names[] = {"FILE_ATTRIBUTE_ARCHIVE",
+                                           "FILE_ATTRIBUTE_COMPRESSED",
+                                           "FILE_ATTRIBUTE_DEVICE",
+                                           "FILE_ATTRIBUTE_DIRECTORY",
+                                           "FILE_ATTRIBUTE_ENCRYPTED",
+                                           "FILE_ATTRIBUTE_HIDDEN",
+                                           "FILE_ATTRIBUTE_INTEGRITY_STREAM",
+                                           "FILE_ATTRIBUTE_NORMAL",
+                                           "FILE_ATTRIBUTE_NOT_CONTENT_INDEXED",
+                                           "FILE_ATTRIBUTE_NO_SCRUB_DATA",
+                                           "FILE_ATTRIBUTE_OFFLINE",
+                                           "FILE_ATTRIBUTE_READONLY",
+                                           "FILE_ATTRIBUTE_REPARSE_POINT",
+                                           "FILE_ATTRIBUTE_SPARSE_FILE",
+                                           "FILE_ATTRIBUTE_SYSTEM",
+                                           "FILE_ATTRIBUTE_TEMPORARY",
+                                           "FILE_ATTRIBUTE_VIRTUAL",
+                                           "SF_RESTRICTED",
+                                           "SF_APPEND",
+                                           "SF_ARCHIVED",
+                                           "SF_DATALESS",
+                                           "SF_FIRMLINK",
+                                           "SF_IMMUTABLE",
+                                           "SF_NOUNLINK",
+                                           "SF_SETTABLE",
+                                           "SF_SNAPSHOT",
+                                           "ST_ATIME",
+                                           "ST_CTIME",
+                                           "ST_DEV",
+                                           "ST_GID",
+                                           "ST_INO",
+                                           "ST_MODE",
+                                           "ST_MTIME",
+                                           "ST_NLINK",
+                                           "ST_SIZE",
+                                           "ST_UID",
+                                           "S_ENFMT",
+                                           "S_IEXEC",
+                                           "S_IFBLK",
+                                           "S_IFCHR",
+                                           "S_IFDIR",
+                                           "S_IFDOOR",
+                                           "S_IFIFO",
+                                           "S_IFLNK",
+                                           "S_IFMT",
+                                           "S_IFPORT",
+                                           "S_IFREG",
+                                           "S_IFSOCK",
+                                           "S_IFWHT",
+                                           "S_IMODE",
+                                           "S_IREAD",
+                                           "S_IRGRP",
+                                           "S_IROTH",
+                                           "S_IRUSR",
+                                           "S_IRWXG",
+                                           "S_IRWXO",
+                                           "S_IRWXU",
+                                           "S_ISBLK",
+                                           "S_ISCHR",
+                                           "S_ISDIR",
+                                           "S_ISDOOR",
+                                           "S_ISFIFO",
+                                           "S_ISGID",
+                                           "S_ISLNK",
+                                           "S_ISPORT",
+                                           "S_ISREG",
+                                           "S_ISSOCK",
+                                           "S_ISUID",
+                                           "S_ISVTX",
+                                           "S_ISWHT",
+                                           "S_IWGRP",
+                                           "S_IWOTH",
+                                           "S_IWRITE",
+                                           "S_IWUSR",
+                                           "S_IXGRP",
+                                           "S_IXOTH",
+                                           "S_IXUSR",
+                                           "UF_APPEND",
+                                           "UF_COMPRESSED",
+                                           "UF_DATAVAULT",
+                                           "UF_HIDDEN",
+                                           "UF_IMMUTABLE",
+                                           "UF_NODUMP",
+                                           "UF_NOUNLINK",
+                                           "UF_OPAQUE",
+                                           "UF_SETTABLE",
+                                           "UF_TRACKED",
+                                           "filemode",
+                                           NULL};
   static const char *const mimetypes_names[] = {
       "knownfiles",      "inited",          "MimeTypes",
       "guess_type",      "guess_file_type", "guess_all_extensions",
@@ -1184,6 +1274,17 @@ static const char *const *library_exports(const char *module) {
   }
   if (!strcmp(module, "_opcode")) {
     return opcode_core_names;
+  }
+  if (!strcmp(module, "stat")) {
+    return stat_names;
+  }
+  if (!strcmp(module, "_stat")) {
+    const char *const *names = stat_names;
+    while (!strncmp(*names, "FILE_ATTRIBUTE_", 15) ||
+           !strcmp(*names, "SF_RESTRICTED")) {
+      names++;
+    }
+    return names;
   }
   if (!strcmp(module, "abc")) {
     return abc_names;
@@ -4322,7 +4423,8 @@ static void module_metadata(Python *p, const char *module, const char *const *na
     }
     return;
   }
-  if (!strcmp(module, "_elementtree") || !strcmp(module, "pyexpat") ||
+  if (!strcmp(module, "stat") || !strcmp(module, "_stat") ||
+      !strcmp(module, "_elementtree") || !strcmp(module, "pyexpat") ||
       !strcmp(module, "_md5") || !strcmp(module, "_sha1") || !strcmp(module, "_sha2") ||
       !strcmp(module, "_hashlib") || !strcmp(module, "_sha3") ||
       !strcmp(module, "_blake2") || !strcmp(module, "hmac") ||
@@ -4389,6 +4491,16 @@ static void link_library(Python *p, const char *module, const char *file,
   b->next = p->libraries;
   p->libraries = b;
   emit(p->imports, "import * as $c_%s from '%s/modules/%s';\n", module, root, file);
+  if (!strcmp(module, "_stat")) {
+    /* The shared entry includes stat.py constants absent from the accelerator. */
+    emit(p->imports, "const $lib_%s={", module);
+    for (size_t i = 0; names[i]; i++) {
+      emit(p->imports, "%s:$c_%s.%s,", names[i], module, names[i]);
+    }
+    emit(p->imports, "};\n");
+    module_metadata(p->imports, module, names);
+    return;
+  }
   const char *adapter = library_adapter(file);
   emit(p->imports, "const $lib_%s={...%s($c_%s)", module, adapter ? adapter : "",
        module);
