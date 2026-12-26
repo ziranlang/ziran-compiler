@@ -3,6 +3,10 @@
 #ifndef ZIRAN_C99_MATH_H
 #define ZIRAN_C99_MATH_H
 #include <float.h>
+#include <errno.h>
+#define MATH_ERRNO 1
+#define MATH_ERREXCEPT 2
+#define math_errhandling MATH_ERRNO
 #include <fenv.h>
 #include <limits.h>
 
@@ -23,22 +27,22 @@
 double fabs(double);
 double floor(double);
 double ceil(double);
-double fmod(double, double);
-double sin(double);
-double cos(double);
-double tan(double);
-double asin(double);
-double acos(double);
+double __c_math_fmod(double, double);
+double __c_math_sin(double);
+double __c_math_cos(double);
+double __c_math_tan(double);
+double __c_math_asin(double);
+double __c_math_acos(double);
 double atan(double);
 double atan2(double, double);
-double pow(double, double);
-double exp(double);
-double log(double);
-double log2(double);
-double log10(double);
-double sqrt(double);
+double __c_math_pow(double, double);
+double __c_math_exp(double);
+double __c_math_log(double);
+double __c_math_log2(double);
+double __c_math_log10(double);
+double __c_math_sqrt(double);
 double cbrt(double);
-double hypot(double, double);
+double __c_math_hypot(double, double);
 
 /* Explicit rounding functions honor the portable environment. */
 static inline double rint(double value) {
@@ -54,20 +58,21 @@ static inline double rint(double value) {
   }
   double lower = floor(value);
   double fraction = value - lower;
-  double nearest = fraction > 0.5 || (fraction == 0.5 && fmod(lower, 2.0) != 0.0)
-                       ? lower + 1.0
-                       : lower;
+  double nearest =
+      fraction > 0.5 || (fraction == 0.5 && __c_math_fmod(lower, 2.0) != 0.0)
+          ? lower + 1.0
+          : lower;
   return nearest == 0.0 && value < 0.0 ? -0.0 : nearest;
 }
 
-double acosh(double);
+double __c_math_acosh(double);
 double asinh(double);
-double atanh(double);
-double sinh(double);
-double cosh(double);
+double __c_math_atanh(double);
+double __c_math_sinh(double);
+double __c_math_cosh(double);
 double tanh(double);
-double log1p(double);
-double expm1(double);
+double __c_math_log1p(double);
+double __c_math_expm1(double);
 double trunc(double);
 typedef float float_t;
 typedef double double_t;
@@ -94,6 +99,95 @@ static inline int isinf(double x) {
 
 static inline int isfinite(double x) {
   return fabs(x) <= DBL_MAX;
+}
+
+/* Report a domain error for a newly produced NaN, and a range error
+ * for poles and finite arguments that overflow. Preserve incoming NaNs. */
+static inline double __c_math_result(double x, double y, double result) {
+  if (!isnan(x) && !isnan(y)) {
+    if (isnan(result)) {
+      errno = EDOM;
+    } else if (isinf(result) && isfinite(x) && isfinite(y)) {
+      errno = ERANGE;
+    }
+  }
+  return result;
+}
+
+static inline double sin(double x) {
+  return __c_math_result(x, 0, __c_math_sin(x));
+}
+
+static inline double cos(double x) {
+  return __c_math_result(x, 0, __c_math_cos(x));
+}
+
+static inline double tan(double x) {
+  return __c_math_result(x, 0, __c_math_tan(x));
+}
+
+static inline double asin(double x) {
+  return __c_math_result(x, 0, __c_math_asin(x));
+}
+
+static inline double acos(double x) {
+  return __c_math_result(x, 0, __c_math_acos(x));
+}
+
+static inline double exp(double x) {
+  return __c_math_result(x, 0, __c_math_exp(x));
+}
+
+static inline double log(double x) {
+  return __c_math_result(x, 0, __c_math_log(x));
+}
+
+static inline double log2(double x) {
+  return __c_math_result(x, 0, __c_math_log2(x));
+}
+
+static inline double log10(double x) {
+  return __c_math_result(x, 0, __c_math_log10(x));
+}
+
+static inline double sqrt(double x) {
+  return __c_math_result(x, 0, __c_math_sqrt(x));
+}
+
+static inline double acosh(double x) {
+  return __c_math_result(x, 0, __c_math_acosh(x));
+}
+
+static inline double atanh(double x) {
+  return __c_math_result(x, 0, __c_math_atanh(x));
+}
+
+static inline double sinh(double x) {
+  return __c_math_result(x, 0, __c_math_sinh(x));
+}
+
+static inline double cosh(double x) {
+  return __c_math_result(x, 0, __c_math_cosh(x));
+}
+
+static inline double log1p(double x) {
+  return __c_math_result(x, 0, __c_math_log1p(x));
+}
+
+static inline double expm1(double x) {
+  return __c_math_result(x, 0, __c_math_expm1(x));
+}
+
+static inline double pow(double x, double y) {
+  return __c_math_result(x, y, __c_math_pow(x, y));
+}
+
+static inline double hypot(double x, double y) {
+  return __c_math_result(x, y, __c_math_hypot(x, y));
+}
+
+static inline double fmod(double x, double y) {
+  return __c_math_result(x, y, __c_math_fmod(x, y));
 }
 
 static inline int signbit(double x) {
@@ -500,15 +594,41 @@ static inline long double modfl(long double x, long double *whole) {
   static inline long double name##l(long double x) {                                   \
     return (long double)name(x);                                                       \
   }
-__c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_variants(
-    sin) __c_variants(tan) __c_variants(acosh) __c_variants(asinh) __c_variants(atanh)
-    __c_variants(cosh) __c_variants(sinh) __c_variants(tanh) __c_variants(
-        exp) __c_variants(exp2) __c_variants(expm1) __c_variants(log)
-        __c_variants(log10) __c_variants(log1p) __c_variants(log2) __c_variants(
-            logb) __c_variants(cbrt) __c_variants(fabs) __c_variants(sqrt)
-            __c_variants(erf) __c_variants(erfc) __c_variants(lgamma) __c_variants(
-                tgamma) __c_variants(ceil) __c_variants(floor) __c_variants(nearbyint)
-                __c_variants(rint) __c_variants(round) __c_variants(trunc)
+// clang-format off
+__c_variants(acos)
+__c_variants(asin)
+__c_variants(atan)
+__c_variants(cos)
+__c_variants(sin)
+__c_variants(tan)
+__c_variants(acosh)
+__c_variants(asinh)
+__c_variants(atanh)
+__c_variants(cosh)
+__c_variants(sinh)
+__c_variants(tanh)
+__c_variants(exp)
+__c_variants(exp2)
+__c_variants(expm1)
+__c_variants(log)
+__c_variants(log10)
+__c_variants(log1p)
+__c_variants(log2)
+__c_variants(logb)
+__c_variants(cbrt)
+__c_variants(fabs)
+__c_variants(sqrt)
+__c_variants(erf)
+__c_variants(erfc)
+__c_variants(lgamma)
+__c_variants(tgamma)
+__c_variants(ceil)
+__c_variants(floor)
+__c_variants(nearbyint)
+__c_variants(rint)
+__c_variants(round)
+__c_variants(trunc)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -518,10 +638,17 @@ __c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_v
   static inline long double name##l(long double x, long double y) {                    \
     return (long double)name(x, y);                                                    \
   }
-                    __c_variants(atan2) __c_variants(hypot) __c_variants(
-                        pow) __c_variants(fmod) __c_variants(remainder)
-                        __c_variants(copysign) __c_variants(fdim) __c_variants(
-                            fmax) __c_variants(fmin)
+    // clang-format off
+__c_variants(atan2)
+__c_variants(hypot)
+__c_variants(pow)
+__c_variants(fmod)
+__c_variants(remainder)
+__c_variants(copysign)
+__c_variants(fdim)
+__c_variants(fmax)
+__c_variants(fmin)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -531,7 +658,9 @@ __c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_v
   static inline long double name##l(long double x, int *e) {                           \
     return (long double)name(x, e);                                                    \
   }
-                            __c_variants(frexp)
+    // clang-format off
+__c_variants(frexp)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -541,7 +670,10 @@ __c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_v
   static inline long double name##l(long double x, int e) {                            \
     return (long double)name(x, e);                                                    \
   }
-                                __c_variants(ldexp) __c_variants(scalbn)
+    // clang-format off
+__c_variants(ldexp)
+__c_variants(scalbn)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -551,7 +683,9 @@ __c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_v
   static inline long double name##l(long double x, long e) {                           \
     return (long double)name(x, e);                                                    \
   }
-                                    __c_variants(scalbln)
+    // clang-format off
+__c_variants(scalbln)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -561,7 +695,9 @@ __c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_v
   static inline long double name##l(long double x, long double y, int *q) {            \
     return (long double)name(x, y, q);                                                 \
   }
-                                        __c_variants(remquo)
+    // clang-format off
+__c_variants(remquo)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -571,7 +707,9 @@ __c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_v
   static inline int name##l(long double x) {                                           \
     return (int)name(x);                                                               \
   }
-                                            __c_variants(ilogb)
+    // clang-format off
+__c_variants(ilogb)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -581,7 +719,10 @@ __c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_v
   static inline long name##l(long double x) {                                          \
     return (long)name(x);                                                              \
   }
-                                                __c_variants(lrint) __c_variants(lround)
+    // clang-format off
+__c_variants(lrint)
+__c_variants(lround)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -591,8 +732,10 @@ __c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_v
   static inline long long name##l(long double x) {                                     \
     return (long long)name(x);                                                         \
   }
-                                                    __c_variants(llrint)
-                                                        __c_variants(llround)
+    // clang-format off
+__c_variants(llrint)
+__c_variants(llround)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -602,7 +745,9 @@ __c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_v
   static inline long double name##l(const char *tag) {                                 \
     return (long double)name(tag);                                                     \
   }
-                                                            __c_variants(nan)
+    // clang-format off
+__c_variants(nan)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -612,7 +757,9 @@ __c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_v
   static inline long double name##l(long double x, long double y, long double z) {     \
     return (long double)name(x, y, z);                                                 \
   }
-                                                                __c_variants(fma)
+    // clang-format off
+__c_variants(fma)
+// clang-format on
 #undef __c_variants
 
 #endif

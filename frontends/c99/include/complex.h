@@ -138,11 +138,25 @@ static inline double complex catan(double complex z) {
   static inline long double complex name##l(long double complex x) {                   \
     return (long double complex)name(x);                                               \
   }
-__c_variants(cacos) __c_variants(casin) __c_variants(catan) __c_variants(ccos)
-    __c_variants(csin) __c_variants(ctan) __c_variants(cacosh) __c_variants(casinh)
-        __c_variants(catanh) __c_variants(ccosh) __c_variants(csinh) __c_variants(ctanh)
-            __c_variants(cexp) __c_variants(clog) __c_variants(csqrt) __c_variants(conj)
-                __c_variants(cproj)
+// clang-format off
+__c_variants(cacos)
+__c_variants(casin)
+__c_variants(catan)
+__c_variants(ccos)
+__c_variants(csin)
+__c_variants(ctan)
+__c_variants(cacosh)
+__c_variants(casinh)
+__c_variants(catanh)
+__c_variants(ccosh)
+__c_variants(csinh)
+__c_variants(ctanh)
+__c_variants(cexp)
+__c_variants(clog)
+__c_variants(csqrt)
+__c_variants(conj)
+__c_variants(cproj)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -152,8 +166,12 @@ __c_variants(cacos) __c_variants(casin) __c_variants(catan) __c_variants(ccos)
   static inline long double name##l(long double complex x) {                           \
     return (long double)name(x);                                                       \
   }
-                    __c_variants(cabs) __c_variants(carg) __c_variants(cimag)
-                        __c_variants(creal)
+    // clang-format off
+__c_variants(cabs)
+__c_variants(carg)
+__c_variants(cimag)
+__c_variants(creal)
+// clang-format on
 #undef __c_variants
 
 #define __c_variants(name)                                                             \
@@ -164,7 +182,9 @@ __c_variants(cacos) __c_variants(casin) __c_variants(catan) __c_variants(ccos)
                                             long double complex y) {                   \
     return (long double complex)name(x, y);                                            \
   }
-                            __c_variants(cpow)
+    // clang-format off
+__c_variants(cpow)
+// clang-format on
 #undef __c_variants
 
 #endif

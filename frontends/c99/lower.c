@@ -3061,6 +3061,10 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
       !(var->storage == 1 || !linked_function(e->m->c, name, var->type, NULL))) {
     return 0;
   }
+  /* Checked C math functions call the underlying typed operation here. */
+  if (!strncmp(name, "__c_math_", 9)) {
+    name += 9;
+  }
   int special = builtin_special(name);
   int math = special == SPECIAL_NONE ? math_builtin(name) : -1;
   CType *word = linear_word(), *real = c99_int_type(C_DOUBLE);

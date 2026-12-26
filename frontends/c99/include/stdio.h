@@ -25,12 +25,19 @@ typedef long fpos_t;
 
 unsigned __c_temp_serial;
 
-typedef struct {
+typedef struct __c_stream_state {
   int channel, orientation, eof, error;
   __c_file *file;
   size_t position;
   int pushed, has_pushback, readable, writable, append, permanent, dirty;
+  struct __c_stream_state *next_buffered;
+  unsigned char *buffer;
+  size_t buffered, capacity;
+  int owns_buffer, line_buffered;
 } FILE;
+
+static FILE *__c_buffered_streams;
+static int __c_flush_registered;
 
 static FILE __c_stdin = {.channel = 1, .permanent = 1};
 static FILE __c_stdout = {.channel = 2, .permanent = 1};
@@ -129,86 +136,7 @@ static inline FILE *fopen(const char *path, const char *mode) {
   return f;
 }
 
-static inline int fflush(FILE *f) {
-  if (!f) {
-    int first = fflush(stdout);
-    return fflush(stderr) || first ? EOF : 0;
-  }
-  if (f->dirty && f->file) {
-    f->file->modified = f->file->changed = __c_file_time();
-    f->dirty = 0;
-  }
-  if (f->channel > 1 && __zxv_c_stream(f->channel - 1, EOF)) {
-    f->error = 1;
-    return EOF;
-  }
-  return 0;
-}
-
-static inline int __c_detach(FILE *f) {
-  int status = fflush(f);
-  if (f->file) {
-    f->file->handles--;
-    __c_dispose(f->file);
-    f->file = NULL;
-  }
-  f->channel = -1;
-  return status;
-}
-
-static inline int fclose(FILE *f) {
-  int status = __c_detach(f);
-  if (!f->permanent) {
-    free(f);
-  }
-  return status;
-}
-
-static inline FILE *freopen(const char *path, const char *mode, FILE *f) {
-  int permanent = f->permanent;
-  __c_detach(f);
-  memset(f, 0, sizeof(FILE));
-  f->permanent = permanent;
-  if (!path || !__c_open(path, mode, f)) {
-    f->channel = -1;
-    if (!permanent) {
-      free(f);
-    }
-    return NULL;
-  }
-  return f;
-}
-
-static inline int setvbuf(FILE *f, char *buffer, int mode, size_t size) {
-  /* These streams have no deferred writes. */
-  return mode == _IONBF && f->channel >= 0 ? 0 : -1;
-}
-
-static inline void setbuf(FILE *f, char *buffer) {
-  setvbuf(f, buffer, buffer ? _IOFBF : _IONBF, BUFSIZ);
-}
-
-static inline void clearerr(FILE *f) {
-  f->error = 0;
-  f->eof = 0;
-}
-
-static inline int ferror(FILE *f) {
-  return f->error;
-}
-
-static inline int feof(FILE *f) {
-  return f->eof;
-}
-
-static inline int __c_orient(FILE *f, int mode) {
-  if (!f->orientation && mode) {
-    f->orientation = mode > 0 ? 1 : -1;
-  }
-  return f->orientation;
-}
-
-static inline int __c_write_byte(FILE *f, unsigned char c) {
+static inline int __c_send_byte(FILE *f, unsigned char c) {
   if (f->channel) {
     if (f->channel < 2 || __zxv_c_stream(f->channel - 1, c) == EOF) {
       f->error = 1;
@@ -247,6 +175,170 @@ static inline int __c_write_byte(FILE *f, unsigned char c) {
   f->dirty = 1;
   if (f->file->length < f->position) {
     f->file->length = f->position;
+  }
+  return c;
+}
+
+static inline int fflush(FILE *f) {
+  if (!f) {
+    int first = fflush(stdout);
+    int failed = fflush(stderr) || first;
+    for (FILE *p = __c_buffered_streams; p; p = p->next_buffered) {
+      if (p != stdout && p != stderr && p->buffered && fflush(p)) {
+        failed = 1;
+      }
+    }
+    return failed ? EOF : 0;
+  }
+  size_t pending = f->buffered;
+  f->buffered = 0;
+  for (size_t i = 0; i < pending; i++) {
+    if (__c_send_byte(f, f->buffer[i]) == EOF) {
+      return EOF;
+    }
+  }
+  if (f->dirty && f->file) {
+    f->file->modified = f->file->changed = __c_file_time();
+    f->dirty = 0;
+  }
+  if (f->channel > 1 && __zxv_c_stream(f->channel - 1, EOF)) {
+    f->error = 1;
+    return EOF;
+  }
+  return 0;
+}
+
+static inline void __c_release_buffer(FILE *f) {
+  if (!f->buffer) {
+    return;
+  }
+  FILE **link = &__c_buffered_streams;
+  while (*link && *link != f) {
+    link = &(*link)->next_buffered;
+  }
+  if (*link) {
+    *link = f->next_buffered;
+  }
+  if (f->owns_buffer) {
+    free(f->buffer);
+  }
+  f->buffer = NULL;
+  f->owns_buffer = 0;
+}
+
+static inline void __c_flush_at_exit(void) {
+  fflush(NULL);
+}
+
+static inline int __c_detach(FILE *f) {
+  int status = fflush(f);
+  __c_release_buffer(f);
+  if (f->file) {
+    f->file->handles--;
+    __c_dispose(f->file);
+    f->file = NULL;
+  }
+  f->channel = -1;
+  return status;
+}
+
+static inline int fclose(FILE *f) {
+  int status = __c_detach(f);
+  if (!f->permanent) {
+    free(f);
+  }
+  return status;
+}
+
+static inline FILE *freopen(const char *path, const char *mode, FILE *f) {
+  int permanent = f->permanent;
+  __c_detach(f);
+  memset(f, 0, sizeof(FILE));
+  f->permanent = permanent;
+  if (!path || !__c_open(path, mode, f)) {
+    f->channel = -1;
+    if (!permanent) {
+      free(f);
+    }
+    return NULL;
+  }
+  return f;
+}
+
+static inline int setvbuf(FILE *f, char *buffer, int mode, size_t size) {
+  if (f->channel < 0 || (mode != _IONBF && mode != _IOFBF && mode != _IOLBF)) {
+    return -1;
+  }
+  if (f->buffered && fflush(f)) {
+    return -1;
+  }
+  if (mode == _IONBF) {
+    __c_release_buffer(f);
+    return 0;
+  }
+  if (!size) {
+    if (buffer) {
+      return -1;
+    }
+    size = BUFSIZ;
+  }
+  if (!__c_flush_registered) {
+    if (atexit(__c_flush_at_exit)) {
+      return -1;
+    }
+    __c_flush_registered = 1;
+  }
+  unsigned char *data = buffer ? (unsigned char *)buffer : malloc(size);
+  if (!data) {
+    return -1;
+  }
+  __c_release_buffer(f);
+  f->buffer = data;
+  f->owns_buffer = !buffer;
+  f->capacity = size;
+  f->line_buffered = mode == _IOLBF;
+  f->next_buffered = __c_buffered_streams;
+  __c_buffered_streams = f;
+  return 0;
+}
+
+static inline void setbuf(FILE *f, char *buffer) {
+  setvbuf(f, buffer, buffer ? _IOFBF : _IONBF, BUFSIZ);
+}
+
+static inline void clearerr(FILE *f) {
+  f->error = 0;
+  f->eof = 0;
+}
+
+static inline int ferror(FILE *f) {
+  return f->error;
+}
+
+static inline int feof(FILE *f) {
+  return f->eof;
+}
+
+static inline int __c_orient(FILE *f, int mode) {
+  if (!f->orientation && mode) {
+    f->orientation = mode > 0 ? 1 : -1;
+  }
+  return f->orientation;
+}
+
+static inline int __c_write_byte(FILE *f, unsigned char c) {
+  if (!f->buffer) {
+    return __c_send_byte(f, c);
+  }
+  if (f->channel < 0 || f->channel == 1 || (!f->channel && !f->writable)) {
+    f->error = 1;
+    return EOF;
+  }
+  f->buffer[f->buffered++] = c;
+  if (f->buffered == f->capacity || (f->line_buffered && c == '\n')) {
+    if (fflush(f)) {
+      return EOF;
+    }
   }
   return c;
 }
@@ -398,11 +490,18 @@ static inline size_t fwrite(const void *src, size_t size, size_t count, FILE *f)
 }
 
 static inline long ftell(FILE *f) {
-  return f->channel ? -1L : (long)f->position - f->has_pushback;
+  if (f->channel) {
+    return -1L;
+  }
+  long base = f->append && f->buffered ? f->file->length : f->position;
+  return base + f->buffered - f->has_pushback;
 }
 
 static inline int fseek(FILE *f, long offset, int origin) {
   if (f->channel || (origin != SEEK_SET && origin != SEEK_CUR && origin != SEEK_END)) {
+    return -1;
+  }
+  if (f->buffered && fflush(f)) {
     return -1;
   }
   long base = origin == SEEK_CUR   ? ftell(f)
