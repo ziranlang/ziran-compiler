@@ -677,6 +677,10 @@ static const char *imported_type(Java *j, const char *name) {
 
 static const char *mapped_type(Java *j, const char *base) {
   base = imported_type(j, base);
+  Name *bean_import = lookup(j->declared_types, base);
+  if (bean_import && bean_import->type && bean_type(bean_import->type)) {
+    base = bean_import->type;
+  }
   if ((!strcmp(base, "PrintStream") || !strcmp(base, "ByteArrayOutputStream")) &&
       !lookup(j->declared_types, base)) {
     j->redirect = 1;
@@ -4030,7 +4034,10 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       if (parent && parent->permitted && !lookup(parent->permitted, j->owner)) {
         error(j, "implementor not permitted");
       }
-      if (!strcmp(implemented, "CharSequence") && !parent) {
+      if (parent && parent->type && bean_interface(parent->type)) {
+        j->events = 1;
+        write_word(j, bean_interface(parent->type));
+      } else if (!strcmp(implemented, "CharSequence") && !parent) {
         j->char_sequences = 1;
         write_word(j, "$JavaSequence");
       } else {

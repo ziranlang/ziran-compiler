@@ -51,7 +51,25 @@ static const JavaFn java_functions[] = {
     {"Predicate", "test", "boolean", "$0", NULL},
 };
 
+static const char *bean_interface(const char *owner) {
+  if (!strcmp(owner, "java.beans.beancontext.BeanContextMembershipListener")) {
+    return "$MembershipListener";
+  }
+  if (!strcmp(owner, "java.beans.beancontext.BeanContextServicesListener")) {
+    return "$ServicesListener";
+  }
+  if (!strcmp(owner, "java.beans.beancontext.BeanContextServiceProvider")) {
+    return "$ServiceProvider";
+  }
+  return NULL;
+}
+
 static const char *bean_values_type(const char *owner) {
+  const char *interface = bean_interface(owner);
+  if (interface) {
+    return interface;
+  }
+
   static const struct {
     const char *owner, *target;
   } types[] = {
@@ -82,8 +100,6 @@ static const char *bean_values_type(const char *owner) {
       {"java.beans.beancontext.BeanContextMembershipEvent", "$MembershipEvent"},
       {"java.beans.beancontext.BeanContextServiceAvailableEvent", "$ServiceEvent"},
       {"java.beans.beancontext.BeanContextServiceRevokedEvent", "$ServiceEvent"},
-      {"java.beans.beancontext.BeanContextServicesListener", "any"},
-      {"java.beans.beancontext.BeanContextMembershipListener", "any"},
   };
 
   for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
