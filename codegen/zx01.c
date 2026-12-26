@@ -2899,6 +2899,34 @@ static void folded_double(CleanOp *op, double result) {
   }
 }
 
+/* Only the typed word operation disappears. An effectful producer (including
+ * a call masked by zero) remains a liveness root. Never apply these identities
+ * to floating point, where signed zero and NaN make them unsound. */
+static void simplify_word(CleanOp *op, const CleanOp *left, const CleanOp *right,
+                          uint32_t *alias) {
+  uint32_t x = clean_alias(alias, op->a[0]), y = clean_alias(alias, op->a[1]);
+  uint32_t code = op->op;
+  if (x == y && (code == ZX01_BAND || code == ZX01_BOR)) {
+    alias[op->result] = x;
+  } else if (x == y && (code == ZX01_SUB || code == ZX01_XOR)) {
+    op->op = ZX01_CONST;
+    op->n = 1;
+    op->a[0] = 0;
+  } else if (left || right) {
+    uint32_t k = (right ? right : left)->a[0];
+    if ((!k && (code == ZX01_ADD || code == ZX01_BOR || code == ZX01_XOR ||
+                (right && code == ZX01_SUB))) ||
+        (k == 1 && code == ZX01_MUL) || (k == UINT32_MAX && code == ZX01_BAND) ||
+        (right && !(k & 31) &&
+         (code == ZX01_SHL || code == ZX01_LSHR || code == ZX01_ASHR))) {
+      alias[op->result] = right ? x : y;
+    } else if ((!k && (code == ZX01_BAND || code == ZX01_MUL)) ||
+               (k == UINT32_MAX && code == ZX01_BOR)) {
+      alias[op->result] = right ? y : x;
+    }
+  }
+}
+
 static void fold_binary(CleanOp *ops, CleanOp *op, const uint32_t *defs,
                         uint32_t *alias) {
   if (op->n != 2 || (op->type != ZX01_I32 && op->type != ZX01_F64)) {
@@ -2919,6 +2947,9 @@ static void fold_binary(CleanOp *ops, CleanOp *op, const uint32_t *defs,
   const CleanOp *left = constant_input(ops, defs, alias, op->a[0], op->type);
   const CleanOp *right = constant_input(ops, defs, alias, op->a[1], op->type);
   if (!left || !right) {
+    if (op->type == ZX01_I32) {
+      simplify_word(op, left, right, alias);
+    }
     return;
   }
   if (op->type == ZX01_I32) {
@@ -3154,6 +3185,10 @@ static void clean_body(Graph *body, Graph *lines) {
   } while (changed);
   free(candidate);
   free(dom);
+  /* Resolve all aliases before seeding liveness, even across backward edges. */
+  for (uint32_t j = 0; j < count; j++) {
+    fold_binary(ops, &ops[j], defs, alias);
+  }
   uint32_t head = 0, tail = 0;
 #define CLEAN_ROOT(id)                                                                 \
   do {                                                                                 \
@@ -3173,7 +3208,6 @@ static void clean_body(Graph *body, Graph *lines) {
   }
   for (uint32_t j = 0; j < count; j++) {
     CleanOp *op = &ops[j];
-    fold_binary(ops, op, defs, alias);
     if (!clean_pure(op)) {
       op->live = 1;
       for (uint32_t k = 0; k < op->n; k++) {
