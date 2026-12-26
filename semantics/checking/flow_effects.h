@@ -89,26 +89,55 @@ static uint64_t read_effects(Node *n) {
   return n->kind == N_NAME ? effects | variable_effect(n->text) : effects;
 }
 
-static void define_accessor(Frontend *f, Node *call) {
-  Node *key = call->items ? call->items->next : NULL;
-  Node *descriptor = key ? key->next : NULL;
-  if (call->a->kind != N_GET || strcmp(call->a->text, "defineProperty") ||
-      !descriptor || key->kind != N_STRING) {
+static void record_accessor(Frontend *f, const char *name, Node *function, int writes,
+                            int own) {
+  Accessor *a = source_alloc(&f->arena, sizeof *a);
+  *a = (Accessor){name, function, writes, own, f->accessors};
+  f->accessors = a;
+  f->accessor_names |= hashed_effect(1, name);
+}
+
+static void record_descriptor(Frontend *f, const char *name, Node *descriptor) {
+  if (descriptor->kind != N_OBJECT) {
+    /* A descriptor passed by reference may install either callback. */
+    record_accessor(f, name, NULL, 0, 1);
+    record_accessor(f, name, NULL, 1, 1);
     return;
   }
-  int known = descriptor->kind == N_OBJECT, own = !known;
-  for (Node *part = descriptor->items; part && known; part = part->next) {
+  int own = 0;
+  for (Node *part = descriptor->items; part; part = part->next) {
     own |= part->text && !strcmp(part->text, "enumerable");
   }
-  Node any = {.kind = N_PROPERTY, .text = "get"};
-  Node *parts = known ? descriptor->items : &any;
-  for (Node *part = parts; part; part = part->next) {
+  for (Node *part = descriptor->items; part; part = part->next) {
     int writes = part->text && !strcmp(part->text, "set");
     if (part->text && (writes || !strcmp(part->text, "get"))) {
-      Accessor *a = source_alloc(&f->arena, sizeof *a);
-      *a = (Accessor){key->text, part->a, writes, own, f->accessors};
-      f->accessors = a;
-      f->accessor_names |= hashed_effect(1, key->text);
+      record_accessor(f, name, part->a, writes, own);
+    }
+  }
+}
+
+static void define_accessor(Frontend *f, Node *call) {
+  Node *method = call->a;
+  Node *arg = call->items ? call->items->next : NULL;
+  if (method->kind != N_GET || !arg) {
+    return;
+  }
+  if (!strcmp(method->text, "defineProperty")) {
+    if (arg->kind == N_STRING && arg->next) {
+      record_descriptor(f, arg->text, arg->next);
+    }
+    return;
+  }
+  /* Both Object.create and Object.defineProperties take a descriptor map
+   * as their second argument. Each named entry describes a separate member. */
+  if (arg->kind != N_OBJECT || method->a->kind != N_NAME ||
+      strcmp(method->a->text, "Object") ||
+      (strcmp(method->text, "defineProperties") && strcmp(method->text, "create"))) {
+    return;
+  }
+  for (Node *entry = arg->items; entry; entry = entry->next) {
+    if (entry->kind == N_PROPERTY && entry->text && entry->a) {
+      record_descriptor(f, entry->text, entry->a);
     }
   }
 }

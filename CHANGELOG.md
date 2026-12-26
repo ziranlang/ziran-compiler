@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased]
+- TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
 - C99 modules share unchanged header lexer tokens while preserving live include resolution, contents and macro state.
 - Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
 - `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument.
