@@ -55,8 +55,8 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
-  int arrays, buffers, sequences, maps, vectors, geometry, class_objects, redirect,
-      throwables, exception_types, services, finalization, in_main, weak_refs;
+  int arrays, buffers, sequences, maps, vectors, geometry, calendar, class_objects,
+      redirect, throwables, exception_types, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -1029,6 +1029,7 @@ static const char *type_test(Java *j, const char *name) {
 #include "maps.h"
 #include "vectors.h"
 #include "geometry.h"
+#include "calendar.h"
 #include "finalization.h"
 
 static void class_declaration(Java *j, Name *nested, int local, const char *anonymous,
@@ -1057,6 +1058,9 @@ static const char *operand(Java *j) {
   }
   if (!sdk_type) {
     sdk_type = buffer_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = calendar_call(j);
   }
   if (!sdk_type) {
     sdk_type = sdk_expression(j);
@@ -3083,6 +3087,20 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   package_imports(&j);
   emit_descriptors(&j);
+  if (j.calendar) {
+    const char *root = frontend->compiler_root;
+    if (!root || !*root) {
+      error(&j, "calendar conversions require the compiler root");
+    }
+    wrap(&j, 0, calendar_support, "");
+    wrap(
+        &j, 0,
+        format(&j,
+               "import { java_epoch as $epoch, java_civil as $civil, java_month_length "
+               "as $monthLength } from \"%s/src/compiler/frontends/java/calendar.c\"; ",
+               root),
+        "");
+  }
   if (j.geometry) {
     wrap(&j, 0, geometry_support, "");
   }
