@@ -1,0 +1,165 @@
+/* Immutable JDK objects are interned by their canonical field. Aliases share
+ * one allocation. Only objects and classes referenced by this unit are emitted. */
+typedef struct {
+  const char *field, *identity, *kind, *arguments;
+} JdkDescriptor;
+
+#include "jdk_descriptors.h"
+
+static const char *descriptor_class(Java *j, const char *kind) {
+  if (!strcmp(kind, "Block") || !strcmp(kind, "Label") || !strcmp(kind, "Attribute")) {
+    return "n:string; constructor(n:string){this.n=n;} toString():string{return "
+           "this.n;} equals(v:unknown):boolean{return this===v;}";
+  }
+  if (!strcmp(kind, "TextKey")) {
+    return "c:string;n:string;constructor(c:string,n:string){this.c=c;this.n=n;} "
+           "toString():string{return this.c+'('+this.n+')';}";
+  }
+  if (!strcmp(kind, "Tag")) {
+    return "n:string;b:boolean;f:boolean;constructor(n:string,b:boolean,f:boolean){"
+           "this.n=n;this.b=b;this.f=f;} toString():string{return "
+           "this.n;}isBlock():boolean{return this.b;}breaksFlow():boolean{return "
+           "this.f;}isPreformatted():boolean{return "
+           "this.n==='pre'||this.n==='textarea';}";
+  }
+  if (!strcmp(kind, "CSS")) {
+    return "n:string;i:boolean;d:string|null;constructor(n:string,i:boolean,d:string|"
+           "null){this.n=n;this.i=i;this.d=d;}toString():string{return "
+           "this.n;}isInherited():boolean{return "
+           "this.i;}getDefaultValue():string|null{return this.d;}";
+  }
+  if (!strcmp(kind, "Region")) {
+    return "n:string;s:boolean;constructor(n:string,s:boolean){this.n=n;this.s=s;}"
+           "getName():string{return this.n;}toString():string{return "
+           "this.n;}isSubregion():boolean{return this.s;}";
+  }
+  if (!strcmp(kind, "Operator")) {
+    return "symbol:string;op:string;flags:number;constructor(s:string,o:string,f:"
+           "number){this.symbol=s;this.op=o;this.flags=f;} name():string{return "
+           "this.symbol;} operatorName():string{return this.op;}arity():number{return "
+           "this.flags&3;}isAssociative():boolean{return "
+           "(this.flags&4)!==0;}isBoolean():boolean{return (this.flags&16)!==0;}";
+  }
+  if (!strcmp(kind, "Page")) {
+    return "v:number;n:string;constructor(v:number,n:string){this.v=v;this.n=n;}"
+           "hashCode():number{return this.v;}toString():string{return this.n;}";
+  }
+  if (!strcmp(kind, "PrintEnum")) {
+    return "v:number;constructor(v:number){this.v=v;}getValue():number{return "
+           "this.v;}hashCode():number{return this.v;}clone():$jdkPrintEnum{return "
+           "this;}";
+  }
+  if (!strcmp(kind, "PrintSize")) {
+    j->numeric |= 1;
+    return "x:number;y:number;constructor(x:number,y:number){this.x=x;this.y=y;}"
+           "convert(v:number,u:number):number{if(u<1)throw new "
+           "Error('IllegalArgumentException');return "
+           "$javaF32($javaF32(v)/$javaF32(u));}getX(u:number):number{return "
+           "this.convert(this.x,u);}getY(u:number):number{return "
+           "this.convert(this.y,u);}";
+  }
+  if (!strcmp(kind, "Color")) {
+    return "rgb:number;constructor(rgb:number){this.rgb=rgb;}getRGB():number{return "
+           "this.rgb;}getRed():number{return "
+           "(this.rgb>>16)&255;}getGreen():number{return "
+           "(this.rgb>>8)&255;}getBlue():number{return "
+           "this.rgb&255;}getAlpha():number{return "
+           "(this.rgb>>24)&255;}getTransparency():number{const "
+           "a=this.getAlpha();return a===255?1:a===0?2:3;}hashCode():number{return "
+           "this.rgb;}equals(c:unknown):boolean{return c instanceof $jdkColor && "
+           "c.rgb===this.rgb;}toString():string{return "
+           "'java.awt.Color[r='+this.getRed()+',g='+this.getGreen()+',b='+this.getBlue("
+           ")+']';}";
+  }
+  if (!strcmp(kind, "Composite")) {
+    return "rule:number;alpha:number;constructor(r:number,a:number){this.rule=r;this."
+           "alpha=a;}getRule():number{return this.rule;}getAlpha():number{return "
+           "this.alpha;}";
+  }
+  if (!strcmp(kind, "Flavor")) {
+    return "c:string;t:string;s:string;constructor(c:string,t:string,s:string){this.c="
+           "c;this.t=t;this.s=s;}getRepresentationClassName():string{return "
+           "this.c;}getMediaType():string{return "
+           "this.t;}getMediaSubtype():string{return this.s;}";
+  }
+  if (!strcmp(kind, "Locale")) {
+    return "l:string;c:string;constructor(l:string,c:string){this.l=l;this.c=c;}"
+           "getLanguage():string{return this.l;}getCountry():string{return "
+           "this.c;}toString():string{return "
+           "this.l+(this.c?'_'+this.c:'');}toLanguageTag():string{return "
+           "(this.l||'und')+(this.c?'-'+this.c:'');}";
+  }
+  if (!strcmp(kind, "ClassDesc")) {
+    return "d:string;constructor(d:string){this.d=d;}descriptorString():string{return "
+           "this.d;}isPrimitive():boolean{return "
+           "this.d.length===1;}isArray():boolean{return "
+           "this.d.startsWith('[');}isClassOrInterface():boolean{return "
+           "this.d.startsWith('L');}";
+  }
+  if (!strcmp(kind, "Level")) {
+    return "n:string;v:number;constructor(n:string,v:number){this.n=n;this.v=v;}"
+           "getName():string{return this.n;}intValue():number{return "
+           "this.v;}hashCode():number{return this.v;}toString():string{return this.n;}";
+  }
+  if (!strcmp(kind, "SocketOption")) {
+    return "n:string;constructor(n:string){this.n=n;}name():string{return "
+           "this.n;}toString():string{return this.n;}";
+  }
+  if (!strcmp(kind, "SimpleType")) {
+    return "c:string;t:string;d:string;constructor(c:string,t:string,d:string){this.c="
+           "c;this.t=t;this.d=d;}getClassName():string{return "
+           "this.c;}getTypeName():string{return this.t;}getDescription():string{return "
+           "this.d;}isArray():boolean{return this.c.startsWith('[');}";
+  }
+  if (!strcmp(kind, "QName")) {
+    return "u:string;l:string;p:string;constructor(u:string,l:string,p:string){this.u="
+           "u;this.l=l;this.p=p;}getNamespaceURI():string{return "
+           "this.u;}getLocalPart():string{return this.l;}getPrefix():string{return "
+           "this.p;}toString():string{return this.u?'{'+this.u+'}'+this.l:this.l;}";
+  }
+  error(j, "unknown JDK descriptor family");
+  return NULL;
+}
+
+static const char *sdk_descriptor(Java *j, const char *key) {
+  size_t lo = 0, hi = sizeof jdk_descriptors / sizeof *jdk_descriptors;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    const JdkDescriptor *row = &jdk_descriptors[mid];
+    int order = strcmp(key, row->field);
+    if (order < 0) {
+      hi = mid;
+    } else if (order > 0) {
+      lo = mid + 1;
+    } else {
+      Name *item = lookup(j->sdk_objects, row->identity);
+      if (!item) {
+        declare(j, &j->sdk_objects, row->identity,
+                format(j, "$jdkObject%u", ++j->serial), 1);
+        item = j->sdk_objects;
+        item->base = row->kind;
+        item->parameter = row->arguments;
+      }
+      return item->type;
+    }
+  }
+  return NULL;
+}
+
+static void emit_descriptors(Java *j) {
+  if (!j->sdk_objects) {
+    return;
+  }
+  Name *classes = NULL;
+  Java out = {.l = j->l};
+  for (Name *item = j->sdk_objects; item; item = item->next) {
+    if (!lookup(classes, item->base)) {
+      declare(j, &classes, item->base, NULL, 1);
+      write_word(&out, format(j, "class $jdk%s { %s }", item->base,
+                              descriptor_class(j, item->base)));
+    }
+    write_word(&out, format(j, "const %s = new $jdk%s(%s);", item->type, item->base,
+                            item->parameter));
+  }
+  wrap(j, 0, out.buffer, "");
+}

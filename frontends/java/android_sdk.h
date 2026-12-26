@@ -4,6 +4,7 @@
 
 #include "jdk_constants.h"
 #include "sdk_enums.h"
+#include "descriptors.h"
 
 typedef struct {
   const char *canonical, *binary;
@@ -109,6 +110,9 @@ static const char *sdk_expression(Java *j) {
     }
     constant = sdk_field(j, owner, field);
     const char *enumerator = sdk_enum_member(j, owner, field);
+    if (!enumerator) {
+      enumerator = sdk_descriptor(j, format(j, "%s.%s", owner, field));
+    }
     if (enumerator) {
       lex_next(&look);
       while (j->l.token.start < look.token.start) {

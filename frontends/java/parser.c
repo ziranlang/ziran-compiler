@@ -51,7 +51,7 @@ typedef struct {
   const char *owner, *entry, *view, *result, *package;
   Name *members, *locals, *declared_types, *type_parameters;
   Reference *references;
-  Name *sdk_enums, *imports, *static_imports, *patterns, *qualified;
+  Name *sdk_objects, *sdk_enums, *imports, *static_imports, *patterns, *qualified;
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
@@ -3050,6 +3050,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
         &j, format(&j, "export function zx_view() { return %s.zx_view(); }", j.view));
   }
   package_imports(&j);
+  emit_descriptors(&j);
   if (j.numeric) {
     const char *root = frontend->compiler_root;
     if (!root || !*root) {
