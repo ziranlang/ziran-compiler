@@ -9,6 +9,30 @@ static const char *awt_type(const char *owner) {
   } else {
     return NULL;
   }
+  if (!strcmp(owner, "Panel") || !strcmp(owner, "Canvas") ||
+      !strcmp(owner, "Container")) {
+    return "$Swing";
+  }
+  if (!strcmp(owner, "print.Paper")) {
+    return "$Paper";
+  }
+  if (!strcmp(owner, "print.PageFormat")) {
+    return "$PageFormat";
+  }
+  if (!strcmp(owner, "print.Book") || !strcmp(owner, "print.Pageable")) {
+    return "$Book";
+  }
+  if (!strcmp(owner, "GridBagConstraints")) {
+    return "$GridConstraints";
+  }
+  if (!strcmp(owner, "ComponentOrientation")) {
+    return "$Orientation";
+  }
+  if (!strcmp(owner, "GridLayout") || !strcmp(owner, "FlowLayout") ||
+      !strcmp(owner, "CardLayout") || !strcmp(owner, "BorderLayout") ||
+      !strcmp(owner, "LayoutManager") || !strcmp(owner, "LayoutManager2")) {
+    return "$Layout";
+  }
   if (!strcmp(owner, "Polygon")) {
     return "$Polygon";
   }
@@ -41,6 +65,17 @@ static const char *awt_type(const char *owner) {
 }
 
 static const char *awt_constructor(Java *j, const char *owner, Lexer look) {
+  if ((!strcmp(owner, "java.awt.Panel") || !strcmp(owner, "java.awt.Canvas") ||
+       !strcmp(owner, "java.awt.Container")) &&
+      token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->swing = 1;
+    write_word(j, "new $Swing");
+    argument_list(j, format(j, "'%s'", owner + 9));
+    return owner;
+  }
   const char *type = awt_type(owner);
   if (!type || !token_is(&look, "(")) {
     return NULL;
@@ -79,7 +114,9 @@ static const char *awt_constructor(Java *j, const char *owner, Lexer look) {
     return owner;
   }
   write_word(j, format(j, "new %s", type));
-  argument_list(j, !strcmp(type, "$Box") ? format(j, "'%s'", owner + 9) : NULL);
+  argument_list(j, (!strcmp(type, "$Box") || !strcmp(type, "$Layout"))
+                       ? format(j, "'%s'", owner + 9)
+                       : NULL);
   return owner;
 }
 
@@ -143,6 +180,20 @@ static const char *rendering_hint(Java *j) {
 }
 
 static const char *affine_factory(Java *j) {
+  Lexer orientation;
+  const char *field = sdk_member(j, "java.awt.ComponentOrientation", &orientation);
+  if (field && (!strcmp(field, "LEFT_TO_RIGHT") || !strcmp(field, "RIGHT_TO_LEFT") ||
+                !strcmp(field, "UNKNOWN"))) {
+    while (j->l.token.start < orientation.token.start) {
+      next(j);
+    }
+    j->awt = j->geometry = 1;
+    j->numeric |= 1;
+    write_word(j, !strcmp(field, "UNKNOWN")         ? "$unknownOrientation"
+                  : !strcmp(field, "LEFT_TO_RIGHT") ? "$leftOrientation"
+                                                    : "$rightOrientation");
+    return "java.awt.ComponentOrientation";
+  }
   const char *hint = rendering_hint(j);
   if (hint) {
     return hint;
@@ -474,4 +525,7 @@ static const char awt_support[] =
     "$Geometry('Point2D',true,this.x,this.y);}getPoint2():$Geometry{return new "
     "$Geometry('Point2D',true,this.u,this.v);} "
     "getTransparency():number{return "
-    "this.first.getAlpha()===255&&this.last.getAlpha()===255?1:3;}} ";
+    "this.first.getAlpha()===255&&this.last.getAlpha()===255?1:3;}} "
+#include "awt_print.h"
+#include "awt_layout.h"
+    ;

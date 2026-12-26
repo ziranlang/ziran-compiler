@@ -70,6 +70,8 @@ static const JavaFn *function_type(const char *type) {
     return NULL;
   }
   static const JavaFn listeners[] = {
+      {"java.util.logging.Filter", "isLoggable", "boolean", "any", NULL},
+      {"java.awt.print.Printable", "print", "int", "any", "java.awt.print.PageFormat"},
       {"javax.swing.event.UndoableEditListener", "undoableEditHappened", "void", "any",
        NULL},
       {"java.beans.PropertyChangeListener", "propertyChange", "void", "any", NULL},
@@ -130,6 +132,10 @@ static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {
   *m = (Name){.name = fn->method,
               .type = fn_arg(j, target, fn->result),
               .parameter = fn_arg(j, target, fn->a)};
+  if (!strcmp(fn->name, "java.awt.print.Printable")) {
+    declare(j, &m->arguments, "pageIndex", "int", 0);
+    m->thrown = "java.awt.print.PrinterException";
+  }
   if (fn->b) {
     declare(j, &m->arguments, "y", fn_arg(j, target, fn->b), 0);
   }
@@ -143,6 +149,8 @@ static const char function_support[] =
     "class $JavaFn{ undoableEditHappened(e:any){this.call(e);} "
     "propertyChange(e:any){this.call(e);}hierarchyChanged(e:any){this.call(e);}"
     "mouseWheelMoved(e:any){this.call(e);} "
+    "isLoggable(r:any):boolean{return this.call(r);} "
+    "print(g:any,p:any,i:number):number{return this.call(g,p,i);} "
     "actionPerformed(event:any):void{this.call(event);} "
     "itemStateChanged(event:any):void{this.call(event);} "
     "stateChanged(event:any):void{this.call(event);} "
