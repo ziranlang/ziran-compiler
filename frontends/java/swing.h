@@ -93,6 +93,20 @@ static const char *edit_type(const char *owner) {
 }
 
 static const char *swing_value_type(const char *owner) {
+  if (!strcmp(owner, "javax.swing.colorchooser.DefaultColorSelectionModel") ||
+      !strcmp(owner, "javax.swing.colorchooser.ColorSelectionModel")) {
+    return "$ColorModel";
+  }
+  if (!strcmp(owner, "javax.swing.filechooser.FileNameExtensionFilter") ||
+      !strcmp(owner, "javax.swing.filechooser.FileFilter")) {
+    return "$FileFilter";
+  }
+  if (!strcmp(owner, "javax.swing.ProgressMonitor")) {
+    return "$ProgressState";
+  }
+  if (!strcmp(owner, "javax.swing.Timer")) {
+    return "$TimerState";
+  }
   const char *plaf = plaf_storage(owner);
   if (plaf) {
     return plaf;
@@ -172,7 +186,9 @@ static int swing_type(const char *owner) {
                                      "javax.swing.SingleSelectionModel",
                                      "javax.swing.BoundedRangeModel",
                                      NULL};
-  static const char *classes[] = {"JSpinner",
+  static const char *classes[] = {"JColorChooser",
+                                  "JFileChooser",
+                                  "JSpinner",
                                   "JInternalFrame",
                                   "JInternalFrame.JDesktopIcon",
                                   "JRootPane",
@@ -273,6 +289,8 @@ static const char *swing_role(Java *j, const char *kind) {
   static const struct {
     const char *kind, *key;
   } roles[] = {
+      {"JFileChooser", "javax.accessibility.AccessibleRole.FILE_CHOOSER"},
+      {"JColorChooser", "javax.accessibility.AccessibleRole.COLOR_CHOOSER"},
       {"JButton", "javax.accessibility.AccessibleRole.PUSH_BUTTON"},
       {"JToggleButton", "javax.accessibility.AccessibleRole.TOGGLE_BUTTON"},
       {"JCheckBox", "javax.accessibility.AccessibleRole.CHECK_BOX"},
@@ -924,11 +942,13 @@ static const char swing_support[] =
 #include "swing_widget_event.h"
 #include "swing_spinner.h"
 #include "swing_plaf.h"
+#include "swing_choosers.h"
     "class $Swing { "
     "getNextValue():any{return "
     "this.model.getNextValue();}getPreviousValue():any{return "
     "this.model.getPreviousValue();} "
 #include "swing_frame.h"
+#include "swing_chooser_methods.h"
 #include "swing_widget_text.h"
 #include "swing_widget_menu.h"
 #include "swing_options.h"
@@ -1501,7 +1521,8 @@ static const char swing_support[] =
     "Rollover=false;this.RolloverEnabled=true;this.RootVisible=true;this.StringPainted="
     "false;this.Visible=k!=='JPopupMenu'; "
     "if(k==='JMenuBar'||k==='JPopupMenu')this.selection=new "
-    "$Swing('DefaultSingleSelectionModel');if(k==='JSpinner'){if(a.length&&a[0]===null)"
+    "$Swing('DefaultSingleSelectionModel');if(k==='JFileChooser'||k==='JColorChooser')"
+    "this.initChooser(k,a);else if(k==='JSpinner'){if(a.length&&a[0]===null)"
     "throw new Error('NullPointerException');this.model=a.length?a[0]:new "
     "$SpinnerModel(false);}else if(k==='JScrollPane')this.initScroll(a);"
     "else "
