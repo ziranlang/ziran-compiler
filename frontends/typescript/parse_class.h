@@ -1988,7 +1988,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   /* Imported Java classes have ordinary constructors. Only host component
    * bases use the extend(initializer) convention. */
   const char *extension = strrchr(l->source->path, '.');
-  int java_base = base && extension && !strcmp(extension, ".java");
+  int java_class = extension && !strcmp(extension, ".java");
+  int java_base = base && java_class;
   int null_base = !js_class && base && base->kind == N_NULL;
   int source_base =
       parent || java_base ||
@@ -2090,10 +2091,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   /* TypeScript keeps its public methods once on the prototype, the parent of
    * every instance, as JavaScript does, so that a base and each derived
    * class agree on where a method is. super then reads the base prototype
-   * through the home object. Host adapters, Java bases and ambient classes
-   * keep their own conventions. */
+   * through the home object. Java roots and subclasses must both use the
+   * instance convention. A prototype on just the root breaks super calls
+   * and introduces a runtime class reference into type-only imports. */
   int shared_methods = !js_class && !frontend_javascript_source(l->source) &&
-                       !p->ambient && !java_base && !null_base &&
+                       !p->ambient && !java_class && !null_base &&
                        (!base || source_base || error_base);
   /* Its instances then find the prototype by their kind, without an own parent. */
   int kinded = shared_methods && !base && top_level && declaration == 1 && !decorators;
