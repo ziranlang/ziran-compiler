@@ -1,6 +1,9 @@
 /* Stateful java.util text consumers. Matcher offsets and scanner positions use UTF-16
  * units. */
 static const char *scan_type(const char *owner) {
+  if (!strcmp(owner, "java.io.StreamTokenizer")) {
+    return "$StreamTokens";
+  }
   if (!strcmp(owner, "java.util.StringJoiner")) {
     return "$StringJoiner";
   }
@@ -308,4 +311,59 @@ static const char scan_support[] =
     "advance():boolean{if(this.matcher===null){if(!this.input.hasNext())return "
     "false;this.current=this.input.next();return true;}if(!this.matcher.find())return "
     "false;this.current=this.matcher.toMatchResult();if(this.input!==null)this.input."
-    "pos=this.matcher.end();return true;}} ";
+    "pos=this.matcher.end();return true;}} "
+    /* StreamTokenizer uses an independent syntax table and one-unit lookahead. */
+    "class $StreamTokens { "
+    "input:any;flags:number[]=[];ttype=-4;sval:any=null;nval=0;line=1;look=-2;replay="
+    "false;eol=false;lower=false;slashes=false;blocks=false;afterCR=false; "
+    "constructor(source:any){if(source===null)throw new "
+    "Error('NullPointerException');this.input=source;this.resetSyntax();this.wordChars("
+    "65,90);this.wordChars(97,122);this.wordChars(160,255);this.whitespaceChars(0,32);"
+    "this.commentChar(47);this.quoteChar(34);this.quoteChar(39);this.parseNumbers();} "
+    "range(a:number,b:number,f:number,add:boolean=false){for(let "
+    "i=Math.max(0,a);i<=Math.min(255,b);i++)this.flags[i]=add?this.flags[i]|f:f;} "
+    "resetSyntax(){this.range(0,255,0);}ordinaryChar(c:number){this.range(c,c,0);}"
+    "ordinaryChars(a:number,b:number){this.range(a,b,0);}wordChars(a:number,b:number){"
+    "this.range(a,b,4,true);}whitespaceChars(a:number,b:number){this.range(a,b,1);}"
+    "commentChar(c:number){this.range(c,c,16);}quoteChar(c:number){this.range(c,c,8);}"
+    "parseNumbers(){this.range(48,57,2,true);this.range(45,46,2,true);} "
+    "eolIsSignificant(v:boolean){this.eol=v;}lowerCaseMode(v:boolean){this.lower=v;}"
+    "slashSlashComments(v:boolean){this.slashes=v;}slashStarComments(v:boolean){this."
+    "blocks=v;}lineno(){return "
+    "this.line;}pushBack(){if(this.ttype!==-4)this.replay=true;} "
+    "peek():number{if(this.look===-2)this.look=this.input.read();return "
+    "this.look;}read():number{const c=this.peek();this.look=-2;return "
+    "c;}kind(c:number):number{return c<0?0:c>255?4:this.flags[c];} "
+    "quoted(q:number):number{let "
+    "s='';while(this.peek()>=0&&this.peek()!==13&&this.peek()!==10){let "
+    "c=this.read();if(c===q)break;if(c===92){c=this.read();if(c>=48&&c<=55){const "
+    "limit=c<=51?2:1;c-=48;for(let "
+    "i=0;i<limit&&this.peek()>=48&&this.peek()<=55;i++)c=c*8+this.read()-48;}else{"
+    "const "
+    "k='abfnrtv'.indexOf(String.fromCharCode(c));if(k>=0)c=[7,8,12,10,13,9,11][k];}}s+="
+    "String.fromCharCode(c);}this.sval=s;return q;} "
+    "number(c:number):number{const "
+    "neg=c===45;if(neg){if(this.peek()!==46&&(this.peek()<48||this.peek()>57))return "
+    "45;c=this.read();}let "
+    "n=0,scale=1,point=false;for(;;){if(c===46)point=true;else{n=n*10+c-48;if(point)"
+    "scale*=10;}c=this.peek();if((c<48||c>57)&&(c!==46||point))break;this.read();}this."
+    "nval=neg?-n/scale:n/scale;return -2;} "
+    "nextToken():number{if(this.replay){this.replay=false;return "
+    "this.ttype;}this.sval=null;this.ttype=this.token();return this.ttype;} "
+    "token():number{for(;;){if(this.afterCR){this.afterCR=false;if(this.peek()===10)"
+    "this.read();}const c=this.read();if(c<0)return -1;const "
+    "f=this.kind(c);if(f&1){if(c===13||c===10){this.line++;this.afterCR=c===13;if(this."
+    "eol)return 10;}continue;}if(f&2)return this.number(c);if(f&4){let "
+    "s=String.fromCharCode(c);while(this.kind(this.peek())&6)s+=String.fromCharCode("
+    "this.read());this.sval=this.lower?s.toLowerCase():s;return -3;}if(f&8)return "
+    "this.quoted(c); "
+    "if(c===47&&this.blocks&&this.peek()===42){this.read();for(;;){const "
+    "b=this.read();if(b<0)return "
+    "-1;if(b===42&&this.peek()===47){this.read();break;}if(b===10||b===13){this.line++;"
+    "if(b===13&&this.peek()===10)this.read();}}continue;} "
+    "if((f&16)||(c===47&&this.slashes&&this.peek()===47)){while(this.peek()>=0&&this."
+    "peek()!==10&&this.peek()!==13)this.read();continue;}return c;}} "
+    "toString():string{const t=this.ttype;const "
+    "text=t===-4?'NOTHING':t===-1?'EOF':t===10?'EOL':t===-2?'n='+this.nval+(Number."
+    "isInteger(this.nval)?'.0':''):this.sval!==null?this.sval:\"'\"+String."
+    "fromCharCode(t)+\"'\";return 'Token['+text+'], line '+this.line;}} ";
