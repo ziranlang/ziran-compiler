@@ -1,8 +1,24 @@
+#include "xml_data.h"
 #include "xml_path.h"
 #include "xml_sax_parser.h"
 
 /* JAXP factories use the same in-memory cursor for DOM and SAX. */
 static const char *xml_library_type(Java *j, const char *owner) {
+  if (!strncmp(owner, "javax.xml.datatype.", 19)) {
+    static const char *const names[] = {"DatatypeFactory",         "Duration",
+                                        "XMLGregorianCalendar",    "DatatypeConstants",
+                                        "DatatypeConstants.Field", NULL};
+    static const char *const types[] = {"$XmlData", "$XmlDuration", "$XmlDate", "any",
+                                        "$XmlField"};
+    for (int i = 0; names[i]; i++) {
+      if (!strcmp(owner + 19, names[i])) {
+        if (j) {
+          j->xml_data = 1;
+        }
+        return types[i];
+      }
+    }
+  }
   if (!strcmp(owner, "javax.xml.namespace.NamespaceContext")) {
     return "any";
   }
@@ -38,6 +54,34 @@ static const char *sdk_member(Java *j, const char *owner, Lexer *look);
 
 static const char *xml_factory_call(Java *j) {
   Lexer look;
+  const char *dt = "javax.xml.datatype.DatatypeFactory";
+  const char *method_name = sdk_call(j, dt, &look);
+  if (method_name && (!strcmp(method_name, "newInstance") ||
+                      !strcmp(method_name, "newDefaultInstance"))) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->xml_data = 1;
+    write_word(j, format(j, "$XmlData.%s", method_name));
+    arguments(j);
+    return dt;
+  }
+  const char *part = sdk_member(j, "javax.xml.datatype.DatatypeConstants", &look);
+  if (part) {
+    static const char *const units[] = {"YEARS",   "MONTHS",  "DAYS", "HOURS",
+                                        "MINUTES", "SECONDS", NULL};
+    for (int i = 0; units[i]; i++) {
+      if (!strcmp(part, units[i])) {
+        while (j->l.token.start < look.token.start) {
+          next(j);
+        }
+        j->xml_data = 1;
+        write_word(j, format(j, "new $XmlField(%d)", i));
+        return "javax.xml.datatype.DatatypeConstants.Field";
+      }
+    }
+  }
+
   const char *factory = "javax.xml.xpath.XPathFactory";
   const char *call = sdk_call(j, factory, &look);
   if (call && (!strcmp(call, "newInstance") || !strcmp(call, "newDefaultInstance"))) {
@@ -109,6 +153,11 @@ static const char *xml_factory_call(Java *j) {
 }
 
 static void xml_prepare(Java *j) {
+  if (j->xml_data) {
+    j->xml_stax = j->big_numbers = 1;
+    j->calendar |= 3;
+    wrap(j, 0, xml_data_support, "");
+  }
   if (j->xml_path) {
     j->xml_dom = 1;
     wrap(j, 0, xml_path_support, "");
