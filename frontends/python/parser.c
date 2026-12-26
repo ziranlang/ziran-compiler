@@ -4159,6 +4159,7 @@ static const char *stdlib_module(const char *module) {
       {"heapq", "python-collections/heapq.c"},
       {"bisect", "python-collections/bisect.c"},
       {"datetime", "python-datetime/datetime.c"},
+      {"zoneinfo", "python-datetime/zoneinfo.c"},
       {"struct", "python-struct/struct.c"},
       {"base64", "python-binascii/base64.c"},
       {"random", "python-random/random.c"},
