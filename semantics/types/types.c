@@ -4641,6 +4641,9 @@ static void inherit_interface(Frontend *f, Scope *scope, Node *decl, Type *type,
        (base->element && !check_assignable(type->element, base->element, 0)) ||
        (base->symbol_index &&
         !check_assignable(type->symbol_index, base->symbol_index, 0)));
+  /* A recursive override can inspect any inherited member. Complete the
+   * shape before validating overrides, independent of declaration order. */
+  Symbol *existing = type->properties;
   for (Symbol *p = base->properties; p; p = p->next) {
     Symbol *own = type->properties;
     while (own && strcmp(own->name, p->name)) {
@@ -4648,9 +4651,14 @@ static void inherit_interface(Frontend *f, Scope *scope, Node *decl, Type *type,
     }
     if (!own) {
       property(f, type, p->name, p->type, p->optional)->declaration = p->declaration;
-      continue;
     }
-    if (!checking) {
+  }
+  for (Symbol *p = checking ? base->properties : NULL; p; p = p->next) {
+    Symbol *own = existing;
+    while (own && strcmp(own->name, p->name)) {
+      own = own->next;
+    }
+    if (!own) {
       continue;
     }
     Symbol *member = declared;

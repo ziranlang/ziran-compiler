@@ -1018,6 +1018,18 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
       to->properties) {
     return primitive_shape(from, to, depth, path);
   }
+  /* A callable can refer back to itself through a field or its result.
+   * Close only the recursive edge: the outer comparison still checks every
+   * remaining property and the signatures. */
+  TypePair callable = {from, to, path, NULL};
+  if (from->kind == ZX_FUNCTION && to->kind == ZX_FUNCTION) {
+    for (const TypePair *seen = path; seen; seen = seen->parent) {
+      if (seen->from == from && seen->to == to) {
+        return 1;
+      }
+    }
+    path = &callable;
+  }
   if (to->properties &&
       (((primitive || from->kind == ZX_FUNCTION) && to->kind == from->kind) ||
        ((from->kind == ZX_FUNCTION || (primitive && from->properties)) &&
