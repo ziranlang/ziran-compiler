@@ -3328,6 +3328,13 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       static_uses = private_static_accesses(statics->items, NULL);
       static_uses = private_static_accesses(static_body->items, static_uses);
       static_uses = private_static_accesses(decorations[0], static_uses);
+      /* Private accessor bodies live on the slot descriptor until
+       * private_finish replaces the empty static binding. */
+      for (PrivateSlot *slot = slots; slot; slot = slot->next) {
+        if (slot->is_static && slot->member && slot->member->c) {
+          static_uses = private_static_accesses(slot->member->c, static_uses);
+        }
+      }
     }
     if (shared_methods) {
       /* Methods on the prototype reach private state through the receiver. */
