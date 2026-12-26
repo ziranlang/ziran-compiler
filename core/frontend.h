@@ -136,6 +136,26 @@ uint32_t frontend_regexp_installer(Frontend *, SourceModule *);
 void frontend_ask_prototype(Frontend *, uint32_t function, int prototype);
 /* Whether MODULE is Python, whose own runtime reflects on Python values only. */
 int python_module(const SourceModule *module);
+
+/* Python emits Reflect.apply with a real argument array. The engine can call
+ * with a receiver directly, so this use alone needs no Reflect namespace. */
+static inline int python_receiver_call(SourceModule *m, Node *member, Node *call) {
+  if (!python_module(m) || !member || member->kind != N_GET ||
+      strcmp(member->text, "apply") || !call || call->kind != N_CALL ||
+      call->a != member || (call->flags & F_CONSTRUCT) ||
+      ((call->flags | member->flags) & F_OPTIONAL)) {
+    return 0;
+  }
+  int count = 0;
+  for (Node *arg = call->items; arg; arg = arg->next) {
+    if (arg->flags & F_SPREAD) {
+      return 0;
+    }
+    count++;
+  }
+  return count == 3;
+}
+
 void frontend_declare_type_parameters(Frontend *, Scope *, Node *);
 Type *frontend_type(Frontend *, Scope *, Node *);
 Node *frontend_copy_type_syntax(Arena *, Node *);

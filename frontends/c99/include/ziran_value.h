@@ -30,6 +30,10 @@ enum {
  * value slots serve C, Lua and TypeScript callers. */
 void __zxv_export(const char *name, zx_value value);
 #define zxv_export __zxv_export
+/* Like zxv_export, with a promise that constructing this value can be
+ * skipped when the image has no reader of this export. */
+void __zxv_export_optional(const char *name, zx_value value);
+#define zxv_export_optional __zxv_export_optional
 void __zxv_type_source(const char *declaration, ...);
 #define zxv_type_source __zxv_type_source
 /* Marks the module's public surface as spelled by its own C declarations:

@@ -127,9 +127,10 @@ struct CStatic {
   const char *text;
   size_t length;
   size_t unit;
-  int used;        /* a string literal whose address some code takes */
-  int static_data; /* an initializer can read the literal before any body */
-  CWords users;    /* lowered functions that take this literal's address */
+  int used;            /* a string literal whose address some code takes */
+  int static_data;     /* an initializer can read the literal before any body */
+  uint32_t first, end; /* removable table initialization */
+  CWords users;        /* lowered functions that take this literal's address */
   CStatic *next;
 };
 
@@ -1226,17 +1227,18 @@ static uint32_t property(Emit *e, uint32_t object, uint32_t key, uint32_t value,
 
 static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   const char *op = name + 6;
-  if (!strcmp(op, "export") || !strcmp(op, "types") || !strcmp(op, "type_source") ||
-      !strcmp(op, "declared_public")) {
+  int optional = !strcmp(op, "export_optional");
+  if (optional || !strcmp(op, "export") || !strcmp(op, "types") ||
+      !strcmp(op, "type_source") || !strcmp(op, "declared_public")) {
     if (!expr->integer || e->fn != e->m->c->initializer) {
       c99_error(e->m->c, expr->line, expr->file,
                 "zxv_%s must be a direct statement in zx_module_init", op);
     }
-    if (!strcmp(op, "export")) {
+    if (optional || !strcmp(op, "export")) {
       uint32_t first = here(e);
       uint32_t value = expression(e, expr->args->next);
       EMIT(e, GLOBAL_SET, (uint32_t)e->module->index, (uint32_t)expr->integer, value);
-      if (pure_export_value(expr->args->next)) {
+      if (optional || pure_export_value(expr->args->next)) {
         SourceInitializer *span = source_alloc(&e->frontend->arena, sizeof *span);
         *span = (SourceInitializer){.function = e->index,
                                     .first = first,
@@ -2341,12 +2343,29 @@ static uint32_t linear_unit_base(Emit *e, C99 *unit) {
   return TEMP(e, DIRECT, unit->function_base + unit->function_count + 1);
 }
 
+static void static_user(CStatic *s, uint32_t index) {
+  for (size_t i = 0; i < s->users.count; i++) {
+    if (s->users.data[i] == index) {
+      return;
+    }
+  }
+  words_push(&s->users, index);
+}
+
 static uint32_t linear_static(Emit *e, CVar *var) {
   CVar *def = var->definition ? var->definition : var;
   if (def->slot < 0) {
     c99_error(e->m->c, var->line, var->file,
               "undefined reference to data symbol '%s' in portable ZX image",
               var->name);
+  }
+  if (def->storage == 1 && def->type->kind == C_ARRAY) {
+    for (CStatic *s = e->m->statics; s; s = s->next) {
+      if (s->var == def) {
+        static_user(s, e->index);
+        break;
+      }
+    }
   }
   return linear_offset(e, linear_unit_base(e, def->unit), (size_t)def->slot);
 }
@@ -3229,6 +3248,96 @@ static void separate_jump(Emit *e, const C99 *callee) {
   patch(e, normal, 1, here(e));
 }
 
+static int leaf_builtin(const char *name) {
+  static const char *const operations[] = {"fabs",
+                                           "__zxv_same",
+                                           "__zxv_equal",
+                                           "__zxv_number",
+                                           "__zxv_as_number",
+                                           "__zxv_boolean",
+                                           "__zxv_truth",
+                                           "__zxv_undefined",
+                                           "__zxv_null",
+                                           "__zxv_typeof",
+                                           "__zxv_value_type",
+                                           "__zxv_is_number",
+                                           "__zxv_is_array",
+                                           "__zxv_is_string",
+                                           "__zxv_is_bytes",
+                                           "__zxv_is_closure",
+                                           "__zxv_get",
+                                           "__zxv_length"};
+  for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {
+    if (!strcmp(name, operations[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Short scalar expressions can use their already converted argument registers
+ * directly. Admit only read-only operands and primitive operations so there is
+ * no frame, recursive expansion or hidden write to an argument. */
+static int leaf_expression(CExpr *x, int *budget) {
+  if (!x || --*budget < 0) {
+    return 0;
+  }
+  switch (x->kind) {
+  case CX_INT:
+  case CX_FLOAT:
+    return 1;
+  case CX_NAME:
+    return !((CVar *)x->cast)->is_global && !((CVar *)x->cast)->storage &&
+           !variable_memory((CVar *)x->cast);
+  case CX_CAST:
+    return leaf_expression(x->a, budget);
+  case CX_UNARY:
+    return (x->op == '!' || x->op == '-' || x->op == '+' || x->op == '~') &&
+           leaf_expression(x->a, budget);
+  case CX_BINARY:
+  case CX_LOGICAL:
+    return leaf_expression(x->a, budget) && leaf_expression(x->b, budget);
+  case CX_CALL:
+    if (x->a->kind != CX_NAME || ((CVar *)x->a->cast)->type->kind != C_FUNCTION ||
+        ((CVar *)x->a->cast)->function || !leaf_builtin(x->a->text)) {
+      return 0;
+    }
+    for (CExpr *arg = x->args; arg; arg = arg->next) {
+      if (!leaf_expression(arg, budget)) {
+        return 0;
+      }
+    }
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+static CExpr *scalar_leaf(CFn *fn) {
+  if (!fn->is_static || !fn->body || fn->body->kind != CS_BLOCK || fn->type->variadic ||
+      fn->type->param_count > 3 || fn->type->base->kind == C_RECORD ||
+      fn->type->base->kind == C_VOID) {
+    return NULL;
+  }
+  size_t count = 0;
+  for (CVar *p = fn->params; p; p = p->next) {
+    if (variable_memory(p) || p->type->qualifiers & C_QUAL_VOLATILE) {
+      return NULL;
+    }
+    count++;
+  }
+  if (count != fn->type->param_count) {
+    return NULL;
+  }
+  CStmt *body = fn->body->list;
+  int budget = 12;
+  if (!body || body->next || body->kind != CS_RETURN ||
+      !leaf_expression(body->expr, &budget)) {
+    return NULL;
+  }
+  return body->expr;
+}
+
 static uint32_t linear_call(Emit *e, CExpr *x) {
   CExpr *callee = x->a;
   CType *signature =
@@ -3303,7 +3412,28 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     words_push(&words, direct ? base : linear_box(e, base, linear_word()));
   }
   uint32_t value;
-  if (direct) {
+  CExpr *leaf = direct && owner == e->m->module && !e->m->nonlocal_jumps &&
+                        words.count == direct->type->param_count + 1
+                    ? scalar_leaf(direct)
+                    : NULL;
+  if (leaf) {
+    uint32_t saved[3];
+    size_t i = 0;
+    for (CVar *p = direct->params; p; p = p->next) {
+      saved[i] = p->reg;
+      p->reg = words.data[++i];
+    }
+    value = typed_cast(e, linear_value(e, leaf), leaf->type, result);
+    if (value < e->reserved) {
+      uint32_t copy = fresh(e);
+      move(e, copy, value);
+      value = copy;
+    }
+    i = 0;
+    for (CVar *p = direct->params; p; p = p->next) {
+      p->reg = saved[i++];
+    }
+  } else if (direct) {
     value = temporary(e, ZX_OP_DIRECT, words.data, words.count);
   } else {
     value = call_closure(e, function, &words);
@@ -3352,13 +3482,7 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
   case CX_STRING: {
     CStatic *s = static_intern_string(e->m, x);
     s->used = 1;
-    size_t user = 0;
-    while (user < s->users.count && s->users.data[user] != e->index) {
-      user++;
-    }
-    if (user == s->users.count) {
-      words_push(&s->users, e->index);
-    }
+    static_user(s, e->index);
     *out = linear_offset(e, linear_unit_base(e, NULL), s->offset);
     return 1;
   }
@@ -3467,6 +3591,76 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
 
 static uint32_t linear_value(Emit *e, CExpr *x) {
   return typed_value(e, x);
+}
+
+/* Encode dense integer tables in the same little-endian layout as linear
+ * stores. Leave expressions, relocations and unusual layouts to linear_init. */
+static int table_bytes(C99 *c, CType *type, CExpr *init, unsigned char *out,
+                       size_t size) {
+  if (init->kind == CX_INT && c99_is_integer(type) && type->kind != C_BOOL &&
+      size <= 8) {
+    uint64_t value = (uint64_t)init->integer;
+    for (size_t i = 0; i < size; i++) {
+      out[i] = (unsigned char)(value >> (8 * i));
+    }
+    return 1;
+  }
+  if (init->kind != CX_INITIALIZER) {
+    return 0;
+  }
+  if (type->kind == C_ARRAY) {
+    size_t stride = c99_sizeof(c, type->base);
+    for (CExpr *v = init->args; v; v = v->next) {
+      if (!stride || stride > size || !table_bytes(c, type->base, v, out, stride)) {
+        return 0;
+      }
+      out += stride;
+      size -= stride;
+    }
+    return 1;
+  }
+  if (type->kind != C_RECORD || type->record->is_union) {
+    return 0;
+  }
+  CMember *field = type->record->members;
+  for (CExpr *v = init->args; v; v = v->next, field = field->next) {
+    if (!field || !field->name || field->bit_field || field->offset >= size) {
+      return 0;
+    }
+    size_t width = c99_sizeof(c, field->type);
+    if (width > size - field->offset ||
+        !table_bytes(c, field->type, v, out + field->offset, width)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int linear_table(Emit *e, uint32_t at, CType *type, CExpr *init) {
+  if (type->kind != C_ARRAY || !init || init->kind != CX_INITIALIZER || !init->args ||
+      !init->args->next) {
+    return 0;
+  }
+  size_t size = c99_sizeof(e->m->c, type);
+  if (size < 256 || size > 16 * 1024 * 1024) {
+    return 0;
+  }
+  /* Do not turn an implicit zero-filled tail into a large literal. */
+  size_t count = 0;
+  for (CExpr *item = init->args; item; item = item->next) {
+    count++;
+  }
+  if (count != type->count) {
+    return 0;
+  }
+  unsigned char *bytes = calloc(size, 1);
+  int packed = bytes && table_bytes(e->m->c, type, init, bytes, size);
+  if (packed) {
+    uint32_t data = byte_string(e, (const char *)bytes, size, 0);
+    linear_memory(e, ZX_MEMORY_DATA, at, data, at);
+  }
+  free(bytes);
+  return packed;
 }
 
 static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init) {
@@ -3977,16 +4171,8 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
        * functions dropped by the final linker can disappear. Static object
        * initializers still receive all literals before they run. */
       if (!s->static_data) {
-        for (size_t user = 0; user < s->users.count; user++) {
-          SourceInitializer *span = source_alloc(&m->frontend->arena, sizeof *span);
-          *span = (SourceInitializer){.function = index,
-                                      .first = first,
-                                      .end = here(&e),
-                                      .slot = UINT32_MAX,
-                                      .next = m->module->initializers,
-                                      .demanded_function = s->users.data[user]};
-          m->module->initializers = span;
-        }
+        s->first = first;
+        s->end = here(&e);
       }
     }
   }
@@ -4022,9 +4208,33 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
         clear_above(&e, e.reserved);
         continue;
       }
+      uint32_t first = here(&e);
       uint32_t at = linear_offset(&e, e.static_reg, s->offset);
-      linear_init(&e, at, s->var->type, s->init);
+      if (!linear_table(&e, at, s->var->type, s->init)) {
+        linear_init(&e, at, s->var->type, s->init);
+      }
       clear_above(&e, e.reserved);
+      if (!deferred && s->var->storage == 1 && s->var->type->kind == C_ARRAY &&
+          (s->var->type->base->qualifiers & C_QUAL_CONST)) {
+        s->first = first;
+        s->end = here(&e);
+      }
+    }
+  }
+  /* By now even references from later static initializers are known. The
+   * linker keeps the whole span if any function taking the address survives. */
+  for (CStatic *s = m->statics; s; s = s->next) {
+    if (s->first < s->end) {
+      for (size_t i = 0; i < s->users.count; i++) {
+        SourceInitializer *span = source_alloc(&m->frontend->arena, sizeof *span);
+        *span = (SourceInitializer){.function = index,
+                                    .first = s->first,
+                                    .end = s->end,
+                                    .slot = UINT32_MAX,
+                                    .next = m->module->initializers,
+                                    .demanded_function = s->users.data[i]};
+        m->module->initializers = span;
+      }
     }
   }
   if (c->initializer) {

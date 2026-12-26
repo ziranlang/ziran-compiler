@@ -1491,7 +1491,8 @@ static const struct {
               "}\n"},
     {"$binary",
      "function $binary(op, a, b) {\n"
-     "  a = $integerPayload(a); b = $integerPayload(b);\n"
+     "  if (typeof a === 'object') a = $integerPayload(a);\n"
+     "  if (typeof b === 'object') b = $integerPayload(b);\n"
      "  const at = typeof a, bt = typeof b;\n"
      "  const af = at === 'number' ? !Number.isInteger(a) || (a === 0 && 1 / a < 0) :\n"
      "    at === 'object' && a !== null && a.$python_float === true;\n"
@@ -2003,6 +2004,10 @@ static const struct {
      "  }\n"
      "  return bound;\n"
      "}\n"},
+    {"$moduleCall", "function $moduleCall(x,name,...args) {\n"
+                    "  const fn = x[name] ?? $missingMethod(x,name);\n"
+                    "  return $callWith(fn,x,args);\n"
+                    "}\n"},
     {"$method",
      "function $method(x,name,...args) {\n"
      "  if(x===$class($dict) && name!=='fromkeys') {\n"

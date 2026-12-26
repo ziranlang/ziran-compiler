@@ -2537,7 +2537,8 @@ static void module_bindings(C99 *c, CFn *fn) {
       }
       *text = 0;
       call->integer = 1;
-    } else if (!strcmp(call->a->text, "__zxv_export")) {
+    } else if (!strcmp(call->a->text, "__zxv_export") ||
+               !strcmp(call->a->text, "__zxv_export_optional")) {
       CExport *binding = node_memory(c, sizeof *binding);
       binding->call = call;
       binding->name = binding_literal(c, call->args);

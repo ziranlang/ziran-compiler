@@ -14,6 +14,7 @@
 typedef struct Tree {
   const char *field, *kind, *text;
   size_t offset;
+  int module_call;
   int unset; /* A read of a name that may have no value. */
   struct Tree *child, *next;
 } Tree;
@@ -54,6 +55,8 @@ typedef struct PlainMark {
 typedef struct Python {
   struct Python *imports;
   Binding *libraries;
+  Binding *projection;
+  unsigned projection_id;
   FloatConstant *floats;
   Source *source, *generated;
   Arena *arena;
@@ -2607,7 +2610,12 @@ static void call(Python *p, Tree *n) {
   if (run || boxed) {
     emit(p, "(await ");
   }
-  if (is(fn, "Attribute") && type_method(p, fn)) {
+  if (fn->module_call) {
+    emit(p, "$moduleCall(");
+    expr(p, field(fn, "value"));
+    emit(p, ",'%s'", text(fn, "attr"));
+    arguments(p, n, 1);
+  } else if (is(fn, "Attribute") && type_method(p, fn)) {
     emit(p, "(");
     arguments(p, n, 0);
   } else if (is(fn, "Attribute")) {
@@ -4440,6 +4448,85 @@ static void link_members(Python *p, const char *module, const char *const *names
   module_metadata(p->imports, module, names);
 }
 
+/* Direct calls on an unaliased module cannot need instance descriptors. Stop
+ * at any escape, rebinding, second import or scope with separate bindings. */
+static int module_uses(Python *p, Tree *n, Tree *parent, Tree *outer, Tree *import,
+                       const char *root, const char *part, Binding **members,
+                       int mark) {
+  for (; n; n = n->next) {
+    if (n == import) {
+      continue;
+    }
+    if (function(n) || is(n, "ClassDef") || is(n, "Lambda") || is(n, "Import") ||
+        is(n, "ImportFrom") || is(n, "ExceptHandler") || is(n, "Match") ||
+        is(n, "comprehension")) {
+      return 0;
+    }
+    if (is(n, "Name")) {
+      const char *name = text(n, "id");
+      if (listed(" globals locals vars eval exec __import__ ", name)) {
+        return 0;
+      }
+      if (!strcmp(name, root)) {
+        if (!is(parent, "Attribute") || field(parent, "value") != n) {
+          return 0;
+        }
+        Tree *member = parent;
+        if (part) {
+          if (strcmp(text(parent, "attr"), part) || !is(outer, "Attribute") ||
+              field(outer, "value") != parent) {
+            return 0;
+          }
+          member = outer;
+        }
+        if (!is(field(member, "ctx"), "Load")) {
+          return 0;
+        }
+        const char *attr = text(member, "attr");
+        if (attr[0] == '_' || !strcmp(attr, "constructor")) {
+          return 0;
+        }
+        if (mark) {
+          if (!part && is(outer, "Call") && field(outer, "func") == member) {
+            member->module_call = 1;
+          }
+        } else {
+          Binding *b = *members;
+          while (b && strcmp(b->name, attr)) {
+            b = b->next;
+          }
+          if (!b) {
+            b = source_alloc(p->arena, sizeof *b);
+            b->name = attr;
+            b->next = *members;
+            *members = b;
+          }
+        }
+      }
+    }
+    if (!module_uses(p, n->child, n, parent, import, root, part, members, mark)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static Binding *static_members(Python *p, Tree *n, const char *name) {
+  if (!p->directory || p->modules->next || p->module->body != n ||
+      more(field(n, "names")) || p->finds_modules || p->uses_namespace) {
+    return NULL;
+  }
+  const char *dot = strchr(name, '.');
+  const char *root = dot ? source_text(p->arena, name, (size_t)(dot - name)) : name;
+  const char *part = dot ? dot + 1 : NULL;
+  Binding *members = NULL;
+  if (!module_uses(p, n, NULL, NULL, n, root, part, &members, 0)) {
+    return NULL;
+  }
+  module_uses(p, n, NULL, NULL, n, root, part, &members, 1);
+  return members;
+}
+
 static void import_module(Python *p, Tree *n, unsigned id) {
   int from = is(n, "ImportFrom");
   if (from && program_import(p, n, text(n, "module"))) {
@@ -4498,6 +4585,9 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     }
     const char *library = exports ? stdlib_module(module) : NULL;
     if (library) {
+      if (!from) {
+        static_members(p, n, name);
+      }
       link_library(p, module, library, exports);
     }
     if (exports && !strcmp(name, "*")) {
@@ -4578,10 +4668,27 @@ static void import_module(Python *p, Tree *n, unsigned id) {
                        "Python stdlib import requires ZIRAN_ROOT: %s", module);
         }
         const char *adapter = library_adapter(stdlib);
+        int reexport = !strcmp(module, "pendulum") || !strcmp(module, "dateutil") ||
+                       !strncmp(module, "dateutil.", 9);
+        const char *suffix = strrchr(stdlib, '.');
+        Binding *members = !from && !reexport && suffix && !strcmp(suffix, ".c")
+                               ? static_members(p, n, name)
+                               : NULL;
+        int narrow = members && (!adapter || !strcmp(adapter, "$arrayModule"));
         emit(p->imports, "import * as $module%u%s from '%s/modules/%s';\n", id,
-             adapter ? "_native" : "", root, stdlib);
-        if (!strcmp(module, "pendulum") || !strcmp(module, "dateutil") ||
-            !strncmp(module, "dateutil.", 9)) {
+             adapter || narrow ? "_native" : "", root, stdlib);
+        if (narrow) {
+          p->projection = members;
+          p->projection_id = id;
+          if (adapter) {
+            Binding *hook = source_alloc(p->arena, sizeof *hook);
+            hook->name = "_python_numeric";
+            hook->next = members;
+            p->projection = hook;
+          }
+          emit(p->imports, "const $module%u=%s($module%u_native);\n", id,
+               adapter ? adapter : "", id);
+        } else if (reexport) {
           emit(p->imports, "const $module%u=$module%u_native._%s;\n", id, id, module);
         } else if (adapter) {
           int partial = strstr(stdlib, "functools") &&
@@ -5501,6 +5608,22 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   p->generated->text = p->buffer;
   Node *root = source_parse(p->generated, 0);
   if (root) {
+    if (p->projection) {
+      char name[64];
+      snprintf(name, sizeof name, "$module%u_native", p->projection_id);
+      for (Node *n = root->items; n; n = n->next) {
+        if (n->kind != N_IMPORT || !n->items || strcmp(n->items->text, "*") ||
+            strcmp(n->items->a->text, name)) {
+          continue;
+        }
+        for (Binding *b = p->projection; b; b = b->next) {
+          Node *key = source_node(p->generated, N_STRING, n->start);
+          key->text = b->name;
+          key->next = n->items->c;
+          n->items->c = key;
+        }
+      }
+    }
     python_prune_absent(root, helpers);
     python_selectors(root, "$method", "name", 1);
     python_selectors(root, "$compare", "op", 0);

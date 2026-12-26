@@ -1436,6 +1436,16 @@ static void import_namespace(Frontend *f, SourceModule *m, Node *binding,
     if (s->is_type || (dependency->tree && !(s->declaration->flags & F_EXPORT))) {
       continue;
     }
+    /* A frontend may prove that a private namespace only exposes these keys. */
+    if (binding->c) {
+      Node *key = binding->c;
+      while (key && strcmp(key->text, s->name)) {
+        key = key->next;
+      }
+      if (!key) {
+        continue;
+      }
+    }
     char *alias = source_alloc(&f->arena, 72);
     snprintf(alias, 72, "[[Namespace%zu.%zu]]", binding->start, index++);
     Symbol *local = frontend_declare(f, m->scope, alias, binding, 0);

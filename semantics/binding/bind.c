@@ -344,6 +344,9 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
     m->needs_javascript_json = 1;
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
              !strcmp(resolved->name, "Reflect")) {
+    if (python_receiver_call(m, parent, outer)) {
+      return;
+    }
     m->needs_javascript_reflect = 1;
     /* An escaped Reflect namespace can inspect all inherited properties. */
     if (!parent || parent->kind != N_GET || !outer || outer->kind != N_CALL ||
