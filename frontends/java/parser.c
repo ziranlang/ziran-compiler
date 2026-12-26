@@ -62,6 +62,7 @@ typedef struct {
   int styled;
   int awt;
   int factories;
+  int futures;
   int synchronizers;
   int functions;
   int pipelines, sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps,
@@ -597,6 +598,7 @@ static int print_set_type(const char *owner);
 #include "sql_errors.h"
 #include "rows.h"
 #include "xml_dom.h"
+static int future_type(const char *name);
 #include "synchronizers.h"
 #include "functions.h"
 #include "trees.h"
@@ -641,6 +643,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (xml_dom_type(base)) {
     j->xml_dom = 1;
     return xml_dom_type(base);
+  }
+  if (future_type(base)) {
+    j->threads = j->futures = 1;
+    return "$Future";
   }
   if (sync_type(base)) {
     j->threads = j->synchronizers = 1;
@@ -1229,6 +1235,7 @@ static const char *fn_static(Java *j) {
 
 #include "buffers.h"
 #include "sequences.h"
+#include "futures.h"
 #include "factories.h"
 #include "maps.h"
 #include "vectors.h"
@@ -1396,6 +1403,26 @@ static const char *sdk_constructor(Java *j) {
   if (swing_text_type(owner)) {
     return swing_text_constructor(j, owner, look);
   }
+  if (!strcmp(owner, "java.util.concurrent.CompletableFuture")) {
+    if (token_take(&look, "<")) {
+      if (look.token.kind == TOK_NAME) {
+        lex_next(&look);
+      }
+      if (!token_take(&look, ">")) {
+        return NULL;
+      }
+    }
+    if (!token_is(&look, "(")) {
+      return NULL;
+    }
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->threads = j->futures = 1;
+    write_word(j, "new $Future");
+    arguments(j);
+    return owner;
+  }
   if (sync_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -1439,6 +1466,9 @@ static const char *operand(Java *j) {
   }
   if (!sdk_type) {
     sdk_type = style_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = future_call(j);
   }
   if (!sdk_type) {
     sdk_type = factory_call(j);
@@ -1920,6 +1950,10 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance && j->futures && future_type(kind) && token_is(&j->l, "(")) {
+        kind = future_method(j, kind, name);
+        continue;
+      }
       if (instance && j->functions && function_type(kind) && token_is(&j->l, "(")) {
         const JavaFn *fn = function_type(kind);
         if (!strcmp(name, "andThen") && !strcmp(fn->method, "accept")) {
@@ -2455,7 +2489,8 @@ static void expression(Java *j, const char *target) {
   size_t start = j->length;
   const char *from = operation(j, 2);
   if (target && !strcmp(target, "var") &&
-      (builder_type(j, from) || stream_type(from) || pipeline_kind(from)) &&
+      (builder_type(j, from) || future_type(from) || stream_type(from) ||
+       pipeline_kind(from)) &&
       j->locals) {
     j->locals->type = from;
   }
@@ -2765,7 +2800,7 @@ static void statement_body(Java *j) {
               xml_dom_type(owner) || tree_type(owner) || row_type(owner) ||
               sql_error_type(owner))) ||
             (token_is(&path, "<") &&
-             (function_type(owner) || collection_type(owner)))) {
+             (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
             next(j);
           }
@@ -3843,6 +3878,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.exception_types) {
     wrap(&j, 0, "type Exception = Error; type RuntimeException = Error; ", "");
+  }
+  if (j.futures) {
+    wrap(&j, 0, future_support, "");
   }
   if (j.synchronizers) {
     wrap(&j, 0, synchronizer_support, "");
