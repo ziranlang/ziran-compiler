@@ -1149,6 +1149,7 @@ static int is_enum_binding(Node *decl) {
 
 static Node *namespace_assign(Node *target, Node *value) {
   Node *call = source_node(target->source, N_CALL, target->start);
+  call->flags |= F_NAMESPACE;
   call->a = source_node(target->source, N_GET, target->start);
   call->a->text = "assign";
   call->a->a = source_node(target->source, N_NAME, target->start);
@@ -1307,13 +1308,7 @@ static void predeclare(Frontend *f, SourceModule *m, Scope *scope, Node *list,
           n->kind = N_EXPR;
           n->items = NULL;
           n->flags |= F_NAMESPACE;
-          Node *call = n->a = source_node(n->source, N_CALL, n->start);
-          call->a = source_node(n->source, N_GET, n->start);
-          call->a->text = "assign";
-          call->a->a = source_node(n->source, N_NAME, n->start);
-          call->a->a->text = "Object";
-          call->items = single->a;
-          call->items->next = single->b;
+          n->a = namespace_assign(single->a, single->b);
           continue;
         }
       }

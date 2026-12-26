@@ -4830,7 +4830,8 @@ static int readonly_field(Frontend *f, Node *access, Type *object) {
       while (scope && scope->owner && scope->owner->kind != N_FUNCTION) {
         scope = scope->parent;
       }
-      if (scope && check_same_class(enclosing_class(scope), decl->declaring_class)) {
+      if ((read->flags & F_READONLY) && scope &&
+          check_same_class(enclosing_class(scope), read->declaring_class)) {
         return 0;
       }
     }

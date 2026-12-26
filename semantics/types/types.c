@@ -3266,13 +3266,15 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   case N_TYPE_LITERAL:
     if (n->flags == TOK_NUMBER) {
       t = frontend_literal(f, n, ZX_NUMBER);
-      break;
+    } else {
+      t = frontend_primitive(f, TYPE_LITERAL);
+      t->name = n->text;
+      t->element =
+          frontend_primitive(f, n->flags == TOK_STRING ? ZX_STRING : ZX_BOOLEAN);
     }
-    t = frontend_primitive(f, TYPE_LITERAL);
-    t->name = n->text;
-    t->element = frontend_primitive(f, n->flags == TOK_STRING   ? ZX_STRING
-                                       : n->flags == TOK_NUMBER ? ZX_NUMBER
-                                                                : ZX_BOOLEAN);
+    if (n->type_parameters) {
+      t->syntax = n;
+    }
     break;
   case N_TYPE_TUPLE: {
     /* A substituted tuple spread contributes its individual slots. Keep
@@ -6775,6 +6777,37 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
             arguments->next ? frontend_type(f, scope, arguments->next) : NULL);
       } else {
         t = builtin_result(f, id, n->items, scope);
+        if (id == ZX_BUILTIN_OBJECT_ASSIGN && (n->flags & F_NAMESPACE)) {
+          /* Namespace reopening combines the enum objects. The inferred
+           * type of a mutable member read must include both declarations,
+           * without changing the literal types of the source objects. */
+          Type *members = NULL;
+          for (Node *arg = n->items; arg; arg = arg->next) {
+            Type *source = frontend_infer(f, scope, arg);
+            if (source->syntax && source->syntax->kind == N_TYPE_OBJECT &&
+                (source->syntax->flags & F_ENUM)) {
+              t->syntax = source->syntax;
+              for (Symbol *p = source->properties; p; p = p->next) {
+                if (p->type->kind == TYPE_LITERAL &&
+                    (!p->type->result && !p->type->syntax)) {
+                  continue;
+                }
+                members = frontend_union(f, members, p->type);
+              }
+            }
+          }
+          for (Symbol *p = t->properties; members && p; p = p->next) {
+            if (p->type->kind == TYPE_LITERAL &&
+                (p->type->result ||
+                 (p->type->syntax && p->type->syntax->kind == N_TYPE_LITERAL &&
+                  p->type->syntax->type_parameters))) {
+              Type *member = frontend_primitive(f, TYPE_LITERAL);
+              *member = *p->type;
+              member->result = members;
+              p->type = member;
+            }
+          }
+        }
       }
       if ((n->flags & F_CONSTRUCT) &&
           (id == ZX_BUILTIN_BOOLEAN || id == ZX_BUILTIN_NUMBER ||

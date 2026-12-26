@@ -449,6 +449,10 @@ int check_statement(Check *c, Node *n) {
     if (n->flags & F_NAMESPACE) {
       Type *target = frontend_symbol_type(c->frontend, n->a->items->symbol);
       target->properties = result->properties;
+      if (result->syntax && result->syntax->kind == N_TYPE_OBJECT &&
+          (result->syntax->flags & F_ENUM)) {
+        target->syntax = result->syntax;
+      }
     }
     check_assertion(c, n->a);
     /* As in TypeScript, only a declared `never` ends the flow of its caller. */

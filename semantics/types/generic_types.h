@@ -603,7 +603,7 @@ static Type *tuple_middle(Frontend *f, Type *value, Node *rest, size_t prefix) {
   return frontend_type(f, NULL, tuple);
 }
 
-static int bare_parameter(Node *type, const char *name) {
+static int bare_parameter(const Node *type, const char *name) {
   return type && type->kind == N_TYPE_NAME && !type->items && !strcmp(type->text, name);
 }
 
@@ -737,6 +737,24 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
     Type *a = infer_argument_path(f, scope, pattern, param, value->element, path);
     Type *b = infer_argument_path(f, scope, pattern, param, value->result, path);
     return frontend_union(f, a, b);
+  }
+  /* Record<K,V> is a mapped type. Its keys and property values provide
+   * separate candidates, including when the argument is itself a Record. */
+  if (pattern->kind == N_TYPE_NAME && pattern->items && pattern->items->next &&
+      !strcmp(pattern->text, "Record") && value->kind == ZX_OBJECT) {
+    Symbol *record = frontend_find(scope, pattern->text, 1);
+    if (!record || record->scope == f->library || record->scope == f->builtins) {
+      if (bare_parameter(pattern->items, param)) {
+        return type_keys(f, value, pattern, 0);
+      }
+      if (bare_parameter(pattern->items->next, param)) {
+        Type *values = value->element;
+        for (Symbol *p = value->properties; p; p = p->next) {
+          values = frontend_union(f, values, p->type);
+        }
+        return values;
+      }
+    }
   }
   if (pattern->kind == N_TYPE_NAME && pattern->items &&
       !strcmp(pattern->text, "Iterable")) {
@@ -2453,7 +2471,17 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
       if (param->annotation) {
         Symbol *binding = frontend_find(local, param->text, 1);
         Type *bound = inferred_bound(f, local, param);
-        if (primitive_constraint(bound, 0)) {
+        /* U extends T preserves literals only if T was declared with a
+         * primitive constraint. A numeric argument for an unconstrained T
+         * still checks U against number, without freezing U's literal. */
+        Type *declared = bound;
+        for (Node *other = decl->type_parameters; other; other = other->next) {
+          if (bare_parameter(param->annotation, other->text)) {
+            declared = other->annotation ? inferred_bound(f, local, other) : NULL;
+            break;
+          }
+        }
+        if (primitive_constraint(declared, 0)) {
           Node *first = fn->receiver ? decl->items->next : decl->items;
           binding->type =
               frontend_kept(f, literal_candidates(f, scope, first, call->items, param,
