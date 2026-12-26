@@ -551,22 +551,33 @@ static unsigned char *counter_words(const ZxFunction *f, const uint32_t *blocks,
   }
   memcpy(in + width, first, width * sizeof *first);
   reached[1] = 1;
-  /* Ascend with widening until the entries stop changing. */
+  /* Only changed entries can add information. Keep synchronous rounds:
+   * widening depends on how many times an entry grew, so propagating a
+   * change immediately within the same round could change the image.
+   * Contributions from unchanged predecessors are already joined into in. */
+  unsigned char *active = calloc(count + 1, 1);
+  if (!active) {
+    zx_error("out of memory");
+  }
+  active[1] = 1;
+  for (size_t i = 0; i < cells; i++) {
+    out[i] = counter_none;
+  }
   for (int changed = 1; changed;) {
     changed = 0;
-    for (size_t i = 0; i < cells; i++) {
-      out[i] = counter_none;
-    }
     memset(reaches, 0, count + 1);
-    counter_pass(&flow, in, out, reached, reaches, NULL);
-    memcpy(out + width, first, width * sizeof *first);
-    reaches[1] = 1;
-    for (uint32_t b = 1; b <= count; b++) {
-      changed |= reaches[b] && !reached[b];
-      reached[b] |= reaches[b];
+    counter_pass(&flow, in, out, active, reaches, NULL);
+    memset(active, 0, count + 1);
+    for (uint32_t b = 2; b <= count; b++) {
+      if (!reaches[b]) {
+        continue;
+      }
+      active[b] = !reached[b];
+      reached[b] = 1;
       for (uint32_t r = 0; r < f->registers; r++) {
         size_t i = b * width + r;
         CounterRange merged = counter_join(in[i], out[i]);
+        out[i] = counter_none;
         if (merged.lo == in[i].lo && merged.hi == in[i].hi &&
             merged.undefined == in[i].undefined) {
           continue;
@@ -580,10 +591,12 @@ static unsigned char *counter_words(const ZxFunction *f, const uint32_t *blocks,
           }
         }
         in[i] = merged;
-        changed = 1;
+        active[b] = 1;
       }
+      changed |= active[b];
     }
   }
+  free(active);
   /* Descend: what the blocks give with sound entries is sound and no wider.
    * Each step can narrow one more block of a loop, so repeat a few times.
    * Then record every defined value under the narrowed entries. */

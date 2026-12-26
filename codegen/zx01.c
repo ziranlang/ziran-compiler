@@ -8,8 +8,23 @@
 #include "word_range.h"
 #include "parents.h"
 #include "../core/numeric.h"
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
+
+/* Standalone graph consumers link the encoder without the CLI profiler. */
+#ifdef ZIRAN_NATIVE
+#include "../core/profile.h"
+#define ENCODE_BEGIN(name)                                                             \
+  CompilerProfile profile_##name;                                                      \
+  compiler_profile_enter(&profile_##name, "encode." #name, NULL)
+#define ENCODE_END(name) compiler_profile_leave(&profile_##name)
+#else
+#define ENCODE_BEGIN(name) ((void)0)
+#define ENCODE_END(name) ((void)0)
+#endif
 
 #define NONE UINT32_MAX
 #define ENTRY_BOTH 8u
@@ -698,6 +713,38 @@ static int defines_register(uint32_t code) {
          code != ZX_OP_GLOBAL_SET && code != ZX_OP_CLEAR;
 }
 
+/* Only differing states with a nonempty source and a non-dynamic target
+ * can change a join. Keep the scalar merge as the single definition of
+ * numeric promotion, including the partial vector at the end of a row. */
+static int merge_row(unsigned char *target, const unsigned char *state, size_t width) {
+  int changed = 0;
+  size_t r = 0;
+#if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
+  for (; width - r >= 16; r += 16) {
+    __m128i x, y;
+    memcpy(&x, target + r, sizeof x);
+    memcpy(&y, state + r, sizeof y);
+    __m128i unchanged = _mm_or_si128(
+        _mm_cmpeq_epi8(x, y), _mm_or_si128(_mm_cmpeq_epi8(x, _mm_set1_epi8(-1)),
+                                           _mm_cmpeq_epi8(y, _mm_setzero_si128())));
+    unsigned mask = 0xffffu ^ (unsigned)_mm_movemask_epi8(unchanged);
+    while (mask) {
+      size_t i = r + __builtin_ctz(mask);
+      unsigned char merged = merge_states(target[i], state[i]);
+      changed |= merged != target[i];
+      target[i] = merged;
+      mask &= mask - 1;
+    }
+  }
+#endif
+  for (; r < width; ++r) {
+    unsigned char merged = merge_states(target[r], state[r]);
+    changed |= merged != target[r];
+    target[r] = merged;
+  }
+  return changed;
+}
+
 /* Agree on the type each register holds at every block entry. A register
    absent on one path takes the other path's type. A register typed on entry
    travels as a block parameter, never in a cell, so it is never boxed. */
@@ -781,10 +828,10 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end) {
       }
       unsigned char *target = in + t * width;
       int changed = !seen[t];
-      for (size_t r = 0; r < width; ++r) {
-        unsigned char merged = seen[t] ? merge_states(target[r], state[r]) : state[r];
-        changed |= merged != target[r];
-        target[r] = merged;
+      if (changed) {
+        memcpy(target, state, width);
+      } else {
+        changed = merge_row(target, state, width);
       }
       if (changed && seen[t] != 2) {
         seen[t] = 2;
@@ -1174,11 +1221,17 @@ static uint32_t *analyze(Lower *l) {
     }
   }
   if (!l->fn->debug_scope) {
+    ENCODE_BEGIN(counter);
     l->counters = counter_words(l->fn, l->blocks, count, end);
+    ENCODE_END(counter);
   }
+  ENCODE_BEGIN(typed);
   typed_flow(l, count, end);
+  ENCODE_END(typed);
   free(defined);
+  ENCODE_BEGIN(words);
   word_flow(l, count, end);
+  ENCODE_END(words);
   free(seen);
   map_blocks(l, count, end);
   return end;
@@ -1580,7 +1633,9 @@ static void lower_function(Lower *l) {
   uint32_t inline_budget = INLINE_BUDGET;
   const ZxFunction *source = l->fn;
   Promoted promoted = {0};
+  ENCODE_BEGIN(promote);
   l->fn = promote_locals(source, l->pack, &promoted);
+  ENCODE_END(promote);
   const ZxFunction *f = l->fn;
   if (f->locals < f->arity) {
     zx_error("ZX01 invalid local count");
@@ -1642,7 +1697,9 @@ static void lower_function(Lower *l) {
     }
   }
   l->entry_types = NULL;
+  ENCODE_BEGIN(analysis);
   uint32_t *end = analyze(l);
+  ENCODE_END(analysis);
   /* Typed values cross edges as raw words or box before a dynamic input,
      with or without agreed entry types. */
   if (!l->edge_words) {
@@ -1662,7 +1719,9 @@ static void lower_function(Lower *l) {
   if (f->debug_info) {
     instruction(l, ZX01_DEBUG_INFO, ZX01_VOID, f->debug_info_count, f->debug_info);
   }
+  ENCODE_BEGIN(constants);
   share_constants(l);
+  ENCODE_END(constants);
   l->nil =
       needs_undefined(l) ? instruction(l, ZX01_UNDEFINED, ZX01_DYN, 0, NULL) : NONE;
   for (uint32_t i = 0; i < f->locals; i++) {
@@ -3226,7 +3285,9 @@ static void emit_lines(LineTable *table) {
 
 /* Serialize only after all counts, operands and aliases are resolved. */
 static void emit_body(Graph *image, Graph *body, LineTable *table) {
+  ENCODE_BEGIN(clean);
   clean_body(body, &table->lines);
+  ENCODE_END(clean);
   emit_lines(table);
   const uint32_t *src = body->words;
   size_t frame = image->size - 5;
@@ -3309,7 +3370,9 @@ static uint32_t signature(Graph *g, size_t count, const uint32_t *words, uint32_
 }
 
 CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue android) {
+  ENCODE_BEGIN(prune);
   PrunedProgram *pruned = prune_program(p);
+  ENCODE_END(prune);
   if (pruned) {
     p = &pruned->program;
   }
@@ -3337,6 +3400,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
       zx_error("out of memory");
     }
   }
+  ENCODE_BEGIN(bind);
   link.bindings = calloc(p->module_count, sizeof *link.bindings);
   if (!link.bindings) {
     zx_error("out of memory");
@@ -3377,6 +3441,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     }
   }
   size_t table = g->size;
+  ENCODE_END(bind);
   push(g, p->string_count);
   for (uint32_t i = 0; i < p->string_count; i++) {
     ZxHeap *s = p->strings[i].heap;
@@ -3513,8 +3578,12 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
                    .packs = packs,
                    .pack = packs[i],
                    .lines = &listing.lines};
+    ENCODE_BEGIN(lower);
     lower_function(&lower);
+    ENCODE_END(lower);
+    ENCODE_BEGIN(emit);
     emit_body(g, &body, &listing);
+    ENCODE_END(emit);
   }
   for (int set = 0; set < 2; set++) {
     for (uint32_t i = 0; i < p->module_count; i++) {
