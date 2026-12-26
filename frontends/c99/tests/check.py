@@ -10,11 +10,11 @@ PACKAGE = Path(__file__).resolve().parent.parent
 TOOLS = PACKAGE.parents[1] / "tools/frontend_package.py"
 
 
-def native_output(package, output):
+def native_output(package, output, source="tests/main.c"):
     with tempfile.TemporaryDirectory(prefix="c99-oracle-", dir=output) as temporary:
         program = Path(temporary) / "main"
         subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-O2", "-fno-builtin",
-                        str(package / "tests/main.c"), "-o", str(program)], check=True)
+                        str(package / source), "-o", str(program)], check=True)
         return subprocess.check_output([str(program)], text=True)
 
 
@@ -29,8 +29,13 @@ def static_values_output(package, output):
             "names first second\n")
 
 
+def adjacent_strings_output(package, output):
+    return native_output(package, output, "tests/adjacent_strings.c")
+
+
 FIXTURES = (("c99-frontend", "tests/main.c", native_output),
-            ("c99-static-values", "tests/static_values.c", static_values_output))
+            ("c99-static-values", "tests/static_values.c", static_values_output),
+            ("c99-adjacent-strings", "tests/adjacent_strings.c", adjacent_strings_output))
 
 
 def tools():

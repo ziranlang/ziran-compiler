@@ -953,16 +953,31 @@ static CExpr *primary_expression(C99 *c) {
     e->text = t->text;
     int wide = t->literal_kind == C_INT;
     size_t total = t->length;
+    size_t first = c->at - 1;
     while (kind(c) == C_TOK_STRING) {
       CTok *more = &c->tokens[c->at++];
       wide |= more->literal_kind == C_INT;
-      char *joined = node_memory(c, total + more->length);
-      memcpy(joined, e->text, total);
-      memcpy(joined + total, more->text, more->length);
-      e->text = joined;
+      if (more->length > SIZE_MAX - total) {
+        c99_error(c, more->line, more->file, "string literal too large");
+      }
       total += more->length;
     }
+    if (c->at - first > 1) {
+      /* Every prefix would live until the frontend arena is released. Size the
+       * complete sequence first, then copy each token exactly once. */
+      char *joined = node_memory(c, total);
+      size_t used = 0;
+      for (size_t i = first; i < c->at; i++) {
+        CTok *part = &c->tokens[i];
+        memcpy(joined + used, part->text, part->length);
+        used += part->length;
+      }
+      e->text = joined;
+    }
     if (wide) {
+      if (total > (SIZE_MAX - 4) / 4) {
+        c99_error(c, t->line, t->file, "wide string literal too large");
+      }
       char *data = node_memory(c, 4 * total + 4);
       size_t written = 0;
       for (size_t at = 0; at < total;) {
