@@ -82,6 +82,8 @@ typedef struct {
   int factories;
   int bits;
   int hex_format;
+  unsigned gatt_modes;
+  int bluetooth_address;
   int java_text;
   int objects;
   int network_values;
@@ -505,6 +507,7 @@ static void path(Java *j, int imported) {
       if (take(j, "*")) {
         const char *file = source_import(j, name, at);
         if (!file && sdk_class(j, name)) {
+          bluetooth_imports(j, name, simple);
           const char *prefix = format(j, "%s#", name);
           size_t length = strlen(prefix);
           for (size_t index = sdk_lower_bound(prefix);
@@ -4487,6 +4490,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
       }
     }
   }
+  emit_bluetooth(&j);
   emit_sdk_enums(&j);
   emit_class_objects(&j);
   if (j.finalization) {

@@ -90,6 +90,78 @@ static const char *sdk_field(Java *j, const char *owner, const char *field) {
              : NULL;
 }
 
+/* Client Characteristic Configuration values are shared mutable arrays, so
+ * they cannot go in the ConstantValue table. Their low byte is the mode. */
+static const char *const gatt_modes[] = {"DISABLE_NOTIFICATION_VALUE",
+                                         "ENABLE_NOTIFICATION_VALUE",
+                                         "ENABLE_INDICATION_VALUE"};
+static const char gatt_descriptor[] = "android.bluetooth.BluetoothGattDescriptor";
+static const char bluetooth_adapter[] = "android.bluetooth.BluetoothAdapter";
+
+static void bluetooth_imports(Java *j, const char *owner, const char *simple) {
+  if (!strcmp(owner, gatt_descriptor)) {
+    for (size_t i = 0; i < sizeof gatt_modes / sizeof *gatt_modes; i++) {
+      declare(j, &j->static_imports, gatt_modes[i], simple, 1);
+    }
+  } else if (!strcmp(owner, bluetooth_adapter)) {
+    declare(j, &j->static_imports, "checkBluetoothAddress", simple, 1);
+  }
+}
+
+static int argument_list(Java *j, const char *first);
+
+static const char *bluetooth_member(Java *j, const char *owner, const char *member,
+                                    Lexer look) {
+  if (!owner) {
+    return NULL;
+  }
+  if (!strcmp(owner, gatt_descriptor)) {
+    for (size_t i = 0; i < sizeof gatt_modes / sizeof *gatt_modes; i++) {
+      if (!strcmp(member, gatt_modes[i])) {
+        while (j->l.token.start < look.token.start) {
+          next(j);
+        }
+        j->gatt_modes |= 1u << i;
+        write_word(j, format(j, "$gattMode%u", (unsigned)i));
+        return "byte[]";
+      }
+    }
+  } else if (!strcmp(owner, bluetooth_adapter) &&
+             !strcmp(member, "checkBluetoothAddress") && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->bluetooth_address = 1;
+    write_word(j, "$checkBluetoothAddress");
+    if (argument_list(j, NULL) != 1) {
+      error(j, "checkBluetoothAddress requires one address");
+    }
+    return "boolean";
+  }
+  return NULL;
+}
+
+static void emit_bluetooth(Java *j) {
+  for (unsigned i = 0; i < sizeof gatt_modes / sizeof *gatt_modes; i++) {
+    if (j->gatt_modes & (1u << i)) {
+      const char *bytes = format(j, "[%u,0]", i);
+      if (j->class_objects) {
+        bytes = format(j, "$javaArray(%s,%s)", class_object(j, "byte[]"), bytes);
+      }
+      wrap(j, 0, format(j, "const $gattMode%u:number[]=%s;", i, bytes), "");
+    }
+  }
+  if (j->bluetooth_address) {
+    wrap(j, 0,
+         "function $checkBluetoothAddress(s:string|null):boolean{"
+         "if(s===null||s.length!==17)return false;"
+         "for(let i=0;i<17;i++){const c=s.charCodeAt(i);"
+         "if(i%3===2?c!==58:!((c>=48&&c<=57)||(c>=65&&c<=70)))return false;}"
+         "return true;}",
+         "");
+  }
+}
+
 static const char *sdk_expression(Java *j) {
   if (j->l.token.kind != TOK_NAME || lookup(j->locals, j->l.token.text) ||
       lookup(j->members, j->l.token.text)) {
@@ -109,6 +181,10 @@ static const char *sdk_expression(Java *j) {
   if (static_import) {
     Name *type = lookup(j->declared_types, static_import->type);
     if (type) {
+      const char *kind = bluetooth_member(j, type->type, first, look);
+      if (kind) {
+        return kind;
+      }
       constant = sdk_field(j, type->type, first);
     }
   }
@@ -121,6 +197,22 @@ static const char *sdk_expression(Java *j) {
       }
       write_word(j, class_object(j, owner));
       return "Class";
+    }
+    const char *android_owner = owner;
+    if (!import &&
+        (!strcmp(owner, "BluetoothGattDescriptor") ||
+         !strcmp(owner, "BluetoothAdapter")) &&
+        lookup(j->imports, "android.bluetooth")) {
+      android_owner = format(j, "android.bluetooth.%s", owner);
+    }
+    if (!strcmp(android_owner, gatt_descriptor) ||
+        !strcmp(android_owner, bluetooth_adapter)) {
+      Lexer member = look;
+      lex_next(&member);
+      const char *result = bluetooth_member(j, android_owner, field, member);
+      if (result) {
+        return result;
+      }
     }
     constant = sdk_field(j, owner, field);
     const char *enumerator = sdk_enum_member(j, owner, field);
