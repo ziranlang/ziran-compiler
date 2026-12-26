@@ -445,4 +445,174 @@ static inline double fma(double x, double y, double z) {
   double rest = fabs(p) >= fabs(c) ? (p - sum) + c : (c - sum) + p;
   return scalbn(sum + (rest + residual), scale);
 }
+
+static inline double scalbln(double x, long n) {
+  return scalbn(x, n > 2098 ? 2099 : n < -2098 ? -2099 : (int)n);
+}
+
+/* A binary64 step would disappear on conversion back to binary32. */
+static inline float nexttowardf(float x, long double y) {
+  if (isunordered(x, y) || x == y) {
+    return (float)(isunordered(x, y) ? x + y : y);
+  }
+  if (x == 0) {
+    return (float)copysign(0x1p-149, y);
+  }
+
+  union {
+    float value;
+    unsigned bits;
+  } v = {x};
+
+  v.bits += ((x > 0) == (x < y)) ? 1U : -1U;
+  return v.value;
+}
+
+static inline float nextafterf(float x, float y) {
+  return nexttowardf(x, y);
+}
+
+static inline long double nextafterl(long double x, long double y) {
+  return nextafter(x, y);
+}
+
+static inline long double nexttowardl(long double x, long double y) {
+  return nexttoward(x, y);
+}
+
+static inline float modff(float x, float *whole) {
+  double integer;
+  double fraction = modf(x, &integer);
+  *whole = (float)integer;
+  return (float)fraction;
+}
+
+static inline long double modfl(long double x, long double *whole) {
+  return modf(x, whole);
+}
+
+/* The portable long double ABI is binary64. Round float arguments and
+ * results at the function boundary while sharing the double implementation. */
+#define __c_variants(name)                                                             \
+  static inline float name##f(float x) {                                               \
+    return (float)name(x);                                                             \
+  }                                                                                    \
+  static inline long double name##l(long double x) {                                   \
+    return (long double)name(x);                                                       \
+  }
+__c_variants(acos) __c_variants(asin) __c_variants(atan) __c_variants(cos) __c_variants(
+    sin) __c_variants(tan) __c_variants(acosh) __c_variants(asinh) __c_variants(atanh)
+    __c_variants(cosh) __c_variants(sinh) __c_variants(tanh) __c_variants(
+        exp) __c_variants(exp2) __c_variants(expm1) __c_variants(log)
+        __c_variants(log10) __c_variants(log1p) __c_variants(log2) __c_variants(
+            logb) __c_variants(cbrt) __c_variants(fabs) __c_variants(sqrt)
+            __c_variants(erf) __c_variants(erfc) __c_variants(lgamma) __c_variants(
+                tgamma) __c_variants(ceil) __c_variants(floor) __c_variants(nearbyint)
+                __c_variants(rint) __c_variants(round) __c_variants(trunc)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline float name##f(float x, float y) {                                      \
+    return (float)name(x, y);                                                          \
+  }                                                                                    \
+  static inline long double name##l(long double x, long double y) {                    \
+    return (long double)name(x, y);                                                    \
+  }
+                    __c_variants(atan2) __c_variants(hypot) __c_variants(
+                        pow) __c_variants(fmod) __c_variants(remainder)
+                        __c_variants(copysign) __c_variants(fdim) __c_variants(
+                            fmax) __c_variants(fmin)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline float name##f(float x, int *e) {                                       \
+    return (float)name(x, e);                                                          \
+  }                                                                                    \
+  static inline long double name##l(long double x, int *e) {                           \
+    return (long double)name(x, e);                                                    \
+  }
+                            __c_variants(frexp)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline float name##f(float x, int e) {                                        \
+    return (float)name(x, e);                                                          \
+  }                                                                                    \
+  static inline long double name##l(long double x, int e) {                            \
+    return (long double)name(x, e);                                                    \
+  }
+                                __c_variants(ldexp) __c_variants(scalbn)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline float name##f(float x, long e) {                                       \
+    return (float)name(x, e);                                                          \
+  }                                                                                    \
+  static inline long double name##l(long double x, long e) {                           \
+    return (long double)name(x, e);                                                    \
+  }
+                                    __c_variants(scalbln)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline float name##f(float x, float y, int *q) {                              \
+    return (float)name(x, y, q);                                                       \
+  }                                                                                    \
+  static inline long double name##l(long double x, long double y, int *q) {            \
+    return (long double)name(x, y, q);                                                 \
+  }
+                                        __c_variants(remquo)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline int name##f(float x) {                                                 \
+    return (int)name(x);                                                               \
+  }                                                                                    \
+  static inline int name##l(long double x) {                                           \
+    return (int)name(x);                                                               \
+  }
+                                            __c_variants(ilogb)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline long name##f(float x) {                                                \
+    return (long)name(x);                                                              \
+  }                                                                                    \
+  static inline long name##l(long double x) {                                          \
+    return (long)name(x);                                                              \
+  }
+                                                __c_variants(lrint) __c_variants(lround)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline long long name##f(float x) {                                           \
+    return (long long)name(x);                                                         \
+  }                                                                                    \
+  static inline long long name##l(long double x) {                                     \
+    return (long long)name(x);                                                         \
+  }
+                                                    __c_variants(llrint)
+                                                        __c_variants(llround)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline float name##f(const char *tag) {                                       \
+    return (float)name(tag);                                                           \
+  }                                                                                    \
+  static inline long double name##l(const char *tag) {                                 \
+    return (long double)name(tag);                                                     \
+  }
+                                                            __c_variants(nan)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline float name##f(float x, float y, float z) {                             \
+    return (float)name(x, y, z);                                                       \
+  }                                                                                    \
+  static inline long double name##l(long double x, long double y, long double z) {     \
+    return (long double)name(x, y, z);                                                 \
+  }
+                                                                __c_variants(fma)
+#undef __c_variants
+
 #endif

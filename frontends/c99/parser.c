@@ -998,26 +998,32 @@ static CExpr *primary_expression(C99 *c) {
     const char *name = c->tokens[c->at].text;
     c->at++;
     const CTok *location = &c->tokens[c->at - 1];
-    if (!strcmp(name, "__c_tgmath")) {
-      /* Select an overload from the unevaluated argument's type. Only the
-       * selected call is emitted, even when its argument has side effects. */
-      expect(c, '(', "'(' after __c_tgmath");
-      CType *input = assignment_expression(c)->type;
-      expect(c, ',', "',' before real expression");
-      CExpr *real = assignment_expression(c);
-      expect(c, ',', "',' before complex expression");
-      CExpr *imaginary = assignment_expression(c);
+    if (!strcmp(name, "__c_tgmath1") || !strcmp(name, "__c_tgmath2") ||
+        !strcmp(name, "__c_tgmath3")) {
+      /* Generic arguments are inspected without evaluation. Integer arguments
+       * select double even in combination with float. Only the chosen call is
+       * emitted, preserving its return type (including integer results). */
+      int count = name[strlen(name) - 1] - '0';
+      int single = 1, complex_arg = 0;
+      expect(c, '(', "'(' before generic arguments");
+      for (int i = 0; i < count; i++) {
+        CType *input = assignment_expression(c)->type;
+        if (!c99_is_arithmetic(input)) {
+          c99_error(c, c->line, c->file, "expected arithmetic argument");
+        }
+        single &= input->kind == C_FLOAT || input->kind == C_FLOAT_COMPLEX;
+        complex_arg |= c99_is_complex(input);
+        expect(c, ',', "',' after generic argument");
+      }
+      CExpr *calls[4];
+      for (int i = 0; i < 4; i++) {
+        calls[i] = assignment_expression(c);
+        if (i < 3) {
+          expect(c, ',', "',' between math overloads");
+        }
+      }
       expect(c, ')', "')' after type-generic expression");
-      CExpr *chosen = c99_is_complex(input) ? imaginary : real;
-      if (!c99_is_arithmetic(input)) {
-        c99_error(c, c->line, c->file, "expected arithmetic argument");
-      }
-      if (input->kind == C_FLOAT || input->kind == C_FLOAT_COMPLEX) {
-        return cast_expr(
-            c, chosen,
-            c99_int_type(c99_is_complex(chosen->type) ? C_FLOAT_COMPLEX : C_FLOAT));
-      }
-      return chosen;
+      return calls[(complex_arg ? 2 : 0) + single];
     }
     if (!strcmp(name, "__FILE__") || (c->function_name && !strcmp(name, "__func__"))) {
       CExpr *e = new_expr(c, CX_STRING);

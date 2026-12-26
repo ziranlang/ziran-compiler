@@ -128,4 +128,43 @@ static inline double complex cacos(double complex z) {
 static inline double complex catan(double complex z) {
   return -I * catanh(I * z);
 }
+
+/* The portable long double ABI is binary64. Round float arguments and
+ * results at the function boundary while sharing the double implementation. */
+#define __c_variants(name)                                                             \
+  static inline float complex name##f(float complex x) {                               \
+    return (float complex)name(x);                                                     \
+  }                                                                                    \
+  static inline long double complex name##l(long double complex x) {                   \
+    return (long double complex)name(x);                                               \
+  }
+__c_variants(cacos) __c_variants(casin) __c_variants(catan) __c_variants(ccos)
+    __c_variants(csin) __c_variants(ctan) __c_variants(cacosh) __c_variants(casinh)
+        __c_variants(catanh) __c_variants(ccosh) __c_variants(csinh) __c_variants(ctanh)
+            __c_variants(cexp) __c_variants(clog) __c_variants(csqrt) __c_variants(conj)
+                __c_variants(cproj)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline float name##f(float complex x) {                                       \
+    return (float)name(x);                                                             \
+  }                                                                                    \
+  static inline long double name##l(long double complex x) {                           \
+    return (long double)name(x);                                                       \
+  }
+                    __c_variants(cabs) __c_variants(carg) __c_variants(cimag)
+                        __c_variants(creal)
+#undef __c_variants
+
+#define __c_variants(name)                                                             \
+  static inline float complex name##f(float complex x, float complex y) {              \
+    return (float complex)name(x, y);                                                  \
+  }                                                                                    \
+  static inline long double complex name##l(long double complex x,                     \
+                                            long double complex y) {                   \
+    return (long double complex)name(x, y);                                            \
+  }
+                            __c_variants(cpow)
+#undef __c_variants
+
 #endif

@@ -190,6 +190,11 @@ static inline int __fmt(__print)(FILE *file, __unit *dst, size_t size,
         }
       }
     }
+    int narrow = 0;
+    while (*fmt == 'h' && narrow < 2) {
+      narrow++;
+      fmt++;
+    }
     int long_arg = 0;
     while (*fmt == 'l' && long_arg < 2) {
       long_arg++;
@@ -250,12 +255,16 @@ static inline int __fmt(__print)(FILE *file, __unit *dst, size_t size,
       if (ch == 'd' || ch == 'i') {
         /* size_t is unsigned int in the portable ABI, so %zd/%zi use int. */
         long number = long_arg ? va_arg(ap, long) : (long)va_arg(ap, int);
+        number = narrow == 2 ? (signed char)number : narrow ? (short)number : number;
         sign = number < 0 ? '-' : plus;
         value = number < 0 ? 0UL - (unsigned long)number : (unsigned long)number;
       } else {
         value = size_arg   ? (unsigned long)va_arg(ap, size_t)
                 : long_arg ? va_arg(ap, unsigned long)
                            : (unsigned long)va_arg(ap, unsigned);
+      }
+      if (narrow) {
+        value = narrow == 2 ? (unsigned char)value : (unsigned short)value;
       }
       int empty = !value && precision == 0;
       length = __fmt(__integer_digits)(digits, value, ch);
@@ -369,8 +378,15 @@ static inline int __fmt(__scan)(FILE *f, const __unit *text, const __unit *fmt,
       }
       width = width * 10 + digit;
     }
-    int wide = *fmt == 'l';
-    fmt += wide;
+    int wide = 0, narrow = 0;
+    while (*fmt == 'l' && wide < 2) {
+      wide++;
+      fmt++;
+    }
+    while (*fmt == 'h' && narrow < 2) {
+      narrow++;
+      fmt++;
+    }
     int op = *fmt++;
     if (!width) {
       width = op == 'c' ? 1 : INT_MAX;
@@ -396,25 +412,52 @@ static inline int __fmt(__scan)(FILE *f, const __unit *text, const __unit *fmt,
       if (!skip && op == 's') {
         dst[length] = 0;
       }
-    } else if (op == 'd' || op == 'u') {
+    } else if (op == 'd' || op == 'u' || op == 'i' || op == 'o' || op == 'x' ||
+               op == 'X') {
       int negative = ch == '-';
       if (negative || ch == '+') {
         ch = __fmt(__input)(f, &text);
         width--;
       }
-      if (!width || !isdigit(ch)) {
-        break;
+      unsigned base = op == 'o' ? 8 : op == 'x' || op == 'X' ? 16 : 10;
+      int digits = 0;
+      if (width && ch == '0' && (op == 'i' || base == 16)) {
+        ch = __fmt(__input)(f, &text);
+        width--;
+        digits = 1;
+        if (width && (ch == 'x' || ch == 'X')) {
+          base = 16;
+          digits = 0;
+          ch = __fmt(__input)(f, &text);
+          width--;
+        } else if (op == 'i') {
+          base = 8;
+        }
       }
       unsigned long number = 0;
-      while (width-- > 0 && isdigit(ch)) {
-        number = number * 10 + ch - '0';
+      while (width-- > 0 && isxdigit(ch)) {
+        unsigned digit = isdigit(ch) ? ch - '0' : tolower(ch) - 'a' + 10;
+        if (digit >= base) {
+          break;
+        }
+        number = number * base + digit;
+        digits++;
         ch = __fmt(__input)(f, &text);
+      }
+      if (!digits) {
+        break;
       }
       if (negative) {
         number = 0UL - number;
       }
       if (!skip) {
-        if (wide) {
+        if (narrow == 2) {
+          *va_arg(ap, unsigned char *) = (unsigned char)number;
+        } else if (narrow) {
+          *va_arg(ap, unsigned short *) = (unsigned short)number;
+        } else if (wide == 2) {
+          *va_arg(ap, unsigned long long *) = number;
+        } else if (wide) {
           *va_arg(ap, unsigned long *) = number;
         } else {
           *va_arg(ap, unsigned *) = (unsigned)number;
