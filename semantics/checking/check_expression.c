@@ -3747,6 +3747,12 @@ static Type *call(Check *c, Node *n, Type *context) {
       }
       return check_invalid_call(c, n);
     }
+    if (n->declaring_class && callee->result && callee->result->syntax &&
+        (callee->result->syntax->flags & F_CLASS) &&
+        (callee->result->syntax->flags & F_PRIVATE)) {
+      source_diagnostic(n->source, n->a->start,
+                        "TS2675: Cannot extend a class with a private constructor.");
+    }
     if (n->declaring_class && n->declaring_class->c &&
         (n->declaring_class->c->flags & F_FORWARD_CONSTRUCTOR) && callee->constructor &&
         callee->result) {
@@ -7184,6 +7190,22 @@ void check_iteration(Check *c, Node *n) {
 
 /* String concatenation can be a constant enum expression even where the
  * ordinary expression checker widens its result to string. */
+/* Calls and constructions cannot participate in a constant enum expression,
+ * including as operands of otherwise constant arithmetic. */
+static int enum_runtime_call(Node *n) {
+  if (!n) {
+    return 0;
+  }
+  if (n->kind == N_CALL) {
+    return 1;
+  }
+  if (n->kind == N_BINARY || n->kind == N_INDEX) {
+    return enum_runtime_call(n->a) || enum_runtime_call(n->b);
+  }
+  return (n->kind == N_UNARY || n->kind == N_GET || n->kind == N_CAST) &&
+         enum_runtime_call(n->a);
+}
+
 static int enum_constant(Node *n) {
   if (n->kind == N_BINARY && !strcmp(n->text, "+")) {
     return enum_constant(n->a) && enum_constant(n->b);
@@ -7490,7 +7512,11 @@ void check_binding(Check *c, Node *n) {
   }
   if (n->flags & F_CONST_ENUM_INITIALIZER) {
     double number;
-    if (source_enum_number(n->b, &number) && !isfinite(number)) {
+    if (enum_runtime_call(n->b)) {
+      source_diagnostic(
+          n->source, n->b->start,
+          "TS2474: const enum member initializers must be constant expressions.");
+    } else if (source_enum_number(n->b, &number) && !isfinite(number)) {
       source_diagnostic(
           n->source, n->b->start,
           isnan(number)

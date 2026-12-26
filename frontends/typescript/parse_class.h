@@ -385,6 +385,11 @@ static ClassModifiers class_modifiers(Parser *p) {
       if (flag == F_READONLY) {
         m.readonly_start = at;
       } else if (flag == F_AMBIENT) {
+        if (m.override) {
+          source_diagnostic(
+              l->source, at,
+              "TS1040: 'declare' modifier cannot be used in an ambient context.");
+        }
         m.declare = 1;
         m.declare_start = at;
       } else if (flag == F_ABSTRACT) {

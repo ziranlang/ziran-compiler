@@ -360,6 +360,8 @@ void parse_check_accessor(Node *fn, size_t name_start, int setter) {
       javascript ? source_syntax_error : source_diagnostic;
   if (!javascript && param && param->a && param->a->kind == N_NAME &&
       !strcmp(param->a->text, "this")) {
+    /* Discard the illegal receiver before lowering adds the implicit one. */
+    fn->items = param->next;
     report(fn->source, param->start,
            "TS2784: 'get' and 'set' accessors cannot declare 'this' parameters.");
     return;
@@ -798,6 +800,11 @@ static Node *type_atom(Parser *p) {
         lex_next(&look);
       }
       Node *prop = source_node(l->source, N_PROPERTY, l->token.start);
+      if (mapped && (n->items || n->a)) {
+        source_diagnostic(
+            l->source, prop->start,
+            "TS7061: A mapped type may not declare properties or methods.");
+      }
       if (readonly) {
         prop->flags |= remove_readonly ? F_REMOVE_READONLY : F_READONLY;
       }
@@ -867,7 +874,7 @@ static Node *type_atom(Parser *p) {
           while (prior && strcmp(prior->text, prop->text)) {
             prior = prior->next;
           }
-          if (!prior) {
+          if (!prior && !(prop->flags & F_MAPPED)) {
             source_diagnostic(l->source, prop->start,
                               "TS7008: Member '%s' implicitly has an 'any' type.",
                               prop->text);

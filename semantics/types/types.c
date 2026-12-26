@@ -1669,6 +1669,10 @@ static void mapped_member(Frontend *f, Type *object, Node *prop, Type *key, Type
     mapped_member(f, object, prop, key->result, value, optional);
     return;
   }
+  /* Mapping over any introduces a string index, which also covers numeric keys. */
+  if (key->kind == TYPE_ANY) {
+    key = frontend_primitive(f, ZX_STRING);
+  }
   key = mapped_template_key(f, key);
   if (key->kind == TYPE_LITERAL &&
       (key->element->kind == ZX_STRING || key->element->kind == ZX_NUMBER)) {
