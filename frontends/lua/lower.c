@@ -112,7 +112,12 @@ static ZxFunction *output(Emit *e) {
   return &e->frontend->runtime->program.functions[e->index];
 }
 
+static void debug_event(Emit *e, double code);
+
 static uint32_t emit_words(Emit *e, uint32_t op, const uint32_t *args, size_t count) {
+  if (op == ZX_OP_RETURN && !e->is_chunk && e->source) {
+    debug_event(e, -1);
+  }
   return append_instruction(&e->code, output(e), op, args, count, 0, 0);
 }
 
@@ -214,6 +219,28 @@ static uint32_t source_line(Emit *e, size_t offset) {
   return (uint32_t)(low + 1);
 }
 
+/* Reserve scratch registers only for the event call. Statement lowering
+ * depends on new locals starting at the original register frontier. */
+static void debug_event(Emit *e, double code) {
+  LuaModule *lua = e->module->lua;
+  SourceModule *debug = lua->families[LUA_FAMILY_DEBUG];
+  if (!debug) {
+    return;
+  }
+  Symbol *event = frontend_find(debug->scope, "event", 0);
+  if (!event) {
+    source_error(&debug->source, 0, "the ziran/lua debug module has no event entry");
+  }
+  uint32_t mark = e->registers;
+  uint32_t callback =
+      TEMP(e, GLOBAL_GET, (uint32_t)debug->index, (uint32_t)event->slot);
+  TEMP(e, CALL, callback, number(e, code));
+  if (e->registers > e->peak) {
+    e->peak = e->registers;
+  }
+  e->registers = mark;
+}
+
 /* Chunk frames report the line of the statement they run. Emit a LINE
    record when the position changes; the interpreter stores it on the frame
    for error positions and for the debug library. Loop headers emit before
@@ -223,6 +250,7 @@ static void mark_line(Emit *e, size_t offset) {
   if (line != e->line) {
     e->line = line;
     EMIT(e, LINE, line);
+    debug_event(e, line);
   }
 }
 
@@ -1966,7 +1994,7 @@ static void finish_function(Emit *e) {
   }
   resolve_gotos(e);
   ZxFunction *fn = output(e);
-  fn->registers = e->registers;
+  fn->registers = e->registers > e->peak ? e->registers : e->peak;
   fn->locals = e->locals;
   /* One extra capture: the environment cell every function shares. */
   fn->captures = (uint32_t)e->source->nupvalues + 1;
@@ -2027,6 +2055,7 @@ static uint32_t function_value(Emit *e, LuaFunction *function) {
   child.line_count = e->line_count;
   function_debug_info(&child);
   prologue(&child);
+  debug_event(&child, 0);
   lower_block(&child, function->body);
   finish_function(&child);
   Words args = {0};
