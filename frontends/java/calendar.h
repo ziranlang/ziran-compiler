@@ -5,6 +5,31 @@ static const char *calendar_call(Java *j) {
       (!token_is(&j->l, "java") && !lookup(j->declared_types, j->l.token.text))) {
     return NULL;
   }
+  for (int period = 0; period < 2; period++) {
+    Lexer look;
+    const char *owner = period ? "java.time.Period" : "java.time.Duration";
+    const char *name = sdk_call(j, owner, &look);
+    if (!name) {
+      continue;
+    }
+    int common = !strcmp(name, "of") || !strcmp(name, "between") ||
+                 !strcmp(name, "ofDays") || !strcmp(name, "from");
+    int extra = period ? (!strcmp(name, "ofWeeks") || !strcmp(name, "ofMonths") ||
+                          !strcmp(name, "ofYears"))
+                       : (!strcmp(name, "ofHours") || !strcmp(name, "ofSeconds") ||
+                          !strcmp(name, "ofMinutes") || !strcmp(name, "ofMillis") ||
+                          !strcmp(name, "ofNanos"));
+    if (!common && !extra) {
+      continue;
+    }
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->amounts = j->calendar = 1;
+    write_word(j, period ? "$period" : "$duration");
+    argument_list(j, format(j, "'%s'", name));
+    return owner;
+  }
   const char *types[] = {
       "Year",          "YearMonth",  "MonthDay",       "LocalDate",  "LocalTime",
       "LocalDateTime", "OffsetTime", "OffsetDateTime", "ZoneOffset", NULL};

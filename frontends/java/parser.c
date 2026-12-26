@@ -56,8 +56,8 @@ typedef struct {
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
   int arrays, buffers, sequences, maps, vectors, geometry, calendar, swing, atomics,
-      printing, events, builders, class_objects, redirect, throwables, exception_types,
-      services, finalization, in_main, weak_refs;
+      printing, data_buffers, amounts, events, builders, class_objects, redirect,
+      throwables, exception_types, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -581,6 +581,8 @@ static const char *collection_type(const char *owner) {
 static int swing_type(const char *owner);
 static int print_set_type(const char *owner);
 
+#include "data_buffers.h"
+
 static int builder_type(Java *j, const char *name) {
   if (!strncmp(name, "java.lang.", 10)) {
     name += 10;
@@ -591,6 +593,10 @@ static int builder_type(Java *j, const char *name) {
 }
 
 static const char *mapped_type(Java *j, const char *base) {
+  if (data_buffer_type(base) >= 0) {
+    enable_data_buffers(j);
+    return "$DataBuffer";
+  }
   if (builder_type(j, base)) {
     j->builders = 1;
     return "$Builder";
@@ -1108,6 +1114,7 @@ static const char *type_test(Java *j, const char *name) {
 #include "maps.h"
 #include "vectors.h"
 #include "geometry.h"
+#include "amounts.h"
 #include "calendar.h"
 #include "swing.h"
 #include "atomics.h"
@@ -1150,6 +1157,16 @@ static const char *sdk_constructor(Java *j) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
   }
+  int bank = data_buffer_type(owner);
+  if (bank >= 0 && bank < 6 && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    enable_data_buffers(j);
+    write_word(j, "new $DataBuffer");
+    argument_list(j, format(j, "%d", bank));
+    return owner;
+  }
   if (builder_type(j, owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -1188,6 +1205,19 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type && (token_is(&j->l, "java") || token_is(&j->l, "DataBuffer"))) {
+    Lexer look;
+    const char *method = sdk_call(j, "java.awt.image.DataBuffer", &look);
+    if (method && !strcmp(method, "getDataTypeSize")) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      enable_data_buffers(j);
+      write_word(j, "$dataBits");
+      arguments(j);
+      sdk_type = "int";
+    }
+  }
   if (!sdk_type) {
     sdk_type = sdk_constructor(j);
   }
@@ -2311,7 +2341,8 @@ static void statement_body(Java *j) {
         size_t at = path.token.start;
         lex_next(&path);
         if ((path.token.kind == TOK_NAME &&
-             (swing_type(owner) || print_set_type(owner))) ||
+             (swing_type(owner) || print_set_type(owner) ||
+              data_buffer_type(owner) >= 0)) ||
             (token_is(&path, "<") && collection_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
@@ -3267,6 +3298,12 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.swing) {
     wrap(&j, 0, swing_support, "");
+  }
+  if (j.data_buffers) {
+    wrap(&j, 0, data_buffer_support, "");
+  }
+  if (j.amounts) {
+    wrap(&j, 0, amount_support, "");
   }
   if (j.calendar) {
     const char *root = frontend->compiler_root;
