@@ -98,8 +98,62 @@ static const char *const gatt_modes[] = {"DISABLE_NOTIFICATION_VALUE",
 static const char gatt_descriptor[] = "android.bluetooth.BluetoothGattDescriptor";
 static const char bluetooth_adapter[] = "android.bluetooth.BluetoothAdapter";
 
+static const char graphics_color[] = "android.graphics.Color";
+
+static const struct {
+  const char *name;
+  int arity, shift;
+} color_methods[] = {{"argb", 4, 0}, {"rgb", 3, 0},   {"alpha", 1, 24},
+                     {"red", 1, 16}, {"green", 1, 8}, {"blue", 1, 0}};
+
+static int integral(const char *name);
+static const char *operation(Java *j, int minimum);
+
+static const char *color_member(Java *j, const char *member, Lexer look) {
+  if (!token_is(&look, "(")) {
+    return NULL;
+  }
+  for (size_t i = 0; i < sizeof color_methods / sizeof *color_methods; i++) {
+    if (strcmp(member, color_methods[i].name)) {
+      continue;
+    }
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    expect(j, "(");
+    int arity = color_methods[i].arity;
+    /* Android ORs the shifted ints without clamping or masking input bytes.
+     * Emit each operand once, in Java evaluation order. */
+    write_word(j, arity == 3 ? "(-16777216 |" : "(");
+    for (int n = 0; n < arity; n++) {
+      if (n) {
+        expect(j, ",");
+        write_word(j, "|");
+      }
+      write_word(j, "(");
+      if (!integral(operation(j, 2))) {
+        error(j, "packed Color methods require int arguments");
+      }
+      write_word(j, ")");
+      if (arity == 1) {
+        write_word(j, format(j, ">> %d & 255", color_methods[i].shift));
+      } else if (n + 1 < arity) {
+        write_word(j, format(j, "<< %d", 8 * (arity - n - 1)));
+      }
+    }
+    expect(j, ")");
+    write_word(j, ")");
+    return "int";
+  }
+  return NULL;
+}
+
 static void bluetooth_imports(Java *j, const char *owner, const char *simple) {
-  if (!strcmp(owner, gatt_descriptor)) {
+  if (!strcmp(owner, graphics_color)) {
+    for (size_t i = 0; i < sizeof color_methods / sizeof *color_methods; i++) {
+      declare(j, &j->static_imports, color_methods[i].name, simple, 1);
+    }
+  } else if (!strcmp(owner, gatt_descriptor)) {
     for (size_t i = 0; i < sizeof gatt_modes / sizeof *gatt_modes; i++) {
       declare(j, &j->static_imports, gatt_modes[i], simple, 1);
     }
@@ -110,10 +164,13 @@ static void bluetooth_imports(Java *j, const char *owner, const char *simple) {
 
 static int argument_list(Java *j, const char *first);
 
-static const char *bluetooth_member(Java *j, const char *owner, const char *member,
-                                    Lexer look) {
+static const char *android_member(Java *j, const char *owner, const char *member,
+                                  Lexer look) {
   if (!owner) {
     return NULL;
+  }
+  if (!strcmp(owner, graphics_color)) {
+    return color_member(j, member, look);
   }
   if (!strcmp(owner, gatt_descriptor)) {
     for (size_t i = 0; i < sizeof gatt_modes / sizeof *gatt_modes; i++) {
@@ -181,7 +238,7 @@ static const char *sdk_expression(Java *j) {
   if (static_import) {
     Name *type = lookup(j->declared_types, static_import->type);
     if (type) {
-      const char *kind = bluetooth_member(j, type->type, first, look);
+      const char *kind = android_member(j, type->type, first, look);
       if (kind) {
         return kind;
       }
@@ -205,11 +262,15 @@ static const char *sdk_expression(Java *j) {
         lookup(j->imports, "android.bluetooth")) {
       android_owner = format(j, "android.bluetooth.%s", owner);
     }
-    if (!strcmp(android_owner, gatt_descriptor) ||
+    if (!import && !strcmp(owner, "Color") && lookup(j->imports, "android.graphics")) {
+      android_owner = graphics_color;
+    }
+    if (!strcmp(android_owner, graphics_color) ||
+        !strcmp(android_owner, gatt_descriptor) ||
         !strcmp(android_owner, bluetooth_adapter)) {
       Lexer member = look;
       lex_next(&member);
-      const char *result = bluetooth_member(j, android_owner, field, member);
+      const char *result = android_member(j, android_owner, field, member);
       if (result) {
         return result;
       }
