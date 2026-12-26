@@ -48,6 +48,16 @@ static const char *sequence_constructor(Java *j, const char *owner, Lexer look) 
   if (map) {
     return NULL;
   }
+  if (!strcmp(owner, "java.util.PriorityQueue") ||
+      !strcmp(owner, "java.util.concurrent.PriorityBlockingQueue")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->priority = j->sequences = j->pipelines = 1;
+    write_word(j, "new $HeapQueue");
+    argument_list(j, format(j, "'%s'", strrchr(owner, '.') + 1));
+    return owner;
+  }
   static const char *types[] = {"java.util.ArrayList",
                                 "java.util.LinkedList",
                                 "java.util.Vector",

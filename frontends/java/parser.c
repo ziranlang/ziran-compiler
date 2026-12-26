@@ -79,6 +79,7 @@ typedef struct {
   int objects;
   int network_values;
   int charsets;
+  int priority;
   int management;
   int wrappers;
   int futures;
@@ -1349,6 +1350,7 @@ static const char *fn_static(Java *j) {
 
 #include "buffers.h"
 #include "sequences.h"
+#include "priority.h"
 #include "futures.h"
 #include "bit_sets.h"
 #include "hex_format.h"
@@ -4147,6 +4149,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.maps) {
     wrap(&j, 0, map_support, "");
+  }
+  if (j.priority) {
+    wrap(&j, 0, priority_support, "");
   }
   if (j.sequences) {
     wrap(&j, 0, sequence_support, "");
