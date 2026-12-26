@@ -383,7 +383,12 @@ enum {
 };
 
 struct Type {
-  int kind, optional, readonly_array, numeric_view, constructor;
+  int kind, numeric_view;
+  /* Keep each mutable type independent. Group its boolean state so even a
+   * primitive need not reserve a separate word for every signature flag. */
+  unsigned optional : 1, readonly_array : 1, constructor : 1, callable_constructor : 1,
+      abstract_constructor : 1, takes_arguments : 1, implicit_receiver : 1, rest : 1,
+      assertion : 1;
   unsigned readonly_string_index : 1, readonly_number_index : 1,
       readonly_symbol_index : 1, intersection_receiver : 1, method_signature : 1,
       written_value : 1; /* A literal from an expression, or a union with one; see
@@ -392,7 +397,6 @@ struct Type {
   const char *library_name;
   Type *element, *result, *next;
   Type *symbol_index, *number_index;
-  int callable_constructor, abstract_constructor, takes_arguments, implicit_receiver;
   Type *receiver;
   Type *disposal[2];
   Node *syntax;
@@ -401,11 +405,11 @@ struct Type {
   Type **parameters;
   Type **collection_arguments; // Key and optional value of a built-in collection.
   size_t arity, required;
-  int rest;
   uint32_t descriptor_optional_mask; /* Exact bits when re-exporting a binary type. */
-  Scope *scope;
 
   enum { CONSTRAINT_UNCHECKED, CONSTRAINT_ACTIVE, CONSTRAINT_CHECKED } constraint_state;
+
+  Scope *scope;
 
   Type *predicate;
   size_t predicate_parameter;
@@ -413,7 +417,6 @@ struct Type {
   /* A mapped generic retains the parameter identity and a transformed
    * constraint. Reapply its modifiers once the concrete argument is known. */
   Node *mapped_presence, *mapped_readonly;
-  int assertion;
 };
 
 /* What a program does with iterators; ziran/javascript/iterator is linked for both. */
