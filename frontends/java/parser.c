@@ -3056,9 +3056,45 @@ static void statement_body(Java *j) {
     }
     expect(j, "(");
     const char *caught = identifier(j);
+    while (take(j, ".")) {
+      caught = format(j, "%s.%s", caught, identifier(j));
+    }
+    Name *caught_import = lookup(j->declared_types, caught);
+    if (caught_import && caught_import->type && sql_error_type(caught_import->type)) {
+      caught = caught_import->type;
+    }
+    if (!caught_import && lookup(j->imports, "java.sql") &&
+        (!strcmp(caught, "SQLException") ||
+         !strcmp(caught, "SQLFeatureNotSupportedException"))) {
+      caught = format(j, "java.sql.%s", caught);
+    }
+    if (!strncmp(caught, "java.lang.", 10)) {
+      caught += 10;
+    }
     const char *variable = identifier(j);
     write_word(j, format(j, "catch (%s) {", variable));
-    if (strcmp(caught, "Exception") && strcmp(caught, "RuntimeException")) {
+    if (!strcmp(caught, "java.sql.SQLException") ||
+        !strcmp(caught, "java.sql.SQLFeatureNotSupportedException")) {
+      j->sql_errors = j->throwables = 1;
+      if (!strcmp(caught, "java.sql.SQLException")) {
+        write_word(
+            j,
+            format(
+                j,
+                "if (!(%s instanceof $SQLException) && (%s as Error).message !== "
+                "'SQLException' && (%s as Error).message !== 'SerialException' && (%s "
+                "as Error).message !== 'SQLFeatureNotSupportedException') throw %s;",
+                variable, variable, variable, variable, variable));
+      } else {
+        write_word(
+            j,
+            format(j,
+                   "if (!(%s instanceof $SQLException ? %s.typeName === "
+                   "'java.sql.SQLFeatureNotSupportedException' : (%s as Error).message "
+                   "=== 'SQLFeatureNotSupportedException')) throw %s;",
+                   variable, variable, variable, variable));
+      }
+    } else if (strcmp(caught, "Exception") && strcmp(caught, "RuntimeException")) {
       if (strcmp(caught, "UnsatisfiedLinkError") &&
           strcmp(caught, "ReflectiveOperationException") &&
           strcmp(caught, "IllegalAccessException") &&
@@ -4090,6 +4126,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
     wrap(&j, 0, serial_support, "");
   }
   if (j.rows) {
+    j.sql_errors = j.throwables = 1;
     wrap(&j, 0, row_support, "");
   }
   if (j.xml_dom) {
