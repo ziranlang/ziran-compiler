@@ -43,6 +43,8 @@ static const char class_support[] =
     "  initialize: (() => void) | null = null; "
     "  getClassLoader(): any { return this.bootstrap ? null : $applicationLoader; } "
     "  getModule() { return $javaModule; } "
+    "  modifiers = -1; getModifiers(): number { if(this.modifiers < 0) throw new "
+    "Error('Missing class modifiers'); return this.modifiers; } "
     "  getName(): string { return this.name; } "
     "  isArray(): boolean { return this.component !== null; } "
     "  getComponentType(): $JavaClass | null { return this.component; } "
@@ -98,6 +100,10 @@ static const char *binary_name(Java *j, const char *name) {
   }
   if (primitive_descriptor(name)) {
     return name;
+  }
+  const SdkType *sdk = sdk_type_info(name);
+  if (sdk) {
+    return sdk->binary;
   }
   Name *descriptor = lookup(j->declared_types, name);
   if (descriptor && descriptor->type) {
@@ -190,6 +196,10 @@ static void emit_class_objects(Java *j) {
   }
   for (Name *item = j->literals; item; item = item->next) {
     visible_annotations(j, item);
+    const SdkType *sdk = sdk_type_info(item->name);
+    if (sdk) {
+      write_word(j, format(j, "%s.modifiers = %d;", item->type, sdk->modifiers));
+    }
   }
   for (Name *item = j->literals; item; item = item->next) {
     const char *name = binary_name(j, item->name);
@@ -197,7 +207,8 @@ static void emit_class_objects(Java *j) {
         primitive_descriptor(item->name) ? "false"
         : strchr(item->name, '[')
             ? format(j, "value != null && $getClass(value).name === '%s'", name)
-            : type_test(j, item->name);
+            : type_test(j, !strncmp(item->name, "java.lang.", 10) ? item->name + 10
+                                                                  : item->name);
     wrap(j, 0,
          format(j,
                 "const %s = new $JavaClass('%s',%s,(value: unknown) => %s); "

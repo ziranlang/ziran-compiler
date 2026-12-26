@@ -5,6 +5,32 @@
 #include "jdk_constants.h"
 #include "sdk_enums.h"
 
+typedef struct {
+  const char *canonical, *binary;
+  int modifiers;
+} SdkType;
+
+#include "jdk_types.h"
+
+static const SdkType *sdk_type_info(const char *name) {
+  size_t lo = 0, hi = sizeof jdk_types / sizeof *jdk_types;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    int order = strcmp(name, jdk_types[mid].canonical);
+    if (!order) {
+      return &jdk_types[mid];
+    }
+    if (order < 0) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return NULL;
+}
+
+static const char *class_object(Java *j, const char *name);
+
 /* Android keys begin with android., before every exported JDK package. */
 static const size_t android_count =
     sizeof android_constants / sizeof *android_constants;
@@ -33,7 +59,7 @@ static size_t sdk_lower_bound(const char *name) {
 }
 
 static int sdk_class(Java *j, const char *name) {
-  if (sdk_enum(name)) {
+  if (sdk_type_info(name)) {
     return 1;
   }
   const char *prefix = format(j, "%s#", name);
@@ -57,6 +83,9 @@ static const char *sdk_expression(Java *j) {
   const char *first = j->l.token.text;
   Name *import = lookup(j->declared_types, first);
   const char *owner = import ? import->type : first;
+  if (!owner) {
+    return NULL;
+  }
   const char *constant = NULL;
   Lexer look = j->l;
   lex_next(&look);
@@ -70,6 +99,14 @@ static const char *sdk_expression(Java *j) {
   }
   while (!constant && token_take(&look, ".") && look.token.kind == TOK_NAME) {
     const char *field = look.token.text;
+    if (!strcmp(field, "class") && sdk_type_info(owner)) {
+      lex_next(&look);
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      write_word(j, class_object(j, owner));
+      return "Class";
+    }
     constant = sdk_field(j, owner, field);
     const char *enumerator = sdk_enum_member(j, owner, field);
     if (enumerator) {
