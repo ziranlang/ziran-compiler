@@ -21,7 +21,13 @@ static int border_type(const char *owner) {
 
 static const char *sdk_call(Java *j, const char *owner, Lexer *look);
 
+#include "swing_plaf_types.h"
+
 static const char *border_factory(Java *j) {
+  const char *plaf = plaf_call(j);
+  if (plaf) {
+    return plaf;
+  }
   Lexer look;
   const char *owner_key[] = {"java.awt.Cursor", "javax.swing.KeyStroke",
                              "java.awt.AWTKeyStroke"};
@@ -87,6 +93,10 @@ static const char *edit_type(const char *owner) {
 }
 
 static const char *swing_value_type(const char *owner) {
+  const char *plaf = plaf_storage(owner);
+  if (plaf) {
+    return plaf;
+  }
   if (!strcmp(owner, "javax.swing.SpinnerNumberModel") ||
       !strcmp(owner, "javax.swing.SpinnerListModel") ||
       !strcmp(owner, "javax.swing.SpinnerModel") ||
@@ -323,8 +333,41 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
   }
   j->swing = 1;
   const char *storage = swing_storage(owner);
+  if (!strcmp(storage, "$AColor")) {
+    expect(j, "(");
+    size_t start = j->length;
+    int normalized = 0;
+    do {
+      const char *kind = operation(j, 2);
+      if (!strcmp(kind, "float")) {
+        normalized = 1;
+      }
+      if (!token_is(&j->l, ",")) {
+        break;
+      }
+      write_word(j, ",");
+      next(j);
+    } while (1);
+    expect(j, ")");
+    wrap(j, start, normalized ? "$normalizedColor(" : "$resourceColor(", ")");
+    return owner;
+  }
+  if (!strcmp(storage, "$AFont")) {
+    write_word(j, "$resourceFont");
+    arguments(j);
+    return owner;
+  }
   write_word(j, format(j, "new %s", storage));
-  if (!strcmp(storage, "$Edit")) {
+  if (!strcmp(storage, "$MetalTheme")) {
+    argument_list(j, !strcmp(owner, "javax.swing.plaf.metal.OceanTheme") ? "true"
+                                                                         : "false");
+  } else if (!strcmp(storage, "$Box")) {
+    argument_list(j, "'Dimension'");
+  } else if (!strcmp(storage, "$Border") && plaf_storage(owner)) {
+    argument_list(j, strlen(owner) == 33
+                         ? "'Delegate'"
+                         : format(j, "'%.*s'", (int)strlen(owner) - 44, owner + 34));
+  } else if (!strcmp(storage, "$Edit")) {
     argument_list(j, format(j, "'%s'", owner + 17));
   } else if (!strcmp(storage, "$SpinnerModel")) {
     argument_list(j, !strcmp(owner, "javax.swing.SpinnerListModel") ? "true" : "false");
@@ -443,6 +486,8 @@ static const char swing_support[] =
     "inside:any=null;outside:any=null;round=false;stroke:any=null;title:any='';font:"
     "any=null;position=0;align=4; "
     "constructor(k:string,...a:any[]){this.k=k; "
+    "if(k==='Delegate'){if(a[0]===null)throw new "
+    "Error('IllegalArgumentException');this.inside=a[0];}else "
     "if(k==='LineBorder'){this.color=a[0];this.uniform(a.length>1?a[1]:1);this.round=a."
     "length>2&&a[2];} "
     "else if(k==='EmptyBorder'||k==='MatteBorder'){if(k==='MatteBorder'){const "
@@ -471,7 +516,9 @@ static const char swing_support[] =
     "uniform(n:number){this.pad.set(n,n,n,n);} "
     "getBorderInsets(c:any=null,out:any=null):any{const d=out===null?new "
     "$Insets(0,0,0,0):out;const "
-    "p=this.pad;d.set(p.top,p.left,p.bottom,p.right);if(this.k==='CompoundBorder'){"
+    "p=this.pad;if(this.k==='Delegate')return "
+    "this.inside.getBorderInsets(c);d.set(p.top,p.left,p.bottom,p.right);if(this.k==='"
+    "CompoundBorder'){"
     "const parts=[this.outside,this.inside];for(let i=0;i<2;i++){const "
     "b=parts[i];if(b!==null){const "
     "x=b.getBorderInsets(c);d.top+=x.top;d.left+=x.left;d.bottom+=x.bottom;d.right+=x."
@@ -482,7 +529,8 @@ static const char swing_support[] =
     "getInteriorRectangle(c:any,x:number,y:number,w:number,h:number){const "
     "p=this.getBorderInsets(c);return new "
     "$Box('Rectangle',x+p.left,y+p.top,w-p.left-p.right,h-p.top-p.bottom);} "
-    "isBorderOpaque():boolean{if(this.k==='CompoundBorder')return "
+    "isBorderOpaque():boolean{if(this.k==='Delegate')return "
+    "this.inside.isBorderOpaque();if(this.k==='CompoundBorder')return "
     "(this.outside===null||this.outside.isBorderOpaque())&&(this.inside===null||this."
     "inside.isBorderOpaque());return "
     "this.k==='BevelBorder'||this.k==='EtchedBorder'||(this.k==='LineBorder'&&!this."
@@ -875,6 +923,7 @@ static const char swing_support[] =
     "} "
 #include "swing_widget_event.h"
 #include "swing_spinner.h"
+#include "swing_plaf.h"
     "class $Swing { "
     "getNextValue():any{return "
     "this.model.getNextValue();}getPreviousValue():any{return "
