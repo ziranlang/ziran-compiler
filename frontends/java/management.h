@@ -21,6 +21,55 @@ static const char *management_type(const char *owner) {
       {"javax.management.MBeanConstructorInfo", "$MBeanConstructorInfo"},
       {"javax.management.MBeanNotificationInfo", "$MBeanNotificationInfo"},
       {"javax.management.MBeanInfo", "$MBeanInfo"},
+      {"javax.management.relation.Role", "$Role"},
+      {"javax.management.relation.RoleUnresolved", "$RoleUnresolved"},
+      {"javax.management.relation.RoleList", "$RoleList"},
+      {"javax.management.relation.RoleUnresolvedList", "$RoleUnresolvedList"},
+      {"javax.management.relation.RoleInfo", "$RoleInfo"},
+      {"javax.management.relation.RoleResult", "$RoleResult"},
+      {"javax.management.relation.RelationType", "$RelationType"},
+      {"javax.management.relation.RelationTypeSupport", "$RelationType"},
+      {"javax.management.relation.Relation", "$RelationSupport"},
+      {"javax.management.relation.RelationSupport", "$RelationSupport"},
+      {"javax.management.relation.RelationSupportMBean", "$RelationSupport"},
+      {"javax.management.relation.RelationService", "$RelationService"},
+      {"javax.management.relation.RelationServiceMBean", "$RelationService"},
+      {"javax.management.modelmbean.DescriptorSupport", "$MutableDescriptor"},
+      {"javax.management.openmbean.SimpleType", "$jdkSimpleType"},
+      {"javax.management.openmbean.OpenType", "any"},
+      {"javax.management.openmbean.ArrayType", "$ArrayType"},
+      {"javax.management.openmbean.CompositeData", "$CompositeData"},
+      {"javax.management.openmbean.CompositeDataSupport", "$CompositeData"},
+      {"javax.management.openmbean.CompositeType", "$CompositeType"},
+      {"javax.management.openmbean.CompositeDataInvocationHandler", "$DataHandler"},
+      {"javax.management.openmbean.TabularType", "$TabularType"},
+      {"javax.management.openmbean.TabularData", "$TabularData"},
+      {"javax.management.openmbean.TabularDataSupport", "$TabularData"},
+      {"javax.management.openmbean.OpenMBeanAttributeInfo", "$OpenMBeanAttributeInfo"},
+      {"javax.management.openmbean.OpenMBeanAttributeInfoSupport",
+       "$OpenMBeanAttributeInfo"},
+      {"javax.management.openmbean.OpenMBeanParameterInfo", "$OpenMBeanParameterInfo"},
+      {"javax.management.openmbean.OpenMBeanParameterInfoSupport",
+       "$OpenMBeanParameterInfo"},
+      {"javax.management.openmbean.OpenMBeanOperationInfo", "$OpenMBeanOperationInfo"},
+      {"javax.management.openmbean.OpenMBeanOperationInfoSupport",
+       "$OpenMBeanOperationInfo"},
+      {"javax.management.openmbean.OpenMBeanConstructorInfo",
+       "$OpenMBeanConstructorInfo"},
+      {"javax.management.openmbean.OpenMBeanConstructorInfoSupport",
+       "$OpenMBeanConstructorInfo"},
+      {"javax.management.openmbean.OpenMBeanInfo", "$OpenMBeanInfo"},
+      {"javax.management.openmbean.OpenMBeanInfoSupport", "$OpenMBeanInfo"},
+      {"javax.management.modelmbean.ModelMBeanAttributeInfo",
+       "$ModelMBeanAttributeInfo"},
+      {"javax.management.modelmbean.ModelMBeanOperationInfo",
+       "$ModelMBeanOperationInfo"},
+      {"javax.management.modelmbean.ModelMBeanNotificationInfo",
+       "$ModelMBeanNotificationInfo"},
+      {"javax.management.modelmbean.ModelMBeanConstructorInfo",
+       "$ModelMBeanConstructorInfo"},
+      {"javax.management.modelmbean.ModelMBeanInfo", "$ModelMBeanInfo"},
+      {"javax.management.modelmbean.ModelMBeanInfoSupport", "$ModelMBeanInfo"},
       {NULL, NULL}};
 
   for (int i = 0; types[i].source; i++) {
@@ -36,10 +85,57 @@ static void enable_management(Java *j) {
 }
 
 static const char *management_call(Java *j) {
+  Lexer path = j->l;
+  int array = token_take(&path, "new");
+  if ((array || token_take(&path, "(")) && token_is(&path, "javax")) {
+    const char *type = path.token.text;
+    lex_next(&path);
+    while (token_take(&path, ".") && path.token.kind == TOK_NAME) {
+      type = format(j, "%s.%s", type, path.token.text);
+      lex_next(&path);
+    }
+    if (management_type(type) &&
+        (array ? (token_take(&path, "[") && token_take(&path, "]") &&
+                  token_is(&path, "{"))
+               : token_take(&path, ")"))) {
+      while (j->l.token.start < path.token.start) {
+        next(j);
+      }
+      enable_management(j);
+      if (array) {
+        array_initializer(j, type);
+        return format(j, "%s[]", type);
+      }
+      operation(j, 14);
+      return type;
+    }
+  }
   if (j->l.token.kind != TOK_NAME) {
     return NULL;
   }
   Lexer look;
+
+  static const struct {
+    const char *owner, *method, *fn, *result;
+  } calls[] = {
+      {"javax.management.openmbean.ArrayType", "getArrayType", "$arrayType",
+       "javax.management.openmbean.ArrayType"},
+      {"javax.management.relation.RoleStatus", "isRoleStatus", "$roleStatus",
+       "boolean"},
+      {"javax.management.relation.Role", "roleValueToString", "$roleText", "String"}};
+
+  for (size_t i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {
+    const char *member = sdk_member(j, calls[i].owner, &look);
+    if (member && !strcmp(member, calls[i].method) && token_is(&look, "(")) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      enable_management(j);
+      write_word(j, calls[i].fn);
+      arguments(j);
+      return calls[i].result;
+    }
+  }
   const char *descriptor = "javax.management.ImmutableDescriptor";
   const char *method = sdk_member(j, descriptor, &look);
   if (method && (!strcmp(method, "EMPTY_DESCRIPTOR") ||
@@ -410,4 +506,6 @@ static const char management_support[] =
     "class $MBeanInfo extends $Metadata{constructor(...args:any[]){super('',args);} "
     "clone():any{return new "
     "$MBeanInfo(this.name,this.description,this.attributes,this.constructors,this."
-    "operations,this.notifications,this.descriptor);}} ";
+    "operations,this.notifications,this.descriptor);}} "
+#include "management_values.h"
+    ;
