@@ -4706,7 +4706,10 @@ static Node *parse_statement_body(Parser *p) {
       n->flags |= F_ASYNC;
     }
     token_expect(l, "(");
-    int async_target = token_is(l, "async");
+    /* ECMAScript excludes the literal token. TypeScript diagnoses the
+     * decoded identifier even when its spelling includes an escape. */
+    int async_target = token_is(l, "async") &&
+                       (!l->token.escaped || !frontend_javascript_source(l->source));
     if (!token_is(l, ";")) {
       if (token_is(l, "let") || token_is(l, "const") || token_is(l, "var") ||
           using_declaration(p, 1)) {
