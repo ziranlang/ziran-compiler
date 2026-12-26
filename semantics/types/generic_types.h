@@ -417,7 +417,24 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
       }
       return p->result;
     }
-    if (!growing && p->use->source == use->source && p->use->start == use->start &&
+    /* A method can return this class with a fresh type variable at each
+     * site. Materializing all permutations of these sites grows factorially.
+     * Retain the arguments on a deferred edge instead. A finite permutation
+     * of the enclosing parameters (Pair<B,A>) still gets its own members. */
+    int fresh = 0;
+    if (decl->kind == N_TYPE && decl->annotation &&
+        (decl->annotation->flags & F_CLASS)) {
+      for (Scope *at = scope; at && at != p->scope; at = at->parent) {
+        Node *owner = at->owner;
+        if (owner && owner->type_parameters &&
+            (owner->kind == N_TYPE_FUNCTION || owner->kind == N_FUNCTION)) {
+          fresh = 1;
+          break;
+        }
+      }
+    }
+    if (!growing &&
+        (fresh || (p->use->source == use->source && p->use->start == use->start)) &&
         !consumes_tuple(p->use->items, use->items)) {
       growing = p;
     }

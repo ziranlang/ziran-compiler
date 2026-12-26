@@ -461,6 +461,10 @@ static int aligned_application(Type *a, Type *b, const TypePair *path, unsigned 
   if (a == b) {
     return 1;
   }
+  if (a->syntax && a->syntax == b->syntax && a->syntax->kind == N_TYPE_PARAMETER) {
+    return a->element == b->element ||
+           aligned_application(a->element, b->element, path, depth + 1);
+  }
   Node *decl = application_declaration(a);
   if (!decl || decl != application_declaration(b)) {
     return 0;
@@ -1206,8 +1210,14 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
     return 1;
   }
   if (from->kind == ZX_OBJECT) {
+    /* Re-instantiating a recursive method may produce fresh views of both
+     * receivers. Only close a comparison if the applications on each side
+     * match the earlier pair under the current method bindings. */
     for (const TypePair *seen = path; seen; seen = seen->parent) {
-      if (seen->from == from && seen->to == to) {
+      if ((seen->from == from && seen->to == to) ||
+          (seen->from->kind == ZX_OBJECT && seen->to->kind == ZX_OBJECT &&
+           aligned_application(from, seen->from, path, 0) &&
+           aligned_application(to, seen->to, path, 0))) {
         return 1;
       }
     }
