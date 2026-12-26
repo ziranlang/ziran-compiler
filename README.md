@@ -100,6 +100,12 @@ are inactive during ordinary builds. Run `python3 src/compiler/tools/test_c99_ma
 for comparison with native C across growth, colliding names, removal/redefinition,
 nested and recursive macros, and preservation of output after a failed build.
 
+C99 scopes with more than eight declarations index ordinary names separately
+from their declaration lists. Optional profiles count `c99.names.lookups` and
+candidate `c99.names.probes`; ordinary builds do not increment these counters.
+Run `python3 src/compiler/tools/test_c99_names.py` for native-oracle checks of
+growth, collisions, typedef shadowing, parameter order and diagnostics.
+
 ## Faults of other compilers
 
 This code avoids two faults of the compilers that build it or its output.

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Compare large, colliding C99 scopes and shadowing with a native C oracle."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+COMPILER = ROOT / "build/ziran-compile"
+
+
+def name_hash(name):
+    result = 14695981039346656037
+    for byte in name.encode():
+        result = ((result ^ byte) * 1099511628211) & ((1 << 64) - 1)
+    return result
+
+
+def main():
+    collisions = []
+    i = 0
+    while len(collisions) < 40:
+        name = f"cluster_{i}"
+        if name_hash(name) & 4095 == 7:
+            collisions.append(name)
+        i += 1
+    lines = ['#include <stdio.h>', 'typedef int value_type;', 'int shared = 7;',
+             'extern int shared;', 'int sum(int, int, int, int, int, int, int, int, int);',
+             'int sum(a,b,c,d,e,f,g,h,i) int a,b,c,d,e,f,g,h,i; {',
+             'return a+b+c+d+e+f+g+h+i; }']
+    lines.extend(f'enum {{ constant_{i} = {i} }};' for i in range(800))
+    lines.extend(f'typedef int type_{i};' for i in range(400))
+    lines.extend(f'int global_{i} = {i};' for i in range(200))
+    lines += ['int main(void) {', 'long total = 0;', 'value_type original = 11;',
+              'int value_type = 3;']
+    lines.extend(f'type_{i % 400} local_{i} = {i};' for i in range(500))
+    lines.extend(f'int {name} = {i};' for i, name in enumerate(collisions))
+    lines.extend(f'total += constant_{i};' for i in range(800))
+    lines.extend(f'total += global_{i};' for i in range(200))
+    lines.extend(f'total += local_{i};' for i in range(500))
+    lines.extend(f'total += {name};' for name in collisions)
+    lines += ['{ typedef long value_type; value_type local_31 = 701;',
+              '  { int value_type = 13; total += value_type + local_31; }',
+              '  total += local_31; }',
+              '{ extern int shared; total += shared; }',
+              'total += original + value_type + local_31;',
+              'printf("%ld %d\\n", total, sum(1,2,3,4,5,6,7,8,9));', 'return 0; }']
+    with tempfile.TemporaryDirectory(prefix="c99-names-", dir=os.environ.get("TMPDIR")) as directory:
+        scratch = Path(directory)
+        source, image, native = scratch / "names.c", scratch / "names.zx", scratch / "native"
+        source.write_text('\n'.join(lines) + '\n')
+        subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-O2", str(source),
+                        "-o", str(native)], check=True)
+        expected = subprocess.check_output([str(native)], text=True)
+        env = dict(os.environ, ZIRAN_ROOT=str(ROOT), XDG_CACHE_HOME=str(scratch / "cache"),
+                   ZIRAN_COMPILER_PROFILE="1")
+        result = subprocess.run([str(COMPILER), "build", str(source), "-o", str(image)],
+                                env=env, capture_output=True, text=True, check=True)
+        counters = {r["phase"]: r["count"] for r in json.loads(result.stderr)["records"]}
+        assert counters["c99.names.lookups"] > 2000
+        assert counters["c99.names.probes"] < counters["c99.names.lookups"] * 8, counters
+        subprocess.run([str(COMPILER), "inspect", str(image)], env=env,
+                       capture_output=True, check=True)
+        actual = subprocess.check_output([str(COMPILER), "run", str(image)],
+                                         env=dict(env, ZIRAN_COMPILER_PROFILE="0"), text=True)
+        assert actual == expected, (actual, expected)
+        saved = image.read_bytes()
+        prefix = '\n'.join(f'typedef int type_{i};' for i in range(30)) + '\n'
+        invalid = [(prefix + 'int type_17;\n', "incompatible declarations"),
+                   (prefix + 'int main(void) { int x; int x; return 0; }\n', "redeclaration of x"),
+                   (prefix + 'int shared; static int shared;\n', "conflicting linkage"),
+                   (prefix + 'int main(void) { int y = 7; { int x = y; } return x; }\n', "undeclared")]
+        for text, diagnostic in invalid:
+            source.write_text(text)
+            failed = subprocess.run([str(COMPILER), "build", str(source), "-o", str(image)],
+                                    env=env, capture_output=True, text=True)
+            assert failed.returncode != 0 and diagnostic in failed.stderr, failed.stderr
+            assert image.read_bytes() == saved
+    print("C99 scope index: growth, 40 collisions, typedef/value shadowing, parameter order, externs and diagnostics passed")
+
+
+if __name__ == "__main__":
+    main()

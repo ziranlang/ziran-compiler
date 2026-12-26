@@ -262,7 +262,8 @@ struct CVar {
   const char *name;
   CType *type;
   CExpr *init;
-  int storage; /* 0 automatic, 1 static, 2 extern, 3 typedef, 4 enum constant */
+  uint64_t name_hash; /* parser's scope index; declaration order stays in next */
+  int storage;        /* 0 automatic, 1 static, 2 extern, 3 typedef, 4 enum constant */
   long long enum_value;
   int slot; /* byte offset in the module's static block */
   int is_global;
@@ -283,6 +284,8 @@ struct CVar {
 struct CScope {
   CScope *parent;
   CVar *vars;
+  CVar **name_slots;
+  size_t name_capacity, name_count;
   CRecord *records;
   CType *types;
   const char **type_names;
@@ -367,6 +370,8 @@ struct C99 {
   int declared_public;      /* zxv_declared_public seen in the module initializer */
   int returns_status;       /* the function returns something other than zero */
   int separate_main;        /* the entry has to call main instead of being it */
+  int measure_names;
+  uint64_t name_lookups, name_probes;
 };
 
 void c99_frontend(C99 *c);

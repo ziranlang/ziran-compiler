@@ -1,4 +1,5 @@
 #include "c99.h"
+#include "../../core/profile.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -88,17 +89,82 @@ static void pop_scope(C99 *c) {
   c->scope = c->scope->parent;
 }
 
+static uint64_t name_hash(const char *name) {
+  uint64_t hash = UINT64_C(14695981039346656037);
+  for (const unsigned char *at = (const unsigned char *)name; *at; at++) {
+    hash = (hash ^ *at) * UINT64_C(1099511628211);
+  }
+  return hash;
+}
+
+static CVar *scope_var(C99 *c, CScope *scope, const char *name) {
+  if (c->measure_names) {
+    c->name_lookups++;
+  }
+  if (scope->name_capacity) {
+    uint64_t hash = name_hash(name);
+    size_t at = hash & (scope->name_capacity - 1);
+    for (CVar *v; (v = scope->name_slots[at]);
+         at = (at + 1) & (scope->name_capacity - 1)) {
+      if (c->measure_names) {
+        c->name_probes++;
+      }
+      if (v->name_hash == hash && !strcmp(v->name, name)) {
+        return v;
+      }
+    }
+    return NULL;
+  }
+  for (CVar *v = scope->vars; v; v = v->next) {
+    if (c->measure_names) {
+      c->name_probes++;
+    }
+    if (!strcmp(v->name, name)) {
+      return v;
+    }
+  }
+  return NULL;
+}
+
+/* Small lexical scopes need no table. Larger scopes retain a separate index,
+ * so parameter reversal and every declaration-order walk keep their semantics. */
+static void scope_index(C99 *c, CScope *scope, CVar *var) {
+  if (++scope->name_count <= 8) {
+    return;
+  }
+  if (scope->name_count > scope->name_capacity * 3 / 4) {
+    size_t capacity = scope->name_capacity ? scope->name_capacity * 2 : 32;
+    CVar **slots = node_memory(c, capacity * sizeof *slots);
+    for (CVar *v = scope->vars; v; v = v->next) {
+      v->name_hash = name_hash(v->name);
+      size_t at = v->name_hash & (capacity - 1);
+      while (slots[at]) {
+        at = (at + 1) & (capacity - 1);
+      }
+      slots[at] = v;
+    }
+    scope->name_slots = slots;
+    scope->name_capacity = capacity;
+    return;
+  }
+  var->name_hash = name_hash(var->name);
+  size_t at = var->name_hash & (scope->name_capacity - 1);
+  while (scope->name_slots[at]) {
+    at = (at + 1) & (scope->name_capacity - 1);
+  }
+  scope->name_slots[at] = var;
+}
+
 static CVar *declare_in(C99 *c, CScope *scope, const char *name, CType *type,
                         int storage) {
-  for (CVar *v = scope->vars; v; v = v->next) {
-    if (!strcmp(v->name, name)) {
-      c99_error(c, c->line, c->file, "redeclaration of %s", name);
-    }
+  if (scope_var(c, scope, name)) {
+    c99_error(c, c->line, c->file, "redeclaration of %s", name);
   }
   CVar *v = node_memory(c, sizeof *v);
   *v = (CVar){
       .name = name, .type = type, .storage = storage, .slot = -1, .next = scope->vars};
   scope->vars = v;
+  scope_index(c, scope, v);
   return v;
 }
 
@@ -108,10 +174,9 @@ static CVar *declare(C99 *c, const char *name, CType *type, int storage) {
 
 static CVar *lookup(C99 *c, const char *name) {
   for (CScope *s = c->scope; s; s = s->parent) {
-    for (CVar *v = s->vars; v; v = v->next) {
-      if (!strcmp(v->name, name)) {
-        return v;
-      }
+    CVar *v = scope_var(c, s, name);
+    if (v) {
+      return v;
     }
   }
   return NULL;
@@ -708,10 +773,7 @@ static void identifier_parameters(C99 *c, CType *fn) {
       const char *name = NULL;
       CType *type = NULL;
       declarator(c, base, &name, &type);
-      CVar *v = c->scope->vars;
-      while (v && name && strcmp(v->name, name)) {
-        v = v->next;
-      }
+      CVar *v = name ? scope_var(c, c->scope, name) : NULL;
       if (!name || !v || v->type || !type || type->kind == C_VOID) {
         c99_error(c, c->line, c->file, "invalid parameter declaration");
       }
@@ -2274,10 +2336,8 @@ static void object_declaration(C99 *c, CVar *var, CType *type, int storage, size
 
 static CVar *file_declare(C99 *c, CScope *scope, const char *name, CType *type,
                           int storage, size_t line, const char *file) {
-  for (CVar *var = scope->vars; var; var = var->next) {
-    if (strcmp(var->name, name)) {
-      continue;
-    }
+  CVar *var = scope_var(c, scope, name);
+  if (var) {
     if (var->storage >= 3 ||
         (type->kind == C_FUNCTION ? var->type->kind != C_FUNCTION ||
                                         var->type->base->kind != type->base->kind
@@ -2290,7 +2350,7 @@ static CVar *file_declare(C99 *c, CScope *scope, const char *name, CType *type,
     }
     return var;
   }
-  CVar *var = declare_in(c, scope, name, type, storage == 1 ? 1 : 2);
+  var = declare_in(c, scope, name, type, storage == 1 ? 1 : 2);
   var->is_global = 1;
   var->unit = c;
   var->line = line;
@@ -2550,6 +2610,8 @@ Node *c99_print_program(C99 *c) {
 }
 
 void c99_parse(C99 *c) {
+  c->measure_names = compiler_profile_enabled();
+  c->name_lookups = c->name_probes = 0;
   push_scope(c);
   c->file_scope = c->scope;
   while (kind(c) != C_TOK_END) {
@@ -2577,4 +2639,6 @@ void c99_parse(C99 *c) {
   c->tokens = NULL;
   c->capacity_tokens = c->count = c->at = 0;
   pop_scope(c);
+  compiler_profile_count("c99.names.lookups", c->name_lookups);
+  compiler_profile_count("c99.names.probes", c->name_probes);
 }

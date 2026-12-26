@@ -2,7 +2,7 @@
 ## [Unreleased]
 - Import PDF files as binary resources with the application/pdf media type.
 - TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
-- C99 modules share unchanged header lexer tokens and index macro names while preserving live includes and macro state.
+- C99 modules reuse header tokens and index macro and declaration names while preserving includes, macro state and lexical scopes.
 - Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
 - `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument.
 - Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.
