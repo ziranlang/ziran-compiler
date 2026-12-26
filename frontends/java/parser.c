@@ -221,6 +221,7 @@ static void declare(Java *j, Name **names, const char *name, const char *type,
 
 static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 #include "android_sdk.h"
+#include "android_callbacks.h"
 #include "module_info.h"
 
 /* A named package describes its directory below the source root. */
@@ -478,6 +479,18 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
   free(names);
   if (!target) {
     if (sdk_class(j, name)) {
+      /* Only explicit SDK imports get these contracts. A source binding above
+       * takes precedence, and repeated imports must not redeclare a type. */
+      if (!strncmp(name, "android.", 8) && !lookup(j->declared_types, simple)) {
+        for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
+             ++i) {
+          if (!strcmp(name, android_callbacks[i].name)) {
+            write_word(j, format(j, "interface %s { %s }", simple,
+                                 android_callbacks[i].members));
+            break;
+          }
+        }
+      }
       return;
     }
     source_error(j->l.source, at, "Java: unsupported import %s", name);
