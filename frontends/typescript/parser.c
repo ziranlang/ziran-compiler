@@ -2489,7 +2489,21 @@ Node *parse_class_receiver(Node *factory) {
   Node *binding = first && first->kind == N_VARIABLES ? first->items : NULL;
   if (!binding || binding->next || binding->a->kind != N_NAME ||
       strcmp(binding->a->text, "this") || !binding->b || binding->b->kind != N_CAST ||
-      binding->b->a->kind != N_OBJECT) {
+      !binding->b->a) {
+    return NULL;
+  }
+  /* Base-class allocation precedes parameter defaults. Optimized instance
+   * layouts and shared prototypes still allocate the same receiver here.
+   * A derived constructor must wait for its explicit super call. */
+  Node *value = binding->b->a;
+  if (value->kind == N_CAST) {
+    value = value->a;
+  }
+  if (value->kind != N_OBJECT &&
+      !(value->kind == N_UNARY && !strcmp(value->text, "[[ClassInstance]]")) &&
+      !(value->kind == N_CALL && value->a->kind == N_GET &&
+        !strcmp(value->a->text, "create") && value->a->a->kind == N_NAME &&
+        !strcmp(value->a->a->text, "Object"))) {
     return NULL;
   }
   return first;

@@ -2148,6 +2148,11 @@ static Node *class_member_named(Node *shape, const char *name) {
 static int missing_receiver(Scope *scope, const char *name) {
   for (; scope; scope = scope->parent) {
     Node *owner = scope->owner;
+    /* Shared methods are bound in the generated class prototype block. */
+    if (owner && owner->kind == N_BLOCK && (owner->flags & F_NULL_BASE) &&
+        class_member_named(owner->declaring_class, name)) {
+      return 2663;
+    }
     if (!owner || owner->kind != N_FUNCTION) {
       continue;
     }
@@ -4267,15 +4272,15 @@ static Type *function_type(Frontend *f, Node *n) {
   if (t->constructor || n->type_parameters || n->c) {
     t->syntax = n;
   }
-  if (n->type_parameters) {
-    frontend_declare_type_parameters(f, n->scope, n);
-  }
   /* Methods installed on the prototype run outside the allocation function
    * but see the same class type parameters. Their own parameters may shadow them. */
   Scope *outer = n->scope ? n->scope->parent : NULL;
   if (outer && outer->owner && outer->owner->kind == N_BLOCK &&
       (outer->owner->flags & F_NULL_BASE) && outer->owner->type_parameters) {
     frontend_declare_type_parameters(f, outer, outer->owner);
+  }
+  if (n->type_parameters) {
+    frontend_declare_type_parameters(f, n->scope, n);
   }
   if (t->constructor && n->b) {
     Node *static_owner = source_node(n->source, N_BLOCK, n->start);
