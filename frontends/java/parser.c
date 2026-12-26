@@ -59,6 +59,7 @@ typedef struct {
   int xml_dom;
   int swing_text;
   int awt;
+  int factories;
   int functions;
   int pipelines, sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps,
       vectors, geometry, calendar, swing, atomics, printing, images, rasters, samples,
@@ -1219,6 +1220,7 @@ static const char *fn_static(Java *j) {
 
 #include "buffers.h"
 #include "sequences.h"
+#include "factories.h"
 #include "maps.h"
 #include "vectors.h"
 #include "geometry.h"
@@ -1410,6 +1412,9 @@ static const char *operand(Java *j) {
   const char *sdk_type = array_call(j);
   if (!sdk_type) {
     sdk_type = xml_dom_cast(j);
+  }
+  if (!sdk_type) {
+    sdk_type = factory_call(j);
   }
   if (!sdk_type) {
     sdk_type = fn_static(j);
@@ -3747,6 +3752,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.vectors) {
     wrap(&j, 0, vector_support, "");
+  }
+  if (j.factories) {
+    wrap(&j, 0, factory_support, "");
   }
   if (j.maps) {
     wrap(&j, 0, map_support, "");
