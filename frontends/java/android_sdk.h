@@ -17,7 +17,8 @@ typedef struct {
 static const SdkType *sdk_type_info(const char *name) {
   int android = !strncmp(name, "android.", 8) || !strncmp(name, "dalvik.", 7) ||
                 !strncmp(name, "org.apache.", 11) || !strncmp(name, "org.json.", 9) ||
-                !strncmp(name, "org.xmlpull.", 12);
+                !strncmp(name, "org.xmlpull.", 12) ||
+                !strncmp(name, "javax.microedition.", 19);
   const SdkType *types = android ? android_types : jdk_types;
   size_t lo = 0, hi = android ? sizeof android_types / sizeof *android_types
                               : sizeof jdk_types / sizeof *jdk_types;
