@@ -54,6 +54,33 @@ static const char *naming_type(const char *owner) {
   if (!strcmp(owner + 13, "directory.BasicAttributes")) {
     return "$Attrs";
   }
+  if (!strcmp(owner + 13, "spi.ResolveResult")) {
+    return "$Resolution";
+  }
+  if (!strcmp(owner + 13, "NamingException")) {
+    return "$NameProblem";
+  }
+  if (!strcmp(owner + 13, "LinkException")) {
+    return "$LinkProblem";
+  }
+  if (!strcmp(owner + 13, "CannotProceedException")) {
+    return "$CannotProceed";
+  }
+  if (!strcmp(owner + 13, "directory.AttributeModificationException")) {
+    return "$ModificationProblem";
+  }
+  if (!strcmp(owner + 13, "ldap.Control")) {
+    return "$BasicControl";
+  }
+  if (!strcmp(owner + 13, "ldap.BasicControl")) {
+    return "$BasicControl";
+  }
+  if (!strcmp(owner + 13, "ldap.SortKey")) {
+    return "$SortKey";
+  }
+  if (!strcmp(owner + 13, "spi.DirStateFactory.Result")) {
+    return "$DirResult";
+  }
   return NULL;
 }
 
@@ -275,4 +302,73 @@ static const char naming_support[] =
     "class $LinkRef extends $Ref {constructor(n:any){super('javax.naming.LinkRef',new "
     "$RefAddr('LinkAddress',n.toString()));}getLinkName(){const "
     "a=this.get('LinkAddress');if(!a||typeof a.value!=='string')throw new "
-    "Error('MalformedLinkException');return a.value;}} ";
+    "Error('MalformedLinkException');return a.value;}} "
+    /* Resolution records and local naming errors. */
+    "class $Resolution "
+    "{obj:any=null;tail:any=null;constructor(o:any=null,n:any=null){this.obj=o;this."
+    "setRemainingName(typeof n==='string'?new "
+    "$Composite(n):n);}getResolvedObj():any{return "
+    "this.obj;}setResolvedObj(v:any){this.obj=v;}getRemainingName():any{return "
+    "this.tail;}setRemainingName(v:any){this.tail=v===null?null:v.clone();}"
+    "appendRemainingName(n:any){if(n===null)return;if(this.tail===null)this."
+    "setRemainingName(n);else "
+    "this.tail.addAll(n);}appendRemainingComponent(s:any){if(s!==null)this."
+    "appendRemainingName(new $Composite().add(s));}} "
+    "class $NameProblem extends $Resolution "
+    "{message:any;resolved:any=null;cause:any=null;causeSet=false;typeName='javax."
+    "naming.NamingException';constructor(s:any=null){super();this.message=s;}"
+    "getMessage():any{return this.message;}getExplanation():any{return "
+    "this.message;}getResolvedName():any{return "
+    "this.resolved;}setResolvedName(n:any){this.resolved=n===null?null:n.clone();}"
+    "getRootCause():any{return this.cause;}getCause():any{return "
+    "this.cause;}setRootCause(c:any){if(c!==this)this.cause=c;}initCause(c:any){if("
+    "this.causeSet)throw new Error('IllegalStateException');if(c===this)throw new "
+    "Error('IllegalArgumentException');this.causeSet=true;this.cause=c;return this;} "
+    "toString(detail:boolean=false):string{let "
+    "s=this.typeName;if(this.message!==null)s+=': "
+    "'+this.message;if(this.cause!==null)s+=' [Root exception is "
+    "'+this.cause.toString()+']';if(this.tail!==null)s+=\"; remaining name "
+    "'\"+this.tail.toString()+\"'\";if(detail&&this.obj!==null)s+='; resolved object "
+    "'+this.obj;return s;}} "
+    "class $LinkProblem extends $NameProblem "
+    "{ex:any=null;left:any=null;found:any=null;value:any=null;constructor(s:any=null){"
+    "super(s);this.typeName='javax.naming.LinkException';}getLinkExplanation():any{"
+    "return "
+    "this.ex;}setLinkExplanation(t:any){this.ex=t;}getLinkRemainingName():any{return "
+    "this.left;}setLinkRemainingName(n:any){this.left=n===null?null:n.clone();}"
+    "getLinkResolvedName():any{return "
+    "this.found;}setLinkResolvedName(n:any){this.found=n===null?null:n.clone();}"
+    "getLinkResolvedObj():any{return "
+    "this.value;}setLinkResolvedObj(v:any){this.value=v;}toString(detail:boolean=false)"
+    ":string{let s=super.toString(detail)+\"; Link Remaining Name: "
+    "'\"+(this.left===null?'null':this.left.toString())+\"'\";if(detail&&this.value!=="
+    "null)s+='; Link Resolved Object: '+this.value;return s;}} "
+    "class $CannotProceed extends $NameProblem "
+    "{alt:any=null;ctx:any=null;env:any=null;remaining:any=null;constructor(s:any=null)"
+    "{super(s);this.typeName='javax.naming.CannotProceedException';}getAltName():any{"
+    "return this.alt;}setAltName(a:any){this.alt=a;}getAltNameCtx():any{return "
+    "this.ctx;}setAltNameCtx(a:any){this.ctx=a;}getEnvironment():any{return "
+    "this.env;}setEnvironment(a:any){this.env=a;}getRemainingNewName():any{return "
+    "this.remaining;}setRemainingNewName(a:any){this.remaining=a===null?null:a.clone();"
+    "}} "
+    "class $ModificationProblem extends $NameProblem "
+    "{mods:any=null;constructor(s:any=null){super(s);this.typeName='javax.naming."
+    "directory.AttributeModificationException';}getUnexecutedModifications():any{"
+    "return "
+    "this.mods;}setUnexecutedModifications(v:any){this.mods=v;}toString(detail:boolean="
+    "false):string{const s=super.toString(detail);return "
+    "this.mods===null||!this.mods.length?s:s+'First unexecuted modification: "
+    "'+this.mods[0].toString();}} "
+    "class $BasicControl "
+    "{id:string;critical:boolean;value:any;constructor(id:string,critical:boolean="
+    "false,value:any=null){this.id=id;this.critical=critical;this.value=value;}getID(){"
+    "return this.id;}isCritical(){return this.critical;}getEncodedValue():any{return "
+    "this.value;}} "
+    "class $SortKey "
+    "{id:string;asc:boolean;rule:any;constructor(id:string,asc:boolean=true,rule:any="
+    "null){this.id=id;this.asc=asc;this.rule=rule;}getAttributeID(){return "
+    "this.id;}isAscending(){return this.asc;}getMatchingRuleID():any{return "
+    "this.rule;}} "
+    "class $DirResult "
+    "{obj:any;attrs:any;constructor(o:any,a:any){this.obj=o;this.attrs=a;}getObject():"
+    "any{return this.obj;}getAttributes():any{return this.attrs;}} ";
