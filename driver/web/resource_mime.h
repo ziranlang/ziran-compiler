@@ -11,10 +11,11 @@ static inline const char *binary_resource_mime(const char *file) {
 
   static const struct {
     const char *extension, *mime;
-  } types[] = {
-      {".png", "image/png"},   {".jpg", "image/jpeg"},  {".jpeg", "image/jpeg"},
-      {".webp", "image/webp"}, {".avif", "image/avif"}, {".opus", "audio/ogg"},
-      {".wav", "audio/wav"},   {".ttf", "font/ttf"},    {".otf", "font/otf"}};
+  } types[] = {{".pdf", "application/pdf"}, {".png", "image/png"},
+               {".jpg", "image/jpeg"},      {".jpeg", "image/jpeg"},
+               {".webp", "image/webp"},     {".avif", "image/avif"},
+               {".opus", "audio/ogg"},      {".wav", "audio/wav"},
+               {".ttf", "font/ttf"},        {".otf", "font/otf"}};
 
   for (size_t i = 0; i < sizeof types / sizeof *types; i++) {
     if (!strcmp(ext, types[i].extension)) {

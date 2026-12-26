@@ -1,6 +1,6 @@
 # Changelog
-
 ## [Unreleased]
+- Import PDF files as binary resources with the application/pdf media type.
 - TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
 - C99 modules share unchanged header lexer tokens while preserving live include resolution, contents and macro state.
 - Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
@@ -47,13 +47,12 @@
 - Blocks of a generator can reuse names, and each turn of a loop that yields has its own variables for closures.
 - `a ? (b) : (c) => d` and a template with a backslash after `(b) :` are read as written.
 - A file can `await` at its top level, in JavaScript and TypeScript. The files that import it wait, and a window opens when its view is there.
-- `const { a } = await import("./x.ts")` in TypeScript no longer stops the compiler.
+- TypeScript handles destructured dynamic imports and type-only reads of files with enums and imports.
 - Native loops leave out overflow checks where a comparison keeps a counter in range, and check indexes such as `y * width + x` once before they start: a matrix product takes 0.62 ms instead of 0.87, a sieve 2.7 instead of 3.5.
 - `export * from "./x.js"` works, with types and classes, and `export { Box } from` forwards the type of a class too.
 - `for await` in an async generator waits for its source; it read an async one without waiting and never ended.
 - `break` and `continue` in a generator run the `finally` blocks they leave. Generators can also use labels, `switch` and `for...in` around `yield`.
 - JavaScript that is no valid program is refused in many more cases, such as `arguments` in a class field or `3in x`.
-- A file with an enum and an import no longer stops the compiler when only its types are read.
 - Native code calls `indexOf`, `lastIndexOf`, `includes`, `startsWith` and `endsWith` of a text without looking the method up.
 - A native loop that makes a record or a short array each turn uses the memory of an earlier one again once nothing can reach it: adding up small vectors takes 1.7 ms instead of 3.0.
 - `<details>` takes `onToggle`.
