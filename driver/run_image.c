@@ -681,7 +681,13 @@ static const char *cache_directory(Driver *d) {
 
 #ifndef _WIN32
 static int memory_file(const char *name, const void *data, size_t length) {
-  int fd = memfd_create(name, 0);
+  unsigned flags = 0;
+#ifdef __linux__
+  if (!strcmp(name, "ziran-image")) {
+    flags = MFD_ALLOW_SEALING;
+  }
+#endif
+  int fd = memfd_create(name, flags);
   if (fd < 0) {
     zx_error("cannot allocate %s", name);
   }
@@ -1030,6 +1036,10 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
   int image_fd = memory_file("ziran-image", image.data, image.length);
   ZxValue hot = zx_void();
 #ifdef __linux__
+  /* A runner can reuse only immutable snapshots. Unsupported seals simply
+     leave this launch private. Configuration and app data are never shared. */
+  (void)fcntl(image_fd, F_ADD_SEALS,
+              F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL);
   hot = hot_code(d, runner, image);
 #endif
   pass_descriptors(d, image_fd, modules, hot);
