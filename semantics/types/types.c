@@ -1672,14 +1672,20 @@ static void mapped_member(Frontend *f, Type *object, Node *prop, Type *key, Type
         return;
       }
     }
-    property(f, object, key->name, value, optional)->numeric_key =
-        key->element->kind == ZX_NUMBER;
+    Symbol *member = property(f, object, key->name, value, optional);
+    member->numeric_key = key->element->kind == ZX_NUMBER;
+    if (prop->flags & F_READONLY) {
+      member->declaration = prop;
+    }
   } else if (key->kind == ZX_STRING) {
     object->element = frontend_union(f, object->element, value);
+    object->readonly_string_index |= !!(prop->flags & F_READONLY);
   } else if (key->kind == ZX_NUMBER) {
     object->number_index = frontend_union(f, object->number_index, value);
+    object->readonly_number_index |= !!(prop->flags & F_READONLY);
   } else if (key->kind == TYPE_SYMBOL) {
     object->symbol_index = frontend_union(f, object->symbol_index, value);
+    object->readonly_symbol_index |= !!(prop->flags & F_READONLY);
   } else {
     source_error(prop->source, prop->start, "TS2322: invalid mapped property key");
   }
@@ -1723,8 +1729,8 @@ static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
       }
     }
     Type *group = mapped_key_group(f, keys, key->name);
-    property(f, object, key->name, mapped_value(f, scope, prop, group),
-             !!(prop->flags & F_OPTIONAL));
+    mapped_member(f, object, prop, key, mapped_value(f, scope, prop, group),
+                  !!(prop->flags & F_OPTIONAL));
     return;
   }
   /* Remapping changes the emitted name only. T[P] is evaluated with the
@@ -1736,11 +1742,19 @@ static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
     return;
   }
   int optional = !!(prop->flags & F_OPTIONAL);
-  if (key->kind == TYPE_LITERAL && prop->a->kind == N_TYPE_KEYOF &&
-      !(prop->flags & (F_OPTIONAL | F_DEFINITE))) {
+  if (key->kind == TYPE_LITERAL && prop->a->kind == N_TYPE_KEYOF) {
     for (Symbol *p = prop->a->a->type->properties; p; p = p->next) {
       if (!strcmp(p->name, key->name)) {
-        optional = p->optional;
+        if (!(prop->flags & (F_OPTIONAL | F_DEFINITE))) {
+          optional = p->optional;
+        }
+        if (!(prop->flags & (F_READONLY | F_REMOVE_READONLY)) && p->declaration &&
+            (p->declaration->flags & F_READONLY)) {
+          Node *inherited = source_alloc(&f->arena, sizeof *inherited);
+          *inherited = *prop;
+          inherited->flags |= F_READONLY;
+          prop = inherited;
+        }
         break;
       }
     }
@@ -3632,7 +3646,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         } else {
           t = array(f, mapped_value(f, scope, prop, number));
         }
-        t->readonly_array = input->readonly_array || (prop->flags & F_READONLY);
+        t->readonly_array = !(prop->flags & F_REMOVE_READONLY) &&
+                            (input->readonly_array || (prop->flags & F_READONLY));
         break;
       }
     }

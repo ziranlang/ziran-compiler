@@ -201,6 +201,8 @@ enum {
   F_NAMESPACE = 1 << 29,
   F_GENERATOR = 1 << 30,
   F_MAPPED = 1 << 23,
+  /* A mapped property with an explicit -readonly modifier. */
+  F_REMOVE_READONLY = 1 << 30,
   F_PARAMETER_PROPERTY = 1 << 22,
   F_NEW_TARGET = 1 << 21,
   F_DECORATOR = 1 << 20,

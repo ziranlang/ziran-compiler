@@ -725,6 +725,9 @@ static Node *type_atom(Parser *p) {
      * introduce their own member lists, while mapped types are lexical. */
     int outer_this = p->this_type_context;
     Lexer key = *l;
+    if (token_is(&key, "+") || token_is(&key, "-")) {
+      lex_next(&key);
+    }
     token_take(&key, "readonly");
     int mapped = token_take(&key, "[") && key.token.kind == TOK_NAME;
     if (mapped) {
@@ -761,6 +764,13 @@ static Node *type_atom(Parser *p) {
         }
         break;
       }
+      int signed_readonly = mapped && (token_is(l, "+") || token_is(l, "-")) &&
+                            token_is(&look, "readonly");
+      int remove_readonly = signed_readonly && token_is(l, "-");
+      if (signed_readonly) {
+        *l = look;
+        lex_next(&look);
+      }
       Token modifier = l->token;
       int modified = (token_is(l, "public") || token_is(l, "protected") ||
                       token_is(l, "private") || token_is(l, "static")) &&
@@ -779,7 +789,7 @@ static Node *type_atom(Parser *p) {
       }
       Node *prop = source_node(l->source, N_PROPERTY, l->token.start);
       if (readonly) {
-        prop->flags |= F_READONLY;
+        prop->flags |= remove_readonly ? F_REMOVE_READONLY : F_READONLY;
       }
       int construct =
           token_is(l, "new") && (token_is(&look, "(") || token_is(&look, "<"));
@@ -1124,8 +1134,10 @@ static Node *type_expression(Parser *p, int allow_predicate) {
       return n;
     }
   }
-  // TypeScript permits a leading separator for readable multiline unions.
-  token_take(l, "|");
+  // TypeScript permits a leading separator in a multiline union or intersection.
+  if (!token_take(l, "|")) {
+    token_take(l, "&");
+  }
   Node *n = intersection(p);
   if (allow_predicate && !l->token.line_break_before && token_take(l, "is")) {
     if (n->kind != N_TYPE_NAME || n->items) {
