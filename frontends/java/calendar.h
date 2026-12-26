@@ -1,4 +1,6 @@
 #include "chronology.h"
+#include "japanese_time.h"
+#include "zoned_time.h"
 #include "util_time.h"
 #include "time_fields.h"
 
@@ -14,9 +16,17 @@ static const char *calendar_call(Java *j) {
   if (util || token_is(&j->l, "new")) {
     return util;
   }
+  const char *zoned = zoned_time_call(j);
+  if (zoned) {
+    return zoned;
+  }
   const char *field = time_field_call(j);
   if (field) {
     return field;
+  }
+  const char *jp = japanese_call(j);
+  if (jp) {
+    return jp;
   }
   const char *chrono = chronology_call(j);
   if (chrono) {
@@ -100,14 +110,14 @@ static const char *calendar_call(Java *j) {
       arguments(j);
       return "boolean";
     }
-    if (!name ||
-        (strcmp(name, "ofEpochMilli") && strcmp(name, "ofInstant") &&
-         strcmp(name, "parse") && strcmp(name, "ofTotalSeconds") &&
-         strcmp(name, "ofEpochSecond") && strcmp(name, "ofHoursMinutesSeconds") &&
-         strcmp(name, "of") && strcmp(name, "from") && strcmp(name, "ofEpochDay") &&
-         strcmp(name, "ofNanoOfDay") && strcmp(name, "ofSecondOfDay") &&
-         strcmp(name, "ofYearDay") && strcmp(name, "ofHours") &&
-         strcmp(name, "ofHoursMinutes"))) {
+    if (!name || (strcmp(name, "now") && strcmp(name, "ofEpochMilli") &&
+                  strcmp(name, "ofInstant") && strcmp(name, "parse") &&
+                  strcmp(name, "ofTotalSeconds") && strcmp(name, "ofEpochSecond") &&
+                  strcmp(name, "ofHoursMinutesSeconds") && strcmp(name, "of") &&
+                  strcmp(name, "from") && strcmp(name, "ofEpochDay") &&
+                  strcmp(name, "ofNanoOfDay") && strcmp(name, "ofSecondOfDay") &&
+                  strcmp(name, "ofYearDay") && strcmp(name, "ofHours") &&
+                  strcmp(name, "ofHoursMinutes"))) {
       continue;
     }
     while (j->l.token.start < look.token.start) {
@@ -190,7 +200,13 @@ static const char calendar_support[] =
     "s,this.n,this.z);} "
     "atTime(...a:any[]):$Calendar{const "
     "t=a.length===1?a[0]:$makeTime('LocalTime',a);return t.atDate(this);} "
-    "atStartOfDay():$Calendar{return this.asType('LocalDateTime');} "
+    "atStartOfDay(z?:any):any{let t=this.asType('LocalDateTime');return "
+    "z===undefined?t:t.atZone(z);} "
+    "atZone(z:any):any{return "
+    "$zoned(this,z,$isoChronology);}atZoneSameInstant(z:any):any{return "
+    "this.toInstant().atZone(z);}atZoneSimilarLocal(z:any):any{return "
+    "this.toLocalDateTime().atZone(z);}toZonedDateTime():any{return "
+    "$fromZoned(this,$isoChronology);}getRules():any{return new $FixedRules(this);} "
     "atEndOfMonth():$Calendar{return this.atDay(this.lengthOfMonth());} "
     "atMonth(m:any):$Calendar{return new "
     "$Calendar('YearMonth',this.y,$monthNumber(m),1,0,0,0);} "
@@ -540,6 +556,8 @@ static const char calendar_support[] =
     "function $yearDay(y:number,d:number):$Calendar{return new "
     "$Calendar('LocalDate',y,1,1,0,0,0).withDayOfYear(d);} "
     "function $calendar(k:string,f:string,...a:any[]):$Calendar{ "
+    "if(f==='now')return "
+    "$now(k,a[0]);if(f==='from'&&a[0].k==='ZonedDateTime')a[0]=a[0].dt; "
     "if(k==='Instant'){ "
     "if(f==='ofEpochSecond')return $instant(a[0],a.length===1?0:a[1]); "
     "if(f==='ofEpochMilli')return $instant((a[0]-a[0]%1000)/1000,a[0]%1000*1000000); "
@@ -556,7 +574,7 @@ static const char calendar_support[] =
     "let "
     "value=$clockParse('OffsetDateTime',text).toInstant();if(end&&value.n!==0)throw "
     "new Error('DateTimeParseException');return end?value.plusDays(1):value;}} "
-    "if(f==='ofInstant'){if(a[1].k!=='ZoneOffset')throw new "
+    "if(f==='ofInstant'){if(a[1].k!=='ZoneOffset'&&a[1].k!=='ZoneId')throw new "
     "Error('DateTimeException');return a[0].atOffset(a[1]).asType(k);} "
     "if(f==='parse'){if(a.length!==1)throw new "
     "Error('UnsupportedOperationException');return "
@@ -611,8 +629,11 @@ static inline const char *calendar_source(Java *j) {
       "function $chronoUnit(n:string):any{return %s(n);} "
       "function $eraValues(s:number):any[]{return s===0?%s():s<0?%s():%s();} "
       "function $chronoField(n:string):any{return %s(n);} function "
-      "$hijrahEras():any[]{return %s();} %s %s %s %s %s",
+      "$hijrahEras():any[]{return %s();} %s %s %s %s %s %s %s %s",
       months, days, units, iso, roc, thai, fields, hijrah, time_field_support,
-      chronology_support, calendar_support, j->amounts ? "" : amount_support,
-      (j->calendar & 2) ? util_time_support : "");
+      chronology_support, calendar_support, zoned_support, japanese_support,
+      (j->calendar & 2) ? "function $currentZone():any{if($userZone!=null)return "
+                          "$userZone.toZoneId();return $systemOffset();}"
+                        : "function $currentZone():any{return $systemOffset();}",
+      j->amounts ? "" : amount_support, (j->calendar & 2) ? util_time_support : "");
 }

@@ -11,9 +11,9 @@ static const char *chronology_call(Java *j) {
     if (!name) {
       continue;
     }
-    if (i < 3
-            ? strcmp(name, "INSTANCE")
-            : (!token_is(&look, "(") || (strcmp(name, "of") && strcmp(name, "from")))) {
+    if (i < 3 ? strcmp(name, "INSTANCE")
+              : (!token_is(&look, "(") || (strcmp(name, "of") && strcmp(name, "from") &&
+                                           (i == 5 || strcmp(name, "now"))))) {
       continue;
     }
     while (j->l.token.start < look.token.start) {
@@ -25,7 +25,8 @@ static const char *chronology_call(Java *j) {
     } else {
       write_word(
           j, i == 5 ? (!strcmp(name, "of") ? "$lookupChronology" : "$chronologyFrom")
-                    : format(j, "%s.date", objects[i]));
+                    : format(j, "%s.%s", objects[i],
+                             !strcmp(name, "now") ? "dateNow" : "date"));
       argument_list(j, NULL);
     }
     return owner;
@@ -63,7 +64,8 @@ static const char chronology_support[] =
     "y=a.length===3?this.prolepticYear(a[0],a[1]):a[0];return "
     "this.wrap($yearDay(y-this.shift,a[a.length-1]));}"
     "date(...a:any[]):any{if(a.length===1){let "
-    "t=a[0];if(t.k!=='LocalDate'&&t.k!=='LocalDateTime'&&t.k!=='OffsetDateTime'&&t.k!=="
+    "t=a[0];if(t.k==='ZonedDateTime')t=t.dt;if(t.k!=='LocalDate'&&t.k!=='LocalDateTime'"
+    "&&t.k!=='OffsetDateTime'&&t.k!=="
     "'EraDate')throw new Error('DateTimeException');return "
     "this.dateEpochDay(t.toEpochDay());}"
     "let y=a.length===4?this.prolepticYear(a[0],a[1]):a[0];return this.wrap(new "
@@ -72,17 +74,22 @@ static const char chronology_support[] =
     "i=a.length-6,y=i===2?this.prolepticYear(a[0],a[1]):a[0];"
     "let clock=$makeTime('LocalTime',[a[i+2],a[i+3],a[i+4]]);return "
     "this.date(y,a[i],a[i+1]).toEpochDay()*86400+clock.s-a[i+5].z;}"
-    "localDateTime(t:any):any{if(t.k!=='LocalDateTime'&&t.k!=='OffsetDateTime'&&t.k!=='"
+    "dateNow(t?:any):any{return "
+    "this.date($now('LocalDate',t));}zonedDateTime(t:any,z?:any):any{return "
+    "z===undefined?$fromZoned(t,this):$zoned(t,z,this);} "
+    "localDateTime(t:any):any{if(t.k==='ZonedDateTime')t=t.dt;if(t.k!=='LocalDateTime'&"
+    "&t.k!=='OffsetDateTime'&&t.k!=='"
     "EraDateTime')throw new Error('DateTimeException');let "
     "d=t.asType('LocalDateTime');return this.shift===0?d:new $EraDateTime(this,d);}} "
     "const $isoChronology=new $Chronology('ISO','iso8601',0);const $roc=new "
     "$Chronology('Minguo','roc',-1911);const $thai=new "
     "$Chronology('ThaiBuddhist','buddhist',543); "
     "function $lookupChronology(s:string):$Chronology{for(const c of "
-    "[$isoChronology,$roc,$thai]){if(c.id===s||c.type===s)return c;}throw new "
+    "[$isoChronology,$roc,$thai,$japanese]){if(c.id===s||c.type===s)return c;}throw "
+    "new "
     "Error('DateTimeException');} "
     "function $chronologyFrom(t:any):$Chronology{return "
-    "t.k==='EraDate'||t.k==='EraDateTime'?t.c:$isoChronology;} "
+    "t.k==='EraDate'||t.k==='EraDateTime'||t.k==='ZonedDateTime'?t.c:$isoChronology;} "
     "class "
     "$EraDate{k:string;c:$Chronology;iso:$Calendar;y:number;constructor(c:$Chronology,"
     "d:$Calendar){this.k='EraDate';this.c=c;this.iso=d;this.y=d.y+c.shift;}"
@@ -164,7 +171,8 @@ static const char chronology_support[] =
     "toLocalDate():any{return "
     "this.c.wrap(this.iso.toLocalDate());}toLocalTime():$Calendar{return "
     "this.iso.toLocalTime();} "
-    "toEpochSecond(z:$Calendar):number{return "
+    "atZone(z:any):any{return "
+    "$zoned(this.iso,z,this.c);}toEpochSecond(z:$Calendar):number{return "
     "this.iso.toEpochSecond(z);}toInstant(z:$Calendar):$Calendar{return "
     "this.iso.toInstant(z);} "
     "toEpochDay():number{return "
