@@ -6785,33 +6785,14 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       } else {
         t = builtin_result(f, id, n->items, scope);
         if (id == ZX_BUILTIN_OBJECT_ASSIGN && (n->flags & F_NAMESPACE)) {
-          /* Namespace reopening combines the enum objects. The inferred
-           * type of a mutable member read must include both declarations,
-           * without changing the literal types of the source objects. */
-          Type *members = NULL;
+          /* Preserve the enum value shape on a reopened namespace. The
+           * checker links members to the qualified alias once bound. */
           for (Node *arg = n->items; arg; arg = arg->next) {
             Type *source = frontend_infer(f, scope, arg);
             if (source->syntax && source->syntax->kind == N_TYPE_OBJECT &&
                 (source->syntax->flags & F_ENUM)) {
               t->syntax = source->syntax;
-              for (Symbol *p = source->properties; p; p = p->next) {
-                if (p->type->kind == TYPE_LITERAL &&
-                    (!p->type->result && !p->type->syntax)) {
-                  continue;
-                }
-                members = frontend_union(f, members, p->type);
-              }
-            }
-          }
-          for (Symbol *p = t->properties; members && p; p = p->next) {
-            if (p->type->kind == TYPE_LITERAL &&
-                (p->type->result ||
-                 (p->type->syntax && p->type->syntax->kind == N_TYPE_LITERAL &&
-                  p->type->syntax->type_parameters))) {
-              Type *member = frontend_primitive(f, TYPE_LITERAL);
-              *member = *p->type;
-              member->result = members;
-              p->type = member;
+              break;
             }
           }
         }

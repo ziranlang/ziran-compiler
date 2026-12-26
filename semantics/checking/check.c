@@ -369,6 +369,37 @@ static int check_branch(Check *c, Node *n, FlowPoint before, FlowPoint *after) {
   return ended;
 }
 
+/* An exported enum has a local declaration and a qualified alias for each
+ * enclosing namespace. Reopenings merge the outermost alias. Use that exact
+ * type as the widening target so equal values from other enums stay distinct. */
+static void link_exported_enum(Frontend *f, Node *alias, Type *object) {
+  if (!alias || alias->kind != N_TYPE || !(alias->flags & F_ENUM) || !object ||
+      !object->syntax || object->syntax->kind != N_TYPE_OBJECT ||
+      !(object->syntax->flags & F_ENUM)) {
+    return;
+  }
+  while (alias->d && alias->d->kind == N_TYPE && (alias->d->flags & F_ENUM) &&
+         alias->d->symbol) {
+    alias = alias->d;
+  }
+  if (!alias->symbol) {
+    return;
+  }
+  Type *parent = frontend_symbol_type(f, alias->symbol);
+  for (Symbol *p = object->properties; p; p = p->next) {
+    Type *literal = p->type;
+    if (literal->kind == TYPE_LITERAL && literal->result != parent &&
+        (literal->result ||
+         (literal->syntax && literal->syntax->kind == N_TYPE_LITERAL &&
+          literal->syntax->type_parameters))) {
+      Type *member = frontend_primitive(f, TYPE_LITERAL);
+      *member = *literal;
+      member->result = parent;
+      p->type = member;
+    }
+  }
+}
+
 int check_statement(Check *c, Node *n) {
   if (!n) {
     return 0;
@@ -442,6 +473,10 @@ int check_statement(Check *c, Node *n) {
     if (n->next && n->next->kind == N_TYPE && (n->next->flags & F_ENUM) &&
         n->next->symbol) {
       frontend_symbol_type(c->frontend, n->next->symbol);
+      if (n->next->d && n->items && n->items->a && n->items->a->symbol) {
+        link_exported_enum(c->frontend, n->next,
+                           frontend_symbol_type(c->frontend, n->items->a->symbol));
+      }
     }
     break;
   case N_EXPR: {
@@ -452,6 +487,7 @@ int check_statement(Check *c, Node *n) {
       if (result->syntax && result->syntax->kind == N_TYPE_OBJECT &&
           (result->syntax->flags & F_ENUM)) {
         target->syntax = result->syntax;
+        link_exported_enum(c->frontend, n->next, target);
       }
     }
     check_assertion(c, n->a);
