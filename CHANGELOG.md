@@ -1,12 +1,12 @@
 # Changelog
 ## [Unreleased]
+- Java reports the main thread as running, rejects changes to its daemon status and inherits daemon status in child threads.
 - Build Kotlin .kt programs and .kts scripts with classes, delegation, generics, exceptions and collection operations into portable ZX images.
 - Import PDF files as binary resources with the application/pdf media type.
 - TypeScript checks 244 DOM data dictionaries and supports onScrollPhase and ScrollPhaseEvent for native scrolling. TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
 - C99 modules reuse header tokens, skip inactive include guards, index macro and declaration names, and join adjacent string literals without retaining every prefix. Binding static callbacks takes fewer calls and allocations.
 - Compiler builds can report per-module phase times and work counts with `ZIRAN_COMPILER_PROFILE=1`.
-- `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument.
-- Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.
+- `[1, 2].copy(None)` raises what CPython raises instead of ignoring the argument. Everyday built-ins raise CPython's own error texts in their less common arguments, and `get_type_hints` reads annotations written as strings.
 - Python's dict subclasses read and write plain keys on the map itself: Counter, OrderedDict and defaultdict work at the speed before the collections rewrite.
 - A traceback gives the line of a function defined in another file of the program.
 - Python errors have `__traceback__` with line, function and `tb_next`, and `traceback` prints them. `int('ff', 16)`, `str(data, 'ascii')`, `bytearray(text, 'utf-8')` and `iter(f, stop)` work, and `functools.partial` is a type.
