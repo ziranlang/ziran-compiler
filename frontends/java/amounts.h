@@ -30,7 +30,7 @@ static const char amount_support[] =
     "if(last<0)throw new Error('DateTimeParseException');return a;} "
     "class $Period{ "
     "getUnits():$AmountUnits{return new "
-    "$AmountUnits(true);}getChronology():$IsoChronology{return $isoChronology;} "
+    "$AmountUnits(true);}getChronology():$Chronology{return $isoChronology;} "
 
     "y:number;m:number;d:number; "
     "constructor(y:number,m:number,d:number){this.y=y;this.m=m;this.d=d;} "

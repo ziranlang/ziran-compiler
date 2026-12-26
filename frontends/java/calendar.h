@@ -1,9 +1,15 @@
+#include "chronology.h"
+
 /* java.time immutable components. Keep seconds and nanos separate to preserve
  * nanosecond differences across day and offset boundaries. */
 static const char *calendar_call(Java *j) {
   if (j->l.token.kind != TOK_NAME ||
       (!token_is(&j->l, "java") && !lookup(j->declared_types, j->l.token.text))) {
     return NULL;
+  }
+  const char *chrono = chronology_call(j);
+  if (chrono) {
+    return chrono;
   }
   for (int period = 0; period < 2; period++) {
     Lexer look;
@@ -107,9 +113,6 @@ static const char calendar_support[] =
     "s=String(v);while(s.length<n)s='0'+s;return s;} "
     "function $isoYear(y:number):string{return "
     "y<0?'-'+$pad(-y,4):y>9999?'+'+y:$pad(y,4);} "
-    "class $IsoChronology{getId():string{return 'ISO';}getCalendarType():string{return "
-    "'iso8601';}toString():string{return 'ISO';}} "
-    "const $isoChronology=new $IsoChronology(); "
     "function $isLeap(y:number):boolean{return y%4===0&&(y%100!==0||y%400===0);} "
     "function $monthNumber(m:any):number{return typeof m==='number'?m:m.ordinal()+1;} "
     "class $Calendar { "
@@ -181,7 +184,8 @@ static const char calendar_support[] =
     "isValidDay(d:number):boolean{return d>=1&&d<=this.lengthOfMonth();} "
     "getMonth():any{return $months()[this.m-1];} "
     "getDayOfWeek():any{return $weekdays()[((this.toEpochDay()+3)%7+7)%7];} "
-    "getChronology():$IsoChronology{return $isoChronology;} "
+    "getEra():any{return $isoChronology.eraOf(this.y>0?1:0);} "
+    "getChronology():$Chronology{return $isoChronology;} "
     "hashCode():number{if(this.k==='Instant'){let sec=this.toEpochSecond();return "
     "((sec^Math.floor(sec/4294967296))+51*this.n)|0;}if(this.k==='Year')return "
     "this.y;if(this.k==='MonthDay')return "
@@ -559,9 +563,13 @@ static inline const char *calendar_source(Java *j) {
   const char *months = sdk_enum_member(j, "java.time.Month", "values");
   const char *days = sdk_enum_member(j, "java.time.DayOfWeek", "values");
   const char *units = sdk_enum_member(j, "java.time.temporal.ChronoUnit", "valueOf");
+  const char *iso = sdk_enum_member(j, "java.time.chrono.IsoEra", "values");
+  const char *roc = sdk_enum_member(j, "java.time.chrono.MinguoEra", "values");
+  const char *thai = sdk_enum_member(j, "java.time.chrono.ThaiBuddhistEra", "values");
   return format(
       j,
       "function $months():any[]{return %s();} function $weekdays():any[]{return %s();} "
-      "function $chronoUnit(n:string):any{return %s(n);} %s",
-      months, days, units, calendar_support);
+      "function $chronoUnit(n:string):any{return %s(n);} "
+      "function $eraValues(s:number):any[]{return s===0?%s():s<0?%s():%s();} %s %s",
+      months, days, units, iso, roc, thai, chronology_support, calendar_support);
 }
