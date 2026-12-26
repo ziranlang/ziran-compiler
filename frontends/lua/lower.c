@@ -1790,6 +1790,40 @@ static uint32_t for_number(Emit *e, LuaNode *n, uint32_t operand) {
   return TEMP(e, CALL, entry(e, LUA_LIB_FOR_NUMBER), value, number(e, operand));
 }
 
+/* Only a single local recurrence with no captured cells, side effects or
+ * observable intervening stores may hand the rest of its loop to a trace. */
+static uint32_t trace_reduction(Emit *e, LuaNode *loop, uint32_t counter,
+                                uint32_t limit, uint32_t step) {
+  LuaModule *lua = e->module->lua;
+  LuaNode *stmt = loop->d->a;
+  if (!lua->jit_step || !stmt || stmt->next || stmt->kind != LUA_ASSIGN ||
+      stmt->a->next || stmt->a->kind != LUA_LOCAL || stmt->a->var->captured ||
+      loop->vars->captured || stmt->a->var == loop->vars) {
+    return UINT32_MAX;
+  }
+  LuaNode *rhs = stmt->list;
+  if (!rhs || rhs->next || rhs->kind != LUA_BINARY || rhs->op < ZX_LUA_ADD ||
+      rhs->op > ZX_LUA_DIV || rhs->a->kind != LUA_LOCAL || rhs->b->kind != LUA_LOCAL) {
+    return UINT32_MAX;
+  }
+  LuaVar *acc = stmt->a->var;
+  int reverse = rhs->a->var == loop->vars;
+  if ((reverse ? rhs->b : rhs->a)->var != acc ||
+      (reverse ? rhs->a : rhs->b)->var != loop->vars) {
+    return UINT32_MAX;
+  }
+  uint32_t fn = TEMP(e, GLOBAL_GET, (uint32_t)lua->families[LUA_FAMILY_JIT]->index,
+                     (uint32_t)lua->jit_step->slot);
+  uint32_t site = number(e, (double)e->module->index * 4294967296.0 + loop->start);
+  uint32_t op = number(e, rhs->op + (reverse ? 4 : 0));
+  uint32_t result = TEMP(e, CALL, fn, site, op, acc->slot, counter, limit, step);
+  uint32_t cold = EMIT(e, BRANCH, result, 0);
+  move(e, acc->slot, TEMP(e, GET, result, number(e, 0)));
+  uint32_t done = jump(e);
+  patch(e, cold, 1, here(e));
+  return done;
+}
+
 static void numeric_for(Emit *e, LuaNode *n) {
   uint32_t start = for_number(e, n->a, 0);
   uint32_t limit = for_number(e, n->b, 1);
@@ -1818,6 +1852,7 @@ static void numeric_for(Emit *e, LuaNode *n) {
     patch(e, tested, 0, here(e));
   }
   uint32_t exit = EMIT(e, BRANCH, proceed, 0);
+  uint32_t traced = trace_reduction(e, n, counter, limit, step);
   int numeric = numeric_expression(e, n->a) && numeric_expression(e, n->b) &&
                 (!n->c || numeric_expression(e, n->c));
   enter_loop(e, &loop);
@@ -1836,6 +1871,9 @@ static void numeric_for(Emit *e, LuaNode *n) {
   move(e, counter, TEMP(e, ARITH, BINARY_ADD, counter, step));
   EMIT(e, JUMP, top);
   patch(e, exit, 1, here(e));
+  if (traced != UINT32_MAX) {
+    patch(e, traced, 0, here(e));
+  }
   leave_loop(e, &loop, here(e));
 }
 

@@ -371,6 +371,7 @@ static const char *const table_globals[] = {"table", NULL};
    it links every family (see reaches_globals). */
 static const char *const package_family_globals[] = {"package", "module", NULL};
 static const char *const coroutine_globals[] = {"coroutine", NULL};
+static const char *const jit_globals[] = {"jit", NULL};
 static const char *const debug_globals[] = {"debug", NULL};
 
 static const struct {
@@ -385,7 +386,8 @@ static const struct {
                                 {"package.c", package_family_globals},
                                 {"coroutine.c", coroutine_globals},
                                 /* Its registry reads the opened package library. */
-                                {"debug.c", debug_globals}};
+                                {"debug.c", debug_globals},
+                                {"jit.c", jit_globals}};
 
 /* Names through which a module can reach any standard global at run time:
    the globals table and function environments, runtime chunks, the
@@ -1231,6 +1233,13 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
       continue;
     }
     if (k == LUA_FAMILY_STRING) {
+      lua->dumpable = 1;
+    }
+    if (k == LUA_FAMILY_JIT) {
+      lua->jit_step = frontend_find(lua->families[k]->scope, "step", 0);
+      if (!lua->jit_step) {
+        source_error(&lua->families[k]->source, 0, "missing JIT loop entry");
+      }
       lua->dumpable = 1;
     }
     if (k == LUA_FAMILY_DEBUG) {

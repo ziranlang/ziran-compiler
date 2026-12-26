@@ -268,6 +268,7 @@ typedef enum {
   LUA_FAMILY_PACKAGE,
   LUA_FAMILY_COROUTINE,
   LUA_FAMILY_DEBUG,
+  LUA_FAMILY_JIT,
   LUA_FAMILY_COUNT
 } LuaFamily;
 
@@ -307,7 +308,7 @@ typedef struct {
   /* The linked standard library families and their open exports. Runtime
      chunks link none: the program that loads them already opened all. */
   SourceModule *families[LUA_FAMILY_COUNT];
-  Symbol *debug_event;
+  Symbol *debug_event, *jit_step;
   Symbol *family_opens[LUA_FAMILY_COUNT];
   Symbol *family_install[LUA_FAMILY_COUNT];
   Symbol *family_members[LUA_FAMILY_COUNT][LUA_BASE_LIMIT];

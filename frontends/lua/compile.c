@@ -123,6 +123,7 @@ static void chunk_initializer(Frontend *f) {
 }
 
 #include "live.h"
+#include "trace.h"
 
 static int compile_chunk(Frontend *f, SourceModule *m, int live) {
   jmp_buf failure;
@@ -132,7 +133,7 @@ static int compile_chunk(Frontend *f, SourceModule *m, int live) {
   }
   m->lua = lua_parse(f, m, NULL);
   LuaModule *lua = m->lua;
-  lua->dumpable = live;
+  lua->dumpable = live == 1;
   if (live && m->source.length >= 6 && m->source.text[0] == 27 && m->source.text[5]) {
     LuaNode *n = lua->chunk->body;
     while (n && n->kind == LUA_LOCAL_STATEMENT && !n->list) {
@@ -176,6 +177,10 @@ static ZxValue compile(ZxRuntime *r, const ZxValue *args, size_t count, int live
   ZxValue result[2] = {zx_void(), zx_void()};
   if (!compile_chunk(&f, &m, live)) {
     result[1] = zx_utf8(r, f.arena.script_error);
+  } else if (live == 2) {
+    zx_raise_runtime(r);
+    result[0] = inspect_chunk(r, &compiler.program, m.lua,
+                              length >= 6 && text[0] == 27 && text[5]);
   } else if (live) {
     zx_raise_runtime(r);
     int binary = length >= 6 && text[0] == 27;
@@ -195,6 +200,10 @@ static ZxValue compile(ZxRuntime *r, const ZxValue *args, size_t count, int live
   free(pool.slots);
   free(f.arena.script_error);
   source_free(&f.arena);
+  for (uint32_t i = 0; i < compiler.program.function_count; i++) {
+    free(compiler.program.functions[i].debug_info);
+    free(compiler.program.functions[i].debug_scope);
+  }
   zx_dispose(&compiler);
   zx_raise_runtime(r);
   return zx_array(r, result, 2);
@@ -215,9 +224,18 @@ static ZxValue load_source(ZxRuntime *r, ZxValue self, const ZxValue *args,
   return compile(r, args, count, 1);
 }
 
+static ZxValue inspect_source(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                              size_t count) {
+  (void)self;
+  return compile(r, args, count, 2);
+}
+
 void ziran_lua_compiler_register(ZxRuntime *r, void *platform) {
   (void)platform;
   zx_register_native(r, "lua.compile", compile_source);
+  zx_register_native(r, "lua.inspect", inspect_source);
+  zx_register_native(r, "lua.trace", compile_trace);
+  zx_register_native(r, "lua.address", code_address);
   Loader *loader = calloc(1, sizeof *loader);
   if (!loader) {
     zx_error("out of memory");

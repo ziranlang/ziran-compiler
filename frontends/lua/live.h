@@ -10,6 +10,7 @@ typedef struct LoaderAllocation {
 
 typedef struct {
   size_t strings, modules, functions;
+  uint32_t kernels[16]; /* One slot per arithmetic op, operand order and direction. */
   LoaderAllocation *owned;
 } Loader;
 
