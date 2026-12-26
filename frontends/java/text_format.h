@@ -1,6 +1,19 @@
 /* UTF-16 cursor limits and field/parse positions follow java.text's half-open ranges.
  */
 static const char *text_format_type(const char *owner) {
+  if (!strcmp(owner, "java.time.format.DateTimeFormatterBuilder")) {
+    return "$TimeBuilder";
+  }
+  if (!strcmp(owner, "java.time.format.DateTimeFormatter")) {
+    return "$TimePrinter";
+  }
+  if (!strcmp(owner, "java.time.format.DecimalStyle")) {
+    return "$Digits";
+  }
+  if (!strcmp(owner, "java.time.format.DateTimeParseException") ||
+      !strcmp(owner, "java.text.ParseException")) {
+    return "$ParseFailure";
+  }
   if (strncmp(owner, "java.text.", 10)) {
     return NULL;
   }
@@ -41,6 +54,7 @@ static const char *text_format_type(const char *owner) {
 
 static int argument_list(Java *j, const char *first);
 
+#include "time_format.h"
 #include "message_format.h"
 #include "date_format.h"
 
@@ -49,6 +63,17 @@ static const char *text_format_call(Java *j) {
   Lexer constructor = j->l;
   if (token_take(&constructor, "new") && constructor.token.kind == TOK_NAME) {
     Name *import = lookup(j->declared_types, constructor.token.text);
+    Lexer kind = constructor;
+    if ((import && import->type &&
+         (!strncmp(import->type, "java.time.format.", 17) ||
+          !strcmp(import->type, "java.text.ParseException"))) ||
+        (!import && token_take(&kind, "java") && token_take(&kind, ".") &&
+         ((token_take(&kind, "time") && token_take(&kind, ".") &&
+           token_is(&kind, "format")) ||
+          (token_take(&kind, "text") && token_take(&kind, ".") &&
+           token_is(&kind, "ParseException"))))) {
+      enable_time_format(j);
+    }
     const char *name = NULL;
     if (import && import->type && !strncmp(import->type, "java.text.", 10)) {
       name = import->type + 10;
@@ -66,6 +91,10 @@ static const char *text_format_call(Java *j) {
       }
     }
     return NULL;
+  }
+  const char *time = time_format_call(j);
+  if (time) {
+    return time;
   }
   const char *message = message_format_call(j);
   if (message) {

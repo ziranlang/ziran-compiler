@@ -2,7 +2,8 @@
 #include "time_enums.h"
 
 static int time_enum_type(const char *owner) {
-  return !strcmp(owner, "java.time.Month") || !strcmp(owner, "java.time.DayOfWeek") ||
+  return !strcmp(owner, "java.time.format.TextStyle") ||
+         !strcmp(owner, "java.time.Month") || !strcmp(owner, "java.time.DayOfWeek") ||
          !strcmp(owner, "java.time.temporal.ChronoField") ||
          !strcmp(owner, "java.time.temporal.ChronoUnit") ||
          !strncmp(owner, "java.time.chrono.", 17);
@@ -29,6 +30,10 @@ static const char *sdk_enum_member(Java *j, const char *owner, const char *field
   const char *names = sdk_enum(owner);
   if (!names) {
     return NULL;
+  }
+  if (!strcmp(owner, "java.time.format.TextStyle") && strcmp(field, "values")) {
+    j->calendar |= 38;
+    j->text_format = j->locales = j->builders = 1;
   }
   if (time_enum_type(owner)) {
     j->calendar |= 1;
@@ -67,6 +72,12 @@ static void emit_sdk_enums(Java *j) {
                    "number) { this.$n=n; this.$i=i; } name(): string { return this.$n; "
                    "} ordinal(): number { return this.$i; } }");
   if (j->calendar) {
+    write_word(&out, "class $TimeEnum extends $JdkEnum{ ");
+    if (j->calendar & 32) {
+      write_word(&out, "display(e:any,l:any):string{return "
+                       "$fieldText($chronoField(e.field()),e.getValue(),[4,4,3,3,5,5]["
+                       "this.ordinal()],l);} ");
+    }
     write_word(&out, time_enum_support);
   }
   for (Name *type = j->sdk_enums; type; type = type->next) {

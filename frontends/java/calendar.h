@@ -138,7 +138,7 @@ static const char calendar_support[] =
     "y<0?'-'+$pad(-y,4):y>9999?'+'+y:$pad(y,4);} "
     "function $isLeap(y:number):boolean{return y%4===0&&(y%100!==0||y%400===0);} "
     "function $monthNumber(m:any):number{return typeof m==='number'?m:m.ordinal()+1;} "
-    "class $Calendar { "
+    "class $Calendar { format(f:any):string{return f.format(this);} "
     "k:string;y:number;m:number;d:number;s:number;n:number;z:number; "
     "constructor(k:string,y:number,m:number,d:number,s:number,n:number,z:number){ "
     "if(Math.abs(y)>(k==='Instant'?1000000000:999999999)||m<1||m>12||d<1||d>$"
@@ -576,7 +576,8 @@ static const char calendar_support[] =
     "new Error('DateTimeParseException');return end?value.plusDays(1):value;}} "
     "if(f==='ofInstant'){if(a[1].k!=='ZoneOffset'&&a[1].k!=='ZoneId')throw new "
     "Error('DateTimeException');return a[0].atOffset(a[1]).asType(k);} "
-    "if(f==='parse'){if(a.length!==1)throw new "
+    "if(f==='parse'){if(a.length===2)return "
+    "a[1].parse(a[0]).asType(k);if(a.length!==1)throw new "
     "Error('UnsupportedOperationException');return "
     "k.endsWith('Time')?$clockParse(k,a[0]):$dateParse(k,a[0]);} "
     "if(k==='ZoneOffset'){ "
@@ -623,13 +624,23 @@ static inline const char *calendar_source(Java *j) {
   const char *thai = sdk_enum_member(j, "java.time.chrono.ThaiBuddhistEra", "values");
   const char *fields = sdk_enum_member(j, "java.time.temporal.ChronoField", "valueOf");
   const char *hijrah = sdk_enum_member(j, "java.time.chrono.HijrahEra", "values");
+  const char *styles = sdk_enum_member(j, "java.time.format.TextStyle", "values");
+  const char *resolver =
+      (j->calendar & 32)
+          ? sdk_enum_member(j, "java.time.format.ResolverStyle", "valueOf")
+          : NULL;
   return format(
       j,
+      "function $textStyles():any[]{return %s();} %s "
       "function $months():any[]{return %s();} function $weekdays():any[]{return %s();} "
       "function $chronoUnit(n:string):any{return %s(n);} "
       "function $eraValues(s:number):any[]{return s===0?%s():s<0?%s():%s();} "
       "function $chronoField(n:string):any{return %s(n);} function "
       "$hijrahEras():any[]{return %s();} %s %s %s %s %s %s %s %s %s %s",
+      styles,
+      resolver ? format(j, "function $resolveStyle(n:string):any{return %s(n);} %s",
+                        resolver, time_format_support)
+               : "",
       months, days, units, iso, roc, thai, fields, hijrah, time_field_support,
       chronology_support, calendar_support, zoned_support, japanese_support,
       (j->calendar & 2) ? "function $currentZone():any{if($userZone!=null)return "

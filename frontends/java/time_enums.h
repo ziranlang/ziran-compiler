@@ -1,9 +1,16 @@
 static const char time_enum_support[] =
-    "class $TimeEnum extends $JdkEnum{ "
+
     "k:string;constructor(n:string,i:number,k:string){super(n,i);this.k=k;} "
     "toString():string{if(this.k==='ChronoField')return "
     "$fields[this.ordinal()][0];if(this.k==='ChronoUnit')return "
     "$units[this.ordinal()][0];return this.name();} "
+    "isStandalone():boolean{return this.ordinal()%2===1;}asNormal():any{return "
+    "$textStyles()[this.ordinal()&~1];}asStandalone():any{return "
+    "$textStyles()[this.ordinal()|1];} "
+    "getDisplayName(s:any,l:any=null):string{if(this.k==='ChronoField'){const "
+    "n=this.toString();return "
+    "n==='DayOfMonth'?'day':n==='MonthOfYear'?'month':n==='Year'?'year':n;}return "
+    "s.display(this,l);} "
     "getValue():number{return "
     "this.ordinal()+(this.k==='DayOfWeek'||this.k==='Month'||this.k==='HijrahEra'?1:0);"
     "} "
