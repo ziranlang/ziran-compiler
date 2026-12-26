@@ -577,8 +577,8 @@ static const char *configured_entry(ZxRuntime *r, Arena *arena, const char *mani
 static const char *discover_entry(Arena *arena, const char *root) {
   static const char *stems[] = {"main",    "src/main", "app",
                                 "src/app", "index",    "src/index"};
-  static const char *extensions[] = {"lua",  "c",   "ts",   "tsx", "js", "mjs",
-                                     "html", "htm", "java", "kt",  "py"};
+  static const char *extensions[] = {"lua",  "c",   "ts",   "tsx", "js",  "mjs",
+                                     "html", "htm", "java", "kt",  "kts", "py"};
   for (size_t i = 0; i < sizeof stems / sizeof *stems; i++) {
     const char *match = NULL;
     for (size_t j = 0; j < sizeof extensions / sizeof *extensions; j++) {
@@ -600,12 +600,12 @@ static const char *discover_entry(Arena *arena, const char *root) {
       return match;
     }
   }
-  zx_error(
-      "no entry in %s; add main.lua, main.c, main.java, main.kt, main.py, main.ts, "
-      "main.tsx or set "
-      "[package] "
-      "entry in %s",
-      root, PACKAGE_MANIFEST);
+  zx_error("no entry in %s; add main.lua, main.c, main.java, main.kt, main.kts, "
+           "main.py, main.ts, "
+           "main.tsx or set "
+           "[package] "
+           "entry in %s",
+           root, PACKAGE_MANIFEST);
 }
 
 const char *package_run_entry(ZxRuntime *r, Arena *arena, const char *folder) {

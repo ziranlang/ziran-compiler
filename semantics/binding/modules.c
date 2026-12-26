@@ -2422,6 +2422,7 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
   m->tree = ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
             : ends(path, ".java")                     ? java_parse(f, &m->source)
             : ends(path, ".kt")                       ? kotlin_parse(&m->source)
+            : ends(path, ".kts")                      ? kotlin_script_parse(&m->source)
             : ends(path, ".py") ? python_parse(f, &m->source, !m->next)
                                 : source_parse(&m->source, m->script);
   compiler_profile_leave(&parsing);

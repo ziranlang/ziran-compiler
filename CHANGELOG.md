@@ -1,6 +1,6 @@
 # Changelog
 ## [Unreleased]
-- Build Kotlin .kt programs with top-level functions, classes, loops and collection operations into portable ZX images.
+- Build Kotlin .kt programs and .kts scripts with top-level functions, classes, loops and collection operations into portable ZX images.
 - Import PDF files as binary resources with the application/pdf media type.
 - TypeScript checks 244 DOM data dictionaries and supports onScrollPhase and ScrollPhaseEvent for native scrolling. TypeScript keeps runtime values correct when named getters and setters in Object.defineProperties or Object.create change a narrowed value.
 - C99 modules reuse header tokens, skip inactive include guards, index macro and declaration names, and join adjacent string literals without retaining every prefix.
