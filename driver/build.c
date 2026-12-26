@@ -944,19 +944,27 @@ void driver_native(Driver *d, const char *target, const char *output,
         zx_error("unsupported character in SDK icon path");
       }
       driver_argument(d, suffix(d, "-DZIRAN_MASCOT=\"", suffix(d, mascot, "\"")));
-      static const char *const x11[] = {
-          "src/platform/x11/text.c",        "src/platform/x11/text_field.c",
-          "src/platform/x11/platform.c",    "src/platform/x11/clipboard.c",
-          "src/platform/x11/gpu.c",         "src/platform/x11/gpu_view.c",
-          "src/platform/x11/gpu_capture.c", "src/platform/x11/gpu_text.c",
-          "src/platform/gpu/scene.c",       "src/platform/gpu/pace.c",
-          "src/platform/gpu/renderer.c",    "src/platform/gpu/three_snapshot.c",
-          "src/runtime/threading.c",        NULL};
+      static const char *const x11[] = {"src/platform/x11/text.c",
+                                        "src/platform/x11/text_field.c",
+                                        "src/platform/x11/platform.c",
+                                        "src/platform/x11/clipboard.c",
+                                        "src/platform/x11/access.c",
+                                        "src/platform/x11/gpu.c",
+                                        "src/platform/x11/gpu_view.c",
+                                        "src/platform/x11/gpu_capture.c",
+                                        "src/platform/x11/gpu_text.c",
+                                        "src/platform/gpu/scene.c",
+                                        "src/platform/gpu/pace.c",
+                                        "src/platform/gpu/renderer.c",
+                                        "src/platform/gpu/three_snapshot.c",
+                                        "src/runtime/threading.c",
+                                        NULL};
       for (size_t i = 0; x11[i]; i++) {
         driver_argument(d, driver_path(d, d->root, x11[i]));
       }
-      static const char *const required[] = {"xft",   "xrender", "xrandr", "pangocairo",
-                                             "cairo", "egl",     "glesv2", NULL};
+      static const char *const required[] = {"xft",        "xrender",  "xrandr",
+                                             "pangocairo", "cairo",    "egl",
+                                             "glesv2",     "gtk+-3.0", NULL};
       packages(d, required);
       if (features & COMPILER_UI_SVG) {
         driver_argument(d, "-DZIRAN_APP_SVG");
