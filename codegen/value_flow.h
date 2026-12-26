@@ -333,7 +333,8 @@ static unsigned char *counter_candidates(const ZxFunction *f) {
   return candidate;
 }
 
-static CounterRange counter_value(const ZxInstruction *op, const CounterRange *range) {
+static CounterRange counter_value(const ZxInstruction *op, const CounterRange *range,
+                                  const uint32_t *column) {
   const uint32_t *a = op->args;
   int64_t constant;
   if (counter_constant(op, &constant)) {
@@ -343,9 +344,9 @@ static CounterRange counter_value(const ZxInstruction *op, const CounterRange *r
     return (CounterRange){1, 0, 1};
   }
   if (op->op == ZX_OP_MOVE) {
-    return range[a[1]];
+    return range[column[a[1]]];
   }
-  CounterRange x = range[a[2]], y = range[a[3]];
+  CounterRange x = range[column[a[2]]], y = range[column[a[3]]];
   if (x.lo > x.hi || y.lo > y.hi) {
     return (CounterRange){1, 0, x.undefined || y.undefined};
   }
@@ -382,7 +383,7 @@ typedef struct {
   const uint32_t *blocks, *end, *start;
   uint32_t count;
   size_t width;
-  const unsigned char *candidate;
+  const uint32_t *column, *reg;
 } CounterFlow;
 
 /* One pass over every reached block with the entry ranges `in`. It joins what
@@ -392,13 +393,15 @@ static void counter_pass(const CounterFlow *c, const CounterRange *in,
                          CounterRange *out, const unsigned char *reached,
                          unsigned char *reaches, CounterRange *results) {
   const ZxFunction *f = c->f;
+  const uint32_t *column = c->column;
+  size_t registers = (size_t)f->registers + 1;
   CounterRange *range = malloc(c->width * sizeof *range);
   /* copy[r] is the register r was copied from in this block, while neither
    * has been written again; version[r] counts the writes of r. */
   CounterRange *scratch = malloc(c->width * sizeof *scratch);
-  uint32_t *copy = malloc(c->width * sizeof *copy);
-  uint32_t *copied = malloc(c->width * sizeof *copied);
-  uint32_t *version = calloc(c->width, sizeof *version);
+  uint32_t *copy = malloc(registers * sizeof *copy);
+  uint32_t *copied = malloc(registers * sizeof *copied);
+  uint32_t *version = calloc(registers, sizeof *version);
   if (!range || !scratch || !copy || !copied || !version) {
     zx_error("out of memory");
   }
@@ -407,7 +410,7 @@ static void counter_pass(const CounterFlow *c, const CounterRange *in,
       continue;
     }
     memcpy(range, in + b * c->width, c->width * sizeof *range);
-    for (size_t r = 0; r < c->width; r++) {
+    for (size_t r = 0; r < registers; r++) {
       copy[r] = NONE;
     }
     uint32_t compare = NONE;
@@ -415,7 +418,10 @@ static void counter_pass(const CounterFlow *c, const CounterRange *in,
       const ZxInstruction *op = &f->code[pc];
       if (op->op == ZX_OP_CLEAR) {
         for (uint32_t r = 0; r < op->args[1]; r++) {
-          range[op->args[0] + r] = (CounterRange){1, 0, 1};
+          uint32_t i = column[op->args[0] + r];
+          if (i != NONE) {
+            range[i] = (CounterRange){1, 0, 1};
+          }
         }
         compare = NONE;
         continue;
@@ -432,18 +438,18 @@ static void counter_pass(const CounterFlow *c, const CounterRange *in,
       }
       version[target]++;
       copy[target] = NONE;
-      if (op->op == ZX_OP_MOVE && c->candidate[op->args[1]]) {
+      if (op->op == ZX_OP_MOVE && column[op->args[1]] != NONE) {
         copy[target] = op->args[1];
         copied[target] = version[op->args[1]];
       }
-      if (c->candidate[target]) {
-        range[target] = counter_value(op, range);
+      if (column[target] != NONE) {
+        range[column[target]] = counter_value(op, range, column);
         if (results) {
-          results[pc] = range[target];
+          results[pc] = range[column[target]];
         }
       }
       if (op->op == ZX_OP_ARITH && op->args[1] >= 8 && op->args[1] <= 11 &&
-          c->candidate[op->args[2]]) {
+          column[op->args[2]] != NONE) {
         compare = pc;
       }
     }
@@ -478,23 +484,21 @@ static void counter_pass(const CounterFlow *c, const CounterRange *in,
         while (copy[x] != NONE && copied[x] == version[copy[x]]) {
           x = copy[x];
         }
-        CounterRange bound = c->candidate[a[3]] ? range[a[3]] : counter_none;
+        CounterRange bound = column[a[3]] != NONE ? range[column[a[3]]] : counter_none;
         edge = scratch;
         memcpy(edge, range, c->width * sizeof *edge);
-        for (uint32_t r = 0; r < f->registers; r++) {
-          uint32_t y = r;
+        for (size_t r = 0; r < c->width; r++) {
+          uint32_t y = c->reg[r];
           while (y != x && copy[y] != NONE && copied[y] == version[copy[y]]) {
             y = copy[y];
           }
-          if (y == x && c->candidate[r]) {
+          if (y == x) {
             edge[r] = counter_refine(range[r], a[1], bound, !k);
           }
         }
       }
-      for (uint32_t r = 0; r < f->registers; r++) {
-        if (c->candidate[r]) {
-          target[r] = counter_join(target[r], edge[r]);
-        }
+      for (size_t r = 0; r < c->width; r++) {
+        target[r] = counter_join(target[r], edge[r]);
       }
     }
   }
@@ -521,6 +525,25 @@ static unsigned char *counter_words(const ZxFunction *f, const uint32_t *blocks,
     free(candidate);
     return NULL;
   }
+  /* Keep admission in original register units. Only candidates contribute to
+   * joins, and their move and arithmetic inputs are candidates by closure.
+   * Alias chains still use register numbers, including noncandidate writes. */
+  uint32_t *column = malloc(2 * width * sizeof *column);
+  if (!column) {
+    zx_error("out of memory");
+  }
+  uint32_t *reg = column + width;
+  width = 0;
+  for (uint32_t r = 0; r < f->registers; r++) {
+    column[r] = NONE;
+    if (candidate[r]) {
+      column[r] = width;
+      reg[width++] = r;
+    }
+  }
+  column[f->registers] = NONE;
+  free(candidate);
+  cells = (count + 1) * width;
   uint32_t *start = calloc(count + 1, sizeof *start);
   unsigned char *reached = calloc(count + 1, 1), *reaches = calloc(count + 1, 1);
   unsigned *grown = calloc(cells, sizeof *grown);
@@ -540,7 +563,7 @@ static unsigned char *counter_words(const ZxFunction *f, const uint32_t *blocks,
   for (uint32_t i = 0; i <= f->length; i++) {
     results[i] = counter_none;
   }
-  CounterFlow flow = {f, blocks, end, start, count, width, candidate};
+  CounterFlow flow = {f, blocks, end, start, count, width, column, reg};
   /* The entry block sees every register before its first write. */
   CounterRange *first = malloc(width * sizeof *first);
   if (!first) {
@@ -574,7 +597,7 @@ static unsigned char *counter_words(const ZxFunction *f, const uint32_t *blocks,
       }
       active[b] = !reached[b];
       reached[b] = 1;
-      for (uint32_t r = 0; r < f->registers; r++) {
+      for (size_t r = 0; r < width; r++) {
         size_t i = b * width + r;
         CounterRange merged = counter_join(in[i], out[i]);
         out[i] = counter_none;
@@ -637,7 +660,7 @@ static unsigned char *counter_words(const ZxFunction *f, const uint32_t *blocks,
                                                            : 0;
   }
   free(first);
-  free(candidate);
+  free(column);
   free(start);
   free(reached);
   free(reaches);
