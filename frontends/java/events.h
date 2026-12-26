@@ -4,6 +4,17 @@ static const char *event_constructor(Java *j, const char *owner, Lexer look) {
   if (!token_is(&look, "(")) {
     return NULL;
   }
+
+  const char *bean = bean_type(owner);
+  if (bean && strcmp(owner, "java.beans.PropertyEditor")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->events = 1;
+    write_word(j, format(j, "new %s", bean));
+    arguments(j);
+    return owner;
+  }
   const char *types[] = {"java.util.EventObject",
                          "java.beans.PropertyChangeEvent",
                          "java.beans.IndexedPropertyChangeEvent",
@@ -44,6 +55,59 @@ static const char *event_constructor(Java *j, const char *owner, Lexer look) {
 }
 
 static const char event_support[] =
+    "class $BoundListener { "
+    "name:any;target:any;constructor(name:any,target:any){this.name=name;this.target="
+    "target;} "
+    "getListener(){return this.target;}getPropertyName(){return "
+    "this.name;}propertyChange(e:any){this.target.propertyChange(e);}} "
+    "class $BeanChanges { "
+    "source:any;all:any[]=[];named=new Map<string,any[]>(); "
+    "constructor(s:any){if(s===null)throw new "
+    "Error('NullPointerException');this.source=s;} "
+    "change(add:boolean,args:any[]){let key:any=null;let "
+    "f=args[0];if(args.length===2){key=f;f=args[1];if(key===null)return;}else if(f "
+    "instanceof $BoundListener){key=f.name;if(key===null)return;} "
+    "while(f instanceof $BoundListener)f=f.target;if(f===null)return;let "
+    "list:any=this.all;if(key!==null){if(!this.named.has(key)){if(!add)return;this."
+    "named.set(key,[]);}list=this.named.get(key);} "
+    "if(add)list.push(f);else{const "
+    "i=list.indexOf(f);if(i>=0)list.splice(i,1);if(!list.length&&key!==null)this.named."
+    "delete(key);}} "
+    "addPropertyChangeListener(...a:any[]){this.change(true,a);}"
+    "removePropertyChangeListener(...a:any[]){this.change(false,a);} "
+    "getPropertyChangeListeners(...a:any[]):any[]{if(a.length){const "
+    "list=this.named.get(a[0]);return list?list.slice():[];}const "
+    "result=this.all.slice();this.named.forEach((list:any[],key:string)=>{for(let "
+    "i=0;i<list.length;i++)result.push(new $BoundListener(key,list[i]));});return "
+    "result;} "
+    "hasListeners(key:any){return this.all.length>0||this.named.has(key);} "
+    "firePropertyChange(...a:any[]){const e=a.length===1?a[0]:new "
+    "$JavaEvent('PropertyChangeEvent',null,this.source,a[0],a[1],a[2]);const "
+    "old=e.getOldValue();const "
+    "v=e.getNewValue();if(old!==null&&v!==null&&(old===v||(typeof "
+    "old.equals==='function'&&old.equals(v))))return; "
+    "const "
+    "listeners=this.all.concat(this.getPropertyChangeListeners(e.getPropertyName()));"
+    "for(let i=0;i<listeners.length;i++)listeners[i].propertyChange(e);} "
+    "fireIndexedPropertyChange(key:string,i:number,old:any,v:any){this."
+    "firePropertyChange(new "
+    "$JavaEvent('IndexedPropertyChangeEvent',null,this.source,key,old,v,i));}} "
+    "class $BeanEditor { "
+    "value:any=null;changes:any;constructor(...a:any[]){this.changes=new "
+    "$BeanChanges(a.length?a[0]:this);} "
+    "getSource():any{return "
+    "this.changes.source;}setSource(v:any){this.changes.source=v;}getValue():any{"
+    "return this.value;}setValue(v:any){this.value=v;this.firePropertyChange();} "
+    "getAsText():any{return "
+    "this.value===null?null:String(this.value);}setAsText(v:string){if(typeof "
+    "this.value!=='string')throw new "
+    "Error('IllegalArgumentException');this.setValue(v);} "
+    "addPropertyChangeListener(f:any){this.changes.addPropertyChangeListener(f);}"
+    "removePropertyChangeListener(f:any){this.changes.removePropertyChangeListener(f);}"
+    "firePropertyChange(){this.changes.firePropertyChange(null,null,null);} "
+    "getJavaInitializationString(){return \"???\";}getCustomEditor():any{return "
+    "null;}getTags():any{return null;}isPaintable(){return "
+    "false;}supportsCustomEditor(){return false;}} "
     "class $JavaEvent { "
     "k:string;a:any[];prop:any;used:boolean;when:number;mod:number;x:number;y:number;"
     "sx:number;sy:number;button:number;clicks:number;popup:boolean;wheel:number;cause:"

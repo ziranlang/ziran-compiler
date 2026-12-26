@@ -51,11 +51,28 @@ static const JavaFn java_functions[] = {
     {"Predicate", "test", "boolean", "$0", NULL},
 };
 
+static const char *bean_type(const char *owner) {
+  if (!strcmp(owner, "java.beans.PropertyEditor") ||
+      !strcmp(owner, "java.beans.PropertyEditorSupport")) {
+    return "$BeanEditor";
+  }
+  if (!strcmp(owner, "java.beans.PropertyChangeSupport")) {
+    return "$BeanChanges";
+  }
+  if (!strcmp(owner, "java.beans.PropertyChangeListenerProxy")) {
+    return "$BoundListener";
+  }
+  return NULL;
+}
+
 static const JavaFn *function_type(const char *type) {
   if (!type) {
     return NULL;
   }
   static const JavaFn listeners[] = {
+      {"java.beans.PropertyChangeListener", "propertyChange", "void", "any", NULL},
+      {"java.awt.event.HierarchyListener", "hierarchyChanged", "void", "any", NULL},
+      {"java.awt.event.MouseWheelListener", "mouseWheelMoved", "void", "any", NULL},
       {"java.awt.event.ActionListener", "actionPerformed", "void", "any", NULL},
       {"java.awt.event.ItemListener", "itemStateChanged", "void", "any", NULL},
       {"javax.swing.event.ChangeListener", "stateChanged", "void", "any", NULL},
@@ -122,6 +139,8 @@ static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {
 
 static const char function_support[] =
     "class $JavaFn{ "
+    "propertyChange(e:any){this.call(e);}hierarchyChanged(e:any){this.call(e);}"
+    "mouseWheelMoved(e:any){this.call(e);} "
     "actionPerformed(event:any):void{this.call(event);} "
     "itemStateChanged(event:any):void{this.call(event);} "
     "stateChanged(event:any):void{this.call(event);} "
