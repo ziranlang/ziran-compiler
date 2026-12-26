@@ -145,13 +145,10 @@ int main(void) {
         # Probe reuse within one live arena with the real lexer. Only retained
         # helper/lexer sections are linked, so no driver or runtime is involved.
         fixture = temporary / "content.c"
-        fixture.write_text('''#include "frontends/c99/preproc.c"
+        fixture.write_text(r'''#include "frontends/c99/preproc.c"
 #include <assert.h>
 #include <stdarg.h>
 _Noreturn void zx_error(const char *format, ...) { (void)format; abort(); }
-_Noreturn void source_error(Source *s, size_t at, const char *format, ...) {
-  (void)s; (void)at; (void)format; abort();
-}
 int main(void) {
   Frontend f = {0}; C99 c = {.frontend = &f}; size_t n, m;
   const CTok *a = header_tokens(&c, "same.h", "alpha", 5, &n, NULL);
@@ -177,7 +174,30 @@ int main(void) {
     if (*ops) ops++;
   }
   assert(!*ops);
+  /* int, agc and bed hash to the same slot. Replacing a name must never
+     change an earlier token or evict a keyword. */
+  const char *words = "int agc agc bed int agc \\u03B1 α __zx_value";
+  c.count = 0;
+  c99_lex(&c, "words.c", words, strlen(words));
+  assert(c.count == 9 && c.tokens[0].kind == C_KW_INT && c.tokens[4].kind == C_KW_INT);
+  assert(c.tokens[1].kind == C_TOK_NAME && c.tokens[1].text == c.tokens[2].text);
+  assert(!strcmp(c.tokens[1].text, "agc") && !strcmp(c.tokens[3].text, "bed"));
+  assert(!strcmp(c.tokens[5].text, "agc") && !strcmp(c.tokens[6].text, "α"));
+  assert(c.tokens[6].text == c.tokens[7].text && c.tokens[8].kind == C_KW_VALUE);
   free(c.tokens);
+
+  const char *ts = "( \\u0061 123 1_234 12_3n 0xF_Fn ?. (";
+  Source input = {"tokens.ts", ts, strlen(ts), &f.arena};
+  Lexer lexer = {.source = &input};
+  const char *expected[] = {"(", "a", "123", "1_234", "123", "0xFF", "?.", "("};
+  const char *first = NULL;
+  for (size_t i = 0; i < sizeof expected / sizeof *expected; i++) {
+    lex_next(&lexer);
+    if (!i) first = lexer.token.text;
+    assert(lexer.token.text_length == strlen(expected[i]));
+    assert(!strcmp(lexer.token.text, expected[i]));
+  }
+  assert(lexer.token.text == first && !f.arena.diagnostics);
   source_free(&f.arena);
   return 0;
 }
@@ -188,6 +208,8 @@ int main(void) {
                         "-fdata-sections", "-Wl,--gc-sections", "-I", str(compiler_root),
                         "-I", str(ROOT / "src"), str(fixture),
                         str(compiler_root / "frontends/c99/lexer.c"), str(compiler_root / "core/arena.c"),
+                        str(compiler_root / "frontends/typescript/lexer.c"),
+                        str(compiler_root / "core/diagnostics.c"),
                         str(compiler_root / "core/profile.c"), "-o", str(executable)], check=True)
         result = subprocess.run([str(executable)], env=env, capture_output=True, text=True, check=True)
         counters = {r["phase"]: r["count"] for r in json.loads(result.stderr)["records"]}

@@ -1,4 +1,5 @@
 #include "c99.h"
+#include "../../core/punctuation.h"
 #include <ctype.h>
 #include <errno.h>
 #include <stdarg.h>
@@ -127,11 +128,34 @@ int c99_number_token(CTok *t) {
   return 1;
 }
 
-static char *copy_range(C99 *c, const char *at, size_t length) {
-  char *out = source_alloc(&c->frontend->arena, length + 1);
-  memcpy(out, at, length);
-  out[length] = 0;
-  return out;
+/* Seed each file with the language keywords. Other names may displace one
+ * another, but their spellings live in the arena for as long as the tokens. */
+enum { WORD_SLOTS = 256 };
+
+_Static_assert(sizeof keywords / sizeof *keywords < WORD_SLOTS,
+               "reserve a slot for names");
+
+typedef struct {
+  const char *text;
+  size_t length;
+  int kind;
+} Word;
+
+static Word *word_slot(Word *words, const char *text, size_t length) {
+  unsigned hash = 0;
+  for (size_t i = 0; i < length; i++) {
+    hash = hash * 33 + (unsigned char)text[i];
+  }
+  for (size_t at = hash % WORD_SLOTS;; at = (at + 1) % WORD_SLOTS) {
+    Word *word = &words[at];
+    if (!word->text || (word->length == length && !memcmp(word->text, text, length))) {
+      return word;
+    }
+    if (word->kind == C_TOK_NAME) {
+      word->text = NULL;
+      return word;
+    }
+  }
 }
 
 static int escape(int ch) {
@@ -323,6 +347,12 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
   size_t saved_line = c->line;
   c->file = path;
   c->line = 1;
+  Word words[WORD_SLOTS] = {0};
+  for (size_t k = 0; k < sizeof keywords / sizeof *keywords; k++) {
+    const char *name = keywords[k].name;
+    size_t n = strlen(name);
+    *word_slot(words, name, n) = (Word){name, n, keywords[k].kind};
+  }
   text = logical_lines(c, text, &length);
   size_t i = 0;
   while (i < length) {
@@ -387,15 +417,14 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
         read_bytes(c, name, name_length, 0, &decoded, &name_length);
         name = decoded;
       }
-      int kind = C_TOK_NAME;
-      for (size_t k = 0; k < sizeof keywords / sizeof *keywords; k++) {
-        if (keywords[k].name[0] == name[0] && strlen(keywords[k].name) == name_length &&
-            !memcmp(keywords[k].name, name, name_length)) {
-          kind = keywords[k].kind;
-          break;
+      Word *word = word_slot(words, name, name_length);
+      if (!word->text) {
+        if (!escaped) {
+          name = source_text(&c->frontend->arena, name, name_length);
         }
+        *word = (Word){name, name_length, C_TOK_NAME};
       }
-      token(c, kind, copy_range(c, name, name_length), name_length, start);
+      token(c, word->kind, word->text, name_length, start);
       continue;
     }
     if (isdigit((unsigned char)ch) ||
@@ -448,7 +477,8 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
              (text[i] == 'u' || text[i] == 'U' || text[i] == 'l' || text[i] == 'L')) {
         i++;
       }
-      token(c, C_TOK_INT, copy_range(c, text + start, i - start), i - start, start);
+      token(c, C_TOK_INT, source_text(&c->frontend->arena, text + start, i - start),
+            i - start, start);
       if (!c99_number_token(&c->tokens[c->count - 1])) {
         c99_error(c, c->line, c->file, "invalid numeric constant '%s'",
                   c->tokens[c->count - 1].text);
@@ -555,7 +585,8 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
     if (matched) {
       continue;
     }
-    token(c, (unsigned char)ch, copy_range(c, text + i, 1), 1, i);
+    token(c, (unsigned char)ch, source_punctuation(&c->frontend->arena, text + i, 1), 1,
+          i);
     i++;
   }
   c->file = saved_file;

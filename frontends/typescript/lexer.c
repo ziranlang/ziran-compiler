@@ -1,4 +1,4 @@
-#include "../../core/source.h"
+#include "../../core/punctuation.h"
 #include <ctype.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -362,12 +362,14 @@ void lex_next(Lexer *l) {
       }
     }
     t.escaped = escaped;
-    t.text = escaped ? source_unescape(s, start, i, NULL)
+    t.text_length = i - start;
+    t.text = escaped ? source_unescape(s, start, i, &t.text_length)
                      : source_text(s->arena, p + start, i - start);
   } else if (isdigit((unsigned char)p[i]) ||
              (p[i] == '.' && i + 1 < n && isdigit((unsigned char)p[i + 1]))) {
     size_t start = i;
     t.kind = TOK_NUMBER;
+    char *raw = NULL;
     if (p[i] == '0' && i + 1 < n &&
         (p[i + 1] == 'x' || p[i + 1] == 'X' || p[i + 1] == 'b' || p[i + 1] == 'B' ||
          p[i + 1] == 'o' || p[i + 1] == 'O')) {
@@ -441,13 +443,19 @@ void lex_next(Lexer *l) {
         }
       }
       text[k] = 0;
+      if (k == i - start) {
+        raw = text;
+      }
       char *end;
       t.number = strtod(text, &end);
       if (*end) {
         source_error(s, start, "invalid numeric literal");
       }
     }
-    char *raw = source_text(s->arena, p + start, i - start);
+    t.text_length = i - start;
+    if (!raw) {
+      raw = source_text(s->arena, p + start, t.text_length);
+    }
     if (i < n && p[i] == 'n') {
       int prefixed = i - start > 2 && raw[0] == '0' && strchr("bBoOxX", raw[1]);
       size_t first = prefixed ? 2 : 0, used = first;
@@ -464,6 +472,7 @@ void lex_next(Lexer *l) {
         }
       }
       raw[used] = 0;
+      t.text_length = used;
       t.kind = TOK_BIGINT;
       i++;
     }
@@ -505,12 +514,9 @@ void lex_next(Lexer *l) {
     }
   } else {
     t.kind = TOK_OPERATOR;
-    size_t length = operator_length(p + i, n - i, l->java_literals);
-    t.text = source_text(s->arena, p + i, length);
-    i += length;
-  }
-  if (t.kind != TOK_STRING) {
-    t.text_length = strlen(t.text);
+    t.text_length = operator_length(p + i, n - i, l->java_literals);
+    t.text = source_punctuation(s->arena, p + i, t.text_length);
+    i += t.text_length;
   }
   t.end = i;
   l->at = i;
