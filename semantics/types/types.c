@@ -1192,6 +1192,7 @@ Type *frontend_disposable(Frontend *f, int async, int stack) {
     resource = frontend_union(f, resource, frontend_disposable(f, 1, 0));
   }
   property(f, type, async ? "disposeAsync" : "dispose", dispose, 0);
+  property(f, type, "[Symbol.toStringTag]", frontend_primitive(f, ZX_STRING), 0);
   property(f, type, "disposed", frontend_primitive(f, ZX_BOOLEAN), 0);
   property(f, type, "move", library_function(f, type, 0, NULL, NULL, NULL), 0);
   property(f, type, "defer", library_function(f, nothing, 1, cleanup, NULL, NULL), 0);
