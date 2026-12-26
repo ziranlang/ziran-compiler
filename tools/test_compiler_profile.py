@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from standalone import check_cc
+
 
 ROOT = Path(__file__).resolve().parents[3]
 COMPILER = ROOT / "build/ziran-compile"
@@ -66,7 +68,7 @@ int main(void) {
 }
 ''')
     executable = temporary / "unwind"
-    subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
+    subprocess.run([*check_cc(), "-std=c99", "-Wall", "-Wextra", "-Werror",
                     "-I", str(ROOT / "src/compiler/core"), str(fixture),
                     str(ROOT / "src/compiler/core/profile.c"), "-o", str(executable)], check=True)
     quiet = subprocess.run([str(executable)], env=env, capture_output=True, check=True)

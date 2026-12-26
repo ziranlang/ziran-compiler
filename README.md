@@ -32,7 +32,8 @@ that compiler commit instead. `--build-dir PATH` selects another output folder. 
 success or failure. Cache archives remain outside source; final outputs are in
 `build/`.
 
-When available, FTLC builds the standalone register test and ZX01 validator.
+When available, FTLC builds the standalone register test, ZX01 validator and
+C fixtures for the macro, scope, header reuse and profiling tests.
 Set `CC` to select a compiler explicitly. The compiler and runner builds still
 use the system toolchain for their native objects and libraries.
 

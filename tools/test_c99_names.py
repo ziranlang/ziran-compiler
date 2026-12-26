@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from standalone import check_cc
+
 ROOT = Path(__file__).resolve().parents[3]
 COMPILER = ROOT / "build/ziran-compile"
 
@@ -50,7 +52,7 @@ def main():
         scratch = Path(directory)
         source, image, native = scratch / "names.c", scratch / "names.zx", scratch / "native"
         source.write_text('\n'.join(lines) + '\n')
-        subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-O2", str(source),
+        subprocess.run([*check_cc(), "-std=c99", "-O2", str(source),
                         "-o", str(native)], check=True)
         expected = subprocess.check_output([str(native)], text=True)
         env = dict(os.environ, ZIRAN_ROOT=str(ROOT), XDG_CACHE_HOME=str(scratch / "cache"),

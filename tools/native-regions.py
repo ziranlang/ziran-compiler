@@ -26,7 +26,10 @@ def main():
         regions = re.findall(r"define internal i64 @zx_region_.*?\n}", text, re.S)
         assert len(regions) > 1
         assert all(region.count("@zx_region_") == 1 for region in regions)
-        assert text.count(" = alloca ") == 13  # Scratch belongs to the two callers.
+        # The caller owns scratch. Shared call helpers may allocate their own frames.
+        assert all(" = alloca " not in region for region in regions)
+        caller = re.search(r"define i32 @fn_zx_9\(.*?\n}", text, re.S)
+        assert caller and "%borrow = alloca ptr" in caller.group()
         assert max(len(region.splitlines()) for region in regions) < 2304
         assert "optnone" not in text and "optsize" not in text
         print(f"regions={len(regions)} max_region_lines={max(len(r.splitlines()) for r in regions)}",

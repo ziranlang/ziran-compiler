@@ -28,13 +28,17 @@ def run(*args, **kwargs):
     return subprocess.run(*args, check=True, **kwargs)
 
 
+def check_cc():
+    """Compiler for self-contained test programs that need no external objects."""
+    if "CC" in os.environ:
+        return [os.environ["CC"]]
+    return ["ftlc", "-j", "1"] if shutil.which("ftlc") else ["cc"]
+
+
 def build_check_tools(stage, spec_stage, output, flags):
-    # Both helpers are self-contained. The compiler and runner link system objects.
-    cc = [flags[0]]
-    if "CC" not in os.environ and shutil.which("ftlc"):
-        cc = ["ftlc", "-j", "1"]
+    cc = check_cc()
     registers = output / "native-registers"
-    run([*cc, *flags[1:], "-ffunction-sections", "-fdata-sections",
+    run([*cc, *flags, "-ffunction-sections", "-fdata-sections",
          "src/compiler/tools/native-registers.c", "-Wl,--gc-sections",
          "-lm", "-o", str(registers)], cwd=stage)
     run([str(registers)], cwd=stage)
@@ -197,7 +201,7 @@ def main():
             # Runtime-loaded Lua chunks use a bridge outside the main executable.
             run([*flags, "-fsyntax-only", "src/compiler/frontends/lua/compile.c"], cwd=stage)
             result["lua_compiler_unit_checked"] = True
-            validator = build_check_tools(stage, spec_stage, output, flags)
+            validator = build_check_tools(stage, spec_stage, output, flags[1:])
             result["native_registers_checked"] = True
             # Build an independent saved-image consumer from the same pinned SDK.
             runner = output / "zx-core"

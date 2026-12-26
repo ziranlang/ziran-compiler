@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from standalone import check_cc
+
 ROOT = Path(__file__).resolve().parents[3]
 COMPILER = ROOT / "build/ziran-compile"
 
@@ -124,7 +126,7 @@ int main(void) {
 }
 ''')
         native = temporary / "native"
-        subprocess.run([os.environ.get("CC", "cc"), "-std=c99", str(source),
+        subprocess.run([*check_cc(), "-std=c99", str(source),
                         "-o", str(native)], check=True, timeout=45)
         expected = subprocess.check_output([str(native)], text=True, timeout=45)
         images = []
@@ -204,7 +206,7 @@ int main(void) {
 ''')
         executable = temporary / "content"
         compiler_root = ROOT / "src/compiler"
-        subprocess.run([os.environ.get("CC", "cc"), "-std=gnu11", "-O1", "-ffunction-sections",
+        subprocess.run([*check_cc(), "-std=gnu11", "-O1", "-ffunction-sections",
                         "-fdata-sections", "-Wl,--gc-sections", "-I", str(compiler_root),
                         "-I", str(ROOT / "src"), str(fixture),
                         str(compiler_root / "frontends/c99/lexer.c"), str(compiler_root / "core/arena.c"),
