@@ -120,6 +120,30 @@ static const char *java_text_call(Java *j) {
 
 static const char *java_text_method(Java *j, size_t start, const char *name,
                                     int sequence) {
+  if (!sequence && (!strcmp(name, "matches") || !strcmp(name, "split") ||
+                    !strcmp(name, "splitWithDelimiters") ||
+                    !strcmp(name, "replaceAll") || !strcmp(name, "replaceFirst"))) {
+    j->scan = 1;
+    wrap(j, start, format(j, "$stringRegex('%s',", name), "");
+    expect(j, "(");
+    write_word(j, ",");
+    expression(j, "String");
+    int second = take(j, ",");
+    if (second) {
+      write_word(j, ",");
+      expression(j, !strncmp(name, "split", 5) ? "int" : "String");
+    }
+    if ((second && !strcmp(name, "matches")) ||
+        (!second && strcmp(name, "matches") && strcmp(name, "split"))) {
+      error(j, "wrong argument count for String regular expression");
+    }
+    expect(j, ")");
+    write_word(j, ")");
+    return !strcmp(name, "matches")     ? "boolean"
+           : !strncmp(name, "split", 5) ? "String[]"
+                                        : "String";
+  }
+
   static const struct {
     const char *name, *type;
   } ops[] = {{"isEmpty", "boolean"},

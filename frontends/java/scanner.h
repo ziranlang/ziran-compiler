@@ -55,6 +55,12 @@ static const char *scan_call(Java *j) {
 }
 
 static const char scan_support[] =
+    "function $stringRegex(op:string,s:string,re:string,arg:any=0):any{"
+    "if(s===null||re===null)throw new Error('NullPointerException');"
+    "const p=new $Pattern(re);if(op==='split')return p.split(s,arg);"
+    "if(op==='splitWithDelimiters')return p.splitWithDelimiters(s,arg);"
+    "const m=p.matcher(s);if(op==='matches')return m.matches();"
+    "return op==='replaceFirst'?m.replaceFirst(arg):m.replaceAll(arg);} "
     "class $StringJoiner { "
     "parts:string[]=[];d:string;p:string;s:string;empty:string; "
     "constructor(d:string,p:string='',s:string=''){if(d===null||p===null||s===null)"
