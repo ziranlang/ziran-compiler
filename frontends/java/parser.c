@@ -65,6 +65,10 @@ typedef struct {
   int styled;
   int awt;
   int factories;
+  int bits;
+  int hex_format;
+  int java_text;
+  int objects;
   int wrappers;
   int futures;
   int synchronizers;
@@ -662,6 +666,14 @@ static const char *mapped_type(Java *j, const char *base) {
   if (bean_type(base)) {
     j->events = 1;
     return bean_type(base);
+  }
+  if (!strcmp(base, "java.util.BitSet")) {
+    j->bits = j->pipelines = 1;
+    return "$JavaBits";
+  }
+  if (!strcmp(base, "java.util.HexFormat")) {
+    j->hex_format = 1;
+    return "$HexFormat";
   }
   if (xml_stax_type(base)) {
     j->xml_stax = 1;
@@ -1275,6 +1287,10 @@ static const char *fn_static(Java *j) {
 #include "buffers.h"
 #include "sequences.h"
 #include "futures.h"
+#include "bit_sets.h"
+#include "hex_format.h"
+#include "java_text.h"
+#include "objects.h"
 #include "wrappers.h"
 #include "factories.h"
 #include "maps.h"
@@ -1325,6 +1341,15 @@ static const char *sdk_constructor(Java *j) {
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  if (!strcmp(owner, "java.util.BitSet") && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->bits = j->pipelines = 1;
+    write_word(j, "new $JavaBits");
+    arguments(j);
+    return owner;
   }
   if (xml_stax_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
@@ -1530,6 +1555,18 @@ static const char *operand(Java *j) {
   }
   if (!sdk_type) {
     sdk_type = style_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = bit_set_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = hex_format_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = java_text_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = objects_call(j);
   }
   if (!sdk_type) {
     sdk_type = wrapper_call(j);
@@ -2019,6 +2056,11 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance && j->hex_format && !strcmp(kind, "java.util.HexFormat") &&
+          token_is(&j->l, "(")) {
+        kind = hex_format_method(j, name);
+        continue;
+      }
       if (instance && j->futures && future_type(kind) && token_is(&j->l, "(")) {
         kind = future_method(j, kind, name);
         continue;
@@ -2123,6 +2165,13 @@ static const char *operand(Java *j) {
        * core supplies storage; these bounds and dispatch rules are Java's. */
       int string = !strcmp(kind, "String") && !lookup(j->declared_types, kind);
       int sequence = !strcmp(kind, "CharSequence") && !lookup(j->declared_types, kind);
+      if (instance && (string || sequence) && token_is(&j->l, "(")) {
+        const char *result = java_text_method(j, primary_start, name, sequence);
+        if (result) {
+          kind = result;
+          continue;
+        }
+      }
       if (instance && (string || sequence) && !strcmp(name, "length") && take(j, "(")) {
         expect(j, ")");
         if (sequence) {
@@ -2558,7 +2607,8 @@ static void expression(Java *j, const char *target) {
   size_t start = j->length;
   const char *from = operation(j, 2);
   if (target && !strcmp(target, "var") &&
-      (builder_type(j, from) || future_type(from) || stream_type(from) ||
+      (builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
+       !strcmp(from, "String") || future_type(from) || stream_type(from) ||
        pipeline_kind(from)) &&
       j->locals) {
     j->locals->type = from;
@@ -2866,9 +2916,10 @@ static void statement_body(Java *j) {
               awt_type(owner) || swing_type(owner) || print_set_type(owner) ||
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
-              xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
-              tree_type(owner) || bean_type(owner) || row_type(owner) ||
-              sql_error_type(owner))) ||
+              !strcmp(owner, "java.util.BitSet") ||
+              !strcmp(owner, "java.util.HexFormat") || xml_stax_type(owner) ||
+              xml_sax_type(owner) || xml_dom_type(owner) || tree_type(owner) ||
+              bean_type(owner) || row_type(owner) || sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -3958,6 +4009,18 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.exception_types) {
     wrap(&j, 0, "type Exception = Error; type RuntimeException = Error; ", "");
+  }
+  if (j.bits) {
+    wrap(&j, 0, bit_set_support, "");
+  }
+  if (j.hex_format) {
+    wrap(&j, 0, hex_format_support, "");
+  }
+  if (j.java_text) {
+    wrap(&j, 0, java_text_support, "");
+  }
+  if (j.objects) {
+    wrap(&j, 0, objects_support, "");
   }
   if (j.wrappers) {
     wrap(&j, 0, wrapper_support, "");
