@@ -1313,6 +1313,13 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
     }
     if (to->number_index) {
       Type *index = from->number_index ? from->number_index : from->element;
+      /* Merged interfaces have no implicit numeric index. The wildcard
+       * string signature covers a numeric signature only when both return any. */
+      if (!index && from->syntax && from->syntax->kind == N_INTERFACE &&
+          !(to->element && to->element->kind == TYPE_ANY &&
+            to->number_index->kind == TYPE_ANY)) {
+        return 0;
+      }
       if (index && !assignable(index, to->number_index, depth + 1, path)) {
         return 0;
       }

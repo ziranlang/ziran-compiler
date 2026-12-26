@@ -2211,8 +2211,9 @@ static Node *primary(Parser *p) {
     return private_use(p, name, receiver, 1, hash_at);
   }
   if (token_is(l, "this") && p->computed_name) {
-    source_error(l->source, n->start,
-                 "TS2465: 'this' cannot be referenced in a computed property name.");
+    source_diagnostic(
+        l->source, n->start,
+        "TS2465: 'this' cannot be referenced in a computed property name.");
   }
   if (token_is(l, "this") && p->enum_initializer) {
     source_diagnostic(l->source, n->start,

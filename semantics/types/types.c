@@ -1576,6 +1576,13 @@ static Type *function_result(Frontend *f, Scope *scope, Type *t, Node *parameter
     }
     return frontend_type(f, scope, result);
   }
+  /* Receiver predicates narrow the call target, never argument zero. */
+  if (!strcmp(result->text, "this")) {
+    t->predicate_parameter = SIZE_MAX;
+    t->assertion = !!(result->flags & F_ASSERTS);
+    t->predicate = result->a ? frontend_type(f, scope, result->a) : NULL;
+    return frontend_primitive(f, t->assertion ? ZX_VOID : ZX_BOOLEAN);
+  }
   size_t i = 0;
   for (Node *p = parameters; p; p = p->next, i++) {
     if (p->a->kind == N_NAME && !strcmp(p->a->text, result->text)) {
@@ -3320,7 +3327,12 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                "TS2693: '%s' only refers to a type, but is being used as a value here.",
                n->text);
       } else {
-        report(n->source, n->start, "TS2304: unknown name %s", n->text);
+        if (!strcmp(n->text, "this")) {
+          report(n->source, n->start,
+                 "TS2683: this implicitly has type any without an annotation");
+        } else {
+          report(n->source, n->start, "TS2304: unknown name %s", n->text);
+        }
       }
       t = frontend_primitive(f, TYPE_ANY);
       for (Node *argument = n->items; argument; argument = argument->next) {

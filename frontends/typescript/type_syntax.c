@@ -358,6 +358,12 @@ void parse_check_accessor(Node *fn, size_t name_start, int setter) {
   int javascript = frontend_javascript_source(fn->source);
   void (*report)(Source *, size_t, const char *, ...) =
       javascript ? source_syntax_error : source_diagnostic;
+  if (!javascript && param && param->a && param->a->kind == N_NAME &&
+      !strcmp(param->a->text, "this")) {
+    report(fn->source, param->start,
+           "TS2784: 'get' and 'set' accessors cannot declare 'this' parameters.");
+    return;
+  }
   if (fn->type_parameters) {
     report(fn->source, name_start, "TS1094: An accessor cannot have type parameters.");
     if (signature) {
@@ -773,7 +779,8 @@ static Node *type_atom(Parser *p) {
       }
       Token modifier = l->token;
       int modified = (token_is(l, "public") || token_is(l, "protected") ||
-                      token_is(l, "private") || token_is(l, "static")) &&
+                      token_is(l, "private") || token_is(l, "static") ||
+                      token_is(l, "override")) &&
                      !look.token.line_break_before &&
                      (look.token.kind == TOK_NAME || look.token.kind == TOK_STRING ||
                       look.token.kind == TOK_NUMBER || token_is(&look, "["));
@@ -926,8 +933,20 @@ static Node *type_atom(Parser *p) {
           *l = look;
           lex_next(l);
         }
+        if (named && token_is(l, "...")) {
+          source_diagnostic(l->source, l->token.start,
+                            "TS5087: Place '...' before the tuple element name.");
+          lex_next(l);
+          spread = 1;
+        }
         Node *item = parse_type(p);
         int maybe = named ? question : token_take(l, "?");
+        if (named && token_is(l, "?")) {
+          source_diagnostic(l->source, l->token.start,
+                            "TS5086: Place '?' after the tuple element name.");
+          lex_next(l);
+          maybe = 1;
+        }
         /* Spreads of tuple types and variadic type parameters need not be
          * unbounded rest elements. Resolve those constraints with the type. */
         if (maybe && spread) {
@@ -1039,7 +1058,8 @@ static Node *type_atom(Parser *p) {
     if (!strcmp(n->text, "void") && token_is(l, ".")) {
       source_syntax_error(l->source, l->token.start, "TS1005: ';' expected.");
     }
-    if (!strcmp(n->text, "this") && p->this_type_context == THIS_TYPE_INVALID) {
+    if (!strcmp(n->text, "this") && p->this_type_context == THIS_TYPE_INVALID &&
+        !(token_is(l, "is") && !l->token.line_break_before)) {
       source_diagnostic(
           n->source, n->start,
           "TS2526: A 'this' type is available only in a non-static member "
@@ -1175,7 +1195,12 @@ Node *parse_type(Parser *p) {
  * legitimately be followed by a question mark. */
 Node *parse_binding_type(Parser *p, int parameter) {
   Lexer *l = &p->lex;
-  Node *type = type_expression(p, 0);
+  Node *type = type_expression(p, !parameter || token_is(l, "asserts"));
+  if (type->kind == N_TYPE_PREDICATE) {
+    source_diagnostic(l->source, type->start,
+                      "TS1228: A type predicate is only allowed in return type "
+                      "position for functions and methods.");
+  }
   if (!l->token.line_break_before && token_is(l, "is")) {
     parse_expected(p, ",");
     lex_next(l);

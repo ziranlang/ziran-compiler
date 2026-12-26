@@ -1960,13 +1960,27 @@ static int override_assignable(Frontend *f, Symbol *actual, Symbol *expected) {
   return check_assignable(&to, &from, 0);
 }
 
+static int unique_symbol_key(Node *key);
+
+static int dynamic_override(Node *field) {
+  Node *key = field->d;
+  if (!key || !key->type || key->type->kind == TYPE_LITERAL || unique_symbol_key(key)) {
+    return 0;
+  }
+  if (key->kind == N_GET && frontend_builtin(key->a) == ZX_BUILTIN_SYMBOL) {
+    return 0;
+  }
+  return key->type->kind == ZX_STRING || key->type->kind == ZX_NUMBER ||
+         (key->type->kind == TYPE_SYMBOL && !key->type->syntax);
+}
+
 /* Report incompatible overrides on their declarations. A missing member
  * or a private member from another class remains a class-level error. */
 static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constructor) {
   int incompatible = 0;
   if (constructor && base->kind != TYPE_UNKNOWN && base->kind != TYPE_ANY) {
     for (Node *field = constructor->annotation->items; field; field = field->next) {
-      if (!(field->flags & F_OVERRIDE) || !field->text ||
+      if (!(field->flags & F_OVERRIDE) || !field->text || dynamic_override(field) ||
           check_property(f, base, field->text)) {
         continue;
       }
@@ -2122,6 +2136,14 @@ static void check_class_fields(Check *c, Node *n) {
       }
       check_class_key(c, field->d, n, 0);
       check_computed_member(c, members, field);
+      if (field->d && (field->flags & F_OVERRIDE)) {
+        frontend_infer(c->frontend, c->scope, field->d);
+        if (dynamic_override(field)) {
+          source_diagnostic(field->source, field->name_start,
+                            "TS4127: A member with a dynamic name cannot have an "
+                            "'override' modifier.");
+        }
+      }
       /* Instance keys are checked when the shape is resolved. Static keys
        * are evaluated outside that shape, on the constructor itself. */
       if (i && field->d) {

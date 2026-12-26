@@ -717,7 +717,8 @@ static void predicate(Check *c, Node *n, Type *type, int truth) {
 }
 
 static void narrow_call(Check *c, Node *n, int assertion, int truth) {
-  if (n->kind != N_CALL || !n->items) {
+  if (n->kind != N_CALL ||
+      (!n->items && n->a->kind != N_GET && n->a->kind != N_INDEX)) {
     return;
   }
   Type *type = frontend_infer(c->frontend, c->scope, n->a);
@@ -729,8 +730,12 @@ static void narrow_call(Check *c, Node *n, int assertion, int truth) {
     return;
   }
   Node *argument = n->items;
-  for (size_t i = 0; argument && i < type->predicate_parameter; i++) {
-    argument = argument->next;
+  if (type->predicate_parameter == SIZE_MAX) {
+    argument = n->a->kind == N_GET || n->a->kind == N_INDEX ? n->a->a : NULL;
+  } else {
+    for (size_t i = 0; argument && i < type->predicate_parameter; i++) {
+      argument = argument->next;
+    }
   }
   if (argument && type->predicate) {
     predicate(c, argument, type->predicate, truth);

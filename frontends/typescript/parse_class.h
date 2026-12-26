@@ -343,6 +343,11 @@ static ClassModifiers class_modifiers(Parser *p) {
                  : !strcmp(word, "protected") ? F_PROTECTED
                                               : 0;
     } else if (!frontend_javascript_source(l->source) && member_prefix(l, "override")) {
+      if (m.flags & (F_ASYNC | F_READONLY)) {
+        source_diagnostic(l->source, at,
+                          "TS1029: 'override' modifier must precede '%s' modifier.",
+                          m.flags & F_ASYNC ? "async" : "readonly");
+      }
       repeated = m.override;
       m.override = 1;
     } else if (member_prefix(l, "export")) {
@@ -397,6 +402,12 @@ static ClassModifiers class_modifiers(Parser *p) {
         }
       }
       m.flags |= flag;
+    }
+    if (m.override && (!strcmp(word, "public") || !strcmp(word, "private") ||
+                       !strcmp(word, "protected") || !strcmp(word, "static"))) {
+      source_diagnostic(l->source, at,
+                        "TS1029: '%s' modifier must precede 'override' modifier.",
+                        word);
     }
     if (repeated) {
       source_diagnostic(l->source, at, "TS1030: '%s' modifier already seen.", word);
@@ -2507,8 +2518,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       class_preserve_signatures(missing_signatures, signatures, shape, statics,
                                 &properties, &last_static);
     }
-    if (!js_class && !is_method && member->d && member->d->kind != N_NAME &&
-        member->d->kind != N_GET && member->d->kind != N_INDEX) {
+    if (!js_class && !is_method && member->d &&
+        ((member->d->kind != N_NAME && member->d->kind != N_GET &&
+          member->d->kind != N_INDEX) ||
+         (member->d->kind == N_GET && member->d->a->kind == N_NAME &&
+          !strcmp(member->d->a->text, "this")))) {
       source_diagnostic(
           member->source, member->name_start,
           "TS1166: A computed property name in a class property declaration "
@@ -2755,6 +2769,12 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       }
       if (overloads) {
         for (Node *sig = overloads; sig; sig = sig->next) {
+          if (is_constructor &&
+              ((sig->flags ^ member->flags) & (F_PRIVATE | F_PROTECTED))) {
+            source_diagnostic(sig->source, sig->start,
+                              "TS2385: Overload signatures must all be public, private "
+                              "or protected.");
+          }
           if (!is_constructor && !sig->annotation->a) {
             source_diagnostic(
                 l->source, sig->start,
