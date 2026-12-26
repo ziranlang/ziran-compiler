@@ -6613,6 +6613,15 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
           property(f, fn, "canParse", can_parse, 0);
           property(f, fn, "createObjectURL", t, 0);
           property(f, fn, "revokeObjectURL", t, 0);
+        } else if (!strcmp(s->name, "Event")) {
+          static const char *const phases[] = {"NONE", "CAPTURING_PHASE", "AT_TARGET",
+                                               "BUBBLING_PHASE"};
+          for (size_t i = 0; i < sizeof phases / sizeof *phases; ++i) {
+            Type *phase = frontend_literal(f, &(Node){.number = i}, ZX_NUMBER);
+            Node *decl = source_alloc(&f->arena, sizeof *decl);
+            decl->flags = F_READONLY;
+            property(f, fn, phases[i], phase, 0)->declaration = decl;
+          }
         } else if (!strcmp(s->name, "EventSource") || !strcmp(s->name, "WebSocket")) {
           Type *number = frontend_primitive(f, ZX_NUMBER);
           property(f, fn, "CONNECTING", number, 0);

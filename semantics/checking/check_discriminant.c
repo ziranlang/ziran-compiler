@@ -136,8 +136,15 @@ static void narrow_tag(Check *c, Node *value, Type *literal, int equal) {
      * time, so this only chooses between values of one kind. */
     Type *field = check_known(c, value);
     field = field ? field : check_property(c->frontend, selected, name);
-    if (field && field->kind == TYPE_UNION && frontend_kind(field) != TYPE_UNKNOWN) {
-      check_remember(c, value, select_tag(c->frontend, field, NULL, literal, equal));
+    if (field && ((field->kind == TYPE_UNION && frontend_kind(field) != TYPE_UNKNOWN) ||
+                  field->kind == TYPE_LITERAL)) {
+      /* The final exclusion can exhaust a union-valued property even
+       * when its containing object is a single interface. */
+      Type *rest = select_tag(c->frontend, field, NULL, literal, equal);
+      if (!rest && !equal) {
+        rest = frontend_primitive(c->frontend, TYPE_NEVER);
+      }
+      check_remember(c, value, rest);
     }
   }
   if (selected && !name && equal && literal && literal->kind != ZX_VOID) {
