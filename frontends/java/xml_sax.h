@@ -24,9 +24,23 @@ static const char *xml_sax_type(const char *owner) {
       !strcmp(owner, "org.xml.sax.helpers.ParserFactory")) {
     return "$SaxReader";
   }
-  if (!strcmp(owner, "org.xml.sax.SAXNotRecognizedException") ||
-      !strcmp(owner, "org.xml.sax.SAXNotSupportedException")) {
-    return "$SaxException";
+  if (!strcmp(owner, "org.xml.sax.SAXNotRecognizedException")) {
+    return "$SAXNotRecognizedException";
+  }
+  if (!strcmp(owner, "org.xml.sax.SAXNotSupportedException")) {
+    return "$SAXNotSupportedException";
+  }
+  if (!strcmp(owner, "javax.xml.xpath.XPathException")) {
+    return "$XPathException";
+  }
+  if (!strcmp(owner, "javax.xml.xpath.XPathExpressionException")) {
+    return "$XPathExpressionException";
+  }
+  if (!strcmp(owner, "javax.xml.xpath.XPathFunctionException")) {
+    return "$XPathFunctionException";
+  }
+  if (!strcmp(owner, "javax.xml.xpath.XPathFactoryConfigurationException")) {
+    return "$XPathFactoryConfigurationException";
   }
   static const char *const interfaces[] = {
       "ContentHandler",  "DocumentHandler",    "DTDHandler",
@@ -172,6 +186,25 @@ static const char xml_sax_support[] =
     "toString():string{let m=this.getMessage();let c:any=this.cause;return "
     "this.typeName+(m===null?'':': '+m)+(c===null?'':'\\n'+c.toString());} "
     "} "
+    "class $SAXNotRecognizedException extends $SaxException "
+    "{constructor(m:any=null){super(m);this.typeName='org.xml.sax."
+    "SAXNotRecognizedException';}} "
+    "class $SAXNotSupportedException extends $SaxException "
+    "{constructor(m:any=null){super(m);this.typeName='org.xml.sax."
+    "SAXNotSupportedException';}} "
+    "class $XPathException extends $JavaThrowable "
+    "{constructor(m:any){super('javax.xml.xpath.XPathException',null,null);if(m===null)"
+    "throw new Error('NullPointerException');this.message=m.toString();if(typeof "
+    "m!=='string')this.cause=m;}} "
+    "class $XPathExpressionException extends $XPathException "
+    "{constructor(m:any){super(m);this.typeName='javax.xml.xpath."
+    "XPathExpressionException';}} "
+    "class $XPathFunctionException extends $XPathExpressionException "
+    "{constructor(m:any){super(m);this.typeName='javax.xml.xpath."
+    "XPathFunctionException';}} "
+    "class $XPathFactoryConfigurationException extends $XPathException "
+    "{constructor(m:any){super(m);this.typeName='javax.xml.xpath."
+    "XPathFactoryConfigurationException';}} "
     "class $SaxParseException extends $SaxException { "
     "loc:any;constructor(m:any,...a:any[]){super(m,a.length<3?(a.length===2?a[1]:null):"
     "(a.length===5?a[4]:null));this.typeName='org.xml.sax.SAXParseException';if(a."
