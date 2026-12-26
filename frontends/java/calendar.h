@@ -1,5 +1,6 @@
 #include "chronology.h"
 #include "util_time.h"
+#include "time_fields.h"
 
 /* java.time immutable components. Keep seconds and nanos separate to preserve
  * nanosecond differences across day and offset boundaries. */
@@ -12,6 +13,10 @@ static const char *calendar_call(Java *j) {
   const char *util = util_time_call(j);
   if (util || token_is(&j->l, "new")) {
     return util;
+  }
+  const char *field = time_field_call(j);
+  if (field) {
+    return field;
   }
   const char *chrono = chronology_call(j);
   if (chrono) {
@@ -148,7 +153,9 @@ static const char calendar_support[] =
     "let "
     "date=other!==undefined&&(this.k==='LocalTime'||this.k==='OffsetTime')?other:this; "
     "let clock=this.k==='LocalDate'&&other!==undefined?other:this; "
-    "return date.toEpochDay()*86400+clock.s-(zone===undefined?this.z:zone.z);} "
+    "return "
+    "date.toEpochDay()*86400+clock.s-(zone===undefined?(this.k==='LocalDateTime'&&"
+    "other!==undefined?other.z:this.z):zone.z);} "
     "getEpochSecond():number{return this.toEpochSecond();} "
     "toEpochMilli():number{return "
     "this.toEpochSecond()*1000+Math.floor(this.n/1000000);} "
@@ -251,7 +258,10 @@ static const char calendar_support[] =
     "minusMinutes(v:number):$Calendar{return this.plusMinutes(-v);} "
     "minusSeconds(v:number):$Calendar{return this.plusSeconds(-v);} "
     "minusNanos(v:number):$Calendar{return this.plusNanos(-v);} "
-    "isSupported(f:any):boolean{if(f==null)return false;const "
+    "query(q:any):any{return q.queryFrom(this);}range(f:any):any{return f instanceof "
+    "$WeekField?f.rangeRefinedBy(this):$refine(this,f);} "
+    "isSupported(f:any):boolean{if(f==null)return false;if(f instanceof "
+    "$WeekField)return f.isSupportedBy(this);const "
     "n=f.name(),k=this.k;if(k==='Instant')return "
     "['INSTANT_SECONDS','NANO_OF_SECOND','MICRO_OF_SECOND','MILLI_OF_SECOND','NANOS','"
     "MICROS','MILLIS','SECONDS','MINUTES','HOURS','HALF_DAYS','DAYS'].indexOf(n)>=0; "
@@ -276,7 +286,8 @@ static const char calendar_support[] =
     "OF_DAY','SECOND_OF_MINUTE','SECOND_OF_DAY','MINUTE_OF_HOUR','MINUTE_OF_DAY','HOUR_"
     "OF_AMPM','CLOCK_HOUR_OF_AMPM','HOUR_OF_DAY','CLOCK_HOUR_OF_DAY','AMPM_OF_DAY']."
     "indexOf(n)>=0;} "
-    "getLong(f:any):number{if(!this.isSupported(f))throw new "
+    "getLong(f:any):number{if(f instanceof $WeekField)return "
+    "f.getFrom(this);if(!this.isSupported(f))throw new "
     "Error('UnsupportedTemporalTypeException');let n=f.name(); "
     "if(n==='YEAR')return this.y;if(n==='YEAR_OF_ERA')return "
     "this.y>0?this.y:1-this.y;if(n==='ERA')return this.y>0?1:0; "
@@ -326,9 +337,16 @@ static const char calendar_support[] =
     "u===undefined?v.subtractFrom(this):this.plus(-v,u);} "
     "with(f:any,v?:number):$Calendar{if(this.k==='MonthDay'&&v===undefined&&typeof "
     "f.ordinal==='function')return "
-    "this.withMonth(f.ordinal()+1);if(v===undefined)return f.adjustInto(this);const "
+    "this.withMonth(f.ordinal()+1);if(v===undefined)return f.adjustInto(this);if(f "
+    "instanceof $WeekField)return f.adjustInto(this,v);f.checkValidValue(v);const "
     "cur=this.getLong(f),n=f.name();if(cur===v)return "
-    "this;if(n==='INSTANT_SECONDS')return "
+    "this;if(n==='DAY_OF_WEEK'||n==='ALIGNED_DAY_OF_WEEK_IN_YEAR'||n==='ALIGNED_DAY_OF_"
+    "WEEK_IN_MONTH')return this.plusDays(v-cur); "
+    "if(n==='ALIGNED_WEEK_OF_YEAR'||n==='ALIGNED_WEEK_OF_MONTH')return "
+    "this.plusWeeks(v-cur);if(n==='ERA')return "
+    "this.withYear(1-this.y);if(n==='YEAR_OF_ERA')return "
+    "this.withYear(this.y>0?v:1-v); "
+    "if(n==='INSTANT_SECONDS')return "
     "this.plusSeconds(v-cur);if(n==='MICRO_OF_SECOND')return "
     "this.withNano(v*1000);if(n==='MILLI_OF_SECOND')return this.withNano(v*1000000); "
     "if(n==='YEAR')return this.withYear(v);if(n==='MONTH_OF_YEAR'){if(v<1||v>12)throw "
@@ -361,7 +379,8 @@ static const char calendar_support[] =
     "step=n==='DAYS'?86400:n==='HALF_DAYS'?43200:n==='HOURS'?3600:n==='MINUTES'?60:n==="
     "'SECONDS'?1:0;if(!step)throw new Error('UnsupportedTemporalTypeException');return "
     "this.minusSeconds(this.s%step).withNano(0);} "
-    "until(t:$Calendar,u:any):number{if(!this.isSupported(u))throw new "
+    "until(t:any,u?:any):any{if(u===undefined)return "
+    "$period('between',this,t.asType('LocalDate'));if(!this.isSupported(u))throw new "
     "Error('UnsupportedTemporalTypeException');const "
     "n=u.name();if(this.k==='OffsetDateTime'||this.k==='OffsetTime')t=t."
     "withOffsetSameInstant(this); "
@@ -574,11 +593,16 @@ static inline const char *calendar_source(Java *j) {
   const char *iso = sdk_enum_member(j, "java.time.chrono.IsoEra", "values");
   const char *roc = sdk_enum_member(j, "java.time.chrono.MinguoEra", "values");
   const char *thai = sdk_enum_member(j, "java.time.chrono.ThaiBuddhistEra", "values");
+  const char *fields = sdk_enum_member(j, "java.time.temporal.ChronoField", "valueOf");
+  const char *hijrah = sdk_enum_member(j, "java.time.chrono.HijrahEra", "values");
   return format(
       j,
       "function $months():any[]{return %s();} function $weekdays():any[]{return %s();} "
       "function $chronoUnit(n:string):any{return %s(n);} "
-      "function $eraValues(s:number):any[]{return s===0?%s():s<0?%s():%s();} %s %s %s",
-      months, days, units, iso, roc, thai, chronology_support, calendar_support,
+      "function $eraValues(s:number):any[]{return s===0?%s():s<0?%s():%s();} "
+      "function $chronoField(n:string):any{return %s(n);} function "
+      "$hijrahEras():any[]{return %s();} %s %s %s %s %s",
+      months, days, units, iso, roc, thai, fields, hijrah, time_field_support,
+      chronology_support, calendar_support, j->amounts ? "" : amount_support,
       (j->calendar & 2) ? util_time_support : "");
 }

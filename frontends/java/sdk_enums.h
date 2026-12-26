@@ -1,4 +1,12 @@
 #include "jdk_enums.h"
+#include "time_enums.h"
+
+static int time_enum_type(const char *owner) {
+  return !strcmp(owner, "java.time.Month") || !strcmp(owner, "java.time.DayOfWeek") ||
+         !strcmp(owner, "java.time.temporal.ChronoField") ||
+         !strcmp(owner, "java.time.temporal.ChronoUnit") ||
+         !strncmp(owner, "java.time.chrono.", 17);
+}
 
 static const char *sdk_enum(const char *owner) {
   size_t lo = 0, hi = sizeof jdk_enums / sizeof *jdk_enums;
@@ -21,6 +29,9 @@ static const char *sdk_enum_member(Java *j, const char *owner, const char *field
   const char *names = sdk_enum(owner);
   if (!names) {
     return NULL;
+  }
+  if (time_enum_type(owner)) {
+    j->calendar |= 1;
   }
   Name *type = lookup(j->sdk_enums, owner);
   if (!type) {
@@ -55,21 +66,31 @@ static void emit_sdk_enums(Java *j) {
   write_word(&out, "class $JdkEnum { $n: string; $i: number; constructor(n: string, i: "
                    "number) { this.$n=n; this.$i=i; } name(): string { return this.$n; "
                    "} ordinal(): number { return this.$i; } }");
+  if (j->calendar) {
+    write_word(&out, time_enum_support);
+  }
   for (Name *type = j->sdk_enums; type; type = type->next) {
     const char *id = type->type;
-    write_word(&out, format(j, "const %s: $JdkEnum[] = [];", id));
+    const char *kind = time_enum_type(type->name) ? "$TimeEnum" : "$JdkEnum";
+    write_word(&out, format(j, "const %s: %s[] = [];", id, kind));
     for (Name *m = type->members; m; m = m->next) {
+      if (time_enum_type(type->name)) {
+        write_word(&out,
+                   format(j, "%s[%d] = new $TimeEnum('%s', %d, '%s');", id, m->steps,
+                          m->name, m->steps, strrchr(type->name, '.') + 1));
+        continue;
+      }
       write_word(&out, format(j, "%s[%d] = new $JdkEnum('%s', %d);", id, m->steps,
                               m->name, m->steps));
     }
     write_word(
         &out,
         format(j,
-               "function %s_values(): $JdkEnum[] { const a: $JdkEnum[] = []; for(let "
+               "function %s_values(): %s[] { const a: %s[] = []; for(let "
                "i=0;i<%s.length;i++) a[i]=%s[i]; return a; } function %s_valueOf(n: "
-               "string): $JdkEnum { for(let i=0;i<%s.length;i++) if(%s[i].name()===n) "
+               "string): %s { for(let i=0;i<%s.length;i++) if(%s[i].name()===n) "
                "return %s[i]; throw new Error('No enum constant'); }",
-               id, id, id, id, id, id, id));
+               id, kind, kind, id, id, id, kind, id, id, id));
   }
   wrap(j, 0, out.buffer, "");
 }
