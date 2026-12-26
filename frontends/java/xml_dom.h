@@ -14,6 +14,14 @@ static const char *xml_dom_type(const char *owner) {
   }
   if (!strncmp(owner, "org.w3c.dom.", 12)) {
     const char *name = owner + 12;
+    if (!strcmp(name, "traversal.DocumentTraversal") ||
+        !strcmp(name, "ranges.DocumentRange")) {
+      return "$DomNode";
+    }
+    if (!strcmp(name, "traversal.NodeIterator") ||
+        !strcmp(name, "traversal.TreeWalker")) {
+      return "$DomCursor";
+    }
     if (!strcmp(name, "NodeList") || !strcmp(name, "NamedNodeMap")) {
       return "$DomList";
     }
@@ -51,7 +59,51 @@ static const char *xml_dom_type(const char *owner) {
   return NULL;
 }
 
+static const char *operation(Java *j, int minimum);
+
+/* The JDK exposes traversal and range creation through secondary interfaces on
+ * Document. Probe the entire cast before consuming any source tokens. */
+static const char *xml_dom_cast(Java *j) {
+  Lexer look = j->l;
+  if (!token_take(&look, "(") || look.token.kind != TOK_NAME ||
+      lookup(j->locals, look.token.text)) {
+    return NULL;
+  }
+  const char *owner = NULL;
+  Name *import = lookup(j->declared_types, look.token.text);
+  if (import && import->type) {
+    owner = import->type;
+    lex_next(&look);
+  } else if (token_take(&look, "org") && token_take(&look, ".") &&
+             token_take(&look, "w3c") && token_take(&look, ".") &&
+             token_take(&look, "dom") && token_take(&look, ".")) {
+    if (token_take(&look, "traversal") && token_take(&look, ".") &&
+        token_take(&look, "DocumentTraversal")) {
+      owner = "org.w3c.dom.traversal.DocumentTraversal";
+    } else if (token_take(&look, "ranges") && token_take(&look, ".") &&
+               token_take(&look, "DocumentRange")) {
+      owner = "org.w3c.dom.ranges.DocumentRange";
+    }
+  }
+  if (!owner ||
+      (strcmp(owner, "org.w3c.dom.traversal.DocumentTraversal") &&
+       strcmp(owner, "org.w3c.dom.ranges.DocumentRange")) ||
+      !token_take(&look, ")")) {
+    return NULL;
+  }
+  while (j->l.token.start < look.token.start) {
+    next(j);
+  }
+  j->xml_dom = 1;
+  write_word(j, "$domDocument(");
+  operation(j, 14);
+  write_word(j, ")");
+  return owner;
+}
+
 static const char xml_dom_support[] =
+    "function $domDocument(v:any):any{if(v!==null&&(!(v instanceof "
+    "$DomNode)||v.kind!==9))throw new Error('ClassCastException');return v;} "
     "class $DomFactory { "
     "static newInstance():any{return new $DomFactory();} "
     "static newDefaultInstance():any{return new $DomFactory();} "
@@ -158,7 +210,86 @@ static const char xml_dom_support[] =
     "a=this.settings;if(i===7&&v){a[0]=true;a[1]=false;a[2]=false;a[3]=false;a[5]=true;"
     "a[12]=true;a[13]=true;}if(i===1&&v)a[6]=true;a[i]=v;} "
     "} "
+    /* Walk the current tree, including children of skipped nodes. FILTER_REJECT
+     * prunes a subtree only for walkers. Iterators have a gap before/after a node. */
+    "class $DomCursor { "
+    "root:any;mask:number;filter:any;expand:boolean;iter:boolean;current:any;before:"
+    "boolean=true;dead:boolean=false;doc:any; "
+    "constructor(d:any,n:any,m:number,f:any,e:boolean,it:boolean){if(n===null)throw "
+    "new "
+    "Error('NOT_SUPPORTED_ERR');this.doc=d;this.root=n;this.current=n;this.mask=m;this."
+    "filter=f;this.expand=e;this.iter=it;if(it)d.iterators.push(this);} "
+    "getRoot():any{return this.root;}getWhatToShow():number{return "
+    "this.mask;}getFilter():any{return "
+    "this.filter;}getExpandEntityReferences():boolean{return this.expand;} "
+    "getCurrentNode():any{return this.current;}setCurrentNode(n:any){if(n===null)throw "
+    "new Error('NOT_SUPPORTED_ERR');this.current=n;} "
+    "detach(){if(!this.dead){this.dead=true;let "
+    "a=this.doc.iterators;a.splice(a.indexOf(this),1);}} "
+    "accept(n:any):number{if((this.mask&(1<<(n.kind-1)))===0)return "
+    "3;if(this.filter===null)return 1;return this.filter.acceptNode(n);} "
+    "child(n:any,forward:boolean):any{if(!this.expand&&n.kind===5)return null;return "
+    "forward?n.getFirstChild():n.getLastChild();} "
+    "side(n:any,forward:boolean):any{return "
+    "forward?n.getNextSibling():n.getPreviousSibling();} "
+    "following(n:any,down:boolean):any{if(down){let "
+    "c=this.child(n,true);if(c!==null)return c;}while(n!==null&&n!==this.root){let "
+    "k=n.getNextSibling();if(k!==null)return k;n=n.parent;}return null;} "
+    "preceding(n:any):any{if(n===this.root)return null;let "
+    "x=n.getPreviousSibling();if(x===null)return n.parent;let "
+    "k=this.child(x,false);while(k!==null){x=k;k=this.child(x,false);}return x;} "
+    "removing(n:any){if(n===this.root)return;let "
+    "k=this.current;while(k!==null&&k!==this.root&&k!==n)k=k.parent;if(k!==n)return;"
+    "let "
+    "x=this.before?this.following(n,false):this.preceding(n);if(x===null){this.before=!"
+    "this.before;x=this.before?this.following(n,false):this.preceding(n);}if(x!==null)"
+    "this.current=x;} "
+    "iterate(forward:boolean):any{if(this.dead)throw new "
+    "Error('INVALID_STATE_ERR');let "
+    "n=this.current;if(this.before!==forward)n=forward?this.following(n,true):this."
+    "preceding(n);while(n!==null){if(this.accept(n)===1){this.current=n;this.before=!"
+    "forward;return n;}n=forward?this.following(n,true):this.preceding(n);}return "
+    "null;} "
+    "visibleChild(n:any,forward:boolean):any{let "
+    "x=this.child(n,forward);while(x!==null){let "
+    "status=this.accept(x);if(status===1)return x;if(status===3){let "
+    "k=this.visibleChild(x,forward);if(k!==null)return "
+    "k;}x=this.side(x,forward);}return null;} "
+    "visibleSibling(n:any,forward:boolean):any{while(n!==null&&n!==this.root){let "
+    "x=this.side(n,forward);while(x!==null){let "
+    "status=this.accept(x);if(status===1)return x;if(status===3){let "
+    "k=this.visibleChild(x,forward);if(k!==null)return "
+    "k;}x=this.side(x,forward);}n=n.parent;if(n===null||this.accept(n)===1)return "
+    "null;}return null;} "
+    "visibleParent(n:any):any{while(n!==null&&n!==this.root){n=n.parent;if(n!==null&&"
+    "this.accept(n)===1)return n;}return null;} "
+    "move(n:any):any{if(n!==null)this.current=n;return n;} "
+    "firstChild():any{return "
+    "this.move(this.visibleChild(this.current,true));}lastChild():any{return "
+    "this.move(this.visibleChild(this.current,false));} "
+    "nextSibling():any{return "
+    "this.move(this.visibleSibling(this.current,true));}previousSibling():any{return "
+    "this.move(this.visibleSibling(this.current,false));}parentNode():any{return "
+    "this.move(this.visibleParent(this.current));} "
+    "nextNode():any{if(this.iter)return this.iterate(true);let "
+    "n=this.following(this.current,true);while(n!==null){let "
+    "status=this.accept(n);if(status===1)return "
+    "this.move(n);n=this.following(n,status!==2);}return null;} "
+    "previousNode():any{if(this.iter)return this.iterate(false);let "
+    "n=this.visibleSibling(this.current,false);if(n===null)return "
+    "this.parentNode();let "
+    "k=this.visibleChild(n,false);while(k!==null){n=k;k=this.visibleChild(n,false);}"
+    "return this.move(n);} "
+    "} "
     "class $DomNode { "
+    "iterators:any[]=[]; "
+    "createTreeWalker(n:any,m:number,f:any,e:boolean):any{return new "
+    "$DomCursor(this,n,m,f,e,false);} "
+    "createNodeIterator(n:any,m:number,f:any,e:boolean):any{return new "
+    "$DomCursor(this,n,m,f,e,true);} "
+    "notifyRemoval(x:any){let d=this.kind===9?this:this.doc;if(d!==null)for(let "
+    "i=0;i<d.iterators.length;i++)d.iterators[i].removing(x);} "
+
     "config:any=null;getDomConfig():any{if(this.config===null)this.config=new "
     "$DomConfig();return this.config;} "
     "getSchemaTypeInfo():any{return this;}getTypeName():any{return "
@@ -240,7 +371,8 @@ static const char xml_dom_support[] =
     "$DomList(this,1);} "
     "appendChild(x:any):any{return this.insertBefore(x,null);} "
     "removeChild(x:any):any{let i=this.kids.indexOf(x);if(i<0)throw new "
-    "Error('NOT_FOUND_ERR');this.kids.splice(i,1);x.parent=null;return x;} "
+    "Error('NOT_FOUND_ERR');this.notifyRemoval(x);this.kids.splice(i,1);x.parent=null;"
+    "return x;} "
     "validate(x:any,old:any){let "
     "d=this.kind===9?this:this.doc;if(x.doc!==d&&!(x.kind===10&&x.doc===null))throw "
     "new Error('WRONG_DOCUMENT_ERR'); "
