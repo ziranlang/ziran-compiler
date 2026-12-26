@@ -55,6 +55,7 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
+  int math_calls;
   int big_numbers;
   int xml_dom;
   int swing_text;
@@ -1191,6 +1192,7 @@ static const char *type_test(Java *j, const char *name) {
 #include "class_objects.h"
 #include "throwables.h"
 #include "arrays.h"
+#include "math_calls.h"
 #include "pipelines.h"
 
 static const char *fn_static(Java *j) {
@@ -1426,6 +1428,9 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    sdk_type = java_math_call(j);
+  }
   if (!sdk_type) {
     sdk_type = xml_dom_cast(j);
   }
@@ -3751,6 +3756,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.data_buffers) {
     wrap(&j, 0, data_buffer_support, "");
+  }
+  if (j.math_calls) {
+    wrap(&j, 0, math_support, "");
   }
   if (j.big_numbers) {
     wrap(&j, 0, big_number_support, "");
