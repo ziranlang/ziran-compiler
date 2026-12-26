@@ -32,17 +32,18 @@ static const SdkType *sdk_type_info(const char *name) {
 
 static const char *class_object(Java *j, const char *name);
 
-/* Android keys begin with android., before every exported JDK package. */
-static const size_t android_count =
-    sizeof android_constants / sizeof *android_constants;
-static const size_t sdk_count = sizeof android_constants / sizeof *android_constants +
-                                sizeof jdk_constants / sizeof *jdk_constants;
+/* A single name ordering keeps fields from both SDKs together for static
+ * wildcard imports. Negative entries address the JDK table, starting at -1. */
+typedef char SdkJdkCountMatches
+    [sizeof jdk_constants / sizeof *jdk_constants == sdk_jdk_count ? 1 : -1];
+static const size_t sdk_count = sizeof sdk_constants / sizeof *sdk_constants;
 
 static const char *sdk_name(size_t index) {
-  if (index >= android_count) {
-    return jdk_constants[index - android_count];
+  int32_t entry = sdk_constants[index];
+  if (entry < 0) {
+    return jdk_constants[-entry - 1];
   }
-  size_t offset = android_constants[index], width = sizeof android_constant_text[0];
+  size_t offset = (size_t)entry, width = sizeof android_constant_text[0];
   return android_constant_text[offset / width] + offset % width;
 }
 
