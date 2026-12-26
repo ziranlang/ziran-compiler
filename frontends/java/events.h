@@ -1,0 +1,132 @@
+/* Store the source by identity. Mouse coordinates are relative to the current
+ * source, while screen coordinates are fixed at construction. */
+static const char *event_constructor(Java *j, const char *owner, Lexer look) {
+  if (!token_is(&look, "(")) {
+    return NULL;
+  }
+  const char *types[] = {"java.util.EventObject",
+                         "java.beans.PropertyChangeEvent",
+                         "java.beans.IndexedPropertyChangeEvent",
+                         "javax.swing.event.ChangeEvent",
+                         "javax.swing.event.MenuEvent",
+                         "javax.swing.event.PopupMenuEvent",
+                         "javax.swing.event.ListDataEvent",
+                         "javax.swing.event.ListSelectionEvent",
+                         "javax.swing.event.AncestorEvent",
+                         "java.awt.event.ActionEvent",
+                         "java.awt.event.AdjustmentEvent",
+                         "java.awt.event.ComponentEvent",
+                         "java.awt.event.ContainerEvent",
+                         "java.awt.event.ItemEvent",
+                         "java.awt.event.FocusEvent",
+                         "java.awt.event.HierarchyEvent",
+                         "java.awt.event.KeyEvent",
+                         "java.awt.event.MouseEvent",
+                         "java.awt.event.MouseWheelEvent",
+                         NULL};
+  for (int i = 0; types[i]; i++) {
+    if (strcmp(owner, types[i])) {
+      continue;
+    }
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->events = 1;
+    const char *cause =
+        !strcmp(owner, "java.awt.event.FocusEvent")
+            ? sdk_enum_member(j, "java.awt.event.FocusEvent.Cause", "UNKNOWN")
+            : "null";
+    write_word(j, "new $JavaEvent");
+    argument_list(j, format(j, "'%s',%s", strrchr(owner, '.') + 1, cause));
+    return owner;
+  }
+  return NULL;
+}
+
+static const char event_support[] =
+    "class $JavaEvent { "
+    "k:string;a:any[];prop:any;used:boolean;when:number;mod:number;x:number;y:number;"
+    "sx:number;sy:number;button:number;clicks:number;popup:boolean;wheel:number;cause:"
+    "any; "
+    "constructor(k:string,c:any,...a:any[]){if(a[0]==null)throw new "
+    "Error('IllegalArgumentException');this.k=k;this.a=a;this.prop=null;this.used="
+    "false;this.cause=c;this.when=0;this.mod=0;this.x=0;this.y=0;this.sx=0;this.sy=0;"
+    "this.clicks=0;this.button=0;this.wheel=0;this.popup=false; "
+    "if(k==='ActionEvent'){this.when=a.length===5?a[3]:0;this.mod=a.length>=4?a[a."
+    "length-1]:0;} "
+    "if(k==='FocusEvent'&&a.length===5)this.cause=a[4]; "
+    "if(k==='KeyEvent'||k==='MouseEvent'||k==='MouseWheelEvent'){this.when=a[2];this."
+    "setModifiers(a[3]);} "
+    "if(k==='MouseEvent'||k==='MouseWheelEvent'){this.x=a[4];this.y=a[5];const "
+    "absolute=k==='MouseEvent'?a.length===11:a.length>=13;if(absolute){this.sx=a[6];"
+    "this.sy=a[7];}const "
+    "i=absolute?8:6;this.clicks=a[i];this.popup=a[i+1];if(k==='MouseEvent'&&a.length>i+"
+    "2)this.button=a[i+2];this.wheel=i+2;}} "
+    "getSource():any{return "
+    "this.a[0];}setSource(v:any):void{this.a[0]=v;}getID():number{return this.a[1];} "
+    "getPropertyName():string{return this.a[1];}getOldValue():any{return "
+    "this.a[2];}getNewValue():any{return this.a[3];}getIndex():number{return "
+    "this.a[4];}getPropagationId():any{return "
+    "this.prop;}setPropagationId(v:any):void{this.prop=v;} "
+    "getType():number{return this.a[1];}getIndex0():number{return "
+    "this.a[2]<this.a[3]?this.a[2]:this.a[3];}getIndex1():number{return "
+    "this.a[2]>this.a[3]?this.a[2]:this.a[3];} "
+    "getFirstIndex():number{return this.a[1];}getLastIndex():number{return "
+    "this.a[2];}getValueIsAdjusting():boolean{return "
+    "this.k==='AdjustmentEvent'?this.a.length>4&&this.a[4]:this.a[3];} "
+    "getAncestor():any{return this.a[2];}getAncestorParent():any{return "
+    "this.a[3];}getComponent():any{return this.a[0];}getContainer():any{return "
+    "this.a[0];}getChild():any{return this.a[2];} "
+    "getActionCommand():string{return this.a[2];}getWhen():number{return "
+    "this.when;}getModifiers():number{return "
+    "this.k==='ActionEvent'?this.mod:this.mod&63;}getModifiersEx():number{return "
+    "this.mod&~63;} "
+    "getAdjustable():any{return this.a[0];}getAdjustmentType():number{return "
+    "this.a[2];}getValue():number{return this.a[3];} "
+    "getItem():any{return this.a[2];}getItemSelectable():any{return "
+    "this.a[0];}getStateChange():number{return this.a[3];} "
+    "getCause():any{return this.cause;}isTemporary():boolean{return "
+    "this.a.length>=3&&this.a[2];}getOppositeComponent():any{return "
+    "this.a.length>=4?this.a[3]:null;} "
+    "getChanged():any{return this.a[2];}getChangedParent():any{return "
+    "this.a[3];}getChangeFlags():number{return this.a.length>=5?this.a[4]:0;} "
+    "setModifiers(m:number):void{const bits=[64,128,256,512,1024,8192];for(let "
+    "i=0;i<6;i++){const b=1<<i;if(m&b)m|=bits[i];if(m&bits[i])m|=b;}this.mod=m;} "
+    "isControlDown():boolean{return (this.mod&128)!==0;}isShiftDown():boolean{return "
+    "(this.mod&64)!==0;}isAltDown():boolean{return "
+    "(this.mod&512)!==0;}isMetaDown():boolean{return "
+    "(this.mod&256)!==0;}isAltGraphDown():boolean{return (this.mod&8192)!==0;} "
+    "consume():void{this.used=true;}isConsumed():boolean{return this.used;} "
+    "getKeyCode():number{return this.a[4];}getKeyChar():number{return "
+    "this.a.length>5?this.a[5]:this.a[4]&65535;}getKeyLocation():number{return "
+    "this.a.length>6?this.a[6]:0;} "
+    "getExtendedKeyCode():number{return "
+    "0;}setKeyCode(v:number):void{this.a[4]=v;}setKeyChar(v:number):void{this.a[5]=v;} "
+    "isActionKey():boolean{const n=this.getKeyCode();return "
+    "(n>=112&&n<=123)||(n>=61440&&n<=61451)||(n>=33&&n<=40)||(n>=224&&n<=227)||[19,20,"
+    "144,145,154,155,156,157,240,241,242,243,244,245,256,257,258,259,260,261,262,263,"
+    "65480,65481,65482,65483,65485,65487,65488,65489].indexOf(n)>=0;} "
+    "getX():number{return this.x;}getY():number{return "
+    "this.y;}getXOnScreen():number{return this.sx;}getYOnScreen():number{return "
+    "this.sy;} "
+    "getPoint():any{return {x:this.x,y:this.y};}getLocationOnScreen():any{return "
+    "{x:this.sx,y:this.sy};}translatePoint(dx:number,dy:number):void{this.x=(this.x+dx)"
+    "|0;this.y=(this.y+dy)|0;} "
+    "getClickCount():number{return this.clicks;}getButton():number{return "
+    "this.button;}isPopupTrigger():boolean{return this.popup;} "
+    "getScrollType():number{return this.a[this.wheel];}getScrollAmount():number{return "
+    "this.a[this.wheel+1];}getWheelRotation():number{return "
+    "this.a[this.wheel+2];}getUnitsToScroll():number{return "
+    "(this.getScrollAmount()*this.getWheelRotation())|0;}getPreciseWheelRotation():"
+    "number{return "
+    "this.a.length>this.wheel+3?this.a[this.wheel+3]:this.getWheelRotation();} "
+    "toString():string{if(this.k==='ListDataEvent')return "
+    "'javax.swing.event.ListDataEvent[type='+this.getType()+',index0='+this.getIndex0()"
+    "+',index1='+this.getIndex1()+']';if(this.k==='ListSelectionEvent')return "
+    "'javax.swing.event.ListSelectionEvent[ source='+this.a[0]+' firstIndex= "
+    "'+this.a[1]+' lastIndex= '+this.a[2]+' isAdjusting= '+this.a[3]+' "
+    "]';if(this.k==='PropertyChangeEvent')return "
+    "'java.beans.PropertyChangeEvent[propertyName='+this.a[1]+'; "
+    "oldValue='+this.a[2]+'; newValue='+this.a[3]+'; propagationId='+this.prop+'; "
+    "source='+this.a[0]+']';return 'java.util.EventObject[source='+this.a[0]+']';} "
+    "} ";

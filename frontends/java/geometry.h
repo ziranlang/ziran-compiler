@@ -1,29 +1,6 @@
 /* Java2D value classes. Public coordinates and accessors share the same
  * storage. Float shapes narrow their inputs at each mutating API boundary. */
-static const char *geometry_constructor(Java *j) {
-  if (!token_is(&j->l, "new")) {
-    return NULL;
-  }
-  Lexer look = j->l;
-  lex_next(&look);
-  if (look.token.kind != TOK_NAME) {
-    return NULL;
-  }
-  const char *owner = look.token.text;
-  Name *import = lookup(j->declared_types, owner);
-  if (import) {
-    if (!import->type) {
-      return NULL;
-    }
-    owner = import->type;
-  } else if (strcmp(owner, "java")) {
-    return NULL;
-  }
-  lex_next(&look);
-  while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
-    owner = format(j, "%s.%s", owner, look.token.text);
-    lex_next(&look);
-  }
+static const char *geometry_constructor(Java *j, const char *owner, Lexer look) {
   if (!token_is(&look, "(") || strncmp(owner, "java.awt.geom.", 14)) {
     return NULL;
   }

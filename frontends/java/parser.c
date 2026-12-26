@@ -56,7 +56,7 @@ typedef struct {
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
   int arrays, buffers, sequences, maps, vectors, geometry, calendar, swing, atomics,
-      printing, class_objects, redirect, throwables, exception_types, services,
+      printing, events, class_objects, redirect, throwables, exception_types, services,
       finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
@@ -1099,6 +1099,7 @@ static const char *type_test(Java *j, const char *name) {
 #include "swing.h"
 #include "atomics.h"
 #include "printing.h"
+#include "events.h"
 #include "finalization.h"
 
 static void class_declaration(Java *j, Name *nested, int local, const char *anonymous,
@@ -1106,6 +1107,53 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
 
 static const char *static_owner(Java *j) {
   return j->descriptor->is_interface ? format(j, "$static$%s", j->owner) : j->owner;
+}
+
+/* Resolve a qualified SDK constructor once before asking each adapter.
+ * A declaration in the source always wins over an imported SDK class. */
+static const char *sdk_constructor(Java *j) {
+  if (!token_is(&j->l, "new")) {
+    return NULL;
+  }
+  Lexer look = j->l;
+  lex_next(&look);
+  if (look.token.kind != TOK_NAME) {
+    return NULL;
+  }
+  const char *owner = look.token.text;
+  Name *import = lookup(j->declared_types, owner);
+  if (import) {
+    if (!import->type) {
+      return NULL;
+    }
+    owner = import->type;
+  } else if (strcmp(owner, "java") && strcmp(owner, "javax")) {
+    return NULL;
+  }
+  lex_next(&look);
+  while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
+    owner = format(j, "%s.%s", owner, look.token.text);
+    lex_next(&look);
+  }
+  if (token_is(&look, "<")) {
+    const char *sequence = sequence_constructor(j, owner, look);
+    if (sequence) {
+      return sequence;
+    }
+  }
+  if (!strncmp(owner, "java.util.concurrent.atomic.", 28)) {
+    return atomic_constructor(j, owner, look);
+  }
+  if (!strncmp(owner, "java.awt.geom.", 14)) {
+    return geometry_constructor(j, owner, look);
+  }
+  if (!strncmp(owner, "javax.print.", 12)) {
+    return print_constructor(j, owner, look);
+  }
+  if (!strncmp(owner, "javax.swing.", 12) && swing_type(owner) == 2) {
+    return swing_constructor(j, owner, look);
+  }
+  return event_constructor(j, owner, look);
 }
 
 static const char *operand(Java *j) {
@@ -1117,22 +1165,10 @@ static const char *operand(Java *j) {
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
   if (!sdk_type) {
-    sdk_type = print_constructor(j);
-  }
-  if (!sdk_type) {
-    sdk_type = atomic_constructor(j);
-  }
-  if (!sdk_type) {
-    sdk_type = swing_constructor(j);
-  }
-  if (!sdk_type) {
-    sdk_type = geometry_constructor(j);
+    sdk_type = sdk_constructor(j);
   }
   if (!sdk_type) {
     sdk_type = vector_call(j);
-  }
-  if (!sdk_type) {
-    sdk_type = sequence_constructor(j);
   }
   if (!sdk_type) {
     sdk_type = buffer_call(j);
@@ -3185,6 +3221,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   package_imports(&j);
   emit_descriptors(&j);
+  if (j.events) {
+    wrap(&j, 0, event_support, "");
+  }
   if (j.printing) {
     class_object(&j, "javax.print.attribute.Attribute");
     wrap(&j, 0, printing_support, "");
