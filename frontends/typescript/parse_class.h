@@ -899,12 +899,8 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
         access->text = NULL;
         access->a = class_node(member, N_GET, "has");
         access->a->a = class_node(member, N_NAME, map);
-        if (js_class) {
-          Node *checked = class_node(receiver, N_UNARY, "[[PrivateBrandReceiver]]");
-          checked->a = receiver;
-          receiver = checked;
-        }
-        access->items = receiver;
+        access->items = class_node(receiver, N_UNARY, "[[PrivateBrandReceiver]]");
+        access->items->a = receiver;
         continue;
       }
       if (js_class) {

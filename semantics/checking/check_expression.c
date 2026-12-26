@@ -535,7 +535,12 @@ static unsigned nullish_parts(Type *t) {
  * already been diagnosed and should not also get an arithmetic error. */
 static Type *present_operand(Check *c, Node *value, size_t at, Type *type) {
   if (type->kind == TYPE_UNKNOWN && !type->syntax) {
-    source_diagnostic(value->source, at, "TS18046: The value is of type 'unknown'.");
+    if (value->kind == N_NAME || value->kind == N_GET ||
+        (value->kind == N_INDEX && value->b->kind == N_STRING)) {
+      source_diagnostic(value->source, at, "TS18046: The value is of type 'unknown'.");
+    } else {
+      source_diagnostic(value->source, at, "TS2571: Object is of type 'unknown'.");
+    }
     return NULL;
   }
   unsigned parts = nullish_parts(type);
@@ -6925,6 +6930,18 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     Type *value = member && !strcmp(n->text, "delete")
                       ? check_part(c, operand, NULL)
                       : check_expression(c, operand, NULL);
+    if (!strcmp(n->text, "[[PrivateBrandReceiver]]")) {
+      /* Check the source operand before the generated WeakMap.has call. */
+      if (!frontend_javascript_source(n->source)) {
+        Type *object = present_operand(c, operand, operand->start, value);
+        if (object && !object_operand(object)) {
+          source_diagnostic(n->source, operand->start,
+                            "TS2322: The right operand of 'in' must be an object.");
+        }
+      }
+      t = primitive(c, TYPE_ANY);
+      break;
+    }
     size_t at = n->name_start;
     if (!strcmp(n->text, "++") || !strcmp(n->text, "--")) {
       if (optional_target(operand)) {

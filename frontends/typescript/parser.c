@@ -2211,6 +2211,17 @@ static Node *primary(Parser *p) {
     if (!name) {
       return make(p, N_EMPTY);
     }
+    if (!frontend_javascript_source(l->source) &&
+        (!token_is(l, "in") || p->depth == p->for_head_depth)) {
+      source_diagnostic(
+          l->source, hash_at,
+          "TS1451: Private identifiers are only allowed in class bodies as property "
+          "names or on the left-hand side of an 'in' expression.");
+      /* Keep the invalid key from producing a second nullish operand error. */
+      n->kind = N_STRING;
+      n->text = name;
+      return n;
+    }
     token_expect(l, "in");
     Node *receiver = parse_expression(p, 11);
     /* Lowering a private membership test to a property access must not
