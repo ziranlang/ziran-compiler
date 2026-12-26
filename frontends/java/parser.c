@@ -1626,6 +1626,7 @@ static const char *sdk_constructor(Java *j) {
     return owner;
   }
   if ((!strcmp(owner, "java.awt.image.BufferedImage") ||
+       !strcmp(owner, "java.awt.image.ComponentColorModel") ||
        !strcmp(owner, "java.awt.image.IndexColorModel") ||
        !strcmp(owner, "java.awt.image.DirectColorModel")) &&
       token_is(&look, "(")) {
@@ -1633,6 +1634,12 @@ static const char *sdk_constructor(Java *j) {
       next(j);
     }
     enable_images(j);
+    if (!strcmp(owner, "java.awt.image.IndexColorModel")) {
+      j->images |= 2;
+    }
+    if (!strcmp(owner, "java.awt.image.ComponentColorModel")) {
+      j->images |= 4;
+    }
     write_word(j, format(j, "new %s", image_type(owner)));
     arguments(j);
     return owner;
@@ -1934,6 +1941,19 @@ static const char *operand(Java *j) {
     }
   }
 
+  if (!sdk_type && (token_is(&j->l, "java") || token_is(&j->l, "ColorSpace"))) {
+    Lexer look;
+    const char *name = sdk_call(j, "java.awt.color.ColorSpace", &look);
+    if (name && !strcmp(name, "getInstance")) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      enable_images(j);
+      write_word(j, "$colorSpace");
+      arguments(j);
+      sdk_type = "java.awt.color.ColorSpace";
+    }
+  }
   if (!sdk_type && (token_is(&j->l, "java") || token_is(&j->l, "ColorModel"))) {
     Lexer look;
     const char *name = sdk_call(j, "java.awt.image.ColorModel", &look);
@@ -4364,6 +4384,12 @@ Node *java_parse(Frontend *frontend, Source *source) {
     wrap(&j, 0, swing_support, "");
   }
   if (j.images) {
+    if (j.images & 2) {
+      wrap(&j, 0, indexed_color_support, "");
+    }
+    if (j.images & 4) {
+      wrap(&j, 0, component_color_support, "");
+    }
     wrap(&j, 0, image_support, "");
     emit_hint_labels(&j);
   }

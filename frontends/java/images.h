@@ -31,11 +31,19 @@ static const char *image_type(const char *owner) {
   if (filter) {
     return filter;
   }
+  if (!strcmp(owner, "java.awt.image.ColorModel")) {
+    return "any";
+  }
+  if (!strcmp(owner, "java.awt.image.ComponentColorModel")) {
+    return "$ComponentColor";
+  }
+  if (!strcmp(owner, "java.awt.color.ColorSpace")) {
+    return "$RGBSpace";
+  }
   if (!strcmp(owner, "java.awt.image.IndexColorModel")) {
     return "$IndexedColor";
   }
   if (!strcmp(owner, "java.awt.image.DirectColorModel") ||
-      !strcmp(owner, "java.awt.image.ColorModel") ||
       !strcmp(owner, "java.awt.image.PackedColorModel")) {
     return "$DirectColor";
   }
@@ -49,17 +57,17 @@ static const char *image_type(const char *owner) {
 }
 
 static void enable_images(Java *j) {
-  j->images = 1;
+  j->images |= 1;
   j->awt = 1;
   j->geometry = 1;
-  j->numeric |= 1;
+  j->numeric |= 3;
   enable_rasters(j);
 }
 
-static const char image_support[] =
+static const char indexed_color_support[] =
     /* Index the palette by the effective pixel mask, keeping components unsigned
      * until bulk copies write them into Java signed byte arrays. */
-    "class $IndexedColor{ "
+    "class $IndexedColor{ getColorSpace():any{return $srgb;} "
     "bits:number;mask:number;transfer:number;colors:number[]=[];transparent:number=-1;"
     "mode:number=1; "
     "constructor(bits:number,size:number,...a:any[]){if(bits<1||bits>16||size<1)throw "
@@ -137,8 +145,88 @@ static const char image_support[] =
     "$IndexedColor)||this.bits!==b.bits||this.transfer!==b.transfer||this.transparent!="
     "=b.transparent||this.colors.length!==b.colors.length)return false;for(let "
     "i=0;i<this.colors.length;i++)if(this.colors[i]!==b.colors[i])return false;return "
-    "true;}} "
-    "class $DirectColor{ "
+    "true;}} ";
+
+static const char component_color_support[] =
+    "class $ComponentColor{ "
+    "sizes:number[]=[];pre:boolean;transfer:number;mode:number;alpha:boolean; "
+    "constructor(space:any,...a:any[]){if(space!==$srgb)throw new "
+    "Error('IllegalArgumentException');const "
+    "i=a.length===5?1:0;this.alpha=a[i];this.pre=this.alpha&&a[i+1];this.mode=this."
+    "alpha?a[i+2]:1;this.transfer=a[i+3];if(this.transfer!==0&&this.transfer!==1)throw "
+    "new Error('Unsupported transfer type');const "
+    "width=$dataBits(this.transfer);for(let j=0;j<this.getNumComponents();j++){const "
+    "n=i&&a[0]!==null?a[0][j]:width;if(n<1||n>width)throw new "
+    "Error('IllegalArgumentException');this.sizes.push(n);}} "
+    "getColorSpace():any{return $srgb;}getNumComponents():number{return "
+    "this.alpha?4:3;}getNumColorComponents():number{return "
+    "3;}getPixelSize():number{return "
+    "this.getNumComponents()*$dataBits(this.transfer);}getTransferType():number{return "
+    "this.transfer;}getComponentSize(i?:number):any{return "
+    "i===undefined?this.sizes.slice():this.sizes[i];}getTransparency():number{return "
+    "this.mode;}hasAlpha():boolean{return "
+    "this.alpha;}isAlphaPremultiplied():boolean{return this.pre;} "
+    "scale(i:number):number{return (1<<this.sizes[i])-1;} "
+    "getComponents(p:any,dst:any,o:number):number[]{if(typeof "
+    "p==='number'||this.pre)throw new Error('IllegalArgumentException');let "
+    "d=dst===null?[]:dst;for(let "
+    "j=0;j<this.sizes.length;j++)d[o+j]=p[j]&this.scale(j);return d;} "
+    "getNormalizedComponents(p:any,...a:any[]):number[]{const "
+    "at=a.length===3?a[0]:0,o=a[a.length-1],d=a[a.length-2]===null?[]:a[a.length-2];"
+    "for(let "
+    "j=0;j<this.sizes.length;j++)d[o+j]=$javaF32((p[at+j]&this.scale(j))/"
+    "this.scale(j));if(this.pre&&d[o+3]!==0)for(let "
+    "j=0;j<3;j++)d[o+j]=$javaF32(d[o+j]/d[o+3]);return d;} "
+    "getUnnormalizedComponents(p:number[],at:number,dst:any,o:number):number[]{const "
+    "d=dst===null?[]:dst;for(let "
+    "j=0;j<this.sizes.length;j++)d[o+j]=(p[at+j]*this.scale(j)*(this.pre&&j<3?p[at+3]:"
+    "1)+0.5)|0;return d;} "
+    "channel(p:any,i:number):number{if(typeof p==='number')throw new "
+    "Error('IllegalArgumentException');if(i===3&&!this.alpha)return 255;const "
+    "values=this.getNormalizedComponents(p,null,0);return (values[i]*255+0.5)|0;} "
+    "getRed(p:any):number{return this.channel(p,0);}getGreen(p:any):number{return "
+    "this.channel(p,1);}getBlue(p:any):number{return "
+    "this.channel(p,2);}getAlpha(p:any):number{return "
+    "this.channel(p,3);}getRGB(p:any):number{return "
+    "(this.getAlpha(p)<<24)|(this.getRed(p)<<16)|(this.getGreen(p)<<8)|this.getBlue(p);"
+    "} "
+    "getDataElements(v:any,...a:any[]):number[]{let "
+    "d=a[a.length-1]===null?[]:a[a.length-1],c=typeof "
+    "v==='number'?this.getUnnormalizedComponents([((v>>>16)&255)/255,((v>>>8)&255)/"
+    "255,(v&255)/255,(v>>>24)/255],0,null,0):v,at=typeof v==='number'?0:a[0];for(let "
+    "i=0;i<this.sizes.length;i++)d[i]=this.transfer===0?(c[i+at]<<24)>>24:(c[i+at]<<16)"
+    ">>16;return d;} "
+    "createCompatibleSampleModel(w:number,h:number):$Samples{const "
+    "n=this.sizes.length;return new "
+    "$Samples('PixelInterleavedSampleModel',this.transfer,w,h,n,w*n,this.alpha?[0,1,2,"
+    "3]:[0,1,2]);} "
+    "createCompatibleWritableRaster(w:number,h:number):$Raster{return new "
+    "$Raster(this.createCompatibleSampleModel(w,h),null,0,0);} "
+    "isCompatibleSampleModel(m:$Samples):boolean{return "
+    "m.k!=='SinglePixelPackedSampleModel'&&m.k!=='MultiPixelPackedSampleModel'&&m.t==="
+    "this.transfer&&m.getNumBands()===this.sizes.length;} "
+    "isCompatibleRaster(r:$Raster):boolean{return this.isCompatibleSampleModel(r.m);} "
+    "getAlphaRaster(r:$Raster):any{return "
+    "this.alpha?r.createWritableChild(r.x,r.y,r.w,r.h,r.x,r.y,[3]):null;} "
+    "coerceData(r:$Raster,pre:boolean):$ComponentColor{if(!this.alpha||this.pre===pre)"
+    "return this;for(let y=r.y;y<r.y+r.h;y++)for(let x=r.x;x<r.x+r.w;x++){let "
+    "a=r.getPixel(x,y,null);const f=a[3]/this.scale(3);if(f===0&&!pre)continue;for(let "
+    "j=0;j<3;j++)a[j]=((pre?a[j]*f:a[j]/f)+0.5)|0;r.setPixel(x,y,a);}return new "
+    "$ComponentColor($srgb,this.sizes,true,pre,this.mode,this.transfer);} "
+    "equals(b:any):boolean{return b instanceof "
+    "$ComponentColor&&this.sizes.join(',')===b.sizes.join(',')&&this.mode===b.mode&&"
+    "this.transfer===b.transfer&&this.pre===b.pre;}} ";
+
+static const char image_support[] =
+    "class $RGBSpace{getType():number{return 5;}getNumComponents():number{return "
+    "3;}isCS_sRGB():boolean{return true;}getName(i:number):string{if(i<0||i>2)throw "
+    "new Error('IllegalArgumentException');return "
+    "['Red','Green','Blue'][i];}getMinValue(i:number):number{this.getName(i);return "
+    "0;}getMaxValue(i:number):number{this.getName(i);return 1;}} "
+    "const $srgb=new $RGBSpace();function "
+    "$colorSpace(id:number):$RGBSpace{if(id!==1000)throw new Error('Unsupported color "
+    "space');return $srgb;} "
+    "class $DirectColor{ getColorSpace():any{return $srgb;} "
     "bits:number;layout:$Samples;alpha:boolean; "
     "constructor(bits:number,r:number,g:number,b:number,a:number=0){this.bits=bits;"
     "this.alpha=a!==0;const m=a===0?[r,g,b]:[r,g,b,a];let used=0;for(let "
