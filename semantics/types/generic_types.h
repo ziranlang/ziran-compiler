@@ -2549,7 +2549,23 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
     index++;
   }
   Node *result = decl->kind == N_TYPE_FUNCTION ? decl->a : decl->annotation;
-  if (result) {
+  if (result && (result->flags & F_CLASS) && result->symbol &&
+      result->symbol->declaration && result->symbol->declaration->kind == N_TYPE &&
+      result->symbol->declaration->annotation == result &&
+      result->symbol->declaration->type_parameters == decl->type_parameters) {
+    /* Constructing a generic class applies its declared instance type. Reuse
+     * the same expansion as a written C<T> so recursively permuted method
+     * results retain their receiver's actual arguments. */
+    Node *use = source_node(call->source, N_TYPE_NAME, call->start);
+    use->text = result->symbol->name;
+    Node **tail = &use->items;
+    for (Node *p = decl->type_parameters; p; p = p->next) {
+      *tail = source_node(call->source, N_TYPE_NAME, call->start);
+      (*tail)->type = frontend_find(local, p->text, 1)->type;
+      tail = &(*tail)->next;
+    }
+    t->result = instantiate_alias(f, scope, result->symbol, use);
+  } else if (result) {
     Node *parameters = fn->receiver ? decl->items->next : decl->items;
     t->result = function_result(f, local, t, parameters, copy_type_syntax(f, result));
   } else {
