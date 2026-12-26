@@ -1,5 +1,27 @@
 /* SAX value types and in-memory event plumbing. System IDs are never opened. */
 static const char *xml_sax_type(const char *owner) {
+  if (!strcmp(owner, "javax.xml.parsers.FactoryConfigurationError")) {
+    return "$ParserFactoryError";
+  }
+  if (!strcmp(owner, "javax.xml.stream.FactoryConfigurationError")) {
+    return "$StreamFactoryError";
+  }
+  if (!strcmp(owner, "javax.xml.transform.TransformerFactoryConfigurationError")) {
+    return "$TransformerFactoryError";
+  }
+  if (!strcmp(owner, "javax.xml.transform.TransformerException")) {
+    return "$TransformException";
+  }
+  if (!strcmp(owner, "javax.xml.transform.TransformerConfigurationException")) {
+    return "$TransformConfigException";
+  }
+  if (!strcmp(owner, "javax.xml.stream.XMLStreamException")) {
+    return "$XmlStreamException";
+  }
+  if (!strcmp(owner, "javax.xml.transform.SourceLocator")) {
+    return "any";
+  }
+
   if (!strcmp(owner, "javax.xml.parsers.SAXParserFactory")) {
     return "$SaxFactory";
   }
@@ -192,6 +214,60 @@ static const char xml_sax_support[] =
     "class $SAXNotSupportedException extends $SaxException "
     "{constructor(m:any=null){super(m);this.typeName='org.xml.sax."
     "SAXNotSupportedException';}} "
+    "class $XmlFactoryError extends $JavaThrowable { "
+    "constructor(name:string,a:any,b:any){super(name,null,null);if(typeof "
+    "a==='string'||a===null){this.message=a;this.cause=b;}else{this.cause=a;this."
+    "message=b===undefined?a.toString():b;}if(this.cause===undefined)this.cause=null;} "
+    "getException():any{return this.cause;} "
+    "getMessage():any{let c:any=this.cause;if(this.message!==null||c===null)return "
+    "this.message;let msg=c.getMessage();return "
+    "msg===null&&this.typeName==='javax.xml.stream.FactoryConfigurationError'?'class "
+    "'+c.typeName:msg;} "
+    "} "
+    "class $ParserFactoryError extends $XmlFactoryError "
+    "{constructor(a:any=null,b?:any){super('javax.xml.parsers."
+    "FactoryConfigurationError',a,b);}} "
+    "class $TransformerFactoryError extends $XmlFactoryError "
+    "{constructor(a:any=null,b?:any){super('javax.xml.transform."
+    "TransformerFactoryConfigurationError',a,b);}} "
+    "class $StreamFactoryError extends $XmlFactoryError "
+    "{constructor(a:any=null,b:any=null){super('javax.xml.stream."
+    "FactoryConfigurationError',a,b);}} "
+    "class $XmlStreamException extends $JavaThrowable { "
+    "loc:any=null;nested:any=null; "
+    "constructor(a:any=null,b:any=null,c:any=null){super('javax.xml.stream."
+    "XMLStreamException',null,null);if(a instanceof "
+    "$JavaThrowable){this.cause=a;this.nested=a;this.message=a.toString();}else "
+    "if(b!==null&&typeof "
+    "b.getLineNumber==='function'){this.loc=b;this.nested=c;this.message='ParseError "
+    "at [row,col]:['+b.getLineNumber()+','+b.getColumnNumber()+']\\nMessage: "
+    "'+a;}else{this.message=a;this.cause=b;this.nested=b;}} "
+    "getMessage():any{return this.message;} "
+    "getNestedException():any{return this.nested;}getLocation():any{return this.loc;} "
+    "} "
+    "class $TransformException extends $JavaThrowable { "
+    "loc:any=null; "
+    "constructor(a:any,b:any=null,c:any=null){super('javax.xml.transform."
+    "TransformerException',null,null);if(a instanceof "
+    "$JavaThrowable){this.cause=a;this.message=a.toString();}else{if(b instanceof "
+    "$JavaThrowable)this.cause=b;else{this.loc=b;this.cause=c;}this.message=a?a:this."
+    "cause===null?'':this.cause.toString();}} "
+    "getException():any{return "
+    "this.cause;}initCause(c:any):any{if(this.cause!==null)throw new "
+    "Error('IllegalStateException');if(c===this)throw new "
+    "Error('IllegalArgumentException');this.cause=c;return this;} "
+    "getLocator():any{return this.loc;}setLocator(loc:any){this.loc=loc;} "
+    "getLocationAsString():any{if(this.loc===null)return null;let s='';let "
+    "system=this.loc.getSystemId();if(system!==null)s+='; SystemID: '+system;let "
+    "line=this.loc.getLineNumber();let col=this.loc.getColumnNumber();if(line)s+='; "
+    "Line#: '+line;if(col)s+='; Column#: '+col;return s;} "
+    "getMessageAndLocation():string{return "
+    "this.message+(this.loc===null?'':this.getLocationAsString());} "
+    "} "
+    "class $TransformConfigException extends $TransformException "
+    "{constructor(a:any='Configuration "
+    "Error',b:any=null,c:any=null){super(a,b,c);this.typeName='javax.xml.transform."
+    "TransformerConfigurationException';}} "
     "class $XPathException extends $JavaThrowable "
     "{constructor(m:any){super('javax.xml.xpath.XPathException',null,null);if(m===null)"
     "throw new Error('NullPointerException');this.message=m.toString();if(typeof "

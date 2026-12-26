@@ -293,8 +293,8 @@ static const char xml_stax_io_support[] =
     "} "
     /* $XmlOutput */
     "class $XmlOutput { "
-    "createXMLEventWriter(x:any,enc:any=null):any{return "
-    "this.createXMLStreamWriter(x,enc);} "
+    "createXMLEventWriter(x:any,enc:any=null):any{let "
+    "w=this.createXMLStreamWriter(x,enc);w.eventWriter=true;return w;} "
     "repair:boolean=false; "
     "static newFactory():any{return new $XmlOutput();}static newInstance():any{return "
     "new $XmlOutput();}static newDefaultFactory():any{return new $XmlOutput();} "
@@ -310,7 +310,7 @@ static const char xml_stax_io_support[] =
     "new Error('XMLStreamException');return new $XmlWriter(out,this.repair);} "
     "} "
     /* $XmlWriter */
-    "class $XmlWriter { "
+    "class $XmlWriter { eventWriter:boolean=false; "
     "add(e:any){if(e===null)throw new Error('XMLStreamException');if(e instanceof "
     "$XmlEvents){while(e.hasNext())this.add(e.nextEvent());return;} "
     "let k=e.kind;let n=e.name;if(k===1){this.writeStartElement(n.p,n.l,n.u);for(let "

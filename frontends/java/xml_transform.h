@@ -1,5 +1,18 @@
 /* In-memory JAXP identity transforms. Never resolve system IDs or stylesheets. */
 static const char *xml_transform_type(const char *owner) {
+  if (!strcmp(owner, "javax.xml.transform.Source")) {
+    return "any";
+  }
+  if (!strcmp(owner, "javax.xml.transform.Result")) {
+    return "any";
+  }
+  if (!strcmp(owner, "javax.xml.transform.stax.StAXSource")) {
+    return "$StaxSource";
+  }
+  if (!strcmp(owner, "javax.xml.transform.stax.StAXResult")) {
+    return "$StaxResult";
+  }
+
   if (!strcmp(owner, "javax.xml.transform.stream.StreamSource")) {
     return "$StreamSource";
   }
@@ -65,6 +78,27 @@ static const char xml_transform_support[] =
     "getOutputStream():any{return this.output;}setOutputStream(x:any){this.output=x;} "
     "getWriter():any{return this.writer;}setWriter(x:any){this.writer=x;} "
     "getSystemId():any{return this.system;}setSystemId(x:any){this.system=x;} "
+    "} "
+    "class $StaxSource { "
+    "stream:any=null;events:any=null;system:any=null; "
+    "constructor(reader:any){if(reader===null)throw new "
+    "Error('IllegalArgumentException');let e:any;if(reader instanceof "
+    "$XmlEvents){this.events=reader;e=reader.peek();}else{this.stream=reader;e=reader;}"
+    "let kind=e.getEventType();if(kind!==7&&kind!==1)throw new "
+    "Error('IllegalStateException');let "
+    "loc=e.getLocation();if(loc!==null)this.system=loc.getSystemId();} "
+    "getXMLStreamReader():any{return this.stream;}getXMLEventReader():any{return "
+    "this.events;}getSystemId():any{return this.system;}isEmpty():boolean{return "
+    "false;}setSystemId(v:any){throw new Error('UnsupportedOperationException');} "
+    "} "
+    "class $StaxResult { "
+    "stream:any=null;events:any=null; "
+    "constructor(w:any){if(w===null)throw new "
+    "Error('IllegalArgumentException');if(w.eventWriter)this.events=w;else "
+    "this.stream=w;} "
+    "getXMLStreamWriter():any{return this.stream;}getXMLEventWriter():any{return "
+    "this.events;}getSystemId():any{return null;}setSystemId(v:any){throw new "
+    "Error('UnsupportedOperationException');} "
     "} "
     "class $TransformFactory { "
     "secure:boolean=false;resolver:any=null; "
