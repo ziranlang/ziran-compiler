@@ -1,5 +1,44 @@
 /* SAX value types and in-memory event plumbing. System IDs are never opened. */
 static const char *xml_sax_type(const char *owner) {
+  if (!strcmp(owner, "javax.xml.parsers.SAXParserFactory")) {
+    return "$SaxFactory";
+  }
+  if (!strcmp(owner, "javax.xml.parsers.SAXParser")) {
+    return "$SaxParser";
+  }
+  if (!strcmp(owner, "org.xml.sax.helpers.ParserAdapter")) {
+    return "$SaxToModern";
+  }
+  if (!strcmp(owner, "org.xml.sax.helpers.XMLReaderAdapter")) {
+    return "$SaxToLegacy";
+  }
+  if (!strcmp(owner, "org.xml.sax.HandlerBase")) {
+    return "$SaxLegacy";
+  }
+  if (!strcmp(owner, "org.xml.sax.helpers.DefaultHandler") ||
+      !strcmp(owner, "org.xml.sax.ext.DefaultHandler2")) {
+    return "$SaxDefault";
+  }
+  if (!strcmp(owner, "org.xml.sax.Parser") ||
+      !strcmp(owner, "org.xml.sax.helpers.XMLReaderFactory") ||
+      !strcmp(owner, "org.xml.sax.helpers.ParserFactory")) {
+    return "$SaxReader";
+  }
+  if (!strcmp(owner, "org.xml.sax.SAXNotRecognizedException") ||
+      !strcmp(owner, "org.xml.sax.SAXNotSupportedException")) {
+    return "$SaxException";
+  }
+  static const char *const interfaces[] = {
+      "ContentHandler",  "DocumentHandler",    "DTDHandler",
+      "ErrorHandler",    "EntityResolver",     "ext.EntityResolver2",
+      "ext.DeclHandler", "ext.LexicalHandler", NULL};
+  if (!strncmp(owner, "org.xml.sax.", 12)) {
+    for (int i = 0; interfaces[i]; i++) {
+      if (!strcmp(owner + 12, interfaces[i])) {
+        return "any";
+      }
+    }
+  }
   if (!strcmp(owner, "org.xml.sax.Attributes") ||
       !strcmp(owner, "org.xml.sax.helpers.AttributesImpl")) {
     return "$SaxAttrs";
@@ -230,6 +269,9 @@ static const char xml_sax_support[] =
     "} "
     /* Filters chain registrations and forward events to the corresponding handler. */
     "class $SaxFilter { "
+    "parse(input:any){let "
+    "p=this.upstream();p.setEntityResolver(this);p.setDTDHandler(this);p."
+    "setContentHandler(this);p.setErrorHandler(this);p.parse(input);} "
     "parent:any;content:any=null;dtd:any=null;resolver:any=null;errors:any=null;"
     "locator:any=null;constructor(p:any=null){this.parent=p;} "
     "getParent():any{return this.parent;}setParent(p:any){this.parent=p;} "
