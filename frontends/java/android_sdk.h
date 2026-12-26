@@ -85,9 +85,19 @@ static int sdk_class(Java *j, const char *name) {
 static const char *sdk_field(Java *j, const char *owner, const char *field) {
   const char *key = format(j, "%s#%s", owner, field);
   size_t index = sdk_lower_bound(key);
-  return index < sdk_count && !strcmp(sdk_name(index), key)
-             ? sdk_name(index) + strlen(key) + 1
-             : NULL;
+  if (index == sdk_count || strcmp(sdk_name(index), key)) {
+    return NULL;
+  }
+  const char *record = sdk_name(index) + strlen(key) + 1;
+  /* Protected fields only participate in same-package lookup here. Never
+   * expose them through a public type or an unrelated static import. */
+  if (*record == '@') {
+    if (!j->package || strcmp(j->package, record + 1)) {
+      return NULL;
+    }
+    record += strlen(record) + 1;
+  }
+  return record;
 }
 
 /* Client Characteristic Configuration values are shared mutable arrays, so
