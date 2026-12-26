@@ -19,6 +19,27 @@ static const char *management_type(const char *owner) {
       {"java.lang.management.MonitorInfo", "$MonitorInfo"},
       {"java.lang.management.MemoryUsage", "$MemoryUsage"},
       {"java.lang.management.MemoryNotificationInfo", "$MemoryNotice"},
+      {"javax.management.ValueExp", "$JmxValue"},
+      {"javax.management.StringValueExp", "$JmxValue"},
+      {"javax.management.QueryExp", "$JmxExpression"},
+      {"javax.management.AttributeValueExp", "$JmxAttribute"},
+      {"javax.management.MBeanServerNotification", "$ServerNotice"},
+      {"javax.management.relation.MBeanServerNotificationFilter", "$ServerFilter"},
+      {"javax.management.relation.RelationNotification", "$RelationNotice"},
+      {"javax.management.MBeanException", "$MBeanException"},
+      {"javax.management.ReflectionException", "$ReflectionException"},
+      {"javax.management.MBeanRegistrationException", "$MBeanRegistrationException"},
+      {"javax.management.RuntimeMBeanException", "$RuntimeMBeanException"},
+      {"javax.management.RuntimeOperationsException", "$RuntimeOperationsException"},
+      {"javax.management.RuntimeErrorException", "$RuntimeErrorException"},
+      {"javax.management.BadAttributeValueExpException",
+       "$BadAttributeValueExpException"},
+      {"javax.management.BadStringOperationException", "$BadStringOperationException"},
+      {"javax.management.BadBinaryOpValueExpException",
+       "$BadBinaryOpValueExpException"},
+      {"javax.management.modelmbean.XMLParseException", "$XMLParseException"},
+      {"javax.management.modelmbean.InvalidTargetObjectTypeException",
+       "$InvalidTargetObjectTypeException"},
       {"javax.management.Notification", "$ManagedNotice"},
       {"javax.management.AttributeChangeNotification", "$AttributeNotice"},
       {"javax.management.NotificationFilterSupport", "$TypeFilter"},
@@ -96,7 +117,7 @@ static const char *management_type(const char *owner) {
 }
 
 static void enable_management(Java *j) {
-  j->management = j->maps = j->sequences = 1;
+  j->throwables = j->management = j->maps = j->sequences = 1;
 }
 
 static const char *management_call(Java *j) {
@@ -149,6 +170,47 @@ static const char *management_call(Java *j) {
       write_word(j, calls[i].fn);
       arguments(j);
       return calls[i].result;
+    }
+  }
+  const char *query = sdk_member(j, "javax.management.Query", &look);
+  if (query && token_is(&look, "(")) {
+    static const struct {
+      const char *name, *op, *result;
+    } expressions[] = {
+        {"value", "value", "javax.management.ValueExp"},
+        {"attr", "attr", "javax.management.AttributeValueExp"},
+        {"classattr", "classattr", "javax.management.AttributeValueExp"},
+        {"isInstanceOf", "isInstanceOf", "javax.management.QueryExp"},
+        {"match", "match", "javax.management.QueryExp"},
+        {"initialSubString", "initialSubString", "javax.management.QueryExp"},
+        {"finalSubString", "finalSubString", "javax.management.QueryExp"},
+        {"anySubString", "anySubString", "javax.management.QueryExp"},
+        {"in", "in", "javax.management.QueryExp"},
+        {"between", "between", "javax.management.QueryExp"},
+        {"not", "not", "javax.management.QueryExp"},
+        {"and", "and", "javax.management.QueryExp"},
+        {"or", "or", "javax.management.QueryExp"},
+        {"eq", "=", "javax.management.QueryExp"},
+        {"gt", ">", "javax.management.QueryExp"},
+        {"lt", "<", "javax.management.QueryExp"},
+        {"leq", "<=", "javax.management.QueryExp"},
+        {"geq", ">=", "javax.management.QueryExp"},
+        {"plus", "+", "javax.management.ValueExp"},
+        {"minus", "-", "javax.management.ValueExp"},
+        {"times", "*", "javax.management.ValueExp"},
+        {"div", "/", "javax.management.ValueExp"},
+    };
+
+    for (size_t i = 0; i < sizeof expressions / sizeof *expressions; i++) {
+      if (!strcmp(query, expressions[i].name)) {
+        while (j->l.token.start < look.token.start) {
+          next(j);
+        }
+        enable_management(j);
+        write_word(j, "$jmxQuery");
+        argument_list(j, format(j, "'%s'", expressions[i].op));
+        return expressions[i].result;
+      }
     }
   }
   const char *descriptor = "javax.management.ImmutableDescriptor";
@@ -524,4 +586,5 @@ static const char management_support[] =
     "operations,this.notifications,this.descriptor);}} "
 #include "management_values.h"
 #include "monitor_values.h"
+#include "management_expressions.h"
     ;
