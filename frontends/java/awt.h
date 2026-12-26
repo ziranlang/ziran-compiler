@@ -1,5 +1,9 @@
 /* Java desktop value types. Keep overload selection in the frontend. */
 static const char *awt_type(const char *owner) {
+  const char *filter = image_filter_type(owner);
+  if (filter) {
+    return filter;
+  }
   if (!strncmp(owner, "java.awt.", 9)) {
     owner += 9;
   } else {
@@ -47,6 +51,13 @@ static const char *awt_constructor(Java *j, const char *owner, Lexer look) {
   j->geometry = 1;
   j->awt = 1;
   j->numeric |= 1;
+  if (image_filter_type(owner)) {
+    enable_images(j);
+    write_word(j, format(j, "new %s", type));
+    int tagged = !strcmp(type, "$Lookup") || !strcmp(type, "$Filter");
+    argument_list(j, tagged ? format(j, "'%s'", owner + 15) : NULL);
+    return owner;
+  }
   if (!strcmp(type, "$AColor")) {
     // Preserve the overload even if a floating channel is exactly zero or one.
     expect(j, "(");
@@ -72,7 +83,70 @@ static const char *awt_constructor(Java *j, const char *owner, Lexer look) {
   return owner;
 }
 
+static const char *rendering_hint(Java *j) {
+  Lexer look;
+  const char *field = sdk_member(j, "java.awt.RenderingHints", &look);
+  if (field) {
+    static const struct {
+      const char *group, *prefix, *values;
+    } keys[] = {
+        {"INTERPOLATION", "INTERPOLATION", "NEAREST_NEIGHBOR BILINEAR BICUBIC"},
+        {"RENDERING", "RENDER", "DEFAULT SPEED QUALITY"},
+        {"ANTIALIASING", "ANTIALIAS", "DEFAULT ON OFF"},
+        {"ALPHA_INTERPOLATION", "ALPHA_INTERPOLATION", "DEFAULT SPEED QUALITY"},
+        {"COLOR_RENDERING", "COLOR_RENDER", "DEFAULT SPEED QUALITY"},
+        {"DITHERING", "DITHER", "DEFAULT ENABLE DISABLE"},
+        {"FRACTIONALMETRICS", "FRACTIONALMETRICS", "DEFAULT ON OFF"},
+        {"STROKE_CONTROL", "STROKE", "DEFAULT NORMALIZE PURE"},
+        {"RESOLUTION_VARIANT", "RESOLUTION_VARIANT", "BASE DEFAULT DPI_FIT SIZE_FIT"},
+        {"TEXT_ANTIALIASING", "TEXT_ANTIALIAS",
+         "DEFAULT GASP LCD_HBGR LCD_HRGB LCD_VBGR LCD_VRGB OFF ON"},
+        {"TEXT_LCD_CONTRAST", "TEXT_LCD_CONTRAST", ""}};
+
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+      const char *group = keys[i].group;
+      int key = !strcmp(field, format(j, "KEY_%s", group));
+      if (!key) {
+        const char *value_group = keys[i].prefix;
+        const char *prefix = format(j, "VALUE_%s_", value_group);
+        if (strncmp(field, prefix, strlen(prefix))) {
+          continue;
+        }
+        const char *value = field + strlen(prefix);
+        const char *list = keys[i].values;
+        int match = 0;
+        while (*list) {
+          size_t n = strcspn(list, " ");
+          if (n == strlen(value) && !strncmp(list, value, n)) {
+            match = 1;
+            break;
+          }
+          list += n;
+          if (*list) {
+            list++;
+          }
+        }
+        if (!match) {
+          continue;
+        }
+      }
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      enable_images(j);
+      write_word(
+          j, format(j, "$hint('%s','%s',%s)", group, field, key ? "true" : "false"));
+      return key ? "java.awt.RenderingHints.Key" : "Object";
+    }
+  }
+  return NULL;
+}
+
 static const char *affine_factory(Java *j) {
+  const char *hint = rendering_hint(j);
+  if (hint) {
+    return hint;
+  }
   Lexer look;
   const char *owner = "java.awt.geom.AffineTransform";
   const char *method = sdk_call(j, owner, &look);

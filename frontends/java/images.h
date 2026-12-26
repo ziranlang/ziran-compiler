@@ -1,6 +1,36 @@
 /* Direct RGB models store channel widths and offsets in a packed sample
  * model. Buffered images own a raster or retain a translated child view. */
+static const char *image_filter_type(const char *owner) {
+  if (!strcmp(owner, "java.awt.RenderingHints")) {
+    return "$Hints";
+  }
+  if (!strcmp(owner, "java.awt.RenderingHints.Key")) {
+    return "$HintToken";
+  }
+  if (strncmp(owner, "java.awt.image.", 15)) {
+    return NULL;
+  }
+  const char *s = owner + 15;
+  if (!strcmp(s, "Kernel")) {
+    return "$Kernel";
+  }
+  if (!strcmp(s, "ByteLookupTable") || !strcmp(s, "ShortLookupTable") ||
+      !strcmp(s, "LookupTable")) {
+    return "$Lookup";
+  }
+  if (!strcmp(s, "LookupOp") || !strcmp(s, "ConvolveOp") || !strcmp(s, "RescaleOp") ||
+      !strcmp(s, "AffineTransformOp") || !strcmp(s, "RasterOp") ||
+      !strcmp(s, "BufferedImageOp")) {
+    return "$Filter";
+  }
+  return NULL;
+}
+
 static const char *image_type(const char *owner) {
+  const char *filter = image_filter_type(owner);
+  if (filter) {
+    return filter;
+  }
   if (!strcmp(owner, "java.awt.image.DirectColorModel") ||
       !strcmp(owner, "java.awt.image.ColorModel") ||
       !strcmp(owner, "java.awt.image.PackedColorModel")) {
@@ -137,4 +167,6 @@ static const char image_support[] =
     "r=d===null?this.r.createCompatibleWritableRaster(this.r.w,this.r.h):d;r.setRect("
     "this.r);return r;} "
     "getData():$Raster{return "
-    "this.copyData(null);}setData(r:$Raster){this.r.setRect(r);}} ";
+    "this.copyData(null);}setData(r:$Raster){this.r.setRect(r);}} "
+#include "image_filters.h"
+    ;
