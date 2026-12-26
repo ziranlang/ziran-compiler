@@ -55,8 +55,8 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
-  int inputs, arrays, buffers, sequences, maps, vectors, geometry, calendar, swing,
-      atomics, printing, images, rasters, samples, data_buffers, amounts, events,
+  int trees, inputs, arrays, buffers, sequences, maps, vectors, geometry, calendar,
+      swing, atomics, printing, images, rasters, samples, data_buffers, amounts, events,
       builders, class_objects, redirect, throwables, exception_types, services,
       finalization, in_main, weak_refs;
   JavaModule *module, *modules;
@@ -582,6 +582,7 @@ static const char *collection_type(const char *owner) {
 static int swing_type(const char *owner);
 static int print_set_type(const char *owner);
 
+#include "trees.h"
 #include "streams.h"
 #include "data_buffers.h"
 #include "samples.h"
@@ -611,6 +612,10 @@ static const char *mapped_type(Java *j, const char *base) {
       j->redirect = 1;
     }
     return stream;
+  }
+  if (tree_type(base)) {
+    j->trees = 1;
+    return tree_type(base);
   }
   if (image_type(base)) {
     enable_images(j);
@@ -1206,6 +1211,15 @@ static const char *sdk_constructor(Java *j) {
     enable_samples(j);
     write_word(j, "new $Samples");
     argument_list(j, format(j, "'%s'", owner + 15));
+    return owner;
+  }
+  if (tree_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->trees = 1;
+    write_word(j, format(j, "new %s", tree_type(owner)));
+    arguments(j);
     return owner;
   }
   const char *stream = stream_type(owner);
@@ -2483,7 +2497,8 @@ static void statement_body(Java *j) {
         if ((path.token.kind == TOK_NAME &&
              (swing_type(owner) || print_set_type(owner) ||
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
-              raster_type(owner) || image_type(owner) || stream_type(owner))) ||
+              raster_type(owner) || image_type(owner) || stream_type(owner) ||
+              tree_type(owner))) ||
             (token_is(&path, "<") && collection_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
@@ -3424,6 +3439,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   package_imports(&j);
   emit_descriptors(&j);
+  if (j.trees) {
+    wrap(&j, 0, tree_support, "");
+  }
   if (j.inputs) {
     wrap(&j, 0, input_support, "");
   }
