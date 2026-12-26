@@ -4214,8 +4214,7 @@ static Node *parse_statement_body(Parser *p) {
       parse_semicolon(p);
       return n;
     }
-    if (p->namespace_body && token_is(l, "declare") &&
-        token_is(&export_look, "module")) {
+    if (token_is(l, "declare") && token_is(&export_look, "module")) {
       lex_next(&export_look);
       if (export_look.token.kind == TOK_STRING) {
         source_diagnostic(
@@ -5124,7 +5123,15 @@ static Node *parse_statement_body(Parser *p) {
     return n;
   }
   if (type_look.token.kind == TOK_NAME && !type_look.token.line_break_before &&
+      !token_is(&type_look, "in") && !token_is(&type_look, "instanceof") &&
       (token_take(l, "namespace") || token_take(l, "module"))) {
+    /* Only the first component binds a name. Dotted suffixes can be
+     * keywords, just like the names on a property access. */
+    if (parse_keyword(l)) {
+      source_syntax_diagnostic(l->source, l->token.start,
+                               "TS2819: Namespace name cannot be '%s'.", l->token.text);
+      p->syntax_error = 1;
+    }
     return parse_namespace(p);
   }
   n->kind = N_EXPR;

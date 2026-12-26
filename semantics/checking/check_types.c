@@ -508,7 +508,8 @@ int check_disjoint_weak_type(Type *from, Type *to) {
     }
   } else if (from->kind != ZX_FUNCTION && from->kind != ZX_ARRAY &&
              from->kind != ZX_STRING && from->kind != ZX_BOOLEAN &&
-             from->kind != ZX_NUMBER && from->kind != TYPE_SYMBOL) {
+             from->kind != ZX_NUMBER && from->kind != TYPE_SYMBOL &&
+             from->kind != TYPE_BIGINT) {
     return 0;
   }
   for (Symbol *p = to->properties; p; p = p->next) {
