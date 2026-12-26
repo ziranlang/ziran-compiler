@@ -3060,7 +3060,14 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
             n->source, n->start,
             "TS2749: '%s' refers to a value, but is being used as a type here.", name);
       } else {
-        source_diagnostic(n->source, n->start, "TS2304: unknown type %s", name);
+        const char *suggestion = frontend_suggest_type(scope, name);
+        if (suggestion) {
+          source_diagnostic(n->source, n->start,
+                            "TS2552: Cannot find name '%s'. Did you mean '%s'?", name,
+                            suggestion);
+        } else {
+          source_diagnostic(n->source, n->start, "TS2304: unknown type %s", name);
+        }
       }
       /* An unknown outer type does not hide errors in its type arguments. */
       for (Node *arg = n->items; arg; arg = arg->next) {
