@@ -4089,6 +4089,16 @@ static Node *parse_statement_body(Parser *p) {
       parse_semicolon(p);
       return n;
     }
+    if (!frontend_javascript_source(l->source) && !p->ambient && token_take(l, "=")) {
+      source_diagnostic(l->source, n->start,
+                        "TS1203: Export assignment cannot be used when targeting "
+                        "ECMAScript modules. Consider using 'export default' instead.");
+      n->kind = N_EXPORT;
+      n->flags = F_EXPORT;
+      parse_expression(p, 2);
+      parse_semicolon(p);
+      return n;
+    }
     while (token_is(l, "export")) {
       source_diagnostic(l->source, l->token.start,
                         "TS1030: 'export' modifier already seen.");
