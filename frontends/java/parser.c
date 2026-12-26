@@ -56,7 +56,7 @@ typedef struct {
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
   int arrays, buffers, sequences, maps, vectors, geometry, calendar, swing, atomics,
-      printing, rasters, samples, data_buffers, amounts, events, builders,
+      printing, images, rasters, samples, data_buffers, amounts, events, builders,
       class_objects, redirect, throwables, exception_types, services, finalization,
       in_main, weak_refs;
   JavaModule *module, *modules;
@@ -585,6 +585,7 @@ static int print_set_type(const char *owner);
 #include "data_buffers.h"
 #include "samples.h"
 #include "rasters.h"
+#include "images.h"
 
 static int builder_type(Java *j, const char *name) {
   if (!strncmp(name, "java.lang.", 10)) {
@@ -596,6 +597,10 @@ static int builder_type(Java *j, const char *name) {
 }
 
 static const char *mapped_type(Java *j, const char *base) {
+  if (image_type(base)) {
+    enable_images(j);
+    return image_type(base);
+  }
   if (raster_type(base)) {
     enable_rasters(j);
     return "$Raster";
@@ -1168,6 +1173,17 @@ static const char *sdk_constructor(Java *j) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
   }
+  if ((!strcmp(owner, "java.awt.image.BufferedImage") ||
+       !strcmp(owner, "java.awt.image.DirectColorModel")) &&
+      token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    enable_images(j);
+    write_word(j, format(j, "new %s", image_type(owner)));
+    arguments(j);
+    return owner;
+  }
   if (sample_type(owner) == 2 && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -1225,6 +1241,20 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type && (token_is(&j->l, "java") || token_is(&j->l, "ColorModel"))) {
+    Lexer look;
+    const char *name = sdk_call(j, "java.awt.image.ColorModel", &look);
+    if (name && !strcmp(name, "getRGBdefault")) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      enable_images(j);
+      write_word(j, "$defaultColor");
+      expect(j, "(");
+      expect(j, ")");
+      sdk_type = "java.awt.image.ColorModel";
+    }
+  }
   if (!sdk_type && (token_is(&j->l, "java") || token_is(&j->l, "Raster"))) {
     Lexer look;
     const char *name = sdk_call(j, "java.awt.image.Raster", &look);
@@ -2381,7 +2411,7 @@ static void statement_body(Java *j) {
         if ((path.token.kind == TOK_NAME &&
              (swing_type(owner) || print_set_type(owner) ||
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
-              raster_type(owner))) ||
+              raster_type(owner) || image_type(owner))) ||
             (token_is(&path, "<") && collection_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
@@ -3337,6 +3367,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.swing) {
     wrap(&j, 0, swing_support, "");
+  }
+  if (j.images) {
+    wrap(&j, 0, image_support, "");
   }
   if (j.rasters) {
     wrap(&j, 0, raster_support, "");
