@@ -72,6 +72,7 @@ typedef struct {
   int xml_stax_io;
   int xml_sax;
   int xml_dom;
+  int archives;
   int xml_data;
   int xml_path;
   int swing_text;
@@ -647,6 +648,7 @@ static void enable_management(Java *j);
 #include "xml_sax.h"
 #include "xml_dom.h"
 #include "xml_transform.h"
+#include "archives.h"
 #include "xml_bindings.h"
 static int future_type(const char *name);
 #include "synchronizers.h"
@@ -761,6 +763,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (xml_sax_type(base)) {
     j->xml_sax = j->throwables = 1;
     return xml_sax_type(base);
+  }
+  const char *archive = archive_type(j, base);
+  if (archive) {
+    return archive;
   }
   const char *xml = xml_library_type(j, base);
   if (xml) {
@@ -1580,6 +1586,14 @@ static const char *sdk_constructor(Java *j) {
     arguments(j);
     return owner;
   }
+  if (token_is(&look, "(") && archive_type(NULL, owner)) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    write_word(j, format(j, "new %s", archive_type(j, owner)));
+    arguments(j);
+    return owner;
+  }
   if (xml_sax_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -1844,6 +1858,9 @@ static const char *operand(Java *j) {
   }
   if (!sdk_type) {
     sdk_type = fn_static(j);
+  }
+  if (!sdk_type) {
+    sdk_type = archive_static(j);
   }
   if (!sdk_type) {
     sdk_type = xml_factory_call(j);
@@ -3269,9 +3286,9 @@ static void statement_body(Java *j) {
               image_stream_type(owner) || serial_type(owner) || locale_type(owner) ||
               scan_type(owner) || text_format_type(owner) || net_type(owner) ||
               management_type(owner) || xml_stax_type(owner) || xml_sax_type(owner) ||
-              xml_dom_type(owner) || xml_library_type(NULL, owner) ||
-              tree_type(owner) || bean_type(owner) || row_type(owner) ||
-              sql_error_type(owner))) ||
+              xml_dom_type(owner) || archive_type(NULL, owner) ||
+              xml_library_type(NULL, owner) || tree_type(owner) || bean_type(owner) ||
+              row_type(owner) || sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -4212,6 +4229,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
         &j, format(&j, "export function zx_view() { return %s.zx_view(); }", j.view));
   }
   package_imports(&j);
+  archive_prepare(&j);
   xml_prepare(&j);
   if (j.logging) {
     j.calendar |= 3;
