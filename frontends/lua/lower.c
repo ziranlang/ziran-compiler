@@ -518,7 +518,68 @@ static const LuaNode *last_argument(const LuaNode *n) {
   return last;
 }
 
+static uint32_t scalar_os_entry(Emit *e, int op) {
+  LuaModule *lua = e->module->lua;
+  return TEMP(e, GLOBAL_GET, (uint32_t)lua->families[LUA_FAMILY_OS]->index,
+              (uint32_t)lua->scalar_os[op]->slot);
+}
+
+static void require_scalar_number(Emit *e, LuaNode *operand, uint32_t value,
+                                  int indexing) {
+  uint32_t missing =
+      TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_SAME_VALUE), value, nil(e));
+  uint32_t present = EMIT(e, BRANCH, missing, 0);
+  /* The initializer has no Lua environment frame for lua_where to inspect.
+   * Its source, line and only possible failed operand are known here. */
+  const char *path = e->module->path;
+  const char *file = strrchr(path, '/');
+  file = file ? file + 1 : path;
+  size_t length = strlen(file);
+  while (operand->kind == LUA_PAREN) {
+    operand = operand->a;
+  }
+  char what[224] = "a nil value";
+  if (operand->kind == LUA_LOCAL) {
+    char name[200];
+    snprintf(name, sizeof name, "local '%s'", operand->var->name);
+    snprintf(what, sizeof what, "%s (a nil value)", name);
+  }
+  char message[384];
+  snprintf(message, sizeof message, "%s%s:%u: attempt to %s %s",
+           length >= 60 ? "..." : "", length >= 60 ? file + length - 56 : file, e->line,
+           indexing ? "index" : "perform arithmetic on", what);
+  EMIT(e, THROW, string(e, message, strlen(message)));
+  patch(e, present, 1, here(e));
+}
+
+/* A failed calendar conversion yields nil. Test the result before formatting
+ * so that an empty string or a timestamp of zero keeps its actual type. */
+static uint32_t optional_text(Emit *e, int kind, uint32_t value, int type) {
+  LuaModule *lua = e->module->lua;
+  uint32_t result = fresh(e);
+  uint32_t missing =
+      TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_SAME_VALUE), value, nil(e));
+  uint32_t present = EMIT(e, BRANCH, missing, 0);
+  move(e, result, string(e, "nil", 3));
+  uint32_t done = jump(e);
+  patch(e, present, 1, here(e));
+  if (type) {
+    value = string(e, kind == LUA_OPTIONAL_NUMBER ? "number" : "string", 6);
+  } else if (kind == LUA_OPTIONAL_NUMBER) {
+    uint32_t format = TEMP(e, GLOBAL_GET, (uint32_t)lua->number_format->index,
+                           (uint32_t)lua->number_text->slot);
+    value = TEMP(e, CALL, format, value);
+  }
+  move(e, result, value);
+  patch(e, done, 0, here(e));
+  return result;
+}
+
 static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
+  if (node->scalar_kind == LUA_OPTIONAL_NUMBER ||
+      node->scalar_kind == LUA_OPTIONAL_STRING) {
+    return optional_text(e, node->scalar_kind, value, 0);
+  }
   if (node->scalar_kind == LUA_SCALAR_BOOLEAN) {
     if (node->scalar_known) {
       return node->number ? string(e, "true", 4) : string(e, "false", 5);
@@ -536,6 +597,10 @@ static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
     return string(e, "nil", 3);
   }
   if (node->scalar_kind == LUA_SCALAR_NUMBER) {
+    /* Numeric date fields are signed integers well inside %.14g's plain range. */
+    if (node->kind == LUA_INDEX) {
+      return TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_STRING), value);
+    }
     if (lua_scalar_integer(node)) {
       char text[32];
       int length = snprintf(text, sizeof text, "%.0f", node->number);
@@ -558,8 +623,61 @@ static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
    exact. */
 static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
   if (((LuaModule *)e->module->lua)->scalar_output) {
-    /* The whole private chunk proves this is the unchanged print. Each
-     * argument is a scalar, with no multiple results or observable calls. */
+    if (n->a->kind == LUA_INDEX) {
+      if (n->op == LUA_OS_CLOCK) {
+        /* ZX's C clock already yields whole process microseconds. */
+        uint32_t ticks = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_C_CLOCK));
+        return TEMP(e, ARITH, ZX_LUA_DIV, ticks, number(e, 1000000.0));
+      }
+      if (n->op == LUA_OS_DIFFERENCE && n->scalar_known) {
+        /* Even when subtraction is constant, preserve all argument effects. */
+        for (LuaNode *arg = n->list; arg; arg = arg->next) {
+          expression(e, arg);
+        }
+        return number(e, n->number);
+      }
+      Words args = {0};
+      push(e, &args, scalar_os_entry(e, n->op));
+      if (n->op == LUA_OS_TIME) {
+        uint32_t fields[7];
+        unsigned seen = 0;
+        for (LuaNode *f = n->list->list; f; f = f->next) {
+          fields[f->op] = expression(e, f->b);
+          seen |= 1u << f->op;
+        }
+        for (int i = 0; i < 7; i++) {
+          push(e, &args,
+               (seen & (1u << i)) ? fields[i]
+               : i == 6           ? nil(e)
+                                  : number(e, i == 3 ? 12 : 0));
+        }
+        return temporary(e, ZX_OP_CALL, args.data, args.count);
+      }
+      if (n->op == LUA_OS_DATE && !n->list) {
+        push(e, &args, string(e, "%c", 2));
+      }
+      for (LuaNode *arg = n->list; arg; arg = arg->next) {
+        push(e, &args, expression(e, arg));
+      }
+      if (n->op == LUA_OS_DATE && (!n->list || !n->list->next)) {
+        push(e, &args, nil(e));
+      }
+      if (n->op == LUA_OS_DIFFERENCE && !n->list->next) {
+        push(e, &args, number(e, 0));
+      }
+      return temporary(e, ZX_OP_CALL, args.data, args.count);
+    }
+    if (!strcmp(n->a->text, "type")) {
+      static const char *const types[] = {"", "number", "string", "boolean", "nil"};
+      uint32_t value = expression(e, n->list);
+      if (n->list->scalar_kind == LUA_OPTIONAL_NUMBER ||
+          n->list->scalar_kind == LUA_OPTIONAL_STRING) {
+        return optional_text(e, n->list->scalar_kind, value, 1);
+      }
+      const char *type = types[n->list->scalar_kind];
+      return string(e, type, strlen(type));
+    }
+    /* Every argument of the original print has exactly one result. */
     uint32_t text = n->list ? 0 : string(e, "", 0);
     for (LuaNode *arg = n->list; arg; arg = arg->next) {
       uint32_t part = scalar_text(e, arg, expression(e, arg));
@@ -1184,6 +1302,15 @@ static uint32_t comparison(Emit *e, LuaNode *n, int op) {
 static uint32_t arithmetic(Emit *e, LuaNode *n) {
   uint32_t a = expression(e, n->a), b = expression(e, n->b);
   int left = numeric_expression(e, n->a), right = numeric_expression(e, n->b);
+  if (((LuaModule *)e->module->lua)->scalar_output) {
+    if (n->a->scalar_kind == LUA_OPTIONAL_NUMBER) {
+      require_scalar_number(e, n->a, a, 0);
+    }
+    if (n->b->scalar_kind == LUA_OPTIONAL_NUMBER) {
+      require_scalar_number(e, n->b, b, 0);
+    }
+    return TEMP(e, ARITH, (uint32_t)n->op, a, b);
+  }
   int direct = n->op <= ZX_LUA_DIV;
   if (direct && left && right) {
     return TEMP(e, ARITH, (uint32_t)n->op, a, b);
@@ -1356,6 +1483,15 @@ static uint32_t expression(Emit *e, LuaNode *n) {
   case LUA_GLOBAL:
     return literal_read(e, environment(e), n, nil(e));
   case LUA_INDEX: {
+    if (((LuaModule *)e->module->lua)->scalar_output) {
+      LuaNode *format = n->a->list;
+      uint32_t utc = TEMP(e, BOOLEAN, format->text[0] == '!');
+      uint32_t time = format->next ? expression(e, format->next) : nil(e);
+      uint32_t field =
+          TEMP(e, CALL, scalar_os_entry(e, LUA_OS_FIELD), utc, time, number(e, n->op));
+      require_scalar_number(e, n->a, field, 1);
+      return field;
+    }
     uint32_t object = expression(e, n->a);
     if (n->b->kind == LUA_STRING) {
       return literal_read(e, object, n->b, name_value(e, n->a));

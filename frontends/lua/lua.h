@@ -110,7 +110,24 @@ enum {
 /* Binary operators beyond the shared arithmetic and comparison numbers. */
 enum { LUA_COMPARE_BASE = 10, LUA_OP_CONCAT = 100 };
 
-enum { LUA_SCALAR_NUMBER = 1, LUA_SCALAR_STRING, LUA_SCALAR_BOOLEAN, LUA_SCALAR_NIL };
+enum {
+  LUA_SCALAR_NUMBER = 1,
+  LUA_SCALAR_STRING,
+  LUA_SCALAR_BOOLEAN,
+  LUA_SCALAR_NIL,
+  LUA_OPTIONAL_NUMBER,
+  LUA_OPTIONAL_STRING
+};
+
+enum {
+  LUA_OS_NOW,
+  LUA_OS_DIFFERENCE,
+  LUA_OS_TIME,
+  LUA_OS_DATE,
+  LUA_OS_FIELD,
+  LUA_OS_COUNT,
+  LUA_OS_CLOCK
+};
 
 /* a/b/c/d are kind-specific children; list is an owned child list linked
    through next. Index: a=object, b=key. Call: a=callee, list=arguments.
@@ -302,6 +319,7 @@ typedef struct {
   int closed_environment, needs_string, needs_math, indexes;
   int fixed_globals; /* Private root may narrow literal _G fields. */
   int scalar_output, numeric_locals;
+  Symbol *scalar_os[LUA_OS_COUNT];
   SourceModule *number_format;
   Symbol *number_text;
   int loadable; /* The program can load this file by name while it runs. */

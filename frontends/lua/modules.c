@@ -537,9 +537,53 @@ static int scalar_truth(const LuaNode *node) {
   }
 }
 
+static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers);
+
+/* Only plain fresh records can bypass table construction. Keep field order
+ * for evaluation and remember each field's position in the typed call. */
+static int scalar_time_record(LuaNode *arg, ScalarLocal *locals, int *numbers) {
+  static const char *const keys[] = {"year", "month", "day",  "hour",
+                                     "min",  "sec",   "isdst"};
+  unsigned seen = 0;
+  for (LuaNode *f = arg->list; f; f = f->next) {
+    if (f->kind == LUA_ITEM || f->a->kind != LUA_STRING) {
+      return 0;
+    }
+    unsigned i = 0;
+    while (i < 7 && !text_is(f->a, keys[i])) {
+      i++;
+    }
+    if (i == 7 || (seen & (1u << i)) ||
+        scalar_expression(f->b, locals, numbers) !=
+            (i == 6 ? LUA_SCALAR_BOOLEAN : LUA_SCALAR_NUMBER)) {
+      return 0;
+    }
+    seen |= 1u << i;
+    f->op = (int)i;
+  }
+  return (seen & 7) == 7;
+}
+
+static int scalar_date(LuaNode *call, int table, ScalarLocal *locals, int *numbers) {
+  LuaNode *arg = call->list;
+  if (arg && (arg->kind != LUA_STRING || memchr(arg->text, 0, arg->length) ||
+              scalar_expression(arg, locals, numbers) != LUA_SCALAR_STRING ||
+              (arg->next &&
+               (arg->next->next ||
+                scalar_expression(arg->next, locals, numbers) != LUA_SCALAR_NUMBER)))) {
+    return 0;
+  }
+  if (table != (text_is(arg, "*t") || text_is(arg, "!*t"))) {
+    return 0;
+  }
+  call->op = LUA_OS_DATE;
+  return 1;
+}
+
 /* A root containing only scalar local computations and calls to the original
- * print has no way to expose its environment, change tostring/stdout or run
- * a metamethod. Prove the whole chunk before removing any global machinery.
+ * print, type and scalar OS functions cannot expose its environment,
+ * change tostring/stdout or run a metamethod. Prove the whole chunk before
+ * removing any global machinery.
  * Types are carried in source order, including local reassignments. */
 static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
   if (!node) {
@@ -549,6 +593,59 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
   node->scalar_known = 0;
   node->scalar_length_known = 0;
   switch (node->kind) {
+  case LUA_INDEX: {
+    LuaNode *call = node->a;
+    if (call->kind != LUA_CALL || call->a->kind != LUA_INDEX ||
+        call->a->a->kind != LUA_GLOBAL || strcmp(call->a->a->text, "os") ||
+        call->a->b->kind != LUA_STRING || !text_is(call->a->b, "date") ||
+        node->b->kind != LUA_STRING || !scalar_date(call, 1, locals, numbers)) {
+      break;
+    }
+    static const char *const fields[] = {"year", "month", "day",  "hour", "min",
+                                         "sec",  "wday",  "yday", NULL};
+    for (const char *const *key = fields; *key; key++) {
+      if (text_is(node->b, *key)) {
+        node->op = (int)(key - fields);
+        kind = LUA_SCALAR_NUMBER;
+      }
+    }
+    break;
+  }
+  case LUA_CALL: {
+    LuaNode *fn = node->a, *arg = node->list;
+    if (fn->kind == LUA_GLOBAL && !strcmp(fn->text, "type") && arg && !arg->next &&
+        scalar_expression(arg, locals, numbers)) {
+      kind = LUA_SCALAR_STRING;
+      break;
+    }
+    if (fn->kind != LUA_INDEX || fn->a->kind != LUA_GLOBAL ||
+        strcmp(fn->a->text, "os") || fn->b->kind != LUA_STRING) {
+      break;
+    }
+    if (!arg && (text_is(fn->b, "clock") || text_is(fn->b, "time"))) {
+      node->op = text_is(fn->b, "clock") ? LUA_OS_CLOCK : LUA_OS_NOW;
+      kind = LUA_SCALAR_NUMBER;
+    } else if (text_is(fn->b, "time") && arg && !arg->next && arg->kind == LUA_TABLE &&
+               scalar_time_record(arg, locals, numbers)) {
+      node->op = LUA_OS_TIME;
+      kind = LUA_OPTIONAL_NUMBER;
+    } else if (text_is(fn->b, "date") && scalar_date(node, 0, locals, numbers)) {
+      kind = LUA_OPTIONAL_STRING;
+    } else if (text_is(fn->b, "difftime") && arg &&
+               scalar_expression(arg, locals, numbers) == LUA_SCALAR_NUMBER &&
+               (!arg->next ||
+                (!arg->next->next &&
+                 scalar_expression(arg->next, locals, numbers) == LUA_SCALAR_NUMBER))) {
+      node->op = LUA_OS_DIFFERENCE;
+      kind = LUA_SCALAR_NUMBER;
+      if (lua_scalar_integer(arg) && (!arg->next || lua_scalar_integer(arg->next))) {
+        node->scalar_known = 1;
+        node->number = (double)(int64_t)arg->number -
+                       (arg->next ? (double)(int64_t)arg->next->number : 0.0);
+      }
+    }
+    break;
+  }
   case LUA_NUMBER:
     kind = LUA_SCALAR_NUMBER;
     node->scalar_known = 1;
@@ -627,8 +724,9 @@ static int scalar_expression(LuaNode *node, ScalarLocal *locals, int *numbers) {
         node->scalar_length_known = 1;
         node->scalar_length = node->a->scalar_length + node->b->scalar_length;
       }
-    } else if (node->op <= ZX_LUA_DIV && left == LUA_SCALAR_NUMBER &&
-               right == LUA_SCALAR_NUMBER) {
+    } else if (node->op <= ZX_LUA_DIV &&
+               (left == LUA_SCALAR_NUMBER || left == LUA_OPTIONAL_NUMBER) &&
+               (right == LUA_SCALAR_NUMBER || right == LUA_OPTIONAL_NUMBER)) {
       kind = LUA_SCALAR_NUMBER;
       node->scalar_known = node->a->scalar_known && node->b->scalar_known &&
                            (node->op != ZX_LUA_DIV || node->b->number != 0.0);
@@ -872,7 +970,8 @@ static int scalar_output_body(Frontend *f, LuaNode *node, ScalarLocal **state,
         if (!kind) {
           return 0;
         }
-        *numbers |= kind == LUA_SCALAR_NUMBER && !lua_scalar_integer(arg);
+        *numbers |= kind == LUA_OPTIONAL_NUMBER ||
+                    (kind == LUA_SCALAR_NUMBER && !lua_scalar_integer(arg));
       }
       (*prints)++;
     } else {
@@ -887,7 +986,7 @@ static int scalar_output(Frontend *f, LuaModule *lua, int *numbers) {
   ScalarLocal *locals = NULL;
   int prints = 0;
   return scalar_output_body(f, lua->chunk->body, &locals, numbers, &prints) &&
-         prints != 0;
+         (prints != 0 || names_global(lua, "os"));
 }
 
 /* A closed scalar chunk cannot acquire a metatable or expose a function.
@@ -1198,6 +1297,18 @@ static void select_family(LuaModule *lua, size_t k) {
                              : k == LUA_FAMILY_OS   ? os
                                                     : tables;
   Scope *scope = lua->families[k]->scope;
+  if (k == LUA_FAMILY_OS && lua->scalar_output) {
+    static const char *const entries[LUA_OS_COUNT] = {
+        "timestamp", "difference", "scalarTime", "scalarDate", "dateField"};
+    for (size_t i = 0; i < LUA_OS_COUNT; i++) {
+      lua->scalar_os[i] = frontend_find(scope, entries[i], 0);
+      if (!lua->scalar_os[i]) {
+        source_error(&lua->families[k]->source, 0, "missing Lua OS entry %s",
+                     entries[i]);
+      }
+    }
+    return;
+  }
   lua->family_opens[k] = frontend_find(scope, "prepare", 0);
   lua->family_install[k] = frontend_find(scope, "install", 0);
   if (!lua->family_opens[k] || !lua->family_install[k]) {
@@ -1404,8 +1515,8 @@ static LuaModule *parse_module(Frontend *f, SourceModule *m) {
   lua->closed_environment =
       root && !lua->global_count && closed_body(lua->chunk->body, &lua->needs_string);
   int scalar_numbers = 0;
-  lua->scalar_output =
-      root && !host_environment && scalar_output(f, lua, &scalar_numbers);
+  lua->scalar_output = root && !host_environment && !f->package_entry &&
+                       !lua->dependencies && scalar_output(f, lua, &scalar_numbers);
   lua->numeric_locals =
       root && lua->closed_environment && only_scalar_values(lua->chunk->body);
   if (lua->numeric_locals) {
