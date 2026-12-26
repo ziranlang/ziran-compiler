@@ -55,6 +55,18 @@ static const JavaFn *function_type(const char *type) {
   if (!type) {
     return NULL;
   }
+  static const JavaFn listeners[] = {
+      {"java.awt.event.ActionListener", "actionPerformed", "void", "any", NULL},
+      {"java.awt.event.ItemListener", "itemStateChanged", "void", "any", NULL},
+      {"javax.swing.event.ChangeListener", "stateChanged", "void", "any", NULL},
+      {"java.awt.event.AdjustmentListener", "adjustmentValueChanged", "void", "any",
+       NULL},
+  };
+  for (size_t i = 0; i < sizeof listeners / sizeof *listeners; i++) {
+    if (!strcmp(type, listeners[i].name)) {
+      return &listeners[i];
+    }
+  }
   if (!strncmp(type, "java.util.function.", 19)) {
     type += 19;
   } else if (!strncmp(type, "java.util.Comparator", 20)) {
@@ -110,6 +122,11 @@ static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {
 
 static const char function_support[] =
     "class $JavaFn{ "
+    "actionPerformed(event:any):void{this.call(event);} "
+    "itemStateChanged(event:any):void{this.call(event);} "
+    "stateChanged(event:any):void{this.call(event);} "
+    "adjustmentValueChanged(event:any):void{this.call(event);} "
+
     "call:any;constructor(f:any){this.call=f;} "
     "apply(...a:any[]):any{return a.length===2?this.call(a[0],a[1]):this.call(a[0]);} "
     "applyAsInt(...a:any[]):number{return "
