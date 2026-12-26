@@ -2458,6 +2458,92 @@ static void member_types(Frontend *f, Scope *scope, Node *n) {
   free(parts);
 }
 
+/* Non-constructible DOM interfaces expose a Window value and an instance type. */
+static const char *const web_interfaces[] = {"Attr",
+                                             "CharacterData",
+                                             "DOMStringMap",
+                                             "DOMTokenList",
+                                             "DocumentType",
+                                             "HTMLAnchorElement",
+                                             "HTMLAreaElement",
+                                             "HTMLAudioElement",
+                                             "HTMLBRElement",
+                                             "HTMLBaseElement",
+                                             "HTMLBodyElement",
+                                             "HTMLButtonElement",
+                                             "HTMLCanvasElement",
+                                             "HTMLCollection",
+                                             "HTMLDListElement",
+                                             "HTMLDataElement",
+                                             "HTMLDataListElement",
+                                             "HTMLDetailsElement",
+                                             "HTMLDialogElement",
+                                             "HTMLDirectoryElement",
+                                             "HTMLDivElement",
+                                             "HTMLElement",
+                                             "HTMLEmbedElement",
+                                             "HTMLFieldSetElement",
+                                             "HTMLFontElement",
+                                             "HTMLFormElement",
+                                             "HTMLFrameElement",
+                                             "HTMLFrameSetElement",
+                                             "HTMLHRElement",
+                                             "HTMLHeadElement",
+                                             "HTMLHeadingElement",
+                                             "HTMLHtmlElement",
+                                             "HTMLIFrameElement",
+                                             "HTMLImageElement",
+                                             "HTMLInputElement",
+                                             "HTMLLIElement",
+                                             "HTMLLabelElement",
+                                             "HTMLLegendElement",
+                                             "HTMLLinkElement",
+                                             "HTMLMapElement",
+                                             "HTMLMarqueeElement",
+                                             "HTMLMediaElement",
+                                             "HTMLMenuElement",
+                                             "HTMLMetaElement",
+                                             "HTMLMeterElement",
+                                             "HTMLModElement",
+                                             "HTMLOListElement",
+                                             "HTMLObjectElement",
+                                             "HTMLOptGroupElement",
+                                             "HTMLOptionElement",
+                                             "HTMLOutputElement",
+                                             "HTMLParagraphElement",
+                                             "HTMLParamElement",
+                                             "HTMLPictureElement",
+                                             "HTMLPreElement",
+                                             "HTMLProgressElement",
+                                             "HTMLQuoteElement",
+                                             "HTMLSelectElement",
+                                             "HTMLSlotElement",
+                                             "HTMLSourceElement",
+                                             "HTMLSpanElement",
+                                             "HTMLStyleElement",
+                                             "HTMLTableCaptionElement",
+                                             "HTMLTableCellElement",
+                                             "HTMLTableColElement",
+                                             "HTMLTableElement",
+                                             "HTMLTableRowElement",
+                                             "HTMLTableSectionElement",
+                                             "HTMLTemplateElement",
+                                             "HTMLTextAreaElement",
+                                             "HTMLTimeElement",
+                                             "HTMLTitleElement",
+                                             "HTMLTrackElement",
+                                             "HTMLUListElement",
+                                             "HTMLUnknownElement",
+                                             "HTMLVideoElement",
+                                             "MathMLElement",
+                                             "NamedNodeMap",
+                                             "NodeFilter",
+                                             "NodeIterator",
+                                             "ProcessingInstruction",
+                                             "SVGElement",
+                                             "ShadowRoot",
+                                             "TreeWalker"};
+
 Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   if (!n) {
     return frontend_primitive(f, TYPE_UNKNOWN);
@@ -2686,19 +2772,16 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         return n->type = web_node_list(
                    f, generic && n->items ? frontend_type(f, scope, n->items) : node);
       }
-      static const char *const nodes[] = {"TreeWalker",          "NodeIterator",
-                                          "NodeFilter",          "HTMLSpanElement",
-                                          "HTMLAnchorElement",   "HTMLImageElement",
-                                          "HTMLOptionElement",   "HTMLParagraphElement",
-                                          "HTMLElement",         "HTMLDivElement",
-                                          "HTMLFormElement",     "HTMLButtonElement",
-                                          "HTMLDetailsElement",  "HTMLCanvasElement",
-                                          "HTMLInputElement",    "HTMLSelectElement",
-                                          "HTMLTextAreaElement", "ShadowRoot",
-                                          "DocumentFragment",    "WebSocket",
-                                          "URLSearchParams"};
-      for (size_t i = 0; i < sizeof nodes / sizeof *nodes; i++) {
-        if (!f->exclude_dom && !strcmp(name, nodes[i])) {
+      if (!f->exclude_dom &&
+          (!strcmp(name, "Text") || !strcmp(name, "Comment") ||
+           !strcmp(name, "DocumentFragment") || !strcmp(name, "WebSocket") ||
+           !strcmp(name, "URLSearchParams"))) {
+        t = frontend_primitive(f, TYPE_ANY);
+        t->name = "WebIDL";
+        return n->type = t;
+      }
+      for (size_t i = 0; i < sizeof web_interfaces / sizeof *web_interfaces; i++) {
+        if (!f->exclude_dom && !strcmp(name, web_interfaces[i])) {
           t = frontend_primitive(f, TYPE_ANY);
           t->name = "WebIDL";
           return n->type = t;
@@ -5050,21 +5133,7 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                         "scrollX",
                                         "scrollY",
                                         "Node",
-                                        "NodeFilter",
                                         "NodeList",
-                                        "TreeWalker",
-                                        "NodeIterator",
-                                        "HTMLDivElement",
-                                        "HTMLSpanElement",
-                                        "HTMLFormElement",
-                                        "HTMLInputElement",
-                                        "HTMLSelectElement",
-                                        "HTMLTextAreaElement",
-                                        "HTMLCanvasElement",
-                                        "HTMLAnchorElement",
-                                        "HTMLImageElement",
-                                        "HTMLOptionElement",
-                                        "HTMLParagraphElement",
                                         "Element",
                                         "AbortSignal",
                                         "innerWidth",
@@ -5095,9 +5164,6 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                         "requestAnimationFrame",
                                         "cancelAnimationFrame",
                                         "customElements",
-                                        "HTMLElement",
-                                        "HTMLButtonElement",
-                                        "HTMLDetailsElement",
                                         "navigator",
                                         "createImageBitmap"};
   static const char *const constructors[] = {"Option",
@@ -5110,6 +5176,9 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "BroadcastChannel",
                                              "Response",
                                              "Headers",
+                                             "Text",
+                                             "Comment",
+                                             "DocumentFragment",
                                              "URL",
                                              "MessageChannel",
                                              "EventSource",
@@ -5151,10 +5220,14 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "TextEncoder",
                                              "TextDecoder"};
   static Source source = {"ziran", "", 0, NULL};
-  for (int ctor = 0; ctor <= 1; ctor++) {
-    const char *const *names = ctor ? constructors : globals;
-    size_t count = ctor ? sizeof constructors / sizeof *constructors
-                        : sizeof globals / sizeof *globals;
+  for (int group = 0; group < 3; group++) {
+    int ctor = group == 1;
+    const char *const *names = group == 2 ? web_interfaces
+                               : ctor     ? constructors
+                                          : globals;
+    size_t count = group == 2 ? sizeof web_interfaces / sizeof *web_interfaces
+                   : ctor     ? sizeof constructors / sizeof *constructors
+                              : sizeof globals / sizeof *globals;
     for (size_t i = 0; i < count; i++) {
       /* These ECMAScript bindings share the Window implementation but are
        * available independently of the host DOM declarations. */
@@ -5196,7 +5269,23 @@ static Type *document_type(Frontend *f) {
   property(f, document, "elementFromPoint", node, 0);
   property(f, document, "cookie", frontend_primitive(f, ZX_STRING), 0);
   property(f, document, "implementation", node, 0);
-  property(f, document, "getElementsByTagName", node, 0);
+  const char *collections[] = {"getElementsByTagName",
+                               "getElementsByTagNameNS",
+                               "getElementsByClassName",
+                               "getElementsByName",
+                               "forms",
+                               "images",
+                               "links",
+                               "scripts",
+                               "embeds",
+                               "doctype",
+                               "ownerDocument",
+                               "textContent",
+                               "importNode",
+                               "adoptNode"};
+  for (size_t i = 0; i < sizeof collections / sizeof *collections; i++) {
+    property(f, document, collections[i], node, 0);
+  }
   property(f, document, "createTreeWalker", node, 0);
   property(f, document, "createNodeIterator", node, 0);
   property(f, document, "evaluate", node, 0);
@@ -5221,8 +5310,9 @@ static Type *document_type(Frontend *f) {
   write->result = frontend_primitive(f, ZX_VOID);
   property(f, document, "write", write, 0);
   property(f, document, "writeln", write, 0);
-  const char *methods[] = {"createElement", "createTextNode", "querySelector",
-                           "createEvent",   "getElementById", "querySelectorAll"};
+  const char *methods[] = {"createElement", "createTextNode",  "querySelector",
+                           "createEvent",   "getElementById",  "querySelectorAll",
+                           "createComment", "createAttribute", "createCDATASection"};
   for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
     Type *fn = frontend_primitive(f, ZX_FUNCTION);
     fn->required = 1;
@@ -5235,6 +5325,23 @@ static Type *document_type(Frontend *f) {
     fn->result =
         !strcmp(methods[i], "querySelectorAll") ? web_node_list(f, node) : node;
     property(f, document, methods[i], fn, 0);
+  }
+  const char *qualified[] = {"createElementNS", "createAttributeNS",
+                             "createProcessingInstruction"};
+  for (size_t i = 0; i < sizeof qualified / sizeof *qualified; i++) {
+    Type *fn = frontend_primitive(f, ZX_FUNCTION);
+    fn->required = 2;
+    fn->arity = i == 0 ? 3 : 2;
+    fn->parameters = source_alloc(&f->arena, fn->arity * sizeof *fn->parameters);
+    Type *text = frontend_primitive(f, ZX_STRING);
+    fn->parameters[0] =
+        i == 2 ? text : frontend_union(f, text, frontend_primitive(f, ZX_NULL));
+    fn->parameters[1] = text;
+    if (fn->arity == 3) {
+      fn->parameters[2] = node;
+    }
+    fn->result = node;
+    property(f, document, qualified[i], fn, 0);
   }
   return document;
 }
