@@ -576,6 +576,14 @@ static uint32_t optional_text(Emit *e, int kind, uint32_t value, int type) {
   return result;
 }
 
+static size_t integer_text(char *out, size_t capacity, double value) {
+  int length = snprintf(out, capacity, "%.0f", value);
+  if (length < 0 || (size_t)length >= capacity) {
+    zx_error("invalid constant integer text");
+  }
+  return (size_t)length;
+}
+
 static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
   if (node->scalar_kind == LUA_OPTIONAL_NUMBER ||
       node->scalar_kind == LUA_OPTIONAL_STRING) {
@@ -604,11 +612,8 @@ static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
     }
     if (lua_scalar_integer(node)) {
       char text[32];
-      int length = snprintf(text, sizeof text, "%.0f", node->number);
-      if (length < 0 || (size_t)length >= sizeof text) {
-        zx_error("invalid constant integer text");
-      }
-      return string(e, text, (size_t)length);
+      size_t length = integer_text(text, sizeof text, node->number);
+      return string(e, text, length);
     }
     LuaModule *lua = e->module->lua;
     uint32_t format = TEMP(e, GLOBAL_GET, (uint32_t)lua->number_format->index,
@@ -634,6 +639,79 @@ static int constant_utc(LuaNode *format, OsCivil *civil, int field) {
   return 1;
 }
 
+/* Preserve timestamp evaluation even when all rendered bytes are known. */
+static size_t constant_date_text(Emit *e, LuaNode *n, char *out) {
+  OsCivil civil;
+  if (n->kind != LUA_CALL || n->op != LUA_OS_COMPONENT_DATE ||
+      n->list->length > OS_COMPONENT_LIMIT || !constant_utc(n->list, &civil, -1)) {
+    return SIZE_MAX;
+  }
+  size_t length =
+      os_render_components(out, n->list->text + 1, n->list->length - 1, &civil);
+  if (length != SIZE_MAX) {
+    expression(e, n->list->next);
+  }
+  return length;
+}
+
+/* A private scalar print cannot invoke tostring hooks. Batch adjacent known
+ * bytes, including separators, while evaluating arguments in source order. */
+static uint32_t scalar_print(Emit *e, LuaNode *args) {
+  uint32_t text = UINT32_MAX;
+  size_t used = 0, capacity = 0;
+  char *pending = NULL;
+  for (LuaNode *arg = args; arg; arg = arg->next) {
+    char buffer[OS_COMPONENT_BYTES];
+    const char *bytes = buffer;
+    size_t length = constant_date_text(e, arg, buffer);
+    if (arg->kind == LUA_STRING) {
+      bytes = arg->text;
+      length = arg->length;
+    } else if (lua_scalar_integer(arg)) {
+      expression(e, arg);
+      length = integer_text(buffer, sizeof buffer, arg->number);
+    } else if (arg->kind == LUA_INDEX) {
+      OsCivil civil;
+      if (constant_utc(arg->a->list, &civil, arg->op)) {
+        expression(e, arg->a->list->next);
+        length = integer_text(buffer, sizeof buffer, os_civil_field(&civil, arg->op));
+      }
+    }
+    size_t count = length == SIZE_MAX ? 0 : length;
+    if (count >= SIZE_MAX - used) {
+      zx_error("Lua print text too long");
+    }
+    size_t need = used + count + 1;
+    if (need > capacity) {
+      capacity = need > SIZE_MAX / 2 ? need : need * 2;
+      pending = scratch_array(e, pending, used, capacity, 1);
+    }
+    if (arg != args) {
+      pending[used++] = '\t';
+    }
+    if (count) {
+      memcpy(pending + used, bytes, count);
+      used += count;
+    }
+    if (length == SIZE_MAX || !arg->next) {
+      if (used) {
+        uint32_t part = string(e, pending, used);
+        text = text == UINT32_MAX ? part : TEMP(e, ARITH, BINARY_ADD, text, part);
+        used = 0;
+      }
+      if (length == SIZE_MAX) {
+        uint32_t part = scalar_text(e, arg, expression(e, arg));
+        text = text == UINT32_MAX ? part : TEMP(e, ARITH, BINARY_ADD, text, part);
+      }
+    }
+  }
+  if (text == UINT32_MAX) {
+    text = string(e, "", 0);
+  }
+  TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_PRINT), text);
+  return nil(e);
+}
+
 /* Lowers a call as a ziran/lua module entry call. The plain entries hand
    back the call's first result and the keep entries its whole pack; the
    module expands a trailing pack argument, so multi-value adjustments stay
@@ -646,17 +724,11 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
         uint32_t ticks = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_C_CLOCK));
         return TEMP(e, ARITH, ZX_LUA_DIV, ticks, number(e, 1000000.0));
       }
-      if (n->op == LUA_OS_COMPONENT_DATE && n->list->length <= OS_COMPONENT_LIMIT) {
-        OsCivil civil;
-        if (constant_utc(n->list, &civil, -1)) {
-          char out[OS_COMPONENT_BYTES];
-          size_t length =
-              os_render_components(out, n->list->text + 1, n->list->length - 1, &civil);
-          if (length != SIZE_MAX) {
-            /* Preserve evaluation, including any errors in the timestamp. */
-            expression(e, n->list->next);
-            return string(e, out, length);
-          }
+      if (n->op == LUA_OS_COMPONENT_DATE) {
+        char out[OS_COMPONENT_BYTES];
+        size_t length = constant_date_text(e, n, out);
+        if (length != SIZE_MAX) {
+          return string(e, out, length);
         }
       }
       if (n->op == LUA_OS_DIFFERENCE && n->scalar_known) {
@@ -722,19 +794,7 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
       const char *type = types[n->list->scalar_kind];
       return string(e, type, strlen(type));
     }
-    /* Every argument of the original print has exactly one result. */
-    uint32_t text = n->list ? 0 : string(e, "", 0);
-    for (LuaNode *arg = n->list; arg; arg = arg->next) {
-      uint32_t part = scalar_text(e, arg, expression(e, arg));
-      if (arg != n->list) {
-        text = TEMP(e, ARITH, BINARY_ADD, text, string(e, "\t", 1));
-        text = TEMP(e, ARITH, BINARY_ADD, text, part);
-      } else {
-        text = part;
-      }
-    }
-    TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_PRINT), text);
-    return nil(e);
+    return scalar_print(e, n->list);
   }
   int keep = flags & ZX_LUA_KEEP;
   uint32_t callee = 0, object = 0;

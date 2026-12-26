@@ -120,6 +120,13 @@ static void words_free(CWords *w) {
  * the unit's static area of linear memory with C alignment. */
 typedef struct CStatic CStatic;
 
+typedef struct CTableLiteral CTableLiteral;
+
+struct CTableLiteral {
+  CStatic *literal;
+  CTableLiteral *next;
+};
+
 struct CStatic {
   CVar *var; /* NULL for string literals */
   CExpr *init;
@@ -127,10 +134,10 @@ struct CStatic {
   const char *text;
   size_t length;
   size_t unit;
-  int used;            /* a string literal whose address some code takes */
-  int static_data;     /* an initializer can read the literal before any body */
-  uint32_t first, end; /* removable table initialization */
-  CWords users;        /* lowered functions that take this literal's address */
+  int used;                /* a string literal whose address some code takes */
+  CTableLiteral *literals; /* strings addressed by a removable const table */
+  uint32_t first, end;     /* removable table initialization */
+  CWords users;            /* lowered functions that take this literal's address */
   CStatic *next;
 };
 
@@ -195,6 +202,7 @@ struct Emit {
   uint32_t static_reg, frame_reg, sret_reg;
   size_t frame_bytes;
   int static_used;
+  CStatic *initializing_table;
   uint32_t bind_slot; /* one renewable scratch cell, stored as slot + 1 */
 };
 
@@ -536,7 +544,6 @@ static void prescan_expr(CModule *m, CExpr *e) {
   case CX_STRING: {
     CStatic *literal = static_intern_string(m, e);
     literal->used |= m->in_static_data;
-    literal->static_data |= m->in_static_data;
     return;
   }
   case CX_INT:
@@ -3482,7 +3489,13 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
   case CX_STRING: {
     CStatic *s = static_intern_string(e->m, x);
     s->used = 1;
-    static_user(s, e->index);
+    if (e->initializing_table) {
+      CTableLiteral *use = source_alloc(&e->frontend->arena, sizeof *use);
+      *use = (CTableLiteral){s, e->initializing_table->literals};
+      e->initializing_table->literals = use;
+    } else {
+      static_user(s, e->index);
+    }
     *out = linear_offset(e, linear_unit_base(e, NULL), s->offset);
     return 1;
   }
@@ -4167,13 +4180,10 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
       uint32_t data = byte_string(&e, s->text, s->length, s->unit);
       linear_memory(&e, ZX_MEMORY_DATA, at, data, at);
       clear_above(&e, e.reserved);
-      /* Layout and addresses stay stable. Only the bytes belonging solely to
-       * functions dropped by the final linker can disappear. Static object
-       * initializers still receive all literals before they run. */
-      if (!s->static_data) {
-        s->first = first;
-        s->end = here(&e);
-      }
+      /* Keep layout and addresses stable even when the final linker can
+       * discard the byte copy along with all consumers of the literal. */
+      s->first = first;
+      s->end = here(&e);
     }
   }
 
@@ -4210,14 +4220,28 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
       }
       uint32_t first = here(&e);
       uint32_t at = linear_offset(&e, e.static_reg, s->offset);
+      int removable = !deferred && s->var->storage == 1 &&
+                      s->var->type->kind == C_ARRAY &&
+                      (s->var->type->base->qualifiers & C_QUAL_CONST);
+      e.initializing_table = removable ? s : NULL;
       if (!linear_table(&e, at, s->var->type, s->init)) {
         linear_init(&e, at, s->var->type, s->init);
       }
       clear_above(&e, e.reserved);
-      if (!deferred && s->var->storage == 1 && s->var->type->kind == C_ARRAY &&
-          (s->var->type->base->qualifiers & C_QUAL_CONST)) {
+      e.initializing_table = NULL;
+      if (removable) {
         s->first = first;
         s->end = here(&e);
+      }
+    }
+  }
+  /* A pointer table and the strings it references are needed by the same
+   * functions. Wait for later initializers that can also take its address.
+   * Other static uses record the module initializer itself as a user. */
+  for (CStatic *s = m->statics; s; s = s->next) {
+    for (CTableLiteral *use = s->literals; use; use = use->next) {
+      for (size_t i = 0; i < s->users.count; i++) {
+        static_user(use->literal, s->users.data[i]);
       }
     }
   }
