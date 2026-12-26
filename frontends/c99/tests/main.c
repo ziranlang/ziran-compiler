@@ -1,4 +1,5 @@
 /* C99 frontend package fixture: preprocessing, records, pointers and control flow. */
+#include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -44,5 +45,24 @@ int main(void) {
   unsigned char wrapped = (unsigned char)260;
   printf("c99-frontend %s %d %u %s %zu\n", name, total(points, COUNT), wrapped,
          kind(total(points, COUNT)), strlen(name));
-  return 0;
+  /* An earlier call can unwind before any of these locals are in scope. */
+  jmp_buf env;
+  volatile int stage = 0;
+  const int expected = points[3].y;
+  switch (setjmp(env)) {
+  case 0:
+    stage = expected;
+    longjmp(env, 0);
+    break;
+  case 1:
+    if (stage != 7 || expected != 7) {
+      return 1;
+    }
+    stage++;
+    longjmp(env, 17);
+    break;
+  case 17:
+    return stage != 8 || expected != 7 || points[3].y != 7;
+  }
+  return 2;
 }

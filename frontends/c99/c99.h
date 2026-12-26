@@ -268,7 +268,7 @@ struct CVar {
   uint64_t name_hash; /* parser's scope index; declaration order stays in next */
   int storage;        /* 0 automatic, 1 static, 2 extern, 3 typedef, 4 enum constant */
   long long enum_value;
-  int slot; /* byte offset in the module's static block */
+  int slot; /* byte offset in static storage or a resumable automatic frame */
   int is_global;
   int defined;
   int tentative;
@@ -323,6 +323,7 @@ struct CFn {
   int reached; /* a root or a body that can run references this function */
   uint32_t bound_entry;
   int needs_closure;   /* exported, used as a value or called by a runtime hook */
+  int saves_context;   /* calls setjmp in this activation */
   int reads_arguments; /* calls zxv_arguments: no fixed arity in the image */
   int only_reads;      /* READS_: see only_reads.h */
   CFn *next;

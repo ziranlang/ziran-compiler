@@ -656,7 +656,7 @@ static uint32_t branch_select(Emit *e, uint32_t condition) {
  * other scalars live in a register. */
 static int variable_memory(CVar *var) {
   return var->type->kind == C_RECORD || var->type->kind == C_ARRAY ||
-         var->address_taken;
+         var->address_taken || (!var->storage && var->slot >= 0);
 }
 
 /* C files of a program share library state such as errno, and all follow
@@ -2328,7 +2328,7 @@ static uint32_t linear_zero(Emit *e, CType *t) {
 }
 
 /* Automatic objects in memory live in the function's shadow stack frame. */
-static uint32_t linear_frame(Emit *e, CType *type) {
+static size_t linear_frame_offset(Emit *e, CType *type) {
   if (!e->frame_reg) {
     linear_unsupported(e, NULL, "an object with automatic storage here");
   }
@@ -2338,7 +2338,11 @@ static uint32_t linear_frame(Emit *e, CType *type) {
   }
   size_t offset = (e->frame_bytes + align - 1) / align * align;
   e->frame_bytes = offset + (bytes ? bytes : 1);
-  return linear_offset(e, e->frame_reg, offset);
+  return offset;
+}
+
+static uint32_t linear_frame(Emit *e, CType *type) {
+  return linear_offset(e, e->frame_reg, linear_frame_offset(e, type));
 }
 
 /* Another unit's static area exists once its initializer has run. */
@@ -2657,6 +2661,9 @@ static uint32_t linear_slot(CVar *var) {
 
 static uint32_t linear_variable(Emit *e, CVar *var) {
   if (var->storage == 0) {
+    if (var->slot >= 0) {
+      return linear_offset(e, e->frame_reg, (size_t)var->slot);
+    }
     return var->reg;
   }
   if (var->storage == 1 || var->storage == 2) {
@@ -3785,6 +3792,17 @@ static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init) {
 }
 
 static void linear_declare(Emit *e, CVar *var) {
+  /* The unwind dispatcher joins calls before and after a declaration. Only
+   * the frame base dominates every such edge. Keep locals in that frame and
+   * derive their addresses at use, including after a longjmp. */
+  if (e->fn->saves_context) {
+    size_t offset = linear_frame_offset(e, var->type);
+    if (offset > INT_MAX) {
+      c99_error(e->m->c, var->line, var->file,
+                "automatic frame exceeds the portable address range");
+    }
+    var->slot = (int)offset;
+  }
   var->reg = fresh(e);
   if (!variable_memory(var)) {
     move(e, var->reg,
@@ -3802,7 +3820,8 @@ static void linear_declare(Emit *e, CVar *var) {
   if (linear_aggregate(var->type) && !var->type->count && var->type->kind == C_ARRAY) {
     linear_unsupported(e, var->init, "a variable-length array");
   }
-  move(e, var->reg, linear_frame(e, var->type));
+  move(e, var->reg,
+       var->slot >= 0 ? linear_variable(e, var) : linear_frame(e, var->type));
   if (!var->init) {
     return;
   }
@@ -3812,6 +3831,10 @@ static void linear_declare(Emit *e, CVar *var) {
     linear_memory(e, ZX_MEMORY_FILL, var->reg, zero, size);
   }
   linear_init(e, var->reg, var->type, var->init);
+  if (var->bound_context && !var->reassigned) {
+    var->context_slot = output(e)->locals++;
+    EMIT(e, LOCAL_NEW, var->context_slot, linear_load(e, var->reg, var->type));
+  }
 }
 
 static void linear_return(Emit *e, CExpr *expr) {
