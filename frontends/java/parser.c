@@ -533,10 +533,64 @@ static void path(Java *j, int imported) {
 
 static int integral(const char *name);
 
+/* A declared interface keeps its Java type during parsing. The generated
+ * annotation describes the String-specialized storage of the implementation. */
+static const char *collection_type(const char *owner) {
+  static const struct {
+    const char *name, *storage;
+  } types[] = {{"java.util.Collection", "$Sequence"},
+               {"java.util.List", "$Sequence"},
+               {"java.util.AbstractList", "$Sequence"},
+               {"java.util.AbstractSequentialList", "$Sequence"},
+               {"java.util.AbstractCollection", "$Sequence"},
+               {"java.util.SequencedCollection", "$Sequence"},
+               {"java.util.Queue", "$Sequence"},
+               {"java.util.Deque", "$Sequence"},
+               {"java.util.AbstractQueue", "$Sequence"},
+               {"java.util.concurrent.BlockingQueue", "$Sequence"},
+               {"java.util.concurrent.BlockingDeque", "$Sequence"},
+               {"java.util.concurrent.TransferQueue", "$Sequence"},
+               {"java.util.AbstractMap", "$StringMap"},
+               {"java.util.Map", "$StringMap"},
+               {"java.util.SortedMap", "$StringMap"},
+               {"java.util.NavigableMap", "$StringMap"},
+               {"java.util.SequencedMap", "$StringMap"},
+               {"java.util.concurrent.ConcurrentMap", "$StringMap"},
+               {"java.util.concurrent.ConcurrentNavigableMap", "$StringMap"},
+               {"java.util.Set", "$StringSet"},
+               {"java.util.AbstractSet", "$StringSet"},
+               {"java.util.SortedSet", "$StringSet"},
+               {"java.util.NavigableSet", "$StringSet"},
+               {"java.util.SequencedSet", "$StringSet"},
+               {NULL, NULL}};
+
+  if (strncmp(owner, "java.util.", 10)) {
+    return NULL;
+  }
+  const size_t n = strcspn(owner, "<");
+  for (int i = 0; types[i].name; i++) {
+    if (strlen(types[i].name) == n && !strncmp(owner, types[i].name, n)) {
+      const char *args =
+          !strcmp(types[i].storage, "$StringMap") ? "<string,string>" : "<string>";
+      return !owner[n] || !strcmp(owner + n, args) ? types[i].storage : NULL;
+    }
+  }
+  return NULL;
+}
+
 static int swing_type(const char *owner);
 static int print_set_type(const char *owner);
 
 static const char *mapped_type(Java *j, const char *base) {
+  const char *storage = collection_type(base);
+  if (storage && strchr(base, '<')) {
+    if (!strcmp(storage, "$Sequence")) {
+      j->sequences = 1;
+    } else {
+      j->maps = 1;
+    }
+    return storage;
+  }
   if (print_set_type(base)) {
     j->printing = 1;
     return "$PrintSet";
@@ -2189,8 +2243,9 @@ static void statement_body(Java *j) {
         owner = format(j, "%s.%s", owner, path.token.text);
         size_t at = path.token.start;
         lex_next(&path);
-        if (path.token.kind == TOK_NAME &&
-            (swing_type(owner) || print_set_type(owner))) {
+        if ((path.token.kind == TOK_NAME &&
+             (swing_type(owner) || print_set_type(owner))) ||
+            (token_is(&path, "<") && collection_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
           }
