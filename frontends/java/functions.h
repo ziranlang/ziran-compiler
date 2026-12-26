@@ -117,6 +117,10 @@ static const JavaFn *function_type(const char *type) {
     return NULL;
   }
   static const JavaFn listeners[] = {
+      {"javax.management.NotificationListener", "handleNotification", "void", "any",
+       "any"},
+      {"javax.management.NotificationFilter", "isNotificationEnabled", "boolean", "any",
+       NULL},
       {"org.w3c.dom.events.EventListener", "handleEvent", "void", "any", NULL},
       {"org.w3c.dom.traversal.NodeFilter", "acceptNode", "short", "any", NULL},
       {"javax.swing.event.TableModelListener", "tableChanged", "void", "any", NULL},
@@ -212,6 +216,8 @@ static const char function_support[] =
     "handleEvent(e:any):void{this.call(e);}acceptNode(n:any):number{return "
     "this.call(n);} "
     "vetoableChange(e:any){this.call(e);}exceptionThrown(e:any){this.call(e);}"
+    "handleNotification(e:any,h:any):void{this.call(e,h);}"
+    "isNotificationEnabled(e:any):boolean{return this.call(e);}"
     "serviceRevoked(e:any){this.call(e);}"
     "propertyChange(e:any){this.call(e);}hierarchyChanged(e:any){this.call(e);}"
     "mouseWheelMoved(e:any){this.call(e);} "
