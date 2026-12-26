@@ -162,7 +162,21 @@ static void collect_function_member(Check *c, Node *owner, Node *target, Node *v
   Symbol *symbol =
       owner && owner->kind == N_NAME ? frontend_resolve(owner->symbol) : NULL;
   Node *decl = symbol ? symbol->declaration : NULL;
-  Node *fn = decl && decl->kind == N_BIND && !decl->annotation ? decl->b : decl;
+  Node *fn =
+      decl && decl->kind == N_BIND && (!decl->annotation || (decl->flags & F_CONST))
+          ? decl->b
+          : decl;
+  if (decl && decl->kind == N_BIND && decl->annotation) {
+    /* A nested function does not declare properties on an enclosing const. */
+    Scope *scope = target->scope;
+    while (scope && scope != symbol->scope &&
+           (!scope->owner || scope->owner->kind != N_FUNCTION)) {
+      scope = scope->parent;
+    }
+    if (scope != symbol->scope) {
+      return;
+    }
+  }
   if (!fn || fn->kind != N_FUNCTION || (fn->flags & (F_CLASS | F_AMBIENT)) ||
       decl->source != target->source) {
     return;

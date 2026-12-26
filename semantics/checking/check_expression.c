@@ -4821,6 +4821,19 @@ static int readonly_field(Frontend *f, Node *access, Type *object) {
         !strcmp(access->a->text, "this")) {
       return 0;
     }
+    /* Private fields on shared prototypes are stored in a typed box.
+     * Check the original receiver and its declaring constructor. */
+    Node *read = private_access(access);
+    if (read && read->kind == N_CALL && read->items && read->items->kind == N_NAME &&
+        !strcmp(read->items->text, "this")) {
+      Scope *scope = access->scope;
+      while (scope && scope->owner && scope->owner->kind != N_FUNCTION) {
+        scope = scope->parent;
+      }
+      if (scope && check_same_class(enclosing_class(scope), read->declaring_class)) {
+        return 0;
+      }
+    }
     /* Only the declaring constructor can initialize its own instance
      * fields. Inherited members retain their original declarations. */
     Node *shape = object->syntax;
@@ -5342,8 +5355,21 @@ static Symbol *function_member(Check *c, Type *object, const char *name) {
       break;
     }
     if (!field) {
-      Type *value = frontend_infer(c->frontend, m->target->scope, m->value);
-      type = check_union(c->frontend, type, frontend_widen(c->frontend, value));
+      Symbol *owner = frontend_resolve(m->target->a->symbol);
+      Node *decl = owner->declaration;
+      Type *value;
+      if (decl->kind == N_BIND && decl->annotation &&
+          (m->value->kind == N_STRING || m->value->kind == N_NUMBER ||
+           m->value->kind == N_BOOL)) {
+        value = frontend_literal(c->frontend, m->value,
+                                 m->value->kind == N_STRING   ? ZX_STRING
+                                 : m->value->kind == N_NUMBER ? ZX_NUMBER
+                                                              : ZX_BOOLEAN);
+      } else {
+        value = frontend_widen(c->frontend,
+                               frontend_infer(c->frontend, m->target->scope, m->value));
+      }
+      type = check_union(c->frontend, type, value);
       declaration = m->target;
     }
   }
@@ -7341,6 +7367,15 @@ void check_binding(Check *c, Node *n) {
       (n->flags & F_CONST) && n->b && n->b->kind == N_CALL &&
       frontend_builtin(n->b->a) == ZX_BUILTIN_SYMBOL) {
     value = n->b->type = declared;
+  }
+  if (declared && declared->kind == ZX_FUNCTION && declared->properties &&
+      (n->flags & F_CONST) && n->b && n->b->kind == N_FUNCTION && value &&
+      value->kind == ZX_FUNCTION && value != declared) {
+    /* Assignments to properties of a const function participate in checking
+     * its initializer. Subsequent writes still use the annotated type. */
+    for (Symbol *field = declared->properties; field; field = field->next) {
+      function_member(c, value, field->name);
+    }
   }
   if (n->b) {
     /* Contextual object members report mismatches at their own keys. */
