@@ -2169,6 +2169,8 @@ static const char *operand(Java *j) {
           if (!strcmp(printed, "double") || !strcmp(printed, "float")) {
             j->builders = 1;
             wrap(j, start, "$builderDecimal(", ")");
+          } else if (j->vectors) {
+            wrap(j, start, "$vectorPrint(", ")");
           }
         }
         expect(j, ")");

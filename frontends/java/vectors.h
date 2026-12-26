@@ -66,6 +66,8 @@ static const char *vector_call(Java *j) {
 }
 
 static const char vector_support[] =
+    "function $vectorPrint(x:any):any{return x instanceof $Species||x instanceof "
+    "$LaneMask||x instanceof $LaneShuffle||x instanceof $Lanes?x.toString():x;} "
     "class $Species { "
     "t:string;w:number;bits:number;constructor(t:string,w:number,bits:number){this.t=t;"
     "this.w=w;this.bits=bits;}length():number{return "
