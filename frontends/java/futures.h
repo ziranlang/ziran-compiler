@@ -42,6 +42,13 @@ static const char *future_call(Java *j) {
 }
 
 static const char *future_method(Java *j, const char *kind, const char *name) {
+  if (!strcmp(name, "state")) {
+    const char *owner = "java.util.concurrent.Future.State";
+    expect(j, "(");
+    expect(j, ")");
+    write_word(j, format(j, ".state(%s)", sdk_enum_member(j, owner, "valueOf")));
+    return owner;
+  }
   static const char *ops[] = {"thenApply",     "thenAccept",     "thenRun",
                               "thenCombine",   "thenAcceptBoth", "runAfterBoth",
                               "applyToEither", "acceptEither",   "runAfterEither",
@@ -86,9 +93,9 @@ static const char future_support[] =
     "Error('CancellationException'),true);} "
     "isDone():boolean{return this.finished;}isCancelled():boolean{return "
     "this.cancelled;}isCompletedExceptionally():boolean{return this.error!==null;} "
-    "state():any{const "
+    "state(valueOf:any):any{const "
     "s=!this.finished?'RUNNING':this.cancelled?'CANCELLED':this.error!==null?'FAILED':'"
-    "SUCCESS';return {name:()=>s};} "
+    "SUCCESS';return valueOf(s);} "
     "getNumberOfDependents():number{return this.callbacks.length;} "
     "resultNow():any{if(!this.finished||this.error!==null)throw new "
     "Error('IllegalStateException');return this.value;} "
