@@ -817,13 +817,15 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
   while (i < count) {
     CTok t = tokens[i];
     if (t.kind == C_TOK_NAME) {
-      if (!strcmp(t.text, "_Pragma") && i + 3 < count && tokens[i + 1].kind == '(' &&
-          tokens[i + 2].kind == C_TOK_STRING && tokens[i + 3].kind == ')') {
+      if (t.text[0] == '_' && !strcmp(t.text, "_Pragma") && i + 3 < count &&
+          tokens[i + 1].kind == '(' && tokens[i + 2].kind == C_TOK_STRING &&
+          tokens[i + 3].kind == ')') {
         /* As with #pragma, this target has no implementation-defined pragmas. */
         i += 4;
         continue;
       }
-      if ((!strcmp(t.text, "ZX_NAME") || !strcmp(t.text, "ZX_TYPE_NAME")) &&
+      if (t.text[0] == 'Z' &&
+          (!strcmp(t.text, "ZX_NAME") || !strcmp(t.text, "ZX_TYPE_NAME")) &&
           i + 3 < count && tokens[i + 1].kind == '(' &&
           tokens[i + 2].kind == C_TOK_STRING && tokens[i + 3].kind == ')') {
         /* The annotations with an argument: the declared public name of a
@@ -864,7 +866,7 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
       CMacro *m = macro_find(p, t.text);
       if (m && !hidden(&t, m->name)) {
         if (!m->is_function) {
-          if (annotation_name(t.text)) {
+          if (t.text[0] == 'Z' && annotation_name(t.text)) {
             CAnnotation *a = malloc(sizeof *a);
             if (!a) {
               zx_error("out of memory");
@@ -1125,8 +1127,8 @@ struct C99HeaderTokens {
  * raw lexer output keeps directives, macro state and include search order live.
  * Compare the consumed bytes, not timestamps: overlays and same-size edits must
  * invalidate too. Cached tokens never acquire expansion hide sets. */
-static const CTok *header_tokens(C99 *c, const char *path, const char *text,
-                                 size_t length, size_t *count) {
+static CTok *header_tokens(C99 *c, const char *path, const char *text, size_t length,
+                           size_t *count) {
   Frontend *f = c->frontend;
   for (struct C99HeaderTokens *h = f->c99_headers; h; h = h->next) {
     if (h->length == length && !strcmp(h->path, path) &&
@@ -1186,8 +1188,28 @@ void c99_preprocess(C99 *c) {
   }
   CBranch *skip = NULL;
   size_t skip_count = 0, skip_capacity = 0;
+
+  /* Suspend the parent stream instead of shifting the rest of a translation
+   * unit for each include. Macro and conditional state span all streams. */
+  typedef struct Input {
+    struct Input *parent;
+    CTok *tokens;
+    size_t count, resume;
+    int shared;
+  } Input;
+
+  Input *parent = NULL;
+  int shared = 0;
   size_t i = 0;
-  while (i < c->count) {
+  while (i < c->count || parent) {
+    if (i == c->count) {
+      c->tokens = parent->tokens;
+      c->count = parent->count;
+      i = parent->resume;
+      shared = parent->shared;
+      parent = parent->parent;
+      continue;
+    }
     CTok *tokens = c->tokens;
     CTok t = tokens[i];
     /* Directives start at the beginning of a logical line; the file must
@@ -1313,6 +1335,12 @@ void c99_preprocess(C99 *c) {
           path[sub.out[1].length] = 0;
           file = path;
         }
+        /* #line is the only directive that edits raw input tokens. */
+        if (shared) {
+          size_t bytes = c->count * sizeof *tokens;
+          c->tokens = tokens = memcpy(source_alloc(&scratch, bytes), tokens, bytes);
+          shared = 0;
+        }
         for (size_t j = end; j < c->count && tokens[j].file == t.file; j++) {
           tokens[j].line = (tokens[j].line - t.line - 1) + sub.out[0].integer;
           tokens[j].file = file;
@@ -1380,27 +1408,17 @@ void c99_preprocess(C99 *c) {
           spelling[used] = 0;
           free(sub.out);
         }
-        /* Lex the included file and splice its tokens in place of the
-         * directive so the scan continues through them. */
         const char *resolved = NULL;
         char *text = include_source(c, spelling, t.line, t.file, angle, &resolved);
         size_t count;
-        const CTok *included = header_tokens(c, resolved, text, strlen(text), &count);
-        size_t insert = end;
-        size_t needed = c->count + count;
-        if (needed > c->capacity_tokens) {
-          c->capacity_tokens = needed * 2;
-          c->tokens = realloc(c->tokens, c->capacity_tokens * sizeof *c->tokens);
-          if (!c->tokens) {
-            zx_error("out of memory");
-          }
-          tokens = c->tokens;
-        }
-        memmove(c->tokens + insert + count, c->tokens + insert,
-                (c->count - insert) * sizeof *c->tokens);
-        memcpy(c->tokens + insert, included, count * sizeof *c->tokens);
-        c->count += count;
-        i = end;
+        CTok *included = header_tokens(c, resolved, text, strlen(text), &count);
+        Input *saved = source_alloc(&scratch, sizeof *saved);
+        *saved = (Input){parent, tokens, c->count, end, shared};
+        parent = saved;
+        c->tokens = included;
+        c->count = count;
+        shared = 1;
+        i = 0;
         continue;
       }
       if (!skipping) {

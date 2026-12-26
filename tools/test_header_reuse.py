@@ -17,7 +17,8 @@ def main():
         env = dict(os.environ, ZIRAN_ROOT=str(ROOT), XDG_CACHE_HOME=str(temporary / "cache"),
                    ZIRAN_COMPILER_PROFILE="1")
         header = temporary / "value.h"
-        header.write_text("enum { NAME = VALUE };\n")
+        header.write_text('#include "empty.h"\n#line 42 "logical.h"\nenum { NAME = VALUE };\n')
+        (temporary / "empty.h").write_text("")
         guarded = temporary / "guarded.h"
         guarded.write_text("#ifndef ONCE\n#define ONCE\nenum { guarded = 3 };\n#endif\n")
         source = temporary / "main.c"
@@ -101,6 +102,20 @@ int main(void) {
   assert(!a[0].hideset && !strcmp(a[0].file, "same.h"));
   assert(header_tokens(&c, "same.h", "alpha", 5, &m) == a);
   assert(copy.hideset != a[0].hideset);
+  /* Exercise every multibyte punctuator, including overlapping prefixes,
+     and a final single byte with no available lookahead. */
+  const char *ops = "%:%: <: :> <% %> %: <<= >>= ... -> ++ -- << >> && || "
+                    "== != <= >= += -= *= /= %= &= |= ^= ## >";
+  c99_lex(&c, "operators.c", ops, strlen(ops));
+  assert(c.count == 30 && c.tokens[29].kind == '>');
+  for (size_t i = 0; i < c.count; i++) {
+    size_t length = strcspn(ops, " ");
+    assert(c.tokens[i].length == length && !memcmp(c.tokens[i].text, ops, length));
+    ops += length;
+    if (*ops) ops++;
+  }
+  assert(!*ops);
+  free(c.tokens);
   source_free(&f.arena);
   return 0;
 }

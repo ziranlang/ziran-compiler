@@ -6,7 +6,7 @@
 #include <string.h>
 
 static const struct {
-  const char *name;
+  char name[12];
   int kind;
 } keywords[] = {{"auto", C_KW_AUTO},
                 {"break", C_KW_BREAK},
@@ -389,7 +389,7 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
       }
       int kind = C_TOK_NAME;
       for (size_t k = 0; k < sizeof keywords / sizeof *keywords; k++) {
-        if (strlen(keywords[k].name) == name_length &&
+        if (keywords[k].name[0] == name[0] && strlen(keywords[k].name) == name_length &&
             !memcmp(keywords[k].name, name, name_length)) {
           kind = keywords[k].kind;
           break;
@@ -504,7 +504,7 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
 
     /* Punctuation, longest first. */
     static const struct {
-      const char *spelling;
+      char spelling[5];
       int kind;
     } operators[] = {{"%:%:", C_TOK_HASH_HASH},
                      {"<:", '['},
@@ -536,14 +536,20 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
                      {"^=", C_TOK_XOR_ASSIGN},
                      {"##", C_TOK_HASH_HASH}};
 
+    /* Only these second bytes occur in a multibyte punctuator. */
     int matched = 0;
-    for (size_t k = 0; k < sizeof operators / sizeof *operators; k++) {
-      size_t n = strlen(operators[k].spelling);
-      if (i + n <= length && !memcmp(operators[k].spelling, text + i, n)) {
-        token(c, operators[k].kind, operators[k].spelling, n, i);
-        i += n;
-        matched = 1;
-        break;
+    if (i + 1 < length && text[i + 1] && strchr(":>%<.+-&|=#", text[i + 1])) {
+      for (size_t k = 0; k < sizeof operators / sizeof *operators; k++) {
+        if (operators[k].spelling[0] != ch || operators[k].spelling[1] != text[i + 1]) {
+          continue;
+        }
+        size_t n = strlen(operators[k].spelling);
+        if (i + n <= length && !memcmp(operators[k].spelling, text + i, n)) {
+          token(c, operators[k].kind, operators[k].spelling, n, i);
+          i += n;
+          matched = 1;
+          break;
+        }
       }
     }
     if (matched) {

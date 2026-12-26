@@ -1,5 +1,6 @@
 #include "c99.h"
 #include "link_scan.h"
+#include "scope_lookup.h"
 #include "../../codegen/emit.h"
 #include "../../../zx/numeric_views.h"
 #include "../../../zx/opcodes.h"
@@ -682,10 +683,8 @@ static void link_data(C99 *c, CVar *var) {
     if (!unit || unit == c || (library_state && separate_files(c, unit))) {
       continue;
     }
-    for (CVar *other = unit->file_scope->vars; other; other = other->next) {
-      if (other->storage != 2 || strcmp(other->name, var->name)) {
-        continue;
-      }
+    CVar *other = scope_var(unit, unit->file_scope, var->name);
+    if (other && other->storage == 2) {
       if (!c99_compatible_type(var->type, other->type, 0)) {
         c99_error(c, var->line, var->file, "incompatible declaration of '%s' in %s",
                   var->name, module->path);
@@ -703,7 +702,6 @@ static void link_data(C99 *c, CVar *var) {
           definition = other;
         }
       }
-      break;
     }
   }
   var->definition = definition;
@@ -732,29 +730,35 @@ static uint32_t link_key(const char *name) {
 /* Parsing is complete before preparation. Keep the original module and
  * declaration order for diagnostics. Later reachability passes may clear
  * defined, so always recheck it when consuming an entry. */
-static struct CLinkIndex *index_functions(Frontend *frontend) {
-  Arena *arena = &frontend->arena;
+static struct CLinkIndex *index_functions(C99 *c, int local) {
+  Arena *arena = &c->frontend->arena;
+  SourceModule *first = local ? c->module : c->frontend->modules;
+  SourceModule *end = local ? first->next : NULL;
   struct CLinkIndex *index = source_alloc(arena, sizeof *index);
   index->scan = link_scanner();
   size_t count = 0;
-  for (SourceModule *m = frontend->modules; m; m = m->next) {
+  for (SourceModule *m = first; m != end; m = m->next) {
     C99 *unit = m->c99;
     if (unit) {
-      unit->link_index = index;
+      if (local) {
+        unit->local_functions = index;
+      } else {
+        unit->link_index = index;
+      }
       for (CFn *fn = unit->functions; fn; fn = fn->next) {
-        count += fn->defined && !fn->is_static;
+        count += fn->defined && (local || !fn->is_static);
       }
     }
   }
   index->keys = source_alloc(arena, count * sizeof *index->keys);
   index->entries = source_alloc(arena, count * sizeof *index->entries);
-  for (SourceModule *m = frontend->modules; m; m = m->next) {
+  for (SourceModule *m = first; m != end; m = m->next) {
     C99 *unit = m->c99;
     if (!unit) {
       continue;
     }
     for (CFn *fn = unit->functions; fn; fn = fn->next) {
-      if (fn->defined && !fn->is_static) {
+      if (fn->defined && (local || !fn->is_static)) {
         size_t i = index->count++;
         index->keys[i] = link_key(fn->name);
         index->entries[i] = (LinkEntry){fn, m};
@@ -764,21 +768,30 @@ static struct CLinkIndex *index_functions(Frontend *frontend) {
   return index;
 }
 
-static CFn *linked_function(C99 *c, const char *name, CType *type,
-                            SourceModule **owner) {
-  CFn *found = NULL;
-  struct CLinkIndex *index =
-      c->link_index ? c->link_index : index_functions(c->frontend);
-  uint32_t key = link_key(name);
-  for (size_t i = 0; i < index->count; i++) {
+static size_t next_function(struct CLinkIndex *index, size_t i, uint32_t key,
+                            const char *name) {
+  while (i < index->count) {
     i += index->scan(index->keys + i, index->count - i, key);
     if (i == index->count) {
       break;
     }
     CFn *fn = index->entries[i].fn;
-    if (!fn->defined || strcmp(fn->name, name)) {
-      continue;
+    if (fn->defined && !strcmp(fn->name, name)) {
+      break;
     }
+    i++;
+  }
+  return i;
+}
+
+static CFn *linked_function(C99 *c, const char *name, CType *type,
+                            SourceModule **owner) {
+  CFn *found = NULL;
+  struct CLinkIndex *index = c->link_index ? c->link_index : index_functions(c, 0);
+  uint32_t key = link_key(name);
+  for (size_t i = next_function(index, 0, key, name); i < index->count;
+       i = next_function(index, i + 1, key, name)) {
+    CFn *fn = index->entries[i].fn;
     if (found) {
       c99_error(c, fn->line, fn->file,
                 "multiple definitions of '%s' (also defined in %s)", name, found->file);
@@ -4615,6 +4628,15 @@ static void reach_function(Reach *r, CFn *fn) {
   r->pending[r->count++] = fn;
 }
 
+/* Include static definitions and synthesized entry points. The parser can
+ * rename main, so file-scope variable names alone are insufficient. */
+static CFn *local_function(C99 *c, const char *name) {
+  struct CLinkIndex *index =
+      c->local_functions ? c->local_functions : index_functions(c, 1);
+  size_t i = next_function(index, 0, link_key(name), name);
+  return i < index->count ? index->entries[i].fn : NULL;
+}
+
 /* A block-scope or forward declaration may name the definition without
    carrying it; resolve the name in the unit as the lowering would. */
 static CFn *named_function(C99 *c, CVar *var) {
@@ -4624,12 +4646,7 @@ static CFn *named_function(C99 *c, CVar *var) {
   if (var->definition && var->definition->function) {
     return var->definition->function;
   }
-  for (CFn *fn = c->functions; fn; fn = fn->next) {
-    if (fn->defined && !strcmp(fn->name, var->name)) {
-      return fn;
-    }
-  }
-  return NULL;
+  return local_function(c, var->name);
 }
 
 /* Inspect the format only for direct calls to the SDK's own printf.
@@ -5144,12 +5161,8 @@ void c99_prepare(C99 *c) {
 
 /* The ZX function of a C function, known once the unit is prepared, or -1. */
 int c99_function_index(void *unit, const char *name) {
-  for (CFn *fn = unit ? ((C99 *)unit)->functions : NULL; fn; fn = fn->next) {
-    if (fn->defined && !strcmp(fn->name, name)) {
-      return fn->index;
-    }
-  }
-  return -1;
+  CFn *fn = unit ? local_function(unit, name) : NULL;
+  return fn ? fn->index : -1;
 }
 
 static void c99_exports(C99 *c, CModule *mod);
@@ -5176,14 +5189,13 @@ void c99_lower(C99 *c) {
       mod->shared_module = (uint32_t)unit->index;
     }
     C99 *parsed = unit->c99;
-    for (CVar *v = parsed->file_scope->vars; v; v = v->next) {
-      if (!strcmp(v->name, "__c_run_exit_handlers") && v->function &&
-          v->function->defined && v->function->needs_closure) {
-        mod->exit_handlers = v->function;
-      }
-      if (!strcmp(v->name, "__zxv_c_setjmp")) {
-        mod->nonlocal_jumps = 1;
-      }
+    CVar *exit = scope_var(parsed, parsed->file_scope, "__c_run_exit_handlers");
+    if (exit && exit->function && exit->function->defined &&
+        exit->function->needs_closure) {
+      mod->exit_handlers = exit->function;
+    }
+    if (scope_var(parsed, parsed->file_scope, "__zxv_c_setjmp")) {
+      mod->nonlocal_jumps = 1;
     }
   }
   /* Statics first: file-scope storage and every string literal in bodies. */
