@@ -1595,7 +1595,8 @@ static const char *sdk_constructor(Java *j) {
     arguments(j);
     return owner;
   }
-  if ((!strcmp(owner, "javax.xml.transform.dom.DOMSource") ||
+  if ((!strcmp(owner, "javax.imageio.metadata.IIOMetadataNode") ||
+       !strcmp(owner, "javax.xml.transform.dom.DOMSource") ||
        !strcmp(owner, "javax.xml.transform.dom.DOMResult")) &&
       xml_dom_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {

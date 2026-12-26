@@ -1,5 +1,8 @@
 /* In-memory DOM lowering. Identifiers are metadata only. No entity resolver or I/O. */
 static const char *xml_dom_type(const char *owner) {
+  if (!strcmp(owner, "javax.imageio.metadata.IIOMetadataNode")) {
+    return "$MetaNode";
+  }
   if (!strcmp(owner, "javax.xml.parsers.DocumentBuilderFactory")) {
     return "$DomFactory";
   }

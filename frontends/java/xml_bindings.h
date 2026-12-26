@@ -1,3 +1,4 @@
+#include "xml_metadata.h"
 #include "xml_data.h"
 #include "xml_path.h"
 #include "xml_sax_parser.h"
@@ -164,6 +165,9 @@ static void xml_prepare(Java *j) {
   }
   if (j->xml_sax) {
     wrap(j, 0, xml_sax_parser_support, "");
+  }
+  if (j->xml_dom) {
+    wrap(j, 0, xml_metadata_support, "");
   }
   if (j->xml_dom || j->xml_sax) {
     j->xml_stax_io = j->xml_stax = j->redirect = 1;
