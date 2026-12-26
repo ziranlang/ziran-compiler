@@ -212,6 +212,8 @@ static const struct {
     {"$numberAttribute", number_attribute_source},
     {"$toBytes", to_bytes_source},
     {"$fromBytes", from_bytes_source},
+    {"$boolFromBytes",
+     "function $boolFromBytes(...args) { return $bool($fromBytes(...args)); }\n"},
     {"$floatHex", float_hex_source},
     {"$floatFromHex", float_from_hex_source},
     {"$namedText", named_text_source},

@@ -185,6 +185,7 @@ static const char missing_method_source[] =
 static const char builtin_kind_source[] =
     "function $builtinKind(x) {\n"
     "  if (x?.$isRange) return 'range';\n"
+    "  if (x?.$type && x.$type === $weak($complex)) return 'complex';\n"
     "  if (x?.$type && x.$type === $weak($frozenset)) return 'frozenset';\n"
     "  if (x?.$type) return x.$buffer ? (x.$view ? 'memoryview' : 'bytearray') :\n"
     "    $isFloat(x) ? 'float' : undefined;\n"
@@ -212,6 +213,7 @@ static const char builtin_method_source[] =
     "    bytearray: '" PY_BYTEARRAY_METHODS "',\n"
     "    memoryview: '" PY_MEMORYVIEW_METHODS "',\n"
     "    int: '" PY_INT_METHODS "',\n"
+    "    complex: '" PY_COMPLEX_METHODS "',\n"
     "    float: '" PY_FLOAT_METHODS "'\n"
     "  })[kind].includes(' ' + name + ' ') ? kind : undefined;\n"
     "}\n";

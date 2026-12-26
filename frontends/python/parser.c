@@ -2519,6 +2519,7 @@ static int type_method(Python *p, Tree *n) {
       {"bytes", "maketrans", "$bytesMakeTrans"},
       {"bytearray", "maketrans", "$bytesMakeTrans"},
       {"int", "from_bytes", "$fromBytes"},
+      {"bool", "from_bytes", "$boolFromBytes"},
       {"float", "fromhex", "$floatFromHex"}};
   Tree *value = field(n, "value");
   if (!is(value, "Name") || name_bound(p, text(value, "id"))) {
@@ -2530,6 +2531,10 @@ static int type_method(Python *p, Tree *n) {
       emit(p, "%s", functions[i][2]);
       return 1;
     }
+  }
+  /* bool inherits the method descriptors of int. */
+  if (!strcmp(type, "bool")) {
+    type = "int";
   }
   char names[96];
   const char *types = method_receivers(p, name);
@@ -2965,7 +2970,8 @@ static const char *method_receivers(Python *p, const char *name) {
                   {"bytearray", PY_BYTEARRAY_METHODS},
                   {"memoryview", PY_MEMORYVIEW_METHODS},
                   {"int", PY_INT_METHODS},
-                  {"float", PY_FLOAT_METHODS}};
+                  {"float", PY_FLOAT_METHODS},
+                  {"complex", PY_COMPLEX_METHODS}};
 
   char types[80] = "";
   for (size_t i = 0; i < sizeof builtins / sizeof *builtins; i++) {

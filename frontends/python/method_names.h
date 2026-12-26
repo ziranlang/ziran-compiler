@@ -38,6 +38,7 @@
 #define PY_BYTEARRAY_METHODS PY_BYTES_METHODS PY_MUTABLE_BYTES_METHODS
 #define PY_INT_METHODS                                                                 \
   " as_integer_ratio bit_count bit_length conjugate is_integer to_bytes "
+#define PY_COMPLEX_METHODS " conjugate "
 #define PY_FLOAT_METHODS " as_integer_ratio conjugate hex is_integer "
 #define PY_MEMORYVIEW_METHODS " hex "
 
