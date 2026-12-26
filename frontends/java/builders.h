@@ -11,7 +11,9 @@ static const char *builder_method(Java *j, const char *kind, const char *name) {
       }
       size_t start = j->length;
       const char *arg = operation(j, 2);
-      if ((!strcmp(name, "append") && index == 0) ||
+      if (((!strcmp(name, "append") || !strcmp(name, "print") ||
+            !strcmp(name, "println")) &&
+           index == 0) ||
           (!strcmp(name, "insert") && index == 1)) {
         if (!strcmp(arg, "char")) {
           wrap(j, start, "String.fromCharCode(", ")");
@@ -40,7 +42,8 @@ static const char *builder_method(Java *j, const char *kind, const char *name) {
       !strcmp(name, "reverse")) {
     return kind;
   }
-  if (!strcmp(name, "setLength") || !strcmp(name, "getChars") ||
+  if (!strcmp(name, "print") || !strcmp(name, "println") ||
+      !strcmp(name, "setLength") || !strcmp(name, "getChars") ||
       !strcmp(name, "setCharAt") || !strcmp(name, "ensureCapacity") ||
       !strcmp(name, "trimToSize")) {
     return "void";

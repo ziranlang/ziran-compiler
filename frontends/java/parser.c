@@ -55,10 +55,10 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
-  int arrays, buffers, sequences, maps, vectors, geometry, calendar, swing, atomics,
-      printing, images, rasters, samples, data_buffers, amounts, events, builders,
-      class_objects, redirect, throwables, exception_types, services, finalization,
-      in_main, weak_refs;
+  int inputs, arrays, buffers, sequences, maps, vectors, geometry, calendar, swing,
+      atomics, printing, images, rasters, samples, data_buffers, amounts, events,
+      builders, class_objects, redirect, throwables, exception_types, services,
+      finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -582,6 +582,7 @@ static const char *collection_type(const char *owner) {
 static int swing_type(const char *owner);
 static int print_set_type(const char *owner);
 
+#include "streams.h"
 #include "data_buffers.h"
 #include "samples.h"
 #include "rasters.h"
@@ -597,6 +598,20 @@ static int builder_type(Java *j, const char *name) {
 }
 
 static const char *mapped_type(Java *j, const char *base) {
+  if ((!strcmp(base, "PrintStream") || !strcmp(base, "ByteArrayOutputStream")) &&
+      !lookup(j->declared_types, base)) {
+    j->redirect = 1;
+    return "$JavaOutput";
+  }
+  const char *stream = stream_type(base);
+  if (stream) {
+    if (!strcmp(stream, "$JavaInput")) {
+      j->inputs = 1;
+    } else {
+      j->redirect = 1;
+    }
+    return stream;
+  }
   if (image_type(base)) {
     enable_images(j);
     return image_type(base);
@@ -1193,6 +1208,20 @@ static const char *sdk_constructor(Java *j) {
     argument_list(j, format(j, "'%s'", owner + 15));
     return owner;
   }
+  const char *stream = stream_type(owner);
+  if (stream && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    if (!strcmp(stream, "$JavaInput")) {
+      j->inputs = 1;
+    } else {
+      j->redirect = 1;
+    }
+    write_word(j, format(j, "new %s", stream));
+    argument_list(j, format(j, "'%s'", owner + 8));
+    return owner;
+  }
   int bank = data_buffer_type(owner);
   if (bank >= 0 && bank < 6 && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
@@ -1241,6 +1270,34 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type && j->l.token.kind == TOK_NAME &&
+      (token_is(&j->l, "java") || lookup(j->declared_types, t.text))) {
+    static const char *owners[] = {"java.io.InputStream", "java.io.Reader",
+                                   "java.io.OutputStream", "java.io.Writer"};
+    static const char *names[] = {"nullInputStream", "nullReader", "nullOutputStream",
+                                  "nullWriter"};
+    for (int i = 0; i < 4; i++) {
+      Lexer look;
+      const char *method = sdk_call(j, owners[i], &look);
+      if (!method || strcmp(method, names[i])) {
+        continue;
+      }
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      expect(j, "(");
+      expect(j, ")");
+      if (i < 2) {
+        j->inputs = 1;
+      } else {
+        j->redirect = 1;
+      }
+      write_word(j, format(j, "new %s('%s')", stream_type(owners[i]), method));
+      sdk_type = owners[i];
+      break;
+    }
+  }
+
   if (!sdk_type && (token_is(&j->l, "java") || token_is(&j->l, "ColorModel"))) {
     Lexer look;
     const char *name = sdk_call(j, "java.awt.image.ColorModel", &look);
@@ -1385,10 +1442,9 @@ static const char *operand(Java *j) {
     if ((!strcmp(name, "PrintStream") || !strcmp(name, "ByteArrayOutputStream")) &&
         !lookup(j->declared_types, name)) {
       j->redirect = 1;
-      write_word(j, "new");
-      write_word(j, name);
-      arguments(j);
-      kind = name;
+      write_word(j, "new $JavaOutput");
+      argument_list(j, format(j, "'%s'", name));
+      kind = format(j, "java.io.%s", name);
     } else if (!strcmp(name, "Thread") && !lookup(j->declared_types, name) &&
                take(j, "(")) {
       j->threads = 1;
@@ -1677,6 +1733,21 @@ static const char *operand(Java *j) {
         kind = !strcmp(name, "floatValue") ? "float"
                : !strcmp(name, "intValue") ? "int"
                                            : "double";
+        continue;
+      }
+      if (instance && stream_type(kind) &&
+          (!strcmp(name, "toString") || !strcmp(name, "readUTF") ||
+           !strcmp(name, "readLine")) &&
+          token_is(&j->l, "(")) {
+        write_word(j, format(j, ".%s", name));
+        arguments(j);
+        kind = "String";
+        continue;
+      }
+      if (instance && stream_type(kind) &&
+          (!strcmp(name, "print") || !strcmp(name, "println")) &&
+          token_is(&j->l, "(")) {
+        kind = builder_method(j, kind, name);
         continue;
       }
       if (instance && builder_type(j, kind) && token_is(&j->l, "(")) {
@@ -2108,7 +2179,8 @@ static void expression(Java *j, const char *target) {
   }
   size_t start = j->length;
   const char *from = operation(j, 2);
-  if (target && !strcmp(target, "var") && builder_type(j, from) && j->locals) {
+  if (target && !strcmp(target, "var") &&
+      (builder_type(j, from) || stream_type(from)) && j->locals) {
     j->locals->type = from;
   }
   convert(j, start, target, from);
@@ -2411,7 +2483,7 @@ static void statement_body(Java *j) {
         if ((path.token.kind == TOK_NAME &&
              (swing_type(owner) || print_set_type(owner) ||
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
-              raster_type(owner) || image_type(owner))) ||
+              raster_type(owner) || image_type(owner) || stream_type(owner))) ||
             (token_is(&path, "<") && collection_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
@@ -3352,7 +3424,13 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   package_imports(&j);
   emit_descriptors(&j);
-  if (j.builders) {
+  if (j.inputs) {
+    wrap(&j, 0, input_support, "");
+  }
+  if (j.redirect) {
+    wrap(&j, 0, output_support, "");
+  }
+  if (j.builders || j.redirect) {
     wrap(&j, 0, builder_support, "");
   }
   if (j.events) {
@@ -3448,9 +3526,6 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.exception_types) {
     wrap(&j, 0, "type Exception = Error; type RuntimeException = Error; ", "");
-  }
-  if (j.redirect) {
-    wrap(&j, 0, output_support, "");
   }
   if (j.threads) {
     wrap(&j, 0, thread_support, "");
