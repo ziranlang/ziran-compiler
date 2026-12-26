@@ -3920,12 +3920,20 @@ static void typed_puts(TypedText *out, const char *text) {
   typed_printf(out, "%s", text);
 }
 
+/* Register slots are private to the typed frame. Keep stores for successors,
+ * but reuse the last SSA value within a straight-line block. */
+typedef struct {
+  uint32_t block, type, value;
+} TypedValue;
+
 typedef struct {
   TypedText *out;
   const ZxFunction *f;
   const ZxProgram *p;
   const NativeCalls *calls;
   unsigned char *slots; /* bit per type for each register */
+  TypedValue *values;
+  uint32_t block; /* First instruction plus one. Zero disables forwarding. */
   uint32_t pc, next, line, id;
 } TypedEmitter;
 
@@ -3954,14 +3962,20 @@ static int typed_call(Emitter *e, const ZxInstruction *op) {
 }
 
 static uint32_t typed_load(TypedEmitter *t, uint32_t reg, uint32_t type) {
+  TypedValue *known = t->values + reg;
+  if (t->block && known->block == t->block && known->type == type) {
+    return known->value;
+  }
   uint32_t v = t->next++;
   t->slots[reg] |= (unsigned char)(1u << type);
   typed_printf(t->out, "  %%t%u = load %s, ptr %%r%u_%u\n", v, typed_ir(type), reg,
                type);
+  *known = (TypedValue){t->block, type, v};
   return v;
 }
 
 static void typed_store(TypedEmitter *t, uint32_t reg, uint32_t type, uint32_t v) {
+  t->values[reg] = (TypedValue){t->block, type, v};
   t->slots[reg] |= (unsigned char)(1u << type);
   typed_printf(t->out, "  store %s %%t%u, ptr %%r%u_%u\n", typed_ir(type), v, reg,
                type);
@@ -3974,6 +3988,7 @@ static uint32_t typed_temp(TypedEmitter *t) {
 /* LLVM spells float and double constants by their exact double value. */
 static void typed_constant(TypedEmitter *t, uint32_t reg, uint32_t type,
                            uint64_t bits) {
+  t->values[reg].block = 0;
   t->slots[reg] |= (unsigned char)(1u << type);
   typed_printf(t->out, "  store %s ", typed_ir(type));
   if (type == ZX01_F32 || type == ZX01_F64) {
@@ -4556,6 +4571,11 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   TypedText body = {.text = NULL, .used = 0, .size = 0};
   TypedEmitter t = {
       .out = &body, .f = f, .p = p, .calls = calls, .slots = slots, .id = id};
+  t.values = calloc(f->registers ? f->registers : 1, sizeof *t.values);
+  if (!t.values) {
+    zx_error("out of memory");
+  }
+  t.block = 1;
   TypedLoops *loops = plan ? NULL : typed_loops(f, id, calls);
   int terminated = 0;
   uint32_t region_start = 0;
@@ -4580,8 +4600,11 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       }
       typed_printf(&body, "L%u:\n", pc);
       if (loops) {
+        /* Fast loop exits restore registers on separate control-flow paths. */
+        t.block = 0;
         typed_loop(loops, &t, pc, label);
       }
+      t.block = pc + 1;
     }
     terminated = 0;
     if (f->code_lines && f->code_lines[pc]) {
@@ -4615,6 +4638,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     case ZX_OP_ARGUMENT:
     case ZX_OP_I32_ARGUMENT:
     case ZX_OP_TYPED_ARGUMENT:
+      t.values[a[0]].block = 0;
       t.slots[a[0]] |= (unsigned char)(1u << types[a[1]]);
       typed_printf(&body, "  store %s %%a%u, ptr %%r%u_%u\n", typed_ir(types[a[1]]),
                    a[1], a[0], types[a[1]]);
@@ -4819,6 +4843,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       zx_error("unsupported typed native instruction");
     }
   }
+  free(t.values);
   if (regions) {
     typed_region_end(&body, f, region_start, f->length, terminated);
     boundaries[f->length] = body.used;
