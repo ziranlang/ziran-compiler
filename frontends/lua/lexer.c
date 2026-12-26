@@ -331,7 +331,13 @@ static void number(LuaLexer *l) {
   l->token.number = value;
 }
 
+#include "dump.h"
+
 static void scan(LuaLexer *l) {
+  if (l->binary) {
+    scan_binary(l);
+    return;
+  }
   skip_space(l);
   LuaToken *t = &l->token;
   *t = (LuaToken){.start = l->at};
@@ -405,6 +411,14 @@ static void scan(LuaLexer *l) {
 
 void lua_lex_start(LuaLexer *l, Source *source) {
   *l = (LuaLexer){.source = source};
+  if (source->length && source->text[0] == 27) {
+    if (source->length < 6 || memcmp(source->text, LUA_DUMP_MAGIC, 5) ||
+        (unsigned char)source->text[5] > 1) {
+      source_error(source, 0, "incompatible binary chunk");
+    }
+    l->binary = 1;
+    l->at = 6;
+  }
   if (source->length >= 1 && source->text[0] == '#') {
     while (l->at < source->length && source->text[l->at] != '\n') {
       l->at++;

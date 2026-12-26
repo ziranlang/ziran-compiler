@@ -131,6 +131,18 @@ static int compile_chunk(Frontend *f, SourceModule *m, int live) {
     return 0;
   }
   m->lua = lua_parse(f, m, NULL);
+  LuaModule *lua = m->lua;
+  lua->dumpable = live;
+  if (live && m->source.length >= 6 && m->source.text[0] == 27 && m->source.text[5]) {
+    LuaNode *n = lua->chunk->body;
+    while (n && n->kind == LUA_LOCAL_STATEMENT && !n->list) {
+      n = n->next;
+    }
+    if (!n || n->kind != LUA_RETURN || !n->list || n->list->kind != LUA_FUNCTION ||
+        n->list->next || n->next) {
+      source_error(&m->source, 0, "invalid binary function");
+    }
+  }
   library_stub(f, m);
   lua_lower(f, m, 1);
   if (!live) {
@@ -166,7 +178,13 @@ static ZxValue compile(ZxRuntime *r, const ZxValue *args, size_t count, int live
     result[1] = zx_utf8(r, f.arena.script_error);
   } else if (live) {
     zx_raise_runtime(r);
-    result[0] = attach_chunk(r, &compiler.program, args[2], args[3]);
+    int binary = length >= 6 && text[0] == 27;
+    result[0] = attach_chunk(r, &compiler.program, args[2], args[3], binary && text[5]);
+    size_t size;
+    char *bytes = binary ? NULL : lua_dump_tokens(&m.source, NULL, &size);
+    ZxValue dump = binary ? args[0] : zx_byte_string(r, bytes, size);
+    free(bytes);
+    zx_set(r, result[0], zx_utf8(r, LUA_DUMP_KEY), dump);
   } else {
     CompilerImage image = zx_encode_graph(&compiler.program, &compiler, zx_void());
     zx_raise_runtime(r);

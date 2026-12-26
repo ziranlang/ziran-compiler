@@ -1179,9 +1179,9 @@ static int family_member(const LuaNode *node, const LuaNode *parent, const char 
 }
 
 static void select_family(LuaModule *lua, size_t k) {
-  static const char *const strings[] = {"byte",    "char", "find",  "format", "gmatch",
-                                        "gsub",    "len",  "lower", "match",  "rep",
-                                        "reverse", "sub",  "upper", NULL};
+  static const char *const strings[] = {"byte",   "char",    "dump", "find",  "format",
+                                        "gmatch", "gsub",    "len",  "lower", "match",
+                                        "rep",    "reverse", "sub",  "upper", NULL};
   static const char *const tables[] = {
       "array", "concat", "foreach", "foreachi", "getn",     "insert", "maxn",
       "move",  "remove", "setn",    "sort",     "torecord", NULL};
@@ -1197,6 +1197,9 @@ static void select_family(LuaModule *lua, size_t k) {
   for (; *names; names++) {
     if (!family_member(lua->chunk->body, NULL, family, *names)) {
       continue;
+    }
+    if (k == LUA_FAMILY_STRING && !strcmp(*names, "dump")) {
+      lua->dumpable = 1;
     }
     size_t n = lua->family_count[k]++;
     lua->family_names[k][n] = *names;
@@ -1226,6 +1229,9 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
         (k == LUA_FAMILY_STRING || k == LUA_FAMILY_TABLE)) {
       select_family(lua, k);
       continue;
+    }
+    if (k == LUA_FAMILY_STRING) {
+      lua->dumpable = 1;
     }
     if (k == LUA_FAMILY_DEBUG) {
       lua->debug_event = frontend_find(lua->families[k]->scope, "event", 0);

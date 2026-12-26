@@ -60,7 +60,8 @@ static void *reserve(Loader *loader, void *old, size_t *capacity, uint32_t used,
   return array;
 }
 
-static ZxValue attach_chunk(ZxRuntime *r, ZxProgram *q, ZxValue env, ZxValue library) {
+static ZxValue attach_chunk(ZxRuntime *r, ZxProgram *q, ZxValue env, ZxValue library,
+                            int function) {
   ZxValue native = zx_native(r, zx_utf8(r, "lua.load"));
   Loader *loader = zx_userdata_data(native.heap->items[0], &loader_class);
   ZxProgram *p = &r->program;
@@ -116,6 +117,21 @@ static ZxValue attach_chunk(ZxRuntime *r, ZxProgram *q, ZxValue env, ZxValue lib
   free(map);
   q->function_count = 0;
   r->interpreted = 1;
-  ZxValue cell = zx_cell(r, env);
-  return zx_closure(r, p->modules[base + 1].init, &cell, 1);
+  /* A validated function envelope contains only uninitialized local
+   * declarations and one function. Never execute code during load. */
+  uint32_t index = p->modules[base + 1].init + function;
+  if (index >= p->function_count || !p->functions[index].captures) {
+    zx_error("invalid chunk closure");
+  }
+  uint32_t count = p->functions[index].captures;
+  ZxValue *cells = calloc(count, sizeof *cells);
+  if (!cells) {
+    zx_error("out of memory");
+  }
+  for (uint32_t i = 0; i < count; i++) {
+    cells[i] = zx_cell(r, i + 1 == count ? env : zx_void());
+  }
+  ZxValue closure = zx_closure(r, index, cells, count);
+  free(cells);
+  return closure;
 }

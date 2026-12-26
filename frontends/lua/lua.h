@@ -54,7 +54,7 @@ typedef struct {
   Source *source;
   size_t at;
   LuaToken token, ahead;
-  int has_ahead;
+  int has_ahead, binary;
 } LuaLexer;
 
 void lua_lex_start(LuaLexer *, Source *);
@@ -166,8 +166,12 @@ struct LuaFunction {
   LuaUpvalue *upvalues;
   int nupvalues;
   const char *name;
-  size_t start, end;
+  size_t start, body_start, end;
 };
+
+#define LUA_DUMP_MAGIC "\033ZXL2"
+#define LUA_DUMP_KEY "@lua.dump"
+char *lua_dump_tokens(Source *, LuaFunction *, size_t *);
 
 struct LuaRequire {
   const char *name;
@@ -293,6 +297,7 @@ typedef struct {
   SourceModule *kept_modules[LUA_BASE_LIMIT];
   Symbol *kept[LUA_BASE_LIMIT];
   size_t kept_count;
+  int dumpable;
   int closed_environment, needs_string, needs_math, indexes;
   int fixed_globals; /* Private root may narrow literal _G fields. */
   int scalar_output, numeric_locals;

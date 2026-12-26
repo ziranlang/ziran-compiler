@@ -2075,7 +2075,16 @@ static uint32_t function_value(Emit *e, LuaFunction *function) {
   EMIT(e, LOCAL_NEW, cell, environment);
   push(e, &args, TEMP(e, CELL_LOCAL, cell));
   e->cell_end = e->registers;
-  return temporary(e, ZX_OP_CLOSURE, args.data, args.count);
+  uint32_t closure = temporary(e, ZX_OP_CLOSURE, args.data, args.count);
+  if (((LuaModule *)e->module->lua)->dumpable) {
+    size_t length;
+    char *bytes = lua_dump_tokens(&e->module->source, function, &length);
+    uint32_t key = string(e, LUA_DUMP_KEY, sizeof LUA_DUMP_KEY - 1);
+    uint32_t value = string(e, bytes, length);
+    free(bytes);
+    EMIT(e, SET, closure, key, value);
+  }
+  return closure;
 }
 
 /* The globals of this program, with every library the file names in them.

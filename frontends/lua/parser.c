@@ -510,6 +510,7 @@ static LuaFunction *function_body(Parser *p, size_t start, int method,
   for (LuaVar *var = function->params; var; var = var->next) {
     activate(p, var);
   }
+  function->body_start = p->lex.token.start;
   function->body = block(p);
   function->end = p->lex.token.start;
   expect_match(p, LUA_TOKEN_END_KEYWORD, LUA_TOKEN_FUNCTION, start);

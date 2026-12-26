@@ -79,6 +79,12 @@ relocates the new code using the shared ZX operand helpers and binds the
 compatibility module's export vector. Each loaded chunk receives an independent
 environment cell. Earlier closures remain callable as the program grows.
 
+The ZXL2 binary format stores lexical tokens with little-endian lengths and
+numeric payloads. A function envelope declares its upvalues and returns one
+function. The loader checks this shape and instantiates the function directly
+without executing the envelope. The ordinary Lua parser and lowering handle
+both binary tokens and text. No user-provided ZX instructions are linked.
+
 Proven numeric `+`, `-`, `*`, `/` and unary minus lower to shared arithmetic
 operations. Proofs cover numeric literals, parenthesized numeric expressions
 and uncaptured numeric-for bindings with numeric bounds and no assignment to
