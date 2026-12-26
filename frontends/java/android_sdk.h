@@ -148,7 +148,14 @@ static const char *color_member(Java *j, const char *member, Lexer look) {
   return NULL;
 }
 
-static void bluetooth_imports(Java *j, const char *owner, const char *simple) {
+#include "view_measure.h"
+
+static void android_imports(Java *j, const char *owner, const char *simple) {
+  for (size_t i = 0; i < sizeof view_methods / sizeof *view_methods; ++i) {
+    if (!strcmp(owner, view_methods[i].owner)) {
+      declare(j, &j->static_imports, view_methods[i].name, simple, 1);
+    }
+  }
   if (!strcmp(owner, graphics_color)) {
     for (size_t i = 0; i < sizeof color_methods / sizeof *color_methods; i++) {
       declare(j, &j->static_imports, color_methods[i].name, simple, 1);
@@ -171,6 +178,9 @@ static const char *android_member(Java *j, const char *owner, const char *member
   }
   if (!strcmp(owner, graphics_color)) {
     return color_member(j, member, look);
+  }
+  if (!strcmp(owner, android_view) || !strcmp(owner, measure_spec)) {
+    return view_member(j, owner, member, look);
   }
   if (!strcmp(owner, gatt_descriptor)) {
     for (size_t i = 0; i < sizeof gatt_modes / sizeof *gatt_modes; i++) {
@@ -265,7 +275,16 @@ static const char *sdk_expression(Java *j) {
     if (!import && !strcmp(owner, "Color") && lookup(j->imports, "android.graphics")) {
       android_owner = graphics_color;
     }
-    if (!strcmp(android_owner, graphics_color) ||
+    if (!import && lookup(j->imports, "android.view")) {
+      if (!strcmp(owner, "View")) {
+        android_owner = android_view;
+      }
+      if (!strcmp(owner, "View.MeasureSpec")) {
+        android_owner = measure_spec;
+      }
+    }
+    if (!strcmp(android_owner, android_view) || !strcmp(android_owner, measure_spec) ||
+        !strcmp(android_owner, graphics_color) ||
         !strcmp(android_owner, gatt_descriptor) ||
         !strcmp(android_owner, bluetooth_adapter)) {
       Lexer member = look;
