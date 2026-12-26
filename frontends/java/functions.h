@@ -73,6 +73,8 @@ static const JavaFn *function_type(const char *type) {
       {"org.w3c.dom.events.EventListener", "handleEvent", "void", "any", NULL},
       {"org.w3c.dom.traversal.NodeFilter", "acceptNode", "short", "any", NULL},
       {"javax.swing.event.TableModelListener", "tableChanged", "void", "any", NULL},
+      {"javax.swing.event.ListSelectionListener", "valueChanged", "void", "any", NULL},
+      {"javax.swing.event.CaretListener", "caretUpdate", "void", "any", NULL},
       {"javax.swing.event.TreeSelectionListener", "valueChanged", "void", "any", NULL},
       {"java.util.logging.Filter", "isLoggable", "boolean", "any", NULL},
       {"java.awt.print.Printable", "print", "int", "any", "java.awt.print.PageFormat"},
@@ -156,6 +158,7 @@ static const char function_support[] =
     "propertyChange(e:any){this.call(e);}hierarchyChanged(e:any){this.call(e);}"
     "mouseWheelMoved(e:any){this.call(e);} "
     "tableChanged(e:any):void{this.call(e);} "
+    "caretUpdate(e:any):void{this.call(e);} "
     "valueChanged(e:any):void{this.call(e);} "
     "isLoggable(r:any):boolean{return this.call(r);} "
     "print(g:any,p:any,i:number):number{return this.call(g,p,i);} "
