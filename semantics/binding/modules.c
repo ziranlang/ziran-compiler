@@ -2751,6 +2751,21 @@ imports:
   }
   forward_class_types(f, m);
   for (Node *n = m->tree->items; n; n = n->next) {
+    /* Predefined TS types do not have ordinary symbol entries. A local value
+     * with the same spelling can still be exported. */
+    if (n->kind == N_EXPORT && !n->text && !frontend_javascript_source(&m->source)) {
+      for (Node *e = n->items; e; e = e->next) {
+        if (!e->symbol && typescript_predefined_type(e->text)) {
+          Symbol *local = frontend_find(m->scope, e->text, 0);
+          if (!local || local->scope != m->scope) {
+            source_error(e->source, e->start,
+                         "TS2661: Cannot export '%s'. Only local declarations can be "
+                         "exported from a module.",
+                         e->text);
+          }
+        }
+      }
+    }
     if (n->kind != N_EXPORT || !(n->flags & F_TYPE_ONLY)) {
       continue;
     }

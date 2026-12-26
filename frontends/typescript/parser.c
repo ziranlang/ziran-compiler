@@ -1039,19 +1039,21 @@ static int initializer_reads(Node *expr, const char *name, unsigned depth) {
 
 /* Predefined type identifiers are legal value names. Only the reserved
  * keywords in this list cause a parse error at a type declaration. */
-static int predefined_type_name(Lexer *l) {
+int typescript_predefined_type(const char *name) {
   static const char *const reserved[] = {
       "any",       "number", "string",  "boolean", "symbol", "bigint", "object",
       "undefined", "never",  "unknown", "void",    "null",   NULL};
-  if (frontend_javascript_source(l->source)) {
-    return 0;
-  }
   for (size_t i = 0; reserved[i]; i++) {
-    if (token_is(l, reserved[i])) {
+    if (!strcmp(name, reserved[i])) {
       return 1;
     }
   }
   return 0;
+}
+
+static int predefined_type_name(Lexer *l) {
+  return !frontend_javascript_source(l->source) && l->token.kind == TOK_NAME &&
+         typescript_predefined_type(l->token.text);
 }
 
 static void call_arguments(Parser *, Node *);
@@ -2833,6 +2835,10 @@ Node *parse_expression(Parser *p, int minimum) {
   if (await_operator) {
     /* An awaited value is an operand of the binary operators that follow. */
     left = make(p, N_AWAIT);
+    if (!p->function_depth && !p->static_block && !p->top_level_await &&
+        !frontend_javascript_source(l->source)) {
+      p->top_level_await = left;
+    }
     if (p->static_block && !frontend_javascript_source(l->source)) {
       source_diagnostic(
           l->source, left->start,
@@ -4141,6 +4147,9 @@ static Node *parse_statement_body(Parser *p) {
       }
       n->kind = N_EXPORT;
       n->flags = F_EXPORT | F_DEFAULT;
+      if (token_is(l, "class")) {
+        n->flags |= F_CLASS;
+      }
       n->a = parse_expression(p, 2);
       parse_semicolon(p);
       return n;
@@ -5291,6 +5300,55 @@ static void window_declarations(Node *body) {
   }
 }
 
+/* The first module marker may occur after the bindings it governs. Inspect
+ * binding targets, never property keys or nested function parameters. */
+static void module_binding(Node *target) {
+  if (!target) {
+    return;
+  }
+  if (target->kind == N_ARRAY || target->kind == N_OBJECT) {
+    for (Node *part = target->items; part; part = part->next) {
+      module_binding(part->a);
+    }
+  } else if ((target->kind == N_NAME || target->kind == N_FUNCTION) && target->text &&
+             !strcmp(target->text, "await")) {
+    source_diagnostic(target->source,
+                      target->kind == N_FUNCTION ? target->name_start : target->start,
+                      "TS1262: 'await' is reserved at the top level of a module.");
+  }
+}
+
+static void module_declarations(Node *root) {
+  Node *previous = NULL;
+  for (Node *item = root->items; item; item = item->next) {
+    if (item->kind == N_VARIABLES) {
+      for (Node *binding = item->items; binding; binding = binding->next) {
+        module_binding(binding->a);
+      }
+    } else if (item->kind == N_FUNCTION) {
+      module_binding(item);
+    }
+    if ((item->flags & (F_DEFAULT | F_EXPORT)) != (F_DEFAULT | F_EXPORT) ||
+        (item->kind != N_EXPORT && item->kind != N_FUNCTION) ||
+        (item->kind == N_FUNCTION && !item->a)) {
+      continue;
+    }
+    if (previous) {
+      int function = previous->kind == N_FUNCTION || item->kind == N_FUNCTION;
+      int declarations =
+          (previous->kind == N_FUNCTION || (previous->flags & F_CLASS)) &&
+          (item->kind == N_FUNCTION || (item->flags & F_CLASS));
+      const char *message =
+          function && declarations
+              ? "TS2323: Cannot redeclare exported variable 'default'."
+              : "TS2528: A module cannot have multiple default exports.";
+      source_diagnostic(previous->source, previous->start, "%s", message);
+      source_diagnostic(item->source, item->start, "%s", message);
+    }
+    previous = item;
+  }
+}
+
 /* A closed program whose only effect is a line of text. Bind the same
  * import and call as a source program, keeping literal bytes out of syntax. */
 Node *source_parse(Source *s, int website) {
@@ -5344,13 +5402,22 @@ Node *source_parse(Source *s, int website) {
   }
   /* Imports and exports anywhere at top level change the strict-mode
    * context even for declarations preceding the first module marker. */
-  if (p.strict_identifiers || p.global_augmentations || p.top_level_await_using) {
+  if (!frontend_javascript_source(s) || p.strict_identifiers ||
+      p.global_augmentations) {
     int module = length >= 4 && !strcmp(s->path + length - 4, ".mts");
     for (Node *item = root->items; item; item = item->next) {
       if (item->kind == N_IMPORT || item->kind == N_EXPORT ||
           (item->flags & F_EXPORT)) {
         module = 1;
       }
+    }
+    if (module && !frontend_javascript_source(s)) {
+      module_declarations(root);
+    }
+    if (p.top_level_await && !module) {
+      source_diagnostic(s, p.top_level_await->start,
+                        "TS1375: Top-level 'await' requires a module. Add an import or "
+                        "export declaration.");
     }
     if (p.top_level_await_using && !module) {
       source_diagnostic(s, p.top_level_await_using->start,

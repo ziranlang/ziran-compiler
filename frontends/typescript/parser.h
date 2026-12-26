@@ -36,7 +36,8 @@ typedef struct {
   size_t branch_start; /* Where the first branch of the last conditional starts. */
   int unconstructed;   /* Nothing constructs this body: new.target is undefined. */
   Node *module_body, *synthetic_imports, *json_members;
-  Node *strict_identifiers, *global_augmentations, *top_level_await_using;
+  Node *strict_identifiers, *global_augmentations, *top_level_await_using,
+      *top_level_await;
   struct PrivateSlot *private_slots;
   /* Early-error context: module strictness, the statement stack for
    * top-level-only declarations, single-statement bodies and static
@@ -45,6 +46,7 @@ typedef struct {
   unsigned statement_depth, loop_depth, switch_depth, jump_depth;
 } Parser;
 
+int typescript_predefined_type(const char *);
 Node *parse_class_factory(Node *);
 Node *parse_class_receiver(Node *);
 void parse_infer_class_name(Node *left, Node *rhs);
