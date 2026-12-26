@@ -221,6 +221,7 @@ int type_views_builtin(const char *name) {
                                       "Iterator",
                                       "IteratorResult",
                                       "Map",
+                                      "NoInfer",
                                       "NonNullable",
                                       "Omit",
                                       "Parameters",

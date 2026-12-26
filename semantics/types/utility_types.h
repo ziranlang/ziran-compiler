@@ -215,7 +215,8 @@ static Type *utility_type(Frontend *f, Scope *scope, Node *use) {
              !strcmp(name, "Extract") || !strcmp(name, "Exclude");
   if (!pair && strcmp(name, "Partial") && strcmp(name, "Required") &&
       strcmp(name, "Readonly") && strcmp(name, "NonNullable") &&
-      strcmp(name, "ReturnType") && strcmp(name, "Awaited")) {
+      strcmp(name, "ReturnType") && strcmp(name, "Awaited") &&
+      strcmp(name, "NoInfer")) {
     return NULL;
   }
   Node *args = use->items;
@@ -225,6 +226,11 @@ static Type *utility_type(Frontend *f, Scope *scope, Node *use) {
   }
   Type *base = frontend_type(f, scope, args);
   Type *keys = pair ? frontend_type(f, scope, args->next) : NULL;
+  /* Inference follows the written parameter pattern. Once arguments have
+   * been inferred, NoInfer<T> is checked as T with no additional wrapper. */
+  if (!strcmp(name, "NoInfer")) {
+    return base;
+  }
   if (!strcmp(name, "Awaited")) {
     return frontend_awaited(f, base);
   }
