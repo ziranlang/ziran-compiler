@@ -4,6 +4,21 @@ static const char *management_type(const char *owner) {
   static const struct {
     const char *source, *target;
   } types[] = {
+      {"javax.management.monitor.Monitor", "$MonitorConfig"},
+      {"javax.management.monitor.MonitorMBean", "$MonitorConfig"},
+      {"javax.management.monitor.CounterMonitor", "$CounterMonitor"},
+      {"javax.management.monitor.CounterMonitorMBean", "$CounterMonitor"},
+      {"javax.management.monitor.GaugeMonitor", "$GaugeMonitor"},
+      {"javax.management.monitor.GaugeMonitorMBean", "$GaugeMonitor"},
+      {"javax.management.monitor.StringMonitor", "$StringMonitor"},
+      {"javax.management.monitor.StringMonitorMBean", "$StringMonitor"},
+      {"javax.management.timer.Timer", "$TimerRecords"},
+      {"javax.management.timer.TimerMBean", "$TimerRecords"},
+      {"javax.management.timer.TimerNotification", "$TimerNotice"},
+      {"java.lang.management.LockInfo", "$LockInfo"},
+      {"java.lang.management.MonitorInfo", "$MonitorInfo"},
+      {"java.lang.management.MemoryUsage", "$MemoryUsage"},
+      {"java.lang.management.MemoryNotificationInfo", "$MemoryNotice"},
       {"javax.management.Notification", "$ManagedNotice"},
       {"javax.management.AttributeChangeNotification", "$AttributeNotice"},
       {"javax.management.NotificationFilterSupport", "$TypeFilter"},
@@ -508,4 +523,5 @@ static const char management_support[] =
     "$MBeanInfo(this.name,this.description,this.attributes,this.constructors,this."
     "operations,this.notifications,this.descriptor);}} "
 #include "management_values.h"
+#include "monitor_values.h"
     ;
