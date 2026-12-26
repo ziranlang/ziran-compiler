@@ -1,17 +1,28 @@
-/* Android's ConstantValue fields are Java compile-time constants, not host
+/* SDK ConstantValue fields are Java compile-time constants, not host
  * calls. Keep their declared Java type for promotion, overloads and casts. */
 #include "android_constants.h"
 
-static const char *android_name(size_t index) {
+#include "jdk_constants.h"
+
+/* Android keys begin with android., before every exported JDK package. */
+static const size_t android_count =
+    sizeof android_constants / sizeof *android_constants;
+static const size_t sdk_count = sizeof android_constants / sizeof *android_constants +
+                                sizeof jdk_constants / sizeof *jdk_constants;
+
+static const char *sdk_name(size_t index) {
+  if (index >= android_count) {
+    return jdk_constants[index - android_count];
+  }
   size_t offset = android_constants[index], width = sizeof android_constant_text[0];
   return android_constant_text[offset / width] + offset % width;
 }
 
-static size_t android_lower_bound(const char *name) {
-  size_t low = 0, high = sizeof android_constants / sizeof *android_constants;
+static size_t sdk_lower_bound(const char *name) {
+  size_t low = 0, high = sdk_count;
   while (low < high) {
     size_t middle = low + (high - low) / 2;
-    if (strcmp(android_name(middle), name) < 0) {
+    if (strcmp(sdk_name(middle), name) < 0) {
       low = middle + 1;
     } else {
       high = middle;
@@ -20,23 +31,21 @@ static size_t android_lower_bound(const char *name) {
   return low;
 }
 
-static int android_class(Java *j, const char *name) {
+static int sdk_class(Java *j, const char *name) {
   const char *prefix = format(j, "%s#", name);
-  size_t index = android_lower_bound(prefix);
-  return index < sizeof android_constants / sizeof *android_constants &&
-         !strncmp(android_name(index), prefix, strlen(prefix));
+  size_t index = sdk_lower_bound(prefix);
+  return index < sdk_count && !strncmp(sdk_name(index), prefix, strlen(prefix));
 }
 
-static const char *android_field(Java *j, const char *owner, const char *field) {
+static const char *sdk_field(Java *j, const char *owner, const char *field) {
   const char *key = format(j, "%s#%s", owner, field);
-  size_t index = android_lower_bound(key);
-  return index < sizeof android_constants / sizeof *android_constants &&
-                 !strcmp(android_name(index), key)
-             ? android_name(index) + strlen(key) + 1
+  size_t index = sdk_lower_bound(key);
+  return index < sdk_count && !strcmp(sdk_name(index), key)
+             ? sdk_name(index) + strlen(key) + 1
              : NULL;
 }
 
-static const char *android_expression(Java *j) {
+static const char *sdk_expression(Java *j) {
   if (j->l.token.kind != TOK_NAME || lookup(j->locals, j->l.token.text) ||
       lookup(j->members, j->l.token.text)) {
     return NULL;
@@ -52,19 +61,22 @@ static const char *android_expression(Java *j) {
   if (static_import) {
     Name *type = lookup(j->declared_types, static_import->type);
     if (type) {
-      constant = android_field(j, type->type, first);
+      constant = sdk_field(j, type->type, first);
     }
   }
   while (!constant && token_take(&look, ".") && look.token.kind == TOK_NAME) {
     const char *field = look.token.text;
-    constant = android_field(j, owner, field);
+    constant = sdk_field(j, owner, field);
     if (!constant && !import) {
+      if (!strchr(owner, '.')) {
+        constant = sdk_field(j, format(j, "java.lang.%s", owner), field);
+      }
       for (Name *package = j->imports; package; package = package->next) {
         const char *candidate =
-            android_field(j, format(j, "%s.%s", package->name, owner), field);
-        if (candidate) {
+            sdk_field(j, format(j, "%s.%s", package->name, owner), field);
+        if (candidate && candidate != constant) {
           if (constant) {
-            error(j, "ambiguous Android constant import");
+            error(j, "ambiguous SDK constant import");
           }
           constant = candidate;
         }

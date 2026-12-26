@@ -436,7 +436,7 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
   }
   free(names);
   if (!target) {
-    if (android_class(j, name)) {
+    if (sdk_class(j, name)) {
       return;
     }
     source_error(j->l.source, at, "Java: unsupported import %s", name);
@@ -458,14 +458,13 @@ static void path(Java *j, int imported) {
     if (is_static && (token_is(&j->l, "*") || after(j, ";"))) {
       if (take(j, "*")) {
         const char *file = source_import(j, name, at);
-        if (!file && android_class(j, name)) {
+        if (!file && sdk_class(j, name)) {
           const char *prefix = format(j, "%s#", name);
           size_t length = strlen(prefix);
-          for (size_t index = android_lower_bound(prefix);
-               index < sizeof android_constants / sizeof *android_constants &&
-               !strncmp(android_name(index), prefix, length);
+          for (size_t index = sdk_lower_bound(prefix);
+               index < sdk_count && !strncmp(sdk_name(index), prefix, length);
                index++) {
-            declare(j, &j->static_imports, android_name(index) + length, simple, 1);
+            declare(j, &j->static_imports, sdk_name(index) + length, simple, 1);
           }
           break;
         }
@@ -1038,9 +1037,9 @@ static const char *operand(Java *j) {
   qualify(j);
   Token t = j->l.token;
   const char *kind = "";
-  const char *android_type = android_expression(j);
-  if (android_type) {
-    kind = android_type;
+  const char *sdk_type = sdk_expression(j);
+  if (sdk_type) {
+    kind = sdk_type;
   } else if (token_is(&j->l, "ServiceLoader") &&
              !lookup(j->declared_types, "ServiceLoader") && after(j, ".")) {
     service_loader(j);
