@@ -5805,6 +5805,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                 *prop = *member;
                 prop->type = value;
                 check_object_property(c, t, prop);
+                add_computed_property(c, t, NULL, value, frontend_disposal_key(p->b));
                 matched = 1;
                 break;
               }

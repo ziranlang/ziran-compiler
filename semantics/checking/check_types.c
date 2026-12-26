@@ -1010,6 +1010,22 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
       return assignable(from->element, to->number_index, depth + 1, path);
     }
   }
+  /* A constructor can itself be a resource. Class and interface members
+   * retain their computed key on the declaration, whereas object literals
+   * store a protocol slot. A string with the same spelling is not a symbol. */
+  if (to->kind == ZX_OBJECT && to->library_name &&
+      (!strcmp(to->library_name, "Disposable") ||
+       !strcmp(to->library_name, "AsyncDisposable"))) {
+    int index = !strcmp(to->library_name, "AsyncDisposable");
+    Type *method = from->disposal[index];
+    for (Symbol *p = from->properties; !method && p; p = p->next) {
+      if (!p->optional && p->declaration &&
+          frontend_disposal_key(p->declaration->d) == index) {
+        method = p->type;
+      }
+    }
+    return method && assignable(method, to->disposal[index], depth + 1, path);
+  }
   int primitive =
       from->kind == ZX_STRING || from->kind == ZX_NUMBER || from->kind == ZX_BOOLEAN;
   if (primitive && to->kind == ZX_OBJECT && !to->name && !to->library_name &&
