@@ -1,0 +1,23 @@
+"""Exercise the SDK driver and run the serialized Kotlin programs."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+fixtures = Path(__file__).resolve().parent
+sdk = fixtures.parents[4]
+with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
+    for name, expected in [("Main", "yes 14 29\n4|9|16\n"), ("Features", "1 17\n7\n3\n")]:
+        image = Path(scratch) / f"{name}.zx"
+        subprocess.run([sdk / "ziran", "build", fixtures / f"{name}.kt", "--target", "zx",
+                        "-o", image], cwd=sdk, check=True)
+        output = subprocess.check_output([sdk / "ziran", "run", image], cwd=sdk,
+                                         text=True, timeout=15)
+        if output != expected:
+            raise AssertionError((name, output, expected))
+    invalid = Path(scratch) / "Invalid.kt"
+    invalid.write_text("fun main() { val x = }\n")
+    result = subprocess.run([sdk / "ziran", "build", invalid, "--target", "zx", "-o",
+                             Path(scratch) / "Invalid.zx"], cwd=sdk, capture_output=True)
+    if result.returncode == 0 or b"expected identifier" not in result.stderr:
+        raise AssertionError(result)
