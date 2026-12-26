@@ -766,7 +766,8 @@ static void trace(Link *link, int library) {
 /* Tentatively remove private record fields before tracing slot demand. If
  * reachable reflection observes locals or captures, restore the full records
  * and trace the added loads. A dead reflection helper is not an observer. */
-static void private_records(Link *link, int restore) {
+static int private_records(Link *link, int restore) {
+  int changed = 0;
   Arena *arena = &link->frontend->arena;
   for (SourceModule *source = link->frontend->modules; source; source = source->next) {
     for (SourcePrivateRecord *record = source->private_records; record;
@@ -786,6 +787,7 @@ static void private_records(Link *link, int restore) {
       uint32_t count = 1;
       for (uint32_t i = 0; i < record->count; i++) {
         if (!record->used[i]) {
+          changed = 1;
           omitted[record->loads[i]] = restore ? 0 : 2;
           if (!restore) {
             continue;
@@ -800,6 +802,7 @@ static void private_records(Link *link, int restore) {
       object->count = count;
     }
   }
+  return changed;
 }
 
 static int observes_private_records(const Link *link) {
@@ -1821,11 +1824,10 @@ void frontend_link(Frontend *f, int flags) {
     omit_parts(&link);
   }
   /* An exported closure may be inspected by a later image. */
-  if (!library) {
-    private_records(&link, 0);
-  }
+  int hidden_fields = !library && private_records(&link, 0);
   trace(&link, library && !external);
-  if (!library && observes_private_records(&link)) {
+  /* Only hidden namespace fields can add edges on a second trace. */
+  if (hidden_fields && observes_private_records(&link)) {
     private_records(&link, 1);
     trace(&link, library && !external);
   }
