@@ -56,8 +56,8 @@ typedef struct {
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
   int arrays, buffers, sequences, maps, vectors, geometry, calendar, swing, atomics,
-      printing, events, class_objects, redirect, throwables, exception_types, services,
-      finalization, in_main, weak_refs;
+      printing, events, builders, class_objects, redirect, throwables, exception_types,
+      services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -581,7 +581,20 @@ static const char *collection_type(const char *owner) {
 static int swing_type(const char *owner);
 static int print_set_type(const char *owner);
 
+static int builder_type(Java *j, const char *name) {
+  if (!strncmp(name, "java.lang.", 10)) {
+    name += 10;
+  } else if (lookup(j->declared_types, name)) {
+    return 0;
+  }
+  return !strcmp(name, "StringBuilder") || !strcmp(name, "StringBuffer");
+}
+
 static const char *mapped_type(Java *j, const char *base) {
+  if (builder_type(j, base)) {
+    j->builders = 1;
+    return "$Builder";
+  }
   const char *storage = collection_type(base);
   if (storage && strchr(base, '<')) {
     if (!strcmp(storage, "$Sequence")) {
@@ -1100,6 +1113,7 @@ static const char *type_test(Java *j, const char *name) {
 #include "atomics.h"
 #include "printing.h"
 #include "events.h"
+#include "builders.h"
 #include "finalization.h"
 
 static void class_declaration(Java *j, Name *nested, int local, const char *anonymous,
@@ -1127,13 +1141,23 @@ static const char *sdk_constructor(Java *j) {
       return NULL;
     }
     owner = import->type;
-  } else if (strcmp(owner, "java") && strcmp(owner, "javax")) {
+  } else if (!builder_type(j, owner) && strcmp(owner, "java") &&
+             strcmp(owner, "javax")) {
     return NULL;
   }
   lex_next(&look);
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  if (builder_type(j, owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->builders = 1;
+    write_word(j, "new $Builder");
+    arguments(j);
+    return owner;
   }
   if (token_is(&look, "<")) {
     const char *sequence = sequence_constructor(j, owner, look);
@@ -1555,6 +1579,10 @@ static const char *operand(Java *j) {
         kind = !strcmp(name, "floatValue") ? "float"
                : !strcmp(name, "intValue") ? "int"
                                            : "double";
+        continue;
+      }
+      if (instance && builder_type(j, kind) && token_is(&j->l, "(")) {
+        kind = builder_method(j, kind, name);
         continue;
       }
       /* Java String and CharSequence expose UTF-16 units. The shared string
@@ -1982,6 +2010,9 @@ static void expression(Java *j, const char *target) {
   }
   size_t start = j->length;
   const char *from = operation(j, 2);
+  if (target && !strcmp(target, "var") && builder_type(j, from) && j->locals) {
+    j->locals->type = from;
+  }
   convert(j, start, target, from);
 }
 
@@ -3221,6 +3252,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   package_imports(&j);
   emit_descriptors(&j);
+  if (j.builders) {
+    wrap(&j, 0, builder_support, "");
+  }
   if (j.events) {
     wrap(&j, 0, event_support, "");
   }
