@@ -1045,6 +1045,7 @@ static void check_access(Check *c, Node *n, Type *object, const char *name) {
       /* Subclasses can access inherited protected instance members through
        * their own instances or descendants, but not through a sibling. */
       if (object->constructor || check_derives_from(object->syntax, owner) ||
+          (n->kind == N_GET && n->c) || /* lowered super lookup with a lexical home */
           (n->a && n->a->kind == N_NAME && !strcmp(n->a->text, "super"))) {
         return;
       }
@@ -2078,8 +2079,9 @@ static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constr
  * definitions, so both expressions are evaluated in declaration order. */
 static void check_computed_member(Check *c, Node *members, Node *field) {
   Node *key = field->d;
-  if (!key || key->kind != N_GET || key->a->kind != N_NAME ||
-      !strcmp(key->a->text, "Symbol") || frontend_javascript_source(field->source)) {
+  if (!key || frontend_javascript_source(field->source) ||
+      (key->kind != N_NAME && (key->kind != N_GET || key->a->kind != N_NAME ||
+                               !strcmp(key->a->text, "Symbol")))) {
     return;
   }
   for (Node *other = members->items; other != field; other = other->next) {
@@ -2087,7 +2089,8 @@ static void check_computed_member(Check *c, Node *members, Node *field) {
       continue;
     }
     Type *type = frontend_infer(c->frontend, c->scope, key);
-    if (type->kind != TYPE_LITERAL && !(type->kind == TYPE_SYMBOL && type->syntax)) {
+    if (type->kind != TYPE_LITERAL && !(type->kind == TYPE_SYMBOL && type->syntax) &&
+        !unique_symbol_key(key)) {
       return;
     }
     if (field->c && other->c && !!field->b != !!other->b) {

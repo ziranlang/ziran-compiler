@@ -56,6 +56,13 @@ static int same(Node *a, Node *b) {
            frontend_resolve(a->symbol) == frontend_resolve(b->symbol);
   }
   if (a->kind == N_GET) {
+    /* Lowered super reads have a fresh cast on this at each access. Match
+     * their lexical home and receiver, keeping them distinct from this.x. */
+    if (a->c || b->c) {
+      return a->c && b->c && !strcmp(a->text, b->text) && same(a->c, b->c) &&
+             same(a->a->kind == N_CAST ? a->a->a : a->a,
+                  b->a->kind == N_CAST ? b->a->a : b->a);
+    }
     Node *left = private_reader(a->a), *right = private_reader(b->a);
     if (left || right) {
       return left && right && same(left->a, right->a) &&

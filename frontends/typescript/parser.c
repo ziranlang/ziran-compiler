@@ -3633,13 +3633,13 @@ static Node *variables(Parser *p, int terminator) {
     if (b->a->kind == N_NAME && token_take(l, "!")) {
       b->flags |= F_DEFINITE;
       if (!token_is(l, ":")) {
-        source_error(
+        source_diagnostic(
             b->source, b->start,
             "TS1264: A definite assignment assertion requires a type annotation.");
       }
     }
     if (token_take(l, ":")) {
-      b->annotation = parse_binding_type(p, 0);
+      b->annotation = parse_binding_type(p, BIND_VARIABLE);
       if (!(b->flags & F_CONST) && b->annotation->kind == N_TYPE_NAME &&
           !strcmp(b->annotation->text, "unique symbol")) {
         source_diagnostic(
@@ -3679,9 +3679,9 @@ static Node *variables(Parser *p, int terminator) {
         b->b->name_start = b->a->start;
       }
       if (b->flags & F_DEFINITE) {
-        source_error(b->source, b->start,
-                     "TS1263: An initialized variable cannot have a definite "
-                     "assignment assertion.");
+        source_diagnostic(b->source, b->start,
+                          "TS1263: An initialized variable cannot have a definite "
+                          "assignment assertion.");
       }
       if (p->ambient && (!(n->flags & F_CONST) || b->annotation)) {
         source_diagnostic(b->source, b->b->start,

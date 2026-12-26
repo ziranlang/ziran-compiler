@@ -1207,11 +1207,12 @@ Node *parse_type(Parser *p) {
 /* In a declaration the annotation ends before a default or a separator.
  * In contrast, a tuple slot, conditional type or assertion expression may
  * legitimately be followed by a question mark. */
-Node *parse_binding_type(Parser *p, int parameter) {
+Node *parse_binding_type(Parser *p, BindingContext context) {
+  int parameter = context == BIND_PARAMETER;
   Lexer *l = &p->lex;
   Node *type =
       type_expression(p, !parameter || token_is(l, "asserts") || token_is(l, "this"));
-  if (type->kind == N_TYPE_PREDICATE) {
+  if (context != BIND_FIELD && type->kind == N_TYPE_PREDICATE) {
     source_diagnostic(l->source, type->start,
                       "TS1228: A type predicate is only allowed in return type "
                       "position for functions and methods.");
@@ -1656,7 +1657,7 @@ static Node *parameters(Parser *p, int allow_rest, int constructor) {
       if (constructor) {
         p->this_type_context = THIS_TYPE_INVALID;
       }
-      n->annotation = parse_binding_type(p, 1);
+      n->annotation = parse_binding_type(p, BIND_PARAMETER);
       p->this_type_context = outer_this;
     }
     if (receiver && token_is(l, "=")) {

@@ -58,7 +58,10 @@ Node *parse_expression(Parser *, int);
 Node *parse_statement(Parser *);
 Node *parse_function_literal(Source *, Node *parameters, unsigned flags);
 Node *parse_type(Parser *);
-Node *parse_binding_type(Parser *, int);
+
+typedef enum { BIND_VARIABLE, BIND_PARAMETER, BIND_FIELD } BindingContext;
+
+Node *parse_binding_type(Parser *, BindingContext);
 Node *parse_heritage_type(Parser *);
 Node *parse_assertion_type(Parser *);
 Node *parse_type_parameters(Parser *);

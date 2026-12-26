@@ -236,8 +236,16 @@ void parse_pair_computed_accessors(Node *getter, Node *setter) {
     return;
   }
   for (Node *part = setter->c->items; part; part = part->next) {
-    if (!strcmp(part->text, "set") && part->a->items) {
-      Node *value = part->a->items;
+    Node *method = part->a;
+    /* A decorated descriptor reads the replacement binding. Its initializer
+     * still owns the original signature and untyped setter parameter. */
+    if (method->kind == N_NAME && method->symbol && method->symbol->declaration &&
+        method->symbol->declaration->kind == N_BIND) {
+      method = method->symbol->declaration->b;
+    }
+    if (!strcmp(part->text, "set") && method && method->kind == N_FUNCTION &&
+        method->items) {
+      Node *value = method->items;
       while (value->next) { /* A method on the prototype has its receiver first. */
         value = value->next;
       }
@@ -3003,7 +3011,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                      "TS18006: Classes may not have a field named 'constructor'.");
       }
       if (token_take(l, ":")) {
-        member->annotation = parse_type(p);
+        member->annotation = parse_binding_type(p, BIND_FIELD);
       }
       if (token_take(l, "=")) {
         if (member->flags & (F_AMBIENT | F_DEFINITE)) {
