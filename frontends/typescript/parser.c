@@ -375,7 +375,7 @@ static Node *function_parameters(Parser *p, Node *fn, int generator) {
   }
   /* A nested ordinary function may bind await even inside an async body. */
   p->async_body = 0;
-  p->async_parameters = !!(fn->flags & F_ASYNC);
+  p->async_parameters = (fn->flags & F_ASYNC) ? PARAM_ASYNC : PARAM_NORMAL;
   Node *params = parse_parameters(p, 1);
   p->class_field = field;
   p->async_body = async_body;
@@ -866,7 +866,9 @@ static Node *arrow(Parser *p, int single, int is_async) {
   }
   n->type_parameters = parse_type_parameters(p);
   int async_parameters = p->async_parameters;
-  p->async_parameters |= is_async || p->async_body;
+  if (is_async || p->async_body) {
+    p->async_parameters = PARAM_ASYNC_ARROW;
+  }
   if (single) {
     Node *param = make(p, N_PARAM);
     param->a = parse_pattern(p);
@@ -2778,6 +2780,10 @@ Node *parse_expression(Parser *p, int minimum) {
     }
     left = make(p, N_YIELD);
     lex_next(l);
+    if (p->yield_scope == YIELD_PARAMETER && token_is(l, "=>") &&
+        !frontend_javascript_source(l->source)) {
+      source_syntax_error(l->source, l->token.start, "TS1005: ',' expected.");
+    }
     if (!l->token.line_break_before && !token_is(l, ";") && !token_is(l, "}") &&
         !token_is(l, ")") && !token_is(l, ",") && !token_is(l, "]") &&
         !token_is(l, ":") && l->token.kind != TOK_END) {
@@ -2835,7 +2841,8 @@ Node *parse_expression(Parser *p, int minimum) {
   if (await_operator) {
     /* An awaited value is an operand of the binary operators that follow. */
     left = make(p, N_AWAIT);
-    if (!p->function_depth && !p->static_block && !p->top_level_await &&
+    if (!p->function_depth && !p->async_parameters &&
+        p->yield_scope != YIELD_PARAMETER && !p->static_block && !p->top_level_await &&
         !frontend_javascript_source(l->source)) {
       p->top_level_await = left;
     }
@@ -2849,6 +2856,9 @@ Node *parse_expression(Parser *p, int minimum) {
     if ((p->static_block || p->async_parameters) &&
         !frontend_javascript_source(l->source) &&
         (token_is(l, "]") || token_is(l, ")") || token_is(l, "=>"))) {
+      if (p->async_parameters == PARAM_ASYNC_ARROW && token_is(l, "=>")) {
+        source_syntax_error(l->source, l->token.start, "TS1005: ',' expected.");
+      }
       source_syntax_diagnostic(l->source, l->token.start,
                                "TS1109: Expression expected.");
       p->syntax_error = 1;
@@ -3961,6 +3971,11 @@ Node *parse_statement(Parser *p) {
 static Node *parse_statement_body(Parser *p) {
   Lexer *l = &p->lex;
   check_escaped_keyword(l);
+  if (!frontend_javascript_source(l->source) && l->token.kind == TOK_OPERATOR &&
+      parse_assignment_operator(l->token.text)) {
+    source_syntax_error(l->source, l->token.start,
+                        "TS1128: Declaration or statement expected.");
+  }
   Node *n = make(p, N_EMPTY);
   if (token_take(l, ";")) {
     if (p->ambient) {

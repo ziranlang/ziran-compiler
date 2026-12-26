@@ -22,7 +22,9 @@ typedef struct {
   unsigned depth, for_head_depth;
   size_t missing_expression;
   int ambient, class_depth, derived, computed_name, namespace_body, enum_initializer,
-      async_body, async_parameters, class_field;
+      async_body, class_field;
+
+  enum { PARAM_NORMAL, PARAM_ASYNC, PARAM_ASYNC_ARROW } async_parameters;
 
   enum { THIS_TYPE_NORMAL, THIS_TYPE_INTERFACE, THIS_TYPE_INVALID } this_type_context;
 
