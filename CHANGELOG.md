@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- Java supports local byte and character pipes, line-number input and binary floating-point streams.
 - Java supports in-memory ZIP, JAR and gzip streams, manifest attributes and checksums.
 - Standalone checks prefer FTLC for the register test, validator and C test fixtures. Native field reads work without a call graph.
 - Java supports in-memory DOM and SAX parsing, XPath selections, XML Schema calendars and durations, StAX event streams and ImageIO metadata trees.
