@@ -4330,6 +4330,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   emit_descriptors(&j);
   if (j.naming) {
+    j.maps = j.sequences = 1;
     wrap(&j, 0, naming_support, "");
   }
   if (j.character_data) {
