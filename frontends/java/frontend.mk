@@ -1,4 +1,4 @@
-# This package exports one host parser; numeric.c is compiled into guest images.
+# The host archive excludes the numeric and calendar guest sources.
 JAVA_FRONTEND_ROOT ?= src/compiler/frontends/java
 JAVA_FRONTEND_SDK ?= .
 JAVA_FRONTEND_BUILD ?= $(BUILD_DIR)

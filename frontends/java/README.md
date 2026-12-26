@@ -28,12 +28,14 @@ from its direct compilation inputs. The production source manifest retains
 that unit for existing SDK and Windows source builds. SDK consumers can include
 `frontend.mk`, remove `src/compiler/frontends/java/parser.c` from their direct
 compiler units, and link `$(JAVA_FRONTEND_ARCHIVE)` after their compiler objects.
-Use the consumer's shared headers and compiler flags; keep `numeric.c` available
-under `frontends/java` when staging source dependencies.
+Use the consumer's shared headers and compiler flags. Stage `numeric.c` and
+`calendar.c` under `frontends/java`. Calendar conversions also need the SDK's
+`modules/time/gregorian.h` at its standard path.
 
 `numeric.c` is compiled into application images for Java float rounding,
-NaN/saturating casts and low-word integer multiplication. It is excluded from
-the host parser archive. Android metadata and SDK tooling remain in this source
+NaN/saturating casts and low-word integer multiplication. `calendar.c` provides
+Gregorian month lengths and conversions between dates and epoch days. Both
+sources are excluded from the host parser archive. Android metadata and SDK tooling remain in this source
 package; packaging does not remove their dependencies or claim complete Java
 coverage or language-neutral execution.
 

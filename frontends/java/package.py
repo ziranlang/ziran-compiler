@@ -9,8 +9,8 @@ NAME = "java"
 MAKE_PREFIX = "JAVA_FRONTEND"
 ARCHIVE = "libziran-java.a"
 UNITS = ("parser.c",)
-# numeric.c is compiled into application images, never into the host parser.
-GUEST_SOURCES = ("numeric.c",)
+# Application images compile these sources separately from the host parser.
+GUEST_SOURCES = ("numeric.c", "calendar.c")
 EXPORTS = ("java_parse",)
 # Java expressions reuse the TypeScript package's lexer and precedence parser.
 REQUIRES = ("typescript",)
