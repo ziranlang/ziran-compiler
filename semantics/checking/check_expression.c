@@ -4527,6 +4527,18 @@ static Type *call(Check *c, Node *n, Type *context) {
     }
   }
   Type *result = fn->result;
+  if (fn->receiver && fn->receiver->name && !strcmp(fn->receiver->name, "Date") &&
+      n->a->kind == N_INDEX && count == 1 && n->items->kind == N_STRING) {
+    const char *key = frontend_symbol_key(f, n->a->b);
+    if (key && !strcmp(key, "[Symbol.toPrimitive]")) {
+      if (!strcmp(n->items->text, "number")) {
+        result = primitive(c, ZX_NUMBER);
+      } else if (!strcmp(n->items->text, "default") ||
+                 !strcmp(n->items->text, "string")) {
+        result = primitive(c, ZX_STRING);
+      }
+    }
+  }
   if (n->a->kind == N_GET && n->a->a->type && n->a->a->type->kind == ZX_FUNCTION) {
     Type *target = n->a->a->type;
     if (!strcmp(n->a->text, "bind") && count) {

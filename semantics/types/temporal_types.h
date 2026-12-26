@@ -62,6 +62,9 @@ static Type *temporal_namespace(Frontend *f) {
     fn->library_name = signatures[i].declaration;
     fn->properties = declaration->properties;
     fn->result = get_property(f, declaration, "prototype");
+    /* Computed keys are omitted from the generated library records. */
+    property(f, fn->result, "[Symbol.toStringTag]", frontend_primitive(f, ZX_STRING),
+             0);
     fn->required = signatures[i].required;
     fn->arity = signatures[i].arity;
     fn->parameters = source_alloc(&f->arena, fn->arity * sizeof *fn->parameters);

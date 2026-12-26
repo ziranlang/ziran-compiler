@@ -342,6 +342,14 @@ static Type *temporal_interface(Frontend *, const char *);
 static Type *date_type(Frontend *f) {
   Type *t = frontend_primitive(f, ZX_OBJECT);
   t->name = "Date";
+  Type *convert = frontend_primitive(f, ZX_FUNCTION);
+  convert->receiver = t;
+  convert->required = convert->arity = 1;
+  convert->parameters = source_alloc(&f->arena, sizeof *convert->parameters);
+  convert->parameters[0] = frontend_primitive(f, ZX_STRING);
+  convert->result =
+      frontend_union(f, convert->parameters[0], frontend_primitive(f, ZX_NUMBER));
+  property(f, t, "[Symbol.toPrimitive]", convert, 0);
   for (size_t i = 0; i < sizeof date_methods / sizeof *date_methods; i++) {
     const DateMethod *method = &date_methods[i];
     Type *fn = frontend_primitive(f, ZX_FUNCTION);
