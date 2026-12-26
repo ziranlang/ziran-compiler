@@ -5,6 +5,22 @@ static const char *geometry_constructor(Java *j, const char *owner, Lexer look) 
     return NULL;
   }
   const char *kind = owner + 14;
+  if (!strcmp(kind, "GeneralPath") || !strcmp(kind, "Path2D.Float") ||
+      !strcmp(kind, "Path2D.Double") || !strcmp(kind, "FlatteningPathIterator")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->awt = j->geometry = 1;
+    j->numeric |= 1;
+    if (!strcmp(kind, "FlatteningPathIterator")) {
+      write_word(j, "new $PathIter");
+      arguments(j);
+    } else {
+      write_word(j, "new $Path");
+      argument_list(j, !strcmp(kind, "Path2D.Double") ? "false" : "true");
+    }
+    return owner;
+  }
   const char *suffix = strchr(kind, '.');
   if (!suffix || (strcmp(suffix, ".Float") && strcmp(suffix, ".Double"))) {
     return NULL;
@@ -18,7 +34,7 @@ static const char *geometry_constructor(Java *j, const char *owner, Lexer look) 
       while (j->l.token.start < look.token.start) {
         next(j);
       }
-      j->geometry = 1;
+      j->awt = j->geometry = 1;
       j->numeric |= 1;
       write_word(j, "new $Geometry");
       argument_list(j, format(j, "'%s',%s", shapes[i],
@@ -53,8 +69,11 @@ static const char geometry_support[] =
     "this.y+this.height;}getCenterX():number{return "
     "this.x+this.width/2;}getCenterY():number{return "
     "this.y+this.height/2;}isEmpty():boolean{return this.width<=0||this.height<=0;}"
-    "setLocation(x:number,y:number):void{this.x=this.cast(x);this.y=this.cast(y);}"
-    "setFrame(x:number,y:number,w:number,h:number):void{this.setLocation(x,y);this."
+    "setLocation(x:any,y?:any):void{this.x=this.cast(y===undefined?x.x:x);this.y=this."
+    "cast(y===undefined?x.y:y);}"
+    "setFrame(x:any,y?:any,w?:any,h?:any):void{if(w===undefined){const "
+    "d=y===undefined?x:y;this.setFrame(x.x,x.y,d.width,d.height);return;}this."
+    "setLocation(x,y);this."
     "width=this.cast(w);this.height=this.cast(h);}setRect(...p:any[]):void{if(p.length="
     "==1)this.setFrame(p[0].x,p[0].y,p[0].width,p[0].height);else "
     "this.setFrame(p[0],p[1],p[2],p[3]);}"
@@ -76,7 +95,9 @@ static const char geometry_support[] =
     "this.y2;}point(x:number,y:number):$Geometry{return new "
     "$Geometry('Point2D',this.single,x,y);}getP1():$Geometry{return "
     "this.point(this.x1,this.y1);}getP2():$Geometry{return "
-    "this.point(this.x2,this.y2);}setLine(x:number,y:number,u:number,v:number):void{"
+    "this.point(this.x2,this.y2);}setLine(x:any,y?:any,u?:any,v?:any):void{if(y==="
+    "undefined){this.setLine(x.x1,x.y1,x.x2,x.y2);return;}if(u===undefined){this."
+    "setLine(x.x,x.y,y.x,y.y);return;}"
     "this.x1=this.cast(x);this.y1=this.cast(y);this.x2=this.cast(u);this.y2=this.cast("
     "v);}"
     "getCtrlX():number{return this.ctrlx;}getCtrlY():number{return "
@@ -86,22 +107,15 @@ static const char geometry_support[] =
     "this.ctrlx2;}getCtrlY2():number{return this.ctrly2;}getCtrlP1():$Geometry{return "
     "this.point(this.ctrlx1,this.ctrly1);}getCtrlP2():$Geometry{return "
     "this.point(this.ctrlx2,this.ctrly2);}"
-    "setCurve(...p:number[]):void{this.curve(p);}curve(p:number[]):void{this.setLine(p["
+    "curve(p:number[]):void{this.setLine(p["
     "0],p[1],p[p.length-2],p[p.length-1]);if(this.kind==='QuadCurve2D'){this.ctrlx="
     "this.cast(p[2]);this.ctrly=this.cast(p[3]);}else{this.ctrlx1=this.cast(p[2]);this."
     "ctrly1=this.cast(p[3]);this.ctrlx2=this.cast(p[4]);this.ctrly2=this.cast(p[5]);}}"
-    "outcode(x:number,y:number):number{const "
+    "outcode(x:any,y?:any):number{if(y===undefined)return this.outcode(x.x,x.y);const "
     "h=this.width<=0?5:x<this.x?1:x>this.getMaxX()?4:0;const "
     "v=this.height<=0?10:y<this.y?2:y>this.getMaxY()?8:0;return h|v;}"
     "getBounds2D():$Geometry{if(this.kind==='Line2D'||this.kind==='CubicCurve2D'||this."
-    "kind==='QuadCurve2D'){let l=this.x1;let t=this.y1;let r=l;let b=t;const "
-    "xs=[this.x2];const "
-    "ys=[this.y2];if(this.kind==='QuadCurve2D'){xs.push(this.ctrlx);ys.push(this.ctrly)"
-    ";}if(this.kind==='CubicCurve2D'){xs.push(this.ctrlx1);xs.push(this.ctrlx2);ys."
-    "push(this.ctrly1);ys.push(this.ctrly2);}for(let "
-    "i=0;i<xs.length;i++){if(xs[i]<l)l=xs[i];if(xs[i]>r)r=xs[i];if(ys[i]<t)t=ys[i];if("
-    "ys[i]>b)b=ys[i];}return new "
-    "$Geometry('Rectangle2D',this.single,l,t,r-l,b-t);}return new "
+    "kind==='QuadCurve2D')return this.path().getBounds2D();return new "
     "$Geometry('Rectangle2D',this.single,this.x,this.y,this.width,this.height);}"
     "combine(b:$Geometry,union:boolean):$Geometry{const "
     "x=(this.x<b.x)===union?this.x:b.x;const y=(this.y<b.y)===union?this.y:b.y;const "
@@ -110,4 +124,6 @@ static const char geometry_support[] =
     "$Geometry('Rectangle2D',this.single&&b.single,x,y,r-x,d-y);}createUnion(b:$"
     "Geometry):$Geometry{return "
     "this.combine(b,true);}createIntersection(b:$Geometry):$Geometry{return "
-    "this.combine(b,false);}} ";
+    "this.combine(b,false); } "
+#include "paths.h"
+    ;
