@@ -451,6 +451,15 @@ static const char tk_source[] =
     "$tuple(list(path, \"image\", \"names\"));\n"
     "      if (method === \"image_names\" || method === \"image_types\")\n"
     "        return $tuple(list(\"image\", method.slice(6)));\n"
+    /* Canvas and Treeview focus an item independently of keyboard focus.
+     * Canvas returns integer IDs, Treeview returns text even for numeric IDs. */
+    "      if (method === \"focus\" && (type === \"Canvas\" || type === \"Treeview\")) "
+    "{\n"
+    "        if (type === \"Treeview\" && kw.item !== undefined) a.push(kw.item);\n"
+    "        const end = a.indexOf(null);\n"
+    "        const item = call(path, \"focus\", ...(end < 0 ? a : a.slice(0, end)));\n"
+    "        return type === \"Canvas\" && item !== \"\" ? Number(item) : item;\n"
+    "      }\n"
     "      if (method === \"focus\" || method === \"focus_set\" || method === "
     "\"focus_force\") {\n"
     "        if (method === \"focus_force\") call(\"focus\", \"-force\", path);\n"
@@ -671,8 +680,15 @@ static const char tk_source[] =
     "        if (parts[1] === \"slaves\")\n"
     "          return list(parts[0], \"slaves\", path, ...opts).map((key) => "
     "ctx.widgets[key]);\n"
-    "        if (parts[1] === \"propagate\" && !a.length)\n"
-    "          return api.getboolean(call(parts[0], \"propagate\", path));\n"
+    /* Misc._getboolean returns None for a false Tcl integer. Passing None
+     * explicitly is a setter call, distinct from omitting the flag. */
+    "        if (parts[1] === \"propagate\") {\n"
+    "          if (!a.length && kw.flag === undefined)\n"
+    "            return api.getboolean(call(parts[0], \"propagate\", path)) || null;\n"
+    "          const flag = a.length ? a[0] : kw.flag;\n"
+    "          if (flag != null) call(parts[0], \"propagate\", path, flag);\n"
+    "          return null;\n"
+    "        }\n"
     "        if (parts[1] === \"bbox\") a = a.slice(0, a.length >= 4 ? 4 : a.length >= "
     "2 ? 2 : 0);\n"
     "        if ([\"bbox\", \"location\", \"size\"].includes(parts[1]))\n"
