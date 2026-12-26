@@ -627,6 +627,7 @@ static const char *awt_type(const char *owner);
 static int swing_type(const char *owner);
 static const char *swing_storage(const char *owner);
 static int print_set_type(const char *owner);
+static const char *print_value_type(const char *owner);
 
 #include "sql_errors.h"
 #include "rows.h"
@@ -813,6 +814,10 @@ static const char *mapped_type(Java *j, const char *base) {
       j->maps = 1;
     }
     return storage;
+  }
+  if (print_value_type(base)) {
+    j->printing = 1;
+    return print_value_type(base);
   }
   if (print_set_type(base)) {
     j->printing = 1;
@@ -1769,6 +1774,9 @@ static const char *operand(Java *j) {
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
   if (!sdk_type) {
+    sdk_type = print_view(j);
+  }
+  if (!sdk_type) {
     sdk_type = locale_call(j);
   }
   if (!sdk_type) {
@@ -2082,6 +2090,11 @@ static const char *operand(Java *j) {
     } else if (take(j, "[")) {
       kind = format(j, "%s[]", name);
       if (take(j, "]")) {
+        while (take(j, "[")) {
+          expect(j, "]");
+          name = kind;
+          kind = format(j, "%s[]", name);
+        }
         array_initializer(j, name);
       } else {
         if (reified_array(j, name)) {
@@ -2662,7 +2675,7 @@ static const char *operation(Java *j, int minimum) {
   }
   const char *left = operand(j);
   int checked = array && strchr(array->type, '[') && token_is(&j->l, "=") &&
-                !strcmp(j->last.text, "]") && !integral(left) && strcmp(left,"long") &&
+                !strcmp(j->last.text, "]") && !integral(left) && strcmp(left, "long") &&
                 strcmp(left, "double") && strcmp(left, "float") &&
                 strcmp(left, "boolean");
   for (;;) {
@@ -3248,9 +3261,9 @@ static void statement_body(Java *j) {
         if ((path.token.kind == TOK_NAME &&
              (sync_type(owner) || function_type(owner) || swing_text_type(owner) ||
               awt_type(owner) || swing_type(owner) || print_set_type(owner) ||
-              data_buffer_type(owner) >= 0 || sample_type(owner) ||
-              raster_type(owner) || image_type(owner) || stream_type(owner) ||
-              !strcmp(owner, "java.util.BitSet") ||
+              print_value_type(owner) || data_buffer_type(owner) >= 0 ||
+              sample_type(owner) || raster_type(owner) || image_type(owner) ||
+              stream_type(owner) || !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
               xml_transform_type(owner) || naming_type(owner) || midi_type(owner) ||
               image_stream_type(owner) || serial_type(owner) || locale_type(owner) ||
@@ -4245,6 +4258,10 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.redirect || j.logging) {
     wrap(&j, 0, output_support, "");
+  }
+  if (j.printing) {
+    j.builders = 1;
+    j.numeric |= 7;
   }
   if (j.builders || j.redirect || j.logging) {
     wrap(&j, 0, builder_support, "");

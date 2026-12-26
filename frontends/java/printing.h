@@ -1,6 +1,9 @@
 /* IPP names use lower case with hyphens at word boundaries. Keep acronym
  * runs together, including PDL and the unit prefix in KOctets. */
 static const char *ipp_name(Java *j, const char *kind) {
+  if (!strcmp(kind, "Destination")) {
+    return "spool-data-destination";
+  }
   if (!strcmp(kind, "Fidelity")) {
     return "ipp-attribute-fidelity";
   }
@@ -23,6 +26,10 @@ static const char *ipp_name(Java *j, const char *kind) {
 
 static int print_set_type(const char *owner) {
   const char *sets[] = {"AttributeSet",
+                        "DocAttributeSet",
+                        "PrintJobAttributeSet",
+                        "PrintRequestAttributeSet",
+                        "PrintServiceAttributeSet",
                         "HashAttributeSet",
                         "HashDocAttributeSet",
                         "HashPrintJobAttributeSet",
@@ -40,7 +47,56 @@ static int print_set_type(const char *owner) {
   return 0;
 }
 
+static const char *print_value_type(const char *owner) {
+  const char *names[] = {
+      "URISyntax",          "DateTimeSyntax",   "IntegerSyntax", "TextSyntax",
+      "SetOfIntegerSyntax", "ResolutionSyntax", "Size2DSyntax",  NULL};
+  if (strncmp(owner, "javax.print.attribute.", 22)) {
+    return NULL;
+  }
+  for (int i = 0; names[i]; i++) {
+    if (!strcmp(owner + 22, names[i])) {
+      return i < 2    ? "$PrintReference"
+             : i == 4 ? "$PrintRanges"
+             : i < 5  ? "$PrintValue"
+                      : "$PrintDimensions";
+    }
+  }
+  return NULL;
+}
+
+static const char *print_view(Java *j) {
+  if (j->l.token.kind != TOK_NAME) {
+    return NULL;
+  }
+  Lexer look;
+  const char *member =
+      sdk_call(j, "javax.print.attribute.AttributeSetUtilities", &look);
+  if (!member ||
+      (strcmp(member, "unmodifiableView") && strcmp(member, "synchronizedView"))) {
+    return NULL;
+  }
+  while (j->l.token.start < look.token.start) {
+    next(j);
+  }
+  j->printing = 1;
+  write_word(j, "new $AttributeView(");
+  expect(j, "(");
+  operation(j, 2);
+  expect(j, ")");
+  write_word(j, !strcmp(member, "unmodifiableView") ? ",true)" : ",false)");
+  return "javax.print.attribute.AttributeSet";
+}
+
 static const char *print_constructor(Java *j, const char *owner, Lexer look) {
+  if (!strncmp(owner, "javax.print.attribute.", 22) && token_take(&look, "[") &&
+      token_take(&look, "]") && token_is(&look, "{")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    array_initializer(j, owner);
+    return format(j, "%s[]", owner);
+  }
   if (!token_is(&look, "(")) {
     return NULL;
   }
@@ -85,13 +141,21 @@ static const char *print_constructor(Java *j, const char *owner, Lexer look) {
                           "NumberUpSupported",
                           "PageRanges",
                           NULL};
-  const char **groups[] = {numbers, texts, ranges};
+  const char *uris[] = {"Destination", "PrinterMoreInfo", "PrinterMoreInfoManufacturer",
+                        "PrinterURI", NULL};
+  const char *dates[] = {"DateTimeAtCompleted", "DateTimeAtCreation",
+                         "DateTimeAtProcessing", "JobHoldUntil", NULL};
+  const char *dialogs[] = {"DialogOwner", NULL},
+             *areas[] = {"MediaPrintableArea", NULL}, *sizes[] = {"MediaSize", NULL},
+             *resolutions[] = {"PrinterResolution", NULL};
+  const char **groups[] = {numbers, texts, ranges, uris,        dates,
+                           dialogs, areas, sizes,  resolutions, NULL};
   int group = -1;
   if (!set) {
     if (strncmp(owner, "javax.print.attribute.standard.", 31)) {
       return NULL;
     }
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; groups[i]; i++) {
       for (int k = 0; groups[i][k]; k++) {
         if (!strcmp(kind, groups[i][k])) {
           group = i;
@@ -110,7 +174,14 @@ static const char *print_constructor(Java *j, const char *owner, Lexer look) {
     write_word(j, "new $PrintSet");
     arguments(j);
   } else {
-    write_word(j, "new $PrintValue");
+    if (group >= 6) {
+      j->numeric |= 7;
+      j->builders = 1;
+    }
+    write_word(j, group >= 6   ? "new $PrintDimensions"
+                  : group >= 3 ? "new $PrintReference"
+                  : group == 2 ? "new $PrintRanges"
+                               : "new $PrintValue");
     argument_list(
         j, format(j, "%s,'%s',%d", class_object(j, owner), ipp_name(j, kind), group));
   }
@@ -118,34 +189,27 @@ static const char *print_constructor(Java *j, const char *owner, Lexer look) {
 }
 
 static const char printing_support[] =
+#include "print_media.h"
     "class $PrintValue { "
     "cat:any;name:string;group:number;value:any;extra:any; "
     "constructor(c:any,n:string,g:number,v:any,...a:any[]){this.cat=c;this.name=n;this."
     "group=g;this.value=v;this.extra=a.length?a[0]:v; "
     "if(g===1){if(v==null)throw new Error('NullPointerException');} "
     "else{const "
-    "min=n==='copies'||n==='copies-supported'||n==='number-up'||n==='number-up-"
-    "supported'||n==='page-ranges'||n==='job-priority'||n==='job-priority-supported'?1:"
+    "min=n==='copies'||n==='number-up'||"
+    "n==='job-priority'||n==='job-priority-supported'?1:"
     "0; "
     "if(typeof "
-    "v!=='number'||v<min||this.extra<v||((n==='job-priority'||n==='job-priority-"
+    "v!=='number'||v<min||((n==='job-priority'||n==='job-priority-"
     "supported')&&v>100))throw new Error('IllegalArgumentException');}} "
     "getName():string{return this.name;}getCategory():any{return "
     "this.cat;}getValue():any{return this.value;}getLocale():any{return this.extra;} "
     "equals(b:any):boolean{return "
     "b!=null&&this.cat===b.cat&&this.value===b.value&&this.extra===b.extra;} "
-    "hashCode():number{if(this.group===2)return "
-    "(this.value+this.extra)|0;if(this.group===0)return this.value;let h=0;for(let "
+    "hashCode():number{if(this.group===0)return this.value;let h=0;for(let "
     "i=0;i<this.value.length;i++)h=(31*h+this.value.charCodeAt(i))|0;return "
     "h^this.extra.hashCode();} "
-    "toString():string{return "
-    "this.group===2&&this.extra!==this.value?this.value+'-'+this.extra:String(this."
-    "value);} "
-    "getMembers():number[][]{return [[this.value,this.extra]];} "
-    "contains(x:any):boolean{const v=typeof x==='number'?x:x.getValue();return "
-    "v>=this.value&&v<=this.extra;} "
-    "next(x:number):number{return x<this.value?this.value:x<this.extra?x+1:-1;} "
-    "} "
+    "toString():string{return String(this.value);}} "
     "class $PrintSet { "
     "values:any[];constructor(...a:any[]){this.values=[];if(a.length&&a[0]!=null){"
     "const v=a[0];if(v instanceof $PrintSet)this.addAll(v);else "
