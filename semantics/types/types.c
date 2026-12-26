@@ -5465,9 +5465,17 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_OBJECT_CREATE:
   case ZX_BUILTIN_OBJECT_SET_PROTOTYPE:
     return frontend_primitive(f, TYPE_ANY);
+  case ZX_BUILTIN_OBJECT_FREEZE: {
+    if (!args) {
+      return frontend_primitive(f, ZX_OBJECT);
+    }
+    Type *value = frontend_infer(f, scope, args);
+    Node *use = source_node(args->source, N_TYPE_NAME, args->start);
+    use->text = "Readonly";
+    return utility_members(f, use, value, NULL);
+  }
   case ZX_BUILTIN_OBJECT_DEFINE:
   case FRONTEND_OBJECT_DEFINE_MANY:
-  case ZX_BUILTIN_OBJECT_FREEZE:
   case FRONTEND_OBJECT_SEAL:
   case ZX_BUILTIN_OBJECT_PREVENT:
     return args ? frontend_infer(f, scope, args) : frontend_primitive(f, ZX_OBJECT);
