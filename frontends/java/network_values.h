@@ -10,6 +10,24 @@ static const char *net_type(const char *owner) {
   if (!strcmp(owner, "java.net.HttpCookie")) {
     return "$JavaCookie";
   }
+  if (!strcmp(owner, "java.net.InetAddress")) {
+    return "$IP";
+  }
+  if (!strcmp(owner, "java.net.Inet6Address")) {
+    return "$IP";
+  }
+  if (!strcmp(owner, "java.net.Inet4Address")) {
+    return "$IP";
+  }
+  if (!strcmp(owner, "java.net.InetSocketAddress")) {
+    return "$Endpoint";
+  }
+  if (!strcmp(owner, "java.net.SocketAddress")) {
+    return "$Endpoint";
+  }
+  if (!strcmp(owner, "java.net.DatagramPacket")) {
+    return "$Packet";
+  }
   return NULL;
 }
 
@@ -18,6 +36,31 @@ static void enable_network_values(Java *j) {
 }
 
 static const char *network_call(Java *j) {
+  Lexer cast = j->l;
+  if (token_take(&cast, "(")) {
+    int qualified = token_take(&cast, "java") && token_take(&cast, ".") &&
+                    token_take(&cast, "net") && token_take(&cast, ".");
+    if (!token_is(&cast, "Inet4Address") && !token_is(&cast, "Inet6Address")) {
+      return NULL;
+    }
+    const char *owner = format(j, "java.net.%s", cast.token.text);
+    Name *import = lookup(j->declared_types, cast.token.text);
+    if (!qualified && (!import || !import->type || strcmp(import->type, owner))) {
+      return NULL;
+    }
+    lex_next(&cast);
+    if (!token_take(&cast, ")")) {
+      return NULL;
+    }
+    while (j->l.token.start < cast.token.start) {
+      next(j);
+    }
+    enable_network_values(j);
+    write_word(j, "$ipCast(");
+    operation(j, 14);
+    write_word(j, !strcmp(owner, "java.net.Inet4Address") ? ",4)" : ",16)");
+    return owner;
+  }
   if (j->l.token.kind != TOK_NAME) {
     return NULL;
   }
@@ -25,6 +68,17 @@ static const char *network_call(Java *j) {
   static const struct {
     const char *type, *member, *call, *arg, *result;
   } calls[] = {
+      {"java.net.InetAddress", "getByAddress", "$ipBytes", NULL,
+       "java.net.InetAddress"},
+      {"java.net.InetAddress", "getByName", "$ipParse", NULL, "java.net.InetAddress"},
+      {"java.net.InetAddress", "getAllByName", "$ipAll", NULL,
+       "java.net.InetAddress[]"},
+      {"java.net.InetAddress", "getLoopbackAddress", "$ipLoop", NULL,
+       "java.net.InetAddress"},
+      {"java.net.Inet6Address", "getByAddress", "$ipSix", NULL,
+       "java.net.Inet6Address"},
+      {"java.net.InetSocketAddress", "createUnresolved", "$unresolved", NULL,
+       "java.net.InetSocketAddress"},
       {"java.net.URI", "create", "new $JavaURI", NULL, "java.net.URI"},
       {"java.net.URL", "of", "$uriURL", NULL, "java.net.URL"},
       {"java.net.HttpCookie", "domainMatches", "$cookieDomain", NULL, "boolean"},
@@ -295,4 +349,6 @@ static const char network_value_support[] =
     "toString():string{if(!this.version)return this.name+'='+this.value;let "
     "s=this.name+'=\"'+this.value+'\"';if(this.path!==null)s+=';$Path=\"'+this.path+'"
     "\"';if(this.domain!==null)s+=';$Domain=\"'+this.domain+'\"';if(this.portlist!=="
-    "null)s+=';$Port=\"'+this.portlist+'\"';return s;}} ";
+    "null)s+=';$Port=\"'+this.portlist+'\"';return s;}} "
+#include "addresses.h"
+    ;

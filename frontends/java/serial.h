@@ -1,5 +1,5 @@
 /* JDBC serial values copy their initial data. Positions on Blob and Clob start at one.
- */
+ * JDK 21 passes the validated Clob position directly to CharArrayReader. */
 static const char *serial_type(const char *owner) {
   const char *prefix = "javax.sql.rowset.serial.";
   if (!strncmp(owner, prefix, strlen(prefix))) {
@@ -68,9 +68,11 @@ static const char serial_support[] =
     "setBinaryStream(p:number){this.check();throw new Error('SerialException');} "
     "clone(){const b=new $SerialBlob(this.a);b.original=this.original;return b;} "
     "getBytes(p:number,n:number){return "
-    "this.subset(p,n);}getBinaryStream(p:number=1,n:number=-1){this.check();if(n!==-1&&"
-    "(n<1||p<1||p-1+n>this.a.length))throw new Error('SerialException');return new "
-    "$JavaInput('ByteArrayInputStream',n===-1?this.a:this.subset(p,n));} "
+    "this.subset(p,n);}getBinaryStream(...args:number[]){this.check();if(!args.length)"
+    "return new $JavaInput('ByteArrayInputStream',this.a);const "
+    "p=args[0],n=args[1];if(n<1||p<1||p-1+n>this.a.length)throw new "
+    "Error('SerialException');return new "
+    "$JavaInput('ByteArrayInputStream',this.a,p-1,n);} "
     "position(b:any,p:number){return this.search(b instanceof "
     "$SerialBlob?b.a:b,p);}setBytes(p:number,b:number[],off:number=0,n:number=b.length)"
     "{return this.write(p,b,off,n);}} "
@@ -87,9 +89,10 @@ static const char serial_support[] =
     "getSubString(p:number,n:number){if(p-1+n>this.length())throw new "
     "Error('SerialException');const a=this.subset(p,n);let s='';for(let "
     "i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return s;} "
-    "getCharacterStream(p:number=1,n:number=-1){this.check();if(n!==-1&&(n<1||p<1||p-1+"
-    "n>this.a.length))throw new Error('SerialException');return new "
-    "$JavaInput('CharArrayReader',n===-1?this.a:this.subset(p,n));} "
+    "getCharacterStream(...args:number[]){this.check();if(!args.length)return new "
+    "$JavaInput('CharArrayReader',this.a);const "
+    "p=args[0],n=args[1];if(n<1||p<1||p-1+n>this.a.length)throw new "
+    "Error('SerialException');return new $JavaInput('CharArrayReader',this.a,p,n);} "
     "position(s:any,p:number){return this.search(s instanceof "
     "$SerialClob?s.a:$serialChars(s),p);}setString(p:number,s:string,off:number=0,n:"
     "number=s.length){return this.write(p,$serialChars(s),off,n);}} "
