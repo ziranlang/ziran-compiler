@@ -13,6 +13,15 @@ static const char *awt_type(const char *owner) {
       !strcmp(owner, "Container")) {
     return "$Swing";
   }
+  if (!strcmp(owner, "JobAttributes")) {
+    return "$JobAttributes";
+  }
+  if (!strcmp(owner, "PageAttributes")) {
+    return "$PageAttributes";
+  }
+  if (!strcmp(owner, "image.renderable.ParameterBlock")) {
+    return "$ParameterBlock";
+  }
   if (!strcmp(owner, "print.Paper")) {
     return "$Paper";
   }
@@ -86,6 +95,43 @@ static const char *awt_constructor(Java *j, const char *owner, Lexer look) {
   j->geometry = 1;
   j->awt = 1;
   j->numeric |= 1;
+  if (!strcmp(type, "$ParameterBlock")) {
+    j->sequences = 1;
+    write_word(j, "new $ParameterBlock");
+    argument_list(j, "new $Sequence('Vector')");
+    return owner;
+  }
+  if (!strcmp(type, "$PageAttributes") || !strcmp(type, "$JobAttributes")) {
+    static const char *page[] = {"ColorType.MONOCHROME",
+                                 "MediaType.NA_LETTER",
+                                 "MediaType.ISO_A4",
+                                 "OrientationRequestedType.PORTRAIT",
+                                 "OrientationRequestedType.LANDSCAPE",
+                                 "OriginType.PHYSICAL",
+                                 "PrintQualityType.DRAFT",
+                                 "PrintQualityType.NORMAL",
+                                 "PrintQualityType.HIGH",
+                                 NULL};
+    static const char *job[] = {
+        "DefaultSelectionType.ALL",
+        "DestinationType.PRINTER",
+        "DialogType.NATIVE",
+        "MultipleDocumentHandlingType.SEPARATE_DOCUMENTS_UNCOLLATED_COPIES",
+        "SidesType.ONE_SIDED",
+        NULL};
+    const char **fields = !strcmp(type, "$PageAttributes") ? page : job;
+    const char *defaults = "[";
+    for (int i = 0; fields[i]; i++) {
+      Name *entry = sdk_descriptor(j, format(j, "%s.%s", owner, fields[i]));
+      defaults = format(j, "%s%s%s", defaults, i ? "," : "", entry->type);
+    }
+    if (fields == page) {
+      j->locales = 1;
+    }
+    write_word(j, format(j, "new %s", type));
+    argument_list(j, format(j, "%s%s]", defaults, fields == page ? ",$locales" : ""));
+    return owner;
+  }
   if (image_filter_type(owner)) {
     enable_images(j);
     write_word(j, format(j, "new %s", type));
@@ -544,5 +590,6 @@ static const char awt_support[] =
     "getTransparency():number{return "
     "this.first.getAlpha()===255&&this.last.getAlpha()===255?1:3;}} "
 #include "awt_print.h"
+#include "print_values.h"
 #include "awt_layout.h"
     ;
