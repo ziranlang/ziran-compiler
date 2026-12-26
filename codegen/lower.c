@@ -3022,12 +3022,14 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
   for (Node *p = node->items; p; p = p->next, i++) {
     Type *parameter =
         type->receiver && !i ? type->receiver : type->parameters[i - !!type->receiver];
-    output(&child)->parameters[i] =
-        frontend_javascript(f->module) || (p->flags & (F_OPTIONAL | F_REST)) ||
-                (!i && type->receiver)
-            ? 255
-        : parameter->numeric_view ? ZX_OBJECT
-                                  : signature_kind(parameter);
+    int kind = frontend_javascript(f->module) || (p->flags & (F_OPTIONAL | F_REST)) ||
+                       (!i && type->receiver)
+                   ? TYPE_UNKNOWN
+               : parameter->numeric_view ? ZX_OBJECT
+                                         : signature_kind(parameter);
+    /* ZX_VOID denotes the absence of a result. An undefined argument
+     * still occupies a parameter slot and is carried as a dynamic value. */
+    output(&child)->parameters[i] = kind == ZX_VOID ? TYPE_UNKNOWN : kind;
     uint32_t value = TEMP(&child, LOCAL_GET, i);
     if ((p->flags & F_REST) && !direct_rest) {
       /* The wrapper places the original argument list in its final slot.
