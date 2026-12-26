@@ -3073,9 +3073,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         Node *init = class_initializer(member, member->a);
         if (js_class && is_method) {
           init->a = class_method_definition(member, member->a);
-        } else if (!member->d &&
-                   (!strcmp(member->text, "name") || !strcmp(member->text, "length"))) {
-          /* Every function has these already, and they cannot be assigned. */
+        } else if ((member->d && is_method) ||
+                   (!member->d && (!strcmp(member->text, "name") ||
+                                   !strcmp(member->text, "length")))) {
+          /* Computed methods may shadow non-writable inherited members such
+           * as Symbol.hasInstance. TypeScript adds its typed receiver below. */
           Node *value = member->a;
           if (member->annotation && !is_method) {
             value = class_node(member, N_CAST, "satisfies");
