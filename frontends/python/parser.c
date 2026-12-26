@@ -1807,7 +1807,8 @@ static void collect_globals(Python *p, Tree *n) {
     p->uses_annotations = 1;
   }
   if (is(n, "Attribute") &&
-      listed(" __name__ __qualname__ __module__ ", text(n, "attr"))) {
+      listed(" __name__ __qualname__ __module__ __get__ __set__ __delete__ ",
+             text(n, "attr"))) {
     p->uses_names = 1;
   }
   const char *read = is(n, "Attribute") ? text(n, "attr") : "";

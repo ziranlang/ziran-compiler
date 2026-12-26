@@ -360,7 +360,19 @@ static const char type_method_source[] =
     "}\n";
 
 static const char number_method_source[] =
+    "// Numeric constructors are first-class values, including imported aliases.\n"
+    "function $numberTypeMethod(x, name) {\n"
+    "  const kind = x === $weak($int) || x === $weak($bool) ? 'int' :\n"
+    "    x === $weak($float) ? 'float' : undefined;\n"
+    "  if (!kind || !(kind === 'int' ? '" PY_INT_METHODS "' : '" PY_FLOAT_METHODS
+    "').includes(' ' + name + ' ')) return undefined;\n"
+    "  return $typeMethod(kind, name, $numberMethod);\n"
+    "}\n"
     "function $numberMethod(x, name, ...args) {\n"
+    "  if (typeof x === 'function') {\n"
+    "    const unbound = $numberTypeMethod(x, name);\n"
+    "    if (unbound) return unbound(...args);\n"
+    "  }\n"
     "  if (x?.$value !== undefined && x[name] === undefined) x = x.$value;\n"
     "  const kind = $builtinKind(x);\n"
     "  if (kind !== 'int' && kind !== 'float' || !$builtinMethod(x, name)) {\n"
@@ -391,7 +403,8 @@ static const char number_method_source[] =
     "  let scaled = value, bits = 0;\n"
     "  while (!Number.isInteger(scaled)) { scaled *= 2; bits++; }\n"
     "  return $tuple([small(BigInt(scaled)), small(1n << BigInt(bits))]);\n"
-    "}\n";
+    "}\n"
+    "$numberMethod.$unbound = $numberTypeMethod;\n";
 
 static const char number_attribute_source[] =
     "function $numberAttribute(x, name) {\n"
@@ -535,7 +548,16 @@ static const char float_from_hex_source[] =
 /* Class and static methods reached through a value do not consume it as
  * their first argument. Reuse the constructors linked for the type spelling. */
 static const char factory_method_source[] =
+    "function $numberFactory(x, name) {\n"
+    "  if (name === 'from_bytes' && x === $weak($int)) return $fromBytes;\n"
+    "  if (name === 'from_bytes' && x === $weak($bool)) return $boolFromBytes;\n"
+    "  if (name === 'fromhex' && x === $weak($float)) return $floatFromHex;\n"
+    "}\n"
     "function $factoryMethod(x, name, ...args) {\n"
+    "  if (typeof x === 'function') {\n"
+    "    const factory = $numberFactory(x, name);\n"
+    "    if (factory) return factory(...args);\n"
+    "  }\n"
     "  const kind = $builtinKind(x);\n"
     "  if (name === 'maketrans') {\n"
     "    if (kind === 'str') return $makeTrans(...args);\n"
@@ -552,7 +574,8 @@ static const char factory_method_source[] =
     "    if (kind === 'bytearray') return $bytearray($fromHex(args));\n"
     "  }\n"
     "  return $method(x, name, ...args);\n"
-    "}\n";
+    "}\n"
+    "$factoryMethod.$unbound = $numberFactory;\n";
 
 static const char named_factory_source[] = "$method.$factory = $factoryMethod;\n";
 
