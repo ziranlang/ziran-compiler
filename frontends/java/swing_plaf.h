@@ -65,6 +65,7 @@
     "this.type;}toString(){return "
     "'javax.swing.UIManager$LookAndFeelInfo['+this.label+' '+this.type+']';}} "
     "class $UIDefaults{ "
+    "getUI(c:any):any{return this===$managerDefaults?$defaultUI(c):null;} "
     "values=new Map<any,any>();changes=new $BeanChanges(this);locale:any=null; "
     "constructor(...a:any[]){if(a.length===1)this.putDefaults(a[0]);if(a.length===2&&("
     "a[0]<0||a[1]<=0))throw new Error('IllegalArgumentException');} "

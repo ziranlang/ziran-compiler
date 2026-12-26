@@ -285,6 +285,8 @@ static int swing_type(const char *owner) {
                                   "JScrollBar",
                                   "JLabel",
                                   "JSeparator",
+                                  "JPopupMenu.Separator",
+                                  "JToolBar.Separator",
                                   "JTabbedPane",
                                   "JToolBar",
                                   "JToolTip",
@@ -460,7 +462,11 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
     return owner;
   }
   write_word(j, format(j, "new %s", storage));
-  if (!strcmp(storage, "$BoxLayout")) {
+  if (!strcmp(storage, "$UIDelegate")) {
+    argument_list(j, class_object(j, owner));
+  } else if (!strcmp(storage, "$PlafIcon")) {
+    argument_list(j, format(j, "'%s'", strrchr(owner, '.') + 1));
+  } else if (!strcmp(storage, "$BoxLayout")) {
     argument_list(j, format(j, "'%s'", owner + 12));
   } else if (!strcmp(storage, "$FieldFormatter")) {
     argument_list(j, format(j, "'%s'", owner + 17));
@@ -507,6 +513,10 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
       argument_list(j, "'JTree',new $TreeView()");
     } else {
       argument_list(j, format(j, "'%s'", owner + 12));
+    }
+    const char *ui = default_ui_class(j, owner);
+    if (ui) {
+      write_word(j, format(j, ".withUIClass(%s)", ui));
     }
     const char *role = swing_role(j, owner + 12);
     if (role) {
@@ -1042,6 +1052,8 @@ static const char swing_support[] =
 #include "swing_widget_event.h"
 #include "swing_spinner.h"
 #include "swing_plaf.h"
+#include "swing_delegates.h"
+#include "swing_icons.h"
 #include "swing_choosers.h"
 #include "swing_editors.h"
 #include "swing_box_layout.h"
@@ -1051,6 +1063,7 @@ static const char swing_support[] =
     "this.model.getNextValue();}getPreviousValue():any{return "
     "this.model.getPreviousValue();} "
 #include "swing_frame.h"
+#include "swing_ui_methods.h"
 #include "swing_chooser_methods.h"
 #include "swing_widget_text.h"
 #include "swing_editor_methods.h"
@@ -1687,7 +1700,10 @@ static const char swing_support[] =
     "a[a.length-1]==='boolean')this.DoubleBuffered=a[a.length-1];} "
     "else if(k==='JPopupMenu'){this.text=a.length?a[0]:null;} "
     "else if(a.length&&a[0] instanceof "
-    "$TextAction)this.setAction(a[0]);else{if(a.length)this.text=a[0];if(k==='JLabel'&&"
+    "$TextAction)this.setAction(a[0]);else if((a.length&&a[0]&&typeof "
+    "a[0].getIconWidth==='function')||(a.length>1&&a[1]&&typeof "
+    "a[1].getIconWidth==='function'))this.initIcon(a);else{if(a.length)this.text=a[0];"
+    "if(k==='JLabel'&&"
     "a.length>1)this."
     "HorizontalAlignment=a[1];else "
     "if(k==='JMenuItem'&&a.length>1)this.Mnemonic=a[1];else "
@@ -1695,7 +1711,9 @@ static const char swing_support[] =
     "if(this.model!==null&&this.model!==this&&this.model.observers)this.model."
     "observers.push(this);} "
     "getUIClassID():string{if(this.kind==='JInternalFrame.JDesktopIcon')return "
-    "'DesktopIconUI';return this.kind.substring(1)+'UI';} "
+    "'DesktopIconUI';if(this.kind==='JPopupMenu.Separator')return "
+    "'PopupMenuSeparatorUI';if(this.kind==='JToolBar.Separator')return "
+    "'ToolBarSeparatorUI';return this.kind.substring(1)+'UI';} "
     "getModel():any{return "
     "this.model;}setModel(m:any):void{if(this.kind==='JSpinner'&&m===null)throw new "
     "Error('IllegalArgumentException');if(this.tree!==null){this.tree.model(m);return;}"

@@ -1,4 +1,18 @@
+#include "swing_delegate_types.h"
+
 static const char *plaf_storage(const char *owner) {
+  if (!strcmp(owner, "javax.swing.plaf.IconUIResource")) {
+    return "$IconResource";
+  }
+  if (ui_delegate_type(owner)) {
+    return "$UIDelegate";
+  }
+  if (!strcmp(owner, "javax.swing.Icon") ||
+      (!strncmp(owner, "javax.swing.plaf.metal.MetalIconFactory.", 40) &&
+       sdk_public_type(owner))) {
+    return "$PlafIcon";
+  }
+
   static const struct {
     const char *name, *type;
   } types[] = {{"UIDefaults", "$UIDefaults"},
@@ -33,6 +47,10 @@ static const char *plaf_storage(const char *owner) {
 }
 
 static const char *plaf_call(Java *j) {
+  const char *delegate = delegate_call(j);
+  if (delegate) {
+    return delegate;
+  }
   Lexer look;
   const char *owners[] = {"javax.swing.plaf.metal.MetalLookAndFeel",
                           "javax.swing.UIManager", "javax.swing.plaf.BorderUIResource",
