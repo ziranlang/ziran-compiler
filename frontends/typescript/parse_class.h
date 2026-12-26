@@ -2378,7 +2378,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       lex_next(l);
       member->flags |= F_DEFINITE;
       if (!token_is(l, ":")) {
-        source_error(
+        source_diagnostic(
             l->source, member->start,
             "TS1264: A definite assignment assertion requires a type annotation.");
       }
@@ -2665,7 +2665,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         method->a = method->annotation;
         method->annotation = NULL;
         member->annotation = method;
-        if (!(member->flags & (F_AMBIENT | F_ABSTRACT))) {
+        if (!(member->flags & (F_AMBIENT | F_ABSTRACT | F_OPTIONAL))) {
           parse_append(&overloads, &last_overload, member);
           overload_static = is_static;
           continue;

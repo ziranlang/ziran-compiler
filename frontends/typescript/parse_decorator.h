@@ -350,6 +350,7 @@ static Node *auto_accessor_definition(Parser *p, Node *member, int is_static,
   slot->shared = 1;
   slot->is_static = is_static;
   slot->member = class_node(member, N_PROPERTY, name);
+  slot->member->flags |= member->flags & (F_DEFINITE | F_AMBIENT | F_ABSTRACT);
   slot->member->b = member->b;
   slot->member->annotation = member->annotation;
   Node *annotation = member->annotation;

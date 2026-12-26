@@ -2019,6 +2019,12 @@ static Node *primary(Parser *p) {
         prop->a = source_node(l->source, N_NAME, prop->start);
         prop->a->text = prop->text;
         prop->a->flags |= F_SHORTHAND;
+        if (typed && token_is(l, "!") && !l->token.line_break_before) {
+          source_diagnostic(l->source, l->token.start,
+                            "TS1255: A definite assignment assertion is not permitted "
+                            "in this context.");
+          lex_next(l);
+        }
         if (token_take(l, "=")) {
           Node *assignment = class_node(prop, N_BINARY, "=");
           assignment->name_start = l->previous_end - 1;
@@ -2962,6 +2968,12 @@ Node *parse_expression(Parser *p, int minimum) {
         const char *name = private_identifier(p, hash_at);
         if (!name) {
           continue;
+        }
+        if (!frontend_javascript_source(l->source)) {
+          source_syntax_diagnostic(
+              l->source, hash_at,
+              "TS18030: An optional chain cannot contain private identifiers.");
+          p->syntax_error = 1;
         }
         left = private_use(p, name, left, 0, hash_at);
         left->flags |= F_OPTIONAL;

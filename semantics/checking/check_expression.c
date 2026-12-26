@@ -7031,7 +7031,8 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
   case N_AWAIT: {
     if (!c->in_async && !(n->flags & F_STATIC_BLOCK)) {
       source_error(n->source, n->start,
-                   "TS2790: await is only allowed within async functions");
+                   "TS1308: await is only allowed within async functions and at the "
+                   "top level of modules");
     }
     Type *value = check_expression(c, n->a, NULL);
     t = frontend_awaited(c->frontend, value);

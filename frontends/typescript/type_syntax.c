@@ -583,6 +583,9 @@ static Node *type_suffix(Parser *p, Node *n) {
     Node *index = source_node(l->source, N_TYPE_ARRAY, n->start);
     index->a = n;
     if (!token_take(l, "]")) {
+      if (token_is(l, "#")) {
+        source_syntax_error(l->source, l->token.start, "TS1005: ']' expected.");
+      }
       index->kind = N_TYPE_INDEX;
       index->b = parse_type(p);
       token_expect(l, "]");
@@ -827,9 +830,13 @@ static Node *type_atom(Parser *p) {
        * the constructor is responsible for initializing. */
       prop->flags |= F_TYPE_ONLY;
       if (prop->d && (prop->d->kind == N_CALL || prop->d->kind == N_BINARY)) {
-        source_diagnostic(prop->source, prop->name_start,
-                          "TS1169: A computed property name in an interface must refer "
-                          "to a literal type or a unique symbol type.");
+        source_diagnostic(
+            prop->source, prop->name_start,
+            outer_this == THIS_TYPE_INTERFACE
+                ? "TS1169: A computed property name in an interface must refer to a "
+                  "literal type or a unique symbol type."
+                : "TS1170: A computed property name in a type literal must refer to a "
+                  "literal type or a unique symbol type.");
       }
       if ((prop->flags & F_MAPPED) && (token_is(l, "+") || token_is(l, "-"))) {
         int add = token_is(l, "+");
@@ -1195,7 +1202,8 @@ Node *parse_type(Parser *p) {
  * legitimately be followed by a question mark. */
 Node *parse_binding_type(Parser *p, int parameter) {
   Lexer *l = &p->lex;
-  Node *type = type_expression(p, !parameter || token_is(l, "asserts"));
+  Node *type =
+      type_expression(p, !parameter || token_is(l, "asserts") || token_is(l, "this"));
   if (type->kind == N_TYPE_PREDICATE) {
     source_diagnostic(l->source, type->start,
                       "TS1228: A type predicate is only allowed in return type "
