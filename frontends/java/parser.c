@@ -55,8 +55,8 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
-  int class_objects, redirect, exception_types, services, finalization, in_main,
-      weak_refs;
+  int class_objects, redirect, throwables, exception_types, services, finalization,
+      in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -1022,6 +1022,7 @@ static const char *type_test(Java *j, const char *name) {
 }
 
 #include "class_objects.h"
+#include "throwables.h"
 #include "finalization.h"
 
 static void class_declaration(Java *j, Name *nested, int local, const char *anonymous,
@@ -1037,6 +1038,7 @@ static const char *operand(Java *j) {
   qualify(j);
   Token t = j->l.token;
   const char *kind = "";
+  const ThrowableType *throwable = NULL;
   const char *sdk_type = sdk_expression(j);
   if (sdk_type) {
     kind = sdk_type;
@@ -1112,6 +1114,9 @@ static const char *operand(Java *j) {
     write_word(j, "(() => {");
     switch_body(j, 1);
     write_word(j, "})()");
+  } else if (token_is(&j->l, "new") && (throwable = throwable_constructor(j))) {
+    construct_throwable(j, throwable);
+    kind = throwable->name;
   } else if (take(j, "new")) {
     qualify(j);
     reference(j, 1);
@@ -3072,6 +3077,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.services) {
     wrap(&j, 0, service_support, "");
+  }
+  if (j.throwables) {
+    wrap(&j, 0, throwable_support, "");
   }
   if (j.exception_types) {
     wrap(&j, 0, "type Exception = Error; type RuntimeException = Error; ", "");
