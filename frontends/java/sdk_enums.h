@@ -1,3 +1,4 @@
+#include "android_enums.h"
 #include "jdk_enums.h"
 #include "time_enums.h"
 
@@ -10,12 +11,15 @@ static int time_enum_type(const char *owner) {
 }
 
 static const char *sdk_enum(const char *owner) {
-  size_t lo = 0, hi = sizeof jdk_enums / sizeof *jdk_enums;
+  int android = !strncmp(owner, "android.", 8);
+  const char *const *table = android ? android_enums : jdk_enums;
+  size_t lo = 0, hi = android ? sizeof android_enums / sizeof *android_enums
+                              : sizeof jdk_enums / sizeof *jdk_enums;
   while (lo < hi) {
     size_t mid = lo + (hi - lo) / 2;
-    int order = strcmp(owner, jdk_enums[mid]);
+    int order = strcmp(owner, table[mid]);
     if (!order) {
-      return jdk_enums[mid] + strlen(owner) + 1;
+      return table[mid] + strlen(owner) + 1;
     }
     if (order < 0) {
       hi = mid;
