@@ -23,6 +23,10 @@ static const char *util_time_call(Java *j) {
     if (!token_is(&look, "(")) {
       return NULL;
     }
+    if (!strcmp(owner, "java.sql.Date") || !strcmp(owner, "java.sql.Time") ||
+        !strcmp(owner, "java.sql.Timestamp")) {
+      target = "$sqlTemporal";
+    }
     if (!strcmp(owner, "java.util.Date")) {
       target = "new $UtilDate";
     }
@@ -39,6 +43,10 @@ static const char *util_time_call(Java *j) {
     static const struct {
       const char *owner, *method, *target;
     } methods[] = {{"java.util.Calendar", "getInstance", "$gregorian"},
+                   {"java.sql.Date", "valueOf", "$sqlTemporal"},
+                   {"java.sql.Time", "valueOf", "$sqlTemporal"},
+                   {"java.sql.Timestamp", "valueOf", "$sqlTemporal"},
+                   {"java.sql.Timestamp", "from", "$sqlTemporal"},
                    {"java.util.Date", "from", "$dateFrom"},
                    {"java.util.Date", "UTC", "$dateUTC"},
                    {"java.util.TimeZone", "getTimeZone", "$utilZone"},
@@ -62,7 +70,12 @@ static const char *util_time_call(Java *j) {
   }
   j->calendar |= 2;
   write_word(j, target);
-  arguments(j);
+  if (!strcmp(target, "$sqlTemporal")) {
+    j->calendar |= 16;
+    argument_list(j, format(j, "'%s'", owner + 9));
+  } else {
+    arguments(j);
+  }
   return owner;
 }
 

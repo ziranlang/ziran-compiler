@@ -1420,6 +1420,7 @@ static const char *fn_static(Java *j) {
 #include "amounts.h"
 #include "big_numbers.h"
 #include "calendar.h"
+#include "sql_dates.h"
 #include "swing_text.h"
 #include "awt.h"
 #include "swing.h"
@@ -3261,6 +3262,8 @@ static void statement_body(Java *j) {
           strcmp(caught, "InterruptedException") &&
           strcmp(caught, "IllegalThreadStateException") &&
           strcmp(caught, "IllegalMonitorStateException") &&
+          strcmp(caught, "IllegalArgumentException") &&
+          strcmp(caught, "UnsupportedOperationException") &&
           strcmp(caught, "ArithmeticException") &&
           strcmp(caught, "ArrayStoreException") &&
           strcmp(caught, "ClassNotFoundException") &&
@@ -4378,6 +4381,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
     const char *root = frontend->compiler_root;
     if (!root || !*root) {
       error(&j, "calendar conversions require the compiler root");
+    }
+    if (j.calendar & 16) {
+      wrap(&j, 0, sql_date_support, "");
     }
     wrap(&j, 0, calendar_source(&j), "");
     wrap(
