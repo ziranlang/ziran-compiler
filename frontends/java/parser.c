@@ -58,6 +58,7 @@ typedef struct {
   int imported_array;
   int math_calls;
   int big_numbers;
+  int xml_sax;
   int xml_dom;
   int swing_text;
   int styled;
@@ -605,6 +606,7 @@ static int print_set_type(const char *owner);
 
 #include "sql_errors.h"
 #include "rows.h"
+#include "xml_sax.h"
 #include "xml_dom.h"
 static int future_type(const char *name);
 #include "synchronizers.h"
@@ -652,6 +654,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (row_type(base)) {
     j->rows = 1;
     return row_type(base);
+  }
+  if (xml_sax_type(base)) {
+    j->xml_sax = j->throwables = 1;
+    return xml_sax_type(base);
   }
   if (xml_dom_type(base)) {
     j->xml_dom = 1;
@@ -1294,13 +1300,22 @@ static const char *sdk_constructor(Java *j) {
     }
     owner = import->type;
   } else if (!builder_type(j, owner) && strcmp(owner, "java") &&
-             strcmp(owner, "javax")) {
+             strcmp(owner, "javax") && strcmp(owner, "org")) {
     return NULL;
   }
   lex_next(&look);
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  if (xml_sax_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->xml_sax = j->throwables = 1;
+    write_word(j, format(j, "new %s", xml_sax_type(owner)));
+    arguments(j);
+    return owner;
   }
   if ((!strcmp(owner, "java.awt.image.BufferedImage") ||
        !strcmp(owner, "java.awt.image.DirectColorModel")) &&
@@ -1931,7 +1946,8 @@ static const char *operand(Java *j) {
         write_word(j, format(j, "$static$%s", name));
       } else {
         write_word(j, n && n->base && !token_is(&j->l, "(") ? n->base
-                      : owner ? imported_type(j, name) : name);
+                      : owner                               ? imported_type(j, name)
+                                                            : name);
       }
     }
   } else {
@@ -2814,8 +2830,8 @@ static void statement_body(Java *j) {
               awt_type(owner) || swing_type(owner) || print_set_type(owner) ||
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
-              xml_dom_type(owner) || tree_type(owner) || row_type(owner) ||
-              sql_error_type(owner))) ||
+              xml_sax_type(owner) || xml_dom_type(owner) || tree_type(owner) ||
+              row_type(owner) || sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -3791,6 +3807,10 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.swing_text) {
     wrap(&j, 0, swing_text_support, "");
   }
+  if (j.swing) {
+    j.awt = j.geometry = 1;
+    j.numeric |= 1;
+  }
   if (j.awt) {
     wrap(&j, 0, awt_support, "");
   }
@@ -3889,6 +3909,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.sql_errors) {
     wrap(&j, 0, sql_error_support, "");
+  }
+  if (j.xml_sax) {
+    wrap(&j, 0, xml_sax_support, "");
   }
   if (j.throwables) {
     wrap(&j, 0, throwable_support, "");
