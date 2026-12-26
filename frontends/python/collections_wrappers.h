@@ -207,6 +207,7 @@
      "  const text = (x) => (x?.$type !== undefined && $mroOf(x.$type).includes(cls) ? "
      "x.data : x);\n"
      "  const members = {\n"
+     "    maketrans: { $descriptor: 'static', __func__: $makeTrans },\n"
      "    __init__: (self, value) => {\n"
      "      self.data = typeof text(value) === 'string' ? text(value) : $str(value);\n"
      "      return null;\n"
