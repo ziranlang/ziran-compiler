@@ -8,12 +8,24 @@ static const char *calendar_call(Java *j) {
   for (int period = 0; period < 2; period++) {
     Lexer look;
     const char *owner = period ? "java.time.Period" : "java.time.Duration";
-    const char *name = sdk_call(j, owner, &look);
+    const char *name = sdk_member(j, owner, &look);
     if (!name) {
       continue;
     }
-    int common = !strcmp(name, "of") || !strcmp(name, "between") ||
-                 !strcmp(name, "ofDays") || !strcmp(name, "from");
+    if (!strcmp(name, "ZERO")) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      j->amounts = j->calendar = 1;
+      write_word(j, period ? "$zeroPeriod" : "$zeroDuration");
+      return owner;
+    }
+    if (!token_is(&look, "(")) {
+      continue;
+    }
+    int common = !strcmp(name, "parse") || !strcmp(name, "of") ||
+                 !strcmp(name, "between") || !strcmp(name, "ofDays") ||
+                 !strcmp(name, "from");
     int extra = period ? (!strcmp(name, "ofWeeks") || !strcmp(name, "ofMonths") ||
                           !strcmp(name, "ofYears"))
                        : (!strcmp(name, "ofHours") || !strcmp(name, "ofSeconds") ||
@@ -36,15 +48,37 @@ static const char *calendar_call(Java *j) {
   for (int i = 0; types[i]; i++) {
     Lexer look;
     const char *owner = format(j, "java.time.%s", types[i]);
-    const char *name = sdk_call(j, owner, &look);
+    const char *name = sdk_member(j, owner, &look);
+    if (name && i == 3 &&
+        (!strcmp(name, "MIN") || !strcmp(name, "MAX") || !strcmp(name, "EPOCH"))) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      j->calendar = 1;
+      write_word(j, format(j, "$date%s", name));
+      return owner;
+    }
+    if (!token_is(&look, "(")) {
+      continue;
+    }
+    if (name && i == 0 && !strcmp(name, "isLeap")) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      j->calendar = 1;
+      write_word(j, "$isLeap");
+      arguments(j);
+      return "boolean";
+    }
     if (name && !strcmp(types[i], "ZoneOffset") && strcmp(name, "ofHours") &&
         strcmp(name, "ofHoursMinutes")) {
       continue;
     }
-    if (!name || (strcmp(name, "of") && strcmp(name, "from") &&
-                  strcmp(name, "ofEpochDay") && strcmp(name, "ofNanoOfDay") &&
-                  strcmp(name, "ofSecondOfDay") && strcmp(name, "ofYearDay") &&
-                  strcmp(name, "ofHours") && strcmp(name, "ofHoursMinutes"))) {
+    if (!name || ((i > 3 || strcmp(name, "parse")) && strcmp(name, "of") &&
+                  strcmp(name, "from") && strcmp(name, "ofEpochDay") &&
+                  strcmp(name, "ofNanoOfDay") && strcmp(name, "ofSecondOfDay") &&
+                  strcmp(name, "ofYearDay") && strcmp(name, "ofHours") &&
+                  strcmp(name, "ofHoursMinutes"))) {
       continue;
     }
     while (j->l.token.start < look.token.start) {
@@ -63,6 +97,11 @@ static const char calendar_support[] =
     "s=String(v);while(s.length<n)s='0'+s;return s;} "
     "function $isoYear(y:number):string{return "
     "y<0?'-'+$pad(-y,4):y>9999?'+'+y:$pad(y,4);} "
+    "class $IsoChronology{getId():string{return 'ISO';}getCalendarType():string{return "
+    "'iso8601';}toString():string{return 'ISO';}} "
+    "const $isoChronology=new $IsoChronology(); "
+    "function $isLeap(y:number):boolean{return y%4===0&&(y%100!==0||y%400===0);} "
+    "function $monthNumber(m:any):number{return typeof m==='number'?m:m.ordinal()+1;} "
     "class $Calendar { "
     "k:string;y:number;m:number;d:number;s:number;n:number;z:number; "
     "constructor(k:string,y:number,m:number,d:number,s:number,n:number,z:number){ "
@@ -111,7 +150,19 @@ static const char calendar_support[] =
     "t=a.length===1?a[0]:$makeTime('LocalTime',a);return t.atDate(this);} "
     "atStartOfDay():$Calendar{return this.asType('LocalDateTime');} "
     "atEndOfMonth():$Calendar{return this.atDay(this.lengthOfMonth());} "
-    "atMonth(m:number):$Calendar{return new $Calendar('YearMonth',this.y,m,1,0,0,0);} "
+    "atMonth(m:any):$Calendar{return new "
+    "$Calendar('YearMonth',this.y,$monthNumber(m),1,0,0,0);} "
+    "atMonthDay(md:$Calendar):$Calendar{return md.atYear(this.y);} "
+    "isValidMonthDay(md:any):boolean{return md!=null&&md.isValidYear(this.y);} "
+    "isValidDay(d:number):boolean{return d>=1&&d<=this.lengthOfMonth();} "
+    "getMonth():any{return $months()[this.m-1];} "
+    "getDayOfWeek():any{return $weekdays()[((this.toEpochDay()+3)%7+7)%7];} "
+    "getChronology():$IsoChronology{return $isoChronology;} "
+    "hashCode():number{if(this.k==='Year')return this.y;if(this.k==='MonthDay')return "
+    "(this.m<<6)+this.d; "
+    "if(this.k==='YearMonth')return this.y^(this.m<<27);return "
+    "(this.y&-2048)^((this.y<<11)+(this.m<<6)+this.d);} "
+
     "atDay(d:number):$Calendar{return this.k==='Year'?$yearDay(this.y,d):new "
     "$Calendar('LocalDate',this.y,this.m,d,0,0,0);} "
     "isValidYear(y:number):boolean{return this.d<=$monthLength(y,this.m);} "
@@ -310,6 +361,30 @@ static const char calendar_support[] =
     "(this.k==='LocalTime'||this.k==='OffsetTime'?'':d+'T')+t+(this.k==='OffsetTime'||"
     "this.k==='OffsetDateTime'?zone:'');} "
     "} "
+    "const $dateMIN=new $Calendar('LocalDate',-999999999,1,1,0,0,0); "
+    "const $dateMAX=new $Calendar('LocalDate',999999999,12,31,0,0,0); "
+    "const $dateEPOCH=new $Calendar('LocalDate',1970,1,1,0,0,0); "
+    "function $dateDigits(t:string):number{if(t.length===0)throw new "
+    "Error('DateTimeParseException'); "
+    "for(let i=0;i<t.length;i++){let c=t.charCodeAt(i);if(c<48||c>57)throw new "
+    "Error('DateTimeParseException');}return Number(t);} "
+    "function $dateParse(k:string,t:string):$Calendar{ "
+    "let "
+    "md=k==='MonthDay',year=k==='Year',neg=t.startsWith('-'),pos=t.startsWith('+'); "
+    "let i=neg||pos?1:0,end=year?t.length:t.indexOf('-',i),y=2000,m=1,d=1; "
+    "if(md){if(!t.startsWith('--'))throw new Error('DateTimeParseException');end=1;} "
+    "else{let "
+    "width=end-i;if(width<1||width>10||(!year&&(width<4||width>9||(!neg&&pos!==(width>"
+    "4)))))throw new Error('DateTimeParseException'); "
+    "y=$dateDigits(t.substring(i,end))*(neg?-1:1);if(!year&&neg&&y===0)throw new "
+    "Error('DateTimeParseException');} "
+    "if(!year){if(t.length!==end+(k==='YearMonth'?3:6))throw new "
+    "Error('DateTimeParseException');m=$dateDigits(t.substring(end+1,end+3)); "
+    "if(k!=='YearMonth'){if(t.charAt(end+3)!=='-')throw new "
+    "Error('DateTimeParseException');d=$dateDigits(t.substring(end+4));}} "
+    "if(y< -999999999||y>999999999||m<1||m>12||d<1||d>$monthLength(y,m))throw new "
+    "Error('DateTimeParseException'); "
+    "return new $Calendar(k,y,m,d,0,0,0);} "
     "function $makeTime(k:string,a:any[]):$Calendar{const "
     "s=a.length>2?a[2]:0;if(a[1]<0||a[1]>59||s<0||s>59)throw new "
     "Error('DateTimeException');return new "
@@ -317,7 +392,13 @@ static const char calendar_support[] =
     "function $yearDay(y:number,d:number):$Calendar{return new "
     "$Calendar('LocalDate',y,1,1,0,0,0).withDayOfYear(d);} "
     "function $calendar(k:string,f:string,...a:any[]):$Calendar{ "
+    "if(f==='parse'){if(a.length!==1)throw new "
+    "Error('UnsupportedOperationException');return $dateParse(k,a[0]);} "
     "if(f==='from')return a[0].asType(k); "
+    "if(f==='of'){if(k==='MonthDay')a[0]=$monthNumber(a[0]);else "
+    "if(k==='YearMonth'||k==='LocalDate'||(k==='LocalDateTime'&&a.length>3))a[1]=$"
+    "monthNumber(a[1]);} "
+
     "if(f==='ofYearDay')return $yearDay(a[0],a[1]); "
     "if(f==='ofEpochDay')return new $Calendar(k,1970,1,1,0,0,0).plusDays(a[0]); "
     "if(f==='ofSecondOfDay')return new $Calendar(k,2000,1,1,a[0],0,0); "
@@ -336,3 +417,16 @@ static const char calendar_support[] =
     "const t=$makeTime(k,a.slice(3));return new "
     "$Calendar(k,a[0],a[1],a[2],t.s,t.n,t.z); "
     "} ";
+
+/* Reuse the enum objects emitted for explicit enum references so identity
+ * comparisons also work for date fields and TemporalAmount.getUnits(). */
+static inline const char *calendar_source(Java *j) {
+  const char *months = sdk_enum_member(j, "java.time.Month", "values");
+  const char *days = sdk_enum_member(j, "java.time.DayOfWeek", "values");
+  const char *units = sdk_enum_member(j, "java.time.temporal.ChronoUnit", "valueOf");
+  return format(
+      j,
+      "function $months():any[]{return %s();} function $weekdays():any[]{return %s();} "
+      "function $chronoUnit(n:string):any{return %s(n);} %s",
+      months, days, units, calendar_support);
+}
