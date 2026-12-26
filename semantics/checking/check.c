@@ -601,6 +601,10 @@ int check_statement(Check *c, Node *n) {
     terminal = !exits.reached;
     if (exits.reached) {
       c->flow = exits.flow;
+    } else if (!has_default) {
+      /* The unmatched path through an exhaustive switch narrows the
+       * discriminant to never, including in a following assertion. */
+      c->flow = remaining.flow;
     }
     check_changes(c, n, 0); /* Also what led to a break. */
     break;
@@ -757,7 +761,9 @@ void frontend_check(Frontend *f, SourceModule *module) {
   }
   Check check = {.frontend = f, .scope = module->scope};
   for (Node *item = module->tree->items; item; item = item->next) {
-    if (item->kind == N_IMPORT || item->kind == N_EXPORT || (item->flags & F_EXPORT)) {
+    /* Compiler-injected dependencies leave a global script in script scope. */
+    if ((item->kind == N_IMPORT && !(item->flags & F_IMPORT_LIBRARY)) ||
+        item->kind == N_EXPORT || (item->flags & F_EXPORT)) {
       module->scope->external_module = 1;
       check.external_module = 1;
       break;

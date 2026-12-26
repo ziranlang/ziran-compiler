@@ -1558,6 +1558,17 @@ static void constructor_flow(Node *n, ConstructorFlow *flow, int nested,
     n->a = class_throw(n, "ReferenceError")->a;
     return;
   }
+  /* A super property is parsed with its dynamic receiver already attached.
+   * Diagnose the original expression before visiting that synthetic this. */
+  if (n->kind == N_UNARY && n->text && !strcmp(n->text, "[[DerivedThis]]")) {
+    flow->uses_base_member = 1;
+    if (!nested && !flow->initialized) {
+      source_diagnostic(n->source, n->start,
+                        "TS17011: 'super' must be called before accessing a property "
+                        "of 'super' in the constructor of a derived class.");
+    }
+    return;
+  }
   if (n->kind == N_NAME) {
     if (flow->null_base && n->text && !strcmp(n->text, "this")) {
       /* The receiver stays uninitialized, even when the constructor can
