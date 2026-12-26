@@ -1121,6 +1121,17 @@ static int reified_array(Java *j, const char *element) {
                               strcmp(element, "boolean") && !strchr(element, '['));
 }
 
+/* Java reference slots can hold null without widening their declared type. */
+static void default_value(Java *j, const char *kind) {
+  write_word(j, initial(kind));
+  if (!strcmp(initial(kind), "null")) {
+    write_word(j, "as unknown as");
+    size_t end = strcspn(kind, "[");
+    write_word(j, mapped_type(j, source_text(j->l.source->arena, kind, end)));
+    write_word(j, kind + end);
+  }
+}
+
 static void array_initializer(Java *j, const char *element) {
   int reified = reified_array(j, element);
   if (reified) {
@@ -1133,7 +1144,13 @@ static void array_initializer(Java *j, const char *element) {
   expect(j, "{");
   write_word(j, "[");
   while (!token_is(&j->l, "}")) {
-    expression(j, element);
+    if (token_is(&j->l, "null") && (after(j, ",") || after(j, "}")) &&
+        !strcmp(initial(element), "null")) {
+      default_value(j, element);
+      next(j);
+    } else {
+      expression(j, element);
+    }
     if (!take(j, ",")) {
       break;
     }
@@ -3822,13 +3839,7 @@ static void member(Java *j, int interface) {
         write_word(j, "; }");
       }
     } else {
-      write_word(j, initial(kind));
-      if (!strcmp(initial(kind), "null")) {
-        write_word(j, "as unknown as");
-        size_t end = strcspn(kind, "[");
-        write_word(j, mapped_type(j, source_text(j->l.source->arena, kind, end)));
-        write_word(j, kind + end);
-      }
+      default_value(j, kind);
     }
     expect(j, ";");
     write_word(j, ";");
