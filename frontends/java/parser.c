@@ -76,6 +76,7 @@ typedef struct {
   int objects;
   int network_values;
   int charsets;
+  int management;
   int wrappers;
   int futures;
   int synchronizers;
@@ -623,6 +624,8 @@ static int print_set_type(const char *owner);
 #include "logging.h"
 static const char *net_type(const char *owner);
 static void enable_network_values(Java *j);
+static const char *management_type(const char *owner);
+static void enable_management(Java *j);
 #include "xml_stax.h"
 #include "text_format.h"
 #include "scanner.h"
@@ -707,6 +710,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (net_type(base)) {
     enable_network_values(j);
     return net_type(base);
+  }
+  if (management_type(base)) {
+    enable_management(j);
+    return management_type(base);
   }
   if (xml_stax_type(base)) {
     if (xml_stax_io_type(base)) {
@@ -1336,6 +1343,7 @@ static const char *fn_static(Java *j) {
 #include "objects.h"
 #include "network_values.h"
 #include "charsets.h"
+#include "management.h"
 #include "wrappers.h"
 #include "factories.h"
 #include "maps.h"
@@ -1448,6 +1456,15 @@ static const char *sdk_constructor(Java *j) {
     }
     enable_network_values(j);
     write_word(j, format(j, "new %s", net_type(owner)));
+    arguments(j);
+    return owner;
+  }
+  if (management_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    enable_management(j);
+    write_word(j, format(j, "new %s", management_type(owner)));
     arguments(j);
     return owner;
   }
@@ -1627,7 +1644,7 @@ static const char *sdk_constructor(Java *j) {
   if (!strncmp(owner, "javax.print.", 12)) {
     return print_constructor(j, owner, look);
   }
-  if (!strncmp(owner, "javax.swing.", 12) && swing_type(owner) == 2) {
+  if (swing_type(owner) == 2) {
     return swing_constructor(j, owner, look);
   }
   return event_constructor(j, owner, look);
@@ -1688,6 +1705,9 @@ static const char *operand(Java *j) {
   }
   if (!sdk_type) {
     sdk_type = charset_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = management_call(j);
   }
   if (!sdk_type) {
     sdk_type = wrapper_call(j);
@@ -3059,9 +3079,10 @@ static void statement_body(Java *j) {
               !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
               xml_transform_type(owner) || scan_type(owner) ||
-              text_format_type(owner) || net_type(owner) || xml_stax_type(owner) ||
-              xml_sax_type(owner) || xml_dom_type(owner) || tree_type(owner) ||
-              bean_type(owner) || row_type(owner) || sql_error_type(owner))) ||
+              text_format_type(owner) || net_type(owner) || management_type(owner) ||
+              xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
+              tree_type(owner) || bean_type(owner) || row_type(owner) ||
+              sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -4007,6 +4028,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
     logging_levels(&j);
     wrap(&j, 0, logging_support, "");
   }
+  if (j.scan) {
+    j.java_text = j.builders = j.pipelines = 1;
+  }
   emit_descriptors(&j);
   if (j.rows) {
     wrap(&j, 0, row_support, "");
@@ -4096,6 +4120,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.factories) {
     wrap(&j, 0, factory_support, "");
+  }
+  if (j.management) {
+    wrap(&j, 0, management_support, "");
   }
   if (j.maps) {
     wrap(&j, 0, map_support, "");
