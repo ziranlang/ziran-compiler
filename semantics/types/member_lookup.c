@@ -343,7 +343,7 @@ static const char *suggest_name(Scope *scope, const char *name, int member, int 
     static const char *const utilities[] = {
         "Awaited",     "Exclude", "Extract",    "InstanceType", "NoInfer",
         "NonNullable", "Omit",    "Parameters", "Partial",      "Pick",
-        "Readonly",    "Record",  "Required",   "ReturnType"};
+        "Readonly",    "Record",  "Required",   "ReturnType",   "ThisParameterType"};
     for (size_t i = 0; i < sizeof utilities / sizeof *utilities; i++) {
       best = spelling_candidate(name, length, utilities[i], limit, best, &suggestion);
     }

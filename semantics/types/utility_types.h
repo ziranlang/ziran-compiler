@@ -32,6 +32,20 @@ static Type *utility_select(Frontend *f, Node *use, Type *value, Type *constrain
   if (!strcmp(use->text, "NonNullable")) {
     return value->kind == ZX_NULL || value->kind == ZX_VOID ? NULL : value;
   }
+  if (!strcmp(use->text, "ThisParameterType")) {
+    if (value->kind == TYPE_NEVER) {
+      return value;
+    }
+    /* Conditional inference uses the last overload. A receiver inserted
+     * for a lowered method is not an explicit this parameter. */
+    while (value->kind == ZX_FUNCTION && value->next) {
+      value = value->next;
+    }
+    return value->kind == ZX_FUNCTION && !value->constructor && value->receiver &&
+                   !value->implicit_receiver
+               ? value->receiver
+               : frontend_primitive(f, TYPE_UNKNOWN);
+  }
   if (value->kind == TYPE_ANY || value->kind == TYPE_NEVER) {
     return value;
   }
@@ -216,7 +230,7 @@ static Type *utility_type(Frontend *f, Scope *scope, Node *use) {
   if (!pair && strcmp(name, "Partial") && strcmp(name, "Required") &&
       strcmp(name, "Readonly") && strcmp(name, "NonNullable") &&
       strcmp(name, "ReturnType") && strcmp(name, "Awaited") &&
-      strcmp(name, "NoInfer")) {
+      strcmp(name, "NoInfer") && strcmp(name, "ThisParameterType")) {
     return NULL;
   }
   Node *args = use->items;
@@ -235,7 +249,8 @@ static Type *utility_type(Frontend *f, Scope *scope, Node *use) {
     return frontend_awaited(f, base);
   }
   if (!strcmp(name, "Extract") || !strcmp(name, "Exclude") ||
-      !strcmp(name, "NonNullable") || !strcmp(name, "ReturnType")) {
+      !strcmp(name, "NonNullable") || !strcmp(name, "ReturnType") ||
+      !strcmp(name, "ThisParameterType")) {
     Type *result = utility_select(f, use, base, keys);
     if (result && base->syntax && base->syntax->kind == N_TYPE_KEYOF &&
         !strcmp(name, "Extract") && keys && keys->kind == ZX_STRING &&

@@ -298,8 +298,9 @@ static int mentions_parameter(const TypeRecorder *r, const Node *n) {
  * parameter's constraint gives would refuse correct programs. */
 static int depends_on_argument(const TypeRecorder *r, const Node *n) {
   static const char *const chosen[] = {
-      "Awaited",    "Exclude", "Extract", "InstanceType", "NonNullable", "Omit",
-      "Parameters", "Partial", "Pick",    "Readonly",     "Required",    "ReturnType"};
+      "Awaited",  "Exclude",    "Extract",          "InstanceType", "NonNullable",
+      "Omit",     "Parameters", "Partial",          "Pick",         "Readonly",
+      "Required", "ReturnType", "ThisParameterType"};
   if (!r->parameters || !n) {
     return 0;
   }

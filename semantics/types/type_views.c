@@ -239,6 +239,7 @@ int type_views_builtin(const char *name) {
                                       "ReturnType",
                                       "Set",
                                       "SharedArrayBuffer",
+                                      "ThisParameterType",
                                       "Uint16Array",
                                       "Uint32Array",
                                       "Uint8ClampedArray",
