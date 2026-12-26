@@ -56,8 +56,8 @@ typedef struct {
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
   int arrays, buffers, sequences, maps, vectors, geometry, calendar, swing, atomics,
-      printing, data_buffers, amounts, events, builders, class_objects, redirect,
-      throwables, exception_types, services, finalization, in_main, weak_refs;
+      printing, samples, data_buffers, amounts, events, builders, class_objects,
+      redirect, throwables, exception_types, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -582,6 +582,7 @@ static int swing_type(const char *owner);
 static int print_set_type(const char *owner);
 
 #include "data_buffers.h"
+#include "samples.h"
 
 static int builder_type(Java *j, const char *name) {
   if (!strncmp(name, "java.lang.", 10)) {
@@ -593,6 +594,10 @@ static int builder_type(Java *j, const char *name) {
 }
 
 static const char *mapped_type(Java *j, const char *base) {
+  if (sample_type(base)) {
+    enable_samples(j);
+    return "$Samples";
+  }
   if (data_buffer_type(base) >= 0) {
     enable_data_buffers(j);
     return "$DataBuffer";
@@ -1156,6 +1161,15 @@ static const char *sdk_constructor(Java *j) {
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  if (sample_type(owner) == 2 && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    enable_samples(j);
+    write_word(j, "new $Samples");
+    argument_list(j, format(j, "'%s'", owner + 15));
+    return owner;
   }
   int bank = data_buffer_type(owner);
   if (bank >= 0 && bank < 6 && token_is(&look, "(")) {
@@ -2342,7 +2356,7 @@ static void statement_body(Java *j) {
         lex_next(&path);
         if ((path.token.kind == TOK_NAME &&
              (swing_type(owner) || print_set_type(owner) ||
-              data_buffer_type(owner) >= 0)) ||
+              data_buffer_type(owner) >= 0 || sample_type(owner))) ||
             (token_is(&path, "<") && collection_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
@@ -3298,6 +3312,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.swing) {
     wrap(&j, 0, swing_support, "");
+  }
+  if (j.samples) {
+    wrap(&j, 0, sample_support, "");
   }
   if (j.data_buffers) {
     wrap(&j, 0, data_buffer_support, "");
