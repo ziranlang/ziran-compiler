@@ -2965,6 +2965,7 @@ static Type *promise_call(Check *c, Node *n, int id, Type *expected) {
   return frontend_promise(f, element);
 }
 
+static int const_assertion(Node *n);
 #include "collection_check.h"
 #include "known_arguments.h"
 

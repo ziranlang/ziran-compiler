@@ -25,7 +25,44 @@ typedef struct {
   int map;
   Type *key, *value;   /* The types that are given, or NULL. */
   Type *keys, *values; /* Those of the entries. */
+  int mixed_keys, mixed_values;
 } CheckedEntries;
+
+/* Inference needs one candidate covering the other primitive candidates.
+ * A later union can supply that candidate. Nullish entries are added to the
+ * inferred type independently, and object literals can have different shapes. */
+static int entry_covers(Type *candidate, Type *item) {
+  if (item->kind == TYPE_UNION) {
+    return entry_covers(candidate, item->element) &&
+           entry_covers(candidate, item->result);
+  }
+  if (candidate->kind == TYPE_UNION) {
+    return entry_covers(candidate->element, item) ||
+           entry_covers(candidate->result, item);
+  }
+  if (candidate->kind == TYPE_ANY || candidate->kind == TYPE_UNKNOWN ||
+      item->kind == ZX_VOID || item->kind == ZX_NULL || item->kind == TYPE_NEVER) {
+    return 1;
+  }
+  if (candidate->kind == TYPE_LITERAL) {
+    candidate = candidate->element;
+  }
+  if (item->kind == TYPE_LITERAL) {
+    item = item->element;
+  }
+  return candidate->kind == item->kind ||
+         (!primitive_instance_operand(candidate) && !primitive_instance_operand(item));
+}
+
+static Type *entry_union(Frontend *f, Type *seen, Type *entry, int *mixed) {
+  Type *next = frontend_widen(f, entry);
+  if (seen && entry_covers(next, seen)) {
+    *mixed = 0;
+  } else if (seen && !entry_covers(seen, next)) {
+    *mixed = 1;
+  }
+  return check_union(f, seen, next);
+}
 
 static void check_entry(void *state, Node *at, Type *key, Type *value) {
   CheckedEntries *e = state;
@@ -37,12 +74,12 @@ static void check_entry(void *state, Node *at, Type *key, Type *value) {
   }
   require_type(at, key, e->key);
   if (!e->key) {
-    e->keys = check_union(f, e->keys, frontend_widen(f, key));
+    e->keys = entry_union(f, e->keys, key, &e->mixed_keys);
   }
   if (e->map) {
     require_type(at, value, e->value);
     if (!e->value) {
-      e->values = check_union(f, e->values, frontend_widen(f, value));
+      e->values = entry_union(f, e->values, value, &e->mixed_values);
     }
   }
 }
@@ -126,7 +163,14 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
   } else {
     check_expression(c, arg, entry_context(c, arg, map, key, value));
     CheckedEntries entries = {.c = c, .map = map, .key = key, .value = value};
-    frontend_entries(f, c->scope, arg, map, check_entry, &entries);
+    /* Keep the positions of individual tuples under a const assertion. */
+    Node *source =
+        map && const_assertion(arg) && arg->a->kind == N_ARRAY ? arg->a : arg;
+    frontend_entries(f, c->scope, source, map, check_entry, &entries);
+    if (entries.mixed_keys || entries.mixed_values) {
+      source_diagnostic(arg->source, arg->start,
+                        "TS2769: No overload matches this call.");
+    }
     key = key ? key : entries.keys;
     value = value ? value : entries.values;
   }
