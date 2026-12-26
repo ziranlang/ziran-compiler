@@ -110,8 +110,13 @@ static const char *sdk_expression(Java *j) {
     }
     constant = sdk_field(j, owner, field);
     const char *enumerator = sdk_enum_member(j, owner, field);
+    const char *kind = owner;
     if (!enumerator) {
-      enumerator = sdk_descriptor(j, format(j, "%s.%s", owner, field));
+      Name *object = sdk_descriptor(j, format(j, "%s.%s", owner, field));
+      if (object) {
+        enumerator = object->type;
+        kind = format(j, "$jdk%s", object->base);
+      }
     }
     if (enumerator) {
       lex_next(&look);
@@ -119,7 +124,7 @@ static const char *sdk_expression(Java *j) {
         next(j);
       }
       write_word(j, enumerator);
-      return owner;
+      return kind;
     }
     if (!constant && !import) {
       if (!strchr(owner, '.')) {

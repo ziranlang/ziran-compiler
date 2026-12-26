@@ -11,6 +11,34 @@ static const char *descriptor_class(Java *j, const char *kind) {
     return "n:string; constructor(n:string){this.n=n;} toString():string{return "
            "this.n;} equals(v:unknown):boolean{return this===v;}";
   }
+  if (!strcmp(kind, "Accessible")) {
+    return "k:string;base:string;en:string;fr:string;constructor(k:string,b:string,e:"
+           "string,f:string){this.k=k;this.base=b;this.en=e;this.fr=f;}toDisplayString("
+           "locale:any):string{const "
+           "l=locale.getLanguage();if(l!=='en'&&l!=='fr'&&l!=='')throw new "
+           "Error('Unsupported locale');const "
+           "value=l==='en'?this.en:l==='fr'?this.fr:this.base;return "
+           "value||this.base||this.k;}";
+  }
+  if (!strcmp(kind, "SystemColor")) {
+    return "i:number;constructor(i:number){this.i=i;}toString():string{return "
+           "'java.awt.SystemColor[i='+this.i+']';}";
+  }
+  if (!strcmp(kind, "DigestName")) {
+    return "n:string;constructor(n:string){this.n=n;}getDigestAlgorithm():string{"
+           "return this.n;}";
+  }
+  if (!strcmp(kind, "BoxInt") || !strcmp(kind, "BoxFloat")) {
+    j->numeric |= 3;
+    return "v:number;constructor(v:number){this.v=v;}intValue():number{return "
+           "$javaI32(this.v);}floatValue():number{return "
+           "$javaF32(this.v);}doubleValue():number{return "
+           "this.v;}";
+  }
+  if (!strcmp(kind, "BoxBoolean")) {
+    return "v:boolean;constructor(v:boolean){this.v=v;}booleanValue():boolean{return "
+           "this.v;}toString():string{return String(this.v);}";
+  }
   if (!strcmp(kind, "TextKey")) {
     return "c:string;n:string;constructor(c:string,n:string){this.c=c;this.n=n;} "
            "toString():string{return this.c+'('+this.n+')';}";
@@ -121,7 +149,7 @@ static const char *descriptor_class(Java *j, const char *kind) {
   return NULL;
 }
 
-static const char *sdk_descriptor(Java *j, const char *key) {
+static Name *sdk_descriptor(Java *j, const char *key) {
   size_t lo = 0, hi = sizeof jdk_descriptors / sizeof *jdk_descriptors;
   while (lo < hi) {
     size_t mid = lo + (hi - lo) / 2;
@@ -140,7 +168,7 @@ static const char *sdk_descriptor(Java *j, const char *key) {
         item->base = row->kind;
         item->parameter = row->arguments;
       }
-      return item->type;
+      return item;
     }
   }
   return NULL;

@@ -1428,6 +1428,17 @@ static const char *operand(Java *j) {
         kind = "void";
         continue;
       }
+      if ((!strcmp(kind, "$jdkBoxFloat") || !strcmp(kind, "$jdkBoxInt")) &&
+          (!strcmp(name, "floatValue") || !strcmp(name, "intValue") ||
+           !strcmp(name, "doubleValue")) &&
+          take(j, "(")) {
+        expect(j, ")");
+        write_word(j, format(j, ".%s()", name));
+        kind = !strcmp(name, "floatValue") ? "float"
+               : !strcmp(name, "intValue") ? "int"
+                                           : "double";
+        continue;
+      }
       /* Java String and CharSequence expose UTF-16 units. The shared string
        * core supplies storage; these bounds and dispatch rules are Java's. */
       int string = !strcmp(kind, "String") && !lookup(j->declared_types, kind);
