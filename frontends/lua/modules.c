@@ -1103,10 +1103,11 @@ static int names_family(LuaModule *lua, size_t family) {
 /* The base library's globals. Each is its own export of base.c, so an
  * image keeps only the entries some chunk installs. */
 static const char *const base_names[] = {
-    "assert",   "collectgarbage", "error",  "gcinfo",  "getfenv",      "getmetatable",
-    "ipairs",   "next",           "pairs",  "pcall",   "print",        "rawequal",
-    "rawget",   "rawset",         "select", "setfenv", "setmetatable", "tonumber",
-    "tostring", "type",           "unpack", "xpcall",  "_VERSION",     NULL};
+    "assert",       "collectgarbage", "error",        "gcinfo",   "getfenv",
+    "getmetatable", "ipairs",         "newproxy",     "next",     "pairs",
+    "pcall",        "print",          "rawequal",     "rawget",   "rawset",
+    "select",       "setfenv",        "setmetatable", "tonumber", "tostring",
+    "type",         "unpack",         "xpcall",       "_VERSION", NULL};
 
 static void select_base(LuaModule *lua) {
   Scope *scope = lua->families[LUA_FAMILY_BASE]->scope;
@@ -1225,6 +1226,13 @@ static void load_families(Frontend *f, LuaModule *lua, const char *root) {
         (k == LUA_FAMILY_STRING || k == LUA_FAMILY_TABLE)) {
       select_family(lua, k);
       continue;
+    }
+    if (k == LUA_FAMILY_DEBUG) {
+      lua->debug_event = frontend_find(lua->families[k]->scope, "event", 0);
+      if (!lua->debug_event) {
+        source_error(&lua->families[k]->source, 0,
+                     "the ziran/lua debug module has no event entry");
+      }
     }
     lua->family_opens[k] = frontend_find(lua->families[k]->scope, "open", 0);
     if (!lua->family_opens[k]) {

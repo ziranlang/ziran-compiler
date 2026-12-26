@@ -227,10 +227,7 @@ static void debug_event(Emit *e, double code) {
   if (!debug) {
     return;
   }
-  Symbol *event = frontend_find(debug->scope, "event", 0);
-  if (!event) {
-    source_error(&debug->source, 0, "the ziran/lua debug module has no event entry");
-  }
+  Symbol *event = lua->debug_event;
   uint32_t mark = e->registers;
   uint32_t callback =
       TEMP(e, GLOBAL_GET, (uint32_t)debug->index, (uint32_t)event->slot);

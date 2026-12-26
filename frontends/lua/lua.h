@@ -302,6 +302,7 @@ typedef struct {
   /* The linked standard library families and their open exports. Runtime
      chunks link none: the program that loads them already opened all. */
   SourceModule *families[LUA_FAMILY_COUNT];
+  Symbol *debug_event;
   Symbol *family_opens[LUA_FAMILY_COUNT];
   Symbol *family_install[LUA_FAMILY_COUNT];
   Symbol *family_members[LUA_FAMILY_COUNT][LUA_BASE_LIMIT];
