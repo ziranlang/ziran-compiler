@@ -2826,6 +2826,12 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       record_keys(f, t, key, value);
       return n->type = t;
     }
+    /* The unqualified DOM interface and an explicit Ziran UI import share a
+     * spelling. Keep JSX.Element and explicit imports on the UI type. */
+    if (!f->exclude_dom && !strcmp(name, "Element") && binding &&
+        binding->scope == f->builtins) {
+      return n->type = frontend_dom_element(f, name);
+    }
     if (!s && strchr(name, '.')) {
       s = frontend_jsx_alias(f, name);
     }
@@ -5159,6 +5165,22 @@ static Type *object_fields(Frontend *f, const char *const *names, int kind) {
 Type *frontend_dom_element(Frontend *f, const char *name) {
   static const char *names[] = {"id", "tagName", "localName", "className", NULL};
   Type *element = object_fields(f, names, ZX_STRING);
+  Type *text = frontend_primitive(f, ZX_STRING),
+       *nullable = frontend_union(f, text, frontend_primitive(f, ZX_NULL));
+  property(f, element, "getAttribute",
+           library_function(f, nullable, 1, text, NULL, NULL), 0);
+  property(f, element, "getAttributeNS",
+           library_function(f, nullable, 2, nullable, text, NULL), 0);
+  property(
+      f, element, "hasAttributeNS",
+      library_function(f, frontend_primitive(f, ZX_BOOLEAN), 2, nullable, text, NULL),
+      0);
+  property(f, element, "setAttributeNS",
+           library_function(f, frontend_primitive(f, ZX_VOID), 3, nullable, text, text),
+           0);
+  property(f, element, "removeAttributeNS",
+           library_function(f, frontend_primitive(f, ZX_VOID), 2, nullable, text, NULL),
+           0);
   property(f, element, "isConnected", frontend_primitive(f, ZX_BOOLEAN), 0);
   property(f, element, "focus",
            library_function(f, frontend_primitive(f, ZX_VOID), 0, NULL, NULL, NULL), 0);

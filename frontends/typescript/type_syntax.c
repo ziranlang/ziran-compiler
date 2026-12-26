@@ -1064,6 +1064,7 @@ static Node *type_atom(Parser *p) {
     }
     if (!strcmp(n->text, "JSX.Element")) {
       n->text = "Element";
+      n->flags |= F_TYPE_ONLY;
     }
   }
   if (n->kind == N_TYPE_NAME && !l->token.line_break_before && token_take(l, "<")) {
