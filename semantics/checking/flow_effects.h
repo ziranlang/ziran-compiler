@@ -94,17 +94,18 @@ static void record_accessor(Frontend *f, const char *name, Node *function, int w
   Accessor *a = source_alloc(&f->arena, sizeof *a);
   *a = (Accessor){name, function, writes, own, f->accessors};
   f->accessors = a;
-  f->accessor_names |= hashed_effect(1, name);
+  /* A computed key or Proxy trap can match any member name. */
+  f->accessor_names |= name ? hashed_effect(1, name) : UINT64_MAX;
 }
 
-static void record_descriptor(Frontend *f, const char *name, Node *descriptor) {
-  if (descriptor->kind != N_OBJECT) {
+static void record_descriptor(Frontend *f, const char *name, Node *descriptor,
+                              int own) {
+  if (!descriptor || descriptor->kind != N_OBJECT) {
     /* A descriptor passed by reference may install either callback. */
     record_accessor(f, name, NULL, 0, 1);
     record_accessor(f, name, NULL, 1, 1);
     return;
   }
-  int own = 0;
   for (Node *part = descriptor->items; part; part = part->next) {
     own |= part->text && !strcmp(part->text, "enumerable");
   }
@@ -134,13 +135,25 @@ static Node *descriptor_source(Node *n) {
 static void define_accessor(Frontend *f, Node *call) {
   Node *method = call->a;
   Node *arg = call->items ? call->items->next : NULL;
-  if (method->kind != N_GET || !arg) {
+  if (!arg) {
+    return;
+  }
+  if ((method->kind == N_NAME && frontend_builtin(method) == FRONTEND_PROXY) ||
+      (method->kind == N_GET && !strcmp(method->text, "revocable") &&
+       frontend_builtin(method->a) == FRONTEND_PROXY)) {
+    /* A spread can invoke a get trap even when the handler itself has no
+     * enumerable flag. The target supplies the enumerated keys. */
+    record_descriptor(f, NULL, descriptor_source(arg), 1);
+    return;
+  }
+  if (method->kind != N_GET) {
     return;
   }
   if (!strcmp(method->text, "defineProperty")) {
     Node *key = descriptor_source(arg);
-    if (key && key->kind == N_STRING && arg->next) {
-      record_descriptor(f, key->text, arg->next);
+    if (arg->next) {
+      record_descriptor(f, key && key->kind == N_STRING ? key->text : NULL, arg->next,
+                        0);
     }
     return;
   }
@@ -160,9 +173,7 @@ static void define_accessor(Frontend *f, Node *call) {
     }
     Node *key = descriptor_source(entry->b);
     const char *name = !key ? entry->text : key->kind == N_STRING ? key->text : NULL;
-    if (name) {
-      record_descriptor(f, name, entry->a);
-    }
+    record_descriptor(f, name, entry->a, 0);
   }
 }
 
@@ -194,7 +205,7 @@ void frontend_find_accessors(Frontend *f) {
 
 /* The next accessor from A on for a member NAME, or for any without a name. */
 static Accessor *named_accessor(Accessor *a, const char *name, int writes) {
-  while (a && (a->writes != writes || (name && strcmp(a->name, name)))) {
+  while (a && (a->writes != writes || (name && a->name && strcmp(a->name, name)))) {
     a = a->next;
   }
   return a;
