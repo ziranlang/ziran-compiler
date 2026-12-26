@@ -3,6 +3,7 @@
   "register": "ziran_lua_compiler_register",
   "sources": [
     "core/arena.c",
+    "core/profile.c",
     "core/strings.c",
     "frontends/lua/lexer.c",
     "frontends/lua/parser.c",

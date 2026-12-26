@@ -1103,11 +1103,11 @@ static int names_family(LuaModule *lua, size_t family) {
 /* The base library's globals. Each is its own export of base.c, so an
  * image keeps only the entries some chunk installs. */
 static const char *const base_names[] = {
-    "assert",       "collectgarbage", "error",        "gcinfo",   "getfenv",
-    "getmetatable", "ipairs",         "newproxy",     "next",     "pairs",
-    "pcall",        "print",          "rawequal",     "rawget",   "rawset",
-    "select",       "setfenv",        "setmetatable", "tonumber", "tostring",
-    "type",         "unpack",         "xpcall",       "_VERSION", NULL};
+    "assert",   "collectgarbage", "error",      "gcinfo", "getfenv", "getmetatable",
+    "ipairs",   "newproxy",       "next",       "pairs",  "pcall",   "print",
+    "rawequal", "rawget",         "rawset",     "select", "setfenv", "setmetatable",
+    "tonumber", "tostring",       "type",       "unpack", "xpcall",  "_VERSION",
+    "load",     "loadfile",       "loadstring", "dofile", NULL};
 
 static void select_base(LuaModule *lua) {
   Scope *scope = lua->families[LUA_FAMILY_BASE]->scope;

@@ -1,5 +1,5 @@
 /* Optional source-to-image service, using the command-line compiler's exact
- * Lua frontend and ZX01 encoder. No source execution or caller mutation. */
+ * Lua frontend and ZX01 encoder. Compilation is isolated from execution. */
 #include "lua.h"
 #include "../../codegen/emit.h"
 #include "../../../zx/heap.h"
@@ -122,7 +122,9 @@ static void chunk_initializer(Frontend *f) {
   p->modules[1].init = init;
 }
 
-static int compile_chunk(Frontend *f, SourceModule *m) {
+#include "live.h"
+
+static int compile_chunk(Frontend *f, SourceModule *m, int live) {
   jmp_buf failure;
   f->arena.script_syntax = &failure;
   if (setjmp(failure)) {
@@ -131,14 +133,14 @@ static int compile_chunk(Frontend *f, SourceModule *m) {
   m->lua = lua_parse(f, m, NULL);
   library_stub(f, m);
   lua_lower(f, m, 1);
-  chunk_initializer(f);
+  if (!live) {
+    chunk_initializer(f);
+  }
   return 1;
 }
 
 /* [verified ZX01 bytes, undefined], or [undefined, syntax diagnostic]. */
-static ZxValue compile_source(ZxRuntime *r, ZxValue self, const ZxValue *args,
-                              size_t count) {
-  (void)self;
+static ZxValue compile(ZxRuntime *r, const ZxValue *args, size_t count, int live) {
   if (!count || args[0].type != ZX_STRING ||
       (count > 1 && args[1].type != ZX_VOID && args[1].type != ZX_STRING)) {
     zx_error("lua.compile expects source bytes and an optional chunk name");
@@ -160,13 +162,16 @@ static ZxValue compile_source(ZxRuntime *r, ZxValue self, const ZxValue *args,
                       .arena = &f.arena};
   f.modules = &m;
   ZxValue result[2] = {zx_void(), zx_void()};
-  if (compile_chunk(&f, &m)) {
+  if (!compile_chunk(&f, &m, live)) {
+    result[1] = zx_utf8(r, f.arena.script_error);
+  } else if (live) {
+    zx_raise_runtime(r);
+    result[0] = attach_chunk(r, &compiler.program, args[2], args[3]);
+  } else {
     CompilerImage image = zx_encode_graph(&compiler.program, &compiler, zx_void());
     zx_raise_runtime(r);
     result[0] = zx_byte_string(r, (const char *)image.data, image.length);
     free(image.data);
-  } else {
-    result[1] = zx_utf8(r, f.arena.script_error);
   }
   free(name);
   free(pool.slots);
@@ -177,7 +182,28 @@ static ZxValue compile_source(ZxRuntime *r, ZxValue self, const ZxValue *args,
   return zx_array(r, result, 2);
 }
 
+static ZxValue compile_source(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                              size_t count) {
+  (void)self;
+  return compile(r, args, count, 0);
+}
+
+static ZxValue load_source(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                           size_t count) {
+  (void)self;
+  if (count != 4 || args[3].type != ZX_ARRAY || args[3].heap->length != LUA_LIB_COUNT) {
+    zx_error("invalid Lua runtime bindings");
+  }
+  return compile(r, args, count, 1);
+}
+
 void ziran_lua_compiler_register(ZxRuntime *r, void *platform) {
   (void)platform;
   zx_register_native(r, "lua.compile", compile_source);
+  Loader *loader = calloc(1, sizeof *loader);
+  if (!loader) {
+    zx_error("out of memory");
+  }
+  ZxValue state = zx_userdata(r, &loader_class, loader, zx_void());
+  zx_register_native_with_captures(r, "lua.load", load_source, &state, 1);
 }

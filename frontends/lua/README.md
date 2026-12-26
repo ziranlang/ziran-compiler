@@ -74,6 +74,11 @@ The compatibility module supplies the closure's environment after loading.
 `tests/compiler/lua_compiler_package.py` in the SDK checks the compiler's
 wire output, caller isolation and syntax errors against a fresh `libzx.a`.
 
+`lua.load` compiles in the same isolated program. On success the provider
+relocates the new code using the shared ZX operand helpers and binds the
+compatibility module's export vector. Each loaded chunk receives an independent
+environment cell. Earlier closures remain callable as the program grows.
+
 Proven numeric `+`, `-`, `*`, `/` and unary minus lower to shared arithmetic
 operations. Proofs cover numeric literals, parenthesized numeric expressions
 and uncaptured numeric-for bindings with numeric bounds and no assignment to
