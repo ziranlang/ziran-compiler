@@ -80,6 +80,68 @@ int main(void) { printf("%d %d %d\\n", first, second, guarded); return 0; }
         shadow.write_text("#define true 13\n")
         assert shadow_output() == "13\n"
 
+        # Guard skips must agree with a live directive walk and native C,
+        # including re-entry after undef and envelopes with active tails/else.
+        (temporary / "outer-else.h").write_text(
+            "#ifndef OUTER\n#define OUTER\nenum { outer = 2 };\n#else\n"
+            "#define ALTERNATE 13\n#endif\n")
+        (temporary / "tail.h").write_text(
+            "#ifndef TAIL\n#define TAIL\nenum { prefix = 5 };\n#endif\n"
+            "enum { NAME = VALUE };\n")
+        (temporary / "reenter.h").write_text(
+            "#ifndef REENTER\n#define REENTER\n#if 1\nenum { NAME = VALUE };\n#endif\n"
+            "#undef REENTER\n#endif\n")
+        (temporary / "nested.h").write_text(
+            "#ifndef NESTED\n#define NESTED\n#if 0\n#error inactive\n"
+            "#elif 1\nenum { nested = 17 };\n#else\n#error inactive\n#endif\n#endif\n")
+        source.write_text('''#include <stdio.h>
+#include "outer-else.h"
+#include "outer-else.h"
+#define NAME first_tail
+#define VALUE 19
+#include "tail.h"
+#undef NAME
+#undef VALUE
+#define NAME second_tail
+#define VALUE 23
+#include "tail.h"
+#undef NAME
+#undef VALUE
+#define NAME first_reentry
+#define VALUE 29
+#include "reenter.h"
+#undef NAME
+#undef VALUE
+#define NAME second_reentry
+#define VALUE 31
+#include "reenter.h"
+#include "nested.h"
+#include "nested.h"
+int main(void) {
+  printf("%d %d %d %d %d %d %d %d\\n", outer, ALTERNATE, prefix,
+         first_tail, second_tail, first_reentry, second_reentry, nested);
+  return 0;
+}
+''')
+        native = temporary / "native"
+        subprocess.run([os.environ.get("CC", "cc"), "-std=c99", str(source),
+                        "-o", str(native)], check=True, timeout=45)
+        expected = subprocess.check_output([str(native)], text=True, timeout=45)
+        images = []
+        for enabled in ("0", "1"):
+            result = subprocess.run([str(COMPILER), "build", str(source), "-o", str(image)],
+                                    env=dict(env, ZIRAN_C99_HEADER_GUARDS=enabled),
+                                    capture_output=True, text=True, check=True, timeout=45)
+            counters = {r["phase"]: r["count"] for r in json.loads(result.stderr)["records"]}
+            hits = counters.get("c99.header.guard.hits", 0)
+            assert hits > 0 if enabled == "1" else hits == 0
+            output = subprocess.check_output([str(COMPILER), "run", str(image)],
+                                            env=dict(env, ZIRAN_COMPILER_PROFILE="0"),
+                                            text=True, timeout=45)
+            assert output == expected, (enabled, output, expected)
+            images.append(image.read_bytes())
+        assert images[0] == images[1], "guard skip changed the portable image"
+
         # Probe reuse within one live arena with the real lexer. Only retained
         # helper/lexer sections are linked, so no driver or runtime is involved.
         fixture = temporary / "content.c"
@@ -92,15 +154,15 @@ _Noreturn void source_error(Source *s, size_t at, const char *format, ...) {
 }
 int main(void) {
   Frontend f = {0}; C99 c = {.frontend = &f}; size_t n, m;
-  const CTok *a = header_tokens(&c, "same.h", "alpha", 5, &n);
+  const CTok *a = header_tokens(&c, "same.h", "alpha", 5, &n, NULL);
   assert(n == 1 && !strcmp(a[0].text, "alpha"));
-  const CTok *b = header_tokens(&c, "same.h", "bravo", 5, &m);
+  const CTok *b = header_tokens(&c, "same.h", "bravo", 5, &m, NULL);
   assert(m == 1 && a != b && !strcmp(b[0].text, "bravo"));
-  assert(header_tokens(&c, "same.h", "alpha", 5, &m) == a);
-  assert(header_tokens(&c, "other.h", "alpha", 5, &m) != a);
+  assert(header_tokens(&c, "same.h", "alpha", 5, &m, NULL) == a);
+  assert(header_tokens(&c, "other.h", "alpha", 5, &m, NULL) != a);
   CTok copy = a[0]; copy.hideset = (CHide *)&c;
   assert(!a[0].hideset && !strcmp(a[0].file, "same.h"));
-  assert(header_tokens(&c, "same.h", "alpha", 5, &m) == a);
+  assert(header_tokens(&c, "same.h", "alpha", 5, &m, NULL) == a);
   assert(copy.hideset != a[0].hideset);
   /* Exercise every multibyte punctuator, including overlapping prefixes,
      and a final single byte with no available lookahead. */

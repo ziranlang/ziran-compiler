@@ -1118,17 +1118,64 @@ typedef enum { BRANCH_WAITING, BRANCH_ACTIVE, BRANCH_PAST } CBranch;
 
 struct C99HeaderTokens {
   struct C99HeaderTokens *next;
-  const char *path, *text;
+  const char *path, *text, *guard;
   size_t length, count;
   CTok *tokens;
 };
+
+static size_t directive_end(const CTok *tokens, size_t count, size_t at) {
+  size_t end = at + 1;
+  while (end < count && tokens[end].line == tokens[at].line &&
+         tokens[end].file == tokens[at].file) {
+    end++;
+  }
+  return end;
+}
+
+/* Recognize only a complete #ifndef NAME / #define NAME / ... / #endif
+ * envelope. An outer else/elif, trailing tokens, or unmatched conditional
+ * keeps the ordinary directive walk. The current macro table still decides
+ * whether each include is skipped; a header that undefines its guard works. */
+static const char *header_guard(const CTok *tokens, size_t count) {
+  if (count < 8 || tokens[0].kind != '#' || tokens[1].kind != C_TOK_NAME ||
+      strcmp(tokens[1].text, "ifndef") || tokens[2].kind != C_TOK_NAME ||
+      directive_end(tokens, count, 0) != 3 || tokens[3].kind != '#' ||
+      tokens[4].kind != C_TOK_NAME || strcmp(tokens[4].text, "define") ||
+      tokens[5].kind != C_TOK_NAME || strcmp(tokens[2].text, tokens[5].text) ||
+      directive_end(tokens, count, 3) != 6) {
+    return NULL;
+  }
+  size_t depth = 1;
+  for (size_t at = 6; at < count;) {
+    if (tokens[at].kind != '#' || (at && tokens[at - 1].line == tokens[at].line &&
+                                   tokens[at - 1].file == tokens[at].file)) {
+      at++;
+      continue;
+    }
+    size_t end = directive_end(tokens, count, at);
+    if (at + 1 < end) {
+      const char *word = tokens[at + 1].text;
+      if (!strcmp(word, "if") || !strcmp(word, "ifdef") || !strcmp(word, "ifndef")) {
+        depth++;
+      } else if (!strcmp(word, "endif")) {
+        if (!--depth) {
+          return end == count && end == at + 2 ? tokens[2].text : NULL;
+        }
+      } else if (depth == 1 && (!strcmp(word, "else") || !strcmp(word, "elif"))) {
+        return NULL;
+      }
+    }
+    at = end;
+  }
+  return NULL;
+}
 
 /* Resolution and reading always happen before this lookup. Reusing only the
  * raw lexer output keeps directives, macro state and include search order live.
  * Compare the consumed bytes, not timestamps: overlays and same-size edits must
  * invalidate too. Cached tokens never acquire expansion hide sets. */
 static CTok *header_tokens(C99 *c, const char *path, const char *text, size_t length,
-                           size_t *count) {
+                           size_t *count, const char **guard) {
   Frontend *f = c->frontend;
   for (struct C99HeaderTokens *h = f->c99_headers; h; h = h->next) {
     if (h->length == length && !strcmp(h->path, path) &&
@@ -1136,6 +1183,9 @@ static CTok *header_tokens(C99 *c, const char *path, const char *text, size_t le
       compiler_profile_count("c99.header.lex.hits", 1);
       compiler_profile_count("c99.header.lex.bytes_reused", length);
       *count = h->count;
+      if (guard) {
+        *guard = h->guard;
+      }
       return h->tokens;
     }
   }
@@ -1149,6 +1199,7 @@ static CTok *header_tokens(C99 *c, const char *path, const char *text, size_t le
   h->text = text;
   h->length = length;
   h->count = nested.count;
+  h->guard = header_guard(nested.tokens, nested.count);
   h->tokens = source_alloc(&f->arena, (nested.count + 1) * sizeof *h->tokens);
   if (nested.count) {
     memcpy(h->tokens, nested.tokens, nested.count * sizeof *h->tokens);
@@ -1156,10 +1207,18 @@ static CTok *header_tokens(C99 *c, const char *path, const char *text, size_t le
   free(nested.tokens);
   f->c99_headers = h;
   *count = h->count;
+  if (guard) {
+    *guard = h->guard;
+  }
   return h->tokens;
 }
 
 void c99_preprocess(C99 *c) {
+  const char *guards_setting = getenv("ZIRAN_C99_HEADER_GUARDS");
+  if (guards_setting && strcmp(guards_setting, "0") && strcmp(guards_setting, "1")) {
+    zx_error("ZIRAN_C99_HEADER_GUARDS must be 0 or 1");
+  }
+  int use_guards = !guards_setting || strcmp(guards_setting, "0");
   /* All expansion streams share macros and hide sets. Their lifetime ends
      before parsing, including definitions removed by #undef or replaced. */
   Arena scratch = {0};
@@ -1411,7 +1470,14 @@ void c99_preprocess(C99 *c) {
         const char *resolved = NULL;
         char *text = include_source(c, spelling, t.line, t.file, angle, &resolved);
         size_t count;
-        CTok *included = header_tokens(c, resolved, text, strlen(text), &count);
+        const char *guard = NULL;
+        CTok *included = header_tokens(c, resolved, text, strlen(text), &count, &guard);
+        if (use_guards && guard && macro_find(&p, guard)) {
+          compiler_profile_count("c99.header.guard.hits", 1);
+          compiler_profile_count("c99.header.guard.tokens_skipped", count);
+          i = end;
+          continue;
+        }
         Input *saved = source_alloc(&scratch, sizeof *saved);
         *saved = (Input){parent, tokens, c->count, end, shared};
         parent = saved;

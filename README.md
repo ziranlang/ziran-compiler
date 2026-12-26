@@ -87,11 +87,15 @@ against the current `build/ziran-compile`.
 
 C99 includes share immutable raw lexer tokens within one frontend compilation.
 Every include still resolves and reads the actual file before matching its path
-and bytes. Directives and macro expansion run at each include, so macro state,
-overlays and newly shadowing headers remain live. This saves repeated header
+and bytes. A complete `#ifndef NAME` / `#define NAME` envelope can skip its
+body while the current macro table defines NAME. Outer else/elif branches and
+content after the guard retain the directive walk. Undefining a guard allows
+re-entry; overlays and newly shadowing headers remain live. This saves repeated header
 lexing across modules; it is not a persistent preprocessed or module cache.
 Profiles count `c99.header.lex.hits`, `misses`, `bytes_read` (misses only) and
-`bytes_reused`. Run `python3 src/compiler/tools/test_header_reuse.py` from the
+`bytes_reused`; guard skips count `c99.header.guard.hits` and `tokens_skipped`.
+`ZIRAN_C99_HEADER_GUARDS=0` disables the skip for differential measurements;
+the default and `1` enable it. Run `python3 src/compiler/tools/test_header_reuse.py` from the
 SDK root for macro, include-guard, overlay, content-change and shadowing checks.
 
 C99 macro names use a growing hash index shared by nested expansions. Optional
