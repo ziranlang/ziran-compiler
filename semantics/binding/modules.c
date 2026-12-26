@@ -366,12 +366,14 @@ static const char *package_id(Frontend *f, const char *package, const char *rest
   return id;
 }
 
+typedef enum { PROJECT_IMPORT, SDK_IMPORT, FILE_IMPORT, IMPORTER_PATH } ImportDomain;
+
 typedef struct ResolvedImport {
   struct ResolvedImport *next;
   const char *name;
   char *path;
   PackageImport kind;
-  int sdk;
+  ImportDomain domain;
 } ResolvedImport;
 
 typedef struct ImportCache {
@@ -379,7 +381,7 @@ typedef struct ImportCache {
   int searched_project;
   const char *modules;
   PackageSource *packages;
-  ResolvedImport *imports[64];
+  ResolvedImport *imports[256];
 } ImportCache;
 
 /* The package that owns a source file in the SDK's modules tree, by its
@@ -496,15 +498,48 @@ static const char *module_id(Frontend *f, const char *path) {
   return out;
 }
 
+/* Preserve the exact spelling, including symlink-sensitive .. components.
+ * A file import may try extensions, but the importing file must exist as named. */
+static ResolvedImport **import_slot(Frontend *f, const char *name, PackageImport kind,
+                                    ImportDomain domain) {
+  uint32_t hash = 0;
+  for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
+    hash = hash * 31 + *p;
+  }
+  ImportCache *cache = f->import_cache;
+  size_t count = sizeof cache->imports / sizeof *cache->imports;
+  ResolvedImport **slot = &cache->imports[hash % count];
+  while (*slot && ((*slot)->domain != domain || (*slot)->kind != kind ||
+                   strcmp((*slot)->name, name))) {
+    slot = &(*slot)->next;
+  }
+  return slot;
+}
+
+static char *remember_import(Frontend *f, ResolvedImport **slot, const char *name,
+                             char *path, PackageImport kind, ImportDomain domain) {
+  ResolvedImport *item = source_alloc(&f->arena, sizeof *item);
+  *item = (ResolvedImport){*slot, source_text(&f->arena, name, strlen(name)), path,
+                           kind, domain};
+  *slot = item;
+  return path;
+}
+
 /* The SDK whose own library SOURCE is, unless the project supplies that package. */
 static const char *library_sdk(Frontend *f, const char *source) {
   size_t length = 0;
-  char *resolved = host_realpath(source);
-  if (!resolved) {
-    return NULL;
+  ResolvedImport **slot = import_slot(f, source, PACKAGE_SOURCE, IMPORTER_PATH);
+  if (!*slot) {
+    char *resolved = host_realpath(source);
+    if (!resolved) {
+      return NULL;
+    }
+    remember_import(f, slot, source, source_text(&f->arena, resolved, strlen(resolved)),
+                    PACKAGE_SOURCE, IMPORTER_PATH);
+    free(resolved);
   }
-  const char *path = source_text(&f->arena, resolved, strlen(resolved));
-  free(resolved);
+  const char *path = (*slot)->path;
+  /* Ownership can change as package_sources grows during discovery. */
   for (PackageSource *s = f->package_sources; s; s = s->next) {
     size_t n = strlen(s->directory);
     if (!strncmp(path, s->directory, n) && path[n] == '/') {
@@ -539,25 +574,14 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
       return sdk ? package_resolve_sdk(f, name, kind, sdk)
                  : package_resolve(f, name, kind);
     }
-    /* Only bare imports share a resolution across directories. Recheck the
-     * caller's SDK ownership because package_sources grows during discovery. */
-    uint32_t hash = 0;
-    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
-      hash = hash * 31 + *p;
-    }
-    ResolvedImport **bucket = &f->import_cache->imports[hash % 64];
-    for (ResolvedImport *item = *bucket; item; item = item->next) {
-      if (item->kind == kind && item->sdk == !!sdk && !strcmp(item->name, name)) {
-        return item->path;
-      }
+    ImportDomain domain = sdk ? SDK_IMPORT : PROJECT_IMPORT;
+    ResolvedImport **slot = import_slot(f, name, kind, domain);
+    if (*slot) {
+      return (*slot)->path;
     }
     char *path =
         sdk ? package_resolve_sdk(f, name, kind, sdk) : package_resolve(f, name, kind);
-    ResolvedImport *item = source_alloc(&f->arena, sizeof *item);
-    *item = (ResolvedImport){*bucket, source_text(&f->arena, name, strlen(name)), path,
-                             kind, !!sdk};
-    *bucket = item;
-    return path;
+    return remember_import(f, slot, name, path, kind, domain);
   }
   if (name[0] != '.' && !source) {
     source_error(node->source, node->start, "module imports must be relative: %s",
@@ -565,10 +589,22 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
   }
   const char *slash = strrchr(from->path, '/');
   size_t dir = host_absolute(name) ? 0 : (size_t)(slash - from->path) + 1;
-  size_t n = dir + strlen(name) + 12;
-  char *candidate = source_alloc(&f->arena, n);
+  size_t length = dir + strlen(name);
+  size_t n = length + sizeof "/index.ts";
+  char local[256];
+  char *candidate = n <= sizeof local ? local : source_alloc(&f->arena, n);
   memcpy(candidate, from->path, dir);
   strcpy(candidate + dir, name);
+  /* Dynamic requests need an exact file. Never reuse an extension search
+   * for them or for resources. */
+  int dynamic = (node->flags & F_ASYNC) && !node->items;
+  ResolvedImport **slot = NULL;
+  if (source && !dynamic) {
+    slot = import_slot(f, candidate, PACKAGE_SOURCE, FILE_IMPORT);
+    if (*slot) {
+      return (*slot)->path;
+    }
+  }
   char *resolved = host_realpath(candidate);
   HostFileInfo status;
   if (resolved && (host_stat(resolved, 1, &status) || status.kind != HOST_FILE)) {
@@ -577,11 +613,10 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
   }
   /* A missing dynamic target rejects when requested. Do not search for
    * other extensions or turn the request into a static link error. */
-  if (!resolved && (node->flags & F_ASYNC) && !node->items) {
+  if (!resolved && dynamic) {
     return NULL;
   }
   if (!resolved && source) {
-    size_t length = strlen(candidate);
     strcpy(candidate + length, ".ts");
     resolved = host_realpath(candidate);
     if (!resolved) {
@@ -607,6 +642,10 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
   }
   char *path = source_text(&f->arena, resolved, strlen(resolved));
   free(resolved);
+  if (slot) {
+    candidate[length] = 0;
+    return remember_import(f, slot, candidate, path, PACKAGE_SOURCE, FILE_IMPORT);
+  }
   return path;
 }
 
