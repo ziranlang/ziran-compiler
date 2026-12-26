@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "json.h"
+#include "../core/profile.h"
 #include "../../platform/image.h"
 #include "../codegen/native/native_emit.h"
 #include "../../zx/opcodes.h"
@@ -190,6 +191,7 @@ int ziran_main(int argc, char **argv) {
 #else
 int main(int argc, char **argv) {
 #endif
+  compiler_profile_count("commands", 1);
   cache_begin();
   if (argc == 2 && !strcmp(argv[1], "--checkout-current")) {
     return checkout_current() ? 0 : 1;

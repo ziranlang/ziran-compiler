@@ -18,6 +18,7 @@ driver/inspect/inspect.c
 driver/packages/packages.c
 driver/packages/package_update.c
 core/strings.c
+core/profile.c
 core/diagnostics.c
 frontends/typescript/lexer.c
 frontends/typescript/parser.c

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "driver.h"
+#include "../core/profile.h"
 #include "packages/packages.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -181,8 +182,13 @@ void driver_directory(const char *path) {
 }
 
 CompilerImage driver_encode_zx01(Driver *d) {
+  CompilerProfile phase;
+  compiler_profile_enter(&phase, "encode", NULL);
   ZxValue android = package_android_entries(d->runtime, &d->arena, d->sdk_lock);
-  return zx_encode_graph(&d->runtime->program, d->runtime, android);
+  CompilerImage image = zx_encode_graph(&d->runtime->program, d->runtime, android);
+  compiler_profile_count("image.bytes", image.length);
+  compiler_profile_leave(&phase);
+  return image;
 }
 
 /* Other builds may read the image at any time: they find the previous one or
@@ -234,6 +240,8 @@ static int stage_output(const DriverOutput *output, StagedOutput *staged) {
 
 /* Replace all outputs, or none when one of them cannot be written. */
 void driver_publish(const DriverOutput *outputs, size_t count) {
+  CompilerProfile phase;
+  compiler_profile_enter(&phase, "publish", NULL);
   StagedOutput *staged = calloc(count, sizeof *staged);
   if (!staged) {
     zx_error("out of memory");
@@ -268,6 +276,7 @@ void driver_publish(const DriverOutput *outputs, size_t count) {
   if (failed < count) {
     zx_error("cannot write %s: %s", outputs[failed].file, strerror(error));
   }
+  compiler_profile_leave(&phase);
 }
 
 void driver_publish_image(const char *file, CompilerImage image) {

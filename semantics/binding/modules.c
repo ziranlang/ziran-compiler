@@ -5,6 +5,7 @@
 #include "../../../zx/link_strings.h"
 #include "../../../zx/ops01.h"
 #include "../../core/frontend.h"
+#include "../../core/profile.h"
 #include "../../core/methods.h"
 #include "../../codegen/parents.h"
 #include "../../driver/web/resource_mime.h"
@@ -1904,7 +1905,7 @@ static void add_pattern_names(Frontend *f, ExportName **list, SourceModule *m,
 
 /* The module that a request of M names, read for its names only. */
 static SourceModule *requested_module(Frontend *f, SourceModule *m, Node *request) {
-  const char *target = request->a   ? request->a->text
+  const char *target = request->a  ? request->a->text
                        : m->script ? frontend_script_path(f, m, request)
                                    : resolve_path(f, m, request, request->text, 1);
   if (!target) {
@@ -2124,8 +2125,8 @@ static void forward_class_types(Frontend *f, SourceModule *m) {
 /* A C module can give the window of an app that exports nothing itself: beside
  * AppRegistry it exports zx_view_AppRegistry. An entry that imports the first
  * then reads as if it exported the second as its default. */
-static void export_imported_view(Frontend *f, SourceModule *m,
-                                 SourceModule *dependency, Node *import) {
+static void export_imported_view(Frontend *f, SourceModule *m, SourceModule *dependency,
+                                 Node *import) {
   for (const Node *n = m->tree->items; n; n = n->next) {
     if (n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
       return;
@@ -2187,6 +2188,7 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
     }
   }
   m = source_alloc(&f->arena, sizeof *m);
+  compiler_profile_count("modules.discovered", 1);
   m->path = source_text(&f->arena, path, strlen(path));
   m->index = -1;
   m->state = 1;
@@ -2256,9 +2258,19 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
     c->frontend = f;
     c->module = m;
     c99_frontend(c);
+    CompilerProfile phase;
+    compiler_profile_enter(&phase, "c99.lex", m->path);
     c99_lex(c, m->path, m->source.text, m->source.length);
+    compiler_profile_leave(&phase);
+    compiler_profile_count("c99.tokens.lexed", c->count);
+    compiler_profile_enter(&phase, "c99.preprocess", m->path);
     c99_preprocess(c);
+    compiler_profile_leave(&phase);
+    compiler_profile_count("c99.tokens.preprocessed", c->count);
+    compiler_profile_enter(&phase, "c99.parse", m->path);
     c99_parse(c);
+    compiler_profile_leave(&phase);
+    compiler_profile_count("c99.modules.parsed", 1);
     if (!m->next && (m->tree = c99_print_program(c))) {
       goto parsed;
     }
@@ -2439,10 +2451,13 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                        zx_utf8_bytes(f->runtime, m->source.text, m->source.length),
                        "compiler semantics/binding/modules.c");
   }
+  CompilerProfile parsing;
+  compiler_profile_enter(&parsing, "frontend.parse", m->path);
   m->tree = ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
             : ends(path, ".java")                     ? java_parse(f, &m->source)
             : ends(path, ".py") ? python_parse(f, &m->source, !m->next)
                                 : source_parse(&m->source, m->script);
+  compiler_profile_leave(&parsing);
 parsed:
   if (m->script && (m->tree->flags & F_WEB_SCRIPT)) {
     source_error(&m->source, 0, "reserved host script extension in website");
@@ -3376,6 +3391,8 @@ static int compile_source(ZxRuntime *runtime, const char *input,
                           const char *compiler_root, FILE *bindings,
                           SourceOverlay *overlays, int flags, PythonScript *script,
                           int python_maps) {
+  CompilerProfile phase;
+  compiler_profile_enter(&phase, "setup", input);
   char *resolved = host_realpath(input);
   if (!resolved) {
     zx_error("source does not exist: %s", input);
@@ -3409,6 +3426,8 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   package_library_entry(&f, resolved);
   Scope *builtins = core(&f);
   f.builtins = builtins;
+  compiler_profile_leave(&phase);
+  compiler_profile_enter(&phase, "discovery", input);
   f.entry = load_module(&f, resolved, builtins, 1, NULL);
   frontend_website(&f);
   link_javascript(&f);
@@ -3417,13 +3436,18 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   python_parser_finish(&f.arena);
 #endif
   free(resolved);
+  compiler_profile_leave(&phase);
+  compiler_profile_enter(&phase, "types", input);
   frontend_find_accessors(&f);
   /* Dependency initialization follows program module order, not registry order.
    */
   for (uint32_t i = 0; i < runtime->program.module_count; i++) {
     for (SourceModule *m = f.modules; m; m = m->next) {
       if (m->tree && m->index == (int)i) {
+        CompilerProfile checking;
+        compiler_profile_enter(&checking, "frontend.check", m->path);
         frontend_check(&f, m);
+        compiler_profile_leave(&checking);
       }
     }
   }
@@ -3432,11 +3456,14 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   frontend_held_types(&f);
   link_operator_rules(&f);
   link_value_parents(&f);
+  compiler_profile_leave(&phase);
   /* Reserve C function IDs before lowering any translation unit. Then publish
    * each module's exports in dependency order, including C importing TS/Lua. */
   for (SourceModule *m = f.modules; m; m = m->next) {
     if (m->c99) {
+      compiler_profile_enter(&phase, "c99.prepare", m->path);
       c99_prepare(m->c99);
+      compiler_profile_leave(&phase);
     }
   }
   for (uint32_t i = 0; i < runtime->program.module_count; i++) {
@@ -3445,6 +3472,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
         continue;
       }
       if (m->c99) {
+        compiler_profile_enter(&phase, "c99.lower", m->path);
         c99_lower(m->c99);
         ZxModule *zm = &runtime->program.modules[i];
         for (uint32_t j = 0; j < zm->export_count; j++) {
@@ -3456,15 +3484,21 @@ static int compile_source(ZxRuntime *runtime, const char *input,
           }
           free(name);
         }
+        compiler_profile_leave(&phase);
       } else if (m->tree) {
+        compiler_profile_enter(&phase, "frontend.lower", m->path);
         frontend_exports(&f, m);
         frontend_lower(&f, m);
+        compiler_profile_leave(&phase);
       } else if (m->lua) {
+        compiler_profile_enter(&phase, "lua.lower", m->path);
         lua_lower(&f, m, 0);
+        compiler_profile_leave(&phase);
       }
     }
   }
   ZxProgram *p = &runtime->program;
+  compiler_profile_enter(&phase, "descriptors", input);
   p->root = f.entry->index;
   p->entry = p->view = -1;
   TypeRecorder *records = type_records_start(runtime);
@@ -3597,7 +3631,14 @@ static int compile_source(ZxRuntime *runtime, const char *input,
     *(p->view >= 0 ? &p->view : &p->entry) = (int)f.entry->start_slot - 1;
   }
   type_records_compact(p, types, type_count, bindings && f.entry->c99);
+  compiler_profile_leave(&phase);
+  compiler_profile_count("functions.before_link", p->function_count);
+  compiler_profile_count("modules.before_link", p->module_count);
+  compiler_profile_enter(&phase, "link", input);
   frontend_link(&f, flags);
+  compiler_profile_leave(&phase);
+  compiler_profile_count("functions.after_link", p->function_count);
+  compiler_profile_count("modules.after_link", p->module_count);
   if (f.python_maps && !python_maps) {
     free(types);
 #ifdef __linux__
@@ -3650,11 +3691,16 @@ static int compile_source(ZxRuntime *runtime, const char *input,
 void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler_root,
                      FILE *bindings, SourceOverlay *overlays, int flags,
                      PythonScript *script) {
+  CompilerProfile phase;
+  compiler_profile_enter(&phase, "source", input);
+  compiler_profile_count("source.attempts", 1);
   /* Few packages give Python dictionaries, and the support code for them is large. */
   if (!compile_source(runtime, input, compiler_root, bindings, overlays, flags, script,
                       0)) {
     zx_dispose(runtime);
     *runtime = (ZxRuntime){0};
+    compiler_profile_count("source.attempts", 1);
     compile_source(runtime, input, compiler_root, bindings, overlays, flags, script, 1);
   }
+  compiler_profile_leave(&phase);
 }

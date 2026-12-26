@@ -64,6 +64,27 @@ The source hierarchy follows compiler stages:
 
 [tools/sources.list](tools/sources.list) is the ordered production compiler source manifest used by the standalone build and SDK consumers.
 
+## Compilation profiling
+
+Set `ZIRAN_COMPILER_PROFILE=1` when invoking a compiler command such as `build`
+or `check`. At process exit, the compiler writes one JSON object to stderr;
+stdout and the emitted image are unchanged. Unset the variable for scored
+latency measurements. Disabled profiling reads no clocks and allocates no records.
+
+The versioned `compiler_profile` report contains monotonic `elapsed_ns`,
+`unscoped_ns` and per-phase/module records with `calls`, `inclusive_ns`,
+`self_ns` and `count`. Inclusive time includes measured children, including
+recursive imports; self time excludes them. Sum self times, not inclusive
+times. Counters include lexed/preprocessed tokens, C99 module parses, source
+attempts, function/module counts before and after linking and encoded bytes.
+`incomplete` and `abandoned_scopes` flag errors or speculative diagnostic
+unwinding; do not score such reports as complete profiles. Exit-time reports
+are unavailable when `run` replaces the compiler with another process.
+
+From the SDK root, `python3 src/compiler/tools/test_compiler_profile.py` checks
+image equivalence, quiet operation, nested accounting and diagnostic unwinding
+against the current `build/ziran-compile`.
+
 ## Faults of other compilers
 
 This code avoids two faults of the compilers that build it or its output.
