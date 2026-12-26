@@ -1,4 +1,5 @@
 #include "c99.h"
+#include "link_scan.h"
 #include "../../codegen/emit.h"
 #include "../../../zx/numeric_views.h"
 #include "../../../zx/opcodes.h"
@@ -708,31 +709,87 @@ static void link_data(C99 *c, CVar *var) {
   var->definition = definition;
 }
 
-static CFn *linked_function(C99 *c, const char *name, CType *type,
-                            SourceModule **owner) {
-  CFn *found = NULL;
-  for (SourceModule *module = c->frontend->modules; module; module = module->next) {
-    C99 *unit = module->c99;
+typedef struct {
+  CFn *fn;
+  SourceModule *module;
+} LinkEntry;
+
+struct CLinkIndex {
+  LinkScan scan;
+  size_t count;
+  uint32_t *keys;
+  LinkEntry *entries;
+};
+
+static uint32_t link_key(const char *name) {
+  uint32_t key = 2166136261u;
+  while (*name) {
+    key = (key ^ (unsigned char)*name++) * 16777619u;
+  }
+  return key;
+}
+
+/* Parsing is complete before preparation. Keep the original module and
+ * declaration order for diagnostics. Later reachability passes may clear
+ * defined, so always recheck it when consuming an entry. */
+static struct CLinkIndex *index_functions(Frontend *frontend) {
+  Arena *arena = &frontend->arena;
+  struct CLinkIndex *index = source_alloc(arena, sizeof *index);
+  index->scan = link_scanner();
+  size_t count = 0;
+  for (SourceModule *m = frontend->modules; m; m = m->next) {
+    C99 *unit = m->c99;
+    if (unit) {
+      unit->link_index = index;
+      for (CFn *fn = unit->functions; fn; fn = fn->next) {
+        count += fn->defined && !fn->is_static;
+      }
+    }
+  }
+  index->keys = source_alloc(arena, count * sizeof *index->keys);
+  index->entries = source_alloc(arena, count * sizeof *index->entries);
+  for (SourceModule *m = frontend->modules; m; m = m->next) {
+    C99 *unit = m->c99;
     if (!unit) {
       continue;
     }
     for (CFn *fn = unit->functions; fn; fn = fn->next) {
-      if (!fn->defined || fn->is_static || strcmp(fn->name, name)) {
-        continue;
+      if (fn->defined && !fn->is_static) {
+        size_t i = index->count++;
+        index->keys[i] = link_key(fn->name);
+        index->entries[i] = (LinkEntry){fn, m};
       }
-      if (found) {
-        c99_error(c, fn->line, fn->file,
-                  "multiple definitions of '%s' (also defined in %s)", name,
-                  found->file);
-      }
-      if (!c99_compatible_type(type, fn->type, 0)) {
-        c99_error(c, fn->line, fn->file, "incompatible declaration of '%s' in %s", name,
-                  c->module->path);
-      }
-      found = fn;
-      if (owner) {
-        *owner = module;
-      }
+    }
+  }
+  return index;
+}
+
+static CFn *linked_function(C99 *c, const char *name, CType *type,
+                            SourceModule **owner) {
+  CFn *found = NULL;
+  struct CLinkIndex *index =
+      c->link_index ? c->link_index : index_functions(c->frontend);
+  uint32_t key = link_key(name);
+  for (size_t i = 0; i < index->count; i++) {
+    i += index->scan(index->keys + i, index->count - i, key);
+    if (i == index->count) {
+      break;
+    }
+    CFn *fn = index->entries[i].fn;
+    if (!fn->defined || strcmp(fn->name, name)) {
+      continue;
+    }
+    if (found) {
+      c99_error(c, fn->line, fn->file,
+                "multiple definitions of '%s' (also defined in %s)", name, found->file);
+    }
+    if (!c99_compatible_type(type, fn->type, 0)) {
+      c99_error(c, fn->line, fn->file, "incompatible declaration of '%s' in %s", name,
+                c->module->path);
+    }
+    found = fn;
+    if (owner) {
+      *owner = index->entries[i].module;
     }
   }
   return found;

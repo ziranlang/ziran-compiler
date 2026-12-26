@@ -348,6 +348,7 @@ struct C99 {
   size_t count, capacity_tokens, at;
   CScope *scope;
   CFn *functions;
+  struct CLinkIndex *link_index;
   CFn *initializer;
   CExport *exports;
   const char *type_source; /* joined zxv_type_source declaration text */
