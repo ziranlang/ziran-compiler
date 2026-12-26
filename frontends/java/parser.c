@@ -55,8 +55,8 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
-  int sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps, vectors,
-      geometry, calendar, swing, atomics, printing, images, rasters, samples,
+  int pipelines, sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps,
+      vectors, geometry, calendar, swing, atomics, printing, images, rasters, samples,
       data_buffers, amounts, events, builders, class_objects, redirect, throwables,
       exception_types, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
@@ -1155,6 +1155,7 @@ static const char *type_test(Java *j, const char *name) {
 #include "class_objects.h"
 #include "throwables.h"
 #include "arrays.h"
+#include "pipelines.h"
 #include "buffers.h"
 #include "sequences.h"
 #include "maps.h"
@@ -1221,6 +1222,20 @@ static const char *sdk_constructor(Java *j) {
     enable_samples(j);
     write_word(j, "new $Samples");
     argument_list(j, format(j, "'%s'", owner + 15));
+    return owner;
+  }
+  if ((!strcmp(owner, "java.util.IntSummaryStatistics") ||
+       !strcmp(owner, "java.util.LongSummaryStatistics") ||
+       !strcmp(owner, "java.util.DoubleSummaryStatistics")) &&
+      token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->pipelines = 1;
+    write_word(j, "new $Statistics");
+    argument_list(j, owner[10] == 'I'   ? "'Int'"
+                     : owner[10] == 'D' ? "'Double'"
+                                        : "'Long'");
     return owner;
   }
   if (sql_error_type(owner) && token_is(&look, "(")) {
@@ -1312,6 +1327,9 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    sdk_type = pipeline_call(j);
+  }
   if (!sdk_type && token_is(&j->l, "javax")) {
     Lexer end;
     const char *method = sdk_call(j, "javax.sql.rowset.RowSetProvider", &end);
@@ -1653,8 +1671,18 @@ static const char *operand(Java *j) {
       expect(j, "out");
       if (!j->redirect && take(j, ".")) {
         expect(j, "println");
-        write_word(j, "$println");
-        arguments(j);
+        write_word(j, "$println(");
+        expect(j, "(");
+        if (!token_is(&j->l, ")")) {
+          size_t start = j->length;
+          const char *printed = operation(j, 2);
+          if (!strcmp(printed, "double") || !strcmp(printed, "float")) {
+            j->builders = 1;
+            wrap(j, start, "$builderDecimal(", ")");
+          }
+        }
+        expect(j, ")");
+        write_word(j, ")");
       } else {
         j->redirect = 1;
         write_word(j, "$out");
@@ -1754,6 +1782,10 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance && j->pipelines && pipeline_kind(kind) && token_is(&j->l, "(")) {
+        kind = pipeline_method(j, kind, name);
+        continue;
+      }
       if (instance && !strcmp(name, "getClass") && take(j, "(")) {
         expect(j, ")");
         class_object(j, "String");
@@ -2260,7 +2292,8 @@ static void expression(Java *j, const char *target) {
   size_t start = j->length;
   const char *from = operation(j, 2);
   if (target && !strcmp(target, "var") &&
-      (builder_type(j, from) || stream_type(from)) && j->locals) {
+      (builder_type(j, from) || stream_type(from) || pipeline_kind(from)) &&
+      j->locals) {
     j->locals->type = from;
   }
   convert(j, start, target, from);
@@ -3607,6 +3640,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.services) {
     wrap(&j, 0, service_support, "");
+  }
+  if (j.pipelines) {
+    wrap(&j, 0, pipeline_support, "");
   }
   if (j.sql_errors) {
     wrap(&j, 0, sql_error_support, "");
