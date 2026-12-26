@@ -18,6 +18,15 @@ static const char *text_format_type(const char *owner) {
     return NULL;
   }
   const char *name = owner + 10;
+  if (!strcmp(name, "Annotation")) {
+    return "$TextAnnotation";
+  }
+  if (!strcmp(name, "AttributedString")) {
+    return "$AttributedText";
+  }
+  if (!strcmp(name, "AttributedCharacterIterator")) {
+    return "$AttributedCursor";
+  }
   if (!strcmp(name, "ChoiceFormat")) {
     return "$Choice";
   }
@@ -163,6 +172,7 @@ static const char text_format_support[] =
     "hashCode(){let h=0;for(let "
     "i=0;i<this.s.length;i++)h=(h*31+this.s.charCodeAt(i))|0;return "
     "h^this.i^this.lo^this.hi;}} "
+#include "attributed_text.h"
     "class $ParsePos "
     "{i:number;error=-1;constructor(i:number){this.i=i;}getIndex(){return "
     "this.i;}getErrorIndex(){return "
