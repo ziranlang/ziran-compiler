@@ -184,6 +184,16 @@ static const char *const jdk_constants[] = {
     "\"South\"",
     "java.awt.BorderLayout#WEST\000String\000"
     "\"West\"",
+    "java.awt.Component#BOTTOM_ALIGNMENT\000float\000"
+    "1.0",
+    "java.awt.Component#CENTER_ALIGNMENT\000float\000"
+    "0.5",
+    "java.awt.Component#LEFT_ALIGNMENT\000float\000"
+    "0.0",
+    "java.awt.Component#RIGHT_ALIGNMENT\000float\000"
+    "1.0",
+    "java.awt.Component#TOP_ALIGNMENT\000float\000"
+    "0.0",
     "java.awt.Cursor#CROSSHAIR_CURSOR\000int\000"
     "1",
     "java.awt.Cursor#CUSTOM_CURSOR\000int\000"
@@ -2114,8 +2124,20 @@ static const char *const jdk_constants[] = {
     "8",
     "java.lang.Double#MAX_EXPONENT\000int\000"
     "1023",
+    "java.lang.Double#MAX_VALUE\000double\000"
+    "1.7976931348623157e+308",
     "java.lang.Double#MIN_EXPONENT\000int\000"
     "-1022",
+    "java.lang.Double#MIN_NORMAL\000double\000"
+    "2.2250738585072014e-308",
+    "java.lang.Double#MIN_VALUE\000double\000"
+    "5e-324",
+    "java.lang.Double#NEGATIVE_INFINITY\000double\000"
+    "-1.0/0.0",
+    "java.lang.Double#NaN\000double\000"
+    "0.0/0.0",
+    "java.lang.Double#POSITIVE_INFINITY\000double\000"
+    "1.0/0.0",
     "java.lang.Double#PRECISION\000int\000"
     "53",
     "java.lang.Double#SIZE\000int\000"
@@ -2124,8 +2146,20 @@ static const char *const jdk_constants[] = {
     "4",
     "java.lang.Float#MAX_EXPONENT\000int\000"
     "127",
+    "java.lang.Float#MAX_VALUE\000float\000"
+    "3.4028234663852886e+38",
     "java.lang.Float#MIN_EXPONENT\000int\000"
     "-126",
+    "java.lang.Float#MIN_NORMAL\000float\000"
+    "1.1754943508222875e-38",
+    "java.lang.Float#MIN_VALUE\000float\000"
+    "1.401298464324817e-45",
+    "java.lang.Float#NEGATIVE_INFINITY\000float\000"
+    "-1.0/0.0",
+    "java.lang.Float#NaN\000float\000"
+    "0.0/0.0",
+    "java.lang.Float#POSITIVE_INFINITY\000float\000"
+    "1.0/0.0",
     "java.lang.Float#PRECISION\000int\000"
     "24",
     "java.lang.Float#SIZE\000int\000"
@@ -2142,6 +2176,12 @@ static const char *const jdk_constants[] = {
     "8",
     "java.lang.Long#SIZE\000int\000"
     "64",
+    "java.lang.Math#E\000double\000"
+    "2.718281828459045",
+    "java.lang.Math#PI\000double\000"
+    "3.141592653589793",
+    "java.lang.Math#TAU\000double\000"
+    "6.283185307179586",
     "java.lang.Short#BYTES\000int\000"
     "2",
     "java.lang.Short#MAX_VALUE\000short\000"
@@ -2150,6 +2190,12 @@ static const char *const jdk_constants[] = {
     "-32768",
     "java.lang.Short#SIZE\000int\000"
     "16",
+    "java.lang.StrictMath#E\000double\000"
+    "2.718281828459045",
+    "java.lang.StrictMath#PI\000double\000"
+    "3.141592653589793",
+    "java.lang.StrictMath#TAU\000double\000"
+    "6.283185307179586",
     "java.lang.Thread#MAX_PRIORITY\000int\000"
     "10",
     "java.lang.Thread#MIN_PRIORITY\000int\000"
@@ -2875,6 +2921,10 @@ static const char *const jdk_constants[] = {
     "120",
     "java.util.Locale#UNICODE_LOCALE_EXTENSION\000char\000"
     "117",
+    "java.util.Locale.LanguageRange#MAX_WEIGHT\000double\000"
+    "1.0",
+    "java.util.Locale.LanguageRange#MIN_WEIGHT\000double\000"
+    "0.0",
     "java.util.SimpleTimeZone#STANDARD_TIME\000int\000"
     "1",
     "java.util.SimpleTimeZone#UTC_TIME\000int\000"
@@ -4415,6 +4465,16 @@ static const char *const jdk_constants[] = {
     "255",
     "javax.sound.midi.MidiFileFormat#UNKNOWN_LENGTH\000int\000"
     "-1",
+    "javax.sound.midi.Sequence#PPQ\000float\000"
+    "0.0",
+    "javax.sound.midi.Sequence#SMPTE_24\000float\000"
+    "24.0",
+    "javax.sound.midi.Sequence#SMPTE_25\000float\000"
+    "25.0",
+    "javax.sound.midi.Sequence#SMPTE_30\000float\000"
+    "30.0",
+    "javax.sound.midi.Sequence#SMPTE_30DROP\000float\000"
+    "29.969999313354492",
     "javax.sound.midi.Sequencer#LOOP_CONTINUOUSLY\000int\000"
     "-1",
     "javax.sound.midi.ShortMessage#ACTIVE_SENSING\000int\000"
@@ -5112,10 +5172,16 @@ static const char *const jdk_constants[] = {
     "12",
     "javax.swing.plaf.nimbus.NimbusStyle#LARGE_KEY\000String\000"
     "\"large\"",
+    "javax.swing.plaf.nimbus.NimbusStyle#LARGE_SCALE\000double\000"
+    "1.15",
     "javax.swing.plaf.nimbus.NimbusStyle#MINI_KEY\000String\000"
     "\"mini\"",
+    "javax.swing.plaf.nimbus.NimbusStyle#MINI_SCALE\000double\000"
+    "0.714",
     "javax.swing.plaf.nimbus.NimbusStyle#SMALL_KEY\000String\000"
     "\"small\"",
+    "javax.swing.plaf.nimbus.NimbusStyle#SMALL_SCALE\000double\000"
+    "0.857",
     "javax.swing.plaf.synth.SynthConstants#DEFAULT\000int\000"
     "1024",
     "javax.swing.plaf.synth.SynthConstants#DISABLED\000int\000"
