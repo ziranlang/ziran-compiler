@@ -2420,19 +2420,24 @@ static Type *function(Check *c, Node *n, Type *expected) {
       source_diagnostic(n->source, n->name_start,
                         "TS2378: A 'get' accessor must return a value.");
     }
-    if (n->annotation && !terminal && !child.result && child.expected_result &&
+    if (n->annotation && !terminal && child.expected_result &&
         !(n->flags & (F_GENERATOR | F_CLASS)) &&
         child.expected_result->kind != ZX_VOID &&
         child.expected_result->kind != TYPE_ANY &&
-        (child.expected_result->kind == TYPE_UNKNOWN ||
+        ((!child.result && child.expected_result->kind == TYPE_UNKNOWN) ||
          !check_assignable(frontend_undefined(c->frontend), child.expected_result,
                            0))) {
-      source_diagnostic(n->annotation->source, n->annotation->start,
-                        child.expected_result->kind == TYPE_NEVER
-                            ? "TS2534: A function returning 'never' cannot have a "
-                              "reachable end point."
-                            : "TS2355: A function whose declared type is neither "
-                              "'undefined', 'void', nor 'any' must return a value.");
+      const char *message =
+          child.expected_result->kind == TYPE_NEVER
+              ? "TS2534: A function returning 'never' cannot have a reachable end "
+                "point."
+          : child.result
+              ? "TS2366: Function lacks ending return statement and return type does "
+                "not include 'undefined'."
+              : "TS2355: A function whose declared type is neither 'undefined', "
+                "'void', "
+                "nor 'any' must return a value.";
+      source_diagnostic(n->annotation->source, n->annotation->start, "%s", message);
     }
     if (!n->annotation) {
       t->result = child.result                            ? child.result

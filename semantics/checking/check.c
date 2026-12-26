@@ -542,7 +542,7 @@ int check_statement(Check *c, Node *n) {
       /* An array may acquire its first element only in the else arm. */
       join_array_writes(c, &no, base);
     }
-    terminal = a && b;
+    terminal = n->a->kind == N_BOOL ? (n->a->number ? a : b) : a && b;
     break;
   }
   case N_SWITCH: {
@@ -595,10 +595,8 @@ int check_statement(Check *c, Node *n) {
     if (!terminated) {
       check_record_exit(&branch, &exits);
     }
-    if (!has_default) {
-      if (!exits.reached || !exhausted(&remaining, n->a)) {
-        check_record_exit(&remaining, &exits);
-      }
+    if (!has_default && !exhausted(&remaining, n->a)) {
+      check_record_exit(&remaining, &exits);
     }
     terminal = !exits.reached;
     if (exits.reached) {
