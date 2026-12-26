@@ -5,6 +5,10 @@ enum {
   EVERY, /* As a new realm does. */
   VALUE_KINDS = 128,
   RECORDS = 1,
+  MAP_ITERATOR = 22,
+  SET_ITERATOR = 23,
+  MAP_PARENT = 32,
+  SET_PARENT = 33,
   GENERATOR_FUNCTIONS = 5,
   ASYNC_GENERATOR_FUNCTIONS = 6,
   GENERATORS = 10 /* What they make has a kind this much higher. */
@@ -601,6 +605,16 @@ static void demand_parents(Link *link) {
     /* The makers' own needs are the bases of their kinds. */
     if (link->live[i] && p->functions[i].module != (uint32_t)f->value_parents->index) {
       note_parent_use(link, i, use);
+    }
+  }
+  /* C99 libraries can return maps and sets to any frontend. Their accessors
+   * and iterator next methods live on the parents even without a script. */
+  if (f->only_asked_parents) {
+    if (use->builtins[ZX_BUILTIN_MAP]) {
+      use->asked[MAP_PARENT] = use->asked[MAP_ITERATOR] = 1;
+    }
+    if (use->builtins[ZX_BUILTIN_SET]) {
+      use->asked[SET_PARENT] = use->asked[SET_ITERATOR] = 1;
     }
   }
   int all = use->builtins[ZX_BUILTIN_CREATE_REALM] ||
