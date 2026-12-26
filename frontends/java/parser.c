@@ -1626,6 +1626,7 @@ static const char *sdk_constructor(Java *j) {
     return owner;
   }
   if ((!strcmp(owner, "java.awt.image.BufferedImage") ||
+       !strcmp(owner, "java.awt.image.IndexColorModel") ||
        !strcmp(owner, "java.awt.image.DirectColorModel")) &&
       token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
