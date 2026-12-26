@@ -44,17 +44,41 @@ typedef struct {
   CTok *out;
   size_t out_count, out_capacity;
   int depth;
+  int final_output;
 } CPreproc;
 
-static void out_push(CPreproc *p, CTok t) {
-  if (p->out_count == p->out_capacity) {
-    p->out_capacity = p->out_capacity ? p->out_capacity * 2 : 256;
-    p->out = realloc(p->out, p->out_capacity * sizeof *p->out);
-    if (!p->out) {
+static void append_tokens(CTok **out, size_t *capacity, size_t used,
+                          const CTok *tokens, size_t count) {
+  if (!count) {
+    return;
+  }
+  if (count > SIZE_MAX / sizeof **out - used) {
+    zx_error("too many preprocessor tokens");
+  }
+  if (used + count > *capacity) {
+    size_t next = *capacity ? *capacity * 2 : 256;
+    if (next < used + count || next > SIZE_MAX / sizeof **out) {
+      next = used + count;
+    }
+    *out = realloc(*out, next * sizeof **out);
+    if (!*out) {
       zx_error("out of memory");
     }
+    *capacity = next;
   }
-  p->out[p->out_count++] = t;
+  memcpy(*out + used, tokens, count * sizeof **out);
+}
+
+static void emit_run(CPreproc *p, const CTok *tokens, size_t count) {
+  append_tokens(&p->out, &p->out_capacity, p->out_count, tokens, count);
+  /* Only macro replacements carry hide sets. Keep them for argument rescans,
+   * but never leave scratch pointers in the parser's output. */
+  if (p->final_output && p->depth) {
+    for (size_t k = 0; k < count; k++) {
+      p->out[p->out_count + k].hideset = NULL;
+    }
+  }
+  p->out_count += count;
 }
 
 static uint64_t macro_hash(const char *name) {
@@ -813,15 +837,18 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
   if (p->depth > 200) {
     c99_error(c, tokens[0].line, tokens[0].file, "macro expansion nested too deeply");
   }
-  size_t i = 0;
+  /* Emit unchanged tokens together, before each expansion and at EOF. */
+  size_t i = 0, start = 0;
   while (i < count) {
-    CTok t = tokens[i];
-    if (t.kind == C_TOK_NAME) {
+    if (tokens[i].kind == C_TOK_NAME) {
+      CTok t = tokens[i];
       if (t.text[0] == '_' && !strcmp(t.text, "_Pragma") && i + 3 < count &&
           tokens[i + 1].kind == '(' && tokens[i + 2].kind == C_TOK_STRING &&
           tokens[i + 3].kind == ')') {
         /* As with #pragma, this target has no implementation-defined pragmas. */
+        emit_run(p, tokens + start, i - start);
         i += 4;
+        start = i;
         continue;
       }
       if (t.text[0] == 'Z' &&
@@ -860,12 +887,16 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
         } else {
           c->annotations = a;
         }
+        emit_run(p, tokens + start, i - start);
         i += 4;
+        start = i;
         continue;
       }
       CMacro *m = macro_find(p, t.text);
       if (m && !hidden(&t, m->name)) {
         if (!m->is_function) {
+          emit_run(p, tokens + start, i - start);
+          start = i + 1;
           if (t.text[0] == 'Z' && annotation_name(t.text)) {
             CAnnotation *a = malloc(sizeof *a);
             if (!a) {
@@ -908,6 +939,7 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
           continue;
         }
         if (i + 1 < count && tokens[i + 1].kind == '(') {
+          emit_run(p, tokens + start, i - start);
           /* Collect arguments across balanced parentheses. */
           size_t argcap = 4, argc = 0;
           CTok **args = malloc(argcap * sizeof *args);
@@ -973,13 +1005,15 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
             }
           }
           invoke_macro(c, p, m, t, args, arg_counts, argc, NULL, tokens, count, i);
-          /* Argument collection already advanced past the closing paren. */
+          start = i;
           continue;
         }
       }
     }
-    out_push(p, t);
     i++;
+  }
+  if (start < count) {
+    emit_run(p, tokens + start, count - start);
   }
 }
 
@@ -1223,7 +1257,7 @@ void c99_preprocess(C99 *c) {
      before parsing, including definitions removed by #undef or replaced. */
   Arena scratch = {0};
   CMacros macros = {.measured = compiler_profile_enabled()};
-  CPreproc p = {.scratch = &scratch, .macros = &macros};
+  CPreproc p = {.scratch = &scratch, .macros = &macros, .final_output = 1};
   /* ZX is a freestanding C99 target. Predefined macros participate in #if,
    * defined(), and argument expansion exactly like ordinary object macros. */
   const char *names[] = {"__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__"};
@@ -1240,11 +1274,8 @@ void c99_preprocess(C99 *c) {
     predefined[n].body_count = 1;
     macro_insert(&p, &predefined[n]);
   }
-  CTok *body = malloc((c->count + 1) * sizeof *body);
-  size_t body_count = 0, body_capacity = c->count + 1;
-  if (!body) {
-    zx_error("out of memory");
-  }
+  CTok *body = NULL, *joined = NULL;
+  size_t body_count = 0, joined_capacity = 0;
   CBranch *skip = NULL;
   size_t skip_count = 0, skip_capacity = 0;
 
@@ -1498,24 +1529,29 @@ void c99_preprocess(C99 *c) {
       i++;
       continue;
     }
-    if (body_count == body_capacity) {
-      body_capacity *= 2;
-      body = realloc(body, body_capacity * sizeof *body);
-      if (!body) {
-        zx_error("out of memory");
-      }
+    /* Borrow each active run directly from its input. A macro invocation may
+     * straddle an include return, so join disjoint runs before rescanning. */
+    size_t start = i++;
+    while (i < c->count && tokens[i].kind != '#') {
+      i++;
     }
-    body[body_count++] = t;
-    i++;
+    size_t length = i - start;
+    if (!body_count) {
+      body = tokens + start;
+    } else {
+      if (body != joined) {
+        append_tokens(&joined, &joined_capacity, 0, body, body_count);
+      }
+      append_tokens(&joined, &joined_capacity, body_count, tokens + start, length);
+      body = joined;
+    }
+    body_count += length;
   }
   free(skip);
   /* Flush the last source span using its active macro definitions. */
   expand_stream(c, &p, body, body_count);
-  free(body);
+  free(joined);
   free(c->tokens);
-  for (size_t k = 0; k < p.out_count; k++) {
-    p.out[k].hideset = NULL;
-  }
   source_free(&scratch);
   compiler_profile_count("c99.macro.lookups", macros.lookups);
   compiler_profile_count("c99.macro.probes", macros.probes);
