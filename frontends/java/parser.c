@@ -55,6 +55,9 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
+  int big_numbers;
+  int xml_dom;
+  int awt;
   int pipelines, sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps,
       vectors, geometry, calendar, swing, atomics, printing, images, rasters, samples,
       data_buffers, amounts, events, builders, class_objects, redirect, throwables,
@@ -579,11 +582,14 @@ static const char *collection_type(const char *owner) {
   return NULL;
 }
 
+static const char *awt_type(const char *owner);
 static int swing_type(const char *owner);
+static const char *swing_storage(const char *owner);
 static int print_set_type(const char *owner);
 
 #include "sql_errors.h"
 #include "rows.h"
+#include "xml_dom.h"
 #include "trees.h"
 #include "streams.h"
 #include "data_buffers.h"
@@ -623,6 +629,10 @@ static const char *mapped_type(Java *j, const char *base) {
     j->rows = 1;
     return row_type(base);
   }
+  if (xml_dom_type(base)) {
+    j->xml_dom = 1;
+    return xml_dom_type(base);
+  }
   if (tree_type(base)) {
     j->trees = 1;
     return tree_type(base);
@@ -660,9 +670,15 @@ static const char *mapped_type(Java *j, const char *base) {
     j->printing = 1;
     return "$PrintSet";
   }
+  if (awt_type(base)) {
+    j->awt = 1;
+    j->geometry = 1;
+    j->numeric |= 1;
+    return awt_type(base);
+  }
   if (swing_type(base)) {
     j->swing = 1;
-    return "$Swing";
+    return swing_storage(base);
   }
   if ((!strcmp(base, "Exception") || !strcmp(base, "RuntimeException")) &&
       !lookup(j->declared_types, base)) {
@@ -1162,7 +1178,9 @@ static const char *type_test(Java *j, const char *name) {
 #include "vectors.h"
 #include "geometry.h"
 #include "amounts.h"
+#include "big_numbers.h"
 #include "calendar.h"
+#include "awt.h"
 #include "swing.h"
 #include "atomics.h"
 #include "printing.h"
@@ -1256,6 +1274,17 @@ static const char *sdk_constructor(Java *j) {
     arguments(j);
     return owner;
   }
+  if ((!strcmp(owner, "javax.xml.transform.dom.DOMSource") ||
+       !strcmp(owner, "javax.xml.transform.dom.DOMResult")) &&
+      xml_dom_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->xml_dom = 1;
+    write_word(j, format(j, "new %s", xml_dom_type(owner)));
+    arguments(j);
+    return owner;
+  }
   if (tree_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -1307,6 +1336,9 @@ static const char *sdk_constructor(Java *j) {
   if (!strncmp(owner, "java.util.concurrent.atomic.", 28)) {
     return atomic_constructor(j, owner, look);
   }
+  if (awt_type(owner)) {
+    return awt_constructor(j, owner, look);
+  }
   if (!strncmp(owner, "java.awt.geom.", 14)) {
     return geometry_constructor(j, owner, look);
   }
@@ -1327,6 +1359,22 @@ static const char *operand(Java *j) {
   const char *kind = "";
   const ThrowableType *throwable = NULL;
   const char *sdk_type = array_call(j);
+  if (!sdk_type) {
+    Lexer look;
+    const char *owner = "javax.xml.parsers.DocumentBuilderFactory";
+    const char *method = sdk_call(j, owner, &look);
+    if (method &&
+        (!strcmp(method, "newInstance") || !strcmp(method, "newDefaultInstance") ||
+         !strcmp(method, "newNSInstance") || !strcmp(method, "newDefaultNSInstance"))) {
+      while (j->l.token.start < look.token.start) {
+        next(j);
+      }
+      j->xml_dom = 1;
+      write_word(j, format(j, "$DomFactory.%s", method));
+      arguments(j);
+      sdk_type = owner;
+    }
+  }
   if (!sdk_type) {
     sdk_type = pipeline_call(j);
   }
@@ -1417,6 +1465,9 @@ static const char *operand(Java *j) {
       arguments(j);
       sdk_type = "int";
     }
+  }
+  if (!sdk_type) {
+    sdk_type = big_number_call(j);
   }
   if (!sdk_type) {
     sdk_type = sdk_constructor(j);
@@ -2584,7 +2635,8 @@ static void statement_body(Java *j) {
       return;
     }
     qualify(j);
-    if ((token_is(&j->l, "java") || token_is(&j->l, "javax")) &&
+    if ((token_is(&j->l, "java") || token_is(&j->l, "javax") ||
+         token_is(&j->l, "org")) &&
         !lookup(j->locals, j->l.token.text) && !lookup(j->members, j->l.token.text)) {
       Lexer path = j->l;
       const char *owner = path.token.text;
@@ -2594,10 +2646,11 @@ static void statement_body(Java *j) {
         size_t at = path.token.start;
         lex_next(&path);
         if ((path.token.kind == TOK_NAME &&
-             (swing_type(owner) || print_set_type(owner) ||
+             (awt_type(owner) || swing_type(owner) || print_set_type(owner) ||
               data_buffer_type(owner) >= 0 || sample_type(owner) ||
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
-              tree_type(owner) || row_type(owner) || sql_error_type(owner))) ||
+              xml_dom_type(owner) || tree_type(owner) || row_type(owner) ||
+              sql_error_type(owner))) ||
             (token_is(&path, "<") && collection_type(owner))) {
           while (j->l.token.start < at) {
             next(j);
@@ -3541,6 +3594,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.rows) {
     wrap(&j, 0, row_support, "");
   }
+  if (j.xml_dom) {
+    wrap(&j, 0, xml_dom_support, "");
+  }
   if (j.trees) {
     wrap(&j, 0, tree_support, "");
   }
@@ -3563,6 +3619,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.atomics) {
     wrap(&j, 0, atomic_support, "");
   }
+  if (j.awt) {
+    wrap(&j, 0, awt_support, "");
+  }
   if (j.swing) {
     wrap(&j, 0, swing_support, "");
   }
@@ -3578,6 +3637,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.data_buffers) {
     wrap(&j, 0, data_buffer_support, "");
   }
+  if (j.big_numbers) {
+    wrap(&j, 0, big_number_support, "");
+  }
   if (j.amounts) {
     wrap(&j, 0, amount_support, "");
   }
@@ -3586,7 +3648,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
     if (!root || !*root) {
       error(&j, "calendar conversions require the compiler root");
     }
-    wrap(&j, 0, calendar_support, "");
+    wrap(&j, 0, calendar_source(&j), "");
     wrap(
         &j, 0,
         format(&j,
