@@ -60,6 +60,7 @@ typedef struct {
   int big_numbers;
   int logging;
   int xml_transform;
+  int naming;
   int serial_rows;
   int locales;
   int scan;
@@ -636,6 +637,7 @@ static void enable_management(Java *j);
 #include "scanner.h"
 #include "locales.h"
 #include "serial.h"
+#include "naming.h"
 #include "xml_sax.h"
 #include "xml_dom.h"
 #include "xml_transform.h"
@@ -706,6 +708,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (xml_transform_type(base)) {
     j->redirect = j->xml_dom = j->xml_transform = 1;
     return xml_transform_type(base);
+  }
+  if (naming_type(base)) {
+    j->naming = 1;
+    return naming_type(base);
   }
   if (serial_type(base)) {
     j->serial_rows = j->inputs = 1;
@@ -1450,6 +1456,15 @@ static const char *sdk_constructor(Java *j) {
     }
     j->redirect = j->xml_dom = j->xml_transform = 1;
     write_word(j, format(j, "new %s", xml_transform_type(owner)));
+    arguments(j);
+    return owner;
+  }
+  if (naming_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->naming = 1;
+    write_word(j, format(j, "new %s", naming_type(owner)));
     arguments(j);
     return owner;
   }
@@ -2814,9 +2829,9 @@ static void expression(Java *j, const char *target) {
   if (target && !strcmp(target, "var") &&
       (builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
        !strcmp(from, "String") || future_type(from) || stream_type(from) ||
-       xml_transform_type(from) || logging_type(from) || serial_type(from) ||
-       locale_type(from) || scan_type(from) || text_format_type(from) ||
-       pipeline_kind(from)) &&
+       xml_transform_type(from) || logging_type(from) || naming_type(from) ||
+       serial_type(from) || locale_type(from) || scan_type(from) ||
+       text_format_type(from) || pipeline_kind(from)) &&
       j->locals) {
     j->locals->type = from;
   }
@@ -3161,12 +3176,12 @@ static void statement_body(Java *j) {
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
               !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
-              xml_transform_type(owner) || serial_type(owner) || locale_type(owner) ||
-              scan_type(owner) || text_format_type(owner) || net_type(owner) ||
-              management_type(owner) || xml_stax_type(owner) || xml_sax_type(owner) ||
-              xml_dom_type(owner) || xml_library_type(NULL, owner) ||
-              tree_type(owner) || bean_type(owner) || row_type(owner) ||
-              sql_error_type(owner))) ||
+              xml_transform_type(owner) || naming_type(owner) || serial_type(owner) ||
+              locale_type(owner) || scan_type(owner) || text_format_type(owner) ||
+              net_type(owner) || management_type(owner) || xml_stax_type(owner) ||
+              xml_sax_type(owner) || xml_dom_type(owner) ||
+              xml_library_type(NULL, owner) || tree_type(owner) || bean_type(owner) ||
+              row_type(owner) || sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -4122,6 +4137,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
     wrap(&j, 0, locale_data, "");
   }
   emit_descriptors(&j);
+  if (j.naming) {
+    wrap(&j, 0, naming_support, "");
+  }
   if (j.serial_rows) {
     wrap(&j, 0, serial_support, "");
   }

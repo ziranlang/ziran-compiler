@@ -1,0 +1,278 @@
+/* Local JNDI names, references and directory values. No naming provider is opened. */
+static const char *naming_type(const char *owner) {
+  if (strncmp(owner, "javax.naming.", 13)) {
+    return NULL;
+  }
+  if (!strcmp(owner + 13, "CompositeName")) {
+    return "$Composite";
+  }
+  if (!strcmp(owner + 13, "Name")) {
+    return "$Composite";
+  }
+  if (!strcmp(owner + 13, "NameClassPair")) {
+    return "$NamePair";
+  }
+  if (!strcmp(owner + 13, "Binding")) {
+    return "$Binding";
+  }
+  if (!strcmp(owner + 13, "Reference")) {
+    return "$Ref";
+  }
+  if (!strcmp(owner + 13, "StringRefAddr")) {
+    return "$RefAddr";
+  }
+  if (!strcmp(owner + 13, "BinaryRefAddr")) {
+    return "$RefAddr";
+  }
+  if (!strcmp(owner + 13, "RefAddr")) {
+    return "$RefAddr";
+  }
+  if (!strcmp(owner + 13, "LinkRef")) {
+    return "$LinkRef";
+  }
+  if (!strcmp(owner + 13, "NamingEnumeration")) {
+    return "$Names";
+  }
+  if (!strcmp(owner + 13, "directory.SearchControls")) {
+    return "$Controls";
+  }
+  if (!strcmp(owner + 13, "directory.SearchResult")) {
+    return "$SearchResult";
+  }
+  if (!strcmp(owner + 13, "directory.ModificationItem")) {
+    return "$Change";
+  }
+  if (!strcmp(owner + 13, "directory.Attribute")) {
+    return "$Attr";
+  }
+  if (!strcmp(owner + 13, "directory.BasicAttribute")) {
+    return "$Attr";
+  }
+  if (!strcmp(owner + 13, "directory.Attributes")) {
+    return "$Attrs";
+  }
+  if (!strcmp(owner + 13, "directory.BasicAttributes")) {
+    return "$Attrs";
+  }
+  return NULL;
+}
+
+static const char naming_support[] =
+    "function $nameHash(v:any):number{if(v===null)return 0;if(typeof "
+    "v==='number')return v|0;if(typeof v==='boolean')return v?1231:1237;if(typeof "
+    "v!=='string')return v.hashCode();let h=0;for(let "
+    "i=0;i<v.length;i++)h=(31*h+v.charCodeAt(i))|0;return h;} "
+    "function $nameEq(a:any,b:any):boolean{if(a===b)return "
+    "true;if(a===null||b===null||typeof a!=='object')return "
+    "false;if(!Array.isArray(a))return "
+    "a.equals(b);if(!Array.isArray(b)||a.length!==b.length)return false;for(let "
+    "i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;} "
+    "function $nameIndex(i:number,n:number){if(i<0||i>=n)throw new "
+    "Error('ArrayIndexOutOfBoundsException');return i;} "
+    "class $Names {a:any[];i=0;constructor(a:any[]){this.a=a;}hasMore(){return "
+    "this.i<this.a.length;}hasMoreElements(){return "
+    "this.hasMore();}next(){if(!this.hasMore())throw new "
+    "Error('NoSuchElementException');return this.a[this.i++];}nextElement(){return "
+    "this.next();}close(){this.i=this.a.length;}} "
+    "class $Attr {id:string;ordered:boolean;values:any[]=[]; "
+    "constructor(id:string,...args:any[]){this.id=id;this.ordered=args.length===2?args["
+    "1]:args.length===1&&args[0]===true;if(args.length===2||args.length===1&&typeof "
+    "args[0]!=='boolean')this.values.push(args[0]);} "
+    "getID(){return this.id;}isOrdered(){return this.ordered;}size(){return "
+    "this.values.length;}getAll(){return new "
+    "$Names(this.values);}get(...args:number[]){if(!args.length&&!this.size())throw "
+    "new Error('NoSuchElementException');return "
+    "this.values[$nameIndex(args.length?args[0]:0,this.size())];} "
+    "find(v:any){for(let i=0;i<this.size();i++)if($nameEq(this.values[i],v))return "
+    "i;return -1;}contains(v:any){return this.find(v)>=0;} "
+    "add(...args:any[]){const "
+    "v=args[args.length-1];if(!this.ordered&&this.contains(v)){if(args.length>1)throw "
+    "new Error('IllegalStateException');return "
+    "false;}if(args.length===1)this.values.push(v);else "
+    "this.values.splice($nameIndex(args[0],this.size()+1),0,v);return true;} "
+    "set(i:number,v:any){if(!this.ordered&&this.contains(v))throw new "
+    "Error('IllegalStateException');const old=this.get(i);this.values[i]=v;return "
+    "old;} "
+    "remove(v:any):any{if(typeof v==='number')return "
+    "this.values.splice($nameIndex(v,this.size()),1)[0];const "
+    "i=this.find(v);if(i<0)return false;this.values.splice(i,1);return "
+    "true;}clear(){this.values=[];} "
+    "clone(){const b=new "
+    "$Attr(this.id,this.ordered);b.values=this.values.slice();return b;} "
+    "equals(b:any){if(!(b instanceof "
+    "$Attr)||this.id!==b.id||this.ordered!==b.ordered||this.size()!==b.size())return "
+    "false;for(let "
+    "i=0;i<this.size();i++)if(this.ordered?!$nameEq(this.values[i],b.values[i]):!b."
+    "contains(this.values[i]))return false;return true;} "
+    "hashCode(){let h=$nameHash(this.id);for(let i=0;i<this.size();i++){const "
+    "v=this.values[i];if(Array.isArray(v)){for(let "
+    "j=0;j<v.length;j++)h=(h+$nameHash(v[j]))|0;}else h=(h+$nameHash(v))|0;}return h;} "
+    "toString(){let s=this.id+': ';if(!this.size())return s+'No values';for(let "
+    "i=0;i<this.size();i++)s+=(i?', ':'')+this.values[i];return s;} "
+    "getAttributeDefinition(){throw new "
+    "Error('OperationNotSupportedException');}getAttributeSyntaxDefinition(){throw new "
+    "Error('OperationNotSupportedException');}} "
+    "class $Attrs "
+    "{ignore:boolean;items:any[]=[];constructor(...a:any[]){this.ignore=a.length===1?a["
+    "0]:a.length===3&&a[2];if(a.length>1)this.put(a[0],a[1]);} "
+    "key(s:string){return this.ignore?s.toLowerCase():s;}isCaseIgnored(){return "
+    "this.ignore;}size(){return this.items.length;} "
+    "find(s:string){const k=this.key(s);for(let "
+    "i=0;i<this.size();i++)if(this.key(this.items[i].id)===k)return i;return -1;} "
+    "get(s:string){const i=this.find(s);return "
+    "i<0?null:this.items[i];}remove(s:string){const i=this.find(s);return "
+    "i<0?null:this.items.splice(i,1)[0];} "
+    "put(...a:any[]):any{const v=a.length===1?a[0]:new $Attr(a[0],a[1],false);const "
+    "i=this.find(v.id);if(i<0){this.items.push(v);return null;}const "
+    "old=this.items[i];this.items[i]=v;return old;} "
+    "getAll(){return new $Names(this.items);}getIDs(){const ids:string[]=[];for(let "
+    "i=0;i<this.size();i++)ids.push(this.items[i].id);return new $Names(ids);} "
+    "clone(){const b=new $Attrs(this.ignore);b.items=this.items.slice();return b;} "
+    "equals(b:any){if(!(b instanceof "
+    "$Attrs)||b.ignore!==this.ignore||b.size()!==this.size())return false;for(let "
+    "i=0;i<this.size();i++)if(!this.items[i].equals(b.get(this.items[i].id)))return "
+    "false;return true;} "
+    "hashCode(){let h=this.ignore?1:0;for(let "
+    "i=0;i<this.size();i++)h=(h+this.items[i].hashCode())|0;return h;} "
+    "toString(){if(!this.size())return 'No attributes';let s='{';for(let "
+    "i=0;i<this.size();i++)s+=(i?', "
+    "':'')+this.key(this.items[i].id)+'='+this.items[i].toString();return s+'}';}} "
+    "class $Change "
+    "{op:number;attr:any;constructor(op:number,v:any){if(op<1||op>3||v===null)throw "
+    "new "
+    "Error('IllegalArgumentException');this.op=op;this.attr=v;}getAttribute(){return "
+    "this.attr;}getModificationOp(){return this.op;}toString(){return "
+    "(this.op===1?'Add':this.op===2?'Replace':'Remove')+' attribute: "
+    "'+this.attr.toString();}} "
+    "class $Controls "
+    "{scope:number;count:number;time:number;attrs:any;obj:boolean;deref:boolean;"
+    "constructor(s:number=1,c:number=0,t:number=0,a:any=null,o:boolean=false,d:boolean="
+    "false){this.scope=s;this.count=c;this.time=t;this.attrs=a;this.obj=o;this.deref=d;"
+    "} "
+    "getSearchScope(){return "
+    "this.scope;}setSearchScope(s:number){this.scope=s;}getCountLimit(){return "
+    "this.count;}setCountLimit(n:number){this.count=n;}getTimeLimit(){return "
+    "this.time;}setTimeLimit(n:number){this.time=n;}getReturningAttributes(){return "
+    "this.attrs;}setReturningAttributes(a:any){this.attrs=a;}getReturningObjFlag(){"
+    "return "
+    "this.obj;}setReturningObjFlag(v:boolean){this.obj=v;}getDerefLinkFlag(){return "
+    "this.deref;}setDerefLinkFlag(v:boolean){this.deref=v;}} "
+    "class $NamePair "
+    "{name:string;kind:any;relative:boolean;full:any=null;constructor(n:string,k:any,r:"
+    "boolean=true){this.name=n;this.kind=k;this.relative=r;}getName(){return "
+    "this.name;}setName(n:string){this.name=n;}getClassName():any{return "
+    "this.kind;}setClassName(k:any){this.kind=k;}isRelative(){return "
+    "this.relative;}setRelative(v:boolean){this.relative=v;}getNameInNamespace(){if("
+    "this.full===null)throw new Error('UnsupportedOperationException');return "
+    "this.full;}setNameInNamespace(n:string){this.full=n;}toString():string{return "
+    "(this.relative?'':'(not relative)')+this.name+': '+this.getClassName();}} "
+    "class $Binding extends $NamePair "
+    "{obj:any;constructor(n:string,...args:any[]){super(n,null);if(typeof "
+    "args[args.length-1]==='boolean')this.relative=args.pop();this.obj=args.pop();if("
+    "args.length)this.kind=args[0];}getObject(){return "
+    "this.obj;}setObject(v:any){this.obj=v;}getClassName():any{if(this.kind!==null||"
+    "this.obj===null)return this.kind;if(typeof this.obj==='string')return "
+    "'java.lang.String';if(typeof this.obj==='boolean')return "
+    "'java.lang.Boolean';return "
+    "this.obj.getClass().getName();}toString():string{return "
+    "super.toString()+':'+this.obj;}} "
+    "class $SearchResult extends $Binding "
+    "{attrs:any;constructor(n:string,...args:any[]){super(n,null);if(typeof "
+    "args[args.length-1]==='boolean')this.relative=args.pop();this.attrs=args.pop();"
+    "this.obj=args.pop();if(args.length)this.kind=args[0];}getAttributes(){return "
+    "this.attrs;}setAttributes(a:any){this.attrs=a;}toString():string{return "
+    "super.toString()+':'+this.attrs;}} "
+    "class $Composite {parts:string[]=[];constructor(s:string=''){let "
+    "i=0,empty=true;while(i<s.length){let piece='';const c=s.charAt(i);const "
+    "q=c==='\"'||c===\"'\"?c:'';if(q)i++;let closed=false;while(i<s.length){const "
+    "x=s.charAt(i);if(q&&x===q){closed=true;i++;break;}if(!q&&x==='/"
+    "')break;i++;if(x==='\\\\'){if(i===s.length)throw new "
+    "Error('InvalidNameException');const "
+    "y=s.charAt(i);if(q?y===q:y==='/"
+    "'||y==='\\\\'||y==='\"'||y===\"'\"){piece+=y;i++;continue;}}piece+=x;}if(q&&!"
+    "closed||i<s.length&&s.charAt(i)!=='/')throw new "
+    "Error('InvalidNameException');this.parts.push(piece);if(piece.length)empty=false;"
+    "if(i<s.length&&++i===s.length&&!empty)this.parts.push('');}} "
+    "size(){return this.parts.length;}isEmpty(){return "
+    "this.size()===0;}get(i:number){return "
+    "this.parts[$nameIndex(i,this.size())];}getAll(){return new $Names(this.parts);} "
+    "getPrefix(i:number){const r=new "
+    "$Composite();r.parts=this.parts.slice(0,$nameIndex(i,this.size()+1));return "
+    "r;}getSuffix(i:number){const r=new "
+    "$Composite();r.parts=this.parts.slice($nameIndex(i,this.size()+1));return r;} "
+    "add(...args:any[]){if(args.length===1)this.parts.push(args[0]);else "
+    "this.parts.splice($nameIndex(args[0],this.size()+1),0,args[1]);return this;} "
+    "addAll(...args:any[]){const v=args[args.length-1];if(!(v instanceof "
+    "$Composite))throw new Error('InvalidNameException');const "
+    "pos=args.length===1?this.size():$nameIndex(args[0],this.size()+1);this.parts=this."
+    "parts.slice(0,pos).concat(v.parts).concat(this.parts.slice(pos));return this;} "
+    "remove(i:number){return "
+    "this.parts.splice($nameIndex(i,this.size()),1)[0];}clone(){return "
+    "this.getPrefix(this.size());} "
+    "startsWith(v:any){return v instanceof "
+    "$Composite&&v.size()<=this.size()&&this.getPrefix(v.size()).equals(v);}endsWith(v:"
+    "any){return v instanceof "
+    "$Composite&&v.size()<=this.size()&&this.getSuffix(this.size()-v.size()).equals(v);"
+    "} "
+    "compareTo(v:any){if(!(v instanceof $Composite))throw new "
+    "Error('ClassCastException');for(let "
+    "i=0;i<Math.min(this.size(),v.size());i++){const "
+    "a=this.parts[i],b=v.parts[i];if(a===b)continue;for(let "
+    "j=0;j<Math.min(a.length,b.length);j++)if(a.charCodeAt(j)!==b.charCodeAt(j))return "
+    "a.charCodeAt(j)-b.charCodeAt(j);return a.length-b.length;}return "
+    "this.size()-v.size();} "
+    "equals(v:any){return v instanceof "
+    "$Composite&&this.compareTo(v)===0;}hashCode(){let h=0;for(let "
+    "i=0;i<this.size();i++)h=(h+$nameHash(this.parts[i]))|0;return h;} "
+    "toString(){let s='',empty=true;for(let i=0;i<this.size();i++){if(i)s+='/';const "
+    "part=this.parts[i];if(!part)continue;empty=false;const "
+    "quoted=part.indexOf('/')>=0;if(quoted)s+='\"';for(let "
+    "j=0;j<part.length;j++){const "
+    "c=part.charAt(j);if(quoted?c==='\"':j===0&&(c==='\"'||c===\"'\")||c==='\\\\'&&(j+"
+    "1===part.length||'\\\\\"\\''.indexOf(part.charAt(j+1))>=0))s+='\\\\';s+=c;}if("
+    "quoted)s+='\"';}return empty&&this.size()?s+'/':s;}} "
+    "class $RefAddr "
+    "{kind:string;value:any;constructor(t:string,v:any,start:number=0,n:number=-1){"
+    "this.kind=t;if(typeof "
+    "v==='string'||v===null)this.value=v;else{if(n===-1)n=v.length;if(start<0||n<0||"
+    "start+n>v.length)throw new "
+    "Error('ArrayIndexOutOfBoundsException');this.value=v.slice(start,start+n);}} "
+    "getType(){return this.kind;}getContent(){return this.value;}equals(b:any){return "
+    "b instanceof "
+    "$RefAddr&&this.kind===b.kind&&$nameEq(this.value,b.value);}hashCode(){let "
+    "h=$nameHash(this.kind);if(!Array.isArray(this.value))return "
+    "(h+$nameHash(this.value))|0;for(let "
+    "i=0;i<this.value.length;i++)h=(h+this.value[i])|0;return h;} "
+    "toString(){let s='Type: '+this.kind+'\\n';if(!Array.isArray(this.value))return "
+    "s+'Content: '+this.value+'\\n';s='Address '+s+'AddressContents: ';for(let "
+    "i=0;i<Math.min(32,this.value.length);i++)s+=(this.value[i]>>>0).toString(16)+' "
+    "';return s+(this.value.length>=32?' ...\\n':'');}} "
+    "class $Ref "
+    "{name:string;factory:any=null;location:any=null;items:any[]=[];constructor(n:"
+    "string,...args:any[]){this.name=n;if(args.length===1||args.length===3)this.items."
+    "push(args.shift());if(args.length){this.factory=args[0];this.location=args[1];}} "
+    "getClassName(){return this.name;}getFactoryClassName(){return "
+    "this.factory;}getFactoryClassLocation(){return this.location;}getAll(){return new "
+    "$Names(this.items);}size(){return this.items.length;} "
+    "add(...args:any[]){if(args.length===1)this.items.push(args[0]);else "
+    "this.items.splice($nameIndex(args[0],this.size()+1),0,args[1]);}remove(i:number){"
+    "return "
+    "this.items.splice($nameIndex(i,this.size()),1)[0];}clear(){this.items=[];}get(key:"
+    "any):any{if(typeof key==='number')return "
+    "this.items[$nameIndex(key,this.size())];for(let "
+    "i=0;i<this.size();i++)if(this.items[i].kind===key)return this.items[i];return "
+    "null;} "
+    "clone(){const r=new "
+    "$Ref(this.name,this.factory,this.location);r.items=this.items.slice();return "
+    "r;}equals(v:any){if(!(v instanceof "
+    "$Ref)||this.name!==v.name||this.size()!==v.size())return false;for(let "
+    "i=0;i<this.size();i++)if(!this.items[i].equals(v.items[i]))return false;return "
+    "true;} "
+    "hashCode(){let h=$nameHash(this.name);for(let "
+    "i=0;i<this.size();i++)h=(h+this.items[i].hashCode())|0;return h;}toString(){let "
+    "s='Reference Class Name: '+this.name+'\\n';for(let "
+    "i=0;i<this.size();i++)s+=this.items[i].toString();return s;}} "
+    "class $LinkRef extends $Ref {constructor(n:any){super('javax.naming.LinkRef',new "
+    "$RefAddr('LinkAddress',n.toString()));}getLinkName(){const "
+    "a=this.get('LinkAddress');if(!a||typeof a.value!=='string')throw new "
+    "Error('MalformedLinkException');return a.value;}} ";
