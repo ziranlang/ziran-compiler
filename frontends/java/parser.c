@@ -60,6 +60,7 @@ typedef struct {
   int big_numbers;
   int logging;
   int xml_transform;
+  int serial_rows;
   int locales;
   int scan;
   int text_format;
@@ -634,6 +635,7 @@ static void enable_management(Java *j);
 #include "text_format.h"
 #include "scanner.h"
 #include "locales.h"
+#include "serial.h"
 #include "xml_sax.h"
 #include "xml_dom.h"
 #include "xml_transform.h"
@@ -704,6 +706,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (xml_transform_type(base)) {
     j->redirect = j->xml_dom = j->xml_transform = 1;
     return xml_transform_type(base);
+  }
+  if (serial_type(base)) {
+    j->serial_rows = j->inputs = 1;
+    return serial_type(base);
   }
   if (locale_type(base)) {
     j->locales = 1;
@@ -1447,6 +1453,15 @@ static const char *sdk_constructor(Java *j) {
     arguments(j);
     return owner;
   }
+  if (serial_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->serial_rows = j->inputs = 1;
+    write_word(j, format(j, "new %s", serial_type(owner)));
+    arguments(j);
+    return owner;
+  }
   if (locale_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -1617,6 +1632,20 @@ static const char *sdk_constructor(Java *j) {
     write_word(j, "new $Builder");
     arguments(j);
     return owner;
+  }
+  if (!strcmp(owner, "java.util.Vector")) {
+    Lexer end = look;
+    if (token_take(&end, "<") && token_take(&end, "Object") &&
+        !lookup(j->declared_types, "Object") && token_take(&end, ">") &&
+        token_is(&end, "(")) {
+      while (j->l.token.start < end.token.start) {
+        next(j);
+      }
+      j->sequences = 1;
+      write_word(j, "new $Sequence");
+      argument_list(j, "'Vector'");
+      return owner;
+    }
   }
   if (token_is(&look, "<")) {
     const char *sequence = sequence_constructor(j, owner, look);
@@ -2785,8 +2814,9 @@ static void expression(Java *j, const char *target) {
   if (target && !strcmp(target, "var") &&
       (builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
        !strcmp(from, "String") || future_type(from) || stream_type(from) ||
-       xml_transform_type(from) || logging_type(from) || locale_type(from) ||
-       scan_type(from) || text_format_type(from) || pipeline_kind(from)) &&
+       xml_transform_type(from) || logging_type(from) || serial_type(from) ||
+       locale_type(from) || scan_type(from) || text_format_type(from) ||
+       pipeline_kind(from)) &&
       j->locals) {
     j->locals->type = from;
   }
@@ -3095,11 +3125,12 @@ static void statement_body(Java *j) {
               raster_type(owner) || image_type(owner) || stream_type(owner) ||
               !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
-              xml_transform_type(owner) || locale_type(owner) || scan_type(owner) ||
-              text_format_type(owner) || net_type(owner) || management_type(owner) ||
-              xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
-              xml_library_type(NULL, owner) || tree_type(owner) || bean_type(owner) ||
-              row_type(owner) || sql_error_type(owner))) ||
+              xml_transform_type(owner) || serial_type(owner) || locale_type(owner) ||
+              scan_type(owner) || text_format_type(owner) || net_type(owner) ||
+              management_type(owner) || xml_stax_type(owner) || xml_sax_type(owner) ||
+              xml_dom_type(owner) || xml_library_type(NULL, owner) ||
+              tree_type(owner) || bean_type(owner) || row_type(owner) ||
+              sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -4055,6 +4086,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
     wrap(&j, 0, locale_data, "");
   }
   emit_descriptors(&j);
+  if (j.serial_rows) {
+    wrap(&j, 0, serial_support, "");
+  }
   if (j.rows) {
     wrap(&j, 0, row_support, "");
   }
