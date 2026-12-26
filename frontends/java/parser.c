@@ -61,7 +61,9 @@ typedef struct {
   int logging;
   int xml_transform;
   int naming;
+  int character_data;
   int midi;
+  int image_stream;
   int serial_rows;
   int locales;
   int scan;
@@ -638,6 +640,7 @@ static void enable_management(Java *j);
 #include "scanner.h"
 #include "locales.h"
 #include "serial.h"
+#include "image_streams.h"
 #include "midi.h"
 #include "naming.h"
 #include "xml_sax.h"
@@ -718,6 +721,10 @@ static const char *mapped_type(Java *j, const char *base) {
   if (midi_type(base)) {
     j->midi = j->maps = j->sequences = 1;
     return midi_type(base);
+  }
+  if (image_stream_type(base)) {
+    j->image_stream = j->inputs = j->redirect = j->buffers = 1;
+    return image_stream_type(base);
   }
   if (serial_type(base)) {
     j->serial_rows = j->inputs = 1;
@@ -833,7 +840,8 @@ static const char *mapped_type(Java *j, const char *base) {
     j->threads = 1;
     return "$JavaThread";
   }
-  if (!strcmp(base, "double") || !strcmp(base, "float") || integral(base)) {
+  if (!strcmp(base, "double") || !strcmp(base, "float") || !strcmp(base, "long") ||
+      integral(base)) {
     return "number";
   }
   if (!strcmp(base, "Object") && !lookup(j->declared_types, base)) {
@@ -919,7 +927,7 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
 }
 
 static const char *type(Java *j) {
-  if (token_is(&j->l, "long")) {
+  if (token_is(&j->l, "long") && !after(j, "[")) {
     error(j, "unsupported primitive");
   }
   qualify(j);
@@ -946,7 +954,8 @@ static const char *initial(const char *name) {
   if (!strcmp(name, "boolean")) {
     return "false";
   }
-  if (integral(name) || !strcmp(name, "float") || !strcmp(name, "double")) {
+  if (integral(name) || !strcmp(name, "long") || !strcmp(name, "float") ||
+      !strcmp(name, "double")) {
     return "0";
   }
   return "null";
@@ -1080,9 +1089,9 @@ static const char *number_literal(Java *j, Token t) {
 static const char *class_object(Java *j, const char *name);
 
 static int reified_array(Java *j, const char *element) {
-  return j->class_objects ||
-         (!integral(element) && strcmp(element, "float") && strcmp(element, "double") &&
-          strcmp(element, "boolean") && !strchr(element, '['));
+  return j->class_objects || (!integral(element) && strcmp(element, "long") &&
+                              strcmp(element, "float") && strcmp(element, "double") &&
+                              strcmp(element, "boolean") && !strchr(element, '['));
 }
 
 static void array_initializer(Java *j, const char *element) {
@@ -1133,6 +1142,14 @@ static int integral(const char *name) {
 }
 
 static void convert(Java *j, size_t start, const char *target, const char *from) {
+  if (target && !strcmp(target, "long")) {
+    /* Byte-buffer and array values share the exact integer range of the JS backend. */
+    wrap(j, start,
+         "((v:number)=>{if(!Number.isSafeInteger(v))throw new Error('long outside "
+         "exact numeric range');return v;})(",
+         ")");
+    return;
+  }
   if (target &&
       ((!strcmp(from, "boolean") &&
         (integral(target) || !strcmp(target, "double") || !strcmp(target, "float"))) ||
@@ -1480,6 +1497,15 @@ static const char *sdk_constructor(Java *j) {
     }
     j->midi = j->maps = j->sequences = 1;
     write_word(j, format(j, "new %s", midi_type(owner)));
+    arguments(j);
+    return owner;
+  }
+  if (image_stream_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->image_stream = j->inputs = j->redirect = j->buffers = 1;
+    write_word(j, format(j, "new %s", image_stream_type(owner)));
     arguments(j);
     return owner;
   }
@@ -2383,7 +2409,35 @@ static const char *operand(Java *j) {
         kind = "String";
         continue;
       }
-      if (instance && stream_type(kind) &&
+      if (instance && image_stream_type(kind) && !strcmp(name, "readFully") &&
+          take(j, "(")) {
+        write_word(j, ".readFully(");
+        const char *array = operation(j, 2);
+        if (take(j, ",")) {
+          write_word(j, ",");
+          expression(j, "int");
+          expect(j, ",");
+          write_word(j, ",");
+          expression(j, "int");
+          const char *types[] = {"byte[]", "char[]",  "short[]",  "int[]",
+                                 "long[]", "float[]", "double[]", NULL};
+          int k = 0;
+          while (types[k] && strcmp(types[k], array)) {
+            k++;
+          }
+          if (!types[k]) {
+            error(j, "expected primitive array for ImageIO readFully");
+          }
+          write_word(j, format(j, ",%d", k));
+        } else if (strcmp(array, "byte[]")) {
+          error(j, "expected byte array for ImageIO readFully");
+        }
+        expect(j, ")");
+        write_word(j, ")");
+        kind = "void";
+        continue;
+      }
+      if (instance && (stream_type(kind) || image_stream_type(kind)) &&
           (!strcmp(name, "toString") || !strcmp(name, "readUTF") ||
            !strcmp(name, "readLine")) &&
           token_is(&j->l, "(")) {
@@ -2608,7 +2662,7 @@ static const char *operation(Java *j, int minimum) {
   }
   const char *left = operand(j);
   int checked = array && strchr(array->type, '[') && token_is(&j->l, "=") &&
-                !strcmp(j->last.text, "]") && !integral(left) &&
+                !strcmp(j->last.text, "]") && !integral(left) && strcmp(left,"long") &&
                 strcmp(left, "double") && strcmp(left, "float") &&
                 strcmp(left, "boolean");
   for (;;) {
@@ -2851,8 +2905,9 @@ static void expression(Java *j, const char *target) {
       (builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
        !strcmp(from, "String") || future_type(from) || stream_type(from) ||
        xml_transform_type(from) || logging_type(from) || naming_type(from) ||
-       midi_type(from) || serial_type(from) || locale_type(from) || scan_type(from) ||
-       text_format_type(from) || pipeline_kind(from)) &&
+       midi_type(from) || image_stream_type(from) || serial_type(from) ||
+       locale_type(from) || scan_type(from) || text_format_type(from) ||
+       pipeline_kind(from)) &&
       j->locals) {
     j->locals->type = from;
   }
@@ -3198,11 +3253,12 @@ static void statement_body(Java *j) {
               !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
               xml_transform_type(owner) || naming_type(owner) || midi_type(owner) ||
-              serial_type(owner) || locale_type(owner) || scan_type(owner) ||
-              text_format_type(owner) || net_type(owner) || management_type(owner) ||
-              xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
-              xml_library_type(NULL, owner) || tree_type(owner) || bean_type(owner) ||
-              row_type(owner) || sql_error_type(owner))) ||
+              image_stream_type(owner) || serial_type(owner) || locale_type(owner) ||
+              scan_type(owner) || text_format_type(owner) || net_type(owner) ||
+              management_type(owner) || xml_stax_type(owner) || xml_sax_type(owner) ||
+              xml_dom_type(owner) || xml_library_type(NULL, owner) ||
+              tree_type(owner) || bean_type(owner) || row_type(owner) ||
+              sql_error_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -4161,8 +4217,15 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.naming) {
     wrap(&j, 0, naming_support, "");
   }
+  if (j.character_data) {
+    wrap(&j, 0, character_support, "");
+    wrap(&j, 0, character_data, "");
+  }
   if (j.midi) {
     wrap(&j, 0, midi_support, "");
+  }
+  if (j.image_stream) {
+    wrap(&j, 0, image_stream_support, "");
   }
   if (j.serial_rows) {
     wrap(&j, 0, serial_support, "");

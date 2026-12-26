@@ -1,3 +1,5 @@
+#include "character.h"
+
 /* Resolve java.lang only in unshadowed scopes, keeping Java overload types
  * available until after primitive and reference arguments have been read. */
 static const char *java_text_call(Java *j) {
@@ -66,7 +68,7 @@ static const char *java_text_call(Java *j) {
       n++;
     }
     if (!names[n]) {
-      return NULL;
+      return character_call(j, op, look);
     }
     while (j->l.token.start < look.token.start) {
       next(j);

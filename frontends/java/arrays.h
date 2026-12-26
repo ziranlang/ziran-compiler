@@ -90,7 +90,7 @@ static const char *array_call(Java *j) {
   if (strcmp(element, "boolean") && strcmp(element, "char") &&
       strcmp(element, "byte") && strcmp(element, "short") && strcmp(element, "int") &&
       strcmp(element, "double") && strcmp(element, "float") &&
-      strcmp(element, "String")) {
+      strcmp(element, "long") && strcmp(element, "String")) {
     error(j, "unsupported Arrays element type");
   }
   j->arrays = 1;
@@ -113,6 +113,7 @@ static const char arrays_support[] =
     "x.length-y.length;}"
     " if(t==='byte')return u?(x&255)-(y&255):x-y; if(t==='short')return "
     "u?(x&65535)-(y&65535):x-y; if(t==='char')return x-y;"
+    " if(u&&t==='long')return (x<0)!==(y<0)?(x<0?1:-1):x<y?-1:1;"
     " if(u)return (x>>>0)<(y>>>0)?-1:1; if(x!==x)return y!==y?0:1; if(y!==y)return -1; "
     "return x<y?-1:1;} "
     "function $arange(a:any,l:number,h:number):void {if(l>h)throw new "
@@ -125,7 +126,8 @@ static const char arrays_support[] =
     "if(t==='float'||t==='double'){const d=new DataView(new ArrayBuffer(8));"
     "if(t==='float'){d.setFloat32(0,v);x=v!==v?2143289344:d.getInt32(0);}"
     "else{d.setFloat64(0,v);x=v!==v?2146959360:d.getInt32(0)^d.getInt32(4);}}else "
-    "x=t==='boolean'?(v?1231:1237):v;h=(31*h+x)|0;}return h;}"
+    "x=t==='long'?(v^Math.floor(v/"
+    "4294967296)):t==='boolean'?(v?1231:1237):v;h=(31*h+x)|0;}return h;}"
     " if(m==='toString'){if(a===null)return 'null';let s='[';for(let "
     "k=0;k<a.length;k++){if(k>0)s+=', "
     "';s+=t==='char'?String.fromCharCode(a[k]):String(a[k]);}return s+']';}"
