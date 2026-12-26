@@ -1,4 +1,5 @@
 #include "lua.h"
+#include "../../../../modules/lua/date_components.h"
 #include "../../codegen/emit.h"
 #include "operations.h"
 #include "../../../zx/opcodes.h"
@@ -617,6 +618,22 @@ static uint32_t scalar_text(Emit *e, LuaNode *node, uint32_t value) {
   return value;
 }
 
+/* Only an explicit constant UTC timestamp is independent of the host. Stay
+ * in the exact integer range of the scalar proof. Dynamic and unrepresentable
+ * dates retain the module's normal conversion and nil diagnostics. */
+static int constant_utc(LuaNode *format, OsCivil *civil, int field) {
+  if (!format || !format->length || format->text[0] != '!' || !format->next ||
+      !lua_scalar_integer(format->next)) {
+    return 0;
+  }
+  double days = os_utc_fields(format->next->number, civil);
+  civil->weekday = ziran_days_weekday(days);
+  if (field == 7) {
+    civil->yearday = (int)(days - ziran_days_from_civil(civil->year, 1, 1.0));
+  }
+  return 1;
+}
+
 /* Lowers a call as a ziran/lua module entry call. The plain entries hand
    back the call's first result and the keep entries its whole pack; the
    module expands a trailing pack argument, so multi-value adjustments stay
@@ -628,6 +645,19 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
         /* ZX's C clock already yields whole process microseconds. */
         uint32_t ticks = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_C_CLOCK));
         return TEMP(e, ARITH, ZX_LUA_DIV, ticks, number(e, 1000000.0));
+      }
+      if (n->op == LUA_OS_COMPONENT_DATE && n->list->length <= OS_COMPONENT_LIMIT) {
+        OsCivil civil;
+        if (constant_utc(n->list, &civil, -1)) {
+          char out[OS_COMPONENT_BYTES];
+          size_t length =
+              os_render_components(out, n->list->text + 1, n->list->length - 1, &civil);
+          if (length != SIZE_MAX) {
+            /* Preserve evaluation, including any errors in the timestamp. */
+            expression(e, n->list->next);
+            return string(e, out, length);
+          }
+        }
       }
       if (n->op == LUA_OS_DIFFERENCE && n->scalar_known) {
         /* Even when subtraction is constant, preserve all argument effects. */
@@ -673,10 +703,15 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
     if (!strcmp(n->a->text, "type")) {
       if (n->op == LUA_OS_DATE_TYPE) {
         LuaNode *format = n->list->list;
-        uint32_t utc =
-            TEMP(e, BOOLEAN, format && format->length && format->text[0] == '!');
         uint32_t time = format && format->next ? expression(e, format->next) : nil(e);
-        return TEMP(e, CALL, scalar_os_entry(e, LUA_OS_DATE_TYPE), utc, time);
+        if (!format || !format->length || format->text[0] != '!') {
+          return TEMP(e, CALL, scalar_os_entry(e, LUA_OS_LOCAL_DATE_TYPE), time);
+        }
+        if (format->next && lua_scalar_integer(format->next)) {
+          return string(e, "string", 6);
+        }
+        return TEMP(e, CALL, scalar_os_entry(e, LUA_OS_DATE_TYPE), TEMP(e, BOOLEAN, 1),
+                    time);
       }
       static const char *const types[] = {"", "number", "string", "boolean", "nil"};
       uint32_t value = expression(e, n->list);
@@ -1495,6 +1530,11 @@ static uint32_t expression(Emit *e, LuaNode *n) {
   case LUA_INDEX: {
     if (((LuaModule *)e->module->lua)->scalar_output) {
       LuaNode *format = n->a->list;
+      OsCivil civil;
+      if (constant_utc(format, &civil, n->op)) {
+        expression(e, format->next);
+        return number(e, os_civil_field(&civil, n->op));
+      }
       uint32_t utc = TEMP(e, BOOLEAN, format->text[0] == '!');
       uint32_t time = format->next ? expression(e, format->next) : nil(e);
       uint32_t field =

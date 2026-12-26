@@ -1353,8 +1353,8 @@ static void select_family(LuaModule *lua, size_t k) {
   Scope *scope = lua->families[k]->scope;
   if (k == LUA_FAMILY_OS && lua->scalar_output) {
     static const char *const entries[LUA_OS_COUNT] = {
-        "timestamp", "difference", "scalarTime", "scalarDate",   "dateField",
-        "civilTime", "dateType",   "zoneDate",   "componentDate"};
+        "timestamp", "difference", "scalarTime", "scalarDate",    "dateField",
+        "civilTime", "dateType",   "zoneDate",   "componentDate", "localDateType"};
     for (size_t i = 0; i < LUA_OS_COUNT; i++) {
       lua->scalar_os[i] = frontend_find(scope, entries[i], 0);
       if (!lua->scalar_os[i]) {
