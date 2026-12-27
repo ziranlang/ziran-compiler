@@ -2532,7 +2532,47 @@ static void member_types(Frontend *f, Scope *scope, Node *n) {
 }
 
 /* Non-constructible DOM interfaces expose a Window value and an instance type. */
-static const char *const web_interfaces[] = {"Attr",
+static const char *const web_interfaces[] = {"HTMLDocument",
+                                             "XMLDocument",
+                                             "MediaQueryList",
+                                             "RadioNodeList",
+                                             "HTMLOptionsCollection",
+                                             "HTMLFormControlsCollection",
+                                             "HTMLAllCollection",
+                                             "DOMStringList",
+                                             "DOMRectList",
+                                             "CSSRuleList",
+                                             "StyleSheetList",
+                                             "AbstractRange",
+                                             "Selection",
+                                             "CaretPosition",
+                                             "CSSStyleDeclaration",
+                                             "MediaList",
+                                             "StyleSheet",
+                                             "CSSRule",
+                                             "CSSGroupingRule",
+                                             "CSSConditionRule",
+                                             "CSSStyleRule",
+                                             "CSSNestedDeclarations",
+                                             "CSSKeyframeRule",
+                                             "CSSMediaRule",
+                                             "CSSSupportsRule",
+                                             "CSSContainerRule",
+                                             "CSSLayerBlockRule",
+                                             "CSSScopeRule",
+                                             "CSSStartingStyleRule",
+                                             "CSSLayerStatementRule",
+                                             "CSSImportRule",
+                                             "CSSNamespaceRule",
+                                             "CSSFontFaceRule",
+                                             "CSSPageRule",
+                                             "CSSKeyframesRule",
+                                             "CSSPropertyRule",
+                                             "CSSCounterStyleRule",
+                                             "CSSFontPaletteValuesRule",
+                                             "CSSViewTransitionRule",
+                                             "CSSPositionTryRule",
+                                             "Attr",
                                              "CharacterData",
                                              "DOMStringMap",
                                              "DOMTokenList",
@@ -2933,6 +2973,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "DataTransfer") || !strcmp(name, "EventTarget") ||
            !strcmp(name, "FormData") || !strcmp(name, "Window") ||
            !strcmp(name, "TouchList") || !strcmp(name, "StaticRange") ||
+           !strcmp(name, "Range") || !strcmp(name, "DOMRect") ||
+           !strcmp(name, "DOMRectReadOnly") || !strcmp(name, "CSSStyleSheet") ||
            !strcmp(name, "URLSearchParams"))) {
         t = frontend_primitive(f, TYPE_ANY);
         t->name = "WebIDL";
@@ -5392,7 +5434,12 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                         "customElements",
                                         "navigator",
                                         "createImageBitmap"};
-  static const char *const constructors[] = {"Option",
+  static const char *const constructors[] = {"StaticRange",
+                                             "Range",
+                                             "DOMRect",
+                                             "DOMRectReadOnly",
+                                             "CSSStyleSheet",
+                                             "Option",
                                              "Function",
                                              "XMLSerializer",
                                              "ResizeObserver",

@@ -4632,7 +4632,17 @@ static uint32_t expression_value(Function *f, Node *n) {
       for (size_t i = 0; i < sizeof timers / sizeof *timers; i++) {
         timer |= !strcmp(s->name, timers[i]);
       }
-      return window_member(f, s->name, timer);
+      uint32_t member = window_member(f, s->name, timer);
+      /* Expose the descriptor only when code actually reads the global object.
+       * Direct Temporal references must stay independent of the HTML host. */
+      if (f->module->javascript_temporal &&
+          (!strcmp(s->name, "globalThis") || !strcmp(s->name, "window") ||
+           !strcmp(s->name, "self"))) {
+        TEMP(f, CALL,
+             library_export(f, f->module->javascript_temporal, "installTemporal"),
+             member);
+      }
+      return member;
     }
     if (!s && frontend_javascript(f->module) && strcmp(n->text, "super")) {
       return unresolved_name(f, n, 0);
@@ -6433,7 +6443,8 @@ static void install_libraries(Function *f, int realm) {
   register_clone(f, module->javascript_date, "Date", "copyDate");
   register_clone(f, module->javascript_regexp, "RegExp", "copyRegExp");
   if (module->javascript_temporal) {
-    install_library(f, module->javascript_temporal, "installTemporal");
+    TEMP(f, CALL, library_export(f, module->javascript_temporal, "installTemporal"),
+         undefined(f));
   }
   if (module->javascript_date && module->javascript_date_locale) {
     TEMP(f, CALL, library_export(f, module->javascript_date, "connectLocale"),
