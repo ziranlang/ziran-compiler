@@ -4413,6 +4413,7 @@ static const char *stdlib_module(const char *module) {
       {"_blake2", "python/blake2.c"},
       {"hmac", "python/hmac.c"},
       {"secrets", "python-random/secrets.c"},
+      {"os", "python/os.c"},
   };
 
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {
@@ -4619,6 +4620,9 @@ static void link_library(Python *p, const char *module, const char *file,
   const char *adapter = library_adapter(file);
   emit(p->imports, "const $lib_%s={...%s($c_%s)", module, adapter ? adapter : "",
        module);
+  if (!strcmp(module, "os")) {
+    emit(p->imports, ",path:$lib_posixpath");
+  }
   if (!strcmp(module, "hashlib") || !strcmp(module, "hmac")) {
     emit(p->imports, ",new:$c_%s.create", module);
   }
@@ -4626,7 +4630,11 @@ static void link_library(Python *p, const char *module, const char *file,
     emit(p->imports, ",ONE_THIRD:1/3,ONE_SIXTH:1/6,TWO_THIRD:2/3");
   }
   emit(p->imports, "};\n");
-  module_metadata(p->imports, module, names);
+  if (names) {
+    module_metadata(p->imports, module, names);
+  } else {
+    emit(p->imports, "$lib_%s.__name__='%s';\n", module, module);
+  }
   if (!strcmp(module, "mimetypes")) {
     emit(p->imports, "$lib_mimetypes._attach($lib_mimetypes);\n");
   }
@@ -4871,9 +4879,32 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       continue;
     }
     /* Importing a submodule from its package binds the module itself. */
-    if (from && !strcmp(module, "os") && !strcmp(text(a, "name"), "path")) {
-      module = "os.path";
-    } else if (from && !strcmp(module, "urllib") && !strcmp(text(a, "name"), "parse")) {
+    if ((!strcmp(module, "os") || !strcmp(module, "posixpath") ||
+         !strcmp(module, "os.path")) &&
+        strcmp(name, "*")) {
+      /* All three import forms must share the path module, even when one
+       * import uses only a subset of its methods. */
+      link_library(p, "posixpath", stdlib_module("posixpath"), NULL);
+      if (!strcmp(module, "os.path")) {
+        if (!from && !asname) {
+          module = name = "os";
+        } else {
+          module = "posixpath";
+        }
+      }
+      if (!strcmp(module, "os")) {
+        link_library(p, "os", stdlib_module("os"), NULL);
+      }
+      if (from) {
+        const char *member = text(a, "name");
+        emit(p, "%s=$imported($lib_%s.%s,'%s','%s');", slot(p, name), module, member,
+             member, module);
+      } else {
+        emit(p, "%s=$lib_%s;", slot(p, name), module);
+      }
+      continue;
+    }
+    if (from && !strcmp(module, "urllib") && !strcmp(text(a, "name"), "parse")) {
       module = "urllib.parse";
     }
     int submodule = from && strcmp(module, text(n, "module"));
