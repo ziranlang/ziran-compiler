@@ -239,6 +239,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       Text field = name(p);
       need(p, ":");
       Numeric kind = numeric_type(p->token);
+      Text field_type = p->token;
       Text affinity = entity ? room_affinity(p, p->token) : NULL;
       Text t = type(p);
       if (entity) {
@@ -269,6 +270,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         p->fields->numeric = kind;
         bind_name(p, &p->properties, fmt(p, "%s.%s", n, field));
         p->properties->numeric = kind;
+        p->properties->declared_type = field_type;
+        p->fields->declared_type = field_type;
         fields = fmt(p, "%s%s:%s;", fields, field, t);
         init = fmt(p, "%sthis.%s=%s;", init, field, field);
         if (data) {

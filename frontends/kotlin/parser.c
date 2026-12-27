@@ -2031,17 +2031,23 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "equals") && at(p, "(")) {
     return string_equals(p, x);
   }
-  if ((!strcmp(n, "isBlank") || !strcmp(n, "isNullOrBlank")) &&
+  if ((!strcmp(n, "isBlank") || !strcmp(n, "isNotBlank") ||
+       !strcmp(n, "isNullOrBlank") || !strcmp(n, "isWhitespace")) &&
       !has(p->extensions, n) && take(p, "(")) {
     need(p, ")");
     /* Kotlin combines Java whitespace and space characters. In particular,
      * U+001C..U+001F count, and the BOM does not. */
     return fmt(p,
-               "(($s:any)=>{%sfor(let i=0;i<$s.length;i++){const c=$s.charCodeAt(i);"
+               "%s(($s:any)=>{%sfor(let i=0;i<$s.length;i++){const c=$s.charCodeAt(i);"
                "if(!((c>=9&&c<=13)||(c>=28&&c<=32)||c===160||c===5760||(c>=8192&&c<="
                "8202)||c===8232||c===8233||c===8239||c===8287||c===12288))return "
                "false;}return true;})(%s)",
+               !strcmp(n, "isNotBlank") ? "!" : "",
                !strcmp(n, "isNullOrBlank") ? "if($s===null)return true;" : "", x);
+  }
+  if (!strcmp(n, "isISOControl") && !has(p->extensions, n) && take(p, "(")) {
+    need(p, ")");
+    return fmt(p, "(($c:number)=>$c<=31||($c>=127&&$c<=159))(%s.charCodeAt(0))", x);
   }
   Name *local = find_name(p->locals, x);
   if (!strcmp(n, "code") && (*x == '\'' || (local && local->declared_type &&
@@ -2128,8 +2134,16 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                              lookup(p->source_types, local->declared_type))) {
     n = "push";
   }
-  if (!strcmp(n, "any")) {
-    n = "some";
+  if (!strcmp(n, "any") && !has(p->extensions, n) &&
+      !(local && local->declared_type && lookup(p->source_types, local->declared_type))) {
+    if (at(p, "{") || at(p, "(")) {
+      Text predicate = at(p, "{") ? named_lambda(p, 0, n) : named_arguments(p, n);
+      if (!*predicate) {
+        return fmt(p, "(%s.length!==0)", x);
+      }
+      return fmt(p, "(($xs:any,$f:any)=>{for(let i=0;i<$xs.length;i++)if($f($xs[i]))"
+                    "return true;return false;})(%s,%s)", x, predicate);
+    }
   }
   if (!strcmp(n, "all") && !has(p->extensions, n) &&
       !(local && local->declared_type &&
@@ -2685,6 +2699,20 @@ static Text return_label(Parser *p) {
   return target->access;
 }
 
+/* Bind receiver members before parameters so a parameter or a lambda local
+ * shadows the corresponding property, including inside string templates. */
+static void bind_extension_members(Parser *p, Text owner) {
+  size_t len = strlen(owner);
+  for (Name *field = p->properties; field; field = field->next) {
+    if (!strncmp(field->name, owner, len) && field->name[len] == '.') {
+      bind_name(p, &p->locals, field->name + len + 1);
+      p->locals->access = fmt(p, "$receiver.%s", p->locals->name);
+      p->locals->numeric = field->numeric;
+      p->locals->declared_type = field->declared_type;
+    }
+  }
+}
+
 static Text stmt(Parser *p) {
   Text failure = kotlin_error(p);
   if (failure) {
@@ -2813,14 +2841,7 @@ static Text stmt(Parser *p) {
       p->receiver = 1;
       p->receiver_kind = numeric_type(owner);
       Name *saved = p->locals;
-      for (Name *field = p->properties; field; field = field->next) {
-        size_t len = strlen(owner);
-        if (!strncmp(field->name, owner, len) && field->name[len] == '.') {
-          bind_name(p, &p->locals, field->name + len + 1);
-          p->locals->access = fmt(p, "$receiver.%s", p->locals->name);
-          p->locals->numeric = field->numeric;
-        }
-      }
+      bind_extension_members(p, owner);
       Numeric inferred = NON_NUMERIC;
       Text body =
           take(p, "=") ? fmt(p, "{return %s;}", typed_expr(p, 0, &inferred)) : block(p);
@@ -3082,6 +3103,7 @@ static Text function(Parser *p, FunctionKind method) {
       n = fmt(p, "%s.%s", n, part);
       p->receiver_kind = NON_NUMERIC;
     }
+    bind_extension_members(p, n);
     extension_function = 1;
     p->extension_label = p->token;
     n = name(p);
@@ -3608,11 +3630,12 @@ Node *kotlin_parse(Frontend *frontend, Source *source) {
   /* Resolve calls to later functions with the same declaration facts used
    * for a package. Recheck composition and suspension scopes on this pass. */
   if (state.composables || state.compose_used || state.getters || state.suspending ||
-      state.extension_getters || state.data_fields) {
+      state.extension_getters || state.extensions || state.data_fields) {
     state = (Parser){.src = source,
                      .composables = state.composables,
                      .getters = state.getters,
                      .suspending = state.suspending,
+                     .extensions = state.extensions,
                      .extension_getters = state.extension_getters,
                      .data_fields = state.data_fields,
                      .properties = state.properties};
