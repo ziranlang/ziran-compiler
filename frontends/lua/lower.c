@@ -2070,10 +2070,16 @@ static uint32_t trace_reduction(Emit *e, LuaNode *loop, uint32_t counter,
   return done;
 }
 
+#include "range.h"
+
 static void numeric_for(Emit *e, LuaNode *n) {
   uint32_t start = for_number(e, n->a, 0);
   uint32_t limit = for_number(e, n->b, 1);
   uint32_t step = n->c ? for_number(e, n->c, 2) : number(e, 1);
+  uint32_t ranged = periodic_sum(e, n);
+  if (ranged == UINT32_MAX) {
+    ranged = method_range(e, n, start, limit);
+  }
   uint32_t counter = fresh(e);
   move(e, counter, start);
   Loop loop;
@@ -2117,6 +2123,9 @@ static void numeric_for(Emit *e, LuaNode *n) {
   move(e, counter, TEMP(e, ARITH, BINARY_ADD, counter, step));
   EMIT(e, JUMP, top);
   patch(e, exit, 1, here(e));
+  if (ranged != UINT32_MAX) {
+    patch(e, ranged, 0, here(e));
+  }
   if (traced != UINT32_MAX) {
     patch(e, traced, 0, here(e));
   }
@@ -2173,7 +2182,11 @@ static void statement(Emit *e, LuaNode *n) {
     if (n->a->kind == LUA_REQUIRE) {
       require_value(e, n->a, 1);
     } else {
+      uint32_t mapped = channel_map(e, n->a);
       call(e, n->a, 0);
+      if (mapped != UINT32_MAX) {
+        patch(e, mapped, 0, here(e));
+      }
     }
     break;
   case LUA_DO:

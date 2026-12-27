@@ -312,6 +312,8 @@ static void resolve_global(Frontend *f, LuaGlobal *global) {
   if (!strcmp(name, global->name)) {
     global->open = native_function(f, entry, "open");
     global->run = native_function(f, entry, "run");
+    global->method_range = native_function(f, entry, "methodRange");
+    global->channel_map = native_function(f, entry, "channelMap");
     read_requires(f, path, entry, global);
     read_loaders(f, path, entry, global);
   }

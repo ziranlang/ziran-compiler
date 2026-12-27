@@ -207,7 +207,7 @@ typedef SourceModule *(*LuaResolve)(Frontend *, SourceModule *, const char *);
 enum { LUA_REQUIRE_LIMIT = 16, LUA_LOADER_LIMIT = 4 };
 
 typedef struct {
-  const char *name, *open, *run;
+  const char *name, *open, *run, *method_range, *channel_map;
   /* Every reference to the name, including resolved build-time requires. */
   size_t references;
   /* The ziran/lua exports a host module's native code reads by name, as
