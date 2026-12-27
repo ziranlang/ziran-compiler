@@ -43,7 +43,7 @@ typedef struct {
   unsigned depth;
   Name *fields, *locals;
   int ranges, sum, receiver, division;
-  int coerce, substring, narrow;
+  int coerce, substring, narrow, list_init;
   Name *results;
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations;
@@ -297,7 +297,10 @@ static Text expr(Parser *p, int min) {
 
 static Text block(Parser *);
 static Text statement(Parser *);
-static Text function(Parser *, int);
+
+typedef enum { TOP_FUNCTION, METHOD, ANONYMOUS_FUNCTION, LOCAL_FUNCTION } FunctionKind;
+
+static Text function(Parser *, FunctionKind);
 
 static Text qualified(Parser *p) {
   Text n = name(p);
@@ -566,6 +569,7 @@ static Text literal(Parser *p, Text t) {
     p->coerce = q.coerce;
     p->substring = q.substring;
     p->narrow = q.narrow;
+    p->list_init = q.list_init;
     out = fmt(p, "%s${%s}", out, value);
     i += q.pos;
     start = i + 1;
@@ -688,7 +692,7 @@ static Text primary(Parser *p, Numeric *kind) {
     return name(p);
   }
   if (take(p, "fun")) {
-    return function(p, 2);
+    return function(p, ANONYMOUS_FUNCTION);
   }
   if (take(p, "when")) {
     return choice(p);
@@ -752,6 +756,26 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (!strcmp(n, "println")) {
     return "$println";
+  }
+  if ((!strcmp(n, "List") || !strcmp(n, "MutableList")) && (at(p, "(") || at(p, "<"))) {
+    Text generic = "";
+    if (take(p, "<")) {
+      generic = fmt(p, "<%s>", type(p));
+      need(p, ">");
+    }
+    need(p, "(");
+    Text size = expr(p, 0);
+    Text init;
+    if (take(p, ",") && !at(p, ")")) {
+      init = expr(p, 0);
+      take(p, ",");
+      need(p, ")");
+    } else {
+      need(p, ")");
+      init = lambda(p);
+    }
+    p->list_init = 1;
+    return fmt(p, "$listInit%s(%s,%s)", generic, size, init);
   }
   if (!strcmp(n, "listOf") || !strcmp(n, "mutableListOf") || !strcmp(n, "emptyList") ||
       !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") || !strcmp(n, "intArrayOf") ||
@@ -1036,6 +1060,8 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
 static Text block(Parser *p) {
   need(p, "{");
   Name *saved = p->locals, *getters = p->getters;
+  Name *results = p->results, *extensions = p->extensions;
+  Name *reified_functions = p->reified_functions;
   Text body = "";
   while (!take(p, "}")) {
     Text s = statement(p);
@@ -1043,10 +1069,21 @@ static Text block(Parser *p) {
   }
   p->locals = saved;
   p->getters = getters;
+  p->results = results;
+  p->extensions = extensions;
+  p->reified_functions = reified_functions;
   return fmt(p, "{%s}", body);
 }
 
 static Text stmt(Parser *p) {
+  if (at(p, "fun")) {
+    Parser look = *p;
+    next(&look);
+    if (!at(&look, "(")) {
+      next(p);
+      return function(p, LOCAL_FUNCTION);
+    }
+  }
   if (letter(*p->token)) {
     Parser look = *p;
     next(&look);
@@ -1190,12 +1227,14 @@ static Text statement(Parser *p) {
   return s;
 }
 
-static Text function(Parser *p, int method) {
+static Text function(Parser *p, FunctionKind method) {
+  int outer_receiver = p->receiver;
+  Numeric outer_kind = p->receiver_kind;
   Name *saved = p->locals;
   Text outer_reified = p->reified;
   p->reified = NULL;
   Text generic = parameters(p);
-  Text n = method == 2 ? "" : name(p), args = "";
+  Text n = method == ANONYMOUS_FUNCTION ? "" : name(p), args = "";
   if (p->reified) {
     bind_name(p, &p->reified_functions, n);
     args = "$check:(v:any)=>boolean";
@@ -1217,7 +1256,7 @@ static Text function(Parser *p, int method) {
     Text arg = name(p);
     bind_name(p, &p->locals, arg);
     Text t;
-    if (method == 2 && !at(p, ":")) {
+    if (method == ANONYMOUS_FUNCTION && !at(p, ":")) {
       t = "any";
     } else {
       need(p, ":");
@@ -1244,24 +1283,29 @@ static Text function(Parser *p, int method) {
   Numeric inferred = NON_NUMERIC;
   Text body =
       take(p, "=") ? fmt(p, "{return %s;}", typed_expr(p, 0, &inferred)) : block(p);
-  if (method == 1) {
+  if (method == METHOD) {
     bind_name(p, &p->fields, n);
   }
-  if (!method) {
+  if (method == TOP_FUNCTION || method == LOCAL_FUNCTION) {
     bind_name(p, &p->results, n);
     p->results->numeric = annotated ? declared : inferred;
   }
   p->locals = saved;
   p->reified = outer_reified;
-  if (method == 2) {
+  p->receiver = outer_receiver;
+  p->receiver_kind = outer_kind;
+  if (method == LOCAL_FUNCTION) {
+    bind_name(p, &p->locals, n);
+    return fmt(p, "const %s=%s(%s)%s=>%s;", n, generic, args, ret, body);
+  }
+  if (method == ANONYMOUS_FUNCTION) {
     return fmt(p, "((%s)%s=>%s)", args, ret, body);
   }
-  int main = !method && !strcmp(n, "main");
-  p->receiver = 0;
+  int main = method == TOP_FUNCTION && !strcmp(n, "main");
   return fmt(p, "%s%s(%s)%s%s",
-             method ? ""
-             : main ? "export function "
-                    : "function ",
+             method == METHOD ? ""
+             : main           ? "export function "
+                              : "function ",
              fmt(p, "%s%s", n, generic), args, ret, body);
 }
 
@@ -1328,7 +1372,7 @@ Node *kotlin_parse(Source *source) {
       Text fields = object_fields(p);
       decl = fmt(p, "const %s={%s};", n, fields);
     } else if (take(p, "fun")) {
-      decl = function(p, 0);
+      decl = function(p, TOP_FUNCTION);
     } else if (at(p, "val") || at(p, "var")) {
       decl = statement(p);
     } else {
@@ -1339,7 +1383,13 @@ Node *kotlin_parse(Source *source) {
     body = fmt(p, "%s%s\n", body, decl);
   }
   Text text = fmt(
-      p, "import { print as $println } from \"ziran\";\n%s%s%s%s%s%s%s",
+      p, "import { print as $println } from \"ziran\";\n%s%s%s%s%s%s%s%s",
+      p->list_init ? "function $listInit<T>(size:number,init:(index:number)=>T):T[]{"
+                     "if(size<0)throw "
+                     "{$exception:'IllegalArgumentException',message:'Negative size'};"
+                     "const items:T[]=[];for(let "
+                     "i=0;i<size;i++)items.push(init(i));return items;}\n"
+                   : "",
       p->coerce ? "function $coerceIn(x:number,lo:number,hi:number):number{"
                   "if(lo>hi)throw "
                   "{$exception:'IllegalArgumentException',message:'Empty range'};"

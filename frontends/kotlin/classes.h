@@ -36,7 +36,7 @@ static Text companion(Parser *p) {
   while (!take(p, "}")) {
     take(p, "const");
     if (take(p, "fun")) {
-      members = fmt(p, "%s static %s", members, function(p, 1));
+      members = fmt(p, "%s static %s", members, function(p, METHOD));
     } else {
       need(p, "val");
       Text n = name(p);
@@ -159,7 +159,7 @@ static Text klass(Parser *p, int data) {
         fields = fmt(p, "%s%s", fields, property(p, &init));
       } else {
         need(p, "fun");
-        methods = fmt(p, "%s%s", methods, function(p, 1));
+        methods = fmt(p, "%s%s", methods, function(p, METHOD));
       }
     }
   }
