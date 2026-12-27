@@ -3324,6 +3324,8 @@ static const struct {
     {"$lib_plistlib", plist_xml_source},
     {"$lib_wsgiref", wsgi_source},
     {"$lib_sched", sched_source},
+    {"$builtinScope", "const $builtinScope = {};\n"},
+    {"$lib_locale", locale_source},
     {"$lib_gettext", gettext_source},
     {"$lib_xmlrpc", xmlrpc_source},
     {"$lib_dbm", dbm_source},

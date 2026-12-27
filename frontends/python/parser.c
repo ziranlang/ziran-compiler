@@ -75,7 +75,7 @@ typedef struct Python {
   /* The function being written returns its value in a box. */
   int boxed;
   int async_entry, asyncio_sync, asyncio_events, awaits_cancellable, uses_tk,
-      uses_namespace, uses_builtins;
+      uses_namespace, uses_builtins, uses_gettext;
   /* See plain_view.h. */
   int plain_view;
   PlainMark *plain_marks;
@@ -1253,7 +1253,22 @@ static const char *const *library_exports(const char *module) {
                                             "dumps",
                                             "UID",
                                             NULL};
-  static const char *const gettext_names[] = {"GNUTranslations", "NullTranslations",
+  static const char *const gettext_names[] = {"NullTranslations",
+                                              "GNUTranslations",
+                                              "Catalog",
+                                              "bindtextdomain",
+                                              "find",
+                                              "translation",
+                                              "install",
+                                              "textdomain",
+                                              "dgettext",
+                                              "dngettext",
+                                              "gettext",
+                                              "ngettext",
+                                              "pgettext",
+                                              "dpgettext",
+                                              "npgettext",
+                                              "dnpgettext",
                                               NULL};
   static const char *const wsgi_names[] = {"util", "headers", NULL};
   static const char *const wsgi_util_names[] = {
@@ -1620,6 +1635,10 @@ static const char *const *library_exports(const char *module) {
   }
   if (!strcmp(module, "sched")) {
     return sched_names;
+  }
+  if (!strcmp(module, "locale")) {
+    static const char *const locale_names[] = {"normalize", NULL};
+    return locale_names;
   }
   if (!strcmp(module, "gettext")) {
     return gettext_names;
@@ -2051,6 +2070,9 @@ static void collect_globals(Python *p, Tree *n) {
   if (is(n, "Import") || is(n, "ImportFrom")) {
     for (Tree *a = field(n, "names"); a; a = more(a)) {
       const char *module = is(n, "Import") ? text(a, "name") : text(n, "module");
+      if (!strcmp(module, "gettext")) {
+        p->uses_gettext = 1;
+      }
       if (!strcmp(module, "builtins")) {
         p->uses_builtins = 1;
       }
@@ -2200,9 +2222,9 @@ static const char *const exceptions[] = {"ArithmeticError",
 /* Bind the actual intrinsic values. A user binding named len, for example,
  * must not affect an explicit import of builtins.len. */
 static void builtins_module(Python *p) {
-  emit(p,
-       "const $builtins = {__name__: 'builtins', None: null, True: true, False: false, "
-       "__debug__: true, object: $baseObject, type: $pythonType,");
+  emit(p, "const $builtins = Object.assign($builtinScope,{__name__: 'builtins', None: "
+          "null, True: true, False: false, "
+          "__debug__: true, object: $baseObject, type: $pythonType,");
   for (size_t i = 0; i < sizeof builtins / sizeof *builtins; i++) {
     const char *key = builtins[i];
     emit(p, "%s:$%s,", key, !strcmp(key, "iter") ? "iterator" : key);
@@ -2216,7 +2238,7 @@ static void builtins_module(Python *p) {
   for (size_t i = 0; i < sizeof exceptions / sizeof *exceptions; i++) {
     emit(p, "%s:$errors.types.%s,", exceptions[i], exceptions[i]);
   }
-  emit(p, "};\n");
+  emit(p, "});\n");
 }
 
 /* The name of a builtin function that ATTR asks N for, or NULL. */
@@ -2386,6 +2408,19 @@ static void name_ref(Python *p, Tree *n) {
   }
   if (p->lazy_type) {
     emit(p, "$lib__typing.$resolve('%s',undefined)", id);
+    return;
+  }
+  /* gettext.install binds optional names at runtime. Lexical names and
+   * writes to globals() still take precedence over those builtins. */
+  if (p->uses_gettext && listed(" _ gettext ngettext pgettext npgettext ", id)) {
+    if (p->uses_namespace) {
+      emit(p, "($module%u.%s!==undefined?$module%u.%s:", p->module->id, id,
+           p->module->id, id);
+    }
+    emit(p, "$globalName($builtinScope,'%s')", id);
+    if (p->uses_namespace) {
+      emit(p, ")");
+    }
     return;
   }
   if (p->uses_namespace) {
@@ -5403,6 +5438,7 @@ static const struct {
                            {"$errors", "python/exception_registry.c"},
                            {"$frames", "python/frames.c"},
                            {"$edge", "python/edge.c"},
+                           {"$encodingNames", "python-codecs/encodings.c"},
                            {"$fiGzip", "python-compression/gzip.c"},
                            {"$fiIo", "python-io/io.c"},
                            {"$floatRepr", "python/floats.c"},
