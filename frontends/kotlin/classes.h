@@ -355,6 +355,9 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
                             field, field, field);
           methods =
               fmt(p, "%scomponent%d(){return this.%s;}", methods, ++component, field);
+          bind_name(p, &p->properties, fmt(p, "%s.component%d", n, component));
+          p->properties->numeric = kind;
+          p->properties->declared_type = field_type;
         }
       }
       if (!take(p, ",")) {

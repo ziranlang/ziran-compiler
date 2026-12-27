@@ -24,6 +24,7 @@ static Text delegated_local(Parser *p, Text n, Numeric kind, int immutable) {
   bind_name(p, &p->locals, n);
   p->locals->numeric = kind;
   p->locals->access = fmt(p, "$local%u.value", p->serial);
+  carry_element(p, delegate, p->locals->access);
   if (collection_expression(p->map_states, delegate)) {
     collection_result(p, &p->map_expressions, p->locals->access);
   }

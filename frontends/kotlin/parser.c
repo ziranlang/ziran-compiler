@@ -31,7 +31,8 @@ typedef struct Name {
   Text name;
   struct Name *next;
   Numeric numeric, callback_result;
-  Text declared_type, access, slots;
+  Text declared_type, access, slots, element_type;
+  unsigned component;
   int content, pending_init, suspends, nullable;
 } Name;
 
@@ -102,6 +103,7 @@ typedef struct {
   size_t private_position;
   unsigned file_id;
   Name *class_outer_locals, *maps_of_lists, *map_flows, *map_states;
+  Binding *element_types;
   Name *declarations, *references, *map_expressions, *list_expressions;
   Name *digests, *byte_arrays, *async_expressions, *color_expressions;
   Name *set_expressions, *char_arrays, *intent_expressions, *wake_locks, *media_players,
@@ -1122,6 +1124,26 @@ static int collection_expression(Name *list, Text value) {
     }
   }
   return 0;
+}
+
+/* Preserve list element types across state wrappers without treating a state
+ * cell or a lambda as a list. Expression identities are local to this parse. */
+static Text element_type(Parser *p, Text value) {
+  for (Binding *b = p->element_types; b; b = b->next) {
+    if (b->name == value) {
+      return b->value;
+    }
+  }
+  Name *slot = find_name(p->locals, value);
+  return slot ? slot->element_type : NULL;
+}
+
+static Text carry_element(Parser *p, Text source, Text result) {
+  Text item = element_type(p, source);
+  if (item) {
+    associate(p, &p->element_types, result, item);
+  }
+  return result;
 }
 
 static Text receiver_type(Parser *p, Text x) {
@@ -3061,6 +3083,9 @@ static Text primary(Parser *p, Numeric *kind) {
         !strcmp(n, "emptyList") || !strcmp(n, "arrayListOf")) {
       p->equality_used = 1;
       result = collection_result(p, &p->list_expressions, fmt(p, "$kList(%s)", result));
+      if (element) {
+        associate(p, &p->element_types, result, element);
+      }
     }
     return result;
   }
@@ -4988,6 +5013,7 @@ static Text kotlin_for(Parser *p) {
       Text part = name(p);
       if (strcmp(part, "_")) {
         bind_name(p, &p->locals, part);
+        p->locals->component = index + 1;
         binds = fmt(
             p,
             "%sconst %s=Array.isArray(%s)?(%s as any)[%u]:(%s as any).component%u();",
@@ -5005,6 +5031,21 @@ static Text kotlin_for(Parser *p) {
   need(p, "in");
   Text values = expr(p, 0);
   need(p, ")");
+  Text element = element_type(p, values);
+  if (element && lookup(p->data_fields, element)) {
+    for (Name *part = body_locals; part != outer; part = part->next) {
+      if (!part->component) {
+        part->declared_type = element;
+        continue;
+      }
+      Name *field =
+          find_name(p->properties, fmt(p, "%s.component%u", element, part->component));
+      if (field) {
+        part->numeric = field->numeric;
+        part->declared_type = field->declared_type;
+      }
+    }
+  }
   Text array = receiver_type(p, values);
   if (!*binds && array &&
       (!strcmp(array, "ByteArray") || !strcmp(array, "ShortArray") ||
@@ -5329,7 +5370,9 @@ static Text stmt(Parser *p) {
       guard = fmt(p, "const %s=%s;if(%s===null){%s}", temp, v, temp, early);
       v = temp;
     }
+    Text element = element_type(p, v);
     bind_name(p, &p->locals, n);
+    p->locals->element_type = element;
     p->locals->suspends = suspended;
     p->locals->numeric = annotated ? declared : inferred;
     if (collection_expression(p->color_expressions, v)) {
@@ -5602,6 +5645,10 @@ static Text function(Parser *p, FunctionKind method) {
         p->locals->declared_type = p->token;
       }
       t = type_with_result(p, &p->locals->callback_result);
+      size_t length = strlen(t);
+      if (length > 2 && !strcmp(t + length - 2, "[]")) {
+        p->locals->element_type = source_text(p->src->arena, t, length - 2);
+      }
       if (map_flow_type(t)) {
         p->locals->declared_type = "$KMapFlow";
       }

@@ -747,6 +747,7 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     Text init = lambda(p);
     Text result =
         fmt(p, "$remember($scope,'%u:%zu',[%s],%s)", p->file_id, site, keys, init);
+    carry_element(p, init, result);
     return collection_expression(p->map_expressions, init)
                ? collection_result(p, &p->map_expressions, result)
                : result;
@@ -797,7 +798,7 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     Text value = expr(p, 0);
     take(p, ",");
     need(p, ")");
-    return fmt(p, "new $KState(%s)", value);
+    return carry_element(p, value, fmt(p, "new $KState(%s)", value));
   }
   return NULL;
 }

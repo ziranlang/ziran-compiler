@@ -273,6 +273,7 @@ static Text named_lambda(Parser *p, int render, Text label) {
                binds, body, p->class_label ? ".bind(this)" : "");
   }
   Text fn = fmt(p, "(%s)=>{%s%s}", params, binds, body);
+  carry_element(p, body, fn);
   if (collection_expression(p->map_expressions, body)) {
     return collection_result(p, &p->map_expressions, fn);
   }
