@@ -55,10 +55,14 @@ static Text property(Parser *p, Text *init) {
     need(p, "val");
   }
   Text n = name(p);
-  Text t = take(p, ":") ? type(p) : "any";
+  int annotated = take(p, ":");
+  Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
+  Text t = annotated ? type(p) : "any";
   need(p, "=");
-  Text value = expr(p, 0);
+  Numeric inferred;
+  Text value = typed_expr(p, 0, &inferred);
   bind_name(p, &p->fields, n);
+  p->fields->numeric = annotated ? declared : inferred;
   if (mutable && take(p, "set")) {
     need(p, "(");
     Text arg = name(p);
@@ -83,11 +87,13 @@ static Text klass(Parser *p, int data) {
       int property = take(p, "val") || take(p, "var");
       Text field = name(p);
       need(p, ":");
+      Numeric kind = numeric_type(p->token);
       Text t = type(p);
       Text def = take(p, "=") ? fmt(p, "=%s", expr(p, 0)) : "";
       params = fmt(p, "%s%s%s:%s%s", params, *params ? "," : "", field, t, def);
       if (property) {
         bind_name(p, &p->fields, field);
+        p->fields->numeric = kind;
         fields = fmt(p, "%s%s:%s;", fields, field, t);
         init = fmt(p, "%sthis.%s=%s;", init, field, field);
         if (data) {

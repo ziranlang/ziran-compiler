@@ -9,6 +9,8 @@ sdk = fixtures.parents[4]
 with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
     for name, expected in [
         ("Delegation.kt", "24\nvalue\nfalse\n"),
+        ("Division.kt", "2h 5m\n0h 59m\n2\n-3 -3 3 0\n8\n-3\n3\n-2147483648\n2500000000\n"
+                        "3.5 -3.5 3.5 3.5\nzero\n"),
         ("Hours.kts", "420\n"),
         ("Main.kt", "yes 14 29\n4|9|16\n"),
         ("Features.kt", "1 17\n7\n3\n"),

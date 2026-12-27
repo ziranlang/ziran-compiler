@@ -7,9 +7,27 @@
 
 typedef const char *Text;
 
+/* Primitive types share the normalized number type. Keep their arithmetic
+ * category until Kotlin operator selection is complete. */
+typedef enum { NON_NUMERIC, INTEGER, WIDE_INTEGER, FLOATING } Numeric;
+
+static Numeric numeric_type(Text name) {
+  if (!strcmp(name, "Int") || !strcmp(name, "Byte") || !strcmp(name, "Short")) {
+    return INTEGER;
+  }
+  if (!strcmp(name, "Long")) {
+    return WIDE_INTEGER;
+  }
+  if (!strcmp(name, "Float") || !strcmp(name, "Double")) {
+    return FLOATING;
+  }
+  return NON_NUMERIC;
+}
+
 typedef struct Name {
   Text name;
   struct Name *next;
+  Numeric numeric;
 } Name;
 
 typedef struct Binding {
@@ -24,7 +42,9 @@ typedef struct {
   Text token;
   unsigned depth;
   Name *fields, *locals;
-  int ranges, sum, receiver;
+  int ranges, sum, receiver, division;
+  Name *results;
+  Numeric receiver_kind;
   Name *extensions, *getters, *annotations;
   Binding *imports, *interfaces, *constructors;
   Text backing, reified;
@@ -50,17 +70,21 @@ static Text fmt(Parser *p, Text format, ...) {
 
 static void bind_name(Parser *p, Name **list, Text name) {
   Name *n = source_alloc(p->src->arena, sizeof *n);
-  *n = (Name){name, *list};
+  *n = (Name){name, *list, NON_NUMERIC};
   *list = n;
 }
 
-static int has(Name *list, Text name) {
+static Name *find_name(Name *list, Text name) {
   for (; list; list = list->next) {
     if (!strcmp(name, list->name)) {
-      return 1;
+      return list;
     }
   }
-  return 0;
+  return NULL;
+}
+
+static int has(Name *list, Text name) {
+  return find_name(list, name) != NULL;
 }
 
 static void associate(Parser *p, Binding **head, Text name, Text value) {
@@ -239,7 +263,13 @@ static void enter(Parser *p) {
   }
 }
 
-static Text expr(Parser *, int);
+static Text typed_expr(Parser *, int, Numeric *);
+
+static Text expr(Parser *p, int min) {
+  Numeric ignored;
+  return typed_expr(p, min, &ignored);
+}
+
 static Text block(Parser *);
 static Text statement(Parser *);
 static Text function(Parser *, int);
@@ -434,7 +464,10 @@ static Text lambda(Parser *p) {
     param = name(p);
     need(p, "->");
   }
+  Name *saved = p->locals;
+  bind_name(p, &p->locals, !strcmp(param, "it?") ? "it" : param);
   Text body = expr(p, 0);
+  p->locals = saved;
   need(p, "}");
   return fmt(p, "(%s:any)=>(%s)", param, body);
 }
@@ -487,6 +520,7 @@ static Text literal(Parser *p, Text t) {
     }
     p->ranges = q.ranges;
     p->sum = q.sum;
+    p->division = q.division;
     out = fmt(p, "%s${%s}", out, value);
     i += q.pos;
     start = i + 1;
@@ -588,7 +622,7 @@ static Text object_fields(Parser *p) {
   return fields;
 }
 
-static Text primary(Parser *p) {
+static Text primary(Parser *p, Numeric *kind) {
   if (take(p, "object")) {
     return fmt(p, "({%s})", object_fields(p));
   }
@@ -618,10 +652,11 @@ static Text primary(Parser *p) {
     return lambda(p);
   }
   if (p->receiver && take(p, "this")) {
+    *kind = p->receiver_kind;
     return "$receiver";
   }
   if (take(p, "(")) {
-    Text x = expr(p, 0);
+    Text x = typed_expr(p, 0, kind);
     need(p, ")");
     return fmt(p, "(%s)", x);
   }
@@ -629,17 +664,24 @@ static Text primary(Parser *p) {
     need(p, "(");
     Text cond = expr(p, 0);
     need(p, ")");
-    Text a = expr(p, 0);
+    Numeric left, right;
+    Text a = typed_expr(p, 0, &left);
     need(p, "else");
-    return fmt(p, "(%s?%s:%s)", cond, a, expr(p, 0));
+    Text b = typed_expr(p, 0, &right);
+    *kind = left == right ? left : NON_NUMERIC;
+    return fmt(p, "(%s?%s:%s)", cond, a, b);
   }
   if (at(p, "!") || at(p, "-") || at(p, "+") || at(p, "++") || at(p, "--")) {
     Text op = next(p);
-    return fmt(p, "(%s%s)", op, expr(p, 12));
+    return fmt(p, "(%s%s)", op, typed_expr(p, 12, kind));
   }
   if (digit(*p->token)) {
     Text n = next(p);
     size_t len = strlen(n);
+    int hex = !strncmp(n, "0x", 2) || !strncmp(n, "0X", 2);
+    *kind = n[len - 1] == 'L'             ? WIDE_INTEGER
+            : !hex && strpbrk(n, ".eEfF") ? FLOATING
+                                          : INTEGER;
     if (n[len - 1] == 'L' ||
         (strchr("Ff", n[len - 1]) && strncmp(n, "0x", 2) && strncmp(n, "0X", 2))) {
       len--;
@@ -650,6 +692,13 @@ static Text primary(Parser *p) {
     return literal(p, next(p));
   }
   Text n = name(p);
+  Name *binding = find_name(p->locals, n);
+  if (!binding) {
+    binding = find_name(p->fields, n);
+  }
+  if (binding) {
+    *kind = binding->numeric;
+  }
   Text imported = lookup(p->imports, n);
   if (imported && !has(p->locals, n)) {
     n = imported;
@@ -795,9 +844,10 @@ static Text member(Parser *p, Text x, Text dot) {
   return fmt(p, "%s%s%s(%s)", x, dot, n, a);
 }
 
-static Text expr(Parser *p, int min) {
+static Text typed_expr(Parser *p, int min, Numeric *result) {
   enter(p);
-  Text x = primary(p);
+  Numeric kind = NON_NUMERIC;
+  Text x = primary(p, &kind);
   if (at(p, "<")) {
     Parser look = *p;
     next(&look);
@@ -825,24 +875,32 @@ static Text expr(Parser *p, int min) {
       break;
     }
     if (take(p, "as")) {
+      kind = numeric_type(p->token);
       x = take(p, "?") ? checked_value(p, x, 1) : fmt(p, "(%s as %s)", x, type(p));
       continue;
     }
     Text test = min <= 6 ? infix_test(p, x) : NULL;
     if (test) {
+      kind = NON_NUMERIC;
       x = test;
       continue;
     }
     if (at(p, ".") || at(p, "?.")) {
       Text dot = next(p);
+      kind = at(p, "toInt") || at(p, "length") || at(p, "size") ? INTEGER
+             : at(p, "toDouble")                                ? FLOATING
+                                                                : NON_NUMERIC;
       x = member(p, x, dot);
       continue;
     }
     if (at(p, "(")) {
+      Name *function = find_name(p->results, x);
+      kind = function ? function->numeric : NON_NUMERIC;
       x = fmt(p, "%s(%s)", x, arguments(p));
       continue;
     }
     if (take(p, "[")) {
+      kind = NON_NUMERIC;
       Text index = expr(p, 0);
       need(p, "]");
       x = fmt(p, "%s[%s]", x, index);
@@ -876,14 +934,27 @@ static Text expr(Parser *p, int min) {
       break;
     }
     next(p);
-    Text y = expr(p, prec + 1), op = binary[i].lower;
-    if (prec == 9) {
+    Numeric right;
+    Text y = typed_expr(p, prec + 1, &right), op = binary[i].lower;
+    int assign = !strcmp(op, "/=");
+    if (!kind || !right || (prec < 10 && prec != 8 && !assign)) {
+      kind = NON_NUMERIC;
+    } else if (right > kind) {
+      kind = right;
+    }
+    if (kind && kind != FLOATING && (assign || !strcmp(op, "/"))) {
+      p->division = 1;
+      Text quotient =
+          fmt(p, "$idiv(%s,%s,%s)", x, y, kind == INTEGER ? "true" : "false");
+      x = assign ? fmt(p, "(%s = %s)", x, quotient) : quotient;
+    } else if (prec == 9) {
       p->ranges = 1;
       x = fmt(p, "$range(%s,%s,%s)", x, y, op);
     } else {
       x = fmt(p, "(%s %s %s)", x, op, y);
     }
   }
+  *result = kind;
   p->depth--;
   return x;
 }
@@ -968,7 +1039,9 @@ static Text stmt(Parser *p) {
       return fmt(p, "const $parts%u=%s;%s", temp, expr(p, 0), binds);
     }
     Text n = name(p);
-    Text t = take(p, ":") ? fmt(p, ":%s", type(p)) : "";
+    int annotated = take(p, ":");
+    Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
+    Text t = annotated ? fmt(p, ":%s", type(p)) : "";
     if (take(p, "by")) {
       if (!immutable) {
         source_error(p->src, p->start, "lazy requires val");
@@ -992,8 +1065,10 @@ static Text stmt(Parser *p) {
       return fmt(p, "function %s()%s{return %s;}", n, t, expr(p, 0));
     }
     need(p, "=");
-    Text v = expr(p, 0);
+    Numeric inferred;
+    Text v = typed_expr(p, 0, &inferred);
     bind_name(p, &p->locals, n);
+    p->locals->numeric = annotated ? declared : inferred;
     return fmt(p, "%s %s%s=%s;", immutable ? "const" : "let", n, t, v);
   }
   if (take(p, "for")) {
@@ -1052,6 +1127,7 @@ static Text function(Parser *p, int method) {
     args = "$check:(v:any)=>boolean";
   }
   if (take(p, ".")) {
+    p->receiver_kind = numeric_type(n);
     args = fmt(p, "$receiver:any");
     n = name(p);
     bind_name(p, &p->extensions, n);
@@ -1071,6 +1147,9 @@ static Text function(Parser *p, int method) {
       t = "any";
     } else {
       need(p, ":");
+      if (!rest) {
+        p->locals->numeric = numeric_type(p->token);
+      }
       t = type(p);
     }
     if (rest) {
@@ -1084,9 +1163,17 @@ static Text function(Parser *p, int method) {
       break;
     }
   }
-  Text ret = take(p, ":") ? fmt(p, ":%s", type(p)) : "";
+  int annotated = take(p, ":");
+  Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
+  Text ret = annotated ? fmt(p, ":%s", type(p)) : "";
   generic = constraints(p, generic);
-  Text body = take(p, "=") ? fmt(p, "{return %s;}", expr(p, 0)) : block(p);
+  Numeric inferred = NON_NUMERIC;
+  Text body =
+      take(p, "=") ? fmt(p, "{return %s;}", typed_expr(p, 0, &inferred)) : block(p);
+  if (!method) {
+    bind_name(p, &p->results, n);
+    p->results->numeric = annotated ? declared : inferred;
+  }
   p->locals = saved;
   p->reified = outer_reified;
   if (method == 2) {
@@ -1175,7 +1262,13 @@ Node *kotlin_parse(Source *source) {
     body = fmt(p, "%s%s\n", body, decl);
   }
   Text text = fmt(
-      p, "import { print as $println } from \"ziran\";\n%s%s%s",
+      p, "import { print as $println } from \"ziran\";\n%s%s%s%s",
+      p->division
+          ? "function $idiv(a:number,b:number,narrow:boolean){"
+            "if(b===0)throw {$exception:'ArithmeticException',message:'/ by zero'};"
+            "if(narrow && a===-2147483648 && b===-1)return -2147483648;"
+            "return Math.trunc(a/b)+0;}\n"
+          : "",
       p->ranges
           ? "function $range(a:number,b:number,mode:number){const "
             "r:number[]=[];if(mode===2)b--;if(mode<0){for(let "
