@@ -1265,8 +1265,18 @@ static const char *const *library_exports(const char *module) {
   static const char *const shelf_names[] = {"Shelf", "BsdDbShelf", "DbfilenameShelf",
                                             "open", NULL};
   static const char *const expat_names[] = {
-      "XMLParserType", "errors", "native_encoding", "ParserCreate",
-      "ExpatError",    "error",  "ErrorString",     NULL};
+      "model",
+      "XML_PARAM_ENTITY_PARSING_NEVER",
+      "XML_PARAM_ENTITY_PARSING_UNLESS_STANDALONE",
+      "XML_PARAM_ENTITY_PARSING_ALWAYS",
+      "XMLParserType",
+      "errors",
+      "native_encoding",
+      "ParserCreate",
+      "ExpatError",
+      "error",
+      "ErrorString",
+      NULL};
   static const char *const accelerator_names[] = {
       "Element", "SubElement", "TreeBuilder", "XMLParser", "ParseError", NULL};
   static const char *const xml_names[] = {"etree", "parsers", NULL};
