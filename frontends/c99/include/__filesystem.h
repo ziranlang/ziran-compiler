@@ -23,6 +23,7 @@ typedef struct __c_file {
   size_t aliases;
   char *symlink;
   struct __c_xattr *attributes;
+  void (*truncate_spans)(struct __c_file *, size_t);
   struct __c_file *inode;
   struct __c_file *next;
 } __c_file;

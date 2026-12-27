@@ -124,6 +124,9 @@ static inline FILE *__c_open(const char *path, const char *mode, FILE *f) {
     return NULL;
   }
   if (operation == 'w') {
+    if (file->truncate_spans) {
+      file->truncate_spans(file, 0);
+    }
     file->length = 0;
     file->modified = file->changed = __c_file_time();
     file->modified_ns = 0;

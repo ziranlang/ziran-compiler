@@ -27,7 +27,10 @@ struct __c_endpoint {
   size_t start, length;
   int reader, writer;
   struct __c_watch *watches;
+  struct __c_pipe_span *spans;
 };
+
+#include <__pipe_spans.h>
 
 static inline void __c_unwatch(struct __c_watch *watch) {
   struct __c_watch **p = &watch->queue->watches;
@@ -64,6 +67,9 @@ static inline void __c_endpoint_close(struct __c_description *d) {
   if (!e->reader && !e->writer) {
     while (e->watches) {
       __c_unwatch(e->watches);
+    }
+    if (e->kind == __C_PIPE) {
+      __c_pipe_consume(e, e->length);
     }
     free(e->bytes);
     free(e);
@@ -182,18 +188,20 @@ static inline ssize_t __c_endpoint_read(struct __c_description *d, void *buffer,
   if (n > e->length) {
     n = e->length;
   }
-  size_t first = __C_PIPE_SIZE - e->start;
-  if (first > n) {
-    first = n;
+  size_t done = 0;
+  while (done < n) {
+    size_t count = n - done;
+    struct __c_pipe_span *span = __c_pipe_chunk(e, done, &count);
+    if (!count) {
+      break;
+    }
+    memcpy((unsigned char *)buffer + done, __c_pipe_data(e, span, done), count);
+    done += count;
   }
-  memcpy(buffer, e->bytes + e->start, first);
-  if (n > first) {
-    memcpy((unsigned char *)buffer + first, e->bytes, n - first);
+  if (done) {
+    __c_pipe_consume(e, done);
   }
-  e->start = (e->start + n) % __C_PIPE_SIZE;
-  e->length -= n;
-  e->writable++;
-  return (ssize_t)n;
+  return (ssize_t)done;
 }
 
 static inline ssize_t __c_endpoint_write(struct __c_description *d, const void *buffer,

@@ -55,7 +55,18 @@ static inline ssize_t __c_splice(int in, off64_t *from, int out, off64_t *to,
     }
   }
   if (!a) {
-    return __c_transfer(in, from, out, NULL, length, 0);
+    off64_t offset = from ? *from : src->offset;
+    struct __c_pipe_span *span = malloc(sizeof *span);
+    if (!span) {
+      return __c_path_error(ENOMEM);
+    }
+    ssize_t n = __c_transfer(in, from, out, NULL, length, 0);
+    if (n > 0) {
+      __c_pipe_attach(b, span, src->file, offset, n);
+    } else {
+      free(span);
+    }
+    return n;
   }
   if (length > a->length) {
     length = a->length;
@@ -65,12 +76,43 @@ static inline ssize_t __c_splice(int in, off64_t *from, int out, off64_t *to,
   }
   size_t total = 0;
   while (total < length) {
-    size_t index = (a->start + total) % __C_PIPE_SIZE;
-    size_t chunk = __C_PIPE_SIZE - index;
-    if (chunk > length - total) {
-      chunk = length - total;
+    size_t chunk = length - total;
+    struct __c_pipe_span *span = __c_pipe_chunk(a, total, &chunk);
+    if (!chunk) {
+      break;
     }
-    ssize_t n = __c_fd_write(out, a->bytes + index, chunk, to ? *to : 0, to != NULL);
+    unsigned char *data = __c_pipe_data(a, span, total);
+    struct __c_pipe_span *copy = NULL;
+    size_t offset = span ? span->offset + (total - span->start) : 0;
+    if (span && b) {
+      copy = malloc(sizeof *copy);
+      if (!copy) {
+        if (total) {
+          break;
+        }
+        return __c_path_error(ENOMEM);
+      }
+    }
+    if (span && span->file == dst->file) {
+      /* A forward overlapping write changes bytes not yet read from the
+       * inode. Stage only the nonoverlapping prefix, then read it again at
+       * the new cursor. Staging also protects against a growing file. */
+      size_t dest = to ? *to : dst->offset;
+      if (dest > offset && dest - offset < chunk) {
+        chunk = dest - offset;
+      }
+      unsigned char *saved = a->bytes + (a->start + total) % __C_PIPE_SIZE;
+      memcpy(saved, data, chunk);
+      data = saved;
+    }
+    ssize_t n = __c_fd_write(out, data, chunk, to ? *to : 0, to != NULL);
+    if (copy) {
+      if (n > 0) {
+        __c_pipe_attach(b, copy, span->file, offset, n);
+      } else {
+        free(copy);
+      }
+    }
     if (n < 0 && !total) {
       return -1;
     }
@@ -86,9 +128,7 @@ static inline ssize_t __c_splice(int in, off64_t *from, int out, off64_t *to,
     }
   }
   if (!duplicate && total) {
-    a->start = (a->start + total) % __C_PIPE_SIZE;
-    a->length -= total;
-    a->writable++;
+    __c_pipe_consume(a, total);
   }
   return (ssize_t)total;
 }

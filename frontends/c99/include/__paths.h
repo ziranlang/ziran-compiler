@@ -258,6 +258,9 @@ static inline int __c_resize_file(__c_file *file, off64_t length) {
     return -1;
   }
   size_t n = (size_t)length;
+  if (n < file->length && file->truncate_spans) {
+    file->truncate_spans(file, n);
+  }
   if (n > file->length) {
     memset(file->data + file->length, 0, n - file->length);
   }
