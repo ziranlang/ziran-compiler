@@ -10,6 +10,7 @@ typedef struct __c_file {
   size_t capacity, length, handles;
   int directory;
   long modified, accessed, changed;
+  long modified_ns, accessed_ns;
   unsigned long ino;
   unsigned mode;
   size_t aliases;
@@ -19,9 +20,35 @@ typedef struct __c_file {
 } __c_file;
 
 __c_file *__c_files;
-static char __c_cwd[FILENAME_MAX] = "/";
-static __c_file __c_root = {.name = "/", .directory = 1, .mode = 0040755, .ino = 1};
-static unsigned long __c_next_ino = 2;
+
+/* Tentative definitions link once per image. Initialize the namespace lazily
+ * so all translation units share the working directory, mask and inodes. */
+struct __c_namespace {
+  char cwd[FILENAME_MAX];
+  __c_file root;
+  unsigned long next_ino;
+  unsigned creation_mask;
+};
+struct __c_namespace __c_namespace_state;
+
+static inline struct __c_namespace *__c_namespace_get(void) {
+  struct __c_namespace *state = &__c_namespace_state;
+  if (!state->next_ino) {
+    state->cwd[0] = '/';
+    state->root.name = "/";
+    state->root.directory = 1;
+    state->root.mode = 0040755;
+    state->root.ino = 1;
+    state->next_ino = 2;
+    state->creation_mask = 0022;
+  }
+  return state;
+}
+
+#define __c_cwd (__c_namespace_get()->cwd)
+#define __c_root (__c_namespace_get()->root)
+#define __c_next_ino (__c_namespace_get()->next_ino)
+#define __c_creation_mask (__c_namespace_get()->creation_mask)
 
 /* Hard links keep the underlying file alive after its original name is gone. */
 static inline __c_file *__c_inode(__c_file *entry) {
@@ -87,24 +114,24 @@ static inline int __c_resolve_ex(const char *path, char *out, int follow, int mi
     if (used > 1) {
       used++;
     }
-    if (used >= FILENAME_MAX || n >= FILENAME_MAX - used) {
-      return -1;
+    if (n > 255 || used >= FILENAME_MAX || n >= FILENAME_MAX - used) {
+      return -4;
     }
     out[used - 1] = '/';
     memcpy(out + used, part, n);
     used += n;
     out[used] = 0;
-    __c_file *entry = __c_at(out);
+    __c_file *entry = __c_inode(__c_at(out));
     if (entry && entry->symlink && (follow || *path)) {
       const char *target = entry->symlink;
       size_t prefix = target[0] == '/' ? 0 : parent_len;
       size_t length = prefix + strlen(target) + strlen(path) + 2;
       if (length > FILENAME_MAX + 1) {
-        return -1;
+        return -4;
       }
       char *expanded = malloc(length);
       if (!expanded) {
-        return -1;
+        return -5;
       }
       memcpy(expanded, out, prefix);
       if (prefix > 1) {
@@ -117,7 +144,7 @@ static inline int __c_resolve_ex(const char *path, char *out, int follow, int mi
       return status;
     }
     if (*path && (entry ? !entry->directory : !missing)) {
-      return -1;
+      return entry ? -3 : -1;
     }
   }
   return 0;
@@ -149,19 +176,19 @@ static inline __c_file *__c_create(const char *name, int directory) {
   strcpy(file->name, name);
   file->directory = directory;
   file->modified = file->accessed = file->changed = __c_file_time();
-  file->mode = directory ? 0040755 : 0100644;
+  file->mode = (directory ? 0040777 : 0100666) & ~__c_creation_mask;
   file->ino = __c_next_ino++;
   file->next = __c_files;
   __c_files = file;
   return file;
 }
 
-static inline int __c_link(const char *target, const char *name, int symbolic) {
+static inline int __c_make_link(const char *target, const char *name, int symbolic,
+                                __c_file *inode) {
   char path[FILENAME_MAX];
   if (!*target || __c_entry_name(name, path) || __c_at(path)) {
     return -1;
   }
-  __c_file *inode = symbolic ? NULL : __c_stat(target);
   if (!symbolic && (!inode || inode->directory)) {
     return -1;
   }
@@ -188,6 +215,10 @@ static inline int __c_link(const char *target, const char *name, int symbolic) {
     inode->changed = __c_file_time();
   }
   return 0;
+}
+
+static inline int __c_link(const char *target, const char *name, int symbolic) {
+  return __c_make_link(target, name, symbolic, symbolic ? NULL : __c_stat(target));
 }
 
 static inline int __c_mkdir(const char *path) {

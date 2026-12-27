@@ -131,7 +131,7 @@ static inline int posix_spawnattr_setsigmask(posix_spawnattr_t *attr,
 
 /* File actions describe work for a child. Building the list must not open
  * paths, change the working directory, or close the caller's descriptors. */
-typedef unsigned int mode_t;
+#include <__file_types.h>
 
 enum __c_action_kind { __C_OPEN, __C_CLOSE, __C_DUP2, __C_CHDIR, __C_FCHDIR };
 

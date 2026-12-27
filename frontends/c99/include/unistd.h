@@ -1,6 +1,10 @@
 #ifndef ZIRAN_UNISTD_H
 #define ZIRAN_UNISTD_H
 #include <__ssize.h>
+#include <fcntl.h>
+#define STDIN_FILENO 0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
 #ifdef _GNU_SOURCE
 #include <getopt.h>
 #endif

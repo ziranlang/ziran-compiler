@@ -1,0 +1,240 @@
+#ifndef ZIRAN_C99_LIBC_PATHS_H
+#define ZIRAN_C99_LIBC_PATHS_H
+#include <stdio.h>
+#include <__ssize.h>
+#include <__file_types.h>
+
+/* POSIX path operations use the same image-local inodes as fopen. */
+static inline int __c_path_error(int error) {
+  errno = error;
+  return -1;
+}
+
+static inline int __c_path_name(const char *path, char *name, int follow) {
+  int result = __c_resolve_ex(path, name, follow, 0, 0);
+  if (!result) {
+    return 0;
+  }
+  if (result == -2) {
+    return __c_path_error(ELOOP);
+  }
+  if (result == -3) {
+    return __c_path_error(ENOTDIR);
+  }
+  if (result == -4) {
+    return __c_path_error(ENAMETOOLONG);
+  }
+  if (result == -5) {
+    return __c_path_error(ENOMEM);
+  }
+  return __c_path_error(ENOENT);
+}
+
+static inline __c_file *__c_find_path(const char *path, int follow) {
+  char name[FILENAME_MAX];
+  if (__c_path_name(path, name, follow)) {
+    return NULL;
+  }
+  __c_file *file = __c_inode(__c_at(name));
+  if (!file) {
+    errno = ENOENT;
+  }
+  return file;
+}
+
+static inline char *getcwd(char *buffer, size_t size) {
+  size_t needed = strlen(__c_cwd) + 1;
+  if (buffer && !size) {
+    errno = EINVAL;
+    return NULL;
+  }
+  if (size && size < needed) {
+    errno = ERANGE;
+    return NULL;
+  }
+  if (!buffer) {
+    buffer = malloc(size ? size : needed);
+    if (!buffer) {
+      errno = ENOMEM;
+      return NULL;
+    }
+  }
+  return memcpy(buffer, __c_cwd, needed);
+}
+
+static inline char *__getcwd_chk(char *buffer, size_t size, size_t capacity) {
+  if (size > capacity) {
+    abort();
+  }
+  return getcwd(buffer, size);
+}
+
+static inline int chdir(const char *path) {
+  __c_file *file = __c_find_path(path, 1);
+  if (!file) {
+    return -1;
+  }
+  if (!file->directory) {
+    return __c_path_error(ENOTDIR);
+  }
+  strcpy(__c_cwd, file->name);
+  return 0;
+}
+
+#define F_OK 0
+#define X_OK 1
+#define W_OK 2
+#define R_OK 4
+
+static inline int __c_access_file(__c_file *file, int mode) {
+  unsigned required = (unsigned)mode << 6;
+  return (file->mode & required) == required ? 0 : __c_path_error(EACCES);
+}
+
+static inline int access(const char *path, int mode) {
+  if (mode & ~7) {
+    return __c_path_error(EINVAL);
+  }
+  __c_file *file = __c_find_path(path, 1);
+  if (!file) {
+    return -1;
+  }
+  return __c_access_file(file, mode);
+}
+
+static inline int __c_add_link(const char *target, const char *path, int symbolic) {
+  char name[FILENAME_MAX];
+  if (!*target) {
+    return __c_path_error(ENOENT);
+  }
+  if (strlen(target) >= FILENAME_MAX) {
+    return __c_path_error(ENAMETOOLONG);
+  }
+  __c_file *file = NULL;
+  if (!symbolic) {
+    file = __c_find_path(target, 0);
+    if (!file) {
+      return -1;
+    }
+    if (file->directory) {
+      return __c_path_error(EPERM);
+    }
+  }
+  if (__c_path_name(path, name, 0)) {
+    return -1;
+  }
+  if (__c_at(name)) {
+    return __c_path_error(EEXIST);
+  }
+  return __c_make_link(target, name, symbolic, file) ? __c_path_error(ENOMEM) : 0;
+}
+
+static inline int symlink(const char *target, const char *path) {
+  return __c_add_link(target, path, 1);
+}
+
+static inline int link(const char *target, const char *path) {
+  return __c_add_link(target, path, 0);
+}
+
+static inline ssize_t readlink(const char *path, char *buffer, size_t size) {
+  if (!size) {
+    return __c_path_error(EINVAL);
+  }
+  __c_file *file = __c_find_path(path, 0);
+  if (!file) {
+    return -1;
+  }
+  if (!file->symlink) {
+    return __c_path_error(EINVAL);
+  }
+  if (size > file->length) {
+    size = file->length;
+  }
+  memcpy(buffer, file->symlink, size);
+  return (ssize_t)size;
+}
+
+static inline ssize_t __readlink_chk(const char *path, char *buffer, size_t size,
+                                     size_t capacity) {
+  if (size > capacity) {
+    abort();
+  }
+  return readlink(path, buffer, size);
+}
+
+static inline int unlink(const char *path) {
+  __c_file *file = __c_find_path(path, 0);
+  if (!file) {
+    return -1;
+  }
+  if (file->directory) {
+    return __c_path_error(EISDIR);
+  }
+  return remove(path);
+}
+
+static inline int rmdir(const char *path) {
+  __c_file *file = __c_find_path(path, 0);
+  if (!file) {
+    return -1;
+  }
+  if (!file->directory) {
+    return __c_path_error(ENOTDIR);
+  }
+  if (file == &__c_root || !strcmp(file->name, __c_cwd)) {
+    return __c_path_error(EBUSY);
+  }
+  return remove(path) ? __c_path_error(ENOTEMPTY) : 0;
+}
+
+static inline int __c_resize_file(__c_file *file, off64_t length) {
+  if (length < 0) {
+    return __c_path_error(EINVAL);
+  }
+  if (file->directory) {
+    return __c_path_error(EISDIR);
+  }
+  if (length > 2147483647L) {
+    return __c_path_error(EFBIG);
+  }
+  size_t n = (size_t)length;
+  if (n > file->capacity) {
+    size_t capacity = file->capacity ? file->capacity : 64;
+    while (capacity < n && capacity <= 1073741823U) {
+      capacity *= 2;
+    }
+    if (capacity < n) {
+      capacity = n;
+    }
+    unsigned char *bytes = realloc(file->data, capacity);
+    if (!bytes) {
+      return __c_path_error(ENOMEM);
+    }
+    file->data = bytes;
+    file->capacity = capacity;
+  }
+  if (n > file->length) {
+    memset(file->data + file->length, 0, n - file->length);
+  }
+  file->length = n;
+  file->modified = file->changed = __c_file_time();
+  file->modified_ns = 0;
+  return 0;
+}
+
+static inline int truncate64(const char *path, off64_t length) {
+  __c_file *file = __c_find_path(path, 1);
+  if (!file) {
+    return -1;
+  }
+  if (!(file->mode & 0200)) {
+    return __c_path_error(EACCES);
+  }
+  return __c_resize_file(file, length);
+}
+
+static inline int truncate(const char *path, off_t length) {
+  return truncate64(path, length);
+}
+#endif

@@ -13,6 +13,19 @@ static inline int *__errno(void) {
 }
 #endif
 
+#define EIO 5
+#define EMFILE 24
+#define ESPIPE 29
+#define EPERM 1
+#define EACCES 13
+#define EBUSY 16
+#define EEXIST 17
+#define ENOTDIR 20
+#define EISDIR 21
+#define EFBIG 27
+#define ENAMETOOLONG 36
+#define ENOTEMPTY 39
+#define ELOOP 40
 #define E2BIG 7
 #define EBADF 9
 #define ENOMEM 12

@@ -1,0 +1,351 @@
+#ifndef ZIRAN_C99_LIBC_DESCRIPTORS_H
+#define ZIRAN_C99_LIBC_DESCRIPTORS_H
+#include <__paths.h>
+#include <limits.h>
+
+/* An open file description owns one inode reference and offset. Descriptor
+ * flags belong to each slot and status flags are shared by duplicates. */
+struct __c_description {
+  __c_file *file;
+  off64_t offset;
+  int flags, channel;
+  unsigned references;
+};
+
+struct __c_slot {
+  struct __c_description *description;
+  int flags;
+};
+
+#define __C_FD_LIMIT 1024
+struct __c_slot __c_slots[__C_FD_LIMIT];
+struct __c_description __c_channels[3];
+int __c_have_slots;
+
+static inline void __c_fd_init(void) {
+  if (__c_have_slots) {
+    return;
+  }
+  for (int i = 0; i < 3; ++i) {
+    __c_channels[i].channel = i + 1;
+    __c_channels[i].flags = i ? O_WRONLY : O_RDONLY;
+    __c_channels[i].references = 1;
+    __c_slots[i].description = &__c_channels[i];
+  }
+  __c_have_slots = 1;
+}
+
+static inline struct __c_description *__c_get_fd(int fd) {
+  __c_fd_init();
+  if (fd < 0 || fd >= __C_FD_LIMIT || !__c_slots[fd].description) {
+    errno = EBADF;
+    return NULL;
+  }
+  return __c_slots[fd].description;
+}
+
+static inline int __c_free_fd(int minimum) {
+  __c_fd_init();
+  if (minimum < 0 || minimum >= __C_FD_LIMIT) {
+    return __c_path_error(EINVAL);
+  }
+  for (int i = minimum; i < __C_FD_LIMIT; i++) {
+    if (!__c_slots[i].description) {
+      return i;
+    }
+  }
+  return __c_path_error(EMFILE);
+}
+
+static inline int close(int fd) {
+  struct __c_description *d = __c_get_fd(fd);
+  if (!d) {
+    return -1;
+  }
+  __c_slots[fd].description = NULL;
+  __c_slots[fd].flags = 0;
+  if (!--d->references && d->file) {
+    d->file->handles--;
+    __c_dispose(d->file);
+    free(d);
+  }
+  return 0;
+}
+
+static inline int __c_dup_to(int fd, int dest, int flags) {
+  struct __c_description *d = __c_get_fd(fd);
+  if (!d || dest < 0 || dest >= __C_FD_LIMIT) {
+    return __c_path_error(EBADF);
+  }
+  if (fd == dest) {
+    return dest;
+  }
+  if (__c_slots[dest].description) {
+    close(dest);
+  }
+  d->references++;
+  __c_slots[dest].description = d;
+  __c_slots[dest].flags = flags;
+  return dest;
+}
+
+static inline int dup2(int fd, int dest) {
+  return __c_dup_to(fd, dest, 0);
+}
+
+static inline int dup3(int fd, int dest, int flags) {
+  if (fd == dest || (flags & ~O_CLOEXEC)) {
+    return __c_path_error(EINVAL);
+  }
+  return __c_dup_to(fd, dest, flags ? FD_CLOEXEC : 0);
+}
+
+static inline int __c_duplicate(int fd, int minimum, int flags) {
+  if (!__c_get_fd(fd)) {
+    return -1;
+  }
+  int dest = __c_free_fd(minimum);
+  return dest < 0 ? -1 : __c_dup_to(fd, dest, flags);
+}
+
+static inline int dup(int fd) {
+  return __c_duplicate(fd, 0, 0);
+}
+
+static inline int fcntl(int fd, int cmd, ...) {
+  struct __c_description *d = __c_get_fd(fd);
+  if (!d) {
+    return -1;
+  }
+  if (cmd == F_GETFL) {
+    return d->flags;
+  }
+  if (cmd == F_GETFD) {
+    return __c_slots[fd].flags;
+  }
+  if (cmd != F_DUPFD && cmd != F_DUPFD_CLOEXEC && cmd != F_SETFD && cmd != F_SETFL) {
+    return __c_path_error(EINVAL);
+  }
+  va_list args;
+  va_start(args, cmd);
+  int arg = va_arg(args, int);
+  va_end(args);
+  if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) {
+    return __c_duplicate(fd, arg, cmd == F_DUPFD ? 0 : FD_CLOEXEC);
+  }
+  if (cmd == F_SETFD) {
+    __c_slots[fd].flags = arg & FD_CLOEXEC;
+  } else {
+    int change = O_APPEND | O_NONBLOCK;
+    d->flags = (d->flags & ~change) | (arg & change);
+  }
+  return 0;
+}
+
+/* Resolve the directory descriptor at the time of the call. A rename may
+ * have changed its path since open. Absolute paths never consult dirfd. */
+static inline const char *__c_at_path(int dirfd, const char *path, char *joined) {
+  if (dirfd == AT_FDCWD || *path == '/') {
+    return path;
+  }
+  struct __c_description *dir = __c_get_fd(dirfd);
+  if (!dir) {
+    return NULL;
+  }
+  if (!dir->file || !dir->file->directory) {
+    errno = ENOTDIR;
+    return NULL;
+  }
+  const char *parent = dir->file->name;
+  if (!parent || !*path) {
+    errno = ENOENT;
+    return NULL;
+  }
+  size_t n = strlen(parent);
+  if (n + strlen(path) + (n > 1) >= FILENAME_MAX) {
+    errno = ENAMETOOLONG;
+    return NULL;
+  }
+  strcpy(joined, parent);
+  if (n > 1) {
+    joined[n++] = '/';
+  }
+  strcpy(joined + n, path);
+  return joined;
+}
+
+static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mode) {
+  char joined[FILENAME_MAX], name[FILENAME_MAX];
+  path = __c_at_path(dirfd, path, joined);
+  if (!path) {
+    return -1;
+  }
+  int create = flags & O_CREAT;
+  int exclusive = create && (flags & O_EXCL);
+  if (__c_path_name(path, name, !exclusive && !(flags & O_NOFOLLOW))) {
+    return -1;
+  }
+  __c_file *file = __c_inode(__c_at(name));
+  int access_mode = flags & O_ACCMODE;
+  if (file) {
+    if (exclusive) {
+      return __c_path_error(EEXIST);
+    }
+    if (file->symlink) {
+      return __c_path_error(ELOOP);
+    }
+    if ((flags & O_DIRECTORY) && !file->directory) {
+      return __c_path_error(ENOTDIR);
+    }
+    if (file->directory && (access_mode != O_RDONLY || (flags & O_TRUNC))) {
+      return __c_path_error(EISDIR);
+    }
+    if ((access_mode != O_WRONLY && !(file->mode & 0400)) ||
+        ((access_mode != O_RDONLY || (flags & O_TRUNC)) && !(file->mode & 0200))) {
+      return __c_path_error(EACCES);
+    }
+  } else if (!create) {
+    return __c_path_error(ENOENT);
+  } else if (flags & O_DIRECTORY) {
+    return __c_path_error(EINVAL);
+  }
+  int fd = __c_free_fd(0);
+  if (fd < 0) {
+    return -1;
+  }
+  struct __c_description *d = calloc(1, sizeof *d);
+  if (!d) {
+    return __c_path_error(ENOMEM);
+  }
+  if (!file) {
+    file = __c_create(name, 0);
+    if (!file) {
+      free(d);
+      return __c_path_error(ENOMEM);
+    }
+    file->mode = 0100000 | (mode & 07777 & ~__c_creation_mask);
+  } else if (flags & O_TRUNC) {
+    __c_resize_file(file, 0);
+  }
+  file->handles++;
+  d->file = file;
+  d->flags = flags & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC | O_NOCTTY);
+  d->references = 1;
+  __c_slots[fd].description = d;
+  __c_slots[fd].flags = (flags & O_CLOEXEC) ? FD_CLOEXEC : 0;
+  return fd;
+}
+
+#define __C_OPEN_MODE(flags)                                                           \
+  mode_t mode = 0;                                                                     \
+  if ((flags) & O_CREAT) {                                                             \
+    va_list args;                                                                      \
+    va_start(args, flags);                                                             \
+    mode = va_arg(args, mode_t);                                                       \
+    va_end(args);                                                                      \
+  }
+
+static inline int open(const char *path, int flags, ...) {
+  __C_OPEN_MODE(flags)
+  return __c_fd_open(AT_FDCWD, path, flags, mode);
+}
+
+static inline int open64(const char *path, int flags, ...) {
+  __C_OPEN_MODE(flags)
+  return __c_fd_open(AT_FDCWD, path, flags, mode);
+}
+
+static inline int openat(int dirfd, const char *path, int flags, ...) {
+  __C_OPEN_MODE(flags)
+  return __c_fd_open(dirfd, path, flags, mode);
+}
+
+static inline int openat64(int dirfd, const char *path, int flags, ...) {
+  __C_OPEN_MODE(flags)
+  return __c_fd_open(dirfd, path, flags, mode);
+}
+
+#undef __C_OPEN_MODE
+
+static inline int creat(const char *path, mode_t mode) {
+  return __c_fd_open(AT_FDCWD, path, O_CREAT | O_WRONLY | O_TRUNC, mode);
+}
+
+static inline int creat64(const char *path, mode_t mode) {
+  return creat(path, mode);
+}
+
+static inline int __openat_2(int fd, const char *path, int flags) {
+  if (flags & O_CREAT) {
+    abort();
+  }
+  return __c_fd_open(fd, path, flags, 0);
+}
+
+static inline int __open_2(const char *path, int flags) {
+  return __openat_2(AT_FDCWD, path, flags);
+}
+
+static inline int fchdir(int fd) {
+  struct __c_description *d = __c_get_fd(fd);
+  if (!d) {
+    return -1;
+  }
+  if (!d->file || !d->file->directory) {
+    return __c_path_error(ENOTDIR);
+  }
+  if (!d->file->name) {
+    return __c_path_error(ENOENT);
+  }
+  return chdir(d->file->name);
+}
+
+static inline int ftruncate64(int fd, off64_t length) {
+  struct __c_description *d = __c_get_fd(fd);
+  if (!d) {
+    return -1;
+  }
+  if (!d->file || (d->flags & O_ACCMODE) == O_RDONLY) {
+    return __c_path_error(EINVAL);
+  }
+  return __c_resize_file(d->file, length);
+}
+
+static inline int ftruncate(int fd, off_t length) {
+  return ftruncate64(fd, length);
+}
+
+static inline off64_t lseek64(int fd, off64_t offset, int origin) {
+  struct __c_description *d = __c_get_fd(fd);
+  if (!d) {
+    return -1;
+  }
+  if (!d->file) {
+    return __c_path_error(ESPIPE);
+  }
+  off64_t base;
+  if (origin == SEEK_SET) {
+    base = 0;
+  } else if (origin == SEEK_CUR) {
+    base = d->offset;
+  } else if (origin == SEEK_END) {
+    base = d->file->length;
+  } else {
+    return __c_path_error(EINVAL);
+  }
+  if (offset < -base) {
+    return __c_path_error(EINVAL);
+  }
+  if (offset > LONG_MAX - base) {
+    return __c_path_error(EOVERFLOW);
+  }
+  d->offset = base + offset;
+  return d->offset;
+}
+
+static inline off_t lseek(int fd, off_t offset, int origin) {
+  return lseek64(fd, offset, origin);
+}
+
+#include <__fd_io.h>
+#endif

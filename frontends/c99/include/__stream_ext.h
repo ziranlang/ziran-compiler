@@ -112,8 +112,7 @@ static inline ssize_t getline(char **line, size_t *capacity, FILE *f) {
 
 /* long is already 64 bits. fseek rejects offsets outside the image's
  * addressable file range before updating the position. */
-typedef long off_t;
-typedef long off64_t;
+#include <__file_types.h>
 typedef fpos_t fpos64_t;
 
 static inline FILE *tmpfile64(void) {

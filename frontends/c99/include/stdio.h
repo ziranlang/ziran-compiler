@@ -114,9 +114,11 @@ static inline FILE *__c_open(const char *path, const char *mode, FILE *f) {
   if (operation == 'w') {
     file->length = 0;
     file->modified = file->changed = __c_file_time();
+    file->modified_ns = 0;
   }
   if (operation == 'r' || update) {
     file->accessed = __c_file_time();
+    file->accessed_ns = 0;
   }
   file->handles++;
   f->file = file;
@@ -202,6 +204,7 @@ static inline int fflush(FILE *f) {
   }
   if (f->dirty && f->file) {
     f->file->modified = f->file->changed = __c_file_time();
+    f->file->modified_ns = 0;
     f->dirty = 0;
   }
   if (f->channel > 1 && __zxv_c_stream(f->channel - 1, EOF)) {

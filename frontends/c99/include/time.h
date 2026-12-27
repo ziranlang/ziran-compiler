@@ -8,7 +8,7 @@
 #endif
 
 typedef long clock_t;
-typedef long time_t;
+#include <__timespec.h>
 #define CLOCKS_PER_SEC 1000000L
 
 struct tm {

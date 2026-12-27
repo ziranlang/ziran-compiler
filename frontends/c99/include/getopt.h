@@ -14,8 +14,30 @@ struct option {
   int val;
 };
 
+/* Keep both the public values and a partially consumed option group in one
+ * image-wide state, including when the next call is in a different C unit. */
+struct __c_option_state {
+  int initialized, index, errors, option, first, last;
+  char *cursor;
+};
+struct __c_option_state __c_option_values;
+
+static inline struct __c_option_state *__c_option_state_get(void) {
+  struct __c_option_state *state = &__c_option_values;
+  if (!state->initialized) {
+    state->index = state->errors = 1;
+    state->option = '?';
+    state->first = state->last = -1;
+    state->initialized = 1;
+  }
+  return state;
+}
+
 char *optarg;
-int optind = 1, opterr = 1, optopt = '?', optreset;
+int optreset;
+#define optind (__c_option_state_get()->index)
+#define opterr (__c_option_state_get()->errors)
+#define optopt (__c_option_state_get()->option)
 
 /* Keep a pending group of non-options ahead of the next option. Rotate it
  * behind that option only once any following argument has been consumed. */
@@ -46,15 +68,14 @@ static inline int __c_option_error(char *const *argv, int silent, int missing, i
 static inline int __c_options(int argc, char *const *argv, const char *spec,
                               const struct option *table, int *index, int only,
                               int permute) {
-  static char *cursor;
-  static int first = -1, last = -1;
+  struct __c_option_state *state = __c_option_state_get();
   optarg = NULL;
-  if (!optind || optreset) {
-    cursor = NULL;
-    first = last = -1;
+  if (!state->index || optreset) {
+    state->cursor = NULL;
+    state->first = state->last = -1;
     optreset = 0;
-    if (!optind) {
-      optind = 1;
+    if (!state->index) {
+      state->index = 1;
     }
   }
   int mode = *spec;
@@ -66,43 +87,46 @@ static inline int __c_options(int argc, char *const *argv, const char *spec,
   if (silent) {
     spec++;
   }
-  if (!cursor || !*cursor) {
-    if (permute && first >= 0 && last >= 0 && optind > last) {
-      __c_group_args((char **)argv, first, last, optind);
-      first += optind - last;
-      last = optind;
+  if (!state->cursor || !*state->cursor) {
+    if (permute && state->first >= 0 && state->last >= 0 &&
+        state->index > state->last) {
+      __c_group_args((char **)argv, state->first, state->last, state->index);
+      state->first += state->index - state->last;
+      state->last = state->index;
     }
-    while (optind < argc && (argv[optind][0] != '-' || !argv[optind][1])) {
+    while (state->index < argc &&
+           (argv[state->index][0] != '-' || !argv[state->index][1])) {
       if (mode == '-') {
-        optarg = argv[optind++];
+        optarg = argv[state->index++];
         return 1;
       }
       if (!permute) {
         return -1;
       }
-      if (first < 0) {
-        first = optind;
+      if (state->first < 0) {
+        state->first = state->index;
       }
-      last = ++optind;
+      state->last = ++state->index;
     }
-    if (optind >= argc || !strcmp(argv[optind], "--")) {
-      if (optind < argc) {
-        optind++;
-        if (first >= 0) {
-          __c_group_args((char **)argv, first, last, optind);
-          first++;
+    if (state->index >= argc || !strcmp(argv[state->index], "--")) {
+      if (state->index < argc) {
+        state->index++;
+        if (state->first >= 0) {
+          __c_group_args((char **)argv, state->first, state->last, state->index);
+          state->first++;
         }
       }
-      if (first >= 0) {
-        optind = first;
+      if (state->first >= 0) {
+        state->index = state->first;
       }
-      first = last = -1;
+      state->first = state->last = -1;
       return -1;
     }
-    cursor = argv[optind] + 1;
-    int two = *cursor == '-';
-    if (table && (two || (only && (cursor[1] || !strchr(spec, *cursor))))) {
-      char *word = cursor + two;
+    state->cursor = argv[state->index] + 1;
+    int two = *state->cursor == '-';
+    if (table &&
+        (two || (only && (state->cursor[1] || !strchr(spec, *state->cursor))))) {
+      char *word = state->cursor + two;
       size_t n = strcspn(word, "=");
       int chosen = -1;
       for (int i = 0; table[i].name; i++) {
@@ -115,9 +139,9 @@ static inline int __c_options(int argc, char *const *argv, const char *spec,
         }
         chosen = chosen == -1 ? i : -2;
       }
-      if (chosen != -1 || two || !strchr(spec, *cursor)) {
-        optind++;
-        cursor = NULL;
+      if (chosen != -1 || two || !strchr(spec, *state->cursor)) {
+        state->index++;
+        state->cursor = NULL;
         if (chosen < 0) {
           return __c_option_error(argv, silent, 0, 0, word);
         }
@@ -128,10 +152,10 @@ static inline int __c_options(int argc, char *const *argv, const char *spec,
           }
           optarg = word + n + 1;
         } else if (o->has_arg == required_argument) {
-          if (optind >= argc) {
+          if (state->index >= argc) {
             return __c_option_error(argv, silent, 1, o->flag ? 0 : o->val, word);
           }
-          optarg = argv[optind++];
+          optarg = argv[state->index++];
         }
         if (index) {
           *index = chosen;
@@ -144,26 +168,26 @@ static inline int __c_options(int argc, char *const *argv, const char *spec,
       }
     }
   }
-  int key = (unsigned char)*cursor++;
+  int key = (unsigned char)*state->cursor++;
   const char *item = strchr(spec, key);
   char option[2] = {(char)key, 0};
-  if (!*cursor) {
-    optind++;
-    cursor = NULL;
+  if (!*state->cursor) {
+    state->index++;
+    state->cursor = NULL;
   }
   if (!item || key == ':') {
     return __c_option_error(argv, silent, 0, key, option);
   }
   if (item[1] == ':') {
-    if (cursor) {
-      optarg = cursor;
-      cursor = NULL;
-      optind++;
+    if (state->cursor) {
+      optarg = state->cursor;
+      state->cursor = NULL;
+      state->index++;
     } else if (item[2] != ':') {
-      if (optind >= argc) {
+      if (state->index >= argc) {
         return __c_option_error(argv, silent, 1, key, option);
       }
-      optarg = argv[optind++];
+      optarg = argv[state->index++];
     }
   }
   return key;
