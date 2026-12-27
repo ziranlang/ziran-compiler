@@ -3,9 +3,12 @@
 static const char class_support[] =
     "class $JavaClass { "
     "  name: string; component: $JavaClass | null; accepts: (v: unknown) => boolean; "
-    "  constructor(name: string, component: $JavaClass | null, test: (v: unknown) => "
+    "  primitiveCode: string; modifiers: number; "
+    "  constructor(name: string, component: $JavaClass | null, code: string, "
+    "modifiers: number, test: (v: unknown) => "
     "boolean) { "
     "    this.name = name; this.component = component; this.accepts = test; "
+    "    this.primitiveCode = code; this.modifiers = modifiers; "
     "  } "
     "  annotations: Map<string, number[]> = new Map<string, number[]>(); "
     "  containers: Map<string, string> = new Map<string, string>(); "
@@ -43,13 +46,30 @@ static const char class_support[] =
     "  initialize: (() => void) | null = null; "
     "  getClassLoader(): any { return this.bootstrap ? null : $applicationLoader; } "
     "  getModule() { return $javaModule; } "
-    "  modifiers = -1; getModifiers(): number { if(this.modifiers < 0) throw new "
+    "  getModifiers(): number { if(this.modifiers < 0) throw new "
     "Error('Missing class modifiers'); return this.modifiers; } "
     "  getName(): string { return this.name; } "
+    "  isPrimitive(): boolean { return this.primitiveCode !== ''; } "
+    "  getTypeName(): string { "
+    "    return this.component ? this.component.getTypeName() + '[]' : this.name; "
+    "  } "
+    "  getPackageName(): string { "
+    "    if (this.component) return this.component.getPackageName(); "
+    "    if (this.isPrimitive()) return 'java.lang'; "
+    "    return this.name.substring(0, this.name.lastIndexOf('.')); "
+    "  } "
+    "  descriptorString(): string { "
+    "    if (this.component) return '[' + this.component.descriptorString(); "
+    "    if (this.isPrimitive()) return this.primitiveCode; "
+    "    return 'L' + this.name.split('.').join('/') + ';'; "
+    "  } "
     "  isArray(): boolean { return this.component !== null; } "
+    "  componentType(): $JavaClass | null { return this.component; } "
     "  getComponentType(): $JavaClass | null { return this.component; } "
     "  isInstance(value: unknown): boolean { return this.accepts(value); } "
-    "} "
+    "} ";
+
+static const char class_registry[] =
     "const $javaTypes = new Map<string, $JavaClass>(); "
     "const $applicationLoader = { loadClass: (name: string) => $findClass(name) }; "
     "function $findClass(name: string): $JavaClass { "
@@ -196,26 +216,31 @@ static void emit_class_objects(Java *j) {
   }
   for (Name *item = j->literals; item; item = item->next) {
     visible_annotations(j, item);
-    const SdkType *sdk = sdk_type_info(item->name);
-    if (sdk) {
-      write_word(j, format(j, "%s.modifiers = %d;", item->type, sdk->modifiers));
-    }
   }
+  /* Class literals are usable from static initializers, before the first
+   * statement of main. Set their type metadata at construction time. */
   for (Name *item = j->literals; item; item = item->next) {
     const char *name = binary_name(j, item->name);
+    const char *code = primitive_descriptor(item->name);
+    const SdkType *sdk = sdk_type_info(name);
+    if (!sdk) {
+      sdk = sdk_type_info(item->name);
+    }
     const char *test =
-        primitive_descriptor(item->name) ? "false"
+        code ? "false"
         : strchr(item->name, '[')
             ? format(j, "value != null && $getClass(value).name === '%s'", name)
             : type_test(j, !strncmp(item->name, "java.lang.", 10) ? item->name + 10
                                                                   : item->name);
     wrap(j, 0,
          format(j,
-                "const %s = new $JavaClass('%s',%s,(value: unknown) => %s); "
+                "const %s = new $JavaClass('%s',%s,'%s',%d,(value: unknown) => %s); "
                 "$javaTypes.set('%s',%s); ",
-                item->type, name, item->base, test, name, item->type),
+                item->type, name, item->base, code ? code : "",
+                sdk ? sdk->modifiers : -1, test, name, item->type),
          "");
   }
+  wrap(j, 0, class_registry, "");
   wrap(j, 0, class_support, "");
   module_object(j);
 }
