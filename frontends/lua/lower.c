@@ -716,6 +716,60 @@ static uint32_t scalar_print(Emit *e, LuaNode *args) {
    back the call's first result and the keep entries its whole pack; the
    module expands a trailing pack argument, so multi-value adjustments stay
    exact. */
+/* Only a library function installed by this image can use its raw table
+ * adapter. Both the callee and the argument have already been evaluated.
+ * Preserve normal calls for overrides, extra results and debug hooks. */
+static uint32_t dense_call(Emit *e, LuaNode *n, uint32_t callee, const Words *args,
+                           int keep, uint32_t result, int tail) {
+  LuaModule *lua = e->module->lua;
+  if (n->kind != LUA_CALL || n->a->kind != LUA_INDEX || n->a->b->kind != LUA_STRING ||
+      args->count != 1 || e->runtime_chunk || lua->families[LUA_FAMILY_DEBUG]) {
+    return UINT32_MAX;
+  }
+  LuaNode *key = n->a->b;
+  int sort = !keep && key->length == 4 && !memcmp(key->text, "sort", 4);
+  if (!sort && (key->length != 6 || memcmp(key->text, "concat", 6))) {
+    return UINT32_MAX;
+  }
+  const char *provider = NULL;
+  for (size_t i = 0; i < lua->global_count && !provider; i++) {
+    provider = lua->globals[i].dense_table;
+  }
+  size_t family = LUA_FAMILY_TABLE;
+  const char *name = sort ? "sort" : "concat";
+  Symbol *member = NULL;
+  for (size_t i = 0; i < lua->family_count[family]; i++) {
+    if (!strcmp(lua->family_names[family][i], name)) {
+      member = lua->family_members[family][i];
+      break;
+    }
+  }
+  if (!provider || !member) {
+    return UINT32_MAX;
+  }
+  uint32_t expected = TEMP(e, GLOBAL_GET, (uint32_t)lua->families[family]->index,
+                           (uint32_t)member->slot);
+  uint32_t same =
+      TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_SAME_VALUE), callee, expected);
+  uint32_t other =
+      EMIT(e, BRANCH, compare_numbers(e, ZX_LUA_EQ, same, number(e, 1)), 0);
+  uint32_t answer = TEMP(e, CALL, TEMP(e, NATIVE, name_index(e, provider)),
+                         string(e, name, key->length), args->data[0]);
+  uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE), answer);
+  uint32_t miss =
+      EMIT(e, BRANCH, compare_numbers(e, ZX_LUA_NE, tag, number(e, ZX_VOID)), 0);
+  uint32_t finished = UINT32_MAX;
+  if (tail) {
+    EMIT(e, RETURN, answer);
+  } else {
+    move(e, result, sort ? nil(e) : answer);
+    finished = jump(e);
+  }
+  patch(e, other, 1, here(e));
+  patch(e, miss, 1, here(e));
+  return finished;
+}
+
 static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
   if (((LuaModule *)e->module->lua)->scalar_output) {
     if (n->a->kind == LUA_INDEX) {
@@ -838,8 +892,12 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
      engine call. Everything else, including nil, keeps the module entry. */
   uint32_t direct = 0, finished = 0, plain = 0, pack = 0;
   int guarded = !expands && (n->kind != LUA_METHOD || found);
+  uint32_t dense = UINT32_MAX;
   if (guarded) {
     direct = fresh(e);
+    if (!nested) {
+      dense = dense_call(e, n, callee, &args, keep, direct, 0);
+    }
     if (nested) {
       uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE),
                           args.data[args.count - 1]);
@@ -875,6 +933,9 @@ static uint32_t call(Emit *e, LuaNode *n, unsigned flags) {
     move(e, direct, result);
     patch(e, plain, 1, here(e));
     patch(e, finished, 0, here(e));
+    if (dense != UINT32_MAX) {
+      patch(e, dense, 0, here(e));
+    }
     return direct;
   }
   return result;
@@ -1855,6 +1916,7 @@ static void tail_call(Emit *e, LuaNode *n) {
   if (n->kind != LUA_METHOD && args.count <= 3 &&
       (!expands || last_argument(n)->kind != LUA_VARARG)) {
     if (!expands) {
+      dense_call(e, n, callee, &args, 1, 0, 1);
       tail_library(e, n, callee, &args);
     }
     uint32_t operands[7];
@@ -2083,6 +2145,18 @@ static void numeric_for(Emit *e, LuaNode *n) {
   if (ranged == UINT32_MAX) {
     ranged = checked_range(e, n, start, limit);
   }
+  if (ranged == UINT32_MAX) {
+    ranged = call_range(e, n, start, limit);
+  }
+  if (ranged == UINT32_MAX) {
+    ranged = checked_rows(e, n, start, limit);
+  }
+  if (ranged == UINT32_MAX) {
+    ranged = record_range(e, n, start, limit);
+  }
+  if (ranged == UINT32_MAX) {
+    ranged = array_range(e, n, start, limit);
+  }
   uint32_t counter = fresh(e);
   move(e, counter, start);
   Loop loop;
@@ -2138,6 +2212,7 @@ static void numeric_for(Emit *e, LuaNode *n) {
 static void generic_for(Emit *e, LuaNode *n) {
   uint32_t state[3];
   values(e, n->list, 3, state);
+  count_rows(e, n, state[0]);
   uint32_t control = fresh(e);
   move(e, control, state[2]);
   Loop loop;

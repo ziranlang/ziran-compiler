@@ -315,6 +315,12 @@ static void resolve_global(Frontend *f, LuaGlobal *global) {
     global->method_range = native_function(f, entry, "methodRange");
     global->channel_map = native_function(f, entry, "channelMap");
     global->check_range = native_function(f, entry, "checkRange");
+    global->call_range = native_function(f, entry, "callRange");
+    global->check_rows = native_function(f, entry, "checkRows");
+    global->count_rows = native_function(f, entry, "countRows");
+    global->record_range = native_function(f, entry, "recordRange");
+    global->array_range = native_function(f, entry, "arrayRange");
+    global->dense_table = native_function(f, entry, "denseTable");
     read_requires(f, path, entry, global);
     read_loaders(f, path, entry, global);
   }

@@ -93,6 +93,51 @@ static uint32_t range_scalar(Emit *e, LuaNode *value) {
   return value ? expression(e, value) : number(e, 0);
 }
 
+static void emit_series(Emit *e, Words *call, RangeArg *args, unsigned count) {
+  for (unsigned i = 0; i < count; i++) {
+    push(e, call, number(e, args[i].op));
+    push(e, call, range_scalar(e, args[i].offset));
+    push(e, call, number(e, args[i].modulus));
+    push(e, call, range_scalar(e, args[i].operand));
+  }
+}
+
+static uint32_t guard_math_entry(Emit *e, const char *name) {
+  LuaModule *lua = e->module->lua;
+  uint32_t guard = TEMP(e, GLOBAL_GET, (uint32_t)lua->library->index,
+                        (uint32_t)lua->math_guard->slot);
+  uint32_t valid = TEMP(e, CALL, guard, environment(e), string(e, name, strlen(name)));
+  return EMIT(e, BRANCH, valid, 0);
+}
+
+/* The numerator and divisor are exact unsigned integers at execution time.
+ * Their quotient is less than 2^32, and the distance to a different integer
+ * exceeds the rounding error of a binary64 division. */
+static int scaled_floor(RangeArg *arg, LuaNode *node, LuaVar *index) {
+  LuaNode *fn = range_value(node);
+  if (fn->kind != LUA_BINARY || fn->op != ZX_LUA_MUL ||
+      !range_constant(fn->b, index, NULL)) {
+    return 0;
+  }
+  LuaNode *scale = fn->b;
+  fn = range_value(fn->a);
+  if (fn->kind != LUA_CALL || fn->a->kind != LUA_INDEX ||
+      fn->a->a->kind != LUA_GLOBAL || strcmp(fn->a->a->text, "math") ||
+      fn->a->b->kind != LUA_STRING || fn->a->b->length != 5 ||
+      memcmp(fn->a->b->text, "floor", 5) || !fn->list || fn->list->next) {
+    return 0;
+  }
+  LuaNode *div = range_value(fn->list);
+  if (div->kind != LUA_BINARY || div->op != ZX_LUA_DIV ||
+      !range_local(range_value(div->a), index) || div->b->kind != LUA_NUMBER ||
+      !(div->b->number > 0)) {
+    return 0;
+  }
+  *arg = (RangeArg){
+      .op = ZX_SERIES_SCALED_QUOTIENT, .modulus = div->b->number, .operand = scale};
+  return 1;
+}
+
 /* A reduction may consume one result directly, or two locals added in
  * source order. An optional read after a write must use the same prefix. */
 static uint32_t method_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t limit) {
@@ -179,10 +224,17 @@ static uint32_t method_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t li
   }
   RangeArg args[8] = {0};
   unsigned count = 0;
-  int used = !temp;
+  int used = !temp, floor_guard = 0;
   for (LuaNode *p = method->list; p; p = p->next) {
-    if (count == 8 || !range_argument(&args[count], p, index, temp, binding) ||
-        range_local(args[count].offset, acc) || range_local(args[count].operand, acc)) {
+    if (count == 8) {
+      return UINT32_MAX;
+    }
+    if (!temp && !width && ((LuaModule *)e->module->lua)->math_guard &&
+        scaled_floor(&args[count], p, index)) {
+      floor_guard = 1;
+    } else if (!range_argument(&args[count], p, index, temp, binding) ||
+               range_local(args[count].offset, acc) ||
+               range_local(args[count].operand, acc)) {
       return UINT32_MAX;
     }
     used |= range_local(p, temp);
@@ -191,6 +243,7 @@ static uint32_t method_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t li
   if (!used) {
     return UINT32_MAX;
   }
+  uint32_t dynamic = floor_guard ? guard_math_entry(e, "floor") : UINT32_MAX;
   Words call = {0};
   push(e, &call, TEMP(e, NATIVE, name_index(e, provider)));
   push(e, &call, method->a->var->slot);
@@ -201,12 +254,7 @@ static uint32_t method_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t li
   push(e, &call, limit);
   push(e, &call, acc ? acc->slot : number(e, 0));
   push(e, &call, number(e, width));
-  for (unsigned i = 0; i < count; i++) {
-    push(e, &call, number(e, args[i].op));
-    push(e, &call, range_scalar(e, args[i].offset));
-    push(e, &call, number(e, args[i].modulus));
-    push(e, &call, range_scalar(e, args[i].operand));
-  }
+  emit_series(e, &call, args, count);
   uint32_t result = temporary(e, ZX_OP_CALL, call.data, call.count);
   uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE), result);
   uint32_t miss =
@@ -215,6 +263,9 @@ static uint32_t method_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t li
     move(e, acc->slot, result);
   }
   uint32_t done = jump(e);
+  if (floor_guard) {
+    patch(e, dynamic, 1, here(e));
+  }
   patch(e, miss, 1, here(e));
   return done;
 }
@@ -404,10 +455,7 @@ static uint32_t checked_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t l
     }
     count++;
   }
-  uint32_t guard = TEMP(e, GLOBAL_GET, (uint32_t)lua->library->index,
-                        (uint32_t)lua->math_guard->slot);
-  uint32_t valid = TEMP(e, CALL, guard, environment(e), string(e, "abs", 3));
-  uint32_t dynamic = EMIT(e, BRANCH, valid, 0);
+  uint32_t dynamic = guard_math_entry(e, "abs");
   Words call = {0};
   push(e, &call, TEMP(e, NATIVE, name_index(e, provider)));
   push(e, &call, read->a->var->slot);
@@ -415,16 +463,400 @@ static uint32_t checked_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t l
   push(e, &call, start);
   push(e, &call, limit);
   push(e, &call, range_scalar(e, test->b));
-  for (unsigned i = 0; i < count; i++) {
-    push(e, &call, number(e, args[i].op));
-    push(e, &call, range_scalar(e, args[i].offset));
-    push(e, &call, number(e, args[i].modulus));
-    push(e, &call, range_scalar(e, args[i].operand));
-  }
+  emit_series(e, &call, args, count);
   uint32_t result = temporary(e, ZX_OP_CALL, call.data, call.count);
   uint32_t miss = EMIT(e, BRANCH, result, 0);
   uint32_t done = jump(e);
   patch(e, miss, 1, here(e));
   patch(e, dynamic, 1, here(e));
   return done;
+}
+
+/* The host sees the raw table path. Evaluating a field here could trigger
+ * __index even when the host declines the range. */
+static int range_binding(LuaNode *n, LuaVar *index) {
+  return n->kind == LUA_UPVALUE || (n->kind == LUA_LOCAL && n->var != index);
+}
+
+static uint32_t range_bytes(Emit *e, LuaNode *n) {
+  uint32_t value = expression(e, n);
+  return TEMP(e, CALL, entry(e, LUA_LIB_LITERAL), value);
+}
+
+static uint32_t call_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t limit) {
+  LuaModule *lua = e->module->lua;
+  LuaNode *stmt = loop->d->a;
+  LuaVar *index = loop->vars;
+  if (!stmt || stmt->next || stmt->kind != LUA_CALL_STATEMENT ||
+      stmt->a->kind != LUA_CALL || stmt->a->a->kind != LUA_INDEX || !stmt->a->list ||
+      !stmt->a->list->next || index->captured ||
+      (loop->c && (loop->c->kind != LUA_NUMBER || loop->c->number != 1)) ||
+      e->runtime_chunk || lua->families[LUA_FAMILY_DEBUG]) {
+    return UINT32_MAX;
+  }
+  const char *provider = NULL;
+  for (size_t i = 0; i < lua->global_count && !provider; i++) {
+    provider = lua->globals[i].call_range;
+  }
+  LuaNode *target = stmt->a->a, *receiver = stmt->a->list;
+  if (!provider || target->b->kind != LUA_STRING ||
+      (receiver->kind != LUA_STRING && !range_binding(receiver, index))) {
+    return UINT32_MAX;
+  }
+  LuaNode *root = target->a, *path[2] = {NULL, NULL};
+  unsigned depth = 0;
+  while (depth < 2 && root->kind == LUA_INDEX && root->b->kind == LUA_STRING) {
+    path[1 - depth++] = root->b;
+    root = root->a;
+  }
+  if (root->kind == LUA_GLOBAL && depth < 2) {
+    path[1 - depth] = root;
+  } else if (!range_binding(root, index)) {
+    return UINT32_MAX;
+  }
+  RangeArg args[8] = {0};
+  unsigned count = 0;
+  int floor_guard = 0;
+  for (LuaNode *p = receiver->next; p; p = p->next) {
+    if (count == 8) {
+      return UINT32_MAX;
+    }
+    if (lua->math_guard && scaled_floor(args + count, p, index)) {
+      floor_guard = 1;
+    } else if (!range_argument(args + count, p, index, NULL, NULL)) {
+      return UINT32_MAX;
+    }
+    count++;
+  }
+  uint32_t dynamic = floor_guard ? guard_math_entry(e, "floor") : UINT32_MAX;
+  Words call = {0};
+  push(e, &call, TEMP(e, NATIVE, name_index(e, provider)));
+  push(e, &call, root->kind == LUA_GLOBAL ? environment(e) : expression(e, root));
+  for (unsigned i = 0; i < 2; i++) {
+    LuaNode *key = path[i];
+    push(e, &call, key ? string(e, key->text, key->length) : nil(e));
+  }
+  push(e, &call, expression(e, target->b));
+  push(e, &call,
+       receiver->kind == LUA_STRING ? range_bytes(e, receiver)
+                                    : expression(e, receiver));
+  push(e, &call, start);
+  push(e, &call, limit);
+  emit_series(e, &call, args, count);
+  uint32_t result = temporary(e, ZX_OP_CALL, call.data, call.count);
+  uint32_t miss = EMIT(e, BRANCH, result, 0);
+  uint32_t done = jump(e);
+  patch(e, miss, 1, here(e));
+  if (floor_guard) {
+    patch(e, dynamic, 1, here(e));
+  }
+  return done;
+}
+
+/* Match a sequence of result comparisons in their original order. A
+ * mismatch can run arbitrary Lua, so only the all-equal case is elided. */
+static int row_checks(LuaNode *n, LuaVar *index, LuaVar *packet, LuaVar *outputs,
+                      LuaVar **next, RangeArg *args, unsigned *count, unsigned depth) {
+  if (depth > ZX_ROW_FIELDS || !*next) {
+    return 0;
+  }
+  n = range_value(n);
+  if (n->kind == LUA_OR) {
+    return row_checks(n->a, index, packet, outputs, next, args, count, depth + 1) &&
+           row_checks(n->b, index, packet, outputs, next, args, count, depth + 1);
+  }
+  if (n->kind != LUA_BINARY || n->op != LUA_COMPARE_BASE + ZX_LUA_NE ||
+      !range_local(range_value(n->a), *next) || *count == ZX_ROW_FIELDS) {
+    return 0;
+  }
+  RangeArg *arg = args + *count;
+  if (!packet && n->b->kind == LUA_STRING) {
+    arg->op = ZX_SERIES_INVALID;
+    arg->operand = n->b;
+  } else if (!range_argument(arg, n->b, index, NULL, NULL) ||
+             range_local(arg->offset, packet) || range_local(arg->operand, packet)) {
+    return 0;
+  }
+  for (LuaVar *v = outputs; v; v = v->next) {
+    if (v->captured || range_local(arg->offset, v) || range_local(arg->operand, v)) {
+      return 0;
+    }
+  }
+  *next = (*next)->next;
+  (*count)++;
+  return 1;
+}
+
+static LuaNode *row_call(LuaNode *stmt, LuaVar *index) {
+  if (!stmt || stmt->kind != LUA_LOCAL_STATEMENT || !stmt->list || stmt->list->next ||
+      stmt->list->kind != LUA_CALL || stmt->list->a->kind != LUA_INDEX ||
+      stmt->list->a->b->kind != LUA_STRING || !range_binding(stmt->list->a->a, index)) {
+    return NULL;
+  }
+  return stmt->list;
+}
+
+/* Only native providers that explicitly register a pure row codec may
+ * exchange the first call's temporary with the second. Both calls must
+ * resolve through the same lexical table and use literal format strings. */
+static uint32_t checked_rows(Emit *e, LuaNode *loop, uint32_t start, uint32_t limit) {
+  LuaModule *lua = e->module->lua;
+  LuaVar *index = loop->vars;
+  LuaNode *first = loop->d->a;
+  LuaNode *write = row_call(first, index);
+  if (!write || first->vars->next || first->vars->captured || index->captured ||
+      (loop->c && (loop->c->kind != LUA_NUMBER || loop->c->number != 1)) ||
+      e->runtime_chunk || lua->families[LUA_FAMILY_DEBUG]) {
+    return UINT32_MAX;
+  }
+  LuaNode *second = first->next, *read = row_call(second, index);
+  if (!read || write->a->a->var != read->a->a->var || !second->next ||
+      second->next->kind != LUA_IF || second->next->next || second->next->c) {
+    return UINT32_MAX;
+  }
+  const char *provider = NULL;
+  for (size_t i = 0; i < lua->global_count && !provider; i++) {
+    provider = lua->globals[i].check_rows;
+  }
+  LuaNode *mode = write->list, *format = read->list;
+  if (!provider || !mode || mode->kind != LUA_STRING || !mode->next ||
+      mode->next->kind != LUA_STRING || !mode->next->next || !format ||
+      format->kind != LUA_STRING || !range_local(format->next, first->vars) ||
+      format->next->next) {
+    return UINT32_MAX;
+  }
+  RangeArg args[8 + ZX_ROW_FIELDS] = {0};
+  unsigned inputs = 0, expected = 0;
+  for (LuaNode *p = mode->next->next; p; p = p->next) {
+    if (inputs == 8 || !range_argument(args + inputs, p, index, NULL, NULL)) {
+      return UINT32_MAX;
+    }
+    inputs++;
+  }
+  LuaVar *next = second->vars;
+  if (!row_checks(second->next->a, index, first->vars, second->vars, &next,
+                  args + inputs, &expected, 0) ||
+      next) {
+    return UINT32_MAX;
+  }
+  Words call = {0};
+  push(e, &call, TEMP(e, NATIVE, name_index(e, provider)));
+  push(e, &call, expression(e, write->a->a));
+  push(e, &call, expression(e, write->a->b));
+  push(e, &call, expression(e, read->a->b));
+  push(e, &call, start);
+  push(e, &call, limit);
+  push(e, &call, range_bytes(e, mode));
+  push(e, &call, range_bytes(e, mode->next));
+  push(e, &call, range_bytes(e, format));
+  push(e, &call, number(e, inputs));
+  emit_series(e, &call, args, inputs + expected);
+  uint32_t result = temporary(e, ZX_OP_CALL, call.data, call.count);
+  uint32_t miss = EMIT(e, BRANCH, result, 0);
+  uint32_t done = jump(e);
+  patch(e, miss, 1, here(e));
+  return done;
+}
+
+static LuaNode *record_field(LuaNode *node, LuaVar *record) {
+  LuaNode *n = range_value(node);
+  return n->kind == LUA_INDEX && range_local(n->a, record) && n->b->kind == LUA_STRING
+             ? n->b
+             : NULL;
+}
+
+/* A loop over a dense sequence can update several fields in order. Accept
+ * an enclosing repetition only when it has no other statements and its
+ * induction variable never participates in the inner loop. */
+static uint32_t record_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t limit) {
+  LuaModule *lua = e->module->lua;
+  LuaNode *inner = loop->d->a;
+  if (!inner || inner->kind != LUA_NUMERIC_FOR || inner->next || loop->vars->captured ||
+      inner->vars->captured || e->runtime_chunk || lua->families[LUA_FAMILY_DEBUG] ||
+      (loop->c && (loop->c->kind != LUA_NUMBER || loop->c->number != 1)) ||
+      (inner->c && (inner->c->kind != LUA_NUMBER || inner->c->number != 1)) ||
+      inner->a->kind != LUA_NUMBER || inner->a->number != 1 ||
+      inner->b->kind != LUA_UNARY || inner->b->op != ZX_LUA_LEN ||
+      !range_binding(inner->b->a, loop->vars)) {
+    return UINT32_MAX;
+  }
+  const char *provider = NULL;
+  for (size_t i = 0; i < lua->global_count && !provider; i++) {
+    provider = lua->globals[i].record_range;
+  }
+  LuaNode *source = inner->b->a, *item = inner->d->a;
+  if (!provider || !item || item->kind != LUA_LOCAL_STATEMENT || !item->next ||
+      item->vars->next || item->vars->captured || !item->list || item->list->next ||
+      item->list->kind != LUA_INDEX || item->list->a->kind != source->kind ||
+      item->list->a->var != source->var || !range_local(item->list->b, inner->vars)) {
+    return UINT32_MAX;
+  }
+  unsigned count = 0;
+  LuaNode *keys[16];
+  for (LuaNode *stmt = item->next; stmt; stmt = stmt->next) {
+    if (count == 16 || stmt->kind != LUA_ASSIGN || stmt->a->next || !stmt->list ||
+        stmt->list->next || stmt->list->kind != LUA_BINARY ||
+        stmt->list->op != ZX_LUA_ADD) {
+      return UINT32_MAX;
+    }
+    LuaNode *dst = record_field(stmt->a, item->vars);
+    LuaNode *left = record_field(stmt->list->a, item->vars);
+    LuaNode *right = record_field(stmt->list->b, item->vars);
+    if (!dst || !left || !right || dst->length != left->length ||
+        memcmp(dst->text, left->text, dst->length)) {
+      return UINT32_MAX;
+    }
+    keys[count++] = dst;
+    keys[count++] = right;
+  }
+  Words call = {0};
+  push(e, &call, TEMP(e, NATIVE, name_index(e, provider)));
+  push(e, &call, expression(e, source));
+  push(e, &call, start);
+  push(e, &call, limit);
+  for (unsigned i = 0; i < count; i++) {
+    push(e, &call, expression(e, keys[i]));
+  }
+  uint32_t result = temporary(e, ZX_OP_CALL, call.data, call.count);
+  uint32_t miss = EMIT(e, BRANCH, result, 0);
+  uint32_t done = jump(e);
+  patch(e, miss, 1, here(e));
+  return done;
+}
+
+/* A counted assignment can build an array from an arithmetic progression,
+ * including an optional remainder or selection of two strings. A check
+ * skips the original loop only if every comparison would succeed. */
+static uint32_t array_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t limit) {
+  LuaModule *lua = e->module->lua;
+  LuaNode *stmt = loop->d->a;
+  LuaVar *index = loop->vars;
+  if (!stmt || stmt->next || index->captured || e->runtime_chunk ||
+      lua->families[LUA_FAMILY_DEBUG] ||
+      (loop->c && (loop->c->kind != LUA_NUMBER || loop->c->number != 1))) {
+    return UINT32_MAX;
+  }
+  const char *provider = NULL;
+  for (size_t i = 0; i < lua->global_count && !provider; i++) {
+    provider = lua->globals[i].array_range;
+  }
+  if (!provider) {
+    return UINT32_MAX;
+  }
+  LuaNode *item, *value, *test = NULL, *yes = NULL, *no = NULL;
+  if (stmt->kind == LUA_ASSIGN && !stmt->a->next && stmt->list && !stmt->list->next) {
+    item = stmt->a;
+    value = range_value(stmt->list);
+    if (value->kind == LUA_OR) {
+      LuaNode *both = range_value(value->a);
+      if (both->kind != LUA_AND) {
+        return UINT32_MAX;
+      }
+      LuaNode *eq = range_value(both->a);
+      yes = range_value(both->b);
+      no = range_value(value->b);
+      if (eq->kind != LUA_BINARY || eq->op != LUA_COMPARE_BASE + ZX_LUA_EQ ||
+          eq->b->kind != LUA_NUMBER || yes->kind != LUA_STRING ||
+          no->kind != LUA_STRING) {
+        return UINT32_MAX;
+      }
+      test = eq->b;
+      value = range_value(eq->a);
+    }
+  } else if (stmt->kind == LUA_IF && !stmt->c) {
+    LuaNode *ne = range_value(stmt->a);
+    if (ne->kind != LUA_BINARY || ne->op != LUA_COMPARE_BASE + ZX_LUA_NE) {
+      return UINT32_MAX;
+    }
+    item = range_value(ne->a);
+    value = range_value(ne->b);
+  } else {
+    return UINT32_MAX;
+  }
+  if (item->kind != LUA_INDEX || !range_binding(item->a, index) ||
+      !range_local(item->b, index)) {
+    return UINT32_MAX;
+  }
+  RangeArg series = {0};
+  uint32_t modulus = 0;
+  if (!range_argument(&series, value, index, NULL, NULL)) {
+    series = (RangeArg){0};
+    if (stmt->kind != LUA_ASSIGN || value->kind != LUA_BINARY ||
+        value->op != ZX_LUA_MOD || !range_literal(value->b, &modulus) || !modulus ||
+        !range_argument(&series, value->a, index, NULL, NULL) ||
+        series.op != ZX_SERIES_MULTIPLY || series.modulus) {
+      return UINT32_MAX;
+    }
+  }
+  Words call = {0};
+  push(e, &call, TEMP(e, NATIVE, name_index(e, provider)));
+  push(e, &call, expression(e, item->a));
+  push(e, &call, start);
+  push(e, &call, limit);
+  emit_series(e, &call, &series, 1);
+  if (stmt->kind == LUA_ASSIGN) {
+    push(e, &call, number(e, modulus));
+    push(e, &call, test ? expression(e, test) : nil(e));
+    push(e, &call, yes ? expression(e, yes) : nil(e));
+    push(e, &call, no ? expression(e, no) : nil(e));
+  }
+  uint32_t valid = temporary(e, ZX_OP_CALL, call.data, call.count);
+  uint32_t miss = EMIT(e, BRANCH, valid, 0);
+  uint32_t done = jump(e);
+  patch(e, miss, 1, here(e));
+  return done;
+}
+
+/* A stateless iterator may expose a span of packed rows. Commit a prefix
+ * of successful checks and resume the ordinary loop for any remainder.
+ * This includes the terminal call, so even empty iterators run normally. */
+static void count_rows(Emit *e, LuaNode *loop, uint32_t iterator) {
+  LuaModule *lua = e->module->lua;
+  LuaNode *stmt = loop->d->a;
+  if (!stmt || e->runtime_chunk || lua->families[LUA_FAMILY_DEBUG]) {
+    return;
+  }
+  const char *provider = NULL;
+  for (size_t i = 0; i < lua->global_count && !provider; i++) {
+    provider = lua->globals[i].count_rows;
+  }
+  LuaNode *check = stmt->kind == LUA_IF && !stmt->c ? stmt : NULL;
+  if (check) {
+    stmt = stmt->next;
+  }
+  if (!provider || !stmt || stmt->next || stmt->kind != LUA_ASSIGN || stmt->a->next ||
+      stmt->a->kind != LUA_LOCAL || stmt->a->var->captured || !stmt->list ||
+      stmt->list->next) {
+    return;
+  }
+  LuaVar *counter = stmt->a->var;
+  LuaNode *sum = range_value(stmt->list);
+  if (sum->kind != LUA_BINARY || sum->op != ZX_LUA_ADD ||
+      !range_local(sum->a, counter) || sum->b->kind != LUA_NUMBER ||
+      sum->b->number != 1) {
+    return;
+  }
+  for (LuaVar *v = loop->vars; v; v = v->next) {
+    if (v == counter || v->captured) {
+      return;
+    }
+  }
+  LuaVar *next = loop->vars;
+  RangeArg args[ZX_ROW_FIELDS] = {0};
+  unsigned count = 0;
+  if (check &&
+      !row_checks(check->a, counter, NULL, loop->vars, &next, args, &count, 0)) {
+    return;
+  }
+  Words call = {0};
+  push(e, &call, TEMP(e, NATIVE, name_index(e, provider)));
+  push(e, &call, iterator);
+  push(e, &call, counter->slot);
+  emit_series(e, &call, args, count);
+  uint32_t result = temporary(e, ZX_OP_CALL, call.data, call.count);
+  uint32_t tag = TEMP(e, CALL, TEMP(e, BUILTIN, ZX_BUILTIN_VALUE_TYPE), result);
+  uint32_t miss =
+      EMIT(e, BRANCH, compare_numbers(e, ZX_LUA_EQ, tag, number(e, ZX_NUMBER)), 0);
+  move(e, counter->slot, result);
+  patch(e, miss, 1, here(e));
 }

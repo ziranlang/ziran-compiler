@@ -208,6 +208,8 @@ enum { LUA_REQUIRE_LIMIT = 16, LUA_LOADER_LIMIT = 4 };
 
 typedef struct {
   const char *name, *open, *run, *method_range, *channel_map, *check_range;
+  const char *call_range, *check_rows, *record_range, *array_range, *dense_table,
+      *count_rows;
   /* Every reference to the name, including resolved build-time requires. */
   size_t references;
   /* The ziran/lua exports a host module's native code reads by name, as
