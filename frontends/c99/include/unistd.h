@@ -4,6 +4,42 @@
 #include <__identity.h>
 #include <__clock_wait.h>
 
+#include <__sysconf.h>
+#include <sys/utsname.h>
+
+static inline int __c_system_name(char *buffer, size_t capacity, int domain) {
+  struct utsname names;
+  if (uname(&names) < 0) {
+    return -1;
+  }
+  const char *name = domain ? names.domainname : names.nodename;
+  size_t length = 0;
+  while (name[length]) {
+    length++;
+  }
+  if (length >= capacity) {
+    errno = domain ? EINVAL : ENAMETOOLONG;
+    return -1;
+  }
+  for (size_t i = 0; i <= length; i++) {
+    buffer[i] = name[i];
+  }
+  if (domain) {
+    for (size_t i = length + 1; i < capacity; i++) {
+      buffer[i] = 0;
+    }
+  }
+  return 0;
+}
+
+static inline int gethostname(char *buffer, size_t capacity) {
+  return __c_system_name(buffer, capacity, 0);
+}
+
+static inline int getdomainname(char *buffer, size_t capacity) {
+  return __c_system_name(buffer, capacity, 1);
+}
+
 typedef unsigned useconds_t;
 
 static inline int usleep(useconds_t micros) {

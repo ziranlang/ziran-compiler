@@ -5,9 +5,10 @@
 #include <stdio.h>
 #if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
 #include <__clock_wait.h>
+#include <__clock_timer.h>
 #endif
 
-typedef long clock_t;
+#include <__clock_type.h>
 #include <__timespec.h>
 #define CLOCKS_PER_SEC 1000000L
 

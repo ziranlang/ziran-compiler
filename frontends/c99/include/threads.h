@@ -2,6 +2,10 @@
 #define ZIRAN_C99_THREADS_H
 #include <pthread.h>
 
+static inline void thrd_yield(void) {
+  sched_yield();
+}
+
 typedef pthread_t thrd_t;
 typedef pthread_once_t once_flag;
 typedef pthread_key_t tss_t;

@@ -29,6 +29,92 @@ static inline int pthread_getcpuclockid(pthread_t thread, clockid_t *clock) {
   return error;
 }
 
+static inline int pthread_getschedparam(pthread_t thread, int *policy,
+                                        struct sched_param *param) {
+  if (thread != pthread_self()) {
+    return ESRCH;
+  }
+  int previous = errno;
+  int current = sched_getscheduler(thread);
+  int error = current < 0 || sched_getparam(thread, param) < 0 ? errno : 0;
+  if (!error) {
+    *policy = current;
+  }
+  errno = previous;
+  return error;
+}
+
+static inline int pthread_getname_np(pthread_t thread, char *buffer, size_t size) {
+  if (thread != pthread_self()) {
+    return ESRCH;
+  }
+  if (size < 16) {
+    return ERANGE;
+  }
+  zx_value data = zxv_call2(zxv_native("host.scheduler"), zxv_number(6), zxv_number(0));
+  int error = (int)__c_info_field(data, 0);
+  if (error) {
+    return error;
+  }
+  zx_value name = zxv_get(data, zxv_number(1));
+  for (int i = 0; i < 16; i++) {
+    buffer[i] = (char)zxv_char_code(name, i);
+  }
+  return 0;
+}
+
+static inline int pthread_setname_np(pthread_t thread, const char *name) {
+  if (thread != pthread_self()) {
+    return ESRCH;
+  }
+  zx_value bytes = zxv_array();
+  for (int i = 0; name[i]; i++) {
+    if (i == 15) {
+      return ERANGE;
+    }
+    zxv_append(bytes, zxv_number((unsigned char)name[i]));
+  }
+  zx_value data =
+      zxv_call3(zxv_native("host.scheduler"), zxv_number(7), zxv_number(0), bytes);
+  return (int)__c_info_field(data, 0);
+}
+
+/* As with once and local keys, all translation units share the single
+ * executing image thread's stack. Unlink before invoking user code. */
+typedef void (*__pthread_cleanup_func_t)(void *);
+
+typedef struct __pthread_cleanup_t {
+  struct __pthread_cleanup_t *__cleanup_prev;
+  __pthread_cleanup_func_t __cleanup_routine;
+  void *__cleanup_arg;
+} __pthread_cleanup_t;
+
+__pthread_cleanup_t *__c_cleanup_top;
+
+static inline void __pthread_cleanup_push(__pthread_cleanup_t *frame,
+                                          __pthread_cleanup_func_t routine, void *arg) {
+  frame->__cleanup_prev = __c_cleanup_top;
+  frame->__cleanup_routine = routine;
+  frame->__cleanup_arg = arg;
+  __c_cleanup_top = frame;
+}
+
+static inline void __pthread_cleanup_pop(__pthread_cleanup_t *frame, int execute) {
+  __c_cleanup_top = frame->__cleanup_prev;
+  if (execute && frame->__cleanup_routine) {
+    frame->__cleanup_routine(frame->__cleanup_arg);
+  }
+}
+
+#define pthread_cleanup_push(routine, arg)                                             \
+  do {                                                                                 \
+    __pthread_cleanup_t __c_cleanup_frame;                                             \
+    __pthread_cleanup_push(&__c_cleanup_frame, (routine), (arg));
+#define pthread_cleanup_pop(execute)                                                   \
+  __pthread_cleanup_pop(&__c_cleanup_frame, (execute));                                \
+  }                                                                                    \
+  while (0)
+
 typedef int pthread_once_t;
 #define PTHREAD_ONCE_INIT 0
 

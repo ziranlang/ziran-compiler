@@ -10,6 +10,7 @@
 #define NS_MAXCDNAME 255
 #define NS_MAXNNAME 256
 #define NS_MAXMSG 65535
+#define NS_PACKETSZ 512
 #define NS_HFIXEDSZ 12
 #define NS_CMPRSFLGS 192
 
@@ -425,6 +426,7 @@ typedef enum {
   ns_t_txt = 16,
   ns_t_aaaa = 28,
   ns_t_srv = 33,
+  ns_t_opt = 41,
   ns_t_any = 255
 } ns_type;
 

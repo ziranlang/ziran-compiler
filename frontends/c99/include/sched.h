@@ -41,6 +41,56 @@ struct sched_param {
   int sched_priority;
 };
 
+#include <__host_info.h>
+#include <__identity.h>
+#include <__timespec.h>
+
+static inline int __c_scheduler(int kind, pid_t pid, size_t size, zx_value *data) {
+  *data = zxv_call3(zxv_native("host.scheduler"), zxv_number(kind), zxv_number(pid),
+                    zxv_number(size));
+  return __c_info_status(*data);
+}
+
+static inline int sched_getscheduler(pid_t pid) {
+  zx_value data;
+  if (__c_scheduler(0, pid, 0, &data) < 0) {
+    return -1;
+  }
+  return (int)__c_info_field(data, 1);
+}
+
+static inline int sched_getparam(pid_t pid, struct sched_param *param) {
+  if (!param) {
+    errno = EINVAL;
+    return -1;
+  }
+  zx_value data;
+  if (__c_scheduler(1, pid, 0, &data) < 0) {
+    return -1;
+  }
+  param->sched_priority = (int)__c_info_field(data, 1);
+  return 0;
+}
+
+static inline int sched_rr_get_interval(pid_t pid, struct timespec *interval) {
+  zx_value data;
+  if (__c_scheduler(2, pid, 0, &data) < 0) {
+    return -1;
+  }
+  if (!interval) {
+    errno = EFAULT;
+    return -1;
+  }
+  interval->tv_sec = (time_t)__c_info_field(data, 1);
+  interval->tv_nsec = (long)__c_info_field(data, 2);
+  return 0;
+}
+
+static inline int sched_yield(void) {
+  zx_value data;
+  return __c_scheduler(5, 0, 0, &data);
+}
+
 #ifdef _GNU_SOURCE
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +100,35 @@ struct sched_param {
 typedef struct {
   unsigned char bits[CPU_SETSIZE / 8];
 } cpu_set_t;
+
+static inline int sched_getcpu(void) {
+  zx_value data;
+  if (__c_scheduler(3, 0, 0, &data) < 0) {
+    return -1;
+  }
+  return (int)__c_info_field(data, 1);
+}
+
+static inline int sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
+  zx_value data;
+  if (__c_scheduler(4, pid, size, &data) < 0) {
+    return -1;
+  }
+  if (!set) {
+    errno = EFAULT;
+    return -1;
+  }
+  zx_value mask = zxv_get(data, zxv_number(1));
+  unsigned char *bytes = (unsigned char *)set;
+  size_t count = (size_t)zxv_length(mask);
+  for (size_t i = 0; i < count; i++) {
+    bytes[i] = (unsigned char)zxv_char_code(mask, i);
+  }
+  for (size_t i = count; i < size; i++) {
+    bytes[i] = 0;
+  }
+  return 0;
+}
 
 #define CPU_ALLOC_SIZE(n) ((((size_t)(n) + 63) / 64) * 8)
 

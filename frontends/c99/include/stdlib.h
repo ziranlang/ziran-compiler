@@ -16,12 +16,25 @@ static inline void *calloc(size_t count, size_t size) {
   return __c_calloc(count, size);
 }
 
-static inline void *realloc(void *pointer, size_t size) {
-  return __c_realloc(pointer, size);
-}
+#include <__aligned.h>
 
-static inline void free(void *pointer) {
-  __c_free(pointer);
+#include <__host_info.h>
+
+static inline int getloadavg(double values[], int count) {
+  if (count < 0) {
+    return -1;
+  }
+  zx_value data;
+  if (__c_machine(1, 0, &data) < 0) {
+    return -1;
+  }
+  if (count > 3) {
+    count = 3;
+  }
+  for (int i = 0; i < count; i++) {
+    values[i] = __c_info_field(data, 2 + i) / 65536.0;
+  }
+  return count;
 }
 
 static inline int abs(int value) {

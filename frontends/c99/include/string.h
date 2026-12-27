@@ -59,12 +59,18 @@ static inline char *strerror(int code) {
   switch (code) {
   case 0:
     return "Success";
+  case 12:
+    return "Out of memory";
+  case 28:
+    return "No space left on device";
   case 33:
     return "Numerical argument out of domain";
   case 34:
     return "Numerical result out of range";
   case 84:
     return "Invalid byte sequence";
+  case 90:
+    return "Message too long";
   default:
     return "Unknown error";
   }

@@ -165,4 +165,5 @@ static inline int dn_expand(const u_char *msg, const u_char *end, const u_char *
 #include <__resolver_questions.h>
 
 #include <__resolver_loc.h>
+#include <__resolver_print.h>
 #endif
