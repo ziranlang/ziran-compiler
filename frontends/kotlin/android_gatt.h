@@ -24,6 +24,12 @@ static Text android_constant(Parser *p, Text n, Text owner) {
   Parser look = *p;
   Text path = owner ? owner : n;
   for (int depth = 0; depth < 12; depth++) {
+    if (!strcmp(path, "android.provider.Settings.System.DEFAULT_ALARM_ALERT_URI")) {
+      *p = look;
+      p->android_context = p->map_used = p->alarm_used = p->broadcast_used =
+          p->intent_used = p->android_uri = 1;
+      return "$AndroidUri.parse($kAlarmRequest({op:'defaultAlarm'}).uri)";
+    }
     Text result = android_field(p, path);
     if (!owner && strcmp(n, "android")) {
       for (Name *star = p->wildcards; star; star = star->next) {

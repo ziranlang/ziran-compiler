@@ -14,6 +14,12 @@ static Text android_context_type(Parser *p, Text n) {
         p->broadcast_used = p->intent_used = 1;
     return "$KNotificationIcon";
   }
+  if (!strcmp(path, "android.widget.Toast") ||
+      (!imported && has(p->wildcards, "android.widget.") && !strcmp(n, "Toast"))) {
+    p->notification_used = p->alarm_used = p->android_context = p->map_used =
+        p->broadcast_used = p->intent_used = 1;
+    return "$KToast";
+  }
   Text outer = lookup(p->type_imports, "Notification");
   if (!app && !strncmp(n, "Notification.", 13) && outer &&
       !strcmp(outer, "android.app.Notification")) {
@@ -49,6 +55,29 @@ static Text android_context_type(Parser *p, Text n) {
     p->alarm_used = p->android_context = p->map_used = p->broadcast_used =
         p->intent_used = 1;
     return fmt(p, "$K%s", app);
+  }
+  Text os = !strncmp(path, "android.os.", 11)               ? path + 11
+            : !imported && has(p->wildcards, "android.os.") ? n
+                                                            : NULL;
+  if (!strcmp(n, "PowerManager.WakeLock") && lookup(p->type_imports, "PowerManager") &&
+      !strcmp(lookup(p->type_imports, "PowerManager"), "android.os.PowerManager")) {
+    os = n;
+  }
+  if (os && (!strcmp(os, "Vibrator") || !strcmp(os, "VibrationEffect") ||
+             !strcmp(os, "PowerManager") || !strcmp(os, "PowerManager.WakeLock"))) {
+    p->power_used = p->alarm_used = p->android_context = p->map_used =
+        p->broadcast_used = p->intent_used = 1;
+    return !strcmp(os, "PowerManager.WakeLock") ? "$KWakeLock" : fmt(p, "$K%s", os);
+  }
+  Text hardware = !strncmp(path, "android.hardware.", 17)               ? path + 17
+                  : !imported && has(p->wildcards, "android.hardware.") ? n
+                                                                        : NULL;
+  if (hardware &&
+      (!strcmp(hardware, "SensorManager") || !strcmp(hardware, "Sensor") ||
+       !strcmp(hardware, "SensorEvent") || !strcmp(hardware, "SensorEventListener"))) {
+    p->sensors_used = p->alarm_used = p->android_context = p->map_used =
+        p->broadcast_used = p->intent_used = 1;
+    return fmt(p, "$K%s", hardware);
   }
   Text bluetooth = android_bluetooth_type(p, n, path, imported != NULL);
   if (bluetooth) {
@@ -254,20 +283,36 @@ static const char android_intent_support[] =
     "}\n"
     "setAction(action:string|null){this.action=action;return this;}\n"
     "setPackage(name:string|null){this.packageName=name;return this;}\n"
-    "putExtra(key:string,value:string|boolean|number,wide:boolean=false){\n"
+    "objects:any=Object.create(null);data:$AndroidUri|null=null;\n"
+    "get dataString(){return this.data===null?null:this.data.toString();}\n"
+    "setData(uri:$AndroidUri|null){this.data=uri;return this;}\n"
+    "putExtra(key:string,value:any,wide:boolean=false){\n"
     "if(typeof value==='number'){\n"
     "if(!Number.isSafeInteger(value)||(!wide&&(value>2147483647||value< "
     "-2147483648)))\n"
     "throw {$exception:'IllegalArgumentException',message:'Inexact intent extra'};\n"
-    "this.extras[key]={type:wide?'long':'int',value:String(value)};\n"
+    "delete "
+    "this.objects[key];this.extras[key]={type:wide?'long':'int',value:String(value)};\n"
     "}else if(typeof value==='boolean'||typeof value==='string'){\n"
-    "this.extras[key]={type:typeof value,value};\n"
+    "delete this.objects[key];this.extras[key]={type:typeof value,value};\n"
+    "}else if(value&&value.$serializable===true&&typeof "
+    "value.$intentData==='function'){\n"
+    "const "
+    "data=value.$intentData();$kIntentData(data.className,data.values,false);this."
+    "objects[key]=value;\n"
+    "this.extras[key]={type:'data',value:data};\n"
     "}else throw {$exception:'IllegalArgumentException',message:'Unsupported intent "
     "extra'};\n"
     "return this;\n"
     "}\n"
     "hasExtra(key:string):boolean{return Object.keys(this.extras).includes(key);}\n"
-    "removeExtra(key:string){delete this.extras[key];}\n"
+    "removeExtra(key:string){delete this.extras[key];delete this.objects[key];}\n"
+    "getSerializableExtra(key:string):any{\n"
+    "if(!this.hasExtra(key))return null;const e=this.extras[key];\n"
+    "if(e.type==='data'){if(!this.objects[key])this.objects[key]=$kIntentData(e.value."
+    "className,e.value.values);return this.objects[key];}\n"
+    "if(e.type==='long')return this.getLongExtra(key,0);\n"
+    "if(e.type==='int')return this.getIntExtra(key,0);return e.value;}\n"
     "getStringExtra(key:string):string|null{return "
     "this.hasExtra(key)&&this.extras[key].type==='string'?this.extras[key].value:null;}"
     "\n"
@@ -293,7 +338,8 @@ static const char android_broadcast_support[] =
     "action'};\n"
     "const "
     "wire=$kBroadcast(JSON.stringify({action:intent.action,packageName:intent."
-    "packageName,component:intent.component||undefined,extras:intent.extras}));\n"
+    "packageName,component:intent.component||undefined,data:intent.dataString,extras:"
+    "intent.extras}));\n"
     "const reply=wire?JSON.parse(wire):null;\n"
     "if(!reply||reply.ok!==true){\n"
     "if(reply&&(reply.error==='SecurityException'||reply.error==='"

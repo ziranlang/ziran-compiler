@@ -55,7 +55,8 @@ static Text android_receiver_support(Parser *p) {
       "  const intent=new $KIntent(wire.action===undefined?null:wire.action);\n"
       "  intent.component=wire.component;\n"
       "  intent.packageName=wire.packageName===undefined?null:wire.packageName;\n"
-      "  intent.extras=wire.extras;\n"
+      "  intent.extras=wire.extras;if(typeof "
+      "wire.data==='string')intent.data=$AndroidUri.parse(wire.data);\n"
       "  receiver.onReceive($kReceiverApp,intent);\n"
       "  return $kPending[receiver.$token]?'pending:'+receiver.$token:'done';\n"
       "}\n",

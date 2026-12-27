@@ -39,8 +39,9 @@ static Text named_lambda(Parser *p, int render, Text label) {
   p->lambda_label = dot ? dot + 1 : label;
   Name *outer_targets = p->return_targets;
   if (!p->lambda_label ||
-      (strcmp(p->lambda_label, "run") && strcmp(p->lambda_label, "let") &&
-       strcmp(p->lambda_label, "use") && strcmp(p->lambda_label, "synchronized"))) {
+      (strcmp(p->lambda_label, "also") && strcmp(p->lambda_label, "run") &&
+       strcmp(p->lambda_label, "let") && strcmp(p->lambda_label, "use") &&
+       strcmp(p->lambda_label, "synchronized"))) {
     p->return_targets = NULL;
   }
   bind_name(p, &p->return_targets, p->lambda_label ? p->lambda_label : "");
@@ -62,14 +63,36 @@ static Text named_lambda(Parser *p, int render, Text label) {
     bind_name(p, &p->locals, "isActive");
     p->locals->access = "$jobScope.isActive";
     take(p, "->");
-  } else if (render == NOTIFICATION_LAMBDA) {
-    Text builder = fmt(p, "$notification%u", p->serial++);
-    params = fmt(p, "%s:$KNotificationBuilder", builder);
-    bind_name(p, &p->locals, "$notificationReceiver");
-    p->locals->access = builder;
-    for (int i = 0; notification_setters[i]; i++) {
-      bind_name(p, &p->locals, notification_setters[i]);
-      p->locals->access = fmt(p, "%s.%s", builder, notification_setters[i]);
+  } else if (render == NOTIFICATION_LAMBDA || render == WAKE_LOCK_LAMBDA ||
+             render == MEDIA_LAMBDA) {
+    static Text const player_members[] = {"setAudioAttributes",
+                                          "setWakeMode",
+                                          "isLooping",
+                                          "isPlaying",
+                                          "setDataSource",
+                                          "prepareAsync",
+                                          "setOnPreparedListener",
+                                          "setOnErrorListener",
+                                          "setOnCompletionListener",
+                                          "setVolume",
+                                          "start",
+                                          "release",
+                                          NULL};
+    static Text const lock_members[] = {"setReferenceCounted", "acquire", "release",
+                                        "isHeld", NULL};
+    Text const *members = render == MEDIA_LAMBDA       ? player_members
+                          : render == WAKE_LOCK_LAMBDA ? lock_members
+                                                       : notification_setters;
+    Text type = render == MEDIA_LAMBDA       ? "$KMediaPlayer"
+                : render == WAKE_LOCK_LAMBDA ? "$KWakeLock"
+                                             : "$KNotificationBuilder";
+    Text receiver = fmt(p, "$android%u", p->serial++);
+    params = fmt(p, "%s:%s", receiver, type);
+    bind_name(p, &p->locals, "$androidReceiver");
+    p->locals->access = receiver;
+    for (int i = 0; members[i]; i++) {
+      bind_name(p, &p->locals, members[i]);
+      p->locals->access = fmt(p, "%s.%s", receiver, members[i]);
     }
     take(p, "->");
   } else if (render > 1) {
@@ -114,7 +137,8 @@ static Text named_lambda(Parser *p, int render, Text label) {
    * ordinary arguments and capture $scope lexically. */
   /* Inline collection iteration captures the parent's render scope. */
   int inline_scope =
-      render < 0 || (label && (!strcmp(label, "let") || !strcmp(label, "run")));
+      render < 0 || (label && (!strcmp(label, "also") || !strcmp(label, "let") ||
+                               !strcmp(label, "run")));
   if (render < 0) {
     render = 0;
   }

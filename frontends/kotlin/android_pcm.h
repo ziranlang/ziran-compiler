@@ -1,14 +1,18 @@
 /* Keep device ownership and all blocking PCM calls in the Android host. */
 static Text android_pcm_type(Parser *p, Text n, Text path, int imported) {
-  static Text const names[] = {
-      "AudioManager", "AudioRecord",  "AudioTrack", "AudioAttributes",
-      "AudioFormat",  "AudioRouting", NULL};
+  static Text const names[] = {"AudioManager",    "AudioRecord",       "AudioTrack",
+                               "AudioAttributes", "AudioFormat",       "AudioRouting",
+                               "MediaPlayer",     "AudioFocusRequest", NULL};
   Text simple = !strncmp(path, "android.media.", 14)               ? path + 14
                 : !imported && has(p->wildcards, "android.media.") ? n
                                                                    : NULL;
   if (simple) {
     for (int i = 0; names[i]; i++) {
       if (!strcmp(simple, names[i])) {
+        if (!strcmp(simple, "MediaPlayer") || !strcmp(simple, "AudioFocusRequest")) {
+          p->media_used = p->alarm_used = p->broadcast_used = p->intent_used =
+              p->android_uri = 1;
+        }
         p->android_context = p->pcm_used = p->map_used = 1;
         return fmt(p, "$K%s", simple);
       }
@@ -28,6 +32,8 @@ static const char android_pcm_support[] =
     "return reply;\n"
     "}\n"
     "class $KAudioManager{\n"
+    "requestAudioFocus(focus:any){return focus.request();}\n"
+    "abandonAudioFocusRequest(focus:any){return focus.abandon();}\n"
     "get mode(){return $kPcm({op:'mode'}).result;}\n"
     "get isMusicActive(){return $kPcm({op:'isMusicActive'}).result;}\n"
     "get isMicrophoneMute(){return $kPcm({op:'isMicrophoneMute'}).result;}\n"

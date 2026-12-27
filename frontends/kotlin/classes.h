@@ -246,7 +246,10 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
     }
     bind_name(p, &p->getters, n);
   }
+  Text named_values = "";
   Text copy_names = "", copy_params = "", copy_values = "", comparison = "";
+  Text encode_fields = "", decode_fields = "", checks = "";
+  int portable = data && !outer_class_label && !*generic;
   int component = 0;
   if (is_enum) {
     /* Keep the read-only fields on the constructor declaration when the
@@ -315,6 +318,32 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           Text comma = component ? "," : "";
           comparison =
               fmt(p, "%s&&$kEquals(this.%s,$other.%s)", comparison, field, field);
+          if (portable) {
+            Text item = fmt(p, "v[%d]", component);
+            Text check = NULL;
+            if (!strcmp(field_type, "Long") || !strcmp(field_type, "Int")) {
+              check = fmt(p, "Number.isSafeInteger(%s)", item);
+              if (!strcmp(field_type, "Int")) {
+                check =
+                    fmt(p, "%s&&%s>=-2147483648&&%s<=2147483647", check, item, item);
+              }
+            } else if (!strcmp(field_type, "String") ||
+                       !strcmp(field_type, "Boolean")) {
+              check = fmt(p, "typeof %s==='%s'", item,
+                          !strcmp(field_type, "String") ? "string" : "boolean");
+            }
+            if (!check) {
+              portable = 0;
+            } else {
+              if (strstr(t, "|null")) {
+                check = fmt(p, "%s===null||(%s)", item, check);
+              }
+              checks = fmt(p, "%s&&(%s)", checks, check);
+              encode_fields = fmt(p, "%s%sthis.%s", encode_fields, comma, field);
+              decode_fields = fmt(p, "%s%s%s", decode_fields, comma, item);
+            }
+          }
+          named_values = fmt(p, "%s%s$fields.%s", named_values, comma, field);
           copy_names = fmt(p, "%s%s,", copy_names, field);
           copy_params = fmt(p, "%s%s$%s?:%s", copy_params, comma, field, t);
           copy_values = fmt(p, "%s%s$%s===undefined?this.%s:$%s", copy_values,
@@ -338,6 +367,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
     bind_name(p, &p->fields, "copy");
     methods = fmt(p, "%scopy(%s){return new %s(%s);}", methods, copy_params, n,
                   copy_values);
+    methods = fmt(p, "%s$copyNamed($fields:any){return this.copy(%s);}", methods,
+                  named_values);
   }
   if (entity) {
     if (!primary) {
@@ -394,6 +425,17 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       } else {
         if (!strcmp(parent, "$KSerializable")) {
           fields = fmt(p, "%sreadonly $serializable:boolean=true;", fields);
+          if (portable && component) {
+            Text full = *p->package_name
+                            ? fmt(p, "%s.%s", p->package_name, p->class_label)
+                            : p->class_label;
+            methods = fmt(p, "%s$intentData(){return {className:'%s',values:[%s]};}",
+                          methods, full, encode_fields);
+            associate(
+                p, &p->intent_data_classes, full,
+                fmt(p, "if(name==='%s'&&v.length===%d%s)return decode?new %s(%s):null;",
+                    full, component, checks, n, decode_fields));
+          }
         }
         interfaces =
             fmt(p, "%s%s%s", interfaces, *interfaces ? "," : " implements ", parent);
@@ -515,7 +557,11 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           p->fields->suspends = member_suspend;
           Parser signature = members;
           next(&signature);
-          p->fields->slots = callback_slots(signature);
+          Text names = "";
+          p->fields->slots = signature_slots(signature, &names);
+          associate(p, &p->method_params,
+                    fmt(p, singleton ? "%s().%s" : "%s.%s", n, members.token),
+                    has(overloads, members.token) ? "" : names);
           if (member_suspend) {
             bind_name(p, &p->properties, fmt(p, "%s.%s", n, members.token));
             p->properties->suspends = 1;

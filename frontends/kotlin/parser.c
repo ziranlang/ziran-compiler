@@ -66,7 +66,8 @@ typedef struct {
       layout_receiver, collecting;
   Text room_tables;
   int room_version, room_open, datastore_used, android_context;
-  int uuid_used, utf8_used, intent_used, broadcast_used, alarm_used, notification_used;
+  int uuid_used, utf8_used, intent_used, broadcast_used, alarm_used, notification_used,
+      power_used, media_used, sensors_used;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
       monitor_annotation;
   int compose_star, saveable_star, compose_used, box_used, flow_used, button_used,
@@ -80,7 +81,7 @@ typedef struct {
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations, *extension_getters;
   struct ClassLiteral *literals;
-  Binding *type_imports, *source_types, *data_fields;
+  Binding *type_imports, *source_types, *data_fields, *method_params;
   Binding *imports, *interfaces, *constructors;
   Text backing, reified;
   Name *reified_functions;
@@ -88,13 +89,13 @@ typedef struct {
   unsigned serial;
   Binding *private_names;
   Text package_name;
-  Binding *android_receivers, *android_services;
+  Binding *android_receivers, *android_services, *intent_data_classes;
   Text android_application, android_application_name;
   size_t private_position;
   unsigned file_id;
   Name *declarations, *references, *map_expressions, *list_expressions;
-  Name *set_expressions, *intent_expressions, *notification_builders,
-      *string_expressions;
+  Name *set_expressions, *intent_expressions, *wake_locks, *media_players,
+      *notification_builders, *string_expressions;
 } Parser;
 
 static Text fmt(Parser *p, Text format, ...) {
@@ -546,6 +547,9 @@ static void annotations(Parser *p) {
 #include "android_receivers.h"
 #include "android_services.h"
 #include "android_alarms.h"
+#include "android_power.h"
+#include "android_player.h"
+#include "android_sensors.h"
 #include "android_notifications.h"
 #include "private_files.h"
 #include "jobs.h"
@@ -794,18 +798,25 @@ static Text constraints(Parser *p, Text generic) {
   return fmt(p, "<%s>", result);
 }
 
-enum { INLINE_ITERATION = -1, SUSPEND_LAMBDA = -2, NOTIFICATION_LAMBDA = -3 };
+enum {
+  INLINE_ITERATION = -1,
+  SUSPEND_LAMBDA = -2,
+  NOTIFICATION_LAMBDA = -3,
+  WAKE_LOCK_LAMBDA = -4,
+  MEDIA_LAMBDA = -5
+};
 
 static Text named_lambda(Parser *, int, Text);
 
 /* Preserve suspension at each parameter position, including forward calls
  * from another member of the same class. */
-static Text callback_slots(Parser look) {
+static Text signature_slots(Parser look, Text *names) {
   if (!take(&look, "(")) {
     return "";
   }
   Text result = "";
   int depth = 0, slot = 0;
+  Text previous = "";
   while (*look.token) {
     if (!depth && at(&look, ")")) {
       break;
@@ -815,6 +826,9 @@ static Text callback_slots(Parser look) {
       continue;
     }
     if (!depth && !slot && take(&look, ":")) {
+      if (names) {
+        *names = fmt(&look, "%s%s,", *names, previous);
+      }
       result = fmt(&look, "%s%s", result, at(&look, "suspend") ? "s" : "v");
       slot = 1;
       continue;
@@ -828,9 +842,13 @@ static Text callback_slots(Parser look) {
       }
       depth--;
     }
-    next(&look);
+    previous = next(&look);
   }
   return result;
+}
+
+static Text callback_slots(Parser look) {
+  return signature_slots(look, NULL);
 }
 
 static Text argument_slots(Parser *p, Text label) {
@@ -845,7 +863,35 @@ static Text argument_slots(Parser *p, Text label) {
 static Text argument_list(Parser *p, Text label) {
   need(p, "(");
   Text args = "", slots = argument_slots(p, label);
+  Text params =
+      label ? lookup(p->method_params, !strncmp(label, "this.", 5) && p->class_label
+                                           ? fmt(p, "%s.%s", p->class_label, label + 5)
+                                           : label)
+            : NULL;
   while (!take(p, ")")) {
+    if (params && *params) {
+      Text end = strchr(params, ',');
+      Parser look = *p;
+      Text key = letter(*look.token) ? next(&look) : NULL;
+      if (key && take(&look, "=")) {
+        while (end && ((size_t)(end - params) != strlen(key) ||
+                       strncmp(key, params, end - params))) {
+          args = fmt(p, "%s%sundefined", args, *args ? "," : "");
+          if (*slots) {
+            slots++;
+          }
+          params = end + 1;
+          end = strchr(params, ',');
+        }
+        if (!end) {
+          source_error(p->src, p->start, "unknown or out-of-order parameter %s", key);
+        }
+        *p = look;
+      }
+      if (end) {
+        params = end + 1;
+      }
+    }
     Text a = label && at(p, "{")
                  ? named_lambda(p, *slots == 's' ? SUSPEND_LAMBDA : 0, label)
                  : expr(p, 0);
@@ -1082,6 +1128,9 @@ static Text literal(Parser *p, Text t) {
     p->broadcast_used |= q.broadcast_used;
     p->alarm_used |= q.alarm_used;
     p->notification_used |= q.notification_used;
+    p->power_used |= q.power_used;
+    p->media_used |= q.media_used;
+    p->sensors_used |= q.sensors_used;
     p->android_context |= q.android_context;
     p->mutex_used |= q.mutex_used;
     p->state_flow_used |= q.state_flow_used;
@@ -1487,7 +1536,11 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (take(p, ":")) {
     need(p, ":");
-    return name(p);
+    Text member = name(p);
+    if (has(p->fields, member) && !has(p->locals, member)) {
+      return fmt(p, "this.%s.bind(this)", member);
+    }
+    return reference(p, member);
   }
   if (take(p, "fun")) {
     return function(p, ANONYMOUS_FUNCTION);
@@ -1514,7 +1567,7 @@ static Text primary(Parser *p, Numeric *kind) {
       source_error(p->src, p->start, "unknown Kotlin receiver label %s", p->token);
     }
   }
-  Name *builder = find_name(p->locals, "$notificationReceiver");
+  Name *builder = find_name(p->locals, "$androidReceiver");
   if (builder && take(p, "this")) {
     return builder->access;
   }
@@ -1589,6 +1642,31 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n)) {
     Text owner = lookup(p->type_imports, n);
+    if (at(p, ".") &&
+        (!strcmp(n, "java") || (owner && !strcmp(owner, "java.util.UUID")) ||
+         (!owner && !strcmp(n, "UUID") && has(p->wildcards, "java.util.")))) {
+      Parser look = *p;
+      int qualified = !owner && !strcmp(n, "java");
+      if (!qualified || (take(&look, ".") && take(&look, "util") && take(&look, ".") &&
+                         take(&look, "UUID"))) {
+        Parser target = look;
+        if (take(&look, ".") && take(&look, "randomUUID") && take(&look, "(") &&
+            take(&look, ")")) {
+          *p = look;
+          p->uuid_used |= 2;
+          return "new $KUUID($kRandomUUID())";
+        }
+        if (qualified && at(&target, ".")) {
+          *p = target;
+          p->uuid_used |= 1;
+          return "$KUUID";
+        }
+      }
+    }
+    if (!strcmp(n, "Unit") && (!owner || !strcmp(owner, "kotlin.Unit")) &&
+        !has(p->results, n)) {
+      return "undefined";
+    }
     if (at(p, "(") && !has(p->results, n)) {
       Text platform = android_context_type(p, n);
       if (platform &&
@@ -1599,6 +1677,10 @@ static Text primary(Parser *p, Numeric *kind) {
                        !strcmp(platform, "$KNotificationBuilder") ||
                        !strcmp(platform, "$KNotificationActionBuilder"))) {
         return fmt(p, "new %s(%s)", platform, arguments(p));
+      }
+      if (platform && !strcmp(platform, "$KMediaPlayer")) {
+        return collection_result(p, &p->media_players,
+                                 fmt(p, "new $KMediaPlayer(%s)", arguments(p)));
       }
       if (platform && !strcmp(platform, "$KAudioRecord")) {
         return fmt(p, "new $KAudioRecord(%s)", arguments(p));
@@ -1884,6 +1966,15 @@ static Text primary(Parser *p, Numeric *kind) {
         *p = look;
         p->calendar = 1;
         return fmt(p, "$calendar('LocalDate','%s',%s)", method, arguments(p));
+      }
+    }
+    if (!owner && !strcmp(n, "android")) {
+      Parser path = *p;
+      if (take(&path, ".") && take(&path, "net") && take(&path, ".") &&
+          take(&path, "Uri") && take(&path, ".") && take(&path, "parse")) {
+        *p = path;
+        p->android_uri = 1;
+        return "$AndroidUri.parse";
       }
     }
     if (owner && !strcmp(owner, "android.net.Uri")) {
@@ -2239,7 +2330,9 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (((!strcmp(n, "List") || !strcmp(n, "MutableList")) &&
        (at(p, "(") || at(p, "<"))) ||
-      ((!strcmp(n, "DoubleArray") || !strcmp(n, "ShortArray")) && at(p, "("))) {
+      ((!strcmp(n, "ByteArray") || !strcmp(n, "DoubleArray") ||
+        !strcmp(n, "ShortArray")) &&
+       at(p, "("))) {
     return indexed_collection(p, n);
   }
   if (!strcmp(n, "Short") && take(p, ".")) {
@@ -2341,8 +2434,9 @@ static Text primary(Parser *p, Numeric *kind) {
   if (set || !strcmp(n, "sequenceOf") || !strcmp(n, "listOf") ||
       !strcmp(n, "mutableListOf") || !strcmp(n, "emptyList") ||
       !strcmp(n, "emptyArray") || !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") ||
-      !strcmp(n, "intArrayOf") || !strcmp(n, "byteArrayOf") ||
-      !strcmp(n, "doubleArrayOf") || !strcmp(n, "booleanArrayOf")) {
+      !strcmp(n, "intArrayOf") || !strcmp(n, "longArrayOf") ||
+      !strcmp(n, "byteArrayOf") || !strcmp(n, "doubleArrayOf") ||
+      !strcmp(n, "booleanArrayOf")) {
     Text element = NULL;
     if (take(p, "<")) {
       element = type(p);
@@ -2465,7 +2559,8 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   /* Android overloads putExtra by the declared primitive type. Preserve
    * Long even for values that also fit in a signed 32-bit integer. */
-  if ((!strcmp(n, "putExtra") || !strcmp(n, "setPackage") || !strcmp(n, "setAction")) &&
+  if ((!strcmp(n, "putExtra") || !strcmp(n, "setPackage") || !strcmp(n, "setAction") ||
+       !strcmp(n, "setData")) &&
       at(p, "(") && !has(p->extensions, n)) {
     Text owner = receiver_type(p, x);
     Text platform = owner ? android_context_type(p, owner) : NULL;
@@ -2531,6 +2626,35 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     Text owner = !strcmp(x, "this") ? p->class_label
                  : target           ? target->declared_type
                                     : NULL;
+    /* The receiver of a lambda or an inferred DAO result may only be
+     * known at runtime. Let its data class supply the constructor order. */
+    if (!owner && p->data_fields && at(p, "(")) {
+      Parser preview = *p;
+      next(&preview);
+      if (letter(*preview.token)) {
+        next(&preview);
+        if (at(&preview, "=")) {
+          next(p);
+          Text values = "";
+          Name *keys = NULL;
+          while (!take(p, ")")) {
+            Text key = name(p);
+            need(p, "=");
+            if (has(keys, key)) {
+              source_error(p->src, p->start, "duplicate copy parameter %s", key);
+            }
+            bind_name(p, &keys, key);
+            Text value = expr(p, 0);
+            values = fmt(p, "%s%s%s:%s", values, *values ? "," : "", key, value);
+            if (!take(p, ",")) {
+              need(p, ")");
+              break;
+            }
+          }
+          return fmt(p, "%s.$copyNamed({%s})", x, values);
+        }
+      }
+    }
     Text call = data_call(p, owner, x, dot);
     if (call) {
       return call;
@@ -2709,6 +2833,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return shuffled ? collection_result(p, &p->list_expressions, result) : result;
   }
   if (!strcmp(n, "orEmpty") && !has(p->extensions, n) && at(p, "(")) {
+    if (set_receiver(p, x)) {
+      need(p, "(");
+      need(p, ")");
+      return collection_result(p, &p->set_expressions,
+                               fmt(p, "(%s ?? %s)", x, set_result(p, "[]")));
+    }
     if (collection_expression(p->list_expressions, x)) {
       need(p, "(");
       need(p, ")");
@@ -2918,6 +3048,22 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (at(p, "{") && (!strcmp(n, "mapIndexed") || !strcmp(n, "sortedBy"))) {
     return collection_lambda(p, x, n);
   }
+  if (p->media_used && !has(p->extensions, n) && !strcmp(n, "apply") && at(p, "{") &&
+      collection_expression(p->media_players, x)) {
+    Text work = named_lambda(p, MEDIA_LAMBDA, n);
+    return fmt(p, "(($player:$KMediaPlayer)=>{(%s)($player);return $player;})(%s)",
+               work, x);
+  }
+  if (p->power_used && !has(p->extensions, n)) {
+    if (!strcmp(n, "newWakeLock") && at(p, "(")) {
+      Text call = fmt(p, "%s%s%s(%s)", x, dot, n, arguments(p));
+      return collection_result(p, &p->wake_locks, call);
+    }
+    if (!strcmp(n, "apply") && at(p, "{") && collection_expression(p->wake_locks, x)) {
+      Text work = named_lambda(p, WAKE_LOCK_LAMBDA, n);
+      return fmt(p, "(($lock:$KWakeLock)=>{(%s)($lock);return $lock;})(%s)", work, x);
+    }
+  }
   if (p->notification_used && !has(p->extensions, n) &&
       (collection_expression(p->notification_builders, x) ||
        (local && local->declared_type &&
@@ -2934,6 +3080,18 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       Text result = fmt(p, "%s%s%s(%s)", x, dot, n, arguments(p));
       return collection_result(p, &p->notification_builders, result);
     }
+  }
+  if (!strcmp(n, "also") && at(p, "{") && !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        find_name(p->properties, fmt(p, "%s.also", local->declared_type)))) {
+    Text work = named_lambda(p, p->in_suspend ? SUSPEND_LAMBDA : 0, n);
+    *kind = receiver;
+    return p->in_suspend
+               ? fmt(p,
+                     "(yield* (function*($v:any,$fn:any):Generator<any,any,any>{yield* "
+                     "$fn($v);return $v;})(%s,%s))",
+                     x, work)
+               : fmt(p, "(($v:any,$fn:any)=>{$fn($v);return $v;})(%s,%s)", x, work);
   }
   if (!strcmp(n, "let") && !has(p->extensions, n) && (at(p, "(") || at(p, "{")) &&
       !(local && local->declared_type &&
@@ -2981,7 +3139,18 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return collection_result(
         p, set_receiver(p, out) ? &p->set_expressions : &p->list_expressions, result);
   }
-  Text a = named_arguments(p, n);
+  Text method_key = fmt(p, "%s.%s", x, n);
+  if (!lookup(p->method_params, method_key) && local && local->declared_type) {
+    method_key = fmt(p, "%s.%s", local->declared_type, n);
+  }
+  Text a = named_arguments(p, lookup(p->method_params, method_key) ? method_key : n);
+  if (p->android_context && !has(p->extensions, n) &&
+      (!strcmp(n, "getString") || !strcmp(n, "getStringExtra") ||
+       !strcmp(n, "getStringSet"))) {
+    return collection_result(
+        p, !strcmp(n, "getStringSet") ? &p->set_expressions : &p->string_expressions,
+        fmt(p, "%s%s%s(%s)", x, dot, n, a));
+  }
   if ((!strcmp(n, "filter") || !strcmp(n, "every")) &&
       (!strcmp(a, "$isDigit") || !strcmp(a, "$isLetterOrDigit")) &&
       !(local && local->declared_type &&
@@ -3144,6 +3313,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "toString")) {
     return fmt(p, "String(%s)", x);
+  }
+  if (!strcmp(n, "toByte") && !*a && !has(p->extensions, n)) {
+    *kind = INTEGER;
+    return fmt(p, "((%s<<24)>>24)", x);
   }
   if (!strcmp(n, "toShort") && !*a) {
     *kind = INTEGER;
@@ -4343,9 +4516,28 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->uuid_used) {
     body = fmt(p, "%s%s", uuid_support, body);
+    if (p->uuid_used & 2) {
+      body = fmt(
+          p,
+          "import {randomId as $kRandomId} from 'ziran';function $kRandomUUID(){const "
+          "h=$kRandomId();const "
+          "variant='89ab'.charAt('0123456789abcdef'.indexOf(h.charAt(16))&3);return "
+          "h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-'+variant+h.slice(17,"
+          "20)+'-'+h.slice(20);}\n%s",
+          body);
+    }
   }
   if (p->utf8_used) {
     body = fmt(p, "%s%s", utf8_support, body);
+  }
+  if (p->sensors_used) {
+    body = fmt(p, "%s%s", android_sensor_support, body);
+  }
+  if (p->media_used) {
+    body = fmt(p, "%s%s", android_player_support, body);
+  }
+  if (p->power_used) {
+    body = fmt(p, "%s%s", android_power_support, body);
   }
   if (p->notification_used) {
     body = fmt(p, "%s%s", android_notification_support, body);
@@ -4368,9 +4560,16 @@ static Node *kotlin_tree(Parser *p, Text body) {
         fmt(p, "%s%s", p->gatt_used ? android_gatt_members : "",
             (p->pcm_used || p->gatt_used || p->alarm_used)
                 ? fmt(p,
-                      "getSystemService(type:any):any{%s%s%s%sthrow "
+                      "getSystemService(type:any):any{%s%s%s%s%s%sthrow "
                       "{$exception:'UnsupportedOperationException',message:type."
                       "name};}",
+                      p->sensors_used ? "if(type.name==='android.hardware."
+                                        "SensorManager')return $kSensors;"
+                                      : "",
+                      p->power_used ? "if(type.name==='android.os.PowerManager')return "
+                                      "$kPower;if(type.name==='android.os.Vibrator')"
+                                      "return $kVibrator;"
+                                    : "",
                       p->notification_used
                           ? "if(type.name==='android.app.NotificationManager')return "
                             "$kNotifications;"
@@ -4399,7 +4598,16 @@ static Node *kotlin_tree(Parser *p, Text body) {
     body = fmt(p, "%s%s", kotlin_byte_support, body);
   }
   if (p->intent_used) {
-    body = fmt(p, "%s%s", android_intent_support, body);
+    Text cases = "";
+    for (Binding *b = p->intent_data_classes; b; b = b->next) {
+      cases = fmt(p, "%s%s", cases, b->value);
+    }
+    body = fmt(p,
+               "function $kIntentData(name:string,v:any,decode:boolean=true):any{%s "
+               "throw {$exception:'IllegalArgumentException',message:'Invalid "
+               "serializable extra'};}\n%s%s",
+               cases, android_intent_support, body);
+    p->android_uri = 1;
   }
   if (p->datastore_used) {
     body = fmt(p, "%s%s", datastore_support, body);
@@ -4447,7 +4655,7 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->mutex_used) {
     body = fmt(p, "%s%s", mutex_support, body);
   }
-  if (p->jobs_used || p->pcm_used || p->gatt_used) {
+  if (p->jobs_used || p->pcm_used || p->gatt_used || p->sensors_used) {
     body = fmt(p, "import {schedule as $kSchedule} from 'ziran/process/schedule';\n%s",
                body);
   }
@@ -4610,6 +4818,7 @@ Node *kotlin_parse(Frontend *frontend, Source *source) {
                      .extensions = state.extensions,
                      .extension_getters = state.extension_getters,
                      .data_fields = state.data_fields,
+                     .method_params = state.method_params,
                      .properties = state.properties};
     body = kotlin_body(&state);
   }

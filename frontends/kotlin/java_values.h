@@ -6,7 +6,7 @@ static int kotlin_uuid(Parser *p, Text n, Text imported) {
   if (imported ? !strcmp(imported, "java.util.UUID")
                : (!strcmp(n, "java.util.UUID") ||
                   (!strcmp(n, "UUID") && has(p->wildcards, "java.util.")))) {
-    p->uuid_used = 1;
+    p->uuid_used |= 1;
     return 1;
   }
   return 0;

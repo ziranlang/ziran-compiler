@@ -26,6 +26,11 @@ static int notification_setter(Text name) {
 /* Retain builder state until dispatch, keeping PendingIntent tokens in the Android
  * host. */
 static const char android_notification_support[] =
+    "class $KToast {\n"
+    "static makeText(ctx:$KContext,text:string,duration:number){\n"
+    "return {show:()=>{$kAlarmRequest({op:'toast',text,duration});}};\n"
+    "}\n"
+    "}\n"
     "class $KNotification {\n"
     "  data:any;\n"
     "  constructor(data:any){this.data=data;}\n"

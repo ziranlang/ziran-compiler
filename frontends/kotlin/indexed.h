@@ -1,7 +1,8 @@
 /* Kotlin evaluates the size and initializer once, then calls the initializer
  * in index order. Only primitive arrays have a zero-initializing overload. */
 static Text indexed_collection(Parser *p, Text name) {
-  int primitive = !strcmp(name, "DoubleArray") || !strcmp(name, "ShortArray");
+  int primitive = !strcmp(name, "ByteArray") || !strcmp(name, "DoubleArray") ||
+                  !strcmp(name, "ShortArray");
   Text generic = "";
   if (!primitive && take(p, "<")) {
     generic = fmt(p, "<%s>", type(p));

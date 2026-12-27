@@ -121,6 +121,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.locals = p.locals;
     shared.properties = p.properties;
     shared.data_fields = p.data_fields;
+    shared.method_params = p.method_params;
     shared.enum_entries = p.enum_entries;
     shared.results = p.results;
     shared.suspending = p.suspending;
@@ -171,8 +172,12 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.broadcast_used |= p.broadcast_used;
     shared.alarm_used |= p.alarm_used;
     shared.notification_used |= p.notification_used;
+    shared.power_used |= p.power_used;
+    shared.media_used |= p.media_used;
+    shared.sensors_used |= p.sensors_used;
     shared.android_receivers = p.android_receivers;
     shared.android_services = p.android_services;
+    shared.intent_data_classes = p.intent_data_classes;
     shared.android_application = p.android_application;
     shared.android_application_name = p.android_application_name;
     shared.android_context |= p.android_context;
