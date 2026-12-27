@@ -888,7 +888,8 @@ static const char sequence_support[] =
     "*[Symbol.iterator]():Generator<any,any,any>{const iter=this.iterator();"
     "while(iter.hasNext())yield iter.next();}\n"
     "toList():T[]{const iter=this.iterator();const "
-    "result:T[]=[];while(iter.hasNext())result.push(iter.next());return result;}\n"
+    "result:T[]=[];while(iter.hasNext())result.push(iter.next());return "
+    "$kList(result);}\n"
     "mapNotNull(op:any):any{return this.mapIndexedNotNull((i:number,x:any)=>op(x));}\n"
     "mapIndexedNotNull(op:any):any{const input=this;return new "
     "$Sequence<any>(()=>$transform(input.iterator(),op,false));}\n"
@@ -2073,7 +2074,8 @@ static Text primary(Parser *p, Numeric *kind) {
                       : fmt(p, "[%s]", items);
     if (!strcmp(n, "listOf") || !strcmp(n, "mutableListOf") ||
         !strcmp(n, "emptyList") || !strcmp(n, "arrayListOf")) {
-      collection_result(p, &p->list_expressions, result);
+      p->equality_used = 1;
+      result = collection_result(p, &p->list_expressions, fmt(p, "$kList(%s)", result));
     }
     return result;
   }
@@ -2983,7 +2985,8 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       continue;
     }
     if (!strcmp(op, "+") && collection_expression(p->list_expressions, x)) {
-      x = collection_result(p, &p->list_expressions, fmt(p, "%s.concat(%s)", x, y));
+      x = collection_result(p, &p->list_expressions,
+                            fmt(p, "$kList(%s.concat(%s))", x, y));
       kind = NON_NUMERIC;
       continue;
     }
@@ -3966,7 +3969,8 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->state_flow_used) {
     body = fmt(p, "%s%s", state_flow_support, body);
   }
-  if (p->equality_used || p->pair || p->map_used || p->state_flow_used) {
+  if (p->sequence_used || p->equality_used || p->pair || p->map_used ||
+      p->state_flow_used) {
     body = fmt(p, "%s%s", equality_support, body);
   }
   if (p->pair) {

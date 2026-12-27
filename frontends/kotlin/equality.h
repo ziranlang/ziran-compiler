@@ -2,10 +2,14 @@
  * unordered even though its iteration order is observable. Plain arrays
  * retain reference equality. Never dispatch === through this helper. */
 static const char equality_support[] =
+    "function $kList(xs:any):any{xs.$kotlinList=true;return xs;}\n"
     "function $kEquals(a:any,b:any):boolean{"
     "if(a===b)return true;"
     "if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return false;"
     "if(Array.isArray(a)){"
+    "if(a.$kotlinList===true){"
+    "if(!Array.isArray(b)||b.$kotlinList!==true||a.length!==b.length)return false;"
+    "for(let i=0;i<a.length;i++)if(!$kEquals(a[i],b[i]))return false;return true;}"
     "if(a.$kotlinSet!==true||!Array.isArray(b)||b.$kotlinSet!==true||"
     "a.length!==b.length)return false;"
     "for(const x of a)if(!$kContains(b,x))return false;return true;}"
