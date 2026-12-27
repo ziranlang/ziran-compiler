@@ -6,6 +6,8 @@
 static const char text_method_source[] =
     "// The methods of str that need Unicode data. ASCII texts take the shorter way.\n"
     "function $textMethod(x, name, ...args) {\n"
+    "  if ($inheritedStringMethod(x, name))\n"
+    "    return $typeMethod('str', name, $textMethod)(...args);\n"
     "  if (x?.$value !== undefined && x[name] === undefined) x = x.$value;\n"
     "  if ($when('extended', $extended) !== undefined) args = "
     "args.map($when('extended', $plain));\n"
@@ -347,12 +349,13 @@ static const char type_method_source[] =
     "    if (!args.length)\n"
     "      throw $TypeError('unbound method ' + type + '.' + name + '() needs an "
     "argument');\n"
-    "    const kind = $builtinKind(args[0]);\n"
+    "    const receiver = args[0]?.$value === undefined ? args[0] : args[0].$value;\n"
+    "    const kind = $builtinKind(receiver);\n"
     "    if (kind !== type)\n"
     "      throw $TypeError(\"descriptor '\" + name + \"' for '\" + type + \"' objects "
     "doesn't apply to a '\" +\n"
     "        $typeName(args[0]) + \"' object\");\n"
-    "    return invoke(args[0], name, ...args.slice(1));\n"
+    "    return invoke(receiver, name, ...args.slice(1));\n"
     "  };\n"
     "  method.__name__ = name;\n"
     "  method.$function = true;\n"
@@ -362,6 +365,7 @@ static const char type_method_source[] =
 static const char number_method_source[] =
     "// Numeric constructors are first-class values, including imported aliases.\n"
     "function $numberTypeMethod(x, name) {\n"
+    "  if (x.prototype?.$extends && x[name] === undefined) x = x.prototype.$extends;\n"
     "  const kind = x === $weak($int) || x === $weak($bool) ? 'int' :\n"
     "    x === $weak($float) ? 'float' : undefined;\n"
     "  if (!kind || !(kind === 'int' ? '" PY_INT_METHODS "' : '" PY_FLOAT_METHODS
@@ -408,6 +412,8 @@ static const char number_method_source[] =
 
 static const char number_attribute_source[] =
     "function $numberAttribute(x, name) {\n"
+    "  if (typeof x === 'function' && x.prototype?.$extends && x[name] === undefined) "
+    "x = x.prototype.$extends;\n"
     "  if (typeof x === 'function') {\n"
     "    const type = x === $weak($int) || x === $weak($bool) ? 'int' :\n"
     "      x === $weak($float) ? 'float' : x === $weak($complex) ? 'complex' : "
@@ -549,6 +555,12 @@ static const char float_from_hex_source[] =
  * their first argument. Reuse the constructors linked for the type spelling. */
 static const char factory_method_source[] =
     "function $numberFactory(x, name) {\n"
+    "  const base = x.prototype?.$extends;\n"
+    "  if (base && x[name] === undefined) {\n"
+    "    if (name === 'maketrans' && base === $weak($strClass)) return $makeTrans;\n"
+    "    if (name === 'from_bytes' && base === $weak($intClass)) return (...args) => "
+    "x($fromBytes(...args));\n"
+    "  }\n"
     "  if (name === 'from_bytes' && x === $weak($int)) return $fromBytes;\n"
     "  if (name === 'from_bytes' && x === $weak($bool)) return $boolFromBytes;\n"
     "  if (name === 'fromhex' && x === $weak($float)) return $floatFromHex;\n"
@@ -558,6 +570,8 @@ static const char factory_method_source[] =
     "    const factory = $numberFactory(x, name);\n"
     "    if (factory) return factory(...args);\n"
     "  }\n"
+    "  if (name === 'maketrans' && x?.$value !== undefined && x[name] === undefined) x "
+    "= x.$value;\n"
     "  const kind = $builtinKind(x);\n"
     "  if (name === 'maketrans') {\n"
     "    if (kind === 'str') return $makeTrans(...args);\n"

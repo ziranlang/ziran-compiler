@@ -1006,6 +1006,8 @@ static const struct {
      "}\n"},
     {"$formatMethod",
      "function $formatMethod(x, name, ...args) {\n"
+     "  if ($inheritedStringMethod(x, name))\n"
+     "    return $typeMethod('str', name, $formatMethod)(...args);\n"
      "  if (x?.$value !== undefined && x[name] === undefined) x = x.$value;\n"
      "  if (typeof x !== 'string') return $method(x, name, ...args);\n"
      "  const last = args[args.length - 1];\n"
@@ -1857,6 +1859,8 @@ static const struct {
      "}\n"},
     {"$codecMethod",
      "function $codecMethod(x, name, ...args) {\n"
+     "  if ($inheritedStringMethod(x, name))\n"
+     "    return $typeMethod('str', name, $codecMethod)(...args);\n"
      "  if (x?.$value !== undefined && x[name] === undefined) x = x.$value;\n"
      "  if ((name === 'encode' && typeof x === 'string') ||\n"
      "      (name === 'decode' && (x instanceof Uint8Array || x?.$type === "
@@ -1909,6 +1913,12 @@ static const struct {
      "    for (const byte of chunks[i]) out[p++] = byte;\n"
      "  }\n"
      "  return out;\n"
+     "}\n"},
+    {"$inheritedStringMethod",
+     "function $inheritedStringMethod(x, name) {\n"
+     "  return typeof x === 'function' && x.prototype?.$extends && "
+     "x.prototype.$extends === $weak($strClass) && x[name] === undefined && "
+     "$builtinMethod('', name);\n"
      "}\n"},
     {"$readAttribute",
      "// Save the receiver exactly once. Plain fields, user methods and module\n"
@@ -2048,6 +2058,8 @@ static const struct {
                     "}\n"},
     {"$method",
      "function $method(x,name,...args) {\n"
+     "  if ($inheritedStringMethod(x, name))\n"
+     "    return $typeMethod('str', name, $method)(...args);\n"
      "  if(x===$class($dict) && name!=='fromkeys') {\n"
      "    if(!(args[0] instanceof Map)) throw $TypeError('descriptor requires a dict "
      "object');\n"
@@ -2070,7 +2082,13 @@ static const struct {
      "        !x.$view && x[name] === undefined) return $bytesMethod(x, name, args);\n"
      "    const layered = $when('extended', $layered);\n"
      "    if (layered !== undefined && x.$value !== undefined && x[name] === "
-     "undefined) return $method(x.$value, name, ...args);\n"
+     "undefined) {\n"
+     "      const result = $method(x.$value, name, ...args);\n"
+     "      if (typeof x.$value === 'string' && (name === 'partition' || name === "
+     "'rpartition') && result[1] === '')\n"
+     "        result[name === 'partition' ? 0 : 2] = x;\n"
+     "      return result;\n"
+     "    }\n"
      "    const fn = (layered === undefined ? x[name] : layered(x, name)) ?? "
      "$missingMethod(x, name), result = $callWith(fn, x, args);\n"
      "    return fn.$zx_json === true ? $when('Map', $zxFromJson)(result) : result;\n"

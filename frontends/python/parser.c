@@ -679,9 +679,11 @@ static const char *const *library_exports(const char *module) {
       "e",    "exp",   "inf",  "infj",  "isclose", "isfinite", "isinf", "isnan",
       "log",  "log10", "nan",  "nanj",  "phase",   "pi",       "polar", "rect",
       "sin",  "sinh",  "sqrt", "tan",   "tanh",    "tau",      NULL};
-  static const char *const enum_names[] = {"Enum",     "IntEnum",   "EnumType",
-                                           "EnumMeta", "auto",      "unique",
-                                           "member",   "nonmember", NULL};
+  static const char *const enum_names[] = {
+      "Enum",     "IntEnum",      "StrEnum",    "Flag",        "IntFlag", "ReprEnum",
+      "EnumType", "EnumMeta",     "auto",       "unique",      "member",  "nonmember",
+      "property", "FlagBoundary", "EnumCheck",  "STRICT",      "CONFORM", "EJECT",
+      "KEEP",     "UNIQUE",       "CONTINUOUS", "NAMED_FLAGS", "verify",  NULL};
   static const char *const pprint_names[] = {"pprint",      "pformat",  "isreadable",
                                              "isrecursive", "saferepr", "PrettyPrinter",
                                              "pp",          NULL};
@@ -1848,12 +1850,18 @@ static void collect_globals(Python *p, Tree *n) {
   if (is(n, "alias")) {
     read = text(n, "name");
   }
-  p->names_enums |= !strcmp(read, "IntEnum")               ? 1
-                    : !strcmp(read, "StrEnum")             ? 2
-                    : !strcmp(read, "Flag")                ? 4
-                    : !strcmp(read, "IntFlag")             ? 5
-                    : is(n, "alias") && !strcmp(read, "*") ? 7
-                                                           : 0;
+  p->names_enums |=
+      !strcmp(read, "IntEnum") ? 1
+      : (!strcmp(read, "StrEnum") || !strcmp(read, "FlagBoundary") ||
+         !strcmp(read, "EnumCheck") || !strcmp(read, "STRICT") ||
+         !strcmp(read, "CONFORM") || !strcmp(read, "EJECT") || !strcmp(read, "KEEP") ||
+         !strcmp(read, "UNIQUE") || !strcmp(read, "CONTINUOUS") ||
+         !strcmp(read, "NAMED_FLAGS") || !strcmp(read, "verify"))
+          ? 2
+      : !strcmp(read, "Flag")                ? 4
+      : !strcmp(read, "IntFlag")             ? 5
+      : is(n, "alias") && !strcmp(read, "*") ? 7
+                                             : 0;
   if (function(n) && !strcmp(text(n, "name"), "__getattribute__")) {
     p->names_getattribute = 1;
   }
