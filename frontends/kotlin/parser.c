@@ -2569,6 +2569,19 @@ static Text primary(Parser *p, Numeric *kind) {
   if (!binding && !lookup(p->source_types, n) && at(p, ".")) {
     Parser look = *p;
     next(&look);
+    Parser activity = look;
+    if ((drawing_symbol(p, n, "androidx.activity.compose.", "LocalActivity") ||
+         (!strcmp(n, "androidx") && take(&activity, "activity") &&
+          take(&activity, ".") && take(&activity, "compose") && take(&activity, ".") &&
+          take(&activity, "LocalActivity") && take(&activity, "."))) &&
+        take(&activity, "current")) {
+      if (!p->rendering && !p->collecting) {
+        source_error(p->src, position, "LocalActivity.current outside composition");
+      }
+      *p = activity;
+      p->compose_used = 1;
+      return "(($compositionContext($scope) as any).$localActivity??null)";
+    }
     if (drawing_symbol(p, n, "androidx.lifecycle.compose.", "LocalLifecycleOwner") &&
         take(&look, "current")) {
       if (!p->rendering && !p->collecting) {

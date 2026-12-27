@@ -21,6 +21,7 @@ static Text android_activity_support(Parser *p) {
       "intent!:$KIntent;isFinishing=false;$finish:any;$frame:any;$root:any=null;$saved:"
       "$"
       "KBundle|null=null;$dead=false;\n"
+      "get $localActivity(){return this;}\n"
       "get applicationContext():$KContext{return $kReceiverApp;}get "
       "application():$KApplication{return $kReceiverApp;}\n"
       "$backHandlers:any[]=[];"
