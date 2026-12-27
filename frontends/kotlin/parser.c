@@ -44,6 +44,7 @@ typedef struct {
   Name *fields, *locals;
   int ranges, sum, receiver, division;
   int coerce, substring, narrow, list_init;
+  int char_predicate, count_matching;
   Name *results;
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations;
@@ -68,6 +69,8 @@ static Text fmt(Parser *p, Text format, ...) {
   va_end(a);
   return s;
 }
+
+#include "characters.h"
 
 static void bind_name(Parser *p, Name **list, Text name) {
   Name *n = source_alloc(p->src->arena, sizeof *n);
@@ -570,6 +573,8 @@ static Text literal(Parser *p, Text t) {
     p->substring = q.substring;
     p->narrow = q.narrow;
     p->list_init = q.list_init;
+    p->char_predicate = q.char_predicate;
+    p->count_matching = q.count_matching;
     out = fmt(p, "%s${%s}", out, value);
     i += q.pos;
     start = i + 1;
@@ -741,6 +746,17 @@ static Text primary(Parser *p, Numeric *kind) {
     return literal(p, next(p));
   }
   Text n = name(p);
+  if (!strcmp(n, "Char") && at(p, ":")) {
+    Parser look = *p;
+    next(&look);
+    if (at(&look, ":")) {
+      next(p);
+      next(p);
+      need(p, "isLetterOrDigit");
+      p->char_predicate = 1;
+      return "$isLetterOrDigit";
+    }
+  }
   Name *binding = find_name(p->locals, n);
   if (!binding) {
     binding = find_name(p->fields, n);
@@ -858,6 +874,15 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "joinToString")) {
     n = "join";
   }
+  if (!strcmp(n, "count") && !has(p->extensions, n) && (at(p, "{") || at(p, "("))) {
+    Text predicate = at(p, "{") ? lambda(p) : arguments(p);
+    *kind = INTEGER;
+    if (!*predicate) {
+      return fmt(p, "%s.length", x);
+    }
+    p->count_matching = 1;
+    return fmt(p, "$countMatching(%s,%s)", x, predicate);
+  }
   if (!strcmp(n, "takeIf") && at(p, "{")) {
     *kind = receiver;
     return fmt(p, "(($item:any)=>(%s)($item)?$item:null)(%s)", lambda(p), x);
@@ -903,9 +928,6 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "last")) {
     return fmt(p, "%s.at(-1)", x);
-  }
-  if (!strcmp(n, "count")) {
-    return fmt(p, "%s.length", x);
   }
   if (!strcmp(n, "take")) {
     return fmt(p, "%s.slice(0,%s)", x, a);
@@ -1391,6 +1413,16 @@ Node *kotlin_parse(Source *source) {
       decl = klass(p, data);
     }
     body = fmt(p, "%s%s\n", body, decl);
+  }
+  if (p->count_matching) {
+    body = fmt(p,
+               "function $countMatching(xs:any,pred:(v:any)=>boolean):number{"
+               "let result=0;for(let i=0;i<xs.length;i++){if(pred(xs[i]))result++;}"
+               "return result;}\n%s",
+               body);
+  }
+  if (p->char_predicate) {
+    body = fmt(p, "%s%s", character_predicate(p), body);
   }
   Text text = fmt(
       p, "import { print as $println } from \"ziran\";\n%s%s%s%s%s%s%s%s",

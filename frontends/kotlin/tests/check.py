@@ -10,6 +10,7 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
     for name, expected in [
         ("Bounds.kt", "5 251 0 65534\n0.125\n4\n-1\n-7\n2147483647\nempty\n"
                       "NFC\ntag::key\nNFC\nmissing\nNFC::tag::key\nexpired\n"),
+        ("Characters.kt", "9\n4\n0\n2\n2 1\n"),
         ("Delegation.kt", "24\nvalue\nfalse\n"),
         ("Division.kt", "2h 5m\n0h 59m\n2\n-3 -3 3 0\n8\n-3\n3\n-2147483648\n2500000000\n"
                         "3.5 -3.5 3.5 3.5\nzero\n"),
