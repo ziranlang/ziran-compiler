@@ -755,7 +755,8 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (!strcmp(n, "listOf") || !strcmp(n, "mutableListOf") || !strcmp(n, "emptyList") ||
       !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") || !strcmp(n, "intArrayOf") ||
-      !strcmp(n, "doubleArrayOf") || !strcmp(n, "booleanArrayOf")) {
+      !strcmp(n, "byteArrayOf") || !strcmp(n, "doubleArrayOf") ||
+      !strcmp(n, "booleanArrayOf")) {
     if (take(p, "<")) {
       type(p);
       need(p, ">");
@@ -826,6 +827,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "joinToString")) {
     n = "join";
   }
+  if (!strcmp(n, "takeIf") && at(p, "{")) {
+    *kind = receiver;
+    return fmt(p, "(($item:any)=>(%s)($item)?$item:null)(%s)", lambda(p), x);
+  }
   if (at(p, "{")) {
     return fmt(p, "%s%s%s(%s)", x, dot, n, lambda(p));
   }
@@ -833,6 +838,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return fmt(p, "%s%s%s", x, dot, n);
   }
   Text a = arguments(p);
+  if (!strcmp(n, "singleOrNull") && !*a) {
+    return fmt(p, "(($items:any)=>$items.length===1?$items[0]:null)(%s)", x);
+  }
   if (has(p->extensions, n)) {
     return fmt(p, "%s(%s%s%s)", n, x, *a ? "," : "", a);
   }
@@ -949,7 +957,14 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     }
     if (at(p, ".") || at(p, "?.")) {
       Text dot = next(p);
-      x = member(p, x, dot, &kind);
+      /* Bind before lowering a safe call. A conversion or extension can
+       * replace the member access entirely, losing its null guard. */
+      if (!strcmp(dot, "?.")) {
+        Text call = member(p, "$receiver", ".", &kind);
+        x = fmt(p, "(($receiver:any)=>$receiver===null?null:%s)(%s)", call, x);
+      } else {
+        x = member(p, x, dot, &kind);
+      }
       continue;
     }
     if (at(p, "(")) {
