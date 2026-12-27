@@ -47,38 +47,9 @@ static inline void __c_signal_error(int number) {
 #define SIG_IGN __c_ignore
 #define SIG_ERR __c_signal_error
 #define SIG_DFL ((__c_handler)0)
-static __c_handler __c_handlers[65];
-
-static inline __c_handler signal(int number, __c_handler action) {
-  if (number < 1 || number > 64 || number == SIGKILL || number == SIGSTOP ||
-      action == SIG_ERR) {
-    return SIG_ERR;
-  }
-  __c_handler old = __c_handlers[number];
-  __c_handlers[number] = action;
-  return old;
-}
-
-static inline int raise(int number) {
-  if (number < 1 || number > 64) {
-    return -1;
-  }
-  __c_handler action = __c_handlers[number];
-  if (action == SIG_IGN) {
-    return 0;
-  }
-  if (!action) {
-    return -1;
-  }
-  __c_handlers[number] = SIG_DFL;
-  action(number);
-  return 0;
-}
+#include <__signal_mask.h>
 
 #if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
 #include <__signal_names.h>
-#endif
-#ifdef _GNU_SOURCE
-#include <__sigset.h>
 #endif
 #endif
