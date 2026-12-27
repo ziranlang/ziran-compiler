@@ -2851,16 +2851,19 @@ static Text primary(Parser *p, Numeric *kind) {
     implicit_owner = find_name(p->fields, "$androidService");
     implicit_receiver = "this";
   }
-  if (implicit_owner) {
+  Text implicit_type = implicit_owner ? implicit_owner->declared_type
+                       : !binding && p->activity_receiver ? "$KContext"
+                                                          : NULL;
+  if (implicit_type) {
     Text hidden = lookup(p->private_names, n);
     Text key = hidden ? hidden : n;
     int call = at(p, "(");
     Name *items = call ? p->extensions : p->extension_getters;
     for (Name *candidate = items; candidate; candidate = candidate->next) {
       if (strcmp(candidate->name, key) || !candidate->declared_type ||
-          (strcmp(candidate->declared_type, implicit_owner->declared_type) &&
+          (strcmp(candidate->declared_type, implicit_type) &&
            (strcmp(candidate->declared_type, "$KContext") ||
-            strcmp(implicit_owner->declared_type, "$KService")))) {
+            strcmp(implicit_type, "$KService")))) {
         continue;
       }
       if (!call) {
