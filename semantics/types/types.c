@@ -5802,8 +5802,6 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
   case ZX_BUILTIN_NATIVE_BINDING:
     return frontend_primitive(f, TYPE_ANY);
   case ZX_BUILTIN_BOOLEAN:
-  case ZX_BUILTIN_GLOBAL_NAN:
-  case ZX_BUILTIN_GLOBAL_FINITE:
   case ZX_BUILTIN_IS_FINITE:
   case ZX_BUILTIN_IS_INTEGER:
   case ZX_BUILTIN_IS_NAN:
@@ -6932,6 +6930,10 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       t = frontend_symbol_type(f, frontend_find(scope, "SymbolConstructor", 1));
     } else if (s->builtin == -2 && !strcmp(s->name, "JSON")) {
       t = s->type ? s->type : (s->type = json_namespace_type(f));
+    } else if (s->builtin == -2 &&
+               (!strcmp(s->name, "isNaN") || !strcmp(s->name, "isFinite"))) {
+      t = library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1,
+                           frontend_primitive(f, ZX_NUMBER), NULL, NULL);
     } else if (s->builtin == -2 && !strcmp(s->name, "parseJson")) {
       t = library_function(f, json_parse_result(f), 1, frontend_primitive(f, ZX_STRING),
                            NULL, NULL);

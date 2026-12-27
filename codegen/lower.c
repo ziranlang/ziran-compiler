@@ -4517,6 +4517,10 @@ static uint32_t expression_value(Function *f, Node *n) {
   case N_NAME: {
     Symbol *s = frontend_resolve(n->symbol);
     if (s && s->builtin == -2 &&
+        (!strcmp(s->name, "isFinite") || !strcmp(s->name, "isNaN"))) {
+      return library_export(f, f->module->javascript_predicates, s->name);
+    }
+    if (s && s->builtin == -2 &&
         (!strcmp(s->name, "Math") || !strcmp(s->name, "JSON") ||
          !strcmp(s->name, "console") || !strcmp(s->name, "parseJson"))) {
       int console = !strcmp(s->name, "console");

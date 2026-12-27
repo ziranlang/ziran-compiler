@@ -581,6 +581,7 @@ struct SourceModule {
   } *page_names;
 
   int needs_javascript_encoding; /* TextEncoder or TextDecoder */
+  int needs_javascript_predicates;
   int needs_javascript_escape;   /* escape or unescape */
   int needs_javascript_locale;   /* toLocaleString, localeCompare, normalize. */
   int needs_date_locale;         /* toLocaleString and the like with operands */
@@ -637,6 +638,7 @@ struct SourceModule {
   SourceModule *javascript_intl;
   SourceModule *javascript_clone;
   SourceModule *javascript_encoding;
+  SourceModule *javascript_predicates;
   SourceModule *javascript_escape;
   SourceModule *javascript_locale;
   SourceModule *javascript_date_locale;

@@ -2890,8 +2890,8 @@ imports:
     /* Kotlin class tests call Object.prototype.isPrototypeOf through
      * Function.prototype.call. Bound coroutine closures also use bind.
      * Lowering retains only the prototypes reached by the image. */
-    int prototypes = ecmascript_source(m) || ends(m->path, ".kt") ||
-                     ends(m->path, ".kts");
+    int prototypes =
+        ecmascript_source(m) || ends(m->path, ".kt") || ends(m->path, ".kts");
     if (m->needs_javascript_primitive && !ends(m->path, ".java")) {
       m->prototypes |=
           1u << PROTOTYPE_WRAPPER | 1u << PROTOTYPE_SYMBOL | 1u << PROTOTYPE_BIG;
@@ -2971,6 +2971,10 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_clone,
                                  "javascript/clone");
       f->clone_library = m->javascript_clone;
+    }
+    if (m->needs_javascript_predicates) {
+      require_javascript_library(f, m, builtins, &m->javascript_predicates,
+                                 "javascript/number-predicates");
     }
     if (m->needs_javascript_escape) {
       require_javascript_library(f, m, builtins, &m->javascript_escape,
@@ -3343,8 +3347,8 @@ static Scope *core(Frontend *f) {
                {"WeakRef", -2},
                {"FinalizationRegistry", -2},
                {"Boolean", ZX_BUILTIN_BOOLEAN},
-               {"isNaN", ZX_BUILTIN_GLOBAL_NAN},
-               {"isFinite", ZX_BUILTIN_GLOBAL_FINITE},
+               {"isNaN", -2},
+               {"isFinite", -2},
                {"encodeURI", ZX_BUILTIN_ENCODE_URI},
                {"encodeURIComponent", ZX_BUILTIN_ENCODE_COMPONENT},
                {"decodeURI", ZX_BUILTIN_DECODE_URI},

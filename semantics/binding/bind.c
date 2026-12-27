@@ -302,7 +302,10 @@ static void note_page_name(Frontend *f, SourceModule *m, const Symbol *s, int as
 static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
                               Node *outer) {
   Symbol *resolved = frontend_resolve(symbol);
-  if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
+  if (resolved && resolved->builtin == -2 &&
+      (!strcmp(resolved->name, "isFinite") || !strcmp(resolved->name, "isNaN"))) {
+    m->needs_javascript_predicates = 1;
+  } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
     double constant;
     if (parent && parent->kind == N_GET && !(m->tree->flags & F_WEB_SCRIPT) &&
         (frontend_math_constant(parent, &constant) ||

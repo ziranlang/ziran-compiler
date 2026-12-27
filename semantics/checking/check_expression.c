@@ -3897,8 +3897,6 @@ static Type *call(Check *c, Node *n, Type *context) {
     case ZX_BUILTIN_STRING_RAW:
       min = 1;
       break;
-    case ZX_BUILTIN_GLOBAL_FINITE:
-    case ZX_BUILTIN_GLOBAL_NAN:
     case ZX_BUILTIN_ENCODE_URI:
     case ZX_BUILTIN_ENCODE_COMPONENT:
     case ZX_BUILTIN_DECODE_URI:
@@ -4013,9 +4011,6 @@ static Type *call(Check *c, Node *n, Type *context) {
           id == ZX_BUILTIN_HYPOT || id == ZX_BUILTIN_FROM_CHAR_CODE ||
           id == ZX_BUILTIN_FROM_CODE_POINT || id == ZX_BUILTIN_LOCAL_TIME ||
           id == ZX_BUILTIN_WINDOW_BOUNDS) {
-        expected = primitive(c, ZX_NUMBER);
-      }
-      if (id == ZX_BUILTIN_GLOBAL_NAN || id == ZX_BUILTIN_GLOBAL_FINITE) {
         expected = primitive(c, ZX_NUMBER);
       }
       if (id == ZX_BUILTIN_ENCODE_URI || id == ZX_BUILTIN_DECODE_COMPONENT ||
