@@ -1926,7 +1926,8 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
        dependency == &m->javascript_regexp || dependency == &m->python_awaiting ||
        dependency == &m->javascript_object_statics);
   int explicit_json =
-      dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c"));
+      dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c") ||
+                                            ends(path, ".kt") || ends(path, ".kts"));
   int explicit_regexp =
       dependency == &m->javascript_regexp && (ends(path, ".c") || ends(path, ".java") ||
                                               ends(path, ".kt") || ends(path, ".kts"));
@@ -2566,8 +2567,8 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   m->tree = count ? kotlin_package_parse(f, &m->source, files, count)
             : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
             : ends(path, ".java")                       ? java_parse(f, &m->source)
-            : ends(path, ".kt")                         ? kotlin_parse(&m->source)
-            : ends(path, ".kts") ? kotlin_script_parse(&m->source)
+            : ends(path, ".kt")                         ? kotlin_parse(f, &m->source)
+            : ends(path, ".kts") ? kotlin_script_parse(f, &m->source)
             : ends(path, ".py")  ? python_parse(f, &m->source, !m->next)
                                  : source_parse(&m->source, m->script);
   compiler_profile_leave(&parsing);

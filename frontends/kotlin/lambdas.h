@@ -31,7 +31,16 @@ static Text value_statements(Parser *);
 
 static Text named_lambda(Parser *p, int render, Text label) {
   Text outer_label = p->lambda_label;
-  p->lambda_label = label;
+  Text dot = label ? strrchr(label, '.') : NULL;
+  p->lambda_label = dot ? dot + 1 : label;
+  Name *outer_targets = p->return_targets;
+  if (!p->lambda_label ||
+      (strcmp(p->lambda_label, "run") && strcmp(p->lambda_label, "let") &&
+       strcmp(p->lambda_label, "synchronized"))) {
+    p->return_targets = NULL;
+  }
+  bind_name(p, &p->return_targets, p->lambda_label ? p->lambda_label : "");
+  Name *target = p->return_targets;
   need(p, "{");
   Name *saved = p->locals;
   Text params = "", binds = "";
@@ -56,7 +65,8 @@ static Text named_lambda(Parser *p, int render, Text label) {
           index++;
           if (strcmp(part, "_")) {
             bind_name(p, &p->locals, part);
-            binds = fmt(p, "%sconst %s=%s.component%d();", binds, part, arg, index);
+            binds = fmt(p, "%sconst %s=Array.isArray(%s)?%s[%d]:%s.component%d();",
+                        binds, part, arg, arg, index - 1, arg, index);
           }
         } while (take(p, ","));
         need(p, ")");
@@ -73,8 +83,18 @@ static Text named_lambda(Parser *p, int render, Text label) {
     need(p, "->");
   }
   int rendering = p->rendering;
-  p->rendering = render;
+  /* Inline scope functions share the caller's composition. They take
+   * ordinary arguments and capture $scope lexically. */
+  int inline_scope = label && (!strcmp(label, "let") || !strcmp(label, "run"));
+  p->rendering = render ? render : inline_scope ? rendering : 0;
   Text body = value_statements(p);
+  if (target->access) {
+    body = fmt(p,
+               "const %s={};try{%s}catch($jump:any){if($jump.$returnTo===%s)return "
+               "$jump.value;throw $jump;}",
+               target->access, body, target->access);
+  }
+  p->return_targets = outer_targets;
   p->lambda_label = outer_label;
   p->rendering = rendering;
   p->layout_receiver = receiver;

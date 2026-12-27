@@ -65,6 +65,17 @@ static Text compose_call(Parser *p, Text n, size_t site, Name *callee) {
 
 static Text compose_builtin(Parser *p, Text n, size_t site) {
   Text imported = lookup(p->type_imports, n);
+  if (p->activity_receiver &&
+      (imported
+           ? !strcmp(imported, "androidx.activity.compose.setContent")
+           : (p->activity_star && !strcmp(n, "setContent") && !has(p->results, n)))) {
+    p->compose_used = 1;
+    if (take(p, "(")) {
+      need(p, ")");
+    }
+    Text content = named_lambda(p, 1, n);
+    return fmt(p, "this.setContent(%s)", content);
+  }
   if (imported ? !strcmp(imported, "androidx.compose.material3.Scaffold")
                : (p->material_star && !strcmp(n, "Scaffold") && !has(p->results, n))) {
     return scaffold_call(p, site);

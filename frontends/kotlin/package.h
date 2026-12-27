@@ -23,8 +23,12 @@ static void package_declaration(Parser *p, int hidden) {
       type(&receiver);
       need(&receiver, ">");
     }
-    if (take(&receiver, ".")) {
+    while (take(&receiver, ".")) {
       look = receiver;
+      if (!letter(*receiver.token)) {
+        break;
+      }
+      next(&receiver);
     }
   }
   Text n = look.token;
@@ -146,7 +150,11 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.literals = p.literals;
     shared.source_types = p.source_types;
     shared.serial = p.serial;
+    shared.room_open |= p.room_open;
+    shared.monitor_used |= p.monitor_used;
+    shared.calendar |= p.calendar;
     shared.uri |= p.uri;
+    shared.android_uri |= p.android_uri;
     shared.random_used |= p.random_used;
     shared.exception_types |= p.exception_types;
     shared.result |= p.result;
@@ -165,6 +173,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.group_by |= p.group_by;
   }
   shared.src = entry;
+  shared.compiler_root = f->compiler_root;
   Node *root = kotlin_tree(&shared, "");
   Node **tail = &root->items;
   while (*tail) {

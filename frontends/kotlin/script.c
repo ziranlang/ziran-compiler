@@ -3,7 +3,7 @@
 
 /* Kotlin scripts execute statements in source order without an explicit main.
  * Preserve header directives at file scope and never execute the shebang. */
-Node *kotlin_script_parse(Source *source) {
+Node *kotlin_script_parse(Frontend *frontend, Source *source) {
   const char *start = source->text;
   if (!strncmp(start, "#!", 2)) {
     start += strcspn(start, "\r\n");
@@ -30,5 +30,5 @@ Node *kotlin_script_parse(Source *source) {
   memcpy(text + length - (sizeof end - 1), end, sizeof end);
   Source *program = source_alloc(source->arena, sizeof *program);
   *program = (Source){source->path, text, length, source->arena};
-  return kotlin_parse(program);
+  return kotlin_parse(frontend, program);
 }

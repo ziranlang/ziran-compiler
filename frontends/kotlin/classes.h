@@ -29,11 +29,12 @@ static Text interface_decl(Parser *p) {
   return fmt(p, "interface %s{%s}", n, members);
 }
 
-static Text companion(Parser *p) {
+static Text companion(Parser *p, Text owner) {
   need(p, "object");
   need(p, "{");
   Text members = "";
   while (!take(p, "}")) {
+    annotations(p);
     if (take(p, "private") || take(p, "internal") || take(p, "public")) {
       continue;
     }
@@ -41,11 +42,32 @@ static Text companion(Parser *p) {
     if (take(p, "fun")) {
       members = fmt(p, "%s static %s", members, function(p, METHOD));
     } else {
-      need(p, "val");
+      int mutable = take(p, "var");
+      if (!mutable) {
+        need(p, "val");
+      }
+      p->volatile_member = 0;
       Text n = name(p);
-      Text t = take(p, ":") ? fmt(p, ":%s", type(p)) : "";
+      int explicit_type = take(p, ":");
+      Numeric declared = explicit_type ? numeric_type(p->token) : NON_NUMERIC, inferred;
+      Text t = explicit_type ? fmt(p, ":%s", type(p)) : "";
       need(p, "=");
-      members = fmt(p, "%s static readonly %s%s=%s;", members, n, t, expr(p, 0));
+      Text value = typed_expr(p, 0, &inferred);
+      bind_name(p, &p->fields, n);
+      p->fields->numeric = explicit_type ? declared : inferred;
+      Parser look = *p;
+      if (mutable && take(&look, "private") && take(&look, "set") && !at(&look, "(")) {
+        *p = look;
+        p->fields->access = fmt(p, "%s.$field_%s", owner, n);
+        members = fmt(
+            p,
+            "%s private static $field_%s%s=%s;static get %s()%s{return %s.$field_%s;}",
+            members, n, t, value, n, t, owner, n);
+      } else {
+        p->fields->access = fmt(p, "%s.%s", owner, n);
+        members = fmt(p, "%s static %s%s%s=%s;", members, mutable ? "" : "readonly ", n,
+                      t, value);
+      }
     }
     take(p, ";");
   }
@@ -53,6 +75,10 @@ static Text companion(Parser *p) {
 }
 
 static Text property(Parser *p, Text *init) {
+  /* A ZX isolate executes one callback at a time. Keep volatile state in
+   * the owning object and reload it on each access, including callbacks. */
+  int volatile_member = p->volatile_member;
+  p->volatile_member = 0;
   int mutable = take(p, "var");
   if (!mutable) {
     need(p, "val");
@@ -62,6 +88,25 @@ static Text property(Parser *p, Text *init) {
   Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
   Text t = annotated ? type(p) : "any";
   if (take(p, "by")) {
+    if (volatile_member) {
+      source_error(p->src, p->start, "volatile delegated property");
+    }
+    if (at(p, "lazy") && !has(p->locals, "lazy") && !has(p->fields, "lazy")) {
+      if (mutable) {
+        source_error(p->src, p->start, "lazy requires val");
+      }
+      next(p);
+      need(p, "{");
+      Text value = expr(p, 0);
+      need(p, "}");
+      bind_name(p, &p->fields, n);
+      p->fields->numeric = declared;
+      return fmt(p,
+                 "$ready_%s=false;$value_%s:any;get "
+                 "%s():%s{if(!this.$ready_%s){this.$value_%s=%s;this.$ready_%s=true;}"
+                 "return this.$value_%s;}",
+                 n, n, n, t, n, n, value, n, n);
+    }
     return delegated_member(p, init, n, t, declared, mutable);
   }
   if (!mutable && take(p, "get")) {
@@ -92,6 +137,17 @@ static Text property(Parser *p, Text *init) {
   Text value = typed_expr(p, 0, &inferred);
   bind_name(p, &p->fields, n);
   p->fields->numeric = annotated ? declared : inferred;
+  if (mutable && at(p, "private")) {
+    Parser look = *p;
+    next(&look);
+    if (take(&look, "set") && !at(&look, "(")) {
+      *p = look;
+      p->fields->access = fmt(p, "this.$field_%s", n);
+      *init = fmt(p, "%sthis.$field_%s=%s;", *init, n, value);
+      return fmt(p, "private $field_%s:%s;get %s():%s{return this.$field_%s;}", n, t, n,
+                 t, n);
+    }
+  }
   if (mutable && take(p, "set")) {
     need(p, "(");
     Text arg = name(p);
@@ -131,6 +187,19 @@ static Text enum_entries(Parser *p, Text owner) {
 }
 
 static Text klass(Parser *p, int data, int is_enum, int singleton) {
+  Binding *outer_names = p->private_names;
+  Text nested = "";
+  int entity = p->room_entity;
+  p->room_entity = 0;
+  int outer_activity = p->activity_receiver;
+  p->activity_receiver = 0;
+  Text outer_class_label = p->class_label;
+  p->class_label = p->token;
+  Text table = p->token, columns = "", primary = NULL, read_args = "",
+       column_names = "", markers = "", assignments = "", write_args = "";
+  if (entity) {
+    room_identifier(p, table);
+  }
   Text n = name(p), generic = parameters(p), fields = "", params = "", init = "",
        methods = "", base = "", super = "", interfaces = "";
   if (singleton) {
@@ -151,12 +220,47 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
   }
   if (take(p, "(")) {
     while (!take(p, ")")) {
+      int key = 0;
+      Text sql_default = "";
+      while (entity && take(p, "@")) {
+        Text annotation = name(p);
+        if (room_symbol(p, annotation, "PrimaryKey") && !key && !primary) {
+          key = 1;
+        } else if (room_symbol(p, annotation, "ColumnInfo") && !*sql_default) {
+          sql_default = room_default(p);
+        } else {
+          source_error(p->src, p->start, "unsupported or duplicate Room annotation %s",
+                       annotation);
+        }
+      }
       take(p, "private");
       int property = take(p, "val") || take(p, "var");
       Text field = name(p);
       need(p, ":");
       Numeric kind = numeric_type(p->token);
+      Text affinity = entity ? room_affinity(p, p->token) : NULL;
       Text t = type(p);
+      if (entity) {
+        room_identifier(p, field);
+        if (!property || (key && strstr(t, "|null"))) {
+          source_error(p->src, p->start, "invalid Room column %s", field);
+        }
+        if (key) {
+          primary = field;
+        }
+        Text comma = *column_names ? "," : "";
+        column_names = fmt(p, "%s%s`%s`", column_names, comma, field);
+        markers = fmt(p, "%s%s?", markers, comma);
+        if (!key) {
+          assignments = fmt(p, "%s%s`%s`=excluded.`%s`", assignments,
+                            *assignments ? "," : "", field, field);
+        }
+        read_args = fmt(p, "%s%s%s$row.%s", read_args, comma,
+                        !strcmp(t, "boolean") ? "!!" : "", field);
+        write_args = fmt(p, "%s%s$row.%s", write_args, comma, field);
+        columns = fmt(p, "%s%s`%s` %s%s%s", columns, *columns ? ", " : "", field,
+                      affinity, strstr(t, "|null") ? "" : " NOT NULL", sql_default);
+      }
       Text def = take(p, "=") ? fmt(p, "=%s", expr(p, 0)) : "";
       params = fmt(p, "%s%s%s:%s%s", params, *params ? "," : "", field, t, def);
       if (property) {
@@ -177,10 +281,33 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       }
     }
   }
+  if (entity) {
+    if (!primary) {
+      source_error(p->src, p->start, "Room entity %s requires a primary key", table);
+    }
+    methods = fmt(p,
+                  "%s static readonly $roomCreate=\"CREATE TABLE IF NOT EXISTS `%s` "
+                  "(%s, PRIMARY KEY(`%s`))\";",
+                  methods, table, columns, primary);
+  }
+  if (entity) {
+    methods = fmt(p,
+                  "%s static $roomRead($row:any){return new %s(%s);}"
+                  "static $roomSave($db:any,$row:%s){$db.run(\"INSERT INTO `%s` (%s) "
+                  "VALUES (%s) ON CONFLICT(`%s`) DO %s\",[%s]);}"
+                  "static $roomRemove($db:any,$row:%s){$db.run(\"DELETE FROM `%s` "
+                  "WHERE `%s`=?\",[$row.%s]);}",
+                  methods, n, read_args, n, table, column_names, markers, primary,
+                  *assignments ? fmt(p, "UPDATE SET %s", assignments) : "NOTHING",
+                  write_args, n, table, primary, primary);
+  }
   if (take(p, ":")) {
     do {
       annotations(p);
       Text parent = type(p);
+      while (take(p, ".")) {
+        parent = fmt(p, "%s.%s", parent, name(p));
+      }
       Name *saved = p->fields;
       p->fields = NULL;
       if (at(p, "(")) {
@@ -193,6 +320,11 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           super = fmt(p, "this.$exception='%s';this.message=%s;", n,
                       *message ? message : "null");
         } else {
+          Text imported = lookup(p->type_imports, parent);
+          if ((imported && !strcmp(imported, "androidx.activity.ComponentActivity")) ||
+              !strcmp(parent, "androidx.activity.ComponentActivity")) {
+            p->activity_receiver = 1;
+          }
           base = fmt(p, " extends %s", parent);
           super = fmt(p, "super(%s);", arguments(p));
         }
@@ -226,6 +358,12 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         level--;
         continue;
       }
+      if (singleton && level == 1 && take(&members, "class") &&
+          letter(*members.token)) {
+        Text type_name = members.token;
+        associate(p, &p->private_names, type_name, fmt(p, "%s$%s", n, type_name));
+        continue;
+      }
       if (level == 1 && take(&members, "suspend")) {
         member_suspend = at(&members, "fun");
         continue;
@@ -253,7 +391,26 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       if (singleton && take(p, "const") && !at(p, "val")) {
         source_error(p->src, p->start, "const requires val");
       }
-      if (take(p, "init")) {
+      if (singleton && take(p, "class")) {
+        Name *owner_fields = p->fields;
+        size_t position = p->private_position;
+        p->private_position = p->start;
+        p->fields = NULL;
+        for (Name *f = owner_fields; f; f = f->next) {
+          if (has(p->fields, f->name)) {
+            continue;
+          }
+          bind_name(p, &p->fields, f->name);
+          p->fields->numeric = f->numeric;
+          p->fields->access = fmt(p, "%s().%s", n, f->name);
+        }
+        enter(p);
+        Text child = klass(p, 0, 0, 0);
+        p->depth--;
+        nested = fmt(p, "%s%s\n", nested, child);
+        p->private_position = position;
+        p->fields = owner_fields;
+      } else if (take(p, "init")) {
         p->init_depth = p->depth + 1;
         init = fmt(p, "%s%s", init, block(p));
         p->init_depth = 0;
@@ -266,7 +423,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         associate(p, &p->constructors, n, args);
         methods = fmt(p, "%s static $create(){return new %s(%s);}", methods, n, args);
       } else if (take(p, "companion")) {
-        methods = fmt(p, "%s%s", methods, companion(p));
+        methods = fmt(p, "%s%s", methods, companion(p, n));
       } else if (at(p, "val") || at(p, "var")) {
         fields = fmt(p, "%s%s", fields, property(p, &init));
       } else {
@@ -290,13 +447,16 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
   }
   p->fields = NULL;
   p->enum_owner = NULL;
+  p->private_names = outer_names;
+  p->class_label = outer_class_label;
+  p->activity_receiver = outer_activity;
   if (singleton) {
     return fmt(p,
-               "class $object_%s%s%s{%s constructor(){%s%s}%s}"
+               "%sclass $object_%s%s%s{%s constructor(){%s%s}%s}"
                "let $instance_%s:$object_%s;function %s():$object_%s{"
                "if(!$instance_%s)$instance_%s=new $object_%s();return $instance_%s;}",
-               n, base, interfaces, fields, super, init, methods, n, n, n, n, n, n, n,
-               n);
+               nested, n, base, interfaces, fields, super, init, methods, n, n, n, n, n,
+               n, n, n);
   }
   return fmt(p, "class %s%s%s%s{%s constructor(%s){%s%s}%s}", n, generic, base,
              interfaces, fields, params, super, init, methods);

@@ -1,4 +1,5 @@
 #include "../java/parser.h"
+#include "health_records.h"
 
 /* Resolve after all declarations are known, including later package files. */
 struct ClassLiteral {
@@ -6,6 +7,7 @@ struct ClassLiteral {
   size_t position;
   Text type, key;
   struct ClassLiteral *next;
+  Name *wildcards;
 };
 
 static Text class_literal(Parser *p, Text first, size_t position) {
@@ -23,14 +25,18 @@ static Text class_literal(Parser *p, Text first, size_t position) {
   if (!take(&look, ":") || !take(&look, ":") || !take(&look, "class")) {
     return NULL;
   }
-  need(&look, ".");
-  need(&look, "java");
+  Parser java = look;
+  int is_java = take(&java, ".") && take(&java, "java");
+  if (is_java) {
+    look = java;
+  }
   *p = look;
   struct ClassLiteral *item = source_alloc(p->src->arena, sizeof *item);
-  *item = (struct ClassLiteral){p->src, position, type, fmt(p, "$class%u", ++p->serial),
-                                p->literals};
+  *item = (struct ClassLiteral){p->src,      position,
+                                type,        fmt(p, "$class%u", ++p->serial),
+                                p->literals, p->wildcards};
   p->literals = item;
-  return item->key;
+  return is_java ? item->key : fmt(p, "%s.kotlin", item->key);
 }
 
 static Text class_binary_name(Parser *p, Text type) {
@@ -71,17 +77,47 @@ static Text class_binary_name(Parser *p, Text type) {
       return types[i].java;
     }
   }
+  for (size_t i = 0; i < sizeof kotlin_health_records / sizeof *kotlin_health_records;
+       i++) {
+    if (!strcmp(type, kotlin_health_records[i])) {
+      return type;
+    }
+  }
   return java_sdk_binary_name(type);
 }
 
 static Text class_descriptors(Parser *p) {
   Binding *keys = NULL;
-  Text declarations = "class $JavaClass { readonly name:string; "
-                      "constructor(name:string){this.name=name;} "
-                      "getName():string{return this.name;} }\n";
+  Text declarations =
+      "class $KClass {$java:$JavaClass;$qualified:string;"
+      "constructor(j:$JavaClass,n:string){this.$java=j;this.$qualified=n;}get "
+      "java():$JavaClass{return this.$java;}get qualifiedName():string{return "
+      "this.$qualified;}"
+      "get simpleName():string{return "
+      "this.qualifiedName.slice(this.qualifiedName.lastIndexOf('.')+1);}"
+      "toString():string{return 'class '+this.qualifiedName;}}"
+      "class $JavaClass { $name:string;$kotlin:$KClass; "
+      "constructor(name:string,qualified:string){this.$name=name;this.$kotlin=new "
+      "$KClass(this,qualified);}get name():string{return this.$name;}get "
+      "kotlin():$KClass{return this.$kotlin;} "
+      "getName():string{return this.name;} }\n";
   Text aliases = "";
   for (struct ClassLiteral *item = p->literals; item; item = item->next) {
     Text binary = class_binary_name(p, item->type);
+    if (!binary && !strchr(item->type, '.')) {
+      for (Name *star = item->wildcards; star; star = star->next) {
+        Text candidate = fmt(p, "%s%s", star->name, item->type);
+        Text found = class_binary_name(p, candidate);
+        if (!found) {
+          continue;
+        }
+        if (binary && strcmp(binary, found)) {
+          source_error(item->source, item->position, "ambiguous Kotlin class '%s'",
+                       item->type);
+        }
+        binary = found;
+      }
+    }
     if (!binary) {
       source_error(item->source, item->position, "unresolved Kotlin class '%s'",
                    item->type);
@@ -91,8 +127,49 @@ static Text class_descriptors(Parser *p) {
       aliases = fmt(p, "%sconst %s=%s;\n", aliases, item->key, key);
     } else {
       associate(p, &keys, binary, item->key);
-      declarations = fmt(p, "%sconst %s=new $JavaClass(\"%s\");\n", declarations,
-                         item->key, binary);
+      Text qualified = binary;
+
+      static const struct {
+        Text java, kotlin;
+      } names[] = {{"java.lang.String", "String"},
+                   {"java.lang.Object", "Any"},
+                   {"java.lang.Number", "Number"},
+                   {"java.lang.CharSequence", "CharSequence"},
+                   {"java.lang.Throwable", "Throwable"},
+                   {"java.lang.Void", "Nothing"},
+                   {"int", "Int"},
+                   {"long", "Long"},
+                   {"double", "Double"},
+                   {"float", "Float"},
+                   {"boolean", "Boolean"},
+                   {"byte", "Byte"},
+                   {"short", "Short"},
+                   {"char", "Char"},
+                   {"[I", "IntArray"},
+                   {"[J", "LongArray"},
+                   {"[D", "DoubleArray"},
+                   {"[F", "FloatArray"},
+                   {"[Z", "BooleanArray"},
+                   {"[B", "ByteArray"},
+                   {"[S", "ShortArray"},
+                   {"[C", "CharArray"}};
+
+      for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        if (!strcmp(binary, names[i].java)) {
+          qualified = fmt(p, "kotlin.%s", names[i].kotlin);
+        }
+      }
+      if (strchr(binary, '$')) {
+        char *dotted = source_text(p->src->arena, binary, strlen(binary));
+        for (char *s = dotted; *s; s++) {
+          if (*s == '$') {
+            *s = '.';
+          }
+        }
+        qualified = dotted;
+      }
+      declarations = fmt(p, "%sconst %s=new $JavaClass(\"%s\",\"%s\");\n", declarations,
+                         item->key, binary, qualified);
     }
   }
   return fmt(p, "%s%s", declarations, aliases);

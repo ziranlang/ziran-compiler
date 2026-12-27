@@ -107,6 +107,9 @@ static Text try_value(Parser *p) {
     Text n = name(p);
     need(p, ":");
     Text t = type(p);
+    while (take(p, ".")) {
+      t = fmt(p, "%s.%s", t, name(p));
+    }
     need(p, ")");
     Text test = !strcmp(t, "Throwable") || !strcmp(t, "Exception")
                     ? "true"
@@ -124,7 +127,11 @@ static Text try_value(Parser *p) {
     source_error(p->src, p->start, "try requires catch or finally");
   }
   return fmt(p, "(()=>{try{%s}%s%s})()", body,
-             *handlers ? fmt(p, "catch($error:any){%s{throw $error;}}", handlers) : "",
+             *handlers ? fmt(p,
+                             "catch($error:any){if($error.$returnTo!==undefined)throw "
+                             "$error;%s{throw $error;}}",
+                             handlers)
+                       : "",
              cleanup);
 }
 
@@ -140,7 +147,8 @@ static const char result_support[] =
     "return this.failed?other:this.value;}}"
     "function $runCatching(action:()=>any):$Result{try{return new "
     "$Result(action(),false);}"
-    "catch(error:any){return new $Result(error,true);}}\n";
+    "catch(error:any){if(error.$returnTo!==undefined)throw error;return new "
+    "$Result(error,true);}}\n";
 
 static Text string_equals(Parser *p, Text x) {
   need(p, "(");

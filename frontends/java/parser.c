@@ -4316,6 +4316,25 @@ static Node *print_entry(Source *source, Lexer tokens) {
   return source_print_line(source, at, literal.text, literal.text_length);
 }
 
+const char *java_calendar_source(Source *source, const char *root) {
+  Java j = {.l = {.source = source}, .calendar = 1};
+  if (!root || !*root) {
+    source_error(source, 0, "calendar conversions require the compiler root");
+  }
+  write_word(
+      &j, format(&j,
+                 "import {java_epoch as $epoch,java_civil as $civil,java_month_length "
+                 "as $monthLength} from \"%s/src/compiler/frontends/java/calendar.c\";",
+                 root));
+  write_word(&j, calendar_source(&j));
+  emit_sdk_enums(&j);
+  return j.buffer;
+}
+
+const char *java_monitor_source(void) {
+  return monitors;
+}
+
 const char *const *java_network_sources(void) {
   static const char *const parts[] = {network_value_support, java_text_support,
                                       pipeline_support, builder_support, NULL};

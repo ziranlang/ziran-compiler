@@ -32,7 +32,7 @@ typedef struct Name {
   struct Name *next;
   Numeric numeric;
   Text declared_type, access, slots;
-  int content, pending_init, suspends;
+  int content, pending_init, suspends, nullable;
 } Name;
 
 typedef struct Binding {
@@ -42,21 +42,29 @@ typedef struct Binding {
 
 typedef struct {
   Source *src;
+  const char *compiler_root;
   size_t pos, start;
   int newline;
   Text token, lambda_label;
+  Name *return_targets;
   unsigned depth;
-  Name *fields, *locals, *enum_entries;
+  Name *fields, *locals, *enum_entries, *wildcards;
   Text enum_owner;
   unsigned init_depth;
+  Text class_label, extension_label;
+  int volatile_member, activity_star, activity_receiver;
   int ranges, sum, receiver, division, group_by;
   int coerce, substring, narrow, list_init;
-  int decimal, char_predicate, count_matching, pair, uri, result;
+  int decimal, char_predicate, count_matching, pair, uri, android_uri, result;
   Text uri_import, random_import;
   int random_used, local_delegates;
   Name *properties, *composables;
   int coroutine_star, lazy_star, lazy_builder, material_star, layout_star,
       layout_receiver, collecting;
+  Text room_tables;
+  int room_version, room_open;
+  int room_dao, room_star, room_entity, time_star, calendar, monitor_used,
+      monitor_annotation;
   int compose_star, saveable_star, compose_used, rendering, compose_annotation,
       hidden_function;
   size_t unit_if;
@@ -365,6 +373,9 @@ static int runtime_symbol(Parser *p, Text n, Text symbol) {
          !has(p->results, n);
 }
 
+#include "room.h"
+#include "room_database.h"
+
 static void annotation_item(Parser *p) {
   Text n = qualified(p);
   /* OptIn arguments are compile-time marker classes. Resolve them here so
@@ -393,6 +404,84 @@ static void annotation_item(Parser *p) {
       need(p, "class");
     } while (take(p, ",") && !at(p, ")"));
     need(p, ")");
+    return;
+  }
+  if (annotation_path ? !strcmp(annotation_path, "kotlin.jvm.Synchronized")
+                      : (!strcmp(n, "Synchronized") && !has(p->annotations, n))) {
+    if (p->monitor_annotation ||
+        (!at(p, "fun") && !at(p, "private") && !at(p, "public") && !at(p, "internal") &&
+         !at(p, "override"))) {
+      source_error(p->src, p->start, "expected synchronized method");
+    }
+    p->monitor_annotation = 1;
+    return;
+  }
+  if (annotation_path ? (!strcmp(annotation_path, "kotlin.jvm.Volatile") ||
+                         !strcmp(annotation_path, "kotlin.concurrent.Volatile"))
+                      : (!strcmp(n, "Volatile") && !has(p->annotations, n))) {
+    Parser look = *p;
+    while (take(&look, "private") || take(&look, "internal") || take(&look, "public")) {
+    }
+    if (!p->class_label || p->volatile_member || !at(&look, "var")) {
+      source_error(p->src, p->start, "expected mutable volatile member");
+    }
+    p->volatile_member = 1;
+    return;
+  }
+  /* Throws describes the JVM signature. ZX exceptions propagate directly. */
+  if (annotation_path ? !strcmp(annotation_path, "kotlin.jvm.Throws")
+                      : (!strcmp(n, "Throws") && !has(p->annotations, n))) {
+    need(p, "(");
+    do {
+      Text exception = qualified(p), path = lookup(p->type_imports, exception);
+      if (path) {
+        exception = path;
+      }
+      if (strcmp(exception, "java.io.IOException") &&
+          strcmp(exception, "java.lang.SecurityException") &&
+          strcmp(exception, "SecurityException") &&
+          strcmp(exception, "IllegalArgumentException") &&
+          strcmp(exception, "IllegalStateException") &&
+          strcmp(exception, "Exception")) {
+        source_error(p->src, p->start, "unsupported Throws exception %s", exception);
+      }
+      need(p, ":");
+      need(p, ":");
+      need(p, "class");
+    } while (take(p, ",") && !at(p, ")"));
+    need(p, ")");
+    Parser look = *p;
+    while (take(&look, "private") || take(&look, "public") || take(&look, "internal") ||
+           take(&look, "override")) {
+    }
+    if (!at(&look, "fun")) {
+      source_error(p->src, p->start, "expected function after Throws");
+    }
+    return;
+  }
+  if (room_symbol(p, n, "Database")) {
+    room_database_annotation(p);
+    return;
+  }
+  if (room_symbol(p, n, "Dao")) {
+    if (!at(p, "interface")) {
+      source_error(p->src, p->start, "expected Room interface");
+    }
+    p->room_dao = 1;
+    return;
+  }
+  if (room_symbol(p, n, "Entity")) {
+    if (p->room_entity) {
+      source_error(p->src, p->start, "duplicate Room entity");
+    }
+    p->room_entity = 1;
+    if (take(p, "(")) {
+      need(p, ")");
+    }
+    if (!at(p, "data") && !at(p, "class") && !at(p, "internal") && !at(p, "private") &&
+        !at(p, "public")) {
+      source_error(p->src, p->start, "expected Room entity class");
+    }
     return;
   }
   if (runtime_symbol(p, n, "Composable")) {
@@ -490,7 +579,27 @@ static Text type(Parser *p) {
   if (local) {
     n = local;
   }
+  while (at(p, ".")) {
+    Parser look = *p;
+    next(&look);
+    if (!letter(*look.token)) {
+      break;
+    }
+    *p = look;
+    n = fmt(p, "%s.%s", n, name(p));
+  }
   Text t = n;
+  Text imported_type = lookup(p->type_imports, n);
+  if ((imported_type && !strcmp(imported_type, "java.time.LocalDate")) ||
+      (!imported_type && p->time_star && !strcmp(n, "LocalDate") &&
+       !lookup(p->source_types, n))) {
+    p->calendar = 1;
+    t = "$Calendar";
+  }
+  if (imported_type && !strcmp(imported_type, "android.net.Uri")) {
+    p->android_uri = 1;
+    t = "$AndroidUri";
+  }
   if (p->random_import && !strcmp(n, p->random_import)) {
     p->random_used = 1;
     t = "$KRandom";
@@ -537,6 +646,15 @@ static Text type(Parser *p) {
     p->coroutine_used = 1;
   }
   if (!lookup(p->source_types, n)) {
+    if (imported_type && !strcmp(imported_type, "java.io.IOException")) {
+      p->exception_types |= 4;
+      t = "IOException";
+    }
+    if ((!imported_type && !strcmp(n, "SecurityException")) ||
+        (imported_type && !strcmp(imported_type, "java.lang.SecurityException"))) {
+      p->exception_types |= 8;
+      t = "SecurityException";
+    }
     if (!strcmp(n, "IllegalArgumentException")) {
       p->exception_types |= 1;
     }
@@ -597,11 +715,13 @@ static Text constraints(Parser *p, Text generic) {
   return fmt(p, "<%s>", result);
 }
 
-static Text arguments(Parser *p) {
+static Text named_lambda(Parser *, int, Text);
+
+static Text argument_list(Parser *p, Text label) {
   need(p, "(");
   Text args = "";
   while (!take(p, ")")) {
-    Text a = expr(p, 0);
+    Text a = label && at(p, "{") ? named_lambda(p, 0, label) : expr(p, 0);
     args = fmt(p, "%s%s%s", args, *args ? "," : "", a);
     if (!take(p, ",")) {
       need(p, ")");
@@ -609,6 +729,10 @@ static Text arguments(Parser *p) {
     }
   }
   return args;
+}
+
+static Text arguments(Parser *p) {
+  return argument_list(p, NULL);
 }
 
 #include "lambdas.h"
@@ -702,7 +826,11 @@ static Text literal(Parser *p, Text t) {
     p->char_predicate = q.char_predicate;
     p->count_matching = q.count_matching;
     p->pair = q.pair;
+    p->monitor_used |= q.monitor_used;
+    p->calendar |= q.calendar;
     p->uri = q.uri;
+    p->android_uri = q.android_uri;
+    p->exception_types |= q.exception_types;
     p->random_used = q.random_used;
     p->result = q.result;
     p->references = q.references;
@@ -777,9 +905,10 @@ static Text infix_test(Parser *p, Text value) {
         need(p, "..");
       }
       Text upper = expr(p, 10);
-      test =
-          fmt(p, "(($lo:any,$hi:any,$value:any)=>$value>=$lo&&$value%s$hi)(%s,%s,%s)",
-              exclusive ? "<" : "<=", lower, upper, value);
+      test = fmt(p,
+                 "(($lo:any,$hi:any,$value:any)=>$value!==null&&$value>=$lo&&$value%s$"
+                 "hi)(%s,%s,%s)",
+                 exclusive ? "<" : "<=", lower, upper, value);
     } else {
       test = fmt(p, "%s.includes(%s)", expr(p, 7), value);
     }
@@ -841,39 +970,72 @@ static Text choice(Parser *p, int statement_context) {
     if (statement_context) {
       p->unit_if = p->start + 1;
     }
+    if (statement_context == 2) {
+      Name *locals = p->locals;
+      Text branch = statement(p);
+      p->locals = locals;
+      p->unit_if = previous_unit;
+      result = fmt(p, "%s%sif(%s){%s}", result, *result ? "else " : "", cond, branch);
+      take(p, ";");
+      continue;
+    }
     Text v = branch_value(p, &kind);
     p->unit_if = previous_unit;
     result = fmt(p, "%s(%s)?(%s):", result, cond, v);
     take(p, ";");
   }
   Text other = "undefined";
-  if (!statement_context && at(p, "}") && subject) {
+  if (at(p, "}") && subject) {
     Name *slot = find_name(outer, arg);
     Text owner = !strcmp(arg, "this") ? p->enum_owner
                  : slot               ? slot->declared_type
                                       : NULL;
-    int matched = 0;
+    /* File-private enum declarations and their constants use a package-local
+     * name. Parameters retain the Kotlin spelling for member resolution. */
+    Text private_owner = owner ? lookup(p->private_names, owner) : NULL;
+    if (private_owner) {
+      owner = private_owner;
+    }
+    int matched = (!owner || !strcmp(owner, "Boolean")) && has(covered, "true") &&
+                  has(covered, "false") &&
+                  (has(covered, "null") ||
+                   (owner && !strcmp(owner, "Boolean") && slot && !slot->nullable));
     for (Name *entry = p->enum_entries; owner && entry; entry = entry->next) {
       if (strcmp(owner, entry->declared_type)) {
         continue;
       }
       if (!has(covered, entry->name)) {
-        source_error(p->src, p->start, "missing when branch for %s", entry->name);
+        source_error(p->src, p->start,
+                     "non-exhaustive when: missing when branch for %s", entry->name);
       }
       matched = 1;
     }
-    if (!matched) {
+    if (matched && slot && slot->nullable && !has(covered, "null")) {
+      source_error(p->src, p->start,
+                   "non-exhaustive when: missing when branch for null");
+    }
+    if (!matched && !statement_context) {
       source_error(p->src, p->start, "expected 'else' in when expression");
     }
-    other = "(()=>{throw {$exception:'NoWhenBranchMatchedException'};})()";
+    if (matched) {
+      other = "(()=>{throw {$exception:'NoWhenBranchMatchedException'};})()";
+    }
   } else if (!at(p, "}")) {
     need(p, "else");
     need(p, "->");
-    other = branch_value(p, &kind);
+    if (statement_context == 2) {
+      Text branch = statement(p);
+      result = fmt(p, "%s%s{%s}", result, *result ? "else " : "", branch);
+    } else {
+      other = branch_value(p, &kind);
+    }
   }
   take(p, ";");
   need(p, "}");
   p->locals = outer;
+  if (statement_context == 2) {
+    return fmt(p, "{const %s:any=%s;%s}", temp, arg, result);
+  }
   return fmt(p, "((%s:any)=>(%s%s))(%s)", temp, result, other, arg);
 }
 
@@ -897,11 +1059,15 @@ static Text object_fields(Parser *p) {
 
 #include "indexed.h"
 #include "uri.h"
+#include "android_uri.h"
 #include "coroutines.h"
 
 #include "class_literals.h"
 
 static Text primary(Parser *p, Numeric *kind) {
+  if (take(p, "throw")) {
+    return fmt(p, "(()=>{throw %s;})()", expr(p, 0));
+  }
   if (take(p, "try")) {
     return try_value(p);
   }
@@ -919,6 +1085,33 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (take(p, "object")) {
     if (take(p, ":")) {
+      if (!at(p, "Continuation")) {
+        Text parent = type(p);
+        while (take(p, ".")) {
+          parent = fmt(p, "%s.%s", parent, name(p));
+        }
+        int subclass = at(p, "(");
+        Text params = subclass ? arguments(p) : "";
+        need(p, "{");
+        Text methods = "";
+        Text outer_class_label = p->class_label;
+        p->class_label = NULL;
+        Name *outer = p->fields;
+        p->fields = NULL;
+        while (!take(p, "}")) {
+          need(p, "override");
+          need(p, "fun");
+          Text method = function(p, METHOD);
+          methods = fmt(p, "%s%s", methods, method);
+          take(p, ";");
+        }
+        p->fields = outer;
+        p->class_label = outer_class_label;
+        Text cls = fmt(p, "$Anonymous%u", p->serial++);
+        Text ctor = subclass ? fmt(p, "constructor(){super(%s);}", params) : "";
+        return fmt(p, "(()=>{class %s %s %s{%s%s}return new %s();})()", cls,
+                   subclass ? "extends" : "implements", parent, ctor, methods, cls);
+      }
       need(p, "Continuation");
       need(p, "<");
       type(p);
@@ -969,6 +1162,21 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (at(p, "{")) {
     return lambda(p);
+  }
+  if (at(p, "this")) {
+    Parser look = *p;
+    next(&look);
+    if (take(&look, "@")) {
+      *p = look;
+      if (p->extension_label && take(p, p->extension_label)) {
+        *kind = p->receiver_kind;
+        return "$receiver";
+      }
+      if (p->class_label && take(p, p->class_label)) {
+        return "this";
+      }
+      source_error(p->src, p->start, "unknown Kotlin receiver label %s", p->token);
+    }
   }
   if (p->layout_receiver && take(p, "this")) {
     return "$layout";
@@ -1036,6 +1244,65 @@ static Text primary(Parser *p, Numeric *kind) {
       return descriptor;
     }
   }
+  if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n)) {
+    Text owner = lookup(p->type_imports, n);
+    if (!strcmp(n, "Thread") && (!owner || !strcmp(owner, "java.lang.Thread"))) {
+      Parser look = *p;
+      if (take(&look, ".") && take(&look, "holdsLock") && at(&look, "(")) {
+        *p = look;
+        p->monitor_used = 1;
+        return fmt(p, "$holdsLock(%s)", arguments(p));
+      }
+    }
+    if (!strcmp(n, "run") && !owner && !has(p->results, n) && at(p, "{")) {
+      return fmt(p, "(%s)()", named_lambda(p, 0, n));
+    }
+    if (!strcmp(n, "synchronized") &&
+        (!owner || !strcmp(owner, "kotlin.synchronized")) && !has(p->results, n) &&
+        at(p, "(")) {
+      need(p, "(");
+      Text lock = expr(p, 0);
+      need(p, ")");
+      p->monitor_used = 1;
+      Text callback = named_lambda(p, 0, n);
+      return fmt(
+          p, "(($lock:any)=>{$enter($lock);try{return (%s)();}finally{$exit();}})(%s)",
+          callback, lock);
+    }
+    if ((owner && !strcmp(owner, "java.time.LocalDate")) ||
+        (!owner && p->time_star && !strcmp(n, "LocalDate"))) {
+      Parser look = *p;
+      if (take(&look, ":") && take(&look, ":") && take(&look, "parse")) {
+        *p = look;
+        p->calendar = 1;
+        return "(($s:string)=>$calendar('LocalDate','parse',$s))";
+      }
+      if (take(&look, ".") && (at(&look, "parse") || at(&look, "of") ||
+                               at(&look, "ofEpochDay") || at(&look, "ofYearDay"))) {
+        Text method = next(&look);
+        *p = look;
+        p->calendar = 1;
+        return fmt(p, "$calendar('LocalDate','%s',%s)", method, arguments(p));
+      }
+    }
+    if (owner && !strcmp(owner, "android.net.Uri")) {
+      Parser look = *p;
+      if ((take(&look, ".") || (take(&look, ":") && take(&look, ":"))) &&
+          take(&look, "parse")) {
+        *p = look;
+        p->android_uri = 1;
+        return "$AndroidUri.parse";
+      }
+    }
+    if (!strcmp(n, "String") && !owner && take(p, ":")) {
+      need(p, ":");
+      need(p, "toInt");
+      p->decimal = 1;
+      return "(($s:string)=>{const v=$decimal($s,false);if(v===null)throw "
+             "{$exception:'NumberFormatException',message:'For input string: "
+             "'+JSON.stringify($s)};return v;})";
+    }
+  }
   if (!strcmp(n, "Char") && at(p, ":")) {
     Parser look = *p;
     next(&look);
@@ -1064,6 +1331,9 @@ static Text primary(Parser *p, Numeric *kind) {
     binding = find_name(p->fields, n);
   }
   if (binding) {
+    if (binding->pending_init == 2 && !at(p, "=")) {
+      source_error(p->src, position, "variable read before initialization: %s", n);
+    }
     if (binding->pending_init && p->init_depth && !at(p, "=")) {
       source_error(p->src, position, "property read before initialization: %s", n);
     }
@@ -1084,6 +1354,31 @@ static Text primary(Parser *p, Numeric *kind) {
     }
     return "$KRandom";
   }
+  if (!binding && room_symbol(p, n, "Room") && at(p, ".")) {
+    Parser look = *p;
+    next(&look);
+    if (take(&look, "databaseBuilder")) {
+      *p = look;
+      need(p, "(");
+      Text context = expr(p, 0);
+      need(p, ",");
+      Text cls = name(p);
+      need(p, ":");
+      need(p, ":");
+      need(p, "class");
+      need(p, ".");
+      need(p, "java");
+      need(p, ",");
+      Text filename = expr(p, 0);
+      take(p, ",");
+      need(p, ")");
+      need(p, ".");
+      need(p, "build");
+      need(p, "(");
+      need(p, ")");
+      return fmt(p, "%s.$open(%s,%s)", cls, context, filename);
+    }
+  }
   if (!binding && (at(p, "(") || at(p, "{") || at(p, "<"))) {
     Text built = compose_builtin(p, n, position);
     if (built) {
@@ -1098,7 +1393,21 @@ static Text primary(Parser *p, Numeric *kind) {
       return compose_call(p, n, position, callee);
     }
   }
-  if (!strcmp(n, "IllegalStateException") || !strcmp(n, "IllegalArgumentException") ||
+  Text exception_type = lookup(p->type_imports, n);
+  if (!binding && !lookup(p->source_types, n) && at(p, "(")) {
+    if (exception_type && !strcmp(exception_type, "java.io.IOException")) {
+      n = "IOException";
+    }
+    if (exception_type && !strcmp(exception_type, "java.lang.SecurityException")) {
+      n = "SecurityException";
+    }
+  }
+  if ((!binding && !lookup(p->source_types, n) && at(p, "(") &&
+       ((exception_type && !strcmp(exception_type, "java.io.IOException")) ||
+        (!strcmp(n, "SecurityException") &&
+         (!exception_type ||
+          !strcmp(exception_type, "java.lang.SecurityException"))))) ||
+      !strcmp(n, "IllegalStateException") || !strcmp(n, "IllegalArgumentException") ||
       !strcmp(n, "Exception")) {
     Text message = arguments(p);
     return fmt(p, "({$exception:\"%s\",message:%s})", n, *message ? message : "null");
@@ -1216,7 +1525,7 @@ static Text primary(Parser *p, Numeric *kind) {
     }
   }
   if (isupper((unsigned char)*n) && at(p, "(")) {
-    return fmt(p, "new %s(%s)", n, call_arguments(p));
+    return fmt(p, "new %s(%s)", n, named_arguments(p, n));
   }
   return n;
 }
@@ -1228,15 +1537,53 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "equals") && at(p, "(")) {
     return string_equals(p, x);
   }
-  if (!strcmp(n, "isNullOrBlank") && take(p, "(")) {
+  if ((!strcmp(n, "isBlank") || !strcmp(n, "isNullOrBlank")) &&
+      !has(p->extensions, n) && take(p, "(")) {
     need(p, ")");
-    return fmt(p, "(($s:any)=>$s===null||$s.trim().length===0)(%s)", x);
+    /* Kotlin combines Java whitespace and space characters. In particular,
+     * U+001C..U+001F count, and the BOM does not. */
+    return fmt(p,
+               "(($s:any)=>{%sfor(let i=0;i<$s.length;i++){const c=$s.charCodeAt(i);"
+               "if(!((c>=9&&c<=13)||(c>=28&&c<=32)||c===160||c===5760||(c>=8192&&c<="
+               "8202)||c===8232||c===8233||c===8239||c===8287||c===12288))return "
+               "false;}return true;})(%s)",
+               !strcmp(n, "isNullOrBlank") ? "if($s===null)return true;" : "", x);
   }
   Name *local = find_name(p->locals, x);
+  if (!strcmp(n, "code") && (*x == '\'' || (local && local->declared_type &&
+                                            !strcmp(local->declared_type, "Char")))) {
+    *kind = INTEGER;
+    return fmt(p, "%s%scharCodeAt(0)", x, dot);
+  }
+  if (receiver == INTEGER && !strcmp(n, "toChar") && take(p, "(")) {
+    need(p, ")");
+    return fmt(p, "String.fromCharCode(%s&65535)", x);
+  }
   if (local && local->declared_type) {
     Name *field = find_name(p->properties, fmt(p, "%s.%s", local->declared_type, n));
     if (field) {
+      if (field->suspends && at(p, "(")) {
+        if (!p->in_suspend && !p->collecting) {
+          source_error(p->src, p->start, "suspend call outside suspend function: %s",
+                       n);
+        }
+        return fmt(p, "(yield* %s.%s(%s))", x, n, named_arguments(p, n));
+      }
       *kind = field->numeric;
+    }
+  }
+  if (!strcmp(n, "orEmpty") && !has(p->extensions, n) && at(p, "(")) {
+    Text open = strchr(x, '(');
+    Name *function =
+        open ? find_name(p->results, source_text(p->src->arena, x, open - x)) : NULL;
+    Text declared = local      ? local->declared_type
+                    : function ? function->declared_type
+                               : NULL;
+    if (declared && (!strcmp(declared, "String") || !strcmp(declared, "string|null") ||
+                     !strcmp(declared, "string"))) {
+      need(p, "(");
+      need(p, ")");
+      return fmt(p, "(%s ?? '')", x);
     }
   }
   Text private_getter = lookup(p->private_names, n);
@@ -1290,7 +1637,17 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "any")) {
     n = "some";
   }
-  if (!strcmp(n, "all")) {
+  if (!strcmp(n, "all") && !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    if (at(p, "{")) {
+      Text predicate = named_lambda(p, 0, n);
+      return fmt(
+          p,
+          "(($xs:any,$f:any)=>{for(let i=0;i<$xs.length;i++)if(!$f($xs[i]))return "
+          "false;return true;})(%s,%s)",
+          x, predicate);
+    }
     n = "every";
   }
   if (!strcmp(n, "joinToString")) {
@@ -1311,6 +1668,32 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     p->group_by = 1;
     return fmt(p, "$groupBy(%s,%s)", x, lambda(p));
   }
+  if (!strcmp(n, "none") && !has(p->extensions, n) && (at(p, "(") || at(p, "{")) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    Text predicate = at(p, "{") ? named_lambda(p, 0, n) : named_arguments(p, n);
+    if (!*predicate) {
+      return fmt(p, "(%s.length===0)", x);
+    }
+    return fmt(p,
+               "(($xs:any,$f:any)=>{for(const $x of $xs)if($f($x))return false;return "
+               "true;})(%s,%s)",
+               x, predicate);
+  }
+  if (at(p, "(") && !strcmp(n, "zipWithNext") && !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    Text fn = named_arguments(p, n);
+    if (!*fn) {
+      p->pair = 1;
+      fn = "(($a:any,$b:any)=>new $Pair($a,$b))";
+    }
+    return fmt(p,
+               "(($xs:any,$f:any)=>{const $out:any[]=[];for(let "
+               "$i=1;$i<$xs.length;++$i)$out.push($f($xs[$i-1],$xs[$i]));return "
+               "$out;})(%s,%s)",
+               x, fn);
+  }
   if (at(p, "{") && !strcmp(n, "zipWithNext") && !has(p->extensions, n)) {
     return fmt(p,
                "(($xs:any,$f:any)=>{const $out:any[]=[];for(let "
@@ -1320,6 +1703,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (at(p, "{") && (!strcmp(n, "mapIndexed") || !strcmp(n, "sortedBy"))) {
     return collection_lambda(p, x, n);
+  }
+  if (!strcmp(n, "let") && !has(p->extensions, n) && (at(p, "(") || at(p, "{")) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    Text callback = at(p, "{") ? named_lambda(p, 0, n) : arguments(p);
+    return fmt(p, "(($value:any,$fn:any)=>$fn($value))(%s,%s)", x, callback);
   }
   if (!strcmp(n, "takeIf") && at(p, "{")) {
     *kind = receiver;
@@ -1620,6 +2009,11 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     next(p);
     Numeric right;
     Text y = typed_expr(p, prec + 1, &right), op = binary[i].lower;
+    if (!strcmp(op, "-") && *y == '\'' && kind == NON_NUMERIC) {
+      x = fmt(p, "(%s.charCodeAt(0)-%s.charCodeAt(0))", x, y);
+      kind = INTEGER;
+      continue;
+    }
     if (!strcmp(op, "to")) {
       kind = NON_NUMERIC;
       p->pair = 1;
@@ -1707,13 +2101,19 @@ static Text kotlin_for(Parser *p) {
   return fmt(p, "for(const %s of %s){%s%s}", n, values, binds, body);
 }
 
-static void return_label(Parser *p) {
-  if (take(p, "@")) {
-    if (!p->lambda_label || !at(p, p->lambda_label)) {
-      source_error(p->src, p->start, "unresolved lambda return label: %s", p->token);
-    }
-    next(p);
+static Text return_label(Parser *p) {
+  if (!take(p, "@")) {
+    return NULL;
   }
+  Name *target = find_name(p->return_targets, p->token);
+  if (!target) {
+    source_error(p->src, p->start, "unresolved lambda return label: %s", p->token);
+  }
+  next(p);
+  if (!target->access) {
+    target->access = fmt(p, "$return%u", p->serial++);
+  }
+  return target->access;
 }
 
 static Text stmt(Parser *p) {
@@ -1756,6 +2156,9 @@ static Text stmt(Parser *p) {
       Text n = name(p);
       need(p, ":");
       Text t = type(p);
+      while (take(p, ".")) {
+        t = fmt(p, "%s.%s", t, name(p));
+      }
       need(p, ")");
       Text h = block(p);
       Text test = !strcmp(t, "Exception") || !strcmp(t, "Throwable")
@@ -1770,7 +2173,10 @@ static Text stmt(Parser *p) {
       source_error(p->src, p->start, "try requires catch or finally");
     }
     return fmt(p, "try%s%s%s", b,
-               *handlers ? fmt(p, "catch($error:any){%s{throw $error;}}", handlers)
+               *handlers ? fmt(p,
+                               "catch($error:any){if($error.$returnTo!==undefined)"
+                               "throw $error;%s{throw $error;}}",
+                               handlers)
                          : "",
                cleanup);
   }
@@ -1788,8 +2194,11 @@ static Text stmt(Parser *p) {
         index++;
         if (strcmp(key, "_")) {
           bind_name(p, &p->locals, key);
-          binds = fmt(p, "%s%s %s=$parts%u.component%d();", binds,
-                      immutable ? "const" : "let", key, temp, index);
+          binds = fmt(p,
+                      "%s%s %s=Array.isArray($parts%u)?($parts%u as any)[%d]:($parts%u "
+                      "as any).component%d();",
+                      binds, immutable ? "const" : "let", key, temp, temp, index - 1,
+                      temp, index);
         }
       } while (take(p, ","));
       need(p, ")");
@@ -1802,6 +2211,18 @@ static Text stmt(Parser *p) {
       int annotated = take(p, ":");
       Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
       Text ret = annotated ? fmt(p, ":%s", type(p)) : "";
+      if (take(p, "by")) {
+        Text delegate = expr(p, 0);
+        bind_name(p, &p->extension_getters, property);
+        p->extension_getters->numeric = declared;
+        p->extension_getters->declared_type = owner;
+        return fmt(p,
+                   "const $delegate_%s=%s;const $property_%s={name:\"%s\"};function "
+                   "$get_%s($receiver:any)%s{return "
+                   "$delegate_%s.getValue($receiver,$property_%s);}",
+                   property, delegate, property, property, property, ret, property,
+                   property);
+      }
       need(p, "get");
       need(p, "(");
       need(p, ")");
@@ -1858,6 +2279,22 @@ static Text stmt(Parser *p) {
       bind_name(p, &p->getters, n);
       return fmt(p, "function %s()%s{return %s;}", n, t, expr(p, 0));
     }
+    if (annotated && !immutable && !at(p, "=") && p->newline) {
+      /* A do loop always executes its first statement. Only accept a
+       * direct first assignment until conditional data flow is available. */
+      Parser look = *p;
+      if (take(&look, "do")) {
+        take(&look, "{");
+      }
+      if (!take(&look, n) || !at(&look, "=")) {
+        source_error(p->src, p->start, "expected definite assignment to %s", n);
+      }
+      bind_name(p, &p->locals, n);
+      p->locals->numeric = declared;
+      p->locals->declared_type = declared_type;
+      p->locals->pending_init = 2;
+      return fmt(p, "let %s%s;", n, t);
+    }
     need(p, "=");
     /* Preserve source class methods that share names with collection APIs. */
     Text constructor = p->token;
@@ -1876,13 +2313,14 @@ static Text stmt(Parser *p) {
       declared_type = constructor;
     }
     p->locals->declared_type = declared_type;
+    p->locals->nullable = strstr(t, "|null") != NULL;
     return fmt(p, "%s%s %s%s=%s;", guard, immutable ? "const" : "let", n, t, v);
   }
   if (take(p, "for")) {
     return kotlin_for(p);
   }
   if (take(p, "when")) {
-    return fmt(p, "%s;", choice(p, 1));
+    return choice(p, 2);
   }
   if (at(p, "if") || at(p, "while")) {
     Text keyword = next(p);
@@ -1909,11 +2347,18 @@ static Text stmt(Parser *p) {
     return take(p, "@") ? fmt(p, "%s %s;", jump, name(p)) : fmt(p, "%s;", jump);
   }
   if (take(p, "return")) {
-    return_label(p);
-    return p->newline || at(p, "}") || at(p, ";") ? "return;"
-                                                  : fmt(p, "return %s;", expr(p, 0));
+    Text target = return_label(p);
+    int unit = p->newline || at(p, "}") || at(p, ";");
+    if (target) {
+      return fmt(p, "throw {$returnTo:%s,value:%s};", target,
+                 unit ? "undefined" : expr(p, 0));
+    }
+    return unit ? "return;" : fmt(p, "return %s;", expr(p, 0));
   }
-  Name *field = NULL;
+  Name *field = find_name(p->locals, p->token);
+  if (field && field->pending_init != 2) {
+    field = NULL;
+  }
   if (p->init_depth && p->depth == p->init_depth && !find_name(p->locals, p->token)) {
     Parser look = *p;
     if (take(&look, "this")) {
@@ -1939,6 +2384,14 @@ static Text statement(Parser *p) {
 }
 
 static Text function(Parser *p, FunctionKind method) {
+  Name *outer_targets = p->return_targets;
+  p->return_targets = NULL;
+  int synchronized_method = p->monitor_annotation;
+  p->monitor_annotation = 0;
+  if (synchronized_method && (method != METHOD || p->suspend_modifier)) {
+    source_error(p->src, p->start,
+                 "expected non-suspending synchronized member function");
+  }
   int suspend = p->suspend_modifier, outer_suspend = p->in_suspend;
   p->suspend_modifier = 0;
   p->in_suspend = suspend;
@@ -1949,6 +2402,7 @@ static Text function(Parser *p, FunctionKind method) {
   if (render && method != TOP_FUNCTION) {
     source_error(p->src, p->start, "unsupported composable method");
   }
+  Text outer_extension_label = p->extension_label;
   int outer_receiver = p->receiver;
   Numeric outer_kind = p->receiver_kind;
   Name *saved = p->locals;
@@ -1981,6 +2435,17 @@ static Text function(Parser *p, FunctionKind method) {
   if (take(p, ".")) {
     p->receiver_kind = numeric_type(n);
     args = fmt(p, "$receiver:any");
+    while (letter(*p->token)) {
+      Parser path = *p;
+      Text part = next(&path);
+      if (!take(&path, ".")) {
+        break;
+      }
+      *p = path;
+      n = fmt(p, "%s.%s", n, part);
+      p->receiver_kind = NON_NUMERIC;
+    }
+    p->extension_label = p->token;
     n = name(p);
     bind_name(p, &p->extensions, n);
     p->receiver = 1;
@@ -2024,6 +2489,7 @@ static Text function(Parser *p, FunctionKind method) {
         p->locals->declared_type = p->token;
       }
       t = type(p);
+      p->locals->nullable = strstr(t, "|null") != NULL;
       if (p->locals->content) {
         if (*t != '(' || !strstr(t, ")=>")) {
           source_error(p->src, p->start, "expected composable function type");
@@ -2061,6 +2527,10 @@ static Text function(Parser *p, FunctionKind method) {
   Numeric inferred = NON_NUMERIC;
   Text body =
       take(p, "=") ? fmt(p, "{return %s;}", typed_expr(p, 0, &inferred)) : block(p);
+  if (synchronized_method) {
+    p->monitor_used = 1;
+    body = fmt(p, "{$enter(this);try%sfinally{$exit();}}", body);
+  }
   if (method == METHOD) {
     bind_name(p, &p->fields, n);
     p->fields->suspends = suspend;
@@ -2068,6 +2538,9 @@ static Text function(Parser *p, FunctionKind method) {
   if (method == TOP_FUNCTION || method == LOCAL_FUNCTION) {
     bind_name(p, &p->results, n);
     p->results->numeric = annotated ? declared : inferred;
+    if (annotated) {
+      p->results->declared_type = ret + 1;
+    }
   }
   if (render) {
     body = fmt(
@@ -2075,10 +2548,12 @@ static Text function(Parser *p, FunctionKind method) {
         "{const $previous=$current;$current=$scope;try%sfinally{$current=$previous;}}",
         body);
   }
+  p->return_targets = outer_targets;
   p->rendering = outer_render;
   p->in_suspend = outer_suspend;
   p->locals = saved;
   p->reified = outer_reified;
+  p->extension_label = outer_extension_label;
   p->receiver = outer_receiver;
   p->receiver_kind = outer_kind;
   if (method == LOCAL_FUNCTION) {
@@ -2100,6 +2575,7 @@ static Text function(Parser *p, FunctionKind method) {
              fmt(p, "%s%s", n, generic), args, ret, body);
 }
 
+#include "room_dao.h"
 #include "classes.h"
 
 #include "package.h"
@@ -2145,6 +2621,18 @@ static Text kotlin_body(Parser *p) {
         path = fmt(p, "%s.%s", path, symbol);
       }
       Text alias = take(p, "as") ? name(p) : NULL;
+      if (!strcmp(symbol, "*")) {
+        bind_name(p, &p->wildcards, source_text(p->src->arena, path, strlen(path) - 1));
+      }
+      if (!strcmp(path, "androidx.activity.compose.*")) {
+        p->activity_star = 1;
+      }
+      if (!strcmp(path, "java.time.*")) {
+        p->time_star = 1;
+      }
+      if (!strcmp(path, "androidx.room.*")) {
+        p->room_star = 1;
+      }
       if (!strcmp(path, "androidx.compose.runtime.*")) {
         p->compose_star = 1;
       }
@@ -2208,7 +2696,8 @@ static Text kotlin_body(Parser *p) {
       need(p, "=");
       decl = fmt(p, "type %s=%s;", alias, type(p));
     } else if (take(p, "interface")) {
-      decl = interface_decl(p);
+      decl = p->room_dao ? room_dao(p) : interface_decl(p);
+      p->room_dao = 0;
     } else if (take(p, "enum")) {
       need(p, "class");
       decl = klass(p, 0, 1, 0);
@@ -2221,7 +2710,7 @@ static Text kotlin_body(Parser *p) {
     } else {
       int data = take(p, "data");
       need(p, "class");
-      decl = klass(p, data, 0, 0);
+      decl = p->room_tables ? room_database(p) : klass(p, data, 0, 0);
     }
     body = fmt(p, "%s%s\n", body, decl);
   }
@@ -2236,8 +2725,29 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->literals) {
     body = fmt(p, "%s%s", class_descriptors(p), body);
   }
-  if (p->uri) {
+  if (p->room_open) {
+    body =
+        fmt(p, "import {openAt as $roomOpenAt} from 'ziran/sqlite/sqlite';\n%s", body);
+  }
+  if (p->monitor_used) {
+    body = fmt(p, "%s\n%s", java_monitor_source(), body);
+  }
+  if (p->calendar) {
+    body = fmt(p, "%s\n%s", java_calendar_source(p->src, p->compiler_root), body);
+  }
+  if (p->android_uri) {
+    body = fmt(p, "%s%s", android_uri_support, body);
+  }
+  if (p->uri || p->android_uri) {
     body = fmt(p, "%s%s", uri_support(p), body);
+  }
+  if (p->exception_types & 4) {
+    body =
+        fmt(p, "type IOException={$exception:string,message:string|null};\n%s", body);
+  }
+  if (p->exception_types & 8) {
+    body = fmt(p, "type SecurityException={$exception:string,message:string|null};\n%s",
+               body);
   }
   if (p->exception_types & 1) {
     body = fmt(
@@ -2359,7 +2869,7 @@ static Node *kotlin_tree(Parser *p, Text body) {
   return source_parse(normalized, 0);
 }
 
-Node *kotlin_parse(Source *source) {
+Node *kotlin_parse(Frontend *frontend, Source *source) {
   Parser state = {.src = source, .collecting = 1};
   Text body = kotlin_body(&state);
   /* Resolve calls to later functions with the same declaration facts used
@@ -2374,5 +2884,6 @@ Node *kotlin_parse(Source *source) {
                      .properties = state.properties};
     body = kotlin_body(&state);
   }
+  state.compiler_root = frontend->compiler_root;
   return kotlin_tree(&state, body);
 }

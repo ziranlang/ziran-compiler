@@ -8,6 +8,7 @@ fixtures = Path(__file__).resolve().parent
 sdk = fixtures.parents[4]
 with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
     for name, expected in [
+        ("Receivers.kt", "42\n42\n7\n51\n7\n51\n2\n10\n13\n0\nmissing\n2024-03-01\nkotlin.String\ntrue\n"),
         ("Bounds.kt", "5 251 0 65534\n0.125\n4\n-1\n-7\n2147483647\nempty\n"
                       "NFC\ntag::key\nNFC\nmissing\nNFC::tag::key\nexpired\n"),
         ("Callbacks.kt", "ready\n-1 1\n0/0/A|1/1/B|2/1/C|3/3/D\nDBCA\n0, 1, 2, 3\n2\na, a, b\n11, 22/12, 23\n"),
@@ -63,6 +64,13 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
         ("class Early { val count: Int; init { count = count + 1 } }", b"read before initialization"),
         ("fun f() = List(2) { return@wrong 1 }", b"unresolved lambda return label"),
         ("enum class Color { RED, BLUE; fun code() = when (this) { RED -> 1 } }", b"missing when branch"),
+        ("import androidx.room.*\n@Entity data class Row(val a: Int)", b"requires a primary key"),
+        ("import androidx.room.*\n@Entity data class Row(@PrimaryKey val a: Long?)", b"invalid Room column"),
+        ("import androidx.room.*\n@Entity data class Row(@PrimaryKey val a: Long, @PrimaryKey val b: Long)", b"duplicate Room"),
+        ("import androidx.room.*\n@Database(entities=[Row::class],version=2,autoMigrations=[AutoMigration(from=1,to=3)]) abstract class Db : RoomDatabase()", b"expected '2'"),
+        ("class Box { fun f() = this@Missing }", b"unknown Kotlin receiver label"),
+        ("fun f() { var x: Int\n x = x + 1 }", b"variable read before initialization"),
+        ("fun f(s: String) = when(s) { true -> 1; false -> 0; null -> 2 }", b"expected 'else'"),
         ("suspend fun task() = 1\nfun f() = task()", b"suspend call outside suspend function"),
     ]:
         invalid.write_text(source + "\n")
