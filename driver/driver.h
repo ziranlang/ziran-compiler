@@ -8,6 +8,7 @@ typedef struct {
   Arena arena;
   ZxRuntime *runtime;
   const char *root, *sdk_lock;
+  const char *cache_lease_env;
   /* The entry's folder; native builds tell the assets service about it. */
   const char *app_root;
   const char *project_root;
@@ -33,6 +34,7 @@ typedef struct {
 const char *driver_environment(Driver *, const char *);
 void driver_argument(Driver *, const char *);
 int driver_run_status(Driver *);
+int driver_cache_status(Driver *);
 void driver_run(Driver *);
 char *driver_capture(Driver *);
 char *driver_path(Driver *, const char *, const char *);

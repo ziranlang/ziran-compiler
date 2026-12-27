@@ -281,6 +281,15 @@ int main(int argc, char **argv) {
   ZxImageLayout layout = {0}, *details = NULL;
   ZxRuntime runtime = {0};
   Driver d = {.runtime = &runtime};
+#ifndef _WIN32
+  /* The compiler already owns the shared lease. Pass its inherited descriptor
+     only to cache jobs, so a normal application never sees our lease setting. */
+  char lease_env[64];
+  if (cache_lease >= 0) {
+    snprintf(lease_env, sizeof lease_env, "ZIRAN_CACHE_LEASE_FD=%d", cache_lease);
+    d.cache_lease_env = lease_env;
+  }
+#endif
   const char **kotlin_files = NULL;
   size_t kotlin_count = 0;
   int program_first = argc;

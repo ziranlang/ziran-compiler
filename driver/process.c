@@ -107,9 +107,10 @@ static int build_group(void) {
 }
 #endif
 
-static ZiranProcessResult command(Driver *d, int capture) {
+static ZiranProcessResult command(Driver *d, int capture, const char *const *env) {
   ZiranProcess process = {.argv = (const char *const *)d->args,
                           .capture_output = capture,
+                          .environment = env,
                           .group = build_group()};
   ZiranProcessResult result;
   if (ziran_process_run(&process, &result)) {
@@ -119,8 +120,15 @@ static ZiranProcessResult command(Driver *d, int capture) {
   return result;
 }
 
+int driver_cache_status(Driver *d) {
+  const char *env[] = {d->cache_lease_env, NULL};
+  ZiranProcessResult result = command(d, 0, d->cache_lease_env ? env : NULL);
+  free(result.output);
+  return result.status;
+}
+
 int driver_run_status(Driver *d) {
-  ZiranProcessResult result = command(d, 0);
+  ZiranProcessResult result = command(d, 0, NULL);
   free(result.output);
   return result.status;
 }
@@ -133,7 +141,7 @@ void driver_run(Driver *d) {
 }
 
 char *driver_capture(Driver *d) {
-  ZiranProcessResult result = command(d, 1);
+  ZiranProcessResult result = command(d, 1, NULL);
   if (result.status) {
     free(result.output);
     zx_error("%s exited with status %d", d->args[0], result.status);

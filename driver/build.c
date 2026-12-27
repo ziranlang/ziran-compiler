@@ -89,10 +89,9 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     for (uint32_t j = 0; j < fn->length; j++) {
       int op = fn->code[j].op;
       if (op == ZX_OP_SERVICE || op == ZX_OP_VALUE_SERVICE || op == ZX_OP_AWAIT ||
-          (op == ZX_OP_BUILTIN &&
-           (fn->code[j].args[1] == ZX_BUILTIN_FIBER_NEW ||
-            fn->code[j].args[1] == ZX_BUILTIN_AWAITABLE_NEW ||
-            fn->code[j].args[1] == ZX_BUILTIN_JOB_ENQUEUE))) {
+          (op == ZX_OP_BUILTIN && (fn->code[j].args[1] == ZX_BUILTIN_FIBER_NEW ||
+                                   fn->code[j].args[1] == ZX_BUILTIN_AWAITABLE_NEW ||
+                                   fn->code[j].args[1] == ZX_BUILTIN_JOB_ENQUEUE))) {
         return NULL;
       }
       engine |= (op == ZX_OP_BUILTIN && !browser_builtin(fn->code[j].args[1])) ||
@@ -100,9 +99,9 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
       document |= op == ZX_OP_NATIVE &&
                   zx_html_binding(p->strings[fn->code[j].args[1]].heap) &&
                   !zx_page_question(p, fn->code + j, fn->length - j);
-      lookup |= op == ZX_OP_BUILTIN &&
-                (fn->code[j].args[1] == ZX_BUILTIN_QUERY_SELECTOR ||
-                 fn->code[j].args[1] == ZX_BUILTIN_ELEMENT_BY_ID);
+      lookup |=
+          op == ZX_OP_BUILTIN && (fn->code[j].args[1] == ZX_BUILTIN_QUERY_SELECTOR ||
+                                  fn->code[j].args[1] == ZX_BUILTIN_ELEMENT_BY_ID);
     }
   }
   /* The full builder reports a page that needs both the engine and a DOM. */
@@ -716,7 +715,10 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
   driver_argument(d, "--native");
   driver_argument(d, driver_path(d, cache, "compiler/native"));
   driver_argument(d, plan);
-  driver_run(d);
+  int status = driver_cache_status(d);
+  if (status) {
+    zx_error("%s exited with status %d", d->args[0], status);
+  }
 }
 #endif
 
@@ -749,7 +751,10 @@ static void native_llvm_compile(Driver *d, const char *scratch, const char *obje
   driver_argument(d, "--llvm-units");
   driver_argument(d, driver_path(d, cache, "compiler/native/llvm"));
   driver_argument(d, plan);
-  driver_run(d);
+  int status = driver_cache_status(d);
+  if (status) {
+    zx_error("%s exited with status %d", d->args[0], status);
+  }
 }
 #endif
 
@@ -869,12 +874,13 @@ void driver_native(Driver *d, const char *target, const char *output,
   }
   driver_argument(d, driver_path(d, d->root, "src/zx/compiled.c"));
   driver_argument(d, driver_path(d, d->root, "src/zx/compiled_main.c"));
-  static const char *const core[] = {
-      "src/zx/value.c",     "src/zx/native.c",   "src/zx/protect.c",
-      "src/zx/frontend.c",  "src/zx/number.c",   "src/zx/load.c",
-      "src/zx/resources.c", "src/zx/verified.c", "src/zx/execute.c",
-      "src/zx/apps.c",      "src/zx/async.c",    "src/zx/fiber.c",
-      "src/zx/context.c",   NULL};
+  static const char *const core[] = {"src/zx/value.c",     "src/zx/native.c",
+                                     "src/zx/protect.c",   "src/zx/frontend.c",
+                                     "src/zx/number.c",    "src/zx/load.c",
+                                     "src/zx/resources.c", "src/zx/verified.c",
+                                     "src/zx/execute.c",   "src/zx/apps.c",
+                                     "src/zx/async.c",     "src/zx/fiber.c",
+                                     "src/zx/context.c",   NULL};
   for (size_t i = 0; core[i]; i++) {
     driver_argument(d, driver_path(d, d->root, core[i]));
   }

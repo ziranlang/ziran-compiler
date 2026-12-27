@@ -541,7 +541,7 @@ static void build_libraries(Driver *d, ZxValue plan) {
   driver_argument(d, "--providers");
   driver_argument(d, driver_path(d, cache, "compiler/providers"));
   driver_argument(d, file);
-  int status = driver_run_status(d);
+  int status = driver_cache_status(d);
   driver_remove_build(scratch);
   if (status) {
     zx_error("native provider build exited with status %d", status);
