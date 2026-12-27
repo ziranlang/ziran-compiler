@@ -39,7 +39,7 @@ static int modifier_end(Parser *p, int layout) {
 static Text modifier_chain(Parser *p, int layout) {
   Text pointerKeys = "", pointerFields = "";
   unsigned detectors = 0;
-  Text scroll = NULL, semantics = NULL, click = NULL;
+  Text scroll = NULL, semantics = NULL, click = NULL, toggle = NULL;
   Parser q = *p;
   Text style = NULL;
   while (take(&q, ".")) {
@@ -113,9 +113,42 @@ static Text modifier_chain(Parser *p, int layout) {
                  detectors ? fmt(p, ",pointerKeys:[%s]", pointerKeys) : "",
                  pointerFields, p->file_id, site, keys, build);
     }
+    if ((layout == 2 || layout == 3 || layout == 4) &&
+        drawing_symbol(&q, member, "androidx.compose.foundation.selection.",
+                       "toggleable")) {
+      if (click || toggle || !take(&q, "(")) {
+        return NULL;
+      }
+      Text value = expr(&q, 0);
+      if (!take(&q, ",")) {
+        return NULL;
+      }
+      Text enabled = expr(&q, 0);
+      if (!take(&q, ",")) {
+        return NULL;
+      }
+      Text role = next(&q);
+      if (!drawing_symbol(&q, role, "androidx.compose.ui.semantics.", "Role") ||
+          !take(&q, ".") || !take(&q, "Checkbox")) {
+        return NULL;
+      }
+      take(&q, ",");
+      need(&q, ")");
+      if (!at(&q, "{")) {
+        source_error(q.src, q.start, "toggleable requires onValueChange");
+      }
+      Text change = named_lambda(&q, 0, member);
+      toggle = fmt(
+          &q,
+          "(($value:boolean,$enabled:boolean,$change:(next:boolean)=>void)=>"
+          "({semanticChecked:$value,activate:$enabled?()=>$change(!$value):undefined}))"
+          "(%s,%s,%s)",
+          value, enabled, change);
+      continue;
+    }
     if (foundation_member(&q, member, "clickable") &&
         (layout == 2 || layout == 3 || layout == 4)) {
-      if (click) {
+      if (click || toggle) {
         return NULL;
       }
       if (take(&q, "(") && !take(&q, ")")) {
@@ -465,6 +498,9 @@ static Text modifier_chain(Parser *p, int layout) {
   }
   if (semantics) {
     result = fmt(p, "%s,afterSemantics:%s", semantics, result);
+  }
+  if (toggle) {
+    result = fmt(p, "%s,...%s", result, toggle);
   }
   if (click) {
     result = fmt(p, "%s,activate:%s", result, click);
