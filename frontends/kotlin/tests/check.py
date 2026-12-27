@@ -20,6 +20,9 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
                         "3.5 -3.5 3.5 3.5\nzero\n"),
         ("Hours.kts", "420\n"),
         ("Enums.kt", "1 SECOND Wearable\ntrue\nfalse\ntrue\nfalse\nfalse\n"),
+        ("Properties.kt", "read duration false\nwrite duration 15\nread snapshot false\n15\n"
+                          "read duration false\n7\nwrite duration 19\n19\nread local true\n"
+                          "write local 3\nread local true\n3 1\n"),
         ("Random.kt", "-1934310868\n5504686\n972016666\n6799136\n-280203964\n12418104\n"
                       "-1927351111\n4132666\n-1865362475\ntrue\ntrue\n16777216\n16777217\n110000016\n28450000\n"),
         ("Pairs.kt", "gain true true\nfalse\n5/8\nx\nQUIET, LOUD\ntrue\n"),

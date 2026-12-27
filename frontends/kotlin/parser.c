@@ -31,7 +31,7 @@ typedef struct Name {
   Text name;
   struct Name *next;
   Numeric numeric;
-  Text declared_type;
+  Text declared_type, access;
 } Name;
 
 typedef struct Binding {
@@ -50,7 +50,7 @@ typedef struct {
   int coerce, substring, narrow, list_init;
   int char_predicate, count_matching, pair, uri, result;
   Text uri_import, random_import;
-  int random_used;
+  int random_used, local_delegates;
   Name *properties;
   Name *results;
   Numeric receiver_kind;
@@ -90,7 +90,7 @@ static Text fmt(Parser *p, Text format, ...) {
 
 static void bind_name(Parser *p, Name **list, Text name) {
   Name *n = source_alloc(p->src->arena, sizeof *n);
-  *n = (Name){name, *list, NON_NUMERIC, NULL};
+  *n = (Name){name, *list, NON_NUMERIC, NULL, NULL};
   *list = n;
 }
 
@@ -427,7 +427,10 @@ static Text type(Parser *p) {
   }
   if (take(p, "<")) {
     Text item = type(p);
-    if (!strcmp(n, "Pair")) {
+    if (!strcmp(n, "KProperty") && lookup(p->type_imports, n) &&
+        !strcmp(lookup(p->type_imports, n), "kotlin.reflect.KProperty")) {
+      t = "{name:string}";
+    } else if (!strcmp(n, "Pair")) {
       need(p, ",");
       Text second = type(p);
       p->pair = 1;
@@ -526,8 +529,13 @@ static Text arguments(Parser *p) {
 }
 
 #include "lambdas.h"
+#include "properties.h"
 
 static Text reference(Parser *p, Text n) {
+  Name *slot = find_name(p->locals, n);
+  if (slot && slot->access) {
+    return slot->access;
+  }
   Text local = lookup(p->private_names, n);
   if (local && !has(p->locals, n) && !has(p->fields, n)) {
     n = local;
@@ -1341,6 +1349,9 @@ static Text stmt(Parser *p) {
     Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
     Text t = annotated ? fmt(p, ":%s", type(p)) : "";
     if (take(p, "by")) {
+      if (!at(p, "lazy")) {
+        return delegated_local(p, n, declared, immutable);
+      }
       if (!immutable) {
         source_error(p->src, p->start, "lazy requires val");
       }
@@ -1638,6 +1649,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
                "let result=0;for(let i=0;i<xs.length;i++){if(pred(xs[i]))result++;}"
                "return result;}\n%s",
                body);
+  }
+  if (p->local_delegates) {
+    body = fmt(p, "%s%s", delegate_classes(p), body);
   }
   if (p->char_predicate) {
     body = fmt(p, "%s%s", character_predicate(p), body);

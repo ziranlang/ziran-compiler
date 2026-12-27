@@ -58,6 +58,9 @@ static Text property(Parser *p, Text *init) {
   int annotated = take(p, ":");
   Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
   Text t = annotated ? type(p) : "any";
+  if (take(p, "by")) {
+    return delegated_member(p, init, n, t, declared, mutable);
+  }
   if (!mutable && take(p, "get")) {
     need(p, "(");
     need(p, ")");
@@ -208,6 +211,13 @@ static Text klass(Parser *p, int data, int is_enum) {
       } else if (at(p, "val") || at(p, "var")) {
         fields = fmt(p, "%s%s", fields, property(p, &init));
       } else {
+        if (take(p, "operator")) {
+          Parser look = *p;
+          need(&look, "fun");
+          if (!at(&look, "getValue") && !at(&look, "setValue")) {
+            source_error(p->src, p->start, "unsupported Kotlin operator");
+          }
+        }
         need(p, "fun");
         methods = fmt(p, "%s%s", methods, function(p, METHOD));
       }
