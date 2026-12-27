@@ -194,22 +194,68 @@ int __zxv_c_system(zx_value);
 
 /* The registration stack is shared across all C units in this image. */
 typedef void (*__c_exit_callback)(void);
-__c_exit_callback __c_exit_callbacks[32];
-unsigned __c_exit_count;
 
-static inline int atexit(__c_exit_callback f) {
-  if (!f || __c_exit_count >= 32) {
+struct __c_exit_handler {
+  __c_exit_callback plain;
+  void (*destructor)(void *);
+  void *argument, *dso;
+  struct __c_exit_handler *next;
+};
+struct __c_exit_handler *__c_exit_handlers;
+
+static inline int __c_register_exit(__c_exit_callback plain, void (*destructor)(void *),
+                                    void *argument, void *dso) {
+  if (!plain && !destructor) {
     return -1;
   }
-  __c_exit_callbacks[__c_exit_count++] = f;
+  struct __c_exit_handler *entry = malloc(sizeof *entry);
+  if (!entry) {
+    return -1;
+  }
+  entry->plain = plain;
+  entry->destructor = destructor;
+  entry->argument = argument;
+  entry->dso = dso;
+  entry->next = __c_exit_handlers;
+  __c_exit_handlers = entry;
   return 0;
 }
 
-static inline void __c_run_exit_handlers(void) {
-  while (__c_exit_count) {
-    __c_exit_callback f = __c_exit_callbacks[--__c_exit_count];
-    f();
+static inline int atexit(__c_exit_callback f) {
+  return __c_register_exit(f, NULL, NULL, NULL);
+}
+
+static inline int __cxa_atexit(void (*f)(void *), void *argument, void *dso) {
+  return __c_register_exit(NULL, f, argument, dso);
+}
+
+/* A destructor may register a new callback, invoke another DSO's finalizers,
+ * or reenter this one. Unlink it first and restart at the new head. */
+static inline void __cxa_finalize(void *dso) {
+  for (;;) {
+    struct __c_exit_handler **p = &__c_exit_handlers;
+    while (*p && dso && (*p)->dso != dso) {
+      p = &(*p)->next;
+    }
+    struct __c_exit_handler *entry = *p;
+    if (!entry) {
+      return;
+    }
+    *p = entry->next;
+    __c_exit_callback plain = entry->plain;
+    void (*destructor)(void *) = entry->destructor;
+    void *argument = entry->argument;
+    free(entry);
+    if (plain) {
+      plain();
+    } else {
+      destructor(argument);
+    }
   }
+}
+
+static inline void __c_run_exit_handlers(void) {
+  __cxa_finalize(NULL);
 }
 
 static inline void exit(int status) {
