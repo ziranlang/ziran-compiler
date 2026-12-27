@@ -679,11 +679,37 @@ static const char *const *library_exports(const char *module) {
       "e",    "exp",   "inf",  "infj",  "isclose", "isfinite", "isinf", "isnan",
       "log",  "log10", "nan",  "nanj",  "phase",   "pi",       "polar", "rect",
       "sin",  "sinh",  "sqrt", "tan",   "tanh",    "tau",      NULL};
-  static const char *const enum_names[] = {
-      "Enum",     "IntEnum",      "StrEnum",    "Flag",        "IntFlag", "ReprEnum",
-      "EnumType", "EnumMeta",     "auto",       "unique",      "member",  "nonmember",
-      "property", "FlagBoundary", "EnumCheck",  "STRICT",      "CONFORM", "EJECT",
-      "KEEP",     "UNIQUE",       "CONTINUOUS", "NAMED_FLAGS", "verify",  NULL};
+  static const char *const enum_names[] = {"Enum",
+                                           "IntEnum",
+                                           "StrEnum",
+                                           "Flag",
+                                           "IntFlag",
+                                           "ReprEnum",
+                                           "EnumType",
+                                           "EnumMeta",
+                                           "auto",
+                                           "unique",
+                                           "member",
+                                           "nonmember",
+                                           "property",
+                                           "FlagBoundary",
+                                           "EnumCheck",
+                                           "STRICT",
+                                           "CONFORM",
+                                           "EJECT",
+                                           "KEEP",
+                                           "UNIQUE",
+                                           "CONTINUOUS",
+                                           "NAMED_FLAGS",
+                                           "verify",
+                                           "EnumDict",
+                                           "global_enum",
+                                           "global_enum_repr",
+                                           "global_flag_repr",
+                                           "global_str",
+                                           "pickle_by_enum_name",
+                                           "pickle_by_global_name",
+                                           NULL};
   static const char *const pprint_names[] = {"pprint",      "pformat",  "isreadable",
                                              "isrecursive", "saferepr", "PrettyPrinter",
                                              "pp",          NULL};
@@ -1849,6 +1875,12 @@ static void collect_globals(Python *p, Tree *n) {
   }
   if (is(n, "alias")) {
     read = text(n, "name");
+  }
+  if (!strcmp(read, "global_enum") ||
+      (is(n, "ImportFrom") && !strcmp(text(n, "module"), "enum") &&
+       !strcmp(text(field(n, "names"), "name"), "*"))) {
+    p->uses_namespace = 1;
+    p->finds_modules = 1;
   }
   p->names_enums |=
       !strcmp(read, "IntEnum") ? 1
@@ -4490,6 +4522,7 @@ static void module_metadata(Python *p, const char *module, const char *const *na
 static const char *library_adapter(const char *file) {
   return !strcmp(file, "python-datetime/datetime.c") ||
                  !strcmp(file, "python-random/random.c") ||
+                 !strcmp(file, "python-csv/csv.c") ||
                  !strcmp(file, "python-statistics/statistics.c") ||
                  !strcmp(file, "python-struct/struct.c")
              ? "$numericModule"
@@ -5141,10 +5174,10 @@ static const struct {
  * program can reach, an exception whose text is not a plain string, a
  * SimpleNamespace made from a mapping, or a read of the named method. */
 static const char *const link_events[] = {
-    "Map",      "raise",       "positional", "__dict__", "__repr__",
-    "__eq__",   "__delattr__", "special",    "member",   "__getattribute__",
-    "extended", "metaclass",   "IntEnum",    "StrEnum",  "Flag",
-    "operator", "conversion",  "traceback"};
+    "Map",      "raise",       "positional", "__dict__",   "__repr__",
+    "__eq__",   "__delattr__", "special",    "member",     "__getattribute__",
+    "extended", "metaclass",   "IntEnum",    "StrEnum",    "Flag",
+    "operator", "conversion",  "traceback",  "global_enum"};
 
 enum {
   EVENT_MAP = 1,
@@ -5164,7 +5197,8 @@ enum {
   EVENT_FLAG = 1 << 14,
   EVENT_OPERATOR = 1 << 15,
   EVENT_CONVERSION = 1 << 16,
-  EVENT_TRACEBACK = 1 << 17
+  EVENT_TRACEBACK = 1 << 17,
+  EVENT_GLOBAL_ENUM = 1 << 18
 };
 
 static unsigned link_event(const char *name) {
@@ -5439,6 +5473,7 @@ static void close_links(Python *p, Prelude *links, const char *body,
   links->events |= p->names_member ? EVENT_MEMBER : 0;
   links->events |= p->names_getattribute ? EVENT_GETATTRIBUTE : 0;
   links->events |= p->names_enums * EVENT_INT_ENUM;
+  links->events |= p->finds_modules ? EVENT_GLOBAL_ENUM : 0;
   links->events |= p->names_traces ? EVENT_TRACEBACK : 0;
   links->events |= p->converts ? EVENT_CONVERSION : 0;
   links->events |= p->names_operators ? EVENT_OPERATOR : 0;

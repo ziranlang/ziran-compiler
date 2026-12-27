@@ -3101,6 +3101,13 @@ static const struct {
                        "_strptime_datetime:$lib_time.$parseDate};\n"},
     {"$lib_numbers", numbers_source},
     {"$lib_enum", enum_source},
+    {"$publishEnum",
+     "function $publishEnum(cls) {\n"
+     "  const scope = $programModule(cls.__module__);\n"
+     "  if (!scope) throw $errors.types.KeyError(cls.__module__);\n"
+     "  for (const [name, value] of cls.$names.entries()) scope[name] = value;\n"
+     "  return cls;\n"
+     "}\n"},
     {"$lib_pprint", pprint_source},
     {"$lib_ipaddress", ipaddress_source},
     {"$lib_configparser", configparser_source},
