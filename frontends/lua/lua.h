@@ -207,7 +207,7 @@ typedef SourceModule *(*LuaResolve)(Frontend *, SourceModule *, const char *);
 enum { LUA_REQUIRE_LIMIT = 16, LUA_LOADER_LIMIT = 4 };
 
 typedef struct {
-  const char *name, *open, *run, *method_range, *channel_map;
+  const char *name, *open, *run, *method_range, *channel_map, *check_range;
   /* Every reference to the name, including resolved build-time requires. */
   size_t references;
   /* The ziran/lua exports a host module's native code reads by name, as
@@ -307,7 +307,7 @@ typedef struct {
      runtime chunks read the image export table instead. */
   SourceModule *library;
   Symbol *entries[LUA_LIB_COUNT];
-  Symbol *facility;
+  Symbol *facility, *math_guard;
   Symbol *bootstrap;
   /* The base functions this chunk installs into the globals: every one
      when it can reach globals by a computed name, otherwise those it names

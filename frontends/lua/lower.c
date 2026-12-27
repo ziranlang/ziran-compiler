@@ -2080,6 +2080,9 @@ static void numeric_for(Emit *e, LuaNode *n) {
   if (ranged == UINT32_MAX) {
     ranged = method_range(e, n, start, limit);
   }
+  if (ranged == UINT32_MAX) {
+    ranged = checked_range(e, n, start, limit);
+  }
   uint32_t counter = fresh(e);
   move(e, counter, start);
   Loop loop;

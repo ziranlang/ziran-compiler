@@ -314,6 +314,7 @@ static void resolve_global(Frontend *f, LuaGlobal *global) {
     global->run = native_function(f, entry, "run");
     global->method_range = native_function(f, entry, "methodRange");
     global->channel_map = native_function(f, entry, "channelMap");
+    global->check_range = native_function(f, entry, "checkRange");
     read_requires(f, path, entry, global);
     read_loaders(f, path, entry, global);
   }
@@ -355,6 +356,7 @@ static void load_library(Frontend *f, LuaModule *lua, SourceModule *m) {
     }
   }
   lua->facility = frontend_find(lua->library->scope, "math_open", 0);
+  lua->math_guard = frontend_find(lua->library->scope, "math_guard", 0);
   if (!lua->facility) {
     source_error(&lua->library->source, 0,
                  "the ziran/lua module has no 'math_open' entry");
