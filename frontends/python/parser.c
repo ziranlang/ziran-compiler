@@ -1048,7 +1048,7 @@ static const char *const *library_exports(const char *module) {
                                                  "HIGHEST_PROTOCOL",
                                                  "DEFAULT_PROTOCOL",
                                                  NULL};
-  static const char *const pickletools_names[] = {"genops", "optimize", NULL};
+  static const char *const pickletools_names[] = {"dis", "genops", "optimize", NULL};
   static const char *const fractions_names[] = {"Fraction", NULL};
   static const char *const numbers_names[] = {"Number",   "Complex",  "Real",
                                               "Rational", "Integral", NULL};
