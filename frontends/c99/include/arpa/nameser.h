@@ -576,4 +576,6 @@ static inline int ns_parserr(ns_msg *handle, ns_sect section, int index,
   handle->next = index + 1;
   return 0;
 }
+
+#include <__resolver_records.h>
 #endif
