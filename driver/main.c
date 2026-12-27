@@ -488,9 +488,11 @@ int main(int argc, char **argv) {
     if (script.source.path) {
       buffers = &snapshot;
     }
-    /* Saved Python images and cached runs need the same traceback locations. */
-    int flags = (external_packages ? LINK_EXTERNAL_PACKAGES : 0) |
-                (!strcmp(command, "run") || ends(input, ".py") ? LINK_MODULE_LINES : 0);
+    /* Python builds its traceback from frames with line numbers. Keep C
+       support frames out of both saved images and cached script runs. */
+    int flags =
+        (external_packages ? LINK_EXTERNAL_PACKAGES : 0) |
+        (!strcmp(command, "run") && !ends(input, ".py") ? LINK_MODULE_LINES : 0);
     if (kotlin_count) {
       compiler_kotlin_package(&runtime, input, d.root, buffers, flags, kotlin_files,
                               kotlin_count);
