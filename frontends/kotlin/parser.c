@@ -56,7 +56,7 @@ typedef struct {
   unsigned init_depth;
   Text class_label, extension_label;
   int volatile_member, activity_star, activity_receiver;
-  int ranges, sum, receiver, division, group_by;
+  int ranges, sum, receiver, division, group_by, map_used;
   int coerce, substring, narrow, list_init;
   int decimal, char_predicate, count_matching, pair, uri, android_uri, result;
   Text uri_import, random_import;
@@ -87,7 +87,7 @@ typedef struct {
   Text package_name;
   size_t private_position;
   unsigned file_id;
-  Name *declarations, *references;
+  Name *declarations, *references, *map_expressions, *list_expressions;
 } Parser;
 
 static Text fmt(Parser *p, Text format, ...) {
@@ -626,6 +626,11 @@ static Text type(Parser *p) {
       if (!strcmp(n, "Array") || !strcmp(n, "List") || !strcmp(n, "MutableList") ||
           !strcmp(n, "Collection") || !strcmp(n, "Set")) {
         t = fmt(p, "%s[]", item);
+      } else if ((!strcmp(n, "Map") || !strcmp(n, "MutableMap") ||
+                  !strcmp(n, "LinkedHashMap")) &&
+                 !lookup(p->source_types, n) && !imported_type) {
+        p->map_used = 1;
+        t = fmt(p, "$KMap<%s>", item);
       } else if (!strcmp(n, "Sequence") && !lookup(p->source_types, n)) {
         p->sequence_used = 1;
         t = fmt(p, "$Sequence<%s>", item);
@@ -667,6 +672,8 @@ static Text type(Parser *p) {
     }
     if (!strcmp(n, "IllegalStateException")) {
       p->exception_types |= 2;
+    } else if (!strcmp(n, "NoSuchElementException")) {
+      p->exception_types |= 16;
     }
   }
   if (projected && at(p, "&")) {
@@ -836,10 +843,42 @@ static const char sequence_support[] =
     "$Sequence<any>(()=>$transform(input.iterator(),op,true));}\n"
     "}\n";
 
+#include "maps.h"
+
+/* Keep the result kind with the expression produced by this parser. Distinct
+ * expressions can have identical text in separate lexical scopes. */
+static Text collection_result(Parser *p, Name **list, Text value) {
+  bind_name(p, list, value);
+  return value;
+}
+
+static int collection_expression(Name *list, Text value) {
+  for (; list; list = list->next) {
+    if (list->name == value) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int map_receiver(Parser *p, Text x) {
+  if (collection_expression(p->map_expressions, x)) {
+    return 1;
+  }
+  Name *target =
+      !strncmp(x, "this.", 5) ? find_name(p->fields, x + 5) : find_name(p->locals, x);
+  Text t = target ? target->declared_type : NULL;
+  return t &&
+         (!strcmp(t, "Map") || !strcmp(t, "MutableMap") ||
+          !strcmp(t, "LinkedHashMap")) &&
+         !lookup(p->source_types, t) && !lookup(p->type_imports, t);
+}
+
 #include "lambdas.h"
 #include "call_arguments.h"
 static Text primary(Parser *, Numeric *);
 #include "compose.h"
+#include "material_theme.h"
 #include "properties.h"
 
 static Text reference(Parser *p, Text n) {
@@ -928,6 +967,7 @@ static Text literal(Parser *p, Text t) {
     p->char_predicate = q.char_predicate;
     p->count_matching = q.count_matching;
     p->pair = q.pair;
+    p->map_used |= q.map_used;
     p->monitor_used |= q.monitor_used;
     p->calendar |= q.calendar;
     p->uri = q.uri;
@@ -1560,6 +1600,16 @@ static Text primary(Parser *p, Numeric *kind) {
       return fmt(p, "%s.$open(%s,%s)", cls, context, filename);
     }
   }
+  /* Preserve fully qualified graphics references without changing imports. */
+  if (!binding && !strcmp(n, "androidx")) {
+    Parser q = *p;
+    if (take(&q, ".") && take(&q, "compose") && take(&q, ".") && take(&q, "ui") &&
+        take(&q, ".") && take(&q, "graphics") && take(&q, ".") &&
+        (at(&q, "Shadow") || at(&q, "Color"))) {
+      n = fmt(p, "androidx.compose.ui.graphics.%s", next(&q));
+      *p = q;
+    }
+  }
   /* Resolve fully qualified layouts without changing imports in the body. */
   if (!binding && !strcmp(n, "androidx")) {
     Parser look = *p;
@@ -1576,6 +1626,12 @@ static Text primary(Parser *p, Numeric *kind) {
       }
     }
   }
+  if (!binding) {
+    Text theme = material_theme_value(p, n);
+    if (theme) {
+      return theme;
+    }
+  }
   if (!binding && material_symbol(p, n, "MaterialTheme") && at(p, ".")) {
     Parser look = *p;
     next(&look);
@@ -1588,7 +1644,7 @@ static Text primary(Parser *p, Numeric *kind) {
       return fmt(p, "$materialValue($scope,'%s')", next(p));
     }
   }
-  Text ui_type = binding ? NULL : lookup(p->type_imports, n);
+  Text ui_type = binding ? NULL : strchr(n, '.') ? n : lookup(p->type_imports, n);
   if (ui_type && !strcmp(ui_type, "androidx.compose.foundation.text.KeyboardOptions") &&
       take(p, "(")) {
     need(p, "keyboardType");
@@ -1624,13 +1680,28 @@ static Text primary(Parser *p, Numeric *kind) {
     need(p, "None");
     return "'none'";
   }
-  if (!binding && at(p, "(") && !lookup(p->source_types, n) &&
+  if (!binding && !lookup(p->source_types, n) &&
       (ui_type ? !strcmp(ui_type, "androidx.compose.ui.graphics.Color")
                : !strcmp(n, "Color") &&
                      has(p->wildcards, "androidx.compose.ui.graphics."))) {
     Parser arg = *p;
-    next(&arg);
-    if (digit(*arg.token)) {
+    if (take(&arg, ".")) {
+      static const struct {
+        Text name, color;
+      } colors[] = {{"Black", "0xff000000"},   {"DarkGray", "0xff444444"},
+                    {"Gray", "0xff888888"},    {"LightGray", "0xffcccccc"},
+                    {"White", "0xffffffff"},   {"Red", "0xffff0000"},
+                    {"Green", "0xff00ff00"},   {"Blue", "0xff0000ff"},
+                    {"Yellow", "0xffffff00"},  {"Cyan", "0xff00ffff"},
+                    {"Magenta", "0xffff00ff"}, {"Transparent", "0x00000000"}};
+
+      for (size_t i = 0; i < sizeof colors / sizeof *colors; i++) {
+        if (take(&arg, colors[i].name)) {
+          *p = arg;
+          return colors[i].color;
+        }
+      }
+    } else if (take(&arg, "(") && digit(*arg.token)) {
       Numeric color_kind;
       Text argb = primary(&arg, &color_kind);
       if ((color_kind == INTEGER || color_kind == WIDE_INTEGER) && take(&arg, ")")) {
@@ -1671,6 +1742,22 @@ static Text primary(Parser *p, Numeric *kind) {
       !strcmp(n, "Exception")) {
     Text message = arguments(p);
     return fmt(p, "({$exception:\"%s\",message:%s})", n, *message ? message : "null");
+  }
+  if (!binding && !has(p->results, n) && (at(p, "(") || at(p, "<")) &&
+      (!strcmp(n, "mapOf") || !strcmp(n, "mutableMapOf") || !strcmp(n, "linkedMapOf") ||
+       !strcmp(n, "emptyMap") || !strcmp(n, "sortedMapOf"))) {
+    Text types = "any,any";
+    if (take(p, "<")) {
+      Text key = type(p);
+      need(p, ",");
+      Text value = type(p);
+      need(p, ">");
+      types = fmt(p, "%s,%s", key, value);
+    }
+    p->map_used = 1;
+    return collection_result(p, &p->map_expressions,
+                             fmt(p, "new $KMap<%s>([%s],%s)", types, arguments(p),
+                                 !strcmp(n, "sortedMapOf") ? "true" : "false"));
   }
   if (!strcmp(n, "Pair") && at(p, "(")) {
     p->pair = 1;
@@ -1776,7 +1863,12 @@ static Text primary(Parser *p, Numeric *kind) {
       return fmt(p, "(($s:any)=>{$s.$kotlinSet=true;return $s;})([...new Set([%s])])",
                  items);
     }
-    return fmt(p, "[%s]", items);
+    Text result = fmt(p, "[%s]", items);
+    if (!strcmp(n, "listOf") || !strcmp(n, "mutableListOf") ||
+        !strcmp(n, "emptyList") || !strcmp(n, "arrayListOf")) {
+      collection_result(p, &p->list_expressions, result);
+    }
+    return result;
   }
   if (!strcmp(n, "maxOf")) {
     return "Math.max";
@@ -1818,6 +1910,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  Text style = material_style_copy(p, x, dot, n);
+  if (style) {
+    return style;
+  }
   /* Compose Dp and Sp store a Float in logical units. Conversion to device
    * pixels is a Density operation at the point of measurement or drawing. */
   Text unit = lookup(p->type_imports, n);
@@ -1848,6 +1944,13 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       return fmt(p, "%s%slaunch(%s%s%s)", x, dot, args, *args ? "," : "", work);
     }
     return fmt(p, "%s%s%s(%s)", x, dot, n, args);
+  }
+  if (!strcmp(n, "getOrPut") && at(p, "(") && !has(p->extensions, n)) {
+    Text args = arguments(p);
+    if (!p->newline && at(p, "{")) {
+      args = fmt(p, "%s,%s", args, named_lambda(p, 0, n));
+    }
+    return fmt(p, "%s%sgetOrPut(%s)", x, dot, args);
   }
   if (!strcmp(n, "use") && at(p, "{") && !has(p->extensions, n)) {
     p->use_used = 1;
@@ -2112,6 +2215,14 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "sorted") && !*a && !has(p->extensions, n)) {
     return fmt(p, "%s.slice().sort(($a:any,$b:any)=>$a<$b?-1:$a>$b?1:0)", x);
   }
+  if (!strcmp(n, "toMap") && !*a && !has(p->extensions, n) && !map_receiver(p, x)) {
+    p->map_used = 1;
+    return collection_result(p, &p->map_expressions,
+                             fmt(p, "new $KMap<any,any>(%s,false)", x));
+  }
+  if (!strcmp(n, "toMap") && !*a && map_receiver(p, x)) {
+    return collection_result(p, &p->map_expressions, fmt(p, "%s.toMap()", x));
+  }
   if (!strcmp(n, "toSet") && !*a) {
     return fmt(p, "(($s:any)=>{$s.$kotlinSet=true;return $s;})([...new Set(%s)])", x);
   }
@@ -2160,7 +2271,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "drop")) {
     return fmt(p, "%s.slice(%s)", x, a);
   }
-  if (!strcmp(n, "get") && *a) {
+  if (!strcmp(n, "get") && *a && !map_receiver(p, x)) {
     return fmt(p, "%s[%s]", x, a);
   }
   if (!strcmp(n, "reversed")) {
@@ -2313,13 +2424,25 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
         source_error(p->src, p->start, "suspend call outside suspend function: %s", x);
       }
       x = fmt(p, suspend_call ? "(yield* %s(%s))" : "%s(%s)", x, named_arguments(p, x));
+      if (function && function->declared_type &&
+          !strncmp(function->declared_type, "$KMap<", 6)) {
+        collection_result(p, &p->map_expressions, x);
+      }
       continue;
     }
     if (take(p, "[")) {
       kind = NON_NUMERIC;
       Text index = expr(p, 0);
       need(p, "]");
-      x = fmt(p, "%s[%s]", x, index);
+      if (map_receiver(p, x)) {
+        if (take(p, "=")) {
+          x = fmt(p, "%s.put(%s,%s)", x, index, expr(p, 1));
+        } else {
+          x = fmt(p, "%s.get(%s)", x, index);
+        }
+      } else {
+        x = fmt(p, "%s[%s]", x, index);
+      }
       continue;
     }
     if (take(p, "!!")) {
@@ -2369,6 +2492,11 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     if (!strcmp(op, "-") && *y == '\'' && kind == NON_NUMERIC) {
       x = fmt(p, "(%s.charCodeAt(0)-%s.charCodeAt(0))", x, y);
       kind = INTEGER;
+      continue;
+    }
+    if (!strcmp(op, "+") && collection_expression(p->list_expressions, x)) {
+      x = collection_result(p, &p->list_expressions, fmt(p, "%s.concat(%s)", x, y));
+      kind = NON_NUMERIC;
       continue;
     }
     if (!strcmp(op, "to")) {
@@ -2712,6 +2840,9 @@ static Text stmt(Parser *p) {
     bind_name(p, &p->locals, n);
     p->locals->suspends = suspended;
     p->locals->numeric = annotated ? declared : inferred;
+    if (!annotated && map_receiver(p, v)) {
+      declared_type = "Map";
+    }
     if (!annotated && !strncmp(v, "new $StringBuilder(", 19)) {
       declared_type = "StringBuilder";
     }
@@ -3274,6 +3405,14 @@ static Node *kotlin_tree(Parser *p, Text body) {
             "this.first=a;this.second=b;}component1(){return this.first;}"
             "component2(){return this.second;}}\n%s",
             body);
+  }
+  if (p->map_used) {
+    body = fmt(p, "%s%s", map_support, body);
+  }
+  if (p->exception_types & 16) {
+    body = fmt(
+        p, "type NoSuchElementException={$exception:string,message:string|null};\n%s",
+        body);
   }
   if (p->group_by) {
     /* Map iteration preserves first key appearance. Each selector runs once,

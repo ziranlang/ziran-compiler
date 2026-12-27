@@ -181,6 +181,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.ranges |= p.ranges;
     shared.sum |= p.sum;
     shared.group_by |= p.group_by;
+    shared.map_used |= p.map_used;
   }
   shared.src = entry;
   shared.compiler_root = f->compiler_root;
