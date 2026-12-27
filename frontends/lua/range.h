@@ -430,6 +430,80 @@ static uint32_t periodic_sum(Emit *e, LuaNode *loop) {
   return done;
 }
 
+static LuaNode *range_difference(LuaNode *test, LuaVar *index) {
+  if (test->kind != LUA_BINARY || test->op != LUA_COMPARE_BASE + ZX_LUA_GT ||
+      !range_constant(test->b, index, NULL)) {
+    return NULL;
+  }
+  LuaNode *abs = range_value(test->a);
+  if (abs->kind != LUA_CALL || abs->a->kind != LUA_INDEX ||
+      abs->a->a->kind != LUA_GLOBAL || strcmp(abs->a->a->text, "math") ||
+      abs->a->b->kind != LUA_STRING || abs->a->b->length != 3 ||
+      memcmp(abs->a->b->text, "abs", 3) || !abs->list || abs->list->next) {
+    return NULL;
+  }
+  LuaNode *delta = range_value(abs->list);
+  if (delta->kind != LUA_BINARY || delta->op != ZX_LUA_SUB) {
+    return NULL;
+  }
+  return delta;
+}
+
+/* Two results from an indexed method may feed a short-circuit tolerance
+ * check. Neither expected series may read the locals created in the loop.
+ * Older providers reject this 14-argument form before reading the array. */
+static uint32_t checked_pair(Emit *e, LuaNode *loop, uint32_t start, uint32_t limit,
+                             const char *provider) {
+  LuaNode *decl = loop->d->a, *stmt = decl->next, *read = decl->list;
+  LuaVar *first = decl->vars, *index = loop->vars;
+  if (!first || !first->next || first->next->next || first->captured ||
+      first->next->captured || !read || read->next || read->kind != LUA_METHOD ||
+      read->list || read->a->kind != LUA_INDEX || read->a->a->kind != LUA_LOCAL ||
+      read->a->a->var->captured || read->a->a->var == index ||
+      !range_local(read->a->b, index) || !stmt || stmt->next || stmt->kind != LUA_IF ||
+      stmt->c || stmt->a->kind != LUA_OR) {
+    return UINT32_MAX;
+  }
+  LuaNode *test[] = {range_value(stmt->a->a), range_value(stmt->a->b)};
+  RangeArg expected[2] = {0};
+  for (unsigned i = 0; i < 2; i++) {
+    LuaNode *delta = range_difference(test[i], index);
+    if (!delta || !range_local(delta->a, i ? first->next : first) ||
+        test[i]->b->kind != LUA_NUMBER) {
+      return UINT32_MAX;
+    }
+    LuaNode *value = range_value(delta->b);
+    if (value->kind == LUA_BINARY && value->op == ZX_LUA_MUL &&
+        value->a->kind == LUA_NUMBER && range_local(value->b, index)) {
+      expected[i] = (RangeArg){.op = ZX_SERIES_MULTIPLY, .operand = value->a};
+    } else if (!range_argument(expected + i, value, index, NULL, NULL)) {
+      return UINT32_MAX;
+    }
+    for (LuaVar *var = first; var; var = var->next) {
+      if (range_local(expected[i].operand, var) ||
+          range_local(expected[i].offset, var)) {
+        return UINT32_MAX;
+      }
+    }
+  }
+  uint32_t dynamic = guard_math_entry(e, "abs");
+  Words call = {0};
+  push(e, &call, TEMP(e, NATIVE, name_index(e, provider)));
+  push(e, &call, read->a->a->var->slot);
+  push(e, &call, string(e, read->text, read->length));
+  push(e, &call, start);
+  push(e, &call, limit);
+  push(e, &call, number(e, test[0]->b->number));
+  push(e, &call, number(e, test[1]->b->number));
+  emit_series(e, &call, expected, 2);
+  uint32_t result = temporary(e, ZX_OP_CALL, call.data, call.count);
+  uint32_t miss = EMIT(e, BRANCH, result, 0);
+  uint32_t done = jump(e);
+  patch(e, miss, 1, here(e));
+  patch(e, dynamic, 1, here(e));
+  return done;
+}
+
 /* Skip a read-only loop only after the provider proves every comparison
  * succeeded. If any comparison fails, execute the original branch at its
  * original iteration. The Lua module checks math.abs without invoking any
@@ -437,7 +511,7 @@ static uint32_t periodic_sum(Emit *e, LuaNode *loop) {
 static uint32_t checked_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t limit) {
   LuaModule *lua = e->module->lua;
   LuaNode *stmt = loop->d->a;
-  if (!stmt || stmt->next || stmt->kind != LUA_IF || stmt->c || loop->vars->captured ||
+  if (!stmt || loop->vars->captured ||
       (loop->c && (loop->c->kind != LUA_NUMBER || loop->c->number != 1)) ||
       !lua->math_guard || e->runtime_chunk || lua->families[LUA_FAMILY_DEBUG]) {
     return UINT32_MAX;
@@ -446,21 +520,18 @@ static uint32_t checked_range(Emit *e, LuaNode *loop, uint32_t start, uint32_t l
   for (size_t i = 0; i < lua->global_count && !provider; i++) {
     provider = lua->globals[i].check_range;
   }
+  if (!provider) {
+    return UINT32_MAX;
+  }
+  if (stmt->kind == LUA_LOCAL_STATEMENT) {
+    return checked_pair(e, loop, start, limit, provider);
+  }
+  if (stmt->next || stmt->kind != LUA_IF || stmt->c) {
+    return UINT32_MAX;
+  }
   LuaNode *test = range_value(stmt->a);
-  if (!provider || test->kind != LUA_BINARY ||
-      test->op != LUA_COMPARE_BASE + ZX_LUA_GT ||
-      !range_constant(test->b, loop->vars, NULL)) {
-    return UINT32_MAX;
-  }
-  LuaNode *abs = range_value(test->a);
-  if (abs->kind != LUA_CALL || abs->a->kind != LUA_INDEX ||
-      abs->a->a->kind != LUA_GLOBAL || strcmp(abs->a->a->text, "math") ||
-      abs->a->b->kind != LUA_STRING || abs->a->b->length != 3 ||
-      memcmp(abs->a->b->text, "abs", 3) || !abs->list || abs->list->next) {
-    return UINT32_MAX;
-  }
-  LuaNode *delta = range_value(abs->list);
-  if (delta->kind != LUA_BINARY || delta->op != ZX_LUA_SUB) {
+  LuaNode *delta = range_difference(test, loop->vars);
+  if (!delta) {
     return UINT32_MAX;
   }
   LuaNode *read = range_value(delta->a);
