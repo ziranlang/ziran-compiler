@@ -379,12 +379,18 @@ typedef struct ResolvedImport {
   ImportDomain domain;
 } ResolvedImport;
 
+typedef struct ModuleEntry {
+  SourceModule module;
+  struct ModuleEntry *next;
+} ModuleEntry;
+
 typedef struct ImportCache {
   const char *project;
   int searched_project;
   const char *modules;
   PackageSource *packages;
   ResolvedImport *imports[256];
+  ModuleEntry *loaded[256];
 } ImportCache;
 
 /* The package that owns a source file in the SDK's modules tree, by its
@@ -501,17 +507,29 @@ static const char *module_id(Frontend *f, const char *path) {
   return out;
 }
 
-/* Preserve the exact spelling, including symlink-sensitive .. components.
- * A file import may try extensions, but the importing file must exist as named. */
-static ResolvedImport **import_slot(Frontend *f, const char *name, PackageImport kind,
-                                    ImportDomain domain) {
+static uint32_t import_hash(const char *name) {
   uint32_t hash = 0;
   for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
     hash = hash * 31 + *p;
   }
+  return hash;
+}
+
+/* Keep the same newest-first order as f->modules, including Lua files that
+ * can be loaded both on demand and during initialization. */
+static ModuleEntry **module_bucket(Frontend *f, const char *path) {
+  ImportCache *cache = f->import_cache;
+  size_t count = sizeof cache->loaded / sizeof *cache->loaded;
+  return &cache->loaded[import_hash(path) % count];
+}
+
+/* Preserve the exact spelling, including symlink-sensitive .. components.
+ * A file import may try extensions, but the importing file must exist as named. */
+static ResolvedImport **import_slot(Frontend *f, const char *name, PackageImport kind,
+                                    ImportDomain domain) {
   ImportCache *cache = f->import_cache;
   size_t count = sizeof cache->imports / sizeof *cache->imports;
-  ResolvedImport **slot = &cache->imports[hash % count];
+  ResolvedImport **slot = &cache->imports[import_hash(name) % count];
   while (*slot && ((*slot)->domain != domain || (*slot)->kind != kind ||
                    strcmp((*slot)->name, name))) {
     slot = &(*slot)->next;
@@ -1988,9 +2006,9 @@ static SourceModule *requested_module(Frontend *f, SourceModule *m, Node *reques
   if (!target) {
     return NULL;
   }
-  for (SourceModule *known = f->modules; known; known = known->next) {
-    if (!strcmp(known->path, target)) {
-      return known;
+  for (ModuleEntry *e = *module_bucket(f, target); e; e = e->next) {
+    if (!strcmp(e->module.path, target)) {
+      return &e->module;
     }
   }
   return load_module(f, target, f->builtins, 0, NULL);
@@ -2255,7 +2273,9 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
                                   const char **files, size_t count) {
   SourceModule *m = NULL;
   int file_only = f->lua_files && ends(path, ".lua");
-  for (m = f->modules; m; m = m->next) {
+  ModuleEntry **bucket = module_bucket(f, path);
+  for (ModuleEntry *e = *bucket; e; e = e->next) {
+    m = &e->module;
     if (m->file_only == file_only && !strcmp(m->path, path)) {
       if (m->state == 1) {
         if (!runtime || (m->tree && frontend_javascript(m))) {
@@ -2274,7 +2294,8 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
       goto imports;
     }
   }
-  m = source_alloc(&f->arena, sizeof *m);
+  ModuleEntry *entry = source_alloc(&f->arena, sizeof *entry);
+  m = &entry->module;
   compiler_profile_count("modules.discovered", 1);
   m->path = source_text(&f->arena, path, strlen(path));
   m->index = -1;
@@ -2284,6 +2305,8 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   m->scope = frontend_scope(f, builtins, NULL);
   m->next = f->modules;
   f->modules = m;
+  entry->next = *bucket;
+  *bucket = entry;
   if (ends(path, ".zx")) {
     /* One decode serves both the type binding and the code merge. */
     ZxRuntime *input = calloc(1, sizeof *input);
