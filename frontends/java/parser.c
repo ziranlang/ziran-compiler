@@ -949,8 +949,41 @@ static const char *mapped_type(Java *j, const char *base) {
   return base;
 }
 
-/* Unbounded parameters and explicit, non-nested type arguments are handled
- * by the shared checker. They do not allocate runtime type descriptors. */
+/* Java treats adjacent closing angles as individual tokens in type lists.
+ * Leave the shift operators intact everywhere else. */
+static int split_type_close(Lexer *l) {
+  if (!token_is(l, ">>") && !token_is(l, ">>>")) {
+    return 0;
+  }
+  l->token.text++;
+  l->token.start++;
+  return 1;
+}
+
+static int skip_type_arguments(Lexer *look, unsigned depth) {
+  if (!token_take(look, "<")) {
+    return 1;
+  }
+  if (depth >= 160) {
+    return 0;
+  }
+  do {
+    if (token_take(look, "?") && !token_take(look, "extends") &&
+        !token_take(look, "super")) {
+      continue;
+    }
+    if (look->token.kind != TOK_NAME) {
+      return 0;
+    }
+    lex_next(look);
+    if (!skip_type_arguments(look, depth + 1)) {
+      return 0;
+    }
+  } while (token_take(look, ","));
+  return split_type_close(look) || token_take(look, ">");
+}
+
+/* The shared checker handles type arguments without runtime descriptors. */
 static const char *parameterized(Java *j, const char *name, int declaration) {
   if (!declaration) {
     name = imported_type(j, name);
@@ -960,6 +993,9 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
   }
   if (!declaration && take(j, ">")) {
     return name;
+  }
+  if (++j->depth > 160) {
+    error(j, "type nesting too deep");
   }
   const char *prefix = name;
   do {
@@ -986,16 +1022,21 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
         }
       }
     } else {
+      if (token_is(&j->l, "<")) {
+        if (after(j, ">")) {
+          error(j, "expected a type argument");
+        }
+        arg = parameterized(j, arg, 0);
+      }
       arg = mapped_type(j, arg);
     }
-    size_t size = strlen(prefix) + strlen(arg) + 3;
-    char *next_name = source_alloc(j->l.source->arena, size);
-    snprintf(next_name, size, "%s%c%s%s", prefix, prefix == name ? '<' : ',', arg,
-             token_is(&j->l, ">") ? ">" : "");
-    prefix = next_name;
+    prefix = format(j, "%s%c%s", prefix, prefix == name ? '<' : ',', arg);
   } while (take(j, ","));
-  expect(j, ">");
-  return prefix;
+  if (!split_type_close(&j->l)) {
+    expect(j, ">");
+  }
+  j->depth--;
+  return format(j, "%s>", prefix);
 }
 
 static const char *type(Java *j) {
@@ -3451,21 +3492,8 @@ static void statement_body(Java *j) {
     }
     Lexer look = j->l;
     lex_next(&look);
-    if (token_take(&look, "<")) {
-      while (look.token.kind == TOK_NAME || token_is(&look, "?")) {
-        lex_next(&look);
-        if (token_take(&look, "extends") || token_take(&look, "super")) {
-          lex_next(&look);
-        }
-        if (!token_take(&look, ",")) {
-          break;
-        }
-      }
-      if (!token_take(&look, ">")) {
-        look.token.kind = TOK_END;
-      }
-    }
     int local = j->l.token.kind == TOK_NAME && !token_is(&j->l, "new") &&
+                skip_type_arguments(&look, 0) &&
                 (look.token.kind == TOK_NAME ||
                  (token_take(&look, "[") && token_is(&look, "]")));
     if (local) {

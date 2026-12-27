@@ -3,6 +3,14 @@ import sample.Map;
 
 class Math {}
 
+class Cell<T> {
+    T value;
+
+    Cell(T value) {
+        this.value = value;
+    }
+}
+
 public class Main {
     static int calls;
 
@@ -25,6 +33,13 @@ public class Main {
         Map map = new Map();
         Array array = new Array();
         System.out.println(sum(map, array) + Map.initial());
+        Cell<Cell<String>> left = new Cell<Cell<String>>(new Cell<String>("left"));
+        var right = new Cell<Cell<String>>(new Cell<String>("right"));
+        var deep = new Cell<Cell<Cell<String>>>(left);
+        System.out.println(deep.value.value.value);
+        System.out.println(right.value.value);
+        System.out.println(32 >> 2);
+        System.out.println(32 >>> 1);
         int Map = 4;
         System.out.println(Map);
         int saturated = (int) next();
