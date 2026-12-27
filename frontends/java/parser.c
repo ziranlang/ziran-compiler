@@ -55,7 +55,7 @@ typedef struct {
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
-  int imported_array;
+  Name *import_aliases;
   int math_calls;
   int big_numbers;
   int logging;
@@ -515,12 +515,13 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
     }
     source_error(j->l.source, at, "Java: unsupported import %s", name);
   }
-  /* Keep Java bindings out of the intrinsic Array namespace used by the
-   * generated helpers. Only type references use the alias, so fields and
-   * local variables keep their Java names. */
-  if (!strcmp(simple, "Array")) {
-    j->imported_array = 1;
-    simple = "Array as $javaImportedArray";
+  /* Keep imported classes distinct from the Array and Map intrinsics in
+   * generated helpers. Only type references use these aliases, so fields
+   * and local variables retain their Java names. */
+  if (!strcmp(simple, "Array") || !strcmp(simple, "Map")) {
+    const char *alias = format(j, "$javaImported%s", simple);
+    declare(j, &j->import_aliases, simple, alias, 0);
+    simple = format(j, "%s as %s", simple, alias);
   }
   emit_import(j, simple, target, 1);
 }
@@ -708,7 +709,8 @@ static int builder_type(Java *j, const char *name) {
 }
 
 static const char *imported_type(Java *j, const char *name) {
-  return j->imported_array && !strcmp(name, "Array") ? "$javaImportedArray" : name;
+  Name *alias = lookup(j->import_aliases, name);
+  return alias ? alias->type : name;
 }
 
 static const char *mapped_type(Java *j, const char *base) {

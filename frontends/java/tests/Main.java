@@ -1,3 +1,6 @@
+import sample.Array;
+import sample.Map;
+
 class Math {}
 
 public class Main {
@@ -12,7 +15,18 @@ public class Main {
         return value * 2;
     }
 
+    static int sum(Map map, Array array) {
+        return map.points() + array.points();
+    }
+
     public static void main(String[] args) {
+        // Class literals use generic maps in the generated descriptor helpers.
+        System.out.println(String.class.getName());
+        Map map = new Map();
+        Array array = new Array();
+        System.out.println(sum(map, array) + Map.initial());
+        int Map = 4;
+        System.out.println(Map);
         int saturated = (int) next();
         float rounded = 16777217f;
         double zero = 0.0;

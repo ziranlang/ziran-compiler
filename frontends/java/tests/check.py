@@ -13,7 +13,8 @@ import tempfile
 def verify(compiler, runner, validator, package, output, env):
     fixture = package / "tests/Main.java"
     with tempfile.TemporaryDirectory(prefix="java-jdk-", dir=output) as temporary:
-        subprocess.run(["javac", "--release", "21", "-d", temporary, str(fixture)],
+        subprocess.run(["javac", "--release", "21", "-d", temporary,
+                        "-sourcepath", str(fixture.parent), str(fixture)],
                        check=True)
         expected = subprocess.check_output(["java", "-cp", temporary, "Main"], text=True)
     image = output / "java-frontend.zx"
@@ -57,7 +58,7 @@ def main():
     output.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="java-jdk-", dir=output) as temporary:
         subprocess.run(["javac", "--release", "21", "-d", temporary,
-                        str(package / "tests/Main.java")], check=True)
+                        "-sourcepath", str(package / "tests"), str(package / "tests/Main.java")], check=True)
         expected = subprocess.check_output(["java", "-cp", temporary, "Main"], text=True)
     image = output / "java-sdk.zx"
     env = dict(os.environ, MAKEFLAGS="-j1")
