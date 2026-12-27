@@ -398,6 +398,39 @@ static void c_service_sources(Driver *d, ZxValue c, const char *directory,
   }
 }
 
+/* In an SDK checkout, ziran/host publishes its nested service descriptors
+ * through hosts.include. Resolve those names just as package updates do. */
+static char *sdk_service_directory(Driver *d, const char *name) {
+  char *modules = driver_path(d, d->root, "modules");
+  char *direct = driver_path(d, modules, name);
+  char *host = driver_path(d, modules, "host");
+  char *manifest = driver_path(d, host, "zx-package.json");
+  if (!host_exists(manifest) && errno == ENOENT) {
+    return direct;
+  }
+  ZxValue package = package_json(d->runtime, &d->arena, manifest);
+  ZxValue include = get(d, get(d, package, "hosts"), "include");
+  if (include.type != ZX_ARRAY) {
+    zx_error("expected hosts.include in %s", manifest);
+  }
+  size_t length = strlen(name);
+  for (size_t i = 0; i < include.heap->length; i++) {
+    const char *entry = text(d, include.heap->items[i]);
+    if (strncmp(entry, name, length) || strcmp(entry + length, "/")) {
+      continue;
+    }
+    char *nested = driver_path(d, host, name);
+    if (!host_readable(driver_path(d, nested, "service.json"))) {
+      continue;
+    }
+    if (host_readable(driver_path(d, direct, "service.json"))) {
+      zx_error("ambiguous SDK service %s in %s and %s", name, direct, nested);
+    }
+    return nested;
+  }
+  return direct;
+}
+
 /* The project's [services] and installed packages supply providers. An external
    contract permits the host to bind the name at runtime. Outside a project,
    the SDK's modules folder supplies the descriptor. */
@@ -406,7 +439,7 @@ static char *service_directory(Driver *d, ZxValue locked, const char *name,
   int external = 0;
   char *directory = locked_host(d, locked, name, "service", identity, &external);
   if (!d->sdk_lock) {
-    directory = driver_path(d, driver_path(d, d->root, "modules"), name);
+    directory = sdk_service_directory(d, name);
     return external_service_file(d, driver_path(d, directory, "service.json"))
                ? NULL
                : directory;

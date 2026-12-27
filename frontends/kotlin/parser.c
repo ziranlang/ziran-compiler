@@ -66,7 +66,7 @@ typedef struct {
       layout_receiver, collecting;
   Text room_tables;
   int room_version, room_open, datastore_used, android_context;
-  int uuid_used, utf8_used, intent_used, broadcast_used;
+  int uuid_used, utf8_used, intent_used, broadcast_used, alarm_used;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
       monitor_annotation;
   int compose_star, saveable_star, compose_used, box_used, flow_used, button_used,
@@ -88,6 +88,8 @@ typedef struct {
   unsigned serial;
   Binding *private_names;
   Text package_name;
+  Binding *android_receivers, *android_services;
+  Text android_application, android_application_name;
   size_t private_position;
   unsigned file_id;
   Name *declarations, *references, *map_expressions, *list_expressions;
@@ -540,6 +542,9 @@ static void annotations(Parser *p) {
 #include "android_pcm.h"
 #include "android_gatt.h"
 #include "android_context.h"
+#include "android_receivers.h"
+#include "android_services.h"
+#include "android_alarms.h"
 #include "private_files.h"
 #include "jobs.h"
 #include "java_values.h"
@@ -1073,6 +1078,7 @@ static Text literal(Parser *p, Text t) {
     p->jobs_used |= q.jobs_used;
     p->intent_used |= q.intent_used;
     p->broadcast_used |= q.broadcast_used;
+    p->alarm_used |= q.alarm_used;
     p->android_context |= q.android_context;
     p->mutex_used |= q.mutex_used;
     p->state_flow_used |= q.state_flow_used;
@@ -2093,6 +2099,11 @@ static Text primary(Parser *p, Numeric *kind) {
    * suspending lambda. Locals and actual members retain priority. */
   Name *implicit_owner =
       p->receiver && !binding ? find_name(p->locals, "$extensionOwner") : NULL;
+  Text implicit_receiver = "$receiver";
+  if (!implicit_owner && !binding) {
+    implicit_owner = find_name(p->fields, "$androidService");
+    implicit_receiver = "this";
+  }
   if (implicit_owner) {
     Text hidden = lookup(p->private_names, n);
     Text key = hidden ? hidden : n;
@@ -2100,15 +2111,18 @@ static Text primary(Parser *p, Numeric *kind) {
     Name *items = call ? p->extensions : p->extension_getters;
     for (Name *candidate = items; candidate; candidate = candidate->next) {
       if (strcmp(candidate->name, key) || !candidate->declared_type ||
-          strcmp(candidate->declared_type, implicit_owner->declared_type)) {
+          (strcmp(candidate->declared_type, implicit_owner->declared_type) &&
+           (strcmp(candidate->declared_type, "$KContext") ||
+            strcmp(implicit_owner->declared_type, "$KService")))) {
         continue;
       }
       if (!call) {
         *kind = candidate->numeric;
-        return fmt(p, "$get_%s($receiver)", key);
+        return fmt(p, "$get_%s(%s)", key, implicit_receiver);
       }
       Text args = arguments(p);
-      Text invoke = fmt(p, "$extension_%s($receiver%s%s)", key, *args ? "," : "", args);
+      Text invoke = fmt(p, "$extension_%s(%s%s%s)", key, implicit_receiver,
+                        *args ? "," : "", args);
       return candidate->suspends && p->in_suspend ? fmt(p, "(yield* %s)", invoke)
                                                   : invoke;
     }
@@ -3138,6 +3152,7 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
   enter(p);
   Numeric kind = NON_NUMERIC;
   Text x = primary(p, &kind);
+  Text safe_local = NULL, safe_expression = NULL;
   if (at(p, "<") && generic_call_ahead(p)) {
     next(p);
     Text t = type(p);
@@ -3190,7 +3205,12 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
                   "$receiver===null?null:%s;})%s%s))",
                   call, p->class_label ? ".call(this," : "(", x);
         } else {
+          Text local = has(p->locals, x) ? x : NULL;
           x = fmt(p, "(($receiver:any)=>$receiver===null?null:%s)(%s)", call, x);
+          if (local) {
+            safe_local = local;
+            safe_expression = x;
+          }
           if (collection_expression(p->list_expressions, call)) {
             collection_result(p, &p->list_expressions, x);
           }
@@ -3283,11 +3303,20 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     }
     next(p);
     Numeric right;
+    Text literal = p->token;
     Text y = typed_expr(p, prec + 1, &right), op = binary[i].lower;
     if (prec == 4 && strlen(binary[i].op) == 2 && !(kind && right) &&
         strcmp(x, "null") && strcmp(y, "null")) {
       p->equality_used = 1;
-      x = fmt(p, "(%s$kEquals(%s,%s))", *op == '!' ? "!" : "", x, y);
+      /* A safe access equal to a non-null literal proves that its local
+       * receiver is present. Preserve that fact for the checked branch. */
+      if (safe_expression == x && !strcmp(op, "===") && !strcmp(literal, y) &&
+          ((*y == '"' && !strchr(y, '$')) || !strcmp(y, "true") ||
+           !strcmp(y, "false"))) {
+        x = fmt(p, "(%s!==null && $kEquals(%s,%s))", safe_local, x, y);
+      } else {
+        x = fmt(p, "(%s$kEquals(%s,%s))", *op == '!' ? "!" : "", x, y);
+      }
       kind = NON_NUMERIC;
       continue;
     }
@@ -4256,28 +4285,46 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->utf8_used) {
     body = fmt(p, "%s%s", utf8_support, body);
   }
+  if (p->alarm_used) {
+    body = fmt(p, "%s%s", android_alarm_support, body);
+  }
+  if (p->android_services) {
+    body = fmt(p, "%s%s", android_service_support(p), body);
+  }
+  if (p->android_receivers) {
+    body = fmt(p, "%s%s", android_receiver_support(p), body);
+  }
+  if (p->android_receivers || p->android_services) {
+    body = fmt(p, "%s%s", android_application_support(p), body);
+  }
   if (p->android_context) {
-    body =
-        fmt(p, "%s%s%s%s%s%s%s%s%s", android_context_support,
-            fmt(p, "%s%s", p->gatt_used ? android_gatt_members : "",
-                (p->pcm_used || p->gatt_used)
-                    ? fmt(p,
-                          "getSystemService(type:any):any{%s%sthrow "
-                          "{$exception:'UnsupportedOperationException',message:type."
-                          "name};}",
-                          p->pcm_used ? "if(type.name==='android.media.AudioManager')"
-                                        "return $kAudioManager;"
-                                      : "",
-                          p->gatt_used ? "if(type.name==='android.bluetooth."
-                                         "BluetoothManager')return $kBluetooth;"
-                                       : "")
-                    : ""),
-            p->files_used ? "get noBackupFilesDir(){return new $KFile(null,'');}" : "",
-            p->broadcast_used ? "sendBroadcast(intent:$KIntent){$kSend(intent);}" : "",
-            android_context_members, p->files_used ? private_files_support : "",
-            p->broadcast_used ? android_broadcast_support : "",
-            p->gatt_used ? android_gatt_support : "",
-            p->pcm_used ? fmt(p, "%s%s", android_pcm_support, body) : body);
+    body = fmt(
+        p, "%s%s%s%s%s%s%s%s%s", android_context_support,
+        fmt(p, "%s%s", p->gatt_used ? android_gatt_members : "",
+            (p->pcm_used || p->gatt_used || p->alarm_used)
+                ? fmt(p,
+                      "getSystemService(type:any):any{%s%s%sthrow "
+                      "{$exception:'UnsupportedOperationException',message:type."
+                      "name};}",
+                      p->alarm_used
+                          ? "if(type.name==='android.app.AlarmManager')return $kAlarms;"
+                          : "",
+                      p->pcm_used ? "if(type.name==='android.media.AudioManager')"
+                                    "return $kAudioManager;"
+                                  : "",
+                      p->gatt_used ? "if(type.name==='android.bluetooth."
+                                     "BluetoothManager')return $kBluetooth;"
+                                   : "")
+                : ""),
+        p->files_used ? "get noBackupFilesDir(){return new $KFile(null,'');}" : "",
+        p->broadcast_used ? "sendBroadcast(intent:$KIntent){$kSend(intent);}" : "",
+        p->android_services
+            ? fmt(p, "%s%s", android_service_members, android_context_members)
+            : android_context_members,
+        p->files_used ? private_files_support : "",
+        p->broadcast_used ? android_broadcast_support : "",
+        p->gatt_used ? android_gatt_support : "",
+        p->pcm_used ? fmt(p, "%s%s", android_pcm_support, body) : body);
   }
   if (p->bytes_used) {
     body = fmt(p, "%s%s", kotlin_byte_support, body);

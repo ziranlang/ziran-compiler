@@ -6,6 +6,22 @@ static Text android_context_type(Parser *p, Text n) {
   }
   Text imported = lookup(p->type_imports, n);
   Text path = imported ? imported : n;
+  Text app = !strncmp(path, "android.app.", 12)               ? path + 12
+             : !imported && has(p->wildcards, "android.app.") ? n
+                                                              : NULL;
+  if ((app && !strcmp(app, "AlarmManager.AlarmClockInfo")) ||
+      (!strcmp(n, "AlarmManager.AlarmClockInfo") &&
+       lookup(p->type_imports, "AlarmManager") &&
+       !strcmp(lookup(p->type_imports, "AlarmManager"), "android.app.AlarmManager"))) {
+    p->alarm_used = p->android_context = p->map_used = p->broadcast_used =
+        p->intent_used = 1;
+    return "$KAlarmClockInfo";
+  }
+  if (app && (!strcmp(app, "AlarmManager") || !strcmp(app, "PendingIntent"))) {
+    p->alarm_used = p->android_context = p->map_used = p->broadcast_used =
+        p->intent_used = 1;
+    return fmt(p, "$K%s", app);
+  }
   Text bluetooth = android_bluetooth_type(p, n, path, imported != NULL);
   if (bluetooth) {
     return bluetooth;
@@ -13,6 +29,17 @@ static Text android_context_type(Parser *p, Text n) {
   Text pcm = android_pcm_type(p, n, path, imported != NULL);
   if (pcm) {
     return pcm;
+  }
+  if (!strcmp(path, "android.app.Service") ||
+      (!imported && !strcmp(n, "Service") && has(p->wildcards, "android.app."))) {
+    p->android_context = p->map_used = p->intent_used = p->broadcast_used = 1;
+    return "$KService";
+  }
+  if (!strcmp(path, "android.content.BroadcastReceiver") ||
+      (!imported && !strcmp(n, "BroadcastReceiver") &&
+       has(p->wildcards, "android.content."))) {
+    p->android_context = p->map_used = p->intent_used = 1;
+    return "$KBroadcastReceiver";
   }
   if (!strcmp(path, "android.content.Intent") || !strcmp(n, "$KIntent") ||
       (!imported && !strcmp(n, "Intent") && has(p->wildcards, "android.content."))) {
@@ -30,8 +57,8 @@ static Text android_context_type(Parser *p, Text n) {
                : "$KFile";
   }
   Text result = NULL;
-  if (!strcmp(n, "$KApplication") || !strcmp(n, "$KContext") ||
-      !strcmp(n, "$KPreferences")) {
+  if (!strcmp(n, "$KService") || !strcmp(n, "$KApplication") ||
+      !strcmp(n, "$KContext") || !strcmp(n, "$KPreferences")) {
     return n;
   }
   if (!strcmp(path, "android.content.Context") ||
@@ -60,9 +87,17 @@ static Text android_context_type(Parser *p, Text n) {
 }
 
 static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text receiver) {
-  static Text const context[] = {
-      "getSharedPreferences", "getDatabasePath",  "applicationContext",  "packageName",
-      "sendBroadcast",        "getSystemService", "checkSelfPermission", NULL};
+  static Text const context[] = {"getSharedPreferences",
+                                 "getDatabasePath",
+                                 "applicationContext",
+                                 "packageName",
+                                 "sendBroadcast",
+                                 "getSystemService",
+                                 "checkSelfPermission",
+                                 "startService",
+                                 "startForegroundService",
+                                 "stopService",
+                                 NULL};
   static Text const prefs[] = {"getFloat",  "getInt",     "getLong",
                                "getString", "getBoolean", "getStringSet",
                                "all",       "edit",       NULL};
@@ -82,7 +117,8 @@ static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text rece
     }
     return;
   }
-  int app = !strcmp(type, "$KContext") || !strcmp(type, "$KApplication");
+  int app = !strcmp(type, "$KContext") || !strcmp(type, "$KApplication") ||
+            !strcmp(type, "$KService");
   if (!app && strcmp(type, "$KPreferences")) {
     return;
   }
@@ -90,6 +126,10 @@ static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text rece
   for (int i = 0; names[i]; ++i) {
     bind_name(p, scope, names[i]);
     (*scope)->access = fmt(p, "%s.%s", receiver, names[i]);
+  }
+  if (!strcmp(type, "$KService")) {
+    bind_name(p, scope, "javaClass");
+    (*scope)->access = fmt(p, "%s.javaClass", receiver);
   }
   if (app) {
     bind_name(p, scope, "MODE_PRIVATE");
@@ -166,7 +206,7 @@ static const char android_context_members[] =
     "getDatabasePath(name:string){const "
     "result=$kRequest({file:name,mode:0,op:'databasePath'});"
     "return {name:result.name,parent:result.parent};}}\n"
-    "class $KApplication extends $KContext{}\n";
+    "class $KApplication extends $KContext{onCreate(){}}\n";
 
 static const char android_intent_support[] =
     "class $KIntent {\n"
@@ -209,9 +249,12 @@ static const char android_intent_support[] =
     "getIntExtra(key:string,def:number):number{return "
     "this.hasExtra(key)&&this.extras[key].type==='int'?Number(this.extras[key].value):"
     "def;}\n"
-    "getLongExtra(key:string,def:number):number{return "
-    "this.hasExtra(key)&&this.extras[key].type==='long'?Number(this.extras[key].value):"
-    "def;}\n"
+    "getLongExtra(key:string,def:number):number{\n"
+    "if(!this.hasExtra(key)||this.extras[key].type!=='long')return def;\n"
+    "const value=Number(this.extras[key].value);\n"
+    "if(!Number.isSafeInteger(value))throw {$exception:'IllegalArgumentException',"
+    "message:'Inexact long extra'};\n"
+    "return value;}\n"
     "}\n";
 
 static const char android_broadcast_support[] =

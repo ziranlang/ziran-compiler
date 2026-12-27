@@ -409,7 +409,56 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         }
       }
       p->fields = saved;
+      if (!strcmp(parent, "$KService")) {
+        if (outer_class_label || singleton || *generic || *params) {
+          source_error(p->src, p->start,
+                       "expected a top-level no-argument Android service");
+        }
+        Text full = *p->package_name ? fmt(p, "%s.%s", p->package_name, p->class_label)
+                                     : p->class_label;
+        associate(p, &p->android_services, full, n);
+        super = fmt(p, "super('%s');", full);
+        bind_android_receiver(p, "$KContext", &p->fields, "this");
+        bind_name(p, &p->fields, "$androidService");
+        p->fields->declared_type = "$KService";
+        static Text const methods[] = {"stopSelf", "stopSelfResult", "application",
+                                       "javaClass", NULL};
+        for (int i = 0; methods[i]; i++) {
+          bind_name(p, &p->fields, methods[i]);
+        }
+        static Text const flags[] = {"START_STICKY",
+                                     "START_NOT_STICKY",
+                                     "START_REDELIVER_INTENT",
+                                     "START_STICKY_COMPATIBILITY",
+                                     "START_FLAG_REDELIVERY",
+                                     "START_FLAG_RETRY",
+                                     NULL};
+        for (int i = 0; flags[i]; i++) {
+          bind_name(p, &p->fields, flags[i]);
+          p->fields->access =
+              java_sdk_constant(fmt(p, "android.app.Service#%s", flags[i]));
+          p->fields->numeric = INTEGER;
+        }
+      }
+      if (!strcmp(parent, "$KBroadcastReceiver")) {
+        if (outer_class_label || singleton || *generic || *params) {
+          source_error(p->src, p->start,
+                       "expected a top-level no-argument Android receiver");
+        }
+        Text full = *p->package_name ? fmt(p, "%s.%s", p->package_name, p->class_label)
+                                     : p->class_label;
+        associate(p, &p->android_receivers, full, n);
+        bind_name(p, &p->fields, "goAsync");
+      }
       if (!strcmp(parent, "$KApplication")) {
+        if (p->android_application && strcmp(p->android_application, n)) {
+          p->android_application = "";
+        } else {
+          p->android_application = n;
+          p->android_application_name =
+              *p->package_name ? fmt(p, "%s.%s", p->package_name, p->class_label)
+                               : p->class_label;
+        }
         bind_android_receiver(p, parent, &p->fields, "this");
       }
     } while (take(p, ","));

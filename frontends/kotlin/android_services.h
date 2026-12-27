@@ -1,0 +1,81 @@
+/* Android supplies the service lifetime and restart policy. */
+static const char android_service_members[] =
+    "startService(intent:$KIntent){return $kServiceIntent('startService',intent);}\n"
+    "startForegroundService(intent:$KIntent){return "
+    "$kServiceIntent('startForegroundService',intent);}\n"
+    "stopService(intent:$KIntent):boolean{return "
+    "$kServiceIntent('stopService',intent);}\n";
+
+static Text android_service_support(Parser *p) {
+  Text cases = "";
+  for (Binding *b = p->android_services; b; b = b->next) {
+    cases = fmt(p, "%sif(name==='%s')service=new %s();\n", cases, b->name, b->value);
+  }
+  return fmt(
+      p,
+      "const $kServiceStop=$kService('started-services');\n"
+      "const $kLiveServices:any=Object.create(null);\n"
+      "function $kServiceReply(wire:any):any{\n"
+      "  const reply=wire?JSON.parse(wire):null;\n"
+      "  if(!reply||reply.ok!==true){\n"
+      "    const error=reply&&reply.error?reply.error:'IllegalStateException';\n"
+      "    throw {$exception:error,message:error};\n"
+      "  }\n"
+      "  return reply.value;\n"
+      "}\n"
+      "function $kServiceIntent(op:string,intent:$KIntent):any{\n"
+      "  return "
+      "$kServiceReply($kBroadcast(JSON.stringify({op:op,intent:{action:intent.action,"
+      "packageName:intent.packageName,component:intent.component,extras:intent.extras}}"
+      ")));\n"
+      "}\n"
+      "class $KService extends $KContext{\n"
+      "  $component:string;\n"
+      "  constructor(name:string){super();this.$component=name;}\n"
+      "  get javaClass(){return {name:this.$component};}\n"
+      "  get applicationContext():$KContext{return $kReceiverApp;}\n"
+      "  get application():$KApplication{return $kReceiverApp;}\n"
+      "  onCreate(){}\n"
+      "  onDestroy(){}\n"
+      "  "
+      "stopSelf(id:number=-1){$kServiceReply($kServiceStop(JSON.stringify({component:"
+      "this.$component,startId:id,result:false})));}\n"
+      "  stopSelfResult(id:number):boolean{return "
+      "$kServiceReply($kServiceStop(JSON.stringify({component:this.$component,startId:"
+      "id,result:true})));}\n"
+      "}\n"
+      "export function AndroidStartedServiceFrame():boolean{return "
+      "Object.keys($kLiveServices).length>0;}\n"
+      "export function AndroidStartedService(request:string):string{\n"
+      "  const wire=JSON.parse(request);\n"
+      "  const name=wire.component;\n"
+      "  let service:any=$kLiveServices[name];\n"
+      "  if(wire.op==='create'){\n"
+      "    if(service)throw new Error('Duplicate Android service creation');\n"
+      "    if(!$kReceiverApp){%s}\n"
+      "%s    if(!service)throw new Error('Unknown Android service '+name);\n"
+      "    $kLiveServices[name]=service;\n"
+      "    service.onCreate();\n"
+      "    return 'ready';\n"
+      "  }\n"
+      "  if(!service)throw new Error('Android service has not been created');\n"
+      "  if(wire.op==='destroy'){\n"
+      "    delete $kLiveServices[name];\n"
+      "    service.onDestroy();\n"
+      "    return 'done';\n"
+      "  }\n"
+      "  if(wire.op!=='start')throw new Error('Unknown Android service operation');\n"
+      "  const data=wire.intent;\n"
+      "  let intent:any=null;\n"
+      "  if(data){\n"
+      "    intent=new $KIntent(data.action===undefined?null:data.action);\n"
+      "    intent.component=data.component;\n"
+      "    intent.packageName=data.packageName===undefined?null:data.packageName;\n"
+      "    intent.extras=data.extras;\n"
+      "  }\n"
+      "  return String(service.onStartCommand(intent,wire.flags,wire.startId));\n"
+      "}\n",
+      p->android_application ? "throw new Error('Android Application has not started');"
+                             : "AndroidApplicationService('android.app.Application');",
+      cases);
+}

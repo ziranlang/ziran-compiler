@@ -169,6 +169,11 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.jobs_used |= p.jobs_used;
     shared.intent_used |= p.intent_used;
     shared.broadcast_used |= p.broadcast_used;
+    shared.alarm_used |= p.alarm_used;
+    shared.android_receivers = p.android_receivers;
+    shared.android_services = p.android_services;
+    shared.android_application = p.android_application;
+    shared.android_application_name = p.android_application_name;
     shared.android_context |= p.android_context;
     shared.monitor_used |= p.monitor_used;
     shared.calendar |= p.calendar;
