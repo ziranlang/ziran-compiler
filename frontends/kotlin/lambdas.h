@@ -129,7 +129,10 @@ static Text named_lambda(Parser *p, int render, Text label) {
                p->class_label ? (*params ? "this:any," : "this:any") : "", params,
                binds, body, p->class_label ? ".bind(this)" : "");
   }
-  return fmt(p, "(%s)=>{%s%s}", params, binds, body);
+  Text fn = fmt(p, "(%s)=>{%s%s}", params, binds, body);
+  return collection_expression(p->list_expressions, body)
+             ? collection_result(p, &p->list_expressions, fn)
+             : fn;
 }
 
 static Text lambda_mode(Parser *p, int render) {

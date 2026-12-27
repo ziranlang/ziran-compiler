@@ -74,7 +74,7 @@ typedef struct {
       hidden_function;
   size_t unit_if;
   Name *results, *suspending;
-  int jobs_used, https_used;
+  int jobs_used, https_used, files_used;
   int suspend_modifier, in_suspend, coroutine_used, mutex_used, exception_types;
   int equality_used, state_flow_used;
   Numeric receiver_kind;
@@ -538,6 +538,7 @@ static void annotations(Parser *p) {
 
 #include "zoned_time.h"
 #include "android_context.h"
+#include "private_files.h"
 #include "jobs.h"
 #include "java_values.h"
 #include "https.h"
@@ -888,6 +889,7 @@ static const char sequence_support[] =
     "while(iter.hasNext())yield iter.next();}\n"
     "toList():T[]{const iter=this.iterator();const "
     "result:T[]=[];while(iter.hasNext())result.push(iter.next());return result;}\n"
+    "mapNotNull(op:any):any{return this.mapIndexedNotNull((i:number,x:any)=>op(x));}\n"
     "mapIndexedNotNull(op:any):any{const input=this;return new "
     "$Sequence<any>(()=>$transform(input.iterator(),op,false));}\n"
     "filterIndexed(op:any):any{const input=this;return new "
@@ -1056,6 +1058,7 @@ static Text literal(Parser *p, Text t) {
     p->datastore_used |= q.datastore_used;
     p->uuid_used |= q.uuid_used;
     p->utf8_used |= q.utf8_used;
+    p->files_used |= q.files_used;
     p->https_used |= q.https_used;
     p->jobs_used |= q.jobs_used;
     p->intent_used |= q.intent_used;
@@ -1562,6 +1565,10 @@ static Text primary(Parser *p, Numeric *kind) {
     Text owner = lookup(p->type_imports, n);
     if (at(p, "(") && !has(p->results, n)) {
       Text platform = android_context_type(p, n);
+      if (platform &&
+          (!strcmp(platform, "$KFile") || !strcmp(platform, "$KRandomAccessFile"))) {
+        return fmt(p, "new %s(%s)", platform, arguments(p));
+      }
       if (platform && !strcmp(platform, "$KIntent")) {
         return collection_result(p, &p->intent_expressions,
                                  fmt(p, "new $KIntent(%s)", arguments(p)));
@@ -2120,6 +2127,25 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  if (!strcmp(n, "noBackupFilesDir") && p->android_context) {
+    p->files_used = p->sequence_used = 1;
+  }
+  if (p->files_used && !has(p->extensions, n) &&
+      (!strcmp(n, "listFiles") || !strcmp(n, "toList")) && at(p, "(")) {
+    Parser look = *p;
+    next(&look);
+    if (take(&look, ")")) {
+      *p = look;
+      return collection_result(p, &p->list_expressions, fmt(p, "%s%s%s()", x, dot, n));
+    }
+  }
+  if (p->files_used && !strcmp(n, "useLines") && at(p, "{") && !has(p->extensions, n)) {
+    Text callback = named_lambda(p, 0, n),
+         result = fmt(p, "%s%s%s(%s)", x, dot, n, callback);
+    return collection_expression(p->list_expressions, callback)
+               ? collection_result(p, &p->list_expressions, result)
+               : result;
+  }
   if (!strcmp(n, "sendBroadcast") && at(p, "(") && !has(p->extensions, n)) {
     Text owner = receiver_type(p, x);
     Text platform = owner ? android_context_type(p, owner) : NULL;
@@ -2344,6 +2370,11 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     }
   }
   if (!strcmp(n, "orEmpty") && !has(p->extensions, n) && at(p, "(")) {
+    if (collection_expression(p->list_expressions, x)) {
+      need(p, "(");
+      need(p, ")");
+      return collection_result(p, &p->list_expressions, fmt(p, "(%s ?? [])", x));
+    }
     Text open = strchr(x, '(');
     Name *function =
         open ? find_name(p->results, source_text(p->src->arena, x, open - x)) : NULL;
@@ -2627,6 +2658,17 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "toSet") && !*a) {
     return set_result(p, x);
   }
+  if (!strcmp(n, "single") && !*a && !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    return fmt(p,
+               "(($xs:any)=>{if(!$xs.length)throw "
+               "{$exception:'NoSuchElementException',message:'Empty "
+               "collection'};if($xs.length!==1)throw "
+               "{$exception:'IllegalArgumentException',message:'More than one "
+               "element'};return $xs[0];})(%s)",
+               x);
+  }
   if (!strcmp(n, "singleOrNull") && !*a) {
     return fmt(p, "(($items:any)=>$items.length===1?$items[0]:null)(%s)", x);
   }
@@ -2813,6 +2855,9 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
                   call, p->class_label ? ".call(this," : "(", x);
         } else {
           x = fmt(p, "(($receiver:any)=>$receiver===null?null:%s)(%s)", call, x);
+          if (collection_expression(p->list_expressions, call)) {
+            collection_result(p, &p->list_expressions, x);
+          }
         }
       } else {
         x = member(p, x, dot, &kind);
@@ -2833,7 +2878,11 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       if (suspend_call && !p->in_suspend && !p->collecting) {
         source_error(p->src, p->start, "suspend call outside suspend function: %s", x);
       }
+      int file_listing = p->files_used && !strcmp(x, "$receiver.listFiles");
       x = fmt(p, suspend_call ? "(yield* %s(%s))" : "%s(%s)", x, named_arguments(p, x));
+      if (file_listing) {
+        collection_result(p, &p->list_expressions, x);
+      }
       if (function && function->declared_type &&
           !strncmp(function->declared_type, "$KMap<", 6)) {
         collection_result(p, &p->map_expressions, x);
@@ -3832,10 +3881,11 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->android_context) {
     body =
-        fmt(p, "%s%s%s%s%s", android_context_support,
+        fmt(p, "%s%s%s%s%s%s%s", android_context_support,
+            p->files_used ? "get noBackupFilesDir(){return new $KFile(null,'');}" : "",
             p->broadcast_used ? "sendBroadcast(intent:$KIntent){$kSend(intent);}" : "",
-            android_context_members, p->broadcast_used ? android_broadcast_support : "",
-            body);
+            android_context_members, p->files_used ? private_files_support : "",
+            p->broadcast_used ? android_broadcast_support : "", body);
   }
   if (p->intent_used) {
     body = fmt(p, "%s%s", android_intent_support, body);

@@ -58,6 +58,9 @@ static Text value_statements(Parser *p) {
     p->unit_if = outer;
     take(p, ";");
     body = fmt(p, "%s%s%s;", body, at(p, "}") ? "return " : "", value);
+    if (at(p, "}") && collection_expression(p->list_expressions, value)) {
+      collection_result(p, &p->list_expressions, body);
+    }
   }
   need(p, "}");
   p->locals = saved;

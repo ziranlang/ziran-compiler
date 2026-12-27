@@ -11,6 +11,16 @@ static Text android_context_type(Parser *p, Text n) {
     p->intent_used = 1;
     return "$KIntent";
   }
+  if (!strcmp(path, "java.io.File") || !strcmp(path, "java.io.RandomAccessFile") ||
+      !strcmp(n, "$KFile") ||
+      (!imported && (!strcmp(n, "File") || !strcmp(n, "RandomAccessFile")) &&
+       has(p->wildcards, "java.io."))) {
+    p->files_used = p->android_context = p->map_used = p->sequence_used = 1;
+    return !strcmp(path, "java.io.RandomAccessFile") ||
+                   !strcmp(path, "RandomAccessFile")
+               ? "$KRandomAccessFile"
+               : "$KFile";
+  }
   Text result = NULL;
   if (!strcmp(n, "$KApplication") || !strcmp(n, "$KContext") ||
       !strcmp(n, "$KPreferences")) {
@@ -49,6 +59,18 @@ static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text rece
                                "all",       "edit",       NULL};
   Text type = android_context_type(p, owner);
   if (!type) {
+    return;
+  }
+  if (!strcmp(type, "$KFile")) {
+    static Text const members[] = {
+        "exists",      "listFiles", "resolve",    "name",   "nameWithoutExtension",
+        "extension",   "length",    "parentFile", "path",   "isDirectory",
+        "inputStream", "readText",  "useLines",   "delete", "mkdirs",
+        "appendText",  "writeText", NULL};
+    for (int i = 0; members[i]; i++) {
+      bind_name(p, scope, members[i]);
+      (*scope)->access = fmt(p, "%s.%s", receiver, members[i]);
+    }
     return;
   }
   int app = !strcmp(type, "$KContext") || !strcmp(type, "$KApplication");
