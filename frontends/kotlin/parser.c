@@ -66,7 +66,7 @@ typedef struct {
       layout_receiver, collecting;
   Text room_tables;
   int room_version, room_open, datastore_used, android_context;
-  int uuid_used, utf8_used;
+  int uuid_used, utf8_used, intent_used, broadcast_used;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
       monitor_annotation;
   int compose_star, saveable_star, compose_used, box_used, flow_used, button_used,
@@ -74,7 +74,7 @@ typedef struct {
       hidden_function;
   size_t unit_if;
   Name *results, *suspending;
-  int jobs_used;
+  int jobs_used, https_used;
   int suspend_modifier, in_suspend, coroutine_used, mutex_used, exception_types;
   int equality_used, state_flow_used;
   Numeric receiver_kind;
@@ -91,7 +91,7 @@ typedef struct {
   size_t private_position;
   unsigned file_id;
   Name *declarations, *references, *map_expressions, *list_expressions;
-  Name *set_expressions;
+  Name *set_expressions, *intent_expressions;
 } Parser;
 
 static Text fmt(Parser *p, Text format, ...) {
@@ -540,6 +540,7 @@ static void annotations(Parser *p) {
 #include "android_context.h"
 #include "jobs.h"
 #include "java_values.h"
+#include "https.h"
 
 static Text state_flow_type(Parser *, Text, Text);
 
@@ -700,6 +701,13 @@ static Text type(Parser *p) {
         (imported_type && !strcmp(imported_type, "java.io.Serializable"))) {
       p->serializable_used = 1;
       t = "$KSerializable";
+    }
+    if (!strcmp(imported_type ? imported_type : n,
+                "javax.net.ssl.HttpsURLConnection") ||
+        (!imported_type && !strcmp(n, "HttpsURLConnection") &&
+         has(p->wildcards, "javax.net.ssl."))) {
+      p->https_used = 1;
+      t = "$KHttpsConnection";
     }
     if (imported_type && !strcmp(imported_type, "java.io.IOException")) {
       p->exception_types |= 4;
@@ -1048,7 +1056,10 @@ static Text literal(Parser *p, Text t) {
     p->datastore_used |= q.datastore_used;
     p->uuid_used |= q.uuid_used;
     p->utf8_used |= q.utf8_used;
+    p->https_used |= q.https_used;
     p->jobs_used |= q.jobs_used;
+    p->intent_used |= q.intent_used;
+    p->broadcast_used |= q.broadcast_used;
     p->android_context |= q.android_context;
     p->mutex_used |= q.mutex_used;
     p->state_flow_used |= q.state_flow_used;
@@ -1372,6 +1383,16 @@ static Text primary(Parser *p, Numeric *kind) {
       return result_value(p);
     }
   }
+  if (at(p, "android") && !has(p->locals, "android") && !has(p->fields, "android")) {
+    Parser look = *p;
+    if (take(&look, "android") && take(&look, ".") && take(&look, "content") &&
+        take(&look, ".") && take(&look, "Intent") && at(&look, "(")) {
+      *p = look;
+      p->intent_used = 1;
+      return collection_result(p, &p->intent_expressions,
+                               fmt(p, "new $KIntent(%s)", arguments(p)));
+    }
+  }
   Text uri = uri_constructor(p);
   if (uri) {
     return uri;
@@ -1539,6 +1560,13 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n)) {
     Text owner = lookup(p->type_imports, n);
+    if (at(p, "(") && !has(p->results, n)) {
+      Text platform = android_context_type(p, n);
+      if (platform && !strcmp(platform, "$KIntent")) {
+        return collection_result(p, &p->intent_expressions,
+                                 fmt(p, "new $KIntent(%s)", arguments(p)));
+      }
+    }
     if (at(p, ".")) {
       if (kotlin_uuid(p, n, owner)) {
         return "$KUUID";
@@ -2092,6 +2120,39 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  if (!strcmp(n, "sendBroadcast") && at(p, "(") && !has(p->extensions, n)) {
+    Text owner = receiver_type(p, x);
+    Text platform = owner ? android_context_type(p, owner) : NULL;
+    if ((platform &&
+         (!strcmp(platform, "$KContext") || !strcmp(platform, "$KApplication"))) ||
+        (!owner && p->android_context)) {
+      p->broadcast_used = p->intent_used = 1;
+    }
+  }
+  /* Android overloads putExtra by the declared primitive type. Preserve
+   * Long even for values that also fit in a signed 32-bit integer. */
+  if ((!strcmp(n, "putExtra") || !strcmp(n, "setPackage") || !strcmp(n, "setAction")) &&
+      at(p, "(") && !has(p->extensions, n)) {
+    Text owner = receiver_type(p, x);
+    Text platform = owner ? android_context_type(p, owner) : NULL;
+    if ((platform && !strcmp(platform, "$KIntent")) ||
+        collection_expression(p->intent_expressions, x)) {
+      if (strcmp(n, "putExtra")) {
+        return collection_result(p, &p->intent_expressions,
+                                 fmt(p, "%s%s%s(%s)", x, dot, n, arguments(p)));
+      }
+      need(p, "(");
+      Text key = expr(p, 0);
+      need(p, ",");
+      Numeric value_kind;
+      Text value = typed_expr(p, 0, &value_kind);
+      take(p, ",");
+      need(p, ")");
+      return collection_result(p, &p->intent_expressions,
+                               fmt(p, "%s%sputExtra(%s,%s,%s)", x, dot, key, value,
+                                   value_kind == WIDE_INTEGER ? "true" : "false"));
+    }
+  }
   if (!strcmp(n, "toByteArray") && !has(p->extensions, n) && at(p, "(")) {
     Parser look = *p;
     next(&look);
@@ -2110,6 +2171,21 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       *p = look;
       p->utf8_used = 1;
       return fmt(p, "$kUtf8(%s)", x);
+    }
+  }
+  if (!strcmp(n, "openConnection") && !has(p->extensions, n) && at(p, "(") && p->uri) {
+    Parser look = *p;
+    next(&look);
+    if (take(&look, ")") && take(&look, "as")) {
+      Text path = lookup(p->type_imports, look.token);
+      if ((path && !strcmp(path, "javax.net.ssl.HttpsURLConnection")) ||
+          (!path && at(&look, "HttpsURLConnection") &&
+           has(p->wildcards, "javax.net.ssl."))) {
+        next(&look);
+        *p = look;
+        p->https_used = 1;
+        return fmt(p, "new $KHttpsConnection(%s)", x);
+      }
     }
   }
   Text flow = state_flow_member(p, x, dot, n);
@@ -3228,6 +3304,9 @@ static Text stmt(Parser *p) {
     bind_name(p, &p->locals, n);
     p->locals->suspends = suspended;
     p->locals->numeric = annotated ? declared : inferred;
+    if (!annotated && collection_expression(p->intent_expressions, v)) {
+      declared_type = "$KIntent";
+    }
     if (!annotated && !strncmp(v, "new $KMutex(", 12)) {
       declared_type = "$KMutex";
     }
@@ -3742,6 +3821,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->literals) {
     body = fmt(p, "%s%s", class_descriptors(p), body);
   }
+  if (p->https_used) {
+    body = fmt(p, "%s%s", kotlin_https_support, body);
+  }
   if (p->uuid_used) {
     body = fmt(p, "%s%s", uuid_support, body);
   }
@@ -3749,7 +3831,14 @@ static Node *kotlin_tree(Parser *p, Text body) {
     body = fmt(p, "%s%s", utf8_support, body);
   }
   if (p->android_context) {
-    body = fmt(p, "%s%s", android_context_support, body);
+    body =
+        fmt(p, "%s%s%s%s%s", android_context_support,
+            p->broadcast_used ? "sendBroadcast(intent:$KIntent){$kSend(intent);}" : "",
+            android_context_members, p->broadcast_used ? android_broadcast_support : "",
+            body);
+  }
+  if (p->intent_used) {
+    body = fmt(p, "%s%s", android_intent_support, body);
   }
   if (p->datastore_used) {
     body = fmt(p, "%s%s", datastore_support, body);

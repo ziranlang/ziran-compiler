@@ -6,6 +6,11 @@ static Text android_context_type(Parser *p, Text n) {
   }
   Text imported = lookup(p->type_imports, n);
   Text path = imported ? imported : n;
+  if (!strcmp(path, "android.content.Intent") || !strcmp(n, "$KIntent") ||
+      (!imported && !strcmp(n, "Intent") && has(p->wildcards, "android.content."))) {
+    p->intent_used = 1;
+    return "$KIntent";
+  }
   Text result = NULL;
   if (!strcmp(n, "$KApplication") || !strcmp(n, "$KContext") ||
       !strcmp(n, "$KPreferences")) {
@@ -38,7 +43,7 @@ static Text android_context_type(Parser *p, Text n) {
 
 static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text receiver) {
   static Text const context[] = {"getSharedPreferences", "getDatabasePath",
-                                 "applicationContext", NULL};
+                                 "applicationContext", "sendBroadcast", NULL};
   static Text const prefs[] = {"getFloat",  "getInt",     "getLong",
                                "getString", "getBoolean", "getStringSet",
                                "all",       "edit",       NULL};
@@ -119,7 +124,9 @@ static const char android_context_support[] =
     "getFloat(k:string,d:number):number{return this.read(k,'float',d);}"
     "getBoolean(k:string,d:boolean):boolean{return this.read(k,'boolean',d);}"
     "edit(){return new $KEditor(this.file);}}\n"
-    "class $KContext{static readonly MODE_PRIVATE=0;"
+    "class $KContext{static readonly MODE_PRIVATE=0;";
+
+static const char android_context_members[] =
     "get applicationContext():$KContext{return this;}"
     "getSharedPreferences(file:string,mode:number){if(mode!==0)throw "
     "{$exception:'SecurityException',message:'Expected MODE_PRIVATE'};return new "
@@ -128,3 +135,57 @@ static const char android_context_support[] =
     "result=$kRequest({file:name,mode:0,op:'databasePath'});"
     "return {name:result.name,parent:result.parent};}}\n"
     "class $KApplication extends $KContext{}\n";
+
+static const char android_intent_support[] =
+    "class $KIntent {\n"
+    "action:string|null;\n"
+    "packageName:string|null=null;\n"
+    "extras:any=Object.create(null);\n"
+    "constructor(action:string|null=null){this.action=action;}\n"
+    "setAction(action:string|null){this.action=action;return this;}\n"
+    "setPackage(name:string|null){this.packageName=name;return this;}\n"
+    "putExtra(key:string,value:string|boolean|number,wide:boolean=false){\n"
+    "if(typeof value==='number'){\n"
+    "if(!Number.isSafeInteger(value)||(!wide&&(value>2147483647||value< "
+    "-2147483648)))\n"
+    "throw {$exception:'IllegalArgumentException',message:'Inexact intent extra'};\n"
+    "this.extras[key]={type:wide?'long':'int',value:String(value)};\n"
+    "}else if(typeof value==='boolean'||typeof value==='string'){\n"
+    "this.extras[key]={type:typeof value,value};\n"
+    "}else throw {$exception:'IllegalArgumentException',message:'Unsupported intent "
+    "extra'};\n"
+    "return this;\n"
+    "}\n"
+    "hasExtra(key:string):boolean{return Object.keys(this.extras).includes(key);}\n"
+    "removeExtra(key:string){delete this.extras[key];}\n"
+    "getStringExtra(key:string):string|null{return "
+    "this.hasExtra(key)&&this.extras[key].type==='string'?this.extras[key].value:null;}"
+    "\n"
+    "getBooleanExtra(key:string,def:boolean):boolean{return "
+    "this.hasExtra(key)&&this.extras[key].type==='boolean'?this.extras[key].value:def;}"
+    "\n"
+    "getIntExtra(key:string,def:number):number{return "
+    "this.hasExtra(key)&&this.extras[key].type==='int'?Number(this.extras[key].value):"
+    "def;}\n"
+    "getLongExtra(key:string,def:number):number{return "
+    "this.hasExtra(key)&&this.extras[key].type==='long'?Number(this.extras[key].value):"
+    "def;}\n"
+    "}\n";
+
+static const char android_broadcast_support[] =
+    "const $kBroadcast=$kService('broadcasts');\n"
+    "function $kSend(intent:$KIntent){\n"
+    "if(!intent.packageName||!intent.action)throw "
+    "{$exception:'IllegalArgumentException',message:'Expected an explicit package and "
+    "action'};\n"
+    "const "
+    "wire=$kBroadcast(JSON.stringify({action:intent.action,packageName:intent."
+    "packageName,extras:intent.extras}));\n"
+    "const reply=wire?JSON.parse(wire):null;\n"
+    "if(!reply||reply.ok!==true){\n"
+    "if(reply&&(reply.error==='SecurityException'||reply.error==='"
+    "IllegalArgumentException'))throw {$exception:reply.error,message:reply.error};\n"
+    "throw {$exception:'IllegalStateException',message:'Android broadcasts "
+    "unavailable'};\n"
+    "}\n"
+    "}\n";
