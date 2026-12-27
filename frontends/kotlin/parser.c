@@ -103,7 +103,7 @@ typedef struct {
   unsigned file_id;
   Name *class_outer_locals, *maps_of_lists;
   Name *declarations, *references, *map_expressions, *list_expressions;
-  Name *digests, *byte_arrays, *async_expressions;
+  Name *digests, *byte_arrays, *async_expressions, *color_expressions;
   Name *set_expressions, *char_arrays, *intent_expressions, *wake_locks, *media_players,
       *notification_builders, *string_expressions;
 } Parser;
@@ -2749,7 +2749,7 @@ static Text primary(Parser *p, Numeric *kind) {
       for (size_t i = 0; i < sizeof colors / sizeof *colors; i++) {
         if (take(&arg, colors[i].name)) {
           *p = arg;
-          return colors[i].color;
+          return collection_result(p, &p->color_expressions, colors[i].color);
         }
       }
     } else if (take(&arg, "(") && !at(&arg, ")")) {
@@ -2765,7 +2765,8 @@ static Text primary(Parser *p, Numeric *kind) {
           source_error(p->src, position, "packed Color requires an integer");
         }
         *p = arg;
-        return fmt(p, "(($argb:number)=>$argb>>>0)(%s)", argb);
+        return collection_result(p, &p->color_expressions,
+                                 fmt(p, "(($argb:number)=>$argb>>>0)(%s)", argb));
       }
     }
   }
@@ -3367,18 +3368,27 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     }
   }
   if (!strcmp(n, "copy") && !strcmp(dot, ".")) {
-    if (has(p->locals, "$drawScope") || has(p->locals, "$colorArgument")) {
+    Text type = receiver_type(p, x);
+    int color = collection_expression(p->color_expressions, x) ||
+                (type && !strcmp(type, "$KColor"));
+    if (color || has(p->locals, "$drawScope") || has(p->locals, "$colorArgument")) {
       Parser q = *p;
       if (take(&q, "(") && take(&q, "alpha") && take(&q, "=")) {
         Text alpha = expr(&q, 0);
         take(&q, ",");
         if (take(&q, ")")) {
           *p = q;
+          Text packed =
+              "($c&16777215)+Math.round(Math.min(1,Math.max(0,$a))*255)*16777216";
+          if (color) {
+            Text result =
+                fmt(p, "(($c:number,$a:number)=>%s)(%s,%s)", packed, x, alpha);
+            return collection_result(p, &p->color_expressions, result);
+          }
           return fmt(p,
-                     "(($c:any,$a:any)=>typeof "
-                     "$c==='number'?($c&16777215)+Math.round(Math.min(1,Math.max(0,$a))"
-                     "*255)*16777216:$c.$copyNamed({alpha:$a}))(%s,%s)",
-                     x, alpha);
+                     "(($c:any,$a:any)=>typeof $c==='number'?%s:"
+                     "$c.$copyNamed({alpha:$a}))(%s,%s)",
+                     packed, x, alpha);
         }
       }
     }
@@ -5314,6 +5324,9 @@ static Text stmt(Parser *p) {
     bind_name(p, &p->locals, n);
     p->locals->suspends = suspended;
     p->locals->numeric = annotated ? declared : inferred;
+    if (collection_expression(p->color_expressions, v)) {
+      declared_type = "$KColor";
+    }
     if (!annotated && collection_expression(p->notification_builders, v)) {
       declared_type = "$KNotificationBuilder";
     }
