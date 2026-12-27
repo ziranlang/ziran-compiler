@@ -495,6 +495,9 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
         for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
              ++i) {
           if (!strcmp(name, android_callbacks[i].name)) {
+            if (strstr(android_callbacks[i].members, "$JavaCharSequence")) {
+              j->char_sequences = 1;
+            }
             write_word(j, format(j, "interface %s { %s }", simple,
                                  android_callbacks[i].members));
             return;
