@@ -161,6 +161,23 @@ static char *write_input(char *out, const char *name, const char *text, size_t l
   return out + n + 64;
 }
 
+/* The C binder parses each module's declaration text as an inline #types
+ * source. It is generated entirely from the owning C unit and its headers,
+ * which must themselves pass the SDK checks and be recorded below. */
+static int python_c99_types(Frontend *f, SourceModule *types) {
+  if (!types->scope || !types->tree) {
+    return 0;
+  }
+  for (SourceModule *owner = f->modules; owner; owner = owner->next) {
+    if (owner->c99 && owner->scope && owner->scope->parent == types->scope) {
+      size_t length = strlen(owner->path);
+      return !strncmp(types->path, owner->path, length) &&
+             !strcmp(types->path + length, "#types");
+    }
+  }
+  return 0;
+}
+
 /* NUL-terminated relative paths and fixed-width source hashes, then an empty
    name. Tie the entire list to the image in a single atomic cache write. */
 int python_script_inputs(Frontend *f, PythonScript *script) {
@@ -183,15 +200,25 @@ int python_script_inputs(Frontend *f, PythonScript *script) {
       size += strlen(name) + 65;
       continue;
     }
-    if (!sibling(dir, prefix, m->path) || !m->tree || m->inline_script) {
+    if (m->inline_script) {
+      if (!python_c99_types(f, m)) {
+        return 0;
+      }
+      continue;
+    }
+    if (!sibling(dir, prefix, m->path) || !m->tree) {
       return 0;
     }
     for (Node *n = m->tree->items; n; n = n->next) {
       if (n->kind != N_IMPORT || !strcmp(n->text, "ziran")) {
         continue;
       }
-      if (n->a && n->a->text && !strcmp(n->text, n->a->text) &&
-          sdk_name(root, n->text)) {
+      /* The binder gives an implicit library import its public package name,
+       * but loads its C module from a fixed SDK path. The module loop hashes
+       * the same source and the include loop records its headers. */
+      if (n->a && n->a->text &&
+          ((n->flags & F_IMPORT_LIBRARY) || !strcmp(n->text, n->a->text)) &&
+          sdk_name(root, n->a->text)) {
         continue;
       }
       if (strncmp(n->text, "./", 2) || !n->a || !n->a->text ||
@@ -223,7 +250,7 @@ int python_script_inputs(Frontend *f, PythonScript *script) {
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (m->c99) {
       out = write_input(out, sdk_name(root, m->path), m->source.text, m->source.length);
-    } else if (m != f->entry) {
+    } else if (m != f->entry && !m->inline_script) {
       PythonCacheEntry syntax = {0};
       if (!python_syntax_read(&m->source, &syntax)) {
         return 0;
