@@ -308,39 +308,7 @@ static inline int system(const char *command) {
   return __zxv_c_system(command ? zxv_string(command) : zxv_null());
 }
 
-static inline char *getenv(const char *name) {
-  static char *buffer;
-  zx_value value = __zxv_c_environment(zxv_string(name));
-  if (!zxv_is_string(value)) {
-    return NULL;
-  }
-  size_t count = (size_t)zxv_length(value);
-  if (count > ((size_t)-1 - 1) / 3) {
-    return NULL;
-  }
-  char *next = realloc(buffer, 3 * count + 1);
-  if (!next) {
-    return NULL;
-  }
-  buffer = next;
-  size_t n = 0;
-  for (size_t i = 0; i < count; i++) {
-    int code = (int)zxv_char_code(value, i);
-    if (code >= 0xd800 && code < 0xdc00 && i + 1 < count) {
-      int low = (int)zxv_char_code(value, i + 1);
-      if (low >= 0xdc00 && low < 0xe000) {
-        code = (code - 0xd800) * 1024 + low - 0xdc00 + 0x10000;
-        i++;
-      }
-    }
-    if (code >= 0xd800 && code < 0xe000) {
-      code = 0xfffd;
-    }
-    n += wcrtomb(buffer + n, code, NULL);
-  }
-  buffer[n] = 0;
-  return buffer;
-}
+#include <__environment.h>
 
 #ifdef _GNU_SOURCE
 static inline int getsubopt(char **options, char *const *tokens, char **value) {
