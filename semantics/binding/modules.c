@@ -2241,8 +2241,18 @@ static void export_imported_view(Frontend *f, SourceModule *m, SourceModule *dep
   }
 }
 
+static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
+                                  int runtime, const char *inline_source,
+                                  const char **files, size_t count);
+
 static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  int runtime, const char *inline_source) {
+  return load_sources(f, path, builtins, runtime, inline_source, NULL, 0);
+}
+
+static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
+                                  int runtime, const char *inline_source,
+                                  const char **files, size_t count) {
   SourceModule *m = NULL;
   int file_only = f->lua_files && ends(path, ".lua");
   for (m = f->modules; m; m = m->next) {
@@ -2530,12 +2540,13 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
   }
   CompilerProfile parsing;
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
-  m->tree = ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
-            : ends(path, ".java")                     ? java_parse(f, &m->source)
-            : ends(path, ".kt")                       ? kotlin_parse(&m->source)
-            : ends(path, ".kts")                      ? kotlin_script_parse(&m->source)
-            : ends(path, ".py") ? python_parse(f, &m->source, !m->next)
-                                : source_parse(&m->source, m->script);
+  m->tree = count ? kotlin_package_parse(f, &m->source, files, count)
+            : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
+            : ends(path, ".java")                       ? java_parse(f, &m->source)
+            : ends(path, ".kt")                         ? kotlin_parse(&m->source)
+            : ends(path, ".kts") ? kotlin_script_parse(&m->source)
+            : ends(path, ".py")  ? python_parse(f, &m->source, !m->next)
+                                 : source_parse(&m->source, m->script);
   compiler_profile_leave(&parsing);
 parsed:
   if (m->script && (m->tree->flags & F_WEB_SCRIPT)) {
@@ -3487,7 +3498,7 @@ static void link_value_parents(Frontend *f) {
 static int compile_source(ZxRuntime *runtime, const char *input,
                           const char *compiler_root, FILE *bindings,
                           SourceOverlay *overlays, int flags, PythonScript *script,
-                          int python_maps) {
+                          int python_maps, const char **files, size_t count) {
   CompilerProfile phase;
   compiler_profile_enter(&phase, "setup", input);
   char *resolved = host_realpath(input);
@@ -3526,7 +3537,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   f.builtins = builtins;
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "discovery", input);
-  f.entry = load_module(&f, resolved, builtins, 1, NULL);
+  f.entry = load_sources(&f, resolved, builtins, 1, NULL, files, count);
   frontend_website(&f);
   link_javascript(&f);
 #ifdef __linux__
@@ -3794,11 +3805,18 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   compiler_profile_count("source.attempts", 1);
   /* Few packages give Python dictionaries, and the support code for them is large. */
   if (!compile_source(runtime, input, compiler_root, bindings, overlays, flags, script,
-                      0)) {
+                      0, NULL, 0)) {
     zx_dispose(runtime);
     *runtime = (ZxRuntime){0};
     compiler_profile_count("source.attempts", 1);
-    compile_source(runtime, input, compiler_root, bindings, overlays, flags, script, 1);
+    compile_source(runtime, input, compiler_root, bindings, overlays, flags, script, 1,
+                   NULL, 0);
   }
   compiler_profile_leave(&phase);
+}
+
+void compiler_kotlin_package(ZxRuntime *runtime, const char *input, const char *root,
+                             SourceOverlay *overlays, int flags, const char **files,
+                             size_t count) {
+  compile_source(runtime, input, root, NULL, overlays, flags, NULL, 0, files, count);
 }

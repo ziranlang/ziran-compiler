@@ -53,6 +53,11 @@ typedef struct {
   Name *reified_functions;
 
   unsigned serial;
+  Binding *private_names;
+  Text package_name;
+  size_t private_position;
+  unsigned file_id;
+  Name *declarations, *references;
 } Parser;
 
 static Text fmt(Parser *p, Text format, ...) {
@@ -282,6 +287,13 @@ static Text name(Parser *p) {
   if (!letter(*p->token)) {
     source_error(p->src, p->start, "expected identifier");
   }
+  if (p->private_position && p->start == p->private_position) {
+    Text renamed = lookup(p->private_names, p->token);
+    if (renamed) {
+      next(p);
+      return renamed;
+    }
+  }
   return next(p);
 }
 
@@ -392,7 +404,12 @@ static Text type(Parser *p) {
     p->depth--;
     return fmt(p, "(%s)=>%s", args, result);
   }
-  Text n = name(p), t = n;
+  Text n = name(p);
+  Text local = lookup(p->private_names, n);
+  if (local) {
+    n = local;
+  }
+  Text t = n;
   if (take(p, "<")) {
     Text item = type(p);
     if (!strcmp(n, "Pair")) {
@@ -511,6 +528,13 @@ static Text lambda(Parser *p) {
 }
 
 static Text reference(Parser *p, Text n) {
+  Text local = lookup(p->private_names, n);
+  if (local && !has(p->locals, n) && !has(p->fields, n)) {
+    n = local;
+  }
+  if (p->file_id && !has(p->references, n)) {
+    bind_name(p, &p->references, n);
+  }
   Text imported = lookup(p->imports, n);
   if (imported && !has(p->locals, n)) {
     n = imported;
@@ -1379,8 +1403,11 @@ static Text function(Parser *p, FunctionKind method) {
 
 #include "classes.h"
 
-Node *kotlin_parse(Source *source) {
-  Parser state = {.src = source}, *p = &state;
+#include "package.h"
+
+static Text kotlin_body(Parser *p) {
+  int hidden = 0;
+  p->package_name = "";
   next(p);
   Text body = "";
   while (*p->token) {
@@ -1392,12 +1419,18 @@ Node *kotlin_parse(Source *source) {
         take(p, "tailrec")) {
       continue;
     }
-    if (take(p, ";") || take(p, "public") || take(p, "private") ||
-        take(p, "internal")) {
+    if (take(p, "private")) {
+      hidden = 1;
+      continue;
+    }
+    if (take(p, ";") || take(p, "public") || take(p, "internal")) {
       continue;
     }
     if (take(p, "package")) {
-      qualified(p);
+      p->package_name = name(p);
+      while (take(p, ".")) {
+        p->package_name = fmt(p, "%s.%s", p->package_name, name(p));
+      }
       continue;
     }
     if (take(p, "import")) {
@@ -1407,6 +1440,10 @@ Node *kotlin_parse(Source *source) {
       }
       continue;
     }
+    if (p->file_id) {
+      package_declaration(p, hidden);
+    }
+    hidden = 0;
     Text decl;
     if (take(p, "annotation")) {
       need(p, "class");
@@ -1437,6 +1474,11 @@ Node *kotlin_parse(Source *source) {
     }
     body = fmt(p, "%s%s\n", body, decl);
   }
+  return body;
+}
+
+static Node *kotlin_tree(Parser *p, Text body) {
+  Source *source = p->src;
   if (p->pair) {
     body =
         fmt(p,
@@ -1496,4 +1538,10 @@ Node *kotlin_parse(Source *source) {
   Source *normalized = source_alloc(source->arena, sizeof *normalized);
   *normalized = (Source){source->path, text, strlen(text), source->arena};
   return source_parse(normalized, 0);
+}
+
+Node *kotlin_parse(Source *source) {
+  Parser state = {.src = source};
+  Text body = kotlin_body(&state);
+  return kotlin_tree(&state, body);
 }

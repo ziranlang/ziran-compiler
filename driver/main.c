@@ -8,6 +8,7 @@
 #include "checkout.h"
 #include "cache_retention.h"
 #include "../frontends/python/parser.h"
+#include "../frontends/kotlin/parser.h"
 #include "packages/packages.h"
 #include "../../platform/files.h"
 #include "../../platform/streams.h"
@@ -70,6 +71,7 @@ static void usage(void) {
        "       ziran link PACKAGE DIRECTORY | unlink PACKAGE\n"
        "       ziran clean [DIRECTORY]\n"
        "       ziran check SOURCE\n"
+       "       ziran build|check|encode MAIN.kt [SAME_PACKAGE.kt ...]\n"
        "       ziran bindings MODULE.c\n"
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"
        "       ziran run --target zx|zx01 [DIRECTORY|SOURCE] [--] [ARGUMENT...]\n"
@@ -277,6 +279,10 @@ int main(int argc, char **argv) {
   int functions_only = 0, units = 0, overlay = 0;
   int graph = 0, ops = 0;
   ZxImageLayout layout = {0}, *details = NULL;
+  ZxRuntime runtime = {0};
+  Driver d = {.runtime = &runtime};
+  const char **kotlin_files = NULL;
+  size_t kotlin_count = 0;
   int program_first = argc;
   for (int i = run_here ? entry : entry + 1; i < argc; i++) {
     if (!strcmp(command, "run")) {
@@ -285,6 +291,13 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(argv[i], "-o") && i + 1 < argc) {
       output = argv[++i];
+    } else if (argv[i][0] != '-' && ends(input, ".kt") && ends(argv[i], ".kt") &&
+               (!strcmp(command, "source") || !strcmp(command, "build") ||
+                !strcmp(command, "encode") || !strcmp(command, "check"))) {
+      if (!kotlin_files) {
+        kotlin_files = source_alloc(&d.arena, (size_t)argc * sizeof *kotlin_files);
+      }
+      kotlin_files[kotlin_count++] = argv[i];
     } else if (!strcmp(argv[i], "--external-packages")) {
       external_packages = 1;
     } else if (!strcmp(argv[i], "--target") && i + 1 < argc) {
@@ -348,8 +361,6 @@ int main(int argc, char **argv) {
               host_same_file(input, output) > 0)) {
     zx_error("AOT requires a linked ZX01 image and a distinct .so output");
   }
-  ZxRuntime runtime = {0};
-  Driver d = {.runtime = &runtime};
   /* Saved images contain the complete graph, even without an SDK tree. */
   int image_emission =
       !strcmp(command, "emit-native") && (!strcmp(input, "-") || ends(input, ".zx"));
@@ -468,11 +479,16 @@ int main(int argc, char **argv) {
     if (script.source.path) {
       buffers = &snapshot;
     }
-    compiler_source(&runtime, script.source.path ? script.source.path : input, d.root,
-                    bindings ? stdout : NULL, buffers,
-                    (external_packages ? LINK_EXTERNAL_PACKAGES : 0) |
-                        (strcmp(command, "run") ? 0 : LINK_MODULE_LINES),
-                    script.source.path ? &script : NULL);
+    int flags = (external_packages ? LINK_EXTERNAL_PACKAGES : 0) |
+                (strcmp(command, "run") ? 0 : LINK_MODULE_LINES);
+    if (kotlin_count) {
+      compiler_kotlin_package(&runtime, input, d.root, buffers, flags, kotlin_files,
+                              kotlin_count);
+    } else {
+      compiler_source(&runtime, script.source.path ? script.source.path : input, d.root,
+                      bindings ? stdout : NULL, buffers, flags,
+                      script.source.path ? &script : NULL);
+    }
   } else if (native || aot || !strcmp(command, "run") || !strcmp(command, "package") ||
              (!strcmp(command, "build") &&
               (image_target(target) || !strcmp(target, "web"))) ||

@@ -3,4 +3,7 @@
 #include "../../core/source.h"
 Node *kotlin_parse(Source *source);
 Node *kotlin_script_parse(Source *source);
+Node *kotlin_package_parse(Frontend *, Source *, const char **files, size_t count);
+void compiler_kotlin_package(ZxRuntime *, const char *, const char *, SourceOverlay *,
+                             int, const char **, size_t);
 #endif

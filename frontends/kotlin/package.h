@@ -1,0 +1,152 @@
+/* Package declarations share a binder scope. Each source keeps its own lexer,
+ * imports, private names and normalized syntax tree. */
+#include "../../../platform/files.h"
+#include <stdlib.h>
+
+static Text kotlin_body(Parser *);
+static Node *kotlin_tree(Parser *, Text);
+
+static void package_declaration(Parser *p, int hidden) {
+  Parser look = *p;
+  if (at(&look, "data") || at(&look, "enum") || at(&look, "annotation")) {
+    next(&look);
+  }
+  int function = at(&look, "fun");
+  next(&look);
+  if (function) {
+    parameters(&look);
+    Parser receiver = look;
+    next(&receiver);
+    if (take(&receiver, ".")) {
+      look = receiver;
+    }
+  }
+  Text n = look.token;
+  if (!letter(*n)) {
+    return;
+  }
+  if (hidden) {
+    p->private_position = look.start;
+    if (!lookup(p->private_names, n)) {
+      associate(p, &p->private_names, n, fmt(p, "%s$file%u", n, p->file_id));
+    }
+  } else {
+    bind_name(p, &p->declarations, n);
+  }
+}
+
+typedef struct {
+  Source *source;
+  Binding *private_names;
+  Name *declarations, *references;
+  Node *tree;
+  int visited;
+} KotlinFile;
+
+/* Initialize dependencies first. Mutually recursive functions are declared
+ * together by the binder and need no ordering among themselves. */
+static Node **package_append(KotlinFile *files, size_t count, KotlinFile *file,
+                             Node **tail) {
+  if (file->visited) {
+    return tail;
+  }
+  file->visited = 1;
+  for (size_t i = 0; i < count; i++) {
+    if (files[i].visited) {
+      continue;
+    }
+    for (Name *n = files[i].declarations; n; n = n->next) {
+      if (has(file->references, n->name)) {
+        tail = package_append(files, count, &files[i], tail);
+        break;
+      }
+    }
+  }
+  *tail = file->tree->items;
+  while (*tail) {
+    tail = &(*tail)->next;
+  }
+  return tail;
+}
+
+Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
+                           size_t extra) {
+  size_t count = extra + 1;
+  KotlinFile *files = source_alloc(entry->arena, count * sizeof *files);
+  files[0].source = entry;
+  Parser shared = {0};
+  Text package = NULL;
+  for (size_t i = 0; i < count; i++) {
+    KotlinFile *file = &files[i];
+    if (i) {
+      char *path = host_realpath(paths[i - 1]);
+      if (!path) {
+        zx_error("source does not exist: %s", paths[i - 1]);
+      }
+      for (size_t j = 0; j < i; j++) {
+        if (!strcmp(files[j].source->path, path)) {
+          zx_error("duplicate Kotlin source: %s", path);
+        }
+      }
+      Source *s = file->source = source_alloc(entry->arena, sizeof *s);
+      *s = (Source){source_text(entry->arena, path, strlen(path)), NULL, 0,
+                    entry->arena};
+      free(path);
+      s->text = frontend_read_source(f, s->path, &s->length);
+    }
+    /* Collect Kotlin-specific type facts before choosing operators in any
+     * file. No body from this pass is emitted. */
+    Parser p = shared;
+    p.src = file->source;
+    p.file_id = (unsigned)i + 1;
+    kotlin_body(&p);
+    if (package && strcmp(package, p.package_name)) {
+      source_error(p.src, 0, "expected Kotlin package '%s', found '%s'", package,
+                   p.package_name);
+    }
+    package = p.package_name;
+    file->private_names = p.private_names;
+    file->declarations = p.declarations;
+    shared.locals = p.locals;
+    shared.results = p.results;
+    shared.getters = p.getters;
+    shared.extensions = p.extensions;
+    shared.annotations = p.annotations;
+    shared.reified_functions = p.reified_functions;
+    shared.interfaces = p.interfaces;
+    shared.constructors = p.constructors;
+  }
+  for (size_t i = 0; i < count; i++) {
+    KotlinFile *file = &files[i];
+    Parser p = shared;
+    p.src = file->source;
+    p.file_id = (unsigned)i + 1;
+    p.private_names = file->private_names;
+    Text body = kotlin_body(&p);
+    file->references = p.references;
+    Source *unit = source_alloc(entry->arena, sizeof *unit);
+    *unit = (Source){p.src->path, body, strlen(body), entry->arena};
+    file->tree = source_parse(unit, 0);
+    shared.serial = p.serial;
+    shared.pair |= p.pair;
+    shared.count_matching |= p.count_matching;
+    shared.char_predicate |= p.char_predicate;
+    shared.list_init |= p.list_init;
+    shared.coerce |= p.coerce;
+    shared.narrow |= p.narrow;
+    shared.substring |= p.substring;
+    shared.division |= p.division;
+    shared.ranges |= p.ranges;
+    shared.sum |= p.sum;
+  }
+  shared.src = entry;
+  Node *root = kotlin_tree(&shared, "");
+  Node **tail = &root->items;
+  while (*tail) {
+    tail = &(*tail)->next;
+  }
+  for (size_t i = 0; i < count; i++) {
+    tail = package_append(files, count, &files[i], tail);
+  }
+  return root;
+}
