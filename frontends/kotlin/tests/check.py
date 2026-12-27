@@ -11,6 +11,9 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
         ("Bounds.kt", "5 251 0 65534\n0.125\n4\n-1\n-7\n2147483647\nempty\n"
                       "NFC\ntag::key\nNFC\nmissing\nNFC::tag::key\nexpired\n"),
         ("Characters.kt", "9\n4\n0\n2\n2 1\n"),
+        ("ClassLiterals.kt", "android.content.pm.ShortcutManager\ntrue\nandroid.view.View$MeasureSpec\n"
+                             "sample.sleep.Alarm\ntrue\ntrue\njava.lang.String\ntrue\njava.lang.Object\n"
+                             "int\nboolean\nchar\nkotlin.Unit\n"),
         ("Delegation.kt", "24\nvalue\nfalse\n"),
         ("Division.kt", "2h 5m\n0h 59m\n2\n-3 -3 3 0\n8\n-3\n3\n-2147483648\n2500000000\n"
                         "3.5 -3.5 3.5 3.5\nzero\n"),
@@ -40,3 +43,10 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
                              Path(scratch) / "Invalid.zx"], cwd=sdk, capture_output=True)
     if result.returncode == 0 or b"expected identifier" not in result.stderr:
         raise AssertionError(result)
+
+    for prefix in ("", "import android.content.pm.Missing\n"):
+        invalid.write_text(prefix + "fun main() { println(Missing::class.java.name) }\n")
+        result = subprocess.run([sdk / "build/ziran-compile", "source", invalid, "-o",
+                                 Path(scratch) / "Missing.zx"], cwd=sdk, capture_output=True)
+        if result.returncode == 0 or b"unresolved Kotlin class" not in result.stderr:
+            raise AssertionError(result)

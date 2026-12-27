@@ -55,6 +55,8 @@ typedef struct {
   Name *results;
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations;
+  struct ClassLiteral *literals;
+  Binding *type_imports, *source_types;
   Binding *imports, *interfaces, *constructors;
   Text backing, reified;
   Name *reified_functions;
@@ -728,6 +730,8 @@ static Text object_fields(Parser *p) {
 #include "indexed.h"
 #include "uri.h"
 
+#include "class_literals.h"
+
 static Text primary(Parser *p, Numeric *kind) {
   if (take(p, "try")) {
     return try_value(p);
@@ -819,7 +823,14 @@ static Text primary(Parser *p, Numeric *kind) {
   if (*p->token == '"' || *p->token == '\'') {
     return literal(p, next(p));
   }
+  size_t position = p->start;
   Text n = name(p);
+  if (at(p, ":") || at(p, ".")) {
+    Text descriptor = class_literal(p, n, position);
+    if (descriptor) {
+      return descriptor;
+    }
+  }
   if (!strcmp(n, "Char") && at(p, ":")) {
     Parser look = *p;
     next(&look);
@@ -1530,8 +1541,13 @@ static Text kotlin_body(Parser *p) {
       look = *p;
       int random = take(&look, "kotlin") && take(&look, ".") && take(&look, "random") &&
                    take(&look, ".") && take(&look, "Random") && !at(&look, ".");
-      Text symbol = qualified(p);
+      Text symbol = name(p), path = symbol;
+      while (take(p, ".")) {
+        symbol = take(p, "*") ? "*" : name(p);
+        path = fmt(p, "%s.%s", path, symbol);
+      }
       Text alias = take(p, "as") ? name(p) : NULL;
+      associate(p, &p->type_imports, alias ? alias : symbol, path);
       if (random) {
         p->random_import = alias ? alias : symbol;
       } else if (uri) {
@@ -1540,6 +1556,16 @@ static Text kotlin_body(Parser *p) {
         associate(p, &p->imports, alias, symbol);
       }
       continue;
+    }
+    Parser probe = *p;
+    if (at(&probe, "data") || at(&probe, "enum") || at(&probe, "annotation")) {
+      next(&probe);
+    }
+    if (take(&probe, "class") || take(&probe, "interface") || take(&probe, "object")) {
+      Text simple = probe.token;
+      Text full = *p->package_name ? fmt(p, "%s.%s", p->package_name, simple) : simple;
+      associate(p, &p->source_types, simple, full);
+      associate(p, &p->source_types, full, full);
     }
     if (p->file_id) {
       package_declaration(p, hidden);
@@ -1580,6 +1606,9 @@ static Text kotlin_body(Parser *p) {
 
 static Node *kotlin_tree(Parser *p, Text body) {
   Source *source = p->src;
+  if (p->literals) {
+    body = fmt(p, "%s%s", class_descriptors(p), body);
+  }
   if (p->uri) {
     body = fmt(p, "%s%s", uri_support(p), body);
   }

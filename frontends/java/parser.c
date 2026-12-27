@@ -221,6 +221,12 @@ static void declare(Java *j, Name **names, const char *name, const char *type,
 
 static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 #include "android_sdk.h"
+
+const char *java_sdk_binary_name(const char *canonical) {
+  const SdkType *type = sdk_type_info(canonical);
+  return type ? type->binary : NULL;
+}
+
 #include "android_callbacks.h"
 #include "module_info.h"
 
