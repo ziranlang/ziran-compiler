@@ -1195,8 +1195,10 @@ static const char *const *library_exports(const char *module) {
       "HeaderError", "ENCODING",         "USTAR_FORMAT", "GNU_FORMAT",
       "PAX_FORMAT",  "DEFAULT_FORMAT",   "open",         NULL};
   static const char *const shutil_names[] = {
-      "copyfileobj", "copyfile",        "copymode", "copy",          "copytree", "move",
-      "rmtree",      "ignore_patterns", "Error",    "SameFileError", NULL};
+      "copyfileobj", "copyfile",      "copymode",         "copy",
+      "copytree",    "move",          "rmtree",           "ignore_patterns",
+      "Error",       "SameFileError", "SpecialFileError", "ExecError",
+      NULL};
   static const char *const plist_names[] = {"InvalidFileException",
                                             "FMT_XML",
                                             "FMT_BINARY",
@@ -4583,6 +4585,7 @@ static void module_metadata(Python *p, const char *module, const char *const *na
 static const char *library_adapter(const char *file) {
   return !strcmp(file, "python-datetime/datetime.c") ||
                  !strcmp(file, "python-random/random.c") ||
+                 !strcmp(file, "python-random/secrets.c") ||
                  !strcmp(file, "python-statistics/statistics.c") ||
                  !strcmp(file, "python-struct/struct.c")
              ? "$numericModule"
