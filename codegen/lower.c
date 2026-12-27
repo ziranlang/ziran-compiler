@@ -1163,11 +1163,14 @@ static void note_conversion(Function *f, Node *operand) {
   if (may_be_object(type) || frontend_kind(type) == ZX_ARRAY) {
     demand_prototype(f, PROTOTYPE_OBJECT);
   }
-  if (frontend_kind(type) == ZX_FUNCTION && ecmascript_operators(f->module)) {
-    /* The conversion can be the only reference to Function.prototype. */
-    frontend_ask_prototype(f->frontend, f->index, PROTOTYPE_FUNCTION);
-  } else if (may_be_function(type)) {
-    demand_prototype(f, PROTOTYPE_FUNCTION);
+  if (may_be_function(type)) {
+    if (ecmascript_operators(f->module) && !python_module(f->module)) {
+      /* The conversion can be the only reference to Function.prototype. Python's
+       * runtime makes the texts of its functions itself. */
+      frontend_ask_prototype(f->frontend, f->index, PROTOTYPE_FUNCTION);
+    } else {
+      demand_prototype(f, PROTOTYPE_FUNCTION);
+    }
   }
   /* A Boolean, Symbol or BigInt wrapper converts with the wrapper methods,
    * but the code that makes one keeps them: see note_wrapper. */
@@ -1316,6 +1319,21 @@ static void note_wrapper(Function *f, Node *call) {
   }
 }
 
+/* Whether ARGUMENT is the function that an array's method calls and never converts. */
+static int only_called(Function *f, const Node *call, Node *argument) {
+  static const char *const methods[] = {
+      "every",         "filter",  "find",    "findIndex", "findLast",
+      "findLastIndex", "flatMap", "forEach", "map",       "reduce",
+      "reduceRight",   "some",    "sort",    "toSorted",  NULL};
+  const Node *callee = call->a;
+  return argument == call->items && callee->kind == N_GET &&
+         one_of(callee->text, methods) &&
+         frontend_kind(frontend_infer(f->frontend, callee->a->scope, callee->a)) ==
+             ZX_ARRAY &&
+         frontend_kind(frontend_infer(f->frontend, argument->scope, argument)) ==
+             ZX_FUNCTION;
+}
+
 /* A method call, and the arguments that a builtin converts. */
 static void note_prototype_call(Function *f, Node *call) {
   if (!f->module->prototypes || !call->a) {
@@ -1403,7 +1421,9 @@ static void note_prototype_call(Function *f, Node *call) {
   }
   if (converts) {
     for (Node *argument = call->items; argument; argument = argument->next) {
-      note_conversion(f, argument);
+      if (!only_called(f, call, argument)) {
+        note_conversion(f, argument);
+      }
     }
   }
 }
