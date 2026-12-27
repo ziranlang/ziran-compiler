@@ -1,11 +1,15 @@
 /* A composable receives a retained child scope. Evaluate the arguments once,
  * before checking whether the child needs to run, including captured callbacks. */
 static int content_mode(char slot) {
-  return slot == 'C' ? 2 : slot == 'R' ? 3 : slot == 'c';
+  return slot == 'F'   ? 5
+         : slot == 'B' ? 4
+         : slot == 'C' ? 2
+         : slot == 'R' ? 3
+                       : slot == 'c';
 }
 
 static int layout_symbol(Parser *p, Text n, Text symbol) {
-  Text path = lookup(p->type_imports, n);
+  Text path = strchr(n, '.') ? n : lookup(p->type_imports, n);
   const char prefix[] = "androidx.compose.foundation.layout.";
   if (path) {
     return !strncmp(path, prefix, sizeof prefix - 1) &&
@@ -63,8 +67,178 @@ static Text compose_call(Parser *p, Text n, size_t site, Name *callee) {
 
 #include "lazy_column.h"
 
+static Text foundation_layout(Parser *p, Text n, size_t site) {
+  if (layout_symbol(p, n, "FlowRow")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "layout outside composition");
+    }
+    p->compose_used = p->flow_used = 1;
+    const char *names[] = {"modifier",
+                           "horizontalArrangement",
+                           "verticalArrangement",
+                           "itemVerticalAlignment",
+                           "",
+                           "",
+                           "content"};
+    Text args = lazy_args(p, names, 7, 0, 64, 5);
+    if (at(p, "{") && !p->newline) {
+      args = fmt(p, "%scontent:%s", args, named_lambda(p, 5, n));
+    }
+    return fmt(p, "$flowRow($scope,'%u:%zu',{%s})", p->file_id, site, args);
+  }
+  if (layout_symbol(p, n, "Box")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "layout outside composition");
+    }
+    p->compose_used = p->box_used = 1;
+    const char *names[] = {"modifier", "contentAlignment", "", "content"};
+    Text args = lazy_args(p, names, 4, 0, 8, 4);
+    if (at(p, "{") && !p->newline) {
+      args = fmt(p, "%scontent:%s", args, named_lambda(p, 4, n));
+    }
+    return fmt(p, "$box($scope,'%u:%zu',{%s})", p->file_id, site, args);
+  }
+  if (layout_symbol(p, n, "Column") || layout_symbol(p, n, "Row")) {
+    p->compose_used = 1;
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "layout outside composition");
+    }
+    int column = layout_symbol(p, n, "Column"), mode = column ? 2 : 3;
+    const char *names[] = {
+        "modifier", column ? "verticalArrangement" : "horizontalArrangement",
+        column ? "horizontalAlignment" : "verticalAlignment", "content"};
+    Text args = lazy_args(p, names, 4, 0, 8, mode);
+    if (at(p, "{") && !p->newline) {
+      args = fmt(p, "%scontent:%s", args, named_lambda(p, mode, n));
+    }
+    return fmt(p, "$linear($scope,'%u:%zu','%s',{%s})", p->file_id, site,
+               column ? "column" : "row", args);
+  }
+  return NULL;
+}
+
+static int material_symbol(Parser *p, Text n, Text symbol) {
+  const char prefix[] = "androidx.compose.material3.";
+  Text path = lookup(p->type_imports, n);
+  if (path) {
+    return !strncmp(path, prefix, sizeof prefix - 1) &&
+           !strcmp(path + sizeof prefix - 1, symbol);
+  }
+  return p->material_star && !strcmp(n, symbol) && !has(p->results, n);
+}
+
+static Text button_kind(Parser *p, Text name, Text path) {
+  const char prefix[] = "androidx.compose.material3.";
+  if (path) {
+    if (strncmp(path, prefix, sizeof prefix - 1)) {
+      return NULL;
+    }
+    name = path + sizeof prefix - 1;
+  } else if (!p->material_star || has(p->results, name)) {
+    return NULL;
+  }
+  if (!strcmp(name, "TextButton")) {
+    return "text";
+  }
+  if (!strcmp(name, "Button")) {
+    return "filled";
+  }
+  if (!strcmp(name, "OutlinedButton")) {
+    return "outlined";
+  }
+  if (!strcmp(name, "FilledTonalButton")) {
+    return "tonal";
+  }
+  return NULL;
+}
+
 static Text compose_builtin(Parser *p, Text n, size_t site) {
   Text imported = lookup(p->type_imports, n);
+  if (imported ? !strcmp(imported, "androidx.compose.material3.OutlinedTextField")
+               : p->material_star && !strcmp(n, "OutlinedTextField") &&
+                     !has(p->results, n)) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->field_used = 1;
+    /* The string overload passes only the new string to onValueChange. */
+    const char *names[] = {"value",
+                           "onValueChange",
+                           "modifier",
+                           "enabled",
+                           "readOnly",
+                           "",
+                           "label",
+                           "placeholder",
+                           "leadingIcon",
+                           "trailingIcon",
+                           "",
+                           "",
+                           "supportingText",
+                           "isError",
+                           "visualTransformation",
+                           "keyboardOptions",
+                           "",
+                           "singleLine",
+                           "maxLines",
+                           "minLines"};
+    Text args = slot_args(p, names, 20, 0, 0x13c0, 0, 3);
+    return fmt(p, "$outlinedField($scope,'%u:%zu',{%s})", p->file_id, site, args);
+  }
+  if (material_symbol(p, n, "ListItem")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->material_used = 1;
+    const char *names[] = {"headlineContent",   "modifier",       "overlineContent",
+                           "supportingContent", "leadingContent", "trailingContent"};
+    Text args = slot_args(p, names, 6, 0, 0x3d, 0, 1);
+    return fmt(p, "$material($scope,'%u:%zu','list-item',{%s})", p->file_id, site,
+               args);
+  }
+  int theme = material_symbol(p, n, "MaterialTheme"),
+      card = material_symbol(p, n, "Card");
+  if (theme || card || material_symbol(p, n, "Surface")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->material_used = 1;
+    const char *theme_args[] = {"colorScheme", "shapes", "typography", "content"};
+    const char *card_args[] = {"modifier", "shape", "colors", "", "", "content"};
+    const char *surface_args[] = {"modifier", "shape", "color", "contentColor",
+                                  "",         "",      "",      "content"};
+    unsigned count = theme ? 4 : card ? 6 : 8;
+    int mode = card ? 2 : 1;
+    Text args = lazy_args(p,
+                          theme  ? theme_args
+                          : card ? card_args
+                                 : surface_args,
+                          count, 0, 1u << (count - 1), mode);
+    if (at(p, "{") && !p->newline) {
+      args = fmt(p, "%scontent:%s", args, named_lambda(p, mode, n));
+    }
+    return fmt(p, "$material($scope,'%u:%zu','%s',{%s})", p->file_id, site,
+               theme  ? "theme"
+               : card ? "card"
+                      : "surface",
+               args);
+  }
+  Text variant = button_kind(p, n, imported);
+  if (variant) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->button_used = 1;
+    /* The action runs on activation. Only the RowScope content composes. */
+    const char *names[] = {"onClick", "modifier", "enabled",        "shape", "colors",
+                           "",        "",         "contentPadding", "",      "content"};
+    Text args = slot_args(p, names, 10, 0, 1u << 9, 3, 1);
+    if (at(p, "{") && !p->newline) {
+      args = fmt(p, "%scontent:%s", args, named_lambda(p, 3, n));
+    }
+    return fmt(p, "$button($scope,'%u:%zu','%s',{%s})", p->file_id, site, variant,
+               args);
+  }
   if (p->activity_receiver &&
       (imported
            ? !strcmp(imported, "androidx.activity.compose.setContent")
@@ -99,21 +273,18 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
                : (p->material_star && !strcmp(n, "Scaffold") && !has(p->results, n))) {
     return scaffold_call(p, site);
   }
-  if (layout_symbol(p, n, "Column") || layout_symbol(p, n, "Row")) {
-    p->compose_used = 1;
+  if (runtime_symbol(p, n, "key")) {
     if (!p->rendering && !p->collecting) {
-      source_error(p->src, site, "layout outside composition");
+      source_error(p->src, site, "key outside composition");
     }
-    int column = layout_symbol(p, n, "Column"), mode = column ? 2 : 3;
-    const char *names[] = {
-        "modifier", column ? "verticalArrangement" : "horizontalArrangement",
-        column ? "horizontalAlignment" : "verticalAlignment", "content"};
-    Text args = lazy_args(p, names, 4, 0, 8, mode);
-    if (at(p, "{") && !p->newline) {
-      args = fmt(p, "%scontent:%s", args, named_lambda(p, mode, n));
-    }
-    return fmt(p, "$linear($scope,'%u:%zu','%s',{%s})", p->file_id, site,
-               column ? "column" : "row", args);
+    p->compose_used = 1;
+    Text keys = at(p, "(") ? arguments(p) : "";
+    Text content = named_lambda(p, 1, n);
+    return fmt(p, "$keyed($scope,'%u:%zu',[%s],%s)", p->file_id, site, keys, content);
+  }
+  Text result = foundation_layout(p, n, site);
+  if (result) {
+    return result;
   }
   if (lazy_symbol(p, n, "LazyColumn")) {
     return lazy_column(p, site);
@@ -173,7 +344,8 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
  * Deferred events run outside this stack and never subscribe a stale scope. */
 static const char compose_support[] =
     "import {emitLazyColumn as $column,emitScaffold as $scaffold,composeGroup as "
-    "$group,emitLinear as $linear,remember as $remember,rememberSaveableState as "
+    "$group,composeKeyed as $keyed,emitLinear as $linear,remember as "
+    "$remember,rememberSaveableState as "
     "$saveCell,mutableState as $state,"
     "readState as $read,writeState as $write} from 'ziran/ui/composition';\n"
     "let $current:any=null;"

@@ -29,14 +29,20 @@ static int lambda_parameters(Parser look) {
  * requested components, in declaration order, once per invocation. */
 static Text value_statements(Parser *);
 
+enum { INLINE_ITERATION = -1, SUSPEND_LAMBDA = -2 };
+
 static Text named_lambda(Parser *p, int render, Text label) {
+  int suspend = render == SUSPEND_LAMBDA;
+  if (suspend) {
+    render = 0;
+  }
   Text outer_label = p->lambda_label;
   Text dot = label ? strrchr(label, '.') : NULL;
   p->lambda_label = dot ? dot + 1 : label;
   Name *outer_targets = p->return_targets;
   if (!p->lambda_label ||
       (strcmp(p->lambda_label, "run") && strcmp(p->lambda_label, "let") &&
-       strcmp(p->lambda_label, "synchronized"))) {
+       strcmp(p->lambda_label, "use") && strcmp(p->lambda_label, "synchronized"))) {
     p->return_targets = NULL;
   }
   bind_name(p, &p->return_targets, p->lambda_label ? p->lambda_label : "");
@@ -85,9 +91,19 @@ static Text named_lambda(Parser *p, int render, Text label) {
   int rendering = p->rendering;
   /* Inline scope functions share the caller's composition. They take
    * ordinary arguments and capture $scope lexically. */
-  int inline_scope = label && (!strcmp(label, "let") || !strcmp(label, "run"));
+  /* Inline collection iteration captures the parent's render scope. */
+  int inline_scope =
+      render < 0 || (label && (!strcmp(label, "let") || !strcmp(label, "run")));
+  if (render < 0) {
+    render = 0;
+  }
   p->rendering = render ? render : inline_scope ? rendering : 0;
+  int outer_suspend = p->in_suspend;
+  if (suspend) {
+    p->in_suspend = 1;
+  }
   Text body = value_statements(p);
+  p->in_suspend = outer_suspend;
   if (target->access) {
     body = fmt(p,
                "const %s={};try{%s}catch($jump:any){if($jump.$returnTo===%s)return "
@@ -105,6 +121,9 @@ static Text named_lambda(Parser *p, int render, Text label) {
         "($scope:any%s%s)=>{const "
         "$previous=$current;$current=$scope;try{%s%s}finally{$current=$previous;}}",
         *params ? "," : "", params, binds, body);
+  }
+  if (suspend) {
+    return fmt(p, "(function*(%s):Generator<any,any,any>{%s%s})", params, binds, body);
   }
   return fmt(p, "(%s)=>{%s%s}", params, binds, body);
 }

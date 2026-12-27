@@ -2509,7 +2509,7 @@ static const char *operand(Java *j) {
         continue;
       }
       if (instance && (!strcmp(name, "notify") || !strcmp(name, "notifyAll")) &&
-          take(j, "(")) {
+          after(j, ")") && take(j, "(")) {
         expect(j, ")");
         j->monitors = 1;
         wrap(j, primary_start, "$notify(",

@@ -47,7 +47,9 @@ typedef struct {
   int newline;
   Text token, lambda_label;
   Name *return_targets;
-  unsigned depth;
+  Text function_exit;
+  int in_use, use_used;
+  unsigned depth, method_arity;
   Name *fields, *locals, *enum_entries, *wildcards;
   Text enum_owner;
   unsigned init_depth;
@@ -65,8 +67,9 @@ typedef struct {
   int room_version, room_open;
   int room_dao, room_star, room_entity, time_star, calendar, monitor_used,
       monitor_annotation;
-  int compose_star, saveable_star, compose_used, dialog_used, rendering,
-      compose_annotation, hidden_function;
+  int compose_star, saveable_star, compose_used, box_used, flow_used, button_used,
+      field_used, material_used, dialog_used, rendering, compose_annotation,
+      hidden_function;
   size_t unit_if;
   Name *results, *suspending;
   int suspend_modifier, in_suspend, coroutine_used, exception_types;
@@ -737,6 +740,7 @@ static Text arguments(Parser *p) {
 
 #include "lambdas.h"
 #include "call_arguments.h"
+static Text primary(Parser *, Numeric *);
 #include "compose.h"
 #include "properties.h"
 
@@ -856,6 +860,8 @@ static Text type_predicate(Parser *p, Text t, Text x) {
   Text test;
   if (p->reified && !strcmp(t, p->reified)) {
     test = fmt(p, "$check(%s)", x);
+  } else if (len >= 2 && !strcmp(t + len - 2, "[]")) {
+    test = fmt(p, "(Array.isArray(%s) && %s.$kotlinSet!==true)", x, x);
   } else if (!strcmp(t, "any")) {
     test = fmt(p, "(%s!==null)", x);
   } else if (!strcmp(t, "number") || !strcmp(t, "boolean") || !strcmp(t, "string")) {
@@ -867,8 +873,17 @@ static Text type_predicate(Parser *p, Text t, Text x) {
 }
 
 static Text checked_value(Parser *p, Text value, int cast) {
+  Text original = p->token;
   Text t = type(p);
-  Text test = type_predicate(p, t, "$value");
+  Text test;
+  if (!strcmp(original, "Set") && !lookup(p->source_types, original)) {
+    test = "(Array.isArray($value) && $value.$kotlinSet===true)";
+    if (strstr(t, "]|null")) {
+      test = fmt(p, "($value===null || %s)", test);
+    }
+  } else {
+    test = type_predicate(p, t, "$value");
+  }
   return fmt(p, "(($value:any)=>%s%s)(%s)", test, cast ? "?$value:null" : "", value);
 }
 
@@ -918,16 +933,25 @@ static Text infix_test(Parser *p, Text value) {
   return negate ? fmt(p, "(!%s)", test) : test;
 }
 
+/* Expression-valued blocks share their caller's suspension context. */
+static Text block_call(Parser *p, Text body) {
+  if (p->in_suspend && strstr(body, "yield")) {
+    return fmt(p, "(yield* (function*():Generator<any,any,any>{%s})%s)", body,
+               p->class_label ? ".call(this)" : "()");
+  }
+  return fmt(p, "(()=>{%s})()", body);
+}
+
 static Text branch_value(Parser *p, Numeric *kind) {
   if (take(p, "{")) {
     *kind = NON_NUMERIC;
-    return fmt(p, "(()=>{%s})()", value_statements(p));
+    return block_call(p, value_statements(p));
   }
   return typed_expr(p, 0, kind);
 }
 
 /* Bind the subject once, even when it is a call with side effects. */
-static Text choice(Parser *p, int statement_context) {
+static Text choice(Parser *p, int statement_context, Text destination) {
   int subject = take(p, "(");
   Text arg = "null", temp = fmt(p, "$subject%u", p->serial++);
   Name *outer = p->locals, *covered = NULL;
@@ -979,6 +1003,16 @@ static Text choice(Parser *p, int statement_context) {
       take(p, ";");
       continue;
     }
+    if (destination) {
+      Text branch =
+          at(p, "break") || at(p, "continue") || at(p, "return") || at(p, "throw")
+              ? statement(p)
+              : fmt(p, "%s=%s;", destination, branch_value(p, &kind));
+      p->unit_if = previous_unit;
+      result = fmt(p, "%s%sif(%s){%s}", result, *result ? "else " : "", cond, branch);
+      take(p, ";");
+      continue;
+    }
     Text v = branch_value(p, &kind);
     p->unit_if = previous_unit;
     result = fmt(p, "%s(%s)?(%s):", result, cond, v);
@@ -1019,12 +1053,22 @@ static Text choice(Parser *p, int statement_context) {
     }
     if (matched) {
       other = "(()=>{throw {$exception:'NoWhenBranchMatchedException'};})()";
+      if (destination) {
+        result = fmt(p, "%selse{throw {$exception:'NoWhenBranchMatchedException'};}",
+                     result);
+      }
     }
   } else if (!at(p, "}")) {
     need(p, "else");
     need(p, "->");
     if (statement_context == 2) {
       Text branch = statement(p);
+      result = fmt(p, "%s%s{%s}", result, *result ? "else " : "", branch);
+    } else if (destination) {
+      Text branch =
+          at(p, "break") || at(p, "continue") || at(p, "return") || at(p, "throw")
+              ? statement(p)
+              : fmt(p, "%s=%s;", destination, branch_value(p, &kind));
       result = fmt(p, "%s%s{%s}", result, *result ? "else " : "", branch);
     } else {
       other = branch_value(p, &kind);
@@ -1033,7 +1077,7 @@ static Text choice(Parser *p, int statement_context) {
   take(p, ";");
   need(p, "}");
   p->locals = outer;
-  if (statement_context == 2) {
+  if (statement_context == 2 || destination) {
     return fmt(p, "{const %s:any=%s;%s}", temp, arg, result);
   }
   return fmt(p, "((%s:any)=>(%s%s))(%s)", temp, result, other, arg);
@@ -1158,7 +1202,7 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   int allow_unit = p->unit_if == p->start + 1;
   if (take(p, "when")) {
-    return choice(p, allow_unit);
+    return choice(p, allow_unit, NULL);
   }
   if (at(p, "{")) {
     return lambda(p);
@@ -1246,6 +1290,23 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n)) {
     Text owner = lookup(p->type_imports, n);
+    if (!has(p->results, n) &&
+        (owner ? !strcmp(owner, "kotlinx.coroutines.withContext")
+               : p->coroutine_star && !strcmp(n, "withContext")) &&
+        at(p, "(")) {
+      Text args = arguments(p);
+      if (!at(p, "{")) {
+        return fmt(p, "(yield* withContext(%s))", args);
+      }
+      Text work = named_lambda(p, SUSPEND_LAMBDA, n);
+      return fmt(p, "(yield* withContext(%s,%s))", args, work);
+    }
+    if (!has(p->results, n) &&
+        (owner ? !strcmp(owner, "kotlinx.coroutines.launch")
+               : p->coroutine_star && !strcmp(n, "launch")) &&
+        at(p, "{")) {
+      return fmt(p, "launch(%s)", named_lambda(p, SUSPEND_LAMBDA, n));
+    }
     if (!strcmp(n, "Thread") && (!owner || !strcmp(owner, "java.lang.Thread"))) {
       Parser look = *p;
       if (take(&look, ".") && take(&look, "holdsLock") && at(&look, "(")) {
@@ -1379,6 +1440,85 @@ static Text primary(Parser *p, Numeric *kind) {
       return fmt(p, "%s.$open(%s,%s)", cls, context, filename);
     }
   }
+  /* Resolve fully qualified layouts without changing imports in the body. */
+  if (!binding && !strcmp(n, "androidx")) {
+    Parser look = *p;
+    if (take(&look, ".") && take(&look, "compose") && take(&look, ".") &&
+        take(&look, "foundation") && take(&look, ".") && take(&look, "layout") &&
+        take(&look, ".") && letter(*look.token)) {
+      Text layout = next(&look);
+      if ((at(&look, "(") || at(&look, "{")) &&
+          (!strcmp(layout, "Column") || !strcmp(layout, "Row") ||
+           !strcmp(layout, "FlowRow") || !strcmp(layout, "Box"))) {
+        *p = look;
+        Text qualified = fmt(p, "androidx.compose.foundation.layout.%s", layout);
+        return foundation_layout(p, qualified, position);
+      }
+    }
+  }
+  if (!binding && material_symbol(p, n, "MaterialTheme") && at(p, ".")) {
+    Parser look = *p;
+    next(&look);
+    if (at(&look, "colorScheme") || at(&look, "typography") || at(&look, "shapes")) {
+      if (!p->rendering && !p->collecting) {
+        source_error(p->src, position, "MaterialTheme value outside composition");
+      }
+      p->compose_used = p->material_used = 1;
+      next(p);
+      return fmt(p, "$materialValue($scope,'%s')", next(p));
+    }
+  }
+  Text ui_type = binding ? NULL : lookup(p->type_imports, n);
+  if (ui_type && !strcmp(ui_type, "androidx.compose.foundation.text.KeyboardOptions") &&
+      take(p, "(")) {
+    need(p, "keyboardType");
+    need(p, "=");
+    Text keyboard = expr(p, 0);
+    take(p, ",");
+    need(p, ")");
+    return keyboard;
+  }
+  if (ui_type && !strcmp(ui_type, "androidx.compose.ui.text.input.KeyboardType") &&
+      take(p, ".")) {
+    const char *names[] = {"Text", "Ascii", "Number", "Password", "NumberPassword",
+                           "Uri",  "Email", "Phone",  "Decimal"};
+    const char *values[] = {"'text'",     "'ascii'",           "'number'",
+                            "'password'", "'number-password'", "'uri'",
+                            "'email'",    "'phone'",           "'decimal'"};
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+      if (take(p, names[i])) {
+        return values[i];
+      }
+    }
+    source_error(p->src, p->start, "unsupported keyboard type");
+  }
+  if (ui_type &&
+      !strcmp(ui_type, "androidx.compose.ui.text.input.PasswordVisualTransformation") &&
+      take(p, "(")) {
+    need(p, ")");
+    return "'password'";
+  }
+  if (ui_type &&
+      !strcmp(ui_type, "androidx.compose.ui.text.input.VisualTransformation") &&
+      take(p, ".")) {
+    need(p, "None");
+    return "'none'";
+  }
+  if (!binding && at(p, "(") && !lookup(p->source_types, n) &&
+      (ui_type ? !strcmp(ui_type, "androidx.compose.ui.graphics.Color")
+               : !strcmp(n, "Color") &&
+                     has(p->wildcards, "androidx.compose.ui.graphics."))) {
+    Parser arg = *p;
+    next(&arg);
+    if (digit(*arg.token)) {
+      Numeric color_kind;
+      Text argb = primary(&arg, &color_kind);
+      if ((color_kind == INTEGER || color_kind == WIDE_INTEGER) && take(&arg, ")")) {
+        *p = arg;
+        return fmt(p, "(%s >>> 0)", argb);
+      }
+    }
+  }
   if (!binding && (at(p, "(") || at(p, "{") || at(p, "<"))) {
     Text built = compose_builtin(p, n, position);
     if (built) {
@@ -1457,7 +1597,11 @@ static Text primary(Parser *p, Numeric *kind) {
     return "32767";
   }
   if (!binding && !has(p->results, n) && !strcmp(n, "repeat") && at(p, "(")) {
-    Text args = call_arguments(p);
+    Text args = arguments(p);
+    if (!p->newline && at(p, "{")) {
+      Text body = named_lambda(p, INLINE_ITERATION, n);
+      args = fmt(p, "%s,%s", args, body);
+    }
     return fmt(
         p,
         "(($times:number,$action:any)=>{for(let $i=0;$i<$times;++$i)$action($i);})(%s)",
@@ -1492,7 +1636,11 @@ static Text primary(Parser *p, Numeric *kind) {
       need(p, ">");
     }
     Text items = arguments(p);
-    return fmt(p, set && *items ? "[...new Set([%s])]" : "[%s]", items);
+    if (set) {
+      return fmt(p, "(($s:any)=>{$s.$kotlinSet=true;return $s;})([...new Set([%s])])",
+                 items);
+    }
+    return fmt(p, "[%s]", items);
   }
   if (!strcmp(n, "maxOf")) {
     return "Math.max";
@@ -1534,6 +1682,44 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  /* Compose Dp and Sp store a Float in logical units. Conversion to device
+   * pixels is a Density operation at the point of measurement or drawing. */
+  Text unit = lookup(p->type_imports, n);
+  if (receiver != NON_NUMERIC && !has(p->extensions, n) &&
+      (unit ? (!strcmp(unit, "androidx.compose.ui.unit.dp") ||
+               !strcmp(unit, "androidx.compose.ui.unit.sp"))
+            : ((!strcmp(n, "dp") || !strcmp(n, "sp")) &&
+               has(p->wildcards, "androidx.compose.ui.unit.")))) {
+    *kind = SINGLE;
+    return fmt(p, "Math.fround(%s)", x);
+  }
+  /* A coroutine launch takes a suspending block. Preserve calls such as
+   * ActivityResultLauncher.launch(value) that have no trailing block. */
+  Text imported = lookup(p->type_imports, n);
+  if ((imported
+           ? !strcmp(imported, "kotlinx.coroutines.sync.withLock")
+           : has(p->wildcards, "kotlinx.coroutines.sync.") && !strcmp(n, "withLock")) &&
+      at(p, "{")) {
+    return fmt(p, "(yield* %s%swithLock(%s))", x, dot,
+               named_lambda(p, SUSPEND_LAMBDA, n));
+  }
+  if ((imported ? !strcmp(imported, "kotlinx.coroutines.launch")
+                : p->coroutine_star && !strcmp(n, "launch")) &&
+      !has(p->extensions, n) && (at(p, "{") || at(p, "("))) {
+    Text args = at(p, "(") ? arguments(p) : "";
+    if (!p->newline && at(p, "{")) {
+      Text work = named_lambda(p, SUSPEND_LAMBDA, n);
+      return fmt(p, "%s%slaunch(%s%s%s)", x, dot, args, *args ? "," : "", work);
+    }
+    return fmt(p, "%s%s%s(%s)", x, dot, n, args);
+  }
+  if (!strcmp(n, "use") && at(p, "{") && !has(p->extensions, n)) {
+    p->use_used = 1;
+    p->in_use++;
+    Text fn = named_lambda(p, 0, n);
+    p->in_use--;
+    return fmt(p, "$use(%s,%s)", x, fn);
+  }
   if (!strcmp(n, "equals") && at(p, "(")) {
     return string_equals(p, x);
   }
@@ -1701,12 +1887,27 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                "$out;})(%s,%s)",
                x, lambda(p));
   }
+  if (p->rendering && !strcmp(dot, ".") && at(p, "{") &&
+      (!strcmp(n, "forEachIndexed") || !strcmp(n, "forEach")) &&
+      !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    int indexed = !strcmp(n, "forEachIndexed");
+    Text callback = named_lambda(p, INLINE_ITERATION, n);
+    return fmt(
+        p, "(($xs:any,$f:any)=>{let $i=0;for(const $item of $xs)$f(%s$item);})(%s,%s)",
+        indexed ? "$i++," : "", x, callback);
+  }
   if (at(p, "{") && (!strcmp(n, "mapIndexed") || !strcmp(n, "sortedBy"))) {
     return collection_lambda(p, x, n);
   }
   if (!strcmp(n, "let") && !has(p->extensions, n) && (at(p, "(") || at(p, "{")) &&
       !(local && local->declared_type &&
         lookup(p->source_types, local->declared_type))) {
+    if (p->in_suspend && at(p, "{")) {
+      Text work = named_lambda(p, SUSPEND_LAMBDA, n);
+      return fmt(p, "(yield* (%s)(%s))", work, x);
+    }
     Text callback = at(p, "{") ? named_lambda(p, 0, n) : arguments(p);
     return fmt(p, "(($value:any,$fn:any)=>$fn($value))(%s,%s)", x, callback);
   }
@@ -1776,7 +1977,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return fmt(p, "%s.slice().sort(($a:any,$b:any)=>$a<$b?-1:$a>$b?1:0)", x);
   }
   if (!strcmp(n, "toSet") && !*a) {
-    return fmt(p, "[...new Set(%s)]", x);
+    return fmt(p, "(($s:any)=>{$s.$kotlinSet=true;return $s;})([...new Set(%s)])", x);
   }
   if (!strcmp(n, "singleOrNull") && !*a) {
     return fmt(p, "(($items:any)=>$items.length===1?$items[0]:null)(%s)", x);
@@ -1823,7 +2024,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "drop")) {
     return fmt(p, "%s.slice(%s)", x, a);
   }
-  if (!strcmp(n, "get")) {
+  if (!strcmp(n, "get") && *a) {
     return fmt(p, "%s[%s]", x, a);
   }
   if (!strcmp(n, "reversed")) {
@@ -1911,7 +2112,13 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       Text args = call_arguments(p);
       x = fmt(p, "%s<%s>((v:any)=>%s%s%s)", x, t, test, *args ? "," : "", args);
     } else {
-      x = fmt(p, "%s<%s>", x, t);
+      if ((lookup(p->source_types, x) || isupper((unsigned char)*x)) &&
+          !has(p->results, x) && !has(p->locals, x)) {
+        Text args = named_arguments(p, x);
+        x = fmt(p, "new %s<%s>(%s)", x, t, args);
+      } else {
+        x = fmt(p, "%s<%s>", x, t);
+      }
     }
   }
   for (;;) {
@@ -1937,7 +2144,14 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
        * replace the member access entirely, losing its null guard. */
       if (!strcmp(dot, "?.")) {
         Text call = member(p, "$receiver", ".", &kind);
-        x = fmt(p, "(($receiver:any)=>$receiver===null?null:%s)(%s)", call, x);
+        if (p->in_suspend && !strncmp(call, "(yield* ", 8)) {
+          x = fmt(p,
+                  "(yield* (function*($receiver:any):Generator<any,any,any>{return "
+                  "$receiver===null?null:%s;})%s%s))",
+                  call, p->class_label ? ".call(this," : "(", x);
+        } else {
+          x = fmt(p, "(($receiver:any)=>$receiver===null?null:%s)(%s)", call, x);
+        }
       } else {
         x = member(p, x, dot, &kind);
       }
@@ -1950,8 +2164,10 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
         kind = FLOATING;
       }
       Name *member_call = !strncmp(x, "this.", 5) ? find_name(p->fields, x + 5) : NULL;
-      int suspend_call = member_call ? member_call->suspends
-                                     : has(p->suspending, x) && !has(p->locals, x);
+      Name *local_call = find_name(p->locals, x);
+      int suspend_call = local_call    ? local_call->suspends
+                         : member_call ? member_call->suspends
+                                       : has(p->suspending, x) && !has(p->locals, x);
       if (suspend_call && !p->in_suspend && !p->collecting) {
         source_error(p->src, p->start, "suspend call outside suspend function: %s", x);
       }
@@ -2296,10 +2512,46 @@ static Text stmt(Parser *p) {
       return fmt(p, "let %s%s;", n, t);
     }
     need(p, "=");
+    /* A loop jump must stay in the enclosing loop, outside a value closure. */
+    if (at(p, "when")) {
+      Parser scan = *p;
+      int depth = 0, jump = 0;
+      while (*scan.token) {
+        if (take(&scan, "{")) {
+          depth++;
+          continue;
+        }
+        if (take(&scan, "}")) {
+          if (--depth <= 0) {
+            break;
+          }
+          continue;
+        }
+        if (depth == 1 && take(&scan, "->")) {
+          if (at(&scan, "continue") || at(&scan, "break") || at(&scan, "return")) {
+            jump = 1;
+          }
+          continue;
+        }
+        next(&scan);
+      }
+      if (jump) {
+        next(p);
+        Text target = fmt(p, "$branch%u", p->serial++);
+        Text select = choice(p, 0, target);
+        bind_name(p, &p->locals, n);
+        p->locals->numeric = declared;
+        p->locals->declared_type = declared_type;
+        return fmt(p, "let %s:any;%s%s %s%s=%s;", target, select,
+                   immutable ? "const" : "let", n, t, target);
+      }
+    }
     /* Preserve source class methods that share names with collection APIs. */
     Text constructor = p->token;
-    Numeric inferred;
-    Text v = typed_expr(p, 0, &inferred);
+    Numeric inferred = NON_NUMERIC;
+    int suspended = declared_type && !strcmp(declared_type, "suspend");
+    Text v = suspended && at(p, "{") ? named_lambda(p, SUSPEND_LAMBDA, NULL)
+                                     : typed_expr(p, 0, &inferred);
     Text guard = "";
     if (take(p, "?:")) {
       Text temp = fmt(p, "$checked%u", p->serial++);
@@ -2308,6 +2560,7 @@ static Text stmt(Parser *p) {
       v = temp;
     }
     bind_name(p, &p->locals, n);
+    p->locals->suspends = suspended;
     p->locals->numeric = annotated ? declared : inferred;
     if (!annotated && !strncmp(v, "new ", 4) && lookup(p->source_types, constructor)) {
       declared_type = constructor;
@@ -2320,7 +2573,7 @@ static Text stmt(Parser *p) {
     return kotlin_for(p);
   }
   if (take(p, "when")) {
-    return choice(p, 2);
+    return choice(p, 2, NULL);
   }
   if (at(p, "if") || at(p, "while")) {
     Text keyword = next(p);
@@ -2348,6 +2601,12 @@ static Text stmt(Parser *p) {
   }
   if (take(p, "return")) {
     Text target = return_label(p);
+    if (!target && p->in_use) {
+      if (!p->function_exit) {
+        p->function_exit = fmt(p, "$exit%u", p->serial++);
+      }
+      target = p->function_exit;
+    }
     int unit = p->newline || at(p, "}") || at(p, ";");
     if (target) {
       return fmt(p, "throw {$returnTo:%s,value:%s};", target,
@@ -2386,6 +2645,10 @@ static Text statement(Parser *p) {
 static Text function(Parser *p, FunctionKind method) {
   Name *outer_targets = p->return_targets;
   p->return_targets = NULL;
+  Text outer_exit = p->function_exit;
+  int outer_use = p->in_use;
+  p->function_exit = NULL;
+  p->in_use = 0;
   int synchronized_method = p->monitor_annotation;
   p->monitor_annotation = 0;
   if (synchronized_method && (method != METHOD || p->suspend_modifier)) {
@@ -2456,7 +2719,9 @@ static Text function(Parser *p, FunctionKind method) {
     }
   }
   need(p, "(");
+  unsigned arity = 0;
   while (!take(p, ")")) {
+    arity++;
     annotations(p);
     int rest = take(p, "vararg");
     if (!take(p, "noinline")) {
@@ -2464,6 +2729,14 @@ static Text function(Parser *p, FunctionKind method) {
     }
     Text arg = name(p);
     bind_name(p, &p->locals, arg);
+    /* Kotlin permits JavaScript keywords in parameter position. A member
+     * with the same spelling (for example File.delete) retains its name. */
+    if (!strcmp(arg, "delete") || !strcmp(arg, "default") || !strcmp(arg, "function") ||
+        !strcmp(arg, "debugger") || !strcmp(arg, "yield") || !strcmp(arg, "typeof") ||
+        !strcmp(arg, "instanceof")) {
+      arg = fmt(p, "$%s", arg);
+      p->locals->access = arg;
+    }
     Text t;
     if (method == ANONYMOUS_FUNCTION && !at(p, ":")) {
       t = "any";
@@ -2471,9 +2744,11 @@ static Text function(Parser *p, FunctionKind method) {
       need(p, ":");
       annotations(p);
       if (p->compose_annotation) {
-        int receiver = layout_symbol(p, p->token, "ColumnScope") ? 2
-                       : layout_symbol(p, p->token, "RowScope")  ? 3
-                                                                 : 0;
+        int receiver = layout_symbol(p, p->token, "FlowRowScope")  ? 5
+                       : layout_symbol(p, p->token, "BoxScope")    ? 4
+                       : layout_symbol(p, p->token, "ColumnScope") ? 2
+                       : layout_symbol(p, p->token, "RowScope")    ? 3
+                                                                   : 0;
         if (receiver) {
           next(p);
           need(p, ".");
@@ -2486,6 +2761,7 @@ static Text function(Parser *p, FunctionKind method) {
       }
       if (!rest) {
         p->locals->numeric = numeric_type(p->token);
+        p->locals->suspends = at(p, "suspend");
         p->locals->declared_type = p->token;
       }
       t = type(p);
@@ -2505,7 +2781,9 @@ static Text function(Parser *p, FunctionKind method) {
     Text def = take(p, "=") ? fmt(p, "=%s", expr(p, 0)) : "";
     if (render) {
       slots = fmt(p, "%s%s", slots,
-                  p->locals->content == 2   ? "C"
+                  p->locals->content == 5   ? "F"
+                  : p->locals->content == 4 ? "B"
+                  : p->locals->content == 2 ? "C"
                   : p->locals->content == 3 ? "R"
                   : p->locals->content      ? "c"
                   : *def                    ? "d"
@@ -2532,6 +2810,7 @@ static Text function(Parser *p, FunctionKind method) {
     body = fmt(p, "{$enter(this);try%sfinally{$exit();}}", body);
   }
   if (method == METHOD) {
+    p->method_arity = arity;
     bind_name(p, &p->fields, n);
     p->fields->suspends = suspend;
   }
@@ -2548,6 +2827,16 @@ static Text function(Parser *p, FunctionKind method) {
         "{const $previous=$current;$current=$scope;try%sfinally{$current=$previous;}}",
         body);
   }
+  if (p->function_exit) {
+    body = fmt(p,
+               "{const %s={};try%s catch($jump:any){if($jump.$returnTo===%s)return "
+               "$jump.value;throw $jump;}%s}",
+               p->function_exit, body, p->function_exit,
+               annotated && strcmp(ret, ":void") ? "throw new Error('Missing return');"
+                                                 : "");
+  }
+  p->function_exit = outer_exit;
+  p->in_use = outer_use;
   p->return_targets = outer_targets;
   p->rendering = outer_render;
   p->in_suspend = outer_suspend;
@@ -2719,6 +3008,29 @@ static Text kotlin_body(Parser *p) {
 
 static Node *kotlin_tree(Parser *p, Text body) {
   Source *source = p->src;
+  if (p->material_used) {
+    body = fmt(p,
+               "import {emitMaterial as $material,materialValue as $materialValue} "
+               "from 'ziran/ui/composition';\n%s",
+               body);
+  }
+  if (p->field_used) {
+    body = fmt(
+        p,
+        "import {emitOutlinedField as $outlinedField} from 'ziran/ui/composition';\n%s",
+        body);
+  }
+  if (p->button_used) {
+    body =
+        fmt(p, "import {emitButton as $button} from 'ziran/ui/composition';\n%s", body);
+  }
+  if (p->flow_used) {
+    body = fmt(p, "import {emitFlowRow as $flowRow} from 'ziran/ui/composition';\n%s",
+               body);
+  }
+  if (p->box_used) {
+    body = fmt(p, "import {emitBox as $box} from 'ziran/ui/composition';\n%s", body);
+  }
   if (p->dialog_used) {
     body =
         fmt(p, "import {emitAlertDialog as $dialog} from 'ziran/ui/composition';\n%s",
@@ -2766,6 +3078,12 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->coroutine_used) {
     body = fmt(p, "%s%s", coroutine_support, body);
+  }
+  if (p->use_used && !lookup(p->interfaces, "AutoCloseable")) {
+    body = fmt(p, "interface AutoCloseable{close():void;}\n%s", body);
+  }
+  if (p->use_used) {
+    body = fmt(p, "%s%s", use_support, body);
   }
   if (p->result) {
     body = fmt(p, "%s%s", result_support, body);

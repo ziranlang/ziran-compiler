@@ -349,6 +349,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
     /* Initializers may call methods declared later in the class. */
     Parser members = *p;
     int level = 1, member_suspend = 0;
+    Name *seen_methods = NULL, *overloads = NULL;
     while (level && *members.token) {
       if (take(&members, "{")) {
         level++;
@@ -358,8 +359,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         level--;
         continue;
       }
-      if (singleton && level == 1 && take(&members, "class") &&
-          letter(*members.token)) {
+      if (level == 1 && take(&members, "class") && letter(*members.token)) {
         Text type_name = members.token;
         associate(p, &p->private_names, type_name, fmt(p, "%s$%s", n, type_name));
         continue;
@@ -370,6 +370,11 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       }
       if (level == 1 && take(&members, "fun")) {
         if (letter(*members.token)) {
+          if (has(seen_methods, members.token) && !has(overloads, members.token)) {
+            bind_name(p, &overloads, members.token);
+            overloads->slots = "";
+          }
+          bind_name(p, &seen_methods, members.token);
           bind_name(p, &p->fields, members.token);
           p->fields->suspends = member_suspend;
         }
@@ -391,12 +396,15 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       if (singleton && take(p, "const") && !at(p, "val")) {
         source_error(p->src, p->start, "const requires val");
       }
-      if (singleton && take(p, "class")) {
+      int nested_enum = take(p, "enum");
+      if (nested_enum || at(p, "class")) {
+        need(p, "class");
+        Text outer_enum = p->enum_owner;
         Name *owner_fields = p->fields;
         size_t position = p->private_position;
         p->private_position = p->start;
         p->fields = NULL;
-        for (Name *f = owner_fields; f; f = f->next) {
+        for (Name *f = singleton ? owner_fields : NULL; f; f = f->next) {
           if (has(p->fields, f->name)) {
             continue;
           }
@@ -405,7 +413,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           p->fields->access = fmt(p, "%s().%s", n, f->name);
         }
         enter(p);
-        Text child = klass(p, 0, 0, 0);
+        Text child = klass(p, 0, nested_enum, 0);
+        p->enum_owner = outer_enum;
         p->depth--;
         nested = fmt(p, "%s%s\n", nested, child);
         p->private_position = position;
@@ -436,8 +445,34 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         }
         p->suspend_modifier = take(p, "suspend");
         need(p, "fun");
-        methods = fmt(p, "%s%s", methods, function(p, METHOD));
+        Name *overload = find_name(overloads, p->token);
+        Text method = function(p, METHOD);
+        if (overload) {
+          /* Keep the public entry point for host callbacks. Dispatch by
+           * parameter count only when the signatures are unambiguous. */
+          Text name = overload->name;
+          unsigned count = p->method_arity;
+          Text guard = fmt(p, "if($args.length===%u)", count);
+          if (strstr(overload->slots, guard) || strncmp(method, name, strlen(name))) {
+            source_error(p->src, p->start, "unsupported method overload: %s", name);
+          }
+          Text target = fmt(p, "%s$arity%u", name, count);
+          method = fmt(p, "%s%s", target, method + strlen(name));
+          Text args = "";
+          for (unsigned i = 0; i < count; i++) {
+            args = fmt(p, "%s%s$args[%u]", args, i ? "," : "", i);
+          }
+          overload->slots =
+              fmt(p, "%s%sreturn this.%s(%s);", overload->slots, guard, target, args);
+        }
+        methods = fmt(p, "%s%s", methods, method);
       }
+    }
+    for (Name *overload = overloads; overload; overload = overload->next) {
+      methods = fmt(
+          p,
+          "%s%s(...$args:any[]):any{%sthrow new Error('No matching overload for %s');}",
+          methods, overload->name, overload->slots, overload->name);
     }
   }
   for (Name *field = p->fields; field; field = field->next) {
@@ -458,6 +493,6 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
                nested, n, base, interfaces, fields, super, init, methods, n, n, n, n, n,
                n, n, n);
   }
-  return fmt(p, "class %s%s%s%s{%s constructor(%s){%s%s}%s}", n, generic, base,
-             interfaces, fields, params, super, init, methods);
+  return fmt(p, "%sclass %s%s%s%s{%s constructor(%s){%s%s}%s}", nested, n, generic,
+             base, interfaces, fields, params, super, init, methods);
 }

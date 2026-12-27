@@ -143,6 +143,11 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
       body = fmt(&p, "%s%s", delegate_classes(&p), body);
     }
     shared.compose_used |= p.compose_used;
+    shared.box_used |= p.box_used;
+    shared.flow_used |= p.flow_used;
+    shared.button_used |= p.button_used;
+    shared.field_used |= p.field_used;
+    shared.material_used |= p.material_used;
     shared.dialog_used |= p.dialog_used;
     file->references = p.references;
     Source *unit = source_alloc(entry->arena, sizeof *unit);
@@ -159,6 +164,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.random_used |= p.random_used;
     shared.exception_types |= p.exception_types;
     shared.result |= p.result;
+    shared.use_used |= p.use_used;
     shared.coroutine_used |= p.coroutine_used;
     shared.pair |= p.pair;
     shared.count_matching |= p.count_matching;

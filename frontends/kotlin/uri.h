@@ -61,7 +61,7 @@ static int return_guard(Parser look) {
     }
     next(&look);
   }
-  return take(&look, "return") && at(&look, "@");
+  return at(&look, "return");
 }
 
 static Text value_statements(Parser *p) {
@@ -126,14 +126,27 @@ static Text try_value(Parser *p) {
   if (!*handlers && !*cleanup) {
     source_error(p->src, p->start, "try requires catch or finally");
   }
-  return fmt(p, "(()=>{try{%s}%s%s})()", body,
+  return block_call(
+      p, fmt(p, "try{%s}%s%s", body,
              *handlers ? fmt(p,
                              "catch($error:any){if($error.$returnTo!==undefined)throw "
                              "$error;%s{throw $error;}}",
                              handlers)
                        : "",
-             cleanup);
+             cleanup));
 }
+
+/* A non-local return is a successful exit. A close failure overrides it,
+ * while a failing block retains its original exception and suppressed errors. */
+static const char use_support[] =
+    "function $use(resource:any,block:any):any{let failed:any=null;"
+    "try{return "
+    "block(resource);}catch(error:any){if(error.$returnTo===undefined)failed=error;"
+    "throw error;}"
+    "finally{if(resource!==null){if(failed===null){resource.close();}else{"
+    "try{resource.close();}catch(closing:any){if(closing!==failed){"
+    "if(failed.suppressed===undefined)failed.suppressed=[];failed.suppressed.push("
+    "closing);}}}}}}\n";
 
 static Text result_value(Parser *p) {
   Text body = value_block(p);
