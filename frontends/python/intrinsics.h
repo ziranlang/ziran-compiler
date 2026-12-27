@@ -248,7 +248,6 @@ static const struct {
     {"$lib_copyreg", copyreg_source},
     {"$lib_copy", copy_source},
     {"$lib_json", json_source},
-    {"$lib_string", string_source},
     {"$error", "function $error(kind) {\n"
                "  const make = (...args) => {\n"
                "    args.$tuple = true;\n"
@@ -3108,6 +3107,10 @@ static const struct {
      "  for (const [name, value] of cls.$names.entries()) scope[name] = value;\n"
      "  return cls;\n"
      "}\n"},
+    {"$lib_re", regex_module_source},
+    {"$stringFormatter", string_formatter_source},
+    {"$stringTemplate", string_template_source},
+    {"$lib_string", string_source},
     {"$lib_pprint", pprint_source},
     {"$lib_ipaddress", ipaddress_source},
     {"$lib_configparser", configparser_source},

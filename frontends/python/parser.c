@@ -1320,6 +1320,57 @@ static const char *const *library_exports(const char *module) {
   if (!strcmp(module, "_abc")) {
     return abc_core_names;
   }
+  if (!strcmp(module, "string")) {
+    static const char *const names[] = {"ascii_letters",
+                                        "ascii_lowercase",
+                                        "ascii_uppercase",
+                                        "capwords",
+                                        "digits",
+                                        "hexdigits",
+                                        "octdigits",
+                                        "printable",
+                                        "punctuation",
+                                        "whitespace",
+                                        "Formatter",
+                                        "Template",
+                                        NULL};
+    return names;
+  }
+  if (!strcmp(module, "re")) {
+    static const char *const names[] = {"match",
+                                        "fullmatch",
+                                        "search",
+                                        "sub",
+                                        "subn",
+                                        "split",
+                                        "findall",
+                                        "finditer",
+                                        "compile",
+                                        "purge",
+                                        "escape",
+                                        "error",
+                                        "Pattern",
+                                        "Match",
+                                        "A",
+                                        "I",
+                                        "L",
+                                        "M",
+                                        "S",
+                                        "X",
+                                        "U",
+                                        "ASCII",
+                                        "IGNORECASE",
+                                        "LOCALE",
+                                        "MULTILINE",
+                                        "DOTALL",
+                                        "VERBOSE",
+                                        "UNICODE",
+                                        "NOFLAG",
+                                        "RegexFlag",
+                                        "PatternError",
+                                        NULL};
+    return names;
+  }
   if (!strcmp(module, "enum")) {
     return enum_names;
   }
@@ -1875,6 +1926,10 @@ static void collect_globals(Python *p, Tree *n) {
   }
   if (is(n, "alias")) {
     read = text(n, "name");
+  }
+  if ((is(n, "alias") && listed(" string re ", read)) ||
+      (is(n, "ImportFrom") && listed(" string re ", text(n, "module")))) {
+    p->names_enums |= 5;
   }
   if (!strcmp(read, "global_enum") ||
       (is(n, "ImportFrom") && !strcmp(text(n, "module"), "enum") &&
@@ -4322,7 +4377,6 @@ static const char *stdlib_module(const char *module) {
       {"binascii", "python-binascii/binascii.c"},
       {"PIL", "pillow/pil.c"},
       {"yaml", "pyyaml/yaml.c"},
-      {"re", "python-re/re.c"},
       {"pathlib", "python-pathlib/pathlib.c"},
       {"os.path", "python-pathlib/os_path.c"},
       {"posixpath", "python-pathlib/os_path.c"},
@@ -4773,8 +4827,7 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       }
       continue;
     }
-    if ((exports || !strcmp(module, "json") || !strcmp(module, "string") ||
-         !strcmp(module, "contextlib")) &&
+    if ((exports || !strcmp(module, "json") || !strcmp(module, "contextlib")) &&
         strcmp(name, "*")) {
       if (from && !strcmp(module, "types") &&
           !strcmp(text(a, "name"), "SimpleNamespace")) {
@@ -5148,6 +5201,7 @@ static const struct {
                            {"$fiIo", "python-io/io.c"},
                            {"$floatRepr", "python/floats.c"},
                            {"$formatAPI", "python/format.c"},
+                           {"$stringRegex", "python-re/re.c"},
                            {"$formatter", "python-string/formatter.c"},
                            {"$hashAPI", "python/hashlib.c"},
                            {"$macAPI", "python/hmac.c"},
