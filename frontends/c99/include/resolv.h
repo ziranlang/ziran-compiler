@@ -18,63 +18,72 @@ static inline void __putlong(uint32_t value, unsigned char *p) {
   ns_put32(value, p);
 }
 
-#define p_type __p_type
-#define p_class __p_class
+#include <__resolver_symbols.h>
+#include <time.h>
 
-/* Preserve the spellings of Bionic's resolver, including A for 38 and
- * lower-case apl for 42. Unassigned codes use RFC 3597 numeric notation. */
-static inline const char *__p_type(int type) {
-  static const char *common[] = {
-      "",       "A",     "NS",    "MD",        "MF",   "CNAME",    "SOA",   "MB",
-      "MG",     "MR",    "NULL",  "WKS",       "PTR",  "HINFO",    "MINFO", "MX",
-      "TXT",    "RP",    "AFSDB", "X25",       "ISDN", "RT",       "NSAP",  "NSAP_PTR",
-      "SIG",    "KEY",   "PX",    "GPOS",      "AAAA", "LOC",      "NXT",   "EID",
-      "NIMLOC", "SRV",   "ATMA",  "NAPTR",     "KX",   "CERT",     "A",     "DNAME",
-      "SINK",   "OPT",   "apl",   "DS",        "SSFP", "IPSECKEY", "RRSIG", "NSEC",
-      "DNSKEY", "DHCID", "NSEC3", "NSEC3PARAM"};
-  static const char *transfer[] = {"TKEY",  "TSIG",  "IXFR", "AXFR",
-                                   "MAILB", "MAILA", "ANY",  "ZXFR"};
-  if (type < 0 || type > 65535) {
-    return "BADTYPE";
-  }
-  if (type > 0 && type <= 51) {
-    return common[type];
-  }
-  if (type >= 249 && type <= 256) {
-    return transfer[type - 249];
-  }
-  switch (type) {
-  case 55:
-    return "HIP";
-  case 99:
-    return "SPF";
-  case 32769:
-    return "DLV";
-  }
-  static char name[10];
-  snprintf(name, sizeof name, "TYPE%d", type);
-  return name;
+static inline const char *__p_time(uint32_t seconds) {
+  static char result[32];
+  ns_format_ttl(seconds, result, sizeof result);
+  return result;
 }
 
-static inline const char *__p_class(int code) {
-  if (code < 0 || code > 65535) {
-    return "BADCLASS";
+static inline char *__p_secstodate(unsigned long seconds) {
+  time_t instant = (time_t)seconds;
+  struct tm calendar;
+  static char result[32];
+  if (!__c_gmtime(&instant, &calendar) ||
+      !strftime(result, sizeof result, "%Y%m%d%H%M%S", &calendar)) {
+    return NULL;
   }
-  switch (code) {
-  case 1:
-    return "IN";
-  case 3:
-    return "CH";
-  case 4:
-    return "HS";
-  case 254:
-    return "NONE";
-  case 255:
-    return "ANY";
+  return result;
+}
+
+/* Bionic permits empty labels. Hyphens and underscores must be inside a
+ * label, and the wildcard for an owner must occupy its entire first label. */
+static inline int __res_hnok(const char *host) {
+  for (const char *p = host; *p; p++) {
+    if (*p == '.' || isalnum((unsigned char)*p)) {
+      continue;
+    }
+    if ((*p != '-' && *p != '_') || p == host || p[-1] == '.' || !p[1] || p[1] == '.') {
+      return 0;
+    }
   }
-  static char name[11];
-  snprintf(name, sizeof name, "CLASS%d", code);
-  return name;
+  return 1;
+}
+
+static inline int __res_ownok(const char *name) {
+  if (*name == '*' && (!name[1] || name[1] == '.')) {
+    name++;
+  }
+  return __res_hnok(name);
+}
+
+static inline int __res_dnok(const char *name) {
+  while (*name) {
+    if (!isgraph((unsigned char)*name++)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static inline int __res_mailok(const char *name) {
+  if (!*name) {
+    return 1;
+  }
+  int escaped = 0;
+  while (*name) {
+    unsigned char c = *name++;
+    if (!isgraph(c)) {
+      return 0;
+    }
+    if (!escaped && c == '.') {
+      return __res_hnok(name);
+    }
+    escaped = !escaped && c == '\\';
+  }
+  return 0;
 }
 
 #define dn_comp __dn_comp
