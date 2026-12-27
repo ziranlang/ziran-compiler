@@ -836,6 +836,8 @@ static const struct {
      "    api[name] = record;\n"
      "  }\n"
      "  define('posix', 'sched_param', 1, 'sched_priority');\n"
+     "  define('posix', 'waitid_result', 5, 'si_pid si_uid si_signo si_status "
+     "si_code');\n"
      "  define('os', 'terminal_size', 2, 'columns lines');\n"
      "  define('posix', 'times_result', 5, 'user system children_user children_system "
      "elapsed');\n"
@@ -846,6 +848,17 @@ static const struct {
      "  define('os', 'stat_result', 10, 'st_mode st_ino st_dev st_nlink st_uid st_gid "
      "st_size st_atime st_mtime st_ctime st_atime_ns st_mtime_ns st_ctime_ns "
      "st_blksize st_blocks st_rdev', 3);\n"
+     "  // Convert the portable filesystem's metadata to the public struct sequence.\n"
+     "  api._stat_records((st) => api.stat_result([\n"
+     "    st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid, st.st_gid, "
+     "st.st_size,\n"
+     "    st.st_atime, st.st_mtime, st.st_ctime,\n"
+     "    $floatBox(st.st_atime + st.accessed_ns / 1e9),\n"
+     "    $floatBox(st.st_mtime + st.modified_ns / 1e9), $floatBox(st.st_ctime),\n"
+     "    BigInt(st.st_atime) * 1000000000n + BigInt(st.accessed_ns),\n"
+     "    BigInt(st.st_mtime) * 1000000000n + BigInt(st.modified_ns),\n"
+     "    BigInt(st.st_ctime) * 1000000000n\n"
+     "  ]));\n"
      "}\n"},
     /* CSV converts unquoted fields to floats. It never calls the sorting,
      * arbitrary-precision integer or binary operator hooks. */

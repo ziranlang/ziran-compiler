@@ -1081,6 +1081,14 @@ static const char *const *library_exports(const char *module) {
                                               "sha256",
                                               "sha384",
                                               "sha512",
+                                              "blake2b",
+                                              "blake2s",
+                                              "sha3_224",
+                                              "sha3_256",
+                                              "sha3_384",
+                                              "sha3_512",
+                                              "shake_128",
+                                              "shake_256",
                                               "new",
                                               "algorithms_guaranteed",
                                               "algorithms_available",
@@ -1218,10 +1226,12 @@ static const char *const *library_exports(const char *module) {
   static const char *const sched_names[] = {"scheduler", NULL};
   static const char *const rpc_names[] = {"client", NULL};
   static const char *const rpc_client_names[] = {
-      "Error",        "Fault",       "ResponseError", "Binary",    "DateTime",
-      "Boolean",      "boolean",     "MININT",        "MAXINT",    "Marshaller",
-      "Unmarshaller", "ExpatParser", "escape",        "getparser", "dumps",
-      "loads",        NULL};
+      "Error",    "Fault",       "ResponseError", "Binary",
+      "DateTime", "Boolean",     "boolean",       "MININT",
+      "MAXINT",   "Marshaller",  "Unmarshaller",  "ExpatParser",
+      "escape",   "getparser",   "dumps",         "loads",
+      "gzip",     "gzip_encode", "gzip_decode",   "GzipDecodedResponse",
+      NULL};
   static const char *const dbm_names[] = {"open", "whichdb", "error", NULL};
   static const char *const dumb_names[] = {"error", "open", NULL};
   static const char *const shelf_names[] = {"Shelf", "DbfilenameShelf", "open", NULL};
