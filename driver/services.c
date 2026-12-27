@@ -1,4 +1,5 @@
 #include "json.h"
+#include "zx/sha256.h"
 #include "../codegen/native/native_emit.h"
 #include "../../zx/opcodes.h"
 #include "../../zx/host_bindings.h"
@@ -131,7 +132,7 @@ static void verify_source_members(Driver *d, ZxValue files, const char *folder,
 
 static char *verify_locked_host(Driver *d, const char *package, ZxValue record,
                                 const char *relative, const char *kind,
-                                const char *record_key) {
+                                const char *record_key, const char **identity) {
   const char *commit = text(d, get(d, record, "commit"));
   char *path = package_directory(&d->arena, d->sdk_lock, package);
   char *root = host_realpath(path);
@@ -157,9 +158,27 @@ static char *verify_locked_host(Driver *d, const char *package, ZxValue record,
       files.type != ZX_OBJECT || get(d, files, relative).type != ZX_STRING) {
     zx_error("locked %s provider differs from its publication: %s", kind, package);
   }
+  /* Published manifests include the provider hashes. A source pin's
+     zx-package.json can stay identical across changes to its C files. Key
+     those providers by the verified lock entries, without rereading files. */
+  ZxSha256 contents = zx_sha256_begin();
   for (size_t i = 0; i < files.heap->length; i++) {
     const char *name = text(d, files.heap->keys[i]);
-    package_verify(locked_file(d, root, name), text(d, files.heap->items[i]));
+    const char *digest = text(d, files.heap->items[i]);
+    package_verify(locked_file(d, root, name), digest);
+    if (source_pin && identity) {
+      zx_sha256_update(&contents, name, strlen(name) + 1);
+      zx_sha256_update(&contents, digest, strlen(digest) + 1);
+    }
+  }
+  if (identity) {
+    *identity = manifest_hash;
+    if (source_pin) {
+      char digest[65];
+      zx_sha256_update(&contents, manifest_hash, strlen(manifest_hash));
+      zx_sha256_finish(contents, digest);
+      *identity = source_text(&d->arena, digest, 64);
+    }
   }
   char *descriptor = locked_file(d, root, relative);
   char *slash = strrchr(descriptor, '/');
@@ -320,7 +339,7 @@ static char *locked_host(Driver *d, ZxValue lock, const char *name, const char *
             strcmp(name, package_provider_name(&d->arena, id, file))) {
           zx_error("invalid locked external service descriptor: %s", file);
         }
-        verify_locked_host(d, id, record, file, kind, "external_service");
+        verify_locked_host(d, id, record, file, kind, "external_service", NULL);
         *external = 1;
       }
     }
@@ -344,12 +363,8 @@ static char *locked_host(Driver *d, ZxValue lock, const char *name, const char *
   if (!package) {
     return NULL;
   }
-  char *directory =
-      verify_locked_host(d, package, selected, descriptor, kind, record_key);
-  if (identity) {
-    *identity = text(d, get(d, selected, "manifest_sha256"));
-  }
-  return directory;
+  return verify_locked_host(d, package, selected, descriptor, kind, record_key,
+                            identity);
 }
 
 char *driver_locked_host(Driver *d, ZxValue lock, const char *name, const char *kind,
@@ -460,7 +475,7 @@ static char *android_service_entry(Driver *d, ZxValue lock, const char *name,
   if (record.type != ZX_OBJECT || package_local_record(d->runtime, record)) {
     zx_error("Android service %s requires an installed package: %s", name, package);
   }
-  return verify_locked_host(d, package, record, file + 1, "service", NULL);
+  return verify_locked_host(d, package, record, file + 1, "service", NULL, NULL);
 }
 
 static ZxValue service_names(Driver *d) {
