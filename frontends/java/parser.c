@@ -1246,7 +1246,10 @@ static void array_initializer(Java *j, const char *element) {
                          class_object(j, format(j, "%s[]", element))));
   }
   expect(j, "{");
-  write_word(j, "[");
+  /* An empty initializer has no first element to infer from. Retain the
+   * Java component type for var declarations and overloaded calls. */
+  int empty = token_is(&j->l, "}");
+  write_word(j, empty ? "([" : "[");
   while (!token_is(&j->l, "}")) {
     if (token_is(&j->l, "null") && (after(j, ",") || after(j, "}")) &&
         !strcmp(initial(element), "null")) {
@@ -1262,6 +1265,11 @@ static void array_initializer(Java *j, const char *element) {
   }
   expect(j, "}");
   write_word(j, "]");
+  if (empty) {
+    size_t end = strcspn(element, "[");
+    const char *base = source_text(j->l.source->arena, element, end);
+    write_word(j, format(j, " as %s%s[])", mapped_type(j, base), element + end));
+  }
   if (reified) {
     write_word(j, ")");
   }
