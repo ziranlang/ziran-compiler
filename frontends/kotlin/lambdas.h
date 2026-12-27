@@ -79,6 +79,18 @@ static Text named_lambda(Parser *p, int render, Text label) {
       p->locals->access = "$onDispose";
     }
     render = 0;
+  } else if (render == CHAR_ARRAY_LAMBDA) {
+    if (lambda_parameters(*p) && !take(p, "->")) {
+      source_error(p->src, p->start, "apply block takes no explicit parameter");
+    }
+    Text receiver = fmt(p, "$chars%u", p->serial++);
+    params = fmt(p, "%s:string[]", receiver);
+    bind_name(p, &p->locals, "$implicitReceiver");
+    p->locals->access = receiver;
+    bind_name(p, &p->locals, "size");
+    p->locals->access = fmt(p, "%s.length", receiver);
+    p->locals->numeric = INTEGER;
+    render = 0;
   } else if (render == STRING_BUILDER_LAMBDA) {
     if (lambda_parameters(*p) && !take(p, "->")) {
       source_error(p->src, p->start, "buildString block takes no explicit parameter");

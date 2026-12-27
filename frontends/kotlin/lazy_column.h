@@ -25,9 +25,16 @@ static int foundation_member(Parser *p, Text name, Text member) {
                  !has(p->results, name));
 }
 
-enum { CANVAS_LAYOUT = -1, SPACER_LAYOUT = -2 };
+enum { CANVAS_LAYOUT = -1, SPACER_LAYOUT = -2, LOCAL_MODIFIER = -3 };
 
 static int drawing_symbol(Parser *, Text, Text, Text);
+
+static int modifier_end(Parser *p, int layout) {
+  if (layout == LOCAL_MODIFIER) {
+    return p->newline || !*p->token || at(p, ";") || at(p, "}");
+  }
+  return at(p, ",") || at(p, ")");
+}
 
 static Text modifier_chain(Parser *p, int layout) {
   Text pointerKeys = "", pointerFields = "";
@@ -178,7 +185,7 @@ static Text modifier_chain(Parser *p, int layout) {
       }
       need(&q, "}");
       if (!at(&q, ".")) {
-        if (!at(&q, ",") && !at(&q, ")")) {
+        if (!modifier_end(&q, layout)) {
           return NULL;
         }
         *p = q;
@@ -429,7 +436,7 @@ static Text modifier_chain(Parser *p, int layout) {
     }
     style = style ? fmt(&q, "%s+';'+%s", style, part) : part;
   }
-  if (!at(&q, ",") && !at(&q, ")")) {
+  if (!modifier_end(&q, layout)) {
     return NULL;
   }
   *p = q;
@@ -687,6 +694,23 @@ static Text slot_args(Parser *p, const char *const *names, unsigned count, int s
     pos = slot + 1;
     if (!names[slot][0]) {
       source_error(p->src, p->start, "unsupported composition argument");
+    }
+    if (!strcmp(names[slot], "modifier")) {
+      Name *local = find_name(p->locals, p->token);
+      if (local && local->declared_type &&
+          !strcmp(local->declared_type, "$KModifier")) {
+        Parser end = *p;
+        Text name = next(&end);
+        if (at(&end, ",") || at(&end, ")")) {
+          *p = end;
+          result = fmt(p, "%s...%s,", result, name);
+          if (take(p, ",")) {
+            continue;
+          }
+          need(p, ")");
+          break;
+        }
+      }
     }
     Text value =
         (layout || !strcmp(names[slot], "modifier") || !strcmp(names[slot], "colors"))

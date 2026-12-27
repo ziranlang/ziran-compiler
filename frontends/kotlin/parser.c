@@ -103,7 +103,7 @@ typedef struct {
   Name *class_outer_locals, *maps_of_lists;
   Name *declarations, *references, *map_expressions, *list_expressions;
   Name *digests, *byte_arrays, *async_expressions;
-  Name *set_expressions, *intent_expressions, *wake_locks, *media_players,
+  Name *set_expressions, *char_arrays, *intent_expressions, *wake_locks, *media_players,
       *notification_builders, *string_expressions;
 } Parser;
 
@@ -920,6 +920,7 @@ enum {
   GRANT_LAMBDA = -21,
   GRANTS_LAMBDA = -22,
   INTENT_LAMBDA = -20,
+  CHAR_ARRAY_LAMBDA = -23,
   MEDIA_LAMBDA = -5,
   DRAW_LAMBDA = -6,
   DISPOSABLE_LAMBDA = -7,
@@ -3641,6 +3642,14 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "size") && !at(p, "(")) {
     n = "length";
   }
+  if ((!strcmp(n, "indexOf") || !strcmp(n, "lastIndexOf")) && at(p, "(") &&
+      !has(p->extensions, n)) {
+    Text owner = receiver_type(p, x);
+    if ((owner && (!strcmp(owner, "String") || !strcmp(owner, "string"))) ||
+        collection_expression(p->string_expressions, x) || *x == '"') {
+      *kind = INTEGER;
+    }
+  }
   if (!strcmp(n, "length")) {
     *kind = INTEGER;
   }
@@ -3994,6 +4003,31 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       at(p, "(")) {
     return collection_result(p, &p->intent_expressions,
                              fmt(p, "super.createIntent(%s)", arguments(p)));
+  }
+  if (!strcmp(dot, ".") && !has(p->extensions, n)) {
+    if (!strcmp(n, "toCharArray") && at(p, "(")) {
+      Parser q = *p;
+      next(&q);
+      Text owner = receiver_type(p, x);
+      if ((!owner || !strcmp(owner, "String") || !strcmp(owner, "string")) &&
+          take(&q, ")")) {
+        *p = q;
+        return collection_result(p, &p->char_arrays, fmt(p, "%s.split('')", x));
+      }
+    }
+    if (collection_expression(p->char_arrays, x) ||
+        (local && local->declared_type && !strcmp(local->declared_type, "$KChars"))) {
+      if (!strcmp(n, "apply") && at(p, "{")) {
+        Text work = named_lambda(p, CHAR_ARRAY_LAMBDA, n);
+        return collection_result(
+            p, &p->char_arrays,
+            fmt(p, "(($a:string[])=>{(%s)($a);return $a;})(%s)", work, x));
+      }
+      if (!strcmp(n, "concatToString") && take(p, "(")) {
+        need(p, ")");
+        return fmt(p, "%s.join('')", x);
+      }
+    }
   }
   if (p->intent_used && !has(p->extensions, n) && !strcmp(n, "apply") && at(p, "{") &&
       (collection_expression(p->intent_expressions, x) ||
@@ -5175,6 +5209,14 @@ static Text stmt(Parser *p) {
                    immutable ? "const" : "let", n, t, target);
       }
     }
+    if (immutable && !annotated) {
+      Text fields = layout_option(p, "modifier", LOCAL_MODIFIER);
+      if (fields) {
+        bind_name(p, &p->locals, n);
+        p->locals->declared_type = "$KModifier";
+        return fmt(p, "const %s={modifier:%s};", n, fields);
+      }
+    }
     /* Preserve source class methods that share names with collection APIs. */
     Text constructor = p->token;
     Numeric inferred = NON_NUMERIC;
@@ -5203,6 +5245,9 @@ static Text stmt(Parser *p) {
     p->locals->numeric = annotated ? declared : inferred;
     if (!annotated && collection_expression(p->notification_builders, v)) {
       declared_type = "$KNotificationBuilder";
+    }
+    if (!annotated && collection_expression(p->char_arrays, v)) {
+      declared_type = "$KChars";
     }
     if (!annotated && collection_expression(p->intent_expressions, v)) {
       declared_type = "$KIntent";
