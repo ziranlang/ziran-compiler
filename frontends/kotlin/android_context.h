@@ -60,13 +60,9 @@ static Text android_context_type(Parser *p, Text n) {
 }
 
 static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text receiver) {
-  static Text const context[] = {"getSharedPreferences",
-                                 "getDatabasePath",
-                                 "applicationContext",
-                                 "sendBroadcast",
-                                 "getSystemService",
-                                 "checkSelfPermission",
-                                 NULL};
+  static Text const context[] = {
+      "getSharedPreferences", "getDatabasePath",  "applicationContext",  "packageName",
+      "sendBroadcast",        "getSystemService", "checkSelfPermission", NULL};
   static Text const prefs[] = {"getFloat",  "getInt",     "getLong",
                                "getString", "getBoolean", "getStringSet",
                                "all",       "edit",       NULL};
@@ -163,6 +159,7 @@ static const char android_context_support[] =
 
 static const char android_context_members[] =
     "get applicationContext():$KContext{return this;}"
+    "get packageName():string{return $kRequest({op:'packageName'}).packageName;}"
     "getSharedPreferences(file:string,mode:number){if(mode!==0)throw "
     "{$exception:'SecurityException',message:'Expected MODE_PRIVATE'};return new "
     "$KPreferences(file);}"
@@ -176,7 +173,17 @@ static const char android_intent_support[] =
     "action:string|null;\n"
     "packageName:string|null=null;\n"
     "extras:any=Object.create(null);\n"
-    "constructor(action:string|null=null){this.action=action;}\n"
+    "component:any=null;\n"
+    "constructor(source:any=null,target:any=undefined){\n"
+    "if(target===undefined&&(source===null||typeof "
+    "source==='string')){this.action=source;return;}\n"
+    "if(!source||!target||typeof target.name!=='string'||!target.name)throw "
+    "{$exception:'IllegalArgumentException',message:'Invalid intent component'};\n"
+    "const pkg=source.packageName;\n"
+    "if(typeof pkg!=='string'||!pkg)throw "
+    "{$exception:'IllegalArgumentException',message:'Missing context package'};\n"
+    "this.action=null;this.component={packageName:pkg,className:target.name};\n"
+    "}\n"
     "setAction(action:string|null){this.action=action;return this;}\n"
     "setPackage(name:string|null){this.packageName=name;return this;}\n"
     "putExtra(key:string,value:string|boolean|number,wide:boolean=false){\n"
@@ -210,12 +217,12 @@ static const char android_intent_support[] =
 static const char android_broadcast_support[] =
     "const $kBroadcast=$kService('broadcasts');\n"
     "function $kSend(intent:$KIntent){\n"
-    "if(!intent.packageName||!intent.action)throw "
+    "if(!intent.component&&(!intent.packageName||!intent.action))throw "
     "{$exception:'IllegalArgumentException',message:'Expected an explicit package and "
     "action'};\n"
     "const "
     "wire=$kBroadcast(JSON.stringify({action:intent.action,packageName:intent."
-    "packageName,extras:intent.extras}));\n"
+    "packageName,component:intent.component||undefined,extras:intent.extras}));\n"
     "const reply=wire?JSON.parse(wire):null;\n"
     "if(!reply||reply.ok!==true){\n"
     "if(reply&&(reply.error==='SecurityException'||reply.error==='"

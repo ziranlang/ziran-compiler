@@ -91,7 +91,7 @@ typedef struct {
   size_t private_position;
   unsigned file_id;
   Name *declarations, *references, *map_expressions, *list_expressions;
-  Name *set_expressions, *intent_expressions;
+  Name *set_expressions, *intent_expressions, *string_expressions;
 } Parser;
 
 static Text fmt(Parser *p, Text format, ...) {
@@ -1919,6 +1919,18 @@ static Text primary(Parser *p, Numeric *kind) {
       return "Math.sqrt";
     }
   }
+  if (!binding && !strcmp(n, "kotlin")) {
+    Parser look = *p;
+    if (take(&look, ".") && take(&look, "random") && take(&look, ".") &&
+        take(&look, "Random")) {
+      *p = look;
+      p->random_used = 1;
+      if (at(p, "(")) {
+        return fmt(p, "new $KRandom(%s)", arguments(p));
+      }
+      return "$KRandom";
+    }
+  }
   if (!binding && p->random_import && !strcmp(n, p->random_import)) {
     p->random_used = 1;
     if (at(p, "(")) {
@@ -2386,6 +2398,15 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       p->broadcast_used = p->intent_used = 1;
     }
   }
+  if (!strcmp(n, "getStringExtra") && at(p, "(") && !has(p->extensions, n)) {
+    Text owner = receiver_type(p, x);
+    Text platform = owner ? android_context_type(p, owner) : NULL;
+    if ((platform && !strcmp(platform, "$KIntent")) ||
+        collection_expression(p->intent_expressions, x)) {
+      return collection_result(p, &p->string_expressions,
+                               fmt(p, "%s%sgetStringExtra(%s)", x, dot, arguments(p)));
+    }
+  }
   /* Android overloads putExtra by the declared primitive type. Preserve
    * Long even for values that also fit in a signed 32-bit integer. */
   if ((!strcmp(n, "putExtra") || !strcmp(n, "setPackage") || !strcmp(n, "setAction")) &&
@@ -2615,6 +2636,22 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       *kind = field->numeric;
     }
   }
+  if (!strcmp(x, "$KRandom") && (!strcmp(n, "nextInt") || !strcmp(n, "nextFloat")) &&
+      at(p, "(")) {
+    *kind = !strcmp(n, "nextInt") ? INTEGER : SINGLE;
+    return fmt(p, "$KRandom.Default.%s(%s)", n, arguments(p));
+  }
+  if ((!strcmp(n, "random") || !strcmp(n, "shuffled")) && at(p, "(") &&
+      !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    p->random_used = 1;
+    Text args = arguments(p);
+    int shuffled = !strcmp(n, "shuffled");
+    Text result = fmt(p, "%s(%s%s%s)", shuffled ? "$kShuffled" : "$kRandomElement", x,
+                      *args ? "," : "", args);
+    return shuffled ? collection_result(p, &p->list_expressions, result) : result;
+  }
   if (!strcmp(n, "orEmpty") && !has(p->extensions, n) && at(p, "(")) {
     if (collection_expression(p->list_expressions, x)) {
       need(p, "(");
@@ -2627,8 +2664,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     Text declared = local      ? local->declared_type
                     : function ? function->declared_type
                                : NULL;
-    if (declared && (!strcmp(declared, "String") || !strcmp(declared, "string|null") ||
-                     !strcmp(declared, "string"))) {
+    if (collection_expression(p->string_expressions, x) ||
+        (declared && (!strcmp(declared, "String") || !strcmp(declared, "string|null") ||
+                      !strcmp(declared, "string")))) {
       need(p, "(");
       need(p, ")");
       return fmt(p, "(%s ?? '')", x);
@@ -2702,6 +2740,15 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     if (collection_expression(p->list_expressions, x)) {
       n = "push";
     }
+  }
+  if (!strcmp(n, "sumOf") && (at(p, "{") || at(p, "(")) && !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    Text selector = at(p, "{") ? named_lambda(p, 0, n) : named_arguments(p, n);
+    return fmt(p,
+               "(($xs:any,$fn:any)=>{let $total=0;for(const $item of "
+               "$xs)$total+=$fn($item);return $total;})(%s,%s)",
+               x, selector);
   }
   if (!strcmp(n, "any") && !has(p->extensions, n) &&
       !(local && local->declared_type && lookup(p->source_types, local->declared_type))) {
@@ -2889,6 +2936,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!(local && local->declared_type &&
         lookup(p->source_types, local->declared_type)) &&
       !has(p->extensions, n)) {
+    if (*a && !strcmp(n, "pow") && (receiver == FLOATING || receiver == SINGLE)) {
+      *kind = receiver;
+      return fmt(
+          p, receiver == SINGLE ? "Math.fround(Math.pow(%s,%s))" : "Math.pow(%s,%s)", x,
+          a);
+    }
     if (!*a && (!strcmp(n, "digitToInt") || !strcmp(n, "digitToIntOrNull"))) {
       p->char_predicate |= 6;
       if (!strcmp(n, "digitToInt")) {
