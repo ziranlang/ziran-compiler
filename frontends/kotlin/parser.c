@@ -96,7 +96,8 @@ typedef struct {
   unsigned serial;
   Binding *private_names;
   Text package_name;
-  Binding *android_receivers, *android_services, *intent_data_classes;
+  Binding *android_receivers, *android_services, *android_activities,
+      *intent_data_classes;
   Text android_application, android_application_name;
   size_t private_position;
   unsigned file_id;
@@ -604,6 +605,7 @@ static void annotations(Parser *p) {
 #include "android_context.h"
 #include "android_receivers.h"
 #include "android_services.h"
+#include "android_activities.h"
 #include "android_alarms.h"
 #include "android_power.h"
 #include "android_player.h"
@@ -5943,7 +5945,10 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->android_receivers) {
     body = fmt(p, "%s%s", android_receiver_support(p), body);
   }
-  if (p->android_receivers || p->android_services) {
+  if (p->android_activities) {
+    body = fmt(p, "%s%s", android_activity_support(p), body);
+  }
+  if (p->android_receivers || p->android_services || p->android_activities) {
     body = fmt(p, "%s%s", android_application_support(p), body);
   }
   if (p->android_context) {

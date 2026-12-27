@@ -419,9 +419,22 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
                       *message ? message : "null");
         } else {
           Text imported = lookup(p->type_imports, parent);
-          if ((imported && !strcmp(imported, "androidx.activity.ComponentActivity")) ||
-              !strcmp(parent, "androidx.activity.ComponentActivity")) {
-            p->activity_receiver = 1;
+          if (!lookup(p->source_types, parent) &&
+              ((imported && !strcmp(imported, "androidx.activity.ComponentActivity")) ||
+               (!imported && !strcmp(parent, "ComponentActivity") &&
+                has(p->wildcards, "androidx.activity.")) ||
+               !strcmp(parent, "androidx.activity.ComponentActivity"))) {
+            if (outer_class_label || singleton || *generic || *params) {
+              source_error(p->src, p->start,
+                           "expected a top-level no-argument Android activity");
+            }
+            Text full = *p->package_name
+                            ? fmt(p, "%s.%s", p->package_name, p->class_label)
+                            : p->class_label;
+            associate(p, &p->android_activities, full, n);
+            p->activity_receiver = p->android_context = p->intent_used = p->map_used =
+                p->compose_used = 1;
+            parent = "$KComponentActivity";
           }
           /* A superclass must be initialized before the derived class even
            * when its name appears only in the heritage clause. */
@@ -465,6 +478,15 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         p->fields->numeric = INTEGER;
         bind_name(p, &p->fields, "height");
         p->fields->numeric = INTEGER;
+      }
+      if (!strcmp(parent, "$KComponentActivity")) {
+        bind_android_receiver(p, "$KContext", &p->fields, "this");
+        static const char *const members[] = {"intent",    "application", "finish",
+                                              "setIntent", "isFinishing", NULL};
+        for (int i = 0; members[i]; ++i) {
+          bind_name(p, &p->fields, members[i]);
+          p->fields->access = fmt(p, "this.%s", members[i]);
+        }
       }
       if (!strcmp(parent, "$KService")) {
         if (outer_class_label || singleton || *generic || *params) {

@@ -6,6 +6,11 @@ static Text android_context_type(Parser *p, Text n) {
   }
   Text imported = lookup(p->type_imports, n);
   Text path = imported ? imported : n;
+  if (!strcmp(path, "android.os.Bundle") ||
+      (!imported && !strcmp(n, "Bundle") && has(p->wildcards, "android.os."))) {
+    p->android_context = p->map_used = 1;
+    return "$KBundle";
+  }
   Text barcode = barcode_type(p, n, imported);
   if (barcode) {
     return barcode;
@@ -485,6 +490,7 @@ static const char android_context_support[] =
     "getFloat(k:string,d:number):number{return this.read(k,'float',d);}"
     "getBoolean(k:string,d:boolean):boolean{return this.read(k,'boolean',d);}"
     "edit(){return new $KEditor(this);}}\n"
+    "class $KBundle{constructor(public composition:unknown[]){}}\n"
     "class $KContext{static readonly MODE_PRIVATE=0;";
 
 static const char android_context_members[] =

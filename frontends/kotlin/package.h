@@ -189,6 +189,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.sensors_used |= p.sensors_used;
     shared.android_receivers = p.android_receivers;
     shared.android_services = p.android_services;
+    shared.android_activities = p.android_activities;
     shared.intent_data_classes = p.intent_data_classes;
     shared.android_application = p.android_application;
     shared.android_application_name = p.android_application_name;
