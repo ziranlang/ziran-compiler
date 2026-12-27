@@ -161,6 +161,9 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.datastore_used |= p.datastore_used;
     shared.uuid_used |= p.uuid_used;
     shared.utf8_used |= p.utf8_used;
+    shared.gatt_used |= p.gatt_used;
+    shared.bytes_used |= p.bytes_used;
+    shared.pcm_used |= p.pcm_used;
     shared.files_used |= p.files_used;
     shared.https_used |= p.https_used;
     shared.jobs_used |= p.jobs_used;

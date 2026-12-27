@@ -52,6 +52,10 @@ static Text named_lambda(Parser *p, int render, Text label) {
   if (suspend && label &&
       coroutine_symbol(p, label, lookup(p->type_imports, label), "launch")) {
     params = "$jobScope:any";
+    bind_name(p, &p->locals, "ensureActive");
+    p->locals->access = "$jobScope.ensureActive";
+    bind_name(p, &p->locals, "isActive");
+    p->locals->access = "$jobScope.isActive";
     take(p, "->");
   } else if (render > 1) {
     if (lambda_parameters(*p) && !take(p, "->")) {

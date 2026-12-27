@@ -136,7 +136,9 @@ static Text result_value(Parser *p) {
 static const char result_support[] =
     "class $Result{value:any;failed:boolean;constructor(value:any,failed:boolean){"
     "this.value=value;this.failed=failed;}getOrDefault(other:any):any{"
-    "return this.failed?other:this.value;}}"
+    "return this.failed?other:this.value;}getOrNull():any{return "
+    "this.failed?null:this.value;}get isFailure(){return this.failed;}get "
+    "isSuccess(){return !this.failed;}}"
     "function $runCatching(action:()=>any):$Result{try{return new "
     "$Result(action(),false);}"
     "catch(error:any){if(error.$returnTo!==undefined)throw error;return new "

@@ -6,6 +6,14 @@ static Text android_context_type(Parser *p, Text n) {
   }
   Text imported = lookup(p->type_imports, n);
   Text path = imported ? imported : n;
+  Text bluetooth = android_bluetooth_type(p, n, path, imported != NULL);
+  if (bluetooth) {
+    return bluetooth;
+  }
+  Text pcm = android_pcm_type(p, n, path, imported != NULL);
+  if (pcm) {
+    return pcm;
+  }
   if (!strcmp(path, "android.content.Intent") || !strcmp(n, "$KIntent") ||
       (!imported && !strcmp(n, "Intent") && has(p->wildcards, "android.content."))) {
     p->intent_used = 1;
@@ -52,8 +60,13 @@ static Text android_context_type(Parser *p, Text n) {
 }
 
 static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text receiver) {
-  static Text const context[] = {"getSharedPreferences", "getDatabasePath",
-                                 "applicationContext", "sendBroadcast", NULL};
+  static Text const context[] = {"getSharedPreferences",
+                                 "getDatabasePath",
+                                 "applicationContext",
+                                 "sendBroadcast",
+                                 "getSystemService",
+                                 "checkSelfPermission",
+                                 NULL};
   static Text const prefs[] = {"getFloat",  "getInt",     "getLong",
                                "getString", "getBoolean", "getStringSet",
                                "all",       "edit",       NULL};

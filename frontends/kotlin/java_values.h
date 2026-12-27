@@ -44,6 +44,7 @@ static const char uuid_support[] =
 /* Kotlin/JVM replaces unpaired UTF-16 surrogates with a question mark,
  * then exposes the encoded octets as signed Byte values. */
 static const char utf8_support[] =
+    "import {encodeUtf8 as $kEncodeUtf8} from 'ziran/text/utf8';\n"
     "function $kUtf8(text:string):number[]{\n"
     "let clean=\"\", start=0;\n"
     "for(let i=0;i<text.length;i++){\n"
@@ -54,7 +55,7 @@ static const char utf8_support[] =
     "clean+=text.slice(start,i)+\"?\";start=i+1;\n"
     "}\n"
     "if(start>0)text=clean+text.slice(start);\n"
-    "const encoded=new TextEncoder().encode(text);\n"
+    "const encoded=$kEncodeUtf8(text);\n"
     "const bytes:number[]=[];\n"
     "for(let i=0;i<encoded.length;i++)bytes.push((encoded[i]<<24)>>24);\n"
     "return bytes;\n"

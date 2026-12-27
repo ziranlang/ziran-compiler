@@ -77,6 +77,19 @@ static size_t sdk_lower_bound(const char *name) {
   return low;
 }
 
+/* Return public ConstantValue fields with literals shared by Java and Kotlin. */
+const char *java_sdk_constant(const char *key) {
+  size_t index = sdk_lower_bound(key);
+  if (index == sdk_count || strcmp(sdk_name(index), key)) {
+    return NULL;
+  }
+  const char *record = sdk_name(index) + strlen(key) + 1;
+  if (strcmp(record, "int") && strcmp(record, "boolean") && strcmp(record, "String")) {
+    return NULL;
+  }
+  return record + strlen(record) + 1;
+}
+
 /* A binary lookup can see protected members without granting source access. */
 static int sdk_public_type(const char *name) {
   const SdkType *type = sdk_type_info(name);

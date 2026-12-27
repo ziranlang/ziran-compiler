@@ -74,7 +74,7 @@ typedef struct {
       hidden_function;
   size_t unit_if;
   Name *results, *suspending;
-  int jobs_used, https_used, files_used;
+  int jobs_used, https_used, files_used, gatt_used, bytes_used, pcm_used;
   int suspend_modifier, in_suspend, coroutine_used, mutex_used, exception_types;
   int equality_used, state_flow_used;
   Numeric receiver_kind;
@@ -537,6 +537,8 @@ static void annotations(Parser *p) {
 }
 
 #include "zoned_time.h"
+#include "android_pcm.h"
+#include "android_gatt.h"
 #include "android_context.h"
 #include "private_files.h"
 #include "jobs.h"
@@ -1059,6 +1061,9 @@ static Text literal(Parser *p, Text t) {
     p->datastore_used |= q.datastore_used;
     p->uuid_used |= q.uuid_used;
     p->utf8_used |= q.utf8_used;
+    p->gatt_used |= q.gatt_used;
+    p->bytes_used |= q.bytes_used;
+    p->pcm_used |= q.pcm_used;
     p->files_used |= q.files_used;
     p->https_used |= q.https_used;
     p->jobs_used |= q.jobs_used;
@@ -1559,6 +1564,9 @@ static Text primary(Parser *p, Numeric *kind) {
   if (at(p, ":") || at(p, ".")) {
     Text descriptor = class_literal(p, n, position);
     if (descriptor) {
+      if (!lookup(p->source_types, n)) {
+        android_context_type(p, n);
+      }
       return descriptor;
     }
   }
@@ -1570,12 +1578,88 @@ static Text primary(Parser *p, Numeric *kind) {
           (!strcmp(platform, "$KFile") || !strcmp(platform, "$KRandomAccessFile"))) {
         return fmt(p, "new %s(%s)", platform, arguments(p));
       }
+      if (platform && !strcmp(platform, "$KAudioRecord")) {
+        return fmt(p, "new $KAudioRecord(%s)", arguments(p));
+      }
       if (platform && !strcmp(platform, "$KIntent")) {
         return collection_result(p, &p->intent_expressions,
                                  fmt(p, "new $KIntent(%s)", arguments(p)));
       }
     }
+    if (owner && !strcmp(owner, "java.io.ByteArrayOutputStream") && at(p, "(")) {
+      p->bytes_used = 1;
+      return fmt(p, "new $KByteArrayOutputStream(%s)", arguments(p));
+    }
+    if (owner &&
+        (!strcmp(owner, "java.nio.ByteBuffer") ||
+         !strcmp(owner, "java.nio.ByteOrder")) &&
+        at(p, ".")) {
+      p->bytes_used = 1;
+      return !strcmp(owner, "java.nio.ByteBuffer") ? "$KByteBuffer" : "$KByteOrder";
+    }
+    if (owner && (!strcmp(owner, "java.nio.ByteOrder.LITTLE_ENDIAN") ||
+                  !strcmp(owner, "java.nio.ByteOrder.BIG_ENDIAN"))) {
+      p->bytes_used = 1;
+      return fmt(p, "$KByteOrder.%s", strrchr(owner, '.') + 1);
+    }
+    if (owner && !strcmp(owner, "android.os.Handler") && at(p, "(")) {
+      Parser handler = *p;
+      next(&handler);
+      Text looper = lookup(p->type_imports, handler.token);
+      if (looper && !strcmp(looper, "android.os.Looper")) {
+        next(&handler);
+        if (take(&handler, ".") && take(&handler, "getMainLooper") &&
+            take(&handler, "(") && take(&handler, ")") && take(&handler, ")")) {
+          *p = handler;
+          p->android_context = p->pcm_used = p->map_used = 1;
+          return "$kMainHandler";
+        }
+      }
+    }
+    if (owner && !strcmp(owner, "java.util.concurrent.atomic.AtomicBoolean") &&
+        at(p, "(")) {
+      Text value = arguments(p);
+      return fmt(p,
+                 "(($value:boolean)=>({get:()=>$value,set:(v:boolean)=>{$value=v;},"
+                 "compareAndSet:(a:boolean,b:boolean)=>{if($value!==a)return "
+                 "false;$value=b;return true;}}))(%s)",
+                 *value ? value : "false");
+    }
+    if (p->in_suspend && coroutine_symbol(p, n, owner, "currentCoroutineContext") &&
+        at(p, "(") && !has(p->results, n)) {
+      need(p, "(");
+      need(p, ")");
+      p->jobs_used = 1;
+      return "(yield (($c:any)=>$c.resume($c.context)))";
+    }
+    Text constant = android_constant(p, n, owner);
+    if (constant) {
+      return constant;
+    }
+    if (owner && !strcmp(owner, "android.os.SystemClock.elapsedRealtime") &&
+        at(p, "(")) {
+      p->android_context = p->gatt_used = p->map_used = 1;
+      return "$KSystemClock.elapsedRealtime";
+    }
     if (at(p, ".")) {
+      Parser look = *p;
+      Text os = owner;
+      if (!strcmp(n, "android") && take(&look, ".") && take(&look, "os") &&
+          take(&look, ".") && letter(*look.token)) {
+        os = fmt(p, "android.os.%s", next(&look));
+      }
+      if (os &&
+          (!strcmp(os, "android.os.Build") || !strcmp(os, "android.os.SystemClock"))) {
+        Parser check = look;
+        int build = !strcmp(os, "android.os.Build");
+        if (take(&check, ".") && (build ? (take(&check, "VERSION") &&
+                                           take(&check, ".") && take(&check, "SDK_INT"))
+                                        : at(&check, "elapsedRealtime"))) {
+          *p = look;
+          p->android_context = p->gatt_used = p->map_used = 1;
+          return build ? "$KBuild" : "$KSystemClock";
+        }
+      }
       if (kotlin_uuid(p, n, owner)) {
         return "$KUUID";
       }
@@ -1597,8 +1681,21 @@ static Text primary(Parser *p, Numeric *kind) {
         return fmt(p, "new $KScope(%s)", arguments(p));
       }
     }
+    if (p->in_suspend && coroutine_symbol(p, n, owner, "delay") &&
+        !has(p->results, n) && at(p, "(")) {
+      p->jobs_used = 1;
+      return fmt(p, "(yield* $kDelay(%s))", arguments(p));
+    }
     if (coroutine_symbol(p, n, owner, "Dispatchers")) {
       Parser look = *p;
+      if (take(&look, ".") && take(&look, "Main")) {
+        Parser immediate = look;
+        int now = take(&immediate, ".") && take(&immediate, "immediate");
+        *p = now ? immediate : look;
+        p->jobs_used = 1;
+        return now ? "$kImmediate" : "$kMain";
+      }
+      look = *p;
       if (take(&look, ".") && take(&look, "Unconfined")) {
         *p = look;
         p->jobs_used = 1;
@@ -2043,15 +2140,64 @@ static Text primary(Parser *p, Numeric *kind) {
   if (!strcmp(n, "Regex") && at(p, "(")) {
     return fmt(p, "new RegExp(%s)", arguments(p));
   }
+  if (!binding && !has(p->results, n) && !lookup(p->source_types, n) &&
+      !lookup(p->type_imports, n) && !strcmp(n, "Any") && take(p, "(")) {
+    need(p, ")");
+    return "({})";
+  }
+  if (!binding && !has(p->results, n) && !strcmp(n, "buildList") &&
+      (at(p, "{") || at(p, "<") || at(p, "("))) {
+    if (take(p, "<")) {
+      type(p);
+      need(p, ">");
+    }
+    Text capacity = "0";
+    if (take(p, "(")) {
+      if (!at(p, ")")) {
+        Parser arg = *p;
+        if (take(&arg, "capacity") && take(&arg, "=")) {
+          *p = arg;
+        }
+        capacity = expr(p, 0);
+        take(p, ",");
+      }
+      need(p, ")");
+    }
+    Name *saved = p->locals;
+    Text xs = fmt(p, "$items%u", p->serial++);
+    bind_name(p, &p->locals, "add");
+    p->locals->access = fmt(p, "%sAdd", xs);
+    bind_name(p, &p->locals, "addAll");
+    p->locals->access = fmt(p, "%sAll", xs);
+    bind_name(p, &p->locals, "size");
+    p->locals->access = fmt(p, "%s.length", xs);
+    Text build = named_lambda(p, 0, "buildList");
+    p->locals = saved;
+    p->equality_used = 1;
+    Text out =
+        fmt(p,
+            "(($capacity:number)=>{if($capacity<0)throw "
+            "{$exception:'IllegalArgumentException',message:'Negative capacity'};"
+            "const %s:any[]=[];const "
+            "%sAdd=(...args:any[])=>{if(args.length===1){%s.push(args[0]);return true;}"
+            "if(args[0]<0||args[0]>%s.length)throw "
+            "{$exception:'IndexOutOfBoundsException',message:'index'};"
+            "%s.splice(args[0],0,args[1]);};const %sAll=(values:any)=>{const "
+            "start=%s.length;for(const item of values)%s.push(item);return "
+            "start!==%s.length;};"
+            "(%s)();return $kList(%s);})(%s)",
+            xs, xs, xs, xs, xs, xs, xs, xs, xs, build, xs, capacity);
+    return collection_result(p, &p->list_expressions, out);
+  }
   /* Kotlin read-only sets share collection operations with lists. Materialize
    * the unique elements once, in first-encounter order. */
   int set = !strcmp(n, "setOf") || !strcmp(n, "emptySet") ||
             (!strcmp(n, "mutableSetOf") && !binding && !has(p->results, n));
   if (set || !strcmp(n, "sequenceOf") || !strcmp(n, "listOf") ||
       !strcmp(n, "mutableListOf") || !strcmp(n, "emptyList") ||
-      !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") || !strcmp(n, "intArrayOf") ||
-      !strcmp(n, "byteArrayOf") || !strcmp(n, "doubleArrayOf") ||
-      !strcmp(n, "booleanArrayOf")) {
+      !strcmp(n, "emptyArray") || !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") ||
+      !strcmp(n, "intArrayOf") || !strcmp(n, "byteArrayOf") ||
+      !strcmp(n, "doubleArrayOf") || !strcmp(n, "booleanArrayOf")) {
     Text element = NULL;
     if (take(p, "<")) {
       element = type(p);
@@ -2407,7 +2553,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     p->ranges = 1;
     return fmt(p, "$kotlinRange(0,%s.length,2)", x);
   }
-  if (!strcmp(n, "size")) {
+  if (!strcmp(n, "size") && !at(p, "(")) {
     n = "length";
   }
   if (!strcmp(n, "length")) {
@@ -2454,7 +2600,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                    x, item);
       }
     }
-    n = "push";
+    /* Multi-argument calls can target an application-defined add method. */
+    if (collection_expression(p->list_expressions, x)) {
+      n = "push";
+    }
   }
   if (!strcmp(n, "any") && !has(p->extensions, n) &&
       !(local && local->declared_type && lookup(p->source_types, local->declared_type))) {
@@ -2482,6 +2631,19 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
           x, predicate);
     }
     n = "every";
+  }
+  if (!strcmp(n, "firstOrNull") && !has(p->extensions, n) &&
+      (at(p, "{") || at(p, "(")) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    Text predicate = at(p, "{") ? named_lambda(p, 0, n) : arguments(p);
+    if (!*predicate) {
+      return fmt(p, "(($xs:any)=>$xs.length?$xs[0]:null)(%s)", x);
+    }
+    return fmt(p,
+               "(($xs:any,$test:any)=>{for(const $item of $xs)if($test($item))return "
+               "$item;return null;})(%s,%s)",
+               x, predicate);
   }
   if (!strcmp(n, "joinToString")) {
     n = "join";
@@ -2678,7 +2840,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (local_extension && has(p->extensions, local_extension)) {
     n = local_extension;
   }
-  if (has(p->extensions, n)) {
+  if (has(p->extensions, n) &&
+      !(p->pcm_used && !strcmp(n, "play") && !*a && receiver_type(p, x) &&
+        !strcmp(receiver_type(p, x), "$KAudioTrack"))) {
     return fmt(p, "$extension_%s(%s%s%s)", n, x, *a ? "," : "", a);
   }
   if ((!strcmp(n, "coerceAtLeast") || !strcmp(n, "coerceAtMost")) &&
@@ -2957,8 +3121,9 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       kind = NON_NUMERIC;
       continue;
     }
-    if (!strcmp(op, "+") && !strcmp(y, "$kUnconfined")) {
-      x = fmt(p, "$kUnconfined(%s)", x);
+    if (!strcmp(op, "+") && (!strcmp(y, "$kUnconfined") || !strcmp(y, "$kMain") ||
+                             !strcmp(y, "$kImmediate"))) {
+      x = fmt(p, "%s(%s)", y, x);
       kind = NON_NUMERIC;
       continue;
     }
@@ -3077,6 +3242,12 @@ static Text kotlin_for(Parser *p) {
   need(p, "in");
   Text values = expr(p, 0);
   need(p, ")");
+  Text array = receiver_type(p, values);
+  if (!*binds && array &&
+      (!strcmp(array, "ByteArray") || !strcmp(array, "ShortArray") ||
+       !strcmp(array, "IntArray"))) {
+    body_locals->numeric = INTEGER;
+  }
   p->locals = body_locals;
   Text body = statement(p);
   p->locals = outer;
@@ -3358,6 +3529,14 @@ static Text stmt(Parser *p) {
     p->locals->numeric = annotated ? declared : inferred;
     if (!annotated && collection_expression(p->intent_expressions, v)) {
       declared_type = "$KIntent";
+    }
+    if (!annotated && !strncmp(v, "new $KByteArrayOutputStream(",
+                               sizeof("new $KByteArrayOutputStream(") - 1)) {
+      declared_type = "$KByteArrayOutputStream";
+    }
+    if (!annotated &&
+        !strncmp(v, "$KAudioTrack.Builder(", sizeof("$KAudioTrack.Builder(") - 1)) {
+      declared_type = "$KAudioTrack";
     }
     if (!annotated && !strncmp(v, "new $KMutex(", 12)) {
       declared_type = "$KMutex";
@@ -3884,11 +4063,29 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->android_context) {
     body =
-        fmt(p, "%s%s%s%s%s%s%s", android_context_support,
+        fmt(p, "%s%s%s%s%s%s%s%s%s", android_context_support,
+            fmt(p, "%s%s", p->gatt_used ? android_gatt_members : "",
+                (p->pcm_used || p->gatt_used)
+                    ? fmt(p,
+                          "getSystemService(type:any):any{%s%sthrow "
+                          "{$exception:'UnsupportedOperationException',message:type."
+                          "name};}",
+                          p->pcm_used ? "if(type.name==='android.media.AudioManager')"
+                                        "return $kAudioManager;"
+                                      : "",
+                          p->gatt_used ? "if(type.name==='android.bluetooth."
+                                         "BluetoothManager')return $kBluetooth;"
+                                       : "")
+                    : ""),
             p->files_used ? "get noBackupFilesDir(){return new $KFile(null,'');}" : "",
             p->broadcast_used ? "sendBroadcast(intent:$KIntent){$kSend(intent);}" : "",
             android_context_members, p->files_used ? private_files_support : "",
-            p->broadcast_used ? android_broadcast_support : "", body);
+            p->broadcast_used ? android_broadcast_support : "",
+            p->gatt_used ? android_gatt_support : "",
+            p->pcm_used ? fmt(p, "%s%s", android_pcm_support, body) : body);
+  }
+  if (p->bytes_used) {
+    body = fmt(p, "%s%s", kotlin_byte_support, body);
   }
   if (p->intent_used) {
     body = fmt(p, "%s%s", android_intent_support, body);
@@ -3938,6 +4135,10 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->mutex_used) {
     body = fmt(p, "%s%s", mutex_support, body);
+  }
+  if (p->jobs_used || p->pcm_used || p->gatt_used) {
+    body = fmt(p, "import {schedule as $kSchedule} from 'ziran/process/schedule';\n%s",
+               body);
   }
   if (p->jobs_used) {
     body = fmt(p, "%s%s", job_support, body);
