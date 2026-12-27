@@ -1255,7 +1255,8 @@ static const char *const *library_exports(const char *module) {
       NULL};
   static const char *const dbm_names[] = {"open", "whichdb", "error", NULL};
   static const char *const dumb_names[] = {"error", "open", NULL};
-  static const char *const shelf_names[] = {"Shelf", "DbfilenameShelf", "open", NULL};
+  static const char *const shelf_names[] = {"Shelf", "BsdDbShelf", "DbfilenameShelf",
+                                            "open", NULL};
   static const char *const expat_names[] = {"ParserCreate", "ExpatError", "error",
                                             "ErrorString", NULL};
   static const char *const accelerator_names[] = {
