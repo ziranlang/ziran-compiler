@@ -143,7 +143,26 @@ static _Noreturn void run_place(Python *p, Tree *n) {
                "functions that are only called by name");
 }
 
+/* Explicit loops also need selectors, descriptor handling and loop policies.
+ * Keep ordinary coroutine programs independent of those dependencies. */
+static const char *const loop_exports[] = {"BaseEventLoop",
+                                           "SelectorEventLoop",
+                                           "EventLoop",
+                                           "DefaultEventLoopPolicy",
+                                           "get_event_loop_policy",
+                                           "set_event_loop_policy",
+                                           "new_event_loop",
+                                           "get_event_loop",
+                                           "set_event_loop",
+                                           NULL};
+
 static void asyncio_member(Python *p, Tree *n, const char *name) {
+  for (size_t i = 0; loop_exports[i]; i++) {
+    if (!strcmp(name, loop_exports[i])) {
+      p->asyncio_events = p->asyncio_sync = 1;
+      return;
+    }
+  }
   /* The first seven are in asyncio.c, the others in asyncio_sync.py. */
   static const char *const known[] = {"run",
                                       "sleep",
