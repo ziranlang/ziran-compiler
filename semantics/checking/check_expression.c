@@ -739,7 +739,10 @@ static int comparable_members(Type *from, Type *to, const Comparison *parent) {
          (q->declaration && (q->declaration->flags & F_PRIVATE)))) {
       return 0;
     }
-    if (p->optional && q->optional) {
+    /* Optional properties can also read as undefined. The declared
+     * member types alone do not include that part of the read type. */
+    if ((p->optional && (q->optional || (nullish_parts(q->type) & 2))) ||
+        (q->optional && (nullish_parts(p->type) & 2))) {
       continue;
     }
     Type *a = p->type, *b = q->type;
@@ -2429,6 +2432,15 @@ static Type *function(Check *c, Node *n, Type *expected) {
     check_pattern(&child, first->a, t->receiver, 1);
     first = first->next;
   }
+  /* Parameter defaults and the body use the same receiver. Only arrows
+   * inherit it from the enclosing context. */
+  if (!(n->flags & F_ARROW)) {
+    child.implicit_this =
+        (n->flags & F_ORDINARY_FUNCTION) &&
+        (implicit_receiver ||
+         (!t->receiver &&
+          !(expected && expected->kind == ZX_FUNCTION && expected->receiver)));
+  }
   for (Node *p = first; p; p = p->next, i++) {
     Type *value = t->parameters[i];
     /* A default supplies a value on omission. A contextual parameter type
@@ -2508,15 +2520,6 @@ static Type *function(Check *c, Node *n, Type *expected) {
   }
   child.labels = NULL;
   child.result = NULL;
-  /* Only arrows share the enclosing receiver. An ordinary function in a
-   * class initializer cannot implicitly capture the class's this binding. */
-  if (!(n->flags & F_ARROW)) {
-    child.implicit_this =
-        (n->flags & F_ORDINARY_FUNCTION) &&
-        (implicit_receiver ||
-         (!t->receiver &&
-          !(expected && expected->kind == ZX_FUNCTION && expected->receiver)));
-  }
   Type *yielded = NULL;
   if ((n->flags & F_GENERATOR) && expected && expected->kind == ZX_FUNCTION &&
       expected->result && expected->result->name &&

@@ -1100,8 +1100,8 @@ static void hoist_variables(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   }
 }
 
-/* A var cannot cross an intervening lexical declaration. A simple catch
- * parameter is special: its initializer writes to the catch binding. */
+/* A var initializer writes to a shadowing catch binding. TypeScript also
+ * permits this for names introduced by a destructured catch parameter. */
 static void bind_var_pattern(Scope *scope, Node *p) {
   if (p->kind == N_NAME) {
     Symbol *visible = frontend_find(scope, p->text, 0);
@@ -1119,7 +1119,8 @@ static void bind_var_pattern(Scope *scope, Node *p) {
                           p->text);
         return;
       }
-      if (!decl || decl->kind != N_TRY || decl->b->kind != N_NAME) {
+      if (!decl || decl->kind != N_TRY ||
+          (decl->b->kind != N_NAME && frontend_javascript_source(p->source))) {
         source_error(p->source, p->start,
                      "TS2451: cannot redeclare block-scoped variable %s", p->text);
       }
@@ -1497,6 +1498,11 @@ static void check_default_reference(Node *target, Node *value, unsigned depth) {
     /* A later declaration in an enclosing function is not in the default's
      * temporal dead zone. It may be initialized by the time of the call. */
     if (value->symbol->scope != target->scope) {
+      return;
+    }
+    /* The implicit receiver is prepended to the parameters, but its name
+     * carries the position of the first use, possibly inside this default. */
+    if (decl->kind == N_PARAM && !strcmp(value->text, "this")) {
       return;
     }
     Node *name = bound_name(decl->a, value->text);
