@@ -260,6 +260,10 @@ static inline int __time_field(char *buf, int spec, const struct tm *t) {
   return -1;
 }
 
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#include <__strptime.h>
+#endif
+
 #define __time_format(name, unit)                                                      \
   static inline size_t name(unit *out, size_t capacity, const unit *fmt,               \
                             const struct tm *t) {                                      \
