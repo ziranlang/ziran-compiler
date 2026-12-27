@@ -65,6 +65,63 @@ static Text named_lambda(Parser *p, int render, Text label) {
     bind_name(p, &p->locals, "isActive");
     p->locals->access = "$jobScope.isActive";
     take(p, "->");
+  } else if (render == DISPOSABLE_LAMBDA || render == CLEANUP_LAMBDA ||
+             render == RESUME_LAMBDA) {
+    if (lambda_parameters(*p) && !take(p, "->")) {
+      source_error(p->src, p->start, "effect takes no explicit parameter");
+    }
+    if (render == DISPOSABLE_LAMBDA || render == RESUME_LAMBDA) {
+      bind_name(p, &p->locals,
+                render == RESUME_LAMBDA ? "onPauseOrDispose" : "onDispose");
+      p->locals->access = "$onDispose";
+    }
+    render = 0;
+  } else if (render == STRING_BUILDER_LAMBDA) {
+    if (lambda_parameters(*p) && !take(p, "->")) {
+      source_error(p->src, p->start, "buildString block takes no explicit parameter");
+    }
+    params = "$builder:$StringBuilder";
+    bind_name(p, &p->locals, "$implicitReceiver");
+    p->locals->access = "$builder";
+    bind_name(p, &p->locals, "append");
+    p->locals->access = "$builder.append";
+    bind_name(p, &p->locals, "length");
+    p->locals->access = "$builder.length";
+    p->locals->numeric = INTEGER;
+    render = 0;
+  } else if (render == TAP_LAMBDA || render == DRAG_LAMBDA) {
+    int drag = render == DRAG_LAMBDA;
+    Text point = "it", delta = NULL;
+    if (lambda_parameters(*p)) {
+      point = name(p);
+      if (drag) {
+        need(p, ",");
+        delta = name(p);
+      }
+      need(p, "->");
+    } else if (drag) {
+      source_error(p->src, p->start, "horizontal drag requires change and distance");
+    }
+    params = drag ? "$pointerChange:any,$distance:number" : "$tapPoint:any";
+    if (strcmp(point, "_")) {
+      bind_name(p, &p->locals, point);
+      p->locals->access = drag ? "$pointerChange" : "$tapPoint";
+    }
+    if (delta && strcmp(delta, "_")) {
+      bind_name(p, &p->locals, delta);
+      p->locals->access = "$distance";
+      p->locals->numeric = SINGLE;
+    }
+    render = 0;
+  } else if (render == DRAW_LAMBDA) {
+    params = "$draw:any";
+    bind_name(p, &p->locals, "$drawScope");
+    bind_name(p, &p->locals, "size");
+    p->locals->access = "$draw.size";
+    bind_name(p, &p->locals, "center");
+    p->locals->access = "({$offset:true,x:$draw.center.x,y:$draw.center.y})";
+    take(p, "->");
+    render = 0;
   } else if (render == NOTIFICATION_LAMBDA || render == WAKE_LOCK_LAMBDA ||
              render == MEDIA_LAMBDA) {
     static Text const player_members[] = {"setAudioAttributes",
@@ -90,7 +147,7 @@ static Text named_lambda(Parser *p, int render, Text label) {
                                              : "$KNotificationBuilder";
     Text receiver = fmt(p, "$android%u", p->serial++);
     params = fmt(p, "%s:%s", receiver, type);
-    bind_name(p, &p->locals, "$androidReceiver");
+    bind_name(p, &p->locals, "$implicitReceiver");
     p->locals->access = receiver;
     for (int i = 0; members[i]; i++) {
       bind_name(p, &p->locals, members[i]);

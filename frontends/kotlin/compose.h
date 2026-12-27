@@ -68,6 +68,23 @@ static Text compose_call(Parser *p, Text n, size_t site, Name *callee) {
 #include "lazy_column.h"
 
 static Text foundation_layout(Parser *p, Text n, size_t site) {
+  if (layout_symbol(p, n, "Spacer")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "layout outside composition");
+    }
+    p->compose_used = p->box_used = 1;
+    const char *names[] = {"modifier"};
+    int previous = p->cached_spacer;
+    p->cached_spacer = 0;
+    Text args = slot_args(p, names, 1, 0, 0, SPACER_LAYOUT, 1);
+    int cached = p->cached_spacer;
+    p->cached_spacer = previous;
+    if (cached) {
+      p->material_used = 1;
+      return fmt(p, "$material($scope,'%u:%zu','canvas',{%s})", p->file_id, site, args);
+    }
+    return fmt(p, "$box($scope,'%u:%zu',{%s})", p->file_id, site, args);
+  }
   if (layout_symbol(p, n, "FlowRow")) {
     if (!p->rendering && !p->collecting) {
       source_error(p->src, site, "layout outside composition");
@@ -119,7 +136,7 @@ static Text foundation_layout(Parser *p, Text n, size_t site) {
 
 static int material_symbol(Parser *p, Text n, Text symbol) {
   const char prefix[] = "androidx.compose.material3.";
-  Text path = lookup(p->type_imports, n);
+  Text path = strchr(n, '.') ? n : lookup(p->type_imports, n);
   if (path) {
     return !strncmp(path, prefix, sizeof prefix - 1) &&
            !strcmp(path + sizeof prefix - 1, symbol);
@@ -152,8 +169,140 @@ static Text button_kind(Parser *p, Text name, Text path) {
   return NULL;
 }
 
+/* A DrawScope is measured by the renderer. Its block cannot compose children. */
+static int drawing_symbol(Parser *p, Text n, Text prefix, Text symbol) {
+  Text path = lookup(p->type_imports, n);
+  if (path) {
+    return !strncmp(path, prefix, strlen(prefix)) &&
+           !strcmp(path + strlen(prefix), symbol);
+  }
+  return !strcmp(n, symbol) && has(p->wildcards, prefix) && !has(p->results, n);
+}
+
+static Text drawing_call(Parser *p, Text n, size_t site) {
+  if (drawing_symbol(p, n, "androidx.compose.foundation.", "Canvas")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "Canvas outside composition");
+    }
+    p->compose_used = p->material_used = 1;
+    const char *slots[] = {"modifier"};
+    Text args = slot_args(p, slots, 1, 0, 0, CANVAS_LAYOUT, 1);
+    if (!at(p, "{")) {
+      source_error(p->src, site, "Canvas requires onDraw");
+    }
+    Text draw = named_lambda(p, DRAW_LAMBDA, n);
+    return fmt(p, "$material($scope,'%u:%zu','canvas',{%sonDraw:%s})", p->file_id, site,
+               args, draw);
+  }
+  int offset = drawing_symbol(p, n, "androidx.compose.ui.geometry.", "Offset");
+  if (offset || drawing_symbol(p, n, "androidx.compose.ui.geometry.", "Size")) {
+    const char *xy[] = {"x", "y"}, *wh[] = {"width", "height"};
+    Text args = slot_args(p, offset ? xy : wh, 2, 0, 0, 0, 3);
+    return fmt(p, offset ? "({$offset:true,%s})" : "({%s})", args);
+  }
+  if (!has(p->locals, "$drawScope")) {
+    return NULL;
+  }
+  if (drawing_symbol(p, n, "androidx.compose.ui.graphics.drawscope.", "Stroke")) {
+    need(p, "(");
+    if (take(p, "width")) {
+      need(p, "=");
+    }
+    Text width = at(p, ")") ? "0" : expr(p, 0);
+    take(p, ",");
+    need(p, ")");
+    return width;
+  }
+  if (has(p->results, n)) {
+    return NULL;
+  }
+  int line = !strcmp(n, "drawLine"), circle = !strcmp(n, "drawCircle");
+  if (!line && !circle && strcmp(n, "drawRect")) {
+    return NULL;
+  }
+  const char *lines[] = {"color", "start", "end", "strokeWidth", "cap"};
+  const char *circles[] = {"color", "radius", "center", "", "style"};
+  const char *rects[] = {"color", "topLeft", "size", "", "style"};
+  Text args = slot_args(p,
+                        line     ? lines
+                        : circle ? circles
+                                 : rects,
+                        5, 0, 0, 0, line ? 7 : 1);
+  return fmt(p, "$draw.commands.push({kind:'%s',%s})",
+             line     ? "line"
+             : circle ? "circle"
+                      : "rect",
+             args);
+}
+
 static Text compose_builtin(Parser *p, Text n, size_t site) {
-  Text imported = lookup(p->type_imports, n);
+  Text drawing = drawing_call(p, n, site);
+  if (drawing) {
+    return drawing;
+  }
+  int slider = material_symbol(p, n, "Slider");
+  if (slider || material_symbol(p, n, "Switch")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->material_used = 1;
+    const char *sliders[] = {
+        "value", "onValueChange",        "modifier", "enabled", "valueRange",
+        "steps", "onValueChangeFinished"};
+    const char *switches[] = {"checked", "onCheckedChange", "modifier", "", "enabled"};
+    Text args = slot_args(p, slider ? sliders : switches, slider ? 7 : 5, 0, 0, 0, 3);
+    return fmt(p, "$material($scope,'%u:%zu','%s',{%s})", p->file_id, site,
+               slider ? "slider" : "switch", args);
+  }
+  int bar = material_symbol(p, n, "NavigationBar"),
+      item = material_symbol(p, n, "NavigationBarItem");
+  if (bar || item || material_symbol(p, n, "FilterChip")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->material_used = 1;
+    const char *bars[] = {
+        "modifier", "containerColor", "contentColor", "tonalElevation", "", "content"};
+    const char *items[] = {"selected",        "onClick", "icon",
+                           "modifier",        "enabled", "label",
+                           "alwaysShowLabel", "colors"};
+    const char *chips[] = {"selected", "onClick",     "label",       "modifier",
+                           "enabled",  "leadingIcon", "trailingIcon"};
+    Text args = slot_args(p,
+                          bar    ? bars
+                          : item ? items
+                                 : chips,
+                          bar    ? 6
+                          : item ? 8
+                                 : 7,
+                          0,
+                          bar    ? 32
+                          : item ? 36
+                                 : 100,
+                          bar ? 3 : 0, bar ? 0 : 7);
+    if (bar && at(p, "{") && !p->newline) {
+      args = fmt(p, "%scontent:%s", args, named_lambda(p, 3, n));
+    }
+    return fmt(p, "$material($scope,'%u:%zu','%s',{%s})", p->file_id, site,
+               bar    ? "navigation"
+               : item ? "destination"
+                      : "filter",
+               args);
+  }
+  if (material_symbol(p, n, "Text")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: Text");
+    }
+    p->compose_used = p->material_used = 1;
+    const char *names[] = {"text",     "modifier",   "color",      "fontSize",
+                           "",         "fontWeight", "",           "letterSpacing",
+                           "",         "textAlign",  "lineHeight", "overflow",
+                           "softWrap", "maxLines",   "minLines",   "",
+                           "style"};
+    Text args = slot_args(p, names, sizeof names / sizeof *names, 0, 0, 0, 1);
+    return fmt(p, "$material($scope,'%u:%zu','text',{%s})", p->file_id, site, args);
+  }
+  Text imported = strchr(n, '.') ? n : lookup(p->type_imports, n);
   if (imported ? !strcmp(imported, "androidx.compose.material3.OutlinedTextField")
                : p->material_star && !strcmp(n, "OutlinedTextField") &&
                      !has(p->results, n)) {
@@ -223,6 +372,36 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
                       : "surface",
                args);
   }
+  if (material_symbol(p, n, "Icon")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->material_used = 1;
+    const char *names[] = {"imageVector", "contentDescription", "modifier", "tint"};
+    Text args = slot_args(p, names, 4, 0, 0, 0, 3);
+    return fmt(p, "$material($scope,'%u:%zu','icon',{%s})", p->file_id, site, args);
+  }
+  if (material_symbol(p, n, "HorizontalDivider")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->material_used = 1;
+    const char *names[] = {"modifier", "thickness", "color"};
+    Text args = slot_args(p, names, 3, 0, 0, 0, 0);
+    return fmt(p, "$material($scope,'%u:%zu','divider',{%s})", p->file_id, site, args);
+  }
+  if (material_symbol(p, n, "IconButton")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->button_used = 1;
+    const char *names[] = {"onClick", "modifier", "enabled", "colors", "", "content"};
+    Text args = slot_args(p, names, 6, 0, 32, 1, 1);
+    if (at(p, "{") && !p->newline) {
+      args = fmt(p, "%scontent:%s", args, named_lambda(p, 1, n));
+    }
+    return fmt(p, "$button($scope,'%u:%zu','icon',{%s})", p->file_id, site, args);
+  }
   Text variant = button_kind(p, n, imported);
   if (variant) {
     if (!p->rendering && !p->collecting) {
@@ -248,7 +427,10 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
       need(p, ")");
     }
     Text content = named_lambda(p, 1, n);
-    return fmt(p, "this.setContent(%s)", content);
+    return fmt(p,
+               "this.setContent(($hostScope:any)=>{$bindCompositionContext($hostScope,"
+               "this);return (%s)($hostScope);})",
+               content);
   }
   if (imported
           ? !strcmp(imported, "androidx.compose.material3.AlertDialog")
@@ -272,6 +454,46 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
   if (imported ? !strcmp(imported, "androidx.compose.material3.Scaffold")
                : (p->material_star && !strcmp(n, "Scaffold") && !has(p->results, n))) {
     return scaffold_call(p, site);
+  }
+  int resume =
+      imported
+          ? !strcmp(imported, "androidx.lifecycle.compose.LifecycleResumeEffect")
+          : !strcmp(n, "LifecycleResumeEffect") &&
+                has(p->wildcards, "androidx.lifecycle.compose.") && !has(p->results, n);
+  if (resume || runtime_symbol(p, n, "DisposableEffect")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "effect outside composition: %s", n);
+    }
+    p->compose_used = 1;
+    need(p, "(");
+    Text keys = "";
+    unsigned count = 0;
+    while (!take(p, ")")) {
+      Parser look = *p;
+      if (take(&look, fmt(p, "key%u", count + 1)) && take(&look, "=")) {
+        *p = look;
+      }
+      Text key = expr(p, 0);
+      keys = fmt(p, "%s%s%s", keys, count++ ? "," : "", key);
+      if (!take(p, ",")) {
+        need(p, ")");
+        break;
+      }
+    }
+    if (!count) {
+      source_error(p->src, site, "%s requires a key", n);
+    }
+    if (resume) {
+      p->resume_used = 1;
+      Text work = named_lambda(p, RESUME_LAMBDA, n);
+      return fmt(p,
+                 "$composeEffect($scope,'%u:%zu',[%s],()=>$observeResume($windowState,$"
+                 "onWindowState,()=>$disposeResult(%s)))",
+                 p->file_id, site, keys, work);
+    }
+    Text work = named_lambda(p, DISPOSABLE_LAMBDA, n);
+    return fmt(p, "$composeEffect($scope,'%u:%zu',[%s],()=>$disposeResult(%s))",
+               p->file_id, site, keys, work);
   }
   int producer = runtime_symbol(p, n, "produceState");
   if (producer || runtime_symbol(p, n, "LaunchedEffect")) {
@@ -360,6 +582,41 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     return fmt(p, "$saveState($scope,'%u:%zu',[%s],%s)", p->file_id, site, keys,
                lambda(p));
   }
+  if (foundation_member(p, n, "rememberScrollState")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "rememberScrollState outside composition");
+    }
+    need(p, "(");
+    Text initial = "0";
+    if (!at(p, ")")) {
+      Parser named = *p;
+      if (take(&named, "initial") && take(&named, "=")) {
+        *p = named;
+      }
+      initial = expr(p, 0);
+      take(p, ",");
+    }
+    need(p, ")");
+    p->compose_used = 1;
+    return fmt(p,
+               "(($initial:number)=>$saveState($scope,'%u:%zu',[],()=>new "
+               "$KState($initial)))(%s)",
+               p->file_id, site, initial);
+  }
+  if (runtime_symbol(p, n, "rememberCoroutineScope")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "rememberCoroutineScope outside composition");
+    }
+    need(p, "(");
+    if (!take(p, ")") || (!p->newline && at(p, "{"))) {
+      source_error(p->src, site, "unsupported custom rememberCoroutineScope context");
+    }
+    p->compose_used = p->jobs_used = 1;
+    return fmt(
+        p,
+        "$remember($scope,'%u:%zu',[],()=>new $KScope($kMain),($s:any)=>$s.cancel())",
+        p->file_id, site);
+  }
   if (runtime_symbol(p, n, "remember")) {
     p->compose_used = 1;
     if (!p->rendering && !p->collecting) {
@@ -390,7 +647,6 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
  * rendering group. Restore the caller on every return and exceptional exit.
  * Deferred events run outside this stack and never subscribe a stale scope. */
 static const char effect_support[] =
-    "import { composeEffect as $composeEffect } from 'ziran/ui/composition';\n"
     "function $launchEffect(work:any){\n"
     "const iterator=work();let complete=false,version=0;\n"
     "const cancellation={$exception:'CancellationException',message:'Effect left "
@@ -422,7 +678,11 @@ static const char effect_support[] =
     "}\n";
 
 static const char compose_support[] =
-    "import {emitLazyColumn as $column,emitScaffold as $scaffold,composeGroup as "
+    "import { composeEffect as $composeEffect } from 'ziran/ui/composition';\n"
+    "function $disposeResult(start:()=>{$cleanup:()=>void}){return start().$cleanup;}\n"
+    "import {compositionContext as $compositionContext,bindCompositionContext as "
+    "$bindCompositionContext,emitLazyColumn as $column,emitScaffold as "
+    "$scaffold,composeGroup as "
     "$group,composeKeyed as $keyed,emitLinear as $linear,remember as "
     "$remember,rememberSaveableState as "
     "$saveCell,mutableState as $state,"

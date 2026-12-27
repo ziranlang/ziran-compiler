@@ -30,7 +30,7 @@ static Numeric numeric_type(Text name) {
 typedef struct Name {
   Text name;
   struct Name *next;
-  Numeric numeric;
+  Numeric numeric, callback_result;
   Text declared_type, access, slots;
   int content, pending_init, suspends, nullable;
 } Name;
@@ -46,6 +46,8 @@ typedef struct {
   size_t pos, start;
   int newline;
   Text token, lambda_label;
+  Name *cache_outer, *cache_inputs;
+  int cached_spacer;
   Name *return_targets;
   Text function_exit;
   int in_use, use_used, serializable_used;
@@ -71,9 +73,9 @@ typedef struct {
       power_used, media_used, sensors_used;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
       monitor_annotation;
-  int compose_star, saveable_star, compose_used, box_used, flow_used, button_used,
-      field_used, material_used, dialog_used, rendering, compose_annotation,
-      hidden_function;
+  int resume_used, scroll_used, compose_star, saveable_star, compose_used, box_used,
+      flow_used, button_used, field_used, material_used, dialog_used, rendering,
+      compose_annotation, hidden_function;
   size_t unit_if;
   Name *results, *suspending;
   Numeric selector_kind;
@@ -161,6 +163,52 @@ static int letter(unsigned char c) {
 
 static int digit(unsigned char c) {
   return isdigit(c);
+}
+
+/* Kotlin accepts Unicode letters and decimal digits after an identifier's
+ * first character. In a string template the next scalar can be literal text. */
+#include "identifier_ranges.h"
+
+static size_t identifier_end(Text s, size_t i) {
+  for (;;) {
+    unsigned c = (unsigned char)s[i];
+    if (c < 128) {
+      if (!letter(c) && !digit(c)) {
+        return i;
+      }
+      ++i;
+      continue;
+    }
+    if (c < 0xc2 || c > 0xf4) {
+      return i;
+    }
+    unsigned width = c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+    unsigned scalar = c & (0x7f >> width);
+    for (unsigned j = 1; j < width; j++) {
+      unsigned tail = (unsigned char)s[i + j];
+      if ((tail & 0xc0) != 0x80) {
+        return i;
+      }
+      scalar = (scalar << 6) | (tail & 63);
+    }
+    if ((width == 3 && scalar < 0x800) || (width == 4 && scalar < 0x10000)) {
+      return i;
+    }
+    size_t lo = 0, hi = sizeof identifier_ranges / sizeof identifier_ranges[0];
+    while (lo < hi) {
+      size_t mid = lo + (hi - lo) / 2;
+      if (identifier_ranges[mid][1] < scalar) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (lo == sizeof identifier_ranges / sizeof identifier_ranges[0] ||
+        identifier_ranges[lo][0] > scalar) {
+      return i;
+    }
+    i += width;
+  }
 }
 
 static void enter(Parser *p);
@@ -253,8 +301,9 @@ static Text next(Parser *p) {
     p->pos = i + 1;
     return old;
   } else if (letter(c)) {
-    while (letter(s[i]) || digit(s[i])) {
-      i++;
+    i = identifier_end(s, p->start);
+    if (i == p->start) {
+      source_error(p->src, i, "invalid identifier character");
     }
   } else if (digit(c) || (c == '.' && digit(s[i]))) {
     if (c == '0' && strchr("xXbB", s[i]) && s[i]) {
@@ -563,7 +612,13 @@ static void annotations(Parser *p) {
 
 static Text state_flow_type(Parser *, Text, Text);
 
+static Text type_with_result(Parser *p, Numeric *callback_result);
+
 static Text type(Parser *p) {
+  return type_with_result(p, NULL);
+}
+
+static Text type_with_result(Parser *p, Numeric *callback_result) {
   enter(p);
   annotations(p);
   if (p->compose_annotation) {
@@ -605,6 +660,9 @@ static Text type(Parser *p) {
       return take(p, "?") ? fmt(p, "(%s)|null", single) : single;
     }
     need(p, "->");
+    if (callback_result) {
+      *callback_result = numeric_type(p->token);
+    }
     Text result = type(p);
     p->depth--;
     return fmt(p, "(%s)=>%s", args, result);
@@ -722,6 +780,18 @@ static Text type(Parser *p) {
     p->coroutine_used = 1;
   }
   if (!lookup(p->source_types, n)) {
+    if (!strcmp(imported_type ? imported_type : n,
+                "androidx.compose.ui.graphics.vector.ImageVector") ||
+        (!imported_type && !strcmp(n, "ImageVector") &&
+         has(p->wildcards, "androidx.compose.ui.graphics.vector."))) {
+      t = "string[]";
+    }
+    if (!strcmp(imported_type ? imported_type : n,
+                "androidx.compose.ui.graphics.Color") ||
+        (!imported_type && !strcmp(n, "Color") &&
+         has(p->wildcards, "androidx.compose.ui.graphics."))) {
+      t = "number";
+    }
     if (!strcmp(n, "java.io.Serializable") ||
         (imported_type && !strcmp(imported_type, "java.io.Serializable"))) {
       p->serializable_used = 1;
@@ -810,7 +880,14 @@ enum {
   SUSPEND_LAMBDA = -2,
   NOTIFICATION_LAMBDA = -3,
   WAKE_LOCK_LAMBDA = -4,
-  MEDIA_LAMBDA = -5
+  MEDIA_LAMBDA = -5,
+  DRAW_LAMBDA = -6,
+  DISPOSABLE_LAMBDA = -7,
+  CLEANUP_LAMBDA = -8,
+  RESUME_LAMBDA = -9,
+  TAP_LAMBDA = -10,
+  DRAG_LAMBDA = -11,
+  STRING_BUILDER_LAMBDA = -12
 };
 
 static Text named_lambda(Parser *, int, Text);
@@ -1028,10 +1105,22 @@ static int map_receiver(Parser *p, Text x) {
 static Text primary(Parser *, Numeric *);
 #include "compose.h"
 #include "material_theme.h"
+#include "rounded_icons.h"
 #include "properties.h"
 
 static Text reference(Parser *p, Text n) {
   Name *slot = find_name(p->locals, n);
+  /* Retain the delegate itself. Reading its value here would rebuild the
+   * cache even when only the draw pass observes the changing property. */
+  if (slot && p->cache_outer && find_name(p->cache_outer, n) == slot &&
+      !has(p->cache_inputs, n)) {
+    bind_name(p, &p->cache_inputs, n);
+    Text access = slot->access ? slot->access : n;
+    if (!strncmp(access, "$local", 6) && strstr(access, ".value")) {
+      access = fmt(p, "%.*s.d", (int)(strstr(access, ".value") - access), access);
+    }
+    p->cache_inputs->access = access;
+  }
   if (slot && slot->access) {
     return slot->access;
   }
@@ -1130,6 +1219,7 @@ static Text literal(Parser *p, Text t) {
     p->digest_used |= q.digest_used;
     p->json_used |= q.json_used;
     p->sequence_used |= q.sequence_used;
+    p->builder_used |= q.builder_used;
     p->utf8_used |= q.utf8_used;
     p->ble_used |= q.ble_used;
     p->gatt_used |= q.gatt_used;
@@ -1582,7 +1672,7 @@ static Text primary(Parser *p, Numeric *kind) {
       source_error(p->src, p->start, "unknown Kotlin receiver label %s", p->token);
     }
   }
-  Name *builder = find_name(p->locals, "$androidReceiver");
+  Name *builder = find_name(p->locals, "$implicitReceiver");
   if (builder && take(p, "this")) {
     return builder->access;
   }
@@ -1962,6 +2052,11 @@ static Text primary(Parser *p, Numeric *kind) {
         return fmt(p, "(yield* withContext(%s))", args);
       }
       Text work = named_lambda(p, SUSPEND_LAMBDA, n);
+      if (!strcmp(args, "$kMain") || !strcmp(args, "$kImmediate") ||
+          !strcmp(args, "$kUnconfined")) {
+        p->jobs_used = 1;
+        return fmt(p, "(yield* $kScoped(null,%s,true,%s))", work, args);
+      }
       return fmt(p, "(yield* withContext(%s,%s))", args, work);
     }
     if (!has(p->results, n) &&
@@ -1984,6 +2079,27 @@ static Text primary(Parser *p, Numeric *kind) {
       take(p, ",");
       need(p, ")");
       return fmt(p, "(yield %s)", value);
+    }
+    if ((owner ? !strcmp(owner, "kotlin.text.buildString")
+               : !strcmp(n, "buildString")) &&
+        !has(p->results, n) && (at(p, "{") || at(p, "("))) {
+      Text capacity = "16";
+      if (take(p, "(") && !take(p, ")")) {
+        Parser arg = *p;
+        if (take(&arg, "capacity") && take(&arg, "=")) {
+          *p = arg;
+        }
+        capacity = expr(p, 0);
+        take(p, ",");
+        need(p, ")");
+      }
+      p->builder_used = 1;
+      Text block = named_lambda(p, STRING_BUILDER_LAMBDA, n);
+      return fmt(
+          p,
+          "(($capacity:number)=>{const $buffer=new "
+          "$StringBuilder($capacity);(%s)($buffer);return $buffer.toString();})(%s)",
+          block, capacity);
     }
     if (!strcmp(n, "StringBuilder") &&
         (!owner || !strcmp(owner, "java.lang.StringBuilder") ||
@@ -2088,6 +2204,20 @@ static Text primary(Parser *p, Numeric *kind) {
   if (!binding) {
     binding = find_name(p->fields, n);
   }
+  if (binding && binding->access && !strcmp(binding->access, "$onDrawBehind")) {
+    return named_lambda(p, DRAW_LAMBDA, n);
+  }
+  if (binding && binding->access && !strcmp(binding->access, "$onDispose")) {
+    if (take(p, "(")) {
+      if (!take(p, ")")) {
+        Text cleanup = at(p, "{") ? named_lambda(p, CLEANUP_LAMBDA, n) : expr(p, 0);
+        take(p, ",");
+        need(p, ")");
+        return fmt(p, "({$cleanup:%s})", cleanup);
+      }
+    }
+    return fmt(p, "({$cleanup:%s})", named_lambda(p, CLEANUP_LAMBDA, n));
+  }
   if (binding) {
     if (binding->pending_init == 2 && !at(p, "=")) {
       source_error(p->src, position, "variable read before initialization: %s", n);
@@ -2169,6 +2299,26 @@ static Text primary(Parser *p, Numeric *kind) {
       *p = q;
     }
   }
+  if (!binding && !strcmp(n, "androidx")) {
+    Parser q = *p;
+    if (take(&q, ".") && take(&q, "compose") && take(&q, ".")) {
+      if (take(&q, "material3") && take(&q, ".") && letter(*q.token)) {
+        Text qualified = fmt(p, "androidx.compose.material3.%s", next(&q));
+        if (at(&q, "(") || at(&q, "{")) {
+          Text built = compose_builtin(&q, qualified, position);
+          if (built) {
+            *p = q;
+            return built;
+          }
+        }
+      } else if (take(&q, "ui") && take(&q, ".") && take(&q, "text") && take(&q, ".") &&
+                 take(&q, "style") && take(&q, ".") &&
+                 (at(&q, "TextAlign") || at(&q, "TextOverflow"))) {
+        n = fmt(p, "androidx.compose.ui.text.style.%s", next(&q));
+        *p = q;
+      }
+    }
+  }
   /* Resolve fully qualified layouts without changing imports in the body. */
   if (!binding && !strcmp(n, "androidx")) {
     Parser look = *p;
@@ -2191,6 +2341,20 @@ static Text primary(Parser *p, Numeric *kind) {
       return theme;
     }
   }
+  if (!binding && !lookup(p->source_types, n) &&
+      drawing_symbol(p, n, "androidx.compose.ui.platform.", "LocalContext") &&
+      at(p, ".")) {
+    Parser look = *p;
+    next(&look);
+    if (take(&look, "current")) {
+      if (!p->rendering && !p->collecting) {
+        source_error(p->src, position, "LocalContext.current outside composition");
+      }
+      *p = look;
+      p->compose_used = p->android_context = p->map_used = 1;
+      return "($compositionContext($scope) as $KContext)";
+    }
+  }
   if (!binding && material_symbol(p, n, "MaterialTheme") && at(p, ".")) {
     Parser look = *p;
     next(&look);
@@ -2204,6 +2368,76 @@ static Text primary(Parser *p, Numeric *kind) {
     }
   }
   Text ui_type = binding ? NULL : strchr(n, '.') ? n : lookup(p->type_imports, n);
+  if (!binding && !lookup(p->source_types, n) &&
+      drawing_symbol(p, n, "androidx.compose.material.icons.", "Icons")) {
+    Parser icon = *p;
+    if (take(&icon, ".") && take(&icon, "Rounded") && take(&icon, ".") &&
+        letter(*icon.token)) {
+      Text key = next(&icon);
+      Text path = lookup(icon.type_imports, key);
+      const char prefix[] = "androidx.compose.material.icons.rounded.";
+      if (path && !strncmp(path, prefix, sizeof prefix - 1)) {
+        key = path + sizeof prefix - 1;
+      } else if (!has(icon.wildcards, prefix)) {
+        source_error(p->src, position, "missing rounded icon import: %s", key);
+      }
+      for (size_t i = 0; i < sizeof rounded_icons / sizeof *rounded_icons; i++) {
+        if (!strcmp(key, rounded_icons[i].name)) {
+          *p = icon;
+          return rounded_icons[i].paths;
+        }
+      }
+      source_error(p->src, position, "unsupported rounded icon: %s", key);
+    }
+  }
+  if (!binding && drawing_symbol(p, n, "androidx.compose.ui.graphics.", "StrokeCap") &&
+      take(p, ".")) {
+    if (take(p, "Round")) {
+      return "'round'";
+    }
+    if (take(p, "Butt")) {
+      return "'butt'";
+    }
+    if (take(p, "Square")) {
+      return "'square'";
+    }
+    source_error(p->src, position, "unknown StrokeCap");
+  }
+  if (ui_type && !strcmp(ui_type, "androidx.compose.ui.text.style.TextOverflow") &&
+      take(p, ".")) {
+    if (take(p, "Ellipsis")) {
+      return "'ellipsis'";
+    }
+    if (take(p, "Clip")) {
+      return "'clip'";
+    }
+    if (take(p, "Visible")) {
+      return "'visible'";
+    }
+    source_error(p->src, p->start, "unsupported TextOverflow");
+  }
+  if (ui_type && !strcmp(ui_type, "androidx.compose.ui.text.style.TextAlign") &&
+      take(p, ".")) {
+    if (take(p, "Center")) {
+      return "'center'";
+    }
+    if (take(p, "Left")) {
+      return "'left'";
+    }
+    if (take(p, "Right")) {
+      return "'right'";
+    }
+    if (take(p, "Start")) {
+      return "'start'";
+    }
+    if (take(p, "End")) {
+      return "'end'";
+    }
+    if (take(p, "Justify")) {
+      return "'justify'";
+    }
+    source_error(p->src, p->start, "unsupported TextAlign");
+  }
   if (ui_type && !strcmp(ui_type, "androidx.compose.foundation.text.KeyboardOptions") &&
       take(p, "(")) {
     need(p, "keyboardType");
@@ -2260,12 +2494,20 @@ static Text primary(Parser *p, Numeric *kind) {
           return colors[i].color;
         }
       }
-    } else if (take(&arg, "(") && digit(*arg.token)) {
+    } else if (take(&arg, "(") && !at(&arg, ")")) {
+      Parser named = arg;
+      if (take(&named, "color") && take(&named, "=")) {
+        arg = named;
+      }
       Numeric color_kind;
-      Text argb = primary(&arg, &color_kind);
-      if ((color_kind == INTEGER || color_kind == WIDE_INTEGER) && take(&arg, ")")) {
+      Text argb = typed_expr(&arg, 0, &color_kind);
+      take(&arg, ",");
+      if (take(&arg, ")")) {
+        if (color_kind == SINGLE || color_kind == FLOATING) {
+          source_error(p->src, position, "packed Color requires an integer");
+        }
         *p = arg;
-        return fmt(p, "(%s >>> 0)", argb);
+        return fmt(p, "(($argb:number)=>$argb>>>0)(%s)", argb);
       }
     }
   }
@@ -2387,13 +2629,28 @@ static Text primary(Parser *p, Numeric *kind) {
     }
     return fmt(p, "(yield %s)", lambda(p));
   }
-  if (!binding && !strcmp(n, "checkNotNull") && at(p, "(") && !has(p->results, n)) {
-    Text args = arguments(p);
+  if (!binding && (!strcmp(n, "requireNotNull") || !strcmp(n, "checkNotNull")) &&
+      at(p, "(") && !has(p->results, n) && !lookup(p->type_imports, n)) {
+    need(p, "(");
+    Text value = expr(p, 0), lazy = NULL;
+    if (take(p, ",") && !at(p, ")")) {
+      lazy = expr(p, 0);
+      take(p, ",");
+    }
+    need(p, ")");
+    if (at(p, "{") && !p->newline) {
+      if (lazy) {
+        source_error(p->src, p->start, "duplicate lazyMessage");
+      }
+      lazy = lambda(p);
+    }
     return fmt(p,
-               "(($v:any)=>{if($v===null)throw "
-               "{$exception:'IllegalStateException',message:'Required value was "
-               "null.'};return $v;})(%s)",
-               args);
+               "(($v:any,$lazy:any)=>{if($v===null)throw "
+               "{$exception:'%s',message:%s};return $v;})(%s,%s)",
+               !strcmp(n, "requireNotNull") ? "IllegalArgumentException"
+                                            : "IllegalStateException",
+               lazy ? "String($lazy())" : "'Required value was null.'", value,
+               lazy ? lazy : "null");
   }
   if (!strcmp(n, "println")) {
     return "$println";
@@ -2598,6 +2855,15 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  if (!strcmp(x, "$pointerSize") && (!strcmp(n, "width") || !strcmp(n, "height"))) {
+    *kind = INTEGER;
+    return fmt(p, "%s.%s", x, n);
+  }
+  if ((!strcmp(x, "$tapPoint") || !strcmp(x, "$pointerChange.position")) &&
+      (!strcmp(n, "x") || !strcmp(n, "y"))) {
+    *kind = SINGLE;
+    return fmt(p, "%s.%s", x, n);
+  }
   if (!strcmp(x, "$KMessageDigest") && !strcmp(n, "getInstance") && at(p, "(")) {
     return collection_result(p, &p->digests, fmt(p, "%s.%s(%s)", x, n, arguments(p)));
   }
@@ -2730,7 +2996,33 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (flow) {
     return flow;
   }
+  if (has(p->locals, "$drawScope")) {
+    if (!strcmp(n, "toPx") && receiver == SINGLE && take(p, "(")) {
+      need(p, ")");
+      *kind = SINGLE;
+      return x;
+    }
+    if (!strcmp(x, "$draw.size") || !strcmp(x, "$draw.center")) {
+      *kind = SINGLE;
+      return fmt(p, "%s.%s", x, n);
+    }
+  }
   if (!strcmp(n, "copy") && !strcmp(dot, ".")) {
+    if (has(p->locals, "$drawScope") || has(p->locals, "$colorArgument")) {
+      Parser q = *p;
+      if (take(&q, "(") && take(&q, "alpha") && take(&q, "=")) {
+        Text alpha = expr(&q, 0);
+        take(&q, ",");
+        if (take(&q, ")")) {
+          *p = q;
+          return fmt(p,
+                     "(($c:any,$a:any)=>typeof "
+                     "$c==='number'?($c&16777215)+Math.round(Math.min(1,Math.max(0,$a))"
+                     "*255)*16777216:$c.$copyNamed({alpha:$a}))(%s,%s)",
+                     x, alpha);
+        }
+      }
+    }
     Name *target = find_name(p->locals, x);
     Text owner = !strcmp(x, "this") ? p->class_label
                  : target           ? target->declared_type
@@ -3780,6 +4072,9 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       }
       Name *member_call = !strncmp(x, "this.", 5) ? find_name(p->fields, x + 5) : NULL;
       Name *local_call = find_name(p->locals, x);
+      if (local_call && local_call->callback_result) {
+        kind = local_call->callback_result;
+      }
       int suspend_call = local_call    ? local_call->suspends
                          : member_call ? member_call->suspends
                                        : has(p->suspending, x) && !has(p->locals, x);
@@ -3916,6 +4211,18 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       kind = NON_NUMERIC;
       p->pair = 1;
       x = fmt(p, "new $Pair(%s,%s)", x, y);
+      continue;
+    }
+    /* DrawScope expressions may use inferred locals or a local function
+     * returning Offset. Evaluate each operand once before dispatching. */
+    if (!kind && has(p->locals, "$drawScope") && strlen(op) == 1 &&
+        strchr("+-*/", op[0])) {
+      int scalar = op[0] == '*' || op[0] == '/';
+      x = fmt(p,
+              "(($l:any,$r:any)=>$l!=null&&$l.$offset===true?"
+              "({$offset:true,x:Math.fround($l.x%s$r%s),y:Math.fround($l.y%s$r%s)})"
+              ":($l%s$r))(%s,%s)",
+              op, scalar ? "" : ".x", op, scalar ? "" : ".y", op, x, y);
       continue;
     }
     if ((prec >= 10 || (prec == 1 && op[1] == '=')) && kind && right &&
@@ -4541,7 +4848,7 @@ static Text function(Parser *p, FunctionKind method) {
         p->locals->suspends = at(p, "suspend");
         p->locals->declared_type = p->token;
       }
-      t = type(p);
+      t = type_with_result(p, &p->locals->callback_result);
       p->locals->nullable = strstr(t, "|null") != NULL;
       if (p->locals->content) {
         if (*t != '(' || !strstr(t, ")=>")) {
@@ -4801,7 +5108,8 @@ static Node *kotlin_tree(Parser *p, Text body) {
   Source *source = p->src;
   if (p->material_used) {
     body = fmt(p,
-               "import {emitMaterial as $material,materialValue as $materialValue} "
+               "import {emitMaterial as $material,materialValue as "
+               "$materialValue,materialColor as $materialColor} "
                "from 'ziran/ui/composition';\n%s",
                body);
   }
@@ -4814,6 +5122,17 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->button_used) {
     body =
         fmt(p, "import {emitButton as $button} from 'ziran/ui/composition';\n%s", body);
+  }
+  if (p->resume_used) {
+    body = fmt(
+        p,
+        "import {observeResume as $observeResume} from 'ziran/ui/composition';\nimport "
+        "{windowState as $windowState,onWindowState as $onWindowState} from "
+        "'ziran/react/window-state';\n%s",
+        body);
+  }
+  if (p->scroll_used) {
+    body = fmt(p, "import {scrollTo as $scrollTo} from 'ziran/scroll';\n%s", body);
   }
   if (p->flow_used) {
     body = fmt(p, "import {emitFlowRow as $flowRow} from 'ziran/ui/composition';\n%s",

@@ -13,14 +13,470 @@ static int lazy_symbol(Parser *p, Text n, Text symbol) {
 static Text slot_args(Parser *, const char *const *, unsigned, int, unsigned, int,
                       unsigned);
 
-/* Translate imported Foundation layout values only in the corresponding
- * argument position. Leave arbitrary expressions and chains to expr(). */
-static Text layout_option(Parser *p, Text slot) {
+/* Resolve layout operations when the complete chain is understood. Leave other
+ * receivers and extensions to normal Kotlin resolution. Reused dimensions are
+ * bound once, even when they set both axes. */
+static int foundation_member(Parser *p, Text name, Text member) {
+  Text path = lookup(p->type_imports, name);
+  const char prefix[] = "androidx.compose.foundation.";
+  return path ? (!strncmp(path, prefix, sizeof prefix - 1) &&
+                 !strcmp(path + sizeof prefix - 1, member))
+              : (!strcmp(name, member) && has(p->wildcards, prefix) &&
+                 !has(p->results, name));
+}
+
+enum { CANVAS_LAYOUT = -1, SPACER_LAYOUT = -2 };
+
+static int drawing_symbol(Parser *, Text, Text, Text);
+
+static Text modifier_chain(Parser *p, int layout) {
+  Text pointerKeys = "", pointerFields = "";
+  unsigned detectors = 0;
+  Text scroll = NULL, semantics = NULL, click = NULL;
+  Parser q = *p;
+  Text style = NULL;
+  while (take(&q, ".")) {
+    Text member = next(&q);
+    Text extension = lookup(q.type_imports, member);
+    if ((layout == CANVAS_LAYOUT || layout == SPACER_LAYOUT) &&
+        drawing_symbol(&q, member, "androidx.compose.ui.input.pointer.",
+                       "pointerInput")) {
+      need(&q, "(");
+      if (at(&q, ")")) {
+        source_error(q.src, q.start, "pointerInput requires a key");
+      }
+      while (!take(&q, ")")) {
+        Text key = expr(&q, 0);
+        pointerKeys = fmt(&q, "%s%s%s", pointerKeys, *pointerKeys ? "," : "", key);
+        if (!take(&q, ",")) {
+          need(&q, ")");
+          break;
+        }
+      }
+      need(&q, "{");
+      Text detector = next(&q);
+      const char *prefix = "androidx.compose.foundation.gestures.";
+      int drag = drawing_symbol(&q, detector, prefix, "detectHorizontalDragGestures");
+      if (!drag && !drawing_symbol(&q, detector, prefix, "detectTapGestures")) {
+        return NULL;
+      }
+      unsigned bit = drag ? 2 : 1;
+      if (detectors & bit) {
+        return NULL;
+      }
+      detectors |= bit;
+      Name *saved = q.locals;
+      bind_name(&q, &q.locals, "size");
+      q.locals->access = "$pointerSize";
+      Text handler = named_lambda(&q, drag ? DRAG_LAMBDA : TAP_LAMBDA, detector);
+      q.locals = saved;
+      take(&q, ";");
+      need(&q, "}");
+      pointerFields =
+          fmt(&q, "%s,%s:($pointerSize:any,$event:any)=>(%s)($event%s)", pointerFields,
+              drag ? "horizontalDrag" : "tap", handler, drag ? ",$event.delta" : "");
+      continue;
+    }
+    if (layout == SPACER_LAYOUT &&
+        drawing_symbol(&q, member, "androidx.compose.ui.draw.", "drawWithCache")) {
+      size_t site = q.start;
+      Name *saved = q.locals, *outer = q.cache_outer, *inputs = q.cache_inputs;
+      q.cache_outer = saved;
+      q.cache_inputs = NULL;
+      bind_name(&q, &q.locals, "onDrawBehind");
+      q.locals->access = "$onDrawBehind";
+      Text build = named_lambda(&q, DRAW_LAMBDA, member);
+      Text keys = "$draw.size";
+      for (Name *v = q.cache_inputs; v; v = v->next) {
+        keys = fmt(&q, "%s,%s", keys, v->access);
+      }
+      q.locals = saved;
+      q.cache_outer = outer;
+      q.cache_inputs = inputs;
+      if (!at(&q, ",") && !at(&q, ")")) {
+        return NULL;
+      }
+      q.cached_spacer = 1;
+      *p = q;
+      return fmt(p,
+                 "(%s)%s%s,onDraw:($draw:any)=>$group($scope,'%u:cache:%zu',null,[%s],("
+                 "$cache:any)=>{const $prev=$current;$current=$cache;try{return "
+                 "(%s)($draw);}finally{$current=$prev;}})($draw)",
+                 style ? style : "''",
+                 detectors ? fmt(p, ",pointerKeys:[%s]", pointerKeys) : "",
+                 pointerFields, p->file_id, site, keys, build);
+    }
+    if (foundation_member(&q, member, "clickable") &&
+        (layout == 2 || layout == 3 || layout == 4)) {
+      if (click) {
+        return NULL;
+      }
+      if (take(&q, "(") && !take(&q, ")")) {
+        return NULL;
+      }
+      if (!at(&q, "{")) {
+        return NULL;
+      }
+      click = named_lambda(&q, CLEANUP_LAMBDA, member);
+      continue;
+    }
+    if ((extension ? !strcmp(extension, "androidx.compose.ui.semantics.semantics")
+                   : !strcmp(member, "semantics") &&
+                         has(q.wildcards, "androidx.compose.ui.semantics.")) &&
+        take(&q, "{")) {
+      if (semantics) {
+        return NULL;
+      }
+      Text fields = "";
+      unsigned used = 0;
+      while (!at(&q, "}")) {
+        if (take(&q, "this")) {
+          need(&q, ".");
+        }
+        Text key = next(&q), path = lookup(q.type_imports, key);
+        if (!take(&q, "=")) {
+          return NULL;
+        }
+        const char prefix[] = "androidx.compose.ui.semantics.";
+        if (path) {
+          if (strncmp(path, prefix, sizeof prefix - 1)) {
+            return NULL;
+          }
+          key = path + sizeof prefix - 1;
+        } else if (!has(q.wildcards, prefix)) {
+          return NULL;
+        }
+        Text name = NULL, value = NULL;
+        unsigned bit = 0;
+        if (!strcmp(key, "contentDescription")) {
+          name = "description";
+          bit = 1;
+          value = expr(&q, 0);
+        } else if (!strcmp(key, "selected") &&
+                   (layout == 2 || layout == 3 || layout == 4)) {
+          name = "semanticSelected";
+          bit = 2;
+          value = expr(&q, 0);
+        } else if (!strcmp(key, "liveRegion")) {
+          name = "liveRegion";
+          bit = 4;
+          if (!take(&q, "LiveRegionMode") || !take(&q, ".")) {
+            return NULL;
+          }
+          if (take(&q, "Polite")) {
+            value = "'polite'";
+          } else if (take(&q, "Assertive")) {
+            value = "'assertive'";
+          }
+        }
+        if (!value || (used & bit)) {
+          return NULL;
+        }
+        used |= bit;
+        fields = fmt(&q, "%s,%s:%s", fields, name, value);
+        take(&q, ";");
+      }
+      need(&q, "}");
+      if (!at(&q, ".")) {
+        if (!at(&q, ",") && !at(&q, ")")) {
+          return NULL;
+        }
+        *p = q;
+        Text base = scroll ? fmt(p, "%s(%s)}", scroll, style ? style : "''")
+                           : fmt(p, "(%s)", style ? style : "''");
+        if (detectors) {
+          return fmt(p, "%s,pointerKeys:[%s]%s%s", base, pointerKeys, pointerFields,
+                     fields);
+        }
+        return fmt(p, "%s%s%s", base, fields,
+                   click ? fmt(p, ",activate:%s", click) : "");
+      }
+      if (scroll || (layout != 2 && layout != 3 && layout != 4)) {
+        return NULL;
+      }
+      semantics = fmt(&q, "(%s)%s", style ? style : "''", fields);
+      style = NULL;
+      continue;
+    }
+    if (!take(&q, "(")) {
+      return NULL;
+    }
+    Text part = NULL;
+    if (foundation_member(&q, member, "horizontalScroll") ||
+        foundation_member(&q, member, "verticalScroll")) {
+      if (scroll || semantics || (layout != 2 && layout != 3)) {
+        return NULL;
+      }
+      Parser named = q;
+      if (take(&named, "state") && take(&named, "=")) {
+        q = named;
+      }
+      Text state = expr(&q, 0);
+      take(&q, ",");
+      if (!take(&q, ")")) {
+        return NULL;
+      }
+      q.scroll_used = 1;
+      scroll = fmt(
+          &q, "'',scroll:{outer:(%s),state:(%s).s,horizontal:%s,move:$scrollTo,inner:",
+          style ? style : "''", state,
+          foundation_member(&q, member, "horizontalScroll") ? "true" : "false");
+      style = NULL;
+      continue;
+    }
+    if (layout_symbol(&q, member, "fillMaxWidth") ||
+        layout_symbol(&q, member, "fillMaxHeight") ||
+        layout_symbol(&q, member, "fillMaxSize")) {
+      int width = layout_symbol(&q, member, "fillMaxWidth"),
+          height = layout_symbol(&q, member, "fillMaxHeight");
+      if (at(&q, ")")) {
+        part = width    ? "'width:100%'"
+               : height ? "'height:100%'"
+                        : "'width:100%;height:100%'";
+      } else {
+        Parser arg = q;
+        if (take(&arg, "fraction") && take(&arg, "=")) {
+          q = arg;
+        }
+        Text fraction = expr(&q, 0);
+        Text dimensions = width    ? "'width:'+$pct"
+                          : height ? "'height:'+$pct"
+                                   : "'width:'+$pct+';height:'+$pct";
+        part = fmt(&q,
+                   "(($f:any)=>{const $pct=Math.min(1,Math.max(0,$f))*100+'%%';return "
+                   "%s;})(%s)",
+                   dimensions, fraction);
+      }
+    } else if (!strcmp(member, "matchParentSize") && q.layout_receiver == 4 &&
+               at(&q, ")")) {
+      part = "'position:absolute;left:0;top:0;width:100%;height:100%'";
+    } else if (extension ? !strcmp(extension, "androidx.compose.foundation.background")
+                         : !strcmp(member, "background") &&
+                               has(q.wildcards, "androidx.compose.foundation.") &&
+                               !has(q.results, member)) {
+      Parser arg = q;
+      if (take(&arg, "color") && take(&arg, "=")) {
+        q = arg;
+      }
+      Text type = lookup(q.type_imports, q.token);
+      Text paint;
+      if (type ? !strcmp(type, "androidx.compose.ui.graphics.Brush")
+               : at(&q, "Brush") && has(q.wildcards, "androidx.compose.ui.graphics.")) {
+        next(&q);
+        if (!take(&q, ".") || !take(&q, "verticalGradient") || !take(&q, "(")) {
+          return NULL;
+        }
+        Parser named = q;
+        if (take(&named, "colors") && take(&named, "=")) {
+          q = named;
+        }
+        Text first = expr(&q, 0);
+        int stops = take(&q, ",") && !at(&q, ")");
+        if (stops) {
+          Text entries = first;
+          do {
+            entries = fmt(&q, "%s,%s", entries, expr(&q, 0));
+          } while (take(&q, ",") && !at(&q, ")"));
+          first = fmt(&q, "[%s]", entries);
+        }
+        if (!take(&q, ")")) {
+          return NULL;
+        }
+        paint = fmt(&q,
+                    "(($colors:any)=>{if($colors.length<2)throw "
+                    "{$exception:'IllegalArgumentException',message:'A gradient "
+                    "requires at least two colors'};return 'linear-gradient(to "
+                    "bottom,'+$colors.map(($v:any)=>%s).join(',')+')';})(%s)",
+                    stops ? "$materialColor($v.second)+' '+($v.first*100)+'%'"
+                          : "$materialColor($v)",
+                    first);
+      } else {
+        Name *saved = q.locals;
+        bind_name(&q, &q.locals, "$colorArgument");
+        Text color = expr(&q, 0);
+        q.locals = saved;
+        paint = fmt(&q, "$materialColor(%s)", color);
+      }
+      int round = 0;
+      if (take(&q, ",") && !at(&q, ")")) {
+        if (take(&q, "shape")) {
+          need(&q, "=");
+        }
+        Text shape = next(&q), path = lookup(q.type_imports, shape);
+        if (path ? strcmp(path, "androidx.compose.foundation.shape.CircleShape")
+                 : strcmp(shape, "CircleShape") ||
+                       !has(q.wildcards, "androidx.compose.foundation.shape.")) {
+          return NULL;
+        }
+        round = 1;
+      }
+      q.material_used = 1;
+      part = fmt(&q, "('background:'+%s%s)", paint,
+                 round ? "+';border-radius:9999px'" : "");
+    } else if (layout_symbol(&q, member, "aspectRatio")) {
+      Parser arg = q;
+      if (take(&arg, "ratio") && take(&arg, "=")) {
+        q = arg;
+      }
+      Text ratio = expr(&q, 0);
+      part = fmt(&q,
+                 "(($r:any)=>{if(!($r>0))throw "
+                 "{$exception:'IllegalArgumentException',message:'Aspect ratio must be "
+                 "positive'};return 'aspect-ratio:'+$r;})(%s)",
+                 ratio);
+    } else if (extension ? !strcmp(extension, "androidx.compose.ui.draw.clip")
+                         : !strcmp(member, "clip") &&
+                               has(q.wildcards, "androidx.compose.ui.draw.")) {
+      Text path = lookup(q.type_imports, q.token);
+      if (path ? !strcmp(path, "androidx.compose.foundation.shape.CircleShape")
+               : at(&q, "CircleShape") &&
+                     has(q.wildcards, "androidx.compose.foundation.shape.")) {
+        next(&q);
+        part = "'overflow:hidden;border-radius:9999px'";
+      } else {
+        Text radius = expr(&q, 0);
+        part = fmt(&q, "'overflow:hidden;border-radius:'+ (%s)+'px'", radius);
+      }
+    } else if (!strcmp(member, "weight") &&
+               (q.layout_receiver == 2 || q.layout_receiver == 3 ||
+                q.layout_receiver == 5)) {
+      Text amount = expr(&q, 0);
+      part = fmt(&q,
+                 "(($w:any)=>{if(!($w>0))throw "
+                 "{$exception:'IllegalArgumentException',message:'Weight must be "
+                 "positive'};return 'flex-grow:'+$w+';flex-basis:0px';})(%s)",
+                 amount);
+    } else if (layout_symbol(&q, member, "width") ||
+               layout_symbol(&q, member, "height")) {
+      part = fmt(&q, "'%s:'+ (%s)+'px'",
+                 layout_symbol(&q, member, "width") ? "width" : "height", expr(&q, 0));
+    } else if (layout_symbol(&q, member, "size")) {
+      Text width = expr(&q, 0);
+      if (take(&q, ",") && !at(&q, ")")) {
+        part = fmt(&q, "'width:'+ (%s)+'px;height:'+ (%s)+'px'", width, expr(&q, 0));
+      } else {
+        part = fmt(&q, "(($s:any)=>'width:'+$s+'px;height:'+$s+'px')(%s)", width);
+      }
+    } else if (layout_symbol(&q, member, "padding") ||
+               layout_symbol(&q, member, "widthIn") ||
+               layout_symbol(&q, member, "heightIn")) {
+      int padding = layout_symbol(&q, member, "padding");
+      Text axis = layout_symbol(&q, member, "widthIn") ? "width" : "height";
+      unsigned used = 0;
+      while (!at(&q, ")")) {
+        Parser arg = q;
+        Text name = next(&arg), key = NULL, other = NULL;
+        int named = take(&arg, "=");
+        if (named) {
+          q = arg;
+        }
+        unsigned mask = 0;
+        if (!padding) {
+          if (!named) {
+            name = used ? "max" : "min";
+          }
+          if (strcmp(name, "min") && strcmp(name, "max")) {
+            return NULL;
+          }
+          mask = !strcmp(name, "min") ? 1 : 2;
+          key = fmt(&q, "%s-%s", name, axis);
+        } else if (!named || !strcmp(name, "all")) {
+          key = "padding";
+          mask = 15;
+        } else if (!strcmp(name, "vertical")) {
+          key = "padding-top";
+          other = "padding-bottom";
+          mask = 3;
+        } else if (!strcmp(name, "horizontal")) {
+          key = "padding-inline-start";
+          other = "padding-inline-end";
+          mask = 12;
+        } else if (!strcmp(name, "top")) {
+          key = "padding-top";
+          mask = 1;
+        } else if (!strcmp(name, "bottom")) {
+          key = "padding-bottom";
+          mask = 2;
+        } else if (!strcmp(name, "start")) {
+          key = "padding-inline-start";
+          mask = 4;
+        } else if (!strcmp(name, "end")) {
+          key = "padding-inline-end";
+          mask = 8;
+        } else {
+          return NULL;
+        }
+        if (used & mask) {
+          source_error(q.src, q.start, "duplicate layout dimension");
+        }
+        used |= mask;
+        Text v = expr(&q, 0);
+        Text field =
+            other ? fmt(&q, "(($d:any)=>'%s:'+$d+'px;%s:'+$d+'px')(%s)", key, other, v)
+                  : fmt(&q, "'%s:'+ (%s)+'px'", key, v);
+        part = part ? fmt(&q, "%s+';'+%s", part, field) : field;
+        if (!take(&q, ",")) {
+          break;
+        }
+      }
+    }
+    if (!part) {
+      return NULL;
+    }
+    take(&q, ",");
+    if (!take(&q, ")")) {
+      return NULL;
+    }
+    style = style ? fmt(&q, "%s+';'+%s", style, part) : part;
+  }
+  if (!at(&q, ",") && !at(&q, ")")) {
+    return NULL;
+  }
+  *p = q;
+  Text result = style ? fmt(p, "(%s)", style) : "''";
+  if (detectors && layout == SPACER_LAYOUT) {
+    return NULL;
+  }
+  if (detectors) {
+    return fmt(p, "%s,pointerKeys:[%s]%s", result, pointerKeys, pointerFields);
+  }
+  if (scroll) {
+    result = fmt(p, "%s%s}", scroll, result);
+  }
+  if (semantics) {
+    result = fmt(p, "%s,afterSemantics:%s", semantics, result);
+  }
+  if (click) {
+    result = fmt(p, "%s,activate:%s", result, click);
+  }
+  return result;
+}
+
+static Text layout_option(Parser *p, Text slot, int layout) {
   Parser q = *p;
   if (!letter(*q.token) || has(q.locals, q.token)) {
     return NULL;
   }
   Text owner = next(&q), path = lookup(q.type_imports, owner);
+  if (!path && !lookup(q.source_types, owner) && !has(q.results, owner) &&
+      !has(q.fields, owner)) {
+    if (has(q.wildcards, "androidx.compose.ui.") &&
+        (!strcmp(owner, "Modifier") || !strcmp(owner, "Alignment"))) {
+      path = fmt(&q, "androidx.compose.ui.%s", owner);
+    }
+    if (has(q.wildcards, "androidx.compose.foundation.shape.") &&
+        !strcmp(owner, "RoundedCornerShape")) {
+      path = "androidx.compose.foundation.shape.RoundedCornerShape";
+    }
+  }
+  if (!strcmp(slot, "modifier") && path &&
+      !strcmp(path, "androidx.compose.ui.Modifier")) {
+    Text result = modifier_chain(&q, layout);
+    if (result) {
+      *p = q;
+    }
+    return result;
+  }
   if (((!strcmp(slot, "contentPadding") && layout_symbol(&q, owner, "PaddingValues")) ||
        (!strcmp(slot, "shape") && path &&
         !strcmp(path, "androidx.compose.foundation.shape.RoundedCornerShape"))) &&
@@ -31,7 +487,9 @@ static Text layout_option(Parser *p, Text slot) {
       return NULL;
     }
     Text unit = lookup(q.type_imports, q.token);
-    if (!unit || strcmp(unit, "androidx.compose.ui.unit.dp")) {
+    if (unit
+            ? strcmp(unit, "androidx.compose.ui.unit.dp")
+            : strcmp(q.token, "dp") || !has(q.wildcards, "androidx.compose.ui.unit.")) {
       return NULL;
     }
     next(&q);
@@ -45,6 +503,18 @@ static Text layout_option(Parser *p, Text slot) {
     return NULL;
   }
   Text member = next(&q), value = NULL;
+  if (!strcmp(slot, "colors") &&
+      (path ? !strcmp(path, "androidx.compose.material3.NavigationBarItemDefaults")
+            : q.material_star && !strcmp(owner, "NavigationBarItemDefaults")) &&
+      !strcmp(member, "colors") && at(&q, "(")) {
+    const char *keys[] = {"selectedIconColor",   "selectedTextColor",
+                          "indicatorColor",      "unselectedIconColor",
+                          "unselectedTextColor", "disabledIconColor",
+                          "disabledTextColor"};
+    Text fields = slot_args(&q, keys, 7, 0, 0, 0, 0);
+    *p = q;
+    return fmt(p, "{%s}", fields);
+  }
   if (!strcmp(slot, "colors") &&
       (path ? !strcmp(path, "androidx.compose.material3.CardDefaults")
             : q.material_star && !strcmp(owner, "CardDefaults")) &&
@@ -68,32 +538,18 @@ static Text layout_option(Parser *p, Text slot) {
     *p = q;
     return fmt(p, "{%s}", fields);
   }
-  if (!strcmp(slot, "modifier") && path &&
-      !strcmp(path, "androidx.compose.ui.Modifier") && take(&q, "(") && take(&q, ")")) {
-    if (layout_symbol(&q, member, "fillMaxWidth")) {
-      value = "'width:100%'";
-    }
-    if (layout_symbol(&q, member, "fillMaxHeight")) {
-      value = "'height:100%'";
-    }
-    if (layout_symbol(&q, member, "fillMaxSize")) {
-      value = "'width:100%;height:100%'";
-    }
-  } else if (strstr(slot, "Arrangement") && layout_symbol(&q, owner, "Arrangement")) {
-    if (!strcmp(member, "spacedBy") && take(&q, "(") && digit(*q.token)) {
-      Numeric kind;
-      Text amount = primary(&q, &kind);
-      if (!take(&q, ".")) {
+  if (strstr(slot, "Arrangement") && layout_symbol(&q, owner, "Arrangement")) {
+    if (!strcmp(member, "spacedBy") && take(&q, "(")) {
+      Parser arg = q;
+      if (take(&arg, "space") && take(&arg, "=")) {
+        q = arg;
+      }
+      Text amount = expr(&q, 0);
+      take(&q, ",");
+      if (!take(&q, ")")) {
         return NULL;
       }
-      Text unit = lookup(q.type_imports, q.token);
-      if (!unit || strcmp(unit, "androidx.compose.ui.unit.dp")) {
-        return NULL;
-      }
-      next(&q);
-      if (take(&q, ")")) {
-        value = amount;
-      }
+      value = amount;
     } else {
       if (!strcmp(member, "Start") || !strcmp(member, "Top")) {
         value = "'start'";
@@ -180,12 +636,23 @@ static Text slot_value(Parser *p, int render) {
 static Text slot_args(Parser *p, const char *const *names, unsigned count, int single,
                       unsigned slots, int layout, unsigned required) {
   Text result = "";
-  const char *missing = !strcmp(names[0], "headlineContent")
-                            ? "ListItem requires headlineContent"
-                        : layout ? "button requires onClick"
-                        : !strcmp(names[0], "value")
-                            ? "OutlinedTextField requires value and onValueChange"
-                            : "AlertDialog requires onDismissRequest and confirmButton";
+  const char *missing =
+      !strcmp(names[0], "imageVector")
+          ? "Icon requires imageVector and contentDescription"
+      : !strcmp(names[0], "color") ? "missing required drawing argument"
+      : !strcmp(names[0], "x") || !strcmp(names[0], "width") ? "missing coordinate"
+      : !strcmp(names[0], "checked") ? "Switch requires checked and onCheckedChange"
+      : !strcmp(names[0], "value") && count == 7
+          ? "Slider requires value and onValueChange"
+      : !strcmp(names[0], "selected")
+          ? "selection requires selected, onClick and content"
+      : !strcmp(names[0], "text")            ? "Text requires text"
+      : !strcmp(names[0], "modifier")        ? "layout requires modifier"
+      : !strcmp(names[0], "headlineContent") ? "ListItem requires headlineContent"
+      : layout                               ? "button requires onClick"
+      : !strcmp(names[0], "value")
+          ? "OutlinedTextField requires value and onValueChange"
+          : "AlertDialog requires onDismissRequest and confirmButton";
   if (!take(p, "(")) {
     if (required) {
       source_error(p->src, p->start, "%s", missing);
@@ -221,11 +688,23 @@ static Text slot_args(Parser *p, const char *const *names, unsigned count, int s
     if (!names[slot][0]) {
       source_error(p->src, p->start, "unsupported composition argument");
     }
-    Text value = (layout || !strcmp(names[slot], "modifier"))
-                     ? layout_option(p, names[slot])
-                     : NULL;
+    Text value =
+        (layout || !strcmp(names[slot], "modifier") || !strcmp(names[slot], "colors"))
+            ? layout_option(p, names[slot], layout)
+            : NULL;
+    if (!strcmp(names[slot], "valueRange")) {
+      Text low = expr(p, 10);
+      need(p, "..");
+      Text high = expr(p, 10);
+      value = fmt(p, "[%s,%s]", low, high);
+    }
     if (!value) {
       value = (slots & (1u << slot)) ? slot_value(p, layout ? layout : 1) : expr(p, 0);
+    }
+    if (!strcmp(names[0], "value") && count == 7 && slot == 1) {
+      value =
+          fmt(p, "(($change:any)=>($raw:any)=>$change(Math.fround(Number($raw))))(%s)",
+              value);
     }
     if (single && strcmp(value, "null")) {
       value = fmt(p, "(($v:any)=>()=>$v)(%s)", value);
@@ -239,7 +718,7 @@ static Text slot_args(Parser *p, const char *const *names, unsigned count, int s
   if ((used & required) != required) {
     source_error(p->src, p->start, "%s", missing);
   }
-  if (layout) {
+  if (layout > 0) {
     int trailing = at(p, "{") && !p->newline;
     if ((used & slots) && trailing) {
       source_error(p->src, p->start, "duplicate layout content");

@@ -8,6 +8,10 @@ fixtures = Path(__file__).resolve().parent
 sdk = fixtures.parents[4]
 with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
     for name, expected in [
+        ("Patterns.kt", 'HH:mm\nMMM d, HH:mm:ss xxx\na1b\nouter inner11\nnested 42\ndone\n'),
+        ("Labels.kt", '3–19\nStrong (6–25)\nlocal… 3° · 19%\n3🌙19\n'),
+        ("Dispatch.kt", "11\ninline\nposted\nchild\n12\ntrue\n"),
+        ("Required.kt", '0\nfalse\nSleep log\nRequired value was null.\nMissing entry\nMissing state\n2\n'),
         ("Selectors.kt", "2\n3\n1200\n42\n3\nnull\nnull\nempty\nno match\n14\n16\n2\nblank\ndata\n4\n0, 1, 2, 0, 1\n2\n-4\nnull\nno min\n1360\n4\n-3\nNaN\n3\n2\n1\n4\n4\n1\n-1\n640\n1360\nnull\n640\n1362\n-1\n0\n-2\n1\n2\n-4\n-2\n13, 11, 23, 21\n11, 21, 13, 23\n13, 23, 11, 21\n13, 21, 11, 23\n1, 2, 3, 4\n★☀♥♫\n1, 4\n"),
         ("Receivers.kt", "42\n42\n7\n51\n7\n51\n2\n10\n13\n0\nmissing\n2024-03-01\nkotlin.String\ntrue\n"),
         ("Bounds.kt", "1\n2\n0\n2\n2\n2\n1.25\n0.25\n5 251 0 65534\n0.125\n4\n-1\n-7\n2147483647\nempty\n"

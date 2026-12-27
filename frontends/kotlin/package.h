@@ -147,6 +147,8 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.compose_used |= p.compose_used;
     shared.box_used |= p.box_used;
     shared.flow_used |= p.flow_used;
+    shared.scroll_used |= p.scroll_used;
+    shared.resume_used |= p.resume_used;
     shared.button_used |= p.button_used;
     shared.field_used |= p.field_used;
     shared.material_used |= p.material_used;
