@@ -25,6 +25,16 @@ static Text android_context_type(Parser *p, Text n) {
   Text app = !strncmp(path, "android.app.", 12)               ? path + 12
              : !imported && has(p->wildcards, "android.app.") ? n
                                                               : NULL;
+  Text pm = !strncmp(path, "android.content.pm.", 19)               ? path + 19
+            : !imported && has(p->wildcards, "android.content.pm.") ? n
+                                                                    : NULL;
+  if (pm && (!strcmp(pm, "ShortcutManager") || !strcmp(pm, "ShortcutInfo") ||
+             !strcmp(pm, "ShortcutInfo.Builder"))) {
+    p->shortcut_used = p->equality_used = p->alarm_used = p->android_context =
+        p->map_used = p->broadcast_used = p->intent_used = 1;
+    return !strcmp(pm, "ShortcutInfo.Builder") ? "$KShortcutBuilder"
+                                               : fmt(p, "$K%s", pm);
+  }
   if (!strcmp(path, "android.graphics.drawable.Icon")) {
     p->notification_used = p->alarm_used = p->android_context = p->map_used =
         p->broadcast_used = p->intent_used = 1;

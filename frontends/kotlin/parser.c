@@ -73,7 +73,7 @@ typedef struct {
   int room_version, room_open, datastore_used, android_context;
   int barcode_used, digest_used, byte_transform;
   int uuid_used, utf8_used, intent_used, broadcast_used, alarm_used, notification_used,
-      power_used, media_used, sensors_used;
+      power_used, media_used, sensors_used, shortcut_used;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
       monitor_annotation;
   int lifecycle_used, flow_collect_used, content_access_used, activity_launcher_used,
@@ -613,6 +613,7 @@ static void annotations(Parser *p) {
 #include "android_player.h"
 #include "android_sensors.h"
 #include "android_notifications.h"
+#include "android_shortcuts.h"
 #include "private_files.h"
 #include "jobs.h"
 #include "java_values.h"
@@ -1332,6 +1333,7 @@ static Text literal(Parser *p, Text t) {
     p->broadcast_used |= q.broadcast_used;
     p->alarm_used |= q.alarm_used;
     p->notification_used |= q.notification_used;
+    p->shortcut_used |= q.shortcut_used;
     p->power_used |= q.power_used;
     p->media_used |= q.media_used;
     p->sensors_used |= q.sensors_used;
@@ -6050,6 +6052,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->power_used) {
     body = fmt(p, "%s%s", android_power_support, body);
   }
+  if (p->shortcut_used) {
+    body = fmt(p, "%s%s", android_shortcut_support, body);
+  }
   if (p->notification_used) {
     body = fmt(p, "%s%s", android_notification_support, body);
   }
@@ -6074,7 +6079,7 @@ static Node *kotlin_tree(Parser *p, Text body) {
         fmt(p, "%s%s", p->gatt_used ? android_gatt_members : "",
             (p->pcm_used || p->gatt_used || p->alarm_used)
                 ? fmt(p,
-                      "getSystemService(type:any):any{%s%s%s%s%s%sthrow "
+                      "getSystemService(type:any):any{%s%s%s%s%s%s%sthrow "
                       "{$exception:'UnsupportedOperationException',message:type."
                       "name};}",
                       p->sensors_used ? "if(type.name==='android.hardware."
@@ -6084,6 +6089,11 @@ static Node *kotlin_tree(Parser *p, Text body) {
                                       "$kPower;if(type.name==='android.os.Vibrator')"
                                       "return $kVibrator;"
                                     : "",
+                      p->shortcut_used ? "if(type.name==='android.content.pm."
+                                         "ShortcutManager')return "
+                                         "$kAlarmRequest({op:'shortcutManager'}).value?"
+                                         "$kShortcuts:null;"
+                                       : "",
                       p->notification_used
                           ? "if(type.name==='android.app.NotificationManager')return "
                             "$kNotifications;"
