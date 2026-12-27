@@ -1291,6 +1291,14 @@ Type *frontend_promise_executor(Frontend *f, Type *value) {
   return fn;
 }
 
+static Type *promise_constructor(Frontend *f, Type *value) {
+  Type *ctor = library_function(f, frontend_promise(f, value), 1,
+                                frontend_promise_executor(f, value), NULL, NULL);
+  ctor->constructor = 1;
+  ctor->implicit_receiver = 0;
+  return ctor;
+}
+
 Type *frontend_resolvers(Frontend *f, Type *value) {
   Type *pair = frontend_primitive(f, ZX_OBJECT);
   property(f, pair, "promise", frontend_promise(f, value), 0);
@@ -3277,7 +3285,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                  "TS1338: infer requires an extends clause in a conditional type");
   }
   case N_TYPE_QUERY: {
-    int array_constructor = 0;
+    int array_constructor = 0, promise_base = 0;
     if (n->a) {
       t = check_property(f, frontend_type(f, scope, n->a), n->text);
       /* Parameter properties may follow a typeof this.member query in source
@@ -3297,6 +3305,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       }
       if (s) {
         Node *binding = s->declaration;
+        promise_base = (n->flags & F_CONSTRUCT) && binding && binding->kind == N_BIND &&
+                       frontend_builtin(binding->b) == FRONTEND_PROMISE;
         array_constructor =
             (s->builtin == -2 && !strcmp(s->name, "Array")) ||
             ((n->flags & F_CONSTRUCT) && binding && binding->kind == N_BIND &&
@@ -3311,9 +3321,11 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         t = frontend_undefined(f);
       }
     }
-    if (t && (n->flags & F_CONSTRUCT) && t->constructor && !array_constructor &&
-        (!t->syntax || t->syntax->kind != N_FUNCTION) &&
-        (t->next || n->items || (t->syntax && t->syntax->type_parameters))) {
+    if (promise_base && n->items && !n->items->next) {
+      t = promise_constructor(f, frontend_type(f, scope, n->items));
+    } else if (t && (n->flags & F_CONSTRUCT) && t->constructor && !array_constructor &&
+               (!t->syntax || t->syntax->kind != N_FUNCTION) &&
+               (t->next || n->items || (t->syntax && t->syntax->type_parameters))) {
       t = specialized_signatures(f, scope, n, t);
     } else if (t && n->items) {
       /* Specialize a type query using the same explicit arguments as a call. */
@@ -6871,9 +6883,11 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     /* A captured superclass needs the construct signature of a builtin,
      * including the boxed instance returned by new String/Number/Boolean. */
     int builtin = n->declaring_class ? frontend_builtin(n) : -1;
-    if (builtin == ZX_BUILTIN_STRING || builtin == ZX_BUILTIN_NUMBER ||
-        builtin == ZX_BUILTIN_BOOLEAN || builtin == ZX_BUILTIN_ARRAY ||
-        builtin == FRONTEND_DATE || builtin == FRONTEND_REGEXP) {
+    if (builtin == FRONTEND_PROMISE) {
+      t = promise_constructor(f, frontend_primitive(f, TYPE_UNKNOWN));
+    } else if (builtin == ZX_BUILTIN_STRING || builtin == ZX_BUILTIN_NUMBER ||
+               builtin == ZX_BUILTIN_BOOLEAN || builtin == ZX_BUILTIN_ARRAY ||
+               builtin == FRONTEND_DATE || builtin == FRONTEND_REGEXP) {
       Node construct = {.kind = N_CALL,
                         .source = n->source,
                         .start = n->start,

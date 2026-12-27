@@ -193,14 +193,14 @@ static void collect_function_member(Check *c, Node *owner, Node *target, Node *v
   c->function_members = member;
 }
 
-/* The variables without a type that the loop N writes, from the writes after BASE. A
- * nested function runs at any time, and tsc wants a type for what it writes. */
+/* Collect direct writes to outer locals. A nested function can run at any time,
+ * so its writes do not represent a particular loop iteration. */
 static void collect_loop_writes(Check *c, Node *n, FlowWrite *base) {
   LoopWrite *before = c->loop_writes;
   for (FlowWrite *w = c->writes; w != base; w = w->next) {
     Node *decl = w->symbol->declaration;
-    if (w->last == SIZE_MAX || decl->kind != N_BIND || decl->annotation ||
-        !check_no_value(decl->b) || decl->start >= n->start) {
+    if (w->last == SIZE_MAX || decl->kind != N_BIND || decl->start >= n->start ||
+        (!decl->annotation && !check_no_value(decl->b))) {
       continue;
     }
     LoopWrite *known = c->loop_writes;

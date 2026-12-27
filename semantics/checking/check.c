@@ -48,6 +48,12 @@ static int exhausted(Check *remaining, Node *subject) {
 }
 
 static int case_overlaps(Type *subject, Type *test) {
+  /* Null and undefined are valid case labels even for a non-nullable
+   * discriminant. The reverse comparison still requires overlap. */
+  if (test->kind == ZX_NULL ||
+      (test->kind == ZX_VOID && test->name && !strcmp(test->name, "undefined"))) {
+    return 1;
+  }
   if (subject->syntax && subject->syntax->kind == N_TYPE_PARAMETER &&
       subject->element) {
     return case_overlaps(subject->element, test);

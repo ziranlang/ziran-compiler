@@ -3352,6 +3352,20 @@ static Node *typed_argument(Node *spread, Type *type) {
   return cast;
 }
 
+/* Only a literal at the call site contributes fixed positions. A variable
+ * initialized with an array can change length before the call. */
+static int fixed_array_argument(Node *value) {
+  if (value->kind != N_ARRAY || value->b) {
+    return 0;
+  }
+  for (Node *item = value->items; item; item = item->next) {
+    if ((item->flags & F_SPREAD) || !item->type) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 /* Whether a list of any length can stand for the arguments from POSITION on: they
  * are optional or belong to a rest parameter. */
 static int takes_open_spread(int id, const ZxStringMethod *text,
@@ -3422,12 +3436,9 @@ static int call_with_spread(Check *c, Node *n, Type *context, Type **result) {
     Node *tuple =
         type->syntax && type->syntax->kind == N_TYPE_TUPLE ? type->syntax->items : NULL;
     int fixed = tuple != NULL || (type->syntax && type->syntax->kind == N_TYPE_TUPLE);
-    if (!fixed && literal->kind == N_ARRAY && !literal->b) {
+    if (!fixed && fixed_array_argument(literal)) {
       fixed = 1;
-      for (Node *each = literal->items; each; each = each->next) {
-        fixed &= !(each->flags & F_SPREAD) && each->type;
-      }
-      tuple = fixed ? literal->items : NULL;
+      tuple = literal->items;
     }
     for (; tuple; tuple = tuple->next) {
       if (tuple->kind == N_TYPE_TUPLE_ITEM && (tuple->flags & F_REST)) {
@@ -4493,6 +4504,8 @@ static Type *call(Check *c, Node *n, Type *context) {
           width--;
           open_spread = a;
         }
+      } else if (fixed_array_argument(a->a)) {
+        width = argument_count(a->a->items);
       } else {
         width = 0;
         open_spread = a;
@@ -4587,8 +4600,9 @@ static Type *call(Check *c, Node *n, Type *context) {
         invalid_arguments = 1;
       }
       int tuple = spread->syntax && spread->syntax->kind == N_TYPE_TUPLE;
-      Node *element = tuple ? spread->syntax->items : NULL;
-      if (tuple && !element) {
+      int literal = !tuple && fixed_array_argument(a->a);
+      Node *element = tuple ? spread->syntax->items : literal ? a->a->items : NULL;
+      if ((tuple || literal) && !element) {
         continue;
       }
       do {
@@ -5202,6 +5216,60 @@ static void check_truthiness(Node *n, size_t at) {
       n->kind == N_FUNCTION || n->kind == N_STRING ||
       (n->kind == N_NUMBER && n->number != 0 && n->number != 1)) {
     source_diagnostic(n->source, at, "TS2872: this expression is always truthy");
+  }
+}
+
+/* Coalescing checks depend on the expression form, even when control flow
+ * knows a variable currently contains a literal. */
+enum { MAYBE_NULLISH, ALWAYS_NULLISH, NEVER_NULLISH };
+
+static int syntactic_nullishness(Node *value) {
+  while (value->kind == N_CAST || value->kind == N_NON_NULL) {
+    value = value->a;
+  }
+  switch (value->kind) {
+  case N_NULL:
+  case N_UNDEFINED:
+    return ALWAYS_NULLISH;
+  case N_CONDITIONAL: {
+    int yes = syntactic_nullishness(value->b);
+    return yes == syntactic_nullishness(value->c) ? yes : MAYBE_NULLISH;
+  }
+  case N_BINARY:
+    if (!strcmp(value->text, "??") || !strcmp(value->text, "=") ||
+        !strcmp(value->text, ",")) {
+      return syntactic_nullishness(value->b);
+    }
+    if (!strncmp(value->text, "&&", 2) || !strncmp(value->text, "||", 2) ||
+        !strncmp(value->text, "??", 2)) {
+      return MAYBE_NULLISH;
+    }
+    return NEVER_NULLISH;
+  case N_BOOL:
+  case N_NUMBER:
+  case N_BIGINT:
+  case N_STRING:
+  case N_ARRAY:
+  case N_OBJECT:
+  case N_REGEXP:
+  case N_FUNCTION:
+  case N_UNARY:
+  case N_POSTFIX:
+    return NEVER_NULLISH;
+  default:
+    return MAYBE_NULLISH;
+  }
+}
+
+static void check_coalescing_operand(Node *left) {
+  int result = syntactic_nullishness(left);
+  if (result == ALWAYS_NULLISH) {
+    source_diagnostic(left->source, left->start,
+                      "TS2871: This expression is always nullish.");
+  } else if (result == NEVER_NULLISH) {
+    source_diagnostic(left->source, left->start,
+                      "TS2869: Right operand of ?? is unreachable because the left "
+                      "operand is never nullish.");
   }
 }
 
@@ -6795,6 +6863,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       break;
     }
     if (!strcmp(op, "&&") || !strcmp(op, "||") || !strcmp(op, "??")) {
+      if (!strcmp(op, "??") && !frontend_javascript_source(n->source) &&
+          n->name_start) {
+        check_coalescing_operand(n->a);
+      }
       Check left = *c, branch = *c;
       Type *returned = frontend_logical_left(c->frontend, a, op);
       Type *continued = !strcmp(op, "&&")

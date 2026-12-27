@@ -1238,6 +1238,13 @@ static void merge_namespace(Scope *scope, Node *list, Node *n) {
       !is_enum_binding(decl)) {
     return;
   }
+  if (decl->flags & F_DEFAULT) {
+    source_diagnostic(
+        decl->source, decl->name_start,
+        "TS2652: Merged declaration '%s' cannot include a default export declaration. "
+        "Consider adding a separate 'export default %s' declaration instead.",
+        previous->name, previous->name);
+  }
   /* Namespace value exports and own class statics occupy the same space.
    * Private locals, type-only exports and instance members do not collide. */
   Node *factory = decl->kind == N_BIND ? parse_class_factory(decl->b) : NULL;

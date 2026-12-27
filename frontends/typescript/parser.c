@@ -3152,7 +3152,9 @@ Node *parse_expression(Parser *p, int minimum) {
       left = nonnull;
       continue;
     }
-    if (!l->token.line_break_before &&
+    /* Assertions share relational precedence. Finish a higher-precedence
+     * operand before applying the assertion to the enclosing expression. */
+    if (minimum <= 10 && !l->token.line_break_before &&
         (token_is(l, "as") || token_is(l, "satisfies"))) {
       Node *cast = source_node(l->source, N_CAST, expression_start);
       cast->flags |= F_ASSERTS;

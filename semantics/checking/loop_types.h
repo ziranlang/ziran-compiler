@@ -48,13 +48,25 @@ typedef struct {
   Type *yielded;
 } LoopState;
 
-/* The variables without a type that the loop N writes and that live longer than it. */
+/* A narrowed union can also change type between turns. Only revisit locals
+ * with a narrower entry fact, as an unnarrowed union already covers every write. */
 static LoopVariable *loop_variables(Check *c, Node *n) {
   LoopVariable *variables = NULL;
   for (LoopWrite *w = c->loop_writes; w; w = w->next) {
-    if (w->loop == n && inferred_local(w->symbol->declaration)) {
+    if (w->loop != n) {
+      continue;
+    }
+    Node *decl = w->symbol->declaration;
+    Type *declared = w->symbol->type;
+    Type *entry = decl->annotation && declared && declared->kind == TYPE_UNION &&
+                          decl->a && decl->a->kind == N_NAME &&
+                          !(decl->flags & (F_AMBIENT | F_CONST)) &&
+                          !(decl->flags & F_VAR)
+                      ? check_known(c, decl->a)
+                      : NULL;
+    if ((entry && entry != declared) || inferred_local(decl)) {
       LoopVariable *v = source_alloc(&c->frontend->arena, sizeof *v);
-      *v = (LoopVariable){.name = w->symbol->declaration->a, .next = variables};
+      *v = (LoopVariable){.name = decl->a, .next = variables};
       variables = v;
     }
   }
@@ -187,7 +199,9 @@ static int loop_settled(Check *c, LoopVariable *first, int last) {
     }
   }
   for (LoopVariable *v = first; v && !settled && last; v = v->next) {
-    v->turns = frontend_primitive(c->frontend, TYPE_ANY);
+    v->turns = v->name->symbol->declaration->annotation
+                   ? v->name->symbol->type
+                   : frontend_primitive(c->frontend, TYPE_ANY);
   }
   return settled;
 }
