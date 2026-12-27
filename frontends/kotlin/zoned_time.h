@@ -4,7 +4,26 @@
 static const char kotlin_zoned_time_support[] =
     "class $KSystemZone {"
     "offset(seconds:number):$Calendar{const parts:any=localTime(seconds);"
-    "return $zone(-parts.offset*60);}}\n"
+    "return $zone(-parts.offset*60);}"
+    /* Bracket the wall clock with offsets on either side of a possible
+     * transition. Try the pre-transition offset first (earlier instant in
+     * an overlap). If neither instant maps back, applying the old offset
+     * advances through the gap by its actual size, including skipped days. */
+    "resolve(local:$Calendar):$Zoned{const wall=local.toEpochSecond($zone(0));"
+    "const before=this.offset(wall-86400);"
+    "let instant=local.toInstant(before);"
+    "let actual=this.offset(instant.getEpochSecond());"
+    "if(actual.z!==before.z){const after=this.offset(wall+86400);"
+    "const candidate=local.toInstant(after);"
+    "if(this.offset(candidate.getEpochSecond()).z===after.z){"
+    "instant=candidate;actual=after;}}"
+    "return instant.atZone(actual);}}\n"
+    "function $kAtZone(value:any,zone:any):any{"
+    "if(value instanceof $Calendar&&zone instanceof $KSystemZone)"
+    "return zone.resolve(value);return value.atZone(zone);}\n"
+    "function $kWeekday(value:any):number{"
+    "if(value instanceof $Calendar||value instanceof $Zoned)"
+    "return value.getDayOfWeek().getValue();return value.dayOfWeek.value;}\n"
     "class $KInstant {value:$Calendar;"
     "constructor(ms:number){this.value=$calendar('Instant','ofEpochMilli',ms);}"
     "toEpochMilli():number{return this.value.toEpochMilli();}"
@@ -79,6 +98,29 @@ static Text kotlin_time_primary(Parser *p, Text n, Text owner, Numeric *kind) {
   if (!strcmp(type, "$Calendar") && take(&look, "of")) {
     *p = look;
     return fmt(p, "$calendar('LocalTime','of',%s)", arguments(p));
+  }
+  return NULL;
+}
+
+static Text kotlin_time_member(Parser *p, Text x, Text dot, Text n, Numeric *kind) {
+  if ((!p->calendar && !p->time_star) || strcmp(dot, ".")) {
+    return NULL;
+  }
+  if (!strcmp(n, "dayOfWeek")) {
+    Parser look = *p;
+    if (take(&look, ".") && take(&look, "value") && !at(&look, "(")) {
+      *p = look;
+      p->calendar = p->zoned_time = 1;
+      *kind = INTEGER;
+      return fmt(p, "$kWeekday(%s)", x);
+    }
+  }
+  if (!strcmp(n, "atZone") && at(p, "(")) {
+    p->calendar = p->zoned_time = 1;
+    return fmt(p, "$kAtZone(%s,%s)", x, arguments(p));
+  }
+  if (!strcmp(n, "toEpochMilli") && at(p, "(")) {
+    *kind = WIDE_INTEGER;
   }
   return NULL;
 }
