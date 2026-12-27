@@ -240,6 +240,16 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
   if (drawing) {
     return drawing;
   }
+  if (material_symbol(p, n, "LinearProgressIndicator")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->material_used = 1;
+    const char *names[] = {"progress", "modifier", "color", "trackColor"};
+    Text args = slot_args(p, names, 4, 0, 0, 0, 1);
+    return fmt(p, "$material($scope,'%u:%zu','linear-progress',{%s})", p->file_id, site,
+               args);
+  }
   int slider = material_symbol(p, n, "Slider");
   if (slider || material_symbol(p, n, "Switch")) {
     if (!p->rendering && !p->collecting) {

@@ -137,6 +137,12 @@ static Text modifier_chain(Parser *p, int layout) {
       Text fields = "";
       unsigned used = 0;
       while (!at(&q, "}")) {
+        Text condition = NULL;
+        if (take(&q, "if")) {
+          need(&q, "(");
+          condition = expr(&q, 0);
+          need(&q, ")");
+        }
         if (take(&q, "this")) {
           need(&q, ".");
         }
@@ -159,6 +165,10 @@ static Text modifier_chain(Parser *p, int layout) {
           name = "description";
           bit = 1;
           value = expr(&q, 0);
+        } else if (!strcmp(key, "stateDescription")) {
+          name = "stateDescription";
+          bit = 8;
+          value = expr(&q, 0);
         } else if (!strcmp(key, "selected") &&
                    (layout == 2 || layout == 3 || layout == 4)) {
           name = "semanticSelected";
@@ -178,6 +188,9 @@ static Text modifier_chain(Parser *p, int layout) {
         }
         if (!value || (used & bit)) {
           return NULL;
+        }
+        if (condition) {
+          value = fmt(&q, "((%s)?(%s):undefined)", condition, value);
         }
         used |= bit;
         fields = fmt(&q, "%s,%s:%s", fields, name, value);
@@ -648,7 +661,8 @@ static Text slot_args(Parser *p, const char *const *names, unsigned count, int s
           ? "Icon requires imageVector and contentDescription"
       : !strcmp(names[0], "color") ? "missing required drawing argument"
       : !strcmp(names[0], "x") || !strcmp(names[0], "width") ? "missing coordinate"
-      : !strcmp(names[0], "checked") ? "Switch requires checked and onCheckedChange"
+      : !strcmp(names[0], "progress") ? "LinearProgressIndicator requires progress"
+      : !strcmp(names[0], "checked")  ? "Switch requires checked and onCheckedChange"
       : !strcmp(names[0], "value") && count == 7
           ? "Slider requires value and onValueChange"
       : !strcmp(names[0], "selected")
@@ -723,7 +737,12 @@ static Text slot_args(Parser *p, const char *const *names, unsigned count, int s
       value = fmt(p, "[%s,%s]", low, high);
     }
     if (!value) {
+      Name *saved = p->locals;
+      if (!strcmp(names[slot], "color") || strstr(names[slot], "Color")) {
+        bind_name(p, &p->locals, "$colorArgument");
+      }
       value = (slots & (1u << slot)) ? slot_value(p, layout ? layout : 1) : expr(p, 0);
+      p->locals = saved;
     }
     if (!strcmp(names[0], "value") && count == 7 && slot == 1) {
       value =
