@@ -18263,6 +18263,7 @@ static const char alias_source[] =
     "function $genericAlias(origin, index) {\n"
     "  const args = index != null && index.$tuple ? index : $tuple([index]);\n"
     "  const alias = {$type:$genericAlias, __origin__: origin, __args__: args};\n"
+    "  alias.__mro_entries__ = () => $tuple([origin]);\n"
     "  alias.__repr__ = () => $typeLabel(origin) + '[' + (args.length ? "
     "args.map($typeLabel).join(', ') : '()') + ']';\n"
     "  alias.__str__ = alias.__repr__;\n"

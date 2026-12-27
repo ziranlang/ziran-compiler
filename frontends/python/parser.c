@@ -108,7 +108,7 @@ typedef struct Python {
    * the program reads then tell which imported types it needs. */
   int drops_annotations;
   struct Python *read;
-  int uses_annotations, uses_type_params, lazy_type;
+  int uses_annotations, uses_type_params, lazy_type, prepares_classes;
   size_t capacity;
   char *buffer;
 } Python;
@@ -985,6 +985,10 @@ static const char *const *library_exports(const char *module) {
                                             "GeneratorType",
                                             "ModuleType",
                                             "new_class",
+                                            "resolve_bases",
+                                            "prepare_class",
+                                            "get_original_bases",
+                                            "DynamicClassAttribute",
                                             "CodeType",
                                             "FrameType",
                                             "TracebackType",
@@ -1921,6 +1925,9 @@ static void collect_globals(Python *p, Tree *n) {
   }
   if (is(n, "Attribute") && !strcmp(text(n, "attr"), "__annotations__")) {
     p->uses_annotations = 1;
+  }
+  if (function(n) && !strcmp(text(n, "name"), "__prepare__")) {
+    p->prepares_classes = 1;
   }
   if (is(n, "Attribute") &&
       listed(" __name__ __qualname__ __module__ __get__ __set__ __delete__ ",
@@ -4118,7 +4125,17 @@ static void class_def(Python *p, Tree *n, const char *variable) {
     }
     emit(p, "}");
   }
-  emit(p, ",$ns%zu=Object.create(null);", n->offset);
+  if (p->prepares_classes && (bases || option)) {
+    emit(p, ",$ns%zu=$classNamespace('%s',$bases%zu,", n->offset, name, n->offset);
+    if (option) {
+      emit(p, "$options%zu", n->offset);
+    } else {
+      emit(p, "{}");
+    }
+    emit(p, ");");
+  } else {
+    emit(p, ",$ns%zu=Object.create(null);", n->offset);
+  }
   char members_name[32];
   snprintf(members_name, sizeof members_name, "$ns%zu.", n->offset);
   const char *outer_name = p->outer_name;

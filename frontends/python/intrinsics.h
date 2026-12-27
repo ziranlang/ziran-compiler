@@ -3018,7 +3018,15 @@ static const struct {
      "}\n"},
     {"$objectDeleteAttr",
      "function $objectDeleteAttr(x, key) {\n"
-     "  const member = x.$type && x.$type[key];\n"
+     "  // Inspect the descriptor itself. Reading it on the class could invoke "
+     "__get__.\n"
+     "  const owner = x.$type?.$members && $mroOf(x.$type).find(cls =>\n"
+     "    cls.$members && Object.hasOwn(cls.$members, key));\n"
+     "  const member = owner ? owner.$members[key] : x.$type && x.$type[key];\n"
+     "  if (member?.__delete__ && member.$descriptor !== 'property') {\n"
+     "    member.__delete__(x);\n"
+     "    return null;\n"
+     "  }\n"
      "  if (member && member.$descriptor === 'property') {\n"
      "    if (member.fdel == null) throw $attributeMutationError(x, key, 'deleter');\n"
      "    member.fdel(x);\n"
