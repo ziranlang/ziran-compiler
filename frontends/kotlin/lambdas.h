@@ -29,7 +29,7 @@ static int lambda_parameters(Parser look) {
  * requested components, in declaration order, once per invocation. */
 static Text value_statements(Parser *);
 
-static Text lambda(Parser *p) {
+static Text lambda_mode(Parser *p, int render) {
   need(p, "{");
   Name *saved = p->locals;
   Text params = "", binds = "";
@@ -64,11 +64,22 @@ static Text lambda(Parser *p) {
     need(p, "->");
   }
   int rendering = p->rendering;
-  p->rendering = 0;
+  p->rendering = render;
   Text body = value_statements(p);
   p->rendering = rendering;
   p->locals = saved;
+  if (render) {
+    return fmt(
+        p,
+        "($scope:any%s%s)=>{const "
+        "$previous=$current;$current=$scope;try{%s%s}finally{$current=$previous;}}",
+        *params ? "," : "", params, binds, body);
+  }
   return fmt(p, "(%s)=>{%s%s}", params, binds, body);
+}
+
+static Text lambda(Parser *p) {
+  return lambda_mode(p, 0);
 }
 
 static Text collection_lambda(Parser *p, Text x, Text method) {

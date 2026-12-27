@@ -31,7 +31,8 @@ typedef struct Name {
   Text name;
   struct Name *next;
   Numeric numeric;
-  Text declared_type, access;
+  Text declared_type, access, slots;
+  int content;
 } Name;
 
 typedef struct Binding {
@@ -93,7 +94,7 @@ static Text fmt(Parser *p, Text format, ...) {
 
 static void bind_name(Parser *p, Name **list, Text name) {
   Name *n = source_alloc(p->src->arena, sizeof *n);
-  *n = (Name){name, *list, NON_NUMERIC, NULL, NULL};
+  *n = (Name){.name = name, .next = *list, .numeric = NON_NUMERIC};
   *list = n;
 }
 
@@ -908,8 +909,12 @@ static Text primary(Parser *p, Numeric *kind) {
     }
   }
   n = reference(p, n);
-  if (!binding && has(p->composables, n) && (at(p, "(") || at(p, "{"))) {
-    return compose_call(p, n, position);
+  if (at(p, "(") || at(p, "{")) {
+    Name *callee =
+        binding ? (binding->content ? binding : NULL) : find_name(p->composables, n);
+    if (callee) {
+      return compose_call(p, n, position, callee);
+    }
   }
   if (!strcmp(n, "IllegalStateException") || !strcmp(n, "IllegalArgumentException") ||
       !strcmp(n, "Exception")) {
@@ -1531,6 +1536,7 @@ static Text function(Parser *p, FunctionKind method) {
   Name *saved = p->locals;
   Text outer_reified = p->reified;
   p->reified = NULL;
+  Text slots = "";
   Text generic = parameters(p);
   Text n = method == ANONYMOUS_FUNCTION ? "" : name(p), args = "";
   if (render) {
@@ -1566,22 +1572,42 @@ static Text function(Parser *p, FunctionKind method) {
       t = "any";
     } else {
       need(p, ":");
+      annotations(p);
+      if (p->compose_annotation) {
+        if (!render || rest || !at(p, "(")) {
+          source_error(p->src, p->start, "unsupported composable function parameter");
+        }
+        p->compose_annotation = 0;
+        p->locals->content = 1;
+      }
       if (!rest) {
         p->locals->numeric = numeric_type(p->token);
         p->locals->declared_type = p->token;
       }
       t = type(p);
+      if (p->locals->content) {
+        if (*t != '(' || !strstr(t, ")=>")) {
+          source_error(p->src, p->start, "expected composable function type");
+        }
+        t = fmt(p, "($scope:any%s%s", t[1] == ')' ? "" : ",", t + 1);
+      }
     }
     if (rest) {
       arg = fmt(p, "...%s", arg);
       t = fmt(p, "%s[]", t);
     }
     Text def = take(p, "=") ? fmt(p, "=%s", expr(p, 0)) : "";
+    if (render) {
+      slots = fmt(p, "%s%s", slots, p->locals->content ? "c" : *def ? "d" : "v");
+    }
     args = fmt(p, "%s%s%s:%s%s", args, *args ? "," : "", arg, t, def);
     if (!take(p, ",")) {
       need(p, ")");
       break;
     }
+  }
+  if (render) {
+    p->composables->slots = slots;
   }
   int annotated = take(p, ":");
   Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;

@@ -1,6 +1,8 @@
 /* A composable receives a retained child scope. Evaluate the arguments once,
  * before checking whether the child needs to run, including captured callbacks. */
-static Text compose_call(Parser *p, Text n, size_t site) {
+static Text compose_call(Parser *p, Text n, size_t site, Name *callee) {
+  Text slots = callee->slots ? callee->slots : "";
+  size_t arity = strlen(slots);
   if (!p->rendering) {
     source_error(p->src, site, "composable call outside composition: %s", n);
   }
@@ -8,7 +10,8 @@ static Text compose_call(Parser *p, Text n, size_t site) {
   unsigned count = 0;
   if (take(p, "(")) {
     while (!take(p, ")")) {
-      Text arg = expr(p, 0);
+      Text arg = count < arity && slots[count] == 'c' && at(p, "{") ? lambda_mode(p, 1)
+                                                                    : expr(p, 0);
       args = fmt(p, "%s%s%s", args, count ? "," : "", arg);
       use = fmt(p, "%s,$a[%u]", use, count++);
       if (!take(p, ",")) {
@@ -18,9 +21,18 @@ static Text compose_call(Parser *p, Text n, size_t site) {
     }
   }
   if (!p->newline && at(p, "{")) {
-    Text fn = lambda(p);
+    /* A trailing lambda binds the last parameter after any omitted defaults. */
+    while (count + 1 < arity && slots[count] == 'd') {
+      args = fmt(p, "%s%sundefined", args, count ? "," : "");
+      use = fmt(p, "%s,$a[%u]", use, count++);
+    }
+    Text fn = lambda_mode(p, count < arity && slots[count] == 'c');
     args = fmt(p, "%s%s%s", args, count ? "," : "", fn);
     use = fmt(p, "%s,$a[%u]", use, count);
+  }
+  /* A replacement closure invalidates the group even with identical arguments. */
+  if (callee->content) {
+    args = fmt(p, "%s%s%s", args, *args ? "," : "", n);
   }
   return fmt(
       p,
