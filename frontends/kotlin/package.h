@@ -145,6 +145,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     if (p.local_delegates) {
       body = fmt(&p, "%s%s", delegate_classes(&p), body);
     }
+    shared.has_main |= p.has_main;
     shared.compose_used |= p.compose_used;
     shared.box_used |= p.box_used;
     shared.flow_used |= p.flow_used;
@@ -227,6 +228,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.group_by |= p.group_by;
     shared.map_used |= p.map_used;
   }
+  shared.activity_entry = 1;
   shared.src = entry;
   shared.compiler_root = f->compiler_root;
   Node *root = kotlin_tree(&shared, "");

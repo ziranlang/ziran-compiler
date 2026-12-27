@@ -23,6 +23,11 @@ static Text android_activity_support(Parser *p) {
       "KBundle|null=null;$dead=false;\n"
       "get applicationContext():$KContext{return $kReceiverApp;}get "
       "application():$KApplication{return $kReceiverApp;}\n"
+      "$backHandlers:any[]=[];"
+      "$key(event:any):boolean{if(this.$dead||event.key!=='Escape')return false;"
+      "for(let i=this.$backHandlers.length-1;i>=0;i--){const "
+      "item=this.$backHandlers[i];"
+      "if(item.enabled){item.run();return true;}}return false;}\n"
       "setIntent(value:$KIntent){this.intent=value;}\n"
       "finish(){if(!this.$dead&&!this.isFinishing){this.$finish();this.isFinishing="
       "true;}}\n"
@@ -59,7 +64,9 @@ static Text android_activity_support(Parser *p) {
       "activity.$root=null;}\n"
       "try{activity.onCreate(saved===null?null:new "
       "$KBundle(saved));}catch(error){dispose();throw error;}\n"
-      "return {view:()=>{live();return activity.$root?$view(activity.$root)():null;},"
+      "return "
+      "{onDocumentKeyDown:(event:any)=>activity.$key(event),view:()=>{live();return "
+      "activity.$root?$view(activity.$root)():null;},"
       "newIntent:(input:any)=>{live();activity.onNewIntent($activityInput(input));},"
       "save:()=>{live();return activity.$root?$saveRoot(activity.$root):[];},"
       "destroy:()=>{if(!activity.$dead){try{activity.onDestroy();}finally{dispose();}}}"
@@ -68,3 +75,23 @@ static Text android_activity_support(Parser *p) {
                              : "AndroidApplicationService('android.app.Application');",
       cases);
 }
+
+/* A source set launched directly needs a ZX window. Imported Kotlin modules
+ * leave window ownership to their caller. Resolve the activity lazily so a
+ * background service can initialize the package without an attached window. */
+static const char android_activity_window[] =
+    "import {signal as $signal} from 'ziran';\n"
+    "const $activityTick=$signal(0);let $activityFrame=0;let $screen:any=null;\n"
+    "function $activityContent(){const revision=$activityTick.value;"
+    "if(!$screen){const owner=$getLifeOwner();"
+    "if(owner.lifecycle.currentState===$KLife.DESTROYED)return null;"
+    "const "
+    "screen=AndroidCurrentActivityService(()=>{$activityTick.value=++$activityFrame;});"
+    "$screen=screen;const "
+    "forget=owner.lifecycle.currentStateFlow.collect((state:any)=>{"
+    "if(state===$KLife.DESTROYED){forget();$screen=null;screen.destroy();}});}"
+    "return $screen.view();}\n"
+    "export default ()=>(<window title=\"\" w={360} h={800}><div "
+    "style=\"width:100%;height:100%\" "
+    "onDocumentKeyDown={(event:any)=>$screen!==null&&$screen.onDocumentKeyDown(event)}>"
+    "{$activityContent}</div></window>);\n";

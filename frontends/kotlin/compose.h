@@ -428,6 +428,18 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     return fmt(p, "$button($scope,'%u:%zu','%s',{%s})", p->file_id, site, variant,
                args);
   }
+  if (drawing_symbol(p, n, "androidx.activity.compose.", "BackHandler")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "BackHandler outside composition");
+    }
+    p->compose_used = 1;
+    const char *names[] = {"enabled", "onBack"};
+    Text args = slot_args(p, names, 2, 0, 0, 0, 0);
+    if (at(p, "{") && !p->newline) {
+      args = fmt(p, "%sonBack:%s", args, named_lambda(p, 0, n));
+    }
+    return fmt(p, "$backHandler($scope,'%u:%zu',{%s})", p->file_id, site, args);
+  }
   if (p->activity_receiver &&
       (imported
            ? !strcmp(imported, "androidx.activity.compose.setContent")
@@ -853,8 +865,11 @@ static const char lifecycle_support[] =
     "  change(provider(change));\n"
     "  const lifecycle={currentStateFlow:state,get currentState(){return "
     "state.value;}};\n"
-    "  $lifeOwner={lifecycle};\n"
-    "  return $lifeOwner;\n"
+    /* A render between windows can subscribe while the provider is still
+     * destroyed. That owner is terminal even when a new window arrives. */
+    "  const owner={lifecycle};\n"
+    "  if(state.value!==$KLife.DESTROYED)$lifeOwner=owner;\n"
+    "  return owner;\n"
     "}\n"
     "function $whileActive(owner:any,minimum:$KLifeState,start:any){\n"
     "  if(minimum===$KLife.INITIALIZED||minimum===$KLife.DESTROYED)throw "
@@ -1051,6 +1066,19 @@ static const char compose_support[] =
     "$remember,rememberSaveableState as "
     "$saveCell,mutableState as $state,"
     "readState as $read,writeState as $write} from 'ziran/ui/composition';\n"
+    /* Keep registration order stable across callback changes. Only publish
+     * handlers when their whole composition has rendered successfully. */
+    "function "
+    "$backHandler(scope:any,site:string,options:{enabled?:boolean,onBack:()=>void}){"
+    "const owner:any=$compositionContext(scope);"
+    "const entry:any=$remember(scope,site,[],()=>({enabled:false}));"
+    "$composeEffect(scope,site+':owner',[owner],()=>{const stack=owner.$backHandlers;"
+    "if(!stack)throw new Error('BackHandler requires a ComponentActivity');"
+    "stack.push(entry);return ()=>{const "
+    "i=stack.indexOf(entry);if(i>=0)stack.splice(i,1);};});"
+    "$composeEffect(scope,site+':callback',[options.enabled,options.onBack],()=>{"
+    "entry.enabled=options.enabled!==false;entry.run=options.onBack;return "
+    "()=>{entry.enabled=false;};});}\n"
     "let $current:any=null;"
     /* Capture leaf cells, including those reached through cached derived values.
      * Validate without subscribing so switching branches drops obsolete readers. */

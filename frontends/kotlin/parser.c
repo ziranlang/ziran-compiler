@@ -58,7 +58,7 @@ typedef struct {
   Text enum_owner;
   unsigned init_depth;
   Text class_label, extension_label;
-  int volatile_member, activity_star, activity_receiver;
+  int volatile_member, activity_star, activity_receiver, activity_entry, has_main;
   int ranges, sum, receiver, division, group_by, map_used;
   int coerce, substring, narrow, list_init;
   int number_format, decimal, char_predicate, count_matching, pair, uri, android_uri,
@@ -5669,6 +5669,7 @@ static Text function(Parser *p, FunctionKind method) {
     n = "readBlock";
   }
   int main = method == TOP_FUNCTION && !strcmp(n, "main");
+  p->has_main |= main;
   return fmt(p, "%s%s(%s)%s%s",
              method == METHOD                ? ""
              : (main || (render && !hidden)) ? "export function "
@@ -5836,6 +5837,10 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->button_used) {
     body =
         fmt(p, "import {emitButton as $button} from 'ziran/ui/composition';\n%s", body);
+  }
+  if (p->android_activities && p->activity_entry && !p->has_main) {
+    p->lifecycle_used = p->state_flow_used = 1;
+    body = fmt(p, "%s%s", android_activity_window, body);
   }
   if (p->flow_collect_used) {
     body = fmt(p, "%s%s", flow_collect_support, body);
@@ -6245,6 +6250,7 @@ Node *kotlin_parse(Frontend *frontend, Source *source) {
                      .properties = state.properties};
     body = kotlin_body(&state);
   }
+  state.activity_entry = frontend->modules && !frontend->modules->next;
   state.compiler_root = frontend->compiler_root;
   return kotlin_tree(&state, body);
 }
