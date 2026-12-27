@@ -15,6 +15,8 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
         ("ClassLiterals.kt", "android.content.pm.ShortcutManager\ntrue\nandroid.view.View$MeasureSpec\n"
                              "sample.sleep.Alarm\ntrue\ntrue\njava.lang.String\ntrue\njava.lang.Object\n"
                              "int\nboolean\nchar\nkotlin.Unit\n"),
+        ("Decimal.kt", "3 8 3\n" + "null\n" * 10 + "0\n27\n2147483647\n-2147483648\nnull\nnull\n"
+                       "true\nfalse\ntrue\nfalse\ntrue\n"),
         ("Delegation.kt", "24\nvalue\nfalse\n"),
         ("Division.kt", "2h 5m\n0h 59m\n2\n-3 -3 3 0\n8\n-3\n3\n-2147483648\n2500000000\n"
                         "3.5 -3.5 3.5 3.5\nzero\n"),

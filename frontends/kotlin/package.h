@@ -136,6 +136,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.result |= p.result;
     shared.pair |= p.pair;
     shared.count_matching |= p.count_matching;
+    shared.decimal |= p.decimal;
     shared.char_predicate |= p.char_predicate;
     shared.list_init |= p.list_init;
     shared.coerce |= p.coerce;

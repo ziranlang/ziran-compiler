@@ -48,7 +48,7 @@ typedef struct {
   Name *fields, *locals;
   int ranges, sum, receiver, division;
   int coerce, substring, narrow, list_init;
-  int char_predicate, count_matching, pair, uri, result;
+  int decimal, char_predicate, count_matching, pair, uri, result;
   Text uri_import, random_import;
   int random_used, local_delegates;
   Name *properties;
@@ -85,6 +85,7 @@ static Text fmt(Parser *p, Text format, ...) {
 }
 
 #include "characters.h"
+#include "decimal.h"
 #include "floats.h"
 #include "random.h"
 
@@ -440,7 +441,7 @@ static Text type(Parser *p) {
         type(p);
       }
       if (!strcmp(n, "Array") || !strcmp(n, "List") || !strcmp(n, "MutableList") ||
-          !strcmp(n, "Collection") || !strcmp(n, "Set")) {
+          !strcmp(n, "Sequence") || !strcmp(n, "Collection") || !strcmp(n, "Set")) {
         t = fmt(p, "%s[]", item);
       } else {
         t = fmt(p, "%s<%s>", n, item);
@@ -529,6 +530,7 @@ static Text arguments(Parser *p) {
 }
 
 #include "lambdas.h"
+#include "call_arguments.h"
 #include "properties.h"
 
 static Text reference(Parser *p, Text n) {
@@ -612,6 +614,7 @@ static Text literal(Parser *p, Text t) {
     p->substring = q.substring;
     p->narrow = q.narrow;
     p->list_init = q.list_init;
+    p->decimal = q.decimal;
     p->char_predicate = q.char_predicate;
     p->count_matching = q.count_matching;
     p->pair = q.pair;
@@ -842,6 +845,14 @@ static Text primary(Parser *p, Numeric *kind) {
   if (binding) {
     *kind = binding->numeric;
   }
+  if (!binding && !strcmp(n, "kotlin")) {
+    Parser look = *p;
+    if (take(&look, ".") && take(&look, "math") && take(&look, ".") &&
+        take(&look, "sqrt")) {
+      *p = look;
+      return "Math.sqrt";
+    }
+  }
   if (!binding && p->random_import && !strcmp(n, p->random_import)) {
     p->random_used = 1;
     if (at(p, "(")) {
@@ -890,10 +901,11 @@ static Text primary(Parser *p, Numeric *kind) {
   /* Kotlin read-only sets share collection operations with lists. Materialize
    * the unique elements once, in first-encounter order. */
   int set = !strcmp(n, "setOf") || !strcmp(n, "emptySet");
-  if (set || !strcmp(n, "listOf") || !strcmp(n, "mutableListOf") ||
-      !strcmp(n, "emptyList") || !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") ||
-      !strcmp(n, "intArrayOf") || !strcmp(n, "byteArrayOf") ||
-      !strcmp(n, "doubleArrayOf") || !strcmp(n, "booleanArrayOf")) {
+  if (set || !strcmp(n, "sequenceOf") || !strcmp(n, "listOf") ||
+      !strcmp(n, "mutableListOf") || !strcmp(n, "emptyList") ||
+      !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") || !strcmp(n, "intArrayOf") ||
+      !strcmp(n, "byteArrayOf") || !strcmp(n, "doubleArrayOf") ||
+      !strcmp(n, "booleanArrayOf")) {
     if (take(p, "<")) {
       type(p);
       need(p, ">");
@@ -932,7 +944,7 @@ static Text primary(Parser *p, Numeric *kind) {
     }
   }
   if (isupper((unsigned char)*n) && at(p, "(")) {
-    return fmt(p, "new %s(%s)", n, arguments(p));
+    return fmt(p, "new %s(%s)", n, call_arguments(p));
   }
   return n;
 }
@@ -989,7 +1001,8 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                "$s.toLowerCase().includes($q.toLowerCase()):$s.includes($q))(%s,%s,%s)",
                x, needle, ignore);
   }
-  if (!strcmp(n, "add")) {
+  if (!strcmp(n, "add") && !(local && local->declared_type &&
+                             lookup(p->source_types, local->declared_type))) {
     n = "push";
   }
   if (!strcmp(n, "any")) {
@@ -1023,7 +1036,16 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!at(p, "(")) {
     return fmt(p, "%s%s%s", x, dot, n);
   }
-  Text a = arguments(p);
+  Text a = call_arguments(p);
+  if (!strcmp(n, "getOrNull") && *a) {
+    return fmt(p, "(($xs:any,$i:number)=>$i>=0&&$i<$xs.length?$xs[$i]:null)(%s,%s)", x,
+               a);
+  }
+  if ((!strcmp(n, "toIntOrNull") || !strcmp(n, "toLongOrNull")) && !*a) {
+    p->decimal = 1;
+    *kind = !strcmp(n, "toIntOrNull") ? INTEGER : WIDE_INTEGER;
+    return fmt(p, "$decimal(%s,%s)", x, *kind == INTEGER ? "false" : "true");
+  }
   if (!strcmp(n, "toSet") && !*a) {
     return fmt(p, "[...new Set(%s)]", x);
   }
@@ -1127,7 +1149,7 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
         need(p, ">");
         if (has(p->reified_functions, x)) {
           Text test = type_predicate(p, t, "v");
-          Text args = arguments(p);
+          Text args = call_arguments(p);
           x = fmt(p, "%s<%s>((v:any)=>%s%s%s)", x, t, test, *args ? "," : "", args);
         } else {
           x = fmt(p, "%s<%s>", x, t);
@@ -1167,10 +1189,10 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     if (at(p, "(")) {
       Name *function = find_name(p->results, x);
       kind = function ? function->numeric : NON_NUMERIC;
-      if (!strcmp(x, "Math.sin") || !strcmp(x, "Math.cos")) {
+      if (!strcmp(x, "Math.sqrt") || !strcmp(x, "Math.sin") || !strcmp(x, "Math.cos")) {
         kind = FLOATING;
       }
-      x = fmt(p, "%s(%s)", x, arguments(p));
+      x = fmt(p, "%s(%s)", x, call_arguments(p));
       continue;
     }
     if (take(p, "[")) {
@@ -1346,6 +1368,7 @@ static Text stmt(Parser *p) {
     }
     Text n = name(p);
     int annotated = take(p, ":");
+    Text declared_type = annotated ? p->token : NULL;
     Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
     Text t = annotated ? fmt(p, ":%s", type(p)) : "";
     if (take(p, "by")) {
@@ -1374,6 +1397,8 @@ static Text stmt(Parser *p) {
       return fmt(p, "function %s()%s{return %s;}", n, t, expr(p, 0));
     }
     need(p, "=");
+    /* Preserve source class methods that share names with collection APIs. */
+    Text constructor = p->token;
     Numeric inferred;
     Text v = typed_expr(p, 0, &inferred);
     Text guard = "";
@@ -1388,6 +1413,10 @@ static Text stmt(Parser *p) {
     }
     bind_name(p, &p->locals, n);
     p->locals->numeric = annotated ? declared : inferred;
+    if (!annotated && !strncmp(v, "new ", 4) && lookup(p->source_types, constructor)) {
+      declared_type = constructor;
+    }
+    p->locals->declared_type = declared_type;
     return fmt(p, "%s%s %s%s=%s;", guard, immutable ? "const" : "let", n, t, v);
   }
   if (take(p, "for")) {
@@ -1652,6 +1681,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->local_delegates) {
     body = fmt(p, "%s%s", delegate_classes(p), body);
+  }
+  if (p->decimal) {
+    body = fmt(p, "%s%s", decimal_parser(p), body);
   }
   if (p->char_predicate) {
     body = fmt(p, "%s%s", character_predicate(p), body);
