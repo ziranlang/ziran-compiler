@@ -167,6 +167,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.exception_types |= p.exception_types;
     shared.result |= p.result;
     shared.use_used |= p.use_used;
+    shared.serializable_used |= p.serializable_used;
     shared.sequence_used |= p.sequence_used;
     shared.effect_used |= p.effect_used;
     shared.builder_used |= p.builder_used;

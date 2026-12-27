@@ -48,7 +48,7 @@ typedef struct {
   Text token, lambda_label;
   Name *return_targets;
   Text function_exit;
-  int in_use, use_used;
+  int in_use, use_used, serializable_used;
   int sequence_used, in_sequence, builder_used, effect_used;
   unsigned depth, method_arity;
   Name *fields, *locals, *enum_entries, *wildcards;
@@ -664,6 +664,11 @@ static Text type(Parser *p) {
     p->coroutine_used = 1;
   }
   if (!lookup(p->source_types, n)) {
+    if (!strcmp(n, "java.io.Serializable") ||
+        (imported_type && !strcmp(imported_type, "java.io.Serializable"))) {
+      p->serializable_used = 1;
+      t = "$KSerializable";
+    }
     if (imported_type && !strcmp(imported_type, "java.io.IOException")) {
       p->exception_types |= 4;
       t = "IOException";
@@ -981,6 +986,7 @@ static Text literal(Parser *p, Text t) {
     p->uri = q.uri;
     p->android_uri = q.android_uri;
     p->exception_types |= q.exception_types;
+    p->serializable_used |= q.serializable_used;
     p->random_used = q.random_used;
     p->result = q.result;
     p->references = q.references;
@@ -1008,6 +1014,10 @@ static Text type_predicate(Parser *p, Text t, Text x) {
     test = fmt(p, "$check(%s)", x);
   } else if (len >= 2 && !strcmp(t + len - 2, "[]")) {
     test = fmt(p, "(Array.isArray(%s) && %s.$kotlinSet!==true)", x, x);
+  } else if (!strcmp(t, "$KSerializable")) {
+    test = fmt(p, "(%s!==null&&(typeof %s==='number'||typeof %s==='string'||"
+                  "typeof %s==='boolean'||Array.isArray(%s)||%s.$serializable===true))",
+               x, x, x, x, x, x);
   } else if (!strcmp(t, "any")) {
     test = fmt(p, "(%s!==null)", x);
   } else if (!strcmp(t, "number") || !strcmp(t, "boolean") || !strcmp(t, "string")) {
@@ -1255,7 +1265,30 @@ static Text object_fields(Parser *p) {
 
 #include "class_literals.h"
 
+/* A terminal error call must remain a throw in statement position so that
+ * the normalized control flow cannot fall through a non-Unit function. */
+static Text kotlin_error(Parser *p) {
+  if (!at(p, "error") || has(p->locals, "error") || has(p->fields, "error") ||
+      has(p->results, "error") || lookup(p->type_imports, "error")) {
+    return NULL;
+  }
+  Parser look = *p;
+  next(&look);
+  if (!take(&look, "(")) {
+    return NULL;
+  }
+  *p = look;
+  Text message = expr(p, 0);
+  take(p, ",");
+  need(p, ")");
+  return fmt(p, "{$exception:'IllegalStateException',message:String(%s)}", message);
+}
+
 static Text primary(Parser *p, Numeric *kind) {
+  Text failure = kotlin_error(p);
+  if (failure) {
+    return fmt(p, "(()=>{throw %s;})()", failure);
+  }
   if (take(p, "throw")) {
     return fmt(p, "(()=>{throw %s;})()", expr(p, 0));
   }
@@ -2649,6 +2682,10 @@ static Text return_label(Parser *p) {
 }
 
 static Text stmt(Parser *p) {
+  Text failure = kotlin_error(p);
+  if (failure) {
+    return fmt(p, "throw %s;", failure);
+  }
   if (at(p, "@")) {
     annotations(p);
     if (p->compose_annotation) {
@@ -3430,6 +3467,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->coroutine_used) {
     body = fmt(p, "%s%s", coroutine_support, body);
+  }
+  if (p->serializable_used) {
+    body = fmt(p, "interface $KSerializable{readonly $serializable:boolean;}\n%s", body);
   }
   if (p->use_used && !lookup(p->interfaces, "AutoCloseable")) {
     body = fmt(p, "interface AutoCloseable{close():void;}\n%s", body);

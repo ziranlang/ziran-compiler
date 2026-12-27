@@ -346,6 +346,9 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           super = fmt(p, "super(%s);", arguments(p));
         }
       } else {
+        if (!strcmp(parent, "$KSerializable")) {
+          fields = fmt(p, "%sreadonly $serializable:boolean=true;", fields);
+        }
         interfaces =
             fmt(p, "%s%s%s", interfaces, *interfaces ? "," : " implements ", parent);
         if (take(p, "by")) {
