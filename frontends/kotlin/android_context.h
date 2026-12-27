@@ -186,9 +186,17 @@ static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text rece
                                  "startForegroundService",
                                  "stopService",
                                  NULL};
-  static Text const prefs[] = {"getFloat",  "getInt",     "getLong",
-                               "getString", "getBoolean", "getStringSet",
-                               "all",       "edit",       NULL};
+  static Text const prefs[] = {"getFloat",
+                               "getInt",
+                               "getLong",
+                               "getString",
+                               "getBoolean",
+                               "getStringSet",
+                               "all",
+                               "edit",
+                               "registerOnSharedPreferenceChangeListener",
+                               "unregisterOnSharedPreferenceChangeListener",
+                               NULL};
   Text type = android_context_type(p, owner);
   if (!type) {
     return;
@@ -396,8 +404,19 @@ static const char android_context_support[] =
     "if(type==='long'&&!Number.isSafeInteger(value))throw new Error('Inexact "
     "preference long');"
     "return {type,value:String(value)};}\n"
-    "class $KEditor{file:string;clearFirst=false;changes:any={};"
-    "constructor(file:string){this.file=file;}"
+    /* Compare the provider's typed values without losing long precision. Android
+     * serializes a StringSet in arbitrary order. */
+    "function $kSamePreference(a:any,b:any):boolean{\n"
+    "  if(a===b)return true;if(a==null||b==null)return false;\n"
+    "  if(Array.isArray(a)){\n"
+    "    if(!Array.isArray(b)||a.length!==b.length)return false;\n"
+    "    for(const item of a)if(!b.includes(item))return false;return true;\n"
+    "  }\n"
+    "  return typeof a==='object'&&typeof b==='object'&&!Array.isArray(b)&&"
+    "a.type===b.type&&a.value===b.value;\n"
+    "}\n"
+    "class $KEditor{prefs:$KPreferences;clearFirst=false;changes:any={};"
+    "constructor(prefs:$KPreferences){this.prefs=prefs;}"
     "clear(){this.clearFirst=true;return this;}"
     "remove(key:string){this.changes[key]=null;return this;}"
     "putBoolean(key:string,value:boolean){this.changes[key]=value;return this;}"
@@ -410,9 +429,15 @@ static const char android_context_support[] =
     "this;}"
     "putFloat(key:string,value:number){this.changes[key]=$kNumber('float',Math.fround("
     "value));return this;}"
-    "save(op:string):any{const result=$kRequest({file:this.file,mode:0,op,"
-    "clear:this.clearFirst,values:this.changes});this.clearFirst=false;this.changes={};"
-    "return result;}"
+    "save(op:string):any{\n"
+    "  const prefs=this.prefs;\n"
+    "  const before=prefs.listeners.length?prefs.raw():null;\n"
+    "  const result=$kRequest({file:prefs.file,mode:0,op,"
+    "clear:this.clearFirst,values:this.changes});\n"
+    "  this.clearFirst=false;this.changes={};\n"
+    "  if(before!==null)prefs.notifyChanges(before);\n"
+    "  return result;\n"
+    "}\n"
     "apply(){this.save('apply');}commit():boolean{return "
     "this.save('commit').committed===true;}}\n"
     "function $kDecode(raw:any):any{if(Array.isArray(raw))return $kSet(raw);"
@@ -422,7 +447,25 @@ static const char android_context_support[] =
     "if(raw.type==='long'&&Number.isSafeInteger(Number(raw.value)))return "
     "Number(raw.value);"
     "throw new Error('Unsupported or inexact Android preference');}\n"
-    "class $KPreferences{file:string;constructor(file:string){this.file=file;}"
+    "const $kPreferenceFiles=new Map<string,$KPreferences>();\n"
+    "class $KPreferences{file:string;constructor(file:string){this.file=file;}\n"
+    "static OnSharedPreferenceChangeListener(fn:any){return fn;}\n"
+    "listeners:any[]=[];\n"
+    "registerOnSharedPreferenceChangeListener(fn:any){\n"
+    "  if(!this.listeners.includes(fn))this.listeners.push(fn);\n"
+    "}\n"
+    "unregisterOnSharedPreferenceChangeListener(fn:any){\n"
+    "  const i=this.listeners.indexOf(fn);if(i>=0)this.listeners.splice(i,1);\n"
+    "}\n"
+    "notifyChanges(before:any){\n"
+    "  const after=this.raw();const keys=Object.keys(after);\n"
+    "  const listeners=this.listeners.slice();\n"
+    "  for(const key of Object.keys(before))if(after[key]==null)keys.push(key);\n"
+    "  for(const key of keys){\n"
+    "    if($kSamePreference(before[key],after[key]))continue;\n"
+    "    for(const listener of listeners)listener(this,key);\n"
+    "  }\n"
+    "}\n"
     "raw():any{return $kRequest({file:this.file,mode:0,op:'all'}).values;}"
     "get all():$KMap<string,any>{const values=this.raw();const out=new "
     "$KMap<string,any>([],false);"
@@ -441,15 +484,17 @@ static const char android_context_support[] =
     "getLong(k:string,d:number):number{return this.read(k,'long',d);}"
     "getFloat(k:string,d:number):number{return this.read(k,'float',d);}"
     "getBoolean(k:string,d:boolean):boolean{return this.read(k,'boolean',d);}"
-    "edit(){return new $KEditor(this.file);}}\n"
+    "edit(){return new $KEditor(this);}}\n"
     "class $KContext{static readonly MODE_PRIVATE=0;";
 
 static const char android_context_members[] =
     "get applicationContext():$KContext{return this;}"
     "get packageName():string{return $kRequest({op:'packageName'}).packageName;}"
     "getSharedPreferences(file:string,mode:number){if(mode!==0)throw "
-    "{$exception:'SecurityException',message:'Expected MODE_PRIVATE'};return new "
-    "$KPreferences(file);}"
+    "{$exception:'SecurityException',message:'Expected MODE_PRIVATE'};"
+    "if(!$kPreferenceFiles.has(file))$kPreferenceFiles.set(file,new "
+    "$KPreferences(file));"
+    "return $kPreferenceFiles.get(file)!;}"
     "getDatabasePath(name:string){const "
     "result=$kRequest({file:name,mode:0,op:'databasePath'});"
     "return {name:result.name,parent:result.parent};}}\n"
