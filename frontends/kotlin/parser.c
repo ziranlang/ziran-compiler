@@ -73,7 +73,7 @@ typedef struct {
       hidden_function;
   size_t unit_if;
   Name *results, *suspending;
-  int suspend_modifier, in_suspend, coroutine_used, exception_types;
+  int suspend_modifier, in_suspend, coroutine_used, mutex_used, exception_types;
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations, *extension_getters;
   struct ClassLiteral *literals;
@@ -597,6 +597,12 @@ static Text type(Parser *p) {
   }
   Text t = n;
   Text imported_type = lookup(p->type_imports, n);
+  if (!lookup(p->source_types, n) &&
+      (imported_type ? !strcmp(imported_type, "kotlinx.coroutines.sync.Mutex")
+                     : !strcmp(n, "Mutex") && has(p->wildcards, "kotlinx.coroutines.sync."))) {
+    p->mutex_used = 1;
+    t = "$KMutex";
+  }
   Text time_type = kotlin_time_type(p, n, imported_type);
   if (time_type) {
     t = time_type;
@@ -1014,6 +1020,7 @@ static Text literal(Parser *p, Text t) {
     p->exception_types |= q.exception_types;
     p->serializable_used |= q.serializable_used;
     p->datastore_used |= q.datastore_used;
+    p->mutex_used |= q.mutex_used;
     p->random_used = q.random_used;
     p->result = q.result;
     p->references = q.references;
@@ -1498,6 +1505,20 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n)) {
     Text owner = lookup(p->type_imports, n);
+    if (at(p, "(") && !has(p->results, n) &&
+        (owner ? !strcmp(owner, "kotlinx.coroutines.sync.Mutex")
+               : !strcmp(n, "Mutex") && has(p->wildcards, "kotlinx.coroutines.sync."))) {
+      p->mutex_used = 1;
+      need(p, "(");
+      Parser look = *p;
+      if (take(&look, "locked") && take(&look, "=")) {
+        *p = look;
+      }
+      Text locked = at(p, ")") ? "" : expr(p, 0);
+      take(p, ",");
+      need(p, ")");
+      return fmt(p, "new $KMutex(%s)", locked);
+    }
     Text time_value = kotlin_time_primary(p, n, owner, kind);
     if (time_value) {
       return time_value;
@@ -2030,6 +2051,15 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   /* A coroutine launch takes a suspending block. Preserve calls such as
    * ActivityResultLauncher.launch(value) that have no trailing block. */
   Text imported = lookup(p->type_imports, n);
+  if (!strcmp(n, "lock") && at(p, "(")) {
+    Text owner = receiver_type(p, x);
+    Text path = owner ? lookup(p->type_imports, owner) : NULL;
+    if (owner && (path ? !strcmp(path, "kotlinx.coroutines.sync.Mutex")
+                       : !strcmp(owner, "$KMutex") ||
+                             (!strcmp(owner, "Mutex") && has(p->wildcards, "kotlinx.coroutines.sync.")))) {
+      return fmt(p, "(yield* %s.lock(%s))", x, arguments(p));
+    }
+  }
   if ((imported
            ? !strcmp(imported, "kotlinx.coroutines.sync.withLock")
            : has(p->wildcards, "kotlinx.coroutines.sync.") && !strcmp(n, "withLock")) &&
@@ -3014,6 +3044,9 @@ static Text stmt(Parser *p) {
     bind_name(p, &p->locals, n);
     p->locals->suspends = suspended;
     p->locals->numeric = annotated ? declared : inferred;
+    if (!annotated && !strncmp(v, "new $KMutex(", 12)) {
+      declared_type = "$KMutex";
+    }
     if (!annotated && set_receiver(p, v)) {
       declared_type = "Set";
     }
@@ -3564,6 +3597,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->effect_used) {
     body = fmt(p, "%s%s", effect_support, body);
+  }
+  if (p->mutex_used) {
+    body = fmt(p, "%s%s", mutex_support, body);
   }
   if (p->coroutine_used) {
     body = fmt(p, "%s%s", coroutine_support, body);

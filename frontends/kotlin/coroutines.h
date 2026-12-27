@@ -25,3 +25,26 @@ static const char coroutine_support[] =
     "catch(e){inside=false;step(e,true);return;}"
     "inside=false;if(resumed)step(next,bad);}"
     "step(undefined,false);}";
+
+/* The ZX isolate has one running continuation. Transfer ownership before
+ * resuming the next waiter so a new caller cannot bypass a queued lock. */
+static const char mutex_support[] =
+    "class $KMutex {"
+    "isLocked:boolean;owner:any=null;waiting:any[]=[];"
+    "constructor(locked:boolean=false){this.isLocked=locked;}"
+    "holdsLock(owner:any):boolean{return this.isLocked&&this.owner===owner;}"
+    "tryLock(owner:any=null):boolean{"
+    "if(this.isLocked){if(owner!==null&&owner===this.owner)"
+    "throw {$exception:'IllegalStateException',message:'Already locked by this owner'};"
+    "return false;}this.owner=owner;this.isLocked=true;return true;}"
+    "*lock(owner:any=null):Generator<any,any,any>{if(!this.tryLock(owner)){"
+    "yield (resume:any)=>{this.waiting.push({owner,resume});};}}"
+    "unlock(owner:any=null){"
+    "if(!this.isLocked||(owner!==null&&this.owner!==owner))"
+    "throw {$exception:'IllegalStateException',message:'Invalid mutex owner'};"
+    "if(this.waiting.length===0){this.owner=null;this.isLocked=false;return;}"
+    "const waiter=this.waiting.shift();this.owner=waiter.owner;"
+    "waiter.resume.resume(undefined);}"
+    "*withLock(action:any):Generator<any,any,any>{yield* this.lock();"
+    "try{return yield* action();}finally{this.unlock();}}"
+    "}\n";
