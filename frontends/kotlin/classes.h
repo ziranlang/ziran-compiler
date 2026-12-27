@@ -230,6 +230,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
   p->room_entity = 0;
   int outer_activity = p->activity_receiver;
   p->activity_receiver = 0;
+  Name *outer_locals = p->class_outer_locals;
+  p->class_outer_locals = p->locals;
   Text outer_class_label = p->class_label;
   p->class_label = p->token;
   Text table = p->token, columns = "", primary = NULL, read_args = "",
@@ -396,6 +398,13 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       Text parent = type(p);
       while (take(p, ".")) {
         parent = fmt(p, "%s.%s", parent, name(p));
+      }
+      if (!strcmp(parent, "ActivityResultContracts.OpenDocument") &&
+          drawing_symbol(p, "ActivityResultContracts",
+                         "androidx.activity.result.contract.",
+                         "ActivityResultContracts")) {
+        p->activity_result_used = p->android_context = p->intent_used = p->map_used = 1;
+        parent = "$KOpenDocument";
       }
       Name *saved = p->fields;
       p->fields = NULL;
@@ -679,6 +688,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
   p->fields = NULL;
   p->enum_owner = NULL;
   p->private_names = outer_names;
+  p->class_outer_locals = outer_locals;
   p->class_label = outer_class_label;
   p->activity_receiver = outer_activity;
   if (singleton) {

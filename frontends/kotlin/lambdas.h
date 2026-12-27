@@ -66,13 +66,16 @@ static Text named_lambda(Parser *p, int render, Text label) {
     p->locals->access = "$jobScope.isActive";
     take(p, "->");
   } else if (render == DISPOSABLE_LAMBDA || render == CLEANUP_LAMBDA ||
-             render == RESUME_LAMBDA) {
+             render == RESUME_LAMBDA || render == START_LAMBDA) {
     if (lambda_parameters(*p) && !take(p, "->")) {
       source_error(p->src, p->start, "effect takes no explicit parameter");
     }
-    if (render == DISPOSABLE_LAMBDA || render == RESUME_LAMBDA) {
+    if (render == DISPOSABLE_LAMBDA || render == RESUME_LAMBDA ||
+        render == START_LAMBDA) {
       bind_name(p, &p->locals,
-                render == RESUME_LAMBDA ? "onPauseOrDispose" : "onDispose");
+                render == START_LAMBDA    ? "onStopOrDispose"
+                : render == RESUME_LAMBDA ? "onPauseOrDispose"
+                                          : "onDispose");
       p->locals->access = "$onDispose";
     }
     render = 0;
@@ -123,7 +126,10 @@ static Text named_lambda(Parser *p, int render, Text label) {
     take(p, "->");
     render = 0;
   } else if (render == NOTIFICATION_LAMBDA || render == WAKE_LOCK_LAMBDA ||
-             render == MEDIA_LAMBDA) {
+             render == MEDIA_LAMBDA || render == INTENT_LAMBDA) {
+    static Text const intent_members[] = {
+        "putExtra",   "setFlags", "addFlags", "setData", "setAction",
+        "setPackage", "flags",    "data",     "action",  NULL};
     static Text const player_members[] = {"setAudioAttributes",
                                           "setWakeMode",
                                           "isLooping",
@@ -139,10 +145,12 @@ static Text named_lambda(Parser *p, int render, Text label) {
                                           NULL};
     static Text const lock_members[] = {"setReferenceCounted", "acquire", "release",
                                         "isHeld", NULL};
-    Text const *members = render == MEDIA_LAMBDA       ? player_members
+    Text const *members = render == INTENT_LAMBDA      ? intent_members
+                          : render == MEDIA_LAMBDA     ? player_members
                           : render == WAKE_LOCK_LAMBDA ? lock_members
                                                        : notification_setters;
-    Text type = render == MEDIA_LAMBDA       ? "$KMediaPlayer"
+    Text type = render == INTENT_LAMBDA      ? "$KIntent"
+                : render == MEDIA_LAMBDA     ? "$KMediaPlayer"
                 : render == WAKE_LOCK_LAMBDA ? "$KWakeLock"
                                              : "$KNotificationBuilder";
     Text receiver = fmt(p, "$android%u", p->serial++);
@@ -160,6 +168,15 @@ static Text named_lambda(Parser *p, int render, Text label) {
     }
     params = "$layout:any";
     p->layout_receiver = render;
+  } else if (render == GRANT_LAMBDA || render == GRANTS_LAMBDA) {
+    Text arg = "it";
+    if (lambda_parameters(*p)) {
+      arg = name(p);
+      need(p, "->");
+    }
+    bind_name(p, &p->locals, arg);
+    params = fmt(p, "%s:%s", arg,
+                 render == GRANT_LAMBDA ? "boolean" : "$KMap<string,boolean>");
   } else if (!lambda_parameters(*p)) {
     params = "it?:any";
     bind_name(p, &p->locals, "it");

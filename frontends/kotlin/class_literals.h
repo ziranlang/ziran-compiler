@@ -8,6 +8,7 @@ struct ClassLiteral {
   Text type, key;
   struct ClassLiteral *next;
   Name *wildcards;
+  Text health_permission;
 };
 
 static Text class_literal(Parser *p, Text first, size_t position) {
@@ -32,9 +33,9 @@ static Text class_literal(Parser *p, Text first, size_t position) {
   }
   *p = look;
   struct ClassLiteral *item = source_alloc(p->src->arena, sizeof *item);
-  *item = (struct ClassLiteral){p->src,      position,
-                                type,        fmt(p, "$class%u", ++p->serial),
-                                p->literals, p->wildcards};
+  *item = (struct ClassLiteral){
+      p->src,      position,     type, fmt(p, "$class%u", ++p->serial),
+      p->literals, p->wildcards, NULL};
   p->literals = item;
   return is_java ? item->key : fmt(p, "%s.kotlin", item->key);
 }
@@ -86,6 +87,67 @@ static Text class_binary_name(Parser *p, Text type) {
   return java_sdk_binary_name(type);
 }
 
+/* HealthPermission in the same connect-client AAR as health_records.h.
+ * Records may share a permission or use a different name than their class. */
+static Text record_permission(Text binary) {
+  static const struct {
+    Text record, suffix;
+  } names[] = {
+      {"ActiveCaloriesBurnedRecord", "ACTIVE_CALORIES_BURNED"},
+      {"BasalBodyTemperatureRecord", "BASAL_BODY_TEMPERATURE"},
+      {"BasalMetabolicRateRecord", "BASAL_METABOLIC_RATE"},
+      {"BloodGlucoseRecord", "BLOOD_GLUCOSE"},
+      {"BloodPressureRecord", "BLOOD_PRESSURE"},
+      {"BodyFatRecord", "BODY_FAT"},
+      {"BodyTemperatureRecord", "BODY_TEMPERATURE"},
+      {"BodyWaterMassRecord", "BODY_WATER_MASS"},
+      {"BoneMassRecord", "BONE_MASS"},
+      {"CervicalMucusRecord", "CERVICAL_MUCUS"},
+      {"CyclingPedalingCadenceRecord", "EXERCISE"},
+      {"DistanceRecord", "DISTANCE"},
+      {"ElevationGainedRecord", "ELEVATION_GAINED"},
+      {"ExerciseSessionRecord", "EXERCISE"},
+      {"FloorsClimbedRecord", "FLOORS_CLIMBED"},
+      {"HeartRateRecord", "HEART_RATE"},
+      {"HeartRateVariabilityRmssdRecord", "HEART_RATE_VARIABILITY"},
+      {"HeightRecord", "HEIGHT"},
+      {"HydrationRecord", "HYDRATION"},
+      {"IntermenstrualBleedingRecord", "INTERMENSTRUAL_BLEEDING"},
+      {"LeanBodyMassRecord", "LEAN_BODY_MASS"},
+      {"MenstruationFlowRecord", "MENSTRUATION"},
+      {"MenstruationPeriodRecord", "MENSTRUATION"},
+      {"MindfulnessSessionRecord", "MINDFULNESS"},
+      {"NutritionRecord", "NUTRITION"},
+      {"OvulationTestRecord", "OVULATION_TEST"},
+      {"OxygenSaturationRecord", "OXYGEN_SATURATION"},
+      {"PlannedExerciseSessionRecord", "PLANNED_EXERCISE"},
+      {"PowerRecord", "POWER"},
+      {"RespiratoryRateRecord", "RESPIRATORY_RATE"},
+      {"RestingHeartRateRecord", "RESTING_HEART_RATE"},
+      {"SexualActivityRecord", "SEXUAL_ACTIVITY"},
+      {"SkinTemperatureRecord", "SKIN_TEMPERATURE"},
+      {"SleepSessionRecord", "SLEEP"},
+      {"SpeedRecord", "SPEED"},
+      {"StepsCadenceRecord", "STEPS"},
+      {"StepsRecord", "STEPS"},
+      {"TotalCaloriesBurnedRecord", "TOTAL_CALORIES_BURNED"},
+      {"Vo2MaxRecord", "VO2_MAX"},
+      {"WeightRecord", "WEIGHT"},
+      {"WheelchairPushesRecord", "WHEELCHAIR_PUSHES"},
+  };
+
+  static const char prefix[] = "androidx.health.connect.client.records.";
+  if (strncmp(binary, prefix, sizeof(prefix) - 1)) {
+    return NULL;
+  }
+  for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    if (!strcmp(binary + sizeof(prefix) - 1, names[i].record)) {
+      return names[i].suffix;
+    }
+  }
+  return NULL;
+}
+
 static Text class_descriptors(Parser *p) {
   Binding *keys = NULL;
   Text declarations =
@@ -121,6 +183,16 @@ static Text class_descriptors(Parser *p) {
     if (!binary) {
       source_error(item->source, item->position, "unresolved Kotlin class '%s'",
                    item->type);
+    }
+    if (item->health_permission) {
+      Text suffix = record_permission(binary);
+      if (!suffix) {
+        source_error(item->source, item->position,
+                     "expected a Health Connect record class");
+      }
+      aliases = fmt(p, "%sconst %s='android.permission.health.%s_%s';\n", aliases,
+                    item->key, item->health_permission, suffix);
+      continue;
     }
     Text key = lookup(keys, binary);
     if (key) {

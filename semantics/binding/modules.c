@@ -1931,8 +1931,12 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   int explicit_regexp =
       dependency == &m->javascript_regexp && (ends(path, ".c") || ends(path, ".java") ||
                                               ends(path, ".kt") || ends(path, ".kts"));
+  /* Kotlin uses promises for activity results and Intl for regional zone rules. */
+  int kotlin_library = (dependency == &m->javascript_promise || dependency == &m->javascript_intl) &&
+                       (ends(path, ".kt") || ends(path, ".kts"));
   if (*dependency ||
-      !(template_object || explicit_json || explicit_regexp || ends(path, ".ts") ||
+      !(template_object || explicit_json || explicit_regexp || kotlin_library ||
+        ends(path, ".ts") ||
         ends(path, ".tsx") || ends(path, ".js") || ends(path, ".mjs") ||
         ends(path, ".jsx") || ends(path, ".html") || ends(path, ".htm"))) {
     return;

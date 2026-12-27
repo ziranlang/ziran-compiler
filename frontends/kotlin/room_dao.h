@@ -123,9 +123,11 @@ static Text room_dao(Parser *p) {
       Text query = room_query(p, sql, params, &actual);
       Text raw = sql + (!strncmp(sql, "\"\"\"", 3) ? 3 : 1);
       if (!strncmp(raw, "SELECT ", 7)) {
-        int flow = !strncmp(ret, "Flow<", 5);
+        size_t flow = !strncmp(ret, "$KFlow<", 7) ? 7
+                      : !strncmp(ret, "Flow<", 5) ? 5
+                                                  : 0;
         if (flow) {
-          ret = source_text(p->src->arena, ret + 5, strlen(ret) - 6);
+          ret = source_text(p->src->arena, ret + flow, strlen(ret) - flow - 1);
         }
         size_t len = strlen(ret);
         int list = len > 2 && !strcmp(ret + len - 2, "[]"),

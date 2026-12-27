@@ -455,12 +455,100 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
                : (p->material_star && !strcmp(n, "Scaffold") && !has(p->results, n))) {
     return scaffold_call(p, site);
   }
+  if (drawing_symbol(p, n, "androidx.activity.compose.",
+                     "rememberLauncherForActivityResult")) {
+    Parser q = *p;
+    if (take(&q, "(")) {
+      Parser named = q;
+      if (take(&named, "contract") && take(&named, "=")) {
+        q = named;
+      }
+      Parser custom = q;
+      Text contracts = next(&q);
+      if (lookup(p->source_types, contracts) && at(&q, "(")) {
+        if (!p->rendering && !p->collecting) {
+          source_error(p->src, site, "activity launcher outside composition");
+        }
+        Text contract = expr(&custom, 0);
+        need(&custom, ")");
+        Text callback = named_lambda(&custom, 0, n);
+        *p = custom;
+        p->compose_used = p->activity_launcher_used = p->activity_result_used =
+            p->android_context = p->intent_used = p->map_used = 1;
+        return fmt(p, "$customDocument($scope,'%u:%zu',%s,%s)", p->file_id, site,
+                   contract, callback);
+      }
+      if (drawing_symbol(&q, contracts, "androidx.activity.result.contract.",
+                         "ActivityResultContracts") &&
+          take(&q, ".")) {
+        int multiple = take(&q, "RequestMultiplePermissions");
+        int single = !multiple && take(&q, "RequestPermission");
+        Text handler = multiple                             ? "$multiplePermissions"
+                       : single                             ? "$singlePermission"
+                       : take(&q, "OpenDocument")           ? "$openDocument"
+                       : take(&q, "OpenDocumentTree")       ? "$openTree"
+                       : take(&q, "CreateDocument")         ? "$createDocument"
+                       : take(&q, "StartActivityForResult") ? "$startForResult"
+                                                            : NULL;
+        if (handler) {
+          if (!p->rendering && !p->collecting) {
+            source_error(p->src, site, "activity launcher outside composition");
+          }
+          need(&q, "(");
+          Text argument = "";
+          if (!strcmp(handler, "$createDocument")) {
+            named = q;
+            if (take(&named, "mimeType") && take(&named, "=")) {
+              q = named;
+            }
+            argument = fmt(&q, ",%s", at(&q, ")") ? "'*/*'" : expr(&q, 0));
+            take(&q, ",");
+          }
+          need(&q, ")");
+          int inside = take(&q, ",") && !at(&q, ")");
+          if (inside) {
+            named = q;
+            if (take(&named, "onResult") && take(&named, "=")) {
+              q = named;
+            }
+          } else {
+            need(&q, ")");
+          }
+          if (!inside && !at(&q, "{")) {
+            source_error(q.src, q.start, "activity launcher requires onResult");
+          }
+          Text callback = at(&q, "{") ? named_lambda(&q,
+                                                     single     ? GRANT_LAMBDA
+                                                     : multiple ? GRANTS_LAMBDA
+                                                                : 0,
+                                                     n)
+                                      : expr(&q, 0);
+          if (inside) {
+            take(&q, ",");
+            need(&q, ")");
+          }
+          *p = q;
+          p->compose_used = p->map_used = 1;
+          if (multiple || single) {
+            p->permission_used = 1;
+          } else {
+            p->activity_launcher_used = p->activity_result_used = p->intent_used =
+                p->android_context = 1;
+          }
+          return fmt(p, "%s($scope,'%u:%zu',%s%s)", handler, p->file_id, site, callback,
+                     argument);
+        }
+      }
+    }
+  }
   int resume =
       imported
           ? !strcmp(imported, "androidx.lifecycle.compose.LifecycleResumeEffect")
           : !strcmp(n, "LifecycleResumeEffect") &&
                 has(p->wildcards, "androidx.lifecycle.compose.") && !has(p->results, n);
-  if (resume || runtime_symbol(p, n, "DisposableEffect")) {
+  int start =
+      drawing_symbol(p, n, "androidx.lifecycle.compose.", "LifecycleStartEffect");
+  if (start || resume || runtime_symbol(p, n, "DisposableEffect")) {
     if (!p->rendering && !p->collecting) {
       source_error(p->src, site, "effect outside composition: %s", n);
     }
@@ -482,6 +570,14 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     }
     if (!count) {
       source_error(p->src, site, "%s requires a key", n);
+    }
+    if (start) {
+      p->lifecycle_used = p->state_flow_used = 1;
+      Text work = named_lambda(p, START_LAMBDA, n);
+      return fmt(p,
+                 "$composeEffect($scope,'%u:%zu',[%s],()=>$whileActive($getLifeOwner(),"
+                 "$KLife.STARTED,()=>$disposeResult(%s)))",
+                 p->file_id, site, keys, work);
     }
     if (resume) {
       p->resume_used = 1;
@@ -676,6 +772,222 @@ static const char effect_support[] =
     "const state=$remember(scope,site+':value',[],()=>new $KState(initial));\n"
     "$composeEffect(scope,site,keys,()=>$launchEffect(build(state)));return state;\n"
     "}\n";
+
+static const char lifecycle_support[] =
+    "import {valueService as $lifeService} from 'ziran';\n"
+    "class $KLifeState {\n"
+    "  name:string;\n"
+    "  ordinal:number;\n"
+    "  constructor(name:string,ordinal:number){this.name=name;this.ordinal=ordinal;}\n"
+    "  isAtLeast(other:$KLifeState){return this.ordinal>=other.ordinal;}\n"
+    "  toString(){return this.name;}\n"
+    "}\n"
+    "const $KLife={DESTROYED:new $KLifeState('DESTROYED',0),INITIALIZED:new "
+    "$KLifeState('INITIALIZED',1),CREATED:new $KLifeState('CREATED',2),STARTED:new "
+    "$KLifeState('STARTED',3),RESUMED:new $KLifeState('RESUMED',4)};\n"
+    "let $lifeOwner:any=null;\n"
+    "function $getLifeOwner():any {\n"
+    "  if($lifeOwner!==null)return $lifeOwner;\n"
+    "  const provider=$lifeService('activity-lifecycle');\n"
+    "  const state=new $KStateFlow<$KLifeState>($KLife.INITIALIZED);\n"
+    "  const change=(name:any)=>{\n"
+    "    const next=($KLife as any)[name];\n"
+    "    if(!(next instanceof $KLifeState))throw "
+    "{$exception:'IllegalStateException',message:'Missing lifecycle state'};\n"
+    "    if(state.value===$KLife.DESTROYED)return;\n"
+    "    state.value=next;\n"
+    "    if(next===$KLife.DESTROYED)$lifeOwner=null;\n"
+    "  };\n"
+    "  change(provider(change));\n"
+    "  const lifecycle={currentStateFlow:state,get currentState(){return "
+    "state.value;}};\n"
+    "  $lifeOwner={lifecycle};\n"
+    "  return $lifeOwner;\n"
+    "}\n"
+    "function $whileActive(owner:any,minimum:$KLifeState,start:any){\n"
+    "  if(minimum===$KLife.INITIALIZED||minimum===$KLife.DESTROYED)throw "
+    "{$exception:'IllegalArgumentException',message:'Invalid minimum lifecycle "
+    "state'};\n"
+    "  let stop:any=null,closed=false;\n"
+    "  const cancel=()=>{if(stop!==null){const fn=stop;stop=null;fn();}};\n"
+    "  const forget=owner.lifecycle.currentStateFlow.collect((phase:$KLifeState)=>{\n"
+    "    if(closed)return;\n"
+    "    if(!phase.isAtLeast(minimum)){cancel();return;}\n"
+    "    if(stop===null){const end=start();if(closed)end();else stop=end;}\n"
+    "  });\n"
+    "  return ()=>{if(!closed){closed=true;forget();cancel();}};\n"
+    "}\n";
+
+static const char flow_collect_support[] =
+    "function "
+    "$collectState(scope:any,site:string,flow:any,initial:any,owner:any,minimum:any,"
+    "observe:any){\n"
+    "  const state=$remember(scope,site+':value',[],()=>new $KState(initial));\n"
+    "  $composeEffect(scope,site+':collect',[flow,owner,minimum],()=>{\n"
+    "    const start=()=>{\n"
+    "      let live=true;\n"
+    "      const stop=flow.collect((next:any)=>{if(live)state.value=next;});\n"
+    "      return ()=>{live=false;stop();};\n"
+    "    };\n"
+    "    return observe===null?start():observe(owner,minimum,start);\n"
+    "  });\n"
+    "  return state;\n"
+    "}\n"
+    "function "
+    "$collectCurrent(scope:any,site:string,flow:any,owner:any,minimum:any,observe:any){"
+    "\n"
+    "  return $collectState(scope,site,flow,flow.value,owner,minimum,observe);\n"
+    "}\n";
+
+static const char activity_result_support[] =
+    "class "
+    "$KOpenDocument{$openDocumentContract:boolean=true;createIntent(context:$KContext,"
+    "input:string[]):$KIntent{const result=new "
+    "$KIntent('android.intent.action.OPEN_DOCUMENT');result.mimeTypes=input.slice();"
+    "return result;}}\n"
+    "const $activityService=$kService('activity-results');\n"
+    "function $activityCall(request:any):any {\n"
+    "  const wire=$activityService(JSON.stringify(request));\n"
+    "  const reply=wire?JSON.parse(wire):null;\n"
+    "  if(!reply||reply.ok!==true){\n"
+    "    const name=reply&&reply.error?reply.error:'IllegalStateException';\n"
+    "    throw {$exception:name,message:name};\n"
+    "  }\n"
+    "  return reply;\n"
+    "}\n"
+    "function $activityIntent(input:$KIntent):any {\n"
+    "  return "
+    "{action:input.action,mimeTypes:input.mimeTypes,flags:input.flags,packageName:"
+    "input.packageName,component:"
+    "input.component,data:input.dataString,extras:input.extras};\n"
+    "}\n"
+    "class $KRingtoneManager {\n"
+    "  static getDefaultUri(type:number):$AndroidUri|null {\n"
+    "    const raw=$activityCall({op:'defaultTone',type}).value;\n"
+    "    return raw===null?null:$AndroidUri.parse(raw);\n"
+    "  }\n"
+    "  static isDefault(uri:$AndroidUri):boolean {\n"
+    "    return $activityCall({op:'isDefaultTone',uri:uri.toString()}).value;\n"
+    "  }\n"
+    "  static getRingtone(context:$KContext,uri:$AndroidUri):any {\n"
+    "    const title=$activityCall({op:'toneTitle',uri:uri.toString()}).value;\n"
+    "    return title===null?null:{getTitle:(owner:$KContext)=>title};\n"
+    "  }\n"
+    "}\n";
+static const char activity_launcher_support[] =
+    "function "
+    "$customDocument(scope:any,site:string,contract:$KOpenDocument,callback:(value:$"
+    "AndroidUri|null)=>void):{launch:(input:string[])=>void}{const "
+    "context=$compositionContext(scope) as $KContext;return "
+    "$resultLauncher(scope,site,callback,(input:string[])=>$activityIntent(contract."
+    "createIntent(context,input)),$documentResult);}\n"
+    "function $activityResult(reply:any):any {\n"
+    "  const raw=reply.data;\n"
+    "  const data=raw===null?null:new $KIntent(raw.action||null);\n"
+    "  if(data!==null){\n"
+    "    data.extras=raw.extras;\n"
+    "    data.flags=raw.flags;\n"
+    "    if(typeof raw.data==='string')data.data=$AndroidUri.parse(raw.data);\n"
+    "  }\n"
+    "  return {resultCode:reply.resultCode,data};\n"
+    "}\n"
+    "function $documentResult(reply:any):$AndroidUri|null {\n"
+    "  return reply.resultCode===-1&&reply.data&&typeof "
+    "reply.data.data==='string'?$AndroidUri.parse(reply.data.data):null;\n"
+    "}\n"
+    "function "
+    "$resultLauncher(scope:any,site:string,callback:any,encode:any,decode:any):any {\n"
+    "  const state:any=$remember(scope,site,[],()=>{\n"
+    "    const self:any={active:false,jobs:Object.create(null)};\n"
+    "    self.launch=(input:any)=>{\n"
+    "      if(!self.active)throw {$exception:'IllegalStateException',message:'Launcher "
+    "is not registered'};\n"
+    "      const id=$activityCall({op:'launch',intent:self.encode(input)}).id;\n"
+    "      const poll=()=>{\n"
+    "        if(!self.active)return;\n"
+    "        delete self.jobs[id];\n"
+    "        const reply=$activityCall({op:'poll',id});\n"
+    "        if(reply.pending)self.jobs[id]=$kSchedule(poll,32);\n"
+    "        else self.callback(self.decode(reply));\n"
+    "      };\n"
+    "      self.jobs[id]=$kSchedule(poll,0);\n"
+    "    };\n"
+    "    return self;\n"
+    "  });\n"
+    "  $composeEffect(scope,site+':live',[],()=>{\n"
+    "    state.active=true;\n"
+    "    return ()=>{\n"
+    "      state.active=false;\n"
+    "      for(const key of Object.keys(state.jobs)){\n"
+    "        state.jobs[key]();delete state.jobs[key];\n"
+    "        $activityCall({op:'cancel',id:Number(key)});\n"
+    "      }\n"
+    "      state.callback=null;state.encode=null;state.decode=null;\n"
+    "    };\n"
+    "  });\n"
+    "  $composeEffect(scope,site+':result',[callback,encode,decode],()=>{\n"
+    "    state.callback=callback;state.encode=encode;state.decode=decode;\n"
+    "    return ()=>{};\n"
+    "  });\n"
+    "  return state;\n"
+    "}\n"
+    "function "
+    "$openDocument(scope:any,site:string,callback:(value:$AndroidUri|null)=>void):{"
+    "launch:(input:string[])=>void}{\n"
+    "  return "
+    "$resultLauncher(scope,site,callback,(mimeTypes:string[])=>({action:'android."
+    "intent.action.OPEN_DOCUMENT',mimeTypes}),$documentResult);\n"
+    "}\n"
+    "function "
+    "$openTree(scope:any,site:string,callback:(value:$AndroidUri|null)=>void):{launch:("
+    "input:$AndroidUri|null)=>void}{\n"
+    "  return "
+    "$resultLauncher(scope,site,callback,(uri:$AndroidUri|null)=>({action:'android."
+    "intent.action.OPEN_DOCUMENT_TREE',initialUri:uri===null?null:uri.toString()}),$"
+    "documentResult);\n"
+    "}\n"
+    "function "
+    "$createDocument(scope:any,site:string,callback:(value:$AndroidUri|null)=>void,"
+    "mimeType:string):{launch:(input:string)=>void}{\n"
+    "  return "
+    "$resultLauncher(scope,site,callback,(title:string)=>({action:'android.intent."
+    "action.CREATE_DOCUMENT',mimeType,title}),$documentResult);\n"
+    "}\n"
+    "function "
+    "$startForResult(scope:any,site:string,callback:(value:{resultCode:number,data:$"
+    "KIntent|null})=>void):{launch:(input:$KIntent)=>void}{\n"
+    "  return $resultLauncher(scope,site,callback,$activityIntent,$activityResult);\n"
+    "}\n";
+
+/* Use the platform service for the actual Android permission dialog. Keep
+ * the launcher stable, but deliver results to the latest committed callback. */
+static const char permission_support[] =
+    "import {PermissionsAndroid as $permissions} from 'ziran/react/native';\n"
+    "function $permissionLauncher(scope:any,site:string,callback:any,request:any){"
+    "const entry:any=$remember(scope,site,[],()=>{const state:any={active:false};"
+    "state.launch=(value:any)=>{if(!state.active)throw "
+    "{$exception:'IllegalStateException',message:'Launcher is not registered'};"
+    "return "
+    "request(value).then((result:any)=>{if(state.active)state.callback(result);});};"
+    "return state;});"
+    "$composeEffect(scope,site+':register',[callback],()=>{entry.callback=callback;"
+    "entry.active=true;"
+    "return ()=>{entry.active=false;entry.callback=null;};});return entry;}\n"
+    "function "
+    "$singlePermission(scope:any,site:string,callback:(ok:boolean)=>void):{launch:("
+    "input:string)=>void}{"
+    "return "
+    "$permissionLauncher(scope,site,callback,(input:string)=>$permissions.request("
+    "input).then((status:any)=>status==='granted'));}\n"
+    "function "
+    "$multiplePermissions(scope:any,site:string,callback:(ok:$KMap<string,boolean>)=>"
+    "void):{launch:(input:string[])=>void}{"
+    "return $permissionLauncher(scope,site,callback,(input:string[])=>{const "
+    "names=input.slice();"
+    "const result=new $KMap<string,boolean>([],false);if(!names.length)return "
+    "Promise.resolve(result);"
+    "return $permissions.requestMultiple(names).then((status:any)=>{for(const name of "
+    "names)result.put(name,status[name]==='granted');return result;});});}\n";
 
 static const char compose_support[] =
     "import { composeEffect as $composeEffect } from 'ziran/ui/composition';\n"

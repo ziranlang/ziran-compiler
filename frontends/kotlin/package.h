@@ -119,6 +119,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     file->private_names = p.private_names;
     file->declarations = p.declarations;
     shared.locals = p.locals;
+    shared.source_types = p.source_types;
     shared.properties = p.properties;
     shared.data_fields = p.data_fields;
     shared.method_params = p.method_params;
@@ -149,6 +150,12 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.flow_used |= p.flow_used;
     shared.scroll_used |= p.scroll_used;
     shared.resume_used |= p.resume_used;
+    shared.permission_used |= p.permission_used;
+    shared.activity_result_used |= p.activity_result_used;
+    shared.activity_launcher_used |= p.activity_launcher_used;
+    shared.content_access_used |= p.content_access_used;
+    shared.lifecycle_used |= p.lifecycle_used;
+    shared.flow_collect_used |= p.flow_collect_used;
     shared.button_used |= p.button_used;
     shared.field_used |= p.field_used;
     shared.material_used |= p.material_used;

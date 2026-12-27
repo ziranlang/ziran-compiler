@@ -46,6 +46,8 @@ static const char android_uri_support[] =
     "}"
     "static parse(raw:string):$AndroidUri{return new $AndroidUri(raw);}"
     "toString():string{return this.original;}"
+    "$kotlinEquals(other:any):boolean{return other instanceof "
+    "$AndroidUri&&other.original===this.original;}"
     "get authority(){return $androidDecode(this.encodedAuthority);}"
     "get path(){return $androidDecode(this.encodedPath);}"
     "get query(){return $androidDecode(this.encodedQuery);}"

@@ -1,8 +1,46 @@
 #include "../java/parser.h"
 
+/* AndroidX connect-client 1.1.0 exposes these as compile-time Int constants.
+ * The settings action and SDK status query are runtime properties. */
+static Text health_constant(Text path) {
+  static const struct {
+    const char *field, *value;
+  } fields[] = {
+      {"records.SleepSessionRecord.STAGE_TYPE_UNKNOWN", "0"},
+      {"records.SleepSessionRecord.STAGE_TYPE_AWAKE", "1"},
+      {"records.SleepSessionRecord.STAGE_TYPE_SLEEPING", "2"},
+      {"records.SleepSessionRecord.STAGE_TYPE_OUT_OF_BED", "3"},
+      {"records.SleepSessionRecord.STAGE_TYPE_LIGHT", "4"},
+      {"records.SleepSessionRecord.STAGE_TYPE_DEEP", "5"},
+      {"records.SleepSessionRecord.STAGE_TYPE_REM", "6"},
+      {"records.SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED", "7"},
+      {"HealthConnectClient.SDK_UNAVAILABLE", "1"},
+      {"HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED", "2"},
+      {"HealthConnectClient.SDK_AVAILABLE", "3"},
+  };
+
+  static const char prefix[] = "androidx.health.connect.client.";
+  if (strncmp(path, prefix, sizeof(prefix) - 1)) {
+    return NULL;
+  }
+  path += sizeof(prefix) - 1;
+  for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+    if (!strcmp(path, fields[i].field)) {
+      return fields[i].value;
+    }
+  }
+  return NULL;
+}
+
+static int android_namespace(Text path) {
+  return !strncmp(path, "android.", 8) ||
+         !strncmp(path, "androidx.health.connect.client.",
+                  sizeof("androidx.health.connect.client.") - 1);
+}
+
 static Text android_field(Parser *p, Text path) {
   if (strncmp(path, "android.", 8)) {
-    return NULL;
+    return health_constant(path);
   }
   Text field = strrchr(path, '.');
   if (!field ||
@@ -15,10 +53,11 @@ static Text android_field(Parser *p, Text path) {
 /* Resolve aliases, wildcard imports and fully qualified Android fields.
  * Do not consume a suffix such as .toString() after the field. */
 static Text android_constant(Parser *p, Text n, Text owner) {
-  if (!owner && strcmp(n, "android") && !isupper((unsigned char)*n)) {
+  int qualified = !strcmp(n, "android") || !strcmp(n, "androidx");
+  if (!owner && !qualified && !isupper((unsigned char)*n)) {
     return NULL;
   }
-  if (owner && strncmp(owner, "android.", 8)) {
+  if (owner && !android_namespace(owner)) {
     return NULL;
   }
   Parser look = *p;
@@ -31,9 +70,9 @@ static Text android_constant(Parser *p, Text n, Text owner) {
       return "$AndroidUri.parse($kAlarmRequest({op:'defaultAlarm'}).uri)";
     }
     Text result = android_field(p, path);
-    if (!owner && strcmp(n, "android")) {
+    if (!owner && !qualified) {
       for (Name *star = p->wildcards; star; star = star->next) {
-        if (strncmp(star->name, "android.", 8)) {
+        if (!android_namespace(star->name)) {
           continue;
         }
         Text candidate = android_field(p, fmt(p, "%s%s", star->name, path));

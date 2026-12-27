@@ -3,6 +3,7 @@
  * value. A slow collector can therefore miss intermediate writes, including
  * a round trip back to the value it last saw. */
 static const char state_flow_support[] =
+    "type $KFlow<T>={collect:(emit:(value:T)=>void)=>()=>void};\n"
     "class $KStateFlow<T>{"
     "current:T;observers=new Set<any>();notifying=false;dirty=false;"
     "constructor(initial:T){this.current=initial;}"
@@ -21,7 +22,8 @@ static const char state_flow_support[] =
     "asStateFlow(){return this;}"
     /* Synchronous observers use the same subscription contract as DataStore. */
     "collect(emit:any){let last:any=this.current;"
-    "const notify=()=>{if(!$kEquals(last,this.current)){last=this.current;emit(last);}};"
+    "const "
+    "notify=()=>{if(!$kEquals(last,this.current)){last=this.current;emit(last);}};"
     "this.observers.add(notify);try{emit(last);}catch(e){this.observers.delete(notify);"
     "throw e;}return ()=>this.observers.delete(notify);}"
     "*$collect(action:any):Generator<any,any,any>{"
@@ -106,12 +108,13 @@ static Text state_flow_member(Parser *p, Text x, Text dot, Text n) {
  * class, evaluating both operands once and preserving the old map snapshot. */
 static Text state_flow_binary(Parser *p, Text x, Text op, Text y) {
   if (!p->state_flow_used || !p->map_used || !p->lambda_label ||
-      strcmp(p->lambda_label, "update") ||
-      (strcmp(op, "+") && strcmp(op, "-")) || !has(p->locals, x)) {
+      strcmp(p->lambda_label, "update") || (strcmp(op, "+") && strcmp(op, "-")) ||
+      !has(p->locals, x)) {
     return NULL;
   }
   return fmt(p,
              "(($old:any,$arg:any)=>{if(!($old instanceof $KMap))return $old%s$arg;"
              "const $copy=$old.toMap();$copy.%s;return $copy;})(%s,%s)",
-             op, !strcmp(op, "+") ? "put($arg.first,$arg.second)" : "remove($arg)", x, y);
+             op, !strcmp(op, "+") ? "put($arg.first,$arg.second)" : "remove($arg)", x,
+             y);
 }

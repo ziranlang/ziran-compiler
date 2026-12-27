@@ -14,9 +14,12 @@ static const char equality_support[] =
     "*[Symbol.iterator]():Generator<any,any,any>{for(let "
     "i=this.xs.length-1;i>=0;i--)yield this.xs[i];}}\n"
     "function $kList(xs:any):any{xs.$kotlinList=true;return xs;}\n"
+    "function $mappedList<T>(result:T):T{const "
+    "value:any=result;if(Array.isArray(value))$kList(value);return result;}\n"
     "function $kEquals(a:any,b:any):boolean{"
     "if(a===b)return true;"
-    "if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return false;"
+    "if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return false;";
+static const char equality_arrays[] =
     "if(Array.isArray(a)){"
     "if(a.$kotlinList===true){"
     "if(!Array.isArray(b)||b.$kotlinList!==true||a.length!==b.length)return false;"
