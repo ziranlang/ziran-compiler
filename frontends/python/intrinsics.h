@@ -3300,7 +3300,7 @@ static const struct {
     {"$lib_pickle", "const "
                     "$lib_pickle={...$lib__pickle,...$lib__pickle.$codes,HIGHEST_"
                     "PROTOCOL:5,DEFAULT_PROTOCOL:4};\n"},
-    {"$lib_pickletools", "const $lib_pickletools={genops:$lib__pickle.$genops};\n"},
+    {"$lib_pickletools", pickletools_source},
     {"$lib__tokenize", lex_source},
     {"$lib_tokenize", tokenize_source},
     {"$lib_tabnanny", tab_source},
