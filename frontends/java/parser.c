@@ -481,7 +481,11 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
     if (sdk_class(j, name)) {
       /* Only explicit SDK imports get these contracts. A source binding above
        * takes precedence, and repeated imports must not redeclare a type. */
-      if (!strncmp(name, "android.", 8) && !lookup(j->declared_types, simple)) {
+      const char *sdk = getenv("ZIRAN_JAVA_ENUM_SDK");
+      int shared = sdk && !strcmp(sdk, "android-37.0") &&
+                   (!strncmp(name, "javax.", 6) || !strncmp(name, "org.", 4));
+      if ((shared || !strncmp(name, "android.", 8)) &&
+          !lookup(j->declared_types, simple)) {
         for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
              ++i) {
           if (!strcmp(name, android_callbacks[i].name)) {

@@ -874,6 +874,81 @@ static const struct {
     {"android.window.OnBackInvokedCallback", "onBackInvoked():void;"},
     {"android.window.SplashScreen.OnExitAnimationListener",
      "onSplashScreenExit(p0:{$android_window_SplashScreenView:never}|null):void;"},
+    {"javax.crypto.interfaces.DHKey",
+     "getParams():{$javax_crypto_spec_DHParameterSpec:never}|null;"},
+    {"javax.net.ssl.HostnameVerifier",
+     "verify(p0:string,p1:{$javax_net_ssl_SSLSession:never}|null):boolean;"},
+    {"javax.sql.RowSetReader",
+     "readData(p0:{$javax_sql_RowSetInternal:never}|null):void;"},
+    {"javax.sql.RowSetWriter",
+     "writeData(p0:{$javax_sql_RowSetInternal:never}|null):boolean;"},
+    {"javax.xml.transform.ErrorListener",
+     "error(p0:{$javax_xml_transform_TransformerException:never}|null):void;fatalError("
+     "p0:{$javax_xml_transform_TransformerException:never}|null):void;warning(p0:{$"
+     "javax_xml_transform_TransformerException:never}|null):void;"},
+    {"javax.xml.transform.Result", "getSystemId():string;setSystemId(p0:string):void;"},
+    {"javax.xml.transform.Source", "getSystemId():string;setSystemId(p0:string):void;"},
+    {"javax.xml.transform.SourceLocator",
+     "getColumnNumber():number;getLineNumber():number;getPublicId():string;getSystemId("
+     "):string;"},
+    {"javax.xml.xpath.XPathFunctionResolver",
+     "resolveFunction(p0:{$javax_xml_namespace_QName:never}|null,p1:number):{$javax_"
+     "xml_xpath_XPathFunction:never}|null;"},
+    {"org.w3c.dom.DOMErrorHandler",
+     "handleError(p0:{$org_w3c_dom_DOMError:never}|null):boolean;"},
+    {"org.w3c.dom.DOMImplementationList",
+     "getLength():number;item(p0:number):{$org_w3c_dom_DOMImplementation:never}|null;"},
+    {"org.w3c.dom.DOMLocator",
+     "getByteOffset():number;getColumnNumber():number;getLineNumber():number;"
+     "getRelatedNode():{$org_w3c_dom_Node:never}|null;getUri():string;getUtf16Offset():"
+     "number;"},
+    {"org.w3c.dom.DOMStringList",
+     "contains(p0:string):boolean;getLength():number;item(p0:number):string;"},
+    {"org.w3c.dom.NameList",
+     "contains(p0:string):boolean;containsNS(p0:string,p1:string):boolean;getLength():"
+     "number;getName(p0:number):string;getNamespaceURI(p0:number):string;"},
+    {"org.w3c.dom.NamedNodeMap",
+     "getLength():number;getNamedItem(p0:string):{$org_w3c_dom_Node:never}|null;"
+     "getNamedItemNS(p0:string,p1:string):{$org_w3c_dom_Node:never}|null;item(p0:"
+     "number):{$org_w3c_dom_Node:never}|null;removeNamedItem(p0:string):{$org_w3c_dom_"
+     "Node:never}|null;removeNamedItemNS(p0:string,p1:string):{$org_w3c_dom_Node:never}"
+     "|null;setNamedItem(p0:{$org_w3c_dom_Node:never}|null):{$org_w3c_dom_Node:never}|"
+     "null;setNamedItemNS(p0:{$org_w3c_dom_Node:never}|null):{$org_w3c_dom_Node:never}|"
+     "null;"},
+    {"org.w3c.dom.NodeList",
+     "getLength():number;item(p0:number):{$org_w3c_dom_Node:never}|null;"},
+    {"org.w3c.dom.TypeInfo", "getTypeName():string;getTypeNamespace():string;"
+                             "isDerivedFrom(p0:string,p1:string,p2:number):boolean;"},
+    {"org.w3c.dom.ls.LSParserFilter",
+     "acceptNode(p0:{$org_w3c_dom_Node:never}|null):number;getWhatToShow():number;"
+     "startElement(p0:{$org_w3c_dom_Element:never}|null):number;"},
+    {"org.w3c.dom.ls.LSResourceResolver",
+     "resolveResource(p0:string,p1:string,p2:string,p3:string,p4:string):{$org_w3c_dom_"
+     "ls_LSInput:never}|null;"},
+    {"org.w3c.dom.ls.LSSerializer",
+     "getDomConfig():{$org_w3c_dom_DOMConfiguration:never}|null;getNewLine():string;"
+     "setNewLine(p0:string):void;write(p0:{$org_w3c_dom_Node:never}|null,p1:{$org_w3c_"
+     "dom_ls_LSOutput:never}|null):boolean;writeToString(p0:{$org_w3c_dom_Node:never}|"
+     "null):string;writeToURI(p0:{$org_w3c_dom_Node:never}|null,p1:string):boolean;"},
+    {"org.xml.sax.DTDHandler",
+     "notationDecl(p0:string,p1:string,p2:string):void;unparsedEntityDecl(p0:string,p1:"
+     "string,p2:string,p3:string):void;"},
+    {"org.xml.sax.EntityResolver",
+     "resolveEntity(p0:string,p1:string):{$org_xml_sax_InputSource:never}|null;"},
+    {"org.xml.sax.ErrorHandler",
+     "error(p0:{$org_xml_sax_SAXParseException:never}|null):void;fatalError(p0:{$org_"
+     "xml_sax_SAXParseException:never}|null):void;warning(p0:{$org_xml_sax_"
+     "SAXParseException:never}|null):void;"},
+    {"org.xml.sax.Locator", "getColumnNumber():number;getLineNumber():number;"
+                            "getPublicId():string;getSystemId():string;"},
+    {"org.xml.sax.ext.DeclHandler",
+     "attributeDecl(p0:string,p1:string,p2:string,p3:string,p4:string):void;"
+     "elementDecl(p0:string,p1:string):void;externalEntityDecl(p0:string,p1:string,p2:"
+     "string):void;internalEntityDecl(p0:string,p1:string):void;"},
+    {"org.xml.sax.ext.LexicalHandler",
+     "comment(p0:number[],p1:number,p2:number):void;endCDATA():void;endDTD():void;"
+     "endEntity(p0:string):void;startCDATA():void;startDTD(p0:string,p1:string,p2:"
+     "string):void;startEntity(p0:string):void;"},
 };
 
 static const struct {
@@ -1139,4 +1214,21 @@ static const struct {
     {"android.widget.TimePicker", "{$android_widget_TimePicker:never}|null"},
     {"android.window.SplashScreenView",
      "{$android_window_SplashScreenView:never}|null"},
+    {"javax.crypto.spec.DHParameterSpec",
+     "{$javax_crypto_spec_DHParameterSpec:never}|null"},
+    {"javax.net.ssl.SSLSession", "{$javax_net_ssl_SSLSession:never}|null"},
+    {"javax.sql.RowSetInternal", "{$javax_sql_RowSetInternal:never}|null"},
+    {"javax.xml.namespace.QName", "{$javax_xml_namespace_QName:never}|null"},
+    {"javax.xml.transform.TransformerException",
+     "{$javax_xml_transform_TransformerException:never}|null"},
+    {"javax.xml.xpath.XPathFunction", "{$javax_xml_xpath_XPathFunction:never}|null"},
+    {"org.w3c.dom.DOMConfiguration", "{$org_w3c_dom_DOMConfiguration:never}|null"},
+    {"org.w3c.dom.DOMError", "{$org_w3c_dom_DOMError:never}|null"},
+    {"org.w3c.dom.DOMImplementation", "{$org_w3c_dom_DOMImplementation:never}|null"},
+    {"org.w3c.dom.Element", "{$org_w3c_dom_Element:never}|null"},
+    {"org.w3c.dom.Node", "{$org_w3c_dom_Node:never}|null"},
+    {"org.w3c.dom.ls.LSInput", "{$org_w3c_dom_ls_LSInput:never}|null"},
+    {"org.w3c.dom.ls.LSOutput", "{$org_w3c_dom_ls_LSOutput:never}|null"},
+    {"org.xml.sax.InputSource", "{$org_xml_sax_InputSource:never}|null"},
+    {"org.xml.sax.SAXParseException", "{$org_xml_sax_SAXParseException:never}|null"},
 };
