@@ -23,6 +23,13 @@ typedef long fpos_t;
 
 #include "__filesystem.h"
 
+#define L_ctermid 1024
+char __c_terminal_path[L_ctermid];
+
+static inline char *ctermid(char *name) {
+  return strcpy(name ? name : __c_terminal_path, "/dev/tty");
+}
+
 unsigned __c_temp_serial;
 
 typedef struct __c_stream_state {

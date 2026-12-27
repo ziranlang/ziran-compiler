@@ -91,6 +91,7 @@ struct addrinfo {
 
 #include <__services.h>
 #include <__numeric_address.h>
+#include <__hostent.h>
 
 #include <stdio.h>
 

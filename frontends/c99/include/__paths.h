@@ -4,6 +4,8 @@
 #include <__ssize.h>
 #include <__file_types.h>
 
+#define __C_LINK_MAX 32000
+
 /* POSIX path operations use the same image-local inodes as fopen. */
 static inline int __c_path_error(int error) {
   errno = error;
@@ -145,6 +147,9 @@ static inline int __c_add_link(const char *target, const char *path, int symboli
   }
   if (__c_at(name)) {
     return __c_path_error(EEXIST);
+  }
+  if (file && file->aliases + (file->name != NULL) >= __C_LINK_MAX) {
+    return __c_path_error(EMLINK);
   }
   return __c_make_link(target, name, symbolic, file) ? __c_path_error(ENOMEM) : 0;
 }

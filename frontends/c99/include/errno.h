@@ -17,6 +17,7 @@ static inline int *__errno(void) {
 #define EINTR 4
 #define EAGAIN 11
 #define EWOULDBLOCK EAGAIN
+#define EMLINK 31
 #define EPIPE 32
 #define ENODATA 61
 #define EFAULT 14
