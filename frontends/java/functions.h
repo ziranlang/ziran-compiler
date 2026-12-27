@@ -132,7 +132,14 @@ static const JavaFn *function_type(const char *type) {
   if (!type) {
     return NULL;
   }
+  static const JavaFn task = {"java.util.concurrent.Callable", "call", "$0", NULL,
+                              NULL};
+  size_t length = strcspn(type, "<");
+  if (length == strlen(task.name) && !strncmp(type, task.name, length)) {
+    return &task;
+  }
   static const JavaFn listeners[] = {
+      {"java.lang.Runnable", "run", "void", NULL, NULL},
       {"javax.management.NotificationListener", "handleNotification", "void", "any",
        "any"},
       {"javax.management.NotificationFilter", "isNotificationEnabled", "boolean", "any",
@@ -210,6 +217,9 @@ static Name *fn_descriptor(Java *j, const char *target, const JavaFn *fn) {
   *m = (Name){.name = fn->method,
               .type = fn_arg(j, target, fn->result),
               .parameter = fn_arg(j, target, fn->a)};
+  if (!strcmp(fn->name, "java.util.concurrent.Callable")) {
+    m->thrown = "Exception";
+  }
   if (!strcmp(fn->name, "java.beans.VetoableChangeListener")) {
     m->thrown = "java.beans.PropertyVetoException";
   }
@@ -247,6 +257,8 @@ static const char function_support[] =
     "stateChanged(event:any):void{this.call(event);} "
     "adjustmentValueChanged(event:any):void{this.call(event);} "
 
+    "equals(v:unknown):boolean{return this===v;} "
+    "run():void{this.call();} "
     "call:any;constructor(f:any){this.call=f;} "
     "apply(...a:any[]):any{return a.length===2?this.call(a[0],a[1]):this.call(a[0]);} "
     "applyAsInt(...a:any[]):number{return "

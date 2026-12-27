@@ -710,7 +710,17 @@ static int builder_type(Java *j, const char *name) {
 
 static const char *imported_type(Java *j, const char *name) {
   Name *alias = lookup(j->import_aliases, name);
-  return alias ? alias->type : name;
+  if (alias) {
+    return alias->type;
+  }
+  Name *declared = lookup(j->declared_types, name);
+  if (declared && declared->type && function_type(declared->type)) {
+    return declared->type;
+  }
+  if (!declared && !strcmp(name, "Runnable")) {
+    return "java.lang.Runnable";
+  }
+  return name;
 }
 
 static const char *mapped_type(Java *j, const char *base) {
@@ -3581,6 +3591,16 @@ static void block(Java *j) {
   block_with_parameters(j, NULL);
 }
 
+/* Long callback parameters and results use the same numeric range and
+ * checked conversions as long array elements. Keep scalar casts separate. */
+static const char *signature_type(Java *j) {
+  if (token_is(&j->l, "long") && !after(j, "[")) {
+    next(j);
+    return "long";
+  }
+  return type(j);
+}
+
 /* Keep each functional parameter in declaration order for lambda inference. */
 static Name *functional_parameters(Java scan) {
   scan.normalized = NULL;
@@ -3592,7 +3612,7 @@ static Name *functional_parameters(Java scan) {
   }
   do {
     take(&scan, "final");
-    const char *kind = type(&scan);
+    const char *kind = signature_type(&scan);
     if (take(&scan, "...")) {
       kind = format(&scan, "%s[]", kind);
     }
@@ -3615,7 +3635,7 @@ static const char *single_parameter(Java scan) {
     return NULL;
   }
   take(&scan, "final");
-  const char *parameter = type(&scan);
+  const char *parameter = signature_type(&scan);
   if (token_is(&scan.l, "...")) {
     return NULL;
   }
@@ -3667,7 +3687,7 @@ static int constructor_arity(Java scan) {
   int count = 0;
   while (!token_is(&scan.l, ")")) {
     take(&scan, "final");
-    type(&scan);
+    signature_type(&scan);
     if (take(&scan, "...")) {
       return -1;
     }
@@ -3754,7 +3774,7 @@ static void class_names(Java *j) {
     if (constructor) {
       j->descriptor->constructors++;
     }
-    const char *kind = constructor ? "void" : type(&scan);
+    const char *kind = constructor ? "void" : signature_type(&scan);
     const char *name = identifier(&scan);
     if (constructor) {
       declare(j, &j->descriptor->arities, format(j, "%d", constructor_arity(scan)),
@@ -3849,7 +3869,7 @@ static void member(Java *j, int interface) {
   Name *scope = j->type_parameters;
   const char *generics = parameterized(j, "", 1);
   int constructor = token_is(&j->l, j->descriptor->simple) && after(j, "(");
-  const char *kind = constructor ? "void" : type(j);
+  const char *kind = constructor ? "void" : signature_type(j);
   const char *name = identifier(j);
   Name *method = constructor ? NULL : lookup(j->members, name);
   if (method && method->overload) {
@@ -3898,7 +3918,7 @@ static void member(Java *j, int interface) {
   if (!token_is(&j->l, ")")) {
     for (;;) {
       take(j, "final");
-      const char *parameter = type(j);
+      const char *parameter = signature_type(j);
       if (take(j, "...")) {
         write_word(j, "...");
         parameter = format(j, "%s[]", parameter);
