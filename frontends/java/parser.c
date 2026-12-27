@@ -56,6 +56,7 @@ typedef struct {
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
   Name *import_aliases;
+  Name *android_actions;
   int math_calls;
   int big_numbers;
   int logging;
@@ -489,7 +490,8 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
        * takes precedence, and repeated imports must not redeclare a type. */
       const char *sdk = getenv("ZIRAN_JAVA_ENUM_SDK");
       int shared = sdk && !strcmp(sdk, "android-37.0") &&
-                   (!strncmp(name, "javax.", 6) || !strncmp(name, "org.", 4));
+                   (!strncmp(name, "javax.", 6) || !strncmp(name, "org.", 4) ||
+                    !strncmp(name, "java.", 5));
       if ((shared || !strncmp(name, "android.", 8)) &&
           !lookup(j->declared_types, simple)) {
         for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
@@ -497,6 +499,12 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
           if (!strcmp(name, android_callbacks[i].name)) {
             if (strstr(android_callbacks[i].members, "$JavaCharSequence")) {
               j->char_sequences = 1;
+            }
+            /* Raw Java actions in Android callbacks accept user classes as
+             * well as lambda objects. Record only explicit SDK imports. */
+            if (!strcmp(name, "java.lang.Runnable") ||
+                !strcmp(name, "java.util.function.Consumer")) {
+              declare(j, &j->android_actions, name, simple, 0);
             }
             write_word(j, format(j, "interface %s { %s }", simple,
                                  android_callbacks[i].members));
@@ -508,6 +516,13 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
         for (size_t i = 0;
              i < sizeof android_callback_refs / sizeof *android_callback_refs; ++i) {
           if (!strcmp(name, android_callback_refs[i].name)) {
+            /* Raw SDK collections must not resolve to the built-in Map or
+             * Set used by generated helpers. */
+            if (!strcmp(simple, "Map") || !strcmp(simple, "Set")) {
+              const char *alias = format(j, "$javaImported%s", simple);
+              declare(j, &j->import_aliases, simple, alias, 0);
+              simple = alias;
+            }
             write_word(j, format(j, "type %s = %s;", simple,
                                  android_callback_refs[i].storage));
             break;
@@ -3964,7 +3979,12 @@ static void member(Java *j, int interface) {
       }
       declare(j, &j->locals, key, parameter, 0);
       write_word(j, key);
-      annotation(j, parameter);
+      Name *action = lookup(j->android_actions, parameter);
+      if (action) {
+        write_word(j, format(j, ": %s|null", action->type));
+      } else {
+        annotation(j, parameter);
+      }
       if (!take(j, ",")) {
         break;
       }
@@ -4173,7 +4193,10 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       if (parent && parent->permitted && !lookup(parent->permitted, j->owner)) {
         error(j, "implementor not permitted");
       }
-      if (parent && parent->type && bean_interface(parent->type)) {
+      Name *action = lookup(j->android_actions, implemented);
+      if (action) {
+        write_word(j, action->type);
+      } else if (parent && parent->type && bean_interface(parent->type)) {
         j->events = 1;
         write_word(j, bean_interface(parent->type));
       } else if (!strcmp(implemented, "CharSequence") && !parent) {
