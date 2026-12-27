@@ -397,7 +397,7 @@ static Text type(Parser *p) {
     }
     need(p, ">");
     if (!strcmp(n, "Array") || !strcmp(n, "List") || !strcmp(n, "MutableList") ||
-        !strcmp(n, "Collection")) {
+        !strcmp(n, "Collection") || !strcmp(n, "Set")) {
       t = fmt(p, "%s[]", item);
     } else {
       t = fmt(p, "%s<%s>", n, item);
@@ -777,15 +777,22 @@ static Text primary(Parser *p, Numeric *kind) {
     p->list_init = 1;
     return fmt(p, "$listInit%s(%s,%s)", generic, size, init);
   }
-  if (!strcmp(n, "listOf") || !strcmp(n, "mutableListOf") || !strcmp(n, "emptyList") ||
-      !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") || !strcmp(n, "intArrayOf") ||
-      !strcmp(n, "byteArrayOf") || !strcmp(n, "doubleArrayOf") ||
-      !strcmp(n, "booleanArrayOf")) {
+  if (!strcmp(n, "Regex") && at(p, "(")) {
+    return fmt(p, "new RegExp(%s)", arguments(p));
+  }
+  /* Kotlin read-only sets share collection operations with lists. Materialize
+   * the unique elements once, in first-encounter order. */
+  int set = !strcmp(n, "setOf") || !strcmp(n, "emptySet");
+  if (set || !strcmp(n, "listOf") || !strcmp(n, "mutableListOf") ||
+      !strcmp(n, "emptyList") || !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") ||
+      !strcmp(n, "intArrayOf") || !strcmp(n, "byteArrayOf") ||
+      !strcmp(n, "doubleArrayOf") || !strcmp(n, "booleanArrayOf")) {
     if (take(p, "<")) {
       type(p);
       need(p, ">");
     }
-    return fmt(p, "[%s]", arguments(p));
+    Text items = arguments(p);
+    return fmt(p, set && *items ? "[...new Set([%s])]" : "[%s]", items);
   }
   if (!strcmp(n, "maxOf")) {
     return "Math.max";
@@ -862,6 +869,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return fmt(p, "%s%s%s", x, dot, n);
   }
   Text a = arguments(p);
+  if (!strcmp(n, "toSet") && !*a) {
+    return fmt(p, "[...new Set(%s)]", x);
+  }
   if (!strcmp(n, "singleOrNull") && !*a) {
     return fmt(p, "(($items:any)=>$items.length===1?$items[0]:null)(%s)", x);
   }

@@ -14,6 +14,7 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
         ("Division.kt", "2h 5m\n0h 59m\n2\n-3 -3 3 0\n8\n-3\n3\n-2147483648\n2500000000\n"
                         "3.5 -3.5 3.5 3.5\nzero\n"),
         ("Hours.kts", "420\n"),
+        ("Sets.kt", "3|2|1\ntrue\nfalse\n0\nb-a-c\n"),
         ("Local.kt", "1/2/2/3\nitem0|item1|item2\n0\nnegative\n4\n"),
         ("Nullable.kt", "null\nnull\nnull\n0\n100\nnull\n6 4\n7\n"),
         ("Main.kt", "yes 14 29\n4|9|16\n"),
