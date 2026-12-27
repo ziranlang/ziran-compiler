@@ -188,7 +188,36 @@ Type *check_property(Frontend *f, Type *t, const char *name) {
     }
   }
   if ((t->kind == ZX_OBJECT || t->kind == ZX_FUNCTION) && t->element) {
-    return t->element;
+    /* A named read selects the matching pattern before a broad string
+     * index, independently of the order of the declarations. */
+    Node *shape = t->syntax;
+    if (shape && shape->kind == N_INTERFACE) {
+      shape = shape->annotation;
+    }
+    Type *literal = NULL;
+    int broad = 0;
+    for (Node *index = shape && shape->kind == N_TYPE_OBJECT ? shape->items : NULL;
+         index; index = index->next) {
+      if (!index->text || strcmp(index->text, "[]") || !index->a || !index->a->type ||
+          !index->annotation || !index->annotation->type) {
+        continue;
+      }
+      Type *domain = index->a->type;
+      if (domain->kind == ZX_STRING && domain->syntax &&
+          domain->syntax->kind == N_TYPE_TEMPLATE) {
+        if (!literal) {
+          literal = frontend_literal(f, &(Node){.text = name}, ZX_STRING);
+        }
+        if (check_assignable(literal, domain, 0)) {
+          return index->annotation->type;
+        }
+      } else if (domain->kind == ZX_STRING) {
+        broad = 1;
+      }
+    }
+    if (!literal || broad) {
+      return t->element;
+    }
   }
   if (t->kind == ZX_FUNCTION) {
     return frontend_function_member(f, t, name);
