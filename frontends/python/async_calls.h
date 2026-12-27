@@ -101,16 +101,28 @@ static int body_suspends(Python *p, Tree *body) {
 
 static void find_asyncio(Python *p, Tree *n) {
   for (; n; n = n->next) {
+    /* Task construction needs the context snapshot hook even when only
+     * the basic asyncio calls are used. */
+    if (is(n, "Attribute") && !strcmp(text(n, "attr"), "get_context")) {
+      p->asyncio_sync = 1;
+    }
     int from = is(n, "ImportFrom");
-    if (is(n, "Import") || (from && !strcmp(text(n, "module"), "asyncio"))) {
+    if (is(n, "Import") || from) {
       for (Tree *a = field(n, "names"); a; a = more(a)) {
+        const char *module = from ? text(n, "module") : text(a, "name");
+        if (!strcmp(module, "contextvars") || !strcmp(module, "_contextvars")) {
+          p->asyncio_sync = 1;
+        }
+        if (strcmp(module, "asyncio")) {
+          continue;
+        }
         const char *name = field(a, "asname") ? text(a, "asname") : text(a, "name");
-        if (!from && !strcmp(text(a, "name"), "asyncio")) {
+        if (!from) {
           add_async_name(p, name, ASYNC_MODULE, NULL);
-        } else if (from && !strcmp(text(a, "name"), "run")) {
+        } else if (!strcmp(text(a, "name"), "run")) {
           add_async_name(p, name, ASYNC_RUN, NULL);
         }
-        p->async_entry |= from || !strcmp(text(a, "name"), "asyncio");
+        p->async_entry = 1;
       }
     }
     find_asyncio(p, n->child);

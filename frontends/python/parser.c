@@ -4620,7 +4620,8 @@ static const char *library_adapter(const char *file) {
                  !strcmp(file, "python-statistics/statistics.c") ||
                  !strcmp(file, "python-struct/struct.c")
              ? "$numericModule"
-         : !strcmp(file, "python-csv/csv.c")             ? "$floatModule"
+         : !strcmp(file, "python-csv/csv.c") || !strcmp(file, "python/os.c")
+             ? "$floatModule"
          : !strcmp(file, "python-itertools/itertools.c") ? "$plusModule"
          : !strcmp(file, "python-itertools/functools.c") ? "$functoolsModule"
          : !strcmp(file, "numpy/numpy.c") || !strcmp(file, "numpy/numpy_linalg.c")
