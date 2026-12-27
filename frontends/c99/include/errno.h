@@ -13,6 +13,7 @@ static inline int *__errno(void) {
 }
 #endif
 
+#define E2BIG 7
 #define EBADF 9
 #define ENOMEM 12
 #define ENODEV 19

@@ -1,8 +1,8 @@
 #ifndef ZIRAN_LANGINFO_H
 #define ZIRAN_LANGINFO_H
 #include <__locale.h>
+#include <nl_types.h>
 
-typedef int nl_item;
 #define CODESET 1
 #define D_T_FMT 2
 #define D_FMT 3

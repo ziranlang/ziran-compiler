@@ -73,21 +73,7 @@ static inline size_t wcstombs(char *dst, const wchar_t *s, size_t n) {
   return wcsrtombs(dst, &s, n, NULL);
 }
 
-#define RAND_MAX 32767
-static unsigned __rand_seed = 1;
-
-static inline void srand(unsigned seed) {
-  __rand_seed = seed;
-}
-
-static inline int __c_rand_next(unsigned *seed) {
-  *seed = *seed * 1103515245U + 12345U;
-  return (*seed >> 16) & RAND_MAX;
-}
-
-static inline int rand(void) {
-  return __c_rand_next(&__rand_seed);
-}
+#include <__random.h>
 
 #ifdef _GNU_SOURCE
 #include <__rand48.h>
