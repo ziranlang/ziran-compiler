@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
         ("Shorts.kt", "32766\n32767\n-32768\n-32767\n5\n0, 0\n0\n-32768\n32767\nnegative\nFailed requirement.\n"),
         ("Sets.kt", "3|2|1\ntrue\nfalse\n0\nb-a-c\n"),
         ("Local.kt", "1/2/2/3\nitem0|item1|item2\n0\nnegative\n4\n"),
+        ("RunReturn.kt", "stopped\nidle\nring\nlocal\n"),
         ("Nullable.kt", "null\nnull\nnull\n0\n100\nnull\n6 4\n7\n"),
         ("Main.kt", "yes 14 29\n4|9|16\n"),
         ("Templates.kt", "61,2,992,1000\n75\n} done\nraw 1|2\nnested value 3\n$literal\n"),

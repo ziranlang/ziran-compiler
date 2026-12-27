@@ -9,6 +9,34 @@ static Text android_context_type(Parser *p, Text n) {
   Text app = !strncmp(path, "android.app.", 12)               ? path + 12
              : !imported && has(p->wildcards, "android.app.") ? n
                                                               : NULL;
+  if (!strcmp(path, "android.graphics.drawable.Icon")) {
+    p->notification_used = p->alarm_used = p->android_context = p->map_used =
+        p->broadcast_used = p->intent_used = 1;
+    return "$KNotificationIcon";
+  }
+  Text outer = lookup(p->type_imports, "Notification");
+  if (!app && !strncmp(n, "Notification.", 13) && outer &&
+      !strcmp(outer, "android.app.Notification")) {
+    app = n;
+  }
+  if (app &&
+      (!strcmp(app, "Notification") || !strcmp(app, "NotificationManager") ||
+       !strcmp(app, "NotificationChannel") || !strcmp(app, "Notification.Builder") ||
+       !strcmp(app, "Notification.Action") ||
+       !strcmp(app, "Notification.Action.Builder"))) {
+    p->notification_used = p->alarm_used = p->android_context = p->map_used =
+        p->broadcast_used = p->intent_used = 1;
+    if (!strcmp(app, "Notification.Builder")) {
+      return "$KNotificationBuilder";
+    }
+    if (!strcmp(app, "Notification.Action")) {
+      return "$KNotificationAction";
+    }
+    if (!strcmp(app, "Notification.Action.Builder")) {
+      return "$KNotificationActionBuilder";
+    }
+    return fmt(p, "$K%s", app);
+  }
   if ((app && !strcmp(app, "AlarmManager.AlarmClockInfo")) ||
       (!strcmp(n, "AlarmManager.AlarmClockInfo") &&
        lookup(p->type_imports, "AlarmManager") &&

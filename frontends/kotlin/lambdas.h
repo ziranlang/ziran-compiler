@@ -62,6 +62,16 @@ static Text named_lambda(Parser *p, int render, Text label) {
     bind_name(p, &p->locals, "isActive");
     p->locals->access = "$jobScope.isActive";
     take(p, "->");
+  } else if (render == NOTIFICATION_LAMBDA) {
+    Text builder = fmt(p, "$notification%u", p->serial++);
+    params = fmt(p, "%s:$KNotificationBuilder", builder);
+    bind_name(p, &p->locals, "$notificationReceiver");
+    p->locals->access = builder;
+    for (int i = 0; notification_setters[i]; i++) {
+      bind_name(p, &p->locals, notification_setters[i]);
+      p->locals->access = fmt(p, "%s.%s", builder, notification_setters[i]);
+    }
+    take(p, "->");
   } else if (render > 1) {
     if (lambda_parameters(*p) && !take(p, "->")) {
       source_error(p->src, p->start, "layout content takes no explicit parameter");

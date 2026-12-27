@@ -170,6 +170,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.intent_used |= p.intent_used;
     shared.broadcast_used |= p.broadcast_used;
     shared.alarm_used |= p.alarm_used;
+    shared.notification_used |= p.notification_used;
     shared.android_receivers = p.android_receivers;
     shared.android_services = p.android_services;
     shared.android_application = p.android_application;

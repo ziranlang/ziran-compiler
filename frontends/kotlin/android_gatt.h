@@ -5,7 +5,8 @@ static Text android_field(Parser *p, Text path) {
     return NULL;
   }
   Text field = strrchr(path, '.');
-  if (!field || !isupper((unsigned char)field[1])) {
+  if (!field ||
+      (!isupper((unsigned char)field[1]) && strncmp(path, "android.R.", 10))) {
     return NULL;
   }
   return java_sdk_constant(fmt(p, "%.*s#%s", (int)(field - path), path, field + 1));

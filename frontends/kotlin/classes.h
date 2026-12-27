@@ -421,8 +421,9 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         bind_android_receiver(p, "$KContext", &p->fields, "this");
         bind_name(p, &p->fields, "$androidService");
         p->fields->declared_type = "$KService";
-        static Text const methods[] = {"stopSelf", "stopSelfResult", "application",
-                                       "javaClass", NULL};
+        static Text const methods[] = {"stopSelf",        "stopSelfResult",
+                                       "startForeground", "application",
+                                       "javaClass",       NULL};
         for (int i = 0; methods[i]; i++) {
           bind_name(p, &p->fields, methods[i]);
         }

@@ -66,7 +66,7 @@ typedef struct {
       layout_receiver, collecting;
   Text room_tables;
   int room_version, room_open, datastore_used, android_context;
-  int uuid_used, utf8_used, intent_used, broadcast_used, alarm_used;
+  int uuid_used, utf8_used, intent_used, broadcast_used, alarm_used, notification_used;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
       monitor_annotation;
   int compose_star, saveable_star, compose_used, box_used, flow_used, button_used,
@@ -93,7 +93,8 @@ typedef struct {
   size_t private_position;
   unsigned file_id;
   Name *declarations, *references, *map_expressions, *list_expressions;
-  Name *set_expressions, *intent_expressions, *string_expressions;
+  Name *set_expressions, *intent_expressions, *notification_builders,
+      *string_expressions;
 } Parser;
 
 static Text fmt(Parser *p, Text format, ...) {
@@ -545,6 +546,7 @@ static void annotations(Parser *p) {
 #include "android_receivers.h"
 #include "android_services.h"
 #include "android_alarms.h"
+#include "android_notifications.h"
 #include "private_files.h"
 #include "jobs.h"
 #include "java_values.h"
@@ -792,7 +794,7 @@ static Text constraints(Parser *p, Text generic) {
   return fmt(p, "<%s>", result);
 }
 
-enum { INLINE_ITERATION = -1, SUSPEND_LAMBDA = -2 };
+enum { INLINE_ITERATION = -1, SUSPEND_LAMBDA = -2, NOTIFICATION_LAMBDA = -3 };
 
 static Text named_lambda(Parser *, int, Text);
 
@@ -1079,6 +1081,7 @@ static Text literal(Parser *p, Text t) {
     p->intent_used |= q.intent_used;
     p->broadcast_used |= q.broadcast_used;
     p->alarm_used |= q.alarm_used;
+    p->notification_used |= q.notification_used;
     p->android_context |= q.android_context;
     p->mutex_used |= q.mutex_used;
     p->state_flow_used |= q.state_flow_used;
@@ -1511,6 +1514,10 @@ static Text primary(Parser *p, Numeric *kind) {
       source_error(p->src, p->start, "unknown Kotlin receiver label %s", p->token);
     }
   }
+  Name *builder = find_name(p->locals, "$notificationReceiver");
+  if (builder && take(p, "this")) {
+    return builder->access;
+  }
   if (p->layout_receiver && take(p, "this")) {
     return "$layout";
   }
@@ -1586,6 +1593,11 @@ static Text primary(Parser *p, Numeric *kind) {
       Text platform = android_context_type(p, n);
       if (platform &&
           (!strcmp(platform, "$KFile") || !strcmp(platform, "$KRandomAccessFile"))) {
+        return fmt(p, "new %s(%s)", platform, arguments(p));
+      }
+      if (platform && (!strcmp(platform, "$KNotificationChannel") ||
+                       !strcmp(platform, "$KNotificationBuilder") ||
+                       !strcmp(platform, "$KNotificationActionBuilder"))) {
         return fmt(p, "new %s(%s)", platform, arguments(p));
       }
       if (platform && !strcmp(platform, "$KAudioRecord")) {
@@ -1678,6 +1690,20 @@ static Text primary(Parser *p, Numeric *kind) {
         return "$KUUID";
       }
       Text android_type = android_context_type(p, n);
+      if (android_type && !strcmp(android_type, "$KNotification")) {
+        Parser look = *p;
+        need(&look, ".");
+        int action = take(&look, "Action") && take(&look, ".");
+        if (take(&look, "Builder") && at(&look, "(")) {
+          *p = look;
+          Text result =
+              fmt(p, "new %s(%s)",
+                  action ? "$KNotificationActionBuilder" : "$KNotificationBuilder",
+                  arguments(p));
+          return action ? result
+                        : collection_result(p, &p->notification_builders, result);
+        }
+      }
       if (android_type) {
         return android_type;
       }
@@ -1827,7 +1853,10 @@ static Text primary(Parser *p, Numeric *kind) {
       }
     }
     if (!strcmp(n, "run") && !owner && !has(p->results, n) && at(p, "{")) {
-      return fmt(p, "(%s)()", named_lambda(p, 0, n));
+      p->in_use++;
+      Text callback = named_lambda(p, 0, n);
+      p->in_use--;
+      return fmt(p, "(%s)()", callback);
     }
     if (!strcmp(n, "synchronized") &&
         (!owner || !strcmp(owner, "kotlin.synchronized")) && !has(p->results, n) &&
@@ -2123,8 +2152,15 @@ static Text primary(Parser *p, Numeric *kind) {
       Text args = arguments(p);
       Text invoke = fmt(p, "$extension_%s(%s%s%s)", key, implicit_receiver,
                         *args ? "," : "", args);
-      return candidate->suspends && p->in_suspend ? fmt(p, "(yield* %s)", invoke)
-                                                  : invoke;
+      if (candidate->suspends && p->in_suspend) {
+        invoke = fmt(p, "(yield* %s)", invoke);
+      }
+      Name *result = find_name(p->results, key);
+      if (result && result->declared_type &&
+          !strcmp(result->declared_type, "$KNotificationBuilder")) {
+        return collection_result(p, &p->notification_builders, invoke);
+      }
+      return invoke;
     }
   }
   n = reference(p, n);
@@ -2881,6 +2917,23 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (at(p, "{") && (!strcmp(n, "mapIndexed") || !strcmp(n, "sortedBy"))) {
     return collection_lambda(p, x, n);
+  }
+  if (p->notification_used && !has(p->extensions, n) &&
+      (collection_expression(p->notification_builders, x) ||
+       (local && local->declared_type &&
+        !strcmp(local->declared_type, "$KNotificationBuilder")))) {
+    if (!strcmp(n, "apply") && at(p, "{")) {
+      Text work = named_lambda(p, NOTIFICATION_LAMBDA, n);
+      Text applied = fmt(
+          p,
+          "(($builder:$KNotificationBuilder)=>{(%s)($builder);return $builder;})(%s)",
+          work, x);
+      return collection_result(p, &p->notification_builders, applied);
+    }
+    if (at(p, "(") && notification_setter(n)) {
+      Text result = fmt(p, "%s%s%s(%s)", x, dot, n, arguments(p));
+      return collection_result(p, &p->notification_builders, result);
+    }
   }
   if (!strcmp(n, "let") && !has(p->extensions, n) && (at(p, "(") || at(p, "{")) &&
       !(local && local->declared_type &&
@@ -3744,6 +3797,9 @@ static Text stmt(Parser *p) {
     bind_name(p, &p->locals, n);
     p->locals->suspends = suspended;
     p->locals->numeric = annotated ? declared : inferred;
+    if (!annotated && collection_expression(p->notification_builders, v)) {
+      declared_type = "$KNotificationBuilder";
+    }
     if (!annotated && collection_expression(p->intent_expressions, v)) {
       declared_type = "$KIntent";
     }
@@ -4291,6 +4347,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->utf8_used) {
     body = fmt(p, "%s%s", utf8_support, body);
   }
+  if (p->notification_used) {
+    body = fmt(p, "%s%s", android_notification_support, body);
+  }
   if (p->alarm_used) {
     body = fmt(p, "%s%s", android_alarm_support, body);
   }
@@ -4309,9 +4368,13 @@ static Node *kotlin_tree(Parser *p, Text body) {
         fmt(p, "%s%s", p->gatt_used ? android_gatt_members : "",
             (p->pcm_used || p->gatt_used || p->alarm_used)
                 ? fmt(p,
-                      "getSystemService(type:any):any{%s%s%sthrow "
+                      "getSystemService(type:any):any{%s%s%s%sthrow "
                       "{$exception:'UnsupportedOperationException',message:type."
                       "name};}",
+                      p->notification_used
+                          ? "if(type.name==='android.app.NotificationManager')return "
+                            "$kNotifications;"
+                          : "",
                       p->alarm_used
                           ? "if(type.name==='android.app.AlarmManager')return $kAlarms;"
                           : "",
