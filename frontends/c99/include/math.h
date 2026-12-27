@@ -81,11 +81,19 @@ typedef double double_t;
 #define HUGE_VAL ((double)INFINITY)
 #define HUGE_VALF INFINITY
 #define HUGE_VALL HUGE_VAL
+#ifdef _GNU_SOURCE
+#define FP_INFINITE 1
+#define FP_NAN 2
+#define FP_NORMAL 4
+#define FP_SUBNORMAL 8
+#define FP_ZERO 16
+#else
 #define FP_NAN 0
 #define FP_INFINITE 1
 #define FP_ZERO 2
 #define FP_SUBNORMAL 3
 #define FP_NORMAL 4
+#endif
 #define FP_ILOGB0 INT_MIN
 #define FP_ILOGBNAN INT_MAX
 

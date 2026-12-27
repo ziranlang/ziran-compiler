@@ -32,6 +32,72 @@ static inline int isnormall(long double x) {
   return __classify(x, LDBL_MIN) == FP_NORMAL;
 }
 
+/* Preserve the declared argument precision for Bionic's exported
+ * classifiers, including binary32 subnormals promoted during evaluation. */
+static inline int __fpclassify(double x) {
+  return fpclassify(x);
+}
+
+static inline int __isfinite(double x) {
+  return isfinite(x);
+}
+
+static inline int __isnan(double x) {
+  return isnan(x);
+}
+
+static inline int __isinf(double x) {
+  return isinf(x);
+}
+
+static inline int __isnormal(double x) {
+  return isnormal(x);
+}
+
+static inline int __fpclassifyf(float x) {
+  return fpclassify(x);
+}
+
+static inline int __isfinitef(float x) {
+  return isfinitef(x);
+}
+
+static inline int __isnanf(float x) {
+  return isnanf(x);
+}
+
+static inline int __isinff(float x) {
+  return isinff(x);
+}
+
+static inline int __isnormalf(float x) {
+  return isnormalf(x);
+}
+
+static inline int __fpclassifyl(long double x) {
+  return fpclassify(x);
+}
+
+static inline int __isfinitel(long double x) {
+  return isfinitel(x);
+}
+
+static inline int __isnanl(long double x) {
+  return isnanl(x);
+}
+
+static inline int __isinfl(long double x) {
+  return isinfl(x);
+}
+
+static inline int __isnormall(long double x) {
+  return isnormall(x);
+}
+
+static inline int __fpclassifyd(double x) {
+  return fpclassify(x);
+}
+
 static inline int finite(double x) {
   return isfinite(x);
 }

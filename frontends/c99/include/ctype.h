@@ -59,6 +59,14 @@ static inline int toupper(int c) {
 }
 
 #ifdef _GNU_SOURCE
+static inline int _tolower(int c) {
+  return c | 32;
+}
+
+static inline int _toupper(int c) {
+  return c ^ 32;
+}
+
 static inline int isascii(int c) {
   return c >= 0 && c <= 127;
 }

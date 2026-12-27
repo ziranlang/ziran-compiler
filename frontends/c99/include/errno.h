@@ -7,11 +7,18 @@
 int __ziran_errno;
 #define errno __ziran_errno
 
+#ifdef _GNU_SOURCE
+static inline int *__errno(void) {
+  return &__ziran_errno;
+}
+#endif
+
 #define ENOMEM 12
 #define EINVAL 22
 #define EOVERFLOW 75
 
 #define ESRCH 3
 #define ENOSPC 28
+#define ENOTSUP 95
 #define EAFNOSUPPORT 97
 #endif

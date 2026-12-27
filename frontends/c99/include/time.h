@@ -3,6 +3,9 @@
 #include <ziran_value.h>
 #include <math.h>
 #include <stdio.h>
+#ifdef _GNU_SOURCE
+#include <__clockid.h>
+#endif
 
 typedef long clock_t;
 typedef long time_t;

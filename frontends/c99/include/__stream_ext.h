@@ -151,3 +151,62 @@ static inline int fgetpos64(FILE *f, fpos64_t *pos) {
 static inline int fsetpos64(FILE *f, const fpos64_t *pos) {
   return fsetpos(f, pos);
 }
+
+static inline char *__fgets_chk(char *dst, int n, FILE *stream, size_t available) {
+  if (n < 0 || (size_t)n > available) {
+    abort();
+  }
+  return fgets(dst, n, stream);
+}
+
+static inline size_t __fread_chk(void *data, size_t size, size_t count, FILE *stream,
+                                 size_t available) {
+  if (size && count > available / size) {
+    abort();
+  }
+  return fread(data, size, count, stream);
+}
+
+static inline size_t __fwrite_chk(const void *data, size_t size, size_t count,
+                                  FILE *stream, size_t available) {
+  if (size && count > available / size) {
+    abort();
+  }
+  return fwrite(data, size, count, stream);
+}
+
+static inline int __vsnprintf_chk(char *dst, size_t n, int flags, size_t available,
+                                  const char *fmt, va_list args) {
+  (void)flags;
+  if (n > available) {
+    abort();
+  }
+  return vsnprintf(dst, n, fmt, args);
+}
+
+static inline int __vsprintf_chk(char *dst, int flags, size_t available,
+                                 const char *fmt, va_list args) {
+  int n = __vsnprintf_chk(dst, available, flags, available, fmt, args);
+  if (n >= 0 && (size_t)n >= available) {
+    abort();
+  }
+  return n;
+}
+
+static inline int __sprintf_chk(char *dst, int flags, size_t available, const char *fmt,
+                                ...) {
+  va_list args;
+  va_start(args, fmt);
+  int n = __vsprintf_chk(dst, flags, available, fmt, args);
+  va_end(args);
+  return n;
+}
+
+static inline int __snprintf_chk(char *dst, size_t n, int flags, size_t available,
+                                 const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  int result = __vsnprintf_chk(dst, n, flags, available, fmt, args);
+  va_end(args);
+  return result;
+}

@@ -73,6 +73,7 @@ static inline char *strerror(int code) {
 
 #ifdef _GNU_SOURCE
 #include <__byte_ext.h>
+#include <__checked.h>
 #endif
 
 #ifdef _GNU_SOURCE
