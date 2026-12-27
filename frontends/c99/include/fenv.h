@@ -27,7 +27,8 @@ static const fenv_t __c_default_env = {0, FE_TONEAREST, 0};
 #define FE_DFL_ENV (&__c_default_env)
 
 #ifdef _GNU_SOURCE
-#include <signal.h>
+/* Raising SIGFPE must not pull stdio formatting into a partial math.h. */
+#include <__signal_core.h>
 
 static inline int fegetexcept(void) {
   return __c_fenv.enabled;
