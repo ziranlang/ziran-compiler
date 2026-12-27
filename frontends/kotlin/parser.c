@@ -831,6 +831,12 @@ static Text type_with_result(Parser *p, Numeric *callback_result) {
   }
   if (!lookup(p->source_types, n)) {
     if (!strcmp(imported_type ? imported_type : n,
+                "androidx.compose.foundation.layout.PaddingValues") ||
+        (!imported_type && p->layout_star && !strcmp(n, "PaddingValues"))) {
+      t = "{left:number|(()=>number),right:number|(()=>number),"
+          "top:number|(()=>number),bottom:number|(()=>number)}";
+    }
+    if (!strcmp(imported_type ? imported_type : n,
                 "androidx.compose.ui.graphics.vector.ImageVector") ||
         (!imported_type && !strcmp(n, "ImageVector") &&
          has(p->wildcards, "androidx.compose.ui.graphics.vector."))) {

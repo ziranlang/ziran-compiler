@@ -25,7 +25,7 @@ static int foundation_member(Parser *p, Text name, Text member) {
                  !has(p->results, name));
 }
 
-enum { CANVAS_LAYOUT = -1, SPACER_LAYOUT = -2, LOCAL_MODIFIER = -3 };
+enum { CANVAS_LAYOUT = -1, SPACER_LAYOUT = -2, LOCAL_MODIFIER = -3, LAZY_LAYOUT = -4 };
 
 static int drawing_symbol(Parser *, Text, Text, Text);
 
@@ -41,7 +41,7 @@ static Text modifier_chain(Parser *p, int layout) {
   unsigned detectors = 0;
   Text scroll = NULL, semantics = NULL, click = NULL, toggle = NULL;
   Parser q = *p;
-  Text style = NULL;
+  Text style = NULL, scaffold_padding = NULL;
   while (take(&q, ".")) {
     Text member = next(&q);
     Text extension = lookup(q.type_imports, member);
@@ -255,6 +255,22 @@ static Text modifier_chain(Parser *p, int layout) {
       return NULL;
     }
     Text part = NULL;
+    /* Scaffold edges can be live bar measurements. Keep them separate from
+     * fixed CSS dimensions when this list also consumes the same insets. */
+    if (layout == LAZY_LAYOUT && layout_symbol(&q, member, "padding") &&
+        !scaffold_padding && has(q.locals, q.token)) {
+      Parser probe = q;
+      Text edges = next(&probe);
+      if (take(&probe, ")") && take(&probe, ".") &&
+          layout_symbol(&probe, probe.token, "consumeWindowInsets")) {
+        next(&probe);
+        if (take(&probe, "(") && take(&probe, edges) && take(&probe, ")")) {
+          q = probe;
+          scaffold_padding = edges;
+          continue;
+        }
+      }
+    }
     if (layout_symbol(&q, member, "safeDrawingPadding") ||
         layout_symbol(&q, member, "imePadding")) {
       /* ZxActivity.applyContentInsets consumes the union at the scene root.
@@ -497,6 +513,9 @@ static Text modifier_chain(Parser *p, int layout) {
   }
   *p = q;
   Text result = style ? fmt(p, "(%s)", style) : "''";
+  if (scaffold_padding) {
+    result = fmt(p, "%s,scaffoldPadding:%s", result, scaffold_padding);
+  }
   if (detectors && layout == SPACER_LAYOUT) {
     return NULL;
   }
@@ -542,6 +561,51 @@ static Text layout_option(Parser *p, Text slot, int layout) {
       *p = q;
     }
     return result;
+  }
+  if (layout == LAZY_LAYOUT && !strcmp(slot, "contentPadding") &&
+      layout_symbol(&q, owner, "PaddingValues") && take(&q, "(")) {
+    /* A single positional value covers all four edges. With two values
+     * Kotlin selects the horizontal/vertical overload. Evaluate in order. */
+    Text fields = "";
+    enum { HORIZONTAL = 1, VERTICAL = 2, ALL = 3 };
+    unsigned used = 0;
+    while (!take(&q, ")")) {
+      Parser arg = q;
+      Text key = next(&arg);
+      int named = take(&arg, "=");
+      unsigned axis = used ? VERTICAL : HORIZONTAL;
+      if (named) {
+        q = arg;
+        if (!strcmp(key, "all")) {
+          axis = ALL;
+        } else if (!strcmp(key, "horizontal")) {
+          axis = HORIZONTAL;
+        } else if (!strcmp(key, "vertical")) {
+          axis = VERTICAL;
+        } else {
+          return NULL;
+        }
+      }
+      Text amount = expr(&q, 0);
+      int more = take(&q, ",") && !at(&q, ")");
+      if (!named && !used && !more) {
+        axis = ALL;
+      }
+      if (used & axis) {
+        source_error(q.src, q.start, "duplicate list padding dimension");
+      }
+      used |= axis;
+      fields = fmt(&q, "%s%s:%s,", fields,
+                   axis == ALL ? "all" : axis == VERTICAL ? "y" : "x", amount);
+      if (!more) {
+        need(&q, ")");
+        break;
+      }
+    }
+    *p = q;
+    return fmt(p,
+               "(($d:any)=>{const x=$d.x??$d.all??0,y=$d.y??$d.all??0;"
+               "return {left:x,right:x,top:y,bottom:y};})({%s})", fields);
   }
   if (((!strcmp(slot, "contentPadding") && layout_symbol(&q, owner, "PaddingValues")) ||
        (!strcmp(slot, "shape") && path &&
@@ -866,7 +930,7 @@ static Text lazy_column(Parser *p, size_t site) {
                          "flingBehavior",
                          "userScrollEnabled",
                          "overscrollEffect"};
-  Text options = lazy_args(p, names, sizeof names / sizeof *names, 0, 0, 0);
+  Text options = lazy_args(p, names, sizeof names / sizeof *names, 0, 0, LAZY_LAYOUT);
   int outer = p->lazy_builder;
   p->lazy_builder = 1;
   p->rendering = 0;
