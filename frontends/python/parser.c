@@ -1246,7 +1246,7 @@ static const char *const *library_exports(const char *module) {
   static const char *const wsgi_util_names[] = {
       "FileWrapper",     "guess_scheme",           "application_uri", "request_uri",
       "shift_path_info", "setup_testing_defaults", "is_hop_by_hop",   NULL};
-  static const char *const wsgi_header_names[] = {"Headers", NULL};
+  static const char *const wsgi_header_names[] = {"Headers", "re", "tspecials", NULL};
   static const char *const sched_names[] = {"scheduler", NULL};
   static const char *const rpc_names[] = {"client", NULL};
   static const char *const rpc_client_names[] = {
@@ -5691,6 +5691,11 @@ static void close_links(Python *p, Prelude *links, const char *body,
   do {
     while (links->count) {
       size_t i = links->pending[--links->count];
+      /* RegexFlag is constructed even when another library imports re on
+       * behalf of a program that never names re or IntFlag itself. */
+      if (!strcmp(intrinsics[i].name, "$lib_re")) {
+        links->events |= EVENT_INT_ENUM | EVENT_FLAG;
+      }
       require_intrinsics(p, links, intrinsics[i].body);
     }
     for (size_t i = 0; i < sizeof links->used; i++) {
