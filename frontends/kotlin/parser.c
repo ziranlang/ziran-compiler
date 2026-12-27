@@ -43,6 +43,7 @@ typedef struct {
   unsigned depth;
   Name *fields, *locals;
   int ranges, sum, receiver, division;
+  int coerce, substring, narrow;
   Name *results;
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations;
@@ -521,6 +522,9 @@ static Text literal(Parser *p, Text t) {
     p->ranges = q.ranges;
     p->sum = q.sum;
     p->division = q.division;
+    p->coerce = q.coerce;
+    p->substring = q.substring;
+    p->narrow = q.narrow;
     out = fmt(p, "%s${%s}", out, value);
     i += q.pos;
     start = i + 1;
@@ -762,10 +766,15 @@ static Text primary(Parser *p, Numeric *kind) {
   return n;
 }
 
-static Text member(Parser *p, Text x, Text dot) {
+static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
+  Numeric receiver = *kind;
   Text n = name(p);
+  *kind = NON_NUMERIC;
   if (!strcmp(n, "size")) {
     n = "length";
+  }
+  if (!strcmp(n, "length")) {
+    *kind = INTEGER;
   }
   if (!strcmp(n, "uppercase")) {
     n = "toUpperCase";
@@ -797,6 +806,17 @@ static Text member(Parser *p, Text x, Text dot) {
   Text a = arguments(p);
   if (has(p->extensions, n)) {
     return fmt(p, "%s(%s%s%s)", n, x, *a ? "," : "", a);
+  }
+  if (!strcmp(n, "coerceIn") && receiver && !strcmp(dot, ".")) {
+    *kind = receiver;
+    p->coerce = 1;
+    return fmt(p, "$coerceIn(%s,%s)", x, a);
+  }
+  if ((!strcmp(n, "substringBefore") || !strcmp(n, "substringAfter")) &&
+      !strcmp(dot, ".")) {
+    p->substring = 1;
+    return fmt(p, "$substring(%s,%s,%s)", x,
+               !strcmp(n, "substringAfter") ? "true" : "false", a);
   }
   if (!strcmp(n, "join") && !*a) {
     a = "\", \"";
@@ -831,10 +851,23 @@ static Text member(Parser *p, Text x, Text dot) {
   if (!strcmp(n, "toString")) {
     return fmt(p, "String(%s)", x);
   }
-  if (!strcmp(n, "toInt")) {
+  if (!strcmp(n, "toInt") && !*a) {
+    *kind = INTEGER;
+    if (receiver == WIDE_INTEGER) {
+      return fmt(p, "(%s|0)", x);
+    }
+    if (receiver == FLOATING) {
+      p->narrow = 1;
+      return fmt(p, "$toInt(%s)", x);
+    }
     return fmt(p, "Math.trunc(Number(%s))", x);
   }
+  if (!strcmp(n, "toLong") && !*a && receiver) {
+    *kind = WIDE_INTEGER;
+    return receiver == FLOATING ? fmt(p, "Math.trunc(%s)", x) : x;
+  }
   if (!strcmp(n, "toDouble")) {
+    *kind = FLOATING;
     return fmt(p, "Number(%s)", x);
   }
   if (!strcmp(n, "sum")) {
@@ -887,10 +920,7 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     }
     if (at(p, ".") || at(p, "?.")) {
       Text dot = next(p);
-      kind = at(p, "toInt") || at(p, "length") || at(p, "size") ? INTEGER
-             : at(p, "toDouble")                                ? FLOATING
-                                                                : NON_NUMERIC;
-      x = member(p, x, dot);
+      x = member(p, x, dot, &kind);
       continue;
     }
     if (at(p, "(")) {
@@ -1170,6 +1200,9 @@ static Text function(Parser *p, int method) {
   Numeric inferred = NON_NUMERIC;
   Text body =
       take(p, "=") ? fmt(p, "{return %s;}", typed_expr(p, 0, &inferred)) : block(p);
+  if (method == 1) {
+    bind_name(p, &p->fields, n);
+  }
   if (!method) {
     bind_name(p, &p->results, n);
     p->results->numeric = annotated ? declared : inferred;
@@ -1262,7 +1295,22 @@ Node *kotlin_parse(Source *source) {
     body = fmt(p, "%s%s\n", body, decl);
   }
   Text text = fmt(
-      p, "import { print as $println } from \"ziran\";\n%s%s%s%s",
+      p, "import { print as $println } from \"ziran\";\n%s%s%s%s%s%s%s",
+      p->coerce ? "function $coerceIn(x:number,lo:number,hi:number):number{"
+                  "if(lo>hi)throw "
+                  "{$exception:'IllegalArgumentException',message:'Empty range'};"
+                  "return x<lo?lo:x>hi?hi:x;}\n"
+                : "",
+      p->narrow ? "function $toInt(x:number):number{if(x!==x)return 0;"
+                  "return x>2147483647?2147483647:x< "
+                  "-2147483648?-2147483648:Math.trunc(x)+0;}\n"
+                : "",
+      p->substring ? "function "
+                     "$substring(x:string,after:boolean,delimiter:string,missing:"
+                     "string=x):string{"
+                     "const i=x.indexOf(delimiter);if(i<0)return missing;"
+                     "return after?x.slice(i+delimiter.length):x.slice(0,i);}\n"
+                   : "",
       p->division
           ? "function $idiv(a:number,b:number,narrow:boolean){"
             "if(b===0)throw {$exception:'ArithmeticException',message:'/ by zero'};"
