@@ -66,7 +66,7 @@ typedef struct {
       layout_receiver, collecting;
   Text room_tables;
   int room_version, room_open;
-  int room_dao, room_star, room_entity, time_star, calendar, monitor_used,
+  int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
       monitor_annotation;
   int compose_star, saveable_star, compose_used, box_used, flow_used, button_used,
       field_used, material_used, dialog_used, rendering, compose_annotation,
@@ -532,6 +532,8 @@ static void annotations(Parser *p) {
   }
 }
 
+#include "zoned_time.h"
+
 static Text type(Parser *p) {
   enter(p);
   annotations(p);
@@ -594,6 +596,10 @@ static Text type(Parser *p) {
   }
   Text t = n;
   Text imported_type = lookup(p->type_imports, n);
+  Text time_type = kotlin_time_type(p, n, imported_type);
+  if (time_type) {
+    t = time_type;
+  }
   if ((imported_type && !strcmp(imported_type, "java.time.LocalDate")) ||
       (!imported_type && p->time_star && !strcmp(n, "LocalDate") &&
        !lookup(p->source_types, n))) {
@@ -970,6 +976,7 @@ static Text literal(Parser *p, Text t) {
     p->map_used |= q.map_used;
     p->monitor_used |= q.monitor_used;
     p->calendar |= q.calendar;
+    p->zoned_time |= q.zoned_time;
     p->uri = q.uri;
     p->android_uri = q.android_uri;
     p->exception_types |= q.exception_types;
@@ -1429,6 +1436,10 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n)) {
     Text owner = lookup(p->type_imports, n);
+    Text time_value = kotlin_time_primary(p, n, owner, kind);
+    if (time_value) {
+      return time_value;
+    }
     if (!has(p->results, n) &&
         (owner ? !strcmp(owner, "kotlinx.coroutines.withContext")
                : p->coroutine_star && !strcmp(n, "withContext")) &&
@@ -3361,6 +3372,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->monitor_used) {
     body = fmt(p, "%s\n%s", java_monitor_source(), body);
+  }
+  if (p->zoned_time) {
+    body = fmt(p, "%s\n%s", kotlin_zoned_time_support, body);
   }
   if (p->calendar) {
     body = fmt(p, "%s\n%s", java_calendar_source(p->src, p->compiler_root), body);

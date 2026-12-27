@@ -159,6 +159,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.room_open |= p.room_open;
     shared.monitor_used |= p.monitor_used;
     shared.calendar |= p.calendar;
+    shared.zoned_time |= p.zoned_time;
     shared.uri |= p.uri;
     shared.android_uri |= p.android_uri;
     shared.random_used |= p.random_used;
