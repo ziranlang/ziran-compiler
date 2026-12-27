@@ -3742,7 +3742,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "indices")) {
     p->ranges = 1;
-    return fmt(p, "$kotlinRange(0,%s.length,2)", x);
+    Text indices = fmt(p, "$kotlinRange(0,%s.length,2)", x);
+    associate(p, &p->element_types, indices, "Int");
+    return indices;
   }
   if (!strcmp(n, "lastIndex") && !at(p, "(") && !has(p->extensions, n) &&
       !(local && local->declared_type &&
@@ -4943,6 +4945,16 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       x = fmt(p, "new $Pair(%s,%s)", x, y);
       continue;
     }
+    if (prec == 9) {
+      p->ranges = 1;
+      x = fmt(p, "$kotlinRange(%s,%s,%s)", x, y, op);
+      if (kind && kind <= WIDE_INTEGER && right && right <= WIDE_INTEGER) {
+        Text item = kind == INTEGER && right == INTEGER ? "Int" : "Long";
+        associate(p, &p->element_types, x, item);
+      }
+      kind = NON_NUMERIC;
+      continue;
+    }
     /* DrawScope expressions may use inferred locals or a local function
      * returning Offset. Evaluate each operand once before dispatching. */
     if (!kind && has(p->locals, "$drawScope") && strlen(op) == 1 &&
@@ -4972,9 +4984,6 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       Text quotient =
           fmt(p, "$idiv(%s,%s,%s)", x, y, kind == INTEGER ? "true" : "false");
       x = assign ? fmt(p, "(%s = %s)", x, quotient) : quotient;
-    } else if (prec == 9) {
-      p->ranges = 1;
-      x = fmt(p, "$kotlinRange(%s,%s,%s)", x, y, op);
     } else {
       x = fmt(p, "(%s %s %s)", x, op, y);
     }
@@ -5032,6 +5041,9 @@ static Text kotlin_for(Parser *p) {
   Text values = expr(p, 0);
   need(p, ")");
   Text element = element_type(p, values);
+  if (element && !*binds) {
+    body_locals->numeric = numeric_type(element);
+  }
   if (element && lookup(p->data_fields, element)) {
     for (Name *part = body_locals; part != outer; part = part->next) {
       if (!part->component) {
