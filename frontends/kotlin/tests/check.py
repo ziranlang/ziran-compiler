@@ -15,6 +15,7 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
                         "3.5 -3.5 3.5 3.5\nzero\n"),
         ("Hours.kts", "420\n"),
         ("Main.kt", "yes 14 29\n4|9|16\n"),
+        ("Templates.kt", "61,2,992,1000\n75\n} done\nraw 1|2\nnested value 3\n$literal\n"),
         ("Features.kt", "1 17\n7\n3\n"),
     ]:
         image = Path(scratch) / f"{name}.zx"

@@ -111,6 +111,46 @@ static int digit(unsigned char c) {
   return isdigit(c);
 }
 
+static void enter(Parser *p);
+static Text next(Parser *p);
+
+/* A template expression uses Kotlin tokens, including nested strings and
+ * comments. Only its matching brace returns to the outer literal. */
+static size_t string_end(Parser *p) {
+  Text s = p->src->text;
+  char quote = s[p->start];
+  int raw = !strncmp(s + p->start, "\"\"\"", 3);
+  size_t i = p->start + (raw ? 3 : 1);
+  while (s[i]) {
+    if (s[i] == quote && (!raw || (s[i + 1] == quote && s[i + 2] == quote))) {
+      return i + (raw ? 3 : 1);
+    }
+    if (!raw && s[i] == '\\' && s[i + 1]) {
+      i += 2;
+    } else if (quote == '"' && s[i] == '$' && s[i + 1] == '{') {
+      Parser q = *p;
+      enter(&q);
+      q.pos = i + 2;
+      unsigned level = 1;
+      while (level) {
+        next(&q);
+        if (!*q.token) {
+          source_error(p->src, i, "unfinished template");
+        }
+        if (!strcmp(q.token, "{")) {
+          level++;
+        } else if (!strcmp(q.token, "}")) {
+          level--;
+        }
+      }
+      i = q.pos;
+    } else {
+      i++;
+    }
+  }
+  source_error(p->src, p->start, raw ? "unfinished raw string" : "unfinished string");
+}
+
 static Text next(Parser *p) {
   Text old = p->token, s = p->src->text;
   size_t i = p->pos;
@@ -160,13 +200,6 @@ static Text next(Parser *p) {
     p->token = fmt(p, "_kt_%.*s", (int)(i - begin), s + begin);
     p->pos = i + 1;
     return old;
-  } else if (c == '"' && s[i] == '"' && s[i + 1] == '"') {
-    i += 2;
-    Text end = strstr(s + i, "\"\"\"");
-    if (!end) {
-      source_error(p->src, p->start, "unfinished raw string");
-    }
-    i = end - s + 3;
   } else if (letter(c)) {
     while (letter(s[i]) || digit(s[i])) {
       i++;
@@ -204,16 +237,7 @@ static Text next(Parser *p) {
       i++;
     }
   } else if (c == '"' || c == '\'') {
-    while (s[i] && s[i] != c) {
-      if (s[i] == '\\' && s[i + 1]) {
-        i++;
-      }
-      i++;
-    }
-    if (!s[i]) {
-      source_error(p->src, p->start, "unfinished string");
-    }
-    i++;
+    i = string_end(p);
   } else if (c == '!' && (!strncmp(s + i, "in", 2) || !strncmp(s + i, "is", 2)) &&
              !letter(s[i + 2]) && !digit(s[i + 2])) {
     i += 2;
@@ -473,6 +497,23 @@ static Text lambda(Parser *p) {
   return fmt(p, "(%s:any)=>(%s)", param, body);
 }
 
+static Text reference(Parser *p, Text n) {
+  Text imported = lookup(p->imports, n);
+  if (imported && !has(p->locals, n)) {
+    n = imported;
+  }
+  if (p->backing && !strcmp(n, "field")) {
+    return p->backing;
+  }
+  if (has(p->getters, n) && !has(p->locals, n)) {
+    return fmt(p, "%s()", n);
+  }
+  if (has(p->fields, n) && !has(p->locals, n)) {
+    return fmt(p, "this.%s", n);
+  }
+  return n;
+}
+
 static Text literal(Parser *p, Text t) {
   int raw = !strncmp(t, "\"\"\"", 3);
   if (raw) {
@@ -515,7 +556,7 @@ static Text literal(Parser *p, Text t) {
         source_error(p->src, p->start, "unfinished template");
       }
     } else if (letter(*q.token)) {
-      value = q.token;
+      value = reference(&q, q.token);
     } else {
       source_error(p->src, p->start, "invalid template");
     }
@@ -703,19 +744,7 @@ static Text primary(Parser *p, Numeric *kind) {
   if (binding) {
     *kind = binding->numeric;
   }
-  Text imported = lookup(p->imports, n);
-  if (imported && !has(p->locals, n)) {
-    n = imported;
-  }
-  if (p->backing && !strcmp(n, "field")) {
-    return p->backing;
-  }
-  if (has(p->getters, n) && !has(p->locals, n)) {
-    return fmt(p, "%s()", n);
-  }
-  if (has(p->fields, n) && !has(p->locals, n)) {
-    return fmt(p, "this.%s", n);
-  }
+  n = reference(p, n);
   if (!strcmp(n, "IllegalStateException") || !strcmp(n, "IllegalArgumentException") ||
       !strcmp(n, "Exception")) {
     Text message = arguments(p);
