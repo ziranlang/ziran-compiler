@@ -80,6 +80,8 @@ static inline int rand(void) {
 }
 
 #ifdef _GNU_SOURCE
+#include <__rand48.h>
+
 static inline int rand_r(unsigned *seed) {
   return __c_rand_next(seed);
 }
