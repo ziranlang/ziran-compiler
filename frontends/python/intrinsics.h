@@ -597,6 +597,7 @@ static const struct {
      "    return $when('conversion', $bytesFrom)(x, ...more);\n"
      "  if (x === undefined) return new Uint8Array(0);\n"
      "  if (x != null && x.__bytes__) return x.__bytes__();\n"
+     "  if (x?.$buffer) return x.$bytes();\n"
      "  if (x instanceof Uint8Array) return new Uint8Array(x);\n"
      "  if (typeof x === \"number\" || x?.__index__) {\n"
      "    x = Number($asIndex(x));\n"

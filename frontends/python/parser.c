@@ -1024,10 +1024,19 @@ static const char *const *library_exports(const char *module) {
                                               "ROUND_HALF_EVEN",
                                               "ROUND_05UP",
                                               NULL};
-  static const char *const pickle_names[] = {
-      "PickleError", "PicklingError", "UnpicklingError", "Pickler", "Unpickler", "dump",
-      "dumps",       "load",          "loads",           NULL};
-  static const char *const pickle_published[] = {"PickleError",
+  static const char *const pickle_names[] = {"PickleBuffer",
+                                             "PickleError",
+                                             "PicklingError",
+                                             "UnpicklingError",
+                                             "Pickler",
+                                             "Unpickler",
+                                             "dump",
+                                             "dumps",
+                                             "load",
+                                             "loads",
+                                             NULL};
+  static const char *const pickle_published[] = {"PickleBuffer",
+                                                 "PickleError",
                                                  "PicklingError",
                                                  "UnpicklingError",
                                                  "Pickler",
