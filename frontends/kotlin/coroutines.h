@@ -1,6 +1,7 @@
-/* A suspended call delegates to the callee's generator. Resume immediately
- * on the caller's stack, but defer a synchronous resume until the registration
- * callback returns. Every suspension has its own single-use continuation. */
+/* A suspended call delegates to the callee's generator. Return through the
+ * caller’s dispatcher after suspension. Defer a synchronous resume until the
+ * registration callback returns. Every suspension has its own single-use continuation.
+ */
 static const char coroutine_support[] =
     "type "
     "Continuation<T>={context:any,resume:(v:T)=>void,resumeWithException:(e:any)=>void}"
@@ -19,7 +20,9 @@ static const char coroutine_support[] =
     "let resumed=false,inside=true,next:any,bad=false;"
     "function resume(v:any,error:boolean){"
     "if(resumed)throw {$exception:'IllegalStateException',message:'Already resumed'};"
-    "resumed=true;if(inside){next=v;bad=error;}else step(v,error);}"
+    "resumed=true;if(inside){next=v;bad=error;}"
+    "else if(completion.context&&completion.context.resumeStep)"
+    "completion.context.resumeStep(()=>step(v,error));else step(v,error);}"
     "try{result.value({context:completion.context,resume:(v:any)=>resume(v,false),"
     "resumeWithException:(e:any)=>resume(e,true)});}"
     "catch(e){inside=false;step(e,true);return;}"

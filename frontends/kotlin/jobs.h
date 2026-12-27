@@ -5,6 +5,28 @@ static const char job_support[] =
     "function $kUnconfined(job:$KJob):any{return {job};}\n"
     "function $kMain(job:$KJob):any{return {job,dispatcher:$kMain};}\n"
     "function $kImmediate(job:$KJob):any{return {job,dispatcher:$kImmediate};}\n"
+    "function $kIO(job:$KJob):any{return {job,dispatcher:$kIO};}\n"
+    "function $kDefault(job:$KJob):any{return {job,dispatcher:$kDefault};}\n"
+    // A ZX heap has one owner. Android pumps it on ZxRuntimeThread, off the UI
+    // looper. A limited view queues runnable turns, never suspended jobs.
+    "let $kCurrent:any=$kImmediate;\n"
+    "function $kLimited(base:any,limit:number):any{\n"
+    "if(!Number.isInteger(limit)||limit<1)throw {$exception:'IllegalArgumentException',"
+    "message:'Expected positive parallelism level'};\n"
+    "const waiting:any[]=[];let running=0;\n"
+    "const view:any=(job:any)=>({job,dispatcher:view});\n"
+    "function submit(){if(!waiting.length||running>=limit)return;\n"
+    "const task=waiting.shift();running++;\n"
+    "$kPost(base,()=>{try{task();}finally{running--;submit();}});}\n"
+    "view.post=(task:any)=>{waiting.push(task);submit();};return view;}\n"
+    "function $kPost(dispatcher:any,task:any){\n"
+    "const run=()=>{const prior=$kCurrent;$kCurrent=dispatcher;\n"
+    "try{task();}finally{$kCurrent=prior;}};\n"
+    "if(dispatcher.post)dispatcher.post(run);else $kSchedule(run,0);}\n"
+    "function $kSwitch(dispatcher:any,task:any){\n"
+    "if(!dispatcher||dispatcher===$kUnconfined||dispatcher===$kCurrent||"
+    "(dispatcher===$kImmediate&&$kCurrent===$kMain))task();\n"
+    "else $kPost(dispatcher,task);}\n"
     "function* $kDelay(ms:number):Generator<any,any,any>{\n"
     "while(ms>0){const part=Math.min(ms,2147483647);ms-=part;\n"
     "yield (c:any)=>{const job=c.context&&c.context.job;\n"
@@ -66,8 +88,8 @@ static const char job_support[] =
     "completeExceptionally(error:any):boolean{if(this.closing)return "
     "false;this.fail(error);return true;}\n"
     "*join():Generator<any,any,any>{\n"
-    "yield (c:any)=>{\n"
-    "const job=c.context&&c.context.job;\n"
+    "let job:any=null;yield (c:any)=>{\n"
+    "job=c.context&&c.context.job;\n"
     "if(job&&job.isCancelled){c.resumeWithException(job.cause);return;}\n"
     "if(this.isCompleted){c.resume(undefined);return;}\n"
     "const handle=this.invokeOnCompletion(()=>{\n"
@@ -76,7 +98,7 @@ static const char job_support[] =
     "});\n"
     "if(job)job.cancelWait=()=>{handle.dispose();job.cancelWait=null;c."
     "resumeWithException(job.cause);};\n"
-    "};\n"
+    "};if(job&&job.isCancelled)throw job.cause;\n"
     "}\n"
     "}\n"
     "class $KScope {\n"
@@ -84,12 +106,16 @@ static const char job_support[] =
     "ensureActive(){if(!this.job.isActive)throw this.job.cause;}\n"
     "get isActive(){return this.job.isActive;}\n"
     "constructor(context:any){const "
-    "direct=context===$kUnconfined||context===$kMain||context===$kImmediate;"
+    "direct=typeof context==='function';"
     "this.dispatcher=direct?context:context.dispatcher||$kUnconfined;this.job=direct?"
     "new "
     "$KJob():context.job;if(!(this.job instanceof $KJob))throw "
     "{$exception:\"IllegalArgumentException\",message:\"Missing coroutine "
     "dispatcher\"};}\n"
+    // Even on the same limited view, the producer must leave its turn before
+    // a queued waiter can enter. A synchronous resume never comes through here.
+    "resumeStep(task:any){const d=this.dispatcher;\n"
+    "if(d.post||d===$kIO||d===$kDefault)$kPost(d,task);else $kSwitch(d,task); }\n"
     "cancel(){this.job.cancel();}\n"
     "launch(first:any,second?:any):$KJob{return this.spawn(first,second,false);}\n"
     "$async(first:any,second?:any):any{return this.spawn(first,second,true);}\n"
@@ -109,7 +135,9 @@ static const char job_support[] =
     "job.closing=true;job.finish();\n"
     "}});\n"
     "};\n"
-    "if(dispatcher===$kMain)$kSchedule(start,0);else $kDispatch(start);\n"
+    "if(dispatcher===$kUnconfined)$kDispatch(start);\n"
+    "else if(dispatcher===$kImmediate)$kSwitch(dispatcher,start);\n"
+    "else $kPost(dispatcher,start);\n"
     "return job;\n"
     "}\n"
     "}\n"
@@ -181,8 +209,7 @@ static const char job_support[] =
     "if(target&&outer&&outer.job&&outer.job.isCancelled)c.resumeWithException(outer."
     "job.cause);"
     "else c.resume(value);};\n"
-    "if(target&&outer&&outer.dispatcher===$kMain&&target!==$kMain)$kSchedule(resume,0);"
-    "else resume();\n"
+    "if(target&&outer)$kSwitch(outer.dispatcher,resume);else resume();\n"
     "});\n"
     "const start=()=>{if(job.isCancelled){job.running=false;job.finish();return;}"
     "$startCoroutine(()=>work(scope),{context:scope,resumeWith:(result:any)=>{\n"
@@ -190,8 +217,7 @@ static const char job_support[] =
     "if(error===null)value=result.getOrThrow();else job.fail(error);\n"
     "job.running=false;job.closing=true;job.finish();\n"
     "}});};\n"
-    "if(target===$kMain&&(!outer||outer.dispatcher!==target))$kSchedule(start,0);else "
-    "start();\n"
+    "$kSwitch(target,start);\n"
     "};\n"
     "}\n";
 
@@ -203,4 +229,10 @@ static int coroutine_symbol(Parser *p, Text n, Text path, Text target) {
     return !strncmp(path, "kotlinx.coroutines.", 19) && !strcmp(path + 19, target);
   }
   return p->coroutine_star && !strcmp(n, target);
+}
+
+static int job_dispatcher(Text value) {
+  return !strcmp(value, "$kUnconfined") || !strcmp(value, "$kMain") ||
+         !strcmp(value, "$kImmediate") || !strcmp(value, "$kIO") ||
+         !strcmp(value, "$kDefault") || !strncmp(value, "$kLimited(", 10);
 }

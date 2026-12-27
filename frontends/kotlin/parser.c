@@ -2180,6 +2180,22 @@ static Text primary(Parser *p, Numeric *kind) {
         return now ? "$kImmediate" : "$kMain";
       }
       look = *p;
+      if (take(&look, ".") && (at(&look, "IO") || at(&look, "Default"))) {
+        Text dispatcher = at(&look, "IO") ? "$kIO" : "$kDefault";
+        next(&look);
+        *p = look;
+        p->jobs_used = 1;
+        if (take(&look, ".") && take(&look, "limitedParallelism")) {
+          *p = look;
+          need(p, "(");
+          Text limit = expr(p, 0);
+          take(p, ",");
+          need(p, ")");
+          return fmt(p, "$kLimited(%s,%s)", dispatcher, limit);
+        }
+        return dispatcher;
+      }
+      look = *p;
       if (take(&look, ".") && take(&look, "Unconfined")) {
         *p = look;
         p->jobs_used = 1;
@@ -2247,8 +2263,7 @@ static Text primary(Parser *p, Numeric *kind) {
         return fmt(p, "(yield* withContext(%s))", args);
       }
       Text work = named_lambda(p, SUSPEND_LAMBDA, n);
-      if (!strcmp(args, "$kMain") || !strcmp(args, "$kImmediate") ||
-          !strcmp(args, "$kUnconfined")) {
+      if (job_dispatcher(args)) {
         p->jobs_used = 1;
         return fmt(p, "(yield* $kScoped(null,%s,true,%s))", work, args);
       }
@@ -4814,8 +4829,7 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       kind = NON_NUMERIC;
       continue;
     }
-    if (!strcmp(op, "+") && (!strcmp(y, "$kUnconfined") || !strcmp(y, "$kMain") ||
-                             !strcmp(y, "$kImmediate"))) {
+    if (!strcmp(op, "+") && job_dispatcher(y)) {
       x = fmt(p, "%s(%s)", y, x);
       kind = NON_NUMERIC;
       continue;
