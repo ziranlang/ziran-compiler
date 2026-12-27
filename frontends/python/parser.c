@@ -4577,10 +4577,10 @@ static void module_metadata(Python *p, const char *module, const char *const *na
 static const char *library_adapter(const char *file) {
   return !strcmp(file, "python-datetime/datetime.c") ||
                  !strcmp(file, "python-random/random.c") ||
-                 !strcmp(file, "python-csv/csv.c") ||
                  !strcmp(file, "python-statistics/statistics.c") ||
                  !strcmp(file, "python-struct/struct.c")
              ? "$numericModule"
+         : !strcmp(file, "python-csv/csv.c")             ? "$floatModule"
          : !strcmp(file, "python-itertools/itertools.c") ? "$plusModule"
          : !strcmp(file, "python-itertools/functools.c") ? "$functoolsModule"
          : !strcmp(file, "numpy/numpy.c") || !strcmp(file, "numpy/numpy_linalg.c")
@@ -4942,7 +4942,8 @@ static void import_module(Python *p, Tree *n, unsigned id) {
                                ? static_members(p, n, name)
                                : NULL;
         int narrow = members && (!adapter || !strcmp(adapter, "$arrayModule") ||
-                                 !strcmp(adapter, "$numericModule"));
+                                 !strcmp(adapter, "$numericModule") ||
+                                 !strcmp(adapter, "$floatModule"));
         emit(p->imports, "import * as $module%u%s from '%s/modules/%s';\n", id,
              adapter || narrow ? "_native" : "", root, stdlib);
         if (narrow) {

@@ -847,6 +847,11 @@ static const struct {
      "st_size st_atime st_mtime st_ctime st_atime_ns st_mtime_ns st_ctime_ns "
      "st_blksize st_blocks st_rdev', 3);\n"
      "}\n"},
+    /* CSV converts unquoted fields to floats. It never calls the sorting,
+     * arbitrary-precision integer or binary operator hooks. */
+    {"$floatModule", "function $floatModule(source) {\n"
+                     "  return {...source, ...source._python_numeric($floatBox)};\n"
+                     "}\n"},
     {"$numericModule", "function $numericModule(source) {\n"
                        "  return source._python_numeric ? {...source, "
                        "...source._python_numeric($floatBox, BigInt, $sortValues, "
