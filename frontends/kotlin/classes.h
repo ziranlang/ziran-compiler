@@ -244,9 +244,9 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
   Text copy_names = "", copy_params = "", copy_values = "", comparison = "";
   int component = 0;
   if (is_enum) {
-    fields = "readonly name:string;readonly ordinal:number;";
-    params = "$name:string,$ordinal:number";
-    init = "this.name=$name;this.ordinal=$ordinal;";
+    /* Keep the read-only fields on the constructor declaration when the
+     * package binder merges separately parsed Kotlin source files. */
+    params = "readonly name:string,readonly ordinal:number";
     bind_name(p, &p->fields, "name");
     bind_name(p, &p->fields, "ordinal");
     p->fields->numeric = INTEGER;
