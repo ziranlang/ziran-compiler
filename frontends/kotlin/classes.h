@@ -139,6 +139,8 @@ static Text klass(Parser *p, int data, int is_enum) {
       if (property) {
         bind_name(p, &p->fields, field);
         p->fields->numeric = kind;
+        bind_name(p, &p->properties, fmt(p, "%s.%s", n, field));
+        p->properties->numeric = kind;
         fields = fmt(p, "%s%s:%s;", fields, field, t);
         init = fmt(p, "%sthis.%s=%s;", init, field, field);
         if (data) {

@@ -16,6 +16,8 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
                         "3.5 -3.5 3.5 3.5\nzero\n"),
         ("Hours.kts", "420\n"),
         ("Enums.kt", "1 SECOND Wearable\ntrue\nfalse\ntrue\nfalse\nfalse\n"),
+        ("Random.kt", "-1934310868\n5504686\n972016666\n6799136\n-280203964\n12418104\n"
+                      "-1927351111\n4132666\n-1865362475\ntrue\ntrue\n16777216\n16777217\n110000016\n28450000\n"),
         ("Pairs.kt", "gain true true\nfalse\n5/8\nx\nQUIET, LOUD\ntrue\n"),
         ("Shorts.kt", "32766\n32767\n-32768\n-32767\n5\n0, 0\n0\n-32768\n32767\nnegative\nFailed requirement.\n"),
         ("Sets.kt", "3|2|1\ntrue\nfalse\n0\nb-a-c\n"),

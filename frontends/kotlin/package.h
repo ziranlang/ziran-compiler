@@ -108,6 +108,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     file->private_names = p.private_names;
     file->declarations = p.declarations;
     shared.locals = p.locals;
+    shared.properties = p.properties;
     shared.results = p.results;
     shared.getters = p.getters;
     shared.extensions = p.extensions;
@@ -129,6 +130,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     file->tree = source_parse(unit, 0);
     shared.serial = p.serial;
     shared.uri |= p.uri;
+    shared.random_used |= p.random_used;
     shared.result |= p.result;
     shared.pair |= p.pair;
     shared.count_matching |= p.count_matching;

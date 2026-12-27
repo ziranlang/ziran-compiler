@@ -9,7 +9,7 @@ typedef const char *Text;
 
 /* Primitive types share the normalized number type. Keep their arithmetic
  * category until Kotlin operator selection is complete. */
-typedef enum { NON_NUMERIC, INTEGER, WIDE_INTEGER, FLOATING } Numeric;
+typedef enum { NON_NUMERIC, INTEGER, WIDE_INTEGER, SINGLE, FLOATING } Numeric;
 
 static Numeric numeric_type(Text name) {
   if (!strcmp(name, "Int") || !strcmp(name, "Byte") || !strcmp(name, "Short")) {
@@ -18,7 +18,10 @@ static Numeric numeric_type(Text name) {
   if (!strcmp(name, "Long")) {
     return WIDE_INTEGER;
   }
-  if (!strcmp(name, "Float") || !strcmp(name, "Double")) {
+  if (!strcmp(name, "Float")) {
+    return SINGLE;
+  }
+  if (!strcmp(name, "Double")) {
     return FLOATING;
   }
   return NON_NUMERIC;
@@ -28,6 +31,7 @@ typedef struct Name {
   Text name;
   struct Name *next;
   Numeric numeric;
+  Text declared_type;
 } Name;
 
 typedef struct Binding {
@@ -45,7 +49,9 @@ typedef struct {
   int ranges, sum, receiver, division;
   int coerce, substring, narrow, list_init;
   int char_predicate, count_matching, pair, uri, result;
-  Text uri_import;
+  Text uri_import, random_import;
+  int random_used;
+  Name *properties;
   Name *results;
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations;
@@ -77,10 +83,12 @@ static Text fmt(Parser *p, Text format, ...) {
 }
 
 #include "characters.h"
+#include "floats.h"
+#include "random.h"
 
 static void bind_name(Parser *p, Name **list, Text name) {
   Name *n = source_alloc(p->src->arena, sizeof *n);
-  *n = (Name){name, *list, NON_NUMERIC};
+  *n = (Name){name, *list, NON_NUMERIC, NULL};
   *list = n;
 }
 
@@ -411,6 +419,10 @@ static Text type(Parser *p) {
     n = local;
   }
   Text t = n;
+  if (p->random_import && !strcmp(n, p->random_import)) {
+    p->random_used = 1;
+    t = "$KRandom";
+  }
   if (take(p, "<")) {
     Text item = type(p);
     if (!strcmp(n, "Pair")) {
@@ -609,6 +621,7 @@ static Text literal(Parser *p, Text t) {
     p->count_matching = q.count_matching;
     p->pair = q.pair;
     p->uri = q.uri;
+    p->random_used = q.random_used;
     p->result = q.result;
     p->references = q.references;
     out = fmt(p, "%s${%s}", out, value);
@@ -794,6 +807,10 @@ static Text primary(Parser *p, Numeric *kind) {
         (strchr("Ff", n[len - 1]) && strncmp(n, "0x", 2) && strncmp(n, "0X", 2))) {
       len--;
     }
+    if (!hex && n[len] && strchr("fF", n[len])) {
+      *kind = SINGLE;
+      return fmt(p, "Math.fround(%s%.*s)", *n == '.' ? "0" : "", (int)len, n);
+    }
     if (*n == '.') {
       return fmt(p, "0%.*s", (int)len, n);
     }
@@ -820,6 +837,13 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (binding) {
     *kind = binding->numeric;
+  }
+  if (!binding && p->random_import && !strcmp(n, p->random_import)) {
+    p->random_used = 1;
+    if (at(p, "(")) {
+      return fmt(p, "new $KRandom(%s)", arguments(p));
+    }
+    return "$KRandom";
   }
   n = reference(p, n);
   if (!strcmp(n, "IllegalStateException") || !strcmp(n, "IllegalArgumentException") ||
@@ -885,6 +909,9 @@ static Text primary(Parser *p, Numeric *kind) {
                                "PI",   "E",     NULL};
   for (int i = 0; maths[i]; i++) {
     if (!strcmp(n, maths[i])) {
+      if (!strcmp(n, "PI") || !strcmp(n, "E")) {
+        *kind = FLOATING;
+      }
       return fmt(p, "Math.%s", n);
     }
   }
@@ -916,6 +943,13 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "isNullOrBlank") && take(p, "(")) {
     need(p, ")");
     return fmt(p, "(($s:any)=>$s===null||$s.trim().length===0)(%s)", x);
+  }
+  Name *local = find_name(p->locals, x);
+  if (local && local->declared_type) {
+    Name *field = find_name(p->properties, fmt(p, "%s.%s", local->declared_type, n));
+    if (field) {
+      *kind = field->numeric;
+    }
   }
   if (!strcmp(n, "indices")) {
     p->ranges = 1;
@@ -1042,7 +1076,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     if (receiver == WIDE_INTEGER) {
       return fmt(p, "(%s|0)", x);
     }
-    if (receiver == FLOATING) {
+    if (receiver >= SINGLE) {
       p->narrow = 1;
       return fmt(p, "$toInt(%s)", x);
     }
@@ -1050,7 +1084,14 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "toLong") && !*a && receiver) {
     *kind = WIDE_INTEGER;
-    return receiver == FLOATING ? fmt(p, "Math.trunc(%s)", x) : x;
+    return receiver >= SINGLE ? fmt(p, "Math.trunc(%s)", x) : x;
+  }
+  if (!strcmp(n, "nextFloat") && !*a && p->random_import) {
+    *kind = SINGLE;
+  }
+  if (!strcmp(n, "toFloat") && !*a) {
+    *kind = SINGLE;
+    return fmt(p, "Math.fround(%s)", x);
   }
   if (!strcmp(n, "toDouble")) {
     *kind = FLOATING;
@@ -1119,6 +1160,9 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     if (at(p, "(")) {
       Name *function = find_name(p->results, x);
       kind = function ? function->numeric : NON_NUMERIC;
+      if (!strcmp(x, "Math.sin") || !strcmp(x, "Math.cos")) {
+        kind = FLOATING;
+      }
       x = fmt(p, "%s(%s)", x, arguments(p));
       continue;
     }
@@ -1165,13 +1209,19 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       x = fmt(p, "new $Pair(%s,%s)", x, y);
       continue;
     }
+    if ((prec >= 10 || (prec == 1 && op[1] == '=')) && kind && right &&
+        (kind == SINGLE || right == SINGLE) && kind != FLOATING && right != FLOATING) {
+      x = float_operation(p, x, op, y, kind, right);
+      kind = SINGLE;
+      continue;
+    }
     int assign = !strcmp(op, "/=");
     if (!kind || !right || (prec < 10 && prec != 8 && !assign)) {
       kind = NON_NUMERIC;
     } else if (right > kind) {
       kind = right;
     }
-    if (kind && kind != FLOATING && (assign || !strcmp(op, "/"))) {
+    if (kind && kind < SINGLE && (assign || !strcmp(op, "/"))) {
       p->division = 1;
       Text quotient =
           fmt(p, "$idiv(%s,%s,%s)", x, y, kind == INTEGER ? "true" : "false");
@@ -1393,6 +1443,7 @@ static Text function(Parser *p, FunctionKind method) {
       need(p, ":");
       if (!rest) {
         p->locals->numeric = numeric_type(p->token);
+        p->locals->declared_type = p->token;
       }
       t = type(p);
     }
@@ -1476,9 +1527,14 @@ static Text kotlin_body(Parser *p) {
       Parser look = *p;
       int uri = take(&look, "java") && take(&look, ".") && take(&look, "net") &&
                 take(&look, ".") && take(&look, "URI") && !at(&look, ".");
+      look = *p;
+      int random = take(&look, "kotlin") && take(&look, ".") && take(&look, "random") &&
+                   take(&look, ".") && take(&look, "Random") && !at(&look, ".");
       Text symbol = qualified(p);
       Text alias = take(p, "as") ? name(p) : NULL;
-      if (uri) {
+      if (random) {
+        p->random_import = alias ? alias : symbol;
+      } else if (uri) {
         p->uri_import = alias ? alias : symbol;
       } else if (alias) {
         associate(p, &p->imports, alias, symbol);
@@ -1529,6 +1585,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->result) {
     body = fmt(p, "%s%s", result_support, body);
+  }
+  if (p->random_used) {
+    body = fmt(p, "%s%s", kotlin_random_support, body);
   }
   if (p->pair) {
     body =
