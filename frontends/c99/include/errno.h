@@ -37,7 +37,15 @@ static inline int *__errno(void) {
 #define EBADF 9
 #define ENOMEM 12
 #define ENODEV 19
+#define ENOTSOCK 88
 #define EMSGSIZE 90
+#define ENOPROTOOPT 92
+#define EPROTONOSUPPORT 93
+#define ESOCKTNOSUPPORT 94
+#define EADDRINUSE 98
+#define EISCONN 106
+#define ENOTCONN 107
+#define ECONNREFUSED 111
 #define EINVAL 22
 #define EOVERFLOW 75
 

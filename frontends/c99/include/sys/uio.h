@@ -29,6 +29,12 @@ static inline ssize_t __c_vector_io(int fd, const struct iovec *list, int count,
   if (positioned && offset > LONG_MAX - (off64_t)length) {
     return __c_path_error(EINVAL);
   }
+  if (d->endpoint && d->endpoint->socket) {
+    if (!count) {
+      return 0;
+    }
+    return __c_socket_vector(d, list, count, 0, writing, NULL, NULL, NULL);
+  }
   ssize_t total = 0;
   for (int i = 0; i < count; ++i) {
     size_t n = list[i].iov_len;

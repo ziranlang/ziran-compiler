@@ -34,6 +34,26 @@ static inline unsigned __c_ready(struct __c_description *d) {
     /* Output channels accept writes. Input readiness is host-dependent. */
     return d->channel == 1 ? 0 : POLLOUT | POLLWRNORM;
   }
+  if (e->socket) {
+    struct __c_socket *s = e->socket;
+    if (s->listening) {
+      return s->first ? POLLIN | POLLRDNORM : 0;
+    }
+    unsigned events = 0;
+    if (s->head || s->read_closed) {
+      events |= POLLIN | POLLRDNORM;
+    }
+    if (s->read_closed) {
+      events |= POLLRDHUP;
+    }
+    if (s->read_closed && s->write_closed) {
+      events |= POLLHUP;
+    }
+    if (!s->peer || s->peer->length < __C_SOCKET_CAPACITY) {
+      events |= POLLOUT | POLLWRNORM;
+    }
+    return events;
+  }
   if (e->kind == __C_TIMERFD) {
     if (__c_timer_refresh(e) < 0) {
       return POLLERR;
@@ -71,7 +91,8 @@ static inline unsigned __c_watch_ready(struct __c_watch *w) {
   unsigned ready = __c_ready(w->target) & (w->events | POLLERR | POLLHUP);
   if (w->events & (1U << 31)) {
     struct __c_endpoint *e = w->target->endpoint;
-    if ((!(ready & (POLLIN | POLLRDNORM | POLLHUP)) || w->seen_read == e->readable) &&
+    if ((!(ready & (POLLIN | POLLRDNORM | POLLRDHUP | POLLHUP)) ||
+         w->seen_read == e->readable) &&
         (!(ready & (POLLOUT | POLLWRNORM | POLLERR)) || w->seen_write == e->writable)) {
       return 0;
     }

@@ -13,7 +13,7 @@ struct __c_watch {
   uint64_t data, seen_read, seen_write;
 };
 
-enum { __C_COUNTER = 1, __C_PIPE, __C_EPOLL, __C_SIGNALFD, __C_TIMERFD };
+enum { __C_COUNTER = 1, __C_PIPE, __C_EPOLL, __C_SIGNALFD, __C_TIMERFD, __C_SOCKET };
 
 #define __C_PIPE_SIZE 65536
 #define __C_PIPE_ATOMIC 4096
@@ -28,6 +28,7 @@ struct __c_endpoint {
   int reader, writer;
   struct __c_watch *watches;
   struct __c_pipe_span *spans;
+  struct __c_socket *socket;
 };
 
 #include <__pipe_spans.h>
@@ -52,6 +53,8 @@ static inline void __c_unwatch_all(struct __c_description *d) {
   }
 }
 
+static inline void __c_socket_close(struct __c_socket *s);
+
 static inline void __c_endpoint_close(struct __c_description *d) {
   struct __c_endpoint *e = d->endpoint;
   if (e->kind == __C_PIPE) {
@@ -62,6 +65,9 @@ static inline void __c_endpoint_close(struct __c_description *d) {
       e->writer = 0;
       e->readable++;
     }
+  }
+  if (e->socket) {
+    __c_socket_close(e->socket);
   }
   free(d);
   if (!e->reader && !e->writer) {
@@ -113,6 +119,7 @@ static inline int __c_would_wait(struct __c_description *d) {
   return __c_path_error((d->flags & O_NONBLOCK) ? EAGAIN : ENOTSUP);
 }
 
+#include <__fd_socket.h>
 #include <__fd_timer.h>
 
 /* Linux signalfd exchanges fixed-size records even on LP32. */
@@ -157,6 +164,9 @@ static inline ssize_t __c_signal_read(struct __c_description *d, void *buffer,
 static inline ssize_t __c_endpoint_read(struct __c_description *d, void *buffer,
                                         size_t n) {
   struct __c_endpoint *e = d->endpoint;
+  if (e->socket) {
+    return __c_socket_recv(d, buffer, n, 0, NULL, NULL);
+  }
   if (e->kind == __C_TIMERFD) {
     return __c_timer_read(d, buffer, n);
   }
@@ -207,6 +217,9 @@ static inline ssize_t __c_endpoint_read(struct __c_description *d, void *buffer,
 static inline ssize_t __c_endpoint_write(struct __c_description *d, const void *buffer,
                                          size_t n) {
   struct __c_endpoint *e = d->endpoint;
+  if (e->socket) {
+    return __c_socket_send(d, buffer, n, 0, NULL);
+  }
   if (e->kind == __C_COUNTER) {
     if (n != sizeof(uint64_t)) {
       return __c_path_error(EINVAL);
