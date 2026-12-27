@@ -2236,6 +2236,15 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (has(p->extensions, n)) {
     return fmt(p, "$extension_%s(%s%s%s)", n, x, *a ? "," : "", a);
   }
+  if ((!strcmp(n, "coerceAtLeast") || !strcmp(n, "coerceAtMost")) &&
+      (receiver || !(local && local->declared_type &&
+                     lookup(p->source_types, local->declared_type)))) {
+    /* Compare once, preserving the receiver for equal bounds, signed zero
+     * and unordered Float/Double values, as Kotlin's numeric overloads do. */
+    *kind = receiver;
+    return fmt(p, "(($x:any,$bound:any)=>$x%s$bound?$bound:$x)(%s,%s)",
+               !strcmp(n, "coerceAtLeast") ? "<" : ">", x, a);
+  }
   if (!strcmp(n, "coerceIn") &&
       (receiver || !(local && local->declared_type &&
                      lookup(p->source_types, local->declared_type))) &&
@@ -2497,6 +2506,12 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     if (!strcmp(op, "+") && collection_expression(p->list_expressions, x)) {
       x = collection_result(p, &p->list_expressions, fmt(p, "%s.concat(%s)", x, y));
       kind = NON_NUMERIC;
+      continue;
+    }
+    /* A nullable numeric receiver and a matching default keep the same
+     * arithmetic category after the Elvis operator. */
+    if (!strcmp(op, "??") && kind && kind == right) {
+      x = fmt(p, "(%s ?? %s)", x, y);
       continue;
     }
     if (!strcmp(op, "to")) {
