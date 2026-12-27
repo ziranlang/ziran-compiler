@@ -1,5 +1,6 @@
 #ifndef ZIRAN_C_ZLIB_H
 #define ZIRAN_C_ZLIB_H
+#include <__zlib_codes.h>
 /* Keep private codec names out of the including application. */
 #include <stdlib.h>
 #include <stdint.h>
