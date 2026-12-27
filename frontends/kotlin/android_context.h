@@ -1,0 +1,130 @@
+/* Keep Android paths and settings in the application host. The portable
+ * image has no substitute preferences store on other platforms. */
+static Text android_context_type(Parser *p, Text n) {
+  if (lookup(p->source_types, n)) {
+    return NULL;
+  }
+  Text imported = lookup(p->type_imports, n);
+  Text path = imported ? imported : n;
+  Text result = NULL;
+  if (!strcmp(n, "$KApplication") || !strcmp(n, "$KContext") ||
+      !strcmp(n, "$KPreferences")) {
+    return n;
+  }
+  if (!strcmp(path, "android.content.Context") ||
+      (!imported && !strcmp(n, "Context") && has(p->wildcards, "android.content."))) {
+    result = "$KContext";
+  } else if (!strcmp(path, "android.app.Application") ||
+             (!imported && !strcmp(n, "Application") &&
+              has(p->wildcards, "android.app."))) {
+    result = "$KApplication";
+  } else if (!strcmp(path, "android.content.SharedPreferences") ||
+             (!imported && !strcmp(n, "SharedPreferences") &&
+              has(p->wildcards, "android.content."))) {
+    result = "$KPreferences";
+  } else if (!strcmp(path, "android.content.SharedPreferences.Editor") ||
+             (!strcmp(n, "SharedPreferences.Editor") &&
+              (has(p->wildcards, "android.content.") ||
+               (lookup(p->type_imports, "SharedPreferences") &&
+                !strcmp(lookup(p->type_imports, "SharedPreferences"),
+                        "android.content.SharedPreferences"))))) {
+    result = "$KEditor";
+  }
+  if (result) {
+    p->android_context = p->map_used = 1;
+  }
+  return result;
+}
+
+static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text receiver) {
+  static Text const context[] = {"getSharedPreferences", "getDatabasePath",
+                                 "applicationContext", NULL};
+  static Text const prefs[] = {"getFloat",  "getInt",     "getLong",
+                               "getString", "getBoolean", "getStringSet",
+                               "all",       "edit",       NULL};
+  Text type = android_context_type(p, owner);
+  if (!type) {
+    return;
+  }
+  int app = !strcmp(type, "$KContext") || !strcmp(type, "$KApplication");
+  if (!app && strcmp(type, "$KPreferences")) {
+    return;
+  }
+  Text const *names = app ? context : prefs;
+  for (int i = 0; names[i]; ++i) {
+    bind_name(p, scope, names[i]);
+    (*scope)->access = fmt(p, "%s.%s", receiver, names[i]);
+  }
+  if (app) {
+    bind_name(p, scope, "MODE_PRIVATE");
+    (*scope)->access = "$KContext.MODE_PRIVATE";
+  }
+}
+
+static const char android_context_support[] =
+    "import {service as $kService} from 'ziran';\n"
+    "const $kStorage=$kService('private-storage');\n"
+    "function $kRequest(preferences:any):any{"
+    "const wire=$kStorage(JSON.stringify({preferences}));"
+    "const reply=wire?JSON.parse(wire):null;"
+    "if(!reply||reply.ok!==true)throw {$exception:'IllegalStateException',"
+    "message:'Android private storage unavailable'};return reply;}\n"
+    "function $kNumber(type:string,value:number):any{"
+    "if(type==='long'&&!Number.isSafeInteger(value))throw new Error('Inexact "
+    "preference long');"
+    "return {type,value:String(value)};}\n"
+    "class $KEditor{file:string;clearFirst=false;changes:any={};"
+    "constructor(file:string){this.file=file;}"
+    "clear(){this.clearFirst=true;return this;}"
+    "remove(key:string){this.changes[key]=null;return this;}"
+    "putBoolean(key:string,value:boolean){this.changes[key]=value;return this;}"
+    "putString(key:string,value:string|null){this.changes[key]=value;return this;}"
+    "putStringSet(key:string,value:any){this.changes[key]=value===null?null:[...value];"
+    "return this;}"
+    "putLong(key:string,value:number){this.changes[key]=$kNumber('long',value);return "
+    "this;}"
+    "putInt(key:string,value:number){this.changes[key]=$kNumber('int',value);return "
+    "this;}"
+    "putFloat(key:string,value:number){this.changes[key]=$kNumber('float',Math.fround("
+    "value));return this;}"
+    "save(op:string):any{const result=$kRequest({file:this.file,mode:0,op,"
+    "clear:this.clearFirst,values:this.changes});this.clearFirst=false;this.changes={};"
+    "return result;}"
+    "apply(){this.save('apply');}commit():boolean{return "
+    "this.save('commit').committed===true;}}\n"
+    "function $kDecode(raw:any):any{if(Array.isArray(raw))return $kSet(raw);"
+    "if(typeof raw==='boolean'||typeof raw==='string')return raw;"
+    "if(raw.type==='int')return Number(raw.value);"
+    "if(raw.type==='float')return Math.fround(Number(raw.value));"
+    "if(raw.type==='long'&&Number.isSafeInteger(Number(raw.value)))return "
+    "Number(raw.value);"
+    "throw new Error('Unsupported or inexact Android preference');}\n"
+    "class $KPreferences{file:string;constructor(file:string){this.file=file;}"
+    "raw():any{return $kRequest({file:this.file,mode:0,op:'all'}).values;}"
+    "get all():$KMap<string,any>{const values=this.raw();const out=new "
+    "$KMap<string,any>([],false);"
+    "for(const key of Object.keys(values))out.put(key,$kDecode(values[key]));return "
+    "out;}"
+    "includes(key:string):boolean{return Object.keys(this.raw()).includes(key);}"
+    "read(key:string,type:string,def:any):any{const values=this.raw();"
+    "if(!Object.keys(values).includes(key))return def;const raw=values[key];"
+    "const actual=Array.isArray(raw)?'set':typeof raw==='object'?raw.type:typeof raw;"
+    "if(type!==actual)throw {$exception:'ClassCastException',message:'Wrong preference "
+    "type'};"
+    "return $kDecode(raw);}"
+    "getString(k:string,d:any):string|null{return this.read(k,'string',d);}"
+    "getStringSet(k:string,d:any):any{return this.read(k,'set',d);}"
+    "getInt(k:string,d:number):number{return this.read(k,'int',d);}"
+    "getLong(k:string,d:number):number{return this.read(k,'long',d);}"
+    "getFloat(k:string,d:number):number{return this.read(k,'float',d);}"
+    "getBoolean(k:string,d:boolean):boolean{return this.read(k,'boolean',d);}"
+    "edit(){return new $KEditor(this.file);}}\n"
+    "class $KContext{static readonly MODE_PRIVATE=0;"
+    "get applicationContext():$KContext{return this;}"
+    "getSharedPreferences(file:string,mode:number){if(mode!==0)throw "
+    "{$exception:'SecurityException',message:'Expected MODE_PRIVATE'};return new "
+    "$KPreferences(file);}"
+    "getDatabasePath(name:string){const "
+    "result=$kRequest({file:name,mode:0,op:'databasePath'});"
+    "return {name:result.name,parent:result.parent};}}\n"
+    "class $KApplication extends $KContext{}\n";

@@ -404,6 +404,9 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         }
       }
       p->fields = saved;
+      if (!strcmp(parent, "$KApplication")) {
+        bind_android_receiver(p, parent, &p->fields, "this");
+      }
     } while (take(p, ","));
   }
   if (take(p, "{")) {

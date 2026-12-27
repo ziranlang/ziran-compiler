@@ -65,7 +65,7 @@ typedef struct {
   int coroutine_star, lazy_star, lazy_builder, material_star, layout_star,
       layout_receiver, collecting;
   Text room_tables;
-  int room_version, room_open, datastore_used;
+  int room_version, room_open, datastore_used, android_context;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
       monitor_annotation;
   int compose_star, saveable_star, compose_used, box_used, flow_used, button_used,
@@ -535,6 +535,7 @@ static void annotations(Parser *p) {
 }
 
 #include "zoned_time.h"
+#include "android_context.h"
 
 static Text state_flow_type(Parser *, Text, Text);
 
@@ -605,6 +606,10 @@ static Text type(Parser *p) {
                      : !strcmp(n, "Mutex") && has(p->wildcards, "kotlinx.coroutines.sync."))) {
     p->mutex_used = 1;
     t = "$KMutex";
+  }
+  Text android_type = android_context_type(p, n);
+  if (android_type) {
+    t = android_type;
   }
   Text time_type = kotlin_time_type(p, n, imported_type);
   if (time_type) {
@@ -1026,6 +1031,7 @@ static Text literal(Parser *p, Text t) {
     p->exception_types |= q.exception_types;
     p->serializable_used |= q.serializable_used;
     p->datastore_used |= q.datastore_used;
+    p->android_context |= q.android_context;
     p->mutex_used |= q.mutex_used;
     p->state_flow_used |= q.state_flow_used;
     p->equality_used |= q.equality_used;
@@ -1515,6 +1521,12 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n)) {
     Text owner = lookup(p->type_imports, n);
+    if (at(p, ".")) {
+      Text android_type = android_context_type(p, n);
+      if (android_type) {
+        return android_type;
+      }
+    }
     Text flow = state_flow_primary(p, n, owner);
     if (flow) {
       return flow;
@@ -2195,9 +2207,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Text private_getter = lookup(p->private_names, n);
   Name *extension =
       find_name(p->extension_getters, private_getter ? private_getter : n);
+  Text platform = extension && local && local->declared_type
+                      ? android_context_type(p, local->declared_type)
+                      : NULL;
   if (extension && !at(p, "(") &&
       (!local || !local->declared_type ||
-       !strcmp(local->declared_type, extension->declared_type)) &&
+       !strcmp(platform ? platform : local->declared_type, extension->declared_type)) &&
       !has(p->properties, fmt(p, "%s.%s", extension->declared_type, n))) {
     *kind = extension->numeric;
     return fmt(p, "$get_%s(%s)", extension->name, x);
@@ -2266,7 +2281,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                     "return true;return false;})(%s,%s)", x, predicate);
     }
   }
-  if (!strcmp(n, "all") && !has(p->extensions, n) &&
+  if (!strcmp(n, "all") && !at(p, "(") && !at(p, "{") && p->android_context) {
+    return collection_result(p, &p->map_expressions, fmt(p, "%s%sall", x, dot));
+  }
+  if (!strcmp(n, "all") && (at(p, "(") || at(p, "{")) && !has(p->extensions, n) &&
       !(local && local->declared_type &&
         lookup(p->source_types, local->declared_type))) {
     if (at(p, "{")) {
@@ -2873,6 +2891,7 @@ static Text return_label(Parser *p) {
 /* Bind receiver members before parameters so a parameter or a lambda local
  * shadows the corresponding property, including inside string templates. */
 static void bind_extension_members(Parser *p, Text owner) {
+  bind_android_receiver(p, owner, &p->locals, "$receiver");
   size_t len = strlen(owner);
   for (Name *field = p->properties; field; field = field->next) {
     if (!strncmp(field->name, owner, len) && field->name[len] == '.') {
@@ -2989,6 +3008,10 @@ static Text stmt(Parser *p) {
     Text n = name(p);
     if (immutable && take(p, ".")) {
       Text owner = n, property = name(p);
+      Text platform = android_context_type(p, owner);
+      if (platform) {
+        owner = platform;
+      }
       int annotated = take(p, ":");
       Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
       Text ret = annotated ? fmt(p, ":%s", type(p)) : "";
@@ -3633,6 +3656,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->literals) {
     body = fmt(p, "%s%s", class_descriptors(p), body);
+  }
+  if (p->android_context) {
+    body = fmt(p, "%s%s", android_context_support, body);
   }
   if (p->datastore_used) {
     body = fmt(p, "%s%s", datastore_support, body);
