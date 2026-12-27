@@ -588,9 +588,7 @@ static const struct {
                    "$generatorTypes.bytearray=$bytearray; return a; }\n"
                    "$bytearray.__name__='bytearray';\n"
                    "$bytearray.fromhex = (...args) => $bytearray($fromHex(args));\n"},
-    {"$memoryview", "function $memoryview(...args) { const "
-                    "a=$buffers.memoryview(...args); a.$type=$memoryview; return a; }\n"
-                    "$memoryview.__name__='memoryview';\n"},
+    {"$memoryview", "const $memoryview = $buffers.memoryview;\n"},
     /* A literal: the parser has only bytes in it. */
     {"$bytesLiteral", "const $bytesLiteral = (items) => new Uint8Array(items);\n"},
     {"$bytes",
