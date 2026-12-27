@@ -49,7 +49,11 @@ static Text named_lambda(Parser *p, int render, Text label) {
   Name *saved = p->locals;
   Text params = "", binds = "";
   int receiver = p->layout_receiver;
-  if (render > 1) {
+  if (suspend && label &&
+      coroutine_symbol(p, label, lookup(p->type_imports, label), "launch")) {
+    params = "$jobScope:any";
+    take(p, "->");
+  } else if (render > 1) {
     if (lambda_parameters(*p) && !take(p, "->")) {
       source_error(p->src, p->start, "layout content takes no explicit parameter");
     }

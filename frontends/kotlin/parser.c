@@ -66,6 +66,7 @@ typedef struct {
       layout_receiver, collecting;
   Text room_tables;
   int room_version, room_open, datastore_used, android_context;
+  int uuid_used, utf8_used;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
       monitor_annotation;
   int compose_star, saveable_star, compose_used, box_used, flow_used, button_used,
@@ -73,6 +74,7 @@ typedef struct {
       hidden_function;
   size_t unit_if;
   Name *results, *suspending;
+  int jobs_used;
   int suspend_modifier, in_suspend, coroutine_used, mutex_used, exception_types;
   int equality_used, state_flow_used;
   Numeric receiver_kind;
@@ -536,6 +538,8 @@ static void annotations(Parser *p) {
 
 #include "zoned_time.h"
 #include "android_context.h"
+#include "jobs.h"
+#include "java_values.h"
 
 static Text state_flow_type(Parser *, Text, Text);
 
@@ -607,9 +611,20 @@ static Text type(Parser *p) {
     p->mutex_used = 1;
     t = "$KMutex";
   }
+  if (coroutine_symbol(p, n, imported_type, "Job") ||
+      coroutine_symbol(p, n, imported_type, "CompletableJob")) {
+    p->jobs_used = 1;
+    t = "$KJob";
+  } else if (coroutine_symbol(p, n, imported_type, "CoroutineScope")) {
+    p->jobs_used = 1;
+    t = "$KScope";
+  }
   Text android_type = android_context_type(p, n);
   if (android_type) {
     t = android_type;
+  }
+  if (kotlin_uuid(p, n, imported_type)) {
+    t = "$KUUID";
   }
   Text time_type = kotlin_time_type(p, n, imported_type);
   if (time_type) {
@@ -1031,6 +1046,9 @@ static Text literal(Parser *p, Text t) {
     p->exception_types |= q.exception_types;
     p->serializable_used |= q.serializable_used;
     p->datastore_used |= q.datastore_used;
+    p->uuid_used |= q.uuid_used;
+    p->utf8_used |= q.utf8_used;
+    p->jobs_used |= q.jobs_used;
     p->android_context |= q.android_context;
     p->mutex_used |= q.mutex_used;
     p->state_flow_used |= q.state_flow_used;
@@ -1522,9 +1540,33 @@ static Text primary(Parser *p, Numeric *kind) {
   if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n)) {
     Text owner = lookup(p->type_imports, n);
     if (at(p, ".")) {
+      if (kotlin_uuid(p, n, owner)) {
+        return "$KUUID";
+      }
       Text android_type = android_context_type(p, n);
       if (android_type) {
         return android_type;
+      }
+    }
+    if (at(p, "(") && !has(p->results, n)) {
+      int supervisor = coroutine_symbol(p, n, owner, "SupervisorJob");
+      if (supervisor || coroutine_symbol(p, n, owner, "Job")) {
+        Text parent = arguments(p);
+        p->jobs_used = 1;
+        return fmt(p, "new $KJob(%s,%s)", *parent ? parent : "null",
+                   supervisor ? "true" : "false");
+      }
+      if (coroutine_symbol(p, n, owner, "CoroutineScope")) {
+        p->jobs_used = 1;
+        return fmt(p, "new $KScope(%s)", arguments(p));
+      }
+    }
+    if (coroutine_symbol(p, n, owner, "Dispatchers")) {
+      Parser look = *p;
+      if (take(&look, ".") && take(&look, "Unconfined")) {
+        *p = look;
+        p->jobs_used = 1;
+        return "$kUnconfined";
       }
     }
     Text flow = state_flow_primary(p, n, owner);
@@ -1564,7 +1606,8 @@ static Text primary(Parser *p, Numeric *kind) {
         (owner ? !strcmp(owner, "kotlinx.coroutines.launch")
                : p->coroutine_star && !strcmp(n, "launch")) &&
         at(p, "{")) {
-      return fmt(p, "launch(%s)", named_lambda(p, SUSPEND_LAMBDA, n));
+      p->jobs_used = 1;
+      return fmt(p, "$jobScope.launch(%s)", named_lambda(p, SUSPEND_LAMBDA, n));
     }
     if (!strcmp(n, "sequence") && !owner && !has(p->results, n) && at(p, "{")) {
       p->sequence_used = 1;
@@ -2049,6 +2092,26 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  if (!strcmp(n, "toByteArray") && !has(p->extensions, n) && at(p, "(")) {
+    Parser look = *p;
+    next(&look);
+    Text receiver_name = receiver_type(p, x);
+    int plain = at(&look, ")") && (!receiver_name || !strcmp(receiver_name, "String") ||
+                                   !strcmp(receiver_name, "string"));
+    if (take(&look, "charset") && !take(&look, "=")) {
+      look = *p;
+    }
+    int utf8 = take(&look, "Charsets") && !has(p->locals, "Charsets") &&
+               !lookup(p->source_types, "Charsets") &&
+               (!lookup(p->type_imports, "Charsets") ||
+                !strcmp(lookup(p->type_imports, "Charsets"), "kotlin.text.Charsets")) &&
+               take(&look, ".") && take(&look, "UTF_8");
+    if ((plain || utf8) && take(&look, ")")) {
+      *p = look;
+      p->utf8_used = 1;
+      return fmt(p, "$kUtf8(%s)", x);
+    }
+  }
   Text flow = state_flow_member(p, x, dot, n);
   if (flow) {
     return flow;
@@ -2085,6 +2148,20 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   /* A coroutine launch takes a suspending block. Preserve calls such as
    * ActivityResultLauncher.launch(value) that have no trailing block. */
   Text imported = lookup(p->type_imports, n);
+  if (!strcmp(n, "join") && p->in_suspend && at(p, "(") && !has(p->extensions, n)) {
+    Text owner = receiver_type(p, x);
+    if ((owner &&
+         (!strcmp(owner, "$KJob") ||
+          coroutine_symbol(p, owner, lookup(p->type_imports, owner), "Job"))) ||
+        (p->jobs_used && (!owner || !strcmp(x, "$receiver")))) {
+      Parser look = *p;
+      next(&look);
+      if (take(&look, ")")) {
+        *p = look;
+        return fmt(p, "(yield* %s.join())", x);
+      }
+    }
+  }
   if (!strcmp(n, "lock") && at(p, "(")) {
     Text owner = receiver_type(p, x);
     Text path = owner ? lookup(p->type_imports, owner) : NULL;
@@ -2753,6 +2830,11 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       kind = NON_NUMERIC;
       continue;
     }
+    if (!strcmp(op, "+") && !strcmp(y, "$kUnconfined")) {
+      x = fmt(p, "$kUnconfined(%s)", x);
+      kind = NON_NUMERIC;
+      continue;
+    }
     Text changed = state_flow_binary(p, x, op, y);
     if (changed) {
       x = changed;
@@ -2964,6 +3046,9 @@ static Text stmt(Parser *p) {
       Text test = !strcmp(t, "Exception") || !strcmp(t, "Throwable")
                       ? "$error.$exception!==undefined"
                       : fmt(p, "$error.$exception===\"%s\"", t);
+      if (!strcmp(t, "IllegalArgumentException")) {
+        test = fmt(p, "(%s||$error.$exception==='NumberFormatException')", test);
+      }
       handlers = fmt(p, "%sif(%s){const %s=$error;%s}else ", handlers, test, n, h);
     }
     if (take(p, "finally")) {
@@ -3657,6 +3742,12 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->literals) {
     body = fmt(p, "%s%s", class_descriptors(p), body);
   }
+  if (p->uuid_used) {
+    body = fmt(p, "%s%s", uuid_support, body);
+  }
+  if (p->utf8_used) {
+    body = fmt(p, "%s%s", utf8_support, body);
+  }
   if (p->android_context) {
     body = fmt(p, "%s%s", android_context_support, body);
   }
@@ -3706,7 +3797,10 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->mutex_used) {
     body = fmt(p, "%s%s", mutex_support, body);
   }
-  if (p->coroutine_used) {
+  if (p->jobs_used) {
+    body = fmt(p, "%s%s", job_support, body);
+  }
+  if (p->coroutine_used || p->jobs_used) {
     body = fmt(p, "%s%s", coroutine_support, body);
   }
   if (p->serializable_used) {

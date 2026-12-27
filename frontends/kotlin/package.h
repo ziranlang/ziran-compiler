@@ -159,6 +159,9 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.serial = p.serial;
     shared.room_open |= p.room_open;
     shared.datastore_used |= p.datastore_used;
+    shared.uuid_used |= p.uuid_used;
+    shared.utf8_used |= p.utf8_used;
+    shared.jobs_used |= p.jobs_used;
     shared.android_context |= p.android_context;
     shared.monitor_used |= p.monitor_used;
     shared.calendar |= p.calendar;

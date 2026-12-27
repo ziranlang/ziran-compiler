@@ -87,6 +87,9 @@ static Text try_value(Parser *p) {
     Text test = !strcmp(t, "Throwable") || !strcmp(t, "Exception")
                     ? "true"
                     : fmt(p, "($error.$exception==='%s'||$error.message==='%s')", t, t);
+    if (!strcmp(t, "IllegalArgumentException")) {
+      test = fmt(p, "(%s||$error.$exception==='NumberFormatException')", test);
+    }
     Name *saved = p->locals;
     bind_name(p, &p->locals, n);
     Text handler = value_block(p);
