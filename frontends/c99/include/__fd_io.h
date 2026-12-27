@@ -69,6 +69,11 @@ static inline ssize_t __c_fd_write(int fd, const void *buffer, size_t size,
         return i ? (ssize_t)i : __c_path_error(EIO);
       }
     }
+    /* Descriptor writes bypass the guest FILE buffer. Finish the host
+     * channel write now, even when the program will terminate via _exit. */
+    if (size && __zxv_c_stream(d->channel - 1, EOF)) {
+      return __c_path_error(EIO);
+    }
     return (ssize_t)size;
   }
   if (!size) {
