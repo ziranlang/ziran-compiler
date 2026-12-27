@@ -2534,6 +2534,13 @@ static void member_types(Frontend *f, Scope *scope, Node *n) {
 /* Non-constructible DOM interfaces expose a Window value and an instance type. */
 static const char *const web_interfaces[] = {"HTMLDocument",
                                              "XMLDocument",
+                                             "MessagePort",
+                                             "Performance",
+                                             "PerformanceEntry",
+                                             "PerformanceMeasure",
+                                             "DataTransferItem",
+                                             "DataTransferItemList",
+                                             "FileList",
                                              "MediaQueryList",
                                              "RadioNodeList",
                                              "HTMLOptionsCollection",
@@ -2971,6 +2978,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           (!strcmp(name, "Text") || !strcmp(name, "Comment") ||
            !strcmp(name, "DocumentFragment") || !strcmp(name, "WebSocket") ||
            !strcmp(name, "DataTransfer") || !strcmp(name, "EventTarget") ||
+           !strcmp(name, "PerformanceMark") || !strcmp(name, "File") ||
            !strcmp(name, "FormData") || !strcmp(name, "Window") ||
            !strcmp(name, "TouchList") || !strcmp(name, "StaticRange") ||
            !strcmp(name, "Range") || !strcmp(name, "DOMRect") ||
@@ -5501,6 +5509,8 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "Sanitizer",
                                              "VTTCue",
                                              "Blob",
+                                             "File",
+                                             "PerformanceMark",
                                              "FormData",
                                              "URLSearchParams",
                                              "TextEncoder",
