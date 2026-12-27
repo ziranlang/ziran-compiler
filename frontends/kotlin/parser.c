@@ -11,6 +11,28 @@ typedef const char *Text;
  * category until Kotlin operator selection is complete. */
 typedef enum { NON_NUMERIC, INTEGER, WIDE_INTEGER, SINGLE, FLOATING } Numeric;
 
+/* Unsuffixed integer literals above Int.MAX_VALUE have type Long. Check the
+ * magnitude before lowering the token, including Kotlin digit separators. */
+static Numeric integer_literal_kind(Text token) {
+  unsigned radix = 10, magnitude = 0;
+  if (*token == '0' && token[1] && strchr("xXbB", token[1])) {
+    radix = strchr("xX", token[1]) ? 16 : 2;
+    token += 2;
+  }
+  for (; *token; token++) {
+    unsigned char c = (unsigned char)*token;
+    if (c == '_') {
+      continue;
+    }
+    unsigned value = isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
+    if (magnitude > (2147483647u - value) / radix) {
+      return WIDE_INTEGER;
+    }
+    magnitude = magnitude * radix + value;
+  }
+  return INTEGER;
+}
+
 static Numeric numeric_type(Text name) {
   if (!strcmp(name, "Int") || !strcmp(name, "Byte") || !strcmp(name, "Short")) {
     return INTEGER;
@@ -1844,7 +1866,7 @@ static Text primary(Parser *p, Numeric *kind) {
     int hex = !strncmp(n, "0x", 2) || !strncmp(n, "0X", 2);
     *kind = n[len - 1] == 'L'             ? WIDE_INTEGER
             : !hex && strpbrk(n, ".eEfF") ? FLOATING
-                                          : INTEGER;
+                                          : integer_literal_kind(n);
     if (n[len - 1] == 'L' ||
         (strchr("Ff", n[len - 1]) && strncmp(n, "0x", 2) && strncmp(n, "0X", 2))) {
       len--;
