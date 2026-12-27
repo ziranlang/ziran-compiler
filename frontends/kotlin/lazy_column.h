@@ -698,7 +698,9 @@ static Text slot_args(Parser *p, const char *const *names, unsigned count, int s
       : !strcmp(names[0], "color") ? "missing required drawing argument"
       : !strcmp(names[0], "x") || !strcmp(names[0], "width") ? "missing coordinate"
       : !strcmp(names[0], "progress") ? "LinearProgressIndicator requires progress"
-      : !strcmp(names[0], "checked")  ? "Switch requires checked and onCheckedChange"
+      : !strcmp(names[0], "checked") && count == 4
+          ? "Checkbox requires checked and onCheckedChange"
+      : !strcmp(names[0], "checked") ? "Switch requires checked and onCheckedChange"
       : !strcmp(names[0], "value") && count == 7
           ? "Slider requires value and onValueChange"
       : !strcmp(names[0], "selected")

@@ -251,7 +251,8 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
                args);
   }
   int slider = material_symbol(p, n, "Slider");
-  if (slider || material_symbol(p, n, "Switch")) {
+  int checkbox = material_symbol(p, n, "Checkbox");
+  if (slider || checkbox || material_symbol(p, n, "Switch")) {
     if (!p->rendering && !p->collecting) {
       source_error(p->src, site, "composable call outside composition: %s", n);
     }
@@ -260,9 +261,11 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
         "value", "onValueChange",        "modifier", "enabled", "valueRange",
         "steps", "onValueChangeFinished"};
     const char *switches[] = {"checked", "onCheckedChange", "modifier", "", "enabled"};
-    Text args = slot_args(p, slider ? sliders : switches, slider ? 7 : 5, 0, 0, 0, 3);
+    const char *boxes[] = {"checked", "onCheckedChange", "modifier", "enabled"};
+    Text args = slot_args(p, slider ? sliders : checkbox ? boxes : switches,
+                          slider ? 7 : checkbox ? 4 : 5, 0, 0, 0, 3);
     return fmt(p, "$material($scope,'%u:%zu','%s',{%s})", p->file_id, site,
-               slider ? "slider" : "switch", args);
+               slider ? "slider" : checkbox ? "checkbox" : "switch", args);
   }
   int bar = material_symbol(p, n, "NavigationBar"),
       item = material_symbol(p, n, "NavigationBarItem");
