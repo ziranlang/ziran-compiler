@@ -605,6 +605,64 @@ static int numeric_operand(Check *c, Type *type) {
   return contains_bigint(type) || check_assignable(type, primitive(c, ZX_NUMBER), 0);
 }
 
+/* Symbol and Symbol.for calls acquire the unique identity of their
+ * declaration. A reference to another symbol retains its own identity. */
+static int symbol_initializer(Node *expr, Node *annotation, Type *declared) {
+  if (!expr || expr->kind != N_CALL || !annotation || !declared ||
+      declared->kind != TYPE_SYMBOL || declared->syntax != annotation) {
+    return 0;
+  }
+  int id = frontend_builtin(expr->a);
+  return id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_SYMBOL_FOR;
+}
+
+/* Spreads, patterns and for-of supply no value to next(). Delegating
+ * yield* instead forwards the enclosing generator's input. */
+static Type *implicit_iteration(Check *c, Type *source, Node *at, int code) {
+  if (source->kind == TYPE_UNION) {
+    Type *a = implicit_iteration(c, source->element, at, code);
+    Type *b = implicit_iteration(c, source->result, at, code);
+    return a && b ? check_union(c->frontend, a, b) : NULL;
+  }
+  Type *item = frontend_iteration_element_at(c->frontend, source, at);
+  if (item && source->name &&
+      (!strcmp(source->name, "Generator") || !strcmp(source->name, "Iterator"))) {
+    Type *next = check_property(c->frontend, source, "next");
+    if (next && next->kind == ZX_FUNCTION && next->arity &&
+        !check_assignable(frontend_undefined(c->frontend), next->parameters[0], 0)) {
+      source_diagnostic(at->source, at->start,
+                        "TS%d: Cannot iterate because the iterator expects a value "
+                        "other than undefined.",
+                        code);
+    }
+  }
+  return item;
+}
+
+/* The parser lowers each interpolation to (prefix + value) + suffix.
+ * Rebuild the type spans from checked operands without evaluating them again. */
+static Type *template_expression_type(Check *c, Node *expr) {
+  Node *literal = source_node(expr->source, N_TYPE_TEMPLATE, expr->start);
+  Type *placeholder = NULL;
+  for (;;) {
+    Node *text = expr->kind == N_STRING ? expr : expr->b;
+    Node *span = source_node(text->source, N_STRING, text->start);
+    span->text = text->text;
+    span->text_length = text->text_length;
+    span->type = placeholder;
+    span->next = literal->items;
+    literal->items = span;
+    if (expr->kind == N_STRING) {
+      break;
+    }
+    placeholder = expr->a->b->type;
+    expr = expr->a->a;
+  }
+  Type *result = primitive(c, ZX_STRING);
+  result->syntax = literal;
+  return result;
+}
+
 static int property_key_operand(Type *t) {
   if (t->syntax && t->syntax->kind == N_TYPE_PARAMETER && t->element) {
     return property_key_operand(t->element);
@@ -1526,7 +1584,7 @@ static Type *pattern_source(Check *c, Node *n, Type *type) {
                                             : "TS2531: Object is possibly 'null'.");
   }
   if (n->kind == N_ARRAY && type->kind != ZX_ARRAY && type->kind != TYPE_NEVER &&
-      !frontend_iteration_element(c->frontend, type)) {
+      !implicit_iteration(c, type, n, 2765)) {
     source_diagnostic(n->source, n->start,
                       "TS2488: An array pattern requires an iterable.");
     return primitive(c, TYPE_ANY);
@@ -4597,7 +4655,7 @@ static Type *call(Check *c, Node *n, Type *context) {
                                    : NULL;
     if (a->flags & F_SPREAD) {
       Type *spread = a->a->type;
-      Type *item = frontend_iteration_element(c->frontend, spread);
+      Type *item = implicit_iteration(c, spread, a->a, 2764);
       if (!item) {
         source_diagnostic(a->source, a->start, "TS2488: spread requires an iterable");
         invalid_arguments = 1;
@@ -5852,7 +5910,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     for (Node *item = n->items; item; item = item->next) {
       if (item->flags & F_SPREAD) {
         Type *spread = check_expression(c, item->a, tuple ? NULL : expected);
-        Type *item_element = frontend_iteration_element(c->frontend, spread);
+        Type *item_element = implicit_iteration(c, spread, item->a, 2764);
         if (!item_element) {
           source_error(item->source, item->a->start,
                        "TS2488: spread requires an iterable");
@@ -6295,6 +6353,12 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       *refined = *object;
       refined->element = present;
       object = refined;
+    } else if (!optional && nullish_parts(object)) {
+      object = present_operand(c, n->a, n->start, object);
+      if (!object) {
+        t = primitive(c, TYPE_ANY);
+        break;
+      }
     }
     if (optional) {
       object = strip_nullish(c->frontend, object);
@@ -6779,6 +6843,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         context->implicit_receiver = 0;
       }
       t = check_expression(c, n->b, context);
+      if ((n->flags & F_FIELD_VALUE) && symbol_initializer(n->b, n->annotation, a)) {
+        t = n->b->type = a;
+      }
       if (write_index &&
           (n->a->b->kind == N_NUMBER ||
            (n->a->b->type && frontend_kind(n->a->b->type) == ZX_NUMBER))) {
@@ -6990,6 +7057,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         result->element = t;
         result->name = text;
         t = result;
+      } else if ((n->flags & F_TEMPLATE) && !n->name_start && n->end &&
+                 (c->const_context || (expected && expected->syntax &&
+                                       expected->syntax->kind == N_TYPE_TEMPLATE))) {
+        t = template_expression_type(c, n);
       }
     } else {
       t = arithmetic(c, n, a, b);
@@ -7314,7 +7385,15 @@ void check_iteration(Check *c, Node *n) {
   int kind = frontend_kind(source);
   Type *value = primitive(c, ZX_STRING);
   if (n->kind == N_FOR_IN) {
-    if (source->syntax && source->syntax->kind == N_TYPE_PARAMETER) {
+    Node *map = source->syntax;
+    if (map && map->kind == N_PROPERTY && (map->flags & F_MAPPED) && !map->d &&
+        map->a && map->a->type &&
+        (map->a->kind == N_TYPE_KEYOF ||
+         (map->a->type->syntax && map->a->type->syntax->kind == N_TYPE_PARAMETER))) {
+      /* A mapped object preserves its generic domain until keys are remapped. */
+      value->syntax = map->a->type->syntax;
+      value->element = map->a->type->element;
+    } else if (source->syntax && source->syntax->kind == N_TYPE_PARAMETER) {
       /* for-in produces the string component of keyof T. */
       value->syntax = source_node(n->source, N_TYPE_KEYOF, n->start);
       value->syntax->a = source_node(n->source, N_TYPE_NAME, n->b->start);
@@ -7353,7 +7432,7 @@ void check_iteration(Check *c, Node *n) {
     if (!value) {
       value = primitive(c, TYPE_UNKNOWN);
     }
-  } else if (!(value = frontend_iteration_element_at(c->frontend, source, n->b))) {
+  } else if (!(value = implicit_iteration(c, source, n->b, 2763))) {
     source_diagnostic(n->source, n->b->start, "TS2488: for-of requires an iterable");
     value = primitive(c, TYPE_ANY);
   }
@@ -7735,11 +7814,7 @@ void check_binding(Check *c, Node *n) {
     check_pattern(c, n->a, primitive(c, TYPE_ANY), 0);
     return;
   }
-  /* A fresh Symbol() acquires the identity of the const declaration.
-   * Assigning a previously created symbol must retain its original identity. */
-  if (declared && declared->kind == TYPE_SYMBOL && declared->syntax == n->annotation &&
-      (n->flags & F_CONST) && n->b && n->b->kind == N_CALL &&
-      frontend_builtin(n->b->a) == ZX_BUILTIN_SYMBOL) {
+  if ((n->flags & F_CONST) && symbol_initializer(n->b, n->annotation, declared)) {
     value = n->b->type = declared;
   }
   if (declared && declared->kind == ZX_FUNCTION && declared->properties &&

@@ -1727,7 +1727,10 @@ static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
                   !!(prop->flags & F_OPTIONAL));
     return;
   }
-  if (key->kind == TYPE_UNION && key->syntax && key->syntax->kind == N_TYPE_KEYOF) {
+  Type *domain =
+      key->syntax && key->syntax->kind == N_TYPE_PARAMETER ? key->element : key;
+  if (domain && domain->kind == TYPE_UNION && domain->syntax &&
+      domain->syntax->kind == N_TYPE_KEYOF) {
     /* Open mappings have no enumerable set of members yet. Check the
      * expression with the dependent key, then expand on instantiation. */
     prop->type = mapped_value(f, scope, prop, key);
@@ -4109,6 +4112,10 @@ Type *frontend_iteration_element_at(Frontend *f, Type *source, Node *at) {
       (!strcmp(source->name, "Iterable") || !strcmp(source->name, "Generator") ||
        !strcmp(source->name, "Iterator") || !strcmp(source->name, "ArrayIterator") ||
        !strcmp(source->name, "Set") || !strcmp(source->name, "Map"))) {
+    if (at && !strcmp(source->name, "Iterator") &&
+        !check_property(f, source, "[Symbol.iterator]")) {
+      return NULL;
+    }
     return source->result;
   }
   Type *method = check_property(f, source, "[Symbol.iterator]");
