@@ -1975,6 +1975,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       return call;
     }
   }
+  Text time_member = kotlin_time_member(p, x, dot, n, kind);
+  if (time_member) {
+    return time_member;
+  }
   Text style = material_style_copy(p, x, dot, n);
   if (style) {
     return style;
