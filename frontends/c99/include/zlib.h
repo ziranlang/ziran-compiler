@@ -323,6 +323,9 @@ static inline int uncompress(Bytef *dest, uLongf *destLen, const Bytef *src,
   return uncompress2(dest, destLen, src, &len);
 }
 
+#include <__zstream.h>
 #include <__inflate_back.h>
 #include <__gzfile.h>
+#include <__zdeflate.h>
+#include <__zinflate.h>
 #endif

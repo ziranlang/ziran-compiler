@@ -1,52 +1,6 @@
 #ifndef ZIRAN_C_INFLATE_BACK_H
 #define ZIRAN_C_INFLATE_BACK_H
 
-#define ZLIB_VERSION "1.3.0.1-motley"
-#ifdef ZLIB_CONST
-#define z_const const
-#else
-#define z_const
-#endif
-
-typedef void *voidpf;
-typedef voidpf (*alloc_func)(voidpf, uInt, uInt);
-typedef void (*free_func)(voidpf, voidpf);
-typedef unsigned (*in_func)(void *, z_const unsigned char **);
-typedef int (*out_func)(void *, unsigned char *, unsigned);
-
-struct internal_state {
-  Bytef *window;
-  unsigned capacity;
-};
-
-typedef struct z_stream_s {
-  z_const Bytef *next_in;
-  uInt avail_in;
-  uLong total_in;
-  Bytef *next_out;
-  uInt avail_out;
-  uLong total_out;
-  z_const char *msg;
-  struct internal_state *state;
-  alloc_func zalloc;
-  free_func zfree;
-  voidpf opaque;
-  int data_type;
-  uLong adler, reserved;
-} z_stream;
-
-typedef z_stream *z_streamp;
-
-static voidpf __c_zalloc(voidpf opaque, uInt items, uInt size) {
-  (void)opaque;
-  return calloc(items, size);
-}
-
-static void __c_zfree(voidpf opaque, voidpf address) {
-  (void)opaque;
-  free(address);
-}
-
 static inline int inflateBackInit_(z_streamp s, int bits, unsigned char *window,
                                    const char *version, int size) {
   if (!version || *version != ZLIB_VERSION[0] || size != sizeof(z_stream)) {
@@ -67,6 +21,7 @@ static inline int inflateBackInit_(z_streamp s, int bits, unsigned char *window,
   if (!state) {
     return Z_MEM_ERROR;
   }
+  state->encoder = NULL;
   state->capacity = 1u << bits;
   state->window = window;
   s->state = state;
@@ -97,7 +52,7 @@ static int __c_zwrite_piece(void *arg, const unsigned char *bytes, size_t n) {
 
 static inline int inflateBack(z_streamp s, in_func in, void *source, out_func out,
                               void *sink) {
-  if (!s || !s->state) {
+  if (!s || !s->state || !s->state->window) {
     return Z_STREAM_ERROR;
   }
   s->msg = NULL;
@@ -115,7 +70,7 @@ static inline int inflateBack(z_streamp s, in_func in, void *source, out_func ou
 }
 
 static inline int inflateBackEnd(z_streamp s) {
-  if (!s || !s->state || !s->zfree) {
+  if (!s || !s->state || !s->state->window || !s->zfree) {
     return Z_STREAM_ERROR;
   }
   s->zfree(s->opaque, s->state);
