@@ -58,7 +58,7 @@ static inline int chmod(const char *path, mode_t mode) {
 
 /* Both entry points use portable types regardless of the host layout. */
 #define __C_STAT_FIELDS                                                                \
-  unsigned long st_ino, st_nlink;                                                      \
+  unsigned long st_dev, st_ino, st_nlink;                                              \
   mode_t st_mode;                                                                      \
   off64_t st_size;                                                                     \
   struct timespec st_atim, st_mtim, st_ctim
@@ -81,6 +81,8 @@ static inline int __c_stat_file(__c_file *file, struct stat *out) {
     return -1;
   }
   out->st_mode = file->mode;
+  /* All image-local paths belong to a single filesystem. */
+  out->st_dev = 1;
   out->st_ino = file->ino;
   out->st_nlink = file->aliases + (file->name != NULL);
   if (file->directory && file->name) {

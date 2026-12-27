@@ -25,6 +25,60 @@ static inline int __c_temp_digits(char *out, size_t n) {
   return 0;
 }
 
+/* These historical name-only APIs do not reserve the resulting path. */
+static inline char *mktemp(char *path) {
+  size_t end = strlen(path), start = end;
+  while (start && path[start - 1] == 'X') {
+    --start;
+  }
+  if (end - start < 6) {
+    errno = EINVAL;
+    return NULL;
+  }
+  for (int i = 0; i < TMP_MAX; i++) {
+    if (__c_temp_digits(path + start, end - start)) {
+      return NULL;
+    }
+    if (!__c_find_path(path, 0)) {
+      return errno == ENOENT ? path : NULL;
+    }
+  }
+  errno = EEXIST;
+  return NULL;
+}
+
+static inline char *tempnam(const char *dir, const char *prefix) {
+  const char *setting = getenv("TMPDIR");
+  if (setting) {
+    dir = setting;
+  }
+  if (!dir) {
+    dir = "/data/local/tmp";
+  }
+  if (!prefix) {
+    prefix = "tempnam.";
+  }
+  size_t d = strlen(dir), p = strlen(prefix);
+  if (d >= FILENAME_MAX || p >= FILENAME_MAX || d + p + 12 > FILENAME_MAX) {
+    errno = ENAMETOOLONG;
+    return NULL;
+  }
+  char *path = malloc(d + p + 12);
+  if (!path) {
+    errno = ENOMEM;
+    return NULL;
+  }
+  memcpy(path, dir, d);
+  path[d] = '/';
+  memcpy(path + d + 1, prefix, p);
+  memcpy(path + d + 1 + p, "XXXXXXXXXX", 11);
+  if (mktemp(path)) {
+    return path;
+  }
+  free(path);
+  return NULL;
+}
+
 static inline int __c_temp_create(char *path, int suffix, int flags, int directory) {
   size_t end = strlen(path);
   if (suffix < 0 || (size_t)suffix > end ||

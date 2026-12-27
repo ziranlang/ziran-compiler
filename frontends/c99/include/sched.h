@@ -6,13 +6,42 @@
 #define SCHED_RR 2
 #define SCHED_BATCH 3
 #define SCHED_IDLE 5
+#define SCHED_DEADLINE 6
+#define SCHED_EXT 7
+#define SCHED_RESET_ON_FORK 0x40000000
+
+#include <errno.h>
+
+static inline int __c_priority_limit(int policy, int realtime) {
+  switch (policy) {
+  case SCHED_FIFO:
+  case SCHED_RR:
+    return realtime;
+  case SCHED_OTHER:
+  case SCHED_BATCH:
+  case SCHED_IDLE:
+  case SCHED_DEADLINE:
+  case SCHED_EXT:
+    return 0;
+  default:
+    errno = EINVAL;
+    return -1;
+  }
+}
+
+static inline int sched_get_priority_min(int policy) {
+  return __c_priority_limit(policy, 1);
+}
+
+static inline int sched_get_priority_max(int policy) {
+  return __c_priority_limit(policy, 99);
+}
 
 struct sched_param {
   int sched_priority;
 };
 
 #ifdef _GNU_SOURCE
-#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
