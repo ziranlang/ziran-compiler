@@ -525,6 +525,16 @@ static int clib_binding(const ZxHeap *name) {
   return 0;
 }
 
+/* These two SDK time requests read numbers or a zone key and return data.
+ * Neither clock_request nor zone_file looks up program exports. Keep other
+ * providers conservative, including names that share the same prefix. */
+static int time_data_binding(const ZxHeap *name) {
+  return (name->length == sizeof u"time.clock" / 2 - 1 &&
+          !memcmp(name->text, u"time.clock", name->length * sizeof *name->text)) ||
+         (name->length == sizeof u"time.zoneFile" / 2 - 1 &&
+          !memcmp(name->text, u"time.zoneFile", name->length * sizeof *name->text));
+}
+
 static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
   if (link->frontend->python_without_maps && !link->modules[module].python &&
       gives_maps(link, op)) {
@@ -553,7 +563,8 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
     }
   }
   if (op.op == ZX_OP_NATIVE) {
-    if (clib_binding(link->program->strings[op.args[1]].heap)) {
+    const ZxHeap *binding = link->program->strings[op.args[1]].heap;
+    if (clib_binding(binding) || time_data_binding(binding)) {
       return;
     }
     /* Arbitrary host code can look up exports by name through zx_export. The
