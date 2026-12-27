@@ -46,8 +46,7 @@ static Text uri_constructor(Parser *p) {
 
 /* The last expression supplies the block value. Declarations and earlier
  * expressions execute within the exception boundary in lexical order. */
-static Text value_block(Parser *p) {
-  need(p, "{");
+static Text value_statements(Parser *p) {
   Name *saved = p->locals, *getters = p->getters;
   Text body = "";
   while (!at(p, "}")) {
@@ -64,6 +63,11 @@ static Text value_block(Parser *p) {
   p->locals = saved;
   p->getters = getters;
   return body;
+}
+
+static Text value_block(Parser *p) {
+  need(p, "{");
+  return value_statements(p);
 }
 
 static Text try_value(Parser *p) {

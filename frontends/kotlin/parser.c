@@ -525,22 +525,7 @@ static Text arguments(Parser *p) {
   return args;
 }
 
-static Text lambda(Parser *p) {
-  need(p, "{");
-  Text param = "it?";
-  Parser look = *p;
-  next(&look);
-  if (at(&look, "->")) {
-    param = name(p);
-    need(p, "->");
-  }
-  Name *saved = p->locals;
-  bind_name(p, &p->locals, !strcmp(param, "it?") ? "it" : param);
-  Text body = expr(p, 0);
-  p->locals = saved;
-  need(p, "}");
-  return fmt(p, "(%s:any)=>(%s)", param, body);
-}
+#include "lambdas.h"
 
 static Text reference(Parser *p, Text n) {
   Text local = lookup(p->private_names, n);
@@ -1017,6 +1002,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     p->count_matching = 1;
     return fmt(p, "$countMatching(%s,%s)", x, predicate);
   }
+  if (at(p, "{") && (!strcmp(n, "mapIndexed") || !strcmp(n, "sortedBy"))) {
+    return collection_lambda(p, x, n);
+  }
   if (!strcmp(n, "takeIf") && at(p, "{")) {
     *kind = receiver;
     return fmt(p, "(($item:any)=>(%s)($item)?$item:null)(%s)", lambda(p), x);
@@ -1211,6 +1199,13 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     if (!prec || prec < min) {
       break;
     }
+    if (at(p, "?:")) {
+      Parser look = *p;
+      next(&look);
+      if (at(&look, "return")) {
+        break;
+      }
+    }
     next(p);
     Numeric right;
     Text y = typed_expr(p, prec + 1, &right), op = binary[i].lower;
@@ -1370,9 +1365,19 @@ static Text stmt(Parser *p) {
     need(p, "=");
     Numeric inferred;
     Text v = typed_expr(p, 0, &inferred);
+    Text guard = "";
+    if (take(p, "?:")) {
+      need(p, "return");
+      Text temp = fmt(p, "$checked%u", p->serial++);
+      Text early = p->newline || at(p, "}") || at(p, ";")
+                       ? "return;"
+                       : fmt(p, "return %s;", expr(p, 0));
+      guard = fmt(p, "const %s=%s;if(%s===null){%s}", temp, v, temp, early);
+      v = temp;
+    }
     bind_name(p, &p->locals, n);
     p->locals->numeric = annotated ? declared : inferred;
-    return fmt(p, "%s %s%s=%s;", immutable ? "const" : "let", n, t, v);
+    return fmt(p, "%s%s %s%s=%s;", guard, immutable ? "const" : "let", n, t, v);
   }
   if (take(p, "for")) {
     need(p, "(");
@@ -1407,7 +1412,8 @@ static Text stmt(Parser *p) {
     return take(p, "@") ? fmt(p, "%s %s;", jump, name(p)) : fmt(p, "%s;", jump);
   }
   if (take(p, "return")) {
-    return at(p, "}") || at(p, ";") ? "return;" : fmt(p, "return %s;", expr(p, 0));
+    return p->newline || at(p, "}") || at(p, ";") ? "return;"
+                                                  : fmt(p, "return %s;", expr(p, 0));
   }
   return fmt(p, "%s;", expr(p, 0));
 }
