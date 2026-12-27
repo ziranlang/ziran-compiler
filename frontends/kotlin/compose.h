@@ -273,6 +273,53 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
                : (p->material_star && !strcmp(n, "Scaffold") && !has(p->results, n))) {
     return scaffold_call(p, site);
   }
+  int producer = runtime_symbol(p, n, "produceState");
+  if (producer || runtime_symbol(p, n, "LaunchedEffect")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "effect outside composition: %s", n);
+    }
+    p->effect_used = p->coroutine_used = p->compose_used = 1;
+    if (producer && take(p, "<")) {
+      type(p);
+      need(p, ">");
+    }
+    need(p, "(");
+    Text initial = NULL, keys = "";
+    if (producer) {
+      Parser look = *p;
+      if (take(&look, "initialValue") && take(&look, "=")) {
+        *p = look;
+      }
+      initial = expr(p, 0);
+      if (!at(p, ")")) {
+        need(p, ",");
+      }
+    }
+    while (!take(p, ")")) {
+      Text key = expr(p, 0);
+      keys = fmt(p, "%s%s%s", keys, *keys ? "," : "", key);
+      if (!take(p, ",")) {
+        need(p, ")");
+        break;
+      }
+    }
+    if (!producer && !*keys) {
+      source_error(p->src, site, "LaunchedEffect requires a key");
+    }
+    Name *saved = p->locals;
+    if (producer) {
+      bind_name(p, &p->locals, "value");
+      p->locals->access = "$producer.value";
+    }
+    Text work = named_lambda(p, SUSPEND_LAMBDA, n);
+    p->locals = saved;
+    if (producer) {
+      return fmt(p, "$produce($scope,'%u:%zu',%s,[%s],($producer:any)=>%s)", p->file_id,
+                 site, initial, keys, work);
+    }
+    return fmt(p, "$composeEffect($scope,'%u:%zu',[%s],()=>$launchEffect(%s))",
+               p->file_id, site, keys, work);
+  }
   if (runtime_symbol(p, n, "key")) {
     if (!p->rendering && !p->collecting) {
       source_error(p->src, site, "key outside composition");
@@ -342,6 +389,38 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
 /* Reads through Kotlin delegates and .value must observe the currently
  * rendering group. Restore the caller on every return and exceptional exit.
  * Deferred events run outside this stack and never subscribe a stale scope. */
+static const char effect_support[] =
+    "import { composeEffect as $composeEffect } from 'ziran/ui/composition';\n"
+    "function $launchEffect(work:any){\n"
+    "const iterator=work();let complete=false,version=0;\n"
+    "const cancellation={$exception:'CancellationException',message:'Effect left "
+    "composition'};\n"
+    "function step(value:any,failed:boolean){\n"
+    "while(!complete){\n"
+    "let result:any;\n"
+    "try{result=failed?iterator.throw(value):iterator.next(value);}\n"
+    "catch(error:any){complete=true;if(error===cancellation)return;throw error;}\n"
+    "if(result.done){complete=true;return;}\n"
+    "const ticket=++version;let inside=true,resumed=false;\n"
+    "function resume(next:any,bad:boolean){\n"
+    "if(complete||version!==ticket)return;\n"
+    "if(resumed)throw {$exception:'IllegalStateException',message:'Already resumed'};\n"
+    "resumed=true;if(inside){value=next;failed=bad;}else step(next,bad);\n"
+    "}\n"
+    "try{result.value({context:$emptyContext,resume:(v:any)=>resume(v,false),"
+    "resumeWithException:(e:any)=>resume(e,true)});}\n"
+    "catch(e:any){inside=false;value=e;failed=true;continue;}\n"
+    "inside=false;if(!resumed)return;\n"
+    "}\n"
+    "}\n"
+    "step(undefined,false);\n"
+    "return ()=>{if(!complete){version++;step(cancellation,true);}};\n"
+    "}\n"
+    "function $produce(scope:any,site:string,initial:any,keys:any[],build:any){\n"
+    "const state=$remember(scope,site+':value',[],()=>new $KState(initial));\n"
+    "$composeEffect(scope,site,keys,()=>$launchEffect(build(state)));return state;\n"
+    "}\n";
+
 static const char compose_support[] =
     "import {emitLazyColumn as $column,emitScaffold as $scaffold,composeGroup as "
     "$group,composeKeyed as $keyed,emitLinear as $linear,remember as "

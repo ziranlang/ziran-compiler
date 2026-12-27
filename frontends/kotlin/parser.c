@@ -49,6 +49,7 @@ typedef struct {
   Name *return_targets;
   Text function_exit;
   int in_use, use_used;
+  int sequence_used, in_sequence, builder_used, effect_used;
   unsigned depth, method_arity;
   Name *fields, *locals, *enum_entries, *wildcards;
   Text enum_owner;
@@ -623,8 +624,11 @@ static Text type(Parser *p) {
         item = fmt(p, "%s,%s", item, arg);
       }
       if (!strcmp(n, "Array") || !strcmp(n, "List") || !strcmp(n, "MutableList") ||
-          !strcmp(n, "Sequence") || !strcmp(n, "Collection") || !strcmp(n, "Set")) {
+          !strcmp(n, "Collection") || !strcmp(n, "Set")) {
         t = fmt(p, "%s[]", item);
+      } else if (!strcmp(n, "Sequence") && !lookup(p->source_types, n)) {
+        p->sequence_used = 1;
+        t = fmt(p, "$Sequence<%s>", item);
       } else {
         t = fmt(p, "%s<%s>", n, item);
       }
@@ -718,13 +722,64 @@ static Text constraints(Parser *p, Text generic) {
   return fmt(p, "<%s>", result);
 }
 
+enum { INLINE_ITERATION = -1, SUSPEND_LAMBDA = -2 };
+
 static Text named_lambda(Parser *, int, Text);
+
+/* Preserve suspension at each parameter position, including forward calls
+ * from another member of the same class. */
+static Text callback_slots(Parser look) {
+  if (!take(&look, "(")) {
+    return "";
+  }
+  Text result = "";
+  int depth = 0, slot = 0;
+  while (*look.token) {
+    if (!depth && at(&look, ")")) {
+      break;
+    }
+    if (!depth && take(&look, ",")) {
+      slot = 0;
+      continue;
+    }
+    if (!depth && !slot && take(&look, ":")) {
+      result = fmt(&look, "%s%s", result, at(&look, "suspend") ? "s" : "v");
+      slot = 1;
+      continue;
+    }
+    if (at(&look, "(") || at(&look, "[") || at(&look, "{") || at(&look, "<")) {
+      depth++;
+    }
+    if (at(&look, ")") || at(&look, "]") || at(&look, "}") || at(&look, ">")) {
+      if (!depth) {
+        break;
+      }
+      depth--;
+    }
+    next(&look);
+  }
+  return result;
+}
+
+static Text argument_slots(Parser *p, Text label) {
+  if (!label) {
+    return "";
+  }
+  Name *entry = !strncmp(label, "this.", 5) ? find_name(p->fields, label + 5)
+                                            : find_name(p->results, label);
+  return entry && entry->slots ? entry->slots : "";
+}
 
 static Text argument_list(Parser *p, Text label) {
   need(p, "(");
-  Text args = "";
+  Text args = "", slots = argument_slots(p, label);
   while (!take(p, ")")) {
-    Text a = label && at(p, "{") ? named_lambda(p, 0, label) : expr(p, 0);
+    Text a = label && at(p, "{")
+                 ? named_lambda(p, *slots == 's' ? SUSPEND_LAMBDA : 0, label)
+                 : expr(p, 0);
+    if (*slots) {
+      slots++;
+    }
     args = fmt(p, "%s%s%s", args, *args ? "," : "", a);
     if (!take(p, ",")) {
       need(p, ")");
@@ -737,6 +792,49 @@ static Text argument_list(Parser *p, Text label) {
 static Text arguments(Parser *p) {
   return argument_list(p, NULL);
 }
+
+static const char builder_support[] =
+    "class $StringBuilder {\n"
+    "value:string;\n"
+    "constructor(initial:any=''){if(typeof initial==='number'&&initial<0)throw "
+    "{$exception:'NegativeArraySizeException'};this.value=typeof "
+    "initial==='number'?'':initial;}\n"
+    "append(v:any){this.value+=String(v);return this;}\n"
+    "get length():number{return this.value.length;}\n"
+    "toString():string{return this.value;}\n"
+    "}\n";
+static const char sequence_support[] =
+    "class $SequenceIterator {\n"
+    "source:any;pending:any=null;failed=false;\n"
+    "constructor(source:any){this.source=source;}\n"
+    "hasNext():boolean{\n"
+    "if(this.failed)throw {$exception:'IllegalStateException'};\n"
+    "if(this.pending===null){this.failed=true;this.pending=this.source.next();this."
+    "failed=false;}\n"
+    "return !this.pending.done;}\n"
+    "next():any{if(!this.hasNext())throw {$exception:'NoSuchElementException'};\n"
+    "const result=this.pending.value;this.pending=null;return result;}\n"
+    "asSequence():any{const input=this;let consumed=false;\n"
+    "return new $Sequence<any>(()=>{if(consumed)throw "
+    "{$exception:'IllegalStateException'};consumed=true;return input;});}\n"
+    "}\n"
+    "function* $transform(input:any,op:any,filter:boolean):Generator<any,any,any>{\n"
+    "let i=0;while(input.hasNext()){const item=input.next();const out=op(i++,item);\n"
+    "if(filter?out:out!==null)yield (filter?item:out);}}\n"
+    "class $Sequence<T>{\n"
+    "build:any;constructor(build:any){this.build=build;}\n"
+    "iterator():any{const factory=this.build;const iter=factory();return iter "
+    "instanceof "
+    "$SequenceIterator?iter:new $SequenceIterator(iter);}\n"
+    "*[Symbol.iterator]():Generator<any,any,any>{const iter=this.iterator();"
+    "while(iter.hasNext())yield iter.next();}\n"
+    "toList():T[]{const iter=this.iterator();const "
+    "result:T[]=[];while(iter.hasNext())result.push(iter.next());return result;}\n"
+    "mapIndexedNotNull(op:any):any{const input=this;return new "
+    "$Sequence<any>(()=>$transform(input.iterator(),op,false));}\n"
+    "filterIndexed(op:any):any{const input=this;return new "
+    "$Sequence<any>(()=>$transform(input.iterator(),op,true));}\n"
+    "}\n";
 
 #include "lambdas.h"
 #include "call_arguments.h"
@@ -936,7 +1034,8 @@ static Text infix_test(Parser *p, Text value) {
 /* Expression-valued blocks share their caller's suspension context. */
 static Text block_call(Parser *p, Text body) {
   if (p->in_suspend && strstr(body, "yield")) {
-    return fmt(p, "(yield* (function*():Generator<any,any,any>{%s})%s)", body,
+    return fmt(p, "(yield* (function*(%s):Generator<any,any,any>{%s})%s)",
+               p->class_label ? "this:any" : "", body,
                p->class_label ? ".call(this)" : "()");
   }
   return fmt(p, "(()=>{%s})()", body);
@@ -1307,6 +1406,27 @@ static Text primary(Parser *p, Numeric *kind) {
         at(p, "{")) {
       return fmt(p, "launch(%s)", named_lambda(p, SUSPEND_LAMBDA, n));
     }
+    if (!strcmp(n, "sequence") && !owner && !has(p->results, n) && at(p, "{")) {
+      p->sequence_used = 1;
+      p->in_sequence++;
+      Text build = named_lambda(p, SUSPEND_LAMBDA, n);
+      p->in_sequence--;
+      return fmt(p, "new $Sequence<any>(%s)", build);
+    }
+    if (p->in_sequence && !strcmp(n, "yield") && !has(p->results, n) && at(p, "(")) {
+      need(p, "(");
+      Text value = expr(p, 0);
+      take(p, ",");
+      need(p, ")");
+      return fmt(p, "(yield %s)", value);
+    }
+    if (!strcmp(n, "StringBuilder") &&
+        (!owner || !strcmp(owner, "java.lang.StringBuilder") ||
+         !strcmp(owner, "kotlin.text.StringBuilder")) &&
+        at(p, "(")) {
+      p->builder_used = 1;
+      return fmt(p, "new $StringBuilder(%s)", arguments(p));
+    }
     if (!strcmp(n, "Thread") && (!owner || !strcmp(owner, "java.lang.Thread"))) {
       Parser look = *p;
       if (take(&look, ".") && take(&look, "holdsLock") && at(&look, "(")) {
@@ -1599,6 +1719,14 @@ static Text primary(Parser *p, Numeric *kind) {
   if (!binding && !has(p->results, n) && !strcmp(n, "repeat") && at(p, "(")) {
     Text args = arguments(p);
     if (!p->newline && at(p, "{")) {
+      if (p->in_suspend) {
+        Text fn = named_lambda(p, SUSPEND_LAMBDA, n);
+        return fmt(
+            p,
+            "(yield* (function*($n:number,$f:any):Generator<any,any,any>{for(let "
+            "$i=0;$i<$n;++$i)yield* $f($i);})(%s,%s))",
+            args, fn);
+      }
       Text body = named_lambda(p, INLINE_ITERATION, n);
       args = fmt(p, "%s,%s", args, body);
     }
@@ -1636,6 +1764,14 @@ static Text primary(Parser *p, Numeric *kind) {
       need(p, ">");
     }
     Text items = arguments(p);
+    if (!strcmp(n, "sequenceOf")) {
+      p->sequence_used = 1;
+      return fmt(p,
+                 "(($items:any[])=>new "
+                 "$Sequence<any>(function*():Generator<any,any,any>{for(const $item of "
+                 "$items)yield $item;}))([%s])",
+                 items);
+    }
     if (set) {
       return fmt(p, "(($s:any)=>{$s.$kotlinSet=true;return $s;})([...new Set([%s])])",
                  items);
@@ -1784,7 +1920,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "indices")) {
     p->ranges = 1;
-    return fmt(p, "$range(0,%s.length,2)", x);
+    return fmt(p, "$kotlinRange(0,%s.length,2)", x);
   }
   if (!strcmp(n, "size")) {
     n = "length";
@@ -1987,7 +2123,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     n = local_extension;
   }
   if (has(p->extensions, n)) {
-    return fmt(p, "%s(%s%s%s)", n, x, *a ? "," : "", a);
+    return fmt(p, "$extension_%s(%s%s%s)", n, x, *a ? "," : "", a);
   }
   if (!strcmp(n, "coerceIn") &&
       (receiver || !(local && local->declared_type &&
@@ -2029,6 +2165,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "reversed")) {
     return fmt(p, "%s.slice().reverse()", x);
+  }
+  if (!strcmp(n, "toString") && local && local->declared_type &&
+      !strcmp(local->declared_type, "StringBuilder")) {
+    return fmt(p, "%s.toString()", x);
   }
   if (!strcmp(n, "toString")) {
     return fmt(p, "String(%s)", x);
@@ -2146,7 +2286,8 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
         Text call = member(p, "$receiver", ".", &kind);
         if (p->in_suspend && !strncmp(call, "(yield* ", 8)) {
           x = fmt(p,
-                  "(yield* (function*($receiver:any):Generator<any,any,any>{return "
+                  "(yield* "
+                  "(function*(this:any,$receiver:any):Generator<any,any,any>{return "
                   "$receiver===null?null:%s;})%s%s))",
                   call, p->class_label ? ".call(this," : "(", x);
         } else {
@@ -2255,7 +2396,7 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       x = assign ? fmt(p, "(%s = %s)", x, quotient) : quotient;
     } else if (prec == 9) {
       p->ranges = 1;
-      x = fmt(p, "$range(%s,%s,%s)", x, y, op);
+      x = fmt(p, "$kotlinRange(%s,%s,%s)", x, y, op);
     } else {
       x = fmt(p, "(%s %s %s)", x, op, y);
     }
@@ -2337,6 +2478,15 @@ static Text stmt(Parser *p) {
     annotations(p);
     if (p->compose_annotation) {
       source_error(p->src, p->start, "unsupported composable statement");
+    }
+  }
+  if (at(p, "suspend")) {
+    Parser look = *p;
+    next(&look);
+    if (take(&look, "fun")) {
+      *p = look;
+      p->suspend_modifier = 1;
+      return function(p, LOCAL_FUNCTION);
     }
   }
   if (at(p, "fun")) {
@@ -2562,6 +2712,9 @@ static Text stmt(Parser *p) {
     bind_name(p, &p->locals, n);
     p->locals->suspends = suspended;
     p->locals->numeric = annotated ? declared : inferred;
+    if (!annotated && !strncmp(v, "new $StringBuilder(", 19)) {
+      declared_type = "StringBuilder";
+    }
     if (!annotated && !strncmp(v, "new ", 4) && lookup(p->source_types, constructor)) {
       declared_type = constructor;
     }
@@ -2665,6 +2818,7 @@ static Text function(Parser *p, FunctionKind method) {
   if (render && method != TOP_FUNCTION) {
     source_error(p->src, p->start, "unsupported composable method");
   }
+  int extension_function = 0;
   Text outer_extension_label = p->extension_label;
   int outer_receiver = p->receiver;
   Numeric outer_kind = p->receiver_kind;
@@ -2708,6 +2862,7 @@ static Text function(Parser *p, FunctionKind method) {
       n = fmt(p, "%s.%s", n, part);
       p->receiver_kind = NON_NUMERIC;
     }
+    extension_function = 1;
     p->extension_label = p->token;
     n = name(p);
     bind_name(p, &p->extensions, n);
@@ -2718,6 +2873,7 @@ static Text function(Parser *p, FunctionKind method) {
       p->locals->access = "$receiver.length";
     }
   }
+  Text callbacks = callback_slots(*p);
   need(p, "(");
   unsigned arity = 0;
   while (!take(p, ")")) {
@@ -2813,9 +2969,11 @@ static Text function(Parser *p, FunctionKind method) {
     p->method_arity = arity;
     bind_name(p, &p->fields, n);
     p->fields->suspends = suspend;
+    p->fields->slots = callbacks;
   }
   if (method == TOP_FUNCTION || method == LOCAL_FUNCTION) {
     bind_name(p, &p->results, n);
+    p->results->slots = callbacks;
     p->results->numeric = annotated ? declared : inferred;
     if (annotated) {
       p->results->declared_type = ret + 1;
@@ -2845,8 +3003,17 @@ static Text function(Parser *p, FunctionKind method) {
   p->extension_label = outer_extension_label;
   p->receiver = outer_receiver;
   p->receiver_kind = outer_kind;
+  if (extension_function) {
+    n = fmt(p, "$extension_%s", n);
+  }
   if (method == LOCAL_FUNCTION) {
     bind_name(p, &p->locals, n);
+    if (suspend) {
+      p->locals->suspends = 1;
+      return fmt(p, "const %s=(function*%s(%s%s):Generator<any,any,any>%s)%s;", n,
+                 generic, p->class_label ? (*args ? "this:any," : "this:any") : "",
+                 args, body, p->class_label ? ".bind(this)" : "");
+    }
     return fmt(p, "const %s=%s(%s)%s=>%s;", n, generic, args, ret, body);
   }
   if (method == ANONYMOUS_FUNCTION) {
@@ -3076,6 +3243,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
         p, "type IllegalStateException={$exception:string,message:string|null};\n%s",
         body);
   }
+  if (p->effect_used) {
+    body = fmt(p, "%s%s", effect_support, body);
+  }
   if (p->coroutine_used) {
     body = fmt(p, "%s%s", coroutine_support, body);
   }
@@ -3087,6 +3257,12 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->result) {
     body = fmt(p, "%s%s", result_support, body);
+  }
+  if (p->sequence_used) {
+    body = fmt(p, "%s%s", sequence_support, body);
+  }
+  if (p->builder_used) {
+    body = fmt(p, "%s%s", builder_support, body);
   }
   if (p->random_used) {
     body = fmt(p, "%s%s", kotlin_random_support, body);
@@ -3179,7 +3355,7 @@ static Node *kotlin_tree(Parser *p, Text body) {
             "return Math.trunc(a/b)+0;}\n"
           : "",
       p->ranges
-          ? "function $range(a:number,b:number,mode:number){const "
+          ? "function $kotlinRange(a:number,b:number,mode:number){const "
             "r:number[]=[];if(mode===2)b--;if(mode<0){for(let "
             "i=a;i>=b;i--)r.push(i);}else{for(let i=a;i<=b;i++)r.push(i);}return r;}\n"
           : "",

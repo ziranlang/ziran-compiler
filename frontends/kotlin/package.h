@@ -152,7 +152,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     file->references = p.references;
     Source *unit = source_alloc(entry->arena, sizeof *unit);
     *unit = (Source){p.src->path, body, strlen(body), entry->arena};
-    file->tree = source_parse(unit, 0);
+    file->tree = source_parse_unit(unit, 0, p.file_id);
     shared.literals = p.literals;
     shared.source_types = p.source_types;
     shared.serial = p.serial;
@@ -165,6 +165,9 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.exception_types |= p.exception_types;
     shared.result |= p.result;
     shared.use_used |= p.use_used;
+    shared.sequence_used |= p.sequence_used;
+    shared.effect_used |= p.effect_used;
+    shared.builder_used |= p.builder_used;
     shared.coroutine_used |= p.coroutine_used;
     shared.pair |= p.pair;
     shared.count_matching |= p.count_matching;

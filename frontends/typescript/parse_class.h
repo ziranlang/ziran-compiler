@@ -1127,13 +1127,24 @@ static Node *class_parent(Node *name, Node *shape, Node *shared, int *kinded) {
   return statement;
 }
 
-static void shared_prototype(Node *name, Node *base, Node *shape, Node *factory,
+/* Source offsets repeat when a package merges separately parsed files into
+ * one scope. Keep generated bindings deterministic and independent of paths. */
+static char *class_binding_name(Parser *p, Node *factory, const char *kind) {
+  char *key = source_alloc(factory->source->arena, 64);
+  if (p->unit) {
+    snprintf(key, 64, "[[%s%zu$%u]]", kind, factory->start, p->unit);
+  } else {
+    snprintf(key, 64, "[[%s%zu]]", kind, factory->start);
+  }
+  return key;
+}
+
+static void shared_prototype(Parser *p, Node *name, Node *base, Node *shape, Node *factory,
                              Node *home, Node **methods, Node **last_method,
                              Node **keys, Node **last_key, int *kinded) {
   Node *shared = NULL, *last_shared = NULL, *own = NULL, *last_own = NULL;
   /* Classes of one module share its scope, so each names its base's prototype. */
-  char *base_prototype = source_alloc(factory->source->arena, 48);
-  snprintf(base_prototype, 48, "[[BasePrototype%zu]]", factory->start);
+  char *base_prototype = class_binding_name(p, factory, "BasePrototype");
   for (Node *step = *methods, *next; step; step = next) {
     next = step->next;
     step->next = NULL;
@@ -1983,8 +1994,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       base = function(p, 0, 0);
     } else if (token_is(l, "class")) {
       inline_base = parse_class_impl(p, 0, 0, &parent);
-      char *key = source_alloc(l->source->arena, 48);
-      snprintf(key, 48, "[[Base%zu]]", factory->start);
+      char *key = class_binding_name(p, factory, "Base");
       base = class_node(factory, N_NAME, key);
     } else if (js_class || (!p->ambient && !token_is(l, "void"))) {
       /* The extends expression may be a factory call, optional chain or
@@ -2067,8 +2077,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                    !element && !p->ambient && !web_script(l->source) &&
                    !imported_class_adapter(p, base);
   if (value_base) {
-    char *key = source_alloc(l->source->arena, 48);
-    snprintf(key, 48, "[[Base%zu]]", factory->start);
+    char *key = class_binding_name(p, factory, "Base");
     inline_base = base;
     base = class_node(inline_base, N_NAME, key);
     source_base = 1;
@@ -2142,8 +2151,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   int dynamic_base = (js_class || null_base) && base;
   if (dynamic_base && !inline_base && base->kind != N_NULL) {
     /* Evaluate heritage once, before any computed names or static fields. */
-    char *key = source_alloc(l->source->arena, 48);
-    snprintf(key, 48, "[[Base%zu]]", factory->start);
+    char *key = class_binding_name(p, factory, "Base");
     inline_base = base;
     base = class_node(factory, N_NAME, key);
   }
@@ -3409,8 +3417,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   int adapter = base && !source_base && !dynamic_base && !error_base;
   char *brand = NULL;
   if (!js_class && !adapter && !null_base) {
-    brand = source_alloc(l->source->arena, 48);
-    snprintf(brand, 48, "[[Brand%zu]]", factory->start);
+    brand = class_binding_name(p, factory, "Brand");
   }
   if (dynamic_base && !constructor && !null_base) {
     factory->items = base_parameters(factory);
@@ -3418,8 +3425,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   if ((js_class || null_base || shared_methods ||
        declaration == OPTIONAL_DECLARATION_NAME) &&
       !name) {
-    char *key = source_alloc(l->source->arena, 48);
-    snprintf(key, 48, "[[Class%zu]]", factory->start);
+    char *key = class_binding_name(p, factory, "Class");
     name = class_node(factory, N_NAME, key);
   }
   Node *decorated = NULL;
@@ -3432,7 +3438,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     kinded &= !decorations[phase];
   }
   if (shared_methods) {
-    shared_prototype(name, base, shape, factory, instance_home, &methods, &last_method,
+    shared_prototype(p, name, base, shape, factory, instance_home, &methods, &last_method,
                      &keys, &last_key, &kinded);
   }
   if (js_class) {
@@ -3757,8 +3763,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     factory->a = constructor_scope;
   }
   if (!name && (brand || keys || static_body->items)) {
-    char *key = source_alloc(l->source->arena, 48);
-    snprintf(key, 48, "[[Class%zu]]", factory->start);
+    char *key = class_binding_name(p, factory, "Class");
     name = class_node(factory, N_NAME, key);
   }
   if (!name) {

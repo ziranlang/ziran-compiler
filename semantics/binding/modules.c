@@ -2887,12 +2887,11 @@ imports:
       require_javascript_library(f, m, builtins, &m->python_awaiting,
                                  "python/awaiting");
     }
-    /* Only JavaScript and TypeScript reach Object.prototype and
-     * Function.prototype: Python and Java values have their own methods and
-     * conversions, and Python's own runtime calls functions directly. That
-     * runtime does use the methods of big integers, which lowering keeps only
-     * where a site may reach them. */
-    int prototypes = ecmascript_source(m);
+    /* Kotlin class tests call Object.prototype.isPrototypeOf through
+     * Function.prototype.call. Bound coroutine closures also use bind.
+     * Lowering retains only the prototypes reached by the image. */
+    int prototypes = ecmascript_source(m) || ends(m->path, ".kt") ||
+                     ends(m->path, ".kts");
     if (m->needs_javascript_primitive && !ends(m->path, ".java")) {
       m->prototypes |=
           1u << PROTOTYPE_WRAPPER | 1u << PROTOTYPE_SYMBOL | 1u << PROTOTYPE_BIG;

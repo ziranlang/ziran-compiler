@@ -334,6 +334,7 @@ enum { PATTERN_UNKNOWN, PATTERN_INDEX, PATTERN_ITERATE, PATTERN_OWN, PATTERN_OTH
 Node *source_node(Source *, int, size_t);
 Node *source_print_line(Source *, size_t at, const char *, size_t);
 Node *source_parse(Source *, int website);
+Node *source_parse_unit(Source *, int website, unsigned unit);
 void source_reexports(Node *request, Node *exports, int website);
 int source_enum_number(Node *, double *);
 

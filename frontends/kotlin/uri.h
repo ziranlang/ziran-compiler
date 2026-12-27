@@ -72,9 +72,9 @@ static Text value_statements(Parser *p) {
   while (!at(p, "}")) {
     Parser look = *p;
     int named_function = take(&look, "fun") && !at(&look, "(");
-    if (return_guard(*p) || at(p, "return") || named_function || at(p, "@") ||
-        at(p, "val") || at(p, "var") || at(p, "throw") || at(p, "while") ||
-        at(p, "for")) {
+    if (return_guard(*p) || at(p, "suspend") || at(p, "return") || named_function ||
+        at(p, "@") || at(p, "val") || at(p, "var") || at(p, "throw") ||
+        at(p, "while") || at(p, "for")) {
       body = fmt(p, "%s%s", body, statement(p));
       take(p, ";");
       continue;

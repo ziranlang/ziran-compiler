@@ -19,7 +19,7 @@ static inline int binary_id(const char *op) {
 typedef struct {
   Lexer lex;
   struct CoverInitializer *cover_initializers;
-  unsigned depth, for_head_depth;
+  unsigned depth, for_head_depth, unit;
   size_t missing_expression;
   int ambient, class_depth, derived, computed_name, namespace_body, enum_initializer,
       async_body, class_field;

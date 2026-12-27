@@ -325,6 +325,11 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
               !strcmp(parent, "androidx.activity.ComponentActivity")) {
             p->activity_receiver = 1;
           }
+          /* A superclass must be initialized before the derived class even
+           * when its name appears only in the heritage clause. */
+          if (p->file_id && !has(p->references, parent)) {
+            bind_name(p, &p->references, parent);
+          }
           base = fmt(p, " extends %s", parent);
           super = fmt(p, "super(%s);", arguments(p));
         }
@@ -377,6 +382,14 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           bind_name(p, &seen_methods, members.token);
           bind_name(p, &p->fields, members.token);
           p->fields->suspends = member_suspend;
+          Parser signature = members;
+          next(&signature);
+          p->fields->slots = callback_slots(signature);
+          if (member_suspend) {
+            bind_name(p, &p->properties, fmt(p, "%s.%s", n, members.token));
+            p->properties->suspends = 1;
+            p->properties->slots = p->fields->slots;
+          }
         }
         member_suspend = 0;
         continue;

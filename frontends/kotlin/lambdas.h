@@ -29,8 +29,6 @@ static int lambda_parameters(Parser look) {
  * requested components, in declaration order, once per invocation. */
 static Text value_statements(Parser *);
 
-enum { INLINE_ITERATION = -1, SUSPEND_LAMBDA = -2 };
-
 static Text named_lambda(Parser *p, int render, Text label) {
   int suspend = render == SUSPEND_LAMBDA;
   if (suspend) {
@@ -123,7 +121,9 @@ static Text named_lambda(Parser *p, int render, Text label) {
         *params ? "," : "", params, binds, body);
   }
   if (suspend) {
-    return fmt(p, "(function*(%s):Generator<any,any,any>{%s%s})", params, binds, body);
+    return fmt(p, "(function*(%s%s):Generator<any,any,any>{%s%s})%s",
+               p->class_label ? (*params ? "this:any," : "this:any") : "", params,
+               binds, body, p->class_label ? ".bind(this)" : "");
   }
   return fmt(p, "(%s)=>{%s%s}", params, binds, body);
 }

@@ -5440,7 +5440,11 @@ static void module_declarations(Node *root) {
 /* A closed program whose only effect is a line of text. Bind the same
  * import and call as a source program, keeping literal bytes out of syntax. */
 Node *source_parse(Source *s, int website) {
-  Parser p = {.lex = {.source = s}, .website = website};
+  return source_parse_unit(s, website, 0);
+}
+
+Node *source_parse_unit(Source *s, int website, unsigned unit) {
+  Parser p = {.lex = {.source = s}, .website = website, .unit = unit};
   /* Module sources are strict-mode code. Plain scripts become strict only
    * through a directive prologue. */
   if (frontend_javascript_source(s) && !web_script(s)) {
