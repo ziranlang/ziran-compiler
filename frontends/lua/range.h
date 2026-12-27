@@ -34,7 +34,12 @@ static int range_argument(RangeArg *arg, LuaNode *node, LuaVar *index,
   if (range_local(n, temporary)) {
     n = range_value(binding);
   }
-  if (range_constant(n, index, temporary)) {
+  /* A binary operation on two number literals has no lookup or user
+   * conversion. Emit the ordinary expression once, including its normal
+   * rounding, and let the provider check the resulting scalar. */
+  if (range_constant(n, index, temporary) ||
+      (n->kind == LUA_BINARY && n->op >= ZX_LUA_ADD && n->op <= ZX_LUA_DIV &&
+       n->a->kind == LUA_NUMBER && n->b->kind == LUA_NUMBER)) {
     arg->op = ZX_SERIES_CONSTANT;
     arg->operand = n;
     return 1;
