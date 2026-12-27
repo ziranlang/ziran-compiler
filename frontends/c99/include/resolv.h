@@ -19,6 +19,7 @@ static inline void __putlong(uint32_t value, unsigned char *p) {
 }
 
 #include <__resolver_symbols.h>
+#include <__resolver_encoding.h>
 #include <time.h>
 
 static inline const char *__p_time(uint32_t seconds) {
