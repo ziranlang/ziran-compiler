@@ -1035,6 +1035,34 @@ static int infer_constraint_variables(Frontend *f, Scope *scope, Scope *bounds,
     matches &=
         infer_constraint_variables(f, scope, bounds, root, item, value, depth + 1);
   }
+  /* In Box<infer U>, the constraint of Box's parameter bounds U. A
+   * candidate outside that domain selects the false branch. An explicit
+   * incompatible bound is an error in the pattern itself. */
+  if (node->kind == N_TYPE_NAME && node->items) {
+    Symbol *alias = frontend_resolve(frontend_find(bounds, node->text, 1));
+    Node *decl = alias ? alias->declaration : NULL;
+    Node *param = decl ? decl->type_parameters : NULL;
+    Scope *local = NULL;
+    for (Node *arg = node->items; arg && param; arg = arg->next, param = param->next) {
+      if (arg->kind != N_TYPE_INFER || !param->annotation) {
+        continue;
+      }
+      if (!local) {
+        local = frontend_scope(f, alias->scope, decl);
+        Node *actual = node->items;
+        for (Node *p = decl->type_parameters; p && actual;
+             p = p->next, actual = actual->next) {
+          bind_type_argument(f, local, p, frontend_type(f, scope, actual));
+        }
+      }
+      Type *bound = frontend_type(f, local, copy_type_syntax(f, param->annotation));
+      if (arg->annotation) {
+        matches &= verify_constraint(param, arg,
+                                     frontend_type(f, bounds, arg->annotation), bound);
+      }
+      matches &= satisfies_constraint(arg->type, bound);
+    }
+  }
   return matches;
 }
 

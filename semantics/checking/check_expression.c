@@ -606,6 +606,9 @@ static int numeric_operand(Check *c, Type *type) {
 }
 
 static int property_key_operand(Type *t) {
+  if (t->syntax && t->syntax->kind == N_TYPE_PARAMETER && t->element) {
+    return property_key_operand(t->element);
+  }
   if (t->kind == TYPE_UNION) {
     return property_key_operand(t->element) && property_key_operand(t->result);
   }
