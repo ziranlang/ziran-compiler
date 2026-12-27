@@ -1470,8 +1470,15 @@ static const char *const *library_exports(const char *module) {
   if (!strcmp(module, "_typing")) {
     return core_typing_names;
   }
+  if (!strcmp(module, "_zoneinfo")) {
+    static const char *const zone_names[] = {"ZoneInfo", NULL};
+    return zone_names;
+  }
   if (!strcmp(module, "_warnings")) {
-    static const char *const place_names[] = {"_caller", "_source_line", NULL};
+    static const char *const place_names[] = {
+        "_caller",       "_source_line",     "warn",
+        "warn_explicit", "_filters_mutated", "filters",
+        "_onceregistry", "_defaultaction",   NULL};
     return place_names;
   }
   if (!strcmp(module, "importlib")) {
@@ -4466,6 +4473,7 @@ static const char *stdlib_module(const char *module) {
       {"dateutil.zoneinfo", "python-datetime/datetime.c"},
       {"pendulum", "python-datetime/datetime.c"},
       {"zoneinfo", "python-datetime/zoneinfo.c"},
+      {"_zoneinfo", "python-datetime/zoneinfo.c"},
       {"struct", "python-struct/struct.c"},
       {"base64", "python-binascii/base64.c"},
       {"random", "python-random/random.c"},
@@ -4654,8 +4662,10 @@ static const char *library_adapter(const char *file) {
                  !strcmp(file, "python-statistics/statistics.c") ||
                  !strcmp(file, "python-struct/struct.c")
              ? "$numericModule"
-         : !strcmp(file, "python-csv/csv.c") || !strcmp(file, "python/os.c")
+         : !strcmp(file, "python-csv/csv.c") || !strcmp(file, "python/os.c") ||
+                 !strcmp(file, "python-datetime/zoneinfo.c")
              ? "$floatModule"
+         : !strcmp(file, "python-codecs/codecs.c")       ? "$codecsModule"
          : !strcmp(file, "python-itertools/itertools.c") ? "$plusModule"
          : !strcmp(file, "python-itertools/functools.c") ? "$functoolsModule"
          : !strcmp(file, "numpy/numpy.c") || !strcmp(file, "numpy/numpy_linalg.c")
@@ -4681,6 +4691,14 @@ static void link_library(Python *p, const char *module, const char *file,
   b->name = module;
   b->next = p->libraries;
   p->libraries = b;
+  if (!strcmp(module, "_zoneinfo")) {
+    // Both import paths expose one constructor with one Python zone cache.
+    link_library(p, "zoneinfo", file, NULL);
+    emit(p->imports,
+         "const "
+         "$lib__zoneinfo={ZoneInfo:$lib_zoneinfo.ZoneInfo,__name__:'_zoneinfo'};\n");
+    return;
+  }
   emit(p->imports, "import * as $c_%s from '%s/modules/%s';\n", module, root, file);
   if (!strcmp(module, "_stat")) {
     /* The shared entry includes stat.py constants absent from the accelerator. */
@@ -4892,6 +4910,14 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     if (only_annotates(p, n, module, name)) {
       continue;
     }
+    /* Loading the Python module installs its filter registry on _warnings.
+     * While warnings itself imports the location helpers, do not recurse. */
+    if (!strcmp(module, "_warnings") && strcmp(p->module->name, "warnings")) {
+      PyModule *warnings = find_module(p, "warnings");
+      if (warnings && warnings->library) {
+        emit(p, "$import($module%u);", warnings->id);
+      }
+    }
     if (p->asyncio_events && !strcmp(module, "asyncio")) {
       emit(p, "%s=%s", slot(p, name),
            !strcmp(p->module->name, "_asyncio_events") ? "$lib_asyncio"
@@ -4991,6 +5017,17 @@ static void import_module(Python *p, Tree *n, unsigned id) {
           emit(p, ".%s", text(a, "name"));
         }
         emit(p, ";");
+      }
+      continue;
+    }
+    if (!strcmp(module, "zoneinfo") && strcmp(name, "*")) {
+      link_library(p, module, stdlib_module(module), NULL);
+      if (from) {
+        const char *member = text(a, "name");
+        emit(p, "%s=$imported($lib_zoneinfo.%s,'%s','zoneinfo');", slot(p, name),
+             member, member);
+      } else {
+        emit(p, "%s=$lib_zoneinfo;", slot(p, name));
       }
       continue;
     }

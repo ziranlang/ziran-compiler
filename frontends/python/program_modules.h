@@ -167,7 +167,7 @@ static PyModule *read_dotted(Python *p, const char *name) {
   if (library_name(name)) {
     /* Constructors and methods issuing runtime deprecations use the same
      * filters, registry and handlers as an explicit import of warnings. */
-    if (listed(" array collections collections.abc _collections_abc datetime "
+    if (listed(" _warnings array collections collections.abc _collections_abc datetime "
                "_datetime _pydatetime pathlib typing wave xmlrpc "
                "xmlrpc.client ",
                name)) {

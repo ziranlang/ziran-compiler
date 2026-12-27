@@ -860,6 +860,11 @@ static const struct {
      "    BigInt(st.st_ctime) * 1000000000n\n"
      "  ]));\n"
      "}\n"},
+    {"$codecsModule", "function $codecsModule(source) {\n"
+                      "  if (source.StreamReader.charbuffertype === undefined) "
+                      "source.StreamReader.charbuffertype = $str;\n"
+                      "  return source;\n"
+                      "}\n"},
     /* CSV converts unquoted fields to floats. It never calls the sorting,
      * arbitrary-precision integer or binary operator hooks. */
     {"$floatModule", "function $floatModule(source) {\n"
