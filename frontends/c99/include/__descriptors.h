@@ -418,4 +418,7 @@ static inline off_t lseek(int fd, off_t offset, int origin) {
 }
 
 #include <__fd_io.h>
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#include <__stream_descriptors.h>
+#endif
 #endif

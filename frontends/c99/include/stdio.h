@@ -36,10 +36,22 @@ typedef struct __c_stream_state {
   int owns_buffer, line_buffered, direction, caller_locking;
   size_t read_index, read_count, line_capacity;
   char *line;
+  int fixed, borrowed;
+  unsigned lock_depth;
+  int descriptor;
+  void *cookie;
+  int (*read_bytes)(void *, char *, int);
+  int (*write_bytes)(void *, const char *, int);
+  long (*seek_bytes)(void *, long, int);
+  int (*close_stream)(void *);
+  char **publish_bytes;
+  wchar_t **publish_wide;
+  size_t *publish_length;
 } FILE;
 
-static FILE *__c_buffered_streams;
-static int __c_flush_registered;
+/* A stream may be opened, flushed and closed by different C units. */
+FILE *__c_buffered_streams;
+int __c_flush_registered;
 
 static FILE __c_stdin = {.channel = 1, .permanent = 1};
 static FILE __c_stdout = {.channel = 2, .permanent = 1};
@@ -140,6 +152,9 @@ static inline FILE *fopen(const char *path, const char *mode) {
   return f;
 }
 
+#include <__memstream.h>
+#include <__stream_hooks.h>
+
 static inline int __c_send_byte(FILE *f, unsigned char c) {
   if (f->channel) {
     if (f->channel < 2 || __zxv_c_stream(f->channel - 1, c) == EOF) {
@@ -151,6 +166,12 @@ static inline int __c_send_byte(FILE *f, unsigned char c) {
   if (!f->writable) {
     f->error = 1;
     return EOF;
+  }
+  if (f->write_bytes) {
+    return __c_hook_write(f, &c, 1) == EOF ? EOF : c;
+  }
+  if (f->fixed || f->publish_length) {
+    return __c_memory_write(f, &c, 1) == EOF ? EOF : c;
   }
   if (f->append) {
     f->position = f->file->length;
@@ -197,6 +218,12 @@ static inline int fflush(FILE *f) {
   f->read_index = f->read_count = 0;
   size_t pending = f->buffered;
   f->buffered = 0;
+  if (f->write_bytes && pending) {
+    return __c_hook_write(f, f->buffer, pending);
+  }
+  if (f->fixed || f->publish_length) {
+    return __c_memory_write(f, f->buffer, pending);
+  }
   for (size_t i = 0; i < pending; i++) {
     if (__c_send_byte(f, f->buffer[i]) == EOF) {
       return EOF;
@@ -242,7 +269,13 @@ static inline int __c_detach(FILE *f) {
   int status = fflush(f);
   free(f->line);
   __c_release_buffer(f);
+  if (f->close_stream && f->close_stream(f->cookie)) {
+    status = EOF;
+  }
   if (f->file) {
+    if (f->borrowed || f->publish_length) {
+      f->file->data = NULL;
+    }
     f->file->handles--;
     __c_dispose(f->file);
     f->file = NULL;
@@ -366,6 +399,19 @@ static inline int __c_read_byte(FILE *f) {
   }
   if (f->channel || !f->readable) {
     f->error = 1;
+    return EOF;
+  }
+  if (f->read_bytes) {
+    unsigned char byte;
+    int n = f->read_bytes(f->cookie, (char *)&byte, 1);
+    if (n == 1) {
+      return byte;
+    }
+    if (n < 0) {
+      f->error = 1;
+    } else {
+      f->eof = 1;
+    }
     return EOF;
   }
   if (f->position >= f->file->length) {
@@ -515,6 +561,14 @@ static inline long ftell(FILE *f) {
   if (f->channel) {
     return -1L;
   }
+  if (f->read_bytes || f->write_bytes) {
+    if (!f->seek_bytes) {
+      errno = ESPIPE;
+      return -1;
+    }
+    long at = f->seek_bytes(f->cookie, 0, SEEK_CUR);
+    return at < 0 ? -1 : at + f->buffered - f->has_pushback;
+  }
   long base = f->append && f->buffered ? f->file->length : f->position;
   return base + f->buffered - f->has_pushback;
 }
@@ -526,14 +580,38 @@ static inline int fseek(FILE *f, long offset, int origin) {
   if (f->buffered && fflush(f)) {
     return -1;
   }
+  if (f->read_bytes || f->write_bytes) {
+    if (!f->seek_bytes) {
+      errno = ESPIPE;
+      return -1;
+    }
+    if (origin == SEEK_CUR && f->has_pushback) {
+      if (offset == LONG_MIN) {
+        errno = EINVAL;
+        return -1;
+      }
+      offset--;
+    }
+    if (f->seek_bytes(f->cookie, offset, origin) < 0) {
+      return -1;
+    }
+    f->has_pushback = 0;
+    f->eof = 0;
+    return 0;
+  }
   long base = origin == SEEK_CUR   ? ftell(f)
               : origin == SEEK_END ? (long)f->file->length
                                    : 0L;
-  if (offset < -base || offset > (long)((size_t)-1) - base) {
+  if (offset < -base || offset > (long)((size_t)-1) - base ||
+      (f->fixed && base + offset > f->file->capacity)) {
+    errno = EINVAL;
     return -1;
   }
   f->read_index = f->read_count = 0;
   f->position = base + offset;
+  if (f->publish_length) {
+    __c_memory_publish(f);
+  }
   f->has_pushback = 0;
   f->eof = 0;
   return 0;
@@ -817,8 +895,14 @@ static inline int fpurge(FILE *f) {
   return 0;
 }
 
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#include <__memstream_open.h>
+#include <__stream_open.h>
+#endif
 #ifdef _GNU_SOURCE
 #include <__stream_ext.h>
+#endif
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
 #include <fcntl.h>
 #endif
 #endif
