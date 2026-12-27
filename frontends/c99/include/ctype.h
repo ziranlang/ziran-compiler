@@ -67,4 +67,19 @@ static inline int toascii(int c) {
   return c & 127;
 }
 #endif
+
+#ifdef _GNU_SOURCE
+#include <__locale.h>
+#define __locale_classify(name)                                                        \
+  static inline int name##_l(int c, locale_t loc) {                                    \
+    return name(c);                                                                    \
+  }
+__locale_classify(isalnum) __locale_classify(isalpha) __locale_classify(isblank)
+    __locale_classify(iscntrl) __locale_classify(isdigit) __locale_classify(isgraph)
+        __locale_classify(islower) __locale_classify(isprint) __locale_classify(ispunct)
+            __locale_classify(isspace) __locale_classify(isupper)
+                __locale_classify(isxdigit) __locale_classify(tolower)
+                    __locale_classify(toupper)
+#undef __locale_classify
+#endif
 #endif

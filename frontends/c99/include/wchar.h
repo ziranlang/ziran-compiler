@@ -97,4 +97,16 @@ static inline wchar_t *wmempcpy(wchar_t *dst, const wchar_t *src, size_t n) {
   return dst + n;
 }
 #endif
+
+#ifdef _GNU_SOURCE
+static inline size_t mbsrtowcs_l(wchar_t *dst, const char **src, size_t n,
+                                 mbstate_t *state, locale_t loc) {
+  return mbsrtowcs(dst, src, n, state);
+}
+
+static inline size_t wcsrtombs_l(char *dst, const wchar_t **src, size_t n,
+                                 mbstate_t *state, locale_t loc) {
+  return wcsrtombs(dst, src, n, state);
+}
+#endif
 #endif

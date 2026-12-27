@@ -142,4 +142,43 @@ static inline wctrans_t wctrans(const char *name) {
 static inline wint_t towctrans(wint_t c, wctrans_t value) {
   return value == 1 ? towlower(c) : value == 2 ? towupper(c) : c;
 }
+
+#ifdef _GNU_SOURCE
+#include <__locale.h>
+#define __locale_classify(name)                                                        \
+  static inline int name##_l(wint_t c, locale_t loc) {                                 \
+    return name(c);                                                                    \
+  }
+
+__locale_classify(iswalnum) __locale_classify(iswalpha) __locale_classify(iswblank)
+    __locale_classify(iswcntrl) __locale_classify(iswdigit) __locale_classify(iswgraph)
+        __locale_classify(iswlower) __locale_classify(iswprint)
+            __locale_classify(iswpunct) __locale_classify(iswspace)
+                __locale_classify(iswupper) __locale_classify(iswxdigit)
+#undef __locale_classify
+
+                    static inline wint_t towupper_l(wint_t c, locale_t loc) {
+  return towupper(c);
+}
+
+static inline wint_t towlower_l(wint_t c, locale_t loc) {
+  return towlower(c);
+}
+
+static inline wctype_t wctype_l(const char *name, locale_t loc) {
+  return wctype(name);
+}
+
+static inline wctrans_t wctrans_l(const char *name, locale_t loc) {
+  return wctrans(name);
+}
+
+static inline wint_t towctrans_l(wint_t c, wctrans_t transformation, locale_t loc) {
+  return towctrans(c, transformation);
+}
+
+static inline int iswctype_l(wint_t c, wctype_t cls, locale_t loc) {
+  return iswctype(c, cls);
+}
+#endif
 #endif

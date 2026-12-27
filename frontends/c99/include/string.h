@@ -52,6 +52,9 @@ static inline char *strtok(char *s, const char *sep) {
   return str_split(s, sep, &__str_state);
 }
 
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
+#include <__errors.h>
+#else
 static inline char *strerror(int code) {
   switch (code) {
   case 0:
@@ -66,6 +69,7 @@ static inline char *strerror(int code) {
     return "Unknown error";
   }
 }
+#endif
 
 #ifdef _GNU_SOURCE
 #include <__byte_ext.h>

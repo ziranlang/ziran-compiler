@@ -470,7 +470,7 @@ static inline double erfc(double x) {
 
 /* Shift to the asymptotic range before applying the Bernoulli corrections
  * to Stirling's series. Reflection supplies the negative half-line. */
-static inline double lgamma(double x) {
+static inline double __c_log_gamma(double x) {
   if (!isfinite(x)) {
     return fabs(x);
   }
@@ -478,7 +478,7 @@ static inline double lgamma(double x) {
     if (x == floor(x)) {
       return HUGE_VAL;
     }
-    return log(M_PI) - log(fabs(sin(M_PI * fmod(x, 2)))) - lgamma(1 - x);
+    return log(M_PI) - log(fabs(sin(M_PI * fmod(x, 2)))) - __c_log_gamma(1 - x);
   }
   if (x == 1 || x == 2) {
     return 0;
@@ -496,6 +496,27 @@ static inline double lgamma(double x) {
   return scale + (x - 0.5) * log(x) - x + 0.5 * log(2 * M_PI) + correction / x;
 }
 
+#ifdef _GNU_SOURCE
+int signgam;
+
+static inline double lgamma_r(double x, int *sign) {
+  *sign = 1;
+  if ((x == 0 && signbit(x)) ||
+      (x < 0 && isfinite(x) && x != floor(x) && fmod(floor(-x), 2) == 0)) {
+    *sign = -1;
+  }
+  return __c_log_gamma(x);
+}
+#endif
+
+static inline double lgamma(double x) {
+#ifdef _GNU_SOURCE
+  return lgamma_r(x, &signgam);
+#else
+  return __c_log_gamma(x);
+#endif
+}
+
 static inline double tgamma(double x) {
   if (!x) {
     return 1 / x;
@@ -510,7 +531,7 @@ static inline double tgamma(double x) {
     }
     return product;
   }
-  double value = exp(lgamma(x));
+  double value = exp(__c_log_gamma(x));
   return x < 0 && sin(M_PI * fmod(x, 2)) < 0 ? -value : value;
 }
 
@@ -762,4 +783,7 @@ __c_variants(fma)
 // clang-format on
 #undef __c_variants
 
+#ifdef _GNU_SOURCE
+#include <__math_ext.h>
+#endif
 #endif

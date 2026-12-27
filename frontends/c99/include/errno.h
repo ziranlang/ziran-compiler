@@ -6,4 +6,8 @@
 /* Each image links tentative definitions into one shared object. */
 int __ziran_errno;
 #define errno __ziran_errno
+
+#define ENOMEM 12
+#define EINVAL 22
+#define EOVERFLOW 75
 #endif

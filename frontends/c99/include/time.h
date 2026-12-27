@@ -44,8 +44,7 @@ static inline int __month_length(long year, int month) {
          (month == 1 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
 }
 
-static inline struct tm *gmtime(const time_t *timer) {
-  static struct tm result;
+static inline struct tm *__c_gmtime(const time_t *timer, struct tm *result) {
   long days = (long)floor(*timer / 86400.0);
   long year = 1970 + (long)floor(days / 365.2425);
   if (year < INT_MIN + 1900L || year > INT_MAX + 1900L) {
@@ -58,21 +57,27 @@ static inline struct tm *gmtime(const time_t *timer) {
     year++;
   }
   int seconds = (int)(*timer - days * 86400L);
-  result.tm_hour = seconds / 3600;
-  result.tm_min = seconds / 60 % 60;
-  result.tm_sec = seconds % 60;
-  result.tm_year = year - 1900;
-  result.tm_wday = ((days + 4) % 7 + 7) % 7;
+  result->tm_hour = seconds / 3600;
+  result->tm_min = seconds / 60 % 60;
+  result->tm_sec = seconds % 60;
+  result->tm_year = year - 1900;
+  result->tm_wday = ((days + 4) % 7 + 7) % 7;
   int day = days - __year_start(year), month = 0;
-  result.tm_yday = day;
+  result->tm_yday = day;
   while (day >= __month_length(year, month)) {
     day -= __month_length(year, month);
     month++;
   }
-  result.tm_mon = month;
-  result.tm_mday = day + 1;
-  result.tm_isdst = 0;
-  return &result;
+  result->tm_mon = month;
+  result->tm_mday = day + 1;
+  result->tm_isdst = 0;
+  return result;
+}
+
+static struct tm __c_time_result;
+
+static inline struct tm *gmtime(const time_t *timer) {
+  return __c_gmtime(timer, &__c_time_result);
 }
 
 static inline int __local_offset(time_t seconds) {
@@ -80,23 +85,31 @@ static inline int __local_offset(time_t seconds) {
   return (int)zxv_as_number(zxv_get(local, __zxv_literal_string("offset"))) * 60;
 }
 
-static inline struct tm *localtime(const time_t *timer) {
+static inline struct tm *__c_localtime(const time_t *timer, struct tm *out) {
   time_t local = *timer - __local_offset(*timer);
-  struct tm *result = gmtime(&local);
+  struct tm *result = __c_gmtime(&local, out);
   if (result) {
     result->tm_isdst = -1;
   }
   return result;
 }
 
-static inline time_t mktime(struct tm *t) {
+static inline struct tm *localtime(const time_t *timer) {
+  return __c_localtime(timer, &__c_time_result);
+}
+
+static inline time_t __c_wall_seconds(const struct tm *t) {
   long years = (long)floor(t->tm_mon / 12.0);
   long year = t->tm_year + 1900L + years;
   long days = __year_start(year) + t->tm_mday - 1;
   for (int i = 0; i < t->tm_mon - 12 * years; i++) {
     days += __month_length(year, i);
   }
-  time_t wall = days * 86400L + t->tm_hour * 3600L + t->tm_min * 60L + t->tm_sec;
+  return days * 86400L + t->tm_hour * 3600L + t->tm_min * 60L + t->tm_sec;
+}
+
+static inline time_t mktime(struct tm *t) {
+  time_t wall = __c_wall_seconds(t);
   time_t utc = wall + __local_offset(wall);
   utc = wall + __local_offset(utc);
   struct tm *normalized = localtime(&utc);
@@ -234,4 +247,42 @@ static inline char *ctime(const time_t *timer) {
   struct tm *t = localtime(timer);
   return t ? asctime(t) : NULL;
 }
+
+#ifdef _GNU_SOURCE
+static inline size_t strftime_l(char *dst, size_t size, const char *fmt,
+                                const struct tm *t, locale_t loc) {
+  return strftime(dst, size, fmt, t);
+}
+
+static inline size_t wcsftime_l(wchar_t *dst, size_t size, const wchar_t *fmt,
+                                const struct tm *t, locale_t loc) {
+  return wcsftime(dst, size, fmt, t);
+}
+
+static inline struct tm *gmtime_r(const time_t *timer, struct tm *out) {
+  return __c_gmtime(timer, out);
+}
+
+static inline struct tm *localtime_r(const time_t *timer, struct tm *out) {
+  return __c_localtime(timer, out);
+}
+
+static inline char *asctime_r(const struct tm *t, char *buf) {
+  return strftime(buf, 26, "%c\n", t) ? buf : NULL;
+}
+
+static inline char *ctime_r(const time_t *timer, char *buf) {
+  struct tm value;
+  return localtime_r(timer, &value) ? asctime_r(&value, buf) : NULL;
+}
+
+static inline time_t timegm(struct tm *t) {
+  time_t utc = __c_wall_seconds(t);
+  return gmtime_r(&utc, t) ? utc : -1;
+}
+
+static inline time_t timelocal(struct tm *t) {
+  return mktime(t);
+}
+#endif
 #endif

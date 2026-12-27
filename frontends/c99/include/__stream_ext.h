@@ -1,0 +1,153 @@
+/* Portable streams are already single-threaded. The unlocked functions
+ * operate on exactly the same buffers, position and error flags. */
+static inline int getc_unlocked(FILE *f) {
+  return getc(f);
+}
+
+static inline int fgetc_unlocked(FILE *f) {
+  return fgetc(f);
+}
+
+static inline int putc_unlocked(int c, FILE *f) {
+  return putc(c, f);
+}
+
+static inline int fputc_unlocked(int c, FILE *f) {
+  return fputc(c, f);
+}
+
+static inline int getchar_unlocked(void) {
+  return getchar();
+}
+
+static inline int putchar_unlocked(int c) {
+  return putchar(c);
+}
+
+static inline int fputs_unlocked(const char *s, FILE *f) {
+  return fputs(s, f);
+}
+
+static inline char *fgets_unlocked(char *s, int n, FILE *f) {
+  return fgets(s, n, f);
+}
+
+static inline int feof_unlocked(FILE *f) {
+  return feof(f);
+}
+
+static inline int ferror_unlocked(FILE *f) {
+  return ferror(f);
+}
+
+static inline void clearerr_unlocked(FILE *f) {
+  clearerr(f);
+}
+
+static inline int fflush_unlocked(FILE *f) {
+  return fflush(f);
+}
+
+static inline size_t fread_unlocked(void *dst, size_t size, size_t count, FILE *f) {
+  return fread(dst, size, count, f);
+}
+
+static inline size_t fwrite_unlocked(const void *src, size_t size, size_t count,
+                                     FILE *f) {
+  return fwrite(src, size, count, f);
+}
+
+#include <__ssize.h>
+
+static inline ssize_t getdelim(char **line, size_t *capacity, int delimiter, FILE *f) {
+  if (!line || !capacity) {
+    errno = EINVAL;
+    f->error = 1;
+    return -1;
+  }
+  size_t n = 0;
+  for (;;) {
+    if (!*line || n + 1 >= *capacity) {
+      size_t next = *line && *capacity ? *capacity : 64;
+      while (next <= n + 1) {
+        if (next > (size_t)INT_MAX / 2) {
+          next = (size_t)INT_MAX + 1;
+          break;
+        }
+        next *= 2;
+      }
+      char *p = realloc(*line, next);
+      if (!p) {
+        errno = ENOMEM;
+        f->error = 1;
+        return -1;
+      }
+      *line = p;
+      *capacity = next;
+    }
+    int c = fgetc(f);
+    if (c == EOF) {
+      if (!n || ferror(f)) {
+        return -1;
+      }
+      break;
+    }
+    if (n == INT_MAX) {
+      errno = EOVERFLOW;
+      f->error = 1;
+      return -1;
+    }
+    (*line)[n++] = (char)c;
+    if (c == (unsigned char)delimiter) {
+      break;
+    }
+  }
+  (*line)[n] = 0;
+  return (ssize_t)n;
+}
+
+static inline ssize_t getline(char **line, size_t *capacity, FILE *f) {
+  return getdelim(line, capacity, '\n', f);
+}
+
+/* long is already 64 bits. fseek rejects offsets outside the image's
+ * addressable file range before updating the position. */
+typedef long off_t;
+typedef long off64_t;
+typedef fpos_t fpos64_t;
+
+static inline FILE *tmpfile64(void) {
+  return tmpfile();
+}
+
+static inline FILE *fopen64(const char *path, const char *mode) {
+  return fopen(path, mode);
+}
+
+static inline FILE *freopen64(const char *path, const char *mode, FILE *f) {
+  return freopen(path, mode, f);
+}
+
+static inline int fseeko(FILE *f, off_t offset, int origin) {
+  return fseek(f, offset, origin);
+}
+
+static inline int fseeko64(FILE *f, off64_t offset, int origin) {
+  return fseek(f, offset, origin);
+}
+
+static inline off_t ftello(FILE *f) {
+  return ftell(f);
+}
+
+static inline off64_t ftello64(FILE *f) {
+  return ftell(f);
+}
+
+static inline int fgetpos64(FILE *f, fpos64_t *pos) {
+  return fgetpos(f, pos);
+}
+
+static inline int fsetpos64(FILE *f, const fpos64_t *pos) {
+  return fsetpos(f, pos);
+}

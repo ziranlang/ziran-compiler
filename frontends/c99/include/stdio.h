@@ -782,4 +782,8 @@ static inline int sscanf(const char *buffer, const char *fmt, ...) {
   va_end(ap);
   return result;
 }
+
+#ifdef _GNU_SOURCE
+#include <__stream_ext.h>
+#endif
 #endif

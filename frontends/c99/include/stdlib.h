@@ -70,10 +70,20 @@ static inline void srand(unsigned seed) {
   __rand_seed = seed;
 }
 
-static inline int rand(void) {
-  __rand_seed = __rand_seed * 1103515245U + 12345U;
-  return (__rand_seed >> 16) & RAND_MAX;
+static inline int __c_rand_next(unsigned *seed) {
+  *seed = *seed * 1103515245U + 12345U;
+  return (*seed >> 16) & RAND_MAX;
 }
+
+static inline int rand(void) {
+  return __c_rand_next(&__rand_seed);
+}
+
+#ifdef _GNU_SOURCE
+static inline int rand_r(unsigned *seed) {
+  return __c_rand_next(seed);
+}
+#endif
 
 typedef struct {
   int quot, rem;

@@ -207,5 +207,24 @@ static inline long double __convert(told)(const __unit *s, __unit **end) {
   return __convert(tod)(s, end);
 }
 
+#ifdef _GNU_SOURCE
+#define __integer_locale(type, op)                                                     \
+  static inline type __convert(op##_l)(const __unit *s, __unit **end, int base,        \
+                                       locale_t loc) {                                 \
+    return __convert(op)(s, end, base);                                                \
+  }
+__integer_locale(long, tol) __integer_locale(unsigned long, toul)
+    __integer_locale(long long, toll) __integer_locale(unsigned long long, toull)
+#undef __integer_locale
+
+#define __real_locale(type, op)                                                        \
+  static inline type __convert(op##_l)(const __unit *s, __unit **end, locale_t loc) {  \
+    return __convert(op)(s, end);                                                      \
+  }
+        __real_locale(float, tof) __real_locale(double, tod)
+            __real_locale(long double, told)
+#undef __real_locale
+#endif
+
 #undef __convert
 #undef __unit
