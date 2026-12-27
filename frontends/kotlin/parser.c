@@ -65,8 +65,8 @@ typedef struct {
   int room_version, room_open;
   int room_dao, room_star, room_entity, time_star, calendar, monitor_used,
       monitor_annotation;
-  int compose_star, saveable_star, compose_used, rendering, compose_annotation,
-      hidden_function;
+  int compose_star, saveable_star, compose_used, dialog_used, rendering,
+      compose_annotation, hidden_function;
   size_t unit_if;
   Name *results, *suspending;
   int suspend_modifier, in_suspend, coroutine_used, exception_types;
@@ -2719,6 +2719,11 @@ static Text kotlin_body(Parser *p) {
 
 static Node *kotlin_tree(Parser *p, Text body) {
   Source *source = p->src;
+  if (p->dialog_used) {
+    body =
+        fmt(p, "import {emitAlertDialog as $dialog} from 'ziran/ui/composition';\n%s",
+            body);
+  }
   if (p->compose_used) {
     body = fmt(p, "%s%s", compose_support, body);
   }

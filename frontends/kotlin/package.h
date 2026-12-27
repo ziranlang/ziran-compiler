@@ -143,6 +143,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
       body = fmt(&p, "%s%s", delegate_classes(&p), body);
     }
     shared.compose_used |= p.compose_used;
+    shared.dialog_used |= p.dialog_used;
     file->references = p.references;
     Source *unit = source_alloc(entry->arena, sizeof *unit);
     *unit = (Source){p.src->path, body, strlen(body), entry->arena};

@@ -11,10 +11,13 @@ static int lazy_symbol(Parser *p, Text n, Text symbol) {
 }
 
 /* Preserve source evaluation order, including named arguments. */
-static Text lazy_args(Parser *p, const char *const *names, unsigned count, int single,
-                      unsigned slots, int layout) {
+static Text slot_args(Parser *p, const char *const *names, unsigned count, int single,
+                      unsigned slots, int layout, unsigned required) {
   Text result = "";
   if (!take(p, "(")) {
+    if (required) {
+      source_error(p->src, p->start, "missing required dialog arguments");
+    }
     if (layout && !at(p, "{")) {
       source_error(p->src, p->start, "missing layout content");
     }
@@ -39,12 +42,12 @@ static Text lazy_args(Parser *p, const char *const *names, unsigned count, int s
       }
     }
     if (slot >= count || (used & (1u << slot))) {
-      source_error(p->src, p->start, "unexpected or duplicate lazy list argument");
+      source_error(p->src, p->start, "unexpected or duplicate composition argument");
     }
     used |= 1u << slot;
     pos = slot + 1;
     if (!names[slot][0]) {
-      source_error(p->src, p->start, "unsupported scaffold argument");
+      source_error(p->src, p->start, "unsupported composition argument");
     }
     Text value = (slots & (1u << slot)) && at(p, "{")
                      ? lambda_mode(p, layout ? layout : 1)
@@ -57,6 +60,10 @@ static Text lazy_args(Parser *p, const char *const *names, unsigned count, int s
       need(p, ")");
       break;
     }
+  }
+  if ((used & required) != required) {
+    source_error(p->src, p->start,
+                 "AlertDialog requires onDismissRequest and confirmButton");
   }
   if (layout) {
     int trailing = at(p, "{") && !p->newline;
@@ -71,6 +78,11 @@ static Text lazy_args(Parser *p, const char *const *names, unsigned count, int s
     source_error(p->src, p->start, "items requires a count or collection");
   }
   return result;
+}
+
+static Text lazy_args(Parser *p, const char *const *names, unsigned count, int single,
+                      unsigned slots, int layout) {
+  return slot_args(p, names, count, single, slots, layout, 0);
 }
 
 static Text scaffold_call(Parser *p, size_t site) {

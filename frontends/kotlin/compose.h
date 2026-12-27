@@ -76,6 +76,25 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     Text content = named_lambda(p, 1, n);
     return fmt(p, "this.setContent(%s)", content);
   }
+  if (imported
+          ? !strcmp(imported, "androidx.compose.material3.AlertDialog")
+          : (p->material_star && !strcmp(n, "AlertDialog") && !has(p->results, n))) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: AlertDialog");
+    }
+    p->compose_used = p->dialog_used = 1;
+    /* Modifier occupies the third position. Dismissal is an event, whereas
+     * the buttons, icon, title and body are independently composed slots. */
+    const char *names[] = {"onDismissRequest",
+                           "confirmButton",
+                           "",
+                           "dismissButton",
+                           "icon",
+                           "title",
+                           "text"};
+    Text args = slot_args(p, names, 7, 0, 0x7a, 0, 3);
+    return fmt(p, "$dialog($scope,'%u:%zu',{%s})", p->file_id, site, args);
+  }
   if (imported ? !strcmp(imported, "androidx.compose.material3.Scaffold")
                : (p->material_star && !strcmp(n, "Scaffold") && !has(p->results, n))) {
     return scaffold_call(p, site);
