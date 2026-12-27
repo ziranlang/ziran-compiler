@@ -1264,14 +1264,21 @@ static const char *const *library_exports(const char *module) {
   static const char *const dumb_names[] = {"error", "open", NULL};
   static const char *const shelf_names[] = {"Shelf", "BsdDbShelf", "DbfilenameShelf",
                                             "open", NULL};
-  static const char *const expat_names[] = {"ParserCreate", "ExpatError", "error",
-                                            "ErrorString", NULL};
+  static const char *const expat_names[] = {"XMLParserType",
+                                            "native_encoding",
+                                            "ParserCreate",
+                                            "ExpatError",
+                                            "error",
+                                            "ErrorString",
+                                            NULL};
   static const char *const accelerator_names[] = {
       "Element", "SubElement", "TreeBuilder", "XMLParser", "ParseError", NULL};
   static const char *const xml_names[] = {"etree", "parsers", NULL};
   static const char *const etree_names[] = {"ElementTree", NULL};
   static const char *const parser_names[] = {"expat", NULL};
-  static const char *const tree_names[] = {"Comment",
+  static const char *const tree_names[] = {"C14NWriterTarget",
+                                           "canonicalize",
+                                           "Comment",
                                            "Element",
                                            "ElementTree",
                                            "fromstring",
