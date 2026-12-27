@@ -2607,7 +2607,9 @@ static Type *function(Check *c, Node *n, Type *expected) {
       }
     }
   } else {
-    Type *value = check_expression(&child, n->a, child.expected_result);
+    Type *value = child.in_async
+                      ? check_await_operand(&child, n->a, child.expected_result)
+                      : check_expression(&child, n->a, child.expected_result);
     if (child.in_async) {
       value = frontend_awaited(c->frontend, value);
     }
@@ -3071,6 +3073,22 @@ static Type *view_method(Check *c, Node *n, Type *receiver, const char *name,
   return NULL;
 }
 
+/* An awaited expression may supply T directly or via a promise. Keep the
+ * direct context for literals and give promise producers the wrapped type. */
+Type *check_await_operand(Check *c, Node *n, Type *expected) {
+  if (expected && n && n->kind == N_CALL) {
+    int id = frontend_builtin(n->a);
+    if (id == FRONTEND_PROMISE || id == FRONTEND_PROMISE_RESOLVE) {
+      expected = frontend_promise(c->frontend, expected);
+    }
+  }
+  if (expected && n && n->kind == N_CONDITIONAL) {
+    expected =
+        check_union(c->frontend, expected, frontend_promise(c->frontend, expected));
+  }
+  return check_expression(c, n, expected);
+}
+
 static Type *promise_call(Check *c, Node *n, int id, Type *expected) {
   Frontend *f = c->frontend;
   Node *arg = n->items, *type = n->a->annotation;
@@ -3086,6 +3104,11 @@ static Type *promise_call(Check *c, Node *n, int id, Type *expected) {
       element = promise->element;
     }
     return frontend_resolvers(f, element ? element : primitive(c, TYPE_UNKNOWN));
+  }
+  if (expected && expected->kind == TYPE_UNION &&
+      expected->result->kind == TYPE_PROMISE &&
+      expected->result->element == expected->element && expected != c->context_only) {
+    expected = expected->result;
   }
   if (id == FRONTEND_PROMISE) {
     if (!element && expected && expected->kind == TYPE_PROMISE) {
@@ -7296,7 +7319,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                    "TS1308: await is only allowed within async functions and at the "
                    "top level of modules");
     }
-    Type *value = check_expression(c, n->a, NULL);
+    Type *value = check_await_operand(c, n->a, expected);
     t = frontend_awaited(c->frontend, value);
     break;
   }
@@ -7979,6 +8002,7 @@ void check_binding(Check *c, Node *n) {
     check_remember(c, n->a, n->b ? value : frontend_undefined(c->frontend));
     return;
   }
+  Type *initial = value;
   // A const binding keeps its initializer's literal alternatives. Widen only
   // mutable bindings, whose later writes need the primitive type.
   if (!declared) {
@@ -7990,6 +8014,13 @@ void check_binding(Check *c, Node *n) {
           declared ? NULL : n->b);
   if (n->b && (n->flags & F_VAR) && n->a->kind == N_NAME) {
     check_assign(c, n->a, declared ? declared : value);
+  }
+  /* A mutable boolean has both alternatives in its declared type. Its
+   * initializer establishes just one until a write or control-flow join. */
+  if (n->b && n->a->kind == N_NAME && !(n->flags & F_CONST) &&
+      (declared ? declared : value)->kind == ZX_BOOLEAN &&
+      initial->kind == TYPE_LITERAL && initial->element->kind == ZX_BOOLEAN) {
+    check_remember(c, n->a, initial);
   }
   if (n->b && n->b == check_evolving_literal(n->a)) {
     check_assign(c, n->a, array_flow(c, n->b, NULL));

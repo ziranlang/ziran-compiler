@@ -87,6 +87,7 @@ struct Check {
 };
 
 Type *check_expression(Check *, Node *, Type *);
+Type *check_await_operand(Check *, Node *, Type *);
 void check_pattern(Check *, Node *, Type *, int);
 Type *check_binding_default(Frontend *, Scope *, Node *, Node *, Type *);
 void check_statement_condition(Check *, Node *, Node *);

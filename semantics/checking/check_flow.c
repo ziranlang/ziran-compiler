@@ -200,7 +200,7 @@ static void collect_loop_writes(Check *c, Node *n, FlowWrite *base) {
   for (FlowWrite *w = c->writes; w != base; w = w->next) {
     Node *decl = w->symbol->declaration;
     if (w->last == SIZE_MAX || decl->kind != N_BIND || decl->start >= n->start ||
-        (!decl->annotation && !check_no_value(decl->b))) {
+        (decl->flags & (F_AMBIENT | F_CONST))) {
       continue;
     }
     LoopWrite *known = c->loop_writes;

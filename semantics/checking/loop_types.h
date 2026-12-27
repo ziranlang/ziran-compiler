@@ -48,7 +48,7 @@ typedef struct {
   GeneratorTypes generator;
 } LoopState;
 
-/* A narrowed union can also change type between turns. Only revisit locals
+/* A narrowed union or boolean can also change type between turns. Only revisit locals
  * with a narrower entry fact, as an unnarrowed union already covers every write. */
 static LoopVariable *loop_variables(Check *c, Node *n) {
   LoopVariable *variables = NULL;
@@ -58,10 +58,12 @@ static LoopVariable *loop_variables(Check *c, Node *n) {
     }
     Node *decl = w->symbol->declaration;
     Type *declared = w->symbol->type;
-    Type *entry = decl->annotation && declared && declared->kind == TYPE_UNION &&
+    Type *entry = declared &&
+                          (declared->kind == ZX_BOOLEAN ||
+                           (decl->annotation && declared->kind == TYPE_UNION)) &&
                           decl->a && decl->a->kind == N_NAME &&
                           !(decl->flags & (F_AMBIENT | F_CONST)) &&
-                          !(decl->flags & F_VAR)
+                          (!(decl->flags & F_VAR) || declared->kind == ZX_BOOLEAN)
                       ? check_known(c, decl->a)
                       : NULL;
     if ((entry && entry != declared) || inferred_local(decl)) {
@@ -199,7 +201,7 @@ static int loop_settled(Check *c, LoopVariable *first, int last) {
     }
   }
   for (LoopVariable *v = first; v && !settled && last; v = v->next) {
-    v->turns = v->name->symbol->declaration->annotation
+    v->turns = !inferred_local(v->name->symbol->declaration)
                    ? v->name->symbol->type
                    : frontend_primitive(c->frontend, TYPE_ANY);
   }
