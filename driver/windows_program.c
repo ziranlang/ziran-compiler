@@ -2,6 +2,7 @@
    libraries it links with, and the DLLs that must lie beside its executable. */
 #define _GNU_SOURCE
 #include "windows_program.h"
+#include "packages/packages.h"
 #include "../../platform/files.h"
 #include "../../zx/sha256.h"
 #include <errno.h>
@@ -57,12 +58,46 @@ const char *driver_windows_tool(Driver *d, const char *variable, const char *too
 }
 #endif
 
+/* Select the startup renderer and its matching ANGLE import library together. */
+static int windows_renderer(Driver *d) {
+  int line = 0;
+  const char *renderer = d->project_root
+                             ? package_app_detail(d->runtime, &d->arena,
+                                                  d->project_root, "renderer", &line)
+                             : NULL;
+  int cpu = renderer && !strcmp(renderer, "cpu");
+  if (renderer && !cpu && strcmp(renderer, "gpu")) {
+    zx_error("%s:%d: renderer must be \"gpu\" or \"cpu\", got \"%s\"",
+             driver_path(d, d->project_root, PACKAGE_MANIFEST), line, renderer);
+  }
+  /* Earlier SDKs have only the GPU renderer, with no selector source. */
+  const char *raster = driver_path(d, d->root, "src/platform/gpu/raster.c");
+  if (!host_readable(raster)) {
+    if (cpu) {
+      zx_error("%s:%d: CPU rendering requires an SDK with %s",
+               driver_path(d, d->project_root, PACKAGE_MANIFEST), line, raster);
+    }
+    return 0;
+  }
+  driver_argument(d, raster);
+  driver_argument(d, driver_path(d, d->root,
+                                 cpu ? "src/platform/windows/renderer_cpu.c"
+                                     : "src/platform/windows/renderer_gpu.c"));
+  return cpu;
+}
+
 void driver_windows_libraries(Driver *d, int data) {
-  static const char *const files[] = {"windows/include/EGL/egl.h",
-                                      "windows/lib/libangle.a", "av_libglesv2.dll",
-                                      "windows/lib/libsqlite3.a", "sqlite3.dll"};
+  /* CPU programs import ANGLE only on demand, so the DLL is not bundled. */
+  int cpu = windows_renderer(d);
+  const char *const files[] = {
+      "windows/include/EGL/egl.h",
+      cpu ? "windows/lib/libangle_delay.a" : "windows/lib/libangle.a",
+      cpu ? NULL : "av_libglesv2.dll", "windows/lib/libsqlite3.a", "sqlite3.dll"};
   size_t count = data ? 5 : 3;
   for (size_t i = 0; i < count; i++) {
+    if (!files[i]) {
+      continue;
+    }
     const char *path = build_file(d, files[i]);
     if (!host_readable(path)) {
       missing_library(d, path);
@@ -72,8 +107,14 @@ void driver_windows_libraries(Driver *d, int data) {
   driver_argument(d, build_file(d, "windows/include"));
   driver_argument(d, "-L");
   driver_argument(d, build_file(d, "windows/lib"));
-  static const char *const libraries[] = {
-      "-langle", "-lshell32", "-limm32", "-ld2d1", "-lwindowscodecs", "-lole32", NULL};
+  const char *const libraries[] = {cpu ? "-langle_delay" : "-langle",
+                                   "-lshell32",
+                                   "-limm32",
+                                   "-lgdi32",
+                                   "-ld2d1",
+                                   "-lwindowscodecs",
+                                   "-lole32",
+                                   NULL};
   for (size_t i = 0; libraries[i]; i++) {
     driver_argument(d, libraries[i]);
   }

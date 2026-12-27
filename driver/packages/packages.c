@@ -417,14 +417,14 @@ char *package_app_id(ZxRuntime *r, Arena *arena, const char *root) {
   return id.type == ZX_STRING ? package_string(r, arena, id, "id") : NULL;
 }
 
-char *package_detail(ZxRuntime *r, Arena *arena, const char *root, const char *field,
-                     int *line) {
+static char *detail(ZxRuntime *r, Arena *arena, const char *root, const char *table,
+                    const char *field, int *line) {
   const char *manifest = package_path(arena, root, PACKAGE_MANIFEST);
   if (!package_exists(manifest)) {
     return NULL;
   }
-  ZxValue value = package_field(
-      r, read_table(r, arena, manifest, "package", 0, field, line), field);
+  ZxValue value =
+      package_field(r, read_table(r, arena, manifest, table, 0, field, line), field);
   if (value.type == ZX_VOID) {
     return NULL;
   }
@@ -433,6 +433,16 @@ char *package_detail(ZxRuntime *r, Arena *arena, const char *root, const char *f
     zx_error("%s:%d: %s is empty", manifest, *line, field);
   }
   return text;
+}
+
+char *package_detail(ZxRuntime *r, Arena *arena, const char *root, const char *field,
+                     int *line) {
+  return detail(r, arena, root, "package", field, line);
+}
+
+char *package_app_detail(ZxRuntime *r, Arena *arena, const char *root,
+                         const char *field, int *line) {
+  return detail(r, arena, root, "app", field, line);
 }
 
 /* One letter missing, added or changed, or two neighbors swapped. */
