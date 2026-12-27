@@ -121,15 +121,33 @@ static void record_index(Node **slot, Node *index) {
   }
 }
 
-static void record_index_keys(Type *key, Node *index, Node **strings, Node **numbers,
-                              Node **symbols) {
+typedef struct PatternIndex {
+  struct PatternIndex *next;
+  Type *key;
+  Node *declaration;
+} PatternIndex;
+
+static void record_index_keys(Frontend *f, Type *key, Node *index, Node **strings,
+                              Node **numbers, Node **symbols, PatternIndex **patterns) {
   if (key->kind == TYPE_UNION) {
-    record_index_keys(key->element, index, strings, numbers, symbols);
-    record_index_keys(key->result, index, strings, numbers, symbols);
+    record_index_keys(f, key->element, index, strings, numbers, symbols, patterns);
+    record_index_keys(f, key->result, index, strings, numbers, symbols, patterns);
   } else if (key->kind == TYPE_SYMBOL) {
     record_index(symbols, index);
   } else if (key->kind == ZX_NUMBER) {
     record_index(numbers, index);
+  } else if (key->kind == ZX_STRING && key->syntax &&
+             key->syntax->kind == N_TYPE_TEMPLATE) {
+    /* A template overlaps string but only repeats an equivalent pattern. */
+    for (PatternIndex *p = *patterns; p; p = p->next) {
+      if (check_assignable(key, p->key, 0) && check_assignable(p->key, key, 0)) {
+        record_index(&p->declaration, index);
+        return;
+      }
+    }
+    PatternIndex *entry = source_alloc(&f->arena, sizeof *entry);
+    *entry = (PatternIndex){*patterns, key, index};
+    *patterns = entry;
   } else if (key->kind == ZX_STRING) {
     record_index(strings, index);
   }
@@ -142,6 +160,7 @@ static void check_member_indexes(Frontend *f, Node *shape, Type *type, Type *bas
     return;
   }
   Node *strings = NULL, *numbers = NULL, *symbols = NULL;
+  PatternIndex *patterns = NULL;
   for (Node *index = shape->items; index; index = index->next) {
     if (!index->text || strcmp(index->text, "[]") || !index->a || !index->a->type) {
       continue;
@@ -161,7 +180,22 @@ static void check_member_indexes(Frontend *f, Node *shape, Type *type, Type *bas
       source_diagnostic(index->source, index->start,
                         "TS1021: An index signature must have a type annotation.");
     }
-    record_index_keys(key, index, &strings, &numbers, &symbols);
+    record_index_keys(f, key, index, &strings, &numbers, &symbols, &patterns);
+  }
+  /* Retain the broad index independently of declaration order. Narrower
+   * signatures must satisfy it, just like a numeric index. */
+  if (strings && patterns && strings->annotation && strings->annotation->type) {
+    type->element = strings->annotation->type;
+    type->readonly_string_index = !!(strings->flags & F_READONLY);
+    for (PatternIndex *p = patterns; p; p = p->next) {
+      Node *decl = p->declaration;
+      if (decl->annotation && decl->annotation->type &&
+          !check_assignable(decl->annotation->type, type->element, 0)) {
+        source_diagnostic(
+            decl->source, decl->start,
+            "TS2413: Template index type is not assignable to string index type.");
+      }
+    }
   }
   if (base && (shape->flags & F_CLASS) &&
       ((numbers && base->number_index &&
@@ -216,6 +250,16 @@ static void check_member_indexes(Frontend *f, Node *shape, Type *type, Type *bas
       if ((key && frontend_kind(key) == ZX_NUMBER) ||
           frontend_numeric_member_name(member->name)) {
         check_member_index(f, member, numeric, "number", inherited ? numbers : decl);
+      }
+      if (patterns) {
+        Type *name = frontend_literal(f, &(Node){.text = member->name}, ZX_STRING);
+        for (PatternIndex *p = patterns; p; p = p->next) {
+          Node *annotation = p->declaration->annotation;
+          if (annotation && annotation->type && check_assignable(name, p->key, 0)) {
+            check_member_index(f, member, annotation->type, "template",
+                               inherited ? p->declaration : decl);
+          }
+        }
       }
       if (string_index) {
         check_member_index(f, member, type->element, "string",

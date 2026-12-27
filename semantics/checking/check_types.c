@@ -1361,8 +1361,33 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
       if (from->element && !assignable(from->element, to->element, depth + 1, path)) {
         return 0;
       }
+      /* A pattern index constrains matching property names only. If a
+       * broad string index is also declared, both constraints apply. */
+      Node *shape = to->syntax;
+      if (shape && shape->kind == N_INTERFACE) {
+        shape = shape->annotation;
+      }
+      Node *indexes = shape && shape->kind == N_TYPE_OBJECT ? shape->items : NULL;
       for (Symbol *p = from->properties; p; p = p->next) {
-        if (!assignable(p->type, to->element, depth + 1, path)) {
+        int pattern = 0, broad = 0;
+        for (Node *index = indexes; index; index = index->next) {
+          if (!index->text || strcmp(index->text, "[]") || !index->a ||
+              !index->a->type || !index->annotation || !index->annotation->type) {
+            continue;
+          }
+          Type *domain = index->a->type;
+          if (domain->kind == ZX_STRING && domain->syntax &&
+              domain->syntax->kind == N_TYPE_TEMPLATE) {
+            pattern = 1;
+            if (matches_template(domain->syntax->items, p->name, strlen(p->name)) &&
+                !assignable(p->type, index->annotation->type, depth + 1, path)) {
+              return 0;
+            }
+          } else if (domain->kind == ZX_STRING) {
+            broad = 1;
+          }
+        }
+        if ((!pattern || broad) && !assignable(p->type, to->element, depth + 1, path)) {
           return 0;
         }
       }
