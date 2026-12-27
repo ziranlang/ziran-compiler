@@ -33,7 +33,17 @@ static inline long labs(long value) {
 }
 
 #include <__multibyte.h>
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
+#include <__locale.h>
+
+static inline size_t __ctype_get_mb_cur_max(void) {
+  return __c_ascii_locale() ? 1 : 4;
+}
+
+#define MB_CUR_MAX __ctype_get_mb_cur_max()
+#else
 #define MB_CUR_MAX 4
+#endif
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
 

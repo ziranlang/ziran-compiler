@@ -18,6 +18,65 @@ static inline void __putlong(uint32_t value, unsigned char *p) {
   ns_put32(value, p);
 }
 
+#define p_type __p_type
+#define p_class __p_class
+
+/* Preserve the spellings of Bionic's resolver, including A for 38 and
+ * lower-case apl for 42. Unassigned codes use RFC 3597 numeric notation. */
+static inline const char *__p_type(int type) {
+  static const char *common[] = {
+      "",       "A",     "NS",    "MD",        "MF",   "CNAME",    "SOA",   "MB",
+      "MG",     "MR",    "NULL",  "WKS",       "PTR",  "HINFO",    "MINFO", "MX",
+      "TXT",    "RP",    "AFSDB", "X25",       "ISDN", "RT",       "NSAP",  "NSAP_PTR",
+      "SIG",    "KEY",   "PX",    "GPOS",      "AAAA", "LOC",      "NXT",   "EID",
+      "NIMLOC", "SRV",   "ATMA",  "NAPTR",     "KX",   "CERT",     "A",     "DNAME",
+      "SINK",   "OPT",   "apl",   "DS",        "SSFP", "IPSECKEY", "RRSIG", "NSEC",
+      "DNSKEY", "DHCID", "NSEC3", "NSEC3PARAM"};
+  static const char *transfer[] = {"TKEY",  "TSIG",  "IXFR", "AXFR",
+                                   "MAILB", "MAILA", "ANY",  "ZXFR"};
+  if (type < 0 || type > 65535) {
+    return "BADTYPE";
+  }
+  if (type > 0 && type <= 51) {
+    return common[type];
+  }
+  if (type >= 249 && type <= 256) {
+    return transfer[type - 249];
+  }
+  switch (type) {
+  case 55:
+    return "HIP";
+  case 99:
+    return "SPF";
+  case 32769:
+    return "DLV";
+  }
+  static char name[10];
+  snprintf(name, sizeof name, "TYPE%d", type);
+  return name;
+}
+
+static inline const char *__p_class(int code) {
+  if (code < 0 || code > 65535) {
+    return "BADCLASS";
+  }
+  switch (code) {
+  case 1:
+    return "IN";
+  case 3:
+    return "CH";
+  case 4:
+    return "HS";
+  case 254:
+    return "NONE";
+  case 255:
+    return "ANY";
+  }
+  static char name[11];
+  snprintf(name, sizeof name, "CLASS%d", code);
+  return name;
+}
+
 #define dn_comp __dn_comp
 
 static inline int __dn_comp(const char *src, u_char *dst, int size, u_char **ptrs,

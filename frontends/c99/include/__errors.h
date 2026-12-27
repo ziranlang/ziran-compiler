@@ -140,14 +140,12 @@ static inline const char *__c_error_text(int code, int name) {
   return (unsigned)code < 134 ? entries[code][name ? 0 : 1] : NULL;
 }
 
-static inline char *strerror(int code) {
-  const char *text = __c_error_text(code, 0);
-  if (text) {
-    return (char *)text;
-  }
-  static char unknown[32];
+#include <__signal_names.h>
+
+/* Leave room for the prefix, an int including its sign, and the terminator. */
+static inline char *__c_numbered_message(char *end, const char *prefix, int code) {
   unsigned value = code < 0 ? 0U - (unsigned)code : (unsigned)code;
-  char *p = unknown + sizeof(unknown) - 1;
+  char *p = end - 1;
   *p = 0;
   do {
     *--p = '0' + value % 10;
@@ -156,9 +154,32 @@ static inline char *strerror(int code) {
   if (code < 0) {
     *--p = '-';
   }
-  p -= 14;
-  memcpy(p, "Unknown error ", 14);
+  size_t len = strlen(prefix);
+  p -= len;
+  memcpy(p, prefix, len);
   return p;
+}
+
+static inline char *strerror(int code) {
+  const char *text = __c_error_text(code, 0);
+  if (text) {
+    return (char *)text;
+  }
+  static char unknown[32];
+  return __c_numbered_message(unknown + sizeof(unknown), "Unknown error ", code);
+}
+
+static inline char *strsignal(int number) {
+  /* Bionic's strsignal excludes the final named signal, SIGSYS (31). */
+  if (number > 0 && number < 31) {
+    return (char *)sys_siglist[number];
+  }
+  static char message[32];
+  char *end = message + sizeof(message);
+  if (number >= SIGRTMIN && number <= SIGRTMAX) {
+    return __c_numbered_message(end, "Real-time signal ", number - SIGRTMIN);
+  }
+  return __c_numbered_message(end, "Unknown signal ", number);
 }
 
 #if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)

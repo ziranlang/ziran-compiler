@@ -20,6 +20,7 @@ static inline int *__errno(void) {
 #define EINVAL 22
 #define EOVERFLOW 75
 
+#define ENOENT 2
 #define ESRCH 3
 #define ENOSPC 28
 #define ENOTSUP 95

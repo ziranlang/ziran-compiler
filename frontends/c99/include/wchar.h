@@ -5,6 +5,26 @@
 #include <string.h>
 #include <__wide_io.h>
 
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
+#include <wctype.h>
+
+static inline int wcwidth(wchar_t c) {
+  return !c ? 0 : iswprint(c) ? 1 : -1;
+}
+
+static inline int wcswidth(const wchar_t *s, size_t limit) {
+  int width = 0;
+  for (size_t i = 0; i < limit && s[i]; i++) {
+    int columns = wcwidth(s[i]);
+    if (columns < 0) {
+      return -1;
+    }
+    width += columns;
+  }
+  return width;
+}
+#endif
+
 static inline size_t wcslen(const wchar_t *s) {
   size_t n = 0;
   while (s[n]) {
