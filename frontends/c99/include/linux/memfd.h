@@ -1,0 +1,8 @@
+#ifndef ZIRAN_C99_LINUX_MEMFD_H
+#define ZIRAN_C99_LINUX_MEMFD_H
+#define MFD_CLOEXEC 1U
+#define MFD_ALLOW_SEALING 2U
+#define MFD_HUGETLB 4U
+#define MFD_NOEXEC_SEAL 8U
+#define MFD_EXEC 16U
+#endif

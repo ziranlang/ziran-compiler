@@ -88,6 +88,9 @@ static inline ssize_t __c_fd_write(int fd, const void *buffer, size_t size,
   if (!positioned) {
     offset = d->offset;
   }
+  if (d->file->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)) {
+    return __c_path_error(EPERM);
+  }
   if (d->flags & O_APPEND) {
     offset = d->file->length;
   }

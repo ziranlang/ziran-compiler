@@ -198,13 +198,38 @@ static inline int fcntl(int fd, int cmd, ...) {
   if (cmd == F_GETFD) {
     return __c_slots[fd].flags;
   }
-  if (cmd != F_DUPFD && cmd != F_DUPFD_CLOEXEC && cmd != F_SETFD && cmd != F_SETFL) {
+  if (cmd == F_GET_SEALS || cmd == F_ADD_SEALS) {
+    if (!d->file || !d->file->memfd) {
+      return __c_path_error(EINVAL);
+    }
+    if (cmd == F_GET_SEALS) {
+      return d->file->seals;
+    }
+  } else if (cmd != F_DUPFD && cmd != F_DUPFD_CLOEXEC && cmd != F_SETFD &&
+             cmd != F_SETFL) {
     return __c_path_error(EINVAL);
   }
   va_list args;
   va_start(args, cmd);
   int arg = va_arg(args, int);
   va_end(args);
+  if (cmd == F_ADD_SEALS) {
+    __c_file *file = d->file;
+    int content = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_FUTURE_WRITE;
+    if (arg & ~(content | F_SEAL_EXEC | F_SEAL_SEAL)) {
+      return __c_path_error(EINVAL);
+    }
+    if (file->seals & F_SEAL_SEAL) {
+      return __c_path_error(EPERM);
+    }
+    /* Freezing execution permission on an executable inode also prevents
+     * subsequent changes to the program bytes. */
+    if ((arg & F_SEAL_EXEC) && (file->mode & 0111)) {
+      arg |= content;
+    }
+    file->seals |= arg;
+    return 0;
+  }
   if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) {
     return __c_duplicate(fd, arg, cmd == F_DUPFD ? 0 : FD_CLOEXEC);
   }

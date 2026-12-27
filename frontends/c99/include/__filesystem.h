@@ -15,7 +15,7 @@ typedef struct __c_file {
   char *name;
   unsigned char *data;
   size_t capacity, length, handles;
-  int directory;
+  int directory, memfd, seals;
   long modified, accessed, changed;
   long modified_ns, accessed_ns;
   unsigned long ino;

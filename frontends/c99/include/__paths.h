@@ -235,6 +235,9 @@ static inline int __c_reserve_file(__c_file *file, off64_t length) {
     return __c_path_error(EFBIG);
   }
   size_t n = (size_t)length;
+  if (n > file->length && (file->seals & F_SEAL_GROW)) {
+    return __c_path_error(EPERM);
+  }
   if (n > file->capacity) {
     size_t capacity = file->capacity ? file->capacity : 64;
     while (capacity < n && capacity <= 1073741823U) {
@@ -258,6 +261,9 @@ static inline int __c_resize_file(__c_file *file, off64_t length) {
     return -1;
   }
   size_t n = (size_t)length;
+  if (n < file->length && (file->seals & F_SEAL_SHRINK)) {
+    return __c_path_error(EPERM);
+  }
   if (n < file->length && file->truncate_spans) {
     file->truncate_spans(file, n);
   }

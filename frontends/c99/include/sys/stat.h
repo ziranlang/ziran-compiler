@@ -44,6 +44,9 @@ static inline int __c_chmod_file(__c_file *file, mode_t mode) {
   if (!file) {
     return -1;
   }
+  if ((file->seals & F_SEAL_EXEC) && ((mode ^ file->mode) & 0111)) {
+    return __c_path_error(EPERM);
+  }
   file->mode = (file->mode & S_IFMT) | (mode & 07777);
   file->changed = __c_file_time();
   return 0;

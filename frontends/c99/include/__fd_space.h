@@ -77,6 +77,13 @@ static inline int fallocate64(int fd, int mode, off64_t offset, off64_t length) 
   if (length > 2147483647L - offset) {
     return __c_path_error(EFBIG);
   }
+  if (file->memfd && operation == FALLOC_FL_ZERO_RANGE) {
+    return __c_path_error(EOPNOTSUPP);
+  }
+  if (operation == FALLOC_FL_PUNCH_HOLE &&
+      (file->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))) {
+    return __c_path_error(EPERM);
+  }
   off64_t end = offset + length;
   if (operation != FALLOC_FL_PUNCH_HOLE && (size_t)end > file->length) {
     if (keep ? __c_reserve_file(file, end) : __c_resize_file(file, end)) {
