@@ -58,4 +58,13 @@ static inline int toupper(int c) {
   return islower(c) ? c - ('a' - 'A') : c;
 }
 
+#ifdef _GNU_SOURCE
+static inline int isascii(int c) {
+  return c >= 0 && c <= 127;
+}
+
+static inline int toascii(int c) {
+  return c & 127;
+}
+#endif
 #endif

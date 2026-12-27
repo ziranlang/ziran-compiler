@@ -66,4 +66,8 @@ static inline char *strerror(int code) {
     return "Unknown error";
   }
 }
+
+#ifdef _GNU_SOURCE
+#include <__byte_ext.h>
+#endif
 #endif

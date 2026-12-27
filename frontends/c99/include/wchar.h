@@ -84,4 +84,17 @@ static inline wchar_t *wmemchr(const wchar_t *s, wchar_t value, size_t n) {
 #define __unit wchar_t
 #define __convert(name) wcs##name
 #include <__strto.h>
+
+#ifdef _GNU_SOURCE
+#define __unit wchar_t
+#define __ordinal wchar_t
+#define __str(name) wcs##name
+#define __end(name) wcp##name
+#include "__string_ext.h"
+
+static inline wchar_t *wmempcpy(wchar_t *dst, const wchar_t *src, size_t n) {
+  wmemcpy(dst, src, n);
+  return dst + n;
+}
+#endif
 #endif
