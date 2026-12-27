@@ -13,7 +13,11 @@ typedef long clock_t;
 
 struct tm {
   int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst;
+  long tm_gmtoff;
+  const char *tm_zone;
 };
+
+#define TM_ZONE tm_zone
 
 double __zxv_c_clock(void);
 
@@ -74,6 +78,8 @@ static inline struct tm *__c_gmtime(const time_t *timer, struct tm *result) {
   result->tm_mon = month;
   result->tm_mday = day + 1;
   result->tm_isdst = 0;
+  result->tm_gmtoff = 0;
+  result->tm_zone = "UTC";
   return result;
 }
 
@@ -81,24 +87,6 @@ static struct tm __c_time_result;
 
 static inline struct tm *gmtime(const time_t *timer) {
   return __c_gmtime(timer, &__c_time_result);
-}
-
-static inline int __local_offset(time_t seconds) {
-  zx_value local = zxv_local_time(seconds);
-  return (int)zxv_as_number(zxv_get(local, __zxv_literal_string("offset"))) * 60;
-}
-
-static inline struct tm *__c_localtime(const time_t *timer, struct tm *out) {
-  time_t local = *timer - __local_offset(*timer);
-  struct tm *result = __c_gmtime(&local, out);
-  if (result) {
-    result->tm_isdst = -1;
-  }
-  return result;
-}
-
-static inline struct tm *localtime(const time_t *timer) {
-  return __c_localtime(timer, &__c_time_result);
 }
 
 static inline time_t __c_wall_seconds(const struct tm *t) {
@@ -111,7 +99,58 @@ static inline time_t __c_wall_seconds(const struct tm *t) {
   return days * 86400L + t->tm_hour * 3600L + t->tm_min * 60L + t->tm_sec;
 }
 
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#include <__timezone.h>
+#endif
+
+static inline int __local_offset(time_t seconds) {
+  zx_value local = zxv_local_time(seconds);
+  return (int)zxv_as_number(zxv_get(local, __zxv_literal_string("offset"))) * 60;
+}
+
+static inline struct tm *__c_localtime(const time_t *timer, struct tm *out) {
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+  __c_zone_refresh();
+  if (__c_tz_error) {
+    errno = __c_tz_error;
+    return NULL;
+  }
+  if (__c_process_zone) {
+    struct tm *value = localtime_rz(__c_process_zone, timer, out);
+    __c_tz_observe(value);
+    return value;
+  }
+#endif
+  int offset = -__local_offset(*timer);
+  time_t local = *timer + offset;
+  struct tm *result = __c_gmtime(&local, out);
+  if (result) {
+    result->tm_isdst = -1;
+    result->tm_gmtoff = offset;
+    result->tm_zone = NULL;
+  }
+  return result;
+}
+
+static inline struct tm *localtime(const time_t *timer) {
+  return __c_localtime(timer, &__c_time_result);
+}
+
 static inline time_t mktime(struct tm *t) {
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+  __c_zone_refresh();
+  if (__c_tz_error) {
+    errno = __c_tz_error;
+    return -1;
+  }
+  if (__c_process_zone) {
+    time_t result = mktime_z(__c_process_zone, t);
+    if (result != -1) {
+      __c_tz_observe(t);
+    }
+    return result;
+  }
+#endif
   time_t wall = __c_wall_seconds(t);
   time_t utc = wall + __local_offset(wall);
   utc = wall + __local_offset(utc);
@@ -204,9 +243,19 @@ static inline int __time_field(char *buf, int spec, const struct tm *t) {
     return snprintf(buf, 64, "%s %s %2d %02d:%02d:%02d %04d", day, month, t->tm_mday,
                     t->tm_hour, t->tm_min, t->tm_sec, year);
   }
-  case 'z':
+  case 'z': {
+    if (t->tm_isdst < 0) {
+      return 0;
+    }
+    long minutes = t->tm_gmtoff / 60;
+    if (minutes < 0) {
+      minutes = -minutes;
+    }
+    return snprintf(buf, 64, "%c%02ld%02ld", t->tm_gmtoff < 0 ? '-' : '+', minutes / 60,
+                    minutes % 60);
+  }
   case 'Z':
-    return 0;
+    return t->tm_zone ? snprintf(buf, 64, "%s", t->tm_zone) : 0;
   }
   return -1;
 }
