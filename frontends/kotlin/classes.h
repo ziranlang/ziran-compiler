@@ -29,6 +29,34 @@ static Text interface_decl(Parser *p) {
   return fmt(p, "interface %s{%s}", n, members);
 }
 
+/* Companion declarations are visible from the entire enclosing class,
+ * including methods that precede the companion object in source order. */
+static void companion_names(Parser *p, Parser scan, Text owner) {
+  if (!take(&scan, "object") || !take(&scan, "{")) {
+    return;
+  }
+  int level = 1;
+  while (level && *scan.token) {
+    if (take(&scan, "{")) {
+      level++;
+    } else if (take(&scan, "}")) {
+      level--;
+    } else if (level == 1 && (take(&scan, "fun") || take(&scan, "val") ||
+                              take(&scan, "var"))) {
+      if (letter(*scan.token) && !has(p->fields, scan.token)) {
+        Text field = next(&scan);
+        bind_name(p, &p->fields, field);
+        p->fields->access = fmt(p, "%s.%s", owner, field);
+        if ((take(&scan, "=") || take(&scan, ":")) && at(&scan, "Regex")) {
+          p->fields->declared_type = "Regex";
+        }
+      }
+    } else {
+      next(&scan);
+    }
+  }
+}
+
 static Text companion(Parser *p, Text owner) {
   need(p, "object");
   need(p, "{");
@@ -40,7 +68,9 @@ static Text companion(Parser *p, Text owner) {
     }
     take(p, "const");
     if (take(p, "fun")) {
-      members = fmt(p, "%s static %s", members, function(p, METHOD));
+      Text method = function(p, METHOD);
+      p->fields->access = fmt(p, "%s.%s", owner, p->fields->name);
+      members = fmt(p, "%s static %s", members, method);
     } else {
       int mutable = take(p, "var");
       if (!mutable) {
@@ -48,6 +78,7 @@ static Text companion(Parser *p, Text owner) {
       }
       p->volatile_member = 0;
       Text n = name(p);
+      Name *known = find_name(p->fields, n);
       int explicit_type = take(p, ":");
       Numeric declared = explicit_type ? numeric_type(p->token) : NON_NUMERIC, inferred;
       Text t = explicit_type ? fmt(p, ":%s", type(p)) : "";
@@ -55,6 +86,7 @@ static Text companion(Parser *p, Text owner) {
       Text value = typed_expr(p, 0, &inferred);
       bind_name(p, &p->fields, n);
       p->fields->numeric = explicit_type ? declared : inferred;
+      p->fields->declared_type = known ? known->declared_type : NULL;
       Parser look = *p;
       if (mutable && take(&look, "private") && take(&look, "set") && !at(&look, "(")) {
         *p = look;
@@ -380,6 +412,10 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       }
       if (take(&members, "}")) {
         level--;
+        continue;
+      }
+      if (level == 1 && take(&members, "companion")) {
+        companion_names(p, members, n);
         continue;
       }
       if (level == 1 && take(&members, "class") && letter(*members.token)) {

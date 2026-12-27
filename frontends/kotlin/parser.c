@@ -88,6 +88,7 @@ typedef struct {
   size_t private_position;
   unsigned file_id;
   Name *declarations, *references, *map_expressions, *list_expressions;
+  Name *set_expressions;
 } Parser;
 
 static Text fmt(Parser *p, Text format, ...) {
@@ -870,6 +871,31 @@ static int collection_expression(Name *list, Text value) {
     }
   }
   return 0;
+}
+
+static Text receiver_type(Parser *p, Text x) {
+  Name *slot = find_name(p->locals, x);
+  if (!slot && !strncmp(x, "this.", 5)) {
+    slot = find_name(p->fields, x + 5);
+  }
+  for (Name *field = p->fields; !slot && field; field = field->next) {
+    if (field->access && !strcmp(field->access, x)) {
+      slot = field;
+    }
+  }
+  return slot ? slot->declared_type : NULL;
+}
+
+static int set_receiver(Parser *p, Text x) {
+  Text type = receiver_type(p, x);
+  return collection_expression(p->set_expressions, x) ||
+         (type && !strcmp(type, "Set") && !lookup(p->source_types, type));
+}
+
+static Text set_result(Parser *p, Text values) {
+  return collection_result(
+      p, &p->set_expressions,
+      fmt(p, "(($s:any)=>{$s.$kotlinSet=true;return $s;})([...new Set(%s)])", values));
 }
 
 static int map_receiver(Parser *p, Text x) {
@@ -1905,8 +1931,7 @@ static Text primary(Parser *p, Numeric *kind) {
                  items);
     }
     if (set) {
-      return fmt(p, "(($s:any)=>{$s.$kotlinSet=true;return $s;})([...new Set([%s])])",
-                 items);
+      return set_result(p, fmt(p, "[%s]", items));
     }
     Text result = fmt(p, "[%s]", items);
     if (!strcmp(n, "listOf") || !strcmp(n, "mutableListOf") ||
@@ -1951,7 +1976,7 @@ static Text primary(Parser *p, Numeric *kind) {
       return call;
     }
   }
-  if (isupper((unsigned char)*n) && at(p, "(")) {
+  if (!binding && isupper((unsigned char)*n) && at(p, "(")) {
     Text call = data_call(p, n, NULL, NULL);
     if (call) {
       return call;
@@ -2013,6 +2038,27 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       return fmt(p, "%s%slaunch(%s%s%s)", x, dot, args, *args ? "," : "", work);
     }
     return fmt(p, "%s%s%s(%s)", x, dot, n, args);
+  }
+  if (!strcmp(n, "associateWith") && !has(p->extensions, n) &&
+      (at(p, "{") || at(p, "("))) {
+    Text build = at(p, "{") ? named_lambda(p, 0, n) : named_arguments(p, n);
+    p->map_used = 1;
+    return collection_result(
+        p, &p->map_expressions,
+        fmt(p,
+            "(($xs:any,$build:any)=>{const $map=new $KMap<any,any>([],false);"
+            "for(const $key of $xs)$map.put($key,$build($key));return $map;})(%s,%s)",
+            x, build));
+  }
+  if (!strcmp(n, "matches") && at(p, "(")) {
+    Text receiver_type_name = receiver_type(p, x);
+    if ((receiver_type_name && !strcmp(receiver_type_name, "Regex")) ||
+        !strncmp(x, "new RegExp(", 11)) {
+      return fmt(p,
+                 "(($re:any,$text:string)=>new "
+                 "RegExp('^(?:'+$re.source+')$(?![\\\\s\\\\S])').test($text))(%s,%s)",
+                 x, arguments(p));
+    }
   }
   if (!strcmp(n, "getOrPut") && at(p, "(") && !has(p->extensions, n)) {
     Text args = arguments(p);
@@ -2307,7 +2353,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return collection_result(p, &p->map_expressions, fmt(p, "%s.toMap()", x));
   }
   if (!strcmp(n, "toSet") && !*a) {
-    return fmt(p, "(($s:any)=>{$s.$kotlinSet=true;return $s;})([...new Set(%s)])", x);
+    return set_result(p, x);
   }
   if (!strcmp(n, "singleOrNull") && !*a) {
     return fmt(p, "(($items:any)=>$items.length===1?$items[0]:null)(%s)", x);
@@ -2581,6 +2627,17 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     next(p);
     Numeric right;
     Text y = typed_expr(p, prec + 1, &right), op = binary[i].lower;
+    if ((!strcmp(op, "+") || !strcmp(op, "-")) && set_receiver(p, x)) {
+      Text items = !strcmp(op, "+")
+                       ? fmt(p, "%s.concat(%s)", x, y)
+                       : fmt(p,
+                             "(($set:any[],$remove:any[])=>$set.filter(($v:any)=>"
+                             "!$remove.includes($v)))(%s,[].concat(%s))",
+                             x, y);
+      x = set_result(p, items);
+      kind = NON_NUMERIC;
+      continue;
+    }
     if (!strcmp(op, "-") && *y == '\'' && kind == NON_NUMERIC) {
       x = fmt(p, "(%s.charCodeAt(0)-%s.charCodeAt(0))", x, y);
       kind = INTEGER;
@@ -2949,6 +3006,12 @@ static Text stmt(Parser *p) {
     bind_name(p, &p->locals, n);
     p->locals->suspends = suspended;
     p->locals->numeric = annotated ? declared : inferred;
+    if (!annotated && set_receiver(p, v)) {
+      declared_type = "Set";
+    }
+    if (!annotated && !strncmp(v, "new RegExp(", 11)) {
+      declared_type = "Regex";
+    }
     if (!annotated && map_receiver(p, v)) {
       declared_type = "Map";
     }
