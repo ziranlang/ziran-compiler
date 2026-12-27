@@ -405,6 +405,15 @@ typedef enum {
   ns_f_max
 } ns_flag;
 
+typedef enum __ns_opcode {
+  ns_o_query = 0,
+  ns_o_iquery = 1,
+  ns_o_status = 2,
+  ns_o_notify = 4,
+  ns_o_update = 5,
+  ns_o_max = 6
+} ns_opcode;
+
 typedef enum {
   ns_t_invalid = 0,
   ns_t_a = 1,

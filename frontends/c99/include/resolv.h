@@ -161,4 +161,6 @@ static inline int dn_expand(const u_char *msg, const u_char *end, const u_char *
   }
   return n;
 }
+
+#include <__resolver_questions.h>
 #endif
