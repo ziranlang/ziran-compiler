@@ -6,6 +6,7 @@ static Text const notification_setters[] = {"addAction",
                                             "setContentText",
                                             "setCategory",
                                             "setOngoing",
+                                            "setAutoCancel",
                                             "setVisibility",
                                             "setOnlyAlertOnce",
                                             "setTimeoutAfter",
@@ -78,6 +79,7 @@ static const char android_notification_support[] =
     "  setContentTitle(value:string){this.data.title=value;return this;}\n"
     "  setContentText(value:string){this.data.text=value;return this;}\n"
     "  setCategory(value:string){this.data.category=value;return this;}\n"
+    "  setAutoCancel(value:boolean){this.data.autoCancel=value;return this;}\n"
     "  setOngoing(value:boolean){this.data.ongoing=value;return this;}\n"
     "  setVisibility(value:number){this.data.visibility=value;return this;}\n"
     "  setOnlyAlertOnce(value:boolean){this.data.onlyAlertOnce=value;return this;}\n"
@@ -92,9 +94,17 @@ static const char android_notification_support[] =
     "createNotificationChannel(c:$KNotificationChannel){$kAlarmRequest({op:'channel',"
     "channel:c.channel,name:c.name,importance:c.importance,silent:c.silent});}\n"
     "  "
-    "notify(tag:string,id:number,notice:$KNotification){$kAlarmRequest({op:'notify',"
-    "tag,id,notice:notice.data});}\n"
-    "  "
-    "cancel(tag:string,id:number){$kAlarmRequest({op:'cancelNotification',tag,id});}\n"
+    "notify(tag:string|number,id:number|$KNotification,notice?:$KNotification){"
+    "if(typeof tag==='number'&&id instanceof $KNotification&&notice===undefined)"
+    "return $kAlarmRequest({op:'notify',id:tag,notice:id.data});"
+    "if(typeof tag!=='string'||typeof id!=='number'||!notice)"
+    "throw new Error('Invalid NotificationManager.notify arguments');"
+    "$kAlarmRequest({op:'notify',tag,id,notice:notice.data});}\n"
+    "cancel(tag:string|number,id?:number){"
+    "if(typeof tag==='number'&&id===undefined)"
+    "return $kAlarmRequest({op:'cancelNotification',id:tag});"
+    "if(typeof tag!=='string'||typeof id!=='number')"
+    "throw new Error('Invalid NotificationManager.cancel arguments');"
+    "$kAlarmRequest({op:'cancelNotification',tag,id});}\n"
     "}\n"
     "const $kNotifications=new $KNotificationManager();\n";
