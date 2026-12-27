@@ -56,7 +56,7 @@ typedef struct {
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
   Name *import_aliases;
-  Name *android_actions;
+  Name *android_actions, *android_emitted, *android_listeners;
   int math_calls;
   int big_numbers;
   int logging;
@@ -458,6 +458,27 @@ static const char *binding_table(Java *j, const char *path, const char *name, si
   return target;
 }
 
+/* A callback may refer to itself or to another callback in its contract.
+ * Declare each reachable type once. Only explicit imports expose a simple
+ * name, so transitive dependencies never shadow an application type. */
+static void android_listener(Java *j, size_t i, const char *simple) {
+  const char *symbol = android_callbacks[i].symbol;
+  if (*symbol) {
+    if (lookup(j->android_emitted, symbol)) {
+      return;
+    }
+    declare(j, &j->android_emitted, symbol, NULL, 0);
+    for (unsigned n = android_callbacks[i].begin; n < android_callbacks[i].end; ++n) {
+      android_listener(j, android_callback_edges[n], NULL);
+    }
+  }
+  if (strstr(android_callbacks[i].members, "$JavaCharSequence")) {
+    j->char_sequences = 1;
+  }
+  write_word(j, format(j, "interface %s { %s }", *symbol ? symbol : simple,
+                       android_callbacks[i].members));
+}
+
 static void binding(Java *j, const char *name, const char *simple, size_t at) {
   const char *directory = format(j, "%s/modules", j->frontend->compiler_root);
   const char *target = source_import(j, name, at);
@@ -497,8 +518,11 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
         for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
              ++i) {
           if (!strcmp(name, android_callbacks[i].name)) {
-            if (strstr(android_callbacks[i].members, "$JavaCharSequence")) {
-              j->char_sequences = 1;
+            android_listener(j, i, simple);
+            const char *symbol = android_callbacks[i].symbol;
+            if (*symbol) {
+              declare(j, &j->android_listeners, simple, symbol, 0);
+              write_word(j, format(j, "type %s = %s;", simple, symbol));
             }
             /* Raw Java actions in Android callbacks accept user classes as
              * well as lambda objects. Record only explicit SDK imports. */
@@ -506,8 +530,6 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
                 !strcmp(name, "java.util.function.Consumer")) {
               declare(j, &j->android_actions, name, simple, 0);
             }
-            write_word(j, format(j, "interface %s { %s }", simple,
-                                 android_callbacks[i].members));
             return;
           }
         }
@@ -516,9 +538,10 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
         for (size_t i = 0;
              i < sizeof android_callback_refs / sizeof *android_callback_refs; ++i) {
           if (!strcmp(name, android_callback_refs[i].name)) {
-            /* Raw SDK collections must not resolve to the built-in Map or
-             * Set used by generated helpers. */
-            if (!strcmp(simple, "Map") || !strcmp(simple, "Set")) {
+            /* These SDK imports share names with built-ins used by generated
+             * helper code. Keep the Java types separate. */
+            if (!strcmp(simple, "Map") || !strcmp(simple, "Set") ||
+                !strcmp(simple, "Array") || !strcmp(simple, "Date")) {
               const char *alias = format(j, "$javaImported%s", simple);
               declare(j, &j->import_aliases, simple, alias, 0);
               simple = alias;
@@ -1075,7 +1098,8 @@ static void annotation(Java *j, const char *name) {
   write_word(j, ":");
   size_t n = strcspn(name, "[");
   const char *base = source_text(j->l.source->arena, name, n);
-  write_word(j, mapped_type(j, base));
+  Name *element = name[n] ? lookup(j->android_listeners, base) : NULL;
+  write_word(j, element ? format(j, "(%s|null)", element->type) : mapped_type(j, base));
   if (name[n]) {
     write_word(j, name + n);
   }
@@ -3901,6 +3925,17 @@ static void class_names(Java *j) {
   }
 }
 
+static void callback_annotation(Java *j, const char *name) {
+  size_t n = strcspn(name, "[");
+  const char *base = source_text(j->l.source->arena, name, n);
+  Name *listener = lookup(j->android_listeners, base);
+  if (listener) {
+    write_word(j, format(j, ": (%s|null)%s", listener->type, name + n));
+  } else {
+    annotation(j, name);
+  }
+}
+
 static void member(Java *j, int interface) {
   if (take(j, ";")) {
     return;
@@ -4003,7 +4038,7 @@ static void member(Java *j, int interface) {
       if (action) {
         write_word(j, format(j, ": %s|null", action->type));
       } else {
-        annotation(j, parameter);
+        callback_annotation(j, parameter);
       }
       if (!take(j, ",")) {
         break;
@@ -4014,7 +4049,7 @@ static void member(Java *j, int interface) {
   expect(j, ")");
   write_word(j, ")");
   if (!constructor) {
-    annotation(j, kind);
+    callback_annotation(j, kind);
   }
   if (take(j, "throws")) {
     do {
@@ -4214,6 +4249,9 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
         error(j, "implementor not permitted");
       }
       Name *action = lookup(j->android_actions, implemented);
+      if (!action) {
+        action = lookup(j->android_listeners, implemented);
+      }
       if (action) {
         write_word(j, action->type);
       } else if (parent && parent->type && bean_interface(parent->type)) {
