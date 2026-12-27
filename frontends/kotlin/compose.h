@@ -40,7 +40,23 @@ static Text compose_call(Parser *p, Text n, size_t site, Name *callee) {
       p->file_id, site, n, use, args);
 }
 
+#include "lazy_column.h"
+
 static Text compose_builtin(Parser *p, Text n, size_t site) {
+  Text imported = lookup(p->type_imports, n);
+  if (imported ? !strcmp(imported, "androidx.compose.material3.Scaffold")
+               : (p->material_star && !strcmp(n, "Scaffold") && !has(p->results, n))) {
+    return scaffold_call(p, site);
+  }
+  if (lazy_symbol(p, n, "LazyColumn")) {
+    return lazy_column(p, site);
+  }
+  if (p->lazy_builder && !strcmp(n, "item")) {
+    return lazy_interval(p, 0);
+  }
+  if (p->lazy_builder && (!strcmp(n, "items") || lazy_symbol(p, n, "items"))) {
+    return lazy_interval(p, 1);
+  }
   if (runtime_symbol(p, n, "remember")) {
     if (!p->rendering) {
       source_error(p->src, site, "remember outside composition");
@@ -69,7 +85,8 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
  * rendering group. Restore the caller on every return and exceptional exit.
  * Deferred events run outside this stack and never subscribe a stale scope. */
 static const char compose_support[] =
-    "import {composeGroup as $group,remember as $remember,mutableState as $state,"
+    "import {emitLazyColumn as $column,emitScaffold as $scaffold,composeGroup as "
+    "$group,remember as $remember,mutableState as $state,"
     "readState as $read,writeState as $write} from 'ziran/ui/composition';\n"
     "let $current:any=null;"
     "class $KState {s:any;constructor(v:any){this.s=$state(v);}"

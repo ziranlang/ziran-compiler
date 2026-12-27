@@ -53,6 +53,7 @@ typedef struct {
   Text uri_import, random_import;
   int random_used, local_delegates;
   Name *properties, *composables;
+  int lazy_star, lazy_builder, material_star;
   int compose_star, compose_used, rendering, compose_annotation, hidden_function;
   size_t unit_if;
   Name *results;
@@ -1696,6 +1697,12 @@ static Text kotlin_body(Parser *p) {
       Text alias = take(p, "as") ? name(p) : NULL;
       if (!strcmp(path, "androidx.compose.runtime.*")) {
         p->compose_star = 1;
+      }
+      if (!strcmp(path, "androidx.compose.foundation.lazy.*")) {
+        p->lazy_star = 1;
+      }
+      if (!strcmp(path, "androidx.compose.material3.*")) {
+        p->material_star = 1;
       }
       associate(p, &p->type_imports, alias ? alias : symbol, path);
       if (random) {
