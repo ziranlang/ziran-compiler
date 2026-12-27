@@ -606,7 +606,7 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     if (!p->rendering && !p->collecting) {
       source_error(p->src, site, "effect outside composition: %s", n);
     }
-    p->effect_used = p->coroutine_used = p->compose_used = 1;
+    p->effect_used = p->jobs_used = p->coroutine_used = p->compose_used = 1;
     if (producer && take(p, "<")) {
       type(p);
       need(p, ">");
@@ -750,6 +750,26 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
         p, &p->map_expressions,
         fmt(p, "new $KMap<%s>([%s],false,$mapObserver())", types, arguments(p)));
   }
+  if (runtime_symbol(p, n, "derivedStateOf")) {
+    p->compose_used = 1;
+    if (take(p, "<")) {
+      type(p);
+      need(p, ">");
+    }
+    int wrapped = take(p, "(") && !take(p, ")");
+    if (wrapped && take(p, "calculation")) {
+      need(p, "=");
+    }
+    if (!at(p, "{")) {
+      source_error(p->src, site, "expected derived state calculation");
+    }
+    Text calculate = named_lambda(p, 0, n);
+    if (wrapped) {
+      take(p, ",");
+      need(p, ")");
+    }
+    return fmt(p, "new $KDerived(%s)", calculate);
+  }
   if (runtime_symbol(p, n, "mutableStateOf") ||
       runtime_symbol(p, n, "mutableIntStateOf") ||
       runtime_symbol(p, n, "mutableLongStateOf")) {
@@ -772,29 +792,33 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
  * Deferred events run outside this stack and never subscribe a stale scope. */
 static const char effect_support[] =
     "function $launchEffect(work:any){\n"
-    "const iterator=work();let complete=false,version=0;\n"
+    "const job=new $KJob(null,false,true);const scope=new $KScope($kImmediate(job));\n"
+    "const iterator=work(scope);let complete=false,version=0;\n"
     "const cancellation={$exception:'CancellationException',message:'Effect left "
     "composition'};\n"
     "function step(value:any,failed:boolean){\n"
     "while(!complete){\n"
     "let result:any;\n"
     "try{result=failed?iterator.throw(value):iterator.next(value);}\n"
-    "catch(error:any){complete=true;if(error===cancellation)return;throw error;}\n"
-    "if(result.done){complete=true;return;}\n"
+    "catch(error:any){complete=true;job.running=false;job.fail(error);job.finish();"
+    "if(error===cancellation)return;throw error;}\n"
+    "if(result.done){complete=true;job.running=false;job.complete();job.finish();"
+    "return;}\n"
     "const ticket=++version;let inside=true,resumed=false;\n"
     "function resume(next:any,bad:boolean){\n"
     "if(complete||version!==ticket)return;\n"
     "if(resumed)throw {$exception:'IllegalStateException',message:'Already resumed'};\n"
     "resumed=true;if(inside){value=next;failed=bad;}else step(next,bad);\n"
     "}\n"
-    "try{result.value({context:$emptyContext,resume:(v:any)=>resume(v,false),"
+    "try{result.value({context:scope,resume:(v:any)=>resume(v,false),"
     "resumeWithException:(e:any)=>resume(e,true)});}\n"
     "catch(e:any){inside=false;value=e;failed=true;continue;}\n"
     "inside=false;if(!resumed)return;\n"
     "}\n"
     "}\n"
     "step(undefined,false);\n"
-    "return ()=>{if(!complete){version++;step(cancellation,true);}};\n"
+    "return ()=>{const before=version;job.fail(cancellation);"
+    "if(!complete&&before===version){version++;step(cancellation,true);}};\n"
     "}\n"
     "function $produce(scope:any,site:string,initial:any,keys:any[],build:any){\n"
     "const state=$remember(scope,site+':value',[],()=>new $KState(initial));\n"
@@ -1028,16 +1052,35 @@ static const char compose_support[] =
     "$saveCell,mutableState as $state,"
     "readState as $read,writeState as $write} from 'ziran/ui/composition';\n"
     "let $current:any=null;"
+    /* Capture leaf cells, including those reached through cached derived values.
+     * Validate without subscribing so switching branches drops obsolete readers. */
+    "let $tracking:any=null;"
+    "function $observe(cell:any):any{const value=$read($current,cell);"
+    "if($tracking!==null)$tracking.set(cell,value);return value;}\n"
+    "class $KDerived {calculate:any;deps:any=null;cached:any;busy=false;"
+    "constructor(calculate:any){this.calculate=calculate;}"
+    "getValue(owner:any,prop:any):any{return this.value;}"
+    "get value():any{if(this.busy)throw "
+    "{$exception:'IllegalStateException',message:'Recursive derived state'};"
+    "let valid=this.deps!==null;"
+    "if(valid)for(const [cell,old] of this.deps){const "
+    "now=$read(null,cell);if(now!==old&&(old===old||now===now)){valid=false;break;}}"
+    "if(valid){for(const cell of this.deps.keys())$observe(cell);return this.cached;}"
+    "const parent=$tracking;this.busy=true;$tracking=new Map();"
+    "try{const result=this.calculate();this.deps=$tracking;this.cached=result;"
+    "if(parent!==null)for(const [cell,value] of "
+    "this.deps)parent.set(cell,value);return result;}"
+    "finally{$tracking=parent;this.busy=false;}}}\n"
     "class $KState "
     "{s:any;constructor(v:any,cell?:any){this.s=cell===undefined?$state(v):cell;}"
-    "get value():any{return $read($current,this.s);}"
+    "get value():any{return $observe(this.s);}"
     "set value(v:any){$write(this.s,v);}"
     "getValue(owner:any,prop:any):any{return this.value;}"
     "setValue(owner:any,prop:any,v:any){this.value=v;}}\n"
     /* Writes use a separate counter so mutating a map does not subscribe the writer. */
     "function $mapObserver(){let version=0;const cell=$state(version);"
     "return (changed:boolean)=>{if(changed)$write(cell,++version);else "
-    "$read($current,cell);};}\n"
+    "$observe(cell);};}\n"
     "function $saveState(scope:any,site:string,keys:any[],init:any){"
     "const cell=$saveCell(scope,site,keys,()=>init().s);"
     "return $remember(scope,site+':delegate',[cell],()=>new $KState(null,cell));}\n";

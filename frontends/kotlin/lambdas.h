@@ -51,7 +51,9 @@ static Text named_lambda(Parser *p, int render, Text label) {
   Text params = "", binds = "";
   int receiver = p->layout_receiver;
   if (suspend && label &&
-      (coroutine_symbol(p, label, lookup(p->type_imports, label), "async") ||
+      (runtime_symbol(p, label, "LaunchedEffect") ||
+       runtime_symbol(p, label, "produceState") ||
+       coroutine_symbol(p, label, lookup(p->type_imports, label), "async") ||
        coroutine_symbol(p, label, lookup(p->type_imports, label), "coroutineScope") ||
        coroutine_symbol(p, label, lookup(p->type_imports, label), "launch") ||
        coroutine_symbol(p, label, lookup(p->type_imports, label), "withContext") ||
