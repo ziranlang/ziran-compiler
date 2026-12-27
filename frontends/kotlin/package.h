@@ -161,7 +161,10 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.room_open |= p.room_open;
     shared.datastore_used |= p.datastore_used;
     shared.uuid_used |= p.uuid_used;
+    shared.barcode_used |= p.barcode_used;
+    shared.digest_used |= p.digest_used;
     shared.utf8_used |= p.utf8_used;
+    shared.ble_used |= p.ble_used;
     shared.gatt_used |= p.gatt_used;
     shared.bytes_used |= p.bytes_used;
     shared.pcm_used |= p.pcm_used;
@@ -191,6 +194,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.result |= p.result;
     shared.use_used |= p.use_used;
     shared.serializable_used |= p.serializable_used;
+    shared.json_used |= p.json_used;
     shared.sequence_used |= p.sequence_used;
     shared.effect_used |= p.effect_used;
     shared.builder_used |= p.builder_used;

@@ -6,6 +6,17 @@ static Text android_context_type(Parser *p, Text n) {
   }
   Text imported = lookup(p->type_imports, n);
   Text path = imported ? imported : n;
+  Text barcode = barcode_type(p, n, imported);
+  if (barcode) {
+    return barcode;
+  }
+  Text json = !strncmp(path, "org.json.", 9)                ? path + 9
+              : !imported && has(p->wildcards, "org.json.") ? n
+                                                            : NULL;
+  if (json && (!strcmp(json, "JSONObject") || !strcmp(json, "JSONArray"))) {
+    p->json_used = p->sequence_used = p->narrow = 1;
+    return !strcmp(json, "JSONObject") ? "$KJSONObject" : "$KJSONArray";
+  }
   Text app = !strncmp(path, "android.app.", 12)               ? path + 12
              : !imported && has(p->wildcards, "android.app.") ? n
                                                               : NULL;
@@ -78,6 +89,17 @@ static Text android_context_type(Parser *p, Text n) {
     p->sensors_used = p->alarm_used = p->android_context = p->map_used =
         p->broadcast_used = p->intent_used = 1;
     return fmt(p, "$K%s", hardware);
+  }
+  Text le = !strncmp(path, "android.bluetooth.le.", 21)               ? path + 21
+            : !imported && has(p->wildcards, "android.bluetooth.le.") ? n
+                                                                      : NULL;
+  if ((le && (!strcmp(le, "BluetoothLeScanner") || !strcmp(le, "ScanRecord") ||
+              !strcmp(le, "ScanResult") || !strcmp(le, "ScanFilter") ||
+              !strcmp(le, "ScanSettings") || !strcmp(le, "ScanCallback"))) ||
+      (os && !strcmp(os, "ParcelUuid"))) {
+    p->ble_used = p->gatt_used = p->android_context = p->map_used = 1;
+    p->uuid_used |= 1;
+    return fmt(p, "$K%s", os && !strcmp(os, "ParcelUuid") ? os : le);
   }
   Text bluetooth = android_bluetooth_type(p, n, path, imported != NULL);
   if (bluetooth) {

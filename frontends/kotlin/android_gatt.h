@@ -104,7 +104,8 @@ static const char android_gatt_support[] =
     "$kGatt({op:'elapsedRealtime'}).result;}}\n"
     "class $KBluetoothManager{get adapter(){return "
     "$kGatt({op:'ready'}).available?$kAdapter:null;}}\n"
-    "class $KBluetoothAdapter{\n"
+    "class $KBluetoothAdapter{\n";
+static const char android_gatt_methods[] =
     "get isEnabled(){return $kGatt({op:'ready'}).enabled;}\n"
     "static checkBluetoothAddress(address:string){return "
     "$kGatt({op:'checkBluetoothAddress',address}).result;}\n"

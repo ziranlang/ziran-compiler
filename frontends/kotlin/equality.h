@@ -2,6 +2,17 @@
  * unordered even though its iteration order is observable. Plain arrays
  * retain reference equality. Never dispatch === through this helper. */
 static const char equality_support[] =
+    "function $kCompare(previous:any,selectors:any[],direction:number):any{"
+    "return (a:any,b:any)=>{if(previous){const result=previous(a,b);if(result)return "
+    "result;}"
+    "for(const select of selectors){const "
+    "left=select(a),right=select(b);if(left===right)continue;"
+    "if(left===null)return -direction;if(right===null)return direction;"
+    "if(left<right)return -direction;if(left>right)return direction;}return 0;};}\n"
+    "class $KReversed{xs:any;constructor(xs:any){this.xs=xs;}"
+    "get length():number{return this.xs.length;}"
+    "*[Symbol.iterator]():Generator<any,any,any>{for(let "
+    "i=this.xs.length-1;i>=0;i--)yield this.xs[i];}}\n"
     "function $kList(xs:any):any{xs.$kotlinList=true;return xs;}\n"
     "function $kEquals(a:any,b:any):boolean{"
     "if(a===b)return true;"

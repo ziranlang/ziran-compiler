@@ -41,8 +41,8 @@ static void companion_names(Parser *p, Parser scan, Text owner) {
       level++;
     } else if (take(&scan, "}")) {
       level--;
-    } else if (level == 1 && (take(&scan, "fun") || take(&scan, "val") ||
-                              take(&scan, "var"))) {
+    } else if (level == 1 &&
+               (take(&scan, "fun") || take(&scan, "val") || take(&scan, "var"))) {
       if (letter(*scan.token) && !has(p->fields, scan.token)) {
         Text field = next(&scan);
         bind_name(p, &p->fields, field);
@@ -346,8 +346,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           named_values = fmt(p, "%s%s$fields.%s", named_values, comma, field);
           copy_names = fmt(p, "%s%s,", copy_names, field);
           copy_params = fmt(p, "%s%s$%s?:%s", copy_params, comma, field, t);
-          copy_values = fmt(p, "%s%s$%s===undefined?this.%s:$%s", copy_values,
-                            comma, field, field, field);
+          copy_values = fmt(p, "%s%s$%s===undefined?this.%s:$%s", copy_values, comma,
+                            field, field, field);
           methods =
               fmt(p, "%scomponent%d(){return this.%s;}", methods, ++component, field);
         }
@@ -365,8 +365,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
             methods, n, comparison);
     associate(p, &p->data_fields, n, copy_names);
     bind_name(p, &p->fields, "copy");
-    methods = fmt(p, "%scopy(%s){return new %s(%s);}", methods, copy_params, n,
-                  copy_values);
+    methods =
+        fmt(p, "%scopy(%s){return new %s(%s);}", methods, copy_params, n, copy_values);
     methods = fmt(p, "%s$copyNamed($fields:any){return this.copy(%s);}", methods,
                   named_values);
   }
@@ -451,6 +451,12 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         }
       }
       p->fields = saved;
+      if (!strcmp(parent, "$KZLuminanceSource")) {
+        bind_name(p, &p->fields, "width");
+        p->fields->numeric = INTEGER;
+        bind_name(p, &p->fields, "height");
+        p->fields->numeric = INTEGER;
+      }
       if (!strcmp(parent, "$KService")) {
         if (outer_class_label || singleton || *generic || *params) {
           source_error(p->src, p->start,

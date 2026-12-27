@@ -51,7 +51,9 @@ static Text named_lambda(Parser *p, int render, Text label) {
   Text params = "", binds = "";
   int receiver = p->layout_receiver;
   if (suspend && label &&
-      (coroutine_symbol(p, label, lookup(p->type_imports, label), "launch") ||
+      (coroutine_symbol(p, label, lookup(p->type_imports, label), "async") ||
+       coroutine_symbol(p, label, lookup(p->type_imports, label), "coroutineScope") ||
+       coroutine_symbol(p, label, lookup(p->type_imports, label), "launch") ||
        coroutine_symbol(p, label, lookup(p->type_imports, label), "withContext") ||
        coroutine_symbol(p, label, lookup(p->type_imports, label),
                         "withTimeoutOrNull"))) {
@@ -132,6 +134,16 @@ static Text named_lambda(Parser *p, int render, Text label) {
     } while (take(p, ","));
     need(p, "->");
   }
+  if (label &&
+      (!strcmp(label, "ByteArray") || !strcmp(label, "ShortArray") ||
+       !strcmp(label, "DoubleArray")) &&
+      p->locals != saved) {
+    p->locals->numeric = INTEGER;
+  }
+  if (p->selector_kind && p->locals != saved) {
+    p->locals->numeric = p->selector_kind;
+    p->selector_kind = NON_NUMERIC;
+  }
   int rendering = p->rendering;
   /* Inline scope functions share the caller's composition. They take
    * ordinary arguments and capture $scope lexically. */
@@ -192,10 +204,17 @@ static Text collection_lambda(Parser *p, Text x, Text method) {
     return fmt(p, "(($xs:any,$fn:any)=>$xs.map(($v:any,$i:number)=>$fn($i,$v)))(%s,%s)",
                x, fn);
   }
-  /* Kotlin sortedBy returns a new list, preserves ties and sorts null first. */
+  /* Kotlin sortedBy returns a new collection, preserves ties and sorts null first. */
+  Text sort = "($items:any)=>$items.sort(($a:any,$b:any)=>{"
+              "const a=$fn($a);const b=$fn($b);"
+              "return a===b?0:a===null?-1:b===null?1:a<b?-1:a>b?1:0;})";
   return fmt(p,
-             "(($xs:any,$fn:any)=>$xs.slice().sort(($a:any,$b:any)=>{"
-             "const a=$fn($a);const b=$fn($b);"
-             "return a===b?0:a===null?-1:b===null?1:a<b?-1:a>b?1:0;}))(%s,%s)",
+             "(($xs:any,$fn:any)=>{const $sort=%s;"
+             "%sreturn $sort($xs.slice());})(%s,%s)",
+             sort,
+             p->sequence_used
+                 ? "if($xs instanceof $Sequence)return new "
+                   "$Sequence<any>(function*(){yield* $sort($xs.toList());});"
+                 : "",
              x, fn);
 }
