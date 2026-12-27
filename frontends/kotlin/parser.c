@@ -859,8 +859,23 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "lowercase")) {
     n = "toLowerCase";
   }
-  if (!strcmp(n, "contains")) {
-    n = "includes";
+  if (!strcmp(n, "contains") && take(p, "(")) {
+    Text needle = expr(p, 0);
+    if (!take(p, ",") || at(p, ")")) {
+      need(p, ")");
+      return fmt(p, "%s.includes(%s)", x, needle);
+    }
+    Parser look = *p;
+    if (take(&look, "ignoreCase") && take(&look, "=")) {
+      *p = look;
+    }
+    Text ignore = expr(p, 0);
+    take(p, ",");
+    need(p, ")");
+    return fmt(p,
+               "(($s:string,$q:string,$ignore:boolean)=>$ignore?"
+               "$s.toLowerCase().includes($q.toLowerCase()):$s.includes($q))(%s,%s,%s)",
+               x, needle, ignore);
   }
   if (!strcmp(n, "add")) {
     n = "push";
@@ -1385,20 +1400,7 @@ Node *kotlin_parse(Source *source) {
       decl = interface_decl(p);
     } else if (take(p, "enum")) {
       need(p, "class");
-      Text n = name(p);
-      need(p, "{");
-      Text values = "";
-      int ordinal = 0;
-      while (!take(p, "}")) {
-        Text item = name(p);
-        values =
-            fmt(p, "%s%s:{name:\"%s\",ordinal:%d},", values, item, item, ordinal++);
-        if (!take(p, ",")) {
-          need(p, "}");
-          break;
-        }
-      }
-      decl = fmt(p, "const %s={%s};", n, values);
+      decl = klass(p, 0, 1);
     } else if (take(p, "object")) {
       Text n = name(p);
       Text fields = object_fields(p);
@@ -1410,7 +1412,7 @@ Node *kotlin_parse(Source *source) {
     } else {
       int data = take(p, "data");
       need(p, "class");
-      decl = klass(p, data);
+      decl = klass(p, data, 0);
     }
     body = fmt(p, "%s%s\n", body, decl);
   }

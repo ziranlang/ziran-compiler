@@ -78,12 +78,39 @@ static Text property(Parser *p, Text *init) {
   return fmt(p, "%s:%s;", n, t);
 }
 
-static Text klass(Parser *p, int data) {
+static Text enum_entries(Parser *p, Text owner) {
+  Text entries = "";
+  int ordinal = 0;
+  while (!at(p, "}") && !at(p, ";")) {
+    Text item = name(p);
+    Text args = at(p, "(") ? arguments(p) : "";
+    entries = fmt(p, "%s static readonly %s=new %s(\"%s\",%d%s%s);", entries, item,
+                  owner, item, ordinal++, *args ? "," : "", args);
+    if (!take(p, ",")) {
+      break;
+    }
+  }
+  if (!at(p, "}")) {
+    need(p, ";");
+  }
+  return entries;
+}
+
+static Text klass(Parser *p, int data, int is_enum) {
   Text n = name(p), generic = parameters(p), fields = "", params = "", init = "",
        methods = "", base = "", super = "", interfaces = "";
   int component = 0;
+  if (is_enum) {
+    fields = "readonly name:string;readonly ordinal:number;";
+    params = "$name:string,$ordinal:number";
+    init = "this.name=$name;this.ordinal=$ordinal;";
+    bind_name(p, &p->fields, "name");
+    bind_name(p, &p->fields, "ordinal");
+    p->fields->numeric = INTEGER;
+  }
   if (take(p, "(")) {
     while (!take(p, ")")) {
+      take(p, "private");
       int property = take(p, "val") || take(p, "var");
       Text field = name(p);
       need(p, ":");
@@ -137,6 +164,9 @@ static Text klass(Parser *p, int data) {
     } while (take(p, ","));
   }
   if (take(p, "{")) {
+    if (is_enum) {
+      methods = enum_entries(p, n);
+    }
     while (!take(p, "}")) {
       annotations(p);
       if (take(p, "override") || take(p, "open") || take(p, "private") ||
