@@ -2412,13 +2412,19 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       p->broadcast_used = p->intent_used = 1;
     }
   }
-  if (!strcmp(n, "getStringExtra") && at(p, "(") && !has(p->extensions, n)) {
+  if ((!strcmp(n, "getStringExtra") || !strcmp(n, "getLongExtra") ||
+       !strcmp(n, "getIntExtra")) &&
+      at(p, "(") && !has(p->extensions, n)) {
     Text owner = receiver_type(p, x);
     Text platform = owner ? android_context_type(p, owner) : NULL;
     if ((platform && !strcmp(platform, "$KIntent")) ||
         collection_expression(p->intent_expressions, x)) {
-      return collection_result(p, &p->string_expressions,
-                               fmt(p, "%s%sgetStringExtra(%s)", x, dot, arguments(p)));
+      Text call = fmt(p, "%s%s%s(%s)", x, dot, n, arguments(p));
+      if (!strcmp(n, "getStringExtra")) {
+        return collection_result(p, &p->string_expressions, call);
+      }
+      *kind = !strcmp(n, "getLongExtra") ? WIDE_INTEGER : INTEGER;
+      return call;
     }
   }
   /* Android overloads putExtra by the declared primitive type. Preserve
