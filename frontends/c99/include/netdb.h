@@ -91,4 +91,16 @@ struct addrinfo {
 
 #include <__services.h>
 #include <__numeric_address.h>
+
+#include <stdio.h>
+
+static inline void herror(const char *message) {
+  int code = h_errno;
+  if (message && *message) {
+    fputs(message, stderr);
+    fputs(": ", stderr);
+  }
+  fputs(hstrerror(code), stderr);
+  fputc('\n', stderr);
+}
 #endif
