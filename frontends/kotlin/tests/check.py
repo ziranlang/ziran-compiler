@@ -8,6 +8,8 @@ fixtures = Path(__file__).resolve().parent
 sdk = fixtures.parents[4]
 with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
     for name, expected in [
+        ("Grid.kt", "3 low=2, high=1\n0 2\n1364897781 5\n1460615663 1\n-2147483648 0\n"
+                    "0\n1\n8\nZ\nA\ninvalid digit\ninvalid digit\ninvalid radix\n2\n-2\n0\nzero\n"),
         ("Patterns.kt", 'HH:mm\nMMM d, HH:mm:ss xxx\na1b\nouter inner11\nnested 42\ndone\n'),
         ("Labels.kt", '3–19\nStrong (6–25)\nlocal… 3° · 19%\n3🌙19\n'),
         ("Dispatch.kt", "11\ninline\nposted\nchild\n12\ntrue\n"),

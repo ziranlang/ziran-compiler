@@ -23,6 +23,8 @@ static const char map_support[] =
     "*[Symbol.iterator]():Generator<any,any,any>{for(const key of this.keys){const "
     "value=this.getValue(key);yield "
     "{key,value,component1:()=>key,component2:()=>value};}}\n"
+    "map(op:any):any{const out:any[]=[];for(const entry of this)"
+    "out.push(op(entry));return $kList(out);}\n"
     "mapNotNull(op:any):any{const out:any[]=[];for(const entry of this){const "
     "item=op(entry);if(item!==null)out.push(item);}return $kList(out);}\n"
     "mapValues(op:any):any{const out=new $KMap<K,any>([],false);for(const entry of "

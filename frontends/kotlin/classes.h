@@ -594,8 +594,14 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
     }
     while (!take(p, "}")) {
       annotations(p);
-      if (take(p, "override") || take(p, "open") || take(p, "private") ||
-          take(p, "public") || take(p, "internal") || take(p, ";")) {
+      int private_member = 0;
+      while (at(p, "override") || at(p, "open") || at(p, "private") ||
+             at(p, "public") || at(p, "internal")) {
+        private_member |= at(p, "private");
+        next(p);
+        annotations(p);
+      }
+      if (take(p, ";")) {
         continue;
       }
       if (singleton && take(p, "const") && !at(p, "val")) {
@@ -640,6 +646,12 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         methods = fmt(p, "%s%s", methods, companion(p, n));
       } else if (at(p, "val") || at(p, "var")) {
         fields = fmt(p, "%s%s", fields, property(p, &init));
+        if (!private_member) {
+          /* Extension receivers see properties declared in the class body too. */
+          bind_name(p, &p->properties, fmt(p, "%s.%s", n, p->fields->name));
+          p->properties->numeric = p->fields->numeric;
+          p->properties->declared_type = p->fields->declared_type;
+        }
       } else {
         if (take(p, "operator")) {
           Parser look = *p;

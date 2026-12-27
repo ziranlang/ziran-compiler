@@ -3882,6 +3882,20 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
             "(($values:any,$compare:any)=>$kList([...$values].sort($compare)))(%s,%s)",
             x, comparator));
   }
+  if (!strcmp(n, "partition") && (at(p, "{") || at(p, "(")) && !has(p->extensions, n) &&
+      !strcmp(dot, ".") &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    Text op = at(p, "{") ? named_lambda(p, 0, n) : named_arguments(p, n);
+    p->pair = p->equality_used = 1;
+    return fmt(p,
+               "(($xs:any,$op:any)=>{const $yes:any[]=[], $no:any[]=[];"
+               "const $text=typeof $xs==='string';"
+               "for(const $v of ($text?$xs.split(''):$xs))($op($v)?$yes:$no).push($v);"
+               "if($text)return new $Pair($yes.join(''),$no.join(''));"
+               "return new $Pair($kList($yes),$kList($no));})(%s,%s)",
+               x, op);
+  }
   if ((!strcmp(n, "mapValues") || !strcmp(n, "filterValues")) && at(p, "{") &&
       !has(p->extensions, n) &&
       !(local && local->declared_type &&
@@ -4128,6 +4142,46 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     }
   }
   Text a = named_arguments(p, lookup(p->method_params, method_key) ? method_key : n);
+  if (!strcmp(n, "floorMod") && !strcmp(x, "Math") && !local && !has(p->fields, x) &&
+      !lookup(p->source_types, x) &&
+      (!lookup(p->type_imports, x) ||
+       !strcmp(lookup(p->type_imports, x), "java.lang.Math"))) {
+    *kind = INTEGER;
+    return fmt(p,
+               "(($x:number,$y:number)=>{if($y===0)throw "
+               "{$exception:'ArithmeticException',message:'/ by zero'};"
+               "const $r=$x%%$y;return $r===0?0:($r<0)===($y<0)?$r:$r+$y;})(%s)",
+               a);
+  }
+  if (!strcmp(n, "hashCode") && !*a && !strcmp(dot, ".") && !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    *kind = INTEGER;
+    return fmt(p,
+               "(($s:any)=>{if(typeof $s!=='string')return $s.hashCode();"
+               "let $h=0;for(let $i=0;$i<$s.length;$i++)"
+               "$h=(31*$h+$s.charCodeAt($i))|0;return $h;})(%s)",
+               x);
+  }
+  if (!strcmp(n, "digitToChar") && !strcmp(dot, ".") && !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    return fmt(p,
+               "(($v:number,$r:number)=>{if($r<2||$r>36)throw "
+               "{$exception:'IllegalArgumentException',message:'Invalid radix: '+$r};"
+               "if($v<0||$v>=$r)throw {$exception:'IllegalArgumentException',"
+               "message:'Digit '+$v+' does not represent a valid digit in radix '+$r};"
+               "return String.fromCharCode($v+($v<10?48:55));})(%s,%s)",
+               x, *a ? a : "10");
+  }
+  if (!strcmp(n, "distinct") && !*a && !strcmp(dot, ".") && !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    p->equality_used = 1;
+    return fmt(
+        p, "(($xs:any)=>Array.isArray($xs)?$kList([...$kSet($xs)]):$xs.distinct())(%s)",
+        x);
+  }
   if (p->android_context && !has(p->extensions, n) &&
       (!strcmp(n, "getString") || !strcmp(n, "getStringExtra") ||
        !strcmp(n, "getStringSet"))) {
