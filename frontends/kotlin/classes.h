@@ -209,6 +209,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
     }
     bind_name(p, &p->getters, n);
   }
+  Text copy_names = "", copy_params = "", copy_values = "";
   int component = 0;
   if (is_enum) {
     fields = "readonly name:string;readonly ordinal:number;";
@@ -271,6 +272,11 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         fields = fmt(p, "%s%s:%s;", fields, field, t);
         init = fmt(p, "%sthis.%s=%s;", init, field, field);
         if (data) {
+          Text comma = component ? "," : "";
+          copy_names = fmt(p, "%s%s,", copy_names, field);
+          copy_params = fmt(p, "%s%s$%s?:%s", copy_params, comma, field, t);
+          copy_values = fmt(p, "%s%s$%s===undefined?this.%s:$%s", copy_values,
+                            comma, field, field, field);
           methods =
               fmt(p, "%scomponent%d(){return this.%s;}", methods, ++component, field);
         }
@@ -280,6 +286,12 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         break;
       }
     }
+  }
+  if (data && component) {
+    associate(p, &p->data_fields, n, copy_names);
+    bind_name(p, &p->fields, "copy");
+    methods = fmt(p, "%scopy(%s){return new %s(%s);}", methods, copy_params, n,
+                  copy_values);
   }
   if (entity) {
     if (!primary) {

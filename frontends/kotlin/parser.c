@@ -77,7 +77,7 @@ typedef struct {
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations, *extension_getters;
   struct ClassLiteral *literals;
-  Binding *type_imports, *source_types;
+  Binding *type_imports, *source_types, *data_fields;
   Binding *imports, *interfaces, *constructors;
   Text backing, reified;
   Name *reified_functions;
@@ -882,6 +882,7 @@ static int map_receiver(Parser *p, Text x) {
 
 #include "lambdas.h"
 #include "call_arguments.h"
+#include "data_calls.h"
 static Text primary(Parser *, Numeric *);
 #include "compose.h"
 #include "material_theme.h"
@@ -1911,7 +1912,17 @@ static Text primary(Parser *p, Numeric *kind) {
       return fmt(p, "%s.$create()", n);
     }
   }
+  if (!strcmp(n, "this.copy")) {
+    Text call = data_call(p, p->class_label, "this", ".");
+    if (call) {
+      return call;
+    }
+  }
   if (isupper((unsigned char)*n) && at(p, "(")) {
+    Text call = data_call(p, n, NULL, NULL);
+    if (call) {
+      return call;
+    }
     return fmt(p, "new %s(%s)", n, named_arguments(p, n));
   }
   return n;
@@ -1921,6 +1932,16 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  if (!strcmp(n, "copy") && !strcmp(dot, ".")) {
+    Name *target = find_name(p->locals, x);
+    Text owner = !strcmp(x, "this") ? p->class_label
+                 : target           ? target->declared_type
+                                    : NULL;
+    Text call = data_call(p, owner, x, dot);
+    if (call) {
+      return call;
+    }
+  }
   Text style = material_style_copy(p, x, dot, n);
   if (style) {
     return style;
@@ -2872,7 +2893,8 @@ static Text stmt(Parser *p) {
     if (!annotated && !strncmp(v, "new $StringBuilder(", 19)) {
       declared_type = "StringBuilder";
     }
-    if (!annotated && !strncmp(v, "new ", 4) && lookup(p->source_types, constructor)) {
+    if (!annotated && (lookup(p->data_fields, constructor) ||
+                       (!strncmp(v, "new ", 4) && lookup(p->source_types, constructor)))) {
       declared_type = constructor;
     }
     p->locals->declared_type = declared_type;
@@ -3542,12 +3564,13 @@ Node *kotlin_parse(Frontend *frontend, Source *source) {
   /* Resolve calls to later functions with the same declaration facts used
    * for a package. Recheck composition and suspension scopes on this pass. */
   if (state.composables || state.compose_used || state.getters || state.suspending ||
-      state.extension_getters) {
+      state.extension_getters || state.data_fields) {
     state = (Parser){.src = source,
                      .composables = state.composables,
                      .getters = state.getters,
                      .suspending = state.suspending,
                      .extension_getters = state.extension_getters,
+                     .data_fields = state.data_fields,
                      .properties = state.properties};
     body = kotlin_body(&state);
   }

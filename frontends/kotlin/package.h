@@ -120,6 +120,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     file->declarations = p.declarations;
     shared.locals = p.locals;
     shared.properties = p.properties;
+    shared.data_fields = p.data_fields;
     shared.enum_entries = p.enum_entries;
     shared.results = p.results;
     shared.suspending = p.suspending;
