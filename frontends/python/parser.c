@@ -1197,11 +1197,32 @@ static const char *const *library_exports(const char *module) {
       "LargeZipFile", "Path",       NULL};
   static const char *const zipapp_names[] = {"ZipAppError", "create_archive",
                                              "get_interpreter", NULL};
-  static const char *const tarfile_names[] = {
-      "TarFile",     "TarInfo",          "is_tarfile",   "TarError",
-      "ReadError",   "CompressionError", "StreamError",  "ExtractError",
-      "HeaderError", "ENCODING",         "USTAR_FORMAT", "GNU_FORMAT",
-      "PAX_FORMAT",  "DEFAULT_FORMAT",   "open",         NULL};
+  static const char *const tarfile_names[] = {"TarFile",
+                                              "TarInfo",
+                                              "is_tarfile",
+                                              "TarError",
+                                              "ReadError",
+                                              "CompressionError",
+                                              "StreamError",
+                                              "ExtractError",
+                                              "HeaderError",
+                                              "ENCODING",
+                                              "USTAR_FORMAT",
+                                              "GNU_FORMAT",
+                                              "PAX_FORMAT",
+                                              "DEFAULT_FORMAT",
+                                              "open",
+                                              "FilterError",
+                                              "AbsolutePathError",
+                                              "OutsideDestinationError",
+                                              "SpecialFileError",
+                                              "AbsoluteLinkError",
+                                              "LinkOutsideDestinationError",
+                                              "LinkFallbackError",
+                                              "fully_trusted_filter",
+                                              "tar_filter",
+                                              "data_filter",
+                                              NULL};
   static const char *const shutil_names[] = {
       "copyfileobj", "copyfile",      "copymode",         "copy",
       "copytree",    "move",          "rmtree",           "ignore_patterns",
