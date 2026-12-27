@@ -184,10 +184,69 @@ static Text kotlin_time_type(Parser *p, Text n, Text owner) {
 
 static Text arguments(Parser *p);
 
+/* Scale by an exact integer ratio, avoiding an intermediate nanosecond
+ * value that could exceed the portable Long range even for small results. */
+static Text time_unit_conversion(Parser *p, Numeric *kind) {
+  static const struct {
+    Text constant, method;
+    unsigned long long nanos;
+  } units[] = {{"NANOSECONDS", "toNanos", 1},
+               {"MICROSECONDS", "toMicros", 1000},
+               {"MILLISECONDS", "toMillis", 1000000},
+               {"SECONDS", "toSeconds", 1000000000},
+               {"MINUTES", "toMinutes", 60000000000ULL},
+               {"HOURS", "toHours", 3600000000000ULL},
+               {"DAYS", "toDays", 86400000000000ULL}};
+
+  size_t count = sizeof(units) / sizeof(units[0]);
+  unsigned long long from = 0, to = 0;
+  for (size_t i = 0; i < count; ++i) {
+    if (take(p, units[i].constant)) {
+      from = units[i].nanos;
+      break;
+    }
+  }
+  if (!from || !take(p, ".")) {
+    return NULL;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    if (take(p, units[i].method)) {
+      to = units[i].nanos;
+      break;
+    }
+  }
+  if (!to || !take(p, "(")) {
+    return NULL;
+  }
+  Text value = expr(p, 0);
+  need(p, ")");
+  *kind = WIDE_INTEGER;
+  Text scale = from < to ? fmt(p, "Math.trunc(v/%llu)+0", to / from)
+                         : fmt(p, "v*%llu", from / to);
+  return fmt(
+      p,
+      "((v:number)=>{const r=%s;if(!Number.isSafeInteger(v)||"
+      "!Number.isSafeInteger(r))throw new Error('TimeUnit outside safe integer range');"
+      "return r;})(%s)",
+      scale, value);
+}
+
 static Text kotlin_time_primary(Parser *p, Text n, Text owner, Numeric *kind) {
   Parser look = *p;
   if (!take(&look, ".")) {
     return NULL;
+  }
+  if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n) &&
+      (owner ? !strcmp(owner, "java.util.concurrent.TimeUnit")
+             : (!strcmp(n, "TimeUnit") && has(p->wildcards, "java.util.concurrent.")) ||
+                   (!strcmp(n, "java") && take(&look, "util") && take(&look, ".") &&
+                    take(&look, "concurrent") && take(&look, ".") &&
+                    take(&look, "TimeUnit") && take(&look, ".")))) {
+    Text result = time_unit_conversion(&look, kind);
+    if (result) {
+      *p = look;
+    }
+    return result;
   }
   if ((owner ? !strcmp(owner, "java.lang.System") : !strcmp(n, "System")) &&
       take(&look, "currentTimeMillis")) {
