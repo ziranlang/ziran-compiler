@@ -74,4 +74,14 @@ static inline char *strerror(int code) {
 #ifdef _GNU_SOURCE
 #include <__byte_ext.h>
 #endif
+
+#ifdef _GNU_SOURCE
+static inline char *__gnu_basename(const char *path) {
+  const char *last = strrchr(path, '/');
+  return (char *)(last ? last + 1 : path);
+}
+#ifndef basename
+#define basename __gnu_basename
+#endif
+#endif
 #endif

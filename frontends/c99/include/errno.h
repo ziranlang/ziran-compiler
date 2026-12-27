@@ -10,4 +10,8 @@ int __ziran_errno;
 #define ENOMEM 12
 #define EINVAL 22
 #define EOVERFLOW 75
+
+#define ESRCH 3
+#define ENOSPC 28
+#define EAFNOSUPPORT 97
 #endif
