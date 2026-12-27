@@ -487,6 +487,16 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
           if (!strcmp(name, android_callbacks[i].name)) {
             write_word(j, format(j, "interface %s { %s }", simple,
                                  android_callbacks[i].members));
+            return;
+          }
+        }
+        /* A framework object passed to an app callback is opaque. Keep its
+         * identity distinct from other imported SDK types even when null. */
+        for (size_t i = 0;
+             i < sizeof android_callback_refs / sizeof *android_callback_refs; ++i) {
+          if (!strcmp(name, android_callback_refs[i].name)) {
+            write_word(j, format(j, "type %s = %s;", simple,
+                                 android_callback_refs[i].storage));
             break;
           }
         }
