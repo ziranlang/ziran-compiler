@@ -50,8 +50,13 @@ static Text named_lambda(Parser *p, int render, Text label) {
   Text params = "", binds = "";
   int receiver = p->layout_receiver;
   if (suspend && label &&
-      coroutine_symbol(p, label, lookup(p->type_imports, label), "launch")) {
+      (coroutine_symbol(p, label, lookup(p->type_imports, label), "launch") ||
+       coroutine_symbol(p, label, lookup(p->type_imports, label), "withContext") ||
+       coroutine_symbol(p, label, lookup(p->type_imports, label),
+                        "withTimeoutOrNull"))) {
     params = "$jobScope:any";
+    bind_name(p, &p->locals, "$coroutineReceiver");
+    p->locals->access = "$jobScope";
     bind_name(p, &p->locals, "ensureActive");
     p->locals->access = "$jobScope.ensureActive";
     bind_name(p, &p->locals, "isActive");

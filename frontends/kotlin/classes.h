@@ -169,6 +169,11 @@ static Text property(Parser *p, Text *init) {
   Text value = typed_expr(p, 0, &inferred);
   bind_name(p, &p->fields, n);
   p->fields->numeric = annotated ? declared : inferred;
+  if (!strcmp(t, "$KDeferred") ||
+      (!annotated &&
+       !strncmp(value, "new $KDeferred(", sizeof("new $KDeferred(") - 1))) {
+    p->fields->declared_type = "$KDeferred";
+  }
   if (mutable && at(p, "private")) {
     Parser look = *p;
     next(&look);
@@ -438,6 +443,19 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       }
       if (level == 1 && take(&members, "fun")) {
         if (letter(*members.token)) {
+          /* A receiver type in fun Scope.method() is not a class method named Scope. */
+          Parser receiver = members;
+          Text owner = next(&receiver);
+          if (take(&receiver, ".")) {
+            if (coroutine_symbol(p, owner, lookup(p->type_imports, owner),
+                                 "CoroutineScope")) {
+              bind_name(p, &p->fields, receiver.token);
+              p->fields->access = fmt(p, "this.$extension_%s", receiver.token);
+              p->fields->suspends = member_suspend;
+            }
+            member_suspend = 0;
+            continue;
+          }
           if (has(seen_methods, members.token) && !has(overloads, members.token)) {
             bind_name(p, &overloads, members.token);
             overloads->slots = "";

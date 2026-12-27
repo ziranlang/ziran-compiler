@@ -671,6 +671,10 @@ static Text type(Parser *p) {
                  !lookup(p->source_types, n) && !imported_type) {
         p->map_used = 1;
         t = fmt(p, "$KMap<%s>", item);
+      } else if (coroutine_symbol(p, n, imported_type, "Deferred") ||
+                 coroutine_symbol(p, n, imported_type, "CompletableDeferred")) {
+        p->jobs_used = 1;
+        t = "$KDeferred";
       } else if ((t = state_flow_type(p, n, item))) {
         /* Resolved a kotlinx.coroutines.flow type. */
       } else if (!strcmp(n, "Sequence") && !lookup(p->source_types, n)) {
@@ -1644,6 +1648,10 @@ static Text primary(Parser *p, Numeric *kind) {
     if (at(p, ".")) {
       Parser look = *p;
       Text os = owner;
+      if (!os && has(p->wildcards, "android.os.") &&
+          (!strcmp(n, "Build") || !strcmp(n, "SystemClock"))) {
+        os = fmt(p, "android.os.%s", n);
+      }
       if (!strcmp(n, "android") && take(&look, ".") && take(&look, "os") &&
           take(&look, ".") && letter(*look.token)) {
         os = fmt(p, "android.os.%s", next(&look));
@@ -1680,6 +1688,33 @@ static Text primary(Parser *p, Numeric *kind) {
         p->jobs_used = 1;
         return fmt(p, "new $KScope(%s)", arguments(p));
       }
+    }
+    if (coroutine_symbol(p, n, owner, "CompletableDeferred") && !has(p->results, n) &&
+        (at(p, "<") || at(p, "("))) {
+      if (take(p, "<")) {
+        type(p);
+        need(p, ">");
+      }
+      p->jobs_used = 1;
+      Parser look = *p;
+      if (take(&look, "(") && (at(&look, "value") || at(&look, "parent"))) {
+        int initial = at(&look, "value");
+        next(&look);
+        if (take(&look, "=")) {
+          *p = look;
+          Text arg = expr(p, 0);
+          take(p, ",");
+          need(p, ")");
+          return fmt(p, "new $KDeferred(%s,%s)", arg, initial ? "true" : "false");
+        }
+      }
+      return fmt(p, "new $KDeferred(%s)", arguments(p));
+    }
+    if (p->in_suspend && coroutine_symbol(p, n, owner, "withTimeoutOrNull") &&
+        !has(p->results, n) && at(p, "(")) {
+      Text ms = arguments(p);
+      p->jobs_used = 1;
+      return fmt(p, "(yield* $kScoped(%s,%s))", ms, named_lambda(p, SUSPEND_LAMBDA, n));
     }
     if (p->in_suspend && coroutine_symbol(p, n, owner, "delay") &&
         !has(p->results, n) && at(p, "(")) {
@@ -1728,6 +1763,20 @@ static Text primary(Parser *p, Numeric *kind) {
         (owner ? !strcmp(owner, "kotlinx.coroutines.withContext")
                : p->coroutine_star && !strcmp(n, "withContext")) &&
         at(p, "(")) {
+      Parser context = *p;
+      next(&context);
+      Text token = context.token;
+      if (!has(p->locals, token) && !has(p->fields, token) &&
+          coroutine_symbol(p, token, lookup(p->type_imports, token),
+                           "NonCancellable")) {
+        next(&context);
+        if (take(&context, ")") && at(&context, "{")) {
+          *p = context;
+          p->jobs_used = 1;
+          return fmt(p, "(yield* $kScoped(null,%s))",
+                     named_lambda(p, SUSPEND_LAMBDA, n));
+        }
+      }
       Text args = arguments(p);
       if (!at(p, "{")) {
         return fmt(p, "(yield* withContext(%s))", args);
@@ -2016,6 +2065,40 @@ static Text primary(Parser *p, Numeric *kind) {
     Text built = compose_builtin(p, n, position);
     if (built) {
       return built;
+    }
+  }
+  if (binding && binding->access && !strncmp(binding->access, "this.$extension_", 16) &&
+      at(p, "(")) {
+    Name *receiver = find_name(p->locals, "$coroutineReceiver");
+    if (receiver) {
+      Text args = arguments(p);
+      Text call = fmt(p, "%s(%s%s%s)", binding->access, receiver->access,
+                      *args ? "," : "", args);
+      return binding->suspends ? fmt(p, "(yield* %s)", call) : call;
+    }
+  }
+  /* An unqualified extension uses the enclosing receiver, even inside a
+   * suspending lambda. Locals and actual members retain priority. */
+  Name *implicit_owner =
+      p->receiver && !binding ? find_name(p->locals, "$extensionOwner") : NULL;
+  if (implicit_owner) {
+    Text hidden = lookup(p->private_names, n);
+    Text key = hidden ? hidden : n;
+    int call = at(p, "(");
+    Name *items = call ? p->extensions : p->extension_getters;
+    for (Name *candidate = items; candidate; candidate = candidate->next) {
+      if (strcmp(candidate->name, key) || !candidate->declared_type ||
+          strcmp(candidate->declared_type, implicit_owner->declared_type)) {
+        continue;
+      }
+      if (!call) {
+        *kind = candidate->numeric;
+        return fmt(p, "$get_%s($receiver)", key);
+      }
+      Text args = arguments(p);
+      Text invoke = fmt(p, "$extension_%s($receiver%s%s)", key, *args ? "," : "", args);
+      return candidate->suspends && p->in_suspend ? fmt(p, "(yield* %s)", invoke)
+                                                  : invoke;
     }
   }
   n = reference(p, n);
@@ -2398,6 +2481,17 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   /* A coroutine launch takes a suspending block. Preserve calls such as
    * ActivityResultLauncher.launch(value) that have no trailing block. */
   Text imported = lookup(p->type_imports, n);
+  if (!strcmp(n, "await") && p->in_suspend && at(p, "(") && !has(p->extensions, n)) {
+    Text owner = receiver_type(p, x);
+    Text path = owner ? lookup(p->type_imports, owner) : NULL;
+    if (owner &&
+        (!strcmp(owner, "$KDeferred") || coroutine_symbol(p, owner, path, "Deferred") ||
+         coroutine_symbol(p, owner, path, "CompletableDeferred"))) {
+      need(p, "(");
+      need(p, ")");
+      return fmt(p, "(yield* %s%sawait())", x, dot);
+    }
+  }
   if (!strcmp(n, "join") && p->in_suspend && at(p, "(") && !has(p->extensions, n)) {
     Text owner = receiver_type(p, x);
     if ((owner &&
@@ -2451,12 +2545,16 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "matches") && at(p, "(")) {
     Text receiver_type_name = receiver_type(p, x);
-    if ((receiver_type_name && !strcmp(receiver_type_name, "Regex")) ||
-        !strncmp(x, "new RegExp(", 11)) {
+    Parser look = *p;
+    next(&look);
+    int regex_first = (receiver_type_name && !strcmp(receiver_type_name, "Regex")) ||
+                      !strncmp(x, "new RegExp(", 11);
+    if (regex_first || (at(&look, "Regex") && !lookup(p->source_types, "Regex"))) {
       return fmt(p,
-                 "(($re:any,$text:string)=>new "
+                 "((%s)=>new "
                  "RegExp('^(?:'+$re.source+')$(?![\\\\s\\\\S])').test($text))(%s,%s)",
-                 x, arguments(p));
+                 regex_first ? "$re:any,$text:string" : "$text:string,$re:any", x,
+                 arguments(p));
     }
   }
   if (!strcmp(n, "getOrPut") && at(p, "(") && !has(p->extensions, n)) {
@@ -2696,12 +2794,19 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                "$out;})(%s,%s)",
                x, lambda(p));
   }
-  if (p->rendering && !strcmp(dot, ".") && at(p, "{") &&
+  if ((p->rendering || p->in_suspend) && !strcmp(dot, ".") && at(p, "{") &&
       (!strcmp(n, "forEachIndexed") || !strcmp(n, "forEach")) &&
       !has(p->extensions, n) &&
       !(local && local->declared_type &&
         lookup(p->source_types, local->declared_type))) {
     int indexed = !strcmp(n, "forEachIndexed");
+    if (p->in_suspend) {
+      Text callback = named_lambda(p, SUSPEND_LAMBDA, n);
+      return fmt(p,
+                 "(yield* (function*($xs:any,$f:any):Generator<any,any,any>{let "
+                 "$i=0;for(const $item of $xs)yield* $f(%s$item);})(%s,%s))",
+                 indexed ? "$i++," : "", x, callback);
+    }
     Text callback = named_lambda(p, INLINE_ITERATION, n);
     return fmt(
         p, "(($xs:any,$f:any)=>{let $i=0;for(const $item of $xs)$f(%s$item);})(%s,%s)",
@@ -2837,13 +2942,25 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return fmt(p, "(($items:any)=>$items.length===1?$items[0]:null)(%s)", x);
   }
   Text local_extension = lookup(p->private_names, n);
-  if (local_extension && has(p->extensions, local_extension)) {
-    n = local_extension;
+  Text candidate =
+      local_extension && has(p->extensions, local_extension) ? local_extension : n;
+  Name *method = find_name(p->extensions, candidate);
+  Text owner = receiver_type(p, x);
+  if (method && !owner) {
+    size_t length = strlen(x);
+    if (length > 2 && !strcmp(x + length - 2, "()")) {
+      Text base = fmt(p, "%.*s", (int)length - 2, x);
+      if (has(p->getters, base) && lookup(p->source_types, base)) {
+        owner = base;
+      }
+    }
   }
-  if (has(p->extensions, n) &&
-      !(p->pcm_used && !strcmp(n, "play") && !*a && receiver_type(p, x) &&
-        !strcmp(receiver_type(p, x), "$KAudioTrack"))) {
-    return fmt(p, "$extension_%s(%s%s%s)", n, x, *a ? "," : "", a);
+  if (method &&
+      !(owner && method->declared_type && strcmp(owner, method->declared_type) &&
+        (!strcmp(owner, "$KAudioTrack") || has(p->getters, owner)))) {
+    n = candidate;
+    Text call = fmt(p, "$extension_%s(%s%s%s)", n, x, *a ? "," : "", a);
+    return method->suspends && p->in_suspend ? fmt(p, "(yield* %s)", call) : call;
   }
   if ((!strcmp(n, "coerceAtLeast") || !strcmp(n, "coerceAtMost")) &&
       (receiver || !(local && local->declared_type &&
@@ -3272,7 +3389,19 @@ static Text return_label(Parser *p) {
 /* Bind receiver members before parameters so a parameter or a lambda local
  * shadows the corresponding property, including inside string templates. */
 static void bind_extension_members(Parser *p, Text owner) {
+  Text platform = android_context_type(p, owner);
+  bind_name(p, &p->locals, "$extensionOwner");
+  p->locals->declared_type = platform ? platform : owner;
   bind_android_receiver(p, owner, &p->locals, "$receiver");
+  if (coroutine_symbol(p, owner, lookup(p->type_imports, owner), "CoroutineScope")) {
+    p->jobs_used = 1;
+    bind_name(p, &p->locals, "$coroutineReceiver");
+    p->locals->access = "$receiver";
+    bind_name(p, &p->locals, "ensureActive");
+    p->locals->access = "$receiver.ensureActive";
+    bind_name(p, &p->locals, "isActive");
+    p->locals->access = "$receiver.isActive";
+  }
   size_t len = strlen(owner);
   for (Name *field = p->properties; field; field = field->next) {
     if (!strncmp(field->name, owner, len) && field->name[len] == '.') {
@@ -3538,6 +3667,9 @@ static Text stmt(Parser *p) {
         !strncmp(v, "$KAudioTrack.Builder(", sizeof("$KAudioTrack.Builder(") - 1)) {
       declared_type = "$KAudioTrack";
     }
+    if (!annotated && !strncmp(v, "new $KDeferred(", sizeof("new $KDeferred(") - 1)) {
+      declared_type = "$KDeferred";
+    }
     if (!annotated && !strncmp(v, "new $KMutex(", 12)) {
       declared_type = "$KMutex";
     }
@@ -3660,7 +3792,7 @@ static Text function(Parser *p, FunctionKind method) {
   if (render && method != TOP_FUNCTION) {
     source_error(p->src, p->start, "unsupported composable method");
   }
-  int extension_function = 0;
+  int extension_function = 0, scope_method = 0;
   Text outer_extension_label = p->extension_label;
   int outer_receiver = p->receiver;
   Numeric outer_kind = p->receiver_kind;
@@ -3670,7 +3802,7 @@ static Text function(Parser *p, FunctionKind method) {
   Text slots = "";
   Text generic = parameters(p);
   Text n = method == ANONYMOUS_FUNCTION ? "" : name(p), args = "";
-  if (suspend && method == TOP_FUNCTION) {
+  if (suspend && method == TOP_FUNCTION && !at(p, ".")) {
     bind_name(p, &p->suspending, n);
   }
   if (render) {
@@ -3705,10 +3837,17 @@ static Text function(Parser *p, FunctionKind method) {
       p->receiver_kind = NON_NUMERIC;
     }
     bind_extension_members(p, n);
+    Text extension_owner = find_name(p->locals, "$extensionOwner")->declared_type;
+    scope_method = method == METHOD &&
+                   coroutine_symbol(p, n, lookup(p->type_imports, n), "CoroutineScope");
     extension_function = 1;
     p->extension_label = p->token;
     n = name(p);
-    bind_name(p, &p->extensions, n);
+    if (!scope_method) {
+      bind_name(p, &p->extensions, n);
+      p->extensions->declared_type = extension_owner;
+      p->extensions->suspends = suspend;
+    }
     p->receiver = 1;
     if (list_receiver) {
       bind_name(p, &p->locals, "size");
@@ -3812,6 +3951,9 @@ static Text function(Parser *p, FunctionKind method) {
     p->method_arity = arity;
     bind_name(p, &p->fields, n);
     p->fields->suspends = suspend;
+    if (scope_method) {
+      p->fields->access = fmt(p, "this.$extension_%s", n);
+    }
     p->fields->slots = callbacks;
   }
   if (method == TOP_FUNCTION || method == LOCAL_FUNCTION) {
