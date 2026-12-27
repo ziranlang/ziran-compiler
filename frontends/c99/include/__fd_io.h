@@ -17,6 +17,9 @@ static inline ssize_t __c_fd_read(int fd, void *buffer, size_t size, off64_t off
     if (positioned) {
       return __c_path_error(ESPIPE);
     }
+    if (d->terminal) {
+      return __c_port_read(d->terminal, 14, buffer, size);
+    }
     if (d->endpoint) {
       return __c_endpoint_read(d, buffer, size);
     }
@@ -65,6 +68,9 @@ static inline ssize_t __c_fd_write(int fd, const void *buffer, size_t size,
   if (!d->file) {
     if (positioned) {
       return __c_path_error(ESPIPE);
+    }
+    if (d->terminal) {
+      return __c_port_send(d->terminal, 15, 0, buffer, size);
     }
     if (d->endpoint) {
       return __c_endpoint_write(d, buffer, size);

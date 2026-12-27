@@ -12,6 +12,7 @@ struct __c_description {
   int flags, channel, file_lock;
   unsigned references;
   struct __c_endpoint *endpoint;
+  struct __c_terminal *terminal;
   struct __c_watch *watchers;
 };
 
@@ -62,6 +63,7 @@ static inline int __c_free_fd(int minimum) {
 }
 
 #include <__fd_channels.h>
+#include <__terminal.h>
 
 /* Ownership belongs to a descriptor number, never to the shared open file.
  * Zero-initialized images start with Bionic's fatal diagnostic level. */
@@ -131,6 +133,11 @@ static inline int __c_close_fd(int fd) {
       d->file->handles--;
       __c_dispose(d->file);
       free(d);
+    } else if (d->terminal) {
+      int status = __c_port_op(d->terminal, 2, 0);
+      free(d->terminal);
+      free(d);
+      return status;
     } else if (d->endpoint) {
       __c_endpoint_close(d);
     }
@@ -237,6 +244,9 @@ static inline int fcntl(int fd, int cmd, ...) {
     __c_slots[fd].flags = arg & FD_CLOEXEC;
   } else {
     int change = O_APPEND | O_NONBLOCK;
+    if (d->terminal && __c_port_op(d->terminal, 16, arg) < 0) {
+      return -1;
+    }
     d->flags = (d->flags & ~change) | (arg & change);
   }
   return 0;
@@ -279,6 +289,10 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
   path = __c_at_path(dirfd, path, joined);
   if (!path) {
     return -1;
+  }
+  struct __c_terminal *master = __c_find_master(path);
+  if (master) {
+    return __c_port_open(master, flags);
   }
   int create = flags & O_CREAT;
   int exclusive = create && (flags & O_EXCL);

@@ -63,6 +63,62 @@ static inline const char *hstrerror(int code) {
 #include <arpa/inet.h>
 #include <stdlib.h>
 
+/* Android's netdb.h specifies that both databases are empty, even on a
+ * host with /etc/networks and /etc/protocols. Neither error slot changes. */
+struct netent {
+  char *n_name, **n_aliases;
+  int n_addrtype;
+  uint32_t n_net;
+};
+
+struct protoent {
+  char *p_name, **p_aliases;
+  int p_proto;
+};
+
+static inline struct netent *getnetbyname(const char *name) {
+  (void)name;
+  return NULL;
+}
+
+static inline struct netent *getnetbyaddr(uint32_t net, int type) {
+  (void)net;
+  (void)type;
+  return NULL;
+}
+
+static inline struct netent *getnetent(void) {
+  return NULL;
+}
+
+static inline void setnetent(int stay_open) {
+  (void)stay_open;
+}
+
+static inline void endnetent(void) {
+}
+
+static inline struct protoent *getprotobyname(const char *name) {
+  (void)name;
+  return NULL;
+}
+
+static inline struct protoent *getprotobynumber(int proto) {
+  (void)proto;
+  return NULL;
+}
+
+static inline struct protoent *getprotoent(void) {
+  return NULL;
+}
+
+static inline void setprotoent(int stay_open) {
+  (void)stay_open;
+}
+
+static inline void endprotoent(void) {
+}
+
 struct addrinfo {
   int ai_flags, ai_family, ai_socktype, ai_protocol;
   socklen_t ai_addrlen;

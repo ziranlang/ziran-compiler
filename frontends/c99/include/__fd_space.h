@@ -47,7 +47,11 @@ static inline int fdatasync(int fd) {
 }
 
 static inline int isatty(int fd) {
-  if (__c_get_fd(fd)) {
+  struct __c_description *d = __c_get_fd(fd);
+  if (d && d->terminal) {
+    return 1;
+  }
+  if (d) {
     errno = ENOTTY;
   }
   return 0;

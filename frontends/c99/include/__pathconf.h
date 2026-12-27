@@ -82,13 +82,11 @@ static inline int ttyname_r(int fd, char *buf, size_t size) {
     return errno;
   }
   struct __c_description *d = __c_get_fd(fd);
-  if (!d->file || !d->file->name) {
-    return errno = ENODEV;
-  }
-  if (strlen(d->file->name) >= size) {
+  const char *name = d->terminal->master ? "/dev/ptmx" : d->terminal->peer;
+  if (strlen(name) >= size) {
     return errno = ERANGE;
   }
-  strcpy(buf, d->file->name);
+  strcpy(buf, name);
   return 0;
 }
 

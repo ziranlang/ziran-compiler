@@ -2,7 +2,7 @@
 #define ZIRAN_TERMIOS_H
 #include <errno.h>
 
-/* Local Linux terminal settings. Changing a real terminal requires host I/O. */
+/* Linux kernel terminal layout, including the 19 Android control bytes. */
 typedef unsigned int tcflag_t;
 typedef unsigned int speed_t;
 typedef unsigned char cc_t;
@@ -108,5 +108,57 @@ static inline void cfmakeraw(struct termios *t) {
   t->c_cflag = (t->c_cflag & ~(CSIZE | PARENB)) | CS8;
   t->c_cc[VMIN] = 1;
   t->c_cc[VTIME] = 0;
+}
+
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#define TCSANOW 0
+#define TCSADRAIN 1
+#define TCSAFLUSH 2
+#define TCOOFF 0
+#define TCOON 1
+#define TCIOFF 2
+#define TCION 3
+#define TCIFLUSH 0
+#define TCOFLUSH 1
+#define TCIOFLUSH 2
+
+static inline int tcgetattr(int fd, struct termios *t) {
+  return __c_port_read(__c_port(fd), 4, t, sizeof *t);
+}
+
+static inline int tcsetattr(int fd, int action, const struct termios *t) {
+  if (action < TCSANOW || action > TCSAFLUSH) {
+    return __c_path_error(EINVAL);
+  }
+  return __c_port_send(__c_port(fd), 5, action, t, sizeof *t);
+}
+
+static inline int tcgetwinsize(int fd, struct winsize *size) {
+  return __c_port_read(__c_port(fd), 6, size, sizeof *size);
+}
+
+static inline int tcsetwinsize(int fd, const struct winsize *size) {
+  return __c_port_send(__c_port(fd), 7, 0, size, sizeof *size);
+}
+
+static inline int tcdrain(int fd) {
+  return __c_port_op(__c_port(fd), 8, 0);
+}
+
+static inline int tcflow(int fd, int action) {
+  return __c_port_op(__c_port(fd), 9, action);
+}
+
+static inline int tcflush(int fd, int queue) {
+  return __c_port_op(__c_port(fd), 10, queue);
+}
+
+static inline int tcsendbreak(int fd, int duration) {
+  return __c_port_op(__c_port(fd), 11, duration);
+}
+
+static inline pid_t tcgetsid(int fd) {
+  return __c_port_op(__c_port(fd), 13, 0);
 }
 #endif
