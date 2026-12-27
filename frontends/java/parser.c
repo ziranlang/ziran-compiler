@@ -97,7 +97,7 @@ typedef struct {
   int pipelines, sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps,
       vectors, geometry, calendar, swing, atomics, printing, images, rasters, samples,
       data_buffers, amounts, events, builders, class_objects, redirect, throwables,
-      exception_types, services, finalization, in_main, weak_refs;
+      exception_types, typed_catches, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -2432,6 +2432,12 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (!strcmp(kind, "$caught") && !strcmp(name, "getMessage") && take(j, "(")) {
+        expect(j, ")");
+        wrap(j, primary_start, "(", " as Error).message");
+        kind = "String";
+        continue;
+      }
       if (instance && j->hex_format && !strcmp(kind, "java.util.HexFormat") &&
           token_is(&j->l, "(")) {
         kind = hex_format_method(j, name);
@@ -3374,19 +3380,17 @@ static void statement_body(Java *j) {
                           "if ((%s as Error).message !== "
                           "'stack overflow (function call depth exceeded)') throw %s;",
                           variable, variable));
-      } else if (!strcmp(caught, "ReflectiveOperationException")) {
-        write_word(j,
-                   format(j,
-                          "if ((%s as Error).message !== 'IllegalAccessException' && "
-                          "(%s as Error).message !== 'NoSuchFieldException') throw %s;",
-                          variable, variable, variable));
       } else {
-        write_word(j, format(j, "if ((%s as Error).message !== '%s') throw %s;",
-                             variable, caught, variable));
+        j->typed_catches = 1;
+        write_word(j, format(j, "if (!$javaCatches(%s, '%s')) throw %s;", variable,
+                             caught, variable));
       }
     }
     expect(j, ")");
+    Name *scope = j->locals;
+    declare(j, &j->locals, variable, "$caught", 0);
     block(j);
+    j->locals = scope;
     write_word(j, "}");
     if (take(j, "finally")) {
       write_word(j, "finally");
@@ -4603,6 +4607,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.throwables) {
     wrap(&j, 0, throwable_support, "");
+  }
+  if (j.typed_catches) {
+    wrap(&j, 0, catch_support, "");
   }
   if (j.exception_types) {
     wrap(&j, 0, "type Exception = Error; type RuntimeException = Error; ", "");

@@ -37,5 +37,19 @@ public class Main {
         System.out.println(rounded == 16777216f);
         System.out.println((int) (zero / zero));
         System.out.println(largest * 2);
+        try {
+            throw new IllegalArgumentException("range");
+        } catch (IllegalArgumentException error) {
+            System.out.println(error.getMessage());
+        }
+        try {
+            try {
+                throw new IllegalStateException("IllegalArgumentException");
+            } catch (IllegalArgumentException error) {
+                System.out.println("wrong handler");
+            }
+        } catch (Exception error) {
+            System.out.println(error.getMessage());
+        }
     }
 }

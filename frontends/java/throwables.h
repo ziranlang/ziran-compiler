@@ -55,6 +55,16 @@ static const ThrowableType *throwable_constructor(Java *j) {
   return type;
 }
 
+/* Java constructors carry a binary class name, C99 bindings throw named
+ * records, and generated Error instances carry a simple type as their tag. */
+static const char catch_support[] =
+    "function $javaCatches(e:any, type:string):boolean { "
+    "const actual = typeof e.typeName === 'string' ? e.typeName : 'java.lang.' + "
+    "(typeof e.name === 'string' && e.name !== 'Error' ? e.name : e.message); "
+    "return actual === 'java.lang.' + type || (type === 'ReflectiveOperationException' "
+    "&& (actual === 'java.lang.IllegalAccessException' || "
+    "actual === 'java.lang.NoSuchFieldException')); } ";
+
 static const char throwable_support[] =
     "class $JavaThrowable { "
     "  typeName: string; message: string | null; cause: $JavaThrowable | null; "
