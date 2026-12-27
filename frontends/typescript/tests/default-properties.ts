@@ -43,7 +43,23 @@ class Derived extends Defaults {
   }
 }
 
+class Folder {
+  path: string;
+  constructor(parent: Folder | null) {
+    const nested = () => {
+      return;
+    };
+    if (nested() !== undefined) throw new Error("nested return");
+    if (parent === null) {
+      this.path = "root";
+      return;
+    }
+    this.path = parent.path + "/child";
+  }
+}
+
 export function main() {
+  print(new Folder(new Folder(null)).path);
   const access = new Access();
   const explicit = new Access(undefined, 10);
   const defaults = new Defaults();

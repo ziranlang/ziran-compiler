@@ -1533,6 +1533,28 @@ static void computed_key_types(Node *key, Node *parameters, unsigned depth) {
   }
 }
 
+/* A TypeScript class becomes a factory. Bare returns in its own body must
+ * return the receiver just like falling through to the generated epilogue.
+ * Nested functions (including arrows) own their returns. */
+static void class_bare_returns(Node *n, unsigned depth) {
+  if (!n || n->kind == N_FUNCTION || depth > 512) {
+    return;
+  }
+  if (n->kind == N_RETURN) {
+    if (!n->a) {
+      n->a = class_node(n, N_NAME, "this");
+    }
+    return;
+  }
+  class_bare_returns(n->a, depth + 1);
+  class_bare_returns(n->b, depth + 1);
+  class_bare_returns(n->c, depth + 1);
+  class_bare_returns(n->d, depth + 1);
+  for (Node *item = n->items; item; item = item->next) {
+    class_bare_returns(item, depth + 1);
+  }
+}
+
 /* Check the original constructor before lowering extracts its super call.
  * A nested function has its own execution time. Its body cannot initialize
  * the enclosing receiver, even when the function is an arrow. */
@@ -2994,6 +3016,10 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         }
         if (!constructor) {
           constructor_start = member_start;
+        }
+        if (!js_class && !dynamic_base && (!base || source_base || error_base) &&
+            !java_class) {
+          class_bare_returns(method->a, 0);
         }
         constructor = method->a;
         factory->items = method->items;
