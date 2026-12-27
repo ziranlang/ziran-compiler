@@ -1043,10 +1043,10 @@
      "  return (depth = 0) => {\n"
      "    const calls = $runningCalls(), at = calls.length - Number(depth);\n"
      "    if (at < 1) throw $ValueError('call stack is not deep enough');\n"
-     "    let frame = null;\n"
+     "    let frame = null, running = 0;\n"
      "    for (const call of calls.slice(0, at))\n"
      "      frame = $types_FrameType.$make({ f_code: $codeOf(call), f_back: frame, "
-     "$line: call.line });\n"
+     "$line: call.line, $running: ++running });\n"
      "    return frame;\n"
      "  };\n"
      "}\n"},

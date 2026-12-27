@@ -2178,7 +2178,8 @@ static int plain_builtin(Python *p, const char *id) {
 
 /* Whether NAME means something outside the class body that binds it too. */
 static int known_name(Python *p, const char *id) {
-  if (name_bound(p, id) || listed(" object type iter __name__ __file__ ", id)) {
+  if (name_bound(p, id) ||
+      listed(" object type iter __name__ __file__ __debug__ ", id)) {
     return 1;
   }
   for (size_t i = 0; i < sizeof exceptions / sizeof *exceptions; i++) {
@@ -2276,6 +2277,11 @@ static void name_ref(Python *p, Tree *n) {
   }
   if (!strcmp(id, "iter")) {
     emit(p, "$iterator");
+    return;
+  }
+  if (!strcmp(id, "__debug__")) {
+    /* The Python frontend keeps assertions enabled. */
+    emit(p, "true");
     return;
   }
   if (!strcmp(id, "__name__")) {
