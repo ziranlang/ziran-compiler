@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
         ("Delegation.kt", "24\nvalue\nfalse\n"),
         ("Division.kt", "2h 5m\n0h 59m\n2\n-3 -3 3 0\n8\n-3\n3\n-2147483648\n2500000000\n"
                         "3.5 -3.5 3.5 3.5\nzero\n"),
+        ("Initialization.kt", '0\n1\n1\n1\n7\ninside 7\nouter\nring\nglow\n4-9\n4\n5\n0, 8, 2, 3\n199\nmissing\n'),
         ("Hours.kts", "420\n"),
         ("Enums.kt", "1 SECOND Wearable\ntrue\nfalse\ntrue\nfalse\nfalse\n"),
         ("Properties.kt", "read duration false\nwrite duration 15\nread snapshot false\n15\n"
@@ -56,3 +57,16 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
                                  Path(scratch) / "Missing.zx"], cwd=sdk, capture_output=True)
         if result.returncode == 0 or b"unresolved Kotlin class" not in result.stderr:
             raise AssertionError(result)
+
+    for source, diagnostic in [
+        ("class Empty { val count: Int }", b"property must be initialized"),
+        ("class Early { val count: Int; init { count = count + 1 } }", b"read before initialization"),
+        ("fun f() = List(2) { return@wrong 1 }", b"unresolved lambda return label"),
+        ("enum class Color { RED, BLUE; fun code() = when (this) { RED -> 1 } }", b"missing when branch"),
+        ("suspend fun task() = 1\nfun f() = task()", b"suspend call outside suspend function"),
+    ]:
+        invalid.write_text(source + "\n")
+        result = subprocess.run([sdk / "build/ziran-compile", "check", invalid],
+                                cwd=sdk, capture_output=True, timeout=15)
+        if result.returncode != 1 or diagnostic not in result.stderr:
+            raise AssertionError((source, diagnostic, result))

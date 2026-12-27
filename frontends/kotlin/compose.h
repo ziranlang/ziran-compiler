@@ -1,17 +1,32 @@
 /* A composable receives a retained child scope. Evaluate the arguments once,
  * before checking whether the child needs to run, including captured callbacks. */
+static int content_mode(char slot) {
+  return slot == 'C' ? 2 : slot == 'R' ? 3 : slot == 'c';
+}
+
+static int layout_symbol(Parser *p, Text n, Text symbol) {
+  Text path = lookup(p->type_imports, n);
+  const char prefix[] = "androidx.compose.foundation.layout.";
+  if (path) {
+    return !strncmp(path, prefix, sizeof prefix - 1) &&
+           !strcmp(path + sizeof prefix - 1, symbol);
+  }
+  return p->layout_star && !strcmp(n, symbol) && !has(p->results, n);
+}
+
 static Text compose_call(Parser *p, Text n, size_t site, Name *callee) {
   Text slots = callee->slots ? callee->slots : "";
   size_t arity = strlen(slots);
-  if (!p->rendering) {
+  if (!p->rendering && !p->collecting) {
     source_error(p->src, site, "composable call outside composition: %s", n);
   }
   Text args = "", use = "";
   unsigned count = 0;
   if (take(p, "(")) {
     while (!take(p, ")")) {
-      Text arg = count < arity && slots[count] == 'c' && at(p, "{") ? lambda_mode(p, 1)
-                                                                    : expr(p, 0);
+      Text arg = count < arity && content_mode(slots[count]) && at(p, "{")
+                     ? lambda_mode(p, content_mode(slots[count]))
+                     : expr(p, 0);
       args = fmt(p, "%s%s%s", args, count ? "," : "", arg);
       use = fmt(p, "%s,$a[%u]", use, count++);
       if (!take(p, ",")) {
@@ -26,11 +41,17 @@ static Text compose_call(Parser *p, Text n, size_t site, Name *callee) {
       args = fmt(p, "%s%sundefined", args, count ? "," : "");
       use = fmt(p, "%s,$a[%u]", use, count++);
     }
-    Text fn = lambda_mode(p, count < arity && slots[count] == 'c');
+    Text fn = named_lambda(p, count < arity ? content_mode(slots[count]) : 0, n);
     args = fmt(p, "%s%s%s", args, count ? "," : "", fn);
     use = fmt(p, "%s,$a[%u]", use, count);
   }
   /* A replacement closure invalidates the group even with identical arguments. */
+  if (callee->content > 1) {
+    if (callee->content != p->layout_receiver) {
+      source_error(p->src, site, "missing matching layout receiver");
+    }
+    use = fmt(p, ",$layout%s", use);
+  }
   if (callee->content) {
     args = fmt(p, "%s%s%s", args, *args ? "," : "", n);
   }
@@ -48,6 +69,22 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
                : (p->material_star && !strcmp(n, "Scaffold") && !has(p->results, n))) {
     return scaffold_call(p, site);
   }
+  if (layout_symbol(p, n, "Column") || layout_symbol(p, n, "Row")) {
+    p->compose_used = 1;
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "layout outside composition");
+    }
+    int column = layout_symbol(p, n, "Column"), mode = column ? 2 : 3;
+    const char *names[] = {
+        "modifier", column ? "verticalArrangement" : "horizontalArrangement",
+        column ? "horizontalAlignment" : "verticalAlignment", "content"};
+    Text args = lazy_args(p, names, 4, 0, 8, mode);
+    if (at(p, "{") && !p->newline) {
+      args = fmt(p, "%scontent:%s", args, named_lambda(p, mode, n));
+    }
+    return fmt(p, "$linear($scope,'%u:%zu','%s',{%s})", p->file_id, site,
+               column ? "column" : "row", args);
+  }
   if (lazy_symbol(p, n, "LazyColumn")) {
     return lazy_column(p, site);
   }
@@ -57,8 +94,27 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
   if (p->lazy_builder && (!strcmp(n, "items") || lazy_symbol(p, n, "items"))) {
     return lazy_interval(p, 1);
   }
+  if (imported ? !strcmp(imported, "androidx.compose.runtime.saveable.rememberSaveable")
+               : (p->saveable_star && !strcmp(n, "rememberSaveable") &&
+                  !has(p->results, n))) {
+    p->compose_used = 1;
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "rememberSaveable outside composition");
+    }
+    Text keys = at(p, "(") ? arguments(p) : "";
+    Parser init = *p;
+    need(&init, "{");
+    if (!runtime_symbol(&init, init.token, "mutableStateOf") &&
+        !runtime_symbol(&init, init.token, "mutableIntStateOf") &&
+        !runtime_symbol(&init, init.token, "mutableLongStateOf")) {
+      source_error(p->src, site, "expected mutable state in rememberSaveable");
+    }
+    return fmt(p, "$saveState($scope,'%u:%zu',[%s],%s)", p->file_id, site, keys,
+               lambda(p));
+  }
   if (runtime_symbol(p, n, "remember")) {
-    if (!p->rendering) {
+    p->compose_used = 1;
+    if (!p->rendering && !p->collecting) {
       source_error(p->src, site, "remember outside composition");
     }
     Text keys = at(p, "(") ? arguments(p) : "";
@@ -66,7 +122,8 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     return fmt(p, "$remember($scope,'%u:%zu',[%s],%s)", p->file_id, site, keys, init);
   }
   if (runtime_symbol(p, n, "mutableStateOf") ||
-      runtime_symbol(p, n, "mutableIntStateOf")) {
+      runtime_symbol(p, n, "mutableIntStateOf") ||
+      runtime_symbol(p, n, "mutableLongStateOf")) {
     p->compose_used = 1;
     if (take(p, "<")) {
       type(p);
@@ -86,11 +143,16 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
  * Deferred events run outside this stack and never subscribe a stale scope. */
 static const char compose_support[] =
     "import {emitLazyColumn as $column,emitScaffold as $scaffold,composeGroup as "
-    "$group,remember as $remember,mutableState as $state,"
+    "$group,emitLinear as $linear,remember as $remember,rememberSaveableState as "
+    "$saveCell,mutableState as $state,"
     "readState as $read,writeState as $write} from 'ziran/ui/composition';\n"
     "let $current:any=null;"
-    "class $KState {s:any;constructor(v:any){this.s=$state(v);}"
+    "class $KState "
+    "{s:any;constructor(v:any,cell?:any){this.s=cell===undefined?$state(v):cell;}"
     "get value():any{return $read($current,this.s);}"
     "set value(v:any){$write(this.s,v);}"
     "getValue(owner:any,prop:any):any{return this.value;}"
-    "setValue(owner:any,prop:any,v:any){this.value=v;}}\n";
+    "setValue(owner:any,prop:any,v:any){this.value=v;}}\n"
+    "function $saveState(scope:any,site:string,keys:any[],init:any){"
+    "const cell=$saveCell(scope,site,keys,()=>init().s);"
+    "return $remember(scope,site+':delegate',[cell],()=>new $KState(null,cell));}\n";

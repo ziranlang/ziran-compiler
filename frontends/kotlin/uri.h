@@ -46,11 +46,34 @@ static Text uri_constructor(Parser *p) {
 
 /* The last expression supplies the block value. Declarations and earlier
  * expressions execute within the exception boundary in lexical order. */
+/* A guard that exits a lambda is a statement. Keep its return in the
+ * actual lambda body, outside expression wrappers. */
+static int return_guard(Parser look) {
+  if (!take(&look, "if") || !take(&look, "(")) {
+    return 0;
+  }
+  unsigned depth = 1;
+  while (depth && *look.token) {
+    if (at(&look, "(")) {
+      depth++;
+    } else if (at(&look, ")")) {
+      depth--;
+    }
+    next(&look);
+  }
+  return take(&look, "return") && at(&look, "@");
+}
+
 static Text value_statements(Parser *p) {
   Name *saved = p->locals, *getters = p->getters;
+  Name *results = p->results, *extensions = p->extensions,
+       *reified = p->reified_functions;
   Text body = "";
   while (!at(p, "}")) {
-    if (at(p, "val") || at(p, "var") || at(p, "throw") || at(p, "while") ||
+    Parser look = *p;
+    int named_function = take(&look, "fun") && !at(&look, "(");
+    if (return_guard(*p) || at(p, "return") || named_function || at(p, "@") ||
+        at(p, "val") || at(p, "var") || at(p, "throw") || at(p, "while") ||
         at(p, "for")) {
       body = fmt(p, "%s%s", body, statement(p));
       take(p, ";");
@@ -66,6 +89,9 @@ static Text value_statements(Parser *p) {
   need(p, "}");
   p->locals = saved;
   p->getters = getters;
+  p->results = results;
+  p->extensions = extensions;
+  p->reified_functions = reified;
   return body;
 }
 

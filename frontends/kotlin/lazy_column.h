@@ -12,9 +12,12 @@ static int lazy_symbol(Parser *p, Text n, Text symbol) {
 
 /* Preserve source evaluation order, including named arguments. */
 static Text lazy_args(Parser *p, const char *const *names, unsigned count, int single,
-                      unsigned slots) {
+                      unsigned slots, int layout) {
   Text result = "";
   if (!take(p, "(")) {
+    if (layout && !at(p, "{")) {
+      source_error(p->src, p->start, "missing layout content");
+    }
     if (!strcmp(names[0], "items")) {
       source_error(p->src, p->start, "items requires a count or collection");
     }
@@ -43,7 +46,9 @@ static Text lazy_args(Parser *p, const char *const *names, unsigned count, int s
     if (!names[slot][0]) {
       source_error(p->src, p->start, "unsupported scaffold argument");
     }
-    Text value = (slots & (1u << slot)) && at(p, "{") ? lambda_mode(p, 1) : expr(p, 0);
+    Text value = (slots & (1u << slot)) && at(p, "{")
+                     ? lambda_mode(p, layout ? layout : 1)
+                     : expr(p, 0);
     if (single && strcmp(value, "null")) {
       value = fmt(p, "(($v:any)=>()=>$v)(%s)", value);
     }
@@ -53,6 +58,15 @@ static Text lazy_args(Parser *p, const char *const *names, unsigned count, int s
       break;
     }
   }
+  if (layout) {
+    int trailing = at(p, "{") && !p->newline;
+    if ((used & slots) && trailing) {
+      source_error(p->src, p->start, "duplicate layout content");
+    }
+    if (!(used & slots) && !trailing) {
+      source_error(p->src, p->start, "missing layout content");
+    }
+  }
   if (!strcmp(names[0], "items") && !(used & 1u)) {
     source_error(p->src, p->start, "items requires a count or collection");
   }
@@ -60,11 +74,12 @@ static Text lazy_args(Parser *p, const char *const *names, unsigned count, int s
 }
 
 static Text scaffold_call(Parser *p, size_t site) {
-  if (!p->rendering) {
+  p->compose_used = 1;
+  if (!p->rendering && !p->collecting) {
     source_error(p->src, site, "composable call outside composition: Scaffold");
   }
   const char *names[] = {"", "topBar", "bottomBar", "snackbarHost"};
-  Text args = lazy_args(p, names, 4, 0, 14);
+  Text args = lazy_args(p, names, 4, 0, 14, 0);
   Text content = lambda_mode(p, 1);
   return fmt(p, "$scaffold($scope,'%u:%zu',{%s},%s)", p->file_id, site, args, content);
 }
@@ -73,7 +88,7 @@ static Text lazy_interval(Parser *p, int many) {
   const char *names[] = {"items", "key", "contentType"};
   int builder = p->lazy_builder;
   p->lazy_builder = 0;
-  Text args = lazy_args(p, names + !many, many ? 3 : 2, !many, 0);
+  Text args = lazy_args(p, names + !many, many ? 3 : 2, !many, 0, 0);
   Text content = lambda_mode(p, 1);
   p->lazy_builder = builder;
   return fmt(p, "$sections.push({%s%srender:%s})", many ? "" : "items:1,", args,
@@ -81,7 +96,8 @@ static Text lazy_interval(Parser *p, int many) {
 }
 
 static Text lazy_column(Parser *p, size_t site) {
-  if (!p->rendering) {
+  p->compose_used = 1;
+  if (!p->rendering && !p->collecting) {
     source_error(p->src, site, "composable call outside composition: LazyColumn");
   }
   const char *names[] = {"modifier",
@@ -93,7 +109,7 @@ static Text lazy_column(Parser *p, size_t site) {
                          "flingBehavior",
                          "userScrollEnabled",
                          "overscrollEffect"};
-  Text options = lazy_args(p, names, sizeof names / sizeof *names, 0, 0);
+  Text options = lazy_args(p, names, sizeof names / sizeof *names, 0, 0, 0);
   int outer = p->lazy_builder;
   p->lazy_builder = 1;
   p->rendering = 0;

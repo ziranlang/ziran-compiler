@@ -2,8 +2,8 @@
 
 /* Kotlin/JVM Char uses one UTF-16 unit. Pack the JDK range flags into
  * printable nibbles so the image only carries the requested predicate. */
-static Text character_predicate(Parser *p) {
-  enum { units = 65536, width = 44, letter_or_digit = 256 };
+static Text character_predicate(Parser *p, Text name, unsigned mask) {
+  enum { units = 65536, width = 44 };
 
   char *bits = source_alloc(p->src->arena, units / 4 + 1);
   memset(bits, 'A', units / 4);
@@ -19,7 +19,7 @@ static Text character_predicate(Parser *p) {
     if (end > units) {
       end = units;
     }
-    if (flags & letter_or_digit) {
+    if (flags & mask) {
       for (unsigned u = start; u < end; u++) {
         bits[u >> 2] += 1 << (u & 3);
       }
@@ -29,8 +29,8 @@ static Text character_predicate(Parser *p) {
     record += width;
   }
   return fmt(p,
-             "const $charBits=\"%s\";\n"
-             "function $isLetterOrDigit(c:string):boolean{const u=c.charCodeAt(0);"
-             "return (($charBits.charCodeAt(u>>>2)-65)&(1<<(u&3)))!==0;}\n",
-             bits);
+             "const $%sBits=\"%s\";\n"
+             "function $%s(c:string):boolean{const u=c.charCodeAt(0);"
+             "return (($%sBits.charCodeAt(u>>>2)-65)&(1<<(u&3)))!==0;}\n",
+             name, bits, name, name);
 }

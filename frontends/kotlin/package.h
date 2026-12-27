@@ -13,10 +13,16 @@ static void package_declaration(Parser *p, int hidden) {
   }
   int function = at(&look, "fun");
   next(&look);
-  if (function) {
-    parameters(&look);
+  if (function || at(p, "val")) {
+    if (function) {
+      parameters(&look);
+    }
     Parser receiver = look;
-    next(&receiver);
+    Text owner = next(&receiver);
+    if (!strcmp(owner, "List") && take(&receiver, "<")) {
+      type(&receiver);
+      need(&receiver, ">");
+    }
     if (take(&receiver, ".")) {
       look = receiver;
     }
@@ -99,6 +105,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     Parser p = shared;
     p.src = file->source;
     p.file_id = (unsigned)i + 1;
+    p.collecting = 1;
     kotlin_body(&p);
     if (package && strcmp(package, p.package_name)) {
       source_error(p.src, 0, "expected Kotlin package '%s', found '%s'", package,
@@ -109,10 +116,13 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     file->declarations = p.declarations;
     shared.locals = p.locals;
     shared.properties = p.properties;
+    shared.enum_entries = p.enum_entries;
     shared.results = p.results;
+    shared.suspending = p.suspending;
     shared.composables = p.composables;
     shared.getters = p.getters;
     shared.extensions = p.extensions;
+    shared.extension_getters = p.extension_getters;
     shared.annotations = p.annotations;
     shared.reified_functions = p.reified_functions;
     shared.interfaces = p.interfaces;
@@ -138,7 +148,9 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.serial = p.serial;
     shared.uri |= p.uri;
     shared.random_used |= p.random_used;
+    shared.exception_types |= p.exception_types;
     shared.result |= p.result;
+    shared.coroutine_used |= p.coroutine_used;
     shared.pair |= p.pair;
     shared.count_matching |= p.count_matching;
     shared.decimal |= p.decimal;
@@ -150,6 +162,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.division |= p.division;
     shared.ranges |= p.ranges;
     shared.sum |= p.sum;
+    shared.group_by |= p.group_by;
   }
   shared.src = entry;
   Node *root = kotlin_tree(&shared, "");

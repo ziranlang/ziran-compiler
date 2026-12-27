@@ -1,9 +1,9 @@
 /* Kotlin evaluates the size and initializer once, then calls the initializer
  * in index order. Only primitive arrays have a zero-initializing overload. */
 static Text indexed_collection(Parser *p, Text name) {
-  int shorts = !strcmp(name, "ShortArray");
+  int primitive = !strcmp(name, "DoubleArray") || !strcmp(name, "ShortArray");
   Text generic = "";
-  if (!shorts && take(p, "<")) {
+  if (!primitive && take(p, "<")) {
     generic = fmt(p, "<%s>", type(p));
     need(p, ">");
   }
@@ -16,8 +16,8 @@ static Text indexed_collection(Parser *p, Text name) {
     need(p, ")");
   } else {
     need(p, ")");
-    init = shorts && !at(p, "{") ? "($index:number)=>0" : lambda(p);
+    init = primitive && !at(p, "{") ? "($index:number)=>0" : named_lambda(p, 0, name);
   }
   p->list_init = 1;
-  return fmt(p, "$listInit%s(%s,%s%s)", generic, size, init, shorts ? ",true" : "");
+  return fmt(p, "$listInit%s(%s,%s%s)", generic, size, init, primitive ? ",true" : "");
 }

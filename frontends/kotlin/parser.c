@@ -32,7 +32,7 @@ typedef struct Name {
   struct Name *next;
   Numeric numeric;
   Text declared_type, access, slots;
-  int content;
+  int content, pending_init, suspends;
 } Name;
 
 typedef struct Binding {
@@ -44,21 +44,26 @@ typedef struct {
   Source *src;
   size_t pos, start;
   int newline;
-  Text token;
+  Text token, lambda_label;
   unsigned depth;
-  Name *fields, *locals;
-  int ranges, sum, receiver, division;
+  Name *fields, *locals, *enum_entries;
+  Text enum_owner;
+  unsigned init_depth;
+  int ranges, sum, receiver, division, group_by;
   int coerce, substring, narrow, list_init;
   int decimal, char_predicate, count_matching, pair, uri, result;
   Text uri_import, random_import;
   int random_used, local_delegates;
   Name *properties, *composables;
-  int lazy_star, lazy_builder, material_star;
-  int compose_star, compose_used, rendering, compose_annotation, hidden_function;
+  int coroutine_star, lazy_star, lazy_builder, material_star, layout_star,
+      layout_receiver, collecting;
+  int compose_star, saveable_star, compose_used, rendering, compose_annotation,
+      hidden_function;
   size_t unit_if;
-  Name *results;
+  Name *results, *suspending;
+  int suspend_modifier, in_suspend, coroutine_used, exception_types;
   Numeric receiver_kind;
-  Name *extensions, *getters, *annotations;
+  Name *extensions, *getters, *annotations, *extension_getters;
   struct ClassLiteral *literals;
   Binding *type_imports, *source_types;
   Binding *imports, *interfaces, *constructors;
@@ -362,13 +367,44 @@ static int runtime_symbol(Parser *p, Text n, Text symbol) {
 
 static void annotation_item(Parser *p) {
   Text n = qualified(p);
+  /* OptIn arguments are compile-time marker classes. Resolve them here so
+   * a missing marker cannot become a runtime Java class literal. */
+  Text annotation_path = lookup(p->type_imports, n);
+  if (annotation_path ? !strcmp(annotation_path, "kotlin.OptIn")
+                      : !strcmp(n, "OptIn")) {
+    need(p, "(");
+    do {
+      Text marker = name(p), path = lookup(p->type_imports, marker);
+      while (take(p, ".")) {
+        marker = fmt(p, "%s.%s", marker, name(p));
+        path = marker;
+      }
+      if (!(path ? (!strcmp(
+                        path,
+                        "androidx.compose.foundation.layout.ExperimentalLayoutApi") ||
+                    !strcmp(path, "kotlinx.coroutines.ExperimentalCoroutinesApi"))
+                 : ((p->layout_star && !strcmp(marker, "ExperimentalLayoutApi")) ||
+                    (p->coroutine_star &&
+                     !strcmp(marker, "ExperimentalCoroutinesApi"))))) {
+        source_error(p->src, p->start, "unresolved opt-in marker %s", marker);
+      }
+      need(p, ":");
+      need(p, ":");
+      need(p, "class");
+    } while (take(p, ",") && !at(p, ")"));
+    need(p, ")");
+    return;
+  }
   if (runtime_symbol(p, n, "Composable")) {
     p->compose_annotation = 1;
     return;
   }
-  if (!has(p->annotations, n) && strcmp(n, "Suppress") && strcmp(n, "Deprecated") &&
-      strcmp(n, "Target") && strcmp(n, "Retention") && strcmp(n, "JvmName") &&
-      strcmp(n, "JvmStatic") && strcmp(n, "MustBeDocumented") &&
+  int lint =
+      !strcmp(n, "android.annotation.SuppressLint") ||
+      (annotation_path && !strcmp(annotation_path, "android.annotation.SuppressLint"));
+  if (!lint && !has(p->annotations, n) && strcmp(n, "Suppress") &&
+      strcmp(n, "Deprecated") && strcmp(n, "Target") && strcmp(n, "Retention") &&
+      strcmp(n, "JvmName") && strcmp(n, "JvmStatic") && strcmp(n, "MustBeDocumented") &&
       strcmp(n, "Repeatable")) {
     source_error(p->src, p->start, "unsupported Kotlin annotation %s", n);
   }
@@ -410,6 +446,14 @@ static Text type(Parser *p) {
     source_error(p->src, p->start, "unsupported composable function type");
   }
   if (take(p, "*")) {
+    p->depth--;
+    return "any";
+  }
+  if (take(p, "suspend")) {
+    if (!at(p, "(")) {
+      source_error(p->src, p->start, "expected suspend function type");
+    }
+    type(p);
     p->depth--;
     return "any";
   }
@@ -463,7 +507,8 @@ static Text type(Parser *p) {
       t = fmt(p, "$Pair<%s,%s>", item, second);
     } else {
       while (take(p, ",")) {
-        type(p);
+        Text arg = type(p);
+        item = fmt(p, "%s,%s", item, arg);
       }
       if (!strcmp(n, "Array") || !strcmp(n, "List") || !strcmp(n, "MutableList") ||
           !strcmp(n, "Sequence") || !strcmp(n, "Collection") || !strcmp(n, "Set")) {
@@ -486,6 +531,18 @@ static Text type(Parser *p) {
     t = "number";
   } else if (strlen(n) >= 5 && !strcmp(n + strlen(n) - 5, "Array")) {
     t = "number[]";
+  }
+  if (!strcmp(n, "Continuation") && lookup(p->type_imports, n) &&
+      !strcmp(lookup(p->type_imports, n), "kotlin.coroutines.Continuation")) {
+    p->coroutine_used = 1;
+  }
+  if (!lookup(p->source_types, n)) {
+    if (!strcmp(n, "IllegalArgumentException")) {
+      p->exception_types |= 1;
+    }
+    if (!strcmp(n, "IllegalStateException")) {
+      p->exception_types |= 2;
+    }
   }
   if (projected && at(p, "&")) {
     source_error(p->src, p->start, "invalid projected intersection");
@@ -582,7 +639,8 @@ static Text reference(Parser *p, Text n) {
     return fmt(p, "%s()", n);
   }
   if (has(p->fields, n) && !has(p->locals, n)) {
-    return fmt(p, "this.%s", n);
+    Name *field = find_name(p->fields, n);
+    return field->access ? field->access : fmt(p, "this.%s", n);
   }
   return n;
 }
@@ -692,7 +750,39 @@ static Text infix_test(Parser *p, Text value) {
   if (take(p, "is") || take(p, "!is")) {
     test = checked_value(p, value, 0);
   } else if (take(p, "in") || take(p, "!in")) {
-    test = fmt(p, "%s.includes(%s)", expr(p, 7), value);
+    Parser look = *p;
+    int range = 0;
+    unsigned level = 0;
+    while (*look.token && !look.newline) {
+      if (!level && (at(&look, "..") || at(&look, "..<"))) {
+        range = 1;
+        break;
+      }
+      if (!level &&
+          (at(&look, ")") || at(&look, "}") || at(&look, "]") || at(&look, ",") ||
+           at(&look, "&&") || at(&look, "||") || at(&look, "->") || at(&look, ";"))) {
+        break;
+      }
+      if (at(&look, "(") || at(&look, "[") || at(&look, "{")) {
+        level++;
+      } else if (at(&look, ")") || at(&look, "]") || at(&look, "}")) {
+        level--;
+      }
+      next(&look);
+    }
+    if (range) {
+      Text lower = expr(p, 10);
+      int exclusive = take(p, "..<");
+      if (!exclusive) {
+        need(p, "..");
+      }
+      Text upper = expr(p, 10);
+      test =
+          fmt(p, "(($lo:any,$hi:any,$value:any)=>$value>=$lo&&$value%s$hi)(%s,%s,%s)",
+              exclusive ? "<" : "<=", lower, upper, value);
+    } else {
+      test = fmt(p, "%s.includes(%s)", expr(p, 7), value);
+    }
   } else {
     return NULL;
   }
@@ -710,9 +800,24 @@ static Text branch_value(Parser *p, Numeric *kind) {
 /* Bind the subject once, even when it is a call with side effects. */
 static Text choice(Parser *p, int statement_context) {
   int subject = take(p, "(");
-  Text arg = "null";
+  Text arg = "null", temp = fmt(p, "$subject%u", p->serial++);
+  Name *outer = p->locals, *covered = NULL;
   if (subject) {
-    arg = expr(p, 0);
+    Text local = NULL;
+    if (take(p, "val")) {
+      local = name(p);
+      if (take(p, ":")) {
+        type(p);
+      }
+      need(p, "=");
+    }
+    Numeric numeric;
+    arg = typed_expr(p, 0, &numeric);
+    if (local) {
+      bind_name(p, &p->locals, local);
+      p->locals->access = temp;
+      p->locals->numeric = numeric;
+    }
     need(p, ")");
   }
   need(p, "{");
@@ -721,27 +826,55 @@ static Text choice(Parser *p, int statement_context) {
   while (!at(p, "else") && !at(p, "}")) {
     Text cond = "";
     do {
-      Text test = subject ? infix_test(p, "$subject") : NULL;
+      Text test = subject ? infix_test(p, temp) : NULL;
       if (!test) {
         Text value = expr(p, 0);
-        test = subject ? fmt(p, "$subject===%s", value) : value;
+        if (subject) {
+          bind_name(p, &covered, value);
+        }
+        test = subject ? fmt(p, "%s===%s", temp, value) : value;
       }
       cond = fmt(p, "%s%s%s", cond, *cond ? "||" : "", test);
     } while (take(p, ","));
     need(p, "->");
+    size_t previous_unit = p->unit_if;
+    if (statement_context) {
+      p->unit_if = p->start + 1;
+    }
     Text v = branch_value(p, &kind);
+    p->unit_if = previous_unit;
     result = fmt(p, "%s(%s)?(%s):", result, cond, v);
     take(p, ";");
   }
   Text other = "undefined";
-  if (!statement_context || !at(p, "}")) {
+  if (!statement_context && at(p, "}") && subject) {
+    Name *slot = find_name(outer, arg);
+    Text owner = !strcmp(arg, "this") ? p->enum_owner
+                 : slot               ? slot->declared_type
+                                      : NULL;
+    int matched = 0;
+    for (Name *entry = p->enum_entries; owner && entry; entry = entry->next) {
+      if (strcmp(owner, entry->declared_type)) {
+        continue;
+      }
+      if (!has(covered, entry->name)) {
+        source_error(p->src, p->start, "missing when branch for %s", entry->name);
+      }
+      matched = 1;
+    }
+    if (!matched) {
+      source_error(p->src, p->start, "expected 'else' in when expression");
+    }
+    other = "(()=>{throw {$exception:'NoWhenBranchMatchedException'};})()";
+  } else if (!at(p, "}")) {
     need(p, "else");
     need(p, "->");
     other = branch_value(p, &kind);
   }
   take(p, ";");
   need(p, "}");
-  return fmt(p, "(($subject:any)=>(%s%s))(%s)", result, other, arg);
+  p->locals = outer;
+  return fmt(p, "((%s:any)=>(%s%s))(%s)", temp, result, other, arg);
 }
 
 static Text object_fields(Parser *p) {
@@ -764,6 +897,7 @@ static Text object_fields(Parser *p) {
 
 #include "indexed.h"
 #include "uri.h"
+#include "coroutines.h"
 
 #include "class_literals.h"
 
@@ -784,6 +918,30 @@ static Text primary(Parser *p, Numeric *kind) {
     return uri;
   }
   if (take(p, "object")) {
+    if (take(p, ":")) {
+      need(p, "Continuation");
+      need(p, "<");
+      type(p);
+      need(p, ">");
+      need(p, "{");
+      Text members = "";
+      while (!take(p, "}")) {
+        need(p, "override");
+        if (take(p, "val")) {
+          need(p, "context");
+          need(p, "=");
+          need(p, "EmptyCoroutineContext");
+          members = fmt(p, "%scontext:$emptyContext,", members);
+        } else {
+          need(p, "fun");
+          Name *outer = p->fields;
+          members = fmt(p, "%s%s,", members, function(p, METHOD));
+          p->fields = outer;
+        }
+      }
+      p->coroutine_used = 1;
+      return fmt(p, "({%s})", members);
+    }
     return fmt(p, "({%s})", object_fields(p));
   }
   if (take(p, "[")) {
@@ -812,6 +970,9 @@ static Text primary(Parser *p, Numeric *kind) {
   if (at(p, "{")) {
     return lambda(p);
   }
+  if (p->layout_receiver && take(p, "this")) {
+    return "$layout";
+  }
   if (p->receiver && take(p, "this")) {
     *kind = p->receiver_kind;
     return "$receiver";
@@ -831,7 +992,12 @@ static Text primary(Parser *p, Numeric *kind) {
       return fmt(p, "(%s?%s:undefined)", cond, a);
     }
     need(p, "else");
+    size_t previous_unit = p->unit_if;
+    if (allow_unit) {
+      p->unit_if = p->start + 1;
+    }
     Text b = branch_value(p, &right);
+    p->unit_if = previous_unit;
     *kind = left == right ? left : NON_NUMERIC;
     return fmt(p, "(%s?%s:%s)", cond, a, b);
   }
@@ -876,8 +1042,20 @@ static Text primary(Parser *p, Numeric *kind) {
     if (at(&look, ":")) {
       next(p);
       next(p);
+      if (take(p, "isDigit")) {
+        p->char_predicate |= 2;
+        return "$isDigit";
+      }
+      if (take(p, "digitToInt")) {
+        p->char_predicate |= 6;
+        return "$digitToInt";
+      }
+      if (take(p, "digitToIntOrNull")) {
+        p->char_predicate |= 6;
+        return "$digitOrNull";
+      }
       need(p, "isLetterOrDigit");
-      p->char_predicate = 1;
+      p->char_predicate |= 1;
       return "$isLetterOrDigit";
     }
   }
@@ -886,6 +1064,9 @@ static Text primary(Parser *p, Numeric *kind) {
     binding = find_name(p->fields, n);
   }
   if (binding) {
+    if (binding->pending_init && p->init_depth && !at(p, "=")) {
+      source_error(p->src, position, "property read before initialization: %s", n);
+    }
     *kind = binding->numeric;
   }
   if (!binding && !strcmp(n, "kotlin")) {
@@ -926,12 +1107,36 @@ static Text primary(Parser *p, Numeric *kind) {
     p->pair = 1;
     return fmt(p, "new $Pair(%s)", arguments(p));
   }
+  if (p->receiver && !strcmp(n, "sorted") && take(p, "(")) {
+    need(p, ")");
+    return "$receiver.slice().sort(($a:any,$b:any)=>$a<$b?-1:$a>$b?1:0)";
+  }
+  if (!binding && !strcmp(n, "suspendCoroutine") && lookup(p->type_imports, n) &&
+      !strcmp(lookup(p->type_imports, n), "kotlin.coroutines.suspendCoroutine")) {
+    p->coroutine_used = 1;
+    if (!p->in_suspend) {
+      source_error(p->src, position, "suspendCoroutine outside suspend function");
+    }
+    if (take(p, "<")) {
+      type(p);
+      need(p, ">");
+    }
+    return fmt(p, "(yield %s)", lambda(p));
+  }
+  if (!binding && !strcmp(n, "checkNotNull") && at(p, "(") && !has(p->results, n)) {
+    Text args = arguments(p);
+    return fmt(p,
+               "(($v:any)=>{if($v===null)throw "
+               "{$exception:'IllegalStateException',message:'Required value was "
+               "null.'};return $v;})(%s)",
+               args);
+  }
   if (!strcmp(n, "println")) {
     return "$println";
   }
   if (((!strcmp(n, "List") || !strcmp(n, "MutableList")) &&
        (at(p, "(") || at(p, "<"))) ||
-      (!strcmp(n, "ShortArray") && at(p, "("))) {
+      ((!strcmp(n, "DoubleArray") || !strcmp(n, "ShortArray")) && at(p, "("))) {
     return indexed_collection(p, n);
   }
   if (!strcmp(n, "Short") && take(p, ".")) {
@@ -942,14 +1147,25 @@ static Text primary(Parser *p, Numeric *kind) {
     need(p, "MAX_VALUE");
     return "32767";
   }
-  if (!strcmp(n, "require") && at(p, "(") && !binding) {
+  if (!binding && !has(p->results, n) && !strcmp(n, "repeat") && at(p, "(")) {
+    Text args = call_arguments(p);
+    return fmt(
+        p,
+        "(($times:number,$action:any)=>{for(let $i=0;$i<$times;++$i)$action($i);})(%s)",
+        args);
+  }
+  if ((!strcmp(n, "require") || !strcmp(n, "check")) && at(p, "(") && !binding &&
+      !has(p->results, n)) {
+    int check = !strcmp(n, "check");
     Text test = arguments(p);
     Text message = at(p, "{") && !p->newline ? fmt(p, "String((%s)())", lambda(p))
+                   : check                   ? "'Check failed.'"
                                              : "'Failed requirement.'";
     return fmt(p,
                "(($ok:boolean)=>{if(!$ok)throw "
-               "{$exception:'IllegalArgumentException',message:%s};})(%s)",
-               message, test);
+               "{$exception:'%s',message:%s};})(%s)",
+               check ? "IllegalStateException" : "IllegalArgumentException", message,
+               test);
   }
   if (!strcmp(n, "Regex") && at(p, "(")) {
     return fmt(p, "new RegExp(%s)", arguments(p));
@@ -975,12 +1191,12 @@ static Text primary(Parser *p, Numeric *kind) {
   if (!strcmp(n, "minOf")) {
     return "Math.min";
   }
-  static Text const maths[] = {"abs",  "sqrt",  "sin",  "cos",  "tan",   "floor",
-                               "ceil", "exp",   "min",  "max",  "log10", "log2",
-                               "sign", "round", "asin", "acos", "atan",  "atan2",
-                               "PI",   "E",     NULL};
+  static Text const maths[] = {"abs",  "sqrt",  "sin",   "cos",  "tan",   "floor",
+                               "ceil", "exp",   "min",   "max",  "log10", "log2",
+                               "sign", "round", "asin",  "acos", "atan",  "atan2",
+                               "PI",   "E",     "hypot", NULL};
   for (int i = 0; maths[i]; i++) {
-    if (!strcmp(n, maths[i])) {
+    if (!binding && !has(p->results, n) && !strcmp(n, maths[i])) {
       if (!strcmp(n, "PI") || !strcmp(n, "E")) {
         *kind = FLOATING;
       }
@@ -988,7 +1204,7 @@ static Text primary(Parser *p, Numeric *kind) {
     }
   }
   if (at(p, "{") && !p->newline) {
-    return fmt(p, "%s(%s)", n, lambda(p));
+    return fmt(p, "%s(%s)", n, named_lambda(p, 0, n));
   }
   if (at(p, "(") && lookup(p->constructors, n)) {
     Parser look = *p;
@@ -1022,6 +1238,16 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     if (field) {
       *kind = field->numeric;
     }
+  }
+  Text private_getter = lookup(p->private_names, n);
+  Name *extension =
+      find_name(p->extension_getters, private_getter ? private_getter : n);
+  if (extension && !at(p, "(") &&
+      (!local || !local->declared_type ||
+       !strcmp(local->declared_type, extension->declared_type)) &&
+      !has(p->properties, fmt(p, "%s.%s", extension->declared_type, n))) {
+    *kind = extension->numeric;
+    return fmt(p, "$get_%s(%s)", extension->name, x);
   }
   if (!strcmp(n, "indices")) {
     p->ranges = 1;
@@ -1079,6 +1305,19 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     p->count_matching = 1;
     return fmt(p, "$countMatching(%s,%s)", x, predicate);
   }
+  if (!strcmp(n, "groupBy") && at(p, "{") && !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    p->group_by = 1;
+    return fmt(p, "$groupBy(%s,%s)", x, lambda(p));
+  }
+  if (at(p, "{") && !strcmp(n, "zipWithNext") && !has(p->extensions, n)) {
+    return fmt(p,
+               "(($xs:any,$f:any)=>{const $out:any[]=[];for(let "
+               "$i=1;$i<$xs.length;++$i)$out.push($f($xs[$i-1],$xs[$i]));return "
+               "$out;})(%s,%s)",
+               x, lambda(p));
+  }
   if (at(p, "{") && (!strcmp(n, "mapIndexed") || !strcmp(n, "sortedBy"))) {
     return collection_lambda(p, x, n);
   }
@@ -1087,12 +1326,54 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return fmt(p, "(($item:any)=>(%s)($item)?$item:null)(%s)", lambda(p), x);
   }
   if (at(p, "{")) {
-    return fmt(p, "%s%s%s(%s)", x, dot, n, lambda(p));
+    return fmt(p, "%s%s%s(%s)", x, dot, n, named_lambda(p, 0, n));
   }
   if (!at(p, "(")) {
     return fmt(p, "%s%s%s", x, dot, n);
   }
-  Text a = call_arguments(p);
+  Text a = named_arguments(p, n);
+  if ((!strcmp(n, "filter") || !strcmp(n, "every")) &&
+      (!strcmp(a, "$isDigit") || !strcmp(a, "$isLetterOrDigit")) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    /* Split strings into UTF-16 units, including unpaired surrogates. */
+    if (!strcmp(n, "filter")) {
+      return fmt(p,
+                 "(($xs:any)=>typeof "
+                 "$xs==='string'?$xs.split('').filter(%s).join(''):$xs.filter(%s))(%s)",
+                 a, a, x);
+    }
+    return fmt(p,
+               "(($xs:any)=>(typeof $xs==='string'?$xs.split(''):$xs).every(%s))(%s)",
+               a, x);
+  }
+  if (!strcmp(n, "roundToInt") && !*a && !has(p->extensions, n)) {
+    p->narrow = 1;
+    *kind = INTEGER;
+    return fmt(p,
+               "(($n:number)=>{if($n!==$n)throw "
+               "{$exception:'IllegalArgumentException',message:'Cannot round NaN "
+               "value.'};return $toInt(Math.round($n));})(%s)",
+               x);
+  }
+  if (!(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type)) &&
+      !has(p->extensions, n)) {
+    if (!*a && (!strcmp(n, "digitToInt") || !strcmp(n, "digitToIntOrNull"))) {
+      p->char_predicate |= 6;
+      if (!strcmp(n, "digitToInt")) {
+        *kind = INTEGER;
+      }
+      return fmt(p, "%s(%s)", !strcmp(n, "digitToInt") ? "$digitToInt" : "$digitOrNull",
+                 x);
+    }
+    if (!strcmp(n, "map") &&
+        (!strcmp(a, "$digitToInt") || !strcmp(a, "$digitOrNull"))) {
+      return fmt(p,
+                 "(($xs:any)=>(typeof $xs==='string'?$xs.split(''):$xs).map(%s))(%s)",
+                 a, x);
+    }
+  }
   if (!strcmp(n, "getOrNull") && *a) {
     return fmt(p, "(($xs:any,$i:number)=>$i>=0&&$i<$xs.length?$xs[$i]:null)(%s,%s)", x,
                a);
@@ -1102,16 +1383,26 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     *kind = !strcmp(n, "toIntOrNull") ? INTEGER : WIDE_INTEGER;
     return fmt(p, "$decimal(%s,%s)", x, *kind == INTEGER ? "false" : "true");
   }
+  if (!strcmp(n, "sorted") && !*a && !has(p->extensions, n)) {
+    return fmt(p, "%s.slice().sort(($a:any,$b:any)=>$a<$b?-1:$a>$b?1:0)", x);
+  }
   if (!strcmp(n, "toSet") && !*a) {
     return fmt(p, "[...new Set(%s)]", x);
   }
   if (!strcmp(n, "singleOrNull") && !*a) {
     return fmt(p, "(($items:any)=>$items.length===1?$items[0]:null)(%s)", x);
   }
+  Text local_extension = lookup(p->private_names, n);
+  if (local_extension && has(p->extensions, local_extension)) {
+    n = local_extension;
+  }
   if (has(p->extensions, n)) {
     return fmt(p, "%s(%s%s%s)", n, x, *a ? "," : "", a);
   }
-  if (!strcmp(n, "coerceIn") && receiver && !strcmp(dot, ".")) {
+  if (!strcmp(n, "coerceIn") &&
+      (receiver || !(local && local->declared_type &&
+                     lookup(p->source_types, local->declared_type))) &&
+      !strcmp(dot, ".")) {
     *kind = receiver;
     p->coerce = 1;
     return fmt(p, "$coerceIn(%s,%s)", x, a);
@@ -1186,31 +1477,52 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     p->sum = 1;
     return fmt(p, "$sum(%s)", x);
   }
+  if (!strcmp(n, "startCoroutine") && lookup(p->type_imports, n) &&
+      !strcmp(lookup(p->type_imports, n), "kotlin.coroutines.startCoroutine")) {
+    p->coroutine_used = 1;
+    return fmt(p, "$startCoroutine(%s,%s)", x, a);
+  }
   return fmt(p, "%s%s%s(%s)", x, dot, n, a);
+}
+
+/* Only commit to type arguments after finding the matching close and call.
+ * Ordinary comparisons keep their expression precedence. */
+static int generic_call_ahead(Parser *p) {
+  Parser look = *p;
+  int depth = 0;
+  do {
+    if (take(&look, "<")) {
+      depth++;
+    } else if (take(&look, ">")) {
+      depth--;
+    } else if (letter(*look.token) || at(&look, "?") || at(&look, ",") ||
+               at(&look, "*")) {
+      next(&look);
+    } else {
+      return 0;
+    }
+  } while (depth);
+  return at(&look, "(");
 }
 
 static Text typed_expr(Parser *p, int min, Numeric *result) {
   enter(p);
   Numeric kind = NON_NUMERIC;
   Text x = primary(p, &kind);
-  if (at(p, "<")) {
-    Parser look = *p;
-    next(&look);
-    if (letter(*look.token)) {
-      next(&look);
-      take(&look, "?");
-      if (take(&look, ">") && at(&look, "(")) {
-        next(p);
-        Text t = type(p);
-        need(p, ">");
-        if (has(p->reified_functions, x)) {
-          Text test = type_predicate(p, t, "v");
-          Text args = call_arguments(p);
-          x = fmt(p, "%s<%s>((v:any)=>%s%s%s)", x, t, test, *args ? "," : "", args);
-        } else {
-          x = fmt(p, "%s<%s>", x, t);
-        }
-      }
+  if (at(p, "<") && generic_call_ahead(p)) {
+    next(p);
+    Text t = type(p);
+    while (take(p, ",")) {
+      Text arg = type(p);
+      t = fmt(p, "%s,%s", t, arg);
+    }
+    need(p, ">");
+    if (has(p->reified_functions, x)) {
+      Text test = type_predicate(p, t, "v");
+      Text args = call_arguments(p);
+      x = fmt(p, "%s<%s>((v:any)=>%s%s%s)", x, t, test, *args ? "," : "", args);
+    } else {
+      x = fmt(p, "%s<%s>", x, t);
     }
   }
   for (;;) {
@@ -1248,7 +1560,13 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       if (!strcmp(x, "Math.sqrt") || !strcmp(x, "Math.sin") || !strcmp(x, "Math.cos")) {
         kind = FLOATING;
       }
-      x = fmt(p, "%s(%s)", x, call_arguments(p));
+      Name *member_call = !strncmp(x, "this.", 5) ? find_name(p->fields, x + 5) : NULL;
+      int suspend_call = member_call ? member_call->suspends
+                                     : has(p->suspending, x) && !has(p->locals, x);
+      if (suspend_call && !p->in_suspend && !p->collecting) {
+        source_error(p->src, p->start, "suspend call outside suspend function: %s", x);
+      }
+      x = fmt(p, suspend_call ? "(yield* %s(%s))" : "%s(%s)", x, named_arguments(p, x));
       continue;
     }
     if (take(p, "[")) {
@@ -1256,6 +1574,13 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       Text index = expr(p, 0);
       need(p, "]");
       x = fmt(p, "%s[%s]", x, index);
+      continue;
+    }
+    if (take(p, "!!")) {
+      x = fmt(p,
+              "(($value:any)=>{if($value===null)throw "
+              "{$exception:'NullPointerException',message:null};return $value;})(%s)",
+              x);
       continue;
     }
     if (at(p, "++") || at(p, "--")) {
@@ -1288,7 +1613,7 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     if (at(p, "?:")) {
       Parser look = *p;
       next(&look);
-      if (at(&look, "return")) {
+      if (at(&look, "return") || at(&look, "continue") || at(&look, "break")) {
         break;
       }
     }
@@ -1348,7 +1673,56 @@ static Text block(Parser *p) {
   return fmt(p, "{%s}", body);
 }
 
+static Text kotlin_for(Parser *p) {
+  need(p, "(");
+  Name *outer = p->locals;
+  Text binds = "", n;
+  if (take(p, "(")) {
+    n = fmt(p, "$row%u", p->serial++);
+    unsigned index = 0;
+    do {
+      Text part = name(p);
+      if (strcmp(part, "_")) {
+        bind_name(p, &p->locals, part);
+        binds = fmt(
+            p,
+            "%sconst %s=Array.isArray(%s)?(%s as any)[%u]:(%s as any).component%u();",
+            binds, part, n, n, index, n, index + 1);
+      }
+      index++;
+    } while (take(p, ",") && !at(p, ")"));
+    need(p, ")");
+  } else {
+    n = name(p);
+    bind_name(p, &p->locals, n);
+  }
+  Name *body_locals = p->locals;
+  p->locals = outer;
+  need(p, "in");
+  Text values = expr(p, 0);
+  need(p, ")");
+  p->locals = body_locals;
+  Text body = statement(p);
+  p->locals = outer;
+  return fmt(p, "for(const %s of %s){%s%s}", n, values, binds, body);
+}
+
+static void return_label(Parser *p) {
+  if (take(p, "@")) {
+    if (!p->lambda_label || !at(p, p->lambda_label)) {
+      source_error(p->src, p->start, "unresolved lambda return label: %s", p->token);
+    }
+    next(p);
+  }
+}
+
 static Text stmt(Parser *p) {
+  if (at(p, "@")) {
+    annotations(p);
+    if (p->compose_annotation) {
+      source_error(p->src, p->start, "unsupported composable statement");
+    }
+  }
   if (at(p, "fun")) {
     Parser look = *p;
     next(&look);
@@ -1360,7 +1734,7 @@ static Text stmt(Parser *p) {
   if (letter(*p->token)) {
     Parser look = *p;
     next(&look);
-    if (at(&look, "@") && !at(p, "break") && !at(p, "continue")) {
+    if (at(&look, "@") && !at(p, "return") && !at(p, "break") && !at(p, "continue")) {
       Text label = next(p);
       next(p);
       return fmt(p, "%s: %s", label, statement(p));
@@ -1423,6 +1797,38 @@ static Text stmt(Parser *p) {
       return fmt(p, "const $parts%u=%s;%s", temp, expr(p, 0), binds);
     }
     Text n = name(p);
+    if (immutable && take(p, ".")) {
+      Text owner = n, property = name(p);
+      int annotated = take(p, ":");
+      Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
+      Text ret = annotated ? fmt(p, ":%s", type(p)) : "";
+      need(p, "get");
+      need(p, "(");
+      need(p, ")");
+      int outer = p->receiver;
+      Numeric outer_kind = p->receiver_kind;
+      p->receiver = 1;
+      p->receiver_kind = numeric_type(owner);
+      Name *saved = p->locals;
+      for (Name *field = p->properties; field; field = field->next) {
+        size_t len = strlen(owner);
+        if (!strncmp(field->name, owner, len) && field->name[len] == '.') {
+          bind_name(p, &p->locals, field->name + len + 1);
+          p->locals->access = fmt(p, "$receiver.%s", p->locals->name);
+          p->locals->numeric = field->numeric;
+        }
+      }
+      Numeric inferred = NON_NUMERIC;
+      Text body =
+          take(p, "=") ? fmt(p, "{return %s;}", typed_expr(p, 0, &inferred)) : block(p);
+      p->receiver = outer;
+      p->receiver_kind = outer_kind;
+      p->locals = saved;
+      bind_name(p, &p->extension_getters, property);
+      p->extension_getters->numeric = annotated ? declared : inferred;
+      p->extension_getters->declared_type = owner;
+      return fmt(p, "function $get_%s($receiver:any)%s%s", property, ret, body);
+    }
     int annotated = take(p, ":");
     Text declared_type = annotated ? p->token : NULL;
     Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
@@ -1459,11 +1865,8 @@ static Text stmt(Parser *p) {
     Text v = typed_expr(p, 0, &inferred);
     Text guard = "";
     if (take(p, "?:")) {
-      need(p, "return");
       Text temp = fmt(p, "$checked%u", p->serial++);
-      Text early = p->newline || at(p, "}") || at(p, ";")
-                       ? "return;"
-                       : fmt(p, "return %s;", expr(p, 0));
+      Text early = statement(p);
       guard = fmt(p, "const %s=%s;if(%s===null){%s}", temp, v, temp, early);
       v = temp;
     }
@@ -1476,12 +1879,7 @@ static Text stmt(Parser *p) {
     return fmt(p, "%s%s %s%s=%s;", guard, immutable ? "const" : "let", n, t, v);
   }
   if (take(p, "for")) {
-    need(p, "(");
-    Text n = name(p);
-    need(p, "in");
-    Text values = expr(p, 0);
-    need(p, ")");
-    return fmt(p, "for(const %s of %s)%s", n, values, statement(p));
+    return kotlin_for(p);
   }
   if (take(p, "when")) {
     return fmt(p, "%s;", choice(p, 1));
@@ -1511,10 +1909,26 @@ static Text stmt(Parser *p) {
     return take(p, "@") ? fmt(p, "%s %s;", jump, name(p)) : fmt(p, "%s;", jump);
   }
   if (take(p, "return")) {
+    return_label(p);
     return p->newline || at(p, "}") || at(p, ";") ? "return;"
                                                   : fmt(p, "return %s;", expr(p, 0));
   }
-  return fmt(p, "%s;", expr(p, 0));
+  Name *field = NULL;
+  if (p->init_depth && p->depth == p->init_depth && !find_name(p->locals, p->token)) {
+    Parser look = *p;
+    if (take(&look, "this")) {
+      take(&look, ".");
+    }
+    Text key = next(&look);
+    if (at(&look, "=")) {
+      field = find_name(p->fields, key);
+    }
+  }
+  Text result = expr(p, 0);
+  if (field) {
+    field->pending_init = 0;
+  }
+  return fmt(p, "%s;", result);
 }
 
 static Text statement(Parser *p) {
@@ -1525,6 +1939,9 @@ static Text statement(Parser *p) {
 }
 
 static Text function(Parser *p, FunctionKind method) {
+  int suspend = p->suspend_modifier, outer_suspend = p->in_suspend;
+  p->suspend_modifier = 0;
+  p->in_suspend = suspend;
   int render = p->compose_annotation, outer_render = p->rendering;
   int hidden = p->hidden_function;
   p->hidden_function = p->compose_annotation = 0;
@@ -1540,6 +1957,9 @@ static Text function(Parser *p, FunctionKind method) {
   Text slots = "";
   Text generic = parameters(p);
   Text n = method == ANONYMOUS_FUNCTION ? "" : name(p), args = "";
+  if (suspend && method == TOP_FUNCTION) {
+    bind_name(p, &p->suspending, n);
+  }
   if (render) {
     p->compose_used = 1;
     args = "$scope:any";
@@ -1552,12 +1972,23 @@ static Text function(Parser *p, FunctionKind method) {
     bind_name(p, &p->reified_functions, n);
     args = "$check:(v:any)=>boolean";
   }
+  int list_receiver = 0;
+  if (!strcmp(n, "List") && take(p, "<")) {
+    type(p);
+    need(p, ">");
+    list_receiver = 1;
+  }
   if (take(p, ".")) {
     p->receiver_kind = numeric_type(n);
     args = fmt(p, "$receiver:any");
     n = name(p);
     bind_name(p, &p->extensions, n);
     p->receiver = 1;
+    if (list_receiver) {
+      bind_name(p, &p->locals, "size");
+      p->locals->numeric = INTEGER;
+      p->locals->access = "$receiver.length";
+    }
   }
   need(p, "(");
   while (!take(p, ")")) {
@@ -1575,11 +2006,18 @@ static Text function(Parser *p, FunctionKind method) {
       need(p, ":");
       annotations(p);
       if (p->compose_annotation) {
+        int receiver = layout_symbol(p, p->token, "ColumnScope") ? 2
+                       : layout_symbol(p, p->token, "RowScope")  ? 3
+                                                                 : 0;
+        if (receiver) {
+          next(p);
+          need(p, ".");
+        }
         if (!render || rest || !at(p, "(")) {
           source_error(p->src, p->start, "unsupported composable function parameter");
         }
         p->compose_annotation = 0;
-        p->locals->content = 1;
+        p->locals->content = receiver ? receiver : 1;
       }
       if (!rest) {
         p->locals->numeric = numeric_type(p->token);
@@ -1590,7 +2028,8 @@ static Text function(Parser *p, FunctionKind method) {
         if (*t != '(' || !strstr(t, ")=>")) {
           source_error(p->src, p->start, "expected composable function type");
         }
-        t = fmt(p, "($scope:any%s%s", t[1] == ')' ? "" : ",", t + 1);
+        t = fmt(p, "($scope:any%s%s%s", p->locals->content > 1 ? ",$layout:any" : "",
+                t[1] == ')' ? "" : ",", t + 1);
       }
     }
     if (rest) {
@@ -1599,7 +2038,12 @@ static Text function(Parser *p, FunctionKind method) {
     }
     Text def = take(p, "=") ? fmt(p, "=%s", expr(p, 0)) : "";
     if (render) {
-      slots = fmt(p, "%s%s", slots, p->locals->content ? "c" : *def ? "d" : "v");
+      slots = fmt(p, "%s%s", slots,
+                  p->locals->content == 2   ? "C"
+                  : p->locals->content == 3 ? "R"
+                  : p->locals->content      ? "c"
+                  : *def                    ? "d"
+                                            : "v");
     }
     args = fmt(p, "%s%s%s:%s%s", args, *args ? "," : "", arg, t, def);
     if (!take(p, ",")) {
@@ -1619,6 +2063,7 @@ static Text function(Parser *p, FunctionKind method) {
       take(p, "=") ? fmt(p, "{return %s;}", typed_expr(p, 0, &inferred)) : block(p);
   if (method == METHOD) {
     bind_name(p, &p->fields, n);
+    p->fields->suspends = suspend;
   }
   if (method == TOP_FUNCTION || method == LOCAL_FUNCTION) {
     bind_name(p, &p->results, n);
@@ -1631,6 +2076,7 @@ static Text function(Parser *p, FunctionKind method) {
         body);
   }
   p->rendering = outer_render;
+  p->in_suspend = outer_suspend;
   p->locals = saved;
   p->reified = outer_reified;
   p->receiver = outer_receiver;
@@ -1641,6 +2087,10 @@ static Text function(Parser *p, FunctionKind method) {
   }
   if (method == ANONYMOUS_FUNCTION) {
     return fmt(p, "((%s)%s=>%s)", args, ret, body);
+  }
+  if (suspend) {
+    return fmt(p, "%s%s%s(%s):Generator<any,any,any>%s",
+               method == METHOD ? "*" : "function* ", n, generic, args, body);
   }
   int main = method == TOP_FUNCTION && !strcmp(n, "main");
   return fmt(p, "%s%s(%s)%s%s",
@@ -1698,6 +2148,15 @@ static Text kotlin_body(Parser *p) {
       if (!strcmp(path, "androidx.compose.runtime.*")) {
         p->compose_star = 1;
       }
+      if (!strcmp(path, "androidx.compose.runtime.saveable.*")) {
+        p->saveable_star = 1;
+      }
+      if (!strcmp(path, "androidx.compose.foundation.layout.*")) {
+        p->layout_star = 1;
+      }
+      if (!strcmp(path, "kotlinx.coroutines.*")) {
+        p->coroutine_star = 1;
+      }
       if (!strcmp(path, "androidx.compose.foundation.lazy.*")) {
         p->lazy_star = 1;
       }
@@ -1713,6 +2172,12 @@ static Text kotlin_body(Parser *p) {
         associate(p, &p->imports, alias, symbol);
       }
       continue;
+    }
+    if (take(p, "suspend")) {
+      p->suspend_modifier = 1;
+      if (!at(p, "fun")) {
+        source_error(p->src, p->start, "expected suspend function");
+      }
     }
     Parser probe = *p;
     if (at(&probe, "data") || at(&probe, "enum") || at(&probe, "annotation")) {
@@ -1746,11 +2211,9 @@ static Text kotlin_body(Parser *p) {
       decl = interface_decl(p);
     } else if (take(p, "enum")) {
       need(p, "class");
-      decl = klass(p, 0, 1);
+      decl = klass(p, 0, 1, 0);
     } else if (take(p, "object")) {
-      Text n = name(p);
-      Text fields = object_fields(p);
-      decl = fmt(p, "const %s={%s};", n, fields);
+      decl = klass(p, 0, 0, 1);
     } else if (take(p, "fun")) {
       decl = function(p, TOP_FUNCTION);
     } else if (at(p, "val") || at(p, "var")) {
@@ -1758,7 +2221,7 @@ static Text kotlin_body(Parser *p) {
     } else {
       int data = take(p, "data");
       need(p, "class");
-      decl = klass(p, data, 0);
+      decl = klass(p, data, 0, 0);
     }
     body = fmt(p, "%s%s\n", body, decl);
   }
@@ -1776,6 +2239,19 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->uri) {
     body = fmt(p, "%s%s", uri_support(p), body);
   }
+  if (p->exception_types & 1) {
+    body = fmt(
+        p, "type IllegalArgumentException={$exception:string,message:string|null};\n%s",
+        body);
+  }
+  if (p->exception_types & 2) {
+    body = fmt(
+        p, "type IllegalStateException={$exception:string,message:string|null};\n%s",
+        body);
+  }
+  if (p->coroutine_used) {
+    body = fmt(p, "%s%s", coroutine_support, body);
+  }
   if (p->result) {
     body = fmt(p, "%s%s", result_support, body);
   }
@@ -1790,6 +2266,17 @@ static Node *kotlin_tree(Parser *p, Text body) {
             "component2(){return this.second;}}\n%s",
             body);
   }
+  if (p->group_by) {
+    /* Map iteration preserves first key appearance. Each selector runs once,
+     * even when several items share a bucket. */
+    body = fmt(p,
+               "function $groupBy(xs:any,keyOf:any):Map<any,any[]>{"
+               "const groups=new Map<any,any[]>();for(const item of xs){"
+               "const key=keyOf(item);let bucket=groups.get(key);"
+               "if(bucket===undefined){bucket=[];groups.set(key,bucket);}"
+               "bucket.push(item);}return groups;}\n%s",
+               body);
+  }
   if (p->count_matching) {
     body = fmt(p,
                "function $countMatching(xs:any,pred:(v:any)=>boolean):number{"
@@ -1803,8 +2290,28 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->decimal) {
     body = fmt(p, "%s%s", decimal_parser(p), body);
   }
-  if (p->char_predicate) {
-    body = fmt(p, "%s%s", character_predicate(p), body);
+  /* The JDK character table uses bit 8 for letters or decimal digits,
+   * and bit 2 for decimal digits alone. */
+  if (p->char_predicate & 1) {
+    body = fmt(p, "%s%s", character_predicate(p, "isLetterOrDigit", 256), body);
+  }
+  if (p->char_predicate & 4) {
+    /* Decimal digits form consecutive runs from zero through nine. */
+    body =
+        fmt(p,
+            "function $digitOrNull(c:string):number|null{if(!$isDigit(c))return null;"
+            "let "
+            "u=c.charCodeAt(0),start=u;while(start>0&&$isDigit(String.fromCharCode("
+            "start-1)))--start;"
+            "return (u-start)%%10;}function $digitToInt(c:string):number{const "
+            "n=$digitOrNull(c);"
+            "if(n===null)throw {$exception:'IllegalArgumentException',message:'Char "
+            "'+c+' is not a decimal digit'};"
+            "return n;}\n%s",
+            body);
+  }
+  if (p->char_predicate & 2) {
+    body = fmt(p, "%s%s", character_predicate(p, "isDigit", 4), body);
   }
   Text text = fmt(
       p, "import { print as $println } from \"ziran\";\n%s%s%s%s%s%s%s%s",
@@ -1853,12 +2360,18 @@ static Node *kotlin_tree(Parser *p, Text body) {
 }
 
 Node *kotlin_parse(Source *source) {
-  Parser state = {.src = source};
+  Parser state = {.src = source, .collecting = 1};
   Text body = kotlin_body(&state);
   /* Resolve calls to later functions with the same declaration facts used
-   * for a package. Only programs defining composables need this extra pass. */
-  if (state.composables) {
-    state = (Parser){.src = source, .composables = state.composables};
+   * for a package. Recheck composition and suspension scopes on this pass. */
+  if (state.composables || state.compose_used || state.getters || state.suspending ||
+      state.extension_getters) {
+    state = (Parser){.src = source,
+                     .composables = state.composables,
+                     .getters = state.getters,
+                     .suspending = state.suspending,
+                     .extension_getters = state.extension_getters,
+                     .properties = state.properties};
     body = kotlin_body(&state);
   }
   return kotlin_tree(&state, body);

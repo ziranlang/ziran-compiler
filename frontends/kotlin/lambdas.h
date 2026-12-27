@@ -29,11 +29,20 @@ static int lambda_parameters(Parser look) {
  * requested components, in declaration order, once per invocation. */
 static Text value_statements(Parser *);
 
-static Text lambda_mode(Parser *p, int render) {
+static Text named_lambda(Parser *p, int render, Text label) {
+  Text outer_label = p->lambda_label;
+  p->lambda_label = label;
   need(p, "{");
   Name *saved = p->locals;
   Text params = "", binds = "";
-  if (!lambda_parameters(*p)) {
+  int receiver = p->layout_receiver;
+  if (render > 1) {
+    if (lambda_parameters(*p) && !take(p, "->")) {
+      source_error(p->src, p->start, "layout content takes no explicit parameter");
+    }
+    params = "$layout:any";
+    p->layout_receiver = render;
+  } else if (!lambda_parameters(*p)) {
     params = "it?:any";
     bind_name(p, &p->locals, "it");
   } else if (!take(p, "->")) {
@@ -66,7 +75,9 @@ static Text lambda_mode(Parser *p, int render) {
   int rendering = p->rendering;
   p->rendering = render;
   Text body = value_statements(p);
+  p->lambda_label = outer_label;
   p->rendering = rendering;
+  p->layout_receiver = receiver;
   p->locals = saved;
   if (render) {
     return fmt(
@@ -76,6 +87,10 @@ static Text lambda_mode(Parser *p, int render) {
         *params ? "," : "", params, binds, body);
   }
   return fmt(p, "(%s)=>{%s%s}", params, binds, body);
+}
+
+static Text lambda_mode(Parser *p, int render) {
+  return named_lambda(p, render, NULL);
 }
 
 static Text lambda(Parser *p) {

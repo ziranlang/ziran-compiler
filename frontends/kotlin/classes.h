@@ -34,6 +34,9 @@ static Text companion(Parser *p) {
   need(p, "{");
   Text members = "";
   while (!take(p, "}")) {
+    if (take(p, "private") || take(p, "internal") || take(p, "public")) {
+      continue;
+    }
     take(p, "const");
     if (take(p, "fun")) {
       members = fmt(p, "%s static %s", members, function(p, METHOD));
@@ -78,6 +81,12 @@ static Text property(Parser *p, Text *init) {
     }
     return fmt(p, "get %s():%s%s", n, t, body);
   }
+  if (annotated && !at(p, "=")) {
+    bind_name(p, &p->fields, n);
+    p->fields->numeric = declared;
+    p->fields->pending_init = 1;
+    return fmt(p, "%s:%s;", n, t);
+  }
   need(p, "=");
   Numeric inferred;
   Text value = typed_expr(p, 0, &inferred);
@@ -103,6 +112,10 @@ static Text enum_entries(Parser *p, Text owner) {
   int ordinal = 0;
   while (!at(p, "}") && !at(p, ";")) {
     Text item = name(p);
+    bind_name(p, &p->enum_entries, fmt(p, "%s.%s", owner, item));
+    p->enum_entries->declared_type = owner;
+    bind_name(p, &p->fields, item);
+    p->fields->access = p->enum_entries->name;
     values = fmt(p, "%s%s%s.%s", values, ordinal ? "," : "", owner, item);
     Text args = at(p, "(") ? arguments(p) : "";
     entries = fmt(p, "%s static readonly %s=new %s(\"%s\",%d%s%s);", entries, item,
@@ -117,9 +130,16 @@ static Text enum_entries(Parser *p, Text owner) {
   return fmt(p, "%s static readonly entries:%s[]=[%s];", entries, owner, values);
 }
 
-static Text klass(Parser *p, int data, int is_enum) {
+static Text klass(Parser *p, int data, int is_enum, int singleton) {
   Text n = name(p), generic = parameters(p), fields = "", params = "", init = "",
        methods = "", base = "", super = "", interfaces = "";
+  if (singleton) {
+    if (*generic || at(p, "(")) {
+      source_error(p->src, p->start,
+                   "object cannot have type or constructor parameters");
+    }
+    bind_name(p, &p->getters, n);
+  }
   int component = 0;
   if (is_enum) {
     fields = "readonly name:string;readonly ordinal:number;";
@@ -167,8 +187,15 @@ static Text klass(Parser *p, int data, int is_enum) {
         if (*base) {
           source_error(p->src, p->start, "multiple base classes");
         }
-        base = fmt(p, " extends %s", parent);
-        super = fmt(p, "super(%s);", arguments(p));
+        if (!strcmp(parent, "Exception") && !lookup(p->source_types, parent)) {
+          Text message = arguments(p);
+          fields = fmt(p, "%s$exception:string;message:string|null;", fields);
+          super = fmt(p, "this.$exception='%s';this.message=%s;", n,
+                      *message ? message : "null");
+        } else {
+          base = fmt(p, " extends %s", parent);
+          super = fmt(p, "super(%s);", arguments(p));
+        }
       } else {
         interfaces =
             fmt(p, "%s%s%s", interfaces, *interfaces ? "," : " implements ", parent);
@@ -187,17 +214,49 @@ static Text klass(Parser *p, int data, int is_enum) {
     } while (take(p, ","));
   }
   if (take(p, "{")) {
+    /* Initializers may call methods declared later in the class. */
+    Parser members = *p;
+    int level = 1, member_suspend = 0;
+    while (level && *members.token) {
+      if (take(&members, "{")) {
+        level++;
+        continue;
+      }
+      if (take(&members, "}")) {
+        level--;
+        continue;
+      }
+      if (level == 1 && take(&members, "suspend")) {
+        member_suspend = at(&members, "fun");
+        continue;
+      }
+      if (level == 1 && take(&members, "fun")) {
+        if (letter(*members.token)) {
+          bind_name(p, &p->fields, members.token);
+          p->fields->suspends = member_suspend;
+        }
+        member_suspend = 0;
+        continue;
+      }
+      next(&members);
+    }
     if (is_enum) {
+      p->enum_owner = n;
       methods = enum_entries(p, n);
     }
     while (!take(p, "}")) {
       annotations(p);
       if (take(p, "override") || take(p, "open") || take(p, "private") ||
-          take(p, "public") || take(p, ";")) {
+          take(p, "public") || take(p, "internal") || take(p, ";")) {
         continue;
       }
+      if (singleton && take(p, "const") && !at(p, "val")) {
+        source_error(p->src, p->start, "const requires val");
+      }
       if (take(p, "init")) {
+        p->init_depth = p->depth + 1;
         init = fmt(p, "%s%s", init, block(p));
+        p->init_depth = 0;
       } else if (take(p, "constructor")) {
         need(p, "(");
         need(p, ")");
@@ -218,12 +277,27 @@ static Text klass(Parser *p, int data, int is_enum) {
             source_error(p->src, p->start, "unsupported Kotlin operator");
           }
         }
+        p->suspend_modifier = take(p, "suspend");
         need(p, "fun");
         methods = fmt(p, "%s%s", methods, function(p, METHOD));
       }
     }
   }
+  for (Name *field = p->fields; field; field = field->next) {
+    if (field->pending_init) {
+      source_error(p->src, p->start, "property must be initialized: %s", field->name);
+    }
+  }
   p->fields = NULL;
+  p->enum_owner = NULL;
+  if (singleton) {
+    return fmt(p,
+               "class $object_%s%s%s{%s constructor(){%s%s}%s}"
+               "let $instance_%s:$object_%s;function %s():$object_%s{"
+               "if(!$instance_%s)$instance_%s=new $object_%s();return $instance_%s;}",
+               n, base, interfaces, fields, super, init, methods, n, n, n, n, n, n, n,
+               n);
+  }
   return fmt(p, "class %s%s%s%s{%s constructor(%s){%s%s}%s}", n, generic, base,
              interfaces, fields, params, super, init, methods);
 }
