@@ -241,7 +241,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
     }
     bind_name(p, &p->getters, n);
   }
-  Text copy_names = "", copy_params = "", copy_values = "";
+  Text copy_names = "", copy_params = "", copy_values = "", comparison = "";
   int component = 0;
   if (is_enum) {
     fields = "readonly name:string;readonly ordinal:number;";
@@ -308,6 +308,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         init = fmt(p, "%sthis.%s=%s;", init, field, field);
         if (data) {
           Text comma = component ? "," : "";
+          comparison =
+              fmt(p, "%s&&$kEquals(this.%s,$other.%s)", comparison, field, field);
           copy_names = fmt(p, "%s%s,", copy_names, field);
           copy_params = fmt(p, "%s%s$%s?:%s", copy_params, comma, field, t);
           copy_values = fmt(p, "%s%s$%s===undefined?this.%s:$%s", copy_values,
@@ -323,6 +325,10 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
     }
   }
   if (data && component) {
+    p->equality_used = 1;
+    methods =
+        fmt(p, "%s$kotlinEquals($other:any):boolean{return $other instanceof %s%s;}",
+            methods, n, comparison);
     associate(p, &p->data_fields, n, copy_names);
     bind_name(p, &p->fields, "copy");
     methods = fmt(p, "%scopy(%s){return new %s(%s);}", methods, copy_params, n,

@@ -74,6 +74,7 @@ typedef struct {
   size_t unit_if;
   Name *results, *suspending;
   int suspend_modifier, in_suspend, coroutine_used, mutex_used, exception_types;
+  int equality_used, state_flow_used;
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations, *extension_getters;
   struct ClassLiteral *literals;
@@ -535,6 +536,8 @@ static void annotations(Parser *p) {
 
 #include "zoned_time.h"
 
+static Text state_flow_type(Parser *, Text, Text);
+
 static Text type(Parser *p) {
   enter(p);
   annotations(p);
@@ -637,13 +640,15 @@ static Text type(Parser *p) {
         item = fmt(p, "%s,%s", item, arg);
       }
       if (!strcmp(n, "Array") || !strcmp(n, "List") || !strcmp(n, "MutableList") ||
-          !strcmp(n, "Collection") || !strcmp(n, "Set")) {
+          !strcmp(n, "Collection") || !strcmp(n, "Set") || !strcmp(n, "MutableSet")) {
         t = fmt(p, "%s[]", item);
       } else if ((!strcmp(n, "Map") || !strcmp(n, "MutableMap") ||
                   !strcmp(n, "LinkedHashMap")) &&
                  !lookup(p->source_types, n) && !imported_type) {
         p->map_used = 1;
         t = fmt(p, "$KMap<%s>", item);
+      } else if ((t = state_flow_type(p, n, item))) {
+        /* Resolved a kotlinx.coroutines.flow type. */
       } else if (!strcmp(n, "Sequence") && !lookup(p->source_types, n)) {
         p->sequence_used = 1;
         t = fmt(p, "$Sequence<%s>", item);
@@ -862,6 +867,7 @@ static const char sequence_support[] =
     "}\n";
 
 #include "maps.h"
+#include "equality.h"
 
 /* Keep the result kind with the expression produced by this parser. Distinct
  * expressions can have identical text in separate lexical scopes. */
@@ -895,13 +901,13 @@ static Text receiver_type(Parser *p, Text x) {
 static int set_receiver(Parser *p, Text x) {
   Text type = receiver_type(p, x);
   return collection_expression(p->set_expressions, x) ||
-         (type && !strcmp(type, "Set") && !lookup(p->source_types, type));
+         (type && (!strcmp(type, "Set") || !strcmp(type, "MutableSet")) &&
+          !lookup(p->source_types, type));
 }
 
 static Text set_result(Parser *p, Text values) {
-  return collection_result(
-      p, &p->set_expressions,
-      fmt(p, "(($s:any)=>{$s.$kotlinSet=true;return $s;})([...new Set(%s)])", values));
+  p->equality_used = 1;
+  return collection_result(p, &p->set_expressions, fmt(p, "$kSet(%s)", values));
 }
 
 static int map_receiver(Parser *p, Text x) {
@@ -1021,6 +1027,8 @@ static Text literal(Parser *p, Text t) {
     p->serializable_used |= q.serializable_used;
     p->datastore_used |= q.datastore_used;
     p->mutex_used |= q.mutex_used;
+    p->state_flow_used |= q.state_flow_used;
+    p->equality_used |= q.equality_used;
     p->random_used = q.random_used;
     p->result = q.result;
     p->references = q.references;
@@ -1115,7 +1123,8 @@ static Text infix_test(Parser *p, Text value) {
                  "hi)(%s,%s,%s)",
                  exclusive ? "<" : "<=", lower, upper, value);
     } else {
-      test = fmt(p, "%s.includes(%s)", expr(p, 7), value);
+      p->equality_used = 1;
+      test = fmt(p, "$kContains(%s,%s)", expr(p, 7), value);
     }
   } else {
     return NULL;
@@ -1296,6 +1305,7 @@ static Text object_fields(Parser *p) {
 #include "uri.h"
 #include "android_uri.h"
 #include "coroutines.h"
+#include "state_flow.h"
 #include "datastore.h"
 
 #include "class_literals.h"
@@ -1505,6 +1515,10 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n)) {
     Text owner = lookup(p->type_imports, n);
+    Text flow = state_flow_primary(p, n, owner);
+    if (flow) {
+      return flow;
+    }
     if (at(p, "(") && !has(p->results, n) &&
         (owner ? !strcmp(owner, "kotlinx.coroutines.sync.Mutex")
                : !strcmp(n, "Mutex") && has(p->wildcards, "kotlinx.coroutines.sync."))) {
@@ -1940,14 +1954,16 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   /* Kotlin read-only sets share collection operations with lists. Materialize
    * the unique elements once, in first-encounter order. */
-  int set = !strcmp(n, "setOf") || !strcmp(n, "emptySet");
+  int set = !strcmp(n, "setOf") || !strcmp(n, "emptySet") ||
+            (!strcmp(n, "mutableSetOf") && !binding && !has(p->results, n));
   if (set || !strcmp(n, "sequenceOf") || !strcmp(n, "listOf") ||
       !strcmp(n, "mutableListOf") || !strcmp(n, "emptyList") ||
       !strcmp(n, "arrayListOf") || !strcmp(n, "arrayOf") || !strcmp(n, "intArrayOf") ||
       !strcmp(n, "byteArrayOf") || !strcmp(n, "doubleArrayOf") ||
       !strcmp(n, "booleanArrayOf")) {
+    Text element = NULL;
     if (take(p, "<")) {
-      type(p);
+      element = type(p);
       need(p, ">");
     }
     Text items = arguments(p);
@@ -1962,7 +1978,9 @@ static Text primary(Parser *p, Numeric *kind) {
     if (set) {
       return set_result(p, fmt(p, "[%s]", items));
     }
-    Text result = fmt(p, "[%s]", items);
+    Text result = !*items && element && !strcmp(n, "mutableListOf")
+                      ? fmt(p, "([] as Array<%s>)", element)
+                      : fmt(p, "[%s]", items);
     if (!strcmp(n, "listOf") || !strcmp(n, "mutableListOf") ||
         !strcmp(n, "emptyList") || !strcmp(n, "arrayListOf")) {
       collection_result(p, &p->list_expressions, result);
@@ -2019,6 +2037,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  Text flow = state_flow_member(p, x, dot, n);
+  if (flow) {
+    return flow;
+  }
   if (!strcmp(n, "copy") && !strcmp(dot, ".")) {
     Name *target = find_name(p->locals, x);
     Text owner = !strcmp(x, "this") ? p->class_label
@@ -2216,6 +2238,21 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "add") && !(local && local->declared_type &&
                              lookup(p->source_types, local->declared_type))) {
+    if (at(p, "(") && !has(p->extensions, n)) {
+      Parser call = *p;
+      need(&call, "(");
+      Text item = expr(&call, 0);
+      take(&call, ",");
+      if (take(&call, ")")) {
+        *p = call;
+        p->equality_used = 1;
+        return fmt(p,
+                   "(($out:any,$item:any)=>{if($out.$kotlinSet===true&&"
+                   "$kContains($out,$item))return false;$out.push($item);return "
+                   "true;})(%s,%s)",
+                   x, item);
+      }
+    }
     n = "push";
   }
   if (!strcmp(n, "any") && !has(p->extensions, n) &&
@@ -2326,6 +2363,32 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!at(p, "(")) {
     return fmt(p, "%s%s%s", x, dot, n);
+  }
+  if (!strcmp(n, "filterTo") && !has(p->extensions, n) &&
+      !(local && local->declared_type &&
+        lookup(p->source_types, local->declared_type))) {
+    /* Append to the supplied collection in iteration order. The predicate can
+     * inspect prior insertions, so filtering into a temporary is incorrect. */
+    need(p, "(");
+    Text out = expr(p, 0);
+    int inside = take(p, ",") && !at(p, ")");
+    if (!inside) {
+      need(p, ")");
+    }
+    Text predicate = at(p, "{") ? named_lambda(p, 0, n) : expr(p, 0);
+    if (inside) {
+      take(p, ",");
+      need(p, ")");
+    }
+    p->equality_used = 1;
+    Text result =
+        fmt(p,
+            "(($xs:any,$out:any,$keep:any)=>{for(const $item of $xs)"
+            "if($keep($item)&&($out.$kotlinSet!==true||!$kContains($out,$item)))"
+            "$out.push($item);return $out;})(%s,%s,%s)",
+            x, out, predicate);
+    return collection_result(
+        p, set_receiver(p, out) ? &p->set_expressions : &p->list_expressions, result);
   }
   Text a = named_arguments(p, n);
   if ((!strcmp(n, "filter") || !strcmp(n, "every")) &&
@@ -2665,12 +2728,25 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     next(p);
     Numeric right;
     Text y = typed_expr(p, prec + 1, &right), op = binary[i].lower;
+    if (prec == 4 && strlen(binary[i].op) == 2 && !(kind && right) &&
+        strcmp(x, "null") && strcmp(y, "null")) {
+      p->equality_used = 1;
+      x = fmt(p, "(%s$kEquals(%s,%s))", *op == '!' ? "!" : "", x, y);
+      kind = NON_NUMERIC;
+      continue;
+    }
+    Text changed = state_flow_binary(p, x, op, y);
+    if (changed) {
+      x = changed;
+      kind = NON_NUMERIC;
+      continue;
+    }
     if ((!strcmp(op, "+") || !strcmp(op, "-")) && set_receiver(p, x)) {
       Text items = !strcmp(op, "+")
                        ? fmt(p, "%s.concat(%s)", x, y)
                        : fmt(p,
                              "(($set:any[],$remove:any[])=>$set.filter(($v:any)=>"
-                             "!$remove.includes($v)))(%s,[].concat(%s))",
+                             "!$kContains($remove,$v)))(%s,[].concat(%s))",
                              x, y);
       x = set_result(p, items);
       kind = NON_NUMERIC;
@@ -3046,6 +3122,9 @@ static Text stmt(Parser *p) {
     p->locals->numeric = annotated ? declared : inferred;
     if (!annotated && !strncmp(v, "new $KMutex(", 12)) {
       declared_type = "$KMutex";
+    }
+    if (!annotated && !strncmp(v, "new $KStateFlow", 15)) {
+      declared_type = "$KStateFlow";
     }
     if (!annotated && set_receiver(p, v)) {
       declared_type = "Set";
@@ -3625,13 +3704,21 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->random_used) {
     body = fmt(p, "%s%s", kotlin_random_support, body);
   }
+  if (p->state_flow_used) {
+    body = fmt(p, "%s%s", state_flow_support, body);
+  }
+  if (p->equality_used || p->pair || p->map_used || p->state_flow_used) {
+    body = fmt(p, "%s%s", equality_support, body);
+  }
   if (p->pair) {
-    body =
-        fmt(p,
-            "class $Pair<A,B>{readonly first:A;readonly second:B;constructor(a:A,b:B){"
-            "this.first=a;this.second=b;}component1(){return this.first;}"
-            "component2(){return this.second;}}\n%s",
-            body);
+    body = fmt(
+        p,
+        "class $Pair<A,B>{readonly first:A;readonly second:B;constructor(a:A,b:B){"
+        "this.first=a;this.second=b;}component1(){return this.first;}"
+        "component2(){return this.second;}"
+        "$kotlinEquals(other:any):boolean{return other instanceof $Pair&&"
+        "$kEquals(this.first,other.first)&&$kEquals(this.second,other.second);}}\n%s",
+        body);
   }
   if (p->map_used) {
     body = fmt(p, "%s%s", map_support, body);

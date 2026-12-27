@@ -30,5 +30,9 @@ static const char map_support[] =
     "remove(key:K):any{const old=this.get(key);this.items.delete(key);return old;}\n"
     "toMap():any{const copy=new $KMap<K,V>([],false);for(const key of "
     "this.keys)copy.put(key,this.getValue(key));return copy;}\n"
+    "$kotlinEquals(other:any):boolean{if(!(other instanceof $KMap)||"
+    "this.length!==other.length)return false;for(const k of this.keys)"
+    "if(!other.containsKey(k)||!$kEquals(this.get(k),other.get(k)))return false;"
+    "return true;}\n"
     "clear(){this.items.clear();}\n"
     "}\n";

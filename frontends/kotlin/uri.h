@@ -148,8 +148,10 @@ static Text string_equals(Parser *p, Text x) {
     take(p, ",");
   }
   need(p, ")");
-  return fmt(p,
-             "(($a:any,$b:any,$fold:boolean)=>$a===$b||($fold&&$a!==null&&$b!==null&&"
-             "$a.toLowerCase()===$b.toLowerCase()))(%s,%s,%s)",
-             x, other, ignore);
+  p->equality_used = 1;
+  return fmt(
+      p,
+      "(($a:any,$b:any,$fold:boolean)=>$kEquals($a,$b)||($fold&&$a!==null&&$b!==null&&"
+      "$a.toLowerCase()===$b.toLowerCase()))(%s,%s,%s)",
+      x, other, ignore);
 }

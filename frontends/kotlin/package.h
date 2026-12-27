@@ -174,6 +174,8 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.builder_used |= p.builder_used;
     shared.coroutine_used |= p.coroutine_used;
     shared.mutex_used |= p.mutex_used;
+    shared.state_flow_used |= p.state_flow_used;
+    shared.equality_used |= p.equality_used;
     shared.pair |= p.pair;
     shared.count_matching |= p.count_matching;
     shared.decimal |= p.decimal;
