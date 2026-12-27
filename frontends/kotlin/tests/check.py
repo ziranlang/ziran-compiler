@@ -1,5 +1,6 @@
 """Exercise the SDK driver and run the serialized Kotlin programs."""
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 
@@ -53,6 +54,19 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
                                          text=True, timeout=15)
         if output != expected:
             raise AssertionError((name, output, expected))
+    image = Path(scratch) / "Format.zx"
+    subprocess.run([sdk / "build/ziran-compile", "source", fixtures / "Format.kt", "-o", image],
+                   cwd=sdk, check=True)
+    for locale, expected in [
+        ("en_US.UTF-8", 'Rating 4.3 / 5 · 4 rated\nStop · 1234:03\n-1.3 ms · average of 7 nightly values\n'
+                        '-005 · 120 · 1.24%\n4.0\n04 minutes\n-0.0 · 3 ·    -3\n80%\n3.500000\n1/2\n'),
+        ("de_DE.UTF-8", 'Rating 4,3 / 5 · 4 rated\nStop · 1234:03\n-1,3 ms · average of 7 nightly values\n'
+                        '-005 · 120 · 1,24%\n4,0\n04 minutes\n-0,0 · 3 ·    -3\n80%\n3,500000\n1/2\n'),
+    ]:
+        output = subprocess.check_output([sdk / "build/ziran-run", image], cwd=sdk,
+                                         env=dict(os.environ, LC_ALL=locale), text=True, timeout=15)
+        if output != expected:
+            raise AssertionError((locale, output, expected))
     invalid = Path(scratch) / "Invalid.kt"
     invalid.write_text("fun main() { val x = }\n")
     result = subprocess.run([sdk / "ziran", "build", invalid, "--target", "zx", "-o",

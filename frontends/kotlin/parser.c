@@ -61,7 +61,8 @@ typedef struct {
   int volatile_member, activity_star, activity_receiver;
   int ranges, sum, receiver, division, group_by, map_used;
   int coerce, substring, narrow, list_init;
-  int decimal, char_predicate, count_matching, pair, uri, android_uri, result;
+  int number_format, decimal, char_predicate, count_matching, pair, uri, android_uri,
+      result;
   Text uri_import, random_import;
   int random_used, local_delegates;
   Name *properties, *composables;
@@ -1093,6 +1094,7 @@ static const char sequence_support[] =
 
 #include "android_json.h"
 #include "maps.h"
+#include "number_format.h"
 #include "equality.h"
 
 /* Keep the result kind with the expression produced by this parser. Distinct
@@ -1266,6 +1268,7 @@ static Text literal(Parser *p, Text t) {
     p->narrow = q.narrow;
     p->list_init = q.list_init;
     p->decimal = q.decimal;
+    p->number_format |= q.number_format;
     p->char_predicate = q.char_predicate;
     p->count_matching = q.count_matching;
     p->pair = q.pair;
@@ -4424,6 +4427,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       !has(p->extensions, n)) {
     return fmt(p, "((%s)&255).toString(16).padStart(2,'0')", a);
   }
+  if (!strcmp(n, "format") && !has(p->extensions, n) && (*x == '"' || *x == '`') &&
+      !strcmp(dot, ".")) {
+    p->number_format = 1;
+    return collection_result(p, &p->string_expressions,
+                             fmt(p, "$kFormat(%s,[%s])", x, a));
+  }
   if (!strcmp(n, "toString")) {
     if (*a) {
       return fmt(p,
@@ -6051,6 +6060,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   /* The JDK character table uses bit 8 for letters or decimal digits,
    * and bit 2 for decimal digits alone. */
+  if (p->number_format) {
+    body = fmt(p, "%s%s", number_format_support, body);
+  }
   if (p->char_predicate & 1) {
     body = fmt(p, "%s%s", character_predicate(p, "isLetterOrDigit", 256), body);
   }
