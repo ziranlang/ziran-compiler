@@ -278,15 +278,76 @@ static void read_loaders(Frontend *f, const char *path, ZxValue entry,
   }
 }
 
-static void resolve_global(Frontend *f, LuaGlobal *global) {
+/* Optimized table and range calls are optional provider exports. Read the
+ * same descriptor as the project's native linker, even when the compiler
+ * checkout has newer exports than the installed package. */
+static const char *global_descriptor(Frontend *f, const char *name) {
+  Arena *arena = &f->arena;
+  ZxRuntime *r = f->runtime;
+  ZxValue records = package_field(r, f->package_snapshot, "packages");
+  for (PackageSource *s = f->package_sources; s; s = s->next) {
+    if (strcmp(package_slug(s->name), name)) {
+      continue;
+    }
+    const char *manifest = package_path(arena, s->directory, PACKAGE_ROOT_MANIFEST);
+    ZxValue record = package_field(r, records, s->name);
+    if (!s->linked && record.type == ZX_OBJECT) {
+      package_verify(manifest,
+                     package_string(r, arena,
+                                    package_field(r, record, "manifest_sha256"),
+                                    "manifest_sha256"));
+    }
+    ZxValue hosts = package_field(r, package_json(r, arena, manifest), "hosts");
+    ZxValue native = package_field(r, hosts, "native");
+    if (native.type != ZX_STRING) {
+      return NULL;
+    }
+    const char *file = package_string(r, arena, native, "native");
+    if (!package_subpath(file) ||
+        strcmp(package_provider_name(arena, s->name, file), name)) {
+      zx_error("invalid Lua provider descriptor for %s", s->name);
+    }
+    const char *path = package_path(arena, s->directory, file);
+    if (!s->linked && record.type == ZX_OBJECT) {
+      ZxValue files = package_field(r, record, "files");
+      package_verify(path,
+                     package_string(r, arena, package_field(r, files, file), file));
+    }
+    return path;
+  }
+  if (records.type == ZX_OBJECT) {
+    for (size_t i = 0; i < records.heap->length; i++) {
+      ZxValue provider = package_field(r, records.heap->items[i], "native_module");
+      if (provider.type != ZX_OBJECT ||
+          strcmp(name, package_string(r, arena, package_field(r, provider, "name"),
+                                      "name"))) {
+        continue;
+      }
+      const char *id = package_string(r, arena, records.heap->keys[i], "package name");
+      const char *file = package_string(
+          r, arena, package_field(r, provider, "descriptor"), "descriptor");
+      if (!package_subpath(file) ||
+          strcmp(package_provider_name(arena, id, file), name)) {
+        zx_error("invalid locked Lua provider descriptor for %s", id);
+      }
+      const char *lock = package_path(arena, package_import_root(f), PACKAGE_LOCK);
+      return package_path(arena, package_directory(arena, lock, id), file);
+    }
+    return NULL;
+  }
   const char *root = f->compiler_root;
   if (!root || !*root) {
-    return;
+    return NULL;
   }
-  size_t size = strlen(root) + strlen(global->name) + sizeof "/modules//native.json";
-  char *path = source_alloc(&f->arena, size);
-  snprintf(path, size, "%s/modules/%s/native.json", root, global->name);
-  if (!host_readable(path)) {
+  size_t size = strlen(root) + strlen(name) + sizeof "/modules//native.json";
+  char *path = source_alloc(arena, size);
+  snprintf(path, size, "%s/modules/%s/native.json", root, name);
+  return host_readable(path) ? path : NULL;
+}
+
+static void resolve_global(Frontend *f, LuaGlobal *global) {
+  const char *path = global_descriptor(f, global->name);
+  if (!path) {
     return;
   }
   size_t length;
