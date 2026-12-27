@@ -25,6 +25,7 @@ typedef struct Name {
   struct Name *functional, *members, *parameters, *arguments;
   const char *base;
   int constructors, is_interface, is_final, is_record, is_method;
+  int arity, by_arity;
   struct Name *arities;
   int lazy, steps;
   struct Name *components, *permitted, *nested, *outer, *captures;
@@ -481,7 +482,19 @@ static void android_listener(Java *j, size_t i, const char *simple) {
                        android_callbacks[i].members));
 }
 
-static void binding(Java *j, const char *name, const char *simple, size_t at) {
+/* Keep SDK types separate from built-ins used by generated helpers. */
+static const char *android_type_alias(Java *j, const char *simple) {
+  if (!strcmp(simple, "Map") || !strcmp(simple, "Set") || !strcmp(simple, "Array") ||
+      !strcmp(simple, "Date")) {
+    const char *alias = format(j, "$javaImported%s", simple);
+    declare(j, &j->import_aliases, simple, alias, 0);
+    return alias;
+  }
+  return simple;
+}
+
+static void binding(Java *j, const char *name, const char *simple, size_t at,
+                    Name **members) {
   const char *directory = format(j, "%s/modules", j->frontend->compiler_root);
   const char *target = source_import(j, name, at);
   const char *source = j->l.source->path, *slash = strrchr(source, '/');
@@ -520,11 +533,26 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
         for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
              ++i) {
           if (!strcmp(name, android_callbacks[i].name)) {
-            android_listener(j, i, simple);
+            const char *alias = android_type_alias(j, simple);
+            android_listener(j, i, alias);
+            /* Only the explicitly imported name participates in Java lookup.
+             * A reachable contract can also have been emitted transitively. */
+            for (size_t n = 0; n < sizeof android_overloads / sizeof *android_overloads;
+                 ++n) {
+              if (android_overloads[n].owner != i) {
+                continue;
+              }
+              declare(j, members, android_overloads[n].name,
+                      android_overloads[n].result, 0);
+              Name *m = *members;
+              m->arity = android_overloads[n].arity;
+              m->by_arity = 1;
+              m->overload = format(j, "%s$$arity%d", m->name, m->arity);
+            }
             const char *symbol = android_callbacks[i].symbol;
             if (*symbol) {
-              declare(j, &j->android_listeners, simple, symbol, 0);
-              write_word(j, format(j, "type %s = %s;", simple, symbol));
+              declare(j, &j->android_listeners, alias, symbol, 0);
+              write_word(j, format(j, "type %s = %s;", alias, symbol));
             }
             /* Raw Java actions in Android callbacks accept user classes as
              * well as lambda objects. Record only explicit SDK imports. */
@@ -540,14 +568,7 @@ static void binding(Java *j, const char *name, const char *simple, size_t at) {
         for (size_t i = 0;
              i < sizeof android_callback_refs / sizeof *android_callback_refs; ++i) {
           if (!strcmp(name, android_callback_refs[i].name)) {
-            /* These SDK imports share names with built-ins used by generated
-             * helper code. Keep the Java types separate. */
-            if (!strcmp(simple, "Map") || !strcmp(simple, "Set") ||
-                !strcmp(simple, "Array") || !strcmp(simple, "Date")) {
-              const char *alias = format(j, "$javaImported%s", simple);
-              declare(j, &j->import_aliases, simple, alias, 0);
-              simple = alias;
-            }
+            simple = android_type_alias(j, simple);
             write_word(j, format(j, "type %s = %s;", simple,
                                  android_callback_refs[i].storage));
             break;
@@ -648,8 +669,12 @@ static void path(Java *j, int imported) {
       expect(j, ";");
       return;
     }
-    binding(j, name, simple, at);
+    Name *prior = lookup(j->declared_types, simple);
+    Name *members =
+        prior && prior->type && !strcmp(prior->type, name) ? prior->members : NULL;
+    binding(j, name, simple, at, &members);
     declare(j, &j->declared_types, simple, name, 0);
+    j->declared_types->members = members;
   } else {
     j->package = name;
   }
@@ -1491,7 +1516,26 @@ static Name *resolve_method(Java *j, Name *method, const char *argument) {
   return NULL;
 }
 
+static Name *resolve_arity(Java *j, Name *method, int count) {
+  for (Name *m = method; m; m = lookup(m->next, method->name)) {
+    if (m->arity == count) {
+      return m;
+    }
+  }
+  error(j, format(j, "no overload of %s with %d arguments", method->name, count));
+  return NULL;
+}
+
 static const char *overloaded_call(Java *j, Name *method) {
+  if (method->by_arity) {
+    /* Lower the arguments once. Nested calls and array initializers can
+     * contain their own commas and must not affect the outer arity. */
+    size_t start = j->length;
+    int count = argument_list(j, NULL);
+    Name *resolved = resolve_arity(j, method, count);
+    wrap(j, start, resolved->overload, "");
+    return resolved->type;
+  }
   expect(j, "(");
   size_t start = j->length;
   write_word(j, "(");
@@ -2807,7 +2851,7 @@ static const char *operand(Java *j) {
         kind = "CharSequence";
         continue;
       }
-      Name *owner = lookup(j->declared_types, kind);
+      Name *owner = reified_declaration(j, kind);
       Name *field = !strcmp(kind, j->owner) ? lookup(j->members, name)
                     : owner                 ? lookup(owner->members, name)
                                             : NULL;
@@ -3771,7 +3815,7 @@ static void skip_body(Java *j) {
 
 /* Distinct arities can share one allocation function without inspecting
  * erased runtime argument types. Initializers run once before the chosen body. */
-static int constructor_arity(Java scan) {
+static int fixed_arity(Java scan) {
   scan.normalized = NULL;
   scan.buffer = NULL;
   scan.length = scan.capacity = 0;
@@ -3869,8 +3913,7 @@ static void class_names(Java *j) {
     const char *kind = constructor ? "void" : signature_type(&scan);
     const char *name = identifier(&scan);
     if (constructor) {
-      declare(j, &j->descriptor->arities, format(j, "%d", constructor_arity(scan)),
-              NULL, 0);
+      declare(j, &j->descriptor->arities, format(j, "%d", fixed_arity(scan)), NULL, 0);
     }
     if (j->descriptor->is_interface && !token_is(&scan.l, "(")) {
       is_static = 1;
@@ -3881,20 +3924,28 @@ static void class_names(Java *j) {
       Name *method = j->members;
       method->is_method = token_is(&scan.l, "(");
       method->parameter = single_parameter(scan);
+      method->arity = method->is_method ? fixed_arity(scan) : -1;
       if (j->descriptor->is_interface && method->is_method) {
         method->arguments = functional_parameters(scan);
       }
       method->is_final = scan.is_final;
       if (previous) {
+        int by_arity = previous->arity != method->arity;
         for (Name *p = previous; p; p = lookup(p->next, name)) {
-          if (!p->parameter || !method->parameter ||
-              !strcmp(p->parameter, method->parameter) ||
-              p->is_static != method->is_static) {
-            error(&scan, "overloads require distinct single parameter types");
+          if (p->arity < 0 || method->arity < 0 || p->is_static != method->is_static ||
+              (p->overload && p->by_arity != by_arity) ||
+              (by_arity ? p->arity == method->arity
+                        : !p->parameter || !method->parameter ||
+                              !strcmp(p->parameter, method->parameter))) {
+            error(&scan,
+                  "overloads require distinct fixed arities or single parameter types");
           }
-          p->overload = overload_name(j, p);
         }
-        method->overload = overload_name(j, method);
+        for (Name *p = method; p; p = lookup(p->next, name)) {
+          p->by_arity = by_arity;
+          p->overload = by_arity ? format(j, "%s$$arity%d", p->name, p->arity)
+                                 : overload_name(j, p);
+        }
       }
     }
     int braces = 0;
@@ -3976,10 +4027,11 @@ static void member(Java *j, int interface) {
   const char *name = identifier(j);
   Name *method = constructor ? NULL : lookup(j->members, name);
   if (method && method->overload) {
-    name = resolve_method(j, method, single_parameter(*j))->overload;
+    name = method->by_arity ? resolve_arity(j, method, fixed_arity(*j))->overload
+                            : resolve_method(j, method, single_parameter(*j))->overload;
   }
   if (constructor && j->descriptor->constructors > 1) {
-    write_word(j, format(j, "$init%d", constructor_arity(*j)));
+    write_word(j, format(j, "$init%d", fixed_arity(*j)));
   } else {
     write_word(j, constructor ? "constructor" : name);
   }
