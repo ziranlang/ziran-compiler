@@ -4630,6 +4630,9 @@ static void link_library(Python *p, const char *module, const char *file,
     emit(p->imports, ",ONE_THIRD:1/3,ONE_SIXTH:1/6,TWO_THIRD:2/3");
   }
   emit(p->imports, "};\n");
+  if (!strcmp(module, "os")) {
+    emit(p->imports, "$osRecords($lib_os);\n");
+  }
   if (names) {
     module_metadata(p->imports, module, names);
   } else {
