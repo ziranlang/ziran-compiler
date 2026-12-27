@@ -614,6 +614,77 @@ static inline long double modfl(long double x, long double *whole) {
   return modf(x, whole);
 }
 
+#include "../../../../../modules/math/ziran_bessel.h"
+
+/* POSIX integer orders. Compute the magnitude without negating INT_MIN.
+ * Bionic checks Y's pole and positive infinity before applying order parity. */
+static inline double jn(int n, double x) {
+  if (isnan(x)) {
+    return x;
+  }
+  unsigned order = n < 0 ? 0u - (unsigned)n : (unsigned)n;
+  double value = isinf(x) ? 0.0 : ziran_bessel(fabs(x), order, 'J');
+  return (order & 1) && ((n < 0) != signbit(x)) ? -value : value;
+}
+
+static inline double yn(int n, double x) {
+  if (isnan(x) || x < 0) {
+    return NAN;
+  }
+  if (x == 0) {
+    return -INFINITY;
+  }
+  if (isinf(x)) {
+    return 0;
+  }
+  unsigned order = n < 0 ? 0u - (unsigned)n : (unsigned)n;
+  double value = ziran_bessel(x, order, 'Y');
+  return n < 0 && (order & 1) ? -value : value;
+}
+
+static inline double j0(double x) {
+  return jn(0, x);
+}
+
+static inline double j1(double x) {
+  return jn(1, x);
+}
+
+static inline double y0(double x) {
+  return yn(0, x);
+}
+
+static inline double y1(double x) {
+  return yn(1, x);
+}
+
+#ifdef _GNU_SOURCE
+
+static inline float j0f(float x) {
+  return (float)j0(x);
+}
+
+static inline float j1f(float x) {
+  return (float)j1(x);
+}
+
+static inline float jnf(int n, float x) {
+  return (float)jn(n, x);
+}
+
+static inline float y0f(float x) {
+  return (float)y0(x);
+}
+
+static inline float y1f(float x) {
+  return (float)y1(x);
+}
+
+static inline float ynf(int n, float x) {
+  return (float)yn(n, x);
+}
+#endif
+
 /* The portable long double ABI is binary64. Round float arguments and
  * results at the function boundary while sharing the double implementation. */
 #define __c_variants(name)                                                             \
@@ -623,6 +694,7 @@ static inline long double modfl(long double x, long double *whole) {
   static inline long double name##l(long double x) {                                   \
     return (long double)name(x);                                                       \
   }
+
 // clang-format off
 __c_variants(acos)
 __c_variants(asin)
