@@ -164,7 +164,12 @@
      "const $typing_MutableSequence = $typingGeneric('MutableSequence', "
      "$lib__collections_abc.MutableSequence, 1);\n"},
     {"$typing_ByteString", "const $typing_ByteString = $typingGeneric('ByteString', "
-                           "$lib__collections_abc.ByteString, 0);\n"},
+                           "$lib__collections_abc.ByteString, 0);\n"
+                           "$typing_ByteString.$instanceCheck = (v) => {\n"
+                           "  $lib__warnings.$deprecated(\"'typing.ByteString' is "
+                           "deprecated and slated for removal in Python 3.14\");\n"
+                           "  return $issubclass($pythonType(v), $typing_ByteString);\n"
+                           "};\n"},
     {"$typing_MappingView", "const $typing_MappingView = $typingGeneric('MappingView', "
                             "$lib__collections_abc.MappingView, 1);\n"},
     {"$typing_KeysView", "const $typing_KeysView = $typingGeneric('KeysView', "
@@ -736,5 +741,7 @@
                               "}\n"},
     {"$typing_no_type_check_decorator",
      "function $typing_no_type_check_decorator(decorator) {\n"
+     "  $lib__warnings.$deprecated(\"'typing.no_type_check_decorator' is deprecated "
+     "and slated for removal in Python 3.15\");\n"
      "  return (...args) => $typing_no_type_check(decorator(...args));\n"
      "}\n"},

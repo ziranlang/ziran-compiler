@@ -1457,7 +1457,7 @@ static const char *const *library_exports(const char *module) {
     return core_typing_names;
   }
   if (!strcmp(module, "_warnings")) {
-    static const char *const place_names[] = {"_caller", NULL};
+    static const char *const place_names[] = {"_caller", "_source_line", NULL};
     return place_names;
   }
   if (!strcmp(module, "importlib")) {
@@ -3181,6 +3181,12 @@ static void expr(Python *p, Tree *n) {
   if (!n) {
     emit(p, "null");
     return;
+  }
+  /* A nested call or a decorator can be on a different line from its
+   * enclosing statement. Report the location where the call was made. */
+  if ((is(n, "Call") || (n->field && part_of(n, "decorator_list"))) &&
+      find_module(p, "warnings")) {
+    mark(p, n);
   }
   if (p->plain_view && plain_expression(p, n)) {
     return;
@@ -5050,7 +5056,10 @@ static void import_module(Python *p, Tree *n, unsigned id) {
 static void block(Python *p, Tree *body) {
   p->nesting++;
   for (Tree *n = body; n; n = more(n)) {
-    mark(p, n);
+    /* Applying a decorator starts the definition at the decorator expression,
+     * before the assignment of the resulting function or class. */
+    Tree *decorator = field(n, "decorator_list");
+    mark(p, decorator ? decorator : n);
     unsigned id = ++p->serial;
     Tree *v = field(n, "value"), *t = field(n, "target");
     if (is(n, "Pass") || is(n, "Global") || is(n, "Nonlocal")) {
@@ -5796,6 +5805,58 @@ static Tree *view_entry(Python *p, Tree *body) {
   return view;
 }
 
+/* Preserve the source text needed for warning diagnostics in saved images.
+ * Keep the registered call sites separate from the portable stack metadata. */
+static void diagnostic_text(Python *p, const char *s, size_t n) {
+  emit(p, "'");
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = s[i];
+    if (c == '\'' || c == '\\' || c < 32) {
+      emit(p, "\\x%02x", c);
+    } else {
+      emit(p, "%c", c);
+    }
+  }
+  emit(p, "'");
+}
+
+static void diagnostic_calls(Tree *n, unsigned char *calls, size_t size) {
+  for (; n; n = n->next) {
+    if ((is(n, "Call") || (n->field && part_of(n, "decorator_list"))) &&
+        n->offset < size) {
+      calls[n->offset] = 1;
+    }
+    diagnostic_calls(n->child, calls, size);
+  }
+}
+
+static void warning_locations(Python *p, PyModule *main, PyModule *warnings) {
+  const Source *source = main->source;
+  unsigned char *calls = source_alloc(p->arena, source->length + 1);
+  diagnostic_calls(main->body, calls, source->length);
+  emit(p, "$errors.$deprecated=$lib__warnings.$deprecated;\n");
+  emit(p, "$lib__warnings.$load=()=>$import($module%u);\n", warnings->id);
+  emit(p, "$lib__warnings.$filename=");
+  diagnostic_text(p, main->path, strlen(main->path));
+  emit(p, ";\n$lib__warnings.$lines=new Map();\n");
+  unsigned line = 1;
+  size_t start = 0;
+  int used = 0;
+  for (size_t i = 0; i <= source->length; i++) {
+    used |= calls[i];
+    if (i == source->length || source->text[i] == '\n') {
+      if (used) {
+        emit(p, "$lib__warnings.$lines.set(%u,", line);
+        diagnostic_text(p, source->text + start, i - start);
+        emit(p, ");\n");
+      }
+      line++;
+      start = i + 1;
+      used = 0;
+    }
+  }
+}
+
 Node *python_parse(Frontend *frontend, Source *source, int entry) {
   Python state = {.arena = source->arena,
                   .source = source,
@@ -5872,8 +5933,12 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   for (PyModule *m = main->next; m; m = m->next) {
     define_module(p, m);
   }
+  PyModule *warnings = find_module(p, "warnings");
+  if (warnings && warnings->library) {
+    warning_locations(p, main, warnings);
+  }
   for (PyModule *m = main->next; m; m = m->next) {
-    if (!m->library && find_module(p, "warnings")) {
+    if (!m->library && warnings) {
       emit(p, "$lib__warnings.$files=true;\n");
       break;
     }
