@@ -255,6 +255,16 @@ static Text modifier_chain(Parser *p, int layout) {
       return NULL;
     }
     Text part = NULL;
+    if (layout_symbol(&q, member, "safeDrawingPadding") ||
+        layout_symbol(&q, member, "imePadding")) {
+      /* ZxActivity.applyContentInsets consumes the union at the scene root.
+       * Older Android windows resize for the keyboard. The content viewport
+       * has no remaining insets to add to the child's explicit padding. */
+      if (!take(&q, ")")) {
+        source_error(q.src, q.start, "%s takes no arguments", member);
+      }
+      continue;
+    }
     if (foundation_member(&q, member, "horizontalScroll") ||
         foundation_member(&q, member, "verticalScroll")) {
       if (scroll || semantics || (layout != 2 && layout != 3)) {
