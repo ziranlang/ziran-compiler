@@ -58,6 +58,11 @@ static Text state_flow_type(Parser *p, Text n, Text item) {
   return fmt(p, "$KStateFlow<%s>", item);
 }
 
+static int map_flow_type(Text type) {
+  const char prefix[] = "$KStateFlow<$KMap<";
+  return !strncmp(*type == ':' ? type + 1 : type, prefix, sizeof(prefix) - 1);
+}
+
 static Text state_flow_primary(Parser *p, Text n, Text owner) {
   if (has(p->results, n) || (!at(p, "(") && !at(p, "<")) ||
       !state_flow_symbol(p, n, owner, "MutableStateFlow")) {
@@ -77,7 +82,11 @@ static Text state_flow_primary(Parser *p, Text n, Text owner) {
   Text initial = expr(p, 0);
   take(p, ",");
   need(p, ")");
-  return fmt(p, "new $KStateFlow%s(%s)", generic, initial);
+  Text result = fmt(p, "new $KStateFlow%s(%s)", generic, initial);
+  if (!strncmp(generic, "<$KMap<", 7) || (!*generic && map_receiver(p, initial))) {
+    collection_result(p, &p->map_flows, result);
+  }
+  return result;
 }
 
 static Text state_flow_member(Parser *p, Text x, Text dot, Text n) {
@@ -94,7 +103,8 @@ static Text state_flow_member(Parser *p, Text x, Text dot, Text n) {
   Text t = receiver_type(p, x);
   Text owner = t ? lookup(p->type_imports, t) : NULL;
   if (!t || lookup(p->source_types, t) ||
-      (strcmp(t, "$KStateFlow") && !state_flow_symbol(p, t, owner, "StateFlow") &&
+      (strcmp(t, "$KStateFlow") && strcmp(t, "$KMapFlow") &&
+       !state_flow_symbol(p, t, owner, "StateFlow") &&
        !state_flow_symbol(p, t, owner, "MutableStateFlow"))) {
     return NULL;
   }

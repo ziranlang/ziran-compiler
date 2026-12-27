@@ -169,6 +169,9 @@ static Text property(Parser *p, Text *init) {
   Text value = typed_expr(p, 0, &inferred);
   bind_name(p, &p->fields, n);
   p->fields->numeric = annotated ? declared : inferred;
+  if (collection_expression(p->map_flows, value) || map_flow_type(t)) {
+    p->fields->declared_type = "$KMapFlow";
+  }
   if (!strcmp(t, "$KDeferred") ||
       (!annotated &&
        !strncmp(value, "new $KDeferred(", sizeof("new $KDeferred(") - 1))) {
@@ -673,6 +676,12 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           bind_name(p, &p->properties, fmt(p, "%s.%s", n, p->fields->name));
           p->properties->numeric = p->fields->numeric;
           p->properties->declared_type = p->fields->declared_type;
+          /* Singleton references call the generated getter before reading a field. */
+          if (singleton && p->fields->declared_type &&
+              !strcmp(p->fields->declared_type, "$KMapFlow")) {
+            bind_name(p, &p->properties, fmt(p, "%s().%s", n, p->fields->name));
+            p->properties->declared_type = "$KMapFlow";
+          }
         }
       } else {
         if (take(p, "operator")) {

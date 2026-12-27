@@ -101,7 +101,7 @@ typedef struct {
   Text android_application, android_application_name;
   size_t private_position;
   unsigned file_id;
-  Name *class_outer_locals, *maps_of_lists;
+  Name *class_outer_locals, *maps_of_lists, *map_flows, *map_states;
   Name *declarations, *references, *map_expressions, *list_expressions;
   Name *digests, *byte_arrays, *async_expressions, *color_expressions;
   Name *set_expressions, *char_arrays, *intent_expressions, *wake_locks, *media_players,
@@ -3175,16 +3175,24 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
           source_error(p->src, site, "Flow requires an initial value");
         }
       }
-      return fmt(p, "%s($scope,'%u:%zu',%s%s%s,%s,%s,%s)",
-                 initial ? "$collectState" : "$collectCurrent", p->file_id, site, x,
-                 initial ? "," : "", initial ? initial : "",
-                 owner       ? owner
-                 : lifecycle ? "$getLifeOwner()"
-                             : "null",
-                 minimum     ? minimum
-                 : lifecycle ? "$KLife.STARTED"
-                             : "null",
-                 lifecycle ? "$whileActive" : "null");
+      Text state = fmt(p, "%s($scope,'%u:%zu',%s%s%s,%s,%s,%s)",
+                       initial ? "$collectState" : "$collectCurrent", p->file_id, site,
+                       x, initial ? "," : "", initial ? initial : "",
+                       owner       ? owner
+                       : lifecycle ? "$getLifeOwner()"
+                                   : "null",
+                       minimum     ? minimum
+                       : lifecycle ? "$KLife.STARTED"
+                                   : "null",
+                       lifecycle ? "$whileActive" : "null");
+      Name *property = find_name(p->properties, x);
+      Text flow_type = property ? property->declared_type : receiver_type(p, x);
+      if ((flow_type && !strcmp(flow_type, "$KMapFlow")) ||
+          collection_expression(p->map_flows, x) ||
+          (initial && map_receiver(p, initial))) {
+        collection_result(p, &p->map_states, state);
+      }
+      return state;
     }
   }
   if (!strcmp(x, "$KMessageDigest") && !strcmp(n, "getInstance") && at(p, "(")) {
@@ -5355,7 +5363,9 @@ static Text stmt(Parser *p) {
     if (!annotated && !strncmp(v, "new $KMutex(", 12)) {
       declared_type = "$KMutex";
     }
-    if (!annotated && !strncmp(v, "new $KStateFlow", 15)) {
+    if (collection_expression(p->map_flows, v) || map_flow_type(t)) {
+      declared_type = "$KMapFlow";
+    } else if (!annotated && !strncmp(v, "new $KStateFlow", 15)) {
       declared_type = "$KStateFlow";
     }
     if (!annotated && set_receiver(p, v)) {
@@ -5592,6 +5602,9 @@ static Text function(Parser *p, FunctionKind method) {
         p->locals->declared_type = p->token;
       }
       t = type_with_result(p, &p->locals->callback_result);
+      if (map_flow_type(t)) {
+        p->locals->declared_type = "$KMapFlow";
+      }
       p->locals->nullable = strstr(t, "|null") != NULL;
       if (p->locals->content) {
         if (*t != '(' || !strstr(t, ")=>")) {
