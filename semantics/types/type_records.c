@@ -150,9 +150,13 @@ static uint32_t scalar(TypeRecorder *r, uint32_t kind) {
   return intern_at(r, mark);
 }
 
-/* An infinite literal has no spelling, so it is any number. */
+/* An infinite literal has no spelling, so it is any number. An image has no
+ * bigint literals either, so those are any bigint. */
 static uint32_t literal_record(TypeRecorder *r, Frontend *f, uint32_t kind,
                                const char *text) {
+  if (kind == TYPE_BIGINT) {
+    return scalar(r, ZX_TYPE_BIGINT);
+  }
   if (kind == ZX_NUMBER && !(text[*text == '-'] >= '0' && text[*text == '-'] <= '9')) {
     return scalar(r, ZX_NUMBER);
   }
