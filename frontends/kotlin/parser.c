@@ -712,6 +712,14 @@ static Text type_with_result(Parser *p, Numeric *callback_result) {
   }
   if (!lookup(p->source_types, n)) {
     Text stream = lookup(p->type_imports, n);
+    if (!strcmp(stream ? stream : n, "java.nio.ByteBuffer")) {
+      p->bytes_used = 1;
+      t = "$KByteBuffer";
+    }
+    if (!strcmp(stream ? stream : n, "java.io.DataInputStream")) {
+      p->bytes_used = 1;
+      t = "$KDataInputStream";
+    }
     int input = stream
                     ? !strcmp(stream, "java.io.InputStream")
                     : !strcmp(n, "java.io.InputStream") ||
@@ -1905,6 +1913,36 @@ static Text primary(Parser *p, Numeric *kind) {
         return collection_result(p, &p->intent_expressions,
                                  fmt(p, "new $KIntent(%s)", arguments(p)));
       }
+    }
+    if (owner && !strcmp(owner, "java.io.DataInputStream") && at(p, "(")) {
+      p->bytes_used = 1;
+      return fmt(p, "new $KDataInputStream(%s)", arguments(p));
+    }
+    if (!owner && !strcmp(n, "String") && !has(p->results, n) && take(p, "(")) {
+      Text args = "";
+      int count = 0;
+      while (!take(p, ")")) {
+        Text charset = lookup(p->type_imports, "Charsets");
+        if (count == 3 && !has(p->locals, "Charsets") && !has(p->fields, "Charsets") &&
+            !lookup(p->source_types, "Charsets") &&
+            (!charset || !strcmp(charset, "kotlin.text.Charsets"))) {
+          Parser look = *p;
+          if (take(&look, "Charsets") && take(&look, ".") && take(&look, "US_ASCII")) {
+            take(&look, ",");
+            need(&look, ")");
+            *p = look;
+            p->bytes_used = 1;
+            return fmt(p, "$kAscii(%s)", args);
+          }
+        }
+        Text value = expr(p, 0);
+        args = fmt(p, "%s%s%s", args, count++ ? "," : "", value);
+        if (!take(p, ",")) {
+          need(p, ")");
+          break;
+        }
+      }
+      return fmt(p, "String(%s)", args);
     }
     if (owner && !strcmp(owner, "java.io.ByteArrayInputStream") && at(p, "(")) {
       p->bytes_used = 1;
@@ -4421,7 +4459,11 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return fmt(p, "%s[0]", x);
   }
   if (!strcmp(n, "last")) {
-    return fmt(p, "%s.at(-1)", x);
+    return fmt(
+        p,
+        "(($xs:any)=>{if(!$xs.length)throw {$exception:'NoSuchElementException'};"
+        "return $xs[$xs.length-1];})(%s)",
+        x);
   }
   if (!strcmp(n, "take") || !strcmp(n, "drop")) {
     p->equality_used = 1;
@@ -5870,6 +5912,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
                "if(bytes===undefined)throw {$exception:'ProviderException'};"
                "return bytes.map((v:number)=>(v<<24)>>24);}}\n%s",
                body);
+  }
+  if (p->files_used) {
+    p->bytes_used = 1;
   }
   if (p->bytes_used) {
     p->utf8_used = p->sequence_used = 1;

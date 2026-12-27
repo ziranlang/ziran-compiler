@@ -9,6 +9,7 @@ fixtures = Path(__file__).resolve().parent
 sdk = fixtures.parents[4]
 with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
     for name, expected in [
+        ("BinaryInput.kt", "short read\n"),
         ("Tiles.kt", "1234567 8\n12345 786\n12345678 \na🌙!\n0\n"),
         ("Grid.kt", "3 low=2, high=1\n0 2\n1364897781 5\n1460615663 1\n-2147483648 0\n"
                     "0\n1\n8\nZ\nA\ninvalid digit\ninvalid digit\ninvalid radix\n2\n-2\n0\nzero\n"),
