@@ -1,0 +1,127 @@
+#include "../java/parser.h"
+
+/* Kotlin's synthetic properties use Java accessors, including the distinction
+ * between raw and percent-decoded components. Parsing remains in java.net. */
+static Text uri_support(Parser *p) {
+  Text result = "";
+  for (const char *const *part = java_network_sources(); *part; part++) {
+    result = fmt(p, "%s%s\n", result, *part);
+  }
+  return fmt(
+      p,
+      "%sclass $KotlinURI extends $JavaURI{"
+      "constructor(text:string){super(text);}"
+      "get rawAuthority():any{return this.getRawAuthority();}"
+      "get authority():any{return this.getAuthority();}"
+      "get userInfo():any{return this.getUserInfo();}"
+      "get rawUserInfo():any{return this.getRawUserInfo();}"
+      "get fragment():any{return this.getFragment();}"
+      "get rawFragment():any{return this.getRawFragment();}"
+      "get rawPath():any{return this.getRawPath();}"
+      "get rawQuery():any{return this.getRawQuery();}"
+      "parseServerAuthority():$KotlinURI{super.parseServerAuthority();return this;}"
+      "}\n"
+      "function $newURI(text:string):$KotlinURI{try{return new $KotlinURI(text);}"
+      "catch(error:any){if(error.message==='IllegalArgumentException')"
+      "throw new Error('URISyntaxException');throw error;}}\n",
+      result);
+}
+
+static Text uri_constructor(Parser *p) {
+  Parser look = *p;
+  if (!(take(&look, "java") && take(&look, ".") && take(&look, "net") &&
+        take(&look, ".") && take(&look, "URI"))) {
+    look = *p;
+    if (!p->uri_import || !take(&look, p->uri_import)) {
+      return NULL;
+    }
+  }
+  if (!at(&look, "(")) {
+    return NULL;
+  }
+  *p = look;
+  p->uri = 1;
+  return fmt(p, "$newURI(%s)", arguments(p));
+}
+
+/* The last expression supplies the block value. Declarations and earlier
+ * expressions execute within the exception boundary in lexical order. */
+static Text value_block(Parser *p) {
+  need(p, "{");
+  Name *saved = p->locals, *getters = p->getters;
+  Text body = "";
+  while (!at(p, "}")) {
+    if (at(p, "val") || at(p, "var") || at(p, "throw")) {
+      body = fmt(p, "%s%s", body, statement(p));
+      take(p, ";");
+      continue;
+    }
+    Text value = expr(p, 0);
+    take(p, ";");
+    body = fmt(p, "%s%s%s;", body, at(p, "}") ? "return " : "", value);
+  }
+  need(p, "}");
+  p->locals = saved;
+  p->getters = getters;
+  return body;
+}
+
+static Text try_value(Parser *p) {
+  Text body = value_block(p), handlers = "", cleanup = "";
+  while (take(p, "catch")) {
+    need(p, "(");
+    Text n = name(p);
+    need(p, ":");
+    Text t = type(p);
+    need(p, ")");
+    Text test = !strcmp(t, "Throwable") || !strcmp(t, "Exception")
+                    ? "true"
+                    : fmt(p, "($error.$exception==='%s'||$error.message==='%s')", t, t);
+    Name *saved = p->locals;
+    bind_name(p, &p->locals, n);
+    Text handler = value_block(p);
+    p->locals = saved;
+    handlers = fmt(p, "%sif(%s){const %s=$error;%s}else ", handlers, test, n, handler);
+  }
+  if (take(p, "finally")) {
+    cleanup = fmt(p, "finally%s", block(p));
+  }
+  if (!*handlers && !*cleanup) {
+    source_error(p->src, p->start, "try requires catch or finally");
+  }
+  return fmt(p, "(()=>{try{%s}%s%s})()", body,
+             *handlers ? fmt(p, "catch($error:any){%s{throw $error;}}", handlers) : "",
+             cleanup);
+}
+
+static Text result_value(Parser *p) {
+  Text body = value_block(p);
+  p->result = 1;
+  return fmt(p, "$runCatching(()=>{%s})", body);
+}
+
+static const char result_support[] =
+    "class $Result{value:any;failed:boolean;constructor(value:any,failed:boolean){"
+    "this.value=value;this.failed=failed;}getOrDefault(other:any):any{"
+    "return this.failed?other:this.value;}}"
+    "function $runCatching(action:()=>any):$Result{try{return new "
+    "$Result(action(),false);}"
+    "catch(error:any){return new $Result(error,true);}}\n";
+
+static Text string_equals(Parser *p, Text x) {
+  need(p, "(");
+  Text other = expr(p, 0), ignore = "false";
+  if (take(p, ",") && !at(p, ")")) {
+    Parser look = *p;
+    if (take(&look, "ignoreCase") && take(&look, "=")) {
+      *p = look;
+    }
+    ignore = expr(p, 0);
+    take(p, ",");
+  }
+  need(p, ")");
+  return fmt(p,
+             "(($a:any,$b:any,$fold:boolean)=>$a===$b||($fold&&$a!==null&&$b!==null&&"
+             "$a.toLowerCase()===$b.toLowerCase()))(%s,%s,%s)",
+             x, other, ignore);
+}

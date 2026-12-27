@@ -4308,6 +4308,12 @@ static Node *print_entry(Source *source, Lexer tokens) {
   return source_print_line(source, at, literal.text, literal.text_length);
 }
 
+const char *const *java_network_sources(void) {
+  static const char *const parts[] = {network_value_support, java_text_support,
+                                      pipeline_support, builder_support, NULL};
+  return parts;
+}
+
 Node *java_parse(Frontend *frontend, Source *source) {
   Source *normalized = source_alloc(source->arena, sizeof *normalized);
   Java j = {.l = {.source = source, .java_literals = 1},

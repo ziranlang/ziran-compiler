@@ -128,6 +128,8 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     *unit = (Source){p.src->path, body, strlen(body), entry->arena};
     file->tree = source_parse(unit, 0);
     shared.serial = p.serial;
+    shared.uri |= p.uri;
+    shared.result |= p.result;
     shared.pair |= p.pair;
     shared.count_matching |= p.count_matching;
     shared.char_predicate |= p.char_predicate;

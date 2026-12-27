@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- Kotlin supports java.net.URI components, try expressions and runCatching with getOrDefault.
 - Java validates Android Bluetooth addresses and preserves shared GATT notification and indication byte arrays.
 - Java supports local byte and character pipes, line-number input, binary floating-point streams, in-memory ZIP, JAR and gzip streams, manifest attributes and checksums.
 - Standalone checks prefer FTLC for the register test, validator and C test fixtures. Native field reads work without a call graph.

@@ -44,7 +44,8 @@ typedef struct {
   Name *fields, *locals;
   int ranges, sum, receiver, division;
   int coerce, substring, narrow, list_init;
-  int char_predicate, count_matching, pair;
+  int char_predicate, count_matching, pair, uri, result;
+  Text uri_import;
   Name *results;
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations;
@@ -607,6 +608,9 @@ static Text literal(Parser *p, Text t) {
     p->char_predicate = q.char_predicate;
     p->count_matching = q.count_matching;
     p->pair = q.pair;
+    p->uri = q.uri;
+    p->result = q.result;
+    p->references = q.references;
     out = fmt(p, "%s${%s}", out, value);
     i += q.pos;
     start = i + 1;
@@ -709,8 +713,24 @@ static Text object_fields(Parser *p) {
 }
 
 #include "indexed.h"
+#include "uri.h"
 
 static Text primary(Parser *p, Numeric *kind) {
+  if (take(p, "try")) {
+    return try_value(p);
+  }
+  if (at(p, "runCatching")) {
+    Parser look = *p;
+    next(&look);
+    if (at(&look, "{")) {
+      *p = look;
+      return result_value(p);
+    }
+  }
+  Text uri = uri_constructor(p);
+  if (uri) {
+    return uri;
+  }
   if (take(p, "object")) {
     return fmt(p, "({%s})", object_fields(p));
   }
@@ -890,6 +910,13 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  if (!strcmp(n, "equals") && at(p, "(")) {
+    return string_equals(p, x);
+  }
+  if (!strcmp(n, "isNullOrBlank") && take(p, "(")) {
+    need(p, ")");
+    return fmt(p, "(($s:any)=>$s===null||$s.trim().length===0)(%s)", x);
+  }
   if (!strcmp(n, "indices")) {
     p->ranges = 1;
     return fmt(p, "$range(0,%s.length,2)", x);
@@ -1446,9 +1473,15 @@ static Text kotlin_body(Parser *p) {
       continue;
     }
     if (take(p, "import")) {
+      Parser look = *p;
+      int uri = take(&look, "java") && take(&look, ".") && take(&look, "net") &&
+                take(&look, ".") && take(&look, "URI") && !at(&look, ".");
       Text symbol = qualified(p);
-      if (take(p, "as")) {
-        associate(p, &p->imports, name(p), symbol);
+      Text alias = take(p, "as") ? name(p) : NULL;
+      if (uri) {
+        p->uri_import = alias ? alias : symbol;
+      } else if (alias) {
+        associate(p, &p->imports, alias, symbol);
       }
       continue;
     }
@@ -1491,6 +1524,12 @@ static Text kotlin_body(Parser *p) {
 
 static Node *kotlin_tree(Parser *p, Text body) {
   Source *source = p->src;
+  if (p->uri) {
+    body = fmt(p, "%s%s", uri_support(p), body);
+  }
+  if (p->result) {
+    body = fmt(p, "%s%s", result_support, body);
+  }
   if (p->pair) {
     body =
         fmt(p,
