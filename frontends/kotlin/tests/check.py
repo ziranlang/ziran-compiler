@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
                         "3.5 -3.5 3.5 3.5\nzero\n"),
         ("Hours.kts", "420\n"),
         ("Enums.kt", "1 SECOND Wearable\ntrue\nfalse\ntrue\nfalse\nfalse\n"),
+        ("Pairs.kt", "gain true true\nfalse\n5/8\nx\nQUIET, LOUD\ntrue\n"),
         ("Sets.kt", "3|2|1\ntrue\nfalse\n0\nb-a-c\n"),
         ("Local.kt", "1/2/2/3\nitem0|item1|item2\n0\nnegative\n4\n"),
         ("Nullable.kt", "null\nnull\nnull\n0\n100\nnull\n6 4\n7\n"),

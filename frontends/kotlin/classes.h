@@ -58,6 +58,23 @@ static Text property(Parser *p, Text *init) {
   int annotated = take(p, ":");
   Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
   Text t = annotated ? type(p) : "any";
+  if (!mutable && take(p, "get")) {
+    need(p, "(");
+    need(p, ")");
+    bind_name(p, &p->fields, n);
+    p->fields->numeric = declared;
+    Text body;
+    if (take(p, "=")) {
+      Numeric result;
+      body = fmt(p, "{return %s;}", typed_expr(p, 0, &result));
+      if (!annotated) {
+        p->fields->numeric = result;
+      }
+    } else {
+      body = block(p);
+    }
+    return fmt(p, "get %s():%s%s", n, t, body);
+  }
   need(p, "=");
   Numeric inferred;
   Text value = typed_expr(p, 0, &inferred);
@@ -79,10 +96,11 @@ static Text property(Parser *p, Text *init) {
 }
 
 static Text enum_entries(Parser *p, Text owner) {
-  Text entries = "";
+  Text entries = "", values = "";
   int ordinal = 0;
   while (!at(p, "}") && !at(p, ";")) {
     Text item = name(p);
+    values = fmt(p, "%s%s%s.%s", values, ordinal ? "," : "", owner, item);
     Text args = at(p, "(") ? arguments(p) : "";
     entries = fmt(p, "%s static readonly %s=new %s(\"%s\",%d%s%s);", entries, item,
                   owner, item, ordinal++, *args ? "," : "", args);
@@ -93,7 +111,7 @@ static Text enum_entries(Parser *p, Text owner) {
   if (!at(p, "}")) {
     need(p, ";");
   }
-  return entries;
+  return fmt(p, "%s static readonly entries:%s[]=[%s];", entries, owner, values);
 }
 
 static Text klass(Parser *p, int data, int is_enum) {

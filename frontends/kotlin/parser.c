@@ -44,7 +44,7 @@ typedef struct {
   Name *fields, *locals;
   int ranges, sum, receiver, division;
   int coerce, substring, narrow, list_init;
-  int char_predicate, count_matching;
+  int char_predicate, count_matching, pair;
   Name *results;
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations;
@@ -207,7 +207,7 @@ static Text next(Parser *p) {
     while (letter(s[i]) || digit(s[i])) {
       i++;
     }
-  } else if (digit(c)) {
+  } else if (digit(c) || (c == '.' && digit(s[i]))) {
     if (c == '0' && strchr("xXbB", s[i]) && s[i]) {
       i++;
       while (isxdigit((unsigned char)s[i]) || s[i] == '_') {
@@ -217,7 +217,7 @@ static Text next(Parser *p) {
       while (digit(s[i]) || s[i] == '_') {
         i++;
       }
-      if (s[i] == '.' && digit(s[i + 1])) {
+      if (c != '.' && s[i] == '.' && digit(s[i + 1])) {
         i++;
         while (digit(s[i])) {
           i++;
@@ -395,16 +395,23 @@ static Text type(Parser *p) {
   Text n = name(p), t = n;
   if (take(p, "<")) {
     Text item = type(p);
-    while (take(p, ",")) {
-      type(p);
+    if (!strcmp(n, "Pair")) {
+      need(p, ",");
+      Text second = type(p);
+      p->pair = 1;
+      t = fmt(p, "$Pair<%s,%s>", item, second);
+    } else {
+      while (take(p, ",")) {
+        type(p);
+      }
+      if (!strcmp(n, "Array") || !strcmp(n, "List") || !strcmp(n, "MutableList") ||
+          !strcmp(n, "Collection") || !strcmp(n, "Set")) {
+        t = fmt(p, "%s[]", item);
+      } else {
+        t = fmt(p, "%s<%s>", n, item);
+      }
     }
     need(p, ">");
-    if (!strcmp(n, "Array") || !strcmp(n, "List") || !strcmp(n, "MutableList") ||
-        !strcmp(n, "Collection") || !strcmp(n, "Set")) {
-      t = fmt(p, "%s[]", item);
-    } else {
-      t = fmt(p, "%s<%s>", n, item);
-    }
   } else if (!strcmp(n, "Boolean")) {
     t = "boolean";
   } else if (!strcmp(n, "String") || !strcmp(n, "Char")) {
@@ -575,6 +582,7 @@ static Text literal(Parser *p, Text t) {
     p->list_init = q.list_init;
     p->char_predicate = q.char_predicate;
     p->count_matching = q.count_matching;
+    p->pair = q.pair;
     out = fmt(p, "%s${%s}", out, value);
     i += q.pos;
     start = i + 1;
@@ -729,7 +737,7 @@ static Text primary(Parser *p, Numeric *kind) {
     Text op = next(p);
     return fmt(p, "(%s%s)", op, typed_expr(p, 12, kind));
   }
-  if (digit(*p->token)) {
+  if (digit(*p->token) || (*p->token == '.' && digit(p->token[1]))) {
     Text n = next(p);
     size_t len = strlen(n);
     int hex = !strncmp(n, "0x", 2) || !strncmp(n, "0X", 2);
@@ -739,6 +747,9 @@ static Text primary(Parser *p, Numeric *kind) {
     if (n[len - 1] == 'L' ||
         (strchr("Ff", n[len - 1]) && strncmp(n, "0x", 2) && strncmp(n, "0X", 2))) {
       len--;
+    }
+    if (*n == '.') {
+      return fmt(p, "0%.*s", (int)len, n);
     }
     return source_text(p->src->arena, n, len);
   }
@@ -769,6 +780,10 @@ static Text primary(Parser *p, Numeric *kind) {
       !strcmp(n, "Exception")) {
     Text message = arguments(p);
     return fmt(p, "({$exception:\"%s\",message:%s})", n, *message ? message : "null");
+  }
+  if (!strcmp(n, "Pair") && at(p, "(")) {
+    p->pair = 1;
+    return fmt(p, "new $Pair(%s)", arguments(p));
   }
   if (!strcmp(n, "println")) {
     return "$println";
@@ -1060,15 +1075,15 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       Text op, lower;
       int prec;
     } binary[] = {
-        {"=", "=", 1},    {"+=", "+=", 1},   {"-=", "-=", 1},     {"*=", "*=", 1},
-        {"/=", "/=", 1},  {"%=", "%=", 1},   {"||", "||", 2},     {"&&", "&&", 3},
-        {"==", "===", 4}, {"!=", "!==", 4},  {"===", "===", 4},   {"!==", "!==", 4},
-        {"<", "<", 5},    {">", ">", 5},     {"<=", "<=", 5},     {">=", ">=", 5},
-        {"?:", "??", 7},  {"and", "&", 8},   {"or", "|", 8},      {"xor", "^", 8},
-        {"shl", "<<", 8}, {"shr", ">>", 8},  {"ushr", ">>>", 8},  {"..", "1", 9},
-        {"..<", "2", 9},  {"until", "2", 9}, {"downTo", "-1", 9}, {"+", "+", 10},
-        {"-", "-", 10},   {"*", "*", 11},    {"/", "/", 11},      {"%", "%", 11},
-        {NULL, NULL, 0}};
+        {"=", "=", 1},    {"+=", "+=", 1},  {"-=", "-=", 1},   {"*=", "*=", 1},
+        {"/=", "/=", 1},  {"%=", "%=", 1},  {"||", "||", 2},   {"&&", "&&", 3},
+        {"==", "===", 4}, {"!=", "!==", 4}, {"===", "===", 4}, {"!==", "!==", 4},
+        {"<", "<", 5},    {">", ">", 5},    {"<=", "<=", 5},   {">=", ">=", 5},
+        {"?:", "??", 7},  {"to", "to", 8},  {"and", "&", 8},   {"or", "|", 8},
+        {"xor", "^", 8},  {"shl", "<<", 8}, {"shr", ">>", 8},  {"ushr", ">>>", 8},
+        {"..", "1", 9},   {"..<", "2", 9},  {"until", "2", 9}, {"downTo", "-1", 9},
+        {"+", "+", 10},   {"-", "-", 10},   {"*", "*", 11},    {"/", "/", 11},
+        {"%", "%", 11},   {NULL, NULL, 0}};
 
     int i = 0;
     while (binary[i].op && !at(p, binary[i].op)) {
@@ -1081,6 +1096,12 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     next(p);
     Numeric right;
     Text y = typed_expr(p, prec + 1, &right), op = binary[i].lower;
+    if (!strcmp(op, "to")) {
+      kind = NON_NUMERIC;
+      p->pair = 1;
+      x = fmt(p, "new $Pair(%s,%s)", x, y);
+      continue;
+    }
     int assign = !strcmp(op, "/=");
     if (!kind || !right || (prec < 10 && prec != 8 && !assign)) {
       kind = NON_NUMERIC;
@@ -1415,6 +1436,14 @@ Node *kotlin_parse(Source *source) {
       decl = klass(p, data, 0);
     }
     body = fmt(p, "%s%s\n", body, decl);
+  }
+  if (p->pair) {
+    body =
+        fmt(p,
+            "class $Pair<A,B>{readonly first:A;readonly second:B;constructor(a:A,b:B){"
+            "this.first=a;this.second=b;}component1(){return this.first;}"
+            "component2(){return this.second;}}\n%s",
+            body);
   }
   if (p->count_matching) {
     body = fmt(p,
