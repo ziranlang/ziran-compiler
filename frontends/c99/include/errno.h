@@ -47,4 +47,7 @@ static inline int *__errno(void) {
 #define ENOTSUP 95
 #define EOPNOTSUPP ENOTSUP
 #define EAFNOSUPPORT 97
+
+#define EDEADLK 35
+#define ETIMEDOUT 110
 #endif

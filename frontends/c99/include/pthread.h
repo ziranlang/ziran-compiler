@@ -331,4 +331,7 @@ static inline int pthread_barrierattr_setpshared(pthread_barrierattr_t *attr,
   attr->shared = value == PTHREAD_PROCESS_SHARED;
   return 0;
 }
+
+#include <__pthread_locks.h>
+#include <__pthread_local.h>
 #endif
