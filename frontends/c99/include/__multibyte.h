@@ -82,17 +82,7 @@ static inline size_t mbrlen(const char *s, size_t n, mbstate_t *state) {
   return mbrtowc(NULL, s, n, state ? state : &__mb_length);
 }
 
-static inline size_t wcrtomb(char *dst, wchar_t c, mbstate_t *state) {
-  if (state) {
-    state->remaining = 0;
-  }
-  if (!dst) {
-    return 1;
-  }
-  if (c < 0 || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) {
-    errno = EILSEQ;
-    return (size_t)-1;
-  }
+static inline size_t __c_utf8_write(char *dst, unsigned c) {
   if (c < 128) {
     dst[0] = (char)c;
     return 1;
@@ -106,16 +96,42 @@ static inline size_t wcrtomb(char *dst, wchar_t c, mbstate_t *state) {
   return n;
 }
 
+static inline size_t wcrtomb(char *dst, wchar_t c, mbstate_t *state) {
+  if (state) {
+    state->remaining = 0;
+  }
+  if (!dst) {
+    return 1;
+  }
+  if (c < 0 || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) {
+    errno = EILSEQ;
+    return (size_t)-1;
+  }
+  return __c_utf8_write(dst, c);
+}
+
 static mbstate_t __mb_string;
 
-static inline size_t mbsrtowcs(wchar_t *dst, const char **src, size_t n,
-                               mbstate_t *state) {
+static inline size_t __c_mbsnrtowcs(wchar_t *dst, const char **src, size_t limit,
+                                    size_t n, mbstate_t *state) {
   const char *s = *src;
   size_t count = 0;
-  while (!dst || count < n) {
+  while (limit && (!dst || count < n)) {
     wchar_t c;
-    size_t bytes = mbrtowc(&c, s, 4, state ? state : &__mb_string);
-    if (bytes == (size_t)-1 || bytes == (size_t)-2) {
+    size_t bytes = mbrtowc(&c, s, limit < 4 ? limit : 4, state ? state : &__mb_string);
+    if (bytes == (size_t)-2) {
+      if (dst) {
+        *src = s + limit;
+      }
+      if (state) {
+        state->remaining = 0;
+      } else {
+        __mb_string.remaining = 0;
+      }
+      errno = EILSEQ;
+      return (size_t)-1;
+    }
+    if (bytes == (size_t)-1) {
       if (dst) {
         *src = s;
       }
@@ -130,18 +146,21 @@ static inline size_t mbsrtowcs(wchar_t *dst, const char **src, size_t n,
       }
       return count;
     }
+    limit -= bytes;
     s += bytes;
     count++;
   }
-  *src = s;
+  if (dst) {
+    *src = s;
+  }
   return count;
 }
 
-static inline size_t wcsrtombs(char *dst, const wchar_t **src, size_t n,
-                               mbstate_t *state) {
+static inline size_t __c_wcsnrtombs(char *dst, const wchar_t **src, size_t limit,
+                                    size_t n, mbstate_t *state) {
   const wchar_t *s = *src;
   size_t count = 0;
-  while (!dst || count < n) {
+  while (limit && (!dst || count < n)) {
     char buffer[4];
     size_t bytes = wcrtomb(buffer, *s, state);
     if (bytes == (size_t)-1) {
@@ -164,10 +183,34 @@ static inline size_t wcsrtombs(char *dst, const wchar_t **src, size_t n,
       }
       return count;
     }
+    limit--;
     count += bytes;
     s++;
   }
-  *src = s;
+  if (dst) {
+    *src = s;
+  }
   return count;
 }
+
+static inline size_t mbsrtowcs(wchar_t *dst, const char **src, size_t n,
+                               mbstate_t *state) {
+  return __c_mbsnrtowcs(dst, src, (size_t)-1, n, state);
+}
+
+static inline size_t wcsrtombs(char *dst, const wchar_t **src, size_t n,
+                               mbstate_t *state) {
+  return __c_wcsnrtombs(dst, src, (size_t)-1, n, state);
+}
+#ifdef _GNU_SOURCE
+static inline size_t mbsnrtowcs(wchar_t *dst, const char **src, size_t limit, size_t n,
+                                mbstate_t *state) {
+  return __c_mbsnrtowcs(dst, src, limit, n, state);
+}
+
+static inline size_t wcsnrtombs(char *dst, const wchar_t **src, size_t limit, size_t n,
+                                mbstate_t *state) {
+  return __c_wcsnrtombs(dst, src, limit, n, state);
+}
+#endif
 #endif
