@@ -152,8 +152,20 @@ static inline int getaddrinfo(const char *node, const char *service,
   }
   in_port_t port;
   int error = __c_numeric_port(service, flags, &port);
+  const struct __c_service *named[2] = {NULL, NULL};
   if (error) {
-    return error;
+    if (error != EAI_SERVICE || !service || (flags & AI_NUMERICSERV)) {
+      return error;
+    }
+    if (t != SOCK_STREAM && (!p || p == IPPROTO_UDP)) {
+      named[0] = __c_find_service(service, -1, "udp");
+    }
+    if (t != SOCK_DGRAM && (!p || p == IPPROTO_TCP)) {
+      named[1] = __c_find_service(service, -1, "tcp");
+    }
+    if (!named[0] && !named[1]) {
+      return EAI_SERVICE;
+    }
   }
   struct addrinfo **tail = result;
   /* Bionic visits IPv6 first, then IPv4. Within a family UDP precedes TCP. */
@@ -178,6 +190,12 @@ static inline int getaddrinfo(const char *node, const char *service,
       }
       if ((t && t != type) || (p && p != protocol)) {
         continue;
+      }
+      if (error) {
+        if (!named[j]) {
+          continue;
+        }
+        port = htons(named[j]->port);
       }
       struct addrinfo *a =
           __c_address_node(flags, family, type, protocol, node, bytes, scope, port);
@@ -220,11 +238,16 @@ static inline int getnameinfo(const struct sockaddr *addr, socklen_t length, cha
   }
   /* The service is written first, even if the host buffer is too small. */
   if (service && servlen) {
+    const struct __c_service *found = NULL;
     if (!(flags & NI_NUMERICSERV)) {
-      return EAI_SERVICE;
+      found = __c_find_service(NULL, port, (flags & NI_DGRAM) ? "udp" : "tcp");
     }
     char text[NI_MAXSERV];
-    snprintf(text, sizeof text, "%u", (unsigned)ntohs(port));
+    if (found) {
+      strcpy(text, found->name);
+    } else {
+      snprintf(text, sizeof text, "%u", (unsigned)ntohs(port));
+    }
     if (strlen(text) >= servlen) {
       return EAI_MEMORY;
     }

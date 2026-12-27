@@ -89,5 +89,6 @@ struct addrinfo {
 #define NI_DGRAM 16
 #define NI_WITHSCOPEID 32
 
+#include <__services.h>
 #include <__numeric_address.h>
 #endif
