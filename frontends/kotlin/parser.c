@@ -440,7 +440,7 @@ static Text type(Parser *p) {
   } else if (!strcmp(n, "Int") || !strcmp(n, "Double") || !strcmp(n, "Float") ||
              !strcmp(n, "Short") || !strcmp(n, "Long") || !strcmp(n, "Byte")) {
     t = "number";
-  } else if (strstr(n, "Array")) {
+  } else if (strlen(n) >= 5 && !strcmp(n + strlen(n) - 5, "Array")) {
     t = "number[]";
   }
   if (projected && at(p, "&")) {
@@ -708,6 +708,8 @@ static Text object_fields(Parser *p) {
   return fields;
 }
 
+#include "indexed.h"
+
 static Text primary(Parser *p, Numeric *kind) {
   if (take(p, "object")) {
     return fmt(p, "({%s})", object_fields(p));
@@ -812,25 +814,27 @@ static Text primary(Parser *p, Numeric *kind) {
   if (!strcmp(n, "println")) {
     return "$println";
   }
-  if ((!strcmp(n, "List") || !strcmp(n, "MutableList")) && (at(p, "(") || at(p, "<"))) {
-    Text generic = "";
-    if (take(p, "<")) {
-      generic = fmt(p, "<%s>", type(p));
-      need(p, ">");
+  if (((!strcmp(n, "List") || !strcmp(n, "MutableList")) &&
+       (at(p, "(") || at(p, "<"))) ||
+      (!strcmp(n, "ShortArray") && at(p, "("))) {
+    return indexed_collection(p, n);
+  }
+  if (!strcmp(n, "Short") && take(p, ".")) {
+    *kind = INTEGER;
+    if (take(p, "MIN_VALUE")) {
+      return "(-32768)";
     }
-    need(p, "(");
-    Text size = expr(p, 0);
-    Text init;
-    if (take(p, ",") && !at(p, ")")) {
-      init = expr(p, 0);
-      take(p, ",");
-      need(p, ")");
-    } else {
-      need(p, ")");
-      init = lambda(p);
-    }
-    p->list_init = 1;
-    return fmt(p, "$listInit%s(%s,%s)", generic, size, init);
+    need(p, "MAX_VALUE");
+    return "32767";
+  }
+  if (!strcmp(n, "require") && at(p, "(") && !binding) {
+    Text test = arguments(p);
+    Text message = at(p, "{") && !p->newline ? fmt(p, "String((%s)())", lambda(p))
+                                             : "'Failed requirement.'";
+    return fmt(p,
+               "(($ok:boolean)=>{if(!$ok)throw "
+               "{$exception:'IllegalArgumentException',message:%s};})(%s)",
+               message, test);
   }
   if (!strcmp(n, "Regex") && at(p, "(")) {
     return fmt(p, "new RegExp(%s)", arguments(p));
@@ -886,6 +890,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  if (!strcmp(n, "indices")) {
+    p->ranges = 1;
+    return fmt(p, "$range(0,%s.length,2)", x);
+  }
   if (!strcmp(n, "size")) {
     n = "length";
   }
@@ -997,6 +1005,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "toString")) {
     return fmt(p, "String(%s)", x);
+  }
+  if (!strcmp(n, "toShort") && !*a) {
+    *kind = INTEGER;
+    return fmt(p, "((%s<<16)>>16)", x);
   }
   if (!strcmp(n, "toInt") && !*a) {
     *kind = INTEGER;
@@ -1499,12 +1511,15 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   Text text = fmt(
       p, "import { print as $println } from \"ziran\";\n%s%s%s%s%s%s%s%s",
-      p->list_init ? "function $listInit<T>(size:number,init:(index:number)=>T):T[]{"
-                     "if(size<0)throw "
-                     "{$exception:'IllegalArgumentException',message:'Negative size'};"
-                     "const items:T[]=[];for(let "
-                     "i=0;i<size;i++)items.push(init(i));return items;}\n"
-                   : "",
+      p->list_init
+          ? "function "
+            "$listInit<T>(size:number,init:(index:number)=>T,array:boolean=false):T[]{"
+            "if(size<0)throw "
+            "{$exception:array?'NegativeArraySizeException':'IllegalArgumentException',"
+            "message:array?String(size):'Negative size'};"
+            "const items:T[]=[];for(let "
+            "i=0;i<size;i++)items.push(init(i));return items;}\n"
+          : "",
       p->coerce ? "function $coerceIn(x:number,lo:number,hi:number):number{"
                   "if(lo>hi)throw "
                   "{$exception:'IllegalArgumentException',message:'Empty range'};"
