@@ -2051,6 +2051,10 @@ static Text primary(Parser *p, Numeric *kind) {
         }
       }
     }
+    Text edge = android_edge_to_edge(p, n, owner);
+    if (edge) {
+      return edge;
+    }
     Text constant = android_constant(p, n, owner);
     if (constant) {
       return constant;

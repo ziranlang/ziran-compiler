@@ -1,3 +1,65 @@
+/* Keep source evaluation order for named arguments. The Android host owns the
+ * current window, appearance flags and the application of system insets. */
+static Text android_edge_to_edge(Parser *p, Text n, Text owner) {
+  if (!p->activity_receiver || !at(p, "(") ||
+      (owner ? strcmp(owner, "androidx.activity.enableEdgeToEdge")
+             : strcmp(n, "enableEdgeToEdge") ||
+                   !has(p->wildcards, "androidx.activity.") || has(p->results, n))) {
+    return NULL;
+  }
+  need(p, "(");
+  static const char *const names[] = {"statusBarStyle", "navigationBarStyle"};
+  Text options = "";
+  unsigned used = 0, index = 0;
+  while (!take(p, ")")) {
+    Parser named = *p;
+    Text key = name(&named);
+    if (take(&named, "=")) {
+      *p = named;
+      for (index = 0; index < 2 && strcmp(key, names[index]); index++) {
+      }
+    }
+    if (index >= 2 || (used & (1u << index))) {
+      source_error(p->src, p->start, "unexpected or duplicate system bar style");
+    }
+    used |= 1u << index;
+    Text style = name(p);
+    Text imported = lookup(p->type_imports, style);
+    if (!strcmp(style, "androidx") && !imported && !lookup(p->source_types, style)) {
+      need(p, ".");
+      need(p, "activity");
+      need(p, ".");
+      need(p, "SystemBarStyle");
+    } else if (lookup(p->source_types, style) ||
+               (imported ? strcmp(imported, "androidx.activity.SystemBarStyle")
+                         : strcmp(style, "SystemBarStyle") ||
+                               !has(p->wildcards, "androidx.activity."))) {
+      source_error(p->src, p->start, "expected AndroidX SystemBarStyle.dark");
+    }
+    need(p, ".");
+    need(p, "dark");
+    need(p, "(");
+    Parser scrim = *p;
+    if (take(&scrim, "scrim") && take(&scrim, "=")) {
+      *p = scrim;
+    }
+    Text color = expr(p, 0);
+    take(p, ",");
+    need(p, ")");
+    options = fmt(p, "%s,%s:%s", options, names[index++], color);
+    if (!take(p, ",")) {
+      need(p, ")");
+      break;
+    }
+  }
+  if (used != 3) {
+    source_error(p->src, p->start,
+                 "enableEdgeToEdge requires explicit status and navigation bar styles");
+  }
+  p->activity_result_used = p->android_uri = 1;
+  return fmt(p, "$activityCall({op:'darkSystemBars'%s})", options);
+}
+
 /* Each window owns its composition. The host provides invalidation and finish
  * callbacks and retains the returned handle until that window is destroyed. */
 static Text android_activity_support(Parser *p) {
