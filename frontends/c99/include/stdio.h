@@ -60,12 +60,14 @@ typedef struct __c_stream_state {
 FILE *__c_buffered_streams;
 int __c_flush_registered;
 
-static FILE __c_stdin = {.channel = 1, .permanent = 1};
-static FILE __c_stdout = {.channel = 2, .permanent = 1};
-static FILE __c_stderr = {.channel = 3, .permanent = 1};
-#define stdin (&__c_stdin)
-#define stdout (&__c_stdout)
-#define stderr (&__c_stderr)
+/* The legacy Bionic stream array and the public handles alias the same
+ * state, including pushback and the caller's locking policy. */
+static FILE __sF[3] = {{.channel = 1, .permanent = 1},
+                       {.channel = 2, .permanent = 1},
+                       {.channel = 3, .permanent = 1}};
+#define stdin (&__sF[0])
+#define stdout (&__sF[1])
+#define stderr (&__sF[2])
 int __zxv_c_stream(int channel, int byte);
 
 static inline char *tmpnam(char *buffer) {
@@ -120,14 +122,22 @@ static inline FILE *__c_open(const char *path, const char *mode, FILE *f) {
     mode++;
   }
   char name[FILENAME_MAX];
-  if (__c_resolve(path, name)) {
+  if (__c_path_name(path, name, 1)) {
     return NULL;
   }
   __c_file *file = __c_inode(__c_at(name));
-  if (!file && operation != 'r') {
+  if (!file && operation == 'r') {
+    errno = ENOENT;
+    return NULL;
+  }
+  if (!file) {
     file = __c_create(name, 0);
   }
   if (!file || file->directory) {
+    return NULL;
+  }
+  if (__c_is_fifo(file)) {
+    errno = ENOTSUP;
     return NULL;
   }
   if (operation == 'w') {
@@ -142,6 +152,7 @@ static inline FILE *__c_open(const char *path, const char *mode, FILE *f) {
     file->accessed = __c_file_time();
     file->accessed_ns = 0;
   }
+  __c_file_event(file, name, __C_IN_OPEN, 0);
   file->handles++;
   f->file = file;
   f->readable = update || operation == 'r';
@@ -242,6 +253,7 @@ static inline int fflush(FILE *f) {
   if (f->dirty && f->file) {
     f->file->modified = f->file->changed = __c_file_time();
     f->file->modified_ns = 0;
+    __c_file_event(f->file, f->file->name, __C_IN_MODIFY, 0);
     f->dirty = 0;
   }
   if (f->channel > 1 && __zxv_c_stream(f->channel - 1, EOF)) {
@@ -286,6 +298,8 @@ static inline int __c_detach(FILE *f) {
     if (f->borrowed || f->publish_length) {
       f->file->data = NULL;
     }
+    __c_file_event(f->file, f->file->name,
+                   f->writable ? __C_IN_CLOSE_WRITE : __C_IN_CLOSE_NOWRITE, 0);
     f->file->handles--;
     __c_dispose(f->file);
     f->file = NULL;
@@ -429,12 +443,14 @@ static inline int __c_read_byte(FILE *f) {
     return EOF;
   }
   if (!f->buffer) {
+    __c_file_event(f->file, f->file->name, __C_IN_ACCESS, 0);
     return f->file->data[f->position++];
   }
   if (f->read_index == f->read_count) {
     size_t left = f->file->length - f->position;
     f->read_count = left < f->capacity ? left : f->capacity;
     f->read_index = 0;
+    __c_file_event(f->file, f->file->name, __C_IN_ACCESS, 0);
     memcpy(f->buffer, f->file->data + f->position, f->read_count);
   }
   f->position++;

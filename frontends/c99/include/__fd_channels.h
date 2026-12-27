@@ -13,7 +13,15 @@ struct __c_watch {
   uint64_t data, seen_read, seen_write;
 };
 
-enum { __C_COUNTER = 1, __C_PIPE, __C_EPOLL, __C_SIGNALFD, __C_TIMERFD, __C_SOCKET };
+enum {
+  __C_COUNTER = 1,
+  __C_PIPE,
+  __C_EPOLL,
+  __C_SIGNALFD,
+  __C_TIMERFD,
+  __C_SOCKET,
+  __C_INOTIFY
+};
 
 #define __C_PIPE_SIZE 65536
 #define __C_PIPE_ATOMIC 4096
@@ -26,9 +34,12 @@ struct __c_endpoint {
   unsigned char *bytes;
   size_t start, length;
   int reader, writer;
+  uint64_t fifo_epoch;
+  __c_file *fifo;
   struct __c_watch *watches;
   struct __c_pipe_span *spans;
   struct __c_socket *socket;
+  struct __c_notifications *notifications;
 };
 
 #include <__pipe_spans.h>
@@ -55,14 +66,22 @@ static inline void __c_unwatch_all(struct __c_description *d) {
 
 static inline void __c_socket_close(struct __c_socket *s);
 
+/* Only a nonblocking call can report EAGAIN. An image running a single
+ * synchronous C thread cannot wait for another thread to change its data. */
+static inline int __c_would_wait(struct __c_description *d) {
+  return __c_path_error((d->flags & O_NONBLOCK) ? EAGAIN : ENOTSUP);
+}
+
+#include <__notify_queue.h>
+
 static inline void __c_endpoint_close(struct __c_description *d) {
   struct __c_endpoint *e = d->endpoint;
   if (e->kind == __C_PIPE) {
-    if ((d->flags & O_ACCMODE) == O_RDONLY) {
-      e->reader = 0;
+    int access = d->flags & O_ACCMODE;
+    if (access != O_WRONLY && !--e->reader) {
       e->writable++;
-    } else {
-      e->writer = 0;
+    }
+    if (access != O_RDONLY && !--e->writer) {
       e->readable++;
     }
   }
@@ -76,6 +95,14 @@ static inline void __c_endpoint_close(struct __c_description *d) {
     }
     if (e->kind == __C_PIPE) {
       __c_pipe_consume(e, e->length);
+      if (e->fifo) {
+        e->fifo->fifo = NULL;
+        e->fifo->handles--;
+        __c_dispose(e->fifo);
+      }
+    }
+    if (e->notifications) {
+      __c_notify_free(e->notifications);
     }
     free(e->bytes);
     free(e);
@@ -113,12 +140,6 @@ static inline int __c_endpoint_new(int kind, int flags) {
   return fd;
 }
 
-/* Only a nonblocking call can report EAGAIN. An image running a single
- * synchronous C thread cannot wait for another thread to change its data. */
-static inline int __c_would_wait(struct __c_description *d) {
-  return __c_path_error((d->flags & O_NONBLOCK) ? EAGAIN : ENOTSUP);
-}
-
 #include <__fd_socket.h>
 #include <__fd_timer.h>
 
@@ -146,15 +167,18 @@ static inline ssize_t __c_signal_read(struct __c_description *d, void *buffer,
   }
   size_t offset = 0;
   while (n - offset >= sizeof record) {
-    int number = __c_pending_signal(&d->endpoint->mask, 1);
+    struct __c_sigrecord signal;
+    int number = __c_take_signal(&d->endpoint->mask, 1, &signal);
     if (!number) {
       break;
     }
     memset(&record, 0, sizeof record);
     record.ssi_signo = number;
-    record.ssi_code = SI_TKILL;
-    record.ssi_pid = getpid();
-    record.ssi_uid = getuid();
+    record.ssi_code = signal.code;
+    record.ssi_int = signal.value.sival_int;
+    record.ssi_ptr = (uintptr_t)signal.value.sival_ptr;
+    record.ssi_pid = signal.code == SI_KERNEL ? 0 : getpid();
+    record.ssi_uid = signal.code == SI_KERNEL ? 0 : getuid();
     memcpy((unsigned char *)buffer + offset, &record, sizeof record);
     offset += sizeof record;
   }
@@ -169,6 +193,8 @@ static inline ssize_t __c_endpoint_read(struct __c_description *d, void *buffer,
   }
   if (e->kind == __C_TIMERFD) {
     return __c_timer_read(d, buffer, n);
+  } else if (e->notifications) {
+    return __c_notify_read(d, buffer, n);
   }
   if (e->kind == __C_SIGNALFD) {
     return __c_signal_read(d, buffer, n);

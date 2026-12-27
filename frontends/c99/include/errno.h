@@ -14,6 +14,7 @@ static inline int *__errno(void) {
 #endif
 
 #define EIO 5
+#define ENXIO 6
 #define EINTR 4
 #define EAGAIN 11
 #define EWOULDBLOCK EAGAIN
@@ -32,6 +33,7 @@ static inline int *__errno(void) {
 #define EFBIG 27
 #define ENAMETOOLONG 36
 #define ENOLCK 37
+#define ENOSYS 38
 #define ENOTEMPTY 39
 #define ELOOP 40
 #define E2BIG 7
@@ -51,6 +53,7 @@ static inline int *__errno(void) {
 #define EOVERFLOW 75
 
 #define ENOENT 2
+#define ENOMSG 42
 #define ESRCH 3
 #define ENOSPC 28
 #define ENOTTY 25

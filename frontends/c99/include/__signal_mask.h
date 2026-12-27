@@ -20,7 +20,7 @@ static inline void __c_hold(int number) {
 #define SIG_HOLD __c_hold
 
 /* A portable image has one execution context. Host process and thread masks
- * are never read or modified. Each standard signal has one pending bit. */
+ * are never read or modified. Each queue coalesces standard signals independently. */
 struct sigaction {
   __c_handler sa_handler;
   sigset_t sa_mask;
@@ -42,6 +42,7 @@ struct __c_disposition __c_signals[65];
 sigset_t __c_blocked;
 sigset_t __c_pending;
 unsigned long __c_signal_generation;
+#include <__signal_queue.h>
 
 static inline void __c_mask_sanitize(sigset_t *mask) {
   sigdelset(mask, SIGKILL);
@@ -76,8 +77,9 @@ static inline int sigaction(int number, const struct sigaction *action,
     entry->action = *action;
     entry->ignored = action->sa_handler == SIG_IGN;
     if (entry->ignored) {
-      entry->pending = 0;
-      sigdelset(&__c_pending, number);
+      while (entry->pending) {
+        __c_dequeue(number, NULL);
+      }
     }
     __c_mask_sanitize(&entry->action.sa_mask);
   }
@@ -131,11 +133,8 @@ static inline int siginterrupt(int number, int interrupt) {
 static inline int __c_deliver(int number) {
   struct __c_disposition *entry = &__c_signals[number];
   if (sigismember(&__c_blocked, number)) {
-    if (number >= 42 || !entry->pending) {
-      ++entry->pending;
-      ++__c_signal_generation;
-    }
-    return sigaddset(&__c_pending, number);
+    union sigval value = {0};
+    return __c_enqueue(number, 1, SI_TKILL, value);
   }
   if (entry->ignored) {
     return 0;
@@ -161,15 +160,15 @@ static inline int __c_deliver(int number) {
 static inline void __c_signal_flush(void) {
   while ((__c_pending.words[0] & ~__c_blocked.words[0]) ||
          (__c_pending.words[1] & ~__c_blocked.words[1])) {
-    for (int i = 1; i <= 64; ++i) {
-      if (__c_signals[i].pending && !sigismember(&__c_blocked, i)) {
-        if (!--__c_signals[i].pending) {
-          sigdelset(&__c_pending, i);
-        }
-        __c_deliver(i);
-        break;
-      }
+    sigset_t allowed = __c_pending;
+    allowed.words[0] &= ~__c_blocked.words[0];
+    allowed.words[1] &= ~__c_blocked.words[1];
+    int number = __c_next_signal(&allowed);
+    if (!number) {
+      break;
     }
+    __c_dequeue(number, NULL);
+    __c_deliver(number);
   }
 }
 
@@ -185,6 +184,9 @@ static inline int raise(int number) {
 
 static inline int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
   __c_mask_sanitize(&__c_blocked);
+  if (__c_poll_intervals) {
+    __c_poll_intervals();
+  }
   sigset_t current = __c_blocked;
   if (set) {
     if (how == SIG_SETMASK) {
@@ -227,6 +229,9 @@ static inline int sigprocmask64(int how, const sigset64_t *set, sigset64_t *old)
 }
 
 static inline int sigpending(sigset_t *set) {
+  if (__c_poll_intervals) {
+    __c_poll_intervals();
+  }
   *set = __c_pending;
   return 0;
 }

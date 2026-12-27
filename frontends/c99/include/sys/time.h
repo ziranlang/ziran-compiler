@@ -3,12 +3,7 @@
 #include <sys/stat.h>
 #include <__clock_read.h>
 
-typedef long suseconds_t;
-
-struct timeval {
-  long tv_sec;
-  suseconds_t tv_usec;
-};
+#include <__intervals.h>
 
 struct timezone {
   int tz_minuteswest, tz_dsttime;

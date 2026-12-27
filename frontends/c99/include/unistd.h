@@ -5,6 +5,7 @@
 #include <__clock_wait.h>
 
 #include <__sysconf.h>
+#include <__intervals.h>
 #include <sys/utsname.h>
 
 static inline int __c_system_name(char *buffer, size_t capacity, int domain) {
@@ -56,6 +57,7 @@ static inline unsigned sleep(unsigned seconds) {
 }
 
 #include <fcntl.h>
+#include <__file_owner.h>
 #include <__pathconf.h>
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
@@ -110,4 +112,6 @@ static inline void swab(const void *src, void *dst, ssize_t n) {
     n -= 2;
   }
 }
+
+#include <__login.h>
 #endif

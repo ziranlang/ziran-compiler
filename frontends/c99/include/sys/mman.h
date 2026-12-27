@@ -49,4 +49,7 @@ static inline int memfd_create(const char *name, unsigned flags) {
   __c_slots[fd].flags = (flags & MFD_CLOEXEC) ? FD_CLOEXEC : 0;
   return fd;
 }
+
+#include <__mapping.h>
+#include <__map_advice.h>
 #endif

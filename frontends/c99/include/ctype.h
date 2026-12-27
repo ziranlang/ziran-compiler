@@ -1,6 +1,31 @@
 #ifndef ZIRAN_CTYPE_H
 #define ZIRAN_CTYPE_H
 
+/* Legacy Bionic classification bits. Slot zero represents EOF. The
+ * remaining entries are indexed by an unsigned byte plus one. Only
+ * A-F and a-f carry _CTYPE_X. Digits carry _CTYPE_D instead. */
+#define _CTYPE_U 0x01
+#define _CTYPE_L 0x02
+#define _CTYPE_D 0x04
+#define _CTYPE_S 0x08
+#define _CTYPE_P 0x10
+#define _CTYPE_C 0x20
+#define _CTYPE_X 0x40
+#define _CTYPE_B 0x80
+#define _CTYPE_R (_CTYPE_P | _CTYPE_U | _CTYPE_L | _CTYPE_D | _CTYPE_B)
+#define _CTYPE_A (_CTYPE_L | _CTYPE_U)
+#define _CTYPE_N _CTYPE_D
+
+static const char __c_ctype_flags[257] = {
+    0,  32, 32, 32, 32, 32, 32, 32, 32, 32, 40, 40, 40, 40, 40,        32, 32, 32, 32,
+    32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, (char)136, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 4,  4,  4,  4,         4,  4,  4,  4,
+    4,  4,  16, 16, 16, 16, 16, 16, 16, 65, 65, 65, 65, 65, 65,        1,  1,  1,  1,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,         1,  16, 16, 16,
+    16, 16, 16, 66, 66, 66, 66, 66, 66, 2,  2,  2,  2,  2,  2,         2,  2,  2,  2,
+    2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  16, 16, 16, 16, 32};
+static const char *_ctype_ = __c_ctype_flags;
+
 /* The portable SDK uses the C locale and the ASCII execution character set. */
 static inline int islower(int c) {
   return c >= 'a' && c <= 'z';

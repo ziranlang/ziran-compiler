@@ -1,0 +1,231 @@
+#ifndef ZIRAN_C99_MAPPING_H
+#define ZIRAN_C99_MAPPING_H
+#include <__sysconf.h>
+#define MAP_SHARED 1
+#define MAP_PRIVATE 2
+#define MAP_FIXED 16
+#define MAP_ANONYMOUS 32
+#define MAP_ANON MAP_ANONYMOUS
+#define MAP_FAILED ((void *)(intptr_t)-1)
+#define PROT_NONE 0
+#define PROT_READ 1
+#define PROT_WRITE 2
+#define PROT_EXEC 4
+#define MREMAP_MAYMOVE 1
+#define MREMAP_FIXED 2
+
+/* One allocation backs each private mapping. A page can be unmapped
+ * independently without invalidating either of its neighbors. Keep the
+ * inode, not an fd number, so discard still works after close and reuse. */
+struct __c_mapping {
+  unsigned char *base, *live;
+  size_t length, pages;
+  __c_file *file;
+  off64_t offset;
+  struct __c_mapping *next;
+};
+struct __c_mapping *__c_mappings;
+
+static inline void *__c_map_error(int error) {
+  errno = error;
+  return MAP_FAILED;
+}
+
+static inline size_t __c_page_round(size_t length, size_t page) {
+  if (length > SIZE_MAX - (page - 1)) {
+    return 0;
+  }
+  return (length + page - 1) & ~(page - 1);
+}
+
+static inline void __c_map_restore(struct __c_mapping *m, size_t start, size_t size) {
+  size_t n = 0;
+  if (m->file && (uint64_t)m->offset < m->file->length &&
+      start < m->file->length - (size_t)m->offset) {
+    size_t pos = (size_t)m->offset + start;
+    n = m->file->length - pos;
+    if (n > size) {
+      n = size;
+    }
+    memcpy(m->base + start, m->file->data + pos, n);
+  }
+  if (n < size) {
+    memset(m->base + start + n, 0, size - n);
+  }
+}
+
+static inline void *__c_map_create(size_t length, size_t page, __c_file *file,
+                                   off64_t offset) {
+  if (!length || length > INT_MAX) {
+    return __c_map_error(ENOMEM);
+  }
+  struct __c_mapping *m = calloc(1, sizeof *m);
+  if (!m) {
+    return __c_map_error(ENOMEM);
+  }
+  m->pages = length / page;
+  m->live = malloc(m->pages);
+  m->base = aligned_alloc(page, length);
+  if (!m->live || !m->base) {
+    free(m->base);
+    free(m->live);
+    free(m);
+    return __c_map_error(ENOMEM);
+  }
+  memset(m->live, 1, m->pages);
+  m->length = length;
+  m->file = file;
+  m->offset = offset;
+  if (file) {
+    file->handles++;
+  }
+  __c_map_restore(m, 0, length);
+  m->next = __c_mappings;
+  __c_mappings = m;
+  return m->base;
+}
+
+static inline void *mmap64(void *hint, size_t length, int prot, int flags, int fd,
+                           off64_t offset) {
+  (void)hint;
+  size_t page = getpagesize();
+  if (!length || offset < 0 || offset % page || !(flags & (MAP_PRIVATE | MAP_SHARED))) {
+    return __c_map_error(EINVAL);
+  }
+  if (prot != (PROT_READ | PROT_WRITE) || (flags & ~(MAP_PRIVATE | MAP_ANONYMOUS))) {
+    return __c_map_error(ENOTSUP);
+  }
+  __c_file *file = NULL;
+  if (!(flags & MAP_ANONYMOUS)) {
+    struct __c_description *d = __c_get_fd(fd);
+    if (!d) {
+      return MAP_FAILED;
+    }
+    if ((d->flags & O_ACCMODE) == O_WRONLY) {
+      return __c_map_error(EACCES);
+    }
+    if (!d->file || d->file->directory || (d->file->mode & 0170000) == 0010000) {
+      return __c_map_error(ENODEV);
+    }
+    file = d->file;
+  }
+  return __c_map_create(__c_page_round(length, page), page, file, offset);
+}
+
+static inline void *mmap(void *hint, size_t length, int prot, int flags, int fd,
+                         off_t offset) {
+  return mmap64(hint, length, prot, flags, fd, offset);
+}
+
+/* Traverse only existing pages. A hole is valid for munmap, but syncing
+ * or advising the same range reports ENOMEM. */
+#define __C_UNMAP 1
+#define __C_DISCARD 2
+
+static inline int __c_map_range(void *address, size_t length, int operation) {
+  size_t page = getpagesize();
+  uintptr_t start = (uintptr_t)address;
+  if (start % page || (!length && operation == __C_UNMAP)) {
+    return __c_path_error(EINVAL);
+  }
+  if (!length) {
+    return 0;
+  }
+  size_t size = __c_page_round(length, page);
+  if (!size || start + size < start) {
+    return __c_path_error(ENOMEM);
+  }
+  size_t found = 0;
+  struct __c_mapping **slot = &__c_mappings;
+  while (*slot) {
+    struct __c_mapping *m = *slot;
+    uintptr_t base = (uintptr_t)m->base;
+    if (base < start + size && start < base + m->length) {
+      size_t first = start > base ? (start - base) / page : 0;
+      size_t end = start + size < base + m->length ? (start + size - base) / page
+                                                   : m->length / page;
+      for (size_t i = first; i < end; i++) {
+        if (!m->live[i]) {
+          continue;
+        }
+        found++;
+        if (operation == __C_DISCARD) {
+          __c_map_restore(m, i * page, page);
+        }
+        if (operation == __C_UNMAP) {
+          m->live[i] = 0;
+          m->pages--;
+        }
+      }
+    }
+    if (!m->pages) {
+      *slot = m->next;
+      if (m->file) {
+        m->file->handles--;
+        __c_dispose(m->file);
+      }
+      free(m->live);
+      free(m->base);
+      free(m);
+    } else {
+      slot = &m->next;
+    }
+  }
+  if (operation != __C_UNMAP && found != size / page) {
+    return __c_path_error(ENOMEM);
+  }
+  return 0;
+}
+
+static inline int munmap(void *address, size_t length) {
+  return __c_map_range(address, length, __C_UNMAP);
+}
+
+static inline void *mremap(void *address, size_t old_size, size_t new_size, int flags,
+                           ...) {
+  size_t page = getpagesize();
+  if ((uintptr_t)address % page || !new_size || !old_size ||
+      (flags & ~(MREMAP_MAYMOVE | MREMAP_FIXED))) {
+    return __c_map_error(EINVAL);
+  }
+  if (flags & MREMAP_FIXED) {
+    return __c_map_error(flags & MREMAP_MAYMOVE ? ENOTSUP : EINVAL);
+  }
+  size_t old = __c_page_round(old_size, page), length = __c_page_round(new_size, page);
+  if (!old || !length) {
+    return __c_map_error(ENOMEM);
+  }
+  struct __c_mapping *m = __c_mappings;
+  while (m) {
+    uintptr_t delta = (uintptr_t)address - (uintptr_t)m->base;
+    if (delta < m->length && old <= m->length - delta) {
+      break;
+    }
+    m = m->next;
+  }
+  if (!m || __c_map_range(address, old, 0)) {
+    return __c_map_error(EFAULT);
+  }
+  unsigned char *p = address;
+  if (length <= old) {
+    if (length < old) {
+      munmap(p + length, old - length);
+    }
+    return address;
+  }
+  if (!(flags & MREMAP_MAYMOVE)) {
+    return __c_map_error(ENOMEM);
+  }
+  size_t start = (uintptr_t)address - (uintptr_t)m->base;
+  if ((uint64_t)m->offset > INT64_MAX - start) {
+    return __c_map_error(EOVERFLOW);
+  }
+  void *result = __c_map_create(length, page, m->file, m->offset + start);
+  if (result == MAP_FAILED) {
+    return result;
+  }
+  memcpy(result, address, old);
+  munmap(address, old);
+  return result;
+}
+#endif

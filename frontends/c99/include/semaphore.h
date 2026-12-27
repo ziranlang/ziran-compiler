@@ -7,6 +7,28 @@ typedef struct {
   int permits;
 } sem_t;
 
+/* Bionic exports these calls but does not provide named semaphores. */
+#define SEM_FAILED ((sem_t *)0)
+
+static inline sem_t *sem_open(const char *name, int flags, ...) {
+  (void)name;
+  (void)flags;
+  errno = ENOSYS;
+  return SEM_FAILED;
+}
+
+static inline int sem_close(sem_t *sem) {
+  (void)sem;
+  errno = ENOSYS;
+  return -1;
+}
+
+static inline int sem_unlink(const char *name) {
+  (void)name;
+  errno = ENOSYS;
+  return -1;
+}
+
 static inline int sem_init(sem_t *s, int shared, unsigned value) {
   if (value > SEM_VALUE_MAX || shared) {
     errno = value > SEM_VALUE_MAX ? EINVAL : ENOTSUP;

@@ -3,6 +3,7 @@
 #include <fcntl.h>
 
 #define DT_UNKNOWN 0
+#define DT_FIFO 1
 #define DT_DIR 4
 #define DT_REG 8
 #define DT_LNK 10
@@ -39,7 +40,10 @@ static inline void __c_dir_append(DIR *dir, const char *leaf, __c_file *file) {
   item->d_ino = file->ino;
   item->d_off = dir->count;
   item->d_reclen = sizeof *item;
-  item->d_type = file->directory ? DT_DIR : file->symlink ? DT_LNK : DT_REG;
+  item->d_type = file->directory     ? DT_DIR
+                 : file->symlink     ? DT_LNK
+                 : __c_is_fifo(file) ? DT_FIFO
+                                     : DT_REG;
   strcpy(item->d_name, leaf);
 }
 

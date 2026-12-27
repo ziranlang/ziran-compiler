@@ -53,6 +53,7 @@ static inline ssize_t __c_fd_read(int fd, void *buffer, size_t size, off64_t off
   }
   d->file->accessed = __c_file_time();
   d->file->accessed_ns = 0;
+  __c_file_event(d->file, d->file->name, __C_IN_ACCESS, 0);
   return (ssize_t)size;
 }
 
@@ -113,6 +114,7 @@ static inline ssize_t __c_fd_write(int fd, const void *buffer, size_t size,
   }
   d->file->modified = d->file->changed = __c_file_time();
   d->file->modified_ns = 0;
+  __c_file_event(d->file, d->file->name, __C_IN_MODIFY, 0);
   return (ssize_t)size;
 }
 

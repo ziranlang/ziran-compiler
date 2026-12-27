@@ -1,17 +1,20 @@
 #ifndef ZIRAN_C99_RESOLVER_QUESTIONS_H
 #define ZIRAN_C99_RESOLVER_QUESTIONS_H
 
+#include <__resolver_state.h>
+
 /* Encode into the caller's packet. The resolver never sends it. */
-static inline int res_mkquery(int opcode, const char *domain, int cls, int type,
-                              const u_char *data, int length, const u_char *new_rr,
-                              u_char *buf, int size) {
+static inline int __res_nmkquery(res_state state, int opcode, const char *domain,
+                                 int cls, int type, const u_char *data, int length,
+                                 const u_char *new_rr, u_char *buf, int size) {
   (void)new_rr;
   if (!buf || size < NS_HFIXEDSZ) {
     return -1;
   }
   memset(buf, 0, NS_HFIXEDSZ);
   ns_put16(__res_randomid(), buf);
-  buf[2] = ((opcode & 15) << 3) | 1;
+  buf[2] = ((opcode & 15) << 3) | ((state->options & RES_RECURSE) != 0);
+  buf[3] = (state->options & RES_USE_DNSSEC) ? 0x20 : 0;
   u_char *p = buf + NS_HFIXEDSZ;
   int room = size - NS_HFIXEDSZ;
   if (opcode == ns_o_iquery) {
@@ -60,6 +63,13 @@ static inline int res_mkquery(int opcode, const char *domain, int cls, int type,
     buf[11] = 1;
   }
   return (int)(p - buf);
+}
+
+static inline int res_mkquery(int opcode, const char *domain, int cls, int type,
+                              const u_char *data, int length, const u_char *new_rr,
+                              u_char *buf, int size) {
+  return __res_nmkquery(__c_resolver(), opcode, domain, cls, type, data, length, new_rr,
+                        buf, size);
 }
 
 static inline int __c_question(const u_char *msg, const u_char *end, const u_char **p,

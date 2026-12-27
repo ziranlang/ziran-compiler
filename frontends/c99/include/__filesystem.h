@@ -16,6 +16,7 @@ typedef struct __c_file {
   unsigned char *data;
   size_t capacity, length, handles;
   int directory, memfd, seals;
+  struct __c_endpoint *fifo;
   long modified, accessed, changed;
   long modified_ns, accessed_ns;
   unsigned long ino;
@@ -27,6 +28,10 @@ typedef struct __c_file {
   struct __c_file *inode;
   struct __c_file *next;
 } __c_file;
+
+static inline int __c_is_fifo(const __c_file *file) {
+  return (file->mode & 0170000) == 0010000;
+}
 
 __c_file *__c_files;
 
@@ -63,6 +68,8 @@ static inline struct __c_namespace *__c_namespace_get(void) {
 static inline __c_file *__c_inode(__c_file *entry) {
   return entry && entry->inode ? entry->inode : entry;
 }
+
+#include <__notify_events.h>
 
 double __zxv_now(void);
 
@@ -159,6 +166,32 @@ static inline int __c_resolve_ex(const char *path, char *out, int follow, int mi
   return 0;
 }
 
+/* POSIX path operations use the same image-local inodes as fopen. */
+static inline int __c_path_error(int error) {
+  errno = error;
+  return -1;
+}
+
+static inline int __c_path_name(const char *path, char *name, int follow) {
+  int result = __c_resolve_ex(path, name, follow, 0, 0);
+  if (!result) {
+    return 0;
+  }
+  if (result == -2) {
+    return __c_path_error(ELOOP);
+  }
+  if (result == -3) {
+    return __c_path_error(ENOTDIR);
+  }
+  if (result == -4) {
+    return __c_path_error(ENAMETOOLONG);
+  }
+  if (result == -5) {
+    return __c_path_error(ENOMEM);
+  }
+  return __c_path_error(ENOENT);
+}
+
 static inline int __c_resolve(const char *path, char *out) {
   return __c_resolve_ex(path, out, 1, 0, 0);
 }
@@ -189,6 +222,7 @@ static inline __c_file *__c_create(const char *name, int directory) {
   file->ino = __c_next_ino++;
   file->next = __c_files;
   __c_files = file;
+  __c_file_event(file, name, __C_IN_CREATE, 0);
   return file;
 }
 
@@ -266,6 +300,7 @@ static inline const char *__c_child(const char *name, const char *parent) {
 
 static inline void __c_dispose(__c_file *file) {
   if (!file->name && !file->handles && !file->aliases) {
+    __c_file_event(file, NULL, __C_IN_DELETE_SELF, 0);
     while (file->attributes) {
       struct __c_xattr *item = file->attributes;
       file->attributes = item->next;
@@ -298,6 +333,7 @@ static inline int remove(const char *path) {
       }
     }
   }
+  __c_file_event(__c_inode(file), name, __C_IN_DELETE, 0);
   *entry = file->next;
   free(file->name);
   file->name = NULL;
@@ -379,6 +415,10 @@ static inline int __c_move_names(const char *src, const char *dst, int exchange)
     }
     free(names);
     return -1;
+  }
+  __c_file_move(file, src, dst);
+  if (exchange) {
+    __c_file_move(existing, dst, src);
   }
   i = 0;
   for (__c_file *p = __c_files; p; p = p->next) {

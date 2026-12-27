@@ -10,10 +10,7 @@
 #define SIGEV_THREAD 2
 #define SIGEV_THREAD_ID 4
 
-union sigval {
-  int sival_int;
-  void *sival_ptr;
-};
+#include <__sigval.h>
 
 struct sigevent {
   union sigval sigev_value;

@@ -1,6 +1,7 @@
 #ifndef ZIRAN_SYS_RESOURCE_H
 #define ZIRAN_SYS_RESOURCE_H
 #include <__resources.h>
+#include <__fd_limits.h>
 #include <sys/time.h>
 
 #define PRIO_PROCESS 0
@@ -60,6 +61,15 @@ static inline unsigned long long __c_limit_pair(zx_value data, int first) {
 
 static inline int getrlimit64(int resource, struct rlimit64 *limit) {
   zx_value data;
+  if (resource == RLIMIT_NOFILE && __c_nofile.changed) {
+    if (!limit) {
+      errno = EFAULT;
+      return -1;
+    }
+    limit->rlim_cur = __c_nofile.current;
+    limit->rlim_max = __c_nofile.maximum;
+    return 0;
+  }
   if (__c_resources(0, resource, 0, &data) < 0) {
     return -1;
   }
@@ -85,6 +95,8 @@ static inline int getrlimit(int resource, struct rlimit *limit) {
   limit->rlim_max = (rlim_t)wide.rlim_max;
   return 0;
 }
+
+#include <__prlimit.h>
 
 #define RUSAGE_SELF 0
 #define RUSAGE_CHILDREN (-1)

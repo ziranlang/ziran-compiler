@@ -1,6 +1,7 @@
 #ifndef ZIRAN_C99_LIBC_DESCRIPTORS_H
 #define ZIRAN_C99_LIBC_DESCRIPTORS_H
 #include <__paths.h>
+#include <__fd_limits.h>
 #include <limits.h>
 #include <stdint.h>
 
@@ -11,6 +12,7 @@ struct __c_description {
   off64_t offset;
   int flags, channel, file_lock;
   unsigned references;
+  uint64_t fifo_epoch;
   struct __c_endpoint *endpoint;
   struct __c_terminal *terminal;
   struct __c_watch *watchers;
@@ -54,7 +56,8 @@ static inline int __c_free_fd(int minimum) {
   if (minimum < 0 || minimum >= __C_FD_LIMIT) {
     return __c_path_error(EINVAL);
   }
-  for (int i = minimum; i < __C_FD_LIMIT; i++) {
+  int ceiling = __c_fd_ceiling(__C_FD_LIMIT);
+  for (int i = minimum; i < ceiling; i++) {
     if (!__c_slots[i].description) {
       return i;
     }
@@ -63,6 +66,7 @@ static inline int __c_free_fd(int minimum) {
 }
 
 #include <__fd_channels.h>
+#include <__fifo.h>
 #include <__terminal.h>
 
 /* Ownership belongs to a descriptor number, never to the shared open file.
@@ -130,6 +134,10 @@ static inline int __c_close_fd(int fd) {
   if (!--d->references) {
     __c_unwatch_all(d);
     if (d->file) {
+      __c_file_event(d->file, d->file->name,
+                     (d->flags & O_ACCMODE) == O_RDONLY ? __C_IN_CLOSE_NOWRITE
+                                                        : __C_IN_CLOSE_WRITE,
+                     0);
       d->file->handles--;
       __c_dispose(d->file);
       free(d);
@@ -161,6 +169,9 @@ static inline int __c_dup_to(int fd, int dest, int flags) {
   }
   if (fd == dest) {
     return dest;
+  }
+  if (dest >= __c_fd_ceiling(__C_FD_LIMIT)) {
+    return __c_path_error(EBADF);
   }
   if (__c_slots[dest].description) {
     __c_close_fd(dest);
@@ -238,6 +249,9 @@ static inline int fcntl(int fd, int cmd, ...) {
     return 0;
   }
   if (cmd == F_DUPFD || cmd == F_DUPFD_CLOEXEC) {
+    if (arg >= __c_fd_ceiling(__C_FD_LIMIT)) {
+      return __c_path_error(EINVAL);
+    }
     return __c_duplicate(fd, arg, cmd == F_DUPFD ? 0 : FD_CLOEXEC);
   }
   if (cmd == F_SETFD) {
@@ -318,6 +332,9 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
         ((access_mode != O_RDONLY || (flags & O_TRUNC)) && !(file->mode & 0200))) {
       return __c_path_error(EACCES);
     }
+    if (__c_is_fifo(file)) {
+      return __c_fifo_open(file, flags);
+    }
   } else if (!create) {
     return __c_path_error(ENOENT);
   } else if (flags & O_DIRECTORY) {
@@ -341,6 +358,7 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
   } else if (flags & O_TRUNC) {
     __c_resize_file(file, 0);
   }
+  __c_file_event(file, name, __C_IN_OPEN, 0);
   file->handles++;
   d->file = file;
   d->flags = flags & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC | O_NOCTTY);

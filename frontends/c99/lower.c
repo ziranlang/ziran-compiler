@@ -5358,7 +5358,7 @@ static void drop_unreachable(C99 *c) {
   static const char *const pieces[] = {"__c_putchar_direct", "__c_print_text",
                                        "__c_print_unsigned", "__c_print_int"};
   for (CVar *var = c->file_scope->vars; var; var = var->next) {
-    if (!strcmp(var->name, "__c_stdout")) {
+    if (!strcmp(var->name, "__sF")) {
       r.output = var;
     }
     CFn *fn = var->function;

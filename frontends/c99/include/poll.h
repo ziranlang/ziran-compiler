@@ -54,6 +54,9 @@ static inline unsigned __c_ready(struct __c_description *d) {
     }
     return events;
   }
+  if (e->notifications) {
+    return e->notifications->first ? POLLIN | POLLRDNORM : 0;
+  }
   if (e->kind == __C_TIMERFD) {
     if (__c_timer_refresh(e) < 0) {
       return POLLERR;
@@ -68,11 +71,25 @@ static inline unsigned __c_ready(struct __c_description *d) {
     return (e->value ? POLLIN : 0) | (e->value < UINT64_MAX - 1 ? POLLOUT : 0);
   }
   if (e->kind == __C_PIPE) {
-    if ((d->flags & O_ACCMODE) == O_RDONLY) {
-      return (e->length ? POLLIN | POLLRDNORM : 0) | (e->writer ? 0 : POLLHUP);
+    int access = d->flags & O_ACCMODE;
+    unsigned events = 0;
+    if (access != O_WRONLY) {
+      if (e->length) {
+        events |= POLLIN | POLLRDNORM;
+      }
+      if (!e->writer && (!e->fifo || e->fifo_epoch != d->fifo_epoch)) {
+        events |= POLLHUP;
+      }
     }
-    return (__C_PIPE_SIZE - e->length >= __C_PIPE_ATOMIC ? POLLOUT | POLLWRNORM : 0) |
-           (e->reader ? 0 : POLLERR);
+    if (access != O_RDONLY) {
+      if (__C_PIPE_SIZE - e->length >= __C_PIPE_ATOMIC) {
+        events |= POLLOUT | POLLWRNORM;
+      }
+      if (!e->reader) {
+        events |= POLLERR;
+      }
+    }
+    return events;
   }
   for (struct __c_watch *w = e->watches; w; w = w->next) {
     if (__c_watch_ready(w)) {

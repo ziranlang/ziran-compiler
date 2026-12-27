@@ -4,12 +4,20 @@
 #include <__timespec.h>
 
 #define S_IFMT 0170000
+#define S_IFIFO 0010000
+#define S_IFCHR 0020000
+#define S_IFBLK 0060000
+#define S_IFSOCK 0140000
+#define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)
 #define S_IFDIR 0040000
 #define S_IFREG 0100000
 #define S_IFLNK 0120000
 #define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
 #define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
 #define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)
+#define S_ISUID 04000
+#define S_ISGID 02000
+#define S_ISVTX 01000
 #define S_IRWXU 0700
 #define S_IRUSR 0400
 #define S_IWUSR 0200
@@ -36,6 +44,51 @@ static inline mode_t __umask_chk(mode_t mask) {
   return umask(mask);
 }
 
+/* Device nodes do not belong to the image namespace. A zero type selects
+ * a regular file. Resolve the final component without following a link. */
+static inline int mknodat(int fd, const char *path, mode_t mode, dev_t dev) {
+  (void)dev;
+  mode_t kind = mode & S_IFMT;
+  if (!kind) {
+    kind = S_IFREG;
+  }
+  if (kind == S_IFDIR) {
+    return __c_path_error(EPERM);
+  }
+  if (kind == S_IFCHR || kind == S_IFBLK || kind == S_IFSOCK) {
+    return __c_path_error(ENOTSUP);
+  }
+  if (kind != S_IFREG && kind != S_IFIFO) {
+    return __c_path_error(EINVAL);
+  }
+  char joined[FILENAME_MAX], name[FILENAME_MAX];
+  path = __c_at_path(fd, path, joined);
+  if (!path || __c_path_name(path, name, 0)) {
+    return -1;
+  }
+  if (__c_at(name)) {
+    return __c_path_error(EEXIST);
+  }
+  __c_file *file = __c_create(name, 0);
+  if (!file) {
+    return __c_path_error(ENOMEM);
+  }
+  file->mode = kind | (mode & 07777 & ~__c_creation_mask);
+  return 0;
+}
+
+static inline int mknod(const char *path, mode_t mode, dev_t dev) {
+  return mknodat(AT_FDCWD, path, mode, dev);
+}
+
+static inline int mkfifoat(int fd, const char *path, mode_t mode) {
+  return mknodat(fd, path, mode | S_IFIFO, 0);
+}
+
+static inline int mkfifo(const char *path, mode_t mode) {
+  return mkfifoat(AT_FDCWD, path, mode);
+}
+
 static inline int mkdir(const char *path, mode_t mode) {
   return __c_mkdir_mode(path, mode);
 }
@@ -49,6 +102,7 @@ static inline int __c_chmod_file(__c_file *file, mode_t mode) {
   }
   file->mode = (file->mode & S_IFMT) | (mode & 07777);
   file->changed = __c_file_time();
+  __c_file_event(file, file->name, __C_IN_ATTRIB, 0);
   return 0;
 }
 
@@ -137,10 +191,11 @@ static inline int fstat(int fd, struct stat *out) {
   if (!d) {
     return -1;
   }
-  if (!d->file) {
+  __c_file *file = d->endpoint ? d->endpoint->fifo : d->file;
+  if (!file) {
     return __c_path_error(ENOTSUP);
   }
-  return __c_stat_file(d->file, out);
+  return __c_stat_file(file, out);
 }
 
 static inline int fstat64(int fd, struct stat64 *out) {
@@ -157,10 +212,11 @@ static inline int fchmod(int fd, mode_t mode) {
   if (!d) {
     return -1;
   }
-  if (!d->file) {
+  __c_file *file = d->endpoint ? d->endpoint->fifo : d->file;
+  if (!file) {
     return __c_path_error(ENOTSUP);
   }
-  return __c_chmod_file(d->file, mode);
+  return __c_chmod_file(file, mode);
 }
 
 static inline int mkdirat(int fd, const char *path, mode_t mode) {
@@ -210,4 +266,5 @@ static inline int fstatat64(int fd, const char *path, struct stat64 *out, int fl
 }
 
 #include <__utimens.h>
+#include <__statx.h>
 #endif

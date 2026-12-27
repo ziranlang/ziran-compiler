@@ -1,6 +1,7 @@
 #ifndef ZIRAN_C99_SYSCONF_H
 #define ZIRAN_C99_SYSCONF_H
 #include <limits.h>
+#include <__fd_limits.h>
 #include <sys/sysinfo.h>
 
 /* Android selector numbers are independent of those of the host libc. */
@@ -204,7 +205,7 @@ static inline long sysconf(int key) {
   case _SC_CHILD_MAX:
     return __c_conf_value(5);
   case _SC_OPEN_MAX:
-    return __c_conf_value(6);
+    return __c_nofile.changed ? (long)__c_nofile.current : __c_conf_value(6);
   case _SC_PHYS_PAGES:
     return get_phys_pages();
   case _SC_AVPHYS_PAGES:

@@ -6,32 +6,6 @@
 
 #define __C_LINK_MAX 32000
 
-/* POSIX path operations use the same image-local inodes as fopen. */
-static inline int __c_path_error(int error) {
-  errno = error;
-  return -1;
-}
-
-static inline int __c_path_name(const char *path, char *name, int follow) {
-  int result = __c_resolve_ex(path, name, follow, 0, 0);
-  if (!result) {
-    return 0;
-  }
-  if (result == -2) {
-    return __c_path_error(ELOOP);
-  }
-  if (result == -3) {
-    return __c_path_error(ENOTDIR);
-  }
-  if (result == -4) {
-    return __c_path_error(ENAMETOOLONG);
-  }
-  if (result == -5) {
-    return __c_path_error(ENOMEM);
-  }
-  return __c_path_error(ENOENT);
-}
-
 static inline __c_file *__c_find_path(const char *path, int follow) {
   char name[FILENAME_MAX];
   if (__c_path_name(path, name, follow)) {
@@ -262,6 +236,9 @@ static inline int __c_reserve_file(__c_file *file, off64_t length) {
 }
 
 static inline int __c_resize_file(__c_file *file, off64_t length) {
+  if (__c_is_fifo(file)) {
+    return __c_path_error(EINVAL);
+  }
   if (__c_reserve_file(file, length)) {
     return -1;
   }
