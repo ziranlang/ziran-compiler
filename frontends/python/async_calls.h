@@ -139,7 +139,8 @@ static void asyncio_member(Python *p, Tree *n, const char *name) {
       "TimeoutError", "wait_for",       "timeout",
       "Timeout",      "Lock",           "Event",
       "Queue",        "QueueEmpty",     "QueueFull",
-      "TaskGroup"};
+      "TaskGroup",    "QueueShutDown",  "LifoQueue",
+      "PriorityQueue"};
   for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
     if (!strcmp(known[i], name)) {
       p->asyncio_sync |= i >= 7;
