@@ -48,6 +48,7 @@ static inline void __c_signal_error(int number) {
 #define SIG_ERR __c_signal_error
 #define SIG_DFL ((__c_handler)0)
 #include <__signal_mask.h>
+#include <__signal_wait.h>
 
 #if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
 #include <__signal_names.h>

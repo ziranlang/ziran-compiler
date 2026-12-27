@@ -505,10 +505,10 @@ static int gives_maps(const Link *link, ZxInstruction op) {
  * extend this to the host namespace as a whole or to arbitrary providers. */
 static int clib_binding(const ZxHeap *name) {
   static const char *const operations[] = {
-      "stream", "stream_info", "fopen",     "tmpfile",  "popen",  "fclose",
-      "fflush", "fwrite",      "fseek",     "setvbuf",  "fread",  "fgets",
-      "fscanf", "fpeek",       "remove",    "rename",   "tmpnam", "getenv",
-      "system", "exit",        "setlocale", "localtime"};
+      "stream", "stream_info", "fopen",     "tmpfile",   "popen",   "fclose",
+      "fflush", "fwrite",      "fseek",     "setvbuf",   "fread",   "fgets",
+      "fscanf", "fpeek",       "remove",    "rename",    "tmpnam",  "getenv",
+      "system", "exit",        "setlocale", "localtime", "identity"};
   if (name->length <= 5 || memcmp(name->text, u"host.", 5 * sizeof *name->text)) {
     return 0;
   }

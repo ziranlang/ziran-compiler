@@ -1,0 +1,155 @@
+#ifndef ZIRAN_C99_POLL_H
+#define ZIRAN_C99_POLL_H
+#include <fcntl.h>
+#include <__clock_wait.h>
+#include <signal.h>
+
+typedef unsigned nfds_t;
+
+struct pollfd {
+  int fd;
+  short events, revents;
+};
+
+#define POLLIN 1
+#define POLLPRI 2
+#define POLLOUT 4
+#define POLLERR 8
+#define POLLHUP 16
+#define POLLNVAL 32
+#define POLLRDNORM 64
+#define POLLRDBAND 128
+#define POLLWRNORM 256
+#define POLLWRBAND 512
+#define POLLRDHUP 8192
+
+static inline unsigned __c_watch_ready(struct __c_watch *w);
+
+static inline unsigned __c_ready(struct __c_description *d) {
+  if (d->file) {
+    return POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM;
+  }
+  struct __c_endpoint *e = d->endpoint;
+  if (!e) {
+    /* Output channels accept writes. Input readiness is host-dependent. */
+    return d->channel == 1 ? 0 : POLLOUT | POLLWRNORM;
+  }
+  if (e->kind == __C_SIGNALFD) {
+    e->readable = __c_signal_generation + 1;
+    return __c_pending_signal(&e->mask, 0) ? POLLIN : 0;
+  }
+  if (e->kind == __C_COUNTER) {
+    return (e->value ? POLLIN : 0) | (e->value < UINT64_MAX - 1 ? POLLOUT : 0);
+  }
+  if (e->kind == __C_PIPE) {
+    if ((d->flags & O_ACCMODE) == O_RDONLY) {
+      return (e->length ? POLLIN | POLLRDNORM : 0) | (e->writer ? 0 : POLLHUP);
+    }
+    return (__C_PIPE_SIZE - e->length >= __C_PIPE_ATOMIC ? POLLOUT | POLLWRNORM : 0) |
+           (e->reader ? 0 : POLLERR);
+  }
+  for (struct __c_watch *w = e->watches; w; w = w->next) {
+    if (__c_watch_ready(w)) {
+      return POLLIN | POLLRDNORM;
+    }
+  }
+  return 0;
+}
+
+/* Count read and write notifications independently. In particular a drain
+ * and refill can occur between waits without a sampled empty state. */
+static inline unsigned __c_watch_ready(struct __c_watch *w) {
+  if (w->disabled) {
+    return 0;
+  }
+  unsigned ready = __c_ready(w->target) & (w->events | POLLERR | POLLHUP);
+  if (w->events & (1U << 31)) {
+    struct __c_endpoint *e = w->target->endpoint;
+    if ((!(ready & (POLLIN | POLLRDNORM | POLLHUP)) || w->seen_read == e->readable) &&
+        (!(ready & (POLLOUT | POLLWRNORM | POLLERR)) || w->seen_write == e->writable)) {
+      return 0;
+    }
+  }
+  return ready;
+}
+
+static inline int __c_bad_timeout(const struct timespec *timeout) {
+  return timeout && (timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000 ||
+                     timeout->tv_sec < 0);
+}
+
+/* Ready descriptors take priority over waiting. Only exchange the mask
+ * for a wait that could sleep, then restore it before reporting EINTR. */
+static inline int __c_wait_empty(const struct timespec *timeout, const sigset_t *mask) {
+  if (mask && __c_interrupt_wait(mask)) {
+    return __c_path_error(EINTR);
+  }
+  if (timeout && !timeout->tv_sec && !timeout->tv_nsec) {
+    return 0;
+  }
+  /* Only the executing image thread can mutate these descriptors. Without
+   * a deadline or pending signal, no other thread can wake it. */
+  return timeout ? nanosleep(timeout, NULL) : __c_path_error(ENOTSUP);
+}
+
+static inline int ppoll64(struct pollfd *items, nfds_t count,
+                          const struct timespec *timeout, const sigset64_t *mask) {
+  if (__c_bad_timeout(timeout)) {
+    return __c_path_error(EINVAL);
+  }
+  if (count && !items) {
+    return __c_path_error(EFAULT);
+  }
+  __c_fd_init();
+  int ready = 0;
+  for (nfds_t i = 0; i < count; i++) {
+    int fd = items[i].fd;
+    unsigned flags = 0;
+    if (fd >= 0) {
+      struct __c_description *d = fd < __C_FD_LIMIT ? __c_slots[fd].description : NULL;
+      flags = d ? (__c_ready(d) & (items[i].events | POLLERR | POLLHUP)) : POLLNVAL;
+    }
+    items[i].revents = flags;
+    if (flags) {
+      ready++;
+    }
+  }
+  return ready ? ready : __c_wait_empty(timeout, mask);
+}
+
+static inline int ppoll(struct pollfd *items, nfds_t count,
+                        const struct timespec *timeout, const sigset_t *mask) {
+  return ppoll64(items, count, timeout, mask);
+}
+
+static inline int poll(struct pollfd *items, nfds_t count, int ms) {
+  struct timespec timeout = {ms / 1000, (ms % 1000) * 1000000};
+  return ppoll(items, count, ms < 0 ? NULL : &timeout, NULL);
+}
+
+static inline void __c_check_poll(nfds_t count, size_t capacity) {
+  if (count > capacity / sizeof(struct pollfd)) {
+    abort();
+  }
+}
+
+static inline int __poll_chk(struct pollfd *items, nfds_t count, int ms,
+                             size_t capacity) {
+  __c_check_poll(count, capacity);
+  return poll(items, count, ms);
+}
+
+static inline int __ppoll_chk(struct pollfd *items, nfds_t count,
+                              const struct timespec *timeout, const sigset_t *mask,
+                              size_t capacity) {
+  __c_check_poll(count, capacity);
+  return ppoll(items, count, timeout, mask);
+}
+
+static inline int __ppoll64_chk(struct pollfd *items, nfds_t count,
+                                const struct timespec *timeout, const sigset64_t *mask,
+                                size_t capacity) {
+  __c_check_poll(count, capacity);
+  return ppoll64(items, count, timeout, mask);
+}
+#endif

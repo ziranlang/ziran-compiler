@@ -11,6 +11,8 @@ struct __c_description {
   off64_t offset;
   int flags, channel;
   unsigned references;
+  struct __c_endpoint *endpoint;
+  struct __c_watch *watchers;
 };
 
 struct __c_slot {
@@ -58,6 +60,8 @@ static inline int __c_free_fd(int minimum) {
   }
   return __c_path_error(EMFILE);
 }
+
+#include <__fd_channels.h>
 
 /* Ownership belongs to a descriptor number, never to the shared open file.
  * Zero-initialized images start with Bionic's fatal diagnostic level. */
@@ -116,10 +120,15 @@ static inline int __c_close_fd(int fd) {
   }
   __c_slots[fd].description = NULL;
   __c_slots[fd].flags = 0;
-  if (!--d->references && d->file) {
-    d->file->handles--;
-    __c_dispose(d->file);
-    free(d);
+  if (!--d->references) {
+    __c_unwatch_all(d);
+    if (d->file) {
+      d->file->handles--;
+      __c_dispose(d->file);
+      free(d);
+    } else if (d->endpoint) {
+      __c_endpoint_close(d);
+    }
   }
   return 0;
 }

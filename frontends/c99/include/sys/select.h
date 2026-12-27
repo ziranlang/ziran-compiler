@@ -2,6 +2,8 @@
 #define ZIRAN_SYS_SELECT_H
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
+#include <sys/time.h>
 
 #define FD_SETSIZE 1024
 
@@ -39,4 +41,99 @@ static inline int __FD_ISSET_chk(int fd, const fd_set *set, size_t size) {
 #define FD_SET(fd, set) __FD_SET_chk((fd), (set), sizeof(fd_set))
 #define FD_CLR(fd, set) __FD_CLR_chk((fd), (set), sizeof(fd_set))
 #define FD_ISSET(fd, set) __FD_ISSET_chk((fd), (set), sizeof(fd_set))
+
+static inline int pselect64(int n, fd_set *readers, fd_set *writers, fd_set *except,
+                            const struct timespec *timeout, const sigset64_t *mask) {
+  if (n < 0 || n > FD_SETSIZE || __c_bad_timeout(timeout)) {
+    return __c_path_error(EINVAL);
+  }
+  __c_fd_init();
+  fd_set r, w, x;
+  FD_ZERO(&r);
+  FD_ZERO(&w);
+  FD_ZERO(&x);
+  int count = 0;
+  for (int i = 0; i < n; i++) {
+    int read_requested = readers && FD_ISSET(i, readers);
+    int write_requested = writers && FD_ISSET(i, writers);
+    int priority = except && FD_ISSET(i, except);
+    if (!read_requested && !write_requested && !priority) {
+      continue;
+    }
+    struct __c_description *d = __c_get_fd(i);
+    if (!d) {
+      return -1;
+    }
+    unsigned ready = __c_ready(d);
+    if (read_requested && (ready & (POLLIN | POLLHUP | POLLERR))) {
+      FD_SET(i, &r);
+      ++count;
+    }
+    if (write_requested && (ready & (POLLOUT | POLLERR))) {
+      FD_SET(i, &w);
+      ++count;
+    }
+    if (priority && (ready & POLLPRI)) {
+      FD_SET(i, &x);
+      ++count;
+    }
+  }
+  if (!count && __c_wait_empty(timeout, mask) < 0) {
+    return -1;
+  }
+  if (readers) {
+    *readers = r;
+  }
+  if (writers) {
+    *writers = w;
+  }
+  if (except) {
+    *except = x;
+  }
+  return count;
+}
+
+static inline int pselect(int n, fd_set *r, fd_set *w, fd_set *x,
+                          const struct timespec *timeout, const sigset_t *mask) {
+  return pselect64(n, r, w, x, timeout, mask);
+}
+
+static inline int select(int n, fd_set *r, fd_set *w, fd_set *x,
+                         struct timeval *timeout) {
+  struct timespec t;
+  if (timeout) {
+    if (timeout->tv_usec < 0 || timeout->tv_sec < 0 ||
+        timeout->tv_sec > LONG_MAX - timeout->tv_usec / 1000000) {
+      return __c_path_error(EINVAL);
+    }
+    t.tv_sec = timeout->tv_sec + timeout->tv_usec / 1000000;
+    t.tv_nsec = (timeout->tv_usec % 1000000) * 1000;
+  }
+  struct timespec start;
+  int timed = timeout && (t.tv_sec || t.tv_nsec);
+  if (timed && clock_gettime(CLOCK_MONOTONIC, &start) < 0) {
+    return -1;
+  }
+  int count = pselect(n, r, w, x, timeout ? &t : NULL, NULL);
+  if (timed && !count) {
+    timeout->tv_sec = timeout->tv_usec = 0;
+  } else if (timed && count > 0) {
+    struct timespec end;
+    if (clock_gettime(CLOCK_MONOTONIC, &end) < 0) {
+      return -1;
+    }
+    t.tv_sec -= end.tv_sec - start.tv_sec;
+    t.tv_nsec -= end.tv_nsec - start.tv_nsec;
+    if (t.tv_nsec < 0) {
+      t.tv_nsec += 1000000000;
+      t.tv_sec--;
+    } else if (t.tv_nsec >= 1000000000) {
+      t.tv_nsec -= 1000000000;
+      t.tv_sec++;
+    }
+    timeout->tv_sec = t.tv_sec < 0 ? 0 : t.tv_sec;
+    timeout->tv_usec = t.tv_sec < 0 ? 0 : t.tv_nsec / 1000;
+  }
+  return count;
+}
 #endif

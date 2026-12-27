@@ -1,0 +1,242 @@
+#ifndef ZIRAN_C99_LIBC_CHANNELS_H
+#define ZIRAN_C99_LIBC_CHANNELS_H
+#include <signal.h>
+
+/* A watch refers to a number and its open description. Closing the last
+ * alias removes it from the queue even if the number has since been reused. */
+struct __c_watch {
+  struct __c_watch *next, *at_target;
+  struct __c_description *target;
+  struct __c_endpoint *queue;
+  int fd, disabled;
+  unsigned events;
+  uint64_t data, seen_read, seen_write;
+};
+
+enum { __C_COUNTER = 1, __C_PIPE, __C_EPOLL, __C_SIGNALFD };
+
+#define __C_PIPE_SIZE 65536
+#define __C_PIPE_ATOMIC 4096
+
+struct __c_endpoint {
+  int kind, semaphore;
+  sigset_t mask;
+  uint64_t value, readable, writable;
+  unsigned char *bytes;
+  size_t start, length;
+  int reader, writer;
+  struct __c_watch *watches;
+};
+
+static inline void __c_unwatch(struct __c_watch *watch) {
+  struct __c_watch **p = &watch->queue->watches;
+  while (*p != watch) {
+    p = &(*p)->next;
+  }
+  *p = watch->next;
+  p = &watch->target->watchers;
+  while (*p != watch) {
+    p = &(*p)->at_target;
+  }
+  *p = watch->at_target;
+  free(watch);
+}
+
+static inline void __c_unwatch_all(struct __c_description *d) {
+  while (d->watchers) {
+    __c_unwatch(d->watchers);
+  }
+}
+
+static inline void __c_endpoint_close(struct __c_description *d) {
+  struct __c_endpoint *e = d->endpoint;
+  if (e->kind == __C_PIPE) {
+    if ((d->flags & O_ACCMODE) == O_RDONLY) {
+      e->reader = 0;
+      e->writable++;
+    } else {
+      e->writer = 0;
+      e->readable++;
+    }
+  }
+  free(d);
+  if (!e->reader && !e->writer) {
+    while (e->watches) {
+      __c_unwatch(e->watches);
+    }
+    free(e->bytes);
+    free(e);
+  }
+}
+
+static inline int __c_endpoint_fd(struct __c_endpoint *e, int flags) {
+  int fd = __c_free_fd(0);
+  if (fd < 0) {
+    return -1;
+  }
+  struct __c_description *d = calloc(1, sizeof *d);
+  if (!d) {
+    return __c_path_error(ENOMEM);
+  }
+  d->references = 1;
+  d->flags = flags & ~O_CLOEXEC;
+  d->endpoint = e;
+  __c_slots[fd].description = d;
+  __c_slots[fd].flags = (flags & O_CLOEXEC) ? FD_CLOEXEC : 0;
+  return fd;
+}
+
+static inline int __c_endpoint_new(int kind, int flags) {
+  struct __c_endpoint *e = calloc(1, sizeof *e);
+  if (!e) {
+    return __c_path_error(ENOMEM);
+  }
+  e->kind = kind;
+  e->readable = e->writable = 1;
+  int fd = __c_endpoint_fd(e, flags);
+  if (fd < 0) {
+    free(e);
+  }
+  return fd;
+}
+
+/* Only a nonblocking call can report EAGAIN. An image running a single
+ * synchronous C thread cannot wait for another thread to change its data. */
+static inline int __c_would_wait(struct __c_description *d) {
+  return __c_path_error((d->flags & O_NONBLOCK) ? EAGAIN : ENOTSUP);
+}
+
+/* Linux signalfd exchanges fixed-size records even on LP32. */
+struct signalfd_siginfo {
+  uint32_t ssi_signo;
+  int32_t ssi_errno, ssi_code;
+  uint32_t ssi_pid, ssi_uid;
+  int32_t ssi_fd;
+  uint32_t ssi_tid, ssi_band, ssi_overrun, ssi_trapno;
+  int32_t ssi_status, ssi_int;
+  uint64_t ssi_ptr, ssi_utime, ssi_stime, ssi_addr;
+  uint16_t ssi_addr_lsb, __pad2;
+  int32_t ssi_syscall;
+  uint64_t ssi_call_addr;
+  uint32_t ssi_arch;
+  unsigned char __pad[28];
+};
+
+static inline ssize_t __c_signal_read(struct __c_description *d, void *buffer,
+                                      size_t n) {
+  struct signalfd_siginfo record;
+  if (n < sizeof record) {
+    return __c_path_error(EINVAL);
+  }
+  size_t offset = 0;
+  while (n - offset >= sizeof record) {
+    int number = __c_pending_signal(&d->endpoint->mask, 1);
+    if (!number) {
+      break;
+    }
+    memset(&record, 0, sizeof record);
+    record.ssi_signo = number;
+    record.ssi_code = SI_TKILL;
+    record.ssi_pid = getpid();
+    record.ssi_uid = getuid();
+    memcpy((unsigned char *)buffer + offset, &record, sizeof record);
+    offset += sizeof record;
+  }
+  return offset ? (ssize_t)offset : __c_would_wait(d);
+}
+
+static inline ssize_t __c_endpoint_read(struct __c_description *d, void *buffer,
+                                        size_t n) {
+  struct __c_endpoint *e = d->endpoint;
+  if (e->kind == __C_SIGNALFD) {
+    return __c_signal_read(d, buffer, n);
+  }
+  if (e->kind == __C_COUNTER) {
+    if (n < sizeof(uint64_t)) {
+      return __c_path_error(EINVAL);
+    }
+    if (!e->value) {
+      return __c_would_wait(d);
+    }
+    uint64_t value = e->semaphore ? 1 : e->value;
+    memcpy(buffer, &value, sizeof value);
+    e->value -= value;
+    e->writable++;
+    return sizeof value;
+  }
+  if (e->kind != __C_PIPE) {
+    return __c_path_error(EINVAL);
+  }
+  if (!n || (!e->length && !e->writer)) {
+    return 0;
+  }
+  if (!e->length) {
+    return __c_would_wait(d);
+  }
+  if (n > e->length) {
+    n = e->length;
+  }
+  size_t first = __C_PIPE_SIZE - e->start;
+  if (first > n) {
+    first = n;
+  }
+  memcpy(buffer, e->bytes + e->start, first);
+  if (n > first) {
+    memcpy((unsigned char *)buffer + first, e->bytes, n - first);
+  }
+  e->start = (e->start + n) % __C_PIPE_SIZE;
+  e->length -= n;
+  e->writable++;
+  return (ssize_t)n;
+}
+
+static inline ssize_t __c_endpoint_write(struct __c_description *d, const void *buffer,
+                                         size_t n) {
+  struct __c_endpoint *e = d->endpoint;
+  if (e->kind == __C_COUNTER) {
+    if (n != sizeof(uint64_t)) {
+      return __c_path_error(EINVAL);
+    }
+    uint64_t value;
+    memcpy(&value, buffer, sizeof value);
+    if (value == UINT64_MAX) {
+      return __c_path_error(EINVAL);
+    }
+    if (value > UINT64_MAX - 1 - e->value) {
+      return __c_would_wait(d);
+    }
+    e->value += value;
+    e->readable++;
+    return sizeof value;
+  }
+  if (e->kind != __C_PIPE) {
+    return __c_path_error(EINVAL);
+  }
+  if (!n) {
+    return 0;
+  }
+  if (!e->reader) {
+    raise(SIGPIPE);
+    return __c_path_error(EPIPE);
+  }
+  size_t space = __C_PIPE_SIZE - e->length;
+  if (!space || (n <= __C_PIPE_ATOMIC && n > space)) {
+    return __c_would_wait(d);
+  }
+  if (n > space) {
+    n = space;
+  }
+  size_t start = (e->start + e->length) % __C_PIPE_SIZE;
+  size_t first = __C_PIPE_SIZE - start;
+  if (first > n) {
+    first = n;
+  }
+  memcpy(e->bytes + start, buffer, first);
+  if (n > first) {
+    memcpy(e->bytes, (const unsigned char *)buffer + first, n - first);
+  }
+  e->length += n;
+  e->readable++;
+  return (ssize_t)n;
+}
+#endif

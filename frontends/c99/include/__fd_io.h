@@ -17,6 +17,9 @@ static inline ssize_t __c_fd_read(int fd, void *buffer, size_t size, off64_t off
     if (positioned) {
       return __c_path_error(ESPIPE);
     }
+    if (d->endpoint) {
+      return __c_endpoint_read(d, buffer, size);
+    }
     unsigned char *out = buffer;
     size_t n = 0;
     while (n < size) {
@@ -62,6 +65,9 @@ static inline ssize_t __c_fd_write(int fd, const void *buffer, size_t size,
   if (!d->file) {
     if (positioned) {
       return __c_path_error(ESPIPE);
+    }
+    if (d->endpoint) {
+      return __c_endpoint_write(d, buffer, size);
     }
     const unsigned char *bytes = buffer;
     for (size_t i = 0; i < size; i++) {

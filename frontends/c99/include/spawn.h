@@ -17,7 +17,7 @@
 #define POSIX_SPAWN_SETSID 128
 #define POSIX_SPAWN_CLOEXEC_DEFAULT 256
 
-typedef int pid_t;
+#include <__identity.h>
 
 typedef struct __c_spawn_attr {
   short flags;

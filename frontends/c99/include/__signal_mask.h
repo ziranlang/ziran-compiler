@@ -41,6 +41,7 @@ struct __c_disposition {
 struct __c_disposition __c_signals[65];
 sigset_t __c_blocked;
 sigset_t __c_pending;
+unsigned long __c_signal_generation;
 
 static inline void __c_mask_sanitize(sigset_t *mask) {
   sigdelset(mask, SIGKILL);
@@ -132,6 +133,7 @@ static inline int __c_deliver(int number) {
   if (sigismember(&__c_blocked, number)) {
     if (number >= 42 || !entry->pending) {
       ++entry->pending;
+      ++__c_signal_generation;
     }
     return sigaddset(&__c_pending, number);
   }

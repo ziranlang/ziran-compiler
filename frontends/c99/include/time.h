@@ -3,8 +3,8 @@
 #include <ziran_value.h>
 #include <math.h>
 #include <stdio.h>
-#ifdef _GNU_SOURCE
-#include <__clockid.h>
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#include <__clock_wait.h>
 #endif
 
 typedef long clock_t;
