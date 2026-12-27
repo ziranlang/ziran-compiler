@@ -105,7 +105,7 @@ static const char *binary_name(Java *j, const char *name) {
   if (sdk) {
     return sdk->binary;
   }
-  Name *descriptor = lookup(j->declared_types, name);
+  Name *descriptor = reified_declaration(j, name);
   if (descriptor && descriptor->type) {
     return descriptor->type;
   }

@@ -1478,6 +1478,18 @@ static const char *overloaded_call(Java *j, Name *method) {
   return resolved->type;
 }
 
+/* An import alias protects generated helpers from shadowing. Java reflection
+ * and run-time type markers still identify the original declaration. */
+static Name *reified_declaration(Java *j, const char *name) {
+  for (Name *alias = j->import_aliases; alias; alias = alias->next) {
+    if (!strcmp(alias->type, name)) {
+      name = alias->name;
+      break;
+    }
+  }
+  return lookup(j->declared_types, name);
+}
+
 static const char *class_marker(Java *j, const char *name, int declaration);
 
 static const char *type_test(Java *j, const char *name) {
@@ -2800,7 +2812,7 @@ static const char *operand(Java *j) {
  * inherited with the base record and cannot collide with a Java identifier.
  * The tested expression must run exactly once, including for null. */
 static const char *class_marker(Java *j, const char *name, int declaration) {
-  Name *import = declaration ? NULL : lookup(j->declared_types, name);
+  Name *import = declaration ? NULL : reified_declaration(j, name);
   const char *package = j->package;
   if (import && import->type) {
     package = NULL;

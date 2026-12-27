@@ -32,6 +32,14 @@ public class Main {
         System.out.println(String.class.getName());
         Map map = new Map();
         Array array = new Array();
+        Object object = array;
+        System.out.println(Array.class.getName());
+        System.out.println(Map.class.getName());
+        System.out.println(Array[].class.getName());
+        System.out.println(object instanceof Array);
+        System.out.println(object instanceof Map);
+        System.out.println(Array.class.isInstance(object));
+        System.out.println(Map.class.isInstance(map));
         System.out.println(sum(map, array) + Map.initial());
         Cell<Cell<String>> left = new Cell<Cell<String>>(new Cell<String>("left"));
         var right = new Cell<Cell<String>>(new Cell<String>("right"));
