@@ -285,6 +285,24 @@
                         "  return $sys_stdout.$stream ?? $standardStream('<stdout>', "
                         "text => $system.write_output(text));\n"
                         "}\n"},
+    {"$sys_displayhook",
+     "function $sys_displayhook() {\n"
+     "  if (!$sys_displayhook.$hook) {\n"
+     "    $sys_displayhook.$hook = (...args) => {\n"
+     "      const [value] = $bind(args, ['object'], 1, 1, [], false, false);\n"
+     "      if (value === null) return null;\n"
+     "      const builtins = $sys_displayhook.$builtins;\n"
+     "      if (builtins) builtins._ = null;\n"
+     "      const stdout = $sys_stdout();\n"
+     "      if (stdout === null) throw $errors.types.RuntimeError('lost sys.stdout');\n"
+     "      stdout.write($repr(value));\n"
+     "      stdout.write('\\n');\n"
+     "      if (builtins) builtins._ = value;\n"
+     "      return null;\n"
+     "    };\n"
+     "  }\n"
+     "  return $sys_displayhook.$hook;\n"
+     "}\n"},
     {"$sys_executable", "function $sys_executable() {\n"
                         "  return '';\n"
                         "}\n"},
@@ -324,7 +342,8 @@
                      "  return '3.13.5 (Ziran)';\n"
                      "}\n"},
     {"$sys_warnoptions", "function $sys_warnoptions() {\n"
-                         "  return [];\n"
+                         "  if (!$sys_warnoptions.$list) $sys_warnoptions.$list = [];\n"
+                         "  return $sys_warnoptions.$list;\n"
                          "}\n"},
     {"$sys_byteorder", "function $sys_byteorder() {\n"
                        "  return 'little';\n"
@@ -378,6 +397,20 @@
     {"$sys_setrecursionlimit", "function $sys_setrecursionlimit() {\n"
                                "  return () => null;\n"
                                "}\n"},
+    {"$sys___stdin__",
+     "function $sys___stdin__() {\n"
+     "  if ($sys___stdin__.$stream === undefined) {\n"
+     "    const stream = $builtin_io.open(0, 'r', -1, null, null, null, false);\n"
+     "    stream.name = '<stdin>';\n"
+     "    stream.encoding = 'utf-8';\n"
+     "    $sys___stdin__.$stream = stream;\n"
+     "  }\n"
+     "  return $sys___stdin__.$stream;\n"
+     "}\n"},
+    {"$sys_stdin", "function $sys_stdin() {\n"
+                   "  return $sys_stdin.$redirect === undefined ? $sys___stdin__() : "
+                   "$sys_stdin.$redirect;\n"
+                   "}\n"},
     {"$sys_stderr", "function $sys_stderr() {\n"
                     "  if ($sys_stderr.$stream === undefined)\n"
                     "    $sys_stderr.$stream = $standardStream('<stderr>', text => "

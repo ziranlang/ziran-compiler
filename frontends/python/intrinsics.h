@@ -1008,6 +1008,16 @@ static const struct {
      "function $input(...args) {\n"
      "  if (args.length > 1 || (args.length && args[0] && args[0].$keywords)) throw "
      "$TypeError(\"input expects at most one positional argument\");\n"
+     "  const stdin = $weak($sys_stdin);\n"
+     "  if (stdin !== undefined && stdin.$redirect !== undefined) {\n"
+     "    const stream = stdin();\n"
+     "    if (stream === null) throw $errors.types.RuntimeError('lost "
+     "sys.stdin');\n"
+     "    if (args.length) $sys_stdout().write($str(args[0]));\n"
+     "    const line = stream.readline();\n"
+     "    if (line === '') throw $errors.types.EOFError('EOF when reading a line');\n"
+     "    return line.endsWith('\\n') ? line.slice(0, -1) : line;\n"
+     "  }\n"
      "  return args.length ? $builtin_io.input($str(args[0])) : $builtin_io.input();\n"
      "}\n"},
     {"$open", "const $open = $builtin_io.open;\n"},
@@ -2030,6 +2040,9 @@ static const struct {
      "  }\n"
      "  return out;\n"
      "}\n"},
+    {"$castView", "function $castView(view, args) {\n"
+                  "  return view.$cast($binaryStruct.$scalar, ...args);\n"
+                  "}\n"},
     {"$textTypeMethod",
      "// The type may be stored in a module, passed as a value or inherited.\n"
      "function $textTypeMethod(x, name, invoke) {\n"
@@ -2039,6 +2052,8 @@ static const struct {
      "undefined)) &&\n"
      "      ('" PY_STR_METHODS
      "').includes(' ' + name + ' ')) return $typeMethod('str', name, invoke);\n"
+     "  if (x === $weak($memoryview) && ('" PY_MEMORYVIEW_METHODS
+     "').includes(' ' + name + ' ')) return $typeMethod('memoryview', name, invoke);\n"
      "  if (x === $weak($bytes) && ('" PY_BYTES_METHODS
      "').includes(' ' + name + ' '))\n"
      "    return $typeMethod('bytes', name, invoke);\n"
@@ -2198,6 +2213,7 @@ static const struct {
      "object');\n"
      "    return $method(args[0],name,...args.slice(1));\n"
      "  }\n"
+     "  if (name === 'cast' && x?.$view) return $weak($castView)(x, args);\n"
      "  if (name === 'hex' && (x instanceof Uint8Array || x?.$buffer)) return "
      "$hexBytes(x, args);\n"
      "  // Tuple records inherit the ordinary sequence methods unless overridden.\n"

@@ -1095,10 +1095,12 @@ static const char *const *library_exports(const char *module) {
                                               "file_digest",
                                               NULL};
   static const char *const sys_names[] = {"__stderr__",
+                                          "__stdin__",
                                           "__stdout__",
                                           "argv",
                                           "byteorder",
                                           "_getframe",
+                                          "displayhook",
                                           "exc_info",
                                           "exception",
                                           "executable",
@@ -1120,6 +1122,7 @@ static const char *const *library_exports(const char *module) {
                                           "path",
                                           "setrecursionlimit",
                                           "stderr",
+                                          "stdin",
                                           "stdout",
                                           "version",
                                           "version_info",
@@ -4713,6 +4716,11 @@ static void link_members(Python *p, const char *module, const char *const *names
     if (is_sys && plain && !strcmp(names[i], "stdout")) {
       emit(p->imports, "get stdout(){return $sys_stdout();},"
                        "set stdout(stream){$sys_stdout.set(stream);},");
+    } else if (is_sys && plain && !strcmp(names[i], "__stdin__")) {
+      emit(p->imports, "get __stdin__(){return $sys___stdin__();},");
+    } else if (is_sys && plain && !strcmp(names[i], "stdin")) {
+      emit(p->imports, "get stdin(){return $sys_stdin();},"
+                       "set stdin(stream){$sys_stdin.$redirect=stream;},");
     } else if (is_sys && plain && !strcmp(names[i], "stderr")) {
       emit(p->imports, "get stderr(){return $sys_stderr();},"
                        "set stderr(stream){$sys_stderr.$redirect=stream;},");
@@ -5638,6 +5646,9 @@ static void close_links(Python *p, Prelude *links, const char *body,
   while (strcmp(intrinsics[getattr].name, "$py_getattr")) {
     getattr++;
   }
+  if (p->all_members || listed(p->members->buffer, "cast") || links->used[getattr]) {
+    require_intrinsics(p, links, "$castView");
+  }
   if (links->used[getattr]) {
     require_intrinsics(p, links, p->names_text ? "$namedText" : "");
     require_intrinsics(p, links, p->names_format ? "$namedFormat" : "");
@@ -5948,6 +5959,9 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   }
   if (p->uses_builtins) {
     builtins_module(p);
+    if (p->all_members || listed(p->members->buffer, "displayhook")) {
+      emit(p, "$sys_displayhook.$builtins=$builtins;\n");
+    }
   }
   if (p->uses_namespace || p->finds_modules) {
     module_object(p, main);

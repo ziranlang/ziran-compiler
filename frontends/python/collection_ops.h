@@ -160,6 +160,9 @@ static const char missing_attribute_source[] =
     "  // A method has the attributes of its function.\n"
     "  if (typeof x === 'function' && x.__func__?.[name] !== undefined) return "
     "x.__func__[name];\n"
+    "  if (name === 'characters_written' && typeof x !== 'function' && x?.kind &&\n"
+    "      $matches(x, $errors.types.OSError)) throw "
+    "$errors.types.AttributeError(name);\n"
     "  const operator = $when('operator', $valueOperator)?.(x, name);\n"
     "  if (operator !== undefined) return operator;\n"
     "  const inherited = $when('metaclass', $metaMember)?.(x, name);\n"
@@ -200,7 +203,8 @@ static const char builtin_kind_source[] =
 
 static const char builtin_method_source[] =
     "function $builtinMethod(x, name) {\n"
-    "  const kind = $builtinKind(x);\n"
+    "  const kind = typeof x === 'function' && x === $weak($memoryview) ?\n"
+    "    'memoryview' : $builtinKind(x);\n"
     "  return kind !== undefined && ({\n"
     "    list: '" PY_LIST_METHODS "',\n"
     "    tuple: '" PY_TUPLE_METHODS "',\n"

@@ -200,6 +200,32 @@ static int never_runs(Tree *test) {
           (!strcmp(value->text, "false") || !strcmp(value->text, "0")));
 }
 
+static int module_uses(Python *p, Tree *n, Tree *parent, Tree *outer, Tree *import,
+                       const char *root, const char *part, Binding **members, int mark);
+
+/* Only the datetime class exposes utcnow and utcfromtimestamp. Reuse the
+ * projection proof for direct module reads. Any escape, dynamic import or
+ * unknown member keeps the complete warning machinery. */
+static int plain_datetime(Python *p, Tree *statement, Tree *alias) {
+  if (p->module != p->modules || p->module->body != statement ||
+      more(field(statement, "names")) || !is(statement, "Import") ||
+      !listed(" datetime _datetime _pydatetime ", text(alias, "name"))) {
+    return 0;
+  }
+  const char *root =
+      field(alias, "asname") ? text(alias, "asname") : text(alias, "name");
+  Binding *members = NULL;
+  if (!module_uses(p, statement, NULL, NULL, statement, root, NULL, &members, 0)) {
+    return 0;
+  }
+  for (Binding *b = members; b; b = b->next) {
+    if (!listed(" date time timedelta timezone tzinfo MINYEAR MAXYEAR UTC ", b->name)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static void read_imports(Python *p, Tree *n) {
   for (; n; n = n->next) {
     if (is(n, "If") && never_runs(field(n, "test"))) {
@@ -210,6 +236,9 @@ static void read_imports(Python *p, Tree *n) {
       const char *from = is(n, "ImportFrom") ? text(n, "module") : NULL;
       for (Tree *a = field(n, "names"); a; a = more(a)) {
         const char *name = from ? imported_name(p, n, from) : text(a, "name");
+        if (plain_datetime(p, n, a)) {
+          continue;
+        }
         PyModule *m = *name ? read_dotted(p, name) : NULL;
         if (from && strcmp(text(a, "name"), "*") && ((m && m->package) || !*name)) {
           read_module(p, *name ? join(p, name, ".", text(a, "name")) : text(a, "name"));

@@ -41,6 +41,6 @@
   " as_integer_ratio bit_count bit_length conjugate from_bytes is_integer to_bytes "
 #define PY_COMPLEX_METHODS " conjugate "
 #define PY_FLOAT_METHODS " as_integer_ratio conjugate fromhex hex is_integer "
-#define PY_MEMORYVIEW_METHODS " hex "
+#define PY_MEMORYVIEW_METHODS " cast hex "
 
 #endif
