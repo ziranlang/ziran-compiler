@@ -56,7 +56,7 @@ struct TypeRecorder {
   Type **known_types; /* open addressing, a power of two */
   uint32_t *known_offsets;
   size_t known_count, known_capacity;
-  size_t cuts, steps;
+  size_t cuts, named_cycles, steps;
 };
 
 static void *grow(void *data, size_t count, size_t width) {
@@ -760,6 +760,7 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
     for (Symbol *property = t->properties; property; property = property->next) {
       if (seen_contains(seen, depth, property->type)) {
         r->cuts++;
+        r->named_cycles += seen_contains(seen, depth, t);
         return named(r, f, named_of(r->module, decl));
       }
     }
@@ -767,6 +768,7 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
   if (seen_contains(seen, depth, t)) {
     r->cuts++;
     if (decl) {
+      r->named_cycles += t->kind == ZX_OBJECT;
       return named(r, f, named_of(r->module, decl));
     }
     return scalar(r, ZX_TYPE_UNKNOWN);
@@ -968,9 +970,17 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
     zx_error("the exported types of %s are too entangled to write down",
              r->module && r->module->path ? r->module->path : "this module");
   }
-  size_t cuts = r->cuts;
+  size_t cuts = r->cuts, cycles = r->named_cycles;
   uint32_t offset = describe_type(r, f, t, seen, depth);
-  if (lasting && cuts == r->cuts) {
+  /* A complete named object may contain references back to another named
+   * object on the active path. Each such object has a definition in the
+   * same table. Reuse this shape when another method mentions it. Never
+   * memoize the back-reference itself, an incomplete expansion, a generic
+   * application or a result cut short by the depth bound. */
+  int complete = lasting && t->kind == ZX_OBJECT && naming_declaration(t) &&
+                 r->p->descriptors[offset] == ZX_TYPE_OBJECT &&
+                 r->cuts - cuts == r->named_cycles - cycles;
+  if (lasting && (cuts == r->cuts || complete)) {
     know(r, t, offset);
   }
   return offset;
