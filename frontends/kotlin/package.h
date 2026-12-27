@@ -110,6 +110,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.locals = p.locals;
     shared.properties = p.properties;
     shared.results = p.results;
+    shared.composables = p.composables;
     shared.getters = p.getters;
     shared.extensions = p.extensions;
     shared.annotations = p.annotations;
@@ -124,6 +125,10 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     p.file_id = (unsigned)i + 1;
     p.private_names = file->private_names;
     Text body = kotlin_body(&p);
+    if (p.local_delegates) {
+      body = fmt(&p, "%s%s", delegate_classes(&p), body);
+    }
+    shared.compose_used |= p.compose_used;
     file->references = p.references;
     Source *unit = source_alloc(entry->arena, sizeof *unit);
     *unit = (Source){p.src->path, body, strlen(body), entry->arena};

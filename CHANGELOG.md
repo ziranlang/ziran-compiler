@@ -1,6 +1,6 @@
 # Changelog
 ## [Unreleased]
-- Kotlin resolves `Type::class.java` for Android SDK imports, source classes and builtins. It supports seeded Random, Float arithmetic, ShortArray, pairs, enum entries, URI components, try expressions and runCatching with getOrDefault.
+- Kotlin supports top-level Compose functions, remembered state and delegated click updates. Kotlin resolves `Type::class.java` for Android SDK imports, source classes and builtins. It supports seeded Random, Float arithmetic, ShortArray, pairs, enum entries, URI components, try expressions and runCatching with getOrDefault.
 - Java validates Android Bluetooth addresses and preserves shared GATT notification and indication byte arrays.
 - Java supports local byte and character pipes, line-number input, binary floating-point streams, in-memory ZIP, JAR and gzip streams, manifest attributes and checksums.
 - Standalone checks prefer FTLC for the register test, validator and C test fixtures. Native field reads work without a call graph.

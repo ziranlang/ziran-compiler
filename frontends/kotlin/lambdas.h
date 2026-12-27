@@ -63,7 +63,10 @@ static Text lambda(Parser *p) {
     } while (take(p, ","));
     need(p, "->");
   }
+  int rendering = p->rendering;
+  p->rendering = 0;
   Text body = value_statements(p);
+  p->rendering = rendering;
   p->locals = saved;
   return fmt(p, "(%s)=>{%s%s}", params, binds, body);
 }

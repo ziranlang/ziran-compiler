@@ -50,12 +50,16 @@ static Text value_statements(Parser *p) {
   Name *saved = p->locals, *getters = p->getters;
   Text body = "";
   while (!at(p, "}")) {
-    if (at(p, "val") || at(p, "var") || at(p, "throw")) {
+    if (at(p, "val") || at(p, "var") || at(p, "throw") || at(p, "while") ||
+        at(p, "for")) {
       body = fmt(p, "%s%s", body, statement(p));
       take(p, ";");
       continue;
     }
+    size_t outer = p->unit_if;
+    p->unit_if = p->start + 1;
     Text value = expr(p, 0);
+    p->unit_if = outer;
     take(p, ";");
     body = fmt(p, "%s%s%s;", body, at(p, "}") ? "return " : "", value);
   }

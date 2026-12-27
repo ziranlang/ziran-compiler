@@ -51,7 +51,9 @@ typedef struct {
   int decimal, char_predicate, count_matching, pair, uri, result;
   Text uri_import, random_import;
   int random_used, local_delegates;
-  Name *properties;
+  Name *properties, *composables;
+  int compose_star, compose_used, rendering, compose_annotation, hidden_function;
+  size_t unit_if;
   Name *results;
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations;
@@ -342,8 +344,26 @@ static Text qualified(Parser *p) {
 
 /* Source annotations are checked as metadata. Their arguments do not execute
  * as part of the annotated function or property. */
+static int runtime_symbol(Parser *p, Text n, Text symbol) {
+  const char prefix[] = "androidx.compose.runtime.";
+  Text path = lookup(p->type_imports, n);
+  if (!path && strchr(n, '.')) {
+    path = n;
+  }
+  if (path) {
+    return !strncmp(path, prefix, sizeof prefix - 1) &&
+           !strcmp(path + sizeof prefix - 1, symbol);
+  }
+  return p->compose_star && !strcmp(n, symbol) && !has(p->annotations, n) &&
+         !has(p->results, n);
+}
+
 static void annotation_item(Parser *p) {
   Text n = qualified(p);
+  if (runtime_symbol(p, n, "Composable")) {
+    p->compose_annotation = 1;
+    return;
+  }
   if (!has(p->annotations, n) && strcmp(n, "Suppress") && strcmp(n, "Deprecated") &&
       strcmp(n, "Target") && strcmp(n, "Retention") && strcmp(n, "JvmName") &&
       strcmp(n, "JvmStatic") && strcmp(n, "MustBeDocumented") &&
@@ -384,6 +404,9 @@ static void annotations(Parser *p) {
 static Text type(Parser *p) {
   enter(p);
   annotations(p);
+  if (p->compose_annotation) {
+    source_error(p->src, p->start, "unsupported composable function type");
+  }
   if (take(p, "*")) {
     p->depth--;
     return "any";
@@ -531,6 +554,7 @@ static Text arguments(Parser *p) {
 
 #include "lambdas.h"
 #include "call_arguments.h"
+#include "compose.h"
 #include "properties.h"
 
 static Text reference(Parser *p, Text n) {
@@ -673,8 +697,16 @@ static Text infix_test(Parser *p, Text value) {
   return negate ? fmt(p, "(!%s)", test) : test;
 }
 
+static Text branch_value(Parser *p, Numeric *kind) {
+  if (take(p, "{")) {
+    *kind = NON_NUMERIC;
+    return fmt(p, "(()=>{%s})()", value_statements(p));
+  }
+  return typed_expr(p, 0, kind);
+}
+
 /* Bind the subject once, even when it is a call with side effects. */
-static Text choice(Parser *p) {
+static Text choice(Parser *p, int statement_context) {
   int subject = take(p, "(");
   Text arg = "null";
   if (subject) {
@@ -683,7 +715,8 @@ static Text choice(Parser *p) {
   }
   need(p, "{");
   Text result = "";
-  while (!take(p, "else")) {
+  Numeric kind;
+  while (!at(p, "else") && !at(p, "}")) {
     Text cond = "";
     do {
       Text test = subject ? infix_test(p, "$subject") : NULL;
@@ -694,12 +727,16 @@ static Text choice(Parser *p) {
       cond = fmt(p, "%s%s%s", cond, *cond ? "||" : "", test);
     } while (take(p, ","));
     need(p, "->");
-    Text v = expr(p, 0);
-    result = fmt(p, "%s(%s)?%s:", result, cond, v);
+    Text v = branch_value(p, &kind);
+    result = fmt(p, "%s(%s)?(%s):", result, cond, v);
     take(p, ";");
   }
-  need(p, "->");
-  Text other = expr(p, 0);
+  Text other = "undefined";
+  if (!statement_context || !at(p, "}")) {
+    need(p, "else");
+    need(p, "->");
+    other = branch_value(p, &kind);
+  }
   take(p, ";");
   need(p, "}");
   return fmt(p, "(($subject:any)=>(%s%s))(%s)", result, other, arg);
@@ -766,8 +803,9 @@ static Text primary(Parser *p, Numeric *kind) {
   if (take(p, "fun")) {
     return function(p, ANONYMOUS_FUNCTION);
   }
+  int allow_unit = p->unit_if == p->start + 1;
   if (take(p, "when")) {
-    return choice(p);
+    return choice(p, allow_unit);
   }
   if (at(p, "{")) {
     return lambda(p);
@@ -786,9 +824,12 @@ static Text primary(Parser *p, Numeric *kind) {
     Text cond = expr(p, 0);
     need(p, ")");
     Numeric left, right;
-    Text a = typed_expr(p, 0, &left);
+    Text a = branch_value(p, &left);
+    if (allow_unit && !at(p, "else")) {
+      return fmt(p, "(%s?%s:undefined)", cond, a);
+    }
     need(p, "else");
-    Text b = typed_expr(p, 0, &right);
+    Text b = branch_value(p, &right);
     *kind = left == right ? left : NON_NUMERIC;
     return fmt(p, "(%s?%s:%s)", cond, a, b);
   }
@@ -860,7 +901,16 @@ static Text primary(Parser *p, Numeric *kind) {
     }
     return "$KRandom";
   }
+  if (!binding && (at(p, "(") || at(p, "{") || at(p, "<"))) {
+    Text built = compose_builtin(p, n, position);
+    if (built) {
+      return built;
+    }
+  }
   n = reference(p, n);
+  if (!binding && has(p->composables, n) && (at(p, "(") || at(p, "{"))) {
+    return compose_call(p, n, position);
+  }
   if (!strcmp(n, "IllegalStateException") || !strcmp(n, "IllegalArgumentException") ||
       !strcmp(n, "Exception")) {
     Text message = arguments(p);
@@ -1427,6 +1477,9 @@ static Text stmt(Parser *p) {
     need(p, ")");
     return fmt(p, "for(const %s of %s)%s", n, values, statement(p));
   }
+  if (take(p, "when")) {
+    return fmt(p, "%s;", choice(p, 1));
+  }
   if (at(p, "if") || at(p, "while")) {
     Text keyword = next(p);
     need(p, "(");
@@ -1466,6 +1519,13 @@ static Text statement(Parser *p) {
 }
 
 static Text function(Parser *p, FunctionKind method) {
+  int render = p->compose_annotation, outer_render = p->rendering;
+  int hidden = p->hidden_function;
+  p->hidden_function = p->compose_annotation = 0;
+  p->rendering = render;
+  if (render && method != TOP_FUNCTION) {
+    source_error(p->src, p->start, "unsupported composable method");
+  }
   int outer_receiver = p->receiver;
   Numeric outer_kind = p->receiver_kind;
   Name *saved = p->locals;
@@ -1473,6 +1533,14 @@ static Text function(Parser *p, FunctionKind method) {
   p->reified = NULL;
   Text generic = parameters(p);
   Text n = method == ANONYMOUS_FUNCTION ? "" : name(p), args = "";
+  if (render) {
+    p->compose_used = 1;
+    args = "$scope:any";
+    bind_name(p, &p->composables, n);
+    if (p->reified || at(p, ".")) {
+      source_error(p->src, p->start, "unsupported composable receiver or reification");
+    }
+  }
   if (p->reified) {
     bind_name(p, &p->reified_functions, n);
     args = "$check:(v:any)=>boolean";
@@ -1529,6 +1597,13 @@ static Text function(Parser *p, FunctionKind method) {
     bind_name(p, &p->results, n);
     p->results->numeric = annotated ? declared : inferred;
   }
+  if (render) {
+    body = fmt(
+        p,
+        "{const $previous=$current;$current=$scope;try%sfinally{$current=$previous;}}",
+        body);
+  }
+  p->rendering = outer_render;
   p->locals = saved;
   p->reified = outer_reified;
   p->receiver = outer_receiver;
@@ -1542,9 +1617,9 @@ static Text function(Parser *p, FunctionKind method) {
   }
   int main = method == TOP_FUNCTION && !strcmp(n, "main");
   return fmt(p, "%s%s(%s)%s%s",
-             method == METHOD ? ""
-             : main           ? "export function "
-                              : "function ",
+             method == METHOD                ? ""
+             : (main || (render && !hidden)) ? "export function "
+                                             : "function ",
              fmt(p, "%s%s", n, generic), args, ret, body);
 }
 
@@ -1593,6 +1668,9 @@ static Text kotlin_body(Parser *p) {
         path = fmt(p, "%s.%s", path, symbol);
       }
       Text alias = take(p, "as") ? name(p) : NULL;
+      if (!strcmp(path, "androidx.compose.runtime.*")) {
+        p->compose_star = 1;
+      }
       associate(p, &p->type_imports, alias ? alias : symbol, path);
       if (random) {
         p->random_import = alias ? alias : symbol;
@@ -1616,6 +1694,10 @@ static Text kotlin_body(Parser *p) {
     if (p->file_id) {
       package_declaration(p, hidden);
     }
+    if (p->compose_annotation && !at(p, "fun")) {
+      source_error(p->src, p->start, "expected composable function");
+    }
+    p->hidden_function = hidden && at(p, "fun");
     hidden = 0;
     Text decl;
     if (take(p, "annotation")) {
@@ -1652,6 +1734,9 @@ static Text kotlin_body(Parser *p) {
 
 static Node *kotlin_tree(Parser *p, Text body) {
   Source *source = p->src;
+  if (p->compose_used) {
+    body = fmt(p, "%s%s", compose_support, body);
+  }
   if (p->literals) {
     body = fmt(p, "%s%s", class_descriptors(p), body);
   }
@@ -1737,5 +1822,11 @@ static Node *kotlin_tree(Parser *p, Text body) {
 Node *kotlin_parse(Source *source) {
   Parser state = {.src = source};
   Text body = kotlin_body(&state);
+  /* Resolve calls to later functions with the same declaration facts used
+   * for a package. Only programs defining composables need this extra pass. */
+  if (state.composables) {
+    state = (Parser){.src = source, .composables = state.composables};
+    body = kotlin_body(&state);
+  }
   return kotlin_tree(&state, body);
 }
