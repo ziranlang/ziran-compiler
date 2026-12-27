@@ -9,7 +9,7 @@
 struct __c_description {
   __c_file *file;
   off64_t offset;
-  int flags, channel;
+  int flags, channel, file_lock;
   unsigned references;
   struct __c_endpoint *endpoint;
   struct __c_watch *watchers;
@@ -111,12 +111,17 @@ static inline void android_fdsan_exchange_owner_tag(int fd, uint64_t expected,
   }
 }
 
+#include <__file_locks.h>
+
 /* dup2, dup3 and close_range replace or drop the kernel handle without
  * performing Bionic's owner exchange. Preserve the tag on its number. */
 static inline int __c_close_fd(int fd) {
   struct __c_description *d = __c_get_fd(fd);
   if (!d) {
     return -1;
+  }
+  if (d->file) {
+    __c_drop_ranges(d->file);
   }
   __c_slots[fd].description = NULL;
   __c_slots[fd].flags = 0;

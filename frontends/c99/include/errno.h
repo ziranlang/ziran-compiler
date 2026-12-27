@@ -30,6 +30,7 @@ static inline int *__errno(void) {
 #define EISDIR 21
 #define EFBIG 27
 #define ENAMETOOLONG 36
+#define ENOLCK 37
 #define ENOTEMPTY 39
 #define ELOOP 40
 #define E2BIG 7

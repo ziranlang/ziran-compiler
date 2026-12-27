@@ -37,6 +37,9 @@
 #include <__fd_space.h>
 #include <__fd_transfer.h>
 #ifdef _GNU_SOURCE
+#include <__splice.h>
+#endif
+#ifdef _GNU_SOURCE
 #include <__temp.h>
 #endif
 #endif

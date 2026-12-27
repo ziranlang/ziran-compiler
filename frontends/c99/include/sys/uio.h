@@ -2,12 +2,7 @@
 #define ZIRAN_C99_LIBC_SYS_UIO_H
 #include <fcntl.h>
 
-#define IOV_MAX 1024
-
-struct iovec {
-  void *iov_base;
-  size_t iov_len;
-};
+#include <__iovec.h>
 
 static inline ssize_t __c_vector_io(int fd, const struct iovec *list, int count,
                                     off64_t offset, int positioned, int writing) {
