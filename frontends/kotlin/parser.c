@@ -3041,6 +3041,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  if (!strcmp(n, "keys") && !strcmp(dot, ".") && !at(p, "(") && map_receiver(p, x)) {
+    return collection_result(p, &p->set_expressions, fmt(p, "%s.keys", x));
+  }
   if (!strcmp(x, "$pointerSize") && (!strcmp(n, "width") || !strcmp(n, "height"))) {
     *kind = INTEGER;
     return fmt(p, "%s.%s", x, n);

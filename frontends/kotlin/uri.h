@@ -61,6 +61,9 @@ static Text value_statements(Parser *p) {
     if (at(p, "}") && collection_expression(p->list_expressions, value)) {
       collection_result(p, &p->list_expressions, body);
     }
+    if (at(p, "}") && map_receiver(p, value)) {
+      collection_result(p, &p->map_expressions, body);
+    }
   }
   need(p, "}");
   p->locals = saved;

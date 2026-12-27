@@ -720,7 +720,25 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     }
     Text keys = at(p, "(") ? arguments(p) : "";
     Text init = lambda(p);
-    return fmt(p, "$remember($scope,'%u:%zu',[%s],%s)", p->file_id, site, keys, init);
+    Text result =
+        fmt(p, "$remember($scope,'%u:%zu',[%s],%s)", p->file_id, site, keys, init);
+    return collection_expression(p->map_expressions, init)
+               ? collection_result(p, &p->map_expressions, result)
+               : result;
+  }
+  if (runtime_symbol(p, n, "mutableStateMapOf")) {
+    Text types = "any,any";
+    if (take(p, "<")) {
+      Text key = type(p);
+      need(p, ",");
+      Text value = type(p);
+      need(p, ">");
+      types = fmt(p, "%s,%s", key, value);
+    }
+    p->map_used = p->compose_used = 1;
+    return collection_result(
+        p, &p->map_expressions,
+        fmt(p, "new $KMap<%s>([%s],false,$mapObserver())", types, arguments(p)));
   }
   if (runtime_symbol(p, n, "mutableStateOf") ||
       runtime_symbol(p, n, "mutableIntStateOf") ||
@@ -1006,6 +1024,10 @@ static const char compose_support[] =
     "set value(v:any){$write(this.s,v);}"
     "getValue(owner:any,prop:any):any{return this.value;}"
     "setValue(owner:any,prop:any,v:any){this.value=v;}}\n"
+    /* Writes use a separate counter so mutating a map does not subscribe the writer. */
+    "function $mapObserver(){let version=0;const cell=$state(version);"
+    "return (changed:boolean)=>{if(changed)$write(cell,++version);else "
+    "$read($current,cell);};}\n"
     "function $saveState(scope:any,site:string,keys:any[],init:any){"
     "const cell=$saveCell(scope,site,keys,()=>init().s);"
     "return $remember(scope,site+':delegate',[cell],()=>new $KState(null,cell));}\n";

@@ -259,6 +259,9 @@ static Text named_lambda(Parser *p, int render, Text label) {
                binds, body, p->class_label ? ".bind(this)" : "");
   }
   Text fn = fmt(p, "(%s)=>{%s%s}", params, binds, body);
+  if (collection_expression(p->map_expressions, body)) {
+    return collection_result(p, &p->map_expressions, fn);
+  }
   return collection_expression(p->list_expressions, body)
              ? collection_result(p, &p->list_expressions, fn)
              : fn;
