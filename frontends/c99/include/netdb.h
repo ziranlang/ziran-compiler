@@ -58,4 +58,36 @@ static inline const char *hstrerror(int code) {
   }
   return code <= NO_DATA ? messages[code] : "Unknown resolver error";
 }
+
+#include <sys/socket.h>
+#include <arpa/inet.h>
+#include <stdlib.h>
+
+struct addrinfo {
+  int ai_flags, ai_family, ai_socktype, ai_protocol;
+  socklen_t ai_addrlen;
+  char *ai_canonname;
+  struct sockaddr *ai_addr;
+  struct addrinfo *ai_next;
+};
+
+#define AI_PASSIVE 1
+#define AI_CANONNAME 2
+#define AI_NUMERICHOST 4
+#define AI_NUMERICSERV 8
+#define AI_ALL 256
+#define AI_ADDRCONFIG 1024
+#define AI_V4MAPPED 2048
+#define AI_MASK                                                                        \
+  (AI_PASSIVE | AI_CANONNAME | AI_NUMERICHOST | AI_NUMERICSERV | AI_ADDRCONFIG)
+#define NI_MAXHOST 1025
+#define NI_MAXSERV 32
+#define NI_NOFQDN 1
+#define NI_NUMERICHOST 2
+#define NI_NAMEREQD 4
+#define NI_NUMERICSERV 8
+#define NI_DGRAM 16
+#define NI_WITHSCOPEID 32
+
+#include <__numeric_address.h>
 #endif
