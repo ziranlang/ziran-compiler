@@ -158,6 +158,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.source_types = p.source_types;
     shared.serial = p.serial;
     shared.room_open |= p.room_open;
+    shared.datastore_used |= p.datastore_used;
     shared.monitor_used |= p.monitor_used;
     shared.calendar |= p.calendar;
     shared.zoned_time |= p.zoned_time;

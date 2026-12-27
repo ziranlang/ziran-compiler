@@ -65,7 +65,7 @@ typedef struct {
   int coroutine_star, lazy_star, lazy_builder, material_star, layout_star,
       layout_receiver, collecting;
   Text room_tables;
-  int room_version, room_open;
+  int room_version, room_open, datastore_used;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
       monitor_annotation;
   int compose_star, saveable_star, compose_used, box_used, flow_used, button_used,
@@ -1013,6 +1013,7 @@ static Text literal(Parser *p, Text t) {
     p->android_uri = q.android_uri;
     p->exception_types |= q.exception_types;
     p->serializable_used |= q.serializable_used;
+    p->datastore_used |= q.datastore_used;
     p->random_used = q.random_used;
     p->result = q.result;
     p->references = q.references;
@@ -1288,6 +1289,7 @@ static Text object_fields(Parser *p) {
 #include "uri.h"
 #include "android_uri.h"
 #include "coroutines.h"
+#include "datastore.h"
 
 #include "class_literals.h"
 
@@ -1630,6 +1632,12 @@ static Text primary(Parser *p, Numeric *kind) {
       source_error(p->src, position, "property read before initialization: %s", n);
     }
     *kind = binding->numeric;
+  }
+  if (!binding && !has(p->results, n)) {
+    Text store = datastore_call(p, n);
+    if (store) {
+      return store;
+    }
   }
   if (!binding && !strcmp(n, "kotlin")) {
     Parser look = *p;
@@ -3513,6 +3521,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->literals) {
     body = fmt(p, "%s%s", class_descriptors(p), body);
+  }
+  if (p->datastore_used) {
+    body = fmt(p, "%s%s", datastore_support, body);
   }
   if (p->room_open) {
     body =
