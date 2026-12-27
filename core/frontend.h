@@ -197,6 +197,7 @@ Type *frontend_library_type(Frontend *, Scope *, Node *);
 Type *frontend_infer(Frontend *, Scope *, Node *);
 Type *frontend_primitive(Frontend *, int);
 Type *frontend_undefined(Frontend *);
+Type *frontend_inferred_generator(Frontend *, Type *item, Type *end);
 Type *frontend_promise(Frontend *, Type *element);
 Type *frontend_awaited(Frontend *, Type *value);
 Type *frontend_collection(Frontend *, const char *, Type *, Type *);

@@ -2520,18 +2520,18 @@ static Type *function(Check *c, Node *n, Type *expected) {
   }
   child.labels = NULL;
   child.result = NULL;
-  Type *yielded = NULL;
+  GeneratorTypes inferred = {0};
   if ((n->flags & F_GENERATOR) && expected && expected->kind == ZX_FUNCTION &&
       expected->result && expected->result->name &&
       (!strcmp(expected->result->name, "Iterable") ||
        !strcmp(expected->result->name, "Iterator") ||
        !strcmp(expected->result->name, "Generator"))) {
     child.yield_context = expected->result;
-    child.yielded =
-        n->annotation && (n->annotation->flags & F_GENERATOR) ? &yielded : NULL;
+    child.generator =
+        n->annotation && (n->annotation->flags & F_GENERATOR) ? &inferred : NULL;
   } else if (!n->text || strcmp(n->text, "#resume")) {
     child.yield_context = NULL;
-    child.yielded = NULL;
+    child.generator = NULL;
   }
   /* A generic callback is checked in its own parameter scope. Its inferred
    * result is compared with the contextual signature after instantiation. */
@@ -2563,11 +2563,13 @@ static Type *function(Check *c, Node *n, Type *expected) {
   }
   if (n->a->kind == N_BLOCK) {
     int terminal = check_statement(&child, n->a);
-    if (yielded && t->result && t->result->name &&
+    if (child.generator == &inferred && t->result && t->result->name &&
         !strcmp(t->result->name, "Generator")) {
       /* Compare the inferred generator at its binding, after all direct and
        * delegated yields have contributed their actual element types. */
-      t->result->result = yielded;
+      t->result = frontend_inferred_generator(
+          c->frontend, inferred.item ? inferred.item : primitive(c, TYPE_NEVER),
+          inferred.end ? inferred.end : primitive(c, ZX_VOID));
     }
     if (child.returns && !terminal) {
       check_record_exit(&child, child.returns);
@@ -6605,7 +6607,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     if (n->flags & F_GENERATOR) {
       context = target->kind == TYPE_ANY ? c->yield_context : target;
-      if (c->yielded && n->a->kind == N_ARRAY) {
+      if (c->generator && n->a->kind == N_ARRAY) {
         context = NULL;
       }
     } else if (assertion && n->a->kind == N_ARRAY && expected &&
@@ -6640,8 +6642,8 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                           n->flags & F_ASYNC
                               ? "TS2504: yield* requires an async iterable."
                               : "TS2488: yield* requires an iterable.");
-      } else if (c->yielded) {
-        *c->yielded = check_union(c->frontend, *c->yielded, item);
+      } else if (c->generator) {
+        c->generator->item = check_union(c->frontend, c->generator->item, item);
       } else if (context && context->kind != ZX_ARRAY && context->result) {
         require_type(n->a, item, context->result);
       }
@@ -6814,10 +6816,16 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           break;
         }
       }
+      if ((n->flags & F_GENERATOR_RETURN) && c->generator) {
+        t = check_expression(c, n->b, NULL);
+        c->generator->end = check_union(c->frontend, c->generator->end, t);
+        check_assign(c, n->a, t);
+        break;
+      }
       if ((n->flags & F_GENERATOR) && c->yield_context && c->yield_context->result) {
-        if (c->yielded) {
+        if (c->generator) {
           t = check_expression(c, n->b, c->yield_context->result);
-          *c->yielded = check_union(c->frontend, *c->yielded, t);
+          c->generator->item = check_union(c->frontend, c->generator->item, t);
           check_assign(c, n->a, t);
           break;
         }

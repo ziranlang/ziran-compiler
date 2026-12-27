@@ -486,6 +486,40 @@ static Type *iterator_record(Frontend *f, Type *value, int done) {
   return record;
 }
 
+static Type *iterator_shape(Frontend *f, Node *use, int async, int generator,
+                            Type *item, Type *end, Type *sent) {
+  Type *any = frontend_primitive(f, TYPE_ANY);
+  Type *result =
+      frontend_union(f, iterator_record(f, item, 0), iterator_record(f, end, 1));
+  if (async) {
+    result = frontend_promise(f, result);
+    end = frontend_union(f, end, frontend_promise(f, end));
+  }
+  Type *object = frontend_primitive(f, ZX_OBJECT);
+  object->name = async ? (generator ? "AsyncGenerator" : "AsyncIterator")
+                       : (generator ? "Generator" : "Iterator");
+  object->result = item;
+  if (generator || (use && use->text &&
+                    (strstr(use->text, "IterableIterator") ||
+                     strstr(use->text, "IteratorObject")))) {
+    property(f, object, async ? "[Symbol.asyncIterator]" : "[Symbol.iterator]",
+             library_function(f, object, 0, NULL, NULL, NULL), 0);
+  }
+  property(f, object, "next", library_function(f, result, 0, sent, NULL, NULL), 0);
+  /* Iterator.return is a method. Its input is bivariant, while the done
+   * record still checks the completion type covariantly. */
+  Type *close = library_function(f, result, generator, end, NULL, NULL);
+  close->method_signature = 1;
+  property(f, object, "return", close, !generator);
+  property(f, object, "throw", library_function(f, result, generator, any, NULL, NULL),
+           !generator);
+  return object;
+}
+
+Type *frontend_inferred_generator(Frontend *f, Type *item, Type *end) {
+  return iterator_shape(f, NULL, 0, 1, item, end, frontend_primitive(f, TYPE_ANY));
+}
+
 static Type *iteration_protocol(Frontend *f, Scope *scope, Node *use, int async,
                                 int generator, Node *args) {
   Type *any = frontend_primitive(f, TYPE_ANY);
@@ -498,27 +532,7 @@ static Type *iteration_protocol(Frontend *f, Scope *scope, Node *use, int async,
   Node *second = args ? args->next : NULL;
   Type *end = second ? frontend_type(f, scope, second) : any;
   Type *sent = second && second->next ? frontend_type(f, scope, second->next) : any;
-  Type *result =
-      frontend_union(f, iterator_record(f, item, 0), iterator_record(f, end, 1));
-  if (async) {
-    result = frontend_promise(f, result);
-    end = frontend_union(f, end, frontend_promise(f, end));
-  }
-  Type *object = frontend_primitive(f, ZX_OBJECT);
-  object->name = async ? (generator ? "AsyncGenerator" : "AsyncIterator")
-                       : (generator ? "Generator" : "Iterator");
-  object->result = item;
-  if (generator || (use->text && (strstr(use->text, "IterableIterator") ||
-                                  strstr(use->text, "IteratorObject")))) {
-    property(f, object, async ? "[Symbol.asyncIterator]" : "[Symbol.iterator]",
-             library_function(f, object, 0, NULL, NULL, NULL), 0);
-  }
-  property(f, object, "next", library_function(f, result, 0, sent, NULL, NULL), 0);
-  property(f, object, "return", library_function(f, result, generator, end, NULL, NULL),
-           !generator);
-  property(f, object, "throw", library_function(f, result, generator, any, NULL, NULL),
-           !generator);
-  return object;
+  return iterator_shape(f, use, async, generator, item, end, sent);
 }
 
 static Type *generator_callable(Frontend *f, Scope *scope, Node *use, int async,

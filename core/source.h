@@ -199,6 +199,8 @@ enum {
   F_PRIVATE = 1 << 27,
   F_PROTECTED = 1 << 28,
   F_NAMESPACE = 1 << 29,
+  /* N_BINARY saving a source return in a lowered generator. */
+  F_GENERATOR_RETURN = 1 << 28,
   F_GENERATOR = 1 << 30,
   F_MAPPED = 1 << 23,
   /* A mapped property with an explicit -readonly modifier. */

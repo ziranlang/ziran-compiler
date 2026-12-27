@@ -45,7 +45,7 @@ typedef struct {
   size_t node_count, symbol_count, last, diagnostics;
   LoopTarget *targets;
   LoopLabel *labels;
-  Type *yielded;
+  GeneratorTypes generator;
 } LoopState;
 
 /* A narrowed union can also change type between turns. Only revisit locals
@@ -136,7 +136,7 @@ static void loop_target(Check *c, LoopState *s, BreakTarget *target) {
 static LoopState loop_state(Check *c, Node *n) {
   Arena *arena = &c->frontend->arena;
   LoopState s = {.diagnostics = arena->diagnostic_count,
-                 .yielded = c->yielded ? *c->yielded : NULL};
+                 .generator = c->generator ? *c->generator : (GeneratorTypes){0}};
   loop_nodes(&s, n);
   s.nodes = source_alloc(arena, s.node_count * sizeof *s.nodes);
   s.symbols = source_alloc(arena, s.node_count * sizeof *s.symbols);
@@ -182,8 +182,8 @@ static void loop_restore(Check *c, LoopState *s) {
       *l->variable = l->was;
     }
   }
-  if (c->yielded) {
-    *c->yielded = s->yielded;
+  if (c->generator) {
+    *c->generator = s->generator;
   }
   source_discard_diagnostics(&c->frontend->arena, s->diagnostics);
 }

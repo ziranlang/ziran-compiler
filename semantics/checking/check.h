@@ -5,6 +5,10 @@ typedef struct Narrow Narrow;
 typedef struct CheckLabel CheckLabel;
 typedef struct LoopVariable LoopVariable; /* See loop_types.h. */
 
+typedef struct {
+  Type *item, *end;
+} GeneratorTypes;
+
 struct Narrow {
   Node *expression;
   Type *type;
@@ -75,7 +79,7 @@ struct Check {
   FunctionMember *function_members;
   Node *array_target; /* Receiver of a write or length access. */
   Type *result, *expected_result, *yield_context, *context_only;
-  Type **yielded; /* Shared with the lowered resume function. */
+  GeneratorTypes *generator; /* Shared with the lowered resume function. */
   int in_loop, in_async, const_context, unreachable;
   int in_member_name, external_module, implicit_this;
   BreakTarget *break_target, *continue_target, *returns;

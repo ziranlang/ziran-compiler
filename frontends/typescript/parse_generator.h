@@ -1348,8 +1348,11 @@ static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
       return gen_state(g, gen_record(g, value, resume), flow.handler);
     }
     if (n->kind == N_RETURN) {
-      return gen_state(g, gen_leave(g, flow, gen_context(g, n, n->a, 1, 0)),
-                       flow.handler);
+      Node *leave = gen_leave(g, flow, gen_context(g, n, n->a, 1, 0));
+      /* Only source returns contribute to TReturn. The iterator's external
+       * return() and finally dispatch also write the completion slot. */
+      leave->a->flags |= F_GENERATOR_RETURN;
+      return gen_state(g, leave, flow.handler);
     }
     break;
   }
