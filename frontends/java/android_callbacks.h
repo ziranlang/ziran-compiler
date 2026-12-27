@@ -143,6 +143,14 @@ static const struct {
      "null):void;restoreEntity(p0:{$android_app_backup_BackupDataInputStream:never}|"
      "null):void;writeNewStateDescription(p0:{$android_os_ParcelFileDescriptor:never}|"
      "null):void;"},
+    {"android.app.permissionui.LocationButtonSession",
+     "changeConfiguration(p0:{$android_content_res_Configuration:never}|null):void;"
+     "close():void;getSurfacePackage():{$android_view_SurfaceControlViewHost_"
+     "SurfacePackage:never}|null;resize(p0:number,p1:number):void;setBackgroundColor("
+     "p0:number):void;setCornerRadius(p0:number):void;setIconTint(p0:number):void;"
+     "setPadding(p0:number,p1:number,p2:number,p3:number):void;setPressedCornerRadius("
+     "p0:number):void;setStrokeColor(p0:number):void;setStrokeWidth(p0:number):void;"
+     "setTextColor(p0:number):void;setTextType(p0:number):void;"},
     {"android.app.sdksandbox.SdkSandboxManager.SdkSandboxProcessDeathCallback",
      "onSdkSandboxDied():void;"},
     {"android.app.sdksandbox.sdkprovider.SdkSandboxActivityHandler",
@@ -160,6 +168,9 @@ static const struct {
     {"android.content.ComponentCallbacks",
      "onConfigurationChanged(p0:{$android_content_res_Configuration:never}|null):void;"
      "onLowMemory():void;"},
+    {"android.content.ComponentCallbacks2",
+     "onConfigurationChanged(p0:{$android_content_res_Configuration:never}|null):void;"
+     "onLowMemory():void;onTrimMemory(p0:number):void;"},
     {"android.content.ContentProvider.PipeDataWriter",
      "writeDataToPipe(p0:{$android_os_ParcelFileDescriptor:never}|null,p1:{$android_"
      "net_Uri:never}|null,p2:string,p3:{$android_os_Bundle:never}|null,p4:unknown):"
@@ -183,6 +194,29 @@ static const struct {
     {"android.content.SyncStatusObserver", "onStatusChanged(p0:number):void;"},
     {"android.content.res.FontScaleConverter",
      "convertDpToSp(p0:number):number;convertSpToDp(p0:number):number;"},
+    {"android.database.CrossProcessCursor",
+     "close():void;copyStringToBuffer(p0:number,p1:{$android_database_CharArrayBuffer:"
+     "never}|null):void;deactivate():void;getBlob(p0:number):number[];getColumnCount():"
+     "number;getColumnIndex(p0:string):number;getColumnIndexOrThrow(p0:string):number;"
+     "getColumnName(p0:number):string;getColumnNames():string[];getCount():number;"
+     "getDouble(p0:number):number;getExtras():{$android_os_Bundle:never}|null;getFloat("
+     "p0:number):number;getInt(p0:number):number;getLong(p0:number):number;"
+     "getNotificationUri():{$android_net_Uri:never}|null;getPosition():number;getShort("
+     "p0:number):number;getString(p0:number):string;getType(p0:number):number;"
+     "getWantsAllOnMoveCalls():boolean;isAfterLast():boolean;isBeforeFirst():boolean;"
+     "isClosed():boolean;isFirst():boolean;isLast():boolean;isNull(p0:number):boolean;"
+     "move(p0:number):boolean;moveToFirst():boolean;moveToLast():boolean;moveToNext():"
+     "boolean;moveToPosition(p0:number):boolean;moveToPrevious():boolean;"
+     "registerContentObserver(p0:{$android_database_ContentObserver:never}|null):void;"
+     "registerDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):void;"
+     "requery():boolean;respond(p0:{$android_os_Bundle:never}|null):{$android_os_"
+     "Bundle:never}|null;setExtras(p0:{$android_os_Bundle:never}|null):void;"
+     "setNotificationUri(p0:{$android_content_ContentResolver:never}|null,p1:{$android_"
+     "net_Uri:never}|null):void;unregisterContentObserver(p0:{$android_database_"
+     "ContentObserver:never}|null):void;unregisterDataSetObserver(p0:{$android_"
+     "database_DataSetObserver:never}|null):void;fillWindow(p0:number,p1:{$android_"
+     "database_CursorWindow:never}|null):void;getWindow():{$android_database_"
+     "CursorWindow:never}|null;onMove(p0:number,p1:number):boolean;"},
     {"android.database.DatabaseErrorHandler",
      "onCorruption(p0:{$android_database_sqlite_SQLiteDatabase:never}|null):void;"},
     {"android.database.sqlite.SQLiteDatabase.CursorFactory",
@@ -226,6 +260,11 @@ static const struct {
      "onFrameAvailable(p0:{$android_graphics_SurfaceTexture:never}|null):void;"},
     {"android.graphics.drawable.Animatable",
      "isRunning():boolean;start():void;stop():void;"},
+    {"android.graphics.drawable.Animatable2",
+     "isRunning():boolean;start():void;stop():void;clearAnimationCallbacks():void;"
+     "registerAnimationCallback(p0:{$android_graphics_drawable_Animatable2_"
+     "AnimationCallback:never}|null):void;unregisterAnimationCallback(p0:{$android_"
+     "graphics_drawable_Animatable2_AnimationCallback:never}|null):boolean;"},
     {"android.graphics.drawable.Icon.OnDrawableLoadedListener",
      "onDrawableLoaded(p0:{$android_graphics_drawable_Drawable:never}|null):void;"},
     {"android.hardware.Camera.AutoFocusCallback",
@@ -248,6 +287,10 @@ static const struct {
     {"android.hardware.SensorEventListener",
      "onAccuracyChanged(p0:{$android_hardware_Sensor:never}|null,p1:number):void;"
      "onSensorChanged(p0:{$android_hardware_SensorEvent:never}|null):void;"},
+    {"android.hardware.SensorEventListener2",
+     "onAccuracyChanged(p0:{$android_hardware_Sensor:never}|null,p1:number):void;"
+     "onSensorChanged(p0:{$android_hardware_SensorEvent:never}|null):void;"
+     "onFlushCompleted(p0:{$android_hardware_Sensor:never}|null):void;"},
     {"android.hardware.SensorListener", "onAccuracyChanged(p0:number,p1:number):void;"
                                         "onSensorChanged(p0:number,p1:number[]):void;"},
     {"android.hardware.display.DisplayManager.DisplayListener",
@@ -266,6 +309,8 @@ static const struct {
      "addMatchSetTo(p0:{$android_icu_text_UnicodeSet:never}|null):void;matches(p0:{$"
      "android_icu_text_Replaceable:never}|null,p1:number[],p2:number,p3:boolean):"
      "number;matchesIndexValue(p0:number):boolean;toPattern(p0:boolean):string;"},
+    {"android.icu.util.Freezable",
+     "cloneAsThawed():unknown;freeze():unknown;isFrozen():boolean;"},
     {"android.icu.util.RangeValueIterator",
      "next(p0:{$android_icu_util_RangeValueIterator_Element:never}|null):boolean;reset("
      "):void;"},
@@ -334,6 +379,9 @@ static const struct {
     {"android.media.MediaParser.InputReader",
      "getLength():number;getPosition():number;read(p0:number[],p1:number,p2:number):"
      "number;"},
+    {"android.media.MediaParser.SeekableInputReader",
+     "getLength():number;getPosition():number;read(p0:number[],p1:number,p2:number):"
+     "number;seekToPosition(p0:number):void;"},
     {"android.media.MediaPlayer.OnBufferingUpdateListener",
      "onBufferingUpdate(p0:{$android_media_MediaPlayer:never}|null,p1:number):void;"},
     {"android.media.MediaPlayer.OnCompletionListener",
@@ -376,6 +424,9 @@ static const struct {
     {"android.media.MediaRouter2.OnGetControllerHintsListener",
      "onGetControllerHints(p0:{$android_media_MediaRoute2Info:never}|null):{$android_"
      "os_Bundle:never}|null;"},
+    {"android.media.MediaScannerConnection.MediaScannerConnectionClient",
+     "onScanCompleted(p0:string,p1:{$android_net_Uri:never}|null):void;"
+     "onMediaScannerConnected():void;"},
     {"android.media.MediaScannerConnection.OnScanCompletedListener",
      "onScanCompleted(p0:string,p1:{$android_net_Uri:never}|null):void;"},
     {"android.media.MediaSync.OnErrorListener",
@@ -533,10 +584,21 @@ static const struct {
     {"android.nfc.NfcAdapter.OnTagRemovedListener", "onTagRemoved():void;"},
     {"android.nfc.NfcAdapter.ReaderCallback",
      "onTagDiscovered(p0:{$android_nfc_Tag:never}|null):void;"},
+    {"android.nfc.tech.TagTechnology", "close():void;connect():void;getTag():{$android_"
+                                       "nfc_Tag:never}|null;isConnected():boolean;"},
     {"android.opengl.GLES31Ext.DebugProcKHR",
      "onMessage(p0:number,p1:number,p2:number,p3:number,p4:string):void;"},
     {"android.opengl.GLES32.DebugProc",
      "onMessage(p0:number,p1:number,p2:number,p3:number,p4:string):void;"},
+    {"android.opengl.GLSurfaceView.GLWrapper",
+     "wrap(p0:{$javax_microedition_khronos_opengles_GL:never}|null):{$javax_"
+     "microedition_khronos_opengles_GL:never}|null;"},
+    {"android.opengl.GLSurfaceView.Renderer",
+     "onDrawFrame(p0:{$javax_microedition_khronos_opengles_GL10:never}|null):void;"
+     "onSurfaceChanged(p0:{$javax_microedition_khronos_opengles_GL10:never}|null,p1:"
+     "number,p2:number):void;onSurfaceCreated(p0:{$javax_microedition_khronos_opengles_"
+     "GL10:never}|null,p1:{$javax_microedition_khronos_egl_EGLConfig:never}|null):"
+     "void;"},
     {"android.os.CancellationSignal.OnCancelListener", "onCancel():void;"},
     {"android.os.FileUtils.ProgressListener", "onProgress(p0:number):void;"},
     {"android.os.Handler.Callback",
@@ -590,6 +652,8 @@ static const struct {
      "onBufferAvailable(p0:{$android_renderscript_Allocation:never}|null):void;"},
     {"android.sax.EndElementListener", "end():void;"},
     {"android.sax.EndTextElementListener", "end(p0:string):void;"},
+    {"android.sax.StartElementListener",
+     "start(p0:{$org_xml_sax_Attributes:never}|null):void;"},
     {"android.se.omapi.SEService.OnConnectedListener", "onConnected():void;"},
     {"android.security.KeyChainAliasCallback", "alias(p0:string):void;"},
     {"android.security.advancedprotection.AdvancedProtectionManager.Callback",
@@ -665,19 +729,38 @@ static const struct {
      "onUserMobileDataStateChanged(p0:boolean):void;"},
     {"android.telephony.satellite.SatelliteStateChangeListener",
      "onEnabledStateChanged(p0:boolean):void;"},
+    {"android.text.GetChars",
+     "charAt(p0:number):number;length():number;subSequence(p0:number,p1:number):$"
+     "JavaCharSequence;toString():string;getChars(p0:number,p1:number,p2:number[],p3:"
+     "number):void;"},
     {"android.text.Html.ImageGetter",
      "getDrawable(p0:string):{$android_graphics_drawable_Drawable:never}|null;"},
+    {"android.text.Html.TagHandler",
+     "handleTag(p0:boolean,p1:string,p2:{$android_text_Editable:never}|null,p3:{$org_"
+     "xml_sax_XMLReader:never}|null):void;"},
     {"android.text.InputFilter",
      "filter(p0:$JavaCharSequence,p1:number,p2:number,p3:{$android_text_Spanned:never}|"
      "null,p4:number,p5:number):$JavaCharSequence;"},
     {"android.text.Layout.TextInclusionStrategy",
      "isSegmentInside(p0:{$android_graphics_RectF:never}|null,p1:{$android_graphics_"
      "RectF:never}|null):boolean;"},
+    {"android.text.ParcelableSpan",
+     "describeContents():number;writeToParcel(p0:{$android_os_Parcel:never}|null,p1:"
+     "number):void;getSpanTypeId():number;"},
+    {"android.text.SpanWatcher",
+     "onSpanAdded(p0:{$android_text_Spannable:never}|null,p1:unknown,p2:number,p3:"
+     "number):void;onSpanChanged(p0:{$android_text_Spannable:never}|null,p1:unknown,p2:"
+     "number,p3:number,p4:number,p5:number):void;onSpanRemoved(p0:{$android_text_"
+     "Spannable:never}|null,p1:unknown,p2:number,p3:number):void;"},
     {"android.text.TextShaper.GlyphsConsumer",
      "accept(p0:number,p1:number,p2:{$android_graphics_text_PositionedGlyphs:never}|"
      "null,p3:{$android_text_TextPaint:never}|null):void;"},
     {"android.text.TextUtils.EllipsizeCallback",
      "ellipsized(p0:number,p1:number):void;"},
+    {"android.text.TextWatcher",
+     "afterTextChanged(p0:{$android_text_Editable:never}|null):void;beforeTextChanged("
+     "p0:$JavaCharSequence,p1:number,p2:number,p3:number):void;onTextChanged(p0:$"
+     "JavaCharSequence,p1:number,p2:number,p3:number):void;"},
     {"android.text.method.KeyListener",
      "clearMetaKeyState(p0:{$android_view_View:never}|null,p1:{$android_text_Editable:"
      "never}|null,p2:number):void;getInputType():number;onKeyDown(p0:{$android_view_"
@@ -707,6 +790,25 @@ static const struct {
      "JavaCharSequence;onFocusChanged(p0:{$android_view_View:never}|null,p1:$"
      "JavaCharSequence,p2:boolean,p3:number,p4:{$android_graphics_Rect:never}|null):"
      "void;"},
+    {"android.text.style.LeadingMarginSpan",
+     "drawLeadingMargin(p0:{$android_graphics_Canvas:never}|null,p1:{$android_graphics_"
+     "Paint:never}|null,p2:number,p3:number,p4:number,p5:number,p6:number,p7:$"
+     "JavaCharSequence,p8:number,p9:number,p10:boolean,p11:{$android_text_Layout:never}"
+     "|null):void;getLeadingMargin(p0:boolean):number;"},
+    {"android.text.style.LeadingMarginSpan.LeadingMarginSpan2",
+     "drawLeadingMargin(p0:{$android_graphics_Canvas:never}|null,p1:{$android_graphics_"
+     "Paint:never}|null,p2:number,p3:number,p4:number,p5:number,p6:number,p7:$"
+     "JavaCharSequence,p8:number,p9:number,p10:boolean,p11:{$android_text_Layout:never}"
+     "|null):void;getLeadingMargin(p0:boolean):number;getLeadingMarginLineCount():"
+     "number;"},
+    {"android.text.style.LineBackgroundSpan",
+     "drawBackground(p0:{$android_graphics_Canvas:never}|null,p1:{$android_graphics_"
+     "Paint:never}|null,p2:number,p3:number,p4:number,p5:number,p6:number,p7:$"
+     "JavaCharSequence,p8:number,p9:number,p10:number):void;"},
+    {"android.text.style.LineHeightSpan",
+     "chooseHeight(p0:$JavaCharSequence,p1:number,p2:number,p3:number,p4:number,p5:{$"
+     "android_graphics_Paint_FontMetricsInt:never}|null):void;"},
+    {"android.text.style.TabStopSpan", "getTabStop():number;"},
     {"android.text.util.Linkify.MatchFilter",
      "acceptMatch(p0:$JavaCharSequence,p1:number,p2:number):boolean;"},
     {"android.transition.Transition.TransitionListener",
@@ -789,6 +891,11 @@ static const struct {
      "surfaceChanged(p0:{$android_view_SurfaceHolder:never}|null,p1:number,p2:number,"
      "p3:number):void;surfaceCreated(p0:{$android_view_SurfaceHolder:never}|null):void;"
      "surfaceDestroyed(p0:{$android_view_SurfaceHolder:never}|null):void;"},
+    {"android.view.SurfaceHolder.Callback2",
+     "surfaceChanged(p0:{$android_view_SurfaceHolder:never}|null,p1:number,p2:number,"
+     "p3:number):void;surfaceCreated(p0:{$android_view_SurfaceHolder:never}|null):void;"
+     "surfaceDestroyed(p0:{$android_view_SurfaceHolder:never}|null):void;"
+     "surfaceRedrawNeeded(p0:{$android_view_SurfaceHolder:never}|null):void;"},
     {"android.view.TextureView.SurfaceTextureListener",
      "onSurfaceTextureAvailable(p0:{$android_graphics_SurfaceTexture:never}|null,p1:"
      "number,p2:number):void;onSurfaceTextureDestroyed(p0:{$android_graphics_"
@@ -976,6 +1083,14 @@ static const struct {
     {"android.webkit.WebView.PictureListener",
      "onNewPicture(p0:{$android_webkit_WebView:never}|null,p1:{$android_graphics_"
      "Picture:never}|null):void;"},
+    {"android.widget.AbsListView.MultiChoiceModeListener",
+     "onActionItemClicked(p0:{$android_view_ActionMode:never}|null,p1:{$android_view_"
+     "MenuItem:never}|null):boolean;onCreateActionMode(p0:{$android_view_ActionMode:"
+     "never}|null,p1:{$android_view_Menu:never}|null):boolean;onDestroyActionMode(p0:{$"
+     "android_view_ActionMode:never}|null):void;onPrepareActionMode(p0:{$android_view_"
+     "ActionMode:never}|null,p1:{$android_view_Menu:never}|null):boolean;"
+     "onItemCheckedStateChanged(p0:{$android_view_ActionMode:never}|null,p1:number,p2:"
+     "number,p3:boolean):void;"},
     {"android.widget.AbsListView.OnScrollListener",
      "onScroll(p0:{$android_widget_AbsListView:never}|null,p1:number,p2:number,p3:"
      "number):void;onScrollStateChanged(p0:{$android_widget_AbsListView:never}|null,p1:"
@@ -1054,6 +1169,14 @@ static const struct {
     {"android.widget.HeterogeneousExpandableList",
      "getChildType(p0:number,p1:number):number;getChildTypeCount():number;getGroupType("
      "p0:number):number;getGroupTypeCount():number;"},
+    {"android.widget.ListAdapter",
+     "getCount():number;getItem(p0:number):unknown;getItemId(p0:number):number;"
+     "getItemViewType(p0:number):number;getView(p0:number,p1:{$android_view_View:never}"
+     "|null,p2:{$android_view_ViewGroup:never}|null):{$android_view_View:never}|null;"
+     "getViewTypeCount():number;hasStableIds():boolean;isEmpty():boolean;"
+     "registerDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):void;"
+     "unregisterDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):"
+     "void;areAllItemsEnabled():boolean;isEnabled(p0:number):boolean;"},
     {"android.widget.MediaController.MediaPlayerControl",
      "canPause():boolean;canSeekBackward():boolean;canSeekForward():boolean;"
      "getAudioSessionId():number;getBufferPercentage():number;getCurrentPosition():"
@@ -1114,12 +1237,32 @@ static const struct {
     {"android.widget.SlidingDrawer.OnDrawerOpenListener", "onDrawerOpened():void;"},
     {"android.widget.SlidingDrawer.OnDrawerScrollListener",
      "onScrollEnded():void;onScrollStarted():void;"},
+    {"android.widget.SpinnerAdapter",
+     "getCount():number;getItem(p0:number):unknown;getItemId(p0:number):number;"
+     "getItemViewType(p0:number):number;getView(p0:number,p1:{$android_view_View:never}"
+     "|null,p2:{$android_view_ViewGroup:never}|null):{$android_view_View:never}|null;"
+     "getViewTypeCount():number;hasStableIds():boolean;isEmpty():boolean;"
+     "registerDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):void;"
+     "unregisterDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):"
+     "void;getDropDownView(p0:number,p1:{$android_view_View:never}|null,p2:{$android_"
+     "view_ViewGroup:never}|null):{$android_view_View:never}|null;"},
     {"android.widget.TabHost.OnTabChangeListener", "onTabChanged(p0:string):void;"},
     {"android.widget.TabHost.TabContentFactory",
      "createTabContent(p0:string):{$android_view_View:never}|null;"},
     {"android.widget.TextView.OnEditorActionListener",
      "onEditorAction(p0:{$android_widget_TextView:never}|null,p1:number,p2:{$android_"
      "view_KeyEvent:never}|null):boolean;"},
+    {"android.widget.ThemedSpinnerAdapter",
+     "getDropDownView(p0:number,p1:{$android_view_View:never}|null,p2:{$android_view_"
+     "ViewGroup:never}|null):{$android_view_View:never}|null;getCount():number;getItem("
+     "p0:number):unknown;getItemId(p0:number):number;getItemViewType(p0:number):number;"
+     "getView(p0:number,p1:{$android_view_View:never}|null,p2:{$android_view_ViewGroup:"
+     "never}|null):{$android_view_View:never}|null;getViewTypeCount():number;"
+     "hasStableIds():boolean;isEmpty():boolean;registerDataSetObserver(p0:{$android_"
+     "database_DataSetObserver:never}|null):void;unregisterDataSetObserver(p0:{$"
+     "android_database_DataSetObserver:never}|null):void;getDropDownViewTheme():{$"
+     "android_content_res_Resources_Theme:never}|null;setDropDownViewTheme(p0:{$"
+     "android_content_res_Resources_Theme:never}|null):void;"},
     {"android.widget.TimePicker.OnTimeChangedListener",
      "onTimeChanged(p0:{$android_widget_TimePicker:never}|null,p1:number,p2:number):"
      "void;"},
@@ -1137,14 +1280,77 @@ static const struct {
      "onSplashScreenExit(p0:{$android_window_SplashScreenView:never}|null):void;"},
     {"javax.crypto.interfaces.DHKey",
      "getParams():{$javax_crypto_spec_DHParameterSpec:never}|null;"},
+    {"javax.crypto.interfaces.PBEKey",
+     "getAlgorithm():string;getEncoded():number[];getFormat():string;getIterationCount("
+     "):number;getPassword():number[];getSalt():number[];"},
+    {"javax.microedition.khronos.egl.EGL10",
+     "eglChooseConfig(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|null,p1:"
+     "number[],p2:({$javax_microedition_khronos_egl_EGLConfig:never}|null)[],p3:number,"
+     "p4:number[]):boolean;eglCopyBuffers(p0:{$javax_microedition_khronos_egl_"
+     "EGLDisplay:never}|null,p1:{$javax_microedition_khronos_egl_EGLSurface:never}|"
+     "null,p2:unknown):boolean;eglCreateContext(p0:{$javax_microedition_khronos_egl_"
+     "EGLDisplay:never}|null,p1:{$javax_microedition_khronos_egl_EGLConfig:never}|null,"
+     "p2:{$javax_microedition_khronos_egl_EGLContext:never}|null,p3:number[]):{$javax_"
+     "microedition_khronos_egl_EGLContext:never}|null;eglCreatePbufferSurface(p0:{$"
+     "javax_microedition_khronos_egl_EGLDisplay:never}|null,p1:{$javax_microedition_"
+     "khronos_egl_EGLConfig:never}|null,p2:number[]):{$javax_microedition_khronos_egl_"
+     "EGLSurface:never}|null;eglCreatePixmapSurface(p0:{$javax_microedition_khronos_"
+     "egl_EGLDisplay:never}|null,p1:{$javax_microedition_khronos_egl_EGLConfig:never}|"
+     "null,p2:unknown,p3:number[]):{$javax_microedition_khronos_egl_EGLSurface:never}|"
+     "null;eglCreateWindowSurface(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}"
+     "|null,p1:{$javax_microedition_khronos_egl_EGLConfig:never}|null,p2:unknown,p3:"
+     "number[]):{$javax_microedition_khronos_egl_EGLSurface:never}|null;"
+     "eglDestroyContext(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|null,p1:{"
+     "$javax_microedition_khronos_egl_EGLContext:never}|null):boolean;"
+     "eglDestroySurface(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|null,p1:{"
+     "$javax_microedition_khronos_egl_EGLSurface:never}|null):boolean;"
+     "eglGetConfigAttrib(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|null,p1:"
+     "{$javax_microedition_khronos_egl_EGLConfig:never}|null,p2:number,p3:number[]):"
+     "boolean;eglGetConfigs(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|null,"
+     "p1:({$javax_microedition_khronos_egl_EGLConfig:never}|null)[],p2:number,p3:"
+     "number[]):boolean;eglGetCurrentContext():{$javax_microedition_khronos_egl_"
+     "EGLContext:never}|null;eglGetCurrentDisplay():{$javax_microedition_khronos_egl_"
+     "EGLDisplay:never}|null;eglGetCurrentSurface(p0:number):{$javax_microedition_"
+     "khronos_egl_EGLSurface:never}|null;eglGetDisplay(p0:unknown):{$javax_"
+     "microedition_khronos_egl_EGLDisplay:never}|null;eglGetError():number;"
+     "eglInitialize(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|null,p1:"
+     "number[]):boolean;eglMakeCurrent(p0:{$javax_microedition_khronos_egl_EGLDisplay:"
+     "never}|null,p1:{$javax_microedition_khronos_egl_EGLSurface:never}|null,p2:{$"
+     "javax_microedition_khronos_egl_EGLSurface:never}|null,p3:{$javax_microedition_"
+     "khronos_egl_EGLContext:never}|null):boolean;eglQueryContext(p0:{$javax_"
+     "microedition_khronos_egl_EGLDisplay:never}|null,p1:{$javax_microedition_khronos_"
+     "egl_EGLContext:never}|null,p2:number,p3:number[]):boolean;eglQueryString(p0:{$"
+     "javax_microedition_khronos_egl_EGLDisplay:never}|null,p1:number):string;"
+     "eglQuerySurface(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|null,p1:{$"
+     "javax_microedition_khronos_egl_EGLSurface:never}|null,p2:number,p3:number[]):"
+     "boolean;eglSwapBuffers(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|"
+     "null,p1:{$javax_microedition_khronos_egl_EGLSurface:never}|null):boolean;"
+     "eglTerminate(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|null):boolean;"
+     "eglWaitGL():boolean;eglWaitNative(p0:number,p1:unknown):boolean;"},
+    {"javax.net.ssl.HandshakeCompletedListener",
+     "handshakeCompleted(p0:{$javax_net_ssl_HandshakeCompletedEvent:never}|null):"
+     "void;"},
     {"javax.net.ssl.HostnameVerifier",
      "verify(p0:string,p1:{$javax_net_ssl_SSLSession:never}|null):boolean;"},
+    {"javax.net.ssl.SSLSessionBindingListener",
+     "valueBound(p0:{$javax_net_ssl_SSLSessionBindingEvent:never}|null):void;"
+     "valueUnbound(p0:{$javax_net_ssl_SSLSessionBindingEvent:never}|null):void;"},
     {"javax.security.auth.callback.CallbackHandler",
      "handle(p0:({$javax_security_auth_callback_Callback:never}|null)[]):void;"},
+    {"javax.sql.ConnectionEventListener",
+     "connectionClosed(p0:{$javax_sql_ConnectionEvent:never}|null):void;"
+     "connectionErrorOccurred(p0:{$javax_sql_ConnectionEvent:never}|null):void;"},
+    {"javax.sql.RowSetListener",
+     "cursorMoved(p0:{$javax_sql_RowSetEvent:never}|null):void;rowChanged(p0:{$javax_"
+     "sql_RowSetEvent:never}|null):void;rowSetChanged(p0:{$javax_sql_RowSetEvent:never}"
+     "|null):void;"},
     {"javax.sql.RowSetReader",
      "readData(p0:{$javax_sql_RowSetInternal:never}|null):void;"},
     {"javax.sql.RowSetWriter",
      "writeData(p0:{$javax_sql_RowSetInternal:never}|null):boolean;"},
+    {"javax.sql.StatementEventListener",
+     "statementClosed(p0:{$javax_sql_StatementEvent:never}|null):void;"
+     "statementErrorOccurred(p0:{$javax_sql_StatementEvent:never}|null):void;"},
     {"javax.xml.transform.ErrorListener",
      "error(p0:{$javax_xml_transform_TransformerException:never}|null):void;fatalError("
      "p0:{$javax_xml_transform_TransformerException:never}|null):void;warning(p0:{$"
@@ -1154,6 +1360,9 @@ static const struct {
     {"javax.xml.transform.SourceLocator",
      "getColumnNumber():number;getLineNumber():number;getPublicId():string;getSystemId("
      "):string;"},
+    {"javax.xml.transform.dom.DOMLocator",
+     "getColumnNumber():number;getLineNumber():number;getPublicId():string;getSystemId("
+     "):string;getOriginatingNode():{$org_w3c_dom_Node:never}|null;"},
     {"javax.xml.xpath.XPathFunctionResolver",
      "resolveFunction(p0:{$javax_xml_namespace_QName:never}|null,p1:number):{$javax_"
      "xml_xpath_XPathFunction:never}|null;"},
@@ -1217,6 +1426,9 @@ static const struct {
      "comment(p0:number[],p1:number,p2:number):void;endCDATA():void;endDTD():void;"
      "endEntity(p0:string):void;startCDATA():void;startDTD(p0:string,p1:string,p2:"
      "string):void;startEntity(p0:string):void;"},
+    {"org.xml.sax.ext.Locator2",
+     "getColumnNumber():number;getLineNumber():number;getPublicId():string;getSystemId("
+     "):string;getEncoding():string;getXMLVersion():string;"},
 };
 
 static const struct {
@@ -1269,6 +1481,8 @@ static const struct {
     {"android.bluetooth.BluetoothProfile",
      "{$android_bluetooth_BluetoothProfile:never}|null"},
     {"android.content.ComponentName", "{$android_content_ComponentName:never}|null"},
+    {"android.content.ContentResolver",
+     "{$android_content_ContentResolver:never}|null"},
     {"android.content.Context", "{$android_content_Context:never}|null"},
     {"android.content.Intent", "{$android_content_Intent:never}|null"},
     {"android.content.IntentSender", "{$android_content_IntentSender:never}|null"},
@@ -1279,7 +1493,14 @@ static const struct {
      "{$android_content_pm_ApplicationInfo:never}|null"},
     {"android.content.res.Configuration",
      "{$android_content_res_Configuration:never}|null"},
+    {"android.content.res.Resources.Theme",
+     "{$android_content_res_Resources_Theme:never}|null"},
+    {"android.database.CharArrayBuffer",
+     "{$android_database_CharArrayBuffer:never}|null"},
+    {"android.database.ContentObserver",
+     "{$android_database_ContentObserver:never}|null"},
     {"android.database.Cursor", "{$android_database_Cursor:never}|null"},
+    {"android.database.CursorWindow", "{$android_database_CursorWindow:never}|null"},
     {"android.database.DataSetObserver",
      "{$android_database_DataSetObserver:never}|null"},
     {"android.database.sqlite.SQLiteCursorDriver",
@@ -1304,12 +1525,17 @@ static const struct {
     {"android.graphics.ImageDecoder.Source",
      "{$android_graphics_ImageDecoder_Source:never}|null"},
     {"android.graphics.ImageDecoder", "{$android_graphics_ImageDecoder:never}|null"},
+    {"android.graphics.Paint.FontMetricsInt",
+     "{$android_graphics_Paint_FontMetricsInt:never}|null"},
+    {"android.graphics.Paint", "{$android_graphics_Paint:never}|null"},
     {"android.graphics.Picture", "{$android_graphics_Picture:never}|null"},
     {"android.graphics.Rect", "{$android_graphics_Rect:never}|null"},
     {"android.graphics.RectF", "{$android_graphics_RectF:never}|null"},
     {"android.graphics.Region", "{$android_graphics_Region:never}|null"},
     {"android.graphics.SurfaceTexture",
      "{$android_graphics_SurfaceTexture:never}|null"},
+    {"android.graphics.drawable.Animatable2.AnimationCallback",
+     "{$android_graphics_drawable_Animatable2_AnimationCallback:never}|null"},
     {"android.graphics.drawable.Drawable",
      "{$android_graphics_drawable_Drawable:never}|null"},
     {"android.graphics.text.PositionedGlyphs",
@@ -1444,6 +1670,7 @@ static const struct {
     {"android.telephony.ims.ImsReasonInfo",
      "{$android_telephony_ims_ImsReasonInfo:never}|null"},
     {"android.text.Editable", "{$android_text_Editable:never}|null"},
+    {"android.text.Layout", "{$android_text_Layout:never}|null"},
     {"android.text.Spannable", "{$android_text_Spannable:never}|null"},
     {"android.text.Spanned", "{$android_text_Spanned:never}|null"},
     {"android.text.TextPaint", "{$android_text_TextPaint:never}|null"},
@@ -1470,6 +1697,8 @@ static const struct {
     {"android.view.SurfaceControl.Transaction",
      "{$android_view_SurfaceControl_Transaction:never}|null"},
     {"android.view.SurfaceControl", "{$android_view_SurfaceControl:never}|null"},
+    {"android.view.SurfaceControlViewHost.SurfacePackage",
+     "{$android_view_SurfaceControlViewHost_SurfacePackage:never}|null"},
     {"android.view.SurfaceHolder", "{$android_view_SurfaceHolder:never}|null"},
     {"android.view.View", "{$android_view_View:never}|null"},
     {"android.view.ViewGroup.LayoutParams",
@@ -1538,10 +1767,29 @@ static const struct {
      "{$android_window_SplashScreenView:never}|null"},
     {"javax.crypto.spec.DHParameterSpec",
      "{$javax_crypto_spec_DHParameterSpec:never}|null"},
+    {"javax.microedition.khronos.egl.EGLConfig",
+     "{$javax_microedition_khronos_egl_EGLConfig:never}|null"},
+    {"javax.microedition.khronos.egl.EGLContext",
+     "{$javax_microedition_khronos_egl_EGLContext:never}|null"},
+    {"javax.microedition.khronos.egl.EGLDisplay",
+     "{$javax_microedition_khronos_egl_EGLDisplay:never}|null"},
+    {"javax.microedition.khronos.egl.EGLSurface",
+     "{$javax_microedition_khronos_egl_EGLSurface:never}|null"},
+    {"javax.microedition.khronos.opengles.GL10",
+     "{$javax_microedition_khronos_opengles_GL10:never}|null"},
+    {"javax.microedition.khronos.opengles.GL",
+     "{$javax_microedition_khronos_opengles_GL:never}|null"},
+    {"javax.net.ssl.HandshakeCompletedEvent",
+     "{$javax_net_ssl_HandshakeCompletedEvent:never}|null"},
     {"javax.net.ssl.SSLSession", "{$javax_net_ssl_SSLSession:never}|null"},
+    {"javax.net.ssl.SSLSessionBindingEvent",
+     "{$javax_net_ssl_SSLSessionBindingEvent:never}|null"},
     {"javax.security.auth.callback.Callback",
      "{$javax_security_auth_callback_Callback:never}|null"},
+    {"javax.sql.ConnectionEvent", "{$javax_sql_ConnectionEvent:never}|null"},
+    {"javax.sql.RowSetEvent", "{$javax_sql_RowSetEvent:never}|null"},
     {"javax.sql.RowSetInternal", "{$javax_sql_RowSetInternal:never}|null"},
+    {"javax.sql.StatementEvent", "{$javax_sql_StatementEvent:never}|null"},
     {"javax.xml.namespace.QName", "{$javax_xml_namespace_QName:never}|null"},
     {"javax.xml.transform.TransformerException",
      "{$javax_xml_transform_TransformerException:never}|null"},
@@ -1553,6 +1801,8 @@ static const struct {
     {"org.w3c.dom.Node", "{$org_w3c_dom_Node:never}|null"},
     {"org.w3c.dom.ls.LSInput", "{$org_w3c_dom_ls_LSInput:never}|null"},
     {"org.w3c.dom.ls.LSOutput", "{$org_w3c_dom_ls_LSOutput:never}|null"},
+    {"org.xml.sax.Attributes", "{$org_xml_sax_Attributes:never}|null"},
     {"org.xml.sax.InputSource", "{$org_xml_sax_InputSource:never}|null"},
     {"org.xml.sax.SAXParseException", "{$org_xml_sax_SAXParseException:never}|null"},
+    {"org.xml.sax.XMLReader", "{$org_xml_sax_XMLReader:never}|null"},
 };
