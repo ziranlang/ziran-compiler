@@ -1,31 +1,4 @@
-#include "../java/parser.h"
-
-/* Kotlin's synthetic properties use Java accessors, including the distinction
- * between raw and percent-decoded components. Parsing remains in java.net. */
-static Text uri_support(Parser *p) {
-  Text result = "";
-  for (const char *const *part = java_network_sources(); *part; part++) {
-    result = fmt(p, "%s%s\n", result, *part);
-  }
-  return fmt(
-      p,
-      "%sclass $KotlinURI extends $JavaURI{"
-      "constructor(text:string){super(text);}"
-      "get rawAuthority():any{return this.getRawAuthority();}"
-      "get authority():any{return this.getAuthority();}"
-      "get userInfo():any{return this.getUserInfo();}"
-      "get rawUserInfo():any{return this.getRawUserInfo();}"
-      "get fragment():any{return this.getFragment();}"
-      "get rawFragment():any{return this.getRawFragment();}"
-      "get rawPath():any{return this.getRawPath();}"
-      "get rawQuery():any{return this.getRawQuery();}"
-      "parseServerAuthority():$KotlinURI{super.parseServerAuthority();return this;}"
-      "}\n"
-      "function $newURI(text:string):$KotlinURI{try{return new $KotlinURI(text);}"
-      "catch(error:any){if(error.message==='IllegalArgumentException')"
-      "throw new Error('URISyntaxException');throw error;}}\n",
-      result);
-}
+#include "java_uri.h"
 
 static Text uri_constructor(Parser *p) {
   Parser look = *p;
