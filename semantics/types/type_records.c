@@ -1585,9 +1585,9 @@ static size_t decl_generics(DeclParser *d, Node *parameters, uint32_t *generics)
       zx_error("declared type text has too many type parameters");
     }
     uint32_t at = parameter_record(d->r, d->f, p->text);
-    at = variable_record(d->r, at,
-                         p->annotation ? decl_type(d, p->annotation) : UINT32_MAX,
-                         p->a ? decl_type(d, p->a) : UINT32_MAX);
+    uint32_t initial = p->a ? decl_type(d, p->a) : UINT32_MAX;
+    uint32_t bound = p->annotation ? decl_type(d, p->annotation) : UINT32_MAX;
+    at = variable_record(d->r, at, bound, initial);
     generics[count++] = at;
   }
   return count;

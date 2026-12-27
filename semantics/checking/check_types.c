@@ -74,8 +74,8 @@ Type *check_without(Frontend *f, Type *t, int kind) {
     return NULL;
   }
   if (t->kind == TYPE_UNION) {
-    return check_union(f, check_without(f, t->element, kind),
-                       check_without(f, t->result, kind));
+    Type *second = check_without(f, t->result, kind);
+    return check_union(f, check_without(f, t->element, kind), second);
   }
   /* A parameter nested in a union can itself have a nullable bound.
    * Narrow its bound without dropping its identity in the remaining arm. */

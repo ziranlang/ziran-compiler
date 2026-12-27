@@ -2181,9 +2181,10 @@ static uint32_t typed_value(Emit *e, CExpr *expr) {
     return typed_integer(e, expr->type, (uint64_t)((CVar *)expr->cast)->enum_value);
   case CX_UNARY: {
     if (expr->op == '!') {
-      return typed_truth(e, typed_compare(e, typed_kind(expr->a->type), 0,
-                                          typed_value(e, expr->a),
-                                          typed_zero(e, expr->a->type)));
+      uint32_t zero = typed_zero(e, expr->a->type);
+      uint32_t value = typed_value(e, expr->a);
+      return typed_truth(e,
+                         typed_compare(e, typed_kind(expr->a->type), 0, value, zero));
     }
     uint32_t v = typed_cast(e, typed_value(e, expr->a), expr->a->type, expr->type);
     uint32_t kind = typed_kind(expr->type);
@@ -2422,6 +2423,10 @@ static uint32_t linear_store_kind(Emit *e, CType *t) {
                       : ZX_STORE_I32;
 }
 
+/* C leaves the order of a call's arguments open, and C compilers differ. Code that
+ * lowers two operands names each first, so every build of this compiler writes the same
+ * image. */
+
 /* The real and imaginary parts as f64 from a complex value. */
 static uint32_t linear_part(Emit *e, uint32_t v, const char *key) {
   return TEMP(e, TYPED_UNBOX, ZX01_F64, component(e, v, key));
@@ -2441,8 +2446,9 @@ static uint32_t linear_load(Emit *e, uint32_t address, CType *t) {
     }
     uint32_t y = TEMP(e, TYPED_LOAD, linear_load_kind(e, part),
                       linear_offset(e, address, width));
-    return complex_value(e, t, typed_cast(e, x, part, real),
-                         typed_cast(e, y, part, real));
+    y = typed_cast(e, y, part, real);
+    x = typed_cast(e, x, part, real);
+    return complex_value(e, t, x, y);
   }
   if (t->kind == C_FUNCTION || t->kind == C_VOID) {
     linear_unsupported(e, NULL, "loading a function or void object");
@@ -2508,18 +2514,18 @@ static int linear_cast(Emit *e, uint32_t v, CType *from, CType *to, uint32_t *ou
       if (to->kind == C_BOOL) {
         uint32_t y = linear_part(e, v, "imag");
         uint32_t zero = typed_const(e, ZX01_F64, 0);
-        uint32_t either =
-            typed_op(e, ZX01_I32, ZX01_BOR,
-                     typed_truth(e, typed_compare(e, ZX01_F64, 1, x, zero)),
-                     typed_truth(e, typed_compare(e, ZX01_F64, 1, y, zero)));
-        *out = either;
+        y = typed_truth(e, typed_compare(e, ZX01_F64, 1, y, zero));
+        x = typed_truth(e, typed_compare(e, ZX01_F64, 1, x, zero));
+        *out = typed_op(e, ZX01_I32, ZX01_BOR, x, y);
       } else {
         *out = typed_cast(e, x, real, to);
       }
+    } else if (from->kind == to->kind) {
+      *out = v;
     } else {
-      *out = from->kind == to->kind ? v
-                                    : complex_value(e, to, linear_part(e, v, "real"),
-                                                    linear_part(e, v, "imag"));
+      uint32_t y = linear_part(e, v, "imag");
+      uint32_t x = linear_part(e, v, "real");
+      *out = complex_value(e, to, x, y);
     }
     return 1;
   }
@@ -2699,8 +2705,9 @@ static uint32_t linear_bit_store(Emit *e, uint32_t address, uint32_t value,
   CType *storage = bit_storage(member);
   uint32_t bits = typed_cast(e, value, member->type, linear_word());
   uint32_t mask = (UINT32_MAX >> (32 - member->bit_width)) << member->bit_offset;
-  uint32_t old = typed_op(e, ZX01_I32, ZX01_BAND, linear_load(e, address, storage),
-                          linear_word_const(e, ~mask));
+  uint32_t others = linear_word_const(e, ~mask);
+  uint32_t old =
+      typed_op(e, ZX01_I32, ZX01_BAND, linear_load(e, address, storage), others);
   uint32_t shifted =
       typed_op(e, ZX01_I32, ZX01_SHL, bits, linear_word_const(e, member->bit_offset));
   shifted = typed_op(e, ZX01_I32, ZX01_BAND, shifted, linear_word_const(e, mask));
@@ -3161,10 +3168,12 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
                          typed_op(e, ZX01_I64, ZX01_BAND, bits, mask));
     return 1;
   }
-  case SPECIAL_FMOD:
-    *out = typed_op(e, ZX01_F64, ZX01_FREM, linear_argument(e, args, 0, real),
-                    linear_argument(e, args, 1, real));
+  case SPECIAL_FMOD: {
+    uint32_t y = linear_argument(e, args, 1, real);
+    uint32_t x = linear_argument(e, args, 0, real);
+    *out = typed_op(e, ZX01_F64, ZX01_FREM, x, y);
     return 1;
+  }
   case SPECIAL_MEMCPY:
   case SPECIAL_MEMMOVE:
   case SPECIAL_MEMSET: {
@@ -3419,8 +3428,8 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     uint32_t base = linear_frame(e, buffer);
     size_t offset = 0;
     for (; item; item = item->next) {
-      linear_store(e, linear_offset(e, base, offset), linear_value(e, item),
-                   item->type);
+      uint32_t value = linear_value(e, item);
+      linear_store(e, linear_offset(e, base, offset), value, item->type);
       offset += (c99_sizeof(e->m->c, item->type) + 7) & ~(size_t)7;
     }
     words_push(&words, direct ? base : linear_box(e, base, linear_word()));

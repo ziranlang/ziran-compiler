@@ -2447,8 +2447,9 @@ static Type *specialized_signatures(Frontend *f, Scope *scope, Node *query,
                                     Type *value) {
   int heritage = query->kind == N_TYPE_QUERY;
   if (!heritage && value->kind == TYPE_UNION) {
+    Type *second = specialized_signatures(f, scope, query, value->result);
     return check_union(f, specialized_signatures(f, scope, query, value->element),
-                       specialized_signatures(f, scope, query, value->result));
+                       second);
   }
   if (!heritage &&
       (value->kind == ZX_VOID || value->kind == ZX_NULL || value->kind == TYPE_NEVER)) {

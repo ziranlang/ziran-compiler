@@ -1646,8 +1646,10 @@ static uint32_t expression(Emit *e, LuaNode *n) {
     return n->var->captured ? TEMP(e, LOCAL_GET, n->var->slot) : n->var->slot;
   case LUA_UPVALUE:
     return TEMP(e, CAPTURE_GET, (uint32_t)n->upvalue);
-  case LUA_GLOBAL:
-    return literal_read(e, environment(e), n, nil(e));
+  case LUA_GLOBAL: {
+    uint32_t missing = nil(e);
+    return literal_read(e, environment(e), n, missing);
+  }
   case LUA_INDEX: {
     if (((LuaModule *)e->module->lua)->scalar_output) {
       LuaNode *format = n->a->list;

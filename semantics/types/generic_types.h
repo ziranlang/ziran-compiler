@@ -1081,9 +1081,11 @@ static Type *distribute_conditional(Frontend *f, Scope *scope, Node *conditional
     return value;
   }
   if (value->kind == TYPE_UNION) {
+    Type *second =
+        distribute_conditional(f, scope, conditional, parameter, value->result);
     return frontend_union(
         f, distribute_conditional(f, scope, conditional, parameter, value->element),
-        distribute_conditional(f, scope, conditional, parameter, value->result));
+        second);
   }
   Scope *substitution = frontend_scope(f, scope, conditional);
   frontend_declare(f, substitution, parameter->text, parameter, 1)->type = value;

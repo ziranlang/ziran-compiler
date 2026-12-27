@@ -3365,7 +3365,8 @@ static void write_reference(Function *f, Reference r, uint32_t value) {
       unresolved_name(f, r.node, 0);
     }
     if (r.node->a) {
-      property_write(f, expression(f, r.node->a), string(f, r.node->text), value);
+      uint32_t name = string(f, r.node->text);
+      property_write(f, expression(f, r.node->a), name, value);
     }
     return;
   }
