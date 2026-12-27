@@ -28,7 +28,7 @@
 - A variable that a condition or a write has narrowed chooses the overload and the type arguments of a call with that type: `if (typeof v === "string") f(v)` was refused with TS2769.
 - Python: reading a name without a value raises NameError, and an exception's name ends with its handler.
 - Native code lets go of what a Lua variable held when its block ends or it is set to `nil`; before, the last big table stayed until the function ended.
-- Python: all of typing works, with NamedTuple, TypedDict, Protocol and Callable. Types that only annotations name add nothing to a program.
+- Python supports typing aliases, generic defaults, redirected type diagnostics, NamedTuple, TypedDict, Protocol and Callable. Types that only annotations name add nothing to a program.
 - Python programs can extend Counter, OrderedDict, defaultdict, deque and named tuples. Only named classes are linked. Dictionary subclasses use direct map access for plain keys.
 - Python's `time` has `perf_counter`, `monotonic`, `process_time`, their `_ns` forms, `sleep`, `localtime`, `mktime`, `timezone`, `altzone` and `daylight`. `process_time` counts the time that a program did not sleep.
 - Python: reading attributes and calling methods of ordinary classes takes less time than before, and `functools.total_ordering` accepts comparisons from `operator`.

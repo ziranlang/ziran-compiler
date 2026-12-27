@@ -4654,6 +4654,9 @@ static void link_members(Python *p, const char *module, const char *const *names
     if (is_sys && plain && !strcmp(names[i], "stdout")) {
       emit(p->imports, "get stdout(){return $sys_stdout();},"
                        "set stdout(stream){$sys_stdout.set(stream);},");
+    } else if (is_sys && plain && !strcmp(names[i], "stderr")) {
+      emit(p->imports, "get stderr(){return $sys_stderr();},"
+                       "set stderr(stream){$sys_stderr.$redirect=stream;},");
     } else if (is_sys && plain && !strcmp(names[i], "argv")) {
       emit(p->imports, "argv:['%s'],", short_path(p, p->modules->path));
     } else if (is_sys && plain && !strcmp(names[i], "modules")) {

@@ -1005,8 +1005,8 @@ static const struct {
      "}\n"},
     {"$formatMethod",
      "function $formatMethod(x, name, ...args) {\n"
-     "  if ($inheritedStringMethod(x, name))\n"
-     "    return $typeMethod('str', name, $formatMethod)(...args);\n"
+     "  const unbound = $textTypeMethod(x, name, $formatMethod);\n"
+     "  if (unbound) return unbound(...args);\n"
      "  if (x?.$value !== undefined && x[name] === undefined) x = x.$value;\n"
      "  if (typeof x !== 'string') return $method(x, name, ...args);\n"
      "  const last = args[args.length - 1];\n"
@@ -1858,8 +1858,8 @@ static const struct {
      "}\n"},
     {"$codecMethod",
      "function $codecMethod(x, name, ...args) {\n"
-     "  if ($inheritedStringMethod(x, name))\n"
-     "    return $typeMethod('str', name, $codecMethod)(...args);\n"
+     "  const unbound = $textTypeMethod(x, name, $codecMethod);\n"
+     "  if (unbound) return unbound(...args);\n"
      "  if (x?.$value !== undefined && x[name] === undefined) x = x.$value;\n"
      "  if ((name === 'encode' && typeof x === 'string') ||\n"
      "      (name === 'decode' && (x instanceof Uint8Array || x?.$type === "
@@ -1913,18 +1913,27 @@ static const struct {
      "  }\n"
      "  return out;\n"
      "}\n"},
-    {"$inheritedStringMethod",
-     "function $inheritedStringMethod(x, name) {\n"
-     "  return typeof x === 'function' && x.prototype?.$extends && "
-     "x.prototype.$extends === $weak($strClass) && x[name] === undefined && "
-     "$builtinMethod('', name);\n"
+    {"$textTypeMethod",
+     "// The type may be stored in a module, passed as a value or inherited.\n"
+     "function $textTypeMethod(x, name, invoke) {\n"
+     "  if (typeof x !== 'function') return undefined;\n"
+     "  const base = x.prototype?.$extends;\n"
+     "  if ((x === $weak($str) || (base && base === $weak($strClass) && x[name] === "
+     "undefined)) &&\n"
+     "      ('" PY_STR_METHODS
+     "').includes(' ' + name + ' ')) return $typeMethod('str', name, invoke);\n"
+     "  if (x === $weak($bytes) && ('" PY_BYTES_METHODS
+     "').includes(' ' + name + ' '))\n"
+     "    return $typeMethod('bytes', name, invoke);\n"
+     "  return undefined;\n"
      "}\n"},
     {"$readAttribute",
      "// Save the receiver exactly once. Plain fields, user methods and module\n"
      "// exports keep their original identity, even for names like get or join.\n"
      "function $readAttribute(x, name, types, invoke, tk) {\n"
      "  if (typeof x === 'function') {\n"
-     "    const method = invoke.$unbound?.(x, name);\n"
+     "    const method = invoke.$unbound?.(x, name) ?? $textTypeMethod(x, name, "
+     "invoke);\n"
      "    if (method) return method;\n"
      "  }\n"
      "  if (tk && x?.$tkInvoke) return tk(x, name);\n"
@@ -2057,8 +2066,8 @@ static const struct {
                     "}\n"},
     {"$method",
      "function $method(x,name,...args) {\n"
-     "  if ($inheritedStringMethod(x, name))\n"
-     "    return $typeMethod('str', name, $method)(...args);\n"
+     "  const unbound = $textTypeMethod(x, name, $method);\n"
+     "  if (unbound) return unbound(...args);\n"
      "  if(x===$class($dict) && name!=='fromkeys') {\n"
      "    if(!(args[0] instanceof Map)) throw $TypeError('descriptor requires a dict "
      "object');\n"

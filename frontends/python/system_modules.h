@@ -278,7 +278,7 @@
                       "  return $opXor(a, b);\n"
                       "}\n"},
     {"$sys___stderr__", "function $sys___stderr__() {\n"
-                        "  return $sys_stderr();\n"
+                        "  $sys_stderr(); return $sys_stderr.$stream;\n"
                         "}\n"},
     {"$sys___stdout__", "function $sys___stdout__() {\n"
                         "  $sys_stdout();\n"
@@ -378,10 +378,13 @@
     {"$sys_setrecursionlimit", "function $sys_setrecursionlimit() {\n"
                                "  return () => null;\n"
                                "}\n"},
-    {"$sys_stderr",
-     "function $sys_stderr() {\n"
-     "  return $standardStream('<stderr>', text => $system.write_error(text));\n"
-     "}\n"},
+    {"$sys_stderr", "function $sys_stderr() {\n"
+                    "  if ($sys_stderr.$stream === undefined)\n"
+                    "    $sys_stderr.$stream = $standardStream('<stderr>', text => "
+                    "$system.write_error(text));\n"
+                    "  return $sys_stderr.$redirect === undefined ? "
+                    "$sys_stderr.$stream : $sys_stderr.$redirect;\n"
+                    "}\n"},
     {"$sys_stdout",
      "function $sys_stdout() {\n"
      "  if ($sys_stdout.$stream === undefined)\n"

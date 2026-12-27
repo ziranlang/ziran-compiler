@@ -41,7 +41,7 @@
      "form.$make), args, (items) => form.__getitem__($tuple(items)));\n"
      "}\n"},
     {"$typingGeneric",
-     "function $typingGeneric(name, origin, size) {\n"
+     "function $typingGeneric(name, origin, size, defaults = []) {\n"
      "  let form = $typingMarker(name);\n"
      "  if (origin)\n"
      "    form = $typingCallable(form, form.$make = (...values) => {\n"
@@ -54,11 +54,17 @@
      "  if (origin) form.__origin__ = origin;\n"
      "  form.__getitem__ = (index) => {\n"
      "    const args = $typingItems(index);\n"
-     "    if (size && args.length !== size)\n"
-     "      throw $TypeError(!origin ? 'typing.' + name + ' accepts only single type.' "
-     ":\n"
-     "        'Too ' + (args.length > size ? 'many' : 'few') + ' arguments for "
-     "typing.' + name + '; actual ' + args.length + ', expected ' + size);\n"
+     "    const minimum = size - defaults.length;\n"
+     "    if (args.length >= minimum && args.length < size)\n"
+     "      args.push(...defaults.slice(args.length - minimum));\n"
+     "    if (size && args.length !== size) {\n"
+     "      if (!origin && !defaults.length) throw $TypeError('typing.' + name + ' "
+     "accepts only single type.');\n"
+     "      const expected = defaults.length ? 'at least ' + minimum : size;\n"
+     "      throw $TypeError('Too ' + (args.length > size ? 'many' : 'few') + ' "
+     "arguments for typing.' +\n"
+     "        name + '; actual ' + args.length + ', expected ' + expected);\n"
+     "    }\n"
      "    return $typingAlias(form, origin || form, args);\n"
      "  };\n"
      "  return form;\n"
@@ -167,11 +173,12 @@
                           "$lib__collections_abc.ItemsView, 2);\n"},
     {"$typing_ValuesView", "const $typing_ValuesView = $typingGeneric('ValuesView', "
                            "$lib__collections_abc.ValuesView, 1);\n"},
-    {"$typing_Generator", "const $typing_Generator = $typingGeneric('Generator', "
-                          "$lib__collections_abc.Generator, 3);\n"},
+    {"$typing_Generator",
+     "const $typing_Generator = $typingGeneric('Generator', "
+     "$lib__collections_abc.Generator, 3, [$pythonType(null), $pythonType(null)]);\n"},
     {"$typing_AsyncGenerator",
      "const $typing_AsyncGenerator = $typingGeneric('AsyncGenerator', "
-     "$lib__collections_abc.AsyncGenerator, 2);\n"},
+     "$lib__collections_abc.AsyncGenerator, 2, [$pythonType(null)]);\n"},
     {"$typing_Hashable", "const $typing_Hashable = $typingGeneric('Hashable', "
                          "$lib__collections_abc.Hashable, 0);\n"},
     {"$typing_Sized", "const $typing_Sized = $typingGeneric('Sized', "
@@ -421,10 +428,11 @@
      "$typing_AnyStr.__module__ = 'typing';\n"},
     {"$typing_Text", "const $typing_Text = $str;\n"},
     {"$typing_ContextManager",
-     "const $typing_ContextManager = $typingGeneric('ContextManager', null, 0);\n"},
+     "const $typing_ContextManager = $typingGeneric('ContextManager', null, 2, "
+     "[$typeOr($bool, null)]);\n"},
     {"$typing_AsyncContextManager",
      "const $typing_AsyncContextManager = $typingGeneric('AsyncContextManager', null, "
-     "0);\n"},
+     "2, [$typeOr($bool, null)]);\n"},
     {"$typing_Protocol",
      "// Classes that a value fits by its members. A class with Protocol among its own "
      "bases\n"
@@ -539,8 +547,9 @@
     {"$typing_SupportsFloat",
      "const $typing_SupportsFloat = $typingSupports('SupportsFloat', '__float__', "
      "$int, $float);\n"},
-    {"$typing_SupportsComplex", "const $typing_SupportsComplex = "
-                                "$typingSupports('SupportsComplex', '__complex__');\n"},
+    {"$typing_SupportsComplex",
+     "const $typing_SupportsComplex = "
+     "$typingSupports('SupportsComplex', '__complex__', $complex);\n"},
     {"$typing_SupportsBytes",
      "const $typing_SupportsBytes = $typingSupports('SupportsBytes', '__bytes__', "
      "$bytes);\n"},
@@ -688,11 +697,11 @@
                              "  throw $errors.types.AssertionError('Expected code to "
                              "be unreachable, but got: ' + $repr(value));\n"
                              "}\n"},
-    {"$typing_reveal_type",
-     "function $typing_reveal_type(value) {\n"
-     "  console.error('Runtime type is ' + $repr($pythonType(value).__name__));\n"
-     "  return value;\n"
-     "}\n"},
+    {"$typing_reveal_type", "function $typing_reveal_type(value) {\n"
+                            "  $sys_stderr().write('Runtime type is ' + "
+                            "$repr($pythonType(value).__name__) + '\\n');\n"
+                            "  return value;\n"
+                            "}\n"},
     {"$typing_dataclass_transform",
      "function $typing_dataclass_transform(...args) {\n"
      "  const given = $bind(args, ['eq_default', 'order_default', 'kw_only_default', "
