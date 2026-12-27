@@ -1,6 +1,38 @@
 #ifndef ZIRAN_RESOLV_H
 #define ZIRAN_RESOLV_H
 #include <arpa/nameser.h>
+#include <stdlib.h>
+
+/* Bionic alternates the high bit every 30,000 draws. Sample the low
+ * fifteen bits without replacement using a partial Fisher-Yates shuffle.
+ * An untouched slot stores zero and represents its own index. */
+struct __c_query_ids {
+  unsigned remaining, high;
+  uint16_t slots[32768];
+};
+struct __c_query_ids *__c_resolver_ids;
+
+static inline unsigned __res_randomid(void) {
+  if (!__c_resolver_ids) {
+    __c_resolver_ids = calloc(1, sizeof(struct __c_query_ids));
+    if (!__c_resolver_ids) {
+      abort();
+    }
+  }
+  struct __c_query_ids *ids = __c_resolver_ids;
+  if (ids->remaining <= 2768) {
+    ids->high ^= 32768;
+    ids->remaining = 32768;
+    memset(ids->slots, 0, sizeof ids->slots);
+  }
+  unsigned slot = arc4random_uniform(ids->remaining);
+  unsigned last = --ids->remaining;
+  unsigned value = ids->slots[slot] ? ids->slots[slot] - 1 : slot;
+  ids->slots[slot] = ids->slots[last] ? ids->slots[last] : last + 1;
+  return ids->high | value;
+}
+
+#define res_randomid __res_randomid
 
 static inline uint16_t _getshort(const unsigned char *p) {
   return ns_get16(p);

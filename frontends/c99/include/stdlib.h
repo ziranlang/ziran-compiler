@@ -308,6 +308,7 @@ static inline int system(const char *command) {
   return __zxv_c_system(command ? zxv_string(command) : zxv_null());
 }
 
+#include <__entropy.h>
 #include <__environment.h>
 
 #ifdef _GNU_SOURCE

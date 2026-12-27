@@ -7,20 +7,17 @@ static inline int __c_temp_digits(char *out, size_t n) {
   const char *alphabet =
       "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   while (n) {
-    char *hex = zxv_utf8(zxv_random_id());
-    if (!hex) {
-      return __c_path_error(ENOMEM);
+    unsigned char bytes[16];
+    if (__c_entropy(bytes, sizeof bytes)) {
+      return -1;
     }
-    for (int i = 0; i < 32 && n; i += 2) {
-      int a = hex[i], b = hex[i + 1];
-      int byte = (a <= '9' ? a - '0' : a - 'a' + 10) * 16 +
-                 (b <= '9' ? b - '0' : b - 'a' + 10);
+    for (unsigned i = 0; i < sizeof bytes && n; i++) {
+      unsigned byte = bytes[i];
       if (byte < 248) {
         *out++ = alphabet[byte % 62];
         --n;
       }
     }
-    free(hex);
   }
   return 0;
 }
