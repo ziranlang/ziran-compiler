@@ -19,7 +19,7 @@ void __zxv_c_longjmp(__zx_value *, int);
 static inline __zx_value *__c_save_mask(jmp_buf env, int save) {
   /* Bionic terminates at the save site if the flag is neither 0 nor 1. */
   if (save != 0 && save != 1) {
-    _Exit(127);
+    abort();
   }
   env->saved = save;
   if (save) {
