@@ -118,6 +118,7 @@ typedef struct {
   uint32_t regexp;
   uint16_t *regexp_strings, *regexp_slots;
   uint32_t text_method; /* toString. */
+  uint32_t c_static;    /* Lazy C static storage accessor. */
   /* Which strings name methods of plain values, and the methods that live code outside
    * the language's own modules has named. */
   unsigned char *method_strings, named[SOURCE_METHOD_COUNT];
@@ -1245,7 +1246,15 @@ static void order_target(const Link *link, ModuleOrder *order, uint32_t module) 
       const ZxInstruction *op = &fn->code[j];
       const uint32_t *function = zx_function_operand(op->op, op->args, op->count);
       if (function) {
-        order_target(link, order, p->functions[*function].module);
+        const ZxFunction *callee = &p->functions[*function];
+        /* __c_static initializes its owner on first access. Following that
+         * edge eagerly can run an application initializer before the value
+         * parents it uses, just because a parent method calls free() and
+         * the application owns the shared allocation table. */
+        if (link->modules[callee->module].c && callee->name == link->c_static) {
+          continue;
+        }
+        order_target(link, order, callee->module);
       } else if (op->op == ZX_OP_GLOBAL_GET) {
         order_target(link, order, op->args[1]);
       } else if (op->op == ZX_OP_GLOBAL_SET) {
@@ -1785,6 +1794,7 @@ void frontend_link(Frontend *f, int flags) {
     demand_named_methods(f);
   }
   uint32_t c_init = frontend_name(f, "__c_init");
+  link.c_static = frontend_name(f, "__c_static");
   link.services = source_alloc(&f->arena, p->string_count);
   for (uint32_t i = 0; i < p->module_count; i++) {
     Module *m = &link.modules[i];
