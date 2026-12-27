@@ -1,8 +1,10 @@
 /* Kotlin syntax is normalized in the compiler arena before binding. No host
  * Kotlin compiler, JVM or source text is required to execute the image. */
 #include "parser.h"
+#include "../../../platform/files.h"
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef const char *Text;
@@ -118,6 +120,8 @@ typedef struct {
 
   unsigned serial;
   Binding *private_names;
+  /* Generated identifiers and bundled files declared with zxImage. */
+  Binding *images;
   Text package_name;
   Binding *android_receivers, *android_services, *android_activities,
       *intent_data_classes;
@@ -1678,6 +1682,8 @@ static Text kotlin_error(Parser *p) {
 
 static Text member(Parser *, Text, Text, Numeric *);
 
+#include "images.h"
+
 static Text primary(Parser *p, Numeric *kind) {
   Text failure = kotlin_error(p);
   if (failure) {
@@ -2592,11 +2598,23 @@ static Text primary(Parser *p, Numeric *kind) {
             return built;
           }
         }
-      } else if (take(&q, "ui") && take(&q, ".") && take(&q, "text") && take(&q, ".") &&
-                 take(&q, "style") && take(&q, ".") &&
-                 (at(&q, "TextAlign") || at(&q, "TextOverflow"))) {
-        n = fmt(p, "androidx.compose.ui.text.style.%s", next(&q));
-        *p = q;
+      } else if (at(&q, "ui")) {
+        next(&q);
+        need(&q, ".");
+        if (take(&q, "res") && take(&q, ".") && take(&q, "painterResource") &&
+            at(&q, "(")) {
+          Text painter =
+              compose_builtin(&q, "androidx.compose.ui.res.painterResource", position);
+          *p = q;
+          return painter;
+        }
+        if (!(take(&q, "text") && take(&q, ".") && take(&q, "style") && take(&q, ".") &&
+              (at(&q, "TextAlign") || at(&q, "TextOverflow")))) {
+          q = *p;
+        } else {
+          n = fmt(p, "androidx.compose.ui.text.style.%s", next(&q));
+          *p = q;
+        }
       }
     }
   }
@@ -2825,6 +2843,17 @@ static Text primary(Parser *p, Numeric *kind) {
                                  fmt(p, "(($argb:number)=>$argb>>>0)(%s)", argb));
       }
     }
+  }
+  if (!binding && !strcmp(n, "zxImage") && at(p, "(") && !has(p->results, n)) {
+    need(p, "(");
+    Text path = next(p);
+    if (*path != '"') {
+      source_error(p->src, position, "zxImage requires a file path");
+    }
+    need(p, ")");
+    Text image = fmt(p, "$image%u_%zu", p->file_id, position);
+    associate(p, &p->images, image, declared_image(p, position, path));
+    return image;
   }
   if (!binding && (at(p, "(") || at(p, "{") || at(p, "<"))) {
     Text built = compose_builtin(p, n, position);
@@ -5970,6 +5999,10 @@ static Text kotlin_body(Parser *p) {
 
 static Node *kotlin_tree(Parser *p, Text body) {
   Source *source = p->src;
+  for (Binding *image = p->images; image; image = image->next) {
+    body = fmt(p, "import %s from \"%s\";\n%s", image->name,
+               relative_image(p, image->value), body);
+  }
   if (p->material_used) {
     body = fmt(p,
                "import {emitMaterial as $material,materialValue as "

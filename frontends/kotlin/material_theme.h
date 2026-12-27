@@ -166,6 +166,15 @@ static Text material_theme_value(Parser *p, Text n) {
     }
     source_error(p->src, p->start, "unknown FontWeight");
   }
+  if (at(p, ".") && has(p->locals, "$drawScope") && brush_symbol(p, n)) {
+    Parser look = *p;
+    next(&look);
+    if (take(&look, "radialGradient") && at(&look, "(")) {
+      *p = look;
+      const char *names[] = {"colors", "center", "radius"};
+      return fmt(p, "({$brush:'radial',%s})", slot_args(p, names, 3, 0, 0, 0, 1));
+    }
+  }
   if (!at(p, "(")) {
     return NULL;
   }

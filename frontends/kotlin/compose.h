@@ -262,10 +262,19 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
         "steps", "onValueChangeFinished"};
     const char *switches[] = {"checked", "onCheckedChange", "modifier", "", "enabled"};
     const char *boxes[] = {"checked", "onCheckedChange", "modifier", "enabled"};
-    Text args = slot_args(p, slider ? sliders : checkbox ? boxes : switches,
-                          slider ? 7 : checkbox ? 4 : 5, 0, 0, 0, 3);
+    Text args = slot_args(p,
+                          slider     ? sliders
+                          : checkbox ? boxes
+                                     : switches,
+                          slider     ? 7
+                          : checkbox ? 4
+                                     : 5,
+                          0, 0, 0, 3);
     return fmt(p, "$material($scope,'%u:%zu','%s',{%s})", p->file_id, site,
-               slider ? "slider" : checkbox ? "checkbox" : "switch", args);
+               slider     ? "slider"
+               : checkbox ? "checkbox"
+                          : "switch",
+               args);
   }
   int bar = material_symbol(p, n, "NavigationBar"),
       item = material_symbol(p, n, "NavigationBarItem");
@@ -393,6 +402,36 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     const char *names[] = {"imageVector", "contentDescription", "modifier", "tint"};
     Text args = slot_args(p, names, 4, 0, 0, 0, 3);
     return fmt(p, "$material($scope,'%u:%zu','icon',{%s})", p->file_id, site, args);
+  }
+  if (drawing_symbol(p, n, "androidx.compose.ui.res.", "painterResource") ||
+      !strcmp(n, "androidx.compose.ui.res.painterResource")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    need(p, "(");
+    Parser named = *p;
+    if (take(&named, "id") && take(&named, "=")) {
+      *p = named;
+    }
+    /* tools/android_resources.py declares one image per bundled drawable. */
+    if (!take(p, "R") || !take(p, ".") || !take(p, "drawable") || !take(p, ".")) {
+      source_error(p->src, p->start, "painterResource requires R.drawable");
+    }
+    Text image = fmt(p, "zxDrawable_%s", name(p));
+    bind_name(p, &p->references, image);
+    take(p, ",");
+    need(p, ")");
+    return image;
+  }
+  if (drawing_symbol(p, n, "androidx.compose.foundation.", "Image")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->material_used = 1;
+    const char *names[] = {"painter", "contentDescription", "modifier", "alignment",
+                           "contentScale"};
+    Text args = slot_args(p, names, 5, 0, 0, 0, 3);
+    return fmt(p, "$material($scope,'%u:%zu','image',{%s})", p->file_id, site, args);
   }
   if (material_symbol(p, n, "HorizontalDivider")) {
     if (!p->rendering && !p->collecting) {

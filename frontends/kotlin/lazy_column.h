@@ -29,6 +29,8 @@ enum { CANVAS_LAYOUT = -1, SPACER_LAYOUT = -2, LOCAL_MODIFIER = -3, LAZY_LAYOUT 
 
 static int drawing_symbol(Parser *, Text, Text, Text);
 
+#include "brushes.h"
+
 static int modifier_end(Parser *p, int layout) {
   if (layout == LOCAL_MODIFIER) {
     return p->newline || !*p->token || at(p, ";") || at(p, "}");
@@ -41,7 +43,8 @@ static Text modifier_chain(Parser *p, int layout) {
   unsigned detectors = 0;
   Text scroll = NULL, semantics = NULL, click = NULL, toggle = NULL;
   Parser q = *p;
-  Text style = NULL, scaffold_padding = NULL;
+  Text style = NULL, scaffold_padding = NULL, corner = NULL;
+  int padded = 0, sized = 0, border_box = 0, content_box = 0;
   while (take(&q, ".")) {
     Text member = next(&q);
     Text extension = lookup(q.type_imports, member);
@@ -231,7 +234,7 @@ static Text modifier_chain(Parser *p, int layout) {
       }
       need(&q, "}");
       if (!at(&q, ".")) {
-        if (!modifier_end(&q, layout)) {
+        if (corner || !modifier_end(&q, layout)) {
           return NULL;
         }
         *p = q;
@@ -255,6 +258,7 @@ static Text modifier_chain(Parser *p, int layout) {
       return NULL;
     }
     Text part = NULL;
+    int edges = 0;
     /* Scaffold edges can be live bar measurements. Keep them separate from
      * fixed CSS dimensions when this list also consumes the same insets. */
     if (layout == LAZY_LAYOUT && layout_symbol(&q, member, "padding") &&
@@ -337,38 +341,13 @@ static Text modifier_chain(Parser *p, int layout) {
       if (take(&arg, "color") && take(&arg, "=")) {
         q = arg;
       }
-      Text type = lookup(q.type_imports, q.token);
       Text paint;
-      if (type ? !strcmp(type, "androidx.compose.ui.graphics.Brush")
-               : at(&q, "Brush") && has(q.wildcards, "androidx.compose.ui.graphics.")) {
+      if (brush_symbol(&q, q.token)) {
         next(&q);
-        if (!take(&q, ".") || !take(&q, "verticalGradient") || !take(&q, "(")) {
+        paint = background_brush(&q, &corner);
+        if (!paint) {
           return NULL;
         }
-        Parser named = q;
-        if (take(&named, "colors") && take(&named, "=")) {
-          q = named;
-        }
-        Text first = expr(&q, 0);
-        int stops = take(&q, ",") && !at(&q, ")");
-        if (stops) {
-          Text entries = first;
-          do {
-            entries = fmt(&q, "%s,%s", entries, expr(&q, 0));
-          } while (take(&q, ",") && !at(&q, ")"));
-          first = fmt(&q, "[%s]", entries);
-        }
-        if (!take(&q, ")")) {
-          return NULL;
-        }
-        paint = fmt(&q,
-                    "(($colors:any)=>{if($colors.length<2)throw "
-                    "{$exception:'IllegalArgumentException',message:'A gradient "
-                    "requires at least two colors'};return 'linear-gradient(to "
-                    "bottom,'+$colors.map(($v:any)=>%s).join(',')+')';})(%s)",
-                    stops ? "$materialColor($v.second)+' '+($v.first*100)+'%'"
-                          : "$materialColor($v)",
-                    first);
       } else {
         Name *saved = q.locals;
         bind_name(&q, &q.locals, "$colorArgument");
@@ -390,8 +369,20 @@ static Text modifier_chain(Parser *p, int layout) {
         round = 1;
       }
       q.material_used = 1;
-      part = fmt(&q, "('background:'+%s%s)", paint,
-                 round ? "+';border-radius:9999px'" : "");
+      part = *paint  ? fmt(&q, "('background:'+%s%s)", paint,
+                          round ? "+';border-radius:9999px'" : "")
+             : round ? "'border-radius:9999px'"
+                     : "''";
+    } else if (foundation_member(&q, member, "border")) {
+      if (padded) {
+        return NULL;
+      }
+      part = border_style(&q);
+      if (!part) {
+        return NULL;
+      }
+      style = style ? fmt(&q, "%s+';'+%s", style, part) : part;
+      continue;
     } else if (layout_symbol(&q, member, "aspectRatio")) {
       Parser arg = q;
       if (take(&arg, "ratio") && take(&arg, "=")) {
@@ -498,6 +489,9 @@ static Text modifier_chain(Parser *p, int layout) {
           break;
         }
       }
+      if (padding) {
+        edges = (used & 12 ? 1 : 0) | (used & 3 ? 2 : 0);
+      }
     }
     if (!part) {
       return NULL;
@@ -506,13 +500,46 @@ static Text modifier_chain(Parser *p, int layout) {
     if (!take(&q, ")")) {
       return NULL;
     }
+
+    /* A Compose size covers the padding that follows it. A fixed size after
+     * padding measures the content instead. Filled and weighted boxes share
+     * the parent's space in either order. Compare each axis on its own, then
+     * require one CSS box model for the element. */
+    enum { WIDE = 1, TALL = 2 };
+
+    int axes = strstr(member, "idth") ? WIDE : strstr(member, "eight") ? TALL : 0;
+    int filled = 0, fixed = 0;
+    if (!strcmp(member, "weight")) {
+      filled = q.layout_receiver == 2 ? TALL : WIDE;
+    } else if (!strncmp(member, "fillMax", 7) || !strcmp(member, "matchParentSize")) {
+      filled = axes ? axes : WIDE | TALL;
+    } else if (!strcmp(member, "size") || !strcmp(member, "aspectRatio")) {
+      fixed = WIDE | TALL;
+    } else {
+      fixed = axes;
+    }
+    content_box |= padded & fixed;
+    if (!border_box && ((edges & (sized | filled)) || (padded & filled))) {
+      border_box = 1;
+      part = fmt(&q, "%s+';box-sizing:border-box'", part);
+    }
+    sized |= filled | fixed;
+    padded |= edges;
+    if (border_box && content_box) {
+      return NULL;
+    }
     style = style ? fmt(&q, "%s+';'+%s", style, part) : part;
   }
-  if (!modifier_end(&q, layout)) {
+  /* Only containers that report their measured box can place this gradient. */
+  if (!modifier_end(&q, layout) ||
+      (corner && (scroll || (layout != 2 && layout != 3 && layout != 4)))) {
     return NULL;
   }
   *p = q;
   Text result = style ? fmt(p, "(%s)", style) : "''";
+  if (corner) {
+    result = fmt(p, "%s,cornerGradient:%s", result, corner);
+  }
   if (scaffold_padding) {
     result = fmt(p, "%s,scaffoldPadding:%s", result, scaffold_padding);
   }
@@ -543,11 +570,22 @@ static Text layout_option(Parser *p, Text slot, int layout) {
     return NULL;
   }
   Text owner = next(&q), path = lookup(q.type_imports, owner);
+  if (!path && !strcmp(owner, "androidx")) {
+    path = owner;
+    while (!isupper((unsigned char)*owner) && take(&q, ".") && letter(*q.token)) {
+      owner = next(&q);
+      path = fmt(&q, "%s.%s", path, owner);
+    }
+  }
   if (!path && !lookup(q.source_types, owner) && !has(q.results, owner) &&
       !has(q.fields, owner)) {
     if (has(q.wildcards, "androidx.compose.ui.") &&
         (!strcmp(owner, "Modifier") || !strcmp(owner, "Alignment"))) {
       path = fmt(&q, "androidx.compose.ui.%s", owner);
+    }
+    if (has(q.wildcards, "androidx.compose.ui.layout.") &&
+        !strcmp(owner, "ContentScale")) {
+      path = "androidx.compose.ui.layout.ContentScale";
     }
     if (has(q.wildcards, "androidx.compose.foundation.shape.") &&
         !strcmp(owner, "RoundedCornerShape")) {
@@ -567,7 +605,9 @@ static Text layout_option(Parser *p, Text slot, int layout) {
     /* A single positional value covers all four edges. With two values
      * Kotlin selects the horizontal/vertical overload. Evaluate in order. */
     Text fields = "";
+
     enum { HORIZONTAL = 1, VERTICAL = 2, ALL = 3 };
+
     unsigned used = 0;
     while (!take(&q, ")")) {
       Parser arg = q;
@@ -596,7 +636,10 @@ static Text layout_option(Parser *p, Text slot, int layout) {
       }
       used |= axis;
       fields = fmt(&q, "%s%s:%s,", fields,
-                   axis == ALL ? "all" : axis == VERTICAL ? "y" : "x", amount);
+                   axis == ALL        ? "all"
+                   : axis == VERTICAL ? "y"
+                                      : "x",
+                   amount);
       if (!more) {
         need(&q, ")");
         break;
@@ -605,7 +648,8 @@ static Text layout_option(Parser *p, Text slot, int layout) {
     *p = q;
     return fmt(p,
                "(($d:any)=>{const x=$d.x??$d.all??0,y=$d.y??$d.all??0;"
-               "return {left:x,right:x,top:y,bottom:y};})({%s})", fields);
+               "return {left:x,right:x,top:y,bottom:y};})({%s})",
+               fields);
   }
   if (((!strcmp(slot, "contentPadding") && layout_symbol(&q, owner, "PaddingValues")) ||
        (!strcmp(slot, "shape") && path &&
@@ -700,9 +744,15 @@ static Text layout_option(Parser *p, Text slot, int layout) {
         value = "'space-evenly'";
       }
     }
-  } else if (strstr(slot, "Alignment") && path &&
+  } else if (!strcmp(slot, "contentScale") && path &&
+             !strcmp(path, "androidx.compose.ui.layout.ContentScale")) {
+    value = !strcmp(member, "Crop")         ? "'crop'"
+            : !strcmp(member, "Fit")        ? "'fit'"
+            : !strcmp(member, "FillBounds") ? "'fill-bounds'"
+                                            : NULL;
+  } else if ((strstr(slot, "Alignment") || !strcmp(slot, "alignment")) && path &&
              !strcmp(path, "androidx.compose.ui.Alignment")) {
-    if (!strcmp(slot, "contentAlignment")) {
+    if (!strcmp(slot, "contentAlignment") || !strcmp(slot, "alignment")) {
       const char *names[] = {"TopStart",    "TopCenter",    "TopEnd",
                              "CenterStart", "Center",       "CenterEnd",
                              "BottomStart", "BottomCenter", "BottomEnd"};
@@ -769,7 +819,8 @@ static Text slot_args(Parser *p, const char *const *names, unsigned count, int s
   const char *missing =
       !strcmp(names[0], "imageVector")
           ? "Icon requires imageVector and contentDescription"
-      : !strcmp(names[0], "color") ? "missing required drawing argument"
+      : !strcmp(names[0], "painter") ? "Image requires painter and contentDescription"
+      : !strcmp(names[0], "color")   ? "missing required drawing argument"
       : !strcmp(names[0], "x") || !strcmp(names[0], "width") ? "missing coordinate"
       : !strcmp(names[0], "progress") ? "LinearProgressIndicator requires progress"
       : !strcmp(names[0], "checked") && count == 4
@@ -838,10 +889,10 @@ static Text slot_args(Parser *p, const char *const *names, unsigned count, int s
         }
       }
     }
-    Text value =
-        (layout || !strcmp(names[slot], "modifier") || !strcmp(names[slot], "colors"))
-            ? layout_option(p, names[slot], layout)
-            : NULL;
+    Text value = (layout || !strcmp(names[slot], "modifier") ||
+                  !strcmp(names[slot], "colors") || !strcmp(names[0], "painter"))
+                     ? layout_option(p, names[slot], layout)
+                     : NULL;
     if (!strcmp(names[slot], "valueRange")) {
       Text low = expr(p, 10);
       need(p, "..");

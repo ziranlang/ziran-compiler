@@ -1,7 +1,5 @@
 /* Package declarations share a binder scope. Each source keeps its own lexer,
  * imports, private names and normalized syntax tree. */
-#include "../../../platform/files.h"
-#include <stdlib.h>
 
 static Text kotlin_body(Parser *);
 static Node *kotlin_tree(Parser *, Text);
@@ -166,6 +164,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     *unit = (Source){p.src->path, body, strlen(body), entry->arena};
     file->tree = source_parse_unit(unit, 0, p.file_id);
     shared.literals = p.literals;
+    shared.images = p.images;
     shared.source_types = p.source_types;
     shared.serial = p.serial;
     shared.room_open |= p.room_open;
