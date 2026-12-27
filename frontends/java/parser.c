@@ -468,9 +468,11 @@ static void android_listener(Java *j, size_t i, const char *simple) {
       return;
     }
     declare(j, &j->android_emitted, symbol, NULL, 0);
-    for (unsigned n = android_callbacks[i].begin; n < android_callbacks[i].end; ++n) {
-      android_listener(j, android_callback_edges[n], NULL);
-    }
+  }
+  /* An imported interface may reference other listeners even if no
+   * callback refers back to it. Emit its dependencies in either case. */
+  for (unsigned n = android_callbacks[i].begin; n < android_callbacks[i].end; ++n) {
+    android_listener(j, android_callback_edges[n], NULL);
   }
   if (strstr(android_callbacks[i].members, "$JavaCharSequence")) {
     j->char_sequences = 1;
