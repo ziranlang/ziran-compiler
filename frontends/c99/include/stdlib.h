@@ -264,4 +264,40 @@ static inline char *getenv(const char *name) {
   buffer[n] = 0;
   return buffer;
 }
+
+#ifdef _GNU_SOURCE
+static inline int getsubopt(char **options, char *const *tokens, char **value) {
+  char *p = *options;
+  *value = NULL;
+  while (*p == ',' || *p == ' ' || *p == '\t') {
+    p++;
+  }
+  char *name = p;
+  while (*p && *p != ',' && *p != ' ' && *p != '\t') {
+    if (*p == '=' && !*value) {
+      *p = 0;
+      *value = p + 1;
+    }
+    p++;
+  }
+  if (*p) {
+    *p++ = 0;
+  }
+  while (*p == ',' || *p == ' ' || *p == '\t') {
+    p++;
+  }
+  *options = p;
+  for (int i = 0; tokens[i]; i++) {
+    const char *a = name, *b = tokens[i];
+    while (*a && *a == *b) {
+      a++;
+      b++;
+    }
+    if (*a == *b) {
+      return i;
+    }
+  }
+  return -1;
+}
+#endif
 #endif

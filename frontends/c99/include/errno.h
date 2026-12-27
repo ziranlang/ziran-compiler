@@ -13,6 +13,7 @@ static inline int *__errno(void) {
 }
 #endif
 
+#define EBADF 9
 #define ENOMEM 12
 #define EINVAL 22
 #define EOVERFLOW 75

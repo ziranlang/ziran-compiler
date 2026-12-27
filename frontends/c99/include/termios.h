@@ -1,0 +1,112 @@
+#ifndef ZIRAN_TERMIOS_H
+#define ZIRAN_TERMIOS_H
+#include <errno.h>
+
+/* Local Linux terminal settings. Changing a real terminal requires host I/O. */
+typedef unsigned int tcflag_t;
+typedef unsigned int speed_t;
+typedef unsigned char cc_t;
+#define NCCS 19
+
+struct termios {
+  tcflag_t c_iflag, c_oflag, c_cflag, c_lflag;
+  cc_t c_line, c_cc[NCCS];
+};
+
+#define VTIME 5
+#define VMIN 6
+#define IGNBRK 1
+#define BRKINT 2
+#define IGNPAR 4
+#define PARMRK 8
+#define INPCK 16
+#define ISTRIP 32
+#define INLCR 64
+#define IGNCR 128
+#define ICRNL 256
+#define IXON 1024
+#define IXOFF 4096
+#define OPOST 1
+#define ONLCR 4
+#define ISIG 1
+#define ICANON 2
+#define ECHO 8
+#define ECHONL 64
+#define IEXTEN 0x8000
+#define CSIZE 48
+#define CS5 0
+#define CS6 16
+#define CS7 32
+#define CS8 48
+#define CSTOPB 64
+#define CREAD 128
+#define PARENB 256
+#define PARODD 512
+#define CLOCAL 2048
+#define CBAUD 0x100fU
+#define B0 0
+#define B50 1
+#define B75 2
+#define B110 3
+#define B134 4
+#define B150 5
+#define B200 6
+#define B300 7
+#define B600 8
+#define B1200 9
+#define B1800 10
+#define B2400 11
+#define B4800 12
+#define B9600 13
+#define B19200 14
+#define B38400 15
+#define B57600 4097
+#define B115200 4098
+#define B230400 4099
+#define B460800 4100
+#define B500000 4101
+#define B576000 4102
+#define B921600 4103
+#define B1000000 4104
+#define B1152000 4105
+#define B1500000 4106
+#define B2000000 4107
+#define B2500000 4108
+#define B3000000 4109
+#define B3500000 4110
+#define B4000000 4111
+
+static inline speed_t cfgetospeed(const struct termios *t) {
+  return t->c_cflag & CBAUD;
+}
+
+static inline speed_t cfgetispeed(const struct termios *t) {
+  return cfgetospeed(t);
+}
+
+static inline int cfsetspeed(struct termios *t, speed_t speed) {
+  if (speed & ~CBAUD) {
+    errno = EINVAL;
+    return -1;
+  }
+  t->c_cflag = (t->c_cflag & ~CBAUD) | speed;
+  return 0;
+}
+
+static inline int cfsetispeed(struct termios *t, speed_t speed) {
+  return cfsetspeed(t, speed);
+}
+
+static inline int cfsetospeed(struct termios *t, speed_t speed) {
+  return cfsetspeed(t, speed);
+}
+
+static inline void cfmakeraw(struct termios *t) {
+  t->c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+  t->c_oflag &= ~OPOST;
+  t->c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+  t->c_cflag = (t->c_cflag & ~(CSIZE | PARENB)) | CS8;
+  t->c_cc[VMIN] = 1;
+  t->c_cc[VTIME] = 0;
+}
+#endif

@@ -210,3 +210,48 @@ static inline int __snprintf_chk(char *dst, size_t n, int flags, size_t availabl
   va_end(args);
   return result;
 }
+
+static inline int vasprintf(char **result, const char *format, va_list args) {
+  va_list measure;
+  va_copy(measure, args);
+  int length = vsnprintf(NULL, 0, format, measure);
+  va_end(measure);
+  *result = NULL;
+  if (length < 0) {
+    return -1;
+  }
+  size_t size = (size_t)length + 1;
+  char *text = malloc(size);
+  if (!text) {
+    errno = ENOMEM;
+    return -1;
+  }
+  if (vsnprintf(text, size, format, args) != length) {
+    free(text);
+    return -1;
+  }
+  *result = text;
+  return length;
+}
+
+static inline int asprintf(char **result, const char *format, ...) {
+  va_list args;
+  va_start(args, format);
+  int length = vasprintf(result, format, args);
+  va_end(args);
+  return length;
+}
+
+static inline void setbuffer(FILE *f, char *buffer, int size) {
+  setvbuf(f, buffer, buffer ? _IOFBF : _IONBF, size);
+}
+
+static inline int setlinebuf(FILE *f) {
+  return setvbuf(f, NULL, _IOLBF, BUFSIZ);
+}
+
+static inline char *fgetln(FILE *f, size_t *length) {
+  ssize_t n = getline(&f->line, &f->line_capacity, f);
+  *length = n < 0 ? 0 : (size_t)n;
+  return n < 0 ? NULL : f->line;
+}

@@ -33,7 +33,9 @@ typedef struct __c_stream_state {
   struct __c_stream_state *next_buffered;
   unsigned char *buffer;
   size_t buffered, capacity;
-  int owns_buffer, line_buffered;
+  int owns_buffer, line_buffered, direction, caller_locking;
+  size_t read_index, read_count, line_capacity;
+  char *line;
 } FILE;
 
 static FILE *__c_buffered_streams;
@@ -190,6 +192,7 @@ static inline int fflush(FILE *f) {
     }
     return failed ? EOF : 0;
   }
+  f->read_index = f->read_count = 0;
   size_t pending = f->buffered;
   f->buffered = 0;
   for (size_t i = 0; i < pending; i++) {
@@ -223,6 +226,8 @@ static inline void __c_release_buffer(FILE *f) {
     free(f->buffer);
   }
   f->buffer = NULL;
+  f->capacity = f->line_buffered = 0;
+  f->read_index = f->read_count = 0;
   f->owns_buffer = 0;
 }
 
@@ -232,6 +237,7 @@ static inline void __c_flush_at_exit(void) {
 
 static inline int __c_detach(FILE *f) {
   int status = fflush(f);
+  free(f->line);
   __c_release_buffer(f);
   if (f->file) {
     f->file->handles--;
@@ -274,6 +280,7 @@ static inline int setvbuf(FILE *f, char *buffer, int mode, size_t size) {
   }
   if (mode == _IONBF) {
     __c_release_buffer(f);
+    f->capacity = 1;
     return 0;
   }
   if (!size) {
@@ -327,6 +334,7 @@ static inline int __c_orient(FILE *f, int mode) {
 }
 
 static inline int __c_write_byte(FILE *f, unsigned char c) {
+  f->direction = 1;
   if (!f->buffer) {
     return __c_send_byte(f, c);
   }
@@ -344,6 +352,7 @@ static inline int __c_write_byte(FILE *f, unsigned char c) {
 }
 
 static inline int __c_read_byte(FILE *f) {
+  f->direction = -1;
   if (f->eof) {
     return EOF;
   }
@@ -360,7 +369,17 @@ static inline int __c_read_byte(FILE *f) {
     f->eof = 1;
     return EOF;
   }
-  return f->file->data[f->position++];
+  if (!f->buffer) {
+    return f->file->data[f->position++];
+  }
+  if (f->read_index == f->read_count) {
+    size_t left = f->file->length - f->position;
+    f->read_count = left < f->capacity ? left : f->capacity;
+    f->read_index = 0;
+    memcpy(f->buffer, f->file->data + f->position, f->read_count);
+  }
+  f->position++;
+  return f->buffer[f->read_index++];
 }
 
 static inline int __c_pushback(int c, FILE *f) {
@@ -510,6 +529,7 @@ static inline int fseek(FILE *f, long offset, int origin) {
   if (offset < -base || offset > (long)((size_t)-1) - base) {
     return -1;
   }
+  f->read_index = f->read_count = 0;
   f->position = base + offset;
   f->has_pushback = 0;
   f->eof = 0;
@@ -781,6 +801,17 @@ static inline int sscanf(const char *buffer, const char *fmt, ...) {
   int result = vsscanf(buffer, fmt, ap);
   va_end(ap);
   return result;
+}
+
+static inline int fpurge(FILE *f) {
+  if (f->channel < 0) {
+    errno = EBADF;
+    return -1;
+  }
+  f->position += f->read_count - f->read_index;
+  f->read_index = f->read_count = f->buffered = 0;
+  f->has_pushback = 0;
+  return 0;
 }
 
 #ifdef _GNU_SOURCE

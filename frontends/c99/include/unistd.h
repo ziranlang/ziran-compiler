@@ -1,6 +1,9 @@
 #ifndef ZIRAN_UNISTD_H
 #define ZIRAN_UNISTD_H
 #include <__ssize.h>
+#ifdef _GNU_SOURCE
+#include <getopt.h>
+#endif
 
 static inline void swab(const void *src, void *dst, ssize_t n) {
   const unsigned char *s = src;
