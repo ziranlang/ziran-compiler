@@ -9,6 +9,10 @@
 #include <getopt.h>
 #endif
 
+static inline void _exit(int status) {
+  _Exit(status);
+}
+
 static inline void swab(const void *src, void *dst, ssize_t n) {
   const unsigned char *s = src;
   unsigned char *d = dst;

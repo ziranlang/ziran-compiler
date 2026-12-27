@@ -37,19 +37,7 @@ static inline mode_t __umask_chk(mode_t mask) {
 }
 
 static inline int mkdir(const char *path, mode_t mode) {
-  char name[FILENAME_MAX];
-  if (__c_path_name(path, name, 0)) {
-    return -1;
-  }
-  if (__c_at(name)) {
-    return __c_path_error(EEXIST);
-  }
-  __c_file *dir = __c_create(name, 1);
-  if (!dir) {
-    return __c_path_error(ENOMEM);
-  }
-  dir->mode = S_IFDIR | (mode & 01777 & ~__c_creation_mask);
-  return 0;
+  return __c_mkdir_mode(path, mode);
 }
 
 static inline int __c_chmod_file(__c_file *file, mode_t mode) {

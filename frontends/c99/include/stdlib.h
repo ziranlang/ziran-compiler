@@ -221,6 +221,39 @@ static inline void _Exit(int status) {
   __zxv_c_terminate(status, 1);
 }
 
+/* quick_exit runs its own stack, without normal exit handlers or automatic
+ * stream flushing. Remove each node before invoking the callback. */
+struct __c_quick_handler {
+  __c_exit_callback call;
+  struct __c_quick_handler *next;
+};
+struct __c_quick_handler *__c_quick_handlers;
+
+static inline int at_quick_exit(__c_exit_callback call) {
+  if (!call) {
+    return -1;
+  }
+  struct __c_quick_handler *entry = malloc(sizeof *entry);
+  if (!entry) {
+    return -1;
+  }
+  entry->call = call;
+  entry->next = __c_quick_handlers;
+  __c_quick_handlers = entry;
+  return 0;
+}
+
+static inline void quick_exit(int status) {
+  while (__c_quick_handlers) {
+    struct __c_quick_handler *entry = __c_quick_handlers;
+    __c_exit_callback call = entry->call;
+    __c_quick_handlers = entry->next;
+    free(entry);
+    call();
+  }
+  _Exit(status);
+}
+
 static inline void abort(void) {
   __zxv_c_terminate(EXIT_FAILURE, 2);
 }
@@ -297,5 +330,9 @@ static inline int getsubopt(char **options, char *const *tokens, char **value) {
   }
   return -1;
 }
+#endif
+
+#if defined(_GNU_SOURCE) && !defined(ZIRAN_STDIO_H)
+#include <fcntl.h>
 #endif
 #endif

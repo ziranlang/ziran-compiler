@@ -87,7 +87,7 @@ static inline ssize_t __c_fd_write(int fd, const void *buffer, size_t size,
   if (end > d->file->length && __c_resize_file(d->file, end)) {
     return -1;
   }
-  memcpy(d->file->data + (size_t)offset, buffer, size);
+  memmove(d->file->data + (size_t)offset, buffer, size);
   if (!positioned) {
     d->offset = end;
   }

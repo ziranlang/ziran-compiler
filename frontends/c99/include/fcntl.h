@@ -13,6 +13,8 @@
 #define O_APPEND 1024
 #define O_NONBLOCK 2048
 #define O_CLOEXEC 524288
+#define O_DSYNC 4096
+#define O_SYNC 1052672
 #define O_DIRECTORY 00200000
 #define O_NOFOLLOW 00400000
 #define AT_FDCWD (-100)
@@ -32,4 +34,9 @@
 #define AT_EMPTY_PATH 0x1000
 #include <__descriptors.h>
 #include <__at_ops.h>
+#include <__fd_space.h>
+#include <__fd_transfer.h>
+#ifdef _GNU_SOURCE
+#include <__temp.h>
+#endif
 #endif

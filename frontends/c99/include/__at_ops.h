@@ -69,8 +69,20 @@ static inline int faccessat(int fd, const char *path, int mode, int flags) {
   return file ? __c_access_file(file, mode) : -1;
 }
 
-static inline int renameat(int from, const char *source, int to,
-                           const char *destination) {
+#define RENAME_NOREPLACE 1U
+#define RENAME_EXCHANGE 2U
+#define RENAME_WHITEOUT 4U
+
+static inline int renameat2(int from, const char *source, int to,
+                            const char *destination, unsigned flags) {
+  if ((flags & ~(RENAME_NOREPLACE | RENAME_EXCHANGE | RENAME_WHITEOUT)) ||
+      ((flags & RENAME_EXCHANGE) && flags != RENAME_EXCHANGE)) {
+    return __c_path_error(EINVAL);
+  }
+  if (flags & RENAME_WHITEOUT) {
+    /* The image namespace has no overlay filesystem or whiteout nodes. */
+    return __c_path_error(EOPNOTSUPP);
+  }
   char a[FILENAME_MAX], b[FILENAME_MAX], src[FILENAME_MAX], dst[FILENAME_MAX];
   source = __c_at_path(from, source, a);
   if (!source || __c_path_name(source, src, 0)) {
@@ -91,6 +103,18 @@ static inline int renameat(int from, const char *source, int to,
     return __c_path_error(EINVAL);
   }
   __c_file *existing = __c_at(dst);
+  if (flags & RENAME_EXCHANGE) {
+    if (!existing) {
+      return __c_path_error(ENOENT);
+    }
+    if (__c_below(src, dst)) {
+      return __c_path_error(EINVAL);
+    }
+    return __c_move_names(src, dst, 1) ? __c_path_error(ENOMEM) : 0;
+  }
+  if (existing && (flags & RENAME_NOREPLACE)) {
+    return __c_path_error(EEXIST);
+  }
   if (existing && existing->directory != file->directory) {
     return __c_path_error(existing->directory ? EISDIR : ENOTDIR);
   }
@@ -101,6 +125,11 @@ static inline int renameat(int from, const char *source, int to,
       }
     }
   }
-  return rename(src, dst) ? __c_path_error(ENOMEM) : 0;
+  return __c_move_names(src, dst, 0) ? __c_path_error(ENOMEM) : 0;
+}
+
+static inline int renameat(int from, const char *source, int to,
+                           const char *destination) {
+  return renameat2(from, source, to, destination, 0);
 }
 #endif

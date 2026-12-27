@@ -42,6 +42,26 @@ static inline __c_file *__c_find_path(const char *path, int follow) {
   return file;
 }
 
+static inline char *realpath(const char *path, char *resolved) {
+  char name[FILENAME_MAX];
+  if (__c_path_name(path, name, 1)) {
+    return NULL;
+  }
+  /* Creation also uses the resolver, which allows a missing leaf. */
+  if (!__c_at(name)) {
+    errno = ENOENT;
+    return NULL;
+  }
+  if (!resolved) {
+    resolved = malloc(strlen(name) + 1);
+    if (!resolved) {
+      errno = ENOMEM;
+      return NULL;
+    }
+  }
+  return strcpy(resolved, name);
+}
+
 static inline char *getcwd(char *buffer, size_t size) {
   size_t needed = strlen(__c_cwd) + 1;
   if (buffer && !size) {
@@ -188,7 +208,23 @@ static inline int rmdir(const char *path) {
   return remove(path) ? __c_path_error(ENOTEMPTY) : 0;
 }
 
-static inline int __c_resize_file(__c_file *file, off64_t length) {
+static inline int __c_mkdir_mode(const char *path, mode_t mode) {
+  char name[FILENAME_MAX];
+  if (__c_path_name(path, name, 0)) {
+    return -1;
+  }
+  if (__c_at(name)) {
+    return __c_path_error(EEXIST);
+  }
+  __c_file *dir = __c_create(name, 1);
+  if (!dir) {
+    return __c_path_error(ENOMEM);
+  }
+  dir->mode = 0040000 | (mode & 01777 & ~__c_creation_mask);
+  return 0;
+}
+
+static inline int __c_reserve_file(__c_file *file, off64_t length) {
   if (length < 0) {
     return __c_path_error(EINVAL);
   }
@@ -214,6 +250,14 @@ static inline int __c_resize_file(__c_file *file, off64_t length) {
     file->data = bytes;
     file->capacity = capacity;
   }
+  return 0;
+}
+
+static inline int __c_resize_file(__c_file *file, off64_t length) {
+  if (__c_reserve_file(file, length)) {
+    return -1;
+  }
+  size_t n = (size_t)length;
   if (n > file->length) {
     memset(file->data + file->length, 0, n - file->length);
   }

@@ -1,8 +1,9 @@
 #ifndef ZIRAN_ANDROID_FDSAN_H
 #define ZIRAN_ANDROID_FDSAN_H
 #include <stdint.h>
+#include <fcntl.h>
 
-/* Android descriptor-owner tags are local values. No descriptor is adopted. */
+/* Tags apply only to descriptors in this image. */
 enum android_fdsan_owner_type {
   ANDROID_FDSAN_OWNER_TYPE_GENERIC_00 = 0,
   ANDROID_FDSAN_OWNER_TYPE_FILE,

@@ -14,6 +14,8 @@ static inline int *__errno(void) {
 #endif
 
 #define EIO 5
+#define ENODATA 61
+#define EFAULT 14
 #define EMFILE 24
 #define ESPIPE 29
 #define EPERM 1
@@ -37,6 +39,8 @@ static inline int *__errno(void) {
 #define ENOENT 2
 #define ESRCH 3
 #define ENOSPC 28
+#define ENOTTY 25
 #define ENOTSUP 95
+#define EOPNOTSUPP ENOTSUP
 #define EAFNOSUPPORT 97
 #endif

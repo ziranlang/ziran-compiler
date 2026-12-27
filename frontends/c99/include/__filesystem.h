@@ -1,6 +1,13 @@
 #ifndef ZIRAN_FILESYSTEM_H
 #define ZIRAN_FILESYSTEM_H
 
+struct __c_xattr {
+  char *name;
+  unsigned char *value;
+  size_t size;
+  struct __c_xattr *next;
+};
+
 /* The portable C file namespace lives in the ZX image. Open streams retain
  * the file independently of its name, so rename and unlink preserve handles.
  * Files in the embedding system require the explicit files service. */
@@ -15,6 +22,7 @@ typedef struct __c_file {
   unsigned mode;
   size_t aliases;
   char *symlink;
+  struct __c_xattr *attributes;
   struct __c_file *inode;
   struct __c_file *next;
 } __c_file;
@@ -257,6 +265,13 @@ static inline const char *__c_child(const char *name, const char *parent) {
 
 static inline void __c_dispose(__c_file *file) {
   if (!file->name && !file->handles && !file->aliases) {
+    while (file->attributes) {
+      struct __c_xattr *item = file->attributes;
+      file->attributes = item->next;
+      free(item->value);
+      free(item->name);
+      free(item);
+    }
     free(file->symlink);
     free(file->data);
     free(file);
@@ -295,34 +310,46 @@ static inline int remove(const char *path) {
   return 0;
 }
 
-/* Prepare all replacement names first. A failed allocation must leave the
- * original tree, current directory and any destination untouched. */
-static inline int rename(const char *from, const char *to) {
-  char src[FILENAME_MAX], dst[FILENAME_MAX], cwd[FILENAME_MAX];
-  if (__c_entry_name(from, src) || __c_entry_name(to, dst)) {
+/* Return the direction of a name change in a move or two-way exchange. */
+static inline int __c_move_side(const char *name, const char *src, const char *dst,
+                                int exchange) {
+  if (!strcmp(name, src) || __c_below(name, src)) {
+    return 1;
+  }
+  if (exchange && (!strcmp(name, dst) || __c_below(name, dst))) {
     return -1;
   }
+  return 0;
+}
+
+/* Prepare all replacement names first. A failed allocation must leave the
+ * original tree, current directory and any destination untouched. */
+static inline int __c_move_names(const char *src, const char *dst, int exchange) {
   __c_file *file = *__c_lookup(src), *existing = __c_at(dst);
-  if (!file || (existing && existing->directory != file->directory)) {
+  if (!file || (exchange && !existing) ||
+      (!exchange && existing && existing->directory != file->directory)) {
     return -1;
   }
   if (__c_inode(file) == __c_inode(existing)) {
     return 0;
   }
-  if (__c_below(dst, src) || existing == &__c_root) {
+  if (__c_below(dst, src) || (exchange && __c_below(src, dst)) ||
+      existing == &__c_root) {
     return -1;
   }
   size_t a = strlen(src), b = strlen(dst), count = 0;
-  strcpy(cwd, __c_cwd);
-  if (!strcmp(src, cwd) || __c_below(cwd, src)) {
-    if (b + strlen(cwd + a) >= FILENAME_MAX) {
+  char cwd[FILENAME_MAX];
+  int side = __c_move_side(__c_cwd, src, dst, exchange);
+  if (side) {
+    const char *suffix = __c_cwd + (side > 0 ? a : b);
+    if ((side > 0 ? b : a) + strlen(suffix) >= FILENAME_MAX) {
       return -1;
     }
-    strcpy(cwd, dst);
-    strcat(cwd, __c_cwd + a);
+    strcpy(cwd, side > 0 ? dst : src);
+    strcat(cwd, suffix);
   }
   for (__c_file *p = __c_files; p; p = p->next) {
-    if (p == file || __c_below(p->name, src)) {
+    if (__c_move_side(p->name, src, dst, exchange)) {
       count++;
     }
   }
@@ -332,18 +359,20 @@ static inline int rename(const char *from, const char *to) {
   }
   size_t i = 0;
   for (__c_file *p = __c_files; p; p = p->next) {
-    if (p != file && !__c_below(p->name, src)) {
+    int direction = __c_move_side(p->name, src, dst, exchange);
+    if (!direction) {
       continue;
     }
-    size_t n = b + strlen(p->name + a);
+    const char *suffix = p->name + (direction > 0 ? a : b);
+    size_t n = (direction > 0 ? b : a) + strlen(suffix);
     if (n >= FILENAME_MAX || !(names[i] = malloc(n + 1))) {
       break;
     }
-    strcpy(names[i], dst);
-    strcat(names[i], p->name + a);
+    strcpy(names[i], direction > 0 ? dst : src);
+    strcat(names[i], suffix);
     i++;
   }
-  if (i < count || (existing && remove(dst))) {
+  if (i < count || (!exchange && existing && remove(dst))) {
     while (i) {
       free(names[--i]);
     }
@@ -352,13 +381,23 @@ static inline int rename(const char *from, const char *to) {
   }
   i = 0;
   for (__c_file *p = __c_files; p; p = p->next) {
-    if (p == file || __c_below(p->name, src)) {
+    if (__c_move_side(p->name, src, dst, exchange)) {
       free(p->name);
       p->name = names[i++];
     }
   }
-  strcpy(__c_cwd, cwd);
+  if (side) {
+    strcpy(__c_cwd, cwd);
+  }
   free(names);
   return 0;
+}
+
+static inline int rename(const char *from, const char *to) {
+  char src[FILENAME_MAX], dst[FILENAME_MAX];
+  if (__c_entry_name(from, src) || __c_entry_name(to, dst)) {
+    return -1;
+  }
+  return __c_move_names(src, dst, 0);
 }
 #endif

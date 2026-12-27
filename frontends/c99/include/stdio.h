@@ -819,5 +819,6 @@ static inline int fpurge(FILE *f) {
 
 #ifdef _GNU_SOURCE
 #include <__stream_ext.h>
+#include <fcntl.h>
 #endif
 #endif

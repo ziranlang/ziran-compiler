@@ -2,6 +2,7 @@
 #define ZIRAN_C99_LIBC_DESCRIPTORS_H
 #include <__paths.h>
 #include <limits.h>
+#include <stdint.h>
 
 /* An open file description owns one inode reference and offset. Descriptor
  * flags belong to each slot and status flags are shared by duplicates. */
@@ -15,6 +16,7 @@ struct __c_description {
 struct __c_slot {
   struct __c_description *description;
   int flags;
+  uint64_t owner;
 };
 
 #define __C_FD_LIMIT 1024
@@ -57,7 +59,57 @@ static inline int __c_free_fd(int minimum) {
   return __c_path_error(EMFILE);
 }
 
-static inline int close(int fd) {
+/* Ownership belongs to a descriptor number, never to the shared open file.
+ * Zero-initialized images start with Bionic's fatal diagnostic level. */
+enum android_fdsan_error_level {
+  ANDROID_FDSAN_ERROR_LEVEL_DISABLED,
+  ANDROID_FDSAN_ERROR_LEVEL_WARN_ONCE,
+  ANDROID_FDSAN_ERROR_LEVEL_WARN_ALWAYS,
+  ANDROID_FDSAN_ERROR_LEVEL_FATAL
+};
+
+int __c_fdsan_level;
+
+static inline enum android_fdsan_error_level android_fdsan_get_error_level(void) {
+  return __c_fdsan_level ? __c_fdsan_level - 1 : ANDROID_FDSAN_ERROR_LEVEL_FATAL;
+}
+
+static inline enum android_fdsan_error_level
+android_fdsan_set_error_level(enum android_fdsan_error_level level) {
+  enum android_fdsan_error_level previous = android_fdsan_get_error_level();
+  __c_fdsan_level = level + 1;
+  return previous;
+}
+
+static inline uint64_t android_fdsan_get_owner_tag(int fd) {
+  return fd >= 0 && fd < __C_FD_LIMIT ? __c_slots[fd].owner : 0;
+}
+
+static inline void android_fdsan_exchange_owner_tag(int fd, uint64_t expected,
+                                                    uint64_t next) {
+  if (fd < 0 || fd >= __C_FD_LIMIT) {
+    return;
+  }
+  if (__c_slots[fd].owner == expected) {
+    __c_slots[fd].owner = next;
+    return;
+  }
+  enum android_fdsan_error_level level = android_fdsan_get_error_level();
+  if (level == ANDROID_FDSAN_ERROR_LEVEL_DISABLED) {
+    return;
+  }
+  fprintf(stderr, "fdsan: descriptor %d owner mismatch\n", fd);
+  if (level == ANDROID_FDSAN_ERROR_LEVEL_FATAL) {
+    abort();
+  }
+  if (level == ANDROID_FDSAN_ERROR_LEVEL_WARN_ONCE) {
+    android_fdsan_set_error_level(ANDROID_FDSAN_ERROR_LEVEL_DISABLED);
+  }
+}
+
+/* dup2, dup3 and close_range replace or drop the kernel handle without
+ * performing Bionic's owner exchange. Preserve the tag on its number. */
+static inline int __c_close_fd(int fd) {
   struct __c_description *d = __c_get_fd(fd);
   if (!d) {
     return -1;
@@ -72,6 +124,15 @@ static inline int close(int fd) {
   return 0;
 }
 
+static inline int android_fdsan_close_with_tag(int fd, uint64_t tag) {
+  android_fdsan_exchange_owner_tag(fd, tag, 0);
+  return __c_close_fd(fd);
+}
+
+static inline int close(int fd) {
+  return android_fdsan_close_with_tag(fd, 0);
+}
+
 static inline int __c_dup_to(int fd, int dest, int flags) {
   struct __c_description *d = __c_get_fd(fd);
   if (!d || dest < 0 || dest >= __C_FD_LIMIT) {
@@ -81,7 +142,7 @@ static inline int __c_dup_to(int fd, int dest, int flags) {
     return dest;
   }
   if (__c_slots[dest].description) {
-    close(dest);
+    __c_close_fd(dest);
   }
   d->references++;
   __c_slots[dest].description = d;
