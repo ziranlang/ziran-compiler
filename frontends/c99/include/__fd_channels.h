@@ -13,13 +13,14 @@ struct __c_watch {
   uint64_t data, seen_read, seen_write;
 };
 
-enum { __C_COUNTER = 1, __C_PIPE, __C_EPOLL, __C_SIGNALFD };
+enum { __C_COUNTER = 1, __C_PIPE, __C_EPOLL, __C_SIGNALFD, __C_TIMERFD };
 
 #define __C_PIPE_SIZE 65536
 #define __C_PIPE_ATOMIC 4096
 
 struct __c_endpoint {
-  int kind, semaphore;
+  int kind, semaphore, clock;
+  int64_t deadline, interval;
   sigset_t mask;
   uint64_t value, readable, writable;
   unsigned char *bytes;
@@ -106,6 +107,8 @@ static inline int __c_would_wait(struct __c_description *d) {
   return __c_path_error((d->flags & O_NONBLOCK) ? EAGAIN : ENOTSUP);
 }
 
+#include <__fd_timer.h>
+
 /* Linux signalfd exchanges fixed-size records even on LP32. */
 struct signalfd_siginfo {
   uint32_t ssi_signo;
@@ -148,6 +151,9 @@ static inline ssize_t __c_signal_read(struct __c_description *d, void *buffer,
 static inline ssize_t __c_endpoint_read(struct __c_description *d, void *buffer,
                                         size_t n) {
   struct __c_endpoint *e = d->endpoint;
+  if (e->kind == __C_TIMERFD) {
+    return __c_timer_read(d, buffer, n);
+  }
   if (e->kind == __C_SIGNALFD) {
     return __c_signal_read(d, buffer, n);
   }

@@ -6,4 +6,8 @@ struct timespec {
   time_t tv_sec;
   long tv_nsec;
 };
+
+struct itimerspec {
+  struct timespec it_interval, it_value;
+};
 #endif

@@ -52,7 +52,11 @@ static inline int pselect64(int n, fd_set *readers, fd_set *writers, fd_set *exc
   FD_ZERO(&r);
   FD_ZERO(&w);
   FD_ZERO(&x);
+  int waited = 0;
+  int64_t limit = -1;
   int count = 0;
+scan:
+
   for (int i = 0; i < n; i++) {
     int read_requested = readers && FD_ISSET(i, readers);
     int write_requested = writers && FD_ISSET(i, writers);
@@ -63,6 +67,9 @@ static inline int pselect64(int n, fd_set *readers, fd_set *writers, fd_set *exc
     struct __c_description *d = __c_get_fd(i);
     if (!d) {
       return -1;
+    }
+    if (!waited && read_requested) {
+      limit = __c_timer_limit(d, POLLIN, limit);
     }
     unsigned ready = __c_ready(d);
     if (read_requested && (ready & (POLLIN | POLLHUP | POLLERR))) {
@@ -78,8 +85,14 @@ static inline int pselect64(int n, fd_set *readers, fd_set *writers, fd_set *exc
       ++count;
     }
   }
-  if (!count && __c_wait_empty(timeout, mask) < 0) {
-    return -1;
+  if (!count && !waited) {
+    waited = __c_wait_timers(limit, timeout, mask);
+    if (waited < 0) {
+      return -1;
+    }
+    if (waited > 0) {
+      goto scan;
+    }
   }
   if (readers) {
     *readers = r;

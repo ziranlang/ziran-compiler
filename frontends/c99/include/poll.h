@@ -34,6 +34,12 @@ static inline unsigned __c_ready(struct __c_description *d) {
     /* Output channels accept writes. Input readiness is host-dependent. */
     return d->channel == 1 ? 0 : POLLOUT | POLLWRNORM;
   }
+  if (e->kind == __C_TIMERFD) {
+    if (__c_timer_refresh(e) < 0) {
+      return POLLERR;
+    }
+    return e->value ? POLLIN : 0;
+  }
   if (e->kind == __C_SIGNALFD) {
     e->readable = __c_signal_generation + 1;
     return __c_pending_signal(&e->mask, 0) ? POLLIN : 0;
@@ -92,6 +98,45 @@ static inline int __c_wait_empty(const struct timespec *timeout, const sigset_t 
   return timeout ? nanosleep(timeout, NULL) : __c_path_error(ENOTSUP);
 }
 
+/* Among the requested read events only an armed timer can become ready
+ * while the image sleeps. Include watches when polling an epoll queue. */
+static inline int64_t __c_timer_limit(struct __c_description *d, unsigned events,
+                                      int64_t limit) {
+  struct __c_endpoint *e = d->endpoint;
+  if (!e || !(events & POLLIN)) {
+    return limit;
+  }
+  if (e->kind == __C_EPOLL) {
+    for (struct __c_watch *w = e->watches; w; w = w->next) {
+      if (!w->disabled) {
+        limit = __c_timer_limit(w->target, w->events, limit);
+      }
+    }
+  } else if (e->kind == __C_TIMERFD && !e->value && e->deadline) {
+    int64_t left = __c_timer_refresh(e);
+    if (left < 0 || e->value) {
+      return 0;
+    }
+    if (limit < 0 || left < limit) {
+      limit = left;
+    }
+  }
+  return limit;
+}
+
+/* A positive result asks the caller to sample all descriptors again. */
+static inline int __c_wait_timers(int64_t limit, const struct timespec *timeout,
+                                  const sigset_t *mask) {
+  if (limit < 0) {
+    return __c_wait_empty(timeout, mask);
+  }
+  if (timeout && __c_timer_ns(timeout) < limit) {
+    return __c_wait_empty(timeout, mask) < 0 ? -1 : 1;
+  }
+  struct timespec delay = __c_timer_split(limit);
+  return __c_wait_empty(&delay, mask) < 0 ? -1 : 1;
+}
+
 static inline int ppoll64(struct pollfd *items, nfds_t count,
                           const struct timespec *timeout, const sigset64_t *mask) {
   if (__c_bad_timeout(timeout)) {
@@ -101,12 +146,19 @@ static inline int ppoll64(struct pollfd *items, nfds_t count,
     return __c_path_error(EFAULT);
   }
   __c_fd_init();
+  int waited = 0;
+  int64_t limit = -1;
   int ready = 0;
+scan:
+
   for (nfds_t i = 0; i < count; i++) {
     int fd = items[i].fd;
     unsigned flags = 0;
     if (fd >= 0) {
       struct __c_description *d = fd < __C_FD_LIMIT ? __c_slots[fd].description : NULL;
+      if (!waited && d) {
+        limit = __c_timer_limit(d, items[i].events, limit);
+      }
       flags = d ? (__c_ready(d) & (items[i].events | POLLERR | POLLHUP)) : POLLNVAL;
     }
     items[i].revents = flags;
@@ -114,7 +166,14 @@ static inline int ppoll64(struct pollfd *items, nfds_t count,
       ready++;
     }
   }
-  return ready ? ready : __c_wait_empty(timeout, mask);
+  if (ready || waited) {
+    return ready;
+  }
+  waited = __c_wait_timers(limit, timeout, mask);
+  if (waited > 0) {
+    goto scan;
+  }
+  return waited;
 }
 
 static inline int ppoll(struct pollfd *items, nfds_t count,

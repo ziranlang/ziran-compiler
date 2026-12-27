@@ -110,6 +110,8 @@ static inline int epoll_pwait2_64(int fd, struct epoll_event *out, int maximum,
   struct __c_watch *delivered = NULL;
   struct __c_watch **tail = &delivered;
   struct __c_watch **p = &queue->watches;
+  int waited = 0;
+scan:
   while (*p && count < maximum) {
     struct __c_watch *w = *p;
     unsigned ready = __c_watch_ready(w);
@@ -129,7 +131,15 @@ static inline int epoll_pwait2_64(int fd, struct epoll_event *out, int maximum,
     tail = &w->next;
   }
   if (!count) {
-    return __c_wait_empty(timeout, mask);
+    if (waited) {
+      return 0;
+    }
+    waited = __c_wait_timers(__c_timer_limit(d, POLLIN, -1), timeout, mask);
+    if (waited <= 0) {
+      return waited;
+    }
+    p = &queue->watches;
+    goto scan;
   }
   while (*p) {
     p = &(*p)->next;
