@@ -215,6 +215,15 @@ Type *check_context_property(Frontend *f, Type *t, const char *name) {
 }
 
 Type *check_index(Frontend *f, Type *object, Type *key) {
+  /* Resolve dependent mapped keys before splitting keyof or erasing a
+   * parameter to its constraint. Remapped names have a different domain. */
+  Node *map = object->syntax;
+  if (map && map->kind == N_PROPERTY && (map->flags & F_MAPPED) && !map->d && map->a &&
+      map->a->type && map->type && key->syntax &&
+      (key->syntax->kind == N_TYPE_PARAMETER || key->syntax->kind == N_TYPE_KEYOF) &&
+      check_assignable(key, map->a->type, 0)) {
+    return frontend_indexed(f, object, key);
+  }
   if (key->syntax && key->syntax->kind == N_TYPE_KEYOF &&
       (object->kind == TYPE_UNION ||
        (object->syntax && object->syntax->kind == N_TYPE_INTERSECTION))) {

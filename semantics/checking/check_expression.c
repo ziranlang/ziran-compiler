@@ -5004,6 +5004,23 @@ static int well_known_symbol_access(Node *access) {
          frontend_builtin(access) == ZX_BUILTIN_WELL_KNOWN_SYMBOL;
 }
 
+/* A qualified unique symbol has the same identity through dot access or
+ * a string literal index on the same receiver. */
+static const char *qualified_member(Node *access) {
+  if (access->kind == N_GET) {
+    return access->text;
+  }
+  if (access->kind != N_INDEX) {
+    return NULL;
+  }
+  if (access->b->kind == N_STRING) {
+    return access->b->text;
+  }
+  Type *key = access->b->type;
+  return key && key->kind == TYPE_LITERAL && key->element->kind == ZX_STRING ? key->name
+                                                                             : NULL;
+}
+
 static int readonly_field(Frontend *f, Node *access, Type *object) {
   const char *key = access->kind == N_GET         ? access->text
                     : access->b->kind == N_STRING ? access->b->text
@@ -6005,6 +6022,20 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     int has_spread = 0, dynamic = 0;
     for (Node *entry = n->items; entry; entry = entry->next) {
       has_spread |= !!(entry->flags & F_SPREAD);
+      if (c->const_context && !(entry->flags & F_SPREAD)) {
+        entry->flags |= F_READONLY;
+        /* Literal methods share a synthetic receiver containing even the
+         * properties declared after the method. Explicit this types stand. */
+        Node *fn = entry->a;
+        Node *self = fn && fn->kind == N_FUNCTION ? fn->items : NULL;
+        if (self && self->start == fn->start && self->a->kind == N_NAME &&
+            !strcmp(self->a->text, "this") && self->annotation &&
+            self->annotation->kind == N_TYPE_OBJECT) {
+          for (Node *field = self->annotation->items; field; field = field->next) {
+            field->flags |= F_READONLY;
+          }
+        }
+      }
     }
     Type *context = literal_context(c, n, expected);
     t = primitive(c, ZX_OBJECT);
@@ -6161,6 +6192,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       }
       Symbol *prop = source_alloc(&c->frontend->arena, sizeof *prop);
       prop->name = p->text;
+      if (c->const_context) {
+        prop->declaration = p;
+      }
       prop->type = target || c->const_context || const_assertion(p->a)
                        ? value
                        : frontend_widen(c->frontend, value);
@@ -6467,14 +6501,17 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         }
         for (Symbol *p = object->properties; p; p = p->next) {
           Node *expr = p->declaration ? p->declaration->d : NULL;
-          if (!expr || expr->kind != index->kind) {
+          if (!expr) {
             continue;
           }
+          const char *member = qualified_member(expr),
+                     *lookup = qualified_member(index);
           if (expr == index ||
-              (expr->kind == N_NAME && expr->symbol == index->symbol) ||
-              (expr->kind == N_GET && expr->a->kind == N_NAME &&
+              (expr->kind == N_NAME && index->kind == N_NAME &&
+               expr->symbol == index->symbol) ||
+              (member && lookup && expr->a->kind == N_NAME &&
                index->a->kind == N_NAME && expr->a->symbol == index->a->symbol &&
-               !strcmp(expr->text, index->text))) {
+               !strcmp(member, lookup))) {
             t = p->type;
             break;
           }
