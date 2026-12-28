@@ -118,6 +118,7 @@ typedef struct {
   Name *results, *suspending;
   Numeric selector_kind;
   int location_used;
+  int blocking_used, zip_used;
   int ble_used, jobs_used, https_used, files_used, gatt_used, bytes_used, pcm_used;
   int suspend_modifier, in_suspend, coroutine_used, mutex_used, exception_types;
   int equality_used, state_flow_used;
@@ -1616,10 +1617,12 @@ static Text literal(Parser *p, Text t) {
     p->ble_used |= q.ble_used;
     p->gatt_used |= q.gatt_used;
     p->bytes_used |= q.bytes_used;
+    p->zip_used |= q.zip_used;
     p->pcm_used |= q.pcm_used;
     p->files_used |= q.files_used;
     p->https_used |= q.https_used;
     p->jobs_used |= q.jobs_used;
+    p->blocking_used |= q.blocking_used;
     p->intent_used |= q.intent_used;
     p->broadcast_used |= q.broadcast_used;
     p->alarm_used |= q.alarm_used;
@@ -2558,6 +2561,11 @@ static Text primary(Parser *p, Numeric *kind) {
         }
       }
     }
+    if (coroutine_symbol(p, n, owner, "runBlocking") && !has(p->results, n) &&
+        at(p, "{")) {
+      p->blocking_used = p->jobs_used = 1;
+      return fmt(p, "$kRunBlocking(%s)", named_lambda(p, SUSPEND_LAMBDA, n));
+    }
     if (p->in_suspend && coroutine_symbol(p, n, owner, "coroutineScope") &&
         !has(p->results, n) && at(p, "{")) {
       p->jobs_used = 1;
@@ -2624,20 +2632,9 @@ static Text primary(Parser *p, Numeric *kind) {
       need(p, ")");
       return fmt(p, "new $KMutex(%s)", locked);
     }
-    Parser archive = *p;
-    int zip = owner
-                  ? !strcmp(owner, "java.util.zip.ZipInputStream")
-                  : !strcmp(n, "ZipInputStream") && has(p->wildcards, "java.util.zip.");
-    if (!owner && !strcmp(n, "java") && take(&archive, ".") && take(&archive, "util") &&
-        take(&archive, ".") && take(&archive, "zip") && take(&archive, ".") &&
-        take(&archive, "ZipInputStream")) {
-      zip = 1;
-    }
-    if (zip && at(&archive, "(")) {
-      *p = archive;
-      p->map_used = p->content_access_used = p->android_context = p->android_uri =
-          p->sequence_used = 1;
-      return fmt(p, "new $KZipInput(%s)", arguments(p));
+    Text zip = kotlin_zip_constructor(p, n, owner);
+    if (zip) {
+      return fmt(p, "new %s(%s)", zip, arguments(p));
     }
     Text time_value = kotlin_time_primary(p, n, owner, kind);
     if (time_value) {
@@ -4032,7 +4029,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       return fmt(p, "(yield* %s%sawait())", x, dot);
     }
   }
-  if (!strcmp(n, "join") && p->in_suspend && at(p, "(") && !has(p->extensions, n)) {
+  if ((!strcmp(n, "join") ||
+       coroutine_symbol(p, n, lookup(p->type_imports, n), "cancelAndJoin")) &&
+      p->in_suspend && at(p, "(") && !has(p->extensions, n)) {
     Text owner = receiver_type(p, x);
     if ((owner &&
          (!strcmp(owner, "$KJob") ||
@@ -4042,7 +4041,8 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       next(&look);
       if (take(&look, ")")) {
         *p = look;
-        return fmt(p, "(yield* %s.join())", x);
+        return fmt(p, "(yield* %s.%s())", x,
+                   !strcmp(n, "join") ? "join" : "cancelAndJoin");
       }
     }
   }
@@ -4695,7 +4695,8 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
         indexed ? "$i++," : "", x, callback);
   }
   if (at(p, "{") && (!strcmp(n, "mapIndexed") || !strcmp(n, "sortedBy"))) {
-    return collection_lambda(p, x, n);
+    p->equality_used = 1;
+    return fmt(p, "$mappedList(%s)", collection_lambda(p, x, n));
   }
   if (p->filter_input && !strcmp(x, "super") && !strcmp(n, "read") && at(p, "(")) {
     Text a = arguments(p);
@@ -4834,6 +4835,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                         named_lambda(p, inlined ? -1 : 0, n));
       if (inlined && p->lambda_kind) {
         associate(p, &p->element_types, mapped, number_name(p->lambda_kind));
+      }
+      if (collection_expression(p->list_expressions, x)) {
+        collection_result(p, &p->list_expressions, mapped);
       }
       return mapped;
     }
@@ -5083,8 +5087,16 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     *kind = !strcmp(n, "toIntOrNull") ? INTEGER : WIDE_INTEGER;
     return fmt(p, "$decimal(%s,%s)", x, *kind == INTEGER ? "false" : "true");
   }
+  if (!strcmp(n, "iterator") && !*a && !has(p->extensions, n) &&
+      collection_expression(p->list_expressions, x)) {
+    p->sequence_used = 1;
+    return fmt(p, "$asSequence(%s).iterator()", x);
+  }
   if (!strcmp(n, "sorted") && !*a && !has(p->extensions, n)) {
-    return fmt(p, "%s.slice().sort(($a:any,$b:any)=>$a<$b?-1:$a>$b?1:0)", x);
+    p->equality_used = 1;
+    return collection_result(
+        p, &p->list_expressions,
+        fmt(p, "$kList(%s.slice().sort(($a:any,$b:any)=>$a<$b?-1:$a>$b?1:0))", x));
   }
   if (!strcmp(n, "toMap") && !*a && !has(p->extensions, n) && !map_receiver(p, x)) {
     p->map_used = 1;
@@ -6822,6 +6834,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->content_access_used) {
     body = fmt(p, "%s%s", content_access_support, body);
   }
+  if (p->zip_used) {
+    body = fmt(p, "%s%s", kotlin_zip_support, body);
+  }
   if (p->picker_used) {
     body = fmt(p, "%s%s", picker_support, body);
   }
@@ -7084,8 +7099,13 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->health_used || p->jobs_used || p->pcm_used || p->gatt_used ||
       p->sensors_used || p->activity_launcher_used) {
-    body = fmt(p, "import {schedule as $kSchedule} from 'ziran/process/schedule';\n%s",
-               body);
+    if (p->blocking_used) {
+      body = fmt(p, "%s%s", blocking_support, body);
+    } else {
+      body =
+          fmt(p, "import {schedule as $kSchedule} from 'ziran/process/schedule';\n%s",
+              body);
+    }
   }
   if (p->jobs_used) {
     body = fmt(p, "%s%s", job_support, body);

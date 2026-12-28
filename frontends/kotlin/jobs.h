@@ -96,6 +96,7 @@ static const char job_support[] =
     "false;this.closing=true;this.finish();return true;}\n"
     "completeExceptionally(error:any):boolean{if(this.closing)return "
     "false;this.fail(error);return true;}\n"
+    "*cancelAndJoin():Generator<any,any,any>{this.cancel();yield* this.join();}\n"
     "*join():Generator<any,any,any>{\n"
     "let job:any=null;yield (c:any)=>{\n"
     "job=c.context&&c.context.job;\n"
@@ -246,3 +247,31 @@ static int job_dispatcher(Text value) {
          !strcmp(value, "$kImmediate") || !strcmp(value, "$kIO") ||
          !strcmp(value, "$kDefault") || !strncmp(value, "$kLimited(", 10);
 }
+
+/* A blocking scope owns its thread until all its children finish. Nested calls
+ * pump the same queue. Timers outside a blocking scope stay on the host loop. */
+static const char blocking_support[] =
+    "import {schedule as $hostSchedule} from 'ziran/process/schedule';\n"
+    "import {sleep as $sleep} from 'ziran/process/process';\n"
+    "let $blockingDepth=0;const $timers:any[]=[];\n"
+    "function $kSchedule(fn:any,ms:number):any{"
+    "if(!$blockingDepth)return $hostSchedule(fn,ms);"
+    "const timer={fn,at:Date.now()+ms};let i=$timers.length;"
+    "while(i>0&&$timers[i-1].at>timer.at)i--;"
+    "$timers.splice(i,0,timer);return ()=>{const "
+    "j=$timers.indexOf(timer);if(j>=0)$timers.splice(j,1);};}\n"
+    "function $kRunBlocking(work:any):any{"
+    "let result:any=null;$blockingDepth++;try{"
+    "const dispatcher:any=(job:any)=>({job,dispatcher});"
+    "dispatcher.post=(fn:any)=>$kSchedule(fn,0);"
+    "$startCoroutine(()=>$kScoped(null,work,true,dispatcher),{context:null,resumeWith:("
+    "r:any)=>{result=r;}});"
+    "while(result===null){if(!$timers.length)throw "
+    "{$exception:'IllegalStateException',message:'No runnable continuation'};"
+    "const "
+    "delay=$timers[0].at-Date.now();if(delay>0)$sleep(Math.min(60000,delay));else "
+    "{const timer=$timers.shift();timer.fn();}}"
+    "return "
+    "result.getOrThrow();}finally{if(--$blockingDepth===0){while($timers.length){const "
+    "timer=$timers.shift();"
+    "$hostSchedule(timer.fn,Math.max(0,timer.at-Date.now()));}}}}\n";

@@ -181,10 +181,12 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.ble_used |= p.ble_used;
     shared.gatt_used |= p.gatt_used;
     shared.bytes_used |= p.bytes_used;
+    shared.zip_used |= p.zip_used;
     shared.pcm_used |= p.pcm_used;
     shared.files_used |= p.files_used;
     shared.https_used |= p.https_used;
     shared.jobs_used |= p.jobs_used;
+    shared.blocking_used |= p.blocking_used;
     shared.intent_used |= p.intent_used;
     shared.broadcast_used |= p.broadcast_used;
     shared.alarm_used |= p.alarm_used;
