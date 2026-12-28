@@ -146,6 +146,7 @@ typedef struct {
   PairKinds pairs;
   Binding *number_types;
   Numeric lambda_kind;
+  int char_items;
   Name *declarations, *references, *map_expressions, *list_expressions;
   Name *digests, *byte_arrays, *async_expressions, *color_expressions;
   Name *set_expressions, *char_arrays, *intent_expressions, *wake_locks, *media_players,
@@ -1502,6 +1503,42 @@ static int char_property(Parser *p, Text owner, Text n) {
   return found;
 }
 
+/* The lambda of these calls receives one Char of a String or of a Char range. */
+static int char_items(Parser *p, Text x, Text n) {
+  static const Text calls[] = {"all",
+                               "any",
+                               "associateWith",
+                               "count",
+                               "dropWhile",
+                               "filter",
+                               "filterNot",
+                               "find",
+                               "first",
+                               "firstOrNull",
+                               "flatMap",
+                               "forEach",
+                               "forEachIndexed",
+                               "groupBy",
+                               "indexOfFirst",
+                               "last",
+                               "lastOrNull",
+                               "map",
+                               "mapIndexed",
+                               "mapNotNull",
+                               "none",
+                               "partition",
+                               "sumOf",
+                               "takeWhile",
+                               "trim"};
+  Text item = element_type(p, x);
+  size_t i = 0, known = sizeof calls / sizeof *calls;
+  while (i < known && strcmp(n, calls[i])) {
+    i++;
+  }
+  return i < known && !has(p->extensions, n) &&
+         (string_receiver(p, x) || (item && !strcmp(item, "Char")));
+}
+
 static Text char_arithmetic(Parser *p, Text x, Text op, Text y, Numeric *kind,
                             Numeric right) {
   int assign = op[1] == '=';
@@ -2206,9 +2243,14 @@ static Text primary(Parser *p, Numeric *kind) {
   if (take(p, "(")) {
     Text x = typed_expr(p, 0, kind);
     need(p, ")");
-    return char_expression(p, x)
-               ? collection_result(p, &p->char_expressions, fmt(p, "(%s)", x))
-               : fmt(p, "(%s)", x);
+    Text group = fmt(p, "(%s)", x), item = element_type(p, x);
+    if (char_expression(p, x)) {
+      collection_result(p, &p->char_expressions, group);
+    }
+    if (item && !strcmp(item, "Char")) {
+      associate(p, &p->element_types, group, item);
+    }
+    return group;
   }
   if (take(p, "if")) {
     need(p, "(");
@@ -3731,6 +3773,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
   *kind = NON_NUMERIC;
+  p->char_items = at(p, "{") && char_items(p, x, n);
   if (!strcmp(n, "keys") && !strcmp(dot, ".") && !at(p, "(") && map_receiver(p, x)) {
     return collection_result(p, &p->set_expressions, fmt(p, "%s.keys", x));
   }
@@ -5902,6 +5945,7 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
                 "$kotlinRange(%s.charCodeAt(0),%s.charCodeAt(0),%s).map(($c:number)=>"
                 "String.fromCharCode($c))",
                 x, y, op);
+        associate(p, &p->element_types, x, "Char");
       } else {
         x = fmt(p, "$kotlinRange(%s,%s,%s)", x, y, op);
       }
@@ -6030,7 +6074,8 @@ static Text kotlin_for(Parser *p) {
        !strcmp(array, "IntArray"))) {
     body_locals->numeric = INTEGER;
   }
-  if (!*binds && string_receiver(p, values)) {
+  if (!*binds &&
+      (string_receiver(p, values) || (element && !strcmp(element, "Char")))) {
     body_locals->declared_type = "Char";
   }
   p->locals = body_locals;

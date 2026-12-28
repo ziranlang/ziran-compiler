@@ -30,7 +30,8 @@ static int lambda_parameters(Parser look) {
 static Text value_statements(Parser *);
 
 static Text named_lambda(Parser *p, int render, Text label) {
-  int suspend = render == SUSPEND_LAMBDA;
+  int suspend = render == SUSPEND_LAMBDA, char_items = p->char_items;
+  p->char_items = 0;
   if (suspend) {
     render = 0;
   }
@@ -237,6 +238,9 @@ static Text named_lambda(Parser *p, int render, Text label) {
        !strcmp(label, "DoubleArray")) &&
       p->locals != saved) {
     p->locals->numeric = INTEGER;
+  }
+  if (char_items && p->locals != saved) {
+    p->locals->declared_type = "Char";
   }
   if (p->selector_kind && p->locals != saved) {
     p->locals->numeric = p->selector_kind;
