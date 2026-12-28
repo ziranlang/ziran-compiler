@@ -2877,41 +2877,66 @@ static void comparison(Python *p, Tree *n) {
   }
 }
 
-static void arguments(Python *p, Tree *n, int prefix) {
-  Tree *args = field(n, "args"), *kw = field(n, "keywords");
-  if (prefix && (args || kw)) {
-    emit(p, ",");
-  }
-  list(p, args);
-  int names = 0;
-  for (Tree *k = kw; k; k = more(k)) {
-    names |= field(k, "arg") != NULL;
-  }
-  if (kw && !names) {
-    emit(p, "%s...$spreadKeywords(", args ? "," : "");
-    for (; kw; kw = more(kw)) {
-      expr(p, field(kw, "value"));
-      emit(p, ",");
-    }
-    emit(p, ")");
+static void keyword_arguments(Python *p, Tree *kw, int comma) {
+  if (!kw) {
     return;
   }
-  if (kw) {
-    emit(p, "%s{$keywords:{", args ? "," : "");
+  if (comma) {
+    emit(p, ",");
+  }
+  int spread = 0;
+  for (Tree *k = kw; k; k = more(k)) {
+    spread |= field(k, "arg") == NULL;
+  }
+  if (!spread) {
+    emit(p, "{$keywords:{");
     for (; kw; kw = more(kw)) {
-      if (field(kw, "arg")) {
-        emit(p, "%s:", text(kw, "arg"));
-      } else {
-        emit(p, "...$object(");
-      }
+      emit(p, "%s:", text(kw, "arg"));
       expr(p, field(kw, "value"));
-      if (!field(kw, "arg")) {
-        emit(p, ")");
-      }
       emit(p, ",");
     }
     emit(p, "}}");
+    return;
   }
+  /* Merge each ** mapping before evaluating the next expression. Adjacent
+   * named arguments form one group, as in CPython's DICT_MERGE. */
+  emit(p, "...$spreadKeywords(");
+  int named = 0;
+  for (Tree *k = kw; k; k = more(k)) {
+    int explicit_key = field(k, "arg") != NULL;
+    if (!explicit_key || !named) {
+      emit(p, "$mergeKeywords(");
+    }
+    named = explicit_key;
+  }
+  emit(p, "new Map()");
+  while (kw) {
+    if (field(kw, "arg")) {
+      emit(p, ",new Map([");
+      do {
+        emit(p, "['%s',", text(kw, "arg"));
+        expr(p, field(kw, "value"));
+        emit(p, "],");
+        kw = more(kw);
+      } while (kw && field(kw, "arg"));
+      emit(p, "])");
+    } else {
+      emit(p, ",");
+      expr(p, field(kw, "value"));
+      kw = more(kw);
+    }
+    emit(p, ")");
+  }
+  emit(p, ")");
+}
+
+static void arguments(Python *p, Tree *n, int prefix) {
+  Tree *args = field(n, "args");
+  if (prefix && args) {
+    emit(p, ",");
+  }
+  list(p, args);
+  keyword_arguments(p, field(n, "keywords"), prefix || args);
 }
 
 /* A sole generator argument to a known synchronous builtin cannot escape.
@@ -3162,16 +3187,7 @@ static void call(Python *p, Tree *n) {
       }
       emit(p, "]),");
       expr(p, more(more(arg)));
-      Tree *kw = field(n, "keywords");
-      if (kw) {
-        emit(p, ",{$keywords:{");
-        for (; kw; kw = more(kw)) {
-          emit(p, "%s:", text(kw, "arg"));
-          expr(p, field(kw, "value"));
-          emit(p, ",");
-        }
-        emit(p, "}}");
-      }
+      keyword_arguments(p, field(n, "keywords"), 1);
     } else {
       arguments(p, n, 0);
     }

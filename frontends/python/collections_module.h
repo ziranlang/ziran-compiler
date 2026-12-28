@@ -897,12 +897,30 @@
                       "  return '<' + name + ' object at 0x' + (140000000000000 + "
                       "number * 16).toString(16) + '>';\n"
                       "}\n"},
+    {"$mergeKeywords",
+     "function $mergeKeywords(target, source) {\n"
+     "  const dict = source instanceof Map;\n"
+     "  if (!dict && (source == null || typeof source.keys !== 'function' ||\n"
+     "      Array.isArray(source) || source instanceof Set || source instanceof "
+     "Uint8Array))\n"
+     "    throw $TypeError('argument after ** must be a mapping');\n"
+     "  const keys = dict ? source.keys() : Array.from($iter($method(source, "
+     "'keys')));\n"
+     "  for (const key of keys) {\n"
+     "    if (target.has(key))\n"
+     "      throw $TypeError(\"got multiple values for keyword argument '\" + key + "
+     "\"'\");\n"
+     "    target.set(key, dict ? source.get(key) : $itemGet(source, key));\n"
+     "  }\n"
+     "  return target;\n"
+     "}\n"},
     {"$spreadKeywords",
-     "// The keywords of f(**k) as the last argument, or none when k is empty.\n"
-     "function $spreadKeywords(...maps) {\n"
-     "  const keywords = maps.length === 1 ? $object(maps[0]) : Object.assign({}, "
-     "...maps.map((x) => $object(x)));\n"
-     "  return Object.keys(keywords).length ? [{ $keywords: keywords }] : [];\n"
+     "function $spreadKeywords(keywords) {\n"
+     "  if (!keywords.size) return [];\n"
+     "  for (const key of keywords.keys()) {\n"
+     "    if (typeof key !== 'string') throw $TypeError('keywords must be strings');\n"
+     "  }\n"
+     "  return [{ $keywords: Object.fromEntries(keywords) }];\n"
      "}\n"},
     {"$generatorFrames",
      "// Each generator retains its own frame between resumes. The back pointer\n"
