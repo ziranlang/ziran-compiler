@@ -11,8 +11,6 @@
 #define Writer __c_zip_Writer
 #define send_bits __c_zip_send_bits
 #define reverse __c_zip_reverse
-#define fixed_code __c_zip_fixed_code
-#define match_code __c_zip_match_code
 #define extension __c_zip_extension
 #define sequence __c_zip_sequence
 #define extend __c_zip_extend
@@ -40,8 +38,6 @@
 #undef Writer
 #undef send_bits
 #undef reverse
-#undef fixed_code
-#undef match_code
 #undef extension
 #undef sequence
 #undef extend

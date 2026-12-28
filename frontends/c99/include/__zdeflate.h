@@ -6,6 +6,35 @@
 #define __C_ZBLOCK 16384
 #define __C_ZSPACE (2 * __C_ZBLOCK + 64)
 
+/* Send one literal, length or end symbol with the fixed DEFLATE codes. */
+static void __c_zip_fixed_code(__c_zip_Writer *w, unsigned v) {
+  unsigned n = v < 144 ? 8 : v < 256 ? 9 : v < 280 ? 7 : 8;
+  unsigned x = v < 144 ? v + 48 : v < 256 ? v + 256 : v < 280 ? v - 256 : v - 88;
+  __c_zip_send_bits(w, __c_zip_reverse(x, n), n);
+}
+
+static void __c_zip_match_code(__c_zip_Writer *w, unsigned len, unsigned distance) {
+  static const unsigned base[] = {3,  4,  5,  6,   7,   8,   9,   10,  11, 13,
+                                  15, 17, 19, 23,  27,  31,  35,  43,  51, 59,
+                                  67, 83, 99, 115, 131, 163, 195, 227, 258};
+  unsigned code = 0;
+  while (code < 28 && len >= base[code + 1]) {
+    code++;
+  }
+  __c_zip_fixed_code(w, 257 + code);
+  if (code >= 8 && code < 28) {
+    __c_zip_send_bits(w, len - base[code], code / 4 - 1);
+  }
+  unsigned d = distance - 1, extra = 0;
+  while ((d >> extra) >= 4) {
+    extra++;
+  }
+  __c_zip_send_bits(w, __c_zip_reverse((d >> extra) + extra * 2, 5), 5);
+  if (extra) {
+    __c_zip_send_bits(w, d & ((1u << extra) - 1), extra);
+  }
+}
+
 struct __c_deflater {
   z_streamp owner;
   int level, strategy, bits, memory, wrap, started, finished, last_flush;
