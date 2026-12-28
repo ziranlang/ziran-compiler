@@ -502,7 +502,7 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
   if (material_symbol(p, n, "SnackbarHostState")) {
     need(p, "(");
     need(p, ")");
-    p->compose_used = p->mutex_used = p->snackbar_used = 1;
+    p->compose_used = p->mutex_used = p->snackbar_used = p->button_used = 1;
     return "new $KSnackbarHostState()";
   }
   if (material_symbol(p, n, "SnackbarHost")) {
@@ -510,7 +510,7 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
       source_error(p->src, site, "composable call outside composition: %s", n);
     }
     p->compose_used = p->material_used = p->effect_used = p->jobs_used = 1;
-    p->mutex_used = p->snackbar_used = 1;
+    p->mutex_used = p->snackbar_used = p->button_used = 1;
     const char *names[] = {"hostState", "modifier"};
     Text args = slot_args(p, names, 2, 0, 0, 0, 1);
     return fmt(p, "$snackbarHost($scope,'%u:%zu',{%s})", p->file_id, site, args);
@@ -992,21 +992,32 @@ static const char snackbar_support[] =
     "class $KSnackbarHostState{\n"
     "mutex=new $KMutex();shown:any=new $KState(null);\n"
     "get currentSnackbarData():any{return this.shown.value;}\n"
-    "*showSnackbar(message:string):Generator<any,any,any>{\n"
+    "*showSnackbar(options:any):Generator<any,any,any>{\n"
     "yield* this.mutex.lock();\n"
     "try{return yield (c:any)=>{const job=c.context&&c.context.job;let open=true;\n"
     "if(job&&job.isCancelled){c.resumeWithException(job.cause);return;}\n"
     "if(job)job.cancelWait=()=>{open=false;c.resumeWithException(job.cause);};\n"
-    "this.shown.value={message,dismiss:()=>{if(!open)return;open=false;"
-    "if(job)job.cancelWait=null;c.resume('dismissed');}};};}\n"
+    "const finish=(result:string)=>{if(!open)return;open=false;"
+    "if(job)job.cancelWait=null;c.resume(result);};"
+    "const actionLabel=options.actionLabel??null;"
+    "const duration=options.duration??(actionLabel===null?'Short':'Indefinite');"
+    "const visuals={message:options.message,actionLabel,duration,"
+    "withDismissAction:options.withDismissAction??false};"
+    "this.shown.value={...visuals,visuals,dismiss:()=>finish('Dismissed'),"
+    "performAction:()=>finish('ActionPerformed')};};}\n"
     "finally{this.shown.value=null;this.mutex.unlock();}\n"
     "}\n"
     "}\n"
     "function $snackbarHost(scope:any,site:string,options:any){\n"
     "const data:any=$read(scope,options.hostState.shown.s);\n"
     "$composeEffect(scope,site+':timer',[data],()=>$launchEffect(function*(){"
-    "if(data!==null){yield* $kDelay(4000);data.dismiss();}}));\n"
-    "if(data!==null)$material(scope,site,'snackbar',{...options,text:data.message});\n"
+    "if(data!==null&&data.duration!=='Indefinite'){"
+    "yield* $kDelay(data.duration==='Long'?10000:4000);data.dismiss();}}));\n"
+    "if(data!==null)$material(scope,site,'snackbar',{...options,text:data.message,"
+    "trailingContent:(s:any)=>{if(data.actionLabel!==null)"
+    "$button(s,'action','text',{onClick:data.performAction,content:()=>data.actionLabel});"
+    "if(data.withDismissAction)$button(s,'dismiss','icon',{description:'Dismiss',"
+    "onClick:data.dismiss,content:()=>'×'});}});\n"
     "}\n";
 
 /* Reads through Kotlin delegates and .value must observe the currently

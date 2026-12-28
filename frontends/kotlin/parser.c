@@ -3063,6 +3063,20 @@ static Text primary(Parser *p, Numeric *kind) {
       return "($compositionContext($scope) as $KContext)";
     }
   }
+  if (!binding && at(p, ".") &&
+      (material_symbol(p, n, "SnackbarDuration") ||
+       material_symbol(p, n, "SnackbarResult"))) {
+    next(p);
+    Text value = name(p);
+    int valid = material_symbol(p, n, "SnackbarDuration")
+                    ? !strcmp(value, "Short") || !strcmp(value, "Long") ||
+                          !strcmp(value, "Indefinite")
+                    : !strcmp(value, "Dismissed") || !strcmp(value, "ActionPerformed");
+    if (!valid) {
+      source_error(p->src, position, "unknown %s member: %s", n, value);
+    }
+    return fmt(p, "'%s'", value);
+  }
   if (!binding && material_symbol(p, n, "MaterialTheme") && at(p, ".")) {
     Parser look = *p;
     next(&look);
@@ -4070,16 +4084,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     }
   }
   if (p->in_suspend && p->snackbar_used && !strcmp(n, "showSnackbar") && at(p, "(")) {
-    /* Action labels change the duration and result, so reject them here. */
-    need(p, "(");
-    Parser named = *p;
-    if (take(&named, "message") && take(&named, "=")) {
-      *p = named;
-    }
-    Text message = expr(p, 0);
-    take(p, ",");
-    need(p, ")");
-    return fmt(p, "(yield* %s.showSnackbar(%s))", x, message);
+    const char *names[] = {"message", "actionLabel", "withDismissAction", "duration"};
+    Text args = slot_args(p, names, 4, 0, 0, 0, 1);
+    return fmt(p, "(yield* %s.showSnackbar({%s}))", x, args);
   }
   if (!strcmp(n, "lock") && at(p, "(")) {
     Text owner = receiver_type(p, x);

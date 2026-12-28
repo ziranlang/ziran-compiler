@@ -830,6 +830,7 @@ static Text slot_args(Parser *p, const char *const *names, unsigned count, int s
           ? "Slider requires value and onValueChange"
       : !strcmp(names[0], "selected")
           ? "selection requires selected, onClick and content"
+      : !strcmp(names[0], "message")         ? "showSnackbar requires message"
       : !strcmp(names[0], "hostState")       ? "SnackbarHost requires hostState"
       : !strcmp(names[0], "text")            ? "Text requires text"
       : !strcmp(names[0], "modifier")        ? "layout requires modifier"
