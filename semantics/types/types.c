@@ -3009,7 +3009,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "Window") || !strcmp(name, "TouchList") ||
            !strcmp(name, "StaticRange") || !strcmp(name, "Range") ||
            !strcmp(name, "DOMRect") || !strcmp(name, "DOMRectReadOnly") ||
-           !strcmp(name, "CSSStyleSheet") || !strcmp(name, "URLSearchParams"))) {
+           !strcmp(name, "DOMException") || !strcmp(name, "CSSStyleSheet") ||
+           !strcmp(name, "URLSearchParams"))) {
         t = frontend_primitive(f, TYPE_ANY);
         t->name = "WebIDL";
         return n->type = t;
@@ -5480,6 +5481,7 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "Range",
                                              "DOMRect",
                                              "DOMRectReadOnly",
+                                             "DOMException",
                                              "CSSStyleSheet",
                                              "Option",
                                              "Function",
