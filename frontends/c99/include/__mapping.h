@@ -22,12 +22,20 @@ static inline void *__c_page_address(void *address, size_t length, unsigned writ
   if (!length) {
     return address;
   }
-  address = (void *)__c_page_span(address, length, writing, 1);
-  if (!address) {
+  void *resolved = (void *)__c_page_span(address, length, writing, 1);
+  if (!resolved) {
+    for (struct __c_mapping *m = __c_mappings; m; m = m->next) {
+      uintptr_t offset = (uintptr_t)address - (uintptr_t)m->base;
+      if (offset < m->length && length <= m->length - offset &&
+          __C_PAST_MEMFD(m, (offset + length - 1) / m->page_size)) {
+        raise(SIGBUS);
+        abort();
+      }
+    }
     raise(SIGSEGV);
     abort();
   }
-  return address;
+  return resolved;
 }
 
 static inline void *__c_map_error(int error) {
@@ -71,6 +79,24 @@ static inline void *__c_map_create(size_t length, size_t page, __c_file *file,
   if (!length || length > INT_MAX) {
     return __c_map_error(ENOMEM);
   }
+  if (shared && file->memfd) {
+    /* Reserve a whole last page, including on an initially empty file.
+     * Further growth doubles capacity. Each access resolves the current
+     * backing allocation so growing a mapped file cannot stale its views. */
+    size_t storage = __c_page_round(file->length ? file->length : 1, page);
+    if (!storage || storage > INT_MAX) {
+      return __c_map_error(ENOMEM);
+    }
+    if (file->capacity < storage) {
+      unsigned char *data = realloc(file->data, storage);
+      if (!data) {
+        return __c_map_error(ENOMEM);
+      }
+      memset(data + file->capacity, 0, storage - file->capacity);
+      file->data = data;
+      file->capacity = storage;
+    }
+  }
   struct __c_mapping *m = calloc(1, sizeof *m);
   if (!m) {
     return __c_map_error(ENOMEM);
@@ -92,6 +118,9 @@ static inline void *__c_map_create(size_t length, size_t page, __c_file *file,
   m->shared = shared;
   /* Reductions apply to future mappings. Keep each view's original ceiling. */
   m->allowed = file && file->shared_region ? file->region_prot : PROT_READ | PROT_WRITE;
+  if (shared && file->memfd && (file->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))) {
+    m->allowed = PROT_READ;
+  }
   if (file) {
     file->handles++;
   }
@@ -127,7 +156,12 @@ static inline void *mmap64(void *hint, size_t length, int prot, int flags, int f
     }
     file = d->file;
     if ((flags & MAP_SHARED) && !file->shared_region) {
-      return __c_map_error(ENOTSUP);
+      if (!file->memfd) {
+        return __c_map_error(ENOTSUP);
+      }
+      if ((prot & PROT_WRITE) && (file->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))) {
+        return __c_map_error(EPERM);
+      }
     }
     if (file->shared_region && (prot & ~file->region_prot)) {
       return __c_map_error(EPERM);

@@ -11,7 +11,25 @@ struct __c_local_name {
   unsigned char bytes[110];
 };
 
+static inline int __c_description_put(struct __c_description *d);
+
+struct __c_rights {
+  unsigned count;
+  struct __c_description **items;
+};
+
+static inline void __c_rights_discard(struct __c_rights *r) {
+  if (r) {
+    for (unsigned i = 0; i < r->count; i++) {
+      __c_description_put(r->items[i]);
+    }
+    free(r->items);
+    free(r);
+  }
+}
+
 struct __c_packet {
+  struct __c_rights *rights;
   struct __c_local_name sender;
   struct __c_packet *next;
   size_t offset, size;
@@ -46,6 +64,7 @@ static inline void __c_packet_pop(struct __c_socket *s) {
   if (!s->head) {
     s->tail = NULL;
   }
+  __c_rights_discard(p->rights);
   free(p->data);
   free(p);
 }
@@ -96,9 +115,10 @@ static inline int __c_socket_wait(struct __c_description *d, int flags) {
   return flags & __C_DONTWAIT ? __c_path_error(EAGAIN) : __c_would_wait(d);
 }
 
-static inline ssize_t __c_socket_send(struct __c_description *d, const void *data,
-                                      size_t size, int flags,
-                                      struct __c_endpoint *dest) {
+static inline ssize_t __c_socket_send_control(struct __c_description *d,
+                                              const void *data, size_t size, int flags,
+                                              struct __c_endpoint *dest,
+                                              struct __c_rights **rights) {
   struct __c_socket *s = d->endpoint->socket;
   struct __c_endpoint *peer = dest ? dest : s->peer;
   if (peer && s->type == __C_DGRAM && peer->socket->peer &&
@@ -142,6 +162,10 @@ static inline ssize_t __c_socket_send(struct __c_description *d, const void *dat
     }
     memcpy(p->data, data, size);
   }
+  if (rights) {
+    p->rights = *rights;
+    *rights = NULL;
+  }
   p->size = size;
   if (s->type == __C_DGRAM && s->local.length > 2) {
     p->sender = s->local;
@@ -158,9 +182,16 @@ static inline ssize_t __c_socket_send(struct __c_description *d, const void *dat
   return size;
 }
 
-static inline ssize_t __c_socket_recv(struct __c_description *d, void *data,
-                                      size_t size, int flags, int *result,
-                                      struct __c_local_name *sender) {
+static inline ssize_t __c_socket_send(struct __c_description *d, const void *data,
+                                      size_t size, int flags,
+                                      struct __c_endpoint *dest) {
+  return __c_socket_send_control(d, data, size, flags, dest, NULL);
+}
+
+static inline ssize_t __c_socket_recv_control(struct __c_description *d, void *data,
+                                              size_t size, int flags, int *result,
+                                              struct __c_local_name *sender,
+                                              struct __c_rights **rights) {
   struct __c_endpoint *e = d->endpoint;
   struct __c_socket *s = e->socket;
   if (!s->connected && s->type != __C_DGRAM) {
@@ -199,6 +230,20 @@ static inline ssize_t __c_socket_recv(struct __c_description *d, void *data,
         total = left;
       }
     }
+    /* Only the first read of an entry can take its rights. A peek borrows
+     * the list and leaves ownership with the receive queue. */
+    int boundary = p->rights != NULL;
+    if (boundary) {
+      if (rights) {
+        *rights = p->rights;
+      }
+      if (!(flags & __C_PEEK)) {
+        if (!rights) {
+          __c_rights_discard(p->rights);
+        }
+        p->rights = NULL;
+      }
+    }
     if (flags & __C_PEEK) {
       p = p->next;
     } else {
@@ -214,20 +259,27 @@ static inline ssize_t __c_socket_recv(struct __c_description *d, void *data,
         e->length -= n;
       }
     }
-    if (packet || total == size) {
+    if (boundary || packet || total == size) {
       break;
     }
   }
   return total;
 }
 
+static inline ssize_t __c_socket_recv(struct __c_description *d, void *data,
+                                      size_t size, int flags, int *result,
+                                      struct __c_local_name *sender) {
+  return __c_socket_recv_control(d, data, size, flags, result, sender, NULL);
+}
+
 /* Stage the vectors as one operation so packet boundaries, short reads and
  * MSG_PEEK apply to the message as a whole. Never allocate beyond the queue. */
-static inline ssize_t __c_socket_vector(struct __c_description *d,
-                                        const struct iovec *list, size_t count,
-                                        int flags, int writing, int *result,
-                                        struct __c_endpoint *dest,
-                                        struct __c_local_name *sender) {
+static inline ssize_t __c_socket_vector_control(struct __c_description *d,
+                                                const struct iovec *list, size_t count,
+                                                int flags, int writing, int *result,
+                                                struct __c_endpoint *dest,
+                                                struct __c_local_name *sender,
+                                                struct __c_rights **rights) {
   if (count > IOV_MAX) {
     return __c_path_error(EMSGSIZE);
   }
@@ -255,7 +307,8 @@ static inline ssize_t __c_socket_vector(struct __c_description *d,
     return __c_path_error(ENOMEM);
   }
   ssize_t n = writing ? (ssize_t)bytes
-                      : __c_socket_recv(d, buffer, bytes, flags, result, sender);
+                      : __c_socket_recv_control(d, buffer, bytes, flags, result, sender,
+                                                rights);
   size_t offset = 0;
   for (size_t i = 0; i < count && n > 0 && offset < (size_t)n; i++) {
     size_t part = list[i].iov_len;
@@ -273,9 +326,18 @@ static inline ssize_t __c_socket_vector(struct __c_description *d,
     offset += part;
   }
   if (writing) {
-    n = __c_socket_send(d, buffer, bytes, flags, dest);
+    n = __c_socket_send_control(d, buffer, bytes, flags, dest, rights);
   }
   free(buffer);
   return n;
+}
+
+static inline ssize_t __c_socket_vector(struct __c_description *d,
+                                        const struct iovec *list, size_t count,
+                                        int flags, int writing, int *result,
+                                        struct __c_endpoint *dest,
+                                        struct __c_local_name *sender) {
+  return __c_socket_vector_control(d, list, count, flags, writing, result, dest, sender,
+                                   NULL);
 }
 #endif

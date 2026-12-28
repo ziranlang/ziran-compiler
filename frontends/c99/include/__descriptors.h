@@ -2,6 +2,7 @@
 #define ZIRAN_C99_LIBC_DESCRIPTORS_H
 #include <__paths.h>
 #include <__fd_limits.h>
+#include <__page_state.h>
 #include <limits.h>
 #include <stdint.h>
 
@@ -119,18 +120,8 @@ static inline void android_fdsan_exchange_owner_tag(int fd, uint64_t expected,
 
 #include <__file_locks.h>
 
-/* dup2, dup3 and close_range replace or drop the kernel handle without
- * performing Bionic's owner exchange. Preserve the tag on its number. */
-static inline int __c_close_fd(int fd) {
-  struct __c_description *d = __c_get_fd(fd);
-  if (!d) {
-    return -1;
-  }
-  if (d->file) {
-    __c_drop_ranges(d->file);
-  }
-  __c_slots[fd].description = NULL;
-  __c_slots[fd].flags = 0;
+/* The last reference may be in a Unix socket receive queue. */
+static inline int __c_description_put(struct __c_description *d) {
   if (!--d->references) {
     __c_unwatch_all(d);
     if (d->file) {
@@ -151,6 +142,21 @@ static inline int __c_close_fd(int fd) {
     }
   }
   return 0;
+}
+
+/* dup2, dup3 and close_range replace or drop the kernel handle without
+ * performing Bionic's owner exchange. Preserve the tag on its number. */
+static inline int __c_close_fd(int fd) {
+  struct __c_description *d = __c_get_fd(fd);
+  if (!d) {
+    return -1;
+  }
+  if (d->file) {
+    __c_drop_ranges(d->file);
+  }
+  __c_slots[fd].description = NULL;
+  __c_slots[fd].flags = 0;
+  return __c_description_put(d);
 }
 
 static inline int android_fdsan_close_with_tag(int fd, uint64_t tag) {
@@ -244,6 +250,13 @@ static inline int fcntl(int fd, int cmd, ...) {
      * subsequent changes to the program bytes. */
     if ((arg & F_SEAL_EXEC) && (file->mode & 0111)) {
       arg |= content;
+    }
+    if (arg & F_SEAL_WRITE) {
+      for (struct __c_mapping *m = __c_mappings; m; m = m->next) {
+        if (m->file == file && m->shared && (m->allowed & __C_PAGE_WRITE)) {
+          return __c_path_error(EBUSY);
+        }
+      }
     }
     file->seals |= arg;
     return 0;

@@ -243,6 +243,10 @@ static inline int __c_reserve_file(__c_file *file, off64_t length) {
     if (!bytes) {
       return __c_path_error(ENOMEM);
     }
+    /* A shared memfd view exposes a zero-filled partial page after EOF. */
+    if (file->memfd) {
+      memset(bytes + file->capacity, 0, capacity - file->capacity);
+    }
     file->data = bytes;
     file->capacity = capacity;
   }
@@ -263,7 +267,14 @@ static inline int __c_resize_file(__c_file *file, off64_t length) {
   if (n < file->length && file->truncate_spans) {
     file->truncate_spans(file, n);
   }
-  if (n > file->length) {
+  /* New memfd storage is zeroed at reservation. Growing the file exposes
+   * writes through its last mapped page. Truncating, even to the same
+   * length, clears the unused tail so a later extension cannot revive it. */
+  if (file->memfd) {
+    if (n <= file->length && n < file->capacity) {
+      memset(file->data + n, 0, file->capacity - n);
+    }
+  } else if (n > file->length) {
     memset(file->data + file->length, 0, n - file->length);
   }
   file->length = n;

@@ -25,6 +25,9 @@ enum {
 typedef struct AMediaExtractor {
   AMediaDataSource source;
   uint8_t *packet;
+  uint8_t cache[2048];
+  off64_t cache_start;
+  size_t cached;
   uint32_t packet_size;
   int fd, selected;
   off64_t start;
@@ -61,18 +64,19 @@ static inline uint32_t __c_wave_u32(const uint8_t *p) {
   return __c_wave_u16(p) | (__c_wave_u16(p + 2) << 16);
 }
 
-/* Callers may supply fewer bytes than requested. Fill in order, stopping
- * on EOF or an error. All offsets have been bounded by the RIFF parser. */
-static inline ssize_t __c_wave_read(AMediaExtractor *e, uint8_t *dst, size_t size,
+/* The API 28 callback bridge fills a request across short reads. A plain
+ * negative callback result is an error even after a partial transfer. Only
+ * Stagefright's own ERROR_END_OF_STREAM preserves those bytes. */
+static inline ssize_t __c_wave_fill(AMediaExtractor *e, uint8_t *dst, size_t size,
                                     off64_t pos) {
-  if (!e->source.read_at) {
-    return pread64(e->fd, dst, size, pos);
-  }
   size_t done = 0;
   while (done < size) {
     ssize_t n =
         e->source.read_at(e->source.userdata, pos + done, dst + done, size - done);
-    if (n <= 0) {
+    if (n < 0) {
+      return n == -1011 && done ? (ssize_t)done : n;
+    }
+    if (!n) {
       break;
     }
     if ((size_t)n > size - done) {
@@ -81,6 +85,47 @@ static inline ssize_t __c_wave_read(AMediaExtractor *e, uint8_t *dst, size_t siz
     done += n;
   }
   return (ssize_t)done;
+}
+
+/* Android 9 TinyCacheSource fills 2 KiB on a small miss, including a short
+ * final packet. Preserve the cached prefix when a request spans the window.
+ * File descriptors use positioned reads without the callback cache. */
+static inline ssize_t __c_wave_read(AMediaExtractor *e, uint8_t *dst, size_t size,
+                                    off64_t pos) {
+  if (!e->source.read_at) {
+    return pread64(e->fd, dst, size, pos);
+  }
+  size_t prefix = 0;
+  if (pos >= e->cache_start && pos - e->cache_start < (off64_t)e->cached) {
+    size_t offset = (size_t)(pos - e->cache_start);
+    prefix = e->cached - offset;
+    if (prefix > size) {
+      prefix = size;
+    }
+    memcpy(dst, e->cache + offset, prefix);
+    if (prefix == size) {
+      return (ssize_t)size;
+    }
+    pos += prefix;
+    dst += prefix;
+    size -= prefix;
+  }
+  if (size >= sizeof e->cache) {
+    ssize_t n = __c_wave_fill(e, dst, size, pos);
+    return n < 0 ? n : (ssize_t)prefix + n;
+  }
+  ssize_t n = __c_wave_fill(e, e->cache, sizeof e->cache, pos);
+  e->cached = 0;
+  if (n <= 0) {
+    return n < 0 ? n : (ssize_t)prefix;
+  }
+  e->cache_start = pos;
+  e->cached = (size_t)n;
+  if (size > e->cached) {
+    size = e->cached;
+  }
+  memcpy(dst, e->cache, size);
+  return (ssize_t)(prefix + size);
 }
 
 /* Keep complete PCM or G.711 frames within both the source and the RIFF chunk. */
@@ -168,6 +213,7 @@ AMediaExtractor_setDataSourceCustom(AMediaExtractor *e, AMediaDataSource *source
     return AMEDIA_ERROR_UNKNOWN;
   }
   /* Android 9 snapshots the callbacks. The caller still owns the userdata. */
+  e->cached = 0;
   e->source = *source;
   ssize_t size = e->source.get_size(e->source.userdata);
   media_status_t status = __c_wave_open(e, 0, size == -1 ? INT64_MAX : size);

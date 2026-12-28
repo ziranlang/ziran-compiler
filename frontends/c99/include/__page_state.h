@@ -19,6 +19,12 @@ struct __c_mapping {
 };
 struct __c_mapping *__c_mappings;
 
+/* Truncation invalidates complete pages in every shared memfd view. The
+ * final partial page is still accessible, without increasing the file size. */
+#define __C_PAST_MEMFD(m, last)                                                        \
+  ((m)->shared && (m)->file->memfd &&                                                  \
+   (uint64_t)(m)->offset + (last) * (m)->page_size >= (m)->file->length)
+
 /* The C frontend calls this through __c_page_address at dereference, never
  * when computing a pointer. Descriptor transfers validate without touching
  * pages so that a failed or short transfer does not populate the buffer.
@@ -39,6 +45,9 @@ static inline uintptr_t __c_page_span(const void *address, size_t length,
       return 0;
     }
     size_t last = (start + length - 1) / m->page_size;
+    if (__C_PAST_MEMFD(m, last)) {
+      return 0;
+    }
     for (size_t i = start / m->page_size; i <= last; i++) {
       if (!(m->state[i] & (writing ? __C_PAGE_WRITE : __C_PAGE_READ))) {
         return 0;
