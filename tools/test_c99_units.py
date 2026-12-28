@@ -25,10 +25,10 @@ def main():
 
         entry = work / 'main.c'
         entry.write_text('''#define LOCAL 3
-static int local(void) { return LOCAL; }
-extern int data;
+static __attribute__((noinline, unused)) int local(void) { return LOCAL; }
+extern int data __attribute__((unused));
 int add(int);
-int main(void) { return add(local()) + data != 42; }
+int main(void) { int ignored __attribute__((unused)); return add(local()) + data != 42; }
 ''')
         unit = work / 'add.c'
         unit.write_text('''#ifdef LOCAL
@@ -55,6 +55,11 @@ int add(int n) { return local() + n + from_peer(); }
                overlay=json.dumps({str(peer): 'int data=29; int from_peer(void){ return 3; }'}))
         invoke('run', 'edited.zx')
         assert (work / 'edited.zx').read_bytes() != (work / 'app.zx').read_bytes()
+        for hint, diagnostic in [('packed', 'unsupported C attribute packed'),
+                                 ('unused(1)', "expected ')'"), ('unused,', 'attribute name')]:
+            payload = entry.read_text().replace('noinline, unused', hint)
+            invoke('encode', *files, '--overlay-stdin', '-o', 'bad.zx', error=diagnostic,
+                   overlay=json.dumps({str(entry): payload}))
         invoke('check', *files, './main.c', error='repeated C entry')
         invoke('check', *files, 'missing.c', error='cannot resolve C source')
         invoke('build', *files, '-o', 'add.c', error='overwrite source')

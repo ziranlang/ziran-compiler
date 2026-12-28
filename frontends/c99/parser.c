@@ -157,6 +157,29 @@ static CRecord *lookup_record(C99 *c, const char *tag) {
   return NULL;
 }
 
+static int attribute_start(C99 *c) {
+  return kind(c) == C_TOK_NAME && !strcmp(peek(c)->text, "__attribute__");
+}
+
+/* These two host compiler hints have no effect on ZX layout or linkage.
+ * Never discard arbitrary attributes, especially those changing the ABI. */
+static void declaration_hints(C99 *c) {
+  while (attribute_start(c)) {
+    accept(c, C_TOK_NAME);
+    expect(c, '(', "'('");
+    expect(c, '(', "'('");
+    do {
+      CTok *hint = peek(c);
+      expect(c, C_TOK_NAME, "attribute name");
+      if (strcmp(hint->text, "noinline") && strcmp(hint->text, "unused")) {
+        c99_error(c, hint->line, hint->file, "unsupported C attribute %s", hint->text);
+      }
+    } while (accept(c, ','));
+    expect(c, ')', "')'");
+    expect(c, ')', "')'");
+  }
+}
+
 /* True when the current token can begin declaration-specifiers (C99 6.7.2
  * ambiguity rule: type keywords, storage classes and typedef names start a
  * declaration rather than an expression statement). */
@@ -190,7 +213,7 @@ static int is_type_kind(C99 *c) {
     return 1;
   case C_TOK_NAME: {
     CVar *v = lookup(c, c->tokens[c->at].text);
-    return v && v->storage == 3;
+    return (v && v->storage == 3) || attribute_start(c);
   }
   default:
     return 0;
@@ -638,6 +661,10 @@ static CType *parse_type_name(C99 *c) {
   CType *enum_type = NULL;
   for (;;) {
     int k = kind(c);
+    if (k == C_TOK_NAME && attribute_start(c)) {
+      declaration_hints(c);
+      continue;
+    }
     if (k == C_KW_COMPLEX || k == C_KW_IMAGINARY) {
       if (saw_complex || saw_imaginary) {
         c99_error(c, c->line, c->file, "conflicting floating type domains");
@@ -831,6 +858,7 @@ static void identifier_parameters(C99 *c, CType *fn) {
       const char *name = NULL;
       CType *type = NULL;
       declarator(c, base, &name, &type);
+      declaration_hints(c);
       CVar *v = name ? scope_var(c, c->scope, name) : NULL;
       if (!name || !v || v->type || !type || type->kind == C_VOID) {
         c99_error(c, c->line, c->file, "invalid parameter declaration");
@@ -2324,6 +2352,7 @@ static void declaration(C99 *c, CStmt *block) {
     const char *name = NULL;
     CType *type = NULL;
     declarator(c, base, &name, &type);
+    declaration_hints(c);
     if (!type) {
       c99_error(c, line, file, "declarator expected");
     }
@@ -2533,6 +2562,7 @@ static void external_declaration(C99 *c) {
     const char *name = NULL;
     CType *type = NULL;
     declarator(c, base, &name, &type);
+    declaration_hints(c);
     if (!name) {
       c99_error(c, line, file, "declaration name expected");
     }

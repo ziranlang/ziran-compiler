@@ -10,8 +10,6 @@
  * lexed and spliced into the same stream, so directives and macros nest
  * naturally. Output becomes the parser's token stream. */
 
-typedef struct CHide CHide;
-
 struct CHide {
   const char *name;
   CHide *next;
