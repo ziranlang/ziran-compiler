@@ -78,6 +78,7 @@ static const char private_files_support[] =
     "readText():string{return $recording({op:'read',path:this.relative});}\n"
     "writeText(text:string){$recording({op:'write',path:this.relative,text});}\n"
     "appendText(text:string){$recording({op:'append',path:this.relative,text});}\n"
+    "readLines():string[]{return this.useLines((lines:any)=>lines.toList());}\n"
     "useLines(block:any):any{\n"
     "const text=this.readText();let open=true;\n"
     "const rows=function*():Generator<any,any,any>{\n"
