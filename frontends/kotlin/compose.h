@@ -828,6 +828,24 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
                "$KState($initial)))(%s)",
                p->file_id, site, initial);
   }
+  if (lazy_symbol(p, n, "rememberLazyListState")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "rememberLazyListState outside composition");
+    }
+    need(p, "(");
+    Text initial = "0";
+    if (!at(p, ")")) {
+      Parser named = *p;
+      if (take(&named, "initialFirstVisibleItemIndex") && take(&named, "=")) {
+        *p = named;
+      }
+      initial = expr(p, 0);
+      take(p, ",");
+    }
+    need(p, ")");
+    p->compose_used = p->list_state_used = 1;
+    return fmt(p, "$listState($scope,'%u:%zu',%s)", p->file_id, site, initial);
+  }
   if (runtime_symbol(p, n, "rememberCoroutineScope")) {
     if (!p->rendering && !p->collecting) {
       source_error(p->src, site, "rememberCoroutineScope outside composition");
@@ -906,6 +924,17 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
   }
   return NULL;
 }
+
+/* The position is shared with the mounted list. See list_position in the UI
+ * module for its format. */
+static const char list_state_support[] =
+    "class $KLazyListState{constructor(public s:any){}\n"
+    "get firstVisibleItemIndex():number{"
+    "return Math.floor($observe(this.s)/1048576);}\n"
+    "requestScrollToItem(index:number):void{$scrollList(this.s,index);}}\n"
+    "function $listState(scope:any,site:string,index:number):any{"
+    "const cell=$saveCell(scope,site,[],()=>$state(index*1048576));"
+    "return $remember(scope,site+':list',[cell],()=>new $KLazyListState(cell));}\n";
 
 /* Waiting callers show their messages in turn. The host dismisses each one,
  * and cancelling the caller hides its message through the same cleanup. */

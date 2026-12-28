@@ -77,7 +77,8 @@ typedef struct {
   Text function_exit;
   int in_use, use_used, serializable_used;
   int filter_input;
-  int json_used, sequence_used, in_sequence, builder_used, effect_used, snackbar_used;
+  int json_used, sequence_used, in_sequence, builder_used, effect_used, snackbar_used,
+      list_state_used;
   unsigned depth, method_arity;
   Name *fields, *locals, *enum_entries, *wildcards;
   Text enum_owner;
@@ -4334,7 +4335,11 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
         !(local && local->declared_type &&
           lookup(p->source_types, local->declared_type))) {
       p->equality_used = 1;
-      return fmt(p, "$mappedList(%s%smap(%s))", x, dot, named_lambda(p, 0, n));
+      /* A list maps inline, so its lambda may call composables. A flow does not. */
+      Text owner = receiver_type(p, x);
+      int inlined = !owner || !strstr(owner, "Flow");
+      return fmt(p, "$mappedList(%s%smap(%s))", x, dot,
+                 named_lambda(p, inlined ? -1 : 0, n));
     }
     return fmt(p, "%s%s%s(%s)", x, dot, n, named_lambda(p, 0, n));
   }
@@ -6297,6 +6302,11 @@ static Node *kotlin_tree(Parser *p, Text body) {
     body = fmt(
         p, "type IllegalStateException={$exception:string,message:string|null};\n%s",
         body);
+  }
+  if (p->list_state_used) {
+    body =
+        fmt(p, "import {scrollList as $scrollList} from 'ziran/ui/composition';\n%s%s",
+            list_state_support, body);
   }
   if (p->snackbar_used) {
     body = fmt(p, "%s%s", snackbar_support, body);

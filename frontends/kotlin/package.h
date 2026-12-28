@@ -212,6 +212,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.coroutine_used |= p.coroutine_used;
     shared.mutex_used |= p.mutex_used;
     shared.snackbar_used |= p.snackbar_used;
+    shared.list_state_used |= p.list_state_used;
     shared.state_flow_used |= p.state_flow_used;
     shared.equality_used |= p.equality_used;
     shared.pair |= p.pair;

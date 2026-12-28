@@ -989,8 +989,10 @@ static Text lazy_column(Parser *p, size_t site) {
   Text body = block(p);
   p->rendering = 1;
   p->lazy_builder = outer;
+  p->scroll_used = 1;
   return fmt(p,
-             "$column($scope,'%u:%zu',{%s},(()=>{const $sections:any[]=[];%s return "
+             "$column($scope,'%u:%zu',{move:$scrollTo,%s},(()=>{const "
+             "$sections:any[]=[];%s return "
              "$sections;})())",
              p->file_id, site, options, body);
 }
