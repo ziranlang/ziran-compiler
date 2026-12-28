@@ -12,7 +12,6 @@ static inline int __c_send_self(int thread, int number, int code, union sigval v
   if (!number) {
     return 0;
   }
-  __c_mask_sanitize(&__c_blocked);
   if (sigismember(&__c_blocked, number)) {
     return __c_enqueue(number, thread, code, value);
   }

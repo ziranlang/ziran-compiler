@@ -83,6 +83,15 @@ static inline int sigtimedwait64(const sigset64_t *mask, siginfo_t *info,
   return number;
 }
 
+static inline int __rt_sigtimedwait(const sigset64_t *mask, siginfo_t *info,
+                                    const struct timespec *timeout, size_t size) {
+  if (size != sizeof *mask || !mask) {
+    errno = size != sizeof *mask ? EINVAL : EFAULT;
+    return -1;
+  }
+  return sigtimedwait64(mask, info, timeout);
+}
+
 static inline int sigtimedwait(const sigset_t *mask, siginfo_t *info,
                                const struct timespec *timeout) {
   return sigtimedwait64(mask, info, timeout);
@@ -109,16 +118,31 @@ static inline int sigwait(const sigset_t *mask, int *out) {
   return sigwait64(mask, out);
 }
 
-static inline int __c_interrupt_wait(const sigset_t *mask) {
-  sigset_t temporary = *mask, old;
-  __c_mask_sanitize(&temporary);
+static inline int __c_interrupt_mask(sigset_t temporary) {
+  sigset_t old;
+  __c_kernel_mask(&temporary);
   if ((__c_pending.words[0] & ~temporary.words[0]) ||
       (__c_pending.words[1] & ~temporary.words[1])) {
-    sigprocmask(SIG_SETMASK, &temporary, &old);
-    sigprocmask(SIG_SETMASK, &old, NULL);
+    __c_change_mask(SIG_SETMASK, &temporary, &old, 1);
+    __c_change_mask(SIG_SETMASK, &old, NULL, 1);
     return 1;
   }
   return 0;
+}
+
+static inline int __c_interrupt_wait(const sigset_t *mask) {
+  sigset_t temporary = *mask;
+  __c_mask_sanitize(&temporary);
+  return __c_interrupt_mask(temporary);
+}
+
+static inline int __rt_sigsuspend(const sigset64_t *mask, size_t size) {
+  if (size != sizeof *mask || !mask) {
+    errno = size != sizeof *mask ? EINVAL : EFAULT;
+    return -1;
+  }
+  errno = __c_interrupt_mask(*mask) ? EINTR : ENOTSUP;
+  return -1;
 }
 
 static inline int sigsuspend64(const sigset64_t *mask) {

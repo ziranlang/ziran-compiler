@@ -40,15 +40,21 @@ struct __c_disposition {
   unsigned pending;
 };
 struct __c_disposition __c_signals[65];
-sigset_t __c_blocked;
+/* Bionic starts with the reserved signal 32 blocked. Direct kernel mask
+ * operations may later change it, including across delivery and queries. */
+sigset_t __c_blocked = {{0x80000000U, 0}};
 sigset_t __c_pending;
 unsigned long __c_signal_generation;
 unsigned long __c_signal_handled;
 #include <__signal_queue.h>
 
-static inline void __c_mask_sanitize(sigset_t *mask) {
+static inline void __c_kernel_mask(sigset_t *mask) {
   sigdelset(mask, SIGKILL);
   sigdelset(mask, SIGSTOP);
+}
+
+static inline void __c_mask_sanitize(sigset_t *mask) {
+  __c_kernel_mask(mask);
   /* Bionic keeps bit 32 blocked and bits 33 through 41 unblocked. */
   mask->words[0] |= 0x80000000U;
   mask->words[1] &= ~0x1ffU;
@@ -185,14 +191,13 @@ static inline int raise(int number) {
   if (!__c_signal_valid(number)) {
     return -1;
   }
-  __c_mask_sanitize(&__c_blocked);
   int result = __c_deliver(number);
   __c_signal_flush();
   return result;
 }
 
-static inline int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
-  __c_mask_sanitize(&__c_blocked);
+static inline int __c_change_mask(int how, const sigset_t *set, sigset_t *old,
+                                  int raw) {
   if (__c_poll_intervals) {
     __c_poll_intervals();
   }
@@ -209,13 +214,31 @@ static inline int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
     } else {
       return EINVAL;
     }
-    __c_mask_sanitize(&__c_blocked);
+    if (raw) {
+      __c_kernel_mask(&__c_blocked);
+    } else {
+      __c_mask_sanitize(&__c_blocked);
+    }
   }
   if (old) {
     *old = current;
   }
   if (set) {
     __c_signal_flush();
+  }
+  return 0;
+}
+
+static inline int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
+  return __c_change_mask(how, set, old, 0);
+}
+
+static inline int __rt_sigprocmask(int how, const sigset64_t *set, sigset64_t *old,
+                                   size_t size) {
+  int error = size == sizeof(sigset64_t) ? __c_change_mask(how, set, old, 1) : EINVAL;
+  if (error) {
+    errno = error;
+    return -1;
   }
   return 0;
 }
@@ -247,6 +270,20 @@ static inline int sigpending(sigset_t *set) {
 
 static inline int sigpending64(sigset64_t *set) {
   return sigpending(set);
+}
+
+/* rt_sigpending accepts a short output and leaves the unused bytes alone. */
+static inline int __rt_sigpending(sigset64_t *out, size_t size) {
+  if (size > sizeof *out || (size && !out)) {
+    errno = size > sizeof *out ? EINVAL : EFAULT;
+    return -1;
+  }
+  sigset64_t pending;
+  sigpending64(&pending);
+  for (size_t i = 0; i < size; ++i) {
+    ((unsigned char *)out)[i] = ((unsigned char *)&pending)[i];
+  }
+  return 0;
 }
 
 static inline int sighold(int number) {
