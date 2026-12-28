@@ -176,6 +176,30 @@ static inline FILE *fopen(const char *path, const char *mode) {
 #include <__memstream.h>
 #include <__stream_hooks.h>
 
+/* Make room for END bytes and fill a gap that seeking past the end left. */
+static inline int __c_extend(FILE *f, size_t end) {
+  if (end > f->file->capacity) {
+    size_t cap = f->file->capacity ? f->file->capacity : 64;
+    while (cap < end) {
+      if (cap > (size_t)-1 / 2) {
+        return EOF;
+      }
+      cap *= 2;
+    }
+    unsigned char *data = realloc(f->file->data, cap);
+    if (!data) {
+      return EOF;
+    }
+    f->file->data = data;
+    f->file->capacity = cap;
+  }
+  if (f->file->length < f->position) {
+    memset(f->file->data + f->file->length, 0, f->position - f->file->length);
+    f->file->length = f->position;
+  }
+  return 0;
+}
+
 static inline int __c_send_byte(FILE *f, unsigned char c) {
   if (f->channel) {
     if (f->channel < 2 || __zxv_c_stream(f->channel - 1, c) == EOF) {
@@ -197,25 +221,9 @@ static inline int __c_send_byte(FILE *f, unsigned char c) {
   if (f->append) {
     f->position = f->file->length;
   }
-  if (f->position >= f->file->capacity) {
-    size_t cap = f->file->capacity ? f->file->capacity : 64;
-    while (cap <= f->position) {
-      if (cap > (size_t)-1 / 2) {
-        f->error = 1;
-        return EOF;
-      }
-      cap *= 2;
-    }
-    unsigned char *data = realloc(f->file->data, cap);
-    if (!data) {
-      f->error = 1;
-      return EOF;
-    }
-    f->file->data = data;
-    f->file->capacity = cap;
-  }
-  while (f->file->length < f->position) {
-    f->file->data[f->file->length++] = 0;
+  if (f->position == (size_t)-1 || __c_extend(f, f->position + 1)) {
+    f->error = 1;
+    return EOF;
   }
   f->file->data[f->position++] = c;
   f->dirty = 1;
@@ -551,33 +559,68 @@ static inline char *gets(char *s) {
   return s;
 }
 
-static inline size_t fread(void *dest, size_t size, size_t count, FILE *f) {
-  unsigned char *out = dest;
-  if (!size) {
+/* Copy what an unbuffered plain file holds at the position in one step. The
+ * callers move the rest byte by byte, which also reports the end and errors. */
+static inline size_t __c_read_block(FILE *f, unsigned char *out, size_t n) {
+  if (f->channel || f->buffer || f->read_bytes || f->has_pushback || f->eof ||
+      !f->readable || f->position >= f->file->length || __c_orient(f, -1) > 0) {
     return 0;
   }
-  for (size_t i = 0; i < count; i++) {
-    for (size_t k = 0; k < size; k++) {
-      int c = fgetc(f);
-      if (c == EOF) {
-        return i;
-      }
-      *out++ = c;
+  size_t left = f->file->length - f->position;
+  n = n < left ? n : left;
+  f->direction = -1;
+  __c_file_event(f->file, f->file->name, __C_IN_ACCESS, 0);
+  memcpy(out, f->file->data + f->position, n);
+  f->position += n;
+  return n;
+}
+
+static inline size_t __c_write_block(FILE *f, const unsigned char *in, size_t n) {
+  if (f->channel || f->buffer || f->write_bytes || f->fixed || f->publish_length ||
+      !f->writable || __c_orient(f, -1) > 0) {
+    return 0;
+  }
+  if (f->append) {
+    f->position = f->file->length;
+  }
+  if (n > (size_t)-1 - f->position || __c_extend(f, f->position + n)) {
+    return 0;
+  }
+  f->direction = 1;
+  memcpy(f->file->data + f->position, in, n);
+  f->position += n;
+  f->dirty = 1;
+  if (f->file->length < f->position) {
+    f->file->length = f->position;
+  }
+  return n;
+}
+
+static inline size_t fread(void *dest, size_t size, size_t count, FILE *f) {
+  unsigned char *out = dest;
+  if (!size || !count) {
+    return 0;
+  }
+  size_t total = count > (size_t)-1 / size ? (size_t)-1 : size * count;
+  for (size_t at = __c_read_block(f, out, total); at < total; at++) {
+    int c = fgetc(f);
+    if (c == EOF) {
+      return at / size;
     }
+    out[at] = c;
   }
   return count;
 }
 
 static inline size_t fwrite(const void *src, size_t size, size_t count, FILE *f) {
   const unsigned char *in = src;
-  if (!size) {
+  if (!size || !count) {
     return 0;
   }
-  for (size_t i = 0; i < count; i++) {
-    for (size_t k = 0; k < size; k++) {
-      if (fputc(*in++, f) == EOF) {
-        return i;
-      }
+  size_t total = count > (size_t)-1 / size ? (size_t)-1 : size * count;
+  for (size_t at = __c_write_block(f, in, total); at < total; at++) {
+    if (fputc(in[at], f) == EOF) {
+      return at / size;
     }
   }
   return count;
