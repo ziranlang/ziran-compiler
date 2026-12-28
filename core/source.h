@@ -609,6 +609,7 @@ struct SourceModule {
   uint32_t evaluator;
   // Ordered static imports only. Dynamic imports start a separate evaluation.
   ModuleImport *imports;
+  Node *missing_request;     /* Unresolved static dependency of this graph. */
   ModuleImport *defer_waits; /* Async dependencies started by import.defer(). */
   ReceiverImport *receiver_imports;
   SourceModule *cycle, *stack_next;

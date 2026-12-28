@@ -4430,6 +4430,11 @@ static uint32_t expression_at(Function *f, Node *n) {
   return n->member_name->value = expression_value(f, n);
 }
 
+static void reject_missing_request(Function *f, Node *request) {
+  uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
+  EMIT(f, THROW, TEMP(f, CALL, error, string(f, request->text)));
+}
+
 /* Back edges only need the in-progress guard. An importer outside the
  * component must wait for the job that started evaluating the cycle. */
 static uint32_t evaluate_module(Function *f, SourceModule *target, int internal) {
@@ -4854,6 +4859,10 @@ static uint32_t expression_value(Function *f, Node *n) {
     }
     if (n->kind == N_OBJECT && n->symbol && n->symbol->namespace_module) {
       SourceModule *target = n->symbol->namespace_module;
+      if (target->missing_request) {
+        reject_missing_request(f, target->missing_request);
+        return undefined(f);
+      }
       int defer = n->flags & F_IMPORT_DEFER;
       uint32_t module = target->index,
                slot = defer ? target->defer_slot : target->namespace_slot;
@@ -6404,6 +6413,11 @@ static void lower_script(Function *init, SourceModule *module) {
     output(&body)->code[first].args[1] = output(&body)->length;
     uint32_t current = TEMP(&body, BUILTIN, ZX_BUILTIN_TASK_AWAITABLE);
     EMIT(&body, GLOBAL_SET, module->index, slot, TEMP(&body, CALL, current));
+  }
+  /* A linked import() enters here directly. Reject before evaluating
+   * even the first sibling of an unresolved dependency. */
+  if (module->missing_request) {
+    reject_missing_request(&body, module->missing_request);
   }
   if (module->evaluating_slot) {
     EMIT(&body, GLOBAL_SET, module->index, module->evaluating_slot - 1,

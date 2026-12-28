@@ -581,8 +581,8 @@ static const char *library_sdk(Frontend *f, const char *source) {
                                                : getenv("ZIRAN_ROOT");
 }
 
-static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const char *name,
-                          int source) {
+static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
+                             const char *name, int source, int allow_missing) {
   if (name[0] != '.' && !host_absolute(name)) {
     PackageImport kind = PACKAGE_SOURCE;
     if (!source) {
@@ -658,6 +658,9 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
       resolved = host_realpath(candidate);
     }
   }
+  if (!resolved && allow_missing) {
+    return NULL;
+  }
   if (!resolved) {
     source_error(node->source, node->start, "module or resource does not exist: %s",
                  name);
@@ -669,6 +672,11 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
     return remember_import(f, slot, candidate, path, PACKAGE_SOURCE, FILE_IMPORT);
   }
   return path;
+}
+
+static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const char *name,
+                          int source) {
+  return resolve_request(f, from, node, name, source, 0);
 }
 
 const char *frontend_asset_path(Frontend *f, Node *node, const char *name) {
@@ -2704,10 +2712,15 @@ imports:
         source_error(n->source, n->start, "incompatible resource import %s", n->text);
       }
       int resource = text || stylesheet || binary;
-      const char *target = m->script  ? frontend_script_path(f, m, n)
-                           : resource ? frontend_asset_path(f, n, name)
-                                      : resolve_path(f, m, n, name, 1);
+      const char *target =
+          m->script ? frontend_script_path(f, m, n)
+          : resource
+              ? frontend_asset_path(f, n, name)
+              : resolve_request(f, m, n, name, 1, runtime && frontend_javascript(m));
       if (!target) {
+        if (!m->script && !(n->flags & F_ASYNC) && !m->missing_request) {
+          m->missing_request = n;
+        }
         continue;
       }
       n->a = source_node(&m->source, N_STRING, n->start);
@@ -3158,8 +3171,16 @@ static void mark_waiting(Frontend *f) {
   for (int again = 1; again;) {
     again = 0;
     for (SourceModule *m = f->modules; m; m = m->next) {
-      for (ModuleImport *e = m->imports; !m->script && !m->waits && e; e = e->next) {
-        again |= m->waits = e->target->waits;
+      for (ModuleImport *e = m->imports; !m->script && e; e = e->next) {
+        if (!m->waits && e->target->waits) {
+          again = m->waits = 1;
+        }
+        /* Dynamic requests start separate graphs. Propagate link errors
+         * across all static edges, including deferred ones, before pruning. */
+        if (!m->missing_request && e->target->missing_request) {
+          m->missing_request = e->target->missing_request;
+          again = 1;
+        }
       }
     }
   }
@@ -3235,6 +3256,11 @@ static void deferred_dependencies(Frontend *f) {
 
 static void link_javascript(Frontend *f) {
   mark_waiting(f);
+  Node *missing = f->entry->missing_request;
+  if (missing) {
+    source_error(missing->source, missing->start,
+                 "module or resource does not exist: %s", missing->text);
+  }
   /* A waiting entry and what it imports run when the program starts, in the order of
    * the imports, and not with the initializers. */
   int has_defer = 0;
