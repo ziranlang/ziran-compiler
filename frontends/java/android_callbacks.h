@@ -3108,65 +3108,78 @@ static const struct {
      "OfField|null;componentType():$sdk_java_lang_invoke_TypeDescriptor_OfField|null;"
      "isArray():boolean;isPrimitive():boolean;",
      "$sdk_java_lang_invoke_TypeDescriptor_OfField", 192, 193},
-    {"java.lang.ref.Cleaner.Cleanable", "clean():void;", "", 193, 193},
+    {"java.lang.invoke.TypeDescriptor.OfMethod",
+     "descriptorString():string;changeParameterType(p0:number,p1:$sdk_java_lang_invoke_"
+     "TypeDescriptor_OfField|null):$sdk_java_lang_invoke_TypeDescriptor_OfMethod|null;"
+     "changeReturnType(p0:$sdk_java_lang_invoke_TypeDescriptor_OfField|null):$sdk_java_"
+     "lang_invoke_TypeDescriptor_OfMethod|null;dropParameterTypes(p0:number,p1:number):"
+     "$sdk_java_lang_invoke_TypeDescriptor_OfMethod|null;insertParameterTypes(p0:"
+     "number,p1:($sdk_java_lang_invoke_TypeDescriptor_OfField|null)[]):$sdk_java_lang_"
+     "invoke_TypeDescriptor_OfMethod|null;parameterArray():($sdk_java_lang_invoke_"
+     "TypeDescriptor_OfField|null)[];parameterCount():number;parameterList():{$java_"
+     "util_List:never}|null;parameterType(p0:number):$sdk_java_lang_invoke_"
+     "TypeDescriptor_OfField|null;returnType():$sdk_java_lang_invoke_TypeDescriptor_"
+     "OfField|null;",
+     "$sdk_java_lang_invoke_TypeDescriptor_OfMethod", 193, 195},
+    {"java.lang.ref.Cleaner.Cleanable", "clean():void;", "", 195, 195},
     {"java.lang.reflect.GenericArrayType",
-     "getGenericComponentType():{$java_lang_reflect_Type:never}|null;", "", 193, 193},
+     "getGenericComponentType():{$java_lang_reflect_Type:never}|null;", "", 195, 195},
     {"java.lang.reflect.GenericDeclaration",
      "getAnnotation(p0:{$java_lang_Class:never}|null):{$java_lang_annotation_"
      "Annotation:never}|null;getAnnotations():({$java_lang_annotation_Annotation:never}"
      "|null)[];getDeclaredAnnotations():({$java_lang_annotation_Annotation:never}|null)"
      "[];getTypeParameters():($sdk_java_lang_reflect_TypeVariable|null)[];",
-     "$sdk_java_lang_reflect_GenericDeclaration", 193, 194},
+     "$sdk_java_lang_reflect_GenericDeclaration", 195, 196},
     {"java.lang.reflect.InvocationHandler",
      "invoke(p0:unknown,p1:{$java_lang_reflect_Method:never}|null,p2:unknown[]):"
      "unknown;",
-     "", 194, 194},
+     "", 196, 196},
     {"java.lang.reflect.Member",
      "getDeclaringClass():{$java_lang_Class:never}|null;getModifiers():number;getName()"
      ":string;isSynthetic():boolean;",
-     "$sdk_java_lang_reflect_Member", 194, 194},
+     "$sdk_java_lang_reflect_Member", 196, 196},
     {"java.lang.reflect.ParameterizedType",
      "getActualTypeArguments():({$java_lang_reflect_Type:never}|null)[];getOwnerType():"
      "{$java_lang_reflect_Type:never}|null;getRawType():{$java_lang_reflect_Type:never}"
      "|null;",
-     "", 194, 194},
+     "", 196, 196},
     {"java.lang.reflect.TypeVariable",
      "getBounds():({$java_lang_reflect_Type:never}|null)[];getGenericDeclaration():$"
      "sdk_java_lang_reflect_GenericDeclaration|null;getName():string;",
-     "$sdk_java_lang_reflect_TypeVariable", 194, 195},
+     "$sdk_java_lang_reflect_TypeVariable", 196, 197},
     {"java.lang.reflect.WildcardType",
      "getLowerBounds():({$java_lang_reflect_Type:never}|null)[];getUpperBounds():({$"
      "java_lang_reflect_Type:never}|null)[];",
-     "", 195, 195},
+     "", 197, 197},
     {"java.net.ContentHandlerFactory",
-     "createContentHandler(p0:string):{$java_net_ContentHandler:never}|null;", "", 195,
-     195},
+     "createContentHandler(p0:string):{$java_net_ContentHandler:never}|null;", "", 197,
+     197},
     {"java.net.CookiePolicy",
      "shouldAccept(p0:{$java_net_URI:never}|null,p1:{$java_net_HttpCookie:never}|null):"
      "boolean;",
-     "", 195, 195},
+     "", 197, 197},
     {"java.net.CookieStore",
      "add(p0:{$java_net_URI:never}|null,p1:{$java_net_HttpCookie:never}|null):void;get("
      "p0:{$java_net_URI:never}|null):{$java_util_List:never}|null;getCookies():{$java_"
      "util_List:never}|null;getURIs():{$java_util_List:never}|null;remove(p0:{$java_"
      "net_URI:never}|null,p1:{$java_net_HttpCookie:never}|null):boolean;removeAll():"
      "boolean;",
-     "", 195, 195},
+     "", 197, 197},
     {"java.net.DatagramSocketImplFactory",
-     "createDatagramSocketImpl():{$java_net_DatagramSocketImpl:never}|null;", "", 195,
-     195},
-    {"java.net.FileNameMap", "getContentTypeFor(p0:string):string;", "", 195, 195},
-    {"java.net.ProtocolFamily", "name():string;", "", 195, 195},
+     "createDatagramSocketImpl():{$java_net_DatagramSocketImpl:never}|null;", "", 197,
+     197},
+    {"java.net.FileNameMap", "getContentTypeFor(p0:string):string;", "", 197, 197},
+    {"java.net.ProtocolFamily", "name():string;", "", 197, 197},
     {"java.net.SocketImplFactory",
-     "createSocketImpl():{$java_net_SocketImpl:never}|null;", "", 195, 195},
+     "createSocketImpl():{$java_net_SocketImpl:never}|null;", "", 197, 197},
     {"java.net.SocketOption", "name():string;type():{$java_lang_Class:never}|null;",
-     "$sdk_java_net_SocketOption", 195, 195},
+     "$sdk_java_net_SocketOption", 197, 197},
     {"java.net.SocketOptions",
-     "getOption(p0:number):unknown;setOption(p0:number,p1:unknown):void;", "", 195,
-     195},
+     "getOption(p0:number):unknown;setOption(p0:number,p1:unknown):void;", "", 197,
+     197},
     {"java.net.URLStreamHandlerFactory",
      "createURLStreamHandler(p0:string):{$java_net_URLStreamHandler:never}|null;", "",
-     195, 195},
+     197, 197},
     {"java.nio.channels.AsynchronousByteChannel",
      "close():void;isOpen():boolean;read$$arity1(p0:{$java_nio_ByteBuffer:never}|null):"
      "{$java_util_concurrent_Future:never}|null;read$$arity3(p0:{$java_nio_ByteBuffer:"
@@ -3174,16 +3187,16 @@ static const struct {
      "write$$arity1(p0:{$java_nio_ByteBuffer:never}|null):{$java_util_concurrent_"
      "Future:never}|null;write$$arity3(p0:{$java_nio_ByteBuffer:never}|null,p1:unknown,"
      "p2:$sdk_java_nio_channels_CompletionHandler|null):void;",
-     "", 195, 196},
-    {"java.nio.channels.AsynchronousChannel", "isOpen():boolean;close():void;", "", 196,
-     196},
-    {"java.nio.channels.Channel", "close():void;isOpen():boolean;", "", 196, 196},
+     "", 197, 198},
+    {"java.nio.channels.AsynchronousChannel", "isOpen():boolean;close():void;", "", 198,
+     198},
+    {"java.nio.channels.Channel", "close():void;isOpen():boolean;", "", 198, 198},
     {"java.nio.channels.CompletionHandler",
      "completed(p0:unknown,p1:unknown):void;failed(p0:{$java_lang_Throwable:never}|"
      "null,p1:unknown):void;",
-     "$sdk_java_nio_channels_CompletionHandler", 196, 196},
+     "$sdk_java_nio_channels_CompletionHandler", 198, 198},
     {"java.nio.channels.InterruptibleChannel", "isOpen():boolean;close():void;", "",
-     196, 196},
+     198, 198},
     {"java.nio.channels.MulticastChannel",
      "bind(p0:{$java_net_SocketAddress:never}|null):$sdk_java_nio_channels_"
      "NetworkChannel|null;getLocalAddress():{$java_net_SocketAddress:never}|null;"
@@ -3195,76 +3208,100 @@ static const struct {
      "$arity3(p0:{$java_net_InetAddress:never}|null,p1:{$java_net_NetworkInterface:"
      "never}|null,p2:{$java_net_InetAddress:never}|null):{$java_nio_channels_"
      "MembershipKey:never}|null;",
-     "", 196, 198},
+     "", 198, 200},
     {"java.nio.channels.NetworkChannel",
      "close():void;isOpen():boolean;bind(p0:{$java_net_SocketAddress:never}|null):$sdk_"
      "java_nio_channels_NetworkChannel|null;getLocalAddress():{$java_net_SocketAddress:"
      "never}|null;getOption(p0:$sdk_java_net_SocketOption|null):unknown;setOption(p0:$"
      "sdk_java_net_SocketOption|null,p1:unknown):$sdk_java_nio_channels_NetworkChannel|"
      "null;supportedOptions():{$java_util_Set:never}|null;",
-     "$sdk_java_nio_channels_NetworkChannel", 198, 200},
+     "$sdk_java_nio_channels_NetworkChannel", 200, 202},
     {"java.nio.channels.ReadableByteChannel",
      "close():void;isOpen():boolean;read(p0:{$java_nio_ByteBuffer:never}|null):number;",
-     "", 200, 200},
+     "", 202, 202},
     {"java.nio.channels.SeekableByteChannel",
      "close():void;isOpen():boolean;position$$arity0():number;position$$arity1(p0:"
      "number):$sdk_java_nio_channels_SeekableByteChannel|null;read(p0:{$java_nio_"
      "ByteBuffer:never}|null):number;size():number;truncate(p0:number):$sdk_java_nio_"
      "channels_SeekableByteChannel|null;write(p0:{$java_nio_ByteBuffer:never}|null):"
      "number;",
-     "$sdk_java_nio_channels_SeekableByteChannel", 200, 201},
+     "$sdk_java_nio_channels_SeekableByteChannel", 202, 203},
     {"java.nio.channels.WritableByteChannel",
      "close():void;isOpen():boolean;write(p0:{$java_nio_ByteBuffer:never}|null):"
      "number;",
-     "", 201, 201},
+     "", 203, 203},
     {"java.nio.file.DirectoryStream",
-     "close():void;iterator():{$java_util_Iterator:never}|null;", "", 201, 201},
-    {"java.nio.file.DirectoryStream.Filter", "accept(p0:unknown):boolean;", "", 201,
-     201},
+     "close():void;iterator():{$java_util_Iterator:never}|null;", "", 203, 203},
+    {"java.nio.file.DirectoryStream.Filter", "accept(p0:unknown):boolean;", "", 203,
+     203},
     {"java.nio.file.PathMatcher",
-     "matches(p0:{$java_nio_file_Path:never}|null):boolean;", "", 201, 201},
+     "matches(p0:{$java_nio_file_Path:never}|null):boolean;", "", 203, 203},
     {"java.nio.file.WatchEvent",
      "context():unknown;count():number;kind():$sdk_java_nio_file_WatchEvent_Kind|null;",
-     "", 201, 202},
+     "", 203, 204},
     {"java.nio.file.WatchEvent.Kind",
      "name():string;type():{$java_lang_Class:never}|null;",
-     "$sdk_java_nio_file_WatchEvent_Kind", 202, 202},
-    {"java.nio.file.WatchEvent.Modifier", "name():string;", "", 202, 202},
+     "$sdk_java_nio_file_WatchEvent_Kind", 204, 204},
+    {"java.nio.file.WatchEvent.Modifier", "name():string;",
+     "$sdk_java_nio_file_WatchEvent_Modifier", 204, 204},
     {"java.nio.file.WatchKey",
      "cancel():void;isValid():boolean;pollEvents():{$java_util_List:never}|null;reset()"
-     ":boolean;watchable():{$java_nio_file_Watchable:never}|null;",
-     "", 202, 202},
+     ":boolean;watchable():$sdk_java_nio_file_Watchable|null;",
+     "$sdk_java_nio_file_WatchKey", 204, 205},
+    {"java.nio.file.Watchable",
+     "register$$arity2(p0:{$java_nio_file_WatchService:never}|null,p1:($sdk_java_nio_"
+     "file_WatchEvent_Kind|null)[]):$sdk_java_nio_file_WatchKey|null;register$$arity3("
+     "p0:{$java_nio_file_WatchService:never}|null,p1:($sdk_java_nio_file_WatchEvent_"
+     "Kind|null)[],p2:($sdk_java_nio_file_WatchEvent_Modifier|null)[]):$sdk_java_nio_"
+     "file_WatchKey|null;",
+     "$sdk_java_nio_file_Watchable", 205, 208},
     {"java.nio.file.attribute.AclFileAttributeView",
      "getOwner():{$java_nio_file_attribute_UserPrincipal:never}|null;setOwner(p0:{$"
      "java_nio_file_attribute_UserPrincipal:never}|null):void;getAcl():{$java_util_"
      "List:never}|null;name():string;setAcl(p0:{$java_util_List:never}|null):void;",
-     "", 202, 202},
-    {"java.nio.file.attribute.AttributeView", "name():string;", "", 202, 202},
+     "", 208, 208},
+    {"java.nio.file.attribute.AttributeView", "name():string;", "", 208, 208},
     {"java.nio.file.attribute.BasicFileAttributeView",
      "name():string;readAttributes():$sdk_java_nio_file_attribute_BasicFileAttributes|"
      "null;setTimes(p0:{$java_nio_file_attribute_FileTime:never}|null,p1:{$java_nio_"
      "file_attribute_FileTime:never}|null,p2:{$java_nio_file_attribute_FileTime:never}|"
      "null):void;",
-     "", 202, 203},
+     "", 208, 209},
     {"java.nio.file.attribute.BasicFileAttributes",
      "creationTime():{$java_nio_file_attribute_FileTime:never}|null;fileKey():unknown;"
      "isDirectory():boolean;isOther():boolean;isRegularFile():boolean;isSymbolicLink():"
      "boolean;lastAccessTime():{$java_nio_file_attribute_FileTime:never}|null;"
      "lastModifiedTime():{$java_nio_file_attribute_FileTime:never}|null;size():number;",
-     "$sdk_java_nio_file_attribute_BasicFileAttributes", 203, 203},
+     "$sdk_java_nio_file_attribute_BasicFileAttributes", 209, 209},
+    {"java.nio.file.attribute.DosFileAttributeView",
+     "setTimes(p0:{$java_nio_file_attribute_FileTime:never}|null,p1:{$java_nio_file_"
+     "attribute_FileTime:never}|null,p2:{$java_nio_file_attribute_FileTime:never}|null)"
+     ":void;name():string;readAttributes():$sdk_java_nio_file_attribute_"
+     "DosFileAttributes|null;setArchive(p0:boolean):void;setHidden(p0:boolean):void;"
+     "setReadOnly(p0:boolean):void;setSystem(p0:boolean):void;",
+     "", 209, 210},
     {"java.nio.file.attribute.DosFileAttributes",
      "creationTime():{$java_nio_file_attribute_FileTime:never}|null;fileKey():unknown;"
      "isDirectory():boolean;isOther():boolean;isRegularFile():boolean;isSymbolicLink():"
      "boolean;lastAccessTime():{$java_nio_file_attribute_FileTime:never}|null;"
      "lastModifiedTime():{$java_nio_file_attribute_FileTime:never}|null;size():number;"
      "isArchive():boolean;isHidden():boolean;isReadOnly():boolean;isSystem():boolean;",
-     "", 203, 203},
-    {"java.nio.file.attribute.FileAttribute", "name():string;value():unknown;", "", 203,
-     203},
+     "$sdk_java_nio_file_attribute_DosFileAttributes", 210, 210},
+    {"java.nio.file.attribute.FileAttribute", "name():string;value():unknown;", "", 210,
+     210},
     {"java.nio.file.attribute.FileOwnerAttributeView",
      "getOwner():{$java_nio_file_attribute_UserPrincipal:never}|null;name():string;"
      "setOwner(p0:{$java_nio_file_attribute_UserPrincipal:never}|null):void;",
-     "", 203, 203},
+     "", 210, 210},
+    {"java.nio.file.attribute.PosixFileAttributeView",
+     "getOwner():{$java_nio_file_attribute_UserPrincipal:never}|null;setOwner(p0:{$"
+     "java_nio_file_attribute_UserPrincipal:never}|null):void;setTimes(p0:{$java_nio_"
+     "file_attribute_FileTime:never}|null,p1:{$java_nio_file_attribute_FileTime:never}|"
+     "null,p2:{$java_nio_file_attribute_FileTime:never}|null):void;name():string;"
+     "readAttributes():$sdk_java_nio_file_attribute_PosixFileAttributes|null;setGroup("
+     "p0:{$java_nio_file_attribute_GroupPrincipal:never}|null):void;setPermissions(p0:{"
+     "$java_util_Set:never}|null):void;",
+     "", 210, 211},
     {"java.nio.file.attribute.PosixFileAttributes",
      "creationTime():{$java_nio_file_attribute_FileTime:never}|null;fileKey():unknown;"
      "isDirectory():boolean;isOther():boolean;isRegularFile():boolean;isSymbolicLink():"
@@ -3273,120 +3310,120 @@ static const struct {
      "group():{$java_nio_file_attribute_GroupPrincipal:never}|null;owner():{$java_nio_"
      "file_attribute_UserPrincipal:never}|null;permissions():{$java_util_Set:never}|"
      "null;",
-     "", 203, 203},
+     "$sdk_java_nio_file_attribute_PosixFileAttributes", 211, 211},
     {"java.nio.file.attribute.UserDefinedFileAttributeView",
      "delete(p0:string):void;list():{$java_util_List:never}|null;name():string;read(p0:"
      "string,p1:{$java_nio_ByteBuffer:never}|null):number;size(p0:string):number;write("
      "p0:string,p1:{$java_nio_ByteBuffer:never}|null):number;",
-     "", 203, 203},
+     "", 211, 211},
     {"java.security.AlgorithmConstraints",
      "permits$$arity3(p0:{$java_util_Set:never}|null,p1:string,p2:{$java_security_"
      "AlgorithmParameters:never}|null):boolean;permits$$arity4(p0:{$java_util_Set:"
      "never}|null,p1:string,p2:$sdk_java_security_Key|null,p3:{$java_security_"
      "AlgorithmParameters:never}|null):boolean;permits$$arity2(p0:{$java_util_Set:"
      "never}|null,p1:$sdk_java_security_Key|null):boolean;",
-     "", 203, 204},
+     "", 211, 212},
     {"java.security.DomainCombiner",
      "combine(p0:({$java_security_ProtectionDomain:never}|null)[],p1:({$java_security_"
      "ProtectionDomain:never}|null)[]):({$java_security_ProtectionDomain:never}|null)[]"
      ";",
-     "", 204, 204},
-    {"java.security.Guard", "checkGuard(p0:unknown):void;", "", 204, 204},
+     "", 212, 212},
+    {"java.security.Guard", "checkGuard(p0:unknown):void;", "", 212, 212},
     {"java.security.Key",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;",
-     "$sdk_java_security_Key", 204, 204},
+     "$sdk_java_security_Key", 212, 212},
     {"java.security.KeyStore.Entry.Attribute", "getName():string;getValue():string;",
-     "", 204, 204},
+     "", 212, 212},
     {"java.security.KeyStore.LoadStoreParameter",
      "getProtectionParameter():{$java_security_KeyStore_ProtectionParameter:never}|"
      "null;",
-     "", 204, 204},
-    {"java.security.PrivilegedAction", "run():unknown;", "", 204, 204},
-    {"java.security.PrivilegedExceptionAction", "run():unknown;", "", 204, 204},
+     "", 212, 212},
+    {"java.security.PrivilegedAction", "run():unknown;", "", 212, 212},
+    {"java.security.PrivilegedExceptionAction", "run():unknown;", "", 212, 212},
     {"java.security.acl.Owner",
      "addOwner(p0:{$java_security_Principal:never}|null,p1:{$java_security_Principal:"
      "never}|null):boolean;deleteOwner(p0:{$java_security_Principal:never}|null,p1:{$"
      "java_security_Principal:never}|null):boolean;isOwner(p0:{$java_security_"
      "Principal:never}|null):boolean;",
-     "", 204, 204},
+     "", 212, 212},
     {"java.security.cert.CRLSelector",
-     "clone():unknown;match(p0:{$java_security_cert_CRL:never}|null):boolean;", "", 204,
-     204},
+     "clone():unknown;match(p0:{$java_security_cert_CRL:never}|null):boolean;", "", 212,
+     212},
     {"java.security.cert.CertPathBuilderResult",
      "clone():unknown;getCertPath():{$java_security_cert_CertPath:never}|null;", "",
-     204, 204},
+     212, 212},
     {"java.security.cert.CertPathChecker",
      "check(p0:{$java_security_cert_Certificate:never}|null):void;init(p0:boolean):"
      "void;isForwardCheckingSupported():boolean;",
-     "", 204, 204},
-    {"java.security.cert.CertPathParameters", "clone():unknown;", "", 204, 204},
-    {"java.security.cert.CertPathValidatorResult", "clone():unknown;", "", 204, 204},
+     "", 212, 212},
+    {"java.security.cert.CertPathParameters", "clone():unknown;", "", 212, 212},
+    {"java.security.cert.CertPathValidatorResult", "clone():unknown;", "", 212, 212},
     {"java.security.cert.CertSelector",
      "clone():unknown;match(p0:{$java_security_cert_Certificate:never}|null):boolean;",
-     "", 204, 204},
-    {"java.security.cert.CertStoreParameters", "clone():unknown;", "", 204, 204},
+     "", 212, 212},
+    {"java.security.cert.CertStoreParameters", "clone():unknown;", "", 212, 212},
     {"java.security.cert.Extension",
      "encode(p0:{$java_io_OutputStream:never}|null):void;getId():string;getValue():"
      "number[];isCritical():boolean;",
-     "", 204, 204},
+     "", 212, 212},
     {"java.security.cert.PolicyNode",
      "getChildren():{$java_util_Iterator:never}|null;getDepth():number;"
      "getExpectedPolicies():{$java_util_Set:never}|null;getParent():$sdk_java_security_"
      "cert_PolicyNode|null;getPolicyQualifiers():{$java_util_Set:never}|null;"
      "getValidPolicy():string;isCritical():boolean;",
-     "$sdk_java_security_cert_PolicyNode", 204, 205},
+     "$sdk_java_security_cert_PolicyNode", 212, 213},
     {"java.security.cert.X509Extension",
      "getCriticalExtensionOIDs():{$java_util_Set:never}|null;getExtensionValue(p0:"
      "string):number[];getNonCriticalExtensionOIDs():{$java_util_Set:never}|null;"
      "hasUnsupportedCriticalExtension():boolean;",
-     "", 205, 205},
+     "", 213, 213},
     {"java.security.interfaces.DSAKey",
-     "getParams():$sdk_java_security_interfaces_DSAParams|null;", "", 205, 206},
+     "getParams():$sdk_java_security_interfaces_DSAParams|null;", "", 213, 214},
     {"java.security.interfaces.DSAKeyPairGenerator",
      "initialize$$arity3(p0:number,p1:boolean,p2:{$java_security_SecureRandom:never}|"
      "null):void;initialize$$arity2(p0:$sdk_java_security_interfaces_DSAParams|null,p1:"
      "{$java_security_SecureRandom:never}|null):void;",
-     "", 206, 207},
+     "", 214, 215},
     {"java.security.interfaces.DSAParams",
      "getG():{$java_math_BigInteger:never}|null;getP():{$java_math_BigInteger:never}|"
      "null;getQ():{$java_math_BigInteger:never}|null;",
-     "$sdk_java_security_interfaces_DSAParams", 207, 207},
+     "$sdk_java_security_interfaces_DSAParams", 215, 215},
     {"java.security.interfaces.DSAPrivateKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():$sdk_"
      "java_security_interfaces_DSAParams|null;getX():{$java_math_BigInteger:never}|"
      "null;",
-     "", 207, 208},
+     "", 215, 216},
     {"java.security.interfaces.DSAPublicKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():$sdk_"
      "java_security_interfaces_DSAParams|null;getY():{$java_math_BigInteger:never}|"
      "null;",
-     "", 208, 209},
+     "", 216, 217},
     {"java.security.interfaces.ECKey",
-     "getParams():{$java_security_spec_ECParameterSpec:never}|null;", "", 209, 209},
+     "getParams():{$java_security_spec_ECParameterSpec:never}|null;", "", 217, 217},
     {"java.security.interfaces.ECPrivateKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():{$"
      "java_security_spec_ECParameterSpec:never}|null;getS():{$java_math_BigInteger:"
      "never}|null;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.security.interfaces.ECPublicKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():{$"
      "java_security_spec_ECParameterSpec:never}|null;getW():{$java_security_spec_"
      "ECPoint:never}|null;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.security.interfaces.EdECKey",
-     "getParams():{$java_security_spec_NamedParameterSpec:never}|null;", "", 209, 209},
+     "getParams():{$java_security_spec_NamedParameterSpec:never}|null;", "", 217, 217},
     {"java.security.interfaces.EdECPrivateKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():{$"
      "java_security_spec_NamedParameterSpec:never}|null;getBytes():{$java_util_"
      "Optional:never}|null;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.security.interfaces.EdECPublicKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():{$"
      "java_security_spec_NamedParameterSpec:never}|null;getPoint():{$java_security_"
      "spec_EdECPoint:never}|null;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.security.interfaces.RSAKey",
-     "getModulus():{$java_math_BigInteger:never}|null;", "", 209, 209},
+     "getModulus():{$java_math_BigInteger:never}|null;", "", 217, 217},
     {"java.security.interfaces.RSAMultiPrimePrivateCrtKey",
      "getPrivateExponent():{$java_math_BigInteger:never}|null;getModulus():{$java_math_"
      "BigInteger:never}|null;getAlgorithm():string;getEncoded():number[];getFormat():"
@@ -3396,7 +3433,7 @@ static const struct {
      "never}|null;getPrimeP():{$java_math_BigInteger:never}|null;getPrimeQ():{$java_"
      "math_BigInteger:never}|null;getPublicExponent():{$java_math_BigInteger:never}|"
      "null;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.security.interfaces.RSAPrivateCrtKey",
      "getPrivateExponent():{$java_math_BigInteger:never}|null;getModulus():{$java_math_"
      "BigInteger:never}|null;getAlgorithm():string;getEncoded():number[];getFormat():"
@@ -3405,31 +3442,31 @@ static const struct {
      "never}|null;getPrimeP():{$java_math_BigInteger:never}|null;getPrimeQ():{$java_"
      "math_BigInteger:never}|null;getPublicExponent():{$java_math_BigInteger:never}|"
      "null;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.security.interfaces.RSAPrivateKey",
      "getModulus():{$java_math_BigInteger:never}|null;getAlgorithm():string;getEncoded("
      "):number[];getFormat():string;getPrivateExponent():{$java_math_BigInteger:never}|"
      "null;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.security.interfaces.RSAPublicKey",
      "getModulus():{$java_math_BigInteger:never}|null;getAlgorithm():string;getEncoded("
      "):number[];getFormat():string;getPublicExponent():{$java_math_BigInteger:never}|"
      "null;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.security.interfaces.XECKey",
-     "getParams():{$java_security_spec_AlgorithmParameterSpec:never}|null;", "", 209,
-     209},
+     "getParams():{$java_security_spec_AlgorithmParameterSpec:never}|null;", "", 217,
+     217},
     {"java.security.interfaces.XECPrivateKey",
      "getParams():{$java_security_spec_AlgorithmParameterSpec:never}|null;getAlgorithm("
      "):string;getEncoded():number[];getFormat():string;getScalar():{$java_util_"
      "Optional:never}|null;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.security.interfaces.XECPublicKey",
      "getParams():{$java_security_spec_AlgorithmParameterSpec:never}|null;getAlgorithm("
      "):string;getEncoded():number[];getFormat():string;getU():{$java_math_BigInteger:"
      "never}|null;",
-     "", 209, 209},
-    {"java.security.spec.ECField", "getFieldSize():number;", "", 209, 209},
+     "", 217, 217},
+    {"java.security.spec.ECField", "getFieldSize():number;", "", 217, 217},
     {"java.sql.Array",
      "free():void;getArray$$arity0():unknown;getArray$$arity1(p0:{$java_util_Map:never}"
      "|null):unknown;getArray$$arity2(p0:number,p1:number):unknown;getArray$$arity3(p0:"
@@ -3439,13 +3476,13 @@ static const struct {
      "null;getResultSet$$arity2(p0:number,p1:number):{$java_sql_ResultSet:never}|null;"
      "getResultSet$$arity3(p0:number,p1:number,p2:{$java_util_Map:never}|null):{$java_"
      "sql_ResultSet:never}|null;",
-     "$sdk_java_sql_Array", 209, 209},
+     "$sdk_java_sql_Array", 217, 217},
     {"java.sql.Driver",
      "acceptsURL(p0:string):boolean;connect(p0:string,p1:{$java_util_Properties:never}|"
      "null):{$java_sql_Connection:never}|null;getMajorVersion():number;getMinorVersion("
      "):number;getPropertyInfo(p0:string,p1:{$java_util_Properties:never}|null):({$"
      "java_sql_DriverPropertyInfo:never}|null)[];jdbcCompliant():boolean;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.sql.ParameterMetaData",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;getParameterClassName(p0:number):string;"
@@ -3453,11 +3490,11 @@ static const struct {
      "p0:number):number;getParameterTypeName(p0:number):string;getPrecision(p0:number):"
      "number;getScale(p0:number):number;isNullable(p0:number):number;isSigned(p0:"
      "number):boolean;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.sql.Ref",
      "getBaseTypeName():string;getObject$$arity0():unknown;getObject$$arity1(p0:{$java_"
      "util_Map:never}|null):unknown;setObject(p0:unknown):void;",
-     "$sdk_java_sql_Ref", 209, 209},
+     "$sdk_java_sql_Ref", 217, 217},
     {"java.sql.ResultSetMetaData",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;getCatalogName(p0:number):string;getColumnClassName("
@@ -3469,11 +3506,11 @@ static const struct {
      "boolean;isCurrency(p0:number):boolean;isDefinitelyWritable(p0:number):boolean;"
      "isNullable(p0:number):number;isReadOnly(p0:number):boolean;isSearchable(p0:"
      "number):boolean;isSigned(p0:number):boolean;isWritable(p0:number):boolean;",
-     "", 209, 209},
+     "", 217, 217},
     {"java.sql.SQLData",
      "getSQLTypeName():string;readSQL(p0:$sdk_java_sql_SQLInput|null,p1:string):void;"
      "writeSQL(p0:$sdk_java_sql_SQLOutput|null):void;",
-     "$sdk_java_sql_SQLData", 209, 211},
+     "$sdk_java_sql_SQLData", 217, 219},
     {"java.sql.SQLInput",
      "readArray():$sdk_java_sql_Array|null;readAsciiStream():{$java_io_InputStream:"
      "never}|null;readBigDecimal():{$java_math_BigDecimal:never}|null;readBinaryStream("
@@ -3487,7 +3524,7 @@ static const struct {
      "readString():string;readTime():{$java_sql_Time:never}|null;readTimestamp():{$"
      "java_sql_Timestamp:never}|null;readURL():{$java_net_URL:never}|null;wasNull():"
      "boolean;",
-     "$sdk_java_sql_SQLInput", 211, 214},
+     "$sdk_java_sql_SQLInput", 219, 222},
     {"java.sql.SQLOutput",
      "writeArray(p0:$sdk_java_sql_Array|null):void;writeAsciiStream(p0:{$java_io_"
      "InputStream:never}|null):void;writeBigDecimal(p0:{$java_math_BigDecimal:never}|"
@@ -3504,7 +3541,7 @@ static const struct {
      "void;writeStruct(p0:$sdk_java_sql_Struct|null):void;writeTime(p0:{$java_sql_Time:"
      "never}|null):void;writeTimestamp(p0:{$java_sql_Timestamp:never}|null):void;"
      "writeURL(p0:{$java_net_URL:never}|null):void;",
-     "$sdk_java_sql_SQLOutput", 214, 219},
+     "$sdk_java_sql_SQLOutput", 222, 227},
     {"java.sql.SQLXML",
      "free():void;getBinaryStream():{$java_io_InputStream:never}|null;"
      "getCharacterStream():{$java_io_Reader:never}|null;getSource(p0:{$java_lang_Class:"
@@ -3512,162 +3549,183 @@ static const struct {
      "setBinaryStream():{$java_io_OutputStream:never}|null;setCharacterStream():{$java_"
      "io_Writer:never}|null;setResult(p0:{$java_lang_Class:never}|null):$sdk_javax_xml_"
      "transform_Result|null;setString(p0:string):void;",
-     "$sdk_java_sql_SQLXML", 219, 221},
+     "$sdk_java_sql_SQLXML", 227, 229},
     {"java.sql.Savepoint", "getSavepointId():number;getSavepointName():string;", "",
-     221, 221},
+     229, 229},
     {"java.sql.Struct",
      "getAttributes$$arity0():unknown[];getAttributes$$arity1(p0:{$java_util_Map:never}"
      "|null):unknown[];getSQLTypeName():string;",
-     "$sdk_java_sql_Struct", 221, 221},
+     "$sdk_java_sql_Struct", 229, 229},
     {"java.sql.Wrapper",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;",
-     "", 221, 221},
+     "", 229, 229},
     {"java.text.CharacterIterator",
      "clone():unknown;current():number;first():number;getBeginIndex():number;"
      "getEndIndex():number;getIndex():number;last():number;next():number;previous():"
      "number;setIndex(p0:number):number;",
-     "", 221, 221},
-    {"java.time.InstantSource", "instant():{$java_time_Instant:never}|null;", "", 221,
-     221},
+     "", 229, 229},
+    {"java.time.InstantSource", "instant():{$java_time_Instant:never}|null;", "", 229,
+     229},
     {"java.time.chrono.Era",
      "adjustInto(p0:{$java_time_temporal_Temporal:never}|null):{$java_time_temporal_"
      "Temporal:never}|null;getLong(p0:{$java_time_temporal_TemporalField:never}|null):"
      "number;isSupported(p0:{$java_time_temporal_TemporalField:never}|null):boolean;"
      "getValue():number;",
-     "", 221, 221},
+     "", 229, 229},
     {"java.time.temporal.TemporalAccessor",
      "getLong(p0:{$java_time_temporal_TemporalField:never}|null):number;isSupported(p0:"
      "{$java_time_temporal_TemporalField:never}|null):boolean;",
-     "$sdk_java_time_temporal_TemporalAccessor", 221, 221},
+     "$sdk_java_time_temporal_TemporalAccessor", 229, 229},
     {"java.time.temporal.TemporalAdjuster",
      "adjustInto(p0:{$java_time_temporal_Temporal:never}|null):{$java_time_temporal_"
      "Temporal:never}|null;",
-     "", 221, 221},
+     "", 229, 229},
     {"java.time.temporal.TemporalAmount",
      "addTo(p0:{$java_time_temporal_Temporal:never}|null):{$java_time_temporal_"
      "Temporal:never}|null;get(p0:{$java_time_temporal_TemporalUnit:never}|null):"
      "number;getUnits():{$java_util_List:never}|null;subtractFrom(p0:{$java_time_"
      "temporal_Temporal:never}|null):{$java_time_temporal_Temporal:never}|null;",
-     "", 221, 221},
+     "", 229, 229},
     {"java.time.temporal.TemporalQuery",
-     "queryFrom(p0:$sdk_java_time_temporal_TemporalAccessor|null):unknown;", "", 221,
-     222},
+     "queryFrom(p0:$sdk_java_time_temporal_TemporalAccessor|null):unknown;", "", 229,
+     230},
     {"java.util.Enumeration", "hasMoreElements():boolean;nextElement():unknown;",
-     "$sdk_java_util_Enumeration", 222, 222},
+     "$sdk_java_util_Enumeration", 230, 230},
     {"java.util.Formattable",
      "formatTo(p0:{$java_util_Formatter:never}|null,p1:number,p2:number,p3:number):"
      "void;",
-     "", 222, 222},
+     "", 230, 230},
     {"java.util.ListIterator",
      "add(p0:unknown):void;hasNext():boolean;hasPrevious():boolean;next():unknown;"
      "nextIndex():number;previous():unknown;previousIndex():number;remove():void;set("
      "p0:unknown):void;",
-     "", 222, 222},
+     "", 230, 230},
     {"java.util.Observer",
-     "update(p0:{$java_util_Observable:never}|null,p1:unknown):void;", "", 222, 222},
+     "update(p0:{$java_util_Observable:never}|null,p1:unknown):void;", "", 230, 230},
     {"java.util.PrimitiveIterator",
-     "hasNext():boolean;next():unknown;forEachRemaining(p0:unknown):void;", "", 222,
-     222},
+     "hasNext():boolean;next():unknown;forEachRemaining(p0:unknown):void;", "", 230,
+     230},
     {"java.util.ServiceLoader.Provider",
-     "get():unknown;type():{$java_lang_Class:never}|null;", "", 222, 222},
+     "get():unknown;type():{$java_lang_Class:never}|null;", "", 230, 230},
     {"java.util.concurrent.Executor", "execute(p0:{run():void;}|null):void;",
-     "$sdk_java_util_concurrent_Executor", 222, 222},
+     "$sdk_java_util_concurrent_Executor", 230, 230},
     {"java.util.concurrent.Flow.Publisher",
-     "subscribe(p0:$sdk_java_util_concurrent_Flow_Subscriber|null):void;", "", 222,
-     223},
+     "subscribe(p0:$sdk_java_util_concurrent_Flow_Subscriber|null):void;", "", 230,
+     231},
     {"java.util.concurrent.Flow.Subscriber",
      "onComplete():void;onError(p0:{$java_lang_Throwable:never}|null):void;onNext(p0:"
      "unknown):void;onSubscribe(p0:$sdk_java_util_concurrent_Flow_Subscription|null):"
      "void;",
-     "$sdk_java_util_concurrent_Flow_Subscriber", 223, 224},
+     "$sdk_java_util_concurrent_Flow_Subscriber", 231, 232},
     {"java.util.concurrent.Flow.Subscription", "cancel():void;request(p0:number):void;",
-     "$sdk_java_util_concurrent_Flow_Subscription", 224, 224},
+     "$sdk_java_util_concurrent_Flow_Subscription", 232, 232},
     {"java.util.concurrent.ForkJoinPool.ForkJoinWorkerThreadFactory",
      "newThread(p0:{$java_util_concurrent_ForkJoinPool:never}|null):{$java_util_"
      "concurrent_ForkJoinWorkerThread:never}|null;",
-     "", 224, 224},
+     "", 232, 232},
     {"java.util.concurrent.ForkJoinPool.ManagedBlocker",
-     "block():boolean;isReleasable():boolean;", "", 224, 224},
+     "block():boolean;isReleasable():boolean;", "", 232, 232},
     {"java.util.concurrent.RejectedExecutionHandler",
      "rejectedExecution(p0:{run():void;}|null,p1:{$java_util_concurrent_"
      "ThreadPoolExecutor:never}|null):void;",
-     "", 224, 224},
+     "", 232, 232},
+    {"java.util.concurrent.ThreadFactory",
+     "newThread(p0:{run():void;}|null):{$java_lang_Thread:never}|null;", "", 232, 232},
     {"java.util.concurrent.locks.ReadWriteLock",
      "readLock():{$java_util_concurrent_locks_Lock:never}|null;writeLock():{$java_util_"
      "concurrent_locks_Lock:never}|null;",
-     "", 224, 224},
+     "", 232, 232},
     {"java.util.logging.LoggingMXBean",
      "getLoggerLevel(p0:string):string;getLoggerNames():{$java_util_List:never}|null;"
      "getParentLoggerName(p0:string):string;setLoggerLevel(p0:string,p1:string):void;",
-     "", 224, 224},
+     "", 232, 232},
     {"java.util.prefs.NodeChangeListener",
      "childAdded(p0:{$java_util_prefs_NodeChangeEvent:never}|null):void;childRemoved("
      "p0:{$java_util_prefs_NodeChangeEvent:never}|null):void;",
-     "", 224, 224},
+     "", 232, 232},
     {"java.util.prefs.PreferenceChangeListener",
      "preferenceChange(p0:{$java_util_prefs_PreferenceChangeEvent:never}|null):void;",
-     "", 224, 224},
+     "", 232, 232},
     {"java.util.prefs.PreferencesFactory",
      "systemRoot():{$java_util_prefs_Preferences:never}|null;userRoot():{$java_util_"
      "prefs_Preferences:never}|null;",
-     "", 224, 224},
-    {"java.util.random.RandomGenerator", "nextLong():number;", "", 224, 224},
+     "", 232, 232},
+    {"java.util.random.RandomGenerator", "nextLong():number;", "", 232, 232},
+    {"java.util.random.RandomGenerator.ArbitrarilyJumpableGenerator",
+     "leap():void;leapDistance():number;jump$$arity0():void;jumpDistance():number;rngs("
+     "):{$java_util_stream_Stream:never}|null;nextLong():number;copy():$sdk_java_util_"
+     "random_RandomGenerator_ArbitrarilyJumpableGenerator|null;jump$$arity1(p0:number):"
+     "void;jumpPowerOfTwo(p0:number):void;",
+     "$sdk_java_util_random_RandomGenerator_ArbitrarilyJumpableGenerator", 232, 233},
     {"java.util.random.RandomGenerator.JumpableGenerator",
      "rngs():{$java_util_stream_Stream:never}|null;nextLong():number;copy():$sdk_java_"
      "util_random_RandomGenerator_JumpableGenerator|null;jump():void;jumpDistance():"
      "number;",
-     "$sdk_java_util_random_RandomGenerator_JumpableGenerator", 224, 225},
+     "$sdk_java_util_random_RandomGenerator_JumpableGenerator", 233, 234},
+    {"java.util.random.RandomGenerator.LeapableGenerator",
+     "jump():void;jumpDistance():number;rngs():{$java_util_stream_Stream:never}|null;"
+     "nextLong():number;copy():$sdk_java_util_random_RandomGenerator_LeapableGenerator|"
+     "null;leap():void;leapDistance():number;",
+     "$sdk_java_util_random_RandomGenerator_LeapableGenerator", 234, 235},
     {"java.util.random.RandomGenerator.StreamableGenerator",
-     "nextLong():number;rngs():{$java_util_stream_Stream:never}|null;", "", 225, 225},
+     "nextLong():number;rngs():{$java_util_stream_Stream:never}|null;", "", 235, 235},
     {"java.util.regex.MatchResult",
      "end$$arity0():number;end$$arity1(p0:number):number;group$$arity0():string;group$$"
      "arity1(p0:number):string;groupCount():number;start$$arity0():number;start$$"
      "arity1(p0:number):number;",
-     "", 225, 225},
+     "", 235, 235},
+    {"java.util.stream.BaseStream",
+     "close():void;isParallel():boolean;iterator():{$java_util_Iterator:never}|null;"
+     "onClose(p0:{run():void;}|null):$sdk_java_util_stream_BaseStream|null;parallel():$"
+     "sdk_java_util_stream_BaseStream|null;sequential():$sdk_java_util_stream_"
+     "BaseStream|null;spliterator():{$java_util_Spliterator:never}|null;unordered():$"
+     "sdk_java_util_stream_BaseStream|null;",
+     "$sdk_java_util_stream_BaseStream", 235, 236},
     {"java.util.stream.DoubleStream.Builder",
      "accept(p0:number):void;build():{$java_util_stream_DoubleStream:never}|null;", "",
-     225, 225},
+     236, 236},
     {"java.util.stream.Gatherer",
-     "integrator():$sdk_java_util_stream_Gatherer_Integrator|null;", "", 225, 226},
+     "integrator():$sdk_java_util_stream_Gatherer_Integrator|null;", "", 236, 237},
     {"java.util.stream.Gatherer.Downstream", "push(p0:unknown):boolean;",
-     "$sdk_java_util_stream_Gatherer_Downstream", 226, 226},
+     "$sdk_java_util_stream_Gatherer_Downstream", 237, 237},
     {"java.util.stream.Gatherer.Integrator",
      "integrate(p0:unknown,p1:unknown,p2:$sdk_java_util_stream_Gatherer_Downstream|"
      "null):boolean;",
-     "$sdk_java_util_stream_Gatherer_Integrator", 226, 227},
+     "$sdk_java_util_stream_Gatherer_Integrator", 237, 238},
     {"java.util.stream.IntStream.Builder",
      "accept(p0:number):void;build():{$java_util_stream_IntStream:never}|null;", "",
-     227, 227},
+     238, 238},
     {"java.util.stream.LongStream.Builder",
      "accept(p0:number):void;build():{$java_util_stream_LongStream:never}|null;", "",
-     227, 227},
+     238, 238},
     {"java.util.stream.Stream.Builder",
-     "accept(p0:unknown):void;build():{$java_util_stream_Stream:never}|null;", "", 227,
-     227},
+     "accept(p0:unknown):void;build():{$java_util_stream_Stream:never}|null;", "", 238,
+     238},
     {"java.util.zip.Checksum",
      "getValue():number;reset():void;update$$arity3(p0:number[],p1:number,p2:number):"
      "void;update$$arity1(p0:number):void;",
-     "", 227, 227},
+     "", 238, 238},
     {"java.lang.Runnable", "run():void;", "", 0, 0},
     {"java.util.function.Consumer", "accept(value:unknown):void;", "", 0, 0},
 };
 
 static const unsigned android_callback_edges[] = {
-    29,  266, 57,  55,  260, 738, 62,  68,  68,  68,  68,  68,  68,  260, 80,  81,  80,
-    79,  88,  91,  88,  90,  126, 124, 141, 142, 141, 142, 738, 147, 146, 143, 160, 532,
-    532, 532, 533, 261, 263, 260, 260, 263, 287, 738, 738, 341, 340, 340, 359, 358, 358,
-    388, 387, 387, 362, 411, 425, 424, 427, 426, 260, 438, 440, 441, 441, 442, 443, 88,
-    88,  88,  88,  485, 523, 260, 521, 738, 524, 527, 538, 540, 732, 538, 548, 545, 554,
-    551, 549, 549, 558, 588, 560, 607, 557, 607, 565, 571, 571, 571, 582, 584, 587, 588,
-    589, 593, 594, 582, 587, 588, 589, 594, 581, 580, 575, 582, 583, 577, 577, 578, 588,
-    572, 574, 577, 582, 583, 584, 587, 588, 589, 591, 592, 594, 582, 587, 588, 589, 594,
-    572, 582, 587, 588, 589, 593, 594, 582, 587, 588, 589, 594, 588, 582, 587, 588, 589,
-    594, 588, 582, 587, 588, 589, 594, 582, 587, 588, 589, 594, 582, 587, 588, 589, 592,
-    594, 588, 596, 597, 598, 601, 574, 582, 588, 596, 599, 584, 588, 596, 574, 588, 597,
-    607, 607, 613, 620, 634, 629, 636, 632, 651, 645, 654, 645, 654, 656, 662, 668, 677,
-    691, 695, 695, 695, 695, 719, 720, 713, 716, 721, 713, 716, 718, 721, 723, 557, 558,
-    728, 740, 741, 751, 757, 756};
+    29,  266, 57,  55,  260, 742, 62,  68,  68,  68,  68,  68,  68,  260, 80,  81,
+    80,  79,  88,  91,  88,  90,  126, 124, 141, 142, 141, 142, 742, 147, 146, 143,
+    160, 532, 532, 532, 533, 261, 263, 260, 260, 263, 287, 742, 742, 341, 340, 340,
+    359, 358, 358, 388, 387, 387, 362, 411, 425, 424, 427, 426, 260, 438, 440, 441,
+    441, 442, 443, 88,  88,  88,  88,  485, 523, 260, 521, 742, 524, 527, 538, 540,
+    736, 538, 548, 545, 554, 551, 549, 549, 558, 588, 560, 607, 557, 607, 565, 571,
+    571, 571, 582, 584, 587, 588, 589, 593, 594, 582, 587, 588, 589, 594, 581, 580,
+    575, 582, 583, 577, 577, 578, 588, 572, 574, 577, 582, 583, 584, 587, 588, 589,
+    591, 592, 594, 582, 587, 588, 589, 594, 572, 582, 587, 588, 589, 593, 594, 582,
+    587, 588, 589, 594, 588, 582, 587, 588, 589, 594, 588, 582, 587, 588, 589, 594,
+    582, 587, 588, 589, 594, 582, 587, 588, 589, 592, 594, 588, 596, 597, 598, 601,
+    574, 582, 588, 596, 599, 584, 588, 596, 574, 588, 597, 607, 607, 613, 620, 635,
+    629, 629, 630, 637, 633, 652, 646, 655, 646, 655, 657, 663, 666, 663, 664, 665,
+    670, 672, 676, 681, 695, 699, 699, 699, 699, 723, 724, 717, 720, 725, 717, 720,
+    722, 725, 727, 557, 558, 732, 744, 745, 756, 757, 758, 761, 765, 764};
 
 static const struct {
   unsigned owner;
@@ -3815,39 +3873,43 @@ static const struct {
     {620, "read", "int", 0},
     {620, "read", "int", 1},
     {620, "read", "int", 3},
-    {648, "read", "Future", 1},
-    {648, "read", "void", 3},
-    {648, "write", "Future", 1},
-    {648, "write", "void", 3},
-    {653, "join", "MembershipKey", 2},
-    {653, "join", "MembershipKey", 3},
-    {656, "position", "long", 0},
-    {656, "position", "SeekableByteChannel", 1},
-    {674, "permits", "boolean", 3},
-    {674, "permits", "boolean", 4},
-    {674, "permits", "boolean", 2},
-    {694, "initialize", "void", 3},
-    {694, "initialize", "void", 2},
-    {713, "getArray", "Object", 0},
-    {713, "getArray", "Object", 1},
-    {713, "getArray", "Object", 2},
-    {713, "getArray", "Object", 3},
-    {713, "getResultSet", "ResultSet", 0},
-    {713, "getResultSet", "ResultSet", 1},
-    {713, "getResultSet", "ResultSet", 2},
-    {713, "getResultSet", "ResultSet", 3},
-    {716, "getObject", "Object", 0},
-    {716, "getObject", "Object", 1},
-    {723, "getAttributes", "Object[]", 0},
-    {723, "getAttributes", "Object[]", 1},
-    {753, "end", "int", 0},
-    {753, "end", "int", 1},
-    {753, "group", "String", 0},
-    {753, "group", "String", 1},
-    {753, "start", "int", 0},
-    {753, "start", "int", 1},
-    {761, "update", "void", 3},
-    {761, "update", "void", 1},
+    {649, "read", "Future", 1},
+    {649, "read", "void", 3},
+    {649, "write", "Future", 1},
+    {649, "write", "void", 3},
+    {654, "join", "MembershipKey", 2},
+    {654, "join", "MembershipKey", 3},
+    {657, "position", "long", 0},
+    {657, "position", "SeekableByteChannel", 1},
+    {666, "register", "WatchKey", 2},
+    {666, "register", "WatchKey", 3},
+    {678, "permits", "boolean", 3},
+    {678, "permits", "boolean", 4},
+    {678, "permits", "boolean", 2},
+    {698, "initialize", "void", 3},
+    {698, "initialize", "void", 2},
+    {717, "getArray", "Object", 0},
+    {717, "getArray", "Object", 1},
+    {717, "getArray", "Object", 2},
+    {717, "getArray", "Object", 3},
+    {717, "getResultSet", "ResultSet", 0},
+    {717, "getResultSet", "ResultSet", 1},
+    {717, "getResultSet", "ResultSet", 2},
+    {717, "getResultSet", "ResultSet", 3},
+    {720, "getObject", "Object", 0},
+    {720, "getObject", "Object", 1},
+    {727, "getAttributes", "Object[]", 0},
+    {727, "getAttributes", "Object[]", 1},
+    {756, "jump", "void", 0},
+    {756, "jump", "void", 1},
+    {760, "end", "int", 0},
+    {760, "end", "int", 1},
+    {760, "group", "String", 0},
+    {760, "group", "String", 1},
+    {760, "start", "int", 0},
+    {760, "start", "int", 1},
+    {769, "update", "void", 3},
+    {769, "update", "void", 1},
 };
 
 static const struct {
@@ -4253,7 +4315,7 @@ static const struct {
     {"java.nio.channels.MembershipKey",
      "{$java_nio_channels_MembershipKey:never}|null"},
     {"java.nio.file.Path", "{$java_nio_file_Path:never}|null"},
-    {"java.nio.file.Watchable", "{$java_nio_file_Watchable:never}|null"},
+    {"java.nio.file.WatchService", "{$java_nio_file_WatchService:never}|null"},
     {"java.nio.file.attribute.FileTime",
      "{$java_nio_file_attribute_FileTime:never}|null"},
     {"java.nio.file.attribute.GroupPrincipal",
@@ -4312,6 +4374,7 @@ static const struct {
     {"java.util.Optional", "{$java_util_Optional:never}|null"},
     {"java.util.Properties", "{$java_util_Properties:never}|null"},
     {"java.util.Set", "{$java_util_Set:never}|null"},
+    {"java.util.Spliterator", "{$java_util_Spliterator:never}|null"},
     {"java.util.concurrent.ForkJoinPool",
      "{$java_util_concurrent_ForkJoinPool:never}|null"},
     {"java.util.concurrent.ForkJoinWorkerThread",
