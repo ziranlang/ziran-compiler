@@ -1288,6 +1288,38 @@ static Numeric reader_kind(Text n) {
   return NON_NUMERIC;
 }
 
+/* Parts of a java.time date or time are Ints. Without a receiver type, a name
+ * counts only while no class of the package declares it. Pair also has a
+ * second, so that one needs the type. */
+static Numeric date_part(Parser *p, Text owner, Text n) {
+  static const Text parts[] = {"year", "hour", "minute", "nano", "second"};
+  size_t known = sizeof parts / sizeof *parts, i = 0;
+  while (i < known && strcmp(n, parts[i])) {
+    i++;
+  }
+  if (i == known || (!p->calendar && !p->time_star)) {
+    return NON_NUMERIC;
+  }
+  if (owner) {
+    return !strcmp(owner, "LocalTime") || !strcmp(owner, "LocalDate") ||
+                   !strcmp(owner, "LocalDateTime") || !strcmp(owner, "ZonedDateTime")
+               ? INTEGER
+               : NON_NUMERIC;
+  }
+  if (!strcmp(n, "second")) {
+    return NON_NUMERIC;
+  }
+  size_t length = strlen(n);
+  for (Name *field = p->properties; field; field = field->next) {
+    size_t end = strlen(field->name);
+    if (end > length && field->name[end - length - 1] == '.' &&
+        !strcmp(field->name + end - length, n)) {
+      return NON_NUMERIC;
+    }
+  }
+  return INTEGER;
+}
+
 static Text carry_element(Parser *p, Text source, Text result) {
   hold_number(p, result, held_number(p, source));
   if (collection_expression(p->string_expressions, source)) {
@@ -4743,6 +4775,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       *kind = !owner ? agreed_property(p, n)
               : !strcmp(owner, "SensorEvent") && !strcmp(n, "timestamp") ? WIDE_INTEGER
                                                                          : NON_NUMERIC;
+      if (!*kind) {
+        *kind = date_part(p, owner, n);
+      }
     }
     return fmt(p, "%s%s%s", x, dot, n);
   }

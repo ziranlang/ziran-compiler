@@ -529,7 +529,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       if (!strcmp(parent, "$KComponentActivity")) {
         bind_android_receiver(p, "$KContext", &p->fields, "this");
         static const char *const members[] = {"intent",    "application", "finish",
-                                              "setIntent", "isFinishing", NULL};
+                                              "setIntent", "isFinishing", "window",
+                                              NULL};
         for (int i = 0; members[i]; ++i) {
           bind_name(p, &p->fields, members[i]);
           p->fields->access = fmt(p, "this.%s", members[i]);

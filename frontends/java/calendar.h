@@ -150,6 +150,12 @@ static const char calendar_support[] =
     "monthLength(y,m)||s<0||s>=86400||n<0||"
     "n>=1000000000||z< -64800||z>64800)throw new Error('DateTimeException'); "
     "this.k=k;this.y=y;this.m=m;this.d=d;this.s=s;this.n=n;this.z=z;} "
+    /* Kotlin reads these accessors as properties. */
+    "get year():number{return this.getYear();} "
+    "get hour():number{return this.getHour();} "
+    "get minute():number{return this.getMinute();} "
+    "get second():number{return this.getSecond();} "
+    "get nano():number{return this.getNano();} "
     "getYear():number{return this.y;}getValue():number{return "
     "this.y;}getMonthValue():number{return this.m;}getDayOfMonth():number{return "
     "this.d;} "
