@@ -74,8 +74,8 @@ typedef struct Python {
   int trying;            /* The try statements around it that catch something. */
   /* The function being written returns its value in a box. */
   int boxed;
-  int async_entry, asyncio_sync, asyncio_events, awaits_cancellable, uses_tk,
-      uses_namespace, uses_builtins, uses_gettext;
+  int async_entry, asyncio_sync, asyncio_events, asyncio_predicates, awaits_cancellable,
+      uses_tk, uses_namespace, uses_builtins, uses_gettext;
   /* See plain_view.h. */
   int plain_view;
   PlainMark *plain_marks;
@@ -4064,6 +4064,12 @@ static Tree *closure_names(Python *p, Tree *n, const char *kind) {
 }
 
 static void function_text(Python *p, Tree *n) {
+  /* Separately compiled libraries do not carry the application's code table.
+   * Preserve the coroutine bit on the callable itself across that boundary. */
+  if ((!p->uses_code || p->module->library) && is(n, "AsyncFunctionDef") &&
+      !yields(field(n, "body"))) {
+    emit(p, "$fn.$pythonCoroutine=true;");
+  }
   if (p->uses_code && !p->module->library) {
     emit(p, "$fn.__code__=$codes%u.get(%zu);", p->module->id, n->offset);
     if (p->uses_cells) {
@@ -5286,25 +5292,42 @@ static Binding *static_members(Python *p, Tree *n, const char *name) {
   return members;
 }
 
-/* Load the policy and selector classes into the same program as their
- * dependencies. In particular warnings, sys and selectors must keep their
- * normal module identity. The adapter imports the task primitives directly. */
-static void link_event_loops(Python *p) {
-  PyModule *events = read_module(p, "_asyncio_events");
-  if (!events || !events->library) {
-    source_error(p->source, 0, "Python: cannot load asyncio event loop support");
+/* The predicate must see the same inspect marker and functools.partial type
+ * as the calling program. Link the selector and policy code separately so a
+ * predicate alone does not pull in socket or descriptor handling. */
+static PyModule *asyncio_support(Python *p, const char *name) {
+  PyModule *module = read_module(p, name);
+  if (!module || !module->library) {
+    source_error(p->source, 0, "Python: cannot load %s", name);
   }
-  for (PyModule *m = events; m; m = m->next) {
+  for (PyModule *m = module; m; m = m->next) {
     declare_module(p, m);
   }
-  link_library(p, "asyncio", "python/asyncio_sync.py", NULL);
-  emit(p,
-       "let $asyncio;function $eventLoops(){if(!$asyncio){"
-       "const e=$import($module%u);$asyncio={...$lib_asyncio,"
-       "get_running_loop:e.get_running_loop",
-       events->id);
-  for (size_t i = 0; loop_exports[i]; i++) {
-    emit(p, ",%s:e.%s", loop_exports[i], loop_exports[i]);
+  return module;
+}
+
+static void link_asyncio(Python *p) {
+  PyModule *events = p->asyncio_events ? asyncio_support(p, "_asyncio_events") : NULL;
+  PyModule *checks =
+      p->asyncio_predicates ? asyncio_support(p, "_asyncio_coroutines") : NULL;
+  link_library(p, "asyncio",
+               p->asyncio_sync ? "python/asyncio_sync.py" : "python/asyncio.c", NULL);
+  emit(p, "let $asyncio;function $asyncioModule(){if(!$asyncio){");
+  if (events) {
+    emit(p, "const e=$import($module%u);", events->id);
+  }
+  if (checks) {
+    emit(p, "const c=$import($module%u);", checks->id);
+  }
+  emit(p, "$asyncio={...$lib_asyncio");
+  if (events) {
+    emit(p, ",get_running_loop:e.get_running_loop");
+    for (size_t i = 0; loop_exports[i]; i++) {
+      emit(p, ",%s:e.%s", loop_exports[i], loop_exports[i]);
+    }
+  }
+  if (checks) {
+    emit(p, ",coroutines:c,iscoroutinefunction:c.iscoroutinefunction");
   }
   emit(p, "};}return $asyncio;}\n");
 }
@@ -5359,10 +5382,10 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         emit(p, "$import($module%u);", warnings->id);
       }
     }
-    if (p->asyncio_events && !strcmp(module, "asyncio")) {
+    if ((p->asyncio_events || p->asyncio_predicates) && !strcmp(module, "asyncio")) {
       emit(p, "%s=%s", slot(p, name),
            !strcmp(p->module->name, "_asyncio_events") ? "$lib_asyncio"
-                                                       : "$eventLoops()");
+                                                       : "$asyncioModule()");
       if (from) {
         emit(p, ".%s", text(a, "name"));
       }
@@ -6499,15 +6522,15 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   if (entry) {
     /* Explicit event loops introduce Python imports even in a single file. */
     emit(p, "%s $moduleName='__main__';\n",
-         main->next || p->asyncio_events ? "let" : "const");
+         main->next || p->asyncio_events || p->asyncio_predicates ? "let" : "const");
   }
   declarations(p, body);
   main->declared = 1;
   for (PyModule *m = main->next; m; m = m->next) {
     declare_module(p, m);
   }
-  if (p->asyncio_events) {
-    link_event_loops(p);
+  if (p->asyncio_events || p->asyncio_predicates) {
+    link_asyncio(p);
   }
   link_public_imports(p);
   p->coroutine_info |= listed(p->members->buffer, "CoroutineType");

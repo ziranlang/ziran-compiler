@@ -164,6 +164,10 @@ static void asyncio_member(Python *p, Tree *n, const char *name) {
       return;
     }
   }
+  if (listed(" iscoroutinefunction coroutines ", name)) {
+    p->asyncio_predicates = 1;
+    return;
+  }
   /* The first seven are in asyncio.c, the others in asyncio_sync.py. */
   static const char *const known[] = {"run",
                                       "sleep",
