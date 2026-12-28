@@ -888,6 +888,7 @@ enum {
   SPECIAL_STRNCMP,
   SPECIAL_ASSERT_FAIL,
   SPECIAL_MALLOC,
+  SPECIAL_ALLOCATION_SIZE,
   SPECIAL_CALLOC,
   SPECIAL_REALLOC,
   SPECIAL_FREE,
@@ -914,6 +915,7 @@ static int builtin_special(const char *name) {
                {"strcmp", SPECIAL_STRCMP},
                {"strncmp", SPECIAL_STRNCMP},
                {"__c_malloc", SPECIAL_MALLOC},
+               {"__c_allocation_size", SPECIAL_ALLOCATION_SIZE},
                {"__c_calloc", SPECIAL_CALLOC},
                {"__c_realloc", SPECIAL_REALLOC},
                {"__c_free", SPECIAL_FREE},
@@ -3301,6 +3303,13 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
   case SPECIAL_MALLOC: {
     uint32_t bytes = linear_argument(e, args, 0, word);
     *out = linear_memory(e, ZX_MEMORY_ALLOC, bytes, bytes, bytes);
+    return 1;
+  }
+  case SPECIAL_ALLOCATION_SIZE: {
+    /* The live length word is part of the ZX allocator, outside the C object. */
+    uint32_t pointer = linear_argument(e, args, 0, word);
+    uint32_t length = typed_op(e, ZX01_I32, ZX01_SUB, pointer, linear_word_const(e, 4));
+    *out = linear_load(e, length, word);
     return 1;
   }
   case SPECIAL_CALLOC: {

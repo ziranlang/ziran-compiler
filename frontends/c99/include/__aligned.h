@@ -18,7 +18,7 @@ struct __c_aligned_index {
 };
 struct __c_aligned_index *__c_aligned_blocks;
 
-static inline struct __c_aligned_block **__c_aligned_slot(void *p) {
+static inline struct __c_aligned_block **__c_aligned_slot(const void *p) {
   uintptr_t address = (uintptr_t)p;
   size_t key = ((address >> 4) ^ (address >> 11) ^ (address >> 18)) & 63;
   struct __c_aligned_block **slot = &__c_aligned_blocks->bucket[key];
