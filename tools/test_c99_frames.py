@@ -16,6 +16,17 @@ static int walk(int depth, uintptr_t parent) {
 }
 int main(void) { return walk(40, 0); }
 '''
+LOADS = '''#include <stdint.h>
+int main(void) {
+  int values[2] = {17, 29};
+  int *cursor = values;
+  int result = __atomic_load_n(cursor++, __ATOMIC_RELAXED);
+  if (result != 17 || __atomic_load_n(&cursor, __ATOMIC_ACQUIRE) != &values[1]) return 1;
+  volatile uint64_t wide = UINT64_C(18446744073709551615);
+  if (__atomic_load_n(&wide, __ATOMIC_SEQ_CST) != UINT64_MAX) return 2;
+  return __atomic_load_n(cursor, __ATOMIC_CONSUME) != 29;
+}
+'''
 MAP = '''#include <zx.h>
 int main(void) {
   zx_value m = zxv_new_map(zxv_undefined());
@@ -30,7 +41,7 @@ def main():
         source = Path(directory) / 'main.c'
         image = Path(directory) / 'main.zx'
         command = [COMPILER, 'build', source, '--target', 'zx', '-o', image]
-        for text, needs_parents in [(FRAMES, False), (MAP, True)]:
+        for text, needs_parents in [(FRAMES, False), (LOADS, False), (MAP, True)]:
             source.write_text(text)
             result = subprocess.run(command, env=dict(env, ZIRAN_COMPILER_PROFILE='1'),
                                     capture_output=True, text=True)
@@ -41,12 +52,16 @@ def main():
             info = json.loads(subprocess.check_output([COMPILER, 'inspect', image], env=env))
             assert any(m['id'].endswith('/javascript/parents.c') for m in info['modules']) == needs_parents
             subprocess.run([COMPILER, 'run', image], env=env, check=True)
+        for order in ('__ATOMIC_RELEASE', '__ATOMIC_ACQ_REL', '12'):
+            source.write_text(LOADS.replace('__ATOMIC_RELAXED', order))
+            result = subprocess.run(command, env=env, capture_output=True, text=True)
+            assert result.returncode != 0 and 'invalid atomic load order' in result.stderr, result.stderr
         for level in ('1', '0.5', 'depth'):
             source.write_text(FRAMES.replace('frame_address(0)', f'frame_address({level})'))
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             assert result.returncode != 0 and ('level zero' in result.stderr or
                                                'constant expression' in result.stderr), result.stderr
-    print('C99 frame addresses, invalid levels and value-parent discovery passed')
+    print('C99 atomic loads, frame addresses, invalid levels and value-parent discovery passed')
 
 
 if __name__ == '__main__':

@@ -1063,6 +1063,27 @@ static CExpr *primary_expression(C99 *c) {
     const char *name = c->tokens[c->at].text;
     c->at++;
     const CTok *location = &c->tokens[c->at - 1];
+    if (!strcmp(name, "__atomic_load_n")) {
+      expect(c, '(', "'('");
+      CExpr *address = assignment_expression(c);
+      CType *pointer = decay(c, address);
+      expect(c, ',', "','");
+      CExpr *order = constant_expression(c);
+      expect(c, ')', "')'");
+      if (pointer->kind != C_POINTER ||
+          (!c99_is_integer(pointer->base) && pointer->base->kind != C_POINTER)) {
+        c99_error(c, location->line, location->file,
+                  "__atomic_load_n requires an integer or pointer object");
+      }
+      long long mode = c99_is_integer(order->type) ? const_int(c, order) : -1;
+      if (mode != 0 && mode != 1 && mode != 2 && mode != 5) {
+        c99_error(c, location->line, location->file, "invalid atomic load order");
+      }
+      CExpr *load = new_expr(c, CX_ATOMIC_LOAD);
+      load->a = address;
+      load->type = pointer->base;
+      return load;
+    }
     if (!strcmp(name, "__builtin_frame_address")) {
       expect(c, '(', "'('");
       CExpr *level = constant_expression(c);

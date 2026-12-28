@@ -3710,6 +3710,11 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
     }
     *out = linear_binary(e, x);
     return 1;
+  case CX_ATOMIC_LOAD:
+    /* One thread owns the image's linear memory. All supported load orders
+     * observe the same single typed read. No host pointer crosses the ABI. */
+    *out = linear_load(e, linear_value(e, x->a), x->type);
+    return 1;
   case CX_FRAME_ADDRESS:
     /* Even a register-only function needs a distinct live activation. */
     if (!e->frame_reg) {

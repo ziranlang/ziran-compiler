@@ -1266,18 +1266,27 @@ void c99_preprocess(C99 *c) {
   Arena scratch = {0};
   CMacros macros = {.measured = compiler_profile_enabled()};
   CPreproc p = {.scratch = &scratch, .macros = &macros, .final_output = 1};
+
   /* ZX is a freestanding C99 target. Predefined macros participate in #if,
    * defined(), and argument expansion exactly like ordinary object macros. */
-  const char *names[] = {"__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__"};
-  const char *values[] = {"1", "199901L", "0"};
-  CTok constants[3] = {0};
-  CMacro predefined[3] = {0};
-  for (int n = 0; n < 3; n++) {
-    constants[n].text = values[n];
-    constants[n].length = strlen(values[n]);
+  static const struct {
+    const char *name, *value;
+  } definitions[] = {{"__STDC__", "1"},         {"__STDC_VERSION__", "199901L"},
+                     {"__STDC_HOSTED__", "0"},  {"__ATOMIC_RELAXED", "0"},
+                     {"__ATOMIC_CONSUME", "1"}, {"__ATOMIC_ACQUIRE", "2"},
+                     {"__ATOMIC_RELEASE", "3"}, {"__ATOMIC_ACQ_REL", "4"},
+                     {"__ATOMIC_SEQ_CST", "5"}};
+
+  enum { predefined_count = sizeof definitions / sizeof *definitions };
+
+  CTok constants[predefined_count] = {0};
+  CMacro predefined[predefined_count] = {0};
+  for (int n = 0; n < predefined_count; n++) {
+    constants[n].text = definitions[n].value;
+    constants[n].length = strlen(constants[n].text);
     c99_number_token(&constants[n]);
-    predefined[n].name = names[n];
-    predefined[n].hash = macro_hash(names[n]);
+    predefined[n].name = definitions[n].name;
+    predefined[n].hash = macro_hash(predefined[n].name);
     predefined[n].body = &constants[n];
     predefined[n].body_count = 1;
     macro_insert(&p, &predefined[n]);
