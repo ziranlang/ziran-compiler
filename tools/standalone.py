@@ -3,12 +3,15 @@
 
 import argparse
 from contextlib import contextmanager
+import functools
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import types
@@ -22,17 +25,52 @@ platform/posix/files platform/posix/process""".split()
 HTML = "attributes reflection document storage tokenizer references".split()
 # Independently packaged frontends, linked as archives built from these sources.
 FRONTENDS = ("c99", "java", "lua", "python", "typescript")
+# FTLC builds the check programs only when asked: FTLC=1, or ZIRAN_FTLC=1.
+FTLC_OFF = ("", "0", "no", "off", "false")
+CPUINFO = Path("/proc/cpuinfo")
 
 
 def run(*args, **kwargs):
     return subprocess.run(*args, check=True, **kwargs)
 
 
+def ftlc_unsupported():
+    """Why FTLC cannot build here, or None. Its x64-linux release needs AVX2 and BMI2."""
+    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
+        return "FTLC runs only on x86-64 Linux"
+    try:
+        lines = CPUINFO.read_text().splitlines()
+    except OSError:
+        lines = []
+    flags = next((line.partition(":")[2].split() for line in lines
+                  if line.startswith("flags")), [])
+    missing = [flag.upper() for flag in ("avx2", "bmi2") if flag not in flags]
+    if missing:
+        return f"this CPU has no {' and '.join(missing)}, which FTLC needs"
+    if not shutil.which("ftlc"):
+        return "no ftlc on PATH"
+    return None
+
+
+@functools.lru_cache(maxsize=None)
+def note(line):
+    print(line, file=sys.stderr)
+
+
 def check_cc():
-    """Compiler for self-contained test programs that need no external objects."""
-    if "CC" in os.environ:
-        return [os.environ["CC"]]
-    return ["ftlc", "-j", "1"] if shutil.which("ftlc") else ["cc"]
+    """Compiler for self-contained test programs that need no external objects.
+
+    CC, or cc, by default. As in the SDK Makefile, FTLC=1, or ZIRAN_FTLC=1 in the
+    environment, selects the ftlc on PATH instead; FTLC=0 turns it off again. This never
+    fetches FTLC. Where it cannot build, one line says so and CC builds instead."""
+    cc = os.environ.get("CC", "cc")
+    if os.environ.get("FTLC", os.environ.get("ZIRAN_FTLC", "")) in FTLC_OFF:
+        return [cc]
+    reason = ftlc_unsupported()
+    if reason:
+        note(f"ftlc: {reason}; building with {cc} instead.")
+        return [cc]
+    return ["ftlc", "-j", "1"]
 
 
 def build_check_tools(stage, spec_stage, output, flags):
