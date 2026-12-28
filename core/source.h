@@ -614,6 +614,8 @@ struct SourceModule {
   SourceModule *cycle, *stack_next;
   unsigned visit, ancestor;
   uint32_t failure_slot;
+  uint32_t
+      cycle_task; /* One-based task shared with importers outside an async cycle. */
   void *lua;
   /* This copy of a Lua file runs only when it is loaded by name or required by
    * such a file. A normal import of the same file has its own module. */

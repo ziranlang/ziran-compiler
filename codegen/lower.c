@@ -4430,6 +4430,23 @@ static uint32_t expression_at(Function *f, Node *n) {
   return n->member_name->value = expression_value(f, n);
 }
 
+/* Back edges only need the in-progress guard. An importer outside the
+ * component must wait for the job that started evaluating the cycle. */
+static uint32_t evaluate_module(Function *f, SourceModule *target, int internal) {
+  SourceModule *cycle = target->cycle;
+  uint32_t evaluate = TEMP(f, GLOBAL_GET, target->index, target->evaluator);
+  if (internal || !cycle || !cycle->cycle_task) {
+    return TEMP(f, CALL, evaluate);
+  }
+  uint32_t task = TEMP(f, GLOBAL_GET, cycle->index, cycle->cycle_task - 1);
+  uint32_t first = EMIT(f, BRANCH, task, 0);
+  uint32_t ready = EMIT(f, JUMP, 0);
+  output(f)->code[first].args[1] = output(f)->length;
+  EMIT(f, MOVE, task, TEMP(f, CALL, evaluate));
+  output(f)->code[ready].args[0] = output(f)->length;
+  return task;
+}
+
 /* Check the whole dependency graph before starting any of it. A back edge
  * through an ordinary import is legal, but a namespace read into a running
  * module must throw even when the requested export does not exist. */
@@ -4844,8 +4861,7 @@ static uint32_t expression_value(Function *f, Node *n) {
         Words waiting = {0};
         for (ModuleImport *edge = target->defer_waits; edge; edge = edge->next) {
           SourceModule *dep = edge->target;
-          uint32_t evaluate = TEMP(f, GLOBAL_GET, dep->index, dep->evaluator);
-          push(&waiting, TEMP(f, CALL, evaluate));
+          push(&waiting, evaluate_module(f, dep, 0));
         }
         for (size_t i = 0; i < waiting.count; i++) {
           TEMP(f, AWAIT, waiting.data[i]);
@@ -4853,8 +4869,7 @@ static uint32_t expression_value(Function *f, Node *n) {
         free(waiting.data);
       }
       if (!defer && target->deferred) {
-        uint32_t evaluate = TEMP(f, GLOBAL_GET, module, target->evaluator);
-        uint32_t completion = TEMP(f, CALL, evaluate);
+        uint32_t completion = evaluate_module(f, target, 0);
         if (frontend_javascript(target) || target->waits) {
           TEMP(f, AWAIT, completion);
         }
@@ -6329,6 +6344,16 @@ static uint32_t module_evaluator(Frontend *frontend, SourceModule *module,
   uint32_t cached = EMIT(&eval, JUMP, 0);
   output(&eval)->code[first].args[1] = output(&eval)->length;
   if (cycle) {
+    if (cycle->cycle_task && !module->sync_evaluation && module->deferred) {
+      uint32_t slot = cycle->cycle_task - 1;
+      uint32_t task = TEMP(&eval, GLOBAL_GET, cycle->index, slot);
+      uint32_t start = EMIT(&eval, BRANCH, task, 0);
+      uint32_t skip = EMIT(&eval, JUMP, 0);
+      output(&eval)->code[start].args[1] = output(&eval)->length;
+      uint32_t current = TEMP(&eval, BUILTIN, ZX_BUILTIN_TASK_AWAITABLE);
+      EMIT(&eval, GLOBAL_SET, cycle->index, slot, TEMP(&eval, CALL, current));
+      output(&eval)->code[skip].args[0] = output(&eval)->length;
+    }
     // A back edge sees an in-progress evaluation and returns immediately.
     uint32_t running = protocol(&eval, 0, undefined(&eval));
     EMIT(&eval, GLOBAL_SET, module->index, slot, running);
@@ -6392,8 +6417,7 @@ static void lower_script(Function *init, SourceModule *module) {
         (module->sync_evaluation && dep->has_tla)) {
       continue;
     }
-    uint32_t evaluate = TEMP(&body, GLOBAL_GET, dep->index, dep->evaluator);
-    uint32_t completion = TEMP(&body, CALL, evaluate);
+    uint32_t completion = evaluate_module(&body, dep, module->cycle == dep->cycle);
     if (async && dep->waits) {
       push(&waiting, completion);
     } else if (async && !dep->sync_evaluation) {

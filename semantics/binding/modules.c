@@ -3286,6 +3286,9 @@ static void link_javascript(Frontend *f) {
     }
     if ((m->script || m->deferred) && m->cycle == m) {
       m->failure_slot = out->slots++;
+      if (m->waits) {
+        m->cycle_task = ++out->slots;
+      }
     }
     if (!m->script && m->cycle) {
       for (Symbol *s = m->scope->symbols; s; s = s->next) {
