@@ -103,7 +103,7 @@ typedef struct Python {
   /* int, str, bytes, max ... get more than one value, or keywords, or could. */
   int converts;
   /* Something reads where an error was raised. */
-  int names_traces;
+  int names_traces, uses_code;
   const char *outer_name;
   /* Nothing can read the annotations of functions, so they are left out. The names that
    * the program reads then tell which imported types it needs. */
@@ -124,7 +124,7 @@ static const char grammar[] =
     "import _ast, sys\n"
     "emit = sys.stdout.write\n"
     "def record(field, node, literal=False):\n"
-    "    if deferred and field in ('annotation', 'returns'):\n"
+    "    if field in ('annotation', 'returns') and deferred:\n"
     "        import ast\n"
     "        node, literal = ast.unparse(node), True\n"
     "    kind = type(node).__name__\n"
@@ -184,6 +184,75 @@ static const char grammar[] =
     /* Isolated CPython loads warnings on its first diagnostic. In that case
        leave this tree uncached. Once loaded, reset the warning registry per
        source so repeated warnings still reach stderr and bypass the cache. */
+    "def describe(data, path):\n"
+    "    # Introspection is requested after the linker has seen all the imports.\n"
+    "    # Source diagnostics have already been reported by the syntax pass.\n"
+    "    import json, warnings\n"
+    "    with warnings.catch_warnings():\n"
+    "        warnings.simplefilter('ignore')\n"
+    "        tree = compile(data, path, 'exec', flags=_ast.PyCF_ONLY_AST)\n"
+    "        root = compile(tree, path, 'exec')\n"
+    "    starts = [0]\n"
+    "    for line in data.splitlines(True):\n"
+    "        starts.append(starts[-1] + len(line))\n"
+    "    def offset(node):\n"
+    "        return starts[node.lineno - 1] + node.col_offset\n"
+    "    definitions = {}\n"
+    "    def visit(node):\n"
+    "        if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef, "
+    "_ast.Lambda)):\n"
+    "            first = (getattr(node, 'decorator_list', None) or [node])[0].lineno\n"
+    "            key = (getattr(node, 'name', '<lambda>'), first)\n"
+    "            definitions.setdefault(key, []).append(node)\n"
+    "        for key in node._fields:\n"
+    "            value = getattr(node, key, None)\n"
+    "            if isinstance(value, _ast.AST): visit(value)\n"
+    "            elif isinstance(value, list):\n"
+    "                for item in value:\n"
+    "                    if isinstance(item, _ast.AST): visit(item)\n"
+    "    visit(tree)\n"
+    "    records = []\n"
+    "    def constant(x):\n"
+    "        if type(x) is type(root): return ['code', describe_code(x)]\n"
+    "        if type(x) is bytes: return ['bytes', list(x)]\n"
+    "        if type(x) is int: return ['int', hex(abs(x)), x < 0]\n"
+    "        if type(x) is float: return ['float', repr(x)]\n"
+    "        if type(x) is complex: return ['complex', repr(x.real), repr(x.imag)]\n"
+    "        if x is ...: return ['ellipsis']\n"
+    "        if type(x) in (tuple, frozenset):\n"
+    "            values = [constant(item) for item in x]\n"
+    "            if type(x) is frozenset: values.sort(key=repr)\n"
+    "            return [type(x).__name__, values]\n"
+    "        return x\n"
+    "    def describe_code(code):\n"
+    "        names = ('name', 'qualname', 'filename', 'firstlineno', 'argcount',\n"
+    "                 'posonlyargcount', 'kwonlyargcount', 'nlocals', 'flags', "
+    "'stacksize',\n"
+    "                 'names', 'varnames', 'cellvars', 'freevars')\n"
+    "        fields = {'co_'+k:getattr(code, 'co_'+k) for k in names}\n"
+    "        for k in ('co_code', 'co_linetable', 'co_exceptiontable', 'co_lnotab'):\n"
+    "            fields[k] = list(getattr(code, k))\n"
+    "        lines, positions = list(code.co_lines()), list(code.co_positions())\n"
+    "        nodes = definitions.get((code.co_name, code.co_firstlineno))\n"
+    "        location = None\n"
+    "        if nodes:\n"
+    "            # Lambdas on one line can have the same qualified name. Match the\n"
+    "            # body position rather than the order of defaults and nested scopes.\n"
+    "            chosen = nodes[0]\n"
+    "            if len(nodes) > 1 and isinstance(chosen, _ast.Lambda):\n"
+    "                points = {(line, col) for line, _, col, _ in positions if col}\n"
+    "                matches = [n for n in nodes if (n.body.lineno, n.body.col_offset) "
+    "in points]\n"
+    "                if matches: chosen = min(matches, key=offset)\n"
+    "            nodes.remove(chosen)\n"
+    "            location = offset(chosen)\n"
+    "        values = [constant(x) for x in code.co_consts]\n"
+    "        records.append([location, fields, values, lines, positions])\n"
+    "        return len(records) - 1\n"
+    "    with warnings.catch_warnings():\n"
+    "        warnings.simplefilter('ignore', DeprecationWarning)\n"
+    "        describe_code(root)\n"
+    "    record('metadata', json.dumps(records, separators=(',', ':')), True)\n"
     "def request(data, path):\n"
     "    if 'warnings' not in sys.modules:\n"
     "        parse(data, path)\n"
@@ -203,17 +272,18 @@ static const char grammar[] =
 #ifdef __linux__
     "stream = sys.stdin.buffer\n"
     "for header in stream:\n"
-    "    size, length = map(int, header.split())\n"
+    "    size, length, metadata = map(int, header.split())\n"
     "    path = stream.read(size).decode(sys.getfilesystemencoding(),\n"
     "                                    'surrogateescape')\n"
     "    data = stream.read(length)\n"
     "    if len(data) != length: raise EOFError('incomplete Python source')\n"
-    "    request(data, path)\n"
+    "    (describe if metadata else request)(data, path)\n"
     "    del data\n"
     "    emit('\\0')\n"
     "    sys.stdout.flush()\n"
 #else
-    "request(sys.stdin.buffer.read(), sys.argv[1])\n"
+    "(describe if sys.argv[2] == '1' else request)(sys.stdin.buffer.read(), "
+    "sys.argv[1])\n"
 #endif
     ;
 
@@ -292,10 +362,10 @@ static Tree *decode(Python *p, char **input, unsigned depth) {
   return node;
 }
 
-static Tree *parse_tree(Python *p) {
+static Tree *parse_request(Python *p, int metadata) {
   Source *s = p->source;
   PythonCacheEntry cache = {0};
-  char *input = python_syntax_read(s, &cache);
+  char *input = metadata ? NULL : python_syntax_read(s, &cache);
   if (input) {
     return decode(p, &input, 0);
   }
@@ -316,7 +386,8 @@ static Tree *parse_tree(Python *p) {
   ZiranChannel *parser = &session->channel;
   char header[64];
   size_t path_size = strlen(s->path);
-  int n = snprintf(header, sizeof header, "%zu %zu\n", path_size, s->length);
+  int n =
+      snprintf(header, sizeof header, "%zu %zu %d\n", path_size, s->length, metadata);
   if (n < 0 || (size_t)n >= sizeof header || ziran_channel_send(parser, header, n) ||
       ziran_channel_send(parser, s->path, path_size) ||
       ziran_channel_send(parser, s->text, s->length) ||
@@ -331,7 +402,8 @@ static Tree *parse_tree(Python *p) {
   if (!file) {
     source_error(s, 0, "cannot prepare Python input");
   }
-  const char *argv[] = {"python3", "-I", "-S", "-c", grammar, s->path, NULL};
+  const char *argv[] = {
+      "python3", "-I", "-S", "-c", grammar, s->path, metadata ? "1" : "0", NULL};
   ZiranProcess process = {.argv = argv, .input = file, .capture_output = 1};
   int failed = ziran_process_run(&process, &result);
   fclose(file);
@@ -358,6 +430,10 @@ static Tree *parse_tree(Python *p) {
   }
   free(result.output);
   return tree;
+}
+
+static Tree *parse_tree(Python *p) {
+  return parse_request(p, 0);
 }
 
 static int is(Tree *n, const char *kind) {
@@ -2052,6 +2128,7 @@ static void collect_globals(Python *p, Tree *n) {
     emit(p->members, "%s ", read);
   }
   if (*read && !strchr(read, ' ')) {
+    p->uses_code |= listed(" __code__ gi_code ", read) || !strncmp(read, "co_", 3);
     p->names_traces |= listed(" __traceback__ with_traceback tb_next tb_lineno "
                               "tb_frame exc_info _getframe ",
                               read);
@@ -3798,6 +3875,12 @@ static void plain_arguments(Python *p, Tree *n) {
 /* The name of a function in error traces. JavaScript keeps some for itself,
  * and its own functions, such as Array, start with a capital. */
 static void traced_name(Python *p, Tree *n) {
+  /* Linked modules share an image. Preserve the defining module and source
+   * offset even when two functions share a line, name or file basename. */
+  if (p->uses_code && !p->module->library) {
+    emit(p, " $pyCode%u_%zu", p->module->id, n->offset);
+    return;
+  }
   static const char *const reserved[] = {
       "arguments", "case",     "catch",   "const",      "debugger",  "default",
       "delete",    "do",       "enum",    "eval",       "export",    "extends",
@@ -3893,6 +3976,9 @@ static void documentation_text(Python *p, Tree *n) {
 }
 
 static void function_text(Python *p, Tree *n) {
+  if (p->uses_code && !p->module->library) {
+    emit(p, "$fn.__code__=$codes%u.get(%zu);", p->module->id, n->offset);
+  }
   if (documentation(p, n)) {
     emit(p, "$fn.__doc__=");
     documentation_text(p, n);
@@ -3953,11 +4039,20 @@ static void define(Python *p, Tree *n, int method) {
   }
   if (generator && !async) {
     emit(p, "(($gen)=>(");
-    if (p->names_traces) {
+    if (p->names_traces && p->uses_code && !p->module->library) {
+      Tree *first = field(n, "decorator_list");
+      emit(p, "$generatorLines[%u]='$pyCode%u_%zu',",
+           line_at(p->source, first ? first->offset : n->offset), p->module->id,
+           n->offset);
+    } else if (p->names_traces) {
       emit(p, "$generatorLines[%u]='%s',", line_at(p->source, n->offset),
            lambda ? "<lambda>" : text(n, "name"));
     }
-    emit(p, "(...$params)=>$generatorTypes.mark($gen(...$params))))(");
+    emit(p, "(...$params)=>$generatorTypes.mark($gen(...$params)");
+    if (p->uses_code && !p->module->library) {
+      emit(p, ",$codes%u.get(%zu)", p->module->id, n->offset);
+    }
+    emit(p, ")))(");
   }
   emit(p, "(($defaults)=>%sfunction%s", boxed || (async && generator) ? "async " : "",
        generator ? "*" : "");
@@ -6269,6 +6364,21 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
     link_event_loops(p);
   }
   link_public_imports(p);
+  /* Only programs inspecting code need the grammar compiler's metadata. Keep
+   * the path relative, like __file__, and never execute the byte strings. */
+  if (p->uses_code) {
+    for (PyModule *m = main; m; m = m->next) {
+      if (m->library || !m->body) {
+        continue;
+      }
+      Source description = *m->source;
+      description.path = short_path(p, m->path);
+      p->source = &description;
+      Tree *data = parse_request(p, 1);
+      p->source = main->source;
+      emit(p, "const $codes%u=$codeInfo.add(%u,%s);\n", m->id, m->id, data->text);
+    }
+  }
   for (PyModule *m = main->next; m; m = m->next) {
     define_module(p, m);
   }
