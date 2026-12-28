@@ -5553,6 +5553,7 @@ static void block(Python *p, Tree *body) {
 static const struct {
   const char *reference, *file;
 } python_dependencies[] = {{"$archivePaths", "python-pathlib/pathlib.c"},
+                           {"$archiveStat", "python-pathlib/stat.c"},
                            {"$archiveZlib", "python-compression/zlib.c"},
                            {"$awaiting", "python/awaiting.c"},
                            {"$buffers", "python/buffers.c"},
