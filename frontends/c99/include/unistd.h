@@ -53,6 +53,30 @@ static inline int getdomainname(char *buffer, size_t capacity) {
 
 typedef unsigned useconds_t;
 
+/* Only a caught signal interrupts pause, even with SA_RESTART. The image
+ * can wait for a real-time alarm without changing the host's signal mask. */
+static inline int pause(void) {
+  unsigned long before = __c_signal_handled;
+  for (;;) {
+    __c_signal_flush();
+    long long left = __c_interval_poll();
+    if (__c_signal_handled != before) {
+      errno = EINTR;
+      return -1;
+    }
+    if (!left || sigismember(&__c_blocked, SIGALRM) || __c_signals[SIGALRM].ignored ||
+        !__c_signals[SIGALRM].action.sa_handler) {
+      errno = ENOTSUP;
+      return -1;
+    }
+    struct timespec delay = {(time_t)(left / 1000000LL),
+                             (long)(left % 1000000LL) * 1000};
+    if (nanosleep(&delay, NULL) < 0 && errno != EINTR) {
+      return -1;
+    }
+  }
+}
+
 static inline int usleep(useconds_t micros) {
   struct timespec delay = {micros / 1000000U, (micros % 1000000U) * 1000U};
   return nanosleep(&delay, NULL);

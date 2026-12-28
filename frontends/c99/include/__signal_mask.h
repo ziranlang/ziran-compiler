@@ -1,6 +1,7 @@
 #ifndef ZIRAN_C99_LIBC_SIGNAL_MASK_H
 #define ZIRAN_C99_LIBC_SIGNAL_MASK_H
 #include <__sigset.h>
+#include <__signal_stack.h>
 #include <stddef.h>
 
 #define SIG_BLOCK 0
@@ -42,6 +43,7 @@ struct __c_disposition __c_signals[65];
 sigset_t __c_blocked;
 sigset_t __c_pending;
 unsigned long __c_signal_generation;
+unsigned long __c_signal_handled;
 #include <__signal_queue.h>
 
 static inline void __c_mask_sanitize(sigset_t *mask) {
@@ -152,7 +154,14 @@ static inline int __c_deliver(int number) {
   if (action.sa_flags & SA_RESETHAND) {
     entry->action.sa_handler = SIG_DFL;
   }
+  unsigned char *saved_top = __c_alt_top;
+  if ((action.sa_flags & SA_ONSTACK) && !saved_top && __c_alt_stack.ss_size) {
+    uintptr_t end = (uintptr_t)__c_alt_stack.ss_sp + __c_alt_stack.ss_size;
+    __c_alt_top = (unsigned char *)(end & ~(uintptr_t)15);
+  }
   action.sa_handler(number);
+  __c_alt_top = saved_top;
+  ++__c_signal_handled;
   __c_blocked = saved;
   return 0;
 }

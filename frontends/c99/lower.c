@@ -156,6 +156,7 @@ typedef struct {
   int own; /* A module of the program, not of a package it uses. */
   CFn *exit_handlers;
   C99 *view_unit;
+  C99 *alt_unit;
 } CModule;
 
 typedef struct CLoopCtx CLoopCtx;
@@ -3945,17 +3946,34 @@ static void linear_prologue(Emit *e) {
     EMIT(e, GLOBAL_GET, e->static_reg, (uint32_t)e->m->module->index,
          SLOT_STATIC_BLOCK);
   }
-  uint32_t size = 0, left = 0;
+  C99 *unit = e->m->alt_unit;
+  CFn *stack = unit && e->fn != unit->alt_frame ? unit->alt_frame : NULL;
+  uint32_t size = 0, left = 0, alt = 0, active = 0, reserved = 0, zero = 0;
   if (e->frame_bytes) {
     size = linear_word_const(e, (uint32_t)((e->frame_bytes + 15) & ~(size_t)15));
+    /* Only an image using sigaltstack needs the alternate frame allocator.
+       A handler consumes no space on the ordinary shadow stack. */
+    if (stack) {
+      if (unit != e->m->c) {
+        linear_unit_base(e, unit);
+      }
+      zero = linear_word_const(e, 0);
+      alt = TEMP(e, DIRECT, stack->typed_index, size, zero);
+      active = typed_compare(e, ZX01_I32, 1, alt, zero);
+      reserved = TEMP(e, TYPED_SELECT, active, size, zero);
+      size = TEMP(e, TYPED_SELECT, active, zero, size);
+    }
     EMIT(e, TYPED_MEMORY, e->frame_reg, ZX_MEMORY_ENTER, size, size, size);
+    if (stack) {
+      EMIT(e, TYPED_SELECT, e->frame_reg, active, alt, e->frame_reg);
+    }
     left = fresh(e);
   }
   uint32_t *map = resize_array(NULL, (size_t)length + 1, sizeof *map);
   uint32_t at = here(e);
   for (uint32_t i = 0; i < length; i++) {
     map[i] = at;
-    at += body[i].op == ZX_OP_RETURN && size ? 2 : 1;
+    at += body[i].op == ZX_OP_RETURN && size ? (stack ? 3 : 2) : 1;
   }
   map[length] = at;
   for (SourceInitializer *span = e->module->initializers; span; span = span->next) {
@@ -3968,6 +3986,9 @@ static void linear_prologue(Emit *e) {
     ZxInstruction *op = &body[i];
     e->code.line = lines ? lines[i] : 0;
     if (op->op == ZX_OP_RETURN && size) {
+      if (stack) {
+        EMIT(e, DIRECT, left, stack->typed_index, zero, reserved);
+      }
       EMIT(e, TYPED_MEMORY, left, ZX_MEMORY_LEAVE, size, size, size);
     }
     if (op->op == ZX_OP_JUMP) {
@@ -5409,6 +5430,7 @@ static void reach_pending(Reach *r) {
 static void drop_unreachable(C99 *c) {
   Reach r = {.c = c};
   CFn *attach = NULL, *resolver = NULL;
+  CFn *alt_stack = NULL, *alt_frame = NULL;
   const char *root = c->frontend->compiler_root;
   size_t root_len = strlen(root);
   static const char *const writers[] = {"printf", "puts", "putchar"};
@@ -5425,7 +5447,14 @@ static void drop_unreachable(C99 *c) {
       continue;
     }
     const char *path = fn->file + root_len;
-    if (!strcmp(path, "/src/compiler/frontends/c99/include/sys/shm.h")) {
+    if (!strcmp(path, "/src/compiler/frontends/c99/include/__signal_stack.h")) {
+      if (!strcmp(fn->name, "sigaltstack")) {
+        alt_stack = fn;
+      }
+      if (!strcmp(fn->name, "__c_alt_frame")) {
+        alt_frame = fn;
+      }
+    } else if (!strcmp(path, "/src/compiler/frontends/c99/include/sys/shm.h")) {
       if (!strcmp(fn->name, "shmat")) {
         attach = fn;
       } else if (!strcmp(fn->name, "__c_view_address")) {
@@ -5476,6 +5505,11 @@ static void drop_unreachable(C99 *c) {
     }
   }
   reach_pending(&r);
+  if (alt_stack && alt_stack->reached && alt_frame) {
+    c->alt_frame = alt_frame;
+    reach_function(&r, alt_frame);
+    reach_pending(&r);
+  }
   if (attach && attach->reached && resolver) {
     c->view_address = resolver;
     reach_function(&r, resolver);
@@ -5607,6 +5641,9 @@ void c99_lower(C99 *c) {
       mod->shared_module = (uint32_t)unit->index;
     }
     C99 *parsed = unit->c99;
+    if (parsed->alt_frame && (!mod->alt_unit || parsed == c)) {
+      mod->alt_unit = parsed;
+    }
     if (parsed->view_address && (!mod->view_unit || parsed == c)) {
       mod->view_unit = parsed;
     }

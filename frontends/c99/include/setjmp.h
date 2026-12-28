@@ -8,7 +8,7 @@
 typedef struct __c_jump {
   __zx_value token;
   sigset_t blocked;
-  int saved;
+  int saved, onstack;
 } jmp_buf[1];
 
 typedef jmp_buf sigjmp_buf;
@@ -22,6 +22,7 @@ static inline __zx_value *__c_save_mask(jmp_buf env, int save) {
     abort();
   }
   env->saved = save;
+  env->onstack = __c_alt_top != NULL;
   if (save) {
     sigprocmask(SIG_BLOCK, NULL, &env->blocked);
   }
@@ -35,6 +36,10 @@ static inline __zx_value *__c_save_mask(jmp_buf env, int save) {
 static inline void longjmp(jmp_buf env, int value) {
   if (env->saved) {
     sigprocmask(SIG_SETMASK, &env->blocked, NULL);
+  }
+  /* Jumping past the dispatcher skips its ordinary stack restoration. */
+  if (!env->onstack) {
+    __c_alt_top = NULL;
   }
   __zxv_c_longjmp(&env->token, value ? value : 1);
 }
