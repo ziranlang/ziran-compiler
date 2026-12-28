@@ -21,6 +21,8 @@ struct sigevent {
 
 typedef struct __c_clock_timer {
   zx_value handle;
+  int raw_id;
+  struct __c_clock_timer *next;
 } *timer_t;
 
 static inline int timer_create(clockid_t clock, struct sigevent *event, timer_t *out) {
@@ -116,5 +118,74 @@ static inline int timer_settime(timer_t timer, int flags,
                       zxv_number(value->it_interval.tv_nsec)};
   zx_value result = zxv_call(zxv_native("host.clockTimer"), zxv_array_from(args, 7));
   return __c_timer_reply(result, old);
+}
+
+/* LP32 Bionic exposes integer kernel IDs alongside the pointer-based public
+ * API. Keep the mapping inside the image so host handles never become IDs. */
+timer_t __c_raw_timers;
+unsigned __c_next_timer_id;
+
+static inline timer_t *__c_timer_slot(int id) {
+  timer_t *slot = &__c_raw_timers;
+  while (*slot && (*slot)->raw_id != id) {
+    slot = &(*slot)->next;
+  }
+  return slot;
+}
+
+static inline int __timer_create(clockid_t clock, struct sigevent *event, int *out) {
+  if (!out) {
+    errno = EFAULT;
+    return -1;
+  }
+  unsigned first = __c_next_timer_id;
+  while (*__c_timer_slot((int)__c_next_timer_id)) {
+    __c_next_timer_id = (__c_next_timer_id + 1U) & 0x7fffffffU;
+    if (__c_next_timer_id == first) {
+      errno = EAGAIN;
+      return -1;
+    }
+  }
+  timer_t timer;
+  if (timer_create(clock, event, &timer) < 0) {
+    return -1;
+  }
+  timer->raw_id = (int)__c_next_timer_id;
+  __c_next_timer_id = (__c_next_timer_id + 1U) & 0x7fffffffU;
+  timer->next = __c_raw_timers;
+  __c_raw_timers = timer;
+  *out = timer->raw_id;
+  return 0;
+}
+
+static inline int __timer_delete(int id) {
+  timer_t *slot = __c_timer_slot(id);
+  if (!*slot) {
+    errno = EINVAL;
+    return -1;
+  }
+  timer_t next = (*slot)->next;
+  if (timer_delete(*slot) < 0) {
+    return -1;
+  }
+  *slot = next;
+  return 0;
+}
+
+static inline int __timer_getoverrun(int id) {
+  return timer_getoverrun(*__c_timer_slot(id));
+}
+
+static inline int __timer_gettime(int id, struct itimerspec *out) {
+  return timer_gettime(*__c_timer_slot(id), out);
+}
+
+static inline int __timer_settime(int id, int flags, const struct itimerspec *value,
+                                  struct itimerspec *old) {
+  if (!value) {
+    errno = EINVAL;
+    return -1;
+  }
+  return timer_settime(*__c_timer_slot(id), flags, value, old);
 }
 #endif
