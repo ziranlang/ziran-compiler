@@ -82,16 +82,22 @@ static Text value_block(Parser *p) {
   return value_statements(p);
 }
 
+/* A caught class. Exceptions carry their name without its package. */
+static Text caught_type(Parser *p) {
+  Text t = type(p);
+  while (take(p, ".")) {
+    t = fmt(p, "%s.%s", t, name(p));
+  }
+  return *t >= 'a' && *t <= 'z' && strchr(t, '.') ? strrchr(t, '.') + 1 : t;
+}
+
 static Text try_value(Parser *p) {
   Text body = value_block(p), handlers = "", cleanup = "";
   while (take(p, "catch")) {
     need(p, "(");
     Text n = name(p);
     need(p, ":");
-    Text t = type(p);
-    while (take(p, ".")) {
-      t = fmt(p, "%s.%s", t, name(p));
-    }
+    Text t = caught_type(p);
     need(p, ")");
     Text test = !strcmp(t, "Throwable") || !strcmp(t, "Exception")
                     ? "true"

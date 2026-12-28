@@ -638,6 +638,7 @@ static void annotations(Parser *p) {
 #include "android_camera.h"
 #include "android_barcode.h"
 #include "android_health.h"
+#include "android_calendar.h"
 #include "android_background.h"
 #include "android_context.h"
 #include "android_receivers.h"
@@ -653,6 +654,7 @@ static void annotations(Parser *p) {
 #include "jobs.h"
 #include "java_values.h"
 #include "https.h"
+#include "tls.h"
 
 static Text state_flow_type(Parser *, Text, Text);
 
@@ -895,8 +897,12 @@ static Text type_with_result(Parser *p, Numeric *callback_result) {
                 "javax.net.ssl.HttpsURLConnection") ||
         (!imported_type && !strcmp(n, "HttpsURLConnection") &&
          has(p->wildcards, "javax.net.ssl."))) {
-      p->https_used = 1;
+      p->https_used |= 1;
       t = "$KHttpsConnection";
+    }
+    Text tls = tls_type(p, n, imported_type);
+    if (tls) {
+      t = tls;
     }
     if (imported_type && !strcmp(imported_type, "java.io.IOException")) {
       p->exception_types |= 4;
@@ -1789,7 +1795,22 @@ static Text primary(Parser *p, Numeric *kind) {
         Text outer_class_label = p->class_label;
         p->class_label = NULL;
         Name *outer = p->fields;
+        /* The object's methods have their own receiver. Members of the class
+         * around it stay reachable through a captured reference. */
+        Text enclosing = fmt(p, "$enclosing%u", p->serial++);
         p->fields = NULL;
+        for (Name **end = &p->fields, *field = outer; field; field = field->next) {
+          Text access = field->access ? field->access : fmt(p, "this.%s", field->name);
+          bind_name(p, end, field->name);
+          Name *copy = *end;
+          Name *next_name = copy->next;
+          *copy = *field;
+          copy->next = next_name;
+          copy->access = strncmp(access, "this.", 5)
+                             ? access
+                             : fmt(p, "%s.%s", enclosing, access + 5);
+          end = &copy->next;
+        }
         while (!take(p, "}")) {
           need(p, "override");
           need(p, "fun");
@@ -1804,8 +1825,10 @@ static Text primary(Parser *p, Numeric *kind) {
         p->class_label = outer_class_label;
         Text cls = fmt(p, "$Anonymous%u", p->serial++);
         Text ctor = subclass ? fmt(p, "constructor(){super(%s);}", params) : "";
-        return fmt(p, "(()=>{class %s %s %s{%s%s}return new %s();})()", cls,
-                   subclass ? "extends" : "implements", parent, ctor, methods, cls);
+        return fmt(
+            p, "(()=>{%sclass %s %s %s{%s%s}return new %s();})()",
+            strstr(methods, enclosing) ? fmt(p, "const %s=this;", enclosing) : "", cls,
+            subclass ? "extends" : "implements", parent, ctor, methods, cls);
       }
       need(p, "Continuation");
       need(p, "<");
@@ -2160,6 +2183,10 @@ static Text primary(Parser *p, Numeric *kind) {
     Text location = location_compat(p, n, owner);
     if (location) {
       return location;
+    }
+    Text external = calendar_expression(p, n, owner);
+    if (external || (external = tls_expression(p, n, owner))) {
+      return external;
     }
     Text health = health_expression(p, n, owner);
     if (health) {
@@ -3560,6 +3587,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if (!strcmp(n, "openConnection") && !has(p->extensions, n) && at(p, "(") && p->uri) {
     Parser look = *p;
     next(&look);
+    Text proxy = lookup(p->type_imports, "Proxy");
+    int direct =
+        take(&look, "Proxy") && take(&look, ".") && take(&look, "NO_PROXY") &&
+        (proxy ? !strcmp(proxy, "java.net.Proxy") : has(p->wildcards, "java.net."));
     if (take(&look, ")") && take(&look, "as")) {
       Text path = lookup(p->type_imports, look.token);
       if ((path && !strcmp(path, "javax.net.ssl.HttpsURLConnection")) ||
@@ -3567,8 +3598,8 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
            has(p->wildcards, "javax.net.ssl."))) {
         next(&look);
         *p = look;
-        p->https_used = 1;
-        return fmt(p, "new $KHttpsConnection(%s)", x);
+        p->https_used |= 1;
+        return fmt(p, "new $KHttpsConnection(%s%s)", x, direct ? ",true" : "");
       }
     }
   }
@@ -5421,10 +5452,7 @@ static Text stmt(Parser *p) {
       need(p, "(");
       Text n = name(p);
       need(p, ":");
-      Text t = type(p);
-      while (take(p, ".")) {
-        t = fmt(p, "%s.%s", t, name(p));
-      }
+      Text t = caught_type(p);
       need(p, ")");
       Text h = block(p);
       Text test = !strcmp(t, "Exception") || !strcmp(t, "Throwable")
@@ -6267,7 +6295,8 @@ static Node *kotlin_tree(Parser *p, Text body) {
     body = fmt(p, "%s%s", class_descriptors(p), body);
   }
   if (p->https_used) {
-    body = fmt(p, "%s%s", kotlin_https_support, body);
+    body = fmt(p, "%s%s%s", kotlin_https_support,
+               p->https_used & 2 ? kotlin_tls_support : kotlin_system_tls, body);
   }
   if (p->uuid_used) {
     body = fmt(p, "%s%s", uuid_support, body);
