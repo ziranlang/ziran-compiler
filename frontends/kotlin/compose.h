@@ -24,15 +24,49 @@ static Text compose_call(Parser *p, Text n, size_t site, Name *callee) {
   if (!p->rendering && !p->collecting) {
     source_error(p->src, site, "composable call outside composition: %s", n);
   }
+
+  /* Arguments run in source order. Each parameter then reads its own value, so
+   * named arguments may skip defaults or change places. */
+  enum { MAX_PARAMETERS = 32 };
+
+  unsigned placed[MAX_PARAMETERS] = {0};
+  if (arity > MAX_PARAMETERS) {
+    source_error(p->src, site, "too many composable parameters");
+  }
   Text args = "", use = "";
-  unsigned count = 0;
+  unsigned count = 0, slot = 0;
   if (take(p, "(")) {
     while (!take(p, ")")) {
-      Text arg = count < arity && content_mode(slots[count]) && at(p, "{")
-                     ? lambda_mode(p, content_mode(slots[count]))
+      Parser look = *p;
+      Text key = letter(*look.token) ? next(&look) : "";
+      if (callee->parameters && take(&look, "=")) {
+        *p = look;
+        slot = 0;
+        for (Text item = callee->parameters; *item; slot++) {
+          size_t length = strcspn(item, ",");
+          if (strlen(key) == length && !strncmp(item, key, length)) {
+            break;
+          }
+          item += length + 1;
+        }
+        if (slot >= arity) {
+          source_error(p->src, p->start, "unknown composable argument %s", key);
+        }
+      }
+      if (slot < arity && placed[slot]) {
+        source_error(p->src, p->start, "duplicate composable argument");
+      }
+      Text arg = slot < arity && content_mode(slots[slot]) && at(p, "{")
+                     ? lambda_mode(p, content_mode(slots[slot]))
                      : expr(p, 0);
       args = fmt(p, "%s%s%s", args, count ? "," : "", arg);
-      use = fmt(p, "%s,$a[%u]", use, count++);
+      count++;
+      if (slot < arity) {
+        placed[slot] = count;
+      } else {
+        use = fmt(p, "%s,$a[%u]", use, count - 1);
+      }
+      slot++;
       if (!take(p, ",")) {
         need(p, ")");
         break;
@@ -41,14 +75,29 @@ static Text compose_call(Parser *p, Text n, size_t site, Name *callee) {
   }
   if (!p->newline && at(p, "{")) {
     /* A trailing lambda binds the last parameter after any omitted defaults. */
-    while (count + 1 < arity && slots[count] == 'd') {
-      args = fmt(p, "%s%sundefined", args, count ? "," : "");
-      use = fmt(p, "%s,$a[%u]", use, count++);
+    slot = arity ? (unsigned)arity - 1 : 0;
+    Text fn = named_lambda(p, arity ? content_mode(slots[slot]) : 0, n);
+    if (arity && placed[slot]) {
+      source_error(p->src, site, "duplicate composable argument");
     }
-    Text fn = named_lambda(p, count < arity ? content_mode(slots[count]) : 0, n);
     args = fmt(p, "%s%s%s", args, count ? "," : "", fn);
-    use = fmt(p, "%s,$a[%u]", use, count);
+    count++;
+    if (arity) {
+      placed[slot] = count;
+    } else {
+      use = fmt(p, "%s,$a[%u]", use, count - 1);
+    }
   }
+  size_t used = arity;
+  while (used && !placed[used - 1]) {
+    used--;
+  }
+  Text values = "";
+  for (size_t i = 0; i < used; i++) {
+    values = placed[i] ? fmt(p, "%s,$a[%u]", values, placed[i] - 1)
+                       : fmt(p, "%s,undefined", values);
+  }
+  use = fmt(p, "%s%s", values, use);
   /* A replacement closure invalidates the group even with identical arguments. */
   if (callee->content > 1) {
     if (callee->content != p->layout_receiver) {
@@ -432,6 +481,22 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
                            "contentScale"};
     Text args = slot_args(p, names, 5, 0, 0, 0, 3);
     return fmt(p, "$material($scope,'%u:%zu','image',{%s})", p->file_id, site, args);
+  }
+  if (material_symbol(p, n, "SnackbarHostState")) {
+    need(p, "(");
+    need(p, ")");
+    p->compose_used = p->mutex_used = p->snackbar_used = 1;
+    return "new $KSnackbarHostState()";
+  }
+  if (material_symbol(p, n, "SnackbarHost")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "composable call outside composition: %s", n);
+    }
+    p->compose_used = p->material_used = p->effect_used = p->jobs_used = 1;
+    p->mutex_used = p->snackbar_used = 1;
+    const char *names[] = {"hostState", "modifier"};
+    Text args = slot_args(p, names, 2, 0, 0, 0, 1);
+    return fmt(p, "$snackbarHost($scope,'%u:%zu',{%s})", p->file_id, site, args);
   }
   if (material_symbol(p, n, "HorizontalDivider")) {
     if (!p->rendering && !p->collecting) {
@@ -841,6 +906,29 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
   }
   return NULL;
 }
+
+/* Waiting callers show their messages in turn. The host dismisses each one,
+ * and cancelling the caller hides its message through the same cleanup. */
+static const char snackbar_support[] =
+    "class $KSnackbarHostState{\n"
+    "mutex=new $KMutex();shown:any=new $KState(null);\n"
+    "get currentSnackbarData():any{return this.shown.value;}\n"
+    "*showSnackbar(message:string):Generator<any,any,any>{\n"
+    "yield* this.mutex.lock();\n"
+    "try{return yield (c:any)=>{const job=c.context&&c.context.job;let open=true;\n"
+    "if(job&&job.isCancelled){c.resumeWithException(job.cause);return;}\n"
+    "if(job)job.cancelWait=()=>{open=false;c.resumeWithException(job.cause);};\n"
+    "this.shown.value={message,dismiss:()=>{if(!open)return;open=false;"
+    "if(job)job.cancelWait=null;c.resume('dismissed');}};};}\n"
+    "finally{this.shown.value=null;this.mutex.unlock();}\n"
+    "}\n"
+    "}\n"
+    "function $snackbarHost(scope:any,site:string,options:any){\n"
+    "const data:any=$read(scope,options.hostState.shown.s);\n"
+    "$composeEffect(scope,site+':timer',[data],()=>$launchEffect(function*(){"
+    "if(data!==null){yield* $kDelay(4000);data.dismiss();}}));\n"
+    "if(data!==null)$material(scope,site,'snackbar',{...options,text:data.message});\n"
+    "}\n";
 
 /* Reads through Kotlin delegates and .value must observe the currently
  * rendering group. Restore the caller on every return and exceptional exit.

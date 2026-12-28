@@ -55,7 +55,7 @@ typedef struct Name {
   Text name;
   struct Name *next;
   Numeric numeric, callback_result;
-  Text declared_type, access, slots, element_type;
+  Text declared_type, access, slots, parameters, element_type;
   unsigned component;
   int content, pending_init, suspends, nullable;
 } Name;
@@ -77,7 +77,7 @@ typedef struct {
   Text function_exit;
   int in_use, use_used, serializable_used;
   int filter_input;
-  int json_used, sequence_used, in_sequence, builder_used, effect_used;
+  int json_used, sequence_used, in_sequence, builder_used, effect_used, snackbar_used;
   unsigned depth, method_arity;
   Name *fields, *locals, *enum_entries, *wildcards;
   Text enum_owner;
@@ -1446,7 +1446,7 @@ static Text infix_test(Parser *p, Text value) {
     int range = 0;
     unsigned level = 0;
     while (*look.token && !look.newline) {
-      if (!level && (at(&look, "..") || at(&look, "..<"))) {
+      if (!level && (at(&look, "..") || at(&look, "..<") || at(&look, "until"))) {
         range = 1;
         break;
       }
@@ -1464,7 +1464,7 @@ static Text infix_test(Parser *p, Text value) {
     }
     if (range) {
       Text lower = expr(p, 10);
-      int exclusive = take(p, "..<");
+      int exclusive = take(p, "..<") || take(p, "until");
       if (!exclusive) {
         need(p, "..");
       }
@@ -2520,6 +2520,26 @@ static Text primary(Parser *p, Numeric *kind) {
       return store;
     }
   }
+  if (!binding && !strcmp(n, "kotlinx") && p->in_suspend) {
+    Parser look = *p;
+    if (take(&look, ".") && take(&look, "coroutines") && take(&look, ".") &&
+        take(&look, "delay") && at(&look, "(")) {
+      *p = look;
+      p->jobs_used = 1;
+      return fmt(p, "(yield* $kDelay(%s))", arguments(p));
+    }
+  }
+  if (!binding && !strcmp(n, "android")) {
+    Parser look = *p;
+    if (take(&look, ".") && take(&look, "widget") && take(&look, ".") &&
+        take(&look, "Toast") && take(&look, ".") && at(&look, "makeText")) {
+      need(p, ".");
+      need(p, "widget");
+      need(p, ".");
+      need(p, "Toast");
+      return android_context_type(p, "android.widget.Toast");
+    }
+  }
   if (!binding && !strcmp(n, "kotlin")) {
     Parser look = *p;
     if (take(&look, ".") && take(&look, "math") && take(&look, ".") &&
@@ -2541,7 +2561,8 @@ static Text primary(Parser *p, Numeric *kind) {
       if (at(p, "(")) {
         return fmt(p, "new $KRandom(%s)", arguments(p));
       }
-      return "$KRandom";
+      look = *p;
+      return take(&look, ".") && at(&look, "Default") ? "$KRandom" : "$KRandom.Default";
     }
   }
   if (!binding && p->random_import && !strcmp(n, p->random_import)) {
@@ -3008,6 +3029,17 @@ static Text primary(Parser *p, Numeric *kind) {
         !strcmp(n, "ShortArray")) &&
        at(p, "("))) {
     return indexed_collection(p, n);
+  }
+  if (!binding && !strcmp(n, "Int") && at(p, ".") && !lookup(p->source_types, n)) {
+    Parser look = *p;
+    next(&look);
+    int low = at(&look, "MIN_VALUE");
+    if (low || at(&look, "MAX_VALUE")) {
+      next(&look);
+      *p = look;
+      *kind = INTEGER;
+      return low ? "(-2147483648)" : "2147483647";
+    }
   }
   if (!strcmp(n, "Short") && take(p, ".")) {
     *kind = INTEGER;
@@ -3583,6 +3615,18 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
         return fmt(p, "(yield* %s.join())", x);
       }
     }
+  }
+  if (p->in_suspend && p->snackbar_used && !strcmp(n, "showSnackbar") && at(p, "(")) {
+    /* Action labels change the duration and result, so reject them here. */
+    need(p, "(");
+    Parser named = *p;
+    if (take(&named, "message") && take(&named, "=")) {
+      *p = named;
+    }
+    Text message = expr(p, 0);
+    take(p, ",");
+    need(p, ")");
+    return fmt(p, "(yield* %s.showSnackbar(%s))", x, message);
   }
   if (!strcmp(n, "lock") && at(p, "(")) {
     Text owner = receiver_type(p, x);
@@ -5675,7 +5719,7 @@ static Text function(Parser *p, FunctionKind method) {
       p->locals->access = "$receiver.length";
     }
   }
-  Text callbacks = callback_slots(*p);
+  Text callbacks = callback_slots(*p), parameter_names = "";
   need(p, "(");
   unsigned arity = 0;
   while (!take(p, ")")) {
@@ -5685,7 +5729,7 @@ static Text function(Parser *p, FunctionKind method) {
     if (!take(p, "noinline")) {
       take(p, "crossinline");
     }
-    Text arg = name(p);
+    Text arg = name(p), parameter = arg;
     bind_name(p, &p->locals, arg);
     /* Kotlin permits JavaScript keywords in parameter position. A member
      * with the same spelling (for example File.delete) retains its name. */
@@ -5745,6 +5789,7 @@ static Text function(Parser *p, FunctionKind method) {
     }
     Text def = take(p, "=") ? fmt(p, "=%s", expr(p, 0)) : "";
     if (render) {
+      parameter_names = fmt(p, "%s%s,", parameter_names, parameter);
       slots = fmt(p, "%s%s", slots,
                   p->locals->content == 5   ? "F"
                   : p->locals->content == 4 ? "B"
@@ -5762,6 +5807,7 @@ static Text function(Parser *p, FunctionKind method) {
   }
   if (render) {
     p->composables->slots = slots;
+    p->composables->parameters = parameter_names;
   }
   int annotated = take(p, ":");
   Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
@@ -6251,6 +6297,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
     body = fmt(
         p, "type IllegalStateException={$exception:string,message:string|null};\n%s",
         body);
+  }
+  if (p->snackbar_used) {
+    body = fmt(p, "%s%s", snackbar_support, body);
   }
   if (p->effect_used) {
     body = fmt(p, "%s%s", effect_support, body);
