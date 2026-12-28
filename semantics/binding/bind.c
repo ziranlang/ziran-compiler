@@ -1,4 +1,5 @@
 #include "../../core/frontend.h"
+#include "../../../ui/html/document.h"
 #include "../../core/methods.h"
 #include <math.h>
 #include <stdlib.h>
@@ -2243,6 +2244,16 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
         strcmp(n->text, "super")) {
       /* A missing name fails at GetValue, which may be skipped or caught. */
       n->type = frontend_primitive(f, TYPE_ANY);
+      /* Standalone page modules have no script_owner. Resolve an unshadowed
+       * handler through the actual Window, including its exposure checks. A
+       * local variable named window must not become the global environment. */
+      if (!(m->tree->flags & F_WEB_SCRIPT) && !strncmp(n->text, "on", 2)) {
+        static const HtmlNode body = {.type = HTML_ELEMENT, .name = "body"};
+        HtmlAttribute attr = {.name = n->text};
+        if (html_event_handler(&body, &attr).target != HTML_NO_HANDLER) {
+          n->a = realm_name(n, f->builtins, "window");
+        }
+      }
     }
     if (m->script && !n->symbol) {
       // A free name can be declared by another classic script in this
