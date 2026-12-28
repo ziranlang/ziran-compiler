@@ -83,6 +83,16 @@ int main(void) { printf("%d %d %d\\n", first, second, guarded); return 0; }
         shadow.write_text("#define true 13\n")
         assert shadow_output() == "13\n"
 
+        # A call can straddle an include return. The next join reuses and
+        # grows the same buffer before the parser sees the first declaration.
+        (temporary / "start.h").write_text("enum { first_join = SUM(10,\n")
+        (temporary / "next.h").write_text("enum { second_join = SUM(20,\n")
+        source.write_text('#include <stdio.h>\n#define SUM(a,b) ((a)+(b))\n'
+                          '#include "start.h"\n3) };\n#include "next.h"\n'
+                          + '1' + '+1' * 150 + ') };\n'
+                          'int main(void) { printf("%d %d\\n", first_join, second_join); return 0; }\n')
+        assert shadow_output() == "13 171\n"
+
         # Guard skips must agree with a live directive walk and native C,
         # including re-entry after undef and envelopes with active tails/else.
         (temporary / "outer-else.h").write_text(
@@ -228,6 +238,8 @@ int main(void) {
     assert(!strcmp(lexer.token.text, expected[i]));
   }
   assert(lexer.token.text == first && !f.arena.diagnostics);
+  c99_free_headers(&f);
+  assert(!f.c99_headers);
   source_free(&f.arena);
   return 0;
 }

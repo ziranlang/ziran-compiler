@@ -378,6 +378,8 @@ struct C99 {
   Frontend *frontend;
   SourceModule *module;
   CTok *tokens;
+  const CTok **input; /* expanded order, borrowing unchanged lexer tokens */
+  Arena replacements;
   size_t count, capacity_tokens, at;
   CScope *scope;
   CFn *functions;
@@ -413,6 +415,7 @@ unsigned c99_scalar(C99 *, const char *, size_t, size_t *);
 void c99_lex(C99 *c, const char *path, const char *text, size_t length);
 _Noreturn void c99_error(C99 *c, size_t line, const char *file, const char *format,
                          ...);
+void c99_free_headers(Frontend *f);
 void c99_preprocess(C99 *c);
 CType *c99_new_type(C99 *c, int kind);
 CType *c99_int_type(int kind);

@@ -24,22 +24,22 @@ static CExpr *constant_expression(C99 *c);
 static void declarator(C99 *c, CType *base, const char **name, CType **out);
 static int storage_of(int keyword);
 
-static CTok *peek(C99 *c) {
-  return c->at < c->count ? &c->tokens[c->at] : NULL;
+static const CTok *peek(C99 *c) {
+  return c->at < c->count ? c->input[c->at] : NULL;
 }
 
 static int kind(C99 *c) {
-  return c->at < c->count ? c->tokens[c->at].kind : C_TOK_END;
+  return c->at < c->count ? c->input[c->at]->kind : C_TOK_END;
 }
 
 static int next_kind(C99 *c) {
-  return c->at + 1 < c->count ? c->tokens[c->at + 1].kind : C_TOK_END;
+  return c->at + 1 < c->count ? c->input[c->at + 1]->kind : C_TOK_END;
 }
 
 static int accept(C99 *c, int k) {
   if (kind(c) == k) {
-    c->line = c->tokens[c->at].line;
-    c->file = c->tokens[c->at].file;
+    c->line = c->input[c->at]->line;
+    c->file = c->input[c->at]->file;
     c->at++;
     return 1;
   }
@@ -48,7 +48,7 @@ static int accept(C99 *c, int k) {
 
 static void expect(C99 *c, int k, const char *what) {
   if (!accept(c, k)) {
-    CTok *t = peek(c);
+    const CTok *t = peek(c);
     c99_error(c, c->line, c->file, "expected %s before %s", what,
               t && t->text ? t->text : "end of file");
   }
@@ -56,7 +56,7 @@ static void expect(C99 *c, int k, const char *what) {
 
 /* A statement starts at its first token, not at the one read last. */
 static void begin_statement(C99 *c) {
-  CTok *t = peek(c);
+  const CTok *t = peek(c);
   if (t) {
     c->line = t->line;
     c->file = t->file;
@@ -169,7 +169,7 @@ static void declaration_hints(C99 *c) {
     expect(c, '(', "'('");
     expect(c, '(', "'('");
     do {
-      CTok *hint = peek(c);
+      const CTok *hint = peek(c);
       expect(c, C_TOK_NAME, "attribute name");
       if (strcmp(hint->text, "noinline") && strcmp(hint->text, "unused")) {
         c99_error(c, hint->line, hint->file, "unsupported C attribute %s", hint->text);
@@ -212,7 +212,7 @@ static int is_type_kind(C99 *c) {
   case C_KW_NORETURN:
     return 1;
   case C_TOK_NAME: {
-    CVar *v = lookup(c, c->tokens[c->at].text);
+    CVar *v = lookup(c, c->input[c->at]->text);
     return (v && v->storage == 3) || attribute_start(c);
   }
   default:
@@ -359,12 +359,12 @@ static int static_assertion(C99 *c) {
   if (kind(c) != C_TOK_NAME || strcmp(peek(c)->text, "_Static_assert")) {
     return 0;
   }
-  CTok *start = peek(c);
+  const CTok *start = peek(c);
   accept(c, C_TOK_NAME);
   expect(c, '(', "'('");
   CExpr *test = constant_expression(c);
   expect(c, ',', "','");
-  CTok *message = peek(c);
+  const CTok *message = peek(c);
   expect(c, C_TOK_STRING, "static assertion message");
   while (accept(c, C_TOK_STRING)) {
   }
@@ -569,7 +569,7 @@ static CType *enum_specifier(C99 *c) {
   CType *type = c99_new_type(c, C_ENUM);
   const char *tag = NULL;
   if (kind(c) == C_TOK_NAME) {
-    tag = c->tokens[c->at++].text;
+    tag = c->input[c->at++]->text;
   }
   if (accept(c, '{')) {
     CEnum *enumeration = node_memory(c, sizeof *enumeration);
@@ -590,8 +590,8 @@ static CType *enum_specifier(C99 *c) {
       if (kind(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "enumerator name expected");
       }
-      const char *name = c->tokens[c->at].text;
-      size_t line = c->tokens[c->at].line;
+      const char *name = c->input[c->at]->text;
+      size_t line = c->input[c->at]->line;
       c->at++;
       if (accept(c, '=')) {
         value = const_int(c, constant_expression(c));
@@ -753,7 +753,7 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
       c->at++;
       const char *tag = NULL;
       if (kind(c) == C_TOK_NAME) {
-        tag = c->tokens[c->at].text;
+        tag = c->input[c->at]->text;
         c->at++;
       }
       record_type = c99_new_type(c, C_RECORD);
@@ -768,7 +768,7 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
     if (k == C_TOK_NAME && !from_typedef && !record_type && !enum_type && !saw_void &&
         !saw_char && !saw_short && !saw_int && !longs && !saw_float && !saw_double &&
         !saw_signed && !saw_unsigned && !saw_bool) {
-      CVar *v = lookup(c, c->tokens[c->at].text);
+      CVar *v = lookup(c, c->input[c->at]->text);
       if (v && v->storage == 3) {
         from_typedef = v->type;
         c->at++;
@@ -858,7 +858,7 @@ static void identifier_parameters(C99 *c, CType *fn) {
     if (kind(c) != C_TOK_NAME) {
       c99_error(c, c->line, c->file, "expected parameter name");
     }
-    declare(c, c->tokens[c->at++].text, NULL, 0);
+    declare(c, c->input[c->at++]->text, NULL, 0);
     add_param(c, fn, NULL);
   } while (accept(c, ','));
   expect(c, ')', "')' after parameter names");
@@ -1029,7 +1029,7 @@ static void declarator(C99 *c, CType *base, const char **name, CType **out) {
     return;
   }
   if (kind(c) == C_TOK_NAME) {
-    *name = c->tokens[c->at].text;
+    *name = c->input[c->at]->text;
     c->at++;
   }
   *out = type_suffix(c, type);
@@ -1196,28 +1196,28 @@ static CExpr *primary_expression(C99 *c) {
     return e;
   }
   if (k == C_TOK_INT || k == C_TOK_CHAR) {
-    CTok *t = &c->tokens[c->at++];
+    const CTok *t = c->input[c->at++];
     CExpr *e = new_expr(c, CX_INT);
     e->integer = c99_token_integer(t);
     e->type = c99_int_type(k == C_TOK_CHAR ? C_INT : t->literal_kind);
     return e;
   }
   if (k == C_TOK_FLOAT) {
-    CTok *t = &c->tokens[c->at++];
+    const CTok *t = c->input[c->at++];
     CExpr *e = new_expr(c, CX_FLOAT);
     e->number = t->value.number;
     e->type = c99_int_type(t->literal_kind);
     return e;
   }
   if (k == C_TOK_STRING) {
-    CTok *t = &c->tokens[c->at++];
+    const CTok *t = c->input[c->at++];
     CExpr *e = new_expr(c, CX_STRING);
     e->text = t->text;
     int wide = t->literal_kind == C_INT;
     size_t total = t->length;
     size_t first = c->at - 1;
     while (kind(c) == C_TOK_STRING) {
-      CTok *more = &c->tokens[c->at++];
+      const CTok *more = c->input[c->at++];
       wide |= more->literal_kind == C_INT;
       if (more->length > SIZE_MAX - total) {
         c99_error(c, more->line, more->file, "string literal too large");
@@ -1230,7 +1230,7 @@ static CExpr *primary_expression(C99 *c) {
       char *joined = node_memory(c, total);
       size_t used = 0;
       for (size_t i = first; i < c->at; i++) {
-        CTok *part = &c->tokens[i];
+        const CTok *part = c->input[i];
         memcpy(joined + used, part->text, part->length);
         used += part->length;
       }
@@ -1257,9 +1257,9 @@ static CExpr *primary_expression(C99 *c) {
     return e;
   }
   if (k == C_TOK_NAME) {
-    const char *name = c->tokens[c->at].text;
+    const char *name = c->input[c->at]->text;
     c->at++;
-    const CTok *location = &c->tokens[c->at - 1];
+    const CTok *location = c->input[c->at - 1];
     if (!strncmp(name, "__atomic_", 9)) {
       CExpr *atomic = atomic_expression(c, name + 9, location);
       if (atomic) {
@@ -1476,7 +1476,7 @@ static CExpr *postfix_expression(C99 *c) {
       if (kind(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "member name expected");
       }
-      const char *member = c->tokens[c->at].text;
+      const char *member = c->input[c->at]->text;
       c->at++;
       if (e->type->kind != C_RECORD) {
         c99_error(c, e->line, e->file, "request for member %s in non-struct", member);
@@ -1504,7 +1504,7 @@ static CExpr *postfix_expression(C99 *c) {
       if (kind(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "member name expected");
       }
-      const char *member = c->tokens[c->at].text;
+      const char *member = c->input[c->at]->text;
       c->at++;
       CType *pointed = decay(c, e);
       if (pointed->kind != C_POINTER || pointed->base->kind != C_RECORD) {
@@ -1671,7 +1671,7 @@ static CExpr *unary_expression(C99 *c) {
     }
     return e;
   }
-  if (k == C_TOK_NAME && !strcmp(c->tokens[c->at].text, "__c_offsetof")) {
+  if (k == C_TOK_NAME && !strcmp(c->input[c->at]->text, "__c_offsetof")) {
     c->at++;
     expect(c, '(', "'('");
     CType *base = parse_type_name(c);
@@ -1682,7 +1682,7 @@ static CExpr *unary_expression(C99 *c) {
     if (kind(c) != C_TOK_NAME) {
       c99_error(c, c->line, c->file, "offsetof needs a member name");
     }
-    const char *member = c->tokens[c->at].text;
+    const char *member = c->input[c->at]->text;
     c->at++;
     expect(c, ')', "')'");
     if (record->kind != C_RECORD) {
@@ -2153,7 +2153,7 @@ static CExpr *initializer_list(C99 *c, CType *type, int implicit) {
         c99_error(c, c->line, c->file, "member designator requires a struct");
       }
       item = new_expr(c, CX_DESIGNATED);
-      item->text = c->tokens[c->at++].text;
+      item->text = c->input[c->at++]->text;
       cursor = type->record->fields;
       while (cursor && (!cursor->name || strcmp(cursor->name, item->text))) {
         cursor = cursor->next;
@@ -2449,14 +2449,14 @@ static CStmt *statement(C99 *c) {
       c99_error(c, c->line, c->file, "label name expected");
     }
     CStmt *s = new_stmt(c, CS_GOTO);
-    s->text = c->tokens[c->at].text;
+    s->text = c->input[c->at]->text;
     c->at++;
     expect(c, ';', "';'");
     return s;
   }
   if (k == C_TOK_NAME && next_kind(c) == ':') {
     CStmt *s = new_stmt(c, CS_LABEL);
-    s->text = c->tokens[c->at].text;
+    s->text = c->input[c->at]->text;
     c->at += 2;
     return s;
   }
@@ -2993,6 +2993,9 @@ void c99_parse(C99 *c) {
     }
   }
   /* The syntax tree retains spellings, all owned by the frontend arena. */
+  free(c->input);
+  c->input = NULL;
+  source_free(&c->replacements);
   free(c->tokens);
   c->tokens = NULL;
   c->capacity_tokens = c->count = c->at = 0;

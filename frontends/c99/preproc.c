@@ -44,6 +44,8 @@ typedef struct {
   size_t out_count, out_capacity;
   int depth;
   int final_output;
+  C99 *parser;
+  int joined;
 } CPreproc;
 
 static void append_tokens(CTok **out, size_t *capacity, size_t used, const CTok *tokens,
@@ -69,12 +71,41 @@ static void append_tokens(CTok **out, size_t *capacity, size_t used, const CTok 
 }
 
 static void emit_run(CPreproc *p, const CTok *tokens, size_t count) {
-  append_tokens(&p->out, &p->out_capacity, p->out_count, tokens, count);
-  /* Only macro replacements carry hide sets. Keep them for argument rescans,
-   * but never leave scratch pointers in the parser's output. */
-  if (p->final_output && p->depth) {
+  if (!count) {
+    return;
+  }
+  if (!p->parser) {
+    /* Argument rescans and #if evaluation need writable token records. */
+    append_tokens(&p->out, &p->out_capacity, p->out_count, tokens, count);
+  } else {
+    C99 *c = p->parser;
+    if (count > SIZE_MAX / sizeof *c->input - p->out_count) {
+      zx_error("too many preprocessor tokens");
+    }
+    size_t need = p->out_count + count;
+    if (need > p->out_capacity) {
+      size_t next = p->out_capacity ? p->out_capacity * 2 : 256;
+      if (next < need || next > SIZE_MAX / sizeof *c->input) {
+        next = need;
+      }
+      c->input = realloc(c->input, next * sizeof *c->input);
+      if (!c->input) {
+        zx_error("out of memory");
+      }
+      p->out_capacity = next;
+    }
+    /* Raw files outlive parsing. Macro replacements and disjoint spans
+     * joined across include returns instead belong to temporary buffers. */
+    if (p->depth || p->joined) {
+      CTok *copy = source_alloc(&c->replacements, count * sizeof *copy);
+      memcpy(copy, tokens, count * sizeof *copy);
+      for (size_t k = 0; k < count; k++) {
+        copy[k].hideset = NULL;
+      }
+      tokens = copy;
+    }
     for (size_t k = 0; k < count; k++) {
-      p->out[p->out_count + k].hideset = NULL;
+      c->input[p->out_count + k] = tokens + k;
     }
   }
   p->out_count += count;
@@ -1388,17 +1419,30 @@ static CTok *header_tokens(C99 *c, const char *path, char *text, size_t length,
   h->length = length;
   h->count = nested.count;
   h->guard = header_guard(nested.tokens, nested.count);
-  h->tokens = source_alloc(&f->arena, (nested.count + 1) * sizeof *h->tokens);
-  if (nested.count) {
-    memcpy(h->tokens, nested.tokens, nested.count * sizeof *h->tokens);
+  /* Keep the lexer storage, including a zero lookahead slot for an empty
+   * header or one ending exactly at the allocation boundary. */
+  h->tokens = nested.tokens;
+  if (nested.count == nested.capacity_tokens) {
+    h->tokens = realloc(h->tokens, (nested.count + 1) * sizeof *h->tokens);
+    if (!h->tokens) {
+      zx_error("out of memory");
+    }
   }
-  free(nested.tokens);
+  h->tokens[nested.count] = (CTok){0};
   f->c99_headers = h;
   *count = h->count;
   if (guard) {
     *guard = h->guard;
   }
   return h->tokens;
+}
+
+void c99_free_headers(Frontend *f) {
+  while (f->c99_headers) {
+    struct C99HeaderTokens *h = f->c99_headers;
+    f->c99_headers = h->next;
+    free(h->tokens);
+  }
 }
 
 void c99_preprocess(C99 *c) {
@@ -1411,7 +1455,8 @@ void c99_preprocess(C99 *c) {
      before parsing, including definitions removed by #undef or replaced. */
   Arena scratch = {0};
   CMacros macros = {.measured = compiler_profile_enabled()};
-  CPreproc p = {.scratch = &scratch, .macros = &macros, .final_output = 1};
+  CPreproc p = {
+      .scratch = &scratch, .macros = &macros, .final_output = 1, .parser = c};
 
   /* ZX is a freestanding C99 target. Predefined macros participate in #if,
    * defined(), and argument expansion exactly like ordinary object macros. */
@@ -1498,6 +1543,7 @@ void c99_preprocess(C99 *c) {
         (i == 0 || tokens[i - 1].file != t.file || tokens[i - 1].line != t.line)) {
       /* Expand with the definitions active at this point, before a directive
        * changes them. Delaying until EOF loses #undef and redefinition scope. */
+      p.joined = body == joined;
       expand_stream(c, &p, body, body_count);
       body_count = 0;
       /* Directive: find the end of the logical line. */
@@ -1618,7 +1664,7 @@ void c99_preprocess(C99 *c) {
         /* #line is the only directive that edits raw input tokens. */
         if (shared) {
           size_t bytes = c->count * sizeof *tokens;
-          c->tokens = tokens = memcpy(source_alloc(&scratch, bytes), tokens, bytes);
+          c->tokens = tokens = memcpy(source_alloc(&c->replacements, bytes), tokens, bytes);
           shared = 0;
         }
         for (size_t j = end; j < c->count && tokens[j].file == t.file; j++) {
@@ -1739,14 +1785,12 @@ void c99_preprocess(C99 *c) {
   }
   free(skip);
   /* Flush the last source span using its active macro definitions. */
+  p.joined = body == joined;
   expand_stream(c, &p, body, body_count);
   free(joined);
-  free(c->tokens);
   source_free(&scratch);
   compiler_profile_count("c99.macro.lookups", macros.lookups);
   compiler_profile_count("c99.macro.probes", macros.probes);
-  c->tokens = p.out;
   c->count = p.out_count;
-  c->capacity_tokens = p.out_capacity;
   c->at = 0;
 }

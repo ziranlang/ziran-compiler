@@ -4037,6 +4037,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
     python_parser_wait(&f.arena);
 #endif
     free(pool.slots);
+    c99_free_headers(&f);
     source_free(&f.arena);
     return 0;
   }
@@ -4078,6 +4079,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   }
 #endif
   free(pool.slots);
+  c99_free_headers(&f);
   source_free(&f.arena);
   return 1;
 }

@@ -33,6 +33,9 @@ static const struct {
 
 static void token(C99 *c, int kind, const char *text, size_t length, size_t column) {
   if (c->count == c->capacity_tokens) {
+    if (c->capacity_tokens > SIZE_MAX / sizeof *c->tokens / 2) {
+      zx_error("too many C tokens");
+    }
     c->capacity_tokens = c->capacity_tokens ? c->capacity_tokens * 2 : 256;
     c->tokens = realloc(c->tokens, c->capacity_tokens * sizeof *c->tokens);
     if (!c->tokens) {
@@ -204,11 +207,15 @@ typedef struct {
   int kind;
 } Word;
 
-static Word *word_slot(Word *words, const char *text, size_t length) {
+static unsigned word_hash(const char *text, size_t length) {
   unsigned hash = 0;
   for (size_t i = 0; i < length; i++) {
     hash = hash * 33 + (unsigned char)text[i];
   }
+  return hash;
+}
+
+static Word *word_slot(Word *words, const char *text, size_t length, unsigned hash) {
   for (size_t at = hash % WORD_SLOTS;; at = (at + 1) % WORD_SLOTS) {
     Word *word = &words[at];
     if (!word->text || (word->length == length && !memcmp(word->text, text, length))) {
@@ -373,6 +380,11 @@ unsigned c99_scalar(C99 *c, const char *bytes, size_t length, size_t *index) {
  * removed newlines to the end of the logical line, outside all its tokens. */
 static const char *logical_lines(C99 *c, const char *text, size_t *length) {
   const char *codes = "=/'()!<>-", *replacements = "#\\^[]|{}~";
+  /* Most source files have neither trigraphs nor spliced lines. A quoted
+   * literal may refer to the original bytes throughout preprocessing. */
+  if (!memchr(text, '?', *length) && !memchr(text, '\\', *length)) {
+    return text;
+  }
   char *result = source_alloc(&c->frontend->arena, *length + 1);
   size_t out = 0, spliced = 0;
   for (size_t i = 0; i < *length;) {
@@ -414,9 +426,18 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
   for (size_t k = 0; k < sizeof keywords / sizeof *keywords; k++) {
     const char *name = keywords[k].name;
     size_t n = strlen(name);
-    *word_slot(words, name, n) = (Word){name, n, keywords[k].kind};
+    *word_slot(words, name, n, word_hash(name, n)) = (Word){name, n, keywords[k].kind};
   }
   text = logical_lines(c, text, &length);
+  /* Reserve a typical token density, capped for large comments and strings. */
+  if (!c->capacity_tokens && length >= 1024) {
+    size_t capacity = length > 262144 ? 65536 : length / 4;
+    c->tokens = malloc(capacity * sizeof *c->tokens);
+    if (!c->tokens) {
+      zx_error("out of memory");
+    }
+    c->capacity_tokens = capacity;
+  }
   size_t i = 0;
   while (i < length) {
     char ch = text[i];
@@ -458,10 +479,12 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
     if (isalpha((unsigned char)ch) || ch == '_' || (unsigned char)ch >= 128 ||
         (ch == '\\' && i + 1 < length && (text[i + 1] == 'u' || text[i + 1] == 'U'))) {
       size_t start = i;
+      unsigned hash = 0;
       int escaped = 0;
       while (i < length) {
         if (isalnum((unsigned char)text[i]) || text[i] == '_' ||
             (unsigned char)text[i] >= 128) {
+          hash = hash * 33 + (unsigned char)text[i];
           i++;
         } else if (text[i] == '\\' && i + 1 < length &&
                    (text[i + 1] == 'u' || text[i + 1] == 'U')) {
@@ -479,8 +502,9 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
         char *decoded;
         read_bytes(c, name, name_length, 0, &decoded, &name_length);
         name = decoded;
+        hash = word_hash(name, name_length);
       }
-      Word *word = word_slot(words, name, name_length);
+      Word *word = word_slot(words, name, name_length, hash);
       if (!word->text) {
         if (!escaped) {
           name = source_text(&c->frontend->arena, name, name_length);
