@@ -3002,11 +3002,14 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "DocumentFragment") || !strcmp(name, "WebSocket") ||
            !strcmp(name, "DataTransfer") || !strcmp(name, "EventTarget") ||
            !strcmp(name, "PerformanceMark") || !strcmp(name, "File") ||
-           !strcmp(name, "FormData") || !strcmp(name, "Window") ||
-           !strcmp(name, "TouchList") || !strcmp(name, "StaticRange") ||
-           !strcmp(name, "Range") || !strcmp(name, "DOMRect") ||
-           !strcmp(name, "DOMRectReadOnly") || !strcmp(name, "CSSStyleSheet") ||
-           !strcmp(name, "URLSearchParams"))) {
+           !strcmp(name, "AudioBuffer") || !strcmp(name, "OfflineAudioContext") ||
+           !strcmp(name, "BaseAudioContext") || !strcmp(name, "AudioNode") ||
+           !strcmp(name, "AudioDestinationNode") ||
+           !strcmp(name, "OfflineAudioCompletionEvent") || !strcmp(name, "FormData") ||
+           !strcmp(name, "Window") || !strcmp(name, "TouchList") ||
+           !strcmp(name, "StaticRange") || !strcmp(name, "Range") ||
+           !strcmp(name, "DOMRect") || !strcmp(name, "DOMRectReadOnly") ||
+           !strcmp(name, "CSSStyleSheet") || !strcmp(name, "URLSearchParams"))) {
         t = frontend_primitive(f, TYPE_ANY);
         t->name = "WebIDL";
         return n->type = t;
@@ -5523,6 +5526,11 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "ImageData",
                                              "Worker",
                                              "SharedWorker",
+                                             "AudioBuffer",
+                                             "BaseAudioContext",
+                                             "AudioNode",
+                                             "AudioDestinationNode",
+                                             "OfflineAudioCompletionEvent",
                                              "OfflineAudioContext",
                                              "AudioWorkletNode",
                                              "Path2D",
