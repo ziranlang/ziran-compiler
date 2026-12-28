@@ -651,7 +651,7 @@ static CType *qualified_type(C99 *c, CType *type, unsigned qualifiers) {
 }
 
 /* Parses declaration-specifiers into a base type; NULL when absent. */
-static CType *parse_type_name(C99 *c) {
+static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
   int storage = 0, longs = 0, saw_complex = 0, saw_imaginary = 0;
   unsigned qualifiers = 0;
   int saw_void = 0, saw_char = 0, saw_short = 0, saw_int = 0, saw_float = 0;
@@ -661,6 +661,13 @@ static CType *parse_type_name(C99 *c) {
   CType *enum_type = NULL;
   for (;;) {
     int k = kind(c);
+    if (thread_local_object && k == C_TOK_NAME &&
+        !strcmp(peek(c)->text, "_Thread_local")) {
+      /* A single-threaded image has one instance of each file-scope object. */
+      *thread_local_object = 1;
+      c->at++;
+      continue;
+    }
     if (k == C_TOK_NAME && attribute_start(c)) {
       declaration_hints(c);
       continue;
@@ -825,6 +832,10 @@ static CType *parse_type_name(C99 *c) {
     type = c99_int_type(primitive);
   }
   return qualified_type(c, type, qualifiers);
+}
+
+static CType *parse_type_name(C99 *c) {
+  return declaration_specifiers(c, NULL);
 }
 
 static int storage_of(int keyword) {
@@ -2147,7 +2158,6 @@ static CExpr *initializer_list(C99 *c, CType *type, int implicit) {
         c99_error(c, c->line, c->file, "array designator requires an array");
       }
       item = new_expr(c, CX_DESIGNATED);
-      item->a = (CExpr *)(size_t)1;
       long long index = const_int(c, constant_expression(c));
       if (index < 0) {
         c99_error(c, c->line, c->file, "array designator cannot be negative");
@@ -2156,7 +2166,7 @@ static CExpr *initializer_list(C99 *c, CType *type, int implicit) {
         c99_error(c, c->line, c->file, "array designator exceeds the address range");
       }
       position = (size_t)index;
-      item->b = (CExpr *)position;
+      item->integer = position;
       expect(c, ']', "']'");
     }
     if (type->kind == C_ARRAY) {
@@ -2216,8 +2226,8 @@ static size_t initializer_count(CExpr *init) {
   }
   size_t count = 0, position = 0;
   for (CExpr *item = init->args; item; item = item->next) {
-    if (item->kind == CX_DESIGNATED && item->a) {
-      position = (size_t)item->b;
+    if (item->kind == CX_DESIGNATED && !item->text) {
+      position = (size_t)item->integer;
     }
     if (++position > count) {
       count = position;
@@ -2695,7 +2705,8 @@ static void external_declaration(C99 *c) {
   size_t line = peek(c)->line;
   const char *file = peek(c)->file;
   CScope *scope = c->scope;
-  CType *base = parse_type_name(c);
+  int thread_local_object = 0;
+  CType *base = declaration_specifiers(c, &thread_local_object);
   if (!base) {
     c99_error(c, line, file, "type name expected at file scope");
   }
@@ -2711,6 +2722,9 @@ static void external_declaration(C99 *c) {
     declaration_hints(c);
     if (!name) {
       c99_error(c, line, file, "declaration name expected");
+    }
+    if (thread_local_object && (storage == 3 || type->kind == C_FUNCTION)) {
+      c99_error(c, line, file, "_Thread_local requires an object");
     }
     if (storage == 3) {
       /* typedef: no initializer and no runtime object. Keep the declaring

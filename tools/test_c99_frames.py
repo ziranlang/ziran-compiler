@@ -38,7 +38,10 @@ int main(void) {
 }
 '''
 ATOMICS = '''#include <stdint.h>
+static _Thread_local unsigned visits;
+static unsigned visit(void) { return ++visits; }
 int main(void) {
+  if (visit() != 1 || visit() != 2) return 10;
   __atomic_signal_fence(__ATOMIC_SEQ_CST);
   if (!__atomic_always_lock_free(8, 0) || __atomic_always_lock_free(3, 0)) return 9;
   uint8_t a[2] = {0, 7}; uint8_t *p = a;
@@ -94,7 +97,8 @@ def main():
             source.write_text(LOADS.replace('__ATOMIC_RELAXED', order))
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             assert result.returncode != 0 and 'invalid atomic load order' in result.stderr, result.stderr
-        for before, after, error in [('__ATOMIC_RELEASE', '2', 'store order'),
+        for before, after, error in [('unsigned visit(', '_Thread_local unsigned visit(', 'requires an object'),
+                                     ('__ATOMIC_RELEASE', '2', 'store order'),
                                      ('signal_fence(__ATOMIC_SEQ_CST)', 'signal_fence(8)', 'fence order'),
                                      ('1, 4, 2)', '1, 4, 3)', 'failure order'),
                                      ('&expected, 6', 'p, 6', 'expected pointer')]:

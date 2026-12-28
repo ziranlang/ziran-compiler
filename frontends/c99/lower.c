@@ -271,7 +271,7 @@ static uint32_t number(Emit *e, double value) {
 static int shared_value_entry(const CFn *fn);
 
 static uint32_t undefined_value(Emit *e) {
-  return TEMP(e, UNDEFINED);
+  return temporary(e, ZX_OP_UNDEFINED, NULL, 0);
 }
 
 static uint32_t string_index(Emit *e, const char *text, size_t length) {
@@ -1630,11 +1630,11 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   } else if (!strcmp(op, "empty_string")) {
     result = TEMP(e, STRING, name_index(e, ""));
   } else if (!strcmp(op, "null")) {
-    result = TEMP(e, NULL);
+    result = temporary(e, ZX_OP_NULL, NULL, 0);
   } else if (!strcmp(op, "array")) {
-    result = TEMP(e, ARRAY);
+    result = temporary(e, ZX_OP_ARRAY, NULL, 0);
   } else if (!strcmp(op, "object")) {
-    result = TEMP(e, OBJECT);
+    result = temporary(e, ZX_OP_OBJECT, NULL, 0);
   } else if (!strcmp(op, "get")) {
     result = lua_tables(e) ? property(e, a, b, 0, 0) : TEMP(e, GET, a, b);
   } else if (!strcmp(op, "set")) {
@@ -3889,12 +3889,12 @@ static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init) {
   for (CExpr *item = init->args; item; item = item->next) {
     CExpr *value = item;
     CMember *member = NULL;
-    if (item->kind == CX_DESIGNATED && item->a == (CExpr *)1) {
+    if (item->kind == CX_DESIGNATED && !item->text) {
       if (type->kind != C_ARRAY) {
         c99_error(e->m->c, item->line, item->file,
                   "array designator requires an array");
       }
-      position = (size_t)item->b;
+      position = (size_t)item->integer;
       value = item->c;
       if (position >= type->count && type->count) {
         c99_error(e->m->c, item->line, item->file,
@@ -3942,7 +3942,7 @@ static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init) {
       linear_init(e, linear_offset(e, base, position * stride), type->base, value);
     }
     clear_above(e, watermark);
-    if (item->kind != CX_DESIGNATED || item->a == (CExpr *)1) {
+    if (item->kind != CX_DESIGNATED || !item->text) {
       position++;
     }
   }
@@ -4173,7 +4173,7 @@ static void emit_linear_body(CModule *m, CFn *fn) {
     }
   }
   if (m->nonlocal_jumps) {
-    e.frame = TEMP(&e, ARRAY);
+    e.frame = temporary(&e, ZX_OP_ARRAY, NULL, 0);
   }
   e.reserved = e.registers;
   statement(&e, fn->body);
