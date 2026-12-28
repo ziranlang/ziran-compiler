@@ -493,6 +493,19 @@ static const char *android_type_alias(Java *j, const char *simple) {
   return simple;
 }
 
+static const char *overload_name(Java *j, Name *method) {
+  size_t size = strlen(method->name) + strlen(method->parameter) + 4;
+  char *name = source_alloc(j->l.source->arena, size);
+  snprintf(name, size, "%s$$%s", method->name, method->parameter);
+  /* Functional imports keep their qualified Java names during resolution. */
+  for (char *p = name; *p; p++) {
+    if (*p == '.') {
+      *p = '$';
+    }
+  }
+  return name;
+}
+
 static void binding(Java *j, const char *name, const char *simple, size_t at,
                     Name **members) {
   const char *directory = format(j, "%s/modules", j->frontend->compiler_root);
@@ -545,8 +558,14 @@ static void binding(Java *j, const char *name, const char *simple, size_t at,
                       android_overloads[n].result, 0);
               Name *m = *members;
               m->arity = android_overloads[n].arity;
-              m->by_arity = 1;
-              m->overload = format(j, "%s$$arity%d", m->name, m->arity);
+              const char *parameter = android_overloads[n].parameter;
+              m->by_arity = !*parameter;
+              if (m->by_arity) {
+                m->overload = format(j, "%s$$arity%d", m->name, m->arity);
+              } else {
+                m->parameter = parameter;
+                m->overload = overload_name(j, m);
+              }
             }
             const char *symbol = android_callbacks[i].symbol;
             if (*symbol) {
@@ -3617,7 +3636,14 @@ static void statement_body(Java *j) {
         }
         write_word(j, j->locals->base ? j->locals->base : name);
         if (!inferred) {
-          annotation(j, kind);
+          /* Raw SDK actions also accept objects implementing the interface.
+           * Keep the qualified Java type in locals for overload selection. */
+          Name *action = lookup(j->android_actions, kind);
+          if (action) {
+            write_word(j, format(j, ": %s", action->type));
+          } else {
+            annotation(j, kind);
+          }
           if (token_is(&j->l, "=") && after(j, "null") && !integral(kind) &&
               strcmp(kind, "boolean") && strcmp(kind, "float") &&
               strcmp(kind, "double")) {
@@ -3784,13 +3810,6 @@ static const char *single_parameter(Java scan) {
     }
   }
   return token_is(&scan.l, ")") && !strpbrk(parameter, "[<") ? parameter : NULL;
-}
-
-static const char *overload_name(Java *j, Name *method) {
-  size_t size = strlen(method->name) + strlen(method->parameter) + 4;
-  char *name = source_alloc(j->l.source->arena, size);
-  snprintf(name, size, "%s$$%s", method->name, method->parameter);
-  return name;
 }
 
 /* Java member lookup is independent of declaration order. Collect names
