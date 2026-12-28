@@ -42,8 +42,8 @@ static inline int __FD_ISSET_chk(int fd, const fd_set *set, size_t size) {
 #define FD_CLR(fd, set) __FD_CLR_chk((fd), (set), sizeof(fd_set))
 #define FD_ISSET(fd, set) __FD_ISSET_chk((fd), (set), sizeof(fd_set))
 
-static inline int pselect64(int n, fd_set *readers, fd_set *writers, fd_set *except,
-                            const struct timespec *timeout, const sigset64_t *mask) {
+static inline int __c_pselect(int n, fd_set *readers, fd_set *writers, fd_set *except,
+                              const struct timespec *timeout, const sigset64_t *mask) {
   if (n < 0 || n > FD_SETSIZE || __c_bad_timeout(timeout)) {
     return __c_path_error(EINVAL);
   }
@@ -106,6 +106,35 @@ scan:
   return count;
 }
 
+/* The sixth pselect6 argument points to a mask pointer followed by its
+ * byte count. Read its representation without aliasing the caller's type. */
+static inline int __pselect6(int n, fd_set *r, fd_set *w, fd_set *x,
+                             struct timespec *timeout, const void *args) {
+  struct {
+    const sigset64_t *mask;
+    size_t size;
+  } input = {NULL, 0};
+
+  if (args) {
+    memcpy(&input, args, sizeof input);
+    if (input.mask && input.size != sizeof *input.mask) {
+      return __c_path_error(EINVAL);
+    }
+  }
+  struct timespec start;
+  if (__c_wait_start(timeout, &start) < 0) {
+    return -1;
+  }
+  int result = __c_pselect(n, r, w, x, timeout, input.mask);
+  return __c_wait_finish(result, timeout, &start);
+}
+
+static inline int pselect64(int n, fd_set *r, fd_set *w, fd_set *x,
+                            const struct timespec *timeout, const sigset64_t *mask) {
+  sigset64_t filtered;
+  return __c_pselect(n, r, w, x, timeout, __c_public_wait_mask(mask, &filtered));
+}
+
 static inline int pselect(int n, fd_set *r, fd_set *w, fd_set *x,
                           const struct timespec *timeout, const sigset_t *mask) {
   return pselect64(n, r, w, x, timeout, mask);
@@ -122,30 +151,10 @@ static inline int select(int n, fd_set *r, fd_set *w, fd_set *x,
     t.tv_sec = timeout->tv_sec + timeout->tv_usec / 1000000;
     t.tv_nsec = (timeout->tv_usec % 1000000) * 1000;
   }
-  struct timespec start;
-  int timed = timeout && (t.tv_sec || t.tv_nsec);
-  if (timed && clock_gettime(CLOCK_MONOTONIC, &start) < 0) {
-    return -1;
-  }
-  int count = pselect(n, r, w, x, timeout ? &t : NULL, NULL);
-  if (timed && !count) {
-    timeout->tv_sec = timeout->tv_usec = 0;
-  } else if (timed && count > 0) {
-    struct timespec end;
-    if (clock_gettime(CLOCK_MONOTONIC, &end) < 0) {
-      return -1;
-    }
-    t.tv_sec -= end.tv_sec - start.tv_sec;
-    t.tv_nsec -= end.tv_nsec - start.tv_nsec;
-    if (t.tv_nsec < 0) {
-      t.tv_nsec += 1000000000;
-      t.tv_sec--;
-    } else if (t.tv_nsec >= 1000000000) {
-      t.tv_nsec -= 1000000000;
-      t.tv_sec++;
-    }
-    timeout->tv_sec = t.tv_sec < 0 ? 0 : t.tv_sec;
-    timeout->tv_usec = t.tv_sec < 0 ? 0 : t.tv_nsec / 1000;
+  int count = __pselect6(n, r, w, x, timeout ? &t : NULL, NULL);
+  if (timeout && count >= 0) {
+    timeout->tv_sec = t.tv_sec;
+    timeout->tv_usec = t.tv_nsec / 1000;
   }
   return count;
 }

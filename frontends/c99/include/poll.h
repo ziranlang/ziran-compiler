@@ -125,7 +125,7 @@ static inline int __c_bad_timeout(const struct timespec *timeout) {
 /* Ready descriptors take priority over waiting. Only exchange the mask
  * for a wait that could sleep, then restore it before reporting EINTR. */
 static inline int __c_wait_empty(const struct timespec *timeout, const sigset_t *mask) {
-  if (mask && __c_interrupt_wait(mask)) {
+  if (mask && __c_interrupt_mask(*mask)) {
     return __c_path_error(EINTR);
   }
   if (timeout && !timeout->tv_sec && !timeout->tv_nsec) {
@@ -175,8 +175,62 @@ static inline int __c_wait_timers(int64_t limit, const struct timespec *timeout,
   return __c_wait_empty(&delay, mask) < 0 ? -1 : 1;
 }
 
-static inline int ppoll64(struct pollfd *items, nfds_t count,
-                          const struct timespec *timeout, const sigset64_t *mask) {
+/* Bionic filters reserved signals at the public API boundary. Raw calls
+ * use the supplied kernel mask without changing the caller's storage. */
+static inline const sigset64_t *__c_public_wait_mask(const sigset64_t *mask,
+                                                     sigset64_t *filtered) {
+  if (!mask) {
+    return NULL;
+  }
+  *filtered = *mask;
+  __c_mask_sanitize(filtered);
+  return filtered;
+}
+
+/* Linux updates the caller's timespec for direct ppoll and pselect6 calls.
+ * Keep absolute times separate to avoid overflowing long waits. */
+static inline int __c_wait_start(const struct timespec *timeout,
+                                 struct timespec *start) {
+  if (__c_bad_timeout(timeout)) {
+    return __c_path_error(EINVAL);
+  }
+  if (timeout && (timeout->tv_sec || timeout->tv_nsec)) {
+    return clock_gettime(CLOCK_MONOTONIC, start);
+  }
+  return 0;
+}
+
+static inline int __c_wait_finish(int result, struct timespec *timeout,
+                                  const struct timespec *start) {
+  if (!timeout || (!timeout->tv_sec && !timeout->tv_nsec) ||
+      (result < 0 && errno != EINTR)) {
+    return result;
+  }
+  if (!result) {
+    timeout->tv_sec = timeout->tv_nsec = 0;
+    return 0;
+  }
+  struct timespec end;
+  if (clock_gettime(CLOCK_MONOTONIC, &end) < 0) {
+    return -1;
+  }
+  timeout->tv_sec -= end.tv_sec - start->tv_sec;
+  timeout->tv_nsec -= end.tv_nsec - start->tv_nsec;
+  if (timeout->tv_nsec < 0) {
+    timeout->tv_nsec += 1000000000;
+    timeout->tv_sec--;
+  } else if (timeout->tv_nsec >= 1000000000) {
+    timeout->tv_nsec -= 1000000000;
+    timeout->tv_sec++;
+  }
+  if (timeout->tv_sec < 0) {
+    timeout->tv_sec = timeout->tv_nsec = 0;
+  }
+  return result;
+}
+
+static inline int __c_ppoll(struct pollfd *items, nfds_t count,
+                            const struct timespec *timeout, const sigset64_t *mask) {
   if (__c_bad_timeout(timeout)) {
     return __c_path_error(EINVAL);
   }
@@ -212,6 +266,25 @@ scan:
     goto scan;
   }
   return waited;
+}
+
+static inline int __ppoll(struct pollfd *items, nfds_t count, struct timespec *timeout,
+                          const sigset64_t *mask, size_t size) {
+  if (mask && size != sizeof *mask) {
+    return __c_path_error(EINVAL);
+  }
+  struct timespec start;
+  if (__c_wait_start(timeout, &start) < 0) {
+    return -1;
+  }
+  int result = __c_ppoll(items, count, timeout, mask);
+  return __c_wait_finish(result, timeout, &start);
+}
+
+static inline int ppoll64(struct pollfd *items, nfds_t count,
+                          const struct timespec *timeout, const sigset64_t *mask) {
+  sigset64_t filtered;
+  return __c_ppoll(items, count, timeout, __c_public_wait_mask(mask, &filtered));
 }
 
 static inline int ppoll(struct pollfd *items, nfds_t count,

@@ -92,7 +92,7 @@ static inline int epoll_ctl(int ep, int op, int fd, struct epoll_event *event) {
 
 /* Move delivered watches to the back. A partial batch must not starve a
  * second ready watch when both still have level-triggered data. */
-static inline int epoll_pwait2_64(int fd, struct epoll_event *out, int maximum,
+static inline int __c_epoll_pwait(int fd, struct epoll_event *out, int maximum,
                                   const struct timespec *timeout,
                                   const sigset64_t *mask) {
   struct __c_description *d = __c_get_fd(fd);
@@ -148,6 +148,23 @@ scan:
   return count;
 }
 
+static inline int __epoll_pwait(int fd, struct epoll_event *out, int maximum, int ms,
+                                const sigset64_t *mask, size_t size) {
+  if (mask && size != sizeof *mask) {
+    return __c_path_error(EINVAL);
+  }
+  struct timespec timeout = {ms / 1000, (ms % 1000) * 1000000};
+  return __c_epoll_pwait(fd, out, maximum, ms < 0 ? NULL : &timeout, mask);
+}
+
+static inline int epoll_pwait2_64(int fd, struct epoll_event *out, int maximum,
+                                  const struct timespec *timeout,
+                                  const sigset64_t *mask) {
+  sigset64_t filtered;
+  return __c_epoll_pwait(fd, out, maximum, timeout,
+                         __c_public_wait_mask(mask, &filtered));
+}
+
 static inline int epoll_pwait2(int fd, struct epoll_event *out, int maximum,
                                const struct timespec *timeout, const sigset_t *mask) {
   return epoll_pwait2_64(fd, out, maximum, timeout, mask);
@@ -155,8 +172,9 @@ static inline int epoll_pwait2(int fd, struct epoll_event *out, int maximum,
 
 static inline int epoll_pwait64(int fd, struct epoll_event *out, int maximum, int ms,
                                 const sigset64_t *mask) {
-  struct timespec timeout = {ms / 1000, (ms % 1000) * 1000000};
-  return epoll_pwait2_64(fd, out, maximum, ms < 0 ? NULL : &timeout, mask);
+  sigset64_t filtered;
+  return __epoll_pwait(fd, out, maximum, ms, __c_public_wait_mask(mask, &filtered),
+                       sizeof filtered);
 }
 
 static inline int epoll_pwait(int fd, struct epoll_event *out, int maximum, int ms,
