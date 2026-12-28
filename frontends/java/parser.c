@@ -4547,10 +4547,13 @@ const char *java_monitor_source(void) {
 
 static const char jdk_profile[] = "const $androidLibcore=false; ";
 
+const char *java_jdk_profile(void) {
+  return jdk_profile;
+}
+
 const char *const *java_network_sources(void) {
-  static const char *const parts[] = {jdk_profile,       network_value_support,
-                                      java_text_support, pipeline_support,
-                                      builder_support,   NULL};
+  static const char *const parts[] = {network_value_support, java_text_support,
+                                      pipeline_support, builder_support, NULL};
   return parts;
 }
 

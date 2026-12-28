@@ -7089,6 +7089,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->uri || p->android_uri) {
     body = fmt(p, "%s%s", uri_support(p), body);
   }
+  if (p->calendar || p->uri || p->android_uri) {
+    body = fmt(p, "%s%s", java_jdk_profile(), body);
+  }
   if (p->exception_types & 4) {
     body =
         fmt(p, "type IOException={$exception:string,message:string|null};\n%s", body);
