@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Build Ziran with itself and check two successive portable rebuilds.
+
+Run from the SDK with a freshly built build/ziran-compile and the independent
+spec/zx-spec/build/zx01-check reader. Use --check to stop after type checking
+and linking the complete source input, or --sources to print the input list.
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+HOST = ROOT / 'build/ziran-compile'
+READER = ROOT / 'spec/zx-spec/build/zx01-check'
+
+
+def sources():
+    # Preserve lexical SDK paths, including symlinks, for quoted includes.
+    # Use the makefile's actual source selection without invoking a build rule.
+    rule = 'bootstrap-inputs: ; @printf "%s\\n" $(COMPILER_SRCS) $(ZX_CORE)'
+    paths = subprocess.check_output(
+        ['make', '-s', '--no-print-directory', 'FTLC=0', 'TCC=0', '--eval=.PHONY: bootstrap-inputs',
+         '--eval=' + rule, 'bootstrap-inputs'], cwd=ROOT, text=True).splitlines()
+    if not paths or paths[0] != 'src/compiler/driver/main.c':
+        raise SystemExit('missing compiler entry in SDK build inputs')
+    seen = set()
+    for path in paths:
+        source = ROOT / path
+        if source.suffix != '.c' or not source.is_file() or source.resolve() in seen:
+            raise SystemExit(f'invalid or duplicate compiler input {path}')
+        seen.add(source.resolve())
+    return paths
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--sources', action='store_true')
+    mode.add_argument('--check', action='store_true')
+    args = parser.parse_args()
+    inputs = sources()
+    if args.sources:
+        print(*inputs, sep='\n')
+        return
+    options = [*inputs, '-DZX_PORTABLE', '-D_GNU_SOURCE']
+    env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_COMPILER_PROFILE='0')
+    if args.check:
+        subprocess.run([HOST, 'check', *options], cwd=ROOT, env=env, check=True)
+        return
+    if not os.access(READER, os.X_OK):
+        raise SystemExit(f'build the independent reader first: {READER}')
+    with tempfile.TemporaryDirectory(prefix='ziran-bootstrap-') as directory:
+        work = Path(directory)
+        compiler = [HOST]
+        hashes = []
+        for stage in range(1, 4):
+            image = work / f'compiler-{stage}.zx'
+            subprocess.run([*compiler, 'build', *options, '--target', 'zx', '-o', image],
+                           cwd=ROOT, env=env, check=True)
+            subprocess.run([READER, image], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+            hashes.append(digest(image))
+            print(f'stage {stage}  {image.stat().st_size} bytes  {hashes[-1]}', flush=True)
+            compiler = [HOST, 'run', image, '--']
+        if len(set(hashes)) != 1:
+            raise SystemExit('compiler images differ between bootstrap stages')
+        # A compiler that merely reproduces its own image cannot pass this check.
+        fixture = work / 'main.c'
+        fixture.write_text('int main(void) { return 6 * 7 != 42; }\n')
+        for label, command in [('host', [HOST]), ('guest', compiler)]:
+            image = work / f'{label}.zx'
+            subprocess.run([*command, 'build', fixture, '--target', 'zx', '-o', image],
+                           cwd=ROOT, env=env, check=True)
+            subprocess.run([READER, image], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+        if digest(work / 'host.zx') != digest(work / 'guest.zx'):
+            raise SystemExit('portable compiler produced a different smoke-test image')
+        subprocess.run([HOST, 'run', work / 'guest.zx'], cwd=ROOT, env=env, check=True)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f'{error.cmd[0]} failed with status {error.returncode}') from None
