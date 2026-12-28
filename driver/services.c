@@ -754,6 +754,23 @@ int driver_patterns(Driver *d) {
   return opens_images(d);
 }
 
+/* An exact group:artifact:version, never a range or a changing version. */
+static int maven_coordinate(const char *value) {
+  static const char name[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                             "0123456789._-";
+  for (int part = 0; part < 3; part++) {
+    size_t length = strspn(value, name);
+    if (!length || value[length] != (part < 2 ? ':' : 0)) {
+      return 0;
+    }
+    if (part == 2 && (!strpbrk(value, "0123456789") || strstr(value, "SNAPSHOT"))) {
+      return 0;
+    }
+    value += length + 1;
+  }
+  return 1;
+}
+
 /* One JSON line per component that the Android build adds to the manifest. */
 static void write_components(Driver *d, ZxValue provider, const char *key,
                              const char *manifest, FILE *file) {
@@ -816,7 +833,7 @@ static int services(Driver *d, const char *target, const char *output,
           required = zx_array(d->runtime, NULL, 0);
   FILE *sources = NULL, *java = NULL, *permissions = NULL, *package_file = NULL,
        *include_file = NULL, *library_file = NULL, *provider_file = NULL,
-       *receiver_file = NULL;
+       *receiver_file = NULL, *maven_file = NULL;
   if (!strcmp(target, "android")) {
     char *directory = source_text(&d->arena, output, strlen(output));
     if (!host_parent(directory)) {
@@ -830,8 +847,9 @@ static int services(Driver *d, const char *target, const char *output,
     library_file = host_fopen(driver_path(d, directory, "services.libraries"), "wb");
     provider_file = host_fopen(driver_path(d, directory, "services.providers"), "wb");
     receiver_file = host_fopen(driver_path(d, directory, "services.receivers"), "wb");
+    maven_file = host_fopen(driver_path(d, directory, "services.maven"), "wb");
     if (!sources || !java || !permissions || !package_file || !include_file ||
-        !library_file || !provider_file || !receiver_file) {
+        !library_file || !provider_file || !receiver_file || !maven_file) {
       zx_error("cannot write Android service files");
     }
     if (names.heap->length) {
@@ -1000,8 +1018,9 @@ static int services(Driver *d, const char *target, const char *output,
       fprintf(header, "void %s(ZxRuntime *,void *);\n", initializer);
     }
     zx_array_push(d->runtime, initializers, prepare);
-    static const char *lists[] = {"sources", "java", "permissions", "packages"};
-    for (size_t j = 0; j < 4; j++) {
+    static const char *lists[] = {"sources", "java", "permissions", "packages",
+                                  "maven"};
+    for (size_t j = 0; j < 5; j++) {
       ZxValue list = get(d, provider, lists[j]);
       if (list.type == ZX_VOID) {
         continue;
@@ -1033,6 +1052,13 @@ static int services(Driver *d, const char *target, const char *output,
         } else if (j == 3) {
           zx_array_push(d->runtime, providers ? host.packages : packages,
                         list.heap->items[k]);
+        } else if (j == 4) {
+          if (!maven_coordinate(value)) {
+            zx_error("invalid Maven library %s in %s", value, manifest);
+          }
+          if (maven_file) {
+            fprintf(maven_file, "%s\n", value);
+          }
         }
       }
     }
@@ -1080,7 +1106,7 @@ static int services(Driver *d, const char *target, const char *output,
     }
     if (fclose(sources) || fclose(java) || fclose(permissions) ||
         fclose(package_file) || fclose(include_file) || fclose(library_file) ||
-        fclose(provider_file) || fclose(receiver_file)) {
+        fclose(provider_file) || fclose(receiver_file) || fclose(maven_file)) {
       zx_error("cannot finish Android service files");
     }
   }
