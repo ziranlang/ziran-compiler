@@ -3,7 +3,6 @@
 
 import argparse
 from contextlib import contextmanager
-import functools
 import hashlib
 import json
 import os
@@ -11,7 +10,6 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
-import sys
 import tarfile
 import tempfile
 import types
@@ -52,24 +50,16 @@ def ftlc_unsupported():
     return None
 
 
-@functools.lru_cache(maxsize=None)
-def note(line):
-    print(line, file=sys.stderr)
-
-
 def check_cc():
-    """Compiler for self-contained test programs that need no external objects.
-
-    CC, or cc, by default. As in the SDK Makefile, FTLC=1, or ZIRAN_FTLC=1 in the
-    environment, selects the ftlc on PATH instead; FTLC=0 turns it off again. This never
-    fetches FTLC. Where it cannot build, one line says so and CC builds instead."""
+    """Choose the compiler for the self-contained checks without downloading tools."""
     cc = os.environ.get("CC", "cc")
-    if os.environ.get("FTLC", os.environ.get("ZIRAN_FTLC", "")) in FTLC_OFF:
+    # As in the SDK, explicit FTLC wins over CC, which wins over ZIRAN_FTLC.
+    default = "" if "CC" in os.environ else os.environ.get("ZIRAN_FTLC", "")
+    if os.environ.get("FTLC", default).strip() in FTLC_OFF:
         return [cc]
     reason = ftlc_unsupported()
     if reason:
-        note(f"ftlc: {reason}; building with {cc} instead.")
-        return [cc]
+        raise SystemExit(f"ftlc: {reason}. Build with FTLC=0 to use {cc}.")
     return ["ftlc", "-j", "1"]
 
 

@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""FTLC is opt-in for the check programs, as in the SDK Makefile. Without FTLC=1 or
-ZIRAN_FTLC=1, and where FTLC cannot run, check_cc() picks CC and runs nothing."""
-
-import contextlib
-import io
+"""Check the SDK compiler selection rules without invoking or fetching FTLC."""
 import os
 from pathlib import Path
 import tempfile
@@ -22,7 +18,7 @@ class FtlcSwitch(unittest.TestCase):
         self.tmp = Path(temporary.name)
 
     def select(self, system="Linux", machine="x86_64", flags=AVX2, on_path=True, **env):
-        """check_cc() on a pretend host, and what it printed."""
+        """Run check_cc() with controlled host capabilities."""
         cpuinfo = self.tmp / "cpuinfo"
         cpuinfo.write_text(f"processor\t: 0\nflags\t\t: {flags}\n")
         bin_dir = self.tmp / "bin"
@@ -37,52 +33,40 @@ class FtlcSwitch(unittest.TestCase):
         environment = {key: value for key, value in os.environ.items()
                        if key not in ("CC", "FTLC", "ZIRAN_FTLC")}
         environment.update(env, PATH=str(bin_dir))
-        standalone.note.cache_clear()
-        stderr = io.StringIO()
         with mock.patch.dict(os.environ, environment, clear=True), \
                 mock.patch.object(standalone, "CPUINFO", cpuinfo), \
                 mock.patch.object(standalone.platform, "system", return_value=system), \
-                mock.patch.object(standalone.platform, "machine", return_value=machine), \
-                contextlib.redirect_stderr(stderr):
-            return standalone.check_cc(), stderr.getvalue().splitlines()
+                mock.patch.object(standalone.platform, "machine", return_value=machine):
+            return standalone.check_cc()
 
     def test_default_is_cc(self):
-        self.assertEqual(self.select(), (["cc"], []))
-        self.assertEqual(self.select(CC="gcc"), (["gcc"], []))
+        self.assertEqual(self.select(), ["cc"])
+        self.assertEqual(self.select(CC="gcc"), ["gcc"])
 
     def test_switch_selects_ftlc(self):
-        for env in ({"FTLC": "1"}, {"ZIRAN_FTLC": "1"}, {"CC": "gcc", "ZIRAN_FTLC": "1"}):
-            self.assertEqual(self.select(**env), (["ftlc", "-j", "1"], []), env)
+        for env in ({"FTLC": "1"}, {"ZIRAN_FTLC": "1"}, {"CC": "gcc", "FTLC": "1"}):
+            self.assertEqual(self.select(**env), ["ftlc", "-j", "1"], env)
+
+    def test_cc_overrides_machine_preference(self):
+        self.assertEqual(self.select(CC="gcc", ZIRAN_FTLC="1", on_path=False), ["gcc"])
 
     def test_off_values_override_the_environment(self):
-        for value in ("0", "no", "off", "false", ""):
-            self.assertEqual(self.select(FTLC=value, ZIRAN_FTLC="1"), (["cc"], []), value)
+        for value in ("0", "no", "off", "false", "", " 0 "):
+            self.assertEqual(self.select(FTLC=value, ZIRAN_FTLC="1"), ["cc"], value)
 
-    def test_cpu_without_avx2_and_bmi2_falls_back(self):
-        self.assertEqual(self.select(flags="fpu sse4_2 avx", CC="gcc", ZIRAN_FTLC="1"),
-                         (["gcc"], ["ftlc: this CPU has no AVX2 and BMI2, which FTLC needs; "
-                                    "building with gcc instead."]))
-        cc, lines = self.select(flags="fpu avx avx2 bmi1", FTLC="1")
-        self.assertEqual(cc, ["cc"])
-        self.assertEqual(len(lines), 1)
-        self.assertIn("has no BMI2,", lines[0])
+    def test_cpu_requirements(self):
+        for flags, missing in (("avx", "AVX2 and BMI2"), ("avx2", "BMI2"), ("bmi2", "AVX2")):
+            with self.assertRaisesRegex(SystemExit, f"no {missing},.*FTLC=0"):
+                self.select(flags=flags, ZIRAN_FTLC="1")
 
-    def test_other_systems_fall_back(self):
-        self.assertEqual(self.select(machine="aarch64", FTLC="1"),
-                         (["cc"], ["ftlc: FTLC runs only on x86-64 Linux; "
-                                   "building with cc instead."]))
+    def test_other_systems_stop(self):
+        for host in ({"machine": "aarch64"}, {"system": "Darwin"}):
+            with self.assertRaisesRegex(SystemExit, "only on x86-64 Linux"):
+                self.select(FTLC="1", **host)
 
-    def test_missing_ftlc_falls_back(self):
-        self.assertEqual(self.select(on_path=False, FTLC="1"),
-                         (["cc"], ["ftlc: no ftlc on PATH; building with cc instead."]))
-
-    def test_one_line_per_process(self):
-        standalone.note.cache_clear()
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            for _ in range(3):
-                standalone.note("ftlc: once")
-        self.assertEqual(stderr.getvalue(), "ftlc: once\n")
+    def test_missing_ftlc_stops(self):
+        with self.assertRaisesRegex(SystemExit, "no ftlc on PATH.*FTLC=0 to use gcc"):
+            self.select(on_path=False, CC="gcc", FTLC="1")
 
 
 if __name__ == "__main__":

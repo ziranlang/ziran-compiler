@@ -32,12 +32,12 @@ that compiler commit instead. `--build-dir PATH` selects another output folder. 
 success or failure. Cache archives remain outside source; final outputs are in
 `build/`.
 
-`CC`, or `cc`, builds the standalone register test, ZX01 validator and C fixtures
-for the macro, scope, header reuse and profiling tests. With `FTLC=1`, or
-`ZIRAN_FTLC=1` in the environment, as in the SDK Makefile, the `ftlc` on `PATH`
-builds them instead; it is never fetched. Without AVX2 and BMI2 on x86-64 Linux,
-or without `ftlc`, one line says so and `CC` builds them. The compiler and
-runner builds still use the system toolchain for their native objects and libraries.
+Standalone checks use `CC` (default `cc`) for the register test, ZX01 validator
+and C fixtures. Set `FTLC=1` to use `ftlc` on `PATH` for these programs.
+`ZIRAN_FTLC=1` selects it when neither `CC` nor `FTLC` is set. The checks never
+download FTLC. If FTLC is selected but missing or the host lacks x86-64 Linux
+with AVX2 and BMI2, the checks stop. Set `FTLC=0` to use `CC`.
+The compiler and runner still use the system toolchain for native objects and libraries.
 
 `check` builds a headless saved-image consumer and the pinned specification's
 independent validator. It compiles a TypeScript application, validates and
