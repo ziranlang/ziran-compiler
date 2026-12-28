@@ -2208,7 +2208,9 @@ static Text primary(Parser *p, Numeric *kind) {
     Text descriptor = class_literal(p, n, position);
     if (descriptor) {
       if (!lookup(p->source_types, n)) {
-        android_context_type(p, n);
+        if (strcmp(p->literals->type, "android.content.pm.ShortcutManager")) {
+          android_context_type(p, n);
+        }
         if (!strcmp(p->literals->type, "android.location.LocationManager")) {
           use_location(p);
         }
@@ -4852,7 +4854,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       /* A list maps inline, so its lambda may call composables. A flow does not. */
       Text owner = receiver_type(p, x);
       int inlined = !owner || !strstr(owner, "Flow");
-      Text mapped = fmt(p, "$mappedList(%s%smap(%s))", x, dot,
+      Text mapped = fmt(p, "$mappedList($kMapReceiver(%s)%smap(%s))", x, dot,
                         named_lambda(p, inlined ? -1 : 0, n));
       if (inlined && p->lambda_kind) {
         associate(p, &p->element_types, mapped, number_name(p->lambda_kind));
@@ -5435,7 +5437,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       !(local && local->declared_type &&
         lookup(p->source_types, local->declared_type))) {
     p->equality_used = 1;
-    return fmt(p, "$mappedList(%s%smap(%s))", x, dot, a);
+    return fmt(p, "$mappedList($kMapReceiver(%s)%smap(%s))", x, dot, a);
   }
   if (!strcmp(n, "startCoroutine") && lookup(p->type_imports, n) &&
       !strcmp(lookup(p->type_imports, n), "kotlin.coroutines.startCoroutine")) {
@@ -6824,6 +6826,15 @@ static Text kotlin_body(Parser *p) {
 
 static Node *kotlin_tree(Parser *p, Text body) {
   Source *source = p->src;
+  /* A class token alone must not import the Android broadcasts provider. */
+  if (p->android_context && !p->shortcut_used) {
+    for (struct ClassLiteral *item = p->literals; item; item = item->next) {
+      if (!strcmp(item->type, "android.content.pm.ShortcutManager")) {
+        android_context_type(p, item->type);
+        break;
+      }
+    }
+  }
   for (Binding *image = p->images; image; image = image->next) {
     body = fmt(p, "import %s from \"%s\";\n%s", image->name,
                relative_image(p, image->value), body);
