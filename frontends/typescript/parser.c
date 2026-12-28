@@ -191,14 +191,52 @@ static int simple_parameters(Node *params) {
   return 1;
 }
 
+/* Inspect the complete expression statement. A parenthesized string, a
+ * template and a string followed by a continued expression end the prologue.
+ * An escaped string can be a directive, but cannot enable strict mode. */
+enum { NO_DIRECTIVE, STRING_DIRECTIVE, STRICT_DIRECTIVE };
+
+static int directive(Node *n) {
+  if (!n || n->kind != N_EXPR || !n->a || n->a->kind != N_STRING ||
+      n->start >= n->source->length) {
+    return NO_DIRECTIVE;
+  }
+  const char *raw = n->source->text + n->start;
+  if (*raw != '\'' && *raw != '"') {
+    return NO_DIRECTIVE;
+  }
+  return n->source->length - n->start >= 12 && !memcmp(raw + 1, "use strict", 10) &&
+                 raw[11] == *raw
+             ? STRICT_DIRECTIVE
+             : STRING_DIRECTIVE;
+}
+
+int parse_directive(Parser *p, Node *item) {
+  int kind = directive(item);
+  if (kind == STRICT_DIRECTIVE) {
+    p->strict = 1;
+  }
+  return kind != NO_DIRECTIVE;
+}
+
+/* The name and parameters were parsed before the body set strict mode. */
+static void strict_binding(Source *s, size_t at) {
+  Parser p = {.lex = {.source = s, .at = at}, .strict = 1};
+  lex_next(&p.lex);
+  parse_binding_name(&p);
+}
+
 /* Preserve the directive before generator lowering replaces the body. */
 static void check_strict_parameters(Node *function, Node *body) {
   if (body->kind != N_BLOCK) {
     return;
   }
-  for (Node *n = body->items; n && n->kind == N_EXPR && n->a && n->a->kind == N_STRING;
-       n = n->next) {
-    if (n->a->text && !strcmp(n->a->text, "use strict")) {
+  for (Node *n = body->items; n; n = n->next) {
+    int kind = directive(n);
+    if (!kind) {
+      break;
+    }
+    if (kind == STRICT_DIRECTIVE) {
       if (!frontend_javascript_source(function->source)) {
         for (Node *param = function->items; param; param = param->next) {
           if (param->b || (param->flags & F_REST) || param->a->kind != N_NAME) {
@@ -217,6 +255,15 @@ static void check_strict_parameters(Node *function, Node *body) {
         source_error(
             n->source, n->start,
             "TS1192: A directive cannot be used with a non-simple parameter list.");
+      }
+      for (Node *param = function->items; param; param = param->next) {
+        strict_binding(param->a->source, param->a->start);
+        for (Node *prior = function->items; prior != param; prior = prior->next) {
+          if (!strcmp(param->a->text, prior->a->text)) {
+            source_syntax_error(param->source, param->start,
+                                "TS2300: Duplicate parameter name in strict mode.");
+          }
+        }
       }
       break;
     }
@@ -285,7 +332,12 @@ static Node *function_body(Parser *p, Node *function, int generator, int express
     }
     expression = 0;
   } else {
+    int outer_strict = p->strict;
+    if (!expression && frontend_javascript_source(l->source) && token_is(l, "{")) {
+      p->function_block = 1;
+    }
     body = expression ? parse_expression(p, 2) : parse_statement(p);
+    p->strict = outer_strict;
   }
   p->statement_depth--;
   p->jump_depth--;
@@ -534,6 +586,10 @@ static Node *function(Parser *p, int declaration, int is_async) {
   p->unconstructed = generator || is_async;
   p->constructor = p->unconstructed ? NULL : n;
   n->a = function_body(p, n, generator, 0);
+  if (n->text && !p->strict && (n->flags & F_STRICT_BODY) &&
+      frontend_javascript_source(l->source)) {
+    strict_binding(n->source, name_start);
+  }
   p->constructor = outer_constructor;
   p->unconstructed = outer_unconstructed;
   p->home = outer_home;
@@ -3496,8 +3552,10 @@ Node *parse_function_literal(Source *s, Node *parameters, unsigned flags) {
               .function_depth = 1};
   lex_next(&p.lex);
   Node *tail = NULL;
+  int prologue = 1;
   while (p.lex.token.kind != TOK_END) {
     Node *item = parse_statement(&p);
+    prologue = prologue && parse_directive(&p, item);
     if (item->kind == N_IMPORT || item->kind == N_EXPORT || (item->flags & F_EXPORT)) {
       source_error(s, item->start, "TS1128: Invalid statement in function body.");
     }
@@ -4040,6 +4098,8 @@ static Node *parse_statement_body(Parser *p) {
   }
   if (token_take(l, "{")) {
     n->kind = N_BLOCK;
+    int prologue = p->function_block;
+    p->function_block = 0;
     Node *outer_classes = p->local_classes;
     Node *tail = NULL;
     while (!token_take(l, "}")) {
@@ -4061,7 +4121,9 @@ static Node *parse_statement_body(Parser *p) {
           break;
         }
       }
-      parse_append(&n->items, &tail, statement_list_item(p));
+      Node *item = statement_list_item(p);
+      prologue = prologue && parse_directive(p, item);
+      parse_append(&n->items, &tail, item);
     }
     finish_function_signatures(n->items);
     p->local_classes = outer_classes;
@@ -5454,21 +5516,8 @@ Node *source_parse_unit(Source *s, int website, unsigned unit) {
     p.strict = 1;
     size_t length = strlen(s->path);
     p.module = length >= 4 && !strcmp(s->path + length - 4, ".mjs");
-  } else if (frontend_javascript_source(s)) {
-    Lexer look = p.lex;
-    lex_next(&look);
-    while (look.token.kind == TOK_STRING) {
-      if (!strcmp(look.token.text, "use strict")) {
-        p.strict = 1;
-        break;
-      }
-      lex_next(&look);
-      if (look.token.kind == TOK_STRING || token_take(&look, ";")) {
-        continue;
-      }
-      break;
-    }
   }
+  int prologue = frontend_javascript_source(s) && !p.strict;
   lex_next(&p.lex);
   Node *root = source_node(s, N_BLOCK, 0), *tail = NULL;
   size_t length = strlen(s->path);
@@ -5493,7 +5542,9 @@ Node *source_parse_unit(Source *s, int website, unsigned unit) {
       lex_next(&p.lex);
       continue;
     }
-    parse_append(&root->items, &tail, statement_list_item(&p));
+    Node *item = statement_list_item(&p);
+    prologue = prologue && parse_directive(&p, item);
+    parse_append(&root->items, &tail, item);
   }
   /* Imports and exports anywhere at top level change the strict-mode
    * context even for declarations preceding the first module marker. */
@@ -5585,7 +5636,7 @@ Node *source_parse_unit(Source *s, int website, unsigned unit) {
     root->flags = F_WEB_SCRIPT;
     Node *entry = root->items = source_node(s, N_FUNCTION, 0);
     entry->text = "main";
-    entry->flags = F_EXPORT;
+    entry->flags = F_EXPORT | (p.strict ? F_STRICT_BODY : 0);
     entry->a = body;
     /* Closures retain the realm in which they were defined, even if another
      * document is active when a timer or handler runs. */

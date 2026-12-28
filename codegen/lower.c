@@ -3323,7 +3323,8 @@ static uint32_t read_reference(Function *f, Reference *ref) {
  * plain scripts become strict through a top-level directive prologue. Writes
  * to a function expression's immutable self binding use the same rule. */
 static int strict_javascript(SourceModule *module) {
-  if (!frontend_javascript(module)) {
+  /* A web script's entry already carries the parsed directive prologue. */
+  if (!frontend_javascript(module) || (module->tree->flags & F_WEB_SCRIPT)) {
     return 0;
   }
   size_t length = strlen(module->source.path);

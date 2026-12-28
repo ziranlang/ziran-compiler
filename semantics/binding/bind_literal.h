@@ -144,8 +144,10 @@ static Node *literal_script(Node *call, Node *body, unsigned flags) {
   Node *fn = source_node(s, N_FUNCTION, 0);
   fn->a = source_node(s, N_BLOCK, 0);
   Node *tail = NULL;
+  int prologue = 1;
   while (p.lex.token.kind != TOK_END) {
     Node *item = parse_statement(&p);
+    prologue = prologue && parse_directive(&p, item);
     if (item->kind == N_IMPORT || item->kind == N_EXPORT || (item->flags & F_EXPORT) ||
         item->kind == N_RETURN) {
       source_error(s, item->start, "TS1128: Invalid statement in script.");
@@ -153,6 +155,9 @@ static Node *literal_script(Node *call, Node *body, unsigned flags) {
     parse_append(&fn->a->items, &tail, item);
   }
   arena->script_syntax = outer;
+  if (p.strict) {
+    fn->flags |= F_STRICT_BODY;
+  }
   /* Direct eval sees local bindings. Its value is that of the last expression
    * statement which ran. */
   if (tail && tail->kind == N_EXPR) {
@@ -232,7 +237,7 @@ static int bind_literal_call(Frontend *f, SourceModule *m, Scope *scope, Node *c
       global->annotation = source_node(s, N_TYPE_NAME, 0);
       global->annotation->text = "any";
     }
-    fn->flags = F_ARROW;
+    fn->flags |= F_ARROW;
     call->items = NULL;
     call->a = fn;
     bind_node(f, m, scope, fn);
