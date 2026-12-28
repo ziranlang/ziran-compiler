@@ -31,6 +31,10 @@ def main():
              "#if UINT64_C(18446744073709551615) != UINT64_MAX",
              "#error wrong pasted integer", "#endif", "#define CAT_(a,b) a##b", "#define CAT(a,b) CAT_(a,b)",
              "#define APPLY(f,x) f(x)", "#define TWICE(x) ((x)+(x))",
+             "#define SELECT(test,yes,default) ((test) ? (yes) : (default))",
+             "#define JOIN(case,default) case##default",
+             "#define SPELL(while) #while",
+             "static int JOIN(prefix_, data[]) = { 3, 7 };",
              "#define SELF SELF", "#define LEFT RIGHT", "#define RIGHT LEFT"]
     lines.extend(f"#define value_{i} {i}" for i in range(1400))
     lines.extend(f"#define {name} {i + 5000}" for i, name in enumerate(collisions))
@@ -46,6 +50,7 @@ def main():
               "#undef UNKNOWN", "#if defined(UNKNOWN) || !defined(__STDC__)",
               "#error invalid defined result", "#endif",
               "int main(void) {", "int SELF = 11, LEFT = 13;", "long sum = (int)(UINT64_C(14695981039346656037) & 255);"]
+    lines += ["sum += SELECT(0, 9, 42) + JOIN(value_, 2) + SPELL(word)[0] + prefix_data[1];"]
     lines.extend(f"sum += value_{i};" for i in range(1400))
     lines.extend(f"sum += {name};" for name in collisions)
     lines += ['printf("%ld %d %d %d %d %d\\n", sum, before, after,',

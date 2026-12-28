@@ -107,7 +107,7 @@ static uint32_t temporary(Function *f, uint32_t op, const uint32_t *args,
             sizeof((uint32_t[]){__VA_ARGS__}) / sizeof(uint32_t))
 
 static uint32_t undefined(Function *f) {
-  return TEMP(f, UNDEFINED);
+  return temporary(f, ZX_OP_UNDEFINED, NULL, 0);
 }
 
 static uint32_t number(Function *f, double n) {
@@ -157,7 +157,8 @@ static int chain_optional(Node *n) {
 /* Whether VALUE is null or undefined, by identity: no language's rules for
  * equality take part. */
 static uint32_t is_nothing(Function *f, uint32_t value) {
-  uint32_t null = TEMP(f, NULL), result = TEMP(f, ARITH, 6, value, null);
+  uint32_t null = temporary(f, ZX_OP_NULL, NULL, 0),
+           result = TEMP(f, ARITH, 6, value, null);
   uint32_t other = EMIT(f, BRANCH, result, 0), end = EMIT(f, JUMP, 0);
   output(f)->code[other].args[1] = output(f)->length;
   uint32_t absent = undefined(f);
@@ -174,7 +175,7 @@ typedef struct {
 
 /* Jumps to the chain end when base is null or undefined. */
 static void chain_guard(Function *f, uint32_t base, Chain *chain) {
-  uint32_t null = TEMP(f, NULL), a = TEMP(f, ARITH, 6, base, null);
+  uint32_t null = temporary(f, ZX_OP_NULL, NULL, 0), a = TEMP(f, ARITH, 6, base, null);
   uint32_t first = EMIT(f, BRANCH, a, 0);
   /* Fallthrough: base is null. */
   EMIT(f, MOVE, chain->out, chain->deletion ? TEMP(f, BOOLEAN, 1) : undefined(f));
@@ -2363,7 +2364,8 @@ static uint32_t class_marker(Function *f, Node *n) {
 
 /* An object pattern that reads no property still rejects null and undefined. */
 static void require_object_coercible(Function *f, uint32_t value) {
-  uint32_t nonnull = TEMP(f, ARITH, binary_id("!=="), value, TEMP(f, NULL));
+  uint32_t nonnull =
+      TEMP(f, ARITH, binary_id("!=="), value, temporary(f, ZX_OP_NULL, NULL, 0));
   uint32_t missing = EMIT(f, BRANCH, nonnull, 0);
   uint32_t absent = TEMP(f, ARITH, binary_id("==="), value, undefined(f));
   uint32_t valid = EMIT(f, BRANCH, absent, 0);
@@ -4388,7 +4390,7 @@ static int regexp_search(Function *f, Node *call, uint32_t *result) {
   if (search == SEARCH_TEST) {
     if (remembers) {
       uint32_t end = number(f, 0);
-      *result = TEMP(f, ARITH, 7, found, TEMP(f, NULL));
+      *result = TEMP(f, ARITH, 7, found, temporary(f, ZX_OP_NULL, NULL, 0));
       uint32_t missed = EMIT(f, BRANCH, *result, 0);
       EMIT(f, MOVE, end, TEMP(f, GET, found, number(f, 1)));
       output(f)->code[missed].args[1] = output(f)->length;
@@ -4397,7 +4399,8 @@ static int regexp_search(Function *f, Node *call, uint32_t *result) {
     return 1;
   }
   uint32_t end = remembers ? number(f, 0) : 0;
-  uint32_t skip = EMIT(f, BRANCH, TEMP(f, ARITH, 7, found, TEMP(f, NULL)), 0);
+  uint32_t skip =
+      EMIT(f, BRANCH, TEMP(f, ARITH, 7, found, temporary(f, ZX_OP_NULL, NULL, 0)), 0);
   if (search == SEARCH_INDEX) {
     EMIT(f, MOVE, found, TEMP(f, GET, found, number(f, 0)));
     uint32_t end = EMIT(f, JUMP, 0);
@@ -4700,7 +4703,7 @@ static uint32_t expression_value(Function *f, Node *n) {
   case N_BOOL:
     return TEMP(f, BOOLEAN, (uint32_t)n->number);
   case N_NULL:
-    return TEMP(f, NULL);
+    return temporary(f, ZX_OP_NULL, NULL, 0);
   case N_NON_NULL:
   case N_CAST:
     return expression(f, n->a);
@@ -5447,7 +5450,7 @@ static uint32_t expression_value(Function *f, Node *n) {
         test = TEMP(f, UNARY, 0, left);
       }
       if (op[0] == '?') {
-        uint32_t null = TEMP(f, NULL), absent = undefined(f),
+        uint32_t null = temporary(f, ZX_OP_NULL, NULL, 0), absent = undefined(f),
                  a = TEMP(f, ARITH, 6, left, null), b = TEMP(f, ARITH, 6, left, absent);
         test = TEMP(f, MOVE, a);
         uint32_t skip = EMIT(f, BRANCH, a, 0), done = EMIT(f, JUMP, 0);

@@ -248,6 +248,12 @@ static int relex_single(C99 *c, const char *spelling, size_t line, const char *f
  * not hidden. Arguments were substituted as raw token groups before this. */
 static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count);
 
+/* At preprocessing time keywords are still identifiers. In particular,
+ * PCRE2 uses default as the third parameter of TABLE_GET. */
+static int parameter_token(int kind) {
+  return kind == C_TOK_NAME || (kind >= C_KW_AUTO && kind <= C_KW_VALUE);
+}
+
 static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
   CTok *tokens = c->tokens;
   size_t i = *at;
@@ -275,7 +281,7 @@ static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
         if (tokens[i].kind == C_TOK_ELLIPSIS) {
           m->variadic = 1;
           i++;
-        } else if (tokens[i].kind != C_TOK_NAME) {
+        } else if (!parameter_token(tokens[i].kind)) {
           c99_error(c, tokens[i].line, tokens[i].file,
                     "macro parameters must be names");
         } else {
@@ -725,7 +731,7 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
         continue;
       }
     }
-    if (t.kind == C_TOK_NAME) {
+    if (parameter_token(t.kind)) {
       long slot = -1;
       for (size_t k = 0; k < m->param_count; k++) {
         if (!strcmp(m->params[k], t.text)) {
@@ -798,7 +804,9 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
       CTok right = m->body[i + 1];
       CTok left = result[result_count - 1];
       const char *right_text = right.text;
-      if (right.kind == C_TOK_NAME) {
+      CTok *tail = NULL;
+      size_t rest = 0;
+      if (parameter_token(right.kind)) {
         long slot = -1;
         for (size_t k = 0; k < m->param_count; k++) {
           if (!strcmp(m->params[k], right_text)) {
@@ -806,8 +814,14 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
             break;
           }
         }
-        if (slot >= 0 && arg_counts[slot]) {
+        if (slot >= 0) {
+          if (!arg_counts[slot]) {
+            i++;
+            continue;
+          }
           right = args[slot][0];
+          tail = args[slot] + 1;
+          rest = arg_counts[slot] - 1;
         }
       }
       const char *paste =
@@ -816,6 +830,13 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
       if (relex_single(c, paste, t.line, t.file, &merged)) {
         merged.hideset = hide_union(p, left.hideset, right.hideset);
         result[result_count - 1] = merged;
+      }
+      /* Only the adjacent tokens participate in ##. Preserve a declarator
+       * suffix such as the [] in PCRE2's PRIV(callout_end_delims[]). */
+      append_tokens(&result, &capacity, result_count, tail, rest);
+      for (size_t j = 0; j < rest; j++) {
+        CTok *part = &result[result_count++];
+        part->hideset = hide_union(p, part->hideset, hideset);
       }
       i++;
       continue;

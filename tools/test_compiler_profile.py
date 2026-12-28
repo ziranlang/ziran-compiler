@@ -113,6 +113,29 @@ def main():
             subprocess.run([str(COMPILER), "inspect", str(measured)], env=env,
                            capture_output=True, check=True)
 
+        # Discovery adds modules at the head of a registry. A shared dependency
+        # must still be checked and lowered once, before both importers.
+        graph = {
+            "leaf.ts": "export const seed = 21;",
+            "left.ts": 'import { seed } from "./leaf"; export const left = seed + 1;',
+            "right.ts": 'import { seed } from "./leaf"; export const right = seed - 1;',
+            "entry.ts": ('import { left } from "./left"; import { right } from "./right"; '
+                         'export function main() { return left + right - 42; }'),
+        }
+        for name, text in graph.items():
+            (temporary / name).write_text(text + "\n")
+        image = temporary / "diamond.zx"
+        done = subprocess.run([COMPILER, "build", temporary / "entry.ts", "--target", "zx", "-o", image],
+                              env=dict(env, ZIRAN_COMPILER_PROFILE="1"), capture_output=True,
+                              text=True, check=True)
+        records = report(done.stderr)["records"]
+        for phase in ("frontend.check", "frontend.lower"):
+            visits = [(Path(r["module"]).name, r["calls"]) for r in records
+                      if r["phase"] == phase and Path(r["module"]).parent == temporary.resolve()]
+            assert sorted(visits) == sorted((name, 1) for name in graph), (phase, visits)
+            assert visits[0][0] == "leaf.ts" and visits[-1][0] == "entry.ts", (phase, visits)
+        subprocess.run([COMPILER, "run", image], env=env, capture_output=True, check=True)
+
         # Fatal diagnostics cannot leave dangling references into unwound stacks.
         invalid = temporary / "bad.ts"
         invalid.write_text("export function main( {\n")

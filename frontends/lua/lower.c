@@ -157,7 +157,7 @@ static uint32_t fresh(Emit *e) {
 }
 
 static uint32_t nil(Emit *e) {
-  return TEMP(e, UNDEFINED);
+  return temporary(e, ZX_OP_UNDEFINED, NULL, 0);
 }
 
 static uint32_t number(Emit *e, double value) {

@@ -1,4 +1,5 @@
 #include "c99.h"
+#include "../../../../modules/math/decimal.h"
 #include "../../core/punctuation.h"
 #include <ctype.h>
 #include <errno.h>
@@ -48,6 +49,86 @@ static void token(C99 *c, int kind, const char *text, size_t length, size_t colu
   t->file = c->file;
 }
 
+/* Decode a decimal literal once, in the C locale, on every compiler host.
+ * Repeated scaling by ten can move a constant by several binary64 units.
+ * Keep a short fast path where both operands are exactly representable. */
+static double decimal_literal(const char *text, char **end) {
+  static const double powers[] = {1,
+                                  10,
+                                  100,
+                                  1000,
+                                  10000,
+                                  100000,
+                                  1000000,
+                                  10000000,
+                                  100000000,
+                                  1000000000,
+                                  10000000000,
+                                  100000000000,
+                                  1000000000000,
+                                  10000000000000,
+                                  100000000000000,
+                                  1000000000000000};
+  const char *p = text;
+  int point = 0;
+  int64_t exponent = 0;
+  char digits[ZIRAN_DECIMAL_DIGITS + 1];
+  size_t used = 0;
+  uint64_t value = 0;
+  while ((*p >= '0' && *p <= '9') || (!point && *p == '.')) {
+    if (*p == '.') {
+      point = 1;
+    } else {
+      exponent -= point;
+      if (used || *p != '0') {
+        if (used < sizeof digits) {
+          if (used < 15) {
+            value = value * 10 + (*p - '0');
+          }
+          digits[used++] = *p;
+        } else {
+          exponent++;
+          if (*p != '0') {
+            digits[used - 1] = '1';
+          }
+        }
+      }
+    }
+    p++;
+  }
+  if (p == text || (p == text + 1 && point)) {
+    *end = (char *)text;
+    return 0;
+  }
+  if (*p == 'e' || *p == 'E') {
+    const char *q = p + 1;
+    int negative = *q == '-';
+    if (negative || *q == '+') {
+      q++;
+    }
+    if (*q >= '0' && *q <= '9') {
+      int64_t scale = 0;
+      do {
+        if (scale <= UINT32_MAX) {
+          scale = 10 * scale + (*q - '0');
+        }
+        q++;
+      } while (*q >= '0' && *q <= '9');
+      exponent += negative ? -scale : scale;
+      p = q;
+    }
+  }
+  *end = (char *)p;
+  if (!used) {
+    return 0;
+  }
+  if (used <= 15 && exponent >= -15 && exponent <= 15) {
+    return exponent < 0 ? (double)value / powers[-exponent]
+                        : (double)value * powers[exponent];
+  }
+  return ziran_decimal(digits, used, exponent);
+}
+
 /* Decode the same spelling in the lexer and after preprocessor token pasting. */
 int c99_number_token(CTok *t) {
   const char *spelling = t->text;
@@ -93,7 +174,7 @@ int c99_number_token(CTok *t) {
   if (!strchr(spelling, '.') && !strpbrk(spelling, hex ? "pP" : "eE")) {
     return 0;
   }
-  double floating = strtod(spelling, &end);
+  double floating = hex ? strtod(spelling, &end) : decimal_literal(spelling, &end);
   if (end == spelling) {
     return 0;
   }

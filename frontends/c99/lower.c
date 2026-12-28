@@ -177,7 +177,8 @@ typedef struct CLabelNode CLabelNode;
 
 struct CLabelNode {
   const char *name;
-  int block;
+  const char *file;
+  size_t line;
   uint32_t at;
   CLabelNode *next;
 };
@@ -197,8 +198,6 @@ struct Emit {
   CLabelNode *labels, *gotos;
   uint32_t frame;
   CWords unwind, continuations;
-  int *parents;
-  int block, blocks, block_capacity;
   /* Linear memory: the static base and frame registers, the aggregate
      result address and the frame size, all defined by the prologue. */
   uint32_t static_reg, frame_reg, sret_reg;
@@ -342,41 +341,20 @@ static uint32_t byte_string(Emit *e, const char *bytes, size_t length, size_t pa
 /* Forward declarations for lowering helpers referenced before definition. */
 static uint32_t branch_select(Emit *e, uint32_t condition);
 
-/* Blocks and labels, mirroring the Lua lowering. */
-
-static int enter_block(Emit *e) {
-  if (e->blocks == e->block_capacity) {
-    e->block_capacity = e->block_capacity ? e->block_capacity * 2 : 16;
-    e->parents =
-        resize_array(e->parents, (size_t)e->block_capacity, sizeof *e->parents);
-  }
-  int previous = e->block;
-  e->parents[e->blocks] = previous;
-  e->block = e->blocks++;
-  return previous;
-}
-
-static int block_visible(Emit *e, int label_block, int from) {
-  for (int block = from; block >= 0; block = e->parents[block]) {
-    if (block == label_block) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
+/* C labels have function scope, including labels in sibling or nested
+ * blocks. This frontend requires constant bounds for automatic arrays, so
+ * there are no variably modified declarations to cross. */
 static void resolve_gotos(Emit *e) {
   for (CLabelNode *g = e->gotos; g; g = g->next) {
     CLabelNode *target = NULL;
     for (CLabelNode *l = e->labels; l; l = l->next) {
-      if (!strcmp(l->name, g->name) && block_visible(e, l->block, g->block)) {
+      if (!strcmp(l->name, g->name)) {
         target = l;
         break;
       }
     }
     if (!target) {
-      c99_error(e->m->c, 0, e->m->module->path, "no visible label '%s' for goto",
-                g->name);
+      c99_error(e->m->c, g->line, g->file, "no visible label '%s' for goto", g->name);
     }
     patch(e, g->at, 0, target->at);
   }
@@ -730,6 +708,7 @@ struct CLinkIndex {
   LinkScan scan;
   size_t count;
   uint32_t *keys;
+  size_t *heads, *next, mask;
   LinkEntry *entries;
 };
 
@@ -779,11 +758,38 @@ static struct CLinkIndex *index_functions(C99 *c, int local) {
       }
     }
   }
+  /* A linear scan is cheap for small units. For large inputs, visit only
+   * the matching bucket. Build chains backwards to retain diagnostic order.
+   * Stored indices are one-based, so the arena's zero fill is the sentinel. */
+  if (count >= 64) {
+    size_t buckets = 32;
+    while (buckets < count / 2) {
+      buckets *= 2;
+    }
+    index->mask = buckets - 1;
+    index->heads = source_alloc(arena, buckets * sizeof *index->heads);
+    index->next = source_alloc(arena, count * sizeof *index->next);
+    for (size_t n = count; n; n--) {
+      size_t bucket = index->keys[n - 1] & index->mask;
+      index->next[n - 1] = index->heads[bucket];
+      index->heads[bucket] = n;
+    }
+  }
   return index;
 }
 
 static size_t next_function(struct CLinkIndex *index, size_t i, uint32_t key,
                             const char *name) {
+  if (index->heads) {
+    size_t n = i ? index->next[i - 1] : index->heads[key & index->mask];
+    for (; n; n = index->next[n - 1]) {
+      CFn *fn = index->entries[n - 1].fn;
+      if (index->keys[n - 1] == key && fn->defined && !strcmp(fn->name, name)) {
+        return n - 1;
+      }
+    }
+    return index->count;
+  }
   while (i < index->count) {
     i += index->scan(index->keys + i, index->count - i, key);
     if (i == index->count) {
@@ -4109,8 +4115,6 @@ static void linear_emitter(Emit *e, CModule *m, CFn *fn, uint32_t index) {
   e->m = m;
   e->fn = fn;
   e->index = index;
-  e->block = -1;
-  enter_block(e);
 }
 
 static unsigned char linear_tag(Emit *e, CType *t) {
@@ -4182,7 +4186,6 @@ static void emit_linear_body(CModule *m, CFn *fn) {
   resolve_gotos(&e);
   linear_prologue(&e);
   out->registers = e.peak;
-  free(e.parents);
 }
 
 /* Whether a value of this type crosses to other languages as one Number. */
@@ -4237,7 +4240,6 @@ static void emit_linear_entry(CModule *m, CFn *fn) {
                                      : linear_abi_box(&e, value, result);
   EMIT(&e, RETURN, value);
   out->registers = e.peak;
-  free(e.parents);
 }
 
 /* The unit's static base, running its initializer first when needed. */
@@ -4261,7 +4263,6 @@ static void emit_linear_static(CModule *m, CFn *base, uint32_t index, uint32_t i
   patch(&e, ready, 1, here(&e));
   EMIT(&e, RETURN, value);
   out->registers = e.peak;
-  free(e.parents);
 }
 
 /* Constant data must exist before a deferred initializer can call C code.
@@ -4472,7 +4473,6 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   patch(&e, ready, 1, here(&e));
   EMIT(&e, RETURN, undefined_value(&e));
   out->registers = e.peak;
-  free(e.parents);
 }
 
 /* A C value as a dynamic operand for ZX value operations. */
@@ -4585,7 +4585,6 @@ static void statement(Emit *e, CStmt *stmt) {
   switch (stmt ? stmt->kind : CS_EMPTY) {
   case CS_BLOCK: {
     uint32_t reserved = e->reserved;
-    int previous = enter_block(e);
     for (CStmt *n = stmt->list; n; n = n->next) {
       statement(e, n);
     }
@@ -4594,7 +4593,6 @@ static void statement(Emit *e, CStmt *stmt) {
     }
     e->registers = e->reserved;
     e->reserved = reserved;
-    e->block = previous;
     break;
   }
   case CS_DECL: {
@@ -4780,8 +4778,9 @@ static void statement(Emit *e, CStmt *stmt) {
     linear_return(e, stmt->expr);
     break;
   case CS_GOTO: {
-    CLabelNode *node = resize_array(NULL, 1, sizeof *node);
-    *node = (CLabelNode){.name = stmt->text, .block = e->block, .at = jump(e)};
+    CLabelNode *node = source_alloc(&e->frontend->arena, sizeof *node);
+    *node = (CLabelNode){
+        .name = stmt->text, .file = stmt->file, .line = stmt->line, .at = jump(e)};
     node->next = e->gotos;
     e->gotos = node;
     break;
@@ -4792,8 +4791,8 @@ static void statement(Emit *e, CStmt *stmt) {
         c99_error(e->m->c, stmt->line, stmt->file, "duplicate label '%s'", stmt->text);
       }
     }
-    CLabelNode *node = resize_array(NULL, 1, sizeof *node);
-    *node = (CLabelNode){.name = stmt->text, .block = e->block, .at = here(e)};
+    CLabelNode *node = source_alloc(&e->frontend->arena, sizeof *node);
+    *node = (CLabelNode){.name = stmt->text, .at = here(e)};
     node->next = e->labels;
     e->labels = node;
     break;
@@ -4864,8 +4863,6 @@ static void helper_begin(Helper *h, CModule *m, uint32_t index, int helper,
   e->module = m->module;
   e->m = m;
   e->index = index;
-  e->block = -1;
-  enter_block(e);
   ZxFunction *out = &m->program->functions[index];
   *out = (ZxFunction){.name = frontend_name(m->frontend, helper_names[helper]),
                       .module = (uint32_t)m->module->index,
@@ -4882,7 +4879,6 @@ static void helper_begin(Helper *h, CModule *m, uint32_t index, int helper,
 static void helper_end(Helper *h) {
   ZxFunction *out = &h->m->program->functions[h->e.index];
   out->registers = h->e.registers;
-  free(h->e.parents);
 }
 
 /* Whether A is at most B when their kinds differ. Both become numbers, which keeps

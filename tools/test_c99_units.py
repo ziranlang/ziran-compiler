@@ -101,6 +101,39 @@ int main(void) {
             payload = entry.read_text().replace('a[0] = 2', path + ' = 2')
             invoke('encode', entry, '--overlay-stdin', '-o', 'bad.zx', error=diagnostic,
                    overlay=json.dumps({str(entry): payload}))
+        entry.write_text("""int main(void) {
+  int result = 0;
+  if (result == 0) { goto sibling; }
+  else { sibling: result = 42; goto done; }
+  { done: return result != 42; }
+}
+""")
+        invoke('build', entry, '--target', 'zx', '-o', 'labels.zx')
+        invoke('run', 'labels.zx')
+        entry.write_text('int main(void) { goto missing; }\n')
+        invoke('check', entry, error="no visible label 'missing'")
+        entry.write_text('int main(void) { { again: return 0; } { again: return 1; } }\n')
+        invoke('check', entry, error="duplicate label 'again'")
+        entry.write_text("""int main(void) {
+  return 2.718281828459045 != 0x1.5bf0a8b145769p1 ||
+         0.6931471805599453 != 0x1.62e42fefa39efp-1 ||
+         1.7976931348623157e308 != 0x1.fffffffffffffp1023 ||
+         2.2250738585072014e-308 != 0x1p-1022 || 5e-324 != 0x1p-1074;
+}
+""")
+        invoke('build', entry, '-o', 'rounded.zx')
+        invoke('run', 'rounded.zx')
+        # Cross the short linear-scan threshold. A missing definition and a
+        # duplicate still have to be diagnosed after the bucket lookup.
+        unit.write_text(''.join(f'int lookup_{i}(void) {{ return {i}; }}\n' for i in range(160)))
+        entry.write_text('int lookup_159(void); int lookup_0(void);\n'
+                         'int main(void) { return lookup_0() + lookup_159() != 159; }\n')
+        invoke('build', entry, unit, '-o', 'many.zx')
+        invoke('run', 'many.zx')
+        peer.write_text('int lookup_0(void) { return 0; }\n')
+        invoke('check', *files, error='multiple definitions')
+        entry.write_text('int lookup_160(void); int main(void) { return lookup_160(); }\n')
+        invoke('check', entry, unit, error='undefined reference')
         entry.write_text('int compiler_profile_enabled(void);\n'
                          'int main(void) { return compiler_profile_enabled(); }\n')
         invoke('build', entry, ROOT / 'src/compiler/core/profile.c', '--target', 'zx', '-o', 'profile.zx')

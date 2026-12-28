@@ -381,7 +381,7 @@ typedef struct ResolvedImport {
 
 typedef struct ModuleEntry {
   SourceModule module;
-  struct ModuleEntry *next;
+  struct ModuleEntry *next, *next_source;
 } ModuleEntry;
 
 typedef struct ImportCache {
@@ -391,6 +391,7 @@ typedef struct ImportCache {
   PackageSource *packages;
   ResolvedImport *imports[256];
   ModuleEntry *loaded[256];
+  ModuleEntry *first_source, *last_source;
 } ImportCache;
 
 /* The package that owns a source file in the SDK's modules tree, by its
@@ -769,6 +770,17 @@ static int number_asset(Frontend *f, SourceModule *m, const char *name) {
 static void append_module(Frontend *f, SourceModule *m) {
   ZxProgram *p = &f->runtime->program;
   m->index = p->module_count++;
+  /* Registry order follows discovery. Record dependency order as indices are
+   * assigned, including late imports. Binary images already contain lowered
+   * code, and type-only imports join this list only if promoted to runtime. */
+  ImportCache *cache = f->import_cache;
+  ModuleEntry *entry = (ModuleEntry *)m; /* module is the first member. */
+  if (cache->last_source) {
+    cache->last_source->next_source = entry;
+  } else {
+    cache->first_source = entry;
+  }
+  cache->last_source = entry;
   p->modules = grow(p->modules, p->module_count, sizeof *p->modules);
   memset(&p->modules[m->index], 0, sizeof *p->modules);
   const char *file = module_id(f, m->path), *identity = file;
@@ -3803,16 +3815,13 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "types", input);
   frontend_find_accessors(&f);
-  /* Dependency initialization follows program module order, not registry order.
-   */
-  for (uint32_t i = 0; i < runtime->program.module_count; i++) {
-    for (SourceModule *m = f.modules; m; m = m->next) {
-      if (m->tree && m->index == (int)i) {
-        CompilerProfile checking;
-        compiler_profile_enter(&checking, "frontend.check", m->path);
-        frontend_check(&f, m);
-        compiler_profile_leave(&checking);
-      }
+  for (ModuleEntry *e = f.import_cache->first_source; e; e = e->next_source) {
+    SourceModule *m = &e->module;
+    if (m->tree) {
+      CompilerProfile checking;
+      compiler_profile_enter(&checking, "frontend.check", m->path);
+      frontend_check(&f, m);
+      compiler_profile_leave(&checking);
     }
   }
   source_finish_diagnostics(&f.arena);
@@ -3830,35 +3839,30 @@ static int compile_source(ZxRuntime *runtime, const char *input,
       compiler_profile_leave(&phase);
     }
   }
-  for (uint32_t i = 0; i < runtime->program.module_count; i++) {
-    for (SourceModule *m = f.modules; m; m = m->next) {
-      if (m->index != (int)i) {
-        continue;
-      }
-      if (m->c99) {
-        compiler_profile_enter(&phase, "c99.lower", m->path);
-        c99_lower(m->c99);
-        ZxModule *zm = &runtime->program.modules[i];
-        for (uint32_t j = 0; j < zm->export_count; j++) {
-          char *name =
-              zx_to_utf8(runtime, runtime->program.strings[zm->exports[j].name]);
-          Symbol *s = frontend_find(m->scope, name, 0);
-          if (s && s->module == m) {
-            s->slot = zm->exports[j].slot;
-          }
-          free(name);
+  for (ModuleEntry *e = f.import_cache->first_source; e; e = e->next_source) {
+    SourceModule *m = &e->module;
+    if (m->c99) {
+      compiler_profile_enter(&phase, "c99.lower", m->path);
+      c99_lower(m->c99);
+      ZxModule *zm = &runtime->program.modules[m->index];
+      for (uint32_t j = 0; j < zm->export_count; j++) {
+        char *name = zx_to_utf8(runtime, runtime->program.strings[zm->exports[j].name]);
+        Symbol *s = frontend_find(m->scope, name, 0);
+        if (s && s->module == m) {
+          s->slot = zm->exports[j].slot;
         }
-        compiler_profile_leave(&phase);
-      } else if (m->tree) {
-        compiler_profile_enter(&phase, "frontend.lower", m->path);
-        frontend_exports(&f, m);
-        frontend_lower(&f, m);
-        compiler_profile_leave(&phase);
-      } else if (m->lua) {
-        compiler_profile_enter(&phase, "lua.lower", m->path);
-        lua_lower(&f, m, 0);
-        compiler_profile_leave(&phase);
+        free(name);
       }
+      compiler_profile_leave(&phase);
+    } else if (m->tree) {
+      compiler_profile_enter(&phase, "frontend.lower", m->path);
+      frontend_exports(&f, m);
+      frontend_lower(&f, m);
+      compiler_profile_leave(&phase);
+    } else if (m->lua) {
+      compiler_profile_enter(&phase, "lua.lower", m->path);
+      lua_lower(&f, m, 0);
+      compiler_profile_leave(&phase);
     }
   }
   ZxProgram *p = &runtime->program;
