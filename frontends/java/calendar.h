@@ -424,6 +424,8 @@ static const char calendar_support[] =
     "let "
     "days=t.toEpochDay()-this.toEpochDay(),sec=t.s-this.s,nano=t.n-this.n;const "
     "diff=sec||nano; "
+    "if($androidLibcore&&this.k==='Instant'&&n==='MILLIS')return "
+    "t.toEpochMilli()-this.toEpochMilli(); "
     "if(n==='NANOS'||n==='MICROS'||n==='MILLIS'||n==='SECONDS'||n==='MINUTES'||n==='"
     "HOURS'||n==='HALF_DAYS'){const "
     "scale=n==='NANOS'?1:n==='MICROS'?1000:n==='MILLIS'?1000000:n==='SECONDS'?"

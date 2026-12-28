@@ -1,6 +1,6 @@
 /* Numeric IP literals and datagrams. No host resolver or socket is opened. */
 "function $ipZero(a:number[],n:number){for(let i=0;i<n;i++)if(a[i]!==0)return "
-"false;return true;} "
+    "false;return true;} "
     "class $IP { "
     "a:number[];host:any;scope:number; "
     "constructor(host:any,a:number[],scope:number=-1){if(!a||(a.length!==4&&a.length!=="
@@ -102,7 +102,8 @@
     "((this.ip===null?$cookieHash(this.host.toLowerCase()):this.ip.hashCode())+this."
     "port)|0;}} "
     "function $unresolved(h:string,p:number){return new $Endpoint(h,p,true);} "
-    "class $Packet {data:number[]=[];offset=0;len=0;port=0;ip:any=null; "
+    "class $Packet "
+    "{data:number[]=[];offset=0;len=0;port=$androidLibcore?-1:0;ip:any=null; "
     "constructor(...v:any[]){let k=v.length;if(v[k-1] instanceof "
     "$Endpoint)this.setSocketAddress(v[--k]);else "
     "if(k>=4){this.setPort(v[--k]);this.setAddress(v[--k]);}this.setData(v[0],k===2?0:"

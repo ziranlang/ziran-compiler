@@ -10,13 +10,36 @@ static int time_enum_type(const char *owner) {
          !strncmp(owner, "java.time.chrono.", 17);
 }
 
-static const char *sdk_enum(const char *owner) {
-  /* Shared Java enums differ in order and membership between the SDKs. */
+typedef enum { JAVA_JDK, JAVA_ANDROID_JAR, JAVA_ANDROID_SOURCE } JavaProfile;
+
+static JavaProfile java_profile(void) {
   const char *sdk = getenv("ZIRAN_JAVA_ENUM_SDK");
-  if (sdk && strcmp(sdk, "android-37.0") && strcmp(sdk, "jdk-21")) {
-    zx_error("ZIRAN_JAVA_ENUM_SDK must be android-37.0 or jdk-21");
+  if (!sdk || !strcmp(sdk, "jdk-21")) {
+    return JAVA_JDK;
   }
-  int android = !strncmp(owner, "android.", 8) || (sdk && !strcmp(sdk, "android-37.0"));
+  if (!strcmp(sdk, "android-37.0")) {
+    return JAVA_ANDROID_JAR;
+  }
+  if (!strcmp(sdk, "android-37.0-source")) {
+    return JAVA_ANDROID_SOURCE;
+  }
+  zx_error("ZIRAN_JAVA_ENUM_SDK must be android-37.0, android-37.0-source or jdk-21");
+  return JAVA_JDK;
+}
+
+static const char *sdk_enum(const char *owner) {
+  JavaProfile profile = java_profile();
+  int android = !strncmp(owner, "android.", 8) || profile != JAVA_JDK;
+  /* The jar alphabetizes these fields. orders.py checks every shared order
+   * against the pinned libcore declarations before measuring source behavior. */
+  if (profile == JAVA_ANDROID_SOURCE &&
+      (time_enum_type(owner) || !strcmp(owner, "java.time.format.FormatStyle") ||
+       !strcmp(owner, "java.time.format.ResolverStyle") ||
+       !strcmp(owner, "java.time.format.SignStyle") ||
+       !strcmp(owner, "java.math.RoundingMode") ||
+       !strcmp(owner, "java.util.concurrent.TimeUnit"))) {
+    android = 0;
+  }
   const char *const *table = android ? android_enums : jdk_enums;
   size_t lo = 0, hi = android ? sizeof android_enums / sizeof *android_enums
                               : sizeof jdk_enums / sizeof *jdk_enums;

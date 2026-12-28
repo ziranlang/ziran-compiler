@@ -18,9 +18,7 @@ typedef struct {
 static const SdkType *sdk_type_info(const char *name) {
   /* A Java class can be missing or have different modifiers on the host JDK.
    * Resolve all java.* names against the selected platform, including nested types. */
-  const char *profile = getenv("ZIRAN_JAVA_ENUM_SDK");
-  int android_java =
-      profile && !strcmp(profile, "android-37.0") && !strncmp(name, "java.", 5);
+  int android_java = java_profile() != JAVA_JDK && !strncmp(name, "java.", 5);
   int android = !strncmp(name, "android.", 8) || !strncmp(name, "dalvik.", 7) ||
                 !strncmp(name, "org.apache.", 11) || !strncmp(name, "org.json.", 9) ||
                 !strncmp(name, "org.xmlpull.", 12) ||

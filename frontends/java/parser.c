@@ -524,8 +524,7 @@ static void binding(Java *j, const char *name, const char *simple, size_t at,
     if (sdk_class(j, name)) {
       /* Only explicit SDK imports get these contracts. A source binding above
        * takes precedence, and repeated imports must not redeclare a type. */
-      const char *sdk = getenv("ZIRAN_JAVA_ENUM_SDK");
-      int shared = sdk && !strcmp(sdk, "android-37.0") &&
+      int shared = java_profile() != JAVA_JDK &&
                    (!strncmp(name, "javax.", 6) || !strncmp(name, "org.", 4) ||
                     !strncmp(name, "java.", 5));
       if ((shared || !strncmp(name, "android.", 8)) &&
@@ -4527,9 +4526,12 @@ const char *java_monitor_source(void) {
   return monitors;
 }
 
+static const char jdk_profile[] = "const $androidLibcore=false; ";
+
 const char *const *java_network_sources(void) {
-  static const char *const parts[] = {network_value_support, java_text_support,
-                                      pipeline_support, builder_support, NULL};
+  static const char *const parts[] = {jdk_profile,       network_value_support,
+                                      java_text_support, pipeline_support,
+                                      builder_support,   NULL};
   return parts;
 }
 
@@ -4845,6 +4847,12 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.auto_closeable) {
     wrap(&j, 0, "interface AutoCloseable { close(): void; } ", "");
+  }
+  if (j.calendar || j.network_values) {
+    wrap(&j, 0,
+         java_profile() == JAVA_ANDROID_SOURCE ? "const $androidLibcore=true; "
+                                               : jdk_profile,
+         "");
   }
   *normalized = (Source){source->path, j.buffer, j.length, source->arena};
   Node *root = source_parse(normalized, 0);
