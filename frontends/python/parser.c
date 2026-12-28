@@ -4925,6 +4925,8 @@ static const char *stdlib_module(const char *module) {
       {"csv", "python-csv/csv.c"},
       {"zlib", "python-compression/zlib.c"},
       {"gzip", "python-compression/gzip.c"},
+      {"_bz_core", "python-compression/bzip.c"},
+      {"_lz_core", "python-compression/lzma.c"},
       {"binascii", "python-binascii/binascii.c"},
       {"PIL", "pillow/pil.c"},
       {"yaml", "pyyaml/yaml.c"},
@@ -5998,6 +6000,8 @@ static const struct {
   const char *reference, *file;
 } python_dependencies[] = {{"$archivePaths", "python-pathlib/pathlib.c"},
                            {"$archiveStat", "python-pathlib/stat.c"},
+                           {"$archiveBzip", "python/library/bz2.py"},
+                           {"$archiveLzma", "python/library/lzma.py"},
                            {"$archiveZlib", "python-compression/zlib.c"},
                            {"$awaiting", "python/awaiting.c"},
                            {"$buffers", "python/buffers.c"},
