@@ -30,6 +30,12 @@ static inline int posix_fadvise64(int fd, off64_t offset, off64_t length, int ad
   return 0;
 }
 
+/* Bionic's i686 syscall entry uses -1 and errno for failures. */
+static inline int __fadvise64(int fd, off64_t offset, off64_t length, int advice) {
+  int error = posix_fadvise64(fd, offset, length, advice);
+  return error ? __c_path_error(error) : 0;
+}
+
 static inline int posix_fadvise(int fd, off_t offset, off_t length, int advice) {
   return posix_fadvise64(fd, offset, length, advice);
 }
