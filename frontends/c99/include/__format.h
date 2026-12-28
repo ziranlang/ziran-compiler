@@ -387,6 +387,10 @@ static inline int __fmt(__scan)(FILE *f, const __unit *text, const __unit *fmt,
       narrow++;
       fmt++;
     }
+    /* ZX size_t and its signed counterpart have the default integer width. */
+    if (!wide && !narrow && *fmt == 'z') {
+      fmt++;
+    }
     int op = *fmt++;
     if (!width) {
       width = op == 'c' ? 1 : INT_MAX;
