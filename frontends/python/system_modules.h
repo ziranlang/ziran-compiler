@@ -309,9 +309,39 @@
     {"$sys_float_repr_style", "function $sys_float_repr_style() {\n"
                               "  return 'short';\n"
                               "}\n"},
-    {"$sys_get_int_max_str_digits", "function $sys_get_int_max_str_digits() {\n"
-                                    "  return () => 4300;\n"
-                                    "}\n"},
+    {"$sys_get_int_max_str_digits",
+     "function $sys_get_int_max_str_digits() {\n"
+     "  return (...args) => {\n"
+     "    if (args.length && args[args.length - 1]?.$keywords)\n"
+     "      throw $TypeError('sys.get_int_max_str_digits() takes no keyword "
+     "arguments');\n"
+     "    if (args.length) throw $TypeError('sys.get_int_max_str_digits() takes no "
+     "arguments (' + args.length + ' given)');\n"
+     "    return $intDigits.limit;\n"
+     "  };\n"
+     "}\n"},
+    {"$sys_set_int_max_str_digits",
+     "function $sys_set_int_max_str_digits() {\n"
+     "  return (...args) => {\n"
+     "    const kw = args[args.length - 1]?.$keywords;\n"
+     "    if (kw) args.pop();\n"
+     "    const count = args.length + (kw ? Object.keys(kw).length : 0);\n"
+     "    if (count > 1) throw $TypeError('set_int_max_str_digits() takes at most 1 ' "
+     "+\n"
+     "      (args.length ? '' : 'keyword ') + 'argument (' + count + ' given)');\n"
+     "    if (!args.length && kw?.maxdigits === undefined)\n"
+     "      throw $TypeError(\"set_int_max_str_digits() missing required argument "
+     "'maxdigits' (pos 1)\");\n"
+     "    const value = Number($asIndex(args.length ? args[0] : kw.maxdigits));\n"
+     "    if (value < -2147483648 || value > 2147483647)\n"
+     "      throw $errors.types.OverflowError('Python int too large to convert to C "
+     "int');\n"
+     "    if (value !== 0 && value < 640) throw $ValueError('maxdigits must be 0 or "
+     "larger than 640');\n"
+     "    $intDigits.limit = value;\n"
+     "    return null;\n"
+     "  };\n"
+     "}\n"},
     {"$sys_getdefaultencoding", "function $sys_getdefaultencoding() {\n"
                                 "  return () => 'utf-8';\n"
                                 "}\n"},

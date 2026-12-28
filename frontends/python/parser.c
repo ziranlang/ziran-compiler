@@ -1131,6 +1131,7 @@ static const char *const *library_exports(const char *module) {
                                           "maxunicode",
                                           "modules",
                                           "path",
+                                          "set_int_max_str_digits",
                                           "setrecursionlimit",
                                           "stderr",
                                           "stdin",
