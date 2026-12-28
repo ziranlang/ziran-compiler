@@ -8,7 +8,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 COMPILER = ROOT / 'build/ziran-compile'
 FRAMES = '''#include <stdint.h>
+_Static_assert(sizeof(uintptr_t) == sizeof(void *), "pointer width");
+struct layout { _Static_assert(1, "record"); int field; };
 static int walk(int depth, uintptr_t parent) {
+  _Static_assert(sizeof(struct layout) == sizeof(int), "layout");
   uintptr_t here = (uintptr_t)__builtin_frame_address(0);
   if (!here || (parent && here >= parent)) return 1;
   if (depth && walk(depth - 1, here)) return 2;
@@ -52,6 +55,11 @@ def main():
             info = json.loads(subprocess.check_output([COMPILER, 'inspect', image], env=env))
             assert any(m['id'].endswith('/javascript/parents.c') for m in info['modules']) == needs_parents
             subprocess.run([COMPILER, 'run', image], env=env, check=True)
+        for test, diagnostic in [('0', 'static assertion failed: layout'),
+                                 ('depth', 'constant expression'), ('1.5', 'integer expression')]:
+            source.write_text(FRAMES.replace('sizeof(struct layout) == sizeof(int)', test))
+            result = subprocess.run(command, env=env, capture_output=True, text=True)
+            assert result.returncode != 0 and diagnostic in result.stderr, result.stderr
         for order in ('__ATOMIC_RELEASE', '__ATOMIC_ACQ_REL', '12'):
             source.write_text(LOADS.replace('__ATOMIC_RELAXED', order))
             result = subprocess.run(command, env=env, capture_output=True, text=True)

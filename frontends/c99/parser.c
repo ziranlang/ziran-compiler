@@ -332,6 +332,32 @@ static long long const_int(C99 *c, CExpr *e) {
   return (long long)const_eval(c, e);
 }
 
+static int static_assertion(C99 *c) {
+  if (kind(c) != C_TOK_NAME || strcmp(peek(c)->text, "_Static_assert")) {
+    return 0;
+  }
+  CTok *start = peek(c);
+  accept(c, C_TOK_NAME);
+  expect(c, '(', "'('");
+  CExpr *test = constant_expression(c);
+  expect(c, ',', "','");
+  CTok *message = peek(c);
+  expect(c, C_TOK_STRING, "static assertion message");
+  while (accept(c, C_TOK_STRING)) {
+  }
+  expect(c, ')', "')'");
+  expect(c, ';', "';'");
+  if (!c99_is_integer(test->type)) {
+    c99_error(c, start->line, start->file,
+              "static assertion requires an integer expression");
+  }
+  if (!const_int(c, test)) {
+    c99_error(c, start->line, start->file, "static assertion failed: %.*s",
+              (int)message->length, message->text);
+  }
+  return 1;
+}
+
 static CType *pointer_to(C99 *c, CType *base) {
   CType *t = c99_new_type(c, C_POINTER);
   t->base = base;
@@ -458,6 +484,9 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
     size_t count = 0;
     int promote = 0;
     while (!accept(c, '}')) {
+      if (static_assertion(c)) {
+        continue;
+      }
       /* Record declarations carry line annotations, so a member's line must
        * be the line its own tokens start on, not the previous token's. */
       size_t member_line = kind(c) == C_TOK_END ? c->line : peek(c)->line;
@@ -2239,6 +2268,9 @@ static CStmt *compound_statement(C99 *c) {
   CStmt **tail = &block->list;
   push_scope(c);
   while (kind(c) != '}' && kind(c) != C_TOK_END) {
+    if (static_assertion(c)) {
+      continue;
+    }
     if (is_type_kind(c)) {
       /* Type keyword, storage class or typedef name: a declaration. */
       begin_statement(c);
@@ -2466,6 +2498,9 @@ static CVar *file_declare(C99 *c, CScope *scope, const char *name, CType *type,
 }
 
 static void external_declaration(C99 *c) {
+  if (static_assertion(c)) {
+    return;
+  }
   size_t line = peek(c)->line;
   const char *file = peek(c)->file;
   CScope *scope = c->scope;
