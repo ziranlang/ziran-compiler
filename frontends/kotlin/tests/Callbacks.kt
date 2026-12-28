@@ -15,6 +15,8 @@ fun main() {
     check(transform() == 3)
     check(transform(4) { it * 2 } == 12)
     check(transform(b = 5) { it + 1 } == 7)
+    println(listOf(listOf(1, 2), emptyList<Int>()))
+    check(listOf("a", null).toString() == "[a, null]")
     emit(null)
     emit("")
     emit("ready")

@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
         ("Receivers.kt", "42\n42\n7\n51\n7\n51\n2\n10\n13\n0\nmissing\n2024-03-01\nkotlin.String\ntrue\n"),
         ("Bounds.kt", "1\n2\n0\n2\n2\n2\n1.25\n0.25\n5 251 0 65534\n0.125\n4\n-1\n-7\n2147483647\nempty\n"
                       "NFC\ntag::key\nNFC\nmissing\nNFC::tag::key\nexpired\n"),
-        ("Callbacks.kt", "ready\n-1 1\n0/0/A|1/1/B|2/1/C|3/3/D\nDBCA\n0, 1, 2, 3\n2\na, a, b\n11, 22/12, 23\n"),
+        ("Callbacks.kt", "[[1, 2], []]\nready\n-1 1\n0/0/A|1/1/B|2/1/C|3/3/D\nDBCA\n0, 1, 2, 3\n2\na, a, b\n11, 22/12, 23\n"),
         ("Characters.kt", "9\n4\n0\n2\n2 1\n"),
         ("ClassLiterals.kt", "android.content.pm.ShortcutManager\ntrue\nandroid.view.View$MeasureSpec\n"
                              "sample.sleep.Alarm\ntrue\ntrue\njava.lang.String\ntrue\njava.lang.Object\n"

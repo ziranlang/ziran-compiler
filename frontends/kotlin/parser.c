@@ -3384,7 +3384,7 @@ static Text primary(Parser *p, Numeric *kind) {
                lazy ? lazy : "null");
   }
   if (!strcmp(n, "println")) {
-    return "$println";
+    return "$kPrintln";
   }
   if (((!strcmp(n, "List") || !strcmp(n, "MutableList")) &&
        (at(p, "(") || at(p, "<"))) ||
@@ -5348,7 +5348,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                  "return $v.toString($r);})(%s,%s)",
                  x, a);
     }
-    return fmt(p, "String(%s)", x);
+    return fmt(p, "$kString(%s)", x);
   }
   if (!strcmp(n, "toByte") && !*a && !has(p->extensions, n)) {
     *kind = INTEGER;
@@ -7246,7 +7246,14 @@ static Node *kotlin_tree(Parser *p, Text body) {
     body = fmt(p, "%s%s", character_predicate(p, "isDigit", 4), body);
   }
   Text text = fmt(
-      p, "import { print as $println } from \"ziran\";\n%s%s%s%s%s%s%s%s",
+      p, "import { print as $println } from \"ziran\";\n"
+      "function $kString(x:any):string{"
+      "if(!Array.isArray(x)||x.$kotlinList!==true)return String(x);"
+      "let result='[';for(let i=0;i<x.length;i++){if(i)result+=', ';"
+      "result+=x[i]===x?'(this Collection)':$kString(x[i]);}return result+']';}\n"
+      "function $kPrintln(x:any=''){"
+      "$println(Array.isArray(x)&&x.$kotlinList===true?$kString(x):x);}\n"
+      "%s%s%s%s%s%s%s%s",
       p->list_init
           ? "function "
             "$listInit<T>(size:number,init:(index:number)=>T,array:boolean=false):T[]{"
