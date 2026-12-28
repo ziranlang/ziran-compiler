@@ -5264,6 +5264,11 @@ static void web_module_statement(Node *item) {
         b->b->a = web_import(item);
       }
     }
+  } else if (item->kind == N_EXPORT && !item->items && !item->text && !item->a &&
+             item->flags == F_EXPORT) {
+    /* An empty local export marks a module without declaring a binding. */
+    item->kind = N_EMPTY;
+    item->flags = 0;
   } else if (item->kind == N_EXPORT && (item->flags & F_DEFAULT)) {
     Node *assignment = class_node(item, N_BINARY, "=");
     assignment->a = class_node(item, N_GET, "default");
