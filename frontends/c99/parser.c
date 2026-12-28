@@ -1047,6 +1047,127 @@ static CType *decay(C99 *c, CExpr *e) {
   return e->type;
 }
 
+static long long atomic_order(C99 *c) {
+  expect(c, ',', "','");
+  CExpr *order = constant_expression(c);
+  return c99_is_integer(order->type) ? const_int(c, order) : -1;
+}
+
+static CExpr *atomic_expression(C99 *c, const char *name, const CTok *location) {
+  if (!strcmp(name, "signal_fence")) {
+    expect(c, '(', "'('");
+    CExpr *order = constant_expression(c);
+    expect(c, ')', "')'");
+    long long mode = c99_is_integer(order->type) ? const_int(c, order) : -1;
+    if (mode < 0 || mode > 5) {
+      c99_error(c, location->line, location->file, "invalid atomic fence order");
+    }
+    /* No asynchronous signal handler can observe ZX linear memory. */
+    return cast_expr(c, order, c99_int_type(C_VOID));
+  }
+  if (!strcmp(name, "always_lock_free")) {
+    expect(c, '(', "'('");
+    long long bytes = const_int(c, constant_expression(c));
+    expect(c, ',', "','");
+    CExpr *address = assignment_expression(c);
+    expect(c, ')', "')'");
+    if (decay(c, address)->kind != C_POINTER &&
+        !(address->kind == CX_INT && !address->integer)) {
+      c99_error(c, location->line, location->file, "invalid atomic lock-free address");
+    }
+    /* Each supported width uses typed linear memory without a lock. */
+    CExpr *result = new_expr(c, CX_INT);
+    result->type = c99_int_type(C_BOOL);
+    result->integer = bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8;
+    return result;
+  }
+
+  static const struct {
+    const char *name;
+    int kind, op;
+  } operations[] = {{"load_n", CX_ATOMIC_LOAD, 0},
+                    {"store_n", CX_ATOMIC_STORE, 0},
+                    {"fetch_add", CX_ATOMIC_FETCH, '+'},
+                    {"fetch_sub", CX_ATOMIC_FETCH, '-'},
+                    {"fetch_and", CX_ATOMIC_FETCH, '&'},
+                    {"fetch_or", CX_ATOMIC_FETCH, '|'},
+                    {"fetch_xor", CX_ATOMIC_FETCH, '^'},
+                    {"exchange_n", CX_ATOMIC_EXCHANGE, 0},
+                    {"compare_exchange_n", CX_ATOMIC_COMPARE, 0}};
+
+  CExpr *e = NULL;
+  for (size_t i = 0; i < sizeof operations / sizeof operations[0]; i++) {
+    if (!strcmp(name, operations[i].name)) {
+      e = new_expr(c, operations[i].kind);
+      e->op = operations[i].op;
+      break;
+    }
+  }
+  if (!e) {
+    return NULL;
+  }
+  expect(c, '(', "'('");
+  e->a = assignment_expression(c);
+  CType *pointer = decay(c, e->a);
+  if (pointer->kind != C_POINTER ||
+      (!c99_is_integer(pointer->base) && pointer->base->kind != C_POINTER) ||
+      (e->kind == CX_ATOMIC_FETCH &&
+       (pointer->base->kind == C_POINTER || pointer->base->kind == C_BOOL))) {
+    c99_error(c, location->line, location->file, "invalid object for __atomic_%s",
+              name);
+  }
+  CType *object = pointer->base;
+  e->type = object;
+  if (e->kind == CX_ATOMIC_COMPARE) {
+    expect(c, ',', "','");
+    e->c = assignment_expression(c);
+    CType *expected = decay(c, e->c);
+    if (expected->kind != C_POINTER ||
+        !c99_compatible_type(object, expected->base, 1)) {
+      c99_error(c, location->line, location->file, "invalid atomic expected pointer");
+    }
+    e->type = c99_int_type(C_BOOL);
+  }
+  if (e->kind != CX_ATOMIC_LOAD) {
+    expect(c, ',', "','");
+    e->b = assignment_expression(c);
+    CType *source = decay(c, e->b);
+    if (object->kind == C_POINTER
+            ? source->kind != C_POINTER && !(e->b->kind == CX_INT && !e->b->integer)
+            : !c99_is_integer(source)) {
+      c99_error(c, location->line, location->file, "invalid atomic operand");
+    }
+    e->b = cast_expr(c, e->b, object);
+    if (e->kind == CX_ATOMIC_STORE) {
+      e->type = c99_int_type(C_VOID);
+    }
+  }
+  if (e->kind == CX_ATOMIC_COMPARE) {
+    expect(c, ',', "','");
+    /* A strong operation is valid for either constant weak flag. */
+    const_int(c, constant_expression(c));
+  }
+  long long mode = atomic_order(c);
+  if (e->kind == CX_ATOMIC_LOAD && mode != 0 && mode != 1 && mode != 2 && mode != 5) {
+    c99_error(c, location->line, location->file, "invalid atomic load order");
+  }
+  if (e->kind == CX_ATOMIC_STORE && mode != 0 && mode != 3 && mode != 5) {
+    c99_error(c, location->line, location->file, "invalid atomic store order");
+  }
+  if (mode < 0 || mode > 5) {
+    c99_error(c, location->line, location->file, "invalid atomic order");
+  }
+  if (e->kind == CX_ATOMIC_COMPARE) {
+    long long failure = atomic_order(c);
+    if (failure < 0 || failure == 3 || failure == 4 || failure > mode ||
+        (mode == 3 && failure != 0)) {
+      c99_error(c, location->line, location->file, "invalid atomic failure order");
+    }
+  }
+  expect(c, ')', "')'");
+  return e;
+}
+
 static CExpr *primary_expression(C99 *c) {
   int k = kind(c);
   if (k == '(') {
@@ -1120,26 +1241,11 @@ static CExpr *primary_expression(C99 *c) {
     const char *name = c->tokens[c->at].text;
     c->at++;
     const CTok *location = &c->tokens[c->at - 1];
-    if (!strcmp(name, "__atomic_load_n")) {
-      expect(c, '(', "'('");
-      CExpr *address = assignment_expression(c);
-      CType *pointer = decay(c, address);
-      expect(c, ',', "','");
-      CExpr *order = constant_expression(c);
-      expect(c, ')', "')'");
-      if (pointer->kind != C_POINTER ||
-          (!c99_is_integer(pointer->base) && pointer->base->kind != C_POINTER)) {
-        c99_error(c, location->line, location->file,
-                  "__atomic_load_n requires an integer or pointer object");
+    if (!strncmp(name, "__atomic_", 9)) {
+      CExpr *atomic = atomic_expression(c, name + 9, location);
+      if (atomic) {
+        return atomic;
       }
-      long long mode = c99_is_integer(order->type) ? const_int(c, order) : -1;
-      if (mode != 0 && mode != 1 && mode != 2 && mode != 5) {
-        c99_error(c, location->line, location->file, "invalid atomic load order");
-      }
-      CExpr *load = new_expr(c, CX_ATOMIC_LOAD);
-      load->a = address;
-      load->type = pointer->base;
-      return load;
     }
     if (!strcmp(name, "__builtin_frame_address")) {
       expect(c, '(', "'('");

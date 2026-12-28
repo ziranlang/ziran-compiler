@@ -3711,10 +3711,41 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
     *out = linear_binary(e, x);
     return 1;
   case CX_ATOMIC_LOAD:
-    /* One thread owns the image's linear memory. All supported load orders
-     * observe the same single typed read. No host pointer crosses the ABI. */
-    *out = linear_load(e, linear_value(e, x->a), x->type);
+  case CX_ATOMIC_STORE:
+  case CX_ATOMIC_FETCH:
+  case CX_ATOMIC_EXCHANGE:
+  case CX_ATOMIC_COMPARE: {
+    /* ZX linear memory belongs to one thread. Evaluate each operand once,
+     * before reading the object, and preserve its original value for fetch. */
+    CType *object = x->a->type->base;
+    uint32_t address = linear_value(e, x->a);
+    uint32_t expected = x->c ? linear_value(e, x->c) : 0;
+    uint32_t value = x->b ? linear_value(e, x->b) : 0;
+    if (x->kind == CX_ATOMIC_STORE) {
+      linear_store(e, address, value, object);
+      *out = value;
+      return 1;
+    }
+    uint32_t old = linear_load(e, address, object);
+    *out = old;
+    if (x->kind == CX_ATOMIC_COMPARE) {
+      uint32_t equal =
+          typed_binary(e, C_TOK_EQUAL, old, linear_load(e, expected, object), object);
+      *out = typed_truth(e, equal);
+      uint32_t failed = EMIT(e, BRANCH, equal, 0);
+      linear_store(e, address, value, object);
+      uint32_t done = jump(e);
+      patch(e, failed, 1, here(e));
+      linear_store(e, expected, old, object);
+      patch(e, done, 0, here(e));
+    } else if (x->kind != CX_ATOMIC_LOAD) {
+      if (x->kind == CX_ATOMIC_FETCH) {
+        value = typed_binary(e, x->op, old, value, object);
+      }
+      linear_store(e, address, value, object);
+    }
     return 1;
+  }
   case CX_FRAME_ADDRESS:
     /* Even a register-only function needs a distinct live activation. */
     if (!e->frame_reg) {

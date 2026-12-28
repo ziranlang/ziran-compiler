@@ -37,6 +37,25 @@ int main(void) {
   return __atomic_load_n(cursor, __ATOMIC_CONSUME) != 29;
 }
 '''
+ATOMICS = '''#include <stdint.h>
+int main(void) {
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
+  if (!__atomic_always_lock_free(8, 0) || __atomic_always_lock_free(3, 0)) return 9;
+  uint8_t a[2] = {0, 7}; uint8_t *p = a;
+  __atomic_store_n(p++, 511, __ATOMIC_RELEASE);
+  if (p != a+1 || __atomic_fetch_add(a, 1, 0) != 255 || a[0]) return 1;
+  if (__atomic_fetch_sub(p, 2, 1) != 7 || __atomic_fetch_or(p, 8, 2) != 5) return 2;
+  if (__atomic_fetch_and(p, 9, 3) != 13 || __atomic_fetch_xor(p, 2, 4) != 9) return 3;
+  if (__atomic_exchange_n(p, 1, 5) != 11 || *p != 1) return 4;
+  uint64_t x = UINT64_MAX, expected = 0;
+  if (__atomic_compare_exchange_n(&x, &expected, 6, 0, 5, 5)) return 5;
+  if (expected != UINT64_MAX || x != UINT64_MAX) return 6;
+  if (!__atomic_compare_exchange_n(&x, &expected, 6, 1, 4, 2)) return 7;
+  if (x != 6 || expected != UINT64_MAX) return 8;
+  __atomic_store_n(&p, a, 0);
+  return __atomic_exchange_n(&p, a+1, 5) != a || p != a+1;
+}
+'''
 MAP = '''#include <zx.h>
 int main(void) {
   zx_value m = zxv_new_map(zxv_undefined());
@@ -51,7 +70,7 @@ def main():
         source = Path(directory) / 'main.c'
         image = Path(directory) / 'main.zx'
         command = [COMPILER, 'build', source, '--target', 'zx', '-o', image]
-        for text, needs_parents in [(FRAMES, False), (LOADS, False), (MAP, True)]:
+        for text, needs_parents in [(FRAMES, False), (LOADS, False), (ATOMICS, False), (MAP, True)]:
             source.write_text(text)
             result = subprocess.run(command, env=dict(env, ZIRAN_COMPILER_PROFILE='1'),
                                     capture_output=True, text=True)
@@ -75,12 +94,19 @@ def main():
             source.write_text(LOADS.replace('__ATOMIC_RELAXED', order))
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             assert result.returncode != 0 and 'invalid atomic load order' in result.stderr, result.stderr
+        for before, after, error in [('__ATOMIC_RELEASE', '2', 'store order'),
+                                     ('signal_fence(__ATOMIC_SEQ_CST)', 'signal_fence(8)', 'fence order'),
+                                     ('1, 4, 2)', '1, 4, 3)', 'failure order'),
+                                     ('&expected, 6', 'p, 6', 'expected pointer')]:
+            source.write_text(ATOMICS.replace(before, after))
+            result = subprocess.run(command, env=env, capture_output=True, text=True)
+            assert result.returncode != 0 and error in result.stderr, result.stderr
         for level in ('1', '0.5', 'depth'):
             source.write_text(FRAMES.replace('frame_address(0)', f'frame_address({level})'))
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             assert result.returncode != 0 and ('level zero' in result.stderr or
                                                'constant expression' in result.stderr), result.stderr
-    print('C99 alignment, atomic loads, frame addresses, invalid levels and value-parent discovery passed')
+    print('C99 alignment, atomic operations, frame addresses, invalid levels and value-parent discovery passed')
 
 
 if __name__ == '__main__':
