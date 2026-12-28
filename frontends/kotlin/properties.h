@@ -22,7 +22,7 @@ static Text delegated_member(Parser *p, Text *init, Text n, Text t, Numeric kind
 static Text delegated_local(Parser *p, Text n, Numeric kind, int immutable) {
   Text delegate = expr(p, 0);
   bind_name(p, &p->locals, n);
-  p->locals->numeric = kind;
+  p->locals->numeric = kind ? kind : held_number(p, delegate);
   p->locals->access = fmt(p, "$local%u.value", p->serial);
   carry_element(p, delegate, p->locals->access);
   if (collection_expression(p->map_states, delegate)) {

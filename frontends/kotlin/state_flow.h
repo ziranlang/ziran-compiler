@@ -70,7 +70,9 @@ static Text state_flow_primary(Parser *p, Text n, Text owner) {
   }
   p->state_flow_used = 1;
   Text generic = "";
+  Numeric held = NON_NUMERIC;
   if (take(p, "<")) {
+    held = numeric_type(p->token);
     generic = fmt(p, "<%s>", type(p));
     need(p, ">");
   }
@@ -79,12 +81,17 @@ static Text state_flow_primary(Parser *p, Text n, Text owner) {
   if (take(&look, "value") && take(&look, "=")) {
     *p = look;
   }
-  Text initial = expr(p, 0);
+  Numeric kind;
+  Text initial = typed_expr(p, 0, &kind);
   take(p, ",");
   need(p, ")");
   Text result = fmt(p, "new $KStateFlow%s(%s)", generic, initial);
+  hold_number(p, result, held ? held : kind);
   if (!strncmp(generic, "<$KMap<", 7) || (!*generic && map_receiver(p, initial))) {
     collection_result(p, &p->map_flows, result);
+  }
+  if (!strcmp(generic, "<string|null>") || !strcmp(generic, "<string>")) {
+    collection_result(p, &p->text_flows, result);
   }
   return result;
 }

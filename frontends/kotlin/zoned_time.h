@@ -398,6 +398,10 @@ static Text kotlin_time_member(Parser *p, Text x, Text dot, Text n, Numeric *kin
     *kind = INTEGER;
     return fmt(p, "$kDayOfMonth(%s)", x);
   }
+  if (!strcmp(n, "monthValue") && !at(p, "(") && !has(p->extensions, n)) {
+    *kind = INTEGER;
+    return fmt(p, "%s.getMonthValue()", x);
+  }
   if (!strcmp(n, "toSecondOfDay") && at(p, "(")) {
     *kind = INTEGER;
   }

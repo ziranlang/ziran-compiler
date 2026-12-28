@@ -127,6 +127,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.composables = p.composables;
     shared.getters = p.getters;
     shared.extensions = p.extensions;
+    shared.class_methods = p.class_methods;
     shared.extension_getters = p.extension_getters;
     shared.annotations = p.annotations;
     shared.reified_functions = p.reified_functions;

@@ -763,12 +763,13 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     }
     need(p, "(");
     Text initial = NULL, keys = "";
+    Numeric initial_kind = NON_NUMERIC;
     if (producer) {
       Parser look = *p;
       if (take(&look, "initialValue") && take(&look, "=")) {
         *p = look;
       }
-      initial = expr(p, 0);
+      initial = typed_expr(p, 0, &initial_kind);
       if (!at(p, ")")) {
         need(p, ",");
       }
@@ -788,12 +789,15 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
     if (producer) {
       bind_name(p, &p->locals, "value");
       p->locals->access = "$producer.value";
+      p->locals->numeric = initial_kind;
     }
     Text work = named_lambda(p, SUSPEND_LAMBDA, n);
     p->locals = saved;
     if (producer) {
-      return fmt(p, "$produce($scope,'%u:%zu',%s,[%s],($producer:any)=>%s)", p->file_id,
-                 site, initial, keys, work);
+      return hold_number(p,
+                         fmt(p, "$produce($scope,'%u:%zu',%s,[%s],($producer:any)=>%s)",
+                             p->file_id, site, initial, keys, work),
+                         initial_kind);
     }
     return fmt(p, "$composeEffect($scope,'%u:%zu',[%s],()=>$launchEffect(%s))",
                p->file_id, site, keys, work);
@@ -835,8 +839,10 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
         !runtime_symbol(&init, init.token, "mutableLongStateOf")) {
       source_error(p->src, site, "expected mutable state in rememberSaveable");
     }
-    return fmt(p, "$saveState($scope,'%u:%zu',[%s],%s)", p->file_id, site, keys,
-               lambda(p));
+    Text saved = lambda(p);
+    return carry_element(
+        p, saved,
+        fmt(p, "$saveState($scope,'%u:%zu',[%s],%s)", p->file_id, site, keys, saved));
   }
   if (foundation_member(p, n, "rememberScrollState")) {
     if (!p->rendering && !p->collecting) {
@@ -906,18 +912,22 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
                : result;
   }
   if (runtime_symbol(p, n, "mutableStateMapOf")) {
-    Text types = "any,any";
+    Text types = "any,any", item = NULL;
     if (take(p, "<")) {
       Text key = type(p);
       need(p, ",");
+      item = p->token;
       Text value = type(p);
       need(p, ">");
       types = fmt(p, "%s,%s", key, value);
     }
     p->map_used = p->compose_used = 1;
-    return collection_result(
-        p, &p->map_expressions,
-        fmt(p, "new $KMap<%s>([%s],false,$mapObserver())", types, arguments(p)));
+    Text result =
+        fmt(p, "new $KMap<%s>([%s],false,$mapObserver())", types, arguments(p));
+    if (item && !strcmp(item, "List") && !lookup(p->source_types, item)) {
+      collection_result(p, &p->list_maps, result);
+    }
+    return collection_result(p, &p->map_expressions, result);
   }
   if (runtime_symbol(p, n, "derivedStateOf")) {
     p->compose_used = 1;
@@ -944,19 +954,23 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
       runtime_symbol(p, n, "mutableLongStateOf")) {
     p->compose_used = 1;
     Text declared = NULL;
+    Numeric held = NON_NUMERIC, initial;
     if (take(p, "<")) {
+      held = numeric_type(p->token);
       declared = type(p);
       need(p, ">");
     }
     need(p, "(");
-    Text value = expr(p, 0);
+    Text value = typed_expr(p, 0, &initial);
+    held = !strcmp(n, "mutableLongStateOf") ? WIDE_INTEGER : declared ? held : initial;
     take(p, ",");
     need(p, ")");
     if (declared && (!strcmp(declared, "string|null") || !strcmp(declared, "string"))) {
       return collection_result(p, &p->string_expressions,
                                fmt(p, "new $KState(%s as %s)", value, declared));
     }
-    return carry_element(p, value, fmt(p, "new $KState(%s)", value));
+    return hold_number(p, carry_element(p, value, fmt(p, "new $KState(%s)", value)),
+                       held);
   }
   return NULL;
 }

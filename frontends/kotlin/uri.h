@@ -42,8 +42,10 @@ static Text value_statements(Parser *p) {
   Name *results = p->results, *extensions = p->extensions,
        *reified = p->reified_functions;
   Text body = "";
+  Numeric result = NON_NUMERIC;
   while (!at(p, "}")) {
     Parser look = *p;
+    result = NON_NUMERIC;
     int named_function = take(&look, "fun") && !at(&look, "(");
     if (return_guard(*p) || at(p, "suspend") || at(p, "return") || named_function ||
         at(p, "@") || at(p, "val") || at(p, "var") || at(p, "throw") ||
@@ -54,7 +56,7 @@ static Text value_statements(Parser *p) {
     }
     size_t outer = p->unit_if;
     p->unit_if = p->start + 1;
-    Text value = expr(p, 0);
+    Text value = typed_expr(p, 0, &result);
     p->unit_if = outer;
     take(p, ";");
     body = fmt(p, "%s%s%s;", body, at(p, "}") ? "return " : "", value);
@@ -69,6 +71,7 @@ static Text value_statements(Parser *p) {
     }
   }
   need(p, "}");
+  p->lambda_kind = result;
   p->locals = saved;
   p->getters = getters;
   p->results = results;

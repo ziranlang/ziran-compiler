@@ -13,6 +13,12 @@ typedef const char *Text;
  * category until Kotlin operator selection is complete. */
 typedef enum { NON_NUMERIC, INTEGER, WIDE_INTEGER, SINGLE, FLOATING } Numeric;
 
+/* The numeric kinds shared by every `a to b` read since the count was reset. */
+typedef struct {
+  unsigned count, mixed;
+  Numeric part[2];
+} PairKinds;
+
 /* Unsuffixed integer literals above Int.MAX_VALUE have type Long. Check the
  * magnitude before lowering the token, including Kotlin digit separators. */
 static Numeric integer_literal_kind(Text token) {
@@ -116,7 +122,7 @@ typedef struct {
   int suspend_modifier, in_suspend, coroutine_used, mutex_used, exception_types;
   int equality_used, state_flow_used;
   Numeric receiver_kind;
-  Name *extensions, *getters, *annotations, *extension_getters;
+  Name *extensions, *getters, *annotations, *extension_getters, *class_methods;
   struct ClassLiteral *literals;
   Binding *type_imports, *source_types, *data_fields, *method_params;
   Binding *imports, *interfaces, *constructors;
@@ -135,10 +141,13 @@ typedef struct {
   unsigned file_id;
   Name *class_outer_locals, *maps_of_lists, *map_flows, *map_states;
   Binding *element_types;
+  PairKinds pairs;
+  Binding *number_types;
+  Numeric lambda_kind;
   Name *declarations, *references, *map_expressions, *list_expressions;
   Name *digests, *byte_arrays, *async_expressions, *color_expressions;
   Name *set_expressions, *char_arrays, *intent_expressions, *wake_locks, *media_players,
-      *notification_builders, *string_expressions;
+      *notification_builders, *string_expressions, *text_flows, *list_maps;
 } Parser;
 
 static Text fmt(Parser *p, Text format, ...) {
@@ -1133,6 +1142,10 @@ static const char sequence_support[] =
     "return new $Sequence<any>(()=>{if(consumed)throw "
     "{$exception:'IllegalStateException'};consumed=true;return input;});}\n"
     "}\n"
+    "function $asSequence(source:any):any{\n"
+    "if(source instanceof $SequenceIterator)return source.asSequence();\n"
+    "return source instanceof $Sequence?source:new "
+    "$Sequence<any>(()=>source[Symbol.iterator]());}\n"
     "function* $transform(input:any,op:any,filter:boolean):Generator<any,any,any>{\n"
     "let i=0;while(input.hasNext()){const item=input.next();const out=op(i++,item);\n"
     "if(filter?out:out!==null)yield (filter?item:out);}}\n"
@@ -1216,18 +1229,104 @@ static int integer_items(Parser look) {
   return count && at(&look, ")");
 }
 
+/* The number type a state holder's value has, by the holder's own text. */
+static Numeric held_number(Parser *p, Text holder) {
+  for (Binding *b = p->number_types; b; b = b->next) {
+    if (b->name == holder) {
+      return numeric_type(b->value);
+    }
+  }
+  return NON_NUMERIC;
+}
+
+static Text number_name(Numeric kind) {
+  static const Text names[] = {NULL, "Int", "Long", "Float", "Double"};
+  return names[kind];
+}
+
+static Text hold_number(Parser *p, Text holder, Numeric kind) {
+  if (kind) {
+    associate(p, &p->number_types, holder, number_name(kind));
+  }
+  return holder;
+}
+
+/* The number type of a property read through a receiver of unknown type, when every
+ * class of the package that declares the name agrees. */
+static Numeric agreed_property(Parser *p, Text n) {
+  Numeric kind = NON_NUMERIC;
+  size_t length = strlen(n);
+  for (Name *field = p->properties; field; field = field->next) {
+    size_t end = strlen(field->name);
+    if (end <= length || field->name[end - length - 1] != '.' ||
+        strcmp(field->name + end - length, n)) {
+      continue;
+    }
+    if (!field->numeric || (kind && kind != field->numeric)) {
+      return NON_NUMERIC;
+    }
+    kind = field->numeric;
+  }
+  return kind;
+}
+
+/* Platform readers whose name fixes the result type. */
+static Numeric reader_kind(Text n) {
+  static const struct {
+    Text name;
+    Numeric kind;
+  } readers[] = {{"getInt", INTEGER},       {"getLong", WIDE_INTEGER},
+                 {"getFloat", SINGLE},      {"getDouble", FLOATING},
+                 {"capacity", INTEGER},     {"toEpochDay", WIDE_INTEGER},
+                 {"toSecondOfDay", INTEGER}};
+
+  for (size_t i = 0; i < sizeof readers / sizeof *readers; i++) {
+    if (!strcmp(n, readers[i].name)) {
+      return readers[i].kind;
+    }
+  }
+  return NON_NUMERIC;
+}
+
 static Text carry_element(Parser *p, Text source, Text result) {
+  hold_number(p, result, held_number(p, source));
   if (collection_expression(p->string_expressions, source)) {
     collection_result(p, &p->string_expressions, result);
   }
   if (collection_expression(p->set_expressions, source)) {
     collection_result(p, &p->set_expressions, result);
   }
+  if (collection_expression(p->list_maps, source)) {
+    collection_result(p, &p->list_maps, result);
+  }
   Text item = element_type(p, source);
   if (item) {
     associate(p, &p->element_types, result, item);
   }
   return result;
+}
+
+/* An item of a map whose values are lists, as declared where the map is made. */
+static int list_map_item(Parser *p, Text x) {
+  size_t length = strcspn(x, "[.(");
+  return length && x[length] &&
+         has(p->list_maps, source_text(p->src->arena, x, length));
+}
+
+/* Every Android getString reads a nullable String. */
+static int string_getter(Text x) {
+  size_t end = strlen(x);
+  if (!end || x[end - 1] != ')') {
+    return 0;
+  }
+  int depth = 0;
+  while (end--) {
+    depth += x[end] == ')' ? 1 : x[end] == '(' ? -1 : 0;
+    if (!depth) {
+      return end >= 10 && !strncmp(x + end - 10, ".getString", 10);
+    }
+  }
+  return 0;
 }
 
 /* If an inferred receiver loses its type across an extension getter, use a
@@ -1276,6 +1375,35 @@ static Text receiver_type(Parser *p, Text x) {
     }
   }
   return slot ? slot->declared_type : NULL;
+}
+
+/* Record a member function by its own name and below its class. Same-named members
+ * of several classes keep a number kind only when all of them return it. */
+static void class_method(Parser *p, Text n, Numeric result) {
+  Name *known = find_name(p->class_methods, n);
+  if (!known) {
+    bind_name(p, &p->class_methods, n);
+    p->class_methods->numeric = result;
+  } else if (known->numeric != result) {
+    known->numeric = NON_NUMERIC;
+    known->nullable = 1;
+  }
+  if (known && known->nullable) {
+    known->numeric = NON_NUMERIC;
+  }
+  if (p->class_label) {
+    bind_name(p, &p->class_methods, fmt(p, "%s.%s", p->class_label, n));
+    p->class_methods->numeric = result;
+  }
+}
+
+static Numeric class_method_kind(Parser *p, Text owner, Text n) {
+  if (owner && !lookup(p->source_types, owner)) {
+    return NON_NUMERIC;
+  }
+  Name *found = owner ? find_name(p->class_methods, fmt(p, "%s.%s", owner, n)) : NULL;
+  found = found ? found : find_name(p->class_methods, n);
+  return found ? found->numeric : NON_NUMERIC;
 }
 
 static int set_receiver(Parser *p, Text x) {
@@ -1971,7 +2099,7 @@ static Text primary(Parser *p, Numeric *kind) {
     }
     Text b = branch_value(p, &right);
     p->unit_if = previous_unit;
-    *kind = left == right ? left : NON_NUMERIC;
+    *kind = left == right || !right ? left : !left ? right : NON_NUMERIC;
     return fmt(p, "(%s?%s:%s)", cond, a, b);
   }
   if (at(p, "!") || at(p, "-") || at(p, "+") || at(p, "++") || at(p, "--")) {
@@ -2657,6 +2785,13 @@ static Text primary(Parser *p, Numeric *kind) {
       source_error(p->src, position, "property read before initialization: %s", n);
     }
     *kind = binding->numeric;
+  } else {
+    /* A private declaration is stored under the name of its file. */
+    Text hidden = lookup(p->private_names, n);
+    Name *slot = hidden ? find_name(p->locals, hidden) : NULL;
+    if (slot) {
+      *kind = slot->numeric;
+    }
   }
   if (!binding && !has(p->results, n)) {
     Text store = datastore_call(p, n);
@@ -3078,6 +3213,7 @@ static Text primary(Parser *p, Numeric *kind) {
       if (candidate->suspends && p->in_suspend) {
         invoke = fmt(p, "(yield* %s)", invoke);
       }
+      *kind = candidate->numeric;
       Name *result = find_name(p->results, key);
       if (result && result->declared_type &&
           !strcmp(result->declared_type, "$KNotificationBuilder")) {
@@ -3091,6 +3227,7 @@ static Text primary(Parser *p, Numeric *kind) {
     Name *callee =
         binding ? (binding->content ? binding : NULL) : find_name(p->composables, n);
     if (callee) {
+      *kind = callee->numeric;
       return compose_call(p, n, position, callee);
     }
   }
@@ -3317,7 +3454,14 @@ static Text primary(Parser *p, Numeric *kind) {
     if (!element && integer_items(*p)) {
       element = "Int";
     }
+    PairKinds outer = p->pairs;
+    p->pairs = (PairKinds){0};
     Text items = arguments(p);
+    if (!element && p->pairs.count && !p->pairs.mixed &&
+        !strncmp(items, "new $Pair(", 10)) {
+      element = fmt(p, "$Pair:%d%d", p->pairs.part[0], p->pairs.part[1]);
+    }
+    p->pairs = outer;
     if (!strcmp(n, "sequenceOf")) {
       p->sequence_used = 1;
       return fmt(p,
@@ -3470,7 +3614,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
           (initial && map_receiver(p, initial))) {
         collection_result(p, &p->map_states, state);
       }
-      return state;
+      if (property && property->element_type &&
+          !strcmp(property->element_type, "$text")) {
+        collection_result(p, &p->string_expressions, state);
+      }
+      return hold_number(p, state,
+                         property ? property->callback_result : held_number(p, x));
     }
   }
   if (!strcmp(x, "$KMessageDigest") && !strcmp(n, "getInstance") && at(p, "(")) {
@@ -3578,7 +3727,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       need(p, ")");
       return collection_result(p, &p->intent_expressions,
                                fmt(p, "%s%sputExtra(%s,%s,%s)", x, dot, key, value,
-                                   value_kind == WIDE_INTEGER ? "true" : "false"));
+                                   value_kind == WIDE_INTEGER ? "true"
+                                   : value_kind == INTEGER    ? "false"
+                                                              : "null"));
     }
   }
   if (!strcmp(n, "byteInputStream") && !has(p->extensions, n) && at(p, "(")) {
@@ -3998,6 +4149,24 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                "reader.close();}})(%s,%s)",
                x, fn);
   }
+  if (!strcmp(n, "isNullOrEmpty") && !has(p->extensions, n) && take(p, "(")) {
+    need(p, ")");
+    return fmt(p, "(($xs:any)=>$xs==null||($xs.length??$xs.size)===0)(%s)", x);
+  }
+  if (!strcmp(n, "countOneBits") && !has(p->extensions, n) && take(p, "(")) {
+    need(p, ")");
+    *kind = INTEGER;
+    return fmt(p,
+               "(($n:number)=>{let $c=0;for(let $v=$n|0;$v!==0;$v=$v&($v-1))$c++;"
+               "return $c;})(%s)",
+               x);
+  }
+  if (!strcmp(n, "asSequence") && !strcmp(dot, ".") && !has(p->extensions, n) &&
+      take(p, "(")) {
+    need(p, ")");
+    p->sequence_used = 1;
+    return fmt(p, "$asSequence(%s)", x);
+  }
   if (!strcmp(n, "orEmpty") && !has(p->extensions, n) && at(p, "(")) {
     if (set_receiver(p, x)) {
       need(p, "(");
@@ -4005,7 +4174,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       return collection_result(p, &p->set_expressions,
                                fmt(p, "(%s ?? %s)", x, set_result(p, "[]")));
     }
-    if (collection_expression(p->list_expressions, x)) {
+    if (collection_expression(p->list_expressions, x) || list_map_item(p, x)) {
       need(p, "(");
       need(p, ")");
       return collection_result(p, &p->list_expressions, fmt(p, "(%s ?? [])", x));
@@ -4016,12 +4185,16 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     Text declared = local      ? local->declared_type
                     : function ? function->declared_type
                                : NULL;
-    if (collection_expression(p->string_expressions, x) ||
+    if (collection_expression(p->string_expressions, x) || string_getter(x) ||
         (declared && (!strcmp(declared, "String") || !strcmp(declared, "string|null") ||
                       !strcmp(declared, "string")))) {
       need(p, "(");
       need(p, ")");
       return fmt(p, "(%s ?? '')", x);
+    }
+    if (!p->collecting) {
+      source_error(p->src, p->start,
+                   "orEmpty requires a known String or collection type");
     }
   }
   Text private_getter = lookup(p->private_names, n);
@@ -4055,8 +4228,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if ((!strcmp(n, "indexOf") || !strcmp(n, "lastIndexOf")) && at(p, "(") &&
       !has(p->extensions, n)) {
     Text owner = receiver_type(p, x);
-    if ((owner && (!strcmp(owner, "String") || !strcmp(owner, "string"))) ||
-        collection_expression(p->string_expressions, x) || *x == '"') {
+    if (!owner || !lookup(p->source_types, owner)) {
       *kind = INTEGER;
     }
   }
@@ -4113,6 +4285,7 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       !(local && local->declared_type &&
         lookup(p->source_types, local->declared_type))) {
     Text selector = at(p, "{") ? named_lambda(p, 0, n) : named_arguments(p, n);
+    *kind = p->lambda_kind;
     return fmt(p,
                "(($xs:any,$fn:any)=>{let $total=0;for(const $item of "
                "$xs)$total+=$fn($item);return $total;})(%s,%s)",
@@ -4537,7 +4710,8 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "takeIf") && at(p, "{")) {
     *kind = receiver;
-    return fmt(p, "(($item:any)=>(%s)($item)?$item:null)(%s)", lambda(p), x);
+    return carry_element(
+        p, x, fmt(p, "(($item:any)=>(%s)($item)?$item:null)(%s)", lambda(p), x));
   }
   if (at(p, "{")) {
     if (!strcmp(n, "map") && !has(p->extensions, n) &&
@@ -4547,12 +4721,29 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       /* A list maps inline, so its lambda may call composables. A flow does not. */
       Text owner = receiver_type(p, x);
       int inlined = !owner || !strstr(owner, "Flow");
-      return fmt(p, "$mappedList(%s%smap(%s))", x, dot,
-                 named_lambda(p, inlined ? -1 : 0, n));
+      Text mapped = fmt(p, "$mappedList(%s%smap(%s))", x, dot,
+                        named_lambda(p, inlined ? -1 : 0, n));
+      if (inlined && p->lambda_kind) {
+        associate(p, &p->element_types, mapped, number_name(p->lambda_kind));
+      }
+      return mapped;
     }
-    return fmt(p, "%s%s%s(%s)", x, dot, n, named_lambda(p, 0, n));
+    Text result = fmt(p, "%s%s%s(%s)", x, dot, n, named_lambda(p, 0, n));
+    if (!strcmp(n, "filter") && !has(p->extensions, n)) {
+      Text item = element_type(p, x);
+      if (item) {
+        associate(p, &p->element_types, result, item);
+      }
+    }
+    return result;
   }
   if (!at(p, "(")) {
+    if (!*kind && !strcmp(dot, ".")) {
+      Text owner = receiver_type(p, x);
+      *kind = !owner ? agreed_property(p, n)
+              : !strcmp(owner, "SensorEvent") && !strcmp(n, "timestamp") ? WIDE_INTEGER
+                                                                         : NON_NUMERIC;
+    }
     return fmt(p, "%s%s%s", x, dot, n);
   }
   if (!strcmp(n, "filterTo") && !has(p->extensions, n) &&
@@ -4819,6 +5010,15 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       !(owner && method->declared_type && strcmp(owner, method->declared_type) &&
         (!strcmp(owner, "$KAudioTrack") || has(p->getters, owner)))) {
     n = candidate;
+    if (!owner && !method->suspends && has(p->class_methods, n)) {
+      /* A class of this package has its own member with this name. The receiver's type
+       * is unknown here, and a member always wins over an extension in Kotlin. */
+      return fmt(p,
+                 "(($r:any,...$a:any[])=>typeof $r?.%s==='function'?$r.%s(...$a):"
+                 "($extension_%s as any)($r,...$a))(%s%s%s)",
+                 n, n, n, x, *a ? "," : "", a);
+    }
+    *kind = !strcmp(dot, ".") ? method->numeric : NON_NUMERIC;
     Text call = fmt(p, "$extension_%s(%s%s%s)", n, x, *a ? "," : "", a);
     return method->suspends && p->in_suspend ? fmt(p, "(yield* %s)", call) : call;
   }
@@ -4848,8 +5048,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   if ((!strcmp(n, "substringBefore") || !strcmp(n, "substringAfter")) &&
       !strcmp(dot, ".")) {
     p->substring = 1;
-    return fmt(p, "$substring(%s,%s,%s)", x,
-               !strcmp(n, "substringAfter") ? "true" : "false", a);
+    return collection_result(p, &p->string_expressions,
+                             fmt(p, "$substring(%s,%s,%s)", x,
+                                 !strcmp(n, "substringAfter") ? "true" : "false", a));
   }
   if (!strcmp(n, "join") && !*a) {
     a = "\", \"";
@@ -4869,6 +5070,19 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
         "(($xs:any)=>{if(!$xs.length)throw {$exception:'NoSuchElementException'};"
         "return $xs[$xs.length-1];})(%s)",
         x);
+  }
+  if (!strcmp(n, "minDimension") && !strcmp(dot, ".") && !has(p->extensions, n)) {
+    *kind = SINGLE;
+    return fmt(p, "(($s:any)=>Math.min($s.width,$s.height))(%s)", x);
+  }
+  if (!strcmp(n, "takeLast") && !has(p->extensions, n)) {
+    p->equality_used = 1;
+    return fmt(p,
+               "(($xs:any,$n:number)=>{%sif($n<0)throw "
+               "{$exception:'IllegalArgumentException'};const "
+               "result=$xs.slice(Math.max(0,$xs.length-$n));return typeof "
+               "result==='string'?result:$kList(result);})(%s,%s)",
+               strcmp(dot, "?.") ? "" : "if($xs==null)return null;", x, a);
   }
   if (!strcmp(n, "take") || !strcmp(n, "drop")) {
     p->equality_used = 1;
@@ -4996,6 +5210,8 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   if (!strcmp(n, "sum")) {
     p->sum = 1;
+    Text items = element_type(p, x);
+    *kind = items ? numeric_type(items) : NON_NUMERIC;
     return fmt(p, "$sum(%s)", x);
   }
   if (!strcmp(n, "map") && !has(p->extensions, n) &&
@@ -5008,6 +5224,13 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       !strcmp(lookup(p->type_imports, n), "kotlin.coroutines.startCoroutine")) {
     p->coroutine_used = 1;
     return fmt(p, "$startCoroutine(%s,%s)", x, a);
+  }
+  if (!strcmp(dot, ".")) {
+    Numeric result = class_method_kind(p, receiver_type(p, x), n);
+    *kind = result                     ? result
+            : has(p->class_methods, n) ? NON_NUMERIC
+            : *kind                    ? *kind
+                                       : reader_kind(n);
   }
   return fmt(p, "%s%s%s(%s)", x, dot, n, a);
 }
@@ -5113,6 +5336,9 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
           kind = read->numeric;
         }
       }
+      if (!strcmp(x, "$KSystemClock.elapsedRealtime")) {
+        kind = WIDE_INTEGER;
+      }
       if (!strcmp(x, "Math.sqrt") || !strcmp(x, "Math.sin") || !strcmp(x, "Math.cos")) {
         kind = FLOATING;
       }
@@ -5120,6 +5346,9 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       Name *local_call = find_name(p->locals, x);
       if (local_call && local_call->callback_result) {
         kind = local_call->callback_result;
+      }
+      if (member_call && kind == NON_NUMERIC) {
+        kind = member_call->numeric;
       }
       int suspend_call = local_call    ? local_call->suspends
                          : member_call ? member_call->suspends
@@ -5265,11 +5494,17 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     }
     /* A nullable numeric receiver and a matching default keep the same
      * arithmetic category after the Elvis operator. */
-    if (!strcmp(op, "??") && kind && kind == right) {
+    if (!strcmp(op, "??") && (kind || right) && (!kind || !right || kind == right)) {
+      kind = kind ? kind : right;
       x = fmt(p, "(%s ?? %s)", x, y);
       continue;
     }
     if (!strcmp(op, "to")) {
+      PairKinds *pairs = &p->pairs;
+      pairs->mixed |=
+          pairs->count++ && (pairs->part[0] != kind || pairs->part[1] != right);
+      pairs->part[0] = kind;
+      pairs->part[1] = right;
       kind = NON_NUMERIC;
       p->pair = 1;
       x = fmt(p, "new $Pair(%s,%s)", x, y);
@@ -5375,6 +5610,13 @@ static Text kotlin_for(Parser *p) {
   Text element = element_type(p, values);
   if (element && !*binds) {
     body_locals->numeric = numeric_type(element);
+  }
+  if (element && !strncmp(element, "$Pair:", 6)) {
+    for (Name *part = body_locals; part != outer; part = part->next) {
+      if (part->component == 1 || part->component == 2) {
+        part->numeric = (Numeric)(element[5 + part->component] - '0');
+      }
+    }
   }
   if (element && lookup(p->data_fields, element)) {
     for (Name *part = body_locals; part != outer; part = part->next) {
@@ -5711,6 +5953,9 @@ static Text stmt(Parser *p) {
       guard = fmt(p, "const %s=%s;if(%s===null){%s}", temp, v, temp, early);
       v = temp;
     }
+    if (collection_expression(p->list_maps, v)) {
+      bind_name(p, &p->list_maps, n);
+    }
     Text element = element_type(p, v);
     bind_name(p, &p->locals, n);
     p->locals->element_type = element;
@@ -5991,9 +6236,14 @@ static Text function(Parser *p, FunctionKind method) {
         p->locals->suspends = at(p, "suspend");
         p->locals->declared_type = p->token;
       }
+      Parser item = *p;
+      int numbers = !rest && take(&item, "List") && take(&item, "<") &&
+                    numeric_type(item.token) != NON_NUMERIC;
       t = type_with_result(p, &p->locals->callback_result);
       size_t length = strlen(t);
-      if (length > 2 && !strcmp(t + length - 2, "[]")) {
+      if (numbers) {
+        p->locals->element_type = item.token;
+      } else if (length > 2 && !strcmp(t + length - 2, "[]")) {
         p->locals->element_type = source_text(p->src->arena, t, length - 2);
       }
       if (map_flow_type(t)) {
@@ -6046,6 +6296,12 @@ static Text function(Parser *p, FunctionKind method) {
   }
   int annotated = take(p, ":");
   Numeric declared = annotated ? numeric_type(p->token) : NON_NUMERIC;
+  if (render) {
+    p->composables->numeric = declared;
+  }
+  if (extension_entry) {
+    extension_entry->numeric = declared;
+  }
   Text ret = annotated ? fmt(p, ":%s", type(p)) : "";
   generic = constraints(p, generic);
   Numeric inferred = NON_NUMERIC;
@@ -6063,7 +6319,11 @@ static Text function(Parser *p, FunctionKind method) {
           strstr(value, ".mapNotNull(") ? "$KMap<any,any[]>" : "$KMap<any,any>";
     }
     p->method_arity = arity;
+    if (p->collecting && !scope_method) {
+      class_method(p, n, annotated ? declared : inferred);
+    }
     bind_name(p, &p->fields, n);
+    p->fields->numeric = annotated ? declared : inferred;
     p->fields->suspends = suspend;
     if (scope_method) {
       p->fields->access = fmt(p, "this.$extension_%s", n);
@@ -6749,6 +7009,7 @@ Node *kotlin_parse(Frontend *frontend, Source *source) {
                      .getters = state.getters,
                      .suspending = state.suspending,
                      .extensions = state.extensions,
+                     .class_methods = state.class_methods,
                      .extension_getters = state.extension_getters,
                      .data_fields = state.data_fields,
                      .method_params = state.method_params,

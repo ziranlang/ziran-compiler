@@ -87,6 +87,12 @@ static Text companion(Parser *p, Text owner) {
       bind_name(p, &p->fields, n);
       p->fields->numeric = explicit_type ? declared : inferred;
       p->fields->declared_type = known ? known->declared_type : NULL;
+      int text_flow = collection_expression(p->text_flows, value);
+      if (text_flow || held_number(p, value)) {
+        bind_name(p, &p->properties, fmt(p, "%s.%s", owner, n));
+        p->properties->element_type = text_flow ? "$text" : NULL;
+        p->properties->callback_result = held_number(p, value);
+      }
       Parser look = *p;
       if (mutable && take(&look, "private") && take(&look, "set") && !at(&look, "(")) {
         *p = look;
@@ -196,8 +202,12 @@ static Text property(Parser *p, Text *init) {
   bind_name(p, &p->fields, n);
   p->fields->numeric = annotated ? declared : inferred;
   p->fields->declared_type = annotated ? t : property_value_type(p, value);
+  p->fields->callback_result = held_number(p, value);
   if (collection_expression(p->map_flows, value) || map_flow_type(t)) {
     p->fields->declared_type = "$KMapFlow";
+  }
+  if (collection_expression(p->text_flows, value)) {
+    p->fields->element_type = "$text";
   }
   if (!strcmp(t, "$KDeferred") ||
       (!annotated &&
@@ -714,6 +724,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           bind_name(p, &p->properties, fmt(p, "%s.%s", n, p->fields->name));
           p->properties->numeric = p->fields->numeric;
           p->properties->declared_type = p->fields->declared_type;
+          p->properties->element_type = p->fields->element_type;
+          p->properties->callback_result = p->fields->callback_result;
           /* Singleton references call the generated getter before reading a field. */
           if (singleton && p->fields->declared_type &&
               !strcmp(p->fields->declared_type, "$KMapFlow")) {

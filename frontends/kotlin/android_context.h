@@ -560,8 +560,11 @@ static const char android_intent_support[] =
     "objects:any=Object.create(null);data:$AndroidUri|null=null;\n"
     "get dataString(){return this.data===null?null:this.data.toString();}\n"
     "setData(uri:$AndroidUri|null){this.data=uri;return this;}\n"
-    "putExtra(key:string,value:any,wide:boolean=false){\n"
+    "putExtra(key:string,value:any,wide:boolean|null=null){\n"
     "if(typeof value==='number'){\n"
+    // A number whose Kotlin type is unknown would be read back as another type.
+    "if(wide===null)throw {$exception:'IllegalArgumentException',"
+    "message:'Unknown number type of intent extra '+key};\n"
     "if(!Number.isSafeInteger(value)||(!wide&&(value>2147483647||value< "
     "-2147483648)))\n"
     "throw {$exception:'IllegalArgumentException',message:'Inexact intent extra'};\n"
