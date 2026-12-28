@@ -744,6 +744,27 @@ static Node *private_call_signature(Node *fn) {
   return signature;
 }
 
+static Node *class_guard(Node *, Node *, const char *);
+
+/* Evaluate the initializer before testing this receiver. It can prevent
+ * extensions itself, and a derived constructor may reuse a branded object. */
+static Node *private_install(Node *member, Node *init, const char *map, Node *box) {
+  init->kind = N_BLOCK;
+  Node *saved = init->items =
+      class_binding(class_node(member, N_NAME, "[[PrivateValue]]"), box);
+  Node *host = saved->next = class_node(member, N_EXPR, NULL);
+  host->flags = F_PRIVATE_RECEIVER;
+  host->a = class_node(member, N_NAME, "this");
+  Node *closed = class_node(member, N_UNARY, "!");
+  closed->a =
+      class_object_call(member, "isExtensible", class_node(member, N_NAME, "this"));
+  Node *guard = host->next = class_guard(member, closed, "TypeError");
+  Node *has = class_call(member, map, "has", class_node(member, N_NAME, "this"));
+  guard->next = class_guard(member, has, "TypeError");
+  guard->next->next = class_node(member, N_EXPR, NULL);
+  return guard->next->next;
+}
+
 static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **last,
                            int js_class, Node *name, Node *static_uses) {
   for (PrivateSlot *slot = slots; slot; slot = slot->next) {
@@ -885,6 +906,10 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
     init->kind = N_EXPR;
     init->flags = 0;
     init->items = NULL;
+    if (js_class) {
+      init = private_install(member, init, map, box);
+      box = class_node(member, N_NAME, "[[PrivateValue]]");
+    }
     init->a = class_call(member, map, "set", class_node(member, N_NAME, "this"));
     init->a->items->next = box;
     Node *annotation = member->annotation;
@@ -1139,9 +1164,10 @@ static char *class_binding_name(Parser *p, Node *factory, const char *kind) {
   return key;
 }
 
-static void shared_prototype(Parser *p, Node *name, Node *base, Node *shape, Node *factory,
-                             Node *home, Node **methods, Node **last_method,
-                             Node **keys, Node **last_key, int *kinded) {
+static void shared_prototype(Parser *p, Node *name, Node *base, Node *shape,
+                             Node *factory, Node *home, Node **methods,
+                             Node **last_method, Node **keys, Node **last_key,
+                             int *kinded) {
   Node *shared = NULL, *last_shared = NULL, *own = NULL, *last_own = NULL;
   /* Classes of one module share its scope, so each names its base's prototype. */
   char *base_prototype = class_binding_name(p, factory, "BasePrototype");
@@ -3215,9 +3241,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       member->a = member->b;
       member->b = NULL;
       if (member->a && (dynamic_base || !base || source_base || error_base)) {
-        Node *init = class_initializer(member, member->a);
-        if (js_class && is_method) {
-          init->a = class_method_definition(member, member->a);
+        Node *init = js_class ? class_node(member, N_EXPR, NULL)
+                              : class_initializer(member, member->a);
+        if (js_class) {
+          init->a = is_method ? class_method_definition(member, member->a)
+                              : class_definition(member, member->a, 1);
         } else if ((member->d && is_method) ||
                    (!member->d && (!strcmp(member->text, "name") ||
                                    !strcmp(member->text, "length")))) {
@@ -3234,7 +3262,13 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         parse_append(&static_body->items, &static_tail, init);
       }
     } else if (member->b) {
-      Node *init = class_initializer(member, member->b);
+      Node *init;
+      if (js_class && !is_method) {
+        init = class_node(member, N_EXPR, NULL);
+        init->a = class_definition(member, member->b, 1);
+      } else {
+        init = class_initializer(member, member->b);
+      }
       if (is_method) {
         parse_append(&methods, &last_method, init);
       } else {
@@ -3373,23 +3407,6 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       }
     }
     private_finish(p, slots, &keys, &last_key, js_class, name, static_uses);
-    /* A superclass can return an already branded object. Private methods
-     * and accessor pairs are installed before the first field initializer. */
-    if (js_class && base && private_methods) {
-      const char *brand = "[[PrivateMethods]]";
-      Node *create = class_node(factory, N_CALL, NULL);
-      create->flags = F_CONSTRUCT;
-      create->a = class_node(factory, N_NAME, "WeakSet");
-      parse_append(&keys, &last_key,
-                   class_binding(class_node(factory, N_NAME, brand), create));
-      Node *has =
-          class_call(factory, brand, "has", class_node(factory, N_NAME, "this"));
-      Node *guard = class_guard(factory, has, "TypeError");
-      Node *add = guard->next = class_node(factory, N_EXPR, NULL);
-      add->a = class_call(factory, brand, "add", class_node(factory, N_NAME, "this"));
-      add->next = private_methods;
-      private_methods = guard;
-    }
   }
   p->class_depth--;
   p->this_type_context = outer_this;
@@ -3464,8 +3481,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     kinded &= !decorations[phase];
   }
   if (shared_methods) {
-    shared_prototype(p, name, base, shape, factory, instance_home, &methods, &last_method,
-                     &keys, &last_key, &kinded);
+    shared_prototype(p, name, base, shape, factory, instance_home, &methods,
+                     &last_method, &keys, &last_key, &kinded);
   }
   if (js_class) {
     factory->text = name->text;
@@ -3764,7 +3781,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     parse_append(&body->items, &tail,
                  class_binding(class_node(base, N_NAME, "super"), cast));
   }
-  if (private_fields && base && !deferred_super && !null_base) {
+  if (!js_class && private_fields && base && !deferred_super && !null_base) {
     Node *check = class_node(factory, N_EXPR, NULL);
     check->flags = F_PRIVATE_RECEIVER;
     check->a = class_node(factory, N_NAME, "this");
