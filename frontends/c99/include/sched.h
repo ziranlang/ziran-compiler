@@ -130,7 +130,9 @@ static inline int sched_getcpu(void) {
   return (int)__c_info_field(data, 1);
 }
 
-static inline int sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
+/* The kernel returns the number of bytes it wrote. Only the public
+ * wrapper clears the rest of the caller's mask. */
+static inline int __sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
   zx_value data;
   if (__c_scheduler(4, pid, size, &data) < 0) {
     return -1;
@@ -145,7 +147,16 @@ static inline int sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
   for (size_t i = 0; i < count; i++) {
     bytes[i] = (unsigned char)zxv_char_code(mask, i);
   }
-  for (size_t i = count; i < size; i++) {
+  return (int)count;
+}
+
+static inline int sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
+  int count = __sched_getaffinity(pid, size, set);
+  if (count < 0) {
+    return -1;
+  }
+  unsigned char *bytes = (unsigned char *)set;
+  for (size_t i = (size_t)count; i < size; i++) {
     bytes[i] = 0;
   }
   return 0;
