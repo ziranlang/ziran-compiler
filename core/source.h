@@ -279,6 +279,8 @@ enum {
   F_IMPORT_URL = 1 << 25,
   /* N_IMPORT the compiler adds for a library, which no source line wrote. */
   F_IMPORT_LIBRARY = 1 << 26,
+  /* N_IMPORT and its namespace object use the deferred evaluation phase. */
+  F_IMPORT_DEFER = 1 << 27,
   /* The project declares the file as a number: import its asset number. */
   F_IMPORT_ASSET = 1 << 22
 };
@@ -446,6 +448,7 @@ enum ScriptEntry { SCRIPT_DEPENDENCY, SCRIPT_IMPORT, SCRIPT_HANDLER, SCRIPT_TAG 
 
 typedef struct ModuleImport {
   SourceModule *target;
+  int defer;
   int mixed; /* One of the two is JavaScript and the other is not. */
   struct ModuleImport *next;
 } ModuleImport;
@@ -599,7 +602,9 @@ struct SourceModule {
   int dynamic_target, linked_target, deferred, eager;
   int waits;           /* It awaits at the top level, or imports a module that does. */
   uint32_t start_slot; /* The function that runs a waiting entry, plus one. */
-  uint32_t namespace_slot;
+  uint32_t namespace_slot, defer_slot;
+  uint32_t evaluating_slot; /* One-based guard for synchronous namespace access. */
+  int defer_target, sync_evaluation, has_tla;
   enum ScriptEntry script_entry;
   uint32_t evaluator;
   // Ordered static imports only. Dynamic imports start a separate evaluation.

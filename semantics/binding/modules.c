@@ -2760,6 +2760,7 @@ imports:
         } else if (runtime && values && dependency->tree) {
           *tail = source_alloc(&f->arena, sizeof **tail);
           (*tail)->target = dependency;
+          (*tail)->defer = !!(n->flags & F_IMPORT_DEFER);
           (*tail)->mixed = frontend_javascript(m) != frontend_javascript(dependency);
           tail = &(*tail)->next;
         }
@@ -2781,7 +2782,12 @@ imports:
             if (is_type) {
               continue;
             }
-            if (runtime && m->script) {
+            if (runtime && (n->flags & F_IMPORT_DEFER)) {
+              m->needs_javascript_proxy = 1;
+              dependency->defer_target = 1;
+              b->b->flags |= F_IMPORT_DEFER;
+            }
+            if (runtime && m->script && !(n->flags & F_IMPORT_DEFER)) {
               // The browser installs a live namespace before evaluation. The
               // parser's synthetic object literal would snapshot its values.
               n->next->kind = N_EMPTY;
@@ -2791,7 +2797,7 @@ imports:
               }
             } else if (runtime) {
               import_namespace(f, m, b, dependency);
-              if (n->flags & F_ASYNC) {
+              if (n->flags & (F_ASYNC | F_IMPORT_DEFER)) {
                 b->b->symbol = source_alloc(&f->arena, sizeof(Symbol));
                 b->b->symbol->namespace_module = dependency;
               }
@@ -3145,7 +3151,8 @@ static int awaits(const Node *n) {
 /* A module with a top-level await makes the ones that import it wait too. */
 static void mark_waiting(Frontend *f) {
   for (SourceModule *m = f->modules; m; m = m->next) {
-    m->waits = !m->script && m->index >= 0 && m->tree && awaits(m->tree);
+    m->has_tla = !m->script && m->index >= 0 && m->tree && awaits(m->tree);
+    m->waits = m->has_tla;
   }
   for (int again = 1; again;) {
     again = 0;
@@ -3172,21 +3179,87 @@ static void mark_evaluation(SourceModule *module, int eager) {
   }
 }
 
+/* A deferred edge starts only the transitive modules with top-level await.
+ * Keep their order at the original request site. The synchronous ancestors
+ * run on the first namespace access, after those awaits have completed. */
+static void gather_async(Frontend *f, SourceModule *module, ModuleImport ***tail,
+                         unsigned visit) {
+  if (module->visit == visit || module->c99) {
+    return;
+  }
+  module->visit = visit;
+  if (module->has_tla) {
+    ModuleImport *edge = source_alloc(&f->arena, sizeof *edge);
+    edge->target = module;
+    **tail = edge;
+    *tail = &edge->next;
+    return;
+  }
+  module->sync_evaluation = 1;
+  for (ModuleImport *e = module->imports; e; e = e->next) {
+    if (!e->mixed || e->target->waits) {
+      gather_async(f, e->target, tail, visit);
+    }
+  }
+}
+
+static void deferred_dependencies(Frontend *f) {
+  unsigned visit = 0;
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    ModuleImport **tail = &m->imports;
+    while (*tail) {
+      ModuleImport *edge = *tail;
+      if (!edge->defer) {
+        tail = &edge->next;
+        continue;
+      }
+      ModuleImport *list = NULL, **end = &list;
+      gather_async(f, edge->target, &end, ++visit);
+      if (list) {
+        *end = edge->next;
+        *tail = list;
+        tail = end;
+      } else {
+        *tail = edge->next;
+      }
+    }
+  }
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    m->visit = 0;
+  }
+}
+
 static void link_javascript(Frontend *f) {
   mark_waiting(f);
   /* A waiting entry and what it imports run when the program starts, in the order of
    * the imports, and not with the initializers. */
-  mark_evaluation(f->entry, !f->entry->waits);
+  int has_defer = 0;
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (m->defer_target) {
+      has_defer = 1;
+      m->defer_slot = f->runtime->program.modules[m->index].slots++;
+    }
+  }
+  /* The first request for a module can be deferred and a later one eager.
+   * Evaluate this graph in request order, independently of image order. */
+  if (has_defer) {
+    deferred_dependencies(f);
+  }
+  mark_evaluation(f->entry, !f->entry->waits && !has_defer);
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (m->dynamic_target) {
       m->namespace_slot = f->runtime->program.modules[m->index].slots++;
     }
-    if ((m->dynamic_target || m->linked_target) && m->tree) {
+    if ((m->dynamic_target || m->linked_target || m->defer_target) && m->tree) {
       mark_evaluation(m, 0);
     }
   }
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (m->deferred) {
+      if (has_defer) {
+        m->sync_evaluation |= !m->waits;
+        m->evaluating_slot = ++f->runtime->program.modules[m->index].slots;
+      }
       m->evaluator = f->runtime->program.modules[m->index].slots++;
     }
   }

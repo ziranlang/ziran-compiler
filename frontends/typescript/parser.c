@@ -3857,6 +3857,12 @@ static Node *import(Parser *p) {
     import_specifier(p, n);
     return n;
   }
+  /* `defer` is also a valid default binding, including before a comma. */
+  Lexer look = *l;
+  if (!l->token.escaped && token_take(&look, "defer") && token_is(&look, "*")) {
+    lex_next(l);
+    n->flags |= F_IMPORT_DEFER;
+  }
   if (token_take(l, "type")) {
     n->flags |= F_TYPE_ONLY;
   }

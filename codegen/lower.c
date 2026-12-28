@@ -4430,6 +4430,77 @@ static uint32_t expression_at(Function *f, Node *n) {
   return n->member_name->value = expression_value(f, n);
 }
 
+/* Check the whole dependency graph before starting any of it. A back edge
+ * through an ordinary import is legal, but a namespace read into a running
+ * module must throw even when the requested export does not exist. */
+static void check_evaluating(Function *f, SourceModule *module, unsigned char *seen) {
+  if (!module->evaluating_slot || seen[module->index]) {
+    return;
+  }
+  seen[module->index] = 1;
+  uint32_t running = TEMP(f, GLOBAL_GET, module->index, module->evaluating_slot - 1);
+  uint32_t ready = EMIT(f, BRANCH, running, 0);
+  uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
+  EMIT(f, THROW, TEMP(f, CALL, error, string(f, "module is still evaluating")));
+  output(f)->code[ready].args[1] = output(f)->length;
+  for (ModuleImport *edge = module->imports; edge; edge = edge->next) {
+    check_evaluating(f, edge->target, seen);
+  }
+}
+
+static uint32_t deferred_evaluator(Function *f, SourceModule *target) {
+  Function child;
+  start(&child, f->frontend, f->module, NULL, "<evaluate deferred module>", 0);
+  size_t count = f->frontend->runtime->program.module_count;
+  unsigned char *seen = resize(NULL, count, 1);
+  memset(seen, 0, count);
+  check_evaluating(&child, target, seen);
+  free(seen);
+  if (target->sync_evaluation && (target->deferred || target->script)) {
+    uint32_t evaluate = TEMP(&child, GLOBAL_GET, target->index, target->evaluator);
+    TEMP(&child, CALL, evaluate);
+  }
+  finish(&child);
+  return TEMP(f, CLOSURE, child.index);
+}
+
+/* Capture live module slots rather than reading them during linking. The
+ * adapter gets pairs in namespace key order, without the reserved then key. */
+static uint32_t deferred_namespace(Function *f, Node *n, SourceModule *target) {
+  Words pairs = {0};
+  for (Node *property = n->items; property; property = property->next) {
+    if (!strcmp(property->text, "then")) {
+      continue;
+    }
+    Function child;
+    start(&child, f->frontend, f->module, NULL, "<module binding>", 0);
+    uint32_t value = expression(&child, property->a);
+    EMIT(&child, RETURN, value);
+    finish(&child);
+    uint32_t name = frontend_name(f->frontend, property->text);
+    ZxValue *strings = f->frontend->runtime->program.strings;
+    size_t i = pairs.count;
+    push(&pairs, name);
+    push(&pairs, child.index);
+    while (i && namespace_before(strings[name].heap, strings[pairs.data[i - 2]].heap)) {
+      pairs.data[i] = pairs.data[i - 2];
+      pairs.data[i + 1] = pairs.data[i - 1];
+      i -= 2;
+    }
+    pairs.data[i] = name;
+    pairs.data[i + 1] = child.index;
+  }
+  for (size_t i = 0; i < pairs.count; i += 2) {
+    pairs.data[i] = TEMP(f, STRING, pairs.data[i]);
+    pairs.data[i + 1] = TEMP(f, CLOSURE, pairs.data[i + 1]);
+  }
+  uint32_t readers = temporary(f, ZX_OP_ARRAY, pairs.data, pairs.count);
+  free(pairs.data);
+  uint32_t evaluate = deferred_evaluator(f, target);
+  uint32_t create = library_export(f, f->module->javascript_proxy, "deferredNamespace");
+  return TEMP(f, CALL, create, evaluate, readers);
+}
+
 static uint32_t expression_value(Function *f, Node *n) {
   if (!n) {
     return undefined(f);
@@ -4718,8 +4789,10 @@ static uint32_t expression_value(Function *f, Node *n) {
   case N_OBJECT: {
     if (n->kind == N_OBJECT && n->symbol && n->symbol->namespace_module) {
       SourceModule *target = n->symbol->namespace_module;
-      uint32_t module = target->index, slot = target->namespace_slot;
-      if (target->deferred) {
+      int defer = n->flags & F_IMPORT_DEFER;
+      uint32_t module = target->index,
+               slot = defer ? target->defer_slot : target->namespace_slot;
+      if (!defer && target->deferred) {
         uint32_t evaluate = TEMP(f, GLOBAL_GET, module, target->evaluator);
         uint32_t completion = TEMP(f, CALL, evaluate);
         if (frontend_javascript(target) || target->waits) {
@@ -4731,7 +4804,8 @@ static uint32_t expression_value(Function *f, Node *n) {
       uint32_t skip = EMIT(f, BRANCH, missing, 0);
       Node object = *n;
       object.symbol = NULL;
-      uint32_t value = expression(f, &object);
+      uint32_t value =
+          defer ? deferred_namespace(f, n, target) : expression(f, &object);
       EMIT(f, GLOBAL_SET, module, slot, value);
       EMIT(f, MOVE, cached, value);
       output(f)->code[skip].args[1] = output(f)->length;
@@ -6198,6 +6272,11 @@ static uint32_t module_evaluator(Frontend *frontend, SourceModule *module,
   uint32_t run = TEMP(&eval, CLOSURE, body);
   uint32_t fail = TEMP(&eval, CLOSURE, catcher.index);
   uint32_t outcome = TEMP(&eval, TRY, run, fail, undefined(&eval));
+  if (module->evaluating_slot && module->sync_evaluation) {
+    /* Clear on both success and exception. Later reads replay the outcome. */
+    EMIT(&eval, GLOBAL_SET, module->index, module->evaluating_slot - 1,
+         undefined(&eval));
+  }
   EMIT(&eval, GLOBAL_SET, module->index, slot, outcome);
   EMIT(&eval, MOVE, result, outcome);
   output(&eval)->code[cached].args[0] = output(&eval)->length;
@@ -6223,7 +6302,8 @@ static void lower_script(Function *init, SourceModule *module) {
   }
   Function body;
   start(&body, frontend, module, NULL, "<script>", 0);
-  int async = module->deferred && (frontend_javascript(module) || module->waits);
+  int async = module->deferred && !module->sync_evaluation &&
+              (frontend_javascript(module) || module->waits);
   if (async && !module->cycle) {
     /* Publish this task before the first dependency or top-level await.
      * Concurrent imports share both the pending job and its eventual error. */
@@ -6236,18 +6316,23 @@ static void lower_script(Function *init, SourceModule *module) {
     uint32_t current = TEMP(&body, BUILTIN, ZX_BUILTIN_TASK_AWAITABLE);
     EMIT(&body, GLOBAL_SET, module->index, slot, TEMP(&body, CALL, current));
   }
+  if (module->evaluating_slot) {
+    EMIT(&body, GLOBAL_SET, module->index, module->evaluating_slot - 1,
+         number(&body, 1));
+  }
   /* What waits does not hold up the imports after it. */
   Words waiting = {0};
   for (ModuleImport *edge = module->imports; edge; edge = edge->next) {
     SourceModule *dep = edge->target;
-    if ((!dep->script && !dep->deferred) || (edge->mixed && !dep->waits)) {
+    if ((!dep->script && !dep->deferred) || (edge->mixed && !dep->waits) ||
+        (module->sync_evaluation && dep->has_tla)) {
       continue;
     }
     uint32_t evaluate = TEMP(&body, GLOBAL_GET, dep->index, dep->evaluator);
     uint32_t completion = TEMP(&body, CALL, evaluate);
     if (async && dep->waits) {
       push(&waiting, completion);
-    } else if (async) {
+    } else if (async && !dep->sync_evaluation) {
       TEMP(&body, AWAIT, completion);
     }
   }
@@ -6259,6 +6344,10 @@ static void lower_script(Function *init, SourceModule *module) {
     block_declarations(&body, module->tree, 1);
   }
   block_statements(&body, module->tree, 1);
+  if (module->evaluating_slot && !module->sync_evaluation) {
+    EMIT(&body, GLOBAL_SET, module->index, module->evaluating_slot - 1,
+         undefined(&body));
+  }
   finish(&body);
   uint32_t evaluator = body.index;
   if (!module->classic && module->script_entry != SCRIPT_HANDLER &&
@@ -6736,8 +6825,13 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (module->script || module->deferred) {
     lower_script(&f, module);
-    if (module->waits && module == frontend->entry) {
-      waiting_entry(&f, module);
+    if (module == frontend->entry && module->deferred) {
+      if (module->waits) {
+        waiting_entry(&f, module);
+      } else {
+        uint32_t evaluate = TEMP(&f, GLOBAL_GET, module->index, module->evaluator);
+        TEMP(&f, CALL, evaluate);
+      }
     }
   } else if (module->cycle) {
     // Standalone ZX executes initializers in image order. Instantiate every
