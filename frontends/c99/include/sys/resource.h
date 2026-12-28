@@ -20,6 +20,16 @@ static inline int getpriority(int which, id_t who) {
   return (int)__c_info_field(data, 1);
 }
 
+/* Linux encodes nice values from -20 through 19 as 40 through 1.
+ * A nice value of -1 is valid, so check the provider status separately. */
+static inline int __getpriority(int which, id_t who) {
+  zx_value data;
+  if (__c_resources(1, which, who, &data) < 0) {
+    return -1;
+  }
+  return 20 - (int)__c_info_field(data, 1);
+}
+
 static inline int setpriority(int which, id_t who, int priority) {
   zx_value args[4] = {zxv_number(4), zxv_number(which), zxv_number(who),
                       zxv_number(priority)};

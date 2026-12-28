@@ -392,6 +392,13 @@ static inline int openat(int dirfd, const char *path, int flags, ...) {
   return __c_fd_open(dirfd, path, flags, mode);
 }
 
+static inline int __openat(int dirfd, const char *path, int flags, mode_t mode) {
+  if (!path) {
+    return __c_path_error(EFAULT);
+  }
+  return __c_fd_open(dirfd, path, flags, mode);
+}
+
 static inline int openat64(int dirfd, const char *path, int flags, ...) {
   __C_OPEN_MODE(flags)
   return __c_fd_open(dirfd, path, flags, mode);
@@ -473,6 +480,23 @@ static inline off64_t lseek64(int fd, off64_t offset, int origin) {
   }
   d->offset = base + offset;
   return d->offset;
+}
+
+/* Each LP32 argument supplies one word. Sign-extend the high word and
+ * keep the low word unsigned, including on a 64-bit ZX host. */
+static inline int __llseek(int fd, unsigned long high, unsigned long low,
+                           off64_t *result, int origin) {
+  off64_t offset = (off64_t)(int32_t)high * 4294967296L + (uint32_t)low;
+  off64_t position = lseek64(fd, offset, origin);
+  if (position < 0) {
+    return -1;
+  }
+  /* Linux updates the open description before copying the result out. */
+  if (!result) {
+    return __c_path_error(EFAULT);
+  }
+  *result = position;
+  return 0;
 }
 
 static inline off_t lseek(int fd, off_t offset, int origin) {

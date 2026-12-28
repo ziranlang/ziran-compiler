@@ -29,6 +29,10 @@ static inline pid_t getpid(void) {
   return (pid_t)__c_identity_field(0, 0, 1);
 }
 
+static inline pid_t __getpid(void) {
+  return getpid();
+}
+
 static inline pid_t getppid(void) {
   return (pid_t)__c_identity_field(0, 0, 2);
 }

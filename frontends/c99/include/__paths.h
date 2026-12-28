@@ -58,6 +58,20 @@ static inline char *getcwd(char *buffer, size_t size) {
   return memcpy(buffer, __c_cwd, needed);
 }
 
+/* The Bionic LP32 entry returns a count including the terminator. It never
+ * allocates a buffer and checks the supplied size before storing the path. */
+static inline int __getcwd(char *buffer, size_t size) {
+  size_t needed = strlen(__c_cwd) + 1;
+  if (size < needed) {
+    return __c_path_error(ERANGE);
+  }
+  if (!buffer) {
+    return __c_path_error(EFAULT);
+  }
+  memcpy(buffer, __c_cwd, needed);
+  return (int)needed;
+}
+
 static inline char *__getcwd_chk(char *buffer, size_t size, size_t capacity) {
   if (size > capacity) {
     abort();

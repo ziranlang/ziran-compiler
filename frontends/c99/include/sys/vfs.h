@@ -77,4 +77,38 @@ static inline int fstatfs64(int fd, struct statfs64 *out) {
   memcpy(out, &fs, sizeof fs);
   return 0;
 }
+
+/* The LP32 entry points validate the caller's layout before lookup. */
+static inline int __statfs64(const char *path, size_t size, struct statfs64 *out) {
+  if (size != sizeof *out) {
+    return __c_path_error(EINVAL);
+  }
+  if (!path) {
+    return __c_path_error(EFAULT);
+  }
+  struct statfs64 volume;
+  if (statfs64(path, &volume)) {
+    return -1;
+  }
+  if (!out) {
+    return __c_path_error(EFAULT);
+  }
+  memcpy(out, &volume, sizeof volume);
+  return 0;
+}
+
+static inline int __fstatfs64(int fd, size_t size, struct statfs64 *out) {
+  if (size != sizeof *out) {
+    return __c_path_error(EINVAL);
+  }
+  struct statfs64 volume;
+  if (fstatfs64(fd, &volume)) {
+    return -1;
+  }
+  if (!out) {
+    return __c_path_error(EFAULT);
+  }
+  memcpy(out, &volume, sizeof volume);
+  return 0;
+}
 #endif
