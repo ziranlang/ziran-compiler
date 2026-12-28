@@ -66,6 +66,22 @@ int add(int n) { return local() + n + from_peer(); }
         invoke('check', 'main.c', 'add.c', error='undefined reference')
         (work / 'duplicate.c').write_text('int add(int a) { return a; }\n')
         invoke('check', *files, 'duplicate.c', error='multiple definitions')
+        entry.write_text('''#if !defined(EMPTY) || FEATURE != 1
+#error missing definitions
+#endif
+#undef FEATURE
+int peer(void);
+int main(void) { return EMPTY peer() != EXPECTED || LABEL[0] != 'Z'; }
+''')
+        unit.write_text('int peer(void) { return FEATURE + 41; }\n')
+        options = ['-DFEATURE', '-D', 'EMPTY=', '-DEXPECTED=0', '-DEXPECTED=(40 + 2)',
+                   '-DLABEL="ZX"']
+        invoke('build', entry, unit, *options, '--target', 'zx', '-o', 'defines.zx')
+        invoke('run', 'defines.zx')
+        invoke('check', entry, unit, error='missing definitions')
+        for option in ('-D1BAD', '-DX-Y=1', '-D=', '-D', '-DX=1\n#error bad'):
+            invoke('check', entry, option, error='-D')
+        invoke('check', entry, '-D__STDC__=0', error='cannot redefine predefined macro')
         entry.write_text('int compiler_profile_enabled(void);\n'
                          'int main(void) { return compiler_profile_enabled(); }\n')
         invoke('build', entry, ROOT / 'src/compiler/core/profile.c', '--target', 'zx', '-o', 'profile.zx')

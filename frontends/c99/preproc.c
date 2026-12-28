@@ -314,6 +314,33 @@ static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
   *at = i;
 }
 
+/* Give every translation unit its own command-line macro state. Lex each
+ * replacement separately so a directive cannot consume tokens from the file. */
+static void command_defines(C99 *c, CPreproc *p) {
+  C99 option = {.frontend = c->frontend, .module = c->module};
+  for (const char *const *arg = c->frontend->c_defines; *arg; arg++) {
+    const char *equal = strchr(*arg, '=');
+    size_t length = equal ? (size_t)(equal - *arg) : strlen(*arg);
+    if (!length || strpbrk(*arg, "\r\n")) {
+      zx_error("expected -DNAME or -DNAME=VALUE");
+    }
+    const char *value = equal ? equal + 1 : "1";
+    char *line = source_alloc(p->scratch, length + strlen(value) + 2);
+    memcpy(line, *arg, length);
+    line[length] = ' ';
+    strcpy(line + length + 1, value);
+    option.count = 0;
+    c99_lex(&option, "<command line>", line, strlen(line));
+    if (!option.count || option.tokens[0].kind != C_TOK_NAME ||
+        option.tokens[0].length != length) {
+      zx_error("invalid C macro name in -D%s", *arg);
+    }
+    size_t at = 0;
+    define_macro(&option, p, &at, option.count);
+  }
+  free(option.tokens);
+}
+
 /* Evaluates a #if/#elif expression with C integer rules after expansion. */
 typedef struct {
   CTok *tokens;
@@ -1288,6 +1315,9 @@ void c99_preprocess(C99 *c) {
     predefined[n].body = &constants[n];
     predefined[n].body_count = 1;
     macro_insert(&p, &predefined[n]);
+  }
+  if (c->frontend->c_defines) {
+    command_defines(c, &p);
   }
   CTok *body = NULL, *joined = NULL;
   size_t body_count = 0, joined_capacity = 0;

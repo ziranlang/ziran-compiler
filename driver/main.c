@@ -72,7 +72,7 @@ static void usage(void) {
        "       ziran clean [DIRECTORY]\n"
        "       ziran check SOURCE\n"
        "       ziran build|check|encode MAIN.kt [SAME_PACKAGE.kt ...]\n"
-       "       ziran build|check|encode MAIN.c [UNIT.c ...]\n"
+       "       ziran build|check|encode MAIN.c [UNIT.c ...] [-DNAME[=VALUE] ...]\n"
        "       ziran bindings MODULE.c\n"
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"
        "       ziran run --target zx|zx01 [DIRECTORY|SOURCE] [--] [ARGUMENT...]\n"
@@ -292,7 +292,8 @@ int main(int argc, char **argv) {
   }
 #endif
   const char **extra_files = NULL;
-  size_t extra_count = 0;
+  size_t extra_count = 0, define_count = 0;
+  const char **defines = NULL;
   int program_first = argc;
   for (int i = run_here ? entry : entry + 1; i < argc; i++) {
     if (!strcmp(command, "run")) {
@@ -301,6 +302,18 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(argv[i], "-o") && i + 1 < argc) {
       output = argv[++i];
+    } else if (ends(input, ".c") && !strncmp(argv[i], "-D", 2) &&
+               (!strcmp(command, "build") || !strcmp(command, "check") ||
+                !strcmp(command, "encode") || !strcmp(command, "source"))) {
+      const char *definition = argv[i] + 2;
+      if (!*definition && i + 1 < argc) {
+        definition = argv[++i];
+      }
+      if (!defines) {
+        defines = source_alloc(&d.arena, (size_t)argc * sizeof *defines);
+      }
+      defines[define_count++] = definition;
+      defines[define_count] = NULL;
     } else if (argv[i][0] != '-' &&
                ((ends(input, ".kt") && ends(argv[i], ".kt")) ||
                 (ends(input, ".c") && ends(argv[i], ".c"))) &&
@@ -501,9 +514,9 @@ int main(int argc, char **argv) {
     int flags =
         (external_packages ? LINK_EXTERNAL_PACKAGES : 0) |
         (!strcmp(command, "run") && !ends(input, ".py") ? LINK_MODULE_LINES : 0);
-    if (extra_count) {
+    if (extra_count || defines) {
       compiler_source_files(&runtime, input, d.root, buffers, flags, extra_files,
-                            extra_count);
+                            extra_count, defines);
     } else {
       compiler_source(&runtime, script.source.path ? script.source.path : input, d.root,
                       bindings ? stdout : NULL, buffers, flags,

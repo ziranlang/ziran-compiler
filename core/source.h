@@ -715,6 +715,7 @@ struct Frontend {
   ZxValue package_snapshot;
   struct Website *website;
   SourceOverlay *overlays;
+  const char *const *c_defines;
   /* When requested, retain the actual bytes consumed by C preprocessing.
      A search depending on a missing file clears the tracking pointer. */
   SourceOverlay **include_inputs;
@@ -806,7 +807,7 @@ enum { LINK_EXTERNAL_PACKAGES = 1, LINK_MODULE_LINES = 2 };
 
 struct PythonScript;
 void compiler_source_files(ZxRuntime *, const char *, const char *, SourceOverlay *,
-                           int, const char **, size_t);
+                           int, const char **, size_t, const char *const *);
 void compiler_source(ZxRuntime *, const char *input, const char *compiler_root,
                      FILE *bindings, SourceOverlay *overlays, int flags,
                      struct PythonScript *script);

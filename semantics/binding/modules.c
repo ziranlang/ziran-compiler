@@ -3747,7 +3747,8 @@ static void link_value_parents(Frontend *f) {
 static int compile_source(ZxRuntime *runtime, const char *input,
                           const char *compiler_root, FILE *bindings,
                           SourceOverlay *overlays, int flags, PythonScript *script,
-                          int python_maps, const char **files, size_t count) {
+                          int python_maps, const char **files, size_t count,
+                          const char *const *defines) {
   CompilerProfile phase;
   compiler_profile_enter(&phase, "setup", input);
   char *resolved = host_realpath(input);
@@ -3758,6 +3759,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   Frontend f = {.runtime = runtime,
                 .compiler_root = compiler_root,
                 .overlays = overlays,
+                .c_defines = defines,
                 .python_maps = python_maps,
                 .module_lines = (flags & LINK_MODULE_LINES) != 0,
                 .string_pool = &pool};
@@ -4058,18 +4060,19 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   compiler_profile_count("source.attempts", 1);
   /* Few packages give Python dictionaries, and the support code for them is large. */
   if (!compile_source(runtime, input, compiler_root, bindings, overlays, flags, script,
-                      0, NULL, 0)) {
+                      0, NULL, 0, NULL)) {
     zx_dispose(runtime);
     *runtime = (ZxRuntime){0};
     compiler_profile_count("source.attempts", 1);
     compile_source(runtime, input, compiler_root, bindings, overlays, flags, script, 1,
-                   NULL, 0);
+                   NULL, 0, NULL);
   }
   compiler_profile_leave(&phase);
 }
 
 void compiler_source_files(ZxRuntime *runtime, const char *input, const char *root,
                            SourceOverlay *overlays, int flags, const char **files,
-                           size_t count) {
-  compile_source(runtime, input, root, NULL, overlays, flags, NULL, 0, files, count);
+                           size_t count, const char *const *defines) {
+  compile_source(runtime, input, root, NULL, overlays, flags, NULL, 0, files, count,
+                 defines);
 }
