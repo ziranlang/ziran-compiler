@@ -5413,6 +5413,8 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                         "eval",
                                         "import",
                                         "performance",
+                                        "XPathEvaluator",
+                                        "XPathExpression",
                                         "XPathResult",
                                         "WebAssembly",
                                         "Temporal",
@@ -5624,6 +5626,8 @@ static Type *document_type(Frontend *f) {
   }
   property(f, document, "createTreeWalker", node, 0);
   property(f, document, "createNodeIterator", node, 0);
+  property(f, document, "createExpression", node, 0);
+  property(f, document, "createNSResolver", node, 0);
   property(f, document, "evaluate", node, 0);
   const char *metadata[] = {"title",        "designMode", "readyState",
                             "characterSet", "charset",    "inputEncoding",
