@@ -3160,6 +3160,10 @@ Node *parse_expression(Parser *p, int minimum) {
     }
     if (token_take(l, "(")) {
       Node *call = source_node(l->source, N_CALL, left->start);
+      if (p->strict && left->kind == N_NAME && left->text &&
+          !strcmp(left->text, "eval")) {
+        call->flags |= F_STRICT_EVAL;
+      }
       call->a = left;
       call_arguments(p, call);
       left = call;

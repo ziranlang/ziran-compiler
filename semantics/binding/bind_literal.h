@@ -139,7 +139,9 @@ static Node *literal_script(Node *call, Node *body, unsigned flags) {
     arena->script_syntax = outer;
     return fn;
   }
-  Parser p = {.lex = {.source = s}, .script_literal = 1};
+  Parser p = {.lex = {.source = s},
+              .script_literal = 1,
+              .strict = !!(call->flags & F_STRICT_EVAL)};
   lex_next(&p.lex);
   Node *fn = source_node(s, N_FUNCTION, 0);
   fn->a = source_node(s, N_BLOCK, 0);
@@ -196,6 +198,40 @@ static void literal_syntax_error(Frontend *f, SourceModule *m, Node *call) {
   bind_node(f, m, f->builtins, fn);
 }
 
+/* EvalDeclarationInstantiation checks the entire set of hoisted declarations
+ * before running any statement. Stop at the caller's variable environment.
+ * A simple catch parameter is exempt, but an enclosing let still conflicts. */
+static int eval_declaration_conflict(Scope *caller, Scope *script) {
+  for (Symbol *var = script->symbols; var; var = var->next) {
+    Node *decl = var->declaration;
+    if (var->is_type || !decl ||
+        (decl->kind != N_FUNCTION &&
+         !(decl->kind == N_BIND && (decl->flags & F_VAR)))) {
+      continue;
+    }
+    Symbol *visible = frontend_find(caller, var->name, 0);
+    for (Scope *at = caller; at && visible; at = at->parent) {
+      int function = at->owner && at->owner->kind == N_FUNCTION;
+      if (visible->scope == at) {
+        Node *other = visible->declaration;
+        if (other && ((other->kind == N_BIND && !(other->flags & F_VAR)) ||
+                      (other->kind == N_FUNCTION && !function) ||
+                      (other->kind == N_TRY && other->b && other->b->kind != N_NAME))) {
+          return 1;
+        }
+        if (!other || other->kind != N_TRY) {
+          break;
+        }
+        visible = frontend_find(at->parent, var->name, 0);
+      }
+      if (function) {
+        break;
+      }
+    }
+  }
+  return 0;
+}
+
 static int bind_literal_call(Frontend *f, SourceModule *m, Scope *scope, Node *call,
                              int isolated) {
   if (call->a->kind != N_NAME || (m->tree->flags & F_WEB_SCRIPT)) {
@@ -241,6 +277,10 @@ static int bind_literal_call(Frontend *f, SourceModule *m, Scope *scope, Node *c
     call->items = NULL;
     call->a = fn;
     bind_node(f, m, scope, fn);
+    if (!isolated && scope != m->scope->parent && !(fn->flags & F_STRICT_BODY) &&
+        eval_declaration_conflict(scope, fn->scope)) {
+      literal_syntax_error(f, m, call);
+    }
   } else {
     /* Function creates a global function, never a closure over the caller. */
     /* The body keeps its script source. Diagnostics about the function value
