@@ -5491,6 +5491,7 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "MutationObserver",
                                              "AbortController",
                                              "BroadcastChannel",
+                                             "Request",
                                              "Response",
                                              "Headers",
                                              "Text",
