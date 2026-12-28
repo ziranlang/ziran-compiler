@@ -103,7 +103,7 @@ typedef struct Python {
   /* int, str, bytes, max ... get more than one value, or keywords, or could. */
   int converts;
   /* Something reads where an error was raised. */
-  int names_traces, uses_code;
+  int names_traces, uses_code, generator_state, generator_frames;
   const char *outer_name;
   /* Nothing can read the annotations of functions, so they are left out. The names that
    * the program reads then tell which imported types it needs. */
@@ -199,6 +199,8 @@ static const char grammar[] =
     "        return starts[node.lineno - 1] + node.col_offset\n"
     "    definitions = {}\n"
     "    def visit(node):\n"
+    "        if isinstance(node, _ast.GeneratorExp):\n"
+    "            definitions.setdefault(('<genexpr>', node.lineno), []).append(node)\n"
     "        if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef, "
     "_ast.Lambda)):\n"
     "            first = (getattr(node, 'decorator_list', None) or [node])[0].lineno\n"
@@ -242,6 +244,11 @@ static const char grammar[] =
     "            if len(nodes) > 1 and isinstance(chosen, _ast.Lambda):\n"
     "                points = {(line, col) for line, _, col, _ in positions if col}\n"
     "                matches = [n for n in nodes if (n.body.lineno, n.body.col_offset) "
+    "in points]\n"
+    "                if matches: chosen = min(matches, key=offset)\n"
+    "            if len(nodes) > 1 and isinstance(chosen, _ast.GeneratorExp):\n"
+    "                points = {(line, col) for line, _, col, _ in positions if col}\n"
+    "                matches = [n for n in nodes if (n.elt.lineno, n.elt.col_offset) "
     "in points]\n"
     "                if matches: chosen = min(matches, key=offset)\n"
     "            nodes.remove(chosen)\n"
@@ -2128,6 +2135,10 @@ static void collect_globals(Python *p, Tree *n) {
     emit(p->members, "%s ", read);
   }
   if (*read && !strchr(read, ' ')) {
+    if (!strcmp(read, "gi_frame")) {
+      p->names_traces = p->uses_code = p->generator_state = p->generator_frames = 1;
+    }
+    p->generator_state |= listed(" gi_running gi_suspended gi_yieldfrom ", read);
     p->uses_code |= listed(" __code__ gi_code ", read) || !strncmp(read, "co_", 3);
     p->names_traces |= listed(" __traceback__ with_traceback tb_next tb_lineno "
                               "tb_frame exc_info _getframe ",
@@ -3221,10 +3232,11 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
   int waits = !generator && suspends(p, n);
   /* A traceback names a generator, also where its consumer runs it in place. */
   int named = consumer && !waits && p->names_traces;
-  emit(p, generator ? "$generatorTypes.mark((function*("
-          : waits   ? "(await (async("
-          : named   ? "(function genexpr("
-                    : "((");
+  emit(p, generator && p->generator_state ? "$generatorState.mark((function*("
+          : generator                     ? "$generatorTypes.mark((function*("
+          : waits                         ? "(await (async("
+          : named                         ? "(function genexpr("
+                                          : "((");
   if (bounds) {
     for (int i = 0; i < bounds; i++) {
       emit(p, "%s$%s%u", i ? "," : "", range_arg(bounds, i), outer_id);
@@ -3304,7 +3316,13 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
          : generator ? "yield ("
          : set       ? "$out.add("
                      : "$method($out,'append',");
-    expr(p, field(n, "elt"));
+    if (generator && p->generator_frames && !p->module->library) {
+      emit(p, "$generatorFrames.at(%u,", line_at(p->source, n->offset));
+      expr(p, field(n, "elt"));
+      emit(p, ")");
+    } else {
+      expr(p, field(n, "elt"));
+    }
   }
   emit(p, "%s", consumer ? consumer->after : ");");
   for (Tree *g = first; g; g = more(g)) {
@@ -3320,7 +3338,11 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
   } else {
     expr(p, outer);
   }
-  emit(p, generator || waits ? "))" : ")");
+  if (generator && p->uses_code && !p->module->library) {
+    emit(p, "),$codes%u.get(%zu))", p->module->id, n->offset);
+  } else {
+    emit(p, generator || waits ? "))" : ")");
+  }
 }
 
 /* Direct attribute calls already dispatch through $method. Only link the
@@ -3654,11 +3676,19 @@ static void expr(Python *p, Tree *n) {
   } else if (is(n, "Await") || is(n, "Yield") || is(n, "YieldFrom")) {
     int cancellable = is(n, "Await") && p->async_entry;
     p->awaits_cancellable |= cancellable;
-    emit(p, cancellable      ? "(await $cancellable("
-            : is(n, "Await") ? "(await "
-            : is(n, "Yield") ? "((yield "
-                             : "(yield* $yieldFrom(");
+    emit(p, cancellable          ? "(await $cancellable("
+            : is(n, "Await")     ? "(await "
+            : is(n, "Yield")     ? "((yield "
+            : p->generator_state ? "(yield* $generatorState.delegate("
+                                 : "(yield* $yieldFrom(");
+    int position = p->generator_frames && !is(n, "Await") && !p->module->library;
+    if (position) {
+      emit(p, "$generatorFrames.at(%u,", line_at(p->source, n->offset));
+    }
     expr(p, value);
+    if (position) {
+      emit(p, ")");
+    }
     emit(p, is(n, "Yield")                      ? ")??null)"
             : cancellable || is(n, "YieldFrom") ? "))"
                                                 : ")");
@@ -4048,7 +4078,8 @@ static void define(Python *p, Tree *n, int method) {
       emit(p, "$generatorLines[%u]='%s',", line_at(p->source, n->offset),
            lambda ? "<lambda>" : text(n, "name"));
     }
-    emit(p, "(...$params)=>$generatorTypes.mark($gen(...$params)");
+    emit(p, "(...$params)=>%s.mark($gen(...$params)",
+         p->generator_state ? "$generatorState" : "$generatorTypes");
     if (p->uses_code && !p->module->library) {
       emit(p, ",$codes%u.get(%zu)", p->module->id, n->offset);
     }
@@ -5474,7 +5505,7 @@ static void block(Python *p, Tree *body) {
     if (is(n, "Pass") || is(n, "Global") || is(n, "Nonlocal")) {
       continue;
     }
-    if (is(n, "Expr") && is(v, "Yield")) {
+    if (is(n, "Expr") && is(v, "Yield") && !p->generator_frames) {
       emit(p, "yield ");
       expr(p, field(v, "value"));
       emit(p, ";");
@@ -6366,6 +6397,9 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   link_public_imports(p);
   /* Only programs inspecting code need the grammar compiler's metadata. Keep
    * the path relative, like __file__, and never execute the byte strings. */
+  if (p->generator_frames) {
+    emit(p, "$generatorState.frames=$generatorFrames;\n");
+  }
   if (p->uses_code) {
     for (PyModule *m = main; m; m = m->next) {
       if (m->library || !m->body) {
