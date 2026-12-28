@@ -9,6 +9,7 @@ typedef struct PyModule {
   const char *path;
   Source *source;
   Tree *body;
+  Tree *closures; /* Cell and free names indexed by function offset. */
   ScopePy scope;
   struct AsyncName *async_names;
   int package, declared, declaring;

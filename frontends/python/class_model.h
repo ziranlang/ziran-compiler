@@ -505,6 +505,7 @@
      "  if (name === '__annotations__' && typeof x === 'function') return new Map();\n"
      "  if (name === '__dict__') {\n"
      "    if (type) return $mappingProxy(new Map(Object.entries(x.$members ?? {})));\n"
+     "    if (x?.$slots && !x.$slots.has('__dict__')) return undefined;\n"
      "    if (x !== null && (typeof x === 'object' || x.$instance) && x.$type || "
      "typeof x === 'function') return $instanceDict(x);\n"
      "  }\n"

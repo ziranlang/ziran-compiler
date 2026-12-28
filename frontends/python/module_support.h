@@ -276,6 +276,41 @@
      "const $types_BuiltinFunctionType = $builtinFunctionType;\n"},
     {"$types_BuiltinMethodType",
      "const $types_BuiltinMethodType = $builtinFunctionType;\n"},
+    {"$types_CellType",
+     "const $types_CellType = (() => {\n"
+     "  const compare = op => (self, other) => {\n"
+     "    if (other?.$type !== self.$type) return $NotImplemented;\n"
+     "    const a = self.$read(), b = other.$read();\n"
+     "    if (a === undefined || b === undefined)\n"
+     "      return $compare(op, Number(a !== undefined), Number(b !== undefined));\n"
+     "    return $compare(op, a, b);\n"
+     "  };\n"
+     "  return $libraryClass('cell', 'builtins', [$baseObject], {\n"
+     "    __slots__: $tuple([]),\n"
+     "    __new__: (cls, ...args) => {\n"
+     "      if (args[args.length - 1]?.$keywords) throw $TypeError('cell() takes no "
+     "keyword arguments');\n"
+     "      if (args.length > 1) throw $TypeError('cell expected at most 1 argument, "
+     "got ' + args.length);\n"
+     "      let value = args[0];\n"
+     "      return $linkedCell(() => value, x => value = x);\n"
+     "    },\n"
+     "    cell_contents: $collectionField(self => {\n"
+     "      const value = self.$read();\n"
+     "      if (value === undefined) throw $ValueError('Cell is empty');\n"
+     "      return value;\n"
+     "    }, (self, value) => self.$write(value), self => self.$write(undefined)),\n"
+     "    __hash__: null,\n"
+     "    __eq__: compare('=='), __ne__: compare('!='),\n"
+     "    __lt__: compare('<'), __le__: compare('<='),\n"
+     "    __gt__: compare('>'), __ge__: compare('>=')\n"
+     "  });\n"
+     "})();\n"},
+    {"$linkedCell", "function $linkedCell(read, write) {\n"
+                    "  return Object.defineProperties($allocate($types_CellType), {\n"
+                    "    $read: {value: read}, $write: {value: write}\n"
+                    "  });\n"
+                    "}\n"},
     {"$types_CoroutineType",
      "const $types_CoroutineType = $recordClass('coroutine', {});\n"},
     {"$coroutineInfo",

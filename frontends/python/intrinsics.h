@@ -3077,6 +3077,9 @@ static const struct {
      "    member.fdel(x);\n"
      "    return null;\n"
      "  }\n"
+     "  if (x.$slots && !x.$slots.has(key) && !(key in x))\n"
+     "    throw $errors.types.AttributeError($noAttribute(x, key).message + ' and no "
+     "__dict__ for setting new attributes');\n"
      "  if (!Object.hasOwn(x, key)) throw $noAttribute(x, key);\n"
      "  if (!Reflect.deleteProperty(x, key)) throw $attributeMutationError(x, key, "
      "'deleter');\n"
@@ -3084,6 +3087,8 @@ static const struct {
      "}\n"},
     {"$attributeMutationError",
      "function $attributeMutationError(x, key, action) {\n"
+     "  if (key === '__closure__' && x.$pythonFunction)\n"
+     "    return $errors.types.AttributeError('readonly attribute');\n"
      "  const member = x.$type && x.$type[key];\n"
      "  const type = $typeName(x);\n"
      "  const message = member && member.$descriptor === 'property'\n"

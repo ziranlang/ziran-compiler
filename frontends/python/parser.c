@@ -21,7 +21,7 @@ typedef struct Tree {
 
 typedef struct Binding {
   const char *name;
-  int outer, parameter, global;
+  int outer, parameter, global, cell;
   int unset; /* The name may have no value when an inner function reads it. */
   size_t index;
   struct Binding *next;
@@ -103,7 +103,8 @@ typedef struct Python {
   /* int, str, bytes, max ... get more than one value, or keywords, or could. */
   int converts;
   /* Something reads where an error was raised. */
-  int names_traces, uses_code, generator_state, generator_frames, coroutine_info;
+  int names_traces, uses_code, generator_state, generator_frames, coroutine_info,
+      uses_cells;
   const char *outer_name;
   /* Nothing can read the annotations of functions, so they are left out. The names that
    * the program reads then tell which imported types it needs. */
@@ -259,7 +260,16 @@ static const char grammar[] =
     "    with warnings.catch_warnings():\n"
     "        warnings.simplefilter('ignore', DeprecationWarning)\n"
     "        describe_code(root)\n"
+    "    emit('description root 0\\n')\n"
     "    record('metadata', json.dumps(records, separators=(',', ':')), True)\n"
+    "    for location, fields, *_ in records:\n"
+    "        if location is None: continue\n"
+    "        if fields['co_cellvars'] or fields['co_freevars']:\n"
+    "            emit(f'scope closure {location}\\n')\n"
+    "            for name in fields['co_cellvars']: record('cell', name)\n"
+    "            for name in fields['co_freevars']: record('free', name)\n"
+    "            emit('\\n')\n"
+    "    emit('\\n')\n"
     "def request(data, path):\n"
     "    if 'warnings' not in sys.modules:\n"
     "        parse(data, path)\n"
@@ -1060,6 +1070,7 @@ static const char *const *library_exports(const char *module) {
                                             "BuiltinMethodType",
                                             "GeneratorType",
                                             "CoroutineType",
+                                            "CellType",
                                             "ModuleType",
                                             "new_class",
                                             "resolve_bases",
@@ -2138,6 +2149,7 @@ static void collect_globals(Python *p, Tree *n) {
     emit(p->members, "%s ", read);
   }
   if (*read && !strchr(read, ' ')) {
+    p->uses_cells |= !strcmp(read, "__closure__");
     p->coroutine_info |= listed(" CoroutineType cr_code cr_origin ", read);
     if (!strcmp(read, "gi_frame")) {
       p->names_traces = p->uses_code = p->generator_state = p->generator_frames = 1;
@@ -2476,13 +2488,14 @@ static void checked_name(Python *p, Tree *n, ScopePy *scope) {
   }
   Binding *b = lookup(scope, id);
   int global = scope == module || b->global;
+  ScopePy *owner = name_owner(p, id);
   const char *own_name = slot(p, id);
   emit(p, "(%s!==undefined?%s:", own_name, own_name);
   p->scope = &none;
   if (global && known_name(p, id)) {
     name_ref(p, n);
   } else {
-    emit(p, "$unbound('%s',%d)", id, global ? 0 : scope == own ? 1 : 2);
+    emit(p, "$unbound('%s',%d)", id, global ? 0 : owner == own ? 1 : 2);
   }
   p->scope = own;
   emit(p, ")");
@@ -2491,6 +2504,13 @@ static void checked_name(Python *p, Tree *n, ScopePy *scope) {
 /* Whether the read N of a name of SCOPE needs a check. */
 static int unset_read(Python *p, Tree *n, ScopePy *scope) {
   Binding *b = lookup(scope, text(n, "id"));
+  if (p->uses_cells) {
+    ScopePy *owner = name_owner(p, text(n, "id"));
+    Binding *stored = owner ? lookup(owner, text(n, "id")) : NULL;
+    if (stored && stored->cell) {
+      return 1;
+    }
+  }
   if (scope == p->scope && !b->global) {
     return n->unset;
   }
@@ -3275,6 +3295,10 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
     }
     for (Binding *b = names.bindings; b; b = b->next) {
       emit(p, "let $v_%s;", b->name);
+      if (p->uses_cells && !p->module->library) {
+        emit(p, "const $cell_%s=$linkedCell(()=>$v_%s,$x=>$v_%s=$x);", b->name, b->name,
+             b->name);
+      }
     }
   }
   p->scope = &local;
@@ -3312,6 +3336,11 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
       assign(p, to, id);
     }
     collect(p, field(g, "target"));
+    if (shared && p->uses_cells) {
+      for (Binding *b = local.bindings; b; b = b->next) {
+        b->cell = 1;
+      }
+    }
     for (Tree *test = field(g, "ifs"); test; test = more(test)) {
       emit(p, "if(!$bool(");
       expr(p, test);
@@ -4018,9 +4047,36 @@ static void documentation_text(Python *p, Tree *n) {
   emit(p, "%s", at);
 }
 
+/* The grammar compiler supplies the exact order of closure slots, including
+ * variables passed through an intermediate function which never reads them. */
+static Tree *closure_names(Python *p, Tree *n, const char *kind) {
+  if (p->uses_cells && !p->module->library) {
+    for (Tree *item = p->module->closures; item; item = more(item)) {
+      if (item->offset == n->offset) {
+        return field(item, kind);
+      }
+    }
+  }
+  return NULL;
+}
+
 static void function_text(Python *p, Tree *n) {
   if (p->uses_code && !p->module->library) {
     emit(p, "$fn.__code__=$codes%u.get(%zu);", p->module->id, n->offset);
+    if (p->uses_cells) {
+      emit(p, "Object.defineProperty($fn,'__closure__',{value:");
+      Tree *names = closure_names(p, n, "free");
+      if (names) {
+        emit(p, "$tuple([");
+        for (Tree *name = names; name; name = more(name)) {
+          emit(p, "$cell_%s,", name->text);
+        }
+        emit(p, "])");
+      } else {
+        emit(p, "null");
+      }
+      emit(p, "});");
+    }
   }
   if (documentation(p, n)) {
     emit(p, "$fn.__doc__=");
@@ -4157,6 +4213,16 @@ static void define(Python *p, Tree *n, int method) {
     }
   }
   declarations(p, body);
+  /* Each invocation owns one cell per captured binding. Its accessors operate
+   * on the lexical variable used by ordinary reads and nonlocal assignments. */
+  for (Tree *name = closure_names(p, n, "cell"); name; name = more(name)) {
+    Binding *b = lookup(&local, name->text);
+    if (b && (!b->outer || b->parameter)) {
+      b->cell = 1;
+      emit(p, "const $cell_%s=$linkedCell(()=>$v_%s,$x=>$v_%s=$x);", name->text,
+           name->text, name->text);
+    }
+  }
   if (lambda) {
     emit(p, "return ");
     expr(p, body);
@@ -4392,6 +4458,10 @@ static void class_def(Python *p, Tree *n, const char *variable) {
   }
   ScopePy parameters = {0};
   emit(p, "let $cls%zu;{", n->offset);
+  if (p->uses_cells && !p->module->library) {
+    emit(p, "const $cell___class__=$linkedCell(()=>$cls%zu,$x=>$cls%zu=$x);", n->offset,
+         n->offset);
+  }
   if (params) {
     type_parameters(p, params, &parameters);
   }
@@ -6422,6 +6492,9 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   }
   link_public_imports(p);
   p->coroutine_info |= listed(p->members->buffer, "CoroutineType");
+  if (p->uses_cells) {
+    p->uses_code = 1;
+  }
   if (p->coroutine_info) {
     p->names_traces = p->uses_code = 1;
   }
@@ -6440,7 +6513,9 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
       p->source = &description;
       Tree *data = parse_request(p, 1);
       p->source = main->source;
-      emit(p, "const $codes%u=$codeInfo.add(%u,%s);\n", m->id, m->id, data->text);
+      emit(p, "const $codes%u=$codeInfo.add(%u,%s);\n", m->id, m->id,
+           text(data, "metadata"));
+      m->closures = field(data, "scope");
     }
   }
   for (PyModule *m = main->next; m; m = m->next) {
