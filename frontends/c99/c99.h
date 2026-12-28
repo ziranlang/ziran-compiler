@@ -175,20 +175,34 @@ enum {
   C_KW_VALUE
 };
 
+/* Only quoted source literals need both decoded bytes and a spelling for
+ * stringification. The arena keeps this record alive across header reuse. */
 typedef struct {
-  int kind;
+  const char *spelling;
+  size_t length;
+  unsigned character;
+} CQuoted;
+
+typedef struct {
+  int kind, literal_kind;
   const char *text;
   size_t length;
-  unsigned long long integer;
-  int literal_kind;
-  const char *spelling; /* Preserve quotes and escapes for # expansion. */
-  size_t spelling_length;
-  double number;
+
+  union {
+    unsigned long long integer;
+    double number;
+    const CQuoted *quoted;
+  } value;
+
   size_t line;
   size_t column; /* byte offset in the source line: NO_MARK separates */
   const char *file;
   struct CHide *hideset;
 } CTok;
+
+static inline unsigned long long c99_token_integer(const CTok *t) {
+  return t->kind == C_TOK_CHAR ? t->value.quoted->character : t->value.integer;
+}
 
 enum {
   CX_INT,

@@ -1198,14 +1198,14 @@ static CExpr *primary_expression(C99 *c) {
   if (k == C_TOK_INT || k == C_TOK_CHAR) {
     CTok *t = &c->tokens[c->at++];
     CExpr *e = new_expr(c, CX_INT);
-    e->integer = t->integer;
+    e->integer = c99_token_integer(t);
     e->type = c99_int_type(k == C_TOK_CHAR ? C_INT : t->literal_kind);
     return e;
   }
   if (k == C_TOK_FLOAT) {
     CTok *t = &c->tokens[c->at++];
     CExpr *e = new_expr(c, CX_FLOAT);
-    e->number = t->number;
+    e->number = t->value.number;
     e->type = c99_int_type(t->literal_kind);
     return e;
   }

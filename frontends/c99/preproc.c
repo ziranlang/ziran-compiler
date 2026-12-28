@@ -416,9 +416,9 @@ static long long eval_unary(CEval *e, int *is_unsigned) {
   if (t->kind == C_TOK_INT || t->kind == C_TOK_CHAR) {
     e->at++;
     /* In #if, all integer types have the width of intmax_t or uintmax_t. */
-    *is_unsigned = t->kind == C_TOK_INT &&
-                   (t->integer > INT64_MAX || (t->text && strpbrk(t->text, "uU")));
-    return (long long)t->integer;
+    *is_unsigned = t->kind == C_TOK_INT && (t->value.integer > INT64_MAX ||
+                                            (t->text && strpbrk(t->text, "uU")));
+    return (long long)c99_token_integer(t);
   }
   if (t->kind == C_TOK_NAME) {
     e->at++;
@@ -615,7 +615,7 @@ static long long condition_value(C99 *c, CPreproc *p, size_t start, size_t end) 
       memset(&t, 0, sizeof t);
       t.kind = C_TOK_INT;
       t.literal_kind = C_INT;
-      t.integer = macro_find(p, tokens[i].text) ? 1 : 0;
+      t.value.integer = macro_find(p, tokens[i].text) ? 1 : 0;
       t.line = tokens[i].line;
       t.file = tokens[i].file;
       i++;
@@ -641,6 +641,10 @@ static long long condition_value(C99 *c, CPreproc *p, size_t start, size_t end) 
   free(sub.out);
   free(work);
   return value;
+}
+
+static const CQuoted *source_literal(const CTok *t) {
+  return t->kind == C_TOK_CHAR || t->kind == C_TOK_STRING ? t->value.quoted : NULL;
 }
 
 /* Expands one function-like macro invocation with substituted arguments. */
@@ -705,23 +709,26 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
         size_t total = 0;
         for (size_t k = 0; k < arg_counts[slot]; k++) {
           CTok *arg = &args[slot][k];
-          total += (arg->spelling ? arg->spelling_length : arg->length) + 1;
+          const CQuoted *quoted = source_literal(arg);
+          total += (quoted ? quoted->length : arg->length) + 1;
         }
         char *spelling = source_alloc(&c->frontend->arena, total + 1);
         size_t used = 0, previous_end = 0;
         for (size_t k = 0; k < arg_counts[slot]; k++) {
           CTok *arg = &args[slot][k];
+          const CQuoted *quoted = source_literal(arg);
           if (k && arg->column != previous_end) {
             spelling[used++] = ' ';
           }
-          size_t n = arg->spelling ? arg->spelling_length : arg->length;
-          memcpy(spelling + used, arg->spelling ? arg->spelling : arg->text, n);
+          size_t n = quoted ? quoted->length : arg->length;
+          memcpy(spelling + used, quoted ? quoted->spelling : arg->text, n);
           used += n;
           previous_end = arg->column + n;
         }
         spelling[used] = 0;
         CTok out = {0};
         out.kind = C_TOK_STRING;
+        out.value.quoted = NULL;
         out.text = spelling;
         out.length = used;
         out.line = t.line;
@@ -982,20 +989,29 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
           }
           /* Object-like: splice a copied body with the token's hideset plus
            * this macro, then rescan. */
-          CTok *body = malloc((m->body_count + 1) * sizeof *body);
-          if (!body) {
-            zx_error("out of memory");
+          if (m->body_count) {
+            CTok single;
+            CTok *body =
+                m->body_count == 1 ? &single : malloc(m->body_count * sizeof *body);
+            if (!body) {
+              zx_error("out of memory");
+            }
+            /* Hide sets are immutable. Every token in this replacement
+             * has the same expansion history and use site. */
+            CHide *hide = hide_with(p, t.hideset, m->name);
+            for (size_t k = 0; k < m->body_count; k++) {
+              body[k] = m->body[k];
+              body[k].hideset = hide;
+              body[k].line = t.line;
+              body[k].file = t.file;
+            }
+            p->depth++;
+            expand_stream(c, p, body, m->body_count);
+            p->depth--;
+            if (body != &single) {
+              free(body);
+            }
           }
-          for (size_t k = 0; k < m->body_count; k++) {
-            body[k] = copy_token(m->body[k]);
-            body[k].hideset = hide_with(p, t.hideset, m->name);
-            body[k].line = t.line;
-            body[k].file = t.file;
-          }
-          p->depth++;
-          expand_stream(c, p, body, m->body_count);
-          p->depth--;
-          free(body);
           i++;
           continue;
         }
@@ -1523,7 +1539,7 @@ void c99_preprocess(C99 *c) {
         CPreproc sub = {.scratch = &scratch, .macros = p.macros};
         expand_stream(c, &sub, tokens + i + 2, end - i - 2);
         if (!sub.out_count || sub.out_count > 2 || sub.out[0].kind != C_TOK_INT ||
-            !sub.out[0].integer || sub.out[0].integer > 2147483647 ||
+            !sub.out[0].value.integer || sub.out[0].value.integer > 2147483647 ||
             (sub.out_count == 2 && sub.out[1].kind != C_TOK_STRING)) {
           c99_error(c, t.line, t.file, "invalid #line directive");
         }
@@ -1541,7 +1557,7 @@ void c99_preprocess(C99 *c) {
           shared = 0;
         }
         for (size_t j = end; j < c->count && tokens[j].file == t.file; j++) {
-          tokens[j].line = (tokens[j].line - t.line - 1) + sub.out[0].integer;
+          tokens[j].line = (tokens[j].line - t.line - 1) + sub.out[0].value.integer;
           tokens[j].file = file;
         }
         free(sub.out);

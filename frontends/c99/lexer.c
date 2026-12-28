@@ -165,7 +165,7 @@ int c99_number_token(CTok *t) {
         return 0;
       }
       t->kind = C_TOK_INT;
-      t->integer = value;
+      t->value.integer = value;
       return 1;
     }
   }
@@ -187,7 +187,7 @@ int c99_number_token(CTok *t) {
   }
   t->kind = C_TOK_FLOAT;
   t->literal_kind = single ? C_FLOAT : C_DOUBLE;
-  t->number = single ? (double)strtof(spelling, NULL) : floating;
+  t->value.number = single ? (double)strtof(spelling, NULL) : floating;
   return 1;
 }
 
@@ -572,6 +572,7 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
       char *bytes = NULL;
       size_t bytes_length = 0;
       read_bytes(c, body, body_length, wide, &bytes, &bytes_length);
+      CQuoted *quoted = source_alloc(&c->frontend->arena, sizeof *quoted);
       i++;
       if (quote == '\'') {
         size_t cursor = 0;
@@ -583,15 +584,16 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
                        "character constants hold one character");
         }
         token(c, C_TOK_CHAR, bytes, bytes_length, start);
-        c->tokens[c->count - 1].integer = value;
+        quoted->character = value;
       } else {
         token(c, C_TOK_STRING, bytes, bytes_length, start);
       }
       CTok *literal = &c->tokens[c->count - 1];
       literal->literal_kind = wide ? C_INT : C_CHAR;
       literal->column = start - wide;
-      literal->spelling = text + literal->column;
-      literal->spelling_length = i - literal->column;
+      quoted->spelling = text + literal->column;
+      quoted->length = i - literal->column;
+      literal->value.quoted = quoted;
       continue;
     }
 

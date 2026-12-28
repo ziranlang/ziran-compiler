@@ -36,6 +36,11 @@ def main():
              "#define SPELL(while) #while",
              "static int JOIN(prefix_, data[]) = { 3, 7 };",
              "#define SELF SELF", "#define LEFT RIGHT", "#define RIGHT LEFT"]
+    # Replacements exercise each token payload, including the difference
+    # between a decoded literal and its original spelling under #.
+    lines += [r"#define QUOTED '\x41'", "#define EMPTY", "#define HALF 0.5",
+              "#define PAIR (QUOTED + QUOTED)", "#if QUOTED != 65 || PAIR != 130",
+              "#error wrong character in a conditional", "#endif"]
     lines.extend(f"#define value_{i} {i}" for i in range(1400))
     lines.extend(f"#define {name} {i + 5000}" for i, name in enumerate(collisions))
     # Remove the head, interior and tail of one deliberately colliding chain.
@@ -51,6 +56,8 @@ def main():
               "#error invalid defined result", "#endif",
               "int main(void) {", "int SELF = 11, LEFT = 13;", "long sum = (int)(UINT64_C(14695981039346656037) & 255);"]
     lines += ["sum += SELECT(0, 9, 42) + JOIN(value_, 2) + SPELL(word)[0] + prefix_data[1];"]
+    lines += [r"sum += EMPTY PAIR + (int)(HALF * 10) + SPELL('\x41')[1];",
+              r'sum += SPELL("a\n")[2] + SPELL(1.25)[1] + SPELL(123)[2];']
     lines.extend(f"sum += value_{i};" for i in range(1400))
     lines.extend(f"sum += {name};" for name in collisions)
     lines += ['printf("%ld %d %d %d %d %d\\n", sum, before, after,',
