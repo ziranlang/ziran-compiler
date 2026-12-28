@@ -44,6 +44,29 @@ static inline int pthread_getschedparam(pthread_t thread, int *policy,
   return error;
 }
 
+/* pthread setters return the error number and leave the caller's errno alone. */
+static inline int pthread_setschedparam(pthread_t thread, int policy,
+                                        const struct sched_param *param) {
+  if (thread != pthread_self()) {
+    return ESRCH;
+  }
+  int previous = errno;
+  int error = sched_setscheduler(thread, policy, param) < 0 ? errno : 0;
+  errno = previous;
+  return error;
+}
+
+static inline int pthread_setschedprio(pthread_t thread, int priority) {
+  if (thread != pthread_self()) {
+    return ESRCH;
+  }
+  struct sched_param param = {priority};
+  int previous = errno;
+  int error = sched_setparam(thread, &param) < 0 ? errno : 0;
+  errno = previous;
+  return error;
+}
+
 static inline int pthread_getname_np(pthread_t thread, char *buffer, size_t size) {
   if (thread != pthread_self()) {
     return ESRCH;

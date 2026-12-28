@@ -8,6 +8,16 @@
 #include <__intervals.h>
 #include <sys/utsname.h>
 
+#include <__resources.h>
+
+static inline int nice(int increment) {
+  zx_value data;
+  if (__c_resources(5, increment, 0, &data) < 0) {
+    return -1;
+  }
+  return (int)__c_info_field(data, 1);
+}
+
 static inline int __c_system_name(char *buffer, size_t capacity, int domain) {
   struct utsname names;
   if (uname(&names) < 0) {

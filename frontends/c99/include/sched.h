@@ -72,6 +72,27 @@ static inline int sched_getparam(pid_t pid, struct sched_param *param) {
   return 0;
 }
 
+static inline int sched_setparam(pid_t pid, const struct sched_param *param) {
+  if (!param) {
+    errno = EINVAL;
+    return -1;
+  }
+  return __c_info_status(zxv_call3(zxv_native("host.scheduler"), zxv_number(8),
+                                   zxv_number(pid), zxv_number(param->sched_priority)));
+}
+
+static inline int sched_setscheduler(pid_t pid, int policy,
+                                     const struct sched_param *param) {
+  if (!param) {
+    errno = EINVAL;
+    return -1;
+  }
+  zx_value args[4] = {zxv_number(9), zxv_number(pid), zxv_number(param->sched_priority),
+                      zxv_number(policy)};
+  return __c_info_status(
+      zxv_call(zxv_native("host.scheduler"), zxv_array_from(args, 4)));
+}
+
 static inline int sched_rr_get_interval(pid_t pid, struct timespec *interval) {
   zx_value data;
   if (__c_scheduler(2, pid, 0, &data) < 0) {
@@ -130,6 +151,15 @@ static inline int sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
   return 0;
 }
 
+static inline int sched_setaffinity(pid_t pid, size_t size, const cpu_set_t *set) {
+  if (!size || !set) {
+    errno = size ? EFAULT : EINVAL;
+    return -1;
+  }
+  return __c_info_status(zxv_call3(zxv_native("host.scheduler"), zxv_number(10),
+                                   zxv_number(pid), zxv_bytes_from(set, size)));
+}
+
 #define CPU_ALLOC_SIZE(n) ((((size_t)(n) + 63) / 64) * 8)
 
 static inline cpu_set_t *__sched_cpualloc(size_t count) {
@@ -177,10 +207,12 @@ static inline int __c_cpu_isset(size_t cpu, size_t size, const cpu_set_t *set) {
 #define CPU_CLR_S(cpu, n, set) __c_cpu_set((cpu), (n), (set), 0)
 #define CPU_ISSET_S(cpu, n, set) __c_cpu_isset((cpu), (n), (set))
 #define CPU_COUNT_S(n, set) __sched_cpucount((n), (set))
+#define CPU_EQUAL_S(n, a, b) (memcmp((a), (b), (n)) == 0)
 #define CPU_ZERO(set) CPU_ZERO_S(sizeof(cpu_set_t), set)
 #define CPU_SET(cpu, set) CPU_SET_S(cpu, sizeof(cpu_set_t), set)
 #define CPU_CLR(cpu, set) CPU_CLR_S(cpu, sizeof(cpu_set_t), set)
 #define CPU_ISSET(cpu, set) CPU_ISSET_S(cpu, sizeof(cpu_set_t), set)
 #define CPU_COUNT(set) CPU_COUNT_S(sizeof(cpu_set_t), set)
+#define CPU_EQUAL(a, b) CPU_EQUAL_S(sizeof(cpu_set_t), a, b)
 #endif
 #endif

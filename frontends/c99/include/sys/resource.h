@@ -20,6 +20,13 @@ static inline int getpriority(int which, id_t who) {
   return (int)__c_info_field(data, 1);
 }
 
+static inline int setpriority(int which, id_t who, int priority) {
+  zx_value args[4] = {zxv_number(4), zxv_number(which), zxv_number(who),
+                      zxv_number(priority)};
+  return __c_info_status(
+      zxv_call(zxv_native("host.resources"), zxv_array_from(args, 4)));
+}
+
 #define RLIMIT_CPU 0
 #define RLIMIT_FSIZE 1
 #define RLIMIT_DATA 2
