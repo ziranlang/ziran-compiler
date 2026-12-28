@@ -113,6 +113,12 @@ static inline void *mmap64(void *hint, size_t length, int prot, int flags, int f
   return __c_map_create(__c_page_round(length, page), page, file, offset, prot);
 }
 
+/* The LP32 kernel offset counts 4096-byte units. Widen before scaling. */
+static inline void *__mmap2(void *hint, size_t length, int prot, int flags, int fd,
+                            size_t pages) {
+  return mmap64(hint, length, prot, flags, fd, (off64_t)(uint32_t)pages * 4096);
+}
+
 static inline void *mmap(void *hint, size_t length, int prot, int flags, int fd,
                          off_t offset) {
   return mmap64(hint, length, prot, flags, fd, offset);
@@ -227,8 +233,8 @@ static inline void *mremap(void *address, size_t old_size, size_t new_size, int 
   if ((uint64_t)m->offset > INT64_MAX - start) {
     return __c_map_error(EOVERFLOW);
   }
-  void *result = __c_map_create(length, page, m->file, m->offset + start,
-                                PROT_READ | PROT_WRITE);
+  void *result =
+      __c_map_create(length, page, m->file, m->offset + start, PROT_READ | PROT_WRITE);
   if (result == MAP_FAILED) {
     return result;
   }

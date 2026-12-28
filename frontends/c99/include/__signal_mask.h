@@ -40,6 +40,7 @@ struct __c_disposition {
   unsigned pending;
 };
 struct __c_disposition __c_signals[65];
+
 /* Bionic starts with the reserved signal 32 blocked. Direct kernel mask
  * operations may later change it, including across delivery and queries. */
 struct __c_mask_state {
@@ -57,6 +58,7 @@ static inline sigset_t *__c_blocked_mask(void) {
   }
   return &__c_process_mask.mask;
 }
+
 #define __c_blocked (*__c_blocked_mask())
 sigset_t __c_pending;
 unsigned long __c_signal_generation;
@@ -83,8 +85,8 @@ static inline int __c_signal_valid(int number) {
   return 1;
 }
 
-static inline int sigaction(int number, const struct sigaction *action,
-                            struct sigaction *old) {
+static inline int __c_sigaction(int number, const struct sigaction *action,
+                                struct sigaction *old, int raw) {
   if (!__c_signal_valid(number) ||
       (action && (number == SIGKILL || number == SIGSTOP ||
                   action->sa_handler == SIG_ERR || action->sa_handler == SIG_HOLD))) {
@@ -104,7 +106,11 @@ static inline int sigaction(int number, const struct sigaction *action,
         __c_dequeue(number, NULL);
       }
     }
-    __c_mask_sanitize(&entry->action.sa_mask);
+    if (raw) {
+      __c_kernel_mask(&entry->action.sa_mask);
+    } else {
+      __c_mask_sanitize(&entry->action.sa_mask);
+    }
   }
   if (old) {
     *old = previous;
@@ -112,21 +118,57 @@ static inline int sigaction(int number, const struct sigaction *action,
   return 0;
 }
 
-static inline int sigaction64(int number, const struct sigaction64 *action,
-                              struct sigaction64 *old) {
+static inline int sigaction(int number, const struct sigaction *action,
+                            struct sigaction *old) {
+  return __c_sigaction(number, action, old, 0);
+}
+
+/* The legacy LP32 entry point transfers only the low mask word. The image
+ * uses two words for sigset_t, including when both arguments alias. */
+static inline int __sigaction(int number, const struct sigaction *action,
+                              struct sigaction *old) {
+  struct sigaction next;
+  if (action) {
+    next = *action;
+    next.sa_mask.words[1] = 0;
+  }
+  int result = __c_sigaction(number, action ? &next : NULL, old, 1);
+  if (!result && old) {
+    old->sa_mask.words[1] = 0;
+  }
+  return result;
+}
+
+static inline int __c_sigaction64(int number, const struct sigaction64 *action,
+                                  struct sigaction64 *old, int raw) {
   struct sigaction next, previous;
   if (action) {
     next.sa_flags = action->sa_flags;
     next.sa_handler = action->sa_handler;
     next.sa_mask = action->sa_mask;
   }
-  int result = sigaction(number, action ? &next : NULL, old ? &previous : NULL);
+  int result =
+      __c_sigaction(number, action ? &next : NULL, old ? &previous : NULL, raw);
   if (!result && old) {
     old->sa_flags = previous.sa_flags;
     old->sa_handler = previous.sa_handler;
     old->sa_mask = previous.sa_mask;
   }
   return result;
+}
+
+static inline int sigaction64(int number, const struct sigaction64 *action,
+                              struct sigaction64 *old) {
+  return __c_sigaction64(number, action, old, 0);
+}
+
+static inline int __rt_sigaction(int number, const struct sigaction64 *action,
+                                 struct sigaction64 *old, size_t size) {
+  if (size != sizeof(sigset64_t)) {
+    errno = EINVAL;
+    return -1;
+  }
+  return __c_sigaction64(number, action, old, 1);
 }
 
 static inline __c_handler signal(int number, __c_handler handler) {
