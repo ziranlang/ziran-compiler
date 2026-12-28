@@ -3239,6 +3239,10 @@ static void link_javascript(Frontend *f) {
    * the imports, and not with the initializers. */
   int has_defer = 0;
   for (SourceModule *m = f->modules; m; m = m->next) {
+    if (f->computed_defer && m->tree && m->index >= 0 && !m->script &&
+        frontend_javascript(m)) {
+      m->defer_target = 1;
+    }
     if (m->defer_target) {
       has_defer = 1;
       m->defer_slot = f->runtime->program.modules[m->index].slots++;

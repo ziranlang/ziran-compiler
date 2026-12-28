@@ -704,7 +704,8 @@ struct Frontend {
   uint64_t accessor_names; /* and a bit for each of their names. */
   /* No console call can format %j, so javascript/console links no JSON. */
   int console_without_json;
-  int module_lines; /* Error traces also name the lines of C modules. */
+  int computed_defer; /* A deferred request can name any linked JS module. */
+  int module_lines;   /* Error traces also name the lines of C modules. */
   struct PackageBinding *bindings;
   struct PackageSource *package_sources;
   struct ImportCache *import_cache;

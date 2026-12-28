@@ -4468,16 +4468,17 @@ static uint32_t deferred_evaluator(Function *f, SourceModule *target) {
  * adapter gets pairs in namespace key order, without the reserved then key. */
 static uint32_t deferred_namespace(Function *f, Node *n, SourceModule *target) {
   Words pairs = {0};
-  for (Node *property = n->items; property; property = property->next) {
-    if (!strcmp(property->text, "then")) {
+  for (Symbol *s = target->scope->symbols; s; s = s->next) {
+    if (s->is_type || (target->tree && !(s->declaration->flags & F_EXPORT)) ||
+        !strcmp(s->name, "then")) {
       continue;
     }
     Function child;
     start(&child, f->frontend, f->module, NULL, "<module binding>", 0);
-    uint32_t value = expression(&child, property->a);
+    uint32_t value = read_symbol(&child, s, n);
     EMIT(&child, RETURN, value);
     finish(&child);
-    uint32_t name = frontend_name(f->frontend, property->text);
+    uint32_t name = frontend_name(f->frontend, s->name);
     ZxValue *strings = f->frontend->runtime->program.strings;
     size_t i = pairs.count;
     push(&pairs, name);
@@ -4499,6 +4500,45 @@ static uint32_t deferred_namespace(Function *f, Node *n, SourceModule *target) {
   uint32_t evaluate = deferred_evaluator(f, target);
   uint32_t create = library_export(f, f->module->javascript_proxy, "deferredNamespace");
   return TEMP(f, CALL, create, evaluate, readers);
+}
+
+/* Resolve against image module IDs. A request for an unlinked file rejects
+ * without evaluating any module or accessing the host filesystem. */
+static uint32_t computed_namespace(Function *f, Node *n) {
+  Frontend *frontend = f->frontend;
+  ZxProgram *program = &frontend->runtime->program;
+  uint32_t resolve = library_export(f, f->module->javascript_proxy, "deferredRequest");
+  uint32_t base = TEMP(f, STRING, program->modules[f->module->index].id);
+  uint32_t path = expression(f, n->items);
+  uint32_t options = expression(f, n->items->next);
+  uint32_t id = TEMP(f, CALL, resolve, base, path, options);
+  uint32_t result = undefined(f);
+  Words done = {0};
+  for (SourceModule *m = frontend->modules; m; m = m->next) {
+    if (!m->defer_target || !frontend_javascript(m)) {
+      continue;
+    }
+    uint32_t name = TEMP(f, STRING, program->modules[m->index].id);
+    uint32_t match = TEMP(f, ARITH, 6, id, name);
+    uint32_t next = EMIT(f, BRANCH, match, 0);
+    Symbol target = {.namespace_module = m};
+    Node object = {.kind = N_OBJECT,
+                   .flags = F_ASYNC | F_IMPORT_DEFER,
+                   .symbol = &target,
+                   .source = n->source,
+                   .start = n->start};
+    uint32_t ns = expression_value(f, &object);
+    EMIT(f, MOVE, result, ns);
+    push(&done, EMIT(f, JUMP, 0));
+    output(f)->code[next].args[1] = output(f)->length;
+  }
+  uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
+  EMIT(f, THROW, TEMP(f, CALL, error, string(f, "module is not linked in this image")));
+  for (size_t i = 0; i < done.count; i++) {
+    output(f)->code[done.data[i]].args[0] = output(f)->length;
+  }
+  free(done.data);
+  return result;
 }
 
 static uint32_t expression_value(Function *f, Node *n) {
@@ -4956,6 +4996,10 @@ static uint32_t expression_value(Function *f, Node *n) {
     return await_value(f, n->a, expression(f, n->a));
   }
   case N_CALL: {
+    if ((n->flags & F_IMPORT_DEFER) && n->a->kind == N_NAME &&
+        !strcmp(n->a->text, "import")) {
+      return computed_namespace(f, n);
+    }
     if (n->flags & F_IMPORT_ASSET) {
       Node path = {.kind = N_STRING, .text = n->text};
       Node asset = {.kind = N_IMPORT,

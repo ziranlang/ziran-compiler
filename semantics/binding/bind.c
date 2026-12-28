@@ -2112,6 +2112,11 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     }
     break;
   case N_CALL:
+    if ((n->flags & F_IMPORT_DEFER) && n->a->kind == N_NAME &&
+        !strcmp(n->a->text, "import")) {
+      m->needs_javascript_proxy = 1;
+      f->computed_defer = 1;
+    }
     if (n->a->kind == N_NAME && !strcmp(n->a->text, "eval") && n->items &&
         n->items->kind == N_BINARY && !n->items->next && frontend_javascript(m) &&
         !m->script &&

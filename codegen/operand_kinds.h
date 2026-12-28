@@ -1873,7 +1873,7 @@ unsigned frontend_operand_rules(Frontend *f) {
     }
     scan.module = m;
     if (foreign || m == f->entry || m->script || m->dynamic_target ||
-        m->linked_target || m->script_entry) {
+        m->linked_target || m->defer_target || m->script_entry) {
       escape_exports(&scan, m);
     }
     scan_escapes(&scan, m->tree);

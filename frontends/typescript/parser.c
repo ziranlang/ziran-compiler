@@ -1469,6 +1469,41 @@ static int deferred_literal(Lexer look) {
   return token_is(&look, ")");
 }
 
+/* Evaluate both operands in the caller, then convert the specifier and
+ * resolve it in an async closure so abrupt conversions reject the promise. */
+static Node *computed_defer(Parser *p, Node *n) {
+  Lexer *l = &p->lex;
+  lex_next(l);
+  token_expect(l, ".");
+  token_expect(l, "defer");
+  token_expect(l, "(");
+  n->kind = N_CALL;
+  n->items = parse_expression(p, 2);
+  if (token_take(l, ",") && !token_is(l, ")")) {
+    n->items->next = parse_expression(p, 2);
+    token_take(l, ",");
+  }
+  token_expect(l, ")");
+  if (n->items->kind == N_STRING && frontend_relative_script(n->items->text)) {
+    Node *request = class_node(n, N_IMPORT, n->items->text);
+    request->flags = F_ASYNC;
+    request->next = p->synthetic_imports;
+    p->synthetic_imports = request;
+  }
+  Node *fn = n->a = class_node(n, N_FUNCTION, NULL);
+  fn->flags = F_ARROW | F_ASYNC;
+  fn->items = class_node(n, N_PARAM, NULL);
+  fn->items->a = class_node(n, N_NAME, "[[Specifier]]");
+  fn->items->next = class_node(n, N_PARAM, NULL);
+  fn->items->next->a = class_node(n, N_NAME, "[[Options]]");
+  Node *request = fn->a = class_node(n, N_CALL, NULL);
+  request->flags = F_IMPORT_DEFER;
+  request->a = class_node(n, N_NAME, "import");
+  request->items = class_node(n, N_NAME, "[[Specifier]]");
+  request->items->next = class_node(n, N_NAME, "[[Options]]");
+  return n;
+}
+
 static int source_import(Lexer look) {
   return token_take(&look, "import") && token_take(&look, ".") &&
          token_take(&look, "source") && token_is(&look, "(");
@@ -1604,6 +1639,13 @@ static Node *primary(Parser *p) {
   /* Document modules keep import() calls for the live browser module loader.
    * The synthetic namespace expression below belongs to headless modules. */
   int defer = token_is(l, "import") && deferred_literal(*l);
+  if (!defer && token_is(l, "import") && !p->website && !web_script(l->source)) {
+    Lexer look = *l;
+    lex_next(&look);
+    if (token_take(&look, ".") && token_is(&look, "defer") && !look.token.escaped) {
+      return computed_defer(p, n);
+    }
+  }
   if (token_is(l, "import") && !p->website && !web_script(l->source) &&
       (defer || literal_import(p))) {
     lex_next(l);
