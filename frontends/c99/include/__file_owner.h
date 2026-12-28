@@ -46,13 +46,17 @@ static inline int __c_chown_file(__c_file *file, uid_t owner, gid_t group) {
   if (!file) {
     return -1;
   }
-  uid_t uid;
-  gid_t gid;
-  if (__c_file_identity(&uid, &gid) < 0) {
-    return -1;
-  }
-  if ((owner != (uid_t)-1 && owner != uid) || (group != (gid_t)-1 && group != gid)) {
-    return __c_path_error(EINVAL);
+  /* A request to retain both IDs still updates mode and ctime. It needs no
+   * identity mapping, including on hosts with no process credential API. */
+  if (owner != (uid_t)-1 || group != (gid_t)-1) {
+    uid_t uid;
+    gid_t gid;
+    if (__c_file_identity(&uid, &gid) < 0) {
+      return -1;
+    }
+    if ((owner != (uid_t)-1 && owner != uid) || (group != (gid_t)-1 && group != gid)) {
+      return __c_path_error(EINVAL);
+    }
   }
   /* Linux drops set-user-ID on non-directories and set-group-ID only
    * when group execute is present, including unchanged ownership. */

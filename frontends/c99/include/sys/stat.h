@@ -55,10 +55,8 @@ static inline int mknodat(int fd, const char *path, mode_t mode, dev_t dev) {
   if (kind == S_IFDIR) {
     return __c_path_error(EPERM);
   }
-  if (kind == S_IFCHR || kind == S_IFBLK || kind == S_IFSOCK) {
-    return __c_path_error(ENOTSUP);
-  }
-  if (kind != S_IFREG && kind != S_IFIFO) {
+  int special = kind == S_IFCHR || kind == S_IFBLK || kind == S_IFSOCK;
+  if (!special && kind != S_IFREG && kind != S_IFIFO) {
     return __c_path_error(EINVAL);
   }
   char joined[FILENAME_MAX], name[FILENAME_MAX];
@@ -68,6 +66,10 @@ static inline int mknodat(int fd, const char *path, mode_t mode, dev_t dev) {
   }
   if (__c_at(name)) {
     return __c_path_error(EEXIST);
+  }
+  /* Report pathname errors before checking what the image can create. */
+  if (special) {
+    return __c_path_error(ENOTSUP);
   }
   __c_file *file = __c_create(name, 0);
   if (!file) {
