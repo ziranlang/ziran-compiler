@@ -1122,6 +1122,7 @@ static const char *const *library_exports(const char *module) {
                                           "float_repr_style",
                                           "get_int_max_str_digits",
                                           "getdefaultencoding",
+                                          "getfilesystemencodeerrors",
                                           "getfilesystemencoding",
                                           "getrecursionlimit",
                                           "hash_info",

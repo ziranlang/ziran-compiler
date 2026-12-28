@@ -315,6 +315,19 @@
     {"$sys_getdefaultencoding", "function $sys_getdefaultencoding() {\n"
                                 "  return () => 'utf-8';\n"
                                 "}\n"},
+    /* os_encoding.h preserves undecodable filename bytes as low surrogates. */
+    {"$sys_getfilesystemencodeerrors",
+     "function $sys_getfilesystemencodeerrors() {\n"
+     "  return (...args) => {\n"
+     "    if (args.length && args[args.length - 1]?.$keywords)\n"
+     "      throw $TypeError('sys.getfilesystemencodeerrors() takes no keyword "
+     "arguments');\n"
+     "    if (args.length)\n"
+     "      throw $TypeError('sys.getfilesystemencodeerrors() takes no arguments (' + "
+     "args.length + ' given)');\n"
+     "    return 'surrogateescape';\n"
+     "  };\n"
+     "}\n"},
     {"$sys_getfilesystemencoding", "function $sys_getfilesystemencoding() {\n"
                                    "  return () => 'utf-8';\n"
                                    "}\n"},
