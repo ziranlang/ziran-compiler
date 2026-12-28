@@ -134,6 +134,35 @@ int main(void) {
         invoke('check', *files, error='multiple definitions')
         entry.write_text('int lookup_160(void); int main(void) { return lookup_160(); }\n')
         invoke('check', entry, unit, error='undefined reference')
+        # Public functions must remain visible by default. A closed program
+        # can discard a dead recursive component requiring a host-only API.
+        closed = '-DZIRAN_C_WHOLE_PROGRAM'
+        entry.write_text("""int start(void);
+int main(void) { return start() != 42; }
+""")
+        unit.write_text("""int callback(void);
+static int (*dispatch)(void) = callback;
+int start(void) { return dispatch(); }
+int host_only(void);
+int dead_b(void);
+int dead_a(void) { return dead_b(); }
+int dead_b(void) { return host_only() + dead_a(); }
+""")
+        peer.write_text('int callback(void) { return 42; }\n')
+        invoke('check', *files, error='host_only')
+        invoke('check', *files, '-I', 'ZIRAN_C_WHOLE_PROGRAM', error='host_only')
+        invoke('build', *files, closed, '-o', 'closed.zx')
+        invoke('run', 'closed.zx')
+        entry.write_text('int dead_a(void); int main(void) { return dead_a(); }\n')
+        invoke('check', *files, closed, error='host_only')
+        (source / 'force.h').write_text('#define START (OFFSET + 1)\n')
+        (source / 'next.h').write_text('#ifndef START\n#error wrong order\n#endif\n')
+        entry.write_text('#include <value.h>\nint main(void) { return VALUE + START != 42; }\n')
+        (source / 'value.h').write_text('#define VALUE 40\n')
+        invoke('build', entry, '-include', 'force.h', '-I', 'source', '-DOFFSET=1',
+               '-include', 'source/next.h', '-o', 'forced.zx')
+        invoke('run', 'forced.zx')
+        invoke('check', entry, '-Isource', '-include', 'absent.h', error='absent.h')
         entry.write_text('int compiler_profile_enabled(void);\n'
                          'int main(void) { return compiler_profile_enabled(); }\n')
         invoke('build', entry, ROOT / 'src/compiler/core/profile.c', '--target', 'zx', '-o', 'profile.zx')

@@ -325,6 +325,13 @@ static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
 static void command_defines(C99 *c, CPreproc *p) {
   C99 option = {.frontend = c->frontend, .module = c->module};
   for (const char *const *arg = c->frontend->c_defines; *arg; arg++) {
+    if (!strcmp(*arg, "-I") || !strcmp(*arg, "-include")) {
+      if (!arg[1]) {
+        zx_error("missing argument for %s", *arg);
+      }
+      arg++;
+      continue;
+    }
     const char *equal = strchr(*arg, '=');
     size_t length = equal ? (size_t)(equal - *arg) : strlen(*arg);
     if (!length || strpbrk(*arg, "\r\n")) {
@@ -1167,6 +1174,18 @@ static char *include_source(C99 *c, const char *spelling, size_t line, const cha
     /* A new relative file could shadow a compiler header on the next run. */
     c->frontend->include_inputs = NULL;
   }
+  for (const char *const *arg = c->frontend->c_defines; arg && *arg; arg++) {
+    if (!strcmp(*arg, "-include")) {
+      arg++;
+    } else if (!strcmp(*arg, "-I")) {
+      const char *path = package_path(arena, *++arg, spelling);
+      char *text = read_file(c, path);
+      if (text) {
+        *resolved = path;
+        return text;
+      }
+    }
+  }
   const char *prefix = "ziran/dependencies/";
   size_t prefix_size = strlen(prefix);
   int dependency = angle && !strncmp(spelling, prefix, prefix_size);
@@ -1355,6 +1374,30 @@ void c99_preprocess(C99 *c) {
   } Input;
 
   Input *parent = NULL;
+  /* Process forced headers in command order, then resume the source. Like
+   * a quoted include, each can include siblings and sees every -D option. */
+  Input **tail = &parent;
+  for (const char *const *arg = c->frontend->c_defines; arg && *arg; arg++) {
+    if (!strcmp(*arg, "-I")) {
+      arg++;
+    } else if (!strcmp(*arg, "-include")) {
+      const char *path = *++arg;
+      char *text = read_file(c, path);
+      if (!text) {
+        text = include_source(c, path, 1, "<command line>", 1, &path);
+      }
+      Input *item = source_alloc(&scratch, sizeof *item);
+      item->tokens = header_tokens(c, path, text, strlen(text), &item->count, NULL);
+      item->shared = 1;
+      *tail = item;
+      tail = &item->parent;
+    }
+  }
+  if (parent) {
+    *tail = source_alloc(&scratch, sizeof **tail);
+    **tail = (Input){NULL, c->tokens, c->count, 0, 0};
+    c->count = 0;
+  }
   int shared = 0;
   size_t i = 0;
   while (i < c->count || parent) {

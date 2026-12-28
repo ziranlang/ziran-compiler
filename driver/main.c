@@ -306,17 +306,26 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(argv[i], "-o") && i + 1 < argc) {
       output = argv[++i];
-    } else if (ends(input, ".c") && !strncmp(argv[i], "-D", 2) &&
+    } else if (ends(input, ".c") &&
+               (!strncmp(argv[i], "-D", 2) || !strncmp(argv[i], "-I", 2) ||
+                !strcmp(argv[i], "-include")) &&
                (!strcmp(command, "build") || !strcmp(command, "check") ||
                 !strcmp(command, "encode") || !strcmp(command, "source"))) {
-      const char *definition = argv[i] + 2;
-      if (!*definition && i + 1 < argc) {
-        definition = argv[++i];
+      const char *option = argv[i];
+      const char *value = option + (option[1] == 'i' ? 8 : 2);
+      if (!*value && i + 1 < argc) {
+        value = argv[++i];
+      }
+      if (!*value || (option[1] == 'D' && *value == '-')) {
+        zx_error("invalid %s argument", option);
       }
       if (!defines) {
-        defines = source_alloc(&d.arena, (size_t)argc * sizeof *defines);
+        defines = source_alloc(&d.arena, (size_t)argc * 2 * sizeof *defines);
       }
-      defines[define_count++] = definition;
+      if (option[1] != 'D') {
+        defines[define_count++] = option[1] == 'I' ? "-I" : "-include";
+      }
+      defines[define_count++] = value;
       defines[define_count] = NULL;
     } else if (argv[i][0] != '-' &&
                ((ends(input, ".kt") && ends(argv[i], ".kt")) ||

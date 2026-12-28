@@ -20,12 +20,20 @@ READER = ROOT / 'spec/zx-spec/build/zx01-check'
 def sources():
     # Preserve lexical SDK paths, including symlinks, for quoted includes.
     # Use the makefile's actual source selection without invoking a build rule.
-    rule = 'bootstrap-inputs: ; @printf "%s\\n" $(COMPILER_SRCS) $(ZX_CORE)'
+    # Native LLVM consumes the host's frame layout. Its ABI deliberately
+    # differs from guest C, where size_t is 32 bits and pointers are 64 bits.
+    # Keep every frontend and the shared ZX backend in the portable build.
+    rule = ('bootstrap-inputs: ; @printf "%s\\n" src/compiler/driver/portable.c '
+            '$(filter-out src/compiler/driver/% src/compiler/codegen/native/%,'
+            '$(addprefix src/compiler/,$(file <$(COMPILER_LIST)))) '
+            'src/compiler/driver/packages/packages.c src/compiler/driver/web/html.c src/compiler/driver/web/website.c '
+            '$(HTML_DOCUMENT_SRCS) $(HOST_COMMON) $(ZX_JSON_HOST) '
+            '$(filter-out src/zx/launch.c src/zx/execute.c src/zx/async.c src/zx/fiber.c,$(ZX_PORTABLE))')
     paths = subprocess.check_output(
         ['make', '-s', '--no-print-directory', 'FTLC=0', 'TCC=0', '--eval=.PHONY: bootstrap-inputs',
          '--eval=' + rule, 'bootstrap-inputs'], cwd=ROOT, text=True).splitlines()
-    if not paths or paths[0] != 'src/compiler/driver/main.c':
-        raise SystemExit('missing compiler entry in SDK build inputs')
+    if not paths or paths[0] != 'src/compiler/driver/portable.c':
+        raise SystemExit('missing portable compiler entry in SDK build inputs')
     seen = set()
     for path in paths:
         source = ROOT / path
@@ -50,7 +58,10 @@ def main():
     if args.sources:
         print(*inputs, sep='\n')
         return
-    options = [*inputs, '-DZX_PORTABLE', '-D_GNU_SOURCE']
+    options = [*inputs, '-DZX_PORTABLE', '-D_GNU_SOURCE', '-DZX_NO_INTERPRETER',
+               '-DZX_NO_ASYNC', '-Isrc', '-include',
+               'src/compiler/frontends/c99/include/zx/runtime.h',
+               '-DZIRAN_C_WHOLE_PROGRAM', '-DZIRAN_COMPILER_ZX']
     env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_COMPILER_PROFILE='0')
     if args.check:
         subprocess.run([HOST, 'check', *options], cwd=ROOT, env=env, check=True)
@@ -73,7 +84,8 @@ def main():
             raise SystemExit('compiler images differ between bootstrap stages')
         # A compiler that merely reproduces its own image cannot pass this check.
         fixture = work / 'main.c'
-        fixture.write_text('int main(void) { return 6 * 7 != 42; }\n')
+        fixture.write_text('volatile double limit = 1.7976931348623157e308;\n'
+                           'int main(void) { return limit < 1e308 || 6 * 7 != 42; }\n')
         for label, command in [('host', [HOST]), ('guest', compiler)]:
             image = work / f'{label}.zx'
             subprocess.run([*command, 'build', fixture, '--target', 'zx', '-o', image],

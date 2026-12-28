@@ -5084,6 +5084,8 @@ enum { PRINT_PIECES = 48 };
 
 typedef struct {
   C99 *c;
+  int scanning;
+  C99 **owners;
   CFn **pending;
   size_t count, capacity;
   CVar *printf_var;
@@ -5117,6 +5119,12 @@ static void reach_function(Reach *r, CFn *fn) {
   if (r->count == r->capacity) {
     r->capacity = r->capacity ? r->capacity * 2 : 64;
     r->pending = resize_array(r->pending, r->capacity, sizeof *r->pending);
+    if (r->scanning) {
+      r->owners = resize_array(r->owners, r->capacity, sizeof *r->owners);
+    }
+  }
+  if (r->scanning) {
+    r->owners[r->count] = r->c;
   }
   r->pending[r->count++] = fn;
 }
@@ -5361,7 +5369,22 @@ static void reach_expr(Reach *r, CExpr *e) {
   if (!e) {
     return;
   }
-  if (e->kind == CX_CALL && e->a->kind == CX_NAME &&
+  if (r->scanning && e->kind == CX_NAME) {
+    CVar *var = (CVar *)e->cast;
+    if (var->type->kind == C_FUNCTION) {
+      CFn *fn = named_function(r->c, var);
+      SourceModule *owner = r->c->module;
+      if (!fn || !fn->defined) {
+        fn = linked_function(r->c, var->name, var->type, &owner);
+      }
+      C99 *previous = r->c;
+      r->c = owner->c99;
+      reach_function(r, fn);
+      r->c = previous;
+    }
+    return;
+  }
+  if (!r->scanning && e->kind == CX_CALL && e->a->kind == CX_NAME &&
       ((CVar *)e->a->cast)->type->kind == C_FUNCTION) {
     CVar *var = (CVar *)e->a->cast;
     int helper = closure_helper(var->name);
@@ -5412,7 +5435,7 @@ static void reach_expr(Reach *r, CExpr *e) {
     }
     return;
   }
-  if (e->kind == CX_ASSIGN && e->a->kind == CX_NAME) {
+  if (!r->scanning && e->kind == CX_ASSIGN && e->a->kind == CX_NAME) {
     ((CVar *)e->a->cast)->reassigned = 1;
   }
   switch (e->kind) {
@@ -5479,7 +5502,7 @@ static void reach_stmt(Reach *r, CStmt *s) {
     }
     break;
   case CS_EXPR:
-    if (!reach_print(r, s)) {
+    if (r->scanning || !reach_print(r, s)) {
       reach_expr(r, s->expr);
     }
     break;
@@ -5515,6 +5538,65 @@ static void reach_stmt(Reach *r, CStmt *s) {
 static void reach_pending(Reach *r) {
   while (r->count) {
     reach_stmt(r, r->pending[--r->count]->body);
+  }
+}
+
+/* Only a closed C executable can discard public definitions. Keep the
+ * usual per-unit pass for indirect runtime hooks and local optimizations.
+ * A scan does not rewrite expressions or allocate helper slots. */
+static void executable_roots(C99 *c) {
+  Frontend *f = c->frontend;
+  const char *const *d = f->c_defines;
+  while (d && *d && strcmp(*d, "ZIRAN_C_WHOLE_PROGRAM")) {
+    if (!strcmp(*d, "-I") || !strcmp(*d, "-include")) {
+      d++;
+    }
+    d++;
+  }
+  if (!d || !*d || !f->entry->c99 || !local_function(f->entry->c99, "main")) {
+    return;
+  }
+  Reach scan = {.scanning = 1};
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (!m->c99) {
+      return;
+    }
+  }
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    C99 *unit = scan.c = m->c99;
+    for (CFn *fn = unit->functions; fn; fn = fn->next) {
+      if (!fn->defined) {
+        continue;
+      }
+      if (!fn->is_static) {
+        linked_function(unit, fn->name, fn->type, NULL);
+      }
+      if ((unit->exports && !fn->is_static) || fn == unit->initializer ||
+          !strcmp(fn->name, "main") || !strncmp(fn->name, "__zxv_", 6) ||
+          (fn->is_static && !strncmp(fn->name, "__c_", 4))) {
+        reach_function(&scan, fn);
+      }
+    }
+    for (CVar *v = unit->file_scope->vars; v; v = v->next) {
+      if (v->type->kind != C_FUNCTION) {
+        reach_expr(&scan, v->init);
+      }
+    }
+  }
+  while (scan.count) {
+    CFn *fn = scan.pending[--scan.count];
+    scan.c = scan.owners[scan.count];
+    reach_stmt(&scan, fn->body);
+  }
+  free(scan.pending);
+  free(scan.owners);
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    for (CFn *fn = ((C99 *)m->c99)->functions; fn; fn = fn->next) {
+      if (!fn->is_static && !fn->reached) {
+        fn->defined = 0;
+      }
+      fn->reached = 0;
+    }
   }
 }
 
@@ -5675,6 +5757,9 @@ static void drop_unreachable(C99 *c) {
 
 void c99_prepare(C99 *c) {
   ZxProgram *p = &c->frontend->runtime->program;
+  if (!c->link_index) {
+    executable_roots(c);
+  }
   drop_unreachable(c);
   for (CVar *var = c->file_scope->vars; var; var = var->next) {
     if (var->type->kind == C_FUNCTION || (var->storage != 1 && var->storage != 2) ||

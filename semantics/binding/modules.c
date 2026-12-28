@@ -2680,13 +2680,21 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   }
   CompilerProfile parsing;
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
-  m->tree = count ? kotlin_package_parse(f, &m->source, files, count)
-            : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
-            : ends(path, ".java")                       ? java_parse(f, &m->source)
-            : ends(path, ".kt")                         ? kotlin_parse(f, &m->source)
-            : ends(path, ".kts") ? kotlin_script_parse(f, &m->source)
-            : ends(path, ".py")  ? python_parse(f, &m->source, !m->next)
-                                 : source_parse(&m->source, m->script);
+  m->tree =
+      count ? kotlin_package_parse(f, &m->source, files, count)
+      : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
+      : ends(path, ".java")                       ? java_parse(f, &m->source)
+      : ends(path, ".kt")                         ? kotlin_parse(f, &m->source)
+      : ends(path, ".kts")                        ? kotlin_script_parse(f, &m->source)
+#ifdef ZIRAN_COMPILER_ZX
+      : ends(path, ".py")
+          ? (source_error(&m->source, 0,
+                          "Python parsing requires the native compiler and python3"),
+             (Node *)NULL)
+#else
+      : ends(path, ".py") ? python_parse(f, &m->source, !m->next)
+#endif
+          : source_parse(&m->source, m->script);
   compiler_profile_leave(&parsing);
 parsed:
   if (m->script && (m->tree->flags & F_WEB_SCRIPT)) {
@@ -4046,11 +4054,13 @@ static int compile_source(ZxRuntime *runtime, const char *input,
 #ifdef __linux__
   python_parser_wait(&f.arena);
 #endif
+#ifndef ZIRAN_COMPILER_ZX
   /* The frontend retains even imports removed from the linked program. */
   if (script && (f.assets || f.website || f.bindings || f.package_sources ||
                  !python_script_inputs(&f, script))) {
     script->source.path = NULL;
   }
+#endif
   free(pool.slots);
   source_free(&f.arena);
   return 1;
