@@ -5459,6 +5459,14 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     if (only_annotates(p, n, module, name)) {
       continue;
     }
+    if (from && !strcmp(module, "xml") && !strcmp(text(a, "name"), "sax") &&
+        p->directory) {
+      PyModule *sax = run_modules(p, n, "xml.sax");
+      if (sax) {
+        emit(p, "%s=$module%u;", slot(p, name), sax->id);
+      }
+      continue;
+    }
     /* The XML-RPC client exposes the same package objects as ordinary imports.
      * Initialize them at the first import, after the program modules exist. */
     if (p->directory && listed(" xmlrpc xmlrpc.client ", module) &&

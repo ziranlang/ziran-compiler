@@ -167,10 +167,17 @@ static const struct {
   const char *name, *object;
 } intrinsic_modules[] = {{"builtins", "$builtins"},
                          {"math", "$math"},
+                         {"xml", "$lib_xml"},
                          {"json", "$lib_json"},
                          {"string", "$lib_string"},
                          {"contextlib", "$lib_contextlib"},
                          {"importlib", "$lib_importlib"}};
+
+/* xml is supplied by the intrinsic library. Its SAX child and descendants
+ * are ordinary Python files and keep their public dotted names. */
+static int xml_sax_module(const char *name) {
+  return !strcmp(name, "xml.sax") || !strncmp(name, "xml.sax.", 8);
+}
 
 /* Reads a module after the packages around it. */
 static PyModule *read_dotted(Python *p, const char *name) {
@@ -203,7 +210,11 @@ static PyModule *read_dotted(Python *p, const char *name) {
     return NULL;
   }
   PyModule *m;
-  const char *end = name - 1;
+  int sax = xml_sax_module(name);
+  if (sax) {
+    read_dotted(p, "xml");
+  }
+  const char *end = sax ? name + 3 : name - 1;
   do {
     end = strchr(end + 1, '.');
     m = read_module(
@@ -290,6 +301,9 @@ static void read_imports(Python *p, Tree *n) {
           continue;
         }
         PyModule *m = *name ? read_dotted(p, name) : NULL;
+        if (from && !strcmp(name, "xml") && !strcmp(text(a, "name"), "sax")) {
+          read_dotted(p, "xml.sax");
+        }
         if (from && strcmp(text(a, "name"), "*") && ((m && m->package) || !*name)) {
           read_module(p, *name ? join(p, name, ".", text(a, "name")) : text(a, "name"));
         }
@@ -369,7 +383,7 @@ static PyModule *star_module(Python *p, Tree *n) {
 static PyModule *run_modules(Python *p, Tree *n, const char *name) {
   PyModule *m = NULL;
   const char *end;
-  size_t length = 0;
+  size_t length = xml_sax_module(name) ? 4 : 0;
   do {
     end = strchr(name + length, '.');
     length = end ? (size_t)(end - name) : strlen(name);
@@ -387,6 +401,8 @@ static PyModule *run_modules(Python *p, Tree *n, const char *name) {
       const char *dot = strrchr(part, '.');
       emit(p, "$submodule($module%u,'%s',$module%u);", m->id, dot ? dot + 1 : part,
            next->id);
+    } else if (!strcmp(part, "xml.sax")) {
+      emit(p, "$submodule($lib_xml,'sax',$module%u);", next->id);
     } else {
       emit(p, "$import($module%u);", next->id);
     }
@@ -403,6 +419,8 @@ static void import_program(Python *p, Tree *n, Tree *a) {
     PyModule *m = run_modules(p, n, name);
     if (m && field(a, "asname")) {
       emit(p, "%s=$module%u;", slot(p, text(a, "asname")), m->id);
+    } else if (m && xml_sax_module(name)) {
+      emit(p, "%s=$lib_xml;", slot(p, "xml"));
     } else if (m) {
       const char *first = source_text(p->arena, name, strcspn(name, "."));
       emit(p, "%s=$module%u;", slot(p, first), find_module(p, first)->id);
