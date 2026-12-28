@@ -618,7 +618,8 @@ static char *resolve_path(Frontend *f, SourceModule *from, Node *node, const cha
   strcpy(candidate + dir, name);
   /* Dynamic requests need an exact file. Never reuse an extension search
    * for them or for resources. */
-  int dynamic = (node->flags & F_ASYNC) && !node->items;
+  int dynamic =
+      (node->flags & F_ASYNC) && (!node->items || (node->flags & F_IMPORT_DEFER));
   ResolvedImport **slot = NULL;
   if (source && !dynamic) {
     slot = import_slot(f, candidate, PACKAGE_SOURCE, FILE_IMPORT);
@@ -2752,10 +2753,10 @@ imports:
           check_json_members(m, n, dependency);
         }
         if (runtime && (n->flags & F_ASYNC)) {
-          if (n->items) {
-            dependency->dynamic_target = 1;
-          } else {
+          if (!n->items) {
             dependency->linked_target = 1;
+          } else if (!(n->flags & F_IMPORT_DEFER)) {
+            dependency->dynamic_target = 1;
           }
         } else if (runtime && values && dependency->tree) {
           *tail = source_alloc(&f->arena, sizeof **tail);
@@ -3205,7 +3206,16 @@ static void gather_async(Frontend *f, SourceModule *module, ModuleImport ***tail
 
 static void deferred_dependencies(Frontend *f) {
   unsigned visit = 0;
+  /* Gather before replacing any edge, including cycles and dynamic-only
+   * targets. A dynamic request starts its list when the expression runs. */
   for (SourceModule *m = f->modules; m; m = m->next) {
+    if (m->defer_target) {
+      ModuleImport **end = &m->defer_waits;
+      gather_async(f, m, &end, ++visit);
+    }
+  }
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    m->visit = 0;
     ModuleImport **tail = &m->imports;
     while (*tail) {
       ModuleImport *edge = *tail;
@@ -3213,19 +3223,13 @@ static void deferred_dependencies(Frontend *f) {
         tail = &edge->next;
         continue;
       }
-      ModuleImport *list = NULL, **end = &list;
-      gather_async(f, edge->target, &end, ++visit);
-      if (list) {
-        *end = edge->next;
-        *tail = list;
-        tail = end;
-      } else {
-        *tail = edge->next;
+      for (ModuleImport *e = edge->target->defer_waits; e; e = e->next) {
+        *tail = source_alloc(&f->arena, sizeof **tail);
+        (*tail)->target = e->target;
+        tail = &(*tail)->next;
       }
+      *tail = edge->next;
     }
-  }
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    m->visit = 0;
   }
 }
 

@@ -1458,6 +1458,17 @@ static int literal_import(Parser *p) {
   return token_is(&look, ")");
 }
 
+static int deferred_literal(Lexer look) {
+  if (!token_take(&look, "import") || !token_take(&look, ".") || look.token.escaped ||
+      !token_take(&look, "defer") || !token_take(&look, "(") ||
+      look.token.kind != TOK_STRING || !frontend_relative_script(look.token.text)) {
+    return 0;
+  }
+  lex_next(&look);
+  token_take(&look, ",");
+  return token_is(&look, ")");
+}
+
 static int source_import(Lexer look) {
   return token_take(&look, "import") && token_take(&look, ".") &&
          token_take(&look, "source") && token_is(&look, "(");
@@ -1592,16 +1603,25 @@ static Node *primary(Parser *p) {
   }
   /* Document modules keep import() calls for the live browser module loader.
    * The synthetic namespace expression below belongs to headless modules. */
+  int defer = token_is(l, "import") && deferred_literal(*l);
   if (token_is(l, "import") && !p->website && !web_script(l->source) &&
-      literal_import(p)) {
+      (defer || literal_import(p))) {
     lex_next(l);
+    if (defer) {
+      token_expect(l, ".");
+      token_expect(l, "defer");
+    }
     token_expect(l, "(");
     Node *request = class_node(n, N_IMPORT, parse_name(p));
+    token_take(l, ",");
     token_expect(l, ")");
-    request->flags = F_ASYNC;
+    request->flags = F_ASYNC | (defer ? F_IMPORT_DEFER : 0);
     Node *binding = request->items = class_node(n, N_BIND, "*");
     binding->a = class_node(n, N_NAME, NULL);
     binding->b = class_node(n, N_OBJECT, NULL);
+    if (defer) {
+      binding->b->flags |= F_IMPORT_DEFER | F_ASYNC;
+    }
     request->next = p->synthetic_imports;
     p->synthetic_imports = request;
     /* Resolve and type the namespace through the ordinary module graph. The

@@ -4787,11 +4787,31 @@ static uint32_t expression_value(Function *f, Node *n) {
                                             : NULL);
   case N_ARRAY:
   case N_OBJECT: {
+    if (n->kind == N_OBJECT && (n->flags & F_IMPORT_DEFER) && (n->flags & F_ASYNC) &&
+        !n->symbol) {
+      /* An absent dynamic file rejects the promise at the call site. */
+      uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
+      EMIT(f, THROW,
+           TEMP(f, CALL, error, string(f, "module is not linked in this image")));
+      return undefined(f);
+    }
     if (n->kind == N_OBJECT && n->symbol && n->symbol->namespace_module) {
       SourceModule *target = n->symbol->namespace_module;
       int defer = n->flags & F_IMPORT_DEFER;
       uint32_t module = target->index,
                slot = defer ? target->defer_slot : target->namespace_slot;
+      if (defer && (n->flags & F_ASYNC)) {
+        Words waiting = {0};
+        for (ModuleImport *edge = target->defer_waits; edge; edge = edge->next) {
+          SourceModule *dep = edge->target;
+          uint32_t evaluate = TEMP(f, GLOBAL_GET, dep->index, dep->evaluator);
+          push(&waiting, TEMP(f, CALL, evaluate));
+        }
+        for (size_t i = 0; i < waiting.count; i++) {
+          TEMP(f, AWAIT, waiting.data[i]);
+        }
+        free(waiting.data);
+      }
       if (!defer && target->deferred) {
         uint32_t evaluate = TEMP(f, GLOBAL_GET, module, target->evaluator);
         uint32_t completion = TEMP(f, CALL, evaluate);
