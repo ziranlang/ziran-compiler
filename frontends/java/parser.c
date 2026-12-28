@@ -558,7 +558,8 @@ static void binding(Java *j, const char *name, const char *simple, size_t at,
              * well as lambda objects. Record only explicit SDK imports. */
             if (!strcmp(name, "java.lang.Runnable") ||
                 !strcmp(name, "java.util.concurrent.Callable") ||
-                !strcmp(name, "java.util.function.Consumer")) {
+                !strcmp(name, "java.util.function.Consumer") ||
+                !strcmp(name, "java.util.function.IntFunction")) {
               declare(j, &j->android_actions, name, simple, 0);
             }
             return;
