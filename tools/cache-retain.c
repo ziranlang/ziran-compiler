@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "../driver/cache_retention.h"
+#include <sys/wait.h>
 
 int main(int argc, char **argv) {
   cache_force = argc < 2;
