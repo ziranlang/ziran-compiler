@@ -47,6 +47,34 @@ static inline char *__c_tz_name(timezone_t z, zx_value type) {
   return entry->text;
 }
 
+/* Explicit POSIX offsets and transition rules are self-contained. Keep
+ * database lookup for names, including legacy IDs such as EST5EDT. */
+static inline int __c_tz_explicit(const char *id) {
+  if (!id) {
+    return 0;
+  }
+  if (!*id || *id == '<' || strchr(id, ',') || strchr(id, ':')) {
+    return 1;
+  }
+  const char *p = id;
+  while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z')) {
+    p++;
+  }
+  if (p - id < 3) {
+    return 0;
+  }
+  if (*p == '+' || *p == '-') {
+    p++;
+  }
+  if (*p < '0' || *p > '9') {
+    return 0;
+  }
+  while (*p >= '0' && *p <= '9') {
+    p++;
+  }
+  return !*p;
+}
+
 static inline timezone_t tzalloc(const char *id) {
   /* A null ID selects the system zone independently of the C image's TZ. */
   if (!id) {
@@ -57,7 +85,10 @@ static inline timezone_t tzalloc(const char *id) {
     errno = ENOENT;
     return NULL;
   }
-  zx_value bytes = zxv_call1(zxv_native("time.zoneFile"), key);
+  zx_value bytes = zxv_undefined();
+  if (!__c_tz_explicit(id)) {
+    bytes = zxv_call1(zxv_native("time.zoneFile"), key);
+  }
   int file = zxv_is_string(bytes);
   zx_value parsed = __zxv_protect_call(zxv_callback(__c_tz_parse), file ? bytes : key,
                                        zxv_boolean(file));
@@ -112,10 +143,39 @@ static inline struct tm *localtime_rz(timezone_t z, const time_t *timer,
   return out->tm_zone ? out : NULL;
 }
 
+/* POSIX rules may switch twice within a day. Enumerate both declared
+ * offsets and project each candidate back to the requested wall time. */
+static inline int __c_tz_instants(timezone_t z, time_t wall, double *early,
+                                  double *late) {
+  zx_value rules = __c_tz_get(z->data, "rules");
+  if (__c_tz_tz_missing(rules)) {
+    rules = z->data;
+    if (zxv_length(__c_tz_get(rules, "at")) ||
+        __c_tz_tz_missing(__c_tz_get(rules, "summer"))) {
+      return ziran_zone_instants(wall, __c_tz_zone_offset, &z->data, early, late);
+    }
+  }
+  int count = 0;
+  for (int i = 0; i < 2; i++) {
+    int offset = __c_tz_field(__c_tz_get(rules, i ? "summer" : "standard"), "offset");
+    time_t utc = wall - offset;
+    if (__c_tz_zone_offset(&z->data, utc) == offset && (!count || utc != *early)) {
+      if (!count || utc < *early) {
+        *early = utc;
+      }
+      if (!count || utc > *late) {
+        *late = utc;
+      }
+      count++;
+    }
+  }
+  return count;
+}
+
 static inline time_t mktime_z(timezone_t z, struct tm *t) {
   time_t wall = __c_wall_seconds(t);
   double early, late;
-  int count = ziran_zone_instants(wall, __c_tz_zone_offset, &z->data, &early, &late);
+  int count = __c_tz_instants(z, wall, &early, &late);
   struct tm result;
   time_t utc;
   for (int i = 0; i < count; i++) {
