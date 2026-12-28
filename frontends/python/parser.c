@@ -1205,6 +1205,8 @@ static const char *const *library_exports(const char *module) {
   static const char *const sys_names[] = {"__stderr__",
                                           "__stdin__",
                                           "__stdout__",
+                                          "addaudithook",
+                                          "audit",
                                           "argv",
                                           "byteorder",
                                           "copyright",
