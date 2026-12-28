@@ -1028,9 +1028,15 @@ static Text signature_slots(Parser look, Text *names) {
       if (names) {
         *names = fmt(&look, "%s%s,", *names, previous);
       }
-      result = fmt(&look, "%s%s", result, at(&look, "suspend") ? "s" : "v");
+      result = fmt(&look, "%s%s", result,
+                   at(&look, "suspend") ? "s"
+                   : at(&look, "(")     ? "f"
+                                        : "v");
       slot = 1;
       continue;
+    }
+    if (!depth && slot && at(&look, "=") && *result) {
+      result = fmt(&look, "%.*sd", (int)strlen(result) - 1, result);
     }
     if (at(&look, "(") || at(&look, "[") || at(&look, "{") || at(&look, "<")) {
       depth++;
@@ -1056,6 +1062,9 @@ static Text argument_slots(Parser *p, Text label) {
   }
   Name *entry = !strncmp(label, "this.", 5) ? find_name(p->fields, label + 5)
                                             : find_name(p->results, label);
+  if (!entry && strchr(label, '.')) {
+    entry = find_name(p->properties, label);
+  }
   return entry && entry->slots ? entry->slots : "";
 }
 
@@ -2198,6 +2207,34 @@ static Text primary(Parser *p, Numeric *kind) {
   }
   if (!has(p->locals, n) && !has(p->fields, n) && !lookup(p->source_types, n)) {
     Text owner = lookup(p->type_imports, n);
+    if (!strcmp(n, "java") && !owner) {
+      Parser path = *p;
+      if (take(&path, ".") && take(&path, "io") && take(&path, ".") &&
+          (at(&path, "ByteArrayOutputStream") || at(&path, "ByteArrayInputStream") ||
+           at(&path, "RandomAccessFile") || at(&path, "File") ||
+           at(&path, "IOException"))) {
+        n = next(&path);
+        *p = path;
+        owner = fmt(p, "java.io.%s", n);
+      }
+    }
+    if (owner && (!strcmp(owner, "java.io.File") ||
+                  !strcmp(owner, "java.io.RandomAccessFile"))) {
+      p->files_used = p->android_context = p->map_used = p->sequence_used = 1;
+      Text klass = !strcmp(owner, "java.io.File") ? "$KFile" : "$KRandomAccessFile";
+      if (at(p, "(")) {
+        return fmt(p, "new %s(%s)", klass, arguments(p));
+      }
+      if (at(p, ".")) {
+        return klass;
+      }
+    }
+    if (owner && !strcmp(owner, "java.io.IOException") && at(p, "(")) {
+      p->exception_types |= 4;
+      Text message = arguments(p);
+      return fmt(p, "({$exception:'IOException',message:%s})",
+                 *message ? message : "null");
+    }
     if (at(p, ".") && ((owner && !strcmp(owner, "java.security.MessageDigest")) ||
                        (!owner && !strcmp(n, "MessageDigest") &&
                         has(p->wildcards, "java.security.")))) {
@@ -3351,13 +3388,37 @@ static Text primary(Parser *p, Numeric *kind) {
        at(p, "("))) {
     return indexed_collection(p, n);
   }
-  if (!binding && !strcmp(n, "Int") && at(p, ".") && !lookup(p->source_types, n)) {
+  if (!binding &&
+      (!strcmp(n, "Int") || !strcmp(n, "Long") || !strcmp(n, "Float") ||
+       !strcmp(n, "Double")) &&
+      at(p, ".") && !lookup(p->source_types, n)) {
     Parser look = *p;
     next(&look);
+    if (!strcmp(n, "Float") || !strcmp(n, "Double")) {
+      int single = !strcmp(n, "Float");
+      Text value = at(&look, "NaN")                 ? "NaN"
+                   : at(&look, "POSITIVE_INFINITY") ? "Infinity"
+                   : at(&look, "NEGATIVE_INFINITY") ? "(-Infinity)"
+                   : at(&look, "MAX_VALUE")
+                       ? (single ? "3.4028234663852886e38" : "1.7976931348623157e308")
+                   : at(&look, "MIN_VALUE")
+                       ? (single ? "1.401298464324817e-45" : "5e-324")
+                       : NULL;
+      if (value) {
+        next(&look);
+        *p = look;
+        *kind = single ? SINGLE : FLOATING;
+        return value;
+      }
+    }
     int low = at(&look, "MIN_VALUE");
     if (low || at(&look, "MAX_VALUE")) {
       next(&look);
       *p = look;
+      if (!strcmp(n, "Long")) {
+        *kind = WIDE_INTEGER;
+        return low ? "(-9223372036854775808)" : "9223372036854775807";
+      }
       *kind = INTEGER;
       return low ? "(-2147483648)" : "2147483647";
     }
@@ -3685,8 +3746,8 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
               strcmp(dot, ".") ? "$xs===null?null:" : "", x));
     }
   }
-  if (p->files_used && !has(p->extensions, n) && !strcmp(n, "listFiles") &&
-      at(p, "(")) {
+  if (p->files_used && !has(p->extensions, n) &&
+      (!strcmp(n, "listFiles") || !strcmp(n, "list")) && at(p, "(")) {
     Parser look = *p;
     next(&look);
     if (take(&look, ")")) {
@@ -3763,6 +3824,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                                    : value_kind == INTEGER    ? "false"
                                                               : "null"));
     }
+  }
+  if (!strcmp(n, "inputStream") && !has(p->extensions, n) && at(p, "(") &&
+      !strcmp(dot, ".")) {
+    p->bytes_used = 1;
+    Text args = arguments(p);
+    return fmt(p, "$kInputStream(%s%s%s)", x, *args ? "," : "", args);
   }
   if (!strcmp(n, "byteInputStream") && !has(p->extensions, n) && at(p, "(")) {
     Parser look = *p;
@@ -4171,7 +4238,11 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     int shuffled = !strcmp(n, "shuffled");
     Text result = fmt(p, "%s(%s%s%s)", shuffled ? "$kShuffled" : "$kRandomElement", x,
                       *args ? "," : "", args);
-    return shuffled ? collection_result(p, &p->list_expressions, result) : result;
+    if (!shuffled) {
+      return result;
+    }
+    p->equality_used = 1;
+    return collection_result(p, &p->list_expressions, fmt(p, "$kList(%s)", result));
   }
   if (!strcmp(n, "forEachLine") && !has(p->extensions, n) && at(p, "{")) {
     Text fn = named_lambda(p, 0, n);
@@ -4411,6 +4482,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     Text key = named_lambda(p, 0, n);
     p->map_used = 1;
     return fmt(p, "new $KGrouping(%s,%s)", x, key);
+  }
+  if (!strncmp(x, "new $KGrouping(", 15) && !strcmp(n, "eachCount") && at(p, "(")) {
+    need(p, "(");
+    need(p, ")");
+    return collection_result(p, &p->map_expressions,
+                             fmt(p, "(%s).fold(0,($count:number)=>$count+1)", x));
   }
   if (!strncmp(x, "new $KGrouping(", 15) && !strcmp(n, "fold") && at(p, "(")) {
     Text initial = arguments(p);
@@ -4761,7 +4838,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       return mapped;
     }
     Text result = fmt(p, "%s%s%s(%s)", x, dot, n, named_lambda(p, 0, n));
-    if (!strcmp(n, "filter") && !has(p->extensions, n)) {
+    if ((!strcmp(n, "filter") || !strcmp(n, "flatMap")) && !has(p->extensions, n)) {
+      p->equality_used = 1;
+      result =
+          collection_result(p, &p->list_expressions, fmt(p, "$mappedList(%s)", result));
       Text item = element_type(p, x);
       if (item) {
         associate(p, &p->element_types, result, item);
@@ -4808,8 +4888,17 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
         p, set_receiver(p, out) ? &p->set_expressions : &p->list_expressions, result);
   }
   Text method_key = fmt(p, "%s.%s", x, n);
-  if (!lookup(p->method_params, method_key) && local && local->declared_type) {
-    method_key = fmt(p, "%s.%s", local->declared_type, n);
+  if (!lookup(p->method_params, method_key)) {
+    Text owner = receiver_type(p, x);
+    if (!owner && !strncmp(x, "new ", 4)) {
+      Text end = strchr(x + 4, '(');
+      if (end) {
+        owner = source_text(p->src->arena, x + 4, end - x - 4);
+      }
+    }
+    if (owner) {
+      method_key = fmt(p, "%s.%s", owner, n);
+    }
   }
   if ((!strcmp(n, "mod") || !strcmp(n, "div")) && !has(p->extensions, n) &&
       !lookup(p->method_params, method_key) &&
@@ -5080,6 +5169,17 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     }
     return fmt(p, "$coerceIn(%s,%s)", x, a);
   }
+  if ((!strcmp(n, "substringBeforeLast") || !strcmp(n, "substringAfterLast")) &&
+      !has(p->extensions, n)) {
+    return collection_result(
+        p, &p->string_expressions,
+        fmt(p,
+            "(($s:string,$delimiter:string,$missing:string=$s)=>{const "
+            "$i=$s.lastIndexOf($delimiter);return $i<0?$missing:%s;})(%s,%s)",
+            !strcmp(n, "substringBeforeLast") ? "$s.slice(0,$i)"
+                                              : "$s.slice($i+$delimiter.length)",
+            x, a));
+  }
   if ((!strcmp(n, "substringBefore") || !strcmp(n, "substringAfter")) &&
       !strcmp(dot, ".")) {
     p->substring = 1;
@@ -5119,14 +5219,21 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                "result==='string'?result:$kList(result);})(%s,%s)",
                strcmp(dot, "?.") ? "" : "if($xs==null)return null;", x, a);
   }
-  if (!strcmp(n, "take") || !strcmp(n, "drop")) {
+  if (!strcmp(n, "take") || !strcmp(n, "drop") || !strcmp(n, "dropLast")) {
     p->equality_used = 1;
-    return fmt(
-        p,
-        "(($xs:any,$n:number)=>{if($n<0)throw "
-        "{$exception:'IllegalArgumentException'};const result=$xs.slice(%s);return "
-        "typeof result==='string'?result:$kList(result);})(%s,%s)",
-        !strcmp(n, "take") ? "0,$n" : "$n", x, a);
+    Text result =
+        fmt(p,
+            "(($xs:any,$n:number)=>{if($n<0)throw "
+            "{$exception:'IllegalArgumentException'};const result=$xs.slice(%s);return "
+            "typeof result==='string'?result:$kList(result);})(%s,%s)",
+            !strcmp(n, "take")   ? "0,$n"
+            : !strcmp(n, "drop") ? "$n"
+                                 : "0,Math.max(0,$xs.length-$n)",
+            x, a);
+    if (collection_expression(p->list_expressions, x)) {
+      collection_result(p, &p->list_expressions, result);
+    }
+    return result;
   }
   if (!strcmp(n, "get") && *a && local && local->declared_type &&
       !strcmp(local->declared_type, "$KJSONObject")) {
@@ -5142,8 +5249,45 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     p->equality_used = 1;
     return fmt(p, "new $KReversed(%s)", x);
   }
+  if (!strcmp(n, "toShortArray") && !*a && !has(p->extensions, n)) {
+    return fmt(p, "[...%s]", x);
+  }
+  if (!strcmp(n, "copyOf") && !has(p->extensions, n)) {
+    return fmt(
+        p,
+        "(($xs:any,$n:any)=>{if($n===undefined)return $xs.slice();if($n<0)throw "
+        "{$exception:'NegativeArraySizeException'};const "
+        "$out=$xs.slice(0,$n);while($out.length<$n)$out.push(0);return $out;})(%s,%s)",
+        x, *a ? a : "undefined");
+  }
+  if (!strcmp(n, "flatten") && !*a && !has(p->extensions, n)) {
+    p->equality_used = 1;
+    return collection_result(
+        p, &p->list_expressions,
+        fmt(p,
+            "(($rows:any)=>{const $out:any[]=[];for(const $row of $rows)for(const $v "
+            "of $row)$out.push($v);return $kList($out);})(%s)",
+            x));
+  }
+  if (!strcmp(n, "contentEquals") && *a && !has(p->extensions, n)) {
+    p->equality_used = 1;
+    return fmt(
+        p,
+        "(($a:any,$b:any)=>{if($a===$b)return "
+        "true;if($a==null||$b==null||$a.length!==$b.length)return false;"
+        "for(let $i=0;$i<$a.length;++$i){const $x=$a[$i],$y=$b[$i];if(typeof "
+        "$x==='number'? "
+        "($x===$y?($x===0&&1/$x!==1/$y):($x===$x||$y===$y)):!$kEquals($x,$y))return "
+        "false;}return true;})(%s,%s)",
+        x, a);
+  }
   if (!strcmp(n, "reversed")) {
-    return fmt(p, "%s.slice().reverse()", x);
+    p->equality_used = 1;
+    return fmt(p,
+               "(($xs:any)=>typeof "
+               "$xs==='string'?Array.from($xs).reverse().join(''):$kList($xs.slice()."
+               "reverse()))(%s)",
+               x);
   }
   if (!strcmp(n, "toString") && local && local->declared_type &&
       !strcmp(local->declared_type, "$KByteArrayOutputStream")) {
@@ -5249,6 +5393,11 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     *kind = items ? numeric_type(items) : NON_NUMERIC;
     return fmt(p, "$sum(%s)", x);
   }
+  if (!strcmp(n, "filter") && !has(p->extensions, n)) {
+    p->equality_used = 1;
+    return collection_result(p, &p->list_expressions,
+                             fmt(p, "$mappedList(%s%sfilter(%s))", x, dot, a));
+  }
   if (!strcmp(n, "map") && !has(p->extensions, n) &&
       !(local && local->declared_type &&
         lookup(p->source_types, local->declared_type))) {
@@ -5328,6 +5477,16 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       x = take(p, "?") ? checked_value(p, x, 1) : fmt(p, "(%s as %s)", x, type(p));
       continue;
     }
+    if (at(p, ":")) {
+      Parser look = *p;
+      next(&look);
+      if (take(&look, ":")) {
+        *p = look;
+        x = fmt(p, "(($target:any)=>$target.%s.bind($target))(%s)", name(p), x);
+        kind = NON_NUMERIC;
+        continue;
+      }
+    }
     Text test = min <= 6 ? infix_test(p, x) : NULL;
     if (test) {
       kind = NON_NUMERIC;
@@ -5393,6 +5552,9 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       }
       int file_listing = p->files_used && !strcmp(x, "$receiver.listFiles");
       x = fmt(p, suspend_call ? "(yield* %s(%s))" : "%s(%s)", x, named_arguments(p, x));
+      if (function && function->element_type) {
+        associate(p, &p->element_types, x, function->element_type);
+      }
       if (file_listing) {
         collection_result(p, &p->list_expressions, x);
       }
@@ -5405,6 +5567,18 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     if (take(p, "[")) {
       kind = NON_NUMERIC;
       Text index = expr(p, 0);
+      if (at(p, ",")) {
+        while (take(p, ",")) {
+          if (at(p, "]")) {
+            break;
+          }
+          index = fmt(p, "%s,%s", index, expr(p, 0));
+        }
+        need(p, "]");
+        x = take(p, "=") ? fmt(p, "%s.set(%s,%s)", x, index, expr(p, 1))
+                         : fmt(p, "%s.get(%s)", x, index);
+        continue;
+      }
       need(p, "]");
       if (map_receiver(p, x)) {
         if (take(p, "=")) {
@@ -5417,7 +5591,11 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
           }
         }
       } else {
+        Text item = element_type(p, x);
         x = fmt(p, "%s[%s]", x, index);
+        if (item && !strncmp(item, "$items:", 7)) {
+          associate(p, &p->element_types, x, item + 7);
+        }
       }
       continue;
     }
@@ -5510,6 +5688,15 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     }
     if (!strcmp(op, "+=")) {
       Text target = receiver_type(p, x);
+      if (target && !strcmp(target, "MutableSet") && !lookup(p->source_types, target)) {
+        p->equality_used = 1;
+        x = fmt(p,
+                "(($set:any,$item:any)=>{if(!$kContains($set,$item))$set.push($item);})"
+                "(%s,%s)",
+                x, y);
+        kind = NON_NUMERIC;
+        continue;
+      }
       if (target && !strcmp(target, "MutableList") &&
           !lookup(p->source_types, target)) {
         Text source = receiver_type(p, y);
@@ -5521,7 +5708,11 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
         continue;
       }
     }
-    if (!strcmp(op, "+") && collection_expression(p->list_expressions, x)) {
+    Text lhs_type = !strcmp(op, "+") ? receiver_type(p, x) : NULL;
+    if (!strcmp(op, "+") && (collection_expression(p->list_expressions, x) ||
+                             (lhs_type && (!strcmp(lhs_type, "List") ||
+                                           !strcmp(lhs_type, "MutableList"))))) {
+      p->equality_used = 1;
       x = collection_result(p, &p->list_expressions,
                             fmt(p, "$kList(%s.concat(%s))", x, y));
       kind = NON_NUMERIC;
@@ -5547,7 +5738,14 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
     }
     if (prec == 9) {
       p->ranges = 1;
-      x = fmt(p, "$kotlinRange(%s,%s,%s)", x, y, op);
+      if (*x == 39 && *y == 39) {
+        x = fmt(p,
+                "$kotlinRange(%s.charCodeAt(0),%s.charCodeAt(0),%s).map(($c:number)=>"
+                "String.fromCharCode($c))",
+                x, y, op);
+      } else {
+        x = fmt(p, "$kotlinRange(%s,%s,%s)", x, y, op);
+      }
       if (kind && kind <= WIDE_INTEGER && right && right <= WIDE_INTEGER) {
         Text item = kind == INTEGER && right == INTEGER ? "Int" : "Long";
         associate(p, &p->element_types, x, item);
@@ -6032,8 +6230,12 @@ static Text stmt(Parser *p) {
     } else if (!annotated && !strncmp(v, "new $KStateFlow", 15)) {
       declared_type = "$KStateFlow";
     }
+    if (!annotated && (collection_expression(p->list_expressions, v) ||
+                       !strncmp(v, "$mappedList(", 12))) {
+      declared_type = "List";
+    }
     if (!annotated && set_receiver(p, v)) {
-      declared_type = "Set";
+      declared_type = !strcmp(constructor, "mutableSetOf") ? "MutableSet" : "Set";
     }
     if (!annotated && !strncmp(v, "new RegExp(", 11)) {
       declared_type = "Regex";
@@ -6304,8 +6506,8 @@ static Text function(Parser *p, FunctionKind method) {
         extension_entry->required_args = arity;
       }
     }
+    parameter_names = fmt(p, "%s%s,", parameter_names, parameter);
     if (render) {
-      parameter_names = fmt(p, "%s%s,", parameter_names, parameter);
       slots = fmt(p, "%s%s", slots,
                   p->locals->content == 5   ? "F"
                   : p->locals->content == 4 ? "B"
@@ -6325,6 +6527,9 @@ static Text function(Parser *p, FunctionKind method) {
     extension_entry->fixed_args = arity;
     extension_entry->signature_known = 1;
   }
+  if (!render && !extension_entry && method == TOP_FUNCTION && *parameter_names) {
+    associate(p, &p->method_params, n, parameter_names);
+  }
   if (render) {
     p->composables->slots = slots;
     p->composables->parameters = parameter_names;
@@ -6336,6 +6541,13 @@ static Text function(Parser *p, FunctionKind method) {
   }
   if (extension_entry) {
     extension_entry->numeric = declared;
+  }
+  Parser return_type = *p;
+  Text nested_item = NULL;
+  if (annotated && take(&return_type, "List") && take(&return_type, "<") &&
+      (take(&return_type, "Set") || take(&return_type, "List")) &&
+      take(&return_type, "<") && numeric_type(return_type.token)) {
+    nested_item = fmt(p, "$items:%s", return_type.token);
   }
   Text ret = annotated ? fmt(p, ":%s", type(p)) : "";
   generic = constraints(p, generic);
@@ -6368,6 +6580,7 @@ static Text function(Parser *p, FunctionKind method) {
   if (method == TOP_FUNCTION || method == LOCAL_FUNCTION) {
     bind_name(p, &p->results, n);
     p->results->slots = callbacks;
+    p->results->element_type = nested_item;
     p->results->numeric = annotated ? declared : inferred;
     if (annotated) {
       p->results->declared_type = ret + 1;

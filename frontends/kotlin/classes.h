@@ -289,6 +289,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
     bind_name(p, &p->getters, n);
   }
   Text named_values = "";
+  Text constructor_names = "";
   Text copy_names = "", copy_params = "", copy_values = "", comparison = "";
   Text encode_fields = "", decode_fields = "", checks = "";
   int portable = data && !outer_class_label && !*generic;
@@ -319,6 +320,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       take(p, "private");
       int property = take(p, "val") || take(p, "var");
       Text field = name(p);
+      constructor_names = fmt(p, "%s%s,", constructor_names, field);
       need(p, ":");
       Numeric kind = numeric_type(p->token);
       Text field_type = p->token;
@@ -402,6 +404,9 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         break;
       }
     }
+  }
+  if (*constructor_names && !data) {
+    associate(p, &p->method_params, n, constructor_names);
   }
   if (data && component) {
     p->equality_used = 1;
@@ -651,9 +656,9 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           associate(p, &p->method_params,
                     fmt(p, singleton ? "%s().%s" : "%s.%s", n, members.token),
                     has(overloads, members.token) ? "" : names);
-          if (member_suspend) {
+          if (member_suspend || strchr(p->fields->slots, 'f')) {
             bind_name(p, &p->properties, fmt(p, "%s.%s", n, members.token));
-            p->properties->suspends = 1;
+            p->properties->suspends = member_suspend;
             p->properties->slots = p->fields->slots;
           }
         }
@@ -682,7 +687,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         source_error(p->src, p->start, "const requires val");
       }
       int nested_enum = take(p, "enum");
-      if (nested_enum || at(p, "class")) {
+      int nested_data = !nested_enum && take(p, "data");
+      if (nested_data || nested_enum || at(p, "class")) {
         need(p, "class");
         Text outer_enum = p->enum_owner;
         Name *owner_fields = p->fields;
@@ -698,7 +704,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           p->fields->access = fmt(p, "%s().%s", n, f->name);
         }
         enter(p);
-        Text child = klass(p, 0, nested_enum, 0);
+        Text child = klass(p, nested_data, nested_enum, 0);
         p->enum_owner = outer_enum;
         p->depth--;
         nested = fmt(p, "%s%s\n", nested, child);
@@ -738,7 +744,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         if (take(p, "operator")) {
           Parser look = *p;
           need(&look, "fun");
-          if (!at(&look, "getValue") && !at(&look, "setValue")) {
+          if (!at(&look, "getValue") && !at(&look, "setValue") && !at(&look, "get") &&
+              !at(&look, "set")) {
             source_error(p->src, p->start, "unsupported Kotlin operator");
           }
         }
