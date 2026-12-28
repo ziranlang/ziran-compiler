@@ -87,6 +87,7 @@ typedef struct Python {
   struct Python *members;
   Binding *member_modules;
   int all_members;
+  int uses_environment;
   /* A % whose left side may be a str. */
   int uses_percent;
   /* Text constants that name a method, for getattr. */
@@ -1238,11 +1239,22 @@ static const char *const *library_exports(const char *module) {
                                               "tar_filter",
                                               "data_filter",
                                               NULL};
-  static const char *const shutil_names[] = {
-      "copyfileobj", "copyfile",      "copymode",         "copy",
-      "copytree",    "move",          "rmtree",           "ignore_patterns",
-      "Error",       "SameFileError", "SpecialFileError", "ExecError",
-      NULL};
+  static const char *const shutil_names[] = {"copystat",
+                                             "copy2",
+                                             "which",
+                                             "copyfileobj",
+                                             "copyfile",
+                                             "copymode",
+                                             "copy",
+                                             "copytree",
+                                             "move",
+                                             "rmtree",
+                                             "ignore_patterns",
+                                             "Error",
+                                             "SameFileError",
+                                             "SpecialFileError",
+                                             "ExecError",
+                                             NULL};
   static const char *const plist_names[] = {"InvalidFileException",
                                             "FMT_XML",
                                             "FMT_BINARY",
@@ -1929,6 +1941,7 @@ enum {
   IMPORT_UUID = 4,
   IMPORT_XML = 8,
   IMPORT_XMLRPC = 16,
+  IMPORT_SHUTIL = 32,
   IMPORT_SYS_OWNERS = IMPORT_ENCODINGS | IMPORT_UUID | IMPORT_XML | IMPORT_XMLRPC
 };
 
@@ -2030,6 +2043,9 @@ static void collect_globals(Python *p, Tree *n) {
              value + 1);
     read = quoted_name;
   }
+  if (read == quoted_name && (!strcmp(read, "environ") || !strcmp(read, "environb"))) {
+    emit(p->members, "%s ", read);
+  }
   if (*read && !strchr(read, ' ')) {
     p->names_traces |= listed(" __traceback__ with_traceback tb_next tb_lineno "
                               "tb_frame exc_info _getframe ",
@@ -2114,6 +2130,8 @@ static void collect_globals(Python *p, Tree *n) {
       } else if (!strcmp(module, "ipaddress")) {
         p->public_imports |= IMPORT_IPADDRESS;
         p->uses_names = 1; /* functools.wraps and update_wrapper */
+      } else if (!strcmp(module, "shutil")) {
+        p->public_imports |= IMPORT_SHUTIL;
       } else if (!strcmp(module, "uuid")) {
         p->public_imports |= IMPORT_UUID;
       } else if (*module && listed(" xml xml.parsers xml.parsers.expat ", module)) {
@@ -4828,7 +4846,12 @@ static void link_library(Python *p, const char *module, const char *file,
   }
   emit(p->imports, "};\n");
   if (!strcmp(module, "os")) {
-    emit(p->imports, "$osRecords($lib_os);\n");
+    emit(p->imports, "$osRecords($lib_os);$lib_os.supports_bytes_environ=true;\n");
+    if (p->all_members || listed(p->members->buffer, "environ") ||
+        listed(p->members->buffer, "environb")) {
+      p->uses_environment = 1;
+      emit(p->imports, "import {valueService as $processService} from 'ziran';\n");
+    }
   }
   if (names) {
     module_metadata(p->imports, module, names);
@@ -4912,9 +4935,15 @@ static void link_public_imports(Python *p) {
     link_library(p, "functools", stdlib_module("functools"), NULL);
     emit(p, "$lib_ipaddress.functools=$lib_functools;\n");
   }
-  if (owners & IMPORT_UUID) {
+  if (owners & (IMPORT_UUID | IMPORT_SHUTIL)) {
     link_library(p, "posixpath", stdlib_module("posixpath"), NULL);
     link_library(p, "os", stdlib_module("os"), NULL);
+  }
+  if (owners & IMPORT_SHUTIL) {
+    module_metadata(p, "errno", library_exports("errno"));
+    emit(p, "$lib_shutil.os=$lib_os;$lib_shutil.errno=$lib_errno;\n");
+  }
+  if (owners & IMPORT_UUID) {
     emit(p, "$lib_uuid.os=$lib_os;$lib_uuid.sys=$lib_sys;\n");
   }
   if (owners & (IMPORT_XML | IMPORT_XMLRPC)) {
@@ -5904,6 +5933,9 @@ static void close_links(Python *p, Prelude *links, const char *body,
     links->events |= EVENT_POSITIONAL;
   }
   require_intrinsics(p, links, p->imports->buffer);
+  if (p->uses_environment) {
+    require_intrinsics(p, links, "$osEnvironment");
+  }
   if (p->floats) {
     require_intrinsics(p, links, "$floatBox");
   }
@@ -6053,6 +6085,10 @@ static size_t link_intrinsics(Python *p, size_t entry_start) {
         }
       }
     }
+  }
+  /* _Environ subclasses MutableMapping, initialized in the prelude above. */
+  if (p->uses_environment) {
+    emit(p, "$osEnvironment($lib_os);\n");
   }
   if (links.extra) {
     emit(p, "%s", extra_source);

@@ -749,6 +749,7 @@ static const struct {
                      "  source._python_numeric($floatBox, $complex, $errors.types);\n"
                      "  return source;\n"
                      "}\n"},
+    {"$osEnvironment", os_environment_source},
     {"$osRecords",
      "function $osRecords(api) {\n"
      "  function define(module, name, width, labels, unnamed = 0) {\n"
