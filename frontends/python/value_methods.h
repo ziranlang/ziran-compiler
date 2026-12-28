@@ -440,21 +440,23 @@ static const char number_attribute_source[] =
     "  return typeof x === 'boolean' ? Number(x) : x;\n"
     "}\n";
 
-static const char to_bytes_source[] =
-    "function $byteOrder(order) {\n"
+static const char byte_order_source[] =
+    "function $byteOrder(order, method) {\n"
     "  if (typeof order !== 'string')\n"
-    "    throw $TypeError(\"argument 'byteorder' must be str, not \" + "
+    "    throw $TypeError(method + \"() argument 'byteorder' must be str, not \" + "
     "$typeName(order));\n"
     "  if (order !== 'little' && order !== 'big')\n"
     "    throw $ValueError(\"byteorder must be either 'little' or 'big'\");\n"
     "  return order === 'little';\n"
-    "}\n"
+    "}\n";
+
+static const char to_bytes_source[] =
     "function $toBytes(value, args) {\n"
     "  let [length, order, signed] = $bind(args, ['length', 'byteorder', 'signed'], 0, "
     "2,\n"
     "    [1, 'big', false], false, false);\n"
     "  length = Number($asIndex(length));\n"
-    "  const little = $byteOrder(order);\n"
+    "  const little = $byteOrder(order, 'to_bytes');\n"
     "  if (length < 0) throw $ValueError('length argument must be non-negative');\n"
     "  signed = $bool(signed);\n"
     "  if (value < 0n && !signed)\n"
@@ -481,7 +483,7 @@ static const char from_bytes_source[] =
     "  if (typeof source === 'string' || $numericValue(source))\n"
     "    throw $TypeError(\"cannot convert '\" + $typeName(source) + \"' "
     "object to bytes\");\n"
-    "  const little = $byteOrder(order), bytes = $bytes(source);\n"
+    "  const little = $byteOrder(order, 'from_bytes'), bytes = $bytes(source);\n"
     "  let digits = '';\n"
     "  for (let i = 0; i < bytes.length; i++)\n"
     "    digits += bytes[little ? bytes.length - 1 - i : i].toString(16).padStart(2, "

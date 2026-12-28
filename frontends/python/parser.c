@@ -55,7 +55,7 @@ typedef struct PlainMark {
 typedef struct Python {
   struct Python *imports;
   Binding *libraries;
-  unsigned intrinsic_modules;
+  unsigned intrinsic_modules, public_imports;
   Binding *projection;
   unsigned projection_id;
   FloatConstant *floats;
@@ -713,25 +713,17 @@ static const char *const *library_exports(const char *module) {
   static const char *const pprint_names[] = {"pprint",      "pformat",  "isreadable",
                                              "isrecursive", "saferepr", "PrettyPrinter",
                                              "pp",          NULL};
-  static const char *const ipaddress_names[] = {"ip_address",
-                                                "ip_network",
-                                                "ip_interface",
-                                                "IPv4Address",
-                                                "IPv6Address",
-                                                "IPv4Interface",
-                                                "IPv6Interface",
-                                                "IPv4Network",
-                                                "IPv6Network",
-                                                "AddressValueError",
-                                                "NetmaskValueError",
-                                                "v4_int_to_packed",
-                                                "v6_int_to_packed",
-                                                "summarize_address_range",
-                                                "collapse_addresses",
-                                                "get_mixed_type_key",
-                                                "IPV4LENGTH",
-                                                "IPV6LENGTH",
-                                                NULL};
+  static const char *const ipaddress_names[] = {
+      "ip_address",         "ip_network",
+      "ip_interface",       "IPv4Address",
+      "IPv6Address",        "IPv4Interface",
+      "IPv6Interface",      "IPv4Network",
+      "IPv6Network",        "AddressValueError",
+      "NetmaskValueError",  "v4_int_to_packed",
+      "v6_int_to_packed",   "summarize_address_range",
+      "collapse_addresses", "get_mixed_type_key",
+      "IPV4LENGTH",         "IPV6LENGTH",
+      "functools",          NULL};
   static const char *const configparser_names[] = {"NoSectionError",
                                                    "DuplicateOptionError",
                                                    "DuplicateSectionError",
@@ -1205,6 +1197,8 @@ static const char *const *library_exports(const char *module) {
                                            "NAMESPACE_URL",
                                            "NAMESPACE_OID",
                                            "NAMESPACE_X500",
+                                           "os",
+                                           "sys",
                                            NULL};
   static const char *const wave_names[] = {"open", "Error", "Wave_read", "Wave_write",
                                            NULL};
@@ -1284,12 +1278,14 @@ static const char *const *library_exports(const char *module) {
       "MAXINT",   "Marshaller",  "Unmarshaller",  "ExpatParser",
       "escape",   "getparser",   "dumps",         "loads",
       "gzip",     "gzip_encode", "gzip_decode",   "GzipDecodedResponse",
-      NULL};
+      "base64",   "errno",       "expat",         "sys",
+      "time",     NULL};
   static const char *const dbm_names[] = {"open", "whichdb", "error", NULL};
   static const char *const dumb_names[] = {"error", "open", NULL};
   static const char *const shelf_names[] = {"Shelf", "BsdDbShelf", "DbfilenameShelf",
                                             "open", NULL};
   static const char *const expat_names[] = {
+      "sys",
       "model",
       "XML_PARAM_ENTITY_PARSING_NEVER",
       "XML_PARAM_ENTITY_PARSING_UNLESS_STANDALONE",
@@ -1660,7 +1656,7 @@ static const char *const *library_exports(const char *module) {
     return shelf_names;
   }
   if (!strcmp(module, "pyexpat") || !strcmp(module, "xml.parsers.expat")) {
-    return expat_names;
+    return !strcmp(module, "pyexpat") ? expat_names + 1 : expat_names;
   }
   if (!strcmp(module, "_elementtree")) {
     return accelerator_names;
@@ -1894,6 +1890,17 @@ static int only_annotates(Python *p, Tree *n, const char *module, const char *na
   "__rlshift__ __rrshift__ __rand__ __ror__ __rxor__ __iadd__ __imul__ __iand__ "      \
   "__ior__ __ixor__ __isub__ "
 
+/* Some standard modules expose their imports as ordinary Python attributes.
+ * Collect the owners before linking so either import order shares one namespace. */
+enum {
+  IMPORT_ENCODINGS = 1,
+  IMPORT_IPADDRESS = 2,
+  IMPORT_UUID = 4,
+  IMPORT_XML = 8,
+  IMPORT_XMLRPC = 16,
+  IMPORT_SYS_OWNERS = IMPORT_ENCODINGS | IMPORT_UUID | IMPORT_XML | IMPORT_XMLRPC
+};
+
 static void collect_members(Python *p, Tree *n) {
   if (is(n, "Attribute")) {
     emit(p->members, "%s ", text(n, "attr"));
@@ -2071,6 +2078,18 @@ static void collect_globals(Python *p, Tree *n) {
   if (is(n, "Import") || is(n, "ImportFrom")) {
     for (Tree *a = field(n, "names"); a; a = more(a)) {
       const char *module = is(n, "Import") ? text(a, "name") : text(n, "module");
+      if (!strcmp(module, "encodings")) {
+        p->public_imports |= IMPORT_ENCODINGS;
+      } else if (!strcmp(module, "ipaddress")) {
+        p->public_imports |= IMPORT_IPADDRESS;
+        p->uses_names = 1; /* functools.wraps and update_wrapper */
+      } else if (!strcmp(module, "uuid")) {
+        p->public_imports |= IMPORT_UUID;
+      } else if (*module && listed(" xml xml.parsers xml.parsers.expat ", module)) {
+        p->public_imports |= IMPORT_XML;
+      } else if (*module && listed(" xmlrpc xmlrpc.client ", module)) {
+        p->public_imports |= IMPORT_XMLRPC;
+      }
       if (!strcmp(module, "gettext")) {
         p->uses_gettext = 1;
       }
@@ -4767,6 +4786,9 @@ static void link_library(Python *p, const char *module, const char *file,
   if (!strcmp(module, "os")) {
     emit(p->imports, ",path:$lib_posixpath");
   }
+  if (!strcmp(module, "functools")) {
+    emit(p->imports, ",get partial(){return $functools_partial;}");
+  }
   if (!strcmp(module, "hashlib") || !strcmp(module, "hmac")) {
     emit(p->imports, ",new:$c_%s.create", module);
   }
@@ -4805,7 +4827,8 @@ static void link_members(Python *p, const char *module, const char *const *names
     char special[32];
     size_t length = strcspn(names[i], "_");
     snprintf(special, sizeof special, "__%.*s__", (int)length, names[i]);
-    int plain = p->all_members || listed(p->members->buffer, names[i]);
+    int plain = p->all_members || (is_sys && (p->public_imports & IMPORT_SYS_OWNERS)) ||
+                listed(p->members->buffer, names[i]);
     if (is_sys && plain && !strcmp(names[i], "stdout")) {
       emit(p->imports, "get stdout(){return $sys_stdout();},"
                        "set stdout(stream){$sys_stdout.set(stream);},");
@@ -4840,6 +4863,40 @@ static void link_members(Python *p, const char *module, const char *const *names
   }
   emit(p->imports, "};\n");
   module_metadata(p->imports, module, names);
+}
+
+/* Attach dependencies once, before the first module body executes. The same
+ * linked objects back direct imports, from-imports and reads through the owner. */
+static void link_public_imports(Python *p) {
+  unsigned owners = p->public_imports;
+  if (owners & IMPORT_SYS_OWNERS) {
+    link_members(p, "sys", library_exports("sys"));
+  }
+  if (owners & IMPORT_ENCODINGS) {
+    link_library(p, "encodings", stdlib_module("encodings"), NULL);
+    link_library(p, "codecs", stdlib_module("codecs"), NULL);
+    emit(p, "$lib_encodings.codecs=$lib_codecs;$lib_encodings.sys=$lib_sys;\n");
+  }
+  if (owners & IMPORT_IPADDRESS) {
+    link_library(p, "functools", stdlib_module("functools"), NULL);
+    emit(p, "$lib_ipaddress.functools=$lib_functools;\n");
+  }
+  if (owners & IMPORT_UUID) {
+    link_library(p, "posixpath", stdlib_module("posixpath"), NULL);
+    link_library(p, "os", stdlib_module("os"), NULL);
+    emit(p, "$lib_uuid.os=$lib_os;$lib_uuid.sys=$lib_sys;\n");
+  }
+  if (owners & (IMPORT_XML | IMPORT_XMLRPC)) {
+    emit(p, "$expatModule.sys=$lib_sys;\n");
+  }
+  if (owners & IMPORT_XMLRPC) {
+    link_library(p, "base64", stdlib_module("base64"), NULL);
+    emit(p, "$lib_xmlrpc.client.base64=$lib_base64;"
+            "$lib_xmlrpc.client.errno=$lib_errno;"
+            "$lib_xmlrpc.client.expat=$expatModule;"
+            "$lib_xmlrpc.client.sys=$lib_sys;"
+            "$lib_xmlrpc.client.time=$lib_time;\n");
+  }
 }
 
 /* Direct calls on an unaliased module cannot need instance descriptors. Stop
@@ -5107,6 +5164,21 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         emit(p, "%s=$lib_%s;", slot(p, name), module);
       }
       continue;
+    }
+    if (p->public_imports && *module &&
+        listed(" base64 codecs encodings functools ", module) && strcmp(name, "*")) {
+      Binding *b = p->libraries;
+      while (b && strcmp(b->name, module)) {
+        b = b->next;
+      }
+      if (b) {
+        emit(p, "%s=$lib_%s", slot(p, name), module);
+        if (from) {
+          emit(p, ".%s", text(a, "name"));
+        }
+        emit(p, ";");
+        continue;
+      }
     }
     const char *stdlib =
         p->asyncio_sync && !strcmp(module, "asyncio")
@@ -6095,6 +6167,7 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   if (p->asyncio_events) {
     link_event_loops(p);
   }
+  link_public_imports(p);
   for (PyModule *m = main->next; m; m = m->next) {
     define_module(p, m);
   }

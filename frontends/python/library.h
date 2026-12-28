@@ -9788,7 +9788,7 @@ static const char root_xml_source[] =
     "  etree: { __name__: 'xml.etree', ElementTree: $elementTree },\n"
     "  parsers: {\n"
     "    __name__: 'xml.parsers',\n"
-    "    expat: { ...$lib_pyexpat, __name__: 'xml.parsers.expat' }\n"
+    "    expat: $expatModule\n"
     "  }\n"
     "};\n";
 
