@@ -177,5 +177,7 @@ static const char android_activity_window[] =
     "return $screen.view();}\n"
     "export default ()=>(<window title=\"\" w={360} h={800}><div "
     "style=\"width:100%;height:100%\" "
+    /* A tap beside a field leaves it focused, as in Compose. */
+    "scrollRules={{persistTaps:'always'}} "
     "onDocumentKeyDown={(event:any)=>$screen!==null&&$screen.onDocumentKeyDown(event)}>"
     "{$activityContent}</div></window>);\n";
