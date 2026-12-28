@@ -183,6 +183,10 @@ void driver_inspect(Driver *d, const ZxImageLayout *layout, const unsigned char 
   }
   fputs("{\n  \"modules\": [", stdout);
   uint32_t budget = TYPE_RECORDS_BUDGET;
+  unsigned char *written = calloc((size_t)p->descriptor_words + 1, 1);
+  if (!written) {
+    zx_error("out of memory");
+  }
   for (uint32_t i = 0; i < p->module_count; i++) {
     ZxModule *m = &p->modules[i];
     fputs(i ? ",\n    {\"id\": " : "\n    {\"id\": ", stdout);
@@ -211,14 +215,14 @@ void driver_inspect(Driver *d, const ZxImageLayout *layout, const unsigned char 
         if (!memo) {
           zx_error("cannot stage the rendered export type");
         }
-        type_records_print(d->runtime, e->descriptor, &budget, NULL, memo);
+        type_records_print(d->runtime, e->descriptor, &budget, written, memo);
         fclose(memo);
 #else
         FILE *memo = tmpfile();
         if (!memo) {
           zx_error("cannot stage the rendered export type");
         }
-        type_records_print(d->runtime, e->descriptor, &budget, NULL, memo);
+        type_records_print(d->runtime, e->descriptor, &budget, written, memo);
         long size = ftell(memo);
         if (size < 0) {
           zx_error("cannot size the rendered export type");
@@ -245,6 +249,7 @@ void driver_inspect(Driver *d, const ZxImageLayout *layout, const unsigned char 
     }
     fputs("]}", stdout);
   }
+  free(written);
   printf("\n  ],\n  \"functions\": %u,\n  \"entry\": %d,\n  \"view\": %d,\n  \"root\": "
          "%u,\n  "
          "\"services\": [",
