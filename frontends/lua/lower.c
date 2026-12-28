@@ -161,9 +161,9 @@ static uint32_t nil(Emit *e) {
 }
 
 static uint32_t number(Emit *e, double value) {
-  uint64_t bits;
-  memcpy(&bits, &value, 8);
-  return TEMP(e, NUMBER, (uint32_t)bits, (uint32_t)(bits >> 32));
+  uint32_t words[2];
+  number_words(value, words);
+  return TEMP(e, NUMBER, words[0], words[1]);
 }
 
 static uint32_t string_index(Emit *e, const char *text, size_t length, int *ascii) {

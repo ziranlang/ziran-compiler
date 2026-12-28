@@ -511,16 +511,10 @@ static int clib_binding(const ZxHeap *name) {
       "fread",     "fgets",       "fscanf",   "fpeek",    "remove",
       "rename",    "tmpnam",      "getenv",   "system",   "exit",
       "setlocale", "localtime",   "identity", "terminal", "interfaces"};
-  if (name->length <= 5 || memcmp(name->text, u"host.", 5 * sizeof *name->text)) {
-    return 0;
-  }
   for (size_t i = 0; i < sizeof operations / sizeof *operations; i++) {
-    const char *op = operations[i];
-    size_t j = 0;
-    while (op[j] && j + 5 < name->length && name->text[j + 5] == (unsigned char)op[j]) {
-      j++;
-    }
-    if (!op[j] && j + 5 == name->length) {
+    char full[32];
+    snprintf(full, sizeof full, "host.%s", operations[i]);
+    if (zx_name_is(name, full)) {
       return 1;
     }
   }
@@ -531,10 +525,7 @@ static int clib_binding(const ZxHeap *name) {
  * Neither clock_request nor zone_file looks up program exports. Keep other
  * providers conservative, including names that share the same prefix. */
 static int time_data_binding(const ZxHeap *name) {
-  return (name->length == sizeof u"time.clock" / 2 - 1 &&
-          !memcmp(name->text, u"time.clock", name->length * sizeof *name->text)) ||
-         (name->length == sizeof u"time.zoneFile" / 2 - 1 &&
-          !memcmp(name->text, u"time.zoneFile", name->length * sizeof *name->text));
+  return zx_name_is(name, "time.clock") || zx_name_is(name, "time.zoneFile");
 }
 
 static void trace_op(Link *link, uint32_t module, ZxInstruction op) {

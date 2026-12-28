@@ -82,4 +82,16 @@ static inline uint32_t append_instruction(CodeBuffer *buffer, ZxFunction *fn,
   append_line(buffer, fn, index);
   return index;
 }
+
+/* The words of a NUMBER. Processors give their own NaN different bits, and no program
+ * can tell them apart, so every image has the same ones. */
+static inline void number_words(double value, uint32_t words[2]) {
+  uint64_t bits = UINT64_C(0x7ff8000000000000);
+  if (value == value) {
+    memcpy(&bits, &value, sizeof bits);
+  }
+  words[0] = (uint32_t)bits;
+  words[1] = (uint32_t)(bits >> 32);
+}
+
 #endif

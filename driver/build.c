@@ -837,8 +837,9 @@ void driver_native(Driver *d, const char *target, const char *output,
   }
   driver_argument(d, cc);
 #else
-  const char *cc = driver_environment(d, d->windows ? "ZIRAN_WINDOWS_CC" : "CC");
-  driver_argument(d, cc && *cc ? cc : d->windows ? "x86_64-w64-mingw32-gcc" : "cc");
+  const char *cc =
+      d->windows ? driver_environment(d, "ZIRAN_WINDOWS_CC") : driver_cc(d);
+  driver_argument(d, cc && *cc ? cc : "x86_64-w64-mingw32-gcc");
 #endif
   if (d->windows) {
 #ifdef _WIN32

@@ -111,9 +111,9 @@ static uint32_t undefined(Function *f) {
 }
 
 static uint32_t number(Function *f, double n) {
-  uint64_t bits;
-  memcpy(&bits, &n, 8);
-  return TEMP(f, NUMBER, (uint32_t)bits, (uint32_t)(bits >> 32));
+  uint32_t words[2];
+  number_words(n, words);
+  return TEMP(f, NUMBER, words[0], words[1]);
 }
 
 static uint32_t string(Function *f, const char *s) {

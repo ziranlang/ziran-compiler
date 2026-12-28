@@ -17,3 +17,15 @@ const char *driver_environment(Driver *driver, const char *name) {
   free(value);
   return result;
 }
+
+const char *driver_cc(Driver *d) {
+  const char *cc = driver_environment(d, "CC");
+  if (cc && *cc) {
+    return cc;
+  }
+#ifdef ZIRAN_HOST_TCC
+  return driver_path(d, d->root, "tools/tcc.sh");
+#else
+  return "cc";
+#endif
+}

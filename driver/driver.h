@@ -32,6 +32,8 @@ typedef struct {
 } Driver;
 
 const char *driver_environment(Driver *, const char *);
+/* The C compiler for this computer: CC, or else the one that built these tools. */
+const char *driver_cc(Driver *);
 void driver_argument(Driver *, const char *);
 int driver_run_status(Driver *);
 int driver_cache_status(Driver *);

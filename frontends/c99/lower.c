@@ -261,9 +261,9 @@ static void move(Emit *e, uint32_t target, uint32_t value) {
 }
 
 static uint32_t number(Emit *e, double value) {
-  uint64_t bits;
-  memcpy(&bits, &value, 8);
-  return TEMP(e, NUMBER, (uint32_t)bits, (uint32_t)(bits >> 32));
+  uint32_t words[2];
+  number_words(value, words);
+  return TEMP(e, NUMBER, words[0], words[1]);
 }
 
 static int shared_value_entry(const CFn *fn);

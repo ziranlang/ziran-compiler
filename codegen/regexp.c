@@ -61,12 +61,13 @@ static int scan_points(void *context, const uint16_t *pattern, size_t length,
 
 void regexp_translate(const uint16_t *source, size_t length, const uint16_t *flags,
                       size_t flag_count, RegExpLiteral *out) {
+  static const char letters[] = RX_LETTERS;
   *out = (RegExpLiteral){0};
   int mode = 0;
   for (size_t i = 0; i < flag_count; i++) {
     const char *letter =
-        flags[i] && flags[i] < 128 ? strchr(RX_LETTERS, (int)flags[i]) : NULL;
-    int bit = letter ? 1 << (letter - RX_LETTERS) : 0;
+        flags[i] && flags[i] < 128 ? strchr(letters, (int)flags[i]) : NULL;
+    int bit = letter ? 1 << (letter - letters) : 0;
     if (!bit || (mode & bit)) {
       snprintf(out->error, sizeof out->error, "Invalid regular expression flags");
       return;
