@@ -13,6 +13,7 @@ struct __c_mapping {
   unsigned char *base, *state;
   size_t length, pages, page_size;
   __c_file *file;
+  int shared, allowed;
   off64_t offset;
   struct __c_mapping *next;
 };
@@ -20,9 +21,12 @@ struct __c_mapping *__c_mappings;
 
 /* The C frontend calls this through __c_page_address at dereference, never
  * when computing a pointer. Descriptor transfers validate without touching
- * pages so that a failed or short transfer does not populate the buffer. */
-static inline int __c_page_span(const void *address, size_t length, unsigned writing,
-                                int touch) {
+ * pages so that a failed or short transfer does not populate the buffer.
+ * Return a boolean for validation and the resolved pointer for a real access.
+ * Keep this path free of address-taken locals. Allocating a stack frame here
+ * would itself access page-checked memory when sigaltstack is enabled. */
+static inline uintptr_t __c_page_span(const void *address, size_t length,
+                                      unsigned writing, int touch) {
   if (!length) {
     return 1;
   }
@@ -43,8 +47,12 @@ static inline int __c_page_span(const void *address, size_t length, unsigned wri
         m->state[i] |= __C_PAGE_RESIDENT;
       }
     }
+    /* Check every page in the view before resolving the backing bytes. */
+    if (touch && m->shared) {
+      return (uintptr_t)(m->file->data + (size_t)m->offset + start);
+    }
     break;
   }
-  return 1;
+  return touch ? (uintptr_t)address : 1;
 }
 #endif

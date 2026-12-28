@@ -19,7 +19,11 @@
 unsigned __c_future_lock;
 
 static inline void *__c_page_address(void *address, size_t length, unsigned writing) {
-  if (!__c_page_span(address, length, writing, 1)) {
+  if (!length) {
+    return address;
+  }
+  address = (void *)__c_page_span(address, length, writing, 1);
+  if (!address) {
     raise(SIGSEGV);
     abort();
   }
@@ -39,6 +43,9 @@ static inline size_t __c_page_round(size_t length, size_t page) {
 }
 
 static inline void __c_map_restore(struct __c_mapping *m, size_t start, size_t size) {
+  if (m->shared) {
+    return;
+  }
   size_t n = 0;
   if (m->file && (uint64_t)m->offset < m->file->length &&
       start < m->file->length - (size_t)m->offset) {
@@ -55,7 +62,11 @@ static inline void __c_map_restore(struct __c_mapping *m, size_t start, size_t s
 }
 
 static inline void *__c_map_create(size_t length, size_t page, __c_file *file,
-                                   off64_t offset, int prot) {
+                                   off64_t offset, int prot, int shared) {
+  if (file && file->shared_region &&
+      ((uint64_t)offset > file->capacity || length > file->capacity - (size_t)offset)) {
+    return __c_map_error(EINVAL);
+  }
   if (!length || length > INT_MAX) {
     return __c_map_error(ENOMEM);
   }
@@ -77,6 +88,9 @@ static inline void *__c_map_create(size_t length, size_t page, __c_file *file,
   m->length = length;
   m->file = file;
   m->offset = offset;
+  m->shared = shared;
+  /* Reductions apply to future mappings. Keep each view's original ceiling. */
+  m->allowed = file && file->shared_region ? file->region_prot : PROT_READ | PROT_WRITE;
   if (file) {
     file->handles++;
   }
@@ -93,7 +107,9 @@ static inline void *mmap64(void *hint, size_t length, int prot, int flags, int f
   if (!length || offset < 0 || offset % page || !(flags & (MAP_PRIVATE | MAP_SHARED))) {
     return __c_map_error(EINVAL);
   }
-  if ((prot & ~(PROT_READ | PROT_WRITE)) || (flags & ~(MAP_PRIVATE | MAP_ANONYMOUS))) {
+  if ((prot & ~(PROT_READ | PROT_WRITE)) ||
+      (flags & ~(MAP_PRIVATE | MAP_SHARED | MAP_ANONYMOUS)) ||
+      ((flags & MAP_SHARED) && (flags & (MAP_PRIVATE | MAP_ANONYMOUS)))) {
     return __c_map_error(ENOTSUP);
   }
   __c_file *file = NULL;
@@ -109,8 +125,15 @@ static inline void *mmap64(void *hint, size_t length, int prot, int flags, int f
       return __c_map_error(ENODEV);
     }
     file = d->file;
+    if ((flags & MAP_SHARED) && !file->shared_region) {
+      return __c_map_error(ENOTSUP);
+    }
+    if (file->shared_region && (prot & ~file->region_prot)) {
+      return __c_map_error(EPERM);
+    }
   }
-  return __c_map_create(__c_page_round(length, page), page, file, offset, prot);
+  return __c_map_create(__c_page_round(length, page), page, file, offset, prot,
+                        flags & MAP_SHARED);
 }
 
 /* The LP32 kernel offset counts 4096-byte units. Widen before scaling. */
@@ -233,19 +256,22 @@ static inline void *mremap(void *address, size_t old_size, size_t new_size, int 
   if ((uint64_t)m->offset > INT64_MAX - start) {
     return __c_map_error(EOVERFLOW);
   }
-  void *result =
-      __c_map_create(length, page, m->file, m->offset + start, PROT_READ | PROT_WRITE);
+  void *result = __c_map_create(length, page, m->file, m->offset + start,
+                                PROT_READ | PROT_WRITE, m->shared);
   if (result == MAP_FAILED) {
     return result;
   }
   /* Relocation copies backing storage without changing residency or
    * requiring the caller to be able to read protected pages. */
   struct __c_mapping *moved = __c_mappings;
+  moved->allowed = m->allowed;
   size_t first = start / page, count = old / page;
   for (size_t i = 0; i < count; i++) {
     unsigned state = m->state[first + i];
-    m->state[first + i] |= PROT_READ;
-    memcpy(moved->base + i * page, p + i * page, page);
+    if (!m->shared) {
+      m->state[first + i] |= PROT_READ;
+      memcpy(moved->base + i * page, p + i * page, page);
+    }
     moved->state[i] = state;
   }
   unsigned tail = moved->state[count - 1] & ~__C_PAGE_RESIDENT;

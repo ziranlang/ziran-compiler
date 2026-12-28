@@ -27,6 +27,15 @@ static inline int __c_page_control(const void *address, size_t length, int align
   if (!length || __c_map_range((void *)start, length, 0)) {
     return __c_path_error(ENOMEM);
   }
+  /* Reject an attempted permission increase before changing any view. */
+  if (clear == (PROT_READ | PROT_WRITE)) {
+    for (struct __c_mapping *m = __c_mappings; m; m = m->next) {
+      uintptr_t base = (uintptr_t)m->base;
+      if (base < start + length && base + m->length > start && (set & ~m->allowed)) {
+        return __c_path_error(EACCES);
+      }
+    }
+  }
   for (struct __c_mapping *m = __c_mappings; m; m = m->next) {
     uintptr_t base = (uintptr_t)m->base;
     if (base >= start + length || base + m->length <= start) {
@@ -34,7 +43,7 @@ static inline int __c_page_control(const void *address, size_t length, int align
     }
     size_t first = base < start ? (start - base) / page : 0;
     size_t end = base + m->length < start + length ? m->length / page
-                                                     : (start + length - base) / page;
+                                                   : (start + length - base) / page;
     for (size_t i = first; i < end; i++) {
       if (vec) {
         vec[(base + i * page - start) / page] = !!(m->state[i] & __C_PAGE_RESIDENT);
@@ -61,6 +70,7 @@ static inline int mprotect(void *address, size_t length, int prot) {
 }
 
 #define __C_LOCK_BITS (__C_PAGE_LOCKED | __C_PAGE_ONFAULT)
+
 static inline unsigned __c_lock_flags(int lazy) {
   return __C_PAGE_LOCKED | (lazy ? __C_PAGE_ONFAULT : __C_PAGE_RESIDENT);
 }
@@ -69,7 +79,8 @@ static inline int mlock2(const void *address, size_t length, int flags) {
   if (flags & ~MLOCK_ONFAULT) {
     return __c_path_error(EINVAL);
   }
-  return __c_page_control(address, length, 0, __C_LOCK_BITS, __c_lock_flags(flags), NULL);
+  return __c_page_control(address, length, 0, __C_LOCK_BITS, __c_lock_flags(flags),
+                          NULL);
 }
 
 static inline int mlock(const void *address, size_t length) {

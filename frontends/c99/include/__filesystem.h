@@ -16,6 +16,7 @@ typedef struct __c_file {
   unsigned char *data;
   size_t capacity, length, handles;
   int directory, memfd, seals;
+  int shared_region, region_prot;
   struct __c_endpoint *fifo;
   long modified, accessed, changed;
   long modified_ns, accessed_ns;

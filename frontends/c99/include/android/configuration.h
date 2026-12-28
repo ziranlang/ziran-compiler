@@ -225,4 +225,6 @@ static inline int32_t AConfiguration_diff(AConfiguration *a, AConfiguration *b) 
   }
   return bits;
 }
+
+#include <android/__configuration_match.h>
 #endif
