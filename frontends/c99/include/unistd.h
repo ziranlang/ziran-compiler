@@ -1,6 +1,7 @@
 #ifndef ZIRAN_UNISTD_H
 #define ZIRAN_UNISTD_H
 #include <__ssize.h>
+#include <__environ.h>
 #include <__identity.h>
 #include <__clock_wait.h>
 

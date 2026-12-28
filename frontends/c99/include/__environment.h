@@ -55,13 +55,39 @@ static inline char *__c_inherited_value(const char *name) {
   return buffer;
 }
 
+/* A record owns a setenv copy, or remembers a borrowed assignment's
+ * original key until all host entries have been imported. */
 struct __c_env_entry {
   char *assignment;
   int owned;
   struct __c_env_entry *next;
 };
 struct __c_env_entry *__c_environment;
-int __c_environment_cleared;
+int __c_env_complete;
+char **__c_env_vector;
+char **__c_env_public;
+size_t __c_env_capacity;
+
+/* Reserve the terminating slot before committing a mutation. The address
+ * of the vector variable stays valid even when the allocation moves. */
+static inline int __c_env_reserve(size_t count) {
+  if (count < __c_env_capacity) {
+    return 0;
+  }
+  if (count >= (size_t)-1 / sizeof(char *) / 2) {
+    errno = ENOMEM;
+    return -1;
+  }
+  size_t capacity = 2 * (count + 1);
+  char **next = realloc(__c_env_vector, capacity * sizeof(char *));
+  if (!next) {
+    errno = ENOMEM;
+    return -1;
+  }
+  __c_env_vector = next;
+  __c_env_capacity = capacity;
+  return 0;
+}
 
 static inline int __c_env_invalid(void) {
   errno = EINVAL;
@@ -72,28 +98,66 @@ static inline int __c_env_matches(const char *entry, const char *name, size_t le
   return entry && !strncmp(entry, name, len) && entry[len] == '=';
 }
 
-/* putenv permits the application to edit even the name in place. Match
- * the live assignment, retaining a separate record of masked host keys. */
-static inline struct __c_env_entry *__c_env_find(const char *name, size_t len) {
+/* Lookup always uses live text. putenv allows the caller to change both
+ * the name and the value, including renaming two keys to the same name. */
+static inline size_t __c_env_index(const char *name, size_t len, int append) {
+  size_t i = 0;
+  while (__c_env_public && __c_env_public[i]) {
+    if (!append && __c_env_matches(__c_env_public[i], name, len)) {
+      break;
+    }
+    ++i;
+  }
+  return i;
+}
+
+static inline struct __c_env_entry *__c_env_original(const char *name, size_t len) {
   for (struct __c_env_entry *e = __c_environment; e; e = e->next) {
-    if (__c_env_matches(e->assignment, name, len)) {
+    const char *key = (char *)(e + 1);
+    if (!strncmp(key, name, len) && !key[len]) {
       return e;
     }
   }
   return NULL;
 }
 
-static inline int __c_env_store(const char *name, size_t len, char *item, int owned) {
-  struct __c_env_entry *e = __c_env_find(name, len);
-  if (!e) {
-    for (e = __c_environment; e; e = e->next) {
-      if (!e->assignment && !strncmp((char *)(e + 1), name, len) &&
-          !((char *)(e + 1))[len]) {
-        break;
+static inline void __c_env_release(char *item) {
+  struct __c_env_entry **link = &__c_environment;
+  while (*link) {
+    struct __c_env_entry *e = *link;
+    if (e->assignment == item) {
+      if (e->owned) {
+        free(item);
       }
+      if (__c_env_complete) {
+        *link = e->next;
+        free(e);
+      } else {
+        /* Keep the original name masked even after removal. */
+        e->assignment = NULL;
+        e->owned = 0;
+      }
+      return;
+    }
+    link = &e->next;
+  }
+}
+
+static inline int __c_env_store(const char *name, size_t len, char *item, int owned, int append) {
+  size_t i = __c_env_index(name, len, append);
+  char *old = __c_env_public ? __c_env_public[i] : NULL;
+  if (old == item) {
+    return 0;
+  }
+  struct __c_env_entry *e = NULL;
+  if (!__c_env_complete) {
+    e = __c_env_original(name, len);
+    if (e && e->assignment && e->assignment != old) {
+      e = NULL;
     }
   }
-  if (!e) {
+  int created = !e && (owned || !__c_env_complete);
+  if (created) {
     if (len > (size_t)-1 - sizeof *e - 1) {
       errno = ENOMEM;
       return -1;
@@ -104,18 +168,37 @@ static inline int __c_env_store(const char *name, size_t len, char *item, int ow
       return -1;
     }
     memcpy(e + 1, name, len);
+  }
+  if (!old) {
+    /* A caller can assign a new environ. Grow only our own allocation. */
+    int external = __c_env_public != __c_env_vector;
+    if (__c_env_reserve(i + 1)) {
+      if (created) {
+        free(e);
+      }
+      return -1;
+    }
+    if (external && i) {
+      memmove(__c_env_vector, __c_env_public, i * sizeof(char *));
+    }
+    __c_env_public = __c_env_vector;
+    __c_env_public[i + 1] = NULL;
+  } else {
+    __c_env_release(old);
+  }
+  if (created) {
     e->next = __c_environment;
     __c_environment = e;
   }
-  if (e->owned) {
-    free(e->assignment);
+  __c_env_public[i] = item;
+  if (e) {
+    e->assignment = item;
+    e->owned = owned;
   }
-  e->assignment = item;
-  e->owned = owned;
   return 0;
 }
 
-static inline int __c_env_copy(const char *name, const char *value) {
+static inline int __c_env_copy(const char *name, const char *value, int append) {
   size_t n = strlen(name), m = strlen(value);
   if (n > (size_t)-1 - m - 2) {
     errno = ENOMEM;
@@ -129,7 +212,7 @@ static inline int __c_env_copy(const char *name, const char *value) {
   memcpy(item, name, n);
   item[n] = '=';
   memcpy(item + n + 1, value, m + 1);
-  if (__c_env_store(name, n, item, 1)) {
+  if (__c_env_store(name, n, item, 1, append)) {
     free(item);
     return -1;
   }
@@ -141,25 +224,18 @@ static inline char *getenv(const char *name) {
     return NULL;
   }
   size_t len = strlen(name);
-  struct __c_env_entry *e = __c_env_find(name, len);
-  if (e) {
-    return e->assignment + len + 1;
+  size_t i = __c_env_index(name, len, 0);
+  if (__c_env_public && __c_env_public[i]) {
+    return __c_env_public[i] + len + 1;
   }
-  if (__c_environment_cleared) {
+  if (__c_env_complete || __c_env_original(name, len)) {
     return NULL;
   }
-  for (e = __c_environment; e; e = e->next) {
-    if (!strcmp((char *)(e + 1), name)) {
-      return NULL;
-    }
-  }
-  /* Cache a separate assignment for each inherited variable. A second
-   * lookup must not overwrite storage returned by the first one. */
   char *inherited = __c_inherited_value(name);
-  if (!inherited || __c_env_copy(name, inherited)) {
+  if (!inherited || __c_env_copy(name, inherited, 1)) {
     return NULL;
   }
-  return __c_env_find(name, len)->assignment + len + 1;
+  return __c_env_public[i] + len + 1;
 }
 
 static inline int setenv(const char *name, const char *value, int overwrite) {
@@ -169,7 +245,7 @@ static inline int setenv(const char *name, const char *value, int overwrite) {
   if (!overwrite && getenv(name)) {
     return 0;
   }
-  return __c_env_copy(name, value);
+  return __c_env_copy(name, value, 0);
 }
 
 static inline int putenv(char *assignment) {
@@ -177,7 +253,7 @@ static inline int putenv(char *assignment) {
   if (!sep || sep == assignment) {
     return __c_env_invalid();
   }
-  return __c_env_store(assignment, sep - assignment, assignment, 0);
+  return __c_env_store(assignment, sep - assignment, assignment, 0, 0);
 }
 
 static inline int unsetenv(const char *name) {
@@ -195,15 +271,15 @@ static inline int unsetenv(const char *name) {
     return -1;
   }
   memcpy(key, name, n + 1);
-  for (struct __c_env_entry *e = __c_environment; e; e = e->next) {
-    if (__c_env_matches(e->assignment, key, n)) {
-      if (e->owned) {
-        free(e->assignment);
-      }
-      e->assignment = NULL;
-      e->owned = 0;
+  char **out = __c_env_public;
+  for (char **p = __c_env_public; *p; ++p) {
+    if (__c_env_matches(*p, key, n)) {
+      __c_env_release(*p);
+    } else {
+      *out++ = *p;
     }
   }
+  *out = NULL;
   free(key);
   return 0;
 }
@@ -217,7 +293,11 @@ static inline int clearenv(void) {
     }
     free(entry);
   }
-  __c_environment_cleared = 1;
+  free(__c_env_vector);
+  __c_env_vector = NULL;
+  __c_env_public = NULL;
+  __c_env_capacity = 0;
+  __c_env_complete = 1;
   return 0;
 }
 #endif
