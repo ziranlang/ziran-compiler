@@ -3710,6 +3710,16 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
     }
     *out = linear_binary(e, x);
     return 1;
+  case CX_FRAME_ADDRESS:
+    /* Even a register-only function needs a distinct live activation. */
+    if (!e->frame_reg) {
+      linear_unsupported(e, x, "a frame address outside a function");
+    }
+    if (!e->frame_bytes) {
+      e->frame_bytes = 1;
+    }
+    *out = e->frame_reg;
+    return 1;
   case CX_SIZEOF_TYPE:
   case CX_ALIGNOF_TYPE: {
     size_t value =

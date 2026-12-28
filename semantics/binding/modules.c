@@ -3680,14 +3680,21 @@ static void link_value_parents(Frontend *f) {
   const char *root =
       f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
   int needed = 0;
+  int plain_c = f->modules != NULL;
   for (SourceModule *m = f->modules; m; m = m->next) {
     const char *at = strstr(m->path, library);
+    plain_c &= m->c99 && !((C99 *)m->c99)->uses_value_api && !m->tree;
     needed |= m->tree != NULL;
     if (at && !strcmp(at + sizeof library - 1, "promise.c")) {
       f->promise_library = m;
     }
   }
   if (!root || !*root || f->package_entry) {
+    return;
+  }
+  /* Ordinary C memory and scalar operations cannot ask for a value parent.
+   * Avoid parsing the makers and their dependencies just to discard them. */
+  if (plain_c) {
     return;
   }
   f->only_asked_parents = !needed;

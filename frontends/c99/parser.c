@@ -619,6 +619,7 @@ static CType *parse_type_name(C99 *c) {
       continue;
     }
     if (k == C_KW_VALUE) {
+      c->uses_value_api = 1;
       from_typedef = c99_new_type(c, C_VALUE);
       c->at++;
       continue;
@@ -1062,6 +1063,22 @@ static CExpr *primary_expression(C99 *c) {
     const char *name = c->tokens[c->at].text;
     c->at++;
     const CTok *location = &c->tokens[c->at - 1];
+    if (!strcmp(name, "__builtin_frame_address")) {
+      expect(c, '(', "'('");
+      CExpr *level = constant_expression(c);
+      expect(c, ')', "')'");
+      if (!c->function_name || !c99_is_integer(level->type) ||
+          const_int(c, level) != 0) {
+        c99_error(c, location->line, location->file,
+                  "__builtin_frame_address requires level zero inside a function");
+      }
+      CExpr *frame = new_expr(c, CX_FRAME_ADDRESS);
+      frame->type = pointer_to(c, c99_int_type(C_VOID));
+      return frame;
+    }
+    if (!strncmp(name, "__zxv_", 6) || !strcmp(name, "zx_service")) {
+      c->uses_value_api = 1;
+    }
     if (!strcmp(name, "__c_tgmath1") || !strcmp(name, "__c_tgmath2") ||
         !strcmp(name, "__c_tgmath3")) {
       /* Generic arguments are inspected without evaluation. Integer arguments
@@ -2494,6 +2511,7 @@ void c99_frontend(C99 *c) {
   c->return_slot = NULL;
   c->annotations = NULL;
   c->declared_public = 0;
+  c->uses_value_api = 0;
 }
 
 /* The ZX launcher supplies no application arguments. Adapt the two-argument

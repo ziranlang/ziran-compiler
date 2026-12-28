@@ -211,7 +211,8 @@ enum {
   CX_INITIALIZER,
   CX_DESIGNATED,
   CX_COMPOUND,
-  CX_VA_ARG
+  CX_VA_ARG,
+  CX_FRAME_ADDRESS
 };
 
 struct CExpr {
@@ -383,6 +384,7 @@ struct C99 {
   int declared_public;      /* zxv_declared_public seen in the module initializer */
   int returns_status;       /* the function returns something other than zero */
   int separate_main;        /* the entry has to call main instead of being it */
+  int uses_value_api;       /* Dynamic values may need shared prototype makers. */
   int measure_names;
   uint64_t name_lookups, name_probes;
 };
