@@ -19,6 +19,8 @@ static Text android_context_type(Parser *p, Text n) {
   if (background) {
     return background;
   }
+  Text camera = camera_type(p, n, imported);
+  if (camera) return camera;
   Text barcode = barcode_type(p, n, imported);
   if (barcode) {
     return barcode;
@@ -204,6 +206,7 @@ static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text rece
   static Text const context[] = {"getSharedPreferences",
                                  "getDatabasePath",
                                  "applicationContext",
+                                 "packageManager",
                                  "packageName",
                                  "contentResolver",
                                  "startActivity",

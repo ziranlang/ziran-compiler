@@ -96,6 +96,7 @@ typedef struct {
       layout_receiver, collecting;
   Text room_tables;
   int room_version, room_open, datastore_used, android_context;
+  int camera_used, android_view_used;
   int health_used, barcode_used, digest_used, byte_transform;
   int background_used;
   int uuid_used, utf8_used, intent_used, broadcast_used, alarm_used, notification_used,
@@ -631,6 +632,7 @@ static void annotations(Parser *p) {
 #include "android_pcm.h"
 #include "android_gatt.h"
 #include "android_ble.h"
+#include "android_camera.h"
 #include "android_barcode.h"
 #include "android_health.h"
 #include "android_background.h"
@@ -797,8 +799,11 @@ static Text type_with_result(Parser *p, Numeric *callback_result) {
   }
   if (take(p, "<")) {
     Text item = type(p);
-    if (!strcmp(n, "KProperty") && lookup(p->type_imports, n) &&
-        !strcmp(lookup(p->type_imports, n), "kotlin.reflect.KProperty")) {
+    if (imported_type && !strcmp(imported_type, "androidx.lifecycle.LiveData") &&
+        !strcmp(item, "$KCameraState")) {
+      t = "$KCameraLiveData<$KCameraState>";
+    } else if (!strcmp(n, "KProperty") && lookup(p->type_imports, n) &&
+               !strcmp(lookup(p->type_imports, n), "kotlin.reflect.KProperty")) {
       t = "{name:string}";
     } else if (!strcmp(n, "Pair")) {
       need(p, ",");
@@ -1196,6 +1201,9 @@ static int integer_items(Parser look) {
 }
 
 static Text carry_element(Parser *p, Text source, Text result) {
+  if (collection_expression(p->string_expressions, source)) {
+    collection_result(p, &p->string_expressions, result);
+  }
   if (collection_expression(p->set_expressions, source)) {
     collection_result(p, &p->set_expressions, result);
   }
@@ -1376,6 +1384,8 @@ static Text literal(Parser *p, Text t) {
     p->datastore_used |= q.datastore_used;
     p->uuid_used |= q.uuid_used;
     p->health_used |= q.health_used;
+    p->camera_used |= q.camera_used;
+    p->android_view_used |= q.android_view_used;
     p->barcode_used |= q.barcode_used;
     p->digest_used |= q.digest_used;
     p->json_used |= q.json_used;
@@ -1931,6 +1941,16 @@ static Text primary(Parser *p, Numeric *kind) {
     }
   }
   Text n = name(p);
+  /* An explicit import can share its short name with a private class in a sibling file.
+   */
+  Text imported_camera = lookup(p->type_imports, n);
+  if (imported_camera && !strcmp(imported_camera, "androidx.camera.core.Preview") &&
+      !has(p->locals, n)) {
+    Text camera = camera_expression(p, n, imported_camera);
+    if (camera) {
+      return camera;
+    }
+  }
   if (at(p, ":") || at(p, ".")) {
     Text descriptor = class_literal(p, n, position);
     if (descriptor) {
@@ -2118,6 +2138,10 @@ static Text primary(Parser *p, Numeric *kind) {
     Text constant = android_constant(p, n, owner);
     if (constant) {
       return constant;
+    }
+    Text camera = camera_expression(p, n, owner);
+    if (camera) {
+      return camera;
     }
     Text health = health_expression(p, n, owner);
     if (health) {
@@ -4333,6 +4357,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       return fmt(p, "%s%sgetParcelableExtra(%s)", x, dot, arguments(p));
     }
   }
+  if (p->camera_used && !strcmp(n, "apply") && at(p, "{")) {
+    Text applied = camera_apply(p, x);
+    if (applied) {
+      return applied;
+    }
+  }
   if (p->media_used && !has(p->extensions, n) && !strcmp(n, "apply") && at(p, "{") &&
       collection_expression(p->media_players, x)) {
     Text work = named_lambda(p, MEDIA_LAMBDA, n);
@@ -6211,6 +6241,12 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->health_used) {
     body = fmt(p, "%s%s", health_support, body);
   }
+  if (p->android_view_used) {
+    body = fmt(p, "%s%s", android_view_support, body);
+  }
+  if (p->camera_used) {
+    body = fmt(p, "%s%s", android_camera_support, body);
+  }
   if (p->barcode_used) {
     body = fmt(p, "%s%s", android_barcode_support, body);
   }
@@ -6272,7 +6308,8 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->android_context) {
     body = fmt(
-        p, "%s%s%s%s%s%s%s%s%s", android_context_support,
+        p, "%s%s%s%s%s%s%s%s%s%s", android_context_support,
+        p->camera_used ? camera_context_members : "",
         fmt(p, "%s%s", p->gatt_used ? android_gatt_members : "",
             (p->pcm_used || p->gatt_used || p->alarm_used)
                 ? fmt(p,

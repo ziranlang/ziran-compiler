@@ -479,6 +479,10 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         }
       }
       p->fields = saved;
+      if (!strcmp(parent, "$KTextureView")) {
+        bind_name(p, &p->fields, "surfaceTextureListener");
+        bind_name(p, &p->fields, "post");
+      }
       if (!strcmp(parent, "$KZLuminanceSource")) {
         bind_name(p, &p->fields, "width");
         p->fields->numeric = INTEGER;

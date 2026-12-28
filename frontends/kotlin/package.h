@@ -171,6 +171,8 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.datastore_used |= p.datastore_used;
     shared.uuid_used |= p.uuid_used;
     shared.health_used |= p.health_used;
+    shared.camera_used |= p.camera_used;
+    shared.android_view_used |= p.android_view_used;
     shared.barcode_used |= p.barcode_used;
     shared.digest_used |= p.digest_used;
     shared.utf8_used |= p.utf8_used;

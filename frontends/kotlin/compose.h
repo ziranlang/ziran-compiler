@@ -285,6 +285,23 @@ static Text drawing_call(Parser *p, Text n, size_t site) {
 }
 
 static Text compose_builtin(Parser *p, Text n, size_t site) {
+  if (drawing_symbol(p, n, "androidx.compose.ui.viewinterop.", "AndroidView")) {
+    if (!p->rendering && !p->collecting) {
+      source_error(p->src, site, "AndroidView outside composition");
+    }
+    camera_use(p);
+    p->android_view_used = p->compose_used = p->box_used = 1;
+    const char *names[] = {"factory", "modifier", "onRelease", "update"};
+    Text args = slot_args(p, names, 4, 0, 0, 0, 1);
+    return fmt(p, "$androidView($scope,'%u:%zu',{%s})", p->file_id, site, args);
+  }
+  if (runtime_symbol(p, n, "rememberUpdatedState")) {
+    p->compose_used = 1;
+    return fmt(p,
+               "(($v:any)=>{const $s=$remember($scope,'%u:%zu',[],()=>new "
+               "$KState($v));$s.value=$v;return $s;})(%s)",
+               p->file_id, site, arguments(p));
+  }
   Text drawing = drawing_call(p, n, site);
   if (drawing) {
     return drawing;
@@ -926,14 +943,19 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
       runtime_symbol(p, n, "mutableIntStateOf") ||
       runtime_symbol(p, n, "mutableLongStateOf")) {
     p->compose_used = 1;
+    Text declared = NULL;
     if (take(p, "<")) {
-      type(p);
+      declared = type(p);
       need(p, ">");
     }
     need(p, "(");
     Text value = expr(p, 0);
     take(p, ",");
     need(p, ")");
+    if (declared && (!strcmp(declared, "string|null") || !strcmp(declared, "string"))) {
+      return collection_result(p, &p->string_expressions,
+                               fmt(p, "new $KState(%s as %s)", value, declared));
+    }
     return carry_element(p, value, fmt(p, "new $KState(%s)", value));
   }
   return NULL;
