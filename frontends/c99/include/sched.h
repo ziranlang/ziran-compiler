@@ -122,6 +122,23 @@ typedef struct {
   unsigned char bits[CPU_SETSIZE / 8];
 } cpu_set_t;
 
+/* Linux ignores the legacy cache pointer. Read both values together so
+ * a migration between two host calls cannot mix different processors. */
+static inline int __getcpu(unsigned *cpu, unsigned *node, void *cache) {
+  (void)cache;
+  zx_value data;
+  if (__c_scheduler(11, 0, 0, &data) < 0) {
+    return -1;
+  }
+  if (cpu) {
+    *cpu = (unsigned)__c_info_field(data, 1);
+  }
+  if (node) {
+    *node = (unsigned)__c_info_field(data, 2);
+  }
+  return 0;
+}
+
 static inline int sched_getcpu(void) {
   zx_value data;
   if (__c_scheduler(3, 0, 0, &data) < 0) {
