@@ -1,7 +1,88 @@
 #ifndef ZIRAN_SYS_IOCTL_H
 #define ZIRAN_SYS_IOCTL_H
 
+#include <fcntl.h>
+#include <stdarg.h>
+
+#define TIOCGWINSZ 0x5413
+#define TIOCSWINSZ 0x5414
+#define FIONREAD 0x541b
+#define TIOCINQ FIONREAD
+#define FIONBIO 0x5421
+#define FIONCLEX 0x5450
+#define FIOCLEX 0x5451
+
 struct winsize {
   unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel;
 };
+
+/* Report payload bytes, not the internal capacity charged for empty packets. */
+static inline int __c_ioctl_available(struct __c_description *d, int *out) {
+  struct __c_endpoint *e = d->endpoint;
+  int bytes = 0;
+  if (e && e->kind == __C_PIPE) {
+    bytes = (int)e->length;
+  } else if (e && e->kind == __C_SOCKET) {
+    struct __c_socket *s = e->socket;
+    if (s->listening) {
+      return __c_path_error(EINVAL);
+    }
+    for (struct __c_packet *p = s->head; p; p = p->next) {
+      bytes += (int)(p->size - p->offset);
+      if (s->type == __C_DGRAM) {
+        break;
+      }
+    }
+  } else if (e && e->kind == __C_INOTIFY) {
+    for (struct __c_notice *n = e->notifications->first; n; n = n->next) {
+      bytes += (int)(sizeof(n->event) + n->event.len);
+    }
+  } else if (d->file && !d->file->directory) {
+    bytes = (int)((off64_t)d->file->length - d->offset);
+  } else {
+    return __c_path_error(ENOTTY);
+  }
+  if (!out) {
+    return __c_path_error(EFAULT);
+  }
+  *out = bytes;
+  return 0;
+}
+
+static inline int ioctl(int fd, int op, ...) {
+  struct __c_description *d = __c_get_fd(fd);
+  if (!d) {
+    return -1;
+  }
+  if (op == FIOCLEX || op == FIONCLEX) {
+    return fcntl(fd, F_SETFD, op == FIOCLEX ? FD_CLOEXEC : 0);
+  }
+  va_list args;
+  if (op == FIONREAD || op == FIONBIO) {
+    va_start(args, op);
+    int *value = va_arg(args, int *);
+    va_end(args);
+    if (op == FIONREAD) {
+      return __c_ioctl_available(d, value);
+    }
+    if (!value) {
+      return __c_path_error(EFAULT);
+    }
+    int flags = *value ? d->flags | O_NONBLOCK : d->flags & ~O_NONBLOCK;
+    return fcntl(fd, F_SETFL, flags);
+  }
+  if (d->terminal && (op == TIOCGWINSZ || op == TIOCSWINSZ)) {
+    va_start(args, op);
+    struct winsize *size = va_arg(args, struct winsize *);
+    va_end(args);
+    if (!size) {
+      return __c_path_error(EFAULT);
+    }
+    if (op == TIOCGWINSZ) {
+      return __c_port_read(d->terminal, 6, size, sizeof *size);
+    }
+    return __c_port_send(d->terminal, 7, 0, size, sizeof *size);
+  }
+  return __c_path_error(ENOTTY);
+}
 #endif
