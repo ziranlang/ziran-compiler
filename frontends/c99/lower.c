@@ -5543,7 +5543,7 @@ static void drop_unreachable(C99 *c) {
         }
       }
     } else if (!strcmp(path, "/src/compiler/frontends/c99/include/stdlib.h")) {
-      if (!strcmp(fn->name, "atexit")) {
+      if (!strcmp(fn->name, "__c_register_exit")) {
         r.at_exit = fn;
       } else if (!strcmp(fn->name, "__c_run_exit_handlers")) {
         r.exit_handlers = fn;
@@ -5584,7 +5584,7 @@ static void drop_unreachable(C99 *c) {
     reach_function(&r, resolver);
     reach_pending(&r);
   }
-  /* Only a unit that can register a handler has any to run. */
+  /* Plain callbacks and both C++ destructor stacks share this registration path. */
   if (r.at_exit && r.exit_handlers && r.at_exit->reached) {
     r.exit_handlers->needs_closure = 1;
     reach_function(&r, r.exit_handlers);

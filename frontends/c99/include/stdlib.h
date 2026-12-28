@@ -215,8 +215,12 @@ struct __c_exit_handler {
   struct __c_exit_handler *next;
 };
 struct __c_exit_handler *__c_exit_handlers;
+/* The image's initial thread owns a separate destructor stack. DSO
+ * finalization only selects process handlers. */
+struct __c_exit_handler *__c_thread_destructors;
 
-static inline int __c_register_exit(__c_exit_callback plain, void (*destructor)(void *),
+static inline int __c_register_exit(struct __c_exit_handler **head,
+                                    __c_exit_callback plain, void (*destructor)(void *),
                                     void *argument, void *dso) {
   if (!plain && !destructor) {
     return -1;
@@ -229,24 +233,29 @@ static inline int __c_register_exit(__c_exit_callback plain, void (*destructor)(
   entry->destructor = destructor;
   entry->argument = argument;
   entry->dso = dso;
-  entry->next = __c_exit_handlers;
-  __c_exit_handlers = entry;
+  entry->next = *head;
+  *head = entry;
   return 0;
 }
 
 static inline int atexit(__c_exit_callback f) {
-  return __c_register_exit(f, NULL, NULL, NULL);
+  return __c_register_exit(&__c_exit_handlers, f, NULL, NULL, NULL);
 }
 
 static inline int __cxa_atexit(void (*f)(void *), void *argument, void *dso) {
-  return __c_register_exit(NULL, f, argument, dso);
+  return __c_register_exit(&__c_exit_handlers, NULL, f, argument, dso);
+}
+
+static inline int __cxa_thread_atexit_impl(void (*f)(void *), void *argument,
+                                           void *dso) {
+  return __c_register_exit(&__c_thread_destructors, NULL, f, argument, dso);
 }
 
 /* A destructor may register a new callback, invoke another DSO's finalizers,
  * or reenter this one. Unlink it first and restart at the new head. */
-static inline void __cxa_finalize(void *dso) {
+static inline void __c_drain_exit(struct __c_exit_handler **head, void *dso) {
   for (;;) {
-    struct __c_exit_handler **p = &__c_exit_handlers;
+    struct __c_exit_handler **p = head;
     while (*p && dso && (*p)->dso != dso) {
       p = &(*p)->next;
     }
@@ -267,7 +276,12 @@ static inline void __cxa_finalize(void *dso) {
   }
 }
 
+static inline void __cxa_finalize(void *dso) {
+  __c_drain_exit(&__c_exit_handlers, dso);
+}
+
 static inline void __c_run_exit_handlers(void) {
+  __c_drain_exit(&__c_thread_destructors, NULL);
   __cxa_finalize(NULL);
 }
 
