@@ -10,7 +10,11 @@ fun count(value: Int?): Int {
     val number = value ?: return -1
     return number + 1
 }
+fun transform(a: Int = 1, b: Int = 2, op: (Int) -> Int = { it }): Int = op(a + b)
 fun main() {
+    check(transform() == 3)
+    check(transform(4) { it * 2 } == 12)
+    check(transform(b = 5) { it + 1 } == 7)
     emit(null)
     emit("")
     emit("ready")

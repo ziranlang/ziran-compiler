@@ -6,14 +6,14 @@ static Text named_arguments(Parser *p, Text label) {
   if (!p->newline && at(p, "{")) {
     Text slots = argument_slots(p, label);
     size_t length = strlen(slots);
-    if (length && (slots[length - 1] == 'f' || slots[length - 1] == 's')) {
-      while (count + 1 < length && slots[count] == 'd') {
+    if (length && strchr("fsFS", slots[length - 1])) {
+      while (count + 1 < length && strchr("dFS", slots[count])) {
         args = fmt(p, "%s%sundefined", args, *args ? "," : "");
         count++;
       }
     }
     Text last = named_lambda(
-        p, *slots && slots[strlen(slots) - 1] == 's' ? SUSPEND_LAMBDA : 0, label);
+        p, length && strchr("sS", slots[length - 1]) ? SUSPEND_LAMBDA : 0, label);
     return fmt(p, "%s%s%s", args, *args ? "," : "", last);
   }
   return args;

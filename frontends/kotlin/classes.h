@@ -673,7 +673,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           associate(p, &p->method_params,
                     fmt(p, singleton ? "%s().%s" : "%s.%s", n, members.token),
                     has(overloads, members.token) ? "" : names);
-          if (member_suspend || strchr(p->fields->slots, 'f')) {
+          if (member_suspend || strpbrk(p->fields->slots, "fsFS")) {
             bind_name(p, &p->properties, fmt(p, "%s.%s", n, members.token));
             p->properties->suspends = member_suspend;
             p->properties->slots = p->fields->slots;

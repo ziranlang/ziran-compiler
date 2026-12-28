@@ -1038,7 +1038,10 @@ static Text signature_slots(Parser look, Text *names) {
       continue;
     }
     if (!depth && slot && at(&look, "=") && *result) {
-      result = fmt(&look, "%.*sd", (int)strlen(result) - 1, result);
+      /* Keep callback kind when a default also makes the slot optional. */
+      int last = (int)strlen(result) - 1;
+      char kind = result[last] == 'f' ? 'F' : result[last] == 's' ? 'S' : 'd';
+      result = fmt(&look, "%.*s%c", last, result, kind);
     }
     if (at(&look, "(") || at(&look, "[") || at(&look, "{") || at(&look, "<")) {
       depth++;
@@ -1090,6 +1093,9 @@ static Text counted_arguments(Parser *p, Text label, unsigned *count) {
         while (end && ((size_t)(end - params) != strlen(key) ||
                        strncmp(key, params, end - params))) {
           args = fmt(p, "%s%sundefined", args, *args ? "," : "");
+          if (count) {
+            ++*count;
+          }
           if (*slots) {
             slots++;
           }
@@ -1106,7 +1112,8 @@ static Text counted_arguments(Parser *p, Text label, unsigned *count) {
       }
     }
     Text a = label && at(p, "{")
-                 ? named_lambda(p, *slots == 's' ? SUSPEND_LAMBDA : 0, label)
+                 ? named_lambda(
+                       p, (*slots == 's' || *slots == 'S') ? SUSPEND_LAMBDA : 0, label)
                  : expr(p, 0);
     if (*slots) {
       slots++;
