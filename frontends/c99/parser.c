@@ -17,7 +17,7 @@ static CExpr *cast_expression(C99 *c);
 static CExpr *unary_expression(C99 *c);
 static CType *parse_type_name(C99 *c);
 static CStmt *statement(C99 *c);
-static CExpr *initializer(C99 *c);
+static CExpr *initializer(C99 *c, CType *type);
 static size_t initializer_count(CExpr *init);
 static void declaration(C99 *c, CStmt *block);
 static CExpr *constant_expression(C99 *c);
@@ -1604,7 +1604,7 @@ static CExpr *cast_expression(C99 *c) {
         CExpr *e = new_expr(c, CX_COMPOUND);
         e->cast = target;
         e->type = target;
-        e->b = initializer(c);
+        e->b = initializer(c, target);
         if (target->kind == C_ARRAY && !target->count) {
           CExpr *string = c99_string_initializer(target, e->b);
           target->count = string ? string->type->count : initializer_count(e->b);
@@ -2009,58 +2009,98 @@ static CExpr *constant_expression(C99 *c) {
   return conditional_expression(c);
 }
 
-/* Initializers: expressions or brace lists with designators. */
-static CExpr *initializer(C99 *c) {
-  if (accept(c, '{')) {
-    CExpr *list = new_expr(c, CX_INITIALIZER);
-    list->type = NULL;
-    CExpr **tail = &list->args;
-    if (!accept(c, '}')) {
-      for (;;) {
-        CExpr *item = NULL;
-        if (kind(c) == '.' || kind(c) == '[') {
-          CExpr *designated = new_expr(c, CX_DESIGNATED);
-          if (accept(c, '.')) {
-            if (kind(c) != C_TOK_NAME) {
-              c99_error(c, c->line, c->file, "designator member expected");
-            }
-            designated->text = c->tokens[c->at].text;
-            c->at++;
-          } else {
-            c->at++;
-            designated->a = (CExpr *)(size_t)1; /* array designator marker */
-            long long index = const_int(c, constant_expression(c));
-            if (index < 0) {
-              c99_error(c, c->line, c->file, "array designator cannot be negative");
-            }
-            if ((unsigned long long)index >= SIZE_MAX) {
-              c99_error(c, c->line, c->file,
-                        "array designator exceeds the address range");
-            }
-            designated->b = (CExpr *)(size_t)index;
-            expect(c, ']', "']'");
-          }
-          expect(c, '=', "'='");
-          designated->c = initializer(c);
-          item = designated;
-        } else {
-          item = initializer(c);
-        }
-        *tail = item;
-        tail = &item->next;
-        if (accept(c, ',')) {
-          if (accept(c, '}')) {
-            break;
-          }
-          continue;
-        }
-        expect(c, '}', "'}' or ','");
-        break;
+/* A chained designator creates implicit sublists. Positional items continue
+ * in the innermost unfinished aggregate, while a new designator always
+ * starts at the nearest explicit opening brace. */
+static CExpr *initializer_list(C99 *c, CType *type, int implicit) {
+  CExpr *list = new_expr(c, CX_INITIALIZER);
+  CExpr **tail = &list->args;
+  CMember *cursor = type->kind == C_RECORD ? type->record->members : NULL;
+  size_t position = 0;
+  for (;;) {
+    CExpr *item = NULL;
+    CType *child = type;
+    if (accept(c, '.')) {
+      if (kind(c) != C_TOK_NAME) {
+        c99_error(c, c->line, c->file, "designator member expected");
+      }
+      if (type->kind != C_RECORD) {
+        c99_error(c, c->line, c->file, "member designator requires a struct");
+      }
+      item = new_expr(c, CX_DESIGNATED);
+      item->text = c->tokens[c->at++].text;
+      cursor = type->record->fields;
+      while (cursor && (!cursor->name || strcmp(cursor->name, item->text))) {
+        cursor = cursor->next;
+      }
+      if (!cursor) {
+        c99_error(c, c->line, c->file, "no member named %s", item->text);
+      }
+    } else if (accept(c, '[')) {
+      if (type->kind != C_ARRAY) {
+        c99_error(c, c->line, c->file, "array designator requires an array");
+      }
+      item = new_expr(c, CX_DESIGNATED);
+      item->a = (CExpr *)(size_t)1;
+      long long index = const_int(c, constant_expression(c));
+      if (index < 0) {
+        c99_error(c, c->line, c->file, "array designator cannot be negative");
+      }
+      if ((unsigned long long)index >= SIZE_MAX) {
+        c99_error(c, c->line, c->file, "array designator exceeds the address range");
+      }
+      position = (size_t)index;
+      item->b = (CExpr *)position;
+      expect(c, ']', "']'");
+    }
+    if (type->kind == C_ARRAY) {
+      child = type->base;
+      position++;
+    } else if (type->kind == C_RECORD) {
+      while (cursor && !cursor->name && cursor->bit_field) {
+        cursor = cursor->next;
+      }
+      if (!cursor) {
+        c99_error(c, c->line, c->file, "too many initializers");
+      }
+      child = cursor->type;
+      cursor = type->record->is_union ? NULL : cursor->next;
+      while (cursor && !cursor->name && cursor->bit_field) {
+        cursor = cursor->next;
       }
     }
-    return list;
+    if (!item) {
+      item = initializer(c, child);
+    } else if (kind(c) == '.' || kind(c) == '[') {
+      item->c = initializer_list(c, child, 1);
+    } else {
+      expect(c, '=', "'='");
+      item->c = initializer(c, child);
+    }
+    *tail = item;
+    tail = &item->next;
+    if (implicit) {
+      if (kind(c) != ',' || next_kind(c) == '}' || next_kind(c) == '.' ||
+          next_kind(c) == '[' ||
+          (type->kind == C_ARRAY ? position >= type->count : !cursor)) {
+        break;
+      }
+      c->at++;
+    } else if (!accept(c, ',')) {
+      expect(c, '}', "'}' or ','");
+      break;
+    } else if (accept(c, '}')) {
+      break;
+    }
   }
-  return assignment_expression(c);
+  return list;
+}
+
+static CExpr *initializer(C99 *c, CType *type) {
+  if (!accept(c, '{')) {
+    return assignment_expression(c);
+  }
+  return accept(c, '}') ? new_expr(c, CX_INITIALIZER) : initializer_list(c, type, 0);
 }
 
 /* A designator can move the next position in either direction. */
@@ -2375,7 +2415,7 @@ static void declaration(C99 *c, CStmt *block) {
       var->function = visible->function;
     }
     if (accept(c, '=')) {
-      var->init = initializer(c);
+      var->init = initializer(c, type);
       if (type->kind == C_ARRAY && type->count == 0) {
         /* Incomplete array declarator: the element count comes from the
          * brace list, or from a char-array string literal plus terminator. */
@@ -2492,7 +2532,7 @@ static void object_declaration(C99 *c, CVar *var, CType *type, int storage, size
       c99_error(c, line, file, "redefinition of %s", var->name);
     }
     var->defined = 1;
-    var->init = initializer(c);
+    var->init = initializer(c, type);
     if (type->kind == C_ARRAY && !type->count) {
       CExpr *string = c99_string_initializer(type, var->init);
       if (var->type->count) {

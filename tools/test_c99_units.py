@@ -82,6 +82,25 @@ int main(void) { return EMPTY peer() != EXPECTED || LABEL[0] != 'Z'; }
         for option in ('-D1BAD', '-DX-Y=1', '-D=', '-D', '-DX=1\n#error bad'):
             invoke('check', entry, option, error='-D')
         invoke('check', entry, '-D__STDC__=0', error='cannot redefine predefined macro')
+        entry.write_text('''typedef struct { int a[3]; int b; } Row;
+typedef struct { Row rows[2]; int end; } Table;
+static Row sparse[] = {[2].a[1] = 5, 6, 7, [0].b = 1};
+int main(void) {
+  Table t = {.rows[1].a[1] = 8, 9, 10, 11, .rows[1].a[0] = 2, .rows[0].b = 3};
+  return sizeof sparse != 3 * sizeof(Row) || sparse[2].a[1] != 5 ||
+         sparse[2].a[2] != 6 || sparse[2].b != 7 || sparse[0].b != 1 ||
+         t.rows[1].a[0] != 2 || t.rows[1].a[1] != 8 || t.rows[1].a[2] != 9 ||
+         t.rows[1].b != 10 || t.end != 11 || t.rows[0].b != 3 || t.rows[0].a[1];
+}
+''')
+        invoke('build', entry, '--target', 'zx', '-o', 'nested.zx')
+        invoke('run', 'nested.zx')
+        for path, diagnostic in [('a[3]', 'exceeds the array'), ('a[-1]', 'negative'),
+                                 ('unknown', 'no member named'), ('b.x', 'requires a struct'),
+                                 ('b[0]', 'requires an array')]:
+            payload = entry.read_text().replace('a[0] = 2', path + ' = 2')
+            invoke('encode', entry, '--overlay-stdin', '-o', 'bad.zx', error=diagnostic,
+                   overlay=json.dumps({str(entry): payload}))
         entry.write_text('int compiler_profile_enabled(void);\n'
                          'int main(void) { return compiler_profile_enabled(); }\n')
         invoke('build', entry, ROOT / 'src/compiler/core/profile.c', '--target', 'zx', '-o', 'profile.zx')

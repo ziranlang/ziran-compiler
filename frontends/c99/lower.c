@@ -3853,6 +3853,7 @@ static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init) {
     return;
   }
   size_t position = 0;
+  CMember *cursor = type->kind == C_RECORD ? type->record->members : NULL;
   uint32_t watermark = e->registers;
   for (CExpr *item = init->args; item; item = item->next) {
     CExpr *value = item;
@@ -3884,12 +3885,8 @@ static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init) {
       }
       value = item->c;
     } else if (type->kind == C_RECORD) {
-      member = type->record->members;
-      size_t skip = position;
-      while (member && ((!member->name && member->bit_field) || skip)) {
-        if (member->name || !member->bit_field) {
-          skip--;
-        }
+      member = cursor;
+      while (member && !member->name && member->bit_field) {
         member = member->next;
       }
       if (!member) {
@@ -3897,6 +3894,7 @@ static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init) {
       }
     }
     if (member) {
+      cursor = member->next;
       uint32_t at = linear_offset(e, base, member->offset);
       if (member->bit_field) {
         linear_bit_store(

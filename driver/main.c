@@ -5,8 +5,10 @@
 #include "../codegen/native/native_emit.h"
 #include "../../zx/opcodes.h"
 #include "providers.h"
+#ifndef ZX_PORTABLE
 #include "checkout.h"
 #include "cache_retention.h"
+#endif
 #include "../frontends/python/parser.h"
 #include "../core/source.h"
 #include "packages/packages.h"
@@ -195,6 +197,7 @@ int ziran_main(int argc, char **argv) {
 int main(int argc, char **argv) {
 #endif
   compiler_profile_count("commands", 1);
+#ifndef ZX_PORTABLE
   cache_begin();
   if (argc == 2 && !strcmp(argv[1], "--checkout-current")) {
     return checkout_current(1) ? 0 : 1;
@@ -209,6 +212,7 @@ int main(int argc, char **argv) {
     argc--;
     checkout_run(argv, !strcmp(argv[1], "run"));
   }
+#endif
 #endif
   if (argc < 2 || !strcmp(argv[1], "--help")) {
     usage();
@@ -282,7 +286,7 @@ int main(int argc, char **argv) {
   ZxImageLayout layout = {0}, *details = NULL;
   ZxRuntime runtime = {0};
   Driver d = {.runtime = &runtime};
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(ZX_PORTABLE)
   /* The compiler already owns the shared lease. Pass its inherited descriptor
      only to cache jobs, so a normal application never sees our lease setting. */
   char lease_env[64];
