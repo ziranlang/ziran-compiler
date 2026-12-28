@@ -204,7 +204,41 @@ CompilerImage driver_encode_zx01(Driver *d) {
 typedef struct {
   char *temporary, *resolved;
   const char *target;
+  int unchanged;
 } StagedOutput;
+
+#ifndef _WIN32
+/* Replacing identical images and type views forces filesystem work and
+ * wakes downstream watchers. Compare the actual bytes, including embedded
+ * zeros. Never follow a link or block reading a pipe swapped into place. */
+static int output_matches(const DriverOutput *output, const HostFileInfo *info) {
+  int fd = open(output->file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) {
+    return 0;
+  }
+  struct stat st;
+  int same = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+             st.st_dev == info->device && st.st_ino == info->inode &&
+             (uint64_t)st.st_size == output->length;
+  unsigned char buf[16384];
+  size_t offset = 0;
+  while (same && offset < output->length) {
+    size_t left = output->length - offset;
+    ssize_t n = read(fd, buf, left < sizeof buf ? left : sizeof buf);
+    if (n <= 0 ||
+        memcmp(buf, (const unsigned char *)output->data + offset, (size_t)n)) {
+      same = 0;
+      break;
+    }
+    offset += (size_t)n;
+  }
+  close(fd);
+  HostFileInfo after;
+  return same && !host_stat(output->file, 0, &after) && after.kind == HOST_FILE &&
+         after.device == info->device && after.inode == info->inode &&
+         after.size == info->size && after.changed_ns == info->changed_ns;
+}
+#endif
 
 /* Write OUTPUT next to its destination. A device or pipe has no neighbour. */
 static int stage_output(const DriverOutput *output, StagedOutput *staged) {
@@ -217,6 +251,12 @@ static int stage_output(const DriverOutput *output, StagedOutput *staged) {
   if (exists && info.kind != HOST_FILE) {
     return 0;
   }
+#ifndef _WIN32
+  if (exists && info.size == output->length && output_matches(output, &info)) {
+    staged->unchanged = 1;
+    return 0;
+  }
+#endif
   /* Replace the target of a symbolic link, not the link. */
   staged->resolved = exists ? host_realpath(output->file) : NULL;
   staged->target = staged->resolved ? staged->resolved : output->file;
@@ -263,6 +303,9 @@ void driver_publish(const DriverOutput *outputs, size_t count) {
   }
   int error = errno;
   for (size_t i = 0; i < count && failed == count; i++) {
+    if (staged[i].unchanged) {
+      continue;
+    }
     if (staged[i].temporary) {
       failed = host_rename(staged[i].temporary, staged[i].target) ? i : count;
     } else {

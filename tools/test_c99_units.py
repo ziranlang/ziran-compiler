@@ -48,6 +48,22 @@ int add(int n) { return local() + n + from_peer(); }
         files = ['main.c', 'add.c', 'peer.c']
         invoke('check', *files)
         invoke('build', *files, '--target', 'zx', '-o', 'app.zx')
+        if os.name == 'posix':
+            image = work / 'app.zx'
+            original = image.read_bytes()
+            published = {p: p.stat().st_ino for p in work.glob('app.zx*')}
+            invoke('build', *files, '--target', 'zx', '-o', 'app.zx')
+            assert published == {p: p.stat().st_ino for p in work.glob('app.zx*')}
+            # Same size and timestamp cannot certify an unchanged image.
+            stamp = image.stat()
+            image.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+            os.utime(image, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            invoke('build', *files, '--target', 'zx', '-o', 'app.zx')
+            assert image.read_bytes() == original
+            alias = work / 'linked.zx'
+            os.link(image, alias)
+            invoke('build', *files, '--target', 'zx', '-o', 'app.zx')
+            assert not image.samefile(alias) and alias.read_bytes() == original
         invoke('run', 'app.zx')
         invoke('encode', *files, '-o', 'encoded.zx')
         assert (work / 'encoded.zx').read_bytes() == (work / 'app.zx').read_bytes()
