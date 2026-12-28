@@ -56,7 +56,8 @@ typedef struct Name {
   struct Name *next;
   Numeric numeric, callback_result;
   Text declared_type, access, slots, parameters, element_type;
-  unsigned component;
+  unsigned component, required_args, fixed_args;
+  int variadic, signature_known;
   int content, pending_init, suspends, nullable;
 } Name;
 
@@ -110,6 +111,7 @@ typedef struct {
   size_t unit_if;
   Name *results, *suspending;
   Numeric selector_kind;
+  int location_used;
   int ble_used, jobs_used, https_used, files_used, gatt_used, bytes_used, pcm_used;
   int suspend_modifier, in_suspend, coroutine_used, mutex_used, exception_types;
   int equality_used, state_flow_used;
@@ -632,6 +634,7 @@ static void annotations(Parser *p) {
 #include "android_pcm.h"
 #include "android_gatt.h"
 #include "android_ble.h"
+#include "android_location.h"
 #include "android_camera.h"
 #include "android_barcode.h"
 #include "android_health.h"
@@ -1041,7 +1044,7 @@ static Text argument_slots(Parser *p, Text label) {
   return entry && entry->slots ? entry->slots : "";
 }
 
-static Text argument_list(Parser *p, Text label) {
+static Text counted_arguments(Parser *p, Text label, unsigned *count) {
   need(p, "(");
   Text args = "", slots = argument_slots(p, label);
   Text params =
@@ -1050,6 +1053,9 @@ static Text argument_list(Parser *p, Text label) {
                                            : label)
             : NULL;
   while (!take(p, ")")) {
+    if (count) {
+      ++*count;
+    }
     if (params && *params) {
       Text end = strchr(params, ',');
       Parser look = *p;
@@ -1086,6 +1092,10 @@ static Text argument_list(Parser *p, Text label) {
     }
   }
   return args;
+}
+
+static Text argument_list(Parser *p, Text label) {
+  return counted_arguments(p, label, NULL);
 }
 
 static Text arguments(Parser *p) {
@@ -1392,6 +1402,7 @@ static Text literal(Parser *p, Text t) {
     p->sequence_used |= q.sequence_used;
     p->builder_used |= q.builder_used;
     p->utf8_used |= q.utf8_used;
+    p->location_used |= q.location_used;
     p->ble_used |= q.ble_used;
     p->gatt_used |= q.gatt_used;
     p->bytes_used |= q.bytes_used;
@@ -1956,6 +1967,9 @@ static Text primary(Parser *p, Numeric *kind) {
     if (descriptor) {
       if (!lookup(p->source_types, n)) {
         android_context_type(p, n);
+        if (!strcmp(p->literals->type, "android.location.LocationManager")) {
+          use_location(p);
+        }
       }
       return descriptor;
     }
@@ -2142,6 +2156,10 @@ static Text primary(Parser *p, Numeric *kind) {
     Text camera = camera_expression(p, n, owner);
     if (camera) {
       return camera;
+    }
+    Text location = location_compat(p, n, owner);
+    if (location) {
+      return location;
     }
     Text health = health_expression(p, n, owner);
     if (health) {
@@ -2980,7 +2998,15 @@ static Text primary(Parser *p, Numeric *kind) {
         *kind = candidate->numeric;
         return fmt(p, "$get_%s(%s)", key, implicit_receiver);
       }
-      Text args = arguments(p);
+      unsigned count = 0;
+      Text args = counted_arguments(p, NULL, &count);
+      /* An implicit extension can share its name with a package function.
+       * Count parsed arguments, including nested calls as one argument. */
+      if (candidate->signature_known &&
+          (count < candidate->required_args ||
+           (!candidate->variadic && count > candidate->fixed_args))) {
+        return fmt(p, "%s(%s)", reference(p, n), args);
+      }
       Text invoke = fmt(p, "$extension_%s(%s%s%s)", key, implicit_receiver,
                         *args ? "," : "", args);
       if (candidate->suspends && p->in_suspend) {
@@ -4283,6 +4309,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       !(local && local->declared_type &&
         lookup(p->source_types, local->declared_type))) {
     int indexed = !strcmp(n, "forEachIndexed");
+    Text item_type = element_type(p, x);
+    if (item_type) {
+      p->selector_kind = numeric_type(item_type);
+    }
     if (p->in_suspend) {
       Text callback = named_lambda(p, SUSPEND_LAMBDA, n);
       return fmt(p,
@@ -5169,12 +5199,14 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
       continue;
     }
     /* DrawScope expressions may use inferred locals or a local function
-     * returning Offset. Evaluate each operand once before dispatching. */
+     * returning Offset. Evaluate each operand once before dispatching.
+     * Both inputs are dynamic here. Preserve their dynamic result type so
+     * an inferred scalar does not acquire an Offset union in TypeScript. */
     if (!kind && has(p->locals, "$drawScope") && strlen(op) == 1 &&
         strchr("+-*/", op[0])) {
       int scalar = op[0] == '*' || op[0] == '/';
       x = fmt(p,
-              "(($l:any,$r:any)=>$l!=null&&$l.$offset===true?"
+              "(($l:any,$r:any):any=>$l!=null&&$l.$offset===true?"
               "({$offset:true,x:Math.fround($l.x%s$r%s),y:Math.fround($l.y%s$r%s)})"
               ":($l%s$r))(%s,%s)",
               op, scalar ? "" : ".x", op, scalar ? "" : ".y", op, x, y);
@@ -5767,6 +5799,7 @@ static Text function(Parser *p, FunctionKind method) {
   Name *saved = p->locals;
   Text outer_reified = p->reified;
   p->reified = NULL;
+  Name *extension_entry = NULL;
   Text slots = "";
   Text generic = parameters(p);
   Text n = method == ANONYMOUS_FUNCTION ? "" : name(p), args = "";
@@ -5813,6 +5846,7 @@ static Text function(Parser *p, FunctionKind method) {
     n = name(p);
     if (!scope_method) {
       bind_name(p, &p->extensions, n);
+      extension_entry = p->extensions;
       p->extensions->declared_type = extension_owner;
       p->extensions->suspends = suspend;
     }
@@ -5892,6 +5926,12 @@ static Text function(Parser *p, FunctionKind method) {
       t = fmt(p, "%s[]", t);
     }
     Text def = take(p, "=") ? fmt(p, "=%s", expr(p, 0)) : "";
+    if (extension_entry) {
+      extension_entry->variadic |= rest;
+      if (!rest && !*def) {
+        extension_entry->required_args = arity;
+      }
+    }
     if (render) {
       parameter_names = fmt(p, "%s%s,", parameter_names, parameter);
       slots = fmt(p, "%s%s", slots,
@@ -5908,6 +5948,10 @@ static Text function(Parser *p, FunctionKind method) {
       need(p, ")");
       break;
     }
+  }
+  if (extension_entry) {
+    extension_entry->fixed_args = arity;
+    extension_entry->signature_known = 1;
   }
   if (render) {
     p->composables->slots = slots;
@@ -6306,16 +6350,23 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->android_receivers || p->android_services || p->android_activities) {
     body = fmt(p, "%s%s", android_application_support(p), body);
   }
+  if (p->location_used) {
+    body = fmt(p, "%s%s", location_support, body);
+  }
   if (p->android_context) {
     body = fmt(
         p, "%s%s%s%s%s%s%s%s%s%s", android_context_support,
         p->camera_used ? camera_context_members : "",
         fmt(p, "%s%s", p->gatt_used ? android_gatt_members : "",
-            (p->pcm_used || p->gatt_used || p->alarm_used)
+            (p->location_used || p->pcm_used || p->gatt_used || p->alarm_used)
                 ? fmt(p,
-                      "getSystemService(type:any):any{%s%s%s%s%s%s%s%sthrow "
+                      "getSystemService(type:any):any{%s%s%s%s%s%s%s%s%sthrow "
                       "{$exception:'UnsupportedOperationException',message:type."
                       "name};}",
+                      p->location_used
+                          ? "if(type.name==='android.location.LocationManager')"
+                            "return $locationQuery('available')?$locationManager:null;"
+                          : "",
                       p->background_used & BG_JOB ? "if(type.name==='android.app.job."
                                                     "JobScheduler')return $jobsHost();"
                                                   : "",

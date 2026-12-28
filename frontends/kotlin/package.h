@@ -176,6 +176,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.barcode_used |= p.barcode_used;
     shared.digest_used |= p.digest_used;
     shared.utf8_used |= p.utf8_used;
+    shared.location_used |= p.location_used;
     shared.ble_used |= p.ble_used;
     shared.gatt_used |= p.gatt_used;
     shared.bytes_used |= p.bytes_used;

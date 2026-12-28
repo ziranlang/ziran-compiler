@@ -222,6 +222,9 @@ static Text named_lambda(Parser *p, int render, Text label) {
           arg = fmt(p, "$ignored%u", p->serial++);
         } else {
           bind_name(p, &p->locals, arg);
+          if (!*params && label && !strcmp(label, "forEachIndexed")) {
+            p->locals->numeric = INTEGER;
+          }
         }
       }
       params = fmt(p, "%s%s%s:any", params, *params ? "," : "", arg);

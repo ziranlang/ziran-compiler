@@ -6,6 +6,12 @@ static Text android_context_type(Parser *p, Text n) {
   }
   Text imported = lookup(p->type_imports, n);
   Text path = imported ? imported : n;
+  if (!strcmp(path, "android.location.LocationManager") ||
+      (!imported && !strcmp(n, "LocationManager") &&
+       has(p->wildcards, "android.location."))) {
+    use_location(p);
+    return "$KLocationManager";
+  }
   if (!strcmp(path, "android.os.Bundle") ||
       (!imported && !strcmp(n, "Bundle") && has(p->wildcards, "android.os."))) {
     p->android_context = p->map_used = 1;
@@ -20,7 +26,9 @@ static Text android_context_type(Parser *p, Text n) {
     return background;
   }
   Text camera = camera_type(p, n, imported);
-  if (camera) return camera;
+  if (camera) {
+    return camera;
+  }
   Text barcode = barcode_type(p, n, imported);
   if (barcode) {
     return barcode;
@@ -203,20 +211,13 @@ static Text android_context_type(Parser *p, Text n) {
 }
 
 static void bind_android_receiver(Parser *p, Text owner, Name **scope, Text receiver) {
-  static Text const context[] = {"getSharedPreferences",
-                                 "getDatabasePath",
-                                 "applicationContext",
-                                 "packageManager",
-                                 "packageName",
-                                 "contentResolver",
-                                 "startActivity",
-                                 "sendBroadcast",
-                                 "getSystemService",
-                                 "checkSelfPermission",
-                                 "startService",
-                                 "startForegroundService",
-                                 "stopService",
-                                 NULL};
+  static Text const context[] = {"getSharedPreferences", "getDatabasePath",
+                                 "applicationContext",   "packageManager",
+                                 "packageName",          "contentResolver",
+                                 "startActivity",        "sendBroadcast",
+                                 "getSystemService",     "checkSelfPermission",
+                                 "startService",         "startForegroundService",
+                                 "stopService",          NULL};
   static Text const prefs[] = {"getFloat",
                                "getInt",
                                "getLong",
