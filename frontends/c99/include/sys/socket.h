@@ -85,7 +85,8 @@ static inline int __c_socket_new(int type, int flags) {
 static inline int __socket(int domain, int type, int protocol) {
   int flags = type & (SOCK_NONBLOCK | SOCK_CLOEXEC);
   type &= ~flags;
-  if (type & ~15) {
+  /* Linux rejects values above SOCK_PACKET before family dispatch. */
+  if (type < 0 || type > 10) {
     return __c_path_error(EINVAL);
   }
   if (domain != AF_UNIX) {
