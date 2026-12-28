@@ -50,6 +50,10 @@ int main(void) {
   if (__atomic_fetch_sub(p, 2, 1) != 7 || __atomic_fetch_or(p, 8, 2) != 5) return 2;
   if (__atomic_fetch_and(p, 9, 3) != 13 || __atomic_fetch_xor(p, 2, 4) != 9) return 3;
   if (__atomic_exchange_n(p, 1, 5) != 11 || *p != 1) return 4;
+  volatile int word = 1;
+  int prior = 1;
+  if (!__atomic_compare_exchange_n(&word, &prior, 2, 0, 5, 5) || word != 2) return 11;
+  if (__atomic_compare_exchange_n(&word, &prior, 3, 0, 5, 5) || prior != 2) return 12;
   uint64_t x = UINT64_MAX, expected = 0;
   if (__atomic_compare_exchange_n(&x, &expected, 6, 0, 5, 5)) return 5;
   if (expected != UINT64_MAX || x != UINT64_MAX) return 6;
@@ -101,6 +105,9 @@ def main():
                                      ('__ATOMIC_RELEASE', '2', 'store order'),
                                      ('signal_fence(__ATOMIC_SEQ_CST)', 'signal_fence(8)', 'fence order'),
                                      ('1, 4, 2)', '1, 4, 3)', 'failure order'),
+                                     ('volatile int word', 'const int word', 'writable object'),
+                                     ('int prior', 'volatile int prior', 'expected pointer'),
+                                     ('int prior', 'const int prior', 'expected pointer'),
                                      ('&expected, 6', 'p, 6', 'expected pointer')]:
             source.write_text(ATOMICS.replace(before, after))
             result = subprocess.run(command, env=env, capture_output=True, text=True)

@@ -1128,13 +1128,21 @@ static CExpr *atomic_expression(C99 *c, const char *name, const CTok *location) 
               name);
   }
   CType *object = pointer->base;
+  if (e->kind != CX_ATOMIC_LOAD && (object->qualifiers & C_QUAL_CONST)) {
+    c99_error(c, location->line, location->file,
+              "atomic update requires a writable object");
+  }
   e->type = object;
   if (e->kind == CX_ATOMIC_COMPARE) {
     expect(c, ',', "','");
     e->c = assignment_expression(c);
     CType *expected = decay(c, e->c);
+    /* The expected value is an ordinary writable object. Strip only the
+     * atomic object's outer qualifiers, preserving any pointed-to type. */
+    CType unqualified = *object;
+    unqualified.qualifiers = 0;
     if (expected->kind != C_POINTER ||
-        !c99_compatible_type(object, expected->base, 1)) {
+        !c99_compatible_type(&unqualified, expected->base, 1)) {
       c99_error(c, location->line, location->file, "invalid atomic expected pointer");
     }
     e->type = c99_int_type(C_BOOL);
