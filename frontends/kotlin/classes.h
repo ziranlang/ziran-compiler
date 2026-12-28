@@ -687,6 +687,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
     if (is_enum) {
       p->enum_owner = n;
       methods = enum_entries(p, n);
+      associate(p, &p->enum_classes,
+                *p->package_name ? fmt(p, "%s.%s", p->package_name, n) : n, n);
     }
     while (!take(p, "}")) {
       annotations(p);

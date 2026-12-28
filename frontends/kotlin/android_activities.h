@@ -67,6 +67,15 @@ static Text android_activity_support(Parser *p) {
   for (Binding *b = p->android_activities; b; b = b->next) {
     cases = fmt(p, "%sif(name==='%s')activity=new %s();\n", cases, b->name, b->value);
   }
+  Text enums = "", constants = "";
+  for (Binding *b = p->enum_classes; b; b = b->next) {
+    enums = fmt(p, "%sif(value instanceof %s)return {constant:value.name,of:'%s'};\n",
+                enums, b->value, b->name);
+    constants = fmt(p,
+                    "%sif(value.of==='%s')return "
+                    "%s.entries.find((item:any)=>item.name===value.constant)??null;\n",
+                    constants, b->name, b->value);
+  }
   return fmt(
       p,
       "import {createComposition as $create,composeView as $view,disposeComposition as "
@@ -80,16 +89,17 @@ static Text android_activity_support(Parser *p) {
       "flags=wire.flags??0;"
       "if(wire.extras)value.extras=wire.extras;if(typeof "
       "wire.data==='string')value.data=$AndroidUri.parse(wire.data);return value;}\n"
-      /* Android writes saved values down, so they cross as plain data. */
+      /* Android writes saved values down, so they cross as plain data. The result is
+       * undefined for a value that has no such form. */
       "function $saveValue(value:any):any{"
       "if(Array.isArray(value)){const from:any=value;"
-      "return {items:from.map((item:any)=>$saveItem(item)),kind:from.$kotlinList===true"
+      "const items:any[]=from.map((item:any)=>$saveItem(item));"
+      "if(items.includes(undefined))return undefined;return "
+      "{items,kind:from.$kotlinList===true"
       "?'list':from.$kotlinSet===true?'set':'array'};}"
       "if(value instanceof $AndroidUri)return {uri:value.toString()};"
       "if(typeof value==='object'&&typeof value.$intentData==='function')"
-      "return {data:value.$intentData()};"
-      "throw {$exception:'IllegalArgumentException',message:'Unsupported saved state "
-      "value'};}\n"
+      "return {data:value.$intentData()};\n%sreturn undefined;}\n"
       "function $saveItem(value:any):any{return value===null||typeof "
       "value!=='object'?value:$saveValue(value);}\n"
       "function $loadValue(value:any):any{"
@@ -98,7 +108,7 @@ static Text android_activity_support(Parser *p) {
       "if(value.kind==='list')items.$kotlinList=true;"
       "if(value.kind==='set')items.$kotlinSet=true;return items;}"
       "if(typeof value.uri==='string')return $AndroidUri.parse(value.uri);"
-      "return $kIntentData(value.data.className,value.data.values);}\n"
+      "\n%sreturn $kIntentData(value.data.className,value.data.values);}\n"
       "function $windowFlags(add:number,clear:number):void{"
       "const data=$kService('activity-results')(JSON.stringify({op:'windowFlags',add,"
       "clear}));const reply=data?JSON.parse(data):null;"
@@ -172,6 +182,7 @@ static Text android_activity_support(Parser *p) {
       "activity.$root?$saveRoot(activity.$root,$saveValue):[];},"
       "destroy:()=>{if(!activity.$dead){try{activity.onDestroy();}finally{dispose();}}}"
       "};}\n",
+      enums, constants,
       p->android_application ? "throw new Error('Android Application has not started');"
                              : "AndroidApplicationService('android.app.Application');",
       cases);

@@ -136,7 +136,7 @@ typedef struct {
   Binding *images;
   Text package_name;
   Binding *android_receivers, *android_services, *android_activities,
-      *intent_data_classes;
+      *intent_data_classes, *enum_classes;
   Text android_application, android_application_name;
   size_t private_position;
   unsigned file_id;

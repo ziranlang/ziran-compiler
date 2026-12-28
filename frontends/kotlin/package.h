@@ -200,6 +200,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.android_services = p.android_services;
     shared.android_activities = p.android_activities;
     shared.intent_data_classes = p.intent_data_classes;
+    shared.enum_classes = p.enum_classes;
     shared.android_application = p.android_application;
     shared.android_application_name = p.android_application_name;
     shared.android_context |= p.android_context;
