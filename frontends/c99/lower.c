@@ -3858,7 +3858,7 @@ static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init) {
         c99_error(e->m->c, item->line, item->file,
                   "member designator requires a struct");
       }
-      for (CMember *scan = type->record->members; scan; scan = scan->next) {
+      for (CMember *scan = type->record->fields; scan; scan = scan->next) {
         if (scan->name && !strcmp(scan->name, item->text)) {
           member = scan;
           break;
@@ -3871,8 +3871,8 @@ static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init) {
     } else if (type->kind == C_RECORD) {
       member = type->record->members;
       size_t skip = position;
-      while (member && (!member->name || skip)) {
-        if (member->name) {
+      while (member && ((!member->name && member->bit_field) || skip)) {
+        if (member->name || !member->bit_field) {
           skip--;
         }
         member = member->next;

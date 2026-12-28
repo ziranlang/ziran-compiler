@@ -1,5 +1,5 @@
 #include "json.h"
-#include "zx/sha256.h"
+#include "../../zx/sha256.h"
 #include "../codegen/native/native_emit.h"
 #include "../../zx/opcodes.h"
 #include "../../zx/host_bindings.h"

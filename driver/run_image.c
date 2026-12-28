@@ -3,18 +3,18 @@
 #include "providers.h"
 #include "windows_program.h"
 #include "packages/packages.h"
-#include "zx/run_config.h"
-#include "zx/sha256.h"
-#include "zx/image.h"
+#include "../../zx/run_config.h"
+#include "../../zx/sha256.h"
+#include "../../zx/image.h"
 #include "../codegen/native/native_emit.h"
 
-#include "platform/files.h"
+#include "../../platform/files.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
-#include "platform/process.h"
-#include "platform/windows/providers.h"
+#include "../../platform/process.h"
+#include "../../platform/windows/providers.h"
 #define LIBRARY_SUFFIX ".dll"
 #else
 #include <fcntl.h>

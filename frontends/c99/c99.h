@@ -38,6 +38,7 @@ struct CRecord {
   int complete;
   size_t size, align;
   CMember *members;
+  CMember *fields; /* Named members, including promoted anonymous fields. */
   CRecord *next;
 };
 
@@ -150,6 +151,7 @@ enum {
   C_KW_GOTO,
   C_KW_IF,
   C_KW_INLINE,
+  C_KW_NORETURN,
   C_KW_INT,
   C_KW_LONG,
   C_KW_REGISTER,

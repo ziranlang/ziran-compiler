@@ -1,4 +1,4 @@
-#include "zx/atomic_ops.h"
+#include "../../../zx/atomic_ops.h"
 
 /* Select the Number or BigInt overload from the input view. Waiting and
  * notification only admit signed 32 and 64 bit elements. */

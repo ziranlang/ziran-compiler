@@ -2,7 +2,7 @@
 #define ZIRAN_FRONTEND_H
 #include "source.h"
 #include "scope_lookup.h"
-#include "zx/numeric_views.h"
+#include "../../zx/numeric_views.h"
 #include "string_api.h"
 
 /* Frontend-only builtin numbers for host bindings lowered to instructions. */

@@ -261,6 +261,8 @@ zx_value __zxv_method3(zx_value receiver, const char *method, zx_value a, zx_val
  * plain C build; the frontend records them while parsing the declarations
  * and writes the descriptor entries for what C has no word for: optional
  * members, arrays, index signatures, and undefined or null alternatives. */
+/* The runtime declares value tags with several of these names. */
+#ifndef ZIRAN_ZX_RUNTIME_H
 #define ZX_OPTIONAL
 #define ZX_ARRAY
 /* The function returns a promise of the result its declaration spells. */
@@ -291,6 +293,7 @@ zx_value __zxv_method3(zx_value receiver, const char *method, zx_value a, zx_val
 /* The declared public name of the type a typedef names: "Animated.Value" for a
    type inside a namespace, "default" for the type of a default export. */
 #define ZX_TYPE_NAME(x)
+#endif
 
 /* Decode a counted UTF-8 range to a ZX string, replacing malformed
  * sequences with U+FFFD. ZX strings store UTF-16 units on every runner.

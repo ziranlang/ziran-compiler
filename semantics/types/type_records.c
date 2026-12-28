@@ -2361,7 +2361,7 @@ static uint64_t cdecl_parameters_walk(CDecl *d, CType *t, CType **seen, size_t d
   seen[depth] = t;
   uint64_t result = 0;
   if (t->kind == C_RECORD) {
-    for (CMember *m = t->record ? t->record->members : NULL; m; m = m->next) {
+    for (CMember *m = t->record ? t->record->fields : NULL; m; m = m->next) {
       result |= cdecl_parameters_walk(d, m->type, seen, depth + 1);
     }
   } else if (t->kind == C_FUNCTION) {
@@ -2529,7 +2529,7 @@ static uint32_t cdecl_union(CDecl *d, CType *t, const char *name) {
     return named(d->r, d->f, name);
   }
   size_t alternatives = 0;
-  for (CMember *memb = t->record ? t->record->members : NULL; memb; memb = memb->next) {
+  for (CMember *memb = t->record ? t->record->fields : NULL; memb; memb = memb->next) {
     alternatives++;
   }
   if (alternatives > 64) {
@@ -2538,7 +2538,7 @@ static uint32_t cdecl_union(CDecl *d, CType *t, const char *name) {
   }
   uint32_t members[64];
   size_t count = 0;
-  for (CMember *memb = t->record ? t->record->members : NULL; memb; memb = memb->next) {
+  for (CMember *memb = t->record ? t->record->fields : NULL; memb; memb = memb->next) {
     members[count++] = cdecl_type(d, memb->type, memb->line);
   }
   uint32_t mark = d->r->pending_count;
@@ -2561,7 +2561,7 @@ static uint32_t cdecl_union(CDecl *d, CType *t, const char *name) {
 static uint32_t cdecl_overload_record(CDecl *d, CType *t) {
   uint32_t members[64];
   size_t count = 0;
-  for (CMember *m = t->record->members; m; m = m->next) {
+  for (CMember *m = t->record->fields; m; m = m->next) {
     if (count == 64 || m->type->kind != C_POINTER || !m->type->base ||
         m->type->base->kind != C_FUNCTION) {
       cdecl_fail(d, "overload requires 1-64 function pointer members");
@@ -2622,7 +2622,7 @@ static uint32_t cdecl_record_shape(CDecl *d, CType *t, const char *name) {
   uint32_t *types = NULL;
   unsigned char *optional = NULL;
   size_t capacity = 0, count = 0;
-  for (CMember *memb = rec->members; memb; memb = memb->next) {
+  for (CMember *memb = rec->fields; memb; memb = memb->next) {
     if (count == capacity) {
       capacity = capacity ? capacity * 2 : 8;
       fields = (const char **)grow((void *)fields, capacity, sizeof *fields);

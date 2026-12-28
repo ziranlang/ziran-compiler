@@ -186,6 +186,7 @@ static int is_type_kind(C99 *c) {
   case C_KW_AUTO:
   case C_KW_REGISTER:
   case C_KW_INLINE:
+  case C_KW_NORETURN:
     return 1;
   case C_TOK_NAME: {
     CVar *v = lookup(c, c->tokens[c->at].text);
@@ -371,6 +372,57 @@ static void add_param(C99 *c, CType *fn, CType *param) {
   fn->params[fn->param_count++] = param;
 }
 
+/* Keep the physical list for layout and positional initialization. Only records
+ * with anonymous children need a separate list of addressable fields. */
+static void record_fields(C99 *c, CRecord *record, size_t count, int promote) {
+  CMember **tail = &record->fields;
+  size_t capacity = 1;
+  while (capacity < 2 * count) {
+    capacity *= 2;
+  }
+  CMember *small[16] = {0};
+  CMember **slots = capacity <= 16 ? small : calloc(capacity, sizeof *slots);
+  if (!slots) {
+    zx_error("out of memory");
+  }
+  for (CMember *m = record->members; m; m = m->next) {
+    int nested = !m->name && !m->bit_field;
+    for (CMember *field = nested ? m->type->record->fields : m; field;
+         field = nested ? field->next : NULL) {
+      if (!field->name) {
+        continue;
+      }
+      size_t slot = name_hash(field->name) & (capacity - 1);
+      while (slots[slot]) {
+        if (!strcmp(slots[slot]->name, field->name)) {
+          if (slots != small) {
+            free(slots);
+          }
+          c99_error(c, m->line, c->file, "duplicate member %s", field->name);
+        }
+        slot = (slot + 1) & (capacity - 1);
+      }
+      slots[slot] = field;
+      if (promote) {
+        CMember *copy = node_memory(c, sizeof *copy);
+        *copy = *field;
+        copy->next = NULL;
+        if (nested) {
+          copy->offset += m->offset;
+        }
+        *tail = copy;
+        tail = &copy->next;
+      }
+    }
+  }
+  if (!promote) {
+    record->fields = record->members;
+  }
+  if (slots != small) {
+    free(slots);
+  }
+}
+
 /* Parses one struct/union body after the keyword and optional tag. */
 static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
   CRecord *record = NULL;
@@ -402,10 +454,15 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
       c99_error(c, c->line, c->file, "redefinition of %s %s",
                 is_union ? "union" : "struct", tag ? tag : record->tag);
     }
+    CMember **tail = &record->members;
+    size_t count = 0;
+    int promote = 0;
     while (!accept(c, '}')) {
       /* Record declarations carry line annotations, so a member's line must
        * be the line its own tokens start on, not the previous token's. */
       size_t member_line = kind(c) == C_TOK_END ? c->line : peek(c)->line;
+      int anonymous =
+          (kind(c) == C_KW_STRUCT || kind(c) == C_KW_UNION) && next_kind(c) == '{';
       CType *base = parse_type_name(c);
       if (!base) {
         c99_error(c, c->line, c->file, "member type expected");
@@ -426,28 +483,23 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
           }
           bit_width = (unsigned)width;
         } else if (!member_name) {
-          c99_error(c, c->line, c->file, "struct member needs a name");
-        }
-        for (CMember *m = record->members; m; m = m->next) {
-          if (m->name && member_name && !strcmp(m->name, member_name)) {
-            c99_error(c, c->line, c->file, "duplicate member %s", member_name);
+          if (!anonymous || member_type != base || kind(c) != ';') {
+            c99_error(c, c->line, c->file, "struct member needs a name");
+          }
+          promote = 1;
+          for (CMember *field = base->record->fields; field; field = field->next) {
+            count++;
           }
         }
+        count++;
         CMember *m = node_memory(c, sizeof *m);
         *m = (CMember){.name = member_name,
                        .type = member_type,
                        .bit_field = bit_field,
                        .bit_width = bit_width,
                        .line = member_line};
-        if (!record->members) {
-          record->members = m;
-        } else {
-          CMember *last = record->members;
-          while (last->next) {
-            last = last->next;
-          }
-          last->next = m;
-        }
+        *tail = m;
+        tail = &m->next;
         if (accept(c, ',')) {
           continue;
         }
@@ -456,6 +508,7 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
       }
     }
     c99_complete_record(c, record);
+    record_fields(c, record, count, promote);
   }
   return record;
 }
@@ -577,7 +630,7 @@ static CType *parse_type_name(C99 *c) {
       continue;
     }
     unsigned qualifier = qualifier_token(k);
-    if (qualifier || k == C_KW_INLINE) {
+    if (qualifier || k == C_KW_INLINE || k == C_KW_NORETURN) {
       qualifiers |= qualifier;
       c->at++;
       continue;
@@ -894,16 +947,16 @@ static void declarator(C99 *c, CType *base, const char **name, CType **out) {
     declarator(c, &placeholder, &inner_name, &inner);
     expect(c, ')', "')'");
     CType *suffix = type_suffix(c, type);
-    CType *link = inner;
-    while (link && link->base != &placeholder) {
-      link = link->base;
+    CType **link = &inner;
+    while (*link && *link != &placeholder) {
+      link = &(*link)->base;
     }
-    if (!link) {
+    if (!*link) {
       c99_error(c, c->line, c->file, "internal declarator splice failure");
     }
-    link->base = suffix;
+    *link = suffix;
     *name = inner_name;
-    *out = inner == &placeholder ? suffix : inner;
+    *out = inner;
     return;
   }
   if (kind(c) == C_TOK_NAME) {
@@ -1209,7 +1262,7 @@ static CExpr *postfix_expression(C99 *c) {
         c99_error(c, e->line, e->file, "request for member %s in non-struct", member);
       }
       CMember *m = NULL;
-      for (CMember *scan = e->type->record->members; scan; scan = scan->next) {
+      for (CMember *scan = e->type->record->fields; scan; scan = scan->next) {
         if (scan->name && !strcmp(scan->name, member)) {
           m = scan;
           break;
@@ -1238,7 +1291,7 @@ static CExpr *postfix_expression(C99 *c) {
         c99_error(c, e->line, e->file, "-> requires a pointer to struct");
       }
       CMember *m = NULL;
-      for (CMember *scan = pointed->base->record->members; scan; scan = scan->next) {
+      for (CMember *scan = pointed->base->record->fields; scan; scan = scan->next) {
         if (scan->name && !strcmp(scan->name, member)) {
           m = scan;
           break;
@@ -1399,7 +1452,7 @@ static CExpr *unary_expression(C99 *c) {
     if (record->kind != C_RECORD) {
       c99_error(c, c->line, c->file, "offsetof requires a struct type");
     }
-    for (CMember *m = record->record->members; m; m = m->next) {
+    for (CMember *m = record->record->fields; m; m = m->next) {
       if (m->name && !strcmp(m->name, member)) {
         if (m->bit_field) {
           c99_error(c, c->line, c->file, "offsetof cannot be applied to a bit-field");
