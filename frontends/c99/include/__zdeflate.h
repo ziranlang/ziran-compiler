@@ -13,7 +13,7 @@ struct __c_deflater {
   gz_headerp header;
   unsigned history, size, offset, pending, hold, count;
   Bytef *queue;
-  unsigned capacity;
+  unsigned capacity, symbols;
   Bytef data[32768 + __C_ZBLOCK];
   unsigned short head[8192], prev[32768 + __C_ZBLOCK];
 };
@@ -71,7 +71,7 @@ static inline int deflateResetKeep(z_streamp s) {
   __c_zremember(d);
   d->started = d->finished = 0;
   d->last_flush = -1;
-  d->pending = d->offset = d->hold = d->count = 0;
+  d->pending = d->offset = d->hold = d->count = d->symbols = 0;
   s->total_in = s->total_out = 0;
   s->msg = NULL;
   s->data_type = Z_UNKNOWN;
@@ -102,12 +102,14 @@ static inline int deflateEnd(z_streamp s) {
   return unfinished ? Z_DATA_ERROR : Z_OK;
 }
 
-static inline int __c_znew(z_streamp s, unsigned capacity) {
+static inline int __c_znew(z_streamp s, unsigned capacity, int memory) {
   struct internal_state *state = s->zalloc(s->opaque, 1, sizeof(struct internal_state));
   if (!state) {
     return __c_zfail(s, Z_MEM_ERROR);
   }
-  struct __c_deflater *d = s->zalloc(s->opaque, 1, sizeof(struct __c_deflater));
+  unsigned slots = 1u << (memory + 6);
+  struct __c_deflater *d =
+      s->zalloc(s->opaque, 1, sizeof(struct __c_deflater) + 3 * slots);
   if (!d) {
     s->zfree(s->opaque, state);
     return __c_zfail(s, Z_MEM_ERROR);
@@ -162,7 +164,8 @@ static inline int deflateInit2_(z_streamp s, int level, int method, int bits,
     return Z_STREAM_ERROR;
   }
   s->state = NULL;
-  if (__c_znew(s, __C_ZSPACE)) {
+  unsigned space = 1u << (memory + 8);
+  if (__c_znew(s, space < __C_ZSPACE ? __C_ZSPACE : space, memory)) {
     return Z_MEM_ERROR;
   }
   struct __c_deflater *d = __c_encoder(s);
@@ -188,12 +191,12 @@ static inline int deflateCopy(z_streamp dest, z_streamp src) {
   }
   *dest = *src;
   dest->state = NULL;
-  if (__c_znew(dest, d->capacity)) {
+  if (__c_znew(dest, d->capacity, d->memory)) {
     return Z_MEM_ERROR;
   }
   struct __c_deflater *copy = __c_encoder(dest);
   Bytef *queue = copy->queue;
-  memcpy(copy, d, sizeof *copy);
+  memcpy(copy, d, sizeof *copy + 3 * d->symbols);
   copy->owner = dest;
   copy->queue = queue;
   memcpy(queue, d->queue, d->pending);
@@ -306,7 +309,7 @@ static inline int deflatePrime(z_streamp s, int bits, int value) {
   if (!d) {
     return Z_STREAM_ERROR;
   }
-  if (bits < 0 || bits > 16 || d->pending + 2 > d->capacity) {
+  if (bits < 0 || bits > 16 || d->pending + 2 + d->count / 8 > d->capacity) {
     return Z_BUF_ERROR;
   }
   d->hold |= ((unsigned)value & ((1u << bits) - 1)) << d->count;
@@ -553,6 +556,8 @@ static inline int __c_ztype(const Bytef *p, unsigned length) {
   return type;
 }
 
+#include <__ztrees.h>
+
 static inline void __c_zblock(z_streamp s, struct __c_deflater *d, int flush) {
   __c_zip_Writer w = {d->queue, d->hold, d->count};
   int last = flush == Z_FINISH;
@@ -611,6 +616,9 @@ static inline int deflate(z_streamp s, int flush) {
   }
   if (!s->avail_out || (d->finished && s->avail_in)) {
     return __c_zfail(s, Z_BUF_ERROR);
+  }
+  if (d->count >= 8) {
+    _tr_flush_bits(s->state);
   }
   int drained = d->pending != 0;
   if (drained) {
