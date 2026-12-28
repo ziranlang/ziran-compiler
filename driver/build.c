@@ -99,6 +99,10 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
       document |= op == ZX_OP_NATIVE &&
                   zx_html_binding(p->strings[fn->code[j].args[1]].heap) &&
                   !zx_page_question(p, fn->code + j, fn->length - j);
+      /* Parsers need a DOM even without a load of html.document. */
+      document |=
+          op == ZX_OP_BUILTIN && (fn->code[j].args[1] == ZX_BUILTIN_DOM_PARSER ||
+                                  fn->code[j].args[1] == ZX_BUILTIN_PARSE_HTML_UNSAFE);
       lookup |=
           op == ZX_OP_BUILTIN && (fn->code[j].args[1] == ZX_BUILTIN_QUERY_SELECTOR ||
                                   fn->code[j].args[1] == ZX_BUILTIN_ELEMENT_BY_ID);
