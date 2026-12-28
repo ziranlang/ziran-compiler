@@ -1171,9 +1171,12 @@ void type_views_header(ZxRuntime *runtime, FILE *out) {
   fputs("/* Generated from the ZX01 image descriptor table. Numbers pass as\n"
         "   double, booleans as int and strings as const char *; every other\n"
         "   shape crosses as an opaque handle through the runtime's value\n"
-        "   API. */\n#include <stdint.h>\n\n",
+        "   API. A named type is written out where it first appears. */\n#include "
+        "<stdint.h>\n\n",
         out);
   uint32_t budget = TYPE_RECORDS_BUDGET;
+  unsigned char *written = grow(NULL, p->descriptor_words + 1, 1);
+  memset(written, 0, p->descriptor_words + 1);
   for (uint32_t i = 0; i < m->export_count; i++) {
     ZxExport *e = &m->exports[i];
     if (e->descriptor == UINT32_MAX || e->descriptor >= p->descriptor_words) {
@@ -1185,7 +1188,7 @@ void type_views_header(ZxRuntime *runtime, FILE *out) {
       continue;
     }
     fputs("/* ", out);
-    type_records_print(runtime, e->descriptor, &budget, out);
+    type_records_print(runtime, e->descriptor, &budget, written, out);
     fprintf(out, " */\nextern %s %s(", c_type(e->descriptor, p), name);
     if ((p->descriptors[e->descriptor] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_FUNCTION) {
       uint32_t at = e->descriptor, count = p->descriptors[at + 1];
@@ -1210,6 +1213,7 @@ void type_views_header(ZxRuntime *runtime, FILE *out) {
     fputs(");\n", out);
     free(name);
   }
+  free(written);
   view_finish(&v);
 }
 
@@ -1222,8 +1226,12 @@ void type_views_lua(ZxRuntime *runtime, FILE *out) {
   }
   ZxProgram *p = v.p;
   ZxModule *m = &p->modules[p->root];
-  fputs("-- Generated from the ZX01 image descriptor table.\n", out);
+  fputs("-- Generated from the ZX01 image descriptor table.\n"
+        "-- A named type is written out where it first appears.\n",
+        out);
   uint32_t budget = TYPE_RECORDS_BUDGET;
+  unsigned char *written = grow(NULL, p->descriptor_words + 1, 1);
+  memset(written, 0, p->descriptor_words + 1);
   for (uint32_t i = 0; i < m->export_count; i++) {
     ZxExport *e = &m->exports[i];
     if (e->descriptor == UINT32_MAX || e->descriptor >= p->descriptor_words) {
@@ -1238,9 +1246,10 @@ void type_views_lua(ZxRuntime *runtime, FILE *out) {
     }
     fputs(": ", out);
     free(name);
-    type_records_print(runtime, e->descriptor, &budget, out);
+    type_records_print(runtime, e->descriptor, &budget, written, out);
     fputc('\n', out);
   }
+  free(written);
   view_finish(&v);
 }
 

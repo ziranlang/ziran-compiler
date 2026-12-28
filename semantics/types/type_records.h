@@ -84,10 +84,13 @@ uint32_t *type_records_declared(TypeRecorder *, uint32_t *count);
 void type_records_dump(ZxRuntime *, FILE *out);
 
 /* Prints one descriptor's text form (identifiers JSON-escaped) for readers
-   such as the inspector. BUDGET is what is left to print of the whole image. */
+   such as the inspector. BUDGET is what is left to print of the whole image.
+   WRITTEN holds a byte per descriptor word, to write each named type out only
+   once in all the calls that share it, or is NULL to write it out every time. */
 enum { TYPE_RECORDS_BUDGET = 4 * 1024 * 1024 };
 
-void type_records_print(ZxRuntime *, uint32_t descriptor, uint32_t *budget, FILE *out);
+void type_records_print(ZxRuntime *, uint32_t descriptor, uint32_t *budget,
+                        unsigned char *written, FILE *out);
 
 /* Appends an imported image's whole descriptor table to the host program's,
    remapping every string reference through resolve. Import-time type binding

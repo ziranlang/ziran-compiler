@@ -3227,9 +3227,10 @@ static void print_text(FILE *out, const char *text, uint32_t *budget) {
 }
 
 /* Named types are written out wherever they occur, so types that mention each
-   other twice double with every step. BUDGET is what is left to print. */
+   other twice double with every step. BUDGET is what is left to print. With
+   WRITTEN, a byte per descriptor word, each is written out once and then named. */
 static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *out,
-                         int depth, uint32_t *budget) {
+                         int depth, uint32_t *budget, unsigned char *written) {
   if (depth > 32 || at >= p->descriptor_words || !*budget || !--*budget) {
     fputs("?", out);
     return;
@@ -3263,7 +3264,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       return;
     }
     fputc('[', out);
-    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1, budget);
+    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1, budget, written);
     fputc(']', out);
     return;
   case ZX_TYPE_NOTE:
@@ -3274,7 +3275,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
     if (p->descriptors[at + 2] == ZX_TYPE_NOTE_READONLY) {
       fputs("readonly ", out);
     }
-    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1, budget);
+    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1, budget, written);
     return;
   case ZX_TYPE_PROMISE:
     if (left < 2) {
@@ -3282,7 +3283,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       return;
     }
     fputs("Promise<", out);
-    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1, budget);
+    print_record(runtime, p, p->descriptors[at + 1], out, depth + 1, budget, written);
     fputc('>', out);
     return;
   case ZX_TYPE_NAMED:
@@ -3304,6 +3305,12 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       text = zx_to_utf8(runtime, p->strings[name]);
       print_text(out, text, budget);
       free(text);
+      if (written) {
+        if (written[at]) {
+          return;
+        }
+        written[at] = 1;
+      }
       fputc(' ', out);
     }
     fputs("{ ", out);
@@ -3325,7 +3332,8 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       } else {
         fputs(": ", out);
       }
-      print_record(runtime, p, p->descriptors[at2 + 1], out, depth + 1, budget);
+      print_record(runtime, p, p->descriptors[at2 + 1], out, depth + 1, budget,
+                   written);
       at2 += 3;
     }
     fputs(" }", out);
@@ -3352,7 +3360,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
         fputs("...", out);
       }
       uint32_t param = p->descriptors[at2++];
-      print_record(runtime, p, param, out, depth + 1, budget);
+      print_record(runtime, p, param, out, depth + 1, budget, written);
     }
     if (at + 3 + count < p->descriptor_words && (p->descriptors[at + 3 + count] & 2)) {
       /* The packed-arguments bit: the callable accepts any count. */
@@ -3360,12 +3368,13 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
     }
     fputs(") => ", out);
     if (at2 < p->descriptor_words) {
-      print_record(runtime, p, p->descriptors[at2++], out, depth + 1, budget);
+      print_record(runtime, p, p->descriptors[at2++], out, depth + 1, budget, written);
     }
     if (flags & ZX_TYPE_FN_PROPERTIES) {
       uint32_t property_at = flags_at + 1 + !!(flags & ZX_TYPE_FN_PARAM_FLAGS);
       fputs(") & ", out);
-      print_record(runtime, p, p->descriptors[property_at], out, depth + 1, budget);
+      print_record(runtime, p, p->descriptors[property_at], out, depth + 1, budget,
+                   written);
     }
     return;
   }
@@ -3379,7 +3388,7 @@ static void print_record(ZxRuntime *runtime, ZxProgram *p, uint32_t at, FILE *ou
       if (i) {
         fputs(" | ", out);
       }
-      print_record(runtime, p, p->descriptors[at2++], out, depth + 1, budget);
+      print_record(runtime, p, p->descriptors[at2++], out, depth + 1, budget, written);
     }
     return;
   }
@@ -3428,20 +3437,20 @@ void type_records_dump(ZxRuntime *runtime, FILE *out) {
     }
     fprintf(out, "export %s = ", zx_to_utf8(runtime, p->strings[e->name]));
     uint32_t budget = PRINT_BUDGET;
-    print_record(runtime, p, e->descriptor, out, 0, &budget);
+    print_record(runtime, p, e->descriptor, out, 0, &budget, NULL);
     fputc('\n', out);
   }
 }
 
 void type_records_print(ZxRuntime *runtime, uint32_t descriptor, uint32_t *budget,
-                        FILE *out) {
+                        unsigned char *written, FILE *out) {
   ZxProgram *p = &runtime->program;
   if (descriptor >= p->descriptor_words) {
     fputs("?", out);
     return;
   }
   uint32_t part = *budget < PRINT_BUDGET ? *budget : PRINT_BUDGET, left = part;
-  print_record(runtime, p, descriptor, out, 0, &left);
+  print_record(runtime, p, descriptor, out, 0, &left, written);
   *budget -= part - left;
 }
 

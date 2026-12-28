@@ -211,14 +211,14 @@ void driver_inspect(Driver *d, const ZxImageLayout *layout, const unsigned char 
         if (!memo) {
           zx_error("cannot stage the rendered export type");
         }
-        type_records_print(d->runtime, e->descriptor, &budget, memo);
+        type_records_print(d->runtime, e->descriptor, &budget, NULL, memo);
         fclose(memo);
 #else
         FILE *memo = tmpfile();
         if (!memo) {
           zx_error("cannot stage the rendered export type");
         }
-        type_records_print(d->runtime, e->descriptor, &budget, memo);
+        type_records_print(d->runtime, e->descriptor, &budget, NULL, memo);
         long size = ftell(memo);
         if (size < 0) {
           zx_error("cannot size the rendered export type");
