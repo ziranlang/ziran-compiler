@@ -1303,6 +1303,11 @@ static const char *const *library_exports(const char *module) {
                                                  "time",
                                                  "MultiCall",
                                                  "MultiCallIterator",
+                                                 "ProtocolError",
+                                                 "Transport",
+                                                 "SafeTransport",
+                                                 "ServerProxy",
+                                                 "Server",
                                                  "http",
                                                  "urllib",
                                                  NULL};
@@ -5055,6 +5060,17 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         emit(p,
              "$lib_xmlrpc.client.http=$module%u;$lib_xmlrpc.client.urllib=$module%u;",
              http->id, find_module(p, "urllib")->id);
+        /* The transport itself imports the packet codec. Publish package
+         * references first so this nested import sees the same client. */
+        PyModule *transport = run_modules(p, n, "_xmlrpc_transport");
+        if (transport) {
+          emit(p,
+               "$lib_xmlrpc.client.Transport=$module%u.Transport;"
+               "$lib_xmlrpc.client.SafeTransport=$module%u.SafeTransport;"
+               "$lib_xmlrpc.client.Server=$lib_xmlrpc.client.ServerProxy="
+               "$module%u.ServerProxy;",
+               transport->id, transport->id, transport->id);
+        }
       }
       emit(p, "}");
     }

@@ -176,6 +176,10 @@ static PyModule *read_dotted(Python *p, const char *name) {
     if (listed(" xmlrpc xmlrpc.client ", name)) {
       read_dotted(p, "http");
       read_dotted(p, "urllib.parse");
+      PyModule *transport = read_module(p, "_xmlrpc_transport");
+      if (p->directory && (!transport || !transport->library)) {
+        source_error(p->source, 0, "Python: cannot load XML-RPC transport support");
+      }
     }
     for (size_t i = 0; i < sizeof intrinsic_modules / sizeof *intrinsic_modules; i++) {
       if (!strcmp(name, intrinsic_modules[i].name)) {
