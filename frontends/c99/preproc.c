@@ -1138,7 +1138,26 @@ static char *read_header(C99 *c, FILE *file, const char *path, size_t size,
   return text;
 }
 
-static char *read_file(C99 *c, const char *path) {
+static char *read_input(C99 *c, const char *path, size_t *length) {
+#ifdef ZIRAN_COMPILER_ZX
+  if (!c->frontend->overlays) {
+    char *bytes = compiler_read_bytes(path, length);
+    if (!bytes) {
+      return NULL;
+    }
+    for (struct C99HeaderTokens *h = c->frontend->c99_headers; h; h = h->next) {
+      if (h->length == *length && !strcmp(h->path, path) &&
+          !memcmp(h->text, bytes, *length)) {
+        free(bytes);
+        compiler_profile_count("c99.header.storage.bytes_reused", *length);
+        return h->text;
+      }
+    }
+    char *text = source_text(&c->frontend->arena, bytes, *length);
+    free(bytes);
+    return text;
+  }
+#endif
   FILE *file = frontend_open(c->frontend, path);
   if (!file) {
     return NULL;
@@ -1155,6 +1174,16 @@ static char *read_file(C99 *c, const char *path) {
   fclose(file);
   if (read != (size_t)size) {
     c->frontend->include_inputs = NULL;
+  }
+  *length = read;
+  return text;
+}
+
+static char *read_file(C99 *c, const char *path) {
+  size_t read;
+  char *text = read_input(c, path, &read);
+  if (!text) {
+    return NULL;
   }
   SourceOverlay **inputs = c->frontend->include_inputs;
   if (inputs) {

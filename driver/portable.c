@@ -121,6 +121,12 @@ static char *read_bytes(const char *path, int regular, size_t *length) {
   return zxv_utf8(bytes);
 }
 
+/* The process service already returned an owned byte buffer. Source readers
+ * consume it directly instead of round-tripping it through guest stdio. */
+char *compiler_read_bytes(const char *path, size_t *length) {
+  return read_bytes(path, 0, length);
+}
+
 void zx_load_file(ZxRuntime *r, const char *path) {
   size_t length;
   char *data = read_bytes(path, 0, &length);

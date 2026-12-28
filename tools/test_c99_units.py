@@ -24,6 +24,18 @@ def main():
                 assert result.returncode != 0 and error in result.stderr, result.stderr[:1000]
 
         entry = work / 'main.c'
+        # Header declarations alone must not load JavaScript prototype makers.
+        for live in (False, True):
+            entry.write_text('#include <stdio.h>\n#include <ziran_value.h>\n'
+                             'static zx_value parent(void) { return zxv_kind_parent(zxv_number(2)); }\n'
+                             'int main(void) { ' + ('parent(); ' if live else '') +
+                             'printf("%u\\n", 42u); return 0; }\n')
+            result = subprocess.run([COMPILER, 'build', entry, '-o', 'probe.zx'], cwd=work,
+                                    env=dict(env, ZIRAN_COMPILER_PROFILE='1'), text=True,
+                                    capture_output=True, check=True)
+            records = json.loads(result.stderr)['records']
+            assert any(r['module'].endswith('/javascript/parents.c') for r in records) == live
+            invoke('run', 'probe.zx')
         entry.write_text('''#define LOCAL 3
 static __attribute__((noinline, unused)) int local(void) { return LOCAL; }
 extern int data __attribute__((unused));

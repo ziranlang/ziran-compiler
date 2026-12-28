@@ -319,6 +319,17 @@ FILE *frontend_open(Frontend *f, const char *path) {
 }
 
 char *frontend_read_source(Frontend *f, const char *path, size_t *size) {
+#ifdef ZIRAN_COMPILER_ZX
+  if (!f->overlays) {
+    char *bytes = compiler_read_bytes(path, size);
+    if (!bytes) {
+      zx_error("cannot open source %s", path);
+    }
+    char *text = source_text(&f->arena, bytes, *size);
+    free(bytes);
+    return text;
+  }
+#endif
   FILE *in = frontend_open(f, path);
   if (!in) {
     zx_error("cannot open source %s", path);
@@ -3836,6 +3847,11 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   f.late_modules = (int)runtime->program.module_count;
   frontend_held_types(&f);
   link_operator_rules(&f);
+  SourceModule *early = f.modules;
+  if (early && (early->next || early->tree || !early->c99 ||
+                !c99_reach_local(early->c99))) {
+    early = NULL;
+  }
   link_value_parents(&f);
   compiler_profile_leave(&phase);
   /* Reserve C function IDs before lowering any translation unit. Then publish
@@ -3843,7 +3859,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   for (SourceModule *m = f.modules; m; m = m->next) {
     if (m->c99) {
       compiler_profile_enter(&phase, "c99.prepare", m->path);
-      c99_prepare(m->c99);
+      c99_prepare(m->c99, m == early);
       compiler_profile_leave(&phase);
     }
   }

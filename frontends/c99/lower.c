@@ -5369,6 +5369,19 @@ static void reach_expr(Reach *r, CExpr *e) {
   if (!e) {
     return;
   }
+  /* A typedef or an unused header routine cannot require a prototype.
+   * Check live references, including indirect calls and initializers. */
+  if (!r->scanning && !r->c->uses_value_api &&
+      (e->kind == CX_NAME || (e->kind == CX_CALL && e->a->kind == CX_NAME))) {
+    CVar *v = (CVar *)(e->kind == CX_NAME ? e : e->a)->cast;
+    const char *name = v->name;
+    if (name && (!strcmp(name, "zx_service") ||
+                 (!strncmp(name, "__zxv_", 6) && strcmp(name, "__zxv_c_stream") &&
+                  strcmp(name, "__zxv_c_terminate") && strcmp(name, "__zxv_now") &&
+                  strcmp(name, "__zxv_c_setjmp") && strcmp(name, "__zxv_c_longjmp")))) {
+      r->c->uses_value_api = 1;
+    }
+  }
   if (r->scanning && e->kind == CX_NAME) {
     CVar *var = (CVar *)e->cast;
     if (var->type->kind == C_FUNCTION) {
@@ -5544,8 +5557,7 @@ static void reach_pending(Reach *r) {
 /* Only a closed C executable can discard public definitions. Keep the
  * usual per-unit pass for indirect runtime hooks and local optimizations.
  * A scan does not rewrite expressions or allocate helper slots. */
-static void executable_roots(C99 *c) {
-  Frontend *f = c->frontend;
+static int whole_program(Frontend *f) {
   const char *const *d = f->c_defines;
   while (d && *d && strcmp(*d, "ZIRAN_C_WHOLE_PROGRAM")) {
     if (!strcmp(*d, "-I") || !strcmp(*d, "-include")) {
@@ -5553,7 +5565,12 @@ static void executable_roots(C99 *c) {
     }
     d++;
   }
-  if (!d || !*d || !f->entry->c99 || !local_function(f->entry->c99, "main")) {
+  return d && *d;
+}
+
+static void executable_roots(C99 *c) {
+  Frontend *f = c->frontend;
+  if (!whole_program(f) || !f->entry->c99 || !local_function(f->entry->c99, "main")) {
     return;
   }
   Reach scan = {.scanning = 1};
@@ -5755,12 +5772,25 @@ static void drop_unreachable(C99 *c) {
 
 #include "only_reads.h"
 
-void c99_prepare(C99 *c) {
-  ZxProgram *p = &c->frontend->runtime->program;
-  if (!c->link_index) {
-    executable_roots(c);
+/* A single ordinary translation unit can settle its own roots before
+ * library discovery. Whole-program scans need the complete module list. */
+int c99_reach_local(C99 *c) {
+  if (!c->uses_value_api || whole_program(c->frontend)) {
+    return 0;
   }
+  c->uses_value_api = 0;
   drop_unreachable(c);
+  return 1;
+}
+
+void c99_prepare(C99 *c, int reached) {
+  ZxProgram *p = &c->frontend->runtime->program;
+  if (!reached) {
+    if (!c->link_index) {
+      executable_roots(c);
+    }
+    drop_unreachable(c);
+  }
   for (CVar *var = c->file_scope->vars; var; var = var->next) {
     if (var->type->kind == C_FUNCTION || (var->storage != 1 && var->storage != 2) ||
         (var->storage == 1 && !var->reached)) {

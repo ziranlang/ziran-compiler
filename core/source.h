@@ -800,6 +800,9 @@ int frontend_forwarded_member(SourceModule *, const char *object, const char *me
 SourceModule *frontend_load_path(Frontend *, const char *path, int runtime);
 /* A module that is written as text in another file. PATH only names it. */
 SourceModule *frontend_load_text(Frontend *, const char *path, const char *text);
+#ifdef ZIRAN_COMPILER_ZX
+char *compiler_read_bytes(const char *, size_t *length);
+#endif
 FILE *frontend_open(Frontend *, const char *path);
 char *frontend_read_source(Frontend *, const char *path, size_t *length);
 
