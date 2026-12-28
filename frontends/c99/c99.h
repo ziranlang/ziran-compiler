@@ -104,6 +104,7 @@ struct CType {
 enum {
   C_TOK_END = TOK_END,
   C_TOK_NAME,
+  C_TOK_PP_NUMBER,
   C_TOK_INT,
   C_TOK_FLOAT,
   C_TOK_STRING,

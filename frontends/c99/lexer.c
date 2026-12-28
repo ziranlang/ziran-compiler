@@ -480,8 +480,8 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
       token(c, C_TOK_INT, source_text(&c->frontend->arena, text + start, i - start),
             i - start, start);
       if (!c99_number_token(&c->tokens[c->count - 1])) {
-        c99_error(c, c->line, c->file, "invalid numeric constant '%s'",
-                  c->tokens[c->count - 1].text);
+        /* Token pasting may supply a suffix, as in UINT64_C(18446744073709551615). */
+        c->tokens[c->count - 1].kind = C_TOK_PP_NUMBER;
       }
       continue;
     }

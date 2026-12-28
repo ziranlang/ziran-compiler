@@ -36,6 +36,7 @@ typedef struct {
   CMacro **buckets;
   size_t capacity, count;
   int measured;
+  uint64_t prefixes[256];
 } CMacros;
 
 typedef struct {
@@ -47,8 +48,8 @@ typedef struct {
   int final_output;
 } CPreproc;
 
-static void append_tokens(CTok **out, size_t *capacity, size_t used,
-                          const CTok *tokens, size_t count) {
+static void append_tokens(CTok **out, size_t *capacity, size_t used, const CTok *tokens,
+                          size_t count) {
   if (!count) {
     return;
   }
@@ -94,7 +95,7 @@ static CMacro *macro_find(CPreproc *p, const char *name) {
   if (table->measured) {
     table->lookups++;
   }
-  if (!table->capacity) {
+  if (!(table->prefixes[(unsigned char)name[0]] & (UINT64_C(1) << (name[1] & 63)))) {
     return NULL;
   }
   uint64_t hash = macro_hash(name);
@@ -130,6 +131,8 @@ static void macro_insert(CPreproc *p, CMacro *m) {
   size_t slot = m->hash & (table->capacity - 1);
   m->next = table->buckets[slot];
   table->buckets[slot] = m;
+  /* Undef may leave a false positive. A negative skips hashing the whole name. */
+  table->prefixes[(unsigned char)m->name[0]] |= UINT64_C(1) << (m->name[1] & 63);
   table->count++;
 }
 
@@ -591,6 +594,7 @@ static long long condition_value(C99 *c, CPreproc *p, size_t start, size_t end) 
     work[count++] = t;
   }
   CPreproc sub = {.scratch = p->scratch, .macros = p->macros};
+  sub.final_output = 1;
   expand_stream(c, &sub, work, count);
   long long value = sub.out_count
                         ? eval_condition(c, sub.out, sub.out_count,
@@ -840,6 +844,10 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
   /* Emit unchanged tokens together, before each expansion and at EOF. */
   size_t i = 0, start = 0;
   while (i < count) {
+    if (tokens[i].kind == C_TOK_PP_NUMBER && p->final_output) {
+      c99_error(c, tokens[i].line, tokens[i].file, "invalid numeric constant '%s'",
+                tokens[i].text);
+    }
     if (tokens[i].kind == C_TOK_NAME) {
       CTok t = tokens[i];
       if (t.text[0] == '_' && !strcmp(t.text, "_Pragma") && i + 3 < count &&

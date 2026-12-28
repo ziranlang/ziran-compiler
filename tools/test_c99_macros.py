@@ -27,7 +27,9 @@ def main():
         if name_hash(name) & 4095 == 7:
             collisions.append(name)
         number += 1
-    lines = ["#include <stdio.h>", "#define CAT_(a,b) a##b", "#define CAT(a,b) CAT_(a,b)",
+    lines = ["#include <stdio.h>", "#include <stdint.h>",
+             "#if UINT64_C(18446744073709551615) != UINT64_MAX",
+             "#error wrong pasted integer", "#endif", "#define CAT_(a,b) a##b", "#define CAT(a,b) CAT_(a,b)",
              "#define APPLY(f,x) f(x)", "#define TWICE(x) ((x)+(x))",
              "#define SELF SELF", "#define LEFT RIGHT", "#define RIGHT LEFT"]
     lines.extend(f"#define value_{i} {i}" for i in range(1400))
@@ -43,7 +45,7 @@ def main():
               "#define CHANGE 17", "enum { after = CHANGE };",
               "#undef UNKNOWN", "#if defined(UNKNOWN) || !defined(__STDC__)",
               "#error invalid defined result", "#endif",
-              "int main(void) {", "int SELF = 11, LEFT = 13;", "long sum = 0;"]
+              "int main(void) {", "int SELF = 11, LEFT = 13;", "long sum = (int)(UINT64_C(14695981039346656037) & 255);"]
     lines.extend(f"sum += value_{i};" for i in range(1400))
     lines.extend(f"sum += {name};" for name in collisions)
     lines += ['printf("%ld %d %d %d %d %d\\n", sum, before, after,',
