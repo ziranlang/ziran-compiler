@@ -1242,6 +1242,7 @@ static const char *const *library_exports(const char *module) {
                                               NULL};
   static const char *const shutil_names[] = {"chown",
                                              "disk_usage",
+                                             "get_terminal_size",
                                              "copystat",
                                              "copy2",
                                              "which",
