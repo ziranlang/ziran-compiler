@@ -352,9 +352,11 @@ void check_enter_function(Check *child, Node *fn) {
     return;
   }
   child->execution = fn->scope;
-  if (fn->symbol && fn->symbol->declaration == fn &&
+  int resumed = fn->text && !strcmp(fn->text, "#resume");
+  if (!resumed && fn->symbol && fn->symbol->declaration == fn &&
       named_expression(fn->symbol->scope->owner) != fn) {
-    /* A hoisted declaration can be called before any surrounding guard. */
+    /* A hoisted declaration can be called before any surrounding guard. A generator
+     * body runs only through the function around it, which was entered already. */
     child->flow = NULL;
   }
 }

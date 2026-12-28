@@ -1172,6 +1172,25 @@ static Text element_type(Parser *p, Text value) {
   return slot ? slot->element_type : NULL;
 }
 
+/* Whether a collection holds only Int literals, so its elements are Int. */
+static int integer_items(Parser look) {
+  need(&look, "(");
+  int count = 0;
+  while (!at(&look, ")")) {
+    take(&look, "-");
+    size_t length = strlen(look.token);
+    if (!length || length > 9 || strspn(look.token, "0123456789") != length) {
+      return 0;
+    }
+    next(&look);
+    count++;
+    if (!take(&look, ",")) {
+      break;
+    }
+  }
+  return count && at(&look, ")");
+}
+
 static Text carry_element(Parser *p, Text source, Text result) {
   Text item = element_type(p, source);
   if (item) {
@@ -3164,6 +3183,9 @@ static Text primary(Parser *p, Numeric *kind) {
     if (take(p, "<")) {
       element = type(p);
       need(p, ">");
+    }
+    if (!element && integer_items(*p)) {
+      element = "Int";
     }
     Text items = arguments(p);
     if (!strcmp(n, "sequenceOf")) {
