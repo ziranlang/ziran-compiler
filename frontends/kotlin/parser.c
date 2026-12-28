@@ -1687,6 +1687,10 @@ static Text choice(Parser *p, int statement_context, Text destination) {
   if (statement_context == 2 || destination) {
     return fmt(p, "{const %s:any=%s;%s}", temp, arg, result);
   }
+  if (p->in_suspend && (strstr(result, "yield") || strstr(other, "yield"))) {
+    return block_call(p,
+                      fmt(p, "const %s:any=%s;return %s%s;", temp, arg, result, other));
+  }
   return fmt(p, "((%s:any)=>(%s%s))(%s)", temp, result, other, arg);
 }
 
@@ -3500,13 +3504,16 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     }
   }
   if ((!strcmp(n, "getStringExtra") || !strcmp(n, "getLongExtra") ||
-       !strcmp(n, "getIntExtra")) &&
+       !strcmp(n, "getIntExtra") || !strcmp(n, "getIntegerArrayListExtra")) &&
       at(p, "(") && !has(p->extensions, n)) {
     Text owner = receiver_type(p, x);
     Text platform = owner ? android_context_type(p, owner) : NULL;
     if ((platform && !strcmp(platform, "$KIntent")) ||
         collection_expression(p->intent_expressions, x)) {
       Text call = fmt(p, "%s%s%s(%s)", x, dot, n, arguments(p));
+      if (!strcmp(n, "getIntegerArrayListExtra")) {
+        return collection_result(p, &p->list_expressions, call);
+      }
       if (!strcmp(n, "getStringExtra")) {
         return collection_result(p, &p->string_expressions, call);
       }
@@ -4164,11 +4171,18 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     return collection_result(p, &p->map_expressions,
                              fmt(p, "(%s).fold(%s,%s)", x, initial, operation));
   }
-  if (!strcmp(n, "runningFold") && at(p, "(") && !has(p->extensions, n) &&
+  if ((!strcmp(n, "runningFold") || !strcmp(n, "fold")) && at(p, "(") &&
+      !has(p->extensions, n) &&
       !(local && local->declared_type &&
         lookup(p->source_types, local->declared_type))) {
     Text seed = arguments(p);
     Text operation = named_lambda(p, 0, n);
+    if (!strcmp(n, "fold")) {
+      return fmt(p,
+                 "(($xs:any,$acc:any,$op:any)=>{for(const $item of $xs){"
+                 "$acc=$op($acc,$item);}return $acc;})(%s,%s,%s)",
+                 x, seed, operation);
+    }
     p->equality_used = 1;
     return collection_result(
         p, &p->list_expressions,
