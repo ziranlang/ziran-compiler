@@ -79,6 +79,21 @@ def main():
                                     env=env, capture_output=True, text=True)
             assert failed.returncode != 0 and diagnostic in failed.stderr, failed.stderr
             assert image.read_bytes() == saved
+        # Two links per level would require 2**48 visits with path-only cycle detection.
+        records = 'struct R0 { struct R0 *next; int value; };\n' + ''.join(
+            f'struct R{i} {{ struct R{i-1} *left, *right; }};\n' for i in range(1, 49))
+        source.write_text('#include <zx.h>\n' + records + 'int probe(struct R48 *);\n'
+                          'int main(void) { zx_load("./peer.c"); return probe(0); }\n')
+        peer = scratch / 'peer.c'
+        for valid in (True, False):
+            peer.write_text((records if valid else records.replace('int value', 'float value')) +
+                            'int probe(struct R48 *p) { return p != 0; }\n')
+            checked = subprocess.run([str(COMPILER), "build", str(source), "-o", str(image)],
+                                     env=env, capture_output=True, text=True, timeout=20)
+            if valid:
+                assert checked.returncode == 0, checked.stderr
+            else:
+                assert checked.returncode and "incompatible declaration" in checked.stderr, checked.stderr
     print("C99 scope index: growth, 40 collisions, typedef/value shadowing, parameter order, externs and diagnostics passed")
 
 

@@ -266,12 +266,41 @@ CType *c99_usual(C99 *c, CType *a, CType *b) {
   return c99_int_type(C_ULLONG);
 }
 
-typedef struct TypePair TypePair;
+typedef struct {
+  CRecord *left, *right;
+} RecordPair;
 
-struct TypePair {
-  CType *left, *right;
-  const TypePair *parent;
-};
+typedef struct {
+  RecordPair *items;
+  size_t count, capacity;
+  RecordPair local[32];
+} RecordPairs;
+
+/* A mismatch immediately rejects the entire comparison. Both active cycles
+ * and shared subgraphs can therefore reuse a pair until the top-level call
+ * returns. Keep the cache local because incomplete tags may be completed. */
+static int visited_record(RecordPairs *pairs, CRecord *a, CRecord *b) {
+  for (size_t i = 0; i < pairs->count; i++) {
+    if (pairs->items[i].left == a && pairs->items[i].right == b) {
+      return 1;
+    }
+  }
+  if (pairs->count == pairs->capacity) {
+    size_t capacity = pairs->capacity * 2;
+    RecordPair *items = malloc(capacity * sizeof *items);
+    if (!items) {
+      abort();
+    }
+    memcpy(items, pairs->items, pairs->count * sizeof *items);
+    if (pairs->items != pairs->local) {
+      free(pairs->items);
+    }
+    pairs->items = items;
+    pairs->capacity = capacity;
+  }
+  pairs->items[pairs->count++] = (RecordPair){a, b};
+  return 0;
+}
 
 static int same_name(const char *a, const char *b) {
   return a == b || (a && b && !strcmp(a, b));
@@ -304,7 +333,7 @@ static int compatible_enums(CEnum *a, CEnum *b, int same_unit) {
 
 /* Tags in separate translation units have separate type objects. Compare
  * their declarations and layouts, remembering recursive record pairs. */
-static int compatible_type(CType *a, CType *b, const TypePair *seen, int same_unit,
+static int compatible_type(CType *a, CType *b, RecordPairs *seen, int same_unit,
                            int ignore_qualifiers) {
   if (a == b) {
     return 1;
@@ -318,25 +347,19 @@ static int compatible_type(CType *a, CType *b, const TypePair *seen, int same_un
     return (a->kind == C_ENUM && b->kind == C_INT) ||
            (a->kind == C_INT && b->kind == C_ENUM);
   }
-  for (const TypePair *pair = seen; pair; pair = pair->parent) {
-    if (pair->left == a && pair->right == b) {
-      return 1;
-    }
-  }
-  TypePair pair = {a, b, seen};
   switch (a->kind) {
   case C_POINTER:
-    return compatible_type(a->base, b->base, &pair, same_unit, 0);
+    return compatible_type(a->base, b->base, seen, same_unit, 0);
   case C_ARRAY:
     return (!a->count || !b->count || a->count == b->count) &&
-           compatible_type(a->base, b->base, &pair, same_unit, 0);
+           compatible_type(a->base, b->base, seen, same_unit, 0);
   case C_FUNCTION:
     if (a->param_count != b->param_count || a->variadic != b->variadic ||
-        !compatible_type(a->base, b->base, &pair, same_unit, 0)) {
+        !compatible_type(a->base, b->base, seen, same_unit, 0)) {
       return 0;
     }
     for (size_t i = 0; i < a->param_count; i++) {
-      if (!compatible_type(a->params[i], b->params[i], &pair, same_unit, 1)) {
+      if (!compatible_type(a->params[i], b->params[i], seen, same_unit, 1)) {
         return 0;
       }
     }
@@ -362,6 +385,9 @@ static int compatible_type(CType *a, CType *b, const TypePair *seen, int same_un
     if (ar->size != br->size || ar->align != br->align) {
       return 0;
     }
+    if (visited_record(seen, ar, br)) {
+      return 1;
+    }
     CMember *am = ar->members, *bm = br->members;
     if (ar->is_union) {
       size_t count_a = 0, count_b = 0;
@@ -373,7 +399,7 @@ static int compatible_type(CType *a, CType *b, const TypePair *seen, int same_un
         }
         if (!bm || am->bit_field != bm->bit_field || am->bit_width != bm->bit_width ||
             am->bit_offset != bm->bit_offset ||
-            !compatible_type(am->type, bm->type, &pair, same_unit, 0)) {
+            !compatible_type(am->type, bm->type, seen, same_unit, 0)) {
           return 0;
         }
         count_a++;
@@ -384,7 +410,7 @@ static int compatible_type(CType *a, CType *b, const TypePair *seen, int same_un
       if (am->offset != bm->offset || am->bit_field != bm->bit_field ||
           am->bit_width != bm->bit_width || am->bit_offset != bm->bit_offset ||
           !same_name(am->name, bm->name) ||
-          !compatible_type(am->type, bm->type, &pair, same_unit, 0)) {
+          !compatible_type(am->type, bm->type, seen, same_unit, 0)) {
         return 0;
       }
     }
@@ -396,7 +422,15 @@ static int compatible_type(CType *a, CType *b, const TypePair *seen, int same_un
 }
 
 int c99_compatible_type(CType *left, CType *right, int same_unit) {
-  return compatible_type(left, right, NULL, same_unit, 0);
+  RecordPairs pairs;
+  pairs.items = pairs.local;
+  pairs.count = 0;
+  pairs.capacity = sizeof pairs.local / sizeof *pairs.local;
+  int result = compatible_type(left, right, &pairs, same_unit, 0);
+  if (pairs.items != pairs.local) {
+    free(pairs.items);
+  }
+  return result;
 }
 
 CExpr *c99_string_initializer(CType *type, CExpr *init) {
