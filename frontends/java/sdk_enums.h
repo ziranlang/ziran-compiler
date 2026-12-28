@@ -36,6 +36,7 @@ static const char *sdk_enum(const char *owner) {
       (time_enum_type(owner) || !strcmp(owner, "java.time.format.FormatStyle") ||
        !strcmp(owner, "java.time.format.ResolverStyle") ||
        !strcmp(owner, "java.time.format.SignStyle") ||
+       !strcmp(owner, "java.time.zone.ZoneOffsetTransitionRule.TimeDefinition") ||
        !strcmp(owner, "java.math.RoundingMode") ||
        !strcmp(owner, "java.util.concurrent.TimeUnit"))) {
     android = 0;
