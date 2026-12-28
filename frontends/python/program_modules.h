@@ -173,6 +173,10 @@ static PyModule *read_dotted(Python *p, const char *name) {
                name)) {
       read_module(p, "warnings");
     }
+    if (listed(" xmlrpc xmlrpc.client ", name)) {
+      read_dotted(p, "http");
+      read_dotted(p, "urllib.parse");
+    }
     for (size_t i = 0; i < sizeof intrinsic_modules / sizeof *intrinsic_modules; i++) {
       if (!strcmp(name, intrinsic_modules[i].name)) {
         p->intrinsic_modules |= 1u << i;

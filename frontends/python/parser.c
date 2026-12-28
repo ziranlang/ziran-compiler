@@ -1276,14 +1276,36 @@ static const char *const *library_exports(const char *module) {
   static const char *const wsgi_header_names[] = {"Headers", "re", "tspecials", NULL};
   static const char *const sched_names[] = {"scheduler", NULL};
   static const char *const rpc_names[] = {"client", NULL};
-  static const char *const rpc_client_names[] = {
-      "Error",    "Fault",       "ResponseError", "Binary",
-      "DateTime", "Boolean",     "boolean",       "MININT",
-      "MAXINT",   "Marshaller",  "Unmarshaller",  "ExpatParser",
-      "escape",   "getparser",   "dumps",         "loads",
-      "gzip",     "gzip_encode", "gzip_decode",   "GzipDecodedResponse",
-      "base64",   "errno",       "expat",         "sys",
-      "time",     NULL};
+  static const char *const rpc_client_names[] = {"Error",
+                                                 "Fault",
+                                                 "ResponseError",
+                                                 "Binary",
+                                                 "DateTime",
+                                                 "Boolean",
+                                                 "boolean",
+                                                 "MININT",
+                                                 "MAXINT",
+                                                 "Marshaller",
+                                                 "Unmarshaller",
+                                                 "ExpatParser",
+                                                 "escape",
+                                                 "getparser",
+                                                 "dumps",
+                                                 "loads",
+                                                 "gzip",
+                                                 "gzip_encode",
+                                                 "gzip_decode",
+                                                 "GzipDecodedResponse",
+                                                 "base64",
+                                                 "errno",
+                                                 "expat",
+                                                 "sys",
+                                                 "time",
+                                                 "MultiCall",
+                                                 "MultiCallIterator",
+                                                 "http",
+                                                 "urllib",
+                                                 NULL};
   static const char *const dbm_names[] = {"open", "whichdb", "error", NULL};
   static const char *const dumb_names[] = {"error", "open", NULL};
   static const char *const shelf_names[] = {"Shelf", "BsdDbShelf", "DbfilenameShelf",
@@ -5021,6 +5043,20 @@ static void import_module(Python *p, Tree *n, unsigned id) {
     }
     if (only_annotates(p, n, module, name)) {
       continue;
+    }
+    /* The XML-RPC client exposes the same package objects as ordinary imports.
+     * Initialize them at the first import, after the program modules exist. */
+    if (p->directory && listed(" xmlrpc xmlrpc.client ", module) &&
+        (!from || a == field(n, "names"))) {
+      emit(p, "if ($lib_xmlrpc.client.http === undefined) {");
+      PyModule *http = run_modules(p, n, "http");
+      PyModule *parse = run_modules(p, n, "urllib.parse");
+      if (http && parse) {
+        emit(p,
+             "$lib_xmlrpc.client.http=$module%u;$lib_xmlrpc.client.urllib=$module%u;",
+             http->id, find_module(p, "urllib")->id);
+      }
+      emit(p, "}");
     }
     /* Loading the Python module installs its filter registry on _warnings.
      * While warnings itself imports the location helpers, do not recurse. */
