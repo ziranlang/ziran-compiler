@@ -942,7 +942,16 @@ void driver_native(Driver *d, const char *target, const char *output,
                                                "src/runtime/threading.c",
                                                NULL};
       for (size_t i = 0; windows_ui[i]; i++) {
-        driver_argument(d, driver_path(d, d->root, windows_ui[i]));
+        /* A service such as timed clipboard can also need a UI source
+           in a console executable. Link each shared implementation once. */
+        const char *path = driver_path(d, d->root, windows_ui[i]);
+        size_t j = 0;
+        while (j < d->count && strcmp(d->args[j], path)) {
+          j++;
+        }
+        if (j == d->count) {
+          driver_argument(d, path);
+        }
       }
       if (features & (COMPILER_UI_AVIF | COMPILER_UI_3D)) {
         zx_error("the Windows target does not yet provide the AVIF or 3D UI "
