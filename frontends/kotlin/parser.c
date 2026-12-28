@@ -453,6 +453,7 @@ static Text expr(Parser *p, int min) {
 
 static Text block(Parser *);
 static Text statement(Parser *);
+static Text property_value_type(Parser *, Text);
 
 typedef enum { TOP_FUNCTION, METHOD, ANONYMOUS_FUNCTION, LOCAL_FUNCTION } FunctionKind;
 
@@ -3853,6 +3854,19 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
                  x);
     }
   }
+  if (!strcmp(n, "lines") && at(p, "(") && !has(p->extensions, n)) {
+    Parser look = *p;
+    next(&look);
+    if (take(&look, ")")) {
+      *p = look;
+      p->equality_used = 1;
+      return collection_result(p, &p->list_expressions,
+                               fmt(p,
+                                   "$kList(%s.replaceAll('\\r\\n','\\n').replaceAll('"
+                                   "\\r','\\n').split('\\n'))",
+                                   x));
+    }
+  }
   if (!strcmp(n, "toByteArray") && !has(p->extensions, n) && at(p, "(")) {
     Parser look = *p;
     next(&look);
@@ -6271,6 +6285,9 @@ static Text stmt(Parser *p) {
     }
     if (!annotated && !declared_type) {
       declared_type = suspend_property_owner(p, v);
+    }
+    if (!annotated && !declared_type) {
+      declared_type = property_value_type(p, v);
     }
     p->locals->declared_type = declared_type;
     p->locals->nullable = strstr(t, "|null") != NULL;

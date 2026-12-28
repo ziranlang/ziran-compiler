@@ -139,7 +139,10 @@ static Text room_dao(Parser *p) {
         Text read =
             fmt(p, "this.$db.query(%s,[%s]).map(($row:any)=>%s.$roomRead($row))", query,
                 actual, entity);
-        if (!list) {
+        if (list) {
+          p->equality_used = 1;
+          read = fmt(p, "$kList(%s)", read);
+        } else {
           read = fmt(p, "(%s[0]??null)", read);
         }
         body = flow ? fmt(p, "return this.$observe('%s',()=>%s);", entity, read)

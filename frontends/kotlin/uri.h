@@ -145,6 +145,14 @@ static const char use_support[] =
 static Text result_value(Parser *p) {
   Text body = value_block(p);
   p->result = 1;
+  if (p->in_suspend && strstr(body, "yield")) {
+    return block_call(
+        p,
+        fmt(p,
+            "try{return new $Result(%s,false);}catch(error:any){if(error.$returnTo!=="
+            "undefined)throw error;return new $Result(error,true);}",
+            block_call(p, body)));
+  }
   return fmt(p, "$runCatching(()=>{%s})", body);
 }
 

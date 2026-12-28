@@ -134,6 +134,23 @@ static Text property_value_type(Parser *p, Text value) {
       return accessor->declared_type;
     }
   }
+  size_t length = strlen(value);
+  if (open && value[length - 1] == ')' && value[length - 2] != '(') {
+    return source_text(p->src->arena, value, open - value);
+  }
+  /* A DAO that a local database hands out. */
+  Text dot = strchr(value, '.');
+  Name *database =
+      dot ? find_name(p->locals, source_text(p->src->arena, value, dot - value)) : NULL;
+  if (database && database->declared_type && length > 2 &&
+      !strcmp(value + length - 2, "()")) {
+    Name *accessor =
+        find_name(p->properties, fmt(p, "%s%.*s", database->declared_type,
+                                     (int)(value + length - 2 - dot), dot));
+    if (accessor && !accessor->suspends) {
+      return accessor->declared_type;
+    }
+  }
   return NULL;
 }
 
