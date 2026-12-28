@@ -273,6 +273,21 @@ static size_t operator_length(const char *p, size_t n, int java) {
   return a == '?' && b == '.' && !isdigit((unsigned char)c) ? 2 : 1;
 }
 
+/* Only a hashbang at byte zero is a comment. Annex B permits HTML
+ * comments in scripts, with the close form restricted to a fresh line.
+ * This scanner also serves other languages, including generated sources. */
+static int javascript_comment(const Source *s, size_t at, int fresh_line) {
+  const char *text = s->text + at;
+  size_t left = s->length - at;
+  int hashbang = at == 0 && left >= 2 && text[0] == '#' && text[1] == '!';
+  if (!hashbang && !(left >= 4 && text[0] == '<' && !memcmp(text, "<!--", 4)) &&
+      !(fresh_line && left >= 3 && text[0] == '-' && !memcmp(text, "-->", 3))) {
+    return 0;
+  }
+  const char *ext = strrchr(s->path, '.');
+  return ext && (!strcmp(ext, ".js") || (hashbang && !strcmp(ext, ".mjs")));
+}
+
 void lex_next(Lexer *l) {
   l->previous_end = l->at;
   Source *s = l->source;
@@ -297,7 +312,8 @@ void lex_next(Lexer *l) {
       i += (unsigned char)p[i] >= 0x80 ? 2 : 1;
       continue;
     }
-    if (i + 1 < n && p[i] == '/' && p[i + 1] == '/') {
+    if ((i + 1 < n && p[i] == '/' && p[i + 1] == '/') ||
+        javascript_comment(s, i, l->at == 0 || line_break)) {
       while (i < n && !line_terminator(p + i, n - i)) {
         i++;
       }
