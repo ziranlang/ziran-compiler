@@ -2961,6 +2961,37 @@ static unsigned result_kind(Function *f, Node *node, Type *type) {
                               : (unsigned)kind;
 }
 
+/* The Function constructor parses its own source. Its caller's strictness
+ * does not extend across that boundary. Inner directives and methods of a
+ * class still establish strict code for their nested closures. */
+static int function_mode(Function *f) {
+  for (; f; f = f->parent) {
+    if (!f->function) {
+      continue;
+    }
+    if (f->function->flags & F_STRICT_BODY) {
+      return F_STRICT_BODY;
+    }
+    if (f->function->flags & F_DYNAMIC_FUNCTION) {
+      return F_DYNAMIC_FUNCTION;
+    }
+  }
+  return 0;
+}
+
+/* OrdinaryCallBindThis runs once, before any default parameter or captured
+ * arrow reads the receiver. Object preserves identity for object arguments. */
+static uint32_t global_receiver(Function *f, uint32_t value) {
+  uint32_t supplied = EMIT(f, BRANCH, is_nothing(f, value), 0);
+  EMIT(f, MOVE, value, window_member(f, "globalThis", 0));
+  uint32_t done = EMIT(f, JUMP, 0);
+  output(f)->code[supplied].args[1] = output(f)->length;
+  uint32_t box = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT);
+  EMIT(f, MOVE, value, TEMP(f, CALL, box, value));
+  output(f)->code[done].args[0] = output(f)->length;
+  return value;
+}
+
 static uint32_t closure(Function *f, Node *node, const char *name) {
   Function child;
   const char *apart = name ? strchr(name, '\x1f') : NULL;
@@ -3022,10 +3053,19 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
                      ? frontend_find(node->scope, "this", 0)
                      : NULL;
   self = self && self->scope == node->scope && self->declaration == node ? self : NULL;
+  int convert_this = type->receiver && !(node->flags & (F_ARROW | F_CLASS)) &&
+                     function_mode(&child) == F_DYNAMIC_FUNCTION;
   if (self) {
     uint32_t both = TEMP(&child, LOCAL_GET, 0), slot = local(&child, self);
-    EMIT(&child, LOCAL_NEW, slot, TEMP(&child, GET, both, number(&child, 0)));
+    uint32_t receiver = TEMP(&child, GET, both, number(&child, 0));
+    if (convert_this) {
+      receiver = global_receiver(&child, receiver);
+    }
+    EMIT(&child, LOCAL_NEW, slot, receiver);
     EMIT(&child, LOCAL_SET, 0, TEMP(&child, GET, both, number(&child, 1)));
+  } else if (convert_this && !(node->flags & F_NEW_TARGET)) {
+    uint32_t receiver = TEMP(&child, LOCAL_GET, 0);
+    EMIT(&child, LOCAL_SET, 0, global_receiver(&child, receiver));
   }
   if (type->takes_arguments) {
     Symbol *arguments = frontend_find(node->scope, "arguments", 0);
@@ -3348,13 +3388,8 @@ static int strict_javascript(SourceModule *module) {
 
 /* Nested functions and compiler-generated thunks inherit strict code. */
 static int strict_context(Function *f) {
-  SourceModule *module = f->module;
-  for (; f; f = f->parent) {
-    if (f->function && (f->function->flags & F_STRICT_BODY)) {
-      return 1;
-    }
-  }
-  return strict_javascript(module);
+  int mode = function_mode(f);
+  return mode ? mode == F_STRICT_BODY : strict_javascript(f->module);
 }
 
 static void write_reference(Function *f, Reference r, uint32_t value) {

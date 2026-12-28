@@ -3543,7 +3543,7 @@ static Node *using_scope(Node *block) {
 Node *parse_function_literal(Source *s, Node *parameters, unsigned flags) {
   Node *fn = source_node(s, N_FUNCTION, 0);
   fn->items = parameters;
-  fn->flags = flags & (F_ASYNC | F_CONSTRUCT);
+  fn->flags = F_DYNAMIC_FUNCTION | (flags & (F_ASYNC | F_CONSTRUCT));
   fn->a = source_node(s, N_BLOCK, 0);
   Parser p = {.lex = {.source = s},
               .script_literal = 1,

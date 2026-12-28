@@ -268,6 +268,8 @@ enum {
   F_PRIVATE_NO_GETTER = 1 << 17,
   /* On N_FUNCTION this bit records strict code before body rewriting. */
   F_STRICT_BODY = 65536,
+  /* A Function constructor starts a new strictness context. */
+  F_DYNAMIC_FUNCTION = 1 << 22,
   /* A hidden this parameter used as an import specifier. */
   F_IMPORT_RECEIVER = 1 << 18,
   /* N_IMPORT uses these bits only for resource bindings. */
