@@ -450,8 +450,22 @@
      "    min: 2.2250738585072014e-308, min_exp: -1021, min_10_exp: -307, dig: 15,\n"
      "    mant_dig: 53, epsilon: 2.220446049250313e-16, radix: 2, rounds: 1});\n"
      "}\n"},
+    {"$recursion",
+     "// The entry module starts at depth one. A rejected call never enters its\n"
+     "// body, so only successful entries need to unwind the depth counter.\n"
+     "const $recursion = {\n"
+     "  limit: 1000, depth: 1,\n"
+     "  enter() {\n"
+     "    if (this.depth >= this.limit)\n"
+     "      throw $errors.types.RecursionError('maximum recursion depth exceeded');\n"
+     "    this.depth++;\n"
+     "  }\n"
+     "};\n"},
     {"$sys_getrecursionlimit", "function $sys_getrecursionlimit() {\n"
-                               "  return () => 1000;\n"
+                               "  return (...args) => {\n"
+                               "    $sysLimitGet('getrecursionlimit', args);\n"
+                               "    return $recursion.limit;\n"
+                               "  };\n"
                                "}\n"},
     {"$sys_intern", "function $sys_intern() {\n"
                     "  return text => text;\n"
@@ -462,9 +476,26 @@
     {"$sys_maxunicode", "function $sys_maxunicode() {\n"
                         "  return 1114111;\n"
                         "}\n"},
-    {"$sys_setrecursionlimit", "function $sys_setrecursionlimit() {\n"
-                               "  return () => null;\n"
-                               "}\n"},
+    {"$sys_setrecursionlimit",
+     "function $sys_setrecursionlimit() {\n"
+     "  return (...args) => {\n"
+     "    if (args[args.length - 1]?.$keywords)\n"
+     "      throw $TypeError('sys.setrecursionlimit() takes no keyword arguments');\n"
+     "    if (args.length !== 1)\n"
+     "      throw $TypeError('sys.setrecursionlimit() takes exactly one argument (' + "
+     "args.length + ' given)');\n"
+     "    const limit = $sysLimitArg('setrecursionlimit', 'limit', args);\n"
+     "    if (limit < 1) throw $ValueError('recursion limit must be greater or equal "
+     "than 1');\n"
+     "    if (limit <= $recursion.depth)\n"
+     "      throw $errors.types.RecursionError('cannot set the recursion limit to ' + "
+     "limit +\n"
+     "        ' at the recursion depth ' + $recursion.depth + ': the limit is too "
+     "low');\n"
+     "    $recursion.limit = limit;\n"
+     "    return null;\n"
+     "  };\n"
+     "}\n"},
     {"$sys___stdin__",
      "function $sys___stdin__() {\n"
      "  if ($sys___stdin__.$stream === undefined) {\n"

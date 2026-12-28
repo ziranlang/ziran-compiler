@@ -86,7 +86,7 @@ typedef struct Python {
    * of operator and sys are linked by name, or all when a module is used as a value. */
   struct Python *members;
   Binding *member_modules;
-  int all_members;
+  int all_members, imports_sys;
   int uses_environment;
   /* A % whose left side may be a str. */
   int uses_percent;
@@ -104,7 +104,7 @@ typedef struct Python {
   int converts;
   /* Something reads where an error was raised. */
   int names_traces, uses_code, generator_state, generator_frames, coroutine_info,
-      uses_cells;
+      uses_cells, checks_recursion;
   const char *outer_name;
   /* Nothing can read the annotations of functions, so they are left out. The names that
    * the program reads then tell which imported types it needs. */
@@ -2058,9 +2058,11 @@ static void collect_members(Python *p, Tree *n) {
         continue;
       }
       if (is(n, "ImportFrom")) {
+        p->imports_sys |= !strcmp(name, "*") && !strcmp(text(n, "module"), "sys");
         emit(p->members, "%s ", name);
         p->all_members |= !strcmp(name, "*") && by_member(text(n, "module"));
       } else if (by_member(name)) {
+        p->imports_sys |= !strcmp(name, "sys");
         Binding *b = source_alloc(p->arena, sizeof *b);
         b->name = field(a, "asname") ? text(a, "asname") : name;
         b->next = p->member_modules;
@@ -2150,6 +2152,7 @@ static void collect_globals(Python *p, Tree *n) {
   }
   if (*read && !strchr(read, ' ')) {
     p->uses_cells |= !strcmp(read, "__closure__");
+    p->checks_recursion |= !strcmp(read, "setrecursionlimit");
     p->coroutine_info |= listed(" CoroutineType cr_code cr_origin ", read);
     if (!strcmp(read, "gi_frame")) {
       p->names_traces = p->uses_code = p->generator_state = p->generator_frames = 1;
@@ -4174,6 +4177,13 @@ static void define(Python *p, Tree *n, int method) {
       emit(p, "return $awaiting.coroutine(async()=>{");
     }
   }
+  /* Count synchronous Python invocations, including methods and lambdas.
+   * A suspended generator leaves the stack at each yield. Its resume wrapper
+   * below the frontend owns the guard instead of the generator body. */
+  int guarded = p->checks_recursion && !p->module->library && !generator && !async;
+  if (guarded) {
+    emit(p, "$recursion.enter();try{");
+  }
   size_t class_id = p->class_id;
   if (p->scope->class_name) {
     /* The members' name ends in the number of the class: $ns12. */
@@ -4232,6 +4242,9 @@ static void define(Python *p, Tree *n, int method) {
     if (!generator) {
       emit(p, boxed ? "return {$value:null};" : "return null;");
     }
+  }
+  if (guarded) {
+    emit(p, "}finally{$recursion.depth--;}");
   }
   p->boxed = outer_box;
   p->class_id = class_id;
@@ -4523,7 +4536,13 @@ static void class_def(Python *p, Tree *n, const char *variable) {
   }
   unsigned loop = p->loop;
   p->loop = 0;
+  if (p->checks_recursion && !p->module->library) {
+    emit(p, "$recursion.enter();try{");
+  }
   block(p, body);
+  if (p->checks_recursion && !p->module->library) {
+    emit(p, "}finally{$recursion.depth--;}");
+  }
   p->loop = loop;
   p->scope = members.parent;
   p->outer_name = outer_name;
@@ -6492,6 +6511,13 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   }
   link_public_imports(p);
   p->coroutine_info |= listed(p->members->buffer, "CoroutineType");
+  /* A wildcard import or a first-class sys module can reach both the setter
+   * and the modules mapping without naming either attribute in the AST. */
+  if (p->imports_sys && p->all_members) {
+    p->checks_recursion = p->finds_modules = 1;
+  }
+  p->checks_recursion |= listed(p->members->buffer, "setrecursionlimit");
+  p->generator_state |= p->checks_recursion;
   if (p->uses_cells) {
     p->uses_code = 1;
   }
