@@ -168,6 +168,7 @@ static const struct {
 } intrinsic_modules[] = {{"builtins", "$builtins"},
                          {"sys", "$lib_sys"},
                          {"math", "$math"},
+                         {"shutil", "$shutilModule()"},
                          {"xml", "$lib_xml"},
                          {"json", "$lib_json"},
                          {"string", "$lib_string"},
@@ -190,6 +191,12 @@ static PyModule *read_dotted(Python *p, const char *name) {
                "xmlrpc.client ",
                name)) {
       read_module(p, "warnings");
+    }
+    if (!strcmp(name, "shutil")) {
+      PyModule *archive = read_module(p, "_shutil_archive");
+      if (p->directory && (!archive || !archive->library)) {
+        source_error(p->source, 0, "Python: cannot load shutil archive support");
+      }
     }
     if (listed(" xmlrpc xmlrpc.client ", name)) {
       read_dotted(p, "http");

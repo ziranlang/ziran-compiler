@@ -1379,24 +1379,32 @@ static const char *const *library_exports(const char *module) {
                                               "tar_filter",
                                               "data_filter",
                                               NULL};
-  static const char *const shutil_names[] = {"chown",
-                                             "disk_usage",
-                                             "get_terminal_size",
-                                             "copystat",
-                                             "copy2",
-                                             "which",
-                                             "copyfileobj",
+  static const char *const shutil_names[] = {"copyfileobj",
                                              "copyfile",
                                              "copymode",
+                                             "copystat",
                                              "copy",
+                                             "copy2",
                                              "copytree",
                                              "move",
                                              "rmtree",
-                                             "ignore_patterns",
                                              "Error",
-                                             "SameFileError",
                                              "SpecialFileError",
                                              "ExecError",
+                                             "make_archive",
+                                             "get_archive_formats",
+                                             "register_archive_format",
+                                             "unregister_archive_format",
+                                             "get_unpack_formats",
+                                             "register_unpack_format",
+                                             "unregister_unpack_format",
+                                             "unpack_archive",
+                                             "ignore_patterns",
+                                             "chown",
+                                             "which",
+                                             "get_terminal_size",
+                                             "SameFileError",
+                                             "disk_usage",
                                              NULL};
   static const char *const plist_names[] = {"InvalidFileException",
                                             "FMT_XML",
@@ -4302,8 +4310,9 @@ static void define(Python *p, Tree *n, int method) {
       emit(p, "'%s',", text(a, "arg"));
     }
   }
-  emit(p, "],%d,%d,$defaults,%d,%s);", count(groups[0]), positional,
-       field(args, "vararg") != NULL, field(args, "kwarg") ? "$keywordMap" : "0");
+  emit(p, "],%d,%d,$defaults,%d,%s,'%s');", count(groups[0]), positional,
+       field(args, "vararg") != NULL, field(args, "kwarg") ? "$keywordMap" : "0",
+       qualified(p, own_name, ""));
   ScopePy local = {.parent = p->scope};
   p->scope = &local;
   unsigned loop = p->loop;
@@ -4925,6 +4934,7 @@ static const char *stdlib_module(const char *module) {
       {"csv", "python-csv/csv.c"},
       {"zlib", "python-compression/zlib.c"},
       {"gzip", "python-compression/gzip.c"},
+      {"_archive_fs", "python/builtin_io.c"},
       {"_bz_core", "python-compression/bzip.c"},
       {"_lz_core", "python-compression/lzma.c"},
       {"binascii", "python-binascii/binascii.c"},
@@ -5305,6 +5315,10 @@ static void link_members(Python *p, const char *module, const char *const *names
  * linked objects back direct imports, from-imports and reads through the owner. */
 static void link_public_imports(Python *p) {
   unsigned owners = p->public_imports;
+  PyModule *archive = find_module(p, "_shutil_archive");
+  if (archive && archive->library) {
+    owners |= IMPORT_SHUTIL;
+  }
   /* sys is present at startup. A dynamic import can request it even when
    * there is no import statement to link its namespace. */
   if (p->finds_modules) {
@@ -5330,6 +5344,30 @@ static void link_public_imports(Python *p) {
   if (owners & IMPORT_SHUTIL) {
     module_metadata(p, "errno", library_exports("errno"));
     emit(p, "$lib_shutil.os=$lib_os;$lib_shutil.errno=$lib_errno;\n");
+    /* Import once, in the caller's module graph. The registries, warnings,
+     * audit hooks and tar filters must be shared with ordinary imports. */
+    if (archive && archive->library) {
+      static const char *const members[] = {"make_archive",
+                                            "get_archive_formats",
+                                            "register_archive_format",
+                                            "unregister_archive_format",
+                                            "get_unpack_formats",
+                                            "register_unpack_format",
+                                            "unregister_unpack_format",
+                                            "unpack_archive",
+                                            "ReadError",
+                                            "RegistryError",
+                                            NULL};
+      emit(p,
+           "let $shutilReady=false;function $shutilModule(){if(!$shutilReady){"
+           "const a=$import($module%u);",
+           archive->id);
+      for (size_t i = 0; members[i]; i++) {
+        emit(p, "$lib_shutil.%s=a.%s;a.%s.__module__='shutil';", members[i], members[i],
+             members[i]);
+      }
+      emit(p, "$shutilReady=true;}return $lib_shutil;}\n");
+    }
   }
   if (owners & IMPORT_UUID) {
     emit(p, "$lib_uuid.os=$lib_os;$lib_uuid.sys=$lib_sys;\n");
@@ -5490,6 +5528,10 @@ static void import_module(Python *p, Tree *n, unsigned id) {
         emit(p, "%s=$module%u;", slot(p, name), sax->id);
       }
       continue;
+    }
+    if (p->directory && !strcmp(module, "shutil") &&
+        (!from || a == field(n, "names"))) {
+      emit(p, "$shutilModule();");
     }
     /* The XML-RPC client exposes the same package objects as ordinary imports.
      * Initialize them at the first import, after the program modules exist. */
