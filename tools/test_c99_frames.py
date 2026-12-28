@@ -8,6 +8,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 COMPILER = ROOT / 'build/ziran-compile'
 FRAMES = '''#include <stdint.h>
+#include <stddef.h>
+typedef int callback(void);
+struct allocation { char prefix; max_align_t alignment; unsigned char data[]; };
+_Static_assert(_Alignof(max_align_t) == 8, "maximum alignment");
+_Static_assert(_Alignof(double[3]) == _Alignof(struct allocation), "array alignment");
+_Static_assert(_Alignof(char) == 1 && _Alignof(short) == 2, "scalar alignment");
+_Static_assert(offsetof(struct allocation, data) % _Alignof(max_align_t) == 0, "arena");
 _Static_assert(sizeof(uintptr_t) == sizeof(void *), "pointer width");
 struct layout { _Static_assert(1, "record"); int field; };
 static int walk(int depth, uintptr_t parent) {
@@ -55,6 +62,10 @@ def main():
             info = json.loads(subprocess.check_output([COMPILER, 'inspect', image], env=env))
             assert any(m['id'].endswith('/javascript/parents.c') for m in info['modules']) == needs_parents
             subprocess.run([COMPILER, 'run', image], env=env, check=True)
+        for operand in ('void', 'struct incomplete', 'int[]', 'callback', '1', 'int named'):
+            source.write_text(FRAMES.replace('_Alignof(char)', f'_Alignof({operand})'))
+            result = subprocess.run(command, env=env, capture_output=True, text=True)
+            assert result.returncode != 0 and '_Alignof requires' in result.stderr, result.stderr
         for test, diagnostic in [('0', 'static assertion failed: layout'),
                                  ('depth', 'constant expression'), ('1.5', 'integer expression')]:
             source.write_text(FRAMES.replace('sizeof(struct layout) == sizeof(int)', test))
@@ -69,7 +80,7 @@ def main():
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             assert result.returncode != 0 and ('level zero' in result.stderr or
                                                'constant expression' in result.stderr), result.stderr
-    print('C99 atomic loads, frame addresses, invalid levels and value-parent discovery passed')
+    print('C99 alignment, atomic loads, frame addresses, invalid levels and value-parent discovery passed')
 
 
 if __name__ == '__main__':

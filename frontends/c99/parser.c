@@ -1471,7 +1471,8 @@ static CExpr *unary_expression(C99 *c) {
     }
     return e;
   }
-  if (k == C_KW_SIZEOF) {
+  int alignment = k == C_TOK_NAME && !strcmp(peek(c)->text, "_Alignof");
+  if (k == C_KW_SIZEOF || alignment) {
     c->at++;
     CExpr *e = new_expr(c, CX_INT);
     e->type = c99_int_type(C_UINT); /* portable size_t */
@@ -1491,7 +1492,22 @@ static CExpr *unary_expression(C99 *c) {
       CType *abstract = NULL;
       declarator(c, base, &unused, &abstract);
       expect(c, ')', "')'");
-      e->integer = (unsigned long long)c99_sizeof(c, abstract);
+      if (alignment) {
+        CType *element = abstract;
+        while (element->kind == C_ARRAY && element->count) {
+          element = element->base;
+        }
+        if (unused || element->kind == C_VOID || element->kind == C_FUNCTION ||
+            element->kind == C_ARRAY ||
+            (element->kind == C_RECORD && !element->record->complete)) {
+          c99_error(c, e->line, e->file, "_Alignof requires a complete object type");
+        }
+        e->integer = c99_align(abstract);
+      } else {
+        e->integer = (unsigned long long)c99_sizeof(c, abstract);
+      }
+    } else if (alignment) {
+      c99_error(c, e->line, e->file, "_Alignof requires a parenthesized type name");
     } else {
       CExpr *operand = unary_expression(c);
       if (operand->kind == CX_MEMBER && ((CMember *)operand->b)->bit_field) {

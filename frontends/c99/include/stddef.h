@@ -5,6 +5,8 @@
 typedef unsigned int size_t;
 typedef int ptrdiff_t;
 typedef int wchar_t;
+/* Double and the widest integers share the ABI's maximum alignment. */
+typedef long long max_align_t;
 
 #define NULL ((void *)0)
 #define offsetof(type, member) __c_offsetof(type, member)
