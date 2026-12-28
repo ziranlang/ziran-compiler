@@ -717,6 +717,13 @@ static int memory_file(const char *name, const void *data, size_t length) {
 }
 
 #ifdef __linux__
+/* A parallel build can replace the driver after exec. Linux then reports
+ * a deleted pathname, or the path can already refer to a different inode.
+ * Only advertise a compiler that still names this process's executable. */
+static int current_compiler(const char *path) {
+  return path && host_same_file("/proc/self/exe", path) == 1;
+}
+
 static void hot_code_file(Driver *d, ZxValue key, const char *path) {
   HostFileInfo st;
   if (host_stat(path, 1, &st)) {
@@ -749,7 +756,7 @@ static ZxValue hot_code(Driver *d, const char *runner, CompilerImage image) {
   const char *configured = driver_environment(d, "ZIRAN_CLANG");
   char *clang = host_find_program(configured && *configured ? configured : "clang");
   char *compiler = host_realpath("/proc/self/exe");
-  if (!clang || !compiler) {
+  if (!clang || !current_compiler(compiler)) {
     free(clang);
     free(compiler);
     return zx_void();
