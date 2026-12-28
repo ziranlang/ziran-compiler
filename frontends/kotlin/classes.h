@@ -106,6 +106,31 @@ static Text companion(Parser *p, Text owner) {
   return members;
 }
 
+/* Retain the receiver type of constructed fields and lazy Room DAO accessors
+ * so a subsequent suspend call is driven by the enclosing coroutine. */
+static Text property_value_type(Parser *p, Text value) {
+  if (!strncmp(value, "new ", 4)) {
+    Text end = strchr(value + 4, '(');
+    if (end) {
+      Text owner = source_text(p->src->arena, value + 4, end - value - 4);
+      if (lookup(p->source_types, owner)) {
+        return owner;
+      }
+    }
+  }
+  Text open = strstr(value, ".$open("), getter = strrchr(value, '.');
+  if (open && getter && getter > open && strlen(getter) > 3 &&
+      !strcmp(getter + strlen(getter) - 2, "()")) {
+    Name *accessor =
+        find_name(p->properties, fmt(p, "%.*s%.*s", (int)(open - value), value,
+                                     (int)strlen(getter) - 2, getter));
+    if (accessor) {
+      return accessor->declared_type;
+    }
+  }
+  return NULL;
+}
+
 static Text property(Parser *p, Text *init) {
   /* A ZX isolate executes one callback at a time. Keep volatile state in
    * the owning object and reload it on each access, including callbacks. */
@@ -133,6 +158,7 @@ static Text property(Parser *p, Text *init) {
       need(p, "}");
       bind_name(p, &p->fields, n);
       p->fields->numeric = declared;
+      p->fields->declared_type = annotated ? t : property_value_type(p, value);
       return fmt(p,
                  "$ready_%s=false;$value_%s:any;get "
                  "%s():%s{if(!this.$ready_%s){this.$value_%s=%s;this.$ready_%s=true;}"
@@ -169,6 +195,7 @@ static Text property(Parser *p, Text *init) {
   Text value = typed_expr(p, 0, &inferred);
   bind_name(p, &p->fields, n);
   p->fields->numeric = annotated ? declared : inferred;
+  p->fields->declared_type = annotated ? t : property_value_type(p, value);
   if (collection_expression(p->map_flows, value) || map_flow_type(t)) {
     p->fields->declared_type = "$KMapFlow";
   }

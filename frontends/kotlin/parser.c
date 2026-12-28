@@ -1230,6 +1230,41 @@ static Text carry_element(Parser *p, Text source, Text result) {
   return result;
 }
 
+/* If an inferred receiver loses its type across an extension getter, use a
+ * member type only when every declaration agrees and it owns suspend calls. */
+static Text suspend_property_owner(Parser *p, Text x) {
+  Text member = strrchr(x, '.');
+  if (!member || !letter(member[1])) {
+    return NULL;
+  }
+  for (Text c = member + 1; *c; ++c) {
+    if (!letter(*c) && !isdigit((unsigned char)*c)) {
+      return NULL;
+    }
+  }
+  Text owner = NULL;
+  for (Name *item = p->properties; item; item = item->next) {
+    Text suffix = strrchr(item->name, '.');
+    if (!suffix || strcmp(suffix, member) || item->suspends) {
+      continue;
+    }
+    if (!item->declared_type || (owner && strcmp(owner, item->declared_type))) {
+      return NULL;
+    }
+    owner = item->declared_type;
+  }
+  if (owner) {
+    size_t len = strlen(owner);
+    for (Name *item = p->properties; item; item = item->next) {
+      if (item->suspends && !strncmp(item->name, owner, len) &&
+          item->name[len] == '.') {
+        return owner;
+      }
+    }
+  }
+  return NULL;
+}
+
 static Text receiver_type(Parser *p, Text x) {
   Name *slot = find_name(p->locals, x);
   if (!slot && !strncmp(x, "this.", 5)) {
@@ -3910,6 +3945,13 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     need(p, ")");
     return fmt(p, "String.fromCharCode(%s&65535)", x);
   }
+  if (p->in_suspend && !local && at(p, "(") && !strcmp(dot, ".")) {
+    Text owner = suspend_property_owner(p, x);
+    Name *method = owner ? find_name(p->properties, fmt(p, "%s.%s", owner, n)) : NULL;
+    if (method && method->suspends) {
+      return fmt(p, "(yield* %s.%s(%s))", x, n, named_arguments(p, n));
+    }
+  }
   if (local && local->declared_type) {
     Name *field = find_name(p->properties, fmt(p, "%s.%s", local->declared_type, n));
     if (field) {
@@ -5732,6 +5774,9 @@ static Text stmt(Parser *p) {
         (lookup(p->data_fields, constructor) ||
          (!strncmp(v, "new ", 4) && lookup(p->source_types, constructor)))) {
       declared_type = constructor;
+    }
+    if (!annotated && !declared_type) {
+      declared_type = suspend_property_owner(p, v);
     }
     p->locals->declared_type = declared_type;
     p->locals->nullable = strstr(t, "|null") != NULL;

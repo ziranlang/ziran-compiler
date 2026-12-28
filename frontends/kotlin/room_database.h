@@ -82,6 +82,8 @@ static Text room_database(Parser *p) {
     need(p, ")");
     need(p, ":");
     Text dao = name(p);
+    bind_name(p, &p->properties, fmt(p, "%s.%s", owner, method));
+    p->properties->declared_type = dao;
     methods = fmt(p,
                   "%s$dao_%s:any=null;%s(){if(this.$dao_%s===null)this.$dao_%s=new "
                   "%s(this.$db);return this.$dao_%s;}",
