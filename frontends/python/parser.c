@@ -1240,6 +1240,7 @@ static const char *const *library_exports(const char *module) {
                                               "data_filter",
                                               NULL};
   static const char *const shutil_names[] = {"chown",
+                                             "disk_usage",
                                              "copystat",
                                              "copy2",
                                              "which",
