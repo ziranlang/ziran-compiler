@@ -4867,7 +4867,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.auto_closeable) {
     wrap(&j, 0, "interface AutoCloseable { close(): void; } ", "");
   }
-  if (j.calendar || j.network_values) {
+  if (j.calendar || j.network_values || j.xml_sax) {
     wrap(&j, 0,
          java_profile() == JAVA_ANDROID_SOURCE ? "const $androidLibcore=true; "
                                                : jdk_profile,
