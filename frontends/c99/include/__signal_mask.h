@@ -42,7 +42,22 @@ struct __c_disposition {
 struct __c_disposition __c_signals[65];
 /* Bionic starts with the reserved signal 32 blocked. Direct kernel mask
  * operations may later change it, including across delivery and queries. */
-sigset_t __c_blocked = {{0x80000000U, 0}};
+struct __c_mask_state {
+  sigset_t mask;
+  int initialized;
+};
+struct __c_mask_state __c_process_mask;
+
+/* Share tentative storage between translation units. A zero mask is a
+ * valid result of a raw signal operation, so track first use separately. */
+static inline sigset_t *__c_blocked_mask(void) {
+  if (!__c_process_mask.initialized) {
+    __c_process_mask.mask.words[0] = 0x80000000U;
+    __c_process_mask.initialized = 1;
+  }
+  return &__c_process_mask.mask;
+}
+#define __c_blocked (*__c_blocked_mask())
 sigset_t __c_pending;
 unsigned long __c_signal_generation;
 unsigned long __c_signal_handled;
