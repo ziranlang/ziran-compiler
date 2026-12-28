@@ -1094,6 +1094,50 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
   }
 }
 
+struct C99HeaderTokens {
+  struct C99HeaderTokens *next;
+  const char *path, *guard;
+  char *text;
+  size_t length, count;
+  CTok *tokens;
+};
+
+/* Validate every byte on every open, even for a guarded include. On the
+ * first difference, retain the prefix already read and finish this same
+ * stream so a concurrent edit cannot splice in a different second read. */
+static char *read_header(C99 *c, FILE *file, const char *path, size_t size,
+                         size_t *length) {
+  for (struct C99HeaderTokens *h = c->frontend->c99_headers; h; h = h->next) {
+    if (h->length != size || strcmp(h->path, path)) {
+      continue;
+    }
+    size_t at = 0;
+    while (at < size) {
+      char block[8192];
+      size_t n = size - at < sizeof block ? size - at : sizeof block;
+      size_t got = fread(block, 1, n, file);
+      if (got != n || memcmp(block, h->text + at, n)) {
+        char *text = source_alloc(&c->frontend->arena, size + 1);
+        memcpy(text, h->text, at);
+        memcpy(text + at, block, got);
+        at += got;
+        if (got == n && at < size) {
+          at += fread(text + at, 1, size - at, file);
+        }
+        *length = at;
+        return text;
+      }
+      at += n;
+    }
+    compiler_profile_count("c99.header.storage.bytes_reused", size);
+    *length = size;
+    return h->text;
+  }
+  char *text = source_alloc(&c->frontend->arena, size + 1);
+  *length = fread(text, 1, size, file);
+  return text;
+}
+
 static char *read_file(C99 *c, const char *path) {
   FILE *file = frontend_open(c->frontend, path);
   if (!file) {
@@ -1106,10 +1150,9 @@ static char *read_file(C99 *c, const char *path) {
     fclose(file);
     return NULL;
   }
-  char *text = source_alloc(&c->frontend->arena, (size_t)size + 1);
-  size_t read = fread(text, 1, (size_t)size, file);
+  size_t read;
+  char *text = read_header(c, file, path, (size_t)size, &read);
   fclose(file);
-  text[read] = 0;
   if (read != (size_t)size) {
     c->frontend->include_inputs = NULL;
   }
@@ -1119,7 +1162,7 @@ static char *read_file(C99 *c, const char *path) {
        Never publish an image built from two versions of the same path. */
     for (SourceOverlay *h = *inputs; h; h = h->next) {
       if (!strcmp(h->path, path)) {
-        if (read != h->length || memcmp(text, h->text, read)) {
+        if (read != h->length || (text != h->text && memcmp(text, h->text, read))) {
           c->frontend->include_inputs = NULL;
         }
         return text;
@@ -1239,13 +1282,6 @@ static char *include_source(C99 *c, const char *spelling, size_t line, const cha
 
 typedef enum { BRANCH_WAITING, BRANCH_ACTIVE, BRANCH_PAST } CBranch;
 
-struct C99HeaderTokens {
-  struct C99HeaderTokens *next;
-  const char *path, *text, *guard;
-  size_t length, count;
-  CTok *tokens;
-};
-
 static size_t directive_end(const CTok *tokens, size_t count, size_t at) {
   size_t end = at + 1;
   while (end < count && tokens[end].line == tokens[at].line &&
@@ -1297,12 +1333,12 @@ static const char *header_guard(const CTok *tokens, size_t count) {
  * raw lexer output keeps directives, macro state and include search order live.
  * Compare the consumed bytes, not timestamps: overlays and same-size edits must
  * invalidate too. Cached tokens never acquire expansion hide sets. */
-static CTok *header_tokens(C99 *c, const char *path, const char *text, size_t length,
+static CTok *header_tokens(C99 *c, const char *path, char *text, size_t length,
                            size_t *count, const char **guard) {
   Frontend *f = c->frontend;
   for (struct C99HeaderTokens *h = f->c99_headers; h; h = h->next) {
     if (h->length == length && !strcmp(h->path, path) &&
-        !memcmp(h->text, text, length)) {
+        (h->text == text || !memcmp(h->text, text, length))) {
       compiler_profile_count("c99.header.lex.hits", 1);
       compiler_profile_count("c99.header.lex.bytes_reused", length);
       *count = h->count;

@@ -48,6 +48,7 @@ int main(void) { printf("%d %d %d\\n", first, second, guarded); return 0; }
                                     env=env, capture_output=True, text=True, check=True)
             profile = json.loads(result.stderr)
             counters = {r["phase"]: r["count"] for r in profile["records"]}
+            assert counters["c99.header.storage.bytes_reused"] >= guarded.stat().st_size
             assert counters["c99.header.lex.hits"] >= 2
             assert counters["c99.header.lex.misses"] >= 3
             subprocess.run([str(COMPILER), "inspect", str(image)], env=env, capture_output=True, check=True)
@@ -163,6 +164,33 @@ int main(void) {
   assert(!a[0].hideset && !strcmp(a[0].file, "same.h"));
   assert(header_tokens(&c, "same.h", "alpha", 5, &m, NULL) == a);
   assert(copy.hideset != a[0].hideset);
+  /* Check storage identity and same-size changes across read boundaries
+     inside one live frontend, including a tail after the changed block. */
+  char data[24577];
+  memset(data, ' ', sizeof data);
+  struct C99HeaderTokens cached = {.path = "blocks.h", .text = data,
+                                   .length = sizeof data, .next = f.c99_headers};
+  f.c99_headers = &cached;
+  FILE *stream = tmpfile();
+  assert(stream && fwrite(data, 1, sizeof data, stream) == sizeof data);
+  rewind(stream);
+  size_t length;
+  assert(read_header(&c, stream, cached.path, sizeof data, &length) == data);
+  assert(length == sizeof data);
+  size_t offsets[] = {0, 8191, 8192, 8193, 16384, sizeof data - 1};
+  for (size_t k = 0; k < sizeof offsets / sizeof *offsets; k++) {
+    size_t at = offsets[k];
+    assert(!fseek(stream, (long)at, SEEK_SET) && fputc('x', stream) == 'x');
+    rewind(stream);
+    char *changed = read_header(&c, stream, cached.path, sizeof data, &length);
+    assert(changed != data && length == sizeof data && !changed[length]);
+    assert(changed[at] == 'x' && data[at] == ' ');
+    changed[at] = ' ';
+    assert(!memcmp(changed, data, sizeof data));
+    assert(!fseek(stream, (long)at, SEEK_SET) && fputc(' ', stream) == ' ');
+  }
+  fclose(stream);
+  f.c99_headers = cached.next;
   /* Exercise every multibyte punctuator, including overlapping prefixes,
      and a final single byte with no available lookahead. */
   const char *ops = "%:%: <: :> <% %> %: <<= >>= ... -> ++ -- << >> && || "
