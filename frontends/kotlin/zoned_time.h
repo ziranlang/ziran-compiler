@@ -391,11 +391,11 @@ static Text kotlin_time_member(Parser *p, Text x, Text dot, Text n, Numeric *kin
       return fmt(p, "$kAtZone(%s.atStartOfDay(),%s)", x, arguments(p));
     }
   }
-  if (!strcmp(n, "toInstant") && at(p, "(") && p->zoned_time &&
-      !has(p->extensions, n)) {
+  if (!strcmp(n, "toInstant") && at(p, "(") && !has(p->extensions, n)) {
     Parser probe = *p;
     next(&probe);
     if (!at(&probe, ")")) {
+      p->calendar = p->zoned_time = 1;
       return fmt(p, "$kInstantAt(%s,%s)", x, arguments(p));
     }
   }
