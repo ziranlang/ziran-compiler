@@ -149,7 +149,8 @@ typedef struct {
   Name *declarations, *references, *map_expressions, *list_expressions;
   Name *digests, *byte_arrays, *async_expressions, *color_expressions;
   Name *set_expressions, *char_arrays, *intent_expressions, *wake_locks, *media_players,
-      *notification_builders, *string_expressions, *text_flows, *list_maps;
+      *notification_builders, *string_expressions, *text_flows, *list_maps,
+      *char_expressions;
 } Parser;
 
 static Text fmt(Parser *p, Text format, ...) {
@@ -1457,6 +1458,77 @@ static Numeric class_method_kind(Parser *p, Text owner, Text n) {
   return found ? found->numeric : NON_NUMERIC;
 }
 
+static int whole_literal(Text x, char quote) {
+  if (*x != quote) {
+    return 0;
+  }
+  Text end = x + 1;
+  while (*end && *end != quote) {
+    end += *end == '\\' && end[1] ? 2 : 1;
+  }
+  return *end && !end[1];
+}
+
+static int string_receiver(Parser *p, Text x) {
+  Text type = receiver_type(p, x);
+  return whole_literal(x, '"') || collection_expression(p->string_expressions, x) ||
+         (type && !strcmp(type, "String") && !lookup(p->source_types, type));
+}
+
+/* A Char runs as a one-unit string, so its arithmetic needs the code unit. */
+static int char_expression(Parser *p, Text x) {
+  Text type = receiver_type(p, x);
+  return whole_literal(x, '\'') || collection_expression(p->char_expressions, x) ||
+         (type && !strcmp(type, "Char") && !lookup(p->source_types, type));
+}
+
+/* Every class that declares the property, or the receiver's own class, says Char. */
+static int char_property(Parser *p, Text owner, Text n) {
+  size_t length = strlen(n);
+  int found = 0;
+  for (Name *field = p->properties; field; field = field->next) {
+    size_t end = strlen(field->name);
+    if (end <= length || field->name[end - length - 1] != '.' ||
+        strcmp(field->name + end - length, n) ||
+        (owner && (strlen(owner) != end - length - 1 ||
+                   strncmp(field->name, owner, end - length - 1)))) {
+      continue;
+    }
+    if (!field->declared_type || strcmp(field->declared_type, "Char")) {
+      return 0;
+    }
+    found = 1;
+  }
+  return found;
+}
+
+static Text char_arithmetic(Parser *p, Text x, Text op, Text y, Numeric *kind,
+                            Numeric right) {
+  int assign = op[1] == '=';
+  if ((*op != '+' && *op != '-') || (op[1] && !assign) || !char_expression(p, x)) {
+    return NULL;
+  }
+  *kind = NON_NUMERIC;
+  if (right == INTEGER) {
+    Text code =
+        fmt(p, "String.fromCharCode((%s.charCodeAt(0)%c(%s))&65535)", x, *op, y);
+    return collection_result(p, &p->char_expressions,
+                             assign ? fmt(p, "(%s = %s)", x, code) : code);
+  }
+  if (*op == '-' && !assign && char_expression(p, y)) {
+    *kind = INTEGER;
+    return fmt(p, "(%s.charCodeAt(0)-%s.charCodeAt(0))", x, y);
+  }
+  if (assign || string_receiver(p, y)) {
+    return NULL;
+  }
+  /* The right side has no known type. Only an Int makes another Char. */
+  return fmt(p,
+             "(($c:string,$v:any):any=>typeof $v==='number'?"
+             "String.fromCharCode(($c.charCodeAt(0)%c$v)&65535):%s)(%s,%s)",
+             *op, *op == '+' ? "$c+$v" : "$c.charCodeAt(0)-$v.charCodeAt(0)", x, y);
+}
+
 static int set_receiver(Parser *p, Text x) {
   Text type = receiver_type(p, x);
   return collection_expression(p->set_expressions, x) ||
@@ -2134,7 +2206,9 @@ static Text primary(Parser *p, Numeric *kind) {
   if (take(p, "(")) {
     Text x = typed_expr(p, 0, kind);
     need(p, ")");
-    return fmt(p, "(%s)", x);
+    return char_expression(p, x)
+               ? collection_result(p, &p->char_expressions, fmt(p, "(%s)", x))
+               : fmt(p, "(%s)", x);
   }
   if (take(p, "if")) {
     need(p, "(");
@@ -4913,6 +4987,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
         *kind = date_part(p, owner, n);
       }
     }
+    if (!strcmp(dot, ".") && char_property(p, receiver_type(p, x), n)) {
+      return collection_result(p, &p->char_expressions, fmt(p, "%s.%s", x, n));
+    }
     return fmt(p, "%s%s%s", x, dot, n);
   }
   if (!strcmp(n, "filterTo") && !has(p->extensions, n) &&
@@ -5665,7 +5742,11 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
         }
       } else {
         Text item = element_type(p, x);
+        int text = string_receiver(p, x);
         x = fmt(p, "%s[%s]", x, index);
+        if (text) {
+          collection_result(p, &p->char_expressions, x);
+        }
         if (item && !strncmp(item, "$items:", 7)) {
           associate(p, &p->element_types, x, item + 7);
         }
@@ -5752,6 +5833,11 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
                              x, y);
       x = set_result(p, items);
       kind = NON_NUMERIC;
+      continue;
+    }
+    Text code = char_arithmetic(p, x, op, y, &kind, right);
+    if (code) {
+      x = code;
       continue;
     }
     if (!strcmp(op, "-") && *y == '\'' && kind == NON_NUMERIC) {
@@ -5943,6 +6029,9 @@ static Text kotlin_for(Parser *p) {
       (!strcmp(array, "ByteArray") || !strcmp(array, "ShortArray") ||
        !strcmp(array, "IntArray"))) {
     body_locals->numeric = INTEGER;
+  }
+  if (!*binds && string_receiver(p, values)) {
+    body_locals->declared_type = "Char";
   }
   p->locals = body_locals;
   Text body = statement(p);
@@ -6272,6 +6361,12 @@ static Text stmt(Parser *p) {
     }
     if (!annotated && collection_expression(p->notification_builders, v)) {
       declared_type = "$KNotificationBuilder";
+    }
+    if (!annotated && char_expression(p, v)) {
+      declared_type = "Char";
+    }
+    if (!annotated && whole_literal(v, '"')) {
+      declared_type = "String";
     }
     if (!annotated && collection_expression(p->char_arrays, v)) {
       declared_type = "$KChars";
