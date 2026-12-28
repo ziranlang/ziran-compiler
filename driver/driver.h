@@ -34,6 +34,10 @@ typedef struct {
 const char *driver_environment(Driver *, const char *);
 /* The C compiler for this computer: CC, or else the one that built these tools. */
 const char *driver_cc(Driver *);
+/* The C compiler for a finished native application: CC, or else cc. TCC does not
+ * optimize, so tools that TCC built take Clang, which such an application needs anyway.
+ */
+const char *driver_app_cc(Driver *);
 void driver_argument(Driver *, const char *);
 int driver_run_status(Driver *);
 int driver_cache_status(Driver *);

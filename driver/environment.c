@@ -29,3 +29,13 @@ const char *driver_cc(Driver *d) {
   return "cc";
 #endif
 }
+
+const char *driver_app_cc(Driver *d) {
+#ifdef ZIRAN_HOST_TCC
+  const char *cc = driver_environment(d, "CC");
+  const char *clang = driver_environment(d, "ZIRAN_CLANG");
+  return cc && *cc ? cc : clang && *clang ? clang : "clang";
+#else
+  return driver_cc(d);
+#endif
+}
