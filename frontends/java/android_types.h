@@ -8209,6 +8209,7 @@ static const SdkType android_types[] = {
     {"java.util.Locale.FilteringMode", "java.util.Locale$FilteringMode", 16409},
     {"java.util.Locale.IsoCountryCode", "java.util.Locale$IsoCountryCode", 16409},
     {"java.util.concurrent.Future.State", "java.util.concurrent.Future$State", 16409},
+    {"java.util.concurrent.TimeUnit", "java.util.concurrent.TimeUnit", 16401},
     {"java.util.stream.Collector.Characteristics",
      "java.util.stream.Collector$Characteristics", 16409},
     {"javax.microedition.khronos.egl.EGL", "javax.microedition.khronos.egl.EGL", 1537},

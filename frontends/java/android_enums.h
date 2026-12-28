@@ -401,6 +401,8 @@ static const char *const android_enums[] = {
     "PART1_ALPHA2,PART1_ALPHA3,PART3",
     "java.util.concurrent.Future.State\000"
     "CANCELLED,FAILED,RUNNING,SUCCESS",
+    "java.util.concurrent.TimeUnit\000"
+    "DAYS,HOURS,MICROSECONDS,MILLISECONDS,MINUTES,NANOSECONDS,SECONDS",
     "java.util.stream.Collector.Characteristics\000"
     "CONCURRENT,IDENTITY_FINISH,UNORDERED",
     "javax.net.ssl.SSLEngineResult.HandshakeStatus\000"
