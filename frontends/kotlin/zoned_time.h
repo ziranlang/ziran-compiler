@@ -341,6 +341,12 @@ static Text kotlin_time_primary(Parser *p, Text n, Text owner, Numeric *kind) {
     *p = look;
     return fmt(p, "new %s(%s)", type, arguments(p));
   }
+  if (!strcmp(type, "$Calendar") && (at(&look, "MIDNIGHT") || at(&look, "NOON") ||
+                                     at(&look, "MIN") || at(&look, "MAX"))) {
+    Text field = next(&look);
+    *p = look;
+    return fmt(p, "$calendarLimit('LocalTime','%s')", field);
+  }
   if (!strcmp(type, "$Calendar") &&
       (at(&look, "ofSecondOfDay") || at(&look, "ofNanoOfDay"))) {
     Text method = next(&look);
