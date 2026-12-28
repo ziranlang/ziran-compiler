@@ -100,7 +100,7 @@ typedef struct {
   int random_used, local_delegates;
   Name *properties, *composables;
   int coroutine_star, lazy_star, lazy_builder, material_star, layout_star,
-      layout_receiver, collecting;
+      layout_receiver, collecting, check_any_members;
   Text room_tables;
   int room_version, room_open, datastore_used, android_context;
   int camera_used, android_view_used;
@@ -125,6 +125,7 @@ typedef struct {
   Numeric receiver_kind;
   Name *extensions, *getters, *annotations, *extension_getters, *class_methods;
   struct ClassLiteral *literals;
+  Name *property_keys, *function_keys;
   Binding *type_imports, *source_types, *data_fields, *method_params;
   Binding *imports, *interfaces, *constructors;
   Text backing, reified;
@@ -3646,6 +3647,12 @@ static Text primary(Parser *p, Numeric *kind) {
   return n;
 }
 
+/* Kotlin resolves a call separately from a property read. Keep the property
+ * name for serialization and rename only a colliding callable in its scope. */
+static int callable_collision(Parser *p, Text key) {
+  return has(p->property_keys, key) && has(p->function_keys, key);
+}
+
 static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   Numeric receiver = *kind;
   Text n = name(p);
@@ -4225,10 +4232,23 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     need(p, ")");
     return fmt(p, "String.fromCharCode(%s&65535)", x);
   }
-  if (p->in_suspend && !local && at(p, "(") && !strcmp(dot, ".")) {
+  if (local && local->declared_type && !strcmp(local->declared_type, "Any") &&
+      !has(p->extensions, n) && !has(p->extension_getters, n) &&
+      strcmp(n, "toString") && strcmp(n, "hashCode") && strcmp(n, "equals") &&
+      strcmp(n, "let") && strcmp(n, "run") && strcmp(n, "apply") && strcmp(n, "also") &&
+      strcmp(n, "takeIf") && strcmp(n, "takeUnless") && strcmp(n, "javaClass")) {
+    if (!p->collecting) {
+      source_error(p->src, p->start, "unknown member of Any: %s", n);
+    }
+    p->check_any_members = 1;
+  }
+  if (!local && at(p, "(") && !strcmp(dot, ".")) {
     Text owner = suspend_property_owner(p, x);
     Name *method = owner ? find_name(p->properties, fmt(p, "%s.%s", owner, n)) : NULL;
     if (method && method->suspends) {
+      if (!p->in_suspend && !p->collecting) {
+        source_error(p->src, p->start, "suspend call outside suspend function: %s", n);
+      }
       return fmt(p, "(yield* %s.%s(%s))", x, n, named_arguments(p, n));
     }
   }
@@ -4968,6 +4988,9 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     }
   }
   Text a = named_arguments(p, lookup(p->method_params, method_key) ? method_key : n);
+  if (callable_collision(p, method_key)) {
+    return fmt(p, "%s%s$call_%s(%s)", x, dot, n, a);
+  }
   if (!strcmp(n, "floorMod") && !strcmp(x, "Math") && !local && !has(p->fields, x) &&
       !lookup(p->source_types, x) &&
       (!lookup(p->type_imports, x) ||
@@ -5593,7 +5616,15 @@ static Text typed_expr(Parser *p, int min, Numeric *result) {
         source_error(p->src, p->start, "suspend call outside suspend function: %s", x);
       }
       int file_listing = p->files_used && !strcmp(x, "$receiver.listFiles");
-      x = fmt(p, suspend_call ? "(yield* %s(%s))" : "%s(%s)", x, named_arguments(p, x));
+      Text callee = x;
+      if (member_call && p->class_label &&
+          callable_collision(p, fmt(p, "%s.%s", p->class_label, x + 5))) {
+        callee = fmt(p, "this.$call_%s", x + 5);
+      } else if (callable_collision(p, x)) {
+        callee = fmt(p, "$call_%s", x);
+      }
+      x = fmt(p, suspend_call ? "(yield* %s(%s))" : "%s(%s)", callee,
+              named_arguments(p, x));
       if (function && function->element_type) {
         associate(p, &p->element_types, x, function->element_type);
       }
@@ -6673,6 +6704,13 @@ static Text function(Parser *p, FunctionKind method) {
   if (method == ANONYMOUS_FUNCTION) {
     return fmt(p, "((%s)%s=>%s)", args, ret, body);
   }
+  if (!extension_function && (method == METHOD || method == TOP_FUNCTION)) {
+    Text key = method == METHOD ? fmt(p, "%s.%s", p->class_label, n) : n;
+    bind_name(p, &p->function_keys, key);
+    if (callable_collision(p, key)) {
+      n = fmt(p, "$call_%s", n);
+    }
+  }
   if (suspend) {
     return fmt(p, "%s%s%s(%s):Generator<any,any,any>%s",
                method == METHOD ? "*" : "function* ", n, generic, args, body);
@@ -6820,7 +6858,11 @@ static Text kotlin_body(Parser *p) {
     } else if (take(p, "fun")) {
       decl = function(p, TOP_FUNCTION);
     } else if (at(p, "val") || at(p, "var")) {
+      Name *before = p->locals;
       decl = statement(p);
+      if (p->locals && p->locals != before) {
+        bind_name(p, &p->property_keys, p->locals->name);
+      }
     } else {
       int data = take(p, "data");
       need(p, "class");
@@ -7323,7 +7365,7 @@ Node *kotlin_parse(Frontend *frontend, Source *source) {
    * for a package. Recheck composition and suspension scopes on this pass. */
   if (state.composables || state.compose_used || state.getters || state.suspending ||
       state.extension_getters || state.extensions || state.data_fields ||
-      state.properties) {
+      state.properties || state.property_keys || state.check_any_members) {
     state = (Parser){.src = source,
                      .composables = state.composables,
                      .getters = state.getters,
@@ -7334,6 +7376,8 @@ Node *kotlin_parse(Frontend *frontend, Source *source) {
                      .data_fields = state.data_fields,
                      .method_params = state.method_params,
                      .source_types = state.source_types,
+                     .property_keys = state.property_keys,
+                     .function_keys = state.function_keys,
                      .properties = state.properties};
     body = kotlin_body(&state);
   }

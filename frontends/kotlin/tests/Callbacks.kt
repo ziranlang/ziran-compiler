@@ -11,7 +11,16 @@ fun count(value: Int?): Int {
     return number + 1
 }
 fun transform(a: Int = 1, b: Int = 2, op: (Int) -> Int = { it }): Int = op(a + b)
+val score = 3
+fun score() = score + 1
+class Score(val score: Int) {
+    fun score() = score + 2
+    fun total() = score + score()
+}
 fun main() {
+    check(score == 3 && score() == 4)
+    val entry = Score(5)
+    check(entry.score == 5 && entry.score() == 7 && entry.total() == 12)
     check("GWR".map { if (it == 'G') "green" else "other" }.joinToString() == "green, other, other")
     check(transform() == 3)
     check(transform(4) { it * 2 } == 12)

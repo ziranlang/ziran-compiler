@@ -96,6 +96,9 @@ with tempfile.TemporaryDirectory(prefix="kotlin-zx-") as scratch:
         ("class Box { fun f() = this@Missing }", b"unknown Kotlin receiver label"),
         ("fun f() { var x: Int\n x = x + 1 }", b"variable read before initialization"),
         ("fun f(s: String) = when(s) { true -> 1; false -> 0; null -> 2 }", b"expected 'else'"),
+        ("fun f(x: Any) = x.missing", b"unknown member of Any: missing"),
+        ("class A { suspend fun readNow() = 1 }\nfun f(x: Any) = x.readNow()", b"unknown member of Any: readNow"),
+        ("class A { suspend fun readNow() = 1 }\nclass B(val a: A)\nfun f(b: B) = b.a.readNow()", b"suspend call outside suspend function"),
         ("suspend fun task() = 1\nfun f() = task()", b"suspend call outside suspend function"),
     ]:
         invalid.write_text(source + "\n")

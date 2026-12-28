@@ -367,6 +367,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
       Text def = take(p, "=") ? fmt(p, "=%s", expr(p, 0)) : "";
       params = fmt(p, "%s%s%s:%s%s", params, *params ? "," : "", field, t, def);
       if (property) {
+        bind_name(p, &p->property_keys, fmt(p, "%s.%s", n, field));
         bind_name(p, &p->fields, field);
         p->fields->numeric = kind;
         bind_name(p, &p->properties, fmt(p, "%s.%s", n, field));
@@ -745,6 +746,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         methods = fmt(p, "%s%s", methods, companion(p, n));
       } else if (at(p, "val") || at(p, "var")) {
         fields = fmt(p, "%s%s", fields, property(p, &init));
+        bind_name(p, &p->property_keys, fmt(p, "%s.%s", n, p->fields->name));
         if (!private_member) {
           /* Extension receivers see properties declared in the class body too. */
           bind_name(p, &p->properties, fmt(p, "%s.%s", n, p->fields->name));

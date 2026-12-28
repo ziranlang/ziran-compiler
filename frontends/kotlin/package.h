@@ -118,6 +118,8 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     file->declarations = p.declarations;
     shared.locals = p.locals;
     shared.source_types = p.source_types;
+    shared.property_keys = p.property_keys;
+    shared.function_keys = p.function_keys;
     shared.properties = p.properties;
     shared.data_fields = p.data_fields;
     shared.method_params = p.method_params;
