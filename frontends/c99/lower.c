@@ -155,7 +155,7 @@ typedef struct {
   int nonlocal_jumps;
   int own; /* A module of the program, not of a package it uses. */
   CFn *exit_handlers;
-  C99 *view_unit;
+  C99 *view_unit, *page_unit;
   C99 *alt_unit;
 } CModule;
 
@@ -2319,24 +2319,42 @@ static uint32_t linear_unit_base(Emit *e, C99 *unit);
 
 /* Keep pointer values distinct until dereference. A bulk write of zero bytes
    must not trigger the read-only check, even when its count is register 0. */
-static uint32_t linear_view(Emit *e, uint32_t address, int writing,
-                            const uint32_t *count) {
-  C99 *unit = e->m->view_unit;
-  if (!unit || !e->fn || e->fn == unit->view_address || e->fn == e->m->c->initializer) {
+static uint32_t linear_access(Emit *e, uint32_t address, int writing,
+                              const uint32_t *count, size_t width) {
+  C99 *unit = e->m->view_unit, *pages = e->m->page_unit;
+  if ((!unit && !pages) || !e->fn || e->fn == e->m->c->initializer ||
+      e->fn == e->m->c->page_span || (pages && e->fn == pages->page_address) ||
+      (unit && e->fn == unit->view_address)) {
+    return address;
+  }
+  if (pages) {
+    if (pages != e->m->c) {
+      linear_unit_base(e, pages);
+    }
+    uint32_t size = count ? *count : linear_word_const(e, (uint32_t)width);
+    uint32_t mode = linear_word_const(e, writing);
+    address = TEMP(e, DIRECT, pages->page_address->typed_index, address, size, mode);
+  }
+  if (!unit) {
     return address;
   }
   if (unit != e->m->c) {
     linear_unit_base(e, unit);
   }
-  uint32_t access = count ? *count : linear_word_const(e, writing);
+  uint32_t access = writing && count ? *count : linear_word_const(e, writing);
   return TEMP(e, DIRECT, unit->view_address->typed_index, address, access);
+}
+
+static uint32_t linear_view(Emit *e, uint32_t address, int writing,
+                            const uint32_t *count) {
+  return linear_access(e, address, writing, count, 1);
 }
 
 static uint32_t linear_memory(Emit *e, unsigned op, uint32_t a, uint32_t b,
                               uint32_t c) {
   switch (op) {
   case ZX_MEMORY_COPY:
-    b = linear_view(e, b, 0, NULL);
+    b = linear_view(e, b, 0, &c);
     a = linear_view(e, a, 1, &c);
     break;
   case ZX_MEMORY_FILL:
@@ -2478,7 +2496,7 @@ static uint32_t linear_load(Emit *e, uint32_t address, CType *t) {
   if (linear_aggregate(t)) {
     return address;
   }
-  address = linear_view(e, address, 0, NULL);
+  address = linear_access(e, address, 0, NULL, c99_width(t));
   if (c99_is_nonreal(t)) {
     CType *part = c99_component_type(t);
     CType *real = c99_int_type(C_DOUBLE);
@@ -2507,7 +2525,7 @@ static void linear_copy(Emit *e, uint32_t to, uint32_t from, size_t bytes) {
 
 static void linear_store(Emit *e, uint32_t address, uint32_t v, CType *t) {
   if (t->kind != C_RECORD) {
-    address = linear_view(e, address, 1, NULL);
+    address = linear_access(e, address, 1, NULL, c99_width(t));
   }
   if (c99_is_nonreal(t)) {
     CType *part = c99_component_type(t);
@@ -3006,10 +3024,37 @@ static uint32_t linear_update(Emit *e, CExpr *target, int up, int postfix) {
   return postfix ? old : updated;
 }
 
+/* A scan may cross a protection boundary. Resolve only the bytes actually
+ * read, including the terminator, without probing beyond a bounded scan. */
+static uint32_t linear_scan_byte(Emit *e, uint32_t base, uint32_t i) {
+  uint32_t at = typed_op(e, ZX01_I32, ZX01_ADD, base, i);
+  if (e->m->page_unit) {
+    at = linear_view(e, at, 0, NULL);
+  }
+  return TEMP(e, TYPED_LOAD, ZX_LOAD_U8, at);
+}
+
+static uint32_t linear_string_length(Emit *e, uint32_t text) {
+  if (!e->m->page_unit) {
+    return linear_memory(e, ZX_MEMORY_LENGTH, text, text, text);
+  }
+  uint32_t i = fresh(e), zero = linear_word_const(e, 0);
+  move(e, i, zero);
+  uint32_t top = here(e);
+  uint32_t byte = linear_scan_byte(e, text, i);
+  uint32_t end = EMIT(e, BRANCH, typed_compare(e, ZX01_I32, 1, byte, zero), 0);
+  move(e, i, typed_op(e, ZX01_I32, ZX01_ADD, i, linear_word_const(e, 1)));
+  EMIT(e, JUMP, top);
+  patch(e, end, 1, here(e));
+  return i;
+}
+
 /* strcmp and strncmp compare unsigned bytes up to the first difference. */
 static uint32_t linear_string_compare(Emit *e, uint32_t a, uint32_t b, uint32_t limit) {
-  a = linear_view(e, a, 0, NULL);
-  b = linear_view(e, b, 0, NULL);
+  if (!e->m->page_unit) {
+    a = linear_view(e, a, 0, NULL);
+    b = linear_view(e, b, 0, NULL);
+  }
   uint32_t result = fresh(e), i = fresh(e);
   move(e, result, linear_word_const(e, 0));
   move(e, i, linear_word_const(e, 0));
@@ -3018,8 +3063,8 @@ static uint32_t linear_string_compare(Emit *e, uint32_t a, uint32_t b, uint32_t 
   if (limit) {
     bounded = EMIT(e, BRANCH, typed_compare(e, ZX01_I32, 6, i, limit), 0);
   }
-  uint32_t ca = TEMP(e, TYPED_LOAD, ZX_LOAD_U8, typed_op(e, ZX01_I32, ZX01_ADD, a, i));
-  uint32_t cb = TEMP(e, TYPED_LOAD, ZX_LOAD_U8, typed_op(e, ZX01_I32, ZX01_ADD, b, i));
+  uint32_t ca = linear_scan_byte(e, a, i);
+  uint32_t cb = linear_scan_byte(e, b, i);
   uint32_t differ = EMIT(e, BRANCH, typed_compare(e, ZX01_I32, 0, ca, cb), 0);
   uint32_t end =
       EMIT(e, BRANCH, typed_compare(e, ZX01_I32, 1, ca, linear_word_const(e, 0)), 0);
@@ -3237,7 +3282,7 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
   }
   case SPECIAL_STRLEN: {
     uint32_t text = linear_argument(e, args, 0, word);
-    uint32_t length = linear_memory(e, ZX_MEMORY_LENGTH, text, text, text);
+    uint32_t length = linear_string_length(e, text);
     *out = typed_cast(e, length, word, x->type);
     return 1;
   }
@@ -5430,6 +5475,7 @@ static void reach_pending(Reach *r) {
 static void drop_unreachable(C99 *c) {
   Reach r = {.c = c};
   CFn *attach = NULL, *resolver = NULL;
+  CFn *mapping = NULL, *page_address = NULL;
   CFn *alt_stack = NULL, *alt_frame = NULL;
   const char *root = c->frontend->compiler_root;
   size_t root_len = strlen(root);
@@ -5454,6 +5500,15 @@ static void drop_unreachable(C99 *c) {
       if (!strcmp(fn->name, "__c_alt_frame")) {
         alt_frame = fn;
       }
+    } else if (!strcmp(path, "/src/compiler/frontends/c99/include/__mapping.h")) {
+      if (!strcmp(fn->name, "mmap64")) {
+        mapping = fn;
+      } else if (!strcmp(fn->name, "__c_page_address")) {
+        page_address = fn;
+      }
+    } else if (!strcmp(path, "/src/compiler/frontends/c99/include/__page_state.h") &&
+               !strcmp(fn->name, "__c_page_span")) {
+      c->page_span = fn;
     } else if (!strcmp(path, "/src/compiler/frontends/c99/include/sys/shm.h")) {
       if (!strcmp(fn->name, "shmat")) {
         attach = fn;
@@ -5508,6 +5563,11 @@ static void drop_unreachable(C99 *c) {
   if (alt_stack && alt_stack->reached && alt_frame) {
     c->alt_frame = alt_frame;
     reach_function(&r, alt_frame);
+    reach_pending(&r);
+  }
+  if (mapping && mapping->reached && page_address) {
+    c->page_address = page_address;
+    reach_function(&r, page_address);
     reach_pending(&r);
   }
   if (attach && attach->reached && resolver) {
@@ -5643,6 +5703,9 @@ void c99_lower(C99 *c) {
     C99 *parsed = unit->c99;
     if (parsed->alt_frame && (!mod->alt_unit || parsed == c)) {
       mod->alt_unit = parsed;
+    }
+    if (parsed->page_address && (!mod->page_unit || parsed == c)) {
+      mod->page_unit = parsed;
     }
     if (parsed->view_address && (!mod->view_unit || parsed == c)) {
       mod->view_unit = parsed;

@@ -1,5 +1,6 @@
 #ifndef ZIRAN_C99_LIBC_FD_IO_H
 #define ZIRAN_C99_LIBC_FD_IO_H
+#include <__page_state.h>
 
 /* Positioned operations select a byte range without moving the shared offset.
  * Only sequential operations on the original channels reach the stream
@@ -12,6 +13,9 @@ static inline ssize_t __c_fd_read(int fd, void *buffer, size_t size, off64_t off
   }
   if (size > INT_MAX || (positioned && offset < 0)) {
     return __c_path_error(EINVAL);
+  }
+  if (__c_mappings && !__c_page_span(buffer, size, 1, 0)) {
+    return __c_path_error(EFAULT);
   }
   if (!d->file) {
     if (positioned) {
@@ -65,6 +69,9 @@ static inline ssize_t __c_fd_write(int fd, const void *buffer, size_t size,
   }
   if (size > INT_MAX || (positioned && offset < 0)) {
     return __c_path_error(EINVAL);
+  }
+  if (__c_mappings && !__c_page_span(buffer, size, 0, 0)) {
+    return __c_path_error(EFAULT);
   }
   if (!d->file) {
     if (positioned) {

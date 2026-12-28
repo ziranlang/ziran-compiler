@@ -14,8 +14,8 @@
 #define POSIX_MADV_WILLNEED MADV_WILLNEED
 #define POSIX_MADV_DONTNEED MADV_DONTNEED
 
-/* Private writes never propagate back to the inode. All mapped bytes
- * are resident. Only the Linux discard operation changes their contents. */
+/* Private writes never propagate back to the inode. Only the Linux
+ * discard operation changes the contents of the mapping. */
 static inline int msync(void *address, size_t length, int flags) {
   if ((flags & ~(MS_ASYNC | MS_INVALIDATE | MS_SYNC)) ||
       ((flags & MS_SYNC) && (flags & MS_ASYNC))) {

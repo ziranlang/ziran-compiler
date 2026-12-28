@@ -52,4 +52,5 @@ static inline int memfd_create(const char *name, unsigned flags) {
 
 #include <__mapping.h>
 #include <__map_advice.h>
+#include <__page_control.h>
 #endif

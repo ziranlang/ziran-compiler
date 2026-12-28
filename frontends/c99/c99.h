@@ -361,6 +361,7 @@ struct C99 {
   struct CLinkIndex *link_index, *local_functions;
   CFn *initializer;
   CFn *view_address;
+  CFn *page_address, *page_span;
   CFn *alt_frame;
   CExport *exports;
   const char *type_source; /* joined zxv_type_source declaration text */
