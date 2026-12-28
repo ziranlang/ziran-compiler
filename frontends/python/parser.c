@@ -1239,7 +1239,8 @@ static const char *const *library_exports(const char *module) {
                                               "tar_filter",
                                               "data_filter",
                                               NULL};
-  static const char *const shutil_names[] = {"copystat",
+  static const char *const shutil_names[] = {"chown",
+                                             "copystat",
                                              "copy2",
                                              "which",
                                              "copyfileobj",
@@ -1942,6 +1943,7 @@ enum {
   IMPORT_XML = 8,
   IMPORT_XMLRPC = 16,
   IMPORT_SHUTIL = 32,
+  IMPORT_TARFILE = 64,
   IMPORT_SYS_OWNERS = IMPORT_ENCODINGS | IMPORT_UUID | IMPORT_XML | IMPORT_XMLRPC
 };
 
@@ -2132,6 +2134,8 @@ static void collect_globals(Python *p, Tree *n) {
         p->uses_names = 1; /* functools.wraps and update_wrapper */
       } else if (!strcmp(module, "shutil")) {
         p->public_imports |= IMPORT_SHUTIL;
+      } else if (!strcmp(module, "tarfile")) {
+        p->public_imports |= IMPORT_TARFILE;
       } else if (!strcmp(module, "uuid")) {
         p->public_imports |= IMPORT_UUID;
       } else if (*module && listed(" xml xml.parsers xml.parsers.expat ", module)) {
@@ -4935,7 +4939,7 @@ static void link_public_imports(Python *p) {
     link_library(p, "functools", stdlib_module("functools"), NULL);
     emit(p, "$lib_ipaddress.functools=$lib_functools;\n");
   }
-  if (owners & (IMPORT_UUID | IMPORT_SHUTIL)) {
+  if (owners & (IMPORT_UUID | IMPORT_SHUTIL | IMPORT_TARFILE)) {
     link_library(p, "posixpath", stdlib_module("posixpath"), NULL);
     link_library(p, "os", stdlib_module("os"), NULL);
   }
