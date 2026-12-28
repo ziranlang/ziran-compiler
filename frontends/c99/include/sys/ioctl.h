@@ -49,7 +49,7 @@ static inline int __c_ioctl_available(struct __c_description *d, int *out) {
   return 0;
 }
 
-static inline int ioctl(int fd, int op, ...) {
+static inline int __ioctl(int fd, unsigned long op, void *arg) {
   struct __c_description *d = __c_get_fd(fd);
   if (!d) {
     return -1;
@@ -57,11 +57,8 @@ static inline int ioctl(int fd, int op, ...) {
   if (op == FIOCLEX || op == FIONCLEX) {
     return fcntl(fd, F_SETFD, op == FIOCLEX ? FD_CLOEXEC : 0);
   }
-  va_list args;
   if (op == FIONREAD || op == FIONBIO) {
-    va_start(args, op);
-    int *value = va_arg(args, int *);
-    va_end(args);
+    int *value = arg;
     if (op == FIONREAD) {
       return __c_ioctl_available(d, value);
     }
@@ -72,9 +69,7 @@ static inline int ioctl(int fd, int op, ...) {
     return fcntl(fd, F_SETFL, flags);
   }
   if (d->terminal && (op == TIOCGWINSZ || op == TIOCSWINSZ)) {
-    va_start(args, op);
-    struct winsize *size = va_arg(args, struct winsize *);
-    va_end(args);
+    struct winsize *size = arg;
     if (!size) {
       return __c_path_error(EFAULT);
     }
@@ -84,5 +79,20 @@ static inline int ioctl(int fd, int op, ...) {
     return __c_port_send(d->terminal, 7, 0, size, sizeof *size);
   }
   return __c_path_error(ENOTTY);
+}
+
+static inline int ioctl(int fd, int op, ...) {
+  void *arg = NULL;
+  if (op == FIONREAD || op == FIONBIO || op == TIOCGWINSZ || op == TIOCSWINSZ) {
+    va_list args;
+    va_start(args, op);
+    if (op == FIONREAD || op == FIONBIO) {
+      arg = va_arg(args, int *);
+    } else {
+      arg = va_arg(args, struct winsize *);
+    }
+    va_end(args);
+  }
+  return __ioctl(fd, (unsigned int)op, arg);
 }
 #endif

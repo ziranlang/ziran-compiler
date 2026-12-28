@@ -266,6 +266,12 @@ static inline int fcntl(int fd, int cmd, ...) {
   return 0;
 }
 
+/* The LP32 syscall carries one argument word even for a query. The
+ * descriptor operations implemented here take integer arguments. */
+static inline int __fcntl64(int fd, int cmd, unsigned long arg) {
+  return fcntl(fd, cmd, (int)arg);
+}
+
 /* Resolve the directory descriptor at the time of the call. A rename may
  * have changed its path since open. Absolute paths never consult dirfd. */
 static inline const char *__c_at_path(int dirfd, const char *path, char *joined) {
