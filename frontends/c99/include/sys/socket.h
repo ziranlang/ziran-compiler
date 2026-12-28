@@ -82,7 +82,7 @@ static inline int __c_socket_new(int type, int flags) {
   return fd;
 }
 
-static inline int socket(int domain, int type, int protocol) {
+static inline int __socket(int domain, int type, int protocol) {
   int flags = type & (SOCK_NONBLOCK | SOCK_CLOEXEC);
   type &= ~flags;
   if (type & ~15) {
@@ -98,6 +98,10 @@ static inline int socket(int domain, int type, int protocol) {
     return __c_path_error(ESOCKTNOSUPPORT);
   }
   return __c_socket_new(type, flags);
+}
+
+static inline int socket(int domain, int type, int protocol) {
+  return __socket(domain, type, protocol);
 }
 
 static inline void __c_socket_pair(struct __c_endpoint *x, struct __c_endpoint *y) {

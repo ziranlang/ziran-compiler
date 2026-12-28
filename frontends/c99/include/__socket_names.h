@@ -83,7 +83,7 @@ static inline int listen(int fd, int backlog) {
   return 0;
 }
 
-static inline int connect(int fd, const struct sockaddr *addr, socklen_t length) {
+static inline int __connect(int fd, const struct sockaddr *addr, socklen_t length) {
   struct __c_description *d = __c_socket_get(fd);
   if (!d) {
     return -1;
@@ -148,6 +148,10 @@ static inline int connect(int fd, const struct sockaddr *addr, socklen_t length)
   server->pending++;
   server->owner->readable++;
   return 0;
+}
+
+static inline int connect(int fd, const struct sockaddr *addr, socklen_t length) {
+  return __connect(fd, addr, length);
 }
 
 static inline int accept4(int fd, struct sockaddr *addr, socklen_t *length, int flags) {
