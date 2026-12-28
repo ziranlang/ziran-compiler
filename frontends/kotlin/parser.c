@@ -78,7 +78,7 @@ typedef struct {
   int in_use, use_used, serializable_used;
   int filter_input;
   int json_used, sequence_used, in_sequence, builder_used, effect_used, snackbar_used,
-      list_state_used;
+      list_state_used, picker_used;
   unsigned depth, method_arity;
   Name *fields, *locals, *enum_entries, *wildcards;
   Text enum_owner;
@@ -1957,7 +1957,9 @@ static Text primary(Parser *p, Numeric *kind) {
       }
       if (platform && (!strcmp(platform, "$KNotificationChannel") ||
                        !strcmp(platform, "$KNotificationBuilder") ||
-                       !strcmp(platform, "$KNotificationActionBuilder"))) {
+                       !strcmp(platform, "$KNotificationActionBuilder") ||
+                       !strcmp(platform, "$KTimePickerDialog") ||
+                       !strcmp(platform, "$KDatePickerDialog"))) {
         return fmt(p, "new %s(%s)", platform, arguments(p));
       }
       if (platform && !strncmp(platform, "$KZ", 3)) {
@@ -6083,6 +6085,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   }
   if (p->content_access_used) {
     body = fmt(p, "%s%s", content_access_support, body);
+  }
+  if (p->picker_used) {
+    body = fmt(p, "%s%s", picker_support, body);
   }
   if (p->activity_result_used) {
     body = fmt(p, "%s%s%s", activity_result_support,

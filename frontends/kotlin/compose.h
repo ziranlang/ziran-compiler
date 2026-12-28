@@ -1101,6 +1101,23 @@ static const char activity_result_support[] =
     "    return title===null?null:{getTitle:(owner:$KContext)=>title};\n"
     "  }\n"
     "}\n";
+/* Android shows its own dialogs. A choice reaches the listener on the ZX
+ * thread, and leaving the dialog calls nothing, as on Android. */
+static const char picker_support[] =
+    "class $KPicker{constructor(public request:any,public chosen:any){}\n"
+    "show(){const id=$activityCall(this.request).id;const poll=()=>{\n"
+    "const reply=$activityCall({op:'poll',id});\n"
+    "if(reply.pending)$kSchedule(poll,32);\n"
+    "else if(reply.values!==null)this.chosen(reply.values);};\n"
+    "$kSchedule(poll,32);}}\n"
+    "class $KTimePickerDialog extends $KPicker{"
+    "constructor(context:$KContext,listener:any,hour:number,minute:number,"
+    "is24:boolean){super({op:'pickTime',hour,minute,is24},"
+    "(v:number[])=>listener(null,v[0],v[1]));}}\n"
+    "class $KDatePickerDialog extends $KPicker{"
+    "constructor(context:$KContext,listener:any,year:number,month:number,day:number)"
+    "{super({op:'pickDate',year,month,day},"
+    "(v:number[])=>listener(null,v[0],v[1],v[2]));}}\n";
 static const char activity_launcher_support[] =
     "function "
     "$customDocument(scope:any,site:string,contract:$KOpenDocument,callback:(value:$"

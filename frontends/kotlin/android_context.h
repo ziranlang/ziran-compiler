@@ -46,6 +46,11 @@ static Text android_context_type(Parser *p, Text n) {
         p->broadcast_used = p->intent_used = 1;
     return "$KToast";
   }
+  if (app && (!strcmp(app, "TimePickerDialog") || !strcmp(app, "DatePickerDialog"))) {
+    p->picker_used = p->jobs_used = p->activity_result_used = p->android_uri = 1;
+    p->android_context = p->map_used = p->broadcast_used = p->intent_used = 1;
+    return fmt(p, "$K%s", app);
+  }
   Text outer = lookup(p->type_imports, "Notification");
   if (!app && !strncmp(n, "Notification.", 13) && outer &&
       !strcmp(outer, "android.app.Notification")) {
