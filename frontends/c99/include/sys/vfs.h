@@ -1,7 +1,7 @@
 #ifndef ZIRAN_SYS_VFS_H
 #define ZIRAN_SYS_VFS_H
 #include <sys/stat.h>
-#include <__sysconf.h>
+#include <__host_info.h>
 
 #define _STATFS_F_NAMELEN
 #define _STATFS_F_FRSIZE
@@ -32,17 +32,17 @@ struct statfs64 {
  * pages from a single host sample. There is no separate inode quota.
  * The volume has no device nodes and cannot honor set-id execution. */
 static inline int __c_volume(const struct stat *file, struct statfs *out) {
-  struct sysinfo info;
-  int page = getpagesize();
-  if (page <= 0 || sysinfo(&info)) {
+  zx_value volume;
+  if (__c_machine(4, 0, &volume)) {
     return -1;
   }
+  unsigned long page = (unsigned long)__c_info_field(volume, 1);
   memset(out, 0, sizeof *out);
   out->f_type = TMPFS_MAGIC;
   out->f_bsize = page;
   out->f_frsize = page;
-  out->f_blocks = (uint64_t)info.totalram * info.mem_unit / page;
-  out->f_bfree = ((uint64_t)info.freeram + info.bufferram) * info.mem_unit / page;
+  out->f_blocks = (uint64_t)__c_info_field(volume, 2);
+  out->f_bfree = (uint64_t)__c_info_field(volume, 3);
   out->f_bavail = out->f_bfree;
   out->f_namelen = 255;
   out->f_fsid.__val[0] = file->st_dev;
