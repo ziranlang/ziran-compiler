@@ -11,6 +11,11 @@ static const char *class_object(Java *j, const char *name);
 static const char *ipp_name(Java *j, const char *kind);
 
 static const char *descriptor_class(Java *j, const char *kind) {
+  if (!strcmp(kind, "IcuBlock")) {
+    return "n:string;id:number;constructor(n:string,id:number){this.n=n;this.id=id;}"
+           "toString():string{return this.n;}getID():number{return this.id;}"
+           "equals(v:unknown):boolean{return this===v;}";
+  }
   if (!strcmp(kind, "Block") || !strcmp(kind, "Label") || !strcmp(kind, "Attribute")) {
     return "n:string; constructor(n:string){this.n=n;} toString():string{return "
            "this.n;} equals(v:unknown):boolean{return this===v;}";
@@ -184,6 +189,60 @@ static const char *descriptor_class(Java *j, const char *kind) {
   return NULL;
 }
 
+/* Android 17 includes newer Unicode blocks than the JDK 21 descriptor table.
+ * ICU has a separate object family. Its public *_ID constants supply the IDs,
+ * but equal IDs need not imply identical objects (the two Cyrillic names). */
+static Name *android_block(Java *j, const char *key) {
+  static const char icu[] = "android.icu.lang.UCharacter.UnicodeBlock.";
+  static const char java[] = "java.lang.Character.UnicodeBlock.";
+  const char *name, *id = NULL;
+  if (!strncmp(key, icu, sizeof icu - 1)) {
+    name = key + sizeof icu - 1;
+    if (!strcmp(name, "PRIVATE_USE")) {
+      name = "PRIVATE_USE_AREA";
+      key = "android.icu.lang.UCharacter.UnicodeBlock.PRIVATE_USE_AREA";
+    }
+    id = !strcmp(name, "NO_BLOCK")
+             ? "0"
+             : java_sdk_constant(
+                   format(j, "android.icu.lang.UCharacter.UnicodeBlock#%s_ID", name));
+    if (!id) {
+      return NULL;
+    }
+  } else if (!strncmp(key, java, sizeof java - 1) && java_profile() != JAVA_JDK) {
+    static const char *const added[] = {"CJK_UNIFIED_IDEOGRAPHS_EXTENSION_I",
+                                        "EGYPTIAN_HIEROGLYPHS_EXTENDED_A",
+                                        "GARAY",
+                                        "GURUNG_KHEMA",
+                                        "KIRAT_RAI",
+                                        "MYANMAR_EXTENDED_C",
+                                        "OL_ONAL",
+                                        "SUNUWAR",
+                                        "SYMBOLS_FOR_LEGACY_COMPUTING_SUPPLEMENT",
+                                        "TODHRI",
+                                        "TULU_TIGALARI",
+                                        NULL};
+    name = key + sizeof java - 1;
+    size_t i = 0;
+    while (added[i] && strcmp(name, added[i])) {
+      i++;
+    }
+    if (!added[i]) {
+      return NULL;
+    }
+  } else {
+    return NULL;
+  }
+  Name *item = lookup(j->sdk_objects, key);
+  if (!item) {
+    declare(j, &j->sdk_objects, key, format(j, "$jdkObject%u", ++j->serial), 1);
+    item = j->sdk_objects;
+    item->base = id ? "IcuBlock" : "Block";
+    item->parameter = id ? format(j, "'%s',%s", name, id) : format(j, "'%s'", name);
+  }
+  return item;
+}
+
 static Name *sdk_descriptor(Java *j, const char *key) {
   size_t lo = 0, hi = sizeof jdk_descriptors / sizeof *jdk_descriptors;
   while (lo < hi) {
@@ -216,7 +275,7 @@ static Name *sdk_descriptor(Java *j, const char *key) {
       return item;
     }
   }
-  return NULL;
+  return android_block(j, key);
 }
 
 static void emit_descriptors(Java *j) {
