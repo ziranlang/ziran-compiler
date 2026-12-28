@@ -107,9 +107,6 @@
     {"$typing_Pattern",
      "const $typing_Pattern = $typingGeneric('Pattern', null, 1);\n"},
     {"$typing_Match", "const $typing_Match = $typingGeneric('Match', null, 1);\n"},
-    {"$typing_IO", "const $typing_IO = $typingGeneric('IO', null, 1);\n"},
-    {"$typing_BinaryIO", "const $typing_BinaryIO = $typingMarker('BinaryIO');\n"},
-    {"$typing_TextIO", "const $typing_TextIO = $typingMarker('TextIO');\n"},
     {"$typing_Concatenate",
      "const $typing_Concatenate = $typingGeneric('Concatenate', null, 0);\n"},
     {"$typing_List", "const $typing_List = $typingGeneric('List', $list, 1);\n"},
@@ -431,6 +428,65 @@
     {"$typing_AnyStr",
      "const $typing_AnyStr = $lib__typing.TypeVar('AnyStr', $bytes, $str);\n"
      "$typing_AnyStr.__module__ = 'typing';\n"},
+    {"$typingStream",
+     "// CPython's typing streams use Generic, not ABCMeta. Their abstract\n"
+     "// methods bind arguments and return None. Concrete subclasses override them.\n"
+     "function $typingStream(name, base, properties, methods) {\n"
+     "  const members = { __slots__: $tuple([]) };\n"
+     "  function method(key, result, parameters = []) {\n"
+     "    const names = ['self', ...parameters.map((p) => p[0])];\n"
+     "    const defaults = [undefined, ...parameters.map((p) => p[2])];\n"
+     "    const fn = (...args) => {\n"
+     "      $bind(args, names, 0, names.length, defaults, false, false);\n"
+     "      return null;\n"
+     "    };\n"
+     "    fn.__module__ = 'typing';\n"
+     "    fn.__name__ = key;\n"
+     "    fn.__qualname__ = name + '.' + key;\n"
+     "    fn.__isabstractmethod__ = true;\n"
+     "    fn.__annotations__ = new Map();\n"
+     "    for (const [param, hint] of parameters)\n"
+     "      if (hint !== undefined) fn.__annotations__.set(param, hint);\n"
+     "    fn.__annotations__.set('return', result);\n"
+     "    const optional = defaults.filter((v) => v !== undefined);\n"
+     "    fn.__defaults__ = optional.length ? $tuple(optional) : null;\n"
+     "    return fn;\n"
+     "  }\n"
+     "  for (const key of Object.keys(properties))\n"
+     "    members[key] = $property(method(key, properties[key]));\n"
+     "  for (const key of Object.keys(methods))\n"
+     "    members[key] = method(key, ...methods[key]);\n"
+     "  const cls = $libraryClass(name, 'typing', [base], members);\n"
+     "  return $lib__typing.$generic(cls, [base], $tuple([]));\n"
+     "}\n"},
+    {"$typing_IO",
+     "const $typing_IO = $typingStream('IO', "
+     "$typing_Generic.__class_getitem__($typing_AnyStr),\n"
+     "  { mode: $str, name: $str, closed: $bool }, {\n"
+     "    close: [null], fileno: [$int], flush: [null], isatty: [$bool],\n"
+     "    read: [$typing_AnyStr, [['n', $int, -1]]], readable: [$bool],\n"
+     "    readline: [$typing_AnyStr, [['limit', $int, -1]]],\n"
+     "    readlines: [$typing_List.__getitem__($typing_AnyStr), [['hint', $int, "
+     "-1]]],\n"
+     "    seek: [$int, [['offset', $int], ['whence', $int, 0]]],\n"
+     "    seekable: [$bool], tell: [$int], truncate: [$int, [['size', $int, null]]],\n"
+     "    writable: [$bool], write: [$int, [['s', $typing_AnyStr]]],\n"
+     "    writelines: [null, [['lines', $typing_List.__getitem__($typing_AnyStr)]]],\n"
+     "    __enter__: ['IO[AnyStr]'], __exit__: [null, [['type'], ['value'], "
+     "['traceback']]]\n"
+     "  });\n"},
+    {"$typing_BinaryIO", "const $typing_BinaryIO = $typingStream('BinaryIO', "
+                         "$typing_IO.__class_getitem__($bytes), {}, {\n"
+                         "  write: [$int, [['s', "
+                         "$typing_Union.__getitem__($tuple([$bytes, $bytearray]))]]],\n"
+                         "  __enter__: ['BinaryIO']\n"
+                         "});\n"},
+    {"$typing_TextIO", "const $typing_TextIO = $typingStream('TextIO', "
+                       "$typing_IO.__class_getitem__($str), {\n"
+                       "  buffer: $typing_BinaryIO, encoding: $str, errors: "
+                       "$typing_Optional.__getitem__($str),\n"
+                       "  line_buffering: $bool, newlines: $typing_Any\n"
+                       "}, { __enter__: ['TextIO'] });\n"},
     {"$typing_Text", "const $typing_Text = $str;\n"},
     {"$typing_ContextManager",
      "const $typing_ContextManager = $typingGeneric('ContextManager', null, 2, "

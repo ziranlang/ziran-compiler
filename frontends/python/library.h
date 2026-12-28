@@ -18059,6 +18059,7 @@ static const char core_source[] =
     "    return typeAlias(name, params, () => value);\n"
     "  }\n"
     "  const Generic = $libraryClass('Generic', 'typing', [], {\n"
+    "    __slots__: $tuple([]),\n"
     "    __new__: $describe('static', (cls, ...args) => {\n"
     "      if (cls === Generic) throw $TypeError('Type Generic cannot be instantiated; "
     "it can be used only as a base class');\n"
