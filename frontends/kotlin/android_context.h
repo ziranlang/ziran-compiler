@@ -1,3 +1,5 @@
+#include "zip_streams.h"
+
 /* Keep Android paths and settings in the application host. The portable
  * image has no substitute preferences store on other platforms. */
 static Text android_context_type(Parser *p, Text n) {
@@ -5,6 +7,10 @@ static Text android_context_type(Parser *p, Text n) {
     return NULL;
   }
   Text imported = lookup(p->type_imports, n);
+  Text zip = kotlin_zip_type(p, n, imported);
+  if (zip) {
+    return zip;
+  }
   Text path = imported ? imported : n;
   if (!strcmp(path, "android.location.LocationManager") ||
       (!imported && !strcmp(n, "LocationManager") &&
@@ -295,7 +301,7 @@ static const char content_access_support[] =
     "    return n;\n"
     "  }\n"
     "}\n"
-    "class $KZipInput {\n"
+    "class $KDocumentZipInput {\n"
     "  source:$KDocumentInput;\n"
     "  constructor(source:$KDocumentInput){\n"
     "    $content({op:'zip',id:source.id});this.source=source;\n"
@@ -311,6 +317,7 @@ static const char content_access_support[] =
     "  bufferedReader(){return this.source.bufferedReader();}\n"
     "}\n"
     "class $KDocumentInput extends $KDocumentResource {\n"
+    "  $openZip(){return new $KDocumentZipInput(this); }\n"
     "  buffered(){ $content({op:'buffered',id:this.id});return this; }\n"
     "  mark(limit:number){ $content({op:'mark',id:this.id,limit}); }\n"
     "  reset(){ $content({op:'reset',id:this.id}); }\n"
