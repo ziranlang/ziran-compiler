@@ -360,6 +360,7 @@ struct C99 {
   CFn *functions;
   struct CLinkIndex *link_index, *local_functions;
   CFn *initializer;
+  CFn *view_address;
   CExport *exports;
   const char *type_source; /* joined zxv_type_source declaration text */
   const char *function_name;

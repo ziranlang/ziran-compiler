@@ -1465,11 +1465,13 @@ static CExpr *cast_expression(C99 *c) {
         e->a = operand;
         return e;
       }
+      /* Explicit integer casts to data pointers use the low address word.
+         This includes the all-ones error pointer returned by shmat. */
       if ((c99_is_wide_integer(target) &&
            (source->kind == C_ARRAY ||
             (source->kind == C_POINTER && source->base->kind != C_FUNCTION))) ||
           (target->kind == C_POINTER && target->base->kind != C_FUNCTION &&
-           c99_is_wide_integer(source))) {
+           c99_is_integer(source))) {
         e->a = operand;
         return e;
       }
