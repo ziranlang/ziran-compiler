@@ -263,7 +263,7 @@ int frontend_page_name(const Symbol *s) {
       "setInterval clearInterval queueMicrotask navigator "
       "requestAnimationFrame Function cancelAnimationFrame AbortController "
       "BroadcastChannel Request Response Headers URL MessageChannel WebSocket Event "
-      "MessageEvent CustomEvent EventTarget Blob FormData URLSearchParams "
+      "MessageEvent CloseEvent CustomEvent EventTarget Blob FormData URLSearchParams "
       "TextEncoder TextDecoder escape unescape ";
   if (!s || (s->builtin != FRONTEND_WINDOW_MEMBER &&
              s->builtin != FRONTEND_WINDOW_CONSTRUCTOR &&

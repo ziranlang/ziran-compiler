@@ -5520,6 +5520,7 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "MouseEvent",
                                              "DragEvent",
                                              "MessageEvent",
+                                             "CloseEvent",
                                              "HashChangeEvent",
                                              "PopStateEvent",
                                              "PageRevealEvent",
