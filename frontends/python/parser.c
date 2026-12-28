@@ -5107,9 +5107,10 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       }
       continue;
     }
-    const char *stdlib = p->asyncio_sync && !strcmp(module, "asyncio")
-                             ? "python/asyncio_sync.py"
-                             : stdlib_module(module);
+    const char *stdlib =
+        p->asyncio_sync && !strcmp(module, "asyncio")
+            ? "python/asyncio_sync.py"
+            : stdlib_module(!strcmp(module, "urllib.parse") ? "_urllib_parse" : module);
     int package = from && !strncmp(module, "ziran.", 6);
     /* A bare dotted import binds the package, which has no local module. */
     int bare = !from && !asname;

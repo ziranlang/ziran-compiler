@@ -226,6 +226,26 @@ static int plain_datetime(Python *p, Tree *statement, Tree *alias) {
   return 1;
 }
 
+/* A sole, statically read parser import can project the C exports directly.
+ * Keep the package for local modules, aliases that escape, or sibling imports. */
+static int direct_parser(Python *p, Tree *statement, Tree *alias) {
+  if (p->module != p->modules || p->module->body != statement ||
+      !is(statement, "Import") || more(field(statement, "names")) ||
+      strcmp(text(alias, "name"), "urllib.parse")) {
+    return 0;
+  }
+  int package;
+  if (module_file(p, p->directory, "urllib", &package)) {
+    return 0;
+  }
+  int named = field(alias, "asname") != NULL;
+  const char *root = named ? text(alias, "asname") : "urllib";
+  Binding *members = NULL;
+  return module_uses(p, statement, NULL, NULL, statement, root, named ? NULL : "parse",
+                     &members, 0) &&
+         members;
+}
+
 static void read_imports(Python *p, Tree *n) {
   for (; n; n = n->next) {
     if (is(n, "If") && never_runs(field(n, "test"))) {
@@ -236,7 +256,7 @@ static void read_imports(Python *p, Tree *n) {
       const char *from = is(n, "ImportFrom") ? text(n, "module") : NULL;
       for (Tree *a = field(n, "names"); a; a = more(a)) {
         const char *name = from ? imported_name(p, n, from) : text(a, "name");
-        if (plain_datetime(p, n, a)) {
+        if (plain_datetime(p, n, a) || direct_parser(p, n, a)) {
           continue;
         }
         PyModule *m = *name ? read_dotted(p, name) : NULL;
@@ -388,7 +408,7 @@ static int program_import(Python *p, Tree *n, const char *module) {
   if (find_module(p, source_text(p->arena, name, first))) {
     return 1;
   }
-  return !library_name(name) &&
+  return strcmp(name, "urllib.parse") && !library_name(name) &&
          strcmp(local_module_suffix(p, module_path(p, name)), ".c");
 }
 
