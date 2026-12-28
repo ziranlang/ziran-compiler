@@ -55,7 +55,7 @@ typedef struct PlainMark {
 typedef struct Python {
   struct Python *imports;
   Binding *libraries;
-  unsigned intrinsic_modules, public_imports;
+  unsigned intrinsic_modules, public_imports, site_builtins;
   Binding *projection;
   unsigned projection_id;
   FloatConstant *floats;
@@ -547,8 +547,11 @@ static Binding *lookup(ScopePy *scope, const char *name) {
 /* NAMES has a space before and after every name. */
 static int listed(const char *names, const char *name) {
   size_t length = strlen(name);
+  if (!length) {
+    return 0;
+  }
   for (const char *at = strstr(names, name); at; at = strstr(at + 1, name)) {
-    if (at[-1] == ' ' && at[length] == ' ') {
+    if (at != names && at[-1] == ' ' && at[length] == ' ') {
       return 1;
     }
   }
@@ -1204,6 +1207,7 @@ static const char *const *library_exports(const char *module) {
                                           "__stdout__",
                                           "argv",
                                           "byteorder",
+                                          "copyright",
                                           "_getframe",
                                           "displayhook",
                                           "exc_info",
@@ -1866,6 +1870,8 @@ static const char *short_path(Python *p, const char *path) {
   return length && !strncmp(path, p->directory, length) ? path + length : path;
 }
 
+static void import_all_builtins(Python *p, int assign);
+
 static void collect(Python *p, Tree *n) {
   if (!p->scope->parent && is(n, "AnnAssign")) {
     bind_name(p, "__annotations__", 0);
@@ -1878,6 +1884,11 @@ static void collect(Python *p, Tree *n) {
     return;
   }
   if (is(n, "ImportFrom")) {
+    if (!strcmp(text(n, "module"), "builtins") &&
+        !strcmp(text(field(n, "names"), "name"), "*")) {
+      import_all_builtins(p, 0);
+      return;
+    }
     const char *const *exports = library_exports(text(n, "module"));
     if (exports && !strcmp(text(field(n, "names"), "name"), "*")) {
       for (size_t i = 0; exports[i]; i++) {
@@ -2402,6 +2413,39 @@ static const char *const exceptions[] = {"ArithmeticError",
                                          "Warning",
                                          "ZeroDivisionError"};
 
+/* Use the same public names for declaration and for the snapshot made by
+ * from builtins import *. Dunder names stay private. */
+static void import_all_builtins(Python *p, int assign) {
+  static const char *const other[] = {"None",      "True",   "False", "object",
+                                      "type",      "quit",   "exit",  "credits",
+                                      "copyright", "license"};
+
+  static const struct {
+    const char *const *keys;
+    size_t count;
+  } groups[] = {
+      {builtins, sizeof builtins / sizeof *builtins},
+      {extra_builtins, sizeof extra_builtins / sizeof *extra_builtins},
+      {exceptions, sizeof exceptions / sizeof *exceptions},
+      {other, sizeof other / sizeof *other},
+  };
+
+  for (size_t i = 0; i < sizeof groups / sizeof *groups; i++) {
+    for (size_t j = 0; j < groups[i].count; j++) {
+      const char *key = groups[i].keys[j];
+      if (*key == '_' ||
+          (groups[i].keys == extra_builtins && !strcmp(key, "AttributeError"))) {
+        continue;
+      }
+      if (assign) {
+        emit(p, "%s=$builtins.%s;", slot(p, key), key);
+      } else {
+        bind_name(p, key, 0);
+      }
+    }
+  }
+}
+
 /* Bind the actual intrinsic values. A user binding named len, for example,
  * must not affect an explicit import of builtins.len. */
 static void builtins_module(Python *p) {
@@ -2456,7 +2500,7 @@ static int plain_builtin(Python *p, const char *id) {
 
 /* Whether NAME means something outside the class body that binds it too. */
 static int known_name(Python *p, const char *id) {
-  if (name_bound(p, id) ||
+  if (name_bound(p, id) || (p->site_builtins & site_builtin(id)) ||
       listed(" object type iter __name__ __file__ __debug__ ", id)) {
     return 1;
   }
@@ -2601,9 +2645,9 @@ static void name_ref(Python *p, Tree *n) {
     emit(p, "$lib__typing.$resolve('%s',undefined)", id);
     return;
   }
-  /* gettext.install binds optional names at runtime. Lexical names and
-   * writes to globals() still take precedence over those builtins. */
-  if (p->uses_gettext && listed(" _ gettext ngettext pgettext npgettext ", id)) {
+  /* Site objects and gettext.install share the live builtins namespace. */
+  if ((p->site_builtins & site_builtin(id)) ||
+      (p->uses_gettext && listed(" _ gettext ngettext pgettext npgettext ", id))) {
     if (p->uses_namespace) {
       emit(p, "($module%u.%s!==undefined?$module%u.%s:", p->module->id, id,
            p->module->id, id);
@@ -5400,7 +5444,11 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       emit(p, ";");
       continue;
     }
-    if (!strcmp(module, "builtins") && strcmp(name, "*")) {
+    if (!strcmp(module, "builtins") && !strcmp(name, "*")) {
+      import_all_builtins(p, 1);
+      continue;
+    }
+    if (!strcmp(module, "builtins")) {
       emit(p, "%s=$builtins", slot(p, name));
       if (from) {
         emit(p, ".%s", text(a, "name"));
@@ -6491,6 +6539,9 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   if (entry && !p->plain_view) {
     p->directory = source_text(p->arena, source->path, (size_t)(base - source->path));
     read_imports(p, body);
+    if (p->site_builtins && !read_module(p, "_sitebuiltins")) {
+      source_error(p->source, 0, "Python: missing _sitebuiltins module");
+    }
   }
   if (!entry) {
     for (const char *c = base; *c; c++) {
@@ -6602,6 +6653,9 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
               "function $start(){\n");
     } else {
       emit(p, "export %sfunction main(){\n", p->async_entry ? "async " : "");
+    }
+    if (p->site_builtins) {
+      install_site_builtins(p);
     }
     entry_start = p->generated->length;
     emit(p, "%*s\n", (int)sizeof DESCRIBE - 1, "");

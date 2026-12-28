@@ -98,6 +98,20 @@ static const char *module_file(Python *p, const char *directory, const char *nam
   return NULL;
 }
 
+/* Saved scripts depend on imported sources and any text included with them. */
+static char *python_input(Python *p, const char *path, size_t *length) {
+  char *data = frontend_read_source(p->frontend, path, length);
+  if (p->frontend->include_inputs) {
+    SourceOverlay *input = source_alloc(p->arena, sizeof *input);
+    input->path = path;
+    input->text = data;
+    input->length = *length;
+    input->next = *p->frontend->include_inputs;
+    *p->frontend->include_inputs = input;
+  }
+  return data;
+}
+
 /* Reads the file of a module once. Some modules of the standard library are Python
  * files as well, which the program's own files come before. */
 static PyModule *read_module(Python *p, const char *name) {
@@ -106,7 +120,10 @@ static PyModule *read_module(Python *p, const char *name) {
     return m;
   }
   int package, library = 0;
-  const char *path = module_file(p, p->directory, name, &package);
+  /* CPython imports the frozen site helpers before searching the script directory. */
+  const char *path = listed(" site _sitebuiltins ", name)
+                         ? NULL
+                         : module_file(p, p->directory, name, &package);
   if (!path) {
     const char *root =
         p->compiler_root && *p->compiler_root ? p->compiler_root : getenv("ZIRAN_ROOT");
@@ -135,20 +152,11 @@ static PyModule *read_module(Python *p, const char *name) {
   m->source = source_alloc(p->arena, sizeof *m->source);
   *m->source = (Source){path, "", 0, p->arena};
   if (package < 2) {
-    m->source->text = frontend_read_source(p->frontend, path, &m->source->length);
+    m->source->text = python_input(p, path, &m->source->length);
     PyModule *before = enter_module(p, m);
     m->body = field(parse_tree(p), "body");
     read_imports(p, m->body);
     enter_module(p, before);
-    /* A saved script is made again when one of its files changes. */
-    if (p->frontend->include_inputs) {
-      SourceOverlay *input = source_alloc(p->arena, sizeof *input);
-      input->path = path;
-      input->text = (char *)m->source->text;
-      input->length = m->source->length;
-      input->next = *p->frontend->include_inputs;
-      *p->frontend->include_inputs = input;
-    }
   }
   return m;
 }
@@ -157,7 +165,8 @@ static PyModule *read_module(Python *p, const char *name) {
  * literal dynamic imports must resolve to the same object. */
 static const struct {
   const char *name, *object;
-} intrinsic_modules[] = {{"math", "$math"},
+} intrinsic_modules[] = {{"builtins", "$builtins"},
+                         {"math", "$math"},
                          {"json", "$lib_json"},
                          {"string", "$lib_string"},
                          {"contextlib", "$lib_contextlib"},
@@ -181,6 +190,9 @@ static PyModule *read_dotted(Python *p, const char *name) {
       if (p->directory && (!transport || !transport->library)) {
         source_error(p->source, 0, "Python: cannot load XML-RPC transport support");
       }
+    }
+    if (!strcmp(name, "builtins")) {
+      p->uses_builtins = 1;
     }
     for (size_t i = 0; i < sizeof intrinsic_modules / sizeof *intrinsic_modules; i++) {
       if (!strcmp(name, intrinsic_modules[i].name)) {
@@ -255,16 +267,25 @@ static int direct_parser(Python *p, Tree *statement, Tree *alias) {
          members;
 }
 
+#include "site_builtins.h"
+
 static void read_imports(Python *p, Tree *n) {
   for (; n; n = n->next) {
     if (is(n, "If") && never_runs(field(n, "test"))) {
       read_imports(p, field(n, "orelse"));
       continue;
     }
+    if (is(n, "Name") && is(field(n, "ctx"), "Load")) {
+      p->site_builtins |= site_builtin(text(n, "id"));
+    }
     if (is(n, "Import") || is(n, "ImportFrom")) {
       const char *from = is(n, "ImportFrom") ? text(n, "module") : NULL;
       for (Tree *a = field(n, "names"); a; a = more(a)) {
         const char *name = from ? imported_name(p, n, from) : text(a, "name");
+        if (!strcmp(name, "builtins")) {
+          const char *member = from ? text(a, "name") : "*";
+          p->site_builtins |= !strcmp(member, "*") ? SITE_ALL : site_builtin(member);
+        }
         if (plain_datetime(p, n, a) || direct_parser(p, n, a)) {
           continue;
         }
@@ -279,8 +300,19 @@ static void read_imports(Python *p, Tree *n) {
       const char *name = is(fn, "Name") ? text(fn, "id") : text(fn, "attr");
       if (listed(" import_module __import__ ", name) && is(arg, "str") &&
           strlen(arg->text) > 2 && arg->text[1] != '.') {
-        read_dotted(p, source_text(p->arena, arg->text + 1, strlen(arg->text) - 2));
+        const char *module =
+            source_text(p->arena, arg->text + 1, strlen(arg->text) - 2);
+        if (!strcmp(module, "builtins")) {
+          p->site_builtins = SITE_ALL;
+        }
+        read_dotted(p, module);
       }
+    }
+    /* sys.modules already contains builtins before the program starts. */
+    if ((is(n, "Attribute") && !strcmp(text(n, "attr"), "modules")) ||
+        (is(n, "alias") && !strcmp(text(n, "name"), "modules"))) {
+      read_dotted(p, "builtins");
+      p->site_builtins = SITE_ALL;
     }
     /* What looks for modules by name needs a table of them. */
     p->finds_modules |=

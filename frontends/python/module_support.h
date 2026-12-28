@@ -112,7 +112,9 @@
      "})();\n"},
     {"$globalName", "// A name that only a write to globals() can make.\n"
                     "function $globalName(module, name) {\n"
-                    "  return module[name] ?? $unbound(name, 0);\n"
+                    "  const value = module[name];\n"
+                    "  return value === undefined ? "
+                    "$unbound(name, 0) : value;\n"
                     "}\n"},
     {"$objectNames",
      "const $objectNames = '__class__ __delattr__ __dir__ __doc__ __eq__ __format__ "

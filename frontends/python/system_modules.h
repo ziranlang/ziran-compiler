@@ -406,6 +406,22 @@
     {"$sys_path", "function $sys_path() {\n"
                   "  return [''];\n"
                   "}\n"},
+    /* CPython 3.13.5 Py_GetCopyright(), also used by site.setcopyright. */
+    {"$sys_copyright",
+     "function $sys_copyright() {\n"
+     "  return '"
+     "Copyright (c) 2001-2024 Python Software Foundation.\\n"
+     "All Rights Reserved.\\n"
+     "\\n"
+     "Copyright (c) 2000 BeOpen.com.\\n"
+     "All Rights Reserved.\\n"
+     "\\n"
+     "Copyright (c) 1995-2001 Corporation for National Research Initiatives.\\n"
+     "All Rights Reserved.\\n"
+     "\\n"
+     "Copyright (c) 1991-1995 Stichting Mathematisch Centrum, Amsterdam.\\n"
+     "All Rights Reserved."
+     "';\n}\n"},
     {"$sys_version", "function $sys_version() {\n"
                      "  return '3.13.5 (Ziran)';\n"
                      "}\n"},
