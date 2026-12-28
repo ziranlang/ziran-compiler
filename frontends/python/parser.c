@@ -103,7 +103,7 @@ typedef struct Python {
   /* int, str, bytes, max ... get more than one value, or keywords, or could. */
   int converts;
   /* Something reads where an error was raised. */
-  int names_traces, uses_code, generator_state, generator_frames;
+  int names_traces, uses_code, generator_state, generator_frames, coroutine_info;
   const char *outer_name;
   /* Nothing can read the annotations of functions, so they are left out. The names that
    * the program reads then tell which imported types it needs. */
@@ -1059,6 +1059,7 @@ static const char *const *library_exports(const char *module) {
                                             "BuiltinFunctionType",
                                             "BuiltinMethodType",
                                             "GeneratorType",
+                                            "CoroutineType",
                                             "ModuleType",
                                             "new_class",
                                             "resolve_bases",
@@ -1200,6 +1201,7 @@ static const char *const *library_exports(const char *module) {
                                           "exit",
                                           "float_info",
                                           "float_repr_style",
+                                          "get_coroutine_origin_tracking_depth",
                                           "get_int_max_str_digits",
                                           "getdefaultencoding",
                                           "getfilesystemencodeerrors",
@@ -1214,6 +1216,7 @@ static const char *const *library_exports(const char *module) {
                                           "maxunicode",
                                           "modules",
                                           "path",
+                                          "set_coroutine_origin_tracking_depth",
                                           "set_int_max_str_digits",
                                           "setrecursionlimit",
                                           "stderr",
@@ -2135,6 +2138,7 @@ static void collect_globals(Python *p, Tree *n) {
     emit(p->members, "%s ", read);
   }
   if (*read && !strchr(read, ' ')) {
+    p->coroutine_info |= listed(" CoroutineType cr_code cr_origin ", read);
     if (!strcmp(read, "gi_frame")) {
       p->names_traces = p->uses_code = p->generator_state = p->generator_frames = 1;
     }
@@ -3091,6 +3095,15 @@ static void call(Python *p, Tree *n) {
     return;
   }
   int run = run_call(p, n), boxed = async_function_call(p, n);
+  if (boxed && p->names_traces) {
+    /* A synchronous Python call around asyncio.run still has a caller when
+     * the generated async function starts or resumes on a later turn. */
+    emit(p, "(await $syncCallers.invoke($runningCalls(),");
+    name_ref(p, fn);
+    arguments(p, n, 1);
+    emit(p, ")).$value");
+    return;
+  }
   if (run || boxed) {
     emit(p, "(await ");
   }
@@ -4087,10 +4100,23 @@ static void define(Python *p, Tree *n, int method) {
   }
   emit(p, "(($defaults)=>%sfunction%s", boxed || (async && generator) ? "async " : "",
        generator ? "*" : "");
-  traced_name(p, n);
+  /* Only the deferred body owns a Python frame. The factory itself must
+   * stay invisible even when the caller has the very same code object. */
+  if (async && !generator && p->coroutine_info && !p->module->library) {
+    emit(p, " $pyMakeCoroutine");
+  } else {
+    traced_name(p, n);
+  }
   emit(p, "(...$args){");
   if (async && !generator) {
-    emit(p, "return $awaiting.coroutine(async()=>{");
+    if (p->coroutine_info && !p->module->library) {
+      emit(p, "return $coroutineInfo($codes%u.get(%zu),async function", p->module->id,
+           n->offset);
+      traced_name(p, n);
+      emit(p, "(){");
+    } else {
+      emit(p, "return $awaiting.coroutine(async()=>{");
+    }
   }
   size_t class_id = p->class_id;
   if (p->scope->class_name) {
@@ -6395,6 +6421,10 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
     link_event_loops(p);
   }
   link_public_imports(p);
+  p->coroutine_info |= listed(p->members->buffer, "CoroutineType");
+  if (p->coroutine_info) {
+    p->names_traces = p->uses_code = 1;
+  }
   /* Only programs inspecting code need the grammar compiler's metadata. Keep
    * the path relative, like __file__, and never execute the byte strings. */
   if (p->generator_frames) {

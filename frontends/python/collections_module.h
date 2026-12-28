@@ -920,6 +920,18 @@
      "    return value;\n"
      "  }\n"
      "};\n"},
+    {"$syncCallers",
+     "// Calls of plain functions lowered to asynchronous functions are serialized.\n"
+     "// Preserve their logical callers across suspension and unwind on exceptions.\n"
+     "const $syncCallers = {\n"
+     "  stack: [],\n"
+     "  async invoke(callers, fn, ...args) {\n"
+     "    const previous = this.stack;\n"
+     "    this.stack = callers;\n"
+     "    try { return await fn(...args); }\n"
+     "    finally { this.stack = previous; }\n"
+     "  }\n"
+     "};\n"},
     {"$runningCalls",
      "// The Python functions that run now, the outermost first. What the compiler "
      "makes for a\n"
@@ -930,6 +942,7 @@
      "  let running = $weak($generatorFrames)?.current;\n"
      "  for (const call of $frames.calls()) {\n"
      "    const name = call[0];\n"
+     "    if (name === '$pyMakeCoroutine') continue;\n"
      "    if (name === '#resume') {\n"
      "      if (running) {\n"
      "        const frame = running.frame, code = frame.f_code;\n"
@@ -965,7 +978,8 @@
      "    if (code) Object.assign(call, {code, name: code.co_name, file: "
      "code.co_filename, first: code.co_firstlineno});\n"
      "  }\n"
-     "  return calls;\n"
+     "  const parent = $weak($syncCallers)?.stack;\n"
+     "  return parent?.length ? parent.concat(calls) : calls;\n"
      "}\n"},
     {"$generatorLines",
      "// The names of the generator functions by their first lines.\n"

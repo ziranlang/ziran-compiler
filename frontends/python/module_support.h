@@ -276,6 +276,33 @@
      "const $types_BuiltinFunctionType = $builtinFunctionType;\n"},
     {"$types_BuiltinMethodType",
      "const $types_BuiltinMethodType = $builtinFunctionType;\n"},
+    {"$types_CoroutineType",
+     "const $types_CoroutineType = $recordClass('coroutine', {});\n"},
+    {"$coroutineInfo",
+     "// Creation records the callers before any part of the async body executes.\n"
+     "// The same saved code and origin remain available after the await completes.\n"
+     "function $coroutineInfo(code, body) {\n"
+     "  const task = $awaiting.coroutine(body);\n"
+     "  const depth = $originDepth.value;\n"
+     "  let origin = null;\n"
+     "  if (depth) {\n"
+     "    const callers = $runningCalls();\n"
+     "    origin = $tuple(callers.reverse().slice(0, depth).map(call =>\n"
+     "      $tuple([call.file, call.line, call.name])));\n"
+     "  }\n"
+     "  Object.defineProperty(task, '$type', {value: $types_CoroutineType});\n"
+     "  Object.defineProperty(task, 'cr_code', {value: code});\n"
+     "  Object.defineProperty(task, 'cr_origin', {value: origin});\n"
+     "  task.__setattr__ = task.__delattr__ = key => {\n"
+     "    if (key === 'cr_origin') throw $errors.types.AttributeError('readonly "
+     "attribute');\n"
+     "    if (key === 'cr_code') throw $errors.types.AttributeError(\"attribute "
+     "'cr_code' of 'coroutine' objects is not writable\");\n"
+     "    throw $errors.types.AttributeError(\"'coroutine' object has no attribute '\" "
+     "+ key + \"' and no __dict__ for setting new attributes\");\n"
+     "  };\n"
+     "  return task;\n"
+     "}\n"},
     {"$types_GeneratorType",
      "const $types_GeneratorType = $generatorTypes.generator;\n"},
     {"$types_ModuleType", "const $types_ModuleType = ($makeModule, $moduleType);\n"},
