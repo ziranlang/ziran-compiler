@@ -28,7 +28,7 @@ static const char *join(Python *p, const char *a, const char *b, const char *c) 
 static int library_name(const char *module) {
   return library_exports(module) || stdlib_module(module) || tk_module(module) ||
          !strncmp(module, "ziran.", 6) || !strncmp(module, "ziran/", 6) ||
-         listed(" __future__ builtins math json string contextlib asyncio os urllib "
+         listed(" __future__ builtins math json string contextlib asyncio os "
                 "importlib ",
                 module);
 }

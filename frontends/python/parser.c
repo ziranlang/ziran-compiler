@@ -4529,7 +4529,7 @@ static const char *stdlib_module(const char *module) {
       {"random", "python-random/random.c"},
       {"statistics", "python-statistics/statistics.c"},
       {"requests", "requests/requests.c"},
-      {"urllib.parse", "python-urllib/urllib_parse.c"},
+      {"_urllib_parse", "python-urllib/urllib_parse.c"},
       {"numpy", "numpy/numpy.c"},
       {"numpy.linalg", "numpy/numpy_linalg.c"},
       {"itertools", "python-itertools/itertools.c"},
@@ -5107,10 +5107,6 @@ static void import_module(Python *p, Tree *n, unsigned id) {
       }
       continue;
     }
-    if (from && !strcmp(module, "urllib") && !strcmp(text(a, "name"), "parse")) {
-      module = "urllib.parse";
-    }
-    int submodule = from && strcmp(module, text(n, "module"));
     const char *stdlib = p->asyncio_sync && !strcmp(module, "asyncio")
                              ? "python/asyncio_sync.py"
                              : stdlib_module(module);
@@ -5175,7 +5171,7 @@ static void import_module(Python *p, Tree *n, unsigned id) {
           emit(p, "%s={...(%s||{}),%s:$module%u}", top, top, dot + 1, id);
         } else {
           emit(p, "%s=$module%u", slot(p, name), id);
-          if (from && !submodule) {
+          if (from) {
             emit(p, ".%s", text(a, "name"));
           }
         }
