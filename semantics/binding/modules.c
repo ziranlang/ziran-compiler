@@ -2053,7 +2053,16 @@ static void export_origin(Frontend *f, SourceModule *m, const char *local,
   const char *place = !strncmp(local, "[[ExportSlot", 12) ? local + 12 : NULL;
   *file = m->path;
   *text = local;
-  for (int depth = 0; m->tree && depth < 64; depth++) {
+
+  /* A repeated import binding has no originating declaration. Revisiting a
+   * module through a different exported name is legal. */
+  typedef struct OriginStep {
+    Node *binding;
+    struct OriginStep *next;
+  } OriginStep;
+
+  OriginStep *seen = NULL;
+  while (m->tree) {
     Node *found = NULL, *request = NULL;
     for (Node *n = m->tree->items; n && !found; n = n->next) {
       request = n;
@@ -2066,7 +2075,22 @@ static void export_origin(Frontend *f, SourceModule *m, const char *local,
         }
       }
     }
-    SourceModule *next = found ? requested_module(f, m, request) : NULL;
+    if (!found) {
+      return;
+    }
+    for (OriginStep *step = seen; step; step = step->next) {
+      if (step->binding == found) {
+        if (frontend_javascript(m)) {
+          source_error(found->source, found->start, "module does not export %s",
+                       found->text);
+        }
+        return;
+      }
+    }
+    OriginStep *step = source_alloc(&f->arena, sizeof *step);
+    *step = (OriginStep){found, seen};
+    seen = step;
+    SourceModule *next = requested_module(f, m, request);
     if (!next) {
       return;
     }
@@ -2641,6 +2665,10 @@ imports:
            !package_has_mapping(f, n->text))) {
         continue;
       }
+      if (n->c) {
+        source_error(n->source, n->c->start, "unsupported import attribute '%s'",
+                     n->c->text);
+      }
       if (!strcmp(n->text, "ziran")) {
         for (Node *b = n->items; b; b = b->next) {
           if (b->a->symbol) {
@@ -2769,6 +2797,12 @@ imports:
               }
             }
             continue;
+          }
+          if (runtime && !is_type && dependency->state == 1 && frontend_javascript(m)) {
+            /* A cyclic import can see a published forwarding slot before
+             * that slot's own import has been resolved. Trace it to its owner. */
+            const char *file, *text;
+            export_origin(f, m, b->a->text, &file, &text);
           }
           Symbol *original = is_type ? type_export(dependency, b->text)
                                      : module_export(dependency, b->text, 0);

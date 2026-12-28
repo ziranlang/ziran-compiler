@@ -521,42 +521,73 @@ static void namespace_import(Parser *p, Node *request, Node **tail, int exported
   request->next->flags |= exported ? F_EXPORT : 0;
 }
 
-static void import_path(Parser *p, Node *request) {
+/* All static module requests have the same optional attribute list. Parse
+ * the whole list before asking the loader which attributes it supports. */
+static void import_specifier(Parser *p, Node *request) {
   Lexer *l = &p->lex;
-  token_expect(l, "from");
   if (l->token.kind != TOK_STRING) {
     source_error(l->source, l->token.start, "expected module string");
   }
   request->text = parse_name(p);
   if (token_take(l, "with")) {
     token_expect(l, "{");
-    if (strcmp(parse_name(p), "type")) {
-      source_error(l->source, request->start, "expected an import type attribute");
+    Node *keys = NULL;
+    while (!token_take(l, "}")) {
+      if (l->token.kind != TOK_NAME && l->token.kind != TOK_STRING) {
+        source_syntax_error(l->source, l->token.start,
+                            "TS1003: Import attribute name expected.");
+      }
+      Node *key = make(p, N_STRING);
+      key->text_length = l->token.text_length;
+      key->text = parse_name(p);
+      for (Node *prior = keys; prior; prior = prior->next) {
+        if (prior->text_length == key->text_length &&
+            !memcmp(prior->text, key->text, key->text_length)) {
+          source_syntax_error(l->source, key->start,
+                              "TS1117: Duplicate import attribute.");
+        }
+      }
+      key->next = keys;
+      keys = key;
+      token_expect(l, ":");
+      if (l->token.kind != TOK_STRING) {
+        source_syntax_error(l->source, l->token.start,
+                            "TS1003: String import attribute value expected.");
+      }
+      size_t size = l->token.text_length;
+      const char *value = parse_name(p);
+      if (key->text_length != 4 || memcmp(key->text, "type", 4)) {
+        if (!request->c) {
+          request->c = key;
+        }
+      } else {
+        size_t length = strlen(request->text);
+        if (size == 4 && !memcmp(value, "text", 4) && request->kind == N_IMPORT) {
+          request->flags |= F_IMPORT_TEXT;
+        } else if (size != 4 || memcmp(value, "json", 4) || length < 5 ||
+                   strcmp(request->text + length - 5, ".json")) {
+          source_error(l->source, request->start, "unsupported import type '%s' for %s",
+                       value, request->text);
+        }
+      }
+      if (!token_is(l, "}")) {
+        token_expect(l, ",");
+      }
     }
-    token_expect(l, ":");
-    if (l->token.kind != TOK_STRING) {
-      source_error(l->source, request->start, "expected a string import type");
-    }
-    const char *type = parse_name(p);
-    size_t length = strlen(request->text);
-    if (!strcmp(type, "text") && request->kind == N_IMPORT) {
-      request->flags |= F_IMPORT_TEXT;
-    } else if (strcmp(type, "json") || length < 5 ||
-               strcmp(request->text + length - 5, ".json")) {
-      source_error(l->source, request->start, "unsupported import type '%s' for %s",
-                   type, request->text);
-    }
-    token_take(l, ",");
-    token_expect(l, "}");
   }
   parse_semicolon(p);
 }
 
-/* A JSON module exports one default value. Named imports read its members into
+static void import_path(Parser *p, Node *request) {
+  token_expect(&p->lex, "from");
+  import_specifier(p, request);
+}
+
+/* Only TypeScript projects named imports from the default JSON value into
  * constants, which run before the statements of the module like any import. */
 static void json_members(Parser *p, Node *request) {
   size_t length = strlen(request->text);
-  if (p->website || web_script(p->lex.source) || length < 5 ||
+  if (p->website || frontend_javascript_source(p->lex.source) || length < 5 ||
       strcmp(request->text + length - 5, ".json")) {
     return;
   }

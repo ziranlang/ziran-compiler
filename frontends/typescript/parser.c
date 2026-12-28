@@ -3792,9 +3792,7 @@ static Node *import(Parser *p) {
   lex_next(l);
   Node *tail = NULL;
   if (l->token.kind == TOK_STRING) {
-    n->text = l->token.text;
-    lex_next(l);
-    parse_semicolon(p);
+    import_specifier(p, n);
     return n;
   }
   if (token_take(l, "type")) {
