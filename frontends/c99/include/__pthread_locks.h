@@ -295,6 +295,56 @@ static inline int pthread_cond_timedwait_monotonic_np(pthread_cond_t *c,
   return pthread_cond_clockwait(c, m, CLOCK_MONOTONIC, ts);
 }
 
+/* Bionic's legacy 32-bit waits use monotonic deadlines even when the
+ * condition variable was initialized with the realtime clock. */
+static inline int __c_pthread_deadline(struct timespec *until,
+                                       const struct timespec *delay) {
+  if (clock_gettime(CLOCK_MONOTONIC, until)) {
+    return errno;
+  }
+  until->tv_sec += delay->tv_sec;
+  until->tv_nsec += delay->tv_nsec;
+  if (until->tv_nsec >= 1000000000) {
+    until->tv_sec++;
+    until->tv_nsec -= 1000000000;
+  }
+  return 0;
+}
+
+static inline int pthread_mutex_lock_timeout_np(pthread_mutex_t *m, unsigned ms) {
+  struct timespec delay = {ms / 1000, (ms % 1000) * 1000000};
+  struct timespec until;
+  int error = __c_pthread_deadline(&until, &delay);
+  if (error) {
+    return error;
+  }
+  error = pthread_mutex_timedlock_monotonic_np(m, &until);
+  return error == ETIMEDOUT ? EBUSY : error;
+}
+
+static inline int pthread_cond_timedwait_monotonic(pthread_cond_t *c,
+                                                   pthread_mutex_t *m,
+                                                   const struct timespec *ts) {
+  return pthread_cond_timedwait_monotonic_np(c, m, ts);
+}
+
+static inline int pthread_cond_timedwait_relative_np(pthread_cond_t *c,
+                                                     pthread_mutex_t *m,
+                                                     const struct timespec *delay) {
+  if (!delay) {
+    return pthread_cond_timedwait_monotonic_np(c, m, NULL);
+  }
+  struct timespec until;
+  int error = __c_pthread_deadline(&until, delay);
+  return error ? error : pthread_cond_timedwait_monotonic_np(c, m, &until);
+}
+
+static inline int pthread_cond_timeout_np(pthread_cond_t *c, pthread_mutex_t *m,
+                                          unsigned ms) {
+  struct timespec delay = {ms / 1000, (ms % 1000) * 1000000};
+  return pthread_cond_timedwait_relative_np(c, m, &delay);
+}
+
 #define PTHREAD_BARRIER_SERIAL_THREAD (-1)
 
 typedef struct {
