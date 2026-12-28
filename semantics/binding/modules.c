@@ -802,6 +802,7 @@ static uint32_t binary_module_id(Frontend *f, SourceModule *m, ZxValue id) {
   if (!strncmp(name, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
     const char *package = name + sizeof(PACKAGE_ID) - 1;
     if (!strncmp(package, "ziran/lua/", 10) || !strcmp(name, METHOD_LIST_ID) ||
+        !strcmp(name, LIBRARY_START_ID) ||
         !strcmp(package, "ziran/javascript/operands.c") ||
         !strcmp(package, "ziran/javascript/operators.c") ||
         !strcmp(package, "ziran/javascript/parents.c") ||
@@ -889,29 +890,54 @@ static uint32_t binary_string_ref(void *ctx, uint32_t index) {
   return ((uint32_t *)ctx)[index];
 }
 
-/* A module of another package can stand twice in the table: from an image read
-   before its source was loaded and from one read after. Both end up bound to
-   that source, so its identity counts here, not its number. */
-/* Whether function A of P and function B of the image Q are the same one in two
- * copies of a library that every image keeps for itself (binary_module_id). */
-static int same_library_function(const ZxProgram *p, uint32_t a, const ZxProgram *q,
-                                 uint32_t b, const uint32_t *strings) {
-  const ZxFunction *first = &p->functions[a], *second = &q->functions[b];
-  const ZxHeap *owner = p->strings[p->modules[first->module].id].heap;
-  const ZxHeap *other = q->strings[q->modules[second->module].id].heap;
-  if (first->name != strings[second->name] || first->arity != second->arity ||
-      first->length != second->length) {
-    return 0;
-  }
+/* Whether two module IDs name the same file: a library that every image keeps for
+ * itself carries the path of its image after "?" (binary_module_id). */
+static int same_library(const ZxHeap *a, const ZxHeap *b) {
   for (size_t i = 0;; i++) {
-    int end = i == owner->length || owner->text[i] == '?';
-    if (end || i == other->length || other->text[i] == '?') {
-      return end && (i == other->length || other->text[i] == '?');
+    int end = i == a->length || a->text[i] == '?';
+    if (end || i == b->length || b->text[i] == '?') {
+      return end && (i == b->length || b->text[i] == '?');
     }
-    if (owner->text[i] != other->text[i]) {
+    if (a->text[i] != b->text[i]) {
       return 0;
     }
   }
+}
+
+/* Whether function A of P and function B of the image Q are the same one in two
+ * copies of such a library. */
+static int same_library_function(const ZxProgram *p, uint32_t a, const ZxProgram *q,
+                                 uint32_t b, const uint32_t *strings) {
+  const ZxFunction *first = &p->functions[a], *second = &q->functions[b];
+  return first->name == strings[second->name] && first->arity == second->arity &&
+         first->length == second->length &&
+         same_library(p->strings[p->modules[first->module].id].heap,
+                      q->strings[q->modules[second->module].id].heap);
+}
+
+/* The name under which MODULE exports SLOT, or UINT32_MAX. */
+static uint32_t exported_name(const ZxModule *module, uint32_t slot) {
+  for (uint32_t i = 0; i < module->export_count; i++) {
+    if (module->exports[i].slot == slot) {
+      return module->exports[i].name;
+    }
+  }
+  return UINT32_MAX;
+}
+
+/* Whether A and B, a module and a slot each, are the same variable. A module of
+ * another package can stand twice in the table: from an image read before its source
+ * was loaded and from one read after. Both end up bound to that source, so the
+ * identity counts, not the number. Copies of a library hold different parts of it, so
+ * there only the exported name counts. */
+static int same_global(const ZxProgram *p, const uint32_t *a, const uint32_t *b) {
+  const ZxModule *first = &p->modules[a[0]], *second = &p->modules[b[0]];
+  if (first->id == second->id) {
+    return a[1] == b[1];
+  }
+  uint32_t name = exported_name(first, a[1]);
+  return name != UINT32_MAX && name == exported_name(second, b[1]) &&
+         same_library(p->strings[first->id].heap, p->strings[second->id].heap);
 }
 
 /* Compares A of P with B, which came from RAW in the image Q. */
@@ -921,10 +947,12 @@ static int same_operands(const ZxProgram *p, ZxInstruction *a, const ZxInstructi
   uint32_t module = a->op == ZX_OP_GLOBAL_GET   ? 1
                     : a->op == ZX_OP_GLOBAL_SET ? 0
                                                 : a->count;
+  if (module < a->count && !same_global(p, a->args + module, b->args + module)) {
+    return 0;
+  }
   const uint32_t *function = zx_function_operand(a->op, a->args, a->count);
   for (uint32_t i = 0; i < a->count; i++) {
-    if (a->args[i] != b->args[i] &&
-        (i != module || p->modules[a->args[i]].id != p->modules[b->args[i]].id) &&
+    if (a->args[i] != b->args[i] && i != module && i != module + 1 &&
         (function != a->args + i ||
          !same_library_function(p, *function, q, raw->args[i], strings))) {
       return 0;
@@ -1932,13 +1960,13 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
       dependency == &m->javascript_regexp && (ends(path, ".c") || ends(path, ".java") ||
                                               ends(path, ".kt") || ends(path, ".kts"));
   /* Kotlin uses promises for activity results and Intl for regional zone rules. */
-  int kotlin_library = (dependency == &m->javascript_promise || dependency == &m->javascript_intl) &&
-                       (ends(path, ".kt") || ends(path, ".kts"));
-  if (*dependency ||
-      !(template_object || explicit_json || explicit_regexp || kotlin_library ||
-        ends(path, ".ts") ||
-        ends(path, ".tsx") || ends(path, ".js") || ends(path, ".mjs") ||
-        ends(path, ".jsx") || ends(path, ".html") || ends(path, ".htm"))) {
+  int kotlin_library =
+      (dependency == &m->javascript_promise || dependency == &m->javascript_intl) &&
+      (ends(path, ".kt") || ends(path, ".kts"));
+  if (*dependency || !(template_object || explicit_json || explicit_regexp ||
+                       kotlin_library || ends(path, ".ts") || ends(path, ".tsx") ||
+                       ends(path, ".js") || ends(path, ".mjs") || ends(path, ".jsx") ||
+                       ends(path, ".html") || ends(path, ".htm"))) {
     return;
   }
   const char *root =

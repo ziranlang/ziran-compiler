@@ -187,4 +187,8 @@ enum {
  * adds the path of the image. */
 #define METHOD_LIST_ID "package://ziran/methods"
 
+/* The file of a library's image that starts what all its other files share. Every image
+ * keeps its own. */
+#define LIBRARY_START_ID "package://ziran/start"
+
 #endif

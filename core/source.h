@@ -582,9 +582,9 @@ struct SourceModule {
 
   int needs_javascript_encoding; /* TextEncoder or TextDecoder */
   int needs_javascript_predicates;
-  int needs_javascript_escape;   /* escape or unescape */
-  int needs_javascript_locale;   /* toLocaleString, localeCompare, normalize. */
-  int needs_date_locale;         /* toLocaleString and the like with operands */
+  int needs_javascript_escape; /* escape or unescape */
+  int needs_javascript_locale; /* toLocaleString, localeCompare, normalize. */
+  int needs_date_locale;       /* toLocaleString and the like with operands */
   int needs_javascript_regexp;
   int changes_regexp;        /* Code may replace a method of RegExp objects. */
   int changes_last_index;    /* Code may give lastIndex something else than a count. */
@@ -726,6 +726,7 @@ struct Frontend {
   SourceModule *value_parents, *promise_library; /* They make parents by kind. */
   int only_asked_parents; /* No code of ECMAScript can meet any other. */
   int operator_rules_scheduled;
+  int operator_rules_apart; /* The file LIBRARY_START_ID installs them. */
   int atomics_tag_scheduled;
   int late_modules; /* Modules from this one on were linked after the operand kinds. */
   int changes_math; /* The program may replace a function of Math. */

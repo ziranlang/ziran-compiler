@@ -126,6 +126,7 @@ typedef struct {
   unsigned regexp_parts;
   uint32_t json_mark; /* The name $zx_json. */
   uint32_t own_list;  /* The method list of a library's image; 0 without one. */
+  uint32_t start;     /* The file LIBRARY_START_ID; 0 without one. */
   unsigned char listed[SOURCE_TABLE_FILL]; /* By core number. */
   unsigned char parents[128];              /* Kinds of values whose parent is needed. */
   unsigned char **part_calls; /* By instruction: the maker's part that it adds. */
@@ -1271,6 +1272,9 @@ static const uint32_t *initialization_order(const Link *link) {
   if (link->frontend->value_parents) {
     order_target(link, &order, (uint32_t)link->frontend->value_parents->index);
   }
+  if (link->start) {
+    order_target(link, &order, link->start);
+  }
   for (uint32_t i = 0; i < count; i++) {
     if (link->modules[i].target_slots) {
       order_target(link, &order, link->modules[i].target);
@@ -1713,11 +1717,11 @@ ZxProgram frontend_script_image(Arena *arena, const ZxProgram *source,
   return p;
 }
 
-/* A library's image registers its methods in a file of its own, so that every other
- * file is alike in all images. */
-static uint32_t add_method_list(Frontend *f) {
+/* A library's image registers its methods and starts what its files share in files of
+ * their own, so that every other file is alike in all images. */
+static uint32_t add_file(Frontend *f, const char *name) {
   ZxProgram *p = &f->runtime->program;
-  uint32_t index = p->module_count++, id = frontend_name(f, METHOD_LIST_ID);
+  uint32_t index = p->module_count++, id = frontend_name(f, name);
   p->modules = realloc(p->modules, p->module_count * sizeof *p->modules);
   p->functions = realloc(p->functions, (p->function_count + 1) * sizeof *p->functions);
   if (!p->modules || !p->functions) {
@@ -1726,6 +1730,34 @@ static uint32_t add_method_list(Frontend *f) {
   p->modules[index] = (ZxModule){.id = id, .source = id, .init = p->function_count};
   p->functions[p->function_count++] =
       start_function(index, id, ZX_OP_UNDEFINED, 1, ZX_OP_RETURN);
+  return index;
+}
+
+/* The file that installs the rules for operators. */
+static uint32_t add_library_start(Frontend *f) {
+  uint32_t index = add_file(f, LIBRARY_START_ID);
+  ZxProgram *p = &f->runtime->program;
+  SourceModule *rules = f->operator_rules;
+  Symbol *install = frontend_find(rules->scope, "installOperators", 0);
+  if (!install) {
+    source_error(&f->entry->source, 0, "ziran/javascript/operators has no installer");
+  }
+  ZxFunction *fn = &p->functions[p->modules[index].init];
+  for (uint32_t i = 0; i < fn->length; i++) {
+    free(fn->code[i].args);
+  }
+  free(fn->code);
+  fn->code = calloc(4, sizeof *fn->code);
+  if (!fn->code) {
+    zx_error("out of memory");
+  }
+  fn->registers = 3;
+  fn->length = 0;
+  link_op(fn, ZX_OP_GLOBAL_GET, 3,
+          (uint32_t[]){0, (uint32_t)rules->index, install->slot});
+  link_op(fn, ZX_OP_CALL, 2, (uint32_t[]){1, 0});
+  link_op(fn, ZX_OP_UNDEFINED, 1, (uint32_t[]){2});
+  link_op(fn, ZX_OP_RETURN, 1, (uint32_t[]){2});
   return index;
 }
 
@@ -1766,10 +1798,12 @@ void frontend_link(Frontend *f, int flags) {
   if (external && !library) {
     zx_error("--external-packages requires a library entry with named exports");
   }
-  uint32_t own_list = library ? add_method_list(f) : 0;
+  uint32_t own_list = library ? add_file(f, METHOD_LIST_ID) : 0;
+  uint32_t start = f->operator_rules_apart ? add_library_start(f) : 0;
   Link link = {
       .frontend = f,
       .own_list = own_list,
+      .start = start,
       .program = p,
       .external = external,
       .modules = source_alloc(&f->arena, p->module_count * sizeof(Module)),
@@ -1839,6 +1873,9 @@ void frontend_link(Frontend *f, int flags) {
   take_method_lists(&link);
   if (library) {
     link.modules[own_list].local = link.modules[own_list].effect = 1;
+  }
+  if (start) {
+    link.modules[start].local = link.modules[start].effect = 1;
   }
   // Script entries and dynamic imports are looked up by name at runtime.
   // Keep their namespace exports even without static instruction references.

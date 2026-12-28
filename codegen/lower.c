@@ -6620,6 +6620,25 @@ static void waiting_entry(Function *init, SourceModule *module) {
   module->start_slot = slot + 1;
 }
 
+/* Whether another program can take in the image. */
+static int library_entry(const Frontend *frontend) {
+  if (frontend->package_entry) {
+    return 1;
+  }
+  const Scope *scope = frontend->entry->scope;
+  int exports = 0;
+  for (const Symbol *s = scope ? scope->symbols : NULL; s; s = s->next) {
+    if (s->declaration && s->declaration->flags & F_EXPORT) {
+      if (!strcmp(s->name, "main") || !strcmp(s->name, "zx_view") ||
+          !strcmp(s->name, "default")) {
+        return 0;
+      }
+      exports = 1;
+    }
+  }
+  return exports;
+}
+
 void frontend_lower(Frontend *frontend, SourceModule *module) {
   Function f;
   if (module->linked_target || module->script_entry || module->dynamic_target ||
@@ -6641,8 +6660,13 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   }
   if (frontend->operator_rules && !frontend->operator_rules_scheduled &&
       ecmascript_operators(module)) {
-    start_late_library(&f, module, frontend->operator_rules, 0);
-    install_library(&f, frontend->operator_rules, "installOperators");
+    /* Images of libraries hold copies of the same files, which have to be alike. */
+    if (library_entry(frontend)) {
+      frontend->operator_rules_apart = 1;
+    } else {
+      start_late_library(&f, module, frontend->operator_rules, 0);
+      install_library(&f, frontend->operator_rules, "installOperators");
+    }
     frontend->operator_rules_scheduled = 1;
   }
   /* The shared namespace has one configurable, non-enumerable tag. Install it
