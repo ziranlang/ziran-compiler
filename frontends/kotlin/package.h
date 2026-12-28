@@ -184,6 +184,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.intent_used |= p.intent_used;
     shared.broadcast_used |= p.broadcast_used;
     shared.alarm_used |= p.alarm_used;
+    shared.background_used |= p.background_used;
     shared.notification_used |= p.notification_used;
     shared.shortcut_used |= p.shortcut_used;
     shared.power_used |= p.power_used;

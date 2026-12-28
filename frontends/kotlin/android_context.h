@@ -15,6 +15,10 @@ static Text android_context_type(Parser *p, Text n) {
   if (health) {
     return health;
   }
+  Text background = android_background_type(p, n, imported);
+  if (background) {
+    return background;
+  }
   Text barcode = barcode_type(p, n, imported);
   if (barcode) {
     return barcode;
@@ -588,6 +592,9 @@ static const char android_intent_support[] =
     "getBooleanExtra(key:string,def:boolean):boolean{return "
     "this.hasExtra(key)&&this.extras[key].type==='boolean'?this.extras[key].value:def;}"
     "\n"
+    "getIntegerArrayListExtra(key:string):number[]|null{return "
+    "this.hasExtra(key)&&this.extras[key].type==='intList'?this.extras[key].value:null;"
+    "}\n"
     "getIntExtra(key:string,def:number):number{return "
     "this.hasExtra(key)&&this.extras[key].type==='int'?Number(this.extras[key].value):"
     "def;}\n"

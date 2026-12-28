@@ -16,6 +16,7 @@ static const char android_alarm_support[] =
     "}\n"
     "class $KPendingIntent{\n"
     "  token:string;\n"
+    "  cancel(){$kAlarmRequest({op:'cancelPending',operation:this.token});}\n"
     "  "
     "constructor(kind:string,ctx:$KContext,code:number,intent:$KIntent,flags:number){\n"
     "    "

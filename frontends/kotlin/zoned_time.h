@@ -202,6 +202,9 @@ static Text time_unit_conversion(Parser *p, Numeric *kind) {
   unsigned long long from = 0, to = 0;
   for (size_t i = 0; i < count; ++i) {
     if (take(p, units[i].constant)) {
+      if (!at(p, ".")) {
+        return fmt(p, "'%s'", units[i].constant);
+      }
       from = units[i].nanos;
       break;
     }

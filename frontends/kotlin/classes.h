@@ -494,7 +494,10 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           p->fields->access = fmt(p, "this.%s", members[i]);
         }
       }
-      if (!strcmp(parent, "$KService")) {
+      if (!strcmp(parent, "$KService") || !strcmp(parent, "$KJobService")) {
+        if (!strcmp(parent, "$KJobService")) {
+          bind_name(p, &p->fields, "jobFinished");
+        }
         if (outer_class_label || singleton || *generic || *params) {
           source_error(p->src, p->start,
                        "expected a top-level no-argument Android service");
@@ -526,7 +529,8 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
           p->fields->numeric = INTEGER;
         }
       }
-      if (!strcmp(parent, "$KBroadcastReceiver")) {
+      if (!strcmp(parent, "$KBroadcastReceiver") ||
+          !strcmp(parent, "$KAppWidgetProvider")) {
         if (outer_class_label || singleton || *generic || *params) {
           source_error(p->src, p->start,
                        "expected a top-level no-argument Android receiver");

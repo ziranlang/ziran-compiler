@@ -140,7 +140,11 @@ static Text named_lambda(Parser *p, int render, Text label) {
     take(p, "->");
     render = 0;
   } else if (render == NOTIFICATION_LAMBDA || render == WAKE_LOCK_LAMBDA ||
-             render == MEDIA_LAMBDA || render == INTENT_LAMBDA) {
+             render == MEDIA_LAMBDA || render == INTENT_LAMBDA ||
+             render == EDITOR_LAMBDA) {
+    static Text const editor_members[] = {
+        "putInt", "putLong", "putFloat", "putBoolean", "putString", "putStringSet",
+        "remove", "clear",   "commit",   "apply",      NULL};
     static Text const intent_members[] = {
         "putExtra",   "setFlags", "addFlags", "setData", "setAction",
         "setPackage", "flags",    "data",     "action",  NULL};
@@ -159,11 +163,13 @@ static Text named_lambda(Parser *p, int render, Text label) {
                                           NULL};
     static Text const lock_members[] = {"setReferenceCounted", "acquire", "release",
                                         "isHeld", NULL};
-    Text const *members = render == INTENT_LAMBDA      ? intent_members
+    Text const *members = render == EDITOR_LAMBDA      ? editor_members
+                          : render == INTENT_LAMBDA    ? intent_members
                           : render == MEDIA_LAMBDA     ? player_members
                           : render == WAKE_LOCK_LAMBDA ? lock_members
                                                        : notification_setters;
-    Text type = render == INTENT_LAMBDA      ? "$KIntent"
+    Text type = render == EDITOR_LAMBDA      ? "$KEditor"
+                : render == INTENT_LAMBDA    ? "$KIntent"
                 : render == MEDIA_LAMBDA     ? "$KMediaPlayer"
                 : render == WAKE_LOCK_LAMBDA ? "$KWakeLock"
                                              : "$KNotificationBuilder";

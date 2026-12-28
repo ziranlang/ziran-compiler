@@ -97,6 +97,7 @@ typedef struct {
   Text room_tables;
   int room_version, room_open, datastore_used, android_context;
   int health_used, barcode_used, digest_used, byte_transform;
+  int background_used;
   int uuid_used, utf8_used, intent_used, broadcast_used, alarm_used, notification_used,
       power_used, media_used, sensors_used, shortcut_used;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
@@ -632,6 +633,7 @@ static void annotations(Parser *p) {
 #include "android_ble.h"
 #include "android_barcode.h"
 #include "android_health.h"
+#include "android_background.h"
 #include "android_context.h"
 #include "android_receivers.h"
 #include "android_services.h"
@@ -966,6 +968,7 @@ enum {
   WAKE_LOCK_LAMBDA = -4,
   GRANT_LAMBDA = -21,
   GRANTS_LAMBDA = -22,
+  EDITOR_LAMBDA = -24,
   INTENT_LAMBDA = -20,
   CHAR_ARRAY_LAMBDA = -23,
   MEDIA_LAMBDA = -5,
@@ -1389,6 +1392,7 @@ static Text literal(Parser *p, Text t) {
     p->intent_used |= q.intent_used;
     p->broadcast_used |= q.broadcast_used;
     p->alarm_used |= q.alarm_used;
+    p->background_used |= q.background_used;
     p->notification_used |= q.notification_used;
     p->shortcut_used |= q.shortcut_used;
     p->power_used |= q.power_used;
@@ -1979,7 +1983,8 @@ static Text primary(Parser *p, Numeric *kind) {
       if (platform && !strcmp(platform, "$KParcelUuid")) {
         return fmt(p, "new $KParcelUuid(%s)", arguments(p));
       }
-      if (platform && (!strcmp(platform, "$KNotificationChannel") ||
+      if (platform && (android_background_constructor(platform) ||
+                       !strcmp(platform, "$KNotificationChannel") ||
                        !strcmp(platform, "$KNotificationBuilder") ||
                        !strcmp(platform, "$KNotificationActionBuilder") ||
                        !strcmp(platform, "$KTimePickerDialog") ||
@@ -3638,6 +3643,10 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
     p->jobs_used = 1;
     return fmt(p, "(yield* $kAwaitAll(%s))", x);
   }
+  if (!strcmp(x, "$KTasks") && !strcmp(n, "await") && at(p, "(")) {
+    p->jobs_used = 1;
+    return fmt(p, "(yield* $kTaskAwait(%s))", arguments(p));
+  }
   if (!strcmp(n, "await") && p->in_suspend && at(p, "(") && !has(p->extensions, n)) {
     Text owner = receiver_type(p, x);
     Text path = owner ? lookup(p->type_imports, owner) : NULL;
@@ -4299,6 +4308,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
         return fmt(p, "%s.join('')", x);
       }
     }
+  }
+  if (p->android_context && !strcmp(n, "apply") && at(p, "{") &&
+      ((strlen(x) >= 7 && !strcmp(x + strlen(x) - 7, ".edit()")) ||
+       (local && local->declared_type && !strcmp(local->declared_type, "$KEditor")))) {
+    Text work = named_lambda(p, EDITOR_LAMBDA, n);
+    return fmt(p, "(($editor:$KEditor)=>{(%s)($editor);return $editor;})(%s)", work, x);
   }
   if (p->intent_used && !has(p->extensions, n) && !strcmp(n, "apply") && at(p, "{") &&
       (collection_expression(p->intent_expressions, x) ||
@@ -5704,7 +5719,8 @@ static Text function(Parser *p, FunctionKind method) {
     source_error(p->src, p->start,
                  "expected non-suspending synchronized member function");
   }
-  int suspend = p->suspend_modifier, outer_suspend = p->in_suspend;
+  int suspend = p->suspend_modifier || (method == TOP_FUNCTION && background_waits(*p));
+  int outer_suspend = p->in_suspend;
   p->suspend_modifier = 0;
   p->in_suspend = suspend;
   int render = p->compose_annotation, outer_render = p->rendering;
@@ -6236,6 +6252,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->notification_used) {
     body = fmt(p, "%s%s", android_notification_support, body);
   }
+  if (p->background_used) {
+    body = android_background_support(p, body);
+  }
   if (p->alarm_used) {
     body = fmt(p, "%s%s", android_alarm_support, body);
   }
@@ -6257,9 +6276,12 @@ static Node *kotlin_tree(Parser *p, Text body) {
         fmt(p, "%s%s", p->gatt_used ? android_gatt_members : "",
             (p->pcm_used || p->gatt_used || p->alarm_used)
                 ? fmt(p,
-                      "getSystemService(type:any):any{%s%s%s%s%s%s%sthrow "
+                      "getSystemService(type:any):any{%s%s%s%s%s%s%s%sthrow "
                       "{$exception:'UnsupportedOperationException',message:type."
                       "name};}",
+                      p->background_used & BG_JOB ? "if(type.name==='android.app.job."
+                                                    "JobScheduler')return $jobsHost();"
+                                                  : "",
                       p->sensors_used ? "if(type.name==='android.hardware."
                                         "SensorManager')return $kSensors;"
                                       : "",

@@ -69,6 +69,8 @@ static Text android_service_support(Parser *p) {
       "    service.onDestroy();\n"
       "    return 'done';\n"
       "  }\n"
+      "  if(wire.op==='startJob')return String(service.onStartJob(wire.job));\n"
+      "  if(wire.op==='stopJob')return String(service.onStopJob(wire.job));\n"
       "  if(wire.op!=='start')throw new Error('Unknown Android service operation');\n"
       "  const data=wire.intent;\n"
       "  let intent:any=null;\n"
