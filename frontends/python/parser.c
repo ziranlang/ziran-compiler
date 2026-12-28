@@ -1210,7 +1210,7 @@ static const char *const *library_exports(const char *module) {
   static const char *const zipfile_names[] = {
       "BadZipFile",   "BadZipfile", "error",      "ZIP_STORED", "ZIP_DEFLATED",
       "ZIP_BZIP2",    "ZIP_LZMA",   "is_zipfile", "ZipInfo",    "ZipFile",
-      "LargeZipFile", "Path",       NULL};
+      "LargeZipFile", "Path",       "PyZipFile",  NULL};
   static const char *const zipapp_names[] = {"ZipAppError", "create_archive",
                                              "get_interpreter", NULL};
   static const char *const tarfile_names[] = {"TarFile",
