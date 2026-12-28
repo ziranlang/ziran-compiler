@@ -992,6 +992,10 @@ static const char *const *library_exports(const char *module) {
       "is_dataclass", NULL};
   static const char *const array_names[] = {"array", "ArrayType", "typecodes", NULL};
   static const char *const decimal_names[] = {"Decimal",
+                                              "MAX_PREC",
+                                              "MAX_EMAX",
+                                              "MIN_EMIN",
+                                              "MIN_ETINY",
                                               "Context",
                                               "DecimalTuple",
                                               "getcontext",
