@@ -2325,18 +2325,42 @@ static void export_imported_view(Frontend *f, SourceModule *m, SourceModule *dep
   }
 }
 
-static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
-                                  int runtime, const char *inline_source,
-                                  const char **files, size_t count);
-
-static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
-                                 int runtime, const char *inline_source) {
-  return load_sources(f, path, builtins, runtime, inline_source, NULL, 0);
+/* Keep canonical module identity and overlays, but search quoted includes next
+ * to a C source symlink (the SDK assembles src/zx this way). Resolve directory
+ * symlinks before the preprocessor collapses relative header paths. */
+static const char *c_source_name(Frontend *f, const char *input,
+                                 const char *canonical) {
+  HostFileInfo info;
+  if (host_stat(input, 0, &info) || info.kind != HOST_LINK) {
+    return canonical;
+  }
+  char *path = source_text(&f->arena, input, strlen(input));
+  host_normalize(path);
+  const char *base = strrchr(path, '/');
+  base = base ? source_text(&f->arena, base + 1, strlen(base + 1)) : path;
+  char *dir = host_realpath(host_parent(path) ? path : ".");
+  if (!dir) {
+    zx_error("cannot resolve C source directory: %s", input);
+  }
+  const char *name = package_path(&f->arena, dir, base);
+  free(dir);
+  return name;
 }
 
 static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
                                   int runtime, const char *inline_source,
-                                  const char **files, size_t count) {
+                                  const char **files, size_t count,
+                                  const char *c_input);
+
+static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
+                                 int runtime, const char *inline_source) {
+  return load_sources(f, path, builtins, runtime, inline_source, NULL, 0, NULL);
+}
+
+static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
+                                  int runtime, const char *inline_source,
+                                  const char **files, size_t count,
+                                  const char *c_input) {
   SourceModule *m = NULL;
   int file_only = f->lua_files && ends(path, ".lua");
   ModuleEntry **bucket = module_bucket(f, path);
@@ -2436,7 +2460,8 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     c99_frontend(c);
     CompilerProfile phase;
     compiler_profile_enter(&phase, "c99.lex", m->path);
-    c99_lex(c, m->path, m->source.text, m->source.length);
+    c99_lex(c, c_input ? c_source_name(f, c_input, m->path) : m->path, m->source.text,
+            m->source.length);
     compiler_profile_leave(&phase);
     compiler_profile_count("c99.tokens.lexed", c->count);
     compiler_profile_enter(&phase, "c99.preprocess", m->path);
@@ -2447,7 +2472,7 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     c99_parse(c);
     compiler_profile_leave(&phase);
     compiler_profile_count("c99.modules.parsed", 1);
-    if (!m->next && (m->tree = c99_print_program(c))) {
+    if (!count && !m->next && (m->tree = c99_print_program(c))) {
       goto parsed;
     }
     m->c99 = c;
@@ -2597,6 +2622,20 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
       Symbol *s = frontend_declare(f, m->scope, n->text, n, 0);
       s->module = m;
       s->type = t;
+    }
+    /* Keep each translation unit's macros, typedefs and static symbols private.
+     * Register the other units before the entry so their globals initialize first.
+     * The normal C link index resolves cross-unit calls after discovery. */
+    for (size_t i = 0; i < count; i++) {
+      char *unit = host_realpath(files[i]);
+      if (!unit || !ends(unit, ".c")) {
+        zx_error("cannot resolve C source: %s", files[i]);
+      }
+      if (!strcmp(unit, m->path)) {
+        zx_error("repeated C entry source: %s", files[i]);
+      }
+      load_sources(f, unit, builtins, 1, NULL, NULL, 0, files[i]);
+      free(unit);
     }
     append_module(f, m);
     for (CFn *fn = c->functions; fn; fn = fn->next) {
@@ -3747,7 +3786,11 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   f.builtins = builtins;
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "discovery", input);
-  f.entry = load_sources(&f, resolved, builtins, 1, NULL, files, count);
+  if (count && ((ends(input, ".c") && !ends(resolved, ".c")) ||
+                (ends(input, ".kt") && !ends(resolved, ".kt")))) {
+    zx_error("entry source language changed after resolving %s", input);
+  }
+  f.entry = load_sources(&f, resolved, builtins, 1, NULL, files, count, input);
   frontend_website(&f);
   link_javascript(&f);
 #ifdef __linux__
@@ -4025,8 +4068,8 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   compiler_profile_leave(&phase);
 }
 
-void compiler_kotlin_package(ZxRuntime *runtime, const char *input, const char *root,
-                             SourceOverlay *overlays, int flags, const char **files,
-                             size_t count) {
+void compiler_source_files(ZxRuntime *runtime, const char *input, const char *root,
+                           SourceOverlay *overlays, int flags, const char **files,
+                           size_t count) {
   compile_source(runtime, input, root, NULL, overlays, flags, NULL, 0, files, count);
 }

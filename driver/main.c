@@ -8,7 +8,7 @@
 #include "checkout.h"
 #include "cache_retention.h"
 #include "../frontends/python/parser.h"
-#include "../frontends/kotlin/parser.h"
+#include "../core/source.h"
 #include "packages/packages.h"
 #include "../../platform/files.h"
 #include "../../platform/streams.h"
@@ -72,6 +72,7 @@ static void usage(void) {
        "       ziran clean [DIRECTORY]\n"
        "       ziran check SOURCE\n"
        "       ziran build|check|encode MAIN.kt [SAME_PACKAGE.kt ...]\n"
+       "       ziran build|check|encode MAIN.c [UNIT.c ...]\n"
        "       ziran bindings MODULE.c\n"
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"
        "       ziran run --target zx|zx01 [DIRECTORY|SOURCE] [--] [ARGUMENT...]\n"
@@ -290,8 +291,8 @@ int main(int argc, char **argv) {
     d.cache_lease_env = lease_env;
   }
 #endif
-  const char **kotlin_files = NULL;
-  size_t kotlin_count = 0;
+  const char **extra_files = NULL;
+  size_t extra_count = 0;
   int program_first = argc;
   for (int i = run_here ? entry : entry + 1; i < argc; i++) {
     if (!strcmp(command, "run")) {
@@ -300,13 +301,15 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(argv[i], "-o") && i + 1 < argc) {
       output = argv[++i];
-    } else if (argv[i][0] != '-' && ends(input, ".kt") && ends(argv[i], ".kt") &&
+    } else if (argv[i][0] != '-' &&
+               ((ends(input, ".kt") && ends(argv[i], ".kt")) ||
+                (ends(input, ".c") && ends(argv[i], ".c"))) &&
                (!strcmp(command, "source") || !strcmp(command, "build") ||
                 !strcmp(command, "encode") || !strcmp(command, "check"))) {
-      if (!kotlin_files) {
-        kotlin_files = source_alloc(&d.arena, (size_t)argc * sizeof *kotlin_files);
+      if (!extra_files) {
+        extra_files = source_alloc(&d.arena, (size_t)argc * sizeof *extra_files);
       }
-      kotlin_files[kotlin_count++] = argv[i];
+      extra_files[extra_count++] = argv[i];
     } else if (!strcmp(argv[i], "--external-packages")) {
       external_packages = 1;
     } else if (!strcmp(argv[i], "--target") && i + 1 < argc) {
@@ -329,6 +332,11 @@ int main(int argc, char **argv) {
       units = 1;
     } else {
       zx_error("unknown compiler option %s", argv[i]);
+    }
+  }
+  for (size_t i = 0; output && i < extra_count; i++) {
+    if (host_same_file(extra_files[i], output) > 0) {
+      zx_error("output would overwrite source %s", extra_files[i]);
     }
   }
   int overlay_target =
@@ -493,9 +501,9 @@ int main(int argc, char **argv) {
     int flags =
         (external_packages ? LINK_EXTERNAL_PACKAGES : 0) |
         (!strcmp(command, "run") && !ends(input, ".py") ? LINK_MODULE_LINES : 0);
-    if (kotlin_count) {
-      compiler_kotlin_package(&runtime, input, d.root, buffers, flags, kotlin_files,
-                              kotlin_count);
+    if (extra_count) {
+      compiler_source_files(&runtime, input, d.root, buffers, flags, extra_files,
+                            extra_count);
     } else {
       compiler_source(&runtime, script.source.path ? script.source.path : input, d.root,
                       bindings ? stdout : NULL, buffers, flags,
