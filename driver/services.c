@@ -719,14 +719,14 @@ int driver_uses_html(const ZxProgram *p) {
     const ZxFunction *function = &p->functions[i];
     for (uint32_t j = 0; j < function->length; j++) {
       const ZxInstruction *op = function->code + j;
-      uint32_t id = op->args[1];
-      if (op->op == ZX_OP_BUILTIN &&
-          (id == ZX_BUILTIN_QUERY_SELECTOR || id == ZX_BUILTIN_ELEMENT_BY_ID ||
-           id == ZX_BUILTIN_DOM_PARSER || id == ZX_BUILTIN_PARSE_HTML_UNSAFE ||
-           id == ZX_BUILTIN_DYNAMIC_IMPORT)) {
+      if (op->op == ZX_OP_BUILTIN && (op->args[1] == ZX_BUILTIN_QUERY_SELECTOR ||
+                                      op->args[1] == ZX_BUILTIN_ELEMENT_BY_ID ||
+                                      op->args[1] == ZX_BUILTIN_DOM_PARSER ||
+                                      op->args[1] == ZX_BUILTIN_PARSE_HTML_UNSAFE ||
+                                      op->args[1] == ZX_BUILTIN_DYNAMIC_IMPORT)) {
         return 1;
       }
-      if (op->op == ZX_OP_NATIVE && zx_html_binding(p->strings[id].heap) &&
+      if (op->op == ZX_OP_NATIVE && zx_html_binding(p->strings[op->args[1]].heap) &&
           !zx_page_question(p, op, function->length - j)) {
         return 1;
       }
