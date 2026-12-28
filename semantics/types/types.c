@@ -2536,6 +2536,8 @@ static void member_types(Frontend *f, Scope *scope, Node *n) {
 static const char *const web_interfaces[] = {"HTMLDocument",
                                              "XMLDocument",
                                              "MessagePort",
+                                             "WebGLRenderingContext",
+                                             "WebGL2RenderingContext",
                                              "Performance",
                                              "PerformanceEntry",
                                              "PerformanceMeasure",
