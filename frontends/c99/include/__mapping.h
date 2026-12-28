@@ -47,7 +47,8 @@ static inline void __c_map_restore(struct __c_mapping *m, size_t start, size_t s
     return;
   }
   size_t n = 0;
-  if (m->file && (uint64_t)m->offset < m->file->length &&
+  /* Private ashmem views start zeroed even when shared views contain data. */
+  if (m->file && !m->file->shared_region && (uint64_t)m->offset < m->file->length &&
       start < m->file->length - (size_t)m->offset) {
     size_t pos = (size_t)m->offset + start;
     n = m->file->length - pos;
