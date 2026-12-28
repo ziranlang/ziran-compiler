@@ -270,6 +270,25 @@ static const char grammar[] =
     "            for name in fields['co_freevars']: record('free', name)\n"
     "            emit('\\n')\n"
     "    emit('\\n')\n"
+    "def startup(data, path):\n"
+    "    # The parser itself disables site initialization. Linked applications\n"
+    "    # provide the site builtins in the isolated application profile.\n"
+    "    emit('root Startup 0\\n')\n"
+    "    for key in ('abiflags', 'api_version', 'dont_write_bytecode', 'platlibdir', "
+    "'pycache_prefix'):\n"
+    "        if hasattr(sys, key): record(key, getattr(sys, key), True)\n"
+    "    for key in ('debug', 'inspect', 'interactive', 'optimize', "
+    "'dont_write_bytecode',\n"
+    "                'no_user_site', 'no_site', 'ignore_environment', 'verbose', "
+    "'bytes_warning',\n"
+    "                'quiet', 'hash_randomization', 'isolated', 'dev_mode', "
+    "'utf8_mode',\n"
+    "                'warn_default_encoding', 'safe_path', 'int_max_str_digits', "
+    "'gil'):\n"
+    "        if hasattr(sys.flags, key):\n"
+    "            record('flag_' + key, 0 if key == 'no_site' else getattr(sys.flags, "
+    "key), True)\n"
+    "    emit('\\n')\n"
     "def request(data, path):\n"
     "    if 'warnings' not in sys.modules:\n"
     "        parse(data, path)\n"
@@ -294,12 +313,12 @@ static const char grammar[] =
     "                                    'surrogateescape')\n"
     "    data = stream.read(length)\n"
     "    if len(data) != length: raise EOFError('incomplete Python source')\n"
-    "    (describe if metadata else request)(data, path)\n"
+    "    (request, describe, startup)[metadata](data, path)\n"
     "    del data\n"
     "    emit('\\0')\n"
     "    sys.stdout.flush()\n"
 #else
-    "(describe if sys.argv[2] == '1' else request)(sys.stdin.buffer.read(), "
+    "(request, describe, startup)[int(sys.argv[2])](sys.stdin.buffer.read(), "
     "sys.argv[1])\n"
 #endif
     ;
@@ -379,10 +398,13 @@ static Tree *decode(Python *p, char **input, unsigned depth) {
   return node;
 }
 
-static Tree *parse_request(Python *p, int metadata) {
+enum PythonRequest { PY_SYNTAX, PY_CODE, PY_STARTUP };
+
+static Tree *parse_request(Python *p, enum PythonRequest metadata) {
   Source *s = p->source;
   PythonCacheEntry cache = {0};
-  char *input = metadata ? NULL : python_syntax_read(s, &cache);
+  char *input = metadata == PY_SYNTAX ? python_syntax_read(s, &cache) : NULL;
+  size_t length = metadata == PY_STARTUP ? 0 : s->length;
   if (input) {
     return decode(p, &input, 0);
   }
@@ -404,10 +426,10 @@ static Tree *parse_request(Python *p, int metadata) {
   char header[64];
   size_t path_size = strlen(s->path);
   int n =
-      snprintf(header, sizeof header, "%zu %zu %d\n", path_size, s->length, metadata);
+      snprintf(header, sizeof header, "%zu %zu %d\n", path_size, length, (int)metadata);
   if (n < 0 || (size_t)n >= sizeof header || ziran_channel_send(parser, header, n) ||
       ziran_channel_send(parser, s->path, path_size) ||
-      ziran_channel_send(parser, s->text, s->length) ||
+      (length && ziran_channel_send(parser, s->text, length)) ||
       ziran_channel_receive(parser, &result.output, &result.length)) {
     session->failed = 1;
     python_parser_finish(p->arena);
@@ -415,12 +437,20 @@ static Tree *parse_request(Python *p, int metadata) {
     source_error(s, 0, "Python parser rejected source");
   }
 #else
-  FILE *file = host_stream_input(s->text, s->length);
+  FILE *file = host_stream_input(s->text, length);
   if (!file) {
     source_error(s, 0, "cannot prepare Python input");
   }
-  const char *argv[] = {
-      "python3", "-I", "-S", "-c", grammar, s->path, metadata ? "1" : "0", NULL};
+  const char *argv[] = {"python3",
+                        "-I",
+                        "-S",
+                        "-c",
+                        grammar,
+                        s->path,
+                        metadata == PY_STARTUP ? "2"
+                        : metadata == PY_CODE  ? "1"
+                                               : "0",
+                        NULL};
   ZiranProcess process = {.argv = argv, .input = file, .capture_output = 1};
   int failed = ziran_process_run(&process, &result);
   fclose(file);
@@ -450,7 +480,7 @@ static Tree *parse_request(Python *p, int metadata) {
 }
 
 static Tree *parse_tree(Python *p) {
-  return parse_request(p, 0);
+  return parse_request(p, PY_SYNTAX);
 }
 
 static int is(Tree *n, const char *kind) {
@@ -1205,17 +1235,21 @@ static const char *const *library_exports(const char *module) {
   static const char *const sys_names[] = {"__stderr__",
                                           "__stdin__",
                                           "__stdout__",
+                                          "abiflags",
                                           "addaudithook",
+                                          "api_version",
                                           "audit",
                                           "argv",
                                           "byteorder",
                                           "copyright",
                                           "_getframe",
                                           "displayhook",
+                                          "dont_write_bytecode",
                                           "exc_info",
                                           "exception",
                                           "executable",
                                           "exit",
+                                          "flags",
                                           "float_info",
                                           "float_repr_style",
                                           "get_coroutine_origin_tracking_depth",
@@ -1233,6 +1267,8 @@ static const char *const *library_exports(const char *module) {
                                           "maxunicode",
                                           "modules",
                                           "path",
+                                          "platlibdir",
+                                          "pycache_prefix",
                                           "set_coroutine_origin_tracking_depth",
                                           "set_int_max_str_digits",
                                           "setrecursionlimit",
@@ -5163,6 +5199,25 @@ static void link_library(Python *p, const char *module, const char *file,
   }
 }
 
+/* Read only the requested interpreter metadata, independently of cached syntax. */
+static void link_startup(Python *p, Tree *profile, const char *name) {
+  if (strcmp(name, "flags")) {
+    Tree *item = field(profile, name);
+    if (item) {
+      emit(p->imports, "%s:%s,", name, item->text);
+    }
+    return;
+  }
+  emit(p->imports, "flags:$sys_flags({");
+  for (Tree *item = profile->child; item; item = item->next) {
+    if (!strncmp(item->field, "flag_", 5) && strcmp(item->field, "flag_gil")) {
+      emit(p->imports, "%s:%s,", item->field + 5, item->text);
+    }
+  }
+  Tree *gil = field(profile, "flag_gil");
+  emit(p->imports, "},%s),", gil ? gil->text : "undefined");
+}
+
 /* Makes a module of the members that the program names. */
 static void link_members(Python *p, const char *module, const char *const *names) {
   for (Binding *b = p->libraries; b; b = b->next) {
@@ -5176,6 +5231,7 @@ static void link_members(Python *p, const char *module, const char *const *names
   p->libraries = b;
   int is_sys = !strcmp(module, "sys"), is_collections = strstr(module, "coll") != NULL;
   int is_typing = !strcmp(module, "typing"), is_types = !strcmp(module, "types");
+  Tree *startup = NULL;
   emit(p->imports, "const $lib_%s={", module);
   for (size_t i = 0; names[i]; i++) {
     char special[32];
@@ -5183,7 +5239,15 @@ static void link_members(Python *p, const char *module, const char *const *names
     snprintf(special, sizeof special, "__%.*s__", (int)length, names[i]);
     int plain = p->all_members || (is_sys && (p->public_imports & IMPORT_SYS_OWNERS)) ||
                 listed(p->members->buffer, names[i]);
-    if (is_sys && plain && !strcmp(names[i], "stdout")) {
+    if (is_sys && plain &&
+        listed(" abiflags api_version dont_write_bytecode flags platlibdir "
+               "pycache_prefix ",
+               names[i])) {
+      if (!startup) {
+        startup = parse_request(p, PY_STARTUP);
+      }
+      link_startup(p, startup, names[i]);
+    } else if (is_sys && plain && !strcmp(names[i], "stdout")) {
       emit(p->imports, "get stdout(){return $sys_stdout();},"
                        "set stdout(stream){$sys_stdout.set(stream);},");
     } else if (is_sys && plain && !strcmp(names[i], "__stdin__")) {
@@ -6613,7 +6677,7 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
       Source description = *m->source;
       description.path = short_path(p, m->path);
       p->source = &description;
-      Tree *data = parse_request(p, 1);
+      Tree *data = parse_request(p, PY_CODE);
       p->source = main->source;
       emit(p, "const $codes%u=$codeInfo.add(%u,%s);\n", m->id, m->id,
            text(data, "metadata"));
