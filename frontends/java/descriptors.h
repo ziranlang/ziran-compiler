@@ -10,7 +10,15 @@ typedef struct {
 static const char *class_object(Java *j, const char *name);
 static const char *ipp_name(Java *j, const char *kind);
 
+#include "android_camera_keys.h"
+
 static const char *descriptor_class(Java *j, const char *kind) {
+  if (!strcmp(kind, "CameraKey")) {
+    return "owner:string;name:string;constructor(owner:string,name:string){this.owner="
+           "owner;this.name=name;}"
+           "getName():string{return this.name;}"
+           "toString():string{return this.owner+'.Key('+this.name+')';}";
+  }
   if (!strcmp(kind, "IcuBlock")) {
     return "n:string;id:number;constructor(n:string,id:number){this.n=n;this.id=id;}"
            "toString():string{return this.n;}getID():number{return this.id;}"
@@ -245,9 +253,15 @@ static Name *android_block(Java *j, const char *key) {
 
 static Name *sdk_descriptor(Java *j, const char *key) {
   size_t lo = 0, hi = sizeof jdk_descriptors / sizeof *jdk_descriptors;
+  const JdkDescriptor *table = jdk_descriptors;
+  static const char camera[] = "android.hardware.camera2.";
+  if (java_profile() != JAVA_JDK && !strncmp(key, camera, sizeof camera - 1)) {
+    table = android_camera_keys;
+    hi = sizeof android_camera_keys / sizeof *android_camera_keys;
+  }
   while (lo < hi) {
     size_t mid = lo + (hi - lo) / 2;
-    const JdkDescriptor *row = &jdk_descriptors[mid];
+    const JdkDescriptor *row = &table[mid];
     int order = strcmp(key, row->field);
     if (order < 0) {
       hi = mid;
