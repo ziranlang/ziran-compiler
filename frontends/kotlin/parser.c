@@ -96,7 +96,7 @@ typedef struct {
       layout_receiver, collecting;
   Text room_tables;
   int room_version, room_open, datastore_used, android_context;
-  int barcode_used, digest_used, byte_transform;
+  int health_used, barcode_used, digest_used, byte_transform;
   int uuid_used, utf8_used, intent_used, broadcast_used, alarm_used, notification_used,
       power_used, media_used, sensors_used, shortcut_used;
   int room_dao, room_star, room_entity, time_star, calendar, zoned_time, monitor_used,
@@ -631,6 +631,7 @@ static void annotations(Parser *p) {
 #include "android_gatt.h"
 #include "android_ble.h"
 #include "android_barcode.h"
+#include "android_health.h"
 #include "android_context.h"
 #include "android_receivers.h"
 #include "android_services.h"
@@ -1192,6 +1193,9 @@ static int integer_items(Parser look) {
 }
 
 static Text carry_element(Parser *p, Text source, Text result) {
+  if (collection_expression(p->set_expressions, source)) {
+    collection_result(p, &p->set_expressions, result);
+  }
   Text item = element_type(p, source);
   if (item) {
     associate(p, &p->element_types, result, item);
@@ -1368,6 +1372,7 @@ static Text literal(Parser *p, Text t) {
     p->serializable_used |= q.serializable_used;
     p->datastore_used |= q.datastore_used;
     p->uuid_used |= q.uuid_used;
+    p->health_used |= q.health_used;
     p->barcode_used |= q.barcode_used;
     p->digest_used |= q.digest_used;
     p->json_used |= q.json_used;
@@ -2108,6 +2113,10 @@ static Text primary(Parser *p, Numeric *kind) {
     Text constant = android_constant(p, n, owner);
     if (constant) {
       return constant;
+    }
+    Text health = health_expression(p, n, owner);
+    if (health) {
+      return health;
     }
     if ((owner && !strcmp(owner, "android.provider.DocumentsContract")) ||
         (!owner && !strcmp(n, "DocumentsContract") &&
@@ -3607,6 +3616,20 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
   }
   /* A coroutine launch takes a suspending block. Preserve calls such as
    * ActivityResultLauncher.launch(value) that have no trailing block. */
+  if (!strcmp(n, "chunked") && at(p, "(") && !has(p->extensions, n) &&
+      !strcmp(dot, ".")) {
+    p->list_init = 1;
+    return fmt(p,
+               "(($xs:any[],$n:number)=>{if($n<=0)throw "
+               "{$exception:'IllegalArgumentException'};const $out:any[]=[];for(let "
+               "$i=0;$i<$xs.length;$i+=$n)$out.push($kList($xs.slice($i,$i+$n)));"
+               "return $kList($out);})(%s,%s)",
+               x, arguments(p));
+  }
+  Text health = health_member(p, x, n);
+  if (health) {
+    return health;
+  }
   Text imported = lookup(p->type_imports, n);
   if (p->in_suspend && coroutine_symbol(p, n, imported, "awaitAll") &&
       !has(p->extensions, n) && at(p, "(")) {
@@ -4652,6 +4675,12 @@ static Text member(Parser *p, Text x, Text dot, Numeric *kind) {
       !strcmp(dot, ".")) {
     *kind = receiver;
     p->coerce = 1;
+    if (!strncmp(a, "$kotlinRange(", 13)) {
+      return fmt(p,
+                 "(($v:number,$r:number[])=>$coerceIn($v,$r.length?$r[0]:0,$r.length?$"
+                 "r[$r.length-1]:-1))(%s,%s)",
+                 x, a);
+    }
     return fmt(p, "$coerceIn(%s,%s)", x, a);
   }
   if ((!strcmp(n, "substringBefore") || !strcmp(n, "substringAfter")) &&
@@ -6163,6 +6192,9 @@ static Node *kotlin_tree(Parser *p, Text body) {
           body);
     }
   }
+  if (p->health_used) {
+    body = fmt(p, "%s%s", health_support, body);
+  }
   if (p->barcode_used) {
     body = fmt(p, "%s%s", android_barcode_support, body);
   }
@@ -6344,8 +6376,8 @@ static Node *kotlin_tree(Parser *p, Text body) {
   if (p->mutex_used) {
     body = fmt(p, "%s%s", mutex_support, body);
   }
-  if (p->jobs_used || p->pcm_used || p->gatt_used || p->sensors_used ||
-      p->activity_launcher_used) {
+  if (p->health_used || p->jobs_used || p->pcm_used || p->gatt_used ||
+      p->sensors_used || p->activity_launcher_used) {
     body = fmt(p, "import {schedule as $kSchedule} from 'ziran/process/schedule';\n%s",
                body);
   }

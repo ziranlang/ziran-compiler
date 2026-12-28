@@ -11,6 +11,10 @@ static Text android_context_type(Parser *p, Text n) {
     p->android_context = p->map_used = 1;
     return "$KBundle";
   }
+  Text health = health_type(p, n, imported);
+  if (health) {
+    return health;
+  }
   Text barcode = barcode_type(p, n, imported);
   if (barcode) {
     return barcode;

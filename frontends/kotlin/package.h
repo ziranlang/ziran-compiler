@@ -170,6 +170,7 @@ Node *kotlin_package_parse(Frontend *f, Source *entry, const char **paths,
     shared.room_open |= p.room_open;
     shared.datastore_used |= p.datastore_used;
     shared.uuid_used |= p.uuid_used;
+    shared.health_used |= p.health_used;
     shared.barcode_used |= p.barcode_used;
     shared.digest_used |= p.digest_used;
     shared.utf8_used |= p.utf8_used;

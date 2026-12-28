@@ -594,6 +594,20 @@ static Text compose_builtin(Parser *p, Text n, size_t site) {
       }
       Parser custom = q;
       Text contracts = next(&q);
+      if (drawing_symbol(&q, contracts, "androidx.health.connect.client.",
+                         "PermissionController") &&
+          take(&q, ".") && take(&q, "createRequestPermissionResultContract") &&
+          take(&q, "(") && take(&q, ")") && take(&q, ")")) {
+        Text callback = named_lambda(&q, 0, n);
+        *p = q;
+        p->compose_used = p->activity_launcher_used = p->activity_result_used =
+            p->android_context = p->intent_used = p->map_used = 1;
+        health_type(p, contracts, lookup(p->type_imports, contracts));
+        return fmt(p,
+                   "$resultLauncher($scope,'%u:%zu',%s,(input:any)=>input,(r:any)=>$"
+                   "kSet(r.value),$hcCall)",
+                   p->file_id, site, callback);
+      }
       if (lookup(p->source_types, contracts) && at(&q, "(")) {
         if (!p->rendering && !p->collecting) {
           source_error(p->src, site, "activity launcher outside composition");
@@ -1140,17 +1154,20 @@ static const char activity_launcher_support[] =
     "reply.data.data==='string'?$AndroidUri.parse(reply.data.data):null;\n"
     "}\n"
     "function "
-    "$resultLauncher(scope:any,site:string,callback:any,encode:any,decode:any):any {\n"
+    "$resultLauncher(scope:any,site:string,callback:any,encode:any,decode:any,provider:"
+    "any=null):any {\n"
     "  const state:any=$remember(scope,site,[],()=>{\n"
     "    const self:any={active:false,jobs:Object.create(null)};\n"
     "    self.launch=(input:any)=>{\n"
     "      if(!self.active)throw {$exception:'IllegalStateException',message:'Launcher "
     "is not registered'};\n"
-    "      const id=$activityCall({op:'launch',intent:self.encode(input)}).id;\n"
+    "      const call=provider||$activityCall;const "
+    "id=call(provider?{op:'launch',permissions:input}:{op:'launch',intent:self.encode("
+    "input)}).id;\n"
     "      const poll=()=>{\n"
     "        if(!self.active)return;\n"
     "        delete self.jobs[id];\n"
-    "        const reply=$activityCall({op:'poll',id});\n"
+    "        const reply=call({op:'poll',id});\n"
     "        if(reply.pending)self.jobs[id]=$kSchedule(poll,32);\n"
     "        else self.callback(self.decode(reply));\n"
     "      };\n"
@@ -1164,7 +1181,7 @@ static const char activity_launcher_support[] =
     "      state.active=false;\n"
     "      for(const key of Object.keys(state.jobs)){\n"
     "        state.jobs[key]();delete state.jobs[key];\n"
-    "        $activityCall({op:'cancel',id:Number(key)});\n"
+    "        (provider||$activityCall)({op:'cancel',id:Number(key)});\n"
     "      }\n"
     "      state.callback=null;state.encode=null;state.decode=null;\n"
     "    };\n"
