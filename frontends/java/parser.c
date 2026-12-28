@@ -222,6 +222,7 @@ static void declare(Java *j, Name **names, const char *name, const char *type,
 }
 
 static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
+#include "android_callbacks.h"
 #include "android_sdk.h"
 
 const char *java_sdk_binary_name(const char *canonical) {
@@ -229,7 +230,6 @@ const char *java_sdk_binary_name(const char *canonical) {
   return type ? type->binary : NULL;
 }
 
-#include "android_callbacks.h"
 #include "module_info.h"
 
 /* A named package describes its directory below the source root. */
@@ -557,6 +557,7 @@ static void binding(Java *j, const char *name, const char *simple, size_t at,
             /* Raw Java actions in Android callbacks accept user classes as
              * well as lambda objects. Record only explicit SDK imports. */
             if (!strcmp(name, "java.lang.Runnable") ||
+                !strcmp(name, "java.util.concurrent.Callable") ||
                 !strcmp(name, "java.util.function.Consumer")) {
               declare(j, &j->android_actions, name, simple, 0);
             }

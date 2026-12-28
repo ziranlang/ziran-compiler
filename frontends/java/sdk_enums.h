@@ -92,6 +92,19 @@ static void emit_sdk_enums(Java *j) {
   for (Name *type = j->sdk_enums; type; type = type->next) {
     const char *id = type->type;
     const char *kind = time_enum_type(type->name) ? "$TimeEnum" : "$JdkEnum";
+    /* Preserve enum identity across structurally typed callback parameters. */
+    for (size_t i = 0;
+         i < sizeof android_callback_enums / sizeof *android_callback_enums; ++i) {
+      if (!strcmp(type->name, android_callback_enums[i].owner)) {
+        kind = format(j, "%sValue", id);
+        write_word(&out,
+                   format(j,
+                          "class %s extends $JdkEnum { constructor(n:string,i:number) "
+                          "{ super(n,i); } %s():void {} }",
+                          kind, android_callback_enums[i].marker));
+        break;
+      }
+    }
     write_word(&out, format(j, "const %s: %s[] = [];", id, kind));
     for (Name *m = type->members; m; m = m->next) {
       if (time_enum_type(type->name)) {
@@ -100,7 +113,7 @@ static void emit_sdk_enums(Java *j) {
                           m->name, m->steps, strrchr(type->name, '.') + 1));
         continue;
       }
-      write_word(&out, format(j, "%s[%d] = new $JdkEnum('%s', %d);", id, m->steps,
+      write_word(&out, format(j, "%s[%d] = new %s('%s', %d);", id, m->steps, kind,
                               m->name, m->steps));
     }
     write_word(
