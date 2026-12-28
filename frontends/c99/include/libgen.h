@@ -3,7 +3,9 @@
 #include <string.h>
 #include <stdlib.h>
 
-static inline char *__c_path_part(const char *path, int directory, char **slot) {
+static inline const char *__c_path_span(const char *path, int directory,
+                                        size_t *length) {
+  *length = 1;
   if (!path || !*path) {
     return ".";
   }
@@ -31,13 +33,45 @@ static inline char *__c_path_part(const char *path, int directory, char **slot) 
     end = begin;
     begin = 0;
   }
-  size_t n = end - begin;
+  *length = end - begin;
+  return path + begin;
+}
+
+static inline int __c_path_part_r(const char *path, int directory, char *buf,
+                                  size_t size) {
+  size_t length;
+  const char *part = __c_path_span(path, directory, &length);
+  if (buf) {
+    if (size) {
+      size_t count = length < size ? length : size - 1;
+      memmove(buf, part, count);
+      buf[count] = 0;
+    }
+    if (length >= size) {
+      errno = ERANGE;
+      return -1;
+    }
+  }
+  return (int)length;
+}
+
+static inline int basename_r(const char *path, char *buf, size_t size) {
+  return __c_path_part_r(path, 0, buf, size);
+}
+
+static inline int dirname_r(const char *path, char *buf, size_t size) {
+  return __c_path_part_r(path, 1, buf, size);
+}
+
+static inline char *__c_path_part(const char *path, int directory, char **slot) {
+  size_t n;
+  const char *part = __c_path_span(path, directory, &n);
   char *result = malloc(n + 1);
   if (!result) {
     errno = ENOMEM;
     return NULL;
   }
-  memcpy(result, path + begin, n);
+  memcpy(result, part, n);
   result[n] = 0;
   free(*slot);
   *slot = result;
