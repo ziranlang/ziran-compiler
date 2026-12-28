@@ -166,6 +166,7 @@ static PyModule *read_module(Python *p, const char *name) {
 static const struct {
   const char *name, *object;
 } intrinsic_modules[] = {{"builtins", "$builtins"},
+                         {"sys", "$lib_sys"},
                          {"math", "$math"},
                          {"xml", "$lib_xml"},
                          {"json", "$lib_json"},

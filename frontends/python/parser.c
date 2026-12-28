@@ -5287,7 +5287,13 @@ static void link_members(Python *p, const char *module, const char *const *names
  * linked objects back direct imports, from-imports and reads through the owner. */
 static void link_public_imports(Python *p) {
   unsigned owners = p->public_imports;
-  if (owners & IMPORT_SYS_OWNERS) {
+  /* sys is present at startup. A dynamic import can request it even when
+   * there is no import statement to link its namespace. */
+  if (p->finds_modules) {
+    read_dotted(p, "sys");
+    p->imports_sys = 1;
+  }
+  if ((owners & IMPORT_SYS_OWNERS) || p->finds_modules) {
     link_members(p, "sys", library_exports("sys"));
   }
   if (owners & IMPORT_ENCODINGS) {
