@@ -482,11 +482,17 @@ static inline double __c_log_gamma(double x) {
   if (!isfinite(x)) {
     return fabs(x);
   }
+  if (x && fabs(x) < 0x1p-54) {
+    return -log(fabs(x));
+  }
   if (x <= 0) {
     if (x == floor(x)) {
       return HUGE_VAL;
     }
-    return log(M_PI) - log(fabs(sin(M_PI * fmod(x, 2)))) - __c_log_gamma(1 - x);
+    /* Reduce before multiplying by pi. A rounded multiple of pi would
+     * otherwise obscure the distance from a nearby pole. */
+    double distance = fabs(x - round(x));
+    return log(M_PI) - log(sin(M_PI * distance)) - __c_log_gamma(1 - x);
   }
   if (x == 1 || x == 2) {
     return 0;
@@ -526,7 +532,7 @@ static inline double lgamma(double x) {
 }
 
 static inline double tgamma(double x) {
-  if (!x) {
+  if (fabs(x) < 0x1p-54) {
     return 1 / x;
   }
   if (x < 0 && x == floor(x)) {
@@ -540,14 +546,26 @@ static inline double tgamma(double x) {
     return product;
   }
   double value = exp(__c_log_gamma(x));
-  return x < 0 && sin(M_PI * fmod(x, 2)) < 0 ? -value : value;
+  return x < 0 && fmod(floor(-x), 2) == 0 ? -value : value;
 }
 
-/* Dekker's split retains the product residual. Align the operands by powers
- * of two to avoid intermediate overflow, then compensate the addition. */
+/* Recover the low part of a finite addition. The subtraction from the
+ * larger operand is exact and the two returned parts sum to a + b. */
+static inline double __c_add_error(double a, double b, double sum) {
+  return fabs(a) >= fabs(b) ? (a - sum) + b : (b - sum) + a;
+}
+
+/* Dekker's split retains the product residual. Work with normalized inputs
+ * so overflow and gradual underflow occur only at the final scaling. */
 static inline double fma(double x, double y, double z) {
-  if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !x || !y || !z) {
+  if (!isfinite(x) || !isfinite(y) || !x || !y) {
     return x * y + z;
+  }
+  if (!isfinite(z)) {
+    return z;
+  }
+  if (!z) {
+    return x * y;
   }
   int ex, ey, ez;
   double a = frexp(x, &ex), b = frexp(y, &ey), c = frexp(z, &ez);
@@ -555,18 +573,43 @@ static inline double fma(double x, double y, double z) {
   if (ez - scale > 55) {
     return z;
   }
-  if (scale - ez > 110) {
-    return x * y;
-  }
-  c = scalbn(c, ez - scale);
+  /* A product has at most 106 bits. A smaller addend can still break
+   * a tie, so keep its direction even at extreme exponent differences. */
+  c = scale - ez > 110 ? copysign(0x1p-112, c) : scalbn(c, ez - scale);
   double split = 134217729 * a;
   double ah = split - (split - a), al = a - ah;
   split = 134217729 * b;
   double bh = split - (split - b), bl = b - bh;
   double p = a * b, sum = p + c;
   double residual = ((ah * bh - p) + ah * bl + al * bh) + al * bl;
-  double rest = fabs(p) >= fabs(c) ? (p - sum) + c : (c - sum) + p;
-  return scalbn(sum + (rest + residual), scale);
+  double rest = __c_add_error(p, c, sum);
+  double low = rest + residual;
+  double tail = __c_add_error(rest, residual, low);
+  /* Round an inexact correction to odd so the next addition sees which
+   * side of a halfway case the exact product lies on. */
+  if (tail) {
+    union {
+      double value;
+      unsigned long long bits;
+    } correction = {low};
+
+    if (!(correction.bits & 1)) {
+      low = nextafter(low, copysign(INFINITY, tail));
+    }
+  }
+  double total = sum + low;
+  if (scale < DBL_MIN_EXP + 2 * DBL_MANT_DIG) {
+    /* A subnormal result rounds to whole multiples of 2^-1074. If the
+     * first rounding landed on a midpoint, resolve it before scaling. */
+    double units = scalbn(fabs(total), scale + 1074);
+    if (units - floor(units) == 0.5) {
+      double lost = __c_add_error(sum, low, total);
+      if (lost) {
+        total = nextafter(total, copysign(INFINITY, lost));
+      }
+    }
+  }
+  return scalbn(total, scale);
 }
 
 static inline double scalbln(double x, long n) {

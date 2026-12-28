@@ -860,7 +860,8 @@ static const struct {
      "    BigInt(st.st_atime) * 1000000000n + BigInt(st.accessed_ns),\n"
      "    BigInt(st.st_mtime) * 1000000000n + BigInt(st.modified_ns),\n"
      "    BigInt(st.st_ctime) * 1000000000n\n"
-     "  ]), api.terminal_size, api.sched_param, api.statvfs_result);\n"
+     "  ]), api.terminal_size, api.sched_param, api.statvfs_result,\n"
+     "    api.times_result, api.uname_result);\n"
      "}\n"},
     {"$codecsModule", "function $codecsModule(source) {\n"
                       "  if (source.StreamReader.charbuffertype === undefined) "

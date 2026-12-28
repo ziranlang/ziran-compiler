@@ -5603,6 +5603,7 @@ static const struct {
                            {"$fiGzip", "python-compression/gzip.c"},
                            {"$fiIo", "python-io/io.c"},
                            {"$floatRepr", "python/floats.c"},
+                           {"$specialMath", "python/special_math.c"},
                            {"$formatAPI", "python/format.c"},
                            {"$stringRegex", "python-re/re.c"},
                            {"$formatter", "python-string/formatter.c"},
