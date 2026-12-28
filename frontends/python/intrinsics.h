@@ -244,7 +244,6 @@ static const struct {
     {"$lib_reprlib", reprlib_source},
     {"$lib_getopt", getopt_source},
     {"$lib_graphlib", graphlib_source},
-    {"$lib_contextlib", contextlib_source},
     {"$lib_copyreg", copyreg_source},
     {"$lib_copy", copy_source},
     {"$lib_json", json_source},
@@ -3257,6 +3256,7 @@ static const struct {
                   "  _reset_caches:cls=>cls._abc_caches_clear()\n"
                   "};\n"},
 #include "collections_module.h"
+    {"$lib_contextlib", contextlib_source},
     {"$lib__collections_abc", collections_abc_source},
 #include "collections_wrappers.h"
     {"$lib_time", clock_source},
