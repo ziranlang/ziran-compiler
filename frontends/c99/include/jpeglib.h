@@ -279,4 +279,6 @@ static inline boolean jpeg_finish_decompress(j_decompress_ptr c) {
   jpeg_destroy_decompress(c);
   return TRUE;
 }
+
+#include <__jpeg_write.h>
 #endif
