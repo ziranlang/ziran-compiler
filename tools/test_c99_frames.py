@@ -50,6 +50,16 @@ int main(void) {
   if (__atomic_fetch_sub(p, 2, 1) != 7 || __atomic_fetch_or(p, 8, 2) != 5) return 2;
   if (__atomic_fetch_and(p, 9, 3) != 13 || __atomic_fetch_xor(p, 2, 4) != 9) return 3;
   if (__atomic_exchange_n(p, 1, 5) != 11 || *p != 1) return 4;
+  uint8_t *cursor = a;
+  unsigned step = 1;
+  if (__atomic_sub_fetch(cursor++, step++, __ATOMIC_ACQ_REL) != 255 ||
+      a[0] != 255 || cursor != a+1 || step != 2) return 13;
+  if (__atomic_add_fetch(a, 2, 0) != 1 || a[0] != 1) return 14;
+  if (__atomic_or_fetch(a, 14, 1) != 15 || __atomic_and_fetch(a, 7, 2) != 7 ||
+      __atomic_xor_fetch(a, 6, 3) != 1 || a[0] != 1) return 15;
+  uint64_t count = UINT64_MAX;
+  if (__atomic_add_fetch(&count, 1, 5) || count) return 16;
+  if (__atomic_sub_fetch(&count, 1, 4) != UINT64_MAX || count != UINT64_MAX) return 17;
   volatile int word = 1;
   int prior = 1;
   if (!__atomic_compare_exchange_n(&word, &prior, 2, 0, 5, 5) || word != 2) return 11;
@@ -106,6 +116,8 @@ def main():
                                      ('signal_fence(__ATOMIC_SEQ_CST)', 'signal_fence(8)', 'fence order'),
                                      ('1, 4, 2)', '1, 4, 3)', 'failure order'),
                                      ('volatile int word', 'const int word', 'writable object'),
+                                     ('sub_fetch(cursor++', 'sub_fetch(&cursor', 'invalid object'),
+                                     ('add_fetch(a, 2, 0)', 'add_fetch(a, 2, -1)', 'invalid atomic order'),
                                      ('int prior', 'volatile int prior', 'expected pointer'),
                                      ('int prior', 'const int prior', 'expected pointer'),
                                      ('&expected, 6', 'p, 6', 'expected pointer')]:

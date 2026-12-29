@@ -1116,6 +1116,11 @@ static CExpr *atomic_expression(C99 *c, const char *name, const CTok *location) 
                     {"fetch_and", CX_ATOMIC_FETCH, '&'},
                     {"fetch_or", CX_ATOMIC_FETCH, '|'},
                     {"fetch_xor", CX_ATOMIC_FETCH, '^'},
+                    {"add_fetch", CX_ATOMIC_UPDATE, '+'},
+                    {"sub_fetch", CX_ATOMIC_UPDATE, '-'},
+                    {"and_fetch", CX_ATOMIC_UPDATE, '&'},
+                    {"or_fetch", CX_ATOMIC_UPDATE, '|'},
+                    {"xor_fetch", CX_ATOMIC_UPDATE, '^'},
                     {"exchange_n", CX_ATOMIC_EXCHANGE, 0},
                     {"compare_exchange_n", CX_ATOMIC_COMPARE, 0}};
 
@@ -1135,7 +1140,7 @@ static CExpr *atomic_expression(C99 *c, const char *name, const CTok *location) 
   CType *pointer = decay(c, e->a);
   if (pointer->kind != C_POINTER ||
       (!c99_is_integer(pointer->base) && pointer->base->kind != C_POINTER) ||
-      (e->kind == CX_ATOMIC_FETCH &&
+      ((e->kind == CX_ATOMIC_FETCH || e->kind == CX_ATOMIC_UPDATE) &&
        (pointer->base->kind == C_POINTER || pointer->base->kind == C_BOOL))) {
     c99_error(c, location->line, location->file, "invalid object for __atomic_%s",
               name);

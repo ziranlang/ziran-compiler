@@ -3970,6 +3970,7 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
   case CX_ATOMIC_LOAD:
   case CX_ATOMIC_STORE:
   case CX_ATOMIC_FETCH:
+  case CX_ATOMIC_UPDATE:
   case CX_ATOMIC_EXCHANGE:
   case CX_ATOMIC_COMPARE: {
     /* ZX linear memory belongs to one thread. Evaluate each operand once,
@@ -3996,8 +3997,11 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
       linear_store(e, expected, old, object);
       patch(e, done, 0, here(e));
     } else if (x->kind != CX_ATOMIC_LOAD) {
-      if (x->kind == CX_ATOMIC_FETCH) {
+      if (x->kind == CX_ATOMIC_FETCH || x->kind == CX_ATOMIC_UPDATE) {
         value = typed_binary(e, x->op, old, value, object);
+        if (x->kind == CX_ATOMIC_UPDATE) {
+          *out = typed_narrow(e, value, object);
+        }
       }
       linear_store(e, address, value, object);
     }
