@@ -1140,7 +1140,12 @@ static uint32_t *analyze(Lower *l) {
         l->cell[slot] = 1;
       }
     }
-    const char *roles = zx01_roles(code);
+    /* Most instructions here are typed register operations. Index the
+       compatibility schema directly, keeping non-byte IR tags out. */
+#define COMPAT_ROLES(name, id, count, roles) [id] = roles,
+    static const char *const layouts[256] = {ZX01_COMPATIBILITY(COMPAT_ROLES)};
+#undef COMPAT_ROLES
+    const char *roles = code < 256 ? layouts[code] : NULL;
     int dest = 1;
 #define READ(r)                                                                        \
   do {                                                                                 \
@@ -2845,46 +2850,22 @@ static int clean_mixed_value(const CleanOp *op, uint32_t k) {
 /* Total, identity-free operations only. Retain checked conversions and unboxing,
  * integer division, memory, allocation, calls and all debug records. A box that
  * nothing reads goes too: one dynamic value keeps a function off the typed route. */
-static int pure_operation(uint32_t code, uint32_t type, const uint32_t *args) {
-  switch (code) {
-  case ZX01_CONVERT:
-    /* The checked float to integer modes trap. */
-    return args[0] != 5 && args[0] != 6;
-  case ZX01_BOX:
-  case ZX01_GLOBAL_GET:
-  case ZX01_CONST:
-  case ZX01_STRING:
-  case ZX01_UNDEFINED:
-  case ZX01_NULL:
-  case ZX01_BITS:
-  case ZX01_SELECT:
-  case ZX01_ADD:
-  case ZX01_SUB:
-  case ZX01_MUL:
-  case ZX01_DIV:
-  case ZX01_FREM:
-  case ZX01_BAND:
-  case ZX01_BOR:
-  case ZX01_XOR:
-  case ZX01_SHL:
-  case ZX01_LSHR:
-  case ZX01_ASHR:
-  case ZX01_COMPARE:
-  case ZX01_NEG:
-  case ZX01_FLOOR:
-  case ZX01_CEIL:
-  case ZX01_TRUNC:
-  case ZX01_SQRT:
-  case ZX01_NOT:
-    return type != ZX01_VOID;
-  default:
-    return 0;
-  }
-}
+static const unsigned char total_operation[256] = {
+    [ZX01_BOX] = 1,       [ZX01_GLOBAL_GET] = 1, [ZX01_CONST] = 1, [ZX01_STRING] = 1,
+    [ZX01_UNDEFINED] = 1, [ZX01_NULL] = 1,       [ZX01_BITS] = 1,  [ZX01_SELECT] = 1,
+    [ZX01_ADD] = 1,       [ZX01_SUB] = 1,        [ZX01_MUL] = 1,   [ZX01_DIV] = 1,
+    [ZX01_FREM] = 1,      [ZX01_BAND] = 1,       [ZX01_BOR] = 1,   [ZX01_XOR] = 1,
+    [ZX01_SHL] = 1,       [ZX01_LSHR] = 1,       [ZX01_ASHR] = 1,  [ZX01_COMPARE] = 1,
+    [ZX01_NEG] = 1,       [ZX01_FLOOR] = 1,      [ZX01_CEIL] = 1,  [ZX01_TRUNC] = 1,
+    [ZX01_SQRT] = 1,      [ZX01_NOT] = 1,
+};
 
-static int clean_pure(const CleanOp *op) {
-  return pure_operation(op->op, op->type, op->a);
-}
+/* The only operand-dependent case is a checked float-to-integer conversion.
+   Both callers read the encoded opcode byte or a known scalar opcode. */
+#define PURE_OPERATION(code, type, args)                                               \
+  ((code) == ZX01_CONVERT ? (args)[0] != 5 && (args)[0] != 6                           \
+                          : (type) != ZX01_VOID && total_operation[(code)])
+#define CLEAN_PURE(inst) PURE_OPERATION((inst)->op, (inst)->type, (inst)->a)
 
 /* No error and no call comes from these, so nothing asks for their line. */
 static int clean_silent(const CleanOp *op) {
@@ -2910,7 +2891,7 @@ static int clean_silent(const CleanOp *op) {
   case ZX01_ARGUMENT:
     return 1;
   default:
-    return clean_pure(op);
+    return CLEAN_PURE(op);
   }
 }
 
@@ -3084,7 +3065,7 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
     /* Only scalar computations and calls reach here. Retain the source
      * line for calls and trapping operations without building a CleanOp. */
     uint32_t line = f->code_lines ? f->code_lines[i] : 0;
-    if (line && !pure_operation(code, type, out)) {
+    if (line && !PURE_OPERATION(code, type, out)) {
       located = made + 1;
       lines[made++] = line;
     } else {
@@ -3260,7 +3241,7 @@ static unsigned char *outlived_blocks(const CleanOp *ops, const CleanBlock *bs,
           continue;
         }
         uint32_t v = alias[op->a[k]];
-        if (owner[v] == b || defs[v] == NONE || clean_pure(&ops[defs[v]])) {
+        if (owner[v] == b || defs[v] == NONE || CLEAN_PURE(&ops[defs[v]])) {
           continue;
         }
         uint32_t type = ops[defs[v]].type;
@@ -3276,7 +3257,7 @@ static unsigned char *outlived_blocks(const CleanOp *ops, const CleanBlock *bs,
  * before. */
 static int only_returns(const CleanOp *ops, const CleanBlock *block) {
   const CleanOp *op = ops + block->start, *last = op + block->count - 1;
-  while (op < last && clean_pure(op)) {
+  while (op < last && CLEAN_PURE(op)) {
     op++;
   }
   return op == last && op->op == ZX01_RETURN;
@@ -3416,7 +3397,7 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
     }
     for (uint32_t j = count; j-- > 0;) {
       CleanOp *op = &ops[j];
-      if ((!op->type || !live[op->result]) && clean_pure(op)) {
+      if ((!op->type || !live[op->result]) && CLEAN_PURE(op)) {
         continue;
       }
       op->live = 1;
@@ -3476,7 +3457,8 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
     }
     for (uint32_t i = 0; i < changes; i++) {
       uint32_t v = queue[i];
-      alias[v] = clean_alias(alias, candidate[v]);
+      uint32_t a = candidate[v];
+      alias[v] = alias[a] == a ? a : clean_alias(alias, a);
     }
   } while (changes);
   free(dom);
@@ -3487,7 +3469,7 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
   /* Folding can redirect an earlier alias. Freeze each chain once before
    * liveness, lifetime checks and emission read its final representative. */
   for (uint32_t v = 0; v < values; v++) {
-    if (alias[v] != v) {
+    if (alias[alias[v]] != alias[v]) {
       clean_alias(alias, v);
     }
   }
@@ -3510,7 +3492,7 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
   }
   for (uint32_t j = 0; j < count; j++) {
     CleanOp *op = &ops[j];
-    if (!clean_pure(op)) {
+    if (!CLEAN_PURE(op)) {
       op->live = 1;
       /* Edge arguments are visited only for live destination parameters. */
       if (op->op == ZX01_JUMP || op->op == ZX01_SCOPE_EXIT) {
@@ -3617,7 +3599,7 @@ remap:
         continue;
       }
       (*instruction_count)++;
-      lines->words[lines->size++] = clean_silent(op) ? 0 : op->line;
+      lines->words[lines->size++] = op->line && !clean_silent(op) ? op->line : 0;
       /* Remap before moving: later intrinsic roles still need operand zero.
        * For edges the write index never overtakes the next unread argument. */
       uint32_t n = op->n;
@@ -3680,6 +3662,8 @@ remap:
 }
 
 #undef CLEAN_VALUE
+#undef CLEAN_PURE
+#undef PURE_OPERATION
 #undef MIXED_OPERANDS
 
 /* The table of lines: a list for each function, which is empty when none is known. */
