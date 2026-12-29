@@ -1,0 +1,30 @@
+program BuiltinStrings;
+var s: String;
+begin
+  s := 'Banana';
+  if Copy(s, 2, 3) <> 'ana' then WriteLn('Copy middle');
+  if Copy(s, 5, 20) <> 'na' then WriteLn('Copy tail');
+  if Copy(s, 7, 1) <> '' then WriteLn('Copy past end');
+  if Copy(s, 1, 0) <> '' then WriteLn('Copy zero count');
+  if Pos('ana', s) <> 2 then WriteLn('Pos first match');
+  if Pos('ban', s) <> 0 then WriteLn('Pos case sensitivity');
+  if Pos('', s) <> 0 then WriteLn('Pos empty needle');
+  if LowerCase('Az-09!') <> 'az-09!' then WriteLn('LowerCase');
+  if UpperCase('Az-09!') <> 'AZ-09!' then WriteLn('UpperCase');
+  if Trim('  a  b  ') <> 'a  b' then WriteLn('Trim interior');
+  if Trim('   ') <> '' then WriteLn('Trim blank');
+
+  Delete(s, 2, 3);
+  if s <> 'Bna' then WriteLn('Delete middle');
+  Delete(s, 4, 1);
+  if s <> 'Bna' then WriteLn('Delete past end');
+  Delete(s, 2, 20);
+  if s <> 'B' then WriteLn('Delete tail');
+  Insert('na', s, 20);
+  if s <> 'Bna' then WriteLn('Insert past end');
+  Insert('ana', s, 2);
+  if s <> 'Banana' then WriteLn('Insert middle');
+  Insert('!', s, 1);
+  if s <> '!Banana' then WriteLn('Insert first');
+  WriteLn('strings ok')
+end.
