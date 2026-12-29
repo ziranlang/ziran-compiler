@@ -2,7 +2,7 @@
  * docs/c99.md documents the deviation. */
 #ifndef ZIRAN_C99_MATH_H
 #define ZIRAN_C99_MATH_H
-#include <float.h>
+#include <__math_format.h>
 #include <errno.h>
 #define MATH_ERRNO 1
 #define MATH_ERREXCEPT 2
@@ -24,8 +24,6 @@
 #define M_SQRT2 1.41421356237309504880
 #define M_SQRT1_2 0.70710678118654752440
 
-double fabs(double);
-double floor(double);
 double ceil(double);
 double __c_math_fmod(double, double);
 double __c_math_sin(double);
@@ -97,16 +95,8 @@ typedef double double_t;
 #define FP_ILOGB0 INT_MIN
 #define FP_ILOGBNAN INT_MAX
 
-static inline int isnan(double x) {
-  return x != x;
-}
-
 static inline int isinf(double x) {
   return fabs(x) > DBL_MAX;
-}
-
-static inline int isfinite(double x) {
-  return fabs(x) <= DBL_MAX;
 }
 
 /* Report a domain error for a newly produced NaN, and a range error
@@ -196,10 +186,6 @@ static inline double hypot(double x, double y) {
 
 static inline double fmod(double x, double y) {
   return __c_math_result(x, y, __c_math_fmod(x, y));
-}
-
-static inline int signbit(double x) {
-  return x < 0 || (x == 0 && 1.0 / x < 0);
 }
 
 static inline int __classify(double x, double min) {
@@ -329,30 +315,6 @@ static inline double scalbn(double x, int n) {
 
 static inline double ldexp(double x, int n) {
   return scalbn(x, n);
-}
-
-static inline double frexp(double x, int *exponent) {
-  int e = 0;
-  if (x != 0 && isfinite(x)) {
-    while (fabs(x) >= 0x1p32) {
-      x *= 0x1p-32;
-      e += 32;
-    }
-    while (fabs(x) < 0x1p-32) {
-      x *= 0x1p32;
-      e -= 32;
-    }
-    while (fabs(x) >= 1.0) {
-      x *= 0.5;
-      e++;
-    }
-    while (fabs(x) < 0.5) {
-      x *= 2.0;
-      e--;
-    }
-  }
-  *exponent = e;
-  return x;
 }
 
 static inline int ilogb(double x) {

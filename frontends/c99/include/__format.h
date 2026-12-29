@@ -2,7 +2,8 @@
  * a character array. Keep the required length independent of the write limit. */
 #include <limits.h>
 #include <ctype.h>
-#include <math.h>
+#include <fenv.h>
+#include <__math_format.h>
 
 #if !__wide_format
 /* A binary64 number is an integer times a power of two. For negative
