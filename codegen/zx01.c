@@ -639,9 +639,24 @@ static void flush_values(Lower *l, uint32_t first, uint32_t second) {
   }
 }
 
+/* Shared by the data-flow passes. Unlisted opcodes write operand zero.
+ * Keep the default for out-of-range internal codes until encoding diagnoses
+ * them, without indexing outside the table. */
+enum { NO_RESULT = 1, TERMINAL = 2 };
+static const unsigned char effects[] = {
+    [ZX_OP_BRANCH] = TERMINAL, [ZX_OP_JUMP] = TERMINAL,
+    [ZX_OP_THROW] = TERMINAL, [ZX_OP_RETURN] = TERMINAL,
+    [ZX_OP_SET] = NO_RESULT, [ZX_OP_LINE] = NO_RESULT,
+    [ZX_OP_TYPED_STORE] = NO_RESULT, [ZX_OP_LOCAL_SET] = NO_RESULT,
+    [ZX_OP_LOCAL_NEW] = NO_RESULT, [ZX_OP_CAPTURE_SET] = NO_RESULT,
+    [ZX_OP_GLOBAL_SET] = NO_RESULT, [ZX_OP_CLEAR] = NO_RESULT};
+
 static int ends_block(uint32_t op) {
-  return op == ZX_OP_BRANCH || op == ZX_OP_JUMP || op == ZX_OP_THROW ||
-         op == ZX_OP_RETURN;
+  return op < sizeof effects && effects[op] == TERMINAL;
+}
+
+static int defines_register(uint32_t op) {
+  return op >= sizeof effects || !effects[op];
 }
 
 enum { FLOW_ARGUMENT = 1, FLOW_SHARED };
@@ -709,13 +724,6 @@ static uint32_t defined_type(const Lower *l, const ZxInstruction *op,
   default:
     return l->precise ? inferred_type(l, op, state) : ZX01_DYN;
   }
-}
-
-static int defines_register(uint32_t code) {
-  return !ends_block(code) && !zx01_setter(code) && code != ZX_OP_LINE &&
-         code != ZX_OP_TYPED_STORE && code != ZX_OP_LOCAL_SET &&
-         code != ZX_OP_LOCAL_NEW && code != ZX_OP_CAPTURE_SET &&
-         code != ZX_OP_GLOBAL_SET && code != ZX_OP_CLEAR;
 }
 
 /* Only differing states with a nonempty source and a non-dynamic target

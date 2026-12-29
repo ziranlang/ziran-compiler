@@ -260,8 +260,6 @@ typedef struct {
   int undefined;  /* some path reaches here before the first write */
 } CounterRange;
 
-static int defines_register(uint32_t code);
-
 static const CounterRange counter_none = {1, 0, 0};
 
 static int counter_constant(const ZxInstruction *op, int64_t *value) {
