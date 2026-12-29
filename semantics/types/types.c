@@ -3020,7 +3020,11 @@ static const char *const typed_om_constructors[] = {"CSSKeywordValue",
                                                     "CSSVariableReferenceValue"};
 
 /* Non-constructible DOM interfaces expose a Window value and an instance type. */
-static const char *const web_interfaces[] = {"HTMLDocument",
+static const char *const web_interfaces[] = {"AnimationTimeline",
+                                             "AnimationEffect",
+                                             "CSSAnimation",
+                                             "CSSTransition",
+                                             "HTMLDocument",
                                              "XMLDocument",
                                              "DOMImplementation",
                                              "CDATASection",
@@ -3590,10 +3594,12 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "Blob") || !strcmp(name, "Storage") ||
            !strcmp(name, "FileReader") || !strcmp(name, "XMLHttpRequest") ||
            !strcmp(name, "PeriodicWave") || !strcmp(name, "TextTrack") ||
-           !strcmp(name, "ViewTransition") || !strcmp(name, "NavigationActivation") ||
-           !strcmp(name, "AudioBuffer") || !strcmp(name, "OfflineAudioContext") ||
-           !strcmp(name, "BaseAudioContext") || !strcmp(name, "AudioNode") ||
-           !strcmp(name, "AudioDestinationNode") ||
+           !strcmp(name, "Animation") || !strcmp(name, "DocumentTimeline") ||
+           !strcmp(name, "ViewTimeline") || !strcmp(name, "ScrollTimeline") ||
+           !strcmp(name, "KeyframeEffect") || !strcmp(name, "ViewTransition") ||
+           !strcmp(name, "NavigationActivation") || !strcmp(name, "AudioBuffer") ||
+           !strcmp(name, "OfflineAudioContext") || !strcmp(name, "BaseAudioContext") ||
+           !strcmp(name, "AudioNode") || !strcmp(name, "AudioDestinationNode") ||
            !strcmp(name, "OfflineAudioCompletionEvent") || !strcmp(name, "FormData") ||
            !strcmp(name, "Window") || !strcmp(name, "TouchList") ||
            !strcmp(name, "StaticRange") || !strcmp(name, "Range") ||
@@ -6430,6 +6436,11 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "EventSource",
                                              "WebSocket",
                                              "Event",
+                                             "Animation",
+                                             "DocumentTimeline",
+                                             "ScrollTimeline",
+                                             "ViewTimeline",
+                                             "KeyframeEffect",
                                              "AnimationEvent",
                                              "ClipboardEvent",
                                              "CompositionEvent",
@@ -6681,6 +6692,8 @@ static Type *document_type(Frontend *f) {
   property(f, document, "documentElement", node, 0);
   property(f, document, "head", node, 0);
   property(f, document, "activeElement", node, 0);
+  property(f, document, "timeline", node, 0);
+  property(f, document, "getAnimations", node, 0);
   property(f, document, "all", node, 0);
   property(f, document, "featurePolicy", node, 0);
   property(f, document, "fullscreenEnabled", frontend_primitive(f, ZX_BOOLEAN), 0);
@@ -8271,7 +8284,10 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         fn->constructor = fn->arity = fn->rest = 1;
         fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
         fn->parameters[0] = fn->result = t;
-        if (!strncmp(s->name, "CSS", 3)) {
+        if (!strncmp(s->name, "CSS", 3) || !strcmp(s->name, "Animation") ||
+            !strcmp(s->name, "DocumentTimeline") ||
+            !strcmp(s->name, "ScrollTimeline") || !strcmp(s->name, "ViewTimeline") ||
+            !strcmp(s->name, "KeyframeEffect")) {
           property(f, fn, "prototype", t, 0);
         }
         size_t length = strlen(s->name);

@@ -2137,6 +2137,34 @@
     "composed?: boolean;"
     "}"
 },
+{"ComputedEffectTiming", 0,
+    "{"
+    "activeDuration?: CSSNumberish;"
+    "currentIteration?: null | number;"
+    "endTime?: CSSNumberish;"
+    "localTime?: CSSNumberish | null;"
+    "progress?: null | number;"
+    "startTime?: CSSNumberish;"
+    "delay?: number;"
+    "direction?: \"alternate\" | \"alternate-reverse\" | \"normal\" | \"reverse\";"
+    "duration?: number | CSSNumericValue | string;"
+    "easing?: string;"
+    "endDelay?: number;"
+    "fill?: \"auto\" | \"backwards\" | \"both\" | \"forwards\" | \"none\";"
+    "iterationStart?: number;"
+    "iterations?: number;"
+    "playbackRate?: number;"
+    "}"
+},
+{"ComputedKeyframe", 0,
+    "{"
+    "composite: CompositeOperationOrAuto;"
+    "computedOffset: number;"
+    "easing: string;"
+    "offset: number | null;"
+    "[property: string]: string | number | null | undefined;"
+    "}"
+},
 {"ConstantSourceOptions", 0,
     "{"
     "offset?: number;"
@@ -2191,7 +2219,7 @@
     "name: string;"
     "partitioned?: boolean;"
     "path?: string;"
-    "sameSite?: \"lax\" | \"none\" | \"strict\";"
+    "sameSite?: \"none\" | \"lax\" | \"strict\";"
     "value: string;"
     "}"
 },
@@ -2411,7 +2439,7 @@
     "duration?: number | CSSNumericValue | string;"
     "easing?: string;"
     "endDelay?: number;"
-    "fill?: \"none\" | \"auto\" | \"backwards\" | \"both\" | \"forwards\";"
+    "fill?: \"auto\" | \"backwards\" | \"both\" | \"forwards\" | \"none\";"
     "iterationStart?: number;"
     "iterations?: number;"
     "playbackRate?: number;"
@@ -2529,7 +2557,7 @@
     "{"
     "ascentOverride?: string;"
     "descentOverride?: string;"
-    "display?: \"optional\" | \"auto\" | \"block\" | \"fallback\" | \"swap\";"
+    "display?: \"auto\" | \"optional\" | \"block\" | \"fallback\" | \"swap\";"
     "featureSettings?: string;"
     "lineGapOverride?: string;"
     "stretch?: string;"
@@ -2936,6 +2964,50 @@
     "composed?: boolean;"
     "}"
 },
+{"Keyframe", 0,
+    "{"
+    "composite?: CompositeOperationOrAuto;"
+    "easing?: string;"
+    "offset?: number | null;"
+    "[property: string]: string | number | null | undefined;"
+    "}"
+},
+{"KeyframeAnimationOptions", 0,
+    "{"
+    "id?: string;"
+    "rangeEnd?: TimelineRangeOffset | CSSNumericValue | CSSKeywordValue | string;"
+    "rangeStart?: TimelineRangeOffset | CSSNumericValue | CSSKeywordValue | string;"
+    "timeline?: AnimationTimeline | null;"
+    "composite?: \"add\" | \"replace\" | \"accumulate\";"
+    "iterationComposite?: \"replace\" | \"accumulate\";"
+    "pseudoElement?: null | string;"
+    "delay?: number;"
+    "direction?: \"alternate\" | \"alternate-reverse\" | \"normal\" | \"reverse\";"
+    "duration?: number | CSSNumericValue | string;"
+    "easing?: string;"
+    "endDelay?: number;"
+    "fill?: \"auto\" | \"backwards\" | \"both\" | \"forwards\" | \"none\";"
+    "iterationStart?: number;"
+    "iterations?: number;"
+    "playbackRate?: number;"
+    "}"
+},
+{"KeyframeEffectOptions", 0,
+    "{"
+    "composite?: \"add\" | \"replace\" | \"accumulate\";"
+    "iterationComposite?: \"replace\" | \"accumulate\";"
+    "pseudoElement?: null | string;"
+    "delay?: number;"
+    "direction?: \"alternate\" | \"alternate-reverse\" | \"normal\" | \"reverse\";"
+    "duration?: number | CSSNumericValue | string;"
+    "easing?: string;"
+    "endDelay?: number;"
+    "fill?: \"auto\" | \"backwards\" | \"both\" | \"forwards\" | \"none\";"
+    "iterationStart?: number;"
+    "iterations?: number;"
+    "playbackRate?: number;"
+    "}"
+},
 {"LockInfo", 0,
     "{"
     "clientId?: string;"
@@ -3143,7 +3215,7 @@
     "duration?: string | number;"
     "easing?: string;"
     "endDelay?: number;"
-    "fill?: \"none\" | \"auto\" | \"backwards\" | \"both\" | \"forwards\";"
+    "fill?: \"auto\" | \"backwards\" | \"both\" | \"forwards\" | \"none\";"
     "iterationStart?: number;"
     "iterations?: number;"
     "playbackRate?: number;"
@@ -3369,6 +3441,14 @@
     "initialValue?: string;"
     "name: string;"
     "syntax?: string;"
+    "}"
+},
+{"PropertyIndexedKeyframes", 0,
+    "{"
+    "composite?: CompositeOperationOrAuto | CompositeOperationOrAuto[];"
+    "easing?: string | string[];"
+    "offset?: number | (number | null)[];"
+    "[property: string]: string | string[] | number | null | (number | null)[] | undefined;"
     "}"
 },
 {"PublicKeyCredentialDescriptorJSON", 0,
@@ -3843,6 +3923,12 @@
     "behavior?: \"auto\" | \"instant\" | \"smooth\";"
     "}"
 },
+{"ScrollTimelineOptions", 0,
+    "{"
+    "axis?: \"inline\" | \"block\" | \"x\" | \"y\";"
+    "source?: Element | null;"
+    "}"
+},
 {"ScrollToOptions", 0,
     "{"
     "left?: number;"
@@ -3945,6 +4031,12 @@
     "{"
     "read: number;"
     "written: number;"
+    "}"
+},
+{"TimelineRangeOffset", 0,
+    "{"
+    "offset?: CSSNumericValue;"
+    "rangeName?: null | string;"
     "}"
 },
 {"ToggleEventInit", 0,
@@ -4116,6 +4208,13 @@
     "width: number;"
     "}"
 },
+{"ViewTimelineOptions", 0,
+    "{"
+    "axis?: \"inline\" | \"block\" | \"x\" | \"y\";"
+    "inset?: string | (CSSNumericValue | CSSKeywordValue)[];"
+    "subject?: Element;"
+    "}"
+},
 {"WaveShaperOptions", 0,
     "{"
     "curve?: number[] | Float32Array;"
@@ -4247,7 +4346,7 @@
     "{"
     "direction: \"inherit\" | \"ltr\" | \"rtl\";"
     "font: string;"
-    "fontKerning: \"none\" | \"normal\" | \"auto\";"
+    "fontKerning: \"normal\" | \"auto\" | \"none\";"
     "fontStretch: \"normal\" | \"condensed\" | \"expanded\" | \"extra-condensed\" | \"extra-expanded\" | \"semi-condensed\" | \"semi-expanded\" | \"ultra-condensed\" | \"ultra-expanded\";"
     "fontVariantCaps: \"normal\" | \"all-petite-caps\" | \"all-small-caps\" | \"petite-caps\" | \"small-caps\" | \"titling-caps\" | \"unicase\";"
     "letterSpacing: string;"
@@ -4293,7 +4392,7 @@
 {"CanPlayTypeResult", 0, "\"\" | \"maybe\" | \"probably\""},
 {"CanvasDirection", 0, "\"inherit\" | \"ltr\" | \"rtl\""},
 {"CanvasFillRule", 0, "\"evenodd\" | \"nonzero\""},
-{"CanvasFontKerning", 0, "\"none\" | \"normal\" | \"auto\""},
+{"CanvasFontKerning", 0, "\"normal\" | \"auto\" | \"none\""},
 {"CanvasFontStretch", 0, "\"normal\" | \"condensed\" | \"expanded\" | \"extra-condensed\" | \"extra-expanded\" | \"semi-condensed\" | \"semi-expanded\" | \"ultra-condensed\" | \"ultra-expanded\""},
 {"CanvasFontVariantCaps", 0, "\"normal\" | \"all-petite-caps\" | \"all-small-caps\" | \"petite-caps\" | \"small-caps\" | \"titling-caps\" | \"unicase\""},
 {"CanvasLineCap", 0, "\"square\" | \"butt\" | \"round\""},
@@ -4310,7 +4409,7 @@
 {"CompositeOperation", 0, "\"add\" | \"replace\" | \"accumulate\""},
 {"CompositeOperationOrAuto", 0, "\"auto\" | \"add\" | \"replace\" | \"accumulate\""},
 {"CompressionFormat", 0, "\"deflate\" | \"deflate-raw\" | \"gzip\""},
-{"CookieSameSite", 0, "\"lax\" | \"none\" | \"strict\""},
+{"CookieSameSite", 0, "\"none\" | \"lax\" | \"strict\""},
 {"CredentialMediationRequirement", 0, "\"required\" | \"conditional\" | \"optional\" | \"silent\""},
 {"DOMParserSupportedType", 0, "\"application/xhtml+xml\" | \"application/xml\" | \"image/svg+xml\" | \"text/html\" | \"text/xml\""},
 {"DirectionSetting", 0, "\"\" | \"lr\" | \"rl\""},
@@ -4324,8 +4423,8 @@
 {"EndingType", 0, "\"native\" | \"transparent\""},
 {"FileSystemHandleKind", 0, "\"directory\" | \"file\""},
 {"FillLightMode", 0, "\"auto\" | \"flash\" | \"off\""},
-{"FillMode", 0, "\"none\" | \"auto\" | \"backwards\" | \"both\" | \"forwards\""},
-{"FontDisplay", 0, "\"optional\" | \"auto\" | \"block\" | \"fallback\" | \"swap\""},
+{"FillMode", 0, "\"auto\" | \"backwards\" | \"both\" | \"forwards\" | \"none\""},
+{"FontDisplay", 0, "\"auto\" | \"optional\" | \"block\" | \"fallback\" | \"swap\""},
 {"FontFaceLoadStatus", 0, "\"loading\" | \"error\" | \"loaded\" | \"unloaded\""},
 {"FontFaceSetLoadStatus", 0, "\"loading\" | \"loaded\""},
 {"FullscreenNavigationUI", 0, "\"auto\" | \"hide\" | \"show\""},
