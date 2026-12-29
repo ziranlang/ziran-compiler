@@ -569,7 +569,7 @@ static Type *inference_remainder(Frontend *f, Type *value, Type *fixed) {
 
 /* A variadic callback supplies a tuple of parameter types, including the
  * optional suffix. A homogeneous rest array remains open at the end. */
-static Type *parameter_tuple(Frontend *f, Node *pattern, Type *fn, size_t start) {
+Type *frontend_parameter_tuple(Frontend *f, Node *pattern, Type *fn, size_t start) {
   Node *tuple = source_node(pattern->source, N_TYPE_TUPLE, pattern->start);
   Node **tail = &tuple->items;
   for (size_t i = start; i < fn->arity; i++) {
@@ -856,7 +856,7 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
       } else if ((p->flags & F_REST) && p->annotation &&
                  p->annotation->kind == N_TYPE_NAME &&
                  !strcmp(p->annotation->text, param)) {
-        candidate = parameter_tuple(f, p, value, index);
+        candidate = frontend_parameter_tuple(f, p, value, index);
       } else if (index < value->arity) {
         candidate = infer_argument_path(f, scope, p->annotation, param,
                                         value->parameters[index++], path);

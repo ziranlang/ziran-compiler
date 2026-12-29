@@ -626,6 +626,10 @@ static Type *implicit_iteration(Check *c, Type *source, Node *at, int code) {
     Type *b = implicit_iteration(c, source->result, at, code);
     return a && b ? check_union(c->frontend, a, b) : NULL;
   }
+  if (source->syntax && source->syntax->kind == N_TYPE_PARAMETER && source->element &&
+      source->element->kind == ZX_ARRAY) {
+    source = source->element;
+  }
   Type *item = frontend_iteration_element_at(c->frontend, source, at);
   if (item && source->name &&
       (!strcmp(source->name, "Generator") || !strcmp(source->name, "Iterator"))) {
@@ -2411,6 +2415,9 @@ static int expects_literal(Type *wanted) {
 }
 
 static Type *function(Check *c, Node *n, Type *expected) {
+  if (c->invocation && c->invocation->function == n && c->invocation->context) {
+    expected = c->invocation->context;
+  }
   expected = contextual_function(c, expected);
   if ((n->flags & F_CLASS) && !(n->flags & F_CHECKED)) {
     /* Check definite assignment in declaration order. A later recursive
@@ -2508,15 +2515,27 @@ static Type *function(Check *c, Node *n, Type *expected) {
     if (!contextual && !p->annotation && !frontend_javascript_source(p->source)) {
       inferred_object_defaults(p->a, p->b);
     }
-    if (contextual) {
+    if (!contextual && (p->flags & F_REST) && !p->annotation && !p->b && expected &&
+        expected != t && expected->kind == ZX_FUNCTION && i == expected->arity) {
+      p->type = frontend_parameter_tuple(c->frontend, p, expected, i);
+      value = t->parameters[i] = p->type->element;
+    } else if (contextual) {
       value = t->parameters[i] =
           expected->parameters[i < expected->arity ? i : expected->arity - 1];
-      /* Keep the whole tuple in the body and its element union in the call signature.
-       */
-      if ((p->flags & F_REST) && expected->syntax == n && value->syntax &&
-          value->syntax->kind == N_TYPE_TUPLE) {
-        p->type = value;
-        value = t->parameters[i] = value->element;
+      /* A rest binding receives the remaining parameter list. The call
+       * signature instead accepts each of its possible elements. */
+      if (p->flags & F_REST) {
+        if (expected->syntax == n && value->syntax &&
+            value->syntax->kind == N_TYPE_TUPLE) {
+          p->type = value;
+          value = t->parameters[i] = value->element;
+        } else if (expected->rest && i + 1 == expected->arity &&
+                   value->kind == TYPE_UNION && check_tuple_alternatives(value)) {
+          p->type = value;
+        } else if (!expected->rest || i + 1 < expected->arity) {
+          p->type = frontend_parameter_tuple(c->frontend, p, expected, i);
+          value = t->parameters[i] = p->type->element;
+        }
       }
       if (expected->rest && i + 1 >= expected->arity && !(p->flags & F_REST) &&
           value->kind == TYPE_UNION && check_tuple_alternatives(value)) {
@@ -2585,7 +2604,9 @@ static Type *function(Check *c, Node *n, Type *expected) {
     }
     if (p->flags & F_REST) {
       if (!p->annotation && !p->b &&
-          !(p->type && p->type->syntax && p->type->syntax->kind == N_TYPE_TUPLE)) {
+          !(p->type &&
+            ((p->type->syntax && p->type->syntax->kind == N_TYPE_TUPLE) ||
+             (p->type->kind == TYPE_UNION && check_tuple_alternatives(p->type))))) {
         p->type = primitive(c, ZX_ARRAY);
         p->type->element = value;
       }
@@ -3423,24 +3444,39 @@ static Type *invocation_context(Check *c, Node *fn, Node *arguments) {
     while (slot || arg) {
       if (!slot && (arg->flags & F_SPREAD)) {
         Type *spread = frontend_infer(c->frontend, c->scope, arg->a);
-        if (!spread->syntax || spread->syntax->kind != N_TYPE_TUPLE || spread->rest) {
+        if (spread->syntax && spread->syntax->kind == N_TYPE_PARAMETER &&
+            spread->element) {
+          spread = spread->element;
+        }
+        if (spread->syntax && spread->syntax->kind == N_TYPE_TUPLE) {
+          slot = spread->syntax->items;
+        } else if (spread->kind == ZX_ARRAY && !arg->next) {
+          slot = source_node(arg->source, N_TYPE_TUPLE_ITEM, arg->start);
+          slot->flags = F_REST;
+          slot->type = spread->element;
+        } else {
           return NULL;
         }
-        slot = spread->syntax->items;
         arg = arg->next;
         continue;
       }
+      int repeat = slot && slot->kind == N_TYPE_TUPLE_ITEM && (slot->flags & F_REST);
       if (infer_param) {
         Type *actual = slot ? slot->type : frontend_infer(c->frontend, c->scope, arg);
         value = frontend_widen(c->frontend, actual);
         if (tuple) {
-          *tail = source_node(p->source, N_TYPE_NAME, p->start);
+          *tail = source_node(p->source, slot ? slot->kind : N_TYPE_NAME, p->start);
+          if (slot && slot->kind == N_TYPE_TUPLE_ITEM) {
+            (*tail)->flags = slot->flags & (F_OPTIONAL | F_REST);
+          }
           (*tail)->type = value;
           tail = &(*tail)->next;
         }
       }
       if (slot) {
-        slot = slot->next;
+        if (!repeat || tuple) {
+          slot = slot->next;
+        }
       } else {
         arg = arg->next;
       }
@@ -4451,6 +4487,11 @@ static Type *call(Check *c, Node *n, Type *context) {
         .function = (n->flags & F_CONSTRUCT) ? NULL : check_invoked_function(n->a),
         .exits = {.collect = 1, .entry = c->flow}};
     if (invocation.function) {
+      /* Named expressions have a synthetic wrapper. Context belongs to the
+       * inner declaration, which receives the arguments of the outer call. */
+      if (invocation.function != n->a) {
+        invocation.context = invocation_context(c, invocation.function, n->items);
+      }
       c->invocation = &invocation;
     }
     target = check_part(c, n->a, callee);
