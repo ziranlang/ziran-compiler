@@ -6450,6 +6450,7 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "ResizeObserver",
                                              "IntersectionObserver",
                                              "MutationObserver",
+                                             "MutationRecord",
                                              "PerformanceObserver",
                                              "MediaQueryListEvent",
                                              "AbortController",

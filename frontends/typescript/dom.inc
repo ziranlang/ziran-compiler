@@ -539,6 +539,19 @@
     "getAnimations(): Animation[];"
     "}"
 },
+{"MutationRecord", 0,
+    "{"
+    "readonly addedNodes: NodeList;"
+    "readonly attributeName: string | null;"
+    "readonly attributeNamespace: string | null;"
+    "readonly nextSibling: Node | null;"
+    "readonly oldValue: string | null;"
+    "readonly previousSibling: Node | null;"
+    "readonly removedNodes: NodeList;"
+    "readonly target: Node;"
+    "readonly type: MutationRecordType;"
+    "}"
+},
 {"CustomElementRegistry", 0,
     "{"
     "define(name: string, constructor: CustomElementConstructor, options?: ElementDefinitionOptions): void;"
@@ -3373,6 +3386,12 @@
     "subtree?: boolean;"
     "}"
 },
+{"GetHTMLOptions", 0,
+    "{"
+    "serializableShadowRoots?: boolean;"
+    "shadowRoots?: ShadowRoot[];"
+    "}"
+},
 {"GetNotificationOptions", 0,
     "{"
     "tag?: string;"
@@ -4650,6 +4669,16 @@
     "composed?: boolean;"
     "}"
 },
+{"ShadowRootInit", 0,
+    "{"
+    "clonable?: boolean;"
+    "customElementRegistry?: CustomElementRegistry | null;"
+    "delegatesFocus?: boolean;"
+    "mode: \"closed\" | \"open\";"
+    "serializable?: boolean;"
+    "slotAssignment?: \"manual\" | \"named\";"
+    "}"
+},
 {"SpeechRecognitionErrorEventInit", 0,
     "{"
     "error: \"aborted\" | \"audio-capture\" | \"language-not-supported\" | \"network\" | \"no-speech\" | \"not-allowed\" | \"phrases-not-supported\" | \"service-not-allowed\";"
@@ -5227,7 +5256,7 @@
 {"LineAlignSetting", 0, "\"center\" | \"end\" | \"start\""},
 {"LockMode", 0, "\"exclusive\" | \"shared\""},
 {"LoginStatus", 0, "\"logged-in\" | \"logged-out\""},
-{"MIDIPortConnectionState", 0, "\"closed\" | \"pending\" | \"open\""},
+{"MIDIPortConnectionState", 0, "\"closed\" | \"open\" | \"pending\""},
 {"MIDIPortDeviceState", 0, "\"connected\" | \"disconnected\""},
 {"MIDIPortType", 0, "\"input\" | \"output\""},
 {"MediaDecodingType", 0, "\"webrtc\" | \"media-source\" | \"file\""},
