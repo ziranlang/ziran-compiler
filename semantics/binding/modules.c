@@ -2966,6 +2966,24 @@ imports:
   }
   forward_class_types(f, m);
   for (Node *n = m->tree->items; n; n = n->next) {
+    /* A quoted module in an external module augments an existing import.
+     * Probe bare names without making a missing package a fatal load error. */
+    if ((n->kind == N_BLOCK || n->kind == N_EMPTY) && (n->flags & F_EXPORT) &&
+        n->text && n->name_start) {
+      const char *name = n->text;
+      ImportDomain domain = library_sdk(f, m->path) ? SDK_IMPORT : PROJECT_IMPORT;
+      int found = name[0] == '.' || host_absolute(name)
+                      ? resolve_request(f, m, n, name, 1, 1) != NULL
+                      : *import_slot(f, name, PACKAGE_SOURCE, domain) ||
+                            *import_slot(f, name, PACKAGE_TYPES, domain) ||
+                            package_has_mapping(f, name);
+      if (!found) {
+        source_diagnostic(
+            n->source, n->name_start,
+            "TS2664: Invalid module name in augmentation, module '%s' cannot be found.",
+            name);
+      }
+    }
     /* Predefined TS types do not have ordinary symbol entries. A local value
      * with the same spelling can still be exported. */
     if (n->kind == N_EXPORT && !n->text && !frontend_javascript_source(&m->source)) {
@@ -2973,10 +2991,12 @@ imports:
         if (!e->symbol && typescript_predefined_type(e->text)) {
           Symbol *local = frontend_find(m->scope, e->text, 0);
           if (!local || local->scope != m->scope) {
-            source_error(e->source, e->start,
-                         "TS2661: Cannot export '%s'. Only local declarations can be "
-                         "exported from a module.",
-                         e->text);
+            e->flags |= F_TYPE_ONLY;
+            source_diagnostic(
+                e->source, e->start,
+                "TS2661: Cannot export '%s'. Only local declarations can be "
+                "exported from a module.",
+                e->text);
           }
         }
       }
@@ -2991,7 +3011,7 @@ imports:
         n->text ? load_module(f, resolve_path(f, m, n, n->text, 1), builtins, 0, NULL)
                 : m;
     for (Node *e = n->items; e; e = e->next) {
-      if (e->symbol) {
+      if (e->symbol || (e->flags & F_TYPE_ONLY)) {
         continue;
       }
       Symbol *original = n->text ? module_export(dependency, e->text, 1)

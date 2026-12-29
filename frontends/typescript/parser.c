@@ -3063,6 +3063,7 @@ Node *parse_expression(Parser *p, int minimum) {
   } else {
     left = primary(p);
   }
+  int optional_chain = 0;
   for (;;) {
     /* A postfix update finishes the left-hand-side expression. A following
      * bracket or parenthesis can only continue it after explicit grouping. */
@@ -3098,6 +3099,7 @@ Node *parse_expression(Parser *p, int minimum) {
     size_t receiver_start =
         l->source->text[expression_start] == '(' ? expression_start : left->start;
     if (token_is(l, "?.")) {
+      optional_chain = 1;
       lex_next(l);
       if (token_is(l, "`")) {
         left->flags |= F_OPTIONAL;
@@ -3155,6 +3157,12 @@ Node *parse_expression(Parser *p, int minimum) {
         const char *name = private_identifier(p, hash_at);
         if (!name) {
           continue;
+        }
+        if (optional_chain && !frontend_javascript_source(l->source)) {
+          source_syntax_diagnostic(
+              l->source, hash_at,
+              "TS18030: An optional chain cannot contain private identifiers.");
+          p->syntax_error = 1;
         }
         left = private_use(p, name, left, 0, hash_at);
         continue;
@@ -5044,6 +5052,8 @@ static Node *parse_statement_body(Parser *p) {
             l->source, await_start,
             "TS18038: 'for await' loops cannot be used inside a class static block.");
         n->flags |= F_STATIC_BLOCK;
+      } else if (!p->function_depth && !frontend_javascript_source(l->source)) {
+        n->name_start = await_start;
       } else if (p->function_depth && !p->async_body) {
         source_error(l->source, n->start,
                      "TS1103: for await requires an async context");
@@ -5285,6 +5295,10 @@ static Node *parse_statement_body(Parser *p) {
           "TS2435: Ambient modules cannot be nested in other modules or namespaces.");
     }
     const char *module = l->token.text;
+    if (p->ambient && !nested) {
+      n->text = module;
+      n->name_start = l->token.start;
+    }
     if (p->ambient && !nested &&
         (!strncmp(module, "./", 2) || !strncmp(module, "../", 3) ||
          !strcmp(module, ".") || !strcmp(module, ".."))) {
@@ -5340,6 +5354,11 @@ static Node *parse_statement_body(Parser *p) {
     if (parse_keyword(l)) {
       source_syntax_diagnostic(l->source, l->token.start,
                                "TS2819: Namespace name cannot be '%s'.", l->token.text);
+      Lexer after = *l;
+      lex_next(&after);
+      if (token_is(&after, "{")) {
+        source_syntax_diagnostic(l->source, after.token.start, "TS1005: ';' expected.");
+      }
       p->syntax_error = 1;
     }
     return parse_namespace(p);
@@ -5662,6 +5681,15 @@ Node *source_parse_unit(Source *s, int website, unsigned unit) {
     }
     if (module && !frontend_javascript_source(s)) {
       module_declarations(root);
+    }
+    if (!module && !frontend_javascript_source(s)) {
+      for (Node *item = root->items; item; item = item->next) {
+        if (item->kind == N_FOR_OF && (item->flags & F_ASYNC) && item->name_start) {
+          source_diagnostic(s, item->name_start,
+                            "TS1431: 'for await' loops are only allowed at the top "
+                            "level of a module.");
+        }
+      }
     }
     if (p.top_level_await && !module) {
       source_diagnostic(s, p.top_level_await->start,

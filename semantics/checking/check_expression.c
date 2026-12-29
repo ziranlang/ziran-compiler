@@ -2683,6 +2683,7 @@ static Type *function(Check *c, Node *n, Type *expected) {
                         "TS2378: A 'get' accessor must return a value.");
     }
     if (n->annotation && !terminal && child.expected_result &&
+        (!child.in_async || t->result->kind == TYPE_PROMISE) &&
         !(n->flags & (F_GENERATOR | F_CLASS)) &&
         child.expected_result->kind != ZX_VOID &&
         child.expected_result->kind != TYPE_ANY &&
@@ -2738,8 +2739,9 @@ static Type *function(Check *c, Node *n, Type *expected) {
   }
   if (n->flags & F_ASYNC) {
     if (n->annotation && t->result->kind != TYPE_PROMISE) {
-      source_error(n->source, n->start,
-                   "TS1064: the return type of an async function must be Promise<T>");
+      source_diagnostic(
+          n->source, n->annotation->start,
+          "TS1064: the return type of an async function must be Promise<T>");
     }
     if (!n->annotation) {
       t->result =

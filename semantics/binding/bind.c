@@ -2038,7 +2038,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       bind_node(f, m, scope, n->a);
     } else {
       for (Node *e = n->items; e; e = e->next) {
-        if (e->symbol) {
+        if (e->symbol || (e->flags & F_TYPE_ONLY)) {
           continue;
         }
         Symbol *s = frontend_find(scope, e->text, 0);
