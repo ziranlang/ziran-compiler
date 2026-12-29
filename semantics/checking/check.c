@@ -1,4 +1,5 @@
 #include "check.h"
+#include <stdio.h>
 #include <string.h>
 #include "../../frontends/typescript/parser.h"
 #include "held_types.h"
@@ -429,6 +430,134 @@ static void link_exported_enum(Frontend *f, Node *alias, Type *object) {
   }
 }
 
+/* A missing member diagnostic needs the shape of the literal receiver, including
+ * its inferred method results. Only direct receiver reads can be resolved here
+ * without replaying the sibling's control flow. */
+static int unresolved_receiver_read(Check *c, Type *receiver, Node *expr) {
+  while (expr && expr->kind == N_GET) {
+    if (expr->a->kind == N_NAME && !strcmp(expr->a->text, "this")) {
+      Type *known = check_known(c, expr->a);
+      if (known && known != receiver) {
+        return 0;
+      }
+      return !check_property(c->frontend, receiver, expr->text) &&
+             !frontend_primitive_member(c->frontend, c->scope, receiver, expr->text);
+    }
+    expr = expr->a;
+  }
+  return 0;
+}
+
+static int receiver_dependent_result(Check *c, Type *receiver, Node *expr) {
+  if (expr->kind != N_CALL) {
+    return unresolved_receiver_read(c, receiver, expr);
+  }
+  if (expr->a->kind != N_NAME &&
+      (expr->a->kind != N_GET || expr->a->a->kind != N_NAME)) {
+    return 0;
+  }
+  /* The result of a call can also depend on the receiver through an
+   * argument. Keep nested calls and contextual callbacks in body checking. */
+  int dependent = 0;
+  for (Node *arg = expr->items; arg; arg = arg->next) {
+    if (arg->kind != N_GET && arg->kind != N_NAME) {
+      return 0;
+    }
+    dependent |= unresolved_receiver_read(c, receiver, arg);
+  }
+  return dependent;
+}
+
+static Type *literal_return(Check *c, Node *fn, Node *stmt, Node *resolving) {
+  if (stmt->type) {
+    return stmt->type;
+  }
+  Node *self = fn->items;
+  Node *shape = self->annotation;
+  Type *receiver = fn->type->receiver;
+  if (!receiver || receiver->syntax != shape ||
+      !unresolved_receiver_read(c, receiver, stmt->a)) {
+    return NULL;
+  }
+  /* Resolving a signature already required by the receiver closes a cycle.
+   * Keep the error result on the return statement while resolving siblings. */
+  stmt->type = frontend_primitive(c->frontend, TYPE_ANY);
+
+  /* TypeScript abbreviates a diagnostic shape after 160 characters,
+   * retaining the last property. Elided members have no demand for a
+   * signature yet and will be checked normally in their own scope. */
+  enum { display_limit = 160 };
+
+  char display[2 * display_limit + 1] = "{ ";
+  size_t length = 2;
+  for (Node *field = shape->items; field; field = field->next) {
+    if (length > display_limit) {
+      Node *last = field;
+      size_t omitted = 0;
+      while (last->next) {
+        last = last->next;
+        omitted++;
+      }
+      if (omitted > 3) {
+        field = last;
+        if (length < sizeof display) {
+          length += snprintf(display + length, sizeof display - length,
+                             "... %zu more ...; ", omitted);
+        }
+      }
+    }
+    Node *other = field->b;
+    if (length < sizeof display) {
+      const char *kind = "...", *name = "";
+      if (other && other->kind == N_NAME && other->text) {
+        kind = "typeof ";
+        name = other->text;
+      } else if (other && other->kind == N_FUNCTION) {
+        Node *params = other->items;
+        if (params && params->annotation == shape) {
+          params = params->next;
+        }
+        kind = params ? "(...) => ..." : "() => ...";
+      }
+      length += snprintf(display + length, sizeof display - length, "%s: %s%s; ",
+                         field->text ? field->text : "...", kind, name);
+    }
+    if (!other || other->kind != N_FUNCTION || other->annotation || !other->items ||
+        other->items->annotation != shape ||
+        (other->flags & (F_CHECKED | F_ASYNC | F_GENERATOR)) || !other->a ||
+        other->a->kind != N_BLOCK) {
+      continue;
+    }
+    Node *tail = other->a->items;
+    while (tail && tail->next) {
+      tail = tail->next;
+    }
+    if (!tail || tail->kind != N_RETURN || !tail->a || tail->type ||
+        !receiver_dependent_result(c, receiver, tail->a)) {
+      continue;
+    }
+    Check sibling = {
+        .frontend = c->frontend, .scope = other->scope, .execution = other->scope};
+    Type *signature = frontend_infer(c->frontend, other->scope, other);
+    if (signature->receiver != receiver || !signature->result) {
+      continue;
+    }
+    if (resolving == shape) {
+      /* The receiver is already being expanded. Reuse the provisional
+       * signature instead of recursively requesting its shape again. */
+      tail->type = signature->result;
+    } else if (tail->a->kind == N_GET) {
+      literal_return(&sibling, other, tail, shape);
+    }
+  }
+  source_diagnostic(fn->source, self->a->start,
+                    "TS7023: Function implicitly has return type 'any' because its "
+                    "return expression refers back to the receiver %s}.",
+                    display);
+  check_expression(c, stmt->a, NULL);
+  return stmt->type;
+}
+
 int check_statement(Check *c, Node *n) {
   if (!n) {
     return 0;
@@ -538,7 +667,16 @@ int check_statement(Check *c, Node *n) {
     Node *fn = c->scope ? c->scope->owner : NULL;
     int generator = fn && fn->kind == N_FUNCTION && (fn->flags & F_GENERATOR);
     size_t before = c->frontend->arena.diagnostic_count;
-    Type *value = generator ? check_expression(c, n->a, NULL)
+    Node *self = fn && fn->kind == N_FUNCTION ? fn->items : NULL;
+    Type *cached = !expected && !generator && !c->in_async && self &&
+                           self->start == fn->start && self->annotation &&
+                           self->annotation->kind == N_TYPE_OBJECT &&
+                           !(self->annotation->flags & F_CLASS) && fn->type &&
+                           fn->type->implicit_receiver
+                       ? literal_return(c, fn, n, NULL)
+                       : NULL;
+    Type *value = cached      ? cached
+                  : generator ? check_expression(c, n->a, NULL)
                   : !n->a && expected && expected->kind != ZX_VOID
                       ? frontend_undefined(c->frontend)
                   : c->in_async ? check_await_operand(c, n->a, expected)
