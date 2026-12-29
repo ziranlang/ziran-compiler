@@ -3544,7 +3544,11 @@ static void link_javascript(Frontend *f) {
 SourceModule *frontend_import(Frontend *f, SourceModule *from, const char *name) {
   Node *node = source_node(&from->source, N_IMPORT, 0);
   const char *path = resolve_path(f, from, node, name, !ends(name, ".css"));
-  return load_module(f, path, f->builtins, 1, NULL);
+  SourceModule *target = load_module(f, path, f->builtins, 1, NULL);
+  ModuleImport *edge = source_alloc(&f->arena, sizeof *edge);
+  *edge = (ModuleImport){.target = target, .next = from->c99_imports};
+  from->c99_imports = edge;
+  return target;
 }
 
 static int binding_call(CExpr *e, const char *name) {

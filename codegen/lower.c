@@ -842,6 +842,64 @@ static void demand_range(Function *f, SourceMethodRange range, uint32_t function
   f->module->initializers = span;
 }
 
+/* Whether N is a function expression, which only makes a value. */
+static int makes_function(const Node *n) {
+  while (n && n->kind == N_CAST) {
+    n = n->a;
+  }
+  return n && n->kind == N_FUNCTION;
+}
+
+/* Whether the author marked the call N as free of side effects, with the comment that
+ * JavaScript bundlers read: a PURE annotation right before it. */
+static int annotated_pure(const Node *n) {
+  while (n && n->kind == N_CAST) {
+    n = n->a;
+  }
+  if (!n || n->kind != N_CALL) {
+    return 0;
+  }
+  const Node *first = n;
+  while (first->a && (first->kind == N_CALL || first->kind == N_GET)) {
+    first = first->a;
+  }
+  const Source *source = first->source;
+  if (!source || !source->path || first->start > source->length) {
+    return 0;
+  }
+  const char *text = source->text;
+  size_t end = first->start;
+  while (end && strchr(" \t\r\n", text[end - 1])) {
+    end--;
+  }
+  if (end < 4 || text[end - 1] != '/' || text[end - 2] != '*') {
+    return 0;
+  }
+  size_t start = end -= 2;
+  while (start > 1 && (text[start - 2] != '/' || text[start - 1] != '*')) {
+    start--;
+  }
+  for (; start + 9 <= end; start++) {
+    if ((text[start] == '@' || text[start] == '#') &&
+        !memcmp(text + start + 1, "__PURE__", 8)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Lets the linker leave out the start code from FIRST on, which only sets the variable
+ * SYMBOL of this module, when nothing reads that variable. */
+static void unread_range(Function *f, Symbol *symbol, uint32_t first) {
+  uint32_t init = f->frontend->runtime->program.modules[f->module->index].init;
+  if (!symbol || symbol->module != f->module || f->index != init) {
+    return;
+  }
+  demand_range(f, (SourceMethodRange){.first = first, .end = output(f)->length},
+               UINT32_MAX);
+  f->module->initializers->slot = symbol->slot;
+}
+
 static SourceMethodRange *method_ranges(Function *f) {
   if (!f->module->method_ranges) {
     f->module->method_ranges = source_alloc(
@@ -3896,6 +3954,19 @@ static int module_constructor(int id) {
 
 /* A static method of Object that the program may replace: then it is read at
  * run time. */
+/* Marks in NEEDED the C modules after the one at AFTER that LIBRARY needs started. */
+static void mark_needed(const SourceModule *library, int after, unsigned char *needed) {
+  if (!library || !library->c99 || library->index <= after || needed[library->index]) {
+    return;
+  }
+  needed[library->index] = 1;
+  for (const ModuleImport *edge = library->c99_imports; edge; edge = edge->next) {
+    mark_needed(edge->target, after, needed);
+  }
+  mark_needed(library->javascript_json, after, needed);
+  mark_needed(library->javascript_regexp, after, needed);
+}
+
 /* A library linked after the operand kinds, so after every module of the program: start
  * it and the modules it brought now, in their order. A module after this one may have
  * brought the library before; then only the library is missing. C initializers are
@@ -3911,9 +3982,18 @@ static void start_late_library(Function *f, SourceModule *module, SourceModule *
   if (library->index < first) {
     first = library->index;
   }
-  for (int index = first; index <= library->index; index++) {
-    for (SourceModule *later = frontend->modules; later; later = later->next) {
-      if (later->index == index && later->c99) {
+  /* They can use modules from before the operand kinds that have not started yet. */
+  unsigned char *needed =
+      source_alloc(&frontend->arena, frontend->runtime->program.module_count);
+  for (SourceModule *later = frontend->modules; later; later = later->next) {
+    if (later->index >= first && later->index <= library->index) {
+      mark_needed(later, module->index, needed);
+    }
+  }
+  for (int index = module->index + 1; index <= library->index; index++) {
+    for (SourceModule *later = frontend->modules; needed[index] && later;
+         later = later->next) {
+      if (later->index == index) {
         TEMP(f, CALL, TEMP(f, CLOSURE, frontend->runtime->program.modules[index].init));
       }
     }
@@ -5717,8 +5797,12 @@ static void block_declarations(Function *f, Node *node, int global) {
   }
   for (Node *n = node->items; n; n = n->next) {
     if (n->kind == N_FUNCTION && n->symbol->declaration == n) {
+      uint32_t first = output(f)->length;
       uint32_t value = closure(f, n, n->text ? n->text : "default");
       write_symbol(f, n->symbol, value, n);
+      if (global && !f->module->script) {
+        unread_range(f, n->symbol, first);
+      }
     }
   }
 }
@@ -6016,12 +6100,17 @@ static void statement(Function *f, Node *n, int global) {
       if ((n->flags & F_VAR) && !b->b) {
         continue;
       }
+      uint32_t first = output(f)->length;
       uint32_t value = named_value(f, b->b, binding_name(b->a));
       BindMode mode = global || (n->flags & F_VAR) ? BIND_EXISTING : BIND_LOCAL;
       if (global && (f->module->script || f->module->cycle) && !(n->flags & F_VAR)) {
         mode = BIND_LEXICAL;
       }
       bind_pattern(f, b->a, value, mode);
+      if (global && mode == BIND_EXISTING && (n->flags & F_CONST) &&
+          b->a->kind == N_NAME && (makes_function(b->b) || annotated_pure(b->b))) {
+        unread_range(f, frontend_resolve(b->a->symbol), first);
+      }
     }
     return;
   case N_EXPR: {
@@ -6956,7 +7045,9 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   ask_prototype(&f, PROTOTYPE_WRAPPER, "Boolean");
   ask_prototype(&f, PROTOTYPE_SYMBOL, "Symbol");
   ask_prototype(&f, PROTOTYPE_BIG, "BigInt");
+  module->libraries_first = output(&f)->length;
   install_libraries(&f, 0);
+  module->libraries_end = output(&f)->length;
   Scope *globals = module->scope->parent;
   if (globals && globals->owner == module->tree) {
     for (Symbol *s = globals->symbols; s; s = s->next) {

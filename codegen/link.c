@@ -96,6 +96,9 @@ typedef struct {
   const char *package;
   uint32_t *target_slots, target;
   unsigned char *slots, *pairs, *callbacks;
+  /* Start code that alone gives no reason to keep the module: it sets a variable that
+   * may have no reader, or installs libraries for the module's other code. */
+  unsigned char *needless;
 } Module;
 
 /* An import can require initialization without reading any exported slot. */
@@ -386,6 +389,9 @@ static void analyze_init(Link *link, uint32_t index, uint32_t c_init) {
       }
     }
     prefix = 0;
+    if (m->needless && m->needless[i]) {
+      continue;
+    }
     if (!c && op.op != ZX_OP_UNDEFINED && op.op != ZX_OP_RETURN &&
         op.op != ZX_OP_LINE) {
       m->effect = 1;
@@ -533,10 +539,10 @@ static int time_data_binding(const ZxHeap *name) {
  * positions come from the same list as the reader. A short arithmetic or
  * unary instruction has no function even though its opcode admits one. */
 enum { TRACE_OTHER = 255 };
+
 #define FUNCTION_POSITION(name, index) [ZX_OP_##name] = index,
 static const unsigned char trace_operands[] = {
-    ZX_FUNCTION_OPERANDS(FUNCTION_POSITION)
-    [ZX_OP_GLOBAL_GET] = TRACE_OTHER,
+    ZX_FUNCTION_OPERANDS(FUNCTION_POSITION)[ZX_OP_GLOBAL_GET] = TRACE_OTHER,
     [ZX_OP_GLOBAL_SET] = TRACE_OTHER,
     [ZX_OP_NATIVE] = TRACE_OTHER,
     [ZX_OP_SERVICE] = TRACE_OTHER,
@@ -1101,6 +1107,7 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
   uint32_t *strings = source_alloc(arena, p->string_count * sizeof *strings);
   uint32_t *resources = source_alloc(arena, p->resource_count * sizeof *resources);
   uint32_t nm = p->module_count, nf = p->function_count, ns = 0;
+
   /* Function and module maps are complete. Only references to the two pools
      being compacted need another visit. Keep their locations in arena blocks
      so a large image never needs a contiguous list of all its instructions. */
@@ -1109,6 +1116,7 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
     uint32_t used;
     const ZxInstruction *items[128];
   } PoolRefs;
+
   PoolRefs *refs = NULL;
   const unsigned char *first = zx_link_string_first;
   const unsigned char *operands = trace_operands;
@@ -1869,6 +1877,26 @@ void frontend_link(Frontend *f, int flags) {
   uint32_t c_init = frontend_name(f, "__c_init");
   link.c_static = frontend_name(f, "__c_static");
   link.services = source_alloc(&f->arena, p->string_count);
+  for (SourceModule *source = f->modules; source; source = source->next) {
+    if (source->index < 0 || link.modules[source->index].target_slots) {
+      continue;
+    }
+    Module *m = &link.modules[source->index];
+    m->initializers = source->initializers;
+    uint32_t init = p->modules[source->index].init;
+    uint32_t length = p->functions[init].length;
+    if (source->libraries_end > length) {
+      zx_error("invalid compiler library range");
+    }
+    m->needless = source_alloc(&f->arena, length);
+    memset(m->needless + source->libraries_first, 1,
+           source->libraries_end - source->libraries_first);
+    for (SourceInitializer *span = source->initializers; span; span = span->next) {
+      if (span->slot != UINT32_MAX && span->function == init && span->end <= length) {
+        memset(m->needless + span->first, 1, span->end - span->first);
+      }
+    }
+  }
   for (uint32_t i = 0; i < p->module_count; i++) {
     Module *m = &link.modules[i];
     if (m->local) {
@@ -1882,7 +1910,6 @@ void frontend_link(Frontend *f, int flags) {
     if (source->index < 0 || link.modules[source->index].target_slots) {
       continue;
     }
-    link.modules[source->index].initializers = source->initializers;
     for (SourcePrivateRecord *record = source->private_records; record;
          record = record->next) {
       if (record->function >= p->function_count || record->module >= p->module_count) {

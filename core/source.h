@@ -554,6 +554,8 @@ enum {
 
 struct SourceModule {
   SourceInitializer *initializers;
+  /* The start code that installs the language's libraries for this module's code. */
+  uint32_t libraries_first, libraries_end;
   SourcePrivateRecord *private_records;
   Scope *type_exports;
   Scope *signature_types;
@@ -632,6 +634,7 @@ struct SourceModule {
   // Ordered static imports only. Dynamic imports start a separate evaluation.
   ModuleImport *imports;
   Node *missing_request;     /* Unresolved static dependency of this graph. */
+  ModuleImport *c99_imports; /* What a C module imports, so what starts before it. */
   ModuleImport *defer_waits; /* Async dependencies started by import.defer(). */
   ReceiverImport *receiver_imports;
   SourceModule *cycle, *stack_next;

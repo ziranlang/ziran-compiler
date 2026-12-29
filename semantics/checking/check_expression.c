@@ -5484,6 +5484,16 @@ static Type *select_value(Check *c, const Node *select) {
   return one;
 }
 
+/* An array of render functions declares a lazy child boundary. The property can also
+ * accept other values, such as the single child that TypeScript passes by itself. */
+static int lazy_children(const Type *t) {
+  if (t && t->kind == TYPE_UNION) {
+    return lazy_children(t->element) || lazy_children(t->result);
+  }
+  return t && t->kind == ZX_ARRAY && t->element && t->element->kind == ZX_FUNCTION &&
+         !t->element->arity;
+}
+
 static Type *jsx(Check *c, Node *n) {
   Type *props = NULL;
   Symbol *renderer = frontend_jsx_runtime(c->frontend);
@@ -5545,11 +5555,8 @@ static Type *jsx(Check *c, Node *n) {
         }
       }
       props = fn->parameters[0];
-      /* An array of render functions declares a lazy child boundary. */
-      Type *children = check_property(c->frontend, props, "children");
-      Type *element = frontend_element(c->frontend, children);
-      if (!frontend_jsx_components(c->frontend) && element &&
-          element->kind == ZX_FUNCTION && !element->arity) {
+      if (!frontend_jsx_components(c->frontend) &&
+          lazy_children(check_property(c->frontend, props, "children"))) {
         n->flags |= F_THUNK;
       }
     }
