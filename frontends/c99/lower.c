@@ -203,6 +203,7 @@ struct Emit {
   CFn *fn;
   ZxFunction *out; /* The function table is reserved before emission. */
   uint32_t index, registers, reserved, peak;
+  uint32_t scalar_call, scratch_start;
   size_t line;
   CLoopCtx *loops;
   CLoopCtx *switch_ctx;
@@ -3829,6 +3830,10 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     }
   } else {
     value = temporary(e, direct ? ZX_OP_DIRECT : ZX_OP_CALL, words, count);
+    if (direct &&
+        (result->kind == C_INT || result->kind == C_UINT || result->kind == C_DOUBLE)) {
+      e->scalar_call = here(e);
+    }
     if (direct && direct->number_entry) {
       value = typed_cast(e, value, c99_int_type(C_DOUBLE), result);
     } else if (!direct && !sret) {
@@ -5021,6 +5026,7 @@ static uint32_t expression(Emit *e, CExpr *expr) {
 static void clear_above(Emit *e, uint32_t watermark) {
   if (e->registers > watermark) {
     EMIT(e, CLEAR, watermark, e->registers - watermark);
+    e->scratch_start = here(e);
     e->registers = watermark;
   }
 }
@@ -5181,6 +5187,39 @@ static void normal_termination(Emit *e) {
   }
 }
 
+/* A scalar scratch register holds no heap reference to release at the end
+ * of an expression. Keep short runs in one block, with a periodic boundary
+ * to bound the number of decoded registers for long generated functions.
+ * A move to a reserved local survives the ordinary clear as well. */
+static int scalar_scratch(Emit *e, uint32_t start) {
+  if (here(e) - e->scratch_start >= 128) {
+    return 0;
+  }
+  for (uint32_t i = start; i < here(e); i++) {
+    const ZxInstruction *op = &e->out->code[i];
+    switch (op->op) {
+    case ZX_OP_TYPED_CONST:
+    case ZX_OP_TYPED:
+    case ZX_OP_TYPED_COMPARE:
+    case ZX_OP_TYPED_CONVERT:
+      break;
+    case ZX_OP_DIRECT:
+      if (i + 1 != e->scalar_call) {
+        return 0;
+      }
+      break;
+    case ZX_OP_MOVE:
+      if (op->args[0] >= e->reserved) {
+        return 0;
+      }
+      break;
+    default:
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static void statement(Emit *e, CStmt *stmt) {
   if (stmt && stmt->line && (e->m->own || e->frontend->module_lines)) {
     e->code.line = (uint32_t)stmt->line;
@@ -5210,7 +5249,12 @@ static void statement(Emit *e, CStmt *stmt) {
   }
   case CS_EXPR:
     if (stmt->expr) {
+      uint32_t start = here(e), mark = e->registers;
       typed_value(e, stmt->expr);
+      if (mark == e->reserved && e->registers > mark && scalar_scratch(e, start)) {
+        e->registers = mark;
+        return;
+      }
     }
     break;
   case CS_IF: {
