@@ -1264,7 +1264,38 @@ static int infer_constraint_variables(Frontend *f, Scope *scope, Scope *bounds,
   return matches;
 }
 
+/* A numeric capture is a literal only if converting it back to a string
+ * reproduces the original spelling. The normal template matcher validates
+ * both delimiters and the number grammar before we extract the capture. */
 static int match_constraint(Frontend *f, Scope *scope, Node *pattern, Type *value) {
+  Node *span = pattern->kind == N_TYPE_TEMPLATE ? pattern->items : NULL;
+  if (span && span->a && span->a->kind == N_TYPE_INFER && span->next &&
+      !span->next->a && value->kind == TYPE_LITERAL &&
+      value->element->kind == ZX_STRING) {
+    Node *capture = span->a;
+    Type *bound = capture->annotation
+                      ? frontend_type(f, scope->parent, capture->annotation)
+                      : NULL;
+    if (bound && bound->kind == ZX_NUMBER && !bound->syntax) {
+      Symbol *binding = frontend_declare(f, scope, capture->text, capture, 1);
+      binding->type = capture->type = bound;
+      if (!check_assignable(value, frontend_type(f, scope, pattern), 0)) {
+        return 0;
+      }
+      size_t prefix = strlen(span->text), suffix = strlen(span->next->text);
+      size_t size = strlen(value->name);
+      if (size < prefix + suffix) {
+        return 0;
+      }
+      size_t length = size - prefix - suffix;
+      const char *text = source_text(&f->arena, value->name + prefix, length);
+      if (frontend_numeric_member_name(text)) {
+        binding->type =
+            frontend_literal(f, &(Node){.number = strtod(text, NULL)}, ZX_NUMBER);
+      }
+      return 1;
+    }
+  }
   return infer_constraint_variables(f, scope, scope->parent, pattern, pattern, value,
                                     0) &&
          check_assignable(value, frontend_type(f, scope, pattern), 0);

@@ -1745,8 +1745,9 @@ static Type *mapped_key_group(Frontend *f, Type *keys, const char *name) {
   return keys->kind == TYPE_LITERAL && !strcmp(keys->name, name) ? keys : NULL;
 }
 
-/* Resolve a template key once every placeholder has a concrete spelling. */
-static Type *mapped_template_key(Frontend *f, Type *key) {
+/* Resolve a template before intersections, string mappings and conditional
+ * comparisons, but keep the pattern while any placeholder is still open. */
+static Type *concrete_template(Frontend *f, Type *key) {
   if (!key->syntax || key->syntax->kind != N_TYPE_TEMPLATE) {
     return key;
   }
@@ -1755,16 +1756,26 @@ static Type *mapped_template_key(Frontend *f, Type *key) {
     if (span->a && (!span->type || span->type->kind != TYPE_LITERAL)) {
       return key;
     }
-    length += span->text_length + (span->a ? strlen(span->type->name) : 0);
+    length += span->text_length;
+    if (span->a) {
+      /* Numeric type identity uses full precision internally. Interpolation
+       * uses the shortest JavaScript spelling instead. */
+      length += span->type->element->kind == ZX_NUMBER ? 48 : strlen(span->type->name);
+    }
   }
   char *text = source_alloc(&f->arena, length + 1), *end = text;
   for (Node *span = key->syntax->items; span; span = span->next) {
     memcpy(end, span->text, span->text_length);
     end += span->text_length;
     if (span->a) {
-      size_t size = strlen(span->type->name);
-      memcpy(end, span->type->name, size);
-      end += size;
+      if (span->type->element->kind == ZX_NUMBER) {
+        zx_format_number(strtod(span->type->name, NULL), end, 48);
+        end += strlen(end);
+      } else {
+        size_t size = strlen(span->type->name);
+        memcpy(end, span->type->name, size);
+        end += size;
+      }
     }
   }
   *end = 0;
@@ -1785,7 +1796,7 @@ static void mapped_member(Frontend *f, Type *object, Node *prop, Type *key, Type
   if (key->kind == TYPE_ANY) {
     key = frontend_primitive(f, ZX_STRING);
   }
-  key = mapped_template_key(f, key);
+  key = concrete_template(f, key);
   if (key->kind == TYPE_LITERAL &&
       (key->element->kind == ZX_STRING || key->element->kind == ZX_NUMBER)) {
     for (Symbol *p = prop->d ? object->properties : NULL; p; p = p->next) {
@@ -3702,6 +3713,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     for (Node *span = n->items; span && span->a; span = span->next) {
       span->type = frontend_type(f, scope, span->a);
     }
+    t = concrete_template(f, t);
     break;
   case N_TYPE_CONDITIONAL: {
     Scope *match = frontend_scope(f, scope, n);
