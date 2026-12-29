@@ -2296,8 +2296,19 @@ static const char *sdk_constructor(Java *j) {
       next(j);
     }
     j->naming = 1;
-    write_word(j, format(j, "new %s", naming_type(owner)));
-    arguments(j);
+    const char *parent = naming_parent(owner);
+    if (parent) {
+      write_word(j, "$namingProblem");
+      if (argument_list(j, format(j, "'%s','%s'", owner, parent)) > 1) {
+        error(j, "expected at most one naming exception message");
+      }
+    } else {
+      if (!strcmp(owner, "javax.naming.NamingSecurityException")) {
+        error(j, "cannot instantiate abstract NamingSecurityException");
+      }
+      write_word(j, format(j, "new %s", naming_type(owner)));
+      arguments(j);
+    }
     return owner;
   }
   if (midi_type(owner) && token_is(&look, "(")) {
@@ -4282,7 +4293,7 @@ static void statement_body(Java *j) {
     if (caught_import && caught_import->type &&
         (sql_error_type(caught_import->type) ||
          util_error_arity(caught_import->type) >= 0 ||
-         io_error_type(caught_import->type))) {
+         io_error_type(caught_import->type) || naming_exception(caught_import->type))) {
       caught = caught_import->type;
     }
     if (!caught_import && lookup(j->imports, "java.sql") &&
@@ -4302,6 +4313,12 @@ static void statement_body(Java *j) {
                         "if (!(%s instanceof $JavaThrowable) || %s.typeName !== "
                         "'android.renderscript.RSIllegalArgumentException') throw %s;",
                         variable, variable, variable));
+    } else if (naming_exception(caught)) {
+      j->naming = 1;
+      write_word(
+          j,
+          format(j, "if (!(%s instanceof $NameProblem) || !%s.matches('%s')) throw %s;",
+                 variable, variable, caught, variable));
     } else if (io_error_type(caught)) {
       j->io_errors = j->throwables = 1;
       write_word(

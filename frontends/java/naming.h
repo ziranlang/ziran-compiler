@@ -1,4 +1,61 @@
 /* Local JNDI names, references and directory values. No naming provider is opened. */
+/* These JNDI exceptions inherit their state and formatting from their parent.
+ * Keep the immediate parent for typed catches and the class name for toString. */
+static const char *naming_parent(const char *owner) {
+  if (strncmp(owner, "javax.naming.", 13)) {
+    return NULL;
+  }
+  const char *name = owner + 13;
+  static const char *const direct[] = {"CommunicationException",
+                                       "ConfigurationException",
+                                       "ContextNotEmptyException",
+                                       "InsufficientResourcesException",
+                                       "InterruptedNamingException",
+                                       "InvalidNameException",
+                                       "LimitExceededException",
+                                       "NameAlreadyBoundException",
+                                       "NameNotFoundException",
+                                       "NoInitialContextException",
+                                       "NotContextException",
+                                       "OperationNotSupportedException",
+                                       "PartialResultException",
+                                       "ServiceUnavailableException",
+                                       "directory.AttributeInUseException",
+                                       "directory.InvalidAttributeIdentifierException",
+                                       "directory.InvalidAttributeValueException",
+                                       "directory.InvalidAttributesException",
+                                       "directory.InvalidSearchControlsException",
+                                       "directory.InvalidSearchFilterException",
+                                       "directory.NoSuchAttributeException",
+                                       "directory.SchemaViolationException"};
+  for (size_t i = 0; i < sizeof direct / sizeof *direct; i++) {
+    if (!strcmp(name, direct[i])) {
+      return "javax.naming.NamingException";
+    }
+  }
+  if (!strcmp(name, "AuthenticationException") ||
+      !strcmp(name, "AuthenticationNotSupportedException") ||
+      !strcmp(name, "NoPermissionException")) {
+    return "javax.naming.NamingSecurityException";
+  }
+  if (!strcmp(name, "TimeLimitExceededException") ||
+      !strcmp(name, "SizeLimitExceededException")) {
+    return "javax.naming.LimitExceededException";
+  }
+  if (!strcmp(name, "MalformedLinkException") || !strcmp(name, "LinkLoopException")) {
+    return "javax.naming.LinkException";
+  }
+  return NULL;
+}
+
+static int naming_exception(const char *owner) {
+  return naming_parent(owner) || !strcmp(owner, "javax.naming.NamingException") ||
+         !strcmp(owner, "javax.naming.NamingSecurityException") ||
+         !strcmp(owner, "javax.naming.LinkException") ||
+         !strcmp(owner, "javax.naming.CannotProceedException") ||
+         !strcmp(owner, "javax.naming.directory.AttributeModificationException");
+}
+
 static const char *naming_type(const char *owner) {
   if (strncmp(owner, "javax.naming.", 13)) {
     return NULL;
@@ -57,7 +114,13 @@ static const char *naming_type(const char *owner) {
   if (!strcmp(owner + 13, "spi.ResolveResult")) {
     return "$Resolution";
   }
-  if (!strcmp(owner + 13, "NamingException")) {
+  const char *parent = naming_parent(owner);
+  if (parent) {
+    return !strcmp(parent, "javax.naming.LinkException") ? "$LinkProblem"
+                                                         : "$NameProblem";
+  }
+  if (!strcmp(owner + 13, "NamingException") ||
+      !strcmp(owner + 13, "NamingSecurityException")) {
     return "$NameProblem";
   }
   if (!strcmp(owner + 13, "LinkException")) {
@@ -102,11 +165,13 @@ static const char naming_support[] =
     "i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;} "
     "function $nameIndex(i:number,n:number){if(i<0||i>=n)throw new "
     "Error('ArrayIndexOutOfBoundsException');return i;} "
-    "class $Names {a:any[];i=0;constructor(a:any[]){this.a=a;}hasMore(){return "
+    "class $Names "
+    "{a:any[];i=0;closed=false;constructor(a:any[]){this.a=a;}hasMore(){if(this.closed)"
+    "throw new Error('NullPointerException');return "
     "this.i<this.a.length;}hasMoreElements(){return "
     "this.hasMore();}next(){if(!this.hasMore())throw new "
     "Error('NoSuchElementException');return this.a[this.i++];}nextElement(){return "
-    "this.next();}close(){this.i=this.a.length;}} "
+    "this.next();}close(){this.closed=true;}} "
     "class $Attr {id:string;ordered:boolean;values:any[]=[]; "
     "constructor(id:string,...args:any[]){this.id=id;this.ordered=args.length===2?args["
     "1]:args.length===1&&args[0]===true;if(args.length===2||args.length===1&&typeof "
@@ -142,9 +207,11 @@ static const char naming_support[] =
     "j=0;j<v.length;j++)h=(h+$nameHash(v[j]))|0;}else h=(h+$nameHash(v))|0;}return h;} "
     "toString(){let s=this.id+': ';if(!this.size())return s+'No values';for(let "
     "i=0;i<this.size();i++)s+=(i?', ':'')+this.values[i];return s;} "
-    "getAttributeDefinition(){throw new "
-    "Error('OperationNotSupportedException');}getAttributeSyntaxDefinition(){throw new "
-    "Error('OperationNotSupportedException');}} "
+    "getAttributeDefinition(){throw "
+    "$namingProblem('javax.naming.OperationNotSupportedException','javax.naming."
+    "NamingException');}getAttributeSyntaxDefinition(){throw "
+    "$namingProblem('javax.naming.OperationNotSupportedException','javax.naming."
+    "NamingException');}} "
     "class $Attrs "
     "{ignore:boolean;items:any[]=[];constructor(...a:any[]){this.ignore=a.length===1?a["
     "0]:a.length===3&&a[2];if(a.length>1)this.put(a[0],a[1]);} "
@@ -219,12 +286,14 @@ static const char naming_support[] =
     "i=0,empty=true;while(i<s.length){let piece='';const c=s.charAt(i);const "
     "q=c==='\"'||c===\"'\"?c:'';if(q)i++;let closed=false;while(i<s.length){const "
     "x=s.charAt(i);if(q&&x===q){closed=true;i++;break;}if(!q&&x==='/"
-    "')break;i++;if(x==='\\\\'){if(i===s.length)throw new "
-    "Error('InvalidNameException');const "
+    "')break;i++;if(x==='\\\\'){if(i===s.length)throw "
+    "$namingProblem('javax.naming.InvalidNameException','javax.naming.NamingException')"
+    ";const "
     "y=s.charAt(i);if(q?y===q:y==='/"
     "'||y==='\\\\'||y==='\"'||y===\"'\"){piece+=y;i++;continue;}}piece+=x;}if(q&&!"
-    "closed||i<s.length&&s.charAt(i)!=='/')throw new "
-    "Error('InvalidNameException');this.parts.push(piece);if(piece.length)empty=false;"
+    "closed||i<s.length&&s.charAt(i)!=='/')throw "
+    "$namingProblem('javax.naming.InvalidNameException','javax.naming.NamingException')"
+    ";this.parts.push(piece);if(piece.length)empty=false;"
     "if(i<s.length&&++i===s.length&&!empty)this.parts.push('');}} "
     "size(){return this.parts.length;}isEmpty(){return "
     "this.size()===0;}get(i:number){return "
@@ -236,7 +305,9 @@ static const char naming_support[] =
     "add(...args:any[]){if(args.length===1)this.parts.push(args[0]);else "
     "this.parts.splice($nameIndex(args[0],this.size()+1),0,args[1]);return this;} "
     "addAll(...args:any[]){const v=args[args.length-1];if(!(v instanceof "
-    "$Composite))throw new Error('InvalidNameException');const "
+    "$Composite))throw "
+    "$namingProblem('javax.naming.InvalidNameException','javax.naming.NamingException')"
+    ";const "
     "pos=args.length===1?this.size():$nameIndex(args[0],this.size()+1);this.parts=this."
     "parts.slice(0,pos).concat(v.parts).concat(this.parts.slice(pos));return this;} "
     "remove(i:number){return "
@@ -307,8 +378,9 @@ static const char naming_support[] =
     "i=0;i<this.size();i++)s+=this.items[i].toString();return s;}} "
     "class $LinkRef extends $Ref {constructor(n:any){super('javax.naming.LinkRef',new "
     "$RefAddr('LinkAddress',n.toString()));}getLinkName(){const "
-    "a=this.get('LinkAddress');if(!a||typeof a.value!=='string')throw new "
-    "Error('MalformedLinkException');return a.value;}} "
+    "a=this.get('LinkAddress');if(!a||typeof a.value!=='string')throw "
+    "$namingProblem('javax.naming.MalformedLinkException','javax.naming.LinkException')"
+    ";return a.value;}} "
     /* Resolution records and local naming errors. */
     "class $Resolution "
     "{obj:any=null;tail:any=null;constructor(o:any=null,n:any=null){this.obj=o;this."
@@ -322,7 +394,10 @@ static const char naming_support[] =
     "appendRemainingName(new $Composite().add(s));}} "
     "class $NameProblem extends $Resolution "
     "{message:any;resolved:any=null;cause:any=null;causeSet=false;typeName='javax."
-    "naming.NamingException';constructor(s:any=null){super();this.message=s;}"
+    "naming.NamingException';parent='javax.naming.NamingException';constructor(s:any="
+    "null){super();this.message=s;}"
+    "matches(t:string):boolean{return "
+    "t==='javax.naming.NamingException'||t===this.parent||t===this.typeName;}"
     "getMessage():any{return this.message;}getExplanation():any{return "
     "this.message;}getResolvedName():any{return "
     "this.resolved;}setResolvedName(n:any){this.resolved=n===null?null:n.clone();}"
@@ -349,6 +424,10 @@ static const char naming_support[] =
     ":string{let s=super.toString(detail)+\"; Link Remaining Name: "
     "'\"+(this.left===null?'null':this.left.toString())+\"'\";if(detail&&this.value!=="
     "null)s+='; Link Resolved Object: '+this.value;return s;}} "
+    "function $namingProblem(type:string,parent:string,message:any=null):any{"
+    "const e=parent==='javax.naming.LinkException'?new $LinkProblem(message):new "
+    "$NameProblem(message);"
+    "e.typeName=type;e.parent=parent;return e;}"
     "class $CannotProceed extends $NameProblem "
     "{alt:any=null;ctx:any=null;env:any=null;remaining:any=null;constructor(s:any=null)"
     "{super(s);this.typeName='javax.naming.CannotProceedException';}getAltName():any{"
@@ -381,10 +460,12 @@ static const char naming_support[] =
     /* LDAP distinguished names are indexed from the root. */
     "function $dnSplit(s:string,delim:string):string[]{let "
     "a:string[]=[],start=0,q=false;for(let i=0;i<s.length;i++){const "
-    "c=s[i];if(c==='\\\\'){i++;if(i===s.length)throw new "
-    "Error('InvalidNameException');}else if(c==='\"')q=!q;else "
-    "if(!q&&delim.indexOf(c)>=0){a.push(s.slice(start,i));start=i+1;}}if(q)throw new "
-    "Error('InvalidNameException');a.push(s.slice(start));return a;} "
+    "c=s[i];if(c==='\\\\'){i++;if(i===s.length)throw "
+    "$namingProblem('javax.naming.InvalidNameException','javax.naming.NamingException')"
+    ";}else if(c==='\"')q=!q;else "
+    "if(!q&&delim.indexOf(c)>=0){a.push(s.slice(start,i));start=i+1;}}if(q)throw "
+    "$namingProblem('javax.naming.InvalidNameException','javax.naming.NamingException')"
+    ";a.push(s.slice(start));return a;} "
     "function $dnEscape(v:any):string{const "
     "hex='0123456789abcdef';if(Array.isArray(v)){let h='#';for(let "
     "i=0;i<v.length;i++)h+=hex[(v[i]>>4)&15]+hex[v[i]&15];return h;}let "
@@ -416,14 +497,18 @@ static const char naming_support[] =
     "class $Rdn "
     "{items:any[]=[];constructor(x:any,...args:any[]){if(args.length)this.insert(x,"
     "args[0]);else if(x instanceof $Rdn)this.items=x.items.slice();else if(x "
-    "instanceof $Attrs){if(!x.size())throw new Error('InvalidNameException');for(let "
+    "instanceof $Attrs){if(!x.size())throw "
+    "$namingProblem('javax.naming.InvalidNameException','javax.naming.NamingException')"
+    ";for(let "
     "i=0;i<x.size();i++)this.insert(x.items[i].id,x.items[i].get());}else "
     "if(x!==''){const a=$dnSplit(x,'+');for(let i=0;i<a.length;i++){const "
-    "k=a[i].indexOf('=');if(k<1)throw new "
-    "Error('InvalidNameException');this.insert(a[i].slice(0,k).trim(),$dnValue(a[i]."
+    "k=a[i].indexOf('=');if(k<1)throw "
+    "$namingProblem('javax.naming.InvalidNameException','javax.naming.NamingException')"
+    ";this.insert(a[i].slice(0,k).trim(),$dnValue(a[i]."
     "slice(k+1)));}}} "
-    "insert(t:string,v:any){if(!t.length||v===null)throw new "
-    "Error('InvalidNameException');const "
+    "insert(t:string,v:any){if(!t.length||v===null)throw "
+    "$namingProblem('javax.naming.InvalidNameException','javax.naming.NamingException')"
+    ";const "
     "item={t:t,v:Array.isArray(v)?v.slice():v,key:t.toUpperCase(),value:typeof "
     "v==='string'?v.toUpperCase():$dnEscape(v)};let "
     "i=0;while(i<this.items.length&&this.cmp(item,this.items[i])>=0)i++;this.items."
