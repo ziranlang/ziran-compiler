@@ -1268,35 +1268,35 @@ static uint32_t *analyze(Lower *l) {
   /* Repeating a long-lived value on every edge can dwarf the program.
      Keep those in promoted frame slots. A debugger-visible binding always
      retains its cell, even when only one successor reads it. */
-  for (uint32_t i = 0; i < f->registers; i++) {
-    if (l->named[i] || l->spill[i] == NONE) {
-      continue;
-    }
-    unsigned uses = 0, defs = 0, first = NONE;
+  for (size_t w = 0; inputs && w < l->width; w++) {
+    /* Count live entries for 32 registers together. Each mask records
+       which registers have reached that threshold, saturating at five. */
+    uint32_t once = 0, twice = 0, three = 0, four = 0, many = 0;
+    uint32_t written = 0, repeated = 0, early = 0;
     for (uint32_t b = 1; b <= count; b++) {
-      size_t at = b * l->width + i / 32;
-      uint32_t mask = 1u << (i % 32);
-      defs += !!(defined[at] & mask);
-      if (l->live[at] & mask) {
-        if (!uses) {
-          first = b;
-        }
-        uses++;
-      }
-      if (defs > 1 && uses > 4) {
-        break;
-      }
+      size_t at = b * l->width + w;
+      uint32_t in = l->live[at], out = defined[at];
+      many |= four & in;
+      four |= three & in;
+      three |= twice & in;
+      twice |= once & in;
+      once |= in;
+      /* An entry read in the defining block also precedes its write. */
+      early |= in & ~written;
+      repeated |= written & out;
+      written |= out;
     }
-    /* A live range starting after its only defining block cannot be
-       reached by any path bypassing the definition. Such a path would
-       propagate liveness back to entry. Reuse the outgoing SSA value
-       and any numeric proof instead of threading it through every edge. */
-    if (uses > 1 && defs == 1 && seen[i] < first) {
-      l->flow[i] = FLOW_SHARED;
-      l->spill[i] = NONE;
-    } else if (uses && uses <= 4) {
-      l->flow[i] = FLOW_ARGUMENT;
-      l->spill[i] = NONE;
+    /* A single definition preceding every live entry can be shared
+       directly. Other short live ranges travel as block arguments. */
+    uint32_t shared = twice & written & ~repeated & ~early;
+    uint32_t promote = shared | (once & ~many);
+    for (; promote; promote &= promote - 1) {
+      unsigned bit = live_index(promote);
+      uint32_t i = w * 32 + bit;
+      if (!l->named[i] && l->spill[i] != NONE) {
+        l->flow[i] = (shared & (1u << bit)) ? FLOW_SHARED : FLOW_ARGUMENT;
+        l->spill[i] = NONE;
+      }
     }
   }
   if (arithmetic && !l->fn->debug_scope) {
