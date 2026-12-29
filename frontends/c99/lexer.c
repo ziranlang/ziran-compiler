@@ -383,13 +383,13 @@ static const char *logical_lines(C99 *c, const char *text, size_t *length) {
   const char *codes = "=/'()!<>-", *replacements = "#\\^[]|{}~";
   /* A question mark in a conditional or an ordinary string escape needs
    * no translation. Only copy the input once an actual edit is required. */
-  char *result;
-  size_t first = 0;
+  char *result = NULL;
+  size_t first = 0, start = 0, out = 0, spliced = 0;
   while (first < *length) {
     /* A zero byte after either XOR marks a possible edit. Check candidates
      * at their original offsets so trigraphs and CRLF can cross the word. */
     size_t end = *length;
-    if (end - first >= sizeof(uint64_t)) {
+    if (!spliced && end - first >= sizeof(uint64_t)) {
       uint64_t word;
       memcpy(&word, text + first, sizeof word);
       uint64_t q = word ^ UINT64_C(0x3f3f3f3f3f3f3f3f);
@@ -402,51 +402,50 @@ static const char *logical_lines(C99 *c, const char *text, size_t *length) {
       end = first + sizeof word;
     }
     do {
-      char ch = text[first];
-      if (ch == '?' && *length - first >= 3 && text[first + 1] == '?' &&
-          text[first + 2] && strchr(codes, text[first + 2])) {
-        goto translate;
+      size_t at = first;
+      char ch = text[first++];
+      if (ch == '?' && *length - at >= 3 && text[first] == '?' && text[first + 1]) {
+        const char *code = strchr(codes, text[first + 1]);
+        if (code) {
+          ch = replacements[code - codes];
+          first += 2;
+        }
       }
-      if (ch == '\\' && *length - first >= 2 &&
-          (text[first + 1] == '\n' ||
-           (text[first + 1] == '\r' && *length - first >= 3 &&
-            text[first + 2] == '\n'))) {
-        goto translate;
+      if (ch == '\\' && first < *length) {
+        size_t next = first + (text[first] == '\r');
+        if (next < *length && text[next] == '\n') {
+          first = next + 1;
+          spliced++;
+          ch = 0;
+        }
       }
-      first++;
-    } while (first < end);
-  }
-  return text;
-
-translate:
-  result = source_alloc(&c->frontend->arena, *length + 1);
-  memcpy(result, text, first);
-  size_t out = first, spliced = 0;
-  for (size_t i = first; i < *length;) {
-    char ch = text[i++];
-    if (ch == '?' && i + 1 < *length && text[i] == '?' && text[i + 1]) {
-      const char *code = strchr(codes, text[i + 1]);
-      if (code) {
-        ch = replacements[code - codes];
-        i += 2;
-      }
-    }
-    if (ch == '\\' && i < *length) {
-      size_t next = i + (text[i] == '\r');
-      if (next < *length && text[next] == '\n') {
-        i = next + 1;
-        spliced++;
+      if (first == at + 1 && !(spliced && ch == '\n')) {
         continue;
       }
-    }
-    result[out++] = ch;
-    if (ch == '\n') {
-      while (spliced) {
-        result[out++] = '\n';
-        spliced--;
+      /* Copy whole unchanged spans between edits. Resume the word scan
+         once the physical line count has caught up. */
+      if (!result) {
+        result = source_alloc(&c->frontend->arena, *length + 1);
       }
-    }
+      memcpy(result + out, text + start, at - start);
+      out += at - start;
+      start = first;
+      if (ch) {
+        result[out++] = ch;
+        if (ch == '\n') {
+          memset(result + out, '\n', spliced);
+          out += spliced;
+          spliced = 0;
+          break;
+        }
+      }
+    } while (first < end);
   }
+  if (!result) {
+    return text;
+  }
+  memcpy(result + out, text + start, first - start);
+  out += first - start;
   result[out] = 0;
   *length = out;
   return result;

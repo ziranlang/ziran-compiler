@@ -69,6 +69,14 @@ int main(void) {
                                   b'in(void){return 0;} // ??')
                 invoke('build', entry, '-o', 'splice.zx')
                 invoke('run', 'splice.zx')
+        # Resume scanning beyond multiple splices and a long unchanged span.
+        # Source lines after the joined directive and function must survive.
+        entry.write_bytes(b'??=define TOTAL 1 + \\\n2 + ??/\r\n3\n' +
+                          b'/*' + b' abcdefgh' * 64 + b' */\n' +
+                          b'int ma\\\nin(void){\n'
+                          b'  return TOTAL != 6 || __LINE__ != 7;\n}\n')
+        invoke('build', entry, '-o', 'continued.zx')
+        invoke('run', 'continued.zx')
         # Typedef lookahead must respect a shadowing object in grouped expressions.
         entry.write_text(r'''typedef unsigned T;
 struct point { int x; };
