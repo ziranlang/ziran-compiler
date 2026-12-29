@@ -307,6 +307,14 @@ static Text primary(Parser *p) {
     p->collections = 1;
     return format(p, "$string(%s)", arguments(p));
   }
+  if (take(p, "recover")) {
+    need(p, "(");
+    need(p, ")");
+    return "$recover()";
+  }
+  if (take(p, "panic")) {
+    return format(p, "$panic(%s)", arguments(p));
+  }
   if (take(p, "nil")) {
     return "({nilFlag:true})";
   }
@@ -939,11 +947,11 @@ static int signature_body(Parser *p, int main, int count, int literal, Text fn) 
     }
   }
   if (deferred) {
-    emit(p, "{const $deferred:(()=>void)[]=[];try");
+    emit(p, "{const $deferred:(()=>void)[]=[];let $caught:any=null;try");
   }
   block(p);
   if (deferred) {
-    emit(p, "finally{for(let i=$deferred.length-1;i>=0;i--)$deferred[i]();}}");
+    emit(p, "catch(e){$caught=e;}finally{$finishDeferred($deferred,$caught);}}");
   }
   p->numbers = scope;
   p->results = previous_results;
@@ -1087,7 +1095,8 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
   if (!p->main) {
     fail(p, "missing main function");
   }
-  if ((p->libraries & SPECIAL) || (p->libraries & CLOCK) == CLOCK) {
+  if ((p->libraries & STDIO) == STDIO || (p->libraries & SPECIAL) ||
+      (p->libraries & CLOCK) == CLOCK) {
     Text root = frontend->compiler_root;
     if (!root || !*root) {
       root = getenv("ZIRAN_ROOT");
@@ -1100,6 +1109,10 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
                      "import * as $clock from '%s/modules/time/clock.c';\nimport * as "
                      "$civil from '%s/modules/time/instants.c';\n",
                      root, root));
+    }
+    if ((p->libraries & STDIO) == STDIO) {
+      emit(p, format(p, "import * as $stdio from '%s/modules/process/streams.c';\n",
+                     root));
     }
     if (p->libraries & SPECIAL) {
       emit(p, format(p, "import * as $math from '%s/modules/math/special.c';\n", root));
@@ -1116,6 +1129,14 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
           "conversion failed';return v;}");
   emit(p, "function $quot(x:number,y:number,rem:boolean):number{if(y===0)throw "
           "'integer divide by zero';return rem?x%y:Math.trunc(x/y);}\n");
+  emit(p, "let $pending:any=null;function $panic(value:any):never{throw "
+          "{goPanic:true,value:value};}function "
+          "$recover():any{if(!$pending||!$pending.goPanic)return {nilFlag:true};const "
+          "v=$pending.value;$pending=null;return v;}function "
+          "$finishDeferred(stack:any[],err:any):void{const "
+          "prev=$pending;$pending=err;while(stack.length){const "
+          "f=stack.pop();try{f();}catch(e){$pending=e;}}const "
+          "last=$pending;$pending=prev;if(last!==null)throw last;}");
   emit(p, p->initializers);
   emit(p, "$go_main();\n");
   return source_parse(out, 0);

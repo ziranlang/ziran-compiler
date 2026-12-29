@@ -29,8 +29,9 @@ static void imports(Parser *p) {
         fail(p, "expected import path");
       }
       Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
-      if (!word(path, "fmt strings strconv math sort slices cmp path path/filepath "
-                      "errors unicode unicode/utf8 bytes io sync context time")) {
+      if (!word(path,
+                "fmt strings strconv math sort slices cmp path path/filepath "
+                "errors unicode unicode/utf8 bytes io sync context time log os")) {
         fail(p, format(p, "unsupported package %s", path));
       }
       pop(p);
@@ -93,6 +94,25 @@ static Text library_call(Parser *p, GoImport *i) {
   need(p, ".");
   Text member = name(p);
   i->used = 1;
+  if (same(i->path, "os") && word(member, "Stdin Stdout Stderr")) {
+    p->libraries |= STDIO;
+    p->collections = 1;
+    return same(member, "Stdin")    ? "$stdin"
+           : same(member, "Stdout") ? "$stdout"
+                                    : "$stderr";
+  }
+  if (same(i->path, "log")) {
+    static Text flags[] = {"Ldate",      "Ltime", "Lmicroseconds", "Llongfile",
+                           "Lshortfile", "LUTC",  "Lmsgprefix"};
+    if (same(member, "LstdFlags")) {
+      return "3";
+    }
+    for (int k = 0; k < 7; k++) {
+      if (same(member, flags[k])) {
+        return format(p, "%d", 1 << k);
+      }
+    }
+  }
   if (same(i->path, "time")) {
     static const struct {
       Text name, value;

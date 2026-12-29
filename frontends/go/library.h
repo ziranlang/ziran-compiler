@@ -16,7 +16,10 @@ enum {
   FLOAT_TEXT = 8192 | CONVERT,
   SYNC = 32768 | PIPE,
   CONTEXT = 65536 | PIPE | ERRORS,
+  STDIO = 262144 | STREAMS | PRINTING,
+  SCAN = 524288 | STDIO | FLOAT_TEXT,
   CLOCK = 131072 | PIPE | BYTES | ERRORS,
+  LOGGING = 1048576 | STDIO | CLOCK,
   SPECIAL = 16384,
   RUNES = 512 | BYTES | SEQUENCES
 };
@@ -31,6 +34,8 @@ typedef struct {
 #include "paths.h"
 #include "coordination.h"
 #include "clock_helpers.h"
+#include "stdio_helpers.h"
+#include "log_helpers.h"
 #include "convert_helpers.h"
 #include "float_text.h"
 #include "stream_helpers.h"
@@ -59,6 +64,8 @@ static const LibraryFunction library[] = {
 #include "convert_calls.h"
 #include "special_calls.h"
 #include "clock_calls.h"
+#include "stdio_calls.h"
+#include "log_calls.h"
 #include "text_calls.h"
 #include "rune_calls.h"
 #include "sequence_calls.h"
@@ -207,6 +214,12 @@ static Text adapter_call(Parser *p, Text path, Text member) {
 static void library_helpers(Parser *p) {
   text_helpers(p);
   coordination_helpers(p);
+  if ((p->libraries & STDIO) == STDIO) {
+    stdio_helpers(p);
+  }
+  if ((p->libraries & LOGGING) == LOGGING) {
+    log_helpers(p);
+  }
   if ((p->libraries & CLOCK) == CLOCK) {
     clock_helpers(p);
   }
