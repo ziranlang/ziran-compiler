@@ -14,6 +14,7 @@
 #include "../../frontends/lua/lua.h"
 #include "../../frontends/java/parser.h"
 #include "../../frontends/kotlin/parser.h"
+#include "../../frontends/pascalscript/parser.h"
 #include "../../frontends/python/parser.h"
 #include "../../driver/packages/packages.h"
 #include "../../driver/distribution.h"
@@ -2693,10 +2694,11 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
   m->tree =
       count ? kotlin_package_parse(f, &m->source, files, count)
-      : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
-      : ends(path, ".java")                       ? java_parse(f, &m->source)
-      : ends(path, ".kt")                         ? kotlin_parse(f, &m->source)
-      : ends(path, ".kts")                        ? kotlin_script_parse(f, &m->source)
+      : ends(path, ".html") || ends(path, ".htm")  ? frontend_html(&m->source)
+      : ends(path, ".java")                        ? java_parse(f, &m->source)
+      : ends(path, ".kt")                          ? kotlin_parse(f, &m->source)
+      : ends(path, ".kts")                         ? kotlin_script_parse(f, &m->source)
+      : ends(path, ".ps") || ends(path, ".script") ? pascalscript_parse(&m->source)
 #ifdef ZIRAN_COMPILER_ZX
       : ends(path, ".py")
           ? (source_error(&m->source, 0,
@@ -3848,8 +3850,8 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   frontend_held_types(&f);
   link_operator_rules(&f);
   SourceModule *early = f.modules;
-  if (early && (early->next || early->tree || !early->c99 ||
-                !c99_reach_local(early->c99))) {
+  if (early &&
+      (early->next || early->tree || !early->c99 || !c99_reach_local(early->c99))) {
     early = NULL;
   }
   link_value_parents(&f);

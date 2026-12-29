@@ -48,6 +48,7 @@ static void module_identity(Driver *d, uint32_t index, uint32_t first,
                           !strcmp(suffix, ".lua") || !strcmp(suffix, ".c") ||
                           !strcmp(suffix, ".js") || !strcmp(suffix, ".jsx") ||
                           !strcmp(suffix, ".kt") || !strcmp(suffix, ".kts") ||
+                          !strcmp(suffix, ".ps") || !strcmp(suffix, ".script") ||
                           !strcmp(suffix, ".java") || !strcmp(suffix, ".py"));
   size_t length = source ? (size_t)(suffix - id) : strlen(id);
   char *identity = source_alloc(&d->arena, length + 4);

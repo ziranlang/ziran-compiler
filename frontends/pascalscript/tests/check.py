@@ -1,0 +1,43 @@
+"""Check source execution, standalone image execution and compiler diagnostics."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+fixtures = Path(__file__).resolve().parent
+ziran = fixtures.parents[4] / 'ziran'
+
+
+def run(*args, error=None):
+    result = subprocess.run([ziran, *args], capture_output=True, text=True, timeout=120)
+    if error is not None:
+        assert result.returncode and error in result.stderr, result
+    else:
+        assert result.returncode == 0, result
+    return result.stdout
+
+
+with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
+    root = Path(scratch)
+    for file, expected in [('loops.ps', 'sum=14, fact=120\n-2/-1\n'),
+                           ('events.script', 'tick 3\n')]:
+        source = fixtures / file
+        image = root / (source.stem + '.zx')
+        assert run('run', source) == expected
+        run('build', source, '-o', image)
+        assert run('run', image) == expected
+        print(file, image.stat().st_size, 'bytes, source and image passed')
+
+    invalid = root / 'invalid.ps'
+    cases = [
+        ('var x: Integer; begin x := true end.', 'incompatible types'),
+        ('begin if 1 then Exit end.', 'incompatible types'),
+        ('const x = 1; begin x := 2 end.', 'writable variable'),
+        ('procedure P(var a: Integer); begin end; begin P(2) end.', 'var argument'),
+        ('begin Actions.Foo(1) end.', 'host binding required for actions'),
+        ('begin WriteLn(42) end. extra', 'unexpected text'),
+        ('begin Break end.', 'outside loop'),
+    ]
+    for program, diagnostic in cases:
+        invalid.write_text(program)
+        run('check', invalid, error=diagnostic)
+    print(len(cases), 'diagnostics passed')

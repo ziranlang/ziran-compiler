@@ -1,0 +1,17 @@
+program Loops;
+const Limit = 5;
+var i, total: Integer;
+procedure Add(var acc: Integer; x: Integer);
+begin acc := acc + x end;
+function Factorial(n: Integer): Integer;
+begin
+  if n <= 1 then Exit(1);
+  Result := n * Factorial(n - 1)
+end;
+begin
+  for i := 1 to Limit do Add(total, i);
+  while total > 12 do Dec(total);
+  repeat Inc(total) until total = 14;
+  WriteLn('sum=', total, ', fact=', Factorial(5));
+  WriteLn(-7 div 3, '/', -7 mod 3)
+end.

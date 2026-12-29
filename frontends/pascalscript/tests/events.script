@@ -1,0 +1,9 @@
+type TSlots = array[-1..1] of Integer;
+var slots: TSlots; i: Integer;
+procedure OnTick;
+begin
+  for i := High(slots) downto Low(slots) do slots[i] := i * i + 2;
+  if (slots[-1] = 3) and (slots[0] = 2) then
+    WriteLn('tick ', IntToStr(slots[1]))
+end;
+begin OnTick end.
