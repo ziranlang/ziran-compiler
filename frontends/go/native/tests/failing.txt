@@ -1,4 +1,3 @@
-chan/select2.go
 const7.go
 convert4.go
 deferfin.go
@@ -134,7 +133,6 @@ nosplit.go
 peano.go
 range.go
 recover1.go
-recover3.go
 recover4.go
 recover.go
 reflectmethod1.go
@@ -150,11 +148,7 @@ stackobj.go
 tinyfin.go
 typeparam/chans.go
 typeparam/dottype.go
-typeparam/issue47258.go
 typeparam/issue47716.go
-typeparam/issue48317.go
-typeparam/issue48318.go
-typeparam/issue49547.go
 typeparam/issue50193.go
 typeparam/nested.go
 unsafebuiltins.go
