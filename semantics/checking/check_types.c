@@ -198,6 +198,34 @@ static int constructor_restriction(Type *signature) {
   return shape->flags & F_PRIVATE ? 2 : !!(shape->flags & F_PROTECTED);
 }
 
+int check_tuple_alternatives(Type *t) {
+  if (t->kind == TYPE_UNION) {
+    return check_tuple_alternatives(t->element) && check_tuple_alternatives(t->result);
+  }
+  return t->kind == ZX_ARRAY && t->syntax && t->syntax->kind == N_TYPE_TUPLE;
+}
+
+/* A callback must accept every positional argument list in the rest union. */
+static int accepts_tuples(Type *fn, Type *list, size_t offset, unsigned depth,
+                          const TypePair *path) {
+  if (list->kind == TYPE_UNION) {
+    return accepts_tuples(fn, list->element, offset, depth, path) &&
+           accepts_tuples(fn, list->result, offset, depth, path);
+  }
+  if (!list->syntax || list->syntax->kind != N_TYPE_TUPLE ||
+      fn->required > offset + list->required) {
+    return 0;
+  }
+  for (Node *slot = list->syntax->items; slot && offset < fn->arity;
+       slot = slot->next, offset++) {
+    if (!slot->type ||
+        !assignable(slot->type, fn->parameters[offset], depth + 1, path)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static int signature_assignable(Type *from, Type *to, unsigned depth,
                                 const TypePair *path) {
   if (to->constructor ? !from->constructor
@@ -247,6 +275,13 @@ static int signature_assignable(Type *from, Type *to, unsigned depth,
   Type *from_rest = from->rest ? from->parameters[from->arity - 1] : NULL;
   Type *to_rest = to->rest ? to->parameters[to->arity - 1] : NULL;
   size_t count = from->arity < to->arity ? from->arity : to->arity;
+  if (!from_rest && to_rest && to_rest->kind == TYPE_UNION && count == to->arity &&
+      check_tuple_alternatives(to_rest)) {
+    if (!accepts_tuples(from, to_rest, count - 1, depth, path)) {
+      return 0;
+    }
+    count--;
+  }
   for (size_t i = 0; i < count; i++) {
     Type *source = from->parameters[i], *target = to->parameters[i];
     if (bivariant && source->kind == ZX_FUNCTION && target->kind == ZX_FUNCTION &&

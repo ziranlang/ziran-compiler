@@ -2496,6 +2496,8 @@ static Type *function(Check *c, Node *n, Type *expected) {
          (!t->receiver &&
           !(expected && expected->kind == ZX_FUNCTION && expected->receiver)));
   }
+  child.tuple_parameters = NULL;
+  child.tuple_context = NULL;
   for (Node *p = first; p; p = p->next, i++) {
     Type *value = t->parameters[i];
     /* A default supplies a value on omission. A contextual parameter type
@@ -2509,6 +2511,15 @@ static Type *function(Check *c, Node *n, Type *expected) {
     if (contextual) {
       value = t->parameters[i] =
           expected->parameters[i < expected->arity ? i : expected->arity - 1];
+      if (expected->rest && i + 1 >= expected->arity && !(p->flags & F_REST) &&
+          value->kind == TYPE_UNION && check_tuple_alternatives(value)) {
+        if (i + 1 == expected->arity) {
+          child.tuple_parameters = p;
+          child.tuple_context = value;
+        }
+        value = t->parameters[i] =
+            frontend_index_type(c->frontend, value, i + 1 - expected->arity);
+      }
       if (p->b) {
         /* Contextual defaults widen literal parameters in the body. */
         value = t->parameters[i] = frontend_widen(c->frontend, value);
@@ -5716,13 +5727,6 @@ static void check_private_receiver(Check *c, Node *n, Type *receiver) {
       "TS18013: Property '%s' is not accessible outside its declaring class.", n->text);
 }
 
-static int tuple_alternatives(Type *t) {
-  if (t->kind == TYPE_UNION) {
-    return tuple_alternatives(t->element) && tuple_alternatives(t->result);
-  }
-  return t->kind == ZX_ARRAY && t->syntax && t->syntax->kind == N_TYPE_TUPLE;
-}
-
 /* A direct assignment extends a local function. Its public property type
  * includes all writes, while flow records the last write on this path. */
 static Symbol *function_member(Check *c, Type *object, const char *name) {
@@ -5958,7 +5962,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     /* A union of tuples supplies a union of contextual types at each
      * position. Check correlations on the complete source tuple. */
     int tuple_union =
-        expected && expected->kind == TYPE_UNION && tuple_alternatives(expected);
+        expected && expected->kind == TYPE_UNION && check_tuple_alternatives(expected);
     if (expected && expected->kind == TYPE_UNION && !tuple_union) {
       Type *only = NULL;
       if (array_members(expected, &only) == 1) {

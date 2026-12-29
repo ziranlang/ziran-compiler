@@ -1,6 +1,7 @@
 #include "check.h"
 #include "../../frontends/c99/c99.h"
 #include "../../frontends/typescript/parser.h"
+#include <stdio.h>
 #include <string.h>
 
 /* Only source variable declarations can evolve. Synthetic temporaries for
@@ -1004,6 +1005,80 @@ static Node *tested(Check *c, Node *n) {
   return read;
 }
 
+/* Preserve presence checks already made on the sibling. */
+static void narrow_sibling(Check *c, Node *name, Type *field) {
+  if (!field) {
+    return;
+  }
+  Type *known = check_known(c, name);
+  if (!known && name->symbol) {
+    known = name->symbol->type;
+  }
+  if (known && field->kind == TYPE_UNION) {
+    if (!check_assignable(frontend_undefined(c->frontend), known, 0)) {
+      field = check_without(c->frontend, field, ZX_VOID);
+    }
+    if (field &&
+        !check_assignable(frontend_primitive(c->frontend, ZX_NULL), known, 0)) {
+      field = check_without(c->frontend, field, ZX_NULL);
+    }
+  }
+  if (field) {
+    check_remember(c, name, field);
+  }
+}
+
+/* Destructured parameters and positional parameters of a rest tuple union
+ * share a discriminant until one of the relevant bindings is written. */
+static void narrow_parameters(Check *c, Node *value, Type *literal, int equal) {
+  Node *decl =
+      value->kind == N_NAME && value->symbol ? value->symbol->declaration : NULL;
+  if (!decl || decl->kind != N_PARAM || !literal ||
+      (literal->kind != TYPE_LITERAL && literal->kind != ZX_NULL &&
+       literal->kind != ZX_VOID)) {
+    return;
+  }
+  int object = decl->a->kind == N_OBJECT;
+  int pattern = object || decl->a->kind == N_ARRAY;
+  Type *input = pattern ? decl->type : c->tuple_context;
+  if (input && union_bound(input)) {
+    input = input->element;
+  }
+  if (!input || input->kind != TYPE_UNION || !stable_since(c, value->symbol, 0)) {
+    return;
+  }
+  Node *first = pattern ? decl->a->items : c->tuple_parameters;
+  size_t index = 0;
+  Node *part = first;
+  while (part && (!part->a || part->a->symbol != value->symbol)) {
+    part = part->next;
+    index++;
+  }
+  if (!part || part->b || (part->flags & F_REST) || (object && !part->text)) {
+    return;
+  }
+  char key[32];
+  if (!object) {
+    snprintf(key, sizeof key, "%zu", index);
+  }
+  Type *selected =
+      check_select_tag(c->frontend, input, object ? part->text : key, literal, equal);
+  if (!selected) {
+    return;
+  }
+  index = 0;
+  for (Node *p = first; p; p = p->next, index++) {
+    if (p == part || p->b || (p->flags & F_REST) || !p->a || p->a->kind != N_NAME ||
+        !p->a->symbol || !stable_since(c, p->a->symbol, 0) ||
+        (object ? !p->text : !!p->annotation)) {
+      continue;
+    }
+    Type *field = object ? check_property(c->frontend, selected, p->text)
+                         : frontend_index_type(c->frontend, selected, index);
+    narrow_sibling(c, p->a, field);
+  }
+}
+
 /* A const discriminant captures one read. Reuse its receiver only while
  * that binding is stable. Siblings in the same pattern share the choice. */
 static void narrow_const_tag(Check *c, Node *value, Type *literal, int equal) {
@@ -1038,15 +1113,18 @@ static void narrow_const_tag(Check *c, Node *value, Type *literal, int equal) {
     return;
   }
   Type *before = read->a->type;
-  if (!before || before->kind != TYPE_UNION) {
+  if (!before || (before->kind != TYPE_UNION && !union_bound(before))) {
     return;
   }
   check_discriminant(c, read, literal, equal);
   Type *selected = check_known(c, read->a);
+  if (selected && union_bound(selected)) {
+    selected = selected->element;
+  }
   if (selected && pattern->kind == N_OBJECT) {
     for (Node *p = pattern->items; p; p = p->next) {
       if (p->text && !p->b && !(p->flags & F_SPREAD) && p->a && p->a->kind == N_NAME) {
-        check_remember(c, p->a, check_property(c->frontend, selected, p->text));
+        narrow_sibling(c, p->a, check_property(c->frontend, selected, p->text));
       }
     }
   }
@@ -1355,6 +1433,7 @@ void check_narrow(Check *c, Node *n, int truth) {
           }
           return;
         }
+        narrow_parameters(c, value, literal->type, equal);
         int kind = literal->kind == N_NULL ? ZX_NULL : ZX_VOID;
         if (value->kind == N_GET || value->kind == N_INDEX) {
           check_discriminant(c, value, literal->type, equal);
@@ -1377,6 +1456,7 @@ void check_narrow(Check *c, Node *n, int truth) {
       if (!equal && value->kind == N_NAME && (value->flags & F_UNASSIGNED_READ)) {
         return;
       }
+      narrow_parameters(c, value, literal->type, equal);
       narrow_const_tag(c, value, literal->type, equal);
       check_discriminant(c, value, literal->type, equal);
     }

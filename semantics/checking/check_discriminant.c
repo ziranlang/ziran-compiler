@@ -26,8 +26,8 @@ static int possible(Type *field, Type *literal, int equal) {
   return frontend_kind(field) == literal->element->kind || !equal;
 }
 
-static Type *select_tag(Frontend *f, Type *type, const char *name, Type *literal,
-                        int equal) {
+Type *check_select_tag(Frontend *f, Type *type, const char *name, Type *literal,
+                       int equal) {
   if (!type) {
     return NULL;
   }
@@ -35,7 +35,7 @@ static Type *select_tag(Frontend *f, Type *type, const char *name, Type *literal
    * the original argument can still be returned from a function returning T. */
   if (type->syntax && type->syntax->kind == N_TYPE_PARAMETER && type->element &&
       type->element->kind == TYPE_UNION) {
-    Type *bound = select_tag(f, type->element, name, literal, equal);
+    Type *bound = check_select_tag(f, type->element, name, literal, equal);
     if (!bound) {
       return NULL;
     }
@@ -45,8 +45,8 @@ static Type *select_tag(Frontend *f, Type *type, const char *name, Type *literal
     return refined;
   }
   if (type->kind == TYPE_UNION) {
-    return check_union(f, select_tag(f, type->element, name, literal, equal),
-                       select_tag(f, type->result, name, literal, equal));
+    return check_union(f, check_select_tag(f, type->element, name, literal, equal),
+                       check_select_tag(f, type->result, name, literal, equal));
   }
   if (!name && type->kind == ZX_BOOLEAN && literal && literal->kind == TYPE_LITERAL &&
       literal->element->kind == ZX_BOOLEAN) {
@@ -79,7 +79,7 @@ Type *check_object_context(Check *c, Node *object, Type *context) {
       continue;
     }
     Type *literal = check_expression(c, p->a, NULL);
-    Type *selected = select_tag(c->frontend, context, p->text, literal, 1);
+    Type *selected = check_select_tag(c->frontend, context, p->text, literal, 1);
     if (selected) {
       context = selected;
     }
@@ -113,7 +113,7 @@ static void narrow_tag(Check *c, Node *value, Type *literal, int equal) {
                     !(before->syntax && before->syntax->kind == N_TYPE_PARAMETER)))) {
     return;
   }
-  Type *selected = select_tag(c->frontend, before, name, literal, equal);
+  Type *selected = check_select_tag(c->frontend, before, name, literal, equal);
   if (literal && !selected && !equal) {
     /* Intersecting a union with a single tag can leave only one viable
      * alternative. Its tag is constant, so it no longer discriminates. */
@@ -140,7 +140,7 @@ static void narrow_tag(Check *c, Node *value, Type *literal, int equal) {
                   field->kind == TYPE_LITERAL)) {
       /* The final exclusion can exhaust a union-valued property even
        * when its containing object is a single interface. */
-      Type *rest = select_tag(c->frontend, field, NULL, literal, equal);
+      Type *rest = check_select_tag(c->frontend, field, NULL, literal, equal);
       if (!rest && !equal) {
         rest = frontend_primitive(c->frontend, TYPE_NEVER);
       }

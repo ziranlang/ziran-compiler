@@ -78,6 +78,8 @@ struct Check {
   LoopVariable *loop_breaks, *loop_repeats; /* Of the loop that such a jump leaves. */
   FunctionMember *function_members;
   Node *array_target; /* Receiver of a write or length access. */
+  Node *tuple_parameters;
+  Type *tuple_context;
   Type *result, *expected_result, *yield_context, *context_only;
   GeneratorTypes *generator; /* Shared with the lowered resume function. */
   int in_loop, in_async, const_context, unreachable;
@@ -93,6 +95,7 @@ Type *check_binding_default(Frontend *, Scope *, Node *, Node *, Type *);
 void check_statement_condition(Check *, Node *, Node *);
 void check_callable_condition(Node *, Type *);
 int check_optional_descent(Node *);
+int check_tuple_alternatives(Type *);
 int check_accepts_void(Type *);
 int check_equality_overlap(Type *, Type *);
 int check_tracks_assignment(const Node *);
@@ -140,6 +143,7 @@ void check_enter_function(Check *, Node *);
 void check_narrow(Check *, Node *, int);
 void check_assertion(Check *, Node *);
 void check_truthy_tag(Check *, Node *, int);
+Type *check_select_tag(Frontend *, Type *, const char *, Type *, int);
 void check_discriminant(Check *, Node *, Type *, int);
 Type *check_object_context(Check *, Node *, Type *);
 Type *check_object_spread(Check *, Node *object, Node *entry, Type *result,
