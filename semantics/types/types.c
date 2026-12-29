@@ -3375,8 +3375,20 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                     .text = expression->text ? expression->text : "base"};
         check_type_arity(t->syntax, &use, NULL);
       }
+      int parameter_base = t && t->syntax && t->syntax->kind == N_TYPE_PARAMETER;
       while (t && t->syntax && t->syntax->kind == N_TYPE_PARAMETER) {
         t = t->element;
+      }
+      if (parameter_base && n->declaring_class &&
+          !(n->declaring_class->flags & F_ABSTRACT)) {
+        for (Type *sig = t; sig; sig = sig->next) {
+          if (sig->constructor && sig->abstract_constructor) {
+            source_diagnostic(n->source, n->declaring_class->name_start,
+                              "TS2797: A mixin class extending an abstract constructor "
+                              "type parameter must also be declared abstract.");
+            break;
+          }
+        }
       }
       t = t && t->constructor && t->result ? t->result
                                            : frontend_primitive(f, TYPE_ANY);

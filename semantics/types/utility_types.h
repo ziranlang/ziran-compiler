@@ -49,6 +49,24 @@ static Type *utility_select(Frontend *f, Node *use, Type *value, Type *constrain
   if (value->kind == TYPE_ANY || value->kind == TYPE_NEVER) {
     return value;
   }
+  if (!strcmp(use->text, "InstanceType")) {
+    /* Conditional inference selects the last construct signature, including
+     * abstract constructors, without invoking it. */
+    if (value->syntax && value->syntax->kind == N_TYPE_PARAMETER && value->element) {
+      return utility_select(f, use, value->element, NULL);
+    }
+    Type *instance = NULL;
+    for (Type *sig = value; sig && sig->kind == ZX_FUNCTION; sig = sig->next) {
+      if (sig->constructor) {
+        instance = sig->result;
+      }
+    }
+    if (!instance) {
+      source_error(use->source, use->items->start,
+                   "TS2344: InstanceType requires a constructor type");
+    }
+    return instance;
+  }
   if (value->kind != ZX_FUNCTION) {
     source_error(use->source, use->start,
                  "TS2344: ReturnType requires a callable type");
@@ -229,8 +247,9 @@ static Type *utility_type(Frontend *f, Scope *scope, Node *use) {
              !strcmp(name, "Extract") || !strcmp(name, "Exclude");
   if (!pair && strcmp(name, "Partial") && strcmp(name, "Required") &&
       strcmp(name, "Readonly") && strcmp(name, "NonNullable") &&
-      strcmp(name, "ReturnType") && strcmp(name, "Awaited") &&
-      strcmp(name, "NoInfer") && strcmp(name, "ThisParameterType")) {
+      strcmp(name, "ReturnType") && strcmp(name, "InstanceType") &&
+      strcmp(name, "Awaited") && strcmp(name, "NoInfer") &&
+      strcmp(name, "ThisParameterType")) {
     return NULL;
   }
   Node *args = use->items;
@@ -250,7 +269,7 @@ static Type *utility_type(Frontend *f, Scope *scope, Node *use) {
   }
   if (!strcmp(name, "Extract") || !strcmp(name, "Exclude") ||
       !strcmp(name, "NonNullable") || !strcmp(name, "ReturnType") ||
-      !strcmp(name, "ThisParameterType")) {
+      !strcmp(name, "InstanceType") || !strcmp(name, "ThisParameterType")) {
     Type *result = utility_select(f, use, base, keys);
     if (result && base->syntax && base->syntax->kind == N_TYPE_KEYOF &&
         !strcmp(name, "Extract") && keys && keys->kind == ZX_STRING &&
