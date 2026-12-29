@@ -60,6 +60,25 @@ int main(void) {
 ''')
         invoke('build', entry, '-o', 'tables.zx')
         invoke('run', 'tables.zx')
+        # Pack repeated pointer columns across padded records. A late null in
+        # another table must leave all its rows on the ordinary initializer.
+        records = ','.join(f'{{"word{i:03}", {i}, "shared"}}' for i in range(512))
+        unused = ','.join(f'"unused-marker-{i}"' for i in range(64))
+        entry.write_text('''typedef struct { const char *a; short n; const char *b; } Row;
+static const char *const dead[] = {''' + unused + '''};
+static const Row rows[] = {''' + records + '''};
+static Row mixed[] = {''' + records + ''', {"last", 512, 0}};
+int main(void) {
+    for (int i = 0; i < 512; i++) {
+        if (rows[i].a[6] != '0' + i % 10 || rows[i].n != i ||
+            rows[i].b != "shared" || mixed[i].a != rows[i].a) return 1;
+    }
+    return mixed[512].b != 0 || mixed[512].a[0] != 'l';
+}
+''')
+        invoke('build', entry, '-o', 'records.zx')
+        invoke('run', 'records.zx')
+        assert b'unused-marker-' not in (work / 'records.zx').read_bytes()
         # Header declarations alone must not load JavaScript prototype makers.
         for live in (False, True):
             entry.write_text('#include <stdio.h>\n#include <ziran_value.h>\n'

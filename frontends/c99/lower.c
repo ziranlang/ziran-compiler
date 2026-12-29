@@ -3661,6 +3661,19 @@ static uint32_t linear_name(Emit *e, CVar *var) {
 
 /* Expression kinds whose linear lowering differs from scalar typed code.
    Returns 0 when the scalar rules apply unchanged. */
+static CStatic *linear_literal(Emit *e, CExpr *x) {
+  CStatic *s = static_intern_string(e->m, x);
+  s->used = 1;
+  if (e->initializing_table) {
+    CTableLiteral *use = source_alloc(&e->frontend->arena, sizeof *use);
+    *use = (CTableLiteral){s, e->initializing_table->literals};
+    e->initializing_table->literals = use;
+  } else {
+    static_user(s, e->index);
+  }
+  return s;
+}
+
 static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
   switch (x->kind) {
   case CX_NAME: {
@@ -3672,15 +3685,7 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
     return 1;
   }
   case CX_STRING: {
-    CStatic *s = static_intern_string(e->m, x);
-    s->used = 1;
-    if (e->initializing_table) {
-      CTableLiteral *use = source_alloc(&e->frontend->arena, sizeof *use);
-      *use = (CTableLiteral){s, e->initializing_table->literals};
-      e->initializing_table->literals = use;
-    } else {
-      static_user(s, e->index);
-    }
+    CStatic *s = linear_literal(e, x);
     *out = linear_offset(e, linear_unit_base(e, NULL), s->offset);
     return 1;
   }
@@ -3880,6 +3885,94 @@ static int table_bytes(C99 *c, CType *type, CExpr *init, unsigned char *out,
   return 1;
 }
 
+/* Store string addresses relative to the module until its static block has
+ * been allocated. Only pack complete rows with the same pointer columns.
+ * Validate the whole table before recording any linker dependencies. */
+static int string_rows(Emit *e, CType *row, CExpr *items, size_t stride,
+                       unsigned char *bytes) {
+  C99 *c = e->m->c;
+  if (row->kind != C_POINTER && (row->kind != C_RECORD || row->record->is_union)) {
+    return 0;
+  }
+  for (CExpr *item = items; item; item = item->next, bytes += stride) {
+    CMember *field = NULL;
+    CExpr *value = item;
+    if (row->kind == C_RECORD) {
+      if (item->kind != CX_INITIALIZER) {
+        return 0;
+      }
+      field = row->record->members;
+      value = item->args;
+    }
+    do {
+      if (!value || (field && (!field->name || field->bit_field))) {
+        return 0;
+      }
+      CType *t = field ? field->type : row;
+      size_t offset = field ? field->offset : 0, width = c99_sizeof(c, t);
+      if (offset >= stride || width > stride - offset) {
+        return 0;
+      }
+      if (t->kind == C_POINTER) {
+        if (t->base->kind != C_CHAR || value->kind != CX_STRING ||
+            value->type->base->kind != C_CHAR || width < 4) {
+          return 0;
+        }
+      } else if (!c99_is_integer(t) ||
+                 !table_bytes(c, t, value, bytes + offset, width)) {
+        return 0;
+      }
+      if (!field) {
+        break;
+      }
+      field = field->next;
+      value = value->next;
+    } while (field);
+    if (row->kind == C_RECORD && value) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static void relocate_strings(Emit *e, uint32_t at, CType *row, CExpr *items,
+                             size_t stride, size_t size, unsigned char *bytes) {
+  CMember *fields = row->kind == C_RECORD ? row->record->members : NULL;
+  unsigned char *dest = bytes;
+  for (CExpr *item = items; item; item = item->next, dest += stride) {
+    CMember *field = fields;
+    CExpr *value = fields ? item->args : item;
+    do {
+      if (!field || field->type->kind == C_POINTER) {
+        uint32_t relative = linear_literal(e, value)->offset;
+        size_t offset = field ? field->offset : 0;
+        for (size_t i = 0; i < 4; i++) {
+          dest[offset + i] = (unsigned char)(relative >> (8 * i));
+        }
+      }
+      value = value->next;
+      field = field ? field->next : NULL;
+    } while (field);
+  }
+  uint32_t data = byte_string(e, (const char *)bytes, size, 0);
+  linear_memory(e, ZX_MEMORY_DATA, at, data, at);
+  uint32_t cursor = fresh(e), end = linear_offset(e, at, size);
+  move(e, cursor, at);
+  uint32_t top = here(e);
+  CMember *field = fields;
+  do {
+    if (!field || field->type->kind == C_POINTER) {
+      uint32_t slot = linear_offset(e, cursor, field ? field->offset : 0);
+      uint32_t offset = TEMP(e, TYPED_LOAD, ZX_LOAD_I32, slot);
+      uint32_t address = typed_op(e, ZX01_I32, ZX01_ADD, e->static_reg, offset);
+      linear_store(e, slot, address, field ? field->type : row);
+    }
+    field = field ? field->next : NULL;
+  } while (field);
+  move(e, cursor, linear_offset(e, cursor, stride));
+  EMIT(e, BRANCH, typed_compare(e, ZX01_I32, 0, cursor, end), top);
+}
+
 static int linear_table(Emit *e, uint32_t at, CType *type, CExpr *init) {
   if (type->kind != C_ARRAY || !init || init->kind != CX_INITIALIZER || !init->args ||
       !init->args->next) {
@@ -3902,6 +3995,10 @@ static int linear_table(Emit *e, uint32_t at, CType *type, CExpr *init) {
   if (packed) {
     uint32_t data = byte_string(e, (const char *)bytes, size, 0);
     linear_memory(e, ZX_MEMORY_DATA, at, data, at);
+  } else if (bytes && count >= 16 &&
+             string_rows(e, type->base, init->args, size / count, bytes)) {
+    relocate_strings(e, at, type->base, init->args, size / count, size, bytes);
+    packed = 1;
   }
   free(bytes);
   return packed;
