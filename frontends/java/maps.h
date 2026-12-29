@@ -33,6 +33,18 @@ static const char *concurrent_bulk_method(Java *j, const char *name) {
   return NULL;
 }
 
+/* Use the same UTF-16 ordering as String.compareTo for natural order. */
+static const char entry_order_support[] =
+    "function $entryOrder(key:boolean,...args:any[]):any{const "
+    "c=args.length?args[0]:null;"
+    "if(args.length&&c===null)throw new Error('NullPointerException');"
+    "return new $JavaFn((a:any,b:any)=>{if(a===null||b===null)throw new "
+    "Error('NullPointerException');"
+    "const x=key?a.getKey():a.getValue();const y=key?b.getKey():b.getValue();"
+    "if(c!==null)return c.compare(x,y);if(x===null||y===null)throw new "
+    "Error('NullPointerException');"
+    "return new $Builder(x).compareTo(new $Builder(y));});}";
+
 /* String keys are stored with their associated values. Sorted collections
  * use the same insertion point for updates and all four neighbor queries. */
 static const char map_support[] =
@@ -67,6 +79,11 @@ static const char map_support[] =
     "getValue():any{return this.v;}"
     "toString():string{return String(this.k)+'='+String(this.v);}"
     "}"
+    "function $copyEntry(p:any):$Pair{if(p===null)throw new "
+    "Error('NullPointerException');"
+    "const k=p.getKey();const v=p.getValue();if(k===null||v===null)throw new "
+    "Error('NullPointerException');"
+    "return new $Pair(k,v);}"
     "function $simpleEntry(w:boolean,...args:any[]):$Pair{if(args.length===2)return "
     "new $Pair(args[0],args[1],w);const p=args[0];if(p===null)throw new "
     "Error('NullPointerException');return new $Pair(p.getKey(),p.getValue(),w);}"

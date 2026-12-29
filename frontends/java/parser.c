@@ -85,7 +85,7 @@ typedef struct {
   int swing_text;
   int styled;
   int awt;
-  int factories;
+  int factories, entry_order;
   int bits;
   int hex_format;
   unsigned gatt_modes, health_units, health_goals, graphics, rfc822, sparse,
@@ -924,6 +924,7 @@ static const char *collection_type(const char *owner) {
                {"java.util.Dictionary", "$StringMap"},
                {"java.util.AbstractMap", "$StringMap"},
                {"java.util.Map", "$StringMap"},
+               {"java.util.Map.Entry", "$Pair"},
                {"java.util.SortedMap", "$StringMap"},
                {"java.util.NavigableMap", "$StringMap"},
                {"java.util.SequencedMap", "$StringMap"},
@@ -953,8 +954,10 @@ static const char *collection_type(const char *owner) {
           !strcmp(owner + n, "<$Rfc822Token>")) {
         return types[i].storage;
       }
-      const char *args =
-          !strcmp(types[i].storage, "$StringMap") ? "<string,string>" : "<string>";
+      const char *args = (!strcmp(types[i].storage, "$StringMap") ||
+                          !strcmp(types[i].storage, "$Pair"))
+                             ? "<string,string>"
+                             : "<string>";
       return !owner[n] || !strcmp(owner + n, args) ? types[i].storage : NULL;
     }
   }
@@ -5500,6 +5503,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.vectors) {
     wrap(&j, 0, vector_support, "");
+  }
+  if (j.entry_order) {
+    wrap(&j, 0, entry_order_support, "");
   }
   if (j.factories) {
     wrap(&j, 0, factory_support, "");

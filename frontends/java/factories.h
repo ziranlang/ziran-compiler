@@ -29,6 +29,25 @@ static const char *factory_call(Java *j) {
     return NULL;
   }
 
+  Lexer member;
+  const char *entry = sdk_call(j, "java.util.Map.Entry", &member);
+  if (entry && (!strcmp(entry, "comparingByKey") ||
+                !strcmp(entry, "comparingByValue") || !strcmp(entry, "copyOf"))) {
+    while (j->l.token.start < member.token.start) {
+      next(j);
+    }
+    j->maps = 1;
+    if (!strcmp(entry, "copyOf")) {
+      write_word(j, "$copyEntry");
+      arguments(j);
+      return "java.util.Map.Entry";
+    }
+    j->entry_order = j->builders = j->functions = 1;
+    write_word(j, "$entryOrder");
+    argument_list(j, !strcmp(entry, "comparingByKey") ? "true" : "false");
+    return "java.util.Comparator";
+  }
+
   static const struct {
     const char *owner, *method, *storage;
   } sized[] = {
