@@ -2388,6 +2388,8 @@ static const char *c_source_name(Frontend *f, const char *input,
   return name;
 }
 
+static void declare_core(Frontend *f, Scope *scope);
+
 static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
                                   int runtime, const char *inline_source,
                                   const char **files, size_t count,
@@ -2433,6 +2435,11 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   m->state = 1;
   m->file_only = file_only;
   m->source = (Source){m->path, NULL, 0, &f->arena};
+  /* C resolves its own names. Populate the shared parent on the first
+   * other module, including imports reached through a C entry point. */
+  if (!builtins->symbols && !ends(path, ".c")) {
+    declare_core(f, builtins);
+  }
   m->scope = frontend_scope(f, builtins, NULL);
   m->next = f->modules;
   f->modules = m;
@@ -3580,9 +3587,7 @@ static int excludes_dom(Frontend *f, const char *entry) {
   return 0;
 }
 
-static Scope *core(Frontend *f) {
-  Scope *scope = frontend_scope(f, NULL, NULL);
-
+static void declare_core(Frontend *f, Scope *scope) {
   static const struct {
     const char *name;
     int id;
@@ -3680,7 +3685,6 @@ static Scope *core(Frontend *f) {
     n->text = types[i];
     frontend_declare(f, scope, types[i], n, 1);
   }
-  return scope;
 }
 
 /* Whether code below N may replace a function of Math: it writes a member of
@@ -3855,7 +3859,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   f.exclude_dom = excludes_dom(&f, resolved);
   package_source_roots(&f);
   package_library_entry(&f, resolved);
-  Scope *builtins = core(&f);
+  Scope *builtins = frontend_scope(&f, NULL, NULL);
   f.builtins = builtins;
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "discovery", input);
