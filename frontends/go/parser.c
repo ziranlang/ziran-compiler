@@ -333,7 +333,7 @@ static Text primary(Parser *p) {
   }
   if (take(p, "&")) {
     Text ref = id(p);
-    return format(p, "({get:()=>%s,set:(v:number)=>{%s=v;}})", ref, ref);
+    return format(p, "({get:()=>%s,set:(v:any)=>{%s=v;}})", ref, ref);
   }
   if (take(p, "*")) {
     return format(p, "%s.get()", id(p));
@@ -496,6 +496,13 @@ static Text declaration(Parser *p, int constant) {
     zero = n ? format(p, "$array([],%s,null,%s)", n, z)
              : format(p, "$nil($array([],0,0,%s))", z);
   } else if (!at(p, "=")) {
+    GoType *record = lookup_type(p, p->tok->text);
+    if (record && record->record) {
+      zero = format(p, "({$kind:'%s'} as any)", record->name);
+    }
+    if (at(p, "error")) {
+      zero = "({nilFlag:true})";
+    }
     kind = type(p);
   }
 

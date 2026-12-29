@@ -22,6 +22,7 @@ typedef struct {
   Text body;
 } LibraryFunction;
 
+#include "paths.h"
 #include "stream_helpers.h"
 #include "text_helpers.h"
 #include "rune_helpers.h"
@@ -75,6 +76,21 @@ static const LibraryFunction library[] = {
     {"sort", "SearchInts", 2, SEQUENCES, "return $search(a,b);"},
     {"sort", "SearchStrings", 2, SEQUENCES, "return $search(a,b);"},
     {"sort", "SearchFloat64s", 2, SEQUENCES, "return $search(a,b);"},
+    {"path path/filepath", "Match", 2, PATHS | ERRORS, "return $match(a,b);"},
+    {"path/filepath", "Rel", 2, PATHS | ERRORS, "return $relative(a,b);"},
+    {"path/filepath", "SplitList", 1, PATHS | SEQUENCES,
+     "return $array(a.length?a.split(':'):[],null,null,'');"},
+    {"path/filepath", "IsLocal", 1, PATHS,
+     "const p=$clean(a);return "
+     "a.length>0&&!p.startsWith('/')&&p!=='..'&&!p.startsWith('../');"},
+    {"path/filepath", "Localize", 1, PATHS | ERRORS,
+     "if(a!=='.'){const parts=a.split('/');for(let i=0;i<parts.length;i++){const "
+     "v=parts[i];if(!v.length||v==='.'||v==='..'||v.includes(String.fromCharCode(0)))"
+     "return ['',$error('invalid path',[])];}}return [a,{nilFlag:true}];"},
+    {"path/filepath", "VolumeName", 1, PATHS, "return '';"},
+    {"path/filepath", "HasPrefix", 2, PATHS, "return a.startsWith(b);"},
+    {"path/filepath", "FromSlash", 1, PATHS, "return a;"},
+    {"path/filepath", "ToSlash", 1, PATHS, "return a;"},
     {"path path/filepath", "Clean", 1, PATHS, "return $clean(a);"},
     {"path path/filepath", "Base", 1, PATHS,
      "if(!a.length)return '.';let n=a.length;while(n>0&&a[n-1]==='/')n--;if(!n)return "
@@ -91,6 +107,9 @@ static const LibraryFunction library[] = {
      "const i=a.lastIndexOf('/')+1;return [a.slice(0,i),a.slice(i)];"},
     {"errors", "New", 1, ERRORS, "return $error(a,[]);"},
     {"errors", "Unwrap", 1, ERRORS, "return a.cause?a.cause:{nilFlag:true};"},
+    {"errors", "As", 2, ERRORS,
+     "const target=b.get();const e=$findError(a,target.$kind);if(e.nilFlag)return "
+     "false;b.set(e);return true;"},
     {"errors", "Is", 2, ERRORS, "return $isError(a,b);"},
     {"errors", "Join", -1, ERRORS,
      "const parts:any[]=[];const children:any[]=[];for(let "
@@ -188,6 +207,9 @@ static void library_helpers(Parser *p) {
          "i=1;i<a.length;i++)if($compare($read(a,i-1),$read(a,i))>0)return "
          "false;return true;}");
   }
+  if ((p->libraries & (PATHS | ERRORS)) == (PATHS | ERRORS)) {
+    path_helpers(p);
+  }
   if (p->libraries & PATHS) {
     emit(p, "function $clean(s:string):string{const abs=s.startsWith('/');const "
             "parts=s.split('/');const out:string[]=[];for(let "
@@ -197,10 +219,17 @@ static void library_helpers(Parser *p) {
             "return abs?'/'+out.join('/'):out.length?out.join('/'):'.';}");
   }
   if (p->libraries & ERRORS) {
+    emit(p,
+         "function $findError(e:any,kind:any):any{if(e.nilFlag)return "
+         "e;if(!kind||e.$kind===kind)return e;if(e.children){for(let "
+         "i=0;i<e.children.length;i++){const "
+         "child=$findError(e.children[i],kind);if(!child.nilFlag)return child;}}return "
+         "{nilFlag:true};}function $asType(e:any,kind:string):any{const "
+         "r=$findError(e,kind);return [r,!r.nilFlag];}");
     emit(p, "function $error(msg:string,children:any[]):any{return "
             "{$go_Error:()=>msg,children:children,nilFlag:false};}function "
             "$isError(e:any,t:any):boolean{if(e===t)return true;if(e.nilFlag)return "
-            "t.nilFlag===true;for(let "
+            "t.nilFlag===true;if(!e.children)return false;for(let "
             "i=0;i<e.children.length;i++)if($isError(e.children[i],t))return "
             "true;return false;}");
   }

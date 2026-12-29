@@ -71,6 +71,18 @@ static Text library_call(Parser *p, GoImport *i) {
   need(p, ".");
   Text member = name(p);
   i->used = 1;
+  if (same(i->path, "errors") && same(member, "AsType")) {
+    need(p, "[");
+    Text target = name(p);
+    if (!same(target, "error") && !lookup_type(p, target)) {
+      fail(p, "unknown error type");
+    }
+    need(p, "]");
+    p->libraries |= ERRORS;
+    return format(p, "$asType(%s,'%s')", arguments(p),
+                  same(target, "error") ? "" : target);
+  }
+
   if (same(i->path, "unicode") && word(member, "TurkishCase AzeriCase")) {
     return format(p, "'%s'", member);
   }

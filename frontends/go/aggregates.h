@@ -213,7 +213,7 @@ static Text composite(Parser *p) {
     }
     return format(p, "$array([%s],%s,null,%s)", items, length ? length : "null", z);
   }
-  Text result = format(p, "({%s})", items);
+  Text result = format(p, "({$kind:'%s',%s})", declared, items);
   Text methods = "";
   for (Method *m = p->methods; m; m = m->next) {
     if (same(m->receiver, declared)) {
