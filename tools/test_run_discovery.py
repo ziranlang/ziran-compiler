@@ -25,7 +25,7 @@ def main():
 
         def marker():
             digest = hashlib.sha256(image.read_bytes()).hexdigest()
-            key = hashlib.sha256(('ziran-provider-scan-1:' + digest).encode()).hexdigest()
+            key = hashlib.sha256(('ziran-provider-scan-2:' + digest).encode()).hexdigest()
             return apps / 'verified' / key
 
         def launch():
@@ -36,9 +36,11 @@ def main():
         # program calls into the host from a non-initializer function.
         previous = None
         for value in (11, 12):
-            source.write_text('#include <stdio.h>\n' + ''.join(
+            source.write_text('#include <stdio.h>\n#include <ziran_value.h>\n'
+                              'static int has_args(void) { return zxv_is_array(\n'
+                              'zxv_call1(zxv_value_service("process"), zxv_null())); }\n' + ''.join(
                 f'unsigned f{i}(unsigned x) {{ return x + {i}u; }}\n' for i in range(3000)) +
-                f'int main(void) {{ unsigned x = {value};\n' + ''.join(
+                f'int main(void) {{ if (!has_args()) return 1; unsigned x = {value};\n' + ''.join(
                     f'x = f{i}(x);\n' for i in range(3000)) +
                 'printf("%u\\n", x); return 0; }\n')
             subprocess.run([HOST, 'build', source, '-o', image], cwd=ROOT, env=env, check=True)
