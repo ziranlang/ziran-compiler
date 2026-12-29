@@ -1254,11 +1254,20 @@ static int constant_word(CExpr *expr, double *value);
 
 /* These operations expose ZX values to portable C without a provider ABI.
  * The opcodes and builtins are shared by the native and browser runners. */
+static int intrinsic_call(C99 *c, CExpr *call) {
+  if (call->a->kind != CX_NAME) {
+    return 0;
+  }
+  CVar *var = (CVar *)call->a->cast;
+  return var->type->kind == C_FUNCTION && !var->function &&
+         (var->storage == 1 || !linked_function(c, var->name, var->type, NULL));
+}
+
 /* Only compiler intrinsics that construct values qualify. Unknown calls,
  * variable/property reads and conversions that can invoke user code do not.
  * An import is a read of the imported module's slot, so a re-export links
  * the imported value only when something reads the re-exported name. */
-static int pure_export_value(CExpr *x) {
+static int pure_export_value(C99 *c, CExpr *x) {
   switch (x->kind) {
   case CX_INT:
   case CX_FLOAT:
@@ -1266,11 +1275,11 @@ static int pure_export_value(CExpr *x) {
     return 1;
   case CX_CAST:
     return c99_is_arithmetic(x->type) && c99_is_arithmetic(x->a->type) &&
-           pure_export_value(x->a);
+           pure_export_value(c, x->a);
   case CX_NAME:
     return ((CVar *)x->cast)->type->kind == C_FUNCTION;
   case CX_CALL: {
-    if (x->a->kind != CX_NAME) {
+    if (!intrinsic_call(c, x)) {
       return 0;
     }
     const char *name = x->a->text;
@@ -1284,7 +1293,7 @@ static int pure_export_value(CExpr *x) {
       return 0;
     }
     for (CExpr *arg = x->args; arg; arg = arg->next) {
-      if (!pure_export_value(arg)) {
+      if (!pure_export_value(c, arg)) {
         return 0;
       }
     }
@@ -1371,7 +1380,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
       uint32_t first = here(e);
       uint32_t value = expression(e, expr->args->next);
       EMIT(e, GLOBAL_SET, (uint32_t)e->module->index, (uint32_t)expr->integer, value);
-      if (optional || pure_export_value(expr->args->next)) {
+      if (optional || pure_export_value(e->m->c, expr->args->next)) {
         SourceInitializer *span = source_alloc(&e->frontend->arena, sizeof *span);
         *span = (SourceInitializer){.function = e->index,
                                     .first = first,
@@ -3416,8 +3425,7 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
     *out = linear_memory(e, ZX_MEMORY_ARRAY, address, count, count);
     return 1;
   }
-  if (var->function ||
-      !(var->storage == 1 || !linked_function(e->m->c, name, var->type, NULL))) {
+  if (!intrinsic_call(e->m->c, x)) {
     return 0;
   }
   /* Checked C math functions call the underlying typed operation here. */
@@ -3782,9 +3790,9 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
                         : resize_array(NULL, capacity, sizeof *words);
   size_t count = 0;
   if (direct) {
-    /* In a closed executable with data-only startup, all modules have
-     * finished initializing before any C function can run. Static address
-     * and closure references still go through their owning modules. */
+    /* With data-only startup, no ordinary C call can precede completion
+     * of module initialization. Static address and closure references
+     * still go through their owning modules. */
     if (owner != e->m->module && (!e->m->data_startup || !e->fn->body)) {
       linear_unit_base(e, owner->c99);
     }
@@ -5776,6 +5784,7 @@ enum { PRINT_PIECES = 48 };
 typedef struct {
   C99 *c;
   int scanning;
+  int initializing, startup_call;
   int track_jumps;
   CJumpFlow *caller, *jumping;
   C99 **owners;
@@ -6073,6 +6082,11 @@ static void reach_expr(Reach *r, CExpr *e) {
   if (!e) {
     return;
   }
+  /* Deferred initializers may read other objects without entering a C
+   * function. Track calls independently of static_data's ordering rules. */
+  if (r->initializing && e->kind == CX_CALL) {
+    r->startup_call = 1;
+  }
   /* A typedef or an unused header routine cannot require a prototype.
    * Check live references, including indirect calls and initializers. */
   if (!r->scanning && !r->c->uses_value_api &&
@@ -6238,10 +6252,9 @@ static void reach_stmt(Reach *r, CStmt *s) {
     for (CStmt *n = s->list; n; n = n->next) {
       CVar *var = (CVar *)n->expr;
       if (var) {
-        if (var->storage == 1 && r->c->data_startup && !static_data(var->init)) {
-          r->c->data_startup = 0;
-        }
+        r->initializing = r->scanning && var->storage == 1;
         reach_expr(r, var->init);
+        r->initializing = 0;
       }
     }
     break;
@@ -6299,12 +6312,31 @@ static int whole_program(Frontend *f) {
   return d && *d;
 }
 
+/* Publishing a callback stores a closure without calling it. Only accept
+ * a complete sequence of direct exports, including for optional bindings
+ * whose factories may have side effects when the export is retained. */
+static int data_initializer(C99 *c) {
+  if (!c->initializer) {
+    return 1;
+  }
+  CExport *binding = c->exports;
+  for (CStmt *s = c->initializer->body->list; s; s = s->next) {
+    if (!binding || s->kind != CS_EXPR || s->expr != binding->call ||
+        !intrinsic_call(c, binding->call) ||
+        !pure_export_value(c, binding->call->args->next)) {
+      return 0;
+    }
+    binding = binding->next;
+  }
+  return !binding;
+}
+
 static void executable_roots(C99 *c) {
   Frontend *f = c->frontend;
   if (!whole_program(f) || !f->entry->c99 || !local_function(f->entry->c99, "main")) {
     return;
   }
-  Reach scan = {.scanning = 1};
+  Reach scan = {.scanning = 1, .initializing = 1};
   int shared = 0;
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (!m->c99) {
@@ -6340,6 +6372,7 @@ static void executable_roots(C99 *c) {
       }
     }
   }
+  scan.initializing = 0;
   while (scan.count) {
     CFn *fn = scan.pending[--scan.count];
     scan.c = scan.owners[scan.count];
@@ -6358,8 +6391,8 @@ static void executable_roots(C99 *c) {
   free(scan.owners);
   for (SourceModule *m = f->modules; m; m = m->next) {
     C99 *unit = m->c99;
-    unit->data_startup =
-        !shared && !unit->initializer && !m->javascript_json && !m->javascript_regexp;
+    unit->data_startup = !shared && !scan.startup_call && data_initializer(unit) &&
+                         !m->javascript_json && !m->javascript_regexp;
     for (CFn *fn = unit->functions; fn; fn = fn->next) {
       if (!fn->is_static && !fn->reached) {
         fn->defined = 0;
@@ -6552,9 +6585,6 @@ void c99_prepare(C99 *c, int reached) {
       link_data(c, var);
     }
     if (var->defined && (!var->definition || var->definition == var)) {
-      if (c->data_startup && !static_data(var->init)) {
-        c->data_startup = 0;
-      }
       c->file_static_bytes = static_place_var(c, c->file_static_bytes, var);
     }
   }
@@ -6612,8 +6642,7 @@ void c99_lower(C99 *c) {
                 .static_bytes = c->file_static_bytes};
   CModule *mod = &cm;
   mod->shared_module = (uint32_t)m->index;
-  /* Preparation has now visited file-scope objects and reachable local
-   * statics in every unit. Memory hooks can also call C during startup. */
+  /* Memory hooks can also call C during startup. */
   mod->data_startup = c->data_startup;
   for (SourceModule *unit = f->modules; unit; unit = unit->next) {
     C99 *parsed = unit->c99;
