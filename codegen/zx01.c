@@ -981,13 +981,9 @@ static void map_blocks(Lower *l, uint32_t count, const uint32_t *end) {
 /* Mark reads preceding a definition and return the final PC of each block. */
 static uint32_t *analyze(Lower *l) {
   const ZxFunction *f = l->fn;
-  uint32_t *seen = slots(f->registers), *queue = slots(f->length);
+  uint32_t *seen = l->flow_args, *queue = slots(f->length);
   /* Count reads of each definition separately within a block. The frontend
    * recycles temporary register numbers between statements. */
-  l->reads = calloc(f->length, 1);
-  if (!l->reads) {
-    zx_error("out of memory");
-  }
   uint32_t tail = 1;
   l->blocks[0] = 1;
   for (uint32_t i = 0; i < tail; i++) {
@@ -1241,7 +1237,6 @@ static uint32_t *analyze(Lower *l) {
   /* Type analysis can promote spills to block arguments. Reuse the last
    * definition table now that those decisions are final. Keep ascending
    * register order so each edge still matches its target's parameters. */
-  l->flow_args = seen;
   l->flow_count = 0;
   for (uint32_t i = 0; i < f->registers; i++) {
     if (l->flow[i] == FLOW_ARGUMENT) {
@@ -1662,8 +1657,8 @@ static void lower_function(Lower *l) {
   /* Every table below has function lifetime. Reserve their combined size
      once and reset only the part in use. Liveness matrices depend on the
      reachable block count and are sized separately during analysis. */
-  uint64_t words =
-      (uint64_t)f->length + 7ULL * f->registers + 3ULL * f->locals + f->captures;
+  uint64_t words = (uint64_t)f->length + 9ULL * f->registers + 3ULL * f->locals +
+                   f->captures + ((uint64_t)f->length + f->registers + 3) / 4;
   if (words > UINT32_MAX / 4) {
     zx_error("ZX01 function too large");
   }
@@ -1685,10 +1680,10 @@ static void lower_function(Lower *l) {
   for (uint32_t i = 0; i < f->registers; i++) {
     l->spill[i] = NONE;
   }
-  l->typed = calloc(f->registers ? f->registers : 1, 1);
-  if (!l->typed) {
-    zx_error("out of memory");
-  }
+  l->flow_args = l->captures + f->captures;
+  l->edge_words = l->flow_args + f->registers;
+  l->typed = (unsigned char *)(l->edge_words + f->registers);
+  l->reads = l->typed + f->registers;
   /* Debug-visible locals and registers must resolve to cells: captured
      locals already are, and named registers spill below, before analysis
      lets any of their uses take typed fast paths. Analysis must see the
@@ -1716,11 +1711,6 @@ static void lower_function(Lower *l) {
   ENCODE_BEGIN(analysis);
   uint32_t *end = analyze(l);
   ENCODE_END(analysis);
-  /* Typed values cross edges as raw words or box before a dynamic input,
-     with or without agreed entry types. */
-  if (!l->edge_words) {
-    l->edge_words = slots(f->registers);
-  }
   const uint32_t *first = l->live, *second = l->live;
   l->next = l->pack && !l->init ? 1 : f->arity;
   if (!l->pack) {
@@ -2371,7 +2361,6 @@ static void lower_function(Lower *l) {
   free(promoted.words);
   free(promoted.lines);
   l->fn = source;
-  free(l->typed);
   free(l->entry_types);
   free(l->entry_words);
   free(l->edge_raw);
@@ -2380,12 +2369,9 @@ static void lower_function(Lower *l) {
   l->edge_raw = NULL;
   free(l->types.words);
   free(l->expressions);
-  free(l->reads);
   free(l->unsigned_inputs);
   free(l->word_inputs);
-  free(l->edge_words);
   free(l->ranges.values);
-  free(l->flow_args);
   free(l->live);
   free(l->wire_block);
   free(l->bypass);
@@ -3056,7 +3042,7 @@ static int only_returns(const CleanOp *ops, const CleanBlock *block) {
 
 /* Work on final typed SSA once, independent of source-language lowering.
  * Assign new IDs only after liveness so late dominating definitions survive. */
-static void clean_body(Graph *body, Graph *lines) {
+static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
   uint32_t blocks = body->words[0], values = 0, count = 0;
   CleanBlock *bs = calloc(blocks, sizeof *bs);
   CleanOp *ops = calloc(body->size, sizeof *ops);
@@ -3114,15 +3100,22 @@ static void clean_body(Graph *body, Graph *lines) {
       cfg[b].edges[0] = term->a[0];
     }
   }
-  uint32_t *alias = slots(values), *defs = slots(values), *owner = slots(values);
-  uint32_t *map = slots(values), *queue = slots(values), *incoming = slots(blocks);
-  uint32_t *heads = slots(blocks), *pred = slots(6 * blocks), pred_count = 0;
-  unsigned char *pinned = calloc(blocks, 1);
-  int debug = 0;
-  unsigned char *live = calloc(values ? values : 1, 1);
-  if (!live || !pinned) {
-    zx_error("out of memory");
+  /* Lowering has finished. Reuse its buffer for the parallel SSA tables.
+     The alias fixed point finishes before the live queue starts. */
+  uint64_t words = 5ULL * values + 9ULL * blocks + ((uint64_t)values + blocks + 3) / 4;
+  if (words > UINT32_MAX / 4) {
+    zx_error("ZX01 cleanup graph too large");
   }
+  scratch->size = 0;
+  uint32_t *alias = reserve(scratch, words);
+  memset(alias, 0, words * sizeof *alias);
+  uint32_t *defs = alias + values, *owner = defs + values;
+  uint32_t *map = owner + values, *queue = map + values;
+  uint32_t *incoming = queue + values, *heads = incoming + blocks;
+  uint32_t *block_map = heads + blocks, *pred = block_map + blocks, pred_count = 0;
+  unsigned char *pinned = (unsigned char *)(pred + 6 * blocks);
+  unsigned char *live = pinned + blocks;
+  int debug = 0;
   for (uint32_t v = 0; v < values; v++) {
     alias[v] = v;
   }
@@ -3160,7 +3153,7 @@ static void clean_body(Graph *body, Graph *lines) {
   if (!dom) {
     zx_error("cleanup graph: %s", error);
   }
-  uint32_t *candidate = slots(values);
+  uint32_t *candidate = queue;
   int changed;
   do {
     changed = 0;
@@ -3200,7 +3193,6 @@ static void clean_body(Graph *body, Graph *lines) {
       }
     }
   } while (changed);
-  free(candidate);
   free(dom);
   /* Resolve all aliases before seeding liveness, even across backward edges. */
   for (uint32_t j = 0; j < count; j++) {
@@ -3268,7 +3260,7 @@ static void clean_body(Graph *body, Graph *lines) {
       }
     }
   }
-  uint32_t *block_map = slots(blocks), kept = 0;
+  uint32_t kept = 0;
   unsigned char *outlived = outlived_blocks(ops, bs, blocks, alias, defs, owner);
   for (uint32_t b = 0; b < blocks; b++) {
     int merge = 0;
@@ -3357,18 +3349,7 @@ static void clean_body(Graph *body, Graph *lines) {
     }
   }
   free(args.words);
-  free(pinned);
-  free(heads);
-  free(pred);
-  free(block_map);
   free(outlived);
-  free(live);
-  free(incoming);
-  free(queue);
-  free(map);
-  free(owner);
-  free(defs);
-  free(alias);
   free(cfg);
   free(ops);
   free(bs);
@@ -3427,9 +3408,9 @@ static void emit_lines(LineTable *table) {
 }
 
 /* Serialize only after all counts, operands and aliases are resolved. */
-static void emit_body(Graph *image, Graph *body, LineTable *table) {
+static void emit_body(Graph *image, Graph *body, LineTable *table, Graph *scratch) {
   ENCODE_BEGIN(clean);
-  clean_body(body, &table->lines);
+  clean_body(body, &table->lines, scratch);
   ENCODE_END(clean);
   emit_lines(table);
   const uint32_t *src = body->words;
@@ -3725,7 +3706,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     lower_function(&lower);
     ENCODE_END(lower);
     ENCODE_BEGIN(emit);
-    emit_body(g, &body, &listing);
+    emit_body(g, &body, &listing, &link.scratch);
     ENCODE_END(emit);
   }
   for (int set = 0; set < 2; set++) {
@@ -3758,7 +3739,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
           if (!set) {
             push(&body, 0);
           }
-          emit_body(g, &body, &listing);
+          emit_body(g, &body, &listing, &link.scratch);
         }
       }
       free(map);
