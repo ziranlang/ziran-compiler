@@ -59,5 +59,5 @@
      "return $ordered(a,(i:number,j:number)=>a.$go_Less(i,j));"},
     {"sort", "Reverse", 1, SEQUENCES,
      "return "
-     "{length:a.length,$go_Len:()=>a.length,$go_Less:(i:number,j:number)=>a.$go_Less(j,"
+     "{$go_Len:()=>a.$go_Len(),$go_Less:(i:number,j:number)=>a.$go_Less(j,"
      "i),$go_Swap:(i:number,j:number)=>a.$go_Swap(i,j)};"},

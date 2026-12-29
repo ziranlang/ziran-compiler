@@ -31,9 +31,17 @@ static void sequence_helpers(Parser *p) {
       "$sortable(a:any):any{a.$go_Len=()=>a.length;a.$go_Less=(i:number,j:number)=>$"
       "compare($read(a,i),$read(a,j))<0;a.$go_Swap=(i:number,j:number)=>$swap(a,i,j);"
       "return a;}"
-      "function $ordered(a:any,less:any):boolean{for(let "
-      "i=1;i<a.length;i++)if(less(i,i-1))return false;return true;}"
-      "function $indexSort(a:any,less:any):void{for(let i=1;i<a.length;i++){for(let "
-      "j=i;j>0&&less(j,j-1);j--){if(a.$go_Swap)a.$go_Swap(j,j-1);else "
-      "$swap(a,j,j-1);}}}");
+      "function $ordered(a:any,less:any):boolean{const "
+      "n=a.$go_Len?a.$go_Len():a.length;"
+      "for(let i=n-1;i>0;i--)if(less(i,i-1))return false;return true;}"
+      /* Compare original positions before moving anything. Following each cycle
+       * of the sorted indices then needs only one Swap per displaced element. */
+      "function $indexSort(a:any,less:any):void{"
+      "const n=a.$go_Len?a.$go_Len():a.length;"
+      "if(n<2)return;const order:number[]=[];"
+      "for(let i=0;i<n;i++)order.push(i);"
+      "order.sort((i:number,j:number)=>less(i,j)?-1:less(j,i)?1:i-j);"
+      "for(let i=0;i<n;i++){let j=i;while(order[j]!==i){"
+      "const k=order[j];order[j]=j;"
+      "if(a.$go_Swap)a.$go_Swap(j,k);else $swap(a,j,k);j=k;}order[j]=j;}}");
 }
