@@ -1099,6 +1099,8 @@ static const char *const *library_exports(const char *module) {
                                             "MethodType",
                                             "BuiltinFunctionType",
                                             "BuiltinMethodType",
+                                            "GetSetDescriptorType",
+                                            "MemberDescriptorType",
                                             "GeneratorType",
                                             "CoroutineType",
                                             "CellType",

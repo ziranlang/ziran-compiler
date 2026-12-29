@@ -3409,6 +3409,37 @@ static const struct {
                   "  _reset_registry:cls=>cls._abc_registry_clear(),\n"
                   "  _reset_caches:cls=>cls._abc_caches_clear()\n"
                   "};\n"},
+    {"$dataDescriptorType",
+     "function $dataDescriptorType(name, label) {\n"
+     "  function checked(self, method) {\n"
+     "    if (self?.$type !== cls)\n"
+     "      throw $TypeError(\"descriptor '\" + method + \"' requires a '\" + name + "
+     "\"' object but received a '\" + $typeName(self) + \"'\");\n"
+     "    return self;\n"
+     "  }\n"
+     "  function immutable(self, key) {\n"
+     "    if (key === '__name__' || key === '__objclass__') throw "
+     "$errors.types.AttributeError('readonly attribute');\n"
+     "    if (key === '__qualname__') throw $errors.types.AttributeError(\"attribute "
+     "'\" + key + \"' of '\" + name + \"' objects is not writable\");\n"
+     "    throw $noAttribute(self, key);\n"
+     "  }\n"
+     "  const cls = $recordClass(name, {\n"
+     "    __get__: (self, obj, owner) => checked(self, '__get__').$get(obj, owner),\n"
+     "    __set__: (self, obj, value) => checked(self, '__set__').$set(obj, value),\n"
+     "    __delete__: (self, obj) => checked(self, '__delete__').$delete(obj),\n"
+     "    __setattr__: immutable, __delattr__: immutable,\n"
+     "    __repr__: self => '<' + label + \" '\" + self.__name__ + \"' of '\" + "
+     "self.$ownerName + \"' objects>\"\n"
+     "  });\n"
+     "  return cls;\n"
+     "}\n"},
+    {"$types_GetSetDescriptorType",
+     "const $types_GetSetDescriptorType = $dataDescriptorType('getset_descriptor', "
+     "'attribute');\n"},
+    {"$types_MemberDescriptorType",
+     "const $types_MemberDescriptorType = $dataDescriptorType('member_descriptor', "
+     "'member');\n"},
 #include "collections_module.h"
     {"$lib_contextlib", contextlib_source},
     {"$lib__collections_abc", collections_abc_source},
