@@ -1765,5 +1765,10 @@ void c99_preprocess(C99 *c) {
   compiler_profile_count("c99.macro.lookups", macros.lookups);
   compiler_profile_count("c99.macro.probes", macros.probes);
   c->count = p.out_count;
-  c->at = 0;
+  /* Include an end token even for empty translation units. It belongs only
+   * to the parser, outside the preprocessed token count and macro rescans. */
+  static const CTok end = {.kind = C_TOK_END};
+  p.joined = 0;
+  emit_run(&p, &end, 1);
+  c->at = c->input;
 }

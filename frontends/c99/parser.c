@@ -24,22 +24,14 @@ static CExpr *constant_expression(C99 *c);
 static void declarator(C99 *c, CType *base, const char **name, CType **out);
 static int storage_of(int keyword);
 
-static const CTok *peek(C99 *c) {
-  return c->at < c->count ? c->input[c->at] : NULL;
-}
-
-/* Keep lookahead inline in the portable compiler. The argument is always
- * the local parser pointer, never an expression with side effects. */
-#define CURRENT_KIND(c) ((c)->at < (c)->count ? (c)->input[(c)->at]->kind : C_TOK_END)
-
-static int next_kind(C99 *c) {
-  return c->at + 1 < c->count ? c->input[c->at + 1]->kind : C_TOK_END;
-}
+/* The preprocessor appends one end token. Look ahead by one only after
+ * matching a real token. No production consumes C_TOK_END. */
+#define CURRENT_KIND(c) ((c)->at[0]->kind)
 
 static int accept(C99 *c, int k) {
   if (CURRENT_KIND(c) == k) {
-    c->line = c->input[c->at]->line;
-    c->file = c->input[c->at]->file;
+    c->line = c->at[0]->line;
+    c->file = c->at[0]->file;
     c->at++;
     return 1;
   }
@@ -48,16 +40,16 @@ static int accept(C99 *c, int k) {
 
 static void expect(C99 *c, int k, const char *what) {
   if (!accept(c, k)) {
-    const CTok *t = peek(c);
+    const CTok *t = c->at[0];
     c99_error(c, c->line, c->file, "expected %s before %s", what,
-              t && t->text ? t->text : "end of file");
+              t->text ? t->text : "end of file");
   }
 }
 
 /* A statement starts at its first token, not at the one read last. */
 static void begin_statement(C99 *c) {
-  const CTok *t = peek(c);
-  if (t) {
+  const CTok *t = c->at[0];
+  if (t->kind != C_TOK_END) {
     c->line = t->line;
     c->file = t->file;
   }
@@ -178,7 +170,7 @@ static CRecord *lookup_record(C99 *c, const char *tag) {
 }
 
 static int attribute_start(C99 *c) {
-  return CURRENT_KIND(c) == C_TOK_NAME && !strcmp(peek(c)->text, "__attribute__");
+  return CURRENT_KIND(c) == C_TOK_NAME && !strcmp(c->at[0]->text, "__attribute__");
 }
 
 /* These two host compiler hints have no effect on ZX layout or linkage.
@@ -189,7 +181,7 @@ static void declaration_hints(C99 *c) {
     expect(c, '(', "'('");
     expect(c, '(', "'('");
     do {
-      const CTok *hint = peek(c);
+      const CTok *hint = c->at[0];
       expect(c, C_TOK_NAME, "attribute name");
       if (strcmp(hint->text, "noinline") && strcmp(hint->text, "unused")) {
         c99_error(c, hint->line, hint->file, "unsupported C attribute %s", hint->text);
@@ -221,7 +213,7 @@ static int is_type_kind(C99 *c) {
   };
   int kind = CURRENT_KIND(c);
   if (kind == C_TOK_NAME) {
-    CVar *v = lookup(c, c->input[c->at]->text);
+    CVar *v = lookup(c, c->at[0]->text);
     return (v && v->storage == 3) || attribute_start(c);
   }
   unsigned index = (unsigned)kind - C_KW_AUTO;
@@ -376,15 +368,15 @@ static long long const_int(C99 *c, CExpr *e) {
 }
 
 static int static_assertion(C99 *c) {
-  if (CURRENT_KIND(c) != C_TOK_NAME || strcmp(peek(c)->text, "_Static_assert")) {
+  if (CURRENT_KIND(c) != C_TOK_NAME || strcmp(c->at[0]->text, "_Static_assert")) {
     return 0;
   }
-  const CTok *start = peek(c);
+  const CTok *start = c->at[0];
   accept(c, C_TOK_NAME);
   expect(c, '(', "'('");
   CExpr *test = constant_expression(c);
   expect(c, ',', "','");
-  const CTok *message = peek(c);
+  const CTok *message = c->at[0];
   expect(c, C_TOK_STRING, "static assertion message");
   while (accept(c, C_TOK_STRING)) {
   }
@@ -532,10 +524,10 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
       }
       /* Record declarations carry line annotations, so a member's line must
        * be the line its own tokens start on, not the previous token's. */
-      size_t member_line = CURRENT_KIND(c) == C_TOK_END ? c->line : peek(c)->line;
+      size_t member_line = CURRENT_KIND(c) == C_TOK_END ? c->line : c->at[0]->line;
       int anonymous =
           (CURRENT_KIND(c) == C_KW_STRUCT || CURRENT_KIND(c) == C_KW_UNION) &&
-          next_kind(c) == '{';
+          c->at[1]->kind == '{';
       CType *base = parse_type_name(c);
       if (!base) {
         c99_error(c, c->line, c->file, "member type expected");
@@ -590,7 +582,7 @@ static CType *enum_specifier(C99 *c) {
   CType *type = c99_new_type(c, C_ENUM);
   const char *tag = NULL;
   if (CURRENT_KIND(c) == C_TOK_NAME) {
-    tag = c->input[c->at++]->text;
+    tag = (*c->at++)->text;
   }
   if (accept(c, '{')) {
     CEnum *enumeration = node_memory(c, sizeof *enumeration);
@@ -611,8 +603,8 @@ static CType *enum_specifier(C99 *c) {
       if (CURRENT_KIND(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "enumerator name expected");
       }
-      const char *name = c->input[c->at]->text;
-      size_t line = c->input[c->at]->line;
+      const char *name = c->at[0]->text;
+      size_t line = c->at[0]->line;
       c->at++;
       if (accept(c, '=')) {
         value = const_int(c, constant_expression(c));
@@ -683,7 +675,7 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
   for (;;) {
     int k = CURRENT_KIND(c);
     if (thread_local_object && k == C_TOK_NAME &&
-        !strcmp(peek(c)->text, "_Thread_local")) {
+        !strcmp(c->at[0]->text, "_Thread_local")) {
       /* A single-threaded image has one instance of each file-scope object. */
       *thread_local_object = 1;
       c->at++;
@@ -774,7 +766,7 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
       c->at++;
       const char *tag = NULL;
       if (CURRENT_KIND(c) == C_TOK_NAME) {
-        tag = c->input[c->at]->text;
+        tag = c->at[0]->text;
         c->at++;
       }
       record_type = c99_new_type(c, C_RECORD);
@@ -789,7 +781,7 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
     if (k == C_TOK_NAME && !from_typedef && !record_type && !enum_type && !saw_void &&
         !saw_char && !saw_short && !saw_int && !longs && !saw_float && !saw_double &&
         !saw_signed && !saw_unsigned && !saw_bool) {
-      CVar *v = lookup(c, c->input[c->at]->text);
+      CVar *v = lookup(c, c->at[0]->text);
       if (v && v->storage == 3) {
         from_typedef = v->type;
         c->at++;
@@ -879,7 +871,7 @@ static void identifier_parameters(C99 *c, CType *fn) {
     if (CURRENT_KIND(c) != C_TOK_NAME) {
       c99_error(c, c->line, c->file, "expected parameter name");
     }
-    declare(c, c->input[c->at++]->text, NULL, 0);
+    declare(c, (*c->at++)->text, NULL, 0);
     add_param(c, fn, NULL);
   } while (accept(c, ','));
   expect(c, ')', "')' after parameter names");
@@ -924,7 +916,7 @@ static void parameter_list(C99 *c, CType *fn) {
   if (accept(c, ')')) {
     return;
   }
-  if (CURRENT_KIND(c) == C_KW_VOID && next_kind(c) == ')') {
+  if (CURRENT_KIND(c) == C_KW_VOID && c->at[1]->kind == ')') {
     c->at += 2;
     return;
   }
@@ -950,7 +942,7 @@ static void parameter_list(C99 *c, CType *fn) {
     }
     /* Same rule as members: the parameter's own first token carries its line
      * for line annotations. Keep one annotated parameter per line. */
-    size_t param_line = CURRENT_KIND(c) == C_TOK_END ? c->line : peek(c)->line;
+    size_t param_line = CURRENT_KIND(c) == C_TOK_END ? c->line : c->at[0]->line;
     CType *param_base = parse_type_name(c);
     if (!param_base) {
       c99_error(c, c->line, c->file, "parameter type expected");
@@ -1026,7 +1018,7 @@ static void declarator(C99 *c, CType *base, const char **name, CType **out) {
       c->at++;
     }
   }
-  if (CURRENT_KIND(c) == '(' && !is_type_kind(c) && next_kind(c) != ')') {
+  if (CURRENT_KIND(c) == '(' && !is_type_kind(c) && c->at[1]->kind != ')') {
     /* Nested declarator: suffixes after the group apply inside the inner
      * pointer/array layers. Parse the inner over a placeholder and splice
      * the outer suffix chain at the placeholder position. */
@@ -1050,7 +1042,7 @@ static void declarator(C99 *c, CType *base, const char **name, CType **out) {
     return;
   }
   if (CURRENT_KIND(c) == C_TOK_NAME) {
-    *name = c->input[c->at]->text;
+    *name = c->at[0]->text;
     c->at++;
   }
   *out = type_suffix(c, type);
@@ -1217,41 +1209,41 @@ static CExpr *primary_expression(C99 *c) {
     return e;
   }
   if (k == C_TOK_INT || k == C_TOK_CHAR) {
-    const CTok *t = c->input[c->at++];
+    const CTok *t = *c->at++;
     CExpr *e = new_expr(c, CX_INT);
     e->integer = c99_token_integer(t);
     e->type = c99_int_type(k == C_TOK_CHAR ? C_INT : t->literal_kind);
     return e;
   }
   if (k == C_TOK_FLOAT) {
-    const CTok *t = c->input[c->at++];
+    const CTok *t = *c->at++;
     CExpr *e = new_expr(c, CX_FLOAT);
     e->number = t->value.number;
     e->type = c99_int_type(t->literal_kind);
     return e;
   }
   if (k == C_TOK_STRING) {
-    const CTok *t = c->input[c->at++];
+    const CTok *t = *c->at++;
     CExpr *e = new_expr(c, CX_STRING);
     e->text = t->text;
     int wide = t->literal_kind == C_INT;
     size_t total = t->length;
-    size_t first = c->at - 1;
+    const CTok **first = c->at - 1;
     while (CURRENT_KIND(c) == C_TOK_STRING) {
-      const CTok *more = c->input[c->at++];
+      const CTok *more = *c->at++;
       wide |= more->literal_kind == C_INT;
       if (more->length > SIZE_MAX - total) {
         c99_error(c, more->line, more->file, "string literal too large");
       }
       total += more->length;
     }
-    if (c->at - first > 1) {
+    if (c->at != first + 1) {
       /* Every prefix would live until the frontend arena is released. Size the
        * complete sequence first, then copy each token exactly once. */
       char *joined = node_memory(c, total);
       size_t used = 0;
-      for (size_t i = first; i < c->at; i++) {
-        const CTok *part = c->input[i];
+      for (const CTok **i = first; i != c->at; i++) {
+        const CTok *part = *i;
         memcpy(joined + used, part->text, part->length);
         used += part->length;
       }
@@ -1278,9 +1270,8 @@ static CExpr *primary_expression(C99 *c) {
     return e;
   }
   if (k == C_TOK_NAME) {
-    const char *name = c->input[c->at]->text;
-    c->at++;
-    const CTok *location = c->input[c->at - 1];
+    const CTok *location = *c->at++;
+    const char *name = location->text;
     if (!strncmp(name, "__atomic_", 9)) {
       CExpr *atomic = atomic_expression(c, name + 9, location);
       if (atomic) {
@@ -1497,7 +1488,7 @@ static CExpr *postfix_expression(C99 *c) {
       if (CURRENT_KIND(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "member name expected");
       }
-      const char *member = c->input[c->at]->text;
+      const char *member = c->at[0]->text;
       c->at++;
       if (e->type->kind != C_RECORD) {
         c99_error(c, e->line, e->file, "request for member %s in non-struct", member);
@@ -1525,7 +1516,7 @@ static CExpr *postfix_expression(C99 *c) {
       if (CURRENT_KIND(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "member name expected");
       }
-      const char *member = c->input[c->at]->text;
+      const char *member = c->at[0]->text;
       c->at++;
       CType *pointed = decay(c, e);
       if (pointed->kind != C_POINTER || pointed->base->kind != C_RECORD) {
@@ -1641,7 +1632,7 @@ static CExpr *unary_expression(C99 *c) {
     }
     return e;
   }
-  int alignment = k == C_TOK_NAME && !strcmp(peek(c)->text, "_Alignof");
+  int alignment = k == C_TOK_NAME && !strcmp(c->at[0]->text, "_Alignof");
   if (k == C_KW_SIZEOF || alignment) {
     c->at++;
     CExpr *e = new_expr(c, CX_INT);
@@ -1688,7 +1679,7 @@ static CExpr *unary_expression(C99 *c) {
     }
     return e;
   }
-  if (k == C_TOK_NAME && !strcmp(c->input[c->at]->text, "__c_offsetof")) {
+  if (k == C_TOK_NAME && !strcmp(c->at[0]->text, "__c_offsetof")) {
     c->at++;
     expect(c, '(', "'('");
     CType *base = parse_type_name(c);
@@ -1699,7 +1690,7 @@ static CExpr *unary_expression(C99 *c) {
     if (CURRENT_KIND(c) != C_TOK_NAME) {
       c99_error(c, c->line, c->file, "offsetof needs a member name");
     }
-    const char *member = c->input[c->at]->text;
+    const char *member = c->at[0]->text;
     c->at++;
     expect(c, ')', "')'");
     if (record->kind != C_RECORD) {
@@ -1731,7 +1722,7 @@ static CExpr *cast_expression(C99 *c) {
   int type_ahead = is_type_kind(c);
   c->at--;
   if (type_ahead) {
-    size_t saved = c->at;
+    const CTok **saved = c->at;
     size_t saved_line = c->line;
     const char *saved_file = c->file;
     c->at++;
@@ -2161,7 +2152,7 @@ static CExpr *initializer_list(C99 *c, CType *type, int implicit) {
         c99_error(c, c->line, c->file, "member designator requires a struct");
       }
       item = new_expr(c, CX_DESIGNATED);
-      item->text = c->input[c->at++]->text;
+      item->text = (*c->at++)->text;
       cursor = type->record->fields;
       while (cursor && (!cursor->name || strcmp(cursor->name, item->text))) {
         cursor = cursor->next;
@@ -2212,8 +2203,8 @@ static CExpr *initializer_list(C99 *c, CType *type, int implicit) {
     *tail = item;
     tail = &item->next;
     if (implicit) {
-      if (CURRENT_KIND(c) != ',' || next_kind(c) == '}' || next_kind(c) == '.' ||
-          next_kind(c) == '[' ||
+      if (CURRENT_KIND(c) != ',' || c->at[1]->kind == '}' || c->at[1]->kind == '.' ||
+          c->at[1]->kind == '[' ||
           (type->kind == C_ARRAY ? position >= type->count : !cursor)) {
         break;
       }
@@ -2457,14 +2448,14 @@ static CStmt *statement(C99 *c) {
       c99_error(c, c->line, c->file, "label name expected");
     }
     CStmt *s = new_stmt(c, CS_GOTO);
-    s->text = c->input[c->at]->text;
+    s->text = c->at[0]->text;
     c->at++;
     expect(c, ';', "';'");
     return s;
   }
-  if (k == C_TOK_NAME && next_kind(c) == ':') {
+  if (k == C_TOK_NAME && c->at[1]->kind == ':') {
     CStmt *s = new_stmt(c, CS_LABEL);
-    s->text = c->input[c->at]->text;
+    s->text = c->at[0]->text;
     c->at += 2;
     return s;
   }
@@ -2718,8 +2709,8 @@ static void external_declaration(C99 *c) {
   if (static_assertion(c)) {
     return;
   }
-  size_t line = peek(c)->line;
-  const char *file = peek(c)->file;
+  size_t line = c->at[0]->line;
+  const char *file = c->at[0]->file;
   CScope *scope = c->scope;
   int thread_local_object = 0;
   CType *base = declaration_specifiers(c, &thread_local_object);
@@ -2777,7 +2768,7 @@ void c99_frontend(C99 *c) {
   c->scope = NULL;
   c->file_scope = NULL;
   c->functions = NULL;
-  c->at = 0;
+  c->at = NULL;
   c->count = 0;
   c->capacity_tokens = 0;
   c->tokens = NULL;
@@ -3007,7 +2998,8 @@ void c99_parse(C99 *c) {
   source_free(&c->replacements);
   free(c->tokens);
   c->tokens = NULL;
-  c->capacity_tokens = c->count = c->at = 0;
+  c->capacity_tokens = c->count = 0;
+  c->at = NULL;
   pop_scope(c);
   compiler_profile_count("c99.names.lookups", c->name_lookups);
   compiler_profile_count("c99.names.probes", c->name_probes);

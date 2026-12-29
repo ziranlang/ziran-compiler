@@ -382,7 +382,8 @@ struct C99 {
   CTok *tokens;
   const CTok **input; /* expanded order, borrowing unchanged lexer tokens */
   Arena replacements;
-  size_t count, capacity_tokens, at;
+  size_t count, capacity_tokens;
+  const CTok **at; /* parser cursor, ending at the uncounted end token */
   CScope *scope;
   CFn *functions;
   struct CLinkIndex *link_index, *local_functions;
