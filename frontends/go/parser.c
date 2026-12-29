@@ -25,7 +25,8 @@ typedef struct {
   unsigned serial;
   Text printer, label, initializers;
   struct GoImport *imports;
-  int channels;
+  int channels, floating;
+  struct NumericBinding *numbers;
   int main, printed;
 } Parser;
 
@@ -275,6 +276,7 @@ static Text arguments(Parser *p) {
 #include "literals.h"
 #include "aggregates.h"
 #include "imports.h"
+#include "numbers.h"
 
 static Text function_literal(Parser *p);
 
@@ -400,11 +402,18 @@ static Text primary(Parser *p) {
 
 static Text expression(Parser *p, int min) {
   enter(p);
-  Text a = postfix(p, primary(p));
+  GoToken *first = p->tok;
+  Text operand = primary(p);
+  int floating = floating_operand(p, first, p->floating);
+  Text a = postfix(p, operand);
   while (precedence(p->tok->text) >= min) {
     Text op = pop(p);
     Text b = expression(p, precedence(op) + 1);
-    if (word(op, "/ %")) {
+    floating = precedence(op) > 3 && (floating || p->floating);
+    if (same(op, "%") && floating) {
+      fail(p, "remainder requires integers");
+    }
+    if (word(op, "/ %") && !floating) {
       a = format(p, "$quot(%s,%s,%s)", a, b, same(op, "%") ? "true" : "false");
     } else if (same(op, "&^")) {
       a = format(p, "(%s & ~%s)", a, b);
@@ -416,12 +425,14 @@ static Text expression(Parser *p, int min) {
                  b);
     }
   }
+  p->floating = floating;
   p->depth--;
   return a;
 }
 
 static Text declaration(Parser *p, int constant) {
   Text target = id(p);
+  int floating = at(p, "float64");
   Text kind = at(p, "=") ? NULL : type(p);
   Text init;
   if (take(p, "=")) {
@@ -431,6 +442,7 @@ static Text declaration(Parser *p, int constant) {
   } else {
     init = same(kind, "number") ? "0" : same(kind, "boolean") ? "false" : "\"\"";
   }
+  numeric_bind(p, target, kind ? floating : p->floating);
   return format(p, "%s %s%s%s=%s", constant ? "const" : "let", target, kind ? ":" : "",
                 kind ? kind : "", init);
 }
@@ -463,10 +475,24 @@ static Text simple(Parser *p) {
     return format(p, "$send(%s,%s)", lhs, expression(p, 1));
   }
   if (take(p, ":=")) {
-    return format(p, "let %s=%s", lhs, expression(p, 1));
+    Text rhs = expression(p, 1);
+    numeric_bind(p, lhs, p->floating);
+    return format(p, "let %s=%s", lhs, rhs);
   }
   if (at(p, "++") || at(p, "--")) {
     return format(p, "%s%s", lhs, pop(p));
+  }
+  if (at(p, "/=") || at(p, "%=")) {
+    int rem = same(pop(p), "%=");
+    int floating = p->floating;
+    Text rhs = expression(p, 1);
+    if (floating && !rem) {
+      return format(p, "%s/=%s", lhs, rhs);
+    }
+    if (floating || p->floating) {
+      fail(p, "expected integer operands");
+    }
+    return format(p, "%s=$quot(%s,%s,%s)", lhs, lhs, rhs, rem ? "true" : "false");
   }
   if (word(p->tok->text, "= += -= *= |= &= ^=")) {
     Text op = pop(p);
@@ -536,6 +562,8 @@ static void expression_switch(Parser *p) {
 
 static void statement(Parser *p) {
   enter(p);
+  NumericBinding *scope = p->numbers;
+  int scoped = at(p, "if") || at(p, "for") || at(p, "switch");
   if (take(p, "switch")) {
     if (type_guard(p->tok)) {
       type_switch(p);
@@ -595,6 +623,7 @@ static void statement(Parser *p) {
         block(p);
         p->loops--;
         emit(p, "}}\n");
+        p->numbers = scope;
         p->depth--;
         return;
       }
@@ -633,10 +662,14 @@ static void statement(Parser *p) {
     }
     emit(p, ";\n");
   }
+  if (scoped) {
+    p->numbers = scope;
+  }
   p->depth--;
 }
 
 static void block(Parser *p) {
+  NumericBinding *scope = p->numbers;
   need(p, "{");
   emit(p, "{\n");
   Text previous = p->label;
@@ -663,11 +696,13 @@ static void block(Parser *p) {
   if (labeled) {
     emit(p, "break;}");
   }
+  p->numbers = scope;
   p->label = previous;
   emit(p, "}\n");
 }
 
-static void signature_body(Parser *p, int main, int count, int literal) {
+static int signature_body(Parser *p, int main, int count, int literal, Text fn) {
+  NumericBinding *scope = p->numbers;
   need(p, "(");
   while (!at(p, ")")) {
     if (main) {
@@ -681,8 +716,10 @@ static void signature_body(Parser *p, int main, int count, int literal) {
       }
       params[n++] = id(p);
     } while (take(p, ","));
+    int fp = at(p, "float64");
     Text kind = type(p);
     for (int i = 0; i < n; i++) {
+      numeric_bind(p, params[i], fp);
       emit(p, format(p, "%s%s:%s", count++ ? "," : "", params[i], kind));
     }
     if (!take(p, ",")) {
@@ -690,6 +727,10 @@ static void signature_body(Parser *p, int main, int count, int literal) {
     }
   }
   need(p, ")");
+  int fp = at(p, "float64");
+  if (fn) {
+    numeric_bind(p, fn, fp);
+  }
   Text result = at(p, "{") ? "void" : type(p);
   if (main && !same(result, "void")) {
     fail(p, "main cannot return a value");
@@ -714,6 +755,8 @@ static void signature_body(Parser *p, int main, int count, int literal) {
   if (deferred) {
     emit(p, "finally{for(let i=$deferred.length-1;i>=0;i--)$deferred[i]();}}");
   }
+  p->numbers = scope;
+  return fp;
 }
 
 static Text function_literal(Parser *p) {
@@ -723,7 +766,7 @@ static Text function_literal(Parser *p) {
   inner.capacity = 0;
   inner.loops = inner.switches = 0;
   emit(&inner, "((");
-  signature_body(&inner, 0, 0, 1);
+  signature_body(&inner, 0, 0, 1, NULL);
   emit(&inner, ")");
   p->tok = inner.tok;
   p->printed = inner.printed;
@@ -784,13 +827,14 @@ static void function(Parser *p) {
   if (receiver) {
     emit(p, format(p, "%s:%s", receiver, kind));
   }
-  signature_body(p, main, receiver != NULL, 0);
+  int fp = signature_body(p, main, receiver != NULL, 0, fn);
+  numeric_bind(p, fn, fp);
   p->types = outer;
 }
 
-static void parse_file(Parser *p, Source *src) {
+static void parse_file(Parser *p, Source *src, GoToken *tokens) {
   p->src = src;
-  p->tok = lex(src);
+  p->tok = tokens;
   need(p, "package");
   need(p, "main");
   need(p, ";");
@@ -837,9 +881,14 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
     }
     files[i].text = frontend_read_source(frontend, files[i].path, &files[i].length);
   }
+  GoToken **tokens = source_alloc(src->arena, (count + 1) * sizeof *tokens);
+  for (size_t i = 0; i <= count; i++) {
+    tokens[i] = lex(&files[i]);
+    collect_results(p, tokens[i]);
+  }
   emit(p, "import {print as $print} from 'ziran';\n");
   for (size_t i = 0; i <= count; i++) {
-    parse_file(p, &files[i]);
+    parse_file(p, &files[i], tokens[i]);
   }
   if (!p->main) {
     fail(p, "missing main function");
