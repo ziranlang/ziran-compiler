@@ -223,6 +223,7 @@ static void declare(Java *j, Name **names, const char *name, const char *type,
   *names = n;
 }
 
+static void expression(Java *j, const char *target);
 static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 #include "android_callbacks.h"
 #include "android_sdk.h"
@@ -1330,7 +1331,6 @@ static int modifiers(Java *j) {
   }
 }
 
-static void expression(Java *j, const char *target);
 static void block(Java *j);
 
 static int argument_list(Java *j, const char *first) {
@@ -1871,22 +1871,7 @@ static const char *sdk_constructor(Java *j) {
   }
   Name *vector = rs_vector(j, owner);
   if (vector && token_is(&look, "(")) {
-    while (j->l.token.start < look.token.start) {
-      next(j);
-    }
-    expect(j, "(");
-    write_word(j, format(j, "new %s(", vector->base));
-    if (!token_is(&j->l, ")")) {
-      for (int i = 0; i < vector->arity; i++) {
-        if (i) {
-          expect(j, ",");
-          write_word(j, ",");
-        }
-        expression(j, vector->type);
-      }
-    }
-    expect(j, ")");
-    write_word(j, ")");
+    rs_constructor(j, vector, look);
     return owner;
   }
   if (!strcmp(owner, "java.util.BitSet") && token_is(&look, "(")) {
@@ -2802,12 +2787,11 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
-      if (instance && j->rs_vectors && name[0] && !name[1]) {
-        const char *component = strchr(rs_components, name[0]);
-        Name *vector = component ? rs_vector(j, kind) : NULL;
-        if (vector && component - rs_components < vector->arity) {
+      if (instance && j->rs_vectors) {
+        const char *component = rs_component_type(j, kind, name);
+        if (component) {
           write_word(j, format(j, ".%s", name));
-          kind = vector->type;
+          kind = component;
           continue;
         }
       }

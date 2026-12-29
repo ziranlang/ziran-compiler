@@ -45,6 +45,34 @@ static Name *rs_vector(Java *j, const char *name) {
   return NULL;
 }
 
+static const char *rs_component_type(Java *j, const char *owner, const char *name) {
+  if (!name[0] || name[1]) {
+    return NULL;
+  }
+  const char *component = strchr(rs_components, name[0]);
+  Name *vector = component ? rs_vector(j, owner) : NULL;
+  return vector && component - rs_components < vector->arity ? vector->type : NULL;
+}
+
+static void rs_constructor(Java *j, const Name *vector, Lexer look) {
+  while (j->l.token.start < look.token.start) {
+    next(j);
+  }
+  expect(j, "(");
+  write_word(j, format(j, "new %s(", vector->base));
+  if (!token_is(&j->l, ")")) {
+    for (int i = 0; i < vector->arity; i++) {
+      if (i) {
+        expect(j, ",");
+        write_word(j, ",");
+      }
+      expression(j, vector->type);
+    }
+  }
+  expect(j, ")");
+  write_word(j, ")");
+}
+
 static void emit_rs_vectors(Java *j) {
   for (Name *v = j->rs_vectors; v; v = v->next) {
     const char *fields = "", *params = "", *stores = "";
