@@ -7359,6 +7359,11 @@ static Type *object_constructor_type(Frontend *f) {
   Type *object = frontend_primitive(f, ZX_OBJECT);
   Type *ctor = library_function(f, object, 0, arg, NULL, NULL);
   property(f, ctor, "prototype", object, 0);
+  /* Object and its aliases inherit the ordinary prototype-chain test from
+   * Function.prototype. They do not have a compiler-generated class brand. */
+  property(f, ctor, "[Symbol.hasInstance]",
+           library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1, arg, NULL, NULL),
+           0);
   for (size_t i = 0; i < sizeof object_methods / sizeof *object_methods; i++) {
     int id = object_methods[i].id, arity = object_methods[i].arity;
     Type *fn = library_function(f, builtin_result(f, id, NULL, NULL),

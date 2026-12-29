@@ -9,6 +9,18 @@ const same = Object.is;
 export function main() {
   const record = from([["answer", 43]]);
   const field = descriptor(record, "answer");
+  const parent = {};
+  const child = Object.create(parent);
+  const bare = Object.create(null);
+  if (
+    !(parent instanceof Object) ||
+    !(child instanceof ctor) ||
+    !([] instanceof Object) ||
+    bare instanceof Object ||
+    bare instanceof ctor
+  ) {
+    throw new Error("Object prototype chain");
+  }
   const present: boolean = own(record, "answer");
   if (
     !field ||
