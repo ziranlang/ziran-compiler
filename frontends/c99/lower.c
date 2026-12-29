@@ -4646,8 +4646,19 @@ static void linear_return(Emit *e, CExpr *expr) {
 
 #include "frame_fields.h"
 
-/* Enter the frame and read the static base once per call, then leave the
-   frame before every return. Branch targets shift past the prologue. */
+/* Whether OP reads the address of the static data, or may do so. */
+static int reads_static(const Emit *e, const ZxInstruction *op) {
+  for (uint32_t k = first_read(op->op); e->static_used && k < op->count; k++) {
+    if (op->args[k] == e->static_reg && !program_number(op->op, k)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Enter the frame and read the static base, then leave the frame before every return.
+   A few uses, often of messages for errors, each read the base themselves. Branch
+   targets shift past the prologue. */
 static void linear_prologue(Emit *e) {
   if (!e->static_used && !e->frame_bytes) {
     return;
@@ -4661,7 +4672,12 @@ static void linear_prologue(Emit *e) {
   out->length = 0;
   e->code = (CodeBuffer){0};
   e->registers = e->peak;
-  if (e->static_used) {
+  uint32_t uses = 0;
+  for (uint32_t i = 0; i < length; i++) {
+    uses += (uint32_t)reads_static(e, &body[i]);
+  }
+  int apart = uses <= 3;
+  if (e->static_used && !apart) {
     EMIT(e, GLOBAL_GET, e->static_reg, (uint32_t)e->m->module->index,
          SLOT_STATIC_BLOCK);
   }
@@ -4693,6 +4709,7 @@ static void linear_prologue(Emit *e) {
   for (uint32_t i = 0; i < length; i++) {
     map[i] = at;
     at += body[i].op == ZX_OP_RETURN && size ? (stack ? 3 : 2) : 1;
+    at += (uint32_t)(apart && reads_static(e, &body[i]));
   }
   map[length] = at;
   for (SourceInitializer *span = e->module->initializers; span; span = span->next) {
@@ -4704,6 +4721,10 @@ static void linear_prologue(Emit *e) {
   for (uint32_t i = 0; i < length; i++) {
     ZxInstruction *op = &body[i];
     e->code.line = lines ? lines[i] : 0;
+    if (apart && reads_static(e, op)) {
+      EMIT(e, GLOBAL_GET, e->static_reg, (uint32_t)e->m->module->index,
+           SLOT_STATIC_BLOCK);
+    }
     if (op->op == ZX_OP_RETURN && size) {
       if (stack) {
         EMIT(e, DIRECT, left, stack->typed_index, zero, reserved);
