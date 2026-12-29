@@ -1,3 +1,9 @@
+typedef struct Method Method;
+
+struct Method {
+  Text receiver, name, function;
+  Method *next;
+};
 typedef struct GoType GoType;
 
 struct GoType {
@@ -26,6 +32,45 @@ static Text nested_type(Parser *p) {
 }
 
 static Text type(Parser *p) {
+  if (take(p, "*")) {
+    Text base = nested_type(p);
+    return format(p, "{get:()=>%s;set:(v:%s)=>void}", base, base);
+  }
+  if (take(p, "func")) {
+    need(p, "(");
+    Text params = "";
+    int count = 0;
+    while (!at(p, ")")) {
+      Text arg = nested_type(p);
+      params = format(p, "%s%sa%d:%s", params, *params ? "," : "", count++, arg);
+      if (!take(p, ",")) {
+        break;
+      }
+    }
+    need(p, ")");
+    return format(p, "(%s)=>%s", params, nested_type(p));
+  }
+  if (take(p, "interface")) {
+    need(p, "{");
+    if (take(p, "~")) {
+      Text underlying = nested_type(p);
+      take(p, ";");
+      need(p, "}");
+      return underlying;
+    }
+    Text fields = "";
+    while (!take(p, "}")) {
+      Text method = id(p);
+      need(p, "(");
+      need(p, ")");
+      Text result = nested_type(p);
+      fields = format(p, "%s%s:()=>%s;", fields, method, result);
+      if (!at(p, "}")) {
+        need(p, ";");
+      }
+    }
+    return format(p, "{%s}", fields);
+  }
   if (take(p, "int") || take(p, "float64")) {
     return "number";
   }
@@ -94,6 +139,7 @@ static void define_type(Parser *p) {
 }
 
 static Text composite(Parser *p) {
+  Text declared = p->tok->text;
   int array = take(p, "[");
   Text length = NULL;
   if (array) {
@@ -129,7 +175,17 @@ static Text composite(Parser *p) {
   if (length && !same(length, format(p, "%d", n))) {
     fail(p, "array literal requires all elements");
   }
-  return format(p, array ? "[%s]" : "({%s})", items);
+  Text result = format(p, array ? "[%s]" : "({%s})", items);
+  Text methods = "";
+  for (Method *m = p->methods; m; m = m->next) {
+    if (same(m->receiver, declared)) {
+      methods = format(p, "%s,%s:()=>%s($self)", methods, m->name, m->function);
+    }
+  }
+  if (*methods) {
+    return format(p, "(($self:any)=>({...$self%s}))(%s)", methods, result);
+  }
+  return result;
 }
 
 static Text postfix(Parser *p, Text value) {

@@ -19,7 +19,8 @@ typedef struct {
   GoToken *tok;
   size_t capacity;
   unsigned depth, loops, switches;
-  struct GoType *types;
+  struct GoType *types, *generics;
+  struct Method *methods;
   unsigned serial;
   Text printer;
   int main, printed;
@@ -271,7 +272,27 @@ static Text arguments(Parser *p) {
 #include "literals.h"
 #include "aggregates.h"
 
+static Text function_literal(Parser *p);
+
 static Text primary(Parser *p) {
+  if (take(p, "func")) {
+    return function_literal(p);
+  }
+  if (take(p, "&")) {
+    Text ref = id(p);
+    return format(p, "({get:()=>%s,set:(v:number)=>{%s=v;}})", ref, ref);
+  }
+  if (take(p, "*")) {
+    return format(p, "%s.get()", id(p));
+  }
+  if (at(p, "imag") || at(p, "real")) {
+    Text part = pop(p);
+    need(p, "(");
+    Text v = expression(p, 1);
+    need(p, ")");
+    return format(p, "(%s).%s", v, part);
+  }
+
   Text s = p->tok->text;
   if (take(p, "(")) {
     Text e = expression(p, 1);
@@ -292,6 +313,12 @@ static Text primary(Parser *p) {
     return pop(p);
   }
   if (isdigit((unsigned char)*s) || *s == '.') {
+    size_t n = strlen(s);
+    if (s[n - 1] == 'i') {
+      pop(p);
+      Text v = number(p, source_text(p->src->arena, s, n - 1));
+      return format(p, "({real:0,imag:%s})", v);
+    }
     return number(p, pop(p));
   }
   if (take(p, "int")) {
@@ -304,6 +331,11 @@ static Text primary(Parser *p) {
   if (at(p, "[") || at(p, "map") ||
       (named && named->record && same(p->tok->next->text, "{"))) {
     return composite(p);
+  }
+  if (named && same(p->tok->next->text, ".")) {
+    pop(p);
+    need(p, ".");
+    return format(p, "$method_%s%s", s, id(p));
   }
   if (named && same(named->code, "number")) {
     pop(p);
@@ -319,6 +351,17 @@ static Text primary(Parser *p) {
     return format(p, "(%s).length", v);
   }
   Text ref = id(p);
+  for (GoType *t = p->generics; t; t = t->next) {
+    if (same(t->name, ref) && take(p, "[")) {
+      Text arg = type(p);
+      if (!same(arg, t->code)) {
+        fail(p, "type argument violates constraint");
+      }
+      take(p, ",");
+      need(p, "]");
+      break;
+    }
+  }
   if (at(p, "(")) {
     return format(p, "%s(%s)", ref, arguments(p));
   }
@@ -363,6 +406,19 @@ static Text declaration(Parser *p, int constant) {
 }
 
 static Text simple(Parser *p) {
+  if (take(p, "*")) {
+    Text ptr = id(p);
+    Text op = pop(p);
+    if (!word(op, "= += -= *=")) {
+      fail(p, "unsupported pointer assignment");
+    }
+    Text v = expression(p, 1);
+    if (!same(op, "=")) {
+      v = format(p, "%s.get()%c(%s)", ptr, *op, v);
+    }
+    return format(p, "%s.set(%s)", ptr, v);
+  }
+
   if (p->printer && at(p, p->printer) && same(p->tok->next->text, ".")) {
     pop(p);
     need(p, ".");
@@ -545,18 +601,8 @@ static void block(Parser *p) {
   emit(p, "}\n");
 }
 
-static void function(Parser *p) {
-  Text fn = id(p);
-  int main = same(fn, "$go_main");
-  if (main) {
-    if (p->main) {
-      fail(p, "duplicate main");
-    }
-    p->main = 1;
-  }
+static void signature_body(Parser *p, int main, int count, int literal) {
   need(p, "(");
-  emit(p, format(p, "function %s(", fn));
-  int count = 0;
   while (!at(p, ")")) {
     if (main) {
       fail(p, "main takes no parameters");
@@ -582,8 +628,71 @@ static void function(Parser *p) {
   if (main && !same(result, "void")) {
     fail(p, "main cannot return a value");
   }
-  emit(p, format(p, "):%s", result));
+  emit(p, format(p, literal ? "):%s=>" : "):%s", result));
   block(p);
+}
+
+static Text function_literal(Parser *p) {
+  Parser inner = *p;
+  Source out = {.path = p->src->path, .arena = p->src->arena};
+  inner.out = &out;
+  inner.capacity = 0;
+  inner.loops = inner.switches = 0;
+  emit(&inner, "((");
+  signature_body(&inner, 0, 0, 1);
+  emit(&inner, ")");
+  p->tok = inner.tok;
+  p->printed = inner.printed;
+  p->serial = inner.serial;
+  return out.text;
+}
+
+static void function(Parser *p) {
+  Text receiver = NULL, owner = NULL, kind = NULL;
+  if (take(p, "(")) {
+    receiver = id(p);
+    owner = p->tok->text;
+    kind = type(p);
+    need(p, ")");
+  }
+  Text fn = id(p);
+  int main = !receiver && same(fn, "$go_main");
+  if (main) {
+    if (p->main) {
+      fail(p, "duplicate main");
+    }
+    p->main = 1;
+  }
+  GoType *outer = p->types;
+  if (take(p, "[")) {
+    if (main || receiver) {
+      fail(p, "unexpected type parameters");
+    }
+    Text key = name(p);
+    Text constraint = type(p);
+    need(p, "]");
+    GoType *t = source_alloc(p->src->arena, sizeof *t);
+    *t = (GoType){key, constraint, outer, 0};
+    p->types = t;
+    GoType *g = source_alloc(p->src->arena, sizeof *g);
+    *g = (GoType){fn, constraint, p->generics, 0};
+    p->generics = g;
+  }
+  if (receiver) {
+    Text method = fn;
+    fn = format(p, "$method_%s%s", owner, fn);
+    if (at(p, "(") && same(p->tok->next->text, ")")) {
+      Method *m = source_alloc(p->src->arena, sizeof *m);
+      *m = (Method){owner, method, fn, p->methods};
+      p->methods = m;
+    }
+  }
+  emit(p, format(p, "function %s(", fn));
+  if (receiver) {
+    emit(p, format(p, "%s:%s", receiver, kind));
+  }
+  signature_body(p, main, receiver != NULL, 0);
+  p->types = outer;
 }
 
 Node *go_parse(Source *src) {
