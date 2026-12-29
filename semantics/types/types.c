@@ -731,6 +731,25 @@ static Type *accessor_declaration(Frontend *f, Scope *scope, Node *use, int opti
   return object;
 }
 
+/* HTMLCollection has named lookup and numeric indexing. It has no NodeList
+ * traversal methods. The collection remains live when its document changes. */
+static Type *web_html_collection(Frontend *f, Type *element) {
+  Type *list = frontend_primitive(f, ZX_OBJECT);
+  Type *number = frontend_primitive(f, ZX_NUMBER);
+  Type *text = frontend_primitive(f, ZX_STRING);
+  Type *item = frontend_union(f, element, frontend_primitive(f, ZX_NULL));
+  list->name = "HTMLCollection";
+  list->number_index = element;
+  Node *length = source_alloc(&f->arena, sizeof *length);
+  length->flags = F_READONLY;
+  property(f, list, "length", number, 0)->declaration = length;
+  property(f, list, "item", library_function(f, item, 1, number, NULL, NULL), 0);
+  property(f, list, "namedItem", library_function(f, item, 1, text, NULL, NULL), 0);
+  property(f, list, "[Symbol.iterator]",
+           library_function(f, frontend_iterator(f, element), 0, NULL, NULL, NULL), 0);
+  return list;
+}
+
 /* NodeList is indexed and iterable, but has no Array mutation methods. */
 static Type *web_node_list(Frontend *f, Type *node) {
   Type *list = frontend_primitive(f, ZX_OBJECT),
@@ -3091,6 +3110,7 @@ static const char *const web_interfaces[] = {"AnimationTimeline",
                                              "AbstractRange",
                                              "Selection",
                                              "CaretPosition",
+                                             "FragmentDirective",
                                              "CSSStyleDeclaration",
                                              "MediaList",
                                              "StyleSheet",
@@ -3589,16 +3609,20 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     }
     if (!s || s->scope == f->library) {
       if (!f->exclude_dom &&
-          (!strcmp(name, "NodeList") || !strcmp(name, "NodeListOf"))) {
-        int generic = !strcmp(name, "NodeListOf");
+          (!strcmp(name, "NodeList") || !strcmp(name, "NodeListOf") ||
+           !strcmp(name, "HTMLCollection") || !strcmp(name, "HTMLCollectionOf"))) {
+        int generic = !strcmp(name, "NodeListOf") || !strcmp(name, "HTMLCollectionOf");
         if (generic ? (!n->items || n->items->next) : n->items != NULL) {
           source_error(n->source, n->start, "wrong number of type arguments for %s",
                        name);
         }
         Type *node = frontend_primitive(f, TYPE_ANY);
         node->name = "WebIDL";
-        return n->type = web_node_list(
-                   f, generic && n->items ? frontend_type(f, scope, n->items) : node);
+        if (generic && n->items) {
+          node = frontend_type(f, scope, n->items);
+        }
+        return n->type = !strncmp(name, "HTML", 4) ? web_html_collection(f, node)
+                                                   : web_node_list(f, node);
       }
       if (!f->exclude_dom &&
           (!strcmp(name, "Node") || !strcmp(name, "Document") ||
@@ -3644,6 +3668,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       if (!f->exclude_dom &&
           (!strcmp(name, "TextTrack") || !strcmp(name, "TextTrackCue") ||
            !strcmp(name, "TextTrackList") || !strcmp(name, "TextTrackCueList") ||
+           !strcmp(name, "CaretPosition") || !strcmp(name, "FragmentDirective") ||
            !strcmp(name, "TimeRanges") || !strcmp(name, "ViewTransition") ||
            !strcmp(name, "FontFaceSet") || !strcmp(name, "FontFace"))) {
         return n->type = frontend_library_type(f, scope, n);
@@ -6823,36 +6848,91 @@ static Type *document_type(Frontend *f) {
   }
   property(f, document, "all", node, 0);
   property(f, document, "featurePolicy", node, 0);
-  property(f, document, "fullscreenEnabled", frontend_primitive(f, ZX_BOOLEAN), 0);
   property(f, document, "exitFullscreen", node, 0);
   property(f, document, "cookie", frontend_primitive(f, ZX_STRING), 0);
   property(f, document, "implementation", node, 0);
-  const char *collections[] = {"getElementsByTagName",
-                               "getElementsByTagNameNS",
-                               "getElementsByClassName",
-                               "getElementsByName",
-                               "forms",
-                               "images",
-                               "links",
-                               "scripts",
-                               "embeds",
-                               "doctype",
-                               "ownerDocument",
-                               "textContent",
-                               "importNode",
-                               "adoptNode"};
-  for (size_t i = 0; i < sizeof collections / sizeof *collections; i++) {
-    property(f, document, collections[i], node, 0);
+  Type *text = frontend_primitive(f, ZX_STRING);
+  Type *boolean = frontend_primitive(f, ZX_BOOLEAN);
+  Type *nothing = frontend_primitive(f, ZX_VOID);
+  Node *readonly = source_alloc(&f->arena, sizeof *readonly);
+  readonly->flags = F_READONLY;
+  Type *collection = web_html_collection(f, node);
+  static const char *const lists[] = {"anchors", "applets", "embeds",  "forms",
+                                      "images",  "links",   "plugins", "scripts"};
+  for (size_t i = 0; i < sizeof lists / sizeof *lists; i++) {
+    property(f, document, lists[i], collection, 0)->declaration = readonly;
   }
+  static const char *const members[] = {"getElementsByTagName",
+                                        "getElementsByTagNameNS",
+                                        "getElementsByClassName",
+                                        "getElementsByName",
+                                        "doctype",
+                                        "ownerDocument",
+                                        "textContent",
+                                        "importNode",
+                                        "adoptNode"};
+  for (size_t i = 0; i < sizeof members / sizeof *members; i++) {
+    property(f, document, members[i], node, 0);
+  }
+  property(f, document, "currentScript", node, 0)->declaration = readonly;
+  property(f, document, "rootElement", node, 0)->declaration = readonly;
+  property(f, document, "scrollingElement", node, 0)->declaration = readonly;
+  property(f, document, "fullscreen", boolean, 0)->declaration = readonly;
+  property(f, document, "referrer", text, 0)->declaration = readonly;
+  property(f, document, "lastModified", text, 0)->declaration = readonly;
+  property(f, document, "hasFocus", library_function(f, boolean, 0, NULL, NULL, NULL),
+           0);
+  Type *action = library_function(f, nothing, 0, NULL, NULL, NULL);
+  property(f, document, "fullscreenEnabled", boolean, 0)->declaration = readonly;
+  property(f, document, "exitPointerLock", action, 0);
+  property(f, document, "hasStorageAccess",
+           library_function(f, frontend_promise(f, boolean), 0, NULL, NULL, NULL), 0);
+  property(f, document, "requestStorageAccess",
+           library_function(f, frontend_promise(f, nothing), 0, NULL, NULL, NULL), 0);
+  if (!f->exclude_dom) {
+    Node usage = {.text = "FragmentDirective"};
+    property(f, document, "fragmentDirective",
+             frontend_library_type(f, f->library, &usage), 0)
+        ->declaration = readonly;
+    usage.text = "CaretPosition";
+    Type *position = frontend_library_type(f, f->library, &usage);
+    usage.text = "CaretPositionFromPointOptions";
+    Type *options = frontend_library_type(f, f->library, &usage);
+    Type *coordinate = frontend_primitive(f, ZX_NUMBER);
+    property(
+        f, document, "caretPositionFromPoint",
+        library_function(f, frontend_union(f, position, frontend_primitive(f, ZX_NULL)),
+                         2, coordinate, coordinate,
+                         frontend_union(f, options, frontend_undefined(f))),
+        0);
+    property(f, document, "caretRangeFromPoint",
+             library_function(f, node, 2, coordinate, coordinate, NULL), 0);
+  }
+  property(f, document, "clear", action, 0);
+  property(f, document, "captureEvents", action, 0);
+  property(f, document, "releaseEvents", action, 0);
+  Type *query = library_function(f, boolean, 1, text, NULL, NULL);
+  property(f, document, "queryCommandEnabled", query, 0);
+  property(f, document, "queryCommandIndeterm", query, 0);
+  property(f, document, "queryCommandState", query, 0);
+  property(f, document, "queryCommandSupported", query, 0);
+  property(f, document, "queryCommandValue",
+           library_function(f, text, 1, text, NULL, NULL), 0);
+  property(f, document, "execCommand",
+           library_function(f, boolean, 1, text,
+                            frontend_union(f, boolean, frontend_undefined(f)),
+                            frontend_union(f, text, frontend_undefined(f))),
+           0);
   property(f, document, "createTreeWalker", node, 0);
   property(f, document, "createNodeIterator", node, 0);
   property(f, document, "createExpression", node, 0);
   property(f, document, "createNSResolver", node, 0);
   property(f, document, "evaluate", node, 0);
-  const char *metadata[] = {"title",        "designMode", "readyState",
-                            "characterSet", "charset",    "inputEncoding",
-                            "contentType",  "compatMode", "URL",
-                            "documentURI",  "baseURI",    "visibilityState"};
+  const char *metadata[] = {
+      "title",         "designMode",      "readyState", "characterSet", "charset",
+      "inputEncoding", "contentType",     "compatMode", "URL",          "documentURI",
+      "baseURI",       "visibilityState", "dir",        "domain",       "alinkColor",
+      "bgColor",       "fgColor",         "linkColor",  "vlinkColor"};
   for (size_t i = 0; i < sizeof metadata / sizeof *metadata; i++) {
     property(f, document, metadata[i], frontend_primitive(f, ZX_STRING), 0);
   }
@@ -7576,7 +7656,11 @@ int frontend_builtin(Node *n) {
     }
     if (s && s->builtin == FRONTEND_WINDOW_CONSTRUCTOR &&
         !strcmp(s->name, "Document") && !strcmp(n->text, "parseHTMLUnsafe")) {
-      return ZX_BUILTIN_PARSE_HTML_UNSAFE;
+      /* JavaScript can pass the host's sanitizer options. Dispatch through
+       * the actual constructor so all arguments reach both host providers. */
+      return n->source && frontend_javascript_source(n->source)
+                 ? -1
+                 : ZX_BUILTIN_PARSE_HTML_UNSAFE;
     }
     if (!s || (s->builtin != -2 && s->builtin != ZX_BUILTIN_STRING &&
                s->builtin != ZX_BUILTIN_NUMBER)) {

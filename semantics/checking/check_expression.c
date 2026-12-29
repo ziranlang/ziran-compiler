@@ -520,6 +520,17 @@ static int evolves(Node *target) {
 /* What a read gives after a write of VALUE to TARGET. A declared any or unknown keeps
  * its type, which also ends an earlier typeof narrowing. */
 static Type *assigned_top(Node *target, Type *declared, Type *value) {
+  /* A broad primitive accepts a literal without retaining its exact value on
+   * the next read. Boolean and literal unions still discriminate branches.
+   * The assignment expression itself keeps the value on the right. */
+  if (declared && value->kind == TYPE_LITERAL && value->element &&
+      (value->element->kind == ZX_STRING || value->element->kind == ZX_NUMBER ||
+       value->element->kind == TYPE_BIGINT) &&
+      (declared->kind == value->element->kind ||
+       (declared->kind == TYPE_UNION &&
+        check_assignable(value->element, declared, 0)))) {
+    return value->element;
+  }
   int top = declared && (declared->kind == TYPE_ANY || declared->kind == TYPE_UNKNOWN);
   return top && !evolves(target) ? declared : value;
 }

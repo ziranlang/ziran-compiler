@@ -550,6 +550,22 @@
     "getAnimations(): Animation[];"
     "}"
 },
+{"CaretPosition", 0,
+    "{"
+    "readonly offset: number;"
+    "readonly offsetNode: Node;"
+    "getClientRect(): DOMRect | null;"
+    "}"
+},
+{"CaretPositionFromPointOptions", 0,
+    "{"
+    "shadowRoots?: ShadowRoot[];"
+    "}"
+},
+{"FragmentDirective", 0,
+    "{"
+    "}"
+},
 {"MutationRecord", 0,
     "{"
     "readonly addedNodes: NodeList;"
