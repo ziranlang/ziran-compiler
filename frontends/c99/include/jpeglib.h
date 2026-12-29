@@ -4,6 +4,7 @@
 #define TRUE 1
 #define FALSE 0
 #define JPEG_HEADER_OK 1
+#define JPEG_HEADER_TABLES_ONLY 2
 #define JPEG_APP0 224
 #define JPEG_COM 254
 typedef int boolean;
@@ -33,6 +34,7 @@ typedef struct jpeg_common_struct *j_common_ptr;
 struct jpeg_error_mgr {
   void (*error_exit)(j_common_ptr);
   void (*emit_message)(j_common_ptr, int);
+  int msg_code; /* what happened, with the numbers of libjpeg's jerror.h */
   long num_warnings;
 };
 
@@ -50,6 +52,7 @@ static inline void __jpg_message(j_common_ptr c, int level) {
 static inline struct jpeg_error_mgr *jpeg_std_error(struct jpeg_error_mgr *e) {
   e->error_exit = __jpg_exit;
   e->emit_message = __jpg_message;
+  e->msg_code = 0;
   e->num_warnings = 0;
   return e;
 }
@@ -63,6 +66,14 @@ static inline void __jpg_error(void *p) {
 static inline void __jpg_warn(void *p) {
   j_common_ptr c = p;
   c->err->emit_message(c, -1);
+}
+
+static inline void __jpg_report(void *p, int code) {
+  ((j_common_ptr)p)->err->msg_code = code;
+  if (code < ZRJ_WARNING) {
+    __jpg_error(p);
+  }
+  __jpg_warn(p);
 }
 typedef struct jpeg_marker_struct *jpeg_saved_marker_ptr;
 
@@ -79,13 +90,33 @@ struct jpeg_decompress_struct {
   JDIMENSION image_width, image_height, output_width, output_height, output_scanline;
   int output_components, num_components;
   J_COLOR_SPACE jpeg_color_space, out_color_space;
-  boolean saw_Adobe_marker;
+  boolean saw_JFIF_marker, saw_Adobe_marker;
   jpeg_saved_marker_ptr marker_list;
-  unsigned limits[17];
-  int phase;
+  int phase; /* 0 before the header, 1 after it, 2 while decoding */
   ZrJReader reader;
 };
 typedef struct jpeg_decompress_struct *j_decompress_ptr;
+
+static inline unsigned char *__jpg_save(void *p, int marker, unsigned size,
+                                        unsigned kept) {
+  j_decompress_ptr c = p;
+  jpeg_saved_marker_ptr node = calloc(1, sizeof(*node)), *tail = &c->marker_list;
+  if (!node) {
+    __jpg_report(c, ZRJ_MEMORY);
+  }
+  while (*tail) {
+    tail = &(*tail)->next;
+  }
+  *tail = node;
+  node->marker = marker;
+  node->data = calloc(1, (size_t)kept + 1);
+  if (!node->data) {
+    __jpg_report(c, ZRJ_MEMORY);
+  }
+  node->original_length = size;
+  node->data_length = kept;
+  return node->data;
+}
 
 static inline void jpeg_create_decompress(j_decompress_ptr c) {
   struct jpeg_error_mgr *e = c->err;
@@ -93,27 +124,32 @@ static inline void jpeg_create_decompress(j_decompress_ptr c) {
   memset(c, 0, sizeof(*c));
   c->err = e;
   c->client_data = data;
+  c->reader.report = __jpg_report;
+  c->reader.save = __jpg_save;
+  c->reader.context = c;
 }
 
-static inline void jpeg_destroy_decompress(j_decompress_ptr c) {
+/* End this image. The source stays at its end for a next one. */
+static inline void jpeg_abort_decompress(j_decompress_ptr c) {
   while (c->marker_list) {
     jpeg_saved_marker_ptr m = c->marker_list;
     c->marker_list = m->next;
     free(m->data);
     free(m);
   }
-  for (int i = 0; i < 4; i++) {
-    free(c->reader.channel[i].plane);
-    c->reader.channel[i].plane = NULL;
-  }
-  memset(&c->reader, 0, sizeof(c->reader));
+  zrj_release(&c->reader);
   c->phase = 0;
+}
+
+static inline void jpeg_destroy_decompress(j_decompress_ptr c) {
+  jpeg_abort_decompress(c);
+  memset(&c->reader, 0, sizeof(c->reader));
 }
 
 static inline void jpeg_mem_src(j_decompress_ptr c, const unsigned char *p,
                                 unsigned long size) {
-  if (!p || !size || c->phase) {
-    __jpg_error(c);
+  if (!p || !size) {
+    __jpg_report(c, ZRJ_NO_DATA);
   }
   c->reader.p = p;
   c->reader.left = size;
@@ -121,87 +157,80 @@ static inline void jpeg_mem_src(j_decompress_ptr c, const unsigned char *p,
 
 static inline void jpeg_save_markers(j_decompress_ptr c, int m, unsigned limit) {
   if (m != 254 && (m < 224 || m > 239)) {
-    __jpg_error(c);
+    __jpg_report(c, ZRJ_MARKER);
   }
-  c->limits[m == 254 ? 16 : m - 224] = limit;
+  /* JFIF and Adobe segments are read from the saved bytes. */
+  unsigned least = m == 224 ? 14 : m == 238 ? 12 : 0;
+  c->reader.limits[m == 254 ? 16 : m - 224] = limit && limit < least ? least : limit;
+}
+
+/* Guess the colors from JFIF, Adobe's marker or the component names. */
+static inline void __jpg_colors(j_decompress_ptr c) {
+  ZrJReader *j = &c->reader;
+  int kind = j->adobe ? j->transform : -1;
+  c->jpeg_color_space = c->out_color_space = JCS_UNKNOWN;
+  if (j->n == 1) {
+    c->jpeg_color_space = c->out_color_space = JCS_GRAYSCALE;
+  } else if (j->n == 3) {
+    int rgb =
+        j->channel[0].id == 82 && j->channel[1].id == 71 && j->channel[2].id == 66;
+    if (!j->jfif && kind > 1) {
+      __jpg_report(c, ZRJ_ADOBE);
+    }
+    c->jpeg_color_space =
+        !j->jfif && (kind == 0 || (kind < 0 && rgb)) ? JCS_RGB : JCS_YCbCr;
+    c->out_color_space = JCS_RGB;
+  } else if (j->n == 4) {
+    if (kind > 0 && kind != 2) {
+      __jpg_report(c, ZRJ_ADOBE);
+    }
+    c->jpeg_color_space = kind > 0 ? JCS_YCCK : JCS_CMYK;
+    c->out_color_space = JCS_CMYK;
+  }
 }
 
 static inline int jpeg_read_header(j_decompress_ptr c, boolean require_image) {
   ZrJReader *j = &c->reader;
-  if (c->phase || zrj_marker(j) != 216) {
-    __jpg_error(c);
+  if (c->phase || !j->p) {
+    __jpg_report(c, ZRJ_STATE);
   }
-  jpeg_saved_marker_ptr *tail = &c->marker_list;
-  for (;;) {
-    int m = zrj_marker(j);
-    if (m == 217 && !require_image && !j->n) {
-      return 2;
+  c->err->num_warnings = 0;
+  if (!zrj_header(j)) {
+    if (require_image) {
+      __jpg_report(c, ZRJ_NO_IMAGE);
     }
-    if (m < 0 || j->left < 2) {
-      __jpg_error(c);
-    }
-    int size = zrj_word(j->p);
-    const unsigned char *p = j->p + 2;
-    if (size < 2 || !zrj_take(j, size) || !zrj_segment(j, m, p, size - 2)) {
-      __jpg_error(c);
-    }
-    if (m == 254 || (m >= 224 && m <= 239)) {
-      unsigned limit = c->limits[m == 254 ? 16 : m - 224];
-      if (limit) {
-        jpeg_saved_marker_ptr node = calloc(1, sizeof(*node));
-        if (!node) {
-          __jpg_error(c);
-        }
-        *tail = node;
-        tail = &node->next;
-        node->marker = m;
-        node->original_length = size - 2;
-        node->data_length =
-            limit < node->original_length ? limit : node->original_length;
-        node->data = malloc(node->data_length + 1);
-        if (!node->data) {
-          __jpg_error(c);
-        }
-        memcpy(node->data, p, node->data_length);
-      }
-    }
-    if (m == 218) {
-      break;
-    }
+    jpeg_abort_decompress(c);
+    return JPEG_HEADER_TABLES_ONLY;
   }
   c->image_width = j->width;
   c->image_height = j->height;
+  c->saw_JFIF_marker = j->jfif;
   c->saw_Adobe_marker = j->adobe;
   c->num_components = j->n;
-  int rgb = j->adobe ? !j->transform
-                     : (j->channel[0].id == 82 && j->channel[1].id == 71 &&
-                        j->channel[2].id == 66);
-  c->jpeg_color_space = j->n == 1   ? JCS_GRAYSCALE
-                        : j->n == 4 ? (j->transform ? JCS_YCCK : JCS_CMYK)
-                                    : (rgb ? JCS_RGB : JCS_YCbCr);
-  c->out_color_space = j->n == 1 ? JCS_GRAYSCALE : j->n == 4 ? JCS_CMYK : JCS_RGB;
+  __jpg_colors(c);
   c->phase = 1;
   return JPEG_HEADER_OK;
 }
 
 static inline boolean jpeg_start_decompress(j_decompress_ptr c) {
   if (c->phase != 1) {
-    __jpg_error(c);
+    __jpg_report(c, ZRJ_STATE);
   }
-  int space = c->out_color_space;
-  if (c->num_components == 4
-          ? space != JCS_CMYK
+  int from = c->jpeg_color_space, space = c->out_color_space;
+  if (from == JCS_UNKNOWN || from == JCS_CMYK || from == JCS_YCCK
+          ? space != (from == JCS_UNKNOWN ? JCS_UNKNOWN : JCS_CMYK)
           : space != JCS_EXT_RGBA && space != JCS_RGB &&
-                !(space == JCS_GRAYSCALE && c->num_components == 1)) {
-    __jpg_error(c);
+                !(space == JCS_GRAYSCALE && from == JCS_GRAYSCALE)) {
+    __jpg_report(c, ZRJ_COLORS);
   }
-  c->output_components = space == JCS_GRAYSCALE ? 1 : space == JCS_RGB ? 3 : 4;
+  c->output_components = space == JCS_GRAYSCALE ? 1
+                         : space == JCS_RGB     ? 3
+                         : space == JCS_UNKNOWN ? c->num_components
+                                                : 4;
   c->output_width = c->image_width;
   c->output_height = c->image_height;
   c->output_scanline = 0;
-  if (!zrj_prepare(&c->reader)) {
-    __jpg_error(c);
-  }
+  zrj_prepare(&c->reader);
   c->phase = 2;
   return TRUE;
 }
@@ -210,6 +239,9 @@ static inline boolean jpeg_read_icc_profile(j_decompress_ptr c, JOCTET **data,
                                             unsigned *size) {
   jpeg_saved_marker_ptr parts[256] = {0};
   unsigned count = 0, total = 0;
+  if (!c->phase) {
+    __jpg_report(c, ZRJ_STATE);
+  }
   *data = NULL;
   *size = 0;
   for (jpeg_saved_marker_ptr m = c->marker_list; m; m = m->next) {
@@ -218,7 +250,7 @@ static inline boolean jpeg_read_icc_profile(j_decompress_ptr c, JOCTET **data,
     }
     unsigned seq = m->data[12], n = m->data[13];
     if (!seq || seq > n || parts[seq] || (count && count != n)) {
-      __jpg_warn(c);
+      __jpg_report(c, ZRJ_PROFILE);
       return FALSE;
     }
     count = n;
@@ -230,13 +262,13 @@ static inline boolean jpeg_read_icc_profile(j_decompress_ptr c, JOCTET **data,
   }
   for (unsigned i = 1; i <= count; i++) {
     if (!parts[i] || !total) {
-      __jpg_warn(c);
+      __jpg_report(c, ZRJ_PROFILE);
       return FALSE;
     }
   }
   *data = malloc(total);
   if (!*data) {
-    __jpg_error(c);
+    __jpg_report(c, ZRJ_MEMORY);
   }
   for (unsigned i = 1; i <= count; i++) {
     unsigned n = parts[i]->data_length - 14;
@@ -249,21 +281,15 @@ static inline boolean jpeg_read_icc_profile(j_decompress_ptr c, JOCTET **data,
 static inline JDIMENSION jpeg_read_scanlines(j_decompress_ptr c, JSAMPARRAY rows,
                                              JDIMENSION max_lines) {
   if (c->phase != 2) {
-    __jpg_error(c);
+    __jpg_report(c, ZRJ_STATE);
   }
   if (c->output_scanline >= c->output_height) {
-    __jpg_warn(c);
-    return 0;
-  }
-  if (!max_lines) {
+    __jpg_report(c, ZRJ_NO_LINES_LEFT);
     return 0;
   }
   JDIMENSION n = 0;
   while (n < max_lines && c->output_scanline < c->output_height) {
-    if (!zrj_decode_until(&c->reader, c->output_scanline)) {
-      __jpg_warn(c);
-      __jpg_error(c);
-    }
+    zrj_decode_until(&c->reader, c->output_scanline);
     zrj_row(&c->reader, c->output_scanline, rows[n], c->output_components,
             c->jpeg_color_space == JCS_YCbCr || c->jpeg_color_space == JCS_YCCK);
     c->output_scanline++;
@@ -273,13 +299,14 @@ static inline JDIMENSION jpeg_read_scanlines(j_decompress_ptr c, JSAMPARRAY rows
 }
 
 static inline boolean jpeg_finish_decompress(j_decompress_ptr c) {
-  if (c->phase != 2 || c->output_scanline != c->output_height) {
-    __jpg_error(c);
+  if (c->phase != 2) {
+    __jpg_report(c, ZRJ_STATE);
   }
-  if (zrj_marker(&c->reader) != 217) {
-    __jpg_warn(c);
+  if (c->output_scanline < c->output_height) {
+    __jpg_report(c, ZRJ_LINES_LEFT);
   }
-  jpeg_destroy_decompress(c);
+  zrj_finish(&c->reader);
+  jpeg_abort_decompress(c);
   return TRUE;
 }
 
