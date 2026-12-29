@@ -1285,8 +1285,9 @@ static uint32_t parameter(const ZxFunction *fn, uint32_t k) {
   if (fn->result == ZX_RESULT_PACK || !fn->arity) {
     return ZX01_DYN;
   }
-  if (typed_parameter(fn, k)) {
-    return typed_parameter(fn, k);
+  uint32_t type = typed_parameter(fn, k);
+  if (type) {
+    return type;
   }
   switch (fn->parameters[k]) {
   case ZX_NUMBER:
@@ -1312,12 +1313,20 @@ static uint32_t parameter(const ZxFunction *fn, uint32_t k) {
 }
 
 static void start_block(Lower *l, uint32_t params) {
-  push(l->out, params);
+  uint32_t *block = reserve(l->out, (size_t)params + 2);
+  block[0] = params;
   for (uint32_t i = 0; i < params; i++) {
-    push(l->out, parameter(l->fn, i));
+    uint32_t type = parameter(l->fn, i);
+    block[i + 1] = type;
+    if (!l->pack) {
+      record_type(l, i, type);
+      if (type == ZX01_F64) {
+        word_number(&l->ranges, i, ZX01_VOID, NULL);
+      }
+    }
   }
-  l->instructions = l->out->size;
-  push(l->out, 0);
+  l->instructions = l->out->size - 1;
+  block[params + 1] = 0;
 }
 
 static int live_argument(const Lower *l, uint32_t block, uint32_t reg) {
@@ -1747,14 +1756,6 @@ static void lower_function(Lower *l) {
   ENCODE_END(analysis);
   const uint32_t *first = l->live, *second = l->live;
   l->next = l->pack && !l->init ? 1 : f->arity;
-  if (!l->pack) {
-    for (uint32_t i = 0; i < f->arity; i++) {
-      record_type(l, i, parameter(f, i));
-      if (parameter(f, i) == ZX01_F64) {
-        word_number(&l->ranges, i, ZX01_VOID, NULL);
-      }
-    }
-  }
   start_block(l, l->next);
   if (f->debug_info) {
     instruction(l, ZX01_DEBUG_INFO, ZX01_VOID, f->debug_info_count, f->debug_info);
@@ -3321,6 +3322,11 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
    * the graph in place, never writing past the record being consumed. */
   uint32_t *out = body->words;
   *out++ = kept;
+  /* There is at most one output line per input instruction. Generated
+   * accessors may have no input line table, so ensure space for them too. */
+  if (lines->capacity < count) {
+    reserve(lines, count - lines->size);
+  }
   lines->size = 0;
   uint32_t *instruction_count = NULL;
   for (uint32_t b = 0; b < blocks; b++) {
@@ -3343,7 +3349,7 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
         continue;
       }
       (*instruction_count)++;
-      push(lines, clean_silent(op) ? 0 : op->line);
+      lines->words[lines->size++] = clean_silent(op) ? 0 : op->line;
       /* Remap before moving: later intrinsic roles still need operand zero.
        * For edges the write index never overtakes the next unread argument. */
       uint32_t n = op->n;
@@ -3657,12 +3663,13 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     }
     uint32_t n = pack ? 1 : fn->arity;
     shape.size = 0;
-    push(&shape, n);
+    uint32_t *fields = reserve(&shape, (size_t)n + 3);
+    fields[0] = n;
     for (uint32_t k = 0; k < n; k++) {
-      push(&shape, parameter(fn, k));
+      fields[k + 1] = parameter(fn, k);
     }
-    push(&shape, init ? ZX01_VOID : typed_result(fn));
-    push(&shape, fn->result == ZX_RESULT_ASYNC ? 3 : pack);
+    fields[n + 1] = init ? ZX01_VOID : typed_result(fn);
+    fields[n + 2] = fn->result == ZX_RESULT_ASYNC ? 3 : pack;
     signatures[i] = signature(g, sig_count, shape.words, shape.size);
   }
   free(shape.words);
@@ -3736,11 +3743,12 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
     int init = initializer(p, i);
-    push(g, 0); /* Function byte length, filled by emit_body. */
-    push(g, fn->module);
-    push(g, fn->name);
-    push(g, signatures[i]);
-    push(g, init ? 0 : fn->captures);
+    uint32_t *frame = reserve(g, 5);
+    frame[0] = 0; /* Function byte length, filled by emit_body. */
+    frame[1] = fn->module;
+    frame[2] = fn->name;
+    frame[3] = signatures[i];
+    frame[4] = init ? 0 : fn->captures;
     Lower lower = {.fn = fn,
                    .out = &body,
                    .link = &link,
