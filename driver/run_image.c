@@ -50,39 +50,36 @@ static void key_text(Driver *d, ZxValue key, const char *value) {
   append(d->runtime, key, zx_utf8(d->runtime, value));
 }
 
-/* Read through EOF even when a header grew between directory traversal and
- * open. The key owns just its name and digest, so reuse one buffer per tree. */
+/* Stream through EOF even if a file grew since directory traversal. Keep
+ * scratch space bounded and reuse the same pages throughout the tree. */
+enum { KEY_CHUNK = 65536 };
+
 typedef struct {
   char *data;
-  size_t capacity;
 } KeyBuffer;
 
 static void key_contents(Driver *d, ZxValue key, const char *path, const char *name,
                          KeyBuffer *buffer) {
+  char hash[65];
 #ifdef _WIN32
   (void)buffer;
   size_t length;
   const char *text = driver_read(d, path, &length);
+  zx_sha256_hex(text, length, hash);
 #else
+  if (!buffer->data) {
+    buffer->data = malloc(KEY_CHUNK);
+    if (!buffer->data) {
+      zx_error("out of memory reading %s", path);
+    }
+  }
   int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) {
     zx_error("cannot read %s", path);
   }
-  size_t length = 0;
+  ZxSha256 contents = zx_sha256_begin();
   for (;;) {
-    if (length == buffer->capacity) {
-      if (length > SIZE_MAX / 2) {
-        zx_error("input too large: %s", path);
-      }
-      size_t capacity = length ? length * 2 : 16384;
-      char *data = realloc(buffer->data, capacity);
-      if (!data) {
-        zx_error("out of memory reading %s", path);
-      }
-      buffer->data = data;
-      buffer->capacity = capacity;
-    }
-    ssize_t n = read(fd, buffer->data + length, buffer->capacity - length);
+    ssize_t n = read(fd, buffer->data, KEY_CHUNK);
     if (n < 0 && errno == EINTR) {
       continue;
     }
@@ -92,15 +89,13 @@ static void key_contents(Driver *d, ZxValue key, const char *path, const char *n
     if (!n) {
       break;
     }
-    length += (size_t)n;
+    zx_sha256_update(&contents, buffer->data, (size_t)n);
   }
   if (close(fd)) {
     zx_error("cannot close %s", path);
   }
-  const char *text = buffer->data;
+  zx_sha256_finish(contents, hash);
 #endif
-  char hash[65];
-  zx_sha256_hex(text, length, hash);
   key_text(d, key, name);
   key_text(d, key, hash);
 }
