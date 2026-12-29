@@ -370,6 +370,12 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
   if (path_only) {
     flags &= O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
   }
+  int temporary = (flags & O_TMPFILE) == O_TMPFILE;
+  int access_mode = flags & O_ACCMODE;
+  if (temporary &&
+      ((flags & O_CREAT) || (access_mode != O_RDWR && access_mode != O_WRONLY))) {
+    return __c_path_error(EINVAL);
+  }
   if (!path_only && !strcmp(path, "/dev/null")) {
     if (flags & O_DIRECTORY) {
       return __c_path_error(ENOTDIR);
@@ -381,7 +387,7 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
   }
   struct __c_terminal *master = path_only ? NULL : __c_find_master(path);
   if (master) {
-    return __c_port_open(master, flags);
+    return temporary ? __c_path_error(ENOTDIR) : __c_port_open(master, flags);
   }
   int create = flags & O_CREAT;
   int exclusive = create && (flags & O_EXCL);
@@ -389,7 +395,6 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
     return -1;
   }
   __c_file *file = __c_inode(__c_at(name));
-  int access_mode = flags & O_ACCMODE;
   if (file) {
     if (exclusive) {
       return __c_path_error(EEXIST);
@@ -400,7 +405,12 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
     if ((flags & O_DIRECTORY) && !file->directory) {
       return __c_path_error(ENOTDIR);
     }
-    if (!path_only) {
+    if (temporary) {
+      if (__c_access_file(file, W_OK | X_OK)) {
+        return -1;
+      }
+      file = NULL;
+    } else if (!path_only) {
       if (file->directory && (access_mode != O_RDONLY || (flags & O_TRUNC))) {
         return __c_path_error(EISDIR);
       }
@@ -428,17 +438,18 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
     return __c_path_error(ENOMEM);
   }
   if (!file) {
-    file = __c_create(name, 0);
+    file = __c_create(temporary ? NULL : name, 0);
     if (!file) {
       free(d);
       return __c_path_error(ENOMEM);
     }
+    file->tmp_linkable = temporary && !(flags & O_EXCL);
     file->mode = 0100000 | (mode & 07777 & ~__c_creation_mask);
   } else if (flags & O_TRUNC) {
     __c_resize_file(file, 0);
   }
   if (!path_only) {
-    __c_file_event(file, name, __C_IN_OPEN, 0);
+    __c_file_event(file, temporary ? NULL : name, __C_IN_OPEN, 0);
   }
   file->handles++;
   d->file = file;
@@ -449,9 +460,13 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
   return fd;
 }
 
+static inline int __c_open_needs_mode(int flags) {
+  return !(flags & O_PATH) && ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE);
+}
+
 #define __C_OPEN_MODE(flags)                                                           \
   mode_t mode = 0;                                                                     \
-  if (((flags) & (O_CREAT | O_PATH)) == O_CREAT) {                                     \
+  if (__c_open_needs_mode(flags)) {                                                    \
     va_list args;                                                                      \
     va_start(args, flags);                                                             \
     mode = va_arg(args, mode_t);                                                       \
@@ -496,7 +511,7 @@ static inline int creat64(const char *path, mode_t mode) {
 }
 
 static inline int __openat_2(int fd, const char *path, int flags) {
-  if ((flags & (O_CREAT | O_PATH)) == O_CREAT) {
+  if (__c_open_needs_mode(flags)) {
     abort();
   }
   return __c_fd_open(fd, path, flags, 0);

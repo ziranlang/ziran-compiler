@@ -86,8 +86,8 @@ static inline int linkat(int from, const char *target, int to, const char *path,
     if (!file) {
       return -1;
     }
-    /* A retained description cannot resurrect an unlinked inode. */
-    if (!file->name && !file->aliases) {
+    /* Only a fresh, nonexclusive O_TMPFILE can gain its first link. */
+    if (!file->name && !file->aliases && !file->tmp_linkable) {
       return __c_path_error(ENOENT);
     }
     path = __c_at_path(to, path, b);

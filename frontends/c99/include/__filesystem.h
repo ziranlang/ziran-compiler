@@ -16,7 +16,7 @@ typedef struct __c_file {
   char *name;
   unsigned char *data;
   size_t capacity, length, handles;
-  int directory, memfd, seals;
+  int directory, memfd, seals, tmp_linkable;
   int shared_region, region_prot;
   struct __c_endpoint *fifo;
   long modified, accessed, changed;
@@ -233,17 +233,21 @@ static inline __c_file *__c_create(const char *name, int directory) {
   if (!file) {
     return NULL;
   }
+  __c_record_owner(file);
+  file->directory = directory;
+  file->modified = file->accessed = file->changed = __c_file_time();
+  file->mode = (directory ? 0040777 : 0100666) & ~__c_creation_mask;
+  file->ino = __c_next_ino++;
+  /* Anonymous inodes have no directory entry or namespace events. */
+  if (!name) {
+    return file;
+  }
   file->name = malloc(strlen(name) + 1);
   if (!file->name) {
     free(file);
     return NULL;
   }
   strcpy(file->name, name);
-  __c_record_owner(file);
-  file->directory = directory;
-  file->modified = file->accessed = file->changed = __c_file_time();
-  file->mode = (directory ? 0040777 : 0100666) & ~__c_creation_mask;
-  file->ino = __c_next_ino++;
   file->next = __c_files;
   __c_files = file;
   __c_file_event(file, name, __C_IN_CREATE, 0);
@@ -278,6 +282,7 @@ static inline int __c_make_link(const char *target, const char *name, int symbol
     entry->length = strlen(target);
   } else {
     entry->inode = inode;
+    inode->tmp_linkable = 0;
     inode->aliases++;
     inode->changed = __c_file_time();
   }
