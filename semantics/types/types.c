@@ -2969,6 +2969,46 @@ static const char *const web_interfaces[] = {"HTMLDocument",
                                              "ShadowRoot",
                                              "TreeWalker"};
 
+/* Count alternatives before allocating a Cartesian product of tuple slots. */
+static size_t tuple_choices(Type *t) {
+  if (t->kind != TYPE_UNION) {
+    return t->kind != TYPE_NEVER;
+  }
+  size_t width = tuple_choices(t->element);
+  return width >= 100000 ? width : width + tuple_choices(t->result);
+}
+
+/* A union in a variadic slot distributes over the entire tuple. Each
+ * branch keeps its own arity and reuses the unaffected slot types. */
+static Type *tuple_alternatives(Frontend *f, Scope *scope, Node *tuple, Node *slot,
+                                Type *spread) {
+  if (spread->kind == TYPE_NEVER) {
+    return spread;
+  }
+  if (spread->kind == TYPE_UNION) {
+    Type *a = tuple_alternatives(f, scope, tuple, slot, spread->element);
+    Type *b = tuple_alternatives(f, scope, tuple, slot, spread->result);
+    return frontend_union(f, a, b);
+  }
+  Node *branch = source_alloc(&f->arena, sizeof *branch);
+  *branch = *tuple;
+  Node **tail = &branch->items;
+  for (Node *item = tuple->items; item; item = item->next) {
+    Node *copy = source_alloc(&f->arena, sizeof *copy);
+    *copy = *item;
+    *tail = copy;
+    if (item == slot) {
+      copy->a = source_alloc(&f->arena, sizeof *copy->a);
+      *copy->a = *item->a;
+      copy->a->type = spread;
+      copy->type = NULL;
+      break;
+    }
+    tail = &copy->next;
+  }
+  return frontend_type(f, scope, branch);
+}
+
 Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   if (!n) {
     return frontend_primitive(f, TYPE_UNKNOWN);
@@ -3968,6 +4008,24 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           item->type = frontend_primitive(f, TYPE_ANY);
           continue;
         }
+      }
+      if (spread && (spread->kind == TYPE_NEVER || spread->kind == TYPE_UNION)) {
+        size_t count = 1;
+        for (Node *p = item; p; p = p->next) {
+          if (p->kind == N_TYPE_TUPLE_ITEM && (p->flags & F_REST) && p->a) {
+            size_t choices = tuple_choices(frontend_type(f, scope, p->a));
+            if (!choices) {
+              return n->type = frontend_primitive(f, TYPE_NEVER);
+            }
+            if (choices > 99999 / count) {
+              source_error(n->source, n->start,
+                           "TS2590: Expression produces a union type that is too "
+                           "complex to represent.");
+            }
+            count *= choices;
+          }
+        }
+        return n->type = tuple_alternatives(f, scope, n, item, spread);
       }
       int flatten = spread && spread->kind == ZX_ARRAY && spread->syntax &&
                     spread->syntax->kind == N_TYPE_TUPLE;
