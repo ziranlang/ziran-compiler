@@ -35,6 +35,7 @@ typedef struct {
 typedef struct {
   int type;
   unsigned depth;
+  pthread_t owner;
 } pthread_mutex_t;
 
 typedef struct {

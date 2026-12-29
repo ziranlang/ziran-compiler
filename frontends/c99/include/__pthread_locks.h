@@ -3,11 +3,9 @@
 #include <__sync_deadline.h>
 #include <limits.h>
 
-/* Every acquired lock belongs to this image's only thread. State lives
- * in the caller's object and is shared by all translation units. */
-#define PTHREAD_MUTEX_INITIALIZER {PTHREAD_MUTEX_NORMAL, 0}
-#define PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP {PTHREAD_MUTEX_RECURSIVE, 0}
-#define PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP {PTHREAD_MUTEX_ERRORCHECK, 0}
+#define PTHREAD_MUTEX_INITIALIZER {PTHREAD_MUTEX_NORMAL, 0, 0}
+#define PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP {PTHREAD_MUTEX_RECURSIVE, 0, 0}
+#define PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP {PTHREAD_MUTEX_ERRORCHECK, 0, 0}
 
 static inline int pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr_t *a) {
   if (a && (a->shared || a->protocol != PTHREAD_PRIO_NONE)) {
@@ -15,6 +13,7 @@ static inline int pthread_mutex_init(pthread_mutex_t *m, const pthread_mutexattr
   }
   m->type = a ? a->type : PTHREAD_MUTEX_NORMAL;
   m->depth = 0;
+  m->owner = 0;
   return 0;
 }
 
@@ -30,21 +29,27 @@ static inline int pthread_mutex_trylock(pthread_mutex_t *m) {
   if (m->type < 0) {
     return EINVAL;
   }
-  if (m->depth && m->type != PTHREAD_MUTEX_RECURSIVE) {
+  if (m->depth && (m->owner != pthread_self() || m->type != PTHREAD_MUTEX_RECURSIVE)) {
     return EBUSY;
   }
   if (m->depth == 2048) {
     return EAGAIN;
   }
+  m->owner = pthread_self();
   m->depth++;
   return 0;
 }
 
 static inline int pthread_mutex_unlock(pthread_mutex_t *m) {
-  if (!m->depth) {
+  if (!m->depth || m->owner != pthread_self()) {
     return EPERM;
   }
-  m->depth--;
+  if (!--m->depth) {
+    m->owner = 0;
+    if (ztask_live) {
+      ztask_notify(m, 0);
+    }
+  }
   return 0;
 }
 
@@ -53,14 +58,22 @@ static inline int pthread_mutex_clocklock(pthread_mutex_t *m, clockid_t clock,
   if (!__c_wait_clock(clock)) {
     return EINVAL;
   }
-  int error = pthread_mutex_trylock(m);
-  if (error != EBUSY) {
-    return error;
+  for (;;) {
+    int error = pthread_mutex_trylock(m);
+    if (error != EBUSY) {
+      return error;
+    }
+    if (m->owner == pthread_self() && m->type == PTHREAD_MUTEX_ERRORCHECK) {
+      return EDEADLK;
+    }
+    if (ts && (ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000)) {
+      return EINVAL;
+    }
+    error = ztask_park(m, clock, ts);
+    if (error) {
+      return error;
+    }
   }
-  if (m->type == PTHREAD_MUTEX_ERRORCHECK) {
-    return EDEADLK;
-  }
-  return __c_sync_timeout(clock, ts);
 }
 
 static inline int pthread_mutex_lock(pthread_mutex_t *m) {
@@ -215,8 +228,6 @@ static inline int pthread_rwlock_timedwrlock_monotonic_np(pthread_rwlock_t *r,
   return pthread_rwlock_clockwrlock(r, CLOCK_MONOTONIC, ts);
 }
 
-/* A notification is not a stored permit. With no additional image thread
- * a prior signal cannot satisfy a later timed wait. */
 #define PTHREAD_COND_INITIALIZER {CLOCK_REALTIME, 0}
 #define PTHREAD_COND_INITIALIZER_MONOTONIC_NP {CLOCK_MONOTONIC, 0}
 
@@ -239,11 +250,17 @@ static inline int pthread_cond_signal(pthread_cond_t *c) {
     return EINVAL;
   }
   c->sequence++;
+  ztask_notify(c, 0);
   return 0;
 }
 
 static inline int pthread_cond_broadcast(pthread_cond_t *c) {
-  return pthread_cond_signal(c);
+  if (c->clock < 0) {
+    return EINVAL;
+  }
+  c->sequence++;
+  ztask_notify(c, 1);
+  return 0;
 }
 
 static inline int pthread_cond_clockwait(pthread_cond_t *c, pthread_mutex_t *m,
@@ -251,19 +268,20 @@ static inline int pthread_cond_clockwait(pthread_cond_t *c, pthread_mutex_t *m,
   if (c->clock < 0 || !__c_wait_clock(clock)) {
     return EINVAL;
   }
-  if (!ts) {
-    return ENOTSUP;
-  }
-  if (ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000) {
+  if (ts && (ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000)) {
     return EINVAL;
   }
   int error = pthread_mutex_unlock(m);
   if (error) {
     return error;
   }
-  int status = __c_sync_timeout(clock, ts);
+  int status = ztask_park(c, clock, ts);
   error = pthread_mutex_lock(m);
   return error ? error : status;
+}
+
+static inline int pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m) {
+  return pthread_cond_clockwait(c, m, c->clock, NULL);
 }
 
 static inline int pthread_cond_timedwait(pthread_cond_t *c, pthread_mutex_t *m,

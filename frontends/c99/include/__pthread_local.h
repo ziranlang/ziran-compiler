@@ -4,7 +4,7 @@
 #include <limits.h>
 
 static inline pthread_t pthread_self(void) {
-  return gettid();
+  return ztask_current ? -ztask_pool[ztask_current].id : gettid();
 }
 
 static inline int pthread_equal(pthread_t a, pthread_t b) {
@@ -110,7 +110,8 @@ typedef struct __pthread_cleanup_t {
   void *__cleanup_arg;
 } __pthread_cleanup_t;
 
-__pthread_cleanup_t *__c_cleanup_top;
+__pthread_cleanup_t *__c_cleanup_frames[ZTASK_SLOTS];
+#define __c_cleanup_top __c_cleanup_frames[ztask_current]
 
 static inline void __pthread_cleanup_push(__pthread_cleanup_t *frame,
                                           __pthread_cleanup_func_t routine, void *arg) {
@@ -139,22 +140,22 @@ static inline void __pthread_cleanup_pop(__pthread_cleanup_t *frame, int execute
 #define PTHREAD_ONCE_INIT 0
 
 static inline int pthread_once(pthread_once_t *control, void (*initialize)(void)) {
-  if (*control == 1) {
-    return EDEADLK;
+  while (*control == 1) {
+    ztask_park(control, 0, NULL);
   }
   if (!*control) {
     *control = 1;
     initialize();
     *control = 2;
+    ztask_notify(control, 1);
   }
   return 0;
 }
 
-/* One thread per image. Do not run key destructors on deletion or normal
- * process exit. They belong to thread exit, which the image cannot request. */
+/* Keys are shared, values belong to an execution slot. */
 struct __c_key_slot {
   unsigned generation;
-  void *value;
+  void *value[ZTASK_SLOTS];
   void (*destroy)(void *);
 };
 struct __c_key_slot __c_thread_keys[PTHREAD_KEYS_MAX];
@@ -164,7 +165,9 @@ static inline int pthread_key_create(pthread_key_t *key, void (*destroy)(void *)
     struct __c_key_slot *slot = &__c_thread_keys[i];
     if (!(slot->generation & 1)) {
       slot->generation = (slot->generation + 1) & 0x1ffffffU;
-      slot->value = NULL;
+      for (int i = 0; i < ZTASK_SLOTS; ++i) {
+        slot->value[i] = NULL;
+      }
       slot->destroy = destroy;
       *key = slot->generation * PTHREAD_KEYS_MAX + i;
       return 0;
@@ -187,7 +190,9 @@ static inline int pthread_key_delete(pthread_key_t key) {
     return EINVAL;
   }
   slot->generation++;
-  slot->value = NULL;
+  for (int i = 0; i < ZTASK_SLOTS; ++i) {
+    slot->value[i] = NULL;
+  }
   slot->destroy = NULL;
   return 0;
 }
@@ -197,12 +202,12 @@ static inline int pthread_setspecific(pthread_key_t key, const void *value) {
   if (!slot) {
     return EINVAL;
   }
-  slot->value = (void *)value;
+  slot->value[ztask_current] = (void *)value;
   return 0;
 }
 
 static inline void *pthread_getspecific(pthread_key_t key) {
   struct __c_key_slot *slot = __c_key_get(key);
-  return slot ? slot->value : NULL;
+  return slot ? slot->value[ztask_current] : NULL;
 }
 #endif

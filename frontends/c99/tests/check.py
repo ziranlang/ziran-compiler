@@ -14,8 +14,13 @@ def native_output(package, output, source="tests/main.c"):
     with tempfile.TemporaryDirectory(prefix="c99-oracle-", dir=output) as temporary:
         program = Path(temporary) / "main"
         subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-O2", "-fno-builtin",
+                        *(["-pthread"] if source == "tests/pthread_workers.c" else []),
                         str(package / source), "-o", str(program)], check=True)
         return subprocess.check_output([str(program)], text=True)
+
+
+def pthread_workers_output(package, output):
+    return native_output(package, output, "tests/pthread_workers.c")
 
 
 def main_args_output(package, output):
@@ -74,6 +79,7 @@ def sys_types_output(package, output):
 
 
 FIXTURES = (("c99-frontend", "tests/main.c", native_output),
+            ("c99-pthread-workers", "tests/pthread_workers.c", pthread_workers_output),
             ("c99-main-args", "tests/main_args.c", main_args_output),
             ("c99-line-input", "tests/line_input.c", line_input_output),
             ("c99-wide-locale", "tests/wide_locale.c", wide_locale_output),

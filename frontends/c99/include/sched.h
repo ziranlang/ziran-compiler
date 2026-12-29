@@ -107,7 +107,12 @@ static inline int sched_rr_get_interval(pid_t pid, struct timespec *interval) {
   return 0;
 }
 
+#include <__clock_wait.h>
+
 static inline int sched_yield(void) {
+  if (ztask_live) {
+    ztask_park(NULL, 0, NULL);
+  }
   zx_value data;
   return __c_scheduler(5, 0, 0, &data);
 }

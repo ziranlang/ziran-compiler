@@ -6,9 +6,7 @@ static inline int __c_wait_clock(clockid_t clock) {
   return clock == CLOCK_REALTIME || clock == CLOCK_MONOTONIC;
 }
 
-/* A synchronous image has no other runnable thread. A contended finite
- * wait expires on its requested clock. Do not manufacture a wakeup for
- * an indefinite wait or use a host process lock to guard image memory. */
+/* Deadline-only waits for primitives without a scheduler wait queue. */
 static inline int __c_sync_timeout(clockid_t clock, const struct timespec *ts) {
   if (!ts) {
     return ENOTSUP;
