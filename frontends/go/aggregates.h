@@ -32,14 +32,12 @@ static Text nested_type(Parser *p) {
   return t;
 }
 
+static Text imported_type(Parser *p);
+
 static Text type(Parser *p) {
-  if (at(p, "io") && same(p->tok->next->text, ".") &&
-      word(p->tok->next->next->text,
-           "PipeReader PipeWriter Reader Writer ReaderAt WriterAt")) {
-    pop(p);
-    pop(p);
-    pop(p);
-    return "any";
+  Text external = imported_type(p);
+  if (external) {
+    return external;
   }
   if (take(p, "any") || take(p, "error")) {
     return "any";

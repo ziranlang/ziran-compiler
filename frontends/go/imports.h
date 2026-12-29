@@ -30,7 +30,7 @@ static void imports(Parser *p) {
       }
       Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
       if (!word(path, "fmt strings strconv math sort slices cmp path path/filepath "
-                      "errors unicode unicode/utf8 bytes io")) {
+                      "errors unicode unicode/utf8 bytes io sync context")) {
         fail(p, format(p, "unsupported package %s", path));
       }
       pop(p);
@@ -66,11 +66,36 @@ static void imports(Parser *p) {
   }
 }
 
+static Text imported_type(Parser *p) {
+  GoImport *i = imported(p, p->tok->text);
+  if (!i || !same(p->tok->next->text, ".")) {
+    return NULL;
+  }
+  Text member = p->tok->next->next->text;
+  if ((same(i->path, "io") &&
+       word(member, "PipeReader PipeWriter Reader Writer ReaderAt WriterAt")) ||
+      (same(i->path, "context") &&
+       word(member, "Context CancelFunc CancelCauseFunc")) ||
+      (same(i->path, "sync") && word(member, "Mutex Cond Locker"))) {
+    i->used = 1;
+    pop(p);
+    pop(p);
+    pop(p);
+    return "any";
+  }
+  return NULL;
+}
+
 static Text library_call(Parser *p, GoImport *i) {
   pop(p);
   need(p, ".");
   Text member = name(p);
   i->used = 1;
+  if (same(i->path, "context") && same(member, "Canceled")) {
+    p->libraries |= CONTEXT;
+    p->channels = 1;
+    return "$canceled";
+  }
   if (same(i->path, "errors") && same(member, "AsType")) {
     need(p, "[");
     Text target = name(p);

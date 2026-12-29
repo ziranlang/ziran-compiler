@@ -496,6 +496,13 @@ static Text declaration(Parser *p, int constant) {
     zero = n ? format(p, "$array([],%s,null,%s)", n, z)
              : format(p, "$nil($array([],0,0,%s))", z);
   } else if (!at(p, "=")) {
+    GoImport *pkg = imported(p, p->tok->text);
+    if (pkg && same(pkg->path, "sync") && same(p->tok->next->text, ".") &&
+        same(p->tok->next->next->text, "Mutex")) {
+      p->channels = 1;
+      p->libraries |= SYNC;
+      zero = "$mutex()";
+    }
     GoType *record = lookup_type(p, p->tok->text);
     if (record && record->record) {
       zero = format(p, "({$kind:'%s'} as any)", record->name);

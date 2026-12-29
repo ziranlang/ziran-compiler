@@ -14,6 +14,8 @@ enum {
   PIPE = 2048,
   CONVERT = 4096 | BYTES | ERRORS,
   FLOAT_TEXT = 8192 | CONVERT,
+  SYNC = 32768 | PIPE,
+  CONTEXT = 65536 | PIPE | ERRORS,
   SPECIAL = 16384,
   RUNES = 512 | BYTES | SEQUENCES
 };
@@ -26,6 +28,7 @@ typedef struct {
 } LibraryFunction;
 
 #include "paths.h"
+#include "coordination.h"
 #include "convert_helpers.h"
 #include "float_text.h"
 #include "stream_helpers.h"
@@ -33,6 +36,23 @@ typedef struct {
 #include "rune_helpers.h"
 #include "sequence_helpers.h"
 static const LibraryFunction library[] = {
+    {"sync", "OnceFunc", 1, SYNC, "return $once(a);"},
+    {"sync", "OnceValue", 1, SYNC, "return $once(a);"},
+    {"sync", "OnceValues", 1, SYNC, "return $once(a);"},
+    {"sync", "NewCond", 1, SYNC, "return $condition(a.get?a.get():a);"},
+    {"context", "Background", 0, CONTEXT, "return $background;"},
+    {"context", "TODO", 0, CONTEXT, "return $todo;"},
+    {"context", "WithValue", 3, CONTEXT, "return $context(a,false,false,b,c);"},
+    {"context", "WithoutCancel", 1, CONTEXT,
+     "return $context(a,false,true,null,null);"},
+    {"context", "WithCancel", 1, CONTEXT,
+     "const ctx=$context(a,true,false,null,null);return "
+     "[ctx,()=>ctx.cancel($canceled,$canceled)];"},
+    {"context", "WithCancelCause", 1, CONTEXT,
+     "const ctx=$context(a,true,false,null,null);return "
+     "[ctx,(e:any)=>ctx.cancel($canceled,e.nilFlag?$canceled:e)];"},
+    {"context", "Cause", 1, CONTEXT, "return a.state.cause;"},
+    {"context", "AfterFunc", 2, CONTEXT, "return $onCancel(a,b);"},
 #include "stream_calls.h"
 #include "convert_calls.h"
 #include "special_calls.h"
@@ -183,6 +203,7 @@ static Text adapter_call(Parser *p, Text path, Text member) {
 
 static void library_helpers(Parser *p) {
   text_helpers(p);
+  coordination_helpers(p);
   if ((p->libraries & FLOAT_TEXT) == FLOAT_TEXT) {
     float_text_helpers(p);
   }

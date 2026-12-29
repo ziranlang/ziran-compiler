@@ -86,10 +86,10 @@ static void select_receive(Parser *p) {
   need(p, "<-");
   Text channel = expression(p, 1);
   need(p, ":");
-  emit(p,
-       format(p,
-              "{const $channel=%s;if($channel.values.length){const %s=$recv($channel);",
-              channel, target));
+  emit(p, format(p,
+                 "{const $channel=%s;if($channel.closed||$channel.values.length){const "
+                 "%s=$recv($channel);",
+                 channel, target));
   clause_body(p);
   need(p, "default");
   need(p, ":");
@@ -110,6 +110,7 @@ static void channel_helpers(Parser *p) {
       "channel';return {cap:cap,values:[]};}"
       "function "
       "$send(c:any,v:any):void{while(c.values.length>=c.cap)$yield();c.values.push(v);}"
-      "function $recv(c:any):any{while(!c.values.length)$yield();return "
+      "function $recv(c:any):any{while(!c.values.length){if(c.closed)return "
+      "c.zero;$yield();}return "
       "c.values.shift();}");
 }
