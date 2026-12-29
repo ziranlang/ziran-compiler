@@ -6139,6 +6139,12 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     declared_function(c, n);
     t = frontend_infer(c->frontend, c->scope, n);
+    if (c->external_module && !n->symbol && t->kind == ZX_VOID &&
+        !strcmp(n->text, "this")) {
+      /* Module receivers have no runtime binding. */
+      n->kind = N_UNDEFINED;
+      break;
+    }
     t = check_var_read(c, n, t);
     t = array_read(c, n, NULL, t);
     break;

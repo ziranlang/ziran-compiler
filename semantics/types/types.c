@@ -7236,6 +7236,23 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
                "TS2592: Cannot find name '%s'. Install the jQuery type definitions.",
                n->text);
       } else if (!strcmp(n->text, "this")) {
+        /* Top-level module code and its arrows share an undefined receiver.
+         * Ordinary functions introduce a new receiver even without a type. */
+        for (Scope *outer = scope; outer && !(n->flags & F_NAMESPACE);
+             outer = outer->parent) {
+          if (outer->owner && outer->owner->kind == N_FUNCTION &&
+              !(outer->owner->flags & F_ARROW)) {
+            break;
+          }
+          if (outer->external_module && !frontend_javascript_source(n->source)) {
+            if (n->declaring_class) {
+              report(n->source, n->start,
+                     "TS2507: Type 'undefined' is not a constructor function type.");
+              return n->type = frontend_primitive(f, TYPE_ANY);
+            }
+            return n->type = frontend_undefined(f);
+          }
+        }
         /* Return inference precedes contextual typing of a function. Leave
          * the unbound receiver diagnostic to the subsequent body check. */
         if (!(n->flags & F_NAMESPACE) && !f->inferring_returns) {
