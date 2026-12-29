@@ -1752,8 +1752,37 @@ static void mapped_member(Frontend *f, Type *object, Node *prop, Type *key, Type
     object->symbol_index = frontend_union(f, object->symbol_index, value);
     object->readonly_symbol_index |= !!(prop->flags & F_READONLY);
   } else {
-    source_error(prop->source, prop->start, "TS2322: invalid mapped property key");
+    source_diagnostic(prop->source, prop->start, "TS2322: invalid mapped property key");
   }
+}
+
+/* Resolving a mapped domain requires all its keys up front. Recursion
+ * through a value, in contrast, does not make the key set circular. */
+static int circular_mapped_domain(Scope *scope, Node *object, Node *prop) {
+  Node *domain = prop->a;
+  if (domain->kind == N_TYPE_NAME && !strcmp(domain->text, prop->text)) {
+    return 1;
+  }
+  for (unsigned depth = 0;
+       depth < 64 && domain->kind == N_TYPE_KEYOF && domain->a->kind == N_TYPE_NAME;
+       depth++) {
+    Symbol *s = frontend_resolve(frontend_find(scope, domain->a->text, 1));
+    Node *alias = s ? s->declaration : NULL;
+    Node *body = alias && alias->kind == N_TYPE ? alias->annotation : NULL;
+    if (!body || body->kind != N_TYPE_OBJECT || !body->items ||
+        !(body->items->flags & F_MAPPED)) {
+      break;
+    }
+    if (body == object) {
+      source_diagnostic(alias->source, alias->name_start,
+                        "TS2456: Type alias '%s' circularly references itself.",
+                        alias->text);
+      return 1;
+    }
+    scope = s->scope;
+    domain = body->items->a;
+  }
+  return 0;
 }
 
 static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
@@ -4016,7 +4045,40 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     for (Node *prop = n->items; prop;
          prop = prop->next, origin = origin ? origin->next : NULL) {
       if (prop->flags & F_MAPPED) {
+        if (circular_mapped_domain(scope, n, prop)) {
+          source_diagnostic(prop->source, prop->a->start,
+                            "TS2313: Type parameter '%s' has a circular constraint.",
+                            prop->text);
+          continue;
+        }
         Type *keys = frontend_type(f, scope, prop->a);
+        /* A filtered keyof is still a valid index of the original object. */
+        if (prop->a->kind == N_TYPE_INTERSECTION &&
+            (keys->kind == ZX_STRING || keys->kind == ZX_NUMBER ||
+             keys->kind == TYPE_SYMBOL)) {
+          Node *a = prop->a->a, *b = prop->a->b;
+          Node *domain = a->kind == N_TYPE_KEYOF ? a : b;
+          if (domain->kind == N_TYPE_KEYOF && domain->type &&
+              domain->type->syntax == domain) {
+            Type *filtered = frontend_primitive(f, keys->kind);
+            filtered->syntax = domain;
+            keys = filtered;
+          }
+        }
+        if (keys->kind == TYPE_INDEXED && keys->result && keys->result->syntax &&
+            keys->result->syntax->kind == N_TYPE_PARAMETER && keys->result->element) {
+          Type *bound = frontend_indexed(f, keys->element, keys->result->element);
+          /* A dependent read is concrete if every possible key yields the
+           * same literal. Do not expand distinct alternatives as required keys. */
+          while (bound && bound->kind == TYPE_UNION &&
+                 check_assignable(bound->element, bound->result, 0) &&
+                 check_assignable(bound->result, bound->element, 0)) {
+            bound = bound->element;
+          }
+          if (bound && bound->kind == TYPE_LITERAL) {
+            keys = bound;
+          }
+        }
         map_type_keys(f, scope, t, prop, keys, keys);
         continue;
       }

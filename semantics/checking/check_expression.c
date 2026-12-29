@@ -138,13 +138,15 @@ int check_missing_properties(Node *node, Type *value, Type *expected) {
                       "TS2740: The value is missing required array members.");
     return 1;
   }
+  int open_mapping = (value->mapped_presence || value->mapped_readonly) &&
+                     value->element && value->element->kind == TYPE_UNKNOWN;
   if ((expected->kind == ZX_OBJECT ||
        (expected->kind == ZX_ARRAY && value->kind == ZX_ARRAY && !expected->syntax)) &&
       (!expected->library_name || node->kind == N_OBJECT) &&
-      (value->kind == ZX_OBJECT || value->kind == ZX_ARRAY) &&
+      (open_mapping || value->kind == ZX_OBJECT || value->kind == ZX_ARRAY) &&
       (!(node->flags & F_GENERATOR) || node->kind == N_ARRAY) && !value->library_name &&
       !(expected->syntax && expected->syntax->kind == N_TYPE_INTERSECTION) &&
-      !(value->syntax && value->syntax->kind == N_TYPE_PARAMETER) &&
+      (open_mapping || !(value->syntax && value->syntax->kind == N_TYPE_PARAMETER)) &&
       !(expected->syntax && expected->syntax->kind == N_TYPE_PARAMETER)) {
     size_t count = 0;
     const char *name = NULL;

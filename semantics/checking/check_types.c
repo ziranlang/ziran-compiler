@@ -884,6 +884,13 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
            assignable(from->element, to, depth + 1, path);
   }
   if (from->syntax && from->syntax->kind == N_TYPE_PARAMETER) {
+    /* An open mapped type supplies an object even when its source parameter
+     * has no known members. It still cannot promise a specific property. */
+    if ((from->mapped_presence || from->mapped_readonly) && to->kind == ZX_OBJECT &&
+        !to->properties && !to->number_index && !to->symbol_index &&
+        (!to->element || to->element->kind == TYPE_ANY) && !to->name) {
+      return 1;
+    }
     Node *map = to->syntax;
     if (map && map->kind == N_PROPERTY && (map->flags & F_MAPPED) &&
         !(map->flags & F_DEFINITE) && map->a->kind == N_TYPE_KEYOF &&
