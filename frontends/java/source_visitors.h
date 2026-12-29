@@ -2,13 +2,33 @@
  * funnel each specialized callback through the virtual defaultAction, so a
  * subclass can accumulate results without implementing the entire interface. */
 static const char *source_visitor_type(Java *j, const char *owner) {
-  if (!owner || strncmp(owner, "com.sun.source.", 15)) {
+  if (!owner) {
+    return NULL;
+  }
+  if (j->source_visitors && (!strcmp(owner, "javax.lang.model.element.Modifier") ||
+                             !strcmp(owner, "javax.lang.model.type.TypeKind"))) {
+    sdk_enum_member(j, owner, "values");
+    return "$JdkEnum";
+  }
+  if (j->source_visitors && !strcmp(owner, "javax.lang.model.element.Name")) {
+    return "($JavaModelName|null)";
+  }
+  if (j->source_visitors && !strcmp(owner, "javax.tools.Diagnostic")) {
+    return "($JavaDiagnostic|null)";
+  }
+  if (j->source_visitors && !strcmp(owner, "javax.tools.JavaFileObject")) {
+    return "($JavaSourceFile|null)";
+  }
+  if (!strcmp(owner, "com.sun.source.tree.LineMap")) {
+    j->source_visitors |= 1;
+    return "($JavaLineMap|null)";
+  }
+  if (strncmp(owner, "com.sun.source.", 15)) {
     return NULL;
   }
 
-  if (!strcmp(owner, "com.sun.source.tree.Tree.Kind") ||
-      !strcmp(owner, "com.sun.source.doctree.DocTree.Kind")) {
-    sdk_enum_member(j, owner, "OTHER");
+  if (sdk_enum(owner)) {
+    sdk_enum_member(j, owner, "values");
     return "$JdkEnum";
   }
   /* Subinterfaces inherit the same node contract. Keep the two unrelated
@@ -17,11 +37,11 @@ static const char *source_visitor_type(Java *j, const char *owner) {
   if (n > 4 && !strcmp(owner + n - 4, "Tree") && sdk_type_info(owner)) {
     if (!strncmp(owner, "com.sun.source.tree.", 20)) {
       j->source_visitors |= 1;
-      return "$JavaTree";
+      return source_node_contract(j, java_tree_nodes, owner + 20, "$JavaTree");
     }
     if (!strncmp(owner, "com.sun.source.doctree.", 23)) {
       j->source_visitors |= 2;
-      return "$JavaDocTree";
+      return source_node_contract(j, java_doctree_nodes, owner + 23, "$JavaDocTree");
     }
   }
 
@@ -29,6 +49,8 @@ static const char *source_visitor_type(Java *j, const char *owner) {
     const char *owner, *target;
     int family;
   } types[] = {
+      {"com.sun.source.util.DocTreeScanner", "$JavaDocTreeScanner", 2 | 8},
+      {"com.sun.source.util.TreeScanner", "$JavaTreeScanner", 1 | 4},
       {"com.sun.source.tree.Tree", "$JavaTree", 1},
       {"com.sun.source.tree.TreeVisitor", "$JavaTreeVisitor", 1},
       {"com.sun.source.util.SimpleTreeVisitor", "$JavaSimpleTreeVisitor", 1},
@@ -182,3 +204,13 @@ static const char java_doctree_visitor[] =
 #undef JAVA_SIMPLE_VISITOR
 #undef JAVA_VISITOR_CALL
 #undef JAVA_VISITOR_DELEGATE
+
+static const char java_source_references[] =
+    "interface $JavaModelName "
+    "{length():number;charAt(i:number):number;contentEquals(s:any):boolean;} "
+    "interface $JavaDiagnostic "
+    "{getCode():string;getPosition():number;getSource():any;} "
+    "interface $JavaSourceFile {getName():string;getKind():any;toUri():any;} "
+    "interface $JavaLineMap "
+    "{getLineNumber(p:number):number;getColumnNumber(p:number):number;getPosition(l:"
+    "number,c:number):number;getStartPosition(l:number):number;} ";

@@ -102,6 +102,7 @@ typedef struct {
   int wrappers, box_values;
   int futures;
   int synchronizers;
+  Name *source_nodes;
   int functions, awt_multicast, awt_adapters, text_hits, source_visitors;
   int io_errors, detail_errors, stack_frames, diagnostics;
   int pipelines, util_errors, sql_errors, rows, trees, inputs, arrays, buffers,
@@ -1000,7 +1001,9 @@ static int future_type(const char *name);
 #include "synchronizers.h"
 #include "functions.h"
 #include "awt_multicast.h"
+#include "source_nodes.h"
 #include "source_visitors.h"
+#include "source_scanners.h"
 #include "trees.h"
 #include "streams.h"
 #include "data_buffers.h"
@@ -1039,8 +1042,7 @@ static const char *imported_type(Java *j, const char *name) {
 
 static const char *mapped_type(Java *j, const char *base) {
   base = imported_type(j, base);
-  if (j->source_visitors &&
-      (!strcmp(base, "$JavaTree") || !strcmp(base, "$JavaDocTree"))) {
+  if (j->source_visitors && source_node_type(base)) {
     return format(j, "(%s|null)", base);
   }
   const SparseArrayType *sparse = sparse_array(j, base);
@@ -1330,6 +1332,14 @@ static const char *mapped_type(Java *j, const char *base) {
     j->builders = 1;
     return "$Builder";
   }
+  if (j->source_visitors && source_node_list(base)) {
+    j->sequences = 1;
+    return "$Sequence";
+  }
+  if (j->source_visitors && !strcmp(base, "java.util.Set<$JdkEnum>")) {
+    j->maps = 1;
+    return "$StringSet";
+  }
   const char *storage = collection_type(base);
   if (storage && strchr(base, '<')) {
     if (!strcmp(storage, "$Sequence")) {
@@ -1505,7 +1515,8 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
   if (j->source_visitors &&
       (!strcmp(name, "$JavaTreeVisitor") || !strcmp(name, "$JavaDocTreeVisitor") ||
        !strcmp(name, "$JavaSimpleTreeVisitor") ||
-       !strcmp(name, "$JavaSimpleDocTreeVisitor"))) {
+       !strcmp(name, "$JavaSimpleDocTreeVisitor") ||
+       !strcmp(name, "$JavaTreeScanner") || !strcmp(name, "$JavaDocTreeScanner"))) {
     return name;
   }
   return format(j, "%s>", prefix);
@@ -3261,8 +3272,7 @@ static const char *operand(Java *j, int *bounded) {
       write_word(j, "!");
     }
   }
-  if (kind && j->source_visitors && token_is(&j->l, ".") &&
-      (!strcmp(kind, "$JavaTree") || !strcmp(kind, "$JavaDocTree"))) {
+  if (kind && j->source_visitors && token_is(&j->l, ".") && source_node_type(kind)) {
     write_word(j, "!");
   }
   const HealthUnit *reading = NULL;
@@ -5055,6 +5065,12 @@ static void member(Java *j, int interface) {
     write_word(j, ";");
     return;
   }
+  /* A scanner reduces the most recent child with the prior result. Either
+   * result can be null, including after visiting a syntactic leaf. */
+  const char *base = j->descriptor->base;
+  int reduction =
+      base && !is_static && !strcmp(name, "reduce") &&
+      (!strcmp(base, "$JavaTreeScanner") || !strcmp(base, "$JavaDocTreeScanner"));
   int enclosing_main = j->in_main;
   j->in_main = is_static && !strcmp(name, "main");
   j->result = kind;
@@ -5090,6 +5106,9 @@ static void member(Java *j, int interface) {
         write_word(j, format(j, ": %s|null", action->type));
       } else {
         callback_annotation(j, parameter);
+        if (reduction) {
+          write_word(j, "|null");
+        }
         size_t n = strcspn(parameter, "[");
         if (!variadic && parameter[n] &&
             lookup(j->android_types, source_text(j->l.source->arena, parameter, n))) {
@@ -5107,6 +5126,9 @@ static void member(Java *j, int interface) {
   write_word(j, ")");
   if (!constructor) {
     callback_annotation(j, kind);
+    if (reduction) {
+      write_word(j, "|null");
+    }
   }
   if (take(j, "throws")) {
     do {
@@ -5383,6 +5405,9 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
   }
   if (!interface) {
     for (Name *n = interfaces; n; n = n->next) {
+      if (j->source_visitors) {
+        source_node_defaults(j, n->name);
+      }
       write_word(j, class_marker(j, n->name, 0));
       write_word(j, "= true;");
     }
@@ -5674,6 +5699,18 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.builders || j.redirect || j.logging || j.vectors) {
     wrap(&j, 0, builder_support, "");
+  }
+  for (Name *node = j.source_nodes; node; node = node->next) {
+    wrap(&j, 0, node->type, "");
+  }
+  if (j.source_visitors) {
+    wrap(&j, 0, java_source_references, "");
+  }
+  if (j.source_visitors & 4) {
+    wrap(&j, 0, java_tree_scanner, "");
+  }
+  if (j.source_visitors & 8) {
+    wrap(&j, 0, java_doctree_scanner, "");
   }
   if (j.source_visitors & 1) {
     wrap(&j, 0, java_tree_visitor, "");
