@@ -2469,64 +2469,34 @@ static uint32_t intern_ascii(Graph *g, const ZxProgram *p, const char *name,
   return id;
 }
 
-/* The compacted program owns rewritten argument vectors the original shares,
-   so they are tracked for release. */
+/* Code is borrowed unless an operand changes. Each private instruction
+ * array has one matching buffer holding all its rewritten arguments. */
 typedef struct PrunedProgram {
   ZxProgram program;
-  uint32_t ***args;
-  uint32_t *counts;
-  ZxImageParent *parents; /* With the new numbers of their functions. */
+  uint32_t **args;
+  ZxImageParent *parents;
 } PrunedProgram;
 
-/* Drop functions and whole modules the root initializer and reachable
-   cross-module references cannot reach. The entry and view name root-module
-   slots holding closures, not functions: the runtime calls whatever those
-   slots hold, so they need no function root. Statically stored closures come
-   from the root initializer, whose CLOSURE targets stay; a C99 entry closure
-   is created by the host at run time. ZX_OP_DIRECT a[1] is a call edge;
-   ZX_OP_CLOSURE immediates escape into values the program may store anywhere,
-   so those targets stay; GLOBAL_GET a[1] and GLOBAL_SET a[0] name the module
-   whose slots they touch. The package linker remaps function ids in exactly
-   the same operands, so compacting them with the same rule is sound. Returns
-   NULL when nothing is droppable; the caller frees the result with
-   free_pruned_program. */
+/* Every module initializer runs for its side effects, including imports
+ * that only register stylesheets. Module numbers and entry/view slots stay
+ * fixed. Only functions unreachable from initializers can be removed. */
 static PrunedProgram *prune_program(const ZxProgram *p) {
   uint32_t n = p->function_count;
   if (!n) {
     return NULL;
   }
   unsigned char *keep = calloc(n, 1);
-  uint32_t *pending = malloc(n * sizeof *pending);
-  if (!keep || !pending) {
+  uint32_t *pending = slots(n);
+  size_t *words = calloc(n, sizeof *words);
+  if (!keep || !words) {
     zx_error("out of memory");
   }
-  size_t top = 0;
-  unsigned char *live_m = calloc(p->module_count ? p->module_count : 1, 1);
-  if (!live_m) {
-    zx_error("out of memory");
-  }
-  /* The root initializer runs without a caller. A library module is live
-     when reachable code reads or writes its slots, and a live module's
-     initializer runs at startup, so it is a root too. */
-  if (p->root < p->module_count && !live_m[p->root]) {
-    live_m[p->root] = 1;
-    if (p->modules[p->root].init < n && !keep[p->modules[p->root].init]) {
-      keep[p->modules[p->root].init] = 1;
-      pending[top++] = p->modules[p->root].init;
-    }
-  }
-  /* Every initializer runs at startup whether or not anything reads the
-     module's slots: imports run for side effects alone (a CSS barrel only
-     registers its stylesheets), so dropping the module would drop the
-     registration. Roots below therefore include all initializers. */
+  uint32_t discovered = 0;
   for (uint32_t m = 0; m < p->module_count; m++) {
-    if (!live_m[m]) {
-      live_m[m] = 1;
-      uint32_t init = p->modules[m].init;
-      if (init < n && !keep[init]) {
-        keep[init] = 1;
-        pending[top++] = init;
-      }
+    uint32_t init = p->modules[m].init;
+    if (init < n && !keep[init]) {
+      keep[init] = 1;
+      pending[discovered++] = init;
     }
   }
   /* The table of parents names the functions that make them. */
@@ -2534,151 +2504,100 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
     uint32_t init = p->parents[i].initializer;
     if (init < n && !keep[init]) {
       keep[init] = 1;
-      pending[top++] = init;
+      pending[discovered++] = init;
     }
   }
-  while (top) {
-    const ZxFunction *f = &p->functions[pending[--top]];
-    if (!live_m[f->module]) {
-      live_m[f->module] = 1;
-      uint32_t init = p->modules[f->module].init;
-      if (init < n && !keep[init]) {
-        keep[init] = 1;
-        pending[top++] = init;
-      }
-    }
+  /* Each function enters the queue once. As soon as all have been found,
+   * scanning the remaining bodies cannot change the result. */
+  for (uint32_t next = 0; next < discovered && discovered < n; next++) {
+    uint32_t id = pending[next];
+    const ZxFunction *f = &p->functions[id];
     for (uint32_t j = 0; j < f->length; j++) {
       const ZxInstruction *op = &f->code[j];
-      if (op->op == ZX_OP_GLOBAL_SET && op->count >= 1 &&
-          op->args[0] < p->module_count && !live_m[op->args[0]]) {
-        live_m[op->args[0]] = 1;
-        uint32_t init = p->modules[op->args[0]].init;
-        if (init < n && !keep[init]) {
-          keep[init] = 1;
-          pending[top++] = init;
-        }
-      }
-      if (op->op == ZX_OP_GLOBAL_GET && op->count >= 2 &&
-          op->args[1] < p->module_count && !live_m[op->args[1]]) {
-        live_m[op->args[1]] = 1;
-        uint32_t init = p->modules[op->args[1]].init;
-        if (init < n && !keep[init]) {
-          keep[init] = 1;
-          pending[top++] = init;
-        }
-      }
       if (op->count < 2) {
         continue;
       }
       const uint32_t *function = zx_function_operand(op->op, op->args, op->count);
       if (function) {
         uint32_t target = *function;
-        if (target < n && !keep[target]) {
+        if (target >= n || op->count > SIZE_MAX / sizeof(uint32_t) - words[id]) {
+          zx_error("invalid ZX01 function reference");
+        }
+        words[id] += op->count;
+        if (!keep[target]) {
           keep[target] = 1;
-          pending[top++] = target;
+          pending[discovered++] = target;
+          if (discovered == n) {
+            break;
+          }
         }
       }
     }
   }
-  uint32_t kept = 0, kept_m = 0;
-  for (uint32_t i = 0; i < n; i++) {
-    kept += keep[i] != 0;
-  }
-  for (uint32_t m = 0; m < p->module_count; m++) {
-    kept_m += live_m[m] != 0;
-  }
-  if (kept == n && kept_m == p->module_count) {
+  if (discovered == n) {
     free(keep);
     free(pending);
-    free(live_m);
+    free(words);
     return NULL;
   }
-  uint32_t *remap = malloc(n * sizeof *remap);
-  uint32_t *m_remap = malloc((p->module_count ? p->module_count : 1) * sizeof *m_remap);
-  PrunedProgram *owned = malloc(sizeof *owned);
-  ZxFunction *functions = malloc(kept * sizeof *functions);
-  ZxModule *modules = malloc((kept_m ? kept_m : 1) * sizeof *modules);
-  if (!remap || !m_remap || !owned || !functions || !modules) {
-    zx_error("out of memory");
-  }
-  uint32_t out = 0;
+  /* Reuse the finished work list for the old-to-new function map. */
+  uint32_t *remap = pending, kept = 0;
   for (uint32_t i = 0; i < n; i++) {
-    remap[i] = keep[i] ? out++ : 0xffffffffu;
-  }
-  uint32_t om = 0;
-  for (uint32_t m = 0; m < p->module_count; m++) {
-    m_remap[m] = live_m[m] ? om++ : 0xffffffffu;
-  }
-  owned->args = malloc(kept * sizeof *owned->args);
-  owned->counts = malloc(kept * sizeof *owned->counts);
-  if (!owned->args || !owned->counts) {
-    zx_error("out of memory");
-  }
-  for (uint32_t i = 0; i < n; i++) {
-    if (!keep[i]) {
-      continue;
-    }
-    ZxFunction f = p->functions[i];
-    f.module = m_remap[f.module];
-    f.code = malloc((f.length ? f.length : 1) * sizeof *f.code);
-    if (!f.code) {
-      zx_error("out of memory");
-    }
-    memcpy(f.code, p->functions[i].code, f.length * sizeof *f.code);
-    uint32_t rewrites = 0;
-    for (uint32_t j = 0; j < f.length; j++) {
-      ZxInstruction *op = &f.code[j];
-      if (zx_function_operand(op->op, op->args, op->count) ||
-          (op->op == ZX_OP_GLOBAL_SET && op->count >= 1) ||
-          (op->op == ZX_OP_GLOBAL_GET && op->count >= 2)) {
-        rewrites++;
-      }
-    }
-    owned->args[remap[i]] = rewrites ? malloc(rewrites * sizeof **owned->args) : NULL;
-    owned->counts[remap[i]] = 0;
-    uint32_t w = 0;
-    for (uint32_t j = 0; j < f.length; j++) {
-      ZxInstruction *op = &f.code[j];
-      int rewrite = zx_function_operand(op->op, op->args, op->count) ||
-                    (op->op == ZX_OP_GLOBAL_SET && op->count >= 1) ||
-                    (op->op == ZX_OP_GLOBAL_GET && op->count >= 2);
-      if (rewrite) {
-        uint32_t *args = malloc(op->count * sizeof *args);
-        if (!args || !owned->args[remap[i]]) {
-          zx_error("out of memory");
-        }
-        memcpy(args, op->args, op->count * sizeof *args);
-        uint32_t *function = zx_function_operand(op->op, args, op->count);
-        if (function) {
-          *function = remap[*function];
-        } else if (op->op == ZX_OP_GLOBAL_SET) {
-          args[0] = m_remap[args[0]];
-        } else {
-          args[1] = m_remap[args[1]];
-        }
-        op->args = args;
-        owned->args[remap[i]][w++] = args;
-        owned->counts[remap[i]] = w;
-      }
-    }
-    functions[remap[i]] = f;
-  }
-  for (uint32_t m = 0; m < p->module_count; m++) {
-    if (!live_m[m]) {
-      continue;
-    }
-    modules[m_remap[m]] = p->modules[m];
-    modules[m_remap[m]].init = remap[p->modules[m].init];
+    remap[i] = keep[i] ? kept++ : NONE;
   }
   free(keep);
-  free(pending);
-  free(live_m);
+  PrunedProgram *owned = malloc(sizeof *owned);
+  ZxFunction *functions = malloc((kept ? kept : 1) * sizeof *functions);
+  ZxModule *modules = malloc((p->module_count ? p->module_count : 1) * sizeof *modules);
+  if (!owned || !functions || !modules) {
+    zx_error("out of memory");
+  }
+  owned->args = calloc(kept ? kept : 1, sizeof *owned->args);
+  if (!owned->args) {
+    zx_error("out of memory");
+  }
+  for (uint32_t i = 0; i < n; i++) {
+    if (remap[i] == NONE) {
+      continue;
+    }
+    ZxFunction *f = &functions[remap[i]];
+    *f = p->functions[i];
+    if (!words[i]) {
+      continue;
+    }
+    uint32_t *args = NULL;
+    for (uint32_t j = 0; j < f->length; j++) {
+      const ZxInstruction *op = &p->functions[i].code[j];
+      const uint32_t *ref = zx_function_operand(op->op, op->args, op->count);
+      if (!ref || remap[*ref] == *ref) {
+        continue;
+      }
+      if (!args) {
+        f->code = malloc(f->length * sizeof *f->code);
+        args = malloc(words[i] * sizeof *args);
+        if (!f->code || !args) {
+          zx_error("out of memory");
+        }
+        memcpy(f->code, p->functions[i].code, f->length * sizeof *f->code);
+        owned->args[remap[i]] = args;
+      }
+      memcpy(args, op->args, op->count * sizeof *args);
+      args[ref - op->args] = remap[*ref];
+      f->code[j].args = args;
+      args += op->count;
+    }
+  }
+  free(words);
+  for (uint32_t m = 0; m < p->module_count; m++) {
+    modules[m] = p->modules[m];
+    if (modules[m].init < n) {
+      modules[m].init = remap[modules[m].init];
+    }
+  }
   owned->program = *p;
   owned->program.function_count = kept;
   owned->program.functions = functions;
-  owned->program.module_count = kept_m;
   owned->program.modules = modules;
-  owned->program.root = m_remap[owned->program.root];
   owned->parents = NULL;
   if (p->parent_count) {
     owned->parents = malloc(p->parent_count * sizeof *owned->parents);
@@ -2693,10 +2612,7 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
     }
     owned->program.parents = owned->parents;
   }
-  /* Entry and view stay root-module slot indices; compaction only moves
-     functions and whole modules, never a live module's slots. */
   free(remap);
-  free(m_remap);
   return owned;
 }
 
@@ -2705,14 +2621,12 @@ static void free_pruned_program(PrunedProgram *owned) {
     return;
   }
   for (uint32_t i = 0; i < owned->program.function_count; i++) {
-    for (uint32_t j = 0; j < owned->counts[i]; j++) {
-      free(owned->args[i][j]);
+    if (owned->args[i]) {
+      free(owned->args[i]);
+      free(owned->program.functions[i].code);
     }
-    free(owned->args[i]);
-    free(owned->program.functions[i].code);
   }
   free(owned->args);
-  free(owned->counts);
   free(owned->program.functions);
   free(owned->program.modules);
   free(owned->parents);
