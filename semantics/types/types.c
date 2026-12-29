@@ -3635,6 +3635,17 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       t->result = right;
       break;
     }
+    /* An annotated mixin must satisfy both the added construct signature
+     * and the exact base parameter. Combine signatures only once the
+     * parameter has been instantiated with a concrete constructor. */
+    Type *parameter = left->constructor ? right : left;
+    if ((left->constructor || right->constructor) && parameter->syntax &&
+        parameter->syntax->kind == N_TYPE_PARAMETER && parameter->element &&
+        parameter->element->constructor) {
+      t = frontend_primitive(f, TYPE_UNKNOWN);
+      t->syntax = n;
+      break;
+    }
     t = intersect_types(f, left, right, 0);
     if (t->kind == TYPE_NEVER && left->syntax &&
         left->syntax->kind == N_TYPE_PARAMETER && right->syntax &&
