@@ -49,6 +49,12 @@ def main():
                 assert result.returncode == 0, result.stderr
                 assert result.stdout == f'{sum(range(3000)) + value}\n'.encode()
                 assert marker().is_file()
+            # A large regular file uses a sealed descriptor. Streaming the same
+            # bytes still goes through the normal stdin image reader.
+            streamed = subprocess.run([HOST, 'run', '-'], cwd=ROOT, env=env,
+                                      input=image.read_bytes(), capture_output=True,
+                                      timeout=120, check=True)
+            assert streamed.stdout == result.stdout
             record = marker().read_bytes()
             reader, index = record.split(b'\n', 1)
             assert len(index) > 3000 // 8 + 65

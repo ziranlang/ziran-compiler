@@ -717,6 +717,52 @@ static int memory_file(const char *name, const void *data, size_t length) {
 }
 
 #ifdef __linux__
+#ifndef __ANDROID__
+#include <sys/sendfile.h>
+#include <sys/stat.h>
+
+/* Large regular files can go straight into the runner's immutable memory
+ * file. Map those same bytes for validation and provider discovery. Keep the
+ * descriptor private while Make and native provider tools are running. */
+int driver_snapshot(const char *path, CompilerImage *image) {
+  int input = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  if (input < 0) {
+    return -1;
+  }
+  struct stat info;
+  if (fstat(input, &info) || !S_ISREG(info.st_mode) || info.st_size < 256 * 1024 ||
+      (uintmax_t)info.st_size > SIZE_MAX) {
+    close(input);
+    return -1;
+  }
+  int fd = memory_file("ziran-image", NULL, 0);
+  size_t length = (size_t)info.st_size, left = length;
+  while (left) {
+    ssize_t n = sendfile(fd, input, NULL, left);
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    if (n <= 0) {
+      break;
+    }
+    left -= (size_t)n;
+  }
+  close(input);
+  if (!left && !fcntl(fd, F_SETFD, FD_CLOEXEC) && !lseek(fd, 0, SEEK_SET) &&
+      !fcntl(fd, F_ADD_SEALS,
+             F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL)) {
+    void *data = mmap(NULL, length, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (data != MAP_FAILED) {
+      image->data = data;
+      image->length = length;
+      return fd;
+    }
+  }
+  close(fd);
+  return -1;
+}
+#endif
+
 /* A parallel build can replace the driver after exec. Linux then reports
  * a deleted pathname, or the path can already refer to a different inode.
  * Only advertise a compiler that still names this process's executable. */
@@ -1016,7 +1062,9 @@ static const char *write_launch(Driver *d, const char *directory, const char *ro
 }
 
 _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage image,
-                                char digest[65], char **args, HostLock *package_lock) {
+                                int image_fd, char digest[65], char **args,
+                                HostLock *package_lock) {
+  (void)image_fd;
   (void)digest;
   int discover = 1;
   HostProviders providers = {0};
@@ -1048,13 +1096,18 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
   driver_argument(d, runner);
   driver_argument(d, file);
 #else
-  int image_fd = memory_file("ziran-image", image.data, image.length);
+  if (image_fd < 0) {
+    image_fd = memory_file("ziran-image", image.data, image.length);
+#ifdef __linux__
+    /* Only immutable snapshots qualify for reuse by the runner. */
+    (void)fcntl(image_fd, F_ADD_SEALS,
+                F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL);
+#endif
+  } else if (fcntl(image_fd, F_SETFD, 0)) {
+    zx_error("cannot pass ZX image descriptor");
+  }
   ZxValue hot = zx_void();
 #ifdef __linux__
-  /* A runner can reuse only immutable snapshots. Unsupported seals simply
-     leave this launch private. Configuration and app data are never shared. */
-  (void)fcntl(image_fd, F_ADD_SEALS,
-              F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL);
   hot = hot_code(d, runner, image, digest);
 #endif
   pass_descriptors(d, image_fd, modules, hot);

@@ -31,7 +31,10 @@ void driver_ui_sources(Driver *, int data);
 void driver_ui_libraries(Driver *compile, Driver *link);
 int driver_web(Driver *, const char *output);
 void driver_package_flags(Driver *, char *);
-_Noreturn void driver_run_image(Driver *, const char *, CompilerImage, char[65],
+#if defined(__linux__) && !defined(__ANDROID__)
+int driver_snapshot(const char *, CompilerImage *);
+#endif
+_Noreturn void driver_run_image(Driver *, const char *, CompilerImage, int, char[65],
                                 char **, HostLock *);
 
 #endif

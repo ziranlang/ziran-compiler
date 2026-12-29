@@ -557,6 +557,7 @@ int main(int argc, char **argv) {
   }
   free(cwd);
   CompilerImage image = {0};
+  int image_fd = -1;
   char run_digest[65] = {0};
   PythonScript script = {.compiler_root = d.root};
   SourceOverlay snapshot = {0};
@@ -601,7 +602,14 @@ int main(int argc, char **argv) {
              (!strcmp(command, "build") &&
               (image_target(target) || !strcmp(target, "web"))) ||
              !strcmp(command, "encode")) {
-    image = read_image(&d, input);
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(ZX_PORTABLE)
+    if (!strcmp(command, "run") && strcmp(input, "-")) {
+      image_fd = driver_snapshot(input, &image);
+    }
+#endif
+    if (image_fd < 0) {
+      image = read_image(&d, input);
+    }
     if (!strcmp(command, "run")) {
       load_for_run(&runtime, image, run_digest);
     } else {
@@ -646,7 +654,8 @@ int main(int argc, char **argv) {
         python_write_script(&script, image);
       }
     }
-    driver_run_image(&d, input, image, run_digest, argv + program_first, package_fd);
+    driver_run_image(&d, input, image, image_fd, run_digest, argv + program_first,
+                     package_fd);
   } else if (!strcmp(command, "package")) {
     driver_package_host(&d, input, output, image);
   } else if (aot) {
