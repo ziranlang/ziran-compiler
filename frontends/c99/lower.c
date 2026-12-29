@@ -40,9 +40,20 @@ enum {
 
 enum { UNARY_NOT = 0, UNARY_NEG = 1, UNARY_POS = 2, UNARY_COMPLEMENT = 3 };
 
-/* Only images with nonlocal jumps use the shared jump slot. The linker
- * removes unused slots. */
-enum { SLOT_STATIC_BLOCK, SLOT_JUMP, SLOT_HELPERS };
+/* Only images with nonlocal jumps use the shared jump slots: the frame, activation,
+ * site and value of a jump, the word that is 1 while one is pending, and the number of
+ * activations that could be jumped to. All are words, so functions stay typed. The
+ * linker removes unused slots. */
+enum {
+  SLOT_STATIC_BLOCK,
+  SLOT_JUMP_FRAME,
+  SLOT_JUMP_CALL,
+  SLOT_JUMP_SITE,
+  SLOT_JUMP_VALUE,
+  SLOT_JUMPING,
+  SLOT_JUMP_CALLS,
+  SLOT_HELPERS
+};
 
 /* Dynamic helpers in the image: bind and partial create closures over the
  * callback and forward bodies. */
@@ -215,7 +226,12 @@ struct Emit {
   /* Linear memory: the static base and frame registers, the aggregate
      result address and the frame size, all defined by the prologue. */
   uint32_t static_reg, frame_reg, sret_reg;
+  uint32_t record_at; /* Where the next call or literal builds its record, or 0. */
   size_t frame_bytes;
+  /* For frame_fields.h: the offset, the size and the parameter plus 1 of each automatic
+     object, its type, and each call with the size of the record that it returns. */
+  CWords objects, record_calls;
+  CType **object_types;
   int static_used;
   CStatic *initializing_table;
   uint32_t bind_slot; /* one renewable scratch cell, stored as slot + 1 */
@@ -2603,6 +2619,17 @@ static uint32_t linear_zero(Emit *e, CType *t) {
   return typed_zero(e, linear_address_type(t) ? linear_word() : t);
 }
 
+static void frame_object(Emit *e, CType *type, size_t offset, uint32_t parameter) {
+  size_t bytes = c99_sizeof(e->m->c, type), count = e->objects.count / 3;
+  if (offset <= UINT32_MAX / 2 && bytes <= UINT32_MAX / 2) {
+    words_push(&e->objects, (uint32_t)offset);
+    words_push(&e->objects, (uint32_t)bytes);
+    words_push(&e->objects, parameter);
+    e->object_types = resize_array(e->object_types, count + 1, sizeof *e->object_types);
+    e->object_types[count] = type;
+  }
+}
+
 /* Automatic objects in memory live in the function's shadow stack frame. */
 static size_t linear_frame_offset(Emit *e, CType *type) {
   if (!e->frame_reg) {
@@ -2614,11 +2641,25 @@ static size_t linear_frame_offset(Emit *e, CType *type) {
   }
   size_t offset = (e->frame_bytes + align - 1) / align * align;
   e->frame_bytes = offset + (bytes ? bytes : 1);
+  frame_object(e, type, offset, 0);
   return offset;
 }
 
 static uint32_t linear_frame(Emit *e, CType *type) {
   return linear_offset(e, e->frame_reg, linear_frame_offset(e, type));
+}
+
+/* A record that is the result of a call or a literal is new storage that nothing else
+   refers to. */
+static int new_record(const CExpr *x) {
+  return x->type->kind == C_RECORD && (x->kind == CX_CALL || x->kind == CX_COMPOUND);
+}
+
+/* The storage for a new record: the place that linear_record chose, or the frame. */
+static uint32_t record_place(Emit *e, CType *type) {
+  uint32_t place = e->record_at;
+  e->record_at = 0;
+  return place ? place : linear_frame(e, type);
 }
 
 /* Another unit's static area exists once its initializer has run. */
@@ -2731,6 +2772,18 @@ static uint32_t linear_load(Emit *e, uint32_t address, CType *t) {
 static void linear_copy(Emit *e, uint32_t to, uint32_t from, size_t bytes) {
   uint32_t size = linear_word_const(e, (uint32_t)bytes);
   linear_memory(e, ZX_MEMORY_COPY, to, from, size);
+}
+
+/* Write a record to storage that X cannot read. */
+static void linear_record(Emit *e, uint32_t to, CExpr *x, CType *type) {
+  e->record_at = new_record(x) ? to : 0;
+  int placed = e->record_at != 0;
+  uint32_t v = linear_value(e, x);
+  /* A builtin function has its own storage for a record. */
+  if (!placed || e->record_at) {
+    linear_copy(e, to, v, c99_sizeof(e->m->c, type));
+  }
+  e->record_at = 0;
 }
 
 static void linear_store(Emit *e, uint32_t address, uint32_t v, CType *t) {
@@ -3058,7 +3111,7 @@ static uint32_t linear_address(Emit *e, CExpr *x) {
     return linear_offset(e, linear_value(e, x->a), member->offset);
   }
   case CX_COMPOUND: {
-    uint32_t address = linear_frame(e, x->cast);
+    uint32_t address = record_place(e, x->cast);
     uint32_t zero = linear_word_const(e, 0);
     uint32_t size = linear_word_const(e, (uint32_t)c99_sizeof(e->m->c, x->cast));
     linear_memory(e, ZX_MEMORY_FILL, address, zero, size);
@@ -3300,13 +3353,29 @@ static uint32_t linear_argument(Emit *e, CExpr *args, size_t index, CType *type)
   return typed_cast(e, linear_value(e, arg), arg->type, type);
 }
 
-/* setjmp saves this activation's frame token and site in the jmp_buf as a
-   dynamic value. longjmp unwinds through ordinary returns to that frame. */
+/* Whether a jump is pending in MODULE, as a branch condition. */
+static uint32_t jumping(Emit *e, uint32_t module) {
+  return typed_compare(e, ZX01_I32, 1, TEMP(e, GLOBAL_GET, module, SLOT_JUMPING),
+                       linear_word_const(e, 0));
+}
+
+static void set_jumping(Emit *e, uint32_t module, uint32_t pending) {
+  EMIT(e, GLOBAL_SET, module, SLOT_JUMPING, linear_word_const(e, pending));
+}
+
+/* setjmp saves the frame, the number of this activation and the site in the jmp_buf.
+   longjmp unwinds through ordinary returns to that activation: live activations have
+   different frames, and the number tells an old one at the same address apart. */
 static uint32_t linear_setjmp(Emit *e, CExpr *x) {
   uint32_t buffer = linear_value(e, x->args);
-  buffer = linear_view(e, buffer, 1, NULL);
-  uint32_t site = number(e, (double)(e->continuations.count / 2));
-  EMIT(e, TYPED_STORE, ZX_STORE_VALUE, buffer, TEMP(e, ARRAY, e->frame, site));
+  uint32_t saved[] = {e->frame_reg, e->frame,
+                      linear_word_const(e, (uint32_t)(e->continuations.count / 2))};
+  if (!e->frame_bytes) {
+    e->frame_bytes = 1;
+  }
+  for (uint32_t i = 0; i < 3; i++) {
+    linear_store(e, linear_offset(e, buffer, 4 * i), saved[i], c99_int_type(C_INT));
+  }
   uint32_t result = fresh(e);
   move(e, result, linear_word_const(e, 0));
   words_push(&e->continuations, here(e));
@@ -3315,14 +3384,16 @@ static uint32_t linear_setjmp(Emit *e, CExpr *x) {
 }
 
 static uint32_t linear_longjmp(Emit *e, CExpr *x) {
-  uint32_t buffer = linear_value(e, x->args);
-  buffer = linear_view(e, buffer, 0, NULL);
-  CExpr *arg = x->args->next;
   CType *integer = c99_int_type(C_INT);
-  uint32_t value =
-      linear_box(e, typed_cast(e, linear_value(e, arg), arg->type, integer), integer);
-  uint32_t saved = TEMP(e, TYPED_LOAD, ZX_LOAD_VALUE, buffer);
-  EMIT(e, GLOBAL_SET, e->m->shared_module, SLOT_JUMP, TEMP(e, ARRAY, saved, value));
+  uint32_t buffer = linear_value(e, x->args), module = e->m->shared_module;
+  CExpr *arg = x->args->next;
+  uint32_t value = typed_cast(e, linear_value(e, arg), arg->type, integer);
+  for (uint32_t i = 0; i < 3; i++) {
+    EMIT(e, GLOBAL_SET, module, SLOT_JUMP_FRAME + i,
+         linear_load(e, linear_offset(e, buffer, 4 * i), integer));
+  }
+  EMIT(e, GLOBAL_SET, module, SLOT_JUMP_VALUE, value);
+  set_jumping(e, module, 1);
   words_push(&e->unwind, jump(e));
   return undefined_value(e);
 }
@@ -3586,8 +3657,7 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
  * left it. One of this file's own jumps can only have started in a callback, and
  * the called file did not notice it. */
 static void separate_jump(Emit *e, const C99 *callee) {
-  uint32_t crossed = TEMP(e, GLOBAL_GET, e->m->shared_module, SLOT_JUMP);
-  uint32_t none = EMIT(e, BRANCH, crossed, 0);
+  uint32_t none = EMIT(e, BRANCH, jumping(e, e->m->shared_module), 0);
   uint32_t text = name_index(e, "longjmp cannot cross a file of another package");
   EMIT(e, THROW, TEMP(e, STRING, text));
   patch(e, none, 1, here(e));
@@ -3595,10 +3665,13 @@ static void separate_jump(Emit *e, const C99 *callee) {
   if (module < 0) {
     return;
   }
-  uint32_t left = TEMP(e, GLOBAL_GET, (uint32_t)module, SLOT_JUMP);
-  uint32_t normal = EMIT(e, BRANCH, left, 0);
-  EMIT(e, GLOBAL_SET, e->m->shared_module, SLOT_JUMP, left);
-  EMIT(e, GLOBAL_SET, (uint32_t)module, SLOT_JUMP, undefined_value(e));
+  uint32_t normal = EMIT(e, BRANCH, jumping(e, (uint32_t)module), 0);
+  for (uint32_t slot = SLOT_JUMP_FRAME; slot <= SLOT_JUMP_VALUE; slot++) {
+    EMIT(e, GLOBAL_SET, e->m->shared_module, slot,
+         TEMP(e, GLOBAL_GET, (uint32_t)module, slot));
+  }
+  set_jumping(e, e->m->shared_module, 1);
+  set_jumping(e, (uint32_t)module, 0);
   words_push(&e->unwind, jump(e));
   patch(e, normal, 1, here(e));
 }
@@ -3781,10 +3854,13 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
       callee->type->kind == C_POINTER ? callee->type->base : callee->type;
   CFn *direct = NULL;
   SourceModule *owner = e->m->module;
+  uint32_t place = e->record_at;
+  e->record_at = 0;
   if (callee->kind == CX_NAME && ((CVar *)callee->cast)->type->kind == C_FUNCTION) {
     CVar *var = (CVar *)callee->cast;
     uint32_t result;
     if (linear_builtin(e, x, var, &result)) {
+      e->record_at = place;
       return result;
     }
     direct = var->function;
@@ -3802,7 +3878,8 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
   }
   CType *result = signature->base;
   int sret = result->kind == C_RECORD;
-  uint32_t destination = sret ? linear_frame(e, result) : 0;
+  e->record_at = place;
+  uint32_t destination = sret ? record_place(e, result) : 0;
   /* Both call forms take a callee, an optional result address, the fixed
    * arguments and at most one pointer to the variadic argument area. */
   uint32_t local[8];
@@ -3832,11 +3909,11 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
   for (size_t i = 0; item && i < signature->param_count; ++i, item = item->next) {
     CType *parameter = signature->params[i];
     uint32_t v = linear_value(e, item);
-    if (parameter->kind == C_RECORD) {
+    if (parameter->kind == C_RECORD && !new_record(item)) {
       uint32_t copy = linear_frame(e, parameter);
       linear_copy(e, copy, v, c99_sizeof(e->m->c, parameter));
       v = copy;
-    } else {
+    } else if (parameter->kind != C_RECORD) {
       v = typed_cast(e, v, item->type, parameter);
     }
     words[count++] = !direct                ? linear_abi_box(e, v, parameter)
@@ -3888,6 +3965,10 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
       p->reg = saved[i++];
     }
   } else {
+    if (direct && sret) {
+      words_push(&e->record_calls, here(e));
+      words_push(&e->record_calls, (uint32_t)c99_sizeof(e->m->c, result));
+    }
     value = temporary(e, direct ? ZX_OP_DIRECT : ZX_OP_CALL, words, count);
     if (direct &&
         (result->kind == C_INT || result->kind == C_UINT || result->kind == C_DOUBLE)) {
@@ -3911,8 +3992,7 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     if (direct && separate_files(e->m->c, owner->c99)) {
       separate_jump(e, owner->c99);
     }
-    uint32_t pending = TEMP(e, GLOBAL_GET, e->m->shared_module, SLOT_JUMP);
-    uint32_t normal = EMIT(e, BRANCH, pending, 0);
+    uint32_t normal = EMIT(e, BRANCH, jumping(e, e->m->shared_module), 0);
     words_push(&e->unwind, jump(e));
     patch(e, normal, 1, here(e));
   }
@@ -4390,7 +4470,7 @@ static void linear_init(Emit *e, uint32_t base, CType *type, CExpr *init) {
   }
   if (init->kind != CX_INITIALIZER) {
     if (type->kind == C_RECORD) {
-      linear_copy(e, base, linear_value(e, init), c99_sizeof(e->m->c, type));
+      linear_record(e, base, init, type);
       return;
     }
     c99_error(e->m->c, init->line, init->file,
@@ -4516,12 +4596,12 @@ static void linear_return(Emit *e, CExpr *expr) {
   CType *result = e->fn->type->base;
   uint32_t v;
   if (expr && result->kind != C_VOID) {
-    v = linear_value(e, expr);
     if (result->kind == C_RECORD) {
-      linear_copy(e, e->sret_reg, v, c99_sizeof(e->m->c, result));
+      /* Every caller passes storage that only it knows. */
+      linear_record(e, e->sret_reg, expr, result);
       v = e->sret_reg;
     } else {
-      v = typed_cast(e, v, expr->type, result);
+      v = typed_cast(e, linear_value(e, expr), expr->type, result);
     }
   } else {
     if (expr) {
@@ -4545,6 +4625,8 @@ static void linear_return(Emit *e, CExpr *expr) {
   }
   EMIT(e, RETURN, v);
 }
+
+#include "frame_fields.h"
 
 /* Enter the frame and read the static base once per call, then leave the
    frame before every return. Branch targets shift past the prologue. */
@@ -4691,6 +4773,9 @@ static void emit_linear_body(CModule *m, CFn *fn) {
       continue;
     }
     v->reg = fresh(&e);
+    if (v->type->kind == C_RECORD && !fn->reads_arguments) {
+      frame_object(&e, v->type, 0, position + 1);
+    }
     if (v->type->kind != C_RECORD && variable_memory(v)) {
       move(&e, v->reg, linear_frame(&e, v->type));
       linear_store(&e, v->reg, incoming, v->type);
@@ -4701,7 +4786,9 @@ static void emit_linear_body(CModule *m, CFn *fn) {
   /* Intervening calls propagate a pending jump but never compare its owner.
    * Only an activation that saves a continuation needs a unique identity. */
   if (fn->saves_context) {
-    e.frame = temporary(&e, ZX_OP_ARRAY, NULL, 0);
+    uint32_t calls = TEMP(&e, GLOBAL_GET, m->shared_module, SLOT_JUMP_CALLS);
+    e.frame = typed_op(&e, ZX01_I32, ZX01_ADD, calls, linear_word_const(&e, 1));
+    EMIT(&e, GLOBAL_SET, m->shared_module, SLOT_JUMP_CALLS, e.frame);
   }
   e.reserved = e.registers;
   /* A lone return cannot fall through. Its expression still uses the normal
@@ -4718,7 +4805,11 @@ static void emit_linear_body(CModule *m, CFn *fn) {
   }
   emit_unwind(&e);
   resolve_gotos(&e);
+  keep_fields_in_registers(&e);
   linear_prologue(&e);
+  words_free(&e.objects);
+  words_free(&e.record_calls);
+  free(e.object_types);
   out->registers = e.peak;
 }
 
@@ -5521,8 +5612,7 @@ static void statement(Emit *e, CStmt *stmt) {
 /* ---------- function emission ---------- */
 
 /* Unwind ordinary C calls by returning through their dispatchers. No native
- * stack address escapes. A unique frame token distinguishes recursive calls
- * to the same setjmp site, and only the matching frame resumes execution. */
+ * stack address escapes, and only the activation that saved the jump resumes. */
 static void emit_unwind(Emit *e) {
   if (e->unwind.count) {
     for (size_t i = 0; i < e->unwind.count; i++) {
@@ -5530,21 +5620,25 @@ static void emit_unwind(Emit *e) {
     }
     e->registers = e->peak;
     if (e->continuations.count) {
-      uint32_t pending = TEMP(e, GLOBAL_GET, e->m->shared_module, SLOT_JUMP);
-      uint32_t saved = TEMP(e, GET, pending, const32(e, 0));
-      uint32_t owner = TEMP(e, GET, saved, const32(e, 0));
-      uint32_t outer = EMIT(e, BRANCH, TEMP(e, ARITH, BIN_EQ, owner, e->frame), 0);
-      uint32_t site = TEMP(e, GET, saved, const32(e, 1));
-      uint32_t value = TEMP(e, GET, pending, const32(e, 1));
-      EMIT(e, GLOBAL_SET, e->m->shared_module, SLOT_JUMP, undefined_value(e));
+      uint32_t module = e->m->shared_module;
+      uint32_t frame = TEMP(e, GLOBAL_GET, module, SLOT_JUMP_FRAME);
+      uint32_t elsewhere =
+          EMIT(e, BRANCH, typed_compare(e, ZX01_I32, 0, frame, e->frame_reg), 0);
+      uint32_t call = TEMP(e, GLOBAL_GET, module, SLOT_JUMP_CALL);
+      uint32_t outer =
+          EMIT(e, BRANCH, typed_compare(e, ZX01_I32, 0, call, e->frame), 0);
+      uint32_t site = TEMP(e, GLOBAL_GET, module, SLOT_JUMP_SITE);
+      uint32_t value = TEMP(e, GLOBAL_GET, module, SLOT_JUMP_VALUE);
+      set_jumping(e, module, 0);
       for (size_t i = 0; i < e->continuations.count; i += 2) {
-        uint32_t next =
-            EMIT(e, BRANCH, TEMP(e, ARITH, BIN_EQ, site, const32(e, i / 2)), 0);
-        move(e, e->continuations.data[i + 1],
-             linear_unbox(e, value, c99_int_type(C_INT)));
+        uint32_t here_too = typed_compare(e, ZX01_I32, 0, site,
+                                          linear_word_const(e, (uint32_t)(i / 2)));
+        uint32_t next = EMIT(e, BRANCH, here_too, 0);
+        move(e, e->continuations.data[i + 1], value);
         EMIT(e, JUMP, e->continuations.data[i]);
         patch(e, next, 1, here(e));
       }
+      patch(e, elsewhere, 1, here(e));
       patch(e, outer, 1, here(e));
     }
     if (!strcmp(e->fn->name, "main")) {
@@ -6771,6 +6865,7 @@ void c99_lower(C99 *c) {
   zm->types = resize_array(NULL, zm->slots, 1);
   memset(zm->types, 0, zm->slots);
   zm->types[SLOT_STATIC_BLOCK] = ZX01_I32;
+  memset(zm->types + SLOT_JUMP_FRAME, ZX01_I32, SLOT_HELPERS - SLOT_JUMP_FRAME);
   for (CStatic *s = mod->statics; s; s = s->next) {
     if (s->var && s->var->pointer_slot) {
       uint32_t kind = linear_kind(&(Emit){.m = mod}, s->var->type);

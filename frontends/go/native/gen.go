@@ -448,7 +448,7 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 	f.line("GoFrame frame;")
 	f.frame = "&frame"
 	f.line("go_enter(&frame);")
-	f.line("if (setjmp(frame.jump) == 0) {")
+	f.line("if (_setjmp(frame.jump) == 0) {")
 	f.block(body.List)
 	f.line("goto done;")
 	f.line("}")

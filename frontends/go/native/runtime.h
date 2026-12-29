@@ -234,7 +234,7 @@ static void go_panic(GoAny value) {
     exit(2);
   }
   go_frame->value = value;
-  longjmp(go_frame->jump, 1);
+  _longjmp(go_frame->jump, 1);
 }
 
 static const GoType *const go_error_type; /* runtime.errorString */
@@ -263,7 +263,7 @@ static GoAny go_recover(void) {
 static void go_run_deferred(GoFrame *f) {
   GoFrame *running = go_running;
   /* A deferred call that panics replaces the panic and the rest still run. */
-  if (setjmp(f->jump)) {
+  if (_setjmp(f->jump)) {
     f->panicking = 1;
     f->recovered = 0;
   }
@@ -444,8 +444,10 @@ static GoRunes go_runes_of_text(GoString s) {
   return (GoRunes){p, n, n};
 }
 
-static void go_grow(GoSlice *s, int64_t more, int64_t size) {
-  int64_t need = s->n + more, c = s->c < 256 ? s->c * 2 : s->c + (s->c + 768) / 4;
+/* S with room for MORE elements. A slice whose address never leaves a function can stay
+   in registers there, so this returns the new one. */
+static GoSlice go_grown(GoSlice s, int64_t more, int64_t size) {
+  int64_t need = s.n + more, c = s.c < 256 ? s.c * 2 : s.c + (s.c + 768) / 4;
   if (c < need) {
     c = need;
   }
@@ -453,9 +455,8 @@ static void go_grow(GoSlice *s, int64_t more, int64_t size) {
     c = 8 / size;
   }
   void *p = go_new(c * size);
-  go_copy(p, s->p, s->n * size);
-  s->p = p;
-  s->c = c;
+  go_copy(p, s.p, s.n * size);
+  return (GoSlice){p, s.n, c};
 }
 
 /* Numbers. */
@@ -1146,7 +1147,8 @@ static GoAny gort_internal_reflectlite_join(void *t, void *p) {
 #define gort_internal_reflectlite_move(to, from, n) go_move(to, from, n)
 #define gort_internal_reflectlite_equal(t, a, b) go_equal(t, a, b)
 #define gort_internal_reflectlite_implements(t, u) go_implements(t, u)
-#define gort_internal_reflectlite_grow(s, more, size) go_grow(s, more, size)
+#define gort_internal_reflectlite_grow(s, more, size)                                  \
+  (*(GoSlice *)(s) = go_grown(*(GoSlice *)(s), more, size))
 #define gort_internal_reflectlite_mapNew(k, e, n) ((void *)go_map_new(k, e, n))
 #define gort_internal_reflectlite_mapLen(m) go_map_len(m)
 #define gort_internal_reflectlite_mapFind(m, k) go_map_find(m, k)

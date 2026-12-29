@@ -6,17 +6,17 @@
 /* Keep the continuation in the caller frame. The helper only snapshots
  * the mask and returns the address of the opaque ZX continuation slot. */
 typedef struct __c_jump {
-  __zx_value token;
+  int token[3]; /* The frame, the activation and the site. */
   sigset_t blocked;
   int saved, onstack;
 } jmp_buf[1];
 
 typedef jmp_buf sigjmp_buf;
 
-int __zxv_c_setjmp(__zx_value *);
-void __zxv_c_longjmp(__zx_value *, int);
+int __zxv_c_setjmp(int *);
+void __zxv_c_longjmp(int *, int);
 
-static inline __zx_value *__c_save_mask(jmp_buf env, int save) {
+static inline int *__c_save_mask(jmp_buf env, int save) {
   /* Bionic terminates at the save site if the flag is neither 0 nor 1. */
   if (save != 0 && save != 1) {
     abort();
@@ -26,7 +26,7 @@ static inline __zx_value *__c_save_mask(jmp_buf env, int save) {
   if (save) {
     sigprocmask(SIG_BLOCK, NULL, &env->blocked);
   }
-  return &env->token;
+  return env->token;
 }
 
 #define setjmp(env) __zxv_c_setjmp(__c_save_mask(env, 1))
@@ -41,7 +41,7 @@ static inline void longjmp(jmp_buf env, int value) {
   if (!env->onstack) {
     __c_alt_top = NULL;
   }
-  __zxv_c_longjmp(&env->token, value ? value : 1);
+  __zxv_c_longjmp(env->token, value ? value : 1);
 }
 
 static inline void _longjmp(jmp_buf env, int value) {

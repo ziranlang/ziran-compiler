@@ -3812,8 +3812,40 @@ static const char *typed_ir(uint32_t type) {
   }
 }
 
-static int typed_operation(const ZxFunction *f, const unsigned char *typed,
-                           uint32_t pc) {
+/* The portable type of parameter I of F, or of its result when I is its arity. Zero
+ * for a value that is not a number or a boolean, and for no result. */
+static uint32_t scalar_type(const ZxFunction *f, uint32_t i) {
+  if (f->signature) {
+    return zx01_scalar(f->signature[i]) ? f->signature[i] : 0;
+  }
+  unsigned char tag = i < f->arity ? f->parameters[i] : f->result;
+  return tag == (unsigned char)ZX_NUMBER    ? ZX01_F64
+         : tag == (unsigned char)ZX_BOOLEAN ? ZX01_BOOL
+                                            : 0;
+}
+
+/* Whether a typed body can call F through the runtime, which boxes the arguments. */
+static int scalar_target(const ZxFunction *f, uint32_t count) {
+  if (count != f->arity || f->captures || f->result == ZX_RESULT_ASYNC ||
+      f->result == ZX_RESULT_PACK ||
+      (!scalar_type(f, f->arity) && f->result != (unsigned char)ZX_VOID)) {
+    return 0;
+  }
+  for (uint32_t i = 0; i < f->arity; i++) {
+    if (!scalar_type(f, i)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* Whether a typed body can read and write a module's global. */
+static int typed_global(const ZxProgram *p, uint32_t module, uint32_t slot) {
+  const ZxModule *m = &p->modules[module];
+  return m->types && m->types[slot] != ZX01_BOOL && zx01_scalar(m->types[slot]);
+}
+
+static int typed_operation(const ZxProgram *p, const ZxFunction *f, uint32_t pc) {
   const ZxInstruction *op = f->code + pc;
   switch (op->op) {
   case ZX_OP_NUMBER:
@@ -3850,17 +3882,20 @@ static int typed_operation(const ZxFunction *f, const unsigned char *typed,
            op->args[1] != ZX_MEMORY_TREE_DATA && op->args[1] != ZX_MEMORY_TREE &&
            op->args[1] < ZX_MEMORY_OPERATIONS;
   case ZX_OP_DIRECT:
-    return typed[op->args[1]];
+    return p->functions[op->args[1]].types ||
+           scalar_target(p->functions + op->args[1], op->count - 2);
   case ZX_OP_GLOBAL_GET:
+    return typed_global(p, op->args[1], op->args[2]);
   case ZX_OP_GLOBAL_SET:
-    return 1;
+    return typed_global(p, op->args[0], op->args[1]);
   default:
     return 0;
   }
 }
 
-/* Start from every decoded scalar function, then drop those whose body or
-   direct callee cannot be compiled this way until nothing changes. */
+/* Every decoded scalar function whose operations all have a typed form. It can call
+   any function with scalar parameters and a scalar result, also one without a typed
+   body, so a rare call into the managed runtime does not slow down its loops. */
 static unsigned char *typed_functions(const ZxProgram *p,
                                       const unsigned char *selected) {
   unsigned char *typed = calloc(p->function_count ? p->function_count : 1, 1);
@@ -3870,17 +3905,8 @@ static unsigned char *typed_functions(const ZxProgram *p,
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *f = p->functions + i;
     typed[i] = f->types && f->arity <= 64 && (!selected || selected[i]);
-  }
-  for (int changed = 1; changed;) {
-    changed = 0;
-    for (uint32_t i = 0; i < p->function_count; i++) {
-      const ZxFunction *f = p->functions + i;
-      for (uint32_t pc = 0; typed[i] && pc < f->length; pc++) {
-        if (!typed_operation(f, typed, pc)) {
-          typed[i] = 0;
-          changed = 1;
-        }
-      }
+    for (uint32_t pc = 0; typed[i] && pc < f->length; pc++) {
+      typed[i] = (unsigned char)typed_operation(p, f, pc);
     }
   }
   return typed;
@@ -3938,6 +3964,8 @@ typedef struct {
   const NativeCalls *calls;
   unsigned char *slots; /* bit per type for each register */
   TypedValue *values;
+  uint32_t *only; /* See typed_definitions. */
+  int leaf;
   uint32_t block; /* First instruction plus one. Zero disables forwarding. */
   uint32_t pc, next, line, id;
 } TypedEmitter;
@@ -3966,7 +3994,103 @@ static int typed_call(Emitter *e, const ZxInstruction *op) {
   return 1;
 }
 
+/* The one instruction that writes each register, plus one, or 0. */
+static uint32_t *typed_definitions(const ZxFunction *f) {
+  uint32_t *only = calloc(f->registers ? f->registers : 1, sizeof *only);
+  if (!only) {
+    zx_error("out of memory");
+  }
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    const ZxInstruction *op = f->code + pc;
+    if (!op->count || op->op == ZX_OP_TYPED_STORE || op->op == ZX_OP_GLOBAL_SET ||
+        op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH || op->op == ZX_OP_RETURN ||
+        op->op == ZX_OP_CLEAR || op->op == ZX_OP_UNDEFINED ||
+        op->args[0] >= f->registers) {
+      continue;
+    }
+    uint32_t *entry = only + op->args[0];
+    *entry = *entry ? UINT32_MAX : pc + 1;
+  }
+  for (uint32_t i = 0; i < f->registers; i++) {
+    only[i] = only[i] == UINT32_MAX ? 0 : only[i];
+  }
+  return only;
+}
+
+/* Whether a constant is the only value of a register, and its bits. */
+static int typed_known(const TypedEmitter *t, uint32_t reg, uint32_t type,
+                       uint64_t *bits) {
+  uint32_t at = t->only[reg];
+  const ZxInstruction *op = at ? t->f->code + at - 1 : NULL;
+  if (op && op->op == ZX_OP_TYPED_CONST && op->args[1] == type) {
+    *bits = (uint64_t)op->args[2] | ((uint64_t)op->args[3] << 32);
+    return 1;
+  }
+  if (!op || op->op != ZX_OP_NUMBER || (type != ZX01_I32 && type != ZX01_F64)) {
+    return 0;
+  }
+  *bits = (uint64_t)op->args[1] | ((uint64_t)op->args[2] << 32);
+  if (type == ZX01_I32) {
+    double value;
+    memcpy(&value, bits, sizeof value);
+    *bits = (uint32_t)value;
+  }
+  return 1;
+}
+
+/* The size of the stack frame at a register, or 0. */
+static uint32_t typed_frame_size(const TypedEmitter *t, uint32_t reg) {
+  uint32_t at = t->only[reg];
+  const ZxInstruction *op = at ? t->f->code + at - 1 : NULL;
+  uint64_t bytes;
+  return op && op->op == ZX_OP_TYPED_MEMORY && op->args[1] == ZX_MEMORY_ENTER &&
+                 typed_known(t, op->args[2], ZX01_I32, &bytes)
+             ? (uint32_t)bytes
+             : 0;
+}
+
+/* zx_ir_typed_calls allows 1 KiB of stack for a call. A function with many
+ * registers counts as several calls. */
+static uint32_t typed_call_weight(const ZxFunction *f) {
+  uint32_t weight = 1 + f->registers / 100;
+  return weight < 4096 ? weight : 4096;
+}
+
+/* A function that calls no other keeps a frame of constant size in the room below the
+ * running stack. It moves no pointer and only checks that there is a stack. */
+static int typed_leaf(const TypedEmitter *t) {
+  const ZxFunction *f = t->f;
+  int frames = 0;
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    const ZxInstruction *op = f->code + pc;
+    if (op->op == ZX_OP_DIRECT) {
+      return 0;
+    }
+    if (op->op == ZX_OP_TYPED_MEMORY && op->args[1] == ZX_MEMORY_ENTER) {
+      uint64_t bytes;
+      if (frames++ || !typed_known(t, op->args[2], ZX01_I32, &bytes) ||
+          bytes > ZX_MEMORY_RED - 16) {
+        return 0;
+      }
+    }
+  }
+  return typed_call_weight(f) <= 1;
+}
+
 static uint32_t typed_load(TypedEmitter *t, uint32_t reg, uint32_t type) {
+  uint64_t bits;
+  if (type != ZX01_BOOL && typed_known(t, reg, type, &bits)) {
+    /* Reading the constant itself lets LLVM fold it, also in a region that keeps its
+       registers in memory. */
+    uint32_t v = t->next++;
+    typed_printf(t->out,
+                 type == ZX01_I32   ? "  %%t%u = add i32 0, %llu\n"
+                 : type == ZX01_F32 ? "  %%t%u = bitcast i32 %llu to float\n"
+                 : type == ZX01_I64 ? "  %%t%u = add i64 0, %llu\n"
+                                    : "  %%t%u = bitcast i64 %llu to double\n",
+                 v, (unsigned long long)bits);
+    return v;
+  }
   TypedValue *known = t->values + reg;
   if (t->block && known->block == t->block && known->type == type) {
     return known->value;
@@ -4043,6 +4167,58 @@ static void typed_trap(TypedEmitter *t, uint32_t condition, uint32_t code) {
                "  call void @zx_ir_typed_trap(ptr %%mem, i32 %u, i32 %u, i32 %s)\n"
                "  unreachable\nok%u_%u:\n",
                code, t->line, id, t->pc, code);
+}
+
+/* Call a function without a typed body. The runtime gives this one a frame, boxes
+ * the arguments and unboxes the result. All of them cross as 64-bit words. */
+static void typed_bridge(TypedEmitter *t, const uint32_t *a) {
+  const ZxFunction *callee = t->p->functions + a[1];
+  uint32_t words[64], result = scalar_type(callee, callee->arity);
+  for (uint32_t k = 0; k < callee->arity; k++) {
+    uint32_t type = scalar_type(callee, k), v = typed_load(t, a[k + 2], type);
+    if (type == ZX01_F32 || type == ZX01_F64) {
+      uint32_t bits = typed_temp(t);
+      typed_printf(t->out, "  %%t%u = bitcast %s %%t%u to %s\n", bits, typed_ir(type),
+                   v, type == ZX01_F32 ? "i32" : "i64");
+      v = bits;
+    }
+    if (type != ZX01_I64 && type != ZX01_F64) {
+      uint32_t wide = typed_temp(t);
+      typed_printf(t->out, "  %%t%u = zext %s %%t%u to i64\n", wide,
+                   type == ZX01_BOOL ? "i1" : "i32", v);
+      v = wide;
+    }
+    words[k] = v;
+  }
+  char caller[32], target[32];
+  typed_identity(t->out, t->calls, t->id, typed_temp(t), caller);
+  typed_identity(t->out, t->calls, a[1], typed_temp(t), target);
+  uint32_t v = typed_temp(t);
+  typed_printf(
+      t->out,
+      "  %%t%u = call i64 (ptr, i32, i32, i32, ...) @zx_ir_typed_call(ptr %%mem, "
+      "i32 %s, i32 %s, i32 %u",
+      v, target, caller, t->line);
+  for (uint32_t k = 0; k < callee->arity; k++) {
+    typed_printf(t->out, ", i64 %%t%u", words[k]);
+  }
+  typed_puts(t->out, ")\n");
+  if (!result) {
+    return;
+  }
+  if (result != ZX01_I64 && result != ZX01_F64) {
+    uint32_t low = typed_temp(t);
+    typed_printf(t->out, "  %%t%u = trunc i64 %%t%u to %s\n", low, v,
+                 result == ZX01_BOOL ? "i1" : "i32");
+    v = low;
+  }
+  if (result == ZX01_F32 || result == ZX01_F64) {
+    uint32_t number = typed_temp(t);
+    typed_printf(t->out, "  %%t%u = bitcast %s %%t%u to %s\n", number,
+                 result == ZX01_F32 ? "i32" : "i64", v, typed_ir(result));
+    v = number;
+  }
+  typed_store(t, a[0], result, v);
 }
 
 /* Integer division traps on zero. The minimum value divided by minus one
@@ -4225,6 +4401,178 @@ static uint32_t typed_pointer(TypedEmitter *t, uint32_t address) {
   return pointer;
 }
 
+/* A field of the running shadow stack: 1 is its pointer and 2 its limit. */
+static uint32_t typed_stack(TypedEmitter *t, uint32_t field, uint32_t *pointer) {
+  uint32_t value = typed_temp(t);
+  *pointer = typed_temp(t);
+  typed_printf(t->out,
+               "  %%t%u = getelementptr {ptr, i32, i32}, ptr %%mem, i32 0, i32 %u\n"
+               "  %%t%u = load i32, ptr %%t%u, !tbaa !16\n",
+               *pointer, field, value, *pointer);
+  return value;
+}
+
+static uint32_t typed_frame_bytes(TypedEmitter *t, uint32_t bytes) {
+  uint32_t sum = typed_temp(t), frame = typed_temp(t);
+  typed_printf(t->out, "  %%t%u = add i32 %%t%u, 15\n  %%t%u = and i32 %%t%u, -16\n",
+               sum, bytes, frame, sum);
+  return frame;
+}
+
+/* zx_memory_stack_enter for a frame that fits. The runtime makes a missing stack and
+ * reports a full one. */
+static uint32_t typed_enter(TypedEmitter *t, uint32_t bytes) {
+  uint32_t frame = typed_frame_bytes(t, bytes), pointer, unused;
+  if (t->leaf) {
+    uint32_t running = typed_stack(t, 1, &pointer), below = typed_temp(t);
+    uint32_t missing = typed_temp(t), made = typed_temp(t), own = typed_temp(t);
+    typed_printf(
+        t->out,
+        "  %%t%u = sub i32 %%t%u, %%t%u\n  %%t%u = icmp ne i32 %%t%u, 0\n"
+        "  br i1 %%t%u, label %%enter%u, label %%stack%u, !prof !8\nstack%u:\n"
+        "  %%t%u = call i32 @zx_ir_memory(ptr %%mem, i32 %d, i32 %%t%u, i32 0, i32 0)\n"
+        "  call i32 @zx_ir_memory(ptr %%mem, i32 %d, i32 %%t%u, i32 0, i32 0)\n"
+        "  br label %%entered%u\nenter%u:\n  br label %%entered%u\nentered%u:\n"
+        "  %%t%u = phi i32 [ %%t%u, %%enter%u ], [ %%t%u, %%stack%u ]\n",
+        below, running, frame, missing, running, missing, missing, missing, missing,
+        made, ZX_MEMORY_ENTER, bytes, ZX_MEMORY_LEAVE, bytes, missing, missing, missing,
+        missing, own, below, missing, made, missing);
+    uint32_t start = typed_pointer(t, own), size = typed_temp(t);
+    typed_printf(
+        t->out,
+        "  %%t%u = zext i32 %%t%u to i64\n"
+        "  call void @llvm.memset.p0.i64(ptr %%t%u, i8 0, i64 %%t%u, i1 false), "
+        "!tbaa !4\n",
+        size, bytes, start, size);
+    return own;
+  }
+  uint32_t top = typed_stack(t, 1, &pointer), limit = typed_stack(t, 2, &unused);
+  uint32_t room = typed_temp(t), fits = typed_temp(t), made = typed_temp(t);
+  uint32_t below = typed_temp(t), length = typed_temp(t), result = typed_temp(t);
+  typed_printf(t->out,
+               "  %%t%u = sub i32 %%t%u, %%t%u\n  %%t%u = icmp ult i32 %%t%u, %%t%u\n"
+               "  br i1 %%t%u, label %%enter%u, label %%stack%u, !prof !8\nstack%u:\n"
+               "  %%t%u = call i32 @zx_ir_memory(ptr %%mem, i32 %d, i32 %%t%u, i32 0, "
+               "i32 0)\n  br label %%entered%u\nenter%u:\n",
+               room, top, limit, fits, frame, room, fits, fits, fits, fits, made,
+               ZX_MEMORY_ENTER, bytes, fits, fits);
+  typed_printf(t->out,
+               "  %%t%u = sub i32 %%t%u, %%t%u\n  store i32 %%t%u, ptr %%t%u, !tbaa "
+               "!16\n",
+               below, top, frame, below, pointer);
+  uint32_t start = typed_pointer(t, below);
+  typed_printf(t->out,
+               "  %%t%u = zext i32 %%t%u to i64\n"
+               "  call void @llvm.memset.p0.i64(ptr %%t%u, i8 0, i64 %%t%u, i1 false), "
+               "!tbaa !4\n  br label %%entered%u\nentered%u:\n"
+               "  %%t%u = phi i32 [ %%t%u, %%enter%u ], [ %%t%u, %%stack%u ]\n",
+               length, bytes, start, length, fits, fits, result, below, fits, made,
+               fits);
+  return result;
+}
+
+static void typed_leave(TypedEmitter *t, uint32_t bytes) {
+  if (t->leaf) {
+    return;
+  }
+  uint32_t frame = typed_frame_bytes(t, bytes), pointer,
+           top = typed_stack(t, 1, &pointer);
+  uint32_t above = typed_temp(t);
+  typed_printf(t->out,
+               "  %%t%u = add i32 %%t%u, %%t%u\n  store i32 %%t%u, ptr %%t%u, !tbaa "
+               "!16\n",
+               above, top, frame, above, pointer);
+}
+
+/* Starts a block for a constant length of at most LIMIT bytes, which LLVM settles.
+ * Any other length goes to the runtime. */
+static uint32_t typed_short(TypedEmitter *t, uint32_t bytes, uint32_t limit) {
+  uint32_t known = typed_temp(t), few = typed_temp(t), both = typed_temp(t);
+  typed_printf(t->out,
+               "  %%t%u = call i1 @llvm.is.constant.i32(i32 %%t%u)\n"
+               "  %%t%u = icmp ule i32 %%t%u, %u\n  %%t%u = and i1 %%t%u, %%t%u\n"
+               "  br i1 %%t%u, label %%short%u, label %%long%u\nshort%u:\n",
+               known, bytes, few, bytes, limit, both, known, few, both, both, both,
+               both);
+  return both;
+}
+
+/* Loads a field of the runtime's memory that only changes when the memory grows. */
+static uint32_t typed_memory_field(TypedEmitter *t, uint32_t field, const char *type) {
+  uint32_t at = typed_temp(t), value = typed_temp(t);
+  typed_printf(t->out,
+               "  %%t%u = getelementptr {ptr, i32, i32, i32, i32, ptr}, ptr %%mem, i32 "
+               "0, i32 %u\n  %%t%u = load %s, ptr %%t%u, !tbaa !2\n",
+               at, field, value, type, at);
+  return value;
+}
+
+static void typed_move(TypedEmitter *t, uint32_t to, uint32_t from, uint32_t bytes) {
+  uint32_t target = typed_pointer(t, to), source = typed_pointer(t, from);
+  uint32_t wide = typed_temp(t);
+  typed_printf(
+      t->out,
+      "  %%t%u = zext i32 %%t%u to i64\n"
+      "  call void @llvm.memmove.p0.p0.i64(ptr %%t%u, ptr %%t%u, i64 %%t%u, i1 "
+      "false), !tbaa !4\n",
+      wide, bytes, target, source, wide);
+}
+
+/* Bytes that span two grains at most. Two flags tell that no dynamic value is in them.
+ */
+static void typed_copy(TypedEmitter *t, uint32_t to, uint32_t from, uint32_t bytes,
+                       int own) {
+  if (own) {
+    typed_move(t, to, from, bytes);
+    return;
+  }
+  uint32_t label = typed_short(t, bytes, ZX_MEMORY_GRAIN);
+  uint32_t size = typed_memory_field(t, 4, "i32"), end = typed_temp(t);
+  uint32_t starts = typed_temp(t), ends = typed_temp(t), inside = typed_temp(t);
+  uint32_t index[2] = {from, end}, flag[2];
+  typed_printf(t->out,
+               "  %%t%u = add i32 %%t%u, %%t%u\n  %%t%u = icmp ult i32 %%t%u, %%t%u\n"
+               "  %%t%u = icmp ult i32 %%t%u, %%t%u\n  %%t%u = and i1 %%t%u, %%t%u\n"
+               "  br i1 %%t%u, label %%inside%u, label %%long%u, !prof !8\ninside%u:\n",
+               end, from, bytes, starts, from, size, ends, end, size, inside, starts,
+               ends, inside, label, label, label);
+  uint32_t grains = typed_memory_field(t, 5, "ptr");
+  for (int i = 0; i < 2; i++) {
+    uint32_t grain = typed_temp(t), offset = typed_temp(t), pointer = typed_temp(t);
+    flag[i] = typed_temp(t);
+    typed_printf(t->out,
+                 "  %%t%u = lshr i32 %%t%u, %d\n  %%t%u = zext i32 %%t%u to i64\n"
+                 "  %%t%u = getelementptr i8, ptr %%t%u, i64 %%t%u\n"
+                 "  %%t%u = load i8, ptr %%t%u, !tbaa !16\n",
+                 grain, index[i], ZX_MEMORY_GRAIN_BITS, offset, grain, pointer, grains,
+                 offset, flag[i], pointer);
+  }
+  uint32_t either = typed_temp(t), plain = typed_temp(t);
+  typed_printf(t->out,
+               "  %%t%u = or i8 %%t%u, %%t%u\n  %%t%u = icmp eq i8 %%t%u, 0\n"
+               "  br i1 %%t%u, label %%plain%u, label %%long%u, !prof !8\nplain%u:\n",
+               either, flag[0], flag[1], plain, either, plain, label, label, label);
+  typed_move(t, to, from, bytes);
+  typed_printf(t->out,
+               "  br label %%copied%u\nlong%u:\n"
+               "  call void @zx_ir_memory_copy(ptr %%mem, i32 %%t%u, i32 %%t%u, i32 "
+               "%%t%u)\n  br label %%copied%u\ncopied%u:\n",
+               label, label, to, from, bytes, label, label);
+}
+
+static void typed_fill(TypedEmitter *t, uint32_t to, uint32_t byte, uint32_t bytes) {
+  uint32_t label = typed_short(t, bytes, 4096), wide = typed_temp(t);
+  uint32_t low = typed_temp(t), target = typed_pointer(t, to);
+  typed_printf(t->out,
+               "  %%t%u = zext i32 %%t%u to i64\n  %%t%u = trunc i32 %%t%u to i8\n"
+               "  call void @llvm.memset.p0.i64(ptr %%t%u, i8 %%t%u, i64 %%t%u, i1 "
+               "false), !tbaa !4\n  br label %%filled%u\nlong%u:\n"
+               "  call i32 @zx_ir_memory(ptr %%mem, i32 %d, i32 %%t%u, i32 %%t%u, i32 "
+               "%%t%u)\n  br label %%filled%u\nfilled%u:\n",
+               wide, bytes, low, byte, target, low, wide, label, label, ZX_MEMORY_FILL,
+               to, byte, bytes, label, label);
+}
+
 /* The address of a field of a module slot. The runtime owning %mem keeps
    its module table fixed while code runs. */
 static uint32_t typed_slot(TypedEmitter *t, uint32_t module, uint32_t slot,
@@ -4282,7 +4630,12 @@ static void typed_store_memory(TypedEmitter *t, uint32_t kind, uint32_t address,
  * neither enter guest frames nor increase guest depth. Each used typed slot
  * occupies one aligned eight-byte word; argument snapshots and the result have
  * private words so writes to registers never replace the original arguments. */
-enum { NATIVE_REGION_LINES = 8192, TYPED_REGION_OPS = 128 };
+enum {
+  NATIVE_REGION_LINES = 8192,
+  /* LLVM keeps the slots of a whole typed body in machine registers. */
+  TYPED_REGION_LINES = 100000,
+  TYPED_REGION_OPS = 128
+};
 
 typedef struct {
   uint32_t *end;
@@ -4298,7 +4651,8 @@ static unsigned region_bits(uint32_t count) {
  * for entry/exit labels, and every argument snapshot in each helper. The
  * maximum operation count also bounds each helper's entry switch. */
 static NativeRegions native_regions(const ZxFunction *f, const char *text,
-                                    const size_t *offsets, uint32_t arity) {
+                                    const size_t *offsets, uint32_t arity,
+                                    size_t limit) {
   NativeRegions result = {0};
   size_t base = 24 + 2 * (size_t)arity, used = base, total = base;
   uint32_t start = 0;
@@ -4328,7 +4682,7 @@ static NativeRegions native_regions(const ZxFunction *f, const char *text,
   }
   result.end[start] = f->length;
   result.count++;
-  if (total <= NATIVE_REGION_LINES) {
+  if (total <= limit) {
     free(result.end);
     result.end = NULL;
   }
@@ -4506,13 +4860,6 @@ static void typed_dispatch(FILE *out, const ZxFunction *f, uint32_t id,
   }
 }
 
-/* zx_ir_typed_calls allows 1 KiB of stack for a call. A function with many
- * registers counts as several calls. */
-static uint32_t typed_call_weight(const ZxFunction *f) {
-  uint32_t weight = 1 + f->registers / 100;
-  return weight < 4096 ? weight : 4096;
-}
-
 /* Y, the second operand of the comparison of doubles at PC, ready to be compared. */
 static uint32_t typed_end(TypedEmitter *t, const unsigned char *label, uint32_t pc,
                           uint32_t y) {
@@ -4576,6 +4923,8 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   TypedText body = {.text = NULL, .used = 0, .size = 0};
   TypedEmitter t = {
       .out = &body, .f = f, .p = p, .calls = calls, .slots = slots, .id = id};
+  t.only = typed_definitions(f);
+  t.leaf = !regions && typed_leaf(&t);
   t.values = calloc(f->registers ? f->registers : 1, sizeof *t.values);
   if (!t.values) {
     zx_error("out of memory");
@@ -4674,9 +5023,19 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       uint32_t x = typed_load(&t, a[3], a[1]);
       uint32_t y =
           a[2] == ZX01_NEG || ZX01_FLOAT_UNARY(a[2]) ? x : typed_load(&t, a[4], a[1]);
-      uint32_t v = a[1] == ZX01_F32 || a[1] == ZX01_F64
-                       ? typed_float_op(&t, a[1], a[2], x, y)
-                       : typed_integer_op(&t, a[1], a[2], x, y);
+      uint32_t v;
+      uint64_t offset;
+      if (a[1] == ZX01_I32 && a[2] == ZX01_ADD && typed_frame_size(&t, a[3]) &&
+          typed_known(&t, a[4], ZX01_I32, &offset) &&
+          offset <= typed_frame_size(&t, a[3])) {
+        /* An address inside a frame does not wrap. */
+        v = typed_temp(&t);
+        typed_printf(&body, "  %%t%u = add nuw i32 %%t%u, %%t%u\n", v, x, y);
+      } else {
+        v = a[1] == ZX01_F32 || a[1] == ZX01_F64
+                ? typed_float_op(&t, a[1], a[2], x, y)
+                : typed_integer_op(&t, a[1], a[2], x, y);
+      }
       typed_store(&t, a[0], a[1], v);
       break;
     }
@@ -4781,6 +5140,29 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       break;
     }
     case ZX_OP_TYPED_MEMORY: {
+      if (a[1] == ZX_MEMORY_ENTER) {
+        typed_store(&t, a[0], ZX01_I32,
+                    typed_enter(&t, typed_load(&t, a[2], ZX01_I32)));
+        break;
+      }
+      if (a[1] == ZX_MEMORY_LEAVE) {
+        typed_leave(&t, typed_load(&t, a[2], ZX01_I32));
+        break;
+      }
+      if (a[1] == ZX_MEMORY_COPY) {
+        uint32_t to = typed_load(&t, a[2], ZX01_I32);
+        uint32_t from = typed_load(&t, a[3], ZX01_I32);
+        uint32_t bytes = typed_load(&t, a[4], ZX01_I32);
+        /* A leaf has cleared its own frame and stored only typed values in it. */
+        typed_copy(&t, to, from, bytes, t.leaf && typed_frame_size(&t, a[3]));
+        break;
+      }
+      if (a[1] == ZX_MEMORY_FILL) {
+        uint32_t to = typed_load(&t, a[2], ZX01_I32);
+        uint32_t byte = typed_load(&t, a[3], ZX01_I32);
+        typed_fill(&t, to, byte, typed_load(&t, a[4], ZX01_I32));
+        break;
+      }
       uint32_t types[3], result, operands[3];
       uint32_t count = zx01_memory_shape(a[1], types, &result);
       for (uint32_t k = 0; k < 3; k++) {
@@ -4798,6 +5180,10 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       break;
     }
     case ZX_OP_DIRECT: {
+      if (!calls->typed[a[1]]) {
+        typed_bridge(&t, a);
+        break;
+      }
       const ZxFunction *callee = p->functions + a[1];
       uint32_t args[64];
       for (uint32_t k = 0; k < callee->arity; k++) {
@@ -4849,12 +5235,14 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     }
   }
   free(t.values);
+  free(t.only);
   if (regions) {
     typed_region_end(&body, f, region_start, f->length, terminated);
     boundaries[f->length] = body.used;
   } else {
     boundaries[f->length] = body.used;
-    NativeRegions bounded = native_regions(f, body.text, boundaries, f->arity);
+    NativeRegions bounded =
+        native_regions(f, body.text, boundaries, f->arity, TYPED_REGION_LINES);
     if (bounded.end) {
       typed_loops_finish(loops, NULL);
       free(body.text);
@@ -4876,7 +5264,9 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   for (uint32_t k = 0; k < f->arity; k++) {
     fprintf(out, ", %s %%a%u", typed_ir(types[k]), k);
   }
-  fputs(") {\nentry:\n", out);
+  /* A short leaf costs less than its call. */
+  fputs(t.leaf && f->length <= 100 ? ") alwaysinline {\nentry:\n" : ") {\nentry:\n",
+        out);
   size_t slot_count = regions ? typed_frame_slots(f, slots, offsets) : 0;
   if (regions) {
     size_t frame_count = slot_count + f->arity + 1;
@@ -4914,12 +5304,16 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   char identity[32];
   TypedText named = {0};
   typed_identity(&named, calls, id, typed_temp(&t), identity);
-  fprintf(out,
-          "  %%left = sub i32 %%calls, %u\n  %%deep = icmp slt i32 %%left, 0\n"
-          "  br i1 %%deep, label %%overflow, label %%L0\noverflow:\n%s"
-          "  call void @zx_ir_typed_trap(ptr %%mem, i32 0, i32 %u, i32 %s)\n"
-          "  unreachable\nL0:\n",
-          typed_call_weight(f), named.text ? named.text : "", first_line, identity);
+  if (t.leaf) {
+    fputs("  br label %L0\nL0:\n", out);
+  } else {
+    fprintf(out,
+            "  %%left = sub i32 %%calls, %u\n  %%deep = icmp slt i32 %%left, 0\n"
+            "  br i1 %%deep, label %%overflow, label %%L0\noverflow:\n%s"
+            "  call void @zx_ir_typed_trap(ptr %%mem, i32 0, i32 %u, i32 %s)\n"
+            "  unreachable\nL0:\n",
+            typed_call_weight(f), named.text ? named.text : "", first_line, identity);
+  }
   free(named.text);
   if (regions) {
     typed_dispatch(out, f, id, plan);
@@ -5819,7 +6213,8 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       for (uint32_t j = 2; j < op->count && !member; j++) {
         member = member_target(calls, get_fact(&e, a[j]).text);
       }
-      if (target && direct_body_target(calls, target - 1) && !calls->scalar[target - 1]) {
+      if (target && direct_body_target(calls, target - 1) &&
+          !calls->scalar[target - 1]) {
         const ZxFunction *callee = calls->program->functions + target - 1;
         /* The ordinary call gives undefined to parameters without an argument. */
         if (callee->result != ZX_RESULT_ASYNC && callee->result != ZX_RESULT_PACK &&
@@ -5930,7 +6325,7 @@ static int body(FILE *out, const ZxFunction *f, uint32_t id, int heat, int expor
     }
     body_planned(sizing, f, id, heat, exported, calls, NULL, offsets, 1, &forwarded);
     text = native_read_stream(sizing, &size);
-    plan = native_regions(f, text, offsets, 0);
+    plan = native_regions(f, text, offsets, 0, NATIVE_REGION_LINES);
     free(text);
     free(offsets);
     if (!plan.end || !forwarded.homes) {
@@ -6307,11 +6702,16 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden i32 @zx_ir_typed_i32(ptr,i32)\n"
         "declare hidden i64 @zx_ir_typed_i64(ptr,i32)\n"
         "declare hidden void @zx_ir_typed_trap(ptr,i32,i32,i32) noreturn\n"
+        "declare hidden i64 @zx_ir_typed_call(ptr,i32,i32,i32,...)\n"
         "declare hidden ptr @zx_ir_typed_memory(ptr)\n"
         "declare hidden ptr @zx_ir_typed_enter(ptr,i32)\n"
         "declare hidden void @zx_ir_call_checked(ptr,ptr,i32,ptr,i32)\n"
         "declare i32 @llvm.fptoui.sat.i32.f64(double)\n"
-        "declare hidden ptr @zx_ir_typed_globals(ptr,i32)\n"
+        "declare hidden ptr @zx_ir_typed_globals(ptr,i32) nounwind "
+        "willreturn memory(none)\n"
+        "declare hidden void @zx_ir_memory_copy(ptr,i32,i32,i32)\n"
+        "declare i1 @llvm.is.constant.i32(i32)\ndeclare void "
+        "@llvm.memmove.p0.p0.i64(ptr,ptr,i64,i1)\n"
         "declare hidden i32 @zx_ir_memory(ptr,i32,i32,i32,i32)\n"
         /* zx_to_uint32: every double strictly inside +-2^63 keeps its low word
            through i64. Larger ones are integers already, so their remainder is
@@ -6333,7 +6733,8 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "!6 = !{!5, !5, i64 0}\n!8 = !{!\"branch_weights\", i32 2000, i32 1}\n"
         "!9 = !{!\"zx header\", !0, i64 0}\n!10 = !{!9, !9, i64 0}\n"
         "!11 = !{!\"zx element\", !0, i64 0}\n!12 = !{!11, !11, i64 0}\n"
-        "!13 = !{!\"zx item\", !0, i64 0}\n!14 = !{!13, !13, i64 0}\n",
+        "!13 = !{!\"zx item\", !0, i64 0}\n!14 = !{!13, !13, i64 0}\n"
+        "!15 = !{!\"zx stack\", !0, i64 0}\n!16 = !{!15, !15, i64 0}\n",
         out);
 #define ZX_COMPILED_OPS
 #define ZX_INSTRUCTION(name, id, count, ...)                                           \

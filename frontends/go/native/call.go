@@ -511,7 +511,7 @@ func (f *fn) append(e *ast.CallExpr) string {
 			return s
 		}
 		more := f.tmp(from, f.expr(e.Args[1]))
-		f.line("if (%s.n > %s.c - %s.n) go_grow((GoSlice *)&%s, %s.n, sizeof(%s));", more, s, s, s, more, f.g.c(elem))
+		f.line("if (%s.n > %s.c - %s.n) *(GoSlice *)&%s = go_grown(*(GoSlice *)&%s, %s.n, sizeof(%s));", more, s, s, s, s, more, f.g.c(elem))
 		f.line("go_move(%s.p + %s.n, %s.p, %s.n * (int64_t)sizeof(%s));", s, s, more, more, f.g.c(elem))
 		f.line("%s.n += %s.n;", s, more)
 		return s
@@ -528,7 +528,7 @@ func (f *fn) append(e *ast.CallExpr) string {
 	if len(values) == 0 {
 		return s
 	}
-	f.line("if (%s.n + %d > %s.c) go_grow((GoSlice *)&%s, %d, sizeof(%s));", s, len(values), s, s, len(values), f.g.c(elem))
+	f.line("if (%s.n + %d > %s.c) *(GoSlice *)&%s = go_grown(*(GoSlice *)&%s, %d, sizeof(%s));", s, len(values), s, s, s, len(values), f.g.c(elem))
 	for i, v := range values {
 		f.line("%s.p[%s.n + %d] = %s;", s, s, i, v)
 	}

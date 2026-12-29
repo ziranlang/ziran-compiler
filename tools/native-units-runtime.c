@@ -116,6 +116,15 @@ void zx_ir_typed_trap(void *memory, unsigned trap, unsigned line, unsigned id) {
   abort();
 }
 
+uint64_t zx_ir_typed_call(void *memory, uint32_t id, uint32_t caller, uint32_t line,
+                          ...) {
+  (void)memory;
+  (void)id;
+  (void)caller;
+  (void)line;
+  abort();
+}
+
 void zx_op_CLOSURE(Context *ctx, const uint32_t *a, uint32_t count) {
   assert(count == 2);
   static Heap closures[4];

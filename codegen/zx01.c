@@ -555,9 +555,13 @@ static void write_value(Lower *l, uint32_t reg, uint32_t id) {
   l->dirty[reg] = 1;
 }
 
-static uint32_t slot_type(const Lower *l, uint32_t module, uint32_t slot) {
-  const ZxModule *m = &l->link->program->modules[module];
+static uint32_t module_slot_type(const ZxProgram *p, uint32_t module, uint32_t slot) {
+  const ZxModule *m = &p->modules[module];
   return m->types && m->types[slot] ? m->types[slot] : ZX01_DYN;
+}
+
+static uint32_t slot_type(const Lower *l, uint32_t module, uint32_t slot) {
+  return module_slot_type(l->link->program, module, slot);
 }
 
 /* The typed type of a parameter, from a compiler tag or a decoded image's
@@ -2127,12 +2131,12 @@ static void lower_function(Lower *l) {
     case ZX_OP_GLOBAL_GET: {
       uint32_t type = slot_type(l, a[1], a[2]);
       if (type != ZX01_DYN) {
-        if (a[1] != f->module) {
-          zx_error("ZX01 typed global %u.%u read from module %u", a[1], a[2],
-                   f->module);
-        }
+        uint32_t get = accessor(l->link, f->module, a[1], a[2], 0);
         uint32_t words[2] = {a[1], a[2]};
-        write_typed(l, a[0], instruction(l, ZX01_GLOBAL_GET, type, 2, words), type);
+        write_typed(l, a[0],
+                    get == NONE ? instruction(l, ZX01_GLOBAL_GET, type, 2, words)
+                                : instruction(l, ZX01_CALL, type, 1, &get),
+                    type);
         continue;
       }
       number = inline_number(l, &i, &inline_budget);
@@ -2148,12 +2152,13 @@ static void lower_function(Lower *l) {
     case ZX_OP_GLOBAL_SET: {
       uint32_t type = slot_type(l, a[0], a[1]);
       if (type != ZX01_DYN) {
-        if (a[0] != f->module) {
-          zx_error("ZX01 typed global %u.%u written from module %u", a[0], a[1],
-                   f->module);
-        }
+        uint32_t set = accessor(l->link, f->module, a[0], a[1], 1);
         uint32_t words[3] = {a[0], a[1], read_typed(l, a[2], type)};
-        instruction(l, ZX01_GLOBAL_SET, ZX01_VOID, 3, words);
+        if (set == NONE) {
+          instruction(l, ZX01_GLOBAL_SET, ZX01_VOID, 3, words);
+        } else {
+          EMIT(CALL, VOID, set, words[2]);
+        }
         continue;
       }
       uint32_t id = accessor(l->link, f->module, a[0], a[1], 1);
@@ -3833,6 +3838,12 @@ static uint32_t signature(Graph *g, size_t count, const uint32_t *words, uint32_
   return g->words[count]++;
 }
 
+/* The signature of the function that reads or writes another module's slot. */
+static uint32_t access_signature(Graph *g, size_t count, int set, uint32_t type) {
+  uint32_t get_shape[] = {0, type, 0}, set_shape[] = {1, type, ZX01_VOID, 0};
+  return set ? signature(g, count, set_shape, 4) : signature(g, count, get_shape, 3);
+}
+
 CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue android) {
   ENCODE_BEGIN(prune);
   PrunedProgram *pruned = prune_program(p);
@@ -3974,12 +3985,17 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   }
   free(shape.words);
   static const uint32_t import_shape[] = {1, ZX01_DYN, ZX01_DYN, 1};
-  static const uint32_t get_shape[] = {0, ZX01_DYN, 0};
-  static const uint32_t set_shape[] = {1, ZX01_DYN, ZX01_VOID, 0};
   uint32_t packed = import_count ? signature(g, sig_count, import_shape, 4) : NONE;
-  uint32_t access_sig[2] = {
-      link.count[0] ? signature(g, sig_count, get_shape, 3) : NONE,
-      link.count[1] ? signature(g, sig_count, set_shape, 4) : NONE};
+  for (int set = 0; set < 2; set++) {
+    for (uint32_t i = 0; i < p->module_count; i++) {
+      uint32_t *map = link.accessors[set][i];
+      for (uint32_t k = 0; map && k < p->modules[i].slots; k++) {
+        if (map[k]) {
+          access_signature(g, sig_count, set, module_slot_type(p, i, k));
+        }
+      }
+    }
+  }
   /* The public type descriptor table, parsed by the same reader walk that
      takes the signatures table. Rev 1 images carry no table at all. */
   if (typed) {
@@ -4079,19 +4095,20 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
       }
       for (uint32_t k = 0; k < p->modules[i].slots; k++) {
         if (map[k]) {
+          uint32_t type = module_slot_type(p, i, k);
           push(g, 0);
           push(g, i);
           push(g, p->modules[i].id);
-          push(g, access_sig[set]);
+          push(g, access_signature(g, sig_count, set, type));
           push(g, 0);
           push(&body, 1);
           push(&body, set);
           if (set) {
-            push(&body, ZX01_DYN);
+            push(&body, type);
           }
           push(&body, 2);
           push(&body, lower_header(set ? ZX01_GLOBAL_SET : ZX01_GLOBAL_GET,
-                                   set ? ZX01_VOID : ZX01_DYN, 2 + set));
+                                   set ? ZX01_VOID : type, 2 + set));
           push(&body, i);
           push(&body, k);
           if (set) {
