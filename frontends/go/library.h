@@ -21,6 +21,7 @@ enum {
   CLOCK = 131072 | PIPE | BYTES | ERRORS,
   LOGGING = 1048576 | STDIO | CLOCK,
   OS_INFO = 8388608 | STREAMS | PATHS,
+  OS_FILES = 16777216 | OS_INFO | CLOCK,
   JSON_IO = 4194304 | STREAMS,
   JSON_OPTIONS = 2097152,
   SPECIAL = 16384,
@@ -41,6 +42,7 @@ typedef struct {
 #include "log_helpers.h"
 #include "json_helpers.h"
 #include "os_helpers.h"
+#include "file_helpers.h"
 #include "convert_helpers.h"
 #include "float_text.h"
 #include "stream_helpers.h"
@@ -182,7 +184,7 @@ static const LibraryFunction library[] = {
 };
 #define LIB_COUNT (sizeof library / sizeof library[0])
 
-static Text adapter_call(Parser *p, Text path, Text member) {
+static size_t bind_adapter(Parser *p, Text path, Text member) {
   for (size_t i = 0; i < LIB_COUNT; i++) {
     const LibraryFunction *fn = &library[i];
     if (!word(path, fn->packages) || !same(member, fn->member)) {
@@ -199,26 +201,35 @@ static Text adapter_call(Parser *p, Text path, Text member) {
     if (fn->uses & (SEQUENCES | TEXT | BYTES)) {
       p->collections = 1;
     }
-    if (fn->uses == JSON_OPTIONS && !at(p, "(")) {
-      return format(p, "$lib%zu", i);
-    }
-    if (fn->arity < 0) {
-      return format(p, "$lib%zu([%s])", i, arguments(p));
-    }
-    need(p, "(");
-    Text args = "";
-    for (int k = 0; k < fn->arity; k++) {
-      if (k) {
-        need(p, ",");
-      }
-      Text v = expression(p, 1);
-      args = format(p, "%s%s%s", args, k ? "," : "", v);
-    }
-    take(p, ",");
-    need(p, ")");
-    return format(p, "$lib%zu(%s)", i, args);
+    return i;
   }
-  return NULL;
+  return LIB_COUNT;
+}
+
+static Text adapter_call(Parser *p, Text path, Text member) {
+  size_t i = bind_adapter(p, path, member);
+  if (i == LIB_COUNT) {
+    return NULL;
+  }
+  const LibraryFunction *fn = &library[i];
+  if (fn->uses == JSON_OPTIONS && !at(p, "(")) {
+    return format(p, "$lib%zu", i);
+  }
+  if (fn->arity < 0) {
+    return format(p, "$lib%zu([%s])", i, arguments(p));
+  }
+  need(p, "(");
+  Text args = "";
+  for (int k = 0; k < fn->arity; k++) {
+    if (k) {
+      need(p, ",");
+    }
+    Text v = expression(p, 1);
+    args = format(p, "%s%s%s", args, k ? "," : "", v);
+  }
+  take(p, ",");
+  need(p, ")");
+  return format(p, "$lib%zu(%s)", i, args);
 }
 
 static void library_helpers(Parser *p) {
@@ -231,6 +242,9 @@ static void library_helpers(Parser *p) {
   }
   if ((p->libraries & OS_INFO) == OS_INFO) {
     os_helpers(p);
+  }
+  if ((p->libraries & OS_FILES) == OS_FILES) {
+    file_helpers(p);
   }
   text_helpers(p);
   coordination_helpers(p);

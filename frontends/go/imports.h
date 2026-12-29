@@ -31,7 +31,7 @@ static void imports(Parser *p) {
       Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
       if (!word(path, "fmt strings strconv math sort slices cmp path path/filepath "
                       "errors unicode unicode/utf8 bytes io sync context time log os "
-                      "encoding/json encoding/json/v2")) {
+                      "encoding/json encoding/json/v2 io/fs")) {
         fail(p, format(p, "unsupported package %s", path));
       }
       pop(p);
@@ -73,7 +73,9 @@ static Text imported_type(Parser *p) {
     return NULL;
   }
   Text member = p->tok->next->next->text;
-  if ((same(i->path, "io") &&
+  if ((word(i->path, "os io/fs") &&
+       word(member, "FileInfo DirEntry FileMode File Root")) ||
+      (same(i->path, "io") &&
        word(member, "PipeReader PipeWriter Reader Writer ReaderAt WriterAt")) ||
       (same(i->path, "context") &&
        word(member, "Context CancelFunc CancelCauseFunc")) ||
@@ -101,6 +103,25 @@ static Text library_call(Parser *p, GoImport *i) {
     }
     p->libraries |= JSON_OPTIONS;
     return at(p, "(") ? format(p, "$jsonGet(%s)", arguments(p)) : "$jsonGet";
+  }
+  if (same(i->path, "os")) {
+    static const struct {
+      Text name;
+      int flag;
+    } flags[] = {{"O_RDONLY", 0},    {"O_WRONLY", 1},    {"O_RDWR", 2},
+                 {"O_CREATE", 64},   {"O_EXCL", 128},    {"O_TRUNC", 512},
+                 {"O_APPEND", 1024}, {"O_SYNC", 1052672}};
+
+    for (size_t k = 0; k < sizeof flags / sizeof flags[0]; k++) {
+      if (same(flags[k].name, member)) {
+        return format(p, "%d", flags[k].flag);
+      }
+    }
+    if (word(member, "ErrExist ErrNotExist ErrPermission ErrDeadlineExceeded")) {
+      p->libraries |= OS_FILES;
+      p->collections = p->channels = 1;
+      return format(p, "$os%s", member);
+    }
   }
   if (same(i->path, "os") && word(member, "Stdin Stdout Stderr")) {
     p->libraries |= STDIO;

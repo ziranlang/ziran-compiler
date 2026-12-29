@@ -2,11 +2,24 @@
  * the values before later assignments, even when the call runs later. */
 static void schedule(Parser *p, int deferred) {
   Text callee;
+  int arity = -1;
+  GoImport *pkg = imported(p, p->tok->text);
   if (p->printer && take(p, p->printer)) {
     need(p, ".");
     need(p, "Println");
     p->printed = 1;
     callee = "$print";
+  } else if (pkg) {
+    pkg->used = 1;
+    pop(p);
+    need(p, ".");
+    Text member = name(p);
+    size_t index = bind_adapter(p, pkg->path, member);
+    if (index == LIB_COUNT) {
+      fail(p, "unsupported scheduled package function");
+    }
+    arity = library[index].arity;
+    callee = format(p, "$lib%zu", index);
   } else {
     callee = id(p);
   }
@@ -24,6 +37,12 @@ static void schedule(Parser *p, int deferred) {
     }
   }
   need(p, ")");
+  if (arity >= 0 && (unsigned)arity != i) {
+    fail(p, "invalid scheduled argument count");
+  }
+  if (pkg && arity < 0 && !same(callee, "$print")) {
+    args = format(p, "[%s]", args);
+  }
   emit(p, format(p, "%s.push(()=>{%s(%s);});}", deferred ? "$deferred" : "$ready",
                  callee, args));
   if (!deferred) {

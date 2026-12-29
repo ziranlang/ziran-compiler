@@ -346,7 +346,7 @@ static Text primary(Parser *p) {
   if (take(p, "*")) {
     return format(p, "%s.get()", id(p));
   }
-  if (at(p, "imag") || at(p, "real")) {
+  if ((at(p, "imag") || at(p, "real")) && same(p->tok->next->text, "(")) {
     Text part = pop(p);
     need(p, "(");
     Text v = expression(p, 1);
