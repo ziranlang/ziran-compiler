@@ -31,6 +31,7 @@ static inline int memfd_create(const char *name, unsigned flags) {
     free(file);
     return __c_path_error(ENOMEM);
   }
+  __c_record_owner(file);
   file->memfd = 1;
   file->handles = 1;
   file->ino = __c_next_ino++;

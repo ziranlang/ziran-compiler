@@ -1,5 +1,6 @@
 #ifndef ZIRAN_FILESYSTEM_H
 #define ZIRAN_FILESYSTEM_H
+#include <__identity.h>
 
 struct __c_xattr {
   char *name;
@@ -22,6 +23,9 @@ typedef struct __c_file {
   long modified_ns, accessed_ns;
   unsigned long ino;
   unsigned mode;
+  uid_t uid;
+  gid_t gid;
+  int owner_error;
   size_t aliases;
   char *symlink;
   struct __c_xattr *attributes;
@@ -29,6 +33,16 @@ typedef struct __c_file {
   struct __c_file *inode;
   struct __c_file *next;
 } __c_file;
+
+/* Keep the creation-time error on hosts without process credentials. Files
+ * remain usable, but metadata must never report zero-filled IDs as root. */
+static inline void __c_record_owner(__c_file *file) {
+  int saved = errno;
+  if (__c_file_identity(&file->uid, &file->gid) < 0) {
+    file->owner_error = errno;
+  }
+  errno = saved;
+}
 
 static inline int __c_is_fifo(const __c_file *file) {
   return (file->mode & 0170000) == 0010000;
@@ -54,6 +68,7 @@ static inline struct __c_namespace *__c_namespace_get(void) {
     state->root.directory = 1;
     state->root.mode = 0040755;
     state->root.ino = 1;
+    __c_record_owner(&state->root);
     state->next_ino = 2;
     state->creation_mask = 0022;
   }
@@ -224,6 +239,7 @@ static inline __c_file *__c_create(const char *name, int directory) {
     return NULL;
   }
   strcpy(file->name, name);
+  __c_record_owner(file);
   file->directory = directory;
   file->modified = file->accessed = file->changed = __c_file_time();
   file->mode = (directory ? 0040777 : 0100666) & ~__c_creation_mask;

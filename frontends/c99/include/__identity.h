@@ -14,6 +14,19 @@ static inline int __c_identity(int kind, pid_t pid, zx_value *values) {
   return 0;
 }
 
+static inline int __c_file_identity(uid_t *uid, gid_t *gid) {
+  zx_value values;
+  if (__c_identity(1, 0, &values) < 0) {
+    return -1;
+  }
+  *uid = (uid_t)(long)zxv_as_number(zxv_get(values, zxv_number(2)));
+  if (__c_identity(2, 0, &values) < 0) {
+    return -1;
+  }
+  *gid = (gid_t)(long)zxv_as_number(zxv_get(values, zxv_number(2)));
+  return 0;
+}
+
 static inline double __c_identity_field(int kind, pid_t pid, int field) {
   zx_value data;
   if (__c_identity(kind, pid, &data) < 0) {

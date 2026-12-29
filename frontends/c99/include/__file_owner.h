@@ -4,19 +4,6 @@
 
 /* The image namespace maps just the caller's effective UID and GID.
  * Reject unmapped IDs. No operation changes host filesystem ownership. */
-static inline int __c_file_identity(uid_t *uid, gid_t *gid) {
-  zx_value values;
-  if (__c_identity(1, 0, &values) < 0) {
-    return -1;
-  }
-  *uid = (uid_t)(long)zxv_as_number(zxv_get(values, zxv_number(2)));
-  if (__c_identity(2, 0, &values) < 0) {
-    return -1;
-  }
-  *gid = (gid_t)(long)zxv_as_number(zxv_get(values, zxv_number(2)));
-  return 0;
-}
-
 static inline int __c_chown_file(__c_file *file, uid_t owner, gid_t group) {
   if (!file) {
     return -1;
@@ -31,6 +18,12 @@ static inline int __c_chown_file(__c_file *file, uid_t owner, gid_t group) {
     }
     if ((owner != (uid_t)-1 && owner != uid) || (group != (gid_t)-1 && group != gid)) {
       return __c_path_error(EINVAL);
+    }
+    if (owner != (uid_t)-1) {
+      file->uid = owner;
+    }
+    if (group != (gid_t)-1) {
+      file->gid = group;
     }
   }
   /* Linux drops set-user-ID on non-directories and set-group-ID only

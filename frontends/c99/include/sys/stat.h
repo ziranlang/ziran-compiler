@@ -8,6 +8,7 @@
 #define S_IFCHR 0020000
 #define S_IFBLK 0060000
 #define S_IFSOCK 0140000
+#define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)
 #define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)
 #define S_IFDIR 0040000
 #define S_IFREG 0100000
@@ -118,6 +119,8 @@ static inline int chmod(const char *path, mode_t mode) {
   ino_t st_ino;                                                                        \
   nlink_t st_nlink;                                                                    \
   mode_t st_mode;                                                                      \
+  uid_t st_uid;                                                                        \
+  gid_t st_gid;                                                                        \
   off64_t st_size;                                                                     \
   struct timespec st_atim, st_mtim, st_ctim
 
@@ -138,6 +141,11 @@ static inline int __c_stat_file(__c_file *file, struct stat *out) {
   if (!file) {
     return -1;
   }
+  if (file->owner_error) {
+    return __c_path_error(file->owner_error);
+  }
+  out->st_uid = file->uid;
+  out->st_gid = file->gid;
   out->st_mode = file->mode;
   /* All image-local paths belong to a single filesystem. */
   out->st_dev = 1;

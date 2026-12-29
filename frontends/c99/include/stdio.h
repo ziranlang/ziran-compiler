@@ -101,6 +101,7 @@ static inline FILE *tmpfile(void) {
     free(f);
     return NULL;
   }
+  __c_record_owner(f->file);
   f->file->handles = 1;
   f->readable = f->writable = 1;
   return f;

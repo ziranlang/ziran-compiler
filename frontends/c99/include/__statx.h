@@ -17,11 +17,6 @@ static inline int statx(int fd, const char *path, int flags, unsigned mask,
   if (!out) {
     return __c_path_error(EFAULT);
   }
-  uid_t uid;
-  gid_t gid;
-  if (__c_file_identity(&uid, &gid) < 0) {
-    return -1;
-  }
   struct stat basic;
   if (__c_stat_file(file, &basic) < 0) {
     return -1;
@@ -30,8 +25,8 @@ static inline int statx(int fd, const char *path, int flags, unsigned mask,
   out->stx_mask = STATX_BASIC_STATS;
   out->stx_blksize = 4096;
   out->stx_nlink = basic.st_nlink;
-  out->stx_uid = uid;
-  out->stx_gid = gid;
+  out->stx_uid = basic.st_uid;
+  out->stx_gid = basic.st_gid;
   out->stx_mode = basic.st_mode;
   out->stx_ino = basic.st_ino;
   out->stx_size = basic.st_size;

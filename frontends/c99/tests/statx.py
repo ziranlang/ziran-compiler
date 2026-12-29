@@ -20,7 +20,8 @@ def main():
     cases = [('statx', None, None)]
     if args.xcode:
         root = args.xcode.resolve(strict=True)
-        cases += [('exec-server', 'TEST_EXEC_SERVER', root / 'exec-server/src/linux_files.c'),
+        cases += [('uds', 'TEST_UDS', root / 'uds/src/socket_path.c'),
+                  ('exec-server', 'TEST_EXEC_SERVER', root / 'exec-server/src/linux_files.c'),
                   ('rollout', 'TEST_ROLLOUT', root / 'rollout/src/list_files.c')]
     with tempfile.TemporaryDirectory(prefix='statx-') as tmp:
         work = Path(tmp)

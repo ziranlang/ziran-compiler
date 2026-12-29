@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #define CHECK(x)                                                                       \
@@ -20,6 +21,17 @@
 int main(void) {
   struct statx named, bound;
   struct stat st;
+  struct stat64 wide;
+  uid_t uid = geteuid();
+  gid_t gid = getegid();
+  CHECK(S_ISSOCK(S_IFSOCK | 0600) && !S_ISSOCK(S_IFREG));
+#ifdef ZIRAN_C99_LINUX_STAT_H
+  CHECK(!stat("/", &st) && st.st_uid == uid && st.st_gid == gid);
+#endif
+#ifdef TEST_UDS
+  CHECK(!xcode_uds_private("private") && !xcode_uds_private("private"));
+  CHECK(!xcode_uds_is_socket("private") && !rmdir("private"));
+#endif
   unsigned mask = STATX_BASIC_STATS | STATX_BTIME;
   CHECK(sizeof named == 256 && sizeof named.stx_mtime == 16);
   CHECK(IFTODT(S_IFREG | 0644) == DT_REG && DTTOIF(DT_REG) == S_IFREG);
@@ -28,6 +40,12 @@ int main(void) {
   CHECK(IFTODT(S_IFIFO) == DT_FIFO && DTTOIF(DT_FIFO) == S_IFIFO);
   CHECK(IFTODT(S_IFSOCK) == DT_SOCK && DTTOIF(DT_CHR) == S_IFCHR);
   CHECK(IFTODT(S_IFBLK) == DT_BLK && DTTOIF(DT_UNKNOWN) == 0);
+  FILE *temp = tmpfile();
+  CHECK(temp && !fstat(fileno(temp), &st) && st.st_uid == uid && st.st_gid == gid);
+  CHECK(!fclose(temp));
+  int memory = memfd_create("ownership", 0);
+  CHECK(memory >= 0 && !fstat(memory, &st) && st.st_uid == uid && st.st_gid == gid);
+  CHECK(!close(memory));
   CHECK(mkdir("tree", 0700) == 0);
   int dir = open("tree", O_PATH | O_DIRECTORY);
   CHECK(dir >= 0);
@@ -42,6 +60,14 @@ int main(void) {
 #endif
   CHECK(named.stx_mode == st.st_mode && named.stx_ino == st.st_ino);
   CHECK(named.stx_uid == geteuid() && named.stx_gid == getegid());
+  CHECK(st.st_uid == uid && st.st_gid == gid);
+  CHECK(!link("tree/leaf", "tree/alias"));
+  CHECK(!stat64("tree/alias", &wide) && wide.st_ino == named.stx_ino &&
+        wide.st_uid == uid && wide.st_gid == gid);
+  CHECK(!fstatat64(dir, "alias", &wide, 0) && wide.st_uid == uid && wide.st_gid == gid);
+  CHECK(!statx(dir, "alias", 0, mask, &bound) && bound.stx_uid == uid &&
+        bound.stx_gid == gid && bound.stx_nlink == 2);
+  CHECK(!unlink("tree/alias"));
   CHECK(named.stx_size == 5 && named.stx_nlink == 1);
   CHECK(named.stx_atime.tv_sec == times[0].tv_sec &&
         named.stx_atime.tv_nsec == 123456789);
@@ -53,6 +79,8 @@ int main(void) {
         bound.stx_ino == named.stx_ino);
   CHECK(!syscall(SYS_statx, dir, "link", AT_SYMLINK_NOFOLLOW, mask, &bound));
   CHECK(IFTODT(bound.stx_mode) == DT_LNK && bound.stx_size == 4);
+  CHECK(!lstat64("tree/link", &wide) && S_ISLNK(wide.st_mode) && wide.st_uid == uid &&
+        wide.st_gid == gid);
   DIR *stream = opendir("tree");
   CHECK(stream != NULL);
   struct dirent *entry;
@@ -95,6 +123,8 @@ int main(void) {
   CHECK(syscall(SYS_statx, dir, "link", 0, mask, &bound) == -1 && errno == ENOENT);
   CHECK(!syscall(SYS_statx, fd, "", AT_EMPTY_PATH, mask, &bound));
   CHECK(bound.stx_ino == named.stx_ino && !bound.stx_nlink && bound.stx_size == 5);
+  CHECK(!fstat64(fd, &wide) && wide.st_uid == uid && wide.st_gid == gid);
+  CHECK(bound.stx_uid == uid && bound.stx_gid == gid);
   CHECK(!close(fd) && !unlinkat(dir, "link", 0) && !close(dir) && !rmdir("tree"));
   puts("statx and directory types passed");
   return 0;
