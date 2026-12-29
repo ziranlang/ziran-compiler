@@ -69,3 +69,20 @@
     {"bytes", "TrimSpace", 1, BYTES,
      "const s=$string(a);const lo=$byteLen(s)-$byteLen(s.trimStart());return "
      "$part(a,lo,lo+$byteLen(s.trim()),null);"},
+    {"unicode/utf8", "AppendRune", 2, BYTES, "return $extend(a,$encode($string(b)));"},
+    {"unicode/utf8", "EncodeRune", 2, BYTES,
+     "const encoded=$encode($string(b));if(encoded.length>a.length)throw 'short "
+     "buffer';for(let i=0;i<encoded.length;i++)$store(a,i,encoded[i]);return "
+     "encoded.length;"},
+    {"unicode/utf8", "DecodeRune", 1, BYTES, "return $decodeAt(a,0);"},
+    {"unicode/utf8", "DecodeLastRune", 1, BYTES,
+     "if(a.length===0)return [65533,0];let "
+     "i=a.length-1;while(i>0&&a.length-i<4&&($read(a,i)&192)===128)i--;const "
+     "r=$decodeAt(a,i);return i+r[1]===a.length?r:[65533,1];"},
+    {"unicode/utf8", "FullRune", 1, BYTES, "return $decodeAt(a,0)[2];"},
+    {"unicode/utf8", "RuneCount", 1, BYTES,
+     "let count=0;for(let i=0;i<a.length;){i+=$decodeAt(a,i)[1];count++;}return "
+     "count;"},
+    {"unicode/utf8", "Valid", 1, BYTES,
+     "for(let i=0;i<a.length;){const r=$decodeAt(a,i);if(r[0]===65533&&r[1]===1)return "
+     "false;i+=r[1];}return true;"},

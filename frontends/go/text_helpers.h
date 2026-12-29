@@ -39,6 +39,16 @@ static void text_helpers(Parser *p) {
          "return $array(out,null,null,'');}");
   }
   if (p->libraries & BYTES) {
+    /* The third field distinguishes an incomplete prefix from an invalid one. */
+    emit(p, "function $decodeAt(a:any,i:number):any{if(i>=a.length)return "
+            "[65533,0,false];const x=$read(a,i);if(x<128)return "
+            "[x,1,true];if(x<194||x>244)return [65533,1,true];const "
+            "n=x<224?2:x<240?3:4;let r=x&(127>>n);for(let "
+            "j=1;j<n;j++){if(i+j>=a.length)return [65533,1,false];const "
+            "b=$read(a,i+j);if((b&192)!==128)return "
+            "[65533,1,true];if(j===1&&((x===224&&b<160)||(x===237&&b>=160)||(x===240&&"
+            "b<144)||(x===244&&b>=144)))return [65533,1,true];r=r*64+(b&63);}return "
+            "[r,n,true];}");
     emit(p, "function $encode(s:string):number[]{const out:number[]=[];for(const ch of "
             "s){const "
             "r=Number(ch.codePointAt(0));if(r<128){out.push(r);continue;}if(r<2048)out."
@@ -49,12 +59,9 @@ static void text_helpers(Parser *p) {
             "function $bytes(s:string):any{return $array($encode(s),null,null,0);}"
             "function $string(a:any):string{if(typeof a==='number')return "
             "String.fromCodePoint($width(a)<0?65533:a);if(typeof a==='string')return "
-            "a;let s='';for(let i=0;i<a.length;i++){const x=$read(a,i);const "
-            "n=x<128?1:x<194?0:x<224?2:x<240?3:x<245?4:0;if(!n||i+n>a.length)throw "
-            "'invalid UTF-8';let r=n===1?x:x&(127>>n);for(let j=1;j<n;j++){const "
-            "b=$read(a,++i);if((b&192)!==128)throw 'invalid "
-            "UTF-8';r=r*64+(b&63);}if($width(r)!==n)throw 'invalid "
-            "UTF-8';s+=String.fromCodePoint(r);}return s;}"
+            "a;let s='';for(let i=0;i<a.length;){const "
+            "r=$decodeAt(a,i);if(r[0]===65533&&r[1]===1)throw 'invalid "
+            "UTF-8';s+=String.fromCodePoint(r[0]);i+=r[1];}return s;}"
             "function "
             "$matches(a:any,b:any,i:number):boolean{if(i<0||i+b.length>a.length)return "
             "false;for(let k=0;k<b.length;k++)if($read(a,i+k)!==$read(b,k))return "
