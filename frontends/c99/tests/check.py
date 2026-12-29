@@ -53,6 +53,10 @@ def sys_wait_output(package, output):
     return native_output(package, output, "tests/sys_wait.c")
 
 
+def child_signal_output(package, output):
+    return native_output(package, output, "tests/child_signal.c")
+
+
 def pidfd_output(package, output):
     return native_output(package, output, "tests/pidfd.c")
 
@@ -77,6 +81,7 @@ FIXTURES = (("c99-frontend", "tests/main.c", native_output),
             ("c99-sys-types", "tests/sys_types.c", sys_types_output),
             ("c99-pipe-size", "tests/pipe_size.c", pipe_size_output),
             ("c99-pidfd", "tests/pidfd.c", pidfd_output),
+            ("c99-child-signal", "tests/child_signal.c", child_signal_output),
             ("c99-spawn-child", "tests/spawn_child.c", spawn_child_output),
             ("c99-sys-wait", "tests/sys_wait.c", sys_wait_output),
             ("c99-static-values", "tests/static_values.c", static_values_output),

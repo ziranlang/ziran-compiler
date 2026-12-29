@@ -2,8 +2,10 @@
 #define ZIRAN_SIGNAL_SEND_H
 #include <__identity.h>
 
-/* Signal delivery is confined to the current image. Never forward a guest
- * request to a host process, group, or native thread. */
+#include <limits.h>
+
+/* Keep self and thread delivery inside the image. Only kill and killpg
+ * can request delivery through the owning process service. */
 static inline int __c_send_self(int thread, int number, int code, union sigval value) {
   if (number < 0 || number > 64) {
     errno = EINVAL;
@@ -24,16 +26,31 @@ static inline int __c_send_self(int thread, int number, int code, union sigval v
 }
 
 static inline int kill(pid_t pid, int number) {
-  if (pid <= 0) {
+  if (pid == 0 || pid == -1 || pid == INT_MIN) {
     errno = ENOTSUP;
     return -1;
   }
-  if (pid != getpid()) {
-    errno = ESRCH;
+  if (pid > 0 && pid == getpid()) {
+    union sigval value = {0};
+    return __c_send_self(0, number, SI_USER, value);
+  }
+  zx_value request = zxv_record("child", zxv_string("signal"), "target",
+                                zxv_number(pid), "signal", zxv_number(number));
+  zx_value reply = zxv_call1(zxv_value_service("process"), request);
+  int error = (int)zxv_as_number(zxv_get(reply, zxv_number(0)));
+  if (error) {
+    errno = error;
     return -1;
   }
-  union sigval value = {0};
-  return __c_send_self(0, number, SI_USER, value);
+  return 0;
+}
+
+static inline int killpg(pid_t group, int number) {
+  if (group <= 1) {
+    errno = group < 0 ? EINVAL : ENOTSUP;
+    return -1;
+  }
+  return kill(-group, number);
 }
 
 static inline int tgkill(pid_t pid, pid_t tid, int number) {
