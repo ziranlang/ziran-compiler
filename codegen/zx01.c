@@ -759,34 +759,50 @@ static uint32_t defined_type(const Lower *l, const ZxInstruction *op,
   }
 }
 
-/* Only differing states with a nonempty source and a non-dynamic target
- * can change a join. Keep the scalar merge as the single definition of
- * numeric promotion, including the partial vector at the end of a row. */
-static int merge_row(unsigned char *target, const unsigned char *state, size_t width) {
+/* Index of the lowest set bit in a nonempty liveness word. The portable
+   C frontend can use the five high bits of a de Bruijn product. */
+static unsigned live_index(uint32_t mask) {
+#if defined(__GNUC__) || defined(__clang__)
+  return __builtin_ctz(mask);
+#else
+  static const unsigned char index[32] = {0,  1,  28, 2,  29, 14, 24, 3,  30, 22, 20,
+                                          15, 25, 17, 4,  8,  31, 27, 13, 23, 21, 19,
+                                          16, 7,  26, 12, 18, 6,  11, 5,  10, 9};
+  return index[((mask & (0u - mask)) * 0x077cb531u) >> 27];
+#endif
+}
+
+/* The backward fixed point includes values carried through a block without
+   a local read. Any other register is overwritten before it can affect a
+   successor, so a difference there cannot require another visit. */
+static int merge_row(unsigned char *target, const unsigned char *state,
+                     const uint32_t *live, size_t width) {
   int changed = 0;
-  size_t r = 0;
+  for (size_t r = 0; r < width; r += 32) {
+    uint32_t mask = live[r / 32];
 #if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
-  for (; width - r >= 16; r += 16) {
-    __m128i x, y;
-    memcpy(&x, target + r, sizeof x);
-    memcpy(&y, state + r, sizeof y);
-    __m128i unchanged = _mm_or_si128(
-        _mm_cmpeq_epi8(x, y), _mm_or_si128(_mm_cmpeq_epi8(x, _mm_set1_epi8(-1)),
-                                           _mm_cmpeq_epi8(y, _mm_setzero_si128())));
-    unsigned mask = 0xffffu ^ (unsigned)_mm_movemask_epi8(unchanged);
+    if (mask && width - r >= 32) {
+      for (unsigned half = 0; half < 32; half += 16) {
+        __m128i x, y;
+        memcpy(&x, target + r + half, sizeof x);
+        memcpy(&y, state + r + half, sizeof y);
+        __m128i unchanged = _mm_or_si128(
+            _mm_cmpeq_epi8(x, y), _mm_or_si128(_mm_cmpeq_epi8(x, _mm_set1_epi8(-1)),
+                                               _mm_cmpeq_epi8(y, _mm_setzero_si128())));
+        mask &= ~((uint32_t)_mm_movemask_epi8(unchanged) << half);
+      }
+    }
+#endif
     while (mask) {
-      size_t i = r + __builtin_ctz(mask);
-      unsigned char merged = merge_states(target[i], state[i]);
-      changed |= merged != target[i];
-      target[i] = merged;
+      size_t i = r + live_index(mask);
+      unsigned char x = target[i], y = state[i];
+      if (x != y && y && x != 0xff) {
+        unsigned char merged = merge_states(x, y);
+        changed |= merged != x;
+        target[i] = merged;
+      }
       mask &= mask - 1;
     }
-  }
-#endif
-  for (; r < width; ++r) {
-    unsigned char merged = merge_states(target[r], state[r]);
-    changed |= merged != target[r];
-    target[r] = merged;
   }
   return changed;
 }
@@ -887,7 +903,7 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end, int inputs
       if (changed) {
         memcpy(target, state, width);
       } else {
-        changed = merge_row(target, state, width);
+        changed = merge_row(target, state, l->live + t * l->width, width);
       }
       if (changed && seen[t] != 2) {
         seen[t] = 2;
@@ -900,20 +916,23 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end, int inputs
     return;
   }
   for (uint32_t b = 1; b <= count; ++b) {
-    for (uint32_t r = 0; r < f->registers; ++r) {
-      unsigned char *type = in + b * width + r;
-      if (*type == 0xff) {
-        *type = ZX01_DYN;
-      } else if (flow_word(*type)) {
-        words[b * width + r] = *type == FLOW_UNSIGNED ? 4
-                               : *type == FLOW_WORD   ? 3 | ENTRY_BOTH
-                                                      : 3;
-        *type = ZX01_F64;
-      }
-      if (zx01_scalar(*type) && word_bit(l->live + b * l->width, r) &&
-          l->flow[r] != FLOW_SHARED) {
-        l->flow[r] = FLOW_ARGUMENT;
-        l->spill[r] = NONE;
+    const uint32_t *live = l->live + b * l->width;
+    for (size_t w = 0; w < l->width; ++w) {
+      for (uint32_t mask = live[w]; mask; mask &= mask - 1) {
+        size_t r = w * 32 + live_index(mask);
+        unsigned char *type = in + b * width + r;
+        if (*type == 0xff) {
+          *type = ZX01_DYN;
+        } else if (flow_word(*type)) {
+          words[b * width + r] = *type == FLOW_UNSIGNED ? 4
+                                 : *type == FLOW_WORD   ? 3 | ENTRY_BOTH
+                                                        : 3;
+          *type = ZX01_F64;
+        }
+        if (zx01_scalar(*type) && l->flow[r] != FLOW_SHARED) {
+          l->flow[r] = FLOW_ARGUMENT;
+          l->spill[r] = NONE;
+        }
       }
     }
   }
@@ -3626,7 +3645,7 @@ static void emit_body(Graph *image, Graph *body, LineTable *table, Linkage *link
     /* The encoder leaves the destination untouched if the prefix does not
        fit. Size it separately only when we need to grow the image. */
     size_t prefix = zx01_encode_block((unsigned char *)image->words + at,
-                                     image->capacity * 4 - at, src + 1, params, ops);
+                                      image->capacity * 4 - at, src + 1, params, ops);
     if (!prefix) {
       prefix = zx01_encode_block(NULL, 0, src + 1, params, ops);
       if (!prefix || prefix > (UINT32_MAX & ~3u) - at) {
