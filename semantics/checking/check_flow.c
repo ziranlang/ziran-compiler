@@ -739,6 +739,46 @@ static void predicate(Check *c, Node *n, Type *type, int truth) {
   prove_assigned(c, n, type);
 }
 
+/* An assertion can affect subsequent flow only through a dotted name whose
+ * signature is available without inferring an initializer. */
+static int assertion_target(Node *callee) {
+  Node *root = callee;
+  int inferred = 0;
+  while (root->kind == N_GET) {
+    if (root->c) { /* A super access has a synthetic cast on its receiver. */
+      return 1;
+    }
+    Type *receiver = root->a->type;
+    for (Symbol *s = receiver ? receiver->properties : NULL; s; s = s->next) {
+      if (!strcmp(s->name, root->text)) {
+        Node *decl = s->declaration;
+        inferred |= decl && decl->kind == N_PROPERTY &&
+                    !(decl->flags & F_METHOD_NAME) && !decl->annotation && decl->b;
+        break;
+      }
+    }
+    root = root->a;
+  }
+  if (root->kind != N_NAME) {
+    source_diagnostic(callee->source, callee->start,
+                      "TS2776: Assertions require the call target to be an identifier "
+                      "or qualified name.");
+    return 0;
+  }
+  Node *decl = root->symbol ? root->symbol->declaration : NULL;
+  Node *init = decl && decl->kind == N_BIND ? decl->b : NULL;
+  int namespace_object = init && init->kind == N_CALL && init->a->kind == N_FUNCTION &&
+                         init->a->a && (init->a->a->flags & F_NAMESPACE);
+  if (inferred || (init && !decl->annotation && !namespace_object &&
+                   !(init->kind == N_FUNCTION && (init->flags & F_CLASS)))) {
+    source_diagnostic(callee->source, callee->start,
+                      "TS2775: Assertions require every name in the call target to be "
+                      "declared with an explicit type annotation.");
+    return 0;
+  }
+  return 1;
+}
+
 static void narrow_call(Check *c, Node *n, int assertion, int truth) {
   if (n->kind != N_CALL ||
       (!n->items && n->a->kind != N_GET && n->a->kind != N_INDEX)) {
@@ -750,6 +790,9 @@ static void narrow_call(Check *c, Node *n, int assertion, int truth) {
   }
   if (type->kind != ZX_FUNCTION || type->assertion != assertion ||
       (!type->predicate && !assertion)) {
+    return;
+  }
+  if (assertion && !assertion_target(n->a)) {
     return;
   }
   Node *argument = n->items;

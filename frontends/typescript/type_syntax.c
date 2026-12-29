@@ -354,6 +354,12 @@ void parse_member_name(Parser *p, Node *member) {
  * descriptors. JavaScript arity errors must also stop dynamic compilation. */
 void parse_check_accessor(Node *fn, size_t name_start, int setter) {
   int signature = fn->kind == N_TYPE_FUNCTION;
+  Node *result = signature ? fn->a : fn->annotation;
+  if (!setter && result && result->kind == N_TYPE_PREDICATE) {
+    source_diagnostic(fn->source, result->start,
+                      "TS1228: A type predicate is only allowed in return type "
+                      "position for functions and methods.");
+  }
   Node *param = fn->items;
   int javascript = frontend_javascript_source(fn->source);
   void (*report)(Source *, size_t, const char *, ...) =
@@ -495,6 +501,11 @@ static Node *signature(Parser *p, int constructor, const char *separator,
   }
   token_expect(l, separator);
   fn->a = parse_type(p);
+  if (constructor && fn->a->kind == N_TYPE_PREDICATE) {
+    source_diagnostic(fn->source, fn->a->start,
+                      "TS1228: A type predicate is only allowed in return type "
+                      "position for functions and methods.");
+  }
   return fn;
 }
 
