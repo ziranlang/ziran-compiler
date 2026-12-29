@@ -533,12 +533,21 @@ static unsigned nullish_parts(Type *t) {
   return t->kind == ZX_VOID && t->name && !strcmp(t->name, "undefined") ? 2 : 0;
 }
 
+/* A property path can be named in a diagnostic only when its root is a
+ * reference. Calls and other computed receivers describe the object instead. */
+static int named_operand(Node *value) {
+  while (value->kind == N_GET ||
+         (value->kind == N_INDEX && value->b->kind == N_STRING)) {
+    value = value->a;
+  }
+  return value->kind == N_NAME;
+}
+
 /* Recover with the present alternatives. A wholly nullish operand has
  * already been diagnosed and should not also get an arithmetic error. */
 static Type *present_operand(Check *c, Node *value, size_t at, Type *type) {
   if (type->kind == TYPE_UNKNOWN && !type->syntax) {
-    if (value->kind == N_NAME || value->kind == N_GET ||
-        (value->kind == N_INDEX && value->b->kind == N_STRING)) {
+    if (named_operand(value)) {
       source_diagnostic(value->source, at, "TS18046: The value is of type 'unknown'.");
     } else {
       source_diagnostic(value->source, at, "TS2571: Object is of type 'unknown'.");
@@ -556,8 +565,7 @@ static Type *present_operand(Check *c, Node *value, size_t at, Type *type) {
     source_diagnostic(value->source, at, "TS18050: The value '%s' cannot be used here.",
                       what);
   } else if (!(at < value->start && value->source->text[at] == '(') &&
-             (value->kind == N_NAME || value->kind == N_GET ||
-              (value->kind == N_INDEX && value->b->kind == N_STRING))) {
+             named_operand(value)) {
     source_diagnostic(value->source, at, "TS%u: The value is possibly %s.",
                       18046 + parts, what);
   } else {
