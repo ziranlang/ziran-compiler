@@ -4661,6 +4661,14 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       f->class_indexes = indexes;
       if (n->c) {
         Type *base = frontend_type(f, scope, n->c);
+        /* Web IDL names are resolved by the host. A derived element still
+         * needs Element's typed members and its host property index. */
+        if (base->kind == TYPE_ANY && base->name && !strcmp(base->name, "WebIDL") &&
+            n->c->text &&
+            (!strcmp(n->c->text, "HTMLElement") ||
+             !strcmp(n->c->text, "HTMLButtonElement"))) {
+          base = frontend_dom_element(f, n->c->text);
+        }
         inherit_class_indexes(t, base);
         memcpy(t->disposal, base->disposal, sizeof t->disposal);
         /* An interface merged with this class can supply inherited members

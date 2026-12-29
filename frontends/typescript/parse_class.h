@@ -2133,6 +2133,14 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   int element =
       base && base->text &&
       (!strcmp(base->text, "HTMLElement") || !strcmp(base->text, "HTMLButtonElement"));
+  /* A custom element is an ordinary derived class. Its host constructor
+   * requires the registered subclass as new.target when allocating or
+   * upgrading the element. A source class can shadow either DOM name. */
+  int element_base = element && !source_base && !js_class && !p->ambient;
+  if (element_base) {
+    source_base = 1;
+    factory->flags |= F_NEW_TARGET;
+  }
   /* A TypeScript Error subclass constructs the native error and installs its
    * own members on it, as a source base does, instead of a host adapter. */
   int error_base = base && !source_base && !js_class && base->kind == N_NAME &&
@@ -3578,8 +3586,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   Node *body = factory->a = class_node(factory, N_BLOCK, NULL), *tail = NULL;
   parse_append(&body->items, &tail, before_super);
   Node *value = factory;
-  /* A source class already has an allocation function. Imported component
-   * bases and HTML elements supply their own extend adapter instead. */
+  /* Imported component bases supply their own extend adapter. */
   int adapter = base && !source_base && !dynamic_base && !error_base;
   char *brand = NULL;
   if (!js_class && !adapter && !null_base) {
@@ -3785,10 +3792,6 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     /* A host adapter has no return annotation on its initializer. Preserve
      * the implemented types on the call so their names still resolve. */
     value->d = interfaces;
-    if (element) {
-      value->flags |= F_CLASS;
-      value->annotation = class_node(base, N_TYPE_NAME, "any");
-    }
     /* Static initializers run once when the adapter creates the class. */
     if (statics->items) {
       factory->next = statics;
@@ -3828,6 +3831,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       receiver->a = class_call(factory, "[[Object]]", "construct", target);
       target->next = class_node(factory, N_NAME, "[[BaseArguments]]");
       target->next->next = class_node(factory, N_NAME, "[[NewTarget]]");
+    } else if (element_base) {
+      receiver->a = class_call(factory, "[[Object]]", "construct", base);
+      base->next = class_node(base, N_ARRAY, NULL);
+      base->next->items = base_arguments;
+      base->next->next = class_node(factory, N_NAME, "[[NewTarget]]");
     } else if (base) {
       /* A base constructor can explicitly return another receiver. Initialize
        * private state against that result, including host-owned objects. */
@@ -3957,7 +3965,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       }
     }
   }
-  if ((parent || value_base) && !js_class && base && base->kind == N_NAME) {
+  if ((parent || value_base || element_base) && !js_class && base &&
+      base->kind == N_NAME) {
     /* Static lookup follows the live base constructor. Install the link
      * before running initializers, which can read inherited values. */
     Node *link = class_node(name, N_EXPR, NULL);
