@@ -16,6 +16,9 @@ typedef struct {
   double number;
 } PsToken;
 
-/* Arena-owned. The count excludes the final TOK_END sentinel. */
+/* Arena-owned. The count excludes the final TOK_END sentinel.
+ * By default includes are relative to the including source. With ZIRAN_PS_INCLUDE
+ * set, all levels search the entry directory first, then the specified shared
+ * directory (absolute or relative to the entry directory). */
 PsToken *ps_lex(Source *source, size_t *count);
 #endif

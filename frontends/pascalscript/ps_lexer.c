@@ -1,4 +1,5 @@
 #include "ps_lexer.h"
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@ typedef struct {
   PsToken *tokens;
   size_t count, capacity;
   SymbolName *defines;
+  const char *entry, *include_dir;
 } PsLexer;
 typedef struct Branch Branch;
 
@@ -91,6 +93,40 @@ static PsToken *append(Input *in, int kind, size_t start) {
 
 static void scan(Input *in);
 
+static int absolute_path(const char *name) {
+  return *name == '/' || *name == '\\' || (name[0] && name[1] == ':');
+}
+
+/* Keep the actual opened path on Source, including the shared directory. */
+static char *include_path(Arena *arena, const char *base, const char *dir,
+                          const char *name) {
+  size_t prefix = 0;
+  if (!absolute_path(name) && (!dir || !absolute_path(dir))) {
+    for (size_t i = 0; base[i]; i++) {
+      if (base[i] == '/' || base[i] == '\\') {
+        prefix = i + 1;
+      }
+    }
+  }
+  size_t n = dir ? strlen(dir) : 0;
+  char *path = source_alloc(arena, prefix + n + strlen(name) + 2);
+  memcpy(path, base, prefix);
+  if (n) {
+    memcpy(path + prefix, dir, n);
+    prefix += n;
+    if (dir[n - 1] != '/' && dir[n - 1] != '\\') {
+      path[prefix++] = '/';
+    }
+  }
+  strcpy(path + prefix, name);
+  for (char *p = path; *p; p++) {
+    if (*p == '\\') {
+      *p = '/';
+    }
+  }
+  return path;
+}
+
 static void include(Input *in, size_t at, char *name) {
   Source *s = in->s;
   if (in->depth >= 64) {
@@ -107,23 +143,18 @@ static void include(Input *in, size_t at, char *name) {
   if (!*name) {
     source_error(s, at, "missing include path");
   }
-  size_t prefix = 0;
-  if (*name != '/' && *name != '\\' && name[1] != ':') {
-    for (size_t i = 0; s->path[i]; i++) {
-      if (s->path[i] == '/' || s->path[i] == '\\') {
-        prefix = i + 1;
-      }
-    }
-  }
-  char *path = source_alloc(s->arena, prefix + strlen(name) + 1);
-  memcpy(path, s->path, prefix);
-  strcpy(path + prefix, name);
-  for (char *p = path; *p; p++) {
-    if (*p == '\\') {
-      *p = '/';
-    }
-  }
+  const char *dir = in->lexer->include_dir;
+  const char *base = dir ? in->lexer->entry : s->path;
+  char *path = include_path(s->arena, base, NULL, name);
   FILE *f = fopen(path, "rb");
+  if (!f && errno == ENOENT && dir && !absolute_path(name)) {
+    char *shared = include_path(s->arena, base, dir, name);
+    f = fopen(shared, "rb");
+    if (!f) {
+      source_error(s, at, "cannot open include '%s' or '%s'", path, shared);
+    }
+    path = shared;
+  }
   if (!f) {
     source_error(s, at, "cannot open include '%s'", path);
   }
@@ -444,7 +475,8 @@ static void scan(Input *in) {
 }
 
 PsToken *ps_lex(Source *source, size_t *count) {
-  PsLexer lexer = {0};
+  const char *dir = getenv("ZIRAN_PS_INCLUDE");
+  PsLexer lexer = {.entry = source->path, .include_dir = dir && *dir ? dir : NULL};
   Input root = {&lexer, source, 0, 0, NULL};
   scan(&root);
   *count = lexer.count;

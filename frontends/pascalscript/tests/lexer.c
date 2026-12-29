@@ -1,5 +1,6 @@
 /* Link with ps_lexer.c, core/arena.c and core/diagnostics.c. Run in an empty
- * temporary directory with a subdirectory named parts. */
+ * temporary directory with a subdirectory named parts. Run again with
+ * ZIRAN_PS_INCLUDE=.. to exercise entry-relative lookup and shared includes. */
 #include "../ps_lexer.h"
 #include <assert.h>
 #include <stdio.h>
@@ -36,6 +37,27 @@ static void fixture(const char *path, const char *text) {
 }
 
 int main(void) {
+  const char *dir = getenv("ZIRAN_PS_INCLUDE");
+  if (dir && *dir) {
+    assert(!strcmp(dir, ".."));
+    fixture("shared.inc", "Foo {$I local.inc} {$I 'nested.inc'}");
+    fixture("local.inc", "Wrong");
+    fixture("parts/local.inc", "Correct");
+    fixture("nested.inc", "Bar");
+    const char input[] = "{$I shared.inc} {$I local.inc}";
+    Source entry = {"parts/main.ps", input, sizeof input - 1, &arena};
+    size_t count;
+    PsToken *tokens = ps_lex(&entry, &count);
+    assert(count == 4 && !strcmp(tokens[0].text, "foo"));
+    assert(!strcmp(tokens[0].source->path, "parts/../shared.inc"));
+    assert(!strcmp(tokens[1].text, "correct") && !strcmp(tokens[3].text, "correct"));
+    assert(!strcmp(tokens[1].source->path, "parts/local.inc"));
+    assert(!strcmp(tokens[2].source->path, "parts/../nested.inc"));
+    assert(tokens[2].start == 0 && tokens[2].end == 3);
+    source_free(&arena);
+    puts("Pascal Script shared includes passed");
+    return 0;
+  }
   fixture("parts/one.inc",
           "{$ifdef ok}\r\nFoo_1 := (*$include 'two.inc'*) {$undef Ok}{$endif}");
   fixture("parts/two.inc", "\xef\xbb\xbf$Fe");
