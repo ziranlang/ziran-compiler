@@ -6766,6 +6766,16 @@ static Type *document_type(Frontend *f) {
   property(f, document, "timeline", node, 0);
   property(f, document, "getAnimations", node, 0);
   if (!f->exclude_dom) {
+    property(f, document, "pictureInPictureEnabled", frontend_primitive(f, ZX_BOOLEAN),
+             0);
+    property(f, document, "pictureInPictureElement",
+             frontend_union(f, frontend_dom_element(f, "Element"),
+                            frontend_primitive(f, ZX_NULL)),
+             0);
+    property(f, document, "exitPictureInPicture",
+             library_function(f, frontend_promise(f, frontend_primitive(f, ZX_VOID)), 0,
+                              NULL, NULL, NULL),
+             0);
     Node usage = {.text = "FontFaceSet"};
     property(f, document, "fonts", frontend_library_type(f, f->library, &usage), 0);
     usage.text = "ViewTransition";
