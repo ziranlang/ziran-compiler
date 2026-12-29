@@ -4971,6 +4971,14 @@ Type *frontend_iteration_element_at(Frontend *f, Type *source, Node *at) {
   if (!method || method->kind != ZX_FUNCTION || !method->result) {
     return method && method->kind == TYPE_ANY ? method : NULL;
   }
+  /* The done branch of next() describes completion, not an element.
+   * Built-in iterator shapes already store the yield type separately. */
+  Type *iterator = method->result;
+  if (iterator->name && iterator->result &&
+      (!strcmp(iterator->name, "Generator") || !strcmp(iterator->name, "Iterator") ||
+       !strcmp(iterator->name, "ArrayIterator"))) {
+    return iterator->result;
+  }
   Type *next = check_property(f, method->result, "next");
   if (!next || next->kind != ZX_FUNCTION || !next->result) {
     return next && next->kind == TYPE_ANY ? next : NULL;

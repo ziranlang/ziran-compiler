@@ -1723,6 +1723,9 @@ int check_implementation(Type *implementation, Type *overload) {
   }
   /* Implementations may return a union of their overload results. Parameter
    * compatibility still follows the ordinary signature relation. */
+  /* Overload implementations are compared with the return contract erased,
+   * including any narrowing promised only by an overload. */
+  to.predicate = NULL;
   from.result = to.result;
   from.next = to.next = NULL;
   return signature_assignable(&from, &to, 0, &sig);

@@ -335,6 +335,13 @@ Type *frontend_indexed(Frontend *f, Type *object, Type *key) {
     read->result = key;
     return read;
   }
+  /* Preserve K when looking through T extends Record<K, V>. Widening K to
+   * its string constraint first loses the proof that the key belongs to T. */
+  if (object->syntax && object->syntax->kind == N_TYPE_PARAMETER && object->element &&
+      object->element->syntax && object->element->syntax->kind == N_TYPE_NAME &&
+      !strcmp(object->element->syntax->text, "Record")) {
+    return frontend_indexed(f, object->element, key);
+  }
   if (bound && bound != key) {
     return frontend_indexed(f, object, bound);
   }

@@ -2980,8 +2980,9 @@ imports:
   for (Node *n = m->tree->items; n; n = n->next) {
     /* A quoted module in an external module augments an existing import.
      * Probe bare names without making a missing package a fatal load error. */
-    if ((n->kind == N_BLOCK || n->kind == N_EMPTY) && (n->flags & F_EXPORT) &&
-        n->text && n->name_start) {
+    if ((n->kind == N_BLOCK ||
+         (n->kind == N_EMPTY && !(n->flags & F_FUNCTION_SIGNATURE))) &&
+        (n->flags & F_EXPORT) && n->text && n->name_start) {
       const char *name = n->text;
       ImportDomain domain = library_sdk(f, m->path) ? SDK_IMPORT : PROJECT_IMPORT;
       int found = name[0] == '.' || host_absolute(name)
@@ -3802,8 +3803,8 @@ static void link_value_parents(Frontend *f) {
   int parent_free = f->modules != NULL;
   for (SourceModule *m = f->modules; m; m = m->next) {
     const char *at = strstr(m->path, library);
-    parent_free &= m->tree ? m->tree->literal_print
-                           : m->c99 && !((C99 *)m->c99)->uses_value_api;
+    parent_free &=
+        m->tree ? m->tree->literal_print : m->c99 && !((C99 *)m->c99)->uses_value_api;
     needed |= m->tree != NULL;
     if (at && !strcmp(at + sizeof library - 1, "promise.c")) {
       f->promise_library = m;

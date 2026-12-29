@@ -2069,7 +2069,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       if (base->kind == N_GET && base->name_start) {
         base->start = base->name_start;
       }
-      check_yield_result(p, base);
+      check_consumed_yield(p, base, 0);
     } else {
       base = make(p, N_NAME);
       base->text = parse_name(p);
@@ -2441,7 +2441,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                      member->text);
       }
       computed_key_types(member->d, factory->type_parameters, 0);
-      check_yield_result(p, member->d);
+      check_consumed_yield(p, member->d, 0);
     }
     int index_signature = member->a && !strcmp(member->text, "[]");
     if (index_signature && is_static) {
@@ -2619,6 +2619,19 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       class_missing_implementation(missing_signatures, NULL);
       class_preserve_signatures(missing_signatures, signatures, shape, statics,
                                 &properties, &last_static);
+    }
+    /* A rejected this receiver cannot supply a key type. Avoid cascading
+     * errors from inferring the call outside its class. */
+    if (!js_class && is_method && member->d) {
+      Node *receiver = member->d;
+      while (receiver->kind == N_CALL || receiver->kind == N_GET ||
+             receiver->kind == N_INDEX) {
+        receiver = receiver->a;
+      }
+      if (receiver->kind == N_NAME && !strcmp(receiver->text, "this")) {
+        member->d = class_node(member->d, N_STRING, member->text);
+        member->d->text_length = strlen(member->text);
+      }
     }
     if (!js_class && !is_method && member->d &&
         ((member->d->kind != N_NAME && member->d->kind != N_GET &&

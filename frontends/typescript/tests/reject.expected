@@ -5,6 +5,8 @@ callback-inference-errors.ts TS7008@3:13 TS2322@8:7 TS2322@9:7 TS2322@16:7 TS232
 class-field-inheritance.ts TS7008@6:11 TS2322@8:7 TS2300@10:11 TS2564@10:11 TS2300@11:7 TS2300@14:7 TS2775@20:5 TS2776@21:5
 class-member-checks.ts TS2565@4:24 TS2300@11:10 TS2699@11:10 TS2322@21:3
 class-override-missing.ts TS4113@7:14 TS4113@15:19
+class-yield-keys.ts TS2465@5:4 TS7057@9:34 TS7057@11:7
+default-overload.ts TS7010@1:25 TS7010@3:25
 compound-flow.ts TS2454@2:1 TS2454@3:1 TS2454@3:11 TS2454@4:1 TS18050@10:10 TS18050@11:10 TS2322@15:1 TS2322@16:7
 computed-member-key-function.ts TS2322@4:7
 computed-member-key.ts TS2741@10:7 TS7053@12:1 TS2322@13:36

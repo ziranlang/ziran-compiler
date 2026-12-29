@@ -1115,11 +1115,12 @@ static Node *template(Parser *p, Node *tag) {
 
 /* Without a declared generator result or a contextual type, a consumed
  * yield has no type for the value supplied by the next call. */
-static void check_yield_result(Parser *p, Node *value) {
+static void check_consumed_yield(Parser *p, Node *value, int lowered) {
   if (value && value->kind == N_YIELD && !value->text && p->generator &&
       !p->generator->annotation && !frontend_javascript_source(value->source)) {
-    /* Invalid sites do not survive lowering into a resume operation. */
-    if (p->yield_scope != YIELD_BODY || p->enum_initializer) {
+    /* Class factories and invalid sites do not produce a resume slot in the enclosing
+     * generator. */
+    if (!lowered || p->yield_scope != YIELD_BODY || p->enum_initializer) {
       source_diagnostic(
           value->source, value->start,
           "TS7057: 'yield' implicitly results in an 'any' type because its "
@@ -1129,6 +1130,10 @@ static void check_yield_result(Parser *p, Node *value) {
     /* The checker knows the callback's contextual input after inference. */
     value->flags |= F_GENERATOR;
   }
+}
+
+static void check_yield_result(Parser *p, Node *value) {
+  check_consumed_yield(p, value, 1);
 }
 
 /* The state-machine transform splits a generator declaration from its
