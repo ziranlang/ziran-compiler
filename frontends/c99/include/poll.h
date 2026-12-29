@@ -229,8 +229,9 @@ static inline int __c_wait_finish(int result, struct timespec *timeout,
   return result;
 }
 
-static inline int __c_ppoll(struct pollfd *items, nfds_t count,
-                            const struct timespec *timeout, const sigset64_t *mask) {
+static inline int __c_poll_once(struct pollfd *items, nfds_t count,
+                                const struct timespec *timeout,
+                                const sigset64_t *mask) {
   if (__c_bad_timeout(timeout)) {
     return __c_path_error(EINVAL);
   }
@@ -314,6 +315,29 @@ scan:
     goto scan;
   }
   return waited;
+}
+
+static inline int __c_ppoll(struct pollfd *items, nfds_t count,
+                            const struct timespec *timeout, const sigset64_t *mask) {
+  if (!ztask_live || (timeout && !timeout->tv_sec && !timeout->tv_nsec)) {
+    return __c_poll_once(items, count, timeout, mask);
+  }
+  struct timespec start;
+  if (__c_wait_start(timeout, &start) < 0) {
+    return -1;
+  }
+  const struct timespec probe = {0, 0};
+  for (;;) {
+    /* Rebuild both local and host descriptor sets after each suspension. */
+    int ready = __c_poll_once(items, count, &probe, mask);
+    if (ready) {
+      return ready;
+    }
+    int again = ztask_io_pause(&start, timeout);
+    if (again <= 0) {
+      return again;
+    }
+  }
 }
 
 static inline int __ppoll(struct pollfd *items, nfds_t count, struct timespec *timeout,

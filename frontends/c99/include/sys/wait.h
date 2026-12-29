@@ -2,6 +2,7 @@
 #define ZIRAN_C99_SYS_WAIT_H
 
 #include <__id_types.h>
+#include <__clock_wait.h>
 #include <errno.h>
 #include <ziran_value.h>
 
@@ -25,7 +26,7 @@ typedef enum { P_ALL, P_PID, P_PGID } idtype_t;
 #define WIFCONTINUED(status) ((status) == 0xffff)
 #define WCOREDUMP(status) ((status) & 0x80)
 
-static inline pid_t waitpid(pid_t pid, int *status, int options) {
+static inline pid_t __c_waitpid_once(pid_t pid, int *status, int options) {
   zx_value request = zxv_record("child", zxv_string("waitpid"), "pid", zxv_number(pid),
                                 "options", zxv_number(options));
   zx_value reply = zxv_call1(zxv_value_service("process"), request);
@@ -39,6 +40,19 @@ static inline pid_t waitpid(pid_t pid, int *status, int options) {
     *status = (int)zxv_as_number(zxv_get(reply, zxv_number(2)));
   }
   return result;
+}
+
+static inline pid_t waitpid(pid_t pid, int *status, int options) {
+  while (ztask_live && !(options & WNOHANG)) {
+    pid_t result = __c_waitpid_once(pid, status, options | WNOHANG);
+    if (result) {
+      return result;
+    }
+    if (ztask_io_pause(NULL, NULL) < 0) {
+      return -1;
+    }
+  }
+  return __c_waitpid_once(pid, status, options);
 }
 
 static inline pid_t wait(int *status) {
