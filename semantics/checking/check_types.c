@@ -807,6 +807,24 @@ static unsigned unknown_constituents(Type *type) {
                                           : 0;
 }
 
+/* A variadic slot carries the identity of the entire list. Its element
+ * type alone cannot distinguish a parameter from a narrower subtype. */
+static Type *variadic_parameter(Node *item) {
+  Type *list =
+      item && item->kind == N_TYPE_TUPLE_ITEM && (item->flags & F_REST) && item->a
+          ? item->a->type
+          : NULL;
+  return list && list->syntax && list->syntax->kind == N_TYPE_PARAMETER ? list : NULL;
+}
+
+static Type *single_variadic(Type *type) {
+  Node *items =
+      type->kind == ZX_ARRAY && type->syntax && type->syntax->kind == N_TYPE_TUPLE
+          ? type->syntax->items
+          : NULL;
+  return items && !items->next ? variadic_parameter(items) : NULL;
+}
+
 static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path) {
   if (!from || !to) {
     return 0;
@@ -823,6 +841,10 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
     return 0;
   }
   if (to->syntax && to->syntax->kind == N_TYPE_PARAMETER) {
+    Type *spread = single_variadic(from);
+    if (spread && !from->readonly_array && depth < 64) {
+      return assignable(spread, to, depth + 1, path);
+    }
     /* The constraint supplies an upper bound, not a concrete substitute for
      * the target. U extends T is assignable to T, including via V extends U. */
     if (from == to || from->kind == TYPE_ANY) {
@@ -916,6 +938,17 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
            assignable(from->element, to, depth + 1, path);
   }
   if (from->syntax && from->syntax->kind == N_TYPE_PARAMETER) {
+    Type *spread = single_variadic(to);
+    if (spread && depth < 64) {
+      Type *bound = from;
+      for (unsigned i = 0;
+           i < 64 && bound && bound->syntax && bound->syntax->kind == N_TYPE_PARAMETER;
+           i++) {
+        bound = bound->element;
+      }
+      return (to->readonly_array || !frontend_readonly_array(bound)) &&
+             assignable(from, spread, depth + 1, path);
+    }
     /* An open mapped type supplies an object even when its source parameter
      * has no known members. It still cannot promise a specific property. */
     if ((from->mapped_presence || from->mapped_readonly) && to->kind == ZX_OBJECT &&
@@ -1165,7 +1198,7 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
         /* Iterator entries and interfaces can provide fixed numeric slots
          * without using tuple syntax. */
         if (target && target->kind == N_TYPE_TUPLE_ITEM && (target->flags & F_REST)) {
-          return !target->next &&
+          return !target->next && !variadic_parameter(target) &&
                  assignable(from->element, target->type, depth + 1, path);
         }
         size_t count = 0;
@@ -1196,6 +1229,30 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
           target = target->next;
         }
         remaining--;
+        Type *wanted = variadic_parameter(target);
+        if (wanted) {
+          Type *given = variadic_parameter(item);
+          if (!given || !assignable(given, wanted, depth + 1, path)) {
+            return 0;
+          }
+          target = target->next;
+          continue;
+        }
+        /* A fixed tuple bound guarantees each position even when the
+         * actual argument is a subtype of that bound. */
+        Type *given = variadic_parameter(item);
+        Type *bound = given ? given->element : NULL;
+        if (bound && !to->rest && bound->syntax &&
+            bound->syntax->kind == N_TYPE_TUPLE && !bound->rest &&
+            bound->required == bound->arity) {
+          for (Node *slot = bound->syntax->items; slot; slot = slot->next) {
+            if (!target || !assignable(slot->type, target->type, depth + 1, path)) {
+              return 0;
+            }
+            target = target->next;
+          }
+          continue;
+        }
         if (!target || !assignable(item->type, target->type, depth + 1, path)) {
           return 0;
         }
@@ -1207,7 +1264,7 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
           target = target->next;
         }
       }
-      if (target && target->kind != N_TYPE_TUPLE_ITEM) {
+      if (target && (target->kind != N_TYPE_TUPLE_ITEM || variadic_parameter(target))) {
         return 0;
       }
     }

@@ -191,6 +191,14 @@ void require_type(Node *node, Type *value, Type *expected) {
   if (!expected || !value || check_assignable(value, expected, 0)) {
     return;
   }
+  if (value->kind == ZX_ARRAY && expected->kind == ZX_ARRAY && value->readonly_array &&
+      !expected->readonly_array && expected->syntax &&
+      expected->syntax->kind == N_TYPE_TUPLE && expected->rest) {
+    source_diagnostic(
+        node->source, node->start,
+        "TS4104: A readonly tuple cannot be assigned to a mutable tuple.");
+    return;
+  }
   if (expected->kind == ZX_ARRAY && expected->syntax &&
       expected->syntax->kind == N_TYPE_TUPLE && value->kind == ZX_ARRAY &&
       value->syntax && value->syntax->kind == N_INTERFACE) {
