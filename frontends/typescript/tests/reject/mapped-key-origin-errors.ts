@@ -19,3 +19,8 @@ type SameName<K extends string> = { [P in K as P]: P };
 function unchanged<K extends string>(obj: SameName<K>, key: K) {
   const same: K = obj[key];
 }
+
+type Prefixed<T> = { [K in keyof T as K extends string ? `get${K}` : never]: T[K] };
+type InvalidValues<T> = T[keyof Prefixed<T>];
+type Unrelated<T, U> = U[keyof Prefixed<T>];
+type Concrete = { x: 1 }[keyof Prefixed<{ x: 1 }>];

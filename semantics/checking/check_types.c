@@ -796,16 +796,6 @@ static int discriminated_union(Type *from, Type *to, unsigned depth,
   return covered;
 }
 
-/* A key filter can only retain the input key or drop it. A template or
- * different output key may require a property the original type lacks. */
-static int filters_keys(Node *name, const char *key) {
-  if (name->kind == N_TYPE_CONDITIONAL) {
-    return filters_keys(name->c, key) && filters_keys(name->d, key);
-  }
-  return name->kind == N_TYPE_NAME && !name->items &&
-         (!strcmp(name->text, key) || !strcmp(name->text, "never"));
-}
-
 /* Together, all non-nullish values, null and undefined cover unknown. */
 static unsigned unknown_constituents(Type *type) {
   if (type->kind == TYPE_UNION) {
@@ -938,7 +928,7 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
         !(map->flags & F_DEFINITE) && map->a->kind == N_TYPE_KEYOF &&
         map->a->a->type == from && map->type && map->type->kind == TYPE_INDEXED &&
         map->type->element == from && map->type->result == map->a->type &&
-        (!map->d || filters_keys(map->d, map->text))) {
+        (!map->d || frontend_filters_keys(map->d, map->text))) {
       return 1;
     }
     return assignable(from->element, to, depth + 1, path);

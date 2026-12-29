@@ -2218,7 +2218,8 @@ static Type *type_keys(Frontend *f, Type *object, Node *syntax, unsigned depth) 
    * unavailable until instantiation and can differ from the input domain. */
   Node *map = object->syntax;
   if (map && map->kind == N_PROPERTY && (map->flags & F_MAPPED) && map->d &&
-      map->type && syntax->kind == N_TYPE_KEYOF) {
+      map->type && syntax->kind == N_TYPE_KEYOF &&
+      (map->a->kind != N_TYPE_KEYOF || frontend_filters_keys(map->d, map->text))) {
     Type *keys = property_key_union(f);
     keys->syntax = syntax;
     return keys;
@@ -3850,6 +3851,13 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         break;
       }
       Type *key = n->b->type;
+      if (key->kind == TYPE_LITERAL && n->b->kind == N_TYPE_KEYOF && f->checking) {
+        source_diagnostic(n->source, n->b->start,
+                          "TS2339: Property '%s' does not exist on this type.",
+                          key->name);
+        t = frontend_primitive(f, TYPE_ANY);
+        break;
+      }
       if (key->kind == TYPE_UNION && n->b->kind == N_TYPE_UNION) {
         for (int i = 0; i < 2; i++) {
           Type *part = i ? key->result : key->element;

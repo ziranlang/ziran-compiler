@@ -30,3 +30,5 @@ function indexed<T extends Record<string, number>>(obj: T) {
     value.toFixed();
   }
 }
+
+type NumericValues<T> = T[keyof Numeric<T>];

@@ -171,6 +171,16 @@ Type *frontend_logical(Frontend *f, Type *left, Type *right, Node *expression) {
   return frontend_union(f, keep, right);
 }
 
+/* A key filter can only retain the input key or drop it. A template or
+ * different output key may require a property the original type lacks. */
+int frontend_filters_keys(Node *name, const char *key) {
+  if (name->kind == N_TYPE_CONDITIONAL) {
+    return frontend_filters_keys(name->c, key) && frontend_filters_keys(name->d, key);
+  }
+  return name->kind == N_TYPE_NAME && !name->items &&
+         (!strcmp(name->text, key) || !strcmp(name->text, "never"));
+}
+
 /* Is every key of source also a key of target? For generic operands,
  * follow bounds and distribute the key set in the opposite direction
  * to the operand's union or intersection. */
@@ -183,6 +193,11 @@ static int key_subset(Type *source, Type *target, unsigned depth) {
     return 1;
   }
   Node *a = source->syntax, *b = target->syntax;
+  if (a && a->kind == N_PROPERTY && (a->flags & F_MAPPED) && a->a &&
+      a->a->kind == N_TYPE_KEYOF && a->a->a && a->d &&
+      frontend_filters_keys(a->d, a->text)) {
+    return key_subset(a->a->a->type, target, depth + 1);
+  }
   if (target->kind == TYPE_UNION) {
     return key_subset(source, target->element, depth + 1) &&
            key_subset(source, target->result, depth + 1);
