@@ -3942,9 +3942,45 @@ static void link_value_parents(Frontend *f) {
     return;
   }
   f->only_asked_parents = !needed;
-  char *path = source_alloc(&f->arena, strlen(root) + 64);
-  sprintf(path, "%s%sparents.c", root, library);
-  f->value_parents = load_module(f, path, f->builtins, 1, NULL);
+  f->parents_path = source_alloc(&f->arena, strlen(root) + 64);
+  sprintf(f->parents_path, "%s%sparents.c", root, library);
+}
+
+static void lower_c_module(Frontend *f, SourceModule *m) {
+  CompilerProfile phase;
+  compiler_profile_enter(&phase, "c99.lower", m->path);
+  c99_lower(m->c99);
+  ZxModule *zm = &f->runtime->program.modules[m->index];
+  for (uint32_t j = 0; j < zm->export_count; j++) {
+    char *name =
+        zx_to_utf8(f->runtime, f->runtime->program.strings[zm->exports[j].name]);
+    Symbol *s = frontend_find(m->scope, name, 0);
+    if (s && s->module == m) {
+      s->slot = zm->exports[j].slot;
+    }
+    free(name);
+  }
+  compiler_profile_leave(&phase);
+}
+
+/* The library and the files it brings are written in C, so they need no check. */
+static void load_value_parents(Frontend *f) {
+  int known = (int)f->runtime->program.module_count;
+  f->value_parents = load_module(f, f->parents_path, f->builtins, 1, NULL);
+  f->parents_path = NULL;
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (m->index >= known) {
+      CompilerProfile phase;
+      compiler_profile_enter(&phase, "c99.prepare", m->path);
+      c99_prepare(m->c99, 0);
+      compiler_profile_leave(&phase);
+    }
+  }
+  for (ModuleEntry *e = f->import_cache->first_source; e; e = e->next_source) {
+    if (e->module.index >= known) {
+      lower_c_module(f, &e->module);
+    }
+  }
 }
 
 /* The project folder as the driver finds it for a native build (driver_project):
@@ -3961,28 +3997,43 @@ static const char *app_root(Frontend *f) {
   }
 }
 
-/* An application image keeps its ziran.toml [app] renderer, so ziran-run starts on
- * the renderer that a native build links (zx/ui/host.c). */
-static void attach_renderer(Frontend *f) {
+/* An application image keeps a setting of its ziran.toml [app] table as a resource. */
+static void attach_setting(Frontend *f, const char *name, const char *mime,
+                           const char *const *values, const char *expected) {
   const char *root = app_root(f);
   int line = 0;
-  const char *renderer =
-      root ? package_app_detail(f->runtime, &f->arena, root, "renderer", &line) : NULL;
-  if (!renderer) {
+  const char *setting =
+      root ? package_app_detail(f->runtime, &f->arena, root, name, &line) : NULL;
+  if (!setting) {
     return;
   }
-  if (strcmp(renderer, "cpu") && strcmp(renderer, "gpu")) {
-    zx_error("%s:%d: renderer must be \"gpu\" or \"cpu\", got \"%s\"",
-             package_path(&f->arena, root, PACKAGE_MANIFEST), line, renderer);
+  while (*values && strcmp(setting, *values)) {
+    values++;
+  }
+  if (!*values) {
+    zx_error("%s:%d: %s must be %s, got \"%s\"",
+             package_path(&f->arena, root, PACKAGE_MANIFEST), line, name, expected,
+             setting);
   }
   ZxProgram *program = &f->runtime->program;
   program->resources =
       grow(program->resources, program->resource_count + 1, sizeof *program->resources);
   ZxResource *resource = &program->resources[program->resource_count++];
-  *resource = (ZxResource){.mime = strdup("application/vnd.ziran.renderer"),
-                           .bytes = (unsigned char *)strdup(renderer),
-                           .length = strlen(renderer),
+  *resource = (ZxResource){.mime = strdup(mime),
+                           .bytes = (unsigned char *)strdup(setting),
+                           .length = strlen(setting),
                            .value = zx_void()};
+}
+
+static void attach_settings(Frontend *f) {
+  /* ziran-run starts on the renderer that a native build links (zx/ui/host.c). */
+  static const char *const renderers[] = {"cpu", "gpu", NULL};
+  attach_setting(f, "renderer", "application/vnd.ziran.renderer", renderers,
+                 "\"gpu\" or \"cpu\"");
+  /* The module that may load native code of others checks this (modules/sqlite). */
+  static const char *const extensions[] = {"sqlite", NULL};
+  attach_setting(f, "native_extensions", "application/vnd.ziran.native-extensions",
+                 extensions, "\"sqlite\"");
 }
 
 /* Compiles INPUT into RUNTIME, or returns 0 when a package can give Python dictionaries
@@ -4079,18 +4130,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   for (ModuleEntry *e = f.import_cache->first_source; e; e = e->next_source) {
     SourceModule *m = &e->module;
     if (m->c99) {
-      compiler_profile_enter(&phase, "c99.lower", m->path);
-      c99_lower(m->c99);
-      ZxModule *zm = &runtime->program.modules[m->index];
-      for (uint32_t j = 0; j < zm->export_count; j++) {
-        char *name = zx_to_utf8(runtime, runtime->program.strings[zm->exports[j].name]);
-        Symbol *s = frontend_find(m->scope, name, 0);
-        if (s && s->module == m) {
-          s->slot = zm->exports[j].slot;
-        }
-        free(name);
-      }
-      compiler_profile_leave(&phase);
+      lower_c_module(&f, m);
     } else if (m->tree) {
       compiler_profile_enter(&phase, "frontend.lower", m->path);
       frontend_exports(&f, m);
@@ -4240,7 +4280,10 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   compiler_profile_count("functions.before_link", p->function_count);
   compiler_profile_count("modules.before_link", p->module_count);
   compiler_profile_enter(&phase, "link", input);
-  frontend_link(&f, flags);
+  if (!frontend_link(&f, flags)) {
+    load_value_parents(&f);
+    frontend_link(&f, flags);
+  }
   compiler_profile_leave(&phase);
   compiler_profile_count("functions.after_link", p->function_count);
   compiler_profile_count("modules.after_link", p->module_count);
@@ -4281,7 +4324,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
                              .value = zx_void()};
   }
   if (!zx_image_is_library(f.runtime)) {
-    attach_renderer(&f);
+    attach_settings(&f);
   }
   frontend_pack_website(&f);
 #ifdef __linux__

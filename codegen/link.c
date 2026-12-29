@@ -132,6 +132,7 @@ typedef struct {
   uint32_t start;     /* The file LIBRARY_START_ID; 0 without one. */
   unsigned char listed[SOURCE_TABLE_FILL]; /* By core number. */
   unsigned char parents[128];              /* Kinds of values whose parent is needed. */
+  int needs_parents;          /* The library at parents_path has to be loaded. */
   unsigned char **part_calls; /* By instruction: the maker's part that it adds. */
   unsigned parts;             /* The parts that the image has. */
 } Link;
@@ -1844,7 +1845,7 @@ static void take_method_lists(Link *link) {
   }
 }
 
-void frontend_link(Frontend *f, int flags) {
+int frontend_link(Frontend *f, int flags) {
   int external = flags & LINK_EXTERNAL_PACKAGES;
   ZxProgram *p = &f->runtime->program;
   type_records_refresh_string_refs(p);
@@ -1852,6 +1853,11 @@ void frontend_link(Frontend *f, int flags) {
   int library = zx_image_is_library(f->runtime) || f->package_entry;
   if (external && !library) {
     zx_error("--external-packages requires a library entry with named exports");
+  }
+  /* These add to the program before the trace, which can then not start again. */
+  if (f->parents_path && (library || f->operator_rules_apart || f->bindings ||
+                          f->view_demands || f->unusual_arrays || f->unusual_views)) {
+    return 0;
   }
   uint32_t own_list = library ? add_file(f, METHOD_LIST_ID) : 0;
   uint32_t start = f->operator_rules_apart ? add_library_start(f) : 0;
@@ -1971,18 +1977,25 @@ void frontend_link(Frontend *f, int flags) {
   if (f->unusual_arrays || f->unusual_views) {
     note_methods(&link, library);
   }
-  if (f->value_parents) {
+  if (f->value_parents || f->parents_path) {
     parents_forget_values(p);
     omit_parts(&link);
   }
   /* An exported closure may be inspected by a later image. */
   int hidden_fields = !library && private_records(&link, 0);
   trace(&link, library && !external);
+  if (link.needs_parents) {
+    return 0;
+  }
   /* Only hidden namespace fields can add edges on a second trace. */
   if (hidden_fields && observes_private_records(&link)) {
     private_records(&link, 1);
     trace(&link, library && !external);
+    if (link.needs_parents) {
+      return 0;
+    }
   }
   write_parents(&link);
   compact(&link, library && !external);
+  return 1;
 }

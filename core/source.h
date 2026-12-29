@@ -765,6 +765,9 @@ struct Frontend {
    * after checking when some operand can need them. */
   SourceModule *operand_rules, *operator_rules;
   SourceModule *value_parents, *promise_library; /* They make parents by kind. */
+  /* The library of value_parents while no code is known to need it. The linker asks for
+   * it, so that a program without such a use never reads it. */
+  char *parents_path;
   int only_asked_parents; /* No code of ECMAScript can meet any other. */
   int operator_rules_scheduled;
   int operator_rules_apart; /* The file LIBRARY_START_ID installs them. */

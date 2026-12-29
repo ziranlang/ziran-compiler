@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- Small programs build faster: the compiler reads the library behind `Object.prototype` and similar objects only for programs that use it. A Go, TypeScript or Python program without such a use no longer compiles any library code.
 - Native C and Go programs run up to 50 times faster: functions that call library code, `setjmp` or `longjmp` are typed machine code, and small structs stay in registers. Small helper functions are built into their callers, and 128-bit products and carries use one instruction.
 - Repeated `ziran run` and portable compiler launches take less time. The image is read and hashed once, and the libraries it needs are remembered. Cache cleanup counts files at most once a second. `ziran run` starts a program with native libraries about 30 ms sooner from an SDK checkout. It reads the SDK headers again only after one of them changes.
 - Programs leave out unused TypeScript and JavaScript functions with default, rest or optional parameters, and unused constants from calls marked `/* @__PURE__ */`. A module that only sets up libraries for unused functions leaves too. Printing several values no longer stops with "value is not callable" when an earlier module uses operators on values of unknown type. A component's `children` stay lazy when its type also accepts other values.

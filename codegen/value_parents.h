@@ -582,7 +582,7 @@ static void restore_part(Link *link, size_t part) {
 static void demand_parents(Link *link) {
   Frontend *f = link->frontend;
   const ZxProgram *p = link->program;
-  if (!f->value_parents) {
+  if ((!f->value_parents && !f->parents_path) || link->needs_parents) {
     return;
   }
   ParentUse *use = calloc(1, sizeof *use);
@@ -603,7 +603,8 @@ static void demand_parents(Link *link) {
   }
   for (uint32_t i = 0; i < p->function_count; i++) {
     /* The makers' own needs are the bases of their kinds. */
-    if (link->live[i] && p->functions[i].module != (uint32_t)f->value_parents->index) {
+    if (link->live[i] && (!f->value_parents || p->functions[i].module !=
+                                                   (uint32_t)f->value_parents->index)) {
       note_parent_use(link, i, use);
     }
   }
@@ -653,9 +654,15 @@ static void demand_parents(Link *link) {
             names_one(f, use, parent->symbols, AS_VALUE | IN_LIBRARY) ||
             names_method(link, use, kind)));
       if (wanted[kind]) {
+        link->needs_parents |= f->parents_path != NULL;
         ask_parent(link, kind);
       }
     }
+  }
+  if (!f->value_parents) {
+    free(names);
+    free(use);
+    return;
   }
   for (const SourceModule *m = f->modules; m; m = m->next) {
     use->searches |= m->javascript_reflect != NULL;
