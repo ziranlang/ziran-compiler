@@ -85,7 +85,8 @@ typedef struct {
   int factories;
   int bits;
   int hex_format;
-  unsigned gatt_modes, health_units, graphics, rfc822, sparse, rs_matrices, half;
+  unsigned gatt_modes, health_units, graphics, rfc822, sparse, rs_matrices, half,
+      rs_packer;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
   int print_geometry, segments, spans;
@@ -232,6 +233,7 @@ static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 #include "android_sparse.h"
 #include "rs_vectors.h"
 #include "rs_matrices.h"
+#include "rs_field_packer.h"
 
 const char *java_sdk_binary_name(const char *canonical) {
   const SdkType *type = sdk_type_info(canonical);
@@ -999,6 +1001,9 @@ static const char *mapped_type(Java *j, const char *base) {
   }
   if (half_owner(j, base)) {
     return half_type(j);
+  }
+  if (rs_packer(j, base)) {
+    return rs_packer_type(j);
   }
   int matrix = rs_matrix(j, base);
   if (matrix) {
@@ -1996,7 +2001,8 @@ static const char *sdk_constructor(Java *j) {
              strcmp(owner, "javax") && strcmp(owner, "org") &&
              strcmp(owner, "android") && !half_owner(j, owner) &&
              !graphics_kind(j, owner) && !rfc822_kind(j, owner) &&
-             !rs_vector(j, owner) && !rs_matrix(j, owner) && !sparse_array(j, owner)) {
+             !rs_packer(j, owner) && !rs_vector(j, owner) && !rs_matrix(j, owner) &&
+             !sparse_array(j, owner)) {
     return NULL;
   }
   lex_next(&look);
@@ -2079,6 +2085,10 @@ static const char *sdk_constructor(Java *j) {
     if (argument_list(j, NULL) > 1) {
       error(j, "sparse array constructor takes at most one capacity");
     }
+    return owner;
+  }
+  if (rs_packer(j, owner) && token_is(&look, "(")) {
+    rs_packer_constructor(j, look);
     return owner;
   }
   int matrix = rs_matrix(j, owner);
@@ -3070,6 +3080,13 @@ static const char *operand(Java *j) {
           continue;
         }
       }
+      if (instance && j->rs_packer && rs_packer(j, kind) && token_is(&j->l, "(")) {
+        const char *result = rs_packer_member(j, name);
+        if (result) {
+          kind = result;
+          continue;
+        }
+      }
       if (instance && j->rs_matrices && token_is(&j->l, "(")) {
         int matrix = rs_matrix(j, kind);
         const char *result = matrix ? rs_matrix_member(j, matrix, name) : NULL;
@@ -3572,6 +3589,12 @@ static const char *operation(Java *j, int minimum) {
         wrap(j, start, "$builderDecimal(", "");
       }
       left = "String";
+    } else if ((!strcmp(op, "+") || !strcmp(op, "-")) &&
+               ((!strcmp(left, "long") &&
+                 (integral(right) || !strcmp(right, "long"))) ||
+                (integral(left) && !strcmp(right, "long")))) {
+      /* Retain binary numeric promotion for overloaded calls such as addI64. */
+      left = "long";
     } else if (*left && *right &&
                (!strcmp(left, "double") || !strcmp(right, "double"))) {
       left = "double";
@@ -3996,8 +4019,15 @@ static void statement_body(Java *j) {
     }
     const char *variable = identifier(j);
     write_word(j, format(j, "catch (%s) {", variable));
-    if (!strcmp(caught, "java.sql.SQLException") ||
-        !strcmp(caught, "java.sql.SQLFeatureNotSupportedException")) {
+    if (rs_packer_exception(j, caught)) {
+      j->throwables = 1;
+      write_word(j,
+                 format(j,
+                        "if (!(%s instanceof $JavaThrowable) || %s.typeName !== "
+                        "'android.renderscript.RSIllegalArgumentException') throw %s;",
+                        variable, variable, variable));
+    } else if (!strcmp(caught, "java.sql.SQLException") ||
+               !strcmp(caught, "java.sql.SQLFeatureNotSupportedException")) {
       j->sql_errors = j->throwables = 1;
       if (!strcmp(caught, "java.sql.SQLException")) {
         write_word(
@@ -4096,8 +4126,8 @@ static void statement_body(Java *j) {
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner) || sparse_array(j, owner) || rs_vector(j, owner) ||
-              rs_matrix(j, owner) || print_geometry(owner) || icu_unit_type(owner) ||
-              half_owner(j, owner) || graphics_kind(j, owner) ||
+              rs_packer(j, owner) || rs_matrix(j, owner) || print_geometry(owner) ||
+              icu_unit_type(owner) || half_owner(j, owner) || graphics_kind(j, owner) ||
               rfc822_kind(j, owner) || health_unit(j, owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner) ||
@@ -5305,6 +5335,10 @@ Node *java_parse(Frontend *frontend, Source *source) {
     wrap(&j, 0, icu_version_support, "");
   }
   emit_sparse_arrays(&j);
+  if (j.rs_packer) {
+    wrap(&j, 0, rs_packer_objects, "");
+    wrap(&j, 0, rs_packer_storage, "");
+  }
   emit_rs_vectors(&j);
   emit_rs_matrices(&j);
   emit_icu_units(&j);
