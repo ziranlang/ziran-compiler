@@ -140,7 +140,7 @@ typedef struct {
   uint32_t next, nil, *value, *spill, *locals, *captures, *blocks;
   uint32_t *numbers, *cell, *local_numbers, *dirty, *named;
   uint32_t *live, *flow, *uses, *word_inputs, *edge_words;
-  uint32_t *flow_args, flow_count;
+  uint32_t *flow_args, *argument_mask, *spill_mask;
   uint32_t *unsigned_inputs;
   uint32_t *wire_block;
   unsigned char *bypass;
@@ -659,14 +659,32 @@ static void write_typed(Lower *l, uint32_t reg, uint32_t id, uint32_t type) {
   l->dirty[reg] = 1;
 }
 
+/* Index of the lowest set bit in a nonempty liveness word. The portable
+   C frontend can use the five high bits of a de Bruijn product. */
+static unsigned live_index(uint32_t mask) {
+#if defined(__GNUC__) || defined(__clang__)
+  return __builtin_ctz(mask);
+#else
+  static const unsigned char index[32] = {0,  1,  28, 2,  29, 14, 24, 3,  30, 22, 20,
+                                          15, 25, 17, 4,  8,  31, 27, 13, 23, 21, 19,
+                                          16, 7,  26, 12, 18, 6,  11, 5,  10, 9};
+  return index[((mask & (0u - mask)) * 0x077cb531u) >> 27];
+#endif
+}
+
 /* Only the last definition that actually reaches a successor needs a store.
  * Spill cells are private compiler temporaries and never escape to closures. */
 static void flush_values(Lower *l, uint32_t first, uint32_t second) {
   const uint32_t *a = l->live + l->width * first, *b = l->live + l->width * second;
-  for (uint32_t i = 0; i < l->fn->registers; i++) {
-    if (!l->flow[i] && l->dirty[i] && ((a[i / 32] | b[i / 32]) & (1u << (i % 32)))) {
-      uint32_t value = l->typed[i] ? read_value(l, i) : l->value[i];
-      EMIT(SET, VOID, l->spill[i], value);
+  for (size_t w = 0; w < l->width; ++w) {
+    uint32_t mask = (a[w] | b[w]) & l->spill_mask[w];
+    while (mask) {
+      uint32_t i = w * 32 + live_index(mask);
+      if (l->dirty[i]) {
+        uint32_t value = l->typed[i] ? read_value(l, i) : l->value[i];
+        EMIT(SET, VOID, l->spill[i], value);
+      }
+      mask &= mask - 1;
     }
   }
 }
@@ -757,19 +775,6 @@ static uint32_t defined_type(const Lower *l, const ZxInstruction *op,
   default:
     return l->precise ? inferred_type(l, op, state) : ZX01_DYN;
   }
-}
-
-/* Index of the lowest set bit in a nonempty liveness word. The portable
-   C frontend can use the five high bits of a de Bruijn product. */
-static unsigned live_index(uint32_t mask) {
-#if defined(__GNUC__) || defined(__clang__)
-  return __builtin_ctz(mask);
-#else
-  static const unsigned char index[32] = {0,  1,  28, 2,  29, 14, 24, 3,  30, 22, 20,
-                                          15, 25, 17, 4,  8,  31, 27, 13, 23, 21, 19,
-                                          16, 7,  26, 12, 18, 6,  11, 5,  10, 9};
-  return index[((mask & (0u - mask)) * 0x077cb531u) >> 27];
-#endif
 }
 
 /* The backward fixed point includes values carried through a block without
@@ -1307,13 +1312,16 @@ static uint32_t *analyze(Lower *l) {
     word_flow(l, count, end);
   }
   ENCODE_END(words);
-  /* Type analysis can promote spills to block arguments. Reuse the last
-   * definition table now that those decisions are final. Keep ascending
-   * register order so each edge still matches its target's parameters. */
-  l->flow_count = 0;
-  for (uint32_t i = 0; i < f->registers; i++) {
+  /* Type analysis can promote spills to block arguments. Reuse two rows
+     of the finished definition table, including the absent successor. */
+  l->argument_mask = defined;
+  l->spill_mask = defined + l->width;
+  memset(defined, 0, 2 * l->width * sizeof *defined);
+  for (uint32_t i = 0; i < f->registers; ++i) {
     if (l->flow[i] == FLOW_ARGUMENT) {
-      l->flow_args[l->flow_count++] = i;
+      l->argument_mask[i / 32] |= 1u << (i % 32);
+    } else if (!l->flow[i]) {
+      l->spill_mask[i / 32] |= 1u << (i % 32);
     }
   }
   map_blocks(l, count, end);
@@ -1379,6 +1387,8 @@ static void flow_block(Lower *l, uint32_t block) {
   Graph *g = l->out;
   size_t count = g->size;
   push(g, 0);
+  uint32_t arguments = 0;
+  const uint32_t *live = l->live + block * l->width;
   for (uint32_t i = 0; i < l->fn->registers; i++) {
     if (block > 1 && l->flow[i] == FLOW_SHARED) {
       continue;
@@ -1386,7 +1396,8 @@ static void flow_block(Lower *l, uint32_t block) {
     l->numbers[i] = l->dirty[i] = 0;
     l->typed[i] = 0;
     l->value[i] = NONE;
-    if (l->flow[i] == FLOW_ARGUMENT && live_argument(l, block, i)) {
+    if (l->flow[i] == FLOW_ARGUMENT && (live[i / 32] & (1u << (i % 32)))) {
+      l->flow_args[arguments++] = i;
       uint32_t type = typed_input(l, block, i);
       g->words[count]++;
       push(g, entry_word(l, block, i)   ? ZX01_I32
@@ -1410,9 +1421,9 @@ static void flow_block(Lower *l, uint32_t block) {
   }
   l->instructions = g->size;
   push(g, 0);
-  for (uint32_t arg = 0; l->entry_words && arg < l->flow_count; arg++) {
+  for (uint32_t arg = 0; l->entry_words && arg < arguments; arg++) {
     uint32_t i = l->flow_args[arg];
-    uint32_t mode = live_argument(l, block, i) ? entry_word(l, block, i) : 0;
+    uint32_t mode = entry_word(l, block, i);
     if (mode) {
       uint32_t raw = l->value[i];
       word_record(&l->ranges,
@@ -1425,9 +1436,9 @@ static void flow_block(Lower *l, uint32_t block) {
     }
   }
   if (l->word_inputs) {
-    for (uint32_t arg = 0; arg < l->flow_count; arg++) {
+    for (uint32_t arg = 0; arg < arguments; arg++) {
       uint32_t i = l->flow_args[arg];
-      if (!live_argument(l, block, i) || l->typed[i]) {
+      if (l->typed[i]) {
         continue;
       }
       if (word_input(l, block, i)) {
@@ -1442,12 +1453,12 @@ static void flow_block(Lower *l, uint32_t block) {
   }
 }
 
-static void flow_edge(Lower *l, uint32_t target, int entry) {
+static void flow_edge(Lower *l, uint32_t target, int entry, uint32_t arguments) {
   Graph *g = l->out;
   push(g, l->wire_block[target]);
   size_t count = g->size;
   push(g, 0);
-  for (uint32_t arg = 0; arg < l->flow_count; arg++) {
+  for (uint32_t arg = 0; arg < arguments; arg++) {
     uint32_t i = l->flow_args[arg];
     if (live_argument(l, target, i)) {
       uint32_t type = typed_input(l, target, i), id;
@@ -1471,9 +1482,20 @@ static void flow_edge(Lower *l, uint32_t target, int entry) {
 
 static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
                      uint32_t second, int entry) {
+  /* Gather the union in register order once. Both edge vectors and all
+     conversions must use that same order, including shared arguments. */
+  const uint32_t *a = l->live + first * l->width, *b = l->live + second * l->width;
+  uint32_t arguments = 0;
+  for (size_t w = 0; w < l->width; ++w) {
+    uint32_t mask = (a[w] | b[w]) & l->argument_mask[w];
+    while (mask) {
+      l->flow_args[arguments++] = w * 32 + live_index(mask);
+      mask &= mask - 1;
+    }
+  }
   /* Materialize constants before opening the terminator operand vector. */
   if (l->word_inputs && !entry) {
-    for (uint32_t arg = 0; arg < l->flow_count; arg++) {
+    for (uint32_t arg = 0; arg < arguments; arg++) {
       uint32_t i = l->flow_args[arg];
       if (!l->typed[i] && ((!typed_input(l, first, i) && word_input(l, first, i)) ||
                            (!typed_input(l, second, i) && word_input(l, second, i)))) {
@@ -1483,11 +1505,11 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
   }
   /* A typed parameter absent on this path starts at zero. A typed value
      reaching a dynamic parameter boxes once, before the edge vectors. */
-  for (uint32_t arg = 0; arg < l->flow_count; arg++) {
+  for (uint32_t arg = 0; arg < arguments; arg++) {
     uint32_t i = l->flow_args[arg];
     const uint32_t targets[2] = {first, second};
-    for (int k = 0; k < 2; ++k) {
-      if (!live_argument(l, targets[k], i)) {
+    for (int k = 0; k < (second ? 2 : 1); ++k) {
+      if (second && !live_argument(l, targets[k], i)) {
         continue;
       }
       uint32_t type = typed_input(l, targets[k], i);
@@ -1523,9 +1545,9 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
   if (op == ZX01_BRANCH) {
     push(g, cond);
   }
-  flow_edge(l, first, entry);
+  flow_edge(l, first, entry, arguments);
   if (op == ZX01_BRANCH) {
-    flow_edge(l, second, entry);
+    flow_edge(l, second, entry, arguments);
   }
   uint32_t n = (uint32_t)(g->size - count - 1);
   if (n >= UINT16_MAX) {
