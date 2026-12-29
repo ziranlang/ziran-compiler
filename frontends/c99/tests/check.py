@@ -33,7 +33,12 @@ def adjacent_strings_output(package, output):
     return native_output(package, output, "tests/adjacent_strings.c")
 
 
+def errno_output(package, output):
+    return native_output(package, output, "tests/errno_values.c")
+
+
 FIXTURES = (("c99-frontend", "tests/main.c", native_output),
+            ("c99-errno", "tests/errno_values.c", errno_output),
             ("c99-static-values", "tests/static_values.c", static_values_output),
             ("c99-adjacent-strings", "tests/adjacent_strings.c", adjacent_strings_output))
 
