@@ -42,6 +42,9 @@ typedef struct Reference {
   int runtime;
 } Reference;
 
+/* Epoch-only Instant consumers need no civil-time enums or zone tables. */
+enum { JAVA_EPOCH_INSTANT = 128 };
+
 typedef struct {
   Lexer l;
   Frontend *frontend;
@@ -1060,9 +1063,8 @@ static const char *mapped_type(Java *j, const char *base) {
     j->amounts = 1;
     return "($Duration|null)";
   }
-  if (imported_owner && java_profile() != JAVA_JDK &&
-      !strcmp(imported_owner, "java.time.Instant")) {
-    j->calendar |= 1;
+  if (imported_owner && !strcmp(imported_owner, "java.time.Instant")) {
+    j->calendar |= JAVA_EPOCH_INSTANT;
     return "($Calendar|null)";
   }
   const HealthSample *sample = health_sample(imported_owner);

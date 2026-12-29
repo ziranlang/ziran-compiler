@@ -58,7 +58,7 @@ static const char *exercise_type(Java *j, int kind) {
   int value = (kind - 1) / 2;
   j->exercises |= 1 << value;
   j->throwables = 1;
-  j->calendar |= 1;
+  j->calendar |= JAVA_EPOCH_INSTANT;
   health_unit_type(j,
                    health_unit(j, goal_parameter(j, value == 1 ? "Mass" : "Length")));
   return names[kind];
@@ -116,20 +116,7 @@ static void exercise_arguments(Java *j, const char *signature) {
   write_word(j, ")");
 }
 
-static void exercise_constructor(Java *j, int kind, Lexer look) {
-  if (kind & 1) {
-    error(j, "exercise values require a builder");
-  }
-  while (j->l.token.start < look.token.start) {
-    next(j);
-  }
-  write_word(j, format(j, "new %s", exercise_type(j, kind)));
-  exercise_arguments(j, kind == LAP_BUILDER       ? "TT"
-                        : kind == SEGMENT_BUILDER ? "TTI"
-                                                  : "TDD");
-}
-
-static const char *exercise_member(Java *j, int kind, const char *name) {
+static const char *exercise_update(int kind, const char *name) {
   static const struct {
     int kind;
     const char *name, *args;
@@ -145,6 +132,61 @@ static const char *exercise_member(Java *j, int kind, const char *name) {
                  {LOCATION_BUILDER, "setVerticalAccuracy", "L"},
                  {LOCATION_BUILDER, "setAltitude", "L"}};
 
+  for (size_t i = 0; i < sizeof updates / sizeof *updates; i++) {
+    if (kind == updates[i].kind && !strcmp(name, updates[i].name)) {
+      return updates[i].args;
+    }
+  }
+  return NULL;
+}
+
+/* Only a fresh builder followed exclusively by SDK updates and build() is
+ * unobservable. Keep the normal snapshot path for builders that can escape.
+ * The parser still processes each argument and checks its type in order. */
+static int exercise_chain(Lexer look, int kind) {
+  while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
+    if (token_take(&look, "build")) {
+      return token_take(&look, "(") && token_is(&look, ")");
+    }
+    if (!exercise_update(kind, look.token.text)) {
+      return 0;
+    }
+    lex_next(&look);
+    if (!token_take(&look, "(")) {
+      return 0;
+    }
+    unsigned depth = 1;
+    while (depth) {
+      if (look.token.kind == TOK_END) {
+        return 0;
+      }
+      if (token_is(&look, "(")) {
+        ++depth;
+      } else if (token_is(&look, ")")) {
+        --depth;
+      }
+      lex_next(&look);
+    }
+  }
+  return 0;
+}
+
+static void exercise_constructor(Java *j, int kind, Lexer look) {
+  if (kind & 1) {
+    error(j, "exercise values require a builder");
+  }
+  while (j->l.token.start < look.token.start) {
+    next(j);
+  }
+  size_t start = j->length;
+  exercise_arguments(j, kind == LAP_BUILDER       ? "TT"
+                        : kind == SEGMENT_BUILDER ? "TTI"
+                                                  : "TDD");
+  int target = exercise_chain(j->l, kind) ? kind - 1 : kind;
+  wrap(j, start, format(j, "new %s", exercise_type(j, target)), "");
+}
+
+static const char *exercise_member(Java *j, int kind, const char *name) {
   static const struct {
     int kind;
     const char *name, *property, *result;
@@ -172,12 +214,11 @@ static const char *exercise_member(Java *j, int kind, const char *name) {
       exercise_arguments(j, "");
       return exercise_types[kind - 1];
     }
-    for (size_t i = 0; i < sizeof updates / sizeof *updates; ++i) {
-      if (kind == updates[i].kind && !strcmp(name, updates[i].name)) {
-        write_word(j, format(j, ".%s", name));
-        exercise_arguments(j, updates[i].args);
-        return exercise_types[kind];
-      }
+    const char *signature = exercise_update(kind, name);
+    if (signature) {
+      write_word(j, format(j, ".%s", name));
+      exercise_arguments(j, signature);
+      return exercise_types[kind];
     }
   } else {
     if (kind != LOCATION &&
@@ -211,7 +252,6 @@ static const char *exercise_member(Java *j, int kind, const char *name) {
 static const char exercise_common[] =
     "function $healthNull():void{throw new "
     "$JavaThrowable('java.lang.NullPointerException',null,null);}"
-    "function $exerciseRequired(v:any):any{if(v==null)$healthNull();return v;}"
     "function $exerciseInvalid(message:string):void{throw new "
     "$JavaThrowable('java.lang.IllegalArgumentException',message,null);}"
     "function $exerciseSame(a:any,b:any):boolean{return a===b||a!=null&&a.equals(b);}"
@@ -229,122 +269,142 @@ static const char exercise_interval[] =
     "function $intervalHash(a:any):number{return "
     "((31+a.start.hashCode())*31+a.end.hashCode())|0;}";
 
-static const char exercise_lap[] =
-    "class $ExerciseLap{start:$Calendar;end:$Calendar;lengthValue:$HealthLength|null;"
-    "constructor(b:$LapBuilder){this.start=b.start;this.end=b.end;this.lengthValue=b."
-    "lengthValue;}"
-    "equals(o:any):boolean{return this===o||o instanceof "
-    "$ExerciseLap&&$sameInterval(this,o)&&$exerciseSame(this.lengthValue,o.lengthValue)"
-    ";}"
-    "hashCode():number{return "
-    "((31+$intervalHash(this))*31+$exerciseHash(this.lengthValue))|0;}}"
-    "class "
-    "$LapBuilder{start:$Calendar;end:$Calendar;lengthValue:$HealthLength|null=null;"
-    "constructor(a:any,b:any){$exerciseInterval(a,b);this.start=a;this.end=b;}"
-    "setLength(x:any){this.lengthValue=$exerciseRequired(x);return this;}"
-    "build(){const x=this.lengthValue;if(x!=null){"
-    "if($boxCompare('Double',x.v,0)<0)$exerciseInvalid('length must not be less than "
-    "0.0 meters, currently '+x.toString());"
-    "if($boxCompare('Double',x.v,1000000)>0)$exerciseInvalid('length must not be more "
-    "than 1000000.0 meters, currently '+x.toString());}"
-    "return new $ExerciseLap(this);}}";
+/* The internal value and builder share initialization, updates and build
+ * checks. Java exposes setters only on builder expressions. A completed
+ * chain returns the initialized value, while a reusable builder copies its
+ * fields to a distinct instance on every build. */
+static const char *exercise_classes(Java *j, const char *value, const char *builder,
+                                    const char *state, const char *snapshot,
+                                    const char *methods) {
+  return format(j, "class %s{%sreturn this;}%s}class %s{%s%s}}", value, state, methods,
+                builder, state, snapshot);
+}
 
-/* DEFAULT_FLOAT is Float.MIN_VALUE in the pinned Health Connect Constants.
- * An explicit setter with that value restores the absent state. */
-static const char exercise_segment[] =
-    "class "
-    "$ExerciseSegment{start:$Calendar;end:$Calendar;segmentType:number;reps:number;"
-    "weight:$HealthMass|null;index:number;rpe:number;"
-    "constructor(b:$SegmentBuilder){this.start=b.start;this.end=b.end;this.segmentType="
-    "b.segmentType;this.reps=b.reps;this.weight=b.weight;this.index=b.index;this.rpe=b."
-    "rpe;}"
-    "hasSetIndex(){return this.index!==-1;}getSetIndex(){if(this.index===-1)throw new "
-    "$JavaThrowable('java.lang.IllegalStateException',"
-    "'Set index is not set. Use `hasSetIndex` to check whether set index exists for "
-    "this segment.',null);return this.index;}"
-    "hasRateOfPerceivedExertion(){return this.rpe!==1.401298464324817e-45;}"
-    "getRateOfPerceivedExertion(){if(!this.hasRateOfPerceivedExertion())throw new "
-    "$JavaThrowable('java.lang.IllegalStateException',"
-    "'Rate of perceived exertion is not set. Use `hasRateOfPerceivedExertion` to check "
-    "whether RPE exists for this segment.',null);return this.rpe;}"
-    "equals(o:any):boolean{return this===o||o instanceof "
-    "$ExerciseSegment&&this.segmentType===o.segmentType&&this.reps===o.reps&&"
-    "$exerciseSame(this.weight,o.weight)&&this.index===o.index&&this.rpe===o.rpe&&$"
-    "sameInterval(this,o);}"
-    "hashCode():number{let "
-    "h=((31+this.segmentType)*31+this.reps)|0;h=(31*h+$exerciseHash(this.weight))|0;h=("
-    "31*h+this.index)|0;"
-    "h=(31*h+$boxHash('Float',this.rpe))|0;return (31*h+$intervalHash(this))|0;}}"
-    "class "
-    "$SegmentBuilder{start:$Calendar;end:$Calendar;segmentType:number;reps=0;weight:$"
-    "HealthMass|null=null;index=-1;rpe=1.401298464324817e-45;"
-    "constructor(a:any,b:any,t:number){$exerciseInterval(a,b);this.start=a;this.end=b;"
-    "this.segmentType=t;}"
-    "setRepetitionsCount(x:number){if(x<0)$exerciseInvalid('Number of repetitions must "
-    "be non negative.');this.reps=x;return this;}"
-    "setSetIndex(x:number){if(x<0)$exerciseInvalid('Set index must be "
-    "non-negative');this.index=x;return this;}"
-    "clearSetIndex(){this.index=-1;return this;}"
-    "setRateOfPerceivedExertion(x:number){if(x<0||x>10)$exerciseInvalid('Rate of "
-    "perceived exertion must be in the range 0 to 10 inclusive');this.rpe=x;return "
-    "this;}"
-    "clearRateOfPerceivedExertion(){this.rpe=1.401298464324817e-45;return this;}"
-    "setWeight(x:any){$exerciseRequired(x);if(x.v<0)$exerciseInvalid('Weight must be "
-    "non negative.');"
-    "if(x.v>2500000)$exerciseInvalid('Weight must not exceed "
-    "2500kg.');this.weight=x;return this;}"
-    "clearWeight(){this.weight=null;return this;}build(){return new "
-    "$ExerciseSegment(this);}}";
+/* Double.compare orders negative zero below zero and NaN above the upper bound. */
+static const char *exercise_lap(Java *j) {
+  return exercise_classes(
+      j, "$ExerciseLap", "$LapBuilder",
+      "start:$Calendar;end:$Calendar;lengthValue:$HealthLength|null=null;"
+      "constructor(a:any,b:any,checked?:boolean){if(!checked)"
+      "$exerciseInterval(a,b);this.start=a;this.end=b;}"
+      "setLength(x:any){if(x==null)$healthNull();this.lengthValue=x;return "
+      "this;}"
+      "build(){const x=this.lengthValue;if(x!=null){const v=x.v;if(v<0||"
+      "(v===0&&1/v<0))$exerciseInvalid('length must not be less than 0.0 "
+      "meters, currently '+x.toString());if(!(v<=1000000))"
+      "$exerciseInvalid('length must not be more than 1000000.0 meters, "
+      "currently '+x.toString());}",
+      "const v=new $ExerciseLap(this.start,this.end,true);v.lengthValue=this."
+      "lengthValue;return v;",
+      "equals(o:any):boolean{return this===o||o instanceof "
+      "$ExerciseLap&&$sameInterval(this,o)&&$exerciseSame(this.lengthValue,o."
+      "lengthValue);}"
+      "hashCode():number{return ((31+$intervalHash(this))*31+"
+      "$exerciseHash(this.lengthValue))|0;}");
+}
+
+/* An explicit Float.MIN_VALUE restores the absent exertion state. */
+static const char *exercise_segment(Java *j) {
+  return exercise_classes(
+      j, "$ExerciseSegment", "$SegmentBuilder",
+      "start:$Calendar;end:$Calendar;segmentType:number;reps=0;"
+      "weight:$HealthMass|null=null;index=-1;rpe=1.401298464324817e-45;"
+      "constructor(a:any,b:any,t:number,checked?:boolean){if(!checked)"
+      "$exerciseInterval(a,b);this.start=a;this.end=b;this.segmentType=t;}"
+      "setRepetitionsCount(x:number){if(x<0)$exerciseInvalid('Number of "
+      "repetitions must be non negative.');this.reps=x;return this;}"
+      "setSetIndex(x:number){if(x<0)$exerciseInvalid('Set index must be "
+      "non-negative');this.index=x;return this;}"
+      "clearSetIndex(){this.index=-1;return this;}"
+      "setRateOfPerceivedExertion(x:number){if(x<0||x>10)"
+      "$exerciseInvalid('Rate of perceived exertion must be in the range 0 to "
+      "10 inclusive');this.rpe=x;return this;}"
+      "clearRateOfPerceivedExertion(){this.rpe=1.401298464324817e-45;return "
+      "this;}"
+      "setWeight(x:any){if(x==null)$healthNull();if(x.v<0)"
+      "$exerciseInvalid('Weight must be non negative.');if(x.v>2500000)"
+      "$exerciseInvalid('Weight must not exceed 2500kg.');this.weight=x;"
+      "return this;}"
+      "clearWeight(){this.weight=null;return this;}"
+      "build(){",
+      "const v=new $ExerciseSegment(this.start,this.end,this.segmentType,true)"
+      ";v.reps=this.reps;v.weight=this.weight;v.index=this.index;v.rpe=this."
+      "rpe;return v;",
+      "hasSetIndex(){return this.index!==-1;}"
+      "getSetIndex(){if(this.index===-1)throw new $JavaThrowable('java.lang."
+      "IllegalStateException','Set index is not set. Use `hasSetIndex` to "
+      "check whether set index exists for this segment.',null);return this."
+      "index;}"
+      "hasRateOfPerceivedExertion(){return this.rpe!==1.401298464324817e-45;}"
+      "getRateOfPerceivedExertion(){if(this.rpe===1.401298464324817e-45)throw "
+      "new $JavaThrowable('java.lang.IllegalStateException','Rate of "
+      "perceived exertion is not set. Use `hasRateOfPerceivedExertion` to "
+      "check whether RPE exists for this segment.',null);return this.rpe;}"
+      "equals(o:any):boolean{return this===o||o instanceof "
+      "$ExerciseSegment&&this.segmentType===o.segmentType&&this.reps===o."
+      "reps&&$exerciseSame(this.weight,o.weight)&&this.index===o.index&&this."
+      "rpe===o.rpe&&$sameInterval(this,o);}"
+      "hashCode():number{let h=((31+this.segmentType)*31+this.reps)|0;h=(31*h+"
+      "$exerciseHash(this.weight))|0;h=(31*h+this.index)|0;h=(31*h+"
+      "$boxHash('Float',this.rpe))|0;return (31*h+$intervalHash(this))|0;}");
+}
 
 /* ValidationUtils joins the accuracy name and "must" without a space. */
-static const char exercise_location[] =
-    "class "
-    "$RouteLocation{time:$Calendar;lat:number;lon:number;horizontal:$HealthLength|null;"
-    "vertical:$HealthLength|null;altitude:$HealthLength|null;"
-    "constructor(b:$LocationBuilder){this.time=b.time;this.lat=b.lat;this.lon=b.lon;"
-    "this.horizontal=b.horizontal;this.vertical=b.vertical;this.altitude=b.altitude;}"
-    "equals(o:any):boolean{return this===o||o instanceof "
-    "$RouteLocation&&this.time.equals(o.time)&&this.lat===o.lat&&this.lon===o.lon&&"
-    "$exerciseSame(this.horizontal,o.horizontal)&&$exerciseSame(this.vertical,o."
-    "vertical)&&$exerciseSame(this.altitude,o.altitude);}"
-    "hashCode():number{let "
-    "h=((31+this.time.hashCode())*31+$boxHash('Double',this.lat))|0;h=(31*h+$boxHash('"
-    "Double',this.lon))|0;"
-    "h=(31*h+$exerciseHash(this.horizontal))|0;h=(31*h+$exerciseHash(this.vertical))|0;"
-    "return (31*h+$exerciseHash(this.altitude))|0;}"
-    "describeContents(){return 0;}}"
+static const char exercise_coordinate[] =
     "function $exerciseCoordinate(v:number,bound:number,name:string):void{"
-    "if(v< -bound||v>bound)$exerciseInvalid(name+(v<0?' must not be less than ':' must "
-    "not be more than ')+$builderDecimal(v<0?-bound:bound)+', currently "
-    "'+$builderDecimal(v));}"
-    "class "
-    "$LocationBuilder{time:$Calendar;lat:number;lon:number;horizontal:$HealthLength|"
-    "null=null;vertical:$HealthLength|null=null;altitude:$HealthLength|null=null;"
-    "constructor(time:any,lat:number,lon:number){this.time=$exerciseRequired(time);"
-    "this.lat=lat;this.lon=lon;}"
-    "setHorizontalAccuracy(x:any){this.horizontal=$exerciseRequired(x);return this;}"
-    "setVerticalAccuracy(x:any){this.vertical=$exerciseRequired(x);return this;}"
-    "setAltitude(x:any){this.altitude=$exerciseRequired(x);return this;}"
-    "build(){$exerciseCoordinate(this.lat,90,'Latitude');$exerciseCoordinate(this.lon,"
-    "180,'Longitude');"
-    "if(this.horizontal!=null&&this.horizontal.v<0)$exerciseInvalid('Horizontal "
-    "accuracymust be non-negative, currently '+$builderDecimal(this.horizontal.v));"
-    "if(this.vertical!=null&&this.vertical.v<0)$exerciseInvalid('Vertical accuracymust "
-    "be non-negative, currently '+$builderDecimal(this.vertical.v));"
-    "return new $RouteLocation(this);}}";
+    "$exerciseInvalid(name+(v<0?' must not be less than ':' must not be "
+    "more than ')+$builderDecimal(v<0?-bound:bound)+', currently '+"
+    "$builderDecimal(v));}";
+
+static const char *exercise_location(Java *j) {
+  return exercise_classes(
+      j, "$RouteLocation", "$LocationBuilder",
+      "time:$Calendar;lat:number;lon:number;horizontal:$HealthLength|"
+      "null=null;vertical:$HealthLength|null=null;altitude:$HealthLength|"
+      "null=null;"
+      "constructor(time:any,lat:number,lon:number){if(time==null)$healthNull()"
+      ";this.time=time;this.lat=lat;this.lon=lon;}"
+      "setHorizontalAccuracy(x:any){if(x==null)$healthNull();this."
+      "horizontal=x;return this;}"
+      "setVerticalAccuracy(x:any){if(x==null)$healthNull();this.vertical=x;"
+      "return this;}"
+      "setAltitude(x:any){if(x==null)$healthNull();this.altitude=x;return "
+      "this;}"
+      "build(){if(this.lat< -90||this.lat>90)$exerciseCoordinate(this.lat,90,"
+      "'Latitude');if(this.lon< -180||this.lon>180)$exerciseCoordinate(this."
+      "lon,180,'Longitude');if(this.horizontal!=null&&this.horizontal.v<0)"
+      "$exerciseInvalid('Horizontal accuracymust be non-negative, currently '+"
+      "$builderDecimal(this.horizontal.v));if(this.vertical!=null&&this."
+      "vertical.v<0)$exerciseInvalid('Vertical accuracymust be non-negative, "
+      "currently '+$builderDecimal(this.vertical.v));",
+      "const v=new $RouteLocation(this.time,this.lat,this.lon);v."
+      "horizontal=this.horizontal;v.vertical=this.vertical;v.altitude=this."
+      "altitude;return v;",
+      "equals(o:any):boolean{return this===o||o instanceof "
+      "$RouteLocation&&this.time.equals(o.time)&&this.lat===o.lat&&this."
+      "lon===o.lon&&$exerciseSame(this.horizontal,o.horizontal)"
+      "&&$exerciseSame(this.vertical,o.vertical)&&$exerciseSame(this.altitude,"
+      "o.altitude);}"
+      "hashCode():number{let h=((31+this.time.hashCode())*31+"
+      "$boxHash('Double',this.lat))|0;h=(31*h+$boxHash('Double',this.lon))|0;"
+      "h=(31*h+$exerciseHash(this.horizontal))|0;h=(31*h+$exerciseHash(this."
+      "vertical))|0;return (31*h+$exerciseHash(this.altitude))|0;}"
+      "describeContents(){return 0;}");
+}
 
 static void emit_exercises(Java *j) {
   if (!j->exercises && !j->health_samples) {
     return;
   }
   if (j->exercises & 1) {
-    wrap(j, 0, exercise_lap, "");
+    wrap(j, 0, exercise_lap(j), "");
   }
   if (j->exercises & 2) {
-    wrap(j, 0, exercise_segment, "");
+    wrap(j, 0, exercise_segment(j), "");
   }
   if (j->exercises & 4) {
-    wrap(j, 0, exercise_location, "");
+    wrap(j, 0, exercise_location(j), "");
+    wrap(j, 0, exercise_coordinate, "");
   }
   int interval = emit_health_samples(j);
   if ((j->exercises & 3) || interval) {

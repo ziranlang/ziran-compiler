@@ -60,7 +60,7 @@ static void health_sample_imports(Java *j, Name **types, const char *owner) {
 static const char *health_sample_type(Java *j, const HealthSample *s) {
   j->health_samples |= 1u << (s - health_samples);
   j->throwables = 1;
-  j->calendar |= 1;
+  j->calendar |= JAVA_EPOCH_INSTANT;
   if (s->unit) {
     health_unit_type(j, health_unit(j, goal_parameter(j, s->unit)));
   } else if (s->signature[0] == 'D') {

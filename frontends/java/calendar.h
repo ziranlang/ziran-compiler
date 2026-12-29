@@ -128,6 +128,12 @@ static const char *calendar_call(Java *j) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
+    if (i == 9 && (!strcmp(name, "ofEpochMilli") || !strcmp(name, "ofEpochSecond"))) {
+      j->calendar |= JAVA_EPOCH_INSTANT;
+      write_word(j, !strcmp(name, "ofEpochMilli") ? "$instantMillis" : "$instant");
+      arguments(j);
+      return owner;
+    }
     j->calendar |= 1;
     write_word(j, "$calendar");
     argument_list(j, format(j, "'%s','%s'", types[i], name));
@@ -136,7 +142,7 @@ static const char *calendar_call(Java *j) {
   return NULL;
 }
 
-static const char calendar_support[] =
+static const char calendar_fields[] =
     "function $pad(v:number,n:number):string {let "
     "s=String(v);while(s.length<n)s='0'+s;return s;} "
     "function $isoYear(y:number):string{return "
@@ -182,7 +188,9 @@ static const char calendar_support[] =
     "this.toEpochSecond()*1000+Math.floor(this.n/1000000);} "
     "plusMillis(ms:number):$Calendar{return "
     "this.plusSeconds((ms-ms%1000)/1000).plusNanos(ms%1000*1000000);} "
-    "minusMillis(ms:number):$Calendar{return this.plusMillis(-ms);} "
+    "minusMillis(ms:number):$Calendar{return this.plusMillis(-ms);} ";
+
+static const char calendar_zones[] =
     "toInstant(offset?:$Calendar):$Calendar{if(this.k==='Instant')return this;return "
     "this.asType('Instant').minusSeconds(offset===undefined?this.z:offset.z);} "
     "getTotalSeconds():number{return this.z;} "
@@ -227,7 +235,9 @@ static const char calendar_support[] =
     "getMonth():any{return $months()[this.m-1];} "
     "getDayOfWeek():any{return $weekdays()[((this.toEpochDay()+3)%7+7)%7];} "
     "getEra():any{return $isoChronology.eraOf(this.y>0?1:0);} "
-    "getChronology():$Chronology{return $isoChronology;} "
+    "getChronology():$Chronology{return $isoChronology;} ";
+
+static const char calendar_hash[] =
     "hashCode():number{if(this.k==='Instant'){let sec=this.toEpochSecond();return "
     "((sec^Math.floor(sec/4294967296))+51*this.n)|0;}if(this.k==='Year')return "
     "this.y;if(this.k==='MonthDay')return "
@@ -238,11 +248,15 @@ static const char calendar_support[] =
     "if(this.k==='LocalDate')return day; "
     "let nano=this.toNanoOfDay(),clock=nano^Math.floor(nano/4294967296); "
     "if(this.k==='LocalTime'||this.k==='OffsetTime')return clock^this.z; "
-    "return day^clock^this.z;} "
+    "return day^clock^this.z;} ";
+
+static const char calendar_dates[] =
     "atDay(d:number):$Calendar{return this.k==='Year'?$yearDay(this.y,d):new "
     "$Calendar('LocalDate',this.y,this.m,d,0,0,0);} "
     "isValidYear(y:number):boolean{return this.d<=$monthLength(y,this.m);} "
-    "atYear(y:number):$Calendar{return this.asType('LocalDate').withYear(y);} "
+    "atYear(y:number):$Calendar{return this.asType('LocalDate').withYear(y);} ";
+
+static const char calendar_arithmetic[] =
     "adjusted(y:number,m:number):$Calendar{const end=$monthLength(y,m);return new "
     "$Calendar(this.k,y,m,this.d>end?end:this.d,this.s,this.n,this.z);} "
     "withYear(y:number):$Calendar{return "
@@ -284,7 +298,9 @@ static const char calendar_support[] =
     "minusHours(v:number):$Calendar{return this.plusHours(-v);} "
     "minusMinutes(v:number):$Calendar{return this.plusMinutes(-v);} "
     "minusSeconds(v:number):$Calendar{return this.plusSeconds(-v);} "
-    "minusNanos(v:number):$Calendar{return this.plusNanos(-v);} "
+    "minusNanos(v:number):$Calendar{return this.plusNanos(-v);} ";
+
+static const char calendar_temporal[] =
     "query(q:any):any{return q.queryFrom(this);}range(f:any):any{return f instanceof "
     "$WeekField?f.rangeRefinedBy(this):$refine(this,f);} "
     "isSupported(f:any):boolean{if(f==null)return false;if(f instanceof "
@@ -442,7 +458,9 @@ static const char calendar_support[] =
     "months<0&&end.d>this.d)months++;if(n==='MONTHS')return months;const "
     "years=(months/12)|0;if(n==='YEARS')return years;if(n==='DECADES')return "
     "(years/10)|0;if(n==='CENTURIES')return (years/100)|0;if(n==='MILLENNIA')return "
-    "(years/1000)|0;throw new Error('UnsupportedTemporalTypeException');} "
+    "(years/1000)|0;throw new Error('UnsupportedTemporalTypeException');} ";
+
+static const char calendar_comparison[] =
     /* Instants store normalized UTC fields. Compare in calendar order without
      * converting either date to an epoch day. Java compareTo returns the raw
      * nanosecond difference within a second, unlike the timeline comparator. */
@@ -481,7 +499,9 @@ static const char calendar_support[] =
     "return "
     "(this.k==='LocalTime'||this.k==='OffsetTime'?'':d+'T')+t+(this.k==='OffsetTime'||"
     "this.k==='OffsetDateTime'||this.k==='Instant'?zone:'');} "
-    "} "
+    "} ";
+
+static const char calendar_parsing[] =
     "const $dateMIN=new $Calendar('LocalDate',-999999999,1,1,0,0,0); "
     "const $dateMAX=new $Calendar('LocalDate',999999999,12,31,0,0,0); "
     "const $dateEPOCH=new $Calendar('LocalDate',1970,1,1,0,0,0); "
@@ -523,14 +543,21 @@ static const char calendar_support[] =
     "let factor=sign==='-'?-1:1;return "
     "$offsetParts(factor*$dateDigits(digits.substring(0,2)),digits.length>2?factor*$"
     "dateDigits(digits.substring(2,4)):0,digits.length>4?factor*$dateDigits(digits."
-    "substring(4)):0);} "
-    "function $instant(seconds:number,nanos:number):$Calendar{ "
+    "substring(4)):0);} ";
+
+static const char calendar_instant[] =
+    "function $instant(seconds:number,nanos?:number):$Calendar{ "
+    "if(nanos===undefined)nanos=0; "
     "let "
     "carry=Math.floor(nanos/1000000000),epoch=seconds+carry,days=Math.floor(epoch/"
     "86400); "
     "return new "
     "$Calendar('Instant',1970,1,1,epoch-days*86400,nanos-carry*1000000000,0).plusDays("
     "days);} "
+    "function $instantMillis(ms:number):$Calendar{return "
+    "$instant((ms-ms%1000)/1000,ms%1000*1000000);} ";
+
+static const char calendar_factories[] =
     "function $calendarLimit(k:string,key:string):$Calendar{ "
     "if(k==='Instant'){if(key==='EPOCH')return $instant(0,0);return key==='MIN'?new "
     "$Calendar(k,-1000000000,1,1,0,0,0):new "
@@ -575,8 +602,8 @@ static const char calendar_support[] =
     "if(f==='now')return "
     "$now(k,a[0]);if(f==='from'&&a[0].k==='ZonedDateTime')a[0]=a[0].dt; "
     "if(k==='Instant'){ "
-    "if(f==='ofEpochSecond')return $instant(a[0],a.length===1?0:a[1]); "
-    "if(f==='ofEpochMilli')return $instant((a[0]-a[0]%1000)/1000,a[0]%1000*1000000); "
+    "if(f==='ofEpochMilli')return $instantMillis(a[0]); "
+    "if(f==='ofEpochSecond')return $instant(a[0],a[1]); "
     "if(f==='from'){if(a[0].k!=='Instant'&&a[0].k!=='OffsetDateTime')throw new "
     "Error('DateTimeException');return a[0].toInstant();} "
     "if(f==='parse'){let "
@@ -629,9 +656,46 @@ static const char calendar_support[] =
     "$Calendar(k,a[0],a[1],a[2],t.s,t.n,t.z); "
     "} ";
 
+/* Instant methods taking temporal objects can be called through a parameter
+ * even if the file never constructs a unit, zone, adjuster or field. Check
+ * all selectors conservatively, including callers with erased receiver types. */
+static int epoch_only(Java *j) {
+  if (j->calendar != JAVA_EPOCH_INSTANT || j->sdk_enums || j->amounts) {
+    return 0;
+  }
+  static const char *const extended[] = {
+      "adjustInto",  "atOffset", "atZone", "get",   "getLong",
+      "isSupported", "minus",    "plus",   "query", "range",
+      "truncatedTo", "until",    "with"};
+  Lexer scan = {.source = j->l.source, .java_literals = 1};
+  lex_next(&scan);
+  while (scan.token.kind != TOK_END) {
+    if (token_take(&scan, ".") || token_take(&scan, ":")) {
+      for (size_t i = 0; i < sizeof extended / sizeof *extended; ++i) {
+        if (token_is(&scan, extended[i])) {
+          return 0;
+        }
+      }
+    } else {
+      lex_next(&scan);
+    }
+  }
+  return 1;
+}
+
 /* Reuse the enum objects emitted for explicit enum references so identity
  * comparisons also work for date fields and TemporalAmount.getUnits(). */
 static inline const char *calendar_source(Java *j) {
+  int compact = epoch_only(j);
+  const char *calendar =
+      format(j, "%s%s%s%s%s%s%s%s%s%s", calendar_fields, compact ? "" : calendar_zones,
+             calendar_hash, compact ? "" : calendar_dates, calendar_arithmetic,
+             compact ? "" : calendar_temporal, calendar_comparison,
+             compact ? "" : calendar_parsing, calendar_instant,
+             compact ? "" : calendar_factories);
+  if (compact) {
+    return calendar;
+  }
   const char *months = sdk_enum_member(j, "java.time.Month", "values");
   const char *days = sdk_enum_member(j, "java.time.DayOfWeek", "values");
   const char *units = sdk_enum_member(j, "java.time.temporal.ChronoUnit", "valueOf");
@@ -658,7 +722,7 @@ static inline const char *calendar_source(Java *j) {
                         resolver, time_format_support)
                : "",
       months, days, units, iso, roc, thai, fields, hijrah, time_field_support,
-      chronology_support, calendar_support, zoned_support, japanese_support,
+      chronology_support, calendar, zoned_support, japanese_support,
       (j->calendar & 64) ? hijrah_support : "",
       (j->calendar & 2) ? "function $currentZone():any{if($userZone!=null)return "
                           "$userZone.toZoneId();return $systemOffset();}"
