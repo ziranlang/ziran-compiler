@@ -466,6 +466,9 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
     argument_list(j, format(j, "'%s'", owner + 17));
   } else if (!strcmp(storage, "$CellRenderer")) {
     argument_list(j, format(j, "'%s'", owner + 12));
+  } else if (!strcmp(storage, "$MultiUIDelegate")) {
+    j->multi_ui = 1;
+    argument_list(j, class_object(j, owner));
   } else if (!strcmp(storage, "$UIDelegate")) {
     argument_list(j, class_object(j, owner));
   } else if (!strcmp(storage, "$PlafIcon")) {

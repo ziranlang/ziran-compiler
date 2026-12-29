@@ -10,7 +10,7 @@ static const char *plaf_storage(const char *owner) {
     return "$IconResource";
   }
   if (ui_delegate_type(owner)) {
-    return "$UIDelegate";
+    return !strncmp(owner + 17, "multi.Multi", 11) ? "$MultiUIDelegate" : "$UIDelegate";
   }
   if (!strcmp(owner, "javax.swing.Icon") ||
       (!strncmp(owner, "javax.swing.plaf.metal.MetalIconFactory.", 40) &&

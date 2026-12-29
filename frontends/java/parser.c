@@ -102,6 +102,7 @@ typedef struct {
   int wrappers, box_values;
   int futures;
   int synchronizers;
+  int multi_ui;
   Name *source_nodes;
   int functions, awt_multicast, awt_adapters, text_hits, source_visitors;
   int io_errors, detail_errors, stack_frames, diagnostics;
@@ -968,6 +969,7 @@ static const char *collection_type(const char *owner) {
 
 static const char *swing_text_type(const char *owner);
 static const char *awt_type(const char *owner);
+static int ui_delegate_type(const char *owner);
 static int swing_type(const char *owner);
 static const char *swing_storage(const char *owner);
 static int print_set_type(const char *owner);
@@ -1004,6 +1006,7 @@ static int future_type(const char *name);
 #include "source_nodes.h"
 #include "source_visitors.h"
 #include "source_scanners.h"
+#include "swing_multi.h"
 #include "trees.h"
 #include "streams.h"
 #include "data_buffers.h"
@@ -1081,6 +1084,18 @@ static const char *mapped_type(Java *j, const char *base) {
   }
   Name *bean_import = lookup(j->declared_types, base);
   const char *imported_owner = bean_import ? bean_import->type : base;
+  if (imported_owner && !strcmp(imported_owner, "javax.accessibility.Accessible")) {
+    j->swing = 1;
+    return "$JavaAccessible";
+  }
+  if (imported_owner && ui_delegate_type(imported_owner)) {
+    j->swing = 1;
+    const char *storage = swing_storage(imported_owner);
+    if (!strcmp(storage, "$MultiUIDelegate")) {
+      j->multi_ui = 1;
+    }
+    return storage;
+  }
   if (imported_owner && !strcmp(imported_owner, "java.awt.font.TextHitInfo")) {
     j->text_hits = 1;
     return "$TextHit";
@@ -1360,6 +1375,12 @@ static const char *mapped_type(Java *j, const char *base) {
   if (swing_text_type(base)) {
     j->swing_text = 1;
     return swing_text_type(base);
+  }
+  /* Callback annotations can name an imported desktop type by its simple
+   * name. Resolve it just as we do for a fully qualified local. */
+  if (bean_import && imported_owner &&
+      (awt_type(imported_owner) || swing_type(imported_owner))) {
+    base = imported_owner;
   }
   if (awt_type(base)) {
     j->awt = 1;
@@ -5309,6 +5330,8 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       if (adapter) {
         j->awt_adapters = 1;
         write_word(j, adapter);
+      } else if (parent && parent->type && ui_delegate_type(parent->type)) {
+        write_word(j, mapped_type(j, base));
       } else if (parent && parent->type &&
                  !strcmp(parent->type, "java.awt.AWTEventMulticaster")) {
         j->awt_multicast = 1;
@@ -5749,6 +5772,10 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.awt) {
     wrap(&j, 0, awt_support, "");
+  }
+  if (j.multi_ui) {
+    j.sequences = 1;
+    wrap(&j, 0, swing_multi_support, "");
   }
   if (j.swing) {
     wrap(&j, 0, swing_support, "");
