@@ -120,11 +120,11 @@ static void words_free(CWords *w) {
  * the unit's static area of linear memory with C alignment. */
 typedef struct CStatic CStatic;
 
-typedef struct CTableLiteral CTableLiteral;
+typedef struct CStaticRef CStaticRef;
 
-struct CTableLiteral {
-  CStatic *literal;
-  CTableLiteral *next;
+struct CStaticRef {
+  CStatic *entry;
+  CStaticRef *next;
 };
 
 struct CStatic {
@@ -135,11 +135,11 @@ struct CStatic {
   size_t length;
   size_t unit;
   uint32_t literal_hash;
-  int used;                /* a string literal whose address some code takes */
-  CTableLiteral *literals; /* strings addressed by a removable const table */
-  CStatic *owner;          /* sole static initializer, or this literal if shared */
-  uint32_t first, end;     /* removable table initialization */
-  CWords users;            /* lowered functions that take this literal's address */
+  int used;             /* a string literal whose address some code takes */
+  CStaticRef *literals; /* strings addressed by a removable const table */
+  CStaticRef *owners;   /* initializers that reference this literal */
+  uint32_t first, end;  /* removable table initialization */
+  CWords users;         /* lowered functions that take this literal's address */
   CStatic *next;
 };
 
@@ -517,6 +517,48 @@ static void prescan_static_data(CModule *m, CVar *var) {
   m->static_owner = NULL;
 }
 
+/* Put shared strings after private ones within each contiguous byte run.
+ * This keeps a few shared names from splitting a large table into hundreds
+ * of data instructions. No object, wide string or alignment gap moves. */
+static void group_static_strings(CModule *m) {
+  CStatic **link = &m->statics;
+  while (*link) {
+    CStatic *s = *link;
+    if (s->var || !s->owners || s->unit != 1) {
+      link = &s->next;
+      continue;
+    }
+    size_t offset = s->offset, end = offset;
+    CStatic *shared = NULL, **tail = &shared;
+    while (s && !s->var && s->owners && s->unit == 1 && s->offset == end) {
+      CStatic *next = s->next;
+      end += s->length + 1;
+      if (s->owners->next) {
+        *tail = s;
+        tail = &s->next;
+      } else {
+        s->offset = offset;
+        offset += s->length + 1;
+        *link = s;
+        link = &s->next;
+      }
+      s = next;
+    }
+    *tail = NULL;
+    while (shared) {
+      shared->offset = offset;
+      offset += shared->length + 1;
+      *link = shared;
+      link = &shared->next;
+      if (!s && !*link) {
+        m->statics_tail = shared;
+      }
+      shared = *link;
+    }
+    *link = s;
+  }
+}
+
 static void prescan_stmt(CModule *m, CStmt *s) {
   if (!s) {
     return;
@@ -590,10 +632,12 @@ static void prescan_expr(CModule *m, CExpr *e) {
     CStatic *literal = static_intern_string(m, e);
     if (m->static_owner) {
       literal->used = 1;
-      if (!literal->owner) {
-        literal->owner = m->static_owner;
-      } else if (literal->owner != m->static_owner) {
-        literal->owner = literal;
+      /* Each initializer is visited once. Repeated references within it
+         therefore need only one entry, in declaration order. */
+      if (!literal->owners || literal->owners->entry != m->static_owner) {
+        CStaticRef *owner = source_alloc(&m->frontend->arena, sizeof *owner);
+        *owner = (CStaticRef){m->static_owner, literal->owners};
+        literal->owners = owner;
       }
     }
     return;
@@ -3731,8 +3775,8 @@ static CStatic *linear_literal(Emit *e, CExpr *x) {
   CStatic *s = static_intern_string(e->m, x);
   s->used = 1;
   if (e->initializing_table) {
-    CTableLiteral *use = source_alloc(&e->frontend->arena, sizeof *use);
-    *use = (CTableLiteral){s, e->initializing_table->literals};
+    CStaticRef *use = source_alloc(&e->frontend->arena, sizeof *use);
+    *use = (CStaticRef){s, e->initializing_table->literals};
     e->initializing_table->literals = use;
   } else {
     static_user(s, e->index);
@@ -4557,14 +4601,21 @@ static int same_static_users(const CStatic *a, const CStatic *b) {
                                      a->users.count * sizeof *a->users.data));
 }
 
-/* Static initializer users are added after emission. Keep different owners
- * and multiply referenced strings separate so a live table cannot retain
- * a discarded table's private bytes. */
+/* Static initializer users are resolved after emission. Only combine
+ * literals demanded by exactly the same set of initializers. */
+static int same_owners(const CStaticRef *a, const CStaticRef *b) {
+  while (a && b && a->entry == b->entry) {
+    a = a->next;
+    b = b->next;
+  }
+  return a == b;
+}
+
 static CStatic *emit_literal_run(Emit *e, CStatic *start) {
   CStatic *last = start;
   size_t size = start->length + start->unit;
   for (CStatic *s = start->next; s && !s->var && s->used; s = s->next) {
-    if (s->owner != start->owner || s->offset != start->offset + size ||
+    if (!same_owners(s->owners, start->owners) || s->offset != start->offset + size ||
         size >= 65536 || s->length + s->unit > 65536 - size ||
         !same_static_users(start, s)) {
       break;
@@ -4702,9 +4753,9 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
    * functions. Wait for later initializers that can also take its address.
    * Other static uses record the module initializer itself as a user. */
   for (CStatic *s = m->statics; s; s = s->next) {
-    for (CTableLiteral *use = s->literals; use; use = use->next) {
+    for (CStaticRef *use = s->literals; use; use = use->next) {
       for (size_t i = 0; i < s->users.count; i++) {
-        static_user(use->literal, s->users.data[i]);
+        static_user(use->entry, s->users.data[i]);
       }
     }
   }
@@ -6294,6 +6345,7 @@ void c99_lower(C99 *c) {
       prescan_stmt(mod, fn->body);
     }
   }
+  group_static_strings(mod);
   uint32_t function_base = c->function_base;
   /* Helpers, closures and public exports already have stable slots. */
   mod->slots = c->reserved_slots;
