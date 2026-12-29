@@ -20,6 +20,7 @@ dependent-parameters.ts TS2322@4:11
 diagnostic-columns.ts TS2304@1:17 TS2304@1:26 TS2304@2:1 TS2304@2:6 TS2304@3:1 TS2304@4:1 TS2304@5:1 TS2304@6:1
 diagnostic-recovery-async.ts TS1064@5:24
 diagnostic-recovery-module.ts TS2661@1:10 TS2661@2:15 TS2668@3:1 TS2664@3:23
+document-handlers-invalid.ts TS2339@1:10 TS2339@2:10 TS2339@3:10 TS2339@4:10 TS2339@5:37 TS2339@6:39 TS2322@7:1
 empty-query.ts TS1099@2:18
 enum-value-uses.ts TS2475@7:18 TS2476@8:22
 exhausted-tag-access.ts TS2339@7:13 TS2339@8:12

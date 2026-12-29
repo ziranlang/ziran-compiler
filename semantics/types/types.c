@@ -6372,6 +6372,70 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
   }
 }
 
+/* GlobalEventHandlers shares its event types with addEventListener, but
+ * composition and bubbling focus events only have listener registrations. */
+static void document_handlers(Frontend *f, Type *document) {
+  Node usage = {.text = "GlobalEventHandlersEventMap"};
+  Type *events = frontend_library_type(f, f->library, &usage);
+  if (!events) {
+    return;
+  }
+  Type *global = frontend_primitive(f, ZX_OBJECT);
+  Type *any = frontend_primitive(f, TYPE_ANY);
+  Type *null = frontend_primitive(f, ZX_NULL);
+  for (Symbol *event = events->properties; event; event = event->next) {
+    const char *name = event->name;
+    if (!strncmp(name, "composition", 11) || !strcmp(name, "focusin") ||
+        !strcmp(name, "focusout")) {
+      continue;
+    }
+    size_t size = strlen(name) + 3;
+    char *key = source_alloc(&f->arena, size);
+    snprintf(key, size, "on%s", name);
+    Type *fn = frontend_primitive(f, ZX_FUNCTION);
+    fn->result = any;
+    fn->required = 1;
+    if (!strcmp(name, "error")) {
+      /* OnErrorEventHandler also receives script error locations. */
+      Type *text = frontend_primitive(f, ZX_STRING);
+      Type *number = frontend_primitive(f, ZX_NUMBER);
+      Type *undefined = frontend_undefined(f);
+      usage.text = "Event";
+      fn->arity = 5;
+      fn->parameters = source_alloc(&f->arena, fn->arity * sizeof *fn->parameters);
+      fn->parameters[0] =
+          frontend_union(f, frontend_library_type(f, f->library, &usage), text);
+      fn->parameters[1] = frontend_union(f, text, undefined);
+      fn->parameters[2] = fn->parameters[3] = frontend_union(f, number, undefined);
+      fn->parameters[4] = frontend_union(f, error_type(f, ZX_BUILTIN_ERROR), undefined);
+    } else {
+      fn->receiver = global;
+      fn->arity = 1;
+      fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
+      fn->parameters[0] = event->type;
+    }
+    Type *handler = frontend_union(f, fn, null);
+    int optional = !strncmp(name, "touch", 5);
+    if (optional) {
+      handler = frontend_union(f, handler, frontend_undefined(f));
+    }
+    property(f, global, key, handler, optional);
+    property(f, document, key, handler, optional);
+  }
+  static const char *const own[] = {"onfullscreenchange",  "onfullscreenerror",
+                                    "onpointerlockchange", "onpointerlockerror",
+                                    "onreadystatechange",  "onvisibilitychange"};
+  usage.text = "Event";
+  Type *fn = library_function(f, any, 1, frontend_library_type(f, f->library, &usage),
+                              NULL, NULL);
+  fn->implicit_receiver = 0;
+  fn->receiver = document;
+  Type *handler = frontend_union(f, fn, null);
+  for (size_t i = 0; i < sizeof own / sizeof *own; i++) {
+    property(f, document, own[i], handler, 0);
+  }
+}
+
 static Type *document_type(Frontend *f) {
   Type *document = frontend_primitive(f, ZX_OBJECT);
   Type *node = frontend_primitive(f, TYPE_ANY);
@@ -6470,6 +6534,7 @@ static Type *document_type(Frontend *f) {
     fn->result = node;
     property(f, document, qualified[i], fn, 0);
   }
+  document_handlers(f, document);
   return document;
 }
 
