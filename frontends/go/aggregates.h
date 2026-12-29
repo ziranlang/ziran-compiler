@@ -92,13 +92,15 @@ static Text type(Parser *p) {
       expression(p, 1);
     }
     need(p, "]");
-    return format(p, "%s[]", nested_type(p));
+    nested_type(p);
+    return "any";
   }
   if (take(p, "map")) {
     need(p, "[");
-    Text key = nested_type(p);
+    nested_type(p);
     need(p, "]");
-    return format(p, "{[k:%s]:%s}", key, nested_type(p));
+    nested_type(p);
+    return "any";
   }
   if (take(p, "struct")) {
     Text fields = "";
@@ -145,16 +147,22 @@ static void define_type(Parser *p) {
   p->types = t;
 }
 
+#include "collections.h"
+
 static Text composite(Parser *p) {
   Text declared = p->tok->text;
   int array = take(p, "[");
+  int dict = at(p, "map");
+  Text z = NULL;
   Text length = NULL;
   if (array) {
-    if (!at(p, "]")) {
+    if (!take(p, "...") && !at(p, "]")) {
       length = expression(p, 1);
     }
     need(p, "]");
-    type(p);
+    z = zero_value(p, type(p));
+  } else if (dict) {
+    z = map_zero(p);
   } else {
     type(p);
   }
@@ -163,7 +171,10 @@ static Text composite(Parser *p) {
   int n = 0;
   while (!at(p, "}")) {
     Text key = "";
-    if (!array) {
+    if (dict) {
+      key = expression(p, 1);
+      need(p, ":");
+    } else if (!array) {
       if (*p->tok->text == '"' || *p->tok->text == '`') {
         key = expression(p, 1);
       } else {
@@ -172,17 +183,24 @@ static Text composite(Parser *p) {
       need(p, ":");
     }
     Text value = expression(p, 1);
-    items =
-        format(p, "%s%s%s%s%s", items, n++ ? "," : "", key, array ? "" : ":", value);
+    items = format(p, "%s%s%s%s%s", items, n++ ? "," : "", key,
+                   array  ? ""
+                   : dict ? ","
+                          : ":",
+                   value);
     if (!take(p, ",")) {
       break;
     }
   }
   need(p, "}");
-  if (length && !same(length, format(p, "%d", n))) {
-    fail(p, "array literal requires all elements");
+  if (array || dict) {
+    p->collections = 1;
+    if (dict) {
+      return format(p, "$dict([%s],%s,0)", items, z);
+    }
+    return format(p, "$array([%s],%s,null,%s)", items, length ? length : "null", z);
   }
-  Text result = format(p, array ? "[%s]" : "({%s})", items);
+  Text result = format(p, "({%s})", items);
   Text methods = "";
   for (Method *m = p->methods; m; m = m->next) {
     if (same(m->receiver, declared)) {
@@ -206,12 +224,16 @@ static Text postfix(Parser *p, Text value) {
         value = format(p, "%s.%s", value, id(p));
       }
     } else if (take(p, "[")) {
+      p->collections = 1;
       Text low = at(p, ":") ? "0" : expression(p, 1);
       if (take(p, ":")) {
-        Text high = at(p, "]") ? "" : format(p, ",%s", expression(p, 1));
-        value = format(p, "%s.slice(%s%s)", value, low, high);
+        Text high = at(p, "]") ? "null" : expression(p, 1);
+        Text cap = take(p, ":") ? expression(p, 1) : "null";
+        value = format(p, "$part(%s,%s,%s,%s)", value, low, high, cap);
       } else {
-        value = format(p, "%s[%s]", value, low);
+        p->container = value;
+        p->key = low;
+        p->indexed = value = format(p, "$read(%s,%s)", value, low);
       }
       need(p, "]");
     } else if (at(p, "(")) {

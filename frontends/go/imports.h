@@ -130,6 +130,14 @@ static Text library_call(Parser *p, GoImport *i) {
         }
         take(p, ",");
         need(p, ")");
+        if (same(member, "Split")) {
+          p->collections = 1;
+          return format(p, "$array((%s).split(%s),null,null,'')", recv, args);
+        }
+        if (same(member, "Join")) {
+          p->collections = 1;
+          recv = format(p, "$values(%s)", recv);
+        }
         return format(p, "(%s).%s(%s)", recv, methods[k].zx, args);
       }
     }

@@ -25,7 +25,8 @@ typedef struct {
   unsigned serial;
   Text printer, label, initializers;
   struct GoImport *imports;
-  int channels, floating;
+  int channels, floating, collections;
+  Text indexed, container, key;
   struct NumericBinding *numbers;
   int main, printed;
 } Parser;
@@ -178,9 +179,11 @@ static GoToken *lex(Source *src) {
         if (!c || !strchr("+-*/%&|^<>=!~()[]{}.,;:", c)) {
           source_error(src, start, "Go: invalid character");
         }
-        if (i < n && ((s[i] == '=' && strchr("+-*/%&|^<>=!:", c)) ||
-                      (s[i] == c && strchr("+-&|<>", c)) || (c == '&' && s[i] == '^') ||
-                      (c == '<' && s[i] == '-'))) {
+        if (c == '.' && i + 1 < n && s[i] == '.' && s[i + 1] == '.') {
+          i += 2;
+        } else if (i < n && ((s[i] == '=' && strchr("+-*/%&|^<>=!:", c)) ||
+                             (s[i] == c && strchr("+-&|<>", c)) ||
+                             (c == '&' && s[i] == '^') || (c == '<' && s[i] == '-'))) {
           i++;
         }
       }
@@ -288,6 +291,9 @@ static Text primary(Parser *p) {
 
   if (take(p, "make")) {
     need(p, "(");
+    if (at(p, "[") || at(p, "map")) {
+      return make_collection(p);
+    }
     need(p, "chan");
     type(p);
     need(p, ",");
@@ -376,11 +382,24 @@ static Text primary(Parser *p) {
     need(p, ")");
     return v;
   }
-  if (take(p, "len")) {
+  if (take(p, "clear")) {
+    p->collections = 1;
+    return format(p, "$clear(%s)", arguments(p));
+  }
+  if (take(p, "append")) {
+    return append_call(p);
+  }
+  if (at(p, "copy") || at(p, "delete")) {
+    p->collections = 1;
+    Text f = same(pop(p), "copy") ? "$copy" : "$remove";
+    return format(p, "%s(%s)", f, arguments(p));
+  }
+  if (at(p, "cap") || at(p, "len")) {
+    Text field = same(pop(p), "cap") ? "capacity" : "length";
     need(p, "(");
     Text v = expression(p, 1);
     need(p, ")");
-    return format(p, "(%s).length", v);
+    return format(p, "(%s).%s", v, field);
   }
   Text ref = id(p);
   for (GoType *t = p->generics; t; t = t->next) {
@@ -408,6 +427,11 @@ static Text expression(Parser *p, int min) {
   Text a = postfix(p, operand);
   while (precedence(p->tok->text) >= min) {
     Text op = pop(p);
+    if (word(op, "== !=") && take(p, "nil")) {
+      a = format(p, "(%s(%s).nilFlag===true)", same(op, "!=") ? "!" : "", a);
+      floating = 0;
+      continue;
+    }
     Text b = expression(p, precedence(op) + 1);
     floating = precedence(op) > 3 && (floating || p->floating);
     if (same(op, "%") && floating) {
@@ -433,14 +457,33 @@ static Text expression(Parser *p, int min) {
 static Text declaration(Parser *p, int constant) {
   Text target = id(p);
   int floating = at(p, "float64");
-  Text kind = at(p, "=") ? NULL : type(p);
+  Text zero = NULL, kind = NULL;
+  if (at(p, "map")) {
+    p->collections = 1;
+    kind = "any";
+    zero = format(p, "$nil($dict([],%s,0))", map_zero(p));
+  } else if (take(p, "[")) {
+    p->collections = 1;
+    kind = "any";
+    Text n = at(p, "]") ? NULL : expression(p, 1);
+    need(p, "]");
+    Text z = zero_value(p, type(p));
+    zero = n ? format(p, "$array([],%s,null,%s)", n, z)
+             : format(p, "$nil($array([],0,0,%s))", z);
+  } else if (!at(p, "=")) {
+    kind = type(p);
+  }
+
   Text init;
   if (take(p, "=")) {
-    init = expression(p, 1);
+    init = zero && take(p, "nil") ? zero : expression(p, 1);
   } else if (constant) {
     fail(p, "constant needs a value");
   } else {
-    init = same(kind, "number") ? "0" : same(kind, "boolean") ? "false" : "\"\"";
+    init = zero                    ? zero
+           : same(kind, "number")  ? "0"
+           : same(kind, "boolean") ? "false"
+                                   : "\"\"";
   }
   numeric_bind(p, target, kind ? floating : p->floating);
   return format(p, "%s %s%s%s=%s", constant ? "const" : "let", target, kind ? ":" : "",
@@ -470,6 +513,36 @@ static Text simple(Parser *p) {
     return format(p, "$print(%s)", *args ? args : "\"\"");
   }
   Text lhs = expression(p, 1);
+  if (lhs == p->indexed && word(p->tok->text, "= += -= *= ++ --")) {
+    Text obj = p->container, key = p->key, op = pop(p);
+    Text v = word(op, "++ --") ? "1" : expression(p, 1);
+    if (same(op, "=")) {
+      return format(p, "$store(%s,%s,%s)", obj, key, v);
+    }
+    return format(
+        p, "(($s:any,$k:any,$v:any)=>{$store($s,$k,$read($s,$k)%c$v);})(%s,%s,%s)", *op,
+        obj, key, v);
+  }
+  if (take(p, ",")) {
+    Text other = id(p);
+    int declare = take(p, ":=");
+    if (!declare) {
+      need(p, "=");
+    }
+    Text rhs = expression(p, 1);
+    if (rhs != p->indexed) {
+      fail(p, "expected map lookup");
+    }
+    unsigned k = ++p->serial;
+    Text t = format(p, "const $pair%u=$lookup(%s,%s);", k, p->container, p->key);
+    if (!same(lhs, "$go__")) {
+      t = format(p, "%s%s%s=$pair%u[0];", t, declare ? "let " : "", lhs, k);
+    }
+    if (!same(other, "$go__")) {
+      t = format(p, "%s%s%s=$pair%u[1]", t, declare ? "let " : "", other, k);
+    }
+    return t;
+  }
   if (take(p, "<-")) {
     p->channels = 1;
     return format(p, "$send(%s,%s)", lhs, expression(p, 1));
@@ -607,17 +680,23 @@ static void statement(Parser *p) {
         (same(begin->next->text, ",") || same(begin->next->text, ":="))) {
       Text i = id(p), v = take(p, ",") ? id(p) : NULL;
       if (take(p, ":=") && take(p, "range")) {
+        p->collections = 1;
         Text collection = expression(p, 1);
         unsigned k = ++p->serial;
-        emit(p,
-             format(p,
-                    "{const $items%u=%s;for(let $i%u=0;$i%u<$items%u.length;$i%u++){",
-                    k, collection, k, k, k, k));
+        emit(p, format(p,
+                       "{const $items%u=%s;const $range%u=$range($items%u);for(let "
+                       "$i%u=0;$i%u<$range%u.length;$i%u++){",
+                       k, collection, k, k, k, k, k, k));
+        emit(p, format(p,
+                       "const "
+                       "$key%u=$key($range%u,$i%u);if($items%u.dict&&$items%u.keysList."
+                       "indexOf($key%u)<0)continue;",
+                       k, k, k, k, k, k));
         if (!same(i, "$go__")) {
-          emit(p, format(p, "let %s=$i%u;", i, k));
+          emit(p, format(p, "let %s=$key%u;", i, k));
         }
         if (v && !same(v, "$go__")) {
-          emit(p, format(p, "let %s=$items%u[$i%u];", v, k, k));
+          emit(p, format(p, "let %s=$read($items%u,$key%u);", v, k, k));
         }
         p->loops++;
         block(p);
@@ -771,6 +850,7 @@ static Text function_literal(Parser *p) {
   p->tok = inner.tok;
   p->printed = inner.printed;
   p->channels = inner.channels;
+  p->collections = inner.collections;
   p->serial = inner.serial;
   return out.text;
 }
@@ -892,6 +972,9 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
   }
   if (!p->main) {
     fail(p, "missing main function");
+  }
+  if (p->collections) {
+    collection_helpers(p);
   }
   if (p->channels) {
     channel_helpers(p);
