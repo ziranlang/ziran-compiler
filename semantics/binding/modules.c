@@ -2521,6 +2521,10 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     compiler_profile_leave(&phase);
     compiler_profile_count("c99.modules.parsed", 1);
     if (!count && !m->next && (m->tree = c99_print_program(c))) {
+      /* The simple stdio lowering produces a script importing ziran.print. */
+      if (!builtins->symbols) {
+        declare_core(f, builtins);
+      }
       goto parsed;
     }
     m->c99 = c;
