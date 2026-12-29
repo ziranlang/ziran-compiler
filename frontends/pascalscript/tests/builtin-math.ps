@@ -1,0 +1,27 @@
+program BuiltinMath;
+var x: Single;
+begin
+  x := 2.5;
+  if Round(x) <> 2 then WriteLn('Round 2.5');
+  if Round(x + 1) <> 4 then WriteLn('Round 3.5');
+  if Round(-x) <> -2 then WriteLn('Round -2.5');
+  if Round(-x - 1) <> -4 then WriteLn('Round -3.5');
+  if Round(2.75) <> 3 then WriteLn('Round above half');
+  if Trunc(2.75) <> 2 then WriteLn('Trunc positive');
+  if Trunc(-2.75) <> -2 then WriteLn('Trunc negative');
+
+  if Sqr(-x) <> 6.25 then WriteLn('Sqr');
+  if Sqrt(6.25) <> x then WriteLn('Sqrt');
+  if Abs(-x) <> x then WriteLn('Abs negative');
+  if Abs(7) <> 7 then WriteLn('Abs positive');
+  if Power(2, 3) <> 8 then WriteLn('Power');
+  if Power(2, -2) <> 0.25 then WriteLn('Power negative exponent');
+  if Min(-4, 3) <> -4 then WriteLn('Min first');
+  if Min(x, -1) <> -1 then WriteLn('Min second');
+  if Max(x, -1) <> x then WriteLn('Max first');
+  if Max(-4, 3) <> 3 then WriteLn('Max second');
+
+  if Abs(Sin(-1) + 0.841471) > 0.000001 then WriteLn('Sin');
+  if Abs(Cos(1) - 0.540302) > 0.000001 then WriteLn('Cos');
+  WriteLn('math ok')
+end.
