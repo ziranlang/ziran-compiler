@@ -103,7 +103,7 @@ typedef struct {
   int futures;
   int synchronizers;
   int functions;
-  int io_errors;
+  int io_errors, detail_errors, stack_frames;
   int pipelines, util_errors, sql_errors, rows, trees, inputs, arrays, buffers,
       sequences, maps, vectors, geometry, calendar, swing, atomics, printing, images,
       rasters, samples, data_buffers, amounts, events, builders, class_objects,
@@ -1152,6 +1152,11 @@ static const char *mapped_type(Java *j, const char *base) {
     }
     return stream;
   }
+  if (!strcmp(base, "java.lang.StackTraceElement") ||
+      (!strcmp(base, "StackTraceElement") && !lookup(j->declared_types, base))) {
+    j->stack_frames = j->objects = 1;
+    return "$JavaStackFrame";
+  }
   if (io_error_type(base)) {
     j->io_errors = j->throwables = 1;
     return "$IoError";
@@ -2108,6 +2113,8 @@ static const char *sdk_constructor(Java *j) {
       return NULL;
     }
     owner = import->type;
+  } else if (!strcmp(owner, "StackTraceElement")) {
+    owner = "java.lang.StackTraceElement";
   } else if (!builder_type(j, owner) && strcmp(owner, "java") &&
              strcmp(owner, "javax") && strcmp(owner, "org") &&
              strcmp(owner, "android") && !half_owner(j, owner) &&
@@ -2120,6 +2127,18 @@ static const char *sdk_constructor(Java *j) {
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  if (!strcmp(owner, "java.lang.StackTraceElement") && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->stack_frames = j->objects = 1;
+    write_word(j, "new $JavaStackFrame");
+    int count = argument_list(j, NULL);
+    if (count != 4 && count != 7) {
+      error(j, "invalid StackTraceElement constructor");
+    }
+    return owner;
   }
   const IoErrorType *io_error = io_error_type(owner);
   if (io_error && token_is(&look, "(")) {
@@ -3202,6 +3221,15 @@ static const char *operand(Java *j, int *bounded) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance &&
+          (!strcmp(kind, "java.lang.TypeNotPresentException") ||
+           !strcmp(kind, "TypeNotPresentException")) &&
+          !strcmp(name, "typeName") && token_is(&j->l, "(")) {
+        write_word(j, ".missingType");
+        arguments(j);
+        kind = "String";
+        continue;
+      }
       if (instance && j->util_errors && util_error_arity(kind) >= 0 &&
           !strcmp(name, "getConversion") && token_is(&j->l, "(")) {
         write_word(j, ".getConversion");
@@ -4045,8 +4073,8 @@ static void expression(Java *j, const char *target) {
        xml_transform_type(from) || logging_type(from) || naming_type(from) ||
        midi_type(from) || image_stream_type(from) || image_param_type(from) ||
        serial_type(from) || locale_type(from) || scan_type(from) ||
-       text_format_type(from) || util_error_arity(from) >= 0 || pipeline_kind(from) ||
-       (j->maps && collection_type(from))) &&
+       text_format_type(from) || throwable_type(from) || util_error_arity(from) >= 0 ||
+       pipeline_kind(from) || (j->maps && collection_type(from))) &&
       j->locals) {
     j->locals->type = from;
   }
@@ -4432,9 +4460,10 @@ static void statement_body(Java *j) {
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner) || util_error_arity(owner) >= 0 ||
-              io_error_type(owner) || sparse_array(j, owner) || rs_vector(j, owner) ||
-              rs_packer(j, owner) || rs_matrix(j, owner) || print_geometry(owner) ||
-              icu_unit_type(owner) || half_owner(j, owner) || graphics_kind(j, owner) ||
+              !strcmp(owner, "java.lang.StackTraceElement") || io_error_type(owner) ||
+              sparse_array(j, owner) || rs_vector(j, owner) || rs_packer(j, owner) ||
+              rs_matrix(j, owner) || print_geometry(owner) || icu_unit_type(owner) ||
+              half_owner(j, owner) || graphics_kind(j, owner) ||
               rfc822_kind(j, owner) || style_span(j, owner) || health_unit(j, owner) ||
               speech_kind(owner) || exercise_kind(owner) || health_sample(owner) ||
               exercise_goal(owner) || goal_base(owner) >= 0)) ||
@@ -5743,6 +5772,12 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.xml_sax) {
     wrap(&j, 0, xml_sax_support, "");
+  }
+  if (j.stack_frames) {
+    wrap(&j, 0, stack_frame_support, "");
+  }
+  if (j.detail_errors) {
+    wrap(&j, 0, detail_error_support, "");
   }
   if (j.throwables) {
     wrap(&j, 0, throwable_support, "");
