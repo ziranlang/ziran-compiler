@@ -774,8 +774,10 @@ static void path(Java *j, int imported) {
   while (take(j, ".")) {
     if (imported && !is_static && take(j, "*")) {
       declare(j, &j->imports, name, NULL, 0);
-      if (java_profile() != JAVA_JDK && !strcmp(name, print_attributes)) {
-        print_nested_types(j, &j->declared_types);
+      if (java_profile() != JAVA_JDK &&
+          (!strcmp(name, print_attributes) || !strcmp(name, print_document) ||
+           !strcmp(name, "android.print"))) {
+        print_nested_types(j, &j->declared_types, name);
       } else if (java_profile() != JAVA_JDK && !strcmp(name, segment_finder)) {
         segment_nested_type(j, &j->declared_types);
       } else if (java_profile() != JAVA_JDK && !strcmp(name, text_utils_owner)) {
@@ -858,8 +860,9 @@ static void path(Java *j, int imported) {
     binding(j, name, simple, at, &members);
     declare(j, &j->declared_types, simple, name, 0);
     j->declared_types->members = members;
-    if (java_profile() != JAVA_JDK && !strcmp(name, print_attributes)) {
-      print_nested_types(j, &j->declared_types->nested);
+    if (java_profile() != JAVA_JDK &&
+        (!strcmp(name, print_attributes) || !strcmp(name, print_document))) {
+      print_nested_types(j, &j->declared_types->nested, name);
     } else if (java_profile() != JAVA_JDK && !strcmp(name, segment_finder)) {
       segment_nested_type(j, &j->declared_types->nested);
     } else if (java_profile() != JAVA_JDK && !strcmp(name, text_utils_owner)) {

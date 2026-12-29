@@ -3,31 +3,61 @@
 #include "android_media.h"
 
 static const char print_attributes[] = "android.print.PrintAttributes";
+static const char print_document[] = "android.print.PrintDocumentInfo";
+static const char page_range[] = "android.print.PageRange";
 static const char media_owner[] = "android.print.PrintAttributes.MediaSize";
 static const char margins_owner[] = "android.print.PrintAttributes.Margins";
 static const char resolution_owner[] = "android.print.PrintAttributes.Resolution";
 
-enum { PRINT_PAPER = 1, PRINT_DPI = 2, PRINT_MARGINS = 4 };
+enum {
+  PRINT_PAPER = 1,
+  PRINT_DPI = 2,
+  PRINT_MARGINS = 4,
+  PRINT_ATTRIBUTES = 8,
+  PRINT_BUILDER = 16,
+  PRINT_DOCUMENT = 32,
+  PRINT_DOCUMENT_BUILDER = 64,
+  PRINT_RANGE = 128
+};
+
+static const struct {
+  const char *owner;
+  int kind;
+} print_types[] = {{media_owner, PRINT_PAPER},
+                   {resolution_owner, PRINT_DPI},
+                   {margins_owner, PRINT_MARGINS},
+                   {print_attributes, PRINT_ATTRIBUTES},
+                   {"android.print.PrintAttributes.Builder", PRINT_BUILDER},
+                   {print_document, PRINT_DOCUMENT},
+                   {"android.print.PrintDocumentInfo.Builder", PRINT_DOCUMENT_BUILDER},
+                   {page_range, PRINT_RANGE}};
 
 static int print_geometry(const char *owner) {
   if (!owner || java_profile() == JAVA_JDK) {
     return 0;
   }
-  if (!strcmp(owner, media_owner)) {
-    return PRINT_PAPER;
+  for (size_t i = 0; i < sizeof print_types / sizeof *print_types; i++) {
+    if (!strcmp(owner, print_types[i].owner)) {
+      return print_types[i].kind;
+    }
   }
-  if (!strcmp(owner, resolution_owner)) {
-    return PRINT_DPI;
-  }
-  return !strcmp(owner, margins_owner) ? PRINT_MARGINS : 0;
+  return 0;
 }
 
-static void print_nested_types(Java *j, Name **types) {
-  const char *owners[] = {media_owner, resolution_owner, margins_owner};
-  for (size_t i = 0; i < sizeof owners / sizeof *owners; i++) {
-    const char *name = owners[i] + sizeof print_attributes;
-    if (!lookup(*types, name)) {
-      declare(j, types, name, owners[i], 0);
+/* Bind the two Builder types only under their own enclosing classes. */
+static void print_nested_types(Java *j, Name **types, const char *owner) {
+  size_t length = strlen(owner);
+  for (size_t i = 0; i < sizeof print_types / sizeof *print_types; i++) {
+    const char *type = print_types[i].owner;
+    if (strncmp(type, owner, length) || type[length] != '.') {
+      continue;
+    }
+    const char *name = type + length + 1;
+    if (!strchr(name, '.') && !lookup(*types, name)) {
+      declare(j, types, name, type, 0);
+      if (!strcmp(owner, "android.print")) {
+        print_nested_types(j, &(*types)->nested, type);
+      }
     }
   }
 }
@@ -38,6 +68,19 @@ static const char *print_geometry_type(Java *j, int kind) {
     return "$PrintMargins";
   }
   j->throwables = 1;
+  if (kind == PRINT_RANGE) {
+    return "$PageRange";
+  }
+  if (kind == PRINT_DOCUMENT || kind == PRINT_DOCUMENT_BUILDER) {
+    j->objects = 1;
+    j->print_geometry |= PRINT_DOCUMENT;
+    return kind == PRINT_DOCUMENT ? "$PrintDocument" : "$PrintDocumentBuilder";
+  }
+  if (kind == PRINT_ATTRIBUTES || kind == PRINT_BUILDER) {
+    j->objects = 1;
+    j->print_geometry |= PRINT_ATTRIBUTES | PRINT_PAPER | PRINT_DPI | PRINT_MARGINS;
+    return kind == PRINT_ATTRIBUTES ? "$PrintAttributes" : "$PrintBuilder";
+  }
   return kind == PRINT_PAPER ? "$PrintPaper" : "$PrintDpi";
 }
 
@@ -46,14 +89,24 @@ static void print_geometry_constructor(Java *j, int kind, Lexer look) {
     next(j);
   }
   write_word(j, format(j, "new %s", print_geometry_type(j, kind)));
-  if (argument_list(j, NULL) != 4) {
-    error(j, "print geometry requires four arguments");
+  if (kind == PRINT_DOCUMENT || kind == PRINT_ATTRIBUTES) {
+    error(j, "print values require a Builder");
+  }
+  int count = kind == PRINT_BUILDER            ? 0
+              : kind == PRINT_DOCUMENT_BUILDER ? 1
+              : kind == PRINT_RANGE            ? 2
+                                               : 4;
+  if (argument_list(j, NULL) != count) {
+    error(j, "invalid print constructor arguments");
   }
 }
 
 static const char *print_geometry_member(Java *j, const char *owner, const char *name,
                                          Lexer look) {
-  if (!strcmp(owner, margins_owner) && !strcmp(name, "NO_MARGINS")) {
+  if (!strcmp(owner, page_range) && !strcmp(name, "ALL_PAGES")) {
+    print_geometry_type(j, PRINT_RANGE);
+    write_word(j, "$allPages");
+  } else if (!strcmp(owner, margins_owner) && !strcmp(name, "NO_MARGINS")) {
     j->print_geometry |= PRINT_MARGINS;
     write_word(j, "$noMargins");
   } else if (!strcmp(owner, media_owner)) {
@@ -83,7 +136,108 @@ static const char *print_geometry_member(Java *j, const char *owner, const char 
   return owner;
 }
 
+/* PrintAttributes.Builder mutates one live value. PrintDocumentInfo.Builder
+ * snapshots its fields on every build. Only the print service can set data size. */
+static const char print_attributes_support[] =
+    "class $PrintAttributes {paper:$PrintPaper|null=null;dpi:$PrintDpi|null=null;"
+    "margins:$PrintMargins|null=null;color=0;duplex=0;"
+    /* Java reference types permit dereferencing a nullable result. Retain null
+     * at runtime without imposing the intermediate checker's union rules. */
+    "getMediaSize(){return this.paper as $PrintPaper;}getResolution(){return this.dpi "
+    "as $PrintDpi;}"
+    "getMinMargins(){return this.margins as $PrintMargins;}getColorMode(){return "
+    "this.color;}"
+    "getDuplexMode(){return this.duplex;}describeContents(){return 0;}"
+    "hashCode(){let h=31*(31+this.color)+this.duplex;"
+    "h=(31*h+$objectHash(this.margins))|0;h=(31*h+$objectHash(this.paper))|0;"
+    "return (31*h+$objectHash(this.dpi))|0;}"
+    "equals(o:any):boolean{return o instanceof $PrintAttributes&&this.color===o.color&&"
+    "this.duplex===o.duplex&&$objectEqual(this.margins,o.margins,false)&&"
+    "$objectEqual(this.paper,o.paper,false)&&$objectEqual(this.dpi,o.dpi,false);}"
+    "toString():string{const p=this.paper;const d=this.dpi;const m=this.margins;"
+    "return 'PrintAttributes{mediaSize: '+(p===null?'null':p.toString())+"
+    "', orientation: '+(p===null?'null':p.isPortrait()?'portrait':'landscape')+"
+    "', resolution: '+(d===null?'null':d.toString())+', minMargins: "
+    "'+(m===null?'null':m.toString())+"
+    "', colorMode: "
+    "COLOR_MODE_'+(this.color===1?'MONOCHROME':this.color===2?'COLOR':'UNKNOWN')+"
+    "', duplexMode: DUPLEX_MODE_'+(this.duplex===1?'NONE':this.duplex===2?'LONG_EDGE':"
+    "this.duplex===4?'SHORT_EDGE':'UNKNOWN')+'}';}}";
+
+static const char print_builder_support[] =
+    "class $PrintBuilder {value=new $PrintAttributes();"
+    "setMediaSize(p:$PrintPaper|null):$PrintBuilder{this.value.paper=p;return this;}"
+    "setMinMargins(m:$PrintMargins|null):$PrintBuilder{this.value.margins=m;return "
+    "this;}"
+    "setResolution(d:$PrintDpi|null):$PrintBuilder{this.value.dpi=d;return this;}"
+    "setColorMode(c:number):$PrintBuilder{if(c!==1&&c!==2)$printRequire(false,'invalid "
+    "color mode: '+c);"
+    "this.value.color=c;return this;}"
+    "setDuplexMode(d:number):$PrintBuilder{if(d!==1&&d!==2&&d!==4)$printRequire(false,'"
+    "invalid duplex mode: '+d);"
+    "this.value.duplex=d;return this;}build(){return this.value;}}";
+
+static const char print_document_support[] =
+    "class $PrintDocument {name:string;pages:number;kind:number;"
+    "constructor(name:string,pages:number,kind:number){this.name=name;this.pages=pages;"
+    "this.kind=kind;}"
+    "getName(){return this.name;}getPageCount(){return "
+    "this.pages;}getContentType(){return this.kind;}"
+    "getDataSize(){return 0;}describeContents(){return 0;}"
+    "equals(o:any):boolean{return o instanceof $PrintDocument&&this.name===o.name&&"
+    "this.pages===o.pages&&this.kind===o.kind;}"
+    "hashCode(){let h=(31+$objectHash(this.name))|0;h=(31*h+this.kind)|0;"
+    "h=(31*h+this.pages)|0;return (961*h)|0;}"
+    "toString(){return 'PrintDocumentInfo{name='+this.name+', pageCount='+this.pages+"
+    "', "
+    "contentType=CONTENT_TYPE_'+(this.kind===0?'DOCUMENT':this.kind===1?'PHOTO':'"
+    "UNKNOWN')+"
+    "', dataSize=0}';}}";
+
+static const char print_document_builder_support[] =
+    "class $PrintDocumentBuilder {name:string;pages=0;kind=0;"
+    "constructor(name:string|null){$printRequire(name!==null&&name.length>0,'name "
+    "cannot be empty');"
+    "this.name=name as string;}"
+    "setPageCount(p:number):$PrintDocumentBuilder{$printRequire(p>=-1,"
+    "'pageCount must be greater than or equal to zero or "
+    "DocumentInfo#PAGE_COUNT_UNKNOWN');"
+    "this.pages=p;return this;}"
+    "setContentType(t:number):$PrintDocumentBuilder{this.kind=t;return this;}"
+    "build(){if(this.pages===0)this.pages=-1;return new "
+    "$PrintDocument(this.name,this.pages,this.kind);}}";
+
+static const char page_range_support[] =
+    "class $PageRange {first:number;last:number;constructor(first:number,last:number){"
+    "$printRequire(first>=0,'start cannot be less than zero.');"
+    "$printRequire(last>=0,'end cannot be less than zero.');"
+    "$printRequire(first<=last,'start must be lesser than "
+    "end.');this.first=first;this.last=last;}"
+    "getStart(){return this.first;}getEnd(){return "
+    "this.last;}describeContents(){return 0;}"
+    "hashCode(){return (961+31*this.last+this.first)|0;}"
+    "equals(o:any):boolean{return o instanceof "
+    "$PageRange&&this.first===o.first&&this.last===o.last;}"
+    "toString(){return this.first===0&&this.last===2147483647?'PageRange[<all pages>]':"
+    "'PageRange['+this.first+' - '+this.last+']';}}"
+    "const $allPages=new $PageRange(0,2147483647);";
+
 static void emit_print_geometry(Java *j) {
+  if (j->print_geometry & PRINT_BUILDER) {
+    wrap(j, 0, print_builder_support, "");
+  }
+  if (j->print_geometry & PRINT_ATTRIBUTES) {
+    wrap(j, 0, print_attributes_support, "");
+  }
+  if (j->print_geometry & PRINT_DOCUMENT_BUILDER) {
+    wrap(j, 0, print_document_builder_support, "");
+  }
+  if (j->print_geometry & PRINT_DOCUMENT) {
+    wrap(j, 0, print_document_support, "");
+  }
+  if (j->print_geometry & PRINT_RANGE) {
+    wrap(j, 0, page_range_support, "");
+  }
   for (Name *n = j->paper_sizes; n; n = n->next) {
     wrap(j, 0, format(j, "const $paper_%s=%s;", n->name, n->type), "");
   }
@@ -134,7 +288,8 @@ static void emit_print_geometry(Java *j) {
          "', verticalDpi: '+this.y+'}';}}",
          "");
   }
-  if (j->print_geometry & (PRINT_PAPER | PRINT_DPI)) {
+  if (j->print_geometry &
+      (PRINT_PAPER | PRINT_DPI | PRINT_RANGE | PRINT_DOCUMENT_BUILDER)) {
     wrap(j, 0,
          "function $printRequire(ok:boolean,message:string){if(!ok)throw new "
          "$JavaThrowable('java.lang.IllegalArgumentException',message,null);}",

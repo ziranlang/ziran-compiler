@@ -229,6 +229,8 @@ static void android_imports(Java *j, const char *owner, const char *simple) {
     for (size_t i = 0; i < sizeof android_media / sizeof *android_media; i++) {
       declare(j, &j->static_imports, android_media[i].name, simple, 1);
     }
+  } else if (print_geometry(owner) == PRINT_RANGE) {
+    declare(j, &j->static_imports, "ALL_PAGES", simple, 1);
   } else if (print_geometry(owner) == PRINT_MARGINS) {
     declare(j, &j->static_imports, "NO_MARGINS", simple, 1);
   } else if (java_profile() != JAVA_JDK && icu_unit_type(owner)) {
