@@ -3073,9 +3073,8 @@ static uint32_t clean_alias(uint32_t *alias, uint32_t id) {
 /* Resolve block arguments only after dominance and backedge checks. A folded
  * instruction keeps its SSA id. The normal liveness walk then drops operands
  * used only by the calculation, retaining effects and any trapping operations. */
-static const CleanOp *constant_input(const CleanOp *ops, const uint32_t *defs,
-                                     uint32_t *alias, uint32_t value, uint32_t type) {
-  uint32_t index = defs[clean_alias(alias, value)];
+static const CleanOp *constant_input(const CleanOp *ops, uint32_t index,
+                                     uint32_t type) {
   if (index == NONE || ops[index].op != ZX01_CONST || ops[index].type != type) {
     return NULL;
   }
@@ -3104,8 +3103,7 @@ static void folded_double(CleanOp *op, double result) {
  * a call masked by zero) remains a liveness root. Never apply these identities
  * to floating point, where signed zero and NaN make them unsound. */
 static void simplify_word(CleanOp *op, const CleanOp *left, const CleanOp *right,
-                          uint32_t *alias) {
-  uint32_t x = clean_alias(alias, op->a[0]), y = clean_alias(alias, op->a[1]);
+                          uint32_t *alias, uint32_t x, uint32_t y) {
   uint32_t code = op->op;
   if (x == y && (code == ZX01_BAND || code == ZX01_BOR)) {
     alias[op->result] = x;
@@ -3136,7 +3134,8 @@ static void fold_binary(CleanOp *ops, CleanOp *op, const uint32_t *defs,
   uint32_t code = op->op;
   if (code == ZX01_CONVERT && op->type == ZX01_F64 &&
       (op->a[0] == 3 || op->a[0] == 4)) {
-    const CleanOp *x = constant_input(ops, defs, alias, op->a[1], ZX01_I32);
+    const CleanOp *x =
+        constant_input(ops, defs[clean_alias(alias, op->a[1])], ZX01_I32);
     if (x) {
       folded_double(op, op->a[0] == 3 ? zx_i32_signed(x->a[0]) : (int64_t)x->a[0]);
     }
@@ -3145,11 +3144,18 @@ static void fold_binary(CleanOp *ops, CleanOp *op, const uint32_t *defs,
   if (code < ZX01_ADD || code > ZX01_ASHR) {
     return;
   }
-  const CleanOp *left = constant_input(ops, defs, alias, op->a[0], op->type);
-  const CleanOp *right = constant_input(ops, defs, alias, op->a[1], op->type);
+  uint32_t lhs = alias[op->a[0]], rhs = alias[op->a[1]];
+  if (alias[lhs] != lhs) {
+    lhs = clean_alias(alias, lhs);
+  }
+  if (alias[rhs] != rhs) {
+    rhs = clean_alias(alias, rhs);
+  }
+  const CleanOp *left = constant_input(ops, defs[lhs], op->type);
+  const CleanOp *right = constant_input(ops, defs[rhs], op->type);
   if (!left || !right) {
     if (op->type == ZX01_I32) {
-      simplify_word(op, left, right, alias);
+      simplify_word(op, left, right, alias, lhs, rhs);
     }
     return;
   }
@@ -3385,46 +3391,52 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link) {
   if (!dom) {
     zx_error("cleanup graph: %s", error);
   }
-  uint32_t *candidate = queue;
-  int changed;
+  /* Borrow the remap and liveness buffers until aliases are final. */
+  uint32_t *candidate = map, changes;
   do {
-    changed = 0;
-    for (uint32_t v = 0; v < values; v++) {
-      candidate[v] = NONE;
-    }
-    for (uint32_t b = 0; b < blocks; b++) {
-      CleanOp *term = &ops[bs[b].start + bs[b].count - 1];
-      uint32_t at = term->op == ZX01_BRANCH ? 1 : 0;
-      for (uint32_t e = 0; e < cfg[b].count; e++) {
-        uint32_t target = term->a[at], n = term->a[at + 1];
-        for (uint32_t k = 0; k < n; k++) {
-          uint32_t v = bs[target].first + k;
-          uint32_t a = clean_alias(alias, term->a[at + 2 + k]);
-          if (alias[v] != v || a == v) {
+    changes = 0;
+    /* Only outstanding block parameters can acquire an alias. Walk their
+       incoming edges until two distinct representatives disagree. Gather
+       before applying so all edges see the same round of substitutions. */
+    for (uint32_t b = 1; b < blocks; b++) {
+      if (pinned[b]) {
+        continue;
+      }
+      for (uint32_t k = 0; k < bs[b].params; k++) {
+        uint32_t v = bs[b].first + k;
+        if (alias[v] != v) {
+          continue;
+        }
+        uint32_t common = NONE;
+        for (uint32_t e = heads[b]; e != NONE; e = pred[3 * e]) {
+          CleanOp *term = &ops[pred[3 * e + 1]];
+          uint32_t a = alias[term->a[pred[3 * e + 2] + 2 + k]];
+          if (alias[a] != a) {
+            a = clean_alias(alias, a);
+          }
+          if (a == v) {
             continue;
           }
-          if (candidate[v] == NONE) {
-            candidate[v] = a;
-          } else if (candidate[v] != a) {
-            candidate[v] = values;
+          if (common != NONE && common != a) {
+            common = NONE;
+            break;
           }
+          common = a;
         }
-        at += 2 + n;
-      }
-    }
-    for (uint32_t b = 1; b < blocks; b++) {
-      for (uint32_t k = 0; k < bs[b].params; k++) {
-        uint32_t v = bs[b].first + k, a = candidate[v];
         /* Ignore self backedges only with an external dominating definition.
          * Same-block instruction definitions cannot dominate block entry. */
-        if (!pinned[b] && alias[v] == v && a < values && owner[a] != b &&
-            zx_ssa_dominates(dom, blocks, owner[a], b)) {
-          alias[v] = clean_alias(alias, a);
-          changed = 1;
+        if (common != NONE && owner[common] != b &&
+            zx_ssa_dominates(dom, blocks, owner[common], b)) {
+          candidate[v] = common;
+          queue[changes++] = v;
         }
       }
     }
-  } while (changed);
+    for (uint32_t i = 0; i < changes; i++) {
+      uint32_t v = queue[i];
+      alias[v] = clean_alias(alias, candidate[v]);
+    }
+  } while (changes);
   free(dom);
   /* Resolve all aliases before seeding liveness, even across backward edges. */
   for (uint32_t j = 0; j < count; j++) {
