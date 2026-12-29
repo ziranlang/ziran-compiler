@@ -3538,6 +3538,8 @@ static int leaf_builtin(const char *name) {
 
 enum { LEAF_CALLS = 1, LEAF_LOADS = 2 };
 
+static CExpr *little_endian_word(CExpr *x);
+
 /* Short scalar expressions can use their already converted argument registers
  * directly. Admit only read-only operands and primitive operations so there is
  * no frame, recursive expansion or hidden write to an argument. */
@@ -3565,6 +3567,14 @@ static int leaf_expression(CExpr *x, int *budget, int options) {
     return (x->op == '!' || x->op == '-' || x->op == '+' || x->op == '~') &&
            leaf_expression(x->a, budget, options);
   case CX_BINARY:
+    /* A recognized word assembles into one checked load. Its base must
+     * itself be a read-only argument, just as for a direct field read. */
+    if (x->op == '|' && (options & LEAF_LOADS)) {
+      CExpr *base = little_endian_word(x);
+      if (base) {
+        return leaf_expression(base, budget, options);
+      }
+    }
     /* Keep a trapping integer division in its own source frame. Constant
        nonzero divisors still qualify for the short arithmetic path. */
     if ((x->op == '/' || x->op == '%') && c99_is_integer(x->type) &&
