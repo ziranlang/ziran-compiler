@@ -8,6 +8,15 @@
 #include <unistd.h>
 
 int main(void) {
+  pid_t me = getpid(), group = getpgrp(), session = getsid(0);
+  if (setpgid(me, -1) != -1 || errno != EINVAL || getpgrp() != group) return 9;
+  if (setpgid(getppid(), 0) != -1 || errno != ESRCH || getpgrp() != group) return 10;
+#ifdef TEST_XCODE
+  if (xcode_set_process_group() || xcode_detach_from_tty()) return 11;
+#else
+  if (setpgid(0, 0) || setsid() != -1 || errno != EPERM) return 11;
+#endif
+  if (getpgid(me) != me || getsid(0) != session || setpgrp() || setpgid(me, me)) return 12;
   int sig = -1;
   if (prctl(PR_SET_PDEATHSIG, SIGTERM) || prctl(PR_GET_PDEATHSIG, &sig) || sig != SIGTERM)
     return 1;

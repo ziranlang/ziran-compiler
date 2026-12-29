@@ -59,6 +59,22 @@ static inline pid_t getpgrp(void) {
   return getpgid(0);
 }
 
+static inline int setpgid(pid_t pid, pid_t group) {
+  if (group < 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (pid && pid != getpid()) {
+    errno = ESRCH;
+    return -1;
+  }
+  return (int)__c_identity_field(11, group, 1);
+}
+
+static inline int setpgrp(void) {
+  return setpgid(0, 0);
+}
+
 static inline pid_t getsid(pid_t pid) {
   return (pid_t)__c_identity_field(4, pid, 1);
 }
