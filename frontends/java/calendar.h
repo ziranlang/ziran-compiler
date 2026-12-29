@@ -443,11 +443,14 @@ static const char calendar_support[] =
     "years=(months/12)|0;if(n==='YEARS')return years;if(n==='DECADES')return "
     "(years/10)|0;if(n==='CENTURIES')return (years/100)|0;if(n==='MILLENNIA')return "
     "(years/1000)|0;throw new Error('UnsupportedTemporalTypeException');} "
-    "compareInstant(b:$Calendar):number{const "
-    "diff=this.toEpochSecond()-b.toEpochSecond();return "
+    /* Instants store normalized UTC fields. Compare in calendar order without
+     * converting either date to an epoch day. Java compareTo returns the raw
+     * nanosecond difference within a second, unlike the timeline comparator. */
+    "compareInstant(b:$Calendar):number{const diff=this.k==='Instant'&&b.k==='Instant'?"
+    "this.compareTo(b):this.toEpochSecond()-b.toEpochSecond();return "
     "diff<0?-1:diff>0?1:this.n<b.n?-1:this.n>b.n?1:0;} "
-    "compareTo(b:$Calendar):number{if(this.k==='Instant'){let "
-    "x=this.toEpochDay()-b.toEpochDay()||this.s-b.s;return "
+    "compareTo(b:$Calendar):number{if(this.k==='Instant'){const "
+    "x=this.y-b.y||this.m-b.m||this.d-b.d||this.s-b.s;return "
     "x<0?-1:x>0?1:this.n-b.n;}if(this.k==='ZoneOffset')return "
     "b.z-this.z;if(this.k==='OffsetTime'||this.k==='OffsetDateTime')"
     "{const order=this.compareInstant(b);if(order!==0)return order;}return "

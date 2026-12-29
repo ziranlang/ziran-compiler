@@ -88,7 +88,8 @@ static const char *health_method(Java *j, const HealthUnit *unit, const char *na
   if (!strcmp(name, unit->getter)) {
     expect(j, "(");
     expect(j, ")");
-    write_word(j, format(j, ".%s()", name));
+    /* The scalar classes are final and the SDK getters return the stored value. */
+    write_word(j, ".v");
     return "double";
   }
   return NULL;

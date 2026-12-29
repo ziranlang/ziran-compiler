@@ -209,8 +209,9 @@ static const char *exercise_member(Java *j, int kind, const char *name) {
 }
 
 static const char exercise_common[] =
-    "function $exerciseRequired(v:any):any{if(v==null)throw new "
-    "$JavaThrowable('java.lang.NullPointerException',null,null);return v;}"
+    "function $healthNull():void{throw new "
+    "$JavaThrowable('java.lang.NullPointerException',null,null);}"
+    "function $exerciseRequired(v:any):any{if(v==null)$healthNull();return v;}"
     "function $exerciseInvalid(message:string):void{throw new "
     "$JavaThrowable('java.lang.IllegalArgumentException',message,null);}"
     "function $exerciseSame(a:any,b:any):boolean{return a===b||a!=null&&a.equals(b);}"
@@ -220,8 +221,8 @@ static const char exercise_common[] =
  * nanosecond precision for ordering and hashing. */
 static const char exercise_interval[] =
     "function $exerciseInterval(start:any,end:any):void{"
-    "$exerciseRequired(start);$exerciseRequired(end);if(!end.isAfter(start))$"
-    "exerciseInvalid('End time must be after start time.');}"
+    "if(start==null||end==null)$healthNull();if(end.compareTo(start)<=0)"
+    "$exerciseInvalid('End time must be after start time.');}"
     "function $sameInterval(a:any,b:any):boolean{return "
     "a.start.toEpochMilli()===b.start.toEpochMilli()&&a.end.toEpochMilli()===b.end."
     "toEpochMilli();}"

@@ -123,28 +123,27 @@ static int emit_health_samples(Java *j) {
     const char *hash = s->unit ? "this.reading.hashCode()"
                        : bpm   ? "this.reading"
                                : "$boxHash('Double',this.reading)";
-    const char *checks = s->signature[0] == 'C'
-                             ? "$exerciseRequired(x);$exerciseRequired(t);"
-                         : s->unit ? "$exerciseRequired(t);$exerciseRequired(x);"
-                                   : "$exerciseRequired(t);";
+    /* Both missing references raise the same message-less exception. Keep
+     * successful construction free of calls to the throwing helper. */
+    const char *missing = s->unit ? "x==null||t==null" : "t==null";
     const char *decimal = bpm ? "String" : "$builderDecimal";
-    wrap(
-        j, 0,
-        format(
-            j,
-            "class "
-            "$Health%s{reading:%s;time:$Calendar;constructor(x:any,t:any){%sconst n=%s;"
-            "if(n<%d||n>%d)$exerciseInvalid('%s'+(n<%d?' must not be less than ':' "
-            "must not be more than ')+%s(n<%d?%d:%d)+', currently '+%s(n));"
-            "this.reading=x;this.time=t;}"
-            "equals(o:any):boolean{return o instanceof "
-            "$Health%s&&%s&&this.time.toEpochMilli()===o.time.toEpochMilli();}"
-            "hashCode():number{return ((31+%s)*31+this.time.hashCode())|0;}}",
-            s->name, type, checks, s->unit ? "x.v" : "x", s->lower, s->upper, s->label,
-            s->lower, decimal, s->lower, s->lower, s->upper, decimal, s->name,
-            s->unit ? "this.reading.equals(o.reading)" : "this.reading===o.reading",
-            hash),
-        "");
+    wrap(j, 0,
+         format(j,
+                "class "
+                "$Health%s{reading:%s;time:$Calendar;constructor(x:any,t:any){if(%s)$"
+                "healthNull();const n=%s;"
+                "if(n<%d||n>%d)$exerciseInvalid('%s'+(n<%d?' must not be less than ':' "
+                "must not be more than ')+%s(n<%d?%d:%d)+', currently '+%s(n));"
+                "this.reading=x;this.time=t;}"
+                "equals(o:any):boolean{return o instanceof "
+                "$Health%s&&%s&&this.time.toEpochMilli()===o.time.toEpochMilli();}"
+                "hashCode():number{return ((31+%s)*31+this.time.hashCode())|0;}}",
+                s->name, type, missing, s->unit ? "x.v" : "x", s->lower, s->upper,
+                s->label, s->lower, decimal, s->lower, s->lower, s->upper, decimal,
+                s->name,
+                s->unit ? "this.reading.equals(o.reading)" : "this.reading===o.reading",
+                hash),
+         "");
   }
   return interval;
 }
