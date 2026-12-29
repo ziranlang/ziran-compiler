@@ -3545,7 +3545,6 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "OfflineAudioCompletionEvent") || !strcmp(name, "FormData") ||
            !strcmp(name, "Window") || !strcmp(name, "TouchList") ||
            !strcmp(name, "StaticRange") || !strcmp(name, "Range") ||
-           !strcmp(name, "DOMRect") || !strcmp(name, "DOMRectReadOnly") ||
            !strcmp(name, "MessageEvent") || !strcmp(name, "CloseEvent") ||
            !strcmp(name, "MediaQueryListEvent") || !strcmp(name, "OffscreenCanvas") ||
            !strcmp(name, "ImageBitmap") || !strcmp(name, "PerformanceObserver") ||
@@ -6340,6 +6339,15 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "Range",
                                              "DOMRect",
                                              "DOMRectReadOnly",
+                                             "DOMPoint",
+                                             "DOMPointReadOnly",
+                                             "DOMMatrix",
+                                             "DOMMatrixReadOnly",
+                                             "DOMQuad",
+                                             "WebKitCSSMatrix",
+                                             "SVGPoint",
+                                             "SVGMatrix",
+                                             "SVGRect",
                                              "DOMException",
                                              "CSSStyleSheet",
                                              "Option",
@@ -8201,6 +8209,54 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
             fn->result = event;
             property(f, fn, "prototype", event, 0);
           }
+        }
+
+        static const struct {
+          const char *name, *instance, *factory, *init;
+        } geometry[] = {
+            {"DOMRect", "DOMRect", "fromRect", "DOMRectInit"},
+            {"DOMRectReadOnly", "DOMRectReadOnly", "fromRect", "DOMRectInit"},
+            {"DOMPoint", "DOMPoint", "fromPoint", "DOMPointInit"},
+            {"DOMPointReadOnly", "DOMPointReadOnly", "fromPoint", "DOMPointInit"},
+            {"DOMQuad", "DOMQuad", "fromQuad", "DOMQuadInit"},
+            {"DOMMatrix", "DOMMatrix", "fromMatrix", "DOMMatrixInit"},
+            {"DOMMatrixReadOnly", "DOMMatrixReadOnly", "fromMatrix", "DOMMatrixInit"},
+            {"SVGRect", "DOMRect", "fromRect", "DOMRectInit"},
+            {"SVGPoint", "DOMPoint", "fromPoint", "DOMPointInit"},
+            {"SVGMatrix", "DOMMatrix", "fromMatrix", "DOMMatrixInit"},
+            {"WebKitCSSMatrix", "DOMMatrix", "fromMatrix", "DOMMatrixInit"}};
+
+        for (size_t i = 0; i < sizeof geometry / sizeof *geometry; i++) {
+          if (strcmp(s->name, geometry[i].name)) {
+            continue;
+          }
+          Node usage = {
+              .text = geometry[i].instance, .source = n->source, .start = n->start};
+          Type *instance = frontend_library_type(f, scope, &usage);
+          fn->result = instance;
+          property(f, fn, "prototype", instance, 0);
+          usage.text = geometry[i].init;
+          Type *init = frontend_library_type(f, scope, &usage);
+          property(f, fn, geometry[i].factory,
+                   library_function(f, instance, 0, init, NULL, NULL), 0);
+          if (!strcmp(s->name, "DOMQuad")) {
+            usage.text = "DOMRectInit";
+            property(f, fn, "fromRect",
+                     library_function(f, instance, 0,
+                                      frontend_library_type(f, scope, &usage), NULL,
+                                      NULL),
+                     0);
+          } else if (!strcmp(geometry[i].factory, "fromMatrix")) {
+            property(f, fn, "fromFloat32Array",
+                     library_function(f, instance, 1, frontend_view_type(f, ZX_TA_F32),
+                                      NULL, NULL),
+                     0);
+            property(f, fn, "fromFloat64Array",
+                     library_function(f, instance, 1, frontend_view_type(f, ZX_TA_F64),
+                                      NULL, NULL),
+                     0);
+          }
+          break;
         }
         if (!strcmp(s->name, "URL")) {
           Type *parse = library_function(
