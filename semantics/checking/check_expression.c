@@ -4071,6 +4071,66 @@ static Type *call_parameter_at(Type *fn, size_t i, size_t count) {
                        : NULL;
 }
 
+enum { INSTANCE_ARGUMENT = 1, INSTANCE_RECEIVER = 2, INSTANCE_RESULT = 4 };
+
+/* `value instanceof rhs` calls rhs[Symbol.hasInstance](value). Resolve
+ * overloads on the already checked operands. Each union arm must accept
+ * that call, but a failing operand gets only one diagnostic. */
+static unsigned instance_errors(Check *c, Node *n, Type *value, Type *rhs) {
+  if (rhs->kind == TYPE_UNION) {
+    unsigned left = instance_errors(c, n, value, rhs->element);
+    return left | instance_errors(c, n, value, rhs->result);
+  }
+  if (rhs->syntax && rhs->syntax->kind == N_TYPE_PARAMETER && rhs->element) {
+    return instance_errors(c, n, value, rhs->element);
+  }
+  if (!check_declared_member(rhs, "[Symbol.hasInstance]")) {
+    return 0;
+  }
+  Type *fn = check_property(c->frontend, rhs, "[Symbol.hasInstance]");
+  if (!fn || fn->kind != ZX_FUNCTION) {
+    return 0;
+  }
+  if (fn->next || (fn->syntax && fn->syntax->type_parameters)) {
+    Node member = {.kind = N_GET,
+                   .source = n->source,
+                   .start = n->name_start,
+                   .a = n->b,
+                   .text = "[Symbol.hasInstance]",
+                   .type = fn};
+    Node argument = *n->a;
+    argument.type = value;
+    argument.next = NULL;
+    Node call = {.kind = N_CALL,
+                 .source = n->source,
+                 .start = n->start,
+                 .a = &member,
+                 .items = &argument};
+    fn = frontend_instantiate_call(c->frontend, c->scope, &call, fn, NULL);
+    if (!fn || fn->kind != ZX_FUNCTION) {
+      return 0;
+    }
+  }
+  size_t required = fn->required;
+  while (required > 1 && required <= fn->arity &&
+         check_accepts_void(fn->parameters[required - 1])) {
+    required--;
+  }
+  unsigned errors = 0;
+  if (fn->receiver && !fn->implicit_receiver &&
+      !check_assignable(rhs, fn->receiver, 0)) {
+    errors |= INSTANCE_RECEIVER;
+  } else if (!fn->arity || required > 1 ||
+             !check_assignable(value, call_parameter_at(fn, 0, 1), 0)) {
+    errors |= INSTANCE_ARGUMENT;
+  }
+  Type boolean = {.kind = ZX_BOOLEAN};
+  if (fn->result && !check_assignable(fn->result, &boolean, 0)) {
+    errors |= INSTANCE_RESULT;
+  }
+  return errors;
+}
+
 static Type *call(Check *c, Node *n, Type *context) {
   if (n->flags & F_MEMBER_DECORATOR) {
     check_member_decorator(c, n);
@@ -7884,6 +7944,22 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
             n->source, n->name_start,
             "TS2359: The right operand of 'instanceof' must be a function, "
             "a constructor or an object with a 'Symbol.hasInstance' method.");
+      } else {
+        unsigned errors = instance_errors(c, n, a, b);
+        if (errors & INSTANCE_ARGUMENT) {
+          source_diagnostic(n->source, n->start,
+                            "TS2860: The '[Symbol.hasInstance]' method must accept the "
+                            "left operand as its only argument.");
+        } else if (errors & INSTANCE_RECEIVER) {
+          source_diagnostic(n->source, n->name_start,
+                            "TS2860: The right operand does not satisfy the 'this' "
+                            "parameter of '[Symbol.hasInstance]'.");
+        }
+        if (errors & INSTANCE_RESULT) {
+          source_diagnostic(
+              n->source, n->name_start,
+              "TS2861: The '[Symbol.hasInstance]' method must return a boolean value.");
+        }
       }
     }
     int ordered =
