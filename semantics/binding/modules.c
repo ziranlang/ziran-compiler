@@ -2694,11 +2694,11 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
   m->tree =
       count ? kotlin_package_parse(f, &m->source, files, count)
-      : ends(path, ".html") || ends(path, ".htm")  ? frontend_html(&m->source)
-      : ends(path, ".java")                        ? java_parse(f, &m->source)
-      : ends(path, ".kt")                          ? kotlin_parse(f, &m->source)
-      : ends(path, ".kts")                         ? kotlin_script_parse(f, &m->source)
-      : ends(path, ".ps") || ends(path, ".script") ? pascalscript_parse(&m->source)
+      : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
+      : ends(path, ".java")                       ? java_parse(f, &m->source)
+      : ends(path, ".kt")                         ? kotlin_parse(f, &m->source)
+      : ends(path, ".kts")                        ? kotlin_script_parse(f, &m->source)
+      : pascalscript_path(path)                   ? pascalscript_parse(&m->source)
 #ifdef ZIRAN_COMPILER_ZX
       : ends(path, ".py")
           ? (source_error(&m->source, 0,

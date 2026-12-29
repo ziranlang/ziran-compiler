@@ -19,7 +19,9 @@ def run(*args, error=None):
 with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
     root = Path(scratch)
     for file, expected in [('loops.ps', 'sum=14, fact=120\n-2/-1\n'),
-                           ('events.script', 'tick 3\n')]:
+                           ('events.script', 'tick 3\n'),
+                           ('branches.ps', 'edge\n1\n3\nfour\nedge\n'),
+                           ('caller.ts', '2\ntrue\n4\nfalse\n')]:
         source = fixtures / file
         image = root / (source.stem + '.zx')
         assert run('run', source) == expected
@@ -27,8 +29,19 @@ with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
         assert run('run', image) == expected
         print(file, image.stat().st_size, 'bytes, source and image passed')
 
+    callbacks = root / 'callbacks.zx'
+    run('build', fixtures / 'callbacks.Script', '-o', callbacks)
+    metadata = run('inspect', callbacks)
+    assert 'OnTick' in metadata and 'OnChange' in metadata, metadata[:500]
+    assert 'OnUnused' not in metadata
+    print('callback exports passed')
+
     invalid = root / 'invalid.ps'
     cases = [
+        ('procedure P; forward; begin end.', 'unresolved forward'),
+        ('procedure P(i: Integer); forward; procedure P(i: Boolean); begin end; begin end.',
+         'forward signature mismatch'),
+        ("begin case 3 of 'x': exit end end.", 'incompatible types'),
         ('var x: Integer; begin x := true end.', 'incompatible types'),
         ('begin if 1 then Exit end.', 'incompatible types'),
         ('const x = 1; begin x := 2 end.', 'writable variable'),

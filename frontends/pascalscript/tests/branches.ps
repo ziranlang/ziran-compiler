@@ -1,0 +1,15 @@
+function Even(n: Integer): Boolean; forward;
+function Odd(n: Integer): Boolean;
+begin Result := (n <> 0) and Even(n-1) end;
+function Even;
+begin Result := (n = 0) or Odd(n-1) end;
+var i: Integer;
+begin
+  for i := 0 to 5 do
+    case i of
+      0, 5: WriteLn('edge');
+      1..3: if Odd(i) then WriteLn(i);
+    else
+      WriteLn('four')
+    end
+end.

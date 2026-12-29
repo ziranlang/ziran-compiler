@@ -1,0 +1,5 @@
+var Calls: Integer;
+procedure OnTick;
+begin Calls := States.Next(Calls); WriteLn(Calls) end;
+procedure OnChange(x: Integer; var ok: Boolean);
+begin ok := x > Calls end;

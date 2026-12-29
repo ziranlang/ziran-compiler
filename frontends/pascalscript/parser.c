@@ -1,6 +1,7 @@
 /* Pascal Script syntax and lexical scopes are resolved here. As in the Kotlin
  * frontend, the normalized program exists only in the compiler arena. */
 #include "parser.h"
+#include "ps_bindings.h"
 #include "ps_lexer.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,10 +25,10 @@ static Kind integer = {.name = "Integer", .normalized = "number", .initial = "0"
 typedef struct Binding Binding;
 
 struct Binding {
-  Text name, id;
+  Text name, id, declaration, spelling, constant;
   Kind *type;
   Binding *outer, *params, *next;
-  int routine, readonly, reference, alias;
+  int routine, readonly, reference, alias, host, forward;
 };
 
 typedef struct {
@@ -41,7 +42,12 @@ typedef struct {
   unsigned serial, loops, depth;
   size_t used, capacity;
   int division;
+  unsigned builtin_flags;
+  struct Aggregate *aggregates;
+  int sets;
   PsToken *tok;
+  PsBinding *bindings;
+  Binding *imports;
 } Parser;
 
 static int eq(Text a, Text b) {
@@ -142,6 +148,14 @@ static int numeric(Kind *t) {
 }
 
 static void check(Parser *p, Kind *expected, Kind *actual) {
+  while (expected->element && actual->element && expected->low == actual->low &&
+         expected->count == actual->count) {
+    expected = expected->element;
+    actual = actual->element;
+    if (expected == actual) {
+      return;
+    }
+  }
   if (expected != actual && !(expected == &real && actual == &integer)) {
     fail(p, "incompatible types");
   }
@@ -183,7 +197,9 @@ static Value call(Parser *p, Binding *b) {
       fail(p, "var argument requires a writable variable of the declared type");
     }
     args = fmt(p, "%s%s%s", args, a == b->params ? "" : ",",
-               a->reference ? x.box : fmt(p, "{v:%s}", x.code));
+               a->reference ? x.box
+               : b->host    ? x.code
+                            : fmt(p, "{v:%s}", aggregate_copy(p, x)));
   }
   if (parens) {
     need(p, ")");
@@ -192,6 +208,7 @@ static Value call(Parser *p, Binding *b) {
 }
 
 #include "builtins.h"
+#include "host.h"
 
 static void missing(Parser *p, Text identifier) {
   if (at(p, ".")) {
@@ -201,6 +218,9 @@ static void missing(Parser *p, Text identifier) {
 }
 
 static Value primary(Parser *p) {
+  if (at(p, "[")) {
+    return aggregate_literal(p);
+  }
   if (take(p, "(")) {
     Value x = expression(p, 1);
     need(p, ")");
@@ -253,6 +273,9 @@ static Value primary(Parser *p) {
   Text n = name(p);
   Binding *b = find(p, n);
   if (!b) {
+    b = host_import(p, n);
+  }
+  if (!b) {
     if (!at(p, "(")) {
       missing(p, n);
     }
@@ -280,7 +303,7 @@ static const Operator operators[] = {
     {"<=", "<=", 1},   {">=", ">=", 1},   {"+", "+", 2},   {"-", "-", 2},
     {"or", "|", 2},    {"xor", "^", 2},   {"*", "*", 3},   {"/", "/", 3},
     {"div", "div", 3}, {"mod", "mod", 3}, {"and", "&", 3}, {"shl", "<<", 3},
-    {"shr", ">>", 3},  {NULL, NULL, 0}};
+    {"shr", ">>", 3},  {"in", "in", 1},   {NULL, NULL, 0}};
 
 static Value expression(Parser *p, int min) {
   enter(p);
@@ -297,8 +320,12 @@ static Value expression(Parser *p, int min) {
     Value b = expression(p, o->rank + 1);
     Text op = o->op;
     Kind *type = a.type;
+    if (eq(op, "in") || a.type == &ps_set || b.type == &ps_set) {
+      a = aggregate_binary(p, a, op, b);
+      continue;
+    }
     if (o->rank == 1) {
-      if (a.type->element ||
+      if (a.type->element || eq(a.type->name, "record") ||
           (!(numeric(a.type) && numeric(b.type)) && a.type != b.type)) {
         fail(p, "incompatible comparison");
       }
@@ -378,7 +405,7 @@ static void output(Parser *p) {
   if (take(p, "(") && !take(p, ")")) {
     do {
       Value a = expression(p, 1);
-      if (a.type->element) {
+      if (a.type->element || eq(a.type->name, "record")) {
         fail(p, "cannot print array");
       }
       text = fmt(p, "%s + %s", text, a.code);
@@ -388,7 +415,16 @@ static void output(Parser *p) {
   emit(p, fmt(p, "$print(%s);\n", text));
 }
 
+#include "case.h"
+
 static void action(Parser *p) {
+  if (aggregate_action(p)) {
+    return;
+  }
+  if (take(p, "case")) {
+    case_statement(p);
+    return;
+  }
   if (take(p, "begin")) {
     emit(p, "{\n");
     sequence(p, "end");
@@ -449,7 +485,7 @@ static void action(Parser *p) {
         Value x = expression(p, 1);
         check(p, p->result->type, x.type);
         need(p, ")");
-        emit(p, fmt(p, "return %s;", x.code));
+        emit(p, fmt(p, "return %s;", aggregate_copy(p, x)));
         return;
       }
     }
@@ -470,9 +506,21 @@ static void action(Parser *p) {
     emit(p, fmt(p, "%s%s=%s;", v.code, up ? "+" : "-", step.code));
   } else if (!at(p, ";")) {
     Binding *b = p->tok->kind == TOK_NAME ? find(p, p->tok->text) : NULL;
+    if (!b && p->tok->kind == TOK_NAME) {
+      Text n = name(p);
+      b = host_import(p, n);
+      if (!b && builtin_statement(p, n)) {
+        return;
+      }
+      if (!b) {
+        missing(p, n);
+      }
+    }
     if (b && b->routine &&
         !(b == p->routine && p->result && eq(p->tok[1].text, ":="))) {
-      p->tok++;
+      if (!b->host) {
+        p->tok++;
+      }
       Value v = call(p, b);
       emit(p, fmt(p, "%s;", v.code));
     } else {
@@ -480,10 +528,7 @@ static void action(Parser *p) {
       need(p, ":=");
       Value x = expression(p, 1);
       check(p, v.type, x.type);
-      if (v.type->element) {
-        fail(p, "whole-array assignment unsupported");
-      }
-      emit(p, fmt(p, "%s=%s;", v.code, x.code));
+      emit(p, fmt(p, "%s=%s;", v.code, aggregate_copy(p, x)));
     }
   }
 }
@@ -504,7 +549,10 @@ static Kind *type(Parser *p) {
   if (aggregate) {
     return aggregate;
   }
-  Text n = name(p);
+  return named_type(p, name(p));
+}
+
+static Kind *named_type(Parser *p, Text n) {
   Binding *b = find(p, n);
   if (b && b->alias && b->type) {
     return b->type;
@@ -543,10 +591,6 @@ static Binding *group(Parser *p) {
 static void storage(Parser *p, Binding *b, Text init) {
   Kind *t = b->type;
   emit(p, fmt(p, "const %s:{v:%s}={v:%s};\n", b->id, t->normalized, init));
-  if (t->element) {
-    emit(p, fmt(p, "for(let $i=0;$i<%d;$i++)%s.v.push({v:%s});", t->count, b->id,
-                t->element->initial));
-  }
 }
 
 static void declarations(Parser *p) {
@@ -557,12 +601,12 @@ static void declarations(Parser *p) {
         Binding *vars = group(p);
         Text init = vars->type->initial;
         if (take(p, "=") || take(p, ":=")) {
-          if (vars->next || vars->type->element) {
+          if (vars->next) {
             fail(p, "expected single scalar initializer");
           }
           Value v = expression(p, 1);
           check(p, vars->type, v.type);
-          init = v.code;
+          init = aggregate_copy(p, v);
         }
         for (Binding *b = vars; b; b = b->next) {
           storage(p, b, init);
@@ -585,7 +629,8 @@ static void declarations(Parser *p) {
             b->type = v.type;
           }
           b->readonly = 1;
-          storage(p, b, v.code);
+          b->constant = v.code;
+          storage(p, b, aggregate_copy(p, v));
         }
       }
       need(p, ";");
@@ -602,6 +647,7 @@ Node *pascalscript_parse(Source *source) {
   *output = (Source){source->path, NULL, 0, source->arena};
   Parser state = {.src = source, .output = output, .tok = ps_lex(source, &count)};
   Parser *p = &state;
+  p->bindings = ps_bindings_load(source);
   emit(p, "import {print as $print} from 'ziran';\n");
   if (take(p, "program")) {
     name(p);
@@ -612,16 +658,22 @@ Node *pascalscript_parse(Source *source) {
     routine(p);
     declarations(p);
   }
-  if (p->tok->kind == TOK_END && p->names) {
-    fail(p, "standalone program requires a begin/end body to invoke event handlers");
+  for (Binding *b = p->names; b; b = b->outer) {
+    if (b->forward) {
+      fail(p, fmt(p, "unresolved forward declaration %s", b->name));
+    }
   }
-  need(p, "begin");
-  emit(p, "function $main():void{\n");
-  sequence(p, "end");
-  emit(p, "}\n$main();\n");
-  if (!take(p, ".")) {
-    take(p, ";");
+  int standalone = take(p, "begin");
+  if (standalone) {
+    emit(p, "function $main():void{\n");
+    sequence(p, "end");
+    emit(p, "}\n$main();\n");
+    if (!take(p, ".")) {
+      take(p, ";");
+    }
   }
+  host_events(p, standalone);
+  builtin_helpers(p);
   if (p->tok->kind != TOK_END) {
     fail(p, "unexpected text after end");
   }
@@ -631,6 +683,20 @@ Node *pascalscript_parse(Source *source) {
   }
   emit(p, "function $index(i:number,l:number,n:number):number{if(i<l||i>=l+n)throw "
           "'array index out of range';return i-l;}");
+  aggregate_finish(p);
   output->length = p->used;
   return source_parse(output, 0);
+}
+
+int pascalscript_path(const char *path) {
+  const char *suffix = strrchr(path, '.');
+  if (!suffix || strlen(suffix) > 7) {
+    return 0;
+  }
+  char ext[8] = {0};
+  for (size_t i = 0; suffix[i]; i++) {
+    char c = suffix[i];
+    ext[i] = c >= 'A' && c <= 'Z' ? c + 32 : c;
+  }
+  return eq(ext, ".ps") || eq(ext, ".script");
 }
