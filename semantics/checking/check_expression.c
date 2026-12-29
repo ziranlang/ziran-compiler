@@ -7338,7 +7338,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     if (!strcmp(n->text, "[[PrivateBrandReceiver]]")) {
       /* Check the source operand before the generated WeakMap.has call. */
       if (!frontend_javascript_source(n->source)) {
-        Type *object = present_operand(c, operand, operand->start, value);
+        Type *object = present_operand(c, operand, n->start, value);
         if (object && !object_operand(object)) {
           source_diagnostic(n->source, operand->start,
                             "TS2322: The right operand of 'in' must be an object.");

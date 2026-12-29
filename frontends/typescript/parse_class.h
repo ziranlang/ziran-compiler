@@ -925,6 +925,8 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
         access->a = class_node(member, N_GET, "has");
         access->a->a = class_node(member, N_NAME, map);
         access->items = class_node(receiver, N_UNARY, "[[PrivateBrandReceiver]]");
+        access->items->start = access->start;
+        access->start = access->name_start;
         access->items->a = receiver;
         continue;
       }

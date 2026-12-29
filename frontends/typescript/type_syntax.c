@@ -586,7 +586,13 @@ static Node *type_suffix(Parser *p, Node *n) {
     index->a = n;
     if (!token_take(l, "]")) {
       if (token_is(l, "#")) {
-        source_syntax_error(l->source, l->token.start, "TS1005: ']' expected.");
+        source_syntax_diagnostic(l->source, l->token.start, "TS1005: ']' expected.");
+        p->syntax_error = 1;
+        lex_next(l);
+        if (l->token.kind == TOK_NAME) {
+          lex_next(l);
+        }
+        return index;
       }
       index->kind = N_TYPE_INDEX;
       index->b = parse_type(p);

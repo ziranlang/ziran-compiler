@@ -744,7 +744,7 @@ static void template_ahead(Lexer *l, unsigned depth) {
   source_error(s, s->length, "TS1160: Unterminated template literal.");
 }
 
-static int arrow_ahead(Lexer from, int branch);
+static int arrow_ahead(Lexer from, int branch, int async);
 
 /* A generic function type may name one bare parameter, which generic_ahead
  * leaves to JSX in TSX. Read past its ">" only where "(" follows. */
@@ -765,7 +765,7 @@ static int generic_type_ahead(Lexer l) {
       Arena *arena = l.source->arena;
       struct SourceDiagnostic *reported = arena->diagnostics;
       lex_next(&name);
-      int is_type = arrow_ahead(name, 0);
+      int is_type = arrow_ahead(name, 0, 0);
       arena->diagnostics = reported;
       return is_type;
     }
@@ -802,7 +802,7 @@ static int branch_ends(Lexer l) {
 }
 
 /* BRANCH: the parenthesis starts the first branch of a conditional. */
-static int arrow_ahead(Lexer from, int branch) {
+static int arrow_ahead(Lexer from, int branch, int async) {
   Lexer l = from;
   if (!token_is(&l, "(")) {
     return 0;
@@ -817,6 +817,16 @@ static int arrow_ahead(Lexer from, int branch) {
   unsigned depth = 0;
   int bare_parameters = 1, binding_start = 1, operand = 1;
   do {
+    if (async && depth == 1 && token_is(&l, "await") &&
+        !frontend_javascript_source(l.source)) {
+      /* In a script, an arrow with an `await` parameter can be a call
+       * argument but cannot be an async parameter initializer. */
+      Lexer next = l;
+      lex_next(&next);
+      if (token_is(&next, "=>")) {
+        return 0;
+      }
+    }
     if (depth == 1 && bare_parameters) {
       /* Parenthesized expressions cannot bind a parameter. Keep such a
        * comma expression in the expression grammar, even before an arrow. */
@@ -1818,7 +1828,7 @@ static Node *primary(Parser *p) {
       is_arrow = !after.token.line_break_before && token_is(&after, "=>");
       single = 1;
     } else if (!look.token.line_break_before && token_is(&look, "(")) {
-      is_arrow = arrow_ahead(look, p->branch_start == l->token.start);
+      is_arrow = arrow_ahead(look, p->branch_start == l->token.start, 1);
     } else if (token_is(&look, "<") && !look.token.line_break_before) {
       is_arrow = generic_ahead(look, 1);
     }
@@ -1856,7 +1866,7 @@ static Node *primary(Parser *p) {
     return template(p, NULL);
   }
   if (token_is(l, "(")) {
-    if (arrow_ahead(p->lex, p->branch_start == l->token.start)) {
+    if (arrow_ahead(p->lex, p->branch_start == l->token.start, 0)) {
       if (p->static_block && !frontend_javascript_source(l->source)) {
         Lexer look = *l;
         lex_next(&look);
@@ -2331,16 +2341,19 @@ static Node *primary(Parser *p) {
     }
     if (!frontend_javascript_source(l->source) &&
         (!token_is(l, "in") || p->depth == p->for_head_depth)) {
-      source_diagnostic(
-          l->source, hash_at,
-          "TS1451: Private identifiers are only allowed in class bodies as property "
-          "names or on the left-hand side of an 'in' expression.");
+      if (!token_is(l, "in")) {
+        source_diagnostic(
+            l->source, hash_at,
+            "TS1451: Private identifiers are only allowed in class bodies as property "
+            "names or on the left-hand side of an 'in' expression.");
+      }
       /* Keep the invalid key from producing a second nullish operand error. */
       n->kind = N_STRING;
       n->text = name;
       return n;
     }
     token_expect(l, "in");
+    size_t rhs_start = l->token.start;
     Node *receiver = parse_expression(p, 11);
     /* Lowering a private membership test to a property access must not
      * make the result of the relational expression assignable. */
@@ -2349,7 +2362,16 @@ static Node *primary(Parser *p) {
       source_syntax_diagnostic(l->source, l->token.start, "TS1005: ';' expected.");
       p->syntax_error = 1;
     }
-    return private_use(p, name, receiver, 1, hash_at);
+    if (!p->class_depth && !frontend_javascript_source(l->source)) {
+      source_diagnostic(
+          l->source, hash_at,
+          "TS18016: Private identifiers are not allowed outside class bodies.");
+      n->kind = N_BOOL;
+      return n;
+    }
+    Node *test = private_use(p, name, receiver, 1, hash_at);
+    test->start = rhs_start;
+    return test;
   }
   if (token_is(l, "this") && p->computed_name) {
     source_diagnostic(
@@ -2794,7 +2816,7 @@ static int generic_ahead(Lexer l, int mode) {
           return 0; /* `a < (b >> (c))` compares with a shifted number. */
         }
         lex_next(&l);
-        return arrow ? depth == 0 && arrow_ahead(l, 0)
+        return arrow ? depth == 0 && arrow_ahead(l, 0, 0)
                      : mode < 0 || token_is(&l, "(") || token_is(&l, "`") ||
                            token_is(&l, ".") ||
                            (depth == 0 && !frontend_javascript_source(l.source) &&
@@ -2971,7 +2993,7 @@ Node *parse_expression(Parser *p, int minimum) {
      * terminator cannot start the operand of an await operation. */
     if (token_is(&next, ")") || token_is(&next, "]") || token_is(&next, ",") ||
         token_is(&next, ";") || token_is(&next, "}") || token_is(&next, "=") ||
-        next.token.kind == TOK_END) {
+        token_is(&next, "=>") || next.token.kind == TOK_END) {
       await_operator = 0;
     }
   }
@@ -3499,7 +3521,7 @@ void parse_semicolon(Parser *p) {
       !(l->token.kind == TOK_NAME || l->token.kind == TOK_NUMBER || token_is(l, "{") ||
         token_is(l, "(") || l->token.kind == TOK_STRING || token_is(l, "~") ||
         token_is(l, "!") || token_is(l, "+") || token_is(l, "-") || token_is(l, "++") ||
-        token_is(l, "--"))) {
+        token_is(l, "--") || token_is(l, "<"))) {
     source_syntax_error(l->source, l->token.start, "TS1005: ';' expected.");
   }
   if (p->missing_expression != l->token.start + 1) {
@@ -3761,11 +3783,16 @@ static Node *variables(Parser *p, int terminator) {
   do {
     if (!frontend_javascript_source(l->source) &&
         (l->token.kind == TOK_STRING || l->token.kind == TOK_NUMBER ||
-         token_is(l, "/"))) {
-      source_syntax_diagnostic(l->source, l->token.start,
-                               "TS1134: Variable declaration expected.");
-      p->syntax_error = 1;
-      lex_next(l);
+         token_is(l, "/") || token_is(l, "="))) {
+      /* Skip tokens that cannot start a declaration until the next binding
+       * or list delimiter, preserving diagnostics for each bad token. */
+      do {
+        source_syntax_diagnostic(l->source, l->token.start,
+                                 "TS1134: Variable declaration expected.");
+        p->syntax_error = 1;
+        lex_next(l);
+      } while (l->token.kind == TOK_NUMBER || l->token.kind == TOK_STRING ||
+               token_is(l, "="));
       continue;
     }
     if (!frontend_javascript_source(l->source) && parse_keyword(l)) {
