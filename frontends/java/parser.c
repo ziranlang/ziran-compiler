@@ -3703,6 +3703,9 @@ static void statement_body(Java *j) {
           strcmp(caught, "IllegalArgumentException") &&
           strcmp(caught, "UnsupportedOperationException") &&
           strcmp(caught, "ArithmeticException") &&
+          strcmp(caught, "IndexOutOfBoundsException") &&
+          strcmp(caught, "StringIndexOutOfBoundsException") &&
+          strcmp(caught, "ArrayIndexOutOfBoundsException") &&
           strcmp(caught, "ArrayStoreException") &&
           strcmp(caught, "ClassNotFoundException") &&
           strcmp(caught, "ClassCastException") &&

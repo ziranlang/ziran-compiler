@@ -61,6 +61,9 @@ static const char catch_support[] =
     "function $javaCatches(e:any, type:string):boolean { "
     "const actual = typeof e.typeName === 'string' ? e.typeName : 'java.lang.' + "
     "(typeof e.name === 'string' && e.name !== 'Error' ? e.name : e.message); "
+    "if (type === 'IndexOutOfBoundsException' && "
+    "    (actual === 'java.lang.ArrayIndexOutOfBoundsException' || "
+    "     actual === 'java.lang.StringIndexOutOfBoundsException')) return true; "
     "return actual === 'java.lang.' + type || (type === 'ReflectiveOperationException' "
     "&& (actual === 'java.lang.IllegalAccessException' || "
     "actual === 'java.lang.NoSuchFieldException')); } ";
