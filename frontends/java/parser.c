@@ -103,10 +103,10 @@ typedef struct {
   int futures;
   int synchronizers;
   int functions;
-  int pipelines, sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps,
-      vectors, geometry, calendar, swing, atomics, printing, images, rasters, samples,
-      data_buffers, amounts, events, builders, class_objects, redirect, throwables,
-      typed_catches, services, finalization, in_main, weak_refs;
+  int pipelines, util_errors, sql_errors, rows, trees, inputs, arrays, buffers,
+      sequences, maps, vectors, geometry, calendar, swing, atomics, printing, images,
+      rasters, samples, data_buffers, amounts, events, builders, class_objects,
+      redirect, throwables, typed_catches, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -972,6 +972,7 @@ static int print_set_type(const char *owner);
 static const char *print_value_type(const char *owner);
 
 #include "sql_errors.h"
+#include "util_errors.h"
 #include "rows.h"
 #include "logging.h"
 static const char *net_type(const char *owner);
@@ -1148,6 +1149,10 @@ static const char *mapped_type(Java *j, const char *base) {
       j->redirect = 1;
     }
     return stream;
+  }
+  if (util_error_arity(base) >= 0) {
+    j->util_errors = j->throwables = 1;
+    return "$UtilError";
   }
   if (sql_error_type(base)) {
     j->sql_errors = j->throwables = 1;
@@ -2429,6 +2434,20 @@ static const char *sdk_constructor(Java *j) {
                                         : "'Long'");
     return owner;
   }
+  int arity = util_error_arity(owner);
+  if (arity >= 0 && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->util_errors = j->throwables = 1;
+    write_word(j, "new $UtilError");
+    int count = argument_list(j, format(j, "'%s'", owner + 10));
+    if (count > arity ||
+        (count < arity && strcmp(owner, "java.util.IllformedLocaleException"))) {
+      error(j, "invalid java.util exception constructor");
+    }
+    return owner;
+  }
   if (sql_error_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -3153,6 +3172,14 @@ static const char *operand(Java *j, int *bounded) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance && j->util_errors && util_error_arity(kind) >= 0 &&
+          !strcmp(name, "getConversion") && token_is(&j->l, "(")) {
+        write_word(j, ".getConversion");
+        arguments(j);
+        kind = !strcmp(kind, "java.util.UnknownFormatConversionException") ? "String"
+                                                                           : "char";
+        continue;
+      }
       if (instance && j->amounts && java_profile() != JAVA_JDK) {
         Name *ref = lookup(j->android_types, kind);
         if (ref && !strcmp(ref->type, "java.time.Duration")) {
@@ -3988,7 +4015,7 @@ static void expression(Java *j, const char *target) {
        xml_transform_type(from) || logging_type(from) || naming_type(from) ||
        midi_type(from) || image_stream_type(from) || image_param_type(from) ||
        serial_type(from) || locale_type(from) || scan_type(from) ||
-       text_format_type(from) || pipeline_kind(from) ||
+       text_format_type(from) || util_error_arity(from) >= 0 || pipeline_kind(from) ||
        (j->maps && collection_type(from))) &&
       j->locals) {
     j->locals->type = from;
@@ -4233,7 +4260,9 @@ static void statement_body(Java *j) {
       caught = format(j, "%s.%s", caught, identifier(j));
     }
     Name *caught_import = lookup(j->declared_types, caught);
-    if (caught_import && caught_import->type && sql_error_type(caught_import->type)) {
+    if (caught_import && caught_import->type &&
+        (sql_error_type(caught_import->type) ||
+         util_error_arity(caught_import->type) >= 0)) {
       caught = caught_import->type;
     }
     if (!caught_import && lookup(j->imports, "java.sql") &&
@@ -4253,6 +4282,13 @@ static void statement_body(Java *j) {
                         "if (!(%s instanceof $JavaThrowable) || %s.typeName !== "
                         "'android.renderscript.RSIllegalArgumentException') throw %s;",
                         variable, variable, variable));
+    } else if (util_error_arity(caught) >= 0) {
+      j->util_errors = j->throwables = 1;
+      write_word(
+          j,
+          format(j,
+                 "if (!(%s instanceof $UtilError) || %s.typeName !== '%s') throw %s;",
+                 variable, variable, caught, variable));
     } else if (!strcmp(caught, "java.sql.SQLException") ||
                !strcmp(caught, "java.sql.SQLFeatureNotSupportedException")) {
       j->sql_errors = j->throwables = 1;
@@ -4353,9 +4389,10 @@ static void statement_body(Java *j) {
               xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
-              sql_error_type(owner) || sparse_array(j, owner) || rs_vector(j, owner) ||
-              rs_packer(j, owner) || rs_matrix(j, owner) || print_geometry(owner) ||
-              icu_unit_type(owner) || half_owner(j, owner) || graphics_kind(j, owner) ||
+              sql_error_type(owner) || util_error_arity(owner) >= 0 ||
+              sparse_array(j, owner) || rs_vector(j, owner) || rs_packer(j, owner) ||
+              rs_matrix(j, owner) || print_geometry(owner) || icu_unit_type(owner) ||
+              half_owner(j, owner) || graphics_kind(j, owner) ||
               rfc822_kind(j, owner) || style_span(j, owner) || health_unit(j, owner) ||
               speech_kind(owner) || exercise_kind(owner) || health_sample(owner) ||
               exercise_goal(owner) || goal_base(owner) >= 0)) ||
@@ -5637,6 +5674,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.pipelines) {
     wrap(&j, 0, pipeline_support, "");
+  }
+  if (j.util_errors) {
+    wrap(&j, 0, util_error_support, "");
   }
   if (j.sql_errors) {
     wrap(&j, 0, sql_error_support, "");
