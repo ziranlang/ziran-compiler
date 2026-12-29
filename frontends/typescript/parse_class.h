@@ -2759,6 +2759,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         method->annotation = NULL;
         member->annotation = method;
         if (!(member->flags & (F_AMBIENT | F_ABSTRACT | F_OPTIONAL))) {
+          if (is_constructor) {
+            member->start = modifiers.start;
+          }
           parse_append(&overloads, &last_overload, member);
           overload_static = is_static;
           continue;
