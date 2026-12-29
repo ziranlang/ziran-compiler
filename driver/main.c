@@ -73,7 +73,7 @@ static void record_providers(const ZxProgram *program, const char digest[65]) {
     for (uint32_t j = 0; j < fn->length; j++) {
       unsigned op = fn->code[j].op;
       if (op == ZX_OP_NATIVE || op == ZX_OP_SERVICE || op == ZX_OP_VALUE_SERVICE ||
-          op == ZX_OP_BUILTIN) {
+          (op == ZX_OP_BUILTIN && driver_builtin_provider(fn->code[j].args[1]))) {
         index[i / 8] |= 1u << (i % 8);
         break;
       }
@@ -92,7 +92,7 @@ static void load_for_run(ZxRuntime *runtime, CompilerImage image,
   (void)image_digest;
 #if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
   if (image.length >= 256 * 1024) {
-    static const char key[] = "ziran-provider-scan-1:";
+    static const char key[] = "ziran-provider-scan-2:";
     char input[sizeof key + 64], digest[65];
     memcpy(input, key, sizeof key - 1);
     zx_sha256_hex((const char *)image.data, image.length, image_digest);

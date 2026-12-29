@@ -700,13 +700,37 @@ static void record_unbound_service(ZxRuntime *r, HostProviders *providers,
   zx_array_push(r, providers->external_services, contract);
 }
 
+/* Keep provider discovery and the repeated-launch function index in sync.
+ * Arithmetic and other runtime-only builtins need no host provider. */
+enum { DATA_PROVIDER = 1, HTML_PROVIDER = 2, PATTERN_PROVIDER = 4 };
+
+int driver_builtin_provider(uint32_t id) {
+  switch (id) {
+  case ZX_BUILTIN_READ_DATA:
+  case ZX_BUILTIN_WRITE_DATA:
+    return DATA_PROVIDER;
+  case ZX_BUILTIN_QUERY_SELECTOR:
+  case ZX_BUILTIN_ELEMENT_BY_ID:
+  case ZX_BUILTIN_DOM_PARSER:
+  case ZX_BUILTIN_PARSE_HTML_UNSAFE:
+  case ZX_BUILTIN_DYNAMIC_IMPORT:
+    return HTML_PROVIDER;
+  case ZX_BUILTIN_PATTERN_COMPILE:
+  case ZX_BUILTIN_PATTERN_MATCH:
+    return PATTERN_PROVIDER;
+  default:
+    return 0;
+  }
+}
+
 /* Whether the program reads or writes the host's scalar data store. */
 int driver_scalar_data(const ZxProgram *p) {
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *function = &p->functions[i];
     for (uint32_t j = 0; j < function->length; j++) {
       const ZxInstruction *op = function->code + j;
-      if (op->op == ZX_OP_BUILTIN && (op->args[1] == 12 || op->args[1] == 13)) {
+      if (op->op == ZX_OP_BUILTIN &&
+          driver_builtin_provider(op->args[1]) == DATA_PROVIDER) {
         return 1;
       }
     }
@@ -719,11 +743,8 @@ int driver_uses_html(const ZxProgram *p) {
     const ZxFunction *function = &p->functions[i];
     for (uint32_t j = 0; j < function->length; j++) {
       const ZxInstruction *op = function->code + j;
-      if (op->op == ZX_OP_BUILTIN && (op->args[1] == ZX_BUILTIN_QUERY_SELECTOR ||
-                                      op->args[1] == ZX_BUILTIN_ELEMENT_BY_ID ||
-                                      op->args[1] == ZX_BUILTIN_DOM_PARSER ||
-                                      op->args[1] == ZX_BUILTIN_PARSE_HTML_UNSAFE ||
-                                      op->args[1] == ZX_BUILTIN_DYNAMIC_IMPORT)) {
+      if (op->op == ZX_OP_BUILTIN &&
+          driver_builtin_provider(op->args[1]) == HTML_PROVIDER) {
         return 1;
       }
       if (op->op == ZX_OP_NATIVE && zx_html_binding(p->strings[op->args[1]].heap) &&
@@ -745,8 +766,8 @@ int driver_patterns(Driver *d) {
     const ZxFunction *function = &p->functions[i];
     for (uint32_t j = 0; j < function->length; j++) {
       const ZxInstruction *op = function->code + j;
-      if (op->op == ZX_OP_BUILTIN && (op->args[1] == ZX_BUILTIN_PATTERN_COMPILE ||
-                                      op->args[1] == ZX_BUILTIN_PATTERN_MATCH)) {
+      if (op->op == ZX_OP_BUILTIN &&
+          driver_builtin_provider(op->args[1]) == PATTERN_PROVIDER) {
         return 1;
       }
     }
