@@ -1,0 +1,26 @@
+program MissionRecords;
+type
+  TRow = array[1..3] of Integer;
+  TMap = array[0..1] of TRow;
+  TMission = record
+    Turn: Integer;
+    Units: TMap;
+  end;
+var
+  Original, Current: TMission;
+
+procedure Advance(var Value: Integer; Amount: Integer);
+begin
+  Value := Value + Amount
+end;
+
+begin
+  Original.Turn := 4;
+  Original.Units[0][2] := 7;
+  Original.Units[1][2] := 10;
+  Current := Original;
+  Advance(Current.Turn, 1);
+  Advance(Current.Units[1][2], 3);
+  WriteLn('original=', Original.Turn, '/', Original.Units[0][2], '/', Original.Units[1][2]);
+  WriteLn('current=', Current.Turn, '/', Current.Units[0][2], '/', Current.Units[1][2])
+end.
