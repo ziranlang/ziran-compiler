@@ -1644,12 +1644,34 @@ static Type *core_type(Frontend *f, const char *name, Type *argument) {
   return t;
 }
 
+static int result_has_query(Node *node, unsigned depth) {
+  if (!node || depth > 128) {
+    return 0;
+  }
+  if (node->kind == N_TYPE_QUERY) {
+    return 1;
+  }
+  if (node->kind < N_TYPE_NAME || node->kind == N_TYPE_INITIALIZER ||
+      node->kind == N_TYPE_BINDING) {
+    return 0;
+  }
+  for (Node *part = node->items; part; part = part->next) {
+    Node *item =
+        part->kind == N_PROPERTY || part->kind == N_PARAM ? part->annotation : part;
+    if (result_has_query(item, depth + 1)) {
+      return 1;
+    }
+  }
+  return result_has_query(node->a, depth + 1) || result_has_query(node->b, depth + 1) ||
+         result_has_query(node->c, depth + 1) || result_has_query(node->d, depth + 1);
+}
+
 static Type *function_result(Frontend *f, Scope *scope, Type *t, Node *parameters,
                              Node *result) {
   if (result->kind != N_TYPE_PREDICATE) {
     /* A function type has no value body to bind its parameter names. They
      * are nevertheless in scope for typeof in the return annotation. */
-    if (result->kind == N_TYPE_QUERY) {
+    if (parameters && result_has_query(result, 0)) {
       Scope *signature = frontend_scope(f, scope, NULL);
       size_t index = 0;
       for (Node *p = parameters; p && index < t->arity; p = p->next, index++) {

@@ -1962,7 +1962,9 @@ static Type *union_signature(Frontend *f, Type *type, int construct, unsigned de
           (construct ? !part->constructor
                      : part->constructor && !part->callable_constructor) ||
           (part->rest && !part->arity) ||
-          (part->syntax && part->syntax->type_parameters)) {
+          (part->syntax && part->syntax->type_parameters &&
+           (part->syntax->kind == N_TYPE_FUNCTION ||
+            part->syntax->kind == N_FUNCTION))) {
         return NULL;
       }
     }
