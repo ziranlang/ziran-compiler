@@ -8254,7 +8254,8 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     }
     /* A captured superclass needs the construct signature of a builtin,
      * including the boxed instance returned by new String/Number/Boolean. */
-    int builtin = n->declaring_class ? frontend_builtin(n) : -1;
+    int builtin =
+        n->declaring_class || s->builtin == FRONTEND_REGEXP ? frontend_builtin(n) : -1;
     if (builtin == FRONTEND_PROMISE) {
       t = promise_constructor(f, frontend_primitive(f, TYPE_UNKNOWN));
     } else if (builtin == ZX_BUILTIN_STRING || builtin == ZX_BUILTIN_NUMBER ||
@@ -8275,6 +8276,18 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       t->constructor = 1;
       t->implicit_receiver = 0;
       t->rest = builtin == ZX_BUILTIN_ARRAY || builtin == FRONTEND_DATE;
+      if (builtin == FRONTEND_REGEXP) {
+        /* The declared constructor exposes only $1 through $9, not an
+         * arbitrary string index signature. */
+        static const char *const statics[] = {"input",        "$_", "lastMatch",   "$&",
+                                              "lastParen",    "$+", "leftContext", "$`",
+                                              "rightContext", "$'", "$1",          "$2",
+                                              "$3",           "$4", "$5",          "$6",
+                                              "$7",           "$8", "$9"};
+        for (size_t i = 0; i < sizeof statics / sizeof *statics; i++) {
+          property(f, t, statics[i], flags, 0);
+        }
+      }
     } else if (s->builtin >= 0) {
       t = frontend_primitive(f, ZX_FUNCTION);
       t->result = builtin_result(f, s->builtin, NULL, scope);
