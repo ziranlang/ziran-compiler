@@ -2326,7 +2326,17 @@ static CExpr *initializer(C99 *c, CType *type) {
   if (!accept(c, '{')) {
     return assignment_expression(c);
   }
-  return accept(c, '}') ? new_expr(c, CX_INITIALIZER) : initializer_list(c, type, 0);
+  if (accept(c, '}')) {
+    return new_expr(c, CX_INITIALIZER);
+  }
+  if (type && c99_is_scalar(type)) {
+    /* A scalar may have braces around its one value. */
+    CExpr *value = assignment_expression(c);
+    accept(c, ',');
+    expect(c, '}', "'}'");
+    return value;
+  }
+  return initializer_list(c, type, 0);
 }
 
 /* A designator can move the next position in either direction. */

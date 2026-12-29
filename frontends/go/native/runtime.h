@@ -9,18 +9,58 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef void (*GoCode)(void);
-typedef struct { const uint8_t *p; int64_t n; } GoString;
-typedef struct { void *p; int64_t n, c; } GoSlice;
-typedef struct { uint8_t *p; int64_t n, c; } GoBytes;
-typedef struct { int32_t *p; int64_t n, c; } GoRunes;
-typedef struct { double re, im; } GoComplex;
-typedef struct { float re, im; } GoComplex64;
-typedef struct GoFunc { GoCode code; } GoFunc;
+/* The number of a function whose address the program takes. The generated
+ * go_call_plain, go_fire and go_describe call one by its C type; 0 is no function. */
+typedef int32_t GoCode;
+
+enum { K_go_main = 1, K_go_wake_sleeper };
+
+typedef struct {
+  const uint8_t *p;
+  int64_t n;
+} GoString;
+
+typedef struct {
+  void *p;
+  int64_t n, c;
+} GoSlice;
+
+typedef struct {
+  uint8_t *p;
+  int64_t n, c;
+} GoBytes;
+
+typedef struct {
+  int32_t *p;
+  int64_t n, c;
+} GoRunes;
+
+typedef struct {
+  double re, im;
+} GoComplex;
+
+typedef struct {
+  float re, im;
+} GoComplex64;
+
+typedef struct GoFunc {
+  GoCode code;
+} GoFunc;
 typedef struct GoChan GoChan;
 typedef struct GoType GoType;
-typedef struct { GoString name, tag, package; const GoType *type; int64_t offset; int64_t embedded; } GoField;
-typedef struct { GoString name, signature; GoCode code; } GoMethod;
+
+typedef struct {
+  GoString name, tag, package;
+  const GoType *type;
+  int64_t offset;
+  int64_t embedded;
+} GoField;
+
+typedef struct {
+  GoString name, signature;
+  GoCode code;
+} GoMethod;
+
 /* internal/reflectlite in std mirrors these layouts. */
 struct GoType {
   GoString name, bare, package;
@@ -36,24 +76,66 @@ struct GoType {
   const GoType *const *params; /* Parameters, then results. */
   int64_t ins, outs, variadic;
 };
-typedef struct { const GoType *t; void *data; } GoAny;
-typedef struct { const GoType *t; GoCode code; } GoCache;
 
-enum { GO_BOOL = 1, GO_INT, GO_UINT, GO_FLOAT32, GO_FLOAT64, GO_STRING, GO_POINTER,
-       GO_STRUCT, GO_ARRAY, GO_SLICE_KIND, GO_MAP, GO_FUNC, GO_INTERFACE, GO_UNSAFE, GO_CHAN, GO_COMPLEX };
+typedef struct {
+  const GoType *t;
+  void *data;
+} GoAny;
+
+typedef struct {
+  const GoType *t;
+  GoCode code;
+} GoCache;
+
+enum {
+  GO_BOOL = 1,
+  GO_INT,
+  GO_UINT,
+  GO_FLOAT32,
+  GO_FLOAT64,
+  GO_STRING,
+  GO_POINTER,
+  GO_STRUCT,
+  GO_ARRAY,
+  GO_SLICE_KIND,
+  GO_MAP,
+  GO_FUNC,
+  GO_INTERFACE,
+  GO_UNSAFE,
+  GO_CHAN,
+  GO_COMPLEX
+};
 
 #define GO_TEXT(s, n) ((GoString){(const uint8_t *)(s), (n)})
-#define GO_CHECK(p) do { if (!(p)) go_nil(); } while (0)
-#define GO_BOUND(i, n) do { if ((uint64_t)(i) >= (uint64_t)(n)) go_index((int64_t)(i), (n)); } while (0)
-#define GO_SLICE(low, high, limit, size) \
-  do { if ((low) < 0 || (high) < (low) || (limit) < (high) || (limit) > (size)) go_slice_failed((low), (high), (size)); } while (0)
-#define GO_MAKE(n, limit, size) \
-  do { if ((n) < 0 || (limit) < (n) || (limit) > 2147483647 / (int64_t)(size)) go_make_failed((n), (limit), (size)); } while (0)
-#define GO_METHOD(v, cache, name) ((v).t && (cache).t == (v).t ? (cache).code : go_method(&(cache), (v).t, (name)))
+#define GO_CHECK(p)                                                                    \
+  do {                                                                                 \
+    if (!(p))                                                                          \
+      go_nil();                                                                        \
+  } while (0)
+#define GO_BOUND(i, n)                                                                 \
+  do {                                                                                 \
+    if ((uint64_t)(i) >= (uint64_t)(n))                                                \
+      go_index((int64_t)(i), (n));                                                     \
+  } while (0)
+#define GO_SLICE(low, high, limit, size)                                               \
+  do {                                                                                 \
+    if ((low) < 0 || (high) < (low) || (limit) < (high) || (limit) > (size))           \
+      go_slice_failed((low), (high), (size));                                          \
+  } while (0)
+#define GO_MAKE(n, limit, size)                                                        \
+  do {                                                                                 \
+    if ((n) < 0 || (limit) < (n) || (limit) > 2147483647 / (int64_t)(size))            \
+      go_make_failed((n), (limit), (size));                                            \
+  } while (0)
+#define GO_METHOD(v, cache, name)                                                      \
+  ((v).t && (cache).t == (v).t ? (cache).code : go_method(&(cache), (v).t, (name)))
 
 static int go_argc;
 static char **go_argv;
 static void go_flush(void);
+static void go_call_plain(GoCode code, void *env);
+static void go_fire(GoCode code, void *env, GoAny arg, uint64_t a, int64_t b);
+static GoString go_describe(GoCode code, void *data);
 static void go_trace_value(GoAny value);
 
 /* Memory comes from zeroed blocks. Nothing is returned yet. */
@@ -62,12 +144,18 @@ static char *go_block, *go_block_end;
 static void *go_new_block(int64_t size) {
   if (size > 65536) {
     void *p = calloc(1, (size_t)size);
-    if (!p) { fputs("fatal error: out of memory\n", stderr); exit(2); }
+    if (!p) {
+      fputs("fatal error: out of memory\n", stderr);
+      exit(2);
+    }
     return p;
   }
   int64_t room = 1048576;
   go_block = calloc(1, (size_t)room);
-  if (!go_block) { fputs("fatal error: out of memory\n", stderr); exit(2); }
+  if (!go_block) {
+    fputs("fatal error: out of memory\n", stderr);
+    exit(2);
+  }
   go_block_end = go_block + room;
   void *p = go_block;
   go_block += size;
@@ -76,19 +164,41 @@ static void *go_new_block(int64_t size) {
 
 static inline void *go_new(int64_t size) {
   size = (size + 7) & ~(int64_t)7;
-  if (size == 0) size = 8;
-  if (size > go_block_end - go_block) return go_new_block(size);
+  if (size == 0) {
+    size = 8;
+  }
+  if (size > go_block_end - go_block) {
+    return go_new_block(size);
+  }
   void *p = go_block;
   go_block += size;
   return p;
 }
 
-static inline void go_move(void *to, const void *from, int64_t n) { if (n > 0) memmove(to, from, (size_t)n); }
-static inline void go_copy(void *to, const void *from, int64_t n) { if (n > 0) memcpy(to, from, (size_t)n); }
-static inline void go_zero(void *to, int64_t n) { if (n > 0) memset(to, 0, (size_t)n); }
+static inline void go_move(void *to, const void *from, int64_t n) {
+  if (n > 0) {
+    memmove(to, from, (size_t)n);
+  }
+}
+
+static inline void go_copy(void *to, const void *from, int64_t n) {
+  if (n > 0) {
+    memcpy(to, from, (size_t)n);
+  }
+}
+
+static inline void go_zero(void *to, int64_t n) {
+  if (n > 0) {
+    memset(to, 0, (size_t)n);
+  }
+}
 
 /* Panics and deferred calls. */
-typedef struct GoDeferred { GoFunc *call; struct GoDeferred *next; } GoDeferred;
+typedef struct GoDeferred {
+  GoFunc *call;
+  struct GoDeferred *next;
+} GoDeferred;
+
 typedef struct GoFrame {
   jmp_buf jump;
   struct GoFrame *outer;
@@ -96,6 +206,7 @@ typedef struct GoFrame {
   int panicking, recovered;
   GoAny value;
 } GoFrame;
+
 static GoFrame *go_frame;   /* Functions with deferred calls. */
 static GoFrame *go_running; /* The frame whose deferred calls run. */
 
@@ -142,7 +253,9 @@ static void go_fatal(const char *text) {
 }
 
 static GoAny go_recover(void) {
-  if (!go_running || !go_running->panicking || go_running->recovered) return (GoAny){0};
+  if (!go_running || !go_running->panicking || go_running->recovered) {
+    return (GoAny){0};
+  }
   go_running->recovered = 1;
   return go_running->value;
 }
@@ -158,36 +271,58 @@ static void go_run_deferred(GoFrame *f) {
     GoDeferred *d = f->deferred;
     f->deferred = d->next;
     go_running = f;
-    ((void (*)(void *))d->call->code)(d->call);
+    go_call_plain(d->call->code, d->call);
   }
   go_running = running;
   go_frame = f->outer;
-  if (f->panicking && !f->recovered) go_panic(f->value);
+  if (f->panicking && !f->recovered) {
+    go_panic(f->value);
+  }
 }
 
-static void go_unreachable(void) { go_panic_text("unreachable"); }
-static void go_nil(void) { go_panic_text("runtime error: invalid memory address or nil pointer dereference"); }
+static void go_unreachable(void) {
+  go_panic_text("unreachable");
+}
+
+static void go_nil(void) {
+  go_panic_text("runtime error: invalid memory address or nil pointer dereference");
+}
 
 static void go_make_failed(int64_t n, int64_t limit, int64_t size) {
-  go_panic_text(n < 0 || n > 2147483647 / size ? "runtime error: makeslice: len out of range" : "runtime error: makeslice: cap out of range");
+  go_panic_text(n < 0 || n > 2147483647 / size
+                    ? "runtime error: makeslice: len out of range"
+                    : "runtime error: makeslice: cap out of range");
 }
 
 static void go_index(int64_t i, int64_t n) {
   char *text = go_new(96);
-  if (i < 0) snprintf(text, 96, "runtime error: index out of range [%lld]", (long long)i);
-  else snprintf(text, 96, "runtime error: index out of range [%lld] with length %lld", (long long)i, (long long)n);
+  if (i < 0) {
+    snprintf(text, 96, "runtime error: index out of range [%lld]", (long long)i);
+  } else {
+    snprintf(text, 96, "runtime error: index out of range [%lld] with length %lld",
+             (long long)i, (long long)n);
+  }
   go_panic_text(text);
 }
 
 static void go_slice_failed(int64_t low, int64_t high, int64_t size) {
   char *text = go_new(96);
-  if (high < 0 || high > size) snprintf(text, 96, "runtime error: slice bounds out of range [:%lld] with capacity %lld", (long long)high, (long long)size);
-  else snprintf(text, 96, "runtime error: slice bounds out of range [%lld:%lld]", (long long)low, (long long)high);
+  if (high < 0 || high > size) {
+    snprintf(text, 96,
+             "runtime error: slice bounds out of range [:%lld] with capacity %lld",
+             (long long)high, (long long)size);
+  } else {
+    snprintf(text, 96, "runtime error: slice bounds out of range [%lld:%lld]",
+             (long long)low, (long long)high);
+  }
   go_panic_text(text);
 }
 
 /* Text. */
-static GoString go_c_text(const char *s) { return s ? GO_TEXT(s, (int64_t)strlen(s)) : (GoString){0}; }
+static GoString go_c_text(const char *s) {
+  return s ? GO_TEXT(s, (int64_t)strlen(s)) : (GoString){0};
+}
+
 static inline bool go_same_text(GoString a, GoString b) {
   return a.n == b.n && (a.n == 0 || a.p == b.p || memcmp(a.p, b.p, (size_t)a.n) == 0);
 }
@@ -199,8 +334,12 @@ static int go_compare(GoString a, GoString b) {
 }
 
 static GoString go_concat(GoString a, GoString b) {
-  if (!a.n) return b;
-  if (!b.n) return a;
+  if (!a.n) {
+    return b;
+  }
+  if (!b.n) {
+    return a;
+  }
   uint8_t *p = go_new(a.n + b.n);
   memcpy(p, a.p, (size_t)a.n);
   memcpy(p + a.n, b.p, (size_t)b.n);
@@ -208,7 +347,9 @@ static GoString go_concat(GoString a, GoString b) {
 }
 
 static GoString go_slice_text(GoString s, int64_t low, int64_t high) {
-  if (low < 0 || high < low || high > s.n) go_slice_failed(low, high, s.n);
+  if (low < 0 || high < low || high > s.n) {
+    go_slice_failed(low, high, s.n);
+  }
   return (GoString){s.p + (low == high ? 0 : low), high - low};
 }
 
@@ -217,25 +358,54 @@ static int32_t go_decode(GoString s, int64_t at, int64_t *width) {
   int64_t left = s.n - at;
   int32_t c = p[0];
   *width = 1;
-  if (c < 128) return c;
-  int need = c >= 0xc2 && c < 0xe0 ? 1 : c >= 0xe0 && c < 0xf0 ? 2 : c >= 0xf0 && c < 0xf5 ? 3 : 0;
-  if (!need || left <= need) return 0xfffd;
+  if (c < 128) {
+    return c;
+  }
+  int need = c >= 0xc2 && c < 0xe0   ? 1
+             : c >= 0xe0 && c < 0xf0 ? 2
+             : c >= 0xf0 && c < 0xf5 ? 3
+                                     : 0;
+  if (!need || left <= need) {
+    return 0xfffd;
+  }
   int32_t r = c & (0x3f >> need);
   for (int i = 1; i <= need; i++) {
-    if ((p[i] & 0xc0) != 0x80) return 0xfffd;
+    if ((p[i] & 0xc0) != 0x80) {
+      return 0xfffd;
+    }
     r = r << 6 | (p[i] & 0x3f);
   }
-  if ((need == 2 && r < 0x800) || (need == 3 && (r < 0x10000 || r > 0x10ffff)) || (r >= 0xd800 && r < 0xe000)) return 0xfffd;
+  if ((need == 2 && r < 0x800) || (need == 3 && (r < 0x10000 || r > 0x10ffff)) ||
+      (r >= 0xd800 && r < 0xe000)) {
+    return 0xfffd;
+  }
   *width = need + 1;
   return r;
 }
 
 static int go_encode(uint8_t *p, int64_t r) {
-  if (r < 0 || r > 0x10ffff || (r >= 0xd800 && r < 0xe000)) r = 0xfffd;
-  if (r < 0x80) { p[0] = (uint8_t)r; return 1; }
-  if (r < 0x800) { p[0] = (uint8_t)(0xc0 | r >> 6); p[1] = (uint8_t)(0x80 | (r & 63)); return 2; }
-  if (r < 0x10000) { p[0] = (uint8_t)(0xe0 | r >> 12); p[1] = (uint8_t)(0x80 | (r >> 6 & 63)); p[2] = (uint8_t)(0x80 | (r & 63)); return 3; }
-  p[0] = (uint8_t)(0xf0 | r >> 18); p[1] = (uint8_t)(0x80 | (r >> 12 & 63)); p[2] = (uint8_t)(0x80 | (r >> 6 & 63)); p[3] = (uint8_t)(0x80 | (r & 63));
+  if (r < 0 || r > 0x10ffff || (r >= 0xd800 && r < 0xe000)) {
+    r = 0xfffd;
+  }
+  if (r < 0x80) {
+    p[0] = (uint8_t)r;
+    return 1;
+  }
+  if (r < 0x800) {
+    p[0] = (uint8_t)(0xc0 | r >> 6);
+    p[1] = (uint8_t)(0x80 | (r & 63));
+    return 2;
+  }
+  if (r < 0x10000) {
+    p[0] = (uint8_t)(0xe0 | r >> 12);
+    p[1] = (uint8_t)(0x80 | (r >> 6 & 63));
+    p[2] = (uint8_t)(0x80 | (r & 63));
+    return 3;
+  }
+  p[0] = (uint8_t)(0xf0 | r >> 18);
+  p[1] = (uint8_t)(0x80 | (r >> 12 & 63));
+  p[2] = (uint8_t)(0x80 | (r >> 6 & 63));
+  p[3] = (uint8_t)(0x80 | (r & 63));
   return 4;
 }
 
@@ -259,21 +429,29 @@ static GoBytes go_bytes_of_text(GoString s) {
 static GoString go_text_of_runes(GoRunes r) {
   uint8_t *p = go_new(r.n * 4);
   int64_t n = 0;
-  for (int64_t i = 0; i < r.n; i++) n += go_encode(p + n, r.p[i]);
+  for (int64_t i = 0; i < r.n; i++) {
+    n += go_encode(p + n, r.p[i]);
+  }
   return (GoString){p, n};
 }
 
 static GoRunes go_runes_of_text(GoString s) {
   int32_t *p = go_new(s.n * 4);
   int64_t n = 0, width = 0;
-  for (int64_t i = 0; i < s.n; i += width) p[n++] = go_decode(s, i, &width);
+  for (int64_t i = 0; i < s.n; i += width) {
+    p[n++] = go_decode(s, i, &width);
+  }
   return (GoRunes){p, n, n};
 }
 
 static void go_grow(GoSlice *s, int64_t more, int64_t size) {
   int64_t need = s->n + more, c = s->c < 256 ? s->c * 2 : s->c + (s->c + 768) / 4;
-  if (c < need) c = need;
-  if (c * size < 8) c = 8 / size;
+  if (c < need) {
+    c = need;
+  }
+  if (c * size < 8) {
+    c = 8 / size;
+  }
   void *p = go_new(c * size);
   go_copy(p, s->p, s->n * size);
   s->p = p;
@@ -281,23 +459,61 @@ static void go_grow(GoSlice *s, int64_t more, int64_t size) {
 }
 
 /* Numbers. */
-static inline uint64_t go_bits64(double x) { uint64_t b; memcpy(&b, &x, 8); return b; }
-static inline double go_from64(uint64_t b) { double x; memcpy(&x, &b, 8); return x; }
-static inline uint32_t go_bits32(float x) { uint32_t b; memcpy(&b, &x, 4); return b; }
-static inline float go_from32(uint32_t b) { float x; memcpy(&x, &b, 4); return x; }
-static inline int64_t go_signed(double x) {
-  return x >= -9223372036854775808.0 && x < 9223372036854775808.0 ? (int64_t)x : (-9223372036854775807ll - 1);
+static inline uint64_t go_bits64(double x) {
+  uint64_t b;
+  memcpy(&b, &x, 8);
+  return b;
 }
+
+static inline double go_from64(uint64_t b) {
+  double x;
+  memcpy(&x, &b, 8);
+  return x;
+}
+
+static inline uint32_t go_bits32(float x) {
+  uint32_t b;
+  memcpy(&b, &x, 4);
+  return b;
+}
+
+static inline float go_from32(uint32_t b) {
+  float x;
+  memcpy(&x, &b, 4);
+  return x;
+}
+
+static inline int64_t go_signed(double x) {
+  return x >= -9223372036854775808.0 && x < 9223372036854775808.0
+             ? (int64_t)x
+             : (-9223372036854775807ll - 1);
+}
+
 static inline uint64_t go_unsigned(double x) {
-  if (x >= 9223372036854775808.0 && x < 18446744073709551616.0) return (uint64_t)(int64_t)(x - 9223372036854775808.0) + 9223372036854775808ull;
+  if (x >= 9223372036854775808.0 && x < 18446744073709551616.0) {
+    return (uint64_t)(int64_t)(x - 9223372036854775808.0) + 9223372036854775808ull;
+  }
   return (uint64_t)go_signed(x);
 }
-static double go_min(double a, double b) { return a != a || b != b ? NAN : a == 0 && b == 0 ? (signbit(a) ? a : b) : a < b ? a : b; }
-static double go_max(double a, double b) { return a != a || b != b ? NAN : a == 0 && b == 0 ? (signbit(a) ? b : a) : a > b ? a : b; }
+
+static double go_min(double a, double b) {
+  return a != a || b != b   ? NAN
+         : a == 0 && b == 0 ? (signbit(a) ? a : b)
+         : a < b            ? a
+                            : b;
+}
+
+static double go_max(double a, double b) {
+  return a != a || b != b   ? NAN
+         : a == 0 && b == 0 ? (signbit(a) ? b : a)
+         : a > b            ? a
+                            : b;
+}
 
 static GoComplex go_complex_mul(GoComplex a, GoComplex b) {
   return (GoComplex){a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re};
 }
+
 static GoComplex go_complex_div(GoComplex n, GoComplex m) {
   double e, f;
   if (fabs(m.re) >= fabs(m.im)) {
@@ -312,8 +528,12 @@ static GoComplex go_complex_div(GoComplex n, GoComplex m) {
   return (GoComplex){e, f};
 }
 
-static const char *go_format(const char *format, const char *a, const char *b, const char *c);
-static void go_type_failed(const char *format, const GoType *t) { go_panic_text(go_format(format, (const char *)t->name.p, "", "")); }
+static const char *go_format(const char *format, const char *a, const char *b,
+                             const char *c);
+
+static void go_type_failed(const char *format, const GoType *t) {
+  go_panic_text(go_format(format, (const char *)t->name.p, "", ""));
+}
 
 /* Equality and hashing follow the type's description. */
 static bool go_equal(const GoType *t, const void *a, const void *b);
@@ -321,33 +541,59 @@ static bool go_equal(const GoType *t, const void *a, const void *b);
 static bool go_comparable(const GoType *t);
 
 static bool go_same_any(GoAny a, GoAny b) {
-  if (a.t != b.t) return false;
-  if (!a.t) return true;
-  if (a.t->kind >= GO_STRUCT && !go_comparable(a.t)) go_type_failed("runtime error: comparing uncomparable type %s%s%s", a.t);
-  if (a.t->kind == GO_POINTER) return a.data == b.data;
+  if (a.t != b.t) {
+    return false;
+  }
+  if (!a.t) {
+    return true;
+  }
+  if (a.t->kind >= GO_STRUCT && !go_comparable(a.t)) {
+    go_type_failed("runtime error: comparing uncomparable type %s%s%s", a.t);
+  }
+  if (a.t->kind == GO_POINTER) {
+    return a.data == b.data;
+  }
   return go_equal(a.t, a.data, b.data);
 }
 
 static bool go_equal(const GoType *t, const void *a, const void *b) {
   switch (t->kind) {
-  case GO_FLOAT32: return *(const float *)a == *(const float *)b;
-  case GO_FLOAT64: return *(const double *)a == *(const double *)b;
+  case GO_FLOAT32:
+    return *(const float *)a == *(const float *)b;
+  case GO_FLOAT64:
+    return *(const double *)a == *(const double *)b;
   case GO_COMPLEX:
-    if (t->size == 8) return ((const float *)a)[0] == ((const float *)b)[0] && ((const float *)a)[1] == ((const float *)b)[1];
-    return ((const double *)a)[0] == ((const double *)b)[0] && ((const double *)a)[1] == ((const double *)b)[1];
-  case GO_STRING: return go_same_text(*(const GoString *)a, *(const GoString *)b);
-  case GO_INTERFACE: return go_same_any(*(const GoAny *)a, *(const GoAny *)b);
+    if (t->size == 8) {
+      return ((const float *)a)[0] == ((const float *)b)[0] &&
+             ((const float *)a)[1] == ((const float *)b)[1];
+    }
+    return ((const double *)a)[0] == ((const double *)b)[0] &&
+           ((const double *)a)[1] == ((const double *)b)[1];
+  case GO_STRING:
+    return go_same_text(*(const GoString *)a, *(const GoString *)b);
+  case GO_INTERFACE:
+    return go_same_any(*(const GoAny *)a, *(const GoAny *)b);
   case GO_STRUCT:
     for (int i = 0; i < t->count; i++) {
       const GoField *f = &t->fields[i];
-      if (!go_same_text(f->name, GO_TEXT("_", 1)) && !go_equal(f->type, (const char *)a + f->offset, (const char *)b + f->offset)) return false;
+      if (!go_same_text(f->name, GO_TEXT("_", 1)) &&
+          !go_equal(f->type, (const char *)a + f->offset,
+                    (const char *)b + f->offset)) {
+        return false;
+      }
     }
     return true;
   case GO_ARRAY:
-    for (int64_t i = 0; i < t->length; i++)
-      if (!go_equal(t->elem, (const char *)a + i * t->elem->size, (const char *)b + i * t->elem->size)) return false;
+    for (int64_t i = 0; i < t->length; i++) {
+      if (!go_equal(t->elem, (const char *)a + i * t->elem->size,
+                    (const char *)b + i * t->elem->size)) {
+        return false;
+      }
+    }
     return true;
-  case GO_SLICE_KIND: case GO_MAP: case GO_FUNC:
+  case GO_SLICE_KIND:
+  case GO_MAP:
+  case GO_FUNC:
     go_type_failed("runtime error: comparing uncomparable type %s%s%s", t);
   }
   return memcmp(a, b, (size_t)t->size) == 0;
@@ -362,10 +608,18 @@ static inline uint64_t go_mix(uint64_t h) {
 
 static bool go_comparable(const GoType *t) {
   switch (t->kind) {
-  case GO_SLICE_KIND: case GO_MAP: case GO_FUNC: return false;
-  case GO_ARRAY: return go_comparable(t->elem);
+  case GO_SLICE_KIND:
+  case GO_MAP:
+  case GO_FUNC:
+    return false;
+  case GO_ARRAY:
+    return go_comparable(t->elem);
   case GO_STRUCT:
-    for (int i = 0; i < t->count; i++) if (!go_comparable(t->fields[i].type)) return false;
+    for (int i = 0; i < t->count; i++) {
+      if (!go_comparable(t->fields[i].type)) {
+        return false;
+      }
+    }
   }
   return true;
 }
@@ -384,34 +638,60 @@ static uint64_t go_hash(const GoType *t, const void *p) {
       h ^= h >> 29;
     }
     uint64_t w = 0;
-    for (; i < s.n; i++) w = w << 8 | s.p[i];
+    for (; i < s.n; i++) {
+      w = w << 8 | s.p[i];
+    }
     return go_mix(h ^ w);
   }
-  case GO_FLOAT32: { double x = *(const float *)p; return go_mix(x == 0 ? 0 : go_bits64(x)); }
-  case GO_FLOAT64: { double x = *(const double *)p; return go_mix(x == 0 ? 0 : go_bits64(x)); }
+  case GO_FLOAT32: {
+    double x = *(const float *)p;
+    return go_mix(x == 0 ? 0 : go_bits64(x));
+  }
+  case GO_FLOAT64: {
+    double x = *(const double *)p;
+    return go_mix(x == 0 ? 0 : go_bits64(x));
+  }
   case GO_COMPLEX: {
     bool small = t->size == 8;
-    double re = small ? ((const float *)p)[0] : ((const double *)p)[0], im = small ? ((const float *)p)[1] : ((const double *)p)[1];
+    double re = small ? ((const float *)p)[0] : ((const double *)p)[0],
+           im = small ? ((const float *)p)[1] : ((const double *)p)[1];
     return go_mix(go_mix(re == 0 ? 0 : go_bits64(re)) ^ (im == 0 ? 0 : go_bits64(im)));
   }
   case GO_INTERFACE: {
     GoAny v = *(const GoAny *)p;
-    if (!v.t) return 0;
-    if (v.t->kind >= GO_STRUCT && !go_comparable(v.t)) go_type_failed("runtime error: hash of unhashable type %s%s%s", v.t);
-    return v.t->kind == GO_POINTER ? go_mix((uint64_t)(uintptr_t)v.data) : go_hash(v.t, v.data);
+    if (!v.t) {
+      return 0;
+    }
+    if (v.t->kind >= GO_STRUCT && !go_comparable(v.t)) {
+      go_type_failed("runtime error: hash of unhashable type %s%s%s", v.t);
+    }
+    return v.t->kind == GO_POINTER ? go_mix((uint64_t)(uintptr_t)v.data)
+                                   : go_hash(v.t, v.data);
   }
   case GO_STRUCT:
-    for (int i = 0; i < t->count; i++) h = go_mix(h ^ go_hash(t->fields[i].type, (const char *)p + t->fields[i].offset));
+    for (int i = 0; i < t->count; i++) {
+      h = go_mix(h ^ go_hash(t->fields[i].type, (const char *)p + t->fields[i].offset));
+    }
     return h;
   case GO_ARRAY:
-    for (int64_t i = 0; i < t->length; i++) h = go_mix(h ^ go_hash(t->elem, (const char *)p + i * t->elem->size));
+    for (int64_t i = 0; i < t->length; i++) {
+      h = go_mix(h ^ go_hash(t->elem, (const char *)p + i * t->elem->size));
+    }
     return h;
-  case GO_SLICE_KIND: case GO_MAP: case GO_FUNC:
+  case GO_SLICE_KIND:
+  case GO_MAP:
+  case GO_FUNC:
     go_type_failed("runtime error: hash of unhashable type %s%s%s", t);
   }
-  if (t->size == 8) return go_mix(*(const uint64_t *)p);
-  if (t->size == 4) return go_mix(*(const uint32_t *)p);
-  if (t->size == 2) return go_mix(*(const uint16_t *)p);
+  if (t->size == 8) {
+    return go_mix(*(const uint64_t *)p);
+  }
+  if (t->size == 4) {
+    return go_mix(*(const uint32_t *)p);
+  }
+  if (t->size == 2) {
+    return go_mix(*(const uint16_t *)p);
+  }
   return go_mix(*(const uint8_t *)p);
 }
 
@@ -431,25 +711,33 @@ static GoMap *go_map_new(const GoType *key, const GoType *elem, int64_t size) {
   m->elem = elem;
   m->value_at = (key->size + 7) & ~(int64_t)7;
   m->stride = m->value_at + ((elem->size + 7) & ~(int64_t)7);
-  if (size > 8) m->room = -size;
+  if (size > 8) {
+    m->room = -size;
+  }
   return m;
 }
 
 static void go_map_rebuild(GoMap *m) {
   int64_t room = m->room < 0 ? -m->room : m->live < 4 ? 8 : m->live * 2;
   uint32_t slots = 16;
-  while ((int64_t)slots * 3 < room * 4) slots *= 2;
+  while ((int64_t)slots * 3 < room * 4) {
+    slots *= 2;
+  }
   char *entries = go_new(room * m->stride);
   uint32_t *hashes = go_new(room * 4);
   m->slots = go_new((int64_t)slots * 4);
   m->mask = slots - 1;
   int64_t n = 0;
   for (int64_t i = 0; i < m->used; i++) {
-    if (!m->hashes[i]) continue;
+    if (!m->hashes[i]) {
+      continue;
+    }
     memcpy(entries + n * m->stride, m->entries + i * m->stride, (size_t)m->stride);
     hashes[n] = m->hashes[i];
     uint32_t at = hashes[n] & m->mask;
-    while (m->slots[at]) at = (at + 1) & m->mask;
+    while (m->slots[at]) {
+      at = (at + 1) & m->mask;
+    }
     m->slots[at] = (int32_t)++n;
   }
   m->entries = entries;
@@ -463,22 +751,32 @@ static inline uint32_t go_map_hash(const GoMap *m, const void *key) {
 }
 
 static int64_t go_map_at(const GoMap *m, const void *key, uint32_t hash) {
-  if (!m->slots) return -1;
+  if (!m->slots) {
+    return -1;
+  }
   int kind = m->key->kind;
   int64_t size = m->key->size;
   for (uint32_t at = hash & m->mask; m->slots[at]; at = (at + 1) & m->mask) {
     int64_t i = m->slots[at] - 1;
-    if (m->hashes[i] != hash) continue;
+    if (m->hashes[i] != hash) {
+      continue;
+    }
     const char *entry = m->entries + i * m->stride;
-    if ((kind == GO_INT || kind == GO_UINT) && size == 8 ? *(const int64_t *)entry == *(const int64_t *)key
-        : kind == GO_STRING ? go_same_text(*(const GoString *)entry, *(const GoString *)key)
-                            : go_equal(m->key, entry, key)) return i;
+    if ((kind == GO_INT || kind == GO_UINT) && size == 8
+            ? *(const int64_t *)entry == *(const int64_t *)key
+        : kind == GO_STRING
+            ? go_same_text(*(const GoString *)entry, *(const GoString *)key)
+            : go_equal(m->key, entry, key)) {
+      return i;
+    }
   }
   return -1;
 }
 
 static void *go_map_find(GoMap *m, const void *key) {
-  if (!m || !m->live) return 0;
+  if (!m || !m->live) {
+    return 0;
+  }
   int64_t i = go_map_at(m, key, go_map_hash(m, key));
   return i < 0 ? 0 : m->entries + i * m->stride + m->value_at;
 }
@@ -489,48 +787,73 @@ static void *go_map_get(GoMap *m, const void *key, void *missing) {
 }
 
 static void *go_map_put(GoMap *m, const void *key) {
-  if (!m) go_panic_text("assignment to entry in nil map");
+  if (!m) {
+    go_panic_text("assignment to entry in nil map");
+  }
   uint32_t hash = go_map_hash(m, key);
   int64_t i = go_map_at(m, key, hash);
   if (i < 0) {
-    if (!m->slots || m->used >= m->room) go_map_rebuild(m);
+    if (!m->slots || m->used >= m->room) {
+      go_map_rebuild(m);
+    }
     i = m->used++;
     m->live++;
     memcpy(m->entries + i * m->stride, key, (size_t)m->key->size);
     m->hashes[i] = hash;
     uint32_t at = hash & m->mask;
-    while (m->slots[at]) at = (at + 1) & m->mask;
+    while (m->slots[at]) {
+      at = (at + 1) & m->mask;
+    }
     m->slots[at] = (int32_t)(i + 1);
   }
   return m->entries + i * m->stride + m->value_at;
 }
 
 static void go_map_delete(GoMap *m, const void *key) {
-  if (!m || !m->live) return;
+  if (!m || !m->live) {
+    return;
+  }
   int64_t i = go_map_at(m, key, go_map_hash(m, key));
-  if (i < 0) return;
+  if (i < 0) {
+    return;
+  }
   m->hashes[i] = 0;
   memset(m->entries + i * m->stride, 0, (size_t)m->stride);
   m->live--;
 }
 
 static void go_map_clear(GoMap *m) {
-  if (!m) return;
+  if (!m) {
+    return;
+  }
   m->slots = 0;
   m->live = m->used = m->room = 0;
 }
 
-static inline int64_t go_map_len(GoMap *m) { return m ? m->live : 0; }
-static inline void *go_map_key(GoMap *m, int64_t i) { return m->entries + i * m->stride; }
-static inline void *go_map_value(GoMap *m, int64_t i) { return m->entries + i * m->stride + m->value_at; }
+static inline int64_t go_map_len(GoMap *m) {
+  return m ? m->live : 0;
+}
+
+static inline void *go_map_key(GoMap *m, int64_t i) {
+  return m->entries + i * m->stride;
+}
+
+static inline void *go_map_value(GoMap *m, int64_t i) {
+  return m->entries + i * m->stride + m->value_at;
+}
+
 static bool go_map_next(GoMap *m, int64_t *i) {
-  while (m && *i < m->used && !m->hashes[*i]) ++*i;
+  while (m && *i < m->used && !m->hashes[*i]) {
+    ++*i;
+  }
   return m && *i < m->used;
 }
 
 /* Interfaces. */
 static GoCode go_method(GoCache *cache, const GoType *t, GoString name) {
-  if (!t) go_nil();
+  if (!t) {
+    go_nil();
+  }
   for (int i = 0; i < t->method_count; i++) {
     if (go_same_text(t->methods[i].name, name)) {
       cache->t = t;
@@ -542,17 +865,26 @@ static GoCode go_method(GoCache *cache, const GoType *t, GoString name) {
 }
 
 static bool go_implements(const GoType *t, const GoType *wanted) {
-  if (!t) return false;
+  if (!t) {
+    return false;
+  }
   for (int j = 0; j < wanted->method_count; j++) {
     const GoMethod *m = &wanted->methods[j];
     int i = 0;
-    while (i < t->method_count && !(go_same_text(t->methods[i].name, m->name) && go_same_text(t->methods[i].signature, m->signature))) i++;
-    if (i == t->method_count) return false;
+    while (i < t->method_count &&
+           !(go_same_text(t->methods[i].name, m->name) &&
+             go_same_text(t->methods[i].signature, m->signature))) {
+      i++;
+    }
+    if (i == t->method_count) {
+      return false;
+    }
   }
   return true;
 }
 
-static const char *go_format(const char *format, const char *a, const char *b, const char *c) {
+static const char *go_format(const char *format, const char *a, const char *b,
+                             const char *c) {
   size_t n = strlen(format) + strlen(a) + strlen(b) + strlen(c) + 1;
   char *text = go_new((int64_t)n);
   snprintf(text, n, format, a, b, c);
@@ -561,29 +893,43 @@ static const char *go_format(const char *format, const char *a, const char *b, c
 
 static void go_assert_failed(GoAny value, const GoType *from, const GoType *wanted) {
   const char *want = (const char *)wanted->name.p, *source = (const char *)from->name.p;
-  if (!value.t) go_panic_text(go_format("interface conversion: %s is nil, not %s", from->bare.n ? source : "interface", want, ""));
+  if (!value.t) {
+    go_panic_text(go_format("interface conversion: %s is nil, not %s",
+                            from->bare.n ? source : "interface", want, ""));
+  }
   const char *have = (const char *)value.t->name.p;
   if (wanted->kind == GO_INTERFACE) {
     for (int j = 0; j < wanted->method_count; j++) {
       GoType one = *wanted;
       one.methods += j;
       one.method_count = 1;
-      if (!go_implements(value.t, &one))
-        go_panic_text(go_format("interface conversion: %s is not %s: missing method %s", have, want, (const char *)one.methods->name.p));
+      if (!go_implements(value.t, &one)) {
+        go_panic_text(go_format("interface conversion: %s is not %s: missing method %s",
+                                have, want, (const char *)one.methods->name.p));
+      }
     }
   }
-  go_panic_text(go_format("interface conversion: %s is %s, not %s", source, have, want));
+  go_panic_text(
+      go_format("interface conversion: %s is %s, not %s", source, have, want));
 }
 
 static void go_short_slice(int64_t have, int64_t want) {
   char *text = go_new(128);
-  snprintf(text, 128, "runtime error: cannot convert slice with length %lld to array or pointer to array with length %lld", (long long)have, (long long)want);
+  snprintf(text, 128,
+           "runtime error: cannot convert slice with length %lld to array or pointer "
+           "to array with length %lld",
+           (long long)have, (long long)want);
   go_panic_text(text);
 }
 
 static void go_check_unsafe(const void *p, int64_t n, int64_t size) {
-  if (n < 0 || n > INT64_MAX / size) go_panic_text(size == 1 ? "runtime error: unsafe.String: len out of range" : "runtime error: unsafe.Slice: len out of range");
-  if (!p && n) go_panic_text("runtime error: unsafe.Slice: ptr is nil and len is not zero");
+  if (n < 0 || n > INT64_MAX / size) {
+    go_panic_text(size == 1 ? "runtime error: unsafe.String: len out of range"
+                            : "runtime error: unsafe.Slice: len out of range");
+  }
+  if (!p && n) {
+    go_panic_text("runtime error: unsafe.Slice: ptr is nil and len is not zero");
+  }
 }
 
 /* Output. */
@@ -591,46 +937,86 @@ static uint8_t go_buffer[8192];
 static int go_buffered;
 
 static void go_flush(void) {
-  if (go_buffered) fwrite(go_buffer, 1, (size_t)go_buffered, stdout);
+  if (go_buffered) {
+    fwrite(go_buffer, 1, (size_t)go_buffered, stdout);
+  }
   go_buffered = 0;
   fflush(stdout);
 }
 
 static void go_write(const uint8_t *p, int64_t n) {
-  if (n > (int64_t)sizeof go_buffer - go_buffered) go_flush();
-  if (n > (int64_t)sizeof go_buffer) { fwrite(p, 1, (size_t)n, stdout); return; }
+  if (n > (int64_t)sizeof go_buffer - go_buffered) {
+    go_flush();
+  }
+  if (n > (int64_t)sizeof go_buffer) {
+    fwrite(p, 1, (size_t)n, stdout);
+    return;
+  }
   go_copy(go_buffer + go_buffered, p, n);
   go_buffered += (int)n;
 }
 
-static void go_trace_text(GoString s) { fwrite(s.p, 1, (size_t)s.n, stderr); }
+static void go_trace_text(GoString s) {
+  fwrite(s.p, 1, (size_t)s.n, stderr);
+}
 
 static void go_trace_float(double x) {
-  if (x != x) { fputs("NaN", stderr); return; }
-  if (isinf(x)) { fputs(x < 0 ? "-Inf" : "+Inf", stderr); return; }
+  if (x != x) {
+    fputs("NaN", stderr);
+    return;
+  }
+  if (isinf(x)) {
+    fputs(x < 0 ? "-Inf" : "+Inf", stderr);
+    return;
+  }
   char text[40];
   snprintf(text, sizeof text, "%+.6e", x);
   char *e = strchr(text, 'e');
   fprintf(stderr, "%.*s%c%03d", (int)(e - text) + 1, text, e[1], atoi(e + 2));
 }
 
-static void go_trace_address(const void *p) { fprintf(stderr, "0x%llx", (unsigned long long)(uintptr_t)p); }
+static void go_trace_address(const void *p) {
+  fprintf(stderr, "0x%llx", (unsigned long long)(uintptr_t)p);
+}
 
 static void go_trace(GoAny v) {
-  if (!v.t) { fputs("nil", stderr); return; }
+  if (!v.t) {
+    fputs("nil", stderr);
+    return;
+  }
   switch (v.t->kind) {
-  case GO_STRING: go_trace_text(*(GoString *)v.data); return;
-  case GO_FLOAT32: go_trace_float(*(float *)v.data); return;
-  case GO_FLOAT64: go_trace_float(*(double *)v.data); return;
+  case GO_STRING:
+    go_trace_text(*(GoString *)v.data);
+    return;
+  case GO_FLOAT32:
+    go_trace_float(*(float *)v.data);
+    return;
+  case GO_FLOAT64:
+    go_trace_float(*(double *)v.data);
+    return;
   case GO_COMPLEX:
     fputs("(", stderr);
     go_trace_float(v.t->size == 8 ? ((float *)v.data)[0] : ((double *)v.data)[0]);
     go_trace_float(v.t->size == 8 ? ((float *)v.data)[1] : ((double *)v.data)[1]);
     fputs("i)", stderr);
     return;
-  case GO_BOOL: fputs(*(bool *)v.data ? "true" : "false", stderr); return;
-  case GO_INT: fprintf(stderr, "%lld", (long long)(v.t->size == 8 ? *(int64_t *)v.data : v.t->size == 4 ? *(int32_t *)v.data : v.t->size == 2 ? *(int16_t *)v.data : *(int8_t *)v.data)); return;
-  case GO_UINT: fprintf(stderr, "%llu", (unsigned long long)(v.t->size == 8 ? *(uint64_t *)v.data : v.t->size == 4 ? *(uint32_t *)v.data : v.t->size == 2 ? *(uint16_t *)v.data : *(uint8_t *)v.data)); return;
+  case GO_BOOL:
+    fputs(*(bool *)v.data ? "true" : "false", stderr);
+    return;
+  case GO_INT:
+    fprintf(stderr, "%lld",
+            (long long)(v.t->size == 8   ? *(int64_t *)v.data
+                        : v.t->size == 4 ? *(int32_t *)v.data
+                        : v.t->size == 2 ? *(int16_t *)v.data
+                                         : *(int8_t *)v.data));
+    return;
+  case GO_UINT:
+    fprintf(stderr, "%llu",
+            (unsigned long long)(v.t->size == 8   ? *(uint64_t *)v.data
+                                 : v.t->size == 4 ? *(uint32_t *)v.data
+                                 : v.t->size == 2 ? *(uint16_t *)v.data
+                                                  : *(uint8_t *)v.data));
+    return;
   }
   fprintf(stderr, "(%s) %p", (const char *)v.t->name.p, v.data);
 }
@@ -641,8 +1027,9 @@ static void go_trace_value(GoAny v) {
   for (int n = 0; v.t && n < 2; n++) {
     for (int i = 0; i < v.t->method_count; i++) {
       const GoMethod *m = &v.t->methods[i];
-      if (m->code && go_same_text(m->name, go_c_text(names[n])) && go_same_text(m->signature, go_c_text("func() string"))) {
-        go_trace_text(((GoString (*)(void *))m->code)(v.data));
+      if (m->code && go_same_text(m->name, go_c_text(names[n])) &&
+          go_same_text(m->signature, go_c_text("func() string"))) {
+        go_trace_text(go_describe(m->code, v.data));
         return;
       }
     }
@@ -655,44 +1042,76 @@ static void go_trace_value(GoAny v) {
 #include <fcntl.h>
 #include <time.h>
 #include <unistd.h>
+
 static int64_t go_compare_bytes(const void *a, int64_t n, const void *b, int64_t m) {
   return go_compare((GoString){a, n}, (GoString){b, m});
 }
+
 #define gort_internal_bytealg_Compare(a, b) go_compare_bytes((a).p, (a).n, (b).p, (b).n)
 #define gort_internal_bytealg_CompareString(a, b) ((int64_t)go_compare(a, b))
+
 static int64_t go_find_byte(const uint8_t *p, int64_t n, uint8_t c) {
   const uint8_t *at = n ? memchr(p, c, (size_t)n) : 0;
   return at ? at - p : -1;
 }
+
 #define gort_internal_bytealg_IndexByte(b, c) go_find_byte((b).p, (b).n, c)
 #define gort_internal_bytealg_IndexByteString(s, c) go_find_byte((s).p, (s).n, c)
+
 static char *go_c_path(GoString s) {
   char *z = go_new(s.n + 1);
   go_copy(z, s.p, s.n);
   return z;
 }
-static int64_t go_or_error(int64_t n) { return n < 0 ? -errno : n; }
+
+static int64_t go_or_error(int64_t n) {
+  return n < 0 ? -errno : n;
+}
+
 /* Standard output is collected and written before anything else can be seen. */
 static int64_t go_write_file(int64_t fd, const uint8_t *p, int64_t n) {
-  if (fd == 1) { go_write(p, n); return n; }
+  if (fd == 1) {
+    go_write(p, n);
+    return n;
+  }
   go_flush();
   return go_or_error(write((int)fd, p, (size_t)n));
 }
-static int64_t go_read_file(int64_t fd, uint8_t *p, int64_t n) { go_flush(); return go_or_error(read((int)fd, p, (size_t)n)); }
+
+static int64_t go_read_file(int64_t fd, uint8_t *p, int64_t n) {
+  go_flush();
+  return go_or_error(read((int)fd, p, (size_t)n));
+}
+
 #define gort_syscall_read(fd, b) go_read_file(fd, (b).p, (b).n)
 #define gort_syscall_write(fd, b) go_write_file(fd, (b).p, (b).n)
-#define gort_syscall_open(path, mode, perm) go_or_error(open(go_c_path(path), (int)(mode) | O_CLOEXEC, (mode_t)(perm)))
+#define gort_syscall_open(path, mode, perm)                                            \
+  go_or_error(open(go_c_path(path), (int)(mode) | O_CLOEXEC, (mode_t)(perm)))
 #define gort_syscall_closeFile(fd) go_or_error(close((int)(fd)))
-#define gort_syscall_seek(fd, offset, whence) go_or_error(lseek((int)(fd), offset, (int)(whence)))
-static void gort_os_exit(int64_t code) { go_flush(); exit((int)code); }
+#define gort_syscall_seek(fd, offset, whence)                                          \
+  go_or_error(lseek((int)(fd), offset, (int)(whence)))
+
+static void gort_os_exit(int64_t code) {
+  go_flush();
+  exit((int)code);
+}
+
 static GoString *go_kept_text(const char *s) {
-  if (!s) return 0;
+  if (!s) {
+    return 0;
+  }
   GoString *kept = go_new(sizeof *kept);
   *kept = go_c_text(s);
   return kept;
 }
-static GoString *gort_os_argument(int64_t i) { return go_kept_text(i < go_argc ? go_argv[i] : 0); }
-static GoString *gort_syscall_environment(GoString name) { return go_kept_text(getenv(go_c_path(name))); }
+
+static GoString *gort_os_argument(int64_t i) {
+  return go_kept_text(i < go_argc ? go_argv[i] : 0);
+}
+
+static GoString *gort_syscall_environment(GoString name) {
+  return go_kept_text(getenv(go_c_path(name)));
+}
 
 /* Time. */
 static int64_t go_clock(clockid_t id) {
@@ -700,20 +1119,29 @@ static int64_t go_clock(clockid_t id) {
   clock_gettime(id, &t);
   return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
-static int64_t gort_time_runtimeNano(void) { return go_clock(CLOCK_MONOTONIC); }
+
+static int64_t gort_time_runtimeNano(void) {
+  return go_clock(CLOCK_MONOTONIC);
+}
+
 static void gort_time_now(int64_t *sec, int32_t *nsec, int64_t *mono) {
   int64_t t = go_clock(CLOCK_REALTIME);
   *sec = t / 1000000000;
   *nsec = (int32_t)(t % 1000000000);
   *mono = gort_time_runtimeNano();
 }
+
 #define gort_time_runtimeNow gort_time_now
 #define gort_time_runtimeIsBubbled() false
 
 /* Reflection. */
 #define gort_internal_reflectlite_describe(v) ((void *)(v).t)
 #define gort_internal_reflectlite_dataOf(v) ((v).data)
-static GoAny gort_internal_reflectlite_join(void *t, void *p) { return (GoAny){t, p}; }
+
+static GoAny gort_internal_reflectlite_join(void *t, void *p) {
+  return (GoAny){t, p};
+}
+
 #define gort_internal_reflectlite_allocate(n) go_new(n)
 #define gort_internal_reflectlite_move(to, from, n) go_move(to, from, n)
 #define gort_internal_reflectlite_equal(t, a, b) go_equal(t, a, b)
@@ -724,7 +1152,11 @@ static GoAny gort_internal_reflectlite_join(void *t, void *p) { return (GoAny){t
 #define gort_internal_reflectlite_mapFind(m, k) go_map_find(m, k)
 #define gort_internal_reflectlite_mapPut(m, k) go_map_put(m, k)
 #define gort_internal_reflectlite_mapDelete(m, k) go_map_delete(m, k)
-static int64_t gort_internal_reflectlite_mapNext(void *m, int64_t i) { return go_map_next(m, &i) ? i : -1; }
+
+static int64_t gort_internal_reflectlite_mapNext(void *m, int64_t i) {
+  return go_map_next(m, &i) ? i : -1;
+}
+
 #define gort_internal_reflectlite_mapKey(m, i) go_map_key(m, i)
 #define gort_internal_reflectlite_mapValue(m, i) go_map_value(m, i)
 
@@ -761,52 +1193,76 @@ static int64_t go_alive;
 
 static void go_ready(GoRoutine *g) {
   g->next = 0;
-  if (go_last) go_last->next = g;
-  else go_first = g;
+  if (go_last) {
+    go_last->next = g;
+  } else {
+    go_first = g;
+  }
   go_last = g;
 }
 
 static void go_body(GoRoutine *g) {
-  ((void (*)(void *))g->start->code)(g->start);
+  go_call_plain(g->start->code, g->start);
   g->done = true;
 }
 
 #ifdef GO_ON_ZX
 static zx_value go_fibers;
 static int64_t go_slots;
+
 static zx_value go_entry(zx_value input) {
   (void)input;
   go_body(go_current);
   return zxv_undefined();
 }
-static void go_yield(void) { zxv_fiber_yield(zxv_undefined()); }
-static void go_begin(GoRoutine *g) {
-  if (!go_slots) go_fibers = zxv_array();
-  g->slot = go_slots++;
-  zxv_set(go_fibers, zxv_number((double)g->slot), zxv_fiber_new(zxv_callback(go_entry)));
+
+static void go_yield(void) {
+  zxv_fiber_yield(zxv_undefined());
 }
+
+static void go_begin(GoRoutine *g) {
+  if (!go_slots) {
+    go_fibers = zxv_array();
+  }
+  g->slot = go_slots++;
+  zxv_set(go_fibers, zxv_number((double)g->slot),
+          zxv_fiber_new(zxv_callback(go_entry)));
+}
+
 static void go_resume(GoRoutine *g) {
   zx_value key = zxv_number((double)g->slot);
   zx_value pair = zxv_fiber_resume(zxv_get(go_fibers, key), zxv_undefined());
-  if ((int)zxv_as_number(zxv_get(pair, zxv_number(0))) == 2) zxv_throw(zxv_get(pair, zxv_number(1)));
-  if (g->done) zxv_set(go_fibers, key, zxv_undefined());
+  if ((int)zxv_as_number(zxv_get(pair, zxv_number(0))) == 2) {
+    zxv_throw(zxv_get(pair, zxv_number(1)));
+  }
+  if (g->done) {
+    zxv_set(go_fibers, key, zxv_undefined());
+  }
 }
 #else
 static ucontext_t go_root;
 static void *go_free_stack;
+
 static void go_entry(void) {
   go_body(go_current);
   swapcontext(&go_current->context, &go_root);
 }
-static void go_yield(void) { swapcontext(&go_current->context, &go_root); }
+
+static void go_yield(void) {
+  swapcontext(&go_current->context, &go_root);
+}
+
 static void go_begin(GoRoutine *g) {
   g->stack_size = go_alive ? 262144 : 1u << 28;
   if (go_alive && go_free_stack) {
     g->stack = go_free_stack;
     go_free_stack = *(void **)go_free_stack;
   } else {
-    g->stack = mmap(0, g->stack_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (g->stack == MAP_FAILED) go_fatal("out of memory for a goroutine stack");
+    g->stack = mmap(0, g->stack_size, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (g->stack == MAP_FAILED) {
+      go_fatal("out of memory for a goroutine stack");
+    }
   }
   getcontext(&g->context);
   g->context.uc_stack.ss_sp = g->stack;
@@ -814,6 +1270,7 @@ static void go_begin(GoRoutine *g) {
   g->context.uc_link = 0;
   makecontext(&g->context, go_entry, 0);
 }
+
 static void go_resume(GoRoutine *g) {
   swapcontext(&go_root, &g->context);
   if (g->done && g->stack_size == 262144) {
@@ -841,6 +1298,7 @@ typedef struct GoTimer {
   GoFunc *f;
   GoAny arg;
 } GoTimer;
+
 static GoTimer **go_timers;
 static int64_t go_timer_count, go_timer_room;
 
@@ -852,9 +1310,15 @@ static void go_timer_place(GoTimer *t, int64_t i) {
   }
   for (;;) {
     int64_t child = i * 2;
-    if (child > go_timer_count) break;
-    if (child < go_timer_count && go_timers[child + 1]->when < go_timers[child]->when) child++;
-    if (go_timers[child]->when >= t->when) break;
+    if (child > go_timer_count) {
+      break;
+    }
+    if (child < go_timer_count && go_timers[child + 1]->when < go_timers[child]->when) {
+      child++;
+    }
+    if (go_timers[child]->when >= t->when) {
+      break;
+    }
     go_timers[i] = go_timers[child];
     go_timers[i]->at = i;
     i = child;
@@ -876,10 +1340,14 @@ static void go_timer_add(GoTimer *t) {
 
 static bool go_timer_remove(GoTimer *t) {
   int64_t i = t->at;
-  if (!i) return false;
+  if (!i) {
+    return false;
+  }
   t->at = 0;
   GoTimer *last = go_timers[go_timer_count--];
-  if (last != t) go_timer_place(last, i);
+  if (last != t) {
+    go_timer_place(last, i);
+  }
   return true;
 }
 
@@ -892,26 +1360,35 @@ static void go_run_timers(int64_t now) {
       t->when += t->period * (1 + late / t->period);
       go_timer_add(t);
     }
-    ((void (*)(void *, GoAny, uint64_t, int64_t))t->f->code)(t->f, t->arg, 0, late);
+    go_fire(t->f->code, t->f, t->arg, 0, late);
   }
 }
 
 static int64_t gort_time_runtimeNano(void);
+
 static void go_schedule(GoFunc *start) {
   go_start(start);
   GoRoutine *first = go_first;
   for (int turn = 0;; turn++) {
-    if (go_timer_count && (!go_first || turn % 64 == 0)) go_run_timers(gort_time_runtimeNano());
+    if (go_timer_count && (!go_first || turn % 64 == 0)) {
+      go_run_timers(gort_time_runtimeNano());
+    }
     GoRoutine *g = go_first;
     if (!g) {
-      if (!go_timer_count) go_fatal("all goroutines are asleep - deadlock!");
+      if (!go_timer_count) {
+        go_fatal("all goroutines are asleep - deadlock!");
+      }
       int64_t left = go_timers[1]->when - gort_time_runtimeNano();
       go_flush();
-      if (left > 0) nanosleep(&(struct timespec){left / 1000000000, left % 1000000000}, 0);
+      if (left > 0) {
+        nanosleep(&(struct timespec){left / 1000000000, left % 1000000000}, 0);
+      }
       continue;
     }
     go_first = g->next;
-    if (!go_first) go_last = 0;
+    if (!go_first) {
+      go_last = 0;
+    }
     go_current = g;
     go_frame = g->frame;
     go_running = g->running;
@@ -920,19 +1397,25 @@ static void go_schedule(GoFunc *start) {
     g->running = go_running;
     if (g->done) {
       go_alive--;
-      if (g == first) return;
+      if (g == first) {
+        return;
+      }
     }
   }
 }
 
-static uint32_t go_key_at(const void *key) { return (uint32_t)go_mix((uint64_t)(uintptr_t)key) & 255; }
+static uint32_t go_key_at(const void *key) {
+  return (uint32_t)go_mix((uint64_t)(uintptr_t)key) & 255;
+}
 
 /* Wait until another goroutine wakes KEY. */
 static void go_park(const void *key) {
   GoRoutine *g = go_current;
   g->key = key;
   GoRoutine **at = &go_parked[go_key_at(key)];
-  while (*at) at = &(*at)->next;
+  while (*at) {
+    at = &(*at)->next;
+  }
   g->next = 0;
   *at = g;
   go_yield();
@@ -942,14 +1425,23 @@ static void go_wake(const void *key, bool all) {
   GoRoutine **at = &go_parked[go_key_at(key)];
   while (*at) {
     GoRoutine *g = *at;
-    if (g->key != key) { at = &g->next; continue; }
+    if (g->key != key) {
+      at = &g->next;
+      continue;
+    }
     *at = g->next;
     go_ready(g);
-    if (!all) return;
+    if (!all) {
+      return;
+    }
   }
 }
 
-static void gort_runtime_Gosched(void) { go_ready(go_current); go_yield(); }
+static void gort_runtime_Gosched(void) {
+  go_ready(go_current);
+  go_yield();
+}
+
 #define gort_runtime_NumGoroutine() go_alive
 #define gort_sync_park(key) go_park(key)
 #define gort_sync_wake(key, all) go_wake(key, all)
@@ -962,18 +1454,33 @@ typedef struct GoWait {
   struct GoSelect *select;
   int index;
 } GoWait;
-typedef struct GoSelect { bool finished, ok; int chosen; } GoSelect;
-typedef struct { GoWait *first, *last; } GoQueue;
+
+typedef struct GoSelect {
+  bool finished, ok;
+  int chosen;
+} GoSelect;
+
+typedef struct {
+  GoWait *first, *last;
+} GoQueue;
+
 struct GoChan {
   int64_t size, room, count, head;
   char *items;
   bool closed;
   GoQueue senders, receivers;
 };
-typedef struct { GoChan *c; void *data; bool send; } GoCase;
+
+typedef struct {
+  GoChan *c;
+  void *data;
+  bool send;
+} GoCase;
 
 static GoChan *go_chan_new(int64_t size, int64_t room) {
-  if (room < 0 || (size && room > 2147483647 / size)) go_panic_text("makechan: size out of range");
+  if (room < 0 || (size && room > 2147483647 / size)) {
+    go_panic_text("makechan: size out of range");
+  }
   GoChan *c = go_new(sizeof *c);
   c->size = size;
   c->room = room;
@@ -984,17 +1491,28 @@ static GoChan *go_chan_new(int64_t size, int64_t room) {
 static void go_queue_add(GoQueue *q, GoWait *w) {
   w->next = 0;
   w->previous = q->last;
-  if (q->last) q->last->next = w;
-  else q->first = w;
+  if (q->last) {
+    q->last->next = w;
+  } else {
+    q->first = w;
+  }
   q->last = w;
 }
 
 static void go_queue_drop(GoQueue *q, GoWait *w) {
-  if (!w->previous && q->first != w) return;
-  if (w->previous) w->previous->next = w->next;
-  else q->first = w->next;
-  if (w->next) w->next->previous = w->previous;
-  else q->last = w->previous;
+  if (!w->previous && q->first != w) {
+    return;
+  }
+  if (w->previous) {
+    w->previous->next = w->next;
+  } else {
+    q->first = w->next;
+  }
+  if (w->next) {
+    w->next->previous = w->previous;
+  } else {
+    q->last = w->previous;
+  }
   w->next = w->previous = 0;
 }
 
@@ -1002,7 +1520,9 @@ static GoWait *go_queue_take(GoQueue *q) {
   while (q->first) {
     GoWait *w = q->first;
     go_queue_drop(q, w);
-    if (!w->select->finished) return w;
+    if (!w->select->finished) {
+      return w;
+    }
   }
   return 0;
 }
@@ -1015,16 +1535,24 @@ static void go_finish(GoWait *w, bool ok) {
 }
 
 static bool go_try_send(GoChan *c, const void *data) {
-  if (c->closed) go_panic_text("send on closed channel");
+  if (c->closed) {
+    go_panic_text("send on closed channel");
+  }
   GoWait *w = go_queue_take(&c->receivers);
   if (w) {
-    if (w->data) go_copy(w->data, data, c->size);
+    if (w->data) {
+      go_copy(w->data, data, c->size);
+    }
     go_finish(w, true);
     return true;
   }
-  if (c->count == c->room) return false;
+  if (c->count == c->room) {
+    return false;
+  }
   int64_t at = c->head + c->count++;
-  if (at >= c->room) at -= c->room;
+  if (at >= c->room) {
+    at -= c->room;
+  }
   go_copy(c->items + at * c->size, data, c->size);
   return true;
 }
@@ -1033,14 +1561,20 @@ static bool go_try_receive(GoChan *c, void *data, bool *ok) {
   *ok = true;
   if (c->count) {
     char *item = c->items + c->head * c->size;
-    if (data) go_copy(data, item, c->size);
+    if (data) {
+      go_copy(data, item, c->size);
+    }
     go_zero(item, c->size);
-    if (++c->head == c->room) c->head = 0;
+    if (++c->head == c->room) {
+      c->head = 0;
+    }
     c->count--;
     GoWait *w = go_queue_take(&c->senders);
     if (w) {
       int64_t at = c->head + c->count++;
-      if (at >= c->room) at -= c->room;
+      if (at >= c->room) {
+        at -= c->room;
+      }
       go_copy(c->items + at * c->size, w->data, c->size);
       go_finish(w, true);
     }
@@ -1048,12 +1582,18 @@ static bool go_try_receive(GoChan *c, void *data, bool *ok) {
   }
   GoWait *w = go_queue_take(&c->senders);
   if (w) {
-    if (data) go_copy(data, w->data, c->size);
+    if (data) {
+      go_copy(data, w->data, c->size);
+    }
     go_finish(w, true);
     return true;
   }
-  if (!c->closed) return false;
-  if (data) go_zero(data, c->size);
+  if (!c->closed) {
+    return false;
+  }
+  if (data) {
+    go_zero(data, c->size);
+  }
   *ok = false;
   return true;
 }
@@ -1068,59 +1608,91 @@ static int go_select(GoCase *cases, int count, bool wait, bool *ok) {
   for (int n = 0; n < count; n++) {
     int i = start + n < count ? start + n : start + n - count;
     GoCase *k = &cases[i];
-    if (k->c && (k->send ? go_try_send(k->c, k->data) : go_try_receive(k->c, k->data, ok))) return i;
+    if (k->c &&
+        (k->send ? go_try_send(k->c, k->data) : go_try_receive(k->c, k->data, ok))) {
+      return i;
+    }
   }
-  if (!wait) return -1;
+  if (!wait) {
+    return -1;
+  }
   GoSelect *s = go_new(sizeof *s);
   GoWait *waits = go_new(count * (int64_t)sizeof *waits);
   for (int i = 0; i < count; i++) {
     GoCase *k = &cases[i];
-    if (!k->c) continue;
+    if (!k->c) {
+      continue;
+    }
     waits[i].g = go_current;
     waits[i].select = s;
     waits[i].index = i;
     /* Another goroutine reaches this data, so it cannot stay on the stack. */
     waits[i].data = go_new(k->c->size);
-    if (k->send) go_copy(waits[i].data, k->data, k->c->size);
+    if (k->send) {
+      go_copy(waits[i].data, k->data, k->c->size);
+    }
     go_queue_add(k->send ? &k->c->senders : &k->c->receivers, &waits[i]);
   }
   go_yield();
-  for (int i = 0; i < count; i++)
-    if (cases[i].c) go_queue_drop(cases[i].send ? &cases[i].c->senders : &cases[i].c->receivers, &waits[i]);
+  for (int i = 0; i < count; i++) {
+    if (cases[i].c) {
+      go_queue_drop(cases[i].send ? &cases[i].c->senders : &cases[i].c->receivers,
+                    &waits[i]);
+    }
+  }
   GoCase *k = &cases[s->chosen];
   *ok = s->ok;
-  if (k->send && !s->ok) go_panic_text("send on closed channel");
-  if (!k->send && k->data) go_copy(k->data, waits[s->chosen].data, k->c->size);
+  if (k->send && !s->ok) {
+    go_panic_text("send on closed channel");
+  }
+  if (!k->send && k->data) {
+    go_copy(k->data, waits[s->chosen].data, k->c->size);
+  }
   return s->chosen;
 }
 
 static void go_send(GoChan *c, void *data) {
   bool ok;
   GoCase k = {c, data, true};
-  if (!c || !go_try_send(c, data)) go_select(&k, 1, true, &ok);
+  if (!c || !go_try_send(c, data)) {
+    go_select(&k, 1, true, &ok);
+  }
 }
 
 static bool go_receive(GoChan *c, void *data) {
   bool ok;
-  if (c && go_try_receive(c, data, &ok)) return ok;
+  if (c && go_try_receive(c, data, &ok)) {
+    return ok;
+  }
   GoCase k = {c, data, false};
   go_select(&k, 1, true, &ok);
   return ok;
 }
 
 static void go_close(GoChan *c) {
-  if (!c) go_panic_text("close of nil channel");
-  if (c->closed) go_panic_text("close of closed channel");
+  if (!c) {
+    go_panic_text("close of nil channel");
+  }
+  if (c->closed) {
+    go_panic_text("close of closed channel");
+  }
   c->closed = true;
   for (GoWait *w; (w = go_queue_take(&c->receivers));) {
     go_zero(w->data, c->size);
     go_finish(w, false);
   }
-  for (GoWait *w; (w = go_queue_take(&c->senders));) go_finish(w, false);
+  for (GoWait *w; (w = go_queue_take(&c->senders));) {
+    go_finish(w, false);
+  }
 }
 
-static inline int64_t go_chan_len(GoChan *c) { return c ? c->count : 0; }
-static inline int64_t go_chan_cap(GoChan *c) { return c ? c->room : 0; }
+static inline int64_t go_chan_len(GoChan *c) {
+  return c ? c->count : 0;
+}
+
+static inline int64_t go_chan_cap(GoChan *c) {
+  return c ? c->room : 0;
+}
 
 static void go_wake_sleeper(void *env, GoAny arg, uint64_t a, int64_t b) {
   (void)env, (void)a, (void)b;
@@ -1128,8 +1700,11 @@ static void go_wake_sleeper(void *env, GoAny arg, uint64_t a, int64_t b) {
 }
 
 static void gort_time_Sleep(int64_t n) {
-  static GoFunc wake = {(GoCode)go_wake_sleeper};
-  if (n <= 0) { gort_runtime_Gosched(); return; }
+  static GoFunc wake = {K_go_wake_sleeper};
+  if (n <= 0) {
+    gort_runtime_Gosched();
+    return;
+  }
   GoTimer *t = go_new(sizeof *t);
   t->when = gort_time_runtimeNano() + n;
   t->f = &wake;
@@ -1140,10 +1715,13 @@ static void gort_time_Sleep(int64_t n) {
 
 static void go_drain_timer(GoTimer *t) {
   bool ok;
-  if (t->c && t->c->count) go_try_receive(t->c, 0, &ok);
+  if (t->c && t->c->count) {
+    go_try_receive(t->c, 0, &ok);
+  }
 }
 
-static void *gort_time_newTimer(int64_t when, int64_t period, GoFunc *f, GoAny arg, void *c) {
+static void *gort_time_newTimer(int64_t when, int64_t period, GoFunc *f, GoAny arg,
+                                void *c) {
   GoTimer *t = go_new(sizeof *t);
   t->set = true;
   t->when = when;
@@ -1173,36 +1751,46 @@ static bool gort_time_resetTimer(void *p, int64_t when, int64_t period) {
 
 /* Random numbers. */
 #include <sys/random.h>
+
 static uint64_t go_random(void) {
   static uint64_t state;
-  if (!state && getrandom(&state, sizeof state, 0) != sizeof state) state = (uint64_t)go_clock(CLOCK_MONOTONIC);
+  if (!state && getrandom(&state, sizeof state, 0) != sizeof state) {
+    state = (uint64_t)go_clock(CLOCK_MONOTONIC);
+  }
   uint64_t z = state += 0x9e3779b97f4a7c15ull;
   z = (z ^ z >> 30) * 0xbf58476d1ce4e5b9ull;
   z = (z ^ z >> 27) * 0x94d049bb133111ebull;
   return z ^ z >> 31;
 }
+
 #define gort_math_rand_runtime_rand go_random
 #define gort_math_rand_v2_runtime_rand go_random
 #define gort_hash_maphash_runtime_rand go_random
+
 static bool go_fill_random(uint8_t *p, int64_t n) {
   while (n > 0) {
     ssize_t some = getrandom(p, (size_t)(n < 256 ? n : 256), 0);
-    if (some <= 0) return false;
+    if (some <= 0) {
+      return false;
+    }
     p += some;
     n -= some;
   }
   return true;
 }
+
 #define gort_crypto_internal_sysrand_fill(b) go_fill_random((b).p, (b).n)
 
 /* The approved-service marks of Go's cryptography. */
 static uint8_t go_indicator;
 #define gort_crypto_internal_fips140_getIndicator() go_indicator
 #define gort_crypto_internal_fips140_setIndicator(v) (go_indicator = (v))
+
 static void gort_crypto_internal_fips140_fatal(GoString s) {
   go_flush();
   fprintf(stderr, "fatal error: %.*s\n", (int)s.n, (const char *)s.p);
   exit(2);
 }
+
 #define gort_crypto_fips140_isBypassed() false
 #define gort_crypto_internal_constanttime_boolToUint8(b) ((uint8_t)(b))

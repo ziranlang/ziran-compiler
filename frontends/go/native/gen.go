@@ -36,6 +36,9 @@ type gen struct {
 	queue           []*instance
 	globals         map[*types.Var]string
 	values          map[string]string // Function name to its closure object.
+	shapes          map[string]*shape
+	shapeOrder      []*shape
+	codes           int
 	prototypes      strings.Builder
 	data            strings.Builder
 	code            strings.Builder
@@ -78,7 +81,7 @@ type scope struct {
 
 func compile(p *program, main *pkg, header string) []byte {
 	g := &gen{p: p, records: map[string][]*ctype{}, descriptors: map[string][]*ctype{},
-		wrappers: map[wrapperKey]string{}, called: map[string]bool{}, declared: map[*types.Func]*ast.FuncDecl{},
+		wrappers: map[wrapperKey]string{}, shapes: map[string]*shape{}, called: map[string]bool{}, declared: map[*types.Func]*ast.FuncDecl{},
 		home: map[*types.Package]*pkg{}, linked: map[string]*types.Func{}, instances: map[*types.Func][]*instance{},
 		globals: map[*types.Var]string{}, values: map[string]string{}}
 	var links [][3]string // Package, its name, the name elsewhere.
@@ -125,6 +128,10 @@ func compile(p *program, main *pkg, header string) []byte {
 	failure := g.box(p.packages["runtime"].types.Scope().Lookup("errorString").Type())
 	g.called["Error"], g.called["String"] = true, true
 
+	// The runtime numbers its own two functions.
+	enter, fire := g.shape("void", nil), g.shape("void", []string{"GoAny", "uint64_t", "int64_t"})
+	enter.code, fire.code, g.codes = []string{"go_main"}, []string{"go_wake_sleeper"}, 2
+	g.shape("GoString", nil)
 	entry := g.function(main.types.Scope().Lookup("main").(*types.Func), nil)
 	// Package initializers run in dependency order. An initializer without a
 	// reachable use is dropped only from the standard library.
@@ -192,7 +199,10 @@ func compile(p *program, main *pkg, header string) []byte {
 	out.WriteString(g.data.String())
 	out.WriteString(g.code.String())
 	fmt.Fprintf(&out, "static const GoType *const go_error_type = %s;\n\nstatic void go_main(void *env) {\n  (void)env;\n%s  %s();\n}\n\n", failure, inits.String(), entry)
-	out.WriteString("int main(int argc, char **argv) {\n  static GoFunc start = {(GoCode)go_main};\n  go_argc = argc;\n  go_argv = argv;\n  go_schedule(&start);\n  go_flush();\n  return 0;\n}\n")
+	for _, s := range g.shapeOrder {
+		s.define(&out)
+	}
+	out.WriteString("int main(int argc, char **argv) {\n  static GoFunc start = {K_go_main};\n  go_argc = argc;\n  go_argv = argv;\n  go_schedule(&start);\n  go_flush();\n  return 0;\n}\n")
 	return []byte(out.String())
 }
 
@@ -260,6 +270,7 @@ func (g *gen) wrapper(t types.Type, chosen *types.Selection) string {
 	head := fmt.Sprintf("static %s %s(%s)", g.result(sig), name, strings.Join(params, ", "))
 	fmt.Fprintf(&g.prototypes, "%s;\n", head)
 	fmt.Fprintf(&g.code, "%s {\n%s}\n\n", head, f.text())
+	g.add(g.shapeOf(sig), name)
 	return name
 }
 

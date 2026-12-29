@@ -75,16 +75,7 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 	closure := keep(sig, f.tmp(sig, f.expr(fun)))
 	inner.line("GO_CHECK(%s);", closure)
 	args := f.args(e, sig, keep)
-	return fmt.Sprintf("((%s)%s->code)(%s)", f.g.pointerTo(sig), closure, strings.Join(append([]string{closure}, args...), ", "))
-}
-
-// pointerTo is the C function pointer type of a closure's code.
-func (g *gen) pointerTo(sig *types.Signature) string {
-	params := []string{"void *"}
-	for i := range sig.Params().Len() {
-		params = append(params, g.c(sig.Params().At(i).Type()))
-	}
-	return g.result(sig) + " (*)(" + strings.Join(params, ", ") + ")"
+	return fmt.Sprintf("%s(%s->code, %s)", f.g.shapeOf(sig).name, closure, strings.Join(append([]string{closure}, args...), ", "))
 }
 
 func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper) []string {
@@ -182,7 +173,7 @@ func (f *fn) callMethod(pos token.Pos, receiver string, t types.Type, chosen *ty
 		f.g.called[name] = true
 		cache := f.next("cache")
 		fmt.Fprintf(&f.g.data, "static GoCache %s;\n", cache)
-		return fmt.Sprintf("((%s)GO_METHOD(%s, %s, %s))(%s)", f.g.pointerTo(sig), value, cache, literal(name),
+		return fmt.Sprintf("%s(GO_METHOD(%s, %s, %s), %s)", f.g.shapeOf(sig).name, value, cache, literal(name),
 			strings.Join(append([]string{value + ".data"}, args...), ", "))
 	}
 	for p, to := range receiverArgs(method, at) {

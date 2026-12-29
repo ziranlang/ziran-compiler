@@ -421,7 +421,7 @@ func (g *gen) describe(out *strings.Builder) {
 					if body == "" {
 						body = "0"
 					} else {
-						body = "(GoCode)" + body
+						body = "K_" + body
 					}
 					fmt.Fprintf(&bodies, "  {%s, %s, %s},\n", text(methodName(chosen)), text(signature(chosen)), body)
 				}

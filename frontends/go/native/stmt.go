@@ -832,7 +832,12 @@ func (f *fn) closure(name, env string, fields, stores []string, result string, p
 	fmt.Fprintf(&f.g.data, "struct %s {\n  GoFunc head;\n  %s\n};\n", kind, strings.Join(fields, "\n  "))
 	fmt.Fprintf(&f.g.code, "static %s %s(%s) {\n%s}\n\n", result, name, strings.Join(append([]string{"struct " + kind + " *env"}, params...), ", "), body)
 	f.line("struct %s *%s = go_new(sizeof(struct %s));", kind, env, kind)
-	f.line("%s->head.code = (GoCode)%s;", env, name)
+	f.line("%s->head.code = K_%s;", env, name)
+	kinds := make([]string, len(params))
+	for i, p := range params {
+		kinds[i] = strings.TrimSpace(p[:strings.LastIndexByte(p, ' ')])
+	}
+	f.g.add(f.g.shape(result, kinds), name)
 	f.out = append(f.out, stores...)
 }
 
@@ -895,7 +900,7 @@ func (f *fn) rangeFunction(s *ast.RangeStmt, over *types.Signature, label string
 	}
 	params, _ := f.g.params(yield)
 	f.closure(name, env, fields, stores, "bool", params, inner.text())
-	f.line("((%s)%s->code)(%s, &%s->head);", f.g.pointerTo(over), source, source, env)
+	f.line("%s(%s->code, %s, &%s->head);", f.g.shapeOf(over).name, source, source, env)
 	if inner.over.ret {
 		var values []string
 		for i := range results.Len() {

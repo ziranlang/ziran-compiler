@@ -229,7 +229,8 @@ func (f *fn) function(e ast.Expr) string {
 	fmt.Fprintf(&f.g.prototypes, "%s;\n", head)
 	fmt.Fprintf(&f.g.code, "%s {\n  (void)env;\n  %s;\n}\n\n", head, body)
 	value := "(&" + enter + "_value)"
-	fmt.Fprintf(&f.g.data, "static GoFunc %s_value = {(GoCode)%s};\n", enter, enter)
+	fmt.Fprintf(&f.g.data, "static GoFunc %s_value = {K_%s};\n", enter, enter)
+	f.g.add(f.g.shapeOf(sig), enter)
 	f.g.values[name] = value
 	return value
 }

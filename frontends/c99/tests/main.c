@@ -35,9 +35,18 @@ static const char *kind(int n) {
   }
 }
 
+/* A scalar initializer may have braces around it. */
+static int braced_scalar = {3};
+static long long add_braced(void) {
+  long long wide = {4};
+  double real = {2.0,};
+  return braced_scalar + wide + (long long)real;
+}
+
 /* Both names hash to the same initial slot as int. Replacing a cached
    name must preserve earlier tokens and the keyword for later headers. */
 int main(void) {
+  printf("braced %lld\n", add_braced());
   int word1383 = 17, word1464 = 25;
   if (word1383 + word1464 != 42) {
     return 1;
