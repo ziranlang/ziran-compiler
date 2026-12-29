@@ -28,6 +28,8 @@ typedef struct {
   int channels, floating, collections;
   Text indexed, container, key;
   struct NumericBinding *numbers;
+  unsigned libraries;
+  unsigned char *adapters;
   int main, printed, results;
 } Parser;
 
@@ -278,6 +280,7 @@ static Text arguments(Parser *p) {
 
 #include "literals.h"
 #include "aggregates.h"
+#include "library.h"
 #include "imports.h"
 #include "numbers.h"
 
@@ -912,6 +915,8 @@ static Text function_literal(Parser *p) {
   signature_body(&inner, 0, 0, 1, NULL);
   emit(&inner, ")");
   p->tok = inner.tok;
+  p->libraries = inner.libraries;
+  p->adapters = inner.adapters;
   p->printed = inner.printed;
   p->channels = inner.channels;
   p->collections = inner.collections;
@@ -1037,6 +1042,7 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
   if (!p->main) {
     fail(p, "missing main function");
   }
+  library_helpers(p);
   if (p->collections) {
     collection_helpers(p);
   }

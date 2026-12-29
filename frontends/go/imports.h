@@ -29,12 +29,14 @@ static void imports(Parser *p) {
         fail(p, "expected import path");
       }
       Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
-      if (!word(path, "fmt strings strconv math")) {
+      if (!word(path, "fmt strings strconv math sort slices cmp path path/filepath "
+                      "errors unicode/utf8 bytes")) {
         fail(p, format(p, "unsupported package %s", path));
       }
       pop(p);
       if (!alias) {
-        alias = path;
+        Text slash = strrchr(path, '/');
+        alias = slash ? slash + 1 : path;
       }
       if (imported(p, alias)) {
         fail(p, "duplicate import name");
@@ -69,6 +71,10 @@ static Text library_call(Parser *p, GoImport *i) {
   need(p, ".");
   Text member = name(p);
   i->used = 1;
+  Text adapted = adapter_call(p, i->path, member);
+  if (adapted) {
+    return adapted;
+  }
   if (same(i->path, "math")) {
     if (same(member, "Pi")) {
       return "Math.PI";
@@ -81,6 +87,8 @@ static Text library_call(Parser *p, GoImport *i) {
       Text go, zx;
       int arity;
     } functions[] = {
+        {"Asin", "asin", 1},   {"Acos", "acos", 1},   {"Atan", "atan", 1},
+        {"Cbrt", "cbrt", 1},   {"Expm1", "expm1", 1}, {"Log1p", "log1p", 1},
         {"Abs", "abs", 1},     {"Floor", "floor", 1}, {"Ceil", "ceil", 1},
         {"Trunc", "trunc", 1}, {"Sqrt", "sqrt", 1},   {"Sin", "sin", 1},
         {"Cos", "cos", 1},     {"Tan", "tan", 1},     {"Exp", "exp", 1},

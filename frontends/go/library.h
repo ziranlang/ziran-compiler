@@ -1,0 +1,208 @@
+/* Resolve package operations at compile time. Inline each adapter once per
+ * image and share its dependencies across all source files in the package. */
+enum {
+  ORDER = 1,
+  SEQUENCES = 2,
+  PATHS = 4,
+  ERRORS = 8,
+  PRINTING = 16,
+  TEXT = 32,
+  UTF = 64,
+  BYTES = 128,
+  MATH = 256
+};
+
+typedef struct {
+  Text packages, member;
+  int arity;
+  unsigned uses;
+  Text body;
+} LibraryFunction;
+
+static const LibraryFunction library[] = {
+    {"cmp", "Compare", 2, ORDER, "return $compare(a,b);"},
+    {"cmp", "Less", 2, ORDER, "return $compare(a,b)<0;"},
+    {"cmp", "Or", -1, ORDER,
+     "for(let i=0;i<a.length;i++)if(a[i]!==0&&a[i]!==''&&a[i]!==false)return "
+     "a[i];return a[0];"},
+    {"slices", "Equal", 2, SEQUENCES, "return $seqCompare(a,b,true)===0;"},
+    {"slices", "Compare", 2, SEQUENCES, "return $seqCompare(a,b,false);"},
+    {"slices", "Contains", 2, SEQUENCES, "return $values(a).indexOf(b)>=0;"},
+    {"slices", "Index", 2, SEQUENCES, "return $values(a).indexOf(b);"},
+    {"slices bytes", "Clone", 1, SEQUENCES,
+     "return a.nilFlag?a:$array($values(a),null,null,a.zero);"},
+    {"slices", "Clip", 1, SEQUENCES,
+     "return a.nilFlag?a:$part(a,0,a.length,a.length);"},
+    {"slices", "Max", 1, SEQUENCES, "return $extreme(a,1);"},
+    {"slices", "Min", 1, SEQUENCES, "return $extreme(a,-1);"},
+    {"slices", "Reverse", 1, SEQUENCES,
+     "for(let i=0;i<Math.floor(a.length/2);i++){const j=a.length-i-1;const "
+     "v=$read(a,i);$store(a,i,$read(a,j));$store(a,j,v);}"},
+    {"slices", "Compact", 1, SEQUENCES,
+     "if(a.length===0)return a;let n=1;for(let i=1;i<a.length;i++){const "
+     "v=$read(a,i);if(v!==$read(a,n-1)){$store(a,n,v);n++;}}return $shorten(a,n);"},
+    {"slices", "Delete", 3, SEQUENCES,
+     "if(b<0||c<b||c>a.length)throw 'slice bounds';for(let "
+     "i=c;i<a.length;i++)$store(a,i-c+b,$read(a,i));return $shorten(a,a.length-c+b);"},
+    {"slices", "Concat", -1, SEQUENCES,
+     "const out:any[]=[];for(let i=0;i<a.length;i++)for(let "
+     "j=0;j<a[i].length;j++)out.push($read(a[i],j));const "
+     "s=$array(out,null,null,a[0].zero);return out.length?s:$nil(s);"},
+    {"slices bytes", "Repeat", 2, SEQUENCES,
+     "if(b<0)throw 'negative repeat';const out:any[]=[];for(let i=0;i<b;i++)for(let "
+     "j=0;j<a.length;j++)out.push($read(a,j));return $array(out,null,null,a.zero);"},
+    {"slices", "BinarySearch", 2, SEQUENCES,
+     "const i=$search(a,b);return [i,i<a.length&&$compare($read(a,i),b)===0];"},
+    {"slices", "Sort", 1, SEQUENCES, "$sort(a);"},
+    {"slices", "IsSorted", 1, SEQUENCES, "return $sorted(a);"},
+    {"sort", "Ints", 1, SEQUENCES, "$sort(a);"},
+    {"sort", "Strings", 1, SEQUENCES, "$sort(a);"},
+    {"sort", "Float64s", 1, SEQUENCES, "$sort(a);"},
+    {"sort", "IntsAreSorted", 1, SEQUENCES, "return $sorted(a);"},
+    {"sort", "StringsAreSorted", 1, SEQUENCES, "return $sorted(a);"},
+    {"sort", "Float64sAreSorted", 1, SEQUENCES, "return $sorted(a);"},
+    {"sort", "SearchInts", 2, SEQUENCES, "return $search(a,b);"},
+    {"sort", "SearchStrings", 2, SEQUENCES, "return $search(a,b);"},
+    {"sort", "SearchFloat64s", 2, SEQUENCES, "return $search(a,b);"},
+    {"path path/filepath", "Clean", 1, PATHS, "return $clean(a);"},
+    {"path path/filepath", "Base", 1, PATHS,
+     "if(!a.length)return '.';let n=a.length;while(n>0&&a[n-1]==='/')n--;if(!n)return "
+     "'/';const s=a.slice(0,n);return s.slice(s.lastIndexOf('/')+1);"},
+    {"path path/filepath", "Dir", 1, PATHS,
+     "return $clean(a.slice(0,a.lastIndexOf('/')+1));"},
+    {"path path/filepath", "Ext", 1, PATHS,
+     "const i=a.lastIndexOf('.');return i>a.lastIndexOf('/')?a.slice(i):'';"},
+    {"path path/filepath", "IsAbs", 1, PATHS, "return a.startsWith('/');"},
+    {"path path/filepath", "Join", -1, PATHS,
+     "let i=0;while(i<a.length&&!a[i].length)i++;return "
+     "i===a.length?'':$clean(a.slice(i).join('/'));"},
+    {"path path/filepath", "Split", 1, PATHS,
+     "const i=a.lastIndexOf('/')+1;return [a.slice(0,i),a.slice(i)];"},
+    {"errors", "New", 1, ERRORS, "return $error(a,[]);"},
+    {"errors", "Unwrap", 1, ERRORS, "return a.cause?a.cause:{nilFlag:true};"},
+    {"errors", "Is", 2, ERRORS, "return $isError(a,b);"},
+    {"errors", "Join", -1, ERRORS,
+     "const parts:any[]=[];const children:any[]=[];for(let "
+     "i=0;i<a.length;i++){if(!a[i].nilFlag){parts.push(a[i].$go_Error());children.push("
+     "a[i]);}}return parts.length?$error(parts.join('\\n'),children):{nilFlag:true};"},
+    {"fmt", "Errorf", -1, PRINTING | ERRORS,
+     "const parts:any[]=[];const msg=$sprintf(a,parts);const "
+     "e=$error(msg,parts);if(parts.length===1)e.cause=parts[0];return e;"},
+    {"fmt", "Sprint", -1, PRINTING, "return $sprint(a,false);"},
+    {"fmt", "Sprintln", -1, PRINTING, "return $sprint(a,true)+'\\n';"},
+    {"fmt", "Sprintf", -1, PRINTING, "return $sprintf(a,[]);"},
+    {"math", "Round", 1, MATH, "return a<0?-Math.round(-a):Math.round(a);"},
+    {"math", "RoundToEven", 1, MATH,
+     "const f=Math.floor(a);return a-f===0.5?(f%2===0?f:f+1):Math.round(a);"},
+    {"math", "Mod", 2, MATH, "return a%b;"},
+    {"math", "Dim", 2, MATH, "return Math.max(a-b,0);"},
+    {"math", "Exp2", 1, MATH, "return Math.pow(2,a);"},
+    {"math", "Pow10", 1, MATH, "return Math.pow(10,a);"},
+    {"math", "Inf", 1, MATH, "return a<0?-Infinity:Infinity;"},
+    {"math", "NaN", 0, MATH, "return NaN;"},
+    {"math", "IsNaN", 1, MATH, "return a!==a;"},
+    {"math", "IsInf", 2, MATH, "return (b>=0&&a===Infinity)||(b<=0&&a===-Infinity);"},
+    {"math", "Signbit", 1, MATH, "return a<0||(a===0&&1/a<0);"},
+    {"math", "Copysign", 2, MATH,
+     "return (b<0||(b===0&&1/b<0))?-Math.abs(a):Math.abs(a);"},
+};
+#define LIB_COUNT (sizeof library / sizeof library[0])
+
+static Text adapter_call(Parser *p, Text path, Text member) {
+  for (size_t i = 0; i < LIB_COUNT; i++) {
+    const LibraryFunction *fn = &library[i];
+    if (!word(path, fn->packages) || !same(member, fn->member)) {
+      continue;
+    }
+    if (!p->adapters) {
+      p->adapters = source_alloc(p->src->arena, LIB_COUNT);
+    }
+    p->adapters[i] = 1;
+    p->libraries |= fn->uses;
+    if (fn->uses & (SEQUENCES | TEXT | BYTES)) {
+      p->collections = 1;
+    }
+    if (fn->arity < 0) {
+      return format(p, "$lib%zu([%s])", i, arguments(p));
+    }
+    need(p, "(");
+    Text args = "";
+    for (int k = 0; k < fn->arity; k++) {
+      if (k) {
+        need(p, ",");
+      }
+      Text v = expression(p, 1);
+      args = format(p, "%s%s%s", args, k ? "," : "", v);
+    }
+    take(p, ",");
+    need(p, ")");
+    return format(p, "$lib%zu(%s)", i, args);
+  }
+  return NULL;
+}
+
+static void library_helpers(Parser *p) {
+  if (p->libraries & (ORDER | SEQUENCES | TEXT | BYTES)) {
+    emit(p, "function $compare(a:any,b:any):number{if(a!==a)return "
+            "b!==b?0:-1;if(b!==b)return 1;return a<b?-1:a>b?1:0;}");
+  }
+  if (p->libraries & SEQUENCES) {
+    emit(p,
+         "function $seqCompare(a:any,b:any,eq:boolean):number{const "
+         "n=Math.min(a.length,b.length);for(let i=0;i<n;i++){const "
+         "x=$read(a,i),y=$read(b,i);if(eq&&x!==y)return 1;const "
+         "c=$compare(x,y);if(c!==0)return c;}return $compare(a.length,b.length);}"
+         "function $extreme(a:any,sign:number):any{let v=$read(a,0);for(let "
+         "i=1;i<a.length;i++){const "
+         "x=$read(a,i);if(x!==x||$compare(x,v)===sign)v=x;}return v;}"
+         "function $shorten(a:any,n:number):any{if(n===a.length)return a;for(let "
+         "i=n;i<a.length;i++)$store(a,i,a.zero);return $part(a,0,n,null);}"
+         "function $search(a:any,x:any):number{let l=0;let h=a.length;while(l<h){const "
+         "m=Math.floor((l+h)/2);if($compare($read(a,m),x)<0)l=m+1;else h=m;}return l;}"
+         "function $sort(a:any):void{const "
+         "v=$values(a);v.sort((x:any,y:any)=>$compare(x,y));for(let "
+         "i=0;i<v.length;i++)$store(a,i,v[i]);}"
+         "function $sorted(a:any):boolean{for(let "
+         "i=1;i<a.length;i++)if($compare($read(a,i-1),$read(a,i))>0)return "
+         "false;return true;}");
+  }
+  if (p->libraries & PATHS) {
+    emit(p, "function $clean(s:string):string{const abs=s.startsWith('/');const "
+            "parts=s.split('/');const out:string[]=[];for(let "
+            "i=0;i<parts.length;i++){const "
+            "k=parts[i];if(!k.length||k==='.')continue;if(k==='..'){if(out.length&&out["
+            "out.length-1]!=='..'){out.pop();continue;}if(abs)continue;}out.push(k);}"
+            "return abs?'/'+out.join('/'):out.length?out.join('/'):'.';}");
+  }
+  if (p->libraries & ERRORS) {
+    emit(p, "function $error(msg:string,children:any[]):any{return "
+            "{$go_Error:()=>msg,children:children,nilFlag:false};}function "
+            "$isError(e:any,t:any):boolean{if(e===t)return true;if(e.nilFlag)return "
+            "t.nilFlag===true;for(let "
+            "i=0;i<e.children.length;i++)if($isError(e.children[i],t))return "
+            "true;return false;}");
+  }
+  if (p->libraries & PRINTING) {
+    emit(p, "function $sprint(a:any[],line:boolean):string{let s='';for(let "
+            "i=0;i<a.length;i++){if(i&&(line||(typeof a[i]!=='string'&&typeof "
+            "a[i-1]!=='string')))s+=' ';s+=String(a[i]);}return s;}"
+            "function $sprintf(a:any[],parts:any[]):string{const f=a[0];let s='';let "
+            "n=1;for(let "
+            "i=0;i<f.length;i++){if(f[i]!=='%'){s+=f[i];continue;}i++;const "
+            "v=f[i];if(v==='%'){s+='%';continue;}const "
+            "x=a[n++];if(v==='w'){parts.push(x);s+=x.$go_Error();}else "
+            "if(v==='x'||v==='X'||v==='o'||v==='b'){const "
+            "digits=x.toString(v==='o'?8:v==='b'?2:16);s+=v==='X'?digits.toUpperCase():"
+            "digits;}else if(v==='d'||v==='s'||v==='v'||v==='t')s+=String(x);else "
+            "throw 'unsupported format verb';}return s;}");
+  }
+  static Text params[] = {"", "a:any", "a:any,b:any", "a:any,b:any,c:any",
+                          "a:any,b:any,c:any,d:any"};
+  for (size_t i = 0; p->adapters && i < LIB_COUNT; i++) {
+    if (p->adapters[i]) {
+      const LibraryFunction *f = &library[i];
+      emit(p, format(p, "function $lib%zu(%s):any{%s}\n", i,
+                     f->arity < 0 ? "a:any[]" : params[f->arity], f->body));
+    }
+  }
+}
