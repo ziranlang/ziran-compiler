@@ -761,7 +761,7 @@ static int merge_row(unsigned char *target, const unsigned char *state, size_t w
 /* Agree on the type each register holds at every block entry. A register
    absent on one path takes the other path's type. A register typed on entry
    travels as a block parameter, never in a cell, so it is never boxed. */
-static void typed_flow(Lower *l, uint32_t count, const uint32_t *end) {
+static void typed_flow(Lower *l, uint32_t count, const uint32_t *end, int inputs) {
   const ZxFunction *f = l->fn;
   size_t width = f->registers;
   int any = 0, numbers = 0;
@@ -779,8 +779,12 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end) {
                 (op->op == ZX_OP_LOCAL_GET && zx01_scalar(defined_type(l, op, NULL))) ||
                 (op->op == ZX_OP_GLOBAL_GET &&
                  zx01_scalar(slot_type(l, op->args[1], op->args[2])));
-    l->precise &= !typed;
-    any |= typed || (op->op == ZX_OP_DIRECT && zx01_scalar(defined_type(l, op, NULL)));
+    if (typed) {
+      l->precise = 0;
+      any = 1;
+      break;
+    }
+    any |= op->op == ZX_OP_DIRECT && zx01_scalar(defined_type(l, op, NULL));
     numbers |=
         op->op == ZX_OP_NUMBER || op->op == ZX_OP_BOOLEAN || op->op == ZX_OP_ARGUMENT;
   }
@@ -788,6 +792,11 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end) {
      operations. A register undefined on some path is dynamic there. */
   if (!any && !(l->precise && numbers)) {
     l->precise = 0;
+    return;
+  }
+  /* Precision also controls local emission, but entry types only matter
+     for values read before their first definition in a block. */
+  if (!inputs) {
     return;
   }
   uint32_t *start = slots(count + 1), *queue = slots(count + 1);
@@ -1048,6 +1057,7 @@ static uint32_t *analyze(Lower *l) {
   l->live = slots((count + 1) * l->width);
   uint32_t *defined = slots((count + 1) * l->width), *end = slots(count + 1);
   uint32_t block = 0;
+  int inputs = 0, arithmetic = 0;
   for (uint32_t i = 0; i < f->length; i++) {
     if (!l->blocks[i]) {
       continue;
@@ -1059,6 +1069,7 @@ static uint32_t *analyze(Lower *l) {
     uint32_t *live = l->live + block * l->width, *defs = defined + block * l->width;
     const ZxInstruction *op = &f->code[i];
     uint32_t *a = op->args, code = op->op;
+    arithmetic |= code == ZX_OP_ARITH && a[1] <= 1;
     /* Track the last defining block in locals[] until emission. A private
        local can use its latest SSA value when every read follows a write
        in the same block. A value set only in the first block also dominates
@@ -1095,6 +1106,7 @@ static uint32_t *analyze(Lower *l) {
       l->reads[l->dirty[reg]]++;                                                       \
     }                                                                                  \
     if (seen[reg] != block) {                                                          \
+      inputs = 1;                                                                      \
       live[reg / 32] |= 1u << (reg % 32);                                              \
       l->spill[reg] = 0;                                                               \
     }                                                                                  \
@@ -1192,8 +1204,8 @@ static uint32_t *analyze(Lower *l) {
   }
   /* Backward fixed point, including loop-carried values. Row zero represents
    * an absent successor and is always empty. */
-  int changed;
-  do {
+  int changed = inputs;
+  while (changed) {
     changed = 0;
     for (uint32_t b = count; b > 0; b--) {
       const uint32_t *first, *second;
@@ -1207,7 +1219,7 @@ static uint32_t *analyze(Lower *l) {
         }
       }
     }
-  } while (changed);
+  }
   /* Repeating a long-lived value on every edge can dwarf the program.
      Keep those in promoted frame slots. A debugger-visible binding always
      retains its cell, even when only one successor reads it. */
@@ -1242,17 +1254,19 @@ static uint32_t *analyze(Lower *l) {
       l->spill[i] = NONE;
     }
   }
-  if (!l->fn->debug_scope) {
+  if (arithmetic && !l->fn->debug_scope) {
     ENCODE_BEGIN(counter);
     l->counters = counter_words(l->fn, l->blocks, count, end);
     ENCODE_END(counter);
   }
   ENCODE_BEGIN(typed);
-  typed_flow(l, count, end);
+  typed_flow(l, count, end, inputs);
   ENCODE_END(typed);
   free(defined);
   ENCODE_BEGIN(words);
-  word_flow(l, count, end);
+  if (inputs && count > 1) {
+    word_flow(l, count, end);
+  }
   ENCODE_END(words);
   /* Type analysis can promote spills to block arguments. Reuse the last
    * definition table now that those decisions are final. Keep ascending
