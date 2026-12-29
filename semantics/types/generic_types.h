@@ -809,6 +809,35 @@ static Type *record_values(Frontend *f, Type *value) {
   return values;
 }
 
+/* A const inference site can retain a literal returned directly or by a
+ * single return statement. Never narrow a declared return signature. */
+static Type *callback_literal(Frontend *f, Node *fn) {
+  if (!fn || fn->kind != N_FUNCTION || fn->annotation ||
+      (fn->flags & (F_ASYNC | F_GENERATOR))) {
+    return NULL;
+  }
+  Node *body = fn->a;
+  if (body && body->kind == N_BLOCK && body->items && !body->items->next &&
+      body->items->kind == N_RETURN) {
+    body = body->items->a;
+  }
+  return body && (body->kind == N_STRING || body->kind == N_NUMBER ||
+                  body->kind == N_BOOL)
+             ? infer_constant(f, fn->scope, body)
+             : NULL;
+}
+
+static Node *literal_field(Node *object, const char *name) {
+  if (object && object->kind == N_OBJECT) {
+    for (Node *field = object->items; field; field = field->next) {
+      if (field->text && !field->b && !strcmp(field->text, name)) {
+        return field->a;
+      }
+    }
+  }
+  return NULL;
+}
+
 static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
                                  const char *param, Type *value,
                                  const InferencePath *path) {
@@ -985,6 +1014,48 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
       }
       if (bare_parameter(wrapper, param)) {
         return record_values(f, value);
+      }
+    }
+    /* A producer inside each mapped object fixes T[K] before sibling
+     * callbacks consume it. Infer each key independently. */
+    if (!prop->d && prop->a->kind == N_TYPE_KEYOF &&
+        bare_parameter(prop->a->a, param) && wrapper &&
+        wrapper->kind == N_TYPE_OBJECT && value->kind == ZX_OBJECT) {
+      for (Node *field = wrapper->items; field; field = field->next) {
+        Node *fn = field->annotation;
+        Node *result = fn && fn->kind == N_TYPE_FUNCTION ? fn->a : NULL;
+        if (!field->text || !result || result->kind != N_TYPE_INDEX ||
+            !bare_parameter(result->a, param) ||
+            !bare_parameter(result->b, prop->text)) {
+          continue;
+        }
+        int keep_literals = 0;
+        for (Node *parameter = scope->owner ? scope->owner->type_parameters : NULL;
+             parameter; parameter = parameter->next) {
+          if (!strcmp(parameter->text, param)) {
+            keep_literals = !!(parameter->flags & F_CONST);
+            break;
+          }
+        }
+        Type *record = frontend_primitive(f, ZX_OBJECT);
+        for (Symbol *p = value->properties; p; p = p->next) {
+          Type *producer = check_property(f, p->type, field->text);
+          if (producer && producer->kind == ZX_FUNCTION && producer->result) {
+            Type *output = producer->result;
+            if (keep_literals) {
+              Node *entry = literal_field(value->syntax, p->name);
+              Node *function = literal_field(entry, field->text);
+              Type *literal = callback_literal(f, function);
+              if (literal) {
+                output = literal;
+              }
+            }
+            property(f, record, p->name, output, p->optional);
+          }
+        }
+        if (record->properties) {
+          return record;
+        }
       }
     }
     Node *index = wrapper && wrapper->kind == N_TYPE_NAME ? wrapper->items : NULL;
@@ -2263,6 +2334,10 @@ static Type *call_rest(Frontend *f, Scope *scope, Node *call, size_t prefix,
 static Type *infer_const_argument(Frontend *f, Scope *scope, Node *formal, Node *param,
                                   Node *actual) {
   Node *pattern = formal->annotation;
+  if (pattern && pattern->kind == N_TYPE_FUNCTION &&
+      bare_parameter(pattern->a, param->text)) {
+    return callback_literal(f, actual);
+  }
   if (actual && actual->kind == N_OBJECT && !(formal->flags & F_REST) &&
       (bare_parameter(pattern, param->text) ||
        (pattern && pattern->kind == N_TYPE_INTERSECTION &&
@@ -2290,6 +2365,11 @@ static Type *infer_const_argument(Frontend *f, Scope *scope, Node *formal, Node 
 /* A fresh object argument retains literal discriminants for branch selection.
  * Its ordinary property types still supply widened payload candidates. */
 static Type *inference_value(Frontend *f, Scope *scope, Node *argument) {
+  /* Unlike an evolving local, an empty array argument has no elements
+   * from which to infer anything wider than never. */
+  if (argument->kind == N_ARRAY && !argument->items && !argument->b) {
+    return array(f, frontend_primitive(f, TYPE_NEVER));
+  }
   Type *value = frontend_infer(f, scope, argument);
   if (argument->kind == N_OBJECT && value->kind == ZX_OBJECT) {
     Type *fresh = frontend_primitive(f, ZX_OBJECT);
@@ -3120,6 +3200,15 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
                     ? infer_argument(f, local, p->annotation, param->text, source)
                 : p->b && p->type ? infer_default_members(f, p->type, source, param)
                                   : NULL;
+        /* Keep never as a last resort, allowing a later array or an
+         * explicitly typed comparator to supply the element type. */
+        if (value && value->kind == TYPE_NEVER && source->kind == ZX_ARRAY) {
+          if (!deferred) {
+            deferred = value;
+          }
+          value = NULL;
+          continue;
+        }
         if (source->kind == ZX_FUNCTION && !source->next && source->syntax &&
             source->syntax->type_parameters && p->annotation &&
             p->annotation->kind == N_TYPE_FUNCTION &&

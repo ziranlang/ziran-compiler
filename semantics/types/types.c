@@ -6474,6 +6474,9 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     return array(f, element ? element : frontend_primitive(f, TYPE_UNKNOWN));
   }
   case ZX_BUILTIN_ARRAY_FROM: {
+    if (args && !args->next && args->kind == N_ARRAY && !args->b && !args->items) {
+      return array(f, frontend_primitive(f, TYPE_NEVER));
+    }
     Type *element = args && args->next ? frontend_infer(f, scope, args->next)->result
                     : args ? frontend_from_element(f, frontend_infer(f, scope, args))
                            : NULL;
@@ -7985,6 +7988,11 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         Type *argument = frontend_type(f, scope, n->a->annotation);
         if (id >= FRONTEND_PROMISE && id <= FRONTEND_PROMISE_REJECT) {
           t = frontend_promise(f, argument);
+        }
+        if (id == ZX_BUILTIN_ARRAY_FROM) {
+          t = array(f, n->a->annotation->next
+                           ? frontend_type(f, scope, n->a->annotation->next)
+                           : argument);
         }
         if (id == FRONTEND_PROMISE_WITH_RESOLVERS) {
           t = frontend_resolvers(f, argument);

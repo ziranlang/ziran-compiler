@@ -1,6 +1,7 @@
 accessor-method-collision.ts TS2300@2:3 TS2300@3:7 TS2300@6:7 TS2300@9:3 TS2300@10:7 TS2300@13:7 TS2322@17:5
 assertion-call-target.ts TS2775@2:1 TS2776@4:1
 brand-test-operand.ts TS2571@4:21
+callback-inference-errors.ts TS7008@3:13 TS2322@8:7 TS2322@9:7 TS2322@16:7 TS2322@19:9 TS2322@26:7 TS2322@36:13
 class-override-missing.ts TS4113@7:14 TS4113@15:19
 computed-member-key-function.ts TS2322@4:7
 computed-member-key.ts TS2741@10:7 TS7053@12:1 TS2322@13:36

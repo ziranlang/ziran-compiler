@@ -3393,7 +3393,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
             }
           }
         }
-        if (owner == member) {
+        /* Ambient private fields can serve as nominal brands without
+         * exposing a type in the public declaration. */
+        if (owner == member && !(p->ambient && (member->flags & F_PRIVATE))) {
           source_diagnostic(l->source, member->name_start,
                             "TS7008: Member '%s' implicitly has an 'any' type.",
                             member->text);

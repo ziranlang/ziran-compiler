@@ -3136,7 +3136,20 @@ static Type *array_call(Check *c, Node *n, Type *receiver, const ArrayMethod *me
           callback->result = context->element;
         }
       }
+      /* Promise.all supplies the shape of each resolved element. The
+       * callback can return it directly or inside a promise. Check the
+       * actual result at the outer assignment after unwrapping. */
+      Type *prior = c->context_only;
+      int hint =
+          context && context == prior && !declared && method->result == ARRAY_MAPPED;
+      if (hint) {
+        c->context_only = callback->result;
+      }
       Type *fn = check_expression(c, arg, callback);
+      c->context_only = prior;
+      if (hint) {
+        callback->result = primitive(c, TYPE_UNKNOWN);
+      }
       if (kind == ARRAY_COMPARATOR && fn->kind == ZX_VOID) {
         break;
       }
@@ -3519,6 +3532,9 @@ static Type *array_factory(Check *c, Node *n, int id) {
                    "TS2554: Array.from requires a source and optional mapper");
     }
     Type *source = check_expression(c, arg, NULL);
+    if (arg->kind == N_ARRAY && !arg->b && !arg->items && !annotation) {
+      source->element = primitive(c, TYPE_NEVER);
+    }
     Type *item = id == FRONTEND_ARRAY_FROM_ASYNC
                      ? frontend_async_iteration_element(f, source)
                      : NULL;
@@ -3744,11 +3760,11 @@ static Type *callback_context(Check *c, Node *arg, Type *target) {
       typed = 0;
     }
   }
-  /* Methods on an object returned from a callback need their parameter types
-   * even when another branch returns undefined. */
+  /* Preserve literal returns as in expression-bodied callbacks. Methods on
+   * returned objects also need context across an undefined branch. */
   if (arg->a->kind == N_BLOCK) {
     Type *result = strip_nullish(c->frontend, target->result);
-    if (result && result->kind == ZX_OBJECT) {
+    if (result && (result->kind == ZX_OBJECT || expects_literal(result))) {
       return target;
     }
   }
@@ -4206,7 +4222,20 @@ static Type *call(Check *c, Node *n, Type *context) {
     if (!arg || (n->flags & F_CONSTRUCT) || (id != FRONTEND_PROMISE_TRY && arg->next)) {
       source_error(n->source, n->start, "TS2554: invalid Promise invocation");
     }
-    Type *source = check_expression(c, arg, NULL);
+    Type *input = NULL;
+    if (id == FRONTEND_PROMISE_ALL && context && arg->kind == N_CALL) {
+      Type *result = context->kind == TYPE_PROMISE ? context->element : context;
+      if (result && result->kind == ZX_ARRAY && result->element &&
+          result->element->syntax && result->element->syntax->kind == N_TYPE_TUPLE) {
+        input = result;
+      }
+    }
+    Type *prior = c->context_only;
+    if (input) {
+      c->context_only = input;
+    }
+    Type *source = check_expression(c, arg, input);
+    c->context_only = prior;
     if (id == FRONTEND_PROMISE_TRY) {
       size_t count = argument_count(arg->next);
       if (source->kind != ZX_FUNCTION || count < source->required ||
@@ -6508,6 +6537,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       t = frontend_template_strings(c->frontend);
       break;
     }
+    int hint_only = expected && expected == c->context_only;
     int union_context = expected && expected->kind == TYPE_UNION;
     expected = strip_nullish(c->frontend, expected);
     /* A union of tuples supplies a union of contextual types at each
@@ -6629,15 +6659,15 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       int rest = !union_context && tuple && contextual_tuple && expected->rest &&
                  (!position ||
                   (position->kind == N_TYPE_TUPLE_ITEM && (position->flags & F_REST)));
-      if (!rest && !spread_context) {
+      if (!rest && !spread_context && !hint_only) {
         /* Async delegation awaits the elements of a synchronous array. */
         Type *actual = (n->flags & F_GENERATOR) && (n->flags & F_ASYNC)
                            ? frontend_awaited(c->frontend, value)
                            : value;
         require_type(n->flags & F_GENERATOR ? n : item, actual, target);
       }
-      int invalid =
-          !spread_context && tuple && target && !check_assignable(value, target, 0);
+      int invalid = !spread_context && tuple && target && !hint_only &&
+                    !check_assignable(value, target, 0);
       if (excess && invalid) {
         continue;
       }
