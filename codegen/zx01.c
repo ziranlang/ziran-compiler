@@ -55,6 +55,18 @@ static uint32_t *reserve(Graph *g, size_t count) {
   return start;
 }
 
+/* Each analysis owns one buffer for the entire image. Reserve all its rows
+ * before taking pointers, and clear only the current function's range. */
+static uint32_t *analysis_rows(Graph *g, uint64_t words) {
+  if (words > UINT32_MAX / 4) {
+    zx_error("ZX01 analysis graph too large");
+  }
+  g->size = 0;
+  uint32_t *rows = reserve(g, words);
+  memset(rows, 0, words * sizeof *rows);
+  return rows;
+}
+
 static void push(Graph *g, uint32_t x) {
   if (g->size < g->capacity) {
     g->words[g->size++] = x;
@@ -81,7 +93,7 @@ static uint32_t *slots(uint32_t n) {
 typedef struct {
   const ZxProgram *program;
   uint32_t **accessors[2], **bindings, count[2], next;
-  Graph operands, scratch;
+  Graph operands, scratch, control, typed, words, types;
 } Linkage;
 
 static uint32_t accessor(Linkage *link, uint32_t caller, uint32_t owner, uint32_t slot,
@@ -643,13 +655,14 @@ static void flush_values(Lower *l, uint32_t first, uint32_t second) {
  * Keep the default for out-of-range internal codes until encoding diagnoses
  * them, without indexing outside the table. */
 enum { NO_RESULT = 1, TERMINAL = 2 };
+
 static const unsigned char effects[] = {
-    [ZX_OP_BRANCH] = TERMINAL, [ZX_OP_JUMP] = TERMINAL,
-    [ZX_OP_THROW] = TERMINAL, [ZX_OP_RETURN] = TERMINAL,
-    [ZX_OP_SET] = NO_RESULT, [ZX_OP_LINE] = NO_RESULT,
+    [ZX_OP_BRANCH] = TERMINAL,       [ZX_OP_JUMP] = TERMINAL,
+    [ZX_OP_THROW] = TERMINAL,        [ZX_OP_RETURN] = TERMINAL,
+    [ZX_OP_SET] = NO_RESULT,         [ZX_OP_LINE] = NO_RESULT,
     [ZX_OP_TYPED_STORE] = NO_RESULT, [ZX_OP_LOCAL_SET] = NO_RESULT,
-    [ZX_OP_LOCAL_NEW] = NO_RESULT, [ZX_OP_CAPTURE_SET] = NO_RESULT,
-    [ZX_OP_GLOBAL_SET] = NO_RESULT, [ZX_OP_CLEAR] = NO_RESULT};
+    [ZX_OP_LOCAL_NEW] = NO_RESULT,   [ZX_OP_CAPTURE_SET] = NO_RESULT,
+    [ZX_OP_GLOBAL_SET] = NO_RESULT,  [ZX_OP_CLEAR] = NO_RESULT};
 
 static int ends_block(uint32_t op) {
   return op < sizeof effects && effects[op] == TERMINAL;
@@ -799,17 +812,18 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end, int inputs
   if (!inputs) {
     return;
   }
-  uint32_t *start = slots(count + 1), *queue = slots(count + 1);
+  uint64_t rows = (uint64_t)count + 1;
+  uint64_t cells = rows * width;
+  uint64_t bytes = 2 * cells + width + rows;
+  uint32_t *start = analysis_rows(&l->link->typed, 2 * rows + width + (bytes + 3) / 4);
+  uint32_t *queue = start + rows;
+  uint32_t *raw = queue + rows;
+  unsigned char *in = (unsigned char *)(raw + width);
+  unsigned char *words = in + cells, *state = words + cells, *seen = state + width;
   for (uint32_t i = 0; i < f->length; ++i) {
     if (l->blocks[i] && l->blocks[i] != NONE) {
       start[l->blocks[i]] = i;
     }
-  }
-  unsigned char *in = calloc((count + 1) * width + 1, 1);
-  unsigned char *state = calloc(width + 1, 1);
-  unsigned char *seen = calloc(count + 1, 1);
-  if (!in || !state || !seen) {
-    zx_error("out of memory");
   }
   if (l->precise) {
     memset(in + width, 0xff, width);
@@ -862,17 +876,8 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end, int inputs
       }
     }
   }
-  free(state);
-  free(seen);
-  free(start);
-  free(queue);
   if (!typed) {
-    free(in);
     return;
-  }
-  unsigned char *words = calloc((count + 1) * width + 1, 1);
-  if (!words) {
-    zx_error("out of memory");
   }
   for (uint32_t b = 1; b <= count; ++b) {
     for (uint32_t r = 0; r < f->registers; ++r) {
@@ -894,7 +899,7 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end, int inputs
   }
   l->entry_types = in;
   l->entry_words = words;
-  l->edge_raw = slots(width);
+  l->edge_raw = raw;
 }
 
 static uint32_t typed_input(const Lower *l, uint32_t block, uint32_t reg) {
@@ -944,12 +949,7 @@ static int same_inputs(const Lower *l, uint32_t from, uint32_t to) {
  * and the second clears no visible cell or shared register. */
 static void map_blocks(Lower *l, uint32_t count, const uint32_t *end) {
   const ZxFunction *f = l->fn;
-  l->wire_block = slots(count + 1);
   uint32_t *map = l->wire_block;
-  l->bypass = calloc(f->length, 1);
-  if (!l->bypass) {
-    zx_error("out of memory");
-  }
   /* Before numbering a block, use its map slot to mark explicit targets.
    * A clear can otherwise only be reached by falling through to it. */
   for (uint32_t b = 1; b <= count; ++b) {
@@ -1051,11 +1051,12 @@ static uint32_t *analyze(Lower *l) {
   uint32_t *seen = l->flow_args;
   uint32_t count = mark_blocks(f, l->blocks);
   l->width = ((size_t)f->registers + 31) / 32;
-  if (l->width > UINT32_MAX / (count + 1)) {
-    zx_error("ZX01 liveness graph too large");
-  }
-  l->live = slots((count + 1) * l->width);
-  uint32_t *defined = slots((count + 1) * l->width), *end = slots(count + 1);
+  uint64_t rows = (uint64_t)count + 1, cells = rows * l->width;
+  uint64_t words = 2 * cells + 2 * rows + ((uint64_t)f->length + 3) / 4;
+  l->live = analysis_rows(&l->link->control, words);
+  uint32_t *defined = l->live + cells, *end = defined + cells;
+  l->wire_block = end + rows;
+  l->bypass = (unsigned char *)(l->wire_block + rows);
   uint32_t block = 0;
   int inputs = 0, arithmetic = 0;
   for (uint32_t i = 0; i < f->length; i++) {
@@ -1262,7 +1263,6 @@ static uint32_t *analyze(Lower *l) {
   ENCODE_BEGIN(typed);
   typed_flow(l, count, end, inputs);
   ENCODE_END(typed);
-  free(defined);
   ENCODE_BEGIN(words);
   if (inputs && count > 1) {
     word_flow(l, count, end);
@@ -2391,25 +2391,17 @@ static void lower_function(Lower *l) {
     l->numbers[a[0]] = number;
     write_value(l, a[0], v);
   }
-  free(end);
   free(promoted.code);
   free(promoted.words);
   free(promoted.lines);
   l->fn = source;
-  free(l->entry_types);
-  free(l->entry_words);
-  free(l->edge_raw);
   free(l->counters);
   l->typed = l->entry_types = l->entry_words = l->counters = NULL;
   l->edge_raw = NULL;
-  free(l->types.words);
+  l->link->types = l->types;
+  l->link->types.size = 0;
   free(l->expressions);
-  free(l->unsigned_inputs);
-  free(l->word_inputs);
   free(l->ranges.values);
-  free(l->live);
-  free(l->wire_block);
-  free(l->bypass);
 }
 
 #undef EMIT
@@ -3696,6 +3688,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     Lower lower = {.fn = fn,
                    .out = &body,
                    .link = &link,
+                   .types = link.types,
                    .imports = imports,
                    .init = init,
                    .packs = packs,
@@ -3752,6 +3745,10 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   free(body.words);
   free(link.operands.words);
   free(link.scratch.words);
+  free(link.control.words);
+  free(link.typed.words);
+  free(link.words.words);
+  free(link.types.words);
   free(packs);
   free(signatures);
   for (int i = 0; i < 3; i++) {

@@ -61,11 +61,11 @@ static void word_flow(Lower *l, uint32_t count, const uint32_t *end) {
     return;
   }
   size_t width = l->width;
-  l->word_inputs = slots((count + 1) * width);
-  l->unsigned_inputs = slots((count + 1) * width);
-  uint32_t *exact = slots(width);
-  uint32_t *known = slots(width);
-  uint32_t *wanted = slots(width);
+  uint64_t cells = ((uint64_t)count + 1) * width;
+  l->word_inputs = analysis_rows(&l->link->words, 2 * cells + 3 * width);
+  l->unsigned_inputs = l->word_inputs + cells;
+  uint32_t *exact = l->unsigned_inputs + cells;
+  uint32_t *known = exact + width, *wanted = known + width;
   for (uint32_t i = 0; i < f->length; ++i) {
     if (!l->blocks[i]) {
       continue;
@@ -107,7 +107,6 @@ static void word_flow(Lower *l, uint32_t count, const uint32_t *end) {
       l->unsigned_inputs[at] = l->live[at];
     }
   }
-  free(wanted);
   int changed;
   do {
     changed = 0;
@@ -165,8 +164,6 @@ static void word_flow(Lower *l, uint32_t count, const uint32_t *end) {
       }
     }
   } while (changed);
-  free(exact);
-  free(known);
   for (uint32_t r = 0; r < f->registers; ++r) {
     if (l->flow[r] || l->named[r] || l->spill[r] == NONE) {
       continue;
@@ -179,6 +176,5 @@ static void word_flow(Lower *l, uint32_t count, const uint32_t *end) {
       }
     }
   }
-  l->edge_words = slots(f->registers);
 }
 #endif
