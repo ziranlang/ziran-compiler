@@ -41,6 +41,10 @@ def sys_wait_output(package, output):
     return native_output(package, output, "tests/sys_wait.c")
 
 
+def spawn_child_output(package, output):
+    return native_output(package, output, "tests/spawn_child.c")
+
+
 def pipe_size_output(package, output):
     return native_output(package, output, "tests/pipe_size.c")
 
@@ -53,6 +57,7 @@ FIXTURES = (("c99-frontend", "tests/main.c", native_output),
             ("c99-errno", "tests/errno_values.c", errno_output),
             ("c99-sys-types", "tests/sys_types.c", sys_types_output),
             ("c99-pipe-size", "tests/pipe_size.c", pipe_size_output),
+            ("c99-spawn-child", "tests/spawn_child.c", spawn_child_output),
             ("c99-sys-wait", "tests/sys_wait.c", sys_wait_output),
             ("c99-static-values", "tests/static_values.c", static_values_output),
             ("c99-adjacent-strings", "tests/adjacent_strings.c", adjacent_strings_output))

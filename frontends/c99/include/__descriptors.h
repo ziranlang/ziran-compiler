@@ -370,6 +370,15 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
   if (path_only) {
     flags &= O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
   }
+  if (!path_only && !strcmp(path, "/dev/null")) {
+    if (flags & O_DIRECTORY) {
+      return __c_path_error(ENOTDIR);
+    }
+    if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) {
+      return __c_path_error(EEXIST);
+    }
+    return __c_endpoint_new(__C_NULL_DEVICE, flags);
+  }
   struct __c_terminal *master = path_only ? NULL : __c_find_master(path);
   if (master) {
     return __c_port_open(master, flags);

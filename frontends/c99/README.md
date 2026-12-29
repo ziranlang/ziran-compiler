@@ -57,7 +57,16 @@ with `EBUSY`.
 `<sys/wait.h>` reuses the guest ID types and decodes Linux wait words, including
 those returned by `system()` on Linux. The macros need no host imports. `waitpid()` and
 `wait()` use the Linux process service and can collect only children started
-through that image's `child: "start"` request. `WNOHANG`, `WUNTRACED` and
-`WCONTINUED` are supported. The C spawn header currently builds attributes
-and file actions only. `waitid()` is not provided. `tests/sys_wait.c` compares the guest decoding
+through that image's process service. `WNOHANG`, `WUNTRACED` and
+`WCONTINUED` are supported. `waitid()` is not provided.
+`tests/sys_wait.c` compares the guest decoding
 with the native C library across all 16-bit status words.
+
+`<spawn.h>` runs `posix_spawn` and `posix_spawnp` through the Linux process
+service. `posix_spawnp` searches the image's `PATH`. Pass an explicit path
+when `PATH` is unset. Child file actions run in order and use host paths.
+The child can inherit standard streams, `/dev/null` and anonymous pipes.
+Passing an image-only file, FIFO, socket or terminal returns `ENOTSUP`.
+An exported pipe uses the host for subsequent reads, writes and closes.
+`tests/spawn_child.c` checks bidirectional I/O, attributes, descriptor actions,
+working-directory changes, path search, errors and reaping.

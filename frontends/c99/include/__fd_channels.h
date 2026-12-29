@@ -20,7 +20,8 @@ enum {
   __C_SIGNALFD,
   __C_TIMERFD,
   __C_SOCKET,
-  __C_INOTIFY
+  __C_INOTIFY,
+  __C_NULL_DEVICE
 };
 
 #define __C_PIPE_SIZE 65536
@@ -28,6 +29,8 @@ enum {
 
 struct __c_endpoint {
   int kind, semaphore, clock;
+  zx_value spawn_pair;
+  ssize_t (*spawn_io)(struct __c_endpoint *, int, int, void *, size_t);
   int64_t deadline, interval;
   sigset_t mask;
   uint64_t value, readable, writable;
@@ -78,6 +81,9 @@ static inline void __c_endpoint_close(struct __c_description *d) {
   struct __c_endpoint *e = d->endpoint;
   if (e->kind == __C_PIPE) {
     int access = d->flags & O_ACCMODE;
+    if (e->spawn_io) {
+      e->spawn_io(e, 1, d->flags, NULL, 0);
+    }
     if (access != O_WRONLY && !--e->reader) {
       e->writable++;
     }
@@ -188,6 +194,12 @@ static inline ssize_t __c_signal_read(struct __c_description *d, void *buffer,
 static inline ssize_t __c_endpoint_read(struct __c_description *d, void *buffer,
                                         size_t n) {
   struct __c_endpoint *e = d->endpoint;
+  if (e->kind == __C_NULL_DEVICE) {
+    return 0;
+  }
+  if (e->spawn_io) {
+    return e->spawn_io(e, 2, d->flags, buffer, n);
+  }
   if (e->socket) {
     return __c_socket_recv(d, buffer, n, 0, NULL, NULL);
   }
@@ -243,6 +255,12 @@ static inline ssize_t __c_endpoint_read(struct __c_description *d, void *buffer,
 static inline ssize_t __c_endpoint_write(struct __c_description *d, const void *buffer,
                                          size_t n) {
   struct __c_endpoint *e = d->endpoint;
+  if (e->kind == __C_NULL_DEVICE) {
+    return (ssize_t)n;
+  }
+  if (e->spawn_io) {
+    return e->spawn_io(e, 3, d->flags, (void *)buffer, n);
+  }
   if (e->socket) {
     return __c_socket_send(d, buffer, n, 0, NULL);
   }
