@@ -190,7 +190,7 @@ static void speech_constructor(Java *j, const char *owner, int kind, Lexer look)
       char code = spec->constructor[i];
       size_t n = strcspn(field, " ");
       const char *key = speech_key(j, field + 1, n - 1);
-      const char *method = code == 'I' ? "integer" : code == 'N' ? "optional" : "text";
+      const char *method = code == 'N' ? "optional" : "put";
       write_word(j, format(j, ".%s(%s,", method, key));
       if (code == 'J') {
         write_word(j, "String(");
@@ -233,6 +233,22 @@ static const char *speech_member(Java *j, int kind, const char *owner,
   for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
     if ((kind >= TTS_BUILDER ? TTS_BUILDER : kind) == methods[i].kind &&
         !strcmp(name, methods[i].method)) {
+      if (kind == TTS_SPAN && (!strcmp(name, "getArgs") || !strcmp(name, "getType"))) {
+        expect(j, "(");
+        expect(j, ")");
+        write_word(j, !strcmp(name, "getArgs") ? ".args!" : ".type!");
+        return methods[i].result;
+      }
+      if (kind == TTS_BUNDLE && !strcmp(name, "size")) {
+        expect(j, "(");
+        expect(j, ")");
+        write_word(j, ".values.size");
+        return methods[i].result;
+      }
+      if (kind >= TTS_BUILDER &&
+          (!strcmp(name, "setStringArgument") || !strcmp(name, "setIntArgument"))) {
+        name = "put";
+      }
       write_word(j, format(j, ".%s", name));
       speech_arguments(j, methods[i].args, methods[i].fallback);
       return methods[i].result ? methods[i].result : owner;
@@ -254,8 +270,7 @@ static const char *speech_member(Java *j, int kind, const char *owner,
       size_t n = strcspn(p, " ");
       if (strlen(name + 3) == n - 1 && !strncmp(p + 1, name + 3, n - 1)) {
         expect(j, "(");
-        write_word(j, format(j, ".%s(%s,", *p == 'I' ? "integer" : "text",
-                             speech_key(j, p + 1, n - 1)));
+        write_word(j, format(j, ".put(%s,", speech_key(j, p + 1, n - 1)));
         speech_argument(j, *p);
         expect(j, ")");
         write_word(j, ")");
@@ -271,41 +286,40 @@ static const char *speech_member(Java *j, int kind, const char *owner,
   return NULL;
 }
 
+/* Strings and ints already have distinct runtime types. Box only longs so
+ * equal numeric values still select different BaseBundle getter defaults. */
 static const char speech_bundle_support[] =
     "class $SpeechBundle {values=new "
     "Map<string|null,any>();constructor(capacity:number=0){}"
-    "size(){return this.values.size;}isEmpty(){return this.values.size===0;}"
+    "isEmpty(){return this.values.size===0;}"
     "containsKey(k:string|null){return "
     "this.values.has(k);}remove(k:string|null){this.values.delete(k);}"
-    "putString(k:string|null,v:string|null){this.values.set(k,{type:0,value:v});}"
-    "putInt(k:string|null,v:number){this.values.set(k,{type:1,value:v});}"
-    "putLong(k:string|null,v:number){this.values.set(k,{type:2,value:v});}"
-    "read(k:string|null,t:number,d:any):any{const e=this.values.get(k);return "
-    "e!=null&&e.type===t&&e.value!=null?e.value:d;}"
-    "getString(k:string|null,d:string|null):any{return this.read(k,0,d);}"
-    "getInt(k:string|null,d:number):number{return this.read(k,1,d);}"
-    "getLong(k:string|null,d:number):number{return this.read(k,2,d);}}";
+    "putString(k:string|null,v:string|null){this.values.set(k,v);}"
+    "putInt(k:string|null,v:number){this.values.set(k,v);}"
+    "putLong(k:string|null,v:number){this.values.set(k,{value:v});}"
+    "getString(k:string|null,d:string|null):any{const v=this.values.get(k);return "
+    "typeof v==='string'?v:d;}"
+    "getInt(k:string|null,d:number):number{const v=this.values.get(k);return typeof "
+    "v==='number'?v:d;}"
+    "getLong(k:string|null,d:number):number{const v=this.values.get(k);return "
+    "v!=null&&typeof v==='object'?v.value:d;}}";
 static const char speech_support[] =
     "class "
     "$TtsSpan{type:string|null;args:$SpeechBundle|null;constructor(t:string|null,b:$"
     "SpeechBundle|null){"
     "this.type=t;this.args=b;}"
-    "getArgs(){return this.args!;}getType(){return "
-    "this.type!;}describeContents(){return "
+    "describeContents(){return "
     "0;}getSpanTypeId(){return 24;}}"
     "class $TtsBuilder{type:string|null;args=new "
     "$SpeechBundle();constructor(t:string|null){this.type=t;}"
     "build(){return new $TtsSpan(this.type,this.args);}"
-    "text(k:string|null,v:string|null){this.args.putString(k,v);return this;}"
-    "integer(k:string|null,v:number){this.args.putInt(k,v);return this;}"
-    "optional(k:string|null,v:any){if(v!=null)this.args.putInt(k,typeof "
+    "put(k:string|null,v:string|number|null){this.args.values.set(k,v);return this;}"
+    "optional(k:string|null,v:any){if(v!=null)this.args.values.set(k,typeof "
     "v==='number'?v:v.intValue());return this;}"
-    "setStringArgument(k:string|null,v:string|null){return this.text(k,v);}"
-    "setIntArgument(k:string|null,v:number){return this.integer(k,v);}"
     "setLongArgument(k:string|null,v:number){this.args.putLong(k,v);return this;}"
-    "email(user:string|null,domain:string|null){this.text('android.arg.domain',domain);"
+    "email(user:string|null,domain:string|null){this.put('android.arg.domain',domain);"
     "return "
-    "this.text('android.arg.username',user);}}"
+    "this.put('android.arg.username',user);}}"
     "class $TtsSemioticClassBuilder extends $TtsBuilder "
     "{constructor(t:string|null){super(t);}}";
 
