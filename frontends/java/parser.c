@@ -818,6 +818,7 @@ static const char *collection_type(const char *owner) {
     const char *name, *storage;
   } types[] = {{"java.util.Collection", "$Sequence"},
                {"java.util.List", "$Sequence"},
+               {"java.util.ArrayList", "$Sequence"},
                {"java.util.AbstractList", "$Sequence"},
                {"java.util.AbstractSequentialList", "$Sequence"},
                {"java.util.AbstractCollection", "$Sequence"},
@@ -929,7 +930,8 @@ static const char *mapped_type(Java *j, const char *base) {
     j->icu_versions = 1;
     return "$IcuVersion";
   }
-  if (bean_import && bean_import->type && bean_type(bean_import->type)) {
+  if (bean_import && bean_import->type &&
+      (bean_type(bean_import->type) || scan_type(bean_import->type))) {
     base = bean_import->type;
   }
   if ((!strcmp(base, "PrintStream") || !strcmp(base, "ByteArrayOutputStream")) &&
@@ -1196,6 +1198,11 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
   }
   if (!declaration && take(j, ">")) {
     return name;
+  }
+  /* Qualify imported collections before attaching their type arguments. */
+  Name *import = declaration ? NULL : lookup(j->declared_types, name);
+  if (import && import->type && collection_type(import->type)) {
+    name = import->type;
   }
   if (++j->depth > 160) {
     error(j, "type nesting too deep");
@@ -4958,9 +4965,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.icu_versions) {
     wrap(&j, 0, icu_version_support, "");
   }
-  if (j.text_utils) {
-    wrap(&j, 0, text_utils_support, "");
-  }
+  emit_text_utils(&j);
   emit_bluetooth(&j);
   emit_view_size(&j);
   emit_sdk_enums(&j);

@@ -2,6 +2,8 @@
  * the generic CharSequence path together so both observe the same ranges. */
 static const char text_utils_owner[] = "android.text.TextUtils";
 
+enum { TEXT_CORE = 1, TEXT_JOIN = 2, TEXT_SPLIT = 4 };
+
 static const struct {
   const char *name, *result;
   int min_args, max_args;
@@ -9,7 +11,8 @@ static const struct {
                     {"getTrimmedLength", "int", 1, 1},  {"getChars", "void", 5, 5},
                     {"substring", "string", 3, 3},      {"htmlEncode", "string", 1, 1},
                     {"regionMatches", "boolean", 5, 5}, {"indexOf", "int", 2, 4},
-                    {"lastIndexOf", "int", 2, 4}};
+                    {"lastIndexOf", "int", 2, 4},       {"join", "String", 2, 2},
+                    {"split", "String[]", 2, 2}};
 
 static const char *text_utils_member(Java *j, const char *member, Lexer look) {
   if (!token_is(&look, "(")) {
@@ -27,7 +30,15 @@ static const char *text_utils_member(Java *j, const char *member, Lexer look) {
     if (count < text_methods[i].min_args || count > text_methods[i].max_args) {
       error(j, "wrong number of TextUtils arguments");
     }
-    j->text_utils = 1;
+    if (!strcmp(member, "join")) {
+      j->builders = 1;
+      j->text_utils |= TEXT_JOIN;
+    } else if (!strcmp(member, "split")) {
+      j->scan = 1;
+      j->text_utils |= TEXT_SPLIT;
+    } else {
+      j->text_utils |= TEXT_CORE;
+    }
     return text_methods[i].result;
   }
   return NULL;
@@ -97,3 +108,40 @@ static const char text_utils_support[] =
     "function $text_htmlEncode(s:string):string{let result='';const n=$textLength(s);"
     "for(let i=0;i<n;i++){const c=s.charCodeAt(i);result+=c===60?'&lt;':c===62?'&gt;':"
     "c===38?'&amp;':c===39?'&#39;':c===34?'&quot;':s.charAt(i);}return result;}";
+
+/* An Iterable need not be a Collection. Consume its iterator exactly once. */
+static const char text_join_support[] =
+    "function $text_join(delimiter:any,tokens:any):string{"
+    "  if(tokens===null)throw new Error('NullPointerException');"
+    "  const parts:string[]=[];"
+    "  if(Array.isArray(tokens)){"
+    "    for(let i=0;i<tokens.length;i++)parts.push($builderText(tokens[i]));"
+    "  }else{"
+    "    const it=tokens.iterator();"
+    "    while(it.hasNext())parts.push($builderText(it.next()));"
+    "  }"
+    "  return parts.join($builderText(delimiter));"
+    "}";
+
+/* Android checks empty input before evaluating the pattern. A negative
+ * limit preserves every trailing field in both overloads. */
+static const char text_split_support[] =
+    "function $text_split(text:string,pattern:any):string[]{"
+    "  if(text===null)throw new Error('NullPointerException');"
+    "  if(text.length===0)return [];"
+    "  if(pattern===null)throw new Error('NullPointerException');"
+    "  const regex=typeof pattern==='string'?new $Pattern(pattern):pattern;"
+    "  return regex.split(text,-1);"
+    "}";
+
+static void emit_text_utils(Java *j) {
+  if (j->text_utils & TEXT_CORE) {
+    wrap(j, 0, text_utils_support, "");
+  }
+  if (j->text_utils & TEXT_JOIN) {
+    wrap(j, 0, text_join_support, "");
+  }
+  if (j->text_utils & TEXT_SPLIT) {
+    wrap(j, 0, text_split_support, "");
+  }
+}
