@@ -21,7 +21,7 @@ cases = {
     'records': 'original=4/7/10\ncurrent=5/7/13\n',
     'sets': ('original\n1\n2\n3\n64\nunion\n0\n1\n3\n4\n64\n255\n'
              'difference\n1\n64\nintersection\n3\n255\n'),
-    'dynamic': '1/0/19/20\n19/0\n',
+    'dynamic': '1/0/19/20\n7/9\n19/0\n',
     'bounds': 'team\n99\n8/2\n',
 }
 with TemporaryDirectory(prefix='mission-aggregates-') as tmp:
@@ -36,6 +36,7 @@ with TemporaryDirectory(prefix='mission-aggregates-') as tmp:
 
     invalid = root / 'invalid.ps'
     for program, diagnostic in [
+        ('var a: array[0..1 div 0] of Integer; begin end.', 'division by zero in array bound'),
         ('var a: array[2..1] of Integer; begin end.', 'invalid array bounds'),
         ('var a: record i: Integer end; begin a.j := 1 end.', 'unknown record field'),
         ('var a: record i: Integer end; begin a.i := true end.', 'incompatible types'),

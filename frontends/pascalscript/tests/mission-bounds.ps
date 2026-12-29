@@ -1,12 +1,12 @@
 program MissionBounds;
+const Players = 2;
 type
   TLoc = (undef, p1, p2, p3);
   TTeam = set of TLoc;
-  TBoard = array[-1..1, 1..3] of Integer;
+  TBoard = array[-1..(Players - 1), 1..2 * Players - 1] of Integer;
 var
   Teams: array[1..2] of TTeam;
   Scores: TBoard;
-  I: Integer;
 procedure Change(Board: TBoard; var Score, Alias: Integer);
 begin
   Board[1, 2] := 99;

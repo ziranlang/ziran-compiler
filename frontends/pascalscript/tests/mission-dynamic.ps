@@ -7,6 +7,7 @@ type
 var
   Lost: TPlayers;
   Calls: Integer;
+  History: array of THouses;
 function Player: Integer;
 begin Inc(Calls); Result := 2 end;
 procedure Append(var Houses: THouses; House: THouse);
@@ -21,7 +22,12 @@ begin
   Append(Lost[2], Lost[2][0]);
   Inc(Lost[2][1].X);
   WriteLn(Calls, '/', Length(Lost[1]), '/', Lost[2][0].X, '/', Lost[2][1].X);
+  SetLength(History, 1);
+  History[0] := Lost[2];
+  History[0][0].Y := 7;
   SetLength(Lost[2], 1);
+  History[0][0].Y := 9;
+  WriteLn(Lost[2][0].Y, '/', History[0][0].Y);
   SetLength(Lost[2], 2);
   WriteLn(Lost[2][0].X, '/', Lost[2][1].X)
 end.

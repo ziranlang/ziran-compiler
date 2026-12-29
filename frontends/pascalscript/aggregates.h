@@ -62,11 +62,19 @@ static Value indexed(Parser *p, Value v) {
   return v;
 }
 
-static int bound(Parser *p) {
+static int bound(Parser *p, int precedence) {
+  enter(p);
   int sign = take(p, "-") ? -1 : 1;
+  if (sign > 0) {
+    take(p, "+");
+  }
   PsToken *t = p->tok;
   double n;
-  if (t->kind == TOK_NUMBER) {
+  if (take(p, "(")) {
+    n = bound(p, 1);
+    need(p, ")");
+  } else if (t->kind == TOK_NUMBER) {
+    p->tok++;
     n = t->number;
   } else {
     Binding *b = t->kind == TOK_NAME ? find(p, t->text) : NULL;
@@ -75,6 +83,7 @@ static int bound(Parser *p) {
     }
     char *end;
     n = strtod(b->constant, &end);
+    p->tok++;
     if (*end) {
       fail(p, "expected integer array bound");
     }
@@ -82,17 +91,44 @@ static int bound(Parser *p) {
   if (!(n >= -1000000000 && n <= 1000000000) || n != (int)n) {
     fail(p, "invalid array bound");
   }
-  p->tok++;
-  return sign * (int)n;
+  long long lhs = sign * (int)n;
+  for (;;) {
+    int rank = at(p, "*") || at(p, "div") || at(p, "mod") ? 2
+               : at(p, "+") || at(p, "-")                 ? 1
+                                                          : 0;
+    if (rank < precedence) {
+      break;
+    }
+    Text op = p->tok++->text;
+    int rhs = bound(p, rank + 1);
+    if (eq(op, "+")) {
+      lhs += rhs;
+    } else if (eq(op, "-")) {
+      lhs -= rhs;
+    } else if (eq(op, "*")) {
+      lhs *= rhs;
+    } else if (!rhs) {
+      fail(p, "division by zero in array bound");
+    } else if (eq(op, "div")) {
+      lhs /= rhs;
+    } else {
+      lhs %= rhs;
+    }
+    if (lhs < -1000000000 || lhs > 1000000000) {
+      fail(p, "invalid array bound");
+    }
+  }
+  p->depth--;
+  return (int)lhs;
 }
 
 static Kind *array_type(Parser *p, int fixed) {
   enter(p);
   int lo = 0, count = -1;
   if (fixed) {
-    lo = bound(p);
+    lo = bound(p, 1);
     need(p, "..");
-    int hi = bound(p);
+    int hi = bound(p, 1);
     if (hi < lo || hi - lo >= 1000000) {
       fail(p, "invalid array bounds");
     }
