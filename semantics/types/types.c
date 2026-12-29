@@ -4692,6 +4692,18 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         prop->annotation->type =
             recursive_member_index(f, annotation_scope, n, t, prop);
       }
+      if ((n->flags & F_CLASS) && n->c && (prop->flags & F_AMBIENT) &&
+          !(prop->flags & F_PRIVATE) && prop->text[0] != '#' && prop->annotation &&
+          prop->annotation->kind == N_TYPE_NAME &&
+          (prop->annotation->flags & F_OMITTED)) {
+        Type *base = frontend_type(f, scope, n->c);
+        prop->annotation->type = check_property(f, base, prop->text);
+        if (!prop->annotation->type) {
+          source_diagnostic(prop->source, prop->name_start,
+                            "TS7008: Member '%s' implicitly has an 'any' type.",
+                            prop->text);
+        }
+      }
       Type *pt = prop->b && !prop->annotation
                      ? infer_field(f, scope, n, prop, prop->b)
                      : frontend_type(f, annotation_scope, prop->annotation);

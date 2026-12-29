@@ -2045,7 +2045,7 @@ void check_pattern(Check *c, Node *n, Type *t, int annotated) {
 enum { FIELD_PENDING = 1, FIELD_EARLY_RETURN = 2 };
 
 /* A private access may have been lowered to a local slot or a map lookup. */
-static Node *private_access(Node *n) {
+Node *check_private_access(Node *n) {
   if (n->kind == N_NAME && n->declaring_class && n->text && n->text[0] == '#') {
     return n;
   }
@@ -2102,7 +2102,7 @@ static int field_paths(Node *n, const char *key) {
         return FIELD_PENDING;
       }
       Node *left = expr->a;
-      Node *slot = private_access(left);
+      Node *slot = check_private_access(left);
       if (slot && !strcmp(slot->text, key) &&
           (slot->kind == N_NAME || (slot->items && slot->items->kind == N_NAME &&
                                     !strcmp(slot->items->text, "this")))) {
@@ -2334,11 +2334,12 @@ static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constr
     }
     /* An accessor occupies a prototype descriptor while an instance field
      * creates an own property. Structural compatibility alone misses this
-     * difference. Abstract members and interface contracts have no storage. */
+     * difference. Even an invalid abstract field initializer creates storage. */
     Node *inherited = expected->declaration;
     if (constructor && inherited && (inherited->flags & F_CLASS_MEMBER) &&
         inherited->kind == N_PROPERTY && field->kind == N_PROPERTY &&
-        !(inherited->flags & F_ABSTRACT) &&
+        (!(inherited->flags & F_ABSTRACT) ||
+         (inherited->b && !inherited->c && !(inherited->flags & F_METHOD_NAME))) &&
         !frontend_javascript_source(field->source)) {
       int method = !field->c && (field->flags & F_METHOD_NAME);
       int base_method = !inherited->c && (inherited->flags & F_METHOD_NAME);
@@ -5223,7 +5224,7 @@ static Type *call(Check *c, Node *n, Type *context) {
                        expanded <= maximum_arity;
     Node *at = !overload_gap && excess ? excess : n;
     size_t position = at == n && !(n->flags & F_CONSTRUCT) &&
-                              (n->a->kind == N_GET || private_access(n->a)) &&
+                              (n->a->kind == N_GET || check_private_access(n->a)) &&
                               n->a->name_start
                           ? n->a->name_start
                           : at->start;
@@ -5705,7 +5706,7 @@ int check_readonly_field(Frontend *f, Node *access, Type *object, int writing) {
     }
     /* Private fields on shared prototypes are stored in a typed box.
      * Check the original receiver and its declaring constructor. */
-    Node *read = private_access(access);
+    Node *read = check_private_access(access);
     if (read && read->kind == N_CALL && read->items && read->items->kind == N_NAME &&
         !strcmp(read->items->text, "this")) {
       Scope *scope = access->scope;
@@ -6578,7 +6579,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     /* Inference diagnoses unbound this, including through an arrow. A
      * lowered class receiver or private field can already have a symbol,
      * and a namespace receiver is diagnosed only by the checker. */
-    if ((c->implicit_this && private_access(n)) ||
+    if ((c->implicit_this && check_private_access(n)) ||
         (((c->implicit_this && n->symbol) || (n->flags & F_NAMESPACE)) &&
          !strcmp(n->text, "this"))) {
       source_diagnostic(
@@ -8085,7 +8086,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       }
       t = present && present->kind == TYPE_BIGINT ? present : primitive(c, ZX_NUMBER);
     } else if (!strcmp(n->text, "delete")) {
-      if (private_access(operand)) {
+      if (check_private_access(operand)) {
         if (value->kind != TYPE_ANY && value->kind != TYPE_UNKNOWN &&
             !check_assignable(frontend_undefined(c->frontend), value, 0)) {
           source_diagnostic(n->source, operand->start,

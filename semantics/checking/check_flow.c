@@ -749,6 +749,14 @@ static int assertion_target(Node *callee) {
     if (root->c) { /* A super access has a synthetic cast on its receiver. */
       return 1;
     }
+    /* A lowered private name reads a synthetic box. Check the original
+     * dotted receiver and retain the explicit annotation requirement. */
+    Node *read = check_private_access(root);
+    if (read && read->kind == N_CALL) {
+      inferred |= !!(read->flags & F_OMITTED);
+      root = read->items;
+      continue;
+    }
     Type *receiver = root->a->type;
     for (Symbol *s = receiver ? receiver->properties : NULL; s; s = s->next) {
       if (!strcmp(s->name, root->text)) {

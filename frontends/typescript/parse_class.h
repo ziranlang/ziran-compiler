@@ -961,6 +961,11 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
       /* Keep the original receiver in the optional chain. A short circuit
        * skips both the brand check and the following slot access. */
       read->flags = F_PRIVATE_RECEIVER | (access->flags & F_OPTIONAL);
+      /* A synthesized call signature does not make an inferred field an
+       * explicitly annotated assertion target. */
+      if (!slot->is_method && !member->annotation && !member->c) {
+        read->flags |= F_OMITTED;
+      }
       read->name_start = access->name_start;
       read->declaring_class = member->declaring_class;
       read->text = slot->name;
@@ -2526,9 +2531,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                             "TS2300: Duplicate identifier '%s'.", item->text);
           source_diagnostic(l->source, member_start,
                             "TS2300: Duplicate identifier '%s'.", member->text);
-          /* The original field or method owns the symbol. Later conflicting
-           * accessors cannot supply contextual types to each other. */
-          if (accessor) {
+          /* A conflicting field still allows a getter to contextually type
+           * its setter. A method owns a separate call signature. */
+          if (accessor && (item->flags & F_METHOD_NAME)) {
             break;
           }
           continue;
@@ -3401,7 +3406,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         }
         /* Ambient private fields can serve as nominal brands without
          * exposing a type in the public declaration. */
-        if (owner == member && !(p->ambient && (member->flags & F_PRIVATE))) {
+        int brand = (member->flags & F_AMBIENT) &&
+                    ((member->flags & F_PRIVATE) || member->text[0] == '#');
+        /* Resolve untyped declare fields against the base instance first. */
+        int inherited = !is_static && shape->c && (member->flags & F_AMBIENT);
+        if (owner == member && !brand && !inherited) {
           source_diagnostic(l->source, member->name_start,
                             "TS7008: Member '%s' implicitly has an 'any' type.",
                             member->text);

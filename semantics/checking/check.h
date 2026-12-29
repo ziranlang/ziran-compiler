@@ -93,6 +93,7 @@ struct Check {
   CheckLabel *labels;
 };
 
+Node *check_private_access(Node *);
 Type *check_expression(Check *, Node *, Type *);
 Type *check_await_operand(Check *, Node *, Type *);
 void check_pattern(Check *, Node *, Type *, int);
