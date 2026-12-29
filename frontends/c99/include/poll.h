@@ -238,6 +238,9 @@ static inline int __c_ppoll(struct pollfd *items, nfds_t count,
     return __c_path_error(EFAULT);
   }
   __c_fd_init();
+  zx_value (*process_call)(zx_value) = NULL;
+  zx_value requests = zxv_undefined(), reply = zxv_undefined();
+  unsigned index = 0;
   int waited = 0;
   int64_t limit = -1;
   int ready = 0;
@@ -254,14 +257,56 @@ scan:
       if (!waited && d) {
         limit = __c_timer_limit(d, items[i].events, limit);
       }
-      flags = d ? (__c_ready(d) & (items[i].events | POLLERR | POLLHUP)) : POLLNVAL;
+      struct __c_endpoint *e = d ? d->endpoint : NULL;
+      if (e && e->process_call) {
+        if (waited) {
+          flags = (unsigned)__c_info_field(reply, index++);
+        } else {
+          if (!process_call) {
+            process_call = e->process_call;
+            requests = zxv_array();
+          }
+          int end = e->kind == __C_PIDFD ? -1 : (d->flags & O_ACCMODE);
+          zxv_append(requests,
+                     zxv_record("handle", e->process_handle, "end", zxv_number(end),
+                                "events", zxv_number(items[i].events)));
+        }
+      } else {
+        flags = d ? (__c_ready(d) & (items[i].events | POLLERR | POLLHUP)) : POLLNVAL;
+      }
     }
     items[i].revents = flags;
     if (flags) {
       ready++;
     }
   }
+  if (process_call && !waited) {
+    /* Sample host descriptors even when a local descriptor is ready. A
+     * guest timer can shorten the one kernel wait, never extend it. */
+    int64_t ns = timeout ? __c_timer_ns(timeout) : -1;
+    if (limit >= 0 && (ns < 0 || limit < ns)) {
+      ns = limit;
+    }
+    if (ready || (mask && ((__c_pending.words[0] & ~mask->words[0]) ||
+                           (__c_pending.words[1] & ~mask->words[1])))) {
+      ns = 0;
+    }
+    struct timespec delay = __c_timer_split(ns < 0 ? 0 : ns);
+    reply = process_call(zxv_record("child", zxv_string("poll"), "items", requests,
+                                    "seconds", zxv_number(ns < 0 ? -1 : delay.tv_sec),
+                                    "nanos", zxv_number(delay.tv_nsec)));
+    if (__c_info_status(reply) < 0) {
+      return -1;
+    }
+    reply = zxv_get(reply, zxv_number(1));
+    ready = 0;
+    waited = 1;
+    goto scan;
+  }
   if (ready || waited) {
+    if (process_call && !ready && mask && __c_interrupt_mask(*mask)) {
+      return __c_path_error(EINTR);
+    }
     return ready;
   }
   waited = __c_wait_timers(limit, timeout, mask);

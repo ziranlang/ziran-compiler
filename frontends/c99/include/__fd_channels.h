@@ -21,7 +21,8 @@ enum {
   __C_TIMERFD,
   __C_SOCKET,
   __C_INOTIFY,
-  __C_NULL_DEVICE
+  __C_NULL_DEVICE,
+  __C_PIDFD
 };
 
 #define __C_PIPE_SIZE 65536
@@ -29,7 +30,8 @@ enum {
 
 struct __c_endpoint {
   int kind, semaphore, clock;
-  zx_value spawn_pair;
+  zx_value process_handle;
+  zx_value (*process_call)(zx_value);
   ssize_t (*spawn_io)(struct __c_endpoint *, int, int, void *, size_t);
   int64_t deadline, interval;
   sigset_t mask;
@@ -44,6 +46,12 @@ struct __c_endpoint {
   struct __c_socket *socket;
   struct __c_notifications *notifications;
 };
+
+/* Only exported pipes and owned pidfds bind this callback. Local descriptor
+ * polling and closure require no process service. */
+static inline zx_value __c_child_call(zx_value request) {
+  return zxv_call1(zxv_value_service("process"), request);
+}
 
 #include <__pipe_spans.h>
 
@@ -79,6 +87,10 @@ static inline int __c_would_wait(struct __c_description *d) {
 
 static inline void __c_endpoint_close(struct __c_description *d) {
   struct __c_endpoint *e = d->endpoint;
+  if (e->kind == __C_PIDFD && e->process_call) {
+    e->process_call(
+        zxv_record("child", zxv_string("pidfd_close"), "handle", e->process_handle));
+  }
   if (e->kind == __C_PIPE) {
     int access = d->flags & O_ACCMODE;
     if (e->spawn_io) {

@@ -76,3 +76,11 @@ Passing an image-only file, FIFO, socket or terminal returns `ENOTSUP`.
 An exported pipe uses the host for subsequent reads, writes and closes.
 `tests/spawn_child.c` checks bidirectional I/O, attributes, descriptor actions,
 working-directory changes, path search, errors and reaping.
+
+On Linux, `<sys/syscall.h>` accepts `syscall(SYS_pidfd_open, pid, flags)`
+for a child still owned by this image's process service. Flags may be zero
+or `O_NONBLOCK` where the kernel supports it. Other syscall numbers fail
+with `ENOSYS`. The close-on-exec guest descriptor can be duplicated and
+polled alongside exported pipes and local descriptors. Polling leaves the
+exit status for `waitpid`. The final close releases the kernel handle.
+`tests/pidfd.c` exercises these operations with a real child.

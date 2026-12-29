@@ -228,16 +228,12 @@ posix_spawn_file_actions_addfchdir_np(posix_spawn_file_actions_t *actions, int f
 
 #include <fcntl.h>
 
-static inline zx_value __c_spawn_call(zx_value request) {
-  return zxv_call1(zxv_value_service("process"), request);
-}
-
 static inline ssize_t __c_spawn_io(struct __c_endpoint *e, int op, int flags,
                                    void *buffer, size_t size) {
   zx_value data = op == 3 ? zxv_bytes_from(buffer, size) : zxv_null();
-  zx_value result = __c_spawn_call(
+  zx_value result = __c_child_call(
       zxv_record("child", zxv_string("pipe"), "op", zxv_number(op), "pair",
-                 e->spawn_pair, "end", zxv_number(flags & O_ACCMODE), "flags",
+                 e->process_handle, "end", zxv_number(flags & O_ACCMODE), "flags",
                  zxv_number(flags), "size", zxv_number(size), "data", data));
   if (__c_info_status(result) < 0) {
     return -1;
@@ -269,12 +265,12 @@ static inline int __c_spawn_pipe(struct __c_endpoint *e) {
     return ENOTSUP;
   }
   zx_value result =
-      __c_spawn_call(zxv_record("child", zxv_string("pipe"), "op", zxv_number(0)));
+      __c_child_call(zxv_record("child", zxv_string("pipe"), "op", zxv_number(0)));
   int error = (int)__c_info_field(result, 0);
   if (error) {
     return error;
   }
-  e->spawn_pair = zxv_get(result, zxv_number(1));
+  e->process_handle = zxv_get(result, zxv_number(1));
   if (e->length) {
     /* Keep the image queue intact until the entire transfer succeeds. */
     size_t done = 0;
@@ -295,6 +291,7 @@ static inline int __c_spawn_pipe(struct __c_endpoint *e) {
     __c_pipe_consume(e, done);
   }
   e->spawn_io = __c_spawn_io;
+  e->process_call = __c_child_call;
   if (!e->reader || !e->writer) {
     if (__c_spawn_io(e, 1, e->reader ? O_WRONLY : O_RDONLY, NULL, 0) < 0) {
       return errno;
@@ -357,7 +354,7 @@ __c_spawn_slots(zx_value slots, const posix_spawn_file_actions_t *actions, int f
         return error;
       }
       source = 4 + (d->flags & O_ACCMODE);
-      pair = d->endpoint->spawn_pair;
+      pair = d->endpoint->process_handle;
     } else if (source < 0) {
       return ENOTSUP;
     }
@@ -396,7 +393,7 @@ static inline int posix_spawn(pid_t *pid, const char *path,
       "policy", zxv_number(attr->policy), "priority", zxv_number(attr->priority),
       "mask", __c_spawn_signals(&attr->mask), "defaults",
       __c_spawn_signals(&attr->defaults));
-  zx_value reply = __c_spawn_call(request);
+  zx_value reply = __c_child_call(request);
   error = (int)__c_info_field(reply, 0);
   if (!error && pid) {
     *pid = (pid_t)__c_info_field(reply, 1);
