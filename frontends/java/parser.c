@@ -103,7 +103,7 @@ typedef struct {
   int futures;
   int synchronizers;
   int functions;
-  int io_errors, detail_errors, stack_frames;
+  int io_errors, detail_errors, stack_frames, diagnostics;
   int pipelines, util_errors, sql_errors, rows, trees, inputs, arrays, buffers,
       sequences, maps, vectors, geometry, calendar, swing, atomics, printing, images,
       rasters, samples, data_buffers, amounts, events, builders, class_objects,
@@ -975,6 +975,7 @@ static const char *print_value_type(const char *owner);
 #include "sql_errors.h"
 #include "util_errors.h"
 #include "io_errors.h"
+#include "diagnostics.h"
 #include "rows.h"
 #include "logging.h"
 static const char *net_type(const char *owner);
@@ -1156,6 +1157,11 @@ static const char *mapped_type(Java *j, const char *base) {
       (!strcmp(base, "StackTraceElement") && !lookup(j->declared_types, base))) {
     j->stack_frames = j->objects = 1;
     return "$JavaStackFrame";
+  }
+  if (diagnostic_arities(base) ||
+      (bean_import && bean_import->type && diagnostic_arities(bean_import->type))) {
+    j->diagnostics = j->throwables = 1;
+    return "$Diagnostic";
   }
   if (io_error_type(base)) {
     j->io_errors = j->throwables = 1;
@@ -2116,7 +2122,7 @@ static const char *sdk_constructor(Java *j) {
   } else if (!strcmp(owner, "StackTraceElement")) {
     owner = "java.lang.StackTraceElement";
   } else if (!builder_type(j, owner) && strcmp(owner, "java") &&
-             strcmp(owner, "javax") && strcmp(owner, "org") &&
+             strcmp(owner, "javax") && strcmp(owner, "org") && strcmp(owner, "com") &&
              strcmp(owner, "android") && !half_owner(j, owner) &&
              !graphics_kind(j, owner) && !style_span(j, owner) &&
              !rfc822_kind(j, owner) && !rs_packer(j, owner) && !rs_vector(j, owner) &&
@@ -2137,6 +2143,19 @@ static const char *sdk_constructor(Java *j) {
     int count = argument_list(j, NULL);
     if (count != 4 && count != 7) {
       error(j, "invalid StackTraceElement constructor");
+    }
+    return owner;
+  }
+  const char *arities = diagnostic_arities(owner);
+  if (arities && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->diagnostics = j->throwables = 1;
+    write_word(j, "new $Diagnostic");
+    int count = argument_list(j, format(j, "'%s'", owner));
+    if (count > 4 || !strchr(arities, '0' + count)) {
+      error(j, "invalid Java diagnostic exception constructor");
     }
     return owner;
   }
@@ -4321,6 +4340,7 @@ static void statement_body(Java *j) {
     if (caught_import && caught_import->type &&
         (sql_error_type(caught_import->type) ||
          util_error_arity(caught_import->type) >= 0 ||
+         diagnostic_arities(caught_import->type) ||
          io_error_type(caught_import->type) || naming_exception(caught_import->type))) {
       caught = caught_import->type;
     }
@@ -4346,6 +4366,13 @@ static void statement_body(Java *j) {
       write_word(
           j,
           format(j, "if (!(%s instanceof $NameProblem) || !%s.matches('%s')) throw %s;",
+                 variable, variable, caught, variable));
+    } else if (diagnostic_arities(caught)) {
+      j->diagnostics = j->throwables = 1;
+      write_word(
+          j,
+          format(j,
+                 "if (!(%s instanceof $Diagnostic) || %s.typeName !== '%s') throw %s;",
                  variable, variable, caught, variable));
     } else if (io_error_type(caught)) {
       j->io_errors = j->throwables = 1;
@@ -4435,8 +4462,8 @@ static void statement_body(Java *j) {
       return;
     }
     qualify(j);
-    if (sdk_package(&j->l) && !lookup(j->locals, j->l.token.text) &&
-        !lookup(j->members, j->l.token.text)) {
+    if ((sdk_package(&j->l) || token_is(&j->l, "com")) &&
+        !lookup(j->locals, j->l.token.text) && !lookup(j->members, j->l.token.text)) {
       Lexer path = j->l;
       const char *owner = path.token.text;
       lex_next(&path);
@@ -4460,7 +4487,8 @@ static void statement_body(Java *j) {
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner) || util_error_arity(owner) >= 0 ||
-              !strcmp(owner, "java.lang.StackTraceElement") || io_error_type(owner) ||
+              !strcmp(owner, "java.lang.StackTraceElement") ||
+              diagnostic_arities(owner) || io_error_type(owner) ||
               sparse_array(j, owner) || rs_vector(j, owner) || rs_packer(j, owner) ||
               rs_matrix(j, owner) || print_geometry(owner) || icu_unit_type(owner) ||
               half_owner(j, owner) || graphics_kind(j, owner) ||
@@ -5745,6 +5773,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.pipelines) {
     wrap(&j, 0, pipeline_support, "");
+  }
+  if (j.diagnostics) {
+    wrap(&j, 0, diagnostic_support, "");
   }
   if (j.io_errors) {
     wrap(&j, 0, io_error_support, "");
