@@ -2444,8 +2444,11 @@ static void emit_text(Graph *g, const uint16_t *units, size_t length) {
     zx_error("ZX01 invalid text");
   }
   /* The surrounding tables remain host words until finalization. */
-  for (size_t i = 0; i < size / 4; i++) {
-    words[i] = zx_image_word(bytes + i * 4);
+  const uint32_t one = 1;
+  if (!*(const unsigned char *)&one) {
+    for (size_t i = 0; i < size / 4; i++) {
+      words[i] = zx_image_word(bytes + i * 4);
+    }
   }
 }
 
@@ -3819,14 +3822,21 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
       }
     }
   }
+  const uint32_t one = 1;
   if (listing.used) {
     g->words[3] |= ZX01_FEATURE_LINES;
     push(g, (uint32_t)listing.length);
     size_t words = (listing.length + 3) / 4;
     unsigned char *bytes = line_bytes(&listing.bytes, listing.length, 3);
     memset(bytes, 0, 3);
-    for (size_t i = 0; i < words; i++) {
-      push(g, zx_image_word((unsigned char *)listing.bytes.words + 4 * i));
+    /* The encoded line table is already in wire order, including padding. */
+    uint32_t *dest = reserve(g, words);
+    if (*(const unsigned char *)&one) {
+      memcpy(dest, listing.bytes.words, words * 4);
+    } else {
+      for (size_t i = 0; i < words; i++) {
+        dest[i] = zx_image_word((unsigned char *)listing.bytes.words + 4 * i);
+      }
     }
   }
   free(listing.lines.words);
@@ -3834,7 +3844,6 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   free(listing.bytes.words);
   g->words[2] = g->size * 4;
   unsigned char *data = (unsigned char *)g->words;
-  const uint32_t one = 1;
   if (!*(const unsigned char *)&one) {
     for (size_t i = 0; i < g->size; i++) {
       uint32_t x = g->words[i];
