@@ -3750,7 +3750,8 @@ static void statement_body(Java *j) {
               awt_type(owner) || swing_type(owner) || print_set_type(owner) ||
               print_value_type(owner) || data_buffer_type(owner) >= 0 ||
               sample_type(owner) || raster_type(owner) || image_type(owner) ||
-              stream_type(owner) || !strcmp(owner, "java.util.BitSet") ||
+              stream_type(owner) || !strcmp(owner, "java.nio.Buffer") ||
+              !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
               xml_transform_type(owner) || naming_type(owner) || midi_type(owner) ||
               image_stream_type(owner) || image_param_type(owner) ||
@@ -3791,7 +3792,14 @@ static void statement_body(Java *j) {
           /* Raw SDK actions also accept objects implementing the interface.
            * Keep the qualified Java type in locals for overload selection. */
           Name *action = lookup(j->android_actions, kind);
-          if (action) {
+          Name *binding = lookup(j->declared_types, kind);
+          const char *owner = binding && binding->type ? binding->type : kind;
+          /* A Buffer local uses the same cursor and storage as its concrete
+           * heap view. Preserve opaque SDK types in callback signatures. */
+          if (!strcmp(owner, "java.nio.Buffer")) {
+            j->buffers = 1;
+            write_word(j, ": $HeapBuffer");
+          } else if (action) {
             write_word(j, format(j, ": %s", action->type));
           } else {
             annotation(j, kind);
