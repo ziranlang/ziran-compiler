@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tarfile
@@ -50,11 +51,29 @@ def ftlc_unsupported():
     return None
 
 
+def machine_ftlc():
+    """Read the SDK's per-machine switch without executing makefile code."""
+    settings = Path.home() / ".config/ziran/build.mk"
+    try:
+        lines = settings.read_text().splitlines()
+    except FileNotFoundError:
+        return ""
+    for line in lines:
+        match = re.fullmatch(r"\s*ZIRAN_FTLC\s*\??=\s*(\w+)\s*(?:#.*)?", line)
+        if match:
+            return match[1]
+    return ""
+
+
 def check_cc():
     """Choose the compiler for the self-contained checks without downloading tools."""
     cc = os.environ.get("CC", "cc")
     # As in the SDK, explicit FTLC wins over CC, which wins over ZIRAN_FTLC.
-    default = "" if "CC" in os.environ else os.environ.get("ZIRAN_FTLC", "")
+    default = ""
+    if "CC" not in os.environ and "FTLC" not in os.environ:
+        default = os.environ.get("ZIRAN_FTLC")
+        if default is None:
+            default = machine_ftlc()
     if os.environ.get("FTLC", default).strip() in FTLC_OFF:
         return [cc]
     reason = ftlc_unsupported()

@@ -32,7 +32,7 @@ class FtlcSwitch(unittest.TestCase):
             ftlc.unlink()
         environment = {key: value for key, value in os.environ.items()
                        if key not in ("CC", "FTLC", "ZIRAN_FTLC")}
-        environment.update(env, PATH=str(bin_dir))
+        environment.update(env, PATH=str(bin_dir), HOME=str(self.tmp))
         with mock.patch.dict(os.environ, environment, clear=True), \
                 mock.patch.object(standalone, "CPUINFO", cpuinfo), \
                 mock.patch.object(standalone.platform, "system", return_value=system), \
@@ -42,6 +42,17 @@ class FtlcSwitch(unittest.TestCase):
     def test_default_is_cc(self):
         self.assertEqual(self.select(), ["cc"])
         self.assertEqual(self.select(CC="gcc"), ["gcc"])
+
+    def test_machine_preference(self):
+        settings = self.tmp / ".config/ziran/build.mk"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("# Local compiler\nZIRAN_FTLC ?= 1 # checks\n")
+        self.assertEqual(self.select(), ["ftlc", "-j", "1"])
+        self.assertEqual(self.select(CC="gcc"), ["gcc"])
+        self.assertEqual(self.select(FTLC="0"), ["cc"])
+        self.assertEqual(self.select(ZIRAN_FTLC="0"), ["cc"])
+        with self.assertRaisesRegex(SystemExit, "no ftlc on PATH"):
+            self.select(on_path=False)
 
     def test_switch_selects_ftlc(self):
         for env in ({"FTLC": "1"}, {"ZIRAN_FTLC": "1"}, {"CC": "gcc", "FTLC": "1"}):
