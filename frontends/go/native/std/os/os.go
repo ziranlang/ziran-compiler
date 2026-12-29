@@ -1,0 +1,87 @@
+// Package os covers standard streams, arguments and the environment.
+package os
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"syscall"
+)
+
+var (
+	ErrInvalid          = fs.ErrInvalid
+	ErrPermission       = fs.ErrPermission
+	ErrExist            = fs.ErrExist
+	ErrNotExist         = fs.ErrNotExist
+	ErrClosed           = fs.ErrClosed
+	ErrDeadlineExceeded = errors.New("i/o timeout")
+)
+
+type (
+	PathError = fs.PathError
+	FileInfo  = fs.FileInfo
+	FileMode  = fs.FileMode
+	DirEntry  = fs.DirEntry
+)
+
+type File struct {
+	fd   int
+	name string
+}
+
+var (
+	Stdin  = &File{0, "/dev/stdin"}
+	Stdout = &File{1, "/dev/stdout"}
+	Stderr = &File{2, "/dev/stderr"}
+	Args   = arguments()
+)
+
+func exit(code int)
+func argument(i int) *string
+
+func arguments() []string {
+	var list []string
+	for i := 0; ; i++ {
+		s := argument(i)
+		if s == nil {
+			return list
+		}
+		list = append(list, *s)
+	}
+}
+
+func (f *File) Name() string { return f.name }
+func (f *File) Fd() uintptr  { return uintptr(f.fd) }
+func (f *File) Read(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, nil
+	}
+	n, err := syscall.Read(f.fd, b)
+	if err != nil {
+		return 0, &PathError{Op: "read", Path: f.name, Err: err}
+	}
+	if n == 0 {
+		return 0, io.EOF
+	}
+	return n, nil
+}
+func (f *File) Write(b []byte) (int, error) {
+	done := 0
+	for done < len(b) {
+		n, err := syscall.Write(f.fd, b[done:])
+		if err != nil {
+			return done, &PathError{Op: "write", Path: f.name, Err: err}
+		}
+		done += n
+	}
+	return done, nil
+}
+func (f *File) WriteString(s string) (int, error) { return f.Write([]byte(s)) }
+func (f *File) Sync() error                       { return nil }
+
+func Exit(code int)                        { exit(code) }
+func Getenv(name string) string            { s, _ := LookupEnv(name); return s }
+func LookupEnv(name string) (string, bool) { return syscall.Getenv(name) }
+func IsNotExist(err error) bool            { return errors.Is(err, ErrNotExist) }
+func IsExist(err error) bool               { return errors.Is(err, ErrExist) }
+func IsPermission(err error) bool          { return errors.Is(err, ErrPermission) }
