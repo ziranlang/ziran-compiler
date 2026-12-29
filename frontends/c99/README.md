@@ -76,6 +76,15 @@ host path via the process module's existing file service before spawning.
 Relative paths use the host working directory. Free the returned string with
 `free()` or inspect `errno` on failure. Ordinary `realpath` only sees files in
 the image. `tests/process_path.c` compares host paths and errors with libc.
+
+`ziran_process_read_file(path, &data, &length)` uses the same process service
+on command-line hosts. It follows symlinks and reads through EOF, including
+from `/dev/stdin`. On success it returns 0 and sets `data` to a caller-owned
+`unsigned char *`. Use the `size_t` length for binary data and `free(data)`
+even for an empty file. On failure it returns -1 and sets `errno`. Ordinary
+`open()` stays in the image filesystem. Run `python3 tests/process_read.py`
+to check a saved image against binary files and piped input.
+
 The child can inherit standard streams, `/dev/null` and anonymous pipes.
 Passing an image-only file, FIFO, socket or terminal returns `ENOTSUP`.
 An exported pipe uses the host for subsequent reads, writes and closes.
