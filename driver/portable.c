@@ -2,6 +2,7 @@
  * and image encoding with the native driver. Only the host boundary differs. */
 #include <zx/runtime.h>
 #include "../core/source.h"
+#include "../core/profile.h"
 #include "../../zx/context.h"
 #include "../codegen/encode.h"
 #include "../../platform/files.h"
@@ -264,11 +265,19 @@ int main(void) {
   } else {
     compiler_source(&runtime, input, root, NULL, NULL, 0, NULL);
   }
+  CompilerProfile phase;
   if (!check) {
+    compiler_profile_enter(&phase, "encode", NULL);
     CompilerImage image = zx_encode_graph(&runtime.program, &runtime, zx_void());
+    compiler_profile_count("image.bytes", image.length);
+    compiler_profile_leave(&phase);
+    compiler_profile_enter(&phase, "publish", NULL);
     publish(output, image);
+    compiler_profile_leave(&phase);
     free(image.data);
   }
+  compiler_profile_enter(&phase, "dispose", NULL);
   zx_dispose(&runtime);
+  compiler_profile_leave(&phase);
   return 0;
 }
