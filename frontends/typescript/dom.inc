@@ -459,6 +459,16 @@
     "\"scroll\": Event;"
     "}"
 },
+{"ViewTransitionUpdateCallback", 0, "() => any"},
+{"ViewTransition", 0,
+    "{"
+    "readonly finished: Promise<void>;"
+    "readonly ready: Promise<void>;"
+    "readonly types: ViewTransitionTypeSet;"
+    "readonly updateCallbackDone: Promise<void>;"
+    "skipTransition(): void;"
+    "}"
+},
 {"UIEvent", 0,
     "{"
     "readonly detail: number;"
@@ -3962,6 +3972,12 @@
     "bubbles?: boolean;"
     "cancelable?: boolean;"
     "composed?: boolean;"
+    "}"
+},
+{"StartViewTransitionOptions", 0,
+    "{"
+    "types?: null | (string)[];"
+    "update?: ViewTransitionUpdateCallback | null;"
     "}"
 },
 {"StereoPannerOptions", 0,

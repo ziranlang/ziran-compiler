@@ -3024,6 +3024,8 @@ static const char *const web_interfaces[] = {"AnimationTimeline",
                                              "AnimationEffect",
                                              "CSSAnimation",
                                              "CSSTransition",
+                                             "ViewTransition",
+                                             "ViewTransitionTypeSet",
                                              "HTMLDocument",
                                              "XMLDocument",
                                              "DOMImplementation",
@@ -3596,10 +3598,10 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "PeriodicWave") || !strcmp(name, "TextTrack") ||
            !strcmp(name, "Animation") || !strcmp(name, "DocumentTimeline") ||
            !strcmp(name, "ViewTimeline") || !strcmp(name, "ScrollTimeline") ||
-           !strcmp(name, "KeyframeEffect") || !strcmp(name, "ViewTransition") ||
-           !strcmp(name, "NavigationActivation") || !strcmp(name, "AudioBuffer") ||
-           !strcmp(name, "OfflineAudioContext") || !strcmp(name, "BaseAudioContext") ||
-           !strcmp(name, "AudioNode") || !strcmp(name, "AudioDestinationNode") ||
+           !strcmp(name, "KeyframeEffect") || !strcmp(name, "NavigationActivation") ||
+           !strcmp(name, "AudioBuffer") || !strcmp(name, "OfflineAudioContext") ||
+           !strcmp(name, "BaseAudioContext") || !strcmp(name, "AudioNode") ||
+           !strcmp(name, "AudioDestinationNode") ||
            !strcmp(name, "OfflineAudioCompletionEvent") || !strcmp(name, "FormData") ||
            !strcmp(name, "Window") || !strcmp(name, "TouchList") ||
            !strcmp(name, "StaticRange") || !strcmp(name, "Range") ||
@@ -3622,6 +3624,13 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           t->name = "WebIDL";
           return n->type = t;
         }
+      }
+      if (!f->exclude_dom && !strcmp(name, "ViewTransitionTypeSet")) {
+        return n->type = frontend_collection(f, "Set", frontend_primitive(f, ZX_STRING),
+                                             NULL);
+      }
+      if (!f->exclude_dom && !strcmp(name, "ViewTransition")) {
+        return n->type = frontend_library_type(f, scope, n);
       }
       for (size_t i = 0; i < sizeof web_interfaces / sizeof *web_interfaces; i++) {
         if (!f->exclude_dom && !strcmp(name, web_interfaces[i])) {
@@ -6737,6 +6746,20 @@ static Type *document_type(Frontend *f) {
   property(f, document, "activeElement", node, 0);
   property(f, document, "timeline", node, 0);
   property(f, document, "getAnimations", node, 0);
+  if (!f->exclude_dom) {
+    Node usage = {.text = "ViewTransition"};
+    Type *transition = frontend_library_type(f, f->library, &usage);
+    usage.text = "StartViewTransitionOptions";
+    Type *options = frontend_library_type(f, f->library, &usage);
+    usage.text = "ViewTransitionUpdateCallback";
+    Type *callback = frontend_library_type(f, f->library, &usage);
+    property(f, document, "activeViewTransition",
+             frontend_union(f, transition, frontend_primitive(f, ZX_NULL)), 0);
+    property(f, document, "startViewTransition",
+             library_function(f, transition, 0, frontend_union(f, callback, options),
+                              NULL, NULL),
+             0);
+  }
   property(f, document, "all", node, 0);
   property(f, document, "featurePolicy", node, 0);
   property(f, document, "fullscreenEnabled", frontend_primitive(f, ZX_BOOLEAN), 0);
