@@ -9,11 +9,27 @@ enum {
   PS_INSERT = 8,
   PS_ROUND = 16,
   PS_SQR = 32,
-  PS_PARSE_INT = 64
+  PS_PARSE_INT = 64,
+  PS_CHR = 128,
+  PS_ORD_CHAR = 256
 };
 
 static void builtin_helpers(Parser *p) {
   unsigned used = p->builtin_flags;
+  /* Use the same Unicode scalar range as #decimal and #$hex literals. */
+  if (used & PS_CHR) {
+    emit(p, "function $chr(c:number):string{"
+            "if(c<0||c>1114111)throw 'character code out of range';"
+            "if(c>=55296&&c<=57343)throw 'invalid Unicode scalar';"
+            "return String.fromCodePoint(c);}");
+  }
+  if (used & PS_ORD_CHAR) {
+    emit(p, "function $ordChar(s:string):number{"
+            "if(s.length===0)throw 'expected one character';"
+            "const c=s.codePointAt(0) as number;"
+            "if(String.fromCodePoint(c)!==s)throw 'expected one character';"
+            "return c;}");
+  }
   if (used & PS_COPY) {
     emit(p, "function $copy(s:string,i:number,n:number):string{"
             "if(n<=0)return '';const j=Math.max(i-1,0);return s.slice(j,j+n);}");
@@ -77,6 +93,7 @@ static const PsBuiltin ps_builtins[] = {
     {"floattostr", "n", &string, "String(%s)", 0},
     {"strtoint", "s", &integer, "$parseInt(%s,0,true)", PS_PARSE_INT},
     {"strtointdef", "si", &integer, "$parseInt(%s,%s,false)", PS_PARSE_INT},
+    {"chr", "i", &string, "$chr(%s)", PS_CHR},
     {"ord", "o", &integer, "(%s)", 0},
     {"integer", "o", &integer, "((%s)|0)", 0},
     {"byte", "o", &integer, "((%s)&255)", 0},
@@ -141,7 +158,11 @@ static Value builtin_call(Parser *p, const PsBuiltin *fn) {
       }
       break;
     case 'o':
-      if (x.type == &boolean) {
+      if (x.type == &string && eq(fn->name, "ord")) {
+        /* Char and String share a frontend type. Check the scalar count at runtime. */
+        p->builtin_flags |= PS_ORD_CHAR;
+        args[i] = fmt(p, "$ordChar(%s)", x.code);
+      } else if (x.type == &boolean) {
         args[i] = fmt(p, "((%s)?1:0)", x.code);
       } else {
         check(p, &integer, x.type);

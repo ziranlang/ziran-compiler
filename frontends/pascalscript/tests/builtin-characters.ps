@@ -1,0 +1,18 @@
+program BuiltinCharacters;
+var c: Char; calls: Integer;
+function Next: Integer;
+begin Inc(calls); Result := 89 + calls end;
+begin
+  c := Chr(Next());
+  if (c <> 'Z') or (calls <> 1) then WriteLn('ASCII or evaluation count');
+  if Chr(0) <> #0 then WriteLn('NUL');
+  if Chr(255) <> #255 then WriteLn('Latin-1');
+  if Chr($D7FF) <> #$D7FF then WriteLn('before surrogate range');
+  if Chr($E000) <> #$E000 then WriteLn('after surrogate range');
+  if Chr($10000) <> #$10000 then WriteLn('supplementary');
+  if Chr($10FFFF) <> #$10FFFF then WriteLn('maximum');
+  if Ord(c) <> 90 then WriteLn('ASCII ordinal');
+  if Ord(Chr(0)) <> 0 then WriteLn('NUL ordinal');
+  if Ord(Chr($1F600)) <> $1F600 then WriteLn('supplementary ordinal');
+  WriteLn('characters ok')
+end.

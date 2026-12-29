@@ -18,7 +18,7 @@ def run(*args, error=None):
 
 with tempfile.TemporaryDirectory(prefix='ps-builtins-') as scratch:
     root = Path(scratch)
-    for group in ('conversions', 'strings', 'math'):
+    for group in ('conversions', 'strings', 'math', 'characters'):
         source = fixtures / f'builtin-{group}.ps'
         image = root / f'{group}.zx'
         expected = f'{group} ok\n'
@@ -31,6 +31,10 @@ with tempfile.TemporaryDirectory(prefix='ps-builtins-') as scratch:
 
     invalid = root / 'invalid.ps'
     cases = [
+        ('WriteLn(Chr())', 'missing argument'),
+        ('WriteLn(Chr(1, 2))', 'too many arguments'),
+        ('WriteLn(Chr(1.5))', 'incompatible types'),
+        ("WriteLn(Chr('Z'))", 'incompatible types'),
         ('WriteLn(Round())', 'missing argument'),
         ("WriteLn(Copy('abc', 2))", 'missing argument'),
         ('WriteLn(Sqrt(1, 2))', 'too many arguments'),
@@ -49,9 +53,19 @@ with tempfile.TemporaryDirectory(prefix='ps-builtins-') as scratch:
         run('check', invalid, error=diagnostic)
     print(len(cases), 'diagnostics passed')
 
-    invalid.write_text("begin WriteLn(StrToInt('12x')) end.")
-    image = root / 'invalid.zx'
-    run('build', invalid, '-o', image)
-    for path in (invalid, image):
-        run('run', path, error='invalid integer')
-    print('invalid integer rejected in source and ZX')
+    runtime_errors = [
+        ("StrToInt('12x')", 'invalid integer'),
+        ('Chr(-1)', 'character code out of range'),
+        ('Chr($110000)', 'character code out of range'),
+        ('Chr($D800)', 'invalid Unicode scalar'),
+        ('Chr($DFFF)', 'invalid Unicode scalar'),
+        ("Ord('')", 'expected one character'),
+        ("Ord('ab')", 'expected one character'),
+    ]
+    for index, (expression, diagnostic) in enumerate(runtime_errors):
+        invalid.write_text(f'begin WriteLn({expression}) end.')
+        image = root / f'invalid-{index}.zx'
+        run('build', invalid, '-o', image)
+        for path in (invalid, image):
+            run('run', path, error=diagnostic)
+    print(len(runtime_errors), 'runtime errors rejected in source and ZX')
