@@ -42,6 +42,7 @@ def verify(compiler, runner, validator, package, output, env):
                                         output, env)
     verify_diagnostics(compiler, package, output, env, results)
     verify_check_js(compiler, output, env, results)
+    verify_extensions(compiler, runner, output, env, results)
     return results
 
 
@@ -134,6 +135,32 @@ def verify_check_js(compiler, output, env, results):
             if run.returncode != int(bool(expected)) or actual != expected:
                 raise AssertionError((text, options, expected, run.returncode, run.stderr))
     results["checkJs"] = {"cases": len(JS_CHECKS)}
+
+
+def verify_extensions(compiler, runner, output, env, results):
+    with tempfile.TemporaryDirectory(dir=output) as folder:
+        root = Path(folder)
+        image = root / "entry.zx"
+        def execute(name, source, expected):
+            entry = root / name
+            entry.write_text(source)
+            subprocess.run([str(compiler), "source", str(entry), "-o", str(image)], env=env, check=True)
+            actual = subprocess.check_output([str(runner), str(image)], env=env, text=True)
+            if actual.strip() != expected:
+                raise AssertionError((name, expected, actual))
+
+        for ext, value in [("mts", 1), ("mjs", 2), ("cts", 3), ("ts", 4), ("tsx", 5)]:
+            (root / ("unit." + ext)).write_text(f"export const value = {value};")
+        execute("entry.ts", 'import { value as a } from "./unit.mjs"; '
+                'import { value as b } from "./unit.cjs"; import { value as c } from "./unit.js"; '
+                'console.log(a, b, c);', "1 3 4")
+        (root / "unit.ts").unlink()
+        execute("jsx.ts", 'import { value } from "./unit.js"; console.log(value);', "5")
+        execute("plain.mjs", 'import { value } from "./unit.mjs"; console.log(value);', "2")
+        execute("dynamic.ts", 'import("./unit.mjs").then(m => console.log(m.value));', "2")
+        (root / "tsconfig.json").write_text(json.dumps({"compilerOptions": {"checkJs": True}}))
+        execute("checked.js", 'import { value } from "./unit.mjs"; console.log(value);', "1")
+    results["extensions"] = {"cases": 5}
 
 
 def rejected_sources(package, output):

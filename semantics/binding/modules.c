@@ -399,7 +399,13 @@ static const char *package_id(Frontend *f, const char *package, const char *rest
   return id;
 }
 
-typedef enum { PROJECT_IMPORT, SDK_IMPORT, FILE_IMPORT, IMPORTER_PATH } ImportDomain;
+typedef enum {
+  PROJECT_IMPORT,
+  SDK_IMPORT,
+  FILE_IMPORT,
+  TYPED_FILE_IMPORT,
+  IMPORTER_PATH
+} ImportDomain;
 
 typedef struct ResolvedImport {
   struct ResolvedImport *next;
@@ -612,6 +618,48 @@ static const char *library_sdk(Frontend *f, const char *source) {
                                                : getenv("ZIRAN_ROOT");
 }
 
+static char *regular_file(const char *name) {
+  char *resolved = host_realpath(name);
+  HostFileInfo status;
+  if (resolved && (host_stat(resolved, 1, &status) || status.kind != HOST_FILE)) {
+    free(resolved);
+    return NULL;
+  }
+  return resolved;
+}
+
+/* A static TypeScript import can name the emitted JavaScript file. Look up
+ * its implementation first, preserving the original spelling for the cache.
+ * A declaration file cannot provide an executable module. */
+static char *typed_implementation(char *candidate, const char *name) {
+  const char *ext = strrchr(name, '.');
+  if (!ext) {
+    return NULL;
+  }
+  const char *replacement = NULL;
+  if (!strcmp(ext, ".js") || !strcmp(ext, ".jsx")) {
+    replacement = ".ts";
+  } else if (!strcmp(ext, ".mjs")) {
+    replacement = ".mts";
+  } else if (!strcmp(ext, ".cjs")) {
+    replacement = ".cts";
+  } else {
+    return NULL;
+  }
+  char *suffix = strrchr(candidate, '.');
+  if (suffix - candidate >= 2 && !strncmp(suffix - 2, ".d", 2)) {
+    return NULL;
+  }
+  strcpy(suffix, replacement);
+  char *resolved = regular_file(candidate);
+  if (!resolved && !strcmp(replacement, ".ts")) {
+    strcpy(suffix, ".tsx");
+    resolved = regular_file(candidate);
+  }
+  strcpy(suffix, ext);
+  return resolved;
+}
+
 static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
                              const char *name, int source, int allow_missing) {
   if (name[0] != '.' && !host_absolute(name)) {
@@ -651,18 +699,22 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
    * for them or for resources. */
   int dynamic =
       (node->flags & F_ASYNC) && (!node->items || (node->flags & F_IMPORT_DEFER));
+  int typed = ends(from->path, ".ts") || ends(from->path, ".tsx") ||
+              ends(from->path, ".mts") || ends(from->path, ".cts");
+  int substitute = source && !(node->flags & F_ASYNC) &&
+                   (typed || (f->arena.check_js && frontend_javascript(from) &&
+                              ecmascript_source(from)));
+  ImportDomain domain = substitute ? TYPED_FILE_IMPORT : FILE_IMPORT;
   ResolvedImport **slot = NULL;
   if (source && !dynamic) {
-    slot = import_slot(f, candidate, PACKAGE_SOURCE, FILE_IMPORT);
+    slot = import_slot(f, candidate, PACKAGE_SOURCE, domain);
     if (*slot) {
       return (*slot)->path;
     }
   }
-  char *resolved = host_realpath(candidate);
-  HostFileInfo status;
-  if (resolved && (host_stat(resolved, 1, &status) || status.kind != HOST_FILE)) {
-    free(resolved);
-    resolved = NULL;
+  char *resolved = substitute ? typed_implementation(candidate, name) : NULL;
+  if (!resolved) {
+    resolved = regular_file(candidate);
   }
   /* A missing dynamic target rejects when requested. Do not search for
    * other extensions or turn the request into a static link error. */
@@ -692,9 +744,7 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
   if (!resolved && allow_missing) {
     return NULL;
   }
-  if (!resolved && source &&
-      (ends(from->path, ".ts") || ends(from->path, ".tsx") ||
-       ends(from->path, ".mts") || ends(from->path, ".cts"))) {
+  if (!resolved && source && typed) {
     source_error(
         node->source, node->start,
         "TS2307: Cannot find module '%s' or its corresponding type declarations.",
@@ -708,7 +758,7 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
   free(resolved);
   if (slot) {
     candidate[length] = 0;
-    return remember_import(f, slot, candidate, path, PACKAGE_SOURCE, FILE_IMPORT);
+    return remember_import(f, slot, candidate, path, PACKAGE_SOURCE, domain);
   }
   return path;
 }
