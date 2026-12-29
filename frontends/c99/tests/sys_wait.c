@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <sys/wait.h>
 #include <sys/wait.h>
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,7 +12,46 @@
 #error Unexpected wait options
 #endif
 
+#ifdef ZIRAN_C99_SYS_WAIT_H
+static pid_t start(const char *script) {
+  zx_value args = zxv_array();
+  zxv_append(args, zxv_string("sh"));
+  zxv_append(args, zxv_string("-c"));
+  zxv_append(args, zxv_string(script));
+  zx_value request =
+      zxv_record("child", zxv_string("start"), "path", zxv_string("/bin/sh"), "args",
+                 args, "env", zxv_array(), "cwd", zxv_string(""));
+  zx_value reply = zxv_call1(zxv_value_service("process"), request);
+  if (zxv_as_number(zxv_get(reply, zxv_number(0)))) {
+    return -1;
+  }
+  return (pid_t)zxv_as_number(zxv_get(reply, zxv_number(1)));
+}
+#endif
+
 int main(void) {
+  int word_status = 123;
+  if (wait(&word_status) != -1 || errno != ECHILD || word_status != 123 ||
+      waitpid(1, NULL, WNOHANG) != -1 || errno != ECHILD ||
+      waitpid(-1, NULL, WEXITED) != -1 || errno != EINVAL) {
+    return 3;
+  }
+#ifdef ZIRAN_C99_SYS_WAIT_H
+  pid_t slow = start("sleep 0.3; exit 41");
+  if (slow <= 0 || waitpid(slow, &word_status, WNOHANG) || word_status != 123) {
+    return 4;
+  }
+  pid_t fast = start("kill -TERM $$");
+  if (fast <= 0 || wait(&word_status) != fast || !WIFSIGNALED(word_status) ||
+      WTERMSIG(word_status) != SIGTERM || waitpid(fast, NULL, 0) != -1 ||
+      errno != ECHILD) {
+    return 5;
+  }
+  if (waitpid(slow, &word_status, 0) != slow || word_status != (41 << 8) ||
+      wait(NULL) != -1 || errno != ECHILD) {
+    return 6;
+  }
+#endif
   pid_t child = -1;
   idtype_t selector = P_PID;
   int status = system("exit 37");
