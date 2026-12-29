@@ -2998,6 +2998,27 @@ static void member_types(Frontend *f, Scope *scope, Node *n) {
   free(parts);
 }
 
+static const char *const typed_om_constructors[] = {"CSSKeywordValue",
+                                                    "CSSMathClamp",
+                                                    "CSSMathInvert",
+                                                    "CSSMathMax",
+                                                    "CSSMathMin",
+                                                    "CSSMathNegate",
+                                                    "CSSMathProduct",
+                                                    "CSSMathSum",
+                                                    "CSSMatrixComponent",
+                                                    "CSSPerspective",
+                                                    "CSSRotate",
+                                                    "CSSScale",
+                                                    "CSSSkew",
+                                                    "CSSSkewX",
+                                                    "CSSSkewY",
+                                                    "CSSTransformValue",
+                                                    "CSSTranslate",
+                                                    "CSSUnitValue",
+                                                    "CSSUnparsedValue",
+                                                    "CSSVariableReferenceValue"};
+
 /* Non-constructible DOM interfaces expose a Window value and an instance type. */
 static const char *const web_interfaces[] = {"HTMLDocument",
                                              "XMLDocument",
@@ -3077,6 +3098,14 @@ static const char *const web_interfaces[] = {"HTMLDocument",
                                              "CSSFontPaletteValuesRule",
                                              "CSSViewTransitionRule",
                                              "CSSPositionTryRule",
+                                             "CSSImageValue",
+                                             "CSSMathValue",
+                                             "CSSNumericArray",
+                                             "CSSNumericValue",
+                                             "CSSStyleValue",
+                                             "CSSTransformComponent",
+                                             "StylePropertyMap",
+                                             "StylePropertyMapReadOnly",
                                              "Attr",
                                              "CharacterData",
                                              "DOMStringMap",
@@ -3561,10 +3590,10 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "Blob") || !strcmp(name, "Storage") ||
            !strcmp(name, "FileReader") || !strcmp(name, "XMLHttpRequest") ||
            !strcmp(name, "PeriodicWave") || !strcmp(name, "TextTrack") ||
-           !strcmp(name, "CSSNumericValue") || !strcmp(name, "ViewTransition") ||
-           !strcmp(name, "NavigationActivation") || !strcmp(name, "AudioBuffer") ||
-           !strcmp(name, "OfflineAudioContext") || !strcmp(name, "BaseAudioContext") ||
-           !strcmp(name, "AudioNode") || !strcmp(name, "AudioDestinationNode") ||
+           !strcmp(name, "ViewTransition") || !strcmp(name, "NavigationActivation") ||
+           !strcmp(name, "AudioBuffer") || !strcmp(name, "OfflineAudioContext") ||
+           !strcmp(name, "BaseAudioContext") || !strcmp(name, "AudioNode") ||
+           !strcmp(name, "AudioDestinationNode") ||
            !strcmp(name, "OfflineAudioCompletionEvent") || !strcmp(name, "FormData") ||
            !strcmp(name, "Window") || !strcmp(name, "TouchList") ||
            !strcmp(name, "StaticRange") || !strcmp(name, "Range") ||
@@ -3575,6 +3604,14 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         t = frontend_primitive(f, TYPE_ANY);
         t->name = "WebIDL";
         return n->type = t;
+      }
+      for (size_t i = 0;
+           i < sizeof typed_om_constructors / sizeof *typed_om_constructors; i++) {
+        if (!f->exclude_dom && !strcmp(name, typed_om_constructors[i])) {
+          t = frontend_primitive(f, TYPE_ANY);
+          t->name = "WebIDL";
+          return n->type = t;
+        }
       }
       for (size_t i = 0; i < sizeof web_interfaces / sizeof *web_interfaces; i++) {
         if (!f->exclude_dom && !strcmp(name, web_interfaces[i])) {
@@ -6465,15 +6502,21 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "TextEncoder",
                                              "TextDecoder"};
   static Source source = {"ziran", "", 0, NULL};
-  for (int group = 0; group < 3; group++) {
-    int ctor = group == 1;
-    const char *const *names = group == 2 ? web_interfaces
-                               : ctor     ? constructors
-                                          : globals;
-    size_t count = group == 2 ? sizeof web_interfaces / sizeof *web_interfaces
-                   : ctor     ? sizeof constructors / sizeof *constructors
-                              : sizeof globals / sizeof *globals;
-    for (size_t i = 0; i < count; i++) {
+
+  static const struct {
+    const char *const *names;
+    size_t count;
+    int ctor;
+  } groups[] = {{globals, sizeof globals / sizeof *globals, 0},
+                {constructors, sizeof constructors / sizeof *constructors, 1},
+                {web_interfaces, sizeof web_interfaces / sizeof *web_interfaces, 0},
+                {typed_om_constructors,
+                 sizeof typed_om_constructors / sizeof *typed_om_constructors, 1}};
+
+  for (size_t group = 0; group < sizeof groups / sizeof *groups; group++) {
+    int ctor = groups[group].ctor;
+    const char *const *names = groups[group].names;
+    for (size_t i = 0; i < groups[group].count; i++) {
       /* These ECMAScript bindings share the Window implementation but are
        * available independently of the host DOM declarations. */
       if (f->exclude_dom && strcmp(names[i], "eval") && strcmp(names[i], "import") &&
@@ -8223,6 +8266,9 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         fn->constructor = fn->arity = fn->rest = 1;
         fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
         fn->parameters[0] = fn->result = t;
+        if (!strncmp(s->name, "CSS", 3)) {
+          property(f, fn, "prototype", t, 0);
+        }
         size_t length = strlen(s->name);
         if (!f->exclude_dom &&
             ((length >= 5 && !strcmp(s->name + length - 5, "Event")) ||
