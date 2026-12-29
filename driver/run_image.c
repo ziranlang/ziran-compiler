@@ -718,7 +718,6 @@ static int memory_file(const char *name, const void *data, size_t length) {
 
 #ifdef __linux__
 #ifndef __ANDROID__
-#include <sys/sendfile.h>
 #include <sys/stat.h>
 
 /* Large regular files can go straight into the runner's immutable memory
@@ -737,20 +736,26 @@ int driver_snapshot(const char *path, CompilerImage *image) {
   }
   int fd = memory_file("ziran-image", NULL, 0);
   size_t length = (size_t)info.st_size, left = length;
-  while (left) {
-    ssize_t n = sendfile(fd, input, NULL, left);
-    if (n < 0 && errno == EINTR) {
-      continue;
+  unsigned char *dest = MAP_FAILED;
+  if (!fcntl(fd, F_SETFD, FD_CLOEXEC) && !ftruncate(fd, info.st_size)) {
+    dest = mmap(NULL, length, PROT_WRITE, MAP_SHARED, fd, 0);
+  }
+  if (dest != MAP_FAILED) {
+    while (left) {
+      ssize_t n = read(input, dest + (length - left), left);
+      if (n < 0 && errno == EINTR) {
+        continue;
+      }
+      if (n <= 0) {
+        break;
+      }
+      left -= (size_t)n;
     }
-    if (n <= 0) {
-      break;
-    }
-    left -= (size_t)n;
+    munmap(dest, length);
   }
   close(input);
-  if (!left && !fcntl(fd, F_SETFD, FD_CLOEXEC) && !lseek(fd, 0, SEEK_SET) &&
-      !fcntl(fd, F_ADD_SEALS,
-             F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL)) {
+  if (!left && !fcntl(fd, F_ADD_SEALS,
+                      F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL)) {
     void *data = mmap(NULL, length, PROT_READ, MAP_PRIVATE, fd, 0);
     if (data != MAP_FAILED) {
       image->data = data;
