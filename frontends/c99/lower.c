@@ -3555,8 +3555,10 @@ static int leaf_expression(CExpr *x, int *budget, int options) {
     return !((CVar *)x->cast)->is_global && !((CVar *)x->cast)->storage &&
            !variable_memory((CVar *)x->cast);
   case CX_MEMBER:
-    /* Only direct pointer reads. Page and view hooks can call user code. */
-    return (options & LEAF_LOADS) && x->op && x->a->kind == CX_NAME &&
+    /* Check each link back to the argument, including volatile pointers
+     * and pointed-to objects. Page and view hooks can call user code. */
+    return (options & LEAF_LOADS) && x->op &&
+           (x->a->kind == CX_NAME || x->a->kind == CX_MEMBER) &&
            x->a->type->kind == C_POINTER &&
            !(x->a->type->base->qualifiers & C_QUAL_VOLATILE) &&
            !(x->type->qualifiers & C_QUAL_VOLATILE) && !linear_aggregate(x->type) &&
