@@ -2061,6 +2061,17 @@ static uint32_t typed_narrow(Emit *e, uint32_t v, CType *to) {
 static int linear_cast(Emit *e, uint32_t v, CType *from, CType *to, uint32_t *out);
 
 static uint32_t typed_cast(Emit *e, uint32_t v, CType *from, CType *to) {
+  if (from == to) {
+    return v;
+  }
+  /* A word crosses the numeric call boundary in one conversion. Neither
+     direction needs pointer handling, narrowing or a temporary box. */
+  if (from->kind == C_DOUBLE && (to->kind == C_INT || to->kind == C_UINT)) {
+    return typed_convert(e, to->is_unsigned ? 6 : 5, ZX01_F64, ZX01_I32, v);
+  }
+  if (to->kind == C_DOUBLE && (from->kind == C_INT || from->kind == C_UINT)) {
+    return typed_convert(e, from->is_unsigned ? 4 : 3, ZX01_I32, ZX01_F64, v);
+  }
   uint32_t linear;
   if (linear_cast(e, v, from, to, &linear)) {
     return linear;
@@ -2440,6 +2451,9 @@ static CType *linear_word(void) {
 /* A complex value is an immutable {real, imag} object, as in scalar code. */
 static uint32_t linear_kind(Emit *e, CType *t) {
   (void)e;
+  if (t->kind >= C_BOOL && t->kind <= C_DOUBLE) {
+    return typed_kind(t);
+  }
   if (linear_dynamic(t) || c99_is_nonreal(t)) {
     return ZX01_DYN;
   }
@@ -4550,8 +4564,18 @@ static void emit_linear_body(CModule *m, CFn *fn) {
     e.frame = temporary(&e, ZX_OP_ARRAY, NULL, 0);
   }
   e.reserved = e.registers;
-  statement(&e, fn->body);
-  linear_return(&e, NULL);
+  /* A lone return cannot fall through. Its expression still uses the normal
+     exit, frame and nonlocal jump machinery, including source positions. */
+  CStmt *only = fn->body->kind == CS_BLOCK ? fn->body->list : NULL;
+  if (only && only->kind == CS_RETURN && !only->next) {
+    if (m->own || e.frontend->module_lines) {
+      e.code.line = (uint32_t)(only->line ? only->line : fn->body->line);
+    }
+    linear_return(&e, only->expr);
+  } else {
+    statement(&e, fn->body);
+    linear_return(&e, NULL);
+  }
   emit_unwind(&e);
   resolve_gotos(&e);
   linear_prologue(&e);
@@ -4560,6 +4584,9 @@ static void emit_linear_body(CModule *m, CFn *fn) {
 
 /* Whether a value of this type crosses to other languages as one Number. */
 static int linear_plain_number(CType *t) {
+  if (t->kind >= C_BOOL && t->kind <= C_DOUBLE) {
+    return t->kind < C_LONG || t->kind > C_ULLONG;
+  }
   return t->kind != C_VOID && !linear_dynamic(t) && !c99_is_nonreal(t) &&
          !c99_is_wide_integer(t);
 }
@@ -4584,13 +4611,16 @@ static void emit_linear_entry(CModule *m, CFn *fn) {
   size_t arity = linear_arity(fn);
   out->arity = out->locals = (uint32_t)arity;
   out->parameters = resize_array(NULL, arity ? arity : 1, 1);
-  CWords words = {0};
-  words_push(&words, fn->typed_index);
+  uint32_t local[8];
+  uint32_t *words = arity < sizeof local / sizeof *local
+                        ? local
+                        : resize_array(NULL, arity + 1, sizeof *words);
+  words[0] = fn->typed_index;
   uint32_t position = 0;
   if (result->kind == C_RECORD) {
     out->parameters[position] = ZX01_TYPED_TAG | ZX01_F64;
     uint32_t incoming = TEMP(&e, LOCAL_GET, position++);
-    words_push(&words, typed_cast(&e, incoming, real, linear_word()));
+    words[position] = typed_cast(&e, incoming, real, linear_word());
   }
   for (CVar *v = fn->params; v; v = v->next, position++) {
     int plain = linear_plain_number(v->type);
@@ -4600,11 +4630,13 @@ static void emit_linear_entry(CModule *m, CFn *fn) {
                                                                : ZX_NUMBER;
     uint32_t incoming = TEMP(&e, LOCAL_GET, position);
     CType *target = linear_address_type(v->type) ? linear_word() : v->type;
-    words_push(&words, plain ? typed_cast(&e, incoming, real, target)
-                             : linear_abi_unbox(&e, incoming, v->type));
+    words[position + 1] = plain ? typed_cast(&e, incoming, real, target)
+                                : linear_abi_unbox(&e, incoming, v->type);
   }
-  uint32_t value = temporary(&e, ZX_OP_DIRECT, words.data, words.count);
-  words_free(&words);
+  uint32_t value = temporary(&e, ZX_OP_DIRECT, words, arity + 1);
+  if (words != local) {
+    free(words);
+  }
   value = result->kind == C_VOID     ? undefined_value(&e)
           : result->kind == C_RECORD ? linear_box(&e, value, linear_word())
                                      : linear_abi_box(&e, value, result);
