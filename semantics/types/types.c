@@ -1716,6 +1716,11 @@ Node *frontend_copy_type_syntax(Arena *arena, Node *source) {
   copy->d = frontend_copy_type_syntax(arena, source->d);
   copy->items = frontend_copy_type_syntax(arena, source->items);
   copy->annotation = frontend_copy_type_syntax(arena, source->annotation);
+  /* A nested method's constraints close over the enclosing alias. Each
+   * application must resolve them against its own type arguments. */
+  if (source->kind == N_TYPE_FUNCTION) {
+    copy->type_parameters = frontend_copy_type_syntax(arena, source->type_parameters);
+  }
   copy->next = frontend_copy_type_syntax(arena, source->next);
   return copy;
 }
@@ -3840,13 +3845,14 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       if (t->kind == TYPE_ANY) {
         break;
       }
-      if (t->kind != ZX_ARRAY) {
+      /* A generic rest can be constrained to several tuple shapes. Every
+       * alternative must be an array before combining their elements. */
+      t = frontend_element(f, t);
+      if (!t) {
         source_diagnostic(n->source, n->start,
                           "TS2574: a rest element must be an array type");
         t = frontend_primitive(f, TYPE_ANY);
-        break;
       }
-      t = t->element;
     } else {
       t = frontend_union(f, t, frontend_undefined(f));
     }

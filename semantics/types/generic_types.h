@@ -599,7 +599,7 @@ static void expand_tuple_parameters(Frontend *f, Type *fn, size_t prefix, Type *
   }
   fn->parameters = parameters;
   fn->arity = count;
-  if (tuple->required) {
+  if (tuple->required || fn->required > prefix) {
     fn->required = prefix + tuple->required;
   }
   fn->rest = tuple->rest;
@@ -1220,7 +1220,8 @@ static Type *distribute_conditional(Frontend *f, Scope *scope, Node *conditional
  * a return type cannot erase a conflicting inference from an argument. */
 static Type *align_signature(Frontend *f, Type *from, Type *to) {
   Node *a = from->syntax;
-  if (!a || a->kind != N_TYPE_FUNCTION || !a->type_parameters) {
+  if (!a || (a->kind != N_TYPE_FUNCTION && !(a->kind == N_FUNCTION && a->annotation)) ||
+      !a->type_parameters) {
     return from;
   }
   Scope *local = frontend_scope(f, a->scope, a);
@@ -1243,7 +1244,9 @@ static Type *align_signature(Frontend *f, Type *from, Type *to) {
       }
     }
     if (!candidate && to->result->kind != ZX_VOID) {
-      candidate = infer_argument(f, a->scope, a->a, p->text, to->result);
+      candidate =
+          infer_argument(f, a->scope, a->kind == N_FUNCTION ? a->annotation : a->a,
+                         p->text, to->result);
     }
     if (!candidate && !p->a) {
       candidate = frontend_primitive(f, TYPE_UNKNOWN);
@@ -1260,6 +1263,11 @@ static Type *align_signature(Frontend *f, Type *from, Type *to) {
     }
   }
   Node single = *a;
+  if (a->kind == N_FUNCTION) {
+    single.kind = N_TYPE_FUNCTION;
+    single.a = a->annotation;
+    single.annotation = single.b = single.c = NULL;
+  }
   single.next = single.type_parameters = NULL;
   Node *signature = copy_type_syntax(f, &single);
   return frontend_type(f, local, signature);
@@ -2935,6 +2943,12 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
         if (source->kind == ZX_FUNCTION && p->annotation &&
             p->annotation->kind == N_TYPE_FUNCTION && p->next &&
             (p->next->flags & F_REST)) {
+          if (source->syntax && source->syntax->type_parameters &&
+              bare_parameter(p->next->annotation, param->text) &&
+              p->annotation->items && (p->annotation->items->flags & F_REST) &&
+              bare_parameter(p->annotation->items->annotation, param->text)) {
+            continue;
+          }
           value = infer_callback_split(f, scope, p, actual->next, source, param->text);
           if (value) {
             break;
@@ -2951,7 +2965,12 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
           /* A generic callback returns a type in its own scope. Instantiate
            * the entire result, including unions of arrays and nested objects,
            * with the input types already determined by the enclosing call. */
-          if (signature_variable(source, value)) {
+          if (p->annotation->items && (p->annotation->items->flags & F_REST) &&
+              p->annotation->items->annotation &&
+              p->annotation->items->annotation->kind == N_TYPE_NAME) {
+            Type *target = frontend_type(f, local, copy_type_syntax(f, p->annotation));
+            value = align_signature(f, source, target)->result;
+          } else if (signature_variable(source, value)) {
             value = callback_result(local, p->annotation, source);
           } else if (p->annotation->type && source->syntax->kind == N_TYPE_FUNCTION) {
             Type *target = instantiate_inferred_result(f, local, p->annotation->type);
