@@ -6,7 +6,7 @@
 /* Attributes belong to the inode. Image files have a user namespace, with
  * no security labels or other metadata from the embedding filesystem. */
 static inline __c_file *__c_xattr_file(int fd) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return NULL;
   }

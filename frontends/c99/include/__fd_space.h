@@ -15,7 +15,7 @@
  * descriptor writes are already visible to every handle of the inode. */
 static inline int posix_fadvise64(int fd, off64_t offset, off64_t length, int advice) {
   int saved = errno;
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   errno = saved;
   if (!d) {
     return EBADF;
@@ -41,7 +41,7 @@ static inline int posix_fadvise(int fd, off_t offset, off_t length, int advice) 
 }
 
 static inline int fsync(int fd) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }
@@ -53,7 +53,7 @@ static inline int fdatasync(int fd) {
 }
 
 static inline int isatty(int fd) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (d && d->terminal) {
     return 1;
   }
@@ -64,7 +64,7 @@ static inline int isatty(int fd) {
 }
 
 static inline int fallocate64(int fd, int mode, off64_t offset, off64_t length) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }

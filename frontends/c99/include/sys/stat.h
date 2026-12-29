@@ -212,7 +212,7 @@ static inline int fstat64(int fd, struct stat64 *out) {
 }
 
 static inline int fchmod(int fd, mode_t mode) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }

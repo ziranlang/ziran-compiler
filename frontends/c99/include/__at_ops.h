@@ -1,6 +1,31 @@
 #ifndef ZIRAN_C99_LIBC_AT_OPS_H
 #define ZIRAN_C99_LIBC_AT_OPS_H
 
+static inline __c_file *__c_metadata_fd(int fd, int allow_path) {
+  struct __c_description *d = allow_path ? __c_get_fd(fd) : __c_get_io_fd(fd);
+  if (!d) {
+    return NULL;
+  }
+  __c_file *file = d->endpoint ? d->endpoint->fifo : d->file;
+  if (!file) {
+    errno = ENOTSUP;
+  }
+  return file;
+}
+
+static inline __c_file *__c_metadata_at(int fd, const char *path, int flags) {
+  if (!path || !*path) {
+    if (flags & AT_EMPTY_PATH) {
+      return fd == AT_FDCWD ? __c_find_path(".", 1) : __c_metadata_fd(fd, 1);
+    }
+    errno = path ? ENOENT : EFAULT;
+    return NULL;
+  }
+  char joined[FILENAME_MAX];
+  path = __c_at_path(fd, path, joined);
+  return path ? __c_find_path(path, !(flags & AT_SYMLINK_NOFOLLOW)) : NULL;
+}
+
 /* Resolve directory handles independently. A symlink stores its target
  * verbatim, whereas a hard link adds a name for a particular inode. */
 static inline int unlinkat(int fd, const char *path, int flags) {
@@ -12,7 +37,11 @@ static inline int unlinkat(int fd, const char *path, int flags) {
   if (!path) {
     return -1;
   }
-  return flags ? rmdir(path) : unlink(path);
+  char name[FILENAME_MAX];
+  if (__c_path_name(path, name, 0) || __c_writable_parent(name)) {
+    return -1;
+  }
+  return flags ? rmdir(name) : unlink(name);
 }
 
 static inline int symlinkat(const char *target, int fd, const char *path) {
@@ -22,6 +51,19 @@ static inline int symlinkat(const char *target, int fd, const char *path) {
 }
 
 static inline ssize_t readlinkat(int fd, const char *path, char *buffer, size_t size) {
+  if (!*path && fd != AT_FDCWD) {
+    struct __c_description *d = __c_get_fd(fd);
+    if (!d) {
+      return -1;
+    }
+    if (!size) {
+      return __c_path_error(EINVAL);
+    }
+    if (!d->file || !d->file->symlink) {
+      return __c_path_error(ENOENT);
+    }
+    return __c_link_text(d->file, buffer, size);
+  }
   char joined[FILENAME_MAX];
   path = __c_at_path(fd, path, joined);
   return path ? readlink(path, buffer, size) : -1;
@@ -35,10 +77,22 @@ static inline ssize_t __readlinkat_chk(int fd, const char *path, char *buffer,
 
 static inline int linkat(int from, const char *target, int to, const char *path,
                          int flags) {
-  if (flags & ~AT_SYMLINK_FOLLOW) {
+  if (flags & ~(AT_SYMLINK_FOLLOW | AT_EMPTY_PATH)) {
     return __c_path_error(EINVAL);
   }
   char a[FILENAME_MAX], b[FILENAME_MAX], resolved[FILENAME_MAX];
+  if (!*target && (flags & AT_EMPTY_PATH)) {
+    __c_file *file = __c_metadata_at(from, target, flags);
+    if (!file) {
+      return -1;
+    }
+    /* A retained description cannot resurrect an unlinked inode. */
+    if (!file->name && !file->aliases) {
+      return __c_path_error(ENOENT);
+    }
+    path = __c_at_path(to, path, b);
+    return path ? __c_link_inode(NULL, path, 0, file) : -1;
+  }
   target = __c_at_path(from, target, a);
   if (!target) {
     return -1;
@@ -54,18 +108,13 @@ static inline int linkat(int from, const char *target, int to, const char *path,
 }
 
 static inline int faccessat(int fd, const char *path, int mode, int flags) {
-  if (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW)) {
+  if (flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) {
     return __c_path_error(EINVAL);
   }
   if (mode & ~7) {
     return __c_path_error(EINVAL);
   }
-  char joined[FILENAME_MAX];
-  path = __c_at_path(fd, path, joined);
-  if (!path) {
-    return -1;
-  }
-  __c_file *file = __c_find_path(path, !(flags & AT_SYMLINK_NOFOLLOW));
+  __c_file *file = __c_metadata_at(fd, path, flags);
   return file ? __c_access_file(file, mode) : -1;
 }
 
@@ -98,6 +147,9 @@ static inline int renameat2(int from, const char *source, int to,
   }
   if (file == &__c_root || !strcmp(dst, "/")) {
     return __c_path_error(EBUSY);
+  }
+  if (__c_writable_parent(src) || __c_writable_parent(dst)) {
+    return -1;
   }
   if (__c_below(dst, src)) {
     return __c_path_error(EINVAL);

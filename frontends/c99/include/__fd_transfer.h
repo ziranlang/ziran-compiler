@@ -24,8 +24,8 @@ static inline int close_range(unsigned first, unsigned last, int flags) {
  * open file description, including when it has other descriptor aliases. */
 static inline ssize_t __c_transfer(int in, off64_t *from, int out, off64_t *to,
                                    size_t count, int copy) {
-  struct __c_description *src = __c_get_fd(in);
-  struct __c_description *dst = __c_get_fd(out);
+  struct __c_description *src = __c_get_io_fd(in);
+  struct __c_description *dst = __c_get_io_fd(out);
   if (!src || !dst || (src->flags & O_ACCMODE) == O_WRONLY ||
       (dst->flags & O_ACCMODE) == O_RDONLY) {
     return __c_path_error(EBADF);
@@ -104,7 +104,7 @@ static inline int sync_file_range(int fd, off64_t offset, off64_t length,
 }
 
 static inline ssize_t readahead(int fd, off64_t offset, size_t length) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d || (d->flags & O_ACCMODE) == O_WRONLY) {
     return __c_path_error(EBADF);
   }

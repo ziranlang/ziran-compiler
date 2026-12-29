@@ -144,7 +144,7 @@ static inline void *mmap64(void *hint, size_t length, int prot, int flags, int f
   }
   __c_file *file = NULL;
   if (!(flags & MAP_ANONYMOUS)) {
-    struct __c_description *d = __c_get_fd(fd);
+    struct __c_description *d = __c_get_io_fd(fd);
     if (!d) {
       return MAP_FAILED;
     }

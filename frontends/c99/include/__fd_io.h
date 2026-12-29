@@ -7,7 +7,7 @@
  * provider. */
 static inline ssize_t __c_fd_read(int fd, void *buffer, size_t size, off64_t offset,
                                   int positioned) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d || (d->flags & O_ACCMODE) == O_WRONLY) {
     return __c_path_error(EBADF);
   }
@@ -63,7 +63,7 @@ static inline ssize_t __c_fd_read(int fd, void *buffer, size_t size, off64_t off
 
 static inline ssize_t __c_fd_write(int fd, const void *buffer, size_t size,
                                    off64_t offset, int positioned) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d || (d->flags & O_ACCMODE) == O_RDONLY) {
     return __c_path_error(EBADF);
   }

@@ -87,6 +87,9 @@ static inline int chdir(const char *path) {
   if (!file->directory) {
     return __c_path_error(ENOTDIR);
   }
+  if (!(file->mode & 0100)) {
+    return __c_path_error(EACCES);
+  }
   strcpy(__c_cwd, file->name);
   return 0;
 }
@@ -112,8 +115,43 @@ static inline int access(const char *path, int mode) {
   return __c_access_file(file, mode);
 }
 
-static inline int __c_add_link(const char *target, const char *path, int symbolic) {
+/* Check the resolved parent, which can differ from the starting dirfd. */
+static inline int __c_writable_parent(char *name) {
+  char *slash = strrchr(name, '/');
+  __c_file *parent = &__c_root;
+  if (slash != name) {
+    *slash = 0;
+    parent = __c_at(name);
+    *slash = '/';
+  }
+  if (!parent) {
+    return __c_path_error(ENOENT);
+  }
+  return __c_access_file(parent, W_OK | X_OK);
+}
+
+static inline int __c_link_inode(const char *target, const char *path, int symbolic,
+                                 __c_file *file) {
   char name[FILENAME_MAX];
+  if (file && file->directory) {
+    return __c_path_error(EPERM);
+  }
+  if (__c_path_name(path, name, 0)) {
+    return -1;
+  }
+  if (__c_at(name)) {
+    return __c_path_error(EEXIST);
+  }
+  if (__c_writable_parent(name)) {
+    return -1;
+  }
+  if (file && file->aliases + (file->name != NULL) >= __C_LINK_MAX) {
+    return __c_path_error(EMLINK);
+  }
+  return __c_make_link(target, name, symbolic, file) ? __c_path_error(ENOMEM) : 0;
+}
+
+static inline int __c_add_link(const char *target, const char *path, int symbolic) {
   if (!*target) {
     return __c_path_error(ENOENT);
   }
@@ -126,20 +164,8 @@ static inline int __c_add_link(const char *target, const char *path, int symboli
     if (!file) {
       return -1;
     }
-    if (file->directory) {
-      return __c_path_error(EPERM);
-    }
   }
-  if (__c_path_name(path, name, 0)) {
-    return -1;
-  }
-  if (__c_at(name)) {
-    return __c_path_error(EEXIST);
-  }
-  if (file && file->aliases + (file->name != NULL) >= __C_LINK_MAX) {
-    return __c_path_error(EMLINK);
-  }
-  return __c_make_link(target, name, symbolic, file) ? __c_path_error(ENOMEM) : 0;
+  return __c_link_inode(target, path, symbolic, file);
 }
 
 static inline int symlink(const char *target, const char *path) {
@@ -148,6 +174,14 @@ static inline int symlink(const char *target, const char *path) {
 
 static inline int link(const char *target, const char *path) {
   return __c_add_link(target, path, 0);
+}
+
+static inline ssize_t __c_link_text(__c_file *file, char *buffer, size_t size) {
+  if (size > file->length) {
+    size = file->length;
+  }
+  memcpy(buffer, file->symlink, size);
+  return (ssize_t)size;
 }
 
 static inline ssize_t readlink(const char *path, char *buffer, size_t size) {
@@ -161,11 +195,7 @@ static inline ssize_t readlink(const char *path, char *buffer, size_t size) {
   if (!file->symlink) {
     return __c_path_error(EINVAL);
   }
-  if (size > file->length) {
-    size = file->length;
-  }
-  memcpy(buffer, file->symlink, size);
-  return (ssize_t)size;
+  return __c_link_text(file, buffer, size);
 }
 
 static inline ssize_t __readlink_chk(const char *path, char *buffer, size_t size,
@@ -208,6 +238,9 @@ static inline int __c_mkdir_mode(const char *path, mode_t mode) {
   }
   if (__c_at(name)) {
     return __c_path_error(EEXIST);
+  }
+  if (__c_writable_parent(name)) {
+    return -1;
   }
   __c_file *dir = __c_create(name, 1);
   if (!dir) {

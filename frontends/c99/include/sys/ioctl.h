@@ -50,7 +50,7 @@ static inline int __c_ioctl_available(struct __c_description *d, int *out) {
 }
 
 static inline int __ioctl(int fd, unsigned long op, void *arg) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }

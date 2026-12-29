@@ -109,6 +109,10 @@ static inline int __c_resolve_ex(const char *path, char *out, int follow, int mi
     if (!*path) {
       break;
     }
+    __c_file *parent = __c_at(out);
+    if (parent && !(parent->mode & 0100)) {
+      return -6;
+    }
     const char *part = path;
     while (*path && *path != '/') {
       path++;
@@ -178,6 +182,9 @@ static inline int __c_path_name(const char *path, char *name, int follow) {
   if (!result) {
     return 0;
   }
+  if (result == -6) {
+    return __c_path_error(EACCES);
+  }
   if (result == -2) {
     return __c_path_error(ELOOP);
   }
@@ -230,7 +237,7 @@ static inline __c_file *__c_create(const char *name, int directory) {
 static inline int __c_make_link(const char *target, const char *name, int symbolic,
                                 __c_file *inode) {
   char path[FILENAME_MAX];
-  if (!*target || __c_entry_name(name, path) || __c_at(path)) {
+  if ((symbolic && !*target) || __c_entry_name(name, path) || __c_at(path)) {
     return -1;
   }
   if (!symbolic && (!inode || inode->directory)) {

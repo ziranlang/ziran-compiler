@@ -42,7 +42,7 @@ static inline int __c_set_times(__c_file *file, const struct timespec *times) {
 }
 
 static inline int futimens(int fd, const struct timespec *times) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }
@@ -54,17 +54,12 @@ static inline int futimens(int fd, const struct timespec *times) {
 
 static inline int utimensat(int fd, const char *path, const struct timespec *times,
                             int flags) {
-  if (flags & ~AT_SYMLINK_NOFOLLOW) {
+  if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) {
     return __c_path_error(EINVAL);
   }
   if (!path) {
     return flags ? __c_path_error(EINVAL) : futimens(fd, times);
   }
-  char joined[FILENAME_MAX];
-  path = __c_at_path(fd, path, joined);
-  if (!path) {
-    return -1;
-  }
-  return __c_set_times(__c_find_path(path, !(flags & AT_SYMLINK_NOFOLLOW)), times);
+  return __c_set_times(__c_metadata_at(fd, path, flags), times);
 }
 #endif

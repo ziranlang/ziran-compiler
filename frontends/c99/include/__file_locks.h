@@ -32,7 +32,7 @@ static inline int lockf64(int fd, int cmd, off64_t length) {
   if (cmd < F_ULOCK || cmd > F_TEST) {
     return __c_path_error(EINVAL);
   }
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }

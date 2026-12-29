@@ -248,6 +248,9 @@ scan:
     unsigned flags = 0;
     if (fd >= 0) {
       struct __c_description *d = fd < __C_FD_LIMIT ? __c_slots[fd].description : NULL;
+      if (d && (d->flags & O_PATH)) {
+        d = NULL;
+      }
       if (!waited && d) {
         limit = __c_timer_limit(d, items[i].events, limit);
       }

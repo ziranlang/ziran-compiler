@@ -79,7 +79,7 @@ static inline FILE *fdopen(int fd, const char *mode) {
     errno = EINVAL;
     return NULL;
   }
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return NULL;
   }
@@ -114,7 +114,7 @@ static inline FILE *fdopen(int fd, const char *mode) {
 }
 
 static inline int vdprintf(int fd, const char *format, va_list args) {
-  if (!__c_get_fd(fd)) {
+  if (!__c_get_io_fd(fd)) {
     return -1;
   }
   FILE output = {0};

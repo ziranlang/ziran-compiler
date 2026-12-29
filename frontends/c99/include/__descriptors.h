@@ -52,6 +52,16 @@ static inline struct __c_description *__c_get_fd(int fd) {
   return __c_slots[fd].description;
 }
 
+/* Path handles retain an inode but never grant access to its contents. */
+static inline struct __c_description *__c_get_io_fd(int fd) {
+  struct __c_description *d = __c_get_fd(fd);
+  if (d && (d->flags & O_PATH)) {
+    errno = EBADF;
+    return NULL;
+  }
+  return d;
+}
+
 static inline int __c_free_fd(int minimum) {
   __c_fd_init();
   if (minimum < 0 || minimum >= __C_FD_LIMIT) {
@@ -125,10 +135,12 @@ static inline int __c_description_put(struct __c_description *d) {
   if (!--d->references) {
     __c_unwatch_all(d);
     if (d->file) {
-      __c_file_event(d->file, d->file->name,
-                     (d->flags & O_ACCMODE) == O_RDONLY ? __C_IN_CLOSE_NOWRITE
-                                                        : __C_IN_CLOSE_WRITE,
-                     0);
+      if (!(d->flags & O_PATH)) {
+        __c_file_event(d->file, d->file->name,
+                       (d->flags & O_ACCMODE) == O_RDONLY ? __C_IN_CLOSE_NOWRITE
+                                                          : __C_IN_CLOSE_WRITE,
+                       0);
+      }
       d->file->handles--;
       __c_dispose(d->file);
       free(d);
@@ -151,7 +163,7 @@ static inline int __c_close_fd(int fd) {
   if (!d) {
     return -1;
   }
-  if (d->file) {
+  if (d->file && !(d->flags & O_PATH)) {
     __c_drop_ranges(d->file);
   }
   __c_slots[fd].description = NULL;
@@ -221,6 +233,10 @@ static inline int fcntl(int fd, int cmd, ...) {
   }
   if (cmd == F_GETFD) {
     return __c_slots[fd].flags;
+  }
+  if ((d->flags & O_PATH) && cmd != F_DUPFD && cmd != F_DUPFD_CLOEXEC &&
+      cmd != F_SETFD) {
+    return __c_path_error(EBADF);
   }
   if (cmd == F_GET_SEALS || cmd == F_ADD_SEALS) {
     if (!d->file || !d->file->memfd) {
@@ -323,7 +339,11 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
   if (!path) {
     return -1;
   }
-  struct __c_terminal *master = __c_find_master(path);
+  int path_only = flags & O_PATH;
+  if (path_only) {
+    flags &= O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+  }
+  struct __c_terminal *master = path_only ? NULL : __c_find_master(path);
   if (master) {
     return __c_port_open(master, flags);
   }
@@ -338,26 +358,30 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
     if (exclusive) {
       return __c_path_error(EEXIST);
     }
-    if (file->symlink) {
+    if (file->symlink && !path_only) {
       return __c_path_error(ELOOP);
     }
     if ((flags & O_DIRECTORY) && !file->directory) {
       return __c_path_error(ENOTDIR);
     }
-    if (file->directory && (access_mode != O_RDONLY || (flags & O_TRUNC))) {
-      return __c_path_error(EISDIR);
-    }
-    if ((access_mode != O_WRONLY && !(file->mode & 0400)) ||
-        ((access_mode != O_RDONLY || (flags & O_TRUNC)) && !(file->mode & 0200))) {
-      return __c_path_error(EACCES);
-    }
-    if (__c_is_fifo(file)) {
-      return __c_fifo_open(file, flags);
+    if (!path_only) {
+      if (file->directory && (access_mode != O_RDONLY || (flags & O_TRUNC))) {
+        return __c_path_error(EISDIR);
+      }
+      if ((access_mode != O_WRONLY && !(file->mode & 0400)) ||
+          ((access_mode != O_RDONLY || (flags & O_TRUNC)) && !(file->mode & 0200))) {
+        return __c_path_error(EACCES);
+      }
+      if (__c_is_fifo(file)) {
+        return __c_fifo_open(file, flags);
+      }
     }
   } else if (!create) {
     return __c_path_error(ENOENT);
   } else if (flags & O_DIRECTORY) {
     return __c_path_error(EINVAL);
+  } else if (__c_writable_parent(name)) {
+    return -1;
   }
   int fd = __c_free_fd(0);
   if (fd < 0) {
@@ -377,7 +401,9 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
   } else if (flags & O_TRUNC) {
     __c_resize_file(file, 0);
   }
-  __c_file_event(file, name, __C_IN_OPEN, 0);
+  if (!path_only) {
+    __c_file_event(file, name, __C_IN_OPEN, 0);
+  }
   file->handles++;
   d->file = file;
   d->flags = flags & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC | O_NOCTTY);
@@ -389,7 +415,7 @@ static inline int __c_fd_open(int dirfd, const char *path, int flags, mode_t mod
 
 #define __C_OPEN_MODE(flags)                                                           \
   mode_t mode = 0;                                                                     \
-  if ((flags) & O_CREAT) {                                                             \
+  if (((flags) & (O_CREAT | O_PATH)) == O_CREAT) {                                     \
     va_list args;                                                                      \
     va_start(args, flags);                                                             \
     mode = va_arg(args, mode_t);                                                       \
@@ -434,7 +460,7 @@ static inline int creat64(const char *path, mode_t mode) {
 }
 
 static inline int __openat_2(int fd, const char *path, int flags) {
-  if (flags & O_CREAT) {
+  if ((flags & (O_CREAT | O_PATH)) == O_CREAT) {
     abort();
   }
   return __c_fd_open(fd, path, flags, 0);
@@ -459,7 +485,7 @@ static inline int fchdir(int fd) {
 }
 
 static inline int ftruncate64(int fd, off64_t length) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }
@@ -474,7 +500,7 @@ static inline int ftruncate(int fd, off_t length) {
 }
 
 static inline off64_t lseek64(int fd, off64_t offset, int origin) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }

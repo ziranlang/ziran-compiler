@@ -17,6 +17,7 @@
 #define O_SYNC 1052672
 #define O_DIRECTORY 00200000
 #define O_NOFOLLOW 00400000
+#define O_PATH 010000000
 #define AT_FDCWD (-100)
 #define F_DUPFD 0
 #define F_GETFD 1

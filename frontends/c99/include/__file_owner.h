@@ -2,31 +2,6 @@
 #define ZIRAN_C99_FILE_OWNER_H
 #include <__identity.h>
 
-static inline __c_file *__c_metadata_fd(int fd) {
-  struct __c_description *d = __c_get_fd(fd);
-  if (!d) {
-    return NULL;
-  }
-  __c_file *file = d->endpoint ? d->endpoint->fifo : d->file;
-  if (!file) {
-    errno = ENOTSUP;
-  }
-  return file;
-}
-
-static inline __c_file *__c_metadata_at(int fd, const char *path, int flags) {
-  if (!path || !*path) {
-    if (flags & AT_EMPTY_PATH) {
-      return fd == AT_FDCWD ? __c_find_path(".", 1) : __c_metadata_fd(fd);
-    }
-    errno = path ? ENOENT : EFAULT;
-    return NULL;
-  }
-  char joined[FILENAME_MAX];
-  path = __c_at_path(fd, path, joined);
-  return path ? __c_find_path(path, !(flags & AT_SYMLINK_NOFOLLOW)) : NULL;
-}
-
 /* The image namespace maps just the caller's effective UID and GID.
  * Reject unmapped IDs. No operation changes host filesystem ownership. */
 static inline int __c_file_identity(uid_t *uid, gid_t *gid) {
@@ -87,6 +62,6 @@ static inline int lchown(const char *path, uid_t owner, gid_t group) {
 }
 
 static inline int fchown(int fd, uid_t owner, gid_t group) {
-  return __c_chown_file(__c_metadata_fd(fd), owner, group);
+  return __c_chown_file(__c_metadata_fd(fd, 0), owner, group);
 }
 #endif

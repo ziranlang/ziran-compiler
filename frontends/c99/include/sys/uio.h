@@ -9,7 +9,7 @@ static inline ssize_t __c_vector_io(int fd, const struct iovec *list, int count,
   if (count < 0 || count > IOV_MAX || (positioned && offset < 0)) {
     return __c_path_error(EINVAL);
   }
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }
@@ -87,7 +87,7 @@ static inline ssize_t pwritev(int fd, const struct iovec *list, int count,
 
 static inline ssize_t __c_vector_io2(int fd, const struct iovec *list, int count,
                                      off64_t offset, int flags, int writing) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }

@@ -88,7 +88,7 @@ static inline int __c_dir_refresh(DIR *dir) {
 /* On success closedir owns the descriptor. A failed fdopendir leaves it
  * with its caller, including when the snapshot could not be allocated. */
 static inline DIR *fdopendir(int fd) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return NULL;
   }

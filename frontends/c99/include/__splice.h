@@ -25,7 +25,7 @@ static inline ssize_t __c_splice(int in, off64_t *from, int out, off64_t *to,
   if (!length) {
     return 0;
   }
-  struct __c_description *src = __c_get_fd(in), *dst = __c_get_fd(out);
+  struct __c_description *src = __c_get_io_fd(in), *dst = __c_get_io_fd(out);
   if (!src || !dst || (src->flags & O_ACCMODE) == O_WRONLY ||
       (dst->flags & O_ACCMODE) == O_RDONLY) {
     return __c_path_error(EBADF);
@@ -149,7 +149,7 @@ static inline ssize_t vmsplice(int fd, const struct iovec *v, size_t count,
   if (count > IOV_MAX || (flags & ~15U)) {
     return __c_path_error(EINVAL);
   }
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }

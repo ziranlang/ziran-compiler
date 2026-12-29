@@ -9,7 +9,7 @@
 /* Locks follow an open description through dup. A conversion releases its
  * previous lock even if the new request conflicts with another open. */
 static inline int flock(int fd, int op) {
-  struct __c_description *d = __c_get_fd(fd);
+  struct __c_description *d = __c_get_io_fd(fd);
   if (!d) {
     return -1;
   }
