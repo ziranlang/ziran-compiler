@@ -16,10 +16,10 @@
   },
   "spec": {
     "repository": "https://git.waozi.xyz/ziran/zx-spec.git",
-    "revision": "bd1939def840a2f876485cf7336621ab1ccca76e"
+    "revision": "84bab56fcaf47814003f9e895dbda0b48ff81786"
   },
   "runtime": {
     "repository": "https://git.waozi.xyz/ziran/zx-runtime.git",
-    "revision": "01e9b2d28f977ef6977bf12b936ff230fedafed3"
+    "revision": "141f307ececde04fd5beb221053112f7758d1415"
   }
 }
