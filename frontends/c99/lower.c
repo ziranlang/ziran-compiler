@@ -4091,17 +4091,40 @@ static uint32_t linear_value(Emit *e, CExpr *x) {
   return typed_value(e, x);
 }
 
-/* Encode dense integer tables in the same little-endian layout as linear
- * stores. Leave expressions, relocations and unusual layouts to linear_init. */
+/* ORs of int flags have no intermediate narrowing or runtime effects. */
+static int table_integer(C99 *c, CExpr *expr, uint64_t *value) {
+  if (expr->kind == CX_BINARY && expr->op == '|' && expr->type->kind == C_INT &&
+      expr->a->type->kind == C_INT && expr->b->type->kind == C_INT) {
+    uint64_t a, b;
+    if (table_integer(c, expr->a, &a) && table_integer(c, expr->b, &b)) {
+      *value = a | b;
+      return 1;
+    }
+    return 0;
+  }
+  return c99_integer_literal(c, expr, value);
+}
+
+/* Encode dense tables in the same little-endian layout as linear stores.
+ * Leave other expressions, relocations and unusual layouts to linear_init. */
 static int table_bytes(C99 *c, CType *type, CExpr *init, unsigned char *out,
-                       size_t size) {
+                       size_t size, size_t *padding) {
   uint64_t value;
   if (c99_is_integer(type) && type->kind != C_BOOL && size <= 8 &&
-      c99_integer_literal(c, init, &value)) {
+      table_integer(c, init, &value)) {
     for (size_t i = 0; i < size; i++) {
       out[i] = (unsigned char)(value >> (8 * i));
     }
     return 1;
+  }
+  if (type->kind == C_ARRAY && padding) {
+    CExpr *string = c99_string_initializer(type, init);
+    if (string && string->length <= size) {
+      /* The zeroed row supplies the terminator and any padding. */
+      *padding += size - string->length;
+      memcpy(out, string->text, string->length);
+      return 1;
+    }
   }
   if (init->kind != CX_INITIALIZER) {
     return 0;
@@ -4109,7 +4132,8 @@ static int table_bytes(C99 *c, CType *type, CExpr *init, unsigned char *out,
   if (type->kind == C_ARRAY) {
     size_t stride = c99_sizeof(c, type->base);
     for (CExpr *v = init->args; v; v = v->next) {
-      if (!stride || stride > size || !table_bytes(c, type->base, v, out, stride)) {
+      if (!stride || stride > size ||
+          !table_bytes(c, type->base, v, out, stride, padding)) {
         return 0;
       }
       out += stride;
@@ -4127,7 +4151,7 @@ static int table_bytes(C99 *c, CType *type, CExpr *init, unsigned char *out,
     }
     size_t width = c99_sizeof(c, field->type);
     if (width > size - field->offset ||
-        !table_bytes(c, field->type, v, out + field->offset, width)) {
+        !table_bytes(c, field->type, v, out + field->offset, width, padding)) {
       return 0;
     }
   }
@@ -4163,12 +4187,17 @@ static int string_rows(Emit *e, CType *row, CExpr *items, size_t stride,
         return 0;
       }
       if (t->kind == C_POINTER) {
-        if (t->base->kind != C_CHAR || value->kind != CX_STRING ||
-            value->type->base->kind != C_CHAR || width < 4) {
+        if (t->base->kind != C_CHAR || width < 4) {
+          return 0;
+        }
+        CExpr *literal =
+            value->kind == CX_CAST && value->type->kind == C_POINTER ? value->a : value;
+        if (!(literal->kind == CX_INT && literal->integer == 0) &&
+            !(value->kind == CX_STRING && value->type->base->kind == C_CHAR)) {
           return 0;
         }
       } else if (!c99_is_integer(t) ||
-                 !table_bytes(c, t, value, bytes + offset, width)) {
+                 !table_bytes(c, t, value, bytes + offset, width, NULL)) {
         return 0;
       }
       if (!field) {
@@ -4188,12 +4217,20 @@ static void relocate_strings(Emit *e, uint32_t at, CType *row, CExpr *items,
                              size_t stride, size_t size, unsigned char *bytes) {
   CMember *fields = row->kind == C_RECORD ? row->record->members : NULL;
   unsigned char *dest = bytes;
+  int nullable = 0;
   for (CExpr *item = items; item; item = item->next, dest += stride) {
     CMember *field = fields;
     CExpr *value = fields ? item->args : item;
     do {
       if (!field || field->type->kind == C_POINTER) {
-        uint32_t relative = linear_literal(e, value)->offset;
+        /* Offset zero can name a real string. UINT32_MAX cannot be the
+         * start of a terminated string inside a portable static block. */
+        uint32_t relative = UINT32_MAX;
+        if (value->kind == CX_STRING) {
+          relative = linear_literal(e, value)->offset;
+        } else {
+          nullable = 1;
+        }
         size_t offset = field ? field->offset : 0;
         for (size_t i = 0; i < 4; i++) {
           dest[offset + i] = (unsigned char)(relative >> (8 * i));
@@ -4214,6 +4251,11 @@ static void relocate_strings(Emit *e, uint32_t at, CType *row, CExpr *items,
       uint32_t slot = linear_offset(e, cursor, field ? field->offset : 0);
       uint32_t offset = TEMP(e, TYPED_LOAD, ZX_LOAD_I32, slot);
       uint32_t address = typed_op(e, ZX01_I32, ZX01_ADD, e->static_reg, offset);
+      if (nullable) {
+        uint32_t missing =
+            typed_compare(e, ZX01_I32, 0, offset, linear_word_const(e, UINT32_MAX));
+        address = TEMP(e, TYPED_SELECT, missing, linear_word_const(e, 0), address);
+      }
       linear_store(e, slot, address, field ? field->type : row);
     }
     field = field ? field->next : NULL;
@@ -4240,7 +4282,10 @@ static int linear_table(Emit *e, uint32_t at, CType *type, CExpr *init) {
     return 0;
   }
   unsigned char *bytes = calloc(size, 1);
-  int packed = bytes && table_bytes(e->m->c, type, init, bytes, size);
+  /* Sparse character arrays are smaller as individual literal copies. */
+  size_t padding = 0;
+  int packed = bytes && table_bytes(e->m->c, type, init, bytes, size, &padding) &&
+               padding <= count * 32 + size / 16;
   if (packed) {
     uint32_t data = byte_string(e, (const char *)bytes, size, 0);
     linear_memory(e, ZX_MEMORY_DATA, at, data, at);
