@@ -80,7 +80,7 @@ const char *parse_property_name(Parser *);
 void parse_semicolon(Parser *);
 void parse_expected(Parser *, const char *);
 void parse_pair_computed_accessors(Node *getter, Node *setter);
-void parse_member_name(Parser *, Node *);
+void parse_member_name(Parser *, Node *, int type_member);
 int parse_pattern_signature(Lexer);
 void signature_parameters(Node *, int function_type);
 void parse_check_accessor(Node *fn, size_t name_start, int setter);

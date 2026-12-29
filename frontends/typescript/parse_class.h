@@ -2409,7 +2409,12 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                           "TS18012: '#constructor' is a reserved word.");
       }
     } else {
-      parse_member_name(p, member);
+      parse_member_name(p, member, 0);
+      if (member->flags & F_MAPPED) {
+        source_diagnostic(
+            l->source, member->name_start,
+            "TS7061: A mapped type may not declare properties or methods.");
+      }
       if (js_class && is_static && !computed && member->text &&
           (!strcmp(member->text, "prototype") ||
            (!strcmp(member->text, "constructor") && !token_is(l, "(")))) {

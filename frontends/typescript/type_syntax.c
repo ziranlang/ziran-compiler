@@ -231,7 +231,7 @@ const char *parse_property_name(Parser *p) {
 
 /* Keep a computed key as an expression for evaluation and index typing. A
  * literal or qualified name also has a stable spelling for member lookup. */
-void parse_member_name(Parser *p, Node *member) {
+void parse_member_name(Parser *p, Node *member, int type_member) {
   Lexer *l = &p->lex;
   member->name_start = l->token.start;
   if (!token_take(l, "[")) {
@@ -246,7 +246,10 @@ void parse_member_name(Parser *p, Node *member) {
     optional_parameter =
         token_is(&after, "]") || token_is(&after, ":") || token_is(&after, ",");
   }
-  if (l->token.kind == TOK_NAME && token_is(&look, "in")) {
+  Lexer domain = look;
+  int mapped = l->token.kind == TOK_NAME && token_take(&domain, "in");
+  if (mapped && (type_member || (!frontend_javascript_source(l->source) &&
+                                 domain.token.kind == TOK_NAME))) {
     member->text = parse_name(p);
     member->flags |= F_MAPPED;
     token_expect(l, "in");
@@ -848,7 +851,13 @@ static Node *type_atom(Parser *p) {
       if (accessor) {
         *l = look;
       }
-      parse_member_name(p, prop);
+      parse_member_name(p, prop, 1);
+      if ((prop->flags & F_MAPPED) && (!mapped || outer_this == THIS_TYPE_INTERFACE)) {
+        Node *at = n->items ? n->items : prop;
+        source_diagnostic(
+            l->source, at->start,
+            "TS7061: A mapped type may not declare properties or methods.");
+      }
       if (modified) {
         source_diagnostic(
             l->source, modifier.start,
@@ -898,7 +907,11 @@ static Node *type_atom(Parser *p) {
           while (prior && strcmp(prior->text, prop->text)) {
             prior = prior->next;
           }
-          if (!prior && !(prop->flags & F_MAPPED)) {
+          if (prop->flags & F_MAPPED) {
+            source_diagnostic(
+                l->source, n->start,
+                "TS7039: Mapped object type implicitly has an 'any' template type.");
+          } else if (!prior) {
             source_diagnostic(l->source, prop->start,
                               "TS7008: Member '%s' implicitly has an 'any' type.",
                               prop->text);
