@@ -120,7 +120,11 @@ static void select_receive(Parser *p) {
 }
 
 static void channel_helpers(Parser *p) {
-  if ((p->libraries & CLOCK) == CLOCK) {
+  if (p->frames) {
+    emit(p, "function $yield():void{if($ready.length){$dispatch();return;}");
+    emit(p, (p->libraries & CLOCK) == CLOCK ? "$advance();}"
+                                            : "throw 'all goroutines are asleep';}");
+  } else if ((p->libraries & CLOCK) == CLOCK) {
     emit(p, "function $yield():void{if(!$ready.length){$advance();return;}const "
             "f=$ready[0];$ready.shift();f();}");
   } else {

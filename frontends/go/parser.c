@@ -30,7 +30,8 @@ typedef struct {
   struct NumericBinding *numbers, *scope_start;
   unsigned libraries;
   unsigned char *adapters;
-  int main, printed, results;
+  int main, printed, results, frames;
+  unsigned pc;
 } Parser;
 
 static int same(Text a, Text b) {
@@ -388,7 +389,8 @@ static Text primary(Parser *p) {
     need(p, ")");
     return format(p, "(%s)", value);
   }
-  if (take(p, "int") || take(p, "int64") || take(p, "uint64") || take(p, "rune")) {
+  if (take(p, "int") || take(p, "int64") || take(p, "uintptr") || take(p, "uint64") ||
+      take(p, "rune")) {
     need(p, "(");
     Text v = expression(p, 1);
     need(p, ")");
@@ -514,6 +516,10 @@ static Text declaration(Parser *p, int constant) {
     if (pkg && same(pkg->path, "os") && same(p->tok->next->text, ".") &&
         same(p->tok->next->next->text, "ProcAttr")) {
       zero = "({$go_Dir:''})";
+    }
+    if (pkg && same(pkg->path, "runtime") && same(p->tok->next->text, ".") &&
+        same(p->tok->next->next->text, "MemStats")) {
+      zero = "({} as any)";
     }
     GoType *record = lookup_type(p, p->tok->text);
     if (record && record->record) {
@@ -738,8 +744,19 @@ static void expression_switch(Parser *p) {
   emit(p, "}}\n");
 }
 
+static unsigned source_line(Parser *p) {
+  unsigned line = 1;
+  for (size_t i = 0; i < p->tok->offset; i++) {
+    line += p->src->text[i] == '\n';
+  }
+  return line;
+}
+
 static void statement(Parser *p) {
   enter(p);
+  if (p->frames) {
+    emit(p, format(p, "$location(%u,%u);", ++p->pc, source_line(p)));
+  }
   NumericBinding *scope = p->numbers;
   int scoped = at(p, "if") || at(p, "for") || at(p, "switch");
   if (take(p, "switch")) {
@@ -771,7 +788,9 @@ static void statement(Parser *p) {
     if (take(p, "else")) {
       emit(p, "else ");
       if (at(p, "if")) {
+        emit(p, "{");
         statement(p);
+        emit(p, "}");
       } else {
         block(p);
       }
@@ -963,6 +982,20 @@ static int signature_body(Parser *p, int main, int count, int literal, Text fn) 
       deferred = 1;
     }
   }
+  if (p->frames) {
+    char *path = source_alloc(p->src->arena, strlen(p->src->path) * 6 + 1), *end = path;
+    for (const unsigned char *c = (const unsigned char *)p->src->path; *c; c++) {
+      if (*c < 32 || *c == 39 || *c == 92) {
+        end += sprintf(end, "\\u%04x", *c);
+      } else {
+        *end++ = *c;
+      }
+    }
+    *end = 0;
+    Text symbol = fn ? (!strncmp(fn, "$go_", 4) ? fn + 4 : fn) : "func";
+    emit(p, format(p, "{$enter('main.%s','%s',%u,%u);try", symbol, path, ++p->pc,
+                   source_line(p)));
+  }
   if (deferred) {
     emit(p, "{const $deferred:(()=>void)[]=[];let $caught:any=null;try");
   }
@@ -971,6 +1004,9 @@ static int signature_body(Parser *p, int main, int count, int literal, Text fn) 
     emit(p, "catch(e){$caught=e;}finally{$finishDeferred($deferred,$caught);}}");
   }
   p->numbers = scope;
+  if (p->frames) {
+    emit(p, "finally{$leave();}}");
+  }
   p->results = previous_results;
   return fp;
 }
@@ -991,6 +1027,7 @@ static Text function_literal(Parser *p) {
   p->channels = inner.channels;
   p->collections = inner.collections;
   p->serial = inner.serial;
+  p->pc = inner.pc;
   return out.text;
 }
 
@@ -1051,13 +1088,17 @@ static void function(Parser *p) {
   p->types = outer;
 }
 
-static void parse_file(Parser *p, Source *src, GoToken *tokens) {
+static void file_imports(Parser *p, Source *src, GoToken *tokens) {
   p->src = src;
   p->tok = tokens;
   need(p, "package");
   need(p, "main");
   need(p, ";");
   imports(p);
+}
+
+static void parse_file(Parser *p, Source *src, GoToken *tokens) {
+  file_imports(p, src, tokens);
   while (!at(p, "")) {
     if (take(p, "type")) {
       define_type(p);
@@ -1104,10 +1145,21 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
   for (size_t i = 0; i <= count; i++) {
     tokens[i] = lex(&files[i]);
     collect_results(p, tokens[i]);
+    Parser probe = *p;
+    file_imports(&probe, &files[i], tokens[i]);
+    for (GoImport *item = probe.imports; item; item = item->next) {
+      if (same(item->path, "runtime")) {
+        p->frames = 1;
+      }
+    }
   }
   emit(p, "import {print as $print} from 'ziran';\n");
   for (size_t i = 0; i <= count; i++) {
     parse_file(p, &files[i], tokens[i]);
+  }
+  if (p->frames) {
+    p->libraries |= RUNTIME;
+    p->channels = p->collections = 1;
   }
   if (!p->main) {
     fail(p, "missing main function");
@@ -1134,6 +1186,11 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
     }
     if ((p->libraries & JSON_IO) == JSON_IO) {
       emit(p, format(p, "import * as $json from '%s/modules/json/reader.c';\n", root));
+    }
+    if (p->frames) {
+      emit(p,
+           format(p, "import * as $inspect from '%s/modules/process/inspection.c';\n",
+                  root));
     }
     if ((p->libraries & OS_INFO) == OS_INFO) {
       emit(p, format(p, "import * as $system from '%s/modules/process/system.c';\n",

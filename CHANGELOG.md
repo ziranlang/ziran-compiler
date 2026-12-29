@@ -1,6 +1,6 @@
 # Changelog
 ## [Unreleased]
-- Compile multiple Go main-package files into one ZX image with file-local imports, init functions and selected fmt, strings, strconv and math operations.
+- Compile multiple Go main-package files into one ZX image with file-local imports, init functions, stack inspection, cooperative scheduling and heap measurements.
 - Android C programs can share mapped files and CPU buffers, pass Unix descriptors, copy local vectors, run float tensor addition and multiplication and queue CPU RGBA frames through image readers. WAV callbacks handle short reads at EOF. C programs read and write whole blocks of files at once instead of single bytes.
 - Python opens bzip2 and XZ tar archives and detects their formats when reading. Python creates and unpacks archives with `shutil` and reports missing ZIP and tar input paths in `FileNotFoundError`. Python calls reject duplicate `**` keywords, accept custom mappings and name the callee and parameter in keyword errors. Functions, generators and frames share code metadata and source positions. Generators expose their state, delegated iterator and frame. Coroutines retain their code and creation stack at the configured tracking depth. `shutil.get_terminal_size()` reads `COLUMNS`, `LINES` and the original output terminal. Standard output and error streams expose `fileno()`.
 - Windows apps can set `[app] renderer = "cpu"` to run without the ANGLE DLL. GPU rendering remains the default. Windows apps using the timed clipboard now link successfully.

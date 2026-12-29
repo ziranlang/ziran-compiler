@@ -31,7 +31,7 @@ static void imports(Parser *p) {
       Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
       if (!word(path, "fmt strings strconv math sort slices cmp path path/filepath "
                       "errors unicode unicode/utf8 bytes io sync context time log os "
-                      "encoding/json encoding/json/v2 io/fs")) {
+                      "encoding/json encoding/json/v2 io/fs runtime")) {
         fail(p, format(p, "unsupported package %s", path));
       }
       pop(p);
@@ -73,7 +73,10 @@ static Text imported_type(Parser *p) {
     return NULL;
   }
   Text member = p->tok->next->next->text;
-  if ((word(i->path, "os io/fs") &&
+  if ((same(i->path, "runtime") &&
+       word(member, "Frame Frames Func StackRecord MemProfileRecord BlockProfileRecord "
+                    "MemStats Cleanup")) ||
+      (word(i->path, "os io/fs") &&
        word(member,
             "FileInfo DirEntry FileMode File Root ProcAttr Process ProcessState")) ||
       (same(i->path, "io") &&
