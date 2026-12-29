@@ -3519,6 +3519,10 @@ static int leaf_expression(CExpr *x, int *budget, int options) {
   case CX_LOGICAL:
     return leaf_expression(x->a, budget, options) &&
            leaf_expression(x->b, budget, options);
+  case CX_CONDITIONAL:
+    return leaf_expression(x->a, budget, options) &&
+           leaf_expression(x->b, budget, options) &&
+           leaf_expression(x->c, budget, options);
   case CX_CALL:
     if (!(options & LEAF_CALLS) || x->a->kind != CX_NAME ||
         ((CVar *)x->a->cast)->type->kind != C_FUNCTION ||
@@ -3553,8 +3557,8 @@ static CExpr *scalar_leaf(CFn *fn, int options) {
     return NULL;
   }
   CStmt *body = fn->body->list;
-  /* Four comparisons joined by three logical operators use 15 nodes. */
-  int budget = 15;
+  /* Leave room for integer promotions in short conditional expressions. */
+  int budget = 24;
   if (!body || body->next || body->kind != CS_RETURN ||
       !leaf_expression(body->expr, &budget, options)) {
     return NULL;

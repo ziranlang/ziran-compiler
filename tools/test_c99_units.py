@@ -78,6 +78,7 @@ int main(void) {
         entry.write_text(r'''#include <setjmp.h>
 static jmp_buf targets[4];
 struct item { int tag, value; };
+static int value_or(struct item *p, int other) { return p ? p->value : other; }
 static int matches(struct item *p) { return p && p->tag == 3 && p->value == 12; }
 static int boundary(int i) { return i == 3 || i == 5 || i == 7 || i == 9; }
 static int next(int i) { return i + 1; }
@@ -90,6 +91,8 @@ static int visit(int level) {
 int main(void) {
     struct item items[2] = {{3, visit(0)}, {0, 12}};
     struct item *p = items;
+    if (value_or(0, 7) != 7 || value_or(p++, 0) != 12 || p != items + 1) return 1;
+    p = items;
     return matches(0) || !matches(p++) || p != items + 1 || matches(p);
 }
 ''')
