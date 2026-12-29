@@ -3567,12 +3567,11 @@ static void unbox_value(Emitter *e, const ZxInstruction *op, uint32_t i) {
 #include "number_homes.h"
 #include "loop_paths.h"
 
-/* A direct edge or a proven module-slot call runs its capture-free target
- * through the frame fast path when the target carries a general-shape body:
- * scalar targets keep their unboxed path and typed bodies their own calling
- * convention, so only the remaining compiled bodies enter here. */
+/* A verified DIRECT edge already has an exact signature, including for a
+ * numeric callee with a managed body. Only dynamic calls need scalar_call's
+ * argument guards. Fully typed bodies have a separate calling convention. */
 static int direct_body_target(const NativeCalls *calls, uint32_t t) {
-  return calls && t < calls->program->function_count && !calls->scalar[t] &&
+  return calls && t < calls->program->function_count &&
          (!calls->selected || calls->selected[t]) && !(calls->typed && calls->typed[t]);
 }
 
@@ -5811,7 +5810,7 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       for (uint32_t j = 2; j < op->count && !member; j++) {
         member = member_target(calls, get_fact(&e, a[j]).text);
       }
-      if (target && direct_body_target(calls, target - 1)) {
+      if (target && direct_body_target(calls, target - 1) && !calls->scalar[target - 1]) {
         const ZxFunction *callee = calls->program->functions + target - 1;
         /* The ordinary call gives undefined to parameters without an argument. */
         if (callee->result != ZX_RESULT_ASYNC && callee->result != ZX_RESULT_PACK &&
