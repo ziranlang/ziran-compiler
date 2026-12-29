@@ -241,7 +241,7 @@ static inline ssize_t __c_spawn_io(struct __c_endpoint *e, int op, int flags,
   if (op == 1) {
     return 0;
   }
-  if (op == 3) {
+  if (op == 3 || op == 4) { /* write count or FIONREAD */
     return (ssize_t)__c_info_field(result, 1);
   }
   data = zxv_get(result, zxv_number(1));

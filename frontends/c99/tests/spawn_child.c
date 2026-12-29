@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -47,14 +48,25 @@ int main(void) {
         pid != -1);
   CHECK(posix_spawn(&pid, "/bin/sh", &a, &attr, args, env));
   CHECK(close(in[0]));
-  CHECK(close(out[1]));
   CHECK(write(in[1], "k\n", 2) != 2);
   CHECK(close(in[1]));
   CHECK(waitpid(pid, &status, 0) != pid || status != (37 << 8));
+  int alias = dup(out[0]);
+  CHECK(alias < 0);
+  int bytes = -1;
+  CHECK(ioctl(out[1], FIONREAD, &bytes) || bytes != 20);
+  CHECK(close(out[1]));
+  CHECK(ioctl(alias, FIONREAD, (int *)NULL) != -1 || errno != EFAULT);
+  CHECK(ioctl(out[0], FIONREAD, &bytes) || bytes != 20);
   char buf[64] = {0};
-  CHECK(read(out[0], buf, 63) != 20 || strcmp(buf, "custom-name:a=b:/:ok"));
-  CHECK(read(out[0], buf, 1));
+  CHECK(read(alias, buf, 7) != 7);
+  CHECK(ioctl(out[0], TIOCINQ, &bytes) || bytes != 13);
   CHECK(close(out[0]));
+  CHECK(ioctl(out[0], FIONREAD, &bytes) != -1 || errno != EBADF || bytes != 13);
+  CHECK(read(alias, buf + 7, 56) != 13 || strcmp(buf, "custom-name:a=b:/:ok"));
+  CHECK(ioctl(alias, FIONREAD, &bytes) || bytes != 0);
+  CHECK(read(alias, buf, 1));
+  CHECK(close(alias));
   CHECK(close(keep));
   CHECK(posix_spawnattr_destroy(&attr));
   CHECK(posix_spawn_file_actions_destroy(&a));

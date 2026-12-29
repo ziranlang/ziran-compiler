@@ -21,7 +21,14 @@ static inline int __c_ioctl_available(struct __c_description *d, int *out) {
   struct __c_endpoint *e = d->endpoint;
   int bytes = 0;
   if (e && e->kind == __C_PIPE) {
-    bytes = (int)e->length;
+    if (e->spawn_io) {
+      bytes = (int)e->spawn_io(e, 4, d->flags, NULL, 0);
+      if (bytes < 0) {
+        return -1;
+      }
+    } else {
+      bytes = (int)e->length;
+    }
   } else if (e && e->kind == __C_SOCKET) {
     struct __c_socket *s = e->socket;
     if (s->listening) {
