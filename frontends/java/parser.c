@@ -85,11 +85,11 @@ typedef struct {
   int factories;
   int bits;
   int hex_format;
-  unsigned gatt_modes, health_units, graphics, rfc822, sparse, rs_matrices, half,
-      rs_packer;
+  unsigned gatt_modes, health_units, health_goals, graphics, rfc822, sparse,
+      rs_matrices, half, rs_packer;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
-  int print_geometry, segments, spans;
+  int print_geometry, segments, spans, goal_bases;
   int java_text;
   int objects;
   int network_values;
@@ -777,6 +777,7 @@ static void path(Java *j, int imported) {
   while (take(j, ".")) {
     if (imported && !is_static && take(j, "*")) {
       declare(j, &j->imports, name, NULL, 0);
+      goal_imports(j, &j->declared_types, name);
       if (java_profile() != JAVA_JDK &&
           (!strcmp(name, print_attributes) || !strcmp(name, print_document) ||
            !strcmp(name, "android.print"))) {
@@ -863,8 +864,10 @@ static void path(Java *j, int imported) {
     binding(j, name, simple, at, &members);
     declare(j, &j->declared_types, simple, name, 0);
     j->declared_types->members = members;
-    if (java_profile() != JAVA_JDK &&
-        (!strcmp(name, print_attributes) || !strcmp(name, print_document))) {
+    if (goal_base(name) >= 0) {
+      goal_imports(j, &j->declared_types->nested, name);
+    } else if (java_profile() != JAVA_JDK &&
+               (!strcmp(name, print_attributes) || !strcmp(name, print_document))) {
       print_nested_types(j, &j->declared_types->nested, name);
     } else if (java_profile() != JAVA_JDK && !strcmp(name, segment_finder)) {
       segment_nested_type(j, &j->declared_types->nested);
@@ -1026,6 +1029,22 @@ static const char *mapped_type(Java *j, const char *base) {
     return health_unit_type(j, unit);
   }
   Name *bean_import = lookup(j->declared_types, base);
+  const char *imported_owner = bean_import ? bean_import->type : base;
+  /* Use the concrete java.time value for Android locals, including when the
+   * SDK callback index also contains an opaque Duration declaration. */
+  if (imported_owner && java_profile() != JAVA_JDK &&
+      !strcmp(imported_owner, "java.time.Duration")) {
+    j->calendar |= 1;
+    j->amounts = 1;
+    return "($Duration|null)";
+  }
+  const ExerciseGoal *goal = exercise_goal(imported_owner);
+  if (goal) {
+    return goal_type(j, goal);
+  }
+  if (goal_base(imported_owner) >= 0) {
+    return goal_base_type(j, goal_base(imported_owner));
+  }
   /* In the Android SDK MatchResult is an interface with overload slots.
    * User implementations need only the contract, not Matcher state. */
   if (bean_import && bean_import->type &&
@@ -1873,6 +1892,15 @@ static Name *reified_declaration(Java *j, const char *name) {
 static const char *class_marker(Java *j, const char *name, int declaration);
 
 static const char *type_test(Java *j, const char *name) {
+  Name *binding = lookup(j->declared_types, name);
+  const char *owner = binding ? binding->type : name;
+  const ExerciseGoal *goal = exercise_goal(owner);
+  if (goal) {
+    return format(j, "value instanceof %s", goal_type(j, goal));
+  }
+  if (goal_base(owner) >= 0) {
+    return format(j, "value instanceof %s", goal_base_type(j, goal_base(owner)));
+  }
   if (half_owner(j, name)) {
     return format(j, "value instanceof %s", half_type(j));
   }
@@ -2068,6 +2096,11 @@ static const char *sdk_constructor(Java *j) {
     if (argument_list(j, NULL) != 1) {
       error(j, "PrescribedSegmentFinder requires one array of boundaries");
     }
+    return owner;
+  }
+  const ExerciseGoal *goal = exercise_goal(owner);
+  if (goal && token_is(&look, "(")) {
+    goal_constructor(j, goal, look);
     return owner;
   }
   int geometry = print_geometry(owner);
@@ -3016,6 +3049,12 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance && j->amounts && java_profile() != JAVA_JDK) {
+        Name *ref = lookup(j->android_types, kind);
+        if (ref && !strcmp(ref->type, "java.time.Duration")) {
+          write_word(j, "!");
+        }
+      }
       if (instance && j->scan) {
         Name *ref = lookup(j->android_types, kind);
         if (ref && !strcmp(ref->type, "java.util.regex.Matcher")) {
@@ -3059,6 +3098,15 @@ static const char *operand(Java *j) {
           write_word(j, "!");
         }
         const char *result = graphics ? graphics_member(j, graphics, name) : NULL;
+        if (result) {
+          kind = result;
+          continue;
+        }
+      }
+      if (instance && j->health_goals && token_is(&j->l, "(")) {
+        Name *declared = lookup(j->declared_types, kind);
+        const ExerciseGoal *goal = exercise_goal(declared ? declared->type : kind);
+        const char *result = goal ? goal_getter(j, goal, name) : NULL;
         if (result) {
           kind = result;
           continue;
@@ -4128,7 +4176,8 @@ static void statement_body(Java *j) {
               sql_error_type(owner) || sparse_array(j, owner) || rs_vector(j, owner) ||
               rs_packer(j, owner) || rs_matrix(j, owner) || print_geometry(owner) ||
               icu_unit_type(owner) || half_owner(j, owner) || graphics_kind(j, owner) ||
-              rfc822_kind(j, owner) || health_unit(j, owner))) ||
+              rfc822_kind(j, owner) || health_unit(j, owner) || exercise_goal(owner) ||
+              goal_base(owner) >= 0)) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner) ||
               sparse_array(j, owner)))) {
@@ -5346,6 +5395,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
     wrap(&j, 0, segment_support, "");
   }
   emit_print_geometry(&j);
+  emit_health_goals(&j);
   emit_health_units(&j);
   if (j.half) {
     wrap(&j, 0, half_values, "");

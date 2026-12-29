@@ -185,6 +185,7 @@ static int argument_list(Java *j, const char *first);
 #include "icu_units.h"
 #include "android_print.h"
 #include "health_units.h"
+#include "health_goals.h"
 #include "android_geometry.h"
 #include "android_half.h"
 #include "android_rfc822.h"
@@ -223,6 +224,10 @@ static void android_imports(Java *j, const char *owner, const char *simple) {
         declare(j, &j->static_imports, graphics_statics[i].name, simple, 1);
       }
     }
+  }
+  const ExerciseGoal *goal = exercise_goal(owner);
+  if (goal && !goal->type[0]) {
+    declare(j, &j->static_imports, "INSTANCE", simple, 1);
   }
   const HealthUnit *unit = health_unit(j, owner);
   if (unit) {
@@ -278,6 +283,14 @@ static const char *android_member(Java *j, const char *owner, const char *member
   }
   if (span == SPAN_UTILS) {
     return text_utils_member(j, member, look);
+  }
+  const ExerciseGoal *goal = exercise_goal(owner);
+  if (goal && !goal->type[0] && !strcmp(member, "INSTANCE")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    write_word(j, format(j, "%sInstance", goal_type(j, goal)));
+    return owner;
   }
   const HealthUnit *unit = health_unit(j, owner);
   if (unit) {
@@ -424,8 +437,9 @@ static const char *sdk_expression(Java *j) {
     }
     if (half_owner(j, android_owner) || rfc822_kind(j, android_owner) ||
         graphics_kind(j, android_owner) || health_unit(j, android_owner) ||
-        print_geometry(android_owner) || icu_unit_type(android_owner) ||
-        span_kind(android_owner) || !strcmp(android_owner, icu_version_owner) ||
+        exercise_goal(android_owner) || print_geometry(android_owner) ||
+        icu_unit_type(android_owner) || span_kind(android_owner) ||
+        !strcmp(android_owner, icu_version_owner) ||
         !strcmp(android_owner, android_view) || !strcmp(android_owner, measure_spec) ||
         !strcmp(android_owner, graphics_color) ||
         !strcmp(android_owner, gatt_descriptor) ||

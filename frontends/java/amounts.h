@@ -86,7 +86,8 @@ static const char amount_support[] =
     ".toEpochDay();}else if(m<0&&d>0){m++;d-=y.lengthOfMonth();}return new "
     "$Period((m/12)|0,m%12,d);} "
     "function $trunc(v:number):number{return v-v%1;} "
-    "class $Duration{ "
+    /* Structural brand used by the Android TemporalUnit callback contract. */
+    "class $Duration{ declare $java_time_Duration:never; "
     "getUnits():$AmountUnits{return new $AmountUnits(false);} "
     "hashCode():number{return ((this.s^Math.floor(this.s/4294967296))+51*this.n)|0;} "
 
