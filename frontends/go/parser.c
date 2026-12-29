@@ -22,7 +22,8 @@ typedef struct {
   struct GoType *types, *generics;
   struct Method *methods;
   unsigned serial;
-  Text printer;
+  Text printer, label;
+  int channels;
   int main, printed;
 } Parser;
 
@@ -275,6 +276,21 @@ static Text arguments(Parser *p) {
 static Text function_literal(Parser *p);
 
 static Text primary(Parser *p) {
+  if (take(p, "make")) {
+    need(p, "(");
+    need(p, "chan");
+    type(p);
+    need(p, ",");
+    Text cap = expression(p, 1);
+    need(p, ")");
+    p->channels = 1;
+    return format(p, "$make(%s)", cap);
+  }
+  if (take(p, "<-")) {
+    p->channels = 1;
+    return format(p, "$recv(%s)", expression(p, 6));
+  }
+
   if (take(p, "func")) {
     return function_literal(p);
   }
@@ -428,6 +444,10 @@ static Text simple(Parser *p) {
     return format(p, "$print(%s)", *args ? args : "\"\"");
   }
   Text lhs = expression(p, 1);
+  if (take(p, "<-")) {
+    p->channels = 1;
+    return format(p, "$send(%s,%s)", lhs, expression(p, 1));
+  }
   if (take(p, ":=")) {
     return format(p, "let %s=%s", lhs, expression(p, 1));
   }
@@ -444,6 +464,7 @@ static Text simple(Parser *p) {
 static void block(Parser *p);
 
 static void statement(Parser *p);
+#include "control.h"
 
 /* Each Go clause is a lexical block. Only explicit fallthrough crosses
  * the boundary into the following clause. */
@@ -502,7 +523,22 @@ static void expression_switch(Parser *p) {
 static void statement(Parser *p) {
   enter(p);
   if (take(p, "switch")) {
-    expression_switch(p);
+    if (type_guard(p->tok)) {
+      type_switch(p);
+    } else {
+      expression_switch(p);
+    }
+  } else if (take(p, "select")) {
+    select_receive(p);
+  } else if (take(p, "go")) {
+    schedule(p, 0);
+  } else if (take(p, "defer")) {
+    schedule(p, 1);
+  } else if (take(p, "goto")) {
+    if (!p->label || p->loops || !same(name(p), p->label)) {
+      fail(p, "expected enclosing backward label");
+    }
+    emit(p, "continue;");
   } else if (take(p, "if")) {
     Text cond = simple(p);
     int init = take(p, ";");
@@ -589,7 +625,19 @@ static void statement(Parser *p) {
 static void block(Parser *p) {
   need(p, "{");
   emit(p, "{\n");
+  Text previous = p->label;
+  int labeled = 0;
   while (!take(p, "}")) {
+    if (letter(*p->tok->text) && !keyword(p->tok->text) &&
+        same(p->tok->next->text, ":")) {
+      if (labeled || p->loops) {
+        fail(p, "unsupported nested label");
+      }
+      p->label = name(p);
+      need(p, ":");
+      labeled = 1;
+      emit(p, "while(true){");
+    }
     if (take(p, ";")) {
       continue;
     }
@@ -598,6 +646,10 @@ static void block(Parser *p) {
       need(p, ";");
     }
   }
+  if (labeled) {
+    emit(p, "break;}");
+  }
+  p->label = previous;
   emit(p, "}\n");
 }
 
@@ -629,7 +681,25 @@ static void signature_body(Parser *p, int main, int count, int literal) {
     fail(p, "main cannot return a value");
   }
   emit(p, format(p, literal ? "):%s=>" : "):%s", result));
+  int deferred = 0, depth = 0;
+  for (GoToken *t = p->tok; t; t = t->next) {
+    if (same(t->text, "{")) {
+      depth++;
+    }
+    if (same(t->text, "}") && !--depth) {
+      break;
+    }
+    if (same(t->text, "defer")) {
+      deferred = 1;
+    }
+  }
+  if (deferred) {
+    emit(p, "{const $deferred:(()=>void)[]=[];try");
+  }
   block(p);
+  if (deferred) {
+    emit(p, "finally{for(let i=$deferred.length-1;i>=0;i--)$deferred[i]();}}");
+  }
 }
 
 static Text function_literal(Parser *p) {
@@ -643,6 +713,7 @@ static Text function_literal(Parser *p) {
   emit(&inner, ")");
   p->tok = inner.tok;
   p->printed = inner.printed;
+  p->channels = inner.channels;
   p->serial = inner.serial;
   return out.text;
 }
@@ -733,6 +804,11 @@ Node *go_parse(Source *src) {
   if (p->printer && !p->printed) {
     fail(p, "fmt imported and not used");
   }
+  if (p->channels) {
+    channel_helpers(p);
+  }
+  emit(p, "function $assert(v:any,t:string):any{if(typeof v!==t)throw 'interface "
+          "conversion failed';return v;}");
   emit(p, "function $quot(x:number,y:number,rem:boolean):number{if(y===0)throw "
           "'integer divide by zero';return rem?x%y:Math.trunc(x/y);}\n$go_main();\n");
   return source_parse(out, 0);

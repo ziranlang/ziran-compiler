@@ -32,6 +32,13 @@ static Text nested_type(Parser *p) {
 }
 
 static Text type(Parser *p) {
+  if (take(p, "any")) {
+    return "any";
+  }
+  if (take(p, "chan")) {
+    nested_type(p);
+    return "any";
+  }
   if (take(p, "*")) {
     Text base = nested_type(p);
     return format(p, "{get:()=>%s;set:(v:%s)=>void}", base, base);
@@ -191,7 +198,13 @@ static Text composite(Parser *p) {
 static Text postfix(Parser *p, Text value) {
   while (1) {
     if (take(p, ".")) {
-      value = format(p, "%s.%s", value, id(p));
+      if (take(p, "(")) {
+        Text kind = type(p);
+        need(p, ")");
+        value = format(p, "$assert(%s,'%s')", value, kind);
+      } else {
+        value = format(p, "%s.%s", value, id(p));
+      }
     } else if (take(p, "[")) {
       Text low = at(p, ":") ? "0" : expression(p, 1);
       if (take(p, ":")) {
