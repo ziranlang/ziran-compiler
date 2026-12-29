@@ -24,7 +24,7 @@ enum {
 };
 
 #define __C_PIPE_SIZE 65536
-#define __C_PIPE_ATOMIC 4096
+#define __C_PIPE_ATOMIC PIPE_BUF
 
 struct __c_endpoint {
   int kind, semaphore, clock;
@@ -32,7 +32,7 @@ struct __c_endpoint {
   sigset_t mask;
   uint64_t value, readable, writable;
   unsigned char *bytes;
-  size_t start, length;
+  size_t start, length, capacity;
   int reader, writer;
   uint64_t fifo_epoch;
   __c_file *fifo;
@@ -272,15 +272,15 @@ static inline ssize_t __c_endpoint_write(struct __c_description *d, const void *
     raise(SIGPIPE);
     return __c_path_error(EPIPE);
   }
-  size_t space = __C_PIPE_SIZE - e->length;
+  size_t space = e->capacity - e->length;
   if (!space || (n <= __C_PIPE_ATOMIC && n > space)) {
     return __c_would_wait(d);
   }
   if (n > space) {
     n = space;
   }
-  size_t start = (e->start + e->length) % __C_PIPE_SIZE;
-  size_t first = __C_PIPE_SIZE - start;
+  size_t start = (e->start + e->length) % e->capacity;
+  size_t first = e->capacity - start;
   if (first > n) {
     first = n;
   }

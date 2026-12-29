@@ -36,7 +36,7 @@ separately, optionally comparing image bytes with the standalone images:
 
 ```sh
 python3 frontends/c99/tests/check.py --sdk /absolute/path/to/ziran \
-  --validator /absolute/path/to/compiler/build/zx01-check \
+  --validator /absolute/path/to/ziran/spec/zx-spec/build/zx01-check \
   --standalone /absolute/path/to/compiler/build
 ```
 
@@ -46,6 +46,13 @@ Temporary object staging lives outside source and is removed after use.
 The fixture `tests/main.c` covers preprocessing, records, compound literals,
 loops, `switch`, string functions and narrowing conversions. Its validated
 saved image must print exactly what the host C compiler's native build prints.
+
+`<endian.h>` converts 16-, 32- and 64-bit values between the little-endian
+ZX memory representation and either byte order. `F_GETPIPE_SZ` and
+`F_SETPIPE_SZ` query and resize the shared buffer for a pipe or FIFO. ZX
+rounds capacity to a power of two from 4 KiB to 1 MiB. Resizing preserves
+queued bytes and file spans. Shrinking below the queued byte count fails
+with `EBUSY`.
 
 `<sys/wait.h>` reuses the guest ID types and decodes Linux wait words, including
 those returned by `system()` on Linux. The macros need no host imports. `waitpid()` and

@@ -109,7 +109,8 @@ static inline int pipe2(int result[2], int flags) {
   }
   struct __c_endpoint *e = __c_slots[r].description->endpoint;
   e->reader = 1;
-  e->bytes = malloc(__C_PIPE_SIZE);
+  e->capacity = __C_PIPE_SIZE;
+  e->bytes = malloc(e->capacity);
   if (!e->bytes) {
     __c_close_fd(r);
     return __c_path_error(ENOMEM);

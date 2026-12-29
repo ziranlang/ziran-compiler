@@ -30,7 +30,7 @@ static inline void __c_pipe_truncate(__c_file *file, size_t length) {
       size_t keep = s->offset < length ? length - s->offset : 0;
       for (size_t j = keep; j < s->length; j++) {
         size_t at = s->offset + j;
-        e->bytes[(e->start + s->start + j) % __C_PIPE_SIZE] =
+        e->bytes[(e->start + s->start + j) % e->capacity] =
             at < page_end ? 0 : file->data[at];
       }
       if (keep) {
@@ -82,7 +82,7 @@ static inline void __c_pipe_consume(struct __c_endpoint *e, size_t n) {
     }
     p = &s->next;
   }
-  e->start = (e->start + n) % __C_PIPE_SIZE;
+  e->start = (e->start + n) % e->capacity;
   e->length -= n;
   e->writable++;
 }
@@ -90,7 +90,7 @@ static inline void __c_pipe_consume(struct __c_endpoint *e, size_t n) {
 /* Stop at the next source boundary, including a wrap in the byte ring. */
 static inline struct __c_pipe_span *__c_pipe_chunk(struct __c_endpoint *e, size_t at,
                                                    size_t *length) {
-  size_t room = __C_PIPE_SIZE - (e->start + at) % __C_PIPE_SIZE;
+  size_t room = e->capacity - (e->start + at) % e->capacity;
   if (*length > room) {
     *length = room;
   }
@@ -124,6 +124,6 @@ static inline unsigned char *__c_pipe_data(struct __c_endpoint *e,
   if (span) {
     return span->file->data + (span->offset + (at - span->start));
   }
-  return e->bytes + (e->start + at) % __C_PIPE_SIZE;
+  return e->bytes + (e->start + at) % e->capacity;
 }
 #endif

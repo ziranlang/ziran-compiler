@@ -20,7 +20,8 @@ static inline int __c_fifo_open(__c_file *file, int flags) {
     if (!e) {
       return __c_path_error(ENOMEM);
     }
-    e->bytes = malloc(__C_PIPE_SIZE);
+    e->capacity = __C_PIPE_SIZE;
+    e->bytes = malloc(e->capacity);
     if (!e->bytes) {
       free(e);
       return __c_path_error(ENOMEM);

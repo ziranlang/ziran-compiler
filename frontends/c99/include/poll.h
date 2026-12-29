@@ -82,7 +82,7 @@ static inline unsigned __c_ready(struct __c_description *d) {
       }
     }
     if (access != O_RDONLY) {
-      if (__C_PIPE_SIZE - e->length >= __C_PIPE_ATOMIC) {
+      if (e->capacity - e->length >= __C_PIPE_ATOMIC) {
         events |= POLLOUT | POLLWRNORM;
       }
       if (!e->reader) {

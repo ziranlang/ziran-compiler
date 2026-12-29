@@ -223,6 +223,29 @@ static inline int dup(int fd) {
   return __c_duplicate(fd, 0, 0);
 }
 
+/* A pipe and all of its aliases share one ring. Spliced file spans use offsets
+ * from the head, so linearizing the bytes preserves the span list. */
+static inline int __c_pipe_resize(struct __c_endpoint *e, unsigned requested) {
+  if (requested > (1u << 31)) return __c_path_error(EINVAL);
+  if (requested > (1u << 20)) return __c_path_error(EPERM);
+  size_t size = 4096;
+  while (size < requested) size *= 2;
+  if (size < e->length) return __c_path_error(EBUSY);
+  if (size == e->capacity) return (int)size;
+  unsigned char *bytes = malloc(size);
+  if (!bytes) return __c_path_error(ENOMEM);
+  size_t first = e->capacity - e->start;
+  if (first > e->length) first = e->length;
+  if (first) memcpy(bytes, e->bytes + e->start, first);
+  if (first < e->length) memcpy(bytes + first, e->bytes, e->length - first);
+  free(e->bytes);
+  e->bytes = bytes;
+  e->start = 0;
+  e->capacity = size;
+  e->writable++;
+  return (int)size;
+}
+
 static inline int fcntl(int fd, int cmd, ...) {
   struct __c_description *d = __c_get_fd(fd);
   if (!d) {
@@ -238,7 +261,10 @@ static inline int fcntl(int fd, int cmd, ...) {
       cmd != F_SETFD) {
     return __c_path_error(EBADF);
   }
-  if (cmd == F_GET_SEALS || cmd == F_ADD_SEALS) {
+  if (cmd == F_GETPIPE_SZ || cmd == F_SETPIPE_SZ) {
+    if (!d->endpoint || d->endpoint->kind != __C_PIPE) return __c_path_error(EBADF);
+    if (cmd == F_GETPIPE_SZ) return (int)d->endpoint->capacity;
+  } else if (cmd == F_GET_SEALS || cmd == F_ADD_SEALS) {
     if (!d->file || !d->file->memfd) {
       return __c_path_error(EINVAL);
     }
@@ -253,6 +279,7 @@ static inline int fcntl(int fd, int cmd, ...) {
   va_start(args, cmd);
   int arg = va_arg(args, int);
   va_end(args);
+  if (cmd == F_SETPIPE_SZ) return __c_pipe_resize(d->endpoint, (unsigned)arg);
   if (cmd == F_ADD_SEALS) {
     __c_file *file = d->file;
     int content = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_FUTURE_WRITE;

@@ -46,7 +46,7 @@ static inline ssize_t __c_splice(int in, off64_t *from, int out, off64_t *to,
       raise(SIGPIPE);
       return __c_path_error(EPIPE);
     }
-    size_t space = __C_PIPE_SIZE - b->length;
+    size_t space = b->capacity - b->length;
     if (!space) {
       return __c_pipe_wait(dst, flags);
     }
@@ -101,7 +101,7 @@ static inline ssize_t __c_splice(int in, off64_t *from, int out, off64_t *to,
       if (dest > offset && dest - offset < chunk) {
         chunk = dest - offset;
       }
-      unsigned char *saved = a->bytes + (a->start + total) % __C_PIPE_SIZE;
+      unsigned char *saved = a->bytes + (a->start + total) % a->capacity;
       memcpy(saved, data, chunk);
       data = saved;
     }
@@ -164,7 +164,7 @@ static inline ssize_t vmsplice(int fd, const struct iovec *v, size_t count,
     if (!size) {
       continue;
     }
-    size_t space = writing ? __C_PIPE_SIZE - e->length : e->length;
+    size_t space = writing ? e->capacity - e->length : e->length;
     if (!space) {
       if (total || (!writing && !e->writer)) {
         break;
