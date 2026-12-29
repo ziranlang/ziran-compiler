@@ -9,6 +9,7 @@
 #include "../codegen/native/native_emit.h"
 
 #include "../../platform/files.h"
+#include "../../platform/image.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -201,7 +202,96 @@ static const char *provider_compiler(Driver *d) {
 #endif
 }
 
+#if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
+/* Identifies the headers below ROOT by what the file system says of them. A write gives
+ * a file another change time, which no program can set back. */
+static int stamp_headers(Driver *d, ZxSha256 *sum, const char *root, time_t *newest) {
+  char **entries;
+  unsigned char *kinds = NULL;
+  int count = host_list_kinds(root, &entries, &kinds);
+  int complete = count >= 0;
+  zx_sha256_update(sum, root, strlen(root) + 1);
+  for (int i = 0; i < count; i++) {
+    const char *name = entries[i];
+    int directory = kinds && kinds[i] == HOST_DIRECTORY;
+    int file = kinds && kinds[i] == HOST_FILE;
+    if (complete && name[0] != '.' && strcmp(name, "build") &&
+        strcmp(name, "node_modules") && (directory || !file || header(name))) {
+      const char *path = driver_path(d, root, name);
+      struct stat info;
+      if (stat(path, &info)) {
+        complete = 0;
+      } else if (S_ISDIR(info.st_mode)) {
+        /* key_tree follows no links to directories either. */
+        complete =
+            (kinds && kinds[i] == HOST_LINK) || stamp_headers(d, sum, path, newest);
+      } else if (header(name)) {
+        int64_t stamp[] = {(int64_t)info.st_dev,          (int64_t)info.st_ino,
+                           (int64_t)info.st_size,         (int64_t)info.st_mtim.tv_sec,
+                           (int64_t)info.st_mtim.tv_nsec, (int64_t)info.st_ctim.tv_sec,
+                           (int64_t)info.st_ctim.tv_nsec};
+        zx_sha256_update(sum, name, strlen(name) + 1);
+        zx_sha256_update(sum, stamp, sizeof stamp);
+        if (info.st_ctim.tv_sec > *newest) {
+          *newest = info.st_ctim.tv_sec;
+        }
+      }
+    }
+    free(entries[i]);
+  }
+  if (count >= 0) {
+    free(entries);
+    free(kinds);
+  }
+  return complete;
+}
+
+/* The key under which host_abi's answer is kept, or 0 when it cannot be. A file from
+ * the last seconds can change again without another time, so it is read each time. */
+static int host_abi_stamp(Driver *d, const char *installed, char digest[65]) {
+  static const char version[] = "ziran-host-abi-1";
+  struct utsname host;
+  struct stat abi;
+  time_t newest = 0;
+  const char *source = driver_path(d, d->root, "src/zx/provider_abi.c");
+  if (uname(&host) || stat(source, &abi)) {
+    return 0;
+  }
+  ZxSha256 sum = zx_sha256_begin();
+  const char *compiler = provider_compiler(d);
+  int64_t stamp[] = {(int64_t)abi.st_dev,          (int64_t)abi.st_ino,
+                     (int64_t)abi.st_size,         (int64_t)abi.st_mtim.tv_sec,
+                     (int64_t)abi.st_mtim.tv_nsec, (int64_t)abi.st_ctim.tv_sec,
+                     (int64_t)abi.st_ctim.tv_nsec};
+  zx_sha256_update(&sum, version, sizeof version);
+  zx_sha256_update(&sum, host.machine, strlen(host.machine) + 1);
+  zx_sha256_update(&sum, compiler, strlen(compiler) + 1);
+  zx_sha256_update(&sum, stamp, sizeof stamp);
+  newest = abi.st_ctim.tv_sec;
+  if (!stamp_headers(d, &sum, driver_path(d, d->root, "src"), &newest) ||
+      !stamp_headers(d, &sum, driver_path(d, d->root, "modules/host"), &newest) ||
+      (installed && !stamp_headers(d, &sum, installed, &newest))) {
+    return 0;
+  }
+  zx_sha256_finish(sum, digest);
+  return newest + 2 < time(NULL);
+}
+#endif
+
 static char *host_abi(Driver *d) {
+  const char *installed = installed_packages(d);
+#if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
+  char stamp[65];
+  int kept = host_abi_stamp(d, installed, stamp);
+  size_t size;
+  unsigned char *known = kept ? zx_digest_index(stamp, 64, &size) : NULL;
+  if (known && size == 64) {
+    char *digest = source_text(&d->arena, (const char *)known, 64);
+    free(known);
+    return digest;
+  }
+  free(known);
+#endif
   ZxValue key = zx_array(d->runtime, NULL, 0);
 #ifdef _WIN32
   key_text(d, key, "zx-windows-native-1");
@@ -225,14 +315,21 @@ static char *host_abi(Driver *d) {
   key_text(d, key, provider_compiler(d));
   key_headers(d, key, driver_path(d, d->root, "src"));
   key_headers(d, key, driver_path(d, d->root, "modules/host"));
-  const char *installed = installed_packages(d);
   if (installed) {
     /* App providers can include public headers from their exact package graph.
        Include these bytes in the ABI key so header changes rebuild consumers. */
     key_text(d, key, "locked-package-headers-v1");
     key_headers(d, key, installed);
   }
-  return key_digest(d, key);
+  char *digest = key_digest(d, key);
+#if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
+  /* Only when no header changed while they were read. */
+  char after[65];
+  if (kept && host_abi_stamp(d, installed, after) && !strcmp(stamp, after)) {
+    zx_digest_record_index(stamp, (const unsigned char *)digest, 64);
+  }
+#endif
+  return digest;
 }
 
 static const char *string(Driver *d, ZxValue value) {
