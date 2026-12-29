@@ -103,6 +103,7 @@ typedef struct {
   int futures;
   int synchronizers;
   int functions;
+  int io_errors;
   int pipelines, util_errors, sql_errors, rows, trees, inputs, arrays, buffers,
       sequences, maps, vectors, geometry, calendar, swing, atomics, printing, images,
       rasters, samples, data_buffers, amounts, events, builders, class_objects,
@@ -973,6 +974,7 @@ static const char *print_value_type(const char *owner);
 
 #include "sql_errors.h"
 #include "util_errors.h"
+#include "io_errors.h"
 #include "rows.h"
 #include "logging.h"
 static const char *net_type(const char *owner);
@@ -1149,6 +1151,10 @@ static const char *mapped_type(Java *j, const char *base) {
       j->redirect = 1;
     }
     return stream;
+  }
+  if (io_error_type(base)) {
+    j->io_errors = j->throwables = 1;
+    return "$IoError";
   }
   if (util_error_arity(base) >= 0) {
     j->util_errors = j->throwables = 1;
@@ -2114,6 +2120,19 @@ static const char *sdk_constructor(Java *j) {
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  const IoErrorType *io_error = io_error_type(owner);
+  if (io_error && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->io_errors = j->throwables = 1;
+    write_word(j, "new $IoError");
+    int count = argument_list(j, format(j, "'%s','%s'", owner, io_error->family));
+    if (count > 3 || !strchr(io_error->arities, '0' + count)) {
+      error(j, "invalid Java I/O exception constructor");
+    }
+    return owner;
   }
   if (half_owner(j, owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
@@ -4262,7 +4281,8 @@ static void statement_body(Java *j) {
     Name *caught_import = lookup(j->declared_types, caught);
     if (caught_import && caught_import->type &&
         (sql_error_type(caught_import->type) ||
-         util_error_arity(caught_import->type) >= 0)) {
+         util_error_arity(caught_import->type) >= 0 ||
+         io_error_type(caught_import->type))) {
       caught = caught_import->type;
     }
     if (!caught_import && lookup(j->imports, "java.sql") &&
@@ -4282,6 +4302,11 @@ static void statement_body(Java *j) {
                         "if (!(%s instanceof $JavaThrowable) || %s.typeName !== "
                         "'android.renderscript.RSIllegalArgumentException') throw %s;",
                         variable, variable, variable));
+    } else if (io_error_type(caught)) {
+      j->io_errors = j->throwables = 1;
+      write_word(
+          j, format(j, "if (!(%s instanceof $IoError) || !%s.matches('%s')) throw %s;",
+                    variable, variable, caught, variable));
     } else if (util_error_arity(caught) >= 0) {
       j->util_errors = j->throwables = 1;
       write_word(
@@ -4390,9 +4415,9 @@ static void statement_body(Java *j) {
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner) || util_error_arity(owner) >= 0 ||
-              sparse_array(j, owner) || rs_vector(j, owner) || rs_packer(j, owner) ||
-              rs_matrix(j, owner) || print_geometry(owner) || icu_unit_type(owner) ||
-              half_owner(j, owner) || graphics_kind(j, owner) ||
+              io_error_type(owner) || sparse_array(j, owner) || rs_vector(j, owner) ||
+              rs_packer(j, owner) || rs_matrix(j, owner) || print_geometry(owner) ||
+              icu_unit_type(owner) || half_owner(j, owner) || graphics_kind(j, owner) ||
               rfc822_kind(j, owner) || style_span(j, owner) || health_unit(j, owner) ||
               speech_kind(owner) || exercise_kind(owner) || health_sample(owner) ||
               exercise_goal(owner) || goal_base(owner) >= 0)) ||
@@ -5674,6 +5699,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.pipelines) {
     wrap(&j, 0, pipeline_support, "");
+  }
+  if (j.io_errors) {
+    wrap(&j, 0, io_error_support, "");
   }
   if (j.util_errors) {
     wrap(&j, 0, util_error_support, "");
