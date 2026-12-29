@@ -3798,10 +3798,11 @@ static void link_value_parents(Frontend *f) {
   const char *root =
       f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
   int needed = 0;
-  int plain_c = f->modules != NULL;
+  int parent_free = f->modules != NULL;
   for (SourceModule *m = f->modules; m; m = m->next) {
     const char *at = strstr(m->path, library);
-    plain_c &= m->c99 && !((C99 *)m->c99)->uses_value_api && !m->tree;
+    parent_free &= m->tree ? m->tree->literal_print
+                           : m->c99 && !((C99 *)m->c99)->uses_value_api;
     needed |= m->tree != NULL;
     if (at && !strcmp(at + sizeof library - 1, "promise.c")) {
       f->promise_library = m;
@@ -3810,9 +3811,9 @@ static void link_value_parents(Frontend *f) {
   if (!root || !*root || f->package_entry) {
     return;
   }
-  /* Ordinary C memory and scalar operations cannot ask for a value parent.
-   * Avoid parsing the makers and their dependencies just to discard them. */
-  if (plain_c) {
+  /* Ordinary C memory and scalar operations and printing a literal cannot
+   * ask for a value parent. Other neutral trees can still read properties. */
+  if (parent_free) {
     return;
   }
   f->only_asked_parents = !needed;

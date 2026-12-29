@@ -245,5 +245,6 @@ Node *source_print_line(Source *source, size_t at, const char *text, size_t leng
   literal->text = text;
   literal->text_length = length;
   root->neutral_output = 1;
+  root->literal_print = 1;
   return root;
 }

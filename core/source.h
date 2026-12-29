@@ -332,6 +332,8 @@ struct Node {
   unsigned char narrowed : 1, loose : 1, nullable : 1;
   /* An array pattern that only takes items of arrays and texts. */
   unsigned char plain_items : 1;
+  /* The complete synthetic module made by source_print_line. */
+  unsigned char literal_print : 1;
   /* The kinds of value that a test before this name rules out. */
   unsigned char excluded;
 };
