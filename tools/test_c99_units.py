@@ -306,6 +306,18 @@ int main(void) {
         invoke('check', *files, error='multiple definitions')
         entry.write_text('int lookup_160(void); int main(void) { return lookup_160(); }\n')
         invoke('check', entry, unit, error='undefined reference')
+        # The first cross-unit reference can be a call, a closure or data.
+        # Later references must observe the same initialized, mutable storage.
+        unit.write_text('int counter = 40; int bump(void) { return ++counter; }\n')
+        for first in ('bump()', 'fp()', '++counter'):
+            entry.write_text('extern int counter; int bump(void);\n'
+                             'int main(void) { int (*fp)(void); '
+                             + ('fp = bump; ' if first == 'fp()' else '')
+                             + f'if ({first} != 41) return 1; '
+                             'fp = bump; if (fp() != 42 || counter != 42) return 2; '
+                             'return bump() != 43 || counter != 43; }\n')
+            invoke('build', entry, unit, '-o', 'cross-unit.zx')
+            invoke('run', 'cross-unit.zx')
         # Public functions must remain visible by default. A closed program
         # can discard a dead recursive component requiring a host-only API.
         closed = '-DZIRAN_C_WHOLE_PROGRAM'

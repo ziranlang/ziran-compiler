@@ -152,8 +152,9 @@ typedef struct {
   CStatic **literal_slots;
   size_t literal_count, literal_capacity;
   size_t static_bytes;
-  int in_static_data; /* pre-scanning an object's static initializer */
-  uint32_t slots;     /* one static slot plus helpers plus functions */
+  int in_static_data;   /* pre-scanning an object's static initializer */
+  uint32_t slots;       /* one static slot plus helpers plus functions */
+  uint32_t *unit_slots; /* local slots for initialized peer static bases */
   uint32_t shared_module;
   int nonlocal_jumps;
   int own; /* A module of the program, not of a package it uses. */
@@ -2482,7 +2483,28 @@ static uint32_t linear_unit_base(Emit *e, C99 *unit) {
     e->static_used = 1;
     return e->static_reg;
   }
-  return TEMP(e, DIRECT, unit->function_base + unit->function_count + 1);
+  /* ZX typed globals are private to their module. Remember each peer's
+   * immutable base locally, after the accessor has handled initialization.
+   * Recursive initializers still go through that accessor on first use. */
+  CModule *m = e->m;
+  if (!m->unit_slots) {
+    m->unit_slots = calloc(m->program->module_count, sizeof *m->unit_slots);
+    if (!m->unit_slots) {
+      zx_error("out of memory");
+    }
+  }
+  uint32_t *slot = &m->unit_slots[unit->module->index];
+  if (!*slot) {
+    *slot = m->slots++;
+  }
+  uint32_t module = (uint32_t)m->module->index;
+  uint32_t base = TEMP(e, GLOBAL_GET, module, *slot);
+  uint32_t missing = typed_compare(e, ZX01_I32, 0, base, linear_word_const(e, 0));
+  uint32_t ready = EMIT(e, BRANCH, missing, 0);
+  EMIT(e, DIRECT, base, unit->function_base + unit->function_count + 1);
+  EMIT(e, GLOBAL_SET, module, *slot, base);
+  patch(e, ready, 1, here(e));
+  return base;
 }
 
 static void static_user(CStatic *s, uint32_t index) {
@@ -6192,6 +6214,14 @@ void c99_lower(C99 *c) {
       uint32_t kind = linear_kind(&(Emit){.m = mod}, s->var->type);
       zm->types[s->var->pointer_slot] = kind == ZX01_DYN ? 0 : (unsigned char)kind;
     }
+  }
+  if (mod->unit_slots) {
+    for (uint32_t i = 0; i < p->module_count; i++) {
+      if (mod->unit_slots[i]) {
+        zm->types[mod->unit_slots[i]] = ZX01_I32;
+      }
+    }
+    free(mod->unit_slots);
   }
   c99_exports(c, mod);
   free(mod->literal_slots);
