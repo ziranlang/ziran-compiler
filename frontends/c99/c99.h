@@ -351,6 +351,8 @@ struct CFn {
      match. Otherwise index holds an adapter that calls typed_index. */
   int typed;
   uint32_t typed_index;
+  unsigned char direct_sites; /* local call sites, saturated at two */
+  unsigned char number_entry; /* one numeric signature for direct and public calls */
   int reached; /* a root or a body that can run references this function */
   uint32_t bound_entry;
   int needs_closure;   /* exported, used as a value or called by a runtime hook */

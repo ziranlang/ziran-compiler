@@ -3780,7 +3780,8 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     } else {
       v = typed_cast(e, v, item->type, parameter);
     }
-    words[count++] = direct ? v : linear_abi_box(e, v, parameter);
+    words[count++] =
+        direct && !direct->number_entry ? v : linear_abi_box(e, v, parameter);
   }
   if (signature->variadic) {
     /* Each argument starts at an eight-byte boundary, as stdarg.h expects. */
@@ -3828,7 +3829,9 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     }
   } else {
     value = temporary(e, direct ? ZX_OP_DIRECT : ZX_OP_CALL, words, count);
-    if (!direct && !sret) {
+    if (direct && direct->number_entry) {
+      value = typed_cast(e, value, c99_int_type(C_DOUBLE), result);
+    } else if (!direct && !sret) {
       value = linear_abi_unbox(e, value, result);
     }
   }
@@ -4478,6 +4481,9 @@ static void linear_return(Emit *e, CExpr *expr) {
     TEMP(e, CALL, terminate, v, const32(e, 0));
     patch(e, success, 1, here(e));
   }
+  if (e->fn->number_entry) {
+    v = typed_cast(e, v, result, c99_int_type(C_DOUBLE));
+  }
   EMIT(e, RETURN, v);
 }
 
@@ -4594,7 +4600,8 @@ static void emit_linear_body(CModule *m, CFn *fn) {
   *out = (ZxFunction){.name = frontend_name(m->frontend, fn->name),
                       .module = (uint32_t)m->module->index,
                       .source_line = (uint32_t)fn->line,
-                      .result = linear_tag(&e, result)};
+                      .result = fn->number_entry ? ZX01_TYPED_TAG | ZX01_F64
+                                                 : linear_tag(&e, result)};
   e.static_reg = fresh(&e);
   e.frame_reg = fresh(&e);
   size_t arity = linear_arity(fn);
@@ -4616,9 +4623,14 @@ static void emit_linear_body(CModule *m, CFn *fn) {
     move(&e, e.sret_reg, TEMP(&e, LOCAL_GET, position++));
   }
   for (CVar *v = fn->params; v; v = v->next, position++) {
-    out->parameters[position] = linear_tag(&e, v->type);
+    out->parameters[position] =
+        fn->number_entry ? ZX01_TYPED_TAG | ZX01_F64 : linear_tag(&e, v->type);
     uint32_t incoming = fn->reads_arguments ? TEMP(&e, ARGUMENT, position)
                                             : TEMP(&e, LOCAL_GET, position);
+    if (fn->number_entry) {
+      v->reg = typed_cast(&e, incoming, c99_int_type(C_DOUBLE), v->type);
+      continue;
+    }
     v->reg = fresh(&e);
     if (v->type->kind != C_RECORD && variable_memory(v)) {
       move(&e, v->reg, linear_frame(&e, v->type));
@@ -5633,6 +5645,27 @@ static int shared_value_entry(const CFn *fn) {
   return 1;
 }
 
+/* A small public word transform can do the entry conversions in its own
+ * frame. The public signature remains (number) -> number, including the
+ * truncation and range checks on incoming numbers. Direct C calls can
+ * transfer a word exactly through double. Keep separate typed bodies when
+ * multiple call sites would each need another pair of conversions. */
+static int number_entry(const CFn *fn) {
+  if (fn->is_static || !fn->needs_closure || fn->direct_sites > 1 ||
+      fn->type->variadic || fn->type->param_count != 1 || !fn->params ||
+      fn->params->next || variable_memory(fn->params) ||
+      (fn->params->type->qualifiers & C_QUAL_VOLATILE) ||
+      (fn->params->type->kind != C_INT && fn->params->type->kind != C_UINT) ||
+      (fn->type->base->kind != C_INT && fn->type->base->kind != C_UINT) ||
+      fn->body->kind != CS_BLOCK || !strcmp(fn->name, "main")) {
+    return 0;
+  }
+  CStmt *body = fn->body->list;
+  int budget = 24;
+  return body && !body->next && body->kind == CS_RETURN &&
+         leaf_expression(body->expr, &budget, 0);
+}
+
 /* Only bodies requiring an entry adapter need an additional function slot. */
 static uint32_t typed_functions(C99 *c, uint32_t first) {
   for (CFn *fn = c->functions; fn; fn = fn->next) {
@@ -5641,7 +5674,8 @@ static uint32_t typed_functions(C99 *c, uint32_t first) {
   uint32_t count = 0;
   for (CFn *fn = c->functions; fn; fn = fn->next) {
     if (fn->typed) {
-      fn->typed_index = !fn->needs_closure || shared_value_entry(fn)
+      fn->number_entry = number_entry(fn);
+      fn->typed_index = !fn->needs_closure || fn->number_entry || shared_value_entry(fn)
                             ? (uint32_t)fn->index
                             : first + count++;
     }
@@ -6053,7 +6087,11 @@ static void reach_expr(Reach *r, CExpr *e) {
                operation == READ_GETCHAR) {
       r->console[operation].called = 1;
     } else {
-      reach_function(r, named_function(r->c, var));
+      CFn *target = named_function(r->c, var);
+      if (target && target->direct_sites < 2) {
+        target->direct_sites++;
+      }
+      reach_function(r, target);
     }
     for (CExpr *arg = e->args; arg; arg = arg->next) {
       reach_expr(r, arg);
