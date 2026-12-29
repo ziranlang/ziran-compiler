@@ -374,6 +374,13 @@
     "\"progress\": __lib.FileReaderEventMapProgressEvent;"
     "}"
 },
+{"FontFaceSetEventMap", 0,
+    "{"
+    "\"loading\": FontFaceSetLoadEvent;"
+    "\"loadingdone\": FontFaceSetLoadEvent;"
+    "\"loadingerror\": FontFaceSetLoadEvent;"
+    "}"
+},
 {"XMLHttpRequestEventTargetEventMap", 0,
     "{"
     "\"abort\": __lib.XMLHttpRequestEventTargetEventMapProgressEvent;"
@@ -467,6 +474,44 @@
     "readonly types: ViewTransitionTypeSet;"
     "readonly updateCallbackDone: Promise<void>;"
     "skipTransition(): void;"
+    "}"
+},
+{"FontFace", 0,
+    "{"
+    "ascentOverride: string;"
+    "descentOverride: string;"
+    "display: FontDisplay;"
+    "family: string;"
+    "featureSettings: string;"
+    "lineGapOverride: string;"
+    "readonly loaded: Promise<FontFace>;"
+    "readonly status: FontFaceLoadStatus;"
+    "stretch: string;"
+    "style: string;"
+    "unicodeRange: string;"
+    "variationSettings: string;"
+    "weight: string;"
+    "load(): Promise<FontFace>;"
+    "}"
+},
+{"FontFaceSet", 0,
+    "{"
+    "onloading: ((this: FontFaceSet, ev: FontFaceSetLoadEvent) => any) | null;"
+    "onloadingdone: ((this: FontFaceSet, ev: FontFaceSetLoadEvent) => any) | null;"
+    "onloadingerror: ((this: FontFaceSet, ev: FontFaceSetLoadEvent) => any) | null;"
+    "readonly ready: Promise<FontFaceSet>;"
+    "readonly status: FontFaceSetLoadStatus;"
+    "check(font: string, text?: string): boolean;"
+    "load(font: string, text?: string): Promise<FontFace[]>;"
+    "forEach(callbackfn: (value: FontFace, key: FontFace, parent: FontFaceSet) => void, thisArg?: any): void;"
+    "readonly size: number;"
+    "add(value: FontFace): FontFaceSet;"
+    "clear(): void;"
+    "delete(value: FontFace): boolean;"
+    "has(value: FontFace): boolean;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: FontFaceSetLoadEvent) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: FontFaceSetLoadEvent) => void, options?: boolean | EventListenerOptions): void;"
     "}"
 },
 {"UIEvent", 0,
@@ -1294,6 +1339,33 @@
     "readonly BUBBLING_PHASE: 3;"
     "}"
 },
+{"FontFaceSetLoadEvent", 0,
+    "{"
+    "readonly fontfaces: readonly FontFace[];"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
 {"__lib.XMLHttpRequestEventTargetEventMapProgressEvent", 0,
     "{"
     "readonly lengthComputable: boolean;"
@@ -1819,6 +1891,14 @@
 {"AacEncoderConfig", 0,
     "{"
     "format?: \"aac\" | \"adts\";"
+    "}"
+},
+{"AddEventListenerOptions", 0,
+    "{"
+    "once?: boolean;"
+    "passive?: boolean;"
+    "signal?: AbortSignal;"
+    "capture?: boolean;"
     "}"
 },
 {"AddressErrors", 0,
@@ -2575,6 +2655,14 @@
     "unicodeRange?: string;"
     "variationSettings?: string;"
     "weight?: string;"
+    "}"
+},
+{"FontFaceSetLoadEventInit", 0,
+    "{"
+    "fontfaces?: FontFace[];"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
     "}"
 },
 {"FormDataEventInit", 0,
@@ -4378,6 +4466,7 @@
     "}"
 },
 {"AutoFillField", 0, "\"additional-name\" | \"address-level1\" | \"address-level2\" | \"address-level3\" | \"address-level4\" | \"address-line1\" | \"address-line2\" | \"address-line3\" | \"bday-day\" | \"bday-month\" | \"bday-year\" | \"cc-csc\" | \"cc-exp\" | \"cc-exp-month\" | \"cc-exp-year\" | \"cc-family-name\" | \"cc-given-name\" | \"cc-name\" | \"cc-number\" | \"cc-type\" | \"country\" | \"country-name\" | \"current-password\" | \"family-name\" | \"given-name\" | \"honorific-prefix\" | \"honorific-suffix\" | \"name\" | \"new-password\" | \"one-time-code\" | \"organization\" | \"postal-code\" | \"street-address\" | \"transaction-amount\" | \"transaction-currency\" | \"username\" | \"email\" | \"tel\" | \"tel-area-code\" | \"tel-country-code\" | \"tel-extension\" | \"tel-local\" | \"tel-local-prefix\" | \"tel-local-suffix\" | \"tel-national\" | \"home email\" | \"home tel\" | \"home tel-area-code\" | \"home tel-country-code\" | \"home tel-extension\" | \"home tel-local\" | \"home tel-local-prefix\" | \"home tel-local-suffix\" | \"home tel-national\" | \"mobile email\" | \"mobile tel\" | \"mobile tel-area-code\" | \"mobile tel-country-code\" | \"mobile tel-extension\" | \"mobile tel-local\" | \"mobile tel-local-prefix\" | \"mobile tel-local-suffix\" | \"mobile tel-national\" | \"work email\" | \"work tel\" | \"work tel-area-code\" | \"work tel-country-code\" | \"work tel-extension\" | \"work tel-local\" | \"work tel-local-prefix\" | \"work tel-local-suffix\" | \"work tel-national\""},
+{"BufferSource", 0, "ArrayBufferView<ArrayBuffer> | ArrayBuffer"},
 {"CSSNumberish", 0, "number | CSSNumericValue"},
 {"MutationRecordType", 0, "\"attributes\" | \"characterData\" | \"childList\""},
 {"SelectionDirection", 0, "\"none\" | \"forward\" | \"backward\""},

@@ -3027,6 +3027,7 @@ static const char *const web_interfaces[] = {"AnimationTimeline",
                                              "CSSTransition",
                                              "ViewTransition",
                                              "ViewTransitionTypeSet",
+                                             "FontFaceSet",
                                              "HTMLDocument",
                                              "XMLDocument",
                                              "DOMImplementation",
@@ -3593,8 +3594,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "Text") || !strcmp(name, "Comment") ||
            !strcmp(name, "DocumentFragment") || !strcmp(name, "WebSocket") ||
            !strcmp(name, "DataTransfer") || !strcmp(name, "EventTarget") ||
-           !strcmp(name, "PerformanceMark") || !strcmp(name, "File") ||
-           !strcmp(name, "Blob") || !strcmp(name, "Storage") ||
+           !strcmp(name, "AbortSignal") || !strcmp(name, "PerformanceMark") ||
+           !strcmp(name, "File") || !strcmp(name, "Blob") || !strcmp(name, "Storage") ||
            !strcmp(name, "FileReader") || !strcmp(name, "XMLHttpRequest") ||
            !strcmp(name, "PeriodicWave") || !strcmp(name, "TextTrack") ||
            !strcmp(name, "Animation") || !strcmp(name, "DocumentTimeline") ||
@@ -3630,7 +3631,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         return n->type = frontend_collection(f, "Set", frontend_primitive(f, ZX_STRING),
                                              NULL);
       }
-      if (!f->exclude_dom && !strcmp(name, "ViewTransition")) {
+      if (!f->exclude_dom &&
+          (!strcmp(name, "ViewTransition") || !strcmp(name, "FontFaceSet") ||
+           !strcmp(name, "FontFace"))) {
         return n->type = frontend_library_type(f, scope, n);
       }
       for (size_t i = 0; i < sizeof web_interfaces / sizeof *web_interfaces; i++) {
@@ -6464,6 +6467,8 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "InputEvent",
                                              "ProgressEvent",
                                              "FileReader",
+                                             "FontFace",
+                                             "FontFaceSetLoadEvent",
                                              "XMLHttpRequest",
                                              "BlobEvent",
                                              "AnimationPlaybackEvent",
@@ -6603,7 +6608,8 @@ Type *frontend_webidl_member(Frontend *f, Type *receiver, const char *key) {
     if (!strcmp(key, "window") || !strcmp(key, "self")) {
       return receiver;
     }
-    if (!strcmp(key, "FileReader") || !strcmp(key, "XMLHttpRequest")) {
+    if (!strcmp(key, "FileReader") || !strcmp(key, "XMLHttpRequest") ||
+        !strcmp(key, "FontFace") || !strcmp(key, "FontFaceSetLoadEvent")) {
       Symbol *s = frontend_find(f->builtins, key, 0);
       if (s && s->builtin == FRONTEND_WINDOW_CONSTRUCTOR) {
         Node value = {
@@ -6748,7 +6754,9 @@ static Type *document_type(Frontend *f) {
   property(f, document, "timeline", node, 0);
   property(f, document, "getAnimations", node, 0);
   if (!f->exclude_dom) {
-    Node usage = {.text = "ViewTransition"};
+    Node usage = {.text = "FontFaceSet"};
+    property(f, document, "fonts", frontend_library_type(f, f->library, &usage), 0);
+    usage.text = "ViewTransition";
     Type *transition = frontend_library_type(f, f->library, &usage);
     usage.text = "StartViewTransitionOptions";
     Type *options = frontend_library_type(f, f->library, &usage);
@@ -8366,6 +8374,22 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
           for (int i = reader ? 0 : 3; i < (reader ? 3 : 8); i++) {
             property(f, fn, states[i], frontend_primitive(f, ZX_NUMBER), 0);
           }
+        }
+        if (!strcmp(s->name, "FontFace")) {
+          Node usage = {.text = "FontFace", .source = n->source, .start = n->start};
+          fn->result = frontend_library_type(f, scope, &usage);
+          fn->library_name = "WebIDL";
+          fn->arity = 3;
+          fn->required = 2;
+          fn->rest = 0;
+          fn->parameters = source_alloc(&f->arena, 3 * sizeof *fn->parameters);
+          fn->parameters[0] = frontend_primitive(f, ZX_STRING);
+          usage.text = "BufferSource";
+          fn->parameters[1] = frontend_union(f, fn->parameters[0],
+                                             frontend_library_type(f, scope, &usage));
+          usage.text = "FontFaceDescriptors";
+          fn->parameters[2] = frontend_library_type(f, scope, &usage);
+          property(f, fn, "prototype", fn->result, 0);
         }
         if (!strncmp(s->name, "CSS", 3) || !strcmp(s->name, "Animation") ||
             !strcmp(s->name, "DocumentTimeline") ||

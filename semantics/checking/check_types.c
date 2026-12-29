@@ -1336,9 +1336,14 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
       !to->symbol_index && (to->properties || to->number_index)) {
     return primitive_shape(from, to, depth, path);
   }
-  if (from->kind == ZX_ARRAY && !from->numeric_view && to->kind == ZX_OBJECT &&
-      !to->name && !to->library_name && !to->element && !to->symbol_index &&
-      to->properties) {
+  if (from->kind == ZX_ARRAY && to->kind == ZX_OBJECT && !to->name &&
+      !to->library_name && !to->element && !to->symbol_index && to->properties) {
+    if (from->numeric_view) {
+      /* ArrayBufferView is structural. Check the declared buffer, offset and
+       * length without adding methods from ordinary Array.prototype. */
+      Type shape = {.kind = ZX_OBJECT, .properties = from->properties};
+      return assignable(&shape, to, depth + 1, path);
+    }
     return primitive_shape(from, to, depth, path);
   }
   /* A callable can refer back to itself through a field or its result.
