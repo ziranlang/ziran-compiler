@@ -36,9 +36,13 @@
     {"strconv", "QuotedPrefix", 1, CONVERT, "return $unquote(a,true);"},
     {"strconv", "ParseFloat", 2, FLOAT_TEXT, "return $parseFloat(a,b,'ParseFloat');"},
     {"strconv", "ParseComplex", 2, FLOAT_TEXT, "return $parseComplex(a,b);"},
-    {"strconv", "FormatFloat", 4, FLOAT_TEXT, "return $floatText(a,b,c,d);"},
-    {"strconv", "AppendFloat", 5, FLOAT_TEXT,
+    {"strconv", "FormatFloat", 4, FLOAT_FORMAT,
+     "if(d!==32&&d!==64)$panic('strconv: illegal FormatFloat bitSize');return "
+     "$floatText(a,b,c,d);"},
+    {"strconv", "AppendFloat", 5, FLOAT_FORMAT,
+     "if(e!==32&&e!==64)$panic('strconv: illegal AppendFloat bitSize');"
      "return $extend(a,$encode($floatText(b,c,d,e)));"},
-    {"strconv", "FormatComplex", 4, FLOAT_TEXT,
+    {"strconv", "FormatComplex", 4, FLOAT_FORMAT,
+     "if(d!==64&&d!==128)$panic('invalid bitSize');"
      "const x=$floatText(a.real,b,c,d/2);const y=$floatText(a.imag,b,c,d/2);return "
      "'('+x+(y[0]==='-'||y[0]==='+'?'':'+')+y+'i)';"},

@@ -19,7 +19,8 @@ static void float_text_helpers(Parser *p) {
        "='_'&&prev){prev=false;continue;}const "
        "d='0123456789'.indexOf(s[i]);if(d<0)return "
        "bad;prev=true;exp=exp*10+d;}if(!prev)return bad;if(neg)exp=-exp;}let "
-       "v=hex?sign*value*Math.pow(2,exp-frac):Number(s.split('_').join(''));if(bits==="
+       "v=hex?sign*$math.scale(value,Math.max(-4096,Math.min(4096,exp-frac))):Number(s."
+       "split('_').join(''));if(bits==="
        "32)v=Math.fround(v);if(Math.abs(v)===Infinity)return "
        "[v,$numError(fn,input,'value out of range')];return [v,nil];}"
        "function $parseComplex(input:string,bits:number):any{let "
@@ -31,14 +32,42 @@ static void float_text_helpers(Parser *p) {
        "b=$parseFloat(y,bits/2,'ParseComplex');if(!a[1].nilFlag||!b[1].nilFlag)return "
        "[{real:0,imag:0},$numError('ParseComplex',input,'invalid syntax')];return "
        "[{real:a[0],imag:b[0]},{nilFlag:true}];}");
+  if ((p->libraries & FLOAT_FORMAT) != FLOAT_FORMAT) {
+    return;
+  }
+  /* frexp gives an exact normalized fraction, including for subnormals.
+   * Binary output uses the original format's minimum exponent. Hex output
+   * normalizes first and rounds once at the requested nibble boundary. */
+  emit(
+      p,
+      "function $radixFloat(v:number,f:string,prec:number,bits:number):string{"
+      "let exp=v===0?0:$math.exponent(v)-1;let m=$math.fraction(v)*2;"
+      "if(f==='b'){const width=bits===32?23:52;const min=bits===32?-126:-1022;"
+      "const power=(v===0?min:Math.max(exp,min))-width;"
+      "return $digits($math.scale(m,exp-power),10)+'p'+(power<0?'':'+')+String(power);}"
+      "if(prec>=0&&prec<13){const scale=Math.pow(16,prec);const raw=m*scale;"
+      "let whole=Math.floor(raw);const rest=raw-whole;"
+      "if(rest>0.5||(rest===0.5&&whole%2===1))whole++;"
+      "m=whole/scale;if(m===2){m=1;exp++;}}"
+      "let text='0'+f+(m===0?'0':'1');let frac=m-Math.floor(m);"
+      "const alphabet=f==='X'?'0123456789ABCDEF':'0123456789abcdef';"
+      "if(prec>0||(prec<0&&frac!==0))text+='.';let places=0;"
+      "while(frac!==0&&(prec<0||places<prec)){frac*=16;const "
+      "d=Math.floor(frac);text+=alphabet[d];frac-=d;places++;}"
+      "if(prec>places)text+='0'.repeat(prec-places);"
+      "return "
+      "text+(f==='X'?'P':'p')+(exp<0?'-':'+')+(Math.abs(exp)<10?'0':'')+String(Math."
+      "abs(exp));}");
   emit(p,
        "function "
        "$floatText(x:number,verb:number,prec:number,bits:number):string{if(bits===32)x="
        "Math.fround(x);if(x!==x)return 'NaN';if(Math.abs(x)===Infinity)return "
        "x<0?'-Inf':'+Inf';const sign=x<0||1/x<0?'-':'';const v=Math.abs(x);const "
-       "f=$string(verb);const general=f==='g'||f==='G';if(f==='f'&&prec>=0)return "
-       "sign+v.toFixed(prec);if(!general&&f!=='e'&&f!=='E'&&f!=='f')throw 'unsupported "
-       "float format';const n=general&&prec>=0?Math.max(0,prec-1):prec;const "
+       "f=$string(verb);if(f==='b'||f==='x'||f==='X')return "
+       "sign+$radixFloat(v,f,prec,bits);const "
+       "general=f==='g'||f==='G';if(f==='f'&&prec>=0)return "
+       "sign+v.toFixed(prec);if(!general&&f!=='e'&&f!=='E'&&f!=='f')return '%'+f;const "
+       "n=general&&prec>=0?Math.max(0,prec-1):prec;const "
        "text=n<0?v.toExponential():v.toExponential(n);const "
        "fields=text.split('e');const exp=Number(fields[1]);let "
        "digits=fields[0].split('.').join('');if(general){while(digits.length>1&&digits."
