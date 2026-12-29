@@ -3622,15 +3622,21 @@ static void emit_body(Graph *image, Graph *body, LineTable *table, Linkage *link
     next += params;
     size_t words = (size_t)params + 2;
     uint32_t ops = src[words - 1];
-    size_t prefix = zx01_encode_block(NULL, 0, src + 1, params, ops);
-    if (!prefix) {
-      zx_error("invalid ZX01 block prefix");
-    }
     size_t first = image->size, at = first * 4;
-    reserve(image, (prefix + 3) / 4);
-    if (zx01_encode_block((unsigned char *)image->words + at, prefix, src + 1, params,
-                          ops) != prefix) {
-      zx_error("invalid ZX01 block prefix");
+    /* The encoder leaves the destination untouched if the prefix does not
+       fit. Size it separately only when we need to grow the image. */
+    size_t prefix = zx01_encode_block((unsigned char *)image->words + at,
+                                     image->capacity * 4 - at, src + 1, params, ops);
+    if (!prefix) {
+      prefix = zx01_encode_block(NULL, 0, src + 1, params, ops);
+      if (!prefix || prefix > (UINT32_MAX & ~3u) - at) {
+        zx_error("invalid ZX01 block prefix");
+      }
+      reserve(image, (prefix + 3) / 4);
+      if (zx01_encode_block((unsigned char *)image->words + at, prefix, src + 1, params,
+                            ops) != prefix) {
+        zx_error("invalid ZX01 block prefix");
+      }
     }
     at += prefix;
     src += words;
