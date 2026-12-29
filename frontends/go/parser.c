@@ -764,7 +764,12 @@ static void statement(Parser *p) {
           emit(p, format(p, "let %s=$key%u;", i, k));
         }
         if (v && !same(v, "$go__")) {
-          emit(p, format(p, "let %s=$read($items%u,$key%u);", v, k, k));
+          emit(p,
+               format(
+                   p,
+                   "let "
+                   "%s=$items%u.iterator?$items%u.value($i%u):$read($items%u,$key%u);",
+                   v, k, k, k, k, k));
         }
         p->loops++;
         block(p);

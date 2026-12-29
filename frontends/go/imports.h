@@ -71,6 +71,12 @@ static Text library_call(Parser *p, GoImport *i) {
   need(p, ".");
   Text member = name(p);
   i->used = 1;
+  if (same(i->path, "sort") && word(member, "IntSlice Float64Slice StringSlice")) {
+    p->libraries |= SEQUENCES;
+    p->collections = 1;
+    return format(p, "$sortable(%s)", arguments(p));
+  }
+
   Text adapted = adapter_call(p, i->path, member);
   if (adapted) {
     return adapted;

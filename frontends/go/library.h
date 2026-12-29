@@ -20,8 +20,10 @@ typedef struct {
 } LibraryFunction;
 
 #include "text_helpers.h"
+#include "sequence_helpers.h"
 static const LibraryFunction library[] = {
 #include "text_calls.h"
+#include "sequence_calls.h"
     {"cmp", "Compare", 2, ORDER, "return $compare(a,b);"},
     {"cmp", "Less", 2, ORDER, "return $compare(a,b)<0;"},
     {"cmp", "Or", -1, ORDER,
@@ -150,6 +152,7 @@ static void library_helpers(Parser *p) {
             "b!==b?0:-1;if(b!==b)return 1;return a<b?-1:a>b?1:0;}");
   }
   if (p->libraries & SEQUENCES) {
+    sequence_helpers(p);
     emit(p,
          "function $seqCompare(a:any,b:any,eq:boolean):number{const "
          "n=Math.min(a.length,b.length);for(let i=0;i<n;i++){const "
