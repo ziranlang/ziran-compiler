@@ -476,15 +476,19 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
     if (wide) {
       ch = text[++i];
     }
-    if (isalpha((unsigned char)ch) || ch == '_' || (unsigned char)ch >= 128 ||
+    /* Test ASCII letters directly. The portable C locale otherwise needs
+     * several function calls for each byte of every identifier. */
+    unsigned first = (unsigned char)ch;
+    if ((first | 32u) - 'a' < 26u || first == '_' || first >= 128 ||
         (ch == '\\' && i + 1 < length && (text[i + 1] == 'u' || text[i + 1] == 'U'))) {
       size_t start = i;
       unsigned hash = 0;
       int escaped = 0;
       while (i < length) {
-        if (isalnum((unsigned char)text[i]) || text[i] == '_' ||
-            (unsigned char)text[i] >= 128) {
-          hash = hash * 33 + (unsigned char)text[i];
+        unsigned byte = (unsigned char)text[i];
+        if ((byte | 32u) - 'a' < 26u || byte - '0' < 10u || byte == '_' ||
+            byte >= 128) {
+          hash = hash * 33 + byte;
           i++;
         } else if (text[i] == '\\' && i + 1 < length &&
                    (text[i + 1] == 'u' || text[i + 1] == 'U')) {

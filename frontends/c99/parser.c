@@ -28,16 +28,16 @@ static const CTok *peek(C99 *c) {
   return c->at < c->count ? c->input[c->at] : NULL;
 }
 
-static int kind(C99 *c) {
-  return c->at < c->count ? c->input[c->at]->kind : C_TOK_END;
-}
+/* Keep lookahead inline in the portable compiler. The argument is always
+ * the local parser pointer, never an expression with side effects. */
+#define CURRENT_KIND(c) ((c)->at < (c)->count ? (c)->input[(c)->at]->kind : C_TOK_END)
 
 static int next_kind(C99 *c) {
   return c->at + 1 < c->count ? c->input[c->at + 1]->kind : C_TOK_END;
 }
 
 static int accept(C99 *c, int k) {
-  if (kind(c) == k) {
+  if (CURRENT_KIND(c) == k) {
     c->line = c->input[c->at]->line;
     c->file = c->input[c->at]->file;
     c->at++;
@@ -158,7 +158,7 @@ static CRecord *lookup_record(C99 *c, const char *tag) {
 }
 
 static int attribute_start(C99 *c) {
-  return kind(c) == C_TOK_NAME && !strcmp(peek(c)->text, "__attribute__");
+  return CURRENT_KIND(c) == C_TOK_NAME && !strcmp(peek(c)->text, "__attribute__");
 }
 
 /* These two host compiler hints have no effect on ZX layout or linkage.
@@ -184,7 +184,7 @@ static void declaration_hints(C99 *c) {
  * ambiguity rule: type keywords, storage classes and typedef names start a
  * declaration rather than an expression statement). */
 static int is_type_kind(C99 *c) {
-  switch (kind(c)) {
+  switch (CURRENT_KIND(c)) {
   case C_KW_VOID:
   case C_KW_CHAR:
   case C_KW_SHORT:
@@ -356,7 +356,7 @@ static long long const_int(C99 *c, CExpr *e) {
 }
 
 static int static_assertion(C99 *c) {
-  if (kind(c) != C_TOK_NAME || strcmp(peek(c)->text, "_Static_assert")) {
+  if (CURRENT_KIND(c) != C_TOK_NAME || strcmp(peek(c)->text, "_Static_assert")) {
     return 0;
   }
   const CTok *start = peek(c);
@@ -512,9 +512,10 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
       }
       /* Record declarations carry line annotations, so a member's line must
        * be the line its own tokens start on, not the previous token's. */
-      size_t member_line = kind(c) == C_TOK_END ? c->line : peek(c)->line;
+      size_t member_line = CURRENT_KIND(c) == C_TOK_END ? c->line : peek(c)->line;
       int anonymous =
-          (kind(c) == C_KW_STRUCT || kind(c) == C_KW_UNION) && next_kind(c) == '{';
+          (CURRENT_KIND(c) == C_KW_STRUCT || CURRENT_KIND(c) == C_KW_UNION) &&
+          next_kind(c) == '{';
       CType *base = parse_type_name(c);
       if (!base) {
         c99_error(c, c->line, c->file, "member type expected");
@@ -535,7 +536,7 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
           }
           bit_width = (unsigned)width;
         } else if (!member_name) {
-          if (!anonymous || member_type != base || kind(c) != ';') {
+          if (!anonymous || member_type != base || CURRENT_KIND(c) != ';') {
             c99_error(c, c->line, c->file, "struct member needs a name");
           }
           promote = 1;
@@ -568,7 +569,7 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
 static CType *enum_specifier(C99 *c) {
   CType *type = c99_new_type(c, C_ENUM);
   const char *tag = NULL;
-  if (kind(c) == C_TOK_NAME) {
+  if (CURRENT_KIND(c) == C_TOK_NAME) {
     tag = c->input[c->at++]->text;
   }
   if (accept(c, '{')) {
@@ -587,7 +588,7 @@ static CType *enum_specifier(C99 *c) {
     }
     long long value = 0;
     while (!accept(c, '}')) {
-      if (kind(c) != C_TOK_NAME) {
+      if (CURRENT_KIND(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "enumerator name expected");
       }
       const char *name = c->input[c->at]->text;
@@ -660,7 +661,7 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
   CType *record_type = NULL;
   CType *enum_type = NULL;
   for (;;) {
-    int k = kind(c);
+    int k = CURRENT_KIND(c);
     if (thread_local_object && k == C_TOK_NAME &&
         !strcmp(peek(c)->text, "_Thread_local")) {
       /* A single-threaded image has one instance of each file-scope object. */
@@ -752,7 +753,7 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
     if (k == C_KW_STRUCT || k == C_KW_UNION) {
       c->at++;
       const char *tag = NULL;
-      if (kind(c) == C_TOK_NAME) {
+      if (CURRENT_KIND(c) == C_TOK_NAME) {
         tag = c->input[c->at]->text;
         c->at++;
       }
@@ -855,7 +856,7 @@ static int storage_of(int keyword) {
  * identifiers, independent of the order of the following declarations. */
 static void identifier_parameters(C99 *c, CType *fn) {
   do {
-    if (kind(c) != C_TOK_NAME) {
+    if (CURRENT_KIND(c) != C_TOK_NAME) {
       c99_error(c, c->line, c->file, "expected parameter name");
     }
     declare(c, c->input[c->at++]->text, NULL, 0);
@@ -893,7 +894,7 @@ static void identifier_parameters(C99 *c, CType *fn) {
     }
     fn->params[--i] = v->type;
   }
-  if (kind(c) != '{') {
+  if (CURRENT_KIND(c) != '{') {
     c99_error(c, c->line, c->file, "identifier list requires a function body");
   }
 }
@@ -903,12 +904,12 @@ static void parameter_list(C99 *c, CType *fn) {
   if (accept(c, ')')) {
     return;
   }
-  if (kind(c) == C_KW_VOID && next_kind(c) == ')') {
+  if (CURRENT_KIND(c) == C_KW_VOID && next_kind(c) == ')') {
     c->at += 2;
     return;
   }
   push_scope(c);
-  if (kind(c) == C_TOK_NAME && !is_type_kind(c)) {
+  if (CURRENT_KIND(c) == C_TOK_NAME && !is_type_kind(c)) {
     identifier_parameters(c, fn);
     return;
   }
@@ -929,7 +930,7 @@ static void parameter_list(C99 *c, CType *fn) {
     }
     /* Same rule as members: the parameter's own first token carries its line
      * for line annotations. Keep one annotated parameter per line. */
-    size_t param_line = kind(c) == C_TOK_END ? c->line : peek(c)->line;
+    size_t param_line = CURRENT_KIND(c) == C_TOK_END ? c->line : peek(c)->line;
     CType *param_base = parse_type_name(c);
     if (!param_base) {
       c99_error(c, c->line, c->file, "parameter type expected");
@@ -957,7 +958,7 @@ static void parameter_list(C99 *c, CType *fn) {
     expect(c, ')', "')' or ','");
     break;
   }
-  if (kind(c) != '{') {
+  if (CURRENT_KIND(c) != '{') {
     /* No body follows (prototype or abstract declarator): the parameter
      * scope ends here. For a definition the external-declaration caller
      * pops it after the compound statement. */
@@ -973,7 +974,7 @@ static void parameter_list(C99 *c, CType *fn) {
 static CType *type_suffix(C99 *c, CType *base) {
   if (accept(c, '[')) {
     size_t count = 0;
-    if (kind(c) != ']') {
+    if (CURRENT_KIND(c) != ']') {
       long long bound = const_int(c, constant_expression(c));
       if (bound <= 0) {
         c99_error(c, c->line, c->file, "array size must be positive");
@@ -1000,12 +1001,12 @@ static void declarator(C99 *c, CType *base, const char **name, CType **out) {
   while (accept(c, '*')) {
     type = pointer_to(c, type);
     unsigned qualifier;
-    while ((qualifier = qualifier_token(kind(c)))) {
+    while ((qualifier = qualifier_token(CURRENT_KIND(c)))) {
       type->qualifiers |= qualifier;
       c->at++;
     }
   }
-  if (kind(c) == '(' && !is_type_kind(c) && next_kind(c) != ')') {
+  if (CURRENT_KIND(c) == '(' && !is_type_kind(c) && next_kind(c) != ')') {
     /* Nested declarator: suffixes after the group apply inside the inner
      * pointer/array layers. Parse the inner over a placeholder and splice
      * the outer suffix chain at the placeholder position. */
@@ -1028,7 +1029,7 @@ static void declarator(C99 *c, CType *base, const char **name, CType **out) {
     *out = inner;
     return;
   }
-  if (kind(c) == C_TOK_NAME) {
+  if (CURRENT_KIND(c) == C_TOK_NAME) {
     *name = c->input[c->at]->text;
     c->at++;
   }
@@ -1188,7 +1189,7 @@ static CExpr *atomic_expression(C99 *c, const char *name, const CTok *location) 
 }
 
 static CExpr *primary_expression(C99 *c) {
-  int k = kind(c);
+  int k = CURRENT_KIND(c);
   if (k == '(') {
     c->at++;
     CExpr *e = expression(c);
@@ -1216,7 +1217,7 @@ static CExpr *primary_expression(C99 *c) {
     int wide = t->literal_kind == C_INT;
     size_t total = t->length;
     size_t first = c->at - 1;
-    while (kind(c) == C_TOK_STRING) {
+    while (CURRENT_KIND(c) == C_TOK_STRING) {
       const CTok *more = c->input[c->at++];
       wide |= more->literal_kind == C_INT;
       if (more->length > SIZE_MAX - total) {
@@ -1367,7 +1368,7 @@ static CExpr *primary_expression(C99 *c) {
 static CExpr *postfix_expression(C99 *c) {
   CExpr *e = primary_expression(c);
   for (;;) {
-    int k = kind(c);
+    int k = CURRENT_KIND(c);
     if (k == '[') {
       c->at++;
       CExpr *index = expression(c);
@@ -1473,7 +1474,7 @@ static CExpr *postfix_expression(C99 *c) {
     }
     if (k == '.') {
       c->at++;
-      if (kind(c) != C_TOK_NAME) {
+      if (CURRENT_KIND(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "member name expected");
       }
       const char *member = c->input[c->at]->text;
@@ -1501,7 +1502,7 @@ static CExpr *postfix_expression(C99 *c) {
     }
     if (k == C_TOK_ARROW) {
       c->at++;
-      if (kind(c) != C_TOK_NAME) {
+      if (CURRENT_KIND(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "member name expected");
       }
       const char *member = c->input[c->at]->text;
@@ -1551,7 +1552,7 @@ static int starts_type(C99 *c) {
 }
 
 static CExpr *unary_expression(C99 *c) {
-  int k = kind(c);
+  int k = CURRENT_KIND(c);
   if (k == C_TOK_INCREMENT || k == C_TOK_DECREMENT) {
     c->at++;
     CExpr *operand = unary_expression(c);
@@ -1630,7 +1631,7 @@ static CExpr *unary_expression(C99 *c) {
     CExpr *e = new_expr(c, CX_INT);
     e->type = c99_int_type(C_UINT); /* portable size_t */
     int type_operand = 0;
-    if (kind(c) == '(') {
+    if (CURRENT_KIND(c) == '(') {
       c->at++;
       type_operand = starts_type(c);
       c->at--;
@@ -1679,7 +1680,7 @@ static CExpr *unary_expression(C99 *c) {
     CType *record = NULL;
     declarator(c, base, &unused, &record);
     expect(c, ',', "','");
-    if (kind(c) != C_TOK_NAME) {
+    if (CURRENT_KIND(c) != C_TOK_NAME) {
       c99_error(c, c->line, c->file, "offsetof needs a member name");
     }
     const char *member = c->input[c->at]->text;
@@ -1708,12 +1709,12 @@ static CExpr *cast_expression(C99 *c) {
   /* A type name can follow the opening parenthesis directly (a plain
    * cast) or arrive after one grouping level, as in ((T){...}). */
   int type_ahead = starts_type(c);
-  if (!type_ahead && kind(c) == '(' && c->at + 1 < c->count) {
+  if (!type_ahead && CURRENT_KIND(c) == '(' && c->at + 1 < c->count) {
     c->at++;
     type_ahead = starts_type(c);
     c->at--;
   }
-  if (kind(c) == '(' && type_ahead) {
+  if (CURRENT_KIND(c) == '(' && type_ahead) {
     size_t saved = c->at;
     size_t saved_line = c->line;
     const char *saved_file = c->file;
@@ -1722,9 +1723,9 @@ static CExpr *cast_expression(C99 *c) {
     const char *unused = NULL;
     CType *target = NULL;
     declarator(c, base, &unused, &target);
-    if (kind(c) == ')' && target) {
+    if (CURRENT_KIND(c) == ')' && target) {
       c->at++;
-      if (kind(c) == '{') {
+      if (CURRENT_KIND(c) == '{') {
         /* Compound literal: an unnamed object; lowering allocates storage. */
         CExpr *e = new_expr(c, CX_COMPOUND);
         e->cast = target;
@@ -1832,7 +1833,7 @@ static int binary_precedence(int k) {
 static CExpr *binary_expression(C99 *c, int min_precedence) {
   CExpr *left = cast_expression(c);
   for (;;) {
-    int k = kind(c);
+    int k = CURRENT_KIND(c);
     int precedence = binary_precedence(k);
     if (!precedence || precedence < min_precedence) {
       return left;
@@ -1955,7 +1956,7 @@ static int null_constant(C99 *c, CExpr *e) {
 
 static CExpr *conditional_expression(C99 *c) {
   CExpr *cond = binary_expression(c, 0);
-  if (kind(c) != '?') {
+  if (CURRENT_KIND(c) != '?') {
     return cond;
   }
   c->at++;
@@ -2007,7 +2008,7 @@ static CExpr *conditional_expression(C99 *c) {
 
 static CExpr *assignment_expression(C99 *c) {
   CExpr *left = conditional_expression(c);
-  int k = kind(c);
+  int k = CURRENT_KIND(c);
   int compound = 0;
   int op = 0;
   switch (k) {
@@ -2118,7 +2119,7 @@ static CExpr *assignment_expression(C99 *c) {
 
 static CExpr *expression(C99 *c) {
   CExpr *e = assignment_expression(c);
-  while (kind(c) == ',') {
+  while (CURRENT_KIND(c) == ',') {
     c->at++;
     CExpr *right = assignment_expression(c);
     CExpr *comma = new_expr(c, CX_COMMA);
@@ -2146,7 +2147,7 @@ static CExpr *initializer_list(C99 *c, CType *type, int implicit) {
     CExpr *item = NULL;
     CType *child = type;
     if (accept(c, '.')) {
-      if (kind(c) != C_TOK_NAME) {
+      if (CURRENT_KIND(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "designator member expected");
       }
       if (type->kind != C_RECORD) {
@@ -2195,7 +2196,7 @@ static CExpr *initializer_list(C99 *c, CType *type, int implicit) {
     }
     if (!item) {
       item = initializer(c, child);
-    } else if (kind(c) == '.' || kind(c) == '[') {
+    } else if (CURRENT_KIND(c) == '.' || CURRENT_KIND(c) == '[') {
       item->c = initializer_list(c, child, 1);
     } else {
       expect(c, '=', "'='");
@@ -2204,7 +2205,7 @@ static CExpr *initializer_list(C99 *c, CType *type, int implicit) {
     *tail = item;
     tail = &item->next;
     if (implicit) {
-      if (kind(c) != ',' || next_kind(c) == '}' || next_kind(c) == '.' ||
+      if (CURRENT_KIND(c) != ',' || next_kind(c) == '}' || next_kind(c) == '.' ||
           next_kind(c) == '[' ||
           (type->kind == C_ARRAY ? position >= type->count : !cursor)) {
         break;
@@ -2303,7 +2304,7 @@ static int has_control_transfer(CStmt *s) {
 
 static CStmt *statement(C99 *c) {
   begin_statement(c);
-  int k = kind(c);
+  int k = CURRENT_KIND(c);
   if (k == '{') {
     return compound_statement(c);
   }
@@ -2366,7 +2367,7 @@ static CStmt *statement(C99 *c) {
     expect(c, '(', "'('");
     CStmt *s = new_stmt(c, CS_FOR);
     push_scope(c);
-    if (kind(c) != ';') {
+    if (CURRENT_KIND(c) != ';') {
       CStmt *init;
       if (is_type_kind(c)) {
         init = new_stmt(c, CS_DECL);
@@ -2380,7 +2381,7 @@ static CStmt *statement(C99 *c) {
     } else {
       c->at++;
     }
-    if (kind(c) != ';') {
+    if (CURRENT_KIND(c) != ';') {
       s->expr = expression(c);
       decay(c, s->expr);
       if (s->expr && !c99_is_scalar(s->expr->type)) {
@@ -2388,7 +2389,7 @@ static CStmt *statement(C99 *c) {
       }
     }
     expect(c, ';', "';'");
-    if (kind(c) != ')') {
+    if (CURRENT_KIND(c) != ')') {
       s->else_body = new_stmt(c, CS_EXPR);
       s->else_body->expr = expression(c);
     }
@@ -2436,7 +2437,7 @@ static CStmt *statement(C99 *c) {
   if (k == C_KW_RETURN) {
     c->at++;
     CStmt *s = new_stmt(c, CS_RETURN);
-    if (kind(c) != ';') {
+    if (CURRENT_KIND(c) != ';') {
       s->expr = expression(c);
       c->returns_status |= s->expr->kind != CX_INT || s->expr->integer;
     }
@@ -2445,7 +2446,7 @@ static CStmt *statement(C99 *c) {
   }
   if (k == C_KW_GOTO) {
     c->at++;
-    if (kind(c) != C_TOK_NAME) {
+    if (CURRENT_KIND(c) != C_TOK_NAME) {
       c99_error(c, c->line, c->file, "label name expected");
     }
     CStmt *s = new_stmt(c, CS_GOTO);
@@ -2475,7 +2476,7 @@ static CStmt *compound_statement(C99 *c) {
   CStmt *block = new_stmt(c, CS_BLOCK);
   CStmt **tail = &block->list;
   push_scope(c);
-  while (kind(c) != '}' && kind(c) != C_TOK_END) {
+  while (CURRENT_KIND(c) != '}' && CURRENT_KIND(c) != C_TOK_END) {
     if (static_assertion(c)) {
       continue;
     }
@@ -2527,7 +2528,7 @@ static void declaration(C99 *c, CStmt *block) {
     CVar *var = declare(c, name, type, storage);
     var->is_global = c->scope->parent == NULL;
     if (visible && visible->is_global) {
-      if (!c99_compatible_type(visible->type, type, 1) || kind(c) == '=') {
+      if (!c99_compatible_type(visible->type, type, 1) || CURRENT_KIND(c) == '=') {
         c99_error(c, line, file, "incompatible extern declaration of '%s'", name);
       }
       var->is_global = 1;
@@ -2751,7 +2752,7 @@ static void external_declaration(C99 *c) {
     }
     CVar *var = file_declare(c, scope, name, type, storage, line, file);
     if (type->kind == C_FUNCTION) {
-      if (kind(c) == '{') {
+      if (CURRENT_KIND(c) == '{') {
         /* A definition supplies the parameters omitted by an earlier f(). */
         var->type = type;
         function_definition(c, scope, var, type, line, file);
@@ -2972,7 +2973,7 @@ void c99_parse(C99 *c) {
   c->name_lookups = c->name_probes = 0;
   push_scope(c);
   c->file_scope = c->scope;
-  while (kind(c) != C_TOK_END) {
+  while (CURRENT_KIND(c) != C_TOK_END) {
     external_declaration(c);
   }
   adapt_main(c);
