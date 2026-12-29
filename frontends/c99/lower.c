@@ -168,7 +168,7 @@ typedef struct {
   uint64_t bits;
   CStmt *label;
   size_t order;
-  uint32_t branch;
+  uint32_t branch, span;
 } CCase;
 
 struct CLoopCtx {
@@ -4757,7 +4757,7 @@ static void collect_cases(Emit *e, CStmt *stmt, CLoopCtx *ctx) {
       ctx->cases = resize_array(ctx->cases, ctx->case_capacity, sizeof *ctx->cases);
     }
     size_t index = ctx->case_count++;
-    ctx->cases[index] = (CCase){bits, stmt, index, 0};
+    ctx->cases[index] = (CCase){bits, stmt, index, 0, 0};
     collect_cases(e, stmt->body, ctx);
     return;
   }
@@ -4814,6 +4814,21 @@ static void order_cases(Emit *e, CLoopCtx *ctx) {
                 (unsigned long long)label->case_value);
     }
   }
+  /* Consecutive labels in the same statement list have one destination.
+   * Compact only after checking duplicates and before partitioning the tree. */
+  size_t used = 0;
+  for (size_t i = 0; i < ctx->case_count;) {
+    size_t first = i++;
+    while (i < ctx->case_count && ctx->cases[i - 1].label->next == ctx->cases[i].label &&
+           ctx->cases[i].bits - ctx->cases[i - 1].bits == 1 && i - first <= UINT32_MAX) {
+      i++;
+    }
+    if (used != first) {
+      ctx->cases[used] = ctx->cases[first];
+    }
+    ctx->cases[used++].span = (uint32_t)(i - first - 1);
+  }
+  ctx->case_count = used;
 }
 
 /* Partition by unsigned representation even for signed switches. Only equality
@@ -4833,8 +4848,19 @@ static void switch_dispatch(Emit *e, uint32_t kind, uint32_t value, CCase *cases
     count -= mid;
   }
   for (size_t i = 0; i < count; i++) {
-    uint32_t label = typed_const(e, kind, cases[i].bits);
-    uint32_t different = typed_compare(e, kind, 1, value, label);
+    uint32_t different;
+    if (cases[i].span) {
+      /* Unsigned subtraction also rejects values below the lower bound. */
+      uint32_t offset = value;
+      if (cases[i].bits) {
+        uint32_t low = typed_const(e, kind, cases[i].bits);
+        offset = typed_op(e, kind, ZX01_SUB, value, low);
+      }
+      different = typed_compare(e, kind, 8, offset, typed_const(e, kind, cases[i].span));
+    } else {
+      uint32_t label = typed_const(e, kind, cases[i].bits);
+      different = typed_compare(e, kind, 1, value, label);
+    }
     cases[i].branch = EMIT(e, BRANCH, different, 0);
     e->registers = mark;
   }
@@ -5010,11 +5036,14 @@ static void statement(Emit *e, CStmt *stmt) {
     size_t lo = 0, hi = ctx->case_count;
     while (lo < hi) {
       size_t mid = lo + (hi - lo) / 2;
-      if (ctx->cases[mid].bits == bits) {
-        patch(e, ctx->cases[mid].branch, 1, here(e));
+      const CCase *item = &ctx->cases[mid];
+      if (bits >= item->bits && bits - item->bits <= item->span) {
+        if (bits == item->bits) {
+          patch(e, item->branch, 1, here(e));
+        }
         return;
       }
-      if (ctx->cases[mid].bits < bits) {
+      if (item->bits < bits) {
         lo = mid + 1;
       } else {
         hi = mid;
