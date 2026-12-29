@@ -4,9 +4,16 @@
 
 #define DT_UNKNOWN 0
 #define DT_FIFO 1
+#define DT_CHR 2
 #define DT_DIR 4
+#define DT_BLK 6
 #define DT_REG 8
 #define DT_LNK 10
+#define DT_SOCK 12
+#define DT_WHT 14
+
+#define IFTODT(mode) (((mode) & 0170000) >> 12)
+#define DTTOIF(type) ((type) << 12)
 
 #define __C_DIRENT_FIELDS                                                              \
   ino_t d_ino;                                                                         \
@@ -40,10 +47,7 @@ static inline void __c_dir_append(DIR *dir, const char *leaf, __c_file *file) {
   item->d_ino = file->ino;
   item->d_off = dir->count;
   item->d_reclen = sizeof *item;
-  item->d_type = file->directory     ? DT_DIR
-                 : file->symlink     ? DT_LNK
-                 : __c_is_fifo(file) ? DT_FIFO
-                                     : DT_REG;
+  item->d_type = IFTODT(file->mode);
   strcpy(item->d_name, leaf);
 }
 
