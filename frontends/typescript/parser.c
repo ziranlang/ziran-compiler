@@ -1961,9 +1961,22 @@ static Node *primary(Parser *p) {
         prop->text = "";
         prop->flags |= F_SPREAD;
         prop->name_start = l->token.start;
+        int typed = !frontend_javascript_source(l->source);
+        if (typed && token_is(l, "*")) {
+          source_syntax_diagnostic(l->source, l->token.start,
+                                   "TS1109: Expression expected.");
+          p->syntax_error = 1;
+          lex_next(l);
+        }
         prop->a = parse_expression(p, 2);
         parse_append(&n->items, &tail, prop);
-        if (!token_is(l, "}")) {
+        if (typed && (l->token.kind == TOK_NAME || token_is(l, "{"))) {
+          parse_expected(p, ",");
+          if (token_is(l, "{")) {
+            p->missing_expression = l->token.start + 1;
+            break;
+          }
+        } else if (!token_is(l, "}")) {
           token_expect(l, ",");
         }
         continue;
@@ -3384,6 +3397,13 @@ Node *parse_expression(Parser *p, int minimum) {
       Node *conditional = source_node(l->source, N_CONDITIONAL, start);
       conditional->name_start = expression_start;
       conditional->a = left;
+      if (!frontend_javascript_source(l->source) &&
+          (token_is(l, "}") || token_is(l, ","))) {
+        source_syntax_diagnostic(l->source, l->token.start,
+                                 "TS1109: Expression expected.");
+        p->syntax_error = 1;
+        return left;
+      }
       p->branch_start = l->token.start;
       conditional->b = parse_expression(p, 2);
       token_expect(l, ":");
