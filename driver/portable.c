@@ -194,9 +194,13 @@ static void publish(const char *path, CompilerImage image) {
   zx_value reply =
       process(zxv_record("file", zxv_string("write"), "path", zxv_string(path), "flags",
                          zxv_string("wx"), "data", bytes));
-  zx_value error = zxv_get(reply, zxv_string("error"));
+  zx_value error = field(reply, "error");
   if (zxv_truth(error)) {
-    zxv_throw(error);
+    const char *code = zxv_utf8(field(error, "code"));
+    if (code && !strcmp(code, "EEXIST")) {
+      zx_error("output already exists: %s (choose a new path with -o)", path);
+    }
+    zx_error("cannot write output %s (%s)", path, code ? code : "file error");
   }
 }
 

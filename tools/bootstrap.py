@@ -69,6 +69,19 @@ def check_inputs(inputs, initial):
                          ' files), rerun with stable sources:\n' + '\n'.join(changed[:12]))
 
 
+def check_publish(compiler, fixture, work, env):
+    original = digest(fixture)
+    alias = work / 'alias.zx'
+    os.link(fixture, alias)
+    for output, reason in [(alias, 'output already exists'), (work / 'missing/out.zx', 'ENOENT')]:
+        result = subprocess.run([*compiler, 'build', fixture, '--target', 'zx', '-o', output],
+                                cwd=ROOT, env=env, capture_output=True, text=True)
+        if not result.returncode or reason not in result.stderr or str(output) not in result.stderr:
+            raise SystemExit(f'unexpected output diagnostic for {output}: {result.stderr}')
+        if digest(fixture) != original or not alias.samefile(fixture):
+            raise SystemExit('portable compiler changed an existing output or source')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -118,6 +131,7 @@ def main():
         if digest(work / 'host.zx') != digest(work / 'guest.zx'):
             raise SystemExit('portable compiler produced a different smoke-test image')
         subprocess.run([HOST, 'run', work / 'guest.zx'], cwd=ROOT, env=env, check=True)
+        check_publish(compiler, fixture, work, env)
 
 
 if __name__ == '__main__':
