@@ -1179,6 +1179,23 @@ static int class_static_member(Check *c, Node *shape, const char *name) {
   return 0;
 }
 
+static Type *property_value(Check *c, Type *object, const char *name, int read) {
+  Type *value = check_property(c->frontend, object, name);
+  /* A missing field of a fresh empty literal contributes undefined on a
+   * read. An assignment must still be valid on the widened receiver. */
+  if (!value && object->kind == TYPE_UNION && read) {
+    Type *left = object->element, *right = object->result;
+    Type *other = left->syntax && left->syntax->kind == N_OBJECT     ? right
+                  : right->syntax && right->syntax->kind == N_OBJECT ? left
+                                                                     : NULL;
+    Type *field = other ? check_property(c->frontend, other, name) : NULL;
+    if (field) {
+      value = check_union(c->frontend, field, frontend_undefined(c->frontend));
+    }
+  }
+  return value;
+}
+
 static Type *property(Check *c, Node *n, Type *object, const char *name) {
   if (object->kind == TYPE_UNKNOWN && !object->syntax && n->kind == N_GET &&
       frontend_builtin(n->a) < 0) {
@@ -1228,19 +1245,7 @@ static Type *property(Check *c, Node *n, Type *object, const char *name) {
   if (allowed) {
     check_access(c, n, object, name);
   }
-  Type *value = check_property(c->frontend, object, name);
-  /* A missing field of a fresh empty literal contributes undefined on a
-   * read. An assignment must still be valid on the widened receiver. */
-  if (!value && object->kind == TYPE_UNION && c->array_target != n->a) {
-    Type *left = object->element, *right = object->result;
-    Type *other = left->syntax && left->syntax->kind == N_OBJECT     ? right
-                  : right->syntax && right->syntax->kind == N_OBJECT ? left
-                                                                     : NULL;
-    Type *field = other ? check_property(c->frontend, other, name) : NULL;
-    if (field) {
-      value = check_union(c->frontend, field, frontend_undefined(c->frontend));
-    }
-  }
+  Type *value = property_value(c, object, name, c->array_target != n->a);
   if (!value) {
     value = frontend_primitive_member(c->frontend, c->scope, object, name);
   }
@@ -1423,6 +1428,47 @@ static Node *binding_property(Node *pattern, const char *name) {
     }
   }
   return NULL;
+}
+
+/* An inferred parameter needs its whole pattern type before a sibling's
+ * type is known. A deferred closure does not read the sibling at this point. */
+static void sibling_default_read(Node *pattern, Node *part, Node *expr,
+                                 unsigned depth) {
+  if (!expr || expr->kind == N_FUNCTION || depth > 512) {
+    return;
+  }
+  if (expr->kind == N_NAME && expr->symbol) {
+    for (Node *prior = pattern->items; prior != part; prior = prior->next) {
+      Node *name = prior->a;
+      if (name && name->kind == N_NAME && name->symbol == expr->symbol) {
+        source_diagnostic(
+            name->source, name->start,
+            "TS7022: '%s' is referenced in its own initializer and needs a type.",
+            name->text);
+        break;
+      }
+    }
+    return;
+  }
+  sibling_default_read(pattern, part, expr->a, depth + 1);
+  sibling_default_read(pattern, part, expr->b, depth + 1);
+  sibling_default_read(pattern, part, expr->c, depth + 1);
+  for (Node *item = expr->items; item; item = item->next) {
+    sibling_default_read(pattern, part, item, depth + 1);
+  }
+}
+
+static void inferred_object_defaults(Node *pattern, Node *initial) {
+  if (pattern->kind != N_OBJECT || (initial && initial->kind != N_OBJECT)) {
+    return;
+  }
+  for (Node *part = pattern->items; part; part = part->next) {
+    if (!part->b || !part->text || (initial && binding_property(initial, part->text))) {
+      continue;
+    }
+    sibling_default_read(pattern, part, part->b, 0);
+    inferred_object_defaults(part->a, part->b);
+  }
 }
 
 /* A fresh object must match the keys in a binding pattern. A
@@ -1832,7 +1878,7 @@ static void pattern(Check *c, Node *n, Type *t, int annotated, Node *source) {
                    : b->flags & F_REST  ? frontend_rest_type(c->frontend, t, n, index)
                    : n->kind == N_ARRAY ? pattern_index(c, b, t, index)
                    : b->c               ? computed_pattern_item(c, t, b)
-                                        : check_property(c->frontend, t, b->text);
+                                        : property_value(c, t, b->text, 1);
       if (!item && n->kind == N_OBJECT && !b->c && !(b->flags & F_REST)) {
         item = frontend_primitive_member(c->frontend, c->scope, t, b->text);
       }
@@ -2448,6 +2494,9 @@ static Type *function(Check *c, Node *n, Type *expected) {
     int contextual = !p->annotation && expected && (!p->b || expected->result) &&
                      expected != t && expected->kind == ZX_FUNCTION &&
                      (i < expected->arity || expected->rest);
+    if (!contextual && !p->annotation && !frontend_javascript_source(p->source)) {
+      inferred_object_defaults(p->a, p->b);
+    }
     if (contextual) {
       value = t->parameters[i] =
           expected->parameters[i < expected->arity ? i : expected->arity - 1];

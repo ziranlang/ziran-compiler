@@ -4572,6 +4572,22 @@ static int ends_in_throw(const Node *n) {
          (n->kind == N_IF && ends_in_throw(n->b) && ends_in_throw(n->c));
 }
 
+/* A caller may supply fields introduced by binding defaults at any depth.
+ * Extend only the inferred shapes of literal initializers, never named types. */
+static void object_binding_defaults(Frontend *f, Scope *scope, Node *pattern,
+                                    Node *value, Type *type) {
+  if (pattern->kind != N_OBJECT || value->kind != N_OBJECT || type->kind != ZX_OBJECT) {
+    return;
+  }
+  for (Node *b = pattern->items; b; b = b->next) {
+    if (b->b && b->text && !check_property(f, type, b->text)) {
+      Type *initial = frontend_infer(f, scope, b->b);
+      object_binding_defaults(f, scope, b->a, b->b, initial);
+      property(f, type, b->text, frontend_union(f, initial, frontend_undefined(f)), 1);
+    }
+  }
+}
+
 /* Infer the caller's parameter shape independently of the individual
  * variables bound in the body. A missing annotation on a leaf implies any,
  * but does not erase the required properties and tuple positions around it. */
@@ -4598,6 +4614,9 @@ static Type *binding_parameter(Frontend *f, Scope *scope, Node *pattern) {
     Type *value = b->b   ? frontend_infer(f, scope, b->b)
                   : b->a ? binding_parameter(f, scope, b->a)
                          : frontend_primitive(f, TYPE_ANY);
+    if (b->a && b->b) {
+      object_binding_defaults(f, scope, b->a, b->b, value);
+    }
     value = frontend_widen(f, value);
     if (array) {
       int rest = !!(b->flags & F_REST);
@@ -4827,16 +4846,8 @@ static Type *function_type(Frontend *f, Node *n) {
     if (!p->annotation && p->b && p->b->kind == N_ARRAY) {
       pt = check_binding_default(f, n->scope, p->a, p->b, pt);
     }
-    if (!p->annotation && p->b && p->b->kind == N_OBJECT && p->a->kind == N_OBJECT &&
-        pt->kind == ZX_OBJECT) {
-      /* A default on a binding also permits the caller to supply that field. */
-      for (Node *b = p->a->items; b; b = b->next) {
-        if (b->b && b->text && !check_property(f, pt, b->text)) {
-          Type *initial = frontend_infer(f, n->scope, b->b);
-          property(f, pt, b->text, frontend_union(f, initial, frontend_undefined(f)),
-                   1);
-        }
-      }
+    if (!p->annotation && p->b) {
+      object_binding_defaults(f, n->scope, p->a, p->b, pt);
     }
     // A parameter initialized from a plain const literal is mutable, just as
     // if the literal appeared here. Preserve explicit types and const assertions.
