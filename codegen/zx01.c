@@ -2693,33 +2693,42 @@ typedef struct {
   uint32_t params, first, *types, count, start;
 } CleanBlock;
 
-/* Immediates are never SSA roots. Keep this exhaustive for emitted operations. */
-static int clean_value(const CleanOp *op, uint32_t k) {
+/* Most instructions have a fixed prefix of immediates followed by SSA values.
+ * Index by the encoded opcode byte, including after constant folding. */
+#define MIXED_OPERANDS (UINT32_MAX - 1)
+static const uint32_t clean_prefix[256] = {
+    [ZX01_CONST] = NONE,
+    [ZX01_STRING] = NONE,
+    [ZX01_UNDEFINED] = NONE,
+    [ZX01_NULL] = NONE,
+    [ZX01_CAPTURE] = NONE,
+    [ZX01_RESOURCE] = NONE,
+    [ZX01_HOST_BIND] = NONE,
+    [ZX01_ENV_CELL] = NONE,
+    [ZX01_LINE] = NONE,
+    [ZX01_DEBUG_INFO] = NONE,
+    [ZX01_GLOBAL_GET] = NONE,
+    [ZX01_CALL] = 1,
+    [ZX01_CLOSURE] = 1,
+    [ZX01_LOAD] = 1,
+    [ZX01_STORE] = 1,
+    [ZX01_MEMORY] = 1,
+    [ZX01_COMPARE] = 1,
+    [ZX01_CONVERT] = 1,
+    [ZX01_GLOBAL_SET] = 2,
+    [ZX01_JUMP] = 2,
+    [ZX01_SCOPE_EXIT] = 2,
+    [ZX01_DEBUG_SCOPE] = MIXED_OPERANDS,
+    [ZX01_ARGUMENT] = MIXED_OPERANDS,
+    [ZX01_REST] = MIXED_OPERANDS,
+    [ZX01_INTRINSIC] = MIXED_OPERANDS,
+    [ZX01_BRANCH] = MIXED_OPERANDS,
+};
+
+static int clean_mixed_value(const CleanOp *op, uint32_t k) {
   switch (op->op) {
-  case ZX01_CONST:
-  case ZX01_STRING:
-  case ZX01_UNDEFINED:
-  case ZX01_NULL:
-  case ZX01_CAPTURE:
-  case ZX01_RESOURCE:
-  case ZX01_HOST_BIND:
-  case ZX01_ENV_CELL:
-  case ZX01_LINE:
-  case ZX01_DEBUG_INFO:
-  case ZX01_GLOBAL_GET:
-    return 0;
-  case ZX01_GLOBAL_SET:
-    return k == 2;
   case ZX01_DEBUG_SCOPE:
     return k >= 3 && (k & 1);
-  case ZX01_CALL:
-  case ZX01_CLOSURE:
-  case ZX01_LOAD:
-  case ZX01_STORE:
-  case ZX01_MEMORY:
-  case ZX01_COMPARE:
-  case ZX01_CONVERT:
-    return k > 0;
   case ZX01_ARGUMENT:
   case ZX01_REST:
     return k == 0;
@@ -2730,15 +2739,16 @@ static int clean_value(const CleanOp *op, uint32_t k) {
     }
     return k && zx01_role(op->a[0], roles, k - 1) == 'v';
   }
-  case ZX01_JUMP:
-  case ZX01_SCOPE_EXIT:
-    return k >= 2;
   case ZX01_BRANCH:
     return k == 0 || (k >= 3 && k != 3 + op->a[2] && k != 4 + op->a[2]);
   default:
-    return 1;
+    zx_error("unknown cleanup operand layout");
   }
 }
+
+#define CLEAN_VALUE(inst, k)                                                           \
+  ((k) >= clean_prefix[(inst)->op] ||                                                  \
+   (clean_prefix[(inst)->op] == MIXED_OPERANDS && clean_mixed_value((inst), (k))))
 
 /* Total, identity-free operations only. Retain checked conversions and unboxing,
  * integer division, memory, allocation, calls and all debug records. A box that
@@ -2963,10 +2973,10 @@ static unsigned char *outlived_blocks(const CleanOp *ops, const CleanBlock *bs,
     for (uint32_t j = bs[b].start; j < bs[b].start + bs[b].count; j++) {
       const CleanOp *op = &ops[j];
       for (uint32_t k = 0; op->live && k < op->n; k++) {
-        if (!clean_value(op, k)) {
+        if (!CLEAN_VALUE(op, k)) {
           continue;
         }
-        uint32_t v = clean_alias(alias, op->a[k]);
+        uint32_t v = alias[op->a[k]];
         if (owner[v] == b || defs[v] == NONE || clean_pure(&ops[defs[v]])) {
           continue;
         }
@@ -3147,10 +3157,17 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
   for (uint32_t j = 0; j < count; j++) {
     fold_binary(ops, &ops[j], defs, alias);
   }
+  /* Folding can redirect an earlier alias. Freeze each chain once before
+   * liveness, lifetime checks and emission read its final representative. */
+  for (uint32_t v = 0; v < values; v++) {
+    if (alias[v] != v) {
+      clean_alias(alias, v);
+    }
+  }
   uint32_t head = 0, tail = 0;
 #define CLEAN_ROOT(id)                                                                 \
   do {                                                                                 \
-    uint32_t v_ = clean_alias(alias, (id));                                            \
+    uint32_t v_ = alias[(id)];                                                         \
     if (!live[v_]) {                                                                   \
       live[v_] = 1;                                                                    \
       queue[tail++] = v_;                                                              \
@@ -3168,9 +3185,16 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
     CleanOp *op = &ops[j];
     if (!clean_pure(op)) {
       op->live = 1;
+      /* Edge arguments are visited only for live destination parameters. */
+      if (op->op == ZX01_JUMP || op->op == ZX01_SCOPE_EXIT) {
+        continue;
+      }
+      if (op->op == ZX01_BRANCH) {
+        CLEAN_ROOT(op->a[0]);
+        continue;
+      }
       for (uint32_t k = 0; k < op->n; k++) {
-        if (clean_value(op, k) && op->op != ZX01_JUMP && op->op != ZX01_SCOPE_EXIT &&
-            (op->op != ZX01_BRANCH || k == 0)) {
+        if (CLEAN_VALUE(op, k)) {
           CLEAN_ROOT(op->a[k]);
         }
       }
@@ -3180,9 +3204,12 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
     uint32_t v = queue[head++];
     if (defs[v] != NONE) {
       CleanOp *op = &ops[defs[v]];
+      if (op->live) {
+        continue; /* Already seeded all inputs of this effectful operation. */
+      }
       op->live = 1;
       for (uint32_t k = 0; k < op->n; k++) {
-        if (clean_value(op, k)) {
+        if (CLEAN_VALUE(op, k)) {
           CLEAN_ROOT(op->a[k]);
         }
       }
@@ -3271,7 +3298,7 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
         uint32_t at = op->op == ZX01_BRANCH ? 1 : 0;
         n = at;
         if (at) {
-          op->a[0] = map[clean_alias(alias, op->a[0])];
+          op->a[0] = map[alias[op->a[0]]];
         }
         for (uint32_t e = 0; e < cfg[b].count; e++) {
           uint32_t target = op->a[at], arity = op->a[at + 1];
@@ -3282,15 +3309,15 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
             uint32_t v = bs[target].first + k;
             if (alias[v] == v && live[v]) {
               (*kept_args)++;
-              op->a[n++] = map[clean_alias(alias, op->a[at + 2 + k])];
+              op->a[n++] = map[alias[op->a[at + 2 + k]]];
             }
           }
           at += 2 + arity;
         }
       } else {
         for (uint32_t k = 0; k < n; k++) {
-          if (clean_value(op, k)) {
-            op->a[k] = map[clean_alias(alias, op->a[k])];
+          if (CLEAN_VALUE(op, k)) {
+            op->a[k] = map[alias[op->a[k]]];
           }
         }
       }
@@ -3310,6 +3337,9 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
   free(ops);
   free(bs);
 }
+
+#undef CLEAN_VALUE
+#undef MIXED_OPERANDS
 
 /* The table of lines: a list for each function, which is empty when none is known. */
 typedef struct {
