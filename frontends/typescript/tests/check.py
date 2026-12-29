@@ -179,6 +179,15 @@ def verify_attributes(compiler, output, env, results):
             ("entry.ts", 'import "./unit" with { type: "bad" };' + declaration, ["2322"]),
             ("entry.ts", declaration + 'import "./data.json" with { type: "json" };', []),
             ("entry.js", 'import "./unit" with { field: 0 };', ["1003"]),
+            ("entry.js", 'function unused() { return import(); }', ["1109"]),
+            ("entry.js", 'import.source();', ["1109"]),
+            ("entry.js", 'import.defer();', ["1109"]),
+            ("entry.js", 'import("", {}, 1);', ["1005"]),
+            ("entry.js", 'import(...[]);', ["1325"]),
+            ("entry.js", 'import("", ...[]);', ["1325"]),
+            ("entry.js", 'import.defer("", ...[]);', ["1325"]),
+            ("entry.js", 'import("",); import((0, ""), {},);', []),
+            ("entry.js", 'const o = {import(...args) {}}; o.import(); o.import(...[]);', []),
         ]
         for name, text, expected in cases:
             entry = root / name

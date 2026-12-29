@@ -1535,6 +1535,25 @@ static int deferred_literal(Lexer look) {
   return token_is(&look, ")");
 }
 
+/* ImportCall takes one or two assignment expressions with an optional final
+ * comma. Unlike an ordinary call it cannot have a spread argument. Enforce
+ * the grammar here even if the call will never reach lowering. */
+static Node *import_arguments(Parser *p) {
+  Lexer *l = &p->lex;
+  Node *specifier = parse_expression(p, 2);
+  if (token_take(l, ",") && !token_is(l, ")")) {
+    if (token_is(l, "...")) {
+      source_syntax_error(
+          l->source, l->token.start,
+          "TS1325: Argument of dynamic import cannot be spread element.");
+    }
+    specifier->next = parse_expression(p, 2);
+    token_take(l, ",");
+  }
+  token_expect(l, ")");
+  return specifier;
+}
+
 /* Evaluate both operands in the caller, then convert the specifier and
  * resolve it in an async closure so abrupt conversions reject the promise. */
 static Node *computed_defer(Parser *p, Node *n) {
@@ -1544,12 +1563,7 @@ static Node *computed_defer(Parser *p, Node *n) {
   token_expect(l, "defer");
   token_expect(l, "(");
   n->kind = N_CALL;
-  n->items = parse_expression(p, 2);
-  if (token_take(l, ",") && !token_is(l, ")")) {
-    n->items->next = parse_expression(p, 2);
-    token_take(l, ",");
-  }
-  token_expect(l, ")");
+  n->items = import_arguments(p);
   if (n->items->kind == N_STRING && frontend_relative_script(n->items->text)) {
     Node *request = class_node(n, N_IMPORT, n->items->text);
     request->flags = F_ASYNC;
@@ -2983,6 +2997,9 @@ static void check_import_expression(Lexer look, int constructor) {
                  "arguments.");
   }
   lex_next(&look);
+  if (token_is(&look, ")")) {
+    source_syntax_error(look.source, look.token.start, "TS1109: Expression expected.");
+  }
   if (token_is(&look, "...")) {
     source_error(look.source, look.token.start,
                  "TS1325: Argument of dynamic import cannot be spread element.");
@@ -3362,7 +3379,12 @@ Node *parse_expression(Parser *p, int minimum) {
         call->flags |= F_STRICT_EVAL;
       }
       call->a = left;
-      call_arguments(p, call);
+      if (left->kind == N_NAME && left->text && !strcmp(left->text, "import") &&
+          frontend_javascript_source(l->source)) {
+        call->items = import_arguments(p);
+      } else {
+        call_arguments(p, call);
+      }
       left = call;
       continue;
     }
