@@ -611,6 +611,17 @@ static Type *kind_type(Frontend *f, int kind) {
                              : frontend_primitive(f, kind);
 }
 
+/* Keep the type parameter's identity while narrowing its constraint. */
+static Type *refine_bound(Frontend *f, Type *type, Type *bound) {
+  if (!bound || type->element == bound) {
+    return bound ? type : NULL;
+  }
+  Type *copy = frontend_primitive(f, type->kind);
+  *copy = *type;
+  copy->element = bound;
+  return copy;
+}
+
 static Type *select_kind(Frontend *f, Type *t, int kind, int match) {
   if (!t) {
     return NULL;
@@ -618,6 +629,9 @@ static Type *select_kind(Frontend *f, Type *t, int kind, int match) {
   if (t->kind == TYPE_UNION) {
     return check_union(f, select_kind(f, t->element, kind, match),
                        select_kind(f, t->result, kind, match));
+  }
+  if (match && t->syntax && t->syntax->kind == N_TYPE_PARAMETER && t->element) {
+    return refine_bound(f, t, select_kind(f, t->element, kind, match));
   }
   int actual = frontend_kind(t);
   if (t->kind == TYPE_ANY) {
@@ -642,17 +656,6 @@ static Type *select_kind(Frontend *f, Type *t, int kind, int match) {
            (kind == TYPE_NON_PRIMITIVE ? actual == ZX_FUNCTION : actual == ZX_NULL);
   }
   return fits == match ? t : NULL;
-}
-
-/* Keep the type parameter's identity while narrowing its constraint. */
-static Type *refine_bound(Frontend *f, Type *type, Type *bound) {
-  if (!bound || type->element == bound) {
-    return bound ? type : NULL;
-  }
-  Type *copy = frontend_primitive(f, type->kind);
-  *copy = *type;
-  copy->element = bound;
-  return copy;
 }
 
 static int union_bound(Type *type) {
@@ -892,7 +895,8 @@ static Type *select_instance(Frontend *f, Type *t, Type *instance, Type *candida
     return t;
   }
   if (bound != t) {
-    return select_instance(f, bound, instance, candidate, truth);
+    Type *selected = select_instance(f, bound, instance, candidate, truth);
+    return refine_bound(f, t, selected);
   }
   if (t->kind == TYPE_ANY || t->kind == TYPE_UNKNOWN ||
       (t->kind == ZX_OBJECT && t->syntax && (t->syntax->flags & F_CLASS) &&
@@ -998,6 +1002,54 @@ static Node *tested(Check *c, Node *n) {
   read->type = n->type;
   read->next = NULL;
   return read;
+}
+
+/* A const discriminant captures one read. Reuse its receiver only while
+ * that binding is stable. Siblings in the same pattern share the choice. */
+static void narrow_const_tag(Check *c, Node *value, Type *literal, int equal) {
+  Node *decl =
+      value->kind == N_NAME && value->symbol ? value->symbol->declaration : NULL;
+  if (!decl || decl->kind != N_BIND || !(decl->flags & F_CONST) || decl->annotation ||
+      !decl->b || !literal || literal->kind != TYPE_LITERAL) {
+    return;
+  }
+  Node *pattern = decl->a, *read = decl->b;
+  if (pattern->kind == N_OBJECT) {
+    Node *part = pattern->items;
+    while (part && (!part->a || part->a->symbol != value->symbol)) {
+      part = part->next;
+    }
+    if (!part || !part->text || part->b || (part->flags & F_SPREAD)) {
+      return;
+    }
+    read = source_node(decl->source, N_GET, decl->start);
+    read->a = decl->b;
+    read->text = part->text;
+  } else if (pattern->kind != N_NAME || read->kind != N_GET) {
+    return;
+  }
+  Node *root = read->a;
+  while (root->kind == N_GET) {
+    root = root->a;
+  }
+  if (root->kind != N_NAME || !root->symbol || !root->symbol->declaration ||
+      (strcmp(root->text, "this") && !(root->symbol->declaration->flags & F_CONST) &&
+       !stable_since(c, root->symbol, decl->start))) {
+    return;
+  }
+  Type *before = read->a->type;
+  if (!before || before->kind != TYPE_UNION) {
+    return;
+  }
+  check_discriminant(c, read, literal, equal);
+  Type *selected = check_known(c, read->a);
+  if (selected && pattern->kind == N_OBJECT) {
+    for (Node *p = pattern->items; p; p = p->next) {
+      if (p->text && !p->b && !(p->flags & F_SPREAD) && p->a && p->a->kind == N_NAME) {
+        check_remember(c, p->a, check_property(c->frontend, selected, p->text));
+      }
+    }
+  }
 }
 
 void check_narrow(Check *c, Node *n, int truth) {
@@ -1325,6 +1377,7 @@ void check_narrow(Check *c, Node *n, int truth) {
       if (!equal && value->kind == N_NAME && (value->flags & F_UNASSIGNED_READ)) {
         return;
       }
+      narrow_const_tag(c, value, literal->type, equal);
       check_discriminant(c, value, literal->type, equal);
     }
   }

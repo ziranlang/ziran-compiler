@@ -5848,6 +5848,9 @@ static Type *document_type(Frontend *f) {
 }
 
 Type *frontend_from_element(Frontend *f, Type *source) {
+  if (source->syntax && source->syntax->kind == N_TYPE_PARAMETER && source->element) {
+    return frontend_from_element(f, source->element);
+  }
   if (source->kind == TYPE_UNION) {
     Type *a = frontend_from_element(f, source->element),
          *b = frontend_from_element(f, source->result);

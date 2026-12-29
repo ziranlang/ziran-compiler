@@ -29,6 +29,25 @@ static Type *switch_type(Check *c, Node *n, Type *context) {
   return type;
 }
 
+/* An expression such as x ?? fallback has no stable storage location to
+ * narrow. Its evaluated type can still be a finite union of literals. */
+static int covered_literals(Type *type, Node *cases) {
+  if (type->kind == TYPE_UNION) {
+    return covered_literals(type->element, cases) &&
+           covered_literals(type->result, cases);
+  }
+  if (type->kind != TYPE_LITERAL) {
+    return 0;
+  }
+  for (Node *item = cases; item; item = item->next) {
+    Type *label = item->kind == N_CASE && item->a ? item->a->type : NULL;
+    if (label && label->kind == TYPE_LITERAL && check_assignable(type, label, 0)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* A case can match if any pair of union constituents is comparable. */
 /* Whether the cases of a switch over SUBJECT left nothing for a default. */
 static int exhausted(Check *remaining, Node *subject) {
@@ -645,7 +664,8 @@ int check_statement(Check *c, Node *n) {
     if (!terminated) {
       check_record_exit(&branch, &exits);
     }
-    if (!has_default && !exhausted(&remaining, n->a)) {
+    if (!has_default && !exhausted(&remaining, n->a) &&
+        !(n->a->kind == N_BINARY && covered_literals(subject, n->b->items))) {
       check_record_exit(&remaining, &exits);
     }
     terminal = !exits.reached;
