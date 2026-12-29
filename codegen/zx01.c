@@ -920,6 +920,7 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end, int inputs
   if (!typed) {
     return;
   }
+  int has_words = 0;
   for (uint32_t b = 1; b <= count; ++b) {
     const uint32_t *live = l->live + b * l->width;
     for (size_t w = 0; w < l->width; ++w) {
@@ -929,6 +930,7 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end, int inputs
         if (*type == 0xff) {
           *type = ZX01_DYN;
         } else if (flow_word(*type)) {
+          has_words = 1;
           words[b * width + r] = *type == FLOW_UNSIGNED ? 4
                                  : *type == FLOW_WORD   ? 3 | ENTRY_BOTH
                                                         : 3;
@@ -942,7 +944,7 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end, int inputs
     }
   }
   l->entry_types = in;
-  l->entry_words = words;
+  l->entry_words = has_words ? words : NULL;
   l->edge_raw = raw;
 }
 
@@ -957,9 +959,9 @@ static uint32_t typed_input(const Lower *l, uint32_t block, uint32_t reg) {
 /* The conversion that reads a typed Number entering this block as an i32. With
  * ENTRY_BOTH it is between 0 and INT32_MAX. */
 static uint32_t entry_word(const Lower *l, uint32_t block, uint32_t reg) {
-  return typed_input(l, block, reg)
-             ? l->entry_words[(size_t)block * l->fn->registers + reg]
-             : 0;
+  /* Analysis zeroes the table, including row zero. Only a live scalar
+     converted to F64 above can have a nonzero mode. */
+  return l->entry_words ? l->entry_words[(size_t)block * l->fn->registers + reg] : 0;
 }
 
 static uint32_t typed_zero(Lower *l, uint32_t type) {
@@ -1397,6 +1399,9 @@ static void flow_block(Lower *l, uint32_t block) {
   /* Reset whole spans between shared values. On entry even shared
      registers have yet to be defined, so clear them as well. */
   uint32_t start = 0, n = l->fn->registers;
+  const unsigned char *modes =
+      l->entry_words ? l->entry_words + (size_t)block * n : NULL;
+  int convert = 0;
   uint32_t shared = block > 1 ? l->shared_count : 0;
   for (uint32_t k = 0; k <= shared; ++k) {
     uint32_t end = k < shared ? l->flow_args[n - 1 - k] : n;
@@ -1415,14 +1420,16 @@ static void flow_block(Lower *l, uint32_t block) {
       l->flow_args[arguments++] = i;
       uint32_t type = typed_input(l, block, i);
       g->words[count]++;
-      push(g, entry_word(l, block, i)   ? ZX01_I32
+      uint32_t mode = modes ? modes[i] : 0;
+      push(g, mode                      ? ZX01_I32
               : type                    ? type
               : word_input(l, block, i) ? ZX01_I32
                                         : ZX01_DYN);
       l->value[i] = l->next++;
       if (type) {
         l->typed[i] = (unsigned char)type;
-        if (entry_word(l, block, i)) {
+        if (mode) {
+          convert = 1;
           record_type(l, l->value[i], ZX01_I32);
           continue;
         }
@@ -1436,9 +1443,9 @@ static void flow_block(Lower *l, uint32_t block) {
   }
   l->instructions = g->size;
   push(g, 0);
-  for (uint32_t arg = 0; l->entry_words && arg < arguments; arg++) {
+  for (uint32_t arg = 0; convert && arg < arguments; arg++) {
     uint32_t i = l->flow_args[arg];
-    uint32_t mode = entry_word(l, block, i);
+    uint32_t mode = modes[i];
     if (mode) {
       uint32_t raw = l->value[i];
       word_record(&l->ranges,
@@ -1468,14 +1475,17 @@ static void flow_block(Lower *l, uint32_t block) {
   }
 }
 
-static void flow_edge(Lower *l, uint32_t target, int entry, uint32_t arguments) {
+static void flow_edge(Lower *l, uint32_t target, int entry, uint32_t arguments,
+                      int branch) {
   Graph *g = l->out;
   push(g, l->wire_block[target]);
   size_t count = g->size;
   push(g, 0);
   for (uint32_t arg = 0; arg < arguments; arg++) {
     uint32_t i = l->flow_args[arg];
-    if (live_argument(l, target, i)) {
+    /* A single successor supplied the entire argument mask. Only a branch
+       needs to filter the union back down to the current edge. */
+    if (!branch || live_argument(l, target, i)) {
       uint32_t type = typed_input(l, target, i), id;
       if (entry_word(l, target, i)) {
         id = l->edge_raw[i];
@@ -1560,9 +1570,9 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
   if (op == ZX01_BRANCH) {
     push(g, cond);
   }
-  flow_edge(l, first, entry, arguments);
+  flow_edge(l, first, entry, arguments, op == ZX01_BRANCH);
   if (op == ZX01_BRANCH) {
-    flow_edge(l, second, entry, arguments);
+    flow_edge(l, second, entry, arguments, 1);
   }
   uint32_t n = (uint32_t)(g->size - count - 1);
   if (n >= UINT16_MAX) {
@@ -1826,7 +1836,7 @@ static void lower_function(Lower *l) {
       }
     }
   }
-  l->entry_types = NULL;
+  l->entry_types = l->entry_words = NULL;
   ENCODE_BEGIN(analysis);
   uint32_t *end = analyze(l);
   ENCODE_END(analysis);
