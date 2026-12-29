@@ -55,6 +55,7 @@ Node *parse_class_receiver(Node *);
 void parse_infer_class_name(Node *left, Node *rhs);
 int parse_assignment_operator(const char *);
 int parse_precedence(const char *);
+void parse_resolution_mode(Parser *, const char *);
 Node *parse_expression(Parser *, int);
 Node *parse_statement(Parser *);
 int parse_directive(Parser *, Node *);

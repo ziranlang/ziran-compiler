@@ -1682,6 +1682,34 @@ static void import_module_types(Frontend *f, SourceModule *m, Node *binding,
   }
 }
 
+/* typeof import() observes the exported values without adding a runtime
+ * edge. A type-only dependency keeps its values in the query scope. */
+static void import_namespace_query(Frontend *f, SourceModule *m, Node *binding,
+                                   SourceModule *dependency) {
+  if (!m->scope->queries) {
+    m->scope->queries = frontend_scope(f, m->scope, NULL);
+  }
+  Symbol *space = frontend_declare(f, m->scope->queries, binding->a->text, binding, 0);
+  space->type = frontend_primitive(f, ZX_OBJECT);
+  Symbol **tail = &space->type->properties;
+  Scope *scope =
+      dependency->scope->queries ? dependency->scope->queries : dependency->scope;
+  for (Symbol *s = scope->symbols; s; s = s->next) {
+    if (s->is_type || !s->declaration || !(s->declaration->flags & F_EXPORT)) {
+      continue;
+    }
+    Node name = {.kind = N_NAME,
+                 .source = s->declaration->source,
+                 .start = s->declaration->start,
+                 .text = s->name,
+                 .symbol = s};
+    Symbol *property = source_alloc(&f->arena, sizeof *property);
+    *property = (Symbol){.name = s->name, .type = frontend_infer(f, scope, &name)};
+    *tail = property;
+    tail = &property->next;
+  }
+}
+
 static void import_namespace(Frontend *f, SourceModule *m, Node *binding,
                              SourceModule *dependency) {
   size_t index = 0;
@@ -2954,6 +2982,9 @@ imports:
               import_module_types(f, m, b, dependency);
             }
             if (is_type) {
+              if (b->b && !b->a->symbol) {
+                import_namespace_query(f, m, b, dependency);
+              }
               continue;
             }
             if (runtime && (n->flags & F_IMPORT_DEFER)) {

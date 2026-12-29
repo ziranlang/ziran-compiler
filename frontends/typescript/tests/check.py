@@ -44,6 +44,7 @@ def verify(compiler, runner, validator, package, output, env):
     verify_check_js(compiler, output, env, results)
     verify_extensions(compiler, runner, output, env, results)
     verify_attributes(compiler, output, env, results)
+    verify_type_imports(compiler, runner, output, env, results)
     return results
 
 
@@ -188,6 +189,41 @@ def verify_attributes(compiler, output, env, results):
             if run.returncode != int(bool(expected)) or actual != expected:
                 raise AssertionError((text, expected, run.returncode, run.stderr))
     results["attributes"] = {"cases": len(cases)}
+
+
+def verify_type_imports(compiler, runner, output, env, results):
+    with tempfile.TemporaryDirectory(dir=output) as folder:
+        root = Path(folder)
+        entry = root / "entry.cts"
+        image = root / "entry.zx"
+        (root / "unit.mts").write_text('console.log("executed"); export const x: number = 2; '
+                                       'export function foo(a: number): number {return a + 1;}')
+        query = 'typeof import("./unit.mts")'
+        options = '{ with: { "resolution-mode": "require" } }'
+        entry.write_text('import type {} from "./unit.mts" with { "resolution-mode": "import" };'
+                         f'type Value = typeof import("./unit.mts", {options}).x; '
+                         'const value: Value = 10; console.log(value);')
+        subprocess.run([str(compiler), "source", str(entry), "-o", str(image)], env=env, check=True)
+        actual = subprocess.check_output([str(runner), str(image)], env=env, text=True)
+        if actual.strip() != "10":
+            raise AssertionError(("Type-only dependency executed", actual))
+        cases = [
+            (f'const invalid: {query}.x = "bad";', "2322"),
+            (f'const invalid: {query}.foo = 1;', "2322"),
+            (f'const invalid: {query} = {{x: "bad"}};', "2322"),
+            ('type Missing = typeof import("./absent.mts");', "2307"),
+            ('type Bad = typeof import("./unit.mts", {with: {"resolution-mode":"other"}});', "1453"),
+            ('type Bad = typeof import("./unit.mts", {with: {"other":"require"}});', "1463"),
+            ('import type * as unit from "./unit.mts"; console.log(unit.x);', "1361"),
+        ]
+        for text, code in cases:
+            entry.write_text(text)
+            image.unlink(missing_ok=True)
+            run = subprocess.run([str(compiler), "source", str(entry), "-o", str(image)],
+                                 env=env, capture_output=True, text=True)
+            if run.returncode != 1 or f"TS{code}:" not in run.stderr or image.exists():
+                raise AssertionError((text, code, run.returncode, run.stderr))
+    results["typeImports"] = {"cases": 1 + len(cases)}
 
 
 def rejected_sources(package, output):

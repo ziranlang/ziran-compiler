@@ -718,6 +718,77 @@ static Node *nullable_type(Node *value) {
   return result;
 }
 
+/* Type-only requests may select a package export condition. Both modes
+ * resolve an explicit relative path to the same source file. */
+void parse_resolution_mode(Parser *p, const char *module) {
+  Lexer *l = &p->lex;
+  size_t start = l->token.start;
+  token_expect(l, "{");
+  if (token_is(l, "}")) {
+    source_error(l->source, start, "TS1464: Expected one resolution-mode attribute.");
+  }
+  if (l->token.kind != TOK_STRING || l->token.text_length != 15 ||
+      memcmp(l->token.text, "resolution-mode", 15)) {
+    source_error(
+        l->source, l->token.start,
+        "TS1463: 'resolution-mode' is the only valid key for type import attributes.");
+  }
+  lex_next(l);
+  token_expect(l, ":");
+  if (l->token.kind != TOK_STRING ||
+      !((l->token.text_length == 6 && !memcmp(l->token.text, "import", 6)) ||
+        (l->token.text_length == 7 && !memcmp(l->token.text, "require", 7)))) {
+    source_error(l->source, l->token.start,
+                 "TS1453: 'resolution-mode' should be either 'require' or 'import'.");
+  }
+  lex_next(l);
+  if (token_take(l, ",") && !token_is(l, "}")) {
+    source_error(l->source, start, "TS1464: Expected one resolution-mode attribute.");
+  }
+  token_expect(l, "}");
+  if (strncmp(module, "./", 2) && strncmp(module, "../", 3)) {
+    source_error(l->source, start, "package resolution conditions are not supported");
+  }
+}
+
+static const char *type_import_path(Parser *p) {
+  Lexer *l = &p->lex;
+  token_expect(l, "(");
+  if (l->token.kind != TOK_STRING) {
+    source_error(l->source, l->token.start, "expected a type import path");
+  }
+  const char *module = parse_name(p);
+  if (token_take(l, ",") && !token_is(l, ")")) {
+    token_expect(l, "{");
+    token_expect(l, "with");
+    token_expect(l, ":");
+    parse_resolution_mode(p, module);
+    token_take(l, ",");
+    token_expect(l, "}");
+    token_take(l, ",");
+  }
+  token_expect(l, ")");
+  return module;
+}
+
+static void bind_type_import(Parser *p, Node *n, const char *module, const char *name) {
+  Source *source = n->source;
+  Node *request = source_node(source, N_IMPORT, n->start);
+  request->text = module;
+  request->flags = F_TYPE_ONLY;
+  Node *binding = request->items = source_node(source, N_BIND, n->start);
+  binding->text = name;
+  binding->a = source_node(source, N_NAME, n->start);
+  char *alias = source_alloc(source->arena, 48);
+  snprintf(alias, 48, "[[TypeImport%zu]]", n->start);
+  binding->a->text = n->text = alias;
+  if (n->kind == N_TYPE_QUERY) {
+    binding->b = source_node(source, N_OBJECT, n->start);
+  }
+  request->next = p->synthetic_imports;
+  p->synthetic_imports = request;
+}
+
 static Node *type_atom(Parser *p) {
   Lexer *l = &p->lex;
   Node *n = source_node(l->source, N_TYPE_NAME, l->token.start);
@@ -800,7 +871,11 @@ static Node *type_atom(Parser *p) {
                         "TS2331: 'this' cannot be referenced in a namespace body.");
       n->flags |= F_NAMESPACE;
     }
-    n->text = parse_name(p);
+    if (token_take(l, "import")) {
+      bind_type_import(p, n, type_import_path(p), "*");
+    } else {
+      n->text = parse_name(p);
+    }
     while (token_take(l, ".")) {
       Node *member = source_node(l->source, N_TYPE_QUERY, l->token.start);
       member->text = parse_name(p);
@@ -1203,12 +1278,7 @@ static Node *type_atom(Parser *p) {
     lex_next(l);
   } else if (token_is(l, "import")) {
     lex_next(l);
-    token_expect(l, "(");
-    if (l->token.kind != TOK_STRING) {
-      source_error(l->source, l->token.start, "expected a type import path");
-    }
-    const char *module = parse_name(p);
-    token_expect(l, ")");
+    const char *module = type_import_path(p);
     token_expect(l, ".");
     const char *name = parse_name(p);
     if (!strcmp(module, "ziran")) {
@@ -1216,17 +1286,7 @@ static Node *type_atom(Parser *p) {
       n->text = name;
       n->flags |= F_TYPE_ONLY;
     } else {
-      Node *request = source_node(l->source, N_IMPORT, n->start);
-      request->text = module;
-      request->flags = F_TYPE_ONLY;
-      Node *binding = request->items = source_node(l->source, N_BIND, n->start);
-      binding->text = name;
-      binding->a = source_node(l->source, N_NAME, n->start);
-      char *alias = source_alloc(l->source->arena, 48);
-      snprintf(alias, 48, "[[TypeImport%zu]]", n->start);
-      binding->a->text = n->text = alias;
-      request->next = p->synthetic_imports;
-      p->synthetic_imports = request;
+      bind_type_import(p, n, module, name);
     }
   } else {
     parse_strict_identifier(p);

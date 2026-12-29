@@ -600,7 +600,9 @@ static void import_specifier(Parser *p, Node *request) {
     source_error(l->source, l->token.start, "expected module string");
   }
   request->text = parse_name(p);
-  if (token_is(l, "with")) {
+  if (!l->js_mode && (request->flags & F_TYPE_ONLY) && token_take(l, "with")) {
+    parse_resolution_mode(p, request->text);
+  } else if (token_is(l, "with")) {
     Node *attributes = make(p, N_OBJECT);
     attributes->a = request;
     if (!l->js_mode) {
