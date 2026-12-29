@@ -199,6 +199,9 @@ static inline boolean jpeg_start_decompress(j_decompress_ptr c) {
   c->output_width = c->image_width;
   c->output_height = c->image_height;
   c->output_scanline = 0;
+  if (!zrj_prepare(&c->reader)) {
+    __jpg_error(c);
+  }
   c->phase = 2;
   return TRUE;
 }
@@ -255,12 +258,12 @@ static inline JDIMENSION jpeg_read_scanlines(j_decompress_ptr c, JSAMPARRAY rows
   if (!max_lines) {
     return 0;
   }
-  if (!c->output_scanline && !zrj_decode(&c->reader)) {
-    __jpg_warn(c);
-    __jpg_error(c);
-  }
   JDIMENSION n = 0;
   while (n < max_lines && c->output_scanline < c->output_height) {
+    if (!zrj_decode_until(&c->reader, c->output_scanline)) {
+      __jpg_warn(c);
+      __jpg_error(c);
+    }
     zrj_row(&c->reader, c->output_scanline, rows[n], c->output_components,
             c->jpeg_color_space == JCS_YCbCr || c->jpeg_color_space == JCS_YCCK);
     c->output_scanline++;

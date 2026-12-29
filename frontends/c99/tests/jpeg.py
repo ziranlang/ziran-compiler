@@ -34,6 +34,10 @@ with tempfile.TemporaryDirectory(prefix='jpeg-') as directory:
         a = marker(226,b'ICC_PROFILE\0\1\2abc')
         b = marker(226,b'ICC_PROFILE\0\2\2def')
         add(jpg[:2]+exif+b+a+jpg[2:])
+    for sampling in ('2x2', '1x1', '1x2'):
+        jpg = sp.check_output(['cjpeg', '-sample', sampling, '-restart', '1B', '-optimize'],
+                              input=b'P6\n17 55\n255\n'+(pixels*5)[:17*55*3])
+        add(jpg[:2]+exif+b+a+jpg[2:])
     stream = io.BytesIO()
     Image.frombytes("CMYK", (9,7), pixels[:9*7*4]).save(stream,"JPEG")
     cmyk = stream.getvalue()
@@ -51,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix='jpeg-') as directory:
                 result.extend(out.read())
         return result
     expected = run(native)
-    assert expected.count(b"status 0") == 5 and expected.endswith(b"status 2\nstatus 2\nstatus 1\n")
+    assert expected.count(b"status 0") == 8 and expected.endswith(b"status 2\nstatus 2\nstatus 1\n")
     sp.run([driver,'build',source,'--target','zx','-o',image],check=True)
     sp.run([root/'spec/zx-spec/build/zx01-check',image],check=True)
     actual = run(driver,'run',image)

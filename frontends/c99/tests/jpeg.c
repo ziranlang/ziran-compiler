@@ -43,8 +43,8 @@ static int decode(j_decompress_ptr c, unsigned char *p, unsigned long n) {
     return 4;
   }
   free(icc);
-  unsigned char data[4096];
-  if (c->output_width > 32 || c->output_height > 32) {
+  unsigned char data[8192];
+  if (c->output_width > 32 || c->output_height > 64) {
     return 6;
   }
   while (c->output_scanline < c->output_height) {
