@@ -10,6 +10,23 @@ static inline size_t __str(nlen)(const __unit *s, size_t limit) {
   return n;
 }
 
+#ifdef __end
+static inline __unit *__end(cpy)(__unit *dst, const __unit *src) {
+  while ((*dst = *src)) {
+    dst++;
+    src++;
+  }
+  return dst;
+}
+
+static inline __unit *__end(ncpy)(__unit *dst, const __unit *src, size_t n) {
+  size_t used = __str(nlen)(src, n);
+  __str(ncpy)(dst, src, n);
+  return dst + used;
+}
+#undef __end
+#endif
+
 static inline __unit *__str(_duplicate)(const __unit *src, size_t n) {
   if (n >= (size_t)-1 / sizeof(__unit)) {
     errno = ENOMEM;

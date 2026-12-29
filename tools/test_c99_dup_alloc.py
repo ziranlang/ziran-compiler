@@ -32,10 +32,28 @@ def main():
             prefix = f'#define {feature}\n' if feature else ''
             for header, call, visible in [('string', 'strdup("x")', strings or feature == '_XOPEN_SOURCE 500'),
                                           ('string', 'strndup("x", 1)', strings),
+                                          ('string', 'stpcpy((char *)0, "x")', strings),
+                                          ('string', 'stpncpy((char *)0, "x", 1)', strings),
                                           ('stdlib', 'reallocarray(NULL, 2, 4)', arrays),
                                           ('string', 'strchrnul("x", 0)', feature == '_GNU_SOURCE')]:
                 entry.write_text(prefix + f'#include <{header}.h>\nint main(void) {{ return !{call}; }}')
                 invoke('check', entry, missing=None if visible else call.split('(')[0])
+
+        entry.write_text(r'''
+#define _POSIX_C_SOURCE 200809L
+#include <string.h>
+int main(void) {
+    char text[8] = "xxxxxxx";
+    char *end = stpcpy(text, "ab");
+    if (end != text + 2 || *end || strcmp(text, "ab")) return 1;
+    if (stpncpy(end, "c", 3) != end + 1 || memcmp(text, "abc\0\0xx", 8)) return 2;
+    if (stpncpy(end, "def", 2) != end + 2 || strcmp(text, "abde")) return 3;
+    if (stpncpy(end, "z", 0) != end || *end != 'd') return 4;
+    return stpcpy(end, "") != end || *end;
+}
+''')
+        invoke('build', entry, '-o', 'strings.zx')
+        invoke('run', 'strings.zx')
 
         entry.write_text(r'''
 #define _GNU_SOURCE

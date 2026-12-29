@@ -108,12 +108,12 @@ static inline wchar_t *wmemchr(const wchar_t *s, wchar_t value, size_t n) {
 #ifdef _GNU_SOURCE
 #define __unit wchar_t
 #define __str(name) wcs##name
+#define __end(name) wcp##name
 #include "__string_dup.h"
 
 #define __unit wchar_t
 #define __ordinal wchar_t
 #define __str(name) wcs##name
-#define __end(name) wcp##name
 #include "__string_ext.h"
 
 static inline wchar_t *wmempcpy(wchar_t *dst, const wchar_t *src, size_t n) {

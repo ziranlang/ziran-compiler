@@ -6,7 +6,6 @@
 #define __unit char
 #define __ordinal unsigned char
 #define __str(name) str##name
-#define __end(name) stp##name
 #include "__string_ext.h"
 
 static inline char *strchrnul(const char *s, int value) {

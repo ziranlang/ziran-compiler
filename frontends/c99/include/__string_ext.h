@@ -1,17 +1,3 @@
-static inline __unit *__end(cpy)(__unit *dst, const __unit *src) {
-  while ((*dst = *src)) {
-    dst++;
-    src++;
-  }
-  return dst;
-}
-
-static inline __unit *__end(ncpy)(__unit *dst, const __unit *src, size_t n) {
-  size_t used = __str(nlen)(src, n);
-  __str(ncpy)(dst, src, n);
-  return dst + used;
-}
-
 static inline size_t __str(lcpy)(__unit *dst, const __unit *src, size_t size) {
   size_t length = __str(len)(src);
   if (size) {
@@ -70,6 +56,5 @@ static inline size_t __str(xfrm_l)(__unit *dst, const __unit *src, size_t n,
 #endif
 
 #undef __ordinal
-#undef __end
 #undef __str
 #undef __unit
