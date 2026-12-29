@@ -1,0 +1,17 @@
+{$EVENT evtTick: First}
+{$EVENT evtTick: Second}
+{$event evtAdjust: Scale}
+{$event evtAdjust: Add}
+{$COMMAND boost: BoostPlayer}
+procedure First;
+begin WriteLn('first') end;
+procedure Second;
+begin WriteLn('second') end;
+procedure OnTick;
+begin WriteLn('direct') end;
+procedure Scale(var n: Integer; amount: Integer);
+begin n := n * amount; amount := 99 end;
+procedure Add(var n: Integer; amount: Integer);
+begin Inc(n, amount) end;
+procedure BoostPlayer(player, bonus: Integer);
+begin WriteLn(player, ':', bonus) end;

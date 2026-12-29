@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
     for file, expected in [('loops.ps', 'sum=14, fact=120\n-2/-1\n'),
                            ('events.script', 'tick 3\n'),
                            ('branches.ps', 'edge\n1\n3\nfour\nedge\n'),
+                           ('dispatch.ts', 'direct\nfirst\nsecond\n15\n1:25\n'),
                            ('caller.ts', '2\ntrue\n4\nfalse\n')]:
         source = fixtures / file
         image = root / (source.stem + '.zx')
@@ -38,6 +39,12 @@ with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
 
     invalid = root / 'invalid.ps'
     cases = [
+        ('{$event evtTick:Absent} begin end.', 'expected callback procedure'),
+        ('{$cmd ping:Go} procedure Go; begin end;', 'integer player parameter'),
+        ('{$event evtTick:Step} {$event evtTick:Step} procedure Step; begin end;',
+         'duplicate callback registration'),
+        ('{$event evtTick:Step} procedure OnTick; begin end; procedure Step(i: Integer); begin end;',
+         'event signature mismatch'),
         ('procedure P; forward; begin end.', 'unresolved forward'),
         ('procedure P(i: Integer); forward; procedure P(i: Boolean); begin end; begin end.',
          'forward signature mismatch'),

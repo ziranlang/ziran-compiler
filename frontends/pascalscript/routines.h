@@ -54,12 +54,12 @@ static void routine(Parser *p) {
   need(p, ";");
   if (completing) {
     Binding *a = r->params, *b = previous;
-    while (a && b && a->type == b->type && a->reference == b->reference &&
+    while (a && b && same_type(a->type, b->type) && a->reference == b->reference &&
            a->readonly == b->readonly) {
       a = a->next;
       b = b->next;
     }
-    if (a || b || result != r->type) {
+    if (a || b || !same_type(result, r->type)) {
       fail(p, "forward signature mismatch");
     }
     r->forward = 0;

@@ -147,16 +147,19 @@ static int numeric(Kind *t) {
   return t == &integer || t == &real;
 }
 
-static void check(Parser *p, Kind *expected, Kind *actual) {
-  while (expected->element && actual->element && expected->low == actual->low &&
-         expected->count == actual->count) {
-    expected = expected->element;
-    actual = actual->element;
-    if (expected == actual) {
-      return;
+static int same_type(Kind *a, Kind *b) {
+  while (a != b) {
+    if (!a->element || !b->element || a->low != b->low || a->count != b->count) {
+      return 0;
     }
+    a = a->element;
+    b = b->element;
   }
-  if (expected != actual && !(expected == &real && actual == &integer)) {
+  return 1;
+}
+
+static void check(Parser *p, Kind *expected, Kind *actual) {
+  if (!same_type(expected, actual) && !(expected == &real && actual == &integer)) {
     fail(p, "incompatible types");
   }
 }
@@ -180,6 +183,8 @@ static void statement(Parser *p);
 static Kind *type(Parser *p);
 static Value writable(Parser *p);
 #include "aggregates.h"
+#include "builtins.h"
+#include "host.h"
 
 static Value call(Parser *p, Binding *b) {
   Text args = "";
@@ -191,9 +196,9 @@ static Value call(Parser *p, Binding *b) {
     if (a != b->params) {
       need(p, ",");
     }
-    Value x = expression(p, 1);
+    Value x = b->host ? host_argument(p, a->type) : expression(p, 1);
     check(p, a->type, x.type);
-    if (a->reference && (!x.box || x.type != a->type)) {
+    if (a->reference && (!x.box || !same_type(x.type, a->type))) {
       fail(p, "var argument requires a writable variable of the declared type");
     }
     args = fmt(p, "%s%s%s", args, a == b->params ? "" : ",",
@@ -206,9 +211,6 @@ static Value call(Parser *p, Binding *b) {
   }
   return value(b->type, fmt(p, "%s(%s)", b->id, args));
 }
-
-#include "builtins.h"
-#include "host.h"
 
 static void missing(Parser *p, Text identifier) {
   if (at(p, ".")) {
@@ -640,6 +642,7 @@ static void declarations(Parser *p) {
 }
 
 #include "routines.h"
+#include "registrations.h"
 
 Node *pascalscript_parse(Source *source) {
   size_t count;
@@ -647,7 +650,9 @@ Node *pascalscript_parse(Source *source) {
   *output = (Source){source->path, NULL, 0, source->arena};
   Parser state = {.src = source, .output = output, .tok = ps_lex(source, &count)};
   Parser *p = &state;
+  Registration *callbacks = registrations(p, count);
   p->bindings = ps_bindings_load(source);
+  host_types(p);
   emit(p, "import {print as $print} from 'ziran';\n");
   if (take(p, "program")) {
     name(p);
@@ -672,6 +677,7 @@ Node *pascalscript_parse(Source *source) {
       take(p, ";");
     }
   }
+  dispatchers(p, callbacks);
   host_events(p, standalone);
   builtin_helpers(p);
   if (p->tok->kind != TOK_END) {
