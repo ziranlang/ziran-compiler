@@ -1170,8 +1170,20 @@
      "(140000000000000 + $id(self) * 16).toString(16) +\n"
      "    ', file \"' + self.co_filename + '\", line ' + self.co_firstlineno + '>'\n"
      "});\n"},
+    {"$frameTraceFlag",
+     "function $frameTraceFlag(key, initial) {\n"
+     "  return $collectionField(self => self[key] ?? initial, (self, value) => {\n"
+     "    if (typeof value !== 'boolean') throw $TypeError('attribute value type must "
+     "be bool');\n"
+     "    self[key] = value;\n"
+     "  });\n"
+     "}\n"},
     {"$types_FrameType",
      "const $types_FrameType = $recordClass('frame', {\n"
+     "  f_trace: $collectionField(self => self.$trace ?? null,\n"
+     "    (self, value) => { self.$trace = value; }),\n"
+     "  f_trace_lines: $frameTraceFlag('$traceLines', true),\n"
+     "  f_trace_opcodes: $frameTraceFlag('$traceOpcodes', false),\n"
      "  f_lineno: { $descriptor: 'property', fget: (self) => {\n"
      "    if (self.$suspension) {\n"
      "      if (self.f_back !== null) {\n"
