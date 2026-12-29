@@ -86,7 +86,7 @@ typedef struct {
   int bits;
   int hex_format;
   unsigned gatt_modes;
-  int bluetooth_address, view_size;
+  int bluetooth_address, view_size, icu_versions;
   int java_text;
   int objects;
   int network_values;
@@ -923,6 +923,12 @@ static const char *imported_type(Java *j, const char *name) {
 static const char *mapped_type(Java *j, const char *base) {
   base = imported_type(j, base);
   Name *bean_import = lookup(j->declared_types, base);
+  if (java_profile() != JAVA_JDK && (!strcmp(base, icu_version_owner) ||
+                                     (bean_import && bean_import->type &&
+                                      !strcmp(bean_import->type, icu_version_owner)))) {
+    j->icu_versions = 1;
+    return "$IcuVersion";
+  }
   if (bean_import && bean_import->type && bean_type(bean_import->type)) {
     base = bean_import->type;
   }
@@ -4940,6 +4946,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
              "");
       }
     }
+  }
+  if (j.icu_versions) {
+    wrap(&j, 0, icu_version_support, "");
   }
   emit_bluetooth(&j);
   emit_view_size(&j);

@@ -180,6 +180,8 @@ static const char *color_member(Java *j, const char *member, Lexer look) {
 }
 
 #include "view_measure.h"
+static int argument_list(Java *j, const char *first);
+#include "icu_version.h"
 
 static void android_imports(Java *j, const char *owner, const char *simple) {
   for (size_t i = 0; i < sizeof view_methods / sizeof *view_methods; ++i) {
@@ -187,7 +189,12 @@ static void android_imports(Java *j, const char *owner, const char *simple) {
       declare(j, &j->static_imports, view_methods[i].name, simple, 1);
     }
   }
-  if (!strcmp(owner, graphics_color)) {
+  if (java_profile() != JAVA_JDK && !strcmp(owner, icu_version_owner)) {
+    declare(j, &j->static_imports, "getInstance", simple, 1);
+    for (size_t i = 0; i < sizeof android_versions / sizeof *android_versions; i++) {
+      declare(j, &j->static_imports, android_versions[i].name, simple, 1);
+    }
+  } else if (!strcmp(owner, graphics_color)) {
     for (size_t i = 0; i < sizeof color_methods / sizeof *color_methods; i++) {
       declare(j, &j->static_imports, color_methods[i].name, simple, 1);
     }
@@ -200,12 +207,13 @@ static void android_imports(Java *j, const char *owner, const char *simple) {
   }
 }
 
-static int argument_list(Java *j, const char *first);
-
 static const char *android_member(Java *j, const char *owner, const char *member,
                                   Lexer look) {
   if (!owner) {
     return NULL;
+  }
+  if (java_profile() != JAVA_JDK && !strcmp(owner, icu_version_owner)) {
+    return icu_version_member(j, member, look);
   }
   if (!strcmp(owner, graphics_color)) {
     return color_member(j, member, look);
@@ -314,7 +322,12 @@ static const char *sdk_expression(Java *j) {
         android_owner = measure_spec;
       }
     }
-    if (!strcmp(android_owner, android_view) || !strcmp(android_owner, measure_spec) ||
+    if (!import && !strcmp(owner, "VersionInfo") &&
+        lookup(j->imports, "android.icu.util")) {
+      android_owner = icu_version_owner;
+    }
+    if (!strcmp(android_owner, icu_version_owner) ||
+        !strcmp(android_owner, android_view) || !strcmp(android_owner, measure_spec) ||
         !strcmp(android_owner, graphics_color) ||
         !strcmp(android_owner, gatt_descriptor) ||
         !strcmp(android_owner, bluetooth_adapter)) {
