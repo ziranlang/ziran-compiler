@@ -3535,9 +3535,13 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "DocumentFragment") || !strcmp(name, "WebSocket") ||
            !strcmp(name, "DataTransfer") || !strcmp(name, "EventTarget") ||
            !strcmp(name, "PerformanceMark") || !strcmp(name, "File") ||
-           !strcmp(name, "AudioBuffer") || !strcmp(name, "OfflineAudioContext") ||
-           !strcmp(name, "BaseAudioContext") || !strcmp(name, "AudioNode") ||
-           !strcmp(name, "AudioDestinationNode") ||
+           !strcmp(name, "Blob") || !strcmp(name, "Storage") ||
+           !strcmp(name, "FileReader") || !strcmp(name, "XMLHttpRequest") ||
+           !strcmp(name, "PeriodicWave") || !strcmp(name, "TextTrack") ||
+           !strcmp(name, "CSSNumericValue") || !strcmp(name, "ViewTransition") ||
+           !strcmp(name, "NavigationActivation") || !strcmp(name, "AudioBuffer") ||
+           !strcmp(name, "OfflineAudioContext") || !strcmp(name, "BaseAudioContext") ||
+           !strcmp(name, "AudioNode") || !strcmp(name, "AudioDestinationNode") ||
            !strcmp(name, "OfflineAudioCompletionEvent") || !strcmp(name, "FormData") ||
            !strcmp(name, "Window") || !strcmp(name, "TouchList") ||
            !strcmp(name, "StaticRange") || !strcmp(name, "Range") ||
@@ -6367,6 +6371,13 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "FormDataEvent",
                                              "InputEvent",
                                              "ProgressEvent",
+                                             "FileReader",
+                                             "XMLHttpRequest",
+                                             "BlobEvent",
+                                             "AnimationPlaybackEvent",
+                                             "AudioProcessingEvent",
+                                             "MediaEncryptedEvent",
+                                             "Touch",
                                              "SecurityPolicyViolationEvent",
                                              "TouchEvent",
                                              "TransitionEvent",

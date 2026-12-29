@@ -111,6 +111,354 @@
     "\"wheel\": WheelEvent;"
     "}"
 },
+{"ElementEventMap", 0,
+    "{"
+    "\"fullscreenchange\": Event;"
+    "\"fullscreenerror\": Event;"
+    "}"
+},
+{"HTMLElementEventMap", 0,
+    "{"
+    "\"fullscreenchange\": Event;"
+    "\"fullscreenerror\": Event;"
+    "\"abort\": UIEvent;"
+    "\"animationcancel\": AnimationEvent;"
+    "\"animationend\": AnimationEvent;"
+    "\"animationiteration\": AnimationEvent;"
+    "\"animationstart\": AnimationEvent;"
+    "\"auxclick\": PointerEvent;"
+    "\"beforeinput\": InputEvent;"
+    "\"beforematch\": Event;"
+    "\"beforetoggle\": ToggleEvent;"
+    "\"blur\": FocusEvent;"
+    "\"cancel\": Event;"
+    "\"canplay\": Event;"
+    "\"canplaythrough\": Event;"
+    "\"change\": Event;"
+    "\"click\": PointerEvent;"
+    "\"close\": Event;"
+    "\"command\": Event;"
+    "\"compositionend\": CompositionEvent;"
+    "\"compositionstart\": CompositionEvent;"
+    "\"compositionupdate\": CompositionEvent;"
+    "\"contextlost\": Event;"
+    "\"contextmenu\": PointerEvent;"
+    "\"contextrestored\": Event;"
+    "\"copy\": ClipboardEvent;"
+    "\"cuechange\": Event;"
+    "\"cut\": ClipboardEvent;"
+    "\"dblclick\": MouseEvent;"
+    "\"drag\": DragEvent;"
+    "\"dragend\": DragEvent;"
+    "\"dragenter\": DragEvent;"
+    "\"dragleave\": DragEvent;"
+    "\"dragover\": DragEvent;"
+    "\"dragstart\": DragEvent;"
+    "\"drop\": DragEvent;"
+    "\"durationchange\": Event;"
+    "\"emptied\": Event;"
+    "\"ended\": Event;"
+    "\"error\": ErrorEvent;"
+    "\"focus\": FocusEvent;"
+    "\"focusin\": FocusEvent;"
+    "\"focusout\": FocusEvent;"
+    "\"formdata\": FormDataEvent;"
+    "\"gotpointercapture\": PointerEvent;"
+    "\"input\": InputEvent;"
+    "\"invalid\": Event;"
+    "\"keydown\": KeyboardEvent;"
+    "\"keypress\": KeyboardEvent;"
+    "\"keyup\": KeyboardEvent;"
+    "\"load\": Event;"
+    "\"loadeddata\": Event;"
+    "\"loadedmetadata\": Event;"
+    "\"loadstart\": Event;"
+    "\"lostpointercapture\": PointerEvent;"
+    "\"mousedown\": MouseEvent;"
+    "\"mouseenter\": MouseEvent;"
+    "\"mouseleave\": MouseEvent;"
+    "\"mousemove\": MouseEvent;"
+    "\"mouseout\": MouseEvent;"
+    "\"mouseover\": MouseEvent;"
+    "\"mouseup\": MouseEvent;"
+    "\"paste\": ClipboardEvent;"
+    "\"pause\": Event;"
+    "\"play\": Event;"
+    "\"playing\": Event;"
+    "\"pointercancel\": PointerEvent;"
+    "\"pointerdown\": PointerEvent;"
+    "\"pointerenter\": PointerEvent;"
+    "\"pointerleave\": PointerEvent;"
+    "\"pointermove\": PointerEvent;"
+    "\"pointerout\": PointerEvent;"
+    "\"pointerover\": PointerEvent;"
+    "\"pointerrawupdate\": Event;"
+    "\"pointerup\": PointerEvent;"
+    "\"progress\": ProgressEvent;"
+    "\"ratechange\": Event;"
+    "\"reset\": Event;"
+    "\"resize\": UIEvent;"
+    "\"scroll\": Event;"
+    "\"scrollend\": Event;"
+    "\"securitypolicyviolation\": SecurityPolicyViolationEvent;"
+    "\"seeked\": Event;"
+    "\"seeking\": Event;"
+    "\"select\": Event;"
+    "\"selectionchange\": Event;"
+    "\"selectstart\": Event;"
+    "\"slotchange\": Event;"
+    "\"stalled\": Event;"
+    "\"submit\": SubmitEvent;"
+    "\"suspend\": Event;"
+    "\"timeupdate\": Event;"
+    "\"toggle\": ToggleEvent;"
+    "\"touchcancel\": TouchEvent;"
+    "\"touchend\": TouchEvent;"
+    "\"touchmove\": TouchEvent;"
+    "\"touchstart\": TouchEvent;"
+    "\"transitioncancel\": TransitionEvent;"
+    "\"transitionend\": TransitionEvent;"
+    "\"transitionrun\": TransitionEvent;"
+    "\"transitionstart\": TransitionEvent;"
+    "\"volumechange\": Event;"
+    "\"waiting\": Event;"
+    "\"webkitanimationend\": Event;"
+    "\"webkitanimationiteration\": Event;"
+    "\"webkitanimationstart\": Event;"
+    "\"webkittransitionend\": Event;"
+    "\"wheel\": WheelEvent;"
+    "}"
+},
+{"HTMLMediaElementEventMap", 0,
+    "{"
+    "\"encrypted\": MediaEncryptedEvent;"
+    "\"waitingforkey\": Event;"
+    "\"fullscreenchange\": Event;"
+    "\"fullscreenerror\": Event;"
+    "\"abort\": UIEvent;"
+    "\"animationcancel\": AnimationEvent;"
+    "\"animationend\": AnimationEvent;"
+    "\"animationiteration\": AnimationEvent;"
+    "\"animationstart\": AnimationEvent;"
+    "\"auxclick\": PointerEvent;"
+    "\"beforeinput\": InputEvent;"
+    "\"beforematch\": Event;"
+    "\"beforetoggle\": ToggleEvent;"
+    "\"blur\": FocusEvent;"
+    "\"cancel\": Event;"
+    "\"canplay\": Event;"
+    "\"canplaythrough\": Event;"
+    "\"change\": Event;"
+    "\"click\": PointerEvent;"
+    "\"close\": Event;"
+    "\"command\": Event;"
+    "\"compositionend\": CompositionEvent;"
+    "\"compositionstart\": CompositionEvent;"
+    "\"compositionupdate\": CompositionEvent;"
+    "\"contextlost\": Event;"
+    "\"contextmenu\": PointerEvent;"
+    "\"contextrestored\": Event;"
+    "\"copy\": ClipboardEvent;"
+    "\"cuechange\": Event;"
+    "\"cut\": ClipboardEvent;"
+    "\"dblclick\": MouseEvent;"
+    "\"drag\": DragEvent;"
+    "\"dragend\": DragEvent;"
+    "\"dragenter\": DragEvent;"
+    "\"dragleave\": DragEvent;"
+    "\"dragover\": DragEvent;"
+    "\"dragstart\": DragEvent;"
+    "\"drop\": DragEvent;"
+    "\"durationchange\": Event;"
+    "\"emptied\": Event;"
+    "\"ended\": Event;"
+    "\"error\": ErrorEvent;"
+    "\"focus\": FocusEvent;"
+    "\"focusin\": FocusEvent;"
+    "\"focusout\": FocusEvent;"
+    "\"formdata\": FormDataEvent;"
+    "\"gotpointercapture\": PointerEvent;"
+    "\"input\": InputEvent;"
+    "\"invalid\": Event;"
+    "\"keydown\": KeyboardEvent;"
+    "\"keypress\": KeyboardEvent;"
+    "\"keyup\": KeyboardEvent;"
+    "\"load\": Event;"
+    "\"loadeddata\": Event;"
+    "\"loadedmetadata\": Event;"
+    "\"loadstart\": Event;"
+    "\"lostpointercapture\": PointerEvent;"
+    "\"mousedown\": MouseEvent;"
+    "\"mouseenter\": MouseEvent;"
+    "\"mouseleave\": MouseEvent;"
+    "\"mousemove\": MouseEvent;"
+    "\"mouseout\": MouseEvent;"
+    "\"mouseover\": MouseEvent;"
+    "\"mouseup\": MouseEvent;"
+    "\"paste\": ClipboardEvent;"
+    "\"pause\": Event;"
+    "\"play\": Event;"
+    "\"playing\": Event;"
+    "\"pointercancel\": PointerEvent;"
+    "\"pointerdown\": PointerEvent;"
+    "\"pointerenter\": PointerEvent;"
+    "\"pointerleave\": PointerEvent;"
+    "\"pointermove\": PointerEvent;"
+    "\"pointerout\": PointerEvent;"
+    "\"pointerover\": PointerEvent;"
+    "\"pointerrawupdate\": Event;"
+    "\"pointerup\": PointerEvent;"
+    "\"progress\": ProgressEvent;"
+    "\"ratechange\": Event;"
+    "\"reset\": Event;"
+    "\"resize\": UIEvent;"
+    "\"scroll\": Event;"
+    "\"scrollend\": Event;"
+    "\"securitypolicyviolation\": SecurityPolicyViolationEvent;"
+    "\"seeked\": Event;"
+    "\"seeking\": Event;"
+    "\"select\": Event;"
+    "\"selectionchange\": Event;"
+    "\"selectstart\": Event;"
+    "\"slotchange\": Event;"
+    "\"stalled\": Event;"
+    "\"submit\": SubmitEvent;"
+    "\"suspend\": Event;"
+    "\"timeupdate\": Event;"
+    "\"toggle\": ToggleEvent;"
+    "\"touchcancel\": TouchEvent;"
+    "\"touchend\": TouchEvent;"
+    "\"touchmove\": TouchEvent;"
+    "\"touchstart\": TouchEvent;"
+    "\"transitioncancel\": TransitionEvent;"
+    "\"transitionend\": TransitionEvent;"
+    "\"transitionrun\": TransitionEvent;"
+    "\"transitionstart\": TransitionEvent;"
+    "\"volumechange\": Event;"
+    "\"waiting\": Event;"
+    "\"webkitanimationend\": Event;"
+    "\"webkitanimationiteration\": Event;"
+    "\"webkitanimationstart\": Event;"
+    "\"webkittransitionend\": Event;"
+    "\"wheel\": WheelEvent;"
+    "}"
+},
+{"AudioScheduledSourceNodeEventMap", 0,
+    "{"
+    "\"ended\": Event;"
+    "}"
+},
+{"ScriptProcessorNodeEventMap", 0,
+    "{"
+    "\"audioprocess\": AudioProcessingEvent;"
+    "}"
+},
+{"TextTrackCueEventMap", 0,
+    "{"
+    "\"enter\": Event;"
+    "\"exit\": Event;"
+    "}"
+},
+{"TextTrackEventMap", 0,
+    "{"
+    "\"cuechange\": Event;"
+    "}"
+},
+{"FileReaderEventMap", 0,
+    "{"
+    "\"abort\": __lib.FileReaderEventMapProgressEvent;"
+    "\"error\": __lib.FileReaderEventMapProgressEvent;"
+    "\"load\": __lib.FileReaderEventMapProgressEvent;"
+    "\"loadend\": __lib.FileReaderEventMapProgressEvent;"
+    "\"loadstart\": __lib.FileReaderEventMapProgressEvent;"
+    "\"progress\": __lib.FileReaderEventMapProgressEvent;"
+    "}"
+},
+{"XMLHttpRequestEventTargetEventMap", 0,
+    "{"
+    "\"abort\": __lib.XMLHttpRequestEventTargetEventMapProgressEvent;"
+    "\"error\": __lib.XMLHttpRequestEventTargetEventMapProgressEvent;"
+    "\"load\": __lib.XMLHttpRequestEventTargetEventMapProgressEvent;"
+    "\"loadend\": __lib.XMLHttpRequestEventTargetEventMapProgressEvent;"
+    "\"loadstart\": __lib.XMLHttpRequestEventTargetEventMapProgressEvent;"
+    "\"progress\": __lib.XMLHttpRequestEventTargetEventMapProgressEvent;"
+    "\"timeout\": __lib.XMLHttpRequestEventTargetEventMapProgressEvent;"
+    "}"
+},
+{"XMLHttpRequestEventMap", 0,
+    "{"
+    "\"readystatechange\": Event;"
+    "\"abort\": __lib.XMLHttpRequestEventMapProgressEvent;"
+    "\"error\": __lib.XMLHttpRequestEventMapProgressEvent;"
+    "\"load\": __lib.XMLHttpRequestEventMapProgressEvent;"
+    "\"loadend\": __lib.XMLHttpRequestEventMapProgressEvent;"
+    "\"loadstart\": __lib.XMLHttpRequestEventMapProgressEvent;"
+    "\"progress\": __lib.XMLHttpRequestEventMapProgressEvent;"
+    "\"timeout\": __lib.XMLHttpRequestEventMapProgressEvent;"
+    "}"
+},
+{"AnimationEventMap", 0,
+    "{"
+    "\"cancel\": AnimationPlaybackEvent;"
+    "\"finish\": AnimationPlaybackEvent;"
+    "\"remove\": AnimationPlaybackEvent;"
+    "}"
+},
+{"MediaQueryListEventMap", 0,
+    "{"
+    "\"change\": MediaQueryListEvent;"
+    "}"
+},
+{"WebSocketEventMap", 0,
+    "{"
+    "\"close\": CloseEvent;"
+    "\"error\": Event;"
+    "\"message\": MessageEvent;"
+    "\"open\": Event;"
+    "}"
+},
+{"MessagePortEventMap", 0,
+    "{"
+    "\"message\": MessageEvent;"
+    "\"messageerror\": MessageEvent;"
+    "}"
+},
+{"MessageEventTargetEventMap", 0,
+    "{"
+    "\"message\": MessageEvent;"
+    "\"messageerror\": MessageEvent;"
+    "}"
+},
+{"BroadcastChannelEventMap", 0,
+    "{"
+    "\"message\": MessageEvent;"
+    "\"messageerror\": MessageEvent;"
+    "}"
+},
+{"EventSourceEventMap", 0,
+    "{"
+    "\"error\": Event;"
+    "\"message\": MessageEvent;"
+    "\"open\": Event;"
+    "}"
+},
+{"OffscreenCanvasEventMap", 0,
+    "{"
+    "\"contextlost\": Event;"
+    "\"contextrestored\": Event;"
+    "}"
+},
+{"ScreenOrientationEventMap", 0,
+    "{"
+    "\"change\": Event;"
+    "}"
+},
+{"VisualViewportEventMap", 0,
+    "{"
+    "\"resize\": Event;"
+    "\"scroll\": Event;"
+    "}"
+},
 {"UIEvent", 0,
     "{"
     "readonly detail: number;"
@@ -850,6 +1198,178 @@
     "readonly BUBBLING_PHASE: 3;"
     "}"
 },
+{"MediaEncryptedEvent", 0,
+    "{"
+    "readonly initData: ArrayBuffer | null;"
+    "readonly initDataType: string;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"AudioProcessingEvent", 0,
+    "{"
+    "readonly inputBuffer: AudioBuffer;"
+    "readonly outputBuffer: AudioBuffer;"
+    "readonly playbackTime: number;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"__lib.FileReaderEventMapProgressEvent", 0,
+    "{"
+    "readonly lengthComputable: boolean;"
+    "readonly loaded: number;"
+    "readonly target: FileReader | null;"
+    "readonly total: number;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"__lib.XMLHttpRequestEventTargetEventMapProgressEvent", 0,
+    "{"
+    "readonly lengthComputable: boolean;"
+    "readonly loaded: number;"
+    "readonly target: XMLHttpRequestEventTarget | null;"
+    "readonly total: number;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"__lib.XMLHttpRequestEventMapProgressEvent", 0,
+    "{"
+    "readonly lengthComputable: boolean;"
+    "readonly loaded: number;"
+    "readonly target: XMLHttpRequestEventTarget | null;"
+    "readonly total: number;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"AnimationPlaybackEvent", 0,
+    "{"
+    "readonly currentTime: CSSNumberish | null;"
+    "readonly timelineTime: CSSNumberish | null;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
 {"Touch", 0,
     "{"
     "readonly clientX: number;"
@@ -864,6 +1384,232 @@
     "readonly screenX: number;"
     "readonly screenY: number;"
     "readonly target: EventTarget;"
+    "}"
+},
+{"BlobEvent", 0,
+    "{"
+    "readonly data: Blob;"
+    "readonly timecode: number;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"StorageEvent", 0,
+    "{"
+    "readonly key: null | string;"
+    "readonly newValue: null | string;"
+    "readonly oldValue: null | string;"
+    "readonly storageArea: Storage | null;"
+    "readonly url: string;"
+    "initStorageEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined, key?: string | null | undefined, oldValue?: string | null | undefined, newValue?: string | null | undefined, url?: string | URL | undefined, storageArea?: Storage | null | undefined) => void;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"PopStateEvent", 0,
+    "{"
+    "readonly hasUAVisualTransition: boolean;"
+    "readonly state: any;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"CommandEvent", 0,
+    "{"
+    "readonly command: string;"
+    "readonly source: Element | null;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"TrackEvent", 0,
+    "{"
+    "readonly track: TextTrack | null;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"PageSwapEvent", 0,
+    "{"
+    "readonly activation: NavigationActivation | null;"
+    "readonly viewTransition: ViewTransition | null;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"PageRevealEvent", 0,
+    "{"
+    "readonly viewTransition: ViewTransition | null;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"PromiseRejectionEvent", 0,
+    "{"
+    "readonly promise: Promise<any>;"
+    "readonly reason: any;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
     "}"
 },
 {"AacEncoderConfig", 0,
@@ -936,6 +1682,15 @@
     "composed?: boolean;"
     "}"
 },
+{"AnimationPlaybackEventInit", 0,
+    "{"
+    "currentTime?: CSSNumberish | null;"
+    "timelineTime?: CSSNumberish | null;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
 {"AssignedNodesOptions", 0,
     "{"
     "flatten?: boolean;"
@@ -946,6 +1701,16 @@
     "length: number;"
     "numberOfChannels?: number;"
     "sampleRate: number;"
+    "}"
+},
+{"AudioBufferSourceOptions", 0,
+    "{"
+    "buffer?: AudioBuffer | null;"
+    "detune?: number;"
+    "loop?: boolean;"
+    "loopEnd?: number;"
+    "loopStart?: number;"
+    "playbackRate?: number;"
     "}"
 },
 {"AudioConfiguration", 0,
@@ -976,6 +1741,16 @@
     "channelCount?: number;"
     "channelCountMode?: \"clamped-max\" | \"explicit\" | \"max\";"
     "channelInterpretation?: \"discrete\" | \"speakers\";"
+    "}"
+},
+{"AudioProcessingEventInit", 0,
+    "{"
+    "inputBuffer: AudioBuffer;"
+    "outputBuffer: AudioBuffer;"
+    "playbackTime: number;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
     "}"
 },
 {"AudioTimestamp", 0,
@@ -1045,6 +1820,15 @@
     "channelCount?: number;"
     "channelCountMode?: \"clamped-max\" | \"explicit\" | \"max\";"
     "channelInterpretation?: \"discrete\" | \"speakers\";"
+    "}"
+},
+{"BlobEventInit", 0,
+    "{"
+    "data: Blob;"
+    "timecode?: number;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
     "}"
 },
 {"BlobPropertyBag", 0,
@@ -1134,6 +1918,15 @@
     "code?: number;"
     "reason?: string;"
     "wasClean?: boolean;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
+{"CommandEventInit", 0,
+    "{"
+    "command?: string;"
+    "source?: Element | null;"
     "bubbles?: boolean;"
     "cancelable?: boolean;"
     "composed?: boolean;"
@@ -1407,6 +2200,19 @@
     "{"
     "namedCurve: string;"
     "name: string;"
+    "}"
+},
+{"EffectTiming", 0,
+    "{"
+    "delay?: number;"
+    "direction?: \"alternate\" | \"alternate-reverse\" | \"normal\" | \"reverse\";"
+    "duration?: number | CSSNumericValue | string;"
+    "easing?: string;"
+    "endDelay?: number;"
+    "fill?: \"none\" | \"auto\" | \"backwards\" | \"both\" | \"forwards\";"
+    "iterationStart?: number;"
+    "iterations?: number;"
+    "playbackRate?: number;"
     "}"
 },
 {"ElementDefinitionOptions", 0,
@@ -1955,6 +2761,15 @@
     "supported: boolean;"
     "}"
 },
+{"MediaEncryptedEventInit", 0,
+    "{"
+    "initData?: ArrayBuffer | null;"
+    "initDataType?: string;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
 {"MediaImage", 0,
     "{"
     "sizes?: string;"
@@ -2142,6 +2957,34 @@
     "useinbandfec?: boolean;"
     "}"
 },
+{"OscillatorOptions", 0,
+    "{"
+    "detune?: number;"
+    "frequency?: number;"
+    "periodicWave?: PeriodicWave;"
+    "type?: \"custom\" | \"sawtooth\" | \"sine\" | \"square\" | \"triangle\";"
+    "channelCount?: number;"
+    "channelCountMode?: \"clamped-max\" | \"explicit\" | \"max\";"
+    "channelInterpretation?: \"discrete\" | \"speakers\";"
+    "}"
+},
+{"PageRevealEventInit", 0,
+    "{"
+    "viewTransition?: ViewTransition | null;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
+{"PageSwapEventInit", 0,
+    "{"
+    "activation?: NavigationActivation | null;"
+    "viewTransition?: ViewTransition | null;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
 {"PageTransitionEventInit", 0,
     "{"
     "persisted?: boolean;"
@@ -2283,6 +3126,15 @@
     "unadjustedMovement?: boolean;"
     "}"
 },
+{"PopStateEventInit", 0,
+    "{"
+    "hasUAVisualTransition?: boolean;"
+    "state?: any;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
 {"PositionOptions", 0,
     "{"
     "enableHighAccuracy?: boolean;"
@@ -2295,6 +3147,15 @@
     "lengthComputable?: boolean;"
     "loaded?: number;"
     "total?: number;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
+{"PromiseRejectionEventInit", 0,
+    "{"
+    "promise: Promise<any>;"
+    "reason?: any;"
     "bubbles?: boolean;"
     "cancelable?: boolean;"
     "composed?: boolean;"
@@ -2829,6 +3690,18 @@
     "usage?: number;"
     "}"
 },
+{"StorageEventInit", 0,
+    "{"
+    "key?: null | string;"
+    "newValue?: null | string;"
+    "oldValue?: null | string;"
+    "storageArea?: Storage | null;"
+    "url?: string;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
 {"SubmitEventInit", 0,
     "{"
     "submitter?: HTMLElement | null;"
@@ -2904,6 +3777,33 @@
     "detail?: number;"
     "view?: Window | null;"
     "which?: number;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
+{"TouchInit", 0,
+    "{"
+    "altitudeAngle?: number;"
+    "azimuthAngle?: number;"
+    "clientX?: number;"
+    "clientY?: number;"
+    "force?: number;"
+    "identifier: number;"
+    "pageX?: number;"
+    "pageY?: number;"
+    "radiusX?: number;"
+    "radiusY?: number;"
+    "rotationAngle?: number;"
+    "screenX?: number;"
+    "screenY?: number;"
+    "target: EventTarget;"
+    "touchType?: \"direct\" | \"stylus\";"
+    "}"
+},
+{"TrackEventInit", 0,
+    "{"
+    "track?: TextTrack | null;"
     "bubbles?: boolean;"
     "cancelable?: boolean;"
     "composed?: boolean;"
@@ -3012,6 +3912,15 @@
     "receiveTime?: number;"
     "rtpTimestamp?: number;"
     "width: number;"
+    "}"
+},
+{"WaveShaperOptions", 0,
+    "{"
+    "curve?: number[] | Float32Array;"
+    "oversample?: \"none\" | \"2x\" | \"4x\";"
+    "channelCount?: number;"
+    "channelCountMode?: \"clamped-max\" | \"explicit\" | \"max\";"
+    "channelInterpretation?: \"discrete\" | \"speakers\";"
     "}"
 },
 {"WebGLContextAttributes", 0,
@@ -3151,3 +4060,235 @@
     "label: string;"
     "}"
 },
+{"AutoFillField", 0, "\"additional-name\" | \"address-level1\" | \"address-level2\" | \"address-level3\" | \"address-level4\" | \"address-line1\" | \"address-line2\" | \"address-line3\" | \"bday-day\" | \"bday-month\" | \"bday-year\" | \"cc-csc\" | \"cc-exp\" | \"cc-exp-month\" | \"cc-exp-year\" | \"cc-family-name\" | \"cc-given-name\" | \"cc-name\" | \"cc-number\" | \"cc-type\" | \"country\" | \"country-name\" | \"current-password\" | \"family-name\" | \"given-name\" | \"honorific-prefix\" | \"honorific-suffix\" | \"name\" | \"new-password\" | \"one-time-code\" | \"organization\" | \"postal-code\" | \"street-address\" | \"transaction-amount\" | \"transaction-currency\" | \"username\" | \"email\" | \"tel\" | \"tel-area-code\" | \"tel-country-code\" | \"tel-extension\" | \"tel-local\" | \"tel-local-prefix\" | \"tel-local-suffix\" | \"tel-national\" | \"home email\" | \"home tel\" | \"home tel-area-code\" | \"home tel-country-code\" | \"home tel-extension\" | \"home tel-local\" | \"home tel-local-prefix\" | \"home tel-local-suffix\" | \"home tel-national\" | \"mobile email\" | \"mobile tel\" | \"mobile tel-area-code\" | \"mobile tel-country-code\" | \"mobile tel-extension\" | \"mobile tel-local\" | \"mobile tel-local-prefix\" | \"mobile tel-local-suffix\" | \"mobile tel-national\" | \"work email\" | \"work tel\" | \"work tel-area-code\" | \"work tel-country-code\" | \"work tel-extension\" | \"work tel-local\" | \"work tel-local-prefix\" | \"work tel-local-suffix\" | \"work tel-national\""},
+{"CSSNumberish", 0, "number | CSSNumericValue"},
+{"MutationRecordType", 0, "\"attributes\" | \"characterData\" | \"childList\""},
+{"SelectionDirection", 0, "\"none\" | \"forward\" | \"backward\""},
+{"AacBitstreamFormat", 0, "\"aac\" | \"adts\""},
+{"AlignSetting", 0, "\"center\" | \"end\" | \"start\" | \"left\" | \"right\""},
+{"AlphaOption", 0, "\"discard\" | \"keep\""},
+{"AnimationPlayState", 0, "\"finished\" | \"idle\" | \"paused\" | \"running\""},
+{"AnimationReplaceState", 0, "\"active\" | \"persisted\" | \"removed\""},
+{"AppendMode", 0, "\"segments\" | \"sequence\""},
+{"AttestationConveyancePreference", 0, "\"none\" | \"direct\" | \"enterprise\" | \"indirect\""},
+{"AudioContextLatencyCategory", 0, "\"balanced\" | \"interactive\" | \"playback\""},
+{"AudioContextState", 0, "\"closed\" | \"interrupted\" | \"running\" | \"suspended\""},
+{"AudioSampleFormat", 0, "\"f32\" | \"f32-planar\" | \"s16\" | \"s16-planar\" | \"s32\" | \"s32-planar\" | \"u8\" | \"u8-planar\""},
+{"AuthenticatorAttachment", 0, "\"cross-platform\" | \"platform\""},
+{"AuthenticatorTransport", 0, "\"internal\" | \"ble\" | \"hybrid\" | \"nfc\" | \"usb\""},
+{"AutoFillAddressKind", 0, "\"shipping\" | \"billing\""},
+{"AutoFillBase", 0, "\"\" | \"off\" | \"on\""},
+{"AutoFillContactField", 0, "\"email\" | \"tel\" | \"tel-area-code\" | \"tel-country-code\" | \"tel-extension\" | \"tel-local\" | \"tel-local-prefix\" | \"tel-local-suffix\" | \"tel-national\""},
+{"AutoFillContactKind", 0, "\"home\" | \"mobile\" | \"work\""},
+{"AutoFillNormalField", 0, "\"additional-name\" | \"address-level1\" | \"address-level2\" | \"address-level3\" | \"address-level4\" | \"address-line1\" | \"address-line2\" | \"address-line3\" | \"bday-day\" | \"bday-month\" | \"bday-year\" | \"cc-csc\" | \"cc-exp\" | \"cc-exp-month\" | \"cc-exp-year\" | \"cc-family-name\" | \"cc-given-name\" | \"cc-name\" | \"cc-number\" | \"cc-type\" | \"country\" | \"country-name\" | \"current-password\" | \"family-name\" | \"given-name\" | \"honorific-prefix\" | \"honorific-suffix\" | \"name\" | \"new-password\" | \"one-time-code\" | \"organization\" | \"postal-code\" | \"street-address\" | \"transaction-amount\" | \"transaction-currency\" | \"username\""},
+{"AutomationRate", 0, "\"a-rate\" | \"k-rate\""},
+{"AvcBitstreamFormat", 0, "\"annexb\" | \"avc\""},
+{"BinaryType", 0, "\"arraybuffer\" | \"blob\""},
+{"BiquadFilterType", 0, "\"allpass\" | \"bandpass\" | \"highpass\" | \"highshelf\" | \"lowpass\" | \"lowshelf\" | \"notch\" | \"peaking\""},
+{"BitrateMode", 0, "\"constant\" | \"variable\""},
+{"CSSMathOperator", 0, "\"max\" | \"min\" | \"invert\" | \"clamp\" | \"negate\" | \"product\" | \"sum\""},
+{"CSSNumericBaseType", 0, "\"angle\" | \"flex\" | \"frequency\" | \"length\" | \"percent\" | \"resolution\" | \"time\""},
+{"CanPlayTypeResult", 0, "\"\" | \"maybe\" | \"probably\""},
+{"CanvasDirection", 0, "\"inherit\" | \"ltr\" | \"rtl\""},
+{"CanvasFillRule", 0, "\"evenodd\" | \"nonzero\""},
+{"CanvasFontKerning", 0, "\"none\" | \"normal\" | \"auto\""},
+{"CanvasFontStretch", 0, "\"normal\" | \"condensed\" | \"expanded\" | \"extra-condensed\" | \"extra-expanded\" | \"semi-condensed\" | \"semi-expanded\" | \"ultra-condensed\" | \"ultra-expanded\""},
+{"CanvasFontVariantCaps", 0, "\"normal\" | \"all-petite-caps\" | \"all-small-caps\" | \"petite-caps\" | \"small-caps\" | \"titling-caps\" | \"unicase\""},
+{"CanvasLineCap", 0, "\"square\" | \"butt\" | \"round\""},
+{"CanvasLineJoin", 0, "\"round\" | \"bevel\" | \"miter\""},
+{"CanvasTextAlign", 0, "\"center\" | \"end\" | \"start\" | \"left\" | \"right\""},
+{"CanvasTextBaseline", 0, "\"alphabetic\" | \"bottom\" | \"hanging\" | \"ideographic\" | \"middle\" | \"top\""},
+{"CanvasTextRendering", 0, "\"auto\" | \"geometricPrecision\" | \"optimizeLegibility\" | \"optimizeSpeed\""},
+{"ChannelCountMode", 0, "\"clamped-max\" | \"explicit\" | \"max\""},
+{"ChannelInterpretation", 0, "\"discrete\" | \"speakers\""},
+{"ClientTypes", 0, "\"all\" | \"sharedworker\" | \"window\" | \"worker\""},
+{"CodecState", 0, "\"closed\" | \"configured\" | \"unconfigured\""},
+{"ColorGamut", 0, "\"srgb\" | \"p3\" | \"rec2020\""},
+{"ColorSpaceConversion", 0, "\"none\" | \"default\""},
+{"CompositeOperation", 0, "\"add\" | \"replace\" | \"accumulate\""},
+{"CompositeOperationOrAuto", 0, "\"auto\" | \"add\" | \"replace\" | \"accumulate\""},
+{"CompressionFormat", 0, "\"deflate\" | \"deflate-raw\" | \"gzip\""},
+{"CookieSameSite", 0, "\"lax\" | \"none\" | \"strict\""},
+{"CredentialMediationRequirement", 0, "\"required\" | \"conditional\" | \"optional\" | \"silent\""},
+{"DOMParserSupportedType", 0, "\"application/xhtml+xml\" | \"application/xml\" | \"image/svg+xml\" | \"text/html\" | \"text/xml\""},
+{"DirectionSetting", 0, "\"\" | \"lr\" | \"rl\""},
+{"DisplayCaptureSurfaceType", 0, "\"window\" | \"browser\" | \"monitor\""},
+{"DistanceModelType", 0, "\"linear\" | \"exponential\" | \"inverse\""},
+{"DocumentReadyState", 0, "\"interactive\" | \"complete\" | \"loading\""},
+{"DocumentVisibilityState", 0, "\"hidden\" | \"visible\""},
+{"EncodedAudioChunkType", 0, "\"delta\" | \"key\""},
+{"EncodedVideoChunkType", 0, "\"delta\" | \"key\""},
+{"EndOfStreamError", 0, "\"network\" | \"decode\""},
+{"EndingType", 0, "\"native\" | \"transparent\""},
+{"FileSystemHandleKind", 0, "\"directory\" | \"file\""},
+{"FillLightMode", 0, "\"auto\" | \"flash\" | \"off\""},
+{"FillMode", 0, "\"none\" | \"auto\" | \"backwards\" | \"both\" | \"forwards\""},
+{"FontDisplay", 0, "\"optional\" | \"auto\" | \"block\" | \"fallback\" | \"swap\""},
+{"FontFaceLoadStatus", 0, "\"loading\" | \"error\" | \"loaded\" | \"unloaded\""},
+{"FontFaceSetLoadStatus", 0, "\"loading\" | \"loaded\""},
+{"FullscreenNavigationUI", 0, "\"auto\" | \"hide\" | \"show\""},
+{"GPUAddressMode", 0, "\"clamp-to-edge\" | \"mirror-repeat\" | \"repeat\""},
+{"GPUBlendFactor", 0, "\"constant\" | \"dst\" | \"dst-alpha\" | \"one\" | \"one-minus-constant\" | \"one-minus-dst\" | \"one-minus-dst-alpha\" | \"one-minus-src\" | \"one-minus-src-alpha\" | \"src\" | \"src-alpha\" | \"src-alpha-saturated\" | \"zero\""},
+{"GPUBlendOperation", 0, "\"max\" | \"add\" | \"min\" | \"reverse-subtract\" | \"subtract\""},
+{"GPUBufferBindingType", 0, "\"read-only-storage\" | \"storage\" | \"uniform\""},
+{"GPUBufferMapState", 0, "\"mapped\" | \"pending\" | \"unmapped\""},
+{"GPUCanvasAlphaMode", 0, "\"opaque\" | \"premultiplied\""},
+{"GPUCanvasToneMappingMode", 0, "\"extended\" | \"standard\""},
+{"GPUCompareFunction", 0, "\"always\" | \"equal\" | \"greater\" | \"greater-equal\" | \"less\" | \"less-equal\" | \"never\" | \"not-equal\""},
+{"GPUCompilationMessageType", 0, "\"error\" | \"info\" | \"warning\""},
+{"GPUCullMode", 0, "\"none\" | \"back\" | \"front\""},
+{"GPUDeviceLostReason", 0, "\"unknown\" | \"destroyed\""},
+{"GPUErrorFilter", 0, "\"internal\" | \"validation\" | \"out-of-memory\""},
+{"GPUFeatureName", 0, "\"depth32float-stencil8\" | \"bgra8unorm-storage\" | \"clip-distances\" | \"core-features-and-limits\" | \"depth-clip-control\" | \"dual-source-blending\" | \"float32-blendable\" | \"float32-filterable\" | \"indirect-first-instance\" | \"primitive-index\" | \"rg11b10ufloat-renderable\" | \"shader-f16\" | \"subgroups\" | \"texture-compression-astc\" | \"texture-compression-astc-sliced-3d\" | \"texture-compression-bc\" | \"texture-compression-bc-sliced-3d\" | \"texture-compression-etc2\" | \"texture-formats-tier1\" | \"timestamp-query\""},
+{"GPUFilterMode", 0, "\"linear\" | \"nearest\""},
+{"GPUFrontFace", 0, "\"ccw\" | \"cw\""},
+{"GPUIndexFormat", 0, "\"uint16\" | \"uint32\""},
+{"GPULoadOp", 0, "\"clear\" | \"load\""},
+{"GPUMipmapFilterMode", 0, "\"linear\" | \"nearest\""},
+{"GPUPipelineErrorReason", 0, "\"internal\" | \"validation\""},
+{"GPUPowerPreference", 0, "\"high-performance\" | \"low-power\""},
+{"GPUPrimitiveTopology", 0, "\"line-list\" | \"line-strip\" | \"point-list\" | \"triangle-list\" | \"triangle-strip\""},
+{"GPUQueryType", 0, "\"occlusion\" | \"timestamp\""},
+{"GPUSamplerBindingType", 0, "\"comparison\" | \"filtering\" | \"non-filtering\""},
+{"GPUStencilOperation", 0, "\"zero\" | \"decrement-clamp\" | \"decrement-wrap\" | \"increment-clamp\" | \"increment-wrap\" | \"invert\" | \"keep\" | \"replace\""},
+{"GPUStorageTextureAccess", 0, "\"read-only\" | \"read-write\" | \"write-only\""},
+{"GPUStoreOp", 0, "\"discard\" | \"store\""},
+{"GPUTextureAspect", 0, "\"all\" | \"depth-only\" | \"stencil-only\""},
+{"GPUTextureDimension", 0, "\"1d\" | \"2d\" | \"3d\""},
+{"GPUTextureFormat", 0, "\"astc-10x10-unorm\" | \"astc-10x10-unorm-srgb\" | \"astc-10x5-unorm\" | \"astc-10x5-unorm-srgb\" | \"astc-10x6-unorm\" | \"astc-10x6-unorm-srgb\" | \"astc-10x8-unorm\" | \"astc-10x8-unorm-srgb\" | \"astc-12x10-unorm\" | \"astc-12x10-unorm-srgb\" | \"astc-12x12-unorm\" | \"astc-12x12-unorm-srgb\" | \"astc-4x4-unorm\" | \"astc-4x4-unorm-srgb\" | \"astc-5x4-unorm\" | \"astc-5x4-unorm-srgb\" | \"astc-5x5-unorm\" | \"astc-5x5-unorm-srgb\" | \"astc-6x5-unorm\" | \"astc-6x5-unorm-srgb\" | \"astc-6x6-unorm\" | \"astc-6x6-unorm-srgb\" | \"astc-8x5-unorm\" | \"astc-8x5-unorm-srgb\" | \"astc-8x6-unorm\" | \"astc-8x6-unorm-srgb\" | \"astc-8x8-unorm\" | \"astc-8x8-unorm-srgb\" | \"bc1-rgba-unorm\" | \"bc1-rgba-unorm-srgb\" | \"bc2-rgba-unorm\" | \"bc2-rgba-unorm-srgb\" | \"bc3-rgba-unorm\" | \"bc3-rgba-unorm-srgb\" | \"bc4-r-snorm\" | \"bc4-r-unorm\" | \"bc5-rg-snorm\" | \"bc5-rg-unorm\" | \"bc6h-rgb-float\" | \"bc6h-rgb-ufloat\" | \"bc7-rgba-unorm\" | \"bc7-rgba-unorm-srgb\" | \"bgra8unorm\" | \"bgra8unorm-srgb\" | \"depth16unorm\" | \"depth24plus\" | \"depth24plus-stencil8\" | \"depth32float\" | \"depth32float-stencil8\" | \"eac-r11snorm\" | \"eac-r11unorm\" | \"eac-rg11snorm\" | \"eac-rg11unorm\" | \"etc2-rgb8a1unorm\" | \"etc2-rgb8a1unorm-srgb\" | \"etc2-rgb8unorm\" | \"etc2-rgb8unorm-srgb\" | \"etc2-rgba8unorm\" | \"etc2-rgba8unorm-srgb\" | \"r16float\" | \"r16sint\" | \"r16snorm\" | \"r16uint\" | \"r16unorm\" | \"r32float\" | \"r32sint\" | \"r32uint\" | \"r8sint\" | \"r8snorm\" | \"r8uint\" | \"r8unorm\" | \"rg11b10ufloat\" | \"rg16float\" | \"rg16sint\" | \"rg16snorm\" | \"rg16uint\" | \"rg16unorm\" | \"rg32float\" | \"rg32sint\" | \"rg32uint\" | \"rg8sint\" | \"rg8snorm\" | \"rg8uint\" | \"rg8unorm\" | \"rgb10a2uint\" | \"rgb10a2unorm\" | \"rgb9e5ufloat\" | \"rgba16float\" | \"rgba16sint\" | \"rgba16snorm\" | \"rgba16uint\" | \"rgba16unorm\" | \"rgba32float\" | \"rgba32sint\" | \"rgba32uint\" | \"rgba8sint\" | \"rgba8snorm\" | \"rgba8uint\" | \"rgba8unorm\" | \"rgba8unorm-srgb\" | \"stencil8\""},
+{"GPUTextureSampleType", 0, "\"depth\" | \"float\" | \"sint\" | \"uint\" | \"unfilterable-float\""},
+{"GPUTextureViewDimension", 0, "\"1d\" | \"2d\" | \"2d-array\" | \"3d\" | \"cube\" | \"cube-array\""},
+{"GPUVertexFormat", 0, "\"uint16\" | \"uint32\" | \"float16\" | \"float16x2\" | \"float16x4\" | \"float32\" | \"float32x2\" | \"float32x3\" | \"float32x4\" | \"sint16\" | \"sint16x2\" | \"sint16x4\" | \"sint32\" | \"sint32x2\" | \"sint32x3\" | \"sint32x4\" | \"sint8\" | \"sint8x2\" | \"sint8x4\" | \"snorm16\" | \"snorm16x2\" | \"snorm16x4\" | \"snorm8\" | \"snorm8x2\" | \"snorm8x4\" | \"uint16x2\" | \"uint16x4\" | \"uint32x2\" | \"uint32x3\" | \"uint32x4\" | \"uint8\" | \"uint8x2\" | \"uint8x4\" | \"unorm10-10-10-2\" | \"unorm16\" | \"unorm16x2\" | \"unorm16x4\" | \"unorm8\" | \"unorm8x2\" | \"unorm8x4\" | \"unorm8x4-bgra\""},
+{"GPUVertexStepMode", 0, "\"instance\" | \"vertex\""},
+{"GamepadHapticEffectType", 0, "\"dual-rumble\" | \"trigger-rumble\""},
+{"GamepadHapticsResult", 0, "\"complete\" | \"preempted\""},
+{"GamepadMappingType", 0, "\"\" | \"standard\" | \"xr-standard\""},
+{"GlobalCompositeOperation", 0, "\"color\" | \"color-burn\" | \"color-dodge\" | \"copy\" | \"darken\" | \"destination-atop\" | \"destination-in\" | \"destination-out\" | \"destination-over\" | \"difference\" | \"exclusion\" | \"hard-light\" | \"hue\" | \"lighten\" | \"lighter\" | \"luminosity\" | \"multiply\" | \"overlay\" | \"saturation\" | \"screen\" | \"soft-light\" | \"source-atop\" | \"source-in\" | \"source-out\" | \"source-over\" | \"xor\""},
+{"HardwareAcceleration", 0, "\"no-preference\" | \"prefer-hardware\" | \"prefer-software\""},
+{"HdrMetadataType", 0, "\"smpteSt2086\" | \"smpteSt2094-10\" | \"smpteSt2094-40\""},
+{"HighlightType", 0, "\"grammar-error\" | \"highlight\" | \"spelling-error\""},
+{"IDBCursorDirection", 0, "\"next\" | \"nextunique\" | \"prev\" | \"prevunique\""},
+{"IDBRequestReadyState", 0, "\"pending\" | \"done\""},
+{"IDBTransactionDurability", 0, "\"strict\" | \"default\" | \"relaxed\""},
+{"IDBTransactionMode", 0, "\"readonly\" | \"readwrite\" | \"versionchange\""},
+{"ImageDataPixelFormat", 0, "\"rgba-float16\" | \"rgba-unorm8\""},
+{"ImageOrientation", 0, "\"none\" | \"flipY\" | \"from-image\""},
+{"ImageSmoothingQuality", 0, "\"high\" | \"low\" | \"medium\""},
+{"InsertPosition", 0, "\"afterbegin\" | \"afterend\" | \"beforebegin\" | \"beforeend\""},
+{"IterationCompositeOperation", 0, "\"replace\" | \"accumulate\""},
+{"KeyFormat", 0, "\"jwk\" | \"pkcs8\" | \"raw\" | \"spki\""},
+{"KeyType", 0, "\"private\" | \"public\" | \"secret\""},
+{"KeyUsage", 0, "\"decrypt\" | \"deriveBits\" | \"deriveKey\" | \"encrypt\" | \"sign\" | \"unwrapKey\" | \"verify\" | \"wrapKey\""},
+{"LatencyMode", 0, "\"quality\" | \"realtime\""},
+{"LineAlignSetting", 0, "\"center\" | \"end\" | \"start\""},
+{"LockMode", 0, "\"exclusive\" | \"shared\""},
+{"LoginStatus", 0, "\"logged-in\" | \"logged-out\""},
+{"MIDIPortConnectionState", 0, "\"closed\" | \"pending\" | \"open\""},
+{"MIDIPortDeviceState", 0, "\"connected\" | \"disconnected\""},
+{"MIDIPortType", 0, "\"input\" | \"output\""},
+{"MediaDecodingType", 0, "\"webrtc\" | \"media-source\" | \"file\""},
+{"MediaDeviceKind", 0, "\"audioinput\" | \"audiooutput\" | \"videoinput\""},
+{"MediaEncodingType", 0, "\"record\" | \"webrtc\""},
+{"MediaKeyMessageType", 0, "\"individualization-request\" | \"license-release\" | \"license-renewal\" | \"license-request\""},
+{"MediaKeySessionClosedReason", 0, "\"closed-by-application\" | \"hardware-context-reset\" | \"internal-error\" | \"release-acknowledged\" | \"resource-evicted\""},
+{"MediaKeySessionType", 0, "\"persistent-license\" | \"temporary\""},
+{"MediaKeyStatus", 0, "\"internal-error\" | \"expired\" | \"output-downscaled\" | \"output-restricted\" | \"released\" | \"status-pending\" | \"usable\" | \"usable-in-future\""},
+{"MediaKeysRequirement", 0, "\"required\" | \"optional\" | \"not-allowed\""},
+{"MediaSessionAction", 0, "\"nexttrack\" | \"pause\" | \"play\" | \"previoustrack\" | \"seekbackward\" | \"seekforward\" | \"seekto\" | \"skipad\" | \"stop\""},
+{"MediaSessionPlaybackState", 0, "\"none\" | \"paused\" | \"playing\""},
+{"MediaStreamTrackState", 0, "\"ended\" | \"live\""},
+{"NavigationFocusReset", 0, "\"after-transition\" | \"manual\""},
+{"NavigationHistoryBehavior", 0, "\"auto\" | \"replace\" | \"push\""},
+{"NavigationScrollBehavior", 0, "\"after-transition\" | \"manual\""},
+{"NavigationTimingType", 0, "\"back_forward\" | \"navigate\" | \"reload\""},
+{"NavigationType", 0, "\"replace\" | \"push\" | \"reload\" | \"traverse\""},
+{"NotificationDirection", 0, "\"auto\" | \"ltr\" | \"rtl\""},
+{"NotificationPermission", 0, "\"default\" | \"denied\" | \"granted\""},
+{"OffscreenRenderingContextId", 0, "\"2d\" | \"bitmaprenderer\" | \"webgl\" | \"webgl2\" | \"webgpu\""},
+{"OpusBitstreamFormat", 0, "\"ogg\" | \"opus\""},
+{"OrientationLockType", 0, "\"any\" | \"landscape\" | \"landscape-primary\" | \"landscape-secondary\" | \"natural\" | \"portrait\" | \"portrait-primary\" | \"portrait-secondary\""},
+{"OrientationType", 0, "\"landscape-primary\" | \"landscape-secondary\" | \"portrait-primary\" | \"portrait-secondary\""},
+{"OscillatorType", 0, "\"custom\" | \"sawtooth\" | \"sine\" | \"square\" | \"triangle\""},
+{"OverSampleType", 0, "\"none\" | \"2x\" | \"4x\""},
+{"PanningModelType", 0, "\"HRTF\" | \"equalpower\""},
+{"PaymentComplete", 0, "\"unknown\" | \"fail\" | \"success\""},
+{"PaymentShippingType", 0, "\"delivery\" | \"pickup\" | \"shipping\""},
+{"PermissionName", 0, "\"push\" | \"camera\" | \"geolocation\" | \"microphone\" | \"midi\" | \"notifications\" | \"persistent-storage\" | \"screen-wake-lock\" | \"storage-access\""},
+{"PermissionState", 0, "\"denied\" | \"granted\" | \"prompt\""},
+{"PlaybackDirection", 0, "\"alternate\" | \"alternate-reverse\" | \"normal\" | \"reverse\""},
+{"PositionAlignSetting", 0, "\"auto\" | \"center\" | \"line-left\" | \"line-right\""},
+{"PredefinedColorSpace", 0, "\"display-p3\" | \"srgb\""},
+{"PremultiplyAlpha", 0, "\"none\" | \"default\" | \"premultiply\""},
+{"PresentationStyle", 0, "\"attachment\" | \"inline\" | \"unspecified\""},
+{"PushEncryptionKeyName", 0, "\"auth\" | \"p256dh\""},
+{"RTCBundlePolicy", 0, "\"balanced\" | \"max-bundle\" | \"max-compat\""},
+{"RTCDataChannelState", 0, "\"closed\" | \"connecting\" | \"open\" | \"closing\""},
+{"RTCDegradationPreference", 0, "\"balanced\" | \"maintain-framerate\" | \"maintain-resolution\""},
+{"RTCDtlsRole", 0, "\"client\" | \"server\" | \"unknown\""},
+{"RTCDtlsTransportState", 0, "\"failed\" | \"closed\" | \"connected\" | \"connecting\" | \"new\""},
+{"RTCErrorDetailType", 0, "\"data-channel-failure\" | \"dtls-failure\" | \"fingerprint-failure\" | \"hardware-encoder-error\" | \"hardware-encoder-not-available\" | \"sctp-failure\" | \"sdp-syntax-error\""},
+{"RTCIceCandidateType", 0, "\"host\" | \"prflx\" | \"relay\" | \"srflx\""},
+{"RTCIceComponent", 0, "\"rtcp\" | \"rtp\""},
+{"RTCIceConnectionState", 0, "\"failed\" | \"closed\" | \"connected\" | \"new\" | \"checking\" | \"completed\" | \"disconnected\""},
+{"RTCIceGathererState", 0, "\"new\" | \"complete\" | \"gathering\""},
+{"RTCIceGatheringState", 0, "\"new\" | \"complete\" | \"gathering\""},
+{"RTCIceProtocol", 0, "\"tcp\" | \"udp\""},
+{"RTCIceRole", 0, "\"unknown\" | \"controlled\" | \"controlling\""},
+{"RTCIceTcpCandidateType", 0, "\"active\" | \"passive\" | \"so\""},
+{"RTCIceTransportPolicy", 0, "\"all\" | \"relay\""},
+{"RTCIceTransportState", 0, "\"failed\" | \"closed\" | \"connected\" | \"new\" | \"checking\" | \"completed\" | \"disconnected\""},
+{"RTCPeerConnectionState", 0, "\"failed\" | \"closed\" | \"connected\" | \"connecting\" | \"new\" | \"disconnected\""},
+{"RTCPriorityType", 0, "\"high\" | \"low\" | \"medium\" | \"very-low\""},
+{"RTCQualityLimitationReason", 0, "\"none\" | \"bandwidth\" | \"cpu\" | \"other\""},
+{"RTCRtpTransceiverDirection", 0, "\"inactive\" | \"recvonly\" | \"sendonly\" | \"sendrecv\" | \"stopped\""},
+{"RTCSctpTransportState", 0, "\"closed\" | \"connected\" | \"connecting\""},
+{"RTCSdpType", 0, "\"answer\" | \"offer\" | \"pranswer\" | \"rollback\""},
+{"RTCSignalingState", 0, "\"closed\" | \"have-local-offer\" | \"have-local-pranswer\" | \"have-remote-offer\" | \"have-remote-pranswer\" | \"stable\""},
+{"RTCStatsIceCandidatePairState", 0, "\"failed\" | \"frozen\" | \"in-progress\" | \"succeeded\" | \"waiting\""},
+{"RTCStatsType", 0, "\"candidate-pair\" | \"certificate\" | \"codec\" | \"data-channel\" | \"inbound-rtp\" | \"local-candidate\" | \"media-playout\" | \"media-source\" | \"outbound-rtp\" | \"peer-connection\" | \"remote-candidate\" | \"remote-inbound-rtp\" | \"remote-outbound-rtp\" | \"transport\""},
+{"ReadyState", 0, "\"closed\" | \"open\" | \"ended\""},
+{"RecordingState", 0, "\"inactive\" | \"paused\" | \"recording\""},
+{"RedEyeReduction", 0, "\"always\" | \"never\" | \"controllable\""},
+{"ReferrerPolicy", 0, "\"\" | \"same-origin\" | \"no-referrer\" | \"no-referrer-when-downgrade\" | \"origin\" | \"origin-when-cross-origin\" | \"strict-origin\" | \"strict-origin-when-cross-origin\" | \"unsafe-url\""},
+{"RemotePlaybackState", 0, "\"connected\" | \"connecting\" | \"disconnected\""},
+{"RequestCache", 0, "\"default\" | \"reload\" | \"force-cache\" | \"no-cache\" | \"no-store\" | \"only-if-cached\""},
+{"RequestCredentials", 0, "\"include\" | \"omit\" | \"same-origin\""},
+{"RequestDestination", 0, "\"\" | \"object\" | \"report\" | \"sharedworker\" | \"worker\" | \"image\" | \"script\" | \"style\" | \"audio\" | \"embed\" | \"iframe\" | \"track\" | \"video\" | \"audioworklet\" | \"document\" | \"font\" | \"frame\" | \"manifest\" | \"paintworklet\" | \"xslt\""},
+{"RequestMode", 0, "\"same-origin\" | \"navigate\" | \"cors\" | \"no-cors\""},
+{"RequestPriority", 0, "\"auto\" | \"high\" | \"low\""},
+{"RequestRedirect", 0, "\"manual\" | \"error\" | \"follow\""},
+{"ResidentKeyRequirement", 0, "\"discouraged\" | \"preferred\" | \"required\""},
+{"ResizeObserverBoxOptions", 0, "\"border-box\" | \"content-box\" | \"device-pixel-content-box\""},
+{"ResizeQuality", 0, "\"high\" | \"low\" | \"medium\" | \"pixelated\""},
+{"ResponseType", 0, "\"opaque\" | \"default\" | \"error\" | \"cors\" | \"basic\" | \"opaqueredirect\""},
+{"ScrollAxis", 0, "\"inline\" | \"block\" | \"x\" | \"y\""},
+{"ScrollBehavior", 0, "\"auto\" | \"instant\" | \"smooth\""},
+{"ScrollLogicalPosition", 0, "\"nearest\" | \"center\" | \"end\" | \"start\""},
+{"ScrollRestoration", 0, "\"auto\" | \"manual\""},
+{"ScrollSetting", 0, "\"\" | \"up\""},
+{"SecurityPolicyViolationEventDisposition", 0, "\"enforce\" | \"report\""},
+{"SelectionMode", 0, "\"end\" | \"start\" | \"select\" | \"preserve\""},
+{"ServiceWorkerState", 0, "\"activated\" | \"activating\" | \"installed\" | \"installing\" | \"parsed\" | \"redundant\""},
+{"ServiceWorkerUpdateViaCache", 0, "\"all\" | \"none\" | \"imports\""},
+{"ShadowRootMode", 0, "\"closed\" | \"open\""},
+{"SlotAssignmentMode", 0, "\"manual\" | \"named\""},
+{"SpeechRecognitionErrorCode", 0, "\"aborted\" | \"audio-capture\" | \"language-not-supported\" | \"network\" | \"no-speech\" | \"not-allowed\" | \"phrases-not-supported\" | \"service-not-allowed\""},
+{"SpeechSynthesisErrorCode", 0, "\"network\" | \"not-allowed\" | \"audio-busy\" | \"audio-hardware\" | \"canceled\" | \"interrupted\" | \"invalid-argument\" | \"language-unavailable\" | \"synthesis-failed\" | \"synthesis-unavailable\" | \"text-too-long\" | \"voice-unavailable\""},
+{"TaskPriority", 0, "\"background\" | \"user-blocking\" | \"user-visible\""},
+{"TextTrackKind", 0, "\"metadata\" | \"captions\" | \"chapters\" | \"descriptions\" | \"subtitles\""},
+{"TextTrackMode", 0, "\"hidden\" | \"disabled\" | \"showing\""},
+{"TouchType", 0, "\"direct\" | \"stylus\""},
+{"TransferFunction", 0, "\"srgb\" | \"hlg\" | \"pq\""},
+{"UserVerificationRequirement", 0, "\"discouraged\" | \"preferred\" | \"required\""},
+{"VideoColorPrimaries", 0, "\"bt470bg\" | \"bt709\" | \"smpte170m\""},
+{"VideoEncoderBitrateMode", 0, "\"constant\" | \"variable\" | \"quantizer\""},
+{"VideoFacingModeEnum", 0, "\"left\" | \"right\" | \"environment\" | \"user\""},
+{"VideoMatrixCoefficients", 0, "\"bt470bg\" | \"bt709\" | \"rgb\" | \"smpte170m\""},
+{"VideoPixelFormat", 0, "\"BGRA\" | \"BGRX\" | \"I420\" | \"I420A\" | \"I422\" | \"I444\" | \"NV12\" | \"RGBA\" | \"RGBX\""},
+{"VideoTransferCharacteristics", 0, "\"bt709\" | \"smpte170m\" | \"iec61966-2-1\""},
+{"WebGLPowerPreference", 0, "\"high-performance\" | \"low-power\" | \"default\""},
+{"WebTransportCongestionControl", 0, "\"default\" | \"low-latency\" | \"throughput\""},
+{"WebTransportErrorSource", 0, "\"session\" | \"stream\""},
+{"WorkerType", 0, "\"classic\" | \"module\""},
+{"WriteCommandType", 0, "\"seek\" | \"truncate\" | \"write\""},
+{"XMLHttpRequestResponseType", 0, "\"\" | \"text\" | \"arraybuffer\" | \"blob\" | \"document\" | \"json\""},
