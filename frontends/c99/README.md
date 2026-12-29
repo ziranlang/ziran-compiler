@@ -71,6 +71,11 @@ with the native C library across all 16-bit status words.
 `<spawn.h>` runs `posix_spawn` and `posix_spawnp` through the Linux process
 service. `posix_spawnp` searches the image's `PATH`. Pass an explicit path
 when `PATH` is unset. Child file actions run in order and use host paths.
+Use `ziran_process_realpath(path)` from `<ziran_process.h>` to resolve a UTF-8
+host path via the process module's existing file service before spawning.
+Relative paths use the host working directory. Free the returned string with
+`free()` or inspect `errno` on failure. Ordinary `realpath` only sees files in
+the image. `tests/process_path.c` compares host paths and errors with libc.
 The child can inherit standard streams, `/dev/null` and anonymous pipes.
 Passing an image-only file, FIFO, socket or terminal returns `ENOTSUP`.
 An exported pipe uses the host for subsequent reads, writes and closes.
