@@ -20,6 +20,7 @@ enum {
   SCAN = 524288 | STDIO | FLOAT_TEXT,
   CLOCK = 131072 | PIPE | BYTES | ERRORS,
   LOGGING = 1048576 | STDIO | CLOCK,
+  OS_INFO = 8388608 | STREAMS | PATHS,
   JSON_IO = 4194304 | STREAMS,
   JSON_OPTIONS = 2097152,
   SPECIAL = 16384,
@@ -39,6 +40,7 @@ typedef struct {
 #include "stdio_helpers.h"
 #include "log_helpers.h"
 #include "json_helpers.h"
+#include "os_helpers.h"
 #include "convert_helpers.h"
 #include "float_text.h"
 #include "stream_helpers.h"
@@ -70,6 +72,7 @@ static const LibraryFunction library[] = {
 #include "stdio_calls.h"
 #include "log_calls.h"
 #include "json_calls.h"
+#include "os_calls.h"
 #include "text_calls.h"
 #include "rune_calls.h"
 #include "sequence_calls.h"
@@ -225,6 +228,9 @@ static void library_helpers(Parser *p) {
   }
   if ((p->libraries & JSON_IO) == JSON_IO) {
     json_helpers(p);
+  }
+  if ((p->libraries & OS_INFO) == OS_INFO) {
+    os_helpers(p);
   }
   text_helpers(p);
   coordination_helpers(p);
