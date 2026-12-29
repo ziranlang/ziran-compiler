@@ -1839,13 +1839,50 @@ static int circular_mapped_domain(Scope *scope, Node *object, Node *prop) {
   return 0;
 }
 
+/* An identity filter emits only keys satisfying its test. A singleton
+ * tuple around both sides prevents distribution but imposes the same bound. */
+static Type *mapped_filter_bound(Frontend *f, Scope *scope, Node *prop, Type *key) {
+  Node *test = prop->d;
+  if (!test || test->kind != N_TYPE_CONDITIONAL || test->c->kind != N_TYPE_NAME ||
+      strcmp(test->c->text, prop->text) || test->d->kind != N_TYPE_NAME ||
+      strcmp(test->d->text, "never")) {
+    return key;
+  }
+  Node *left = test->a, *right = test->b;
+  if (left->kind == N_TYPE_TUPLE && right->kind == N_TYPE_TUPLE && left->items &&
+      !left->items->next && right->items && !right->items->next) {
+    left = left->items;
+    right = right->items;
+  }
+  if (left->kind != N_TYPE_NAME || strcmp(left->text, prop->text) ||
+      right->kind != N_TYPE_TEMPLATE) {
+    return key;
+  }
+  Scope *local = frontend_scope(f, scope, prop);
+  frontend_declare(f, local, prop->text, prop, 1)->type = key;
+  Type *bound = frontend_type(f, local, copy_type_syntax(f, right));
+  if (check_assignable(key, bound, 0)) {
+    return key;
+  }
+  Type *refined = frontend_primitive(f, key->kind);
+  *refined = *key;
+  refined->element = bound;
+  return refined;
+}
+
 static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
                           Type *key, Type *keys) {
   if (key->syntax && key->syntax->kind == N_TYPE_PARAMETER && key->element &&
       (key->element->kind == ZX_STRING || key->element->kind == ZX_NUMBER ||
        key->element->kind == TYPE_SYMBOL)) {
-    prop->type = frontend_mapped_value(f, scope, prop, key);
+    prop->type =
+        frontend_mapped_value(f, scope, prop, mapped_filter_bound(f, scope, prop, key));
     object->syntax = prop;
+    if (prop->d && (prop->d->kind == N_TYPE_TEMPLATE || prop->d->kind == N_TYPE_NAME)) {
+      Scope *local = frontend_scope(f, scope, prop);
+      frontend_declare(f, local, prop->text, prop, 1)->type = key;
+      frontend_type(f, local, prop->d);
+    }
     mapped_member(f, object, prop, key->element, prop->type,
                   !!(prop->flags & F_OPTIONAL));
     return;
@@ -2176,6 +2213,15 @@ static Type *combined_keys(Frontend *f, Node *n, Type *left, Type *right) {
 static Type *type_keys(Frontend *f, Type *object, Node *syntax, unsigned depth) {
   if (!object || depth > 64) {
     return frontend_primitive(f, TYPE_NEVER);
+  }
+  /* Keep the origin of keyof on an open remapping. Its actual keys are
+   * unavailable until instantiation and can differ from the input domain. */
+  Node *map = object->syntax;
+  if (map && map->kind == N_PROPERTY && (map->flags & F_MAPPED) && map->d &&
+      map->type && syntax->kind == N_TYPE_KEYOF) {
+    Type *keys = property_key_union(f);
+    keys->syntax = syntax;
+    return keys;
   }
   if (object->kind == TYPE_UNION) {
     Type *left = type_keys(f, object->element, syntax, depth + 1);
@@ -6309,6 +6355,14 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     Type *item =
         source ? (source->present_element ? source->present_element : source->element)
                : NULL;
+    /* A type parameter stores its constraint in element. Only the bound's
+     * index signature can supply the generic enumeration overload. */
+    if (source && source->syntax && source->syntax->kind == N_TYPE_PARAMETER && item) {
+      source = item;
+      item = (source->kind == ZX_OBJECT || source->kind == ZX_ARRAY) && source->element
+                 ? source->element
+                 : frontend_primitive(f, TYPE_ANY);
+    }
     if (source && source->kind == ZX_STRING) {
       item = frontend_primitive(f, ZX_STRING);
     }

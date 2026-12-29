@@ -6710,7 +6710,12 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
   case N_INDEX: {
     Type *object = check_part(c, n->a, NULL);
     narrow_optional_chain(c, n);
-    Type *key = check_expression(c, n->b, NULL);
+    Node *map = object->syntax;
+    Type *key_context =
+        map && map->kind == N_PROPERTY && (map->flags & F_MAPPED) && map->d
+            ? map->d->type
+            : NULL;
+    Type *key = check_expression(c, n->b, key_context);
     object = declared_read(c, n->a, object);
     if (well_known_symbol_access(n)) {
       t = primitive(c, TYPE_SYMBOL);
@@ -6910,7 +6915,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                  !check_index_signature(object, ZX_STRING)) {
         source_diagnostic(n->source, n->b->start,
                           "TS7015: index expression is not of type number");
-      } else if (!t && key->syntax && key->syntax->kind == N_TYPE_KEYOF) {
+      } else if (!t && key->syntax &&
+                 (key->syntax->kind == N_TYPE_KEYOF ||
+                  (key_context && key->syntax->kind == N_TYPE_PARAMETER))) {
         source_diagnostic(n->source, n->start,
                           "TS2536: Type cannot be used to index this object.");
       } else if (!t && object->syntax && object->syntax->kind == N_OBJECT &&

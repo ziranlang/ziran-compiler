@@ -247,6 +247,28 @@ Type *check_index(Frontend *f, Type *object, Type *key) {
   /* Resolve dependent mapped keys before splitting keyof or erasing a
    * parameter to its constraint. Remapped names have a different domain. */
   Node *map = object->syntax;
+  if (map && map->kind == N_PROPERTY && (map->flags & F_MAPPED) && map->d &&
+      map->type) {
+    Type *origin = key->syntax && key->syntax->kind == N_TYPE_KEYOF && key->syntax->a
+                       ? key->syntax->a->type
+                       : NULL;
+    if (origin && (origin == object || frontend_same_application(origin, object))) {
+      return map->type;
+    }
+    /* Remapped names need not be invertible. Reading through a transformed
+     * key must remain dependent until the mapping is instantiated. */
+    if (map->a->type && map->a->type->syntax &&
+        map->a->type->syntax->kind == N_TYPE_PARAMETER && map->d->type &&
+        frontend_kind(key) == ZX_STRING) {
+      if (map->d->type == map->a->type || !check_assignable(key, map->d->type, 0)) {
+        return NULL;
+      }
+      Type *read = frontend_primitive(f, TYPE_INDEXED);
+      read->element = object;
+      read->result = key;
+      return read;
+    }
+  }
   if (map && map->kind == N_PROPERTY && (map->flags & F_MAPPED) && !map->d && map->a &&
       map->a->type && map->type && key->syntax &&
       (key->syntax->kind == N_TYPE_PARAMETER || key->syntax->kind == N_TYPE_KEYOF) &&
