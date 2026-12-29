@@ -1860,6 +1860,11 @@ static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
 /* Whether N may lead to a RegExp method being replaced: a write to a member of
  * its name, that name as a text, or a way to the prototype. */
 static int changes_regexp(Node *n) {
+  /* compile can replace the matcher even when the variable is const. */
+  if (literal_member(n, "compile") ||
+      (n->kind == N_STRING && !strcmp(n->text, "compile"))) {
+    return 1;
+  }
   static const char *const names[] = {"exec", "test", "match", "search", "flags"};
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
     if ((n->kind == N_STRING && !strcmp(n->text, names[i])) ||

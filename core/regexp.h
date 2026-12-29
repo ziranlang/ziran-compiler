@@ -29,6 +29,7 @@ static const struct {
   unsigned parts;
 } regexp_names[] = {{"exec", REGEXP_EXEC},
                     {"test", REGEXP_TEST},
+                    {"compile", REGEXP_TRANSLATOR},
                     {"source", REGEXP_SOURCE},
                     {"flags", REGEXP_FLAGS},
                     {"hasIndices", REGEXP_FLAGS},

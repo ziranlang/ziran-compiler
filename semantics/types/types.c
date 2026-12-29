@@ -1463,6 +1463,7 @@ Type *frontend_regexp(Frontend *f) {
     property(f, re, flags[i], boolean, 0);
   }
   property(f, re, "lastIndex", frontend_primitive(f, ZX_NUMBER), 0);
+  property(f, re, "compile", library_function(f, re, 1, string, string, NULL), 0);
   property(f, re, "source", string, 0);
   property(f, re, "flags", string, 0);
   property(f, re, "exec",
