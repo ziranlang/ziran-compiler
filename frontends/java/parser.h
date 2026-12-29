@@ -3,7 +3,7 @@
 #include "../../core/source.h"
 const char *java_sdk_binary_name(const char *canonical);
 const char *java_sdk_constant(const char *key);
-Node *java_parse(Frontend *frontend, Source *source);
+extern const struct Language java_language;
 const char *java_calendar_source(Source *, const char *);
 const char *java_monitor_source(void);
 const char *java_jdk_profile(void);

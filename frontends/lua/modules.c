@@ -1,6 +1,7 @@
 /* Only the build-time frontend discovers files, packages and native Lua
  * globals. The parser and ZX emitter are also used by the Lua chunk loader. */
 #include "lua.h"
+#include "../../core/language.h"
 #include "operations.h"
 #include "../../driver/packages/packages.h"
 #include "../../../platform/files.h"
@@ -1917,7 +1918,7 @@ static void add_loads(Loader *l) {
   } while (l->added);
 }
 
-LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
+static LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
   f->lua_depth++;
   LuaModule *lua = parse_module(f, m);
   if (f->lua_depth == 1 && lua) {
@@ -1945,3 +1946,13 @@ LuaModule *lua_parse_file(Frontend *f, SourceModule *m) {
   f->lua_depth--;
   return lua;
 }
+
+static void read_file(Frontend *f, SourceModule *m) {
+  m->lua = lua_parse_file(f, m);
+}
+
+static void lower_file(Frontend *f, SourceModule *m) {
+  lua_lower(f, m, 0);
+}
+
+const Language lua_language = {.read = read_file, .lower = lower_file};

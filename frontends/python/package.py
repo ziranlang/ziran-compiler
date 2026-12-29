@@ -13,8 +13,8 @@ UNITS = (
 )
 GUEST_SOURCES = ()
 EXPORTS = (
-    "python_operator_guard", "python_parse", "python_parser_finish",
-    "python_parser_wait", "python_read_script", "python_script_inputs",
+    "python_language", "python_operator_guard", "python_read_script",
+    "python_script_inputs",
     "python_write_script",
 )
 # Python lowers to generated TypeScript source parsed by that package.

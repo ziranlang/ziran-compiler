@@ -342,7 +342,7 @@ typedef struct {
   size_t family_count[LUA_FAMILY_COUNT];
 } LuaModule;
 
-LuaModule *lua_parse_file(Frontend *, SourceModule *);
+extern const struct Language lua_language;
 LuaModule *lua_parse(Frontend *, SourceModule *, LuaResolve);
 void lua_lower(Frontend *, SourceModule *, int runtime_chunk);
 #endif

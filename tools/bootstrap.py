@@ -4,6 +4,9 @@
 Run from the SDK with a freshly built build/ziran-compile and the independent
 spec/zx-spec/build/zx01-check reader. Use --check to stop after type checking
 and linking the complete source input, or --sources to print the input list.
+
+--languages go,lua -o compiler.zx writes a compiler with only these languages, beside C
+and TypeScript, which every compiler has.
 """
 import argparse
 import hashlib
@@ -15,9 +18,22 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 HOST = ROOT / 'build/ziran-compile'
 READER = ROOT / 'spec/zx-spec/build/zx01-check'
+# The folders in frontends/ that a compiler can leave out (core/languages.c), and the
+# languages that each one needs. Python needs a python3 process, so no image has it.
+LANGUAGES = {'go': (), 'java': (), 'kotlin': ('java',), 'lua': (), 'pascalscript': ()}
+OPTIONAL = [*LANGUAGES, 'python']
 
 
-def sources():
+def select(names):
+    chosen = set()
+    for name in names:
+        if name not in LANGUAGES:
+            raise SystemExit(f'unknown language {name}, choose from {", ".join(LANGUAGES)}')
+        chosen.update((name, *LANGUAGES[name]))
+    return chosen
+
+
+def sources(languages=LANGUAGES):
     # Preserve lexical SDK paths, including symlinks, for quoted includes.
     # Use the makefile's actual source selection without invoking a build rule.
     # Native LLVM consumes the host's frame layout. Its ABI deliberately
@@ -34,6 +50,9 @@ def sources():
          '--eval=' + rule, 'bootstrap-inputs'], cwd=ROOT, text=True).splitlines()
     if not paths or paths[0] != 'src/compiler/driver/portable.c':
         raise SystemExit('missing portable compiler entry in SDK build inputs')
+    left_out = tuple(f'src/compiler/frontends/{name}/' for name in OPTIONAL
+                     if name not in languages)
+    paths = [path for path in paths if not path.startswith(left_out)]
     seen = set()
     for path in paths:
         source = ROOT / path
@@ -87,18 +106,29 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--sources', action='store_true')
     mode.add_argument('--check', action='store_true')
+    parser.add_argument('--languages', metavar='NAMES', help='separated by commas, or none')
+    parser.add_argument('-o', '--output', type=Path)
     args = parser.parse_args()
-    inputs = sources()
+    languages = LANGUAGES
+    if args.languages is not None:
+        languages = select(name for name in args.languages.split(',') if name and name != 'none')
+    inputs = sources(languages)
     if args.sources:
         print(*inputs, sep='\n')
         return
     options = [*inputs, '-DZX_PORTABLE', '-D_GNU_SOURCE', '-DZX_NO_INTERPRETER',
                '-DZX_NO_ASYNC', '-Isrc', '-include',
                'src/compiler/frontends/c99/include/zx/runtime.h',
-               '-DZIRAN_C_WHOLE_PROGRAM', '-DZIRAN_COMPILER_ZX']
+               '-DZIRAN_C_WHOLE_PROGRAM', '-DZIRAN_COMPILER_ZX',
+               *(f'-DZIRAN_WITHOUT_{name.upper()}' for name in OPTIONAL if name not in languages)]
     env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_COMPILER_PROFILE='0')
     if args.check:
         subprocess.run([HOST, 'check', *options], cwd=ROOT, env=env, check=True)
+        return
+    if args.output:
+        output = args.output.absolute()
+        subprocess.run([HOST, 'build', *options, '--target', 'zx', '-o', output],
+                       cwd=ROOT, env=env, check=True)
         return
     if not os.access(READER, os.X_OK):
         raise SystemExit(f'build the independent reader first: {READER}')

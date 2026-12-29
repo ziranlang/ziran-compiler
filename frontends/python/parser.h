@@ -2,10 +2,6 @@
 #define ZIRAN_PYTHON_PARSER_H
 #include "../../core/source.h"
 int python_operator_guard(const char *name, size_t length, int compare);
-#ifdef __linux__
-void python_parser_finish(Arena *);
-void python_parser_wait(Arena *);
-#endif
 typedef struct PythonScript {
   Source source;
   const char *compiler_root;
@@ -16,5 +12,5 @@ typedef struct PythonScript {
 int python_script_inputs(Frontend *, PythonScript *);
 CompilerImage python_read_script(PythonScript *);
 void python_write_script(PythonScript *, CompilerImage);
-Node *python_parse(Frontend *frontend, Source *source, int entry);
+extern const struct Language python_language;
 #endif

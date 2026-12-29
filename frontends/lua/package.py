@@ -13,8 +13,8 @@ UNITS = (
 )
 GUEST_SOURCES = ()
 EXPORTS = (
-    "lua_lex_next", "lua_lex_peek", "lua_lex_start", "lua_lower", "lua_parse",
-    "lua_parse_file", "lua_token_name",
+    "lua_dump_tokens", "lua_language", "lua_lex_next", "lua_lex_peek", "lua_lex_start",
+    "lua_lower", "lua_parse", "lua_token_name",
 )
 # Lua needs only the neutral compiler core, never another frontend.
 REQUIRES = ()

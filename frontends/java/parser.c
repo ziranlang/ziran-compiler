@@ -1,6 +1,7 @@
 /* Java declarations and expressions use the common class and expression
  * lowering. The intermediate syntax lives only in the compiler arena. */
 #include "parser.h"
+#include "../../core/language.h"
 #include "../typescript/parser.h"
 #include "../../../platform/files.h"
 #include <errno.h>
@@ -5659,7 +5660,9 @@ const char *const *java_network_sources(void) {
   return parts;
 }
 
-Node *java_parse(Frontend *frontend, Source *source) {
+static Node *java_parse(Frontend *frontend, Source *source, const char **files,
+                        size_t count, int entry) {
+  (void)files, (void)count, (void)entry;
   Source *normalized = source_alloc(source->arena, sizeof *normalized);
   Java j = {.l = {.source = source, .java_literals = 1},
             .frontend = frontend,
@@ -6110,3 +6113,5 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   return root;
 }
+
+const Language java_language = {.parse = java_parse};

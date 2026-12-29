@@ -9,13 +9,10 @@
 #include "../../core/methods.h"
 #include "../../codegen/parents.h"
 #include "../../driver/web/resource_mime.h"
+#include "../../core/language.h"
 #include "../../frontends/typescript/parser.h"
 #include "../../frontends/c99/c99.h"
 #include "../../frontends/lua/lua.h"
-#include "../../frontends/java/parser.h"
-#include "../../frontends/kotlin/parser.h"
-#include "../../frontends/go/parser.h"
-#include "../../frontends/pascalscript/parser.h"
 #include "../../frontends/python/parser.h"
 #include "../../driver/packages/packages.h"
 #include "../../driver/distribution.h"
@@ -2561,14 +2558,15 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     style->text = relative;
     goto imports;
   }
-  if (ends(path, ".lua")) {
+  const Language *language = language_of(path);
+  if (language && language->read) {
     if (inline_source) {
       m->source.length = strlen(inline_source);
       m->source.text = source_text(&f->arena, inline_source, m->source.length);
     } else {
       m->source.text = frontend_read_source(f, path, &m->source.length);
     }
-    m->lua = lua_parse_file(f, m);
+    language->read(f, m);
     if (m->tree) {
       goto parsed;
     }
@@ -2807,23 +2805,10 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   }
   CompilerProfile parsing;
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
-  m->tree =
-      ends(path, ".go") ? go_parse(f, &m->source, files, count)
-      : count           ? kotlin_package_parse(f, &m->source, files, count)
-      : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
-      : ends(path, ".java")                       ? java_parse(f, &m->source)
-      : ends(path, ".kt")                         ? kotlin_parse(f, &m->source)
-      : ends(path, ".kts")                        ? kotlin_script_parse(f, &m->source)
-      : pascalscript_path(path)                   ? pascalscript_parse(&m->source)
-#ifdef ZIRAN_COMPILER_ZX
-      : ends(path, ".py")
-          ? (source_error(&m->source, 0,
-                          "Python parsing requires the native compiler and python3"),
-             (Node *)NULL)
-#else
-      : ends(path, ".py") ? python_parse(f, &m->source, !m->next)
-#endif
-          : source_parse(&m->source, m->script);
+  m->tree = language ? language->parse(f, &m->source, files, count, !m->next)
+            : ends(path, ".html") || ends(path, ".htm")
+                ? frontend_html(&m->source)
+                : source_parse(&m->source, m->script);
   compiler_profile_leave(&parsing);
 parsed:
   if (m->script && (m->tree->flags & F_WEB_SCRIPT)) {
@@ -4090,10 +4075,8 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   f.entry = load_sources(&f, resolved, builtins, 1, NULL, files, count, input);
   frontend_website(&f);
   link_javascript(&f);
-#ifdef __linux__
   /* No more grammar requests. Overlap parser shutdown with lowering. */
-  python_parser_finish(&f.arena);
-#endif
+  languages_finish(&f.arena);
   free(resolved);
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "types", input);
@@ -4138,7 +4121,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
       compiler_profile_leave(&phase);
     } else if (m->lua) {
       compiler_profile_enter(&phase, "lua.lower", m->path);
-      lua_lower(&f, m, 0);
+      language_of(m->path)->lower(&f, m);
       compiler_profile_leave(&phase);
     }
   }
@@ -4289,9 +4272,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   compiler_profile_count("modules.after_link", p->module_count);
   if (f.python_maps && !python_maps) {
     free(types);
-#ifdef __linux__
-    python_parser_wait(&f.arena);
-#endif
+    languages_wait(&f.arena);
     free(pool.slots);
     c99_free_headers(&f);
     source_free(&f.arena);
@@ -4327,9 +4308,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
     attach_settings(&f);
   }
   frontend_pack_website(&f);
-#ifdef __linux__
-  python_parser_wait(&f.arena);
-#endif
+  languages_wait(&f.arena);
 #ifndef ZIRAN_COMPILER_ZX
   /* The frontend retains even imports removed from the linked program. */
   if (script && (f.assets || f.website || f.bindings || f.package_sources ||

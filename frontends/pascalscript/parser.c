@@ -1,6 +1,7 @@
 /* Pascal Script syntax and lexical scopes are resolved here. As in the Kotlin
  * frontend, the normalized program exists only in the compiler arena. */
 #include "parser.h"
+#include "../../core/language.h"
 #include "ps_bindings.h"
 #include "ps_lexer.h"
 #include <stdio.h>
@@ -823,7 +824,9 @@ static void declarations(Parser *p) {
 #include "routines.h"
 #include "registrations.h"
 
-Node *pascalscript_parse(Source *source) {
+static Node *pascalscript_parse(Frontend *frontend, Source *source, const char **files,
+                                size_t file_count, int entry) {
+  (void)frontend, (void)files, (void)file_count, (void)entry;
   size_t count;
   Source *output = source_alloc(source->arena, sizeof *output);
   *output = (Source){source->path, NULL, 0, source->arena};
@@ -873,15 +876,4 @@ Node *pascalscript_parse(Source *source) {
   return source_parse(output, 0);
 }
 
-int pascalscript_path(const char *path) {
-  const char *suffix = strrchr(path, '.');
-  if (!suffix || strlen(suffix) > 7) {
-    return 0;
-  }
-  char ext[8] = {0};
-  for (size_t i = 0; suffix[i]; i++) {
-    char c = suffix[i];
-    ext[i] = c >= 'A' && c <= 'Z' ? c + 32 : c;
-  }
-  return eq(ext, ".ps") || eq(ext, ".script");
-}
+const Language pascalscript_language = {.parse = pascalscript_parse};

@@ -1,5 +1,6 @@
 /* Normalize Go into the shared compiler tree in the source arena. */
 #include "parser.h"
+#include "../../core/language.h"
 #include "../../../platform/files.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -1147,7 +1148,9 @@ static void parse_file(Parser *p, Source *src, GoToken *tokens) {
   }
 }
 
-Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count) {
+static Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count,
+                      int entry) {
+  (void)entry;
   Source *out = source_alloc(src->arena, sizeof *out);
   *out = (Source){.path = src->path, .arena = src->arena};
   Parser state = {.src = src, .out = out, .initializers = ""}, *p = &state;
@@ -1257,3 +1260,5 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
   emit(p, "$go_main();\n");
   return source_parse(out, 0);
 }
+
+const Language go_language = {.parse = go_parse};

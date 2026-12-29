@@ -3,7 +3,7 @@
 The Java host parser builds independently into `libziran-java.a` and exports:
 
 ```c
-Node *java_parse(Frontend *, Source *);
+extern const Language java_language; /* core/language.h */
 ```
 
 Use this compiler checkout and its pinned SDK dependencies, with Git, Python

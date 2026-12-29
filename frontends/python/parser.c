@@ -1,6 +1,7 @@
 /* Use CPython's grammar at compile time only. The resulting module follows
  * the common dynamic binder, lowerer, image writer and execution path. */
 #include "parser.h"
+#include "../../core/language.h"
 #include "../../../platform/process.h"
 #include "../../../platform/streams.h"
 #include "../../../zx/guarded.h"
@@ -346,7 +347,7 @@ typedef struct PythonParser {
   int failed, close_error;
 } PythonParser;
 
-void python_parser_finish(Arena *arena) {
+static void python_parser_finish(Arena *arena) {
   PythonParser *parser = arena->python_parser;
   if (parser) {
     parser->close_error = ziran_channel_finish(&parser->channel) != 0;
@@ -355,7 +356,7 @@ void python_parser_finish(Arena *arena) {
 
 /* Do not publish a partial cache when the parser sends a final response
    but fails before exiting. Each source has a separate warning marker. */
-void python_parser_wait(Arena *arena) {
+static void python_parser_wait(Arena *arena) {
   PythonParser *parser = arena->python_parser;
   if (!parser) {
     return;
@@ -6795,7 +6796,9 @@ static void warning_locations(Python *p, PyModule *main, PyModule *warnings) {
   }
 }
 
-Node *python_parse(Frontend *frontend, Source *source, int entry) {
+static Node *python_parse(Frontend *frontend, Source *source, const char **files,
+                          size_t count, int entry) {
+  (void)files, (void)count;
   Python state = {.arena = source->arena,
                   .source = source,
                   .frontend = frontend,
@@ -7001,3 +7004,11 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
   }
   return root;
 }
+
+const Language python_language = {
+    .parse = python_parse,
+#ifdef __linux__
+    .finish = python_parser_finish,
+    .wait = python_parser_wait,
+#endif
+};

@@ -1,9 +1,10 @@
 #include "parser.h"
+#include "../../core/language.h"
 #include <string.h>
 
 /* Kotlin scripts execute statements in source order without an explicit main.
  * Preserve header directives at file scope and never execute the shebang. */
-Node *kotlin_script_parse(Frontend *frontend, Source *source) {
+static Node *kotlin_script_parse(Frontend *frontend, Source *source) {
   const char *start = source->text;
   if (!strncmp(start, "#!", 2)) {
     start += strcspn(start, "\r\n");
@@ -32,3 +33,15 @@ Node *kotlin_script_parse(Frontend *frontend, Source *source) {
   *program = (Source){source->path, text, length, source->arena};
   return kotlin_parse(frontend, program);
 }
+
+static Node *parse(Frontend *frontend, Source *source, const char **files, size_t count,
+                   int entry) {
+  (void)entry;
+  size_t length = strlen(source->path);
+  return count ? kotlin_package_parse(frontend, source, files, count)
+         : length > 4 && !strcmp(source->path + length - 4, ".kts")
+             ? kotlin_script_parse(frontend, source)
+             : kotlin_parse(frontend, source);
+}
+
+const Language kotlin_language = {.parse = parse};
