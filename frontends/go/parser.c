@@ -18,7 +18,9 @@ typedef struct {
   Source *src, *out;
   GoToken *tok;
   size_t capacity;
-  unsigned depth, loops;
+  unsigned depth, loops, switches;
+  struct GoType *types;
+  unsigned serial;
   Text printer;
   int main, printed;
 } Parser;
@@ -231,19 +233,6 @@ static void enter(Parser *p) {
   }
 }
 
-static Text type(Parser *p) {
-  if (take(p, "int")) {
-    return "number";
-  }
-  if (take(p, "string")) {
-    return "string";
-  }
-  if (take(p, "bool")) {
-    return "boolean";
-  }
-  fail(p, "unsupported type");
-}
-
 static int precedence(Text s) {
   if (same(s, "||")) {
     return 1;
@@ -280,6 +269,7 @@ static Text arguments(Parser *p) {
 }
 
 #include "literals.h"
+#include "aggregates.h"
 
 static Text primary(Parser *p) {
   Text s = p->tok->text;
@@ -310,6 +300,24 @@ static Text primary(Parser *p) {
     need(p, ")");
     return format(p, "Math.trunc(%s)", v);
   }
+  GoType *named = lookup_type(p, s);
+  if (at(p, "[") || at(p, "map") ||
+      (named && named->record && same(p->tok->next->text, "{"))) {
+    return composite(p);
+  }
+  if (named && same(named->code, "number")) {
+    pop(p);
+    need(p, "(");
+    Text v = expression(p, 1);
+    need(p, ")");
+    return v;
+  }
+  if (take(p, "len")) {
+    need(p, "(");
+    Text v = expression(p, 1);
+    need(p, ")");
+    return format(p, "(%s).length", v);
+  }
   Text ref = id(p);
   if (at(p, "(")) {
     return format(p, "%s(%s)", ref, arguments(p));
@@ -319,7 +327,7 @@ static Text primary(Parser *p) {
 
 static Text expression(Parser *p, int min) {
   enter(p);
-  Text a = primary(p);
+  Text a = postfix(p, primary(p));
   while (precedence(p->tok->text) >= min) {
     Text op = pop(p);
     Text b = expression(p, precedence(op) + 1);
@@ -379,9 +387,67 @@ static Text simple(Parser *p) {
 
 static void block(Parser *p);
 
+static void statement(Parser *p);
+
+/* Each Go clause is a lexical block. Only explicit fallthrough crosses
+ * the boundary into the following clause. */
+static void expression_switch(Parser *p) {
+  emit(p, "{");
+  Text tag = at(p, "{") ? "true" : simple(p);
+  if (take(p, ";")) {
+    emit(p, format(p, "%s;", tag));
+    tag = at(p, "{") ? "true" : expression(p, 1);
+  }
+  need(p, "{");
+  emit(p, format(p, "switch(%s){", tag));
+  p->switches++;
+  int seen_default = 0;
+  while (!take(p, "}")) {
+    if (take(p, "default")) {
+      if (seen_default) {
+        fail(p, "duplicate default");
+      }
+      seen_default = 1;
+      emit(p, "default:");
+    } else {
+      need(p, "case");
+      do {
+        emit(p, format(p, "case %s:", expression(p, 1)));
+      } while (take(p, ","));
+    }
+    need(p, ":");
+    emit(p, "{");
+    int fall = 0;
+    while (!at(p, "case") && !at(p, "default") && !at(p, "}")) {
+      if (take(p, ";")) {
+        continue;
+      }
+      if (fall) {
+        fail(p, "fallthrough must end a clause");
+      }
+      if (take(p, "fallthrough")) {
+        fall = 1;
+      } else {
+        statement(p);
+      }
+      if (!at(p, "}")) {
+        need(p, ";");
+      }
+    }
+    if (fall && at(p, "}")) {
+      fail(p, "fallthrough in final clause");
+    }
+    emit(p, fall ? "}" : "break;}");
+  }
+  p->switches--;
+  emit(p, "}}\n");
+}
+
 static void statement(Parser *p) {
   enter(p);
-  if (take(p, "if")) {
+  if (take(p, "switch")) {
+    expression_switch(p);
+  } else if (take(p, "if")) {
     Text cond = simple(p);
     int init = take(p, ";");
     if (init) {
@@ -402,6 +468,32 @@ static void statement(Parser *p) {
       emit(p, "}");
     }
   } else if (take(p, "for")) {
+    GoToken *begin = p->tok;
+    if (letter(*begin->text) && !keyword(begin->text) &&
+        (same(begin->next->text, ",") || same(begin->next->text, ":="))) {
+      Text i = id(p), v = take(p, ",") ? id(p) : NULL;
+      if (take(p, ":=") && take(p, "range")) {
+        Text collection = expression(p, 1);
+        unsigned k = ++p->serial;
+        emit(p,
+             format(p,
+                    "{const $items%u=%s;for(let $i%u=0;$i%u<$items%u.length;$i%u++){",
+                    k, collection, k, k, k, k));
+        if (!same(i, "$go__")) {
+          emit(p, format(p, "let %s=$i%u;", i, k));
+        }
+        if (v && !same(v, "$go__")) {
+          emit(p, format(p, "let %s=$items%u[$i%u];", v, k, k));
+        }
+        p->loops++;
+        block(p);
+        p->loops--;
+        emit(p, "}}\n");
+        p->depth--;
+        return;
+      }
+      p->tok = begin;
+    }
     Text first = at(p, "{") || at(p, ";") ? "" : simple(p);
     if (take(p, ";")) {
       Text cond = at(p, ";") ? "" : expression(p, 1);
@@ -423,7 +515,7 @@ static void statement(Parser *p) {
         emit(p, expression(p, 1));
       }
     } else if (at(p, "break") || at(p, "continue")) {
-      if (!p->loops) {
+      if (!p->loops && (!p->switches || at(p, "continue"))) {
         fail(p, "outside loop");
       }
       emit(p, pop(p));
@@ -513,7 +605,9 @@ Node *go_parse(Source *src) {
     emit(p, "import {print as $print} from 'ziran';\n");
   }
   while (!at(p, "")) {
-    if (take(p, "func")) {
+    if (take(p, "type")) {
+      define_type(p);
+    } else if (take(p, "func")) {
       function(p);
     } else if (at(p, "const") || at(p, "var")) {
       int constant = same(pop(p), "const");
