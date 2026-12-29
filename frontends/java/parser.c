@@ -102,7 +102,7 @@ typedef struct {
   int wrappers, box_values;
   int futures;
   int synchronizers;
-  int functions;
+  int functions, awt_multicast, awt_adapters, text_hits;
   int io_errors, detail_errors, stack_frames, diagnostics;
   int pipelines, util_errors, sql_errors, rows, trees, inputs, arrays, buffers,
       sequences, maps, vectors, geometry, calendar, swing, atomics, printing, images,
@@ -999,6 +999,7 @@ static void enable_management(Java *j);
 static int future_type(const char *name);
 #include "synchronizers.h"
 #include "functions.h"
+#include "awt_multicast.h"
 #include "trees.h"
 #include "streams.h"
 #include "data_buffers.h"
@@ -1069,6 +1070,27 @@ static const char *mapped_type(Java *j, const char *base) {
   }
   Name *bean_import = lookup(j->declared_types, base);
   const char *imported_owner = bean_import ? bean_import->type : base;
+  if (imported_owner && !strcmp(imported_owner, "java.awt.font.TextHitInfo")) {
+    j->text_hits = 1;
+    return "$TextHit";
+  }
+  const char *adapter = awt_adapter_type(imported_owner);
+  if (adapter) {
+    j->awt_adapters = 1;
+    return adapter;
+  }
+  const char *callback = awt_callback_type(imported_owner);
+  if (callback) {
+    j->awt_multicast = j->events = 1;
+    return callback;
+  }
+  if (imported_owner && !strcmp(imported_owner, "java.awt.AWTEventMulticaster")) {
+    j->awt_multicast = 1;
+    return "$AwtMulticaster";
+  }
+  if (imported_owner && !strcmp(imported_owner, "java.util.EventListener")) {
+    return "any";
+  }
   /* Use the concrete java.time value for Android locals, including when the
    * SDK callback index also contains an opaque Duration declaration. */
   if (imported_owner && java_profile() != JAVA_JDK &&
@@ -2091,6 +2113,7 @@ static const char *fn_static(Java *j) {
 #include "atomics.h"
 #include "printing.h"
 #include "events.h"
+#include "text_hits.h"
 #include "builders.h"
 #include "finalization.h"
 
@@ -2686,6 +2709,12 @@ static const char *operand(Java *j, int *bounded) {
     sdk_type = logging_call(j);
   }
   if (!sdk_type) {
+    sdk_type = text_hit_call(j);
+  }
+  if (!sdk_type) {
+    sdk_type = awt_multicast_call(j);
+  }
+  if (!sdk_type) {
     sdk_type = border_factory(j);
   }
   if (!sdk_type) {
@@ -3207,6 +3236,15 @@ static const char *operand(Java *j, int *bounded) {
   if (nullable_array && (token_is(&j->l, "[") || token_is(&j->l, "."))) {
     write_word(j, "!");
   }
+  /* A listener can receive null. Preserve it through forwarding and only
+   * dereference the event on an actual member access. */
+  if (kind && token_is(&j->l, ".") && strlen(kind) >= 5 &&
+      !strcmp(kind + strlen(kind) - 5, "Event")) {
+    Name *import = lookup(j->declared_types, kind);
+    if (awt_callback_type(import ? import->type : kind)) {
+      write_word(j, "!");
+    }
+  }
   const HealthUnit *reading = NULL;
   for (;;) {
     const HealthUnit *previous_reading = reading;
@@ -3719,7 +3757,7 @@ static const char *operand(Java *j, int *bounded) {
  * The tested expression must run exactly once, including for null. */
 static const char *class_marker(Java *j, const char *name, int declaration) {
   Name *import = declaration ? NULL : reified_declaration(j, name);
-  const char *package = j->package;
+  const char *package = awt_callback_type(name) ? NULL : j->package;
   if (import && import->type) {
     package = NULL;
     name = import->type;
@@ -4008,7 +4046,12 @@ static void expression(Java *j, const char *target) {
       expect(j, "(");
     }
     int library = function_type(target) != NULL;
-    if (library) {
+    const char *awt = library ? awt_callback_type(target) : NULL;
+    if (awt) {
+      j->awt_multicast = 1;
+      write_word(j,
+                 format(j, "({%s:true,%s:(", class_marker(j, target, 0), method->name));
+    } else if (library) {
       j->functions = 1;
       write_word(j, "new $JavaFn((");
     } else {
@@ -4074,7 +4117,7 @@ static void expression(Java *j, const char *target) {
     } else {
       expression(j, method->type);
     }
-    write_word(j, library ? ")" : "})");
+    write_word(j, library && !awt ? ")" : "})");
     j->locals = scope;
     return;
   }
@@ -4472,12 +4515,15 @@ static void statement_body(Java *j) {
         size_t at = path.token.start;
         lex_next(&path);
         if (((path.token.kind == TOK_NAME || token_is(&path, "[")) &&
-             (sync_type(owner) || function_type(owner) || swing_text_type(owner) ||
-              awt_type(owner) || swing_type(owner) || print_set_type(owner) ||
-              print_value_type(owner) || data_buffer_type(owner) >= 0 ||
-              sample_type(owner) || raster_type(owner) || image_type(owner) ||
-              stream_type(owner) || !strcmp(owner, "java.nio.Buffer") ||
-              !strcmp(owner, "java.util.BitSet") ||
+             (awt_callback_type(owner) || awt_adapter_type(owner) ||
+              !strcmp(owner, "java.awt.font.TextHitInfo") ||
+              !strcmp(owner, "java.awt.AWTEventMulticaster") ||
+              !strcmp(owner, "java.util.EventListener") || sync_type(owner) ||
+              function_type(owner) || swing_text_type(owner) || awt_type(owner) ||
+              swing_type(owner) || print_set_type(owner) || print_value_type(owner) ||
+              data_buffer_type(owner) >= 0 || sample_type(owner) ||
+              raster_type(owner) || image_type(owner) || stream_type(owner) ||
+              !strcmp(owner, "java.nio.Buffer") || !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
               xml_transform_type(owner) || naming_type(owner) || midi_type(owner) ||
               image_stream_type(owner) || image_param_type(owner) ||
@@ -5217,7 +5263,17 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       }
       j->descriptor->base = base;
       Name *listener = lookup(j->android_listeners, base);
-      write_word(j, listener ? listener->type : base);
+      const char *adapter = awt_adapter_type(parent ? parent->type : base);
+      if (adapter) {
+        j->awt_adapters = 1;
+        write_word(j, adapter);
+      } else if (parent && parent->type &&
+                 !strcmp(parent->type, "java.awt.AWTEventMulticaster")) {
+        j->awt_multicast = 1;
+        write_word(j, "$AwtMulticaster");
+      } else {
+        write_word(j, listener ? listener->type : base);
+      }
       if (!interface || !take(j, ",")) {
         break;
       }
@@ -5240,12 +5296,16 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       if (parent && parent->permitted && !lookup(parent->permitted, j->owner)) {
         error(j, "implementor not permitted");
       }
+      const char *callback = awt_callback_type(parent ? parent->type : implemented);
       Name *action = lookup(j->android_actions, implemented);
       if (!action) {
         action = lookup(j->android_listeners, implemented);
       }
       if (action) {
         write_word(j, action->type);
+      } else if (callback) {
+        j->awt_multicast = 1;
+        write_word(j, callback);
       } else if (parent && parent->type && bean_interface(parent->type)) {
         j->events = 1;
         write_word(j, bean_interface(parent->type));
@@ -5594,6 +5654,15 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.builders || j.redirect || j.logging || j.vectors) {
     wrap(&j, 0, builder_support, "");
+  }
+  if (j.text_hits) {
+    wrap(&j, 0, text_hit_support, "");
+  }
+  if (j.awt_adapters) {
+    wrap(&j, 0, awt_adapter_support, "");
+  }
+  if (j.awt_multicast) {
+    wrap(&j, 0, awt_multicast_support, "");
   }
   if (j.events || j.swing) {
     wrap(&j, 0, event_support, "");

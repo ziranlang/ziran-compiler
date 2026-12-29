@@ -1,3 +1,31 @@
+static const char *awt_multicast_call(Java *j) {
+  Lexer look;
+  const char *method = sdk_call(j, "java.awt.AWTEventMulticaster", &look);
+  if (!method) {
+    return NULL;
+  }
+  const char *fn;
+  if (!strcmp(method, "add") || !strcmp(method, "addInternal")) {
+    fn = "$awtAdd";
+  } else if (!strcmp(method, "remove") || !strcmp(method, "removeInternal")) {
+    fn = "$awtRemove";
+  } else if (!strcmp(method, "getListeners")) {
+    fn = "$awtListeners";
+  } else {
+    return NULL;
+  }
+  while (j->l.token.start < look.token.start) {
+    next(j);
+  }
+  j->awt_multicast = 1;
+  write_word(j, fn);
+  if (argument_list(j, NULL) != 2) {
+    error(j, "expected two AWT multicast arguments");
+  }
+  return !strcmp(method, "getListeners") ? "java.util.EventListener[]"
+                                         : "java.util.EventListener";
+}
+
 /* Store the source by identity. Mouse coordinates are relative to the current
  * source, while screen coordinates are fixed at construction. */
 static const char *event_constructor(Java *j, const char *owner, Lexer look) {
@@ -29,6 +57,8 @@ static const char *event_constructor(Java *j, const char *owner, Lexer look) {
                          "java.awt.event.ComponentEvent",
                          "java.awt.event.ContainerEvent",
                          "java.awt.event.ItemEvent",
+                         "java.awt.event.TextEvent",
+                         "java.awt.event.InputMethodEvent",
                          "java.awt.event.FocusEvent",
                          "java.awt.event.HierarchyEvent",
                          "java.awt.event.KeyEvent",
@@ -47,7 +77,11 @@ static const char *event_constructor(Java *j, const char *owner, Lexer look) {
         !strcmp(owner, "java.awt.event.FocusEvent")
             ? sdk_enum_member(j, "java.awt.event.FocusEvent.Cause", "UNKNOWN")
             : "null";
-    write_word(j, "new $JavaEvent");
+    const char *event = !strcmp(owner, "java.awt.event.TextEvent") ? "new $TextEvent"
+                        : !strcmp(owner, "java.awt.event.InputMethodEvent")
+                            ? "new $InputMethodEvent"
+                            : "new $JavaEvent";
+    write_word(j, event);
     argument_list(j, format(j, "'%s',%s", strrchr(owner, '.') + 1, cause));
     return owner;
   }
@@ -194,5 +228,6 @@ static const char event_support[] =
     "oldValue='+this.a[2]+'; newValue='+this.a[3]+'; propagationId='+this.prop+'; "
     "source='+this.a[0]+']';return 'java.util.EventObject[source='+this.a[0]+']';} "
     "} "
+#include "input_method.h"
 #include "bean_values.h"
     ;
