@@ -87,7 +87,8 @@ typedef struct {
   int hex_format;
   unsigned gatt_modes;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
-  Name *icu_units, *rs_vectors;
+  Name *icu_units, *rs_vectors, *paper_sizes;
+  int print_geometry;
   int java_text;
   int objects;
   int network_values;
@@ -729,6 +730,9 @@ static void path(Java *j, int imported) {
   while (take(j, ".")) {
     if (imported && !is_static && take(j, "*")) {
       declare(j, &j->imports, name, NULL, 0);
+      if (java_profile() != JAVA_JDK && !strcmp(name, print_attributes)) {
+        print_nested_types(j, &j->declared_types);
+      }
       expect(j, ";");
       return;
     }
@@ -806,6 +810,9 @@ static void path(Java *j, int imported) {
     binding(j, name, simple, at, &members);
     declare(j, &j->declared_types, simple, name, 0);
     j->declared_types->members = members;
+    if (java_profile() != JAVA_JDK && !strcmp(name, print_attributes)) {
+      print_nested_types(j, &j->declared_types->nested);
+    }
   } else {
     j->package = name;
   }
@@ -931,6 +938,10 @@ static const char *mapped_type(Java *j, const char *base) {
     return vector->base;
   }
   Name *bean_import = lookup(j->declared_types, base);
+  int geometry = print_geometry(bean_import ? bean_import->type : base);
+  if (geometry) {
+    return print_geometry_type(j, geometry);
+  }
   if (java_profile() != JAVA_JDK &&
       (icu_unit_type(base) || (bean_import && icu_unit_type(bean_import->type)))) {
     j->icu_unit_type = 1;
@@ -1868,6 +1879,11 @@ static const char *sdk_constructor(Java *j) {
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  int geometry = print_geometry(owner);
+  if (geometry && token_is(&look, "(")) {
+    print_geometry_constructor(j, geometry, look);
+    return owner;
   }
   Name *vector = rs_vector(j, owner);
   if (vector && token_is(&look, "(")) {
@@ -3803,7 +3819,8 @@ static void statement_body(Java *j) {
               xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
-              sql_error_type(owner) || rs_vector(j, owner) || icu_unit_type(owner))) ||
+              sql_error_type(owner) || rs_vector(j, owner) || print_geometry(owner) ||
+              icu_unit_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -5003,6 +5020,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   emit_rs_vectors(&j);
   emit_icu_units(&j);
+  emit_print_geometry(&j);
   emit_text_utils(&j);
   emit_bluetooth(&j);
   emit_view_size(&j);

@@ -183,6 +183,7 @@ static const char *color_member(Java *j, const char *member, Lexer look) {
 static int argument_list(Java *j, const char *first);
 #include "icu_version.h"
 #include "icu_units.h"
+#include "android_print.h"
 #include "android_text.h"
 
 static void android_imports(Java *j, const char *owner, const char *simple) {
@@ -195,6 +196,12 @@ static void android_imports(Java *j, const char *owner, const char *simple) {
     for (size_t i = 0; i < sizeof text_methods / sizeof *text_methods; i++) {
       declare(j, &j->static_imports, text_methods[i].name, simple, 1);
     }
+  } else if (print_geometry(owner) == PRINT_PAPER) {
+    for (size_t i = 0; i < sizeof android_media / sizeof *android_media; i++) {
+      declare(j, &j->static_imports, android_media[i].name, simple, 1);
+    }
+  } else if (print_geometry(owner) == PRINT_MARGINS) {
+    declare(j, &j->static_imports, "NO_MARGINS", simple, 1);
   } else if (java_profile() != JAVA_JDK && icu_unit_type(owner)) {
     for (size_t i = 0; i < sizeof android_units / sizeof *android_units; i++) {
       declare(j, &j->static_imports, android_units[i].name, simple, 1);
@@ -227,6 +234,9 @@ static const char *android_member(Java *j, const char *owner, const char *member
   }
   if (java_profile() != JAVA_JDK && !strcmp(owner, text_utils_owner)) {
     return text_utils_member(j, member, look);
+  }
+  if (print_geometry(owner)) {
+    return print_geometry_member(j, owner, member, look);
   }
   if (java_profile() != JAVA_JDK && icu_unit_type(owner)) {
     return icu_unit_member(j, owner, member, look);
@@ -353,7 +363,8 @@ static const char *sdk_expression(Java *j) {
     if (!import && !strcmp(owner, "TextUtils") && lookup(j->imports, "android.text")) {
       android_owner = text_utils_owner;
     }
-    if (icu_unit_type(android_owner) || !strcmp(android_owner, text_utils_owner) ||
+    if (print_geometry(android_owner) || icu_unit_type(android_owner) ||
+        !strcmp(android_owner, text_utils_owner) ||
         !strcmp(android_owner, icu_version_owner) ||
         !strcmp(android_owner, android_view) || !strcmp(android_owner, measure_spec) ||
         !strcmp(android_owner, graphics_color) ||
