@@ -129,7 +129,7 @@ typedef struct {
 enum { ENTRY_CONSTANTS = 8 };
 
 typedef struct {
-  uint32_t type, low, high, block;
+  uint32_t type, low, high;
 } Literal;
 
 typedef struct {
@@ -256,18 +256,11 @@ static void grow_expressions(Lower *l) {
   l->expression_capacity = capacity;
 }
 
-static int compare_literal(const void *left, const void *right) {
-  const Literal *a = left, *b = right;
+static int literal_before(const Literal *a, const Literal *b) {
   if (a->type != b->type) {
-    return a->type < b->type ? -1 : 1;
+    return a->type < b->type;
   }
-  if (a->low != b->low) {
-    return a->low < b->low ? -1 : 1;
-  }
-  if (a->high != b->high) {
-    return a->high < b->high ? -1 : 1;
-  }
-  return (a->block > b->block) - (a->block < b->block);
+  return a->low != b->low ? a->low < b->low : a->high < b->high;
 }
 
 static int same_literal(const Literal *a, uint32_t type, uint32_t low, uint32_t high) {
@@ -1682,7 +1675,15 @@ static void share_constants(Lower *l) {
   if (count < 3) {
     return;
   }
-  Literal *items = calloc(count, sizeof *items);
+
+  /* Each row stores one distinct literal and also serves as a bucket head.
+     One-based chains leave zero as the empty link. */
+  typedef struct {
+    Literal key;
+    uint32_t last, blocks, next, head;
+  } Occurrence;
+
+  Occurrence *items = calloc(count, sizeof *items);
   if (!items) {
     zx_error("out of memory");
   }
@@ -1697,31 +1698,52 @@ static void share_constants(Lower *l) {
     }
     const ZxInstruction *op = &f->code[i];
     const uint32_t *a = op->args;
+    uint32_t type, low, high;
     if (op->op == ZX_OP_NUMBER) {
-      items[used++] = (Literal){ZX01_F64, a[1], a[2], block};
+      type = ZX01_F64;
+      low = a[1];
+      high = a[2];
     } else if (op->op == ZX_OP_TYPED_CONST) {
-      int wide = a[1] == ZX01_I64 || a[1] == ZX01_F64;
-      items[used++] = (Literal){a[1], a[2], wide ? a[3] : 0, block};
+      type = a[1];
+      low = a[2];
+      high = type == ZX01_I64 || type == ZX01_F64 ? a[3] : 0;
+    } else {
+      continue;
+    }
+    uint32_t hash = (low * 0x9e3779b9u) ^ high ^ type;
+    Occurrence *bucket = &items[(hash ^ (hash >> 16)) % count];
+    uint32_t id = bucket->head;
+    while (id && !same_literal(&items[id - 1].key, type, low, high)) {
+      id = items[id - 1].next;
+    }
+    /* Each block is contiguous, so only the last block seen matters. */
+    if (!id) {
+      Occurrence *item = &items[used++];
+      item->key = (Literal){type, low, high};
+      item->last = block;
+      item->blocks = 1;
+      item->next = bucket->head;
+      bucket->head = used;
+    } else if (items[id - 1].last != block) {
+      items[id - 1].last = block;
+      ++items[id - 1].blocks;
     }
   }
-  qsort(items, used, sizeof *items, compare_literal);
   /* Require three blocks to amortize the unconditional load. Rank by wire
    * words saved, breaking ties in the sorted literal order. */
   uint32_t scores[ENTRY_CONSTANTS] = {0}, selected = 0;
-  for (size_t i = 0; i < used;) {
-    Literal item = items[i++];
-    uint32_t blocks = 1;
-    while (i < used && same_literal(&items[i], item.type, item.low, item.high)) {
-      blocks += items[i].block != items[i - 1].block;
-      ++i;
-    }
+  for (size_t i = 0; i < used; ++i) {
+    Literal item = items[i].key;
+    uint32_t blocks = items[i].blocks;
     if (blocks < 3) {
       continue;
     }
     uint32_t score =
         (blocks - 1) * (item.type == ZX01_I64 || item.type == ZX01_F64 ? 3 : 2);
     uint32_t at = 0;
-    while (at < selected && scores[at] >= score) {
+    while (at < selected &&
+           (scores[at] > score ||
+            (scores[at] == score && literal_before(&l->constants[at], &item)))) {
       ++at;
     }
     if (at < ENTRY_CONSTANTS) {
