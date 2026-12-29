@@ -85,7 +85,7 @@ typedef struct {
   int factories;
   int bits;
   int hex_format;
-  unsigned gatt_modes;
+  unsigned gatt_modes, health_units;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
   int print_geometry;
@@ -936,6 +936,10 @@ static const char *mapped_type(Java *j, const char *base) {
   Name *vector = rs_vector(j, base);
   if (vector) {
     return vector->base;
+  }
+  const HealthUnit *unit = health_unit(j, base);
+  if (unit) {
+    return health_unit_type(j, unit);
   }
   Name *bean_import = lookup(j->declared_types, base);
   int geometry = print_geometry(bean_import ? bean_import->type : base);
@@ -2803,6 +2807,14 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance && j->health_units && token_is(&j->l, "(")) {
+        const HealthUnit *unit = health_unit(j, kind);
+        const char *result = unit ? health_method(j, unit, name) : NULL;
+        if (result) {
+          kind = result;
+          continue;
+        }
+      }
       if (instance && j->rs_vectors) {
         const char *component = rs_component_type(j, kind, name);
         if (component) {
@@ -3820,7 +3832,7 @@ static void statement_body(Java *j) {
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner) || rs_vector(j, owner) || print_geometry(owner) ||
-              icu_unit_type(owner))) ||
+              icu_unit_type(owner) || health_unit(j, owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -5021,6 +5033,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   emit_rs_vectors(&j);
   emit_icu_units(&j);
   emit_print_geometry(&j);
+  emit_health_units(&j);
   emit_text_utils(&j);
   emit_bluetooth(&j);
   emit_view_size(&j);
