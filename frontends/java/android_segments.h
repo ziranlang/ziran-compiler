@@ -13,9 +13,8 @@ static void segment_nested_type(Java *j, Name **types) {
 
 /* A package wildcard makes the enclosing class available, not its members.
  * Leave explicit imports and application declarations in control. */
-static int uses_segment_wildcard(Java *j) {
-  if (!lookup(j->imports, "android.text") ||
-      lookup(j->declared_types, "SegmentFinder")) {
+static int uses_text_wildcard(Java *j, const char *simple) {
+  if (!lookup(j->imports, "android.text") || lookup(j->declared_types, simple)) {
     return 0;
   }
   Lexer scan = j->l;
@@ -24,7 +23,7 @@ static int uses_segment_wildcard(Java *j) {
     int declaration = token_is(&scan, "class") || token_is(&scan, "interface") ||
                       token_is(&scan, "record") || token_is(&scan, "enum");
     lex_next(&scan);
-    if (token_is(&scan, "SegmentFinder")) {
+    if (token_is(&scan, simple)) {
       if (declaration) {
         return 0;
       }

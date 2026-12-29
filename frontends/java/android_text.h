@@ -7,8 +7,36 @@ enum {
   TEXT_JOIN = 2,
   TEXT_SPLIT = 4,
   TEXT_CLASSIFY = 8,
-  TEXT_OFFSETS = 16
+  TEXT_OFFSETS = 16,
+  TEXT_SPLITTER = 32
 };
+
+static const char simple_splitter[] = "android.text.TextUtils.SimpleStringSplitter";
+
+static void text_nested_types(Java *j, Name **types) {
+  const char *name = simple_splitter + sizeof text_utils_owner;
+  if (!lookup(*types, name)) {
+    declare(j, types, name, simple_splitter, 0);
+  }
+}
+
+static int splitter_type(const char *owner) {
+  return owner && !strcmp(owner, simple_splitter) && java_profile() != JAVA_JDK;
+}
+
+static int sdk_string_iterator(Java *j, const char *type) {
+  if (strcmp(type, "Iterator<string>")) {
+    return 0;
+  }
+  Name *import = lookup(j->android_types, "Iterator");
+  return import && !strcmp(import->type, "java.util.Iterator");
+}
+
+static const char *enable_splitter(Java *j) {
+  j->text_utils |= TEXT_SPLITTER;
+  j->throwables = 1;
+  return "$SimpleStringSplitter";
+}
 
 static const struct {
   const char *name, *result;
@@ -160,6 +188,37 @@ static const char text_split_support[] =
     "  return regex.split(text,-1);"
     "}";
 
+/* The iterator is the splitter itself. Android next() searches even after
+ * exhaustion, so position == length and position > length behave differently.
+ * On a null reset the old length survives but the string and cursor change. */
+static const char text_splitter_support[] =
+    "class $SimpleStringSplitter{"
+    "  '[[java:android.text.TextUtils.SimpleStringSplitter]]'=true;"
+    "  '[[java:android.text.TextUtils.StringSplitter]]'=true;"
+    "  '[[java:java.util.Iterator]]'=true;"
+    "  private delimiter:string;private text:string|null=null;"
+    "  private position:number=0;private length:number=0;"
+    "  constructor(c:number){this.delimiter=String.fromCharCode(c);}"
+    "  setString(s:string|null):void{this.text=s;this.position=0;"
+    "    if(s===null)throw new "
+    "$JavaThrowable('java.lang.NullPointerException',null,null);"
+    "    this.length=s.length;}"
+    "  iterator():$SimpleStringSplitter{return this;}"
+    "  *[Symbol.iterator]():Generator<string,void,unknown>{while(this.hasNext())yield "
+    "this.next();}"
+    "  hasNext():boolean{return this.position<this.length;}"
+    "  next():string{const s=this.text;"
+    "    if(s===null)throw new "
+    "$JavaThrowable('java.lang.NullPointerException',null,null);"
+    "    const start=this.position;"
+    "    if(start>this.length)throw new "
+    "$JavaThrowable('java.lang.StringIndexOutOfBoundsException',null,null);"
+    "    let end=s.indexOf(this.delimiter,start);if(end<0)end=this.length;"
+    "    this.position=end+1;return s.substring(start,end);}"
+    "  remove():void{throw new "
+    "$JavaThrowable('java.lang.UnsupportedOperationException',null,null);}"
+    "}";
+
 /* Plain CharSequence offsets step over surrogate pairs, even within a
  * grapheme cluster. Before short-circuits without calling length(). */
 static const char text_offset_support[] =
@@ -252,6 +311,9 @@ static void emit_text_utils(Java *j) {
   if ((j->text_utils & (TEXT_CORE | TEXT_CLASSIFY | TEXT_OFFSETS)) ||
       (j->rfc822 & RFC_TOKENIZER)) {
     wrap(j, 0, text_access_support, "");
+  }
+  if (j->text_utils & TEXT_SPLITTER) {
+    wrap(j, 0, text_splitter_support, "");
   }
   if (j->text_utils & TEXT_OFFSETS) {
     wrap(j, 0, text_offset_support, "");

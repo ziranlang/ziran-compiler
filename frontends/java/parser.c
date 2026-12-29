@@ -701,7 +701,11 @@ static void qualified_imports(Java *j) {
   if (java_profile() == JAVA_JDK) {
     return;
   }
-  if (uses_segment_wildcard(j)) {
+  if (uses_text_wildcard(j, "TextUtils")) {
+    declare(j, &j->declared_types, "TextUtils", text_utils_owner, 0);
+    text_nested_types(j, &j->declared_types->nested);
+  }
+  if (uses_text_wildcard(j, "SegmentFinder")) {
     Name *members = NULL;
     binding(j, segment_finder, "SegmentFinder", j->l.token.start, &members);
     declare(j, &j->declared_types, "SegmentFinder", segment_finder, 0);
@@ -726,7 +730,7 @@ static void qualified_imports(Java *j) {
       if (lookup(j->android_qualified, name) || !sdk_public_type(name)) {
         continue;
       }
-      int contract = prescribed_type(name);
+      int contract = prescribed_type(name) || splitter_type(name);
       for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
            i++) {
         if (!strcmp(name, android_callbacks[i].name)) {
@@ -767,6 +771,8 @@ static void path(Java *j, int imported) {
         print_nested_types(j, &j->declared_types);
       } else if (java_profile() != JAVA_JDK && !strcmp(name, segment_finder)) {
         segment_nested_type(j, &j->declared_types);
+      } else if (java_profile() != JAVA_JDK && !strcmp(name, text_utils_owner)) {
+        text_nested_types(j, &j->declared_types);
       }
       expect(j, ";");
       return;
@@ -849,6 +855,8 @@ static void path(Java *j, int imported) {
       print_nested_types(j, &j->declared_types->nested);
     } else if (java_profile() != JAVA_JDK && !strcmp(name, segment_finder)) {
       segment_nested_type(j, &j->declared_types->nested);
+    } else if (java_profile() != JAVA_JDK && !strcmp(name, text_utils_owner)) {
+      text_nested_types(j, &j->declared_types->nested);
     }
   } else {
     j->package = name;
@@ -997,6 +1005,12 @@ static const char *mapped_type(Java *j, const char *base) {
       !strcmp(bean_import->type, "java.util.regex.MatchResult") &&
       lookup(j->android_types, base)) {
     return base;
+  }
+  if (sdk_string_iterator(j, base)) {
+    return "{hasNext():boolean;next():string;remove():void}";
+  }
+  if (splitter_type(bean_import ? bean_import->type : base)) {
+    return enable_splitter(j);
   }
   if (prescribed_type(bean_import ? bean_import->type : base)) {
     return enable_segments(j);
@@ -1960,6 +1974,21 @@ static const char *sdk_constructor(Java *j) {
     graphics_constructor(j, graphics, look);
     return owner;
   }
+  if (splitter_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    expect(j, "(");
+    write_word(j, format(j, "new %s(", enable_splitter(j)));
+    const char *delimiter = operation(j, 2);
+    if ((integral(delimiter) && strcmp(delimiter, "char")) ||
+        !strcmp(delimiter, "float") || !strcmp(delimiter, "double")) {
+      error(j, "SimpleStringSplitter requires a char delimiter");
+    }
+    expect(j, ")");
+    write_word(j, ")");
+    return owner;
+  }
   if (prescribed_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -2897,6 +2926,19 @@ static const char *operand(Java *j) {
         Name *ref = lookup(j->android_types, kind);
         if (ref && !strcmp(ref->type, "java.util.regex.Matcher")) {
           write_word(j, "!");
+        }
+      }
+      if (instance && (j->text_utils & TEXT_SPLITTER) && token_is(&j->l, "(")) {
+        Name *declared = lookup(j->declared_types, kind);
+        if (splitter_type(declared ? declared->type : kind) ||
+            sdk_string_iterator(j, kind)) {
+          write_word(j, format(j, ".%s", name));
+          arguments(j);
+          kind = !strcmp(name, "next")       ? "String"
+                 : !strcmp(name, "iterator") ? simple_splitter
+                 : !strcmp(name, "hasNext")  ? "boolean"
+                                             : "void";
+          continue;
         }
       }
       if (instance && j->graphics) {
