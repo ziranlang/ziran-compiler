@@ -5583,7 +5583,7 @@ static uint32_t typed_functions(C99 *c, uint32_t first) {
  * inline functions; lowering every one of them would decode, compile and
  * allocate an initializer closure for code no body calls, in each image that
  * carries the unit. The walk mirrors prescan_expr and prescan_stmt. */
-enum { WRITE_PRINTF, WRITE_PUTS, WRITE_PUTCHAR, WRITE_COUNT };
+enum { WRITE_PRINTF, WRITE_PUTS, WRITE_PUTCHAR, READ_GETCHAR, C99_CONSOLE_COUNT };
 
 enum { PIECE_BYTE, PIECE_TEXT, PIECE_UNSIGNED, PIECE_INT, PIECE_COUNT };
 
@@ -5602,13 +5602,13 @@ typedef struct {
   CFn *plain, *format;
   int plain_calls;
 
-  /* The SDK's console writers, each with a form that needs no FILE. A direct
-     call waits until every other use of the stdout object has been seen. */
+  /* The SDK's console functions, each with a form that needs no FILE. A direct
+     call waits until every other use of the standard streams has been seen. */
   struct {
     CVar *var;
     CFn *direct;
     int called;
-  } writers[3];
+  } console[C99_CONSOLE_COUNT];
 
   CVar *output;
   CFn *at_exit, *exit_handlers;
@@ -5972,14 +5972,15 @@ static void reach_expr(Reach *r, CExpr *e) {
     }
     /* Direct calls use the typed body. Defer only known plain printf calls
      * until all function-pointer and formatter uses have been seen. */
-    int writer = 0;
-    while (writer < WRITE_COUNT && var != r->writers[writer].var) {
-      writer++;
+    int operation = 0;
+    while (operation < C99_CONSOLE_COUNT && var != r->console[operation].var) {
+      operation++;
     }
     if (var == r->printf_var && e->args && plain_format(e->args)) {
       r->plain_calls = 1;
-    } else if (writer == WRITE_PUTS || writer == WRITE_PUTCHAR) {
-      r->writers[writer].called = 1;
+    } else if (operation == WRITE_PUTS || operation == WRITE_PUTCHAR ||
+               operation == READ_GETCHAR) {
+      r->console[operation].called = 1;
     } else {
       reach_function(r, named_function(r->c, var));
     }
@@ -6185,9 +6186,9 @@ static void drop_unreachable(C99 *c) {
   CFn *alt_stack = NULL, *alt_frame = NULL;
   const char *root = c->frontend->compiler_root;
   size_t root_len = strlen(root);
-  static const char *const writers[] = {"printf", "puts", "putchar"};
+  static const char *const console[] = {"printf", "puts", "putchar", "getchar"};
   static const char *const direct[] = {"__c_printf_direct", "__c_puts_direct",
-                                       "__c_putchar_direct"};
+                                       "__c_putchar_direct", "__c_getchar_direct"};
   static const char *const pieces[] = {"__c_putchar_direct", "__c_print_text",
                                        "__c_print_unsigned", "__c_print_int"};
   for (CVar *var = c->file_scope->vars; var; var = var->next) {
@@ -6227,11 +6228,11 @@ static void drop_unreachable(C99 *c) {
       } else if (!strcmp(fn->name, "__c_printf_plain")) {
         r.plain = fn;
       }
-      for (int i = 0; i < WRITE_COUNT; i++) {
-        if (!strcmp(fn->name, writers[i])) {
-          r.writers[i].var = var;
+      for (int i = 0; i < C99_CONSOLE_COUNT; i++) {
+        if (!strcmp(fn->name, console[i])) {
+          r.console[i].var = var;
         } else if (!strcmp(fn->name, direct[i])) {
-          r.writers[i].direct = fn;
+          r.console[i].direct = fn;
         }
       }
       for (int i = 0; i < PIECE_COUNT; i++) {
@@ -6297,18 +6298,18 @@ static void drop_unreachable(C99 *c) {
     r.plain_calls = 1;
   }
   free(r.prints);
-  r.writers[WRITE_PRINTF].called = !stream && r.plain_calls;
+  r.console[WRITE_PRINTF].called = !stream && r.plain_calls;
   r.plain_calls = stream && r.plain_calls;
   reach_pending(&r);
-  for (int i = 0; i < WRITE_COUNT; i++) {
-    if (r.writers[i].called) {
-      r.writers[i].called = 0;
+  for (int i = 0; i < C99_CONSOLE_COUNT; i++) {
+    if (r.console[i].called) {
+      r.console[i].called = 0;
       if (!stream) {
-        r.writers[i].var->function = r.writers[i].direct;
+        r.console[i].var->function = r.console[i].direct;
       }
-      reach_function(&r, r.writers[i].var->function);
+      reach_function(&r, r.console[i].var->function);
       reach_pending(&r);
-      /* One writer can call another. */
+      /* One console function can call another. */
       i = -1;
     }
   }

@@ -772,6 +772,20 @@ error:
   return -1;
 }
 
+/* When no handle to the standard streams is reachable, only subsequent
+ * reads can observe EOF. Keep that indicator even for an interactive host. */
+static inline int __c_getchar_direct(void) {
+  static int ended;
+  if (ended) {
+    return EOF;
+  }
+  int c = __zxv_c_stream(0, 0);
+  if (c == EOF) {
+    ended = 1;
+  }
+  return c;
+}
+
 /* printf, puts and putchar for a unit that never touches the stdout object any
  * other way. Its orientation, error flag and file are then unobservable. */
 static inline int __c_putchar_direct(int c) {
