@@ -275,7 +275,7 @@ typedef struct {
 
 /* A mismatch immediately rejects the entire comparison. Both active cycles
  * and shared subgraphs can therefore reuse a pair until the top-level call
- * returns. Keep the cache local because incomplete tags may be completed. */
+ * returns. Only publish matches once the whole comparison succeeds. */
 static int visited_record(RecordPairs *pairs, CRecord *a, CRecord *b) {
   for (size_t i = 0; i < pairs->count; i++) {
     if (pairs->items[i].left == a && pairs->items[i].right == b) {
@@ -371,6 +371,9 @@ static int compatible_type(CType *a, CType *b, RecordPairs *seen, int same_unit,
     if (same_unit) {
       return 0;
     }
+    if (ar->linked_match == br) {
+      return 1;
+    }
     if (ar->is_union != br->is_union ||
         (!same_name(ar->tag, br->tag) &&
          !(anonymous_record(ar) && anonymous_record(br)))) {
@@ -424,6 +427,14 @@ int c99_compatible_type(CType *left, CType *right, int same_unit) {
   pairs.count = 0;
   pairs.capacity = sizeof pairs.local / sizeof *pairs.local;
   int result = compatible_type(left, right, &pairs, same_unit, 0);
+  /* Only the linker compares separate units, after all tags are final.
+   * Remember one successful partner per record. Compatibility through an
+   * incomplete tag is not transitive, so never chain these matches. */
+  if (result && !same_unit) {
+    for (size_t i = 0; i < pairs.count; i++) {
+      pairs.items[i].left->linked_match = pairs.items[i].right;
+    }
+  }
   if (pairs.items != pairs.local) {
     free(pairs.items);
   }

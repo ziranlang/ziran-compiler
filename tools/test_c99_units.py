@@ -316,6 +316,26 @@ int add(int n) { return local() + n + from_peer(); }
         invoke('check', 'main.c', 'add.c', error='undefined reference')
         (work / 'duplicate.c').write_text('int add(int a) { return a; }\n')
         invoke('check', *files, 'duplicate.c', error='multiple definitions')
+        # Reuse a recursive record across calls, then compare a different
+        # partner with the same layout and an incompatible nested member.
+        record = 'struct Node { struct Node *next; int value; };\n'
+        entry.write_text(record + '''int first(struct Node *);
+int second(struct Node *);
+int third(struct Node *);
+int main(void) {
+    struct Node n = {0, 7};
+    return first(&n) + second(&n) + third(&n) != 21;
+}
+''')
+        unit.write_text(record + '''int first(struct Node *n) { return n->value; }
+int second(struct Node *n) { return n->value; }
+''')
+        third = work / 'third.c'
+        third.write_text(record + 'int third(struct Node *n) { return n->value; }\n')
+        invoke('build', entry, unit, third, '-o', 'records.zx')
+        invoke('run', 'records.zx')
+        third.write_text(third.read_text().replace('int value', 'unsigned value'))
+        invoke('check', entry, unit, third, error="incompatible declaration of 'third'")
         entry.write_text('''#if !defined(EMPTY) || FEATURE != 1
 #error missing definitions
 #endif
