@@ -1185,6 +1185,48 @@ static Node *capture_signature(Frontend *f, Scope *local, Node *decl) {
 
 static Type *utility_members(Frontend *, Node *, Type *, Type *);
 
+/* Intersected class members retain accessor status only when both sides
+ * supply the same getter/setter pair. A mixed descriptor is a property. */
+static int accessor_parts(Node *member) {
+  int parts = 0;
+  if (member && member->kind == N_PROPERTY && member->c &&
+      member->c->kind == N_OBJECT) {
+    for (Node *part = member->c->items; part; part = part->next) {
+      if (part->text && !strcmp(part->text, "get")) {
+        parts |= 1;
+      } else if (part->text && !strcmp(part->text, "set")) {
+        parts |= 2;
+      }
+    }
+  }
+  return parts;
+}
+
+static void merge_mixin_descriptor(Frontend *f, Type *instance, Symbol *own,
+                                   Symbol *base) {
+  int parts = accessor_parts(own->declaration);
+  if (!parts || parts == accessor_parts(base->declaration)) {
+    return;
+  }
+  /* Other applications can share this list. Copy through the changed
+   * member and leave the original descriptor intact. */
+  Symbol **link = &instance->properties;
+  while (*link) {
+    Symbol *original = *link;
+    *link = source_alloc(&f->arena, sizeof **link);
+    **link = *original;
+    if (original == own) {
+      Node *field = source_alloc(&f->arena, sizeof *field);
+      *field = *own->declaration;
+      field->c = NULL;
+      field->flags &= ~F_METHOD_NAME;
+      (*link)->declaration = field;
+      return;
+    }
+    link = &(*link)->next;
+  }
+}
+
 /* An inferred result has no annotation to instantiate. Reuse each substituted
  * node throughout one application, including recursive edges back to a shape
  * that is still being assembled. The declaration's types stay unchanged. */
@@ -1352,6 +1394,8 @@ static Type *substitute_result(Frontend *f, Scope *local, Type *result, unsigned
             if (!own) {
               property(f, dest, member->name, member->type, member->optional)
                   ->declaration = member->declaration;
+            } else if (!side) {
+              merge_mixin_descriptor(f, instance, own, member);
             }
           }
         }
