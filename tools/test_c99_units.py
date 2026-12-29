@@ -40,6 +40,19 @@ int main(void) {
 ''')
         invoke('build', entry, '-o', 'strings.zx')
         invoke('run', 'strings.zx')
+        # Only strings with the same users may share a function's copy span.
+        entry.write_text(r'''static int choose(int i) {
+    const char *a = "abc\0x", *b = "second", *c = "third";
+    return i == 0 ? a[4] : i == 1 ? b[5] : c[0];
+}
+int main(void) {
+    const char *a = "fourth", *b = "fifth";
+    return choose(0) != 'x' || choose(1) != 'd' || choose(2) != 't' ||
+           a[5] != 'h' || b[2] != 'f' || b[5];
+}
+''')
+        invoke('build', entry, '-o', 'adjacent.zx')
+        invoke('run', 'adjacent.zx')
         # Adjacent static literals cross the bulk-copy boundary, with an
         # independently used name, a shared spelling and a padded array.
         rows = ','.join(f'"row{i:05d}\\0suffix"' for i in range(4600))

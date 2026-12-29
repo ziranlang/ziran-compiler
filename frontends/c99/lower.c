@@ -4477,23 +4477,24 @@ static int static_data(CExpr *x) {
   }
 }
 
-/* The prescan puts a static table's new literals next to one another. Copy
- * adjacent bytes in one instruction, stopping at object boundaries and at
- * literals with independent function users. The linker can retain this span
- * on behalf of any table that refers to one of its strings. */
+static int same_static_users(const CStatic *a, const CStatic *b) {
+  return a->users.count == b->users.count &&
+         (!a->users.count || !memcmp(a->users.data, b->users.data,
+                                     a->users.count * sizeof *a->users.data));
+}
+
+/* Combine adjacent strings with the same function users. A later table
+ * reference can still retain the whole span through any of its strings. */
 static CStatic *emit_literal_run(Emit *e, CStatic *start) {
   CStatic *last = start;
   size_t size = start->length + start->unit;
-  if (!start->users.count) {
-    for (CStatic *s = start->next; s && !s->var && s->used && !s->users.count;
-         s = s->next) {
-      if (s->offset != start->offset + size || size >= 65536 ||
-          s->length + s->unit > 65536 - size) {
-        break;
-      }
-      last = s;
-      size += s->length + s->unit;
+  for (CStatic *s = start->next; s && !s->var && s->used; s = s->next) {
+    if (s->offset != start->offset + size || size >= 65536 ||
+        s->length + s->unit > 65536 - size || !same_static_users(start, s)) {
+      break;
     }
+    last = s;
+    size += s->length + s->unit;
   }
   uint32_t first = here(e);
   uint32_t at = linear_offset(e, e->static_reg, start->offset);
@@ -4635,6 +4636,11 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
    * linker keeps the whole span if any function taking the address survives. */
   for (CStatic *s = m->statics; s; s = s->next) {
     if (s->first < s->end) {
+      /* A run often has thousands of identical demands after table propagation. */
+      if (s->next && s->first == s->next->first && s->end == s->next->end &&
+          same_static_users(s, s->next)) {
+        continue;
+      }
       for (size_t i = 0; i < s->users.count; i++) {
         SourceInitializer *span = source_alloc(&m->frontend->arena, sizeof *span);
         *span = (SourceInitializer){.function = index,
