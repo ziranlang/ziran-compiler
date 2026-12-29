@@ -234,22 +234,31 @@ static Text aggregate_copy(Parser *p, Value v) {
 static Value aggregate_literal(Parser *p) {
   need(p, "[");
   p->sets = 1;
-  Text code = ps_set.initial;
-  if (!take(p, "]")) {
-    do {
-      Value lo = expression(p, 1);
-      check(p, &integer, lo.type);
-      if (take(p, "..")) {
-        Value hi = expression(p, 1);
-        check(p, &integer, hi.type);
-        code = fmt(p, "$range(%s,%s,%s)", code, lo.code, hi.code);
-      } else {
-        code = fmt(p, "$single(%s,%s)", code, lo.code);
-      }
-    } while (take(p, ","));
-    need(p, "]");
+  if (take(p, "]")) {
+    return value(&ps_set, ps_set.initial);
   }
-  return value(&ps_set, code);
+  /* Evaluate and validate each element once, in source order. Nesting each
+   * call around the previous one retained every prefix in the arena. */
+  Source literal = {.arena = p->src->arena};
+  Parser items = {.output = &literal};
+  emit(&items, "$set([");
+  do {
+    Value lo = expression(p, 1);
+    check(p, &integer, lo.type);
+    if (take(p, "..")) {
+      Value hi = expression(p, 1);
+      check(p, &integer, hi.type);
+      emit(&items, fmt(p, "$range(%s,%s)", lo.code, hi.code));
+    } else {
+      emit(&items, fmt(p, "$single(%s)", lo.code));
+    }
+    if (at(p, ",")) {
+      emit(&items, ",");
+    }
+  } while (take(p, ","));
+  need(p, "]");
+  emit(&items, "])");
+  return value(&ps_set, literal.text);
 }
 
 static Value aggregate_binary(Parser *p, Value a, Text op, Value b) {
@@ -352,10 +361,12 @@ static void aggregate_finish(Parser *p) {
   emit(p, "function $emptySet():boolean[]{const r:boolean[]=[];for(let "
           "i=0;i<256;i++){r.push(false);}return r;}\n"
           "function $member(i:number,s:boolean[]):boolean{return i>=0&&i<256&&s[i];}\n"
-          "function $range(s:boolean[],l:number,h:number):boolean[]{"
-          "if(l<0||h>255)throw 'set element out of range';for(let "
-          "i=l;i<=h;i++){s[i]=true;}return s;}\n"
-          "function $single(s:boolean[],i:number):boolean[]{return $range(s,i,i);}\n"
+          "function $range(l:number,h:number):{lo:number,hi:number}{"
+          "if(l<0||h>255)throw 'set element out of range';return {lo:l,hi:h};}\n"
+          "function $single(i:number):{lo:number,hi:number}{return $range(i,i);}\n"
+          "function $set(items:{lo:number,hi:number}[]):boolean[]{const s=$emptySet();"
+          "for(let j=0;j<items.length;j++){const r=items[j];"
+          "for(let i=r.lo;i<=r.hi;i++){s[i]=true;}}return s;}\n"
           "function $combine(a:boolean[],b:boolean[],op:number):boolean[]{const "
           "r:boolean[]=[];"
           "for(let "
@@ -366,5 +377,5 @@ static void aggregate_finish(Parser *p) {
           "if(op!==2&&a[i]&&!b[i])return false;if(op!==1&&b[i]&&!a[i])return "
           "false;}return true;}\n"
           "function $change(b:{v:boolean[]},i:number,on:boolean):void{"
-          "b.v=$combine(b.v,$single($emptySet(),i),on?1:2);}\n");
+          "b.v=$combine(b.v,$set([$single(i)]),on?1:2);}\n");
 }

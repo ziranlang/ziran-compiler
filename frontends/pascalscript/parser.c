@@ -265,6 +265,41 @@ static void missing(Parser *p, Text identifier) {
 
 #include "procedural.h"
 
+/* Addition is the only arithmetic operator on strings. Coalesce consecutive
+ * literal terms even after a dynamic prefix, but leave a subscript attached
+ * to its own term. */
+static Value string_literal(Parser *p) {
+  PsToken *last = p->tok;
+  size_t length = last->text_length;
+  while (last[1].kind == TOK_OPERATOR && eq(last[1].text, "+") &&
+         last[2].kind == TOK_STRING &&
+         !(last[3].kind == TOK_OPERATOR &&
+           (eq(last[3].text, "[") || eq(last[3].text, ".")))) {
+    last += 2;
+    length += last->text_length;
+  }
+  char *out = source_alloc(p->src->arena, 4 * length + 3), *q = out;
+  *q++ = '"';
+  for (PsToken *t = p->tok;; t += 2) {
+    for (size_t i = 0; i < t->text_length; i++) {
+      unsigned char c = t->text[i];
+      if (c < 32 || c == '"' || c == '\\') {
+        snprintf(q, 5, "\\x%02x", c);
+        q += 4;
+      } else {
+        *q++ = c;
+      }
+    }
+    if (t == last) {
+      break;
+    }
+  }
+  *q++ = '"';
+  *q = 0;
+  p->tok = last + 1;
+  return value(&string, out);
+}
+
 static Value primary(Parser *p) {
   if (take(p, "@")) {
     Binding *b = find(p, name(p));
@@ -309,21 +344,7 @@ static Value primary(Parser *p) {
     return value(floating ? &real : &integer, fmt(p, "%.17g", t->number));
   }
   if (t->kind == TOK_STRING) {
-    char *out = source_alloc(p->src->arena, 4 * t->text_length + 3), *q = out;
-    *q++ = '"';
-    for (size_t i = 0; i < t->text_length; i++) {
-      unsigned char c = t->text[i];
-      if (c < 32 || c == '"' || c == '\\') {
-        snprintf(q, 5, "\\x%02x", c);
-        q += 4;
-      } else {
-        *q++ = c;
-      }
-    }
-    *q++ = '"';
-    *q = 0;
-    p->tok++;
-    return value(&string, out);
+    return string_literal(p);
   }
   Text n = name(p);
   Binding *b = find(p, n);

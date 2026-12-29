@@ -45,6 +45,24 @@ with TemporaryDirectory(prefix='mission-aggregates-') as tmp:
     verify('run', image, expected='0/8192/8191\n')
     print('large nested array constructor passed', flush=True)
 
+    # Keep long literal runs flat without changing subscript binding or
+    # evaluating a set element twice.
+    parts = '+'.join(["'abcdefgh'"] * 4096)
+    members = ','.join(str(i % 180) for i in range(4096))
+    source.write_text(f"""var a: String; s: set of Byte; calls: Integer;
+function Next: Integer;
+begin calls := calls + 1; Result := 200 + calls end;
+begin
+  a := 'x'; a := a + {parts} + 'yz'[2];
+  WriteLn(Length(a), '/', Copy(a, 32768, 3));
+  WriteLn('can''t' + #10 + 'stop');
+  s := [Next, {members}, Next..Next, 255];
+  WriteLn(calls, '/', s = [0..179, 201..203, 255])
+end.""")
+    verify('build', source, '-o', image)
+    verify('run', image, expected="32770/ghz\ncan't\nstop\n3/true\n")
+    print('long string and set constructors passed', flush=True)
+
     invalid = root / 'invalid.ps'
     for program, diagnostic in [
         ('var a: array[0..1 div 0] of Integer; begin end.', 'division by zero in array bound'),
@@ -63,6 +81,7 @@ with TemporaryDirectory(prefix='mission-aggregates-') as tmp:
         ('array[-1..1] of Integer', 'a[-2] := 0', 'array index out of range'),
         ('array of Integer', 'SetLength(a,1); WriteLn(a[1])', 'array index out of range'),
         ('array of Integer', 'SetLength(a,-1)', 'invalid array length'),
+        ('set of Byte', 'a := [256, 1 div 0]', 'set element out of range'),
         ('set of Byte', 'Include(a,256)', 'set element out of range'),
     ]:
         invalid.write_text(f'var a: {declaration}; begin {statement} end.')
