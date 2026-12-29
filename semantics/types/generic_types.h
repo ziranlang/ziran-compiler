@@ -83,7 +83,8 @@ static int verify_constraint(Node *param, Node *arg, Type *value, Type *bound) {
   if (satisfies_constraint(value, bound)) {
     return 1;
   }
-  if (!check_missing_properties(arg, value, bound)) {
+  if ((arg->kind == N_TYPE_NAME && !strcmp(arg->text, "this")) ||
+      !check_missing_properties(arg, value, bound)) {
     source_diagnostic(arg->source, arg->start,
                       "TS2344: Type argument violates the constraint on '%s'.",
                       param->text);

@@ -47,6 +47,7 @@ partial-rest-errors.ts TS2345@11:10 TS2345@12:16 TS2554@13:1 TS2345@14:16 TS2554
 pattern-order-binding.ts TS2322@3:7
 pattern-order-receiver.ts TS2322@1:7
 pattern-order.ts TS2322@4:7
+receiver-contracts.ts TS2344@14:14 TS2322@27:1 TS2322@39:7 TS2339@44:10 TS1320@53:3 TS1320@54:3 TS1320@65:3
 rest-argument-positions-errors.ts TS2322@4:7 TS2322@5:7 TS2493@6:8
 rest-key-constraints-errors.ts TS2554@5:19 TS2345@6:18 TS2345@7:18 TS2322@14:7 TS2574@15:46
 rest-slot-order-errors.ts TS2345@5:24 TS2345@6:29

@@ -3283,6 +3283,48 @@ static Type *view_method(Check *c, Node *n, Type *receiver, const char *name,
   return NULL;
 }
 
+/* Await calls then on the operand itself. Each union alternative must
+ * support that receiver through at least one of its overloads. */
+static int invalid_then_receiver(Check *c, Node *site, Type *value) {
+  Frontend *f = c->frontend;
+  if (value->kind == TYPE_UNION) {
+    return invalid_then_receiver(c, site, value->element) ||
+           invalid_then_receiver(c, site, value->result);
+  }
+  if (value->kind != ZX_OBJECT && value->kind != ZX_FUNCTION) {
+    return 0;
+  }
+  Type *then = check_property(f, value, "then");
+  if (!then || then->kind != ZX_FUNCTION) {
+    return 0;
+  }
+  /* Instantiate a generic receiver in the same scope as an ordinary
+   * method call, including the enclosing class type arguments. */
+  if (!then->next && then->receiver && !then->implicit_receiver && then->syntax &&
+      then->syntax->type_parameters) {
+    Node operand = {.kind = N_NAME,
+                    .type = value,
+                    .source = site->source,
+                    .start = site->start,
+                    .text = "this"};
+    Node member = {.kind = N_GET,
+                   .a = &operand,
+                   .text = "then",
+                   .source = site->source,
+                   .start = site->start};
+    Node call = {
+        .kind = N_CALL, .a = &member, .source = site->source, .start = site->start};
+    then = frontend_instantiate_call(f, c->scope, &call, then, NULL);
+  }
+  for (Type *fn = then; fn; fn = fn->next) {
+    if (!fn->receiver || fn->implicit_receiver || fn->receiver->kind == ZX_VOID ||
+        check_assignable(value, fn->receiver, 0)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 /* An awaited expression may supply T directly or via a promise. Keep the
  * direct context for literals and give promise producers the wrapped type. */
 Type *check_await_operand(Check *c, Node *n, Type *expected) {
@@ -6663,12 +6705,12 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           !strcmp(context->name, "WebIDL")) {
         target = context;
       }
-      if (context && context->kind == ZX_OBJECT && context->receiver &&
-          p->a->kind == N_FUNCTION && !(p->a->flags & F_ARROW) && target &&
-          target->kind == ZX_FUNCTION) {
+      if (context && context->kind == ZX_OBJECT && p->a->kind == N_FUNCTION &&
+          !(p->a->flags & F_ARROW) && target && target->kind == ZX_FUNCTION &&
+          (!target->receiver || target->implicit_receiver)) {
         Type *method = primitive(c, ZX_FUNCTION);
         *method = *target;
-        method->receiver = context->receiver;
+        method->receiver = context->receiver ? context->receiver : context;
         method->implicit_receiver = 0;
         target = method;
       }
@@ -7856,7 +7898,14 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           "top level of modules");
     }
     Type *value = check_await_operand(c, n->a, expected);
-    t = frontend_awaited(c->frontend, value);
+    if (invalid_then_receiver(c, n, value)) {
+      source_diagnostic(n->source, n->start,
+                        "TS1320: The awaited value cannot be used as the receiver of "
+                        "its then method.");
+      t = primitive(c, TYPE_ANY);
+    } else {
+      t = frontend_awaited(c->frontend, value);
+    }
     break;
   }
   case N_EMPTY:

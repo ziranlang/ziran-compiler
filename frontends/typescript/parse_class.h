@@ -1089,7 +1089,10 @@ static Node *class_prototype_body(Node *name, Node *base, Node *shape, Node *met
         }
         step->a = class_method_definition(member, member->b);
         if (!frontend_javascript_source(name->source) && shape->text &&
-            member->b->kind == N_FUNCTION) {
+            member->b->kind == N_FUNCTION &&
+            member->b->items->start == member->b->start) {
+          /* Only the synthetic parameter needs a class type. Preserve a written this
+           * annotation. */
           Node *instance = class_node(name, N_TYPE_NAME, shape->text);
           Node *end = NULL;
           for (Node *param = type_parameters; param; param = param->next) {

@@ -5786,6 +5786,13 @@ Type *frontend_symbol_type(Frontend *f, Symbol *s) {
     if (!n->annotation) {
       t = core_type(f, s->name, NULL);
     } else {
+      /* A member can use this as a constrained type argument. Its inherited
+       * properties are not present until heritage resolution completes. */
+      GenericExpansion bases = {.previous = f->expansions};
+      int inherits = n->a && (n->kind == N_INTERFACE || (n->flags & F_TEMPLATE));
+      if (inherits) {
+        f->expansions = &bases;
+      }
       t = declaration_body(f, scope, n, n->type_parameters != NULL);
       if (n->c &&
           (n->kind == N_INTERFACE || (n->kind == N_TYPE && (n->flags & F_TEMPLATE)))) {
@@ -5808,7 +5815,7 @@ Type *frontend_symbol_type(Frontend *f, Symbol *s) {
       if (n->kind == N_TYPE && (t->kind == TYPE_UNION || t->kind == TYPE_LITERAL)) {
         link_enum_literals(f, scope, n->annotation, t);
       }
-      if (n->a && (n->kind == N_INTERFACE || (n->flags & F_TEMPLATE))) {
+      if (inherits) {
         InterfaceVisit *visited = NULL;
         if (recursive_base(f, scope, n->a, s, &visited)) {
           source_diagnostic(
@@ -5816,11 +5823,9 @@ Type *frontend_symbol_type(Frontend *f, Symbol *s) {
               "TS2310: Type '%s' recursively references itself as a base type.",
               n->text);
         } else {
-          GenericExpansion bases = {.previous = f->expansions};
-          f->expansions = &bases;
           inherit_interface(f, scope, n, t, n->a, t->properties, 1);
-          finish_expansion(f, &bases);
         }
+        finish_expansion(f, &bases);
       } else if (n->a) {
         Type *base = frontend_type(f, scope, n->a);
         for (Symbol *p = base == t ? NULL : base->properties; p; p = p->next) {
@@ -7817,6 +7822,21 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       t = frontend_primitive_member(f, scope, receiver, n->text);
       if (!t) {
         t = frontend_member_value(f, receiver, get_property(f, receiver, n->text));
+      }
+      /* During inference of a literal method the shared receiver may still
+       * be under construction. Resolve forward references from its fields. */
+      if (t && t->kind == TYPE_UNKNOWN && f->inferring_returns &&
+          n->a->kind == N_NAME && !strcmp(n->a->text, "this") && receiver->syntax &&
+          receiver->syntax->kind == N_TYPE_OBJECT &&
+          !(receiver->syntax->flags & F_CLASS) &&
+          !check_declared_member(receiver, n->text)) {
+        for (Node *p = receiver->syntax->items; p; p = p->next) {
+          if (p->b && p->b->kind == N_FUNCTION && p->text &&
+              !strcmp(p->text, n->text)) {
+            t = function_type(f, p->b);
+            break;
+          }
+        }
       }
     }
     break;
