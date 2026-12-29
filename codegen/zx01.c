@@ -140,7 +140,7 @@ typedef struct {
   uint32_t next, nil, *value, *spill, *locals, *captures, *blocks;
   uint32_t *numbers, *cell, *local_numbers, *dirty, *named;
   uint32_t *live, *flow, *uses, *word_inputs, *edge_words;
-  uint32_t *flow_args, *argument_mask, *spill_mask;
+  uint32_t *flow_args, *argument_mask, *spill_mask, shared_count;
   uint32_t *unsigned_inputs;
   uint32_t *wire_block;
   unsigned char *bypass;
@@ -1317,10 +1317,15 @@ static uint32_t *analyze(Lower *l) {
   l->argument_mask = defined;
   l->spill_mask = defined + l->width;
   memset(defined, 0, 2 * l->width * sizeof *defined);
+  l->shared_count = 0;
   for (uint32_t i = 0; i < f->registers; ++i) {
     if (l->flow[i] == FLOW_ARGUMENT) {
       l->argument_mask[i / 32] |= 1u << (i % 32);
-    } else if (!l->flow[i]) {
+    } else if (l->flow[i] == FLOW_SHARED) {
+      /* Shared registers never become arguments. Store their indices at
+         the opposite end of the same array, outside every argument list. */
+      l->flow_args[f->registers - ++l->shared_count] = i;
+    } else {
       l->spill_mask[i / 32] |= 1u << (i % 32);
     }
   }
@@ -1389,14 +1394,24 @@ static void flow_block(Lower *l, uint32_t block) {
   push(g, 0);
   uint32_t arguments = 0;
   const uint32_t *live = l->live + block * l->width;
-  for (uint32_t i = 0; i < l->fn->registers; i++) {
-    if (block > 1 && l->flow[i] == FLOW_SHARED) {
-      continue;
+  /* Reset whole spans between shared values. On entry even shared
+     registers have yet to be defined, so clear them as well. */
+  uint32_t start = 0, n = l->fn->registers;
+  uint32_t shared = block > 1 ? l->shared_count : 0;
+  for (uint32_t k = 0; k <= shared; ++k) {
+    uint32_t end = k < shared ? l->flow_args[n - 1 - k] : n;
+    if (start < end) {
+      size_t bytes = (end - start) * sizeof *l->value;
+      memset(l->value + start, 0xff, bytes);
+      memset(l->dirty + start, 0, bytes);
+      memset(l->numbers + start, 0, bytes);
+      memset(l->typed + start, 0, end - start);
     }
-    l->numbers[i] = l->dirty[i] = 0;
-    l->typed[i] = 0;
-    l->value[i] = NONE;
-    if (l->flow[i] == FLOW_ARGUMENT && (live[i / 32] & (1u << (i % 32)))) {
+    start = end + 1;
+  }
+  for (size_t w = 0; w < l->width; ++w) {
+    for (uint32_t mask = live[w] & l->argument_mask[w]; mask; mask &= mask - 1) {
+      uint32_t i = w * 32 + live_index(mask);
       l->flow_args[arguments++] = i;
       uint32_t type = typed_input(l, block, i);
       g->words[count]++;
