@@ -33,6 +33,9 @@ struct system_types {
 };
 
 #include <limits.h>
+#if _POSIX_PIPE_BUF != 512 || PIPE_BUF != 4096
+#error Unexpected Linux pipe atomic write limits
+#endif
 #if !defined(SSIZE_MAX) || SSIZE_MAX < 32767
 #error SSIZE_MAX must be a positive preprocessor constant
 #endif

@@ -10,6 +10,8 @@
 #define MB_LEN_MAX 4
 #define PATH_MAX 4096
 #define NAME_MAX 255
+#define _POSIX_PIPE_BUF 512
+#define PIPE_BUF 4096
 #define SHRT_MIN (-32768)
 #define SHRT_MAX 32767
 #define USHRT_MAX 65535
