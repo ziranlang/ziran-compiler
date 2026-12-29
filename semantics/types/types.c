@@ -3937,6 +3937,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         origin = decl->annotation->items;
       }
     }
+    MemberNames names = count_member_names(f, n->items, t->properties);
     for (Node *prop = n->items; prop;
          prop = prop->next, origin = origin ? origin->next : NULL) {
       if (prop->flags & F_MAPPED) {
@@ -4019,7 +4020,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         /* The parser reports the duplicate name. Check the data property's
          * type and modifiers once both declaration types are available. */
         if (prop->annotation && !(prop->flags & F_METHOD_NAME) && !prop->c &&
-            !prop->d && !frontend_javascript_source(prop->source)) {
+            !prop->d && !frontend_javascript_source(prop->source) &&
+            may_repeat(names, name)) {
           for (Symbol *prior = member->next; prior; prior = prior->next) {
             Node *other = prior->declaration;
             if (other && other->kind == N_PROPERTY && !other->d &&

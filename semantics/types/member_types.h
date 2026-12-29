@@ -153,6 +153,72 @@ static void record_index_keys(Frontend *f, Type *key, Node *index, Node **string
   }
 }
 
+/* Only repeated names need the declaration-order and source checks below.
+ * Keep the original list order for diagnostics and overloads. */
+typedef struct {
+  const char *name;
+  int repeated;
+} MemberNameCount;
+
+typedef struct {
+  MemberNameCount *slots;
+  size_t mask;
+} MemberNames;
+
+static MemberNameCount *member_name_slot(MemberNames names, const char *name) {
+  uint32_t hash = 2166136261u;
+  for (const unsigned char *p = (const unsigned char *)name; *p; ++p) {
+    hash = (hash ^ *p) * 16777619u;
+  }
+  size_t i = hash & names.mask;
+  while (names.slots[i].name && strcmp(names.slots[i].name, name)) {
+    i = (i + 1) & names.mask;
+  }
+  return &names.slots[i];
+}
+
+/* Before resolution only fixed names can be counted. After resolution use
+ * the actual symbol list, including inherited and computed properties. */
+static MemberNames count_member_names(Frontend *f, Node *items, Symbol *properties) {
+  size_t count = 0;
+  for (Node *p = items; p; p = p->next) {
+    if (!p->text || p->d || (p->flags & F_MAPPED)) {
+      return (MemberNames){0};
+    }
+    ++count;
+  }
+  for (Symbol *p = properties; p; p = p->next) {
+    ++count;
+  }
+  if (count < 32) {
+    return (MemberNames){0};
+  }
+  size_t capacity = 64;
+  while (capacity < count * 2) {
+    capacity *= 2;
+  }
+  MemberNames names = {source_alloc(&f->arena, capacity * sizeof(MemberNameCount)),
+                       capacity - 1};
+  while (items || properties) {
+    const char *name;
+    if (items) {
+      name = items->text;
+      items = items->next;
+    } else {
+      name = properties->name;
+      properties = properties->next;
+    }
+    MemberNameCount *slot = member_name_slot(names, name);
+    slot->repeated = slot->name != NULL;
+    slot->name = name;
+  }
+  return names;
+}
+
+static int may_repeat(MemberNames names, const char *name) {
+  return !names.slots || member_name_slot(names, name)->repeated;
+}
+
 /* Check the resolved domain so aliases and reduced unions behave like the
  * equivalent inline key. Boolean literals are invalid keys (TS1268). */
 static int finite_or_generic_index(Type *key) {
@@ -242,13 +308,15 @@ static void check_member_indexes(Frontend *f, Node *shape, Type *type, Type *bas
         numbers->source, numbers->start,
         "TS2413: Number index type is not assignable to string index type.");
   }
+  MemberNames names = count_member_names(f, NULL, type->properties);
   for (Symbol *member = type->properties; member; member = member->next) {
     Node *decl = member->declaration;
     if (!decl || !member->type) {
       continue;
     }
     int duplicate = 0;
-    for (Symbol *other = type->properties; other; other = other->next) {
+    for (Symbol *other = may_repeat(names, member->name) ? type->properties : NULL;
+         other; other = other->next) {
       Node *first = other->declaration;
       if (first && first->source == decl->source && first->start < decl->start &&
           !strcmp(other->name, member->name)) {
