@@ -2820,11 +2820,12 @@ static int generic_ahead(Lexer l, int mode) {
                      : mode < 0 || token_is(&l, "(") || token_is(&l, "`") ||
                            token_is(&l, ".") ||
                            (depth == 0 && !frontend_javascript_source(l.source) &&
-                            (l.token.kind == TOK_END || token_is(&l, ";") ||
-                             token_is(&l, ")") || token_is(&l, ",") ||
-                             token_is(&l, "]") || token_is(&l, "}") ||
-                             token_is(&l, "?.") || token_is(&l, "||") ||
-                             token_is(&l, "&&") || token_is(&l, "??")));
+                            (l.token.kind == TOK_END || l.token.line_break_before ||
+                             token_is(&l, ";") || token_is(&l, ")") ||
+                             token_is(&l, ",") || token_is(&l, "]") ||
+                             token_is(&l, "}") || token_is(&l, "?.") ||
+                             token_is(&l, "||") || token_is(&l, "&&") ||
+                             token_is(&l, "??")));
       }
     }
     lex_next(&l);
@@ -2960,7 +2961,7 @@ Node *parse_expression(Parser *p, int minimum) {
       left->a = parse_expression(p, 2);
       check_yield_result(p, left->a);
     }
-    if (p->yield_scope != YIELD_BODY) {
+    if (p->yield_scope != YIELD_BODY || p->enum_initializer) {
       const char *message =
           p->yield_scope == YIELD_PARAMETER
               ? "TS2523: 'yield' expressions cannot be used in a parameter initializer."
@@ -2970,7 +2971,9 @@ Node *parse_expression(Parser *p, int minimum) {
       }
       source_diagnostic(l->source, left->start, "%s", message);
       check_yield_result(p, left);
-      p->syntax_error = 1;
+      if (p->yield_scope == YIELD_PARAMETER) {
+        p->syntax_error = 1;
+      }
     }
     if (minimum == 1 && token_is(l, ",")) {
       Node *comma = make(p, N_BINARY);
@@ -3120,6 +3123,7 @@ Node *parse_expression(Parser *p, int minimum) {
      * including any parentheses discarded while parsing its primary. */
     size_t receiver_start =
         l->source->text[expression_start] == '(' ? expression_start : left->start;
+    int optional_type_call = 0;
     if (token_is(l, "?.")) {
       optional_chain = 1;
       lex_next(l);
@@ -3164,13 +3168,17 @@ Node *parse_expression(Parser *p, int minimum) {
         left = call;
         continue;
       }
-      Node *get = source_node(l->source, N_GET, receiver_start);
-      get->flags |= F_OPTIONAL;
-      get->a = left;
-      get->name_start = l->token.start;
-      get->text = parse_name(p);
-      left = get;
-      continue;
+      if (token_is(l, "<") && !frontend_javascript_source(l->source)) {
+        optional_type_call = 1;
+      } else {
+        Node *get = source_node(l->source, N_GET, receiver_start);
+        get->flags |= F_OPTIONAL;
+        get->a = left;
+        get->name_start = l->token.start;
+        get->text = parse_name(p);
+        left = get;
+        continue;
+      }
     }
     if (token_take(l, ".")) {
       if (token_is(l, "#")) {
@@ -3203,7 +3211,7 @@ Node *parse_expression(Parser *p, int minimum) {
       left = get;
       continue;
     }
-    if (token_is(l, "<") && generic_ahead(*l, 0)) {
+    if (optional_type_call || (token_is(l, "<") && generic_ahead(*l, 0))) {
       size_t type_start = l->token.start;
       if (left->kind == N_NAME && !strcmp(left->text, "super") &&
           !frontend_javascript_source(l->source)) {
@@ -3222,6 +3230,11 @@ Node *parse_expression(Parser *p, int minimum) {
         parse_append(&types, &tail, parse_type(p));
       } while (token_take(l, ","));
       token_expect(l, ">");
+      if (optional_type_call && !token_is(l, "(")) {
+        source_syntax_diagnostic(l->source, l->token.start, "TS1005: '(' expected.");
+        p->syntax_error = 1;
+        continue;
+      }
       if (!token_is(l, "(") && !token_is(l, "`") && !token_is(l, ".")) {
         /* Instantiation preserves the runtime expression. Unlike a non-null
          * assertion it specializes signatures and retains nullish branches. */
@@ -3252,6 +3265,9 @@ Node *parse_expression(Parser *p, int minimum) {
     }
     if (token_take(l, "(")) {
       Node *call = source_node(l->source, N_CALL, left->start);
+      if (optional_type_call) {
+        call->flags |= F_OPTIONAL;
+      }
       if (p->strict && left->kind == N_NAME && left->text &&
           !strcmp(left->text, "eval")) {
         call->flags |= F_STRICT_EVAL;
@@ -4694,8 +4710,9 @@ static Node *parse_statement_body(Parser *p) {
       int namespace_decl = (token_is(l, "namespace") || token_is(l, "module")) &&
                            after.token.kind == TOK_NAME;
       int named = after.token.kind == TOK_NAME && !after.token.line_break_before;
-      if (token_is(l, "function") || token_is(l, "class") || token_is(l, "enum") ||
-          token_is(l, "var") || token_is(l, "const") || namespace_decl ||
+      if (token_is(l, "export") || token_is(l, "function") || token_is(l, "class") ||
+          token_is(l, "enum") || token_is(l, "var") || token_is(l, "const") ||
+          namespace_decl ||
           (named && (token_is(l, "type") || token_is(l, "interface") ||
                      (token_is(l, "async") && token_is(&after, "function")))) ||
           (token_is(l, "let") &&

@@ -64,7 +64,9 @@ static Node *decorator_expression(Parser *p) {
     Node *call = class_node(value, N_CALL, NULL), *last = NULL;
     call->a = value;
     while (!token_take(l, ")")) {
-      parse_append(&call->items, &last, parse_expression(p, 2));
+      Node *argument = parse_expression(p, 2);
+      check_yield_result(p, argument);
+      parse_append(&call->items, &last, argument);
       if (!token_is(l, ")")) {
         token_expect(l, ",");
       }
