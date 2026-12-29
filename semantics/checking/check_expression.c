@@ -3866,20 +3866,28 @@ static void check_member_decorator(Check *c, Node *call) {
   }
 }
 
-/* Forwarding a generic list to ...T checks the list itself. A parameter
- * declared as ...T[] instead requires each element to be a T. */
-static int forwards_rest_list(Type *fn, Type *spread, size_t index) {
-  if (!fn->rest || index + 1 != fn->arity || !fn->syntax ||
-      fn->syntax->kind != N_TYPE_FUNCTION || !spread->syntax ||
-      spread->syntax->kind != N_TYPE_PARAMETER) {
-    return 0;
+static Node *declared_rest(Type *fn) {
+  Node *decl = fn->syntax;
+  if (!decl || (decl->kind != N_FUNCTION && decl->kind != N_TYPE_FUNCTION)) {
+    return NULL;
   }
-  Node *rest = fn->syntax->items;
+  Node *rest = decl->items;
   while (rest && rest->next) {
     rest = rest->next;
   }
-  return rest && (rest->flags & F_REST) && rest->annotation &&
-         rest->annotation->type == spread;
+  return rest && (rest->flags & F_REST) ? rest->annotation : NULL;
+}
+
+/* The instantiated signature no longer carries its declaration. Check
+ * the original list annotation to distinguish ...T from ...T[]. */
+static int forwards_rest_list(Type *target, Type *fn, Type *spread, size_t index) {
+  if (!fn->rest || index + 1 != fn->arity || !spread->syntax ||
+      spread->syntax->kind != N_TYPE_PARAMETER) {
+    return 0;
+  }
+  Node *list = declared_rest(target);
+  return list && list->type && list->type->syntax &&
+         list->type->syntax->kind == N_TYPE_PARAMETER;
 }
 
 /* Fixed tuple spreads contribute multiple slots to the same argument list. */
@@ -4970,8 +4978,16 @@ static Type *call(Check *c, Node *n, Type *context) {
     /* An excess argument diagnostic spans the expression. A diagnostic
      * on the leading identifier sorts before the whole argument. */
     size_t end = at != n && at->kind == N_BINARY ? at->name_start : position;
+    /* An empty inferred prefix can erase the variadic slot from the
+     * expanded signature. Missing suffix arguments still fail as a list. */
+    Node *list = declared_rest(target);
+    int suffix = fn->rest_tail != 0;
+    if (list && list->kind == N_TYPE_TUPLE && list->type && list->type->rest_tail &&
+        expanded + list->type->required >= target->required) {
+      suffix = 1;
+    }
     source_range_diagnostic(at->source, position, end,
-                            fn->rest_tail && expanded < required
+                            suffix && expanded < required
                                 ? "TS2345: Arguments do not satisfy the rest tuple."
                             : overload_gap
                                 ? "TS2575: No overload expects this number of "
@@ -5020,7 +5036,7 @@ static Type *call(Check *c, Node *n, Type *context) {
       do {
         Type *parameter = call_parameter_at(fn, i, expanded + open_count);
         if (!invalid_arguments && parameter &&
-            !(spread == parameter && forwards_rest_list(fn, spread, i)) &&
+            !(spread == parameter && forwards_rest_list(target, fn, spread, i)) &&
             !check_assignable(element ? element->type : item, parameter, 0)) {
           source_diagnostic(
               a->source, a->start,

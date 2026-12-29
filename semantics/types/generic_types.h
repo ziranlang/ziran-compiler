@@ -289,17 +289,32 @@ static int identical_argument(Type *left, Type *right, const ArgumentPair *path)
     return left->element->kind == right->element->kind &&
            !strcmp(left->name, right->name);
   }
-  Node *decl = left->scope ? left->scope->owner : NULL;
-  if (!decl || !right->scope || right->scope->owner != decl ||
-      (decl->kind != N_INTERFACE && decl->kind != N_TYPE) || !decl->type_parameters) {
-    return 0;
-  }
   for (const ArgumentPair *p = path; p; p = p->previous) {
     if (p->left == left && p->right == right) {
       return 1;
     }
   }
   ArgumentPair current = {left, right, path};
+  /* Reassembling a receiver from a prefix and suffix makes a new tuple.
+   * Equal fixed slots still denote the same application, including when
+   * the interface recursively mentions itself in a method signature. */
+  if (left->kind == ZX_ARRAY && left->syntax && right->syntax &&
+      left->syntax->kind == N_TYPE_TUPLE && right->syntax->kind == N_TYPE_TUPLE &&
+      !left->rest && !right->rest && left->readonly_array == right->readonly_array &&
+      left->required == right->required && left->arity == right->arity) {
+    Node *a = left->syntax->items, *b = right->syntax->items;
+    for (; a && b; a = a->next, b = b->next) {
+      if (!a->type || !b->type || !identical_argument(a->type, b->type, &current)) {
+        return 0;
+      }
+    }
+    return !a && !b;
+  }
+  Node *decl = left->scope ? left->scope->owner : NULL;
+  if (!decl || !right->scope || right->scope->owner != decl ||
+      (decl->kind != N_INTERFACE && decl->kind != N_TYPE) || !decl->type_parameters) {
+    return 0;
+  }
   for (Node *p = decl->type_parameters; p; p = p->next) {
     Symbol *a = frontend_find(left->scope, p->text, 1);
     Symbol *b = frontend_find(right->scope, p->text, 1);
@@ -642,8 +657,23 @@ static Type *infer_index_value(Frontend *f, Type *value, const char *key) {
   return result;
 }
 
-/* The variadic part of a tuple excludes both fixed ends. Retain flags on
- * the captured positions, without linking the synthetic type to the suffix. */
+/* Keep slot flags without linking the captured tuple to the suffix. */
+static Type *tuple_range(Frontend *f, Type *value, Node *rest, size_t prefix,
+                         size_t end) {
+  Node *tuple = source_node(rest->source, N_TYPE_TUPLE, rest->start);
+  Node **tail = &tuple->items;
+  size_t i = 0;
+  for (Node *p = value->syntax->items; p && i < end; p = p->next, i++) {
+    if (i >= prefix) {
+      *tail = source_node(rest->source, p->kind, p->start);
+      **tail = *p;
+      tail = &(*tail)->next;
+    }
+  }
+  *tail = NULL;
+  return frontend_type(f, NULL, tuple);
+}
+
 static Type *tuple_middle(Frontend *f, Type *value, Node *rest, size_t prefix) {
   if (!value->syntax || value->syntax->kind != N_TYPE_TUPLE) {
     return value;
@@ -655,19 +685,7 @@ static Type *tuple_middle(Frontend *f, Type *value, Node *rest, size_t prefix) {
   if (suffix > value->arity) {
     suffix = value->arity;
   }
-  Node *tuple = source_node(rest->source, N_TYPE_TUPLE, rest->start);
-  Node **tail = &tuple->items;
-  size_t i = 0;
-  for (Node *p = value->syntax->items; p && i < value->arity - suffix;
-       p = p->next, i++) {
-    if (i >= prefix) {
-      *tail = source_node(rest->source, p->kind, p->start);
-      **tail = *p;
-      tail = &(*tail)->next;
-    }
-  }
-  *tail = NULL;
-  return frontend_type(f, NULL, tuple);
+  return tuple_range(f, value, rest, prefix, value->arity - suffix);
 }
 
 static int bare_parameter(const Node *type, const char *name) {
@@ -2699,6 +2717,24 @@ static Node *tuple_callback_expression(Frontend *f, Node *expr, Node *params,
   return copy;
 }
 
+/* Count supplied positions, including fixed spreads. An open spread can
+ * only be split after reaching a callback's own unbounded rest. */
+static size_t supplied_width(Frontend *f, Scope *scope, Node *args, Type *fn) {
+  size_t width = 0;
+  for (Node *arg = args; arg; arg = arg->next) {
+    if (!(arg->flags & F_SPREAD)) {
+      width++;
+      continue;
+    }
+    Type *spread = frontend_infer(f, scope, arg->a);
+    if (!spread->syntax || spread->syntax->kind != N_TYPE_TUPLE || spread->rest) {
+      return fn && fn->rest && width + 1 >= fn->arity ? fn->arity : SIZE_MAX;
+    }
+    width += spread->arity;
+  }
+  return width;
+}
+
 /* In (...args: [...A, ...B]) the following ...a: A tells us how many
  * callback parameters belong to A. An open rest remains available in B
  * even after some of its elements have been supplied. */
@@ -2716,21 +2752,9 @@ static Type *infer_callback_split(Frontend *f, Scope *scope, Node *formal, Node 
       !strcmp(left->a->text, right->a->text) || fn->rest_tail || fn->next) {
     return NULL;
   }
-  size_t fixed = fn->arity - fn->rest, width = 0;
-  for (Node *arg = args; arg; arg = arg->next) {
-    if (arg->flags & F_SPREAD) {
-      Type *spread = frontend_infer(f, scope, arg);
-      if (spread->syntax && spread->syntax->kind == N_TYPE_TUPLE && !spread->rest) {
-        width += spread->arity;
-      } else if (fn->rest && width >= fixed) {
-        width = fn->arity;
-        break;
-      } else {
-        return NULL;
-      }
-    } else {
-      width++;
-    }
+  size_t fixed = fn->arity - fn->rest, width = supplied_width(f, scope, args, fn);
+  if (width == SIZE_MAX) {
+    return NULL;
   }
   if (bare_parameter(right->a, param)) {
     return frontend_parameter_tuple(f, input, fn, width < fixed ? width : fixed);
@@ -2741,6 +2765,48 @@ static Type *infer_callback_split(Frontend *f, Scope *scope, Node *formal, Node 
     prefix.rest = 0;
   }
   return frontend_parameter_tuple(f, input, &prefix, 0);
+}
+
+/* For a method on Container<[...P, ...S]>, ...args: P fixes the split
+ * point. Both halves come from the receiver so a bad supplied argument
+ * is diagnosed at its position and cannot change the receiver's type. */
+static Type *receiver_tuple_part(Frontend *f, Scope *scope, Node *decl, Type *receiver,
+                                 Node *args, const char *param) {
+  Node *pattern = decl->items->annotation, *rest = decl->items->next;
+  if (!pattern || pattern->kind != N_TYPE_NAME || !rest || !(rest->flags & F_REST) ||
+      !receiver->scope || !receiver->scope->owner) {
+    return NULL;
+  }
+  Symbol *alias = frontend_resolve(frontend_find(decl->scope, pattern->text, 1));
+  if (!alias || alias->declaration != receiver->scope->owner) {
+    return NULL;
+  }
+  Node *formal = alias->declaration->type_parameters;
+  for (Node *item = pattern->items; item && formal;
+       item = item->next, formal = formal->next) {
+    Node *left = item->kind == N_TYPE_TUPLE ? item->items : NULL;
+    Node *right = left ? left->next : NULL;
+    if (!right || right->next || !(left->flags & F_REST) || !(right->flags & F_REST) ||
+        !left->a || left->a->kind != N_TYPE_NAME || !right->a ||
+        right->a->kind != N_TYPE_NAME || !strcmp(left->a->text, right->a->text) ||
+        !bare_parameter(rest->annotation, left->a->text) ||
+        (!bare_parameter(left->a, param) && !bare_parameter(right->a, param))) {
+      continue;
+    }
+    Symbol *binding = frontend_find(receiver->scope, formal->text, 1);
+    Type *list = binding ? binding->type : NULL;
+    if (!list || !list->syntax || list->syntax->kind != N_TYPE_TUPLE || list->rest) {
+      return NULL;
+    }
+    size_t width = supplied_width(f, scope, args, NULL);
+    if (width == SIZE_MAX) {
+      return NULL;
+    }
+    return bare_parameter(left->a, param)
+               ? tuple_range(f, list, left, 0, width)
+               : tuple_range(f, list, right, width, list->arity);
+  }
+  return NULL;
 }
 
 static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *fn,
@@ -2765,7 +2831,10 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
       Type *deferred = NULL;
       Node *actual = call->items;
       Node *first = fn->receiver ? decl->items->next : decl->items;
-      for (Node *p = first; p; p = p->next, actual = actual->next) {
+      if (fn->receiver && !fn->implicit_receiver && receiver && decl->items) {
+        value = receiver_tuple_part(f, scope, decl, receiver, actual, param->text);
+      }
+      for (Node *p = value ? NULL : first; p; p = p->next, actual = actual->next) {
         if ((param->flags & F_CONST) &&
             (value = infer_const_argument(f, scope, p, param, actual))) {
           break;
