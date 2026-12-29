@@ -994,7 +994,7 @@ static void incompatible_operands(Node *n) {
 }
 
 /* A compound assignment first applies the underlying operator to the
- * narrowed read type, then checks its result against the declared target. */
+ * narrowed read type, then checks its result against the writable type. */
 static Type *arithmetic(Check *c, Node *n, Type *a, Type *b) {
   int add = !strcmp(n->text, "+") || !strcmp(n->text, "+=");
   int string = frontend_kind(a) == ZX_STRING || frontend_kind(b) == ZX_STRING;
@@ -7678,14 +7678,21 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           read = a;
         }
         size_t before = c->frontend->arena.diagnostic_count;
-        t = arithmetic(c, n, declared_read(c, n->a, read), right);
-        if (before == c->frontend->arena.diagnostic_count && a &&
-            !(t->kind == ZX_NUMBER && frontend_kind(a) == ZX_NUMBER)) {
-          require_type(n->a, t, a);
+        read = declared_read(c, n->a, read);
+        t = arithmetic(c, n, read, right);
+        /* A compound write depends on the previous value. Widen literal
+         * reads but retain the narrowed domain, even when the result is any.
+         * A property may have a separate setter type. */
+        Type *target = n->a->kind == N_NAME ? literal_base(c->frontend, read) : a;
+        if (before == c->frontend->arena.diagnostic_count && target &&
+            !(t->kind == ZX_NUMBER && frontend_kind(target) == ZX_NUMBER)) {
+          require_type(n->a, t, target);
         }
+        /* Reading an uninitialized variable cannot establish assignment.
+         * Leave any independent writes in the right operand intact. */
         if (before == c->frontend->arena.diagnostic_count && n->a->kind == N_NAME &&
-            a) {
-          check_assign(c, n->a, t);
+            !(n->a->flags & F_UNASSIGNED_READ)) {
+          check_assign(c, n->a, target);
         }
         break;
       }

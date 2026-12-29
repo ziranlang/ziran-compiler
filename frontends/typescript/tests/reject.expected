@@ -3,6 +3,7 @@ assertion-call-target.ts TS2775@2:1 TS2776@4:1
 brand-test-operand.ts TS2571@4:21
 callback-inference-errors.ts TS7008@3:13 TS2322@8:7 TS2322@9:7 TS2322@16:7 TS2322@19:9 TS2322@26:7 TS2322@36:13
 class-override-missing.ts TS4113@7:14 TS4113@15:19
+compound-flow.ts TS2454@2:1 TS2454@3:1 TS2454@3:11 TS2454@4:1 TS18050@10:10 TS18050@11:10 TS2322@15:1 TS2322@16:7
 computed-member-key-function.ts TS2322@4:7
 computed-member-key.ts TS2741@10:7 TS7053@12:1 TS2322@13:36
 computed-this-nested.ts TS1166@4:12 TS2465@4:13 TS2729@4:18 TS1166@5:5 TS2465@5:6 TS2339@5:11 TS1166@6:5 TS2465@6:6 TS2339@6:11
