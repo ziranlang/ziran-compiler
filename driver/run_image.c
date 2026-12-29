@@ -13,6 +13,8 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #ifdef _WIN32
 #include "../../platform/process.h"
 #include "../../platform/windows/providers.h"
@@ -879,7 +881,6 @@ static int memory_file(const char *name, const void *data, size_t length) {
 
 #ifdef __linux__
 #ifndef __ANDROID__
-#include <sys/stat.h>
 
 /* Large regular files can go straight into the runner's immutable memory
  * file. Map those same bytes for validation and provider discovery. Keep the
