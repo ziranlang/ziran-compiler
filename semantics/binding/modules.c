@@ -3943,6 +3943,30 @@ static void link_value_parents(Frontend *f) {
   f->value_parents = load_module(f, path, f->builtins, 1, NULL);
 }
 
+/* An application image keeps its ziran.toml [app] renderer, so ziran-run starts on
+ * the renderer that a native build links (zx/ui/host.c). */
+static void attach_renderer(Frontend *f) {
+  const char *root = package_import_root(f);
+  int line = 0;
+  const char *renderer =
+      root ? package_app_detail(f->runtime, &f->arena, root, "renderer", &line) : NULL;
+  if (!renderer) {
+    return;
+  }
+  if (strcmp(renderer, "cpu") && strcmp(renderer, "gpu")) {
+    zx_error("%s:%d: renderer must be \"gpu\" or \"cpu\", got \"%s\"",
+             package_path(&f->arena, root, PACKAGE_MANIFEST), line, renderer);
+  }
+  ZxProgram *program = &f->runtime->program;
+  program->resources =
+      grow(program->resources, program->resource_count + 1, sizeof *program->resources);
+  ZxResource *resource = &program->resources[program->resource_count++];
+  *resource = (ZxResource){.mime = strdup("application/vnd.ziran.renderer"),
+                           .bytes = (unsigned char *)strdup(renderer),
+                           .length = strlen(renderer),
+                           .value = zx_void()};
+}
+
 /* Compiles INPUT into RUNTIME, or returns 0 when a package can give Python dictionaries
  * and PYTHON_MAPS says that none does. */
 static int compile_source(ZxRuntime *runtime, const char *input,
@@ -4237,6 +4261,9 @@ static int compile_source(ZxRuntime *runtime, const char *input,
                              .bytes = (unsigned char *)strdup(descriptor),
                              .length = (size_t)length,
                              .value = zx_void()};
+  }
+  if (!zx_image_is_library(f.runtime)) {
+    attach_renderer(&f);
   }
   frontend_pack_website(&f);
 #ifdef __linux__
