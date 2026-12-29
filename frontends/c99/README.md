@@ -46,3 +46,11 @@ Temporary object staging lives outside source and is removed after use.
 The fixture `tests/main.c` covers preprocessing, records, compound literals,
 loops, `switch`, string functions and narrowing conversions. Its validated
 saved image must print exactly what the host C compiler's native build prints.
+
+`<sys/wait.h>` reuses the guest ID types and decodes Linux wait words, including
+those returned by `system()` on Linux. The macros need no host imports. The
+process provider's blocking `wait` accepts a host PID without image ownership
+tracking and returns only an exit code or -1 for a signal. It cannot safely
+implement `wait`, `waitpid` or `waitid`, so the header exposes only status
+macros, selectors and options. `tests/sys_wait.c` compares the guest decoding
+with the native C library across all 16-bit status words.
