@@ -400,8 +400,9 @@ static const char *logical_lines(C99 *c, const char *text, size_t *length) {
         goto translate;
       }
       if (ch == '\\' && *length - first >= 2 &&
-          (text[first + 1] == '\n' || (text[first + 1] == '\r' && *length - first >= 3 &&
-                                       text[first + 2] == '\n'))) {
+          (text[first + 1] == '\n' ||
+           (text[first + 1] == '\r' && *length - first >= 3 &&
+            text[first + 2] == '\n'))) {
         goto translate;
       }
       first++;
@@ -476,6 +477,8 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
     memset(c->tokens + c->count, 0,
            (c->capacity_tokens - c->count) * sizeof *c->tokens);
   }
+  char *digits = NULL;
+  size_t digits_left = 0;
   size_t i = 0;
   while (i < length) {
     char ch = text[i];
@@ -569,6 +572,8 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
         (ch == '.' && i + 1 < length && (unsigned char)text[i + 1] - '0' < 10u)) {
       size_t start = i;
       int is_float = 0;
+      unsigned decimal = 0;
+      size_t decimal_end = start;
       if (ch == '0' && i + 1 < length && (text[i + 1] == 'x' || text[i + 1] == 'X')) {
         i += 2;
         while (i < length && (isxdigit((unsigned char)text[i]) || text[i] == '.')) {
@@ -588,11 +593,18 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
           }
         }
       } else {
-        while (i < length && ((unsigned char)text[i] - '0' < 10u || text[i] == '.')) {
-          if (text[i] == '.') {
-            is_float = 1;
-          }
-          i++;
+        /* Accumulate while scanning. Only use the result for at most nine
+         * digits, so unsigned wrap on longer spellings is immaterial. */
+        while (i < length && (unsigned char)text[i] - '0' < 10u) {
+          decimal = decimal * 10 + (text[i++] - '0');
+        }
+        decimal_end = i;
+        if (i < length && text[i] == '.') {
+          is_float = 1;
+          do {
+            i++;
+          } while (i < length &&
+                   ((unsigned char)text[i] - '0' < 10u || text[i] == '.'));
         }
         if (i < length && (text[i] == 'e' || text[i] == 'E')) {
           size_t ahead = i + 1;
@@ -617,6 +629,25 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
       }
       t->kind = C_TOK_INT;
       t->length = i - start;
+      size_t digit_count = decimal_end - start;
+      int unsigned_suffix = i == decimal_end + 1 &&
+                            (text[decimal_end] == 'u' || text[decimal_end] == 'U');
+      if ((i == decimal_end || unsigned_suffix) && digit_count <= 9 &&
+          (ch != '0' || digit_count == 1)) {
+        /* Keep exact, NUL-terminated spellings for macro expansion. Pack
+         * them into zero-filled arena storage instead of allocating per token. */
+        if (digits_left <= t->length) {
+          digits_left = length < 1024 ? 64 : 1024;
+          digits = source_alloc(&c->frontend->arena, digits_left);
+        }
+        memcpy(digits, text + start, t->length);
+        t->text = digits;
+        digits += t->length + 1;
+        digits_left -= t->length + 1;
+        t->literal_kind = unsigned_suffix ? C_UINT : C_INT;
+        t->value.integer = decimal;
+        continue;
+      }
       t->text = source_text(&c->frontend->arena, text + start, t->length);
       if (!c99_number_token(t)) {
         /* Token pasting may supply a suffix, as in UINT64_C(18446744073709551615). */
@@ -745,7 +776,9 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
       }
     }
     t->kind = (unsigned char)ch;
-    t->text = source_punctuation(&c->frontend->arena, text + i, 1);
+    t->text = first < 128 && source_single_punctuation[first][0]
+                  ? source_single_punctuation[first]
+                  : source_text(&c->frontend->arena, text + i, 1);
     t->length = 1;
     i++;
   }

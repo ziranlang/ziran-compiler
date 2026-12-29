@@ -35,6 +35,22 @@ def main():
                           b'return !(n == 11 && n >= 1 && n <= 12 && n != 0) || s[1] != 10; %>')
         invoke('build', entry, '-o', 'punctuation.zx')
         invoke('run', 'punctuation.zx')
+        # Cross multiple spelling buffers and retain tokens for # and ##.
+        values = ','.join(f'{i}u' for i in range(750))
+        entry.write_text('#define SHOW(x) #x\n#define JOIN(x, y) x ## y\n'
+                         '#define EARLY 987654321U\n'
+                         'static unsigned values[] = {' + values + r"""};
+int main(void) {
+    for (unsigned i = 0; i < 750u; i++) if (values[i] != i) return 1;
+    if (EARLY != 987654321 || JOIN(123456789, 0) != 1234567890) return 2;
+    if (sizeof(SHOW(123456789u)) != 11 || SHOW(123456789U)[9] != 'U') return 3;
+    if (0u - 1 != 4294967295U || 999999999U - 1000000000 != 4294967295UL) return 4;
+    if (010 != 8 || 010U != 8 || 0x10 != 16 || 12L != 12 || 7ULL != 7) return 5;
+    return .5 + 1.5 != 2 || 10e-1 != 1 || 13.f != 13 || 123456789 != 123456789L;
+}
+""")
+        invoke('build', entry, '-o', 'numbers.zx')
+        invoke('run', 'numbers.zx')
         # Put the first translation at every byte of the second scan word.
         # A trigraph or a spliced newline can end beyond that word.
         for marker in (b'??/\r\n', b'\\\n', b'\\\r\n'):
