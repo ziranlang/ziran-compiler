@@ -102,7 +102,7 @@ typedef struct {
   int wrappers, box_values;
   int futures;
   int synchronizers;
-  int functions, awt_multicast, awt_adapters, text_hits;
+  int functions, awt_multicast, awt_adapters, text_hits, source_visitors;
   int io_errors, detail_errors, stack_frames, diagnostics;
   int pipelines, util_errors, sql_errors, rows, trees, inputs, arrays, buffers,
       sequences, maps, vectors, geometry, calendar, swing, atomics, printing, images,
@@ -1000,6 +1000,7 @@ static int future_type(const char *name);
 #include "synchronizers.h"
 #include "functions.h"
 #include "awt_multicast.h"
+#include "source_visitors.h"
 #include "trees.h"
 #include "streams.h"
 #include "data_buffers.h"
@@ -1022,6 +1023,10 @@ static const char *imported_type(Java *j, const char *name) {
     return alias->type;
   }
   Name *declared = lookup(j->declared_types, name);
+  const char *visitor = source_visitor_type(j, declared ? declared->type : name);
+  if (visitor) {
+    return visitor;
+  }
   if (declared && declared->type && function_type(declared->type) &&
       (!lookup(j->android_types, name) || lookup(j->android_actions, declared->type))) {
     return declared->type;
@@ -1034,6 +1039,10 @@ static const char *imported_type(Java *j, const char *name) {
 
 static const char *mapped_type(Java *j, const char *base) {
   base = imported_type(j, base);
+  if (j->source_visitors &&
+      (!strcmp(base, "$JavaTree") || !strcmp(base, "$JavaDocTree"))) {
+    return format(j, "(%s|null)", base);
+  }
   const SparseArrayType *sparse = sparse_array(j, base);
   if (sparse) {
     return sparse_storage(j, sparse, base);
@@ -1492,6 +1501,13 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
     expect(j, ">");
   }
   j->depth--;
+  /* R and P erase to Object in the imported JDK visitor contracts. */
+  if (j->source_visitors &&
+      (!strcmp(name, "$JavaTreeVisitor") || !strcmp(name, "$JavaDocTreeVisitor") ||
+       !strcmp(name, "$JavaSimpleTreeVisitor") ||
+       !strcmp(name, "$JavaSimpleDocTreeVisitor"))) {
+    return name;
+  }
   return format(j, "%s>", prefix);
 }
 
@@ -3244,6 +3260,10 @@ static const char *operand(Java *j, int *bounded) {
     if (awt_callback_type(import ? import->type : kind)) {
       write_word(j, "!");
     }
+  }
+  if (kind && j->source_visitors && token_is(&j->l, ".") &&
+      (!strcmp(kind, "$JavaTree") || !strcmp(kind, "$JavaDocTree"))) {
+    write_word(j, "!");
   }
   const HealthUnit *reading = NULL;
   for (;;) {
@@ -5654,6 +5674,12 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.builders || j.redirect || j.logging || j.vectors) {
     wrap(&j, 0, builder_support, "");
+  }
+  if (j.source_visitors & 1) {
+    wrap(&j, 0, java_tree_visitor, "");
+  }
+  if (j.source_visitors & 2) {
+    wrap(&j, 0, java_doctree_visitor, "");
   }
   if (j.text_hits) {
     wrap(&j, 0, text_hit_support, "");
