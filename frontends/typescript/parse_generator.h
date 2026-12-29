@@ -145,12 +145,33 @@ static Node *gen_throw(Generator *g, const char *name) {
   return n;
 }
 
-static void gen_case(Generator *g, int state, Node *steps, int handler) {
+static Node *gen_last(Node *n) {
+  while (n->next) {
+    n = n->next;
+  }
+  return n;
+}
+
+static Node *gen_labelled_steps(Generator *g, int state, Node *steps, int handler) {
   Node *label = gen_node(g, N_CASE, NULL);
   label->a = gen_number(g, state);
   Node *route = label->next = gen_assign(g, "#handler", gen_number(g, handler));
   route->next = steps;
-  parse_append(&g->dispatch->items, &g->tail, label);
+  return label;
+}
+
+static void gen_case(Generator *g, int state, Node *steps, int handler) {
+  parse_append(&g->dispatch->items, &g->tail,
+               gen_labelled_steps(g, state, steps, handler));
+}
+
+/* The switch tests labels in order. Put suspension points before internal
+ * states reached by direct jumps. The terminal state is already present,
+ * and every entry ends in an explicit transfer, so none falls through. */
+static void gen_entry(Generator *g, int state, Node *steps, int handler) {
+  Node *entry = gen_labelled_steps(g, state, steps, handler);
+  gen_last(entry)->next = g->dispatch->items;
+  g->dispatch->items = entry;
 }
 
 static int gen_state(Generator *g, Node *steps, int handler) {
@@ -165,7 +186,9 @@ static int gen_resume(Generator *g, int next, GeneratorFlow flow) {
   Node *fail = gen_test(g, 2, gen_throw(g, "#sent"));
   Node *close = fail->next = gen_test(g, 1, gen_leave(g, flow, gen_name(g, "#sent")));
   close->next = gen_jump(g, next);
-  return gen_state(g, fail, flow.handler);
+  int state = ++g->states;
+  gen_entry(g, state, fail, flow.handler);
+  return state;
 }
 
 static Node *gen_get(Generator *g, const char *target, const char *key) {
@@ -322,7 +345,7 @@ static int gen_delegate(Generator *g, Node *value, int next, GeneratorFlow flow)
     done->next->next = gen_node(g, N_RETURN, NULL);
     done->next->next->a = gen_name(g, "#result");
   }
-  gen_case(g, resume, method, flow.handler);
+  gen_entry(g, resume, method, flow.handler);
 
   Node *open = gen_assign(g, "#delegate", value);
   Node *lookup = open->next =
@@ -874,13 +897,6 @@ static Node *gen_open_async(Generator *g, const char *iterator, const char *sync
   return open;
 }
 
-static Node *gen_last(Node *n) {
-  while (n->next) {
-    n = n->next;
-  }
-  return n;
-}
-
 /* Whether N has a jump of KIND that leaves it: to LABEL, or else to the nearest loop.
  */
 static int gen_leaves(const Node *n, int kind, const char *label) {
@@ -1421,12 +1437,6 @@ static Node *gen_method(Generator *g, const char *name, int operation) {
   fn->items->flags = F_OPTIONAL;
   if (g->ecma_async) {
     fn->a = gen_queued(g, operation);
-  } else if (g->async) {
-    /* Python's outer request object rejects concurrent resumes before calling
-     * this private iterator. It needs neither a queue nor its finalizer. */
-    Node *ret = gen_node(g, N_RETURN, NULL);
-    ret->a = gen_request(g, operation);
-    fn->a = gen_block(g, ret);
   } else {
     Node *guard = gen_node(g, N_IF, NULL);
     guard->a = gen_name(g, "#running");
@@ -1470,11 +1480,15 @@ static void generator_body(Node *fn) {
   gen_local(&g, "#exception", NULL, NULL);
   gen_local(&g, "#return", NULL, NULL);
   Node *step = gen_node(&g, N_FUNCTION, "#resume");
-  step->flags = F_ARROW | (g.async ? F_ASYNC : 0);
+  /* The Python request already runs in an async task. Its private iterator
+   * is called only inside that task, so any await in the generator can suspend
+   * the same stack, just like an await inside a protected block. Only the
+   * ECMAScript iterator has to return a promise for each step. */
+  step->flags = F_ARROW | (g.ecma_async ? F_ASYNC : 0);
   step->items = gen_param(&g, "#operation", "number");
   step->items->next = gen_param(&g, "#sent", "any");
-  step->annotation = gen_node(&g, N_TYPE_NAME, g.async ? "Promise" : "any");
-  if (g.async) {
+  step->annotation = gen_node(&g, N_TYPE_NAME, g.ecma_async ? "Promise" : "any");
+  if (g.ecma_async) {
     step->annotation->items = gen_node(&g, N_TYPE_NAME, "any");
   }
   /* A caught exception transfers to the handler active at the suspension
@@ -1498,7 +1512,20 @@ static void generator_body(Node *fn) {
   save->next = gen_assign(&g, "#pc", gen_name(&g, "#handler"));
   recover->b = gen_block(&g, save);
   Node *close = gen_assign(&g, "#pc", gen_number(&g, 0));
-  close->next = gen_throw(&g, "#caught");
+  if (g.async && !g.ecma_async) {
+    /* The private Python iterator has a single consumer. Report uncaught
+     * errors to it here, without a second protected call around every step.
+     * A yielded exception is still an ordinary value with done=false. */
+    Node *failure = close->next = gen_node(&g, N_RETURN, NULL);
+    failure->a = gen_node(&g, N_OBJECT, NULL);
+    Node *done = failure->a->items = gen_node(&g, N_PROPERTY, "done");
+    done->a = gen_node(&g, N_BOOL, NULL);
+    done->a->number = 1;
+    Node *error = done->next = gen_node(&g, N_PROPERTY, "error");
+    error->a = gen_name(&g, "#caught");
+  } else {
+    close->next = gen_throw(&g, "#caught");
+  }
   recover->c = gen_block(&g, close);
   attempt->c = gen_block(&g, recover);
   Node *loop = gen_node(&g, N_WHILE, NULL);
@@ -1535,9 +1562,14 @@ static void generator_body(Node *fn) {
   }
   Node *ret = gen_node(&g, N_RETURN, NULL);
   ret->a = gen_node(&g, N_OBJECT, NULL);
-  Node *next = ret->a->items = gen_method(&g, "next", 0);
-  next->next = gen_method(&g, "return", 1);
-  next->next->next = gen_method(&g, "throw", 2);
+  if (g.async && !g.ecma_async) {
+    Node *resume = ret->a->items = gen_node(&g, N_PROPERTY, "resume");
+    resume->a = gen_name(&g, "#resume");
+  } else {
+    Node *next = ret->a->items = gen_method(&g, "next", 0);
+    next->next = gen_method(&g, "return", 1);
+    next->next->next = gen_method(&g, "throw", 2);
+  }
   parse_append(&g.body->items, &g.locals, ret);
   /* Creation is synchronous even when the resume method is async. */
   if (g.async) {
