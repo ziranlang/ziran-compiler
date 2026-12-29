@@ -104,7 +104,7 @@ typedef struct Python {
   int converts;
   /* Something reads where an error was raised. */
   int names_traces, uses_code, generator_state, generator_frames, coroutine_info,
-      in_coroutine, uses_cells, checks_recursion;
+      in_coroutine, coroutine_methods, has_coroutines, uses_cells, checks_recursion;
   const char *outer_name;
   /* Nothing can read the annotations of functions, so they are left out. The names that
    * the program reads then tell which imported types it needs. */
@@ -2169,6 +2169,7 @@ static int converts(Tree *n) {
 
 static void collect_globals(Python *p, Tree *n) {
   collect_members(p, n);
+  p->has_coroutines |= is(n, "AsyncFunctionDef");
   if (is(n, "Constant") && is(field(n, "value"), "str")) {
     const char *quoted = field(n, "value")->text;
     size_t length = strlen(quoted);
@@ -2212,6 +2213,7 @@ static void collect_globals(Python *p, Tree *n) {
   if (*read && !strchr(read, ' ')) {
     p->uses_cells |= !strcmp(read, "__closure__");
     p->checks_recursion |= !strcmp(read, "setrecursionlimit");
+    p->coroutine_methods |= listed(" send throw close ", read);
     p->coroutine_info |= listed(
         " CoroutineType cr_code cr_origin cr_frame cr_running cr_suspended cr_await ",
         read);
@@ -2864,11 +2866,23 @@ static int constant_integer(Python *p, Tree *n, unsigned depth, double *out) {
   return fold_integer_op(p, field(n, "op"), x, y, out);
 }
 
+/* An await in a manually resumable coroutine yields its operand. Synthetic
+ * expression scopes must delegate those yields to the same caller. */
+static int resumable(Python *p) {
+  return p->in_coroutine && p->coroutine_methods;
+}
+
+static const char *wait_operator(Python *p) {
+  return resumable(p) ? "yield " : "await ";
+}
+
 static void comparison(Python *p, Tree *n) {
   Tree *op = field(n, "ops"), *rhs = field(n, "comparators");
   int chain = more(op) != NULL, waits = chain && suspends(p, n);
   if (chain) {
-    emit(p, waits ? "(await (async()=>{let $r,$left=" : "(()=>{let $r,$left=");
+    emit(p, waits && resumable(p) ? "(yield* (function*(){let $r,$left="
+            : waits               ? "(await (async()=>{let $r,$left="
+                                  : "(()=>{let $r,$left=");
   } else {
     operator_call(p, operator_name(p, op), "$compare");
   }
@@ -3231,14 +3245,14 @@ static void call(Python *p, Tree *n) {
   if (boxed && p->names_traces) {
     /* A synchronous Python call around asyncio.run still has a caller when
      * the generated async function starts or resumes on a later turn. */
-    emit(p, "(await $syncCallers.invoke($runningCalls(),");
+    emit(p, "(%s$syncCallers.invoke($runningCalls(),", wait_operator(p));
     name_ref(p, fn);
     arguments(p, n, 1);
     emit(p, ")).$value");
     return;
   }
   if (run || boxed) {
-    emit(p, "(await ");
+    emit(p, "(%s", wait_operator(p));
   }
   if (fn->module_call) {
     emit(p, "$moduleCall(");
@@ -3380,6 +3394,7 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
   int named = consumer && !waits && p->names_traces;
   emit(p, generator && p->generator_state ? "$generatorState.mark((function*("
           : generator                     ? "$generatorTypes.mark((function*("
+          : waits && resumable(p)         ? "(yield* (function*("
           : waits                         ? "(await (async("
           : named                         ? "(function genexpr("
                                           : "((");
@@ -3390,7 +3405,9 @@ static void comp(Python *p, Tree *n, const PyConsumer *consumer) {
   } else {
     emit(p, "$outer");
   }
-  emit(p, generator ? "){" : named ? "){let $out=" : ")=>{let $out=");
+  emit(p, generator                          ? "){"
+          : named || (waits && resumable(p)) ? "){let $out="
+                                             : ")=>{let $out=");
   if (!generator) {
     emit(p, "%s;",
          consumer ? consumer->initial
@@ -3682,7 +3699,9 @@ static void expr(Python *p, Tree *n) {
     /* A box keeps the await from running a coroutine that is only a value. */
     int waits = suspends(p, n);
     const char *box = waits ? "[" : "", *end = waits ? "]" : "";
-    emit(p, waits ? "(await (async()=>{let $x;" : "(()=>{let $x;");
+    emit(p, waits && resumable(p) ? "(yield* (function*(){let $x;"
+            : waits               ? "(await (async()=>{let $x;"
+                                  : "(()=>{let $x;");
     for (Tree *v = field(n, "values"); v; v = more(v)) {
       emit(p, "$x=");
       expr(p, v);
@@ -3783,7 +3802,9 @@ static void expr(Python *p, Tree *n) {
   } else if (is(n, "Dict")) {
     /* CPython 3.13.5 builds bounded groups of up to 17 pairs before
        merging them. Small groups evaluate all pairs before hashing. */
-    const char *start = suspends(p, n) ? "(await (async()=>{" : "((()=>{";
+    const char *start = !suspends(p, n) ? "((()=>{"
+                        : resumable(p)  ? "(yield* (function*(){"
+                                        : "(await (async()=>{";
     emit(p, "%slet $literal=null;", start);
     Tree *k = field(n, "keys"), *v = field(n, "values");
     while (k) {
@@ -3832,6 +3853,13 @@ static void expr(Python *p, Tree *n) {
     int cancellable = is(n, "Await") && p->async_entry;
     p->awaits_cancellable |= cancellable;
     int tracked = is(n, "Await") && p->in_coroutine;
+    if (is(n, "Await") && resumable(p)) {
+      emit(p, cancellable ? "(yield $cancellable($cr.at(%u," : "(yield $cr.at(%u,",
+           line_at(p->source, n->offset));
+      expr(p, value);
+      emit(p, cancellable ? ")))" : "))");
+      return;
+    }
     if (tracked) {
       emit(p, "$cr.at(%u,", line_at(p->source, n->offset));
     }
@@ -4295,8 +4323,8 @@ static void define(Python *p, Tree *n, int method) {
   emit(p, "(...$args){");
   if (async && !generator) {
     if (p->coroutine_info && !p->module->library) {
-      emit(p, "return $coroutineInfo($codes%u.get(%zu),async function", p->module->id,
-           n->offset);
+      emit(p, "return $coroutineInfo($codes%u.get(%zu),%s", p->module->id, n->offset,
+           p->coroutine_methods ? "function*" : "async function");
       traced_name(p, n);
       emit(p, "($cr){try{");
     } else {
@@ -4378,13 +4406,13 @@ static void define(Python *p, Tree *n, int method) {
   if (p->in_coroutine) {
     emit(p, "}finally{$cr.finish();}");
   }
+  if (async && !generator) {
+    emit(p, resumable(p) ? "},$coroutineControl);" : "});");
+  }
   p->in_coroutine = outer_coroutine;
   p->boxed = outer_box;
   p->class_id = class_id;
   p->outer_name = outer_name;
-  if (async && !generator) {
-    emit(p, "});");
-  }
   p->scope = local.parent;
   p->loop = loop;
   emit(p, "})(");
@@ -4537,10 +4565,10 @@ static void loop_statement(Python *p, Tree *n, unsigned id) {
       emit(p, "const $ait%u=", id);
       expr(p, field(n, "iter"));
       emit(p,
-           ".__aiter__();while(true){let $tmp%u;try{$tmp%u=await "
+           ".__aiter__();while(true){let $tmp%u;try{$tmp%u=%s"
            "$ait%u.__anext__();}catch($err){if($err.kind==='StopAsyncIteration')break;"
            "throw $err;}",
-           id, id, id);
+           id, id, wait_operator(p), id);
     } else if (!counted_range(p, n, id)) {
       emit(p, "for(const $tmp%u of $iter(", id);
       expr(p, field(n, "iter"));
@@ -4716,7 +4744,7 @@ static void with_statement(Python *p, Tree *n, Tree *item) {
   }
   unsigned id = ++p->serial;
   int async = is(n, "AsyncWith");
-  const char *wait = async ? "await " : "";
+  const char *wait = async ? wait_operator(p) : "";
   /* Resolve both methods before entering. An entry failure must not invoke
    * this manager's exit, and rebinding it in the body must have no effect. */
   emit(p, "{const $ctx%u=$contextMethods(", id);
@@ -6772,7 +6800,8 @@ Node *python_parse(Frontend *frontend, Source *source, int entry) {
     link_asyncio(p);
   }
   link_public_imports(p);
-  p->coroutine_info |= listed(p->members->buffer, "CoroutineType");
+  p->coroutine_info |= (p->has_coroutines && p->coroutine_methods) ||
+                       listed(p->members->buffer, "CoroutineType");
   /* A wildcard import or a first-class sys module can reach both the setter
    * and the modules mapping without naming either attribute in the AST. */
   if (p->imports_sys && p->all_members) {
