@@ -46,6 +46,9 @@ int main(void) {
   assert(b && !strcmp(b->name, "onsample") && !strcmp(b->symbol, "OnSample"));
   assert(!b->params && !b->module && !b->result && !b->next);
   source_free(&arena);
+  reject("type T = ");
+  reject("type T = Integer; {$I other.ps}");
+  reject("type T = Integer;\ntype t = Real;");
   reject("export Foo()\nexport FOO()");
   reject("import A.B(var) = ./p.ts#f");
   reject("import A.B(Integer,) = ./p.ts#f");

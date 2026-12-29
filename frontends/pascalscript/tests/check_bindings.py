@@ -88,3 +88,68 @@ print(cell.v);
     shared.unlink()
     run(compiler, 'check', script, error='cannot open bindings')
     print('shared descriptor, missing descriptor and', len(cases), 'type diagnostics passed')
+
+    env.pop('ZIRAN_PS_BINDINGS')
+    descriptor.write_text('''
+type TPoint = record X,Y: Integer; end;
+type TPoints = array of TPoint;
+type TNumbers = array of Integer;
+type TPair = array[1..2] of Integer;
+type TFlags = set of Byte;
+type TArgs = array of const;
+import Device.Move(var TPoint, TNumbers):TPoints = ./device.ts#move
+import Device.Flags(TFlags):TFlags = ./device.ts#flags
+import Device.Tags(TArgs):String = ./device.ts#tags
+import Device.First(TPair):Integer = ./provider.c#first
+import Device.Double(var TPoint,var TPoint) = ./device.ts#twice
+export OnSample(var TPoint):TPoints
+''')
+    provider.write_text('''#include <zx.h>
+static Value first(Value items) { return zx_get(items, 0); }
+static void zx_module_init(void) { zxv_export("first", zxv_callback(first)); }
+''')
+    (root / 'device.ts').write_text('''
+type Point = {x:number,y:number};
+export function move(p:{v:Point}, steps:number[]):Point[] {
+  p.v.x += steps[0];
+  return [p.v, {x:steps[1],y:p.v.y}];
+}
+export function twice(p:{v:Point}, q:{v:Point}):void { p.v.x++; q.v.x++; }
+export function flags(f:boolean[]):boolean[] { f[255] = true; return f; }
+export function tags(a:{tag:string,v:any}[]):string {
+  return a[0].tag+a[1].tag+a[2].tag+a[3].tag+a[3].v;
+}
+''')
+    script.write_text('''
+function OnSample(var p:TPoint):TPoints;
+var flags:TFlags; pair:TPair;
+begin
+  pair[1] := 11;
+  Device.Double(p,p);
+  Result := Device.Move(p, [Device.First(pair), 9]);
+  flags := [0];
+  if (255 in Device.Flags(flags)) and not (255 in flags) then
+    WriteLn(Device.Tags([1,1.0,true,'!']))
+end;
+''')
+    consumer.write_text('''
+import {print} from 'ziran';
+import {OnSample} from './sample.ps';
+const point = {v:{x:3,y:5}};
+const points = OnSample(point);
+print(point.v.x); print(points[0].x); print(points[1].x); print(points[1].y);
+''')
+    run(compiler, 'build', consumer, '-o', image)
+    actual = run(runner, image)
+    assert actual == 'ifbs!\n16\n16\n9\n5\n', actual
+    print('ZX arrays, record var aliasing, sets and tagged array of const passed')
+    for program, diagnostic in [
+        ('var p:TPoint; begin Device.Move(p,[true]) end.', 'incompatible types'),
+        ('begin Device.First([1]) end.', 'wrong array length'),
+        ('var p:TPoint; begin Device.Tags([p]) end.', 'requires scalar elements'),
+        ('var a:TPoints; begin Device.Move(a,[1]) end.', 'incompatible types'),
+        ('var p:TPoint; begin Device.Move(p,[1,2]); p.Z:=0 end.', 'unknown record field'),
+    ]:
+        script.write_text(program)
+        run(compiler, 'check', script, error=diagnostic)
+    print('5 aggregate diagnostics passed')

@@ -118,8 +118,9 @@ static PsBinding *parse(Source *s) {
     size_t line = r->at;
     const char *direction = identifier(r, 1);
     int importing = !strcmp(direction, "import");
-    if (!importing && strcmp(direction, "export")) {
-      source_error(s, line, "expected import or export");
+    int defining = !strcmp(direction, "type");
+    if (!defining && !importing && strcmp(direction, "export")) {
+      source_error(s, line, "expected import, export or type");
     }
     PsBinding *b = source_alloc(s->arena, sizeof *b);
     spaces(r);
@@ -140,9 +141,28 @@ static PsBinding *parse(Source *s) {
         source_error(s, start, "duplicate binding '%s'", b->name);
       }
     }
-    signature(r, b);
-    if (importing) {
-      provider(r, b);
+    if (defining) {
+      need(r, '=');
+      spaces(r);
+      size_t from = r->at;
+      /* Reuse the Pascal type parser without enabling lexer directives here. */
+      while (peek(r) && peek(r) != '\n') {
+        char c = peek(r);
+        if (!letter(c) && !digit(c) && !strchr(" \t\r,;:[]().+-", c)) {
+          source_error(s, r->at, "unexpected character in binding type");
+        }
+        r->at++;
+      }
+      if (from == r->at) {
+        source_error(s, from, "expected binding type");
+      }
+      b->definition = source_alloc(s->arena, sizeof *b->definition);
+      *b->definition = (Source){s->path, slice(r, from, 0), r->at - from, s->arena};
+    } else {
+      signature(r, b);
+      if (importing) {
+        provider(r, b);
+      }
     }
     take(r, ';');
     if (!take(r, '\n') && r->at < s->length) {
