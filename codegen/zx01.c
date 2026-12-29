@@ -183,8 +183,16 @@ static void record_type(Lower *l, uint32_t id, uint32_t type) {
     return;
   }
   if (id >= l->types.size) {
-    size_t count = (size_t)id + 1 - l->types.size;
-    memset(reserve(&l->types, count), 0, count * sizeof(uint32_t));
+    /* Only skipped value IDs need an unknown type. The current ID is written below. */
+    size_t first = l->types.size;
+    if (id < l->types.capacity) {
+      l->types.size = (size_t)id + 1;
+    } else {
+      reserve(&l->types, (size_t)id - first + 1);
+    }
+    if (id > first) {
+      memset(l->types.words + first, 0, (id - first) * sizeof(uint32_t));
+    }
   }
   l->types.words[id] = type;
 }
@@ -354,8 +362,20 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
     record_type(l, l->next, known);
   }
   g->words[l->instructions]++;
-  push(l->lines, l->line);
-  uint32_t *out = reserve(g, n + prefix);
+  Graph *lines = l->lines;
+  if (lines->size < lines->capacity) {
+    lines->words[lines->size++] = l->line;
+  } else {
+    *reserve(lines, 1) = l->line;
+  }
+  size_t count = n + prefix;
+  uint32_t *out;
+  if (count <= g->capacity - g->size) {
+    out = g->words + g->size;
+    g->size += count;
+  } else {
+    out = reserve(g, count);
+  }
   out[0] = header;
   if (prefix == 2) {
     out[1] = (uint32_t)n;
