@@ -74,6 +74,33 @@ int main(void) {
 ''')
         invoke('build', entry, '-o', 'precedence.zx')
         invoke('run', 'precedence.zx')
+        # Exercise exactly eight operand words and larger calls. An aggregate
+        # result adds a hidden address, and variadic arguments use one area.
+        entry.write_text(r"""#include <stdarg.h>
+struct pair { int x, y; };
+static int sum(int a, int b, int c, int d, int e, int f, int g) {
+    return a + b + c + d + e + f + g;
+}
+static struct pair large(int a, int b, int c, int d, int e, int f, int g, int h) {
+    struct pair p = {sum(a, b, c, d, e, f, g), h};
+    return p;
+}
+static int more(int a, int b, int c, int d, int e, int f, int g, ...) {
+    va_list args;
+    va_start(args, g);
+    int last = va_arg(args, int);
+    va_end(args);
+    return sum(a, b, c, d, e, f, g) + last;
+}
+int main(void) {
+    struct pair (*fn)(int, int, int, int, int, int, int, int) = large;
+    struct pair p = fn(1, 2, 3, 4, 5, 6, 7, 8);
+    struct pair q = large(7, 6, 5, 4, 3, 2, 1, p.y);
+    return p.x != 28 || q.x != 28 || q.y != 8 || more(1, 2, 3, 4, 5, 6, 7, q.y) != 36;
+}
+""")
+        invoke('build', entry, '-o', 'call-operands.zx')
+        invoke('run', 'call-operands.zx')
         # Dispatch order must not change source fallthrough or evaluate x twice.
         cases = ''.join(f'case {i}: return {i + 100};\n' for i in range(31, -33, -1))
         entry.write_text("""static int pick(int x) { switch (x) {

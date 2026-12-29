@@ -201,6 +201,7 @@ struct Emit {
   SourceModule *module;
   CModule *m;
   CFn *fn;
+  ZxFunction *out; /* The function table is reserved before emission. */
   uint32_t index, registers, reserved, peak;
   size_t line;
   CLoopCtx *loops;
@@ -217,10 +218,6 @@ struct Emit {
   uint32_t bind_slot; /* one renewable scratch cell, stored as slot + 1 */
 };
 
-static ZxFunction *output(Emit *e) {
-  return &e->m->program->functions[e->index];
-}
-
 static void *resize_array(void *p, size_t count, size_t size) {
   p = realloc(p, (count ? count : 1) * size);
   if (!p) {
@@ -230,7 +227,7 @@ static void *resize_array(void *p, size_t count, size_t size) {
 }
 
 static uint32_t emit_words(Emit *e, uint32_t op, const uint32_t *args, size_t count) {
-  return append_instruction(&e->code, output(e), op, args, count, 0, 0);
+  return append_instruction(&e->code, e->out, op, args, count, 0, 0);
 }
 
 #define EMIT(e, op, ...)                                                               \
@@ -247,7 +244,7 @@ static uint32_t fresh(Emit *e) {
 
 static uint32_t temporary(Emit *e, uint32_t op, const uint32_t *args, size_t count) {
   uint32_t reg = fresh(e);
-  append_instruction(&e->code, output(e), op, args, count, 1, reg);
+  append_instruction(&e->code, e->out, op, args, count, 1, reg);
   return reg;
 }
 
@@ -256,11 +253,11 @@ static uint32_t temporary(Emit *e, uint32_t op, const uint32_t *args, size_t cou
             sizeof((uint32_t[]){__VA_ARGS__}) / sizeof(uint32_t))
 
 static uint32_t here(Emit *e) {
-  return output(e)->length;
+  return e->out->length;
 }
 
 static void patch(Emit *e, uint32_t instruction, uint32_t operand, uint32_t target) {
-  output(e)->code[instruction].args[operand] = target;
+  e->out->code[instruction].args[operand] = target;
 }
 
 static uint32_t jump(Emit *e) {
@@ -1722,7 +1719,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
     } else {
       uint32_t value = expression(e, context);
       if (!e->bind_slot) {
-        e->bind_slot = ++output(e)->locals;
+        e->bind_slot = ++e->out->locals;
       }
       slot = e->bind_slot - 1;
       EMIT(e, LOCAL_NEW, slot, value);
@@ -2205,7 +2202,7 @@ static uint32_t typed_condition(Emit *e, CExpr *expr) {
 static void patch_exits(Emit *e, CWords *exits, uint32_t target) {
   for (size_t i = 0; i < exits->count; i++) {
     uint32_t at = exits->data[i];
-    patch(e, at, output(e)->code[at].op == ZX_OP_BRANCH, target);
+    patch(e, at, e->out->code[at].op == ZX_OP_BRANCH, target);
   }
   words_free(exits);
 }
@@ -3669,19 +3666,27 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
   CType *result = signature->base;
   int sret = result->kind == C_RECORD;
   uint32_t destination = sret ? linear_frame(e, result) : 0;
-  uint32_t function = 0;
-  CWords words = {0};
+  /* Both call forms take a callee, an optional result address, the fixed
+   * arguments and at most one pointer to the variadic argument area. */
+  uint32_t local[8];
+  if (signature->param_count > SIZE_MAX / sizeof *local - 3) {
+    zx_error("too many call arguments");
+  }
+  size_t capacity = 1 + sret + signature->param_count + !!signature->variadic;
+  uint32_t *words = capacity <= sizeof local / sizeof *local
+                        ? local
+                        : resize_array(NULL, capacity, sizeof *words);
+  size_t count = 0;
   if (direct) {
     if (owner != e->m->module) {
       linear_unit_base(e, owner->c99);
     }
-    words_push(&words, direct->typed_index);
+    words[count++] = direct->typed_index;
   } else {
-    function = linear_value(e, callee);
+    words[count++] = linear_value(e, callee);
   }
   if (sret) {
-    words_push(&words,
-               direct ? destination : linear_box(e, destination, linear_word()));
+    words[count++] = direct ? destination : linear_box(e, destination, linear_word());
   }
   CExpr *item = x->args;
   for (size_t i = 0; item && i < signature->param_count; ++i, item = item->next) {
@@ -3694,7 +3699,7 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     } else {
       v = typed_cast(e, v, item->type, parameter);
     }
-    words_push(&words, direct ? v : linear_abi_box(e, v, parameter));
+    words[count++] = direct ? v : linear_abi_box(e, v, parameter);
   }
   if (signature->variadic) {
     /* Each argument starts at an eight-byte boundary, as stdarg.h expects. */
@@ -3712,7 +3717,7 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
       linear_store(e, linear_offset(e, base, offset), value, item->type);
       offset += (c99_sizeof(e->m->c, item->type) + 7) & ~(size_t)7;
     }
-    words_push(&words, direct ? base : linear_box(e, base, linear_word()));
+    words[count++] = direct ? base : linear_box(e, base, linear_word());
   }
   uint32_t value;
   /* A call-free scalar expression cannot initiate a longjmp. Keep the normal
@@ -3720,7 +3725,7 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
   int options = (e->m->nonlocal_jumps ? 0 : LEAF_CALLS) |
                 (e->m->view_unit || e->m->page_unit ? 0 : LEAF_LOADS);
   CExpr *leaf =
-      direct && owner == e->m->module && words.count == direct->type->param_count + 1
+      direct && owner == e->m->module && count == direct->type->param_count + 1
           ? scalar_leaf(direct, options)
           : NULL;
   if (leaf) {
@@ -3728,7 +3733,7 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     size_t i = 0;
     for (CVar *p = direct->params; p; p = p->next) {
       saved[i] = p->reg;
-      p->reg = words.data[++i];
+      p->reg = words[++i];
     }
     value = typed_cast(e, linear_value(e, leaf), leaf->type, result);
     if (value < e->reserved) {
@@ -3740,15 +3745,15 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     for (CVar *p = direct->params; p; p = p->next) {
       p->reg = saved[i++];
     }
-  } else if (direct) {
-    value = temporary(e, ZX_OP_DIRECT, words.data, words.count);
   } else {
-    value = call_closure(e, function, &words);
-    if (!sret) {
+    value = temporary(e, direct ? ZX_OP_DIRECT : ZX_OP_CALL, words, count);
+    if (!direct && !sret) {
       value = linear_abi_unbox(e, value, result);
     }
   }
-  words_free(&words);
+  if (words != local) {
+    free(words);
+  }
   if (!leaf && e->m->nonlocal_jumps && e->fn->body &&
       (!direct || !direct->jump_flow || direct->jump_flow->may_jump ||
        e->m->view_unit || e->m->page_unit || e->m->alt_unit)) {
@@ -4290,7 +4295,7 @@ static void linear_declare(Emit *e, CVar *var) {
     /* Renew at each declaration, including on each trip through a loop.
      * Methods on an unchanged automatic value share its snapshot. */
     if (var->bound_context && !var->reassigned) {
-      var->context_slot = output(e)->locals++;
+      var->context_slot = e->out->locals++;
       EMIT(e, LOCAL_NEW, var->context_slot, var->reg);
     }
     return;
@@ -4310,7 +4315,7 @@ static void linear_declare(Emit *e, CVar *var) {
   }
   linear_init(e, var->reg, var->type, var->init);
   if (var->bound_context && !var->reassigned) {
-    var->context_slot = output(e)->locals++;
+    var->context_slot = e->out->locals++;
     EMIT(e, LOCAL_NEW, var->context_slot, linear_load(e, var->reg, var->type));
   }
 }
@@ -4352,7 +4357,7 @@ static void linear_prologue(Emit *e) {
   if (!e->static_used && !e->frame_bytes) {
     return;
   }
-  ZxFunction *out = output(e);
+  ZxFunction *out = e->out;
   ZxInstruction *body = out->code;
   uint32_t length = out->length;
   uint32_t *lines = out->code_lines;
@@ -4430,6 +4435,7 @@ static void linear_emitter(Emit *e, CModule *m, CFn *fn, uint32_t index) {
   e->m = m;
   e->fn = fn;
   e->index = index;
+  e->out = &m->program->functions[index];
 }
 
 static unsigned char linear_tag(Emit *e, CType *t) {
@@ -4453,7 +4459,7 @@ static size_t linear_arity(CFn *fn) {
 static void emit_linear_body(CModule *m, CFn *fn) {
   Emit e;
   linear_emitter(&e, m, fn, fn->typed_index);
-  ZxFunction *out = &m->program->functions[e.index];
+  ZxFunction *out = e.out;
   CType *result = fn->type->base;
   *out = (ZxFunction){.name = frontend_name(m->frontend, fn->name),
                       .module = (uint32_t)m->module->index,
@@ -4517,7 +4523,7 @@ static int linear_plain_number(CType *t) {
 static void emit_linear_entry(CModule *m, CFn *fn) {
   Emit e;
   linear_emitter(&e, m, fn, (uint32_t)fn->index);
-  ZxFunction *out = &m->program->functions[e.index];
+  ZxFunction *out = e.out;
   CType *result = fn->type->base;
   *out =
       (ZxFunction){.name = frontend_name(m->frontend, fn->name),
@@ -4563,7 +4569,7 @@ static void emit_linear_entry(CModule *m, CFn *fn) {
 static void emit_linear_static(CModule *m, CFn *base, uint32_t index, uint32_t init) {
   Emit e;
   linear_emitter(&e, m, base, index);
-  ZxFunction *out = &m->program->functions[index];
+  ZxFunction *out = e.out;
   *out = (ZxFunction){.name = frontend_name(m->frontend, "__c_static"),
                       .module = (uint32_t)m->module->index,
                       .source_line = 1,
@@ -4704,7 +4710,7 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   uint32_t regexp = frontend_regexp_installer(m->frontend, m->module);
   Emit e;
   linear_emitter(&e, m, init, index);
-  ZxFunction *out = &m->program->functions[index];
+  ZxFunction *out = e.out;
   *out = (ZxFunction){.name = frontend_name(m->frontend, "__c_init"),
                       .module = (uint32_t)m->module->index,
                       .source_line = 1,
@@ -5287,21 +5293,10 @@ static void emit_unwind(Emit *e) {
 
 /* ---------- helper functions lowered as real ZX code ---------- */
 
-typedef struct {
-  CModule *m;
-  Emit e;
-} Helper;
-
-static void helper_begin(Helper *h, CModule *m, uint32_t index, int helper,
-                         size_t arity, const unsigned char *parameters) {
-  h->m = m;
-  Emit *e = &h->e;
-  *e = (Emit){0};
-  e->frontend = m->frontend;
-  e->module = m->module;
-  e->m = m;
-  e->index = index;
-  ZxFunction *out = &m->program->functions[index];
+static void helper_begin(Emit *h, CModule *m, uint32_t index, int helper, size_t arity,
+                         const unsigned char *parameters) {
+  linear_emitter(h, m, NULL, index);
+  ZxFunction *out = h->out;
   *out = (ZxFunction){.name = frontend_name(m->frontend, helper_names[helper]),
                       .module = (uint32_t)m->module->index,
                       .result = 255,
@@ -5312,11 +5307,6 @@ static void helper_begin(Helper *h, CModule *m, uint32_t index, int helper,
   for (size_t i = 0; i < arity; i++) {
     out->parameters[i] = parameters[i];
   }
-}
-
-static void helper_end(Helper *h) {
-  ZxFunction *out = &h->m->program->functions[h->e.index];
-  out->registers = h->e.registers;
 }
 
 /* Whether A is at most B when their kinds differ. Both become numbers, which keeps
@@ -5346,17 +5336,17 @@ static void emit_order(Emit *e) {
 }
 
 static void emit_helper(CModule *m, int helper, uint32_t index, const CFn *target) {
-  Helper h;
+  Emit h;
   switch (helper) {
   case HELPER_BIND_METHOD:
   case HELPER_VALUE_BIND:
   case HELPER_VALUE_PARTIAL: {
     static const unsigned char any_two[] = {255, 255};
     helper_begin(&h, m, index, helper, 2, any_two);
-    uint32_t function = TEMP(&h.e, CELL_LOCAL, 0);
-    uint32_t context = TEMP(&h.e, CELL_LOCAL, 1);
-    uint32_t callback = TEMP(&h.e, CLOSURE, index + 1, function, context);
-    EMIT(&h.e, RETURN, callback);
+    uint32_t function = TEMP(&h, CELL_LOCAL, 0);
+    uint32_t context = TEMP(&h, CELL_LOCAL, 1);
+    uint32_t callback = TEMP(&h, CLOSURE, index + 1, function, context);
+    EMIT(&h, RETURN, callback);
     break;
   }
   case HELPER_VALUE_FORWARD:
@@ -5364,49 +5354,49 @@ static void emit_helper(CModule *m, int helper, uint32_t index, const CFn *targe
   case HELPER_VALUE_CALLBACK: {
     helper_begin(&h, m, index, helper, 0, NULL);
     /* A statically known C callback needs only its context. */
-    output(&h.e)->captures = target ? 1 : 2;
-    uint32_t function = target ? target->typed_index : TEMP(&h.e, CAPTURE_GET, 0);
-    uint32_t context = TEMP(&h.e, CAPTURE_GET, target ? 0 : 1);
-    uint32_t arguments = TEMP(&h.e, VARARGS, 0);
+    h.out->captures = target ? 1 : 2;
+    uint32_t function = target ? target->typed_index : TEMP(&h, CAPTURE_GET, 0);
+    uint32_t context = TEMP(&h, CAPTURE_GET, target ? 0 : 1);
+    uint32_t arguments = TEMP(&h, VARARGS, 0);
     if (helper == HELPER_VALUE_FORWARD) {
       /* Pass the context as one argument, even when it is itself an array. */
-      uint32_t single = TEMP(&h.e, BOOLEAN, 0);
-      uint32_t spread = TEMP(&h.e, BOOLEAN, 1);
-      EMIT(&h.e, RETURN,
-           TEMP(&h.e, CALL_SPREAD, function, context, single, arguments, spread));
+      uint32_t single = TEMP(&h, BOOLEAN, 0);
+      uint32_t spread = TEMP(&h, BOOLEAN, 1);
+      EMIT(&h, RETURN,
+           TEMP(&h, CALL_SPREAD, function, context, single, arguments, spread));
       break;
     }
     /* VARARGS carries Lua's multiple-return marker in the native runtime.
      * A C callback exposes an ordinary ZX array, including when returned. */
-    uint32_t values = TEMP(&h.e, SPREAD_ARRAY, arguments, TEMP(&h.e, BOOLEAN, 1));
-    uint32_t result = target ? TEMP(&h.e, DIRECT, function, context, values)
-                             : TEMP(&h.e, CALL, function, context, values);
-    EMIT(&h.e, RETURN, result);
+    uint32_t values = TEMP(&h, SPREAD_ARRAY, arguments, TEMP(&h, BOOLEAN, 1));
+    uint32_t result = target ? TEMP(&h, DIRECT, function, context, values)
+                             : TEMP(&h, CALL, function, context, values);
+    EMIT(&h, RETURN, result);
     break;
   }
   case HELPER_ORDER: {
     static const unsigned char any_two[] = {255, 255};
     helper_begin(&h, m, index, helper, 2, any_two);
-    emit_order(&h.e);
+    emit_order(&h);
     break;
   }
   case HELPER_NUMBER: {
     static const unsigned char any[] = {255};
     helper_begin(&h, m, index, helper, 1, any);
     /* An integer of any size is no operand of plus: the runner says so. */
-    uint32_t value = TEMP(&h.e, LOCAL_GET, 0);
-    uint32_t kind = TEMP(&h.e, CALL, TEMP(&h.e, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
-    uint32_t integer = TEMP(&h.e, STRING, name_index(&h.e, "bigint"));
-    uint32_t other = EMIT(&h.e, BRANCH, TEMP(&h.e, ARITH, BIN_EQ, kind, integer), 0);
-    EMIT(&h.e, RETURN, TEMP(&h.e, UNARY, UNARY_POS, value));
-    patch(&h.e, other, 1, here(&h.e));
-    EMIT(&h.e, RETURN, TEMP(&h.e, CALL, TEMP(&h.e, BUILTIN, ZX_BUILTIN_NUMBER), value));
+    uint32_t value = TEMP(&h, LOCAL_GET, 0);
+    uint32_t kind = TEMP(&h, CALL, TEMP(&h, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
+    uint32_t integer = TEMP(&h, STRING, name_index(&h, "bigint"));
+    uint32_t other = EMIT(&h, BRANCH, TEMP(&h, ARITH, BIN_EQ, kind, integer), 0);
+    EMIT(&h, RETURN, TEMP(&h, UNARY, UNARY_POS, value));
+    patch(&h, other, 1, here(&h));
+    EMIT(&h, RETURN, TEMP(&h, CALL, TEMP(&h, BUILTIN, ZX_BUILTIN_NUMBER), value));
     break;
   }
   default:
-    break;
+    return;
   }
-  helper_end(&h);
+  h.out->registers = h.registers;
 }
 
 /* strncmp takes (pointers, size_t number). */
