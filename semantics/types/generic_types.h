@@ -573,12 +573,13 @@ Type *frontend_parameter_tuple(Frontend *f, Node *pattern, Type *fn, size_t star
   Node *tuple = source_node(pattern->source, N_TYPE_TUPLE, pattern->start);
   Node **tail = &tuple->items;
   for (size_t i = start; i < fn->arity; i++) {
-    int rest = fn->rest && i + 1 == fn->arity;
+    int rest = fn->rest && i + 1 + fn->rest_tail == fn->arity;
+    int optional = !rest && i >= fn->required && i + fn->rest_tail < fn->arity;
     Node *slot =
-        source_node(pattern->source, i < fn->required ? N_TYPE_NAME : N_TYPE_TUPLE_ITEM,
+        source_node(pattern->source, rest || optional ? N_TYPE_TUPLE_ITEM : N_TYPE_NAME,
                     pattern->start);
     slot->type = fn->parameters[i];
-    if (i >= fn->required) {
+    if (rest || optional) {
       slot->flags |= rest ? F_REST : F_OPTIONAL;
     }
     *tail = slot;
@@ -855,7 +856,8 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
         candidate =
             infer_argument_path(f, scope, p->annotation, param, value->receiver, path);
       } else if ((p->flags & F_REST) && p->annotation &&
-                 p->annotation->kind == N_TYPE_NAME &&
+                 (p->annotation->kind == N_TYPE_NAME ||
+                  p->annotation->kind == N_TYPE_INFER) &&
                  !strcmp(p->annotation->text, param)) {
         candidate = frontend_parameter_tuple(f, p, value, index);
       } else if (index < value->arity) {

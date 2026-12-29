@@ -32,6 +32,35 @@ static Type *utility_select(Frontend *f, Node *use, Type *value, Type *constrain
   if (!strcmp(use->text, "NonNullable")) {
     return value->kind == ZX_NULL || value->kind == ZX_VOID ? NULL : value;
   }
+  if (!strcmp(use->text, "Parameters") || !strcmp(use->text, "ConstructorParameters")) {
+    if (value->kind == TYPE_NEVER) {
+      return value;
+    }
+    if (value->kind == TYPE_ANY) {
+      return array(f, frontend_primitive(f, TYPE_UNKNOWN));
+    }
+    if (value->syntax && value->syntax->kind == N_TYPE_PARAMETER && value->element &&
+        value->element != value) {
+      return utility_select(f, use, value->element, NULL);
+    }
+    /* Like conditional inference, take the last matching public overload.
+     * Explicit receivers are stored separately from positional parameters. */
+    int constructor = !strcmp(use->text, "ConstructorParameters");
+    Type *selected = NULL;
+    for (Type *sig = value; sig && sig->kind == ZX_FUNCTION; sig = sig->next) {
+      if (sig->constructor == constructor &&
+          (!sig->name || strcmp(sig->name, "Function"))) {
+        selected = sig;
+      }
+    }
+    if (!selected) {
+      source_diagnostic(use->source, use->items->start,
+                        "TS2344: %s requires a %s signature.", use->text,
+                        constructor ? "construct" : "call");
+      return frontend_primitive(f, TYPE_NEVER);
+    }
+    return frontend_parameter_tuple(f, use, selected, 0);
+  }
   if (!strcmp(use->text, "ThisParameterType")) {
     if (value->kind == TYPE_NEVER) {
       return value;
@@ -264,6 +293,7 @@ static Type *utility_type(Frontend *f, Scope *scope, Node *use) {
              !strcmp(name, "Extract") || !strcmp(name, "Exclude");
   if (!pair && strcmp(name, "Partial") && strcmp(name, "Required") &&
       strcmp(name, "Readonly") && strcmp(name, "NonNullable") &&
+      strcmp(name, "Parameters") && strcmp(name, "ConstructorParameters") &&
       strcmp(name, "ReturnType") && strcmp(name, "InstanceType") &&
       strcmp(name, "Awaited") && strcmp(name, "NoInfer") &&
       strcmp(name, "ThisParameterType")) {
@@ -285,6 +315,7 @@ static Type *utility_type(Frontend *f, Scope *scope, Node *use) {
     return frontend_awaited(f, base);
   }
   if (!strcmp(name, "Extract") || !strcmp(name, "Exclude") ||
+      !strcmp(name, "Parameters") || !strcmp(name, "ConstructorParameters") ||
       !strcmp(name, "NonNullable") || !strcmp(name, "ReturnType") ||
       !strcmp(name, "InstanceType") || !strcmp(name, "ThisParameterType")) {
     Type *result = utility_select(f, use, base, keys);
