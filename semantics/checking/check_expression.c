@@ -7399,6 +7399,17 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                           "TS2703: expected a property access after delete");
       } else {
         Type *object = check_expression(c, operand->a, NULL);
+        /* A previous assignment can narrow an optional property to a present
+         * value. Deletion is checked against its declared write type. */
+        const char *key = operand->kind == N_GET         ? operand->text
+                          : operand->b->kind == N_STRING ? operand->b->text
+                                                         : NULL;
+        Type *declared =
+            key ? check_property(c->frontend, strip_nullish(c->frontend, object), key)
+                : NULL;
+        if (declared) {
+          value = declared;
+        }
         if (readonly_field(c->frontend, operand, object)) {
           source_diagnostic(n->source, operand->start,
                             "TS2704: Cannot delete a read-only property.");

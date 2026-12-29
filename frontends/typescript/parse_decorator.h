@@ -21,6 +21,7 @@ static Node *decorator_expression(Parser *p) {
     token_expect(l, ")");
     return expression;
   }
+  Lexer original = *l;
   Node *value = make(p, N_NAME);
   if (l->token.kind != TOK_NAME) {
     source_error(l->source, value->start, "expected a decorator name");
@@ -70,10 +71,15 @@ static Node *decorator_expression(Parser *p) {
     }
     value = call;
   }
-  if (typed && (token_is(l, ".") || token_is(l, "?.") || token_is(l, "`"))) {
-    source_error(l->source, value->start,
-                 "TS1497: Expression must be enclosed in parentheses to be used as a "
-                 "decorator.");
+  if (typed && (token_is(&original, "new") || token_is(l, ".") || token_is(l, "?.") ||
+                token_is(l, "`"))) {
+    source_syntax_diagnostic(
+        l->source, original.token.start,
+        "TS1497: Expression must be enclosed in parentheses to be used as a "
+        "decorator.");
+    p->syntax_error = 1;
+    *l = original;
+    return parse_expression(p, 16);
   }
   return value;
 }

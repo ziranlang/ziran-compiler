@@ -2482,7 +2482,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         if (accessor && item->c && (!js_class || private_name_token)) {
           /* A computed variable name is evaluated for each declaration. Two
            * occurrences need not select the same accessor at run time. */
-          if (item->d && member->d && member->d->kind == N_NAME) {
+          if (item->d && member->d && member->d->kind == N_NAME &&
+              !(member->flags & (F_ABSTRACT | F_AMBIENT))) {
             continue;
           }
           if (!private_name_token && class_accessor_kind(item, accessor)) {
@@ -2544,11 +2545,13 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       p->home = NULL;
     }
     int is_method = token_is(l, "(") || token_is(l, "<");
+    int invalid_decorator = 0;
     if (!js_class && element_decorators &&
         (modifiers.declare || p->ambient ||
          ((modifiers.flags & F_ABSTRACT) && (!is_method || accessor)))) {
       source_diagnostic(l->source, element_decorators->start,
                         "TS1206: Decorators are not valid here.");
+      invalid_decorator = 1;
       element_decorators = NULL;
     }
     if (!is_method && constructor_name && !accessor && !automatic) {
@@ -2721,6 +2724,10 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
               p->ambient || (member->flags & F_AMBIENT)
                   ? "TS1221: Generators are not allowed in an ambient context."
                   : "TS1222: An overload signature cannot be declared as a generator.");
+        }
+        if (paired && accessor && !strcmp(accessor, "set") && method->items &&
+            !method->items->annotation) {
+          method->items->annotation = member->annotation;
         }
         signature_parameters(method->items, 0);
         if (is_constructor) {
@@ -3075,7 +3082,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         member->annotation = parse_binding_type(p, BIND_FIELD);
       }
       if (token_take(l, "=")) {
-        if (member->flags & (F_AMBIENT | F_DEFINITE)) {
+        if (!invalid_decorator && (member->flags & (F_AMBIENT | F_DEFINITE))) {
           source_diagnostic(
               l->source, member->flags & F_AMBIENT ? l->token.start : member->start,
               member->flags & F_DEFINITE
@@ -3157,6 +3164,13 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         }
         break;
       }
+    }
+    /* Type-only members have no key temporary or runtime initializer. */
+    if (!is_method && !private_name_token &&
+        (member->flags & (F_AMBIENT | F_ABSTRACT)) &&
+        (automatic || invalid_decorator)) {
+      parse_append(members, last, member);
+      continue;
     }
     if (member->d && !(member->flags & (F_AMBIENT | F_ABSTRACT))) {
       parse_append(&keys, &last_key, class_key_binding(member, outer_keys));

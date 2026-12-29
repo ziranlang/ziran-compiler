@@ -4470,7 +4470,8 @@ static Node *parse_statement_body(Parser *p) {
   if (token_is(l, "@")) {
     Lexer look = *l;
     lex_next(&look);
-    if (parse_keyword(&look) && !token_is(&look, "this") && !token_is(&look, "super")) {
+    if (parse_keyword(&look) && !token_is(&look, "this") && !token_is(&look, "super") &&
+        !token_is(&look, "new")) {
       *l = look;
       source_syntax_diagnostic(l->source, l->token.start,
                                "TS1109: Expression expected.");
