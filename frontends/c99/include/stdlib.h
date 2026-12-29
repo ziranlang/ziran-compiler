@@ -17,6 +17,10 @@ static inline void *calloc(size_t count, size_t size) {
 }
 
 #include <__aligned.h>
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || _POSIX_C_SOURCE >= 202405L ||  \
+    _XOPEN_SOURCE >= 800
+#include <__reallocarray.h>
+#endif
 
 #include <__host_info.h>
 

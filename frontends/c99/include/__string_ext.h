@@ -1,12 +1,3 @@
-/* Instantiate the byte and wide variants in string.h and wchar.h. */
-static inline size_t __str(nlen)(const __unit *s, size_t limit) {
-  size_t n = 0;
-  while (n < limit && s[n]) {
-    n++;
-  }
-  return n;
-}
-
 static inline __unit *__end(cpy)(__unit *dst, const __unit *src) {
   while ((*dst = *src)) {
     dst++;
@@ -37,22 +28,6 @@ static inline size_t __str(lcat)(__unit *dst, const __unit *src, size_t size) {
     return used + __str(len)(src);
   }
   return used + __str(lcpy)(dst + used, src, size - used);
-}
-
-static inline __unit *__str(_duplicate)(const __unit *src, size_t n) {
-  if (n >= (size_t)-1 / sizeof(__unit)) {
-    return NULL;
-  }
-  __unit *copy = __c_malloc((n + 1) * sizeof(__unit));
-  if (copy) {
-    memcpy(copy, src, n * sizeof(__unit));
-    copy[n] = 0;
-  }
-  return copy;
-}
-
-static inline __unit *__str(dup)(const __unit *src) {
-  return __str(_duplicate)(src, __str(len)(src));
 }
 
 /* The portable C locale folds ASCII and leaves other code units alone. */

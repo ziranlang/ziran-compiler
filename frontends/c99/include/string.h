@@ -77,6 +77,11 @@ static inline char *strerror(int code) {
 }
 #endif
 
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || _POSIX_C_SOURCE >= 200809L ||  \
+    _XOPEN_SOURCE >= 500
+#include <__byte_dup.h>
+#endif
+
 #ifdef _GNU_SOURCE
 #include <__byte_ext.h>
 #include <__checked.h>

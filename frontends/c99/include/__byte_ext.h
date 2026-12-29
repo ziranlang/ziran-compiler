@@ -1,17 +1,13 @@
 #ifndef ZIRAN_BYTE_EXT_H
 #define ZIRAN_BYTE_EXT_H
 #include <ctype.h>
+#include <__byte_dup.h>
 
-void *__c_malloc(size_t);
 #define __unit char
 #define __ordinal unsigned char
 #define __str(name) str##name
 #define __end(name) stp##name
 #include "__string_ext.h"
-
-static inline char *strndup(const char *s, size_t n) {
-  return str_duplicate(s, strnlen(s, n));
-}
 
 static inline char *strchrnul(const char *s, int value) {
   while (*s && *s != (char)value) {
