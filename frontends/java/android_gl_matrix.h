@@ -45,14 +45,31 @@ static void gl_matrix_call(Java *j, const char *name, int arity) {
        "");
 }
 
-/* Android distinguishes checked argument errors in multiply and EulerM2
- * from Java array access failures in the remaining operations. */
-static const char gl_matrix_support[] =
-    "class $GLMatrix{}"
+static const char graphics_product_support[] =
     "function $gl_check(a:number[]|null,o:number,n:number=16,argument:boolean=false){"
     "if(a===null||o<0||o+n>a!.length)throw new "
     "Error(argument?'IllegalArgumentException':"
     "a===null?'NullPointerException':'ArrayIndexOutOfBoundsException');}"
+    /* Both multiply methods read all overlapping inputs before writing. Unlike
+     * RenderScript the initial value is the first product, preserving -0. */
+    "function "
+    "$gl_product(d:number[]|null,o:number,a:number[]|null,p:number,b:number[]|null,q:"
+    "number,n:number){"
+    "$gl_check(d,o,n,true);$gl_check(a,p,16,true);$gl_check(b,q,n,true);"
+    "const tmp=(d===a&&o<p+16&&p<o+n)||(d===b&&o<q+n&&q<o+n);"
+    "const out=tmp?new Array<number>(n):d!,k=tmp?0:o;"
+    /* Each group of four right-hand values feeds all four rows. Load it once
+     * and keep Java's left-to-right rounding at every product and addition. */
+    "for(let i=0;i<n;i+=4){const x=b![q+i],y=b![q+i+1],z=b![q+i+2],w=b![q+i+3];"
+    "for(let r=0;r<4;r++){const j=p+r;let v=Math.fround(a![j]*x);"
+    "v=Math.fround(v+Math.fround(a![j+4]*y));v=Math.fround(v+Math.fround(a![j+8]*z));"
+    "out[k+i+r]=Math.fround(v+Math.fround(a![j+12]*w));}}"
+    "if(tmp)for(let i=0;i<n;i++)d![o+i]=out[i];}";
+
+/* Android distinguishes checked argument errors in multiply and EulerM2
+ * from Java array access failures in the remaining operations. */
+static const char gl_matrix_support[] =
+    "class $GLMatrix{}"
     "function $gl_setIdentityM(a:number[]|null,o:number){"
     "if(a===null)throw new Error('NullPointerException');"
     "for(let i=0;i<16;i++){if(o+i<0||o+i>=a.length)throw new "
@@ -65,18 +82,6 @@ static const char gl_matrix_support[] =
     "gl_check("
     "d,o);"
     "for(let i=0;i<4;i++)for(let k=0;k<4;k++)d![o+i+k*4]=a![p+i*4+k];}"
-    /* Both multiply methods read all overlapping inputs before writing. Unlike
-     * RenderScript the initial value is the first product, preserving -0. */
-    "function "
-    "$gl_product(d:number[]|null,o:number,a:number[]|null,p:number,b:number[]|null,q:"
-    "number,n:number){"
-    "$gl_check(d,o,n,true);$gl_check(a,p,16,true);$gl_check(b,q,n,true);"
-    "const tmp=(d===a&&o<p+16&&p<o+n)||(d===b&&o<q+n&&q<o+n);"
-    "const out=tmp?new Array<number>(n):d!,k=tmp?0:o;"
-    "for(let i=0;i<n;i+=4){for(let r=0;r<4;r++){let v=Math.fround(a![p+r]*b![q+i]);"
-    "for(let "
-    "j=1;j<4;j++)v=Math.fround(v+Math.fround(a![p+4*j+r]*b![q+i+j]));out[k+i+r]=v;}}"
-    "if(tmp)for(let i=0;i<n;i++)d![o+i]=out[i];}"
     "function "
     "$gl_multiplyMM(d:number[]|null,o:number,a:number[]|null,p:number,b:number[]|null,"
     "q:number){$gl_"

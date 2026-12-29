@@ -9,6 +9,7 @@ enum {
   GRAPH_RECT_F = 32,
   GRAPH_COLOR_MATRIX = 64,
   GRAPH_GL_MATRIX = 128,
+  GRAPH_MATRIX44 = 256,
   GRAPH_FLOAT = GRAPH_POINT_F | GRAPH_RECT_F,
   GRAPH_POINTS = GRAPH_POINT | GRAPH_POINT_F,
   GRAPH_RECTS = GRAPH_RECT | GRAPH_RECT_F
@@ -52,6 +53,9 @@ static int graphics_kind(Java *j, const char *owner) {
   if (!strcmp(owner, "RectF")) {
     return GRAPH_RECT_F;
   }
+  if (!strcmp(owner, "Matrix44")) {
+    return GRAPH_MATRIX44;
+  }
   if (!strcmp(owner, "ColorMatrix")) {
     return GRAPH_COLOR_MATRIX;
   }
@@ -62,6 +66,10 @@ static const char *graphics_type(Java *j, int kind) {
   j->graphics |= kind;
   if (kind == GRAPH_GL_MATRIX) {
     return "$GLMatrix";
+  }
+  if (kind == GRAPH_MATRIX44) {
+    j->numeric |= 2;
+    return "$GraphicsMatrix44";
   }
   if (kind == GRAPH_POINT) {
     return "$GraphicsPoint";
@@ -125,7 +133,7 @@ static void graphics_constructor(Java *j, int kind, Lexer look) {
   }
   size_t start = j->length;
   int count = graphics_arguments(j, kind, "<init>");
-  if (kind == GRAPH_GL_MATRIX && count) {
+  if ((kind == GRAPH_GL_MATRIX || kind == GRAPH_MATRIX44) && count) {
     error(j, "Matrix takes no arguments");
   }
   if (kind == GRAPH_COLOR_MATRIX && count > 1) {
@@ -140,6 +148,7 @@ static void graphics_constructor(Java *j, int kind, Lexer look) {
 }
 
 #include "android_gl_matrix.h"
+#include "android_matrix44.h"
 
 static const struct {
   int kind;
@@ -209,6 +218,9 @@ static const char *graphics_static(Java *j, int kind, const char *name, Lexer lo
 }
 
 static const char *graphics_member(Java *j, int kind, const char *name) {
+  if (kind == GRAPH_MATRIX44) {
+    return matrix44_member(j, name);
+  }
   if (!token_is(&j->l, "(")) {
     if (kind == GRAPH_COLOR_MATRIX) {
       return NULL;
@@ -430,6 +442,12 @@ static const char graphics_insets_support[] =
 #include "android_color_matrix.h"
 
 static void emit_graphics(Java *j) {
+  if (j->graphics & (GRAPH_GL_MATRIX | GRAPH_MATRIX44)) {
+    wrap(j, 0, graphics_product_support, "");
+  }
+  if (j->graphics & GRAPH_MATRIX44) {
+    wrap(j, 0, graphics_matrix44_support, "");
+  }
   if (j->graphics & GRAPH_GL_MATRIX) {
     emit_gl_matrix(j);
   }
