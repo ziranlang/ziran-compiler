@@ -28,14 +28,15 @@ static int storage_of(int keyword);
  * matching a real token. No production consumes C_TOK_END. */
 #define CURRENT_KIND(c) ((c)->at[0]->kind)
 
-static int accept(C99 *c, int k) {
-  if (CURRENT_KIND(c) == k) {
-    c->line = c->at[0]->line;
-    c->file = c->at[0]->file;
-    c->at++;
-    return 1;
-  }
-  return 0;
+/* Failed probes leave the source position untouched. Only enter the
+ * token consumer on a match. */
+#define accept(c, k) (CURRENT_KIND(c) == (k) && consume(c))
+
+static int consume(C99 *c) {
+  const CTok *token = *c->at++;
+  c->line = token->line;
+  c->file = token->file;
+  return 1;
 }
 
 static void expect(C99 *c, int k, const char *what) {
@@ -180,7 +181,7 @@ static int attribute_start(C99 *c) {
  * Never discard arbitrary attributes, especially those changing the ABI. */
 static void declaration_hints(C99 *c) {
   while (attribute_start(c)) {
-    accept(c, C_TOK_NAME);
+    consume(c);
     expect(c, '(', "'('");
     expect(c, '(', "'('");
     do {
@@ -384,7 +385,7 @@ static int static_assertion(C99 *c) {
     return 0;
   }
   const CTok *start = c->at[0];
-  accept(c, C_TOK_NAME);
+  consume(c);
   expect(c, '(', "'('");
   CExpr *test = constant_expression(c);
   expect(c, ',', "','");
@@ -1861,7 +1862,13 @@ static const unsigned char binary_precedence[C_TOK_GREATER_EQUAL + 1] = {
 };
 
 static CExpr *binary_expression(C99 *c, int min_precedence) {
-  CExpr *left = cast_expression(c);
+  /* _Alignof and __c_offsetof are names in the token stream. Other
+   * ordinary names and literals can go straight to the postfix parser. */
+  int first = CURRENT_KIND(c);
+  int primary = (first == C_TOK_NAME && c->at[0]->text[0] != '_') ||
+                first == C_TOK_INT || first == C_TOK_FLOAT || first == C_TOK_STRING ||
+                first == C_TOK_CHAR;
+  CExpr *left = primary ? postfix_expression(c) : cast_expression(c);
   for (;;) {
     int k = CURRENT_KIND(c);
     int precedence = (unsigned)k < sizeof binary_precedence ? binary_precedence[k] : 0;
@@ -1888,7 +1895,13 @@ static CExpr *binary_expression(C99 *c, int min_precedence) {
       continue;
     }
     CExpr *right = binary_expression(c, precedence + 1);
-    CType *lt = decay(c, left), *rt = decay(c, right);
+    CType *lt = left->type, *rt = right->type;
+    if (lt->kind == C_ARRAY || lt->kind == C_FUNCTION) {
+      lt = decay(c, left);
+    }
+    if (rt->kind == C_ARRAY || rt->kind == C_FUNCTION) {
+      rt = decay(c, right);
+    }
     CType *result = NULL;
     int compare = k == '<' || k == '>' || k == C_TOK_LESS_EQUAL ||
                   k == C_TOK_GREATER_EQUAL || k == C_TOK_EQUAL || k == C_TOK_NOT_EQUAL;
@@ -1896,7 +1909,11 @@ static CExpr *binary_expression(C99 *c, int min_precedence) {
         k != '*' && k != '/' && k != C_TOK_EQUAL && k != C_TOK_NOT_EQUAL) {
       c99_error(c, left->line, left->file, "invalid operator on complex values");
     }
-    if (k == C_TOK_SHIFT_LEFT || k == C_TOK_SHIFT_RIGHT) {
+    /* Identical integer types of at least int rank survive both promotion
+     * and the usual conversions. Only comparisons change the result type. */
+    if (lt == rt && (unsigned)lt->kind - C_INT <= C_ULLONG - C_INT) {
+      result = compare ? c99_int_type(C_INT) : lt;
+    } else if (k == C_TOK_SHIFT_LEFT || k == C_TOK_SHIFT_RIGHT) {
       if (!c99_is_integer(lt) || !c99_is_integer(rt)) {
         c99_error(c, left->line, left->file, "shift requires integers");
       }
