@@ -85,6 +85,11 @@ typedef struct {
   size_t at, previous_end;
   Token token;
   int java_literals;
+
+  /* Only complete .js programs have a checking mode. Embedded types and
+   * generated scripts sharing the lexer do not inherit it. */
+  enum { JS_NONE, JS_UNCHECKED, JS_CHECKED } js_mode;
+
   size_t jsdoc; /* Offset of the leading documentation comment body, or zero. */
 } Lexer;
 

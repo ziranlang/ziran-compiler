@@ -2212,7 +2212,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       for (Scope *owner = scope; owner; owner = owner->parent) {
         Node *fn = owner->owner;
         if (fn && fn->kind == N_FUNCTION && (fn->flags & F_JS_IMPLICIT_THIS) &&
-            frontend_checked_js(n->source)) {
+            frontend_javascript(m)) {
           source_diagnostic(
               n->source, n->start,
               "TS2683: 'this' implicitly has type 'any' without an annotation.");

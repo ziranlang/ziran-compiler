@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static int hex(unsigned char c) {
   return c >= '0' && c <= '9'   ? c - '0'
@@ -288,6 +289,28 @@ static int javascript_comment(const Source *s, size_t at, int fresh_line) {
   return ext && (!strcmp(ext, ".js") || (hashbang && !strcmp(ext, ".mjs")));
 }
 
+/* TypeScript takes the last recognized leading line pragma. Block comments,
+ * hashbangs and subsequent tokens do not participate in directive matching. */
+static int check_directive(const char *p, const char *end) {
+  if (p < end && *p == '/') {
+    p++;
+  }
+  while (p < end && isspace((unsigned char)*p)) {
+    p++;
+  }
+  const char *start = p;
+  if (p == end || *p++ != '@') {
+    return 0;
+  }
+  while (p < end && (isalnum((unsigned char)*p) || *p == '-')) {
+    p++;
+  }
+  if (p - start == 9 && !strncasecmp(start, "@ts-check", 9)) {
+    return 1;
+  }
+  return p - start == 11 && !strncasecmp(start, "@ts-nocheck", 11) ? -1 : 0;
+}
+
 void lex_next(Lexer *l) {
   l->previous_end = l->at;
   l->jsdoc = 0;
@@ -315,8 +338,15 @@ void lex_next(Lexer *l) {
     }
     if ((i + 1 < n && p[i] == '/' && p[i + 1] == '/') ||
         javascript_comment(s, i, l->at == 0 || line_break)) {
+      size_t start = i;
       while (i < n && !line_terminator(p + i, n - i)) {
         i++;
+      }
+      if (l->js_mode && !l->at && p[start] == '/') {
+        int mode = check_directive(p + start + 2, p + i);
+        if (mode) {
+          l->js_mode = mode > 0 ? JS_CHECKED : JS_UNCHECKED;
+        }
       }
       continue;
     }

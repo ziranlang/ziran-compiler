@@ -1,7 +1,11 @@
 /* Inspect only leading documentation trivia identified by the lexer. Types
  * need not resolve to establish whether a parameter was explicitly typed. */
 static const char *doc_space(const char *at, const char *end) {
-  while (at < end && isspace((unsigned char)*at)) {
+  /* Asterisks decorate continuation lines, but on the same line they
+   * can be a wildcard type or malformed text after a tag. */
+  int continuation = 0;
+  while (at < end && (isspace((unsigned char)*at) || (continuation && *at == '*'))) {
+    continuation |= *at == '\r' || *at == '\n';
     at++;
   }
   return at;
@@ -36,7 +40,7 @@ static const char *doc_close(const char *at, const char *end) {
 }
 
 static void jsdoc_declaration(Node *fn, size_t offset, int method) {
-  if (!fn || !frontend_checked_js(fn->source)) {
+  if (!fn) {
     return;
   }
   Source *s = fn->source;

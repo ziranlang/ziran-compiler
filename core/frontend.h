@@ -120,7 +120,6 @@ void frontend_declare_default(Frontend *, SourceModule *, Scope *, Node *);
 void frontend_bind(Frontend *, SourceModule *);
 void frontend_bind_queries(Frontend *, SourceModule *);
 int frontend_javascript_source(const Source *);
-int frontend_checked_js(const Source *);
 int frontend_relative_script(const char *);
 int frontend_javascript(SourceModule *);
 int frontend_page_name(const Symbol *);

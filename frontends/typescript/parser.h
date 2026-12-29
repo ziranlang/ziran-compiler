@@ -63,6 +63,14 @@ Node *parse_type(Parser *);
 
 typedef enum { BIND_VARIABLE, BIND_PARAMETER, BIND_FIELD } BindingContext;
 
+static inline void check_js_annotation(Lexer *l) {
+  if (l->js_mode) {
+    source_syntax_diagnostic(
+        l->source, l->token.start,
+        "TS8010: Type annotations can only be used in TypeScript files.");
+  }
+}
+
 Node *parse_binding_type(Parser *, BindingContext);
 Node *parse_heritage_type(Parser *);
 Node *parse_assertion_type(Parser *);

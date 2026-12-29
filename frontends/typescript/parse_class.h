@@ -356,7 +356,8 @@ static ClassModifiers class_modifiers(Parser *p) {
       m.flags |= !strcmp(word, "private")     ? F_PRIVATE
                  : !strcmp(word, "protected") ? F_PROTECTED
                                               : 0;
-    } else if (!frontend_javascript_source(l->source) && member_prefix(l, "override")) {
+    } else if ((l->js_mode || !frontend_javascript_source(l->source)) &&
+               member_prefix(l, "override")) {
       if (m.flags & (F_ASYNC | F_READONLY)) {
         source_diagnostic(l->source, at,
                           "TS1029: 'override' modifier must precede '%s' modifier.",
@@ -428,6 +429,11 @@ static ClassModifiers class_modifiers(Parser *p) {
       source_diagnostic(l->source, at,
                         "TS1029: '%s' modifier must precede 'override' modifier.",
                         word);
+    }
+    if (l->js_mode && strcmp(word, "static") && strcmp(word, "async")) {
+      source_syntax_diagnostic(
+          l->source, at,
+          "TS8009: The '%s' modifier can only be used in TypeScript files.", word);
     }
     if (repeated) {
       source_diagnostic(l->source, at, "TS1030: '%s' modifier already seen.", word);
@@ -2719,7 +2725,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       }
       method->items = is_constructor ? parse_constructor_parameters(p)
                                      : function_parameters(p, method, generator);
-      if (js_class && !p->website && !accessor) {
+      if (js_class && l->js_mode == JS_CHECKED && !accessor) {
         jsdoc_declaration(method, doc, 1);
       }
       if (!js_class && token_is(l, "?")) {
@@ -2737,7 +2743,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         element_parameters(member, method->items);
       }
       if (token_take(l, ":")) {
-        method->annotation = parse_type(p);
+        method->annotation = return_annotation(p);
       }
       if (accessor) {
         if (!computed && !is_static && !strcmp(member->text, "constructor")) {

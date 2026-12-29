@@ -965,14 +965,6 @@ int frontend_javascript_source(const Source *source) {
                        !strcmp(extension, ".jsx") || !strcmp(extension, ".py"));
 }
 
-int frontend_checked_js(const Source *source) {
-  if (!source->arena || !source->arena->check_js) {
-    return 0;
-  }
-  const char *ext = strrchr(source->path, '.');
-  return ext && !strcmp(ext, ".js");
-}
-
 int frontend_javascript(SourceModule *module) {
   return frontend_javascript_source(&module->source);
 }

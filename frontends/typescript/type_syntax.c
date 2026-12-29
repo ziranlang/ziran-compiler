@@ -530,6 +530,11 @@ Node *parse_declaration_parameters(Parser *p) {
   if (!token_take(l, "<")) {
     return NULL;
   }
+  if (l->js_mode) {
+    source_syntax_diagnostic(
+        l->source, l->token.start,
+        "TS8004: Type parameter declarations can only be used in TypeScript files.");
+  }
   if (token_take(l, ">")) {
     source_diagnostic(l->source, start, "TS1098: Type parameter list cannot be empty.");
     return NULL;
@@ -1374,6 +1379,7 @@ Node *parse_type(Parser *p) {
  * In contrast, a tuple slot, conditional type or assertion expression may
  * legitimately be followed by a question mark. */
 Node *parse_binding_type(Parser *p, BindingContext context) {
+  check_js_annotation(&p->lex);
   int parameter = context == BIND_PARAMETER;
   Lexer *l = &p->lex;
   Node *type = type_expression(
@@ -1672,7 +1678,7 @@ static Node *parameters(Parser *p, int allow_rest, int constructor) {
       continue;
     }
     Node *n = source_node(l->source, N_PARAM, l->token.start);
-    if (l->jsdoc && frontend_checked_js(l->source)) {
+    if (l->jsdoc && l->js_mode == JS_CHECKED) {
       const char *at = l->source->text + l->jsdoc;
       while (isspace((unsigned char)*at)) {
         at++;
@@ -1820,6 +1826,11 @@ static Node *parameters(Parser *p, int allow_rest, int constructor) {
         parse_expected(p, ",");
       }
       n->name_start = l->token.start;
+      if (l->js_mode) {
+        source_syntax_diagnostic(
+            l->source, n->name_start,
+            "TS8009: The '?' modifier can only be used in TypeScript files.");
+      }
       lex_next(l);
       if (rest) {
         source_diagnostic(l->source, n->name_start,

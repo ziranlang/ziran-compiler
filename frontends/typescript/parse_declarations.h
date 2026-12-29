@@ -292,6 +292,11 @@ static int ambient_enum_expression(Node *value) {
 
 static Node *parse_enum(Parser *p, int exported, int constant) {
   Lexer *l = &p->lex;
+  if (l->js_mode) {
+    source_syntax_diagnostic(
+        l->source, l->token.start,
+        "TS8006: 'enum' declarations can only be used in TypeScript files.");
+  }
   Node *name = make(p, N_NAME);
   if (parse_keyword(l)) {
     source_syntax_error(l->source, name->start,

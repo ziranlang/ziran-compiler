@@ -3551,6 +3551,8 @@ static void typescript_options(Frontend *f, const char *entry) {
       !ends(entry, ".cts") && !ends(entry, ".js")) {
     return;
   }
+  /* An explicit @ts-check also works outside a configured project. */
+  f->arena.no_implicit_this = f->arena.no_implicit_any = 1;
   char *path = package_path(&f->arena, f->entry_dir, "tsconfig.json");
   if (!package_exists(path)) {
     return;

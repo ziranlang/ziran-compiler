@@ -474,6 +474,11 @@ static Node *function_parameters(Parser *p, Node *fn, int generator) {
 
 enum { OPTIONAL_DECLARATION_NAME = 2 };
 
+static Node *return_annotation(Parser *p) {
+  check_js_annotation(&p->lex);
+  return parse_type(p);
+}
+
 static Node *function(Parser *p, int declaration, int is_async) {
   Lexer *l = &p->lex;
   Node *n = make(p, N_FUNCTION);
@@ -540,7 +545,7 @@ static Node *function(Parser *p, int declaration, int is_async) {
     n->flags |= F_CONSTRUCT;
   }
   if (token_take(l, ":")) {
-    n->annotation = parse_type(p);
+    n->annotation = return_annotation(p);
     if (!l->token.line_break_before && token_is(l, "is")) {
       source_syntax_diagnostic(l->source, l->token.start,
                                "TS1144: '{' or ';' expected.");
@@ -902,10 +907,10 @@ static int arrow_ahead(Lexer from, int branch, int async) {
   if (token_is(&l, "=>")) {
     return 1;
   }
-  /* Only a typed source can name a result, and only after something that can be
-   * a list of parameters. Else the colon belongs to a conditional. */
+  /* Follow the result grammar in JS files too, so a real annotation gets
+   * TS8010. A colon separating conditional branches is still an operator. */
   int empty = token_is(&first, ")");
-  if (!token_is(&l, ":") || frontend_javascript_source(l.source) ||
+  if (!token_is(&l, ":") || (!l.js_mode && frontend_javascript_source(l.source)) ||
       !(empty || first.token.kind == TOK_NAME || token_is(&first, "{") ||
         token_is(&first, "[") || token_is(&first, "..."))) {
     return 0;
@@ -988,7 +993,7 @@ static Node *arrow(Parser *p, int single, int is_async) {
       source_syntax_diagnostic(l->source, l->token.start, "TS1005: ';' expected.");
       p->syntax_error = 1;
     } else {
-      n->annotation = parse_type(p);
+      n->annotation = return_annotation(p);
     }
   }
   if (l->token.line_break_before && token_is(l, "=>") &&
@@ -1818,6 +1823,9 @@ static Node *primary(Parser *p) {
       if (++p->depth > 512) {
         source_error(l->source, l->token.start, "expression nesting too deep");
       }
+      if (n->start == p->branch_start) {
+        p->branch_start = l->token.start;
+      }
       n->a = primary(p);
       p->depth--;
     } else {
@@ -2126,7 +2134,7 @@ static Node *primary(Parser *p) {
         method->type_parameters = parse_type_parameters(p);
         method->items = function_parameters(p, method, generator);
         if (token_take(l, ":")) {
-          method->annotation = parse_type(p);
+          method->annotation = return_annotation(p);
         }
         if (typed && !token_is(l, "{")) {
           source_syntax_diagnostic(l->source, l->token.start, "TS1005: '{' expected.");
@@ -2981,9 +2989,20 @@ static void check_import_expression(Lexer look, int constructor) {
   }
 }
 
+/* The last operand of a conditional's first branch may itself end just
+ * before the separating colon. Preserve this context across operators,
+ * but not inside nested argument lists or parenthesized expressions. */
+static Node *trailing_operand(Parser *p, int minimum, int in_branch) {
+  if (in_branch) {
+    p->branch_start = p->lex.token.start;
+  }
+  return parse_expression(p, minimum);
+}
+
 Node *parse_expression(Parser *p, int minimum) {
   Lexer *l = &p->lex;
   size_t expression_start = l->token.start;
+  int in_branch = expression_start == p->branch_start;
   if (++p->depth > 512) {
     source_error(l->source, l->token.start, "expression nesting too deep");
   }
@@ -3028,7 +3047,7 @@ Node *parse_expression(Parser *p, int minimum) {
       if (token_take(l, "*")) {
         left->text = "*";
       }
-      left->a = parse_expression(p, 2);
+      left->a = trailing_operand(p, 2, in_branch);
       check_yield_result(p, left->a);
     }
     if (p->yield_scope != YIELD_BODY || p->enum_initializer) {
@@ -3107,7 +3126,7 @@ Node *parse_expression(Parser *p, int minimum) {
         return parse_expression(p, 2);
       }
     } else {
-      left->a = parse_expression(p, 15);
+      left->a = trailing_operand(p, 15, in_branch);
     }
   } else if (token_is(l, "!") || token_is(l, "-") || token_is(l, "+") ||
              token_is(l, "~") || token_is(l, "++") || token_is(l, "--") ||
@@ -3117,7 +3136,7 @@ Node *parse_expression(Parser *p, int minimum) {
     lex_next(l);
     left->name_start = l->token.start;
     int update = !strcmp(left->text, "++") || !strcmp(left->text, "--");
-    left->a = parse_expression(p, update ? 16 : 15);
+    left->a = trailing_operand(p, update ? 16 : 15, in_branch);
     if (!strcmp(left->text, "delete") && left->a->kind == N_GET && left->a->text &&
         left->a->text[0] == '#' && frontend_javascript_source(l->source)) {
       source_error(l->source, left->a->start,
@@ -3459,7 +3478,7 @@ Node *parse_expression(Parser *p, int minimum) {
       p->branch_start = l->token.start;
       conditional->b = parse_expression(p, 2);
       token_expect(l, ":");
-      conditional->c = parse_expression(p, 2);
+      conditional->c = trailing_operand(p, 2, in_branch);
       left = conditional;
       continue;
     }
@@ -3556,7 +3575,8 @@ Node *parse_expression(Parser *p, int minimum) {
       p->syntax_error = 1;
       lex_next(l);
     }
-    binary->b = parse_expression(p, level + (level == 2 || level == 14 ? 0 : 1));
+    binary->b =
+        trailing_operand(p, level + (level == 2 || level == 14 ? 0 : 1), in_branch);
     p->for_head_depth = head;
     if (!strcmp(op, "??") || !strcmp(op, "||") || !strcmp(op, "&&")) {
       for (int side = 0; side < 2; side++) {
@@ -4278,7 +4298,7 @@ Node *parse_statement(Parser *p) {
   size_t start = p->lex.token.start;
   size_t doc = p->lex.jsdoc;
   Node *result = parse_statement_body(p);
-  if (!p->website && result && frontend_checked_js(p->lex.source)) {
+  if (p->lex.js_mode == JS_CHECKED && result) {
     if (result->kind == N_FUNCTION) {
       jsdoc_declaration(result, doc, 0);
     } else if (result->kind == N_VARIABLES) {
@@ -4853,6 +4873,11 @@ static Node *parse_statement_body(Parser *p) {
       type_look.token.kind == TOK_NAME) {
     lex_next(l);
     n->kind = N_TYPE;
+    if (l->js_mode) {
+      source_syntax_diagnostic(
+          l->source, l->token.start,
+          "TS8008: Type aliases can only be used in TypeScript files.");
+    }
     if (predefined_type_name(l)) {
       if (parse_keyword(l)) {
         source_syntax_diagnostic(l->source, l->token.start,
@@ -4956,6 +4981,11 @@ static Node *parse_statement_body(Parser *p) {
       }
     }
     n->kind = N_INTERFACE;
+    if (l->js_mode) {
+      source_syntax_diagnostic(
+          l->source, l->token.start,
+          "TS8006: 'interface' declarations can only be used in TypeScript files.");
+    }
     n->name_start = l->token.start;
     n->text = parse_name(p);
     n->type_parameters = type_declaration_parameters(p);
@@ -5790,13 +5820,19 @@ Node *source_parse(Source *s, int website) {
 }
 
 Node *source_parse_unit(Source *s, int website, unsigned unit) {
-  Parser p = {.lex = {.source = s}, .website = website, .unit = unit};
+  Parser p = {.lex = {.source = s},
+              .website = website,
+              .unit = unit,
+              .branch_start = (size_t)-1};
   /* Module sources are strict-mode code. Plain scripts become strict only
    * through a directive prologue. */
   if (frontend_javascript_source(s) && !web_script(s)) {
     p.strict = 1;
     size_t length = strlen(s->path);
     p.module = length >= 4 && !strcmp(s->path + length - 4, ".mjs");
+    if (!website && length >= 3 && !strcmp(s->path + length - 3, ".js")) {
+      p.lex.js_mode = s->arena->check_js ? JS_CHECKED : JS_UNCHECKED;
+    }
   }
   int prologue = frontend_javascript_source(s) && !p.strict;
   lex_next(&p.lex);
