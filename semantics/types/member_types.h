@@ -433,7 +433,7 @@ static void infer_class_indexes(Frontend *f, Type *type) {
 }
 
 /* A base member can refer to its own subclass, resolving the subclass
- * before the base has installed its index signatures. Keep these edges
+ * before the base has installed all its members. Keep these edges
  * until the base is complete, including chains of dependent subclasses. */
 typedef struct ClassIndexResolution {
   Type *type, *base;
@@ -455,6 +455,8 @@ static void inherit_class_indexes(Type *type, Type *base) {
   }
 }
 
+static void inherit_class_member(Frontend *, Type *, Type *, Symbol *);
+
 static void finish_class_indexes(Frontend *f, ClassIndexResolution *entry, Type *base) {
   for (ClassIndexResolution *p = f->class_indexes; p; p = p->next) {
     if (p->type == base && p != entry) {
@@ -470,6 +472,18 @@ static void finish_class_indexes(Frontend *f, ClassIndexResolution *entry, Type 
   Type *type = entry->type;
   if (entry->base) {
     inherit_class_indexes(type, base);
+    /* A receiver predicate such as `this is Derived` can force Derived
+     * while its own declaration is still missing from Base. Complete the
+     * inherited shape without replacing overrides or earlier copies. */
+    for (Symbol *p = base->properties; p; p = p->next) {
+      Symbol *own = type->properties;
+      while (own && strcmp(own->name, p->name)) {
+        own = own->next;
+      }
+      if (!own) {
+        inherit_class_member(f, type, base, p);
+      }
+    }
   }
   check_member_indexes(f, type->syntax, type, base);
   infer_class_indexes(f, type);

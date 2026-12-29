@@ -2481,6 +2481,37 @@ static int receiver_value(Node *expr, unsigned *budget) {
   return 0;
 }
 
+static void inherit_class_member(Frontend *f, Type *t, Type *base, Symbol *p) {
+  Type *member = p->type;
+  unsigned budget = 512;
+  if (member == base && receiver_member(p->declaration, 0, &budget)) {
+    member = t;
+  }
+  if (member->kind == ZX_FUNCTION) {
+    /* Only an explicit this type tracks the derived receiver. A
+     * parameter annotated with the base class keeps that class. */
+    Node *body = p->declaration ? p->declaration->b : NULL;
+    Node *signature = body && body->kind == N_FUNCTION ? body : member->syntax;
+    Node *first = signature ? signature->items : NULL;
+    int polymorphic = member->receiver && first && first->annotation &&
+                      first->annotation->kind == N_TYPE_NAME &&
+                      !strcmp(first->annotation->text, "this");
+    int returns_this =
+        member->result == base && receiver_member(p->declaration, 1, &budget);
+    if (returns_this || polymorphic) {
+      member = frontend_primitive(f, ZX_FUNCTION);
+      *member = *p->type;
+      if (returns_this) {
+        member->result = t;
+      }
+      if (polymorphic) {
+        member->receiver = t;
+      }
+    }
+  }
+  property(f, t, p->name, member, p->optional)->declaration = p->declaration;
+}
+
 int check_receiver_value(Node *expr) {
   unsigned budget = 512;
   return receiver_value(expr, &budget);
@@ -3909,34 +3940,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           if (!provided && p->declaration && (p->declaration->flags & F_ABSTRACT)) {
             missing++;
           }
-          Type *member = p->type;
-          unsigned budget = 512;
-          if (member == base && receiver_member(p->declaration, 0, &budget)) {
-            member = t;
-          }
-          if (member->kind == ZX_FUNCTION) {
-            /* Only an explicit this type tracks the derived receiver. A
-             * parameter annotated with the base class keeps that class. */
-            Node *body = p->declaration ? p->declaration->b : NULL;
-            Node *signature = body && body->kind == N_FUNCTION ? body : member->syntax;
-            Node *first = signature ? signature->items : NULL;
-            int polymorphic = member->receiver && first && first->annotation &&
-                              first->annotation->kind == N_TYPE_NAME &&
-                              !strcmp(first->annotation->text, "this");
-            int returns_this =
-                member->result == base && receiver_member(p->declaration, 1, &budget);
-            if (returns_this || polymorphic) {
-              member = frontend_primitive(f, ZX_FUNCTION);
-              *member = *p->type;
-              if (returns_this) {
-                member->result = t;
-              }
-              if (polymorphic) {
-                member->receiver = t;
-              }
-            }
-          }
-          property(f, t, p->name, member, p->optional)->declaration = p->declaration;
+          inherit_class_member(f, t, base, p);
         }
         if (missing && !(n->flags & F_ABSTRACT)) {
           source_diagnostic(
@@ -5257,11 +5261,12 @@ Type *frontend_symbol_type(Frontend *f, Symbol *s) {
   }
   if (s->checking) {
     Node *decl = s->declaration;
-    /* Object members can refer back to the interface being built, including
-     * through another interface's array. Keep that object's identity so the
-     * element type sees all members once the declaration is complete. */
-    if (s->is_type && decl->kind == N_INTERFACE && !decl->type_parameters &&
-        decl->annotation && decl->annotation->kind == N_TYPE_OBJECT) {
+    /* Recursive class and interface references must retain the object being
+     * built. Copying it here would freeze an incomplete set of members. */
+    if (s->is_type && !decl->type_parameters && decl->annotation &&
+        decl->annotation->kind == N_TYPE_OBJECT &&
+        (decl->kind == N_INTERFACE ||
+         (decl->kind == N_TYPE && (decl->annotation->flags & F_CLASS)))) {
       Node *body = decl->annotation;
       /* A callable interface uses its first signature as the object itself.
        * Its result can already refer to that partially built signature. */

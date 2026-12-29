@@ -204,6 +204,14 @@ static int signature_assignable(Type *from, Type *to, unsigned depth,
                       : from->constructor && !from->callable_constructor) {
     return 0;
   }
+  /* A boolean result alone cannot guarantee a receiver or argument guard.
+   * Its narrowed type must imply the target signature's predicate. */
+  if (to->predicate && !to->assertion &&
+      (!from->predicate || from->assertion ||
+       from->predicate_parameter != to->predicate_parameter ||
+       !assignable(from->predicate, to->predicate, depth + 1, path))) {
+    return 0;
+  }
   /* An implicit class constructor has no declaration whose accessibility
    * would constrain the source. A written construct signature is public. */
   Node *target = to->constructor && to->result ? to->result->syntax : NULL;
