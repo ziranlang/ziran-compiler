@@ -431,12 +431,20 @@ static Type *library_function(Frontend *, Type *, int, Type *, Type *, Type *);
 
 static Type *iterator_record(Frontend *, Type *, int);
 
-Type *frontend_iterator(Frontend *f, Type *item) {
-  Type *result = frontend_union(f, iterator_record(f, item, 0),
-                                iterator_record(f, frontend_undefined(f), 1));
-  Type *next = library_function(f, result, 0, NULL, NULL, NULL);
+Type *frontend_disposal_method(Frontend *f, int async) {
+  Type *nothing = frontend_primitive(f, ZX_VOID);
+  return library_function(f, async ? frontend_promise(f, nothing) : nothing, 0, NULL,
+                          NULL, NULL);
+}
+
+static Type *iterator_object(Frontend *f, Type *item, Type *end, Type *sent) {
+  Type *result =
+      frontend_union(f, iterator_record(f, item, 0), iterator_record(f, end, 1));
+  Type *next = library_function(f, result, 0, sent, NULL, NULL);
+  next->method_signature = 1;
   Type *iterator = frontend_primitive(f, ZX_OBJECT);
   iterator->name = "ArrayIterator";
+  iterator->disposal[0] = frontend_disposal_method(f, 0);
   iterator->result = item;
   property(f, iterator, "[Symbol.iterator]",
            library_function(f, iterator, 0, NULL, NULL, NULL), 0);
@@ -472,6 +480,20 @@ Type *frontend_iterator(Frontend *f, Type *item) {
   return iterator;
 }
 
+Type *frontend_iterator(Frontend *f, Type *item) {
+  return iterator_object(f, item, frontend_undefined(f), NULL);
+}
+
+static Type *iterator_constructor(Frontend *f, Type *item, Type *end, Type *sent) {
+  Type *prototype = iterator_object(f, item, end, sent);
+  prototype->name = "Iterator";
+  Type *ctor = library_function(f, prototype, 0, NULL, NULL, NULL);
+  ctor->library_name = "IteratorConstructor";
+  ctor->constructor = ctor->abstract_constructor = 1;
+  property(f, ctor, "prototype", prototype, 0);
+  return ctor;
+}
+
 #include "collection_types.h"
 
 /* The iterator protocol has separate types for yielded, returned and sent values.
@@ -499,6 +521,10 @@ static Type *iterator_shape(Frontend *f, Node *use, int async, int generator,
   object->name = async ? (generator ? "AsyncGenerator" : "AsyncIterator")
                        : (generator ? "Generator" : "Iterator");
   object->result = item;
+  /* Only built-in iterator objects inherit disposal from their prototype. */
+  if (generator || (use && use->text && strstr(use->text, "IteratorObject"))) {
+    object->disposal[async] = frontend_disposal_method(f, async);
+  }
   if (generator || (use && use->text &&
                     (strstr(use->text, "IterableIterator") ||
                      strstr(use->text, "IteratorObject")))) {
@@ -1217,17 +1243,17 @@ int frontend_stack_type(Type *type) {
 }
 
 Type *frontend_disposable(Frontend *f, int async, int stack) {
-  Type *type = frontend_primitive(f, ZX_OBJECT),
-       *nothing = frontend_primitive(f, ZX_VOID);
+  Type *type = frontend_primitive(f, ZX_OBJECT);
   type->library_name = stack ? (async ? "AsyncDisposableStack" : "DisposableStack")
                              : (async ? "AsyncDisposable" : "Disposable");
-  Type *result = async ? frontend_promise(f, nothing) : nothing;
-  Type *dispose = library_function(f, result, 0, NULL, NULL, NULL);
+  Type *dispose = frontend_disposal_method(f, async);
   type->disposal[async] = dispose;
   if (!stack) {
     return type;
   }
   Type *unknown = frontend_primitive(f, TYPE_UNKNOWN);
+  Type *result = dispose->result;
+  Type *nothing = async ? frontend_primitive(f, ZX_VOID) : result;
   Type *completion = async ? frontend_union(f, nothing, result) : nothing;
   Type *cleanup = library_function(f, completion, 0, NULL, NULL, NULL);
   Type *adopt = library_function(f, completion, 1, unknown, NULL, NULL);
@@ -3416,7 +3442,16 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         t = frontend_undefined(f);
       }
     }
-    if (promise_base && n->items && !n->items->next) {
+    if ((n->flags & F_CONSTRUCT) && t && t->library_name &&
+        !strcmp(t->library_name, "IteratorConstructor") && n->items &&
+        !(n->items->next && n->items->next->next && n->items->next->next->next)) {
+      Node *end = n->items->next;
+      Type *unknown = frontend_primitive(f, TYPE_UNKNOWN);
+      t = iterator_constructor(
+          f, frontend_type(f, scope, n->items),
+          end ? frontend_type(f, scope, end) : frontend_undefined(f),
+          end && end->next ? frontend_type(f, scope, end->next) : unknown);
+    } else if (promise_base && n->items && !n->items->next) {
       t = promise_constructor(f, frontend_type(f, scope, n->items));
     } else if (t && (n->flags & F_CONSTRUCT) && t->constructor && !array_constructor &&
                (!t->syntax || t->syntax->kind != N_FUNCTION) &&
@@ -3841,6 +3876,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       if (n->c) {
         Type *base = frontend_type(f, scope, n->c);
         inherit_class_indexes(t, base);
+        memcpy(t->disposal, base->disposal, sizeof t->disposal);
         /* An interface merged with this class can supply inherited members
          * even when the class body has no corresponding declaration. */
         Symbol *merged = n->text ? frontend_find(scope, n->text, 1) : NULL;
@@ -7085,11 +7121,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     } else if (s->builtin == -2 && !strcmp(s->name, "Iterator")) {
       if (!s->type) {
         Type *item = frontend_primitive(f, TYPE_UNKNOWN);
-        Type *prototype = frontend_iterator(f, item);
-        prototype->name = "Iterator";
-        s->type = library_function(f, prototype, 0, NULL, NULL, NULL);
-        s->type->constructor = s->type->abstract_constructor = 1;
-        property(f, s->type, "prototype", prototype, 0);
+        s->type = iterator_constructor(f, item, frontend_undefined(f), item);
       }
       t = s->type;
     } else if (s->builtin == -2 && !strcmp(s->name, "Object")) {

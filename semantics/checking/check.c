@@ -189,6 +189,10 @@ static void check_generator_return(Frontend *f, Node *fn, Type *value, Type *exp
                       "TS2505: A generator cannot have a 'void' type annotation.");
     return;
   }
+  if (value->kind == ZX_OBJECT) {
+    int async = !!(fn->a->flags & F_ASYNC);
+    value->disposal[async] = frontend_disposal_method(f, async);
+  }
   const char *key =
       (fn->a->flags & F_ASYNC) ? "[Symbol.asyncIterator]" : "[Symbol.iterator]";
   Type *method = check_property(f, expected, key);

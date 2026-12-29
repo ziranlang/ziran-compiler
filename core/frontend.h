@@ -221,6 +221,7 @@ Type *frontend_untyped_function(Frontend *);
 Type *frontend_function_member(Frontend *, Type *, const char *);
 Type *frontend_bound_function(Frontend *, Type *, size_t);
 Type *frontend_arguments(Frontend *);
+Type *frontend_disposal_method(Frontend *, int async);
 Type *frontend_disposable(Frontend *, int async, int stack);
 int frontend_disposal_key(Node *);
 int frontend_stack_type(Type *);
