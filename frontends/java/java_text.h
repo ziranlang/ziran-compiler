@@ -203,20 +203,23 @@ static const char *java_text_method(Java *j, size_t start, const char *name,
   return ops[i].type;
 }
 
+static const char java_point_support[] =
+    "function $charUnit(s:any,i:number):number{return Array.isArray(s)?s[i]:typeof "
+    "s==='string'?s.charCodeAt(i):s.charAt(i);} "
+    "function $javaPoint(s:any,i:number,end:number):number{const "
+    "a=$charUnit(s,i);if(a>=55296&&a<56320&&i+1<end){const "
+    "b=$charUnit(s,i+1);if(b>=56320&&b<57344)return (a-55296)*1024+b+9216;}return a;} "
+    "function $javaPrevious(s:any,start:number,i:number):number{"
+    "const low=$charUnit(s,(i-1)|0);"
+    "if(low>=56320&&low<57344&&i-start>=2){const high=$charUnit(s,i-2);"
+    "if(high>=55296&&high<56320)return i-2;}return i-1;} ";
+
 static const char java_text_support[] =
     "function $javaSpace(c:number):boolean{return "
     "c===32||c===160||c===5760||c>=8192&&c<=8202||c===8232||c===8233||c===8239||c==="
     "8287||c===12288;} "
     "function $javaWhitespace(c:number):boolean{return "
     "c>=9&&c<=13||c>=28&&c<=31||$javaSpace(c)&&c!==160&&c!==8199&&c!==8239;} "
-    "function $charUnit(s:any,i:number):number{return Array.isArray(s)?s[i]:typeof "
-    "s==='string'?s.charCodeAt(i):s.charAt(i);} "
-    "function $javaPoint(s:any,i:number,end:number):number{const "
-    "a=$charUnit(s,i);if(a>=55296&&a<56320&&i+1<end){const "
-    "b=$charUnit(s,i+1);if(b>=56320&&b<57344)return (a-55296)*1024+b+9216;}return a;} "
-    "function $javaPrevious(s:any,start:number,i:number):number{if(i<=start)throw new "
-    "Error('IndexOutOfBoundsException');return "
-    "i-start>=2&&$javaPoint(s,i-2,i)>65535?i-2:i-1;} "
     "function $characterOp(op:string,...args:any[]):any{const x=args[0];const "
     "y=args[1];const z=args[2]; "
     "if(op==='isValidCodePoint')return "
@@ -246,7 +249,7 @@ static const char java_text_support[] =
     "end=args.length===3?z:len;if(y<0||y>=end||end>len)throw new "
     "Error('IndexOutOfBoundsException');return $javaPoint(x,y,end);} "
     "if(op==='codePointBefore'){const "
-    "start=args.length===3?z:0;if(start<0||y>len)throw new "
+    "start=args.length===3?z:0;if(start<0||y<=start||y>len)throw new "
     "Error('IndexOutOfBoundsException');return "
     "$javaPoint(x,$javaPrevious(x,start,y),y);} "
     "if(op==='codePointCount'){const end=array?y+z:z;if(y<0||end<y||end>len)throw new "
@@ -254,7 +257,8 @@ static const char java_text_support[] =
     "i=y;i<end;i+=$javaPoint(x,i,end)>65535?2:1)n++;return n;} "
     "const start=array?y:0;const end=array?y+z:len;let i=array?args[3]:y;let "
     "n=array?args[4]:z;if(start<0||end>len||i<start||i>end)throw new "
-    "Error('IndexOutOfBoundsException');while(n<0){i=$javaPrevious(x,start,i);n++;}"
+    "Error('IndexOutOfBoundsException');while(n<0){if(i<=start)throw new "
+    "Error('IndexOutOfBoundsException');i=$javaPrevious(x,start,i);n++;}"
     "while(n>0){if(i>=end)throw new "
     "Error('IndexOutOfBoundsException');i+=$javaPoint(x,i,end)>65535?2:1;n--;}return "
     "i;} "

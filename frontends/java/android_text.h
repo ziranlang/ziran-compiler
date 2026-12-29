@@ -2,7 +2,13 @@
  * the generic CharSequence path together so both observe the same ranges. */
 static const char text_utils_owner[] = "android.text.TextUtils";
 
-enum { TEXT_CORE = 1, TEXT_JOIN = 2, TEXT_SPLIT = 4, TEXT_CLASSIFY = 8 };
+enum {
+  TEXT_CORE = 1,
+  TEXT_JOIN = 2,
+  TEXT_SPLIT = 4,
+  TEXT_CLASSIFY = 8,
+  TEXT_OFFSETS = 16
+};
 
 static const struct {
   const char *name, *result;
@@ -19,6 +25,8 @@ static const struct {
     {"lastIndexOf", "int", 2, 4, TEXT_CORE},
     {"join", "String", 2, 2, TEXT_JOIN},
     {"split", "String[]", 2, 2, TEXT_SPLIT},
+    {"getOffsetBefore", "int", 2, 2, TEXT_OFFSETS},
+    {"getOffsetAfter", "int", 2, 2, TEXT_OFFSETS},
     {"isGraphic", "boolean", 1, 1, TEXT_CLASSIFY},
     {"isDigitsOnly", "boolean", 1, 1, TEXT_CLASSIFY},
     {"getCapsMode", "int", 3, 3, TEXT_CLASSIFY},
@@ -47,6 +55,9 @@ static const char *text_utils_member(Java *j, const char *member, Lexer look) {
       break;
     case TEXT_SPLIT:
       j->scan = 1;
+      break;
+    case TEXT_OFFSETS:
+      j->char_sequences = 1;
       break;
     case TEXT_CLASSIFY:
       j->character_data = 1;
@@ -149,17 +160,28 @@ static const char text_split_support[] =
     "  return regex.split(text,-1);"
     "}";
 
+/* Plain CharSequence offsets step over surrogate pairs, even within a
+ * grapheme cluster. Before short-circuits without calling length(). */
+static const char text_offset_support[] =
+    "function $text_getOffsetBefore(s:$JavaCharSequence|null,i:number):number{"
+    "  if(i===0||i===1)return 0;"
+    "  if(s===null)throw new Error('NullPointerException');"
+    "  if(typeof s==='string'&&(i<0||i>s.length))throw new "
+    "Error('StringIndexOutOfBoundsException');"
+    "  return $javaPrevious(s,0,i);"
+    "}"
+    "function $text_getOffsetAfter(s:$JavaCharSequence|null,i:number):number{"
+    "  const n=$textLength(s);"
+    "  if(i===n||i===n-1)return n;"
+    "  if(typeof s==='string'&&(i<0||i>n))throw new "
+    "Error('StringIndexOutOfBoundsException');"
+    "  return i+($javaPoint(s,i,n)>65535?2:1);"
+    "}";
+
 /* Use the same Unicode categories as java.lang.Character. Character's
  * getType operation is 21, decimal digits have category 9. */
 static const char text_classify_support[] =
     "function $textCategory(c:number):number{return $javaCharacter(21,c);}"
-    "function $textPoint(s:any,i:number,n:number):number{"
-    "  if(typeof s==='string')return s.codePointAt(i) as number;"
-    "  const high=s.charAt(i);"
-    "  if(high<55296||high>56319||i+1>=n)return high;"
-    "  const low=s.charAt(i+1);"
-    "  return low>=56320&&low<=57343?65536+(high-55296)*1024+low-56320:high;"
-    "}"
     /* Exclude unassigned, separators, controls, formats and surrogates.
      * Private-use characters (18) are graphic per the platform method. */
     "function $textGraphic(c:number):boolean{"
@@ -170,7 +192,7 @@ static const char text_classify_support[] =
     "  if(typeof s==='number')return $textGraphic(s);"
     "  const n=$textLength(s);"
     "  for(let i=0;i<n;){"
-    "    const cp=$textPoint(s,i,n);"
+    "    const cp=$javaPoint(s,i,n);"
     "    if($textGraphic(cp))return true;"
     "    i+=cp>65535?2:1;"
     "  }"
@@ -181,7 +203,7 @@ static const char text_classify_support[] =
     "  for(let i=0;i<n;){"
     /* Skip the Unicode range search for ASCII. Decode supplementary
      * digits as full code points on the same pass through mixed text. */
-    "    const cp=$textPoint(s,i,n);"
+    "    const cp=$javaPoint(s,i,n);"
     "    if(cp<128?cp<48||cp>57:$textCategory(cp)!==9)return false;"
     "    i+=cp>65535?2:1;"
     "  }"
@@ -219,8 +241,12 @@ static const char text_classify_support[] =
     "}";
 
 static void emit_text_utils(Java *j) {
-  if ((j->text_utils & (TEXT_CORE | TEXT_CLASSIFY)) || (j->rfc822 & RFC_TOKENIZER)) {
+  if ((j->text_utils & (TEXT_CORE | TEXT_CLASSIFY | TEXT_OFFSETS)) ||
+      (j->rfc822 & RFC_TOKENIZER)) {
     wrap(j, 0, text_access_support, "");
+  }
+  if (j->text_utils & TEXT_OFFSETS) {
+    wrap(j, 0, text_offset_support, "");
   }
   if (j->text_utils & TEXT_CLASSIFY) {
     wrap(j, 0, text_classify_support, "");

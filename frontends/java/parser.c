@@ -539,6 +539,12 @@ static void android_listener(Java *j, size_t i, const char *simple) {
   if (strstr(android_callbacks[i].members, "$JavaCharSequence")) {
     j->char_sequences = 1;
   }
+  /* The inherited marker also identifies application-defined finders. */
+  if (!strcmp(android_callbacks[i].name, segment_finder)) {
+    write_word(j, format(j, "abstract class %s { '[[java:%s]]'=true; %s }", simple,
+                         segment_finder, android_callbacks[i].members));
+    return;
+  }
   write_word(j, format(j,
                        android_callbacks[i].kind ? "abstract class %s { %s }"
                                                  : "interface %s { %s }",
@@ -4906,8 +4912,9 @@ const char *java_jdk_profile(void) {
 }
 
 const char *const *java_network_sources(void) {
-  static const char *const parts[] = {network_value_support, java_text_support,
-                                      pipeline_support, builder_support, NULL};
+  static const char *const parts[] = {network_value_support, java_point_support,
+                                      java_text_support,     pipeline_support,
+                                      builder_support,       NULL};
   return parts;
 }
 
@@ -5199,6 +5206,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.hex_format) {
     wrap(&j, 0, hex_format_support, "");
+  }
+  if (j.java_text || (j.text_utils & (TEXT_OFFSETS | TEXT_CLASSIFY))) {
+    wrap(&j, 0, java_point_support, "");
   }
   if (j.java_text) {
     wrap(&j, 0, java_text_support, "");
