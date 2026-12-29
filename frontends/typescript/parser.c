@@ -1112,9 +1112,16 @@ static Node *template(Parser *p, Node *tag) {
 static void check_yield_result(Parser *p, Node *value) {
   if (value && value->kind == N_YIELD && !value->text && p->generator &&
       !p->generator->annotation && !frontend_javascript_source(value->source)) {
-    source_diagnostic(value->source, value->start,
-                      "TS7057: 'yield' implicitly results in an 'any' type because its "
-                      "containing generator lacks a return-type annotation.");
+    /* Invalid sites do not survive lowering into a resume operation. */
+    if (p->yield_scope != YIELD_BODY || p->enum_initializer) {
+      source_diagnostic(
+          value->source, value->start,
+          "TS7057: 'yield' implicitly results in an 'any' type because its "
+          "containing generator lacks a return-type annotation.");
+      return;
+    }
+    /* The checker knows the callback's contextual input after inference. */
+    value->flags |= F_GENERATOR;
   }
 }
 

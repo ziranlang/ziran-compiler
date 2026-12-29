@@ -645,6 +645,54 @@ static int symbol_initializer(Node *expr, Node *annotation, Type *declared) {
   return id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_SYMBOL_FOR;
 }
 
+/* The input to next is distinct from the yielded item. An iterable
+ * describes that input on the iterator returned by its protocol method. */
+static Type *iterator_input(Frontend *f, Type *source) {
+  if (!source || !source->name) {
+    return NULL;
+  }
+  const char *name = source->name;
+  int async = !strncmp(name, "Async", 5);
+  if (async) {
+    name += 5;
+  }
+  if (!strcmp(name, "Iterable")) {
+    Type *method = check_property(
+        f, source, async ? "[Symbol.asyncIterator]" : "[Symbol.iterator]");
+    if (!method || !method->result) {
+      return NULL;
+    }
+    source = method->result;
+  } else if (strcmp(name, "Generator") && strcmp(name, "Iterator")) {
+    return NULL;
+  }
+  Type *next = check_property(f, source, "next");
+  return next && next->kind == ZX_FUNCTION && next->arity ? next->parameters[0] : NULL;
+}
+
+static void check_iteration_input(Check *c, Type *source, Node *at, Type *input,
+                                  int code) {
+  if (source->kind == TYPE_UNION) {
+    check_iteration_input(c, source->element, at, input, code);
+    check_iteration_input(c, source->result, at, input, code);
+    return;
+  }
+  Type *sent = iterator_input(c->frontend, source);
+  if (sent &&
+      !check_assignable(input ? input : frontend_undefined(c->frontend), sent, 0)) {
+    if (input) {
+      source_diagnostic(at->source, at->start,
+                        "TS2766: The delegated iterator cannot accept the value sent "
+                        "to the containing generator.");
+    } else {
+      source_diagnostic(at->source, at->start,
+                        "TS%d: Cannot iterate because the iterator expects a value "
+                        "other than undefined.",
+                        code);
+    }
+  }
+}
+
 /* Spreads, patterns and for-of supply no value to next(). Delegating
  * yield* instead forwards the enclosing generator's input. */
 static Type *implicit_iteration(Check *c, Type *source, Node *at, int code) {
@@ -658,16 +706,8 @@ static Type *implicit_iteration(Check *c, Type *source, Node *at, int code) {
     source = source->element;
   }
   Type *item = frontend_iteration_element_at(c->frontend, source, at);
-  if (item && source->name &&
-      (!strcmp(source->name, "Generator") || !strcmp(source->name, "Iterator"))) {
-    Type *next = check_property(c->frontend, source, "next");
-    if (next && next->kind == ZX_FUNCTION && next->arity &&
-        !check_assignable(frontend_undefined(c->frontend), next->parameters[0], 0)) {
-      source_diagnostic(at->source, at->start,
-                        "TS%d: Cannot iterate because the iterator expects a value "
-                        "other than undefined.",
-                        code);
-    }
+  if (item) {
+    check_iteration_input(c, source, at, NULL, code);
   }
   return item;
 }
@@ -2515,6 +2555,27 @@ static int expects_literal(Type *wanted) {
   return wanted->kind == TYPE_LITERAL;
 }
 
+/* A contextual union can admit both synchronous and asynchronous factories.
+ * Only the protocol implemented by this generator supplies its context. */
+static Type *generator_protocol(Type *type, int async) {
+  if (!type) {
+    return NULL;
+  }
+  if (type->kind == TYPE_UNION) {
+    Type *left = generator_protocol(type->element, async),
+         *right = generator_protocol(type->result, async);
+    return left && right ? NULL : left ? left : right;
+  }
+  if (!type->name || (!strncmp(type->name, "Async", 5)) != async) {
+    return NULL;
+  }
+  const char *name = type->name + (async ? 5 : 0);
+  return !strcmp(name, "Generator") || !strcmp(name, "Iterator") ||
+                 !strcmp(name, "Iterable")
+             ? type
+             : NULL;
+}
+
 static Type *function(Check *c, Node *n, Type *expected) {
   if (c->invocation && c->invocation->function == n && c->invocation->context) {
     expected = c->invocation->context;
@@ -2729,14 +2790,22 @@ static Type *function(Check *c, Node *n, Type *expected) {
   child.labels = NULL;
   child.result = NULL;
   GeneratorTypes inferred = {0};
-  if ((n->flags & F_GENERATOR) && expected && expected->kind == ZX_FUNCTION &&
-      expected->result && expected->result->name &&
-      (!strcmp(expected->result->name, "Iterable") ||
-       !strcmp(expected->result->name, "Iterator") ||
-       !strcmp(expected->result->name, "Generator"))) {
-    child.yield_context = expected->result;
-    child.generator =
-        n->annotation && (n->annotation->flags & F_GENERATOR) ? &inferred : NULL;
+  if (n->flags & F_GENERATOR) {
+    int infer = n->annotation && (n->annotation->flags & F_GENERATOR);
+    Type *protocol =
+        infer ? (expected && expected->kind == ZX_FUNCTION ? expected->result : NULL)
+              : t->result;
+    child.yield_context = generator_protocol(protocol, !!(n->a->flags & F_ASYNC));
+    child.generator = infer && child.yield_context ? &inferred : NULL;
+    Type *input = iterator_input(c->frontend, child.yield_context);
+    if (input) {
+      for (Node *slot = n->a->items; slot; slot = slot->next) {
+        if (slot->kind == N_VARIABLES && slot->items &&
+            (slot->items->flags & F_GENERATOR)) {
+          slot->items->annotation->type = input;
+        }
+      }
+    }
   } else if (!n->text || strcmp(n->text, "#resume")) {
     child.yield_context = NULL;
     child.generator = NULL;
@@ -2759,12 +2828,20 @@ static Type *function(Check *c, Node *n, Type *expected) {
       child.expected_result->kind == TYPE_PROMISE) {
     child.expected_result = child.expected_result->element;
   }
+  if ((n->flags & F_GENERATOR) && child.expected_result &&
+      child.expected_result->kind == TYPE_UNION && child.yield_context &&
+      !child.generator) {
+    child.expected_result = child.yield_context;
+  }
   /* A generator body returns the iterator object, so an Iterable annotation
    * expects the iterator its method produces. */
   if ((n->flags & F_GENERATOR) && child.expected_result &&
-      child.expected_result->name && !strcmp(child.expected_result->name, "Iterable")) {
-    Type *iterator =
-        check_property(c->frontend, child.expected_result, "[Symbol.iterator]");
+      child.expected_result->name &&
+      (!strcmp(child.expected_result->name, "Iterable") ||
+       !strcmp(child.expected_result->name, "AsyncIterable"))) {
+    Type *iterator = check_property(c->frontend, child.expected_result,
+                                    (n->a->flags & F_ASYNC) ? "[Symbol.asyncIterator]"
+                                                            : "[Symbol.iterator]");
     if (iterator && iterator->result) {
       child.expected_result = iterator->result;
     }
@@ -6267,6 +6344,16 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
   if (n->scope) {
     c->scope = n->scope;
   }
+  if (n->kind == N_NAME && (n->flags & F_GENERATOR) && !strcmp(n->text, "#sent")) {
+    Type *input = iterator_input(c->frontend, c->yield_context);
+    if (!input) {
+      source_diagnostic(n->source, n->start,
+                        "TS7057: 'yield' implicitly results in an 'any' type because "
+                        "its containing generator lacks a return-type annotation.");
+    }
+    c->scope = previous;
+    return n->type = input ? input : primitive(c, TYPE_ANY);
+  }
   /* `value!` is the same location as `value`, but its type is narrower. */
   Narrow *fact = n->kind == N_NON_NULL ? NULL : check_fact(c, n);
   Type *t = fact ? fact->type : NULL;
@@ -6494,7 +6581,11 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                  (!position ||
                   (position->kind == N_TYPE_TUPLE_ITEM && (position->flags & F_REST)));
       if (!rest && !spread_context) {
-        require_type(n->flags & F_GENERATOR ? n : item, value, target);
+        /* Async delegation awaits the elements of a synchronous array. */
+        Type *actual = (n->flags & F_GENERATOR) && (n->flags & F_ASYNC)
+                           ? frontend_awaited(c->frontend, value)
+                           : value;
+        require_type(n->flags & F_GENERATOR ? n : item, actual, target);
       }
       int invalid =
           !spread_context && tuple && target && !check_assignable(value, target, 0);
@@ -7219,6 +7310,12 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       Type *item = n->flags & F_ASYNC
                        ? frontend_async_iteration_element(c->frontend, value)
                        : frontend_iteration_element_at(c->frontend, value, n->a);
+      if (item && c->yield_context) {
+        Type *input = iterator_input(c->frontend, c->yield_context);
+        if (input) {
+          check_iteration_input(c, value, n->a, input, 2766);
+        }
+      }
       if (!item) {
         source_diagnostic(n->source, n->a->start,
                           n->flags & F_ASYNC
@@ -7408,13 +7505,18 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         break;
       }
       if ((n->flags & F_GENERATOR) && c->yield_context && c->yield_context->result) {
+        /* A direct annotation can already diagnose the operand. For aliases,
+         * report a mismatch at the yield operand, not the generated frame slot. */
+        size_t before = c->frontend->arena.diagnostic_count;
+        t = check_expression(c, n->b, c->yield_context->result);
         if (c->generator) {
-          t = check_expression(c, n->b, c->yield_context->result);
           c->generator->item = check_union(c->frontend, c->generator->item, t);
-          check_assign(c, n->a, t);
-          break;
+        } else if (before == c->frontend->arena.diagnostic_count) {
+          Node *operand = n->b->kind == N_AWAIT ? n->b->a : n->b;
+          require_type(operand, t, c->yield_context->result);
         }
-        a = c->yield_context->result;
+        check_assign(c, n->a, t);
+        break;
       }
       if (!strncmp(op, "??", 2) || !strncmp(op, "&&", 2) || !strncmp(op, "||", 2)) {
         Check branch = *c;
@@ -8134,6 +8236,9 @@ void check_iteration(Check *c, Node *n) {
       source_error(n->source, n->start, "TS1103: for await requires an async context");
     }
     value = frontend_async_iteration_element(c->frontend, source);
+    if (value) {
+      check_iteration_input(c, source, n->b, NULL, 2763);
+    }
     if (!value) {
       source_error(n->source, n->b->start, "TS2504: for await requires an iterable");
     }

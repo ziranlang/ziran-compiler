@@ -20,6 +20,7 @@ flow-dependent-errors.ts TS2345@6:10 TS2345@8:10 TS2370@19:7
 flow-optional-errors.ts TS18048@3:5 TS18048@6:5 TS18048@9:5 TS18048@13:7 TS18048@19:7 TS18048@24:3 TS18048@24:3 TS2454@33:3 TS2551@37:6 TS18048@38:3
 flow-query-guard.ts TS2322@5:3 TS2322@11:11
 function-augmentation.ts TS2339@8:7
+generator-inputs.ts TS2763@5:25 TS2763@8:25 TS2766@14:10 TS2766@18:10 TS2766@19:10 TS2322@20:10 TS7057@24:16 TS2551@31:8 TS2322@35:9
 guard-alias-writes.ts TS2322@5:11 TS18046@14:5
 immediate-assignment.ts TS2454@4:38 TS2454@4:56
 iteration-circular-return.ts TS7023@2:3 TS7022@9:10

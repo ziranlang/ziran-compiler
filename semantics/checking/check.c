@@ -533,8 +533,13 @@ int check_statement(Check *c, Node *n) {
     if (c->in_async && expected && expected->kind == TYPE_PROMISE) {
       expected = expected->element;
     }
+    /* The state machine returns a synthetic record. Compare it structurally
+     * after attaching the iterator method, without excess-property checks. */
+    Node *fn = c->scope ? c->scope->owner : NULL;
+    int generator = fn && fn->kind == N_FUNCTION && (fn->flags & F_GENERATOR);
     size_t before = c->frontend->arena.diagnostic_count;
-    Type *value = !n->a && expected && expected->kind != ZX_VOID
+    Type *value = generator ? check_expression(c, n->a, NULL)
+                  : !n->a && expected && expected->kind != ZX_VOID
                       ? frontend_undefined(c->frontend)
                   : c->in_async ? check_await_operand(c, n->a, expected)
                                 : check_expression(c, n->a, expected);
@@ -544,7 +549,6 @@ int check_statement(Check *c, Node *n) {
       value = frontend_symbol_type(c->frontend, n->a->symbol);
     }
     Type *returned = c->in_async ? frontend_awaited(c->frontend, value) : value;
-    Node *fn = c->scope ? c->scope->owner : NULL;
     Scope *function = c->scope;
     while (function && (!function->owner || function->owner->kind != N_FUNCTION)) {
       function = function->parent;
@@ -552,8 +556,8 @@ int check_statement(Check *c, Node *n) {
     /* Contextual block returns contribute to the inferred signature. Only a
      * declared result is checked at each return statement. */
     int constructor = function && (function->owner->flags & F_CLASS);
-    if (expected && fn && fn->kind == N_FUNCTION && (fn->flags & F_GENERATOR) &&
-        fn->annotation && before == c->frontend->arena.diagnostic_count) {
+    if (expected && generator && fn->annotation &&
+        before == c->frontend->arena.diagnostic_count) {
       check_generator_return(c->frontend, fn, returned, expected);
     } else if (expected && function && (constructor || function->owner->annotation) &&
                expected->kind != ZX_VOID && !(constructor && !n->a) &&

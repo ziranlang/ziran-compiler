@@ -424,7 +424,7 @@ static Node *gen_context(Generator *g, Node *site, Node *value, int returning,
     source->start = value->start;
     source->a = value;
     if (type && value->kind == N_ARRAY) {
-      value->flags |= F_GENERATOR;
+      value->flags |= F_GENERATOR | (g->async ? F_ASYNC : 0);
       source->annotation = gen_node(g, N_TYPE_ARRAY, NULL);
       source->annotation->a = type;
     } else if (type) {
@@ -1232,6 +1232,10 @@ static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
         type->a = b->b;
       }
       gen_local(g, b->a->text, NULL, type);
+      if (!type && b->b && b->b->kind == N_YIELD && !b->b->text && !g->python) {
+        /* The frame slot outlives the state that consumes the next input. */
+        g->locals->items->flags |= F_GENERATOR | F_DEFINITE;
+      }
       g->locals->flags |= n->flags & F_VAR;
       if (b->b) {
         parse_append(&head, &tail, gen_assign(g, b->a->text, b->b));
@@ -1376,7 +1380,12 @@ static int gen_statement(Generator *g, Node *n, int next, GeneratorFlow flow) {
       int delegate = (*slot)->text != NULL;
       Node *value = gen_context(g, *slot, (*slot)->a, 0, delegate);
       if (n->kind == N_RETURN || slot != &n->a) {
+        Node *yielded = *slot;
         *slot = gen_name(g, "#sent");
+        if (yielded->flags & F_GENERATOR) {
+          (*slot)->flags |= F_GENERATOR;
+          (*slot)->start = yielded->start;
+        }
         next = gen_statement(g, n, next, flow);
       }
       if (delegate) {
