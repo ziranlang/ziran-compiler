@@ -7614,8 +7614,8 @@ static Node *binding_annotation(Node *decl) {
   return decl->b && decl->b->kind == N_CAST ? decl->b->annotation : NULL;
 }
 
-static int circular_query(Node *type, Scope *scope, Symbol *root,
-                          const QueryPath *path) {
+static int circular_query(Node *type, Scope *scope, Symbol *root, const QueryPath *path,
+                          int report_alias) {
   if (!type) {
     return 0;
   }
@@ -7633,11 +7633,12 @@ static int circular_query(Node *type, Scope *scope, Symbol *root,
       }
     }
     QueryPath next = {path, s};
-    return circular_query(binding_annotation(s->declaration), s->scope, root, &next);
+    return circular_query(binding_annotation(s->declaration), s->scope, root, &next,
+                          report_alias);
   }
   if (type->kind == N_TYPE_ARRAY || type->kind == N_TYPE_UNION) {
-    return circular_query(type->a, scope, root, path) ||
-           circular_query(type->b, scope, root, path);
+    return circular_query(type->a, scope, root, path, report_alias) ||
+           circular_query(type->b, scope, root, path, report_alias);
   }
   if (type->kind == N_TYPE_NAME && !type->items) {
     Symbol *s = frontend_resolve(frontend_find(scope, type->text, 1));
@@ -7650,17 +7651,19 @@ static int circular_query(Node *type, Scope *scope, Symbol *root,
         }
       }
       QueryPath next = {path, s};
-      if (circular_query(alias->annotation, s->scope, root, &next)) {
-        source_diagnostic(alias->source, alias->name_start,
-                          "TS2456: Type alias '%s' circularly references itself.",
-                          s->name);
+      if (circular_query(alias->annotation, s->scope, root, &next, report_alias)) {
+        if (report_alias) {
+          source_diagnostic(alias->source, alias->name_start,
+                            "TS2456: Type alias '%s' circularly references itself.",
+                            s->name);
+        }
         return 1;
       }
     }
   }
   if (type->kind == N_TYPE_NAME || type->kind == N_TYPE_TUPLE) {
     for (Node *item = type->items; item; item = item->next) {
-      if (circular_query(item, scope, root, path)) {
+      if (circular_query(item, scope, root, path, report_alias)) {
         return 1;
       }
     }
@@ -7872,10 +7875,34 @@ static void check_redeclaration(Check *c, Node *n, Type *previous, Type *next) {
   }
 }
 
+/* An implicit constructor depends on its specialized base. If that
+ * specialization needs the very class whose base we are resolving, only
+ * the static members are available to the factory at this use site. */
+static void check_heritage_arguments(Check *c, Node *binding) {
+  Symbol *derived = frontend_find(c->scope, binding->declaring_class->text, 0);
+  for (Node *arg = binding->b->items; arg; arg = arg->next) {
+    Symbol *symbol = arg->kind == N_NAME ? frontend_resolve(arg->symbol) : NULL;
+    Node *decl = symbol ? symbol->declaration : NULL;
+    Node *statics = decl && decl->kind == N_BIND ? decl->annotation : NULL;
+    Node *shape = statics ? statics->declaring_class : NULL;
+    if (!shape || (shape->flags & F_CONSTRUCT) || !shape->c ||
+        shape->c->kind != N_TYPE_NAME ||
+        !circular_query(shape->c, symbol->scope, derived, NULL, 0)) {
+      continue;
+    }
+    Type *view = primitive(c, ZX_OBJECT);
+    view->properties = frontend_symbol_type(c->frontend, symbol)->properties;
+    arg->symbol = source_alloc(&c->frontend->arena, sizeof *symbol);
+    *arg->symbol = *symbol;
+    arg->symbol->type = view;
+    arg->type = NULL;
+  }
+}
+
 void check_binding(Check *c, Node *n) {
   size_t before = c->frontend->arena.diagnostic_count;
   if (n->a->kind == N_NAME && n->a->symbol && n->a->symbol->declaration == n &&
-      circular_query(binding_annotation(n), c->scope, n->a->symbol, NULL)) {
+      circular_query(binding_annotation(n), c->scope, n->a->symbol, NULL, 1)) {
     source_diagnostic(
         n->source, n->a->start,
         n->annotation
@@ -7884,10 +7911,23 @@ void check_binding(Check *c, Node *n) {
         n->a->text);
     binding_annotation(n)->type = n->a->symbol->type = primitive(c, TYPE_ANY);
   }
+  int heritage =
+      (n->flags & F_AMBIENT) && n->declaring_class && n->b && n->b->kind == N_CALL;
+  if (heritage) {
+    check_heritage_arguments(c, n);
+  }
   Type *declared =
            n->annotation ? frontend_type(c->frontend, c->scope, n->annotation) : NULL,
        *value = class_key_reference(n->a) ? check_member_name(c, n->b, declared)
                                           : check_expression(c, n->b, declared);
+  if (heritage && before == c->frontend->arena.diagnostic_count &&
+      value->kind != TYPE_ANY) {
+    Type *bound = signature_bound(value);
+    if (!value->constructor && !(bound && bound->constructor)) {
+      source_diagnostic(n->source, n->b->start,
+                        "TS2507: Type is not a constructor function type.");
+    }
+  }
   if ((n->flags & F_AMBIENT) && (n->flags & F_TEMPLATE) && !n->b &&
       n->a->kind == N_NAME && n->annotation && n->annotation->kind == N_TYPE_FUNCTION) {
     /* Each declaration contributes a signature, rather than assigning over

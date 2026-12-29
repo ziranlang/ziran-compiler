@@ -2044,7 +2044,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       inline_base = parse_class_impl(p, 0, 0, &parent);
       char *key = class_binding_name(p, factory, "Base");
       base = class_node(factory, N_NAME, key);
-    } else if (js_class || (!p->ambient && !token_is(l, "void"))) {
+    } else if (js_class || !token_is(l, "void")) {
       /* The extends expression may be a factory call, optional chain or
        * parenthesized expression. Type arguments without a following call
        * belong to the selected constructor, not to its factory. */
@@ -2052,10 +2052,6 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       if (base->kind == N_GET && base->name_start) {
         base->start = base->name_start;
       }
-      check_yield_result(p, base);
-    } else if (token_take(l, "(")) {
-      base = parse_expression(p, 1);
-      token_expect(l, ")");
       check_yield_result(p, base);
     } else {
       base = make(p, N_NAME);
@@ -2122,8 +2118,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
    * Its constructor type, rather than a same-named type, determines the
    * inherited members and the implicit constructor signature. */
   int value_base = base && !source_base && !js_class && !null_base && !error_base &&
-                   !element && !p->ambient && !web_script(l->source) &&
-                   !imported_class_adapter(p, base);
+                   !element && (!p->ambient || base->kind == N_CALL) &&
+                   !web_script(l->source) && !imported_class_adapter(p, base);
   if (value_base) {
     char *key = class_binding_name(p, factory, "Base");
     inline_base = base;
@@ -3435,6 +3431,15 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     }
     Node *binding = ambient_binding(name, statics);
     binding->next = instance;
+    if (value_base) {
+      /* Bind and check a factory call before resolving the instance shape.
+       * The ambient capture has no runtime initializer. */
+      Node *capture = ambient_binding(base, NULL);
+      capture->items->b = inline_base;
+      capture->items->declaring_class = shape;
+      capture->next = binding;
+      binding = capture;
+    }
     if (declaration) {
       factory->flags |= F_CLASS;
       factory->annotation = shape;
