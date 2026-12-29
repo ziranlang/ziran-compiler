@@ -1,6 +1,16 @@
-/* Integer geometry in android.graphics. Resolve imports before matching names
+/* Geometry in android.graphics. Resolve imports before matching names
  * because java.awt also declares Point and Insets. */
-enum { GRAPH_POINT = 1, GRAPH_RECT = 2, GRAPH_INSETS = 4, GRAPH_PARSE = 8 };
+enum {
+  GRAPH_POINT = 1,
+  GRAPH_RECT = 2,
+  GRAPH_INSETS = 4,
+  GRAPH_PARSE = 8,
+  GRAPH_POINT_F = 16,
+  GRAPH_RECT_F = 32,
+  GRAPH_FLOAT = GRAPH_POINT_F | GRAPH_RECT_F,
+  GRAPH_POINTS = GRAPH_POINT | GRAPH_POINT_F,
+  GRAPH_RECTS = GRAPH_RECT | GRAPH_RECT_F
+};
 
 static int graphics_kind(Java *j, const char *owner) {
   if (!owner || java_profile() == JAVA_JDK) {
@@ -29,6 +39,12 @@ static int graphics_kind(Java *j, const char *owner) {
   if (!strcmp(owner, "Rect")) {
     return GRAPH_RECT;
   }
+  if (!strcmp(owner, "PointF")) {
+    return GRAPH_POINT_F;
+  }
+  if (!strcmp(owner, "RectF")) {
+    return GRAPH_RECT_F;
+  }
   return !strcmp(owner, "Insets") ? GRAPH_INSETS : 0;
 }
 
@@ -38,7 +54,41 @@ static const char *graphics_type(Java *j, int kind) {
     return "$GraphicsPoint";
   }
   j->numeric |= 1;
+  if (kind & GRAPH_FLOAT) {
+    j->builders = j->math_calls = 1;
+    j->numeric |= 3;
+    return kind == GRAPH_POINT_F ? "$GraphicsPointF" : "$GraphicsRectF";
+  }
   return kind == GRAPH_RECT ? "$GraphicsRect" : "$GraphicsInsets";
+}
+
+/* Convert integral arguments at the call boundary, before comparisons and
+ * arithmetic. Copy constructors and object overloads keep their references. */
+static int graphics_arguments(Java *j, int kind) {
+  if (!(kind & GRAPH_FLOAT)) {
+    return argument_list(j, NULL);
+  }
+  expect(j, "(");
+  write_word(j, "(");
+  int count = 0;
+  if (!token_is(&j->l, ")")) {
+    do {
+      if (count++) {
+        write_word(j, ",");
+      }
+      size_t start = j->length;
+      const char *arg = operation(j, 2);
+      if (integral(arg) || !strcmp(arg, "long")) {
+        wrap(j, start, "$javaF32(", ")");
+      }
+      if (!strcmp(arg, "double")) {
+        error(j, "geometry requires float coordinates");
+      }
+    } while (take(j, ","));
+  }
+  expect(j, ")");
+  write_word(j, ")");
+  return count;
 }
 
 static void graphics_constructor(Java *j, int kind, Lexer look) {
@@ -49,8 +99,8 @@ static void graphics_constructor(Java *j, int kind, Lexer look) {
     next(j);
   }
   size_t start = j->length;
-  int count = argument_list(j, NULL);
-  if (count != 0 && count != 1 && count != (kind == GRAPH_POINT ? 2 : 4)) {
+  int count = graphics_arguments(j, kind);
+  if (count != 0 && count != 1 && count != (kind & GRAPH_POINTS ? 2 : 4)) {
     error(j, "invalid Android geometry constructor");
   }
   const char *type = graphics_type(j, kind);
@@ -63,6 +113,8 @@ static const struct {
   const char *name, *result;
   int arity;
 } graphics_statics[] = {
+    {GRAPH_POINT_F, "length", "float", 2},
+    {GRAPH_RECT_F, "intersects", "boolean", 2},
     {GRAPH_RECT, "intersects", "boolean", 2},
     {GRAPH_RECT, "unflattenFromString", "android.graphics.Rect", 1},
     {GRAPH_INSETS, "NONE", "android.graphics.Insets", -1},
@@ -84,7 +136,7 @@ static const char *graphics_static(Java *j, int kind, const char *name, Lexer lo
     const char *type = graphics_type(j, kind);
     size_t start = j->length;
     int arity = graphics_statics[i].arity;
-    int count = arity < 0 ? -1 : argument_list(j, NULL);
+    int count = arity < 0 ? -1 : graphics_arguments(j, kind);
     if (!strcmp(name, "of") && count == 1) {
       name = "fromRect";
     } else if (count != arity) {
@@ -105,7 +157,7 @@ static const char *graphics_static(Java *j, int kind, const char *name, Lexer lo
 
 static const char *graphics_member(Java *j, int kind, const char *name) {
   if (!token_is(&j->l, "(")) {
-    int field = kind == GRAPH_POINT
+    int field = kind & GRAPH_POINTS
                     ? !strcmp(name, "x") || !strcmp(name, "y")
                     : !strcmp(name, "left") || !strcmp(name, "top") ||
                           !strcmp(name, "right") || !strcmp(name, "bottom");
@@ -118,7 +170,7 @@ static const char *graphics_member(Java *j, int kind, const char *name) {
       error(j, "Insets fields are final");
     }
     write_word(j, format(j, ".%s", name));
-    return "int";
+    return kind & GRAPH_FLOAT ? "float" : "int";
   }
 
   /* Java overloads with distinct arities use separate typed implementations. */
@@ -126,30 +178,35 @@ static const char *graphics_member(Java *j, int kind, const char *name) {
     int kinds;
     const char *name, *arities, *result;
   } methods[] = {
-      {GRAPH_POINT, "negate", "0", "void"},
+      {GRAPH_POINTS, "negate", "0", "void"},
+      {GRAPH_POINT_F, "length", "0", "float"},
+      {GRAPH_POINT_F, "set", "12", "void"},
+      {GRAPH_RECT_F, "inset", "2", "void"},
+      {GRAPH_RECT_F, "round", "1", "void"},
+      {GRAPH_RECT_F, "roundOut", "1", "void"},
       {GRAPH_POINT, "set", "2", "void"},
-      {GRAPH_POINT, "equals", "12", "boolean"},
-      {GRAPH_POINT | GRAPH_RECT, "offset", "2", "void"},
-      {GRAPH_RECT, "setEmpty", "0", "void"},
-      {GRAPH_RECT, "set", "14", "void"},
-      {GRAPH_RECT, "sort", "0", "void"},
-      {GRAPH_RECT, "offsetTo", "2", "void"},
+      {GRAPH_POINTS, "equals", "12", "boolean"},
+      {GRAPH_POINTS | GRAPH_RECTS, "offset", "2", "void"},
+      {GRAPH_RECTS, "setEmpty", "0", "void"},
+      {GRAPH_RECTS, "set", "14", "void"},
+      {GRAPH_RECTS, "sort", "0", "void"},
+      {GRAPH_RECTS, "offsetTo", "2", "void"},
       {GRAPH_RECT, "inset", "124", "void"},
-      {GRAPH_RECT, "union", "124", "void"},
-      {GRAPH_RECT, "contains", "124", "boolean"},
-      {GRAPH_RECT, "isEmpty", "0", "boolean"},
-      {GRAPH_RECT, "intersect", "14", "boolean"},
-      {GRAPH_RECT, "intersects", "4", "boolean"},
-      {GRAPH_RECT, "setIntersect", "2", "boolean"},
-      {GRAPH_RECT, "width", "0", "int"},
-      {GRAPH_RECT, "height", "0", "int"},
-      {GRAPH_RECT, "centerX", "0", "int"},
-      {GRAPH_RECT, "centerY", "0", "int"},
+      {GRAPH_RECTS, "union", "124", "void"},
+      {GRAPH_RECTS, "contains", "124", "boolean"},
+      {GRAPH_RECTS, "isEmpty", "0", "boolean"},
+      {GRAPH_RECTS, "intersect", "14", "boolean"},
+      {GRAPH_RECTS, "intersects", "4", "boolean"},
+      {GRAPH_RECTS, "setIntersect", "2", "boolean"},
+      {GRAPH_RECTS, "width", "0", "int"},
+      {GRAPH_RECTS, "height", "0", "int"},
+      {GRAPH_RECTS, "centerX", "0", "int"},
+      {GRAPH_RECTS, "centerY", "0", "int"},
       {GRAPH_RECT, "exactCenterX", "0", "float"},
       {GRAPH_RECT, "exactCenterY", "0", "float"},
-      {GRAPH_RECT, "toShortString", "0", "String"},
+      {GRAPH_RECTS, "toShortString", "0", "String"},
       {GRAPH_RECT, "flattenToString", "0", "String"},
-      {GRAPH_POINT | GRAPH_RECT | GRAPH_INSETS, "describeContents", "0", "int"},
+      {GRAPH_POINTS | GRAPH_RECTS | GRAPH_INSETS, "describeContents", "0", "int"},
   };
 
   for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
@@ -157,13 +214,17 @@ static const char *graphics_member(Java *j, int kind, const char *name) {
       continue;
     }
     size_t start = j->length;
-    int count = argument_list(j, NULL);
+    int count = graphics_arguments(j, kind);
     if (count > 4 || !strchr(methods[i].arities, '0' + count)) {
       error(j, "invalid geometry method arity");
     }
     int suffix = methods[i].arities[1] && (strcmp(name, "equals") || count != 1);
     wrap(j, start, suffix ? format(j, ".%s%d", name, count) : format(j, ".%s", name),
          "");
+    if (kind == GRAPH_RECT_F && !strcmp(methods[i].result, "int") &&
+        strcmp(name, "describeContents")) {
+      return "float";
+    }
     return methods[i].result;
   }
   return NULL;
@@ -298,14 +359,25 @@ static const char graphics_insets_support[] =
     "$GraphicsInsets_of(Math.max(a.left,b.left),Math.max(a.top,b.top),Math.max(a.right,"
     "b.right),Math.max(a.bottom,b.bottom));}";
 
+#include "android_float_geometry.h"
+
 static void emit_graphics(Java *j) {
-  if (j->graphics & GRAPH_POINT) {
+  if (j->graphics & GRAPH_FLOAT) {
+    wrap(j, 0, graphics_float_support, "");
+  }
+  if (j->graphics & GRAPH_POINT_F) {
+    wrap(j, 0, graphics_point_f_support, "");
+  }
+  if (j->graphics & GRAPH_RECT_F) {
+    wrap(j, 0, graphics_rect_f_support, "");
+  }
+  if (j->graphics & GRAPH_POINTS) {
     wrap(j, 0, graphics_point_support, "");
   }
   if (j->graphics & GRAPH_PARSE) {
     wrap(j, 0, graphics_parse_support, "");
   }
-  if (j->graphics & (GRAPH_RECT | GRAPH_INSETS)) {
+  if (j->graphics & (GRAPH_RECTS | GRAPH_INSETS)) {
     wrap(j, 0, graphics_rect_support, "");
     wrap(j, 0, graphics_insets_support, "");
   }

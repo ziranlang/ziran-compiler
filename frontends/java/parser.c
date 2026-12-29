@@ -1605,6 +1605,12 @@ static int integral(const char *name) {
 }
 
 static void convert(Java *j, size_t start, const char *target, const char *from) {
+  /* Graphics callback results can be null. Keep their Java reference value
+   * when assigning to a local with a non-null TypeScript storage type. */
+  if (j->graphics && target && graphics_kind(j, target)) {
+    wrap(j, start, "(", ")!");
+    return;
+  }
   if (target && !strcmp(target, "long")) {
     /* Byte-buffer and array values share the exact integer range of the JS backend. */
     wrap(j, start,
@@ -1850,6 +1856,10 @@ static Name *reified_declaration(Java *j, const char *name) {
 static const char *class_marker(Java *j, const char *name, int declaration);
 
 static const char *type_test(Java *j, const char *name) {
+  int graphics = graphics_kind(j, name);
+  if (graphics) {
+    return format(j, "value instanceof %s", graphics_type(j, graphics));
+  }
   const SparseArrayType *sparse = sparse_array(j, name);
   if (sparse) {
     j->sparse |= sparse->flag;
