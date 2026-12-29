@@ -500,3 +500,104 @@ static void finish_class_indexes(Frontend *f, ClassIndexResolution *entry, Type 
     }
   }
 }
+
+static Node *indexed_field(Node *shape, const char *name) {
+  for (Node *field = shape->items; field; field = field->next) {
+    if (field->text && !strcmp(field->text, name)) {
+      return field;
+    }
+  }
+  return NULL;
+}
+
+static int indexed_domain(Node *shape, Type *key) {
+  if (key->kind == TYPE_UNION) {
+    return indexed_domain(shape, key->element) && indexed_domain(shape, key->result);
+  }
+  return key->kind == TYPE_LITERAL && key->name && indexed_field(shape, key->name);
+}
+
+/* A member can index its own containing type before the property table has
+ * been populated. Resolve the declaration, not the incomplete table. */
+static Type *recursive_member_index(Frontend *f, Scope *scope, Node *shape,
+                                    Type *object, Node *field) {
+  Node *read = field->annotation;
+  if (!read || read->kind != N_TYPE_INDEX || read->a->kind != N_TYPE_NAME) {
+    return NULL;
+  }
+  Node *base = read->a;
+  int polymorphic = !strcmp(base->text, "this");
+  if (!polymorphic) {
+    Symbol *s = frontend_find(scope, base->text, 1);
+    Node *decl = s ? s->declaration : NULL;
+    if (decl && decl->kind == N_TYPE_PARAMETER) {
+      Node *bound = decl->annotation;
+      if (!bound || bound->kind != N_TYPE_NAME) {
+        return NULL;
+      }
+      s = frontend_find(scope, bound->text, 1);
+      decl = s ? s->declaration : NULL;
+      polymorphic = 1;
+    }
+    Node *body = decl ? decl->annotation : NULL;
+    if (!body || body->source != shape->source || body->start != shape->start) {
+      return NULL;
+    }
+    if (!polymorphic) {
+      Node *arg = base->items, *param = decl->type_parameters;
+      for (; arg && param; arg = arg->next, param = param->next) {
+        if (!bare_parameter(arg, param->text)) {
+          return NULL;
+        }
+      }
+      if (arg || param) {
+        return NULL;
+      }
+    }
+  }
+  Symbol *key_binding =
+      read->b->kind == N_TYPE_NAME ? frontend_find(scope, read->b->text, 1) : NULL;
+  int dependent = key_binding && key_binding->declaration &&
+                  key_binding->declaration->kind == N_TYPE_PARAMETER;
+  Type *key = frontend_type(f, scope, read->b);
+  if (key->kind == TYPE_LITERAL && key->name) {
+    Node *target = indexed_field(shape, key->name);
+    if (!target) {
+      return NULL;
+    }
+    /* Follow fixed keys only. The selected field of a generic projection
+     * can change between instantiations. */
+    if (!polymorphic && !dependent) {
+      Node *next = target;
+      for (Node *budget = shape->items; next && budget; budget = budget->next) {
+        if (next == field) {
+          source_diagnostic(field->source, field->start,
+                            "TS2502: '%s' is referenced in its own type annotation.",
+                            field->text);
+          return frontend_primitive(f, TYPE_ANY);
+        }
+        Node *link = next->annotation;
+        if (!link || link->kind != N_TYPE_INDEX ||
+            !bare_parameter(link->a, base->text) || link->b->kind != N_TYPE_LITERAL) {
+          break;
+        }
+        next = indexed_field(shape, link->b->text);
+      }
+    }
+    if (!polymorphic && target != field && target->annotation &&
+        target->annotation->kind != N_TYPE_INDEX) {
+      Type *value = frontend_type(f, scope, target->annotation);
+      return target->flags & F_OPTIONAL
+                 ? frontend_union(f, value, frontend_undefined(f))
+                 : value;
+    }
+  } else if (!dependent || !key->element || !indexed_domain(shape, key->element)) {
+    return NULL;
+  }
+  /* A polymorphic receiver or key can be specialized later. */
+  Type *slot = frontend_primitive(f, TYPE_INDEXED);
+  slot->element = object;
+  slot->result = key;
+  slot->syntax = read;
+  return slot;
+}

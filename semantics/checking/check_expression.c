@@ -1322,6 +1322,17 @@ static Type *property(Check *c, Node *n, Type *object, const char *name) {
   if (!value) {
     value = frontend_primitive_member(c->frontend, c->scope, object, name);
   }
+  /* A generic index can select its own field only after specialization.
+   * Report the cycle at the first demand for the instantiated property. */
+  if (value && value->kind == TYPE_INDEXED && value->element == object &&
+      value->syntax && value->syntax->kind == N_TYPE_INDEX &&
+      value->syntax->b->kind == N_TYPE_NAME && value->result->kind == TYPE_LITERAL &&
+      !strcmp(value->result->name, name)) {
+    source_diagnostic(
+        n->source, n->start,
+        "TS2589: Type instantiation is excessively deep and possibly infinite.");
+    return primitive(c, TYPE_ANY);
+  }
   if (value) {
     return value;
   }

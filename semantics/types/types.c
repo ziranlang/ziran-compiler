@@ -3978,6 +3978,10 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   case N_TYPE_INDEX:
     t = frontend_indexed(f, frontend_type(f, scope, n->a),
                          frontend_type(f, scope, n->b));
+    /* Resolving the receiver may itself complete this member annotation. */
+    if (n->type) {
+      return n->type;
+    }
     /* The intersection explicitly restricts the key to this operand. */
     if (!t && n->b->kind == N_TYPE_INTERSECTION) {
       Node *key = n->b->a->kind == N_TYPE_KEYOF ? n->b->a : n->b->b;
@@ -4011,6 +4015,22 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         source_diagnostic(n->source, n->b->start,
                           "TS2339: indexed property does not exist");
         t = frontend_undefined(f);
+        break;
+      }
+      if (object->syntax && object->syntax->kind == N_TYPE_PARAMETER &&
+          n->b->kind == N_TYPE_LITERAL && f->checking) {
+        source_diagnostic(n->source, n->start,
+                          "TS2536: Type cannot be used to index this object.");
+        /* Preserve the operand while checking bounds so a reference through
+         * T[K] participates in the same constraint cycle as T itself. */
+        if (object->constraint_state == CONSTRAINT_UNCHECKED) {
+          t = frontend_primitive(f, TYPE_INDEXED);
+          t->element = object;
+          t->result = n->b->type;
+          t->syntax = n;
+        } else {
+          t = frontend_primitive(f, TYPE_ANY);
+        }
         break;
       }
       if (n->b->kind == N_TYPE_LITERAL && f->checking) {
@@ -4475,6 +4495,11 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       }
       Scope *annotation_scope =
           (prop->flags & F_PARAMETER_PROPERTY) ? scope : field_scope;
+      if (prop->annotation && !prop->annotation->type &&
+          prop->annotation->kind == N_TYPE_INDEX) {
+        prop->annotation->type =
+            recursive_member_index(f, annotation_scope, n, t, prop);
+      }
       Type *pt = prop->b && !prop->annotation
                      ? infer_field(f, scope, n, prop, prop->b)
                      : frontend_type(f, annotation_scope, prop->annotation);

@@ -9,6 +9,10 @@ static void check_constraint_path(Frontend *f, Type *type, const ConstraintPath 
   for (; type && type->kind == TYPE_UNION; type = type->element) {
     check_constraint_path(f, type->result, path);
   }
+  if (type && type->kind == TYPE_INDEXED && type->syntax &&
+      type->syntax->kind == N_TYPE_INDEX) {
+    type = type->element;
+  }
   if (!type || !type->syntax || type->syntax->kind != N_TYPE_PARAMETER) {
     return;
   }
