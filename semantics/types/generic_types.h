@@ -2766,9 +2766,10 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
         /* A tuple constraint makes a fresh array literal positional before
          * inference. Ordinary mutable elements still widen independently. */
         Type *source = NULL;
-        if (actual->kind == N_ARRAY && !actual->b && param->annotation &&
-            param->annotation->kind == N_TYPE_TUPLE &&
-            bare_parameter(p->annotation, param->text)) {
+        if (actual->kind == N_ARRAY && !actual->b && p->annotation &&
+            (p->annotation->kind == N_TYPE_TUPLE ||
+             (param->annotation && param->annotation->kind == N_TYPE_TUPLE &&
+              bare_parameter(p->annotation, param->text)))) {
           source = argument_tuple(f, scope, actual, actual->items, 1);
         }
         if (!source) {
