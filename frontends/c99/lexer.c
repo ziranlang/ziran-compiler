@@ -592,11 +592,12 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
       continue;
     }
     if (ch == '"' || ch == '\'') {
-      int quote = ch;
+      int quote = ch, escaped = 0;
       size_t start = i;
       i++;
       while (i < length && text[i] != quote) {
         if (text[i] == '\\') {
+          escaped = 1;
           i += 2;
           continue;
         }
@@ -614,7 +615,12 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
       size_t body_length = i - start - 1;
       char *bytes = NULL;
       size_t bytes_length = 0;
-      read_bytes(c, body, body_length, wide, &bytes, &bytes_length);
+      if (escaped) {
+        read_bytes(c, body, body_length, wide, &bytes, &bytes_length);
+      } else {
+        bytes = source_text(&c->frontend->arena, body, body_length);
+        bytes_length = body_length;
+      }
       CQuoted *quoted = source_alloc(&c->frontend->arena, sizeof *quoted);
       i++;
       if (quote == '\'') {
