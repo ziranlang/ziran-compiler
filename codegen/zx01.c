@@ -3122,6 +3122,31 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
       at += 2 + term->a[at + 1];
     }
   }
+  uint32_t next = 0;
+  /* Lowering emits a separate entry even for straight-line functions. */
+  if ((blocks == 1 && !cfg[0].count) ||
+      (blocks == 2 && cfg[0].count == 1 && cfg[0].edges[0] == 1 && !bs[1].params &&
+       !cfg[1].count)) {
+    /* Every operand precedes its use and folding only aliases an earlier
+       representative. One reverse walk marks the complete dependency set,
+       including inputs of trapping operations whose results are unused. */
+    for (uint32_t j = 0; j < count; j++) {
+      fold_binary(ops, &ops[j], defs, alias);
+    }
+    for (uint32_t j = count; j-- > 0;) {
+      CleanOp *op = &ops[j];
+      if ((!op->type || !live[op->result]) && clean_pure(op)) {
+        continue;
+      }
+      op->live = 1;
+      for (uint32_t k = 0; k < op->n; k++) {
+        if (CLEAN_VALUE(op, k)) {
+          live[alias[op->a[k]]] = 1;
+        }
+      }
+    }
+    goto remap;
+  }
   const char *error;
   ZxSsaDominator *dom = zx_ssa_dominators(cfg, blocks, &error);
   if (!dom) {
@@ -3237,7 +3262,7 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
     }
   }
 #undef CLEAN_ROOT
-  uint32_t next = 0;
+remap:
   for (uint32_t b = 0; b < blocks; b++) {
     for (uint32_t k = 0; k < bs[b].params; k++) {
       uint32_t v = bs[b].first + k;
