@@ -2234,6 +2234,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   Node *decorated_accessors = NULL;
   Node *definitions = NULL, *last_definition = NULL;
   Node *overloads = NULL, *last_overload = NULL;
+  Node *ambient_constructors = NULL, *last_constructor = NULL;
   int overload_static = 0;
   ClassMethodSignature *signatures = NULL, **signature_tail = &signatures;
   const char *previous_member = NULL;
@@ -2738,6 +2739,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         }
         if (is_constructor) {
           factory->items = method->items;
+          if (p->ambient) {
+            parse_append(&ambient_constructors, &last_constructor, method);
+          }
           continue;
         }
         if (overloads && (member->flags & F_ABSTRACT)) {
@@ -3419,15 +3423,18 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     instance->flags = F_AMBIENT | F_TEMPLATE;
     statics->kind = N_TYPE_OBJECT;
     statics->declaring_class = shape;
-    Node *construct = statics->a = class_node(name, N_TYPE_FUNCTION, NULL);
-    construct->flags = F_CONSTRUCT | (shape->flags & F_ABSTRACT);
-    construct->type_parameters = factory->type_parameters;
-    construct->items = factory->items;
-    construct->a = class_node(name, N_TYPE_NAME, name->text);
-    Node **argument = &construct->a->items;
-    for (Node *param = factory->type_parameters; param; param = param->next) {
-      *argument = class_node(param, N_TYPE_NAME, param->text);
-      argument = &(*argument)->next;
+    /* Each overload constructs the same instance, with its own parameter list. */
+    statics->a = ambient_constructors ? ambient_constructors
+                                      : class_node(name, N_TYPE_FUNCTION, NULL);
+    for (Node *construct = statics->a; construct; construct = construct->next) {
+      construct->flags = F_CONSTRUCT | (shape->flags & F_ABSTRACT);
+      construct->type_parameters = factory->type_parameters;
+      construct->a = class_node(name, N_TYPE_NAME, name->text);
+      Node **argument = &construct->a->items;
+      for (Node *param = factory->type_parameters; param; param = param->next) {
+        *argument = class_node(param, N_TYPE_NAME, param->text);
+        argument = &(*argument)->next;
+      }
     }
     Node *binding = ambient_binding(name, statics);
     binding->next = instance;

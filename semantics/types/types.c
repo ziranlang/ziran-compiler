@@ -1870,6 +1870,14 @@ static int decoratable_type(Type *t) {
          t->kind == ZX_NUMBER || t->kind == ZX_BOOLEAN;
 }
 
+/* A mixin contributes its instance to every construct signature of the
+ * other operand. A typed rest parameter remains an ordinary overload. */
+static int mixin_signature(Type *t) {
+  return t->constructor && !t->next && t->rest && t->arity == 1 &&
+         t->parameters[0]->kind == TYPE_ANY && t->result &&
+         t->result->kind == ZX_OBJECT && !(t->syntax && t->syntax->type_parameters);
+}
+
 static Type *intersect_types(Frontend *f, Type *a, Type *b, unsigned depth) {
   if (depth > 64) {
     return frontend_primitive(f, TYPE_NEVER);
@@ -1878,8 +1886,14 @@ static Type *intersect_types(Frontend *f, Type *a, Type *b, unsigned depth) {
    * append to an alias's own signature list: it may be used independently. */
   if (a->kind == ZX_FUNCTION && b->kind == ZX_FUNCTION && a != b) {
     Type *head = NULL, **tail = &head;
-    Type *parts[] = {a, b};
-    for (size_t i = 0; i < 2; i++) {
+    Type *mixin = mixin_signature(b) ? b : mixin_signature(a) ? a : NULL;
+    Type *base = mixin == b ? a : b;
+    if (!base->constructor ||
+        (base->syntax && base->syntax->kind == N_TYPE_PARAMETER)) {
+      mixin = NULL;
+    }
+    Type *parts[] = {mixin ? base : a, b};
+    for (size_t i = 0; i < (mixin ? 1 : 2); i++) {
       Type *signature = parts[i];
       if (signature->next && signature->syntax &&
           signature->syntax->kind == N_FUNCTION && signature->syntax->c) {
@@ -1888,10 +1902,19 @@ static Type *intersect_types(Frontend *f, Type *a, Type *b, unsigned depth) {
       for (; signature; signature = signature->next) {
         Type *copy = frontend_primitive(f, ZX_FUNCTION);
         *copy = *signature;
+        if (mixin && signature->constructor && signature->result) {
+          copy->result =
+              intersect_types(f, signature->result, mixin->result, depth + 1);
+        }
         copy->next = NULL;
         *tail = copy;
         tail = &copy->next;
       }
+    }
+    if (mixin && mixin->properties) {
+      Type *statics = frontend_primitive(f, ZX_OBJECT);
+      statics->properties = mixin->properties;
+      head = intersect_types(f, head, statics, depth + 1);
     }
     return head;
   }
