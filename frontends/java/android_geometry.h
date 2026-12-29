@@ -1,0 +1,312 @@
+/* Integer geometry in android.graphics. Resolve imports before matching names
+ * because java.awt also declares Point and Insets. */
+enum { GRAPH_POINT = 1, GRAPH_RECT = 2, GRAPH_INSETS = 4, GRAPH_PARSE = 8 };
+
+static int graphics_kind(Java *j, const char *owner) {
+  if (!owner || java_profile() == JAVA_JDK) {
+    return 0;
+  }
+  if (!strchr(owner, '.')) {
+    Name *declared = lookup(j->declared_types, owner);
+    if (declared) {
+      owner = declared->type;
+      if (!owner) {
+        return 0;
+      }
+    } else if (!lookup(j->imports, "android.graphics")) {
+      return 0;
+    }
+  }
+  if (strchr(owner, '.')) {
+    if (strncmp(owner, "android.graphics.", 17)) {
+      return 0;
+    }
+    owner += 17;
+  }
+  if (!strcmp(owner, "Point")) {
+    return GRAPH_POINT;
+  }
+  if (!strcmp(owner, "Rect")) {
+    return GRAPH_RECT;
+  }
+  return !strcmp(owner, "Insets") ? GRAPH_INSETS : 0;
+}
+
+static const char *graphics_type(Java *j, int kind) {
+  j->graphics |= kind;
+  if (kind == GRAPH_POINT) {
+    return "$GraphicsPoint";
+  }
+  j->numeric |= 1;
+  return kind == GRAPH_RECT ? "$GraphicsRect" : "$GraphicsInsets";
+}
+
+static void graphics_constructor(Java *j, int kind, Lexer look) {
+  if (kind == GRAPH_INSETS) {
+    error(j, "use Insets.of to construct insets");
+  }
+  while (j->l.token.start < look.token.start) {
+    next(j);
+  }
+  size_t start = j->length;
+  int count = argument_list(j, NULL);
+  if (count != 0 && count != 1 && count != (kind == GRAPH_POINT ? 2 : 4)) {
+    error(j, "invalid Android geometry constructor");
+  }
+  const char *type = graphics_type(j, kind);
+  wrap(j, start, count == 1 ? format(j, "%sCopy", type) : format(j, "new %s", type),
+       "");
+}
+
+static const struct {
+  int kind;
+  const char *name, *result;
+  int arity;
+} graphics_statics[] = {
+    {GRAPH_RECT, "intersects", "boolean", 2},
+    {GRAPH_RECT, "unflattenFromString", "android.graphics.Rect", 1},
+    {GRAPH_INSETS, "NONE", "android.graphics.Insets", -1},
+    {GRAPH_INSETS, "of", "android.graphics.Insets", 4},
+    {GRAPH_INSETS, "add", "android.graphics.Insets", 2},
+    {GRAPH_INSETS, "subtract", "android.graphics.Insets", 2},
+    {GRAPH_INSETS, "min", "android.graphics.Insets", 2},
+    {GRAPH_INSETS, "max", "android.graphics.Insets", 2},
+};
+
+static const char *graphics_static(Java *j, int kind, const char *name, Lexer look) {
+  for (size_t i = 0; i < sizeof graphics_statics / sizeof *graphics_statics; i++) {
+    if (kind != graphics_statics[i].kind || strcmp(name, graphics_statics[i].name)) {
+      continue;
+    }
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    const char *type = graphics_type(j, kind);
+    size_t start = j->length;
+    int arity = graphics_statics[i].arity;
+    int count = arity < 0 ? -1 : argument_list(j, NULL);
+    if (!strcmp(name, "of") && count == 1) {
+      name = "fromRect";
+    } else if (count != arity) {
+      error(j, "invalid Android geometry arguments");
+    }
+    if (!strcmp(name, "unflattenFromString")) {
+      j->graphics |= GRAPH_PARSE;
+      j->wrappers = j->builders = j->math_calls = 1;
+      j->numeric |= 3;
+    }
+    /* The Java return type is Rect even when parsing produces null. */
+    wrap(j, start, format(j, "%s_%s", type, name),
+         !strcmp(name, "unflattenFromString") && !token_is(&j->l, ".") ? "!" : "");
+    return graphics_statics[i].result;
+  }
+  return NULL;
+}
+
+static const char *graphics_member(Java *j, int kind, const char *name) {
+  if (!token_is(&j->l, "(")) {
+    int field = kind == GRAPH_POINT
+                    ? !strcmp(name, "x") || !strcmp(name, "y")
+                    : !strcmp(name, "left") || !strcmp(name, "top") ||
+                          !strcmp(name, "right") || !strcmp(name, "bottom");
+    if (!field) {
+      return NULL;
+    }
+    if (kind == GRAPH_INSETS &&
+        ((j->l.token.kind == TOK_OPERATOR && parse_precedence(j->l.token.text) == 2) ||
+         token_is(&j->l, "++") || token_is(&j->l, "--"))) {
+      error(j, "Insets fields are final");
+    }
+    write_word(j, format(j, ".%s", name));
+    return "int";
+  }
+
+  /* Java overloads with distinct arities use separate typed implementations. */
+  static const struct {
+    int kinds;
+    const char *name, *arities, *result;
+  } methods[] = {
+      {GRAPH_POINT, "negate", "0", "void"},
+      {GRAPH_POINT, "set", "2", "void"},
+      {GRAPH_POINT, "equals", "12", "boolean"},
+      {GRAPH_POINT | GRAPH_RECT, "offset", "2", "void"},
+      {GRAPH_RECT, "setEmpty", "0", "void"},
+      {GRAPH_RECT, "set", "14", "void"},
+      {GRAPH_RECT, "sort", "0", "void"},
+      {GRAPH_RECT, "offsetTo", "2", "void"},
+      {GRAPH_RECT, "inset", "124", "void"},
+      {GRAPH_RECT, "union", "124", "void"},
+      {GRAPH_RECT, "contains", "124", "boolean"},
+      {GRAPH_RECT, "isEmpty", "0", "boolean"},
+      {GRAPH_RECT, "intersect", "14", "boolean"},
+      {GRAPH_RECT, "intersects", "4", "boolean"},
+      {GRAPH_RECT, "setIntersect", "2", "boolean"},
+      {GRAPH_RECT, "width", "0", "int"},
+      {GRAPH_RECT, "height", "0", "int"},
+      {GRAPH_RECT, "centerX", "0", "int"},
+      {GRAPH_RECT, "centerY", "0", "int"},
+      {GRAPH_RECT, "exactCenterX", "0", "float"},
+      {GRAPH_RECT, "exactCenterY", "0", "float"},
+      {GRAPH_RECT, "toShortString", "0", "String"},
+      {GRAPH_RECT, "flattenToString", "0", "String"},
+      {GRAPH_POINT | GRAPH_RECT | GRAPH_INSETS, "describeContents", "0", "int"},
+  };
+
+  for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
+    if (!(methods[i].kinds & kind) || strcmp(name, methods[i].name)) {
+      continue;
+    }
+    size_t start = j->length;
+    int count = argument_list(j, NULL);
+    if (count > 4 || !strchr(methods[i].arities, '0' + count)) {
+      error(j, "invalid geometry method arity");
+    }
+    int suffix = methods[i].arities[1] && (strcmp(name, "equals") || count != 1);
+    wrap(j, start, suffix ? format(j, ".%s%d", name, count) : format(j, ".%s", name),
+         "");
+    return methods[i].result;
+  }
+  return NULL;
+}
+
+static const char graphics_point_support[] =
+    "class "
+    "$GraphicsPoint{x:number;y:number;constructor(x:number=0,y:number=0){this.x=x;this."
+    "y=y;}"
+    "set(x:number,y:number){this.x=x;this.y=y;}"
+    "offset(x:number,y:number){this.set((this.x+x)|0,(this.y+y)|0);}"
+    "negate(){this.set((-this.x)|0,(-this.y)|0);}"
+    "equals2(x:number,y:number){return this.x===x&&this.y===y;}"
+    "equals(o:any):boolean{return o instanceof $GraphicsPoint&&this.equals2(o.x,o.y);}"
+    "hashCode(){return (31*this.x+this.y)|0;}"
+    "toString(){return 'Point('+this.x+', '+this.y+')';}describeContents(){return 0;}}"
+    "function $GraphicsPointCopy(p:$GraphicsPoint|null):$GraphicsPoint{"
+    "if(p===null)throw new Error('NullPointerException');return new "
+    "$GraphicsPoint(p.x,p.y);}";
+
+static const char graphics_rect_support[] =
+    "class $GraphicsRect{left:number;top:number;right:number;bottom:number;"
+    "constructor(l:number=0,t:number=0,r:number=0,b:number=0){this.left=l;this.top=t;"
+    "this.right=r;this.bottom=b;}"
+    "set4(l:number,t:number,r:number,b:number){this.left=l;this.top=t;this.right=r;"
+    "this.bottom=b;}"
+    "set1(a:$GraphicsRect){this.set4(a.left,a.top,a.right,a.bottom);}"
+    "setEmpty(){this.set4(0,0,0,0);}isEmpty(){return "
+    "this.left>=this.right||this.top>=this.bottom;}"
+    "width(){return (this.right-this.left)|0;}height(){return "
+    "(this.bottom-this.top)|0;}"
+    "centerX(){return (this.left+this.right)>>1;}centerY(){return "
+    "(this.top+this.bottom)>>1;}"
+    "exactCenterX(){return $javaF32((this.left+this.right)|0)*0.5;}"
+    "exactCenterY(){return $javaF32((this.top+this.bottom)|0)*0.5;}"
+    "offset(x:number,y:number){this.set4((this.left+x)|0,(this.top+y)|0,(this.right+x)|"
+    "0,(this.bottom+y)|0);}"
+    "offsetTo(x:number,y:number){this.offset(x-this.left,y-this.top);}"
+    "inset4(l:number,t:number,r:number,b:number){this.set4((this.left+l)|0,(this.top+t)"
+    "|0,(this.right-r)|0,(this.bottom-b)|0);}"
+    "inset2(x:number,y:number){this.inset4(x,y,x,y);}"
+    "inset1(a:$GraphicsInsets){this.inset4(a.left,a.top,a.right,a.bottom);}"
+    "contains2(x:number,y:number){return "
+    "this.left<=x&&x<this.right&&this.top<=y&&y<this.bottom;}"
+    "contains4(l:number,t:number,r:number,b:number){return "
+    "!this.isEmpty()&&this.left<=l&&this.top<=t&&this.right>=r&&this.bottom>=b;}"
+    "contains1(a:$GraphicsRect){return "
+    "!this.isEmpty()&&this.contains4(a.left,a.top,a.right,a.bottom);}"
+    "intersects(l:number,t:number,r:number,b:number){return "
+    "this.left<r&&l<this.right&&this.top<b&&t<this.bottom;}"
+    "intersect4(l:number,t:number,r:number,b:number){if(!this.intersects(l,t,r,b))"
+    "return false;"
+    "this.set4(Math.max(this.left,l),Math.max(this.top,t),Math.min(this.right,r),Math."
+    "min(this.bottom,b));return true;}"
+    "intersect1(a:$GraphicsRect){return "
+    "this.intersect4(a.left,a.top,a.right,a.bottom);}"
+    "setIntersect(a:$GraphicsRect,b:$GraphicsRect){if(!$GraphicsRect_intersects(a,b))"
+    "return false;"
+    "this.set4(Math.max(a.left,b.left),Math.max(a.top,b.top),Math.min(a.right,b.right),"
+    "Math.min(a.bottom,b.bottom));return true;}"
+    "union4(l:number,t:number,r:number,b:number){if(l>=r||t>=b)return;if(this.isEmpty()"
+    ")this.set4(l,t,r,b);"
+    "else "
+    "this.set4(Math.min(this.left,l),Math.min(this.top,t),Math.max(this.right,r),Math."
+    "max(this.bottom,b));}"
+    "union1(a:$GraphicsRect){this.union4(a.left,a.top,a.right,a.bottom);}"
+    "union2(x:number,y:number){if(x<this.left)this.left=x;else "
+    "if(x>this.right)this.right=x;"
+    "if(y<this.top)this.top=y;else if(y>this.bottom)this.bottom=y;}"
+    "sort(){this.set4(Math.min(this.left,this.right),Math.min(this.top,this.bottom),"
+    "Math.max(this.left,this.right),Math.max(this.top,this.bottom));}"
+    "equals(a:any):boolean{return a instanceof "
+    "$GraphicsRect&&a.left===this.left&&a.top===this.top&&a.right===this.right&&a."
+    "bottom===this.bottom;}"
+    "hashCode(){return (((this.left*31+this.top)*31+this.right)*31+this.bottom)|0;}"
+    "toString(){return 'Rect('+this.left+', '+this.top+' - '+this.right+', "
+    "'+this.bottom+')';}"
+    "toShortString(){return "
+    "'['+this.left+','+this.top+']['+this.right+','+this.bottom+']';}"
+    "flattenToString(){return ''+this.left+' '+this.top+' '+this.right+' "
+    "'+this.bottom;}describeContents(){return 0;}}"
+    "function $GraphicsRectCopy(a:$GraphicsRect|null):$GraphicsRect{return "
+    "a===null?new $GraphicsRect():new $GraphicsRect(a.left,a.top,a.right,a.bottom);}"
+    "function $GraphicsRect_intersects(a:$GraphicsRect,b:$GraphicsRect):boolean{return "
+    "a.intersects(b.left,b.top,b.right,b.bottom);}";
+
+static const char graphics_parse_support[] =
+    "function $GraphicsRect_unflattenFromString(s:string|null):$GraphicsRect|null{"
+    "if(s===null)return null;const parts=s.split(' ');if(parts.length!==4)return null;"
+    /* A malformed later field must reject the whole string before parsing an
+     * earlier out-of-range integer. Android first matches the full pattern. */
+    "for(let i=0;i<4;i++){const part=parts[i];let k=part.charAt(0)==='-'?1:0;"
+    "if(k===part.length)return null;for(;k<part.length;k++){const "
+    "c=part.charCodeAt(k);if(c<48||c>57)return null;}}"
+    "return new "
+    "$GraphicsRect($boxInt(parts[0],10,32,false,false),$boxInt(parts[1],10,32,false,"
+    "false),"
+    "$boxInt(parts[2],10,32,false,false),$boxInt(parts[3],10,32,false,false));}";
+
+static const char graphics_insets_support[] =
+    "class $GraphicsInsets{left:number;top:number;right:number;bottom:number;"
+    "constructor(l:number,t:number,r:number,b:number){this.left=l;this.top=t;this."
+    "right=r;this.bottom=b;}"
+    "equals(a:any):boolean{return a instanceof "
+    "$GraphicsInsets&&a.left===this.left&&a.top===this.top&&a.right===this.right&&a."
+    "bottom===this.bottom;}"
+    "hashCode(){return (((this.left*31+this.top)*31+this.right)*31+this.bottom)|0;}"
+    "toString(){return 'Insets{left='+this.left+', top='+this.top+', "
+    "right='+this.right+', bottom='+this.bottom+'}';}"
+    "describeContents(){return 0;}}"
+    "const $GraphicsInsets_NONE=new $GraphicsInsets(0,0,0,0);"
+    "function $GraphicsInsets_of(l:number,t:number,r:number,b:number):$GraphicsInsets{"
+    "if(l===0&&t===0&&r===0&&b===0)return $GraphicsInsets_NONE;return new "
+    "$GraphicsInsets(l,t,r,b);}"
+    "function $GraphicsInsets_fromRect(a:$GraphicsRect|null):$GraphicsInsets{return "
+    "a===null?$GraphicsInsets_NONE:$GraphicsInsets_of(a.left,a.top,a.right,a.bottom);}"
+    "function $GraphicsInsets_add(a:$GraphicsInsets,b:$GraphicsInsets):$GraphicsInsets{"
+    "return "
+    "$GraphicsInsets_of((a.left+b.left)|0,(a.top+b.top)|0,(a.right+b.right)|0,(a."
+    "bottom+b.bottom)|0);}"
+    "function "
+    "$GraphicsInsets_subtract(a:$GraphicsInsets,b:$GraphicsInsets):$GraphicsInsets{"
+    "return "
+    "$GraphicsInsets_of((a.left-b.left)|0,(a.top-b.top)|0,(a.right-b.right)|0,(a."
+    "bottom-b.bottom)|0);}"
+    "function $GraphicsInsets_min(a:$GraphicsInsets,b:$GraphicsInsets):$GraphicsInsets{"
+    "return "
+    "$GraphicsInsets_of(Math.min(a.left,b.left),Math.min(a.top,b.top),Math.min(a.right,"
+    "b.right),Math.min(a.bottom,b.bottom));}"
+    "function $GraphicsInsets_max(a:$GraphicsInsets,b:$GraphicsInsets):$GraphicsInsets{"
+    "return "
+    "$GraphicsInsets_of(Math.max(a.left,b.left),Math.max(a.top,b.top),Math.max(a.right,"
+    "b.right),Math.max(a.bottom,b.bottom));}";
+
+static void emit_graphics(Java *j) {
+  if (j->graphics & GRAPH_POINT) {
+    wrap(j, 0, graphics_point_support, "");
+  }
+  if (j->graphics & GRAPH_PARSE) {
+    wrap(j, 0, graphics_parse_support, "");
+  }
+  if (j->graphics & (GRAPH_RECT | GRAPH_INSETS)) {
+    wrap(j, 0, graphics_rect_support, "");
+    wrap(j, 0, graphics_insets_support, "");
+  }
+}

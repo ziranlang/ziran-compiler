@@ -85,7 +85,7 @@ typedef struct {
   int factories;
   int bits;
   int hex_format;
-  unsigned gatt_modes, health_units;
+  unsigned gatt_modes, health_units, graphics;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
   int print_geometry;
@@ -523,6 +523,14 @@ static void android_listener(Java *j, size_t i, const char *simple) {
   for (unsigned n = android_callbacks[i].begin; n < android_callbacks[i].end; ++n) {
     android_listener(j, android_callback_edges[n], NULL);
   }
+  /* A callback can mention a graphics type the caller never imports. */
+  if (strstr(android_callbacks[i].members, "$GraphicsPoint")) {
+    graphics_type(j, GRAPH_POINT);
+  }
+  if (strstr(android_callbacks[i].members, "$GraphicsRect") ||
+      strstr(android_callbacks[i].members, "$GraphicsInsets")) {
+    graphics_type(j, GRAPH_RECT);
+  }
   if (strstr(android_callbacks[i].members, "$JavaCharSequence")) {
     j->char_sequences = 1;
   }
@@ -646,6 +654,10 @@ static void binding(Java *j, const char *name, const char *simple, size_t at,
         for (size_t i = 0;
              i < sizeof android_callback_refs / sizeof *android_callback_refs; ++i) {
           if (!strcmp(name, android_callback_refs[i].name)) {
+            int graphics = graphics_kind(j, name);
+            if (graphics) {
+              graphics_type(j, graphics);
+            }
             simple = android_type_alias(j, simple);
             declare(j, &j->android_types, simple, name, 0);
             write_word(j, format(j, "type %s = %s;", simple,
@@ -936,6 +948,10 @@ static const char *mapped_type(Java *j, const char *base) {
   Name *vector = rs_vector(j, base);
   if (vector) {
     return vector->base;
+  }
+  int graphics = graphics_kind(j, base);
+  if (graphics) {
+    return graphics_type(j, graphics);
   }
   const HealthUnit *unit = health_unit(j, base);
   if (unit) {
@@ -1876,13 +1892,19 @@ static const char *sdk_constructor(Java *j) {
     owner = import->type;
   } else if (!builder_type(j, owner) && strcmp(owner, "java") &&
              strcmp(owner, "javax") && strcmp(owner, "org") &&
-             strcmp(owner, "android") && !rs_vector(j, owner)) {
+             strcmp(owner, "android") && !graphics_kind(j, owner) &&
+             !rs_vector(j, owner)) {
     return NULL;
   }
   lex_next(&look);
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  int graphics = graphics_kind(j, owner);
+  if (graphics && token_is(&look, "(")) {
+    graphics_constructor(j, graphics, look);
+    return owner;
   }
   int geometry = print_geometry(owner);
   if (geometry && token_is(&look, "(")) {
@@ -2807,6 +2829,17 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance && j->graphics) {
+        int graphics = graphics_kind(j, kind);
+        if (graphics) {
+          write_word(j, "!");
+        }
+        const char *result = graphics ? graphics_member(j, graphics, name) : NULL;
+        if (result) {
+          kind = result;
+          continue;
+        }
+      }
       if (instance && j->health_units && token_is(&j->l, "(")) {
         const HealthUnit *unit = health_unit(j, kind);
         const char *result = unit ? health_method(j, unit, name) : NULL;
@@ -3765,6 +3798,7 @@ static void statement_body(Java *j) {
           strcmp(caught, "IllegalArgumentException") &&
           strcmp(caught, "UnsupportedOperationException") &&
           strcmp(caught, "ArithmeticException") &&
+          strcmp(caught, "NumberFormatException") &&
           strcmp(caught, "IndexOutOfBoundsException") &&
           strcmp(caught, "StringIndexOutOfBoundsException") &&
           strcmp(caught, "ArrayIndexOutOfBoundsException") &&
@@ -3832,7 +3866,8 @@ static void statement_body(Java *j) {
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner) || rs_vector(j, owner) || print_geometry(owner) ||
-              icu_unit_type(owner) || health_unit(j, owner))) ||
+              icu_unit_type(owner) || graphics_kind(j, owner) ||
+              health_unit(j, owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -4240,7 +4275,10 @@ static void callback_annotation(Java *j, const char *name) {
   size_t n = strcspn(name, "[");
   const char *base = source_text(j->l.source->arena, name, n);
   Name *listener = lookup(j->android_listeners, base);
-  if (listener) {
+  int graphics = graphics_kind(j, base);
+  if (graphics) {
+    write_word(j, format(j, ": (%s|null)%s", graphics_type(j, graphics), name + n));
+  } else if (listener) {
     write_word(j, format(j, ": (%s|null)%s", listener->type, name + n));
   } else {
     annotation(j, name);
@@ -5034,6 +5072,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   emit_icu_units(&j);
   emit_print_geometry(&j);
   emit_health_units(&j);
+  emit_graphics(&j);
   emit_text_utils(&j);
   emit_bluetooth(&j);
   emit_view_size(&j);

@@ -1202,9 +1202,8 @@ static const struct {
     {"android.service.carrier.CarrierMessagingService.ResultCallback",
      "onReceiveResult(p0:unknown):void;", "", 76, 76, 0},
     {"android.service.chooser.ChooserSession.StateListener",
-     "onBoundsChanged(p0:{$android_graphics_Rect:never}|null):void;onStateChanged(p0:"
-     "number):void;",
-     "", 76, 76, 0},
+     "onBoundsChanged(p0:$GraphicsRect|null):void;onStateChanged(p0:number):void;", "",
+     76, 76, 0},
     {"android.service.quickaccesswallet.GetWalletCardsCallback",
      "onFailure(p0:{$android_service_quickaccesswallet_GetWalletCardsError:never}|null)"
      ":void;onSuccess(p0:{$android_service_quickaccesswallet_GetWalletCardsResponse:"
@@ -1407,8 +1406,7 @@ static const struct {
     {"android.text.method.TransformationMethod",
      "getTransformation(p0:$JavaCharSequence,p1:{$android_view_View:never}|null):$"
      "JavaCharSequence;onFocusChanged(p0:{$android_view_View:never}|null,p1:$"
-     "JavaCharSequence,p2:boolean,p3:number,p4:{$android_graphics_Rect:never}|null):"
-     "void;",
+     "JavaCharSequence,p2:boolean,p3:number,p4:$GraphicsRect|null):void;",
      "", 89, 89, 0},
     {"android.text.style.AlignmentSpan",
      "getAlignment():{$android_text_Layout_Alignment():void;name():string;ordinal():"
@@ -1597,11 +1595,11 @@ static const struct {
     {"android.view.ScrollCaptureCallback",
      "onScrollCaptureEnd(p0:{run():void;}|null):void;onScrollCaptureImageRequest(p0:{$"
      "android_view_ScrollCaptureSession:never}|null,p1:{$android_os_CancellationSignal:"
-     "never}|null,p2:{$android_graphics_Rect:never}|null,p3:{accept(value:unknown):"
-     "void;}|null):void;onScrollCaptureSearch(p0:{$android_os_CancellationSignal:never}"
-     "|null,p1:{accept(value:unknown):void;}|null):void;onScrollCaptureStart(p0:{$"
-     "android_view_ScrollCaptureSession:never}|null,p1:{$android_os_CancellationSignal:"
-     "never}|null,p2:{run():void;}|null):void;",
+     "never}|null,p2:$GraphicsRect|null,p3:{accept(value:unknown):void;}|null):void;"
+     "onScrollCaptureSearch(p0:{$android_os_CancellationSignal:never}|null,p1:{accept("
+     "value:unknown):void;}|null):void;onScrollCaptureStart(p0:{$android_view_"
+     "ScrollCaptureSession:never}|null,p1:{$android_os_CancellationSignal:never}|null,"
+     "p2:{run():void;}|null):void;",
      "", 102, 102, 0},
     {"android.view.ScrollFeedbackProvider",
      "onScrollLimit(p0:number,p1:number,p2:number,p3:boolean):void;onScrollProgress(p0:"
@@ -1617,13 +1615,13 @@ static const struct {
      0},
     {"android.view.SurfaceHolder",
      "addCallback(p0:$sdk_android_view_SurfaceHolder_Callback|null):void;getSurface():{"
-     "$android_view_Surface:never}|null;getSurfaceFrame():{$android_graphics_Rect:"
-     "never}|null;isCreating():boolean;lockCanvas$$arity0():{$android_graphics_Canvas:"
-     "never}|null;lockCanvas$$arity1(p0:{$android_graphics_Rect:never}|null):{$android_"
-     "graphics_Canvas:never}|null;removeCallback(p0:$sdk_android_view_SurfaceHolder_"
-     "Callback|null):void;setFixedSize(p0:number,p1:number):void;setFormat(p0:number):"
-     "void;setKeepScreenOn(p0:boolean):void;setSizeFromLayout():void;setType(p0:number)"
-     ":void;unlockCanvasAndPost(p0:{$android_graphics_Canvas:never}|null):void;",
+     "$android_view_Surface:never}|null;getSurfaceFrame():$GraphicsRect|null;"
+     "isCreating():boolean;lockCanvas$$arity0():{$android_graphics_Canvas:never}|null;"
+     "lockCanvas$$arity1(p0:$GraphicsRect|null):{$android_graphics_Canvas:never}|null;"
+     "removeCallback(p0:$sdk_android_view_SurfaceHolder_Callback|null):void;"
+     "setFixedSize(p0:number,p1:number):void;setFormat(p0:number):void;setKeepScreenOn("
+     "p0:boolean):void;setSizeFromLayout():void;setType(p0:number):void;"
+     "unlockCanvasAndPost(p0:{$android_graphics_Canvas:never}|null):void;",
      "$sdk_android_view_SurfaceHolder", 103, 104, 0},
     {"android.view.SurfaceHolder.Callback",
      "surfaceChanged(p0:$sdk_android_view_SurfaceHolder|null,p1:number,p2:number,p3:"
@@ -1724,14 +1722,13 @@ static const struct {
      "void;createContextMenu(p0:$sdk_android_view_ContextMenu|null):void;focusSearch("
      "p0:{$android_view_View:never}|null,p1:number):{$android_view_View:never}|null;"
      "focusableViewAvailable(p0:{$android_view_View:never}|null):void;"
-     "getChildVisibleRect(p0:{$android_view_View:never}|null,p1:{$android_graphics_"
-     "Rect:never}|null,p2:{$android_graphics_Point:never}|null):boolean;"
-     "getLayoutDirection():number;getParent():$sdk_android_view_ViewParent|null;"
-     "getParentForAccessibility():$sdk_android_view_ViewParent|null;getTextAlignment():"
-     "number;getTextDirection():number;invalidateChild(p0:{$android_view_View:never}|"
-     "null,p1:{$android_graphics_Rect:never}|null):void;invalidateChildInParent(p0:"
-     "number[],p1:{$android_graphics_Rect:never}|null):$sdk_android_view_ViewParent|"
-     "null;isLayoutDirectionResolved():boolean;isLayoutRequested():boolean;"
+     "getChildVisibleRect(p0:{$android_view_View:never}|null,p1:$GraphicsRect|null,p2:$"
+     "GraphicsPoint|null):boolean;getLayoutDirection():number;getParent():$sdk_android_"
+     "view_ViewParent|null;getParentForAccessibility():$sdk_android_view_ViewParent|"
+     "null;getTextAlignment():number;getTextDirection():number;invalidateChild(p0:{$"
+     "android_view_View:never}|null,p1:$GraphicsRect|null):void;"
+     "invalidateChildInParent(p0:number[],p1:$GraphicsRect|null):$sdk_android_view_"
+     "ViewParent|null;isLayoutDirectionResolved():boolean;isLayoutRequested():boolean;"
      "isTextAlignmentResolved():boolean;isTextDirectionResolved():boolean;"
      "keyboardNavigationClusterSearch(p0:{$android_view_View:never}|null,p1:number):{$"
      "android_view_View:never}|null;notifySubtreeAccessibilityStateChanged(p0:{$"
@@ -1749,7 +1746,7 @@ static const struct {
      "recomputeViewAttributes(p0:{$android_view_View:never}|null):void;"
      "requestChildFocus(p0:{$android_view_View:never}|null,p1:{$android_view_View:"
      "never}|null):void;requestChildRectangleOnScreen(p0:{$android_view_View:never}|"
-     "null,p1:{$android_graphics_Rect:never}|null,p2:boolean):boolean;"
+     "null,p1:$GraphicsRect|null,p2:boolean):boolean;"
      "requestDisallowInterceptTouchEvent(p0:boolean):void;requestFitSystemWindows():"
      "void;requestLayout():void;requestSendAccessibilityEvent(p0:{$android_view_View:"
      "never}|null,p1:{$android_view_accessibility_AccessibilityEvent:never}|null):"
@@ -1790,8 +1787,7 @@ static const struct {
      "FrameMetrics:never}|null,p2:number):void;",
      "", 110, 110, 0},
     {"android.view.Window.OnRestrictedCaptionAreaChangedListener",
-     "onRestrictedCaptionAreaChanged(p0:{$android_graphics_Rect:never}|null):void;", "",
-     110, 110, 0},
+     "onRestrictedCaptionAreaChanged(p0:$GraphicsRect|null):void;", "", 110, 110, 0},
     {"android.view.WindowInsetsAnimationControlListener",
      "onCancelled(p0:$sdk_android_view_WindowInsetsAnimationController|null):void;"
      "onFinished(p0:$sdk_android_view_WindowInsetsAnimationController|null):void;"
@@ -1800,11 +1796,10 @@ static const struct {
      "$sdk_android_view_WindowInsetsAnimationControlListener", 110, 111, 0},
     {"android.view.WindowInsetsAnimationController",
      "finish(p0:boolean):void;getCurrentAlpha():number;getCurrentFraction():number;"
-     "getCurrentInsets():{$android_graphics_Insets:never}|null;getHiddenStateInsets():{"
-     "$android_graphics_Insets:never}|null;getShownStateInsets():{$android_graphics_"
-     "Insets:never}|null;getTypes():number;isCancelled():boolean;isFinished():boolean;"
-     "setInsetsAndAlpha(p0:{$android_graphics_Insets:never}|null,p1:number,p2:number):"
-     "void;",
+     "getCurrentInsets():$GraphicsInsets|null;getHiddenStateInsets():$GraphicsInsets|"
+     "null;getShownStateInsets():$GraphicsInsets|null;getTypes():number;isCancelled():"
+     "boolean;isFinished():boolean;setInsetsAndAlpha(p0:$GraphicsInsets|null,p1:number,"
+     "p2:number):void;",
      "$sdk_android_view_WindowInsetsAnimationController", 111, 111, 0},
     {"android.view.WindowInsetsController",
      "addOnControllableInsetsChangedListener(p0:$sdk_android_view_"
@@ -1906,11 +1901,11 @@ static const struct {
      "sdk_android_view_inputmethod_InputMethodSession_EventCallback|null):void;"
      "displayCompletions(p0:({$android_view_inputmethod_CompletionInfo:never}|null)[]|"
      "null):void;finishInput():void;toggleSoftInput(p0:number,p1:number):void;"
-     "updateCursor(p0:{$android_graphics_Rect:never}|null):void;updateCursorAnchorInfo("
-     "p0:{$android_view_inputmethod_CursorAnchorInfo:never}|null):void;"
-     "updateExtractedText(p0:number,p1:{$android_view_inputmethod_ExtractedText:never}|"
-     "null):void;updateSelection(p0:number,p1:number,p2:number,p3:number,p4:number,p5:"
-     "number):void;viewClicked(p0:boolean):void;",
+     "updateCursor(p0:$GraphicsRect|null):void;updateCursorAnchorInfo(p0:{$android_"
+     "view_inputmethod_CursorAnchorInfo:never}|null):void;updateExtractedText(p0:"
+     "number,p1:{$android_view_inputmethod_ExtractedText:never}|null):void;"
+     "updateSelection(p0:number,p1:number,p2:number,p3:number,p4:number,p5:number):"
+     "void;viewClicked(p0:boolean):void;",
      "$sdk_android_view_inputmethod_InputMethodSession", 119, 120, 0},
     {"android.view.inputmethod.InputMethodSession.EventCallback",
      "finishedEvent(p0:number,p1:boolean):void;",
@@ -1998,8 +1993,7 @@ static const struct {
     {"android.widget.AbsListView.RecyclerListener",
      "onMovedToScrapHeap(p0:{$android_view_View:never}|null):void;", "", 127, 127, 0},
     {"android.widget.AbsListView.SelectionBoundsAdjuster",
-     "adjustListItemSelectionBounds(p0:{$android_graphics_Rect:never}|null):void;", "",
-     127, 127, 0},
+     "adjustListItemSelectionBounds(p0:$GraphicsRect|null):void;", "", 127, 127, 0},
     {"android.widget.ActionMenuView.OnMenuItemClickListener",
      "onMenuItemClick(p0:$sdk_android_view_MenuItem|null):boolean;", "", 127, 128, 0},
     {"android.widget.Adapter",
@@ -6373,8 +6367,8 @@ static const struct {
      "getText(p0:string,p1:number,p2:{$android_content_pm_ApplicationInfo:never}|null):"
      "$JavaCharSequence;abstract "
      "getUserBadgedDrawableForDensity(p0:{$android_graphics_drawable_Drawable:never}|"
-     "null,p1:{$android_os_UserHandle:never}|null,p2:{$android_graphics_Rect:never}|"
-     "null,p3:number):{$android_graphics_drawable_Drawable:never}|null;abstract "
+     "null,p1:{$android_os_UserHandle:never}|null,p2:$GraphicsRect|null,p3:number):{$"
+     "android_graphics_drawable_Drawable:never}|null;abstract "
      "getUserBadgedIcon(p0:{$android_graphics_drawable_Drawable:never}|null,p1:{$"
      "android_os_UserHandle:never}|null):{$android_graphics_drawable_Drawable:never}|"
      "null;abstract "
@@ -8207,13 +8201,13 @@ static const struct {
     {"android.graphics.ImageDecoder.Source",
      "{$android_graphics_ImageDecoder_Source:never}|null"},
     {"android.graphics.ImageDecoder", "{$android_graphics_ImageDecoder:never}|null"},
-    {"android.graphics.Insets", "{$android_graphics_Insets:never}|null"},
+    {"android.graphics.Insets", "$GraphicsInsets|null"},
     {"android.graphics.Paint.FontMetricsInt",
      "{$android_graphics_Paint_FontMetricsInt:never}|null"},
     {"android.graphics.Paint", "{$android_graphics_Paint:never}|null"},
     {"android.graphics.Picture", "{$android_graphics_Picture:never}|null"},
-    {"android.graphics.Point", "{$android_graphics_Point:never}|null"},
-    {"android.graphics.Rect", "{$android_graphics_Rect:never}|null"},
+    {"android.graphics.Point", "$GraphicsPoint|null"},
+    {"android.graphics.Rect", "$GraphicsRect|null"},
     {"android.graphics.RectF", "{$android_graphics_RectF:never}|null"},
     {"android.graphics.Region", "{$android_graphics_Region:never}|null"},
     {"android.graphics.SurfaceTexture",
