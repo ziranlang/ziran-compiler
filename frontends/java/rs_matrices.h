@@ -147,12 +147,13 @@ static const char rs_matrix_support[] =
     "transpose(){const n=this.n,a=this.a;for(let i=0;i<n;i++)for(let k=i+1;k<n;k++){"
     "const v=a[i*n+k];a[i*n+k]=a[k*n+i];a[k*n+i]=v;}}"
     /* loadMultiply writes each column before reading the next. multiply
-     * instead snapshots all columns, even when the right operand is this. */
+     * instead snapshots all columns, even when the right operand is this.
+     * Use the ZX rounding intrinsic for both operations in the inner loop. */
     "loadMultiply(l:$RsMatrix|null,r:$RsMatrix|null){"
     "if(l===null||r===null)throw new Error('NullPointerException');"
     "const n=this.n,a=l.a,b=r.a,col=new Array<number>(n);"
     "for(let i=0;i<n*n;i+=n){for(let y=0;y<n;y++){let v=0;"
-    "for(let j=0;j<n;j++)v=$javaF32(v+$javaF32(a[j*n+y]*b[i+j]));col[y]=v;}"
+    "for(let j=0;j<n;j++)v=Math.fround(v+Math.fround(a[j*n+y]*b[i+j]));col[y]=v;}"
     "for(let y=0;y<n;y++)this.a[i+y]=col[y];}}"
     "multiply(m:$RsMatrix|null){const t=new "
     "$RsMatrix(this.n);t.loadMultiply(this,m);this.load(t);}"
