@@ -991,8 +991,7 @@ static const char *mapped_type(Java *j, const char *base) {
   base = imported_type(j, base);
   const SparseArrayType *sparse = sparse_array(j, base);
   if (sparse) {
-    j->sparse |= sparse->flag;
-    return sparse->type;
+    return sparse_storage(j, sparse, base);
   }
   Name *vector = rs_vector(j, base);
   if (vector) {
@@ -1851,6 +1850,11 @@ static Name *reified_declaration(Java *j, const char *name) {
 static const char *class_marker(Java *j, const char *name, int declaration);
 
 static const char *type_test(Java *j, const char *name) {
+  const SparseArrayType *sparse = sparse_array(j, name);
+  if (sparse) {
+    j->sparse |= sparse->flag;
+    return format(j, "value instanceof %s", sparse->type);
+  }
   if (!strcmp(name, "String")) {
     return "typeof value === 'string'";
   }
@@ -2033,12 +2037,12 @@ static const char *sdk_constructor(Java *j) {
     return owner;
   }
   const SparseArrayType *sparse = sparse_array(j, owner);
-  if (sparse && token_is(&look, "(")) {
+  if (sparse && (token_is(&look, "(") || (!sparse->value && token_is(&look, "<")))) {
     while (j->l.token.start < look.token.start) {
       next(j);
     }
-    j->sparse |= sparse->flag;
-    write_word(j, format(j, "new %s", sparse->type));
+    owner = parameterized(j, owner, 0);
+    write_word(j, format(j, "new %s", sparse_storage(j, sparse, owner)));
     if (argument_list(j, NULL) > 1) {
       error(j, "sparse array constructor takes at most one capacity");
     }
@@ -4043,7 +4047,8 @@ static void statement_body(Java *j) {
               graphics_kind(j, owner) || rfc822_kind(j, owner) ||
               health_unit(j, owner))) ||
             (token_is(&path, "<") &&
-             (future_type(owner) || function_type(owner) || collection_type(owner)))) {
+             (future_type(owner) || function_type(owner) || collection_type(owner) ||
+              sparse_array(j, owner)))) {
           while (j->l.token.start < at) {
             next(j);
           }
