@@ -90,7 +90,12 @@ static CStmt *new_stmt(C99 *c, int stmt_kind) {
 }
 
 static CScope *push_scope(C99 *c) {
-  CScope *scope = node_memory(c, sizeof *scope);
+  if (!c->scope_left) {
+    c->scope_left = c->count < 1024 ? 4 : 32;
+    c->next_scope = node_memory(c, c->scope_left * sizeof *c->next_scope);
+  }
+  c->scope_left--;
+  CScope *scope = c->next_scope++;
   scope->parent = c->scope;
   c->scope = scope;
   return scope;
@@ -132,12 +137,16 @@ static void scope_index(C99 *c, CScope *scope, CVar *var) {
   scope->name_slots[at] = var;
 }
 
-static CVar *declare_in(C99 *c, CScope *scope, const char *name, CType *type,
+/* Both declaration paths check this scope before inserting. File-scope
+ * redeclarations have their own type and linkage diagnostics. */
+static CVar *insert_var(C99 *c, CScope *scope, const char *name, CType *type,
                         int storage) {
-  if (scope_var(c, scope, name)) {
-    c99_error(c, c->line, c->file, "redeclaration of %s", name);
+  if (!c->var_left) {
+    c->var_left = c->count < 1024 ? 4 : 32;
+    c->next_var = node_memory(c, c->var_left * sizeof *c->next_var);
   }
-  CVar *v = node_memory(c, sizeof *v);
+  c->var_left--;
+  CVar *v = c->next_var++;
   v->name = name;
   v->type = type;
   v->storage = storage;
@@ -148,12 +157,23 @@ static CVar *declare_in(C99 *c, CScope *scope, const char *name, CType *type,
   return v;
 }
 
+static CVar *declare_in(C99 *c, CScope *scope, const char *name, CType *type,
+                        int storage) {
+  if (scope->vars && scope_var(c, scope, name)) {
+    c99_error(c, c->line, c->file, "redeclaration of %s", name);
+  }
+  return insert_var(c, scope, name, type, storage);
+}
+
 static CVar *declare(C99 *c, const char *name, CType *type, int storage) {
   return declare_in(c, c->scope, name, type, storage);
 }
 
 static CVar *lookup(C99 *c, const char *name) {
   for (CScope *s = c->scope; s; s = s->parent) {
+    if (!s->vars) {
+      continue;
+    }
     CVar *v = scope_var(c, s, name);
     if (v) {
       return v;
@@ -2782,7 +2802,7 @@ static CVar *file_declare(C99 *c, CScope *scope, const char *name, CType *type,
     }
     return var;
   }
-  var = declare_in(c, scope, name, type, storage == 1 ? 1 : 2);
+  var = insert_var(c, scope, name, type, storage == 1 ? 1 : 2);
   var->is_global = 1;
   var->unit = c;
   var->line = line;
@@ -2860,7 +2880,9 @@ void c99_frontend(C99 *c) {
   c->storage_hint = 0;
   c->next_expr = NULL;
   c->next_stmt = NULL;
-  c->expr_left = c->stmt_left = 0;
+  c->next_var = NULL;
+  c->next_scope = NULL;
+  c->expr_left = c->stmt_left = c->var_left = c->scope_left = 0;
   c->line = 1;
   c->file = NULL;
   c->return_slot = NULL;

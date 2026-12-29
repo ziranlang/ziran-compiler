@@ -13,9 +13,10 @@ COMPILER = ROOT / "build/ziran-compile"
 
 
 def name_hash(name):
-    result = 14695981039346656037
+    # Match the 32-bit FNV-1a hash used by scope_lookup.h.
+    result = 2166136261
     for byte in name.encode():
-        result = ((result ^ byte) * 1099511628211) & ((1 << 64) - 1)
+        result = ((result ^ byte) * 16777619) & ((1 << 32) - 1)
     return result
 
 

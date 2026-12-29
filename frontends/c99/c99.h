@@ -409,7 +409,9 @@ struct C99 {
   int storage_hint;     /* parse_type_name records the storage class here */
   CExpr *next_expr;
   CStmt *next_stmt;
-  size_t expr_left, stmt_left;
+  CVar *next_var;
+  CScope *next_scope;
+  size_t expr_left, stmt_left, var_left, scope_left;
   size_t line;
   const char *file;
   CVar *return_slot;
