@@ -86,7 +86,8 @@ typedef struct {
   int bits;
   int hex_format;
   unsigned gatt_modes;
-  int bluetooth_address, view_size, icu_versions, text_utils;
+  int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
+  Name *icu_units;
   int java_text;
   int objects;
   int network_values;
@@ -924,6 +925,11 @@ static const char *imported_type(Java *j, const char *name) {
 static const char *mapped_type(Java *j, const char *base) {
   base = imported_type(j, base);
   Name *bean_import = lookup(j->declared_types, base);
+  if (java_profile() != JAVA_JDK &&
+      (icu_unit_type(base) || (bean_import && icu_unit_type(bean_import->type)))) {
+    j->icu_unit_type = 1;
+    return "$IcuUnit";
+  }
   if (java_profile() != JAVA_JDK && (!strcmp(base, icu_version_owner) ||
                                      (bean_import && bean_import->type &&
                                       !strcmp(bean_import->type, icu_version_owner)))) {
@@ -3203,7 +3209,16 @@ static const char *operation(Java *j, int minimum) {
     write_word(j, !strcmp(op, "==") ? "===" : !strcmp(op, "!=") ? "!==" : op);
     next(j);
     size_t rhs = j->length;
-    const char *right = operation(j, level == 2 ? level : level + 1);
+    const char *right;
+    if (checked && token_is(&j->l, "null") &&
+        (after(j, ";") || after(j, ")") || after(j, ","))) {
+      /* A null store has the same component type as a null initializer. */
+      default_value(j, left);
+      next(j);
+      right = left;
+    } else {
+      right = operation(j, level == 2 ? level : level + 1);
+    }
     if (level == 2) {
       if (!strcmp(op, "=")) {
         convert(j, rhs, left, right);
@@ -4968,6 +4983,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.icu_versions) {
     wrap(&j, 0, icu_version_support, "");
   }
+  emit_icu_units(&j);
   emit_text_utils(&j);
   emit_bluetooth(&j);
   emit_view_size(&j);
