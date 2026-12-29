@@ -6056,12 +6056,37 @@ static void check_function_member_read(Check *c, Node *access, Type *object) {
   }
 }
 
+/* Two open tuples can have identical element bounds but independent lengths
+ * and contents. Compare their variadic binders before erasing those bounds. */
+static int same_variadic_spreads(Node *source, Node *target) {
+  if (!target || target->kind != N_TYPE_TUPLE || !source->items) {
+    return 0;
+  }
+  Node *a = source->items, *b = target->items;
+  for (; a && b; a = a->next, b = b->next) {
+    if (a->kind != N_TYPE_TUPLE_ITEM || b->kind != N_TYPE_TUPLE_ITEM ||
+        !(a->flags & F_REST) || !(b->flags & F_REST) || !a->a || !b->a || !a->a->type ||
+        !b->a->type) {
+      return 0;
+    }
+    Node *parameter = a->a->type->syntax;
+    if (!parameter || parameter->kind != N_TYPE_PARAMETER ||
+        parameter != b->a->type->syntax) {
+      return 0;
+    }
+  }
+  return !a && !b;
+}
+
 /* Spread elements can contribute zero or many positions. Compare the
  * resulting tuple first, then locate incompatible positions on the source
  * expressions. A length mismatch belongs to the enclosing assignment. */
 static Type *spread_result(Check *c, Node *array, Node *tuple, Type *expected) {
   Type *source = frontend_type(c->frontend, c->scope, tuple);
   if (source->rest && !source->required) {
+    if (same_variadic_spreads(tuple, expected->syntax)) {
+      return expected;
+    }
     /* An open spread alone supplies no fixed slot to diagnose. */
     Type *result = primitive(c, ZX_ARRAY);
     result->element = source->element;
@@ -6283,6 +6308,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
               *tail = source_node(item->source, slot->kind, item->start);
               (*tail)->flags = slot->flags;
               (*tail)->type = slot->type;
+              if (slot->kind == N_TYPE_TUPLE_ITEM && (slot->flags & F_REST)) {
+                (*tail)->a = slot->a;
+              }
               tail = &(*tail)->next;
               position = position ? position->next : NULL;
               offset++;
