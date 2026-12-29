@@ -1,0 +1,27 @@
+program DestroyedHouses;
+const Players = 2;
+type
+  THouse = record X, Y: Integer; end;
+  THouses = array of THouse;
+  TPlayers = array[1..Players] of THouses;
+var
+  Lost: TPlayers;
+  Calls: Integer;
+function Player: Integer;
+begin Inc(Calls); Result := 2 end;
+procedure Append(var Houses: THouses; House: THouse);
+begin
+  SetLength(Houses, Length(Houses) + 1);
+  Houses[High(Houses)] := House;
+  House.X := 0
+end;
+begin
+  SetLength(Lost[Player()], 1);
+  Lost[2][0].X := 19;
+  Append(Lost[2], Lost[2][0]);
+  Inc(Lost[2][1].X);
+  WriteLn(Calls, '/', Length(Lost[1]), '/', Lost[2][0].X, '/', Lost[2][1].X);
+  SetLength(Lost[2], 1);
+  SetLength(Lost[2], 2);
+  WriteLn(Lost[2][0].X, '/', Lost[2][1].X)
+end.
