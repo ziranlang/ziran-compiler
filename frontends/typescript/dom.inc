@@ -416,6 +416,29 @@
     "\"change\": MediaQueryListEvent;"
     "}"
 },
+{"MediaStreamEventMap", 0,
+    "{"
+    "\"addtrack\": MediaStreamTrackEvent;"
+    "\"removetrack\": MediaStreamTrackEvent;"
+    "}"
+},
+{"MediaStreamTrackEventMap", 0,
+    "{"
+    "\"ended\": Event;"
+    "\"mute\": Event;"
+    "\"unmute\": Event;"
+    "}"
+},
+{"MediaRecorderEventMap", 0,
+    "{"
+    "\"dataavailable\": BlobEvent;"
+    "\"error\": ErrorEvent;"
+    "\"pause\": Event;"
+    "\"resume\": Event;"
+    "\"start\": Event;"
+    "\"stop\": Event;"
+    "}"
+},
 {"WebSocketEventMap", 0,
     "{"
     "\"close\": CloseEvent;"
@@ -467,6 +490,7 @@
     "}"
 },
 {"ViewTransitionUpdateCallback", 0, "() => any"},
+{"VideoFrameRequestCallback", 0, "(now: number, metadata: VideoFrameCallbackMetadata) => void"},
 {"ViewTransition", 0,
     "{"
     "readonly finished: Promise<void>;"
@@ -492,6 +516,95 @@
     "variationSettings: string;"
     "weight: string;"
     "load(): Promise<FontFace>;"
+    "}"
+},
+{"MediaStream", 0,
+    "{"
+    "readonly active: boolean;"
+    "readonly id: string;"
+    "onaddtrack: ((this: MediaStream, ev: MediaStreamTrackEvent) => any) | null;"
+    "onremovetrack: ((this: MediaStream, ev: MediaStreamTrackEvent) => any) | null;"
+    "addTrack(track: MediaStreamTrack): void;"
+    "clone(): MediaStream;"
+    "getAudioTracks(): MediaStreamTrack[];"
+    "getTrackById(trackId: string): MediaStreamTrack | null;"
+    "getTracks(): MediaStreamTrack[];"
+    "getVideoTracks(): MediaStreamTrack[];"
+    "removeTrack(track: MediaStreamTrack): void;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: MediaStreamTrackEvent) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: MediaStreamTrackEvent) => void, options?: boolean | EventListenerOptions): void;"
+    "}"
+},
+{"MediaStreamTrack", 0,
+    "{"
+    "contentHint: string;"
+    "enabled: boolean;"
+    "readonly id: string;"
+    "readonly kind: string;"
+    "readonly label: string;"
+    "readonly muted: boolean;"
+    "onended: ((this: MediaStreamTrack, ev: Event) => any) | null;"
+    "onmute: ((this: MediaStreamTrack, ev: Event) => any) | null;"
+    "onunmute: ((this: MediaStreamTrack, ev: Event) => any) | null;"
+    "readonly readyState: MediaStreamTrackState;"
+    "applyConstraints(constraints?: MediaTrackConstraints): Promise<void>;"
+    "clone(): MediaStreamTrack;"
+    "getCapabilities(): MediaTrackCapabilities;"
+    "getConstraints(): MediaTrackConstraints;"
+    "getSettings(): MediaTrackSettings;"
+    "stop(): void;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: Event) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: Event) => void, options?: boolean | EventListenerOptions): void;"
+    "}"
+},
+{"CanvasCaptureMediaStreamTrack", 0,
+    "{"
+    "contentHint: string;"
+    "enabled: boolean;"
+    "readonly id: string;"
+    "readonly kind: string;"
+    "readonly label: string;"
+    "readonly muted: boolean;"
+    "onended: ((this: MediaStreamTrack, ev: Event) => any) | null;"
+    "onmute: ((this: MediaStreamTrack, ev: Event) => any) | null;"
+    "onunmute: ((this: MediaStreamTrack, ev: Event) => any) | null;"
+    "readonly readyState: MediaStreamTrackState;"
+    "applyConstraints(constraints?: MediaTrackConstraints): Promise<void>;"
+    "clone(): MediaStreamTrack;"
+    "getCapabilities(): MediaTrackCapabilities;"
+    "getConstraints(): MediaTrackConstraints;"
+    "getSettings(): MediaTrackSettings;"
+    "stop(): void;"
+    "readonly canvas: HTMLCanvasElement;"
+    "requestFrame(): void;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: Event) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: Event) => void, options?: boolean | EventListenerOptions): void;"
+    "}"
+},
+{"MediaRecorder", 0,
+    "{"
+    "readonly audioBitsPerSecond: number;"
+    "readonly mimeType: string;"
+    "ondataavailable: ((this: MediaRecorder, ev: BlobEvent) => any) | null;"
+    "onerror: ((this: MediaRecorder, ev: ErrorEvent) => any) | null;"
+    "onpause: ((this: MediaRecorder, ev: Event) => any) | null;"
+    "onresume: ((this: MediaRecorder, ev: Event) => any) | null;"
+    "onstart: ((this: MediaRecorder, ev: Event) => any) | null;"
+    "onstop: ((this: MediaRecorder, ev: Event) => any) | null;"
+    "readonly state: RecordingState;"
+    "readonly stream: MediaStream;"
+    "readonly videoBitsPerSecond: number;"
+    "pause(): void;"
+    "requestData(): void;"
+    "resume(): void;"
+    "start(timeslice?: number): void;"
+    "stop(): void;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: BlobEvent | ErrorEvent | Event) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: BlobEvent | ErrorEvent | Event) => void, options?: boolean | EventListenerOptions): void;"
     "}"
 },
 {"FontFaceSet", 0,
@@ -1452,20 +1565,31 @@
     "readonly BUBBLING_PHASE: 3;"
     "}"
 },
-{"Touch", 0,
+{"MediaStreamTrackEvent", 0,
     "{"
-    "readonly clientX: number;"
-    "readonly clientY: number;"
-    "readonly force: number;"
-    "readonly identifier: number;"
-    "readonly pageX: number;"
-    "readonly pageY: number;"
-    "readonly radiusX: number;"
-    "readonly radiusY: number;"
-    "readonly rotationAngle: number;"
-    "readonly screenX: number;"
-    "readonly screenY: number;"
-    "readonly target: EventTarget;"
+    "readonly track: MediaStreamTrack;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
     "}"
 },
 {"BlobEvent", 0,
@@ -1494,6 +1618,22 @@
     "readonly CAPTURING_PHASE: 1;"
     "readonly AT_TARGET: 2;"
     "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"Touch", 0,
+    "{"
+    "readonly clientX: number;"
+    "readonly clientY: number;"
+    "readonly force: number;"
+    "readonly identifier: number;"
+    "readonly pageX: number;"
+    "readonly pageY: number;"
+    "readonly radiusX: number;"
+    "readonly radiusY: number;"
+    "readonly rotationAngle: number;"
+    "readonly screenX: number;"
+    "readonly screenY: number;"
+    "readonly target: EventTarget;"
     "}"
 },
 {"StorageEvent", 0,
@@ -1696,6 +1836,41 @@
 },
 {"DOMException", 0,
     "{"
+    "readonly code: number;"
+    "readonly message: string;"
+    "readonly name: string;"
+    "readonly INDEX_SIZE_ERR: 1;"
+    "readonly DOMSTRING_SIZE_ERR: 2;"
+    "readonly HIERARCHY_REQUEST_ERR: 3;"
+    "readonly WRONG_DOCUMENT_ERR: 4;"
+    "readonly INVALID_CHARACTER_ERR: 5;"
+    "readonly NO_DATA_ALLOWED_ERR: 6;"
+    "readonly NO_MODIFICATION_ALLOWED_ERR: 7;"
+    "readonly NOT_FOUND_ERR: 8;"
+    "readonly NOT_SUPPORTED_ERR: 9;"
+    "readonly INUSE_ATTRIBUTE_ERR: 10;"
+    "readonly INVALID_STATE_ERR: 11;"
+    "readonly SYNTAX_ERR: 12;"
+    "readonly INVALID_MODIFICATION_ERR: 13;"
+    "readonly NAMESPACE_ERR: 14;"
+    "readonly INVALID_ACCESS_ERR: 15;"
+    "readonly VALIDATION_ERR: 16;"
+    "readonly TYPE_MISMATCH_ERR: 17;"
+    "readonly SECURITY_ERR: 18;"
+    "readonly NETWORK_ERR: 19;"
+    "readonly ABORT_ERR: 20;"
+    "readonly URL_MISMATCH_ERR: 21;"
+    "readonly QUOTA_EXCEEDED_ERR: 22;"
+    "readonly TIMEOUT_ERR: 23;"
+    "readonly INVALID_NODE_TYPE_ERR: 24;"
+    "readonly DATA_CLONE_ERR: 25;"
+    "cause?: unknown;"
+    "stack?: undefined | string;"
+    "}"
+},
+{"OverconstrainedError", 0,
+    "{"
+    "readonly constraint: string;"
     "readonly code: number;"
     "readonly message: string;"
     "readonly name: string;"
@@ -2018,6 +2193,17 @@
     "frameCount?: number;"
     "frameOffset?: number;"
     "planeIndex: number;"
+    "}"
+},
+{"AudioDataInit", 0,
+    "{"
+    "data: BufferSource;"
+    "format: \"f32\" | \"f32-planar\" | \"s16\" | \"s16-planar\" | \"s32\" | \"s32-planar\" | \"u8\" | \"u8-planar\";"
+    "numberOfChannels: number;"
+    "numberOfFrames: number;"
+    "sampleRate: number;"
+    "timestamp: number;"
+    "transfer?: ArrayBuffer[];"
     "}"
 },
 {"AudioNodeOptions", 0,
@@ -2538,6 +2724,23 @@
 {"ElementDefinitionOptions", 0,
     "{"
     "extends?: string;"
+    "}"
+},
+{"EncodedAudioChunkInit", 0,
+    "{"
+    "data: AllowSharedBufferSource;"
+    "duration?: number;"
+    "timestamp: number;"
+    "transfer?: ArrayBuffer[];"
+    "type: \"delta\" | \"key\";"
+    "}"
+},
+{"EncodedVideoChunkInit", 0,
+    "{"
+    "data: AllowSharedBufferSource;"
+    "duration?: number;"
+    "timestamp: number;"
+    "type: \"delta\" | \"key\";"
     "}"
 },
 {"ErrorEventInit", 0,
@@ -3198,6 +3401,77 @@
     "max?: number;"
     "min?: number;"
     "step?: number;"
+    "}"
+},
+{"MediaStreamAudioSourceOptions", 0,
+    "{"
+    "mediaStream: MediaStream;"
+    "}"
+},
+{"MediaStreamTrackEventInit", 0,
+    "{"
+    "track: MediaStreamTrack;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
+{"MediaTrackCapabilities", 0,
+    "{"
+    "aspectRatio?: DoubleRange;"
+    "autoGainControl?: (boolean)[];"
+    "backgroundBlur?: (boolean)[];"
+    "channelCount?: ULongRange;"
+    "deviceId?: string;"
+    "displaySurface?: string;"
+    "echoCancellation?: (string | false | true)[];"
+    "facingMode?: (string)[];"
+    "frameRate?: DoubleRange;"
+    "groupId?: string;"
+    "height?: ULongRange;"
+    "noiseSuppression?: (boolean)[];"
+    "sampleRate?: ULongRange;"
+    "sampleSize?: ULongRange;"
+    "width?: ULongRange;"
+    "}"
+},
+{"MediaTrackConstraintSet", 0,
+    "{"
+    "aspectRatio?: ConstrainDouble;"
+    "autoGainControl?: ConstrainBoolean;"
+    "backgroundBlur?: ConstrainBoolean;"
+    "channelCount?: ConstrainULong;"
+    "deviceId?: ConstrainDOMString;"
+    "displaySurface?: ConstrainDOMString;"
+    "echoCancellation?: ConstrainBooleanOrDOMString;"
+    "facingMode?: ConstrainDOMString;"
+    "frameRate?: ConstrainDouble;"
+    "groupId?: ConstrainDOMString;"
+    "height?: ConstrainULong;"
+    "noiseSuppression?: ConstrainBoolean;"
+    "sampleRate?: ConstrainULong;"
+    "sampleSize?: ConstrainULong;"
+    "width?: ConstrainULong;"
+    "}"
+},
+{"MediaTrackConstraints", 0,
+    "{"
+    "advanced?: MediaTrackConstraintSet[];"
+    "aspectRatio?: ConstrainDouble;"
+    "autoGainControl?: ConstrainBoolean;"
+    "backgroundBlur?: ConstrainBoolean;"
+    "channelCount?: ConstrainULong;"
+    "deviceId?: ConstrainDOMString;"
+    "displaySurface?: ConstrainDOMString;"
+    "echoCancellation?: ConstrainBooleanOrDOMString;"
+    "facingMode?: ConstrainDOMString;"
+    "frameRate?: ConstrainDouble;"
+    "groupId?: ConstrainDOMString;"
+    "height?: ConstrainULong;"
+    "noiseSuppression?: ConstrainBoolean;"
+    "sampleRate?: ConstrainULong;"
+    "sampleSize?: ConstrainULong;"
+    "width?: ConstrainULong;"
     "}"
 },
 {"MediaTrackSettings", 0,
@@ -4317,6 +4591,20 @@
     "quantizer?: null | number;"
     "}"
 },
+{"VideoFrameBufferInit", 0,
+    "{"
+    "codedHeight: number;"
+    "codedWidth: number;"
+    "colorSpace?: VideoColorSpaceInit;"
+    "displayHeight?: number;"
+    "displayWidth?: number;"
+    "duration?: number;"
+    "format: \"BGRA\" | \"BGRX\" | \"I420\" | \"I420A\" | \"I422\" | \"I444\" | \"NV12\" | \"RGBA\" | \"RGBX\";"
+    "layout?: PlaneLayout[];"
+    "timestamp: number;"
+    "visibleRect?: DOMRectInit;"
+    "}"
+},
 {"VideoFrameCallbackMetadata", 0,
     "{"
     "captureTime?: number;"
@@ -4329,6 +4617,24 @@
     "receiveTime?: number;"
     "rtpTimestamp?: number;"
     "width: number;"
+    "}"
+},
+{"VideoFrameCopyToOptions", 0,
+    "{"
+    "colorSpace?: \"display-p3\" | \"srgb\";"
+    "format?: \"BGRA\" | \"BGRX\" | \"I420\" | \"I420A\" | \"I422\" | \"I444\" | \"NV12\" | \"RGBA\" | \"RGBX\";"
+    "layout?: PlaneLayout[];"
+    "rect?: DOMRectInit;"
+    "}"
+},
+{"VideoFrameInit", 0,
+    "{"
+    "alpha?: \"discard\" | \"keep\";"
+    "displayHeight?: number;"
+    "displayWidth?: number;"
+    "duration?: number;"
+    "timestamp?: number;"
+    "visibleRect?: DOMRectInit;"
     "}"
 },
 {"ViewTimelineOptions", 0,
@@ -4484,9 +4790,15 @@
     "label: string;"
     "}"
 },
+{"AllowSharedBufferSource", 0, "ArrayBufferLike | ArrayBufferView<ArrayBufferLike>"},
 {"AutoFillField", 0, "\"additional-name\" | \"address-level1\" | \"address-level2\" | \"address-level3\" | \"address-level4\" | \"address-line1\" | \"address-line2\" | \"address-line3\" | \"bday-day\" | \"bday-month\" | \"bday-year\" | \"cc-csc\" | \"cc-exp\" | \"cc-exp-month\" | \"cc-exp-year\" | \"cc-family-name\" | \"cc-given-name\" | \"cc-name\" | \"cc-number\" | \"cc-type\" | \"country\" | \"country-name\" | \"current-password\" | \"family-name\" | \"given-name\" | \"honorific-prefix\" | \"honorific-suffix\" | \"name\" | \"new-password\" | \"one-time-code\" | \"organization\" | \"postal-code\" | \"street-address\" | \"transaction-amount\" | \"transaction-currency\" | \"username\" | \"email\" | \"tel\" | \"tel-area-code\" | \"tel-country-code\" | \"tel-extension\" | \"tel-local\" | \"tel-local-prefix\" | \"tel-local-suffix\" | \"tel-national\" | \"home email\" | \"home tel\" | \"home tel-area-code\" | \"home tel-country-code\" | \"home tel-extension\" | \"home tel-local\" | \"home tel-local-prefix\" | \"home tel-local-suffix\" | \"home tel-national\" | \"mobile email\" | \"mobile tel\" | \"mobile tel-area-code\" | \"mobile tel-country-code\" | \"mobile tel-extension\" | \"mobile tel-local\" | \"mobile tel-local-prefix\" | \"mobile tel-local-suffix\" | \"mobile tel-national\" | \"work email\" | \"work tel\" | \"work tel-area-code\" | \"work tel-country-code\" | \"work tel-extension\" | \"work tel-local\" | \"work tel-local-prefix\" | \"work tel-local-suffix\" | \"work tel-national\""},
 {"BufferSource", 0, "ArrayBufferView<ArrayBuffer> | ArrayBuffer"},
 {"CSSNumberish", 0, "number | CSSNumericValue"},
+{"ConstrainBoolean", 0, "boolean | ConstrainBooleanParameters"},
+{"ConstrainBooleanOrDOMString", 0, "boolean | string | ConstrainBooleanOrDOMStringParameters"},
+{"ConstrainDOMString", 0, "string | string[] | ConstrainDOMStringParameters"},
+{"ConstrainDouble", 0, "number | ConstrainDoubleRange"},
+{"ConstrainULong", 0, "number | ConstrainULongRange"},
 {"MutationRecordType", 0, "\"attributes\" | \"characterData\" | \"childList\""},
 {"SanitizerAttribute", 0, "string | SanitizerAttributeNamespace"},
 {"SanitizerElement", 0, "string | SanitizerElementNamespace"},

@@ -1386,6 +1386,12 @@ Type *frontend_resolvers(Frontend *f, Type *value) {
   return pair;
 }
 
+static int view_buffer_type(Type *type) {
+  return type->kind == TYPE_UNION
+             ? view_buffer_type(type->element) && view_buffer_type(type->result)
+             : zx_buffer_kind(type->numeric_view);
+}
+
 static int view_kind(const char *name) {
   for (int i = ZX_TA_BUFFER; i < ZX_TA_COUNT; i++) {
     if (!strcmp(name, zx_view_names[i])) {
@@ -3729,7 +3735,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       if (!strcmp(name, "ArrayBufferView")) {
         Type *buffer = n->items ? frontend_type(f, scope, n->items)
                                 : frontend_view_type(f, ZX_TA_BUFFER);
-        if (!zx_buffer_kind(buffer->numeric_view) || (n->items && n->items->next)) {
+        if (!view_buffer_type(buffer) || (n->items && n->items->next)) {
           source_error(n->source, n->start,
                        "TS2344: invalid ArrayBufferView backing buffer");
         }
