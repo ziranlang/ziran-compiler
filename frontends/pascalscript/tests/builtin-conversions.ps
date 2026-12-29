@@ -1,0 +1,23 @@
+program BuiltinConversions;
+var s: String; calls: Integer;
+function Next: Integer;
+begin Inc(calls); Result := calls end;
+begin
+  s := '00120034';
+  if StrToInt(Copy(s, 5, 4)) <> 34 then WriteLn('field');
+  if StrToInt(' -42') <> -42 then WriteLn('signed');
+  if StrToInt('$2A') <> 42 then WriteLn('hex');
+  if StrToIntDef('13x', -1) <> -1 then WriteLn('suffix');
+  if StrToIntDef('', 7) <> 7 then WriteLn('empty');
+  if StrToIntDef('2147483648', 9) <> 9 then WriteLn('overflow');
+  if StrToInt('-2147483648') <> -2147483648 then WriteLn('minimum');
+  if IntToStr(-17) <> '-17' then WriteLn('integer');
+  if FloatToStr(Single(5) / 2) <> '2.5' then WriteLn('float');
+  if Byte(True) + Byte(False) <> 1 then WriteLn('flags');
+  if Byte(-1) <> 255 then WriteLn('byte');
+  if Integer(Boolean(3)) <> 1 then WriteLn('ordinal');
+  if Ord(True) <> 1 then WriteLn('ord');
+  if Sqr(Next()) <> 1 then WriteLn('square');
+  if calls <> 1 then WriteLn('evaluation count');
+  WriteLn('conversions ok')
+end.
