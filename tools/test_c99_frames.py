@@ -26,6 +26,21 @@ static int walk(int depth, uintptr_t parent) {
 }
 int main(void) { return walk(40, 0); }
 '''
+SWAPS = '''#include <stdint.h>
+_Static_assert(__builtin_bswap16(0x123456) == 0x5634, "truncate before swap");
+_Static_assert(__builtin_bswap32(0x12345678) == 0x78563412, "swap32");
+_Static_assert(__builtin_bswap64(0x0123456789abcdefULL) == 0xefcdab8967452301ULL, "swap64");
+static uint32_t swapped = __builtin_bswap32(0x01020304);
+int main(void) {
+  volatile uint64_t values[] = {0xFEDCBA9876543210ULL, 0x80000001, 0x123480ff};
+  int i = 0;
+  if (__builtin_bswap64(values[i++]) != 0x1032547698BADCFEULL || i != 1) return 1;
+  if (__builtin_bswap32(values[i++]) != 0x01000080 || i != 2) return 2;
+  if (__builtin_bswap16(values[i++]) != 0xff80 || i != 3) return 3;
+  if (sizeof(__builtin_bswap16(i++)) != 2 || i != 3) return 4;
+  return swapped != 0x04030201 || __builtin_bswap32(-1) != UINT32_MAX;
+}
+'''
 LOADS = '''#include <stdint.h>
 int main(void) {
   int values[2] = {17, 29};
@@ -87,7 +102,7 @@ def main():
         source = Path(directory) / 'main.c'
         image = Path(directory) / 'main.zx'
         command = [COMPILER, 'build', source, '--target', 'zx', '-o', image]
-        for text, needs_parents in [(FRAMES, False), (LOADS, False), (ATOMICS, False), (MAP, True)]:
+        for text, needs_parents in [(FRAMES, False), (SWAPS, False), (LOADS, False), (ATOMICS, False), (MAP, True)]:
             source.write_text(text)
             result = subprocess.run(command, env=dict(env, ZIRAN_COMPILER_PROFILE='1'),
                                     capture_output=True, text=True)
@@ -107,6 +122,9 @@ def main():
             source.write_text(FRAMES.replace('sizeof(struct layout) == sizeof(int)', test))
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             assert result.returncode != 0 and diagnostic in result.stderr, result.stderr
+        source.write_text('int main(void) { return __builtin_bswap32("x"); }')
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        assert result.returncode != 0 and 'requires a number' in result.stderr, result.stderr
         for order in ('__ATOMIC_RELEASE', '__ATOMIC_ACQ_REL', '12'):
             source.write_text(LOADS.replace('__ATOMIC_RELAXED', order))
             result = subprocess.run(command, env=env, capture_output=True, text=True)
@@ -129,7 +147,7 @@ def main():
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             assert result.returncode != 0 and ('level zero' in result.stderr or
                                                'constant expression' in result.stderr), result.stderr
-    print('C99 alignment, atomic operations, frame addresses, invalid levels and value-parent discovery passed')
+    print('C99 alignment, byte swaps, atomic operations, frame addresses, invalid levels and value-parent discovery passed')
 
 
 if __name__ == '__main__':

@@ -2302,6 +2302,26 @@ static uint32_t typed_value(Emit *e, CExpr *expr) {
     return typed_number(e, expr->type, expr->number);
   case CX_NAME:
     return typed_integer(e, expr->type, (uint64_t)((CVar *)expr->cast)->enum_value);
+  case CX_BSWAP: {
+    /* Exchange adjacent bytes, then adjacent pairs and finally words.
+     * Evaluate the operand once, even if it reads volatile storage. */
+    uint32_t value = typed_value(e, expr->a), kind = typed_kind(expr->type);
+    unsigned width = (unsigned)c99_sizeof(e->m->c, expr->type) * 8;
+    for (unsigned bits = 8; bits < width; bits *= 2) {
+      uint64_t pattern = UINT64_MAX / ((UINT64_C(1) << bits) + 1);
+      if (width < 64) {
+        pattern &= (UINT64_C(1) << width) - 1;
+      }
+      uint32_t mask = typed_const(e, kind, pattern);
+      uint32_t shift = typed_const(e, kind, bits);
+      uint32_t a = typed_op(e, kind, ZX01_BAND, value, mask);
+      uint32_t b = typed_op(e, kind, ZX01_LSHR, value, shift);
+      a = typed_op(e, kind, ZX01_SHL, a, shift);
+      b = typed_op(e, kind, ZX01_BAND, b, mask);
+      value = typed_op(e, kind, ZX01_BOR, a, b);
+    }
+    return value;
+  }
   case CX_UNARY: {
     if (expr->op == '!') {
       uint32_t zero = typed_zero(e, expr->a->type);
@@ -4655,6 +4675,7 @@ static int static_data(CExpr *x) {
     return (x->op == '&' && static_address(x->a)) ||
            ((x->op == '+' || x->op == '-' || x->op == '~' || x->op == '!') &&
             static_data(x->a));
+  case CX_BSWAP:
   case CX_CAST:
     return static_data(x->a);
   case CX_BINARY:

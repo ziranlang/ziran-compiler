@@ -320,6 +320,15 @@ static uint64_t const_eval(C99 *c, CExpr *e) {
       return const_integer_bits(bits, e->type);
     }
     return const_integer_bits(const_eval(c, e->a), e->type);
+  case CX_BSWAP: {
+    uint64_t input = const_eval(c, e->a), result = 0;
+    size_t bytes = c99_sizeof(c, e->type);
+    for (size_t i = 0; i < bytes; ++i) {
+      result = (result << 8) | (input & 255);
+      input >>= 8;
+    }
+    return result;
+  }
   case CX_UNARY: {
     uint64_t value = const_eval(c, e->a);
     switch (e->op) {
@@ -1282,6 +1291,21 @@ static CExpr *primary_expression(C99 *c) {
       if (atomic) {
         return atomic;
       }
+    }
+    if (!strcmp(name, "__builtin_bswap16") || !strcmp(name, "__builtin_bswap32") ||
+        !strcmp(name, "__builtin_bswap64")) {
+      expect(c, '(', "'('");
+      CExpr *arg = assignment_expression(c);
+      expect(c, ')', "')'");
+      if (!c99_is_arithmetic(arg->type)) {
+        c99_error(c, location->line, location->file, "%s requires a number", name);
+      }
+      CExpr *swap = new_expr(c, CX_BSWAP);
+      swap->type = c99_int_type(!strcmp(name, "__builtin_bswap16") ? C_USHORT
+                                : !strcmp(name, "__builtin_bswap32") ? C_UINT
+                                                                     : C_ULLONG);
+      swap->a = cast_expr(c, arg, swap->type);
+      return swap;
     }
     if (!strcmp(name, "__builtin_frame_address")) {
       expect(c, '(', "'('");
@@ -2261,6 +2285,7 @@ static int constant_condition(CExpr *e) {
   switch (e->kind) {
   case CX_INT:
     return 1;
+  case CX_BSWAP:
   case CX_CAST:
     return constant_condition(e->a);
   case CX_UNARY:
