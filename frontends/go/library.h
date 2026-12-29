@@ -12,6 +12,8 @@ enum {
   MATH = 256,
   STREAMS = 1024 | BYTES | ERRORS,
   PIPE = 2048,
+  CONVERT = 4096 | BYTES | ERRORS,
+  FLOAT_TEXT = 8192 | CONVERT,
   RUNES = 512 | BYTES | SEQUENCES
 };
 
@@ -23,12 +25,15 @@ typedef struct {
 } LibraryFunction;
 
 #include "paths.h"
+#include "convert_helpers.h"
+#include "float_text.h"
 #include "stream_helpers.h"
 #include "text_helpers.h"
 #include "rune_helpers.h"
 #include "sequence_helpers.h"
 static const LibraryFunction library[] = {
 #include "stream_calls.h"
+#include "convert_calls.h"
 #include "text_calls.h"
 #include "rune_calls.h"
 #include "sequence_calls.h"
@@ -176,6 +181,12 @@ static Text adapter_call(Parser *p, Text path, Text member) {
 
 static void library_helpers(Parser *p) {
   text_helpers(p);
+  if ((p->libraries & FLOAT_TEXT) == FLOAT_TEXT) {
+    float_text_helpers(p);
+  }
+  if ((p->libraries & CONVERT) == CONVERT) {
+    convert_helpers(p);
+  }
   if ((p->libraries & STREAMS) == STREAMS) {
     stream_helpers(p);
   }
@@ -247,8 +258,12 @@ static void library_helpers(Parser *p) {
             "digits;}else if(v==='d'||v==='s'||v==='v'||v==='t')s+=String(x);else "
             "throw 'unsupported format verb';}return s;}");
   }
-  static Text params[] = {"", "a:any", "a:any,b:any", "a:any,b:any,c:any",
-                          "a:any,b:any,c:any,d:any"};
+  static Text params[] = {"",
+                          "a:any",
+                          "a:any,b:any",
+                          "a:any,b:any,c:any",
+                          "a:any,b:any,c:any,d:any",
+                          "a:any,b:any,c:any,d:any,e:any"};
   for (size_t i = 0; p->adapters && i < LIB_COUNT; i++) {
     if (p->adapters[i]) {
       const LibraryFunction *f = &library[i];

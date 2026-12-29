@@ -380,7 +380,7 @@ static Text primary(Parser *p) {
     need(p, ")");
     return format(p, "(%s)", value);
   }
-  if (take(p, "int")) {
+  if (take(p, "int") || take(p, "int64") || take(p, "uint64") || take(p, "rune")) {
     need(p, "(");
     Text v = expression(p, 1);
     need(p, ")");
