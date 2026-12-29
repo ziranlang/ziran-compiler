@@ -186,6 +186,7 @@ static int argument_list(Java *j, const char *first);
 #include "android_print.h"
 #include "health_units.h"
 #include "health_goals.h"
+#include "health_exercises.h"
 #include "android_geometry.h"
 #include "android_half.h"
 #include "android_rfc822.h"

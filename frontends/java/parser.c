@@ -89,7 +89,7 @@ typedef struct {
       rs_matrices, half, rs_packer, style_spans, speech;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
-  int print_geometry, segments, spans, goal_bases;
+  int print_geometry, segments, spans, goal_bases, exercises;
   int java_text;
   int objects;
   int network_values;
@@ -393,17 +393,24 @@ static void qualify(Java *j) {
   }
   if (j->l.token.kind == TOK_NAME) {
     Name *owner = lookup(j->declared_types, j->l.token.text);
-    if (owner && owner->nested && after(j, ".")) {
+    /* Resolve every declared level, e.g. ExerciseRoute.Location.Builder,
+     * leaving a following method or field untouched. */
+    Name *part = owner;
+    while (part && part->nested && after(j, ".")) {
       Lexer look = j->l;
       lex_next(&look);
       lex_next(&look);
-      Name *part = lookup(owner->nested, look.token.text);
-      if (part) {
-        next(j);
-        next(j);
-        j->l.token.text = part->type;
-        return;
+      Name *child = lookup(part->nested, look.token.text);
+      if (!child) {
+        break;
       }
+      next(j);
+      next(j);
+      j->l.token.text = child->type;
+      part = child;
+    }
+    if (part != owner) {
+      return;
     }
     if (j->descriptor) {
       Name *part = lookup(j->descriptor->nested, j->l.token.text);
@@ -780,6 +787,7 @@ static void path(Java *j, int imported) {
     if (imported && !is_static && take(j, "*")) {
       declare(j, &j->imports, name, NULL, 0);
       goal_imports(j, &j->declared_types, name);
+      exercise_imports(j, &j->declared_types, name);
       speech_imports(j, &j->declared_types, name);
       if (java_profile() != JAVA_JDK &&
           (!strcmp(name, print_attributes) || !strcmp(name, print_document) ||
@@ -869,6 +877,9 @@ static void path(Java *j, int imported) {
     j->declared_types->members = members;
     if (!strcmp(name, tts_owner)) {
       speech_imports(j, &j->declared_types->nested, name);
+    } else if (exercise_kind(name) ||
+               !strcmp(name, "android.health.connect.datatypes.ExerciseRoute")) {
+      exercise_imports(j, &j->declared_types->nested, name);
     } else if (goal_base(name) >= 0) {
       goal_imports(j, &j->declared_types->nested, name);
     } else if (java_profile() != JAVA_JDK &&
@@ -1046,6 +1057,15 @@ static const char *mapped_type(Java *j, const char *base) {
     j->calendar |= 1;
     j->amounts = 1;
     return "($Duration|null)";
+  }
+  if (imported_owner && java_profile() != JAVA_JDK &&
+      !strcmp(imported_owner, "java.time.Instant")) {
+    j->calendar |= 1;
+    return "($Calendar|null)";
+  }
+  int exercise = exercise_kind(imported_owner);
+  if (exercise) {
+    return exercise_type(j, exercise);
   }
   int speech = speech_kind(imported_owner);
   if (speech) {
@@ -1911,6 +1931,10 @@ static const char *type_test(Java *j, const char *name) {
   if (style) {
     return format(j, "value instanceof %s", style_type(j, style));
   }
+  int exercise = exercise_kind(owner);
+  if (exercise) {
+    return format(j, "value instanceof %s", exercise_type(j, exercise));
+  }
   int speech = speech_kind(owner);
   if (speech) {
     return format(j, "value instanceof %s", speech_type(j, speech));
@@ -2086,6 +2110,11 @@ static const char *sdk_constructor(Java *j) {
   const StyleSpan *style = style_span(j, owner);
   if (style && token_is(&look, "(")) {
     style_constructor(j, style, look);
+    return owner;
+  }
+  int exercise = exercise_kind(owner);
+  if (exercise && token_is(&look, "(")) {
+    exercise_constructor(j, exercise, look);
     return owner;
   }
   int speech = speech_kind(owner);
@@ -3090,6 +3119,15 @@ static const char *operand(Java *j) {
         Name *ref = lookup(j->android_types, kind);
         if (ref && !strcmp(ref->type, "java.util.regex.Matcher")) {
           write_word(j, "!");
+        }
+      }
+      if (instance && j->exercises && token_is(&j->l, "(")) {
+        Name *binding = lookup(j->declared_types, kind);
+        int exercise = exercise_kind(binding ? binding->type : kind);
+        const char *result = exercise ? exercise_member(j, exercise, name) : NULL;
+        if (result) {
+          kind = result;
+          continue;
         }
       }
       if (instance && j->speech && token_is(&j->l, "(")) {
@@ -4155,6 +4193,7 @@ static void statement_body(Java *j) {
           strcmp(caught, "IllegalThreadStateException") &&
           strcmp(caught, "IllegalMonitorStateException") &&
           strcmp(caught, "IllegalArgumentException") &&
+          strcmp(caught, "IllegalStateException") &&
           strcmp(caught, "UnsupportedOperationException") &&
           strcmp(caught, "ArithmeticException") &&
           strcmp(caught, "NumberFormatException") &&
@@ -4228,7 +4267,8 @@ static void statement_body(Java *j) {
               rs_packer(j, owner) || rs_matrix(j, owner) || print_geometry(owner) ||
               icu_unit_type(owner) || half_owner(j, owner) || graphics_kind(j, owner) ||
               rfc822_kind(j, owner) || style_span(j, owner) || health_unit(j, owner) ||
-              speech_kind(owner) || exercise_goal(owner) || goal_base(owner) >= 0)) ||
+              speech_kind(owner) || exercise_kind(owner) || exercise_goal(owner) ||
+              goal_base(owner) >= 0)) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner) ||
               sparse_array(j, owner)))) {
@@ -5459,6 +5499,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
     wrap(&j, 0, segment_support, "");
   }
   emit_print_geometry(&j);
+  emit_exercises(&j);
   emit_health_goals(&j);
   emit_health_units(&j);
   if (j.half) {
