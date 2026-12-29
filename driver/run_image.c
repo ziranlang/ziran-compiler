@@ -120,28 +120,38 @@ static void key_tree(Driver *d, ZxValue key, const char *root, const char *prefi
                      KeyBuffer *buffer) {
   const char *path = *prefix ? driver_path(d, root, prefix) : root;
   char **entries;
+  unsigned char *kinds = NULL;
+#if defined(_WIN32) || defined(ZX_PORTABLE)
   int count = host_list(path, &entries);
+#else
+  int count = host_list_kinds(path, &entries, &kinds);
+#endif
   if (count < 0) {
     zx_error("cannot read native include directory %s", path);
   }
   for (int i = 0; i < count; i++) {
     const char *name = entries[i];
-    if (name[0] != '.' && strcmp(name, "build") && strcmp(name, "node_modules")) {
+    int kind = kinds ? kinds[i] : HOST_OTHER;
+    if ((kind == HOST_OTHER || kind == HOST_DIRECTORY || header(name)) &&
+        name[0] != '.' && strcmp(name, "build") && strcmp(name, "node_modules")) {
       const char *relative = *prefix ? driver_path(d, prefix, name) : name;
       const char *file = driver_path(d, root, relative);
-      HostFileInfo status;
-      if (host_stat(file, 0, &status)) {
-        zx_error("cannot examine native include path %s", file);
+      if (kind == HOST_OTHER) {
+        HostFileInfo status;
+        if (host_stat(file, 0, &status)) {
+          zx_error("cannot examine native include path %s", file);
+        }
+        kind = status.kind;
       }
-      if (status.kind == HOST_DIRECTORY) {
+      if (kind == HOST_DIRECTORY) {
         key_tree(d, key, root, relative, buffer);
-      } else if ((status.kind == HOST_FILE || status.kind == HOST_LINK) &&
-                 header(name)) {
+      } else if ((kind == HOST_FILE || kind == HOST_LINK) && header(name)) {
         key_contents(d, key, file, relative, buffer);
       }
     }
     free(entries[i]);
   }
+  free(kinds);
   free(entries);
 }
 
