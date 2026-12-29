@@ -78,7 +78,7 @@ typedef struct {
   int xml_stax;
   int xml_stax_io;
   int xml_sax;
-  int xml_dom;
+  int xml_dom, dom_css;
   int archives;
   int xml_data;
   int xml_path;
@@ -1000,6 +1000,7 @@ static void enable_management(Java *j);
 #include "naming.h"
 #include "xml_sax.h"
 #include "xml_dom.h"
+#include "dom_css.h"
 #include "xml_transform.h"
 #include "archives.h"
 #include "xml_bindings.h"
@@ -1038,7 +1039,12 @@ static const char *imported_type(Java *j, const char *name) {
     j->swing = j->synth = 1;
     return "$SynthColorType";
   }
-  const char *visitor = source_visitor_type(j, declared ? declared->type : name);
+  const char *owner = declared ? declared->type : name;
+  if (owner && !strcmp(owner, "org.w3c.dom.css.CSS2Properties")) {
+    j->dom_css = 1;
+    return "$CSS2Properties";
+  }
+  const char *visitor = source_visitor_type(j, owner);
   if (visitor) {
     return visitor;
   }
@@ -1331,6 +1337,9 @@ static const char *mapped_type(Java *j, const char *base) {
   const char *xml = xml_library_type(j, base);
   if (xml) {
     return xml;
+  }
+  if (bean_import && imported_owner && xml_dom_type(imported_owner)) {
+    base = imported_owner;
   }
   if (xml_dom_type(base)) {
     j->xml_dom = 1;
@@ -5742,6 +5751,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.rows) {
     j.sql_errors = j.throwables = 1;
     wrap(&j, 0, row_support, "");
+  }
+  if (j.dom_css) {
+    wrap(&j, 0, dom_css_properties, "");
   }
   if (j.xml_dom) {
     wrap(&j, 0, xml_dom_support, "");
