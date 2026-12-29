@@ -1194,13 +1194,18 @@ static void check_access(Check *c, Node *n, Type *object, const char *name) {
       !strcmp(n->a->text, "this") && !object->constructor) {
     return;
   }
+  /* A mixin's anonymous base has no single class declaration. The derived
+   * class still owns its inherited protected members on both sides. */
+  Node *instance =
+      object->constructor && object->result ? object->result->syntax : object->syntax;
   int wrong_receiver = 0;
   for (Scope *scope = c->scope; scope; scope = scope->parent) {
     Node *owner = enclosing_class(scope);
     if (check_same_class(owner, origin)) {
       return;
     }
-    if ((decl->flags & F_PROTECTED) && check_derives_from(owner, origin)) {
+    if ((decl->flags & F_PROTECTED) &&
+        (check_derives_from(owner, origin) || check_derives_from(owner, instance))) {
       /* Subclasses can access inherited protected instance members through
        * their own instances or descendants, but not through a sibling. */
       if (object->constructor || check_derives_from(object->syntax, owner) ||

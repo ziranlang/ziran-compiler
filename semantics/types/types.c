@@ -2180,6 +2180,17 @@ static Type *intersect_types(Frontend *f, Type *a, Type *b, unsigned depth) {
       q = q->next;
     }
     if (q) {
+      /* Private members are identified by their declaration, even across
+       * different instantiations of the same generic class. A conflicting
+       * origin makes the entire instance intersection impossible. */
+      Node *left = q->declaration, *right = p->declaration;
+      if (left != right &&
+          ((left && (left->flags & F_PRIVATE)) ||
+           (right && (right->flags & F_PRIVATE))) &&
+          !(left && right &&
+            check_same_class(left->declaring_class, right->declaring_class))) {
+        return frontend_primitive(f, TYPE_NEVER);
+      }
       /* Mutually exclusive discriminants make the whole intersection
        * impossible. Other conflicts only make that field unwritable. */
       int discriminant =
@@ -2190,8 +2201,22 @@ static Type *intersect_types(Frontend *f, Type *a, Type *b, unsigned depth) {
         return q->type;
       }
       q->optional &= p->optional;
-      if (!p->declaration || !(p->declaration->flags & F_READONLY)) {
-        q->declaration = p->declaration;
+      /* A public constituent exposes the member in either order. Keep
+       * writability independent of which declaration supplies visibility. */
+      int protected_left = left && (left->flags & F_PROTECTED);
+      int protected_right = right && (right->flags & F_PROTECTED);
+      if (protected_left != protected_right) {
+        Node *visible = protected_left ? right : left;
+        Node *hidden = protected_left ? left : right;
+        if (visible && (visible->flags & F_READONLY) && !(hidden->flags & F_READONLY)) {
+          Node *copy = source_alloc(&f->arena, sizeof *copy);
+          *copy = *visible;
+          copy->flags &= ~F_READONLY;
+          visible = copy;
+        }
+        q->declaration = visible;
+      } else if (!right || !(right->flags & F_READONLY)) {
+        q->declaration = right;
       }
     } else {
       property(f, out, p->name, p->type, p->optional)->declaration = p->declaration;
@@ -3762,6 +3787,11 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       }
       t = t && t->constructor && t->result ? t->result
                                            : frontend_primitive(f, TYPE_ANY);
+      if (t->kind == TYPE_NEVER && expression) {
+        source_diagnostic(expression->source, expression->start,
+                          "TS2509: Base constructor return type 'never' is not an "
+                          "object type with statically known members.");
+      }
       break;
     }
     /* A hoisted generator binding retains the type of the initializer

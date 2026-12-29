@@ -44,6 +44,7 @@ mapped-projection.ts TS2344@1:45
 mapped-views-errors.ts TS2322@9:3 TS2542@10:3 TS2403@12:7 TS2740@17:7 TS2344@18:23
 member-recovery-delete.ts TS2790@4:10
 method-context-initializer.ts TS2339@10:8 TS2322@12:7
+mixin-visibility.ts TS2339@13:5 TS2339@14:5 TS2339@15:5 TS2341@19:5 TS2509@34:26
 module-export-diagnostics-assignment.ts TS1203@1:1 TS2309@1:1 TS2304@1:10
 module-export-diagnostics-merge.ts TS2652@1:25 TS2652@3:11 TS2395@7:11 TS2395@11:18
 module-export-diagnostics.ts TS2323@1:25 TS2814@1:25 TS2323@3:22 TS2813@3:22
