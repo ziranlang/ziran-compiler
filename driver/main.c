@@ -7,6 +7,7 @@
 #include "providers.h"
 #ifndef ZX_PORTABLE
 #include "checkout.h"
+#include "../../zx/sha256.h"
 #include "cache_retention.h"
 #endif
 #include "../frontends/python/parser.h"
@@ -56,6 +57,29 @@ static CompilerImage read_image(Driver *d, const char *input) {
   CompilerImage bytes = {0};
   bytes.data = (unsigned char *)driver_read(d, input, &bytes.length);
   return bytes;
+}
+
+/* Only a full decode by this executable can authorize selective discovery.
+   The runner keeps its own validation records and still checks called bodies.
+   Hash the same immutable bytes we pass on, never a path or timestamp. */
+static void load_for_run(ZxRuntime *runtime, CompilerImage image) {
+#if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
+  if (image.length >= 256 * 1024) {
+    char key[] = "ziran-provider-scan-1:";
+    char input[sizeof key + 64], digest[65];
+    memcpy(input, key, sizeof key - 1);
+    zx_sha256_hex((const char *)image.data, image.length, input + sizeof key - 1);
+    zx_sha256_hex(input, sizeof input - 1, digest);
+    if (zx_digest_verified(digest)) {
+      zx_load_providers(runtime, image.data, image.length);
+      return;
+    }
+    zx_load_static(runtime, image.data, image.length);
+    zx_digest_record(digest);
+    return;
+  }
+#endif
+  zx_load(runtime, image.data, image.length);
 }
 
 static int ends(const char *s, const char *suffix) {
@@ -540,7 +564,11 @@ int main(int argc, char **argv) {
               (image_target(target) || !strcmp(target, "web"))) ||
              !strcmp(command, "encode")) {
     image = read_image(&d, input);
-    zx_load(&runtime, image.data, image.length);
+    if (!strcmp(command, "run")) {
+      load_for_run(&runtime, image);
+    } else {
+      zx_load(&runtime, image.data, image.length);
+    }
   } else if (details || !strcmp(input, "-")) {
     image = read_image(&d, input);
     zx_load_with_layout(&runtime, image.data, image.length, details);
