@@ -2833,6 +2833,174 @@ static int clean_silent(const CleanOp *op) {
   }
 }
 
+/* A short sequence of scalar definitions already gives an SSA block once
+   register reads are replaced by their defining IDs. Keep the same constant
+   folding, dead-code elimination and source-line handling as larger graphs.
+   Commit the scratch sizes only after proving every input through the return. */
+static int lower_scalar_block(Lower *l, int *clean) {
+  const ZxFunction *f = l->fn;
+
+  enum { LIMIT = 32 };
+
+  if (l->init || l->pack || f->decoded || f->captures || f->debug_info ||
+      f->debug_scope || f->locals != f->arity || f->arity > LIMIT || !f->length ||
+      f->registers > LIMIT || f->length > LIMIT - f->arity ||
+      !zx01_scalar(typed_result(f))) {
+    return 0;
+  }
+  uint32_t ids[LIMIT], types[LIMIT] = {0};
+  uint32_t *body = reserve(l->out, 3 + f->arity + f->length * (3 + f->arity));
+  uint32_t *lines = reserve(l->lines, f->length);
+  l->out->size = l->lines->size = 0;
+  body[0] = 1;
+  body[1] = f->arity;
+  for (uint32_t i = 0; i < f->arity; i++) {
+    body[i + 2] = typed_parameter(f, i);
+    if (!zx01_scalar(body[i + 2])) {
+      return 0;
+    }
+  }
+  uint32_t *count = body + 2 + f->arity, *out = count + 1;
+  /* One bit per SSA value, including arguments. In a straight block every
+     definition is live if every result has a later use. Defer possible
+     folds to clean_body, which may expose further dead definitions. */
+  uint32_t made = 0, unused = 0, constants = 0;
+  int fold = 0;
+  for (uint32_t i = 0; i < f->length; i++) {
+    const ZxInstruction *op = &f->code[i];
+    const uint32_t *a = op->args;
+    if (!op->count || a[0] >= f->registers) {
+      return 0;
+    }
+    uint32_t dst = a[0], *start = out++, type, code, n;
+    switch (op->op) {
+    case ZX_OP_LOCAL_GET:
+      if (op->count != 2 || a[1] >= f->arity) {
+        return 0;
+      }
+      ids[dst] = a[1];
+      types[dst] = body[2 + a[1]];
+      out = start;
+      continue;
+    case ZX_OP_MOVE:
+      if (op->count != 2 || a[1] >= f->registers || !types[a[1]]) {
+        return 0;
+      }
+      ids[dst] = ids[a[1]];
+      types[dst] = types[a[1]];
+      out = start;
+      continue;
+    case ZX_OP_TYPED_CONST:
+      if (op->count != 4 || !zx01_scalar(a[1])) {
+        return 0;
+      }
+      code = ZX01_CONST;
+      type = a[1];
+      n = type == ZX01_F64 || type == ZX01_I64 ? 2 : 1;
+      out[0] = a[2];
+      fold |= type == ZX01_I32 && (a[2] <= 1 || a[2] == UINT32_MAX);
+      if (n == 2) {
+        out[1] = a[3];
+      }
+      break;
+    case ZX_OP_TYPED:
+      if (op->count != 5 || a[2] < ZX01_ADD || a[2] > ZX01_ASHR || !zx01_scalar(a[1]) ||
+          a[3] >= f->registers || a[4] >= f->registers || types[a[3]] != a[1] ||
+          types[a[4]] != a[1]) {
+        return 0;
+      }
+      code = a[2];
+      type = a[1];
+      n = 2;
+      out[0] = ids[a[3]];
+      out[1] = ids[a[4]];
+      fold |= out[0] == out[1] || code >= ZX01_SHL ||
+              ((constants & (1u << out[0])) && (constants & (1u << out[1])));
+      unused &= ~((1u << out[0]) | (1u << out[1]));
+      break;
+    case ZX_OP_TYPED_CONVERT:
+      if (op->count != 5 || a[1] == 9 || !zx01_scalar(a[3]) || !a[2] ||
+          a[4] >= f->registers || types[a[4]] != a[2]) {
+        return 0;
+      }
+      code = ZX01_CONVERT;
+      type = a[3];
+      n = 2;
+      out[0] = a[1];
+      out[1] = ids[a[4]];
+      fold |= (constants & (1u << out[1])) != 0;
+      unused &= ~(1u << out[1]);
+      break;
+    case ZX_OP_DIRECT: {
+      const ZxProgram *p = l->link->program;
+      if (op->count < 2 || op->count > f->arity + 2 || a[1] >= p->function_count ||
+          l->packs[a[1]]) {
+        return 0;
+      }
+      const ZxFunction *target = &p->functions[a[1]];
+      type = typed_result(target);
+      if (target->captures || !zx01_scalar(type) || target->result == ZX_RESULT_ASYNC ||
+          p->modules[target->module].init == a[1] || target->arity != op->count - 2) {
+        return 0;
+      }
+      code = ZX01_CALL;
+      n = target->arity + 1;
+      out[0] = a[1];
+      for (uint32_t k = 0; k < target->arity; k++) {
+        uint32_t reg = a[k + 2];
+        if (reg >= f->registers || !types[reg] ||
+            types[reg] != typed_parameter(target, k)) {
+          return 0;
+        }
+        out[k + 1] = ids[reg];
+        unused &= ~(1u << ids[reg]);
+      }
+      break;
+    }
+    case ZX_OP_RETURN:
+      if (op->count != 1 || types[dst] != typed_result(f)) {
+        return 0;
+      }
+      *start = lower_header(ZX01_RETURN, ZX01_VOID, 1);
+      *out++ = ids[dst];
+      lines[made] = 0;
+      *clean = !fold && !(unused & ~(1u << ids[dst]));
+      *count = made + 1;
+      l->lines->size = made + 1;
+      l->out->size = out - body;
+      return 1;
+    default:
+      return 0;
+    }
+    *start = lower_header(code, type, n);
+    types[dst] = type;
+    /* The block is small. Match earlier pure expressions in emission order. */
+    if (reusable(code, type)) {
+      const uint32_t *prev = count + 1;
+      uint32_t j = 0;
+      while (prev < start &&
+             (*prev != *start || prev[1] != out[0] || (n == 2 && prev[2] != out[1]))) {
+        prev += 1 + (*prev >> 16);
+        j++;
+      }
+      if (prev < start) {
+        ids[dst] = f->arity + j;
+        out = start;
+        continue;
+      }
+    }
+    ids[dst] = f->arity + made;
+    unused |= 1u << ids[dst];
+    if (code == ZX01_CONST) {
+      constants |= 1u << ids[dst];
+    }
+    CleanOp item = {.op = code, .type = type, .a = out};
+    lines[made++] = f->code_lines && !clean_silent(&item) ? f->code_lines[i] : 0;
+    out += n;
+  }
+  return 0;
+}
+
 static uint32_t clean_alias(uint32_t *alias, uint32_t id) {
   uint32_t root = id;
   while (alias[root] != root) {
@@ -3439,9 +3607,11 @@ static void emit_lines(LineTable *table) {
 
 /* Serialize only after all counts, operands and aliases are resolved. */
 static void emit_body(Graph *image, Graph *body, LineTable *table, Linkage *link) {
-  ENCODE_BEGIN(clean);
-  clean_body(body, &table->lines, link);
-  ENCODE_END(clean);
+  if (link) {
+    ENCODE_BEGIN(clean);
+    clean_body(body, &table->lines, link);
+    ENCODE_END(clean);
+  }
   emit_lines(table);
   const uint32_t *src = body->words;
   size_t frame = image->size - 5;
@@ -3749,10 +3919,13 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
                    .pack = packs[i],
                    .lines = &listing.lines};
     ENCODE_BEGIN(lower);
-    lower_function(&lower);
+    int clean = 0;
+    if (!lower_scalar_block(&lower, &clean)) {
+      lower_function(&lower);
+    }
     ENCODE_END(lower);
     ENCODE_BEGIN(emit);
-    emit_body(g, &body, &listing, &link);
+    emit_body(g, &body, &listing, clean ? NULL : &link);
     ENCODE_END(emit);
   }
   for (int set = 0; set < 2; set++) {
