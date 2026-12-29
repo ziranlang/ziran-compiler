@@ -7382,6 +7382,8 @@ static Type *builtin_result(Frontend *f, int id, Node *args, Scope *scope) {
     static const char *names[] = {"width", "height", NULL};
     Type *viewport = object_fields(f, names, ZX_NUMBER);
     property(f, viewport, "maximized", frontend_primitive(f, ZX_BOOLEAN), 0);
+    property(f, viewport, "fullscreen", frontend_primitive(f, ZX_BOOLEAN), 0);
+    property(f, viewport, "focused", frontend_primitive(f, ZX_BOOLEAN), 0);
     return viewport;
   }
   case ZX_BUILTIN_REQUEST_CLOSE:
