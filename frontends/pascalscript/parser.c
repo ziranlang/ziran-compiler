@@ -402,12 +402,23 @@ static Value expression(Parser *p, int min) {
 }
 
 static void sequence(Parser *p, Text end) {
+  /* Each caller has consumed its opener. Only begin and repeat accept
+   * adjacent statements, even on one line. Keep the original tokens and
+   * locations for diagnostics, including across include boundaries. */
+  Text opener = p->tok[-1].text;
+  int adjacent = eq(opener, "begin") || eq(opener, "repeat");
   while (!at(p, end)) {
     if (take(p, ";")) {
       continue;
     }
+    /* A controlled body must end at a separator, else or end. The if
+     * parser consumes its own else before returning to this list. */
+    int controlled = at(p, "if") || at(p, "while") || at(p, "for") || at(p, "with");
     statement(p);
-    if (!at(p, end)) {
+    if (controlled && at(p, "until")) {
+      fail(p, "expected ';', else or end");
+    }
+    if (!at(p, end) && (!adjacent || controlled || p->tok->kind != TOK_NAME)) {
       need(p, ";");
     }
   }
