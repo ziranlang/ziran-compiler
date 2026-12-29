@@ -3858,9 +3858,25 @@ static void check_member_decorator(Check *c, Node *call) {
   }
 }
 
+/* Forwarding a generic list to ...T checks the list itself. A parameter
+ * declared as ...T[] instead requires each element to be a T. */
+static int forwards_rest_list(Type *fn, Type *spread, size_t index) {
+  if (!fn->rest || index + 1 != fn->arity || !fn->syntax ||
+      fn->syntax->kind != N_TYPE_FUNCTION || !spread->syntax ||
+      spread->syntax->kind != N_TYPE_PARAMETER) {
+    return 0;
+  }
+  Node *rest = fn->syntax->items;
+  while (rest && rest->next) {
+    rest = rest->next;
+  }
+  return rest && (rest->flags & F_REST) && rest->annotation &&
+         rest->annotation->type == spread;
+}
+
 /* Fixed tuple spreads contribute multiple slots to the same argument list. */
-static Type *call_parameter_at(Type *fn, size_t i, size_t count, int open) {
-  if (!open && fn->rest_tail && fn->rest_tail < fn->arity && i < count) {
+static Type *call_parameter_at(Type *fn, size_t i, size_t count) {
+  if (fn->rest_tail && fn->rest_tail < fn->arity && i < count) {
     size_t rest = fn->arity - fn->rest_tail - 1;
     if (i >= rest) {
       i = count - i <= fn->rest_tail ? fn->arity - (count - i) : rest;
@@ -4853,15 +4869,19 @@ static Type *call(Check *c, Node *n, Type *context) {
   /* A tuple contributes its individual positions. An open-ended spread
    * cannot fill a required slot or start past the last fixed parameter. */
   size_t expanded = 0;
+  /* Match the fixed suffix from the right. Each open spread occupies one
+   * position for type checking but supplies no required arguments. */
+  size_t open_count = 0, trailing = 0;
+  int missing_prefix = 0;
   Node *open_spread = NULL, *excess = NULL;
   for (Node *a = n->items; a; a = a->next) {
-    if (open_spread && !(a->flags & F_SPREAD)) {
+    if (open_spread && !fn->rest_tail && !(a->flags & F_SPREAD)) {
       continue;
     }
     size_t width = 1;
     if (a->flags & F_SPREAD) {
       Type *spread = checked_spreads ? a->a->type : check_expression(c, a->a, NULL);
-      if (open_spread) {
+      if (open_spread && !fn->rest_tail) {
         continue;
       }
       if (spread->syntax && spread->syntax->kind == N_TYPE_TUPLE) {
@@ -4875,6 +4895,19 @@ static Type *call(Check *c, Node *n, Type *context) {
       } else {
         width = 0;
         open_spread = a;
+      }
+    }
+    if (fn->rest_tail && open_spread) {
+      if (a == open_spread) {
+        Type *spread = a->a->type;
+        trailing = spread->rest_tail;
+        if (!open_count &&
+            expanded + width < fn->arity - fn->rest_tail - 1 + trailing) {
+          missing_prefix = 1;
+        }
+        open_count++;
+      } else {
+        trailing += width;
       }
     }
     expanded += width;
@@ -4906,10 +4939,14 @@ static Type *call(Check *c, Node *n, Type *context) {
   /* A decorator may ignore either of the arguments supplied by the
    * language. All parameters it does declare still receive normal checks. */
   int invalid_arguments =
-      expanded < required ||
+      expanded < required || missing_prefix ||
+      (open_count && trailing < fn->rest_tail) ||
       (!(n->flags & F_DECORATOR) && !fn->rest && !fn->takes_arguments &&
        (expanded > fn->arity || (open_spread && expanded == fn->arity)));
-  if (invalid_arguments && open_spread) {
+  if (invalid_arguments && open_count) {
+    source_diagnostic(open_spread->source, open_spread->start,
+                      "TS2345: Arguments do not satisfy the rest tuple.");
+  } else if (invalid_arguments && open_spread) {
     source_diagnostic(open_spread->source, open_spread->start,
                       "TS2556: a spread argument must have a tuple type or be passed "
                       "to a rest parameter");
@@ -4958,7 +4995,7 @@ static Type *call(Check *c, Node *n, Type *context) {
   Node *inferred = NULL;
   size_t i = 0;
   for (Node *a = n->items; a; a = a->next) {
-    Type *expected = call_parameter_at(fn, i, expanded, open_spread != NULL);
+    Type *expected = call_parameter_at(fn, i, expanded + open_count);
     if (a->flags & F_SPREAD) {
       Type *spread = a->a->type;
       Type *item = implicit_iteration(c, spread, a->a, 2764);
@@ -4973,8 +5010,9 @@ static Type *call(Check *c, Node *n, Type *context) {
         continue;
       }
       do {
-        Type *parameter = call_parameter_at(fn, i, expanded, open_spread != NULL);
+        Type *parameter = call_parameter_at(fn, i, expanded + open_count);
         if (!invalid_arguments && parameter &&
+            !(spread == parameter && forwards_rest_list(fn, spread, i)) &&
             !check_assignable(element ? element->type : item, parameter, 0)) {
           source_diagnostic(
               a->source, a->start,
@@ -5063,9 +5101,10 @@ static Type *call(Check *c, Node *n, Type *context) {
                             n->a->a->type->kind == ZX_FUNCTION;
         source_diagnostic(
             a->source,
-            bind_receiver && (n->a->a->type->rest ||
-                              (n->a->a->type->receiver &&
-                               n->a->a->type->receiver->kind == TYPE_LITERAL))
+            open_count && a->start > open_spread->start ? open_spread->start
+            : bind_receiver && (n->a->a->type->rest ||
+                                (n->a->a->type->receiver &&
+                                 n->a->a->type->receiver->kind == TYPE_LITERAL))
                 ? n->start
             : a->name_start && (a->kind == N_FUNCTION || a->kind == N_CONDITIONAL ||
                                 (a->kind == N_CALL && a->a->kind == N_FUNCTION &&

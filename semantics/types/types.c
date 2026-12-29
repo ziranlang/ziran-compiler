@@ -4465,7 +4465,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           break;
         }
         t->rest = 1;
-        if (pt->kind == TYPE_UNION && frontend_kind(pt) == ZX_ARRAY) {
+        if ((pt->kind == TYPE_UNION && frontend_kind(pt) == ZX_ARRAY) ||
+            (pt->syntax && pt->syntax->kind == N_TYPE_PARAMETER)) {
           t->syntax = n;
         }
         if (pt->kind == ZX_ARRAY) {
