@@ -3622,11 +3622,12 @@ static int await_generator_method(Python *p, Tree *call, int cancellable) {
   if (find_module(p, "warnings")) {
     mark(p, call);
   }
-  emit(p, "(await $awaitGeneratorMethod(");
+  emit(p, "($agStep=$awaitGeneratorMethod(");
   expr(p, field(fn, "value"));
   emit(p, ",'%s',", name);
   expr(p, arg);
-  emit(p, ",%s))", cancellable ? "$cancellable" : "null");
+  emit(p, ",%s),$agStep.done===undefined?await $agStep.request:$agStep.value)",
+       cancellable ? "$cancellable" : "null");
   return 1;
 }
 
@@ -4406,6 +4407,11 @@ static void define(Python *p, Tree *n, int method) {
   int outer_async_generator = p->in_async_generator;
   p->in_async_generator = async && generator;
   p->in_coroutine = async && !generator && p->coroutine_info && !p->module->library;
+  if (async && !generator && !p->in_coroutine &&
+      (listed(p->members->buffer, "asend") || listed(p->members->buffer, "aclose") ||
+       listed(p->members->buffer, "__anext__"))) {
+    emit(p, "let $agStep;");
+  }
   p->boxed = boxed;
   p->outer_name = qualified(p, own_name, ".<locals>.");
   int index = 0;
@@ -4610,11 +4616,25 @@ static void loop_statement(Python *p, Tree *n, unsigned id) {
     if (is(n, "AsyncFor")) {
       emit(p, "const $ait%u=", id);
       expr(p, field(n, "iter"));
+      emit(p, ".__aiter__();");
+      int direct = !p->in_coroutine && !p->in_async_generator;
+      if (direct) {
+        emit(p, "const $frame%u=$asyncFrames.get($ait%u);", id, id);
+      }
+      emit(p, "while(true){let $tmp%u;", id);
+      if (direct) {
+        /* The iterator is fixed, but its method may change between items.
+         * Only a normal end step terminates the loop without an exception. */
+        emit(p,
+             "if($frame%u&&$frame%u.__anext__===$ait%u.__anext__){"
+             "const $next%u=$frame%u.resume('anext',null,true);"
+             "if($next%u.done)break;$tmp%u=$next%u.value;}else ",
+             id, id, id, id, id, id, id, id);
+      }
       emit(p,
-           ".__aiter__();while(true){let $tmp%u;try{$tmp%u=%s"
-           "$ait%u.__anext__();}catch($err){if($err.kind==='StopAsyncIteration')break;"
-           "throw $err;}",
-           id, id, wait_operator(p), id);
+           "try{$tmp%u=%s$ait%u.__anext__();}catch($err){"
+           "if($err.kind==='StopAsyncIteration')break;throw $err;}",
+           id, wait_operator(p), id);
     } else if (!counted_range(p, n, id)) {
       emit(p, "for(const $tmp%u of $iter(", id);
       expr(p, field(n, "iter"));
