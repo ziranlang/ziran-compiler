@@ -81,8 +81,10 @@ static void emit_icu_units(Java *j) {
        "constructor(t:string,id:string){this.category=t;this.identifier=id;}"
        "getType(){return this.category;}getSubtype(){return this.identifier;}"
        "getIdentifier(){return this.identifier;}equals(rhs:unknown){return this===rhs;}"
-       "hashCode(){return "
-       "(31*$objectHash(this.category)+$objectHash(this.identifier))|0;}"
+       "cachedHash:number|undefined=undefined;"
+       "hashCode(){const h=this.cachedHash;if(h!==undefined)return h;"
+       "const value=(31*$objectHash(this.category)+$objectHash(this.identifier))|0;"
+       "this.cachedHash=value;return value;}"
        "toString(){return this.category+'-'+this.identifier;}}",
        "");
 }
