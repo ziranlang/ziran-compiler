@@ -3539,28 +3539,41 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
       packs[i] = 1;
     }
     for (uint32_t j = 0; j < fn->length; j++) {
-      if (!packs[i] && fn->code[j].op == ZX_OP_VARARGS) {
-        if (fn->arity) {
-          zx_error("ZX01 invalid variadic function");
-        }
-        packs[i] = 2;
-      }
       const ZxInstruction *op = &fn->code[j];
-      check_binding(&link, i, op);
-      if (op->op == ZX_OP_GLOBAL_SET) {
+      switch (op->op) {
+      case ZX_OP_VARARGS:
+        if (!packs[i]) {
+          if (fn->arity) {
+            zx_error("ZX01 invalid variadic function");
+          }
+          packs[i] = 2;
+        }
+        break;
+      case ZX_OP_CLOSURE:
+      case ZX_OP_DIRECT:
+        check_binding(&link, i, op);
+        break;
+      case ZX_OP_GLOBAL_SET:
+        check_binding(&link, i, op);
         accessor(&link, fn->module, op->args[0], op->args[1], 1);
-      }
-      if (op->op == ZX_OP_GLOBAL_GET) {
+        break;
+      case ZX_OP_GLOBAL_GET:
         accessor(&link, fn->module, op->args[1], op->args[2], 0);
-      }
-      int id = zx01_interface(fn->code[j].op);
-      if (id >= 0) {
-        uint32_t *slot = &imports[id][fn->code[j].args[1]];
+        break;
+      case ZX_OP_NATIVE:
+      case ZX_OP_SERVICE:
+      case ZX_OP_VALUE_SERVICE: {
+        int id = zx01_interface(op->op);
+        uint32_t *slot = &imports[id][op->args[1]];
         if (!*slot) {
           *slot = 1;
           interface[id] = 1;
           import_count++;
         }
+        break;
+      }
+      default:
+        break;
       }
     }
   }

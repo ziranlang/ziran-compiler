@@ -1305,17 +1305,6 @@ static const uint32_t *initialization_order(const Link *link) {
   return order.items;
 }
 
-/* Marks the methods that an instruction calls or whose name it makes. */
-static void note_name(const ZxInstruction *op, const uint32_t *names,
-                      unsigned char *used) {
-  uint32_t name = op->op == ZX_OP_METHOD || op->op == ZX_OP_METHOD_SPREAD ? op->args[2]
-                  : op->op == ZX_OP_STRING                                ? op->args[1]
-                                                                          : UINT32_MAX;
-  for (size_t k = 0; name != UINT32_MAX && k < SOURCE_METHOD_COUNT; k++) {
-    used[k] |= name == names[k];
-  }
-}
-
 /* Which methods of plain values live code can reach: those it names, all of a kind
  * whose prototype or computed names the source uses, and the two that convert a
  * wrapped value when it can create one. */
@@ -1335,10 +1324,26 @@ static void reached_methods(Link *link, unsigned char *reached) {
     }
     for (uint32_t j = 0; j < fn->length; j++) {
       const ZxInstruction *op = &fn->code[j];
-      wraps |= op->op == ZX_OP_BUILTIN && (op->args[1] == ZX_BUILTIN_OBJECT ||
-                                           op->args[1] == ZX_BUILTIN_CONSTRUCT ||
-                                           op->args[1] == ZX_BUILTIN_FUNCTION_WRAP);
-      note_name(op, names, reached);
+      uint32_t name;
+      switch (op->op) {
+      case ZX_OP_BUILTIN:
+        wraps |= op->args[1] == ZX_BUILTIN_OBJECT ||
+                 op->args[1] == ZX_BUILTIN_CONSTRUCT ||
+                 op->args[1] == ZX_BUILTIN_FUNCTION_WRAP;
+        continue;
+      case ZX_OP_METHOD:
+      case ZX_OP_METHOD_SPREAD:
+        name = op->args[2];
+        break;
+      case ZX_OP_STRING:
+        name = op->args[1];
+        break;
+      default:
+        continue;
+      }
+      for (size_t k = 0; name != UINT32_MAX && k < SOURCE_METHOD_COUNT; k++) {
+        reached[k] |= name == names[k];
+      }
     }
   }
   for (size_t k = 0; k < SOURCE_METHOD_COUNT; k++) {
