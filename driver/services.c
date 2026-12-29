@@ -1186,11 +1186,12 @@ int driver_services(Driver *d, const char *target, const char *output,
 
 int driver_standalone(Driver *d) {
   const ZxProgram *p = &d->runtime->program;
-  /* The distribution descriptor rides in every emitted image and is
-     rebuilt from build inputs alone, so it does not block a cached run. */
+  /* The distribution descriptor and the [app] renderer ride in emitted images and
+     are rebuilt from build inputs alone, so they do not block a cached run. */
   uint32_t resources = p->resource_count;
   for (uint32_t i = 0; i < p->resource_count; i++) {
-    if (!strcmp(p->resources[i].mime, "application/vnd.ziran.distribution+json")) {
+    if (!strcmp(p->resources[i].mime, "application/vnd.ziran.distribution+json") ||
+        !strcmp(p->resources[i].mime, "application/vnd.ziran.renderer")) {
       resources--;
     }
   }
