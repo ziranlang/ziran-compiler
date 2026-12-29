@@ -1137,21 +1137,45 @@ static int symbol_key_name(const char *name) {
   return 0;
 }
 
-static int symbol_key_access(Node *key) {
+/* A typeof query preserves the identity of a readonly SymbolConstructor
+ * member. An ordinary symbol annotation (or a widened copy) does not. */
+static Node *symbol_key_access(Node *key) {
+  if (key && key->kind == N_NAME && key->symbol) {
+    Node *decl = key->symbol->declaration;
+    if (decl && decl->kind == N_BIND && (decl->flags & F_CONST) && decl->b &&
+        decl->b->kind == N_GET && decl->annotation &&
+        decl->annotation->kind == N_TYPE_QUERY && decl->annotation->a &&
+        !strcmp(decl->annotation->a->text, "Symbol") &&
+        !strcmp(decl->annotation->text, decl->b->text)) {
+      key = decl->b;
+    }
+  }
   if (!key || key->kind != N_GET) {
-    return 0;
+    return NULL;
   }
   Type *receiver = key->a->type;
-  return frontend_builtin(key) == ZX_BUILTIN_WELL_KNOWN_SYMBOL ||
-         (receiver && receiver->library_name &&
-          !strcmp(receiver->library_name, "SymbolConstructor") &&
-          symbol_key_name(key->text));
+  if (frontend_builtin(key) == ZX_BUILTIN_WELL_KNOWN_SYMBOL ||
+      (receiver && receiver->library_name &&
+       !strcmp(receiver->library_name, "SymbolConstructor") &&
+       symbol_key_name(key->text))) {
+    return key;
+  }
+  if (receiver && frontend_builtin(key->a) == ZX_BUILTIN_SYMBOL) {
+    for (Symbol *p = receiver->properties; p; p = p->next) {
+      if (p->type && p->type->kind == TYPE_SYMBOL && p->declaration &&
+          (p->declaration->flags & F_READONLY) && !strcmp(p->name, key->text)) {
+        return key;
+      }
+    }
+  }
+  return NULL;
 }
 
 /* Use the same member spelling as parse_member_name, after resolving the
  * constructor. A local object called Symbol does not define intrinsic keys. */
 const char *frontend_symbol_key(Frontend *f, Node *key) {
-  if (!symbol_key_access(key)) {
+  key = symbol_key_access(key);
+  if (!key) {
     return NULL;
   }
   size_t length = sizeof "[Symbol.]" + strlen(key->text);
@@ -1231,7 +1255,8 @@ Type *frontend_symbol_member(Frontend *f, Type *object, const char *name) {
 }
 
 int frontend_disposal_key(Node *key) {
-  if (!symbol_key_access(key)) {
+  key = symbol_key_access(key);
+  if (!key) {
     return -1;
   }
   return !strcmp(key->text, "dispose")        ? 0
@@ -2938,6 +2963,10 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       }
       binding =
           frontend_find(global->external_module ? f->builtins : global, name + 11, 1);
+      if (!binding && name[11] >= 'A' && name[11] <= 'Z' &&
+          signature_type_name(f->builtins, name + 11)) {
+        name += 11;
+      }
     }
     for (Scope *s = scope; s && (!binding || s != binding->scope); s = s->parent) {
       Node *owner = s->owner;
@@ -4168,6 +4197,11 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         Type *key = prop->d ? prop->d->type : NULL;
         if (key && key->kind == TYPE_LITERAL && key->element->kind == ZX_STRING) {
           name = key->name;
+        } else if (key && key->kind == TYPE_SYMBOL && prop->d->kind == N_NAME) {
+          const char *symbol = frontend_symbol_key(f, prop->d);
+          if (symbol) {
+            name = symbol;
+          }
         }
         Symbol *member = property(f, t, name, pt, !!(prop->flags & F_OPTIONAL));
         member->declaration = origin && (prop->flags & F_PRIVATE) ? origin : prop;

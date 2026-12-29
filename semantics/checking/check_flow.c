@@ -189,6 +189,15 @@ static void collect_function_member(Check *c, Node *owner, Node *target, Node *v
       decl->source != target->source) {
     return;
   }
+  if (target->kind == N_INDEX) {
+    /* A literal bracket write declares the same member as a dotted write. */
+    Node *access = source_node(target->source, N_GET, target->start);
+    access->scope = target->scope;
+    access->a = owner;
+    access->text = target->b->text;
+    access->name_start = target->b->start;
+    target = access;
+  }
   FunctionMember *member = source_alloc(&c->frontend->arena, sizeof *member);
   *member = (FunctionMember){fn, target, value, c->function_members};
   c->function_members = member;
@@ -249,7 +258,8 @@ static size_t collect_writes(Check *c, Node *n) {
     return 0;
   }
   FlowWrite *base = c->writes;
-  if (n->kind == N_BINARY && !strcmp(n->text, "=") && n->a->kind == N_GET) {
+  if (n->kind == N_BINARY && !strcmp(n->text, "=") &&
+      (n->a->kind == N_GET || (n->a->kind == N_INDEX && n->a->b->kind == N_STRING))) {
     collect_function_member(c, n->a->a, n->a, n->b);
   } else if (n->kind == N_EXPR && (n->flags & F_NAMESPACE)) {
     Node *owner = n->a->items;

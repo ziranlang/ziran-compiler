@@ -6190,17 +6190,24 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
               }
             }
           }
-          if (key->kind == TYPE_SYMBOL && context && p->b->kind == N_GET &&
-              p->b->a->kind == N_NAME) {
+          if (key->kind == TYPE_SYMBOL && context &&
+              (name || (p->b->kind == N_GET && p->b->a->kind == N_NAME))) {
             int matched = 0;
             for (Symbol *member = context->properties; member; member = member->next) {
               Node *expr = member->declaration ? member->declaration->d : NULL;
               if ((name && !strcmp(member->name, name)) ||
-                  (expr && expr->kind == N_GET && expr->a->kind == N_NAME &&
-                   expr->a->symbol == p->b->a->symbol &&
+                  (p->b->kind == N_GET && expr && expr->kind == N_GET &&
+                   expr->a->kind == N_NAME && expr->a->symbol == p->b->a->symbol &&
                    !strcmp(expr->text, p->b->text))) {
+                size_t before = c->frontend->arena.diagnostic_count;
                 Type *value = check_expression(c, p->a, member->type);
-                require_type(p, value, member->type);
+                if (!check_assignable(value, member->type, 0)) {
+                  if (before == c->frontend->arena.diagnostic_count) {
+                    require_initializer(c, p, p->a, value, member->type);
+                  }
+                  value = member->type;
+                  conflict = 1;
+                }
                 Symbol *prop = source_alloc(&c->frontend->arena, sizeof *prop);
                 *prop = *member;
                 prop->type = value;
@@ -6783,7 +6790,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     /* Direct writes can introduce properties on inferred empty objects and
      * locally declared functions. Annotated bindings keep their declared shape. */
-    if (!strcmp(op, "=") && n->a->kind == N_GET && n->a->a->kind == N_NAME) {
+    int indexed_name = n->a->kind == N_INDEX && n->a->b->kind == N_STRING;
+    if (!strcmp(op, "=") && (n->a->kind == N_GET || indexed_name) &&
+        n->a->a->kind == N_NAME) {
       Symbol *receiver = frontend_resolve(n->a->a->symbol);
       Node *decl = receiver ? receiver->declaration : NULL;
       int empty_object = decl && decl->kind == N_BIND && !decl->annotation && decl->b &&
@@ -6795,9 +6804,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                            : NULL;
       int local_function = function && !(function->flags & (F_CLASS | F_AMBIENT)) &&
                            decl->source == n->source;
-      if (empty_object || local_function) {
+      if ((empty_object && !indexed_name) || local_function) {
         Type *object = check_expression(c, n->a->a, NULL);
-        Symbol *member = local_function ? function_member(c, object, n->a->text) : NULL;
+        const char *name = indexed_name ? n->a->b->text : n->a->text;
+        Symbol *member = local_function ? function_member(c, object, name) : NULL;
         if (member && member->declaration->kind == N_BIND &&
             (member->declaration->flags & F_CONST)) {
           source_diagnostic(n->source, n->a->name_start,
@@ -6813,7 +6823,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           t = value;
           break;
         }
-        if (object->kind == ZX_OBJECT &&
+        if (!indexed_name && object->kind == ZX_OBJECT &&
             !check_property(c->frontend, object, n->a->text)) {
           Type *value = check_expression(c, n->b, NULL);
           Symbol *field = source_alloc(&c->frontend->arena, sizeof *field);
