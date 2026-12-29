@@ -24,6 +24,22 @@ def main():
                 assert result.returncode != 0 and error in result.stderr, result.stderr[:1000]
 
         entry = work / 'main.c'
+        # The first two spellings collide at 0x33147883 in the byte index.
+        # Force several growths, then look up the first literal again in code.
+        literals = ','.join(f'"item{i:04d}"' for i in range(1024))
+        entry.write_text(r'''static const char *const table[] = {
+    "1579dc015cab", "088e89d4f506", "a\0b", "a\0c", ''' + literals + r'''};
+int main(void) {
+    const char *first = "1579dc015cab";
+    const int *wide = L"A";
+    const char *bytes = "A\0\0\0";
+    return table[0] != first || table[0][0] != '1' || table[1][0] != '0' ||
+           table[2][2] != 'b' || table[3][2] != 'c' || table[1027][7] != '3' ||
+           wide[0] != 65 || wide[1] || (const void *)wide == (const void *)bytes;
+}
+''')
+        invoke('build', entry, '-o', 'strings.zx')
+        invoke('run', 'strings.zx')
         # Header declarations alone must not load JavaScript prototype makers.
         for live in (False, True):
             entry.write_text('#include <stdio.h>\n#include <ziran_value.h>\n'

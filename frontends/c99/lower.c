@@ -134,6 +134,7 @@ struct CStatic {
   const char *text;
   size_t length;
   size_t unit;
+  uint32_t literal_hash;
   int used;                /* a string literal whose address some code takes */
   CTableLiteral *literals; /* strings addressed by a removable const table */
   uint32_t first, end;     /* removable table initialization */
@@ -148,6 +149,8 @@ typedef struct {
   ZxProgram *program;
   ZxModule *zm;
   CStatic *statics, *statics_tail;
+  CStatic **literal_slots;
+  size_t literal_count, literal_capacity;
   size_t static_bytes;
   int in_static_data; /* pre-scanning an object's static initializer */
   uint32_t slots;     /* one static slot plus helpers plus functions */
@@ -376,16 +379,56 @@ static uint32_t float_round(Emit *e, uint32_t v) {
 /* Static layout: one area per unit holding statics and string literals with
  * C alignment. */
 
+/* Keep insertion order and static addresses independent of the lookup index.
+ * Both the prescan and lowering intern the same length-delimited C bytes. */
+static void grow_literals(CModule *m) {
+  size_t capacity = m->literal_capacity ? 2 * m->literal_capacity : 64;
+  if (capacity <= m->literal_capacity ||
+      capacity > SIZE_MAX / sizeof *m->literal_slots) {
+    zx_error("too many C string literals");
+  }
+  CStatic **slots = calloc(capacity, sizeof *slots);
+  if (!slots) {
+    zx_error("out of memory");
+  }
+  for (size_t i = 0; i < m->literal_capacity; i++) {
+    CStatic *s = m->literal_slots[i];
+    if (s) {
+      size_t at = s->literal_hash & (capacity - 1);
+      while (slots[at]) {
+        at = (at + 1) & (capacity - 1);
+      }
+      slots[at] = s;
+    }
+  }
+  free(m->literal_slots);
+  m->literal_slots = slots;
+  m->literal_capacity = capacity;
+}
+
 static CStatic *static_intern_string(CModule *m, CExpr *literal) {
   const char *text = literal->text;
   size_t length = literal->length, align = c99_width(literal->type->base);
-  for (CStatic *s = m->statics; s; s = s->next) {
-    if (!s->var && s->unit == align && s->length == length &&
+  uint32_t hash = 2166136261u ^ (uint32_t)align;
+  for (size_t i = 0; i < length; i++) {
+    hash = (hash ^ (unsigned char)text[i]) * 16777619u;
+  }
+  if (m->literal_count >= m->literal_capacity / 2) {
+    grow_literals(m);
+  }
+  size_t at = hash & (m->literal_capacity - 1);
+  while (m->literal_slots[at]) {
+    CStatic *s = m->literal_slots[at];
+    if (s->literal_hash == hash && s->unit == align && s->length == length &&
         !memcmp(s->text, text, length)) {
       return s;
     }
+    at = (at + 1) & (m->literal_capacity - 1);
   }
   CStatic *s = source_alloc(&m->frontend->arena, sizeof *s);
+  m->literal_slots[at] = s;
+  m->literal_count++;
+  s->literal_hash = hash;
   s->text = text;
   s->length = length;
   s->unit = align;
@@ -5965,6 +6008,7 @@ void c99_lower(C99 *c) {
     }
   }
   c99_exports(c, mod);
+  free(mod->literal_slots);
   for (CStatic *s = mod->statics; s; s = s->next) {
     words_free(&s->users);
   }
