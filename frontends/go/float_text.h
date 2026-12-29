@@ -26,12 +26,20 @@ static void float_text_helpers(Parser *p) {
        "function $parseComplex(input:string,bits:number):any{let "
        "s=input;if(s[0]==='('&&s.endsWith(')'))s=s.slice(1,-1);let x=s;let "
        "y='0';if(s.endsWith('i')){s=s.slice(0,-1);let cut=0;for(let "
-       "i=1;i<s.length;i++)if((s[i]==='+'||s[i]==='-')&&!'eEpP'.includes(s[i-1]))cut=i;"
-       "x=cut?s.slice(0,cut):'0';y=s.slice(cut);}const "
-       "a=$parseFloat(x,bits/2,'ParseComplex');const "
-       "b=$parseFloat(y,bits/2,'ParseComplex');if(!a[1].nilFlag||!b[1].nilFlag)return "
-       "[{real:0,imag:0},$numError('ParseComplex',input,'invalid syntax')];return "
-       "[{real:a[0],imag:b[0]},{nilFlag:true}];}");
+       "i=1;i<s.length;i++)if((s[i]==='+'||s[i]==='-')&&!'eEpP'.includes(s[i-1])){cut="
+       "i;break;}"
+       "x=cut?s.slice(0,cut):'0';y=s.slice(cut);"
+       "if(cut&&y[0]==='+'&&y[1]!=='+')y=y.slice(1);}"
+       "const size=bits===64?32:64;const a=$parseFloat(x,size,'ParseComplex');"
+       "const b=$parseFloat(y,size,'ParseComplex');"
+       /* Overflow preserves both components. A syntax error in either part
+        * takes priority and invalidates the entire complex number. */
+       "if((!a[1].nilFlag&&Math.abs(a[0])!==Infinity)||"
+       "(!b[1].nilFlag&&Math.abs(b[0])!==Infinity))return "
+       "[{real:0,imag:0},$numError('ParseComplex',input,'invalid syntax')];"
+       "const err=a[1].nilFlag&&b[1].nilFlag?{nilFlag:true}:"
+       "$numError('ParseComplex',input,'value out of range');"
+       "return [{real:a[0],imag:b[0]},err];}");
   if ((p->libraries & FLOAT_FORMAT) != FLOAT_FORMAT) {
     return;
   }
