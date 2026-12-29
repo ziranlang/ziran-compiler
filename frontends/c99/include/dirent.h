@@ -1,6 +1,6 @@
 #ifndef ZIRAN_C99_LIBC_DIRENT_H
 #define ZIRAN_C99_LIBC_DIRENT_H
-#include <fcntl.h>
+#include <__dir_entries.h>
 
 #define DT_UNKNOWN 0
 #define DT_FIFO 1
@@ -12,7 +12,7 @@
 #define DT_SOCK 12
 #define DT_WHT 14
 
-#define IFTODT(mode) (((mode) & 0170000) >> 12)
+#define IFTODT(mode) __C_IFTODT(mode)
 #define DTTOIF(type) ((type) << 12)
 
 #define __C_DIRENT_FIELDS                                                              \
@@ -70,21 +70,10 @@ static inline int __c_dir_refresh(DIR *dir) {
   free(dir->entries);
   dir->entries = entries;
   dir->count = dir->position = 0;
-  char parent[FILENAME_MAX];
-  strcpy(parent, name);
-  char *slash = strrchr(parent, '/');
-  if (slash == parent) {
-    parent[1] = 0;
-  } else {
-    *slash = 0;
-  }
-  __c_dir_append(dir, ".", dir->file);
-  __c_dir_append(dir, "..", __c_at(parent));
-  for (__c_file *p = __c_files; p; p = p->next) {
-    const char *leaf = __c_child(p->name, name);
-    if (leaf) {
-      __c_dir_append(dir, leaf, __c_inode(p));
-    }
+  __c_file *cursor = __c_files, *entry;
+  const char *leaf;
+  while ((entry = __c_dir_next(dir->file, &cursor, dir->count, &leaf))) {
+    __c_dir_append(dir, leaf, entry);
   }
   return 0;
 }
