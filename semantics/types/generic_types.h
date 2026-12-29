@@ -2109,6 +2109,13 @@ static Type *call_rest(Frontend *f, Scope *scope, Node *call, size_t prefix,
 static Type *infer_const_argument(Frontend *f, Scope *scope, Node *formal, Node *param,
                                   Node *actual) {
   Node *pattern = formal->annotation;
+  if (actual && actual->kind == N_OBJECT && !(formal->flags & F_REST) &&
+      (bare_parameter(pattern, param->text) ||
+       (pattern && pattern->kind == N_TYPE_INTERSECTION &&
+        (bare_parameter(pattern->a, param->text) ||
+         bare_parameter(pattern->b, param->text))))) {
+    return infer_constant(f, scope, actual);
+  }
   if (!pattern || (!(formal->flags & F_REST) &&
                    (!actual || actual->kind != N_ARRAY || actual->b))) {
     return NULL;

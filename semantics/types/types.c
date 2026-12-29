@@ -2313,6 +2313,7 @@ static Type *type_keys(Frontend *f, Type *object, Node *syntax, unsigned depth) 
   return keys ? keys : frontend_primitive(f, TYPE_NEVER);
 }
 
+static Type *infer_constant(Frontend *, Scope *, Node *);
 #include "generic_types.h"
 #include "utility_types.h"
 #include "member_types.h"
@@ -7108,11 +7109,29 @@ static Type *infer_constant(Frontend *f, Scope *scope, Node *n) {
   }
   if (n->kind == N_OBJECT) {
     Type *object = frontend_infer(f, scope, n);
-    for (Node *p = object->kind == ZX_OBJECT ? n->items : NULL; p; p = p->next) {
+    if (object->kind != ZX_OBJECT ||
+        (object->syntax && object->syntax->kind == N_TYPE_PARAMETER)) {
+      return object;
+    }
+    /* A const candidate must not narrow the cached mutable argument used
+     * by a different inference candidate or overload. */
+    Type *fresh = frontend_primitive(f, ZX_OBJECT);
+    *fresh = *object;
+    Symbol **tail = &fresh->properties;
+    for (Symbol *member = object->properties; member; member = member->next) {
+      *tail = source_alloc(&f->arena, sizeof **tail);
+      **tail = *member;
+      tail = &(*tail)->next;
+    }
+    object = fresh;
+    for (Node *p = n->items; p; p = p->next) {
       for (Symbol *member = object->properties; member; member = member->next) {
         if (!(p->flags & F_SPREAD) && !p->b && p->text &&
             !strcmp(p->text, member->name)) {
           member->type = infer_constant(f, scope, p->a);
+          member->declaration = source_alloc(&f->arena, sizeof *p);
+          *member->declaration = *p;
+          member->declaration->flags |= F_READONLY;
         }
       }
     }
