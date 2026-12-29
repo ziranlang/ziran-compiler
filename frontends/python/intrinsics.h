@@ -3165,6 +3165,8 @@ static const struct {
      "    if (base === target) return true;\n"
      "  return false;\n"
      "}\n"},
+    {"$generatorExecuting",
+     "const $generatorExecuting = () => $ValueError('generator already executing');\n"},
     {"$generatorState",
      "// A yield from expression delegates to its iterator until the delegating\n"
      "// generator is resumed. Nested generator calls have independent state.\n"
@@ -3191,7 +3193,7 @@ static const struct {
      "    if (frames && code) gen.gi_frame = frames.make(code);\n"
      "    let started = false;\n"
      "    function resume(method, arg) {\n"
-     "      if (gen.gi_running) throw $ValueError('generator already executing');\n"
+     "      if (gen.gi_running) throw $generatorExecuting();\n"
      "      if (!started && method === 'next' && arg != null)\n"
      "        throw $TypeError(\"can't send non-None value to a just-started "
      "generator\");\n"

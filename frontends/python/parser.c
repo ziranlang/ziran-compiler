@@ -4609,9 +4609,14 @@ static void loop_statement(Python *p, Tree *n, unsigned id) {
   p->loop = id;
   emit(p, "let $broke%u=false;", id);
   if (is(n, "While")) {
-    emit(p, "while($bool(");
-    expr(p, field(n, "test"));
-    emit(p, ")){");
+    Tree *test = field(n, "test");
+    if (is(test, "Constant") && is(field(test, "value"), "bool")) {
+      emit(p, "while(%s){", text(test, "value"));
+    } else {
+      emit(p, "while($bool(");
+      expr(p, test);
+      emit(p, ")){");
+    }
   } else {
     if (is(n, "AsyncFor")) {
       emit(p, "const $ait%u=", id);
@@ -4839,21 +4844,28 @@ static void with_statement(Python *p, Tree *n, Tree *item) {
  * binding needs a distinct name even when its source scopes do not overlap. */
 static void try_statement(Python *p, Tree *n, unsigned id) {
   Tree *handlers = field(n, "handlers"), *final = field(n, "finalbody");
+  Tree *otherwise = field(n, "orelse");
   int star = is(n, "TryStar");
   if (final) {
     emit(p, "{const $before%u=$errors.handled;try{", id);
   }
   if (handlers) {
-    emit(p, "let $ok%u=false;try{", id);
+    if (otherwise) {
+      emit(p, "let $ok%u=false;", id);
+    }
+    emit(p, "try{");
     p->trying++;
   }
   block(p, field(n, "body"));
   p->trying -= handlers != NULL;
   if (handlers) {
+    if (otherwise) {
+      emit(p, "$ok%u=true;", id);
+    }
     emit(p,
-         "$ok%u=true;}catch($error%u){const $saved%u=$errors.handled;"
+         "}catch($error%u){const $saved%u=$errors.handled;"
          "$errors.handled=$error%u=$chain($error%u);try{",
-         id, id, id, id, id);
+         id, id, id, id);
     if (star) {
       emit(p, "let $pending=$error%u.exceptions||[$error%u];", id, id);
     }
@@ -4889,9 +4901,9 @@ static void try_statement(Python *p, Tree *n, unsigned id) {
          "}catch($handlerRaised%u){throw "
          "$chain($handlerRaised%u);}finally{$errors.handled=$saved%u;}}",
          id, id, id);
-    if (field(n, "orelse")) {
+    if (otherwise) {
       emit(p, "if($ok%u){", id);
-      block(p, field(n, "orelse"));
+      block(p, otherwise);
       emit(p, "}");
     }
   }

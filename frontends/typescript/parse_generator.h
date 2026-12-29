@@ -6,6 +6,7 @@
 typedef struct {
   Node *at, *body, *locals, *dispatch, *tail;
   int states, async, delegates, temps;
+  int python;     /* Python owns the request and rejects concurrent resumes. */
   int ecma_async; /* ECMAScript queues requests and awaits yielded values. */
 } Generator;
 
@@ -96,9 +97,26 @@ static Node *gen_await(Generator *g, Node *value) {
   return wait;
 }
 
+/* Release the current input on every exit, including forwarded yield*.
+ * Synchronous Python methods also share the dispatcher's protected call:
+ * the running guard stays set while an exception transfers to a handler. */
+static Node *gen_exit_step(Generator *g, Node *exit) {
+  if (!g->python) {
+    return exit;
+  }
+  Node *clear = gen_assign(g, "#sent", gen_node(g, N_UNDEFINED, NULL));
+  Node *last = clear;
+  if (!g->async) {
+    last = clear->next = gen_assign(g, "#running", gen_node(g, N_BOOL, NULL));
+  }
+  last->next = exit;
+  return clear;
+}
+
 static Node *gen_publish(Generator *g, int next) {
   Node *set = gen_assign(g, "#pc", gen_number(g, next));
-  Node *ret = set->next = gen_node(g, N_RETURN, NULL);
+  Node *ret = gen_node(g, N_RETURN, NULL);
+  set->next = gen_exit_step(g, ret);
   ret->a = gen_node(g, N_OBJECT, NULL);
   Node *item = ret->a->items = gen_node(g, N_PROPERTY, "value");
   item->a = gen_name(g, "#result");
@@ -342,8 +360,9 @@ static int gen_delegate(Generator *g, Node *value, int next, GeneratorFlow flow)
   } else {
     /* Only synchronous delegation forwards an unfinished record verbatim. */
     done->next = gen_assign(g, "#pc", gen_number(g, resume));
-    done->next->next = gen_node(g, N_RETURN, NULL);
-    done->next->next->a = gen_name(g, "#result");
+    Node *ret = gen_node(g, N_RETURN, NULL);
+    ret->a = gen_name(g, "#result");
+    done->next->next = gen_exit_step(g, ret);
   }
   gen_entry(g, resume, method, flow.handler);
 
@@ -1441,16 +1460,24 @@ static Node *gen_method(Generator *g, const char *name, int operation) {
     Node *guard = gen_node(g, N_IF, NULL);
     guard->a = gen_name(g, "#running");
     guard->b = gen_node(g, N_THROW, NULL);
-    guard->b->a = gen_node(g, N_UNARY, "[[GeneratorExecutingError]]");
-    guard->b->a->a = gen_number(g, 0);
+    if (g->python) {
+      guard->b->a = gen_call(g, gen_name(g, "$generatorExecuting"), NULL);
+    } else {
+      guard->b->a = gen_node(g, N_UNARY, "[[GeneratorExecutingError]]");
+      guard->b->a->a = gen_number(g, 0);
+    }
     Node *running = gen_node(g, N_BOOL, NULL);
     running->number = 1;
     Node *enter = guard->next = gen_assign(g, "#running", running);
-    Node *attempt = enter->next = gen_node(g, N_TRY, NULL);
     Node *ret = gen_node(g, N_RETURN, NULL);
     ret->a = gen_request(g, operation);
-    attempt->a = gen_block(g, ret);
-    attempt->d = gen_block(g, gen_assign(g, "#running", gen_node(g, N_BOOL, NULL)));
+    if (g->python) {
+      enter->next = ret;
+    } else {
+      Node *attempt = enter->next = gen_node(g, N_TRY, NULL);
+      attempt->a = gen_block(g, ret);
+      attempt->d = gen_block(g, gen_assign(g, "#running", gen_node(g, N_BOOL, NULL)));
+    }
     fn->a = gen_block(g, guard);
   }
   return property;
@@ -1459,11 +1486,12 @@ static Node *gen_method(Generator *g, const char *name, int operation) {
 static void generator_body(Node *fn) {
   Generator g = {.at = fn, .async = !!(fn->flags & F_ASYNC)};
   const char *extension = strrchr(fn->source->path, '.');
-  g.ecma_async = g.async && !(extension && !strcmp(extension, ".py"));
+  g.python = extension && !strcmp(extension, ".py");
+  g.ecma_async = g.async && !g.python;
   g.body = gen_block(&g, NULL);
   g.dispatch = gen_block(&g, NULL);
   GeneratorFlow root = {0};
-  if (!(extension && !strcmp(extension, ".py"))) {
+  if (!g.python) {
     gen_name_scopes(&g, fn);
   }
   int end = gen_state(&g, gen_record(&g, NULL, 0), 0);
@@ -1485,8 +1513,8 @@ static void generator_body(Node *fn) {
    * the same stack, just like an await inside a protected block. Only the
    * ECMAScript iterator has to return a promise for each step. */
   step->flags = F_ARROW | (g.ecma_async ? F_ASYNC : 0);
-  step->items = gen_param(&g, "#operation", "number");
-  step->items->next = gen_param(&g, "#sent", "any");
+  step->items = gen_param(&g, g.python ? "#op" : "#operation", "number");
+  step->items->next = gen_param(&g, g.python ? "#input" : "#sent", "any");
   step->annotation = gen_node(&g, N_TYPE_NAME, g.ecma_async ? "Promise" : "any");
   if (g.ecma_async) {
     step->annotation->items = gen_node(&g, N_TYPE_NAME, "any");
@@ -1504,7 +1532,7 @@ static void generator_body(Node *fn) {
   states->a->number = 1;
   states->b = gen_block(&g, dispatch);
   Node *attempt = gen_node(&g, N_TRY, NULL);
-  attempt->a = gen_block(&g, states);
+  attempt->a = gen_block(&g, g.python ? NULL : states);
   attempt->b = gen_name(&g, "#caught");
   Node *recover = gen_node(&g, N_IF, NULL);
   recover->a = gen_name(&g, "#handler");
@@ -1516,7 +1544,8 @@ static void generator_body(Node *fn) {
     /* The private Python iterator has a single consumer. Report uncaught
      * errors to it here, without a second protected call around every step.
      * A yielded exception is still an ordinary value with done=false. */
-    Node *failure = close->next = gen_node(&g, N_RETURN, NULL);
+    Node *failure = gen_node(&g, N_RETURN, NULL);
+    close->next = gen_exit_step(&g, failure);
     failure->a = gen_node(&g, N_OBJECT, NULL);
     Node *done = failure->a->items = gen_node(&g, N_PROPERTY, "done");
     done->a = gen_node(&g, N_BOOL, NULL);
@@ -1524,7 +1553,7 @@ static void generator_body(Node *fn) {
     Node *error = done->next = gen_node(&g, N_PROPERTY, "error");
     error->a = gen_name(&g, "#caught");
   } else {
-    close->next = gen_throw(&g, "#caught");
+    close->next = gen_exit_step(&g, gen_throw(&g, "#caught"));
   }
   recover->c = gen_block(&g, close);
   attempt->c = gen_block(&g, recover);
@@ -1534,13 +1563,30 @@ static void generator_body(Node *fn) {
   loop->b = gen_block(&g, attempt);
   Generator frame = {.at = fn};
   frame.body = step->a = gen_block(&g, NULL);
-  gen_local(&frame, "#handler", gen_number(&g, 0), gen_node(&g, N_TYPE_NAME, "number"));
-  gen_local(&frame, "#result", NULL, NULL);
+  /* A Python generator has at most one active request. Keep the request
+   * and handler next to its program counter, and scratch values inside
+   * the protected body. This avoids four new captured cells per step. */
+  if (g.python) {
+    gen_local(&g, "#operation", NULL, gen_node(&g, N_TYPE_NAME, "number"));
+    gen_local(&g, "#sent", NULL, NULL);
+    parse_append(&frame.body->items, &frame.locals,
+                 gen_assign(&g, "#operation", gen_name(&g, "#op")));
+    parse_append(&frame.body->items, &frame.locals,
+                 gen_assign(&g, "#sent", gen_name(&g, "#input")));
+  }
+  Generator body = {.at = fn, .body = attempt->a};
+  Generator *scratch = g.python ? &body : &frame;
+  gen_local(g.python ? &g : &frame, "#handler", gen_number(&g, 0),
+            gen_node(&g, N_TYPE_NAME, "number"));
+  gen_local(scratch, "#result", NULL, NULL);
   if (g.delegates) {
-    gen_local(&frame, "#method", NULL, NULL);
+    gen_local(scratch, "#method", NULL, NULL);
     if (g.async) {
-      gen_local(&frame, "#done", NULL, NULL);
+      gen_local(scratch, "#done", NULL, NULL);
     }
+  }
+  if (g.python) {
+    parse_append(&body.body->items, &body.locals, states);
   }
   Node *run = loop;
   if (g.ecma_async) {
