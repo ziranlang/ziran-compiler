@@ -82,7 +82,7 @@ static const PsBuiltin ps_builtins[] = {
     {"byte", "o", &integer, "((%s)&255)", 0},
     {"word", "o", &integer, "((%s)&65535)", 0},
     {"boolean", "o", &boolean, "((%s)!==0)", 0},
-    {"single", "n", &real, "(%s)", 0},
+    {"single", "n", &real, "Math.fround(%s)", 0},
     {"double", "n", &real, "(%s)", 0},
     {"real", "n", &real, "(%s)", 0},
     {"round", "n", &integer, "$round(%s)", PS_ROUND},

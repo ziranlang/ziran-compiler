@@ -12,6 +12,8 @@ begin
   if StrToIntDef('2147483648', 9) <> 9 then WriteLn('overflow');
   if StrToInt('-2147483648') <> -2147483648 then WriteLn('minimum');
   if IntToStr(-17) <> '-17' then WriteLn('integer');
+  if Single(16777217) <> 16777216 then WriteLn('single precision');
+  if Double(16777217) <> 16777217 then WriteLn('double precision');
   if FloatToStr(Single(5) / 2) <> '2.5' then WriteLn('float');
   if Byte(True) + Byte(False) <> 1 then WriteLn('flags');
   if Byte(-1) <> 255 then WriteLn('byte');
