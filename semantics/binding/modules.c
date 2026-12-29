@@ -89,6 +89,7 @@ static int merge_parameters(Node *first, Node *part) {
   }
   Node *param = first->type_parameters;
   for (Node *p = part->type_parameters; p; p = p->next, param = param->next) {
+    param->flags |= p->flags & (F_VARIANCE_IN | F_VARIANCE_OUT);
     if (!param->annotation) {
       param->annotation = p->annotation;
     }

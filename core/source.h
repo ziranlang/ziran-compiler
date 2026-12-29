@@ -173,6 +173,9 @@ enum {
   F_EXPORT = 1,
   F_DEFAULT = 2,
   F_CONST = 4,
+  /* Explicit variance of an N_TYPE_PARAMETER. */
+  F_VARIANCE_IN = 1 << 20,
+  F_VARIANCE_OUT = 1 << 21,
   F_OPTIONAL = 8,
   F_TYPE_ONLY = 16,
   F_ARROW = 32,

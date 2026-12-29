@@ -83,3 +83,4 @@ variadic-concat-order.ts TS2322@5:3
 variadic-keys-errors.ts TS2322@2:3 TS2322@3:3 TS2493@6:26
 variadic-relations-errors.ts TS2322@7:3 TS2322@8:3 TS4104@9:3 TS2322@16:3 TS2322@20:9
 variadic-union-slots-errors.ts TS2322@3:7 TS2322@4:7
+variance-annotations.ts TS2636@1:17 TS2636@2:18 TS2637@3:15 TS2636@4:20 TS2322@12:1 TS2322@13:1 TS2636@14:12

@@ -46,6 +46,15 @@ typedef struct DeferredApplication {
   Scope *scope;
 } DeferredApplication;
 
+/* A child reached through a parent member can extend the still incomplete
+ * parent. Copy inherited members once the parent shape is complete. */
+typedef struct PendingBase {
+  struct PendingBase *next;
+  Scope *scope;
+  Node *decl, *clause;
+  Type *child;
+} PendingBase;
+
 /* A recursive object can point to the type currently being assembled. Keep
  * applications separate: Pair<A, B> and Pair<B, A> need distinct members. */
 typedef struct GenericExpansion {
@@ -55,6 +64,7 @@ typedef struct GenericExpansion {
   Type *result;
   struct PendingConstraint *pending;
   DeferredApplication *deferred;
+  PendingBase *children;
 } GenericExpansion;
 
 /* Both sides of a recursive constraint can still be under construction,
@@ -297,6 +307,33 @@ static Type *declaration_body(Frontend *f, Scope *scope, Node *decl, int copy) {
     augment_wrapper(f, result, decl->text);
   }
   return result;
+}
+
+/* Validate the declared direction structurally, leaving the outer shapes
+ * unbranded so their own annotation cannot prove the relation. Nested uses
+ * can rely on their declared directions, including through recursive edges. */
+static void check_variance(Frontend *f, Scope *scope, Node *decl, Type *narrow) {
+  for (Node *p = decl->type_parameters; p; p = p->next) {
+    unsigned direction = p->flags & (F_VARIANCE_IN | F_VARIANCE_OUT);
+    if (direction != F_VARIANCE_IN && direction != F_VARIANCE_OUT) {
+      continue;
+    }
+    Type *sub = frontend_find(scope, p->text, 1)->type;
+    if (!sub || !sub->element) {
+      continue;
+    }
+    Scope *wide = frontend_scope(f, scope, decl);
+    bind_type_argument(f, wide, p, sub->element);
+    Type *broad = declaration_body(f, wide, decl, 1);
+    int valid = direction == F_VARIANCE_IN ? check_assignable(broad, narrow, 0)
+                                           : check_assignable(narrow, broad, 0);
+    if (!valid) {
+      source_diagnostic(p->source, p->start,
+                        "TS2636: Type parameter '%s' is used inconsistently with its "
+                        "variance annotation.",
+                        p->text);
+    }
+  }
 }
 
 /* The number of materialized members of a recursive application depends on
@@ -600,6 +637,10 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
     result->scope = local;
   }
   current.result = result;
+  for (PendingBase *p = current.children; p; p = p->next) {
+    inherit_interface(f, p->scope, p->decl, p->child, p->clause, p->child->properties,
+                      0);
+  }
   check_type_arguments(f, local, decl->type_parameters, use->items, TYPE_USE);
   for (DeferredApplication *edge = current.deferred; edge; edge = edge->next) {
     if (direct_alias(result, edge->type)) {

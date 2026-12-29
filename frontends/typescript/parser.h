@@ -66,6 +66,7 @@ typedef enum { BIND_VARIABLE, BIND_PARAMETER, BIND_FIELD } BindingContext;
 Node *parse_binding_type(Parser *, BindingContext);
 Node *parse_heritage_type(Parser *);
 Node *parse_assertion_type(Parser *);
+Node *parse_declaration_parameters(Parser *);
 Node *parse_type_parameters(Parser *);
 Node *parse_parameters(Parser *, int allow_rest);
 Node *parse_constructor_parameters(Parser *);

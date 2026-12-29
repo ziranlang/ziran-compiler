@@ -523,7 +523,7 @@ static int split_type_close(Lexer *l) {
   return 1;
 }
 
-Node *parse_type_parameters(Parser *p) {
+Node *parse_declaration_parameters(Parser *p) {
   Lexer *l = &p->lex;
   size_t start = l->token.start;
   if (!token_take(l, "<")) {
@@ -589,6 +589,29 @@ Node *parse_type_parameters(Parser *p) {
                    "TS1359: Identifier expected. '%s' is a reserved word here.",
                    name.token.text);
     }
+    if (token_is(l, "public") || token_is(l, "private") || token_is(l, "protected")) {
+      Lexer next = *l;
+      lex_next(&next);
+      if (next.token.kind == TOK_NAME && !token_is(&next, "extends")) {
+        source_diagnostic(l->source, l->token.start,
+                          "TS1273: '%s' modifier cannot appear on a type parameter.",
+                          l->token.text);
+        *l = next;
+      }
+    }
+    while (l->token.start < name.token.start) {
+      unsigned bit = token_is(l, "in") ? F_VARIANCE_IN : F_VARIANCE_OUT;
+      if (param->flags & bit) {
+        source_diagnostic(l->source, l->token.start,
+                          "TS1030: '%s' modifier already seen.", l->token.text);
+      } else if (bit == F_VARIANCE_IN && (param->flags & F_VARIANCE_OUT)) {
+        source_diagnostic(l->source, l->token.start,
+                          "TS1029: 'in' modifier must precede 'out' modifier.");
+      }
+      param->flags |= bit;
+      lex_next(l);
+      param->name_start = l->token.start;
+    }
     param->text = parse_name(p);
     if (token_take(l, "extends")) {
       param->annotation = parse_type(p);
@@ -602,6 +625,19 @@ Node *parse_type_parameters(Parser *p) {
     token_expect(l, ">");
   }
   return head;
+}
+
+Node *parse_type_parameters(Parser *p) {
+  Node *parameters = parse_declaration_parameters(p);
+  for (Node *param = parameters; param; param = param->next) {
+    if (param->flags & (F_VARIANCE_IN | F_VARIANCE_OUT)) {
+      source_diagnostic(param->source, param->start,
+                        "TS1274: Variance annotations are only permitted on class, "
+                        "interface and type alias parameters.");
+      param->flags &= ~(F_VARIANCE_IN | F_VARIANCE_OUT);
+    }
+  }
+  return parameters;
 }
 
 static Node *template_type(Parser *p) {

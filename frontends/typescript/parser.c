@@ -4142,7 +4142,7 @@ static Node *parse_condition(Parser *p, Node *branch) {
 
 /* Only classes and callable declarations support const type parameters. */
 static Node *type_declaration_parameters(Parser *p) {
-  Node *params = parse_type_parameters(p);
+  Node *params = parse_declaration_parameters(p);
   for (Node *param = params; param; param = param->next) {
     if (param->flags & F_CONST) {
       source_diagnostic(param->source, param->start,
@@ -4880,6 +4880,18 @@ static Node *parse_statement_body(Parser *p) {
       }
     } else {
       n->annotation = parse_type(p);
+    }
+    if (n->annotation->kind != N_TYPE_OBJECT &&
+        n->annotation->kind != N_TYPE_FUNCTION) {
+      for (Node *param = n->type_parameters; param; param = param->next) {
+        if (param->flags & (F_VARIANCE_IN | F_VARIANCE_OUT)) {
+          source_diagnostic(
+              param->source, param->start,
+              "TS2637: Variance annotations are only supported in type aliases for "
+              "object, function, constructor and mapped types.");
+          param->flags &= ~(F_VARIANCE_IN | F_VARIANCE_OUT);
+        }
+      }
     }
     if (n->annotation->kind == N_TYPE_NAME &&
         !strcmp(n->annotation->text, "unique symbol")) {

@@ -5702,6 +5702,16 @@ static void inherit_interface(Frontend *f, Scope *scope, Node *decl, Type *type,
     return;
   }
   Type *base = frontend_type(f, scope, clause);
+  if (!checking && base->kind == TYPE_UNKNOWN && !base->syntax) {
+    for (GenericExpansion *g = f->expansions; g; g = g->previous) {
+      if (g->result == base) {
+        PendingBase *pending = source_alloc(&f->arena, sizeof *pending);
+        *pending = (PendingBase){g->children, scope, decl, clause, type};
+        g->children = pending;
+        return;
+      }
+    }
+  }
   if (base == type || base->kind == TYPE_ANY) {
     return;
   }
@@ -5963,6 +5973,7 @@ Type *frontend_symbol_type(Frontend *f, Symbol *s) {
         f->expansions = &bases;
       }
       t = declaration_body(f, scope, n, n->type_parameters != NULL);
+      check_variance(f, scope, n, t);
       if (n->c &&
           (n->kind == N_INTERFACE || (n->kind == N_TYPE && (n->flags & F_TEMPLATE)))) {
         check_merged_members(t);

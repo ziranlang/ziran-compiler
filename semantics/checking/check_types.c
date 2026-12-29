@@ -1031,6 +1031,31 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
   if (depth > 64) {
     return 0;
   }
+  /* Explicit variance relates applications of the very same declaration.
+   * Unannotated parameters still need the ordinary structural comparison. */
+  Node *generic = from->scope && to->scope ? application_declaration(from) : NULL;
+  if (generic && generic == application_declaration(to)) {
+    int complete = 1;
+    for (Node *p = generic->type_parameters; p; p = p->next) {
+      unsigned variance = p->flags & (F_VARIANCE_IN | F_VARIANCE_OUT);
+      if (!variance) {
+        complete = 0;
+        continue;
+      }
+      Type *a = applied_argument(from, p), *b = applied_argument(to, p);
+      if (!a || !b) {
+        complete = 0;
+        continue;
+      }
+      if (((variance & F_VARIANCE_IN) && !assignable(b, a, depth + 1, path)) ||
+          ((variance & F_VARIANCE_OUT) && !assignable(a, b, depth + 1, path))) {
+        return 0;
+      }
+    }
+    if (complete) {
+      return 1;
+    }
+  }
   if (from->kind == TYPE_UNION) {
     return assignable(from->element, to, depth + 1, path) &&
            assignable(from->result, to, depth + 1, path);

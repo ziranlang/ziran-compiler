@@ -322,6 +322,12 @@ static ClassModifiers class_modifiers(Parser *p) {
     const char *word = l->token.text;
     size_t at = l->token.start;
     int repeated = 0;
+    if (member_prefix(l, "in") || member_prefix(l, "out")) {
+      source_diagnostic(l->source, at,
+                        "TS1274: '%s' modifier can only appear on a type parameter.",
+                        word);
+      continue;
+    }
     if (member_prefix(l, "public") || member_prefix(l, "protected") ||
         member_prefix(l, "private")) {
       /* Keep parsing the prefix for the member shape, but diagnose only
@@ -1993,7 +1999,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     name = make(p, N_NAME);
     name->text = parse_name(p);
   }
-  factory->type_parameters = parse_type_parameters(p);
+  factory->type_parameters = parse_declaration_parameters(p);
   Node *base = NULL, *parent = NULL, *base_arguments = NULL;
   Node *inline_base = NULL, *before_super = NULL, *super_branch = NULL;
   int js_class = frontend_javascript_source(l->source) && !extends_host(l);
