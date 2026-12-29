@@ -3033,6 +3033,11 @@ static const char *const web_interfaces[] = {"AnimationTimeline",
                                              "CSSTransition",
                                              "ViewTransition",
                                              "ViewTransitionTypeSet",
+                                             "TextTrack",
+                                             "TextTrackCue",
+                                             "TextTrackCueList",
+                                             "TextTrackList",
+                                             "TimeRanges",
                                              "FontFaceSet",
                                              "HTMLDocument",
                                              "XMLDocument",
@@ -3603,13 +3608,12 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "AbortSignal") || !strcmp(name, "PerformanceMark") ||
            !strcmp(name, "File") || !strcmp(name, "Blob") || !strcmp(name, "Storage") ||
            !strcmp(name, "FileReader") || !strcmp(name, "XMLHttpRequest") ||
-           !strcmp(name, "PeriodicWave") || !strcmp(name, "TextTrack") ||
-           !strcmp(name, "Animation") || !strcmp(name, "DocumentTimeline") ||
-           !strcmp(name, "ViewTimeline") || !strcmp(name, "ScrollTimeline") ||
-           !strcmp(name, "KeyframeEffect") || !strcmp(name, "NavigationActivation") ||
-           !strcmp(name, "AudioBuffer") || !strcmp(name, "OfflineAudioContext") ||
-           !strcmp(name, "BaseAudioContext") || !strcmp(name, "AudioNode") ||
-           !strcmp(name, "AudioDestinationNode") ||
+           !strcmp(name, "PeriodicWave") || !strcmp(name, "Animation") ||
+           !strcmp(name, "DocumentTimeline") || !strcmp(name, "ViewTimeline") ||
+           !strcmp(name, "ScrollTimeline") || !strcmp(name, "KeyframeEffect") ||
+           !strcmp(name, "NavigationActivation") || !strcmp(name, "AudioBuffer") ||
+           !strcmp(name, "OfflineAudioContext") || !strcmp(name, "BaseAudioContext") ||
+           !strcmp(name, "AudioNode") || !strcmp(name, "AudioDestinationNode") ||
            !strcmp(name, "OfflineAudioCompletionEvent") || !strcmp(name, "FormData") ||
            !strcmp(name, "Window") || !strcmp(name, "TouchList") ||
            !strcmp(name, "StaticRange") || !strcmp(name, "Range") ||
@@ -3638,8 +3642,10 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                                              NULL);
       }
       if (!f->exclude_dom &&
-          (!strcmp(name, "ViewTransition") || !strcmp(name, "FontFaceSet") ||
-           !strcmp(name, "FontFace"))) {
+          (!strcmp(name, "TextTrack") || !strcmp(name, "TextTrackCue") ||
+           !strcmp(name, "TextTrackList") || !strcmp(name, "TextTrackCueList") ||
+           !strcmp(name, "TimeRanges") || !strcmp(name, "ViewTransition") ||
+           !strcmp(name, "FontFaceSet") || !strcmp(name, "FontFace"))) {
         return n->type = frontend_library_type(f, scope, n);
       }
       for (size_t i = 0; i < sizeof web_interfaces / sizeof *web_interfaces; i++) {

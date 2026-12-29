@@ -364,6 +364,25 @@
     "\"cuechange\": Event;"
     "}"
 },
+{"TextTrackListEventMap", 0,
+    "{"
+    "\"addtrack\": TrackEvent;"
+    "\"change\": Event;"
+    "\"removetrack\": TrackEvent;"
+    "}"
+},
+{"RemotePlaybackEventMap", 0,
+    "{"
+    "\"connect\": Event;"
+    "\"connecting\": Event;"
+    "\"disconnect\": Event;"
+    "}"
+},
+{"MediaDevicesEventMap", 0,
+    "{"
+    "\"devicechange\": Event;"
+    "}"
+},
 {"FileReaderEventMap", 0,
     "{"
     "\"abort\": __lib.FileReaderEventMapProgressEvent;"
@@ -506,6 +525,13 @@
 {"VideoFrameRequestCallback", 0, "(now: number, metadata: VideoFrameCallbackMetadata) => void"},
 {"NavigationInterceptHandler", 0, "() => void | PromiseLike<void>"},
 {"NavigationPrecommitHandler", 0, "(controller: NavigationPrecommitController) => void | PromiseLike<void>"},
+{"TimeRanges", 0,
+    "{"
+    "readonly length: number;"
+    "end(index: number): number;"
+    "start(index: number): number;"
+    "}"
+},
 {"ViewTransition", 0,
     "{"
     "readonly finished: Promise<void>;"
@@ -582,6 +608,14 @@
     "redirect(url: string | URL, options?: NavigationNavigateOptions): void;"
     "}"
 },
+{"TextTrackCueList", 0,
+    "{"
+    "readonly length: number;"
+    "getCueById(id: string): TextTrackCue | null;"
+    "[index: number]: TextTrackCue;"
+    "\"[Symbol.iterator]\"(): ArrayIterator<TextTrackCue>;"
+    "}"
+},
 {"NavigationHistoryEntry", 0,
     "{"
     "readonly id: string;"
@@ -591,6 +625,52 @@
     "readonly sameDocument: boolean;"
     "readonly url: string | null;"
     "getState(): any;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: Event) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: Event) => void, options?: boolean | EventListenerOptions): void;"
+    "}"
+},
+{"TextTrack", 0,
+    "{"
+    "readonly activeCues: TextTrackCueList | null;"
+    "readonly cues: TextTrackCueList | null;"
+    "readonly id: string;"
+    "readonly inBandMetadataTrackDispatchType: string;"
+    "readonly kind: TextTrackKind;"
+    "readonly label: string;"
+    "readonly language: string;"
+    "mode: TextTrackMode;"
+    "oncuechange: ((this: TextTrack, ev: Event) => any) | null;"
+    "addCue(cue: TextTrackCue): void;"
+    "removeCue(cue: TextTrackCue): void;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: Event) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: Event) => void, options?: boolean | EventListenerOptions): void;"
+    "}"
+},
+{"TextTrackList", 0,
+    "{"
+    "readonly length: number;"
+    "onaddtrack: ((this: TextTrackList, ev: TrackEvent) => any) | null;"
+    "onchange: ((this: TextTrackList, ev: Event) => any) | null;"
+    "onremovetrack: ((this: TextTrackList, ev: TrackEvent) => any) | null;"
+    "getTrackById(id: string): TextTrack | null;"
+    "[index: number]: TextTrack;"
+    "\"[Symbol.iterator]\"(): ArrayIterator<TextTrack>;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: TrackEvent | Event) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: TrackEvent | Event) => void, options?: boolean | EventListenerOptions): void;"
+    "}"
+},
+{"TextTrackCue", 0,
+    "{"
+    "endTime: number;"
+    "id: string;"
+    "onenter: ((this: TextTrackCue, ev: Event) => any) | null;"
+    "onexit: ((this: TextTrackCue, ev: Event) => any) | null;"
+    "pauseOnExit: boolean;"
+    "startTime: number;"
+    "readonly track: TextTrack | null;"
     "dispatchEvent(event: Event): boolean;"
     "addEventListener(type: string, listener: (ev: Event) => void, options?: boolean | AddEventListenerOptions): void;"
     "removeEventListener(type: string, listener: (ev: Event) => void, options?: boolean | EventListenerOptions): void;"
@@ -1501,6 +1581,33 @@
     "readonly BUBBLING_PHASE: 3;"
     "}"
 },
+{"TrackEvent", 0,
+    "{"
+    "readonly track: TextTrack | null;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
 {"__lib.FileReaderEventMapProgressEvent", 0,
     "{"
     "readonly lengthComputable: boolean;"
@@ -1845,33 +1952,6 @@
     "{"
     "readonly command: string;"
     "readonly source: Element | null;"
-    "readonly bubbles: boolean;"
-    "cancelBubble: boolean;"
-    "readonly cancelable: boolean;"
-    "readonly composed: boolean;"
-    "readonly currentTarget: EventTarget | null;"
-    "readonly defaultPrevented: boolean;"
-    "readonly eventPhase: number;"
-    "readonly isTrusted: boolean;"
-    "returnValue: boolean;"
-    "readonly srcElement: EventTarget | null;"
-    "readonly target: EventTarget | null;"
-    "readonly timeStamp: number;"
-    "readonly type: string;"
-    "composedPath: () => EventTarget[];"
-    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
-    "preventDefault: () => void;"
-    "stopImmediatePropagation: () => void;"
-    "stopPropagation: () => void;"
-    "readonly NONE: 0;"
-    "readonly CAPTURING_PHASE: 1;"
-    "readonly AT_TARGET: 2;"
-    "readonly BUBBLING_PHASE: 3;"
-    "}"
-},
-{"TrackEvent", 0,
-    "{"
-    "readonly track: TextTrack | null;"
     "readonly bubbles: boolean;"
     "cancelBubble: boolean;"
     "readonly cancelable: boolean;"
