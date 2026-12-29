@@ -8404,6 +8404,9 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
           Node usage = {.text = s->name, .source = n->source, .start = n->start};
           Type *event = frontend_library_type(f, scope, &usage);
           if (event) {
+            /* A typed event constructor still inherits Symbol.hasInstance
+             * when accessed on Window or saved in a local alias. */
+            fn->library_name = "WebIDL";
             fn->result = event;
             property(f, fn, "prototype", event, 0);
             if (!strcmp(s->name, "DOMException")) {
