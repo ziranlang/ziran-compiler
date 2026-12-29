@@ -68,12 +68,13 @@ static const char catch_support[] =
     "&& (actual === 'java.lang.IllegalAccessException' || "
     "actual === 'java.lang.NoSuchFieldException')); } ";
 
+/* Use the runtime error stack while preserving Java’s nullable message. */
 static const char throwable_support[] =
-    "class $JavaThrowable { "
-    "  typeName: string; message: string | null; cause: $JavaThrowable | null; "
+    "class $JavaThrowable extends Error { "
+    "  typeName: string; cause: $JavaThrowable | null; "
     "  constructor(name: string, message: string | null, cause: $JavaThrowable | null) "
     "{ "
-    "    this.typeName=name; this.message=message; this.cause=cause; } "
+    "    super(); this.typeName=name; this.message=message as any; this.cause=cause; } "
     "  getMessage(): string | null { return this.message; } "
     "  getLocalizedMessage(): string | null { return this.getMessage(); } "
     "  getCause(): $JavaThrowable { return this.cause as $JavaThrowable; } "

@@ -102,7 +102,7 @@ typedef struct {
   int pipelines, sql_errors, rows, trees, inputs, arrays, buffers, sequences, maps,
       vectors, geometry, calendar, swing, atomics, printing, images, rasters, samples,
       data_buffers, amounts, events, builders, class_objects, redirect, throwables,
-      exception_types, typed_catches, services, finalization, in_main, weak_refs;
+      typed_catches, services, finalization, in_main, weak_refs;
   JavaModule *module, *modules;
   const char *lambda_throws;
   Source *original;
@@ -1235,7 +1235,8 @@ static const char *mapped_type(Java *j, const char *base) {
   }
   if ((!strcmp(base, "Exception") || !strcmp(base, "RuntimeException")) &&
       !lookup(j->declared_types, base)) {
-    j->exception_types = 1;
+    j->throwables = 1;
+    return "$JavaThrowable";
   }
   if (!strcmp(base, "Thread") && !lookup(j->declared_types, base)) {
     j->threads = 1;
@@ -5375,9 +5376,6 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.typed_catches) {
     wrap(&j, 0, catch_support, "");
-  }
-  if (j.exception_types) {
-    wrap(&j, 0, "type Exception = Error; type RuntimeException = Error; ", "");
   }
   if (j.bits) {
     wrap(&j, 0, bit_set_support, "");
