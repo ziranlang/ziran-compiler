@@ -692,6 +692,14 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
   if (!resolved && allow_missing) {
     return NULL;
   }
+  if (!resolved && source &&
+      (ends(from->path, ".ts") || ends(from->path, ".tsx") ||
+       ends(from->path, ".mts") || ends(from->path, ".cts"))) {
+    source_error(
+        node->source, node->start,
+        "TS2307: Cannot find module '%s' or its corresponding type declarations.",
+        name);
+  }
   if (!resolved) {
     source_error(node->source, node->start, "module or resource does not exist: %s",
                  name);

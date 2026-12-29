@@ -94,6 +94,14 @@ JS_CHECKS = (
     ("function foo<T>(x: T) {return x}", {}, ["8004@1:14", "8010@1:20"]),
     ("class C { value: number = 42; f(): number { return 1 } }", {}, ["8010@1:18", "8010@1:36"]),
     ("const box = { f(x): string {return x} };", {}, ["8010@1:21"]),
+    ('import { type A } from "./lib";', {}, ["8006@1:10"]),
+    ('import type { A } from "./lib";', {}, ["8006@1:1"]),
+    ("const foo = 0; export { type foo };", {}, ["8006@1:25"]),
+    ("const foo = 0; export type { foo };", {}, ["8006@1:16"]),
+    ('import { type as alias } from "./lib"; void alias;', {}, []),
+    ('import { type } from "./lib"; void type;', {}, []),
+    ('import type from "./lib"; void type;', {}, []),
+    ("const type = 1; export { type as alias };", {}, []),
     ("enum A {X}", {}, ["8006@1:6"]),
     ("interface A {}", {}, ["8006@1:11"]),
     ("type A = string;", {}, ["8008@1:6"]),
@@ -111,6 +119,7 @@ def verify_check_js(compiler, output, env, results):
     with tempfile.TemporaryDirectory(dir=output) as folder:
         source = Path(folder) / "entry.js"
         config = source.with_name("tsconfig.json")
+        source.with_name("lib.ts").write_text("export interface A {} export const type = 1; export default type;")
         for text, overrides, expected in JS_CHECKS:
             options = dict(strict=True, checkJs=True, allowJs=True, noEmit=True,
                            lib=["ESNext"], types=[], target="ESNext", module="ESNext",

@@ -4066,6 +4066,31 @@ static Node *variables(Parser *p, int terminator) {
 
 #include "parse_declarations.h"
 
+/* In a named list, `type` and `type as alias` refer to ordinary values.
+ * A second identifier starts a type-only specifier, including `type as as x`. */
+static int type_specifier(Lexer *l) {
+  if (!token_is(l, "type") || l->token.escaped) {
+    return 0;
+  }
+  Lexer look = *l;
+  lex_next(&look);
+  if (!token_take(&look, "as")) {
+    return look.token.kind == TOK_NAME || look.token.kind == TOK_STRING;
+  }
+  if (token_is(&look, "}") || token_is(&look, ",")) {
+    return 1;
+  }
+  return token_take(&look, "as") && look.token.kind == TOK_NAME;
+}
+
+static void check_js_type_import(Lexer *l, size_t start, const char *kind) {
+  if (l->js_mode) {
+    source_syntax_diagnostic(
+        l->source, start,
+        "TS8006: '%s' declarations can only be used in TypeScript files.", kind);
+  }
+}
+
 static Node *import(Parser *p) {
   Lexer *l = &p->lex;
   Node *n = make(p, N_IMPORT);
@@ -4081,7 +4106,11 @@ static Node *import(Parser *p) {
     lex_next(l);
     n->flags |= F_IMPORT_DEFER;
   }
-  if (token_take(l, "type")) {
+  look = *l;
+  if (token_take(&look, "type") && !token_is(&look, ",") &&
+      !(token_take(&look, "from") && look.token.kind == TOK_STRING)) {
+    check_js_type_import(l, n->start, "import type");
+    lex_next(l);
     n->flags |= F_TYPE_ONLY;
   }
   if (l->token.kind == TOK_NAME) {
@@ -4119,7 +4148,9 @@ static Node *import(Parser *p) {
   token_expect(l, "{");
   while (!token_take(l, "}")) {
     Node *name = make(p, N_BIND);
-    if (token_take(l, "type")) {
+    if (type_specifier(l)) {
+      check_js_type_import(l, l->token.start, "import...type");
+      lex_next(l);
       name->flags |= F_TYPE_ONLY;
     }
     name->text = parse_name(p);
@@ -4564,6 +4595,7 @@ static Node *parse_statement_body(Parser *p) {
     lex_next(&export_look);
     int type_only = token_is(l, "type") && token_is(&export_look, "{");
     if (type_only) {
+      check_js_type_import(l, n->start, "export type");
       lex_next(l);
     }
     if (token_take(l, "{")) {
@@ -4571,6 +4603,10 @@ static Node *parse_statement_body(Parser *p) {
       n->flags = F_EXPORT | (type_only ? F_TYPE_ONLY : 0);
       Node *tail = NULL;
       while (!token_take(l, "}")) {
+        if (l->js_mode && type_specifier(l)) {
+          check_js_type_import(l, l->token.start, "export...type");
+          lex_next(l);
+        }
         Node *name = make(p, N_NAME);
         name->text = parse_name(p);
         name->a = source_node(l->source, N_NAME, name->start);
