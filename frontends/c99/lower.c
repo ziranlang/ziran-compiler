@@ -1010,6 +1010,7 @@ enum {
   SPECIAL_STRNCMP,
   SPECIAL_ASSERT_FAIL,
   SPECIAL_MALLOC,
+  SPECIAL_TRIM,
   SPECIAL_ALLOCATION_SIZE,
   SPECIAL_CALLOC,
   SPECIAL_REALLOC,
@@ -1037,6 +1038,7 @@ static int builtin_special(const char *name) {
                {"strcmp", SPECIAL_STRCMP},
                {"strncmp", SPECIAL_STRNCMP},
                {"__c_malloc", SPECIAL_MALLOC},
+               {"__c_trim", SPECIAL_TRIM},
                {"__c_allocation_size", SPECIAL_ALLOCATION_SIZE},
                {"__c_calloc", SPECIAL_CALLOC},
                {"__c_realloc", SPECIAL_REALLOC},
@@ -3524,6 +3526,11 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
   case SPECIAL_MALLOC: {
     uint32_t bytes = linear_argument(e, args, 0, word);
     *out = linear_memory(e, ZX_MEMORY_ALLOC, bytes, bytes, bytes);
+    return 1;
+  }
+  case SPECIAL_TRIM: {
+    uint32_t pad = linear_argument(e, args, 0, word);
+    *out = linear_memory(e, ZX_MEMORY_TRIM, pad, pad, pad);
     return 1;
   }
   case SPECIAL_ALLOCATION_SIZE: {

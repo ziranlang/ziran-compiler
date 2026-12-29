@@ -4,6 +4,11 @@
 #include <errno.h>
 
 size_t __c_allocation_size(const void *);
+int __c_trim(size_t);
+
+static inline int malloc_trim(size_t pad) {
+  return __c_trim(pad);
+}
 
 static inline size_t malloc_usable_size(const void *p) {
   if (!p) {
