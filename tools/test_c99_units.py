@@ -92,6 +92,23 @@ int main(void) {
         invoke('build', entry, '-o', 'records.zx')
         invoke('run', 'records.zx')
         assert b'unused-marker-' not in (work / 'records.zx').read_bytes()
+        # A negative entry late in a dense table must not force scalar stores.
+        # Check sign extension and unsigned wrap before widening to 64 bits.
+        values = ','.join(str(256 - i) for i in range(512))
+        wide = ','.join(['-1, -1u, ~0u, -4294967297LL'] * 16)
+        entry.write_text('''static const int offsets[] = {''' + values + '''};
+static const long long bits[] = {''' + wide + '''};
+int main(void) {
+    for (int i = 0; i < 512; ++i) if (offsets[i] != 256 - i) return 1;
+    for (int i = 0; i < 64; i += 4)
+        if (bits[i] != -1 || bits[i+1] != 4294967295LL ||
+            bits[i+2] != 4294967295LL || bits[i+3] != -4294967297LL) return 2;
+    return 0;
+}
+''')
+        invoke('build', entry, '-o', 'signed.zx')
+        invoke('run', 'signed.zx')
+        assert (work / 'signed.zx').stat().st_size < 8192
         # Header declarations alone must not load JavaScript prototype makers.
         for live in (False, True):
             entry.write_text('#include <stdio.h>\n#include <ziran_value.h>\n'

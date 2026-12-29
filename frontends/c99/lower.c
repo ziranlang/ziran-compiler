@@ -3840,9 +3840,9 @@ static uint32_t linear_value(Emit *e, CExpr *x) {
  * stores. Leave expressions, relocations and unusual layouts to linear_init. */
 static int table_bytes(C99 *c, CType *type, CExpr *init, unsigned char *out,
                        size_t size) {
-  if (init->kind == CX_INT && c99_is_integer(type) && type->kind != C_BOOL &&
-      size <= 8) {
-    uint64_t value = (uint64_t)init->integer;
+  uint64_t value;
+  if (c99_is_integer(type) && type->kind != C_BOOL && size <= 8 &&
+      c99_integer_literal(c, init, &value)) {
     for (size_t i = 0; i < size; i++) {
       out[i] = (unsigned char)(value >> (8 * i));
     }

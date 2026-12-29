@@ -435,6 +435,7 @@ static inline CType *c99_component_type(CType *t) {
       t->kind == C_FLOAT_IMAGINARY || t->kind == C_FLOAT_COMPLEX ? C_FLOAT : C_DOUBLE);
 }
 
+int c99_integer_literal(C99 *c, CExpr *e, uint64_t *bits);
 int c99_is_integer(CType *t);
 int c99_is_wide_integer(CType *t);
 int c99_number_token(CTok *t);

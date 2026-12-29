@@ -351,6 +351,18 @@ static uint64_t const_eval(C99 *c, CExpr *e) {
   }
 }
 
+/* Static data may also contain addresses or dynamic initializers. Only
+ * evaluate the subset guaranteed to be integer constants here. */
+int c99_integer_literal(C99 *c, CExpr *e, uint64_t *bits) {
+  if (e->kind == CX_INT ||
+      (e->kind == CX_UNARY && e->a->kind == CX_INT &&
+       (e->op == '-' || e->op == '+' || e->op == '~' || e->op == '!'))) {
+    *bits = const_eval(c, e);
+    return 1;
+  }
+  return 0;
+}
+
 static long long const_int(C99 *c, CExpr *e) {
   return (long long)const_eval(c, e);
 }
