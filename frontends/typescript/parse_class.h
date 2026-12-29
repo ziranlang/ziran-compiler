@@ -417,7 +417,8 @@ static ClassModifiers class_modifiers(Parser *p) {
       m.flags |= flag;
     }
     if (m.override && (!strcmp(word, "public") || !strcmp(word, "private") ||
-                       !strcmp(word, "protected") || !strcmp(word, "static"))) {
+                       !strcmp(word, "protected") || !strcmp(word, "static") ||
+                       !strcmp(word, "abstract"))) {
       source_diagnostic(l->source, at,
                         "TS1029: '%s' modifier must precede 'override' modifier.",
                         word);
@@ -2627,6 +2628,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         source_diagnostic(
             l->source, type_start.token.start,
             "TS1092: Type parameters cannot appear on a constructor declaration.");
+      }
+      if (is_constructor && modifiers.override) {
+        source_diagnostic(
+            l->source, modifiers.start,
+            "TS1089: 'override' modifier cannot appear on a constructor declaration.");
       }
       if (is_constructor && (member->flags & F_ABSTRACT)) {
         source_diagnostic(l->source, modifiers.start,

@@ -164,6 +164,23 @@ static Node *parse_namespace(Parser *p) {
     body->a = name;
   } else {
     object->flags |= F_NAMESPACE;
+    /* The surrounding scope only contains qualified class type aliases.
+     * Resolve a local heritage name there, even for a later declaration. */
+    for (Node *alias = types; alias; alias = alias->next) {
+      Node *shape = alias->annotation;
+      if (!(alias->flags & F_TEMPLATE) || !shape || shape->kind != N_TYPE_OBJECT ||
+          !(shape->flags & F_CLASS) || !shape->c || shape->c->kind != N_TYPE_NAME) {
+        continue;
+      }
+      for (Node *candidate = object->items; candidate; candidate = candidate->next) {
+        Node *ctor = candidate->annotation;
+        if (ctor && ctor->declaring_class && ctor->a && ctor->a->a && candidate->text &&
+            !strcmp(candidate->text, shape->c->text)) {
+          shape->c->text = ctor->a->a->text;
+          break;
+        }
+      }
+    }
   }
   if (!instantiated) {
     /* Retain the local type scope and the qualified exports without

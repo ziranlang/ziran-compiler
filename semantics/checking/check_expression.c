@@ -2123,17 +2123,19 @@ static int dynamic_override(Node *field) {
          (key->type->kind == TYPE_SYMBOL && !key->type->syntax);
 }
 
-/* Report incompatible overrides on their declarations. A missing member
- * or a private member from another class remains a class-level error. */
-static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constructor) {
-  int incompatible = 0;
-  if (constructor && base->kind != TYPE_UNKNOWN && base->kind != TYPE_ANY) {
-    for (Node *field = constructor->annotation->items; field; field = field->next) {
+static void check_missing_overrides(Frontend *f, Node *members, Type *base) {
+  if (members && base && base->kind != TYPE_UNKNOWN && base->kind != TYPE_ANY) {
+    for (Node *field = members->items; field; field = field->next) {
+      const char *name = field->text;
+      if (field->d && field->d->type && field->d->type->kind == TYPE_LITERAL &&
+          field->d->type->element->kind == ZX_STRING) {
+        name = field->d->type->name;
+      }
       if (!(field->flags & F_OVERRIDE) || !field->text || dynamic_override(field) ||
-          check_property(f, base, field->text)) {
+          check_property(f, base, name)) {
         continue;
       }
-      const char *suggestion = frontend_suggest_member(f, base, field->text);
+      const char *suggestion = frontend_suggest_member(f, base, name);
       if (suggestion) {
         source_diagnostic(
             field->source, field->name_start,
@@ -2146,6 +2148,71 @@ static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constr
             field->text);
       }
     }
+  }
+}
+
+static void check_static_overrides(Check *c, Node *shape, Node *members) {
+  if (!shape->c || !shape->c->text || !members) {
+    return;
+  }
+  for (Node *field = members->items; field; field = field->next) {
+    if (field->flags & F_OVERRIDE) {
+      Symbol *base = frontend_find(c->scope, shape->c->text, 0);
+      if (base) {
+        check_missing_overrides(c->frontend, members,
+                                frontend_symbol_type(c->frontend, base));
+      }
+      break;
+    }
+  }
+}
+
+/* An ambient namespace stores class constructors as properties. Resolve a
+ * sibling base there before looking in the surrounding lexical scope. */
+static void check_ambient_overrides(Check *c, Node *statics, Node *space) {
+  if (statics->flags & F_NAMESPACE) {
+    for (Node *member = statics->items; member; member = member->next) {
+      if (member->annotation && member->annotation->kind == N_TYPE_OBJECT) {
+        check_ambient_overrides(c, member->annotation, statics);
+      }
+    }
+    return;
+  }
+  Node *shape = statics->declaring_class;
+  if (!shape || !shape->c || !shape->c->text) {
+    return;
+  }
+  Node *base = NULL;
+  for (Node *prop = space ? space->items : NULL; prop; prop = prop->next) {
+    if (prop->annotation && prop->annotation->declaring_class && prop->annotation->a &&
+        prop->annotation->a->a && prop->annotation->a->a->text &&
+        !strcmp(prop->annotation->a->a->text, shape->c->text)) {
+      base = prop->annotation;
+      break;
+    }
+  }
+  for (Node *field = shape->items; field; field = field->next) {
+    if (field->flags & F_OVERRIDE) {
+      check_missing_overrides(c->frontend, shape,
+                              frontend_type(c->frontend, c->scope,
+                                            base ? base->declaring_class : shape->c));
+      break;
+    }
+  }
+  if (base) {
+    check_missing_overrides(c->frontend, statics,
+                            frontend_type(c->frontend, c->scope, base));
+  } else {
+    check_static_overrides(c, shape, statics);
+  }
+}
+
+/* Report incompatible overrides on their declarations. A missing member
+ * or a private member from another class remains a class-level error. */
+static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constructor) {
+  int incompatible = 0;
+  if (constructor) {
+    check_missing_overrides(f, constructor->annotation, base);
   }
   for (Symbol *expected = base->properties; expected; expected = expected->next) {
     Symbol *actual = instance->properties;
@@ -2457,6 +2524,7 @@ static Type *function(Check *c, Node *n, Type *expected) {
     Node *shape = n->annotation;
     if (shape->c && shape->c->type) {
       check_overrides(c->frontend, t->result, shape->c->type, n);
+      check_static_overrides(c, shape, n->b);
     }
     for (Node *implementation = shape->d; implementation;
          implementation = implementation->next) {
@@ -8131,6 +8199,9 @@ void check_binding(Check *c, Node *n) {
            n->annotation ? frontend_type(c->frontend, c->scope, n->annotation) : NULL,
        *value = class_key_reference(n->a) ? check_member_name(c, n->b, declared)
                                           : check_expression(c, n->b, declared);
+  if ((n->flags & F_AMBIENT) && n->annotation && n->annotation->kind == N_TYPE_OBJECT) {
+    check_ambient_overrides(c, n->annotation, NULL);
+  }
   if (heritage && before == c->frontend->arena.diagnostic_count &&
       value->kind != TYPE_ANY) {
     Type *bound = signature_bound(value);
