@@ -1174,8 +1174,26 @@ static int64_t gort_internal_reflectlite_mapNext(void *m, int64_t i) {
 #include <ucontext.h>
 #endif
 
+/* A waiting goroutine owns one record for each channel it waits on. */
+typedef struct GoWait {
+  struct GoWait *next, *previous;
+  struct GoRoutine *g;
+  void *data;
+  struct GoSelect *select;
+  int index;
+} GoWait;
+
+typedef struct GoSelect {
+  bool finished, ok;
+  int chosen;
+} GoSelect;
+
 typedef struct GoRoutine {
   struct GoRoutine *next; /* In the run queue or in a wait list. */
+  /* For a wait on one channel with small elements. */
+  GoWait wait;
+  GoSelect select;
+  uint64_t item[4];
   GoFunc *start;
   GoFrame *frame, *running;
   const void *key; /* What a parked goroutine waits for. */
@@ -1448,20 +1466,7 @@ static void gort_runtime_Gosched(void) {
 #define gort_sync_park(key) go_park(key)
 #define gort_sync_wake(key, all) go_wake(key, all)
 
-/* Channels. A waiting goroutine owns one record for each channel it waits on. */
-typedef struct GoWait {
-  struct GoWait *next, *previous;
-  GoRoutine *g;
-  void *data;
-  struct GoSelect *select;
-  int index;
-} GoWait;
-
-typedef struct GoSelect {
-  bool finished, ok;
-  int chosen;
-} GoSelect;
-
+/* Channels. */
 typedef struct {
   GoWait *first, *last;
 } GoQueue;
@@ -1653,22 +1658,42 @@ static int go_select(GoCase *cases, int count, bool wait, bool *ok) {
   return s->chosen;
 }
 
+/* Wait on one channel. Whoever finishes the wait has taken it out of the queue. */
+static bool go_wait_one(GoChan *c, void *data, bool send) {
+  GoRoutine *g = go_current;
+  GoWait *w = &g->wait;
+  w->g = g;
+  w->select = &g->select;
+  w->select->finished = false;
+  w->data = c->size > (int64_t)sizeof g->item ? go_new(c->size) : g->item;
+  if (send) {
+    go_copy(w->data, data, c->size);
+  }
+  go_queue_add(send ? &c->senders : &c->receivers, w);
+  go_yield();
+  if (!send && data) {
+    go_copy(data, w->data, c->size);
+  }
+  return w->select->ok;
+}
+
 static void go_send(GoChan *c, void *data) {
-  bool ok;
-  GoCase k = {c, data, true};
-  if (!c || !go_try_send(c, data)) {
-    go_select(&k, 1, true, &ok);
+  if (c && go_try_send(c, data)) {
+    return;
+  }
+  if (!c) {
+    go_select(0, 0, true, 0);
+  } else if (!go_wait_one(c, data, true)) {
+    go_panic_text("send on closed channel");
   }
 }
 
 static bool go_receive(GoChan *c, void *data) {
   bool ok;
-  if (c && go_try_receive(c, data, &ok)) {
-    return ok;
+  if (!c) {
+    go_select(0, 0, true, 0);
   }
-  GoCase k = {c, data, false};
-  go_select(&k, 1, true, &ok);
-  return ok;
+  return go_try_receive(c, data, &ok) ? ok : go_wait_one(c, data, false);
 }
 
 static void go_close(GoChan *c) {
