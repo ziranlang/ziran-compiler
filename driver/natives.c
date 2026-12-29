@@ -174,9 +174,19 @@ static char *sdk_package_provider(Driver *d, ZxValue lock, const char *name) {
       if (!host_readable(manifest)) {
         return NULL;
       }
-      ZxValue dependencies = package_manifest_dependencies(
-          d->runtime, package_json(d->runtime, &d->arena, manifest), package);
+      ZxValue record = package_json(d->runtime, &d->arena, manifest);
+      ZxValue dependencies = package_manifest_dependencies(d->runtime, record, package);
       directory = NULL;
+      /* SDK libraries can own a provider as well as import one. Verify the
+         calling package and its declared descriptor before using that code. */
+      ZxValue hosts = get(d, record, "hosts");
+      if (hosts.type == ZX_OBJECT && !strcmp(text(d, get(d, record, "name"), "name"), package)) {
+        ZxValue native = get(d, hosts, "native");
+        if (native.type == ZX_STRING && !strcmp(text(d, native, "native"), "native.json") &&
+            !strcmp(package_provider_name(&d->arena, package, "native.json"), name)) {
+          directory = driver_path(d, modules, package_slug(package));
+        }
+      }
       for (size_t k = 0; k < dependencies.heap->length && !directory; k++) {
         char *id = text(d, dependencies.heap->keys[k], "dependency");
         if (!strcmp(package_provider_name(&d->arena, id, "native.json"), name)) {
