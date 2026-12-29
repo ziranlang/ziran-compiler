@@ -2208,7 +2208,9 @@ static Type *intersect_types(Frontend *f, Type *a, Type *b, unsigned depth) {
        * impossible. Other conflicts only make that field unwritable. */
       int discriminant =
           !p->optional && !q->optional &&
-          (p->type->kind == TYPE_LITERAL || q->type->kind == TYPE_LITERAL);
+          /* Boolean is the finite union of the two literal types. */
+          (p->type->kind == TYPE_LITERAL || q->type->kind == TYPE_LITERAL ||
+           p->type->kind == ZX_BOOLEAN || q->type->kind == ZX_BOOLEAN);
       q->type = intersect_types(f, p->type, q->type, depth + 1);
       if (discriminant && q->type->kind == TYPE_NEVER) {
         return q->type;
@@ -2236,6 +2238,10 @@ static Type *intersect_types(Frontend *f, Type *a, Type *b, unsigned depth) {
     }
   }
   return out;
+}
+
+Type *frontend_intersection(Frontend *f, Type *left, Type *right) {
+  return intersect_types(f, left, right, 0);
 }
 
 /* A read can return any selected property. A write must work for every
@@ -4090,7 +4096,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         product_width(union_width(left, 0), union_width(right, 0)) >= union_limit) {
       return n->type = oversized_union(f, n);
     }
-    t = intersect_types(f, left, right, 0);
+    t = frontend_intersection(f, left, right);
     if (t->kind == TYPE_NEVER && left->syntax &&
         left->syntax->kind == N_TYPE_PARAMETER && right->syntax &&
         right->syntax->kind == N_TYPE_PARAMETER && left->element && right->element &&

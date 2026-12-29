@@ -977,6 +977,57 @@ static Type *select_instance(Frontend *f, Type *t, Type *instance, Type *candida
   return NULL;
 }
 
+/* A declared predicate overrides the prototype. Otherwise use a typed
+ * prototype before collecting the possible construct signature results.
+ * Source classes use the inheritance-aware path below. */
+static Type *instance_guard(Check *c, Node *test, Type *ctor) {
+  Frontend *f = c->frontend;
+  if (!ctor) {
+    return NULL;
+  }
+  if (check_declared_member(ctor, "[Symbol.hasInstance]")) {
+    Type *method = check_property(f, ctor, "[Symbol.hasInstance]");
+    if (method && method->predicate && !method->predicate_parameter) {
+      return method->predicate;
+    }
+  }
+  if (ctor->constructor && ctor->syntax && ctor->syntax->kind == N_FUNCTION) {
+    return NULL;
+  }
+  if (check_declared_member(ctor, "prototype")) {
+    Type *prototype = check_property(f, ctor, "prototype");
+    if (prototype && prototype->kind != TYPE_ANY) {
+      return prototype;
+    }
+  }
+  Type *instances = NULL;
+  for (Type *sig = ctor; sig && sig->kind == ZX_FUNCTION; sig = sig->next) {
+    if (!sig->constructor || !sig->result) {
+      continue;
+    }
+    Type *result = sig->result;
+    if (sig->syntax && sig->syntax->kind == N_TYPE_FUNCTION &&
+        sig->syntax->type_parameters) {
+      Node call = {.kind = N_CALL,
+                   .flags = F_CONSTRUCT,
+                   .a = test->b,
+                   .source = test->source,
+                   .start = test->start};
+      Type isolated = *sig;
+      isolated.next = NULL;
+      Type *applied = frontend_instantiate_call(f, c->scope, &call, &isolated, NULL);
+      if (applied && applied->result) {
+        result = applied->result;
+      }
+    }
+    if (result->kind == TYPE_ANY) {
+      return NULL;
+    }
+    instances = check_union(f, instances, result);
+  }
+  return instances;
+}
+
 /* Keep a derived callable's extra properties when testing against its base
  * prototype. Signature compatibility alone does not imply those properties. */
 static Type *prototype_members(Frontend *f, Type *before, Type *prototype, int truth) {
@@ -1359,7 +1410,8 @@ void check_narrow(Check *c, Node *n, int truth) {
         if (!before) {
           before = frontend_infer(f, c->scope, n->a);
         }
-        if (before->kind == TYPE_ANY || before->kind == TYPE_UNKNOWN) {
+        if (before->kind == TYPE_ANY || before->kind == TYPE_UNKNOWN ||
+            before->kind == ZX_OBJECT) {
           /* Built-in constructors carry their instance shape in call
            * inference, including Date methods and Error properties. */
           Node call = {.kind = N_CALL,
@@ -1369,6 +1421,11 @@ void check_narrow(Check *c, Node *n, int truth) {
                        .start = n->start};
           Type *instance = frontend_infer(f, c->scope, &call);
           if (instance->kind == ZX_OBJECT) {
+            /* Keep the receiver's own fields. Incompatible required
+             * discriminants make the guarded path impossible. */
+            if (before->kind == ZX_OBJECT) {
+              instance = frontend_intersection(f, before, instance);
+            }
             prove_assigned(c, n->a, instance);
           }
           return;
@@ -1377,23 +1434,21 @@ void check_narrow(Check *c, Node *n, int truth) {
       Type *ctor = n->b->kind == N_NAME && (n->b->flags & F_UNASSIGNED_READ)
                        ? frontend_symbol_type(f, n->b->symbol)
                        : frontend_infer(f, c->scope, n->b);
-      if (ctor && !ctor->constructor && check_declared_member(ctor, "prototype")) {
-        Type *prototype = check_property(f, ctor, "prototype");
-        if (prototype && prototype->kind != TYPE_ANY) {
-          Type *before = check_known(c, n->a);
-          if (!before) {
-            before = n->a->kind == N_NAME && (n->a->flags & F_UNASSIGNED_READ)
-                         ? frontend_symbol_type(f, n->a->symbol)
-                         : frontend_infer(f, c->scope, n->a);
-          }
-          Type *after = prototype_members(f, before, prototype, truth);
-          if (truth) {
-            prove_assigned(c, n->a, after ? after : prototype);
-          } else if (before->kind == TYPE_UNION) {
-            check_remember(c, n->a, after ? after : frontend_primitive(f, TYPE_NEVER));
-          }
-          return;
+      Type *prototype = instance_guard(c, n, ctor);
+      if (prototype && prototype->kind != TYPE_ANY) {
+        Type *before = check_known(c, n->a);
+        if (!before) {
+          before = n->a->kind == N_NAME && (n->a->flags & F_UNASSIGNED_READ)
+                       ? frontend_symbol_type(f, n->a->symbol)
+                       : frontend_infer(f, c->scope, n->a);
         }
+        Type *after = prototype_members(f, before, prototype, truth);
+        if (truth) {
+          prove_assigned(c, n->a, after ? after : prototype);
+        } else if (before->kind == TYPE_UNION) {
+          check_remember(c, n->a, after ? after : frontend_primitive(f, TYPE_NEVER));
+        }
+        return;
       }
       Type *instance =
           ctor && ctor->kind == ZX_FUNCTION && ctor->constructor ? ctor->result : NULL;

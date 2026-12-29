@@ -6469,9 +6469,11 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       }
       /* A previous failed lookup supplies any for recovery, but it does
        * not declare a property on later reads of the same receiver. */
-      if (n->kind == N_GET && (receiver->kind == TYPE_NEVER ||
-                               (t->kind == TYPE_ANY && receiver->kind == ZX_OBJECT &&
-                                !check_property(c->frontend, receiver, n->text)))) {
+      if (n->kind == N_GET &&
+          (receiver->kind == TYPE_NEVER ||
+           (t->kind == TYPE_ANY &&
+            (receiver->kind == ZX_OBJECT || receiver->kind == TYPE_UNION) &&
+            !check_property(c->frontend, receiver, n->text)))) {
         t = property(c, n, receiver, n->text);
       }
       if (n->kind == N_INDEX) {
