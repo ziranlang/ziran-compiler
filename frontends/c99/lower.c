@@ -204,6 +204,7 @@ struct Emit {
   ZxFunction *out; /* The function table is reserved before emission. */
   uint32_t index, registers, reserved, peak;
   uint32_t scalar_call, scratch_start;
+  uint32_t number_call, forward_at;
   size_t line;
   CLoopCtx *loops;
   CLoopCtx *switch_ctx;
@@ -3720,6 +3721,26 @@ struct CJumpFlow {
   int may_jump;
 };
 
+/* A numeric entry returns an exact signed or unsigned word as a double.
+ * Forward that register when the next statement immediately passes the
+ * assigned local to another entry with the same interpretation. No write,
+ * label or scope exit may intervene. Keep the word if another use needs it. */
+static uint32_t number_argument(Emit *e, uint32_t v, CType *parameter) {
+  if (e->forward_at && e->forward_at == here(e)) {
+    ZxInstruction *convert = &e->out->code[e->forward_at - 2];
+    const ZxInstruction *store = convert + 1;
+    if (convert->op == ZX_OP_TYPED_CONVERT && store->op == ZX_OP_MOVE &&
+        store->args[0] == v && store->args[1] == convert->args[0] &&
+        convert->args[1] == (parameter->is_unsigned ? 6u : 5u)) {
+      /* The exact result cannot trap on conversion. The total word mode
+       * lets normal liveness discard the conversion when the store dies. */
+      convert->args[1] = 10;
+      return convert->args[4];
+    }
+  }
+  return typed_cast(e, v, parameter, c99_int_type(C_DOUBLE));
+}
+
 static uint32_t linear_call(Emit *e, CExpr *x) {
   CExpr *callee = x->a;
   CType *signature =
@@ -3781,8 +3802,9 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     } else {
       v = typed_cast(e, v, item->type, parameter);
     }
-    words[count++] =
-        direct && !direct->number_entry ? v : linear_abi_box(e, v, parameter);
+    words[count++] = !direct                ? linear_abi_box(e, v, parameter)
+                     : direct->number_entry ? number_argument(e, v, parameter)
+                                            : v;
   }
   if (signature->variadic) {
     /* Each argument starts at an eight-byte boundary, as stdarg.h expects. */
@@ -3835,6 +3857,9 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
       e->scalar_call = here(e);
     }
     if (direct && direct->number_entry) {
+      if (result->kind == direct->type->base->kind) {
+        e->number_call = here(e);
+      }
       value = typed_cast(e, value, c99_int_type(C_DOUBLE), result);
     } else if (!direct && !sret) {
       value = linear_abi_unbox(e, value, result);
@@ -5252,10 +5277,15 @@ static void statement(Emit *e, CStmt *stmt) {
       uint32_t start = here(e), mark = e->registers;
       typed_value(e, stmt->expr);
       if (mark == e->reserved && e->registers > mark && scalar_scratch(e, start)) {
+        if (e->number_call > start && here(e) == e->number_call + 2 && stmt->next &&
+            stmt->next->kind == CS_EXPR) {
+          e->forward_at = here(e);
+        }
         e->registers = mark;
         return;
       }
     }
+    e->forward_at = 0;
     break;
   case CS_IF: {
     CWords exits = {0};
