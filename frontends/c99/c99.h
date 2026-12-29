@@ -419,6 +419,7 @@ struct C99 {
   int returns_status;       /* the function returns something other than zero */
   int separate_main;        /* the entry has to call main instead of being it */
   int uses_value_api;       /* Dynamic values may need shared prototype makers. */
+  int data_startup; /* closed executable with only data initialization in this unit */
   int measure_names;
   uint64_t name_lookups, name_probes;
 };

@@ -157,6 +157,7 @@ typedef struct {
   uint32_t slots;        /* one static slot plus helpers plus functions */
   uint32_t shared_module;
   int nonlocal_jumps;
+  int data_startup;
   int own; /* A module of the program, not of a package it uses. */
   CFn *exit_handlers;
   C99 *view_unit, *page_unit;
@@ -3781,7 +3782,10 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
                         : resize_array(NULL, capacity, sizeof *words);
   size_t count = 0;
   if (direct) {
-    if (owner != e->m->module) {
+    /* In a closed executable with data-only startup, all modules have
+     * finished initializing before any C function can run. Static address
+     * and closure references still go through their owning modules. */
+    if (owner != e->m->module && (!e->m->data_startup || !e->fn->body)) {
       linear_unit_base(e, owner->c99);
     }
     words[count++] = direct->typed_index;
@@ -6234,6 +6238,9 @@ static void reach_stmt(Reach *r, CStmt *s) {
     for (CStmt *n = s->list; n; n = n->next) {
       CVar *var = (CVar *)n->expr;
       if (var) {
+        if (var->storage == 1 && r->c->data_startup && !static_data(var->init)) {
+          r->c->data_startup = 0;
+        }
         reach_expr(r, var->init);
       }
     }
@@ -6350,7 +6357,10 @@ static void executable_roots(C99 *c) {
   free(scan.pending);
   free(scan.owners);
   for (SourceModule *m = f->modules; m; m = m->next) {
-    for (CFn *fn = ((C99 *)m->c99)->functions; fn; fn = fn->next) {
+    C99 *unit = m->c99;
+    unit->data_startup =
+        !shared && !unit->initializer && !m->javascript_json && !m->javascript_regexp;
+    for (CFn *fn = unit->functions; fn; fn = fn->next) {
       if (!fn->is_static && !fn->reached) {
         fn->defined = 0;
       }
@@ -6542,6 +6552,9 @@ void c99_prepare(C99 *c, int reached) {
       link_data(c, var);
     }
     if (var->defined && (!var->definition || var->definition == var)) {
+      if (c->data_startup && !static_data(var->init)) {
+        c->data_startup = 0;
+      }
       c->file_static_bytes = static_place_var(c, c->file_static_bytes, var);
     }
   }
@@ -6599,14 +6612,21 @@ void c99_lower(C99 *c) {
                 .static_bytes = c->file_static_bytes};
   CModule *mod = &cm;
   mod->shared_module = (uint32_t)m->index;
+  /* Preparation has now visited file-scope objects and reachable local
+   * statics in every unit. Memory hooks can also call C during startup. */
+  mod->data_startup = c->data_startup;
   for (SourceModule *unit = f->modules; unit; unit = unit->next) {
-    if (!unit->c99 || separate_files(c, unit->c99)) {
+    C99 *parsed = unit->c99;
+    if (!parsed || !parsed->data_startup || parsed->alt_frame || parsed->page_address ||
+        parsed->view_address) {
+      mod->data_startup = 0;
+    }
+    if (!parsed || separate_files(c, parsed)) {
       continue;
     }
     if ((uint32_t)unit->index < mod->shared_module) {
       mod->shared_module = (uint32_t)unit->index;
     }
-    C99 *parsed = unit->c99;
     if (parsed->alt_frame && (!mod->alt_unit || parsed == c)) {
       mod->alt_unit = parsed;
     }
