@@ -6615,13 +6615,18 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
     const char *const *names = groups[group].names;
     for (size_t i = 0; i < groups[group].count; i++) {
       /* These ECMAScript bindings share the Window implementation but are
-       * available independently of the host DOM declarations. */
+       * available independently of the host DOM declarations. The host timers
+       * are declared for every program in types/ziran-core.d.ts. */
       if (f->exclude_dom && strcmp(names[i], "eval") && strcmp(names[i], "import") &&
           strcmp(names[i], "Temporal") && strcmp(names[i], "Reflect") &&
           strcmp(names[i], "structuredClone") && strcmp(names[i], "globalThis") &&
           strcmp(names[i], "TextEncoder") && strcmp(names[i], "TextDecoder") &&
           strcmp(names[i], "escape") && strcmp(names[i], "unescape") &&
-          strcmp(names[i], "Function")) {
+          strcmp(names[i], "setTimeout") && strcmp(names[i], "clearTimeout") &&
+          strcmp(names[i], "setInterval") && strcmp(names[i], "clearInterval") &&
+          strcmp(names[i], "requestAnimationFrame") &&
+          strcmp(names[i], "cancelAnimationFrame") &&
+          strcmp(names[i], "queueMicrotask") && strcmp(names[i], "Function")) {
         continue;
       }
       Node *n = source_node(&(Source){"ziran", "", 0, &f->arena}, N_NAME, 0);
