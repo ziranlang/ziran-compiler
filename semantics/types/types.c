@@ -3548,8 +3548,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "MessageEvent") || !strcmp(name, "CloseEvent") ||
            !strcmp(name, "MediaQueryListEvent") || !strcmp(name, "OffscreenCanvas") ||
            !strcmp(name, "ImageBitmap") || !strcmp(name, "PerformanceObserver") ||
-           !strcmp(name, "DOMException") || !strcmp(name, "CSSStyleSheet") ||
-           !strcmp(name, "URLSearchParams"))) {
+           !strcmp(name, "CSSStyleSheet") || !strcmp(name, "URLSearchParams"))) {
         t = frontend_primitive(f, TYPE_ANY);
         t->name = "WebIDL";
         return n->type = t;
@@ -8202,12 +8201,24 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
         fn->parameters[0] = fn->result = t;
         size_t length = strlen(s->name);
-        if (!f->exclude_dom && length >= 5 && !strcmp(s->name + length - 5, "Event")) {
+        if (!f->exclude_dom &&
+            ((length >= 5 && !strcmp(s->name + length - 5, "Event")) ||
+             !strcmp(s->name, "DOMException"))) {
           Node usage = {.text = s->name, .source = n->source, .start = n->start};
           Type *event = frontend_library_type(f, scope, &usage);
           if (event) {
             fn->result = event;
             property(f, fn, "prototype", event, 0);
+            if (!strcmp(s->name, "DOMException")) {
+              /* The legacy exception codes are also constants on the constructor. */
+              for (Symbol *member = event->properties; member; member = member->next) {
+                size_t size = strlen(member->name);
+                if (size > 4 && !strcmp(member->name + size - 4, "_ERR")) {
+                  property(f, fn, member->name, member->type, 0)->declaration =
+                      member->declaration;
+                }
+              }
+            }
           }
         }
 
