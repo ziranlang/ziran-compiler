@@ -3609,6 +3609,10 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "CSSStyleSheet") || !strcmp(name, "URLSearchParams"))) {
         t = frontend_primitive(f, TYPE_ANY);
         t->name = "WebIDL";
+        if (!strcmp(name, "FileReader") || !strcmp(name, "XMLHttpRequest") ||
+            !strcmp(name, "Window")) {
+          t->library_name = name;
+        }
         return n->type = t;
       }
       for (size_t i = 0;
@@ -4993,7 +4997,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
 
 static Type *get_property(Frontend *f, Type *t, const char *name) {
   if (t && t->kind == TYPE_ANY) {
-    return t;
+    return check_property(f, t, name);
   }
   if (!t) {
     return frontend_primitive(f, TYPE_UNKNOWN);
@@ -6576,6 +6580,45 @@ static Type *event_handler_type(Frontend *f, Type *global, const char *name,
     handler = frontend_union(f, handler, frontend_undefined(f));
   }
   return handler;
+}
+
+/* Preserve the receiver through constructor aliases and explicit annotations.
+ * Look up event maps lazily: ProgressEvent.target refers back to its owner. */
+Type *frontend_webidl_member(Frontend *f, Type *receiver, const char *key) {
+  const char *type = receiver->library_name;
+  if (!type || f->exclude_dom || !receiver->name || strcmp(receiver->name, "WebIDL")) {
+    return receiver;
+  }
+  if (!strcmp(type, "Window")) {
+    if (!strcmp(key, "window") || !strcmp(key, "self")) {
+      return receiver;
+    }
+    if (!strcmp(key, "FileReader") || !strcmp(key, "XMLHttpRequest")) {
+      Symbol *s = frontend_find(f->builtins, key, 0);
+      if (s && s->builtin == FRONTEND_WINDOW_CONSTRUCTOR) {
+        Node value = {
+            .kind = N_NAME, .text = key, .symbol = s, .source = s->declaration->source};
+        return frontend_infer(f, f->builtins, &value);
+      }
+    }
+  } else if (!strncmp(key, "on", 2) &&
+             (!strcmp(type, "FileReader") || !strcmp(type, "XMLHttpRequest"))) {
+    Node map = {.text = !strcmp(type, "FileReader") ? "FileReaderEventMap"
+                                                    : "XMLHttpRequestEventMap"};
+    Type *events = frontend_library_type(f, f->library, &map);
+    Type *event = events ? check_property(f, events, key + 2) : NULL;
+    if (event) {
+      /* Unlike Window.onerror these handlers take a single ProgressEvent. */
+      Type *fn =
+          library_function(f, frontend_primitive(f, TYPE_ANY), 1, event, NULL, NULL);
+      fn->implicit_receiver = 0;
+      fn->receiver = receiver;
+      return frontend_union(f, fn, frontend_primitive(f, ZX_NULL));
+    }
+  }
+  Type *value = frontend_primitive(f, TYPE_ANY);
+  value->name = "WebIDL";
+  return value;
 }
 
 /* lib.dom declares only a subset of listener names as Window properties. Keep
@@ -8279,11 +8322,27 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
                s->builtin == FRONTEND_WINDOW_CONSTRUCTOR) {
       t = frontend_primitive(f, TYPE_ANY);
       t->name = "WebIDL";
+      if (!strcmp(s->name, "window") || !strcmp(s->name, "self")) {
+        t->library_name = "Window";
+      }
       if (s->builtin == FRONTEND_WINDOW_CONSTRUCTOR) {
         Type *fn = frontend_primitive(f, ZX_FUNCTION);
         fn->constructor = fn->arity = fn->rest = 1;
         fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
         fn->parameters[0] = fn->result = t;
+        if (!strcmp(s->name, "FileReader") || !strcmp(s->name, "XMLHttpRequest")) {
+          t->library_name = s->name;
+          fn->library_name = "WebIDL";
+          fn->arity = fn->rest = 0;
+          property(f, fn, "prototype", t, 0);
+          static const char *const states[] = {"EMPTY",   "LOADING", "DONE",
+                                               "UNSENT",  "OPENED",  "HEADERS_RECEIVED",
+                                               "LOADING", "DONE"};
+          int reader = !strcmp(s->name, "FileReader");
+          for (int i = reader ? 0 : 3; i < (reader ? 3 : 8); i++) {
+            property(f, fn, states[i], frontend_primitive(f, ZX_NUMBER), 0);
+          }
+        }
         if (!strncmp(s->name, "CSS", 3) || !strcmp(s->name, "Animation") ||
             !strcmp(s->name, "DocumentTimeline") ||
             !strcmp(s->name, "ScrollTimeline") || !strcmp(s->name, "ViewTimeline") ||

@@ -1435,7 +1435,13 @@ static Type *writable_member(Check *c, Node *member, Type *current) {
     return NULL;
   }
   if (object->kind == TYPE_ANY) {
-    /* A guard narrows later reads, never what the member accepts. */
+    /* A guard narrows later reads, never what the member accepts. Resolve
+     * declared host event handlers against the original receiver. */
+    if (object->library_name &&
+        (member->kind == N_GET || member->b->kind == N_STRING)) {
+      return check_property(c->frontend, object,
+                            member->kind == N_GET ? member->text : member->b->text);
+    }
     return object;
   }
   if (member->kind == N_GET) {

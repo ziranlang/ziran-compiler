@@ -132,7 +132,7 @@ Type *check_property(Frontend *f, Type *t, const char *name) {
     return check_property(f, t->element, name);
   }
   if (t->kind == TYPE_ANY) {
-    return t;
+    return t->library_name ? frontend_webidl_member(f, t, name) : t;
   }
   if (t->library_name && !strcmp(t->library_name, "globalThis") && t->scope) {
     if (!strcmp(name, "globalThis")) {

@@ -199,7 +199,8 @@ static void chain_guard(Function *f, uint32_t base, Chain *chain) {
 /* The classes that Temporal and Intl hold, and Temporal's instances. */
 static int library_class(Type *type) {
   return type && type->library_name &&
-         (!strncmp(type->library_name, "Temporal.", 9) ||
+         (!strcmp(type->library_name, "WebIDL") ||
+          !strncmp(type->library_name, "Temporal.", 9) ||
           !strncmp(type->library_name, "Intl.", 5));
 }
 
@@ -5182,7 +5183,7 @@ static uint32_t expression_value(Function *f, Node *n) {
     int construct_builtin = (js_construct && id >= 0 && id != ZX_BUILTIN_DOM_PARSER) ||
                             id == FRONTEND_DATE || id == FRONTEND_REGEXP ||
                             id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_BIGINT;
-    /* Temporal and Intl constructors require [[Construct]] in typed code too,
+    /* Library constructors require [[Construct]] in typed code too,
      * even when the constructor is reached through a local alias. */
     Type *ctor = (n->flags & F_CONSTRUCT) && id < 0
                      ? frontend_infer(f->frontend, n->scope, n->a)

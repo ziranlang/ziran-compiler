@@ -233,6 +233,7 @@ int frontend_empty_structure(Type *);
 Type *frontend_element(Frontend *, Type *);
 Type *frontend_dom_element(Frontend *, const char *);
 Type *frontend_window_handler(Frontend *, const char *);
+Type *frontend_webidl_member(Frontend *, Type *, const char *);
 Type *frontend_from_element(Frontend *, Type *);
 Type *frontend_iteration_element(Frontend *, Type *);
 Type *frontend_iteration_element_at(Frontend *, Type *, Node *);
