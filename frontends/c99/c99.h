@@ -427,7 +427,7 @@ static inline int c99_is_imaginary(CType *t) {
 }
 
 static inline int c99_is_nonreal(CType *t) {
-  return c99_is_imaginary(t) || c99_is_complex(t);
+  return (unsigned)t->kind - C_FLOAT_IMAGINARY <= C_DOUBLE_COMPLEX - C_FLOAT_IMAGINARY;
 }
 
 static inline CType *c99_component_type(CType *t) {

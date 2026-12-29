@@ -3484,7 +3484,7 @@ static int leaf_builtin(const char *name) {
 /* Short scalar expressions can use their already converted argument registers
  * directly. Admit only read-only operands and primitive operations so there is
  * no frame, recursive expansion or hidden write to an argument. */
-static int leaf_expression(CExpr *x, int *budget) {
+static int leaf_expression(CExpr *x, int *budget, int allow_calls) {
   if (!x || --*budget < 0) {
     return 0;
   }
@@ -3496,20 +3496,22 @@ static int leaf_expression(CExpr *x, int *budget) {
     return !((CVar *)x->cast)->is_global && !((CVar *)x->cast)->storage &&
            !variable_memory((CVar *)x->cast);
   case CX_CAST:
-    return leaf_expression(x->a, budget);
+    return leaf_expression(x->a, budget, allow_calls);
   case CX_UNARY:
     return (x->op == '!' || x->op == '-' || x->op == '+' || x->op == '~') &&
-           leaf_expression(x->a, budget);
+           leaf_expression(x->a, budget, allow_calls);
   case CX_BINARY:
   case CX_LOGICAL:
-    return leaf_expression(x->a, budget) && leaf_expression(x->b, budget);
+    return leaf_expression(x->a, budget, allow_calls) &&
+           leaf_expression(x->b, budget, allow_calls);
   case CX_CALL:
-    if (x->a->kind != CX_NAME || ((CVar *)x->a->cast)->type->kind != C_FUNCTION ||
+    if (!allow_calls || x->a->kind != CX_NAME ||
+        ((CVar *)x->a->cast)->type->kind != C_FUNCTION ||
         ((CVar *)x->a->cast)->function || !leaf_builtin(x->a->text)) {
       return 0;
     }
     for (CExpr *arg = x->args; arg; arg = arg->next) {
-      if (!leaf_expression(arg, budget)) {
+      if (!leaf_expression(arg, budget, allow_calls)) {
         return 0;
       }
     }
@@ -3519,7 +3521,7 @@ static int leaf_expression(CExpr *x, int *budget) {
   }
 }
 
-static CExpr *scalar_leaf(CFn *fn) {
+static CExpr *scalar_leaf(CFn *fn, int allow_calls) {
   if (!fn->is_static || !fn->body || fn->body->kind != CS_BLOCK || fn->type->variadic ||
       fn->type->param_count > 3 || fn->type->base->kind == C_RECORD ||
       fn->type->base->kind == C_VOID) {
@@ -3538,7 +3540,7 @@ static CExpr *scalar_leaf(CFn *fn) {
   CStmt *body = fn->body->list;
   int budget = 12;
   if (!body || body->next || body->kind != CS_RETURN ||
-      !leaf_expression(body->expr, &budget)) {
+      !leaf_expression(body->expr, &budget, allow_calls)) {
     return NULL;
   }
   return body->expr;
@@ -3618,10 +3620,12 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     words_push(&words, direct ? base : linear_box(e, base, linear_word()));
   }
   uint32_t value;
-  CExpr *leaf = direct && owner == e->m->module && !e->m->nonlocal_jumps &&
-                        words.count == direct->type->param_count + 1
-                    ? scalar_leaf(direct)
-                    : NULL;
+  /* A call-free scalar expression cannot initiate a longjmp. Keep the normal
+   * dispatcher for operations that could run a user callback. */
+  CExpr *leaf =
+      direct && owner == e->m->module && words.count == direct->type->param_count + 1
+          ? scalar_leaf(direct, !e->m->nonlocal_jumps)
+          : NULL;
   if (leaf) {
     uint32_t saved[3];
     size_t i = 0;
@@ -3648,7 +3652,7 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     }
   }
   words_free(&words);
-  if (e->m->nonlocal_jumps && e->fn->body) {
+  if (!leaf && e->m->nonlocal_jumps && e->fn->body) {
     if (direct && separate_files(e->m->c, owner->c99)) {
       separate_jump(e, owner->c99);
     }

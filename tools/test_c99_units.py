@@ -38,11 +38,12 @@ def main():
         # Jump over a plain helper and recursive activations of the same site.
         entry.write_text(r'''#include <setjmp.h>
 static jmp_buf targets[4];
+static int next(int i) { return i + 1; }
 static void transfer(int i) { longjmp(targets[i], 7); }
 static int visit(int level) {
     if (setjmp(targets[level])) return 10 + level;
     if (level == 3) transfer(1);
-    return 1 + visit(level + 1);
+    return next(visit(next(level)));
 }
 int main(void) { return visit(0) != 12; }
 ''')
