@@ -33,7 +33,8 @@ void driver_ui_libraries(Driver *compile, Driver *link);
 int driver_web(Driver *, const char *output);
 void driver_package_flags(Driver *, char *);
 #if defined(__linux__) && !defined(__ANDROID__)
-int driver_snapshot(const char *, CompilerImage *);
+/* Also gives the SHA-256 of the image in hexadecimal. */
+int driver_snapshot(const char *, CompilerImage *, char digest[65]);
 #endif
 _Noreturn void driver_run_image(Driver *, const char *, CompilerImage, int, char[65],
                                 char **, HostLock *);

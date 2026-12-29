@@ -885,7 +885,7 @@ static int memory_file(const char *name, const void *data, size_t length) {
 /* Large regular files can go straight into the runner's immutable memory
  * file. Map those same bytes for validation and provider discovery. Keep the
  * descriptor private while Make and native provider tools are running. */
-int driver_snapshot(const char *path, CompilerImage *image) {
+int driver_snapshot(const char *path, CompilerImage *image, char digest[65]) {
   int input = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (input < 0) {
     return -1;
@@ -902,15 +902,20 @@ int driver_snapshot(const char *path, CompilerImage *image) {
   if (!fcntl(fd, F_SETFD, FD_CLOEXEC) && !ftruncate(fd, info.st_size)) {
     dest = mmap(NULL, length, PROT_WRITE, MAP_SHARED, fd, 0);
   }
+  ZxSha256 sum = zx_sha256_begin();
   if (dest != MAP_FAILED) {
     while (left) {
-      ssize_t n = read(input, dest + (length - left), left);
+      /* Hash each part while the processor still has it in its cache. */
+      unsigned char *part = dest + (length - left);
+      size_t most = 256 * 1024;
+      ssize_t n = read(input, part, left < most ? left : most);
       if (n < 0 && errno == EINTR) {
         continue;
       }
       if (n <= 0) {
         break;
       }
+      zx_sha256_update(&sum, part, (size_t)n);
       left -= (size_t)n;
     }
     munmap(dest, length);
@@ -922,6 +927,7 @@ int driver_snapshot(const char *path, CompilerImage *image) {
     if (data != MAP_FAILED) {
       image->data = data;
       image->length = length;
+      zx_sha256_finish(sum, digest);
       return fd;
     }
   }
@@ -998,14 +1004,15 @@ static ZxValue hot_code(Driver *d, const char *runner, CompilerImage image,
 }
 #endif
 
-static void pass_descriptors(Driver *d, int image_fd, ZxValue modules, ZxValue hot) {
+static void pass_descriptors(Driver *d, int image_fd, const char *digest,
+                             ZxValue modules, ZxValue hot) {
   ZxRuntime *r = d->runtime;
   ZxValue keys[] = {zx_utf8(r, "root"), zx_utf8(r, "libraries"), zx_utf8(r, "imageFd"),
-                    zx_utf8(r, "hotCode")};
+                    zx_utf8(r, "imageDigest"), zx_utf8(r, "hotCode")};
   ZxValue values[] = {zx_utf8(r, d->app_root ? d->app_root : "."), modules,
-                      zx_number(image_fd), hot};
+                      zx_number(image_fd), zx_utf8(r, digest), hot};
   ZxValue config =
-      compiler_json_write(r, zx_object(r, keys, values, hot.type == ZX_VOID ? 3 : 4),
+      compiler_json_write(r, zx_object(r, keys, values, hot.type == ZX_VOID ? 4 : 5),
                           "compiler driver/run_image.c");
   size_t length;
   char *bytes = zx_to_utf8_bytes(r, config, &length);
@@ -1277,7 +1284,7 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
 #ifdef __linux__
   hot = hot_code(d, runner, image, digest);
 #endif
-  pass_descriptors(d, image_fd, modules, hot);
+  pass_descriptors(d, image_fd, digest, modules, hot);
   driver_argument(d, input);
 #endif
   for (size_t i = 0; args[i]; i++) {

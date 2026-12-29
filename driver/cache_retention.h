@@ -94,7 +94,7 @@ static int cache_entry_name(const char *name, int kind) {
                       !strcmp(suffix, ".zcc"))
          : kind == 4 ? !strcmp(suffix, ".zo")
                      : (!strcmp(suffix, ".so") || !strcmp(suffix, ".so.sha256") ||
-                        !strcmp(suffix, ".lock"));
+                        !strcmp(suffix, ".code") || !strcmp(suffix, ".lock"));
 }
 
 /* One scanner, independent of the inherited reader/deletion lease. Automatic
@@ -106,6 +106,11 @@ static int cache_entry_name(const char *name, int kind) {
 #endif
 #ifndef CACHE_SCAN_NS
 #define CACHE_SCAN_NS UINT64_C(25000000)
+#endif
+/* Counting may take many slices, one for each command. Commands that follow each other
+ * within a second share one. Removing files does not wait. */
+#ifndef CACHE_SCAN_PAUSE
+#define CACHE_SCAN_PAUSE 1
 #endif
 #define CACHE_SCAN_LEVELS 21
 static const char *cache_flat[] = {"artifacts", "frontend", "native", "objects",
@@ -508,6 +513,7 @@ typedef struct {
   int parent;
   CacheFrame *frame;
   size_t count;
+
   struct {
     char name[256];
     struct stat seen;
@@ -530,7 +536,8 @@ static void cache_flush(CacheBatch *batch, CacheScan *scan) {
 }
 
 static void cache_candidate(CacheBatch *batch, int parent, const char *name,
-                            const struct stat *seen, CacheScan *scan, CacheFrame *frame) {
+                            const struct stat *seen, CacheScan *scan,
+                            CacheFrame *frame) {
   int fd;
   if (cache_unused(parent, name, frame, &fd)) {
     cache_remove_checked(parent, name, seen, scan, 0, frame);
@@ -729,6 +736,13 @@ static void cache_maintain(void) {
       !fstatat(cache_root, ".retention-scan", &st, AT_SYMLINK_NOFOLLOW) &&
       now - st.st_mtime < 300 && !cache_pressure()) {
     cache_status = "scan interval";
+    close(scanner);
+    return;
+  }
+  if (pending && !scan.deleting && !cache_force &&
+      !fstatat(cache_root, ".retention-state", &st, AT_SYMLINK_NOFOLLOW) &&
+      st.st_mtime <= now && now - st.st_mtime < CACHE_SCAN_PAUSE && !cache_pressure()) {
+    cache_status = "scan pause";
     close(scanner);
     return;
   }

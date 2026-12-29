@@ -23,9 +23,9 @@ def main():
         source = work / 'program.c'
         image = work / 'program.zx'
 
-        def marker():
+        def marker(kind='scan-3'):
             digest = hashlib.sha256(image.read_bytes()).hexdigest()
-            key = hashlib.sha256(('ziran-provider-scan-2:' + digest).encode()).hexdigest()
+            key = hashlib.sha256((f'ziran-provider-{kind}:' + digest).encode()).hexdigest()
             return apps / 'verified' / key
 
         def launch():
@@ -35,6 +35,7 @@ def main():
         # Keep the path and length identical while the output changes. Each
         # program calls into the host from a non-initializer function.
         previous = None
+        names = 'references-1'
         for value in (11, 12):
             source.write_text('#include <stdio.h>\n#include <ziran_value.h>\n'
                               'static int has_args(void) { return zxv_is_array(\n'
@@ -45,12 +46,12 @@ def main():
                 'printf("%u\\n", x); return 0; }\n')
             subprocess.run([HOST, 'build', source, '-o', image], cwd=ROOT, env=env, check=True)
             assert image.stat().st_size >= 256 * 1024
-            assert not marker().exists()
+            assert not marker().exists() and not marker(names).exists()
             for _ in range(2):
                 result = launch()
                 assert result.returncode == 0, result.stderr
                 assert result.stdout == f'{sum(range(3000)) + value}\n'.encode()
-                assert marker().is_file()
+                assert marker().is_file() and marker(names).is_file()
             # A large regular file uses a sealed descriptor. Streaming the same
             # bytes still goes through the normal stdin image reader.
             streamed = subprocess.run([HOST, 'run', '-'], cwd=ROOT, env=env,
@@ -66,17 +67,27 @@ def main():
             if previous is not None:
                 damaged.append(previous)
             for bad in damaged:
+                # The list of names comes first. Without it the index is read.
+                marker(names).unlink()
                 marker().write_bytes(bad)
                 result = launch()
                 assert result.returncode == 0, result.stderr
                 assert result.stdout == f'{sum(range(3000)) + value}\n'.encode()
                 assert marker().read_bytes() == record, 'index was not repaired'
             previous = record
+            listed = marker(names).read_bytes()
+            for bad in (b'', listed[:-1], listed + b'x', b'?' + listed[1:],
+                        listed[:len(listed) // 2] + b'?' + listed[len(listed) // 2 + 1:], record):
+                marker(names).write_bytes(bad)
+                result = launch()
+                assert result.returncode == 0, result.stderr
+                assert result.stdout == f'{sum(range(3000)) + value}\n'.encode()
+                assert marker(names).read_bytes() == listed, 'list was not repaired'
         with image.open('ab') as out:
             out.write(b'bad')
         assert launch().returncode != 0
-        assert not marker().exists()
-    print('PASS repeated provider discovery, damaged and swapped indexes, changed content and rejected image')
+        assert not marker().exists() and not marker(names).exists()
+    print('PASS repeated provider discovery, damaged and swapped indexes and lists, changed content and rejected image')
 
 
 if __name__ == '__main__':

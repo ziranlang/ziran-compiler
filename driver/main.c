@@ -8,6 +8,7 @@
 #ifndef ZX_PORTABLE
 #include "checkout.h"
 #include "../../zx/sha256.h"
+#include "../../zx/host_bindings.h"
 #include "cache_retention.h"
 #endif
 #include "../frontends/python/parser.h"
@@ -84,6 +85,159 @@ static void record_providers(const ZxProgram *program, const char digest[65]) {
 }
 #endif
 
+#if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
+enum { REFERENCE_WORDS = 1 << 16 };
+
+/* Words of a list under construction. A list that has no room left keeps no words. */
+typedef struct {
+  uint32_t *words;
+  size_t length;
+} References;
+
+static void add_word(References *list, uint32_t word) {
+  if (list->words && list->length < REFERENCE_WORDS) {
+    list->words[list->length++] = word;
+  } else {
+    free(list->words);
+    list->words = NULL;
+  }
+}
+
+static void add_name(References *list, const ZxHeap *name) {
+  add_word(list, name ? name->length : 0);
+  for (uint32_t i = 0; name && i < name->length; i++) {
+    /* The names are kept for making UTF-8 text again. */
+    add_word(list, name->text[i]);
+    if (!name->text[i] || name->text[i] >= 128) {
+      free(list->words);
+      list->words = NULL;
+    }
+  }
+}
+
+/* What provider discovery reads of a program: whether it has a view, and its distinct
+ * references to services, native modules and builtin providers. Discovery also reads
+ * the module that calls a native function. It looks at more than that in a program with
+ * another image inside or with a reference to the HTML document, which keep no list. */
+static void record_references(const ZxProgram *program, const char digest[65]) {
+  for (uint32_t i = 0; i < program->resource_count; i++) {
+    if (!strcmp(program->resources[i].mime, "application/vnd.ziran.zx")) {
+      return;
+    }
+  }
+  References list = {malloc(REFERENCE_WORDS * sizeof(uint32_t)), 0};
+  add_word(&list, program->view >= 0);
+  for (uint32_t i = 0; list.words && i < program->function_count; i++) {
+    const ZxFunction *fn = program->functions + i;
+    for (uint32_t j = 0; list.words && j < fn->length; j++) {
+      const ZxInstruction *code = fn->code + j;
+      int builtin = code->op == ZX_OP_BUILTIN;
+      int native = code->op == ZX_OP_NATIVE;
+      if (builtin ? !driver_builtin_provider(code->args[1])
+                  : !native && code->op != ZX_OP_SERVICE &&
+                        code->op != ZX_OP_VALUE_SERVICE) {
+        continue;
+      }
+      const ZxHeap *name = builtin ? NULL : program->strings[code->args[1]].heap;
+      if (native && zx_html_binding(name)) {
+        free(list.words);
+        return;
+      }
+      size_t start = list.length;
+      add_word(&list, 0);
+      add_word(&list, code->op);
+      add_word(&list, builtin ? code->args[1] : 0);
+      add_name(&list, name);
+      add_name(&list,
+               native ? program->strings[program->modules[fn->module].id].heap : NULL);
+      if (!list.words) {
+        return;
+      }
+      size_t length = list.length - start;
+      list.words[start] = (uint32_t)length;
+      for (size_t at = 1; at < start; at += list.words[at]) {
+        if (!memcmp(list.words + at, list.words + start, length * sizeof *list.words)) {
+          list.length = start;
+          break;
+        }
+      }
+    }
+  }
+  if (list.words) {
+    zx_digest_record_index(digest, (const unsigned char *)list.words,
+                           list.length * sizeof *list.words);
+    free(list.words);
+  }
+}
+
+static void *zeroed(size_t count, size_t size) {
+  void *result = calloc(count, size);
+  if (!result) {
+    zx_error("out of memory");
+  }
+  return result;
+}
+
+static const uint32_t *read_name(ZxRuntime *runtime, const uint32_t *words,
+                                 ZxValue *name) {
+  uint32_t length = *words++;
+  char *text = zeroed((size_t)length + 1, 1);
+  for (uint32_t i = 0; i < length; i++) {
+    text[i] = (char)words[i];
+  }
+  *name = zx_utf8(runtime, text);
+  free(text);
+  return words + length;
+}
+
+/* Makes a program that has only the references of the image: a function and a module
+ * for each. zx_digest_index has checked that this executable wrote the list. */
+static int load_references(ZxRuntime *runtime, const char digest[65]) {
+  size_t size;
+  uint32_t *words = (uint32_t *)(void *)zx_digest_index(
+      digest, REFERENCE_WORDS * sizeof(uint32_t), &size);
+  if (!words) {
+    return 0;
+  }
+  size_t length = size / sizeof *words;
+  uint32_t count = 0;
+  for (size_t at = 1; at < length; at += words[at]) {
+    count++;
+  }
+  ZxProgram *program = &runtime->program;
+  program->view = words[0] ? 0 : -1;
+  program->entry = -1;
+  program->functions = zeroed((size_t)count + 1, sizeof *program->functions);
+  program->modules = zeroed((size_t)count + 1, sizeof *program->modules);
+  program->strings = zeroed(2 * (size_t)count + 1, sizeof *program->strings);
+  program->function_count = program->module_count = count;
+  program->string_count = 2 * count;
+  const uint32_t *next = words + 1;
+  for (uint32_t i = 0; i < count; i++) {
+    ZxInstruction *code = zeroed(1, sizeof *code);
+    code->op = next[1];
+    code->args = zeroed(2, sizeof *code->args);
+    code->args[1] = next[1] == ZX_OP_BUILTIN ? next[2] : 2 * i;
+    next = read_name(runtime, next + 3, &program->strings[2 * i]);
+    next = read_name(runtime, next, &program->strings[2 * i + 1]);
+    program->modules[i].id = 2 * i + 1;
+    program->functions[i].module = i;
+    program->functions[i].length = 1;
+    program->functions[i].code = code;
+  }
+  free(words);
+  return 1;
+}
+
+/* The key of a fact that is kept about the image with IMAGE_DIGEST. */
+static void image_key(const char *fact, const char image_digest[65], char digest[65]) {
+  ZxSha256 sum = zx_sha256_begin();
+  zx_sha256_update(&sum, fact, strlen(fact));
+  zx_sha256_update(&sum, image_digest, 64);
+  zx_sha256_finish(sum, digest);
+}
+#endif
+
 /* Only a full decode by this executable can authorize selective discovery.
    The runner keeps its own validation records and still checks called bodies.
    Hash the same immutable bytes we pass on, never a path or timestamp. */
@@ -92,12 +246,16 @@ static void load_for_run(ZxRuntime *runtime, CompilerImage image,
   (void)image_digest;
 #if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
   if (image.length >= 256 * 1024) {
-    static const char key[] = "ziran-provider-scan-2:";
-    char input[sizeof key + 64], digest[65];
-    memcpy(input, key, sizeof key - 1);
-    zx_sha256_hex((const char *)image.data, image.length, image_digest);
-    memcpy(input + sizeof key - 1, image_digest, 65);
-    zx_sha256_hex(input, sizeof input - 1, digest);
+    char digest[65], references[65];
+    /* driver_snapshot has hashed the bytes that it copied and sealed. */
+    if (!image_digest[0]) {
+      zx_sha256_hex((const char *)image.data, image.length, image_digest);
+    }
+    image_key("ziran-provider-references-1:", image_digest, references);
+    if (load_references(runtime, references)) {
+      return;
+    }
+    image_key("ziran-provider-scan-3:", image_digest, digest);
     size_t size;
     unsigned char *index = zx_digest_index(digest, image.length / 8 + 1, &size);
     if (index) {
@@ -109,10 +267,12 @@ static void load_for_run(ZxRuntime *runtime, CompilerImage image,
         }
       }
       free(index);
+      record_references(&runtime->program, references);
       return;
     }
     zx_load_static(runtime, image.data, image.length);
     record_providers(&runtime->program, digest);
+    record_references(&runtime->program, references);
     return;
   }
 #endif
@@ -605,7 +765,7 @@ int main(int argc, char **argv) {
              !strcmp(command, "encode")) {
 #if defined(__linux__) && !defined(__ANDROID__) && !defined(ZX_PORTABLE)
     if (!strcmp(command, "run") && strcmp(input, "-")) {
-      image_fd = driver_snapshot(input, &image);
+      image_fd = driver_snapshot(input, &image, run_digest);
     }
 #endif
     if (image_fd < 0) {
