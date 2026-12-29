@@ -1016,6 +1016,9 @@ static Node *type_atom(Parser *p) {
     Lexer look = *l;
     lex_next(&look);
     int function = token_is(&look, ")") || token_is(&look, "...");
+    if (token_is(&look, "[") || token_is(&look, "{")) {
+      function = parse_pattern_signature(*l);
+    }
     if (look.token.kind == TOK_NAME) {
       int modifier = token_is(&look, "public") || token_is(&look, "private") ||
                      token_is(&look, "protected") || token_is(&look, "readonly");

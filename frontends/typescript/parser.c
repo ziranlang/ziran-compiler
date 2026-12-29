@@ -370,6 +370,34 @@ static Node *ambient_binding(Node *name, Node *annotation) {
   return vars;
 }
 
+static void signature_bindings(Node *pattern, int implicit, int nested) {
+  for (Node *part = pattern->items; part; part = part->next) {
+    if (part->kind == N_EMPTY || !part->a) {
+      continue;
+    }
+    int untyped = implicit && !part->b &&
+                  !((part->flags & F_REST) &&
+                    (pattern->kind == N_OBJECT || part == pattern->items));
+    if (part->a->kind != N_NAME) {
+      signature_bindings(part->a, untyped, 1);
+      continue;
+    }
+    int renamed =
+        pattern->kind == N_OBJECT && part->text && part->a->start != part->start;
+    if (renamed) {
+      source_diagnostic(part->source, part->a->start,
+                        "TS2842: '%s' is an unused renaming of '%s'. Did you intend to "
+                        "use it as a type annotation?",
+                        part->a->text, part->text);
+    }
+    if (untyped && (nested || !renamed)) {
+      source_diagnostic(part->source, part->a->start,
+                        "TS7031: Binding element '%s' implicitly has an 'any' type.",
+                        part->a->text);
+    }
+  }
+}
+
 void signature_parameters(Node *params, int function_type) {
   for (Node *param = params; param; param = param->next) {
     /* Signatures have no function body scope in which to bind parameters. */
@@ -394,10 +422,10 @@ void signature_parameters(Node *params, int function_type) {
           param->source, param->start,
           "TS2371: A parameter initializer is only allowed in an implementation.");
     }
-    if (!param->annotation && !param->b) {
-      if (param->a->kind != N_NAME) {
-        frontend_implicit_bindings(param->a);
-      } else if (function_type) {
+    if (param->a->kind != N_NAME) {
+      signature_bindings(param->a, !param->annotation && !param->b, 0);
+    } else if (!param->annotation && !param->b) {
+      if (function_type) {
         /* A parameter named after a type receives a more specific suggestion.
          * Resolve it after local type declarations have been bound. */
         param->flags |= F_SIGNATURE_PARAMETER;
@@ -745,6 +773,10 @@ static void template_ahead(Lexer *l, unsigned depth) {
 }
 
 static int arrow_ahead(Lexer from, int branch, int async);
+
+int parse_pattern_signature(Lexer from) {
+  return arrow_ahead(from, 0, 0);
+}
 
 /* A generic function type may name one bare parameter, which generic_ahead
  * leaves to JSX in TSX. Read past its ">" only where "(" follows. */
