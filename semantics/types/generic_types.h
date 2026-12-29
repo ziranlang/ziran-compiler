@@ -494,6 +494,7 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
     }
   }
   GenericExpansion *growing = NULL;
+  int descending = -1;
   for (GenericExpansion *p = f->expansions; p; p = p->previous) {
     if (p->declaration != decl) {
       continue;
@@ -531,7 +532,21 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
         }
       }
     }
-    if (!growing &&
+    if (descending < 0) {
+      descending = 0;
+      /* A recursive path can advance into an existing member of its input.
+       * Compare with the nearest use, but still check all ancestors for cycles. */
+      Type *parent = p->use->items ? p->use->items->type : NULL;
+      if (!fresh && parent && use->items && body && body->kind == N_TYPE_CONDITIONAL) {
+        for (Symbol *field = parent->properties; field; field = field->next) {
+          if (field->type == use->items->type && field->type != parent) {
+            descending = 1;
+            break;
+          }
+        }
+      }
+    }
+    if (!growing && !descending &&
         (fresh || (p->use->source == use->source && p->use->start == use->start)) &&
         !consumes_tuple(p->use->items, use->items)) {
       growing = p;
@@ -847,6 +862,16 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
                                  const InferencePath *path) {
   if (!pattern || !value) {
     return NULL;
+  }
+  if (pattern->kind == N_TYPE_TEMPLATE && value->kind == TYPE_LITERAL &&
+      value->element->kind == ZX_STRING) {
+    const char *capture = NULL;
+    size_t length = 0;
+    if (check_template_shape(pattern, value->name, param, &capture, &length) &&
+        capture) {
+      return frontend_literal(
+          f, &(Node){.text = source_text(&f->arena, capture, length)}, ZX_STRING);
+    }
   }
   if (pattern->kind == N_TYPE_INFER && !strcmp(pattern->text, param)) {
     return value;
@@ -1770,6 +1795,10 @@ static Type *instantiate_inferred_result(Frontend *f, Scope *local, Type *result
 /* A generic signature is bound after selection. Before that only the kind of
  * an argument and the parameter count of a function can rule it out. */
 static int overload_shape(Type *value, Type *parameter) {
+  if (parameter->syntax && parameter->syntax->kind == N_TYPE_TEMPLATE &&
+      value->kind == TYPE_LITERAL && value->element->kind == ZX_STRING) {
+    return check_template_shape(parameter->syntax, value->name, NULL, NULL, NULL);
+  }
   if (parameter->syntax && parameter->syntax->kind == N_TYPE_PARAMETER) {
     /* A primitive bound is already known before inference. A dependent
      * constraint must wait until all of the type arguments are available. */

@@ -105,7 +105,8 @@ static int matches_placeholder(Type *type, const char *text, size_t length) {
 
 /* Match literal separators in order. Adjacent placeholders consume one
  * character each until the final placeholder or a non-empty separator. */
-static int matches_template(Node *span, const char *text, size_t size) {
+static int match_spans(Node *span, const char *text, size_t size, int infer,
+                       const char *parameter, const char **capture, size_t *captured) {
   const char *limit = text + size;
   while (span) {
     size_t length = strlen(span->text);
@@ -134,13 +135,31 @@ static int matches_template(Node *span, const char *text, size_t size) {
         end++;
       }
     }
-    if (!end || end > limit || !matches_placeholder(span->type, text, end - text)) {
+    if (!end || end > limit ||
+        (!infer && !matches_placeholder(span->type, text, end - text))) {
       return 0;
+    }
+    Node *slot = span->a;
+    if (parameter && slot && slot->kind == N_TYPE_NAME && !slot->items &&
+        !strcmp(slot->text, parameter)) {
+      *capture = text;
+      *captured = end - text;
     }
     text = end;
     span = span->next;
   }
   return text == limit;
+}
+
+static int matches_template(Node *span, const char *text, size_t size) {
+  return match_spans(span, text, size, 0, NULL, NULL, NULL);
+}
+
+/* Generic overloads have no concrete slot types yet. Match the separators
+ * and optionally infer a named slot from the same boundaries. */
+int check_template_shape(Node *pattern, const char *text, const char *parameter,
+                         const char **capture, size_t *length) {
+  return match_spans(pattern->items, text, strlen(text), 1, parameter, capture, length);
 }
 
 /* With the same fixed text, each source placeholder must fit the
@@ -156,4 +175,36 @@ static int compatible_templates(Node *from, Node *to, unsigned depth) {
     }
   }
   return !from && !to;
+}
+
+/* Compare the whole finite bound as a source. Keep the original template
+ * symbolic in target position, where a particular T may be narrower. */
+static int template_bound_fits(Node *span, Type *bound, const char *mapping,
+                               Type *target, unsigned depth) {
+  if (!bound || depth > 64) {
+    return 0;
+  }
+  if (bound->kind == TYPE_UNION) {
+    return template_bound_fits(span, bound->element, mapping, target, depth + 1) &&
+           template_bound_fits(span, bound->result, mapping, target, depth + 1);
+  }
+  if (bound->kind != TYPE_LITERAL || bound->element->kind != ZX_STRING) {
+    return 0;
+  }
+  char *mapped = mapping ? frontend_map_string(mapping, bound->name) : NULL;
+  const char *value = mapped ? mapped : bound->name;
+  size_t length = strlen(value);
+  char *text = malloc(span->text_length + length + span->next->text_length + 1);
+  if (!text) {
+    zx_error("out of memory");
+  }
+  memcpy(text, span->text, span->text_length);
+  memcpy(text + span->text_length, value, length);
+  memcpy(text + span->text_length + length, span->next->text,
+         span->next->text_length + 1);
+  Type literal = {.kind = TYPE_LITERAL, .name = text, .element = bound->element};
+  int fits = check_assignable(&literal, target, depth + 1);
+  free(text);
+  free(mapped);
+  return fits;
 }

@@ -989,6 +989,22 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
     return assignable(from->element, to, depth + 1, path) &&
            assignable(from->result, to, depth + 1, path);
   }
+  if (from->kind == ZX_STRING && from->syntax &&
+      from->syntax->kind == N_TYPE_TEMPLATE &&
+      (to->kind == TYPE_UNION || to->kind == TYPE_LITERAL)) {
+    Node *span = from->syntax->items;
+    Type *input = span && span->next && !span->next->next ? span->type : NULL;
+    const char *mapping = NULL;
+    if (input && input->kind == ZX_STRING && input->syntax &&
+        input->syntax->kind == N_TYPE_NAME) {
+      mapping = input->syntax->text;
+      input = input->element;
+    }
+    if (input && input->syntax && input->syntax->kind == N_TYPE_PARAMETER &&
+        template_bound_fits(span, input->element, mapping, to, depth)) {
+      return 1;
+    }
+  }
   if (to->kind == TYPE_UNION) {
     if (from->kind == TYPE_UNKNOWN && !from->syntax && unknown_constituents(to) == 7) {
       return 1;

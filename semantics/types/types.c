@@ -2854,6 +2854,39 @@ static Type *specialized_signatures(Frontend *f, Scope *scope, Node *query,
   return result;
 }
 
+/* A union product with 100,000 or more alternatives is not representable.
+ * Saturate before multiplication, including nested template substitutions. */
+enum { union_limit = 100000 };
+
+static size_t product_width(size_t a, size_t b) {
+  return a && b > (union_limit - 1) / a ? union_limit : a * b;
+}
+
+static size_t union_width(Type *type, int templates) {
+  size_t width = 0;
+  while (type && type->kind == TYPE_UNION) {
+    width += union_width(type->result, templates);
+    if (width >= union_limit) {
+      return union_limit;
+    }
+    type = type->element;
+  }
+  if (!type || type->kind == TYPE_NEVER) {
+    return width;
+  }
+  if (templates && type->template_width) {
+    return width + type->template_width;
+  }
+  return width + 1;
+}
+
+static Type *oversized_union(Frontend *f, Node *n) {
+  source_diagnostic(
+      n->source, n->start,
+      "TS2590: Expression produces a union type that is too complex to represent.");
+  return frontend_primitive(f, TYPE_ANY);
+}
+
 /* The members of a union or an intersection nest to the left, one step for each.
    Resolves them from the innermost out, so that a long list needs no deep stack. */
 static void member_types(Frontend *f, Scope *scope, Node *n) {
@@ -2871,6 +2904,41 @@ static void member_types(Frontend *f, Scope *scope, Node *n) {
   size_t i = 0;
   for (Node *part = n->a; i < count; part = part->a) {
     parts[i++] = part;
+  }
+  /* Count the factors before constructing any intermediate intersection. */
+  if (n->kind == N_TYPE_INTERSECTION) {
+    /* Each distinct union at least doubles the product, so seventeen
+     * factors suffice to reach the limit. Repeating an alias is idempotent. */
+    Type *seen[17];
+    size_t width = 1, used = 0;
+    for (size_t j = count + 2; j; j--) {
+      Node *factor = j == count + 2 ? parts[count - 1]->a
+                     : j == 1       ? n->b
+                                    : parts[j - 2]->b;
+      Type *type = frontend_type(f, scope, factor);
+      if (type->kind == TYPE_NEVER) {
+        width = 0;
+      }
+      if (type->kind != TYPE_UNION || !width || width >= union_limit) {
+        continue;
+      }
+      size_t k = 0;
+      while (k < used && seen[k] != type) {
+        k++;
+      }
+      if (k == used) {
+        size_t choices = union_width(type, 0);
+        if (choices > 1) {
+          seen[used++] = type;
+        }
+        width = product_width(width, choices);
+      }
+    }
+    if (width >= union_limit) {
+      n->type = oversized_union(f, n);
+      free(parts);
+      return;
+    }
   }
   while (i) {
     frontend_type(f, scope, parts[--i]);
@@ -3084,15 +3152,6 @@ static const char *const web_interfaces[] = {"HTMLDocument",
                                              "ShadowRoot",
                                              "TreeWalker"};
 
-/* Count alternatives before allocating a Cartesian product of tuple slots. */
-static size_t tuple_choices(Type *t) {
-  if (t->kind != TYPE_UNION) {
-    return t->kind != TYPE_NEVER;
-  }
-  size_t width = tuple_choices(t->element);
-  return width >= 100000 ? width : width + tuple_choices(t->result);
-}
-
 /* A union in a variadic slot distributes over the entire tuple. Each
  * branch keeps its own arity and reuses the unaffected slot types. */
 static Type *tuple_alternatives(Frontend *f, Scope *scope, Node *tuple, Node *slot,
@@ -3133,6 +3192,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   }
   if (n->kind == N_TYPE_UNION || n->kind == N_TYPE_INTERSECTION) {
     member_types(f, scope, n);
+    if (n->type) {
+      return n->type;
+    }
   }
   Type *t = NULL;
   switch (n->kind) {
@@ -3725,14 +3787,24 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                       "position for functions and methods.");
     t = frontend_primitive(f, ZX_BOOLEAN);
     break;
-  case N_TYPE_TEMPLATE:
+  case N_TYPE_TEMPLATE: {
+    size_t width = 1;
     t = frontend_primitive(f, ZX_STRING);
     t->syntax = n;
     for (Node *span = n->items; span && span->a; span = span->next) {
       span->type = frontend_type(f, scope, span->a);
+      width = product_width(width, union_width(span->type, 1));
     }
+    if (!width) {
+      return n->type = frontend_primitive(f, TYPE_NEVER);
+    }
+    if (width >= union_limit) {
+      return n->type = oversized_union(f, n);
+    }
+    t->template_width = width;
     t = concrete_template(f, t);
     break;
+  }
   case N_TYPE_CONDITIONAL: {
     Scope *match = frontend_scope(f, scope, n);
     Type *value = frontend_type(f, scope, n->a);
@@ -3768,8 +3840,10 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       t = inferred->type;
       break;
     }
-    source_error(n->source, n->start,
-                 "TS1338: infer requires an extends clause in a conditional type");
+    source_diagnostic(n->source, n->start,
+                      "TS1338: infer requires an extends clause in a conditional type");
+    t = frontend_primitive(f, TYPE_ANY);
+    break;
   }
   case N_TYPE_QUERY: {
     int array_constructor = 0, promise_base = 0;
@@ -3886,6 +3960,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   case N_TYPE_INTERSECTION: {
     Type *left = frontend_type(f, scope, n->a);
     Type *right = frontend_type(f, scope, n->b);
+    if (left == right) {
+      return n->type = left;
+    }
     t = combined_keys(f, n, left, right);
     if (t) {
       break;
@@ -3909,6 +3986,10 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       t = frontend_primitive(f, TYPE_UNKNOWN);
       t->syntax = n;
       break;
+    }
+    if (left->kind == TYPE_UNION && right->kind == TYPE_UNION && left != right &&
+        product_width(union_width(left, 0), union_width(right, 0)) >= union_limit) {
+      return n->type = oversized_union(f, n);
     }
     t = intersect_types(f, left, right, 0);
     if (t->kind == TYPE_NEVER && left->syntax &&
@@ -4103,6 +4184,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   case N_TYPE_UNION: {
     Type *left = frontend_type(f, scope, n->a);
     Type *right = frontend_type(f, scope, n->b);
+    if (left == right) {
+      return n->type = left;
+    }
     t = combined_keys(f, n, left, right);
     if (t) {
       break;
@@ -4162,16 +4246,14 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         size_t count = 1;
         for (Node *p = item; p; p = p->next) {
           if (p->kind == N_TYPE_TUPLE_ITEM && (p->flags & F_REST) && p->a) {
-            size_t choices = tuple_choices(frontend_type(f, scope, p->a));
+            size_t choices = union_width(frontend_type(f, scope, p->a), 0);
             if (!choices) {
               return n->type = frontend_primitive(f, TYPE_NEVER);
             }
-            if (choices > 99999 / count) {
-              source_error(n->source, n->start,
-                           "TS2590: Expression produces a union type that is too "
-                           "complex to represent.");
+            count = product_width(count, choices);
+            if (count >= union_limit) {
+              return n->type = oversized_union(f, n);
             }
-            count *= choices;
           }
         }
         return n->type = tuple_alternatives(f, scope, n, item, spread);

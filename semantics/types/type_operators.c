@@ -193,9 +193,16 @@ static int key_subset(Type *source, Type *target, unsigned depth) {
     return 1;
   }
   Node *a = source->syntax, *b = target->syntax;
-  if (source->kind == TYPE_INDEXED && target->kind == TYPE_INDEXED &&
-      source->element == target->element && source->result == target->result) {
-    return 1;
+  if (source->kind == TYPE_INDEXED && target->kind == TYPE_INDEXED) {
+    while (source->kind == TYPE_INDEXED && target->kind == TYPE_INDEXED &&
+           source->result == target->result && depth++ < 48) {
+      source = source->element;
+      target = target->element;
+      if (source == target) {
+        return 1;
+      }
+    }
+    return 0;
   }
   if (a && a->kind == N_PROPERTY && (a->flags & F_MAPPED) && a->a &&
       a->a->kind == N_TYPE_KEYOF && a->a->a && a->d &&
@@ -280,9 +287,14 @@ Type *frontend_indexed(Frontend *f, Type *object, Type *key) {
        i < 64 && bound && bound->syntax && bound->syntax->kind == N_TYPE_PARAMETER;
        i++) {
     Node *constraint = bound->syntax->annotation;
+    /* Intersecting keyof with a primitive restricts the usable key set,
+     * while retaining the relationship with the original object. */
+    if (constraint && constraint->kind == N_TYPE_INTERSECTION) {
+      constraint = constraint->a->kind == N_TYPE_KEYOF ? constraint->a : constraint->b;
+    }
     if (constraint && constraint->kind == N_TYPE_KEYOF && constraint->a->type &&
         bound->element &&
-        (bound->element->kind == TYPE_UNION ||
+        (bound->element->kind == TYPE_UNION || object->kind == TYPE_INDEXED ||
          (object->syntax && object->syntax->kind == N_TYPE_PARAMETER)) &&
         frontend_key_subset(constraint->a->type, object)) {
       if (object->syntax && object->syntax->kind == N_TYPE_PARAMETER &&

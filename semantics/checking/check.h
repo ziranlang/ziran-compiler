@@ -128,6 +128,8 @@ int check_receiver_value(Node *);
 int check_derives_from(Node *, Node *);
 Type *frontend_parameter_tuple(Frontend *, Node *, Type *, size_t);
 int check_assignable(Type *, Type *, unsigned);
+int check_template_shape(Node *pattern, const char *text, const char *parameter,
+                         const char **capture, size_t *length);
 int check_numeric_index(Type *);
 int check_covers(Type *part, Type *);
 int check_implementation(Type *, Type *);
