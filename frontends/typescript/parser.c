@@ -4480,15 +4480,15 @@ static Node *parse_statement_body(Parser *p) {
     return n;
   }
   if (token_take(l, "with")) {
-    if (frontend_javascript_source(l->source)) {
-      source_syntax_error(l->source, n->start,
-                          "TS1101: with statements are not allowed in strict mode");
+    int javascript = frontend_javascript_source(l->source);
+    if (!javascript) {
+      source_diagnostic(l->source, n->start,
+                        "TS1101: with statements are not allowed in strict mode");
+      source_diagnostic(
+          l->source, n->start,
+          "TS2410: The 'with' statement is not supported. All symbols in a "
+          "'with' block will have type 'any'.");
     }
-    source_diagnostic(l->source, n->start,
-                      "TS1101: with statements are not allowed in strict mode");
-    source_diagnostic(l->source, n->start,
-                      "TS2410: The 'with' statement is not supported. All symbols in a "
-                      "'with' block will have type 'any'.");
     token_expect(l, "(");
     n->kind = N_EXPR;
     n->a = parse_expression(p, 1);
@@ -4499,6 +4499,12 @@ static Node *parse_statement_body(Parser *p) {
     p->in_with = 1;
     parse_statement(p);
     p->in_with = saved;
+    /* A strict-mode early error applies to a complete WithStatement. Report
+     * invalid grammar in either child before checking that restriction. */
+    if (javascript) {
+      source_syntax_error(l->source, n->start,
+                          "TS1101: with statements are not allowed in strict mode");
+    }
     return n;
   }
   if (token_take(l, "export")) {
