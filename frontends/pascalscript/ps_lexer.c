@@ -190,6 +190,12 @@ static void directive(Input *in, size_t at, size_t begin, size_t end) {
     include(in, at, arg);
     return;
   }
+  if (!strcmp(cmd, "event") || !strcmp(cmd, "command") || !strcmp(cmd, "cmd")) {
+    PsToken *token = append(in, !strcmp(cmd, "event") ? PS_EVENT : PS_COMMAND, at);
+    token->text = arg;
+    token->text_length = n;
+    return;
+  }
   if (!condition && strcmp(cmd, "define") && strcmp(cmd, "undef")) {
     source_error(s, at, "unsupported Pascal Script directive $%s", cmd);
   }

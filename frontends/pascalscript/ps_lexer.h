@@ -2,6 +2,9 @@
 #define ZIRAN_PS_LEXER_H
 #include "../../core/source.h"
 
+/* Active callback directives retain their argument and include location. */
+enum { PS_EVENT = 512, PS_COMMAND };
+
 /* Offsets are half-open byte ranges in the originating file. Names are
  * lowercase. Strings are decoded UTF-8 and may contain embedded zeroes.
  * Numbers retain their raw spelling. All punctuation uses TOK_OPERATOR. */
