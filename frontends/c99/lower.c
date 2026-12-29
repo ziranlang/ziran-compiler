@@ -137,6 +137,7 @@ struct CStatic {
   uint32_t literal_hash;
   int used;                /* a string literal whose address some code takes */
   CTableLiteral *literals; /* strings addressed by a removable const table */
+  CStatic *owner;          /* sole static initializer, or this literal if shared */
   uint32_t first, end;     /* removable table initialization */
   CWords users;            /* lowered functions that take this literal's address */
   CStatic *next;
@@ -152,8 +153,8 @@ typedef struct {
   CStatic **literal_slots;
   size_t literal_count, literal_capacity;
   size_t static_bytes;
-  int in_static_data; /* pre-scanning an object's static initializer */
-  uint32_t slots;     /* one static slot plus helpers plus functions */
+  CStatic *static_owner; /* object whose initializer is being scanned */
+  uint32_t slots;        /* one static slot plus helpers plus functions */
   uint32_t shared_module;
   int nonlocal_jumps;
   int own; /* A module of the program, not of a package it uses. */
@@ -511,9 +512,9 @@ static void prescan_object(CModule *m, CType *type, CExpr *init) {
 }
 
 static void prescan_static_data(CModule *m, CVar *var) {
-  m->in_static_data = 1;
+  m->static_owner = var->static_entry;
   prescan_object(m, var->type, var->init);
-  m->in_static_data = 0;
+  m->static_owner = NULL;
 }
 
 static void prescan_stmt(CModule *m, CStmt *s) {
@@ -587,7 +588,14 @@ static void prescan_expr(CModule *m, CExpr *e) {
   switch (e->kind) {
   case CX_STRING: {
     CStatic *literal = static_intern_string(m, e);
-    literal->used |= m->in_static_data;
+    if (m->static_owner) {
+      literal->used = 1;
+      if (!literal->owner) {
+        literal->owner = m->static_owner;
+      } else if (literal->owner != m->static_owner) {
+        literal->owner = literal;
+      }
+    }
     return;
   }
   case CX_INT:
@@ -4549,14 +4557,16 @@ static int same_static_users(const CStatic *a, const CStatic *b) {
                                      a->users.count * sizeof *a->users.data));
 }
 
-/* Combine adjacent strings with the same function users. A later table
- * reference can still retain the whole span through any of its strings. */
+/* Static initializer users are added after emission. Keep different owners
+ * and multiply referenced strings separate so a live table cannot retain
+ * a discarded table's private bytes. */
 static CStatic *emit_literal_run(Emit *e, CStatic *start) {
   CStatic *last = start;
   size_t size = start->length + start->unit;
   for (CStatic *s = start->next; s && !s->var && s->used; s = s->next) {
-    if (s->offset != start->offset + size || size >= 65536 ||
-        s->length + s->unit > 65536 - size || !same_static_users(start, s)) {
+    if (s->owner != start->owner || s->offset != start->offset + size ||
+        size >= 65536 || s->length + s->unit > 65536 - size ||
+        !same_static_users(start, s)) {
       break;
     }
     last = s;

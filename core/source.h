@@ -732,6 +732,7 @@ struct Frontend {
   SourceOverlay **include_inputs;
   /* Immutable raw C99 header tokens, shared only within this frontend arena. */
   struct C99HeaderTokens *c99_headers;
+  struct C99Word *c99_words;
   Arena arena;
   ZxRuntime *runtime;
   const char *compiler_root;

@@ -35,7 +35,13 @@ static const char *kind(int n) {
   }
 }
 
+/* Both names hash to the same initial slot as int. Replacing a cached
+   name must preserve earlier tokens and the keyword for later headers. */
 int main(void) {
+  int word1383 = 17, word1464 = 25;
+  if (word1383 + word1464 != 42) {
+    return 1;
+  }
   struct point points[COUNT];
   for (int i = 0; i < COUNT; i++) {
     points[i] = (struct point){i, 2 * i + 1};

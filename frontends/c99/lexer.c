@@ -187,14 +187,14 @@ int c99_number_token(CTok *t) {
   return 1;
 }
 
-/* Seed each file with the language keywords. Other names may displace one
+/* Seed each frontend with the language keywords. Other names may displace one
  * another, but their spellings live in the arena for as long as the tokens. */
-enum { WORD_SLOTS = 256 };
+enum { WORD_SLOTS = 1024 };
 
 _Static_assert(sizeof keywords / sizeof *keywords < WORD_SLOTS,
                "reserve a slot for names");
 
-typedef struct {
+typedef struct C99Word {
   const char *text;
   size_t length;
   int kind;
@@ -430,11 +430,18 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
   size_t saved_line = c->line;
   c->file = path;
   c->line = 1;
-  Word words[WORD_SLOTS] = {0};
-  for (size_t k = 0; k < sizeof keywords / sizeof *keywords; k++) {
-    const char *name = keywords[k].name;
-    size_t n = strlen(name);
-    *word_slot(words, name, n, word_hash(name, n)) = (Word){name, n, keywords[k].kind};
+  /* Headers and command-line definitions use the same arena as the source.
+     Only immutable spellings and their lexical kinds cross file boundaries. */
+  Word *words = c->frontend->c99_words;
+  if (!words) {
+    words = source_alloc(&c->frontend->arena, WORD_SLOTS * sizeof *words);
+    for (size_t k = 0; k < sizeof keywords / sizeof *keywords; k++) {
+      const char *name = keywords[k].name;
+      size_t n = strlen(name);
+      *word_slot(words, name, n, word_hash(name, n)) =
+          (Word){name, n, keywords[k].kind};
+    }
+    c->frontend->c99_words = words;
   }
   text = logical_lines(c, text, &length);
   /* Reserve a typical token density, capped for large comments and strings. */
