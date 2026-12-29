@@ -738,7 +738,8 @@ static void hot_code_file(Driver *d, ZxValue key, const char *path) {
 
 /* Lets the runner compile the busiest functions of a program that keeps computing,
  * and start with them the next time. */
-static ZxValue hot_code(Driver *d, const char *runner, CompilerImage image) {
+static ZxValue hot_code(Driver *d, const char *runner, CompilerImage image,
+                        char digest[65]) {
   static const char *const measured[] = {
       "ZIRAN_ZX01_JIT",       "ZIRAN_EXECUTION_PROFILE", "ZIRAN_ZX01_TRAIN",
       "ZIRAN_MODULE_PROFILE", "ZIRAN_NATIVE_PROFILE",    "ZIRAN_CPU_PROFILE",
@@ -761,8 +762,11 @@ static ZxValue hot_code(Driver *d, const char *runner, CompilerImage image) {
     free(compiler);
     return zx_void();
   }
-  char digest[65], name[80];
-  zx_sha256_hex((const char *)image.data, image.length, digest);
+  char name[80];
+  /* Saved images may already have been hashed for provider discovery. */
+  if (!digest[0]) {
+    zx_sha256_hex((const char *)image.data, image.length, digest);
+  }
   ZxValue key = zx_array(r, NULL, 0);
   key_text(d, key, "zx-hot-code-1");
   key_text(d, key, digest);
@@ -1008,7 +1012,8 @@ static const char *write_launch(Driver *d, const char *directory, const char *ro
 }
 
 _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage image,
-                                char **args, HostLock *package_lock) {
+                                char digest[65], char **args, HostLock *package_lock) {
+  (void)digest;
   int discover = 1;
   HostProviders providers = {0};
   const char *runner = prepare_runner(d, &discover, &providers);
@@ -1046,7 +1051,7 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
      leave this launch private. Configuration and app data are never shared. */
   (void)fcntl(image_fd, F_ADD_SEALS,
               F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL);
-  hot = hot_code(d, runner, image);
+  hot = hot_code(d, runner, image, digest);
 #endif
   pass_descriptors(d, image_fd, modules, hot);
   driver_argument(d, input);

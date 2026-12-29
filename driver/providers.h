@@ -30,7 +30,7 @@ void driver_ui_sources(Driver *, int data);
 void driver_ui_libraries(Driver *compile, Driver *link);
 int driver_web(Driver *, const char *output);
 void driver_package_flags(Driver *, char *);
-_Noreturn void driver_run_image(Driver *, const char *, CompilerImage, char **,
-                                HostLock *);
+_Noreturn void driver_run_image(Driver *, const char *, CompilerImage, char[65],
+                                char **, HostLock *);
 
 #endif

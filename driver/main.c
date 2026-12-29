@@ -62,13 +62,16 @@ static CompilerImage read_image(Driver *d, const char *input) {
 /* Only a full decode by this executable can authorize selective discovery.
    The runner keeps its own validation records and still checks called bodies.
    Hash the same immutable bytes we pass on, never a path or timestamp. */
-static void load_for_run(ZxRuntime *runtime, CompilerImage image) {
+static void load_for_run(ZxRuntime *runtime, CompilerImage image,
+                         char image_digest[65]) {
+  (void)image_digest;
 #if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
   if (image.length >= 256 * 1024) {
-    char key[] = "ziran-provider-scan-1:";
+    static const char key[] = "ziran-provider-scan-1:";
     char input[sizeof key + 64], digest[65];
     memcpy(input, key, sizeof key - 1);
-    zx_sha256_hex((const char *)image.data, image.length, input + sizeof key - 1);
+    zx_sha256_hex((const char *)image.data, image.length, image_digest);
+    memcpy(input + sizeof key - 1, image_digest, 65);
     zx_sha256_hex(input, sizeof input - 1, digest);
     if (zx_digest_verified(digest)) {
       zx_load_providers(runtime, image.data, image.length);
@@ -520,6 +523,7 @@ int main(int argc, char **argv) {
   }
   free(cwd);
   CompilerImage image = {0};
+  char run_digest[65] = {0};
   PythonScript script = {.compiler_root = d.root};
   SourceOverlay snapshot = {0};
 #ifdef __linux__
@@ -565,7 +569,7 @@ int main(int argc, char **argv) {
              !strcmp(command, "encode")) {
     image = read_image(&d, input);
     if (!strcmp(command, "run")) {
-      load_for_run(&runtime, image);
+      load_for_run(&runtime, image, run_digest);
     } else {
       zx_load(&runtime, image.data, image.length);
     }
@@ -608,7 +612,7 @@ int main(int argc, char **argv) {
         python_write_script(&script, image);
       }
     }
-    driver_run_image(&d, input, image, argv + program_first, package_fd);
+    driver_run_image(&d, input, image, run_digest, argv + program_first, package_fd);
   } else if (!strcmp(command, "package")) {
     driver_package_host(&d, input, output, image);
   } else if (aot) {
