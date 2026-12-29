@@ -983,6 +983,12 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
     if (spread && !from->readonly_array && depth < 64) {
       return assignable(spread, to, depth + 1, path);
     }
+    /* A join can hold several views of one parameter, narrowed differently on
+     * each path. The union fits when every member does. */
+    if (from->kind == TYPE_UNION && !from->syntax && depth < 64) {
+      return assignable(from->element, to, depth + 1, path) &&
+             assignable(from->result, to, depth + 1, path);
+    }
     /* The constraint supplies an upper bound, not a concrete substitute for
      * the target. U extends T is assignable to T, including via V extends U. */
     if (from == to || from->kind == TYPE_ANY) {
