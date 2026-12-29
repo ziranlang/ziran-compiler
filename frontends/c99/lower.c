@@ -2313,6 +2313,30 @@ static uint32_t typed_value(Emit *e, CExpr *expr) {
     return typed_number(e, expr->type, expr->number);
   case CX_NAME:
     return typed_integer(e, expr->type, (uint64_t)((CVar *)expr->cast)->enum_value);
+  case CX_POPCOUNT:
+  case CX_CTZ: {
+    /* Count bits in each byte using only the operand's unsigned word width.
+     * For ctz, isolate the low set bit and count the ones below it. */
+    uint32_t value = typed_value(e, expr->a), kind = typed_kind(expr->a->type);
+    unsigned width = kind == ZX01_I64 ? 64 : 32;
+    uint64_t ones = width == 64 ? UINT64_MAX : UINT32_MAX;
+    if (expr->kind == CX_CTZ) {
+      uint32_t neg = typed_op(e, kind, ZX01_NEG, value, value);
+      value = typed_op(e, kind, ZX01_BAND, value, neg);
+      value = typed_op(e, kind, ZX01_SUB, value, typed_const(e, kind, 1));
+    }
+    for (unsigned bits = 1; bits <= 4; bits *= 2) {
+      uint32_t mask = typed_const(e, kind, ones / ((1u << bits) + 1));
+      uint32_t lo = typed_op(e, kind, ZX01_BAND, value, mask);
+      uint32_t hi = typed_op(e, kind, ZX01_LSHR, value, typed_const(e, kind, bits));
+      hi = typed_op(e, kind, ZX01_BAND, hi, mask);
+      value = typed_op(e, kind, ZX01_ADD, lo, hi);
+    }
+    /* The high byte of the product sums all byte counts without carry. */
+    value = typed_op(e, kind, ZX01_MUL, value, typed_const(e, kind, ones / 255));
+    value = typed_op(e, kind, ZX01_LSHR, value, typed_const(e, kind, width - 8));
+    return typed_cast(e, value, expr->a->type, expr->type);
+  }
   case CX_BSWAP: {
     /* Exchange adjacent bytes, then adjacent pairs and finally words.
      * Evaluate the operand once, even if it reads volatile storage. */
@@ -4707,6 +4731,8 @@ static int static_data(CExpr *x) {
     return (x->op == '&' && static_address(x->a)) ||
            ((x->op == '+' || x->op == '-' || x->op == '~' || x->op == '!') &&
             static_data(x->a));
+  case CX_POPCOUNT:
+  case CX_CTZ:
   case CX_BSWAP:
   case CX_CAST:
     return static_data(x->a);

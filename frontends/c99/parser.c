@@ -324,6 +324,21 @@ static uint64_t const_eval(C99 *c, CExpr *e) {
       return const_integer_bits(bits, e->type);
     }
     return const_integer_bits(const_eval(c, e->a), e->type);
+  case CX_POPCOUNT:
+  case CX_CTZ: {
+    uint64_t bits = const_eval(c, e->a), count = 0;
+    if (e->kind == CX_CTZ) {
+      if (!bits) {
+        c99_error(c, e->line, e->file, "zero argument to trailing zero count");
+      }
+      bits = (bits & -bits) - 1;
+    }
+    while (bits) {
+      bits &= bits - 1;
+      ++count;
+    }
+    return count;
+  }
   case CX_BSWAP: {
     uint64_t input = const_eval(c, e->a), result = 0;
     size_t bytes = c99_sizeof(c, e->type);
@@ -1294,6 +1309,25 @@ static CExpr *primary_expression(C99 *c) {
       CExpr *atomic = atomic_expression(c, name + 9, location);
       if (atomic) {
         return atomic;
+      }
+    }
+    if (!strncmp(name, "__builtin_", 10)) {
+      const char *op = name + 10;
+      int pop = !strcmp(op, "popcount") || !strcmp(op, "popcountl") ||
+                !strcmp(op, "popcountll");
+      if (pop || !strcmp(op, "ctz") || !strcmp(op, "ctzl") || !strcmp(op, "ctzll")) {
+        expect(c, '(', "'('");
+        CExpr *arg = assignment_expression(c);
+        expect(c, ')', "')'");
+        if (!c99_is_arithmetic(arg->type)) {
+          c99_error(c, location->line, location->file, "%s requires a number", name);
+        }
+        CExpr *count = new_expr(c, pop ? CX_POPCOUNT : CX_CTZ);
+        count->type = c99_int_type(C_INT);
+        const char *suffix = op + (pop ? 8 : 3);
+        CType *input = c99_int_type(!*suffix ? C_UINT : suffix[1] ? C_ULLONG : C_ULONG);
+        count->a = cast_expr(c, arg, input);
+        return count;
       }
     }
     if (!strcmp(name, "__builtin_bswap16") || !strcmp(name, "__builtin_bswap32") ||
@@ -2305,6 +2339,7 @@ static int constant_condition(CExpr *e) {
   switch (e->kind) {
   case CX_INT:
     return 1;
+  case CX_POPCOUNT:
   case CX_BSWAP:
   case CX_CAST:
     return constant_condition(e->a);

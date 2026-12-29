@@ -41,6 +41,28 @@ int main(void) {
   return swapped != 0x04030201 || __builtin_bswap32(-1) != UINT32_MAX;
 }
 '''
+COUNTS = '''#include <stdint.h>
+_Static_assert(__builtin_popcount(-1) == 32, "unsigned conversion");
+_Static_assert(__builtin_popcount(0x100000001ULL) == 1, "truncate before count");
+_Static_assert(__builtin_ctzll(1ULL << 63) == 63, "high bit");
+_Static_assert(__builtin_popcountl(~0UL) == 64, "unsigned long");
+static int zeros = __builtin_ctzl(0x100000000UL);
+int main(void) {
+  volatile uint64_t values[] = {0, UINT64_MAX, 0x8000000100000000ULL, 0x80000004};
+  int i = 0;
+  if (__builtin_popcount(values[i++]) || i != 1) return 1;
+  if (__builtin_popcountll(values[i++]) != 64 || i != 2) return 2;
+  if (__builtin_ctzl(values[i++]) != zeros || i != 3 || zeros != 32) return 3;
+  if (__builtin_ctz(values[i++]) != 2 || i != 4) return 4;
+  if (sizeof(__builtin_popcountl(i++)) != sizeof(int) || i != 4) return 5;
+  for (unsigned j = 0; j < 64; ++j) {
+    uint64_t bit = UINT64_C(1) << j;
+    if (__builtin_ctzll(bit) != j || __builtin_popcountl(bit - 1) != j) return 6;
+    if (j < 32 && (__builtin_ctz(bit) != j || __builtin_popcount(bit - 1) != j)) return 7;
+  }
+  return __builtin_popcount(values[2]) != 0 || __builtin_popcountll(values[2]) != 2;
+}
+'''
 LOADS = '''#include <stdint.h>
 int main(void) {
   int values[2] = {17, 29};
@@ -102,7 +124,7 @@ def main():
         source = Path(directory) / 'main.c'
         image = Path(directory) / 'main.zx'
         command = [COMPILER, 'build', source, '--target', 'zx', '-o', image]
-        for text, needs_parents in [(FRAMES, False), (SWAPS, False), (LOADS, False), (ATOMICS, False), (MAP, True)]:
+        for text, needs_parents in [(FRAMES, False), (SWAPS, False), (COUNTS, False), (LOADS, False), (ATOMICS, False), (MAP, True)]:
             source.write_text(text)
             result = subprocess.run(command, env=dict(env, ZIRAN_COMPILER_PROFILE='1'),
                                     capture_output=True, text=True)
@@ -122,9 +144,10 @@ def main():
             source.write_text(FRAMES.replace('sizeof(struct layout) == sizeof(int)', test))
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             assert result.returncode != 0 and diagnostic in result.stderr, result.stderr
-        source.write_text('int main(void) { return __builtin_bswap32("x"); }')
-        result = subprocess.run(command, env=env, capture_output=True, text=True)
-        assert result.returncode != 0 and 'requires a number' in result.stderr, result.stderr
+        for op in ('bswap32', 'popcountll', 'ctzl'):
+            source.write_text('int main(void) { return __builtin_' + op + '("x"); }')
+            result = subprocess.run(command, env=env, capture_output=True, text=True)
+            assert result.returncode != 0 and 'requires a number' in result.stderr, result.stderr
         for order in ('__ATOMIC_RELEASE', '__ATOMIC_ACQ_REL', '12'):
             source.write_text(LOADS.replace('__ATOMIC_RELAXED', order))
             result = subprocess.run(command, env=env, capture_output=True, text=True)
@@ -147,7 +170,7 @@ def main():
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             assert result.returncode != 0 and ('level zero' in result.stderr or
                                                'constant expression' in result.stderr), result.stderr
-    print('C99 alignment, byte swaps, atomic operations, frame addresses, invalid levels and value-parent discovery passed')
+    print('C99 alignment, byte swaps, bit counts, atomic operations, frame addresses, invalid levels and value-parent discovery passed')
 
 
 if __name__ == '__main__':
