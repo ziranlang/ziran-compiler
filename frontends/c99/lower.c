@@ -3568,6 +3568,13 @@ static int leaf_expression(CExpr *x, int *budget, int options) {
     return (x->op == '!' || x->op == '-' || x->op == '+' || x->op == '~') &&
            leaf_expression(x->a, budget, options);
   case CX_BINARY:
+    /* Keep a trapping integer division in its own source frame. Constant
+       nonzero divisors still qualify for the short arithmetic path. */
+    if ((x->op == '/' || x->op == '%') && c99_is_integer(x->type) &&
+        (x->b->kind != CX_INT || !x->b->integer)) {
+      return 0;
+    }
+    /* fall through */
   case CX_LOGICAL:
     return leaf_expression(x->a, budget, options) &&
            leaf_expression(x->b, budget, options);
