@@ -3001,6 +3001,8 @@ static void member_types(Frontend *f, Scope *scope, Node *n) {
 /* Non-constructible DOM interfaces expose a Window value and an instance type. */
 static const char *const web_interfaces[] = {"HTMLDocument",
                                              "XMLDocument",
+                                             "DOMImplementation",
+                                             "CDATASection",
                                              "MessagePort",
                                              "WebGLRenderingContext",
                                              "WebGL2RenderingContext",
@@ -3502,7 +3504,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                    f, generic && n->items ? frontend_type(f, scope, n->items) : node);
       }
       if (!f->exclude_dom &&
-          (!strcmp(name, "Text") || !strcmp(name, "Comment") ||
+          (!strcmp(name, "Node") || !strcmp(name, "Document") ||
+           !strcmp(name, "Text") || !strcmp(name, "Comment") ||
            !strcmp(name, "DocumentFragment") || !strcmp(name, "WebSocket") ||
            !strcmp(name, "DataTransfer") || !strcmp(name, "EventTarget") ||
            !strcmp(name, "PerformanceMark") || !strcmp(name, "File") ||
@@ -6203,6 +6206,11 @@ Type *frontend_dom_element(Frontend *f, const char *name) {
 /* The host owns DOM nodes and resolves their tag-specific IDL members. Keep
  * the document entry points typed independently of the host node interface. */
 void frontend_web_globals(Frontend *f, Scope *scope) {
+  /* Binding already declares Document for the static parseHTMLUnsafe builtin. */
+  Symbol *document = frontend_find(scope, "Document", 0);
+  if (!f->exclude_dom && document) {
+    document->builtin = FRONTEND_WINDOW_CONSTRUCTOR;
+  }
   static const char *const globals[] = {"window",
                                         "localStorage",
                                         "sessionStorage",
@@ -7215,6 +7223,10 @@ int frontend_builtin(Node *n) {
     if (s && s->builtin == ZX_BUILTIN_ERROR && !strcmp(n->text, "isError")) {
       return ZX_BUILTIN_IS_ERROR;
     }
+    if (s && s->builtin == FRONTEND_WINDOW_CONSTRUCTOR &&
+        !strcmp(s->name, "Document") && !strcmp(n->text, "parseHTMLUnsafe")) {
+      return ZX_BUILTIN_PARSE_HTML_UNSAFE;
+    }
     if (!s || (s->builtin != -2 && s->builtin != ZX_BUILTIN_STRING &&
                s->builtin != ZX_BUILTIN_NUMBER)) {
       return -1;
@@ -8067,14 +8079,17 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
           property(f, fn, "canParse", can_parse, 0);
           property(f, fn, "createObjectURL", t, 0);
           property(f, fn, "revokeObjectURL", t, 0);
-        } else if (!strcmp(s->name, "Event")) {
+        } else if (!strcmp(s->name, "Event") || !strcmp(s->name, "Range")) {
+          static const char *const boundaries[] = {"START_TO_START", "START_TO_END",
+                                                   "END_TO_END", "END_TO_START"};
           static const char *const phases[] = {"NONE", "CAPTURING_PHASE", "AT_TARGET",
                                                "BUBBLING_PHASE"};
-          for (size_t i = 0; i < sizeof phases / sizeof *phases; ++i) {
+          const char *const *names = !strcmp(s->name, "Range") ? boundaries : phases;
+          for (size_t i = 0; i < 4; ++i) {
             Type *phase = frontend_literal(f, &(Node){.number = i}, ZX_NUMBER);
             Node *decl = source_alloc(&f->arena, sizeof *decl);
             decl->flags = F_READONLY;
-            property(f, fn, phases[i], phase, 0)->declaration = decl;
+            property(f, fn, names[i], phase, 0)->declaration = decl;
           }
         } else if (!strcmp(s->name, "EventSource") || !strcmp(s->name, "WebSocket")) {
           Type *number = frontend_primitive(f, ZX_NUMBER);
