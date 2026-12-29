@@ -46,8 +46,7 @@ static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch) {
     return NULL;
   }
   ZxValue key = zx_array(d->runtime, NULL, 0);
-  key_text(d, key, "zx-llvm-aot-1");
-  key_text(d, key, host_abi(d));
+  key_text(d, key, "zx-llvm-aot-2");
   aot_key_file(d, key, compiler, compiler);
   free(compiler);
   Driver probe = {0};
@@ -63,11 +62,32 @@ static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch) {
   driver_argument(&probe, "c");
   driver_argument(&probe, "/dev/null");
   key_text(d, key, driver_capture(&probe));
+  /* Only compiled.c includes SDK headers. Use its actual preprocessor inputs
+   * (including system headers), not the provider search tree. The other
+   * translation unit is generated IR and is hashed below. */
+  const char *adapter = driver_path(d, d->root, "src/zx/compiled.c");
+  const char *expanded = driver_path(d, scratch, "compiled.i");
+  size_t i = 0;
+  for (; i < cc->count && strcmp(cc->args[i], adapter); ++i) {
+    driver_argument(&probe, cc->args[i]);
+  }
+  if (i == cc->count) {
+    zx_error("missing AOT runtime adapter");
+  }
+  driver_argument(&probe, "-E");
+  driver_argument(&probe, "-dD");
+  driver_argument(&probe, "-Wno-unused-command-line-argument");
+  driver_argument(&probe, adapter);
+  driver_argument(&probe, "-o");
+  driver_argument(&probe, expanded);
+  driver_run(&probe);
+  aot_key_file(d, key, expanded, "compiled.i");
+  host_unlink(expanded);
   source_free(&probe.arena);
   free(probe.args);
   /* The IR contains both image and training digests. The runtime adapter
    * is also an input even when its ABI headers have not changed. */
-  aot_key_file(d, key, driver_path(d, d->root, "src/zx/compiled.c"), "compiled.c");
+  aot_key_file(d, key, adapter, "compiled.c");
   aot_key_file(d, key, driver_path(d, d->root, "src/zx/instructions.def"),
                "instructions.def");
   size_t prefix = strlen(scratch);
@@ -113,8 +133,8 @@ static char *aot_stage(Driver *d, const char *path) {
 
 static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *output) {
   const char *path = aot_cache_path(d, cc, scratch);
-  driver_argument(cc, "-o");
   if (!path) {
+    driver_argument(cc, "-o");
     driver_argument(cc, output);
     return driver_run_status(cc);
   }
@@ -122,22 +142,29 @@ static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *o
   char *receipt = source_alloc(&d->arena, size);
   snprintf(receipt, size, "%s.sha256", path);
   HostLock *lock = lock_provider(d, path);
+  char *temporary = NULL;
+  int status = 0;
   if (!aot_valid(path, receipt)) {
-    char *temporary = aot_stage(d, path);
-    driver_argument(cc, temporary);
+    temporary = aot_stage(d, path);
     size_t count = cc->count;
-    int status = driver_run_status(cc);
-    char digest[65];
-    /* The key names what was read before. An edit meanwhile would leave a
-     * library of the new sources under the name of the old ones. */
-    cc->count = count - 2;
-    const char *now = aot_cache_path(d, cc, scratch);
-    cc->count = 0;
-    if (!status && (!now || strcmp(now, path))) {
+    driver_argument(cc, "-o");
+    driver_argument(cc, temporary);
+    status = driver_run_status(cc);
+    cc->count = count;
+  }
+  /* Inputs may change while compiling or waiting for a concurrent builder.
+   * Verify both newly built libraries and cache hits before publication. */
+  const char *now = aot_cache_path(d, cc, scratch);
+  cc->count = 0;
+  if (!status && (!now || strcmp(now, path))) {
+    if (temporary) {
       host_unlink(temporary);
-      host_unlock(lock);
-      zx_error("sources of the SDK changed during the build, run it again");
     }
+    host_unlock(lock);
+    zx_error("AOT inputs changed while preparing program.so, run the build again");
+  }
+  if (temporary) {
+    char digest[65];
     if (status || !aot_checksum(temporary, digest) || host_rename(temporary, path)) {
       host_unlink(temporary);
       host_unlock(lock);

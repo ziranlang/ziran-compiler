@@ -1254,10 +1254,27 @@ void driver_aot(Driver *d, const char *output, CompilerImage image) {
 #ifndef _WIN32
 /* The host files and program.so are compiled one after the other from the same
  * headers. An edit in between would give them different layouts. */
-static void check_host_file(Driver *d, const char *file) {
-  if (file && make_runner(d, strrchr(file, '/') + 1, "-srq")) {
-    zx_error("sources of the SDK changed during the build, run it again");
+static void check_host_file(Driver *d, const char *file, const char *output) {
+  if (!file) {
+    return;
   }
+  const char *name = strrchr(file, '/') + 1;
+  if (make_runner(d, name, "-srq")) {
+    zx_error("SDK dependencies of %s changed during the build, run it again", file);
+  }
+#ifdef __linux__
+  /* Another build can replace the host after package_copy. Make then sees a
+   * current target even if the package still contains the old bytes. */
+  char current[65], packaged[65];
+  if (!aot_checksum(file, current) ||
+      !aot_checksum(driver_path(d, output, name), packaged) ||
+      strcmp(current, packaged)) {
+    zx_error("cannot verify packaged %s against the current SDK, run the build again",
+             name);
+  }
+#else
+  (void)output;
+#endif
 }
 #endif
 
@@ -1326,9 +1343,15 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   write_launch(d, output, ".", name, libraries, 0);
 #endif
 #ifndef _WIN32
-  check_host_file(d, runner);
-  check_host_file(d, data);
-  check_host_file(d, html);
+  /* Both runners have an order-only dependency on zx-html.so. Make -q
+   * reports it even for packages that never copy it. Bring just that target
+   * current before verifying all packaged files against the full graph. */
+  if (!html && make_runner(d, "zx-html.so", "-srq") == 1) {
+    prepare_host_file(d, "zx-html.so", 0, &discover);
+  }
+  check_host_file(d, runner, output);
+  check_host_file(d, data, output);
+  check_host_file(d, html, output);
 #endif
   puts(output);
 }
