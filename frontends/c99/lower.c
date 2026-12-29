@@ -3791,6 +3791,41 @@ static CStatic *linear_literal(Emit *e, CExpr *x) {
   return s;
 }
 
+/* Recognize unsigned little-endian byte assembly. ZX loads accept unaligned
+ * addresses. Keep individual accesses when hooks or volatile reads are visible. */
+static CExpr *little_endian_word(CExpr *x) {
+  CExpr *base = NULL;
+  for (int i = 3; i >= 0; i--) {
+    CExpr *part = x;
+    if (i) {
+      if (x->kind != CX_BINARY || x->op != '|' || x->type->kind != C_UINT) {
+        return NULL;
+      }
+      part = x->b;
+      x = x->a;
+      if (part->kind != CX_BINARY || part->op != C_TOK_SHIFT_LEFT ||
+          part->b->kind != CX_INT || part->b->integer != (unsigned)i * 8) {
+        return NULL;
+      }
+      part = part->a;
+    }
+    if (part->kind != CX_CAST || part->type->kind != C_UINT) {
+      return NULL;
+    }
+    CExpr *byte = part->a;
+    if (byte->kind != CX_INDEX || byte->type->kind != C_UCHAR ||
+        (byte->type->qualifiers & C_QUAL_VOLATILE) || byte->b->kind != CX_INT ||
+        byte->b->integer != (unsigned)i || byte->a->kind != CX_NAME ||
+        byte->a->type->kind != C_POINTER ||
+        (byte->a->type->qualifiers & C_QUAL_VOLATILE) ||
+        (base && base->cast != byte->a->cast)) {
+      return NULL;
+    }
+    base = byte->a;
+  }
+  return base;
+}
+
 static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
   switch (x->kind) {
   case CX_NAME: {
@@ -3865,6 +3900,13 @@ static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
     }
     return 0;
   case CX_BINARY:
+    if (x->op == '|' && !e->m->view_unit && !e->m->page_unit) {
+      CExpr *base = little_endian_word(x);
+      if (base) {
+        *out = linear_load(e, linear_value(e, base), x->type);
+        return 1;
+      }
+    }
     if (c99_is_nonreal(x->a->type) || c99_is_nonreal(x->b->type)) {
       if ((x->op == '*' || x->op == '/') &&
           (c99_is_imaginary(x->a->type) || c99_is_imaginary(x->b->type))) {
