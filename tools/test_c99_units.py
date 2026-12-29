@@ -336,6 +336,24 @@ int second(struct Node *n) { return n->value; }
         invoke('run', 'records.zx')
         third.write_text(third.read_text().replace('int value', 'unsigned value'))
         invoke('check', entry, unit, third, error="incompatible declaration of 'third'")
+        # Revisit recursive types across more units than the linker retains.
+        # An incomplete nested tag can match either layout, but cannot make
+        # two different complete definitions compatible with each other.
+        outer = 'struct Leaf; struct Box { struct Box *next; struct Leaf *leaf; };\n'
+        complete = 'struct Leaf { int value; };\n'
+        peers = [work / f'peer{i}.c' for i in range(132)]
+        names = [f'visit{i}' for i in range(len(peers))]
+        entry.write_text(outer + complete + ''.join(
+            f'int {name}(struct Box *);\n' for name in names) +
+            'int main(void) { struct Box b = {0, 0}; return ' +
+            ' + '.join(f'{name}(&b)' for name in names * 2) + '; }\n')
+        for i, (partner, name) in enumerate(zip(peers, names)):
+            partner.write_text(outer + (complete if i % 3 else '') +
+                               f'int {name}(struct Box *p) {{ return p->next != 0; }}\n')
+        invoke('build', entry, *peers, '-o', 'partners.zx')
+        invoke('run', 'partners.zx')
+        peers[-1].write_text(peers[-1].read_text().replace('int value', 'unsigned value'))
+        invoke('check', entry, *peers, error="incompatible declaration of 'visit131'")
         entry.write_text('''#if !defined(EMPTY) || FEATURE != 1
 #error missing definitions
 #endif

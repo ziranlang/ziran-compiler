@@ -40,7 +40,9 @@ struct CRecord {
   CMember *members;
   CMember *fields; /* Named members, including promoted anonymous fields. */
   CRecord *next;
-  CRecord *linked_match; /* Last exact pair verified after parsing all units. */
+  C99 *unit;
+  CRecord *linked_match; /* First exact partner verified after parsing. */
+  CRecord **linked_units;
 };
 
 struct CEnumerator {

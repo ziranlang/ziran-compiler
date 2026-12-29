@@ -500,7 +500,7 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
     record = lookup_record(c, tag);
     if (!record) {
       record = node_memory(c, sizeof *record);
-      *record = (CRecord){.tag = tag, .is_union = is_union};
+      *record = (CRecord){.tag = tag, .is_union = is_union, .unit = c};
       record->next = c->scope->records;
       c->scope->records = record;
     } else if (record->is_union != is_union) {
@@ -515,7 +515,7 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
     char *name = node_memory(c, length + 1);
     memcpy(name, tag_buffer, length + 1);
     record = node_memory(c, sizeof *record);
-    *record = (CRecord){.tag = name, .is_union = is_union};
+    *record = (CRecord){.tag = name, .is_union = is_union, .unit = c};
     record->next = c->scope->records;
     c->scope->records = record;
   }
@@ -1301,7 +1301,7 @@ static CExpr *primary_expression(C99 *c) {
         c99_error(c, location->line, location->file, "%s requires a number", name);
       }
       CExpr *swap = new_expr(c, CX_BSWAP);
-      swap->type = c99_int_type(!strcmp(name, "__builtin_bswap16") ? C_USHORT
+      swap->type = c99_int_type(!strcmp(name, "__builtin_bswap16")   ? C_USHORT
                                 : !strcmp(name, "__builtin_bswap32") ? C_UINT
                                                                      : C_ULLONG);
       swap->a = cast_expr(c, arg, swap->type);

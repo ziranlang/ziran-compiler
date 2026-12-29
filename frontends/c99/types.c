@@ -328,6 +328,10 @@ static int compatible_enums(CEnum *a, CEnum *b, int same_unit) {
   return 1;
 }
 
+/* Source units usually contribute one definition per tag. Bound storage
+ * for large builds and check the exact pointer even when units collide. */
+enum { LINK_SLOTS = 128 };
+
 /* Tags in separate translation units have separate type objects. Compare
  * their declarations and layouts, remembering recursive record pairs. */
 static int compatible_type(CType *a, CType *b, RecordPairs *seen, int same_unit,
@@ -371,7 +375,9 @@ static int compatible_type(CType *a, CType *b, RecordPairs *seen, int same_unit,
     if (same_unit) {
       return 0;
     }
-    if (ar->linked_match == br) {
+    if (ar->linked_match == br ||
+        (ar->linked_units &&
+         ar->linked_units[br->unit->module->index % LINK_SLOTS] == br)) {
       return 1;
     }
     if (ar->is_union != br->is_union ||
@@ -428,11 +434,22 @@ int c99_compatible_type(CType *left, CType *right, int same_unit) {
   pairs.capacity = sizeof pairs.local / sizeof *pairs.local;
   int result = compatible_type(left, right, &pairs, same_unit, 0);
   /* Only the linker compares separate units, after all tags are final.
-   * Remember one successful partner per record. Compatibility through an
+   * Keep a bounded set of exact partners per record. Compatibility through an
    * incomplete tag is not transitive, so never chain these matches. */
   if (result && !same_unit) {
     for (size_t i = 0; i < pairs.count; i++) {
-      pairs.items[i].left->linked_match = pairs.items[i].right;
+      CRecord *record = pairs.items[i].left;
+      CRecord *partner = pairs.items[i].right;
+      if (!record->linked_match) {
+        record->linked_match = partner;
+      } else {
+        if (!record->linked_units) {
+          record->linked_units =
+              source_alloc(&record->unit->frontend->arena,
+                           LINK_SLOTS * sizeof *record->linked_units);
+        }
+        record->linked_units[partner->unit->module->index % LINK_SLOTS] = partner;
+      }
     }
   }
   if (pairs.items != pairs.local) {
