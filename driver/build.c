@@ -86,6 +86,15 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     if (fn->result == ZX_RESULT_ASYNC) {
       return NULL;
     }
+    /* Terminal and scheduler calls send byte strings to natives that no page has. */
+    int absent = 0;
+    for (uint32_t j = 0; j < fn->length; j++) {
+      if (fn->code[j].op == ZX_OP_NATIVE) {
+        char *name = zx_to_utf8(d->runtime, p->strings[fn->code[j].args[1]]);
+        absent |= !strcmp(name, "host.terminal") || !strcmp(name, "host.scheduler");
+        free(name);
+      }
+    }
     for (uint32_t j = 0; j < fn->length; j++) {
       int op = fn->code[j].op;
       if (op == ZX_OP_SERVICE || op == ZX_OP_VALUE_SERVICE || op == ZX_OP_AWAIT ||
@@ -94,8 +103,14 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
                                    fn->code[j].args[1] == ZX_BUILTIN_JOB_ENQUEUE))) {
         return NULL;
       }
-      engine |= (op == ZX_OP_BUILTIN && !browser_builtin(fn->code[j].args[1])) ||
-                (op == ZX_OP_TYPED_MEMORY && fn->code[j].args[1] == ZX_MEMORY_BYTES);
+      /* Without FIBER_NEW, which left above, nothing reaches these two. */
+      int idle =
+          op == ZX_OP_BUILTIN && (fn->code[j].args[1] == ZX_BUILTIN_FIBER_RESUME ||
+                                  fn->code[j].args[1] == ZX_BUILTIN_FIBER_YIELD);
+      engine |=
+          (op == ZX_OP_BUILTIN && !idle && !browser_builtin(fn->code[j].args[1])) ||
+          (op == ZX_OP_TYPED_MEMORY && !absent &&
+           fn->code[j].args[1] == ZX_MEMORY_BYTES);
       document |= op == ZX_OP_NATIVE &&
                   zx_html_binding(p->strings[fn->code[j].args[1]].heap) &&
                   !zx_page_question(p, fn->code + j, fn->length - j);
