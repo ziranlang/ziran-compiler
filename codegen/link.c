@@ -529,6 +529,26 @@ static int time_data_binding(const ZxHeap *name) {
   return zx_name_is(name, "time.clock") || zx_name_is(name, "time.zoneFile");
 }
 
+/* Only these operations can introduce a dependency in trace_op. Function
+ * positions come from the same list as the reader. A short arithmetic or
+ * unary instruction has no function even though its opcode admits one. */
+enum { TRACE_OTHER = 255 };
+#define FUNCTION_POSITION(name, index) [ZX_OP_##name] = index,
+static const unsigned char trace_operands[] = {
+    ZX_FUNCTION_OPERANDS(FUNCTION_POSITION)
+    [ZX_OP_GLOBAL_GET] = TRACE_OTHER,
+    [ZX_OP_GLOBAL_SET] = TRACE_OTHER,
+    [ZX_OP_NATIVE] = TRACE_OTHER,
+    [ZX_OP_SERVICE] = TRACE_OTHER,
+    [ZX_OP_VALUE_SERVICE] = TRACE_OTHER,
+    [ZX_OP_STRING] = TRACE_OTHER,
+    [ZX_OP_METHOD] = TRACE_OTHER,
+    [ZX_OP_METHOD_SPREAD] = TRACE_OTHER,
+    [ZX_OP_OBJECT] = TRACE_OTHER,
+    [ZX_OP_BUILTIN] = TRACE_OTHER,
+};
+#undef FUNCTION_POSITION
+
 static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
   if (link->frontend->python_without_maps && !link->modules[module].python &&
       gives_maps(link, op)) {
@@ -556,6 +576,7 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
       ask_regexp(link, link->regexp_strings[op.args[i]]);
     }
   }
+  const uint32_t *function = zx_function_operand(op.op, op.args, op.count);
   if (op.op == ZX_OP_NATIVE) {
     const ZxHeap *binding = link->program->strings[op.args[1]].heap;
     if (clib_binding(binding) || time_data_binding(binding)) {
@@ -576,8 +597,8 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
     }
   } else if (op.op == ZX_OP_SERVICE || op.op == ZX_OP_VALUE_SERVICE) {
     mark_service(link, op.args[1]);
-  } else if (zx_function_operand(op.op, op.args, op.count)) {
-    uint32_t id = *zx_function_operand(op.op, op.args, op.count);
+  } else if (function) {
+    uint32_t id = *function;
     mark_function(link, id);
     uint32_t owner = link->program->functions[id].module;
     if (link->modules[owner].c && link->program->modules[owner].init == id) {
@@ -701,6 +722,7 @@ static void regexp_demands(Link *link, int library) {
 /* Retain all initializers with effects. A pure declaration contributes its
  * references only after some live code (or the public ABI) reads its slot. */
 static void trace(Link *link, int library) {
+  const unsigned char *operands = trace_operands;
   ZxProgram *p = link->program;
   for (uint32_t i = 0; i < p->module_count; i++) {
     Module *m = &link->modules[i];
@@ -742,7 +764,7 @@ static void trace(Link *link, int library) {
         }
         if (init && m->pairs[j]) {
           j += m->pairs[j] == 1;
-        } else {
+        } else if (fn->code[j].op < sizeof trace_operands && operands[fn->code[j].op]) {
           trace_op(link, fn->module, fn->code[j]);
         }
       }
@@ -1089,6 +1111,7 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
   } PoolRefs;
   PoolRefs *refs = NULL;
   const unsigned char *first = zx_link_string_first;
+  const unsigned char *operands = trace_operands;
   for (uint32_t i = 0; i < nf; i++) {
     ZxFunction *fn = &p->functions[i];
     fn->module = linked_index(modules, fn->module);
@@ -1104,9 +1127,9 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
       } else if (op->op < sizeof zx_link_string_first && first[op->op]) {
         zx_link_strings(*op, strings, p->string_count, 0);
       } else {
-        uint32_t *function = zx_function_operand(op->op, a, op->count);
-        if (function) {
-          *function = linked_index(functions, *function);
+        unsigned pos = op->op < sizeof trace_operands ? operands[op->op] : 0;
+        if (pos && pos != TRACE_OTHER && pos < op->count) {
+          a[pos] = linked_index(functions, a[pos]);
         } else if (op->op == ZX_OP_GLOBAL_GET) {
           a[1] = linked_index(modules, a[1]);
         } else if (op->op == ZX_OP_GLOBAL_SET) {
@@ -1245,6 +1268,7 @@ static void order_target(const Link *link, ModuleOrder *order, uint32_t module) 
     return;
   }
   order->visited[module] = 1;
+  const unsigned char *operands = trace_operands;
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
     if (fn->module != module || !link->live[i]) {
@@ -1255,9 +1279,9 @@ static void order_target(const Link *link, ModuleOrder *order, uint32_t module) 
     }
     for (uint32_t j = 0; j < fn->length; j++) {
       const ZxInstruction *op = &fn->code[j];
-      const uint32_t *function = zx_function_operand(op->op, op->args, op->count);
-      if (function) {
-        const ZxFunction *callee = &p->functions[*function];
+      unsigned pos = op->op < sizeof trace_operands ? operands[op->op] : 0;
+      if (pos && pos != TRACE_OTHER && pos < op->count) {
+        const ZxFunction *callee = &p->functions[op->args[pos]];
         /* __c_static initializes its owner on first access. Following that
          * edge eagerly can run an application initializer before the value
          * parents it uses, just because a parent method calls free() and
