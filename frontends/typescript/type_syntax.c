@@ -552,12 +552,14 @@ Node *parse_type_parameters(Parser *p) {
       name = next;
     }
     if (parse_keyword(&name) && !token_is(&name, "const")) {
-      /* A statement keyword interrupts a type alias's parameter list.
-       * Recover at the alias initializer so following declarations survive.
-       * The operator `in` cannot start a statement. */
+      /* Only resynchronize at a statement start. Clause delimiters and
+       * incomplete import/export declarations stay in the parameter list. */
       Lexer end = name;
       lex_next(&end);
-      if (!token_is(&name, "in") && (token_is(&end, ">") || token_is(&end, ","))) {
+      int boundary_keyword = token_is(&name, "in") || token_is(&name, "case") ||
+                             token_is(&name, "default") || token_is(&name, "else") ||
+                             token_is(&name, "import") || token_is(&name, "export");
+      if (!boundary_keyword && (token_is(&end, ">") || token_is(&end, ","))) {
         size_t boundary = end.token.start;
         while (token_take(&end, ",") && end.token.kind == TOK_NAME) {
           lex_next(&end);
@@ -572,7 +574,10 @@ Node *parse_type_parameters(Parser *p) {
                 "TS1359: Identifier expected. '%s' is a reserved word here.",
                 name.token.text);
           }
-          source_syntax_diagnostic(l->source, boundary, "TS1005: ';' expected.");
+          source_syntax_diagnostic(l->source, boundary,
+                                   token_is(&name, "typeof")
+                                       ? "TS1003: Identifier expected."
+                                       : "TS1005: ';' expected.");
           source_syntax_diagnostic(l->source, end.token.start,
                                    "TS1109: Expression expected.");
           p->syntax_error = 1;

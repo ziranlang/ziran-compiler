@@ -12,7 +12,12 @@ typedef struct SourceDiagnostic {
   char message[];
 } SourceDiagnostic;
 
-static void print_position(Source *s, size_t at) {
+typedef struct {
+  Source *source;
+  size_t offset, line, column;
+} DiagnosticCursor;
+
+static void print_position_from(Source *s, size_t at, DiagnosticCursor *cursor) {
   for (SourcePosition *p = s->arena ? s->arena->positions : NULL; p; p = p->previous) {
     if (p->generated == s && p->offset <= at) {
       s = p->original;
@@ -20,8 +25,14 @@ static void print_position(Source *s, size_t at) {
       break;
     }
   }
-  size_t line = 1, column = 1;
-  for (size_t i = 0; i < at && i < s->length; i++) {
+  /* Diagnostics normally arrive in source order. Generated locations can
+   * map to a different file or an earlier byte in the same source. */
+  if (cursor->source != s || at < cursor->offset) {
+    *cursor = (DiagnosticCursor){.source = s, .line = 1, .column = 1};
+  }
+  size_t line = cursor->line, column = cursor->column;
+  size_t i = cursor->offset;
+  for (; i < at && i < s->length; i++) {
     const unsigned char *text = (const unsigned char *)s->text;
     unsigned char ch = text[i];
     if (ch == '\r' || ch == '\n') {
@@ -39,7 +50,14 @@ static void print_position(Source *s, size_t at) {
       column += ch >= 0xf0 ? 2 : 1;
     }
   }
+  cursor->offset = i;
+  cursor->line = line;
+  cursor->column = column;
   fprintf(stderr, "%s:%zu:%zu: ", s->path, line, column);
+}
+
+static void print_position(Source *s, size_t at) {
+  print_position_from(s, at, &(DiagnosticCursor){0});
 }
 
 static void record_diagnostic(Source *s, size_t at, size_t end, int syntax,
@@ -142,6 +160,7 @@ static void print_diagnostics(Arena *arena) {
   /* A malformed source has no reliable semantic result. Preserve all its
    * parser errors, and keep diagnostics for other files independent. */
   Source *source = NULL;
+  DiagnosticCursor cursor = {0};
   int malformed = 0;
   for (SourceDiagnostic *p = ordered; p; p = p->next) {
     if (source != p->source) {
@@ -154,7 +173,7 @@ static void print_diagnostics(Arena *arena) {
     if (!p->syntax && malformed) {
       continue;
     }
-    print_position(p->source, p->at);
+    print_position_from(p->source, p->at, &cursor);
     fprintf(stderr, "%s\n", p->message);
   }
 }

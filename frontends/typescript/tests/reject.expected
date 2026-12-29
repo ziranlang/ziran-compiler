@@ -14,6 +14,7 @@ contextual-rest-tail.ts TS2345@3:7 TS2322@9:9 TS2322@13:9
 decorator-replacement.ts TS1241@12:3 TS1270@12:4 TS1241@14:3 TS1270@14:4 TS1270@18:4 TS1240@20:4 TS2564@21:3
 dependent-parameters-callback.ts TS2322@2:7
 dependent-parameters.ts TS2322@4:11
+diagnostic-columns.ts TS2304@1:17 TS2304@1:26 TS2304@2:1 TS2304@2:6 TS2304@3:1 TS2304@4:1 TS2304@5:1 TS2304@6:1
 diagnostic-recovery-async.ts TS1064@5:24
 diagnostic-recovery-module.ts TS2661@1:10 TS2661@2:15 TS2668@3:1 TS2664@3:23
 empty-query.ts TS1099@2:18
@@ -57,6 +58,8 @@ receiver-contracts.ts TS2344@14:14 TS2322@27:1 TS2322@39:7 TS2339@44:10 TS1320@5
 required-member-flow.ts TS2339@2:7 TS2339@3:7 TS2339@4:57 TS2339@7:14 TS2339@8:12
 reserved-parameter.ts TS1359@1:17
 reserved-variance-class.ts TS1359@1:12 TS1005@1:17 TS1109@1:19
+reserved-variance-default.ts TS1359@1:12
+reserved-variance-typeof.ts TS1359@1:12 TS1003@1:18 TS1109@1:20
 rest-argument-positions-errors.ts TS2322@4:7 TS2322@5:7 TS2493@6:8
 rest-key-constraints-errors.ts TS2554@5:19 TS2345@6:18 TS2345@7:18 TS2322@14:7 TS2574@15:46
 rest-slot-order-errors.ts TS2345@5:24 TS2345@6:29

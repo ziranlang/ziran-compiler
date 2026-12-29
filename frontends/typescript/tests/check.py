@@ -45,12 +45,16 @@ def verify(compiler, runner, validator, package, output, env):
 
 def rejected_sources(package, output):
     yield from sorted((package / "tests/reject").glob("*.ts"))
-    # Keep malformed syntax out of the formatter's TypeScript inputs.
+    # Keep malformed syntax and exact line endings out of the formatter's TypeScript inputs.
     with tempfile.TemporaryDirectory(dir=output) as folder:
         for name, text in (
             ("empty-query.ts", "declare function f<T>(): T;\ntype A = typeof f<>;"),
             ("reserved-parameter.ts", "type Broken<out in> = {};"),
             ("reserved-variance-class.ts", "type A<out class> = {};"),
+            ("diagnostic-columns.ts", "const x = \"\U0001F408\"; missing; nextValue;\r\n"
+             "foo; bar;\rquux;\nlast;\u2028after;\u2029another;"),
+            ("reserved-variance-default.ts", "type T<out default> = {};"),
+            ("reserved-variance-typeof.ts", "type T<out typeof> = {};"),
         ):
             source = Path(folder) / name
             source.write_text(text + "\n")
