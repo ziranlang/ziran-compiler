@@ -8,6 +8,7 @@ enum {
   GRAPH_POINT_F = 16,
   GRAPH_RECT_F = 32,
   GRAPH_COLOR_MATRIX = 64,
+  GRAPH_GL_MATRIX = 128,
   GRAPH_FLOAT = GRAPH_POINT_F | GRAPH_RECT_F,
   GRAPH_POINTS = GRAPH_POINT | GRAPH_POINT_F,
   GRAPH_RECTS = GRAPH_RECT | GRAPH_RECT_F
@@ -24,11 +25,16 @@ static int graphics_kind(Java *j, const char *owner) {
       if (!owner) {
         return 0;
       }
+    } else if (!strcmp(owner, "Matrix") && lookup(j->imports, "android.opengl")) {
+      return GRAPH_GL_MATRIX;
     } else if (!lookup(j->imports, "android.graphics")) {
       return 0;
     }
   }
   if (strchr(owner, '.')) {
+    if (!strcmp(owner, "android.opengl.Matrix")) {
+      return GRAPH_GL_MATRIX;
+    }
     if (strncmp(owner, "android.graphics.", 17)) {
       return 0;
     }
@@ -54,6 +60,9 @@ static int graphics_kind(Java *j, const char *owner) {
 
 static const char *graphics_type(Java *j, int kind) {
   j->graphics |= kind;
+  if (kind == GRAPH_GL_MATRIX) {
+    return "$GLMatrix";
+  }
   if (kind == GRAPH_POINT) {
     return "$GraphicsPoint";
   }
@@ -116,6 +125,9 @@ static void graphics_constructor(Java *j, int kind, Lexer look) {
   }
   size_t start = j->length;
   int count = graphics_arguments(j, kind, "<init>");
+  if (kind == GRAPH_GL_MATRIX && count) {
+    error(j, "Matrix takes no arguments");
+  }
   if (kind == GRAPH_COLOR_MATRIX && count > 1) {
     error(j, "ColorMatrix takes at most one source");
   }
@@ -127,11 +139,29 @@ static void graphics_constructor(Java *j, int kind, Lexer look) {
        "");
 }
 
+#include "android_gl_matrix.h"
+
 static const struct {
   int kind;
   const char *name, *result;
   int arity;
 } graphics_statics[] = {
+    {GRAPH_GL_MATRIX, "length", "float", 3},
+    {GRAPH_GL_MATRIX, "setIdentityM", "void", 2},
+    {GRAPH_GL_MATRIX, "multiplyMM", "void", 6},
+    {GRAPH_GL_MATRIX, "multiplyMV", "void", 6},
+    {GRAPH_GL_MATRIX, "transposeM", "void", 4},
+    {GRAPH_GL_MATRIX, "invertM", "boolean", 4},
+    {GRAPH_GL_MATRIX, "scaleM", "void", 5},
+    {GRAPH_GL_MATRIX, "translateM", "void", 5},
+    {GRAPH_GL_MATRIX, "rotateM", "void", 6},
+    {GRAPH_GL_MATRIX, "setRotateM", "void", 6},
+    {GRAPH_GL_MATRIX, "setRotateEulerM", "void", 5},
+    {GRAPH_GL_MATRIX, "setRotateEulerM2", "void", 5},
+    {GRAPH_GL_MATRIX, "setLookAtM", "void", 11},
+    {GRAPH_GL_MATRIX, "orthoM", "void", 8},
+    {GRAPH_GL_MATRIX, "frustumM", "void", 8},
+    {GRAPH_GL_MATRIX, "perspectiveM", "void", 6},
     {GRAPH_POINT_F, "length", "float", 2},
     {GRAPH_RECT_F, "intersects", "boolean", 2},
     {GRAPH_RECT, "intersects", "boolean", 2},
@@ -155,6 +185,10 @@ static const char *graphics_static(Java *j, int kind, const char *name, Lexer lo
     const char *type = graphics_type(j, kind);
     size_t start = j->length;
     int arity = graphics_statics[i].arity;
+    if (kind == GRAPH_GL_MATRIX) {
+      gl_matrix_call(j, name, arity);
+      return graphics_statics[i].result;
+    }
     int count = arity < 0 ? -1 : graphics_arguments(j, kind, name);
     if (!strcmp(name, "of") && count == 1) {
       name = "fromRect";
@@ -396,6 +430,9 @@ static const char graphics_insets_support[] =
 #include "android_color_matrix.h"
 
 static void emit_graphics(Java *j) {
+  if (j->graphics & GRAPH_GL_MATRIX) {
+    emit_gl_matrix(j);
+  }
   if (j->graphics & GRAPH_COLOR_MATRIX) {
     wrap(j, 0, graphics_color_matrix_support, "");
   }
