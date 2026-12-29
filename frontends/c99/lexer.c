@@ -31,25 +31,18 @@ static const struct {
                 {"_Complex", C_KW_COMPLEX},  {"_Imaginary", C_KW_IMAGINARY},
                 {"__zx_value", C_KW_VALUE}};
 
-static void token(C99 *c, int kind, const char *text, size_t length, size_t column) {
-  if (c->count == c->capacity_tokens) {
-    if (c->capacity_tokens > SIZE_MAX / sizeof *c->tokens / 2) {
-      zx_error("too many C tokens");
-    }
-    c->capacity_tokens = c->capacity_tokens ? c->capacity_tokens * 2 : 256;
-    c->tokens = realloc(c->tokens, c->capacity_tokens * sizeof *c->tokens);
-    if (!c->tokens) {
-      zx_error("out of memory");
-    }
+static void grow_tokens(C99 *c) {
+  if (c->capacity_tokens > SIZE_MAX / sizeof *c->tokens / 2) {
+    zx_error("too many C tokens");
   }
-  CTok *t = &c->tokens[c->count++];
-  memset(t, 0, sizeof *t);
-  t->kind = kind;
-  t->text = text;
-  t->length = length;
-  t->line = c->line;
-  t->column = column;
-  t->file = c->file;
+  size_t capacity = c->capacity_tokens ? c->capacity_tokens * 2 : 256;
+  CTok *tokens = realloc(c->tokens, capacity * sizeof *tokens);
+  if (!tokens) {
+    zx_error("out of memory");
+  }
+  memset(tokens + c->count, 0, (capacity - c->count) * sizeof *tokens);
+  c->tokens = tokens;
+  c->capacity_tokens = capacity;
 }
 
 /* Decode a decimal literal once, in the C locale, on every compiler host.
@@ -447,11 +440,16 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
   /* Reserve a typical token density, capped for large comments and strings. */
   if (!c->capacity_tokens && length >= 1024) {
     size_t capacity = length > 262144 ? 65536 : length / 4;
-    c->tokens = malloc(capacity * sizeof *c->tokens);
+    c->tokens = calloc(capacity, sizeof *c->tokens);
     if (!c->tokens) {
       zx_error("out of memory");
     }
     c->capacity_tokens = capacity;
+  } else if (c->count < c->capacity_tokens) {
+    /* A reused lexer may have rewound the token count. Keep its prefix and
+       clear stale literal and macro state across the unused range. */
+    memset(c->tokens + c->count, 0,
+           (c->capacity_tokens - c->count) * sizeof *c->tokens);
   }
   size_t i = 0;
   while (i < length) {
@@ -486,6 +484,13 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
       i += 2;
       continue;
     }
+    if (c->count == c->capacity_tokens) {
+      grow_tokens(c);
+    }
+    CTok *t = &c->tokens[c->count++];
+    t->line = c->line;
+    t->column = i;
+    t->file = path;
     int wide =
         ch == 'L' && i + 1 < length && (text[i + 1] == '"' || text[i + 1] == '\'');
     if (wide) {
@@ -530,7 +535,9 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
         }
         *word = (Word){name, name_length, C_TOK_NAME};
       }
-      token(c, word->kind, word->text, name_length, start);
+      t->kind = word->kind;
+      t->text = word->text;
+      t->length = name_length;
       continue;
     }
     if (first - '0' < 10u ||
@@ -583,11 +590,12 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
              (text[i] == 'u' || text[i] == 'U' || text[i] == 'l' || text[i] == 'L')) {
         i++;
       }
-      token(c, C_TOK_INT, source_text(&c->frontend->arena, text + start, i - start),
-            i - start, start);
-      if (!c99_number_token(&c->tokens[c->count - 1])) {
+      t->kind = C_TOK_INT;
+      t->length = i - start;
+      t->text = source_text(&c->frontend->arena, text + start, t->length);
+      if (!c99_number_token(t)) {
         /* Token pasting may supply a suffix, as in UINT64_C(18446744073709551615). */
-        c->tokens[c->count - 1].kind = C_TOK_PP_NUMBER;
+        t->kind = C_TOK_PP_NUMBER;
       }
       continue;
     }
@@ -632,17 +640,17 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
           source_error(&(Source){path, "", 0, NULL}, c->line,
                        "character constants hold one character");
         }
-        token(c, C_TOK_CHAR, bytes, bytes_length, start);
+        t->kind = C_TOK_CHAR;
         quoted->character = value;
       } else {
-        token(c, C_TOK_STRING, bytes, bytes_length, start);
+        t->kind = C_TOK_STRING;
       }
-      CTok *literal = &c->tokens[c->count - 1];
-      literal->literal_kind = wide ? C_INT : C_CHAR;
-      literal->column = start - wide;
-      quoted->spelling = text + literal->column;
-      quoted->length = i - literal->column;
-      literal->value.quoted = quoted;
+      t->text = bytes;
+      t->length = bytes_length;
+      t->literal_kind = wide ? C_INT : C_CHAR;
+      quoted->spelling = text + t->column;
+      quoted->length = i - t->column;
+      t->value.quoted = quoted;
       continue;
     }
 
@@ -699,7 +707,9 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
         }
         size_t n = !op[2] ? 2 : !op[3] ? 3 : 4;
         if (n == 2 || (n <= length - i && !memcmp(op + 2, text + i + 2, n - 2))) {
-          token(c, operators[k].kind, op, n, i);
+          t->kind = operators[k].kind;
+          t->text = op;
+          t->length = n;
           matched = 1;
           i += n;
           break;
@@ -709,8 +719,9 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
         continue;
       }
     }
-    token(c, (unsigned char)ch, source_punctuation(&c->frontend->arena, text + i, 1), 1,
-          i);
+    t->kind = (unsigned char)ch;
+    t->text = source_punctuation(&c->frontend->arena, text + i, 1);
+    t->length = 1;
     i++;
   }
   c->file = saved_file;

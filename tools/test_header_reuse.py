@@ -224,6 +224,25 @@ int main(void) {
   assert(!strcmp(c.tokens[1].text, "agc") && !strcmp(c.tokens[3].text, "bed"));
   assert(!strcmp(c.tokens[5].text, "agc") && !strcmp(c.tokens[6].text, "α"));
   assert(c.tokens[6].text == c.tokens[7].text && c.tokens[8].kind == C_KW_VALUE);
+  /* Rewind a dirty buffer, retain its prefix and grow beyond the old end. */
+  char many[601];
+  memset(many, ';', 600);
+  many[600] = 0;
+  c.count = 1;
+  memset(c.tokens + 1, 0xa5, (c.capacity_tokens - 1) * sizeof *c.tokens);
+  c99_lex(&c, "more.c", many, 600);
+  assert(c.count == 601 && c.tokens[0].kind == C_KW_INT);
+  for (size_t i = 1; i < c.count; i++) {
+    CTok *t = &c.tokens[i];
+    assert(t->kind == ';' && !t->hideset && !t->literal_kind && !t->value.integer);
+    assert(t->column == i - 1);
+  }
+  c.count = 0;
+  const char *wide = "  L\"word\"";
+  c99_lex(&c, "wide.c", wide, strlen(wide));
+  assert(c.count == 1 && c.tokens[0].column == 2 && c.tokens[0].literal_kind == C_INT);
+  assert(c.tokens[0].value.quoted->length == 7);
+  assert(!memcmp(c.tokens[0].value.quoted->spelling, wide + 2, 7));
   free(c.tokens);
 
   const char *ts = "( \\u0061 123 1_234 12_3n 0xF_Fn ?. (";
