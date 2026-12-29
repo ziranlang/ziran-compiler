@@ -16,6 +16,7 @@ enum {
   FLOAT_TEXT = 8192 | CONVERT,
   SYNC = 32768 | PIPE,
   CONTEXT = 65536 | PIPE | ERRORS,
+  CLOCK = 131072 | PIPE | BYTES | ERRORS,
   SPECIAL = 16384,
   RUNES = 512 | BYTES | SEQUENCES
 };
@@ -29,6 +30,7 @@ typedef struct {
 
 #include "paths.h"
 #include "coordination.h"
+#include "clock_helpers.h"
 #include "convert_helpers.h"
 #include "float_text.h"
 #include "stream_helpers.h"
@@ -56,6 +58,7 @@ static const LibraryFunction library[] = {
 #include "stream_calls.h"
 #include "convert_calls.h"
 #include "special_calls.h"
+#include "clock_calls.h"
 #include "text_calls.h"
 #include "rune_calls.h"
 #include "sequence_calls.h"
@@ -204,6 +207,9 @@ static Text adapter_call(Parser *p, Text path, Text member) {
 static void library_helpers(Parser *p) {
   text_helpers(p);
   coordination_helpers(p);
+  if ((p->libraries & CLOCK) == CLOCK) {
+    clock_helpers(p);
+  }
   if ((p->libraries & FLOAT_TEXT) == FLOAT_TEXT) {
     float_text_helpers(p);
   }
@@ -281,17 +287,14 @@ static void library_helpers(Parser *p) {
             "digits;}else if(v==='d'||v==='s'||v==='v'||v==='t')s+=String(x);else "
             "throw 'unsupported format verb';}return s;}");
   }
-  static Text params[] = {"",
-                          "a:any",
-                          "a:any,b:any",
-                          "a:any,b:any,c:any",
-                          "a:any,b:any,c:any,d:any",
-                          "a:any,b:any,c:any,d:any,e:any"};
   for (size_t i = 0; p->adapters && i < LIB_COUNT; i++) {
     if (p->adapters[i]) {
       const LibraryFunction *f = &library[i];
-      emit(p, format(p, "function $lib%zu(%s):any{%s}\n", i,
-                     f->arity < 0 ? "a:any[]" : params[f->arity], f->body));
+      Text parameters = f->arity < 0 ? "a:any[]" : "";
+      for (int k = 0; k < f->arity; k++) {
+        parameters = format(p, "%s%s%c:any", parameters, k ? "," : "", 'a' + k);
+      }
+      emit(p, format(p, "function $lib%zu(%s):any{%s}\n", i, parameters, f->body));
     }
   }
 }

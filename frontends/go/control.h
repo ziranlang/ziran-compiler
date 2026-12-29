@@ -101,11 +101,16 @@ static void select_receive(Parser *p) {
 }
 
 static void channel_helpers(Parser *p) {
+  if ((p->libraries & CLOCK) == CLOCK) {
+    emit(p, "function $yield():void{if(!$ready.length){$advance();return;}const "
+            "f=$ready[0];$ready.shift();f();}");
+  } else {
+    emit(p, "function $yield():void{if(!$ready.length)throw 'all goroutines are "
+            "asleep';const f=$ready[0];$ready.shift();f();}");
+  }
   emit(
       p,
       "const $ready:(()=>void)[]=[];"
-      "function $yield():void{if(!$ready.length)throw 'all goroutines are "
-      "asleep';const f=$ready[0];$ready.shift();f();}"
       "function $make(cap:number):any{if(cap<1)throw 'expected buffered "
       "channel';return {cap:cap,values:[]};}"
       "function "

@@ -30,7 +30,7 @@ static void imports(Parser *p) {
       }
       Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
       if (!word(path, "fmt strings strconv math sort slices cmp path path/filepath "
-                      "errors unicode unicode/utf8 bytes io sync context")) {
+                      "errors unicode unicode/utf8 bytes io sync context time")) {
         fail(p, format(p, "unsupported package %s", path));
       }
       pop(p);
@@ -76,6 +76,8 @@ static Text imported_type(Parser *p) {
        word(member, "PipeReader PipeWriter Reader Writer ReaderAt WriterAt")) ||
       (same(i->path, "context") &&
        word(member, "Context CancelFunc CancelCauseFunc")) ||
+      (same(i->path, "time") &&
+       word(member, "Time Duration Location Timer Ticker Month Weekday")) ||
       (same(i->path, "sync") && word(member, "Mutex Cond Locker"))) {
     i->used = 1;
     pop(p);
@@ -91,6 +93,49 @@ static Text library_call(Parser *p, GoImport *i) {
   need(p, ".");
   Text member = name(p);
   i->used = 1;
+  if (same(i->path, "time")) {
+    static const struct {
+      Text name, value;
+    } constants[] = {{"Nanosecond", "1"},
+                     {"Microsecond", "1000"},
+                     {"Millisecond", "1000000"},
+                     {"Second", "1000000000"},
+                     {"Minute", "60000000000"},
+                     {"Hour", "3600000000000"},
+                     {"RFC3339", "'2006-01-02T15:04:05Z07:00'"},
+                     {"RFC3339Nano", "'2006-01-02T15:04:05.999999999Z07:00'"},
+                     {"DateOnly", "'2006-01-02'"},
+                     {"DateTime", "'2006-01-02 15:04:05'"},
+                     {"TimeOnly", "'15:04:05'"}};
+
+    for (size_t k = 0; k < sizeof constants / sizeof constants[0]; k++) {
+      if (same(member, constants[k].name)) {
+        return constants[k].value;
+      }
+    }
+    static Text months[] = {"January",   "February", "March",    "April",
+                            "May",       "June",     "July",     "August",
+                            "September", "October",  "November", "December"};
+    for (int k = 0; k < 12; k++) {
+      if (same(member, months[k])) {
+        return format(p, "%d", k + 1);
+      }
+    }
+    if (word(member, "UTC Local")) {
+      p->libraries |= CLOCK;
+      p->collections = 1;
+      p->channels = 1;
+      return same(member, "UTC") ? "$utc" : "$local()";
+    }
+    if (same(member, "Duration")) {
+      return format(p, "Math.trunc(%s)", arguments(p));
+    }
+  }
+  if (same(i->path, "context") && same(member, "DeadlineExceeded")) {
+    p->libraries |= CONTEXT | CLOCK;
+    p->channels = p->collections = 1;
+    return "$expired";
+  }
   if (same(i->path, "context") && same(member, "Canceled")) {
     p->libraries |= CONTEXT;
     p->channels = 1;
