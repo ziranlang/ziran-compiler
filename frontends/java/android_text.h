@@ -179,8 +179,10 @@ static const char text_classify_support[] =
     "function $text_isDigitsOnly(s:any):boolean{"
     "  const n=$textLength(s);"
     "  for(let i=0;i<n;){"
+    /* Skip the Unicode range search for ASCII. Decode supplementary
+     * digits as full code points on the same pass through mixed text. */
     "    const cp=$textPoint(s,i,n);"
-    "    if($textCategory(cp)!==9)return false;"
+    "    if(cp<128?cp<48||cp>57:$textCategory(cp)!==9)return false;"
     "    i+=cp>65535?2:1;"
     "  }"
     "  return true;"
