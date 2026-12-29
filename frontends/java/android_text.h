@@ -63,25 +63,37 @@ static const char text_utils_support[] =
     /* The char overload takes an exclusive end. Empty sequences return the
      * supplied start verbatim, even if it lies outside the source. */
     "function $text_indexOf(s:any,q:any,start:number=0,end?:number):number{"
+    "if(typeof q!=='number'&&end!==undefined&&$textLength(q)===0)return start;"
     "const size=$textLength(s);const stop=end===undefined?size:end;"
     "if(typeof q==='number'){if(start>=stop)return -1;"
     "if(end===undefined&&typeof s==='string')start=Math.max(0,start);"
     "if(start<0)throw new Error('StringIndexOutOfBoundsException');"
-    "for(let i=start;i<stop;i++){if(i>=size)throw new "
-    "Error('StringIndexOutOfBoundsException');"
-    "if($textChar(s,i)===q)return i;}return -1;}"
+    /* Android validates each 500-unit block before searching it. A match in
+     * an earlier complete block can still precede an invalid trailing range. */
+    "const limit=stop<=size?stop:start+500*Math.max(0,Math.floor((size-start)/500));"
+    "if(typeof s==='string'){const k=s.indexOf(String.fromCharCode(q),start);"
+    "if(k>=0&&k<limit)return k;}else{"
+    "for(let i=start;i<limit;i++)if($textChar(s,i)===q)return i;}"
+    "if(stop>size)throw new Error('StringIndexOutOfBoundsException');return -1;}"
     "const n=$textLength(q);if(n===0)return start;"
+    "if(typeof s==='string'&&typeof q==='string'&&stop<=size){"
+    "const k=s.indexOf(q,Math.max(0,start));return k<=stop-n?k:-1;}"
+    "if(start<0&&typeof s!=='string')throw new "
+    "Error('StringIndexOutOfBoundsException');"
     "for(let i=Math.max(0,start);i<=stop-n&&i<size;i++)"
     "if($textChar(s,i)===$textChar(q,0)&&$text_regionMatches(s,i,q,0,n))return "
     "i;return -1;}"
-    /* The three-argument reverse search takes a last index. The fourth
-     * argument, when present, is inclusive. */
+    /* Reverse search includes the last index and validates blocks from the end. */
     "function $text_lastIndexOf(s:any,c:number,a?:number,b?:number):number{"
-    "const n=$textLength(s);const start=b===undefined?0:a;"
-    "const last=b===undefined?(a===undefined?n-1:a):b;"
-    "for(let i=Math.min(n-1,last);i>=start;i--){if(i<0)throw new "
-    "Error('StringIndexOutOfBoundsException');"
-    "if($textChar(s,i)===c)return i;}return -1;}"
+    "if(b!==undefined&&b<0)return -1;"
+    "const n=$textLength(s);const start=b===undefined||a===undefined?0:a;"
+    "const last=Math.min(n-1,b===undefined?(a===undefined?n-1:a):b);"
+    "if(last<start)return -1;"
+    "const limit=start>=0?start:(last+1)%500;"
+    "if(typeof s==='string'){const k=s.lastIndexOf(String.fromCharCode(c),last);"
+    "if(k>=limit)return k;}else{"
+    "for(let i=last;i>=limit;i--)if($textChar(s,i)===c)return i;}"
+    "if(start<0)throw new Error('StringIndexOutOfBoundsException');return -1;}"
     "function $text_htmlEncode(s:string):string{let result='';const n=$textLength(s);"
     "for(let i=0;i<n;i++){const c=s.charCodeAt(i);result+=c===60?'&lt;':c===62?'&gt;':"
     "c===38?'&amp;':c===39?'&#39;':c===34?'&quot;':s.charAt(i);}return result;}";
