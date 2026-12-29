@@ -38,14 +38,21 @@ def main():
         # Jump over a plain helper and recursive activations of the same site.
         entry.write_text(r'''#include <setjmp.h>
 static jmp_buf targets[4];
+struct item { int tag, value; };
+static int matches(struct item *p) { return p && p->tag == 3 && p->value == 12; }
+static int boundary(int i) { return i == 3 || i == 5 || i == 7 || i == 9; }
 static int next(int i) { return i + 1; }
 static void transfer(int i) { longjmp(targets[i], 7); }
 static int visit(int level) {
     if (setjmp(targets[level])) return 10 + level;
-    if (level == 3) transfer(1);
+    if (boundary(level)) transfer(1);
     return next(visit(next(level)));
 }
-int main(void) { return visit(0) != 12; }
+int main(void) {
+    struct item items[2] = {{3, visit(0)}, {0, 12}};
+    struct item *p = items;
+    return matches(0) || !matches(p++) || p != items + 1 || matches(p);
+}
 ''')
         invoke('build', entry, '-o', 'recursive-jump.zx')
         invoke('run', 'recursive-jump.zx')
