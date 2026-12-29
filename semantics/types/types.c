@@ -4589,7 +4589,14 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         }
       }
       if (p->flags & F_REST) {
-        if (frontend_kind(pt) != ZX_ARRAY && pt->kind != TYPE_UNKNOWN &&
+        /* A dependent indexed access is a valid rest type only if every
+         * key permitted by the parameter selects an array. */
+        Type *bound = pt;
+        if (pt->kind == TYPE_INDEXED && pt->result->syntax &&
+            pt->result->syntax->kind == N_TYPE_PARAMETER && pt->result->element) {
+          bound = frontend_indexed(f, pt->element, pt->result->element);
+        }
+        if (frontend_kind(bound) != ZX_ARRAY && pt->kind != TYPE_UNKNOWN &&
             pt->kind != TYPE_ANY) {
           source_diagnostic(p->source, p->start,
                             "TS2370: rest parameter must be of an array type");

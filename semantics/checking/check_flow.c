@@ -780,12 +780,24 @@ static int assertion_target(Node *callee) {
   return 1;
 }
 
+static void present_chain(Check *, Node *);
+
 static void narrow_call(Check *c, Node *n, int assertion, int truth) {
   if (n->kind != N_CALL ||
       (!n->items && n->a->kind != N_GET && n->a->kind != N_INDEX)) {
     return;
   }
   Type *type = frontend_infer(c->frontend, c->scope, n->a);
+  if (n->flags & F_OPTIONAL) {
+    if (!truth || assertion) {
+      return;
+    }
+    type =
+        check_without(c->frontend, check_without(c->frontend, type, ZX_NULL), ZX_VOID);
+    if (!type) {
+      return;
+    }
+  }
   if (type->kind == ZX_FUNCTION && type->syntax && type->syntax->type_parameters) {
     type = frontend_instantiate_call(c->frontend, c->scope, n, type, NULL);
   }
@@ -805,6 +817,10 @@ static void narrow_call(Check *c, Node *n, int assertion, int truth) {
     }
   }
   if (argument && type->predicate) {
+    if (truth && check_optional_descent(argument) &&
+        !check_assignable(frontend_undefined(c->frontend), type->predicate, 0)) {
+      present_chain(c, argument);
+    }
     predicate(c, argument, type->predicate, truth);
   } else if (argument) {
     check_narrow(c, argument, 1);
@@ -1225,6 +1241,28 @@ static void narrow_alias(Check *c, Node *name, int truth) {
   c->flow = branch.flow;
 }
 
+/* If a chain could not have short-circuited, every optional receiver
+ * along it was present. This does not imply the final value is truthy. */
+static void present_chain(Check *c, Node *link) {
+  for (; link && (link->kind == N_GET || link->kind == N_INDEX || link->kind == N_CALL);
+       link = link->a) {
+    if (!(link->flags & F_OPTIONAL)) {
+      continue;
+    }
+    Node *receiver = link->a;
+    Type *type = check_known(c, receiver);
+    if (!type) {
+      type = receiver->type;
+    }
+    if (type && (receiver->kind == N_NAME || receiver->kind == N_GET ||
+                 receiver->kind == N_INDEX)) {
+      prove_assigned(c, receiver,
+                     check_without(c->frontend,
+                                   check_without(c->frontend, type, ZX_NULL), ZX_VOID));
+    }
+  }
+}
+
 void check_narrow(Check *c, Node *n, int truth) {
   Node direct;
   if (!n) {
@@ -1273,6 +1311,9 @@ void check_narrow(Check *c, Node *n, int truth) {
     direct.a = tested(c, n->a);
     direct.b = tested(c, n->b);
     n = &direct;
+    if (truth && !strcmp(op, "instanceof")) {
+      present_chain(c, n->a);
+    }
     if (truth && !strcmp(op, "instanceof") && n->b->kind == N_NAME) {
       Symbol *ctor = frontend_resolve(n->b->symbol);
       if (ctor && ctor->builtin == FRONTEND_WINDOW_MEMBER &&
@@ -1411,8 +1452,17 @@ void check_narrow(Check *c, Node *n, int truth) {
         check_remember(c, n->b, never);
         return;
       }
-      // An optional access produces undefined for a nullish receiver. If
-      // strict equality rules that out, the receiver was present on this path.
+      if (equal) {
+        for (int side = 0; side < 2; side++) {
+          Node *link = side ? n->a : n->b;
+          Type *other = (side ? n->b : n->a)->type;
+          if (other && check_optional_descent(link) &&
+              !check_assignable(frontend_undefined(f), other, 0) &&
+              (!loose || !check_assignable(frontend_primitive(f, ZX_NULL), other, 0))) {
+            present_chain(c, link);
+          }
+        }
+      }
       if (equal && !loose) {
         for (int side = 0; side < 2; side++) {
           Node *member = side ? n->a : n->b;
@@ -1435,11 +1485,6 @@ void check_narrow(Check *c, Node *n, int truth) {
             } else {
               prove_assigned(c, member, selected);
             }
-          }
-          if (other && (member->kind == N_GET || member->kind == N_INDEX) &&
-              (member->flags & F_OPTIONAL) &&
-              !check_assignable(frontend_undefined(f), other, 0)) {
-            check_narrow(c, member->a, 1);
           }
         }
       }
@@ -1465,6 +1510,11 @@ void check_narrow(Check *c, Node *n, int truth) {
                    : !strcmp(literal->text, "bigint")    ? TYPE_BIGINT
                                                          : ZX_OBJECT;
         value = tested(c, value->a);
+        /* Synthetic switch comparisons have no source. A default arm does not prove the
+         * receiver was present. */
+        if (equal != (kind == ZX_VOID) && (equal || n->source)) {
+          present_chain(c, value);
+        }
         type = check_known(c, value);
         if (!type && value->kind == N_NAME && (value->flags & F_UNASSIGNED_READ)) {
           /* The branch that admits undefined cannot establish assignment.
@@ -1498,10 +1548,8 @@ void check_narrow(Check *c, Node *n, int truth) {
         return;
       }
       if (literal->kind == N_NULL || literal->kind == N_UNDEFINED) {
-        if (!equal && (loose || literal->kind == N_UNDEFINED) &&
-            (value->kind == N_GET || value->kind == N_INDEX) &&
-            (value->flags & F_OPTIONAL)) {
-          check_narrow(c, value->a, 1);
+        if (!equal && n->source && (loose || literal->kind == N_UNDEFINED)) {
+          present_chain(c, value);
         }
         int defined = !equal ? loose || literal->kind == N_UNDEFINED
                              : !loose && literal->kind == N_NULL;
@@ -1535,7 +1583,9 @@ void check_narrow(Check *c, Node *n, int truth) {
         }
         narrow_parameters(c, value, literal->type, equal);
         int kind = literal->kind == N_NULL ? ZX_NULL : ZX_VOID;
-        if (value->kind == N_GET || value->kind == N_INDEX) {
+        if ((value->kind == N_GET || value->kind == N_INDEX) &&
+            (!check_optional_descent(value) ||
+             (equal != (kind == ZX_VOID) && (equal || n->source)))) {
           check_discriminant(c, value, literal->type, equal);
         }
         Type *bound = union_bound(type) ? type->element : type;
@@ -1573,26 +1623,15 @@ void check_narrow(Check *c, Node *n, int truth) {
     check_remember(c, n->items, array);
     return;
   }
-  /* Reaching a truthy continuation proves that an earlier optional
-   * receiver was present, even if the final dot or index is ordinary. */
-  if (truth && (n->kind == N_GET || n->kind == N_INDEX || n->kind == N_CALL)) {
-    for (Node *link = n->a;
-         link && (link->kind == N_GET || link->kind == N_INDEX || link->kind == N_CALL);
-         link = link->a) {
-      if (link->flags & F_OPTIONAL) {
-        check_narrow(c, link->a, 1);
-        break;
-      }
-    }
+  if (truth) {
+    present_chain(c, n);
   }
   if (n->kind == N_CALL) {
     narrow_call(c, n, 0, truth);
     return;
   }
   if (truth && (n->kind == N_NAME || n->kind == N_GET || n->kind == N_INDEX)) {
-    if ((n->kind == N_GET || n->kind == N_INDEX) && (n->flags & F_OPTIONAL)) {
-      check_narrow(c, n->a, 1);
-    }
+
     Type *t = check_known(c, n);
     if (!t) {
       t = frontend_infer(f, c->scope, n);

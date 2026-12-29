@@ -274,6 +274,11 @@ static int signature_assignable(Type *from, Type *to, unsigned depth,
   int bivariant = to->method_signature;
   Type *from_rest = from->rest ? from->parameters[from->arity - 1] : NULL;
   Type *to_rest = to->rest ? to->parameters[to->arity - 1] : NULL;
+  if (to_rest && to_rest->syntax && to_rest->syntax->kind == N_TYPE_PARAMETER &&
+      to_rest->element && to_rest->element->kind == TYPE_UNION &&
+      check_tuple_alternatives(to_rest->element)) {
+    to_rest = to_rest->element;
+  }
   /* A generic rest can be instantiated with an empty tuple. Its array
    * constraint alone cannot supply a required positional argument. */
   if (to_rest && to_rest->syntax && to_rest->syntax->kind == N_TYPE_PARAMETER &&

@@ -16,6 +16,8 @@ diagnostic-recovery-async.ts TS1064@5:24
 diagnostic-recovery-module.ts TS2661@1:10 TS2661@2:15 TS2668@3:1 TS2664@3:23
 enum-value-uses.ts TS2475@7:18 TS2476@8:22
 exhausted-tag-access.ts TS2339@7:13 TS2339@8:12
+flow-dependent-errors.ts TS2345@6:10 TS2345@8:10 TS2370@19:7
+flow-optional-errors.ts TS18048@3:5 TS18048@6:5 TS18048@9:5 TS18048@13:7 TS18048@19:7 TS18048@24:3 TS18048@24:3 TS2454@33:3 TS2551@37:6 TS18048@38:3
 flow-query-guard.ts TS2322@5:3 TS2322@11:11
 function-augmentation.ts TS2339@8:7
 guard-alias-writes.ts TS2322@5:11 TS18046@14:5

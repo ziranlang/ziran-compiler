@@ -582,8 +582,11 @@ static Type *present_operand(Check *c, Node *value, size_t at, Type *type) {
                       what);
   } else if (!(at < value->start && value->source->text[at] == '(') &&
              named_operand(value)) {
-    source_diagnostic(value->source, at, "TS%u: The value is possibly %s.",
-                      18046 + parts, what);
+    size_t end = value->kind == N_GET && value->name_start
+                     ? value->name_start + strlen(value->text)
+                     : at;
+    source_range_diagnostic(value->source, at, end, "TS%u: The value is possibly %s.",
+                            18046 + parts, what);
   } else {
     source_diagnostic(value->source, at, "TS%u: Object is possibly %s.", 2530 + parts,
                       what);
@@ -2602,8 +2605,12 @@ static Type *function(Check *c, Node *n, Type *expected) {
          (!t->receiver &&
           !(expected && expected->kind == ZX_FUNCTION && expected->receiver)));
   }
-  child.tuple_parameters = NULL;
-  child.tuple_context = NULL;
+  /* The lowered resume function executes the generator's own body. Its
+   * positional parameters still refer to the outer rest tuple. */
+  if (!n->text || strcmp(n->text, "#resume")) {
+    child.tuple_parameters = NULL;
+    child.tuple_context = NULL;
+  }
   for (Node *p = first; p; p = p->next, i++) {
     Type *value = t->parameters[i];
     /* A default supplies a value on omission. A contextual parameter type
@@ -2635,6 +2642,11 @@ static Type *function(Check *c, Node *n, Type *expected) {
           p->type = frontend_parameter_tuple(c->frontend, p, expected, i);
           value = t->parameters[i] = p->type->element;
         }
+      }
+      if (expected->rest && i + 1 >= expected->arity && !(p->flags & F_REST) &&
+          value->syntax && value->syntax->kind == N_TYPE_PARAMETER && value->element &&
+          check_tuple_alternatives(value->element)) {
+        value = value->element;
       }
       if (expected->rest && i + 1 >= expected->arity && !(p->flags & F_REST) &&
           value->kind == TYPE_UNION && check_tuple_alternatives(value)) {
@@ -4780,6 +4792,16 @@ static Type *call(Check *c, Node *n, Type *context) {
       (target->next || (target->syntax && target->syntax->type_parameters))) {
     settle_arguments(c, n->items);
   }
+  /* A conditional passed directly to a type variable can depend on a
+   * predicate in its test. Check it once, in order, before inference. */
+  if (!last_checked && !n->a->annotation && target->kind == ZX_FUNCTION &&
+      !target->next && target->syntax && target->syntax->type_parameters && n->items &&
+      n->items->kind == N_CONDITIONAL && n->items->a->kind == N_CALL && target->arity &&
+      target->parameters[0] && target->parameters[0]->syntax &&
+      target->parameters[0]->syntax->kind == N_TYPE_PARAMETER) {
+    last_checked = n->items;
+    check_expression(c, last_checked, NULL);
+  }
   Type *fn = frontend_instantiate_call(f, c->scope, n, target, context);
   if (n->a->kind == N_GET && n->a->a->type) {
     Type *overload = frontend_atomic_overload(f, c->scope, n, n->a->a->type);
@@ -6216,6 +6238,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     } else if (n->kind == N_GET || n->kind == N_INDEX) {
       /* A known member type does not bypass the read of its receiver. */
       Type *receiver = check_part(c, n->a, NULL);
+      if (!(n->flags & F_OPTIONAL) && nullish_parts(receiver)) {
+        present_operand(c, n->a, n->start, receiver);
+      }
       if (n->kind == N_GET && receiver->kind == TYPE_NEVER) {
         t = property(c, n, receiver, n->text);
       }
@@ -7047,7 +7072,19 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     break;
   case N_NON_NULL:
-    t = check_expression(c, n->a, expected);
+    /* A postfix assertion permits an unassigned read at this site only.
+     * If flow has reduced the binding to nullish, use its declared alternatives. */
+    if (!n->items && n->a->kind == N_NAME && n->a->symbol) {
+      Check asserted = *c;
+      Type *declared = frontend_symbol_type(c->frontend, n->a->symbol);
+      Type *known = check_known(c, n->a);
+      check_remember(&asserted, n->a,
+                     known && strip_nullish(c->frontend, known) ? known : declared);
+      asserted.flow->assigned = 1;
+      t = check_expression(&asserted, n->a, expected);
+    } else {
+      t = check_expression(c, n->a, expected);
+    }
     if (n->items) {
       t = frontend_infer(c->frontend, c->scope, n);
       break;
@@ -7371,6 +7408,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         if (before == c->frontend->arena.diagnostic_count && a &&
             !(t->kind == ZX_NUMBER && frontend_kind(a) == ZX_NUMBER)) {
           require_type(n->a, t, a);
+        }
+        if (before == c->frontend->arena.diagnostic_count && n->a->kind == N_NAME &&
+            a) {
+          check_assign(c, n->a, t);
         }
         break;
       }
@@ -7994,6 +8035,14 @@ void check_iteration(Check *c, Node *n) {
   int kind = frontend_kind(source);
   Type *value = primitive(c, ZX_STRING);
   if (n->kind == N_FOR_IN) {
+    if (check_optional_descent(n->b)) {
+      Type *present = strip_nullish(c->frontend, source);
+      if (present) {
+        source = present;
+        kind = frontend_kind(source);
+        check_narrow(c, n->b, 1);
+      }
+    }
     Node *map = source->syntax;
     if (map && map->kind == N_PROPERTY && (map->flags & F_MAPPED) && !map->d &&
         map->a && map->a->type &&
