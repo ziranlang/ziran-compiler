@@ -30,7 +30,11 @@ static Text number(Parser *p, Text token) {
   int base = prefix ? (hex ? 16 : strchr("bB", s[1]) ? 2 : 8) : s[0] == '0' ? 8 : 10;
   Text start = s + (prefix ? 2 : 0);
   unsigned long long v = strtoull(start, &end, base);
-  if (end == start || *end || v > 9007199254740991ULL) {
+  unsigned long long significant = v;
+  while (significant && !(significant & 1)) {
+    significant >>= 1;
+  }
+  if (end == start || *end || significant > 9007199254740991ULL) {
     fail(p, "invalid or unsupported integer literal");
   }
   return format(p, "%llu", v);

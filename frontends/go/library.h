@@ -14,6 +14,7 @@ enum {
   PIPE = 2048,
   CONVERT = 4096 | BYTES | ERRORS,
   FLOAT_TEXT = 8192 | CONVERT,
+  SPECIAL = 16384,
   RUNES = 512 | BYTES | SEQUENCES
 };
 
@@ -34,6 +35,7 @@ typedef struct {
 static const LibraryFunction library[] = {
 #include "stream_calls.h"
 #include "convert_calls.h"
+#include "special_calls.h"
 #include "text_calls.h"
 #include "rune_calls.h"
 #include "sequence_calls.h"

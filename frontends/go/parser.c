@@ -1080,6 +1080,16 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
   if (!p->main) {
     fail(p, "missing main function");
   }
+  if (p->libraries & SPECIAL) {
+    Text root = frontend->compiler_root;
+    if (!root || !*root) {
+      root = getenv("ZIRAN_ROOT");
+    }
+    if (!root || !*root) {
+      fail(p, "math imports require ZIRAN_ROOT");
+    }
+    emit(p, format(p, "import * as $math from '%s/modules/math/special.c';\n", root));
+  }
   library_helpers(p);
   if (p->collections) {
     collection_helpers(p);
