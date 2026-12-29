@@ -194,13 +194,20 @@ static Value expected_value(Parser *p, Kind *expected) {
     return expression(p, 1);
   }
   enter(p);
-  Text items = "";
+  /* A growing literal must not retain every prefix in the source arena.
+   * Each nested constructor has its own buffer, independent of declarations
+   * emitted by expressions while the elements are parsed. */
+  Source literal = {.arena = p->src->arena};
+  Parser items = {.output = &literal};
+  emit(&items, "[");
   int count = 0;
   if (!take(p, "]")) {
     do {
       Value item = expected_value(p, expected->element);
       check(p, expected->element, item.type);
-      items = fmt(p, "%s%s{v:%s}", items, count ? "," : "", aggregate_copy(p, item));
+      emit(&items, count ? ",{v:" : "{v:");
+      emit(&items, aggregate_copy(p, item));
+      emit(&items, "}");
       count++;
     } while (take(p, ","));
     need(p, "]");
@@ -209,7 +216,8 @@ static Value expected_value(Parser *p, Kind *expected) {
     fail(p, "wrong array length");
   }
   p->depth--;
-  return value(expected, fmt(p, "[%s]", items));
+  emit(&items, "]");
+  return value(expected, literal.text);
 }
 
 static Value call(Parser *p, Binding *b) {

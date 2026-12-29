@@ -34,6 +34,17 @@ with TemporaryDirectory(prefix='mission-aggregates-') as tmp:
         verify('run', image, expected=output)
         print(name, 'source and ZX passed', flush=True)
 
+    # Large mission tables used to retain gigabytes of intermediate prefixes.
+    source = root / 'table.ps'
+    image = root / 'table.zx'
+    rows = [f"'{i:04d}-{'x' * 120}'" for i in range(8192)]
+    source.write_text('var a: array of array of String; begin a := [[], [' +
+                      ','.join(rows) + ']]; WriteLn(Length(a[0]), \'/\', Length(a[1]), '
+                      "'/', Copy(a[1][8191], 1, 4)) end.")
+    verify('build', source, '-o', image)
+    verify('run', image, expected='0/8192/8191\n')
+    print('large nested array constructor passed', flush=True)
+
     invalid = root / 'invalid.ps'
     for program, diagnostic in [
         ('var a: array[0..1 div 0] of Integer; begin end.', 'division by zero in array bound'),
