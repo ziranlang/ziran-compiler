@@ -351,8 +351,13 @@ static Type *literal_context(Check *c, Node *object, Type *expected) {
 /* A contextual literal is checked one field at a time. If a surviving
  * initializer already fails its field type, that field is the assignment
  * error. The enclosing check still covers missing fields and spreads. */
+static int const_assertion(Node *n);
+
 static void require_initializer(Check *c, Node *at, Node *expr, Type *value,
                                 Type *target) {
+  if (expr && const_assertion(expr) && expr->a->kind == N_OBJECT) {
+    expr = expr->a;
+  }
   /* A concise arrow reports an incompatible result on its expression. Use
    * the binding for an incompatible parameter or for a block-bodied arrow. */
   if (at->kind != N_CAST && inferred_arrow(expr) && value &&
@@ -3330,7 +3335,6 @@ static Type *promise_call(Check *c, Node *n, int id, Type *expected) {
   return frontend_promise(f, element);
 }
 
-static int const_assertion(Node *n);
 #include "collection_check.h"
 #include "known_arguments.h"
 
@@ -5741,6 +5745,36 @@ static int const_assertion(Node *n) {
          !strcmp(n->annotation->text, "const");
 }
 
+/* Const assertions depend on expression syntax, even when the operand
+ * already has a literal type. Accessor literals lower to a descriptor. */
+static int const_operand(Node *n) {
+  switch (n->kind) {
+  case N_OBJECT:
+  case N_ARRAY:
+  case N_STRING:
+  case N_BOOL:
+  case N_NUMBER:
+  case N_BIGINT:
+    return 1;
+  case N_CAST:
+    return n->a->kind == N_CALL && (n->a->flags & F_LITERAL_DESCRIPTOR);
+  case N_BINARY:
+    return n->flags & F_TEMPLATE;
+  case N_UNARY:
+    return (!strcmp(n->text, "-") &&
+            (n->a->kind == N_NUMBER || n->a->kind == N_BIGINT)) ||
+           (!strcmp(n->text, "+") && n->a->kind == N_NUMBER);
+  case N_GET:
+  case N_INDEX: {
+    Type *receiver = n->a->type;
+    return receiver && receiver->syntax && receiver->syntax->kind == N_TYPE_OBJECT &&
+           (receiver->syntax->flags & F_ENUM);
+  }
+  default:
+    return 0;
+  }
+}
+
 static void add_computed_property(Check *c, Type *t, Type *key, Type *value,
                                   int protocol) {
   if (t->kind == TYPE_UNION) {
@@ -6945,8 +6979,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       if (c->generator && n->a->kind == N_ARRAY) {
         context = NULL;
       }
-    } else if (assertion && n->a->kind == N_ARRAY && expected &&
-               expected->kind == ZX_ARRAY) {
+    } else if (assertion && expected &&
+               ((n->a->kind == N_ARRAY && expected->kind == ZX_ARRAY) ||
+                n->a->kind == N_OBJECT)) {
       context = expected;
     } else if (strcmp(n->text, "satisfies")) {
       context = (n->flags & F_ASSERTS) && n->a->kind == N_FUNCTION
@@ -6955,6 +6990,11 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     Type *value = check_expression(c, n->a, context);
     c->const_context = previous_const;
+    if (assertion && !const_operand(n->a)) {
+      source_diagnostic(
+          n->source, n->name_start ? n->start : n->a->start,
+          "TS1355: A const assertion requires an enum member or a literal expression.");
+    }
     /* The helper's slot annotation describes a statically known receiver.
      * Lookup on any stays dynamic. Unknown and never already report the
      * receiver error at the access itself. */
