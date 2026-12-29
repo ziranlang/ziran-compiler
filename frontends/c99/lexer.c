@@ -200,6 +200,14 @@ typedef struct C99Word {
   int kind;
 } Word;
 
+/* A dot ends an identifier. Bytes 128..255 are zero and continue it.
+   Universal character names still need decoding at the backslash. */
+static const char word_class[256] =
+    "................................" /* control bytes */
+    "................0123456789......" /* space through ? */
+    ".ABCDEFGHIJKLMNOPQRSTUVWXYZ...._"
+    ".abcdefghijklmnopqrstuvwxyz.....";
+
 static unsigned word_hash(const char *text, size_t length) {
   unsigned hash = 0;
   for (size_t i = 0; i < length; i++) {
@@ -531,11 +539,14 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
         (ch == '\\' && i + 1 < length && (text[i + 1] == 'u' || text[i + 1] == 'U'))) {
       size_t start = i;
       unsigned hash = 0;
+      if (first != '\\') {
+        hash = first;
+        i++;
+      }
       int escaped = 0;
       while (i < length) {
         unsigned byte = (unsigned char)text[i];
-        if ((byte | 32u) - 'a' < 26u || byte - '0' < 10u || byte == '_' ||
-            byte >= 128) {
+        if (word_class[byte] != '.') {
           hash = hash * 33 + byte;
           i++;
         } else if (text[i] == '\\' && i + 1 < length &&

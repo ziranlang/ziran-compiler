@@ -35,6 +35,16 @@ def main():
                           b'return !(n == 11 && n >= 1 && n <= 12 && n != 0) || s[1] != 10; %>')
         invoke('build', entry, '-o', 'punctuation.zx')
         invoke('run', 'punctuation.zx')
+        # Exercise every ASCII continuation, raw UTF-8 and universal names
+        # at both ends of a token. A neighbouring operator ends the name.
+        name = 'nABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz0123456789'
+        entry.write_text(rf"""int main(void) {{
+    int {name}=17, café9=11, \u03B1_beta=3;
+    return {name}+caf\u00E99-α_beta!=25;
+}}
+""")
+        invoke('build', entry, '-o', 'names.zx')
+        invoke('run', 'names.zx')
         # Cross multiple spelling buffers and retain tokens for # and ##.
         values = ','.join(f'{i}u' for i in range(750))
         entry.write_text('#define SHOW(x) #x\n#define JOIN(x, y) x ## y\n'
