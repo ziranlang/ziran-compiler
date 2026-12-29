@@ -4949,10 +4949,14 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     }
     t.pc = pc;
     if (label[pc]) {
-      if (!terminated) {
-        typed_printf(&body, "  br label %%L%u\n", pc);
+      /* The entry code opens the first block of an undivided body, which can be a loop
+         head. LLVM takes a second label of one name and compiles wrong code. */
+      if (pc || regions) {
+        if (!terminated) {
+          typed_printf(&body, "  br label %%L%u\n", pc);
+        }
+        typed_printf(&body, "L%u:\n", pc);
       }
-      typed_printf(&body, "L%u:\n", pc);
       if (loops) {
         /* Fast loop exits restore registers on separate control-flow paths. */
         t.block = 0;
