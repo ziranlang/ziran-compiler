@@ -929,6 +929,12 @@ static const char *collection_type(const char *owner) {
                {"java.util.SequencedMap", "$StringMap"},
                {"java.util.concurrent.ConcurrentMap", "$StringMap"},
                {"java.util.concurrent.ConcurrentNavigableMap", "$StringMap"},
+               {"java.util.HashSet", "$StringSet"},
+               {"java.util.LinkedHashSet", "$StringSet"},
+               {"java.util.TreeSet", "$StringSet"},
+               {"java.util.concurrent.ConcurrentSkipListSet", "$StringSet"},
+               {"java.util.concurrent.CopyOnWriteArraySet", "$StringSet"},
+               {"java.util.concurrent.ConcurrentHashMap.KeySetView", "$StringSet"},
                {"java.util.Set", "$StringSet"},
                {"java.util.AbstractSet", "$StringSet"},
                {"java.util.SortedSet", "$StringSet"},
@@ -3292,6 +3298,18 @@ static const char *operand(Java *j) {
         }
         continue;
       }
+      if (instance && j->maps && !strcmp(name, "spliterator") &&
+          !strncmp(kind, "java.util.", 10) && token_is(&j->l, "(")) {
+        const char *storage = collection_type(kind);
+        if (storage && !strcmp(storage, "$StringSet")) {
+          expect(j, "(");
+          expect(j, ")");
+          j->pipelines = 1;
+          wrap(j, primary_start, "$setSplit(", ")");
+          kind = "$SplitCursor";
+          continue;
+        }
+      }
       if (instance && j->pipelines && pipeline_kind(kind) && token_is(&j->l, "(")) {
         kind = pipeline_method(j, kind, name);
         continue;
@@ -3924,7 +3942,8 @@ static void expression(Java *j, const char *target) {
        stream_type(from) || xml_transform_type(from) || logging_type(from) ||
        naming_type(from) || midi_type(from) || image_stream_type(from) ||
        image_param_type(from) || serial_type(from) || locale_type(from) ||
-       scan_type(from) || text_format_type(from) || pipeline_kind(from)) &&
+       scan_type(from) || text_format_type(from) || pipeline_kind(from) ||
+       (j->maps && collection_type(from))) &&
       j->locals) {
     j->locals->type = from;
   }

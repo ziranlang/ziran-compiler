@@ -28,6 +28,33 @@ static const char *factory_call(Java *j) {
       (!token_is(&j->l, "java") && !lookup(j->declared_types, j->l.token.text))) {
     return NULL;
   }
+
+  static const struct {
+    const char *owner, *method, *storage;
+  } sized[] = {
+      {"java.util.HashMap", "newHashMap", "HashMap"},
+      {"java.util.LinkedHashMap", "newLinkedHashMap", "LinkedHashMap"},
+      {"java.util.HashSet", "newHashSet", "HashSet"},
+      {"java.util.LinkedHashSet", "newLinkedHashSet", "LinkedHashSet"},
+      {"java.util.concurrent.ConcurrentHashMap", "newKeySet", "ConcurrentKeySet"}};
+
+  for (size_t i = 0; i < sizeof sized / sizeof *sized; i++) {
+    Lexer look;
+    const char *method = sdk_call(j, sized[i].owner, &look);
+    if (!method || strcmp(method, sized[i].method)) {
+      continue;
+    }
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    j->maps = 1;
+    write_word(j,
+               strstr(sized[i].storage, "Map") ? "new $StringMap" : "new $StringSet");
+    argument_list(j, format(j, "'%s'", sized[i].storage));
+    return !strcmp(method, "newKeySet")
+               ? "java.util.concurrent.ConcurrentHashMap.KeySetView"
+               : sized[i].owner;
+  }
   static const char *types[] = {"java.util.List", "java.util.Set", "java.util.Map",
                                 "java.util.Collections"};
   for (int i = 0; i < 4; i++) {
