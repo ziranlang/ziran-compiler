@@ -184,40 +184,28 @@ static void declaration_hints(C99 *c) {
  * ambiguity rule: type keywords, storage classes and typedef names start a
  * declaration rather than an expression statement). */
 static int is_type_kind(C99 *c) {
-  switch (CURRENT_KIND(c)) {
-  case C_KW_VOID:
-  case C_KW_CHAR:
-  case C_KW_SHORT:
-  case C_KW_INT:
-  case C_KW_LONG:
-  case C_KW_FLOAT:
-  case C_KW_DOUBLE:
-  case C_KW_SIGNED:
-  case C_KW_UNSIGNED:
-  case C_KW_COMPLEX:
-  case C_KW_IMAGINARY:
-  case C_KW_BOOL:
-  case C_KW_VALUE:
-  case C_KW_STRUCT:
-  case C_KW_UNION:
-  case C_KW_ENUM:
-  case C_KW_CONST:
-  case C_KW_VOLATILE:
-  case C_KW_TYPEDEF:
-  case C_KW_EXTERN:
-  case C_KW_STATIC:
-  case C_KW_AUTO:
-  case C_KW_REGISTER:
-  case C_KW_INLINE:
-  case C_KW_NORETURN:
-    return 1;
-  case C_TOK_NAME: {
+  static const unsigned char specifier[C_KW_VALUE - C_KW_AUTO + 1] = {
+      [C_KW_VOID - C_KW_AUTO] = 1,      [C_KW_CHAR - C_KW_AUTO] = 1,
+      [C_KW_SHORT - C_KW_AUTO] = 1,     [C_KW_INT - C_KW_AUTO] = 1,
+      [C_KW_LONG - C_KW_AUTO] = 1,      [C_KW_FLOAT - C_KW_AUTO] = 1,
+      [C_KW_DOUBLE - C_KW_AUTO] = 1,    [C_KW_SIGNED - C_KW_AUTO] = 1,
+      [C_KW_UNSIGNED - C_KW_AUTO] = 1,  [C_KW_COMPLEX - C_KW_AUTO] = 1,
+      [C_KW_IMAGINARY - C_KW_AUTO] = 1, [C_KW_BOOL - C_KW_AUTO] = 1,
+      [C_KW_VALUE - C_KW_AUTO] = 1,     [C_KW_STRUCT - C_KW_AUTO] = 1,
+      [C_KW_UNION - C_KW_AUTO] = 1,     [C_KW_ENUM - C_KW_AUTO] = 1,
+      [C_KW_CONST - C_KW_AUTO] = 1,     [C_KW_VOLATILE - C_KW_AUTO] = 1,
+      [C_KW_TYPEDEF - C_KW_AUTO] = 1,   [C_KW_EXTERN - C_KW_AUTO] = 1,
+      [C_KW_STATIC - C_KW_AUTO] = 1,    [C_KW_AUTO - C_KW_AUTO] = 1,
+      [C_KW_REGISTER - C_KW_AUTO] = 1,  [C_KW_INLINE - C_KW_AUTO] = 1,
+      [C_KW_NORETURN - C_KW_AUTO] = 1,
+  };
+  int kind = CURRENT_KIND(c);
+  if (kind == C_TOK_NAME) {
     CVar *v = lookup(c, c->input[c->at]->text);
     return (v && v->storage == 3) || attribute_start(c);
   }
-  default:
-    return 0;
-  }
+  unsigned index = (unsigned)kind - C_KW_AUTO;
+  return index < sizeof specifier && specifier[index];
 }
 
 /* Constant expression evaluation over typed trees. */
@@ -1559,10 +1547,6 @@ static CExpr *postfix_expression(C99 *c) {
   return e;
 }
 
-static int starts_type(C99 *c) {
-  return is_type_kind(c);
-}
-
 static CExpr *unary_expression(C99 *c) {
   int k = CURRENT_KIND(c);
   if (k == C_TOK_INCREMENT || k == C_TOK_DECREMENT) {
@@ -1645,7 +1629,7 @@ static CExpr *unary_expression(C99 *c) {
     int type_operand = 0;
     if (CURRENT_KIND(c) == '(') {
       c->at++;
-      type_operand = starts_type(c);
+      type_operand = is_type_kind(c);
       c->at--;
     }
     if (type_operand) {
@@ -1718,15 +1702,15 @@ static CExpr *unary_expression(C99 *c) {
 }
 
 static CExpr *cast_expression(C99 *c) {
-  /* A type name can follow the opening parenthesis directly (a plain
-   * cast) or arrive after one grouping level, as in ((T){...}). */
-  int type_ahead = starts_type(c);
-  if (!type_ahead && CURRENT_KIND(c) == '(' && c->at + 1 < c->count) {
-    c->at++;
-    type_ahead = starts_type(c);
-    c->at--;
+  /* Only a parenthesized type can start a cast or compound literal. Ordinary
+   * identifiers are resolved by primary_expression in their actual scope. */
+  if (CURRENT_KIND(c) != '(') {
+    return unary_expression(c);
   }
-  if (CURRENT_KIND(c) == '(' && type_ahead) {
+  c->at++;
+  int type_ahead = is_type_kind(c);
+  c->at--;
+  if (type_ahead) {
     size_t saved = c->at;
     size_t saved_line = c->line;
     const char *saved_file = c->file;
@@ -1811,42 +1795,33 @@ static CExpr *cast_expression(C99 *c) {
   return unary_expression(c);
 }
 
-static const struct {
-  int kind;
-  int precedence;
-} binary_operators[] = {{'*', 10},
-                        {'/', 10},
-                        {'%', 10},
-                        {'+', 9},
-                        {'-', 9},
-                        {C_TOK_SHIFT_LEFT, 8},
-                        {C_TOK_SHIFT_RIGHT, 8},
-                        {'<', 7},
-                        {'>', 7},
-                        {C_TOK_LESS_EQUAL, 7},
-                        {C_TOK_GREATER_EQUAL, 7},
-                        {C_TOK_EQUAL, 6},
-                        {C_TOK_NOT_EQUAL, 6},
-                        {'&', 5},
-                        {'^', 4},
-                        {'|', 3},
-                        {C_TOK_LOGICAL_AND, 2},
-                        {C_TOK_LOGICAL_OR, 1}};
-
-static int binary_precedence(int k) {
-  for (size_t i = 0; i < sizeof binary_operators / sizeof *binary_operators; i++) {
-    if (binary_operators[i].kind == k) {
-      return binary_operators[i].precedence;
-    }
-  }
-  return 0;
-}
+/* Unassigned punctuation and nonoperators terminate precedence climbing. */
+static const unsigned char binary_precedence[C_TOK_GREATER_EQUAL + 1] = {
+    ['*'] = 10,
+    ['/'] = 10,
+    ['%'] = 10,
+    ['+'] = 9,
+    ['-'] = 9,
+    [C_TOK_SHIFT_LEFT] = 8,
+    [C_TOK_SHIFT_RIGHT] = 8,
+    ['<'] = 7,
+    ['>'] = 7,
+    [C_TOK_LESS_EQUAL] = 7,
+    [C_TOK_GREATER_EQUAL] = 7,
+    [C_TOK_EQUAL] = 6,
+    [C_TOK_NOT_EQUAL] = 6,
+    ['&'] = 5,
+    ['^'] = 4,
+    ['|'] = 3,
+    [C_TOK_LOGICAL_AND] = 2,
+    [C_TOK_LOGICAL_OR] = 1,
+};
 
 static CExpr *binary_expression(C99 *c, int min_precedence) {
   CExpr *left = cast_expression(c);
   for (;;) {
     int k = CURRENT_KIND(c);
-    int precedence = binary_precedence(k);
+    int precedence = (unsigned)k < sizeof binary_precedence ? binary_precedence[k] : 0;
     if (!precedence || precedence < min_precedence) {
       return left;
     }

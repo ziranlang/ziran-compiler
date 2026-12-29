@@ -35,6 +35,21 @@ def main():
                           b'return !(n == 11 && n >= 1 && n <= 12 && n != 0) || s[1] != 10; %>')
         invoke('build', entry, '-o', 'punctuation.zx')
         invoke('run', 'punctuation.zx')
+        # Typedef lookahead must respect a shadowing object in grouped expressions.
+        entry.write_text(r'''typedef unsigned T;
+struct point { int x; };
+enum offset { delta = 3 };
+int main(void) {
+    T n = (T)(2 + delta * 4);
+    struct point p = (struct point){(int)n};
+    { int T = 5; if ((T) * 3 != 15 || sizeof(T) != sizeof(int)) return 1; }
+    if (((T)(p.x - 2)) / 3 % 3 != 1 || (n << 1 + 1) != 56) return 2;
+    if ((n >> 1) != 7 || (1 | 6 ^ 3 & 1) != 7) return 3;
+    return !(n > 1 && n >= 14 && n <= 14 && n < 15 && n == 14 || n == 0);
+}
+''')
+        invoke('build', entry, '-o', 'precedence.zx')
+        invoke('run', 'precedence.zx')
         # Jump over a plain helper and recursive activations of the same site.
         entry.write_text(r'''#include <setjmp.h>
 static jmp_buf targets[4];

@@ -41,16 +41,13 @@ int c99_is_complex(CType *t) {
   return t->kind == C_FLOAT_COMPLEX || t->kind == C_DOUBLE_COMPLEX;
 }
 
+/* The primitive kinds in c99.h are contiguous. Enums follow the derived types. */
 int c99_is_integer(CType *t) {
-  int k = t->kind;
-  return !c99_is_nonreal(t) && k != C_VOID && k != C_FLOAT && k != C_DOUBLE &&
-         k != C_POINTER && k != C_ARRAY && k != C_FUNCTION && k != C_RECORD &&
-         k != C_VALUE;
+  return (unsigned)t->kind - C_BOOL <= C_ULLONG - C_BOOL || t->kind == C_ENUM;
 }
 
 int c99_is_arithmetic(CType *t) {
-  return c99_is_integer(t) || c99_is_nonreal(t) || t->kind == C_FLOAT ||
-         t->kind == C_DOUBLE;
+  return (unsigned)t->kind - C_BOOL <= C_DOUBLE_COMPLEX - C_BOOL || t->kind == C_ENUM;
 }
 
 int c99_is_wide_integer(CType *t) {
