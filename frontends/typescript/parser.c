@@ -5958,6 +5958,7 @@ Node *source_parse_unit(Source *s, int website, unsigned unit) {
       }
     }
   }
+  check_import_attributes(&p);
   finish_function_signatures(root->items);
   if (p.syntax_error) {
     source_finish_diagnostics(s->arena);

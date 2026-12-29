@@ -546,6 +546,52 @@ static void namespace_import(Parser *p, Node *request, Node **tail, int exported
   request->next->flags |= exported ? F_EXPORT : 0;
 }
 
+/* Check literal restrictions only after all global augmentations have been
+ * parsed. A declaration may occur after the import it constrains. */
+static int excludes_attribute(Node *type, const Node *value) {
+  if (!type) {
+    return 0;
+  }
+  if (type->kind == N_TYPE_UNION) {
+    return excludes_attribute(type->a, value) && excludes_attribute(type->b, value);
+  }
+  return type->kind == N_TYPE_LITERAL && type->flags == TOK_STRING &&
+         (strlen(type->text) != value->text_length ||
+          memcmp(type->text, value->text, value->text_length));
+}
+
+static void check_import_attributes(Parser *p) {
+  for (Node *list = p->import_attributes; list; list = list->next) {
+    for (Node *aug = p->global_augmentations; aug; aug = aug->next) {
+      for (Node *decl = aug->a->items; decl; decl = decl->next) {
+        if (decl->kind != N_INTERFACE || strcmp(decl->text, "ImportAttributes")) {
+          continue;
+        }
+        for (Node *field = decl->annotation->items; field; field = field->next) {
+          if (!field->text || field->kind != N_PROPERTY) {
+            continue;
+          }
+          Node *key = list->items;
+          while (key && (strlen(field->text) != key->text_length ||
+                         memcmp(field->text, key->text, key->text_length))) {
+            key = key->next;
+          }
+          if (key && excludes_attribute(field->annotation, key->a)) {
+            source_error(
+                list->source, list->start,
+                "TS2322: Import attribute '%s' is not assignable to its declared type.",
+                field->text);
+          }
+        }
+      }
+    }
+    if (list->b) {
+      source_error(list->source, list->a->start, "unsupported import type '%s' for %s",
+                   list->b->text, list->a->text);
+    }
+  }
+}
+
 /* All static module requests have the same optional attribute list. Parse
  * the whole list before asking the loader which attributes it supports. */
 static void import_specifier(Parser *p, Node *request) {
@@ -554,7 +600,14 @@ static void import_specifier(Parser *p, Node *request) {
     source_error(l->source, l->token.start, "expected module string");
   }
   request->text = parse_name(p);
-  if (token_take(l, "with")) {
+  if (token_is(l, "with")) {
+    Node *attributes = make(p, N_OBJECT);
+    attributes->a = request;
+    if (!l->js_mode) {
+      attributes->next = p->import_attributes;
+      p->import_attributes = attributes;
+    }
+    lex_next(l);
     token_expect(l, "{");
     Node *keys = NULL;
     while (!token_take(l, "}")) {
@@ -576,11 +629,37 @@ static void import_specifier(Parser *p, Node *request) {
       keys = key;
       token_expect(l, ":");
       if (l->token.kind != TOK_STRING) {
-        source_syntax_error(l->source, l->token.start,
-                            "TS1003: String import attribute value expected.");
+        if (l->js_mode) {
+          source_syntax_error(l->source, l->token.start,
+                              "TS1003: String import attribute value expected.");
+        }
+        size_t start = l->token.start;
+        Node *expression = parse_expression(p, 2);
+        /* The standard ImportAttributes index signature requires strings.
+         * Even a string-valued expression must be a quoted literal. */
+        switch (expression->kind) {
+        case N_NUMBER:
+        case N_BIGINT:
+        case N_BOOL:
+        case N_ARRAY:
+        case N_OBJECT:
+        case N_REGEXP:
+        case N_NULL:
+          source_diagnostic(l->source, attributes->start,
+                            "TS2322: Import attributes must have string values.");
+          break;
+        default:
+          break;
+        }
+        source_error(
+            l->source, start,
+            "TS2858: Import attribute values must be string literal expressions.");
       }
       size_t size = l->token.text_length;
-      const char *value = parse_name(p);
+      key->a = make(p, N_STRING);
+      key->a->text_length = size;
+      const char *value = key->a->text = parse_name(p);
+      attributes->items = keys;
       if (key->text_length != 4 || memcmp(key->text, "type", 4)) {
         if (!request->c) {
           request->c = key;
@@ -591,8 +670,11 @@ static void import_specifier(Parser *p, Node *request) {
           request->flags |= F_IMPORT_TEXT;
         } else if (size != 4 || memcmp(value, "json", 4) || length < 5 ||
                    strcmp(request->text + length - 5, ".json")) {
-          source_error(l->source, request->start, "unsupported import type '%s' for %s",
-                       value, request->text);
+          if (l->js_mode) {
+            source_error(l->source, request->start,
+                         "unsupported import type '%s' for %s", value, request->text);
+          }
+          attributes->b = key->a;
         }
       }
       if (!token_is(l, "}")) {

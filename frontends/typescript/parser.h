@@ -37,7 +37,7 @@ typedef struct {
   Node *local_classes, *constructor, *home;
   size_t branch_start; /* Where the first branch of the last conditional starts. */
   int unconstructed;   /* Nothing constructs this body: new.target is undefined. */
-  Node *module_body, *synthetic_imports, *json_members;
+  Node *module_body, *synthetic_imports, *json_members, *import_attributes;
   Node *strict_identifiers, *global_augmentations, *top_level_await_using,
       *top_level_await;
   struct PrivateSlot *private_slots;

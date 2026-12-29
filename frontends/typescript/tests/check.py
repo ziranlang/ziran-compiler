@@ -43,6 +43,7 @@ def verify(compiler, runner, validator, package, output, env):
     verify_diagnostics(compiler, package, output, env, results)
     verify_check_js(compiler, output, env, results)
     verify_extensions(compiler, runner, output, env, results)
+    verify_attributes(compiler, output, env, results)
     return results
 
 
@@ -161,6 +162,32 @@ def verify_extensions(compiler, runner, output, env, results):
         (root / "tsconfig.json").write_text(json.dumps({"compilerOptions": {"checkJs": True}}))
         execute("checked.js", 'import { value } from "./unit.mjs"; console.log(value);', "1")
     results["extensions"] = {"cases": 5}
+
+
+def verify_attributes(compiler, output, env, results):
+    with tempfile.TemporaryDirectory(dir=output) as folder:
+        root = Path(folder)
+        (root / "unit.ts").write_text("export const value = 1;")
+        (root / "data.json").write_text('{"value":1}')
+        declaration = 'declare global { interface ImportAttributes { type: "json" | "text" } }'
+        cases = [
+            ("entry.ts", 'import "./unit" with { field: 0 };', ["2322", "2858"]),
+            ("entry.ts", 'import "./unit" with { field: `text` };', ["2858"]),
+            ("entry.ts", 'import "./unit" with { field: true };', ["2322", "2858"]),
+            ("entry.ts", 'import "./unit" with { field: ["bad"] };', ["2322", "2858"]),
+            ("entry.ts", 'import "./unit" with { type: "bad" };' + declaration, ["2322"]),
+            ("entry.ts", declaration + 'import "./data.json" with { type: "json" };', []),
+            ("entry.js", 'import "./unit" with { field: 0 };', ["1003"]),
+        ]
+        for name, text, expected in cases:
+            entry = root / name
+            entry.write_text(text)
+            run = subprocess.run([str(compiler), "check", str(entry)], env=env,
+                                 capture_output=True, text=True)
+            actual = re.findall(r": TS(\d+):", run.stderr)
+            if run.returncode != int(bool(expected)) or actual != expected:
+                raise AssertionError((text, expected, run.returncode, run.stderr))
+    results["attributes"] = {"cases": len(cases)}
 
 
 def rejected_sources(package, output):
