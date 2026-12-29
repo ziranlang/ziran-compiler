@@ -14,24 +14,27 @@ typedef struct {
 } CodeBuffer;
 
 /* The lines are beside the code, and only exist once one is known. */
-static inline void append_line(CodeBuffer *buffer, ZxFunction *fn, uint32_t index) {
-  if (!buffer->line && !fn->code_lines) {
-    return;
-  }
-  if (index >= buffer->lines) {
-    size_t count = buffer->lines ? buffer->lines : 32;
-    while (count <= index) {
-      count *= 2;
+static inline void grow_lines(CodeBuffer *buffer, ZxFunction *fn, uint32_t index) {
+  size_t count = buffer->lines ? buffer->lines : 32;
+  while (count <= index) {
+    if (count > UINT32_MAX / 2) {
+      zx_error("function size overflow");
     }
-    uint32_t *lines = realloc(fn->code_lines, count * sizeof *lines);
-    if (!lines || count > UINT32_MAX) {
-      zx_error("out of memory");
-    }
-    memset(lines + buffer->lines, 0, (count - buffer->lines) * sizeof *lines);
-    fn->code_lines = lines;
-    buffer->lines = (uint32_t)count;
+    count *= 2;
   }
-  fn->code_lines[index] = buffer->line;
+  if (count > SIZE_MAX / sizeof *fn->code_lines) {
+    zx_error("function size overflow");
+  }
+  uint32_t *lines = realloc(fn->code_lines, count * sizeof *lines);
+  if (!lines) {
+    zx_error("out of memory");
+  }
+  /* Only instructions preceding the first known line need zeroes. */
+  if (!buffer->lines && index) {
+    memset(lines, 0, index * sizeof *lines);
+  }
+  fn->code_lines = lines;
+  buffer->lines = (uint32_t)count;
 }
 
 static inline uint32_t append_instruction(CodeBuffer *buffer, ZxFunction *fn,
@@ -78,8 +81,16 @@ static inline uint32_t append_instruction(CodeBuffer *buffer, ZxFunction *fn,
     memcpy(out + result, args, count * sizeof *args);
   }
   uint32_t index = fn->length++;
-  fn->code[index] = (ZxInstruction){op, (uint32_t)count + result, out};
-  append_line(buffer, fn, index);
+  ZxInstruction *inst = &fn->code[index];
+  inst->op = op;
+  inst->count = (uint32_t)count + result;
+  inst->args = out;
+  if (buffer->line || fn->code_lines) {
+    if (index >= buffer->lines) {
+      grow_lines(buffer, fn, index);
+    }
+    fn->code_lines[index] = buffer->line;
+  }
   return index;
 }
 
