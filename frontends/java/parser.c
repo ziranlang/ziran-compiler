@@ -85,7 +85,7 @@ typedef struct {
   int factories;
   int bits;
   int hex_format;
-  unsigned gatt_modes, health_units, graphics, rfc822, sparse;
+  unsigned gatt_modes, health_units, graphics, rfc822, sparse, rs_matrices;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
   int print_geometry, segments, spans;
@@ -231,6 +231,7 @@ static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 #include "android_segments.h"
 #include "android_sparse.h"
 #include "rs_vectors.h"
+#include "rs_matrices.h"
 
 const char *java_sdk_binary_name(const char *canonical) {
   const SdkType *type = sdk_type_info(canonical);
@@ -995,6 +996,10 @@ static const char *mapped_type(Java *j, const char *base) {
   const SparseArrayType *sparse = sparse_array(j, base);
   if (sparse) {
     return sparse_storage(j, sparse, base);
+  }
+  int matrix = rs_matrix(j, base);
+  if (matrix) {
+    return rs_matrix_type(j, matrix);
   }
   Name *vector = rs_vector(j, base);
   if (vector) {
@@ -1983,7 +1988,7 @@ static const char *sdk_constructor(Java *j) {
   } else if (!builder_type(j, owner) && strcmp(owner, "java") &&
              strcmp(owner, "javax") && strcmp(owner, "org") &&
              strcmp(owner, "android") && !graphics_kind(j, owner) &&
-             !rfc822_kind(j, owner) && !rs_vector(j, owner) &&
+             !rfc822_kind(j, owner) && !rs_vector(j, owner) && !rs_matrix(j, owner) &&
              !sparse_array(j, owner)) {
     return NULL;
   }
@@ -2059,6 +2064,11 @@ static const char *sdk_constructor(Java *j) {
     if (argument_list(j, NULL) > 1) {
       error(j, "sparse array constructor takes at most one capacity");
     }
+    return owner;
+  }
+  int matrix = rs_matrix(j, owner);
+  if (matrix && token_is(&look, "(")) {
+    rs_matrix_constructor(j, matrix, look);
     return owner;
   }
   Name *vector = rs_vector(j, owner);
@@ -3033,6 +3043,14 @@ static const char *operand(Java *j) {
       if (instance && j->sparse && token_is(&j->l, "(")) {
         const SparseArrayType *array = sparse_array(j, kind);
         const char *result = array ? sparse_member(j, array, kind, name) : NULL;
+        if (result) {
+          kind = result;
+          continue;
+        }
+      }
+      if (instance && j->rs_matrices && token_is(&j->l, "(")) {
+        int matrix = rs_matrix(j, kind);
+        const char *result = matrix ? rs_matrix_member(j, matrix, name) : NULL;
         if (result) {
           kind = result;
           continue;
@@ -4056,7 +4074,7 @@ static void statement_body(Java *j) {
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner) || sparse_array(j, owner) || rs_vector(j, owner) ||
-              print_geometry(owner) || icu_unit_type(owner) ||
+              rs_matrix(j, owner) || print_geometry(owner) || icu_unit_type(owner) ||
               graphics_kind(j, owner) || rfc822_kind(j, owner) ||
               health_unit(j, owner))) ||
             (token_is(&path, "<") &&
@@ -5266,6 +5284,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   emit_sparse_arrays(&j);
   emit_rs_vectors(&j);
+  emit_rs_matrices(&j);
   emit_icu_units(&j);
   if (j.segments) {
     wrap(&j, 0, segment_support, "");
