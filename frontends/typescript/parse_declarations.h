@@ -600,6 +600,7 @@ static void import_specifier(Parser *p, Node *request) {
     source_error(l->source, l->token.start, "expected module string");
   }
   request->text = parse_name(p);
+  p->json_typed = 0;
   if (!l->js_mode && (request->flags & F_TYPE_ONLY) && token_take(l, "with")) {
     parse_resolution_mode(p, request->text);
   } else if (token_is(l, "with")) {
@@ -677,6 +678,8 @@ static void import_specifier(Parser *p, Node *request) {
                          "unsupported import type '%s' for %s", value, request->text);
           }
           attributes->b = key->a;
+        } else {
+          p->json_typed = 1;
         }
       }
       if (!token_is(l, "}")) {
@@ -692,12 +695,14 @@ static void import_path(Parser *p, Node *request) {
   import_specifier(p, request);
 }
 
-/* Only TypeScript projects named imports from the default JSON value into
- * constants, which run before the statements of the module like any import. */
+/* Named imports of a JSON file become constants of its default value. They run before
+ * the statements of the module, like any import. JavaScript allows them as
+ * bundlers and React Native do, unless the import asks for the JSON module of
+ * ECMAScript with type: "json", which exports only its default. */
 static void json_members(Parser *p, Node *request) {
   size_t length = strlen(request->text);
-  if (p->website || frontend_javascript_source(p->lex.source) || length < 5 ||
-      strcmp(request->text + length - 5, ".json")) {
+  if (p->website || (p->json_typed && frontend_javascript_source(p->lex.source)) ||
+      length < 5 || strcmp(request->text + length - 5, ".json")) {
     return;
   }
   char *local = source_alloc(p->lex.source->arena, 48);
