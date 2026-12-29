@@ -3873,11 +3873,16 @@ static Node *variables(Parser *p, int terminator) {
           l->source, b->a->start,
           "TS2480: 'let' cannot be used as a name in 'let' or 'const' declarations.");
     }
+    size_t assertion_start = l->token.start;
     if (b->a->kind == N_NAME && token_take(l, "!")) {
       b->flags |= F_DEFINITE;
-      if (!token_is(l, ":")) {
+      if (p->ambient) {
+        source_diagnostic(b->source, assertion_start,
+                          "TS1255: A definite assignment assertion is not permitted in "
+                          "this context.");
+      } else if (!token_is(l, ":") && !token_is(l, "=")) {
         source_diagnostic(
-            b->source, b->start,
+            b->source, assertion_start,
             "TS1264: A definite assignment assertion requires a type annotation.");
       }
     }
@@ -3922,7 +3927,7 @@ static Node *variables(Parser *p, int terminator) {
         b->b->name_start = b->a->start;
       }
       if (b->flags & F_DEFINITE) {
-        source_diagnostic(b->source, b->start,
+        source_diagnostic(b->source, assertion_start,
                           "TS1263: An initialized variable cannot have a definite "
                           "assignment assertion.");
       }

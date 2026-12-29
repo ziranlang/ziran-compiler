@@ -2438,19 +2438,20 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
               : "TS1031: 'export' modifier cannot appear on class elements of this "
                 "kind.");
     }
+    size_t assertion_start = l->token.start;
     if (token_take(l, "?")) {
       member->flags |= F_OPTIONAL;
     } else if (token_is(l, "!")) {
-      if (is_static || (member->flags & F_AMBIENT) || p->ambient) {
+      if (is_static || (member->flags & (F_AMBIENT | F_ABSTRACT)) || p->ambient) {
         source_diagnostic(l->source, l->token.start,
                           "TS1255: A definite assignment assertion is not permitted in "
                           "this context.");
       }
       lex_next(l);
       member->flags |= F_DEFINITE;
-      if (!token_is(l, ":")) {
+      if (!token_is(l, ":") && !token_is(l, "=")) {
         source_diagnostic(
-            l->source, member->start,
+            l->source, assertion_start,
             "TS1264: A definite assignment assertion requires a type annotation.");
       }
     }
@@ -3102,7 +3103,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       if (token_take(l, "=")) {
         if (!invalid_decorator && (member->flags & (F_AMBIENT | F_DEFINITE))) {
           source_diagnostic(
-              l->source, member->flags & F_AMBIENT ? l->token.start : member->start,
+              l->source, member->flags & F_DEFINITE ? assertion_start : l->token.start,
               member->flags & F_DEFINITE
                   ? "TS1263: An initialized property cannot have a definite assignment "
                     "assertion."
