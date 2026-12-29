@@ -489,9 +489,25 @@ static void prescan_expr(CModule *m, CExpr *e);
 
 /* Static data is filled after the literals it points to, so their bytes are
  * needed before any code that takes the addresses has been lowered. */
-static void prescan_static_data(CModule *m, CExpr *init) {
-  m->in_static_data = 1;
+static void prescan_object(CModule *m, CType *type, CExpr *init) {
+  /* An array initialized from a string owns the bytes directly. Only pointer
+   * expressions need separately addressable storage for the literal. */
+  if (!init || c99_string_initializer(type, init)) {
+    return;
+  }
+  if (type->kind == C_ARRAY && type->base->kind == C_ARRAY &&
+      init->kind == CX_INITIALIZER) {
+    for (CExpr *item = init->args; item; item = item->next) {
+      prescan_object(m, type->base, item);
+    }
+    return;
+  }
   prescan_expr(m, init);
+}
+
+static void prescan_static_data(CModule *m, CVar *var) {
+  m->in_static_data = 1;
+  prescan_object(m, var->type, var->init);
   m->in_static_data = 0;
 }
 
@@ -510,7 +526,7 @@ static void prescan_stmt(CModule *m, CStmt *s) {
       CVar *var = (CVar *)n->expr;
       if (var && var->storage == 1 && var->type->kind != C_FUNCTION) {
         static_register_var(m, var, var->init);
-        prescan_static_data(m, var->init);
+        prescan_static_data(m, var);
       } else if (var) {
         prescan_expr(m, var->init);
       }
@@ -4370,6 +4386,49 @@ static int static_data(CExpr *x) {
   }
 }
 
+/* The prescan puts a static table's new literals next to one another. Copy
+ * adjacent bytes in one instruction, stopping at object boundaries and at
+ * literals with independent function users. The linker can retain this span
+ * on behalf of any table that refers to one of its strings. */
+static CStatic *emit_literal_run(Emit *e, CStatic *start) {
+  CStatic *last = start;
+  size_t size = start->length + start->unit;
+  if (!start->users.count) {
+    for (CStatic *s = start->next; s && !s->var && s->used && !s->users.count;
+         s = s->next) {
+      if (s->offset != start->offset + size || size >= 65536 ||
+          s->length + s->unit > 65536 - size) {
+        break;
+      }
+      last = s;
+      size += s->length + s->unit;
+    }
+  }
+  uint32_t first = here(e);
+  uint32_t at = linear_offset(e, e->static_reg, start->offset);
+  uint32_t data;
+  if (start == last) {
+    data = byte_string(e, start->text, start->length, start->unit);
+  } else {
+    char *bytes = calloc(size, 1);
+    if (!bytes) {
+      zx_error("out of memory");
+    }
+    for (CStatic *s = start; s != last->next; s = s->next) {
+      memcpy(bytes + (s->offset - start->offset), s->text, s->length);
+    }
+    data = byte_string(e, bytes, size, 0);
+    free(bytes);
+  }
+  linear_memory(e, ZX_MEMORY_DATA, at, data, at);
+  clear_above(e, e->reserved);
+  for (CStatic *s = start; s != last->next; s = s->next) {
+    s->first = first;
+    s->end = here(e);
+  }
+  return last;
+}
+
 /* Publish closures, allocate zeroed storage, fill data, then run deferred
  * initializers in declaration order before the explicit module initializer. */
 static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
@@ -4419,15 +4478,7 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
     /* A literal passed straight to a ZX value is a ZX string; only literals
      * whose address some code takes need their bytes in linear memory. */
     if (!s->var && s->used) {
-      uint32_t first = here(&e);
-      uint32_t at = linear_offset(&e, e.static_reg, s->offset);
-      uint32_t data = byte_string(&e, s->text, s->length, s->unit);
-      linear_memory(&e, ZX_MEMORY_DATA, at, data, at);
-      clear_above(&e, e.reserved);
-      /* Keep layout and addresses stable even when the final linker can
-       * discard the byte copy along with all consumers of the literal. */
-      s->first = first;
-      s->end = here(&e);
+      s = emit_literal_run(&e, s);
     }
   }
 
@@ -5940,7 +5991,7 @@ void c99_lower(C99 *c) {
     CVar *var = statics[i];
     if (var->slot >= 0) {
       static_register_var(mod, var, var->init);
-      prescan_static_data(mod, var->init);
+      prescan_static_data(mod, var);
     }
   }
   free(statics);

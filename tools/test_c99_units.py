@@ -40,6 +40,26 @@ int main(void) {
 ''')
         invoke('build', entry, '-o', 'strings.zx')
         invoke('run', 'strings.zx')
+        # Adjacent static literals cross the bulk-copy boundary, with an
+        # independently used name, a shared spelling and a padded array.
+        rows = ','.join(f'"row{i:05d}\\0suffix"' for i in range(4600))
+        entry.write_text(r'''static const char *const names[] = {''' + rows + r'''};
+static const char *const peer[] = {"row00002\0suffix", "extra"};
+static char padded[][9] = {"a", "b\0c", "123456789"};
+static const int wide[][4] = {L"A", L"B"};
+int main(void) {
+    for (int i = 0; i < 4600; ++i) {
+        const char *s = names[i];
+        if (s[7] != '0' + i % 10 || s[8] || s[9] != 's' || s[15]) return 1;
+    }
+    padded[0][0] = 'z';
+    return names[2] != peer[0] || names[1] != "row00001\0suffix" ||
+           padded[1][2] != 'c' || padded[1][8] || padded[2][8] != '9' ||
+           wide[0][1] || wide[1][0] != 66 || wide[1][3];
+}
+''')
+        invoke('build', entry, '-o', 'tables.zx')
+        invoke('run', 'tables.zx')
         # Header declarations alone must not load JavaScript prototype makers.
         for live in (False, True):
             entry.write_text('#include <stdio.h>\n#include <ziran_value.h>\n'
