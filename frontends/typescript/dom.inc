@@ -2102,6 +2102,158 @@
     "values(): MediaKeyStatusMapIterator<MediaKeyStatus>;"
     "}"
 },
+{"DOMStringList", 0,
+    "{"
+    "readonly length: number;"
+    "contains(string: string): boolean;"
+    "item(index: number): string | null;"
+    "[index: number]: string;"
+    "\"[Symbol.iterator]\"(): ArrayIterator<string>;"
+    "}"
+},
+{"IDBFactory", 0,
+    "{"
+    "cmp(first: any, second: any): number;"
+    "databases(): Promise<IDBDatabaseInfo[]>;"
+    "deleteDatabase(name: string): IDBOpenDBRequest;"
+    "open(name: string, version?: number): IDBOpenDBRequest;"
+    "}"
+},
+{"IDBDatabase", 0,
+    "{"
+    "readonly name: string;"
+    "readonly objectStoreNames: DOMStringList;"
+    "onabort: ((this: IDBDatabase, ev: Event) => any) | null;"
+    "onclose: ((this: IDBDatabase, ev: Event) => any) | null;"
+    "onerror: ((this: IDBDatabase, ev: Event) => any) | null;"
+    "onversionchange: ((this: IDBDatabase, ev: IDBVersionChangeEvent) => any) | null;"
+    "readonly version: number;"
+    "close(): void;"
+    "createObjectStore(name: string, options?: IDBObjectStoreParameters): IDBObjectStore;"
+    "deleteObjectStore(name: string): void;"
+    "transaction(storeNames: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions): IDBTransaction;"
+    "addEventListener<K extends keyof IDBDatabaseEventMap>(type: K, listener: (this: IDBDatabase, ev: IDBDatabaseEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void;"
+    "addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener<K extends keyof IDBDatabaseEventMap>(type: K, listener: (this: IDBDatabase, ev: IDBDatabaseEventMap[K]) => any, options?: boolean | EventListenerOptions): void;"
+    "removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;"
+    "transaction(storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: IDBTransactionOptions): IDBTransaction;"
+    "dispatchEvent(event: Event): boolean;"
+    "}"
+},
+{"IDBTransaction", 0,
+    "{"
+    "readonly db: IDBDatabase;"
+    "readonly durability: IDBTransactionDurability;"
+    "readonly error: DOMException | null;"
+    "readonly mode: IDBTransactionMode;"
+    "readonly objectStoreNames: DOMStringList;"
+    "onabort: ((this: IDBTransaction, ev: Event) => any) | null;"
+    "oncomplete: ((this: IDBTransaction, ev: Event) => any) | null;"
+    "onerror: ((this: IDBTransaction, ev: Event) => any) | null;"
+    "abort(): void;"
+    "commit(): void;"
+    "objectStore(name: string): IDBObjectStore;"
+    "addEventListener<K extends keyof IDBTransactionEventMap>(type: K, listener: (this: IDBTransaction, ev: IDBTransactionEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void;"
+    "addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener<K extends keyof IDBTransactionEventMap>(type: K, listener: (this: IDBTransaction, ev: IDBTransactionEventMap[K]) => any, options?: boolean | EventListenerOptions): void;"
+    "removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;"
+    "dispatchEvent(event: Event): boolean;"
+    "}"
+},
+{"IDBObjectStore", 0,
+    "{"
+    "readonly autoIncrement: boolean;"
+    "readonly indexNames: DOMStringList;"
+    "readonly keyPath: string | string[] | null;"
+    "name: string;"
+    "readonly transaction: IDBTransaction;"
+    "add(value: any, key?: IDBValidKey): IDBRequest<IDBValidKey>;"
+    "clear(): IDBRequest<undefined>;"
+    "count(query?: IDBValidKey | IDBKeyRange): IDBRequest<number>;"
+    "createIndex(name: string, keyPath: string | string[], options?: IDBIndexParameters): IDBIndex;"
+    "delete(query: IDBValidKey | IDBKeyRange): IDBRequest<undefined>;"
+    "deleteIndex(name: string): void;"
+    "get(query: IDBValidKey | IDBKeyRange): IDBRequest<any>;"
+    "getAll(queryOrOptions?: IDBValidKey | IDBKeyRange | null, count?: number): IDBRequest<any[]>;"
+    "getAllKeys(queryOrOptions?: IDBValidKey | IDBKeyRange | null, count?: number): IDBRequest<IDBValidKey[]>;"
+    "getKey(query: IDBValidKey | IDBKeyRange): IDBRequest<IDBValidKey | undefined>;"
+    "index(name: string): IDBIndex;"
+    "openCursor(query?: IDBValidKey | IDBKeyRange | null, direction?: IDBCursorDirection): IDBRequest<IDBCursorWithValue | null>;"
+    "openKeyCursor(query?: IDBValidKey | IDBKeyRange | null, direction?: IDBCursorDirection): IDBRequest<IDBCursor | null>;"
+    "put(value: any, key?: IDBValidKey): IDBRequest<IDBValidKey>;"
+    "createIndex(name: string, keyPath: string | Iterable<string>, options?: IDBIndexParameters): IDBIndex;"
+    "}"
+},
+{"IDBIndex", 0,
+    "{"
+    "readonly keyPath: string | string[];"
+    "readonly multiEntry: boolean;"
+    "name: string;"
+    "readonly objectStore: IDBObjectStore;"
+    "readonly unique: boolean;"
+    "count(query?: IDBValidKey | IDBKeyRange): IDBRequest<number>;"
+    "get(query: IDBValidKey | IDBKeyRange): IDBRequest<any>;"
+    "getAll(queryOrOptions?: IDBValidKey | IDBKeyRange | null, count?: number): IDBRequest<any[]>;"
+    "getAllKeys(queryOrOptions?: IDBValidKey | IDBKeyRange | null, count?: number): IDBRequest<IDBValidKey[]>;"
+    "getKey(query: IDBValidKey | IDBKeyRange): IDBRequest<IDBValidKey | undefined>;"
+    "openCursor(query?: IDBValidKey | IDBKeyRange | null, direction?: IDBCursorDirection): IDBRequest<IDBCursorWithValue | null>;"
+    "openKeyCursor(query?: IDBValidKey | IDBKeyRange | null, direction?: IDBCursorDirection): IDBRequest<IDBCursor | null>;"
+    "}"
+},
+{"IDBKeyRange", 0,
+    "{"
+    "readonly lower: any;"
+    "readonly lowerOpen: boolean;"
+    "readonly upper: any;"
+    "readonly upperOpen: boolean;"
+    "includes(key: any): boolean;"
+    "}"
+},
+{"IDBCursor", 0,
+    "{"
+    "readonly direction: IDBCursorDirection;"
+    "readonly key: IDBValidKey;"
+    "readonly primaryKey: IDBValidKey;"
+    "readonly request: IDBRequest;"
+    "readonly source: IDBObjectStore | IDBIndex;"
+    "advance(count: number): void;"
+    "continue(key?: IDBValidKey): void;"
+    "continuePrimaryKey(key: IDBValidKey, primaryKey: IDBValidKey): void;"
+    "delete(): IDBRequest<undefined>;"
+    "update(value: any): IDBRequest<IDBValidKey>;"
+    "}"
+},
+{"IDBCursorWithValue", 0,
+    "IDBCursor & {"
+    "readonly value: any;"
+    "}"
+},
+{"IDBRequest", LIBRARY_ALIAS,
+    "<T = any>{"
+    "readonly error: DOMException | null;"
+    "onerror: ((this: IDBRequest<T>, ev: Event) => any) | null;"
+    "onsuccess: ((this: IDBRequest<T>, ev: Event) => any) | null;"
+    "readonly readyState: IDBRequestReadyState;"
+    "readonly result: T;"
+    "readonly source: IDBObjectStore | IDBIndex | IDBCursor;"
+    "readonly transaction: IDBTransaction | null;"
+    "addEventListener<K extends keyof IDBRequestEventMap>(type: K, listener: (this: IDBRequest<T>, ev: IDBRequestEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void;"
+    "addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener<K extends keyof IDBRequestEventMap>(type: K, listener: (this: IDBRequest<T>, ev: IDBRequestEventMap[K]) => any, options?: boolean | EventListenerOptions): void;"
+    "removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;"
+    "dispatchEvent(event: Event): boolean;"
+    "}"
+},
+{"IDBOpenDBRequest", 0,
+    "IDBRequest<IDBDatabase> & {"
+    "onblocked: ((this: IDBOpenDBRequest, ev: IDBVersionChangeEvent) => any) | null;"
+    "onupgradeneeded: ((this: IDBOpenDBRequest, ev: IDBVersionChangeEvent) => any) | null;"
+    "addEventListener<K extends keyof IDBOpenDBRequestEventMap>(type: K, listener: (this: IDBOpenDBRequest, ev: IDBOpenDBRequestEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void;"
+    "addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener<K extends keyof IDBOpenDBRequestEventMap>(type: K, listener: (this: IDBOpenDBRequest, ev: IDBOpenDBRequestEventMap[K]) => any, options?: boolean | EventListenerOptions): void;"
+    "removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;"
+    "}"
+},
 {"ElementInternals", 0,
     "{"
     "ariaActiveDescendantElement: Element | null;"
@@ -7931,6 +8083,7 @@
 {"ConstrainULong", 0, "number | ConstrainULongRange"},
 {"DOMHighResTimeStamp", 0, "number"},
 {"EventListenerOrEventListenerObject", 0, "EventListener | EventListenerObject"},
+{"IDBValidKey", LIBRARY_ALIAS, "number | string | Date | BufferSource | IDBValidKey[]"},
 {"MutationRecordType", 0, "\"attributes\" | \"characterData\" | \"childList\""},
 {"RTCRtpReceiverTransform", 0, "RTCRtpScriptTransform"},
 {"RTCRtpSenderTransform", 0, "RTCRtpScriptTransform"},

@@ -481,7 +481,7 @@ static int consumes_tuple(Node *prior, Node *next) {
   return 0;
 }
 
-static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) {
+Type *frontend_instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) {
   /* Nested uses such as Box<Box<T>> are finite. Resolve their arguments
    * before guarding expansion of the bounds, defaults and alias body. */
   for (Node *arg = use->items; arg; arg = arg->next) {
@@ -504,8 +504,8 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
       Node *left = copy_type_syntax(f, use), *right = copy_type_syntax(f, use);
       left->items->type = input->element;
       right->items->type = input->result;
-      Type *a = instantiate_alias(f, scope, s, left);
-      Type *b = instantiate_alias(f, scope, s, right);
+      Type *a = frontend_instantiate_alias(f, scope, s, left);
+      Type *b = frontend_instantiate_alias(f, scope, s, right);
       return frontend_union(f, a, b);
     }
     if ((input->kind == TYPE_LITERAL || input->kind == ZX_STRING ||
@@ -657,7 +657,8 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
 Type *frontend_expand_application(Frontend *f, Type *type) {
   Node *use = type && type->scope ? type->scope->owner : NULL;
   if (use && use->kind == N_TYPE_NAME) {
-    Type *expanded = instantiate_alias(f, type->scope->parent, use->symbol, use);
+    Type *expanded =
+        frontend_instantiate_alias(f, type->scope->parent, use->symbol, use);
     *type = *expanded;
   }
   return type;
@@ -1295,6 +1296,11 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
   if (pattern->kind == N_TYPE_NAME && pattern->items && scope) {
     /* Callback<R> infers R wherever the alias body uses its own parameter. */
     Symbol *alias = frontend_resolve(frontend_find(scope, pattern->text, 1));
+    /* Library declarations live outside the caller's lexical scope. An
+     * explicit local alias with the same spelling still takes precedence. */
+    if (!alias && f->library) {
+      alias = frontend_find(f->library, pattern->text, 1);
+    }
     Node *declaration = alias ? alias->declaration : NULL;
     if (declaration &&
         (declaration->kind == N_TYPE || declaration->kind == N_INTERFACE) &&
@@ -1706,7 +1712,7 @@ static Type *substitute_result(Frontend *f, Scope *local, Type *result, unsigned
         Node *use = source_node(owner->source, N_TYPE_NAME, owner->start);
         use->text = owner->text;
         use->items = args;
-        return entry->applied = instantiate_alias(f, local, symbol, use);
+        return entry->applied = frontend_instantiate_alias(f, local, symbol, use);
       }
     }
   }
@@ -3578,7 +3584,7 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
       (*tail)->type = frontend_find(local, p->text, 1)->type;
       tail = &(*tail)->next;
     }
-    t->result = instantiate_alias(f, scope, result->symbol, use);
+    t->result = frontend_instantiate_alias(f, scope, result->symbol, use);
   } else if (result) {
     Node *parameters = fn->receiver ? decl->items->next : decl->items;
     t->result = function_result(f, local, t, parameters, copy_type_syntax(f, result));

@@ -987,8 +987,6 @@ static Type *math_namespace_type(Frontend *f) {
   return type;
 }
 
-static Type *instantiate_alias(Frontend *, Scope *, Symbol *, Node *);
-
 #include "member_values.h"
 
 /* Primitive values see the members of their global wrapper interface. A
@@ -1043,7 +1041,7 @@ Type *frontend_primitive_member(Frontend *f, Scope *scope, Type *receiver,
       use->text = wrapper;
       use->items = source_node(use->source, N_TYPE_NAME, use->start);
       use->items->type = frontend_element(f, receiver);
-      box = instantiate_alias(f, scope, symbol, use);
+      box = frontend_instantiate_alias(f, scope, symbol, use);
     } else {
       box = frontend_symbol_type(f, symbol);
     }
@@ -3882,7 +3880,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       return n->type = frontend_primitive(f, TYPE_ANY);
     }
     if (s->declaration && s->declaration->type_parameters) {
-      return n->type = instantiate_alias(f, scope, s, n);
+      return n->type = frontend_instantiate_alias(f, scope, s, n);
     }
     if (n->items && s->declaration &&
         (s->declaration->kind == N_TYPE_PARAMETER ||
@@ -6679,6 +6677,10 @@ Type *frontend_webidl_member(Frontend *f, Type *receiver, const char *key) {
   if (!strcmp(type, "Window")) {
     if (!strcmp(key, "window") || !strcmp(key, "self")) {
       return receiver;
+    }
+    if (!strcmp(key, "indexedDB")) {
+      Node factory = {.text = "IDBFactory"};
+      return frontend_library_type(f, f->library, &factory);
     }
     if (!strcmp(key, "FileReader") || !strcmp(key, "XMLHttpRequest") ||
         !strcmp(key, "FontFace") || !strcmp(key, "FontFaceSetLoadEvent")) {

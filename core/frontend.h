@@ -195,6 +195,7 @@ int frontend_readonly_index(Type *, Node *);
 const char *frontend_symbol_key(Frontend *, Node *);
 Type *frontend_symbol_member(Frontend *, Type *, const char *);
 Type *frontend_library_type(Frontend *, Scope *, Node *);
+Type *frontend_instantiate_alias(Frontend *, Scope *, Symbol *, Node *);
 Type *frontend_infer(Frontend *, Scope *, Node *);
 Type *frontend_primitive(Frontend *, int);
 Type *frontend_undefined(Frontend *);

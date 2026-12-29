@@ -8,7 +8,9 @@
    so recursive interfaces share the same Type. */
 static const struct {
   const char *name;
-  int units;
+
+  enum { LIBRARY_RECORD, LIBRARY_UNITS, LIBRARY_ALIAS } kind;
+
   const char *text;
 } declarations[] = {
 
@@ -42,6 +44,20 @@ static Type *plural_units(Frontend *f, Node *usage, Type *units) {
                "TS2344: expected a Temporal date or time unit");
 }
 
+static Type *library_declaration(Frontend *f, Scope *scope, Symbol *symbol,
+                                 Node *usage) {
+  Node *decl = symbol->declaration;
+  if (decl->kind == N_TYPE && decl->type_parameters) {
+    return frontend_instantiate_alias(f, scope, symbol, usage);
+  }
+  if (usage->items) {
+    source_error(usage->source, usage->start, "TS2315: type %s is not generic",
+                 usage->text);
+  }
+  return decl->kind == N_TYPE ? frontend_symbol_type(f, symbol)
+                              : frontend_type(f, f->library, decl);
+}
+
 Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
   const char *name = usage->text;
   if (!f->library) {
@@ -56,10 +72,7 @@ Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
   int method_context = usage->items && !strcmp(name, "ClassMethodDecoratorContext");
   Symbol *cached = method_context ? NULL : frontend_find(f->library, name, 1);
   if (cached) {
-    if (usage->items) {
-      source_error(usage->source, usage->start, "TS2315: type %s is not generic", name);
-    }
-    return frontend_type(f, f->library, cached->declaration);
+    return library_declaration(f, scope, cached, usage);
   }
   for (size_t i = 0; i < sizeof declarations / sizeof *declarations; i++) {
     /* The sentinel separates standard declarations from lib.dom. */
@@ -92,7 +105,7 @@ Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
              "boolean; get: (object: This) => Value };"
              " addInitializer: (initializer: (this: This) => void) => void; readonly "
              "metadata: DecoratorMetadataObject; }";
-    } else if (declarations[i].units) {
+    } else if (declarations[i].kind == LIBRARY_UNITS) {
       if (!usage->items || usage->items->next) {
         source_error(usage->source, usage->start,
                      "TS2314: %s requires one type argument", name);
@@ -102,7 +115,7 @@ Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
       frontend_declare(f, environment, "Units", usage, 1)->type = units;
       frontend_declare(f, environment, "PluralUnits", usage, 1)->type =
           plural_units(f, usage, units);
-    } else if (usage->items) {
+    } else if (usage->items && declarations[i].kind != LIBRARY_ALIAS) {
       source_error(usage->source, usage->start, "TS2315: type %s is not generic", name);
     }
     Source *source = source_alloc(&f->arena, sizeof *source);
@@ -112,9 +125,21 @@ Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
     source->length = strlen(source->text);
     Parser parser = {.lex = {.source = source}};
     lex_next(&parser.lex);
+    /* Cache the declaration, never one caller's instantiated result.
+     * The ordinary alias checker handles defaults, arity and recursive edges. */
+    Node *parameters =
+        declarations[i].kind == LIBRARY_ALIAS ? parse_type_parameters(&parser) : NULL;
     Node *syntax = parse_type(&parser);
     if (parser.lex.token.kind != TOK_END) {
       source_error(source, parser.lex.token.start, "invalid library declaration");
+    }
+    if (declarations[i].kind == LIBRARY_ALIAS) {
+      Node *alias = source_node(source, N_TYPE, 0);
+      alias->text = name;
+      alias->type_parameters = parameters;
+      alias->annotation = syntax;
+      Symbol *symbol = frontend_declare(f, environment, name, alias, 1);
+      return library_declaration(f, scope, symbol, usage);
     }
     if (environment == f->library) {
       frontend_declare(f, environment, name, syntax, 1);
