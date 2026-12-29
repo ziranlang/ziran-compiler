@@ -153,6 +153,18 @@ static void record_index_keys(Frontend *f, Type *key, Node *index, Node **string
   }
 }
 
+/* Check the resolved domain so aliases and reduced unions behave like the
+ * equivalent inline key. Boolean literals are invalid keys (TS1268). */
+static int finite_or_generic_index(Type *key) {
+  if (key->kind == TYPE_UNION) {
+    return finite_or_generic_index(key->element) ||
+           finite_or_generic_index(key->result);
+  }
+  return (key->syntax && key->syntax->kind == N_TYPE_PARAMETER) ||
+         (key->kind == TYPE_LITERAL &&
+          (key->element->kind == ZX_STRING || key->element->kind == ZX_NUMBER));
+}
+
 /* A string index covers numeric names too, but never symbol properties. For
  * inherited members the offending declaration is the newly added index. */
 static void check_member_indexes(Frontend *f, Node *shape, Type *type, Type *base) {
@@ -169,6 +181,18 @@ static void check_member_indexes(Frontend *f, Node *shape, Type *type, Type *bas
       continue;
     }
     Type *key = index->a->type;
+    if (index->a->kind == N_TYPE_NAME && !strcmp(index->a->text, "unique symbol")) {
+      source_diagnostic(index->source, index->a->start,
+                        "TS1335: 'unique symbol' types are not allowed here.");
+      continue;
+    }
+    if (finite_or_generic_index(key)) {
+      source_diagnostic(
+          index->source, index->a->name_start,
+          "TS1337: An index signature parameter type cannot be a literal "
+          "type or generic type. Consider using a mapped object type instead.");
+      continue;
+    }
     if (key->kind != TYPE_SYMBOL && key->kind != ZX_NUMBER && key->kind != ZX_STRING &&
         !(key->kind == TYPE_UNION && frontend_property_key(key))) {
       source_diagnostic(index->source, index->a->name_start,
