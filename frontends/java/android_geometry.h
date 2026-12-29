@@ -7,6 +7,7 @@ enum {
   GRAPH_PARSE = 8,
   GRAPH_POINT_F = 16,
   GRAPH_RECT_F = 32,
+  GRAPH_COLOR_MATRIX = 64,
   GRAPH_FLOAT = GRAPH_POINT_F | GRAPH_RECT_F,
   GRAPH_POINTS = GRAPH_POINT | GRAPH_POINT_F,
   GRAPH_RECTS = GRAPH_RECT | GRAPH_RECT_F
@@ -45,6 +46,9 @@ static int graphics_kind(Java *j, const char *owner) {
   if (!strcmp(owner, "RectF")) {
     return GRAPH_RECT_F;
   }
+  if (!strcmp(owner, "ColorMatrix")) {
+    return GRAPH_COLOR_MATRIX;
+  }
   return !strcmp(owner, "Insets") ? GRAPH_INSETS : 0;
 }
 
@@ -54,6 +58,9 @@ static const char *graphics_type(Java *j, int kind) {
     return "$GraphicsPoint";
   }
   j->numeric |= 1;
+  if (kind == GRAPH_COLOR_MATRIX) {
+    return "$GraphicsColorMatrix";
+  }
   if (kind & GRAPH_FLOAT) {
     j->builders = j->math_calls = 1;
     j->numeric |= 3;
@@ -64,8 +71,8 @@ static const char *graphics_type(Java *j, int kind) {
 
 /* Convert integral arguments at the call boundary, before comparisons and
  * arithmetic. Copy constructors and object overloads keep their references. */
-static int graphics_arguments(Java *j, int kind) {
-  if (!(kind & GRAPH_FLOAT)) {
+static int graphics_arguments(Java *j, int kind, const char *method) {
+  if (!(kind & (GRAPH_FLOAT | GRAPH_COLOR_MATRIX))) {
     return argument_list(j, NULL);
   }
   expect(j, "(");
@@ -78,6 +85,15 @@ static int graphics_arguments(Java *j, int kind) {
       }
       size_t start = j->length;
       const char *arg = operation(j, 2);
+      if (kind == GRAPH_COLOR_MATRIX && count == 1 && !strcmp(method, "setRotate")) {
+        if (!integral(arg)) {
+          error(j, "rotation axis must be an integer");
+        }
+        continue;
+      }
+      if (kind == GRAPH_COLOR_MATRIX && strchr(arg, '[') && strcmp(arg, "float[]")) {
+        error(j, "ColorMatrix requires a float array");
+      }
       if (integral(arg) || !strcmp(arg, "long")) {
         wrap(j, start, "$javaF32(", ")");
       }
@@ -99,7 +115,10 @@ static void graphics_constructor(Java *j, int kind, Lexer look) {
     next(j);
   }
   size_t start = j->length;
-  int count = graphics_arguments(j, kind);
+  int count = graphics_arguments(j, kind, "<init>");
+  if (kind == GRAPH_COLOR_MATRIX && count > 1) {
+    error(j, "ColorMatrix takes at most one source");
+  }
   if (count != 0 && count != 1 && count != (kind & GRAPH_POINTS ? 2 : 4)) {
     error(j, "invalid Android geometry constructor");
   }
@@ -136,7 +155,7 @@ static const char *graphics_static(Java *j, int kind, const char *name, Lexer lo
     const char *type = graphics_type(j, kind);
     size_t start = j->length;
     int arity = graphics_statics[i].arity;
-    int count = arity < 0 ? -1 : graphics_arguments(j, kind);
+    int count = arity < 0 ? -1 : graphics_arguments(j, kind, name);
     if (!strcmp(name, "of") && count == 1) {
       name = "fromRect";
     } else if (count != arity) {
@@ -157,6 +176,9 @@ static const char *graphics_static(Java *j, int kind, const char *name, Lexer lo
 
 static const char *graphics_member(Java *j, int kind, const char *name) {
   if (!token_is(&j->l, "(")) {
+    if (kind == GRAPH_COLOR_MATRIX) {
+      return NULL;
+    }
     int field = kind & GRAPH_POINTS
                     ? !strcmp(name, "x") || !strcmp(name, "y")
                     : !strcmp(name, "left") || !strcmp(name, "top") ||
@@ -178,6 +200,17 @@ static const char *graphics_member(Java *j, int kind, const char *name) {
     int kinds;
     const char *name, *arities, *result;
   } methods[] = {
+      {GRAPH_COLOR_MATRIX, "getArray", "0", "float[]"},
+      {GRAPH_COLOR_MATRIX, "set", "1", "void"},
+      {GRAPH_COLOR_MATRIX, "reset", "0", "void"},
+      {GRAPH_COLOR_MATRIX, "setScale", "4", "void"},
+      {GRAPH_COLOR_MATRIX, "setRotate", "2", "void"},
+      {GRAPH_COLOR_MATRIX, "setConcat", "2", "void"},
+      {GRAPH_COLOR_MATRIX, "preConcat", "1", "void"},
+      {GRAPH_COLOR_MATRIX, "postConcat", "1", "void"},
+      {GRAPH_COLOR_MATRIX, "setSaturation", "1", "void"},
+      {GRAPH_COLOR_MATRIX, "setRGB2YUV", "0", "void"},
+      {GRAPH_COLOR_MATRIX, "setYUV2RGB", "0", "void"},
       {GRAPH_POINTS, "negate", "0", "void"},
       {GRAPH_POINT_F, "length", "0", "float"},
       {GRAPH_POINT_F, "set", "12", "void"},
@@ -214,7 +247,7 @@ static const char *graphics_member(Java *j, int kind, const char *name) {
       continue;
     }
     size_t start = j->length;
-    int count = graphics_arguments(j, kind);
+    int count = graphics_arguments(j, kind, name);
     if (count > 4 || !strchr(methods[i].arities, '0' + count)) {
       error(j, "invalid geometry method arity");
     }
@@ -360,8 +393,12 @@ static const char graphics_insets_support[] =
     "b.right),Math.max(a.bottom,b.bottom));}";
 
 #include "android_float_geometry.h"
+#include "android_color_matrix.h"
 
 static void emit_graphics(Java *j) {
+  if (j->graphics & GRAPH_COLOR_MATRIX) {
+    wrap(j, 0, graphics_color_matrix_support, "");
+  }
   if (j->graphics & GRAPH_FLOAT) {
     wrap(j, 0, graphics_float_support, "");
   }
