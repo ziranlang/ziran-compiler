@@ -270,6 +270,11 @@ static const char grammar[] =
     "            for name in fields['co_freevars']: record('free', name)\n"
     "            emit('\\n')\n"
     "    emit('\\n')\n"
+    "def module_names(data, path):\n"
+    "    emit('root ModuleNames 0\\n')\n"
+    "    record('builtin_module_names', sys.builtin_module_names, True)\n"
+    "    record('stdlib_module_names', sorted(sys.stdlib_module_names), True)\n"
+    "    emit('\\n')\n"
     "def startup(data, path):\n"
     "    # The parser itself disables site initialization. Linked applications\n"
     "    # provide the site builtins in the isolated application profile.\n"
@@ -313,12 +318,13 @@ static const char grammar[] =
     "                                    'surrogateescape')\n"
     "    data = stream.read(length)\n"
     "    if len(data) != length: raise EOFError('incomplete Python source')\n"
-    "    (request, describe, startup)[metadata](data, path)\n"
+    "    (request, describe, startup, module_names)[metadata](data, path)\n"
     "    del data\n"
     "    emit('\\0')\n"
     "    sys.stdout.flush()\n"
 #else
-    "(request, describe, startup)[int(sys.argv[2])](sys.stdin.buffer.read(), "
+    "(request, describe, startup, "
+    "module_names)[int(sys.argv[2])](sys.stdin.buffer.read(), "
     "sys.argv[1])\n"
 #endif
     ;
@@ -398,13 +404,13 @@ static Tree *decode(Python *p, char **input, unsigned depth) {
   return node;
 }
 
-enum PythonRequest { PY_SYNTAX, PY_CODE, PY_STARTUP };
+enum PythonRequest { PY_SYNTAX, PY_CODE, PY_STARTUP, PY_MODULE_NAMES };
 
 static Tree *parse_request(Python *p, enum PythonRequest metadata) {
   Source *s = p->source;
   PythonCacheEntry cache = {0};
   char *input = metadata == PY_SYNTAX ? python_syntax_read(s, &cache) : NULL;
-  size_t length = metadata == PY_STARTUP ? 0 : s->length;
+  size_t length = metadata == PY_SYNTAX || metadata == PY_CODE ? s->length : 0;
   if (input) {
     return decode(p, &input, 0);
   }
@@ -441,16 +447,8 @@ static Tree *parse_request(Python *p, enum PythonRequest metadata) {
   if (!file) {
     source_error(s, 0, "cannot prepare Python input");
   }
-  const char *argv[] = {"python3",
-                        "-I",
-                        "-S",
-                        "-c",
-                        grammar,
-                        s->path,
-                        metadata == PY_STARTUP ? "2"
-                        : metadata == PY_CODE  ? "1"
-                                               : "0",
-                        NULL};
+  char mode[] = {(char)('0' + metadata), 0};
+  const char *argv[] = {"python3", "-I", "-S", "-c", grammar, s->path, mode, NULL};
   ZiranProcess process = {.argv = argv, .input = file, .capture_output = 1};
   int failed = ziran_process_run(&process, &result);
   fclose(file);
@@ -1240,6 +1238,7 @@ static const char *const *library_exports(const char *module) {
                                           "api_version",
                                           "audit",
                                           "argv",
+                                          "builtin_module_names",
                                           "byteorder",
                                           "copyright",
                                           "_getframe",
@@ -1274,6 +1273,7 @@ static const char *const *library_exports(const char *module) {
                                           "setrecursionlimit",
                                           "stderr",
                                           "stdin",
+                                          "stdlib_module_names",
                                           "stdout",
                                           "version",
                                           "version_info",
@@ -5259,7 +5259,7 @@ static void link_members(Python *p, const char *module, const char *const *names
   p->libraries = b;
   int is_sys = !strcmp(module, "sys"), is_collections = strstr(module, "coll") != NULL;
   int is_typing = !strcmp(module, "typing"), is_types = !strcmp(module, "types");
-  Tree *startup = NULL;
+  Tree *startup = NULL, *module_names = NULL;
   emit(p->imports, "const $lib_%s={", module);
   for (size_t i = 0; names[i]; i++) {
     char special[32];
@@ -5275,6 +5275,25 @@ static void link_members(Python *p, const char *module, const char *const *names
         startup = parse_request(p, PY_STARTUP);
       }
       link_startup(p, startup, names[i]);
+    } else if (is_sys && plain &&
+               listed(" builtin_module_names stdlib_module_names ", names[i])) {
+      /* The isolated grammar interpreter supplies the versioned name inventory.
+       * Do not load it for ordinary startup fields or count it as linked code. */
+      if (!module_names) {
+        module_names = parse_request(p, PY_MODULE_NAMES);
+      }
+      const char *values = field(module_names, names[i])->text;
+      if (!strcmp(names[i], "builtin_module_names")) {
+        emit(p->imports, "builtin_module_names:$tuple(%s),", values);
+      } else {
+        /* Frozensets need the dictionary adapter, initialized after imports. */
+        emit(p->imports,
+             "get stdlib_module_names(){"
+             "if($stdlibNames===undefined)$stdlibNames=$frozenset(%s);"
+             "return $stdlibNames;},"
+             "set stdlib_module_names(value){$stdlibNames=value;},",
+             values);
+      }
     } else if (is_sys && plain && !strcmp(names[i], "stdout")) {
       emit(p->imports, "get stdout(){return $sys_stdout();},"
                        "set stdout(stream){$sys_stdout.set(stream);},");
@@ -5308,6 +5327,9 @@ static void link_members(Python *p, const char *module, const char *const *names
     emit(p->imports, "get abc(){return $collections_abc;},");
   }
   emit(p->imports, "};\n");
+  if (module_names) {
+    emit(p->imports, "let $stdlibNames;\n");
+  }
   module_metadata(p->imports, module, names);
 }
 
