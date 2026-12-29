@@ -250,9 +250,33 @@ static uint32_t first_read(uint32_t op) {
   case ZX_OP_BOOLEAN:
   case ZX_OP_STRING:
   case ZX_OP_BUILTIN:
+  case ZX_OP_SERVICE:
+  case ZX_OP_VALUE_SERVICE:
+  case ZX_OP_NATIVE:
     return UINT32_MAX;
+  case ZX_OP_UNARY:
+  case ZX_OP_ARITH:
+    return 2;
   default:
     return (uint32_t)writes_first(op);
+  }
+}
+
+/* Whether operand K numbers a text or a function of the program. Another program gives
+ * the same code other numbers, so these must never decide what a function becomes:
+ * images that share a file compare their copies of it. */
+static int program_number(uint32_t op, uint32_t k) {
+  switch (op) {
+  case ZX_OP_OBJECT:
+    return k % 2 == 1;
+  case ZX_OP_METHOD:
+    return k == 2;
+  case ZX_OP_UNARY: /* The function that converts other values. */
+    return k == 3;
+  case ZX_OP_ARITH:
+    return k == 4;
+  default:
+    return 0;
   }
 }
 
@@ -418,10 +442,10 @@ static void check_instruction(CFields *f, uint32_t i) {
     return;
   default: {
     int64_t received = received_object(f, i);
-    /* An operand that first_read does not know can be a plain number that equals a
-     * register. That only keeps an object in memory. */
+    /* An operand can still be a number of the function itself that equals a register.
+     * That only keeps an object in memory, in every program alike. */
     for (uint32_t k = first_read(op->op); k < op->count; k++) {
-      if (a[k] < f->base && !(received >= 0 && k == 2)) {
+      if (a[k] < f->base && !(received >= 0 && k == 2) && !program_number(op->op, k)) {
         lose_address(f, a[k]);
       }
     }
