@@ -5428,13 +5428,16 @@ static Type *check_var_read(Check *c, Node *n, Type *type) {
     }
     return type;
   }
+  Node *owner = decl->scope ? decl->scope->owner : NULL;
+  int iteration = owner && (owner->kind == N_FOR_OF || owner->kind == N_FOR_IN) &&
+                  owner->a->items == decl;
   for (Scope *scope = c->scope; scope != symbol->scope; scope = scope->parent) {
     if (!scope || scope == c->execution) {
       if (scope && decl->kind == N_BIND && decl->end && !decl->b && decl->annotation &&
           check_unwritten_local(c, symbol)) {
         break;
       }
-      if (decl->kind == N_BIND && !decl->annotation && !decl->b &&
+      if (!iteration && decl->kind == N_BIND && !decl->annotation && !decl->b &&
           decl->a->kind == N_NAME && !frontend_javascript_source(n->source)) {
         source_diagnostic(
             decl->source, decl->start,
@@ -5447,9 +5450,6 @@ static Type *check_var_read(Check *c, Node *n, Type *type) {
       return type;
     }
   }
-  Node *owner = decl->scope ? decl->scope->owner : NULL;
-  int iteration = owner && (owner->kind == N_FOR_OF || owner->kind == N_FOR_IN) &&
-                  owner->a->items == decl;
   if (!iteration && decl->kind == N_BIND && !decl->b && !decl->annotation &&
       decl->a->kind == N_NAME && !frontend_javascript_source(n->source)) {
     return frontend_undefined(c->frontend);
@@ -7603,7 +7603,7 @@ static int iteration_return_reads(Node *n, Symbol *binding, int returning) {
          iteration_return_reads(n->d, binding, returning);
 }
 
-static void check_iteration_cycle(Type *object, const char *name, Symbol *binding) {
+static int check_iteration_cycle(Type *object, const char *name, Symbol *binding) {
   for (Symbol *p = object ? object->properties : NULL; p; p = p->next) {
     if (strcmp(p->name, name)) {
       continue;
@@ -7622,9 +7622,11 @@ static void check_iteration_cycle(Type *object, const char *name, Symbol *bindin
           "TS7022: '%s' implicitly has type 'any' because its initializer "
           "references it.",
           binding->name);
+      return 1;
     }
-    return;
+    break;
   }
+  return 0;
 }
 
 void check_iteration(Check *c, Node *n) {
@@ -7668,12 +7670,13 @@ void check_iteration(Check *c, Node *n) {
   if (pending) {
     pending->checking = 0;
   }
+  int circular = 0;
   if (pending && n->kind == N_FOR_OF && (n->a->flags & F_VAR) &&
       !(n->flags & F_ASYNC) && !frontend_javascript_source(n->source)) {
     Type *method = check_property(c->frontend, source, "[Symbol.iterator]");
     if (method && method->kind == ZX_FUNCTION) {
-      check_iteration_cycle(source, "[Symbol.iterator]", pending);
-      check_iteration_cycle(method->result, "next", pending);
+      circular = check_iteration_cycle(source, "[Symbol.iterator]", pending);
+      circular |= check_iteration_cycle(method->result, "next", pending);
     }
   }
   int kind = frontend_kind(source);
@@ -7726,6 +7729,10 @@ void check_iteration(Check *c, Node *n) {
     if (!value) {
       value = primitive(c, TYPE_UNKNOWN);
     }
+  } else if (circular) {
+    /* The iterator result depends on the binding being inferred. Recover
+     * its element as any before validating an incomplete protocol. */
+    value = primitive(c, TYPE_ANY);
   } else if (!(value = implicit_iteration(c, source, n->b, 2763))) {
     source_diagnostic(n->source, n->b->start, "TS2488: for-of requires an iterable");
     value = primitive(c, TYPE_ANY);
