@@ -1,8 +1,15 @@
-/* String-specialized JDK collections. Only explicit String type arguments
- * select this path, so remove(int) stays distinct from remove(Object). */
+/* Only explicit reference element types select this storage, keeping
+ * remove(int) distinct from remove(Object). Maps and sets use string keys. */
 static const char *sequence_constructor(Java *j, const char *owner, Lexer look) {
-  if (!token_take(&look, "<") || !token_take(&look, "String") ||
-      lookup(j->declared_types, "String")) {
+  if (!token_take(&look, "<")) {
+    return NULL;
+  }
+  if (look.token.kind == TOK_NAME && rfc822_kind(j, look.token.text) == RFC_TOKEN) {
+    if (strcmp(owner, "java.util.ArrayList") && strcmp(owner, "java.util.LinkedList")) {
+      return NULL;
+    }
+    lex_next(&look);
+  } else if (!token_take(&look, "String") || lookup(j->declared_types, "String")) {
     return NULL;
   }
   int map = token_take(&look, ",");

@@ -219,7 +219,7 @@ static const char text_classify_support[] =
     "}";
 
 static void emit_text_utils(Java *j) {
-  if (j->text_utils & (TEXT_CORE | TEXT_CLASSIFY)) {
+  if ((j->text_utils & (TEXT_CORE | TEXT_CLASSIFY)) || (j->rfc822 & RFC_TOKENIZER)) {
     wrap(j, 0, text_access_support, "");
   }
   if (j->text_utils & TEXT_CLASSIFY) {

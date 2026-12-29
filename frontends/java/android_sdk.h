@@ -186,12 +186,21 @@ static int argument_list(Java *j, const char *first);
 #include "android_print.h"
 #include "health_units.h"
 #include "android_geometry.h"
+#include "android_rfc822.h"
 #include "android_text.h"
 
 static void android_imports(Java *j, const char *owner, const char *simple) {
   for (size_t i = 0; i < sizeof view_methods / sizeof *view_methods; ++i) {
     if (!strcmp(owner, view_methods[i].owner)) {
       declare(j, &j->static_imports, view_methods[i].name, simple, 1);
+    }
+  }
+  int mail = rfc822_kind(j, owner);
+  if (mail) {
+    for (size_t i = 0; i < sizeof rfc822_statics / sizeof *rfc822_statics; i++) {
+      if (mail == rfc822_statics[i].kind) {
+        declare(j, &j->static_imports, rfc822_statics[i].name, simple, 1);
+      }
     }
   }
   int graphics = graphics_kind(j, owner);
@@ -255,6 +264,10 @@ static const char *android_member(Java *j, const char *owner, const char *member
   int graphics = graphics_kind(j, owner);
   if (graphics) {
     return graphics_static(j, graphics, member, look);
+  }
+  int mail = rfc822_kind(j, owner);
+  if (mail) {
+    return rfc822_static(j, mail, member, look);
   }
   if (print_geometry(owner)) {
     return print_geometry_member(j, owner, member, look);
@@ -384,9 +397,9 @@ static const char *sdk_expression(Java *j) {
     if (!import && !strcmp(owner, "TextUtils") && lookup(j->imports, "android.text")) {
       android_owner = text_utils_owner;
     }
-    if (graphics_kind(j, android_owner) || health_unit(j, android_owner) ||
-        print_geometry(android_owner) || icu_unit_type(android_owner) ||
-        !strcmp(android_owner, text_utils_owner) ||
+    if (rfc822_kind(j, android_owner) || graphics_kind(j, android_owner) ||
+        health_unit(j, android_owner) || print_geometry(android_owner) ||
+        icu_unit_type(android_owner) || !strcmp(android_owner, text_utils_owner) ||
         !strcmp(android_owner, icu_version_owner) ||
         !strcmp(android_owner, android_view) || !strcmp(android_owner, measure_spec) ||
         !strcmp(android_owner, graphics_color) ||

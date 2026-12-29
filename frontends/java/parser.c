@@ -85,7 +85,7 @@ typedef struct {
   int factories;
   int bits;
   int hex_format;
-  unsigned gatt_modes, health_units, graphics;
+  unsigned gatt_modes, health_units, graphics, rfc822;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
   int print_geometry;
@@ -841,7 +841,7 @@ static void path(Java *j, int imported) {
 static int integral(const char *name);
 
 /* A declared interface keeps its Java type during parsing. The generated
- * annotation describes the String-specialized storage of the implementation. */
+ * annotation describes the supported element storage of the implementation. */
 static const char *collection_type(const char *owner) {
   static const struct {
     const char *name, *storage;
@@ -879,6 +879,10 @@ static const char *collection_type(const char *owner) {
   const size_t n = strcspn(owner, "<");
   for (int i = 0; types[i].name; i++) {
     if (strlen(types[i].name) == n && !strncmp(owner, types[i].name, n)) {
+      if (!strcmp(types[i].storage, "$Sequence") &&
+          !strcmp(owner + n, "<$Rfc822Token>")) {
+        return types[i].storage;
+      }
       const char *args =
           !strcmp(types[i].storage, "$StringMap") ? "<string,string>" : "<string>";
       return !owner[n] || !strcmp(owner + n, args) ? types[i].storage : NULL;
@@ -955,6 +959,10 @@ static const char *mapped_type(Java *j, const char *base) {
   Name *vector = rs_vector(j, base);
   if (vector) {
     return vector->base;
+  }
+  int mail = rfc822_kind(j, base);
+  if (mail) {
+    return rfc822_type(j, mail);
   }
   int graphics = graphics_kind(j, base);
   if (graphics) {
@@ -1907,13 +1915,24 @@ static const char *sdk_constructor(Java *j) {
   } else if (!builder_type(j, owner) && strcmp(owner, "java") &&
              strcmp(owner, "javax") && strcmp(owner, "org") &&
              strcmp(owner, "android") && !graphics_kind(j, owner) &&
-             !rs_vector(j, owner)) {
+             !rfc822_kind(j, owner) && !rs_vector(j, owner)) {
     return NULL;
   }
   lex_next(&look);
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  int mail = rfc822_kind(j, owner);
+  if (mail && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    write_word(j, format(j, "new %s", rfc822_type(j, mail)));
+    if (argument_list(j, NULL) != (mail == RFC_TOKEN ? 3 : 0)) {
+      error(j, "invalid RFC 822 constructor");
+    }
+    return owner;
   }
   int graphics = graphics_kind(j, owner);
   if (graphics && token_is(&look, "(")) {
@@ -3887,7 +3906,7 @@ static void statement_body(Java *j) {
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner) || rs_vector(j, owner) || print_geometry(owner) ||
               icu_unit_type(owner) || graphics_kind(j, owner) ||
-              health_unit(j, owner))) ||
+              rfc822_kind(j, owner) || health_unit(j, owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -5096,6 +5115,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   emit_print_geometry(&j);
   emit_health_units(&j);
   emit_graphics(&j);
+  emit_rfc822(&j);
   emit_text_utils(&j);
   emit_bluetooth(&j);
   emit_view_size(&j);
