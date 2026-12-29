@@ -2,6 +2,7 @@
 """Compare validated saved TypeScript and JavaScript images with recorded output and the SDK driver."""
 
 from pathlib import Path
+import re
 import subprocess
 
 PACKAGE = Path(__file__).resolve().parent.parent
@@ -37,21 +38,43 @@ def tools():
 def verify(compiler, runner, validator, package, output, env):
     results = tools()["verify_fixtures"](package, FIXTURES, compiler, runner, validator,
                                         output, env)
+    verify_diagnostics(compiler, package, output, env, results)
+    return results
+
+
+def verify_diagnostics(compiler, package, output, env, results):
+    # Preserve source positions for fixtures compared with the pinned tsc.
+    expectations = {}
+    for row in (package / "tests/reject.expected").read_text().splitlines():
+        name, *diagnostics = row.split()
+        if not diagnostics or name in expectations:
+            raise AssertionError(row)
+        expectations[name] = diagnostics
     for source in sorted((package / "tests/checking").glob("*.ts")):
         subprocess.run([str(compiler), "check", str(source)], env=env, check=True)
-        results[source.stem] = {"checked": True}
+        results[f"{source.parent.name}/{source.stem}"] = {"checked": True}
     for source in sorted((package / "tests/reject").glob("*.ts")):
-        expected = source.read_text().splitlines()[0].removeprefix("// ")
+        expected = expectations.pop(source.name, None)
+        if expected is None:
+            first = source.read_text().splitlines()[0]
+            if not re.fullmatch(r"// TS[0-9]+", first):
+                raise AssertionError(f"Missing diagnostic expectation for {source.name}")
+            expected = first[3:]
         image = output / "typescript-rejected.zx"
         try:
             result = subprocess.run([str(compiler), "encode", str(source), "-o", str(image)],
                                     env=env, text=True, capture_output=True)
-            if result.returncode == 0 or expected not in result.stderr:
+            errors = re.findall(r":(\d+):(\d+): (TS\d+):", result.stderr)
+            actual = [f"{code}@{line}:{column}" for line, column, code in errors]
+            matches = (expected == actual if isinstance(expected, list)
+                       else any(code == expected for _, _, code in errors))
+            if result.returncode != 1 or not matches:
                 raise AssertionError((source.name, expected, result.returncode, result.stderr))
-            results[source.stem] = {"rejected": expected}
+            results[f"{source.parent.name}/{source.stem}"] = {"rejected": expected}
         finally:
             image.unlink(missing_ok=True)
-    return results
+    if expectations:
+        raise AssertionError(f"Missing reject fixtures: {sorted(expectations)}")
 
 
 if __name__ == "__main__":

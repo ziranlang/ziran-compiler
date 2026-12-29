@@ -1,0 +1,61 @@
+accessor-method-collision.ts TS2300@2:3 TS2300@3:7 TS2300@6:7 TS2300@9:3 TS2300@10:7 TS2300@13:7 TS2322@17:5
+assertion-call-target.ts TS2775@2:1 TS2776@4:1
+brand-test-operand.ts TS2571@4:21
+class-override-missing.ts TS4113@7:14 TS4113@15:19
+computed-member-key-function.ts TS2322@4:7
+computed-member-key.ts TS2741@10:7 TS7053@12:1 TS2322@13:36
+computed-this-nested.ts TS1166@4:12 TS2465@4:13 TS2729@4:18 TS1166@5:5 TS2465@5:6 TS2339@5:11 TS1166@6:5 TS2465@6:6 TS2339@6:11
+const-inference-object-errors.ts TS2540@4:6 TS2540@5:13 TS2322@6:7
+const-operand-invalid.ts TS1355@2:11 TS1355@3:11 TS1355@4:18 TS2322@5:27
+constructor-overload-visibility.ts TS2385@2:3 TS2385@3:3
+contextual-rest-tail.ts TS2345@3:7 TS2322@9:9 TS2322@13:9
+decorator-replacement.ts TS1241@12:3 TS1270@12:4 TS1241@14:3 TS1270@14:4 TS1270@18:4 TS1240@20:4 TS2564@21:3
+dependent-parameters-callback.ts TS2322@2:7
+dependent-parameters.ts TS2322@4:11
+diagnostic-recovery-async.ts TS1064@5:24
+diagnostic-recovery-module.ts TS2661@1:10 TS2661@2:15 TS2668@3:1 TS2664@3:23
+enum-value-uses.ts TS2475@7:18 TS2476@8:22
+exhausted-tag-access.ts TS2339@7:13 TS2339@8:12
+flow-query-guard.ts TS2322@5:3 TS2322@11:11
+function-augmentation.ts TS2339@8:7
+guard-alias-writes.ts TS2322@5:11 TS18046@14:5
+immediate-assignment.ts TS2454@4:38 TS2454@4:56
+iteration-circular-return.ts TS7023@2:3 TS7022@9:10
+literal-branches-correlated.ts TS2322@2:1 TS2322@3:1 TS2322@11:11 TS2322@12:17
+map-entry-inference.ts TS2769@6:11 TS2769@12:6
+mapped-invalid-domain.ts TS2536@2:43 TS2322@2:51 TS2536@2:51
+mapped-key-origin-errors.ts TS2322@4:9 TS2322@10:9 TS7053@14:10 TS2536@20:19 TS2339@26:26
+mapped-missing-template.ts TS7039@1:22
+mapped-projection-constraint.ts TS2344@2:30
+mapped-projection-write.ts TS2322@5:5
+mapped-projection.ts TS2344@1:45
+member-recovery-delete.ts TS2790@4:10
+method-context-initializer.ts TS2339@10:8 TS2322@12:7
+module-export-diagnostics-assignment.ts TS1203@1:1 TS2309@1:1 TS2304@1:10
+module-export-diagnostics-merge.ts TS2652@1:25 TS2652@3:11 TS2395@7:11 TS2395@11:18
+module-export-diagnostics.ts TS2323@1:25 TS2814@1:25 TS2323@3:22 TS2813@3:22
+module-this-value.ts TS2507@1:30 TS2683@4:10
+nullish-expression-path.ts TS18048@4:1 TS2532@5:1 TS2532@6:1
+open-rest-tail-errors.ts TS2345@5:8 TS2345@6:8 TS2345@7:8 TS2345@10:8
+optional-call-generic-mismatch.ts TS2345@2:17
+parameter-utility-tuples-errors.ts TS2344@1:23 TS2344@2:38 TS2322@4:7 TS2322@5:22 TS2322@7:24
+partial-rest-errors.ts TS2345@11:10 TS2345@12:16 TS2554@13:1 TS2345@14:16 TS2554@15:31
+pattern-order-binding.ts TS2322@3:7
+pattern-order-receiver.ts TS2322@1:7
+pattern-order.ts TS2322@4:7
+rest-argument-positions-errors.ts TS2322@4:7 TS2322@5:7 TS2493@6:8
+rest-key-constraints-errors.ts TS2554@5:19 TS2345@6:18 TS2345@7:18 TS2322@14:7 TS2574@15:46
+rest-slot-order-errors.ts TS2345@5:24 TS2345@6:29
+signature-patterns.ts TS7031@1:21 TS7031@1:28 TS7031@2:18 TS2842@3:24 TS7031@3:24
+signature-query-tuple.ts TS2322@4:7
+spread-shape-receiver.ts TS2322@5:11
+spread-shape.ts TS2339@8:8 TS2403@11:5
+tuple-context-inference-errors.ts TS2339@4:11 TS2551@5:11
+tuple-inference-context.ts TS2322@3:7 TS2322@8:12 TS2322@10:10 TS2322@14:45
+tuple-rest-cycle.ts TS2456@1:6 TS2456@2:6
+tuple-rest-suffix-errors.ts TS2345@5:1 TS2339@7:12 TS2339@8:12 TS2339@9:12 TS2322@11:7 TS2339@12:30 TS2339@12:44
+variadic-call-errors.ts TS2345@6:1 TS2345@11:26 TS2345@24:10 TS2554@25:6 TS2345@26:12
+variadic-concat-order.ts TS2322@5:3
+variadic-keys-errors.ts TS2322@2:3 TS2322@3:3 TS2493@6:26
+variadic-relations-errors.ts TS2322@7:3 TS2322@8:3 TS4104@9:3 TS2322@16:3 TS2322@20:9
+variadic-union-slots-errors.ts TS2322@3:7 TS2322@4:7
