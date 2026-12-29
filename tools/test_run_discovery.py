@@ -34,6 +34,7 @@ def main():
 
         # Keep the path and length identical while the output changes. Each
         # program calls into the host from a non-initializer function.
+        previous = None
         for value in (11, 12):
             source.write_text('#include <stdio.h>\n' + ''.join(
                 f'unsigned f{i}(unsigned x) {{ return x + {i}u; }}\n' for i in range(3000)) +
@@ -48,11 +49,26 @@ def main():
                 assert result.returncode == 0, result.stderr
                 assert result.stdout == f'{sum(range(3000)) + value}\n'.encode()
                 assert marker().is_file()
+            record = marker().read_bytes()
+            reader, index = record.split(b'\n', 1)
+            assert len(index) > 3000 // 8 + 65
+            assert any(index[:-65]), 'expected at least one provider function'
+            damaged = [reader + b'\n', record[:-1], record + b'x',
+                       b'?' + record[1:], reader + b'\n' + bytes(len(index) - 65) + index[-65:]]
+            if previous is not None:
+                damaged.append(previous)
+            for bad in damaged:
+                marker().write_bytes(bad)
+                result = launch()
+                assert result.returncode == 0, result.stderr
+                assert result.stdout == f'{sum(range(3000)) + value}\n'.encode()
+                assert marker().read_bytes() == record, 'index was not repaired'
+            previous = record
         with image.open('ab') as out:
             out.write(b'bad')
         assert launch().returncode != 0
         assert not marker().exists()
-    print('PASS repeated provider discovery, changed content and rejected image')
+    print('PASS repeated provider discovery, damaged and swapped indexes, changed content and rejected image')
 
 
 if __name__ == '__main__':

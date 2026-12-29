@@ -59,6 +59,31 @@ static CompilerImage read_image(Driver *d, const char *input) {
   return bytes;
 }
 
+#if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
+/* Retain only function membership. The executable still reads each selected
+ * body from the current image and resolves providers against the live SDK. */
+static void record_providers(const ZxProgram *program, const char digest[65]) {
+  size_t size = (size_t)program->function_count / 8 + 1;
+  unsigned char *index = calloc(size, 1);
+  if (!index) {
+    return;
+  }
+  for (uint32_t i = 0; i < program->function_count; i++) {
+    const ZxFunction *fn = program->functions + i;
+    for (uint32_t j = 0; j < fn->length; j++) {
+      unsigned op = fn->code[j].op;
+      if (op == ZX_OP_NATIVE || op == ZX_OP_SERVICE || op == ZX_OP_VALUE_SERVICE ||
+          op == ZX_OP_BUILTIN) {
+        index[i / 8] |= 1u << (i % 8);
+        break;
+      }
+    }
+  }
+  zx_digest_record_index(digest, index, size);
+  free(index);
+}
+#endif
+
 /* Only a full decode by this executable can authorize selective discovery.
    The runner keeps its own validation records and still checks called bodies.
    Hash the same immutable bytes we pass on, never a path or timestamp. */
@@ -73,12 +98,21 @@ static void load_for_run(ZxRuntime *runtime, CompilerImage image,
     zx_sha256_hex((const char *)image.data, image.length, image_digest);
     memcpy(input + sizeof key - 1, image_digest, 65);
     zx_sha256_hex(input, sizeof input - 1, digest);
-    if (zx_digest_verified(digest)) {
-      zx_load_providers(runtime, image.data, image.length);
+    size_t size;
+    unsigned char *index = zx_digest_index(digest, image.length / 8 + 1, &size);
+    if (index) {
+      zx_load_resident(runtime, image.data, image.length, NULL);
+      uint32_t count = runtime->program.function_count;
+      for (uint32_t i = 0; i < count; i++) {
+        if (size != count / 8 + 1 || (index[i / 8] & (1u << (i % 8)))) {
+          zx_ready_function(runtime, i);
+        }
+      }
+      free(index);
       return;
     }
     zx_load_static(runtime, image.data, image.length);
-    zx_digest_record(digest);
+    record_providers(&runtime->program, digest);
     return;
   }
 #endif
