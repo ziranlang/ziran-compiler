@@ -1573,6 +1573,12 @@ void check_narrow(Check *c, Node *n, int truth) {
           check_remember(c, value, present);
           return;
         }
+        if (loose && !equal && type->syntax && type->syntax->kind == N_TYPE_PARAMETER &&
+            type->element && type->element->kind == TYPE_UNKNOWN) {
+          prove_assigned(c, value,
+                         refine_bound(f, type, non_nullish_unknown(f, value)));
+          return;
+        }
         if (loose) {
           Type *result =
               equal ? check_union(f, select_kind(f, type, ZX_NULL, 1),

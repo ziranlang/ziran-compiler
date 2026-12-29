@@ -1898,7 +1898,9 @@ static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
                           Type *key, Type *keys) {
   if (key->syntax && key->syntax->kind == N_TYPE_PARAMETER && key->element &&
       (key->element->kind == ZX_STRING || key->element->kind == ZX_NUMBER ||
-       key->element->kind == TYPE_SYMBOL)) {
+       key->element->kind == TYPE_SYMBOL ||
+       (key->element->kind == TYPE_UNION && !key->element->syntax &&
+        frontend_property_key(key->element)))) {
     prop->type =
         frontend_mapped_value(f, scope, prop, mapped_filter_bound(f, scope, prop, key));
     object->syntax = prop;
@@ -1984,6 +1986,17 @@ static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
   }
   Type *value = frontend_type(f, local, copy_type_syntax(f, prop->annotation));
   mapped_member(f, object, prop, name, value, optional);
+}
+
+/* A merged shape can lose an open mapped domain. For an indexed
+ * intersection, one constituent covering the whole key suffices. */
+static int mapped_domain(Node *node, Type *key) {
+  if (node->kind == N_TYPE_INTERSECTION) {
+    return mapped_domain(node->a, key) || mapped_domain(node->b, key);
+  }
+  Node *map = node->type ? node->type->syntax : NULL;
+  return map && map->kind == N_PROPERTY && (map->flags & F_MAPPED) && !map->d &&
+         map->a && map->a->type && check_assignable(key, map->a->type, 0);
 }
 
 // Assignability alone can discard optional fields contributed by the other
@@ -3216,6 +3229,15 @@ static Type *tuple_alternatives(Frontend *f, Scope *scope, Node *tuple, Node *sl
   return frontend_type(f, scope, branch);
 }
 
+/* The apparent result is usable for reads. A write must satisfy the
+ * conditional for every instantiation, not just one possible branch. */
+static Type *deferred_conditional(Frontend *f, Node *test, Type *bound) {
+  Type *view = frontend_primitive(f, bound->kind);
+  *view = *bound;
+  view->conditional = test;
+  return view;
+}
+
 Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   if (!n) {
     return frontend_primitive(f, TYPE_UNKNOWN);
@@ -3850,23 +3872,61 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     Symbol *parameter = n->a->kind == N_TYPE_NAME && !n->a->a && !n->a->items
                             ? frontend_find(scope, n->a->text, 1)
                             : NULL;
-    if (parameter && parameter->declaration &&
-        parameter->declaration->kind == N_TYPE_PARAMETER &&
-        (value->kind == TYPE_UNION || value->kind == TYPE_NEVER)) {
+    int naked = parameter && parameter->declaration &&
+                parameter->declaration->kind == N_TYPE_PARAMETER;
+    if (naked && (value->kind == TYPE_UNION || value->kind == TYPE_NEVER)) {
       t = distribute_conditional(f, scope, n, parameter->declaration, value);
       break;
     }
+    /* A mapped key filtered by its own value remains a subset of keyof T
+     * until instantiation. Neither arm can be ruled out for an open T[K]. */
+    if (value->kind == TYPE_INDEXED && value->result->syntax &&
+        value->result->syntax->kind == N_TYPE_KEYOF && n->a->kind == N_TYPE_INDEX &&
+        n->a->b->kind == N_TYPE_NAME && n->c->kind == N_TYPE_NAME &&
+        n->d->kind == N_TYPE_NAME &&
+        ((!strcmp(n->c->text, n->a->b->text) && !strcmp(n->d->text, "never")) ||
+         (!strcmp(n->d->text, n->a->b->text) && !strcmp(n->c->text, "never")))) {
+      frontend_type(f, scope, n->b);
+      t = deferred_conditional(f, n, value->result);
+      break;
+    }
+    int apparent = 0;
+    if (naked && value->syntax && value->syntax->kind == N_TYPE_PARAMETER &&
+        value->element) {
+      /* Compute the apparent result over each alternative of the bound. */
+      if (value->element->kind == TYPE_UNION && n->b->kind == N_TYPE_NAME &&
+          !n->b->items) {
+        Type *bound =
+            distribute_conditional(f, scope, n, parameter->declaration, value->element);
+        t = deferred_conditional(f, n, bound);
+        break;
+      }
+      /* Only the array branch can contribute a value. An unconstrained
+       * element inferred from the open parameter is unknown. */
+      if (value->element->kind == TYPE_UNKNOWN && n->b->kind == N_TYPE_ARRAY &&
+          n->b->a->kind == N_TYPE_INFER && !n->b->a->annotation &&
+          n->d->kind == N_TYPE_NAME && !strcmp(n->d->text, "never")) {
+        value = array(f, frontend_primitive(f, TYPE_UNKNOWN));
+        apparent = 1;
+      }
+    }
     t = match_constraint(f, match, n->b, value) ? frontend_type(f, match, n->c)
                                                 : frontend_type(f, scope, n->d);
+    /* Instantiating a naked parameter with an unresolved intersection
+     * retains distribution. A written intersection does not distribute. */
+    if (naked && value->syntax && value->syntax->kind == N_TYPE_INTERSECTION &&
+        value->kind == TYPE_UNKNOWN) {
+      Type *deferred = frontend_primitive(f, t->kind);
+      *deferred = *t;
+      deferred->distributive = 1;
+      t = deferred;
+    }
     /* Even a parameter constrained to the true branch can be instantiated
      * with never. Defer object assignments until the conditional resolves. */
-    if (value->syntax && value->syntax->kind == N_TYPE_PARAMETER &&
-        t->kind == ZX_OBJECT && n->c->kind == N_TYPE_OBJECT &&
-        n->d->kind == N_TYPE_OBJECT) {
-      Type *deferred = frontend_primitive(f, ZX_OBJECT);
-      *deferred = *t;
-      deferred->conditional = n;
-      t = deferred;
+    if (apparent || (value->syntax && value->syntax->kind == N_TYPE_PARAMETER &&
+                     t->kind == ZX_OBJECT && n->c->kind == N_TYPE_OBJECT &&
+                     n->d->kind == N_TYPE_OBJECT)) {
+      t = deferred_conditional(f, n, t);
     }
     break;
   }
@@ -4101,6 +4161,11 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     /* Resolving the receiver may itself complete this member annotation. */
     if (n->type) {
       return n->type;
+    }
+    if (!t && n->a->kind == N_TYPE_INTERSECTION && mapped_domain(n->a, n->b->type)) {
+      t = frontend_primitive(f, TYPE_INDEXED);
+      t->element = n->a->type;
+      t->result = n->b->type;
     }
     /* The intersection explicitly restricts the key to this operand. */
     if (!t && n->b->kind == N_TYPE_INTERSECTION) {

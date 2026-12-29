@@ -30,6 +30,29 @@ static Type *utility_select(Frontend *f, Node *use, Type *value, Type *constrain
     return matches == !strcmp(use->text, "Extract") ? value : NULL;
   }
   if (!strcmp(use->text, "NonNullable")) {
+    /* NonNullable<T> is T & {}. Keep the dependency for writes, but
+     * expose the non-null portion of the constraint on reads. */
+    int parameter = value->syntax && value->syntax->kind == N_TYPE_PARAMETER;
+    if (!value->nonnull_generic && (parameter || value->kind == TYPE_INDEXED)) {
+      Type *bound = parameter ? value->element : NULL;
+      if (bound && bound->kind != TYPE_UNKNOWN) {
+        Type *present = check_without(f, check_without(f, bound, ZX_NULL), ZX_VOID);
+        if (!present || present == bound || check_assignable(bound, present, 0)) {
+          return present ? value : NULL;
+        }
+        bound = present;
+      } else if (parameter) {
+        bound = frontend_primitive(f, ZX_OBJECT);
+        bound->syntax = source_node(use->source, N_TYPE_OBJECT, use->start);
+      }
+      Type *view = frontend_primitive(f, value->kind);
+      *view = *value;
+      view->nonnull_generic = 1;
+      if (parameter) {
+        view->element = bound;
+      }
+      return view;
+    }
     return value->kind == ZX_NULL || value->kind == ZX_VOID ? NULL : value;
   }
   if (!strcmp(use->text, "Parameters") || !strcmp(use->text, "ConstructorParameters")) {
@@ -325,6 +348,15 @@ static Type *utility_type(Frontend *f, Scope *scope, Node *use) {
       !strcmp(name, "NonNullable") || !strcmp(name, "ReturnType") ||
       !strcmp(name, "InstanceType") || !strcmp(name, "ThisParameterType")) {
     Type *result = utility_select(f, use, base, keys);
+    if (result && base->kind == TYPE_UNION && !strcmp(name, "NonNullable") &&
+        args->kind == N_TYPE_INDEX && args->a->type && args->a->type->syntax &&
+        args->a->type->syntax->kind == N_TYPE_PARAMETER &&
+        !check_assignable(base, result, 0)) {
+      Type *view = frontend_primitive(f, result->kind);
+      *view = *result;
+      view->nonnull_generic = 1;
+      return view;
+    }
     if (result && base->syntax && base->syntax->kind == N_TYPE_KEYOF &&
         !strcmp(name, "Extract") && keys && keys->kind == ZX_STRING &&
         result->kind == ZX_STRING) {

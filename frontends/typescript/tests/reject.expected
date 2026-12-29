@@ -6,6 +6,7 @@ class-override-missing.ts TS4113@7:14 TS4113@15:19
 computed-member-key-function.ts TS2322@4:7
 computed-member-key.ts TS2741@10:7 TS7053@12:1 TS2322@13:36
 computed-this-nested.ts TS1166@4:12 TS2465@4:13 TS2729@4:18 TS1166@5:5 TS2465@5:6 TS2339@5:11 TS1166@6:5 TS2465@6:6 TS2339@6:11
+conditional-dependencies.ts TS2322@3:3 TS2322@12:3 TS2322@21:3 TS2322@34:3 TS2322@35:3 TS2322@36:3 TS2322@37:3 TS2403@46:7 TS2322@53:3 TS2322@54:3 TS2322@58:3
 const-inference-object-errors.ts TS2540@4:6 TS2540@5:13 TS2322@6:7
 const-operand-invalid.ts TS1355@2:11 TS1355@3:11 TS1355@4:18 TS2322@5:27
 constructor-overload-visibility.ts TS2385@2:3 TS2385@3:3

@@ -417,7 +417,7 @@ struct Type {
    * primitive need not reserve a separate word for every signature flag. */
   unsigned optional : 1, readonly_array : 1, constructor : 1, callable_constructor : 1,
       abstract_constructor : 1, takes_arguments : 1, implicit_receiver : 1, rest : 1,
-      assertion : 1;
+      assertion : 1, nonnull_generic : 1, distributive : 1;
   unsigned readonly_string_index : 1, readonly_number_index : 1,
       readonly_symbol_index : 1, intersection_receiver : 1, method_signature : 1,
       written_value : 1; /* A literal from an expression, or a union with one; see

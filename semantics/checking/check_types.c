@@ -635,6 +635,11 @@ static int projection(Type *type, Projection *out) {
     *out = (Projection){.base = type, .presence = mapped_presence(type)};
     return 1;
   }
+  if (map->kind == N_TYPE_NAME && !strcmp(map->text, "Pick") && map->items &&
+      map->items->type && map->items->next && map->items->next->type) {
+    *out = (Projection){.base = map->items->type, .keys = map->items->next->type};
+    return 1;
+  }
   if (map->kind != N_PROPERTY || !(map->flags & F_MAPPED) || map->d || !map->type ||
       !map->annotation) {
     return 0;
@@ -930,7 +935,9 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
     return 0;
   }
   if (depth < 64 && ((from->syntax && from->syntax->kind == N_PROPERTY) ||
-                     (to->syntax && to->syntax->kind == N_PROPERTY))) {
+                     (to->syntax && to->syntax->kind == N_PROPERTY) ||
+                     (to->syntax && to->syntax->kind == N_TYPE_NAME &&
+                      !strcmp(to->syntax->text, "Pick")))) {
     Projection a, b;
     int target = projection(to, &b);
     if (target && projection(from, &a)) {
@@ -990,6 +997,12 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
            from->element && assignable(from->element, to, depth + 1, path);
   }
   if (to->kind == TYPE_UNION && to->syntax && to->syntax->kind == N_TYPE_KEYOF) {
+    if (to->conditional && from->kind != TYPE_ANY && from->syntax &&
+        from->syntax->kind == N_TYPE_KEYOF &&
+        (!from->conditional || from->conditional->source != to->conditional->source ||
+         from->conditional->start != to->conditional->start)) {
+      return 0;
+    }
     if (from == to || from->kind == TYPE_ANY ||
         (from->syntax && from->syntax->kind == N_TYPE_KEYOF &&
          frontend_key_subset(from->syntax->a->type, to->syntax->a->type))) {
@@ -1010,12 +1023,21 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
       from->kind == TYPE_ANY) {
     return 1;
   }
-  if (to->conditional && from->conditional != to->conditional) {
-    return 0;
+  if (to->conditional) {
+    Node *a = from->conditional, *b = to->conditional;
+    /* Instantiation can copy a conditional's syntax. Match both the
+     * declaration and its checked type before accepting a deferred union. */
+    if (a != b && (!a || a->source != b->source || a->start != b->start ||
+                   !a->a->type || a->a->type != b->a->type)) {
+      return 0;
+    }
+    if (to->kind == TYPE_UNION && from->kind == TYPE_UNION) {
+      return 1;
+    }
   }
   if (to->kind == TYPE_INDEXED) {
-    return from->kind == TYPE_INDEXED && depth < 64 &&
-           assignable(from->element, to->element, depth + 1, path) &&
+    return from->kind == TYPE_INDEXED && from->nonnull_generic >= to->nonnull_generic &&
+           depth < 64 && assignable(from->element, to->element, depth + 1, path) &&
            assignable(from->result, to->result, depth + 1, path);
   }
   /* An expression of type void can discard its value. Only an explicit

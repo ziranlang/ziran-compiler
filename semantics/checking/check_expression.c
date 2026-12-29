@@ -7730,6 +7730,15 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                               (n->b->flags & F_UNASSIGNED_READ) && n->b->symbol
                           ? frontend_symbol_type(c->frontend, n->b->symbol)
                           : t;
+        /* Flow can narrow the apparent constraint after a write, but a
+         * dependent destination still requires the original type identity. */
+        if (a && a->nonnull_generic && value->nonnull_generic && n->b->kind == N_NAME &&
+            n->b->symbol) {
+          Type *declared = frontend_symbol_type(c->frontend, n->b->symbol);
+          if (declared && !declared->nonnull_generic) {
+            value = declared;
+          }
+        }
         /* The assignment span includes grouping parentheses. Binding errors
          * on an immutable name still refer to the name itself. */
         Node span = *location;
@@ -7771,6 +7780,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         known = assigned_union(c->frontend, a, t);
       }
       known = assigned_top(n->a, a, known);
+      if (a && t->nonnull_generic && a->syntax && a->syntax->kind == N_TYPE_PARAMETER &&
+          t->syntax == a->syntax && check_assignable(t, a, 0)) {
+        known = t;
+      }
       if (empty && t->kind == ZX_ARRAY) {
         known = n->b->kind == N_ARRAY && !n->b->items ? array_flow(c, empty, NULL) : t;
       }
@@ -8726,7 +8739,8 @@ static void check_redeclaration(Check *c, Node *n, Type *previous, Type *next) {
       identical = 0;
     }
   }
-  if (!identical || declaration_key(first) != declaration_key(n) ||
+  if (!identical || next->distributive != previous->distributive ||
+      declaration_key(first) != declaration_key(n) ||
       (next->kind == ZX_FUNCTION && previous->kind == ZX_FUNCTION &&
        next->arity != previous->arity)) {
     source_diagnostic(
