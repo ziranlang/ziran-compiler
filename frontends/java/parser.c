@@ -85,7 +85,7 @@ typedef struct {
   int factories;
   int bits;
   int hex_format;
-  unsigned gatt_modes, health_units, graphics, rfc822, sparse, rs_matrices;
+  unsigned gatt_modes, health_units, graphics, rfc822, sparse, rs_matrices, half;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
   int print_geometry, segments, spans;
@@ -997,6 +997,9 @@ static const char *mapped_type(Java *j, const char *base) {
   if (sparse) {
     return sparse_storage(j, sparse, base);
   }
+  if (half_owner(j, base)) {
+    return half_type(j);
+  }
   int matrix = rs_matrix(j, base);
   if (matrix) {
     return rs_matrix_type(j, matrix);
@@ -1864,6 +1867,9 @@ static Name *reified_declaration(Java *j, const char *name) {
 static const char *class_marker(Java *j, const char *name, int declaration);
 
 static const char *type_test(Java *j, const char *name) {
+  if (half_owner(j, name)) {
+    return format(j, "value instanceof %s", half_type(j));
+  }
   int graphics = graphics_kind(j, name);
   if (graphics) {
     return format(j, "value instanceof %s", graphics_type(j, graphics));
@@ -1987,15 +1993,23 @@ static const char *sdk_constructor(Java *j) {
     owner = import->type;
   } else if (!builder_type(j, owner) && strcmp(owner, "java") &&
              strcmp(owner, "javax") && strcmp(owner, "org") &&
-             strcmp(owner, "android") && !graphics_kind(j, owner) &&
-             !rfc822_kind(j, owner) && !rs_vector(j, owner) && !rs_matrix(j, owner) &&
-             !sparse_array(j, owner)) {
+             strcmp(owner, "android") && !half_owner(j, owner) &&
+             !graphics_kind(j, owner) && !rfc822_kind(j, owner) &&
+             !rs_vector(j, owner) && !rs_matrix(j, owner) && !sparse_array(j, owner)) {
     return NULL;
   }
   lex_next(&look);
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  if (half_owner(j, owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    write_word(j, format(j, "new %s", half_type(j)));
+    half_arguments(j, "C");
+    return owner;
   }
   int mail = rfc822_kind(j, owner);
   if (mail && token_is(&look, "(")) {
@@ -3018,6 +3032,13 @@ static const char *operand(Java *j) {
                  : !strcmp(name, "iterator") ? simple_splitter
                  : !strcmp(name, "hasNext")  ? "boolean"
                                              : "void";
+          continue;
+        }
+      }
+      if (instance && j->half && half_owner(j, kind) && token_is(&j->l, "(")) {
+        const char *result = half_member(j, name);
+        if (result) {
+          kind = result;
           continue;
         }
       }
@@ -4075,8 +4096,8 @@ static void statement_body(Java *j) {
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
               sql_error_type(owner) || sparse_array(j, owner) || rs_vector(j, owner) ||
               rs_matrix(j, owner) || print_geometry(owner) || icu_unit_type(owner) ||
-              graphics_kind(j, owner) || rfc822_kind(j, owner) ||
-              health_unit(j, owner))) ||
+              half_owner(j, owner) || graphics_kind(j, owner) ||
+              rfc822_kind(j, owner) || health_unit(j, owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner) ||
               sparse_array(j, owner)))) {
@@ -5291,6 +5312,15 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   emit_print_geometry(&j);
   emit_health_units(&j);
+  if (j.half) {
+    wrap(&j, 0, half_values, "");
+    wrap(&j, 0, half_parse, "");
+    wrap(&j, 0, half_rounding, "");
+    wrap(&j, 0, half_support, "");
+    if (!(j.graphics & GRAPH_FLOAT)) {
+      wrap(&j, 0, graphics_float_support, "");
+    }
+  }
   emit_graphics(&j);
   emit_rfc822(&j);
   emit_text_utils(&j);
