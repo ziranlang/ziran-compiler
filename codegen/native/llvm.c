@@ -130,6 +130,7 @@ typedef struct {
   uint32_t copies;        /* Copies between a home and the frame so far. */
   uint32_t at;            /* The operation being written, */
   int slow;               /* and whether on a way it rarely takes. */
+  uint32_t memory_pc;     /* First memory access in this block, plus one. */
   uint32_t runtime_end;   /* One past the last operation the runtime always runs. */
   unsigned char *resume;  /* Where a fast loop may hand over. */
   int has_borrow;
@@ -2258,15 +2259,20 @@ static void typed_arithmetic(Emitter *e, const ZxInstruction *op, uint32_t pc) {
 static void memory_pointer(Emitter *e, uint32_t reg, uint32_t pc) {
   FILE *out = e->out;
   address(e, pc, "a", reg);
+  /* The memory descriptor belongs to the invocation. Its backing store can
+     move during a call, so always load the current base from the descriptor. */
+  if (!e->memory_pc) {
+    fprintf(out, "  %%mem%u = call ptr @zx_ir_typed_memory(ptr %%ctx)\n", pc);
+    e->memory_pc = pc + 1;
+  }
   fprintf(out,
           "  %%ap%u = getelementptr %%Value, ptr %%a%u, i32 0, i32 1\n"
           "  %%an%u = load double, ptr %%ap%u\n"
           "  %%at%u = fptoui double %%an%u to i32\n"
           "  %%wide%u = zext i32 %%at%u to i64\n"
-          "  %%mem%u = call ptr @zx_ir_typed_memory(ptr %%ctx)\n"
           "  %%origin%u = load ptr, ptr %%mem%u\n"
           "  %%q%u = getelementptr i8, ptr %%origin%u, i64 %%wide%u\n",
-          pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc, pc);
+          pc, pc, pc, pc, pc, pc, pc, pc, pc, e->memory_pc - 1, pc, pc, pc);
 }
 
 /* Read C memory in place. Words are held as unsigned Numbers. */
@@ -5400,6 +5406,9 @@ static int body_planned(FILE *out, const ZxFunction *f, uint32_t id, int heat,
       e.stored = 0;
       e.byte_store = 0;
       terminated = 1;
+    }
+    if (terminated || label[i] || (e.resume && e.resume[i])) {
+      e.memory_pc = 0;
     }
     /* Keep typed loops in generated code. Replaying their arithmetic through
        the host's scalar trace dispatch can cost much more than the loop itself.
