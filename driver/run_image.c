@@ -898,28 +898,37 @@ int driver_snapshot(const char *path, CompilerImage *image, char digest[65]) {
   }
   int fd = memory_file("ziran-image", NULL, 0);
   size_t length = (size_t)info.st_size, left = length;
-  unsigned char *dest = MAP_FAILED;
-  if (!fcntl(fd, F_SETFD, FD_CLOEXEC) && !ftruncate(fd, info.st_size)) {
-    dest = mmap(NULL, length, PROT_WRITE, MAP_SHARED, fd, 0);
-  }
+  /* Hash each part while the processor still has it in its cache. Writing whole pages
+     spares the kernel from clearing them and from a page fault for each. */
+  size_t most = 256 * 1024;
+  unsigned char *part = fcntl(fd, F_SETFD, FD_CLOEXEC) ? NULL : malloc(most);
   ZxSha256 sum = zx_sha256_begin();
-  if (dest != MAP_FAILED) {
-    while (left) {
-      /* Hash each part while the processor still has it in its cache. */
-      unsigned char *part = dest + (length - left);
-      size_t most = 256 * 1024;
-      ssize_t n = read(input, part, left < most ? left : most);
-      if (n < 0 && errno == EINTR) {
+  while (part && left) {
+    ssize_t n = read(input, part, left < most ? left : most);
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    if (n <= 0) {
+      break;
+    }
+    zx_sha256_update(&sum, part, (size_t)n);
+    ssize_t done = 0;
+    while (done < n) {
+      ssize_t wrote = write(fd, part + done, (size_t)(n - done));
+      if (wrote < 0 && errno == EINTR) {
         continue;
       }
-      if (n <= 0) {
+      if (wrote <= 0) {
         break;
       }
-      zx_sha256_update(&sum, part, (size_t)n);
-      left -= (size_t)n;
+      done += wrote;
     }
-    munmap(dest, length);
+    if (done < n) {
+      break;
+    }
+    left -= (size_t)n;
   }
+  free(part);
   close(input);
   if (!left && !fcntl(fd, F_ADD_SEALS,
                       F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL)) {
