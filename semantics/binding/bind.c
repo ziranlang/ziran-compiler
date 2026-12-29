@@ -1405,7 +1405,14 @@ static void predeclare(Frontend *f, SourceModule *m, Scope *scope, Node *list,
       }
     } else if (n->kind == N_TYPE || n->kind == N_INTERFACE) {
       if (!n->symbol) {
-        n->symbol = frontend_declare(f, scope, n->text, n, 1);
+        if (n->kind == N_INTERFACE && scope->owner && scope->owner->kind == N_BLOCK &&
+            (scope->owner->flags & F_AMBIENT)) {
+          /* Keep global interfaces outside the module's local declarations. */
+          Scope *globals = script_globals(f, m);
+          n->symbol = frontend_declare(f, globals, n->text, n, 1);
+        } else {
+          n->symbol = frontend_declare(f, scope, n->text, n, 1);
+        }
       }
     } else if (global && n->kind == N_EXPORT && (n->flags & F_DEFAULT)) {
       frontend_declare_default(f, m, scope, n);

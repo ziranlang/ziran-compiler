@@ -988,10 +988,11 @@ Type *frontend_primitive_member(Frontend *f, Scope *scope, Type *receiver,
       kind = ZX_BOOLEAN;
     }
   }
-  const char *wrapper = receiver && receiver->kind == TYPE_SYMBOL ? "Symbol"
-                        : kind == ZX_NUMBER                       ? "Number"
-                        : kind == ZX_BOOLEAN                      ? "Boolean"
-                        : kind == ZX_STRING                       ? "String"
+  const char *wrapper = kind == ZX_FUNCTION                         ? "Function"
+                        : receiver && receiver->kind == TYPE_SYMBOL ? "Symbol"
+                        : kind == ZX_NUMBER                         ? "Number"
+                        : kind == ZX_BOOLEAN                        ? "Boolean"
+                        : kind == ZX_STRING                         ? "String"
                         : kind == ZX_ARRAY
                             ? receiver->readonly_array ? "ReadonlyArray" : "Array"
                             : NULL;
@@ -1000,8 +1001,13 @@ Type *frontend_primitive_member(Frontend *f, Scope *scope, Type *receiver,
   }
   Symbol *symbol = frontend_find(scope, wrapper, 1);
   if (symbol && symbol->scope != f->library && symbol->scope != f->builtins &&
-      !symbol->scope->owner && !symbol->scope->external_module && !symbol->checking &&
-      symbol->declaration && symbol->declaration->kind == N_INTERFACE &&
+      (!symbol->scope->owner ||
+       (symbol->declaration && symbol->declaration->scope &&
+        symbol->declaration->scope->owner &&
+        symbol->declaration->scope->owner->kind == N_BLOCK &&
+        (symbol->declaration->scope->owner->flags & F_AMBIENT))) &&
+      !symbol->scope->external_module && !symbol->checking && symbol->declaration &&
+      symbol->declaration->kind == N_INTERFACE &&
       !(symbol->declaration->flags & (F_NAMESPACE | F_EXPORT))) {
     Type *box;
     if (kind == ZX_ARRAY && symbol->declaration->type_parameters) {
@@ -6744,6 +6750,9 @@ Type *frontend_builtin_function(Frontend *f, Node *n) {
     int ctor = frontend_builtin(n->a);
     if (ctor == FRONTEND_DISPOSABLE_STACK || ctor == FRONTEND_ASYNC_DISPOSABLE_STACK) {
       return frontend_disposable(f, ctor == FRONTEND_ASYNC_DISPOSABLE_STACK, 1);
+    }
+    if (!strcmp(n->a->text, "Function")) {
+      return frontend_untyped_function(f);
     }
     if (ctor == FRONTEND_REGEXP) {
       return frontend_regexp(f);

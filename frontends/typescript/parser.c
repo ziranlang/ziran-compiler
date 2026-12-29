@@ -5658,6 +5658,9 @@ Node *source_parse_unit(Source *s, int website, unsigned unit) {
             "TS2669: Augmentations for the global scope can only be directly nested in "
             "external modules or ambient module declarations.");
       }
+      if (module) {
+        aug->a->flags |= F_AMBIENT;
+      }
       for (Node *stmt = aug->a->items; stmt; stmt = stmt->next) {
         if (stmt->kind == N_EXPORT && !stmt->text) {
           stmt->flags |= F_AMBIENT;
