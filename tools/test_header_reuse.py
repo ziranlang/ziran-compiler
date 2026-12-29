@@ -93,6 +93,31 @@ int main(void) { printf("%d %d %d\\n", first, second, guarded); return 0; }
                           'int main(void) { printf("%d %d\\n", first_join, second_join); return 0; }\n')
         assert shadow_output() == "13 171\n"
 
+        # Exercise both inline and grown argument storage, including empty
+        # spans, repeated expansion, nested commas and raw # / ## operands.
+        source.write_text(r'''#include <stdio.h>
+#define ZERO() 0
+#define SUM(a,b) ((a)+(b))
+#define TWICE(x) SUM(x,x)
+#define PICK(a,b,c,d,e,f,g,h,i,j) TWICE(j)
+#define TEXT(x) #x
+#define CAT(a,b) a##b
+#define VALUES(...) { __VA_ARGS__ }
+#define N 7
+int main(void) {
+  int vN = 12;
+  int values[] = VALUES(1,2,3,4,5,6,7,8,9,SUM(10,11));
+  printf("%s:%s:%d:%d:%d\n", TEXT(), TEXT(N), CAT(v,N), values[9],
+         PICK(,2,,4,5,6,7,8,9,SUM(N,1+2+3+4+5+6+7+8+9+ZERO())));
+  return 0;
+}
+''')
+        assert shadow_output() == ":N:12:21:104\n"
+        source.write_text('#define ID(x) x\nint n = ID(42;\n')
+        failure = subprocess.run([str(COMPILER), "check", str(source)], capture_output=True,
+                                 env=dict(env, ZIRAN_COMPILER_PROFILE="0"), text=True)
+        assert failure.returncode and "unterminated invocation of macro ID" in failure.stderr
+
         # Guard skips must agree with a live directive walk and native C,
         # including re-entry after undef and envelopes with active tails/else.
         (temporary / "outer-else.h").write_text(

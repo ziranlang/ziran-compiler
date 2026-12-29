@@ -182,7 +182,7 @@ static void macro_remove(CPreproc *p, const char *name) {
   }
 }
 
-static int hidden(CTok *t, const char *name) {
+static int hidden(const CTok *t, const char *name) {
   for (CHide *h = t->hideset; h; h = h->next) {
     if (!strcmp(h->name, name)) {
       return 1;
@@ -680,50 +680,41 @@ static const CQuoted *source_literal(const CTok *t) {
 
 /* Expands one function-like macro invocation with substituted arguments. */
 typedef struct {
-  CTok *tokens;
-  size_t count;
+  CTok *raw, *tokens;
+  size_t raw_count, count;
   int ready;
 } CArgument;
 
-static CTok *macro_argument(C99 *c, CPreproc *p, CTok *raw, size_t raw_count,
-                            CArgument *expanded, int raw_only, size_t *count) {
+static CTok *macro_argument(C99 *c, CPreproc *p, CArgument *arg, int raw_only,
+                            size_t *count) {
   if (raw_only) {
-    *count = raw_count;
-    return raw;
+    *count = arg->raw_count;
+    return arg->raw;
   }
-  if (!expanded->ready) {
+  if (!arg->ready) {
     CPreproc sub = {.scratch = p->scratch, .macros = p->macros, .depth = p->depth + 1};
-    expand_stream(c, &sub, raw, raw_count);
-    expanded->tokens = sub.out;
-    expanded->count = sub.out_count;
-    expanded->ready = 1;
+    expand_stream(c, &sub, arg->raw, arg->raw_count);
+    arg->tokens = sub.out;
+    arg->count = sub.out_count;
+    arg->ready = 1;
   }
-  *count = expanded->count;
-  return expanded->tokens;
+  *count = arg->count;
+  return arg->tokens;
 }
 
-static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok **args,
-                         size_t *arg_counts, size_t argc, size_t *consumed,
-                         CTok *tokens, size_t count, size_t at) {
-  (void)consumed;
-  (void)tokens;
-  (void)count;
-  (void)at;
+static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, const CTok *name_token,
+                         CArgument *args, size_t argc) {
   CTok *result = malloc((m->body_count + 64) * sizeof *result);
   if (!result) {
     zx_error("out of memory");
   }
   size_t result_count = 0;
   size_t capacity = m->body_count + 64;
-  CHide *hideset = hide_with(p, name_token.hideset, m->name);
-  CArgument *expanded = calloc(argc ? argc : 1, sizeof *expanded);
-  if (!expanded) {
-    zx_error("out of memory");
-  }
+  CHide *hideset = hide_with(p, name_token->hideset, m->name);
   for (size_t i = 0; i < m->body_count; i++) {
     CTok t = m->body[i];
-    t.line = name_token.line; /* Errors name the use, not the definition. */
-    t.file = name_token.file;
+    t.line = name_token->line; /* Errors name the use, not the definition. */
+    t.file = name_token->file;
     if (t.kind == '#' && i + 1 < m->body_count) {
       /* Stringify: the parameter's spelling becomes one string token. */
       const char *param = m->body[i + 1].text;
@@ -738,15 +729,15 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
         /* Token text for literals has already been decoded. Stringification
          * needs the source spelling, and only whitespace between tokens. */
         size_t total = 0;
-        for (size_t k = 0; k < arg_counts[slot]; k++) {
-          CTok *arg = &args[slot][k];
+        for (size_t k = 0; k < args[slot].raw_count; k++) {
+          CTok *arg = &args[slot].raw[k];
           const CQuoted *quoted = source_literal(arg);
           total += (quoted ? quoted->length : arg->length) + 1;
         }
         char *spelling = source_alloc(&c->frontend->arena, total + 1);
         size_t used = 0, previous_end = 0;
-        for (size_t k = 0; k < arg_counts[slot]; k++) {
-          CTok *arg = &args[slot][k];
+        for (size_t k = 0; k < args[slot].raw_count; k++) {
+          CTok *arg = &args[slot].raw[k];
           const CQuoted *quoted = source_literal(arg);
           if (k && arg->column != previous_end) {
             spelling[used++] = ' ';
@@ -788,8 +779,7 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
         int pasted = (i && m->body[i - 1].kind == C_TOK_HASH_HASH) ||
                      (i + 1 < m->body_count && m->body[i + 1].kind == C_TOK_HASH_HASH);
         size_t count;
-        CTok *argument = macro_argument(c, p, args[slot], arg_counts[slot],
-                                        &expanded[slot], pasted, &count);
+        CTok *argument = macro_argument(c, p, &args[slot], pasted, &count);
         for (size_t k = 0; k < count; k++) {
           CTok copy = argument[k];
           copy.hideset = hide_union(p, copy.hideset, hideset);
@@ -827,8 +817,7 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
               (i && m->body[i - 1].kind == C_TOK_HASH_HASH) ||
               (i + 1 < m->body_count && m->body[i + 1].kind == C_TOK_HASH_HASH);
           size_t count;
-          CTok *argument = macro_argument(c, p, args[k], arg_counts[k], &expanded[k],
-                                          pasted, &count);
+          CTok *argument = macro_argument(c, p, &args[k], pasted, &count);
           for (size_t a = 0; a < count; a++) {
             CTok copy = argument[a];
             copy.hideset = hide_union(p, copy.hideset, hideset);
@@ -860,13 +849,13 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
           }
         }
         if (slot >= 0) {
-          if (!arg_counts[slot]) {
+          if (!args[slot].raw_count) {
             i++;
             continue;
           }
-          right = args[slot][0];
-          tail = args[slot] + 1;
-          rest = arg_counts[slot] - 1;
+          right = args[slot].raw[0];
+          tail = args[slot].raw + 1;
+          rest = args[slot].raw_count - 1;
         }
       }
       const char *paste =
@@ -904,12 +893,8 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, CTok name_token, CTok *
   p->depth--;
   free(result);
   for (size_t k = 0; k < argc; k++) {
-    free(expanded[k].tokens);
-    free(args[k]);
+    free(args[k].tokens);
   }
-  free(expanded);
-  free(args);
-  free(arg_counts);
 }
 
 /* Declared-type annotations: the macros expand empty for a plain C build,
@@ -940,8 +925,8 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
                 tokens[i].text);
     }
     if (tokens[i].kind == C_TOK_NAME) {
-      CTok t = tokens[i];
-      if (t.text[0] == '_' && !strcmp(t.text, "_Pragma") && i + 3 < count &&
+      const CTok *t = &tokens[i];
+      if (t->text[0] == '_' && !strcmp(t->text, "_Pragma") && i + 3 < count &&
           tokens[i + 1].kind == '(' && tokens[i + 2].kind == C_TOK_STRING &&
           tokens[i + 3].kind == ')') {
         /* As with #pragma, this target has no implementation-defined pragmas. */
@@ -950,8 +935,8 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
         start = i;
         continue;
       }
-      if (t.text[0] == 'Z' &&
-          (!strcmp(t.text, "ZX_NAME") || !strcmp(t.text, "ZX_TYPE_NAME")) &&
+      if (t->text[0] == 'Z' &&
+          (!strcmp(t->text, "ZX_NAME") || !strcmp(t->text, "ZX_TYPE_NAME")) &&
           i + 3 < count && tokens[i + 1].kind == '(' &&
           tokens[i + 2].kind == C_TOK_STRING && tokens[i + 3].kind == ')') {
         /* The annotations with an argument: the declared public name of a
@@ -967,14 +952,14 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
           len -= 2;
           raw += 1;
         }
-        a->name = t.text;
+        a->name = t->text;
         /* A bounded heap copy: strndup is not declared for the Windows
            toolchain's default feature macros. */
         char *value = malloc(len + 1);
         memcpy(value, raw, len);
         value[len] = 0;
         a->value = value;
-        a->line = t.line;
+        a->line = t->line;
         a->used = 0;
         a->next = NULL;
         if (c->annotations) {
@@ -991,19 +976,19 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
         start = i;
         continue;
       }
-      CMacro *m = macro_find(p, t.text);
-      if (m && !hidden(&t, m->name)) {
+      CMacro *m = macro_find(p, t->text);
+      if (m && !hidden(t, m->name)) {
         if (!m->is_function) {
           emit_run(p, tokens + start, i - start);
           start = i + 1;
-          if (t.text[0] == 'Z' && annotation_name(t.text)) {
+          if (t->text[0] == 'Z' && annotation_name(t->text)) {
             CAnnotation *a = malloc(sizeof *a);
             if (!a) {
               zx_error("out of memory");
             }
-            a->name = t.text;
+            a->name = t->text;
             a->value = NULL;
-            a->line = t.line;
+            a->line = t->line;
             a->used = 0;
             a->next = NULL;
             if (c->annotations) {
@@ -1029,12 +1014,12 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
             }
             /* Hide sets are immutable. Every token in this replacement
              * has the same expansion history and use site. */
-            CHide *hide = hide_with(p, t.hideset, m->name);
+            CHide *hide = hide_with(p, t->hideset, m->name);
             for (size_t k = 0; k < m->body_count; k++) {
               body[k] = m->body[k];
               body[k].hideset = hide;
-              body[k].line = t.line;
-              body[k].file = t.file;
+              body[k].line = t->line;
+              body[k].file = t->file;
             }
             p->depth++;
             expand_stream(c, p, body, m->body_count);
@@ -1048,71 +1033,59 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
         }
         if (i + 1 < count && tokens[i + 1].kind == '(') {
           emit_run(p, tokens + start, i - start);
-          /* Collect arguments across balanced parentheses. */
-          size_t argcap = 4, argc = 0;
-          CTok **args = malloc(argcap * sizeof *args);
-          size_t *arg_counts = malloc(argcap * sizeof *arg_counts);
-          if (!args || !arg_counts) {
-            zx_error("out of memory");
-          }
+          /* The input stays live through the recursive rescan. Borrow its
+           * argument spans and allocate only the expanded replacements. */
+          CArgument small[4], *args = small;
+          size_t capacity = 4, argc = 0;
           i += 2;
-          size_t arg_capacity = 8;
-          args[0] = malloc(arg_capacity * sizeof **args);
-          if (!args[0]) {
-            zx_error("out of memory");
-          }
-          arg_counts[0] = 0;
-          argc = 1;
-          int depth = 1;
-          while (i < count && depth) {
-            CTok a = tokens[i];
-            if (a.kind == '(') {
+          size_t begin = i, depth = 1;
+          for (;;) {
+            if (i == count) {
+              c99_error(c, t->line, t->file, "unterminated invocation of macro %s",
+                        m->name);
+            }
+            int kind = tokens[i].kind;
+            if (kind == '(') {
               depth++;
-            } else if (a.kind == ')') {
+            } else if (kind == ')') {
               depth--;
-              if (!depth) {
-                i++;
-                break;
-              }
-            } else if (a.kind == ',' && depth == 1) {
-              if (argc == argcap) {
-                argcap *= 2;
-                args = realloc(args, argcap * sizeof *args);
-                arg_counts = realloc(arg_counts, argcap * sizeof *arg_counts);
-                if (!args || !arg_counts) {
+            }
+            if (!depth || (kind == ',' && depth == 1)) {
+              if (argc == capacity) {
+                if (capacity > SIZE_MAX / sizeof *args / 2) {
+                  zx_error("too many macro arguments");
+                }
+                capacity *= 2;
+                int local = args == small;
+                CArgument *next = realloc(local ? NULL : args, capacity * sizeof *args);
+                if (!next) {
                   zx_error("out of memory");
                 }
-              }
-              args[argc] = malloc(arg_capacity * sizeof **args);
-              if (!args[argc]) {
-                zx_error("out of memory");
-              }
-              arg_counts[argc] = 0;
-              argc++;
-              i++;
-              continue;
-            }
-            if (arg_counts[argc - 1] == arg_capacity) {
-              arg_capacity *= 2;
-              for (size_t k = 0; k < argc; k++) {
-                args[k] = realloc(args[k], arg_capacity * sizeof **args);
-                if (!args[k]) {
-                  zx_error("out of memory");
+                if (local) {
+                  memcpy(next, small, sizeof small);
                 }
+                args = next;
               }
+              args[argc++] = (CArgument){.raw = tokens + begin, .raw_count = i - begin};
+              begin = i + 1;
             }
-            args[argc - 1][arg_counts[argc - 1]++] = a;
             i++;
+            if (!depth) {
+              break;
+            }
           }
           if (m->variadic ? argc < m->param_count : argc != m->param_count) {
-            if (m->param_count == 0 && argc == 1 && !arg_counts[0]) {
+            if (m->param_count == 0 && argc == 1 && !args[0].raw_count) {
               argc = 0;
             } else {
-              c99_error(c, t.line, t.file, "macro %s expects %zu arguments, got %zu",
+              c99_error(c, t->line, t->file, "macro %s expects %zu arguments, got %zu",
                         m->name, m->param_count, argc);
             }
           }
-          invoke_macro(c, p, m, t, args, arg_counts, argc, NULL, tokens, count, i);
+          invoke_macro(c, p, m, t, args, argc);
+          if (args != small) {
+            free(args);
+          }
           start = i;
           continue;
         }
@@ -1455,8 +1428,7 @@ void c99_preprocess(C99 *c) {
      before parsing, including definitions removed by #undef or replaced. */
   Arena scratch = {0};
   CMacros macros = {.measured = compiler_profile_enabled()};
-  CPreproc p = {
-      .scratch = &scratch, .macros = &macros, .final_output = 1, .parser = c};
+  CPreproc p = {.scratch = &scratch, .macros = &macros, .final_output = 1, .parser = c};
 
   /* ZX is a freestanding C99 target. Predefined macros participate in #if,
    * defined(), and argument expansion exactly like ordinary object macros. */
@@ -1664,7 +1636,8 @@ void c99_preprocess(C99 *c) {
         /* #line is the only directive that edits raw input tokens. */
         if (shared) {
           size_t bytes = c->count * sizeof *tokens;
-          c->tokens = tokens = memcpy(source_alloc(&c->replacements, bytes), tokens, bytes);
+          c->tokens = tokens =
+              memcpy(source_alloc(&c->replacements, bytes), tokens, bytes);
           shared = 0;
         }
         for (size_t j = end; j < c->count && tokens[j].file == t.file; j++) {
