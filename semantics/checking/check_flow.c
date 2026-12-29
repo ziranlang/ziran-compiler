@@ -1433,6 +1433,10 @@ void check_narrow(Check *c, Node *n, int truth) {
         Type *selected = select_member(f, before, key, truth);
         if (!selected && truth) {
           selected = with_unknown_member(f, before, key);
+        } else if (!selected) {
+          /* Every constituent requires this member. The false branch is
+           * unreachable, rather than an absence of flow information. */
+          selected = frontend_primitive(f, TYPE_NEVER);
         }
         if (selected != before) {
           check_remember(c, n->b, selected);

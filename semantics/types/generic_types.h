@@ -2090,6 +2090,20 @@ static Type *contextual_argument(Frontend *f, Type *fn, Node *param, Type *conte
     return infer_argument(f, decl->scope, annotation, param->text, context);
   }
   Type *result = fn->result;
+  if (result && result->kind == ZX_FUNCTION && context->kind == ZX_FUNCTION) {
+    for (size_t i = 0; i < result->arity && i < context->arity; i++) {
+      Type *input = result->parameters[i], *actual = context->parameters[i];
+      while (input && actual && input->kind == ZX_ARRAY && actual->kind == ZX_ARRAY) {
+        input = input->element;
+        actual = actual->element;
+      }
+      if (input && input->syntax == param) {
+        return actual;
+      }
+    }
+    result = result->result;
+    context = context->result;
+  }
   for (unsigned depth = 0; result && context && depth < 64; depth++) {
     if (result->syntax == param) {
       return context;
@@ -3012,6 +3026,8 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
   /* Each type parameter visits the first actual. Its fresh inference
    * shape is independent of the parameter, unlike tuple candidates. */
   Type *first_source = NULL;
+  int contextual_function = context && context->kind == ZX_FUNCTION && fn->result &&
+                            fn->result->kind == ZX_FUNCTION;
   for (Node *param = decl->type_parameters; param; param = param->next) {
     Type *value = NULL;
     if (argument) {
@@ -3201,6 +3217,30 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
                 }
               }
             }
+            /* A forwarding lambda passes its contextual input through the
+             * inner generic signature before providing a result candidate. */
+            if (contextual_function && input && !input->next &&
+                bare_parameter(p->annotation->a, param->text) &&
+                actual->kind == N_FUNCTION && !actual->annotation &&
+                !(actual->flags & F_ASYNC) && actual->a && actual->a->kind == N_CALL &&
+                !actual->a->a->annotation && actual->a->items &&
+                actual->a->items->symbol && !actual->a->items->next &&
+                actual->a->items->kind == N_NAME && actual->items && actual->items->a &&
+                actual->a->items->symbol == actual->items->a->symbol &&
+                input->annotation && input->annotation->kind == N_TYPE_NAME) {
+              Type *inner = frontend_infer(f, actual->scope, actual->a->a);
+              Symbol *binding = frontend_find(local, input->annotation->text, 1);
+              if (binding && binding->scope == local && binding->type && !inner->next &&
+                  inner->kind == ZX_FUNCTION && inner->arity == 1 && inner->syntax &&
+                  inner->syntax->type_parameters) {
+                Type target = {.kind = ZX_FUNCTION,
+                               .arity = 1,
+                               .parameters = &binding->type,
+                               .result =
+                                   output ? output : frontend_primitive(f, ZX_VOID)};
+                output = align_signature(f, inner, &target)->result;
+              }
+            }
             Type *candidate =
                 source->kind == ZX_FUNCTION
                     ? infer_argument(f, local, p->annotation->a, param->text, output)
@@ -3227,6 +3267,14 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
             break;
           }
         }
+        /* A generic consumer should use the preceding producer's result. */
+        if (deferred && contextual_function && source->kind == ZX_FUNCTION &&
+            source->syntax && source->syntax->type_parameters && p->annotation &&
+            p->annotation->kind == N_TYPE_FUNCTION && p->annotation->items &&
+            bare_parameter(p->annotation->items->annotation, param->text)) {
+          value = deferred;
+          break;
+        }
         value = p->annotation
                     ? infer_argument(f, local, p->annotation, param->text, source)
                 : p->b && p->type ? infer_default_members(f, p->type, source, param)
@@ -3251,6 +3299,11 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
               p->annotation->items->annotation &&
               p->annotation->items->annotation->kind == N_TYPE_NAME) {
             Type *target = frontend_type(f, local, copy_type_syntax(f, p->annotation));
+            value = align_signature(f, source, target)->result;
+          } else if (contextual_function && p->annotation->type &&
+                     p->annotation->items && p->annotation->items->annotation &&
+                     p->annotation->items->annotation->kind == N_TYPE_NAME) {
+            Type *target = instantiate_inferred_result(f, local, p->annotation->type);
             value = align_signature(f, source, target)->result;
           } else if (signature_variable(source, value)) {
             value = callback_result(local, p->annotation, source);
@@ -3311,7 +3364,20 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
           break;
         }
       }
-      value = callback_input(f, scope, first, call->items, param->text, value);
+      /* Context-dependent callback results can contain provisional unknowns.
+       * Prefer the corresponding contextual signature before using them. */
+      if (contextual_function &&
+          (!value || (value != deferred && first && first->annotation &&
+                      first->annotation->kind == N_TYPE_FUNCTION && first_source &&
+                      first_source->syntax && first_source->syntax->type_parameters))) {
+        Type *expected = contextual_argument(f, fn, param, context);
+        if (expected) {
+          value = expected;
+        }
+      }
+      if (!contextual_function || !value) {
+        value = callback_input(f, scope, first, call->items, param->text, value);
+      }
       if (!value) {
         value = deferred;
       }

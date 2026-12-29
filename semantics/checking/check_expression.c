@@ -6448,7 +6448,11 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       if (!(n->flags & F_OPTIONAL) && nullish_parts(receiver)) {
         present_operand(c, n->a, n->start, receiver);
       }
-      if (n->kind == N_GET && receiver->kind == TYPE_NEVER) {
+      /* A previous failed lookup supplies any for recovery, but it does
+       * not declare a property on later reads of the same receiver. */
+      if (n->kind == N_GET && (receiver->kind == TYPE_NEVER ||
+                               (t->kind == TYPE_ANY && receiver->kind == ZX_OBJECT &&
+                                !check_property(c->frontend, receiver, n->text)))) {
         t = property(c, n, receiver, n->text);
       }
       if (n->kind == N_INDEX) {
@@ -7010,7 +7014,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     t = frontend_builtin_function(c->frontend, n);
     if (t) {
-      break;
+      Type *known_receiver = check_known(c, n->a);
+      if (!known_receiver || known_receiver->kind != TYPE_NEVER) {
+        break;
+      }
     }
     Node *saved = c->array_target;
     if (!strcmp(n->text, "length")) {
@@ -7480,7 +7487,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     if (assign && n->a->kind == N_NAME) {
       check_strict_write(c, n->a);
     }
-    /* Direct writes can introduce properties on inferred empty objects and
+    /* Direct writes can introduce properties on JavaScript empty objects and
      * locally declared functions. Annotated bindings keep their declared shape. */
     int indexed_name = n->a->kind == N_INDEX && n->a->b->kind == N_STRING;
     if (!strcmp(op, "=") && (n->a->kind == N_GET || indexed_name) &&
@@ -7488,7 +7495,8 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       Symbol *receiver = frontend_resolve(n->a->a->symbol);
       Node *decl = receiver ? receiver->declaration : NULL;
       int empty_object = decl && decl->kind == N_BIND && !decl->annotation && decl->b &&
-                         decl->b->kind == N_OBJECT && !decl->b->items;
+                         decl->b->kind == N_OBJECT && !decl->b->items &&
+                         frontend_javascript_source(decl->source);
       Node *function = decl && decl->kind == N_FUNCTION ? decl
                        : decl && decl->kind == N_BIND && !decl->annotation && decl->b &&
                                decl->b->kind == N_FUNCTION

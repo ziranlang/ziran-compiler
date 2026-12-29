@@ -50,6 +50,7 @@ def rejected_sources(package, output):
         for name, text in (
             ("empty-query.ts", "declare function f<T>(): T;\ntype A = typeof f<>;"),
             ("reserved-parameter.ts", "type Broken<out in> = {};"),
+            ("reserved-variance-class.ts", "type A<out class> = {};"),
         ):
             source = Path(folder) / name
             source.write_text(text + "\n")

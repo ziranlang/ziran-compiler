@@ -2768,8 +2768,7 @@ int check_receiver_value(Node *expr) {
   return receiver_value(expr, &budget);
 }
 
-static Type *specialized_array(Frontend *f, Scope *scope, Node *argument) {
-  Type *item = frontend_type(f, scope, argument);
+static Type *specialized_array(Frontend *f, Type *item) {
   Type *result = array(f, item);
   Type *t =
       library_function(f, result, 0, frontend_primitive(f, ZX_NUMBER), NULL, NULL);
@@ -3846,7 +3845,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           frontend_type(f, scope, arg);
         }
       } else if (array_constructor && !n->items->next) {
-        t = specialized_array(f, scope, n->items);
+        t = specialized_array(f, frontend_type(f, scope, n->items));
       } else {
         t = specialized_signatures(f, scope, n, t);
       }
@@ -7670,6 +7669,15 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         }
       }
       t = s->type;
+    } else if (s->builtin == -2 && !strcmp(s->name, "Array")) {
+      if (!s->type) {
+        s->type = specialized_array(f, frontend_primitive(f, TYPE_ANY));
+        property(f, s->type, "isArray",
+                 library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1,
+                                  frontend_primitive(f, TYPE_ANY), NULL, NULL),
+                 0);
+      }
+      t = s->type;
     } else if (s->builtin == -2 && !strcmp(s->name, "Math")) {
       t = s->type ? s->type : (s->type = math_namespace_type(f));
     } else if (s->builtin == -2 && !strcmp(s->name, "document")) {
@@ -7765,7 +7773,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
   case N_NON_NULL:
     if (n->items) {
       t = !n->items->next && frontend_builtin(n->a) == ZX_BUILTIN_ARRAY
-              ? specialized_array(f, scope, n->items)
+              ? specialized_array(f, frontend_type(f, scope, n->items))
               : specialized_signatures(f, scope, n, frontend_infer(f, scope, n->a));
       break;
     }

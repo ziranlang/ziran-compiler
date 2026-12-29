@@ -552,6 +552,34 @@ Node *parse_type_parameters(Parser *p) {
       name = next;
     }
     if (parse_keyword(&name) && !token_is(&name, "const")) {
+      /* A statement keyword interrupts a type alias's parameter list.
+       * Recover at the alias initializer so following declarations survive.
+       * The operator `in` cannot start a statement. */
+      Lexer end = name;
+      lex_next(&end);
+      if (!token_is(&name, "in") && (token_is(&end, ">") || token_is(&end, ","))) {
+        size_t boundary = end.token.start;
+        while (token_take(&end, ",") && end.token.kind == TOK_NAME) {
+          lex_next(&end);
+        }
+        if (token_take(&end, ">") && token_is(&end, "=")) {
+          if (name.token.start == param->start) {
+            source_syntax_diagnostic(l->source, name.token.start,
+                                     "TS1139: Type parameter declaration expected.");
+          } else {
+            source_syntax_diagnostic(
+                l->source, name.token.start,
+                "TS1359: Identifier expected. '%s' is a reserved word here.",
+                name.token.text);
+          }
+          source_syntax_diagnostic(l->source, boundary, "TS1005: ';' expected.");
+          source_syntax_diagnostic(l->source, end.token.start,
+                                   "TS1109: Expression expected.");
+          p->syntax_error = 1;
+          *l = end;
+          return head;
+        }
+      }
       source_error(l->source, name.token.start,
                    "TS1359: Identifier expected. '%s' is a reserved word here.",
                    name.token.text);
