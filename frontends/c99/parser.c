@@ -67,21 +67,38 @@ static void *node_memory(C99 *c, size_t size) {
   return source_alloc(&c->frontend->arena, size);
 }
 
+/* Arena storage is zero-filled and never reused during a parse. Batch the
+ * common nodes so that the portable parser only enters the allocator on
+ * refill. Keep the unused tail small for short translation units. */
 static CExpr *new_expr(C99 *c, int expr_kind) {
-  CExpr *e = node_memory(c, sizeof *e);
-  *e = (CExpr){.kind = expr_kind, .line = c->line, .file = c->file};
+  if (!c->expr_left) {
+    c->expr_left = c->count < 1024 ? 8 : 64;
+    c->next_expr = node_memory(c, c->expr_left * sizeof *c->next_expr);
+  }
+  c->expr_left--;
+  CExpr *e = c->next_expr++;
+  e->kind = expr_kind;
+  e->line = c->line;
+  e->file = c->file;
   return e;
 }
 
 static CStmt *new_stmt(C99 *c, int stmt_kind) {
-  CStmt *s = node_memory(c, sizeof *s);
-  *s = (CStmt){.kind = stmt_kind, .line = c->line, .file = c->file};
+  if (!c->stmt_left) {
+    c->stmt_left = c->count < 1024 ? 8 : 64;
+    c->next_stmt = node_memory(c, c->stmt_left * sizeof *c->next_stmt);
+  }
+  c->stmt_left--;
+  CStmt *s = c->next_stmt++;
+  s->kind = stmt_kind;
+  s->line = c->line;
+  s->file = c->file;
   return s;
 }
 
 static CScope *push_scope(C99 *c) {
   CScope *scope = node_memory(c, sizeof *scope);
-  *scope = (CScope){.parent = c->scope};
+  scope->parent = c->scope;
   c->scope = scope;
   return scope;
 }
@@ -125,8 +142,11 @@ static CVar *declare_in(C99 *c, CScope *scope, const char *name, CType *type,
     c99_error(c, c->line, c->file, "redeclaration of %s", name);
   }
   CVar *v = node_memory(c, sizeof *v);
-  *v = (CVar){
-      .name = name, .type = type, .storage = storage, .slot = -1, .next = scope->vars};
+  v->name = name;
+  v->type = type;
+  v->storage = storage;
+  v->slot = -1;
+  v->next = scope->vars;
   scope->vars = v;
   scope_index(c, scope, v);
   return v;
@@ -2762,8 +2782,9 @@ void c99_frontend(C99 *c) {
   c->capacity_tokens = 0;
   c->tokens = NULL;
   c->storage_hint = 0;
-  c->typedef_names = 0;
-  c->typedef_table = NULL;
+  c->next_expr = NULL;
+  c->next_stmt = NULL;
+  c->expr_left = c->stmt_left = 0;
   c->line = 1;
   c->file = NULL;
   c->return_slot = NULL;

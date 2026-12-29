@@ -396,8 +396,9 @@ struct C99 {
   uint32_t function_base, function_count, reserved_slots;
   unsigned helper_mask; /* reachable dynamic closure factories and bodies */
   int storage_hint;     /* parse_type_name records the storage class here */
-  int typedef_names;
-  const char **typedef_table;
+  CExpr *next_expr;
+  CStmt *next_stmt;
+  size_t expr_left, stmt_left;
   size_t line;
   const char *file;
   CVar *return_slot;
