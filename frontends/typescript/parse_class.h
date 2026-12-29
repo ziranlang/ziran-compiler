@@ -2514,6 +2514,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                             "TS2300: Duplicate identifier '%s'.", item->text);
           source_diagnostic(l->source, member_start,
                             "TS2300: Duplicate identifier '%s'.", member->text);
+          /* The original field or method owns the symbol. Later conflicting
+           * accessors cannot supply contextual types to each other. */
+          if (accessor) {
+            break;
+          }
           continue;
         }
         if (frontend_javascript_source(l->source) && !private_name_token) {
