@@ -164,12 +164,18 @@ typedef struct {
 
 typedef struct CLoopCtx CLoopCtx;
 
+typedef struct {
+  uint64_t bits;
+  CStmt *label;
+  size_t order;
+  uint32_t branch;
+} CCase;
+
 struct CLoopCtx {
   CLoopCtx *parent;
   CWords breaks, continues;
-  uint64_t *case_values;
+  CCase *cases;
   CType *switch_type;
-  uint32_t *case_positions, *case_jumps;
   size_t case_count, case_capacity;
   int has_default;
   uint32_t default_position;
@@ -4746,22 +4752,12 @@ static void collect_cases(Emit *e, CStmt *stmt, CLoopCtx *ctx) {
   switch (stmt->kind) {
   case CS_CASE: {
     uint64_t bits = switch_case_bits(ctx, stmt->case_value);
-    for (size_t i = 0; i < ctx->case_count; i++) {
-      if (ctx->case_values[i] == bits) {
-        c99_error(e->m->c, stmt->line, stmt->file, "duplicate case value 0x%llx",
-                  (unsigned long long)stmt->case_value);
-      }
-    }
     if (ctx->case_count == ctx->case_capacity) {
       ctx->case_capacity = ctx->case_capacity ? ctx->case_capacity * 2 : 8;
-      ctx->case_values =
-          resize_array(ctx->case_values, ctx->case_capacity, sizeof *ctx->case_values);
-      ctx->case_positions = resize_array(ctx->case_positions, ctx->case_capacity,
-                                         sizeof *ctx->case_positions);
-      ctx->case_jumps =
-          resize_array(ctx->case_jumps, ctx->case_capacity, sizeof *ctx->case_jumps);
+      ctx->cases = resize_array(ctx->cases, ctx->case_capacity, sizeof *ctx->cases);
     }
-    ctx->case_values[ctx->case_count++] = bits;
+    size_t index = ctx->case_count++;
+    ctx->cases[index] = (CCase){bits, stmt, index, 0};
     collect_cases(e, stmt->body, ctx);
     return;
   }
@@ -4794,6 +4790,55 @@ static void collect_cases(Emit *e, CStmt *stmt, CLoopCtx *ctx) {
   default:
     return;
   }
+}
+
+static int compare_cases(const void *left, const void *right) {
+  const CCase *a = left, *b = right;
+  if (a->bits != b->bits) {
+    return a->bits < b->bits ? -1 : 1;
+  }
+  return (a->order > b->order) - (a->order < b->order);
+}
+
+static void order_cases(Emit *e, CLoopCtx *ctx) {
+  for (size_t i = 1; i < ctx->case_count; i++) {
+    if (ctx->cases[i - 1].bits > ctx->cases[i].bits) {
+      qsort(ctx->cases, ctx->case_count, sizeof *ctx->cases, compare_cases);
+      break;
+    }
+  }
+  for (size_t i = 1; i < ctx->case_count; i++) {
+    if (ctx->cases[i - 1].bits == ctx->cases[i].bits) {
+      CStmt *label = ctx->cases[i].label;
+      c99_error(e->m->c, label->line, label->file, "duplicate case value 0x%llx",
+                (unsigned long long)label->case_value);
+    }
+  }
+}
+
+/* Partition by unsigned representation even for signed switches. Only equality
+ * is observable. Each branch consumes its two temporaries before either edge. */
+static void switch_dispatch(Emit *e, uint32_t kind, uint32_t value, CCase *cases,
+                            size_t count, CWords *misses) {
+  uint32_t mark = e->registers;
+  while (count > 6) {
+    size_t mid = count / 2;
+    uint32_t pivot = typed_const(e, kind, cases[mid].bits);
+    uint32_t lower = typed_compare(e, kind, 6, value, pivot);
+    uint32_t upper = EMIT(e, BRANCH, lower, 0);
+    e->registers = mark;
+    switch_dispatch(e, kind, value, cases, mid, misses);
+    patch(e, upper, 1, here(e));
+    cases += mid;
+    count -= mid;
+  }
+  for (size_t i = 0; i < count; i++) {
+    uint32_t label = typed_const(e, kind, cases[i].bits);
+    uint32_t different = typed_compare(e, kind, 1, value, label);
+    cases[i].branch = EMIT(e, BRANCH, different, 0);
+    e->registers = mark;
+  }
+  words_push(misses, jump(e));
 }
 
 static int program_entry(Emit *e) {
@@ -4936,26 +4981,20 @@ static void statement(Emit *e, CStmt *stmt) {
     e->loops = &ctx;
     CLoopCtx *previous_switch = e->switch_ctx;
     e->switch_ctx = &ctx;
-    for (size_t i = 0; i < ctx.case_count; i++) {
-      uint32_t label = typed_integer(e, ctx.switch_type, ctx.case_values[i]);
-      uint32_t eq = typed_compare(e, typed_kind(ctx.switch_type), 0, value, label);
-      uint32_t at = EMIT(e, BRANCH, eq, 0);
-      ctx.case_jumps[i] = jump(e);
-      patch(e, at, 1, here(e));
-    }
-    uint32_t default_jump = jump(e);
+    order_cases(e, &ctx);
+    CWords misses = {0};
+    switch_dispatch(e, typed_kind(ctx.switch_type), value, ctx.cases, ctx.case_count,
+                    &misses);
     statement(e, stmt->body);
     uint32_t end = here(e);
-    for (size_t i = 0; i < ctx.case_count; i++) {
-      patch(e, ctx.case_jumps[i], 0, ctx.case_positions[i]);
+    for (size_t i = 0; i < misses.count; i++) {
+      patch(e, misses.data[i], 0, ctx.has_default ? ctx.default_position : end);
     }
-    patch(e, default_jump, 0, ctx.has_default ? ctx.default_position : end);
+    words_free(&misses);
     for (size_t i = 0; i < ctx.breaks.count; i++) {
       patch(e, ctx.breaks.data[i], 0, end);
     }
-    free(ctx.case_values);
-    free(ctx.case_positions);
-    free(ctx.case_jumps);
+    free(ctx.cases);
     words_free(&ctx.breaks);
     words_free(&ctx.continues);
     e->loops = ctx.parent;
@@ -4968,10 +5007,17 @@ static void statement(Emit *e, CStmt *stmt) {
       c99_error(e->m->c, stmt->line, stmt->file, "case label not within a switch");
     }
     uint64_t bits = switch_case_bits(ctx, stmt->case_value);
-    for (size_t i = 0; i < ctx->case_count; i++) {
-      if (ctx->case_values[i] == bits) {
-        ctx->case_positions[i] = here(e);
+    size_t lo = 0, hi = ctx->case_count;
+    while (lo < hi) {
+      size_t mid = lo + (hi - lo) / 2;
+      if (ctx->cases[mid].bits == bits) {
+        patch(e, ctx->cases[mid].branch, 1, here(e));
         return;
+      }
+      if (ctx->cases[mid].bits < bits) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
       }
     }
     c99_error(e->m->c, stmt->line, stmt->file, "unregistered case value");

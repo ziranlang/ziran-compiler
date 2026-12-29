@@ -50,6 +50,30 @@ int main(void) {
 ''')
         invoke('build', entry, '-o', 'precedence.zx')
         invoke('run', 'precedence.zx')
+        # Dispatch order must not change source fallthrough or evaluate x twice.
+        cases = ''.join(f'case {i}: return {i + 100};\n' for i in range(31, -33, -1))
+        entry.write_text("""static int pick(int x) { switch (x) {
+        """ + cases + """ default: return 0; } }
+        static int wide(unsigned long long x) {
+            int n = 0;
+            switch (x++) {
+            case 0xffffffffffffffffULL: ++n;
+            case 0x100000001ULL: n += 2; break;
+            case 1: case 2: case 3: case 4: case 5:
+                switch (x) { case 2: return 7; default: return 8; }
+            }
+            return n;
+        }
+        int main(void) {
+            for (int i = -35; i <= 35; ++i)
+                if (pick(i) != (i >= -32 && i < 32 ? i + 100 : 0)) return 1;
+            return wide(-1) != 3 || wide(0x100000001ULL) != 2 || wide(1) != 7
+                || wide(5) != 8 || wide(6) != 0;
+        }""")
+        invoke('build', entry, '-o', 'switch.zx')
+        invoke('run', 'switch.zx')
+        entry.write_text('int main(void) { switch (0u) { case -1: case 0xffffffffU: return 1; } }')
+        invoke('build', entry, '-o', 'duplicate.zx', error='duplicate case value')
         # Jump over a plain helper and recursive activations of the same site.
         entry.write_text(r'''#include <setjmp.h>
 static jmp_buf targets[4];
