@@ -860,6 +860,19 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
                   p->annotation->kind == N_TYPE_INFER) &&
                  !strcmp(p->annotation->text, param)) {
         candidate = frontend_parameter_tuple(f, p, value, index);
+      } else if ((p->flags & F_REST) && p->annotation &&
+                 p->annotation->kind == N_TYPE_TUPLE) {
+        /* Multiple variadic slots require an implied split point. Leave
+         * inference to the other arguments when there is none. */
+        int variadic = 0;
+        for (Node *slot = p->annotation->items; slot; slot = slot->next) {
+          if ((slot->flags & F_REST) && ++variadic > 1) {
+            return NULL;
+          }
+        }
+        candidate =
+            infer_argument_path(f, scope, p->annotation, param,
+                                frontend_parameter_tuple(f, p, value, index), path);
       } else if (index < value->arity) {
         candidate = infer_argument_path(f, scope, p->annotation, param,
                                         value->parameters[index++], path);
@@ -1432,6 +1445,26 @@ static Type *substitute_result(Frontend *f, Scope *local, Type *result, unsigned
           memcpy(copy->parameters, result->parameters, bytes);
         }
         copy->parameters[i] = parameter;
+      }
+    }
+    /* A returned closure can capture a whole parameter list. Expand ...T
+     * after substitution, but leave ...T[] as repeated values of type T. */
+    if (result->rest && result->arity && result->syntax &&
+        result->syntax->kind == N_FUNCTION && copy->parameters != result->parameters) {
+      Node *rest = result->syntax->items;
+      while (rest && rest->next) {
+        rest = rest->next;
+      }
+      size_t last = result->arity - 1;
+      Type *list = copy->parameters[last];
+      if (rest && (rest->flags & F_REST) && rest->annotation &&
+          rest->annotation->type == result->parameters[last] &&
+          list->kind == ZX_ARRAY) {
+        if (list->syntax && list->syntax->kind == N_TYPE_TUPLE) {
+          expand_tuple_parameters(f, copy, last, list);
+        } else {
+          copy->parameters[last] = list->element;
+        }
       }
     }
     copy->result = substitute_result(f, local, result->result, depth + 1, bindings);
@@ -2618,6 +2651,50 @@ static int returns_parameter(const Node *annotation, const Type *result,
              : bare_parameter(annotation, param);
 }
 
+/* In (...args: [...A, ...B]) the following ...a: A tells us how many
+ * callback parameters belong to A. An open rest remains available in B
+ * even after some of its elements have been supplied. */
+static Type *infer_callback_split(Frontend *f, Scope *scope, Node *formal, Node *args,
+                                  Type *fn, const char *param) {
+  Node *input = formal->annotation->items;
+  Node *list = input && (input->flags & F_REST) ? input->annotation : NULL;
+  Node *left = list && list->kind == N_TYPE_TUPLE ? list->items : NULL;
+  Node *right = left ? left->next : NULL;
+  if (!right || right->next || !(left->flags & F_REST) || !(right->flags & F_REST) ||
+      !left->a || left->a->kind != N_TYPE_NAME || !right->a ||
+      right->a->kind != N_TYPE_NAME ||
+      !bare_parameter(formal->next->annotation, left->a->text) ||
+      (!bare_parameter(left->a, param) && !bare_parameter(right->a, param)) ||
+      !strcmp(left->a->text, right->a->text) || fn->rest_tail || fn->next) {
+    return NULL;
+  }
+  size_t fixed = fn->arity - fn->rest, width = 0;
+  for (Node *arg = args; arg; arg = arg->next) {
+    if (arg->flags & F_SPREAD) {
+      Type *spread = frontend_infer(f, scope, arg);
+      if (spread->syntax && spread->syntax->kind == N_TYPE_TUPLE && !spread->rest) {
+        width += spread->arity;
+      } else if (fn->rest && width >= fixed) {
+        width = fn->arity;
+        break;
+      } else {
+        return NULL;
+      }
+    } else {
+      width++;
+    }
+  }
+  if (bare_parameter(right->a, param)) {
+    return frontend_parameter_tuple(f, input, fn, width < fixed ? width : fixed);
+  }
+  Type prefix = *fn;
+  if (width <= fixed) {
+    prefix.arity = width;
+    prefix.rest = 0;
+  }
+  return frontend_parameter_tuple(f, input, &prefix, 0);
+}
+
 static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *fn,
                                    Type *context, Type *failure_result,
                                    ArgumentCheck mode) {
@@ -2803,6 +2880,14 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
             }
           }
           continue;
+        }
+        if (source->kind == ZX_FUNCTION && p->annotation &&
+            p->annotation->kind == N_TYPE_FUNCTION && p->next &&
+            (p->next->flags & F_REST)) {
+          value = infer_callback_split(f, scope, p, actual->next, source, param->text);
+          if (value) {
+            break;
+          }
         }
         value = p->annotation
                     ? infer_argument(f, local, p->annotation, param->text, source)

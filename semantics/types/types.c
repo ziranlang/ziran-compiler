@@ -5186,7 +5186,8 @@ static Type *function_type(Frontend *f, Node *n) {
         t->parameters[i++] = pt;
         continue;
       }
-      if (pt->syntax && pt->syntax->kind == N_TYPE_TUPLE) {
+      if (pt->syntax &&
+          (pt->syntax->kind == N_TYPE_TUPLE || pt->syntax->kind == N_TYPE_PARAMETER)) {
         t->syntax = n;
       }
       t->parameters[i++] =
