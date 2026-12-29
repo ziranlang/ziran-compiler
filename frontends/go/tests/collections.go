@@ -4,6 +4,15 @@ import "fmt"
 
 func main() {
 	a := [5]int{1, 2, 3}
+	i := 0
+	i, a[i] = 1, a[2]
+	fmt.Println(i, a[0], a[1])
+	a[0], a[0] = a[1], 1
+	fmt.Println(a[0])
+	old := []int{3, 4}
+	view := old
+	view, view[1] = []int{5, 6}, 7
+	fmt.Println(old[1], view[1])
 	s := a[1:3]
 	s[0] += 5
 	t := append(s, 8, 9)

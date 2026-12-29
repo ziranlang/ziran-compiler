@@ -592,26 +592,47 @@ static Text result_list(Parser *p, int count, int *floating) {
 }
 
 static Text parallel_assignment(Parser *p, Text first) {
-  Text targets[128] = {first};
-  int floating[128] = {0};
-  int n = 1;
-  if (first == p->indexed) {
-    fail(p, "expected identifier in multiple assignment");
-  }
-  while (take(p, ",")) {
+  Text targets[128];
+  int indexed[128] = {0}, floating[128] = {0};
+  int n = 0;
+  unsigned k = ++p->serial;
+  Text setup = "", target = first;
+  for (;;) {
     if (n == 128) {
       fail(p, "too many targets");
     }
-    targets[n++] = id(p);
+    /* Evaluate the containers and indices once, before any RHS or store.
+     * In i, s[i] = 1, x the second destination still uses the old i. */
+    if (target == p->indexed) {
+      indexed[n] = 1;
+      setup = format(p, "%sconst $base%u_%d=%s;const $key%u_%d=%s;", setup, k, n,
+                     p->container, k, n, p->key);
+    }
+    targets[n++] = target;
+    if (!take(p, ",")) {
+      break;
+    }
+    Text base = id(p);
+    target = postfix(p, base);
+    if (target != base && target != p->indexed) {
+      fail(p, "expected identifier or index in multiple assignment");
+    }
   }
   int declare = take(p, ":=");
   if (!declare) {
     need(p, "=");
   }
-  unsigned k = ++p->serial;
   Text rhs = result_list(p, n, floating);
-  Text t = format(p, "const $tuple%u=%s;", k, rhs);
+  Text t = format(p, "%sconst $tuple%u=%s;", setup, k, rhs);
   for (int i = 0; i < n; i++) {
+    if (indexed[i]) {
+      if (declare) {
+        fail(p, "expected identifier in short declaration");
+      }
+      t = format(p, "%s$store($base%u_%d,$key%u_%d,$tuple%u[%d]);", t, k, i, k, i, k,
+                 i);
+      continue;
+    }
     if (same(targets[i], "$go__")) {
       continue;
     }
