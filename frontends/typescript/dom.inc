@@ -416,6 +416,19 @@
     "\"change\": MediaQueryListEvent;"
     "}"
 },
+{"NavigationEventMap", 0,
+    "{"
+    "\"currententrychange\": NavigationCurrentEntryChangeEvent;"
+    "\"navigate\": NavigateEvent;"
+    "\"navigateerror\": ErrorEvent;"
+    "\"navigatesuccess\": Event;"
+    "}"
+},
+{"NavigationHistoryEntryEventMap", 0,
+    "{"
+    "\"dispose\": Event;"
+    "}"
+},
 {"MediaStreamEventMap", 0,
     "{"
     "\"addtrack\": MediaStreamTrackEvent;"
@@ -491,6 +504,8 @@
 },
 {"ViewTransitionUpdateCallback", 0, "() => any"},
 {"VideoFrameRequestCallback", 0, "(now: number, metadata: VideoFrameCallbackMetadata) => void"},
+{"NavigationInterceptHandler", 0, "() => void | PromiseLike<void>"},
+{"NavigationPrecommitHandler", 0, "(controller: NavigationPrecommitController) => void | PromiseLike<void>"},
 {"ViewTransition", 0,
     "{"
     "readonly finished: Promise<void>;"
@@ -516,6 +531,61 @@
     "variationSettings: string;"
     "weight: string;"
     "load(): Promise<FontFace>;"
+    "}"
+},
+{"URL", 0,
+    "{"
+    "hash: string;"
+    "host: string;"
+    "hostname: string;"
+    "href: string;"
+    "toString(): string;"
+    "readonly origin: string;"
+    "password: string;"
+    "pathname: string;"
+    "port: string;"
+    "protocol: string;"
+    "search: string;"
+    "readonly searchParams: URLSearchParams;"
+    "username: string;"
+    "toJSON(): string;"
+    "}"
+},
+{"NavigationActivation", 0,
+    "{"
+    "readonly entry: NavigationHistoryEntry;"
+    "readonly from: NavigationHistoryEntry | null;"
+    "readonly navigationType: NavigationType;"
+    "}"
+},
+{"NavigationDestination", 0,
+    "{"
+    "readonly id: string;"
+    "readonly index: number;"
+    "readonly key: string;"
+    "readonly sameDocument: boolean;"
+    "readonly url: string;"
+    "getState(): any;"
+    "}"
+},
+{"NavigationPrecommitController", 0,
+    "{"
+    "addHandler(handler: NavigationInterceptHandler): void;"
+    "redirect(url: string | URL, options?: NavigationNavigateOptions): void;"
+    "}"
+},
+{"NavigationHistoryEntry", 0,
+    "{"
+    "readonly id: string;"
+    "readonly index: number;"
+    "readonly key: string;"
+    "ondispose: ((this: NavigationHistoryEntry, ev: Event) => any) | null;"
+    "readonly sameDocument: boolean;"
+    "readonly url: string | null;"
+    "getState(): any;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: Event) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: Event) => void, options?: boolean | EventListenerOptions): void;"
     "}"
 },
 {"MediaStream", 0,
@@ -1541,6 +1611,73 @@
     "{"
     "readonly currentTime: CSSNumberish | null;"
     "readonly timelineTime: CSSNumberish | null;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"NavigationCurrentEntryChangeEvent", 0,
+    "{"
+    "readonly from: NavigationHistoryEntry;"
+    "readonly navigationType: null | \"push\" | \"reload\" | \"replace\" | \"traverse\";"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"NavigateEvent", 0,
+    "{"
+    "readonly canIntercept: boolean;"
+    "readonly destination: NavigationDestination;"
+    "readonly downloadRequest: null | string;"
+    "readonly formData: FormData | null;"
+    "readonly hasUAVisualTransition: boolean;"
+    "readonly hashChange: boolean;"
+    "readonly info: any;"
+    "readonly navigationType: \"push\" | \"reload\" | \"replace\" | \"traverse\";"
+    "readonly signal: AbortSignal;"
+    "readonly sourceElement: Element | null;"
+    "readonly userInitiated: boolean;"
+    "intercept: (options?: NavigationInterceptOptions | undefined) => void;"
+    "scroll: () => void;"
     "readonly bubbles: boolean;"
     "cancelBubble: boolean;"
     "readonly cancelable: boolean;"
@@ -3042,9 +3179,9 @@
 {"GPUStencilFaceState", 0,
     "{"
     "compare?: \"always\" | \"equal\" | \"greater\" | \"greater-equal\" | \"less\" | \"less-equal\" | \"never\" | \"not-equal\";"
-    "depthFailOp?: \"zero\" | \"decrement-clamp\" | \"decrement-wrap\" | \"increment-clamp\" | \"increment-wrap\" | \"invert\" | \"keep\" | \"replace\";"
-    "failOp?: \"zero\" | \"decrement-clamp\" | \"decrement-wrap\" | \"increment-clamp\" | \"increment-wrap\" | \"invert\" | \"keep\" | \"replace\";"
-    "passOp?: \"zero\" | \"decrement-clamp\" | \"decrement-wrap\" | \"increment-clamp\" | \"increment-wrap\" | \"invert\" | \"keep\" | \"replace\";"
+    "depthFailOp?: \"replace\" | \"zero\" | \"decrement-clamp\" | \"decrement-wrap\" | \"increment-clamp\" | \"increment-wrap\" | \"invert\" | \"keep\";"
+    "failOp?: \"replace\" | \"zero\" | \"decrement-clamp\" | \"decrement-wrap\" | \"increment-clamp\" | \"increment-wrap\" | \"invert\" | \"keep\";"
+    "passOp?: \"replace\" | \"zero\" | \"decrement-clamp\" | \"decrement-wrap\" | \"increment-clamp\" | \"increment-wrap\" | \"invert\" | \"keep\";"
     "}"
 },
 {"GPUStorageTextureBindingLayout", 0,
@@ -3279,7 +3416,7 @@
     "rangeEnd?: TimelineRangeOffset | CSSNumericValue | CSSKeywordValue | string;"
     "rangeStart?: TimelineRangeOffset | CSSNumericValue | CSSKeywordValue | string;"
     "timeline?: AnimationTimeline | null;"
-    "composite?: \"add\" | \"replace\" | \"accumulate\";"
+    "composite?: \"replace\" | \"add\" | \"accumulate\";"
     "iterationComposite?: \"replace\" | \"accumulate\";"
     "pseudoElement?: null | string;"
     "delay?: number;"
@@ -3295,7 +3432,7 @@
 },
 {"KeyframeEffectOptions", 0,
     "{"
-    "composite?: \"add\" | \"replace\" | \"accumulate\";"
+    "composite?: \"replace\" | \"add\" | \"accumulate\";"
     "iterationComposite?: \"replace\" | \"accumulate\";"
     "pseudoElement?: null | string;"
     "delay?: number;"
@@ -3565,6 +3702,48 @@
     "characterDataOldValue?: boolean;"
     "childList?: boolean;"
     "subtree?: boolean;"
+    "}"
+},
+{"NavigateEventInit", 0,
+    "{"
+    "canIntercept?: boolean;"
+    "destination: NavigationDestination;"
+    "downloadRequest?: null | string;"
+    "formData?: FormData | null;"
+    "hasUAVisualTransition?: boolean;"
+    "hashChange?: boolean;"
+    "info?: any;"
+    "navigationType?: \"push\" | \"reload\" | \"replace\" | \"traverse\";"
+    "signal: AbortSignal;"
+    "sourceElement?: Element | null;"
+    "userInitiated?: boolean;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
+{"NavigationCurrentEntryChangeEventInit", 0,
+    "{"
+    "from: NavigationHistoryEntry;"
+    "navigationType?: null | \"push\" | \"reload\" | \"replace\" | \"traverse\";"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
+{"NavigationInterceptOptions", 0,
+    "{"
+    "focusReset?: \"after-transition\" | \"manual\";"
+    "handler?: NavigationInterceptHandler;"
+    "precommitHandler?: NavigationPrecommitHandler;"
+    "scroll?: \"after-transition\" | \"manual\";"
+    "}"
+},
+{"NavigationNavigateOptions", 0,
+    "{"
+    "history?: \"push\" | \"replace\" | \"auto\";"
+    "state?: any;"
+    "info?: any;"
     "}"
 },
 {"NavigationPreloadState", 0,
@@ -4845,8 +5024,8 @@
 {"CodecState", 0, "\"closed\" | \"configured\" | \"unconfigured\""},
 {"ColorGamut", 0, "\"srgb\" | \"p3\" | \"rec2020\""},
 {"ColorSpaceConversion", 0, "\"none\" | \"default\""},
-{"CompositeOperation", 0, "\"add\" | \"replace\" | \"accumulate\""},
-{"CompositeOperationOrAuto", 0, "\"auto\" | \"add\" | \"replace\" | \"accumulate\""},
+{"CompositeOperation", 0, "\"replace\" | \"add\" | \"accumulate\""},
+{"CompositeOperationOrAuto", 0, "\"replace\" | \"auto\" | \"add\" | \"accumulate\""},
 {"CompressionFormat", 0, "\"deflate\" | \"deflate-raw\" | \"gzip\""},
 {"CookieSameSite", 0, "\"none\" | \"lax\" | \"strict\""},
 {"CredentialMediationRequirement", 0, "\"required\" | \"conditional\" | \"optional\" | \"silent\""},
@@ -4890,7 +5069,7 @@
 {"GPUPrimitiveTopology", 0, "\"line-list\" | \"line-strip\" | \"point-list\" | \"triangle-list\" | \"triangle-strip\""},
 {"GPUQueryType", 0, "\"occlusion\" | \"timestamp\""},
 {"GPUSamplerBindingType", 0, "\"comparison\" | \"filtering\" | \"non-filtering\""},
-{"GPUStencilOperation", 0, "\"zero\" | \"decrement-clamp\" | \"decrement-wrap\" | \"increment-clamp\" | \"increment-wrap\" | \"invert\" | \"keep\" | \"replace\""},
+{"GPUStencilOperation", 0, "\"replace\" | \"zero\" | \"decrement-clamp\" | \"decrement-wrap\" | \"increment-clamp\" | \"increment-wrap\" | \"invert\" | \"keep\""},
 {"GPUStorageTextureAccess", 0, "\"read-only\" | \"read-write\" | \"write-only\""},
 {"GPUStoreOp", 0, "\"discard\" | \"store\""},
 {"GPUTextureAspect", 0, "\"all\" | \"depth-only\" | \"stencil-only\""},
@@ -4938,10 +5117,10 @@
 {"MediaSessionPlaybackState", 0, "\"none\" | \"paused\" | \"playing\""},
 {"MediaStreamTrackState", 0, "\"ended\" | \"live\""},
 {"NavigationFocusReset", 0, "\"after-transition\" | \"manual\""},
-{"NavigationHistoryBehavior", 0, "\"auto\" | \"replace\" | \"push\""},
+{"NavigationHistoryBehavior", 0, "\"push\" | \"replace\" | \"auto\""},
 {"NavigationScrollBehavior", 0, "\"after-transition\" | \"manual\""},
-{"NavigationTimingType", 0, "\"back_forward\" | \"navigate\" | \"reload\""},
-{"NavigationType", 0, "\"replace\" | \"push\" | \"reload\" | \"traverse\""},
+{"NavigationTimingType", 0, "\"reload\" | \"back_forward\" | \"navigate\""},
+{"NavigationType", 0, "\"push\" | \"reload\" | \"replace\" | \"traverse\""},
 {"NotificationDirection", 0, "\"auto\" | \"ltr\" | \"rtl\""},
 {"NotificationPermission", 0, "\"default\" | \"denied\" | \"granted\""},
 {"OffscreenRenderingContextId", 0, "\"2d\" | \"bitmaprenderer\" | \"webgl\" | \"webgl2\" | \"webgpu\""},
@@ -4991,7 +5170,7 @@
 {"RedEyeReduction", 0, "\"always\" | \"never\" | \"controllable\""},
 {"ReferrerPolicy", 0, "\"\" | \"same-origin\" | \"no-referrer\" | \"no-referrer-when-downgrade\" | \"origin\" | \"origin-when-cross-origin\" | \"strict-origin\" | \"strict-origin-when-cross-origin\" | \"unsafe-url\""},
 {"RemotePlaybackState", 0, "\"connected\" | \"connecting\" | \"disconnected\""},
-{"RequestCache", 0, "\"default\" | \"reload\" | \"force-cache\" | \"no-cache\" | \"no-store\" | \"only-if-cached\""},
+{"RequestCache", 0, "\"reload\" | \"default\" | \"force-cache\" | \"no-cache\" | \"no-store\" | \"only-if-cached\""},
 {"RequestCredentials", 0, "\"include\" | \"omit\" | \"same-origin\""},
 {"RequestDestination", 0, "\"\" | \"object\" | \"report\" | \"sharedworker\" | \"worker\" | \"image\" | \"script\" | \"style\" | \"audio\" | \"embed\" | \"iframe\" | \"track\" | \"video\" | \"audioworklet\" | \"document\" | \"font\" | \"frame\" | \"manifest\" | \"paintworklet\" | \"xslt\""},
 {"RequestMode", 0, "\"same-origin\" | \"navigate\" | \"cors\" | \"no-cors\""},
