@@ -641,7 +641,8 @@ static Type *select_kind(Frontend *f, Type *t, int kind, int match) {
     return check_union(f, select_kind(f, t->element, kind, match),
                        select_kind(f, t->result, kind, match));
   }
-  if (match && t->syntax && t->syntax->kind == N_TYPE_PARAMETER && t->element) {
+  if (t->syntax && t->syntax->kind == N_TYPE_PARAMETER && t->element &&
+      t->element != t) {
     return refine_bound(f, t, select_kind(f, t->element, kind, match));
   }
   int actual = frontend_kind(t);

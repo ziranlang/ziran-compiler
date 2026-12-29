@@ -6888,6 +6888,24 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     break;
   case N_CAST: {
     Type *target = frontend_type(c->frontend, c->scope, n->annotation);
+    /* A type query in an assertion observes guards at the assertion site.
+     * Keep the declaration type cached independently of this flow path. */
+    if (c->flow && n->annotation && n->annotation->kind == N_TYPE_QUERY &&
+        !n->annotation->items && !(n->annotation->flags & F_CONSTRUCT)) {
+      Node *path = NULL, **next = &path;
+      for (Node *part = n->annotation; part; part = part->a) {
+        *next = source_node(part->source, part->a ? N_GET : N_NAME, part->start);
+        (*next)->text = part->text;
+        if (!part->a) {
+          (*next)->symbol = frontend_find(c->scope, part->text, 0);
+        }
+        next = &(*next)->a;
+      }
+      Type *known = check_known(c, path);
+      if (known) {
+        target = known;
+      }
+    }
     /* A lowered accessor literal still has contextual data fields. Keep
      * their literal types when the parameter requires a discriminant. */
     if (expected && n->a->kind == N_CALL && (n->a->flags & F_LITERAL_DESCRIPTOR) &&
