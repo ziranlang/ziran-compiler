@@ -20,22 +20,7 @@ static void routine(Parser *p) {
   r->params = NULL;
   r->routine = 1;
 
-  Binding **tail = &r->params;
-  if (take(p, "(") && !take(p, ")")) {
-    do {
-      int readonly = take(p, "const"),
-          ref = !readonly && (take(p, "var") || take(p, "out"));
-      Binding *args = group(p);
-      for (Binding *a = args; a; a = a->next) {
-        a->readonly = readonly;
-        a->reference = ref;
-
-        *tail = a;
-        tail = &a->next;
-      }
-    } while (take(p, ";"));
-    need(p, ")");
-  }
+  r->params = parameters(p);
   if (shorthand) {
     if (function != (result != &nothing)) {
       fail(p, "forward signature mismatch");
@@ -53,13 +38,7 @@ static void routine(Parser *p) {
   }
   need(p, ";");
   if (completing) {
-    Binding *a = r->params, *b = previous;
-    while (a && b && same_type(a->type, b->type) && a->reference == b->reference &&
-           a->readonly == b->readonly) {
-      a = a->next;
-      b = b->next;
-    }
-    if (a || b || !same_type(result, r->type)) {
+    if (!matching_params(r->params, previous) || !same_type(result, r->type)) {
       fail(p, "forward signature mismatch");
     }
     r->forward = 0;
@@ -83,10 +62,14 @@ static void routine(Parser *p) {
   }
   declarations(p);
   need(p, "begin");
+  /* Read Result after every pending finally block has completed. */
+  if (function) {
+    emit(p, "$exit:{");
+  }
   sequence(p, "end");
   need(p, ";");
   if (function) {
-    emit(p, fmt(p, "return %s.v;", p->result->id));
+    emit(p, fmt(p, "}return %s.v;", p->result->id));
   }
   emit(p, "}\n");
   p->names = p->scope;

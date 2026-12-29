@@ -1,0 +1,25 @@
+function Compute(early: Boolean): Integer;
+begin
+  try
+    if early then Exit(10);
+    WriteLn('normal');
+    Result := 4
+  finally
+    WriteLn('cleanup');
+    Inc(Result)
+  end
+end;
+procedure Finish;
+begin
+  try
+    try WriteLn('early'); Exit finally WriteLn('inner') end
+  finally WriteLn('outer') end;
+  WriteLn('unreachable')
+end;
+begin
+  try WriteLn(1); finally WriteLn(2); end;
+  WriteLn(Compute(false));
+  WriteLn(Compute(true));
+  Finish;
+  try WriteLn(1 div 0) except WriteLn('caught') end
+end.

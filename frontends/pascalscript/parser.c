@@ -44,6 +44,7 @@ typedef struct {
   int division;
   unsigned builtin_flags;
   struct Aggregate *aggregates;
+  struct Callback *callbacks;
   int sets;
   PsToken *tok;
   PsBinding *bindings;
@@ -186,6 +187,31 @@ static Value writable(Parser *p);
 #include "builtins.h"
 #include "host.h"
 
+/* Brackets are array constructors only in a typed array context. Preserve
+ * ordinary set literals and copy each record or fixed-array value once. */
+static Value expected_value(Parser *p, Kind *expected) {
+  if (!expected || !expected->element || !take(p, "[")) {
+    return expression(p, 1);
+  }
+  enter(p);
+  Text items = "";
+  int count = 0;
+  if (!take(p, "]")) {
+    do {
+      Value item = expected_value(p, expected->element);
+      check(p, expected->element, item.type);
+      items = fmt(p, "%s%s{v:%s}", items, count ? "," : "", aggregate_copy(p, item));
+      count++;
+    } while (take(p, ","));
+    need(p, "]");
+  }
+  if (expected->count >= 0 && expected->count != count) {
+    fail(p, "wrong array length");
+  }
+  p->depth--;
+  return value(expected, fmt(p, "[%s]", items));
+}
+
 static Value call(Parser *p, Binding *b) {
   Text args = "";
   int parens = take(p, "(");
@@ -196,7 +222,7 @@ static Value call(Parser *p, Binding *b) {
     if (a != b->params) {
       need(p, ",");
     }
-    Value x = b->host ? host_argument(p, a->type) : expression(p, 1);
+    Value x = b->host ? host_argument(p, a->type) : expected_value(p, a->type);
     check(p, a->type, x.type);
     if (a->reference && (!x.box || !same_type(x.type, a->type))) {
       fail(p, "var argument requires a writable variable of the declared type");
@@ -219,7 +245,16 @@ static void missing(Parser *p, Text identifier) {
   fail(p, fmt(p, "unknown identifier %s", identifier));
 }
 
+#include "procedural.h"
+
 static Value primary(Parser *p) {
+  if (take(p, "@")) {
+    Binding *b = find(p, name(p));
+    if (!b || !b->routine) {
+      fail(p, "expected routine after @");
+    }
+    return value(callback_kind(p, b->params, b->type), b->id);
+  }
   if (at(p, "[")) {
     return aggregate_literal(p);
   }
@@ -310,6 +345,12 @@ static const Operator operators[] = {
 static Value expression(Parser *p, int min) {
   enter(p);
   Value a = indexed(p, primary(p));
+  while (eq(a.type->name, "callback") && at(p, "(")) {
+    a = indexed(p, indirect_call(p, a));
+    if (a.type == &nothing) {
+      fail(p, "procedure has no result");
+    }
+  }
   for (;;) {
     const Operator *o = operators;
     while (o->token && !at(p, o->token)) {
@@ -379,7 +420,7 @@ static Value condition(Parser *p) {
   return v;
 }
 
-static Value writable(Parser *p) {
+static Value designator(Parser *p) {
   Text n = name(p);
   Binding *b = find(p, n);
   if (!b) {
@@ -388,7 +429,11 @@ static Value writable(Parser *p) {
   if (b && b == p->routine && p->result) {
     b = p->result;
   }
-  Value v = indexed(p, variable(p, b));
+  return indexed(p, variable(p, b));
+}
+
+static Value writable(Parser *p) {
+  Value v = designator(p);
   if (!v.box) {
     fail(p, "expected writable variable");
   }
@@ -419,7 +464,71 @@ static void output(Parser *p) {
 
 #include "case.h"
 
+/* Capture each selected record once. Field aliases shadow surrounding names
+ * until the controlled statement ends, including in nested with blocks. */
+static void with_statement(Parser *p) {
+  Binding *outer = p->names;
+  emit(p, "{");
+  do {
+    Value v = expression(p, 1);
+    if (!eq(v.type->name, "record")) {
+      fail(p, "with requires a record");
+    }
+    Text id = fmt(p, "$with%u", ++p->serial);
+    emit(p, fmt(p, "const %s=%s;", id, v.code));
+    for (Binding *f = ((Aggregate *)v.type)->fields; f; f = f->next) {
+      Binding *alias = source_alloc(p->src->arena, sizeof *alias);
+      alias->name = f->name;
+      alias->id = fmt(p, "%s.%s", id, f->id);
+      alias->type = f->type;
+      alias->readonly = !v.box;
+      alias->outer = p->names;
+      p->names = alias;
+    }
+  } while (take(p, ","));
+  need(p, "do");
+  statement(p);
+  p->names = outer;
+  emit(p, "}");
+}
+
+static void protected_statement(Parser *p) {
+  emit(p, "try{");
+  while (!at(p, "finally") && !at(p, "except")) {
+    if (at(p, "end") || p->tok->kind == TOK_END) {
+      fail(p, "expected finally or except");
+    }
+    if (take(p, ";")) {
+      continue;
+    }
+    statement(p);
+    if (!at(p, "finally") && !at(p, "except") && !at(p, "end") &&
+        p->tok->kind != TOK_END) {
+      need(p, ";");
+    }
+  }
+  if (take(p, "finally")) {
+    emit(p, "}finally{");
+  } else {
+    need(p, "except");
+    if (at(p, "on")) {
+      fail(p, "typed exception handlers unsupported");
+    }
+    emit(p, "}catch($error){");
+  }
+  sequence(p, "end");
+  emit(p, "}");
+}
+
 static void action(Parser *p) {
+  if (take(p, "try")) {
+    protected_statement(p);
+    return;
+  }
+  if (take(p, "with")) {
+    with_statement(p);
+    return;
+  }
   if (aggregate_action(p)) {
     return;
   }
@@ -484,14 +593,14 @@ static void action(Parser *p) {
         if (!p->result) {
           fail(p, "only functions return a value");
         }
-        Value x = expression(p, 1);
+        Value x = expected_value(p, p->result->type);
         check(p, p->result->type, x.type);
         need(p, ")");
-        emit(p, fmt(p, "return %s;", aggregate_copy(p, x)));
+        emit(p, fmt(p, "%s.v=%s;break $exit;", p->result->id, aggregate_copy(p, x)));
         return;
       }
     }
-    emit(p, p->result ? fmt(p, "return %s.v;", p->result->id) : "return;");
+    emit(p, p->result ? "break $exit;" : "return;");
   } else if (take(p, "writeln")) {
     output(p);
   } else if (at(p, "inc") || at(p, "dec")) {
@@ -526,9 +635,17 @@ static void action(Parser *p) {
       Value v = call(p, b);
       emit(p, fmt(p, "%s;", v.code));
     } else {
-      Value v = writable(p);
+      Value v = designator(p);
+      if (eq(v.type->name, "callback") && !at(p, ":=")) {
+        Value result = indirect_call(p, v);
+        emit(p, fmt(p, "%s;", result.code));
+        return;
+      }
+      if (!v.box) {
+        fail(p, "expected writable variable");
+      }
       need(p, ":=");
-      Value x = expression(p, 1);
+      Value x = expected_value(p, v.type);
       check(p, v.type, x.type);
       emit(p, fmt(p, "%s=%s;", v.code, aggregate_copy(p, x)));
     }
@@ -547,6 +664,9 @@ static void statement(Parser *p) {
 }
 
 static Kind *type(Parser *p) {
+  if (at(p, "procedure") || at(p, "function")) {
+    return procedural_type(p);
+  }
   Kind *aggregate = aggregate_type(p);
   if (aggregate) {
     return aggregate;
@@ -569,7 +689,8 @@ static Kind *named_type(Parser *p, Text n) {
   if (eq(n, "boolean")) {
     return &boolean;
   }
-  if (eq(n, "string") || eq(n, "ansistring") || eq(n, "widestring")) {
+  if (eq(n, "string") || eq(n, "ansistring") || eq(n, "widestring") || eq(n, "char") ||
+      eq(n, "ansichar") || eq(n, "widechar")) {
     return &string;
   }
   fail(p, fmt(p, "unknown type %s", n));
@@ -606,7 +727,7 @@ static void declarations(Parser *p) {
           if (vars->next) {
             fail(p, "expected single scalar initializer");
           }
-          Value v = expression(p, 1);
+          Value v = expected_value(p, vars->type);
           check(p, vars->type, v.type);
           init = aggregate_copy(p, v);
         }
@@ -624,7 +745,7 @@ static void declarations(Parser *p) {
             b->type = type(p);
           }
           need(p, "=");
-          Value v = expression(p, 1);
+          Value v = expected_value(p, b->type);
           if (b->type) {
             check(p, b->type, v.type);
           } else {

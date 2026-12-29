@@ -1,0 +1,17 @@
+type TPoint = record x, y: Integer; end;
+var points: array[1..2] of TPoint;
+    x, calls: Integer;
+    neighbors: array of Integer;
+function Select: Integer;
+begin Inc(calls); Result := 1 end;
+function LabelOf(c: Char): String;
+begin case c of 'Q': Result := 'queen'; else Result := 'other' end end;
+procedure Visit(values: array of Integer);
+begin WriteLn(values[0], '/', values[1]) end;
+begin
+  x := 8;
+  neighbors := [-1, 2];
+  with points[Select] do begin x := neighbors[0]; y := x + neighbors[1] end;
+  with points[1] do Visit([x,y]);
+  WriteLn(x, '/', calls, '/', LabelOf('Q'))
+end.

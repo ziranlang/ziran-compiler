@@ -1,0 +1,17 @@
+type TStep = procedure(var n: Integer);
+     TAction = record step: TStep; eval: function(n: Integer): Integer; end;
+var actions: array of TAction; score: Integer;
+procedure Advance(var n: Integer);
+begin Inc(n, 3) end;
+function DoubleIt(n: Integer): Integer;
+begin Result := n * 2 end;
+procedure Apply(f: TStep);
+begin f(score) end;
+begin
+  SetLength(actions, 1);
+  actions[0].step := @Advance;
+  actions[0].eval := @DoubleIt;
+  Apply(actions[0].step);
+  actions[0].step(score);
+  WriteLn(actions[0].eval(score))
+end.

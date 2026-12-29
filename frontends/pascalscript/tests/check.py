@@ -19,6 +19,9 @@ def run(*args, error=None):
 with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
     root = Path(scratch)
     for file, expected in [('loops.ps', 'sum=14, fact=120\n-2/-1\n'),
+                           ('fields.ps', '-1/1\n8/1/queen\n'),
+                           ('procedural.ps', '12\n'),
+                           ('cleanup.ps', '1\n2\nnormal\ncleanup\n5\ncleanup\n11\nearly\ninner\nouter\ncaught\n'),
                            ('events.script', 'tick 3\n'),
                            ('branches.ps', 'edge\n1\n3\nfour\nedge\n'),
                            ('dispatch.ts', 'direct\nfirst\nsecond\n15\n1:25\n'),
@@ -39,6 +42,12 @@ with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
 
     invalid = root / 'invalid.ps'
     cases = [
+        ('begin try WriteLn(1) end end.', 'expected finally or except'),
+        ('begin try except on E: Exception do Exit end end.', 'typed exception handlers'),
+        ('begin with 1 do Exit end.', 'with requires a record'),
+        ('var a: array of Integer; begin a := [true] end.', 'incompatible types'),
+        ('var f: procedure; procedure A(n: Integer); begin end; begin f := @A end.',
+         'incompatible types'),
         ('{$event evtTick:Absent} begin end.', 'expected callback procedure'),
         ('{$cmd ping:Go} procedure Go; begin end;', 'integer player parameter'),
         ('{$event evtTick:Step} {$event evtTick:Step} procedure Step; begin end;',
