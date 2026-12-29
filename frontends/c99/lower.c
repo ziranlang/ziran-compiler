@@ -1991,6 +1991,10 @@ static uint32_t typed_const(Emit *e, uint32_t type, uint64_t bits) {
 }
 
 static uint32_t typed_integer(Emit *e, CType *t, uint64_t bits) {
+  /* Both word kinds use the same low 32 bits, including negative literals. */
+  if (t->kind == C_INT || t->kind == C_UINT) {
+    return TEMP(e, TYPED_CONST, ZX01_I32, (uint32_t)bits, 0);
+  }
   size_t width = c99_width(t);
   if (t->kind == C_BOOL) {
     bits = bits != 0;
@@ -2190,6 +2194,7 @@ static uint32_t typed_increment(Emit *e, uint32_t v, CType *type, int up) {
 }
 
 static uint32_t typed_value(Emit *e, CExpr *expr);
+static uint32_t linear_name(Emit *e, CVar *var);
 static int linear_special(Emit *e, CExpr *x, uint32_t *out);
 static int linear_dynamic(CType *t);
 static int linear_pointer_operands(CExpr *x);
@@ -2315,16 +2320,16 @@ static int constant_word(CExpr *expr, double *value) {
 
 static uint32_t typed_value(Emit *e, CExpr *expr) {
   uint32_t linear;
-  if (linear_special(e, expr, &linear)) {
-    return linear;
-  }
   switch (expr->kind) {
   case CX_INT:
     return typed_integer(e, expr->type, expr->integer);
   case CX_FLOAT:
     return typed_number(e, expr->type, expr->number);
-  case CX_NAME:
-    return typed_integer(e, expr->type, (uint64_t)((CVar *)expr->cast)->enum_value);
+  case CX_NAME: {
+    CVar *var = (CVar *)expr->cast;
+    return var->storage == 4 ? typed_integer(e, expr->type, (uint64_t)var->enum_value)
+                             : linear_name(e, var);
+  }
   case CX_POPCOUNT:
   case CX_CTZ: {
     /* Count bits in each byte using only the operand's unsigned word width.
@@ -2370,6 +2375,9 @@ static uint32_t typed_value(Emit *e, CExpr *expr) {
     return value;
   }
   case CX_UNARY: {
+    if (linear_special(e, expr, &linear)) {
+      return linear;
+    }
     if (expr->op == '!') {
       uint32_t zero = typed_zero(e, expr->a->type);
       uint32_t value = typed_value(e, expr->a);
@@ -2388,6 +2396,13 @@ static uint32_t typed_value(Emit *e, CExpr *expr) {
     return v;
   }
   case CX_BINARY: {
+    /* Real arithmetic needs no pointer or complex handling. A bitwise OR
+     * can still assemble a checked little-endian load from individual bytes. */
+    if ((expr->op == '|' || expr->a->type->kind > C_DOUBLE ||
+         expr->b->type->kind > C_DOUBLE) &&
+        linear_special(e, expr, &linear)) {
+      return linear;
+    }
     uint32_t a = typed_value(e, expr->a);
     uint32_t b = typed_value(e, expr->b);
     if (typed_comparison(expr->op)) {
@@ -2443,6 +2458,9 @@ static uint32_t typed_value(Emit *e, CExpr *expr) {
     typed_value(e, expr->a);
     return typed_value(e, expr->b);
   default:
+    if (linear_special(e, expr, &linear)) {
+      return linear;
+    }
     c99_error(e->m->c, expr->line, expr->file, "internal: untyped expression kind %d",
               expr->kind);
   }
@@ -3959,14 +3977,6 @@ static CExpr *little_endian_word(CExpr *x) {
 
 static int linear_special(Emit *e, CExpr *x, uint32_t *out) {
   switch (x->kind) {
-  case CX_NAME: {
-    CVar *var = (CVar *)x->cast;
-    if (var->storage == 4) {
-      return 0;
-    }
-    *out = linear_name(e, var);
-    return 1;
-  }
   case CX_STRING: {
     CStatic *s = linear_literal(e, x);
     *out = linear_offset(e, linear_unit_base(e, NULL), s->offset);
