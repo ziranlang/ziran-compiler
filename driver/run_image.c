@@ -50,13 +50,65 @@ static void key_text(Driver *d, ZxValue key, const char *value) {
   append(d->runtime, key, zx_utf8(d->runtime, value));
 }
 
-static void key_file(Driver *d, ZxValue key, const char *path, const char *name) {
+/* Read through EOF even when a header grew between directory traversal and
+ * open. The key owns just its name and digest, so reuse one buffer per tree. */
+typedef struct {
+  char *data;
+  size_t capacity;
+} KeyBuffer;
+
+static void key_contents(Driver *d, ZxValue key, const char *path, const char *name,
+                         KeyBuffer *buffer) {
+#ifdef _WIN32
+  (void)buffer;
   size_t length;
-  char *text = driver_read(d, path, &length);
+  const char *text = driver_read(d, path, &length);
+#else
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    zx_error("cannot read %s", path);
+  }
+  size_t length = 0;
+  for (;;) {
+    if (length == buffer->capacity) {
+      if (length > SIZE_MAX / 2) {
+        zx_error("input too large: %s", path);
+      }
+      size_t capacity = length ? length * 2 : 16384;
+      char *data = realloc(buffer->data, capacity);
+      if (!data) {
+        zx_error("out of memory reading %s", path);
+      }
+      buffer->data = data;
+      buffer->capacity = capacity;
+    }
+    ssize_t n = read(fd, buffer->data + length, buffer->capacity - length);
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    if (n < 0) {
+      zx_error("cannot read %s", path);
+    }
+    if (!n) {
+      break;
+    }
+    length += (size_t)n;
+  }
+  if (close(fd)) {
+    zx_error("cannot close %s", path);
+  }
+  const char *text = buffer->data;
+#endif
   char hash[65];
   zx_sha256_hex(text, length, hash);
   key_text(d, key, name);
   key_text(d, key, hash);
+}
+
+static void key_file(Driver *d, ZxValue key, const char *path, const char *name) {
+  KeyBuffer buffer = {0};
+  key_contents(d, key, path, name, &buffer);
+  free(buffer.data);
 }
 
 static int header(const char *name) {
@@ -64,7 +116,8 @@ static int header(const char *name) {
   return ext && (!strcmp(ext, ".h") || !strcmp(ext, ".inc") || !strcmp(ext, ".def"));
 }
 
-static void key_headers(Driver *d, ZxValue key, const char *root, const char *prefix) {
+static void key_tree(Driver *d, ZxValue key, const char *root, const char *prefix,
+                     KeyBuffer *buffer) {
   const char *path = *prefix ? driver_path(d, root, prefix) : root;
   char **entries;
   int count = host_list(path, &entries);
@@ -81,15 +134,21 @@ static void key_headers(Driver *d, ZxValue key, const char *root, const char *pr
         zx_error("cannot examine native include path %s", file);
       }
       if (status.kind == HOST_DIRECTORY) {
-        key_headers(d, key, root, relative);
+        key_tree(d, key, root, relative, buffer);
       } else if ((status.kind == HOST_FILE || status.kind == HOST_LINK) &&
                  header(name)) {
-        key_file(d, key, file, relative);
+        key_contents(d, key, file, relative, buffer);
       }
     }
     free(entries[i]);
   }
   free(entries);
+}
+
+static void key_headers(Driver *d, ZxValue key, const char *root) {
+  KeyBuffer buffer = {0};
+  key_tree(d, key, root, "", &buffer);
+  free(buffer.data);
 }
 
 /* The project's installed package tree, or NULL when it installs nothing:
@@ -159,14 +218,14 @@ static char *host_abi(Driver *d) {
 #endif
   /* Keep explicitly selected toolchains separate from the prepared SDK. */
   key_text(d, key, provider_compiler(d));
-  key_headers(d, key, driver_path(d, d->root, "src"), "");
-  key_headers(d, key, driver_path(d, d->root, "modules/host"), "");
+  key_headers(d, key, driver_path(d, d->root, "src"));
+  key_headers(d, key, driver_path(d, d->root, "modules/host"));
   const char *installed = installed_packages(d);
   if (installed) {
     /* App providers can include public headers from their exact package graph.
        Include these bytes in the ABI key so header changes rebuild consumers. */
     key_text(d, key, "locked-package-headers-v1");
-    key_headers(d, key, installed, "");
+    key_headers(d, key, installed);
   }
   return key_digest(d, key);
 }
@@ -584,7 +643,7 @@ static CachedLibrary cache_provider(Driver *d, const HostProviders *providers,
              driver_path(d, provider->directory,
                          provider->native ? "native.json" : "service.json"),
              "descriptor");
-    key_headers(d, key, provider->directory, "");
+    key_headers(d, key, provider->directory);
   }
   for (size_t i = 0; i < provider->sources.heap->length; i++) {
     const char *file = string(d, provider->sources.heap->items[i]);
