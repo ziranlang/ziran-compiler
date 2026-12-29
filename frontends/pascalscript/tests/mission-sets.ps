@@ -1,0 +1,34 @@
+program MissionSets;
+type
+  TPlayers = set of Byte;
+var
+  Original, Current, Allies: TPlayers;
+
+procedure ChangePlayers(var Players: TPlayers);
+begin
+  Exclude(Players, 2);
+  Include(Players, 255)
+end;
+
+procedure ShowPlayers(Players: TPlayers);
+var
+  Player: Integer;
+begin
+  for Player := 0 to 255 do
+    if Player in Players then WriteLn(Player)
+end;
+
+begin
+  Original := [1..3, 64];
+  Current := Original;
+  ChangePlayers(Current);
+  Allies := [0, 3..4, 255];
+  WriteLn('original');
+  ShowPlayers(Original);
+  WriteLn('union');
+  ShowPlayers(Current + Allies);
+  WriteLn('difference');
+  ShowPlayers(Current - Allies);
+  WriteLn('intersection');
+  ShowPlayers(Current * Allies)
+end.
