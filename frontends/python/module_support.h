@@ -506,6 +506,21 @@
      "}\n"},
     {"$types_AsyncGeneratorType",
      "const $types_AsyncGeneratorType = $recordClass('async_generator', {});\n"},
+    /* Only the original methods on a registered generator can skip request
+     * creation. Cancellation of a Python request belongs to the generator's
+     * inner wait. Wrapping the raw resume promise would cancel its caller
+     * before the generator finished cleaning up. */
+    {"$asyncFrames", "const $asyncFrames = new WeakMap();\n"},
+    {"$awaitGeneratorMethod",
+     "function $awaitGeneratorMethod(receiver, name, value, cancel) {\n"
+     "  const frame = $asyncFrames.get(receiver);\n"
+     "  if (frame && frame[name] === receiver[name])\n"
+     "    return frame.resume(name === 'aclose' ? 'aclose' : 'anext', value);\n"
+     "  const request = name === 'asend' ? $method(receiver, 'asend', value) :\n"
+     "    name === 'aclose' ? $method(receiver, 'aclose') : $method(receiver, "
+     "'__anext__');\n"
+     "  return cancel ? cancel(request) : request;\n"
+     "}\n"},
     {"$asyncGenerator",
      "// Async generator requests start on await. Python rejects concurrent resumes\n"
      "// instead of queuing them on the underlying language iterator.\n"
@@ -518,7 +533,8 @@
      "    try { return await value; }\n"
      "    finally { waiting = false; }\n"
      "  }, ...args);\n"
-     "  const self = $awaiting.asyncGenerator(async (action, input) => {\n"
+     "  const advance = source.next, inject = source.throw;\n"
+     "  const resume = async (action, input) => {\n"
      "    const send = action === 'anext', close = action === 'aclose';\n"
      "    if (running) throw $RuntimeError(action + '(): asynchronous generator is "
      "already running');\n"
@@ -543,8 +559,9 @@
      "    started = running = true;\n"
      "    let step;\n"
      "    try {\n"
-     "      step = send ? await source.next(value) : await source.throw(value);\n"
+     "      step = await (send ? advance : inject)(value);\n"
      "    } catch (error) {\n"
+     "      running = false;\n"
      "      finished = true;\n"
      "      if (close && $matches(error, types.GeneratorExit)) return null;\n"
      "      if ($matches(error, [types.StopIteration, types.StopAsyncIteration])) {\n"
@@ -554,9 +571,8 @@
      "error);\n"
      "      }\n"
      "      throw error;\n"
-     "    } finally {\n"
-     "      running = false;\n"
      "    }\n"
+     "    running = false;\n"
      "    finished = step.done;\n"
      "    if (close) {\n"
      "      if (!finished) throw $RuntimeError('async generator ignored "
@@ -565,7 +581,10 @@
      "    }\n"
      "    if (finished) throw $StopAsyncIteration();\n"
      "    return step.value;\n"
-     "  });\n"
+     "  };\n"
+     "  const self = $awaiting.asyncGenerator(resume);\n"
+     "  $weak($asyncFrames)?.set(self, {resume, asend: self.asend,\n"
+     "    __anext__: self.__anext__, aclose: self.aclose});\n"
      "  // A direct method call reports the descriptor's qualified name, unlike\n"
      "  // a previously retrieved, bound athrow method.\n"
      "  self.athrow.$fn = (receiver, ...args) => {\n"

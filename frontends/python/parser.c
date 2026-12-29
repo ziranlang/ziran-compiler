@@ -3600,6 +3600,36 @@ static int not_text(Python *p, Tree *n) {
   return 0;
 }
 
+/* A directly awaited, fixed-arity generator request never escapes. The helper
+ * checks the receiver and method before entering the same resume function as
+ * a deferred request. Tracked frames must retain the original await operand. */
+static int await_generator_method(Python *p, Tree *call, int cancellable) {
+  if (!is(call, "Call") || p->uses_tk || field(call, "keywords")) {
+    return 0;
+  }
+  Tree *fn = field(call, "func"), *arg = field(call, "args");
+  if (!is(fn, "Attribute") || fn->module_call) {
+    return 0;
+  }
+  const char *name = text(fn, "attr");
+  if (!strcmp(name, "asend")) {
+    if (!arg || more(arg) || is(arg, "Starred")) {
+      return 0;
+    }
+  } else if (arg || (strcmp(name, "__anext__") && strcmp(name, "aclose"))) {
+    return 0;
+  }
+  if (find_module(p, "warnings")) {
+    mark(p, call);
+  }
+  emit(p, "(await $awaitGeneratorMethod(");
+  expr(p, field(fn, "value"));
+  emit(p, ",'%s',", name);
+  expr(p, arg);
+  emit(p, ",%s))", cancellable ? "$cancellable" : "null");
+  return 1;
+}
+
 static void expr(Python *p, Tree *n) {
   if (!n) {
     emit(p, "null");
@@ -3866,6 +3896,9 @@ static void expr(Python *p, Tree *n) {
            line_at(p->source, n->offset));
       expr(p, value);
       emit(p, cancellable ? ")))" : "))");
+      return;
+    }
+    if (!tracked && is(n, "Await") && await_generator_method(p, value, cancellable)) {
       return;
     }
     if (tracked) {
