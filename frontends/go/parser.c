@@ -1095,8 +1095,8 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
   if (!p->main) {
     fail(p, "missing main function");
   }
-  if ((p->libraries & STDIO) == STDIO || (p->libraries & SPECIAL) ||
-      (p->libraries & CLOCK) == CLOCK) {
+  if ((p->libraries & JSON_IO) == JSON_IO || (p->libraries & STDIO) == STDIO ||
+      (p->libraries & SPECIAL) || (p->libraries & CLOCK) == CLOCK) {
     Text root = frontend->compiler_root;
     if (!root || !*root) {
       root = getenv("ZIRAN_ROOT");
@@ -1113,6 +1113,9 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
     if ((p->libraries & STDIO) == STDIO) {
       emit(p, format(p, "import * as $stdio from '%s/modules/process/streams.c';\n",
                      root));
+    }
+    if ((p->libraries & JSON_IO) == JSON_IO) {
+      emit(p, format(p, "import * as $json from '%s/modules/json/reader.c';\n", root));
     }
     if (p->libraries & SPECIAL) {
       emit(p, format(p, "import * as $math from '%s/modules/math/special.c';\n", root));

@@ -29,9 +29,9 @@ static void imports(Parser *p) {
         fail(p, "expected import path");
       }
       Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
-      if (!word(path,
-                "fmt strings strconv math sort slices cmp path path/filepath "
-                "errors unicode unicode/utf8 bytes io sync context time log os")) {
+      if (!word(path, "fmt strings strconv math sort slices cmp path path/filepath "
+                      "errors unicode unicode/utf8 bytes io sync context time log os "
+                      "encoding/json encoding/json/v2")) {
         fail(p, format(p, "unsupported package %s", path));
       }
       pop(p);
@@ -94,6 +94,14 @@ static Text library_call(Parser *p, GoImport *i) {
   need(p, ".");
   Text member = name(p);
   i->used = 1;
+  if (same(i->path, "encoding/json/v2") && same(member, "GetOption")) {
+    if (take(p, "[")) {
+      need(p, "bool");
+      need(p, "]");
+    }
+    p->libraries |= JSON_OPTIONS;
+    return at(p, "(") ? format(p, "$jsonGet(%s)", arguments(p)) : "$jsonGet";
+  }
   if (same(i->path, "os") && word(member, "Stdin Stdout Stderr")) {
     p->libraries |= STDIO;
     p->collections = 1;

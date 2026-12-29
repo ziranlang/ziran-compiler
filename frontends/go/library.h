@@ -20,6 +20,8 @@ enum {
   SCAN = 524288 | STDIO | FLOAT_TEXT,
   CLOCK = 131072 | PIPE | BYTES | ERRORS,
   LOGGING = 1048576 | STDIO | CLOCK,
+  JSON_IO = 4194304 | STREAMS,
+  JSON_OPTIONS = 2097152,
   SPECIAL = 16384,
   RUNES = 512 | BYTES | SEQUENCES
 };
@@ -36,6 +38,7 @@ typedef struct {
 #include "clock_helpers.h"
 #include "stdio_helpers.h"
 #include "log_helpers.h"
+#include "json_helpers.h"
 #include "convert_helpers.h"
 #include "float_text.h"
 #include "stream_helpers.h"
@@ -66,6 +69,7 @@ static const LibraryFunction library[] = {
 #include "clock_calls.h"
 #include "stdio_calls.h"
 #include "log_calls.h"
+#include "json_calls.h"
 #include "text_calls.h"
 #include "rune_calls.h"
 #include "sequence_calls.h"
@@ -192,6 +196,9 @@ static Text adapter_call(Parser *p, Text path, Text member) {
     if (fn->uses & (SEQUENCES | TEXT | BYTES)) {
       p->collections = 1;
     }
+    if (fn->uses == JSON_OPTIONS && !at(p, "(")) {
+      return format(p, "$lib%zu", i);
+    }
     if (fn->arity < 0) {
       return format(p, "$lib%zu([%s])", i, arguments(p));
     }
@@ -212,6 +219,13 @@ static Text adapter_call(Parser *p, Text path, Text member) {
 }
 
 static void library_helpers(Parser *p) {
+  if (p->libraries & JSON_OPTIONS) {
+    emit(p, "function $jsonGet(opts:any,set:any):any{const mask=set(true).mask;return "
+            "[(opts.bits&mask)!==0,(opts.mask&mask)!==0];}");
+  }
+  if ((p->libraries & JSON_IO) == JSON_IO) {
+    json_helpers(p);
+  }
   text_helpers(p);
   coordination_helpers(p);
   if ((p->libraries & STDIO) == STDIO) {
