@@ -25,7 +25,7 @@ typedef struct Name {
   struct Name *functional, *members, *parameters, *arguments;
   const char *base;
   int constructors, is_interface, is_final, is_record, is_method;
-  int arity, by_arity, nullable_array;
+  int arity, by_arity, nullable_array, synth_painter;
   struct Name *arities;
   int lazy, steps;
   struct Name *components, *permitted, *nested, *outer, *captures;
@@ -102,7 +102,7 @@ typedef struct {
   int wrappers, box_values;
   int futures;
   int synchronizers;
-  int multi_ui;
+  int multi_ui, synth;
   Name *source_nodes;
   int functions, awt_multicast, awt_adapters, text_hits, source_visitors;
   int io_errors, detail_errors, stack_frames, diagnostics;
@@ -233,6 +233,7 @@ static void declare(Java *j, Name **names, const char *name, const char *type,
 
 static void expression(Java *j, const char *target);
 static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
+#include "swing_synth.h"
 #include "android_callbacks.h"
 #include "android_sdk.h"
 #include "android_styles.h"
@@ -630,6 +631,9 @@ static void binding(Java *j, const char *name, const char *simple, size_t at,
   free(names);
   if (!target) {
     if (sdk_class(j, name)) {
+      if (!strcmp(name, "javax.swing.plaf.synth.SynthPainter") && !*members) {
+        synth_painter_slots(j, members);
+      }
       /* Only SDK imports and qualified uses get contracts. A source binding above
        * takes precedence, and repeated imports must not redeclare a type. */
       int shared = java_profile() != JAVA_JDK &&
@@ -1029,6 +1033,11 @@ static const char *imported_type(Java *j, const char *name) {
     return alias->type;
   }
   Name *declared = lookup(j->declared_types, name);
+  if (declared && declared->type &&
+      !strcmp(declared->type, "javax.swing.plaf.synth.ColorType")) {
+    j->swing = j->synth = 1;
+    return "$SynthColorType";
+  }
   const char *visitor = source_visitor_type(j, declared ? declared->type : name);
   if (visitor) {
     return visitor;
@@ -1087,6 +1096,15 @@ static const char *mapped_type(Java *j, const char *base) {
   if (imported_owner && !strcmp(imported_owner, "javax.accessibility.Accessible")) {
     j->swing = 1;
     return "$JavaAccessible";
+  }
+  const char *synth = synth_type(imported_owner);
+  if (synth) {
+    j->swing = j->synth = 1;
+    return synth;
+  }
+  if (imported_owner && !strcmp(imported_owner, "javax.swing.plaf.synth.Region")) {
+    sdk_descriptor(j, "javax.swing.plaf.synth.Region.PANEL");
+    return "$jdkRegion";
   }
   if (imported_owner && ui_delegate_type(imported_owner)) {
     j->swing = 1;
@@ -1190,7 +1208,8 @@ static const char *mapped_type(Java *j, const char *base) {
   }
   if (bean_import && bean_import->type &&
       (bean_type(bean_import->type) || scan_type(bean_import->type) ||
-       tree_type(bean_import->type) || !strcmp(bean_import->type, "java.io.File"))) {
+       tree_type(bean_import->type) || image_type(bean_import->type) ||
+       !strcmp(bean_import->type, "java.io.File"))) {
     base = bean_import->type;
   }
   if ((!strcmp(base, "PrintStream") || !strcmp(base, "ByteArrayOutputStream")) &&
@@ -3783,6 +3802,9 @@ static const char *operand(Java *j, int *bounded) {
         continue;
       }
       Name *owner = reified_declaration(j, kind);
+      if (j->descriptor && j->descriptor->synth_painter && !strcmp(kind, "super")) {
+        owner = lookup(j->declared_types, j->descriptor->base);
+      }
       Name *field = !strcmp(kind, j->owner) ? lookup(j->members, name)
                     : owner                 ? lookup(owner->members, name)
                                             : NULL;
@@ -5337,7 +5359,7 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
         j->awt_adapters = 1;
         write_word(j, adapter);
       } else if (parent && parent->type &&
-                 (ui_delegate_type(parent->type) ||
+                 (ui_delegate_type(parent->type) || synth_type(parent->type) ||
                   !strcmp(parent->type, "javax.swing.filechooser.FileView"))) {
         write_word(j, mapped_type(j, base));
       } else if (parent && parent->type &&
@@ -5421,6 +5443,15 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
     enum_constants(j);
   }
   class_names(j);
+  if (j->descriptor->base && j->synth) {
+    Name *base = lookup(j->declared_types, j->descriptor->base);
+    if (base &&
+        (base->synth_painter ||
+         (base->type && !strcmp(base->type, "javax.swing.plaf.synth.SynthPainter")))) {
+      j->descriptor->synth_painter = 1;
+      synth_painter_slots(j, &j->members);
+    }
+  }
   if (j->descriptor->constructors > 1) {
     dispatch_constructors(j);
   }
@@ -5780,6 +5811,10 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.awt) {
     wrap(&j, 0, awt_support, "");
+  }
+  if (j.synth) {
+    wrap(&j, 0, synth_support, "");
+    wrap(&j, 0, synth_painter_support, "");
   }
   if (j.multi_ui) {
     j.sequences = 1;

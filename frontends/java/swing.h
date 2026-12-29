@@ -116,6 +116,9 @@ static const char *edit_type(const char *owner) {
 }
 
 static const char *swing_value_type(const char *owner) {
+  if (!strcmp(owner, "javax.swing.plaf.synth.SynthContext")) {
+    return "$SynthContext";
+  }
   if (!strcmp(owner, "javax.swing.BoxLayout") ||
       !strcmp(owner, "javax.swing.OverlayLayout")) {
     return "$BoxLayout";
@@ -440,6 +443,9 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
   }
   j->swing = 1;
   const char *storage = swing_storage(owner);
+  if (!strcmp(storage, "$SynthContext")) {
+    j->synth = 1;
+  }
   if (!strcmp(storage, "$AColor")) {
     expect(j, "(");
     size_t start = j->length;
