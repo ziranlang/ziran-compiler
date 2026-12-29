@@ -35,6 +35,19 @@ def main():
                           b'return !(n == 11 && n >= 1 && n <= 12 && n != 0) || s[1] != 10; %>')
         invoke('build', entry, '-o', 'punctuation.zx')
         invoke('run', 'punctuation.zx')
+        # Jump over a plain helper and recursive activations of the same site.
+        entry.write_text(r'''#include <setjmp.h>
+static jmp_buf targets[4];
+static void transfer(int i) { longjmp(targets[i], 7); }
+static int visit(int level) {
+    if (setjmp(targets[level])) return 10 + level;
+    if (level == 3) transfer(1);
+    return 1 + visit(level + 1);
+}
+int main(void) { return visit(0) != 12; }
+''')
+        invoke('build', entry, '-o', 'recursive-jump.zx')
+        invoke('run', 'recursive-jump.zx')
         # Binary comparisons include embedded NULs and compare unsigned bytes.
         entry.write_text(r'''#include <string.h>
 int main(void) {

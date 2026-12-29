@@ -4346,7 +4346,9 @@ static void emit_linear_body(CModule *m, CFn *fn) {
       move(&e, v->reg, incoming);
     }
   }
-  if (m->nonlocal_jumps) {
+  /* Intervening calls propagate a pending jump but never compare its owner.
+   * Only an activation that saves a continuation needs a unique identity. */
+  if (fn->saves_context) {
     e.frame = temporary(&e, ZX_OP_ARRAY, NULL, 0);
   }
   e.reserved = e.registers;
