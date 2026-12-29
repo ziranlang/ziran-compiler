@@ -3943,10 +3943,24 @@ static void link_value_parents(Frontend *f) {
   f->value_parents = load_module(f, path, f->builtins, 1, NULL);
 }
 
+/* The project folder as the driver finds it for a native build (driver_project):
+ * the nearest one with a ziran.toml or .git. Only the first has an [app] table. */
+static const char *app_root(Frontend *f) {
+  char *path = source_text(&f->arena, f->entry_dir, strlen(f->entry_dir));
+  for (;;) {
+    if (package_exists(package_path(&f->arena, path, PACKAGE_MANIFEST))) {
+      return path;
+    }
+    if (package_exists(package_path(&f->arena, path, ".git")) || !host_parent(path)) {
+      return NULL;
+    }
+  }
+}
+
 /* An application image keeps its ziran.toml [app] renderer, so ziran-run starts on
  * the renderer that a native build links (zx/ui/host.c). */
 static void attach_renderer(Frontend *f) {
-  const char *root = package_import_root(f);
+  const char *root = app_root(f);
   int line = 0;
   const char *renderer =
       root ? package_app_detail(f->runtime, &f->arena, root, "renderer", &line) : NULL;
