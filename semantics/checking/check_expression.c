@@ -2062,7 +2062,8 @@ Node *check_private_access(Node *n) {
   return base->kind == N_CALL && (base->flags & F_PRIVATE_RECEIVER) ? base : NULL;
 }
 
-static int field_paths(Node *n, const char *key) {
+static int field_paths(Node *n, Node *field) {
+  const char *key = field->text;
   if (!n) {
     return FIELD_PENDING;
   }
@@ -2070,22 +2071,22 @@ static int field_paths(Node *n, const char *key) {
   case N_BLOCK: {
     int paths = FIELD_PENDING;
     for (Node *s = n->items; s && (paths & FIELD_PENDING); s = s->next) {
-      paths = (paths & FIELD_EARLY_RETURN) | field_paths(s, key);
+      paths = (paths & FIELD_EARLY_RETURN) | field_paths(s, field);
     }
     return paths;
   }
   case N_IF:
-    return field_paths(n->b, key) | field_paths(n->c, key);
+    return field_paths(n->b, field) | field_paths(n->c, field);
   case N_THROW:
     return 0;
   case N_RETURN:
     return FIELD_EARLY_RETURN;
   case N_TRY: {
-    int paths = field_paths(n->a, key);
+    int paths = field_paths(n->a, field);
     if (n->c) {
-      paths |= field_paths(n->c, key);
+      paths |= field_paths(n->c, field);
     }
-    return n->d && !field_paths(n->d, key) ? 0 : paths;
+    return n->d && !field_paths(n->d, field) ? 0 : paths;
   }
   case N_EXPR: {
     /* Installing a parameter property does not initialize a separate
@@ -2112,8 +2113,9 @@ static int field_paths(Node *n, const char *key) {
                          : left->kind == N_INDEX && left->b->kind == N_STRING
                              ? left->b->text
                              : NULL;
-      if (name && !strcmp(name, key) && left->a->kind == N_NAME &&
-          !strcmp(left->a->text, "this")) {
+      if (((name && !strcmp(name, key)) || (field->d && left->kind == N_INDEX &&
+                                            check_same_reference(field->d, left->b))) &&
+          left->a->kind == N_NAME && !strcmp(left->a->text, "this")) {
         return 0;
       }
     }
@@ -2326,7 +2328,7 @@ static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constr
         expected->declaration &&
         !(expected->declaration->flags & (F_ABSTRACT | F_TYPE_ONLY | F_METHOD_NAME)) &&
         !(constructor->annotation->flags & F_AMBIENT) &&
-        ((field->flags & F_DEFINITE) || field_paths(constructor->a, field->text))) {
+        ((field->flags & F_DEFINITE) || field_paths(constructor->a, field))) {
       source_diagnostic(field->source, field->start,
                         "TS2612: Property '%s' will overwrite the base property. "
                         "Add an initializer or a 'declare' modifier.",
@@ -2432,12 +2434,6 @@ static void check_class_fields(Check *c, Node *n) {
           }
         }
       }
-      if (i && field->text && !strcmp(field->text, "prototype")) {
-        source_diagnostic(field->source,
-                          field->name_start ? field->name_start : field->start,
-                          "TS2699: Static property 'prototype' conflicts with the "
-                          "built-in constructor property.");
-      }
       check_class_key(c, field->d, n, 0);
       check_computed_member(c, members, field);
       if (field->d && (field->flags & F_OVERRIDE)) {
@@ -2459,6 +2455,23 @@ static void check_class_fields(Check *c, Node *n) {
           source_diagnostic(field->source,
                             field->name_start ? field->name_start : field->start,
                             "TS2464: invalid computed property key");
+        }
+      }
+      if (i) {
+        Type *key = field->d ? field->d->type : NULL;
+        const char *name =
+            key && key->kind == TYPE_LITERAL && key->element->kind == ZX_STRING
+                ? key->name
+                : field->text;
+        if (name && !strcmp(name, "prototype")) {
+          size_t at = field->name_start ? field->name_start : field->start;
+          if ((field->flags & F_METHOD_NAME) && !field->c) {
+            source_diagnostic(field->source, at,
+                              "TS2300: Duplicate identifier 'prototype'.");
+          }
+          source_diagnostic(field->source, at,
+                            "TS2699: Static property 'prototype' conflicts with the "
+                            "built-in constructor property.");
         }
       }
       if (field->d && (field->flags & F_MISSING_IMPLEMENTATION)) {
@@ -2483,7 +2496,7 @@ static void check_class_fields(Check *c, Node *n) {
   }
   Scope *field_scope = frontend_field_scope(c->frontend, n->scope, n);
   for (Node *key = shape->b; key; key = key->next) {
-    if (key->annotation && field_paths(n->a, key->text) &&
+    if (key->annotation && field_paths(n->a, key) &&
         !check_assignable(frontend_undefined(c->frontend),
                           frontend_type(c->frontend, field_scope, key->annotation),
                           0)) {
@@ -2530,7 +2543,7 @@ static void check_class_fields(Check *c, Node *n) {
       }
     }
     if (!check_assignable(frontend_undefined(c->frontend), type, 0) &&
-        field_paths(n->a, field->text)) {
+        field_paths(n->a, field)) {
       source_diagnostic(field->source, field->start,
                         "TS2564: property %s has no initializer and is not definitely "
                         "assigned in the constructor",
@@ -6354,10 +6367,28 @@ static Symbol *function_member(Check *c, Type *object, const char *name) {
 static void check_constructor_read(Check *c, Node *access, Type *type) {
   Node *fn = c->execution ? c->execution->owner : NULL;
   if (!fn || fn->kind != N_FUNCTION || !(fn->flags & F_CLASS) || !fn->annotation ||
-      !access->name_start || access->a->kind != N_NAME ||
-      strcmp(access->a->text, "this") || c->unreachable || access == c->write_target ||
+      !access->name_start || c->unreachable || access == c->write_target ||
       c->execution == c->skip_constructor_reads || check_assigned(c, access) ||
       permits_unassigned(type, frontend_undefined(c->frontend))) {
+    return;
+  }
+  Node *slot = check_private_access(access);
+  if (slot && (slot->kind == N_CALL || slot->kind == N_NAME)) {
+    if (slot->kind == N_CALL &&
+        (slot->items->kind != N_NAME || strcmp(slot->items->text, "this"))) {
+      return;
+    }
+    for (Node *key = fn->annotation->b; key; key = key->next) {
+      if (key->annotation && !strcmp(key->text, slot->text)) {
+        source_diagnostic(slot->source, slot->name_start,
+                          "TS2565: Property '%s' is used before being assigned.",
+                          slot->text);
+        break;
+      }
+    }
+    return;
+  }
+  if (!access->a || access->a->kind != N_NAME || strcmp(access->a->text, "this")) {
     return;
   }
   for (Node *field = fn->annotation->items; field; field = field->next) {
@@ -6601,6 +6632,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       break;
     }
     t = check_var_read(c, n, t);
+    if (check_private_access(n)) {
+      check_constructor_read(c, n, t);
+    }
     t = array_read(c, n, NULL, t);
     break;
   case N_FUNCTION: {

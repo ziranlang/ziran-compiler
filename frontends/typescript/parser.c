@@ -2248,8 +2248,9 @@ static Node *primary(Parser *p) {
         continue;
       }
       if (!token_is(l, "}")) {
-        if (typed && (l->token.kind == TOK_NAME || l->token.kind == TOK_STRING ||
-                      l->token.kind == TOK_NUMBER || token_is(l, "["))) {
+        if (typed &&
+            (l->token.kind == TOK_NAME || l->token.kind == TOK_STRING ||
+             l->token.kind == TOK_NUMBER || token_is(l, "[") || token_is(l, "*"))) {
           source_syntax_diagnostic(l->source, l->token.start, "TS1005: ',' expected.");
           p->syntax_error = 1;
           continue;
@@ -4476,15 +4477,18 @@ static Node *parse_statement_body(Parser *p) {
       source_error(l->source, l->token.start,
                    "TS1260: Keywords cannot contain escape characters.");
     }
+    size_t default_start = l->token.start;
     if (token_take(l, "default")) {
       if (p->namespace_body) {
         source_diagnostic(
-            l->source, n->start,
+            l->source, default_start,
             "TS1319: A default export can only be used in an ECMAScript-style module.");
         if (token_is(l, "function")) {
           return function(p, OPTIONAL_DECLARATION_NAME, 0);
         }
-        parse_expression(p, 2);
+        /* Keep checking the invalid export's expression, including class members. */
+        n->kind = N_EXPR;
+        n->a = parse_expression(p, 2);
         parse_semicolon(p);
         return n;
       }

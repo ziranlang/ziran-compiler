@@ -441,6 +441,7 @@ static void infer_class_indexes(Frontend *f, Type *type) {
 typedef struct ClassIndexResolution {
   Type *type, *base;
   struct ClassIndexResolution *next;
+  Scope *field_scope;
 } ClassIndexResolution;
 
 static void inherit_class_indexes(Type *type, Type *base) {

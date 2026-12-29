@@ -124,6 +124,7 @@ Type *check_context_property(Frontend *, Type *, const char *);
 int check_index_signature(Type *, int);
 int check_declared_member(Type *, const char *);
 Type *check_index(Frontend *, Type *, Type *);
+int check_same_reference(Node *, Node *);
 int check_same_class(Node *, Node *);
 int check_receiver_value(Node *);
 int check_derives_from(Node *, Node *);

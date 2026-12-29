@@ -3813,8 +3813,16 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           }
         }
       }
-      t = t && t->constructor && t->result ? t->result
-                                           : frontend_primitive(f, TYPE_ANY);
+      /* A nested class can extend its enclosing class while the enclosing
+       * constructor is still resolving its result. Use the live instance
+       * shape so finish_class_indexes can complete inherited members. */
+      Type *instance = t && t->constructor ? t->result : NULL;
+      if (!instance && t && t->constructor && t->syntax &&
+          t->syntax->kind == N_FUNCTION && t->syntax->annotation &&
+          t->syntax->annotation->kind == N_TYPE_OBJECT) {
+        instance = t->syntax->annotation->type;
+      }
+      t = instance ? instance : frontend_primitive(f, TYPE_ANY);
       if (t->kind == TYPE_NEVER && expression) {
         source_diagnostic(expression->source, expression->start,
                           "TS2509: Base constructor return type 'never' is not an "
@@ -4519,7 +4527,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     if (n->flags & F_CLASS) {
       t->syntax = n;
       indexes = source_alloc(&f->arena, sizeof *indexes);
-      *indexes = (ClassIndexResolution){t, NULL, f->class_indexes};
+      *indexes = (ClassIndexResolution){.type = t, .next = f->class_indexes};
       f->class_indexes = indexes;
       if (n->c) {
         Type *base = frontend_type(f, scope, n->c);
@@ -4588,6 +4596,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           (scope->owner->flags & F_CLASS)) {
         field_scope = frontend_field_scope(f, scope, scope->owner);
       }
+      indexes->field_scope = field_scope;
       Node *decl = n->symbol ? n->symbol->declaration : scope->owner;
       if (decl && decl->kind == N_TYPE && (decl->flags & F_TEMPLATE) &&
           decl->annotation != n) {
@@ -8179,6 +8188,30 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       t = frontend_primitive_member(f, scope, receiver, n->text);
       if (!t) {
         t = frontend_member_value(f, receiver, get_property(f, receiver, n->text));
+      }
+      /* A closure can read a later field before its class table is complete.
+       * Resolve annotations in class scope, never in the closure's scope.
+       * Only inspect independent initializers to avoid a return-type cycle. */
+      if (t && t->kind == TYPE_UNKNOWN && f->inferring_returns &&
+          n->a->kind == N_NAME && !strcmp(n->a->text, "this")) {
+        for (ClassIndexResolution *pending = f->class_indexes; pending;
+             pending = pending->next) {
+          if (pending->type != receiver || !pending->field_scope) {
+            continue;
+          }
+          Node *field = indexed_field(receiver->syntax, n->text);
+          if (!field || field->d || field->c || (field->flags & F_OPTIONAL)) {
+            break;
+          }
+          if (field->annotation && field->annotation->kind == N_TYPE_NAME) {
+            t = frontend_type(f, pending->field_scope, field->annotation);
+          } else if (field->b &&
+                     (field->b->kind == N_STRING || field->b->kind == N_NUMBER ||
+                      field->b->kind == N_BOOL)) {
+            t = frontend_widen(f, frontend_infer(f, pending->field_scope, field->b));
+          }
+          break;
+        }
       }
       /* During inference of a literal method the shared receiver may still
        * be under construction. Resolve forward references from its fields. */

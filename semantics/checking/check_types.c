@@ -240,6 +240,22 @@ static int signature_assignable(Type *from, Type *to, unsigned depth,
        !assignable(from->predicate, to->predicate, depth + 1, path))) {
     return 0;
   }
+  /* A mixin also retains the constructor signatures of its generic base.
+   * An abstract mixin can satisfy a concrete signature through that base
+   * only when its constraint already provides the requested instance. */
+  if (from->abstract_constructor && to->constructor && !to->abstract_constructor &&
+      from->syntax && from->syntax->kind == N_FUNCTION && depth < 64) {
+    Node *shape = from->syntax->annotation;
+    Node *base = shape && shape->kind == N_TYPE_OBJECT ? shape->c : NULL;
+    Type *parameter =
+        base && base->kind == N_TYPE_INITIALIZER && (base->flags & F_CONSTRUCT)
+            ? base->a->type
+            : NULL;
+    if (parameter && parameter->syntax && parameter->syntax->kind == N_TYPE_PARAMETER &&
+        parameter->element && assignable(parameter->element, to, depth + 1, path)) {
+      return 1;
+    }
+  }
   /* An implicit class constructor has no declaration whose accessibility
    * would constrain the source. A written construct signature is public. */
   Node *target = to->constructor && to->result ? to->result->syntax : NULL;

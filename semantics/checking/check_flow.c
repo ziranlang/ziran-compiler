@@ -84,6 +84,10 @@ static int same(Node *a, Node *b) {
   return 0;
 }
 
+int check_same_reference(Node *a, Node *b) {
+  return same(a, b);
+}
+
 /* An if or conditional may deliberately guard a callable that the true
  * branch then uses. Compare bound references, including member receivers,
  * so shadowed names and unrelated properties do not hide an unused test. */
