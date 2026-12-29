@@ -3165,6 +3165,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       if (js_class && (automatic || private_name_token)) {
         source_error(l->source, member->start, "unsupported decorated class field");
       }
+      int omitted = !is_method && !member->b;
       if (is_method) {
         class_method_receiver(member->b);
       } else if (!member->b) {
@@ -3174,6 +3175,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       member->b = apply_decorators(element_decorators, member,
                                    is_method ? "method" : "field", is_static, member->b,
                                    &decorations[phase], &last_decoration[phase]);
+      if (omitted) {
+        member->b->flags |= F_OMITTED;
+      }
     }
     if (automatic && (!private_name_token || element_decorators)) {
       Node *definition = auto_accessor_definition(

@@ -2011,6 +2011,11 @@ static int field_paths(Node *n, const char *key) {
     }
     Node *expr = n->a;
     if (expr->kind == N_BINARY && !strcmp(expr->text, "=")) {
+      /* Running field decorators with undefined is not a source assignment. */
+      if ((expr->flags & F_FIELD_VALUE) && expr->b->kind == N_CALL &&
+          (expr->b->flags & F_OMITTED)) {
+        return FIELD_PENDING;
+      }
       Node *left = expr->a;
       Node *slot = private_access(left);
       if (slot && !strcmp(slot->text, key) &&
@@ -2344,7 +2349,9 @@ static void check_class_fields(Check *c, Node *n) {
           "'any' return type.",
           field->text);
     }
-    if ((field->flags & F_TYPE_ONLY) || field->b || field->c || !field->annotation ||
+    int initialized =
+        field->b && !(field->b->kind == N_CALL && (field->b->flags & F_OMITTED));
+    if ((field->flags & F_TYPE_ONLY) || initialized || field->c || !field->annotation ||
         !field->text || !strcmp(field->text, "[]") ||
         (field->flags & (F_DEFINITE | F_OPTIONAL | F_AMBIENT | F_ABSTRACT))) {
       continue;
@@ -3703,6 +3710,21 @@ static int call_with_spread(Check *c, Node *n, Type *context, Type **result) {
   return 1;
 }
 
+/* Standard method and accessor functions can be replaced by another
+ * callable or left in place by returning void. Check this independently
+ * of whether the decorator accepts the supplied arguments. */
+static int invalid_method_replacement(Type *result) {
+  if (!result || (result->syntax && result->syntax->kind == N_TYPE_PARAMETER)) {
+    return 0;
+  }
+  if (result->kind == TYPE_UNION) {
+    return invalid_method_replacement(result->element) ||
+           invalid_method_replacement(result->result);
+  }
+  return result->kind != TYPE_ANY && result->kind != TYPE_NEVER &&
+         result->kind != ZX_VOID && result->kind != ZX_FUNCTION;
+}
+
 /* The generated apply call passes two arguments to the decorator: the
  * member value and a context object. Check the captured callable before
  * Object.apply erases the signature. Overloads may accept different arities. */
@@ -3712,7 +3734,8 @@ static void check_member_decorator(Check *c, Node *call) {
     return;
   }
   const char *kind = call->text;
-  int takes_value = 0;
+  int takes_value = 0, matched = 0;
+  Type *selected = type;
   for (Type *sig = type; sig; sig = sig->next) {
     if (!sig->arity && !sig->rest) {
       continue;
@@ -3727,7 +3750,9 @@ static void check_member_decorator(Check *c, Node *call) {
         !check_assignable(frontend_undefined(c->frontend), sig->parameters[0], 0)) {
       continue;
     }
-    return;
+    selected = sig;
+    matched = 1;
+    break;
   }
   if (!takes_value) {
     source_diagnostic(call->source, call->name_start,
@@ -3737,10 +3762,18 @@ static void check_member_decorator(Check *c, Node *call) {
   }
   const char *code =
       !strcmp(kind, "field") || !strcmp(kind, "accessor") ? "TS1240" : "TS1241";
-  source_diagnostic(
-      call->source, call->name_start,
-      "%s: Unable to resolve signature of %s decorator when called as an expression.",
-      code, kind);
+  if (!matched) {
+    source_diagnostic(
+        call->source, selected->required > 2 ? call->name_start : call->start,
+        "%s: Unable to resolve signature of %s decorator when called as an expression.",
+        code, kind);
+  }
+  if (strcmp(kind, "field") && strcmp(kind, "accessor") &&
+      invalid_method_replacement(selected->result)) {
+    source_diagnostic(call->source, call->start,
+                      "TS1270: Decorator function return type is not assignable to the "
+                      "original member or void.");
+  }
 }
 
 static Type *call(Check *c, Node *n, Type *context) {
