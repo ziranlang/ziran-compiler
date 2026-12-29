@@ -2490,14 +2490,25 @@ static void emit_text(Graph *g, const uint16_t *units, size_t length) {
   if (length > UINT32_MAX / 2) {
     zx_error("ZX01 text too large");
   }
-  size_t size = zx01_encode_text(NULL, 0, units, length);
-  if (!size) {
-    zx_error("ZX01 invalid text");
-  }
-  uint32_t *words = reserve(g, size / 4);
+  /* The encoder leaves short buffers untouched. Most records fit in the
+   * current allocation, so scan their units for width only once. */
+  size_t available = (g->capacity - g->size) * 4;
+  uint32_t *words = available ? g->words + g->size : NULL;
   unsigned char *bytes = (unsigned char *)words;
-  if (zx01_encode_text(bytes, size, units, length) != size) {
-    zx_error("ZX01 invalid text");
+  size_t size =
+      available >= length + 4 ? zx01_encode_text(bytes, available, units, length) : 0;
+  if (size) {
+    g->size += size / 4;
+  } else {
+    size = zx01_encode_text(NULL, 0, units, length);
+    if (!size) {
+      zx_error("ZX01 invalid text");
+    }
+    words = reserve(g, size / 4);
+    bytes = (unsigned char *)words;
+    if (zx01_encode_text(bytes, size, units, length) != size) {
+      zx_error("ZX01 invalid text");
+    }
   }
   /* The surrounding tables remain host words until finalization. */
   const uint32_t one = 1;
