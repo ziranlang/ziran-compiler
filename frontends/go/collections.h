@@ -82,12 +82,28 @@ static Text make_collection(Parser *p) {
   }
   need(p, "[");
   need(p, "]");
-  Text z = zero_value(p, type(p));
+  Text elem = p->tok->text;
+  int record =
+      p->frames && same(p->tok->next->text, ".") &&
+      word(p->tok->next->next->text, "StackRecord BlockProfileRecord MemProfileRecord");
+  Text kind = type(p);
+  Text z = record ? "$record([])" : zero_value(p, kind);
+  if (record) {
+    p->profile_records = 1;
+  }
   need(p, ",");
   Text n = expression(p, 1);
   Text c = take(p, ",") ? expression(p, 1) : "null";
   need(p, ")");
-  return format(p, "$array([],%s,%s,%s)", n, c, z);
+  Text value = format(p, "$array([],%s,%s,%s)", n, c, z);
+  if (p->frames && !record) {
+    unsigned width = word(elem, "byte bool") ? 1
+                     : same(elem, "rune")    ? 4
+                     : same(elem, "string")  ? 16
+                                             : 8;
+    return format(p, "$trackSlice(%s,%u)", value, width);
+  }
+  return value;
 }
 
 static Text append_call(Parser *p) {

@@ -121,14 +121,25 @@ static void select_receive(Parser *p) {
 
 static void channel_helpers(Parser *p) {
   if (p->frames) {
-    emit(p, "function $yield():void{if($ready.length){$dispatch();return;}");
-    emit(p, (p->libraries & CLOCK) == CLOCK ? "$advance();}"
-                                            : "throw 'all goroutines are asleep';}");
+    if ((p->libraries & PROFILING) == PROFILING) {
+      emit(p, "function $yield(mutex:boolean=false):void{const "
+              "start=$mono();if($ready.length)$dispatch();else "
+              "$advance();$blocked(start,false);if(mutex)$blocked(start,true);}");
+    } else {
+      emit(p,
+           "function "
+           "$yield(mutex:boolean=false):void{if($ready.length){$dispatch();return;}");
+      emit(p, (p->libraries & CLOCK) == CLOCK ? "$advance();}"
+                                              : "throw 'all goroutines are asleep';}");
+    }
   } else if ((p->libraries & CLOCK) == CLOCK) {
-    emit(p, "function $yield():void{if(!$ready.length){$advance();return;}const "
-            "f=$ready[0];$ready.shift();f();}");
+    emit(p,
+         "function "
+         "$yield(mutex:boolean=false):void{if(!$ready.length){$advance();return;}const "
+         "f=$ready[0];$ready.shift();f();}");
   } else {
-    emit(p, "function $yield():void{if(!$ready.length)throw 'all goroutines are "
+    emit(p, "function $yield(mutex:boolean=false):void{if(!$ready.length)throw 'all "
+            "goroutines are "
             "asleep';const f=$ready[0];$ready.shift();f();}");
   }
   emit(

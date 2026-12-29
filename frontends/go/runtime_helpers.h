@@ -1,5 +1,20 @@
 /* PCs identify source statements in this image, independently of host JITs. */
 static void runtime_helpers(Parser *p) {
+  if ((p->libraries & FINALIZERS) == FINALIZERS) {
+    emit(p, "const $cleanups=new "
+            "FinalizationRegistry<any>((r:any)=>{r.fn(r.arg);});const $finalizers=new "
+            "FinalizationRegistry<any>((r:any)=>{r.fn($pointer(r.cell));});function "
+            "$cleanupHandle(token:any):any{return "
+            "{$go_Stop:()=>{$cleanups.unregister(token);}};}");
+  }
+  if ((p->libraries & TRACING) == TRACING) {
+    trace_helpers(p);
+  }
+  if ((p->libraries & PROFILING) == PROFILING) {
+    profile_helpers(p);
+  } else {
+    emit(p, "function $trackSlice(a:any,width:number):any{return a;}");
+  }
   emit(p, "const $goRoot=$envValue('GOROOT');const $nCPU=$inspect.cpuCount();let "
           "$maxCPU=Number($envValue('GOMAXPROCS'));if(!($maxCPU>0))$maxCPU=$nCPU;let "
           "$gcCycles=0;const $cgo:any={calls:0};");
@@ -17,13 +32,21 @@ static void runtime_helpers(Parser *p) {
        "function $leave():void{$task().frames.pop();}"
        "function $location(pc:number,line:number):void{const f=$task().frames;const "
        "x=f[f.length-1];x.pc=pc;x.line=line;if(!$pcs[pc])$pcs[pc]={name:x.name,file:x."
-       "file,entry:x.entry,line:line};}"
+       "file,entry:x.entry,line:line};");
+  if ((p->libraries & PROFILING) == PROFILING) {
+    emit(p, "$sample(pc);");
+  }
+  if ((p->libraries & TRACING) == TRACING) {
+    emit(p, "if($tracing&&$mono()-$stamp>=1000000)$traceHeap();");
+  }
+  emit(p,
+       "}"
        "function $func(pc:number):any{const f=$pcs[pc];if(!f)return $none();return "
        "{$go_Name:()=>f.name,$go_Entry:()=>f.entry,$go_FileLine:(k:number)=>{const "
        "v=$pcs[k];return v&&v.entry===f.entry?[v.file,v.line]:['',0];}};}"
        "function $stackPCs(frames:any[],skip:number):any[]{const out:any[]=[];for(let "
        "i=frames.length-1-skip;i>=0;i--)out.push(frames[i].pc);return out;}"
-       "function $walk(pcs:any[]):any{let i=0;return {$go_Next:()=>{const "
+       "function $walkPCs(pcs:any[]):any{let i=0;return {$go_Next:()=>{const "
        "pc=pcs[i++];const f=$pcs[pc];if(!f)return "
        "[{$go_PC:0,$go_Function:'',$go_File:'',$go_Line:0,$go_Entry:0,$go_Func:$none()}"
        ",false];return "

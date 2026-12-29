@@ -30,7 +30,7 @@ typedef struct {
   struct NumericBinding *numbers, *scope_start;
   unsigned libraries;
   unsigned char *adapters;
-  int main, printed, results, frames;
+  int main, printed, results, frames, profile_records;
   unsigned pc;
 } Parser;
 
@@ -318,6 +318,13 @@ static Text primary(Parser *p) {
   }
   if (take(p, "nil")) {
     return "({nilFlag:true})";
+  }
+  if (take(p, "new")) {
+    need(p, "(");
+    Text value = zero_value(p, type(p));
+    need(p, ")");
+    p->libraries |= POINTERS;
+    return format(p, "$pointer({value:%s})", value);
   }
   if (take(p, "make")) {
     need(p, "(");
@@ -1028,6 +1035,7 @@ static Text function_literal(Parser *p) {
   p->collections = inner.collections;
   p->serial = inner.serial;
   p->pc = inner.pc;
+  p->profile_records = inner.profile_records;
   return out.text;
 }
 
@@ -1159,6 +1167,9 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
   }
   if (p->frames) {
     p->libraries |= RUNTIME;
+    if (p->profile_records) {
+      p->libraries |= PROFILING;
+    }
     p->channels = p->collections = 1;
   }
   if (!p->main) {

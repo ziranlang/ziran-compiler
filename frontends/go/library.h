@@ -22,6 +22,10 @@ enum {
   LOGGING = 1048576 | STDIO | CLOCK,
   OS_INFO = 8388608 | STREAMS | PATHS,
   RUNTIME = 33554432 | OS_INFO | PIPE,
+  PROFILING = 67108864 | RUNTIME | CLOCK,
+  TRACING = 134217728 | RUNTIME | CLOCK,
+  FINALIZERS = 268435456 | RUNTIME,
+  POINTERS = 536870912,
   OS_FILES = 16777216 | OS_INFO | CLOCK,
   JSON_IO = 4194304 | STREAMS,
   JSON_OPTIONS = 2097152,
@@ -44,6 +48,8 @@ typedef struct {
 #include "json_helpers.h"
 #include "os_helpers.h"
 #include "file_helpers.h"
+#include "profile_helpers.h"
+#include "trace_helpers.h"
 #include "runtime_helpers.h"
 #include "convert_helpers.h"
 #include "float_text.h"
@@ -236,6 +242,10 @@ static Text adapter_call(Parser *p, Text path, Text member) {
 }
 
 static void library_helpers(Parser *p) {
+  if ((p->libraries & POINTERS) || (p->libraries & FINALIZERS) == FINALIZERS) {
+    emit(p, "function $pointer(cell:any):any{return "
+            "{cell:cell,get:()=>cell.value,set:(v:any)=>{cell.value=v;}};}");
+  }
   if (p->libraries & JSON_OPTIONS) {
     emit(p, "function $jsonGet(opts:any,set:any):any{const mask=set(true).mask;return "
             "[(opts.bits&mask)!==0,(opts.mask&mask)!==0];}");
