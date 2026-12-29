@@ -6762,16 +6762,16 @@ static Type *document_type(Frontend *f) {
   property(f, document, "body", node, 0);
   property(f, document, "documentElement", node, 0);
   property(f, document, "head", node, 0);
-  property(f, document, "activeElement", node, 0);
   property(f, document, "timeline", node, 0);
-  property(f, document, "getAnimations", node, 0);
   if (!f->exclude_dom) {
     property(f, document, "pictureInPictureEnabled", frontend_primitive(f, ZX_BOOLEAN),
              0);
-    property(f, document, "pictureInPictureElement",
-             frontend_union(f, frontend_dom_element(f, "Element"),
-                            frontend_primitive(f, ZX_NULL)),
-             0);
+    Node mixin = {.text = "DocumentOrShadowRoot"};
+    Type *root = frontend_library_type(f, f->library, &mixin);
+    for (Symbol *p = root->properties; p; p = p->next) {
+      property(f, document, p->name, p->type, p->optional)->declaration =
+          p->declaration;
+    }
     property(f, document, "exitPictureInPicture",
              library_function(f, frontend_promise(f, frontend_primitive(f, ZX_VOID)), 0,
                               NULL, NULL, NULL),
@@ -6794,9 +6794,7 @@ static Type *document_type(Frontend *f) {
   property(f, document, "all", node, 0);
   property(f, document, "featurePolicy", node, 0);
   property(f, document, "fullscreenEnabled", frontend_primitive(f, ZX_BOOLEAN), 0);
-  property(f, document, "fullscreenElement", node, 0);
   property(f, document, "exitFullscreen", node, 0);
-  property(f, document, "elementFromPoint", node, 0);
   property(f, document, "cookie", frontend_primitive(f, ZX_STRING), 0);
   property(f, document, "implementation", node, 0);
   const char *collections[] = {"getElementsByTagName",

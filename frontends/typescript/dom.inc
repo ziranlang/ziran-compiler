@@ -525,6 +525,35 @@
 {"VideoFrameRequestCallback", 0, "(now: number, metadata: VideoFrameCallbackMetadata) => void"},
 {"NavigationInterceptHandler", 0, "() => void | PromiseLike<void>"},
 {"NavigationPrecommitHandler", 0, "(controller: NavigationPrecommitController) => void | PromiseLike<void>"},
+{"DocumentOrShadowRoot", 0,
+    "{"
+    "readonly activeElement: Element | null;"
+    "adoptedStyleSheets: CSSStyleSheet[];"
+    "readonly customElementRegistry: CustomElementRegistry | null;"
+    "readonly fullscreenElement: Element | null;"
+    "readonly pictureInPictureElement: Element | null;"
+    "readonly pointerLockElement: Element | null;"
+    "readonly styleSheets: StyleSheetList;"
+    "elementFromPoint(x: number, y: number): Element | null;"
+    "elementsFromPoint(x: number, y: number): Element[];"
+    "getAnimations(): Animation[];"
+    "}"
+},
+{"CustomElementRegistry", 0,
+    "{"
+    "define(name: string, constructor: CustomElementConstructor, options?: ElementDefinitionOptions): void;"
+    "get(name: string): CustomElementConstructor | undefined;"
+    "getName(constructor: CustomElementConstructor): string | null;"
+    "initialize(root: Node): void;"
+    "upgrade(root: Node): void;"
+    "whenDefined(name: string): Promise<CustomElementConstructor>;"
+    "}"
+},
+{"CustomElementConstructor", 0,
+    "{"
+    "new (...params: any[]): HTMLElement;"
+    "}"
+},
 {"TimeRanges", 0,
     "{"
     "readonly length: number;"
@@ -606,6 +635,14 @@
     "{"
     "addHandler(handler: NavigationInterceptHandler): void;"
     "redirect(url: string | URL, options?: NavigationNavigateOptions): void;"
+    "}"
+},
+{"StyleSheetList", 0,
+    "{"
+    "readonly length: number;"
+    "item(index: number): CSSStyleSheet | null;"
+    "[index: number]: CSSStyleSheet;"
+    "\"[Symbol.iterator]\"(): ArrayIterator<CSSStyleSheet>;"
     "}"
 },
 {"TextTrackCueList", 0,
