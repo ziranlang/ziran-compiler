@@ -6269,6 +6269,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       break;
     }
     t = primitive(c, ZX_ARRAY);
+    if (!element && !c->const_context) {
+      element = frontend_literal_candidates(c->frontend, c->scope, n->items);
+    }
     t->element = element ? element : inferred ? inferred : primitive(c, TYPE_ANY);
     break;
   }

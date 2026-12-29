@@ -2151,6 +2151,102 @@ static void complete_literal(Frontend *f, Type *object, Type *other) {
   }
 }
 
+/* Normalize only fresh object literals. A named value or a spread must not
+ * acquire optional properties from the other elements of the array. */
+typedef struct LiteralBranch {
+  Type *object;
+  Node *literal;
+  struct LiteralBranch *next;
+} LiteralBranch;
+
+static Type *literal_branches(Frontend *f, Scope *scope, Node *item,
+                              LiteralBranch **list) {
+  if (!item || (item->flags & F_SPREAD)) {
+    return NULL;
+  }
+  if (item->kind == N_CONDITIONAL) {
+    Type *left = literal_branches(f, scope, item->b, list);
+    Type *right = literal_branches(f, scope, item->c, list);
+    return left && right ? frontend_union(f, left, right) : NULL;
+  }
+  if (item->kind != N_OBJECT) {
+    return NULL;
+  }
+  for (Node *p = item->items; p; p = p->next) {
+    if ((p->flags & F_SPREAD) || p->b) {
+      return NULL;
+    }
+  }
+  Type *fresh = inference_value(f, scope, item);
+  if (fresh->kind != ZX_OBJECT) {
+    return NULL;
+  }
+  LiteralBranch *branch = source_alloc(&f->arena, sizeof *branch);
+  *branch = (LiteralBranch){fresh, item, *list};
+  *list = branch;
+  return fresh;
+}
+
+static void normalize_branches(Frontend *f, Scope *scope, LiteralBranch *list) {
+  if (!list || !list->next) {
+    return;
+  }
+  Type keys = {0};
+  for (LiteralBranch *b = list; b; b = b->next) {
+    complete_literal(f, &keys, b->object);
+  }
+  for (Symbol *key = keys.properties; key; key = key->next) {
+    LiteralBranch *children = NULL;
+    for (LiteralBranch *b = list; b; b = b->next) {
+      for (Node *p = b->literal->items; p; p = p->next) {
+        if (!p->text || strcmp(p->text, key->name) || !p->a ||
+            (p->a->kind != N_OBJECT && p->a->kind != N_CONDITIONAL)) {
+          continue;
+        }
+        LiteralBranch *branch = children;
+        Type *nested = literal_branches(f, scope, p->a, &branch);
+        if (nested) {
+          children = branch;
+          /* Preserve the original property's symbol and the rest of its list. */
+          Symbol **link = &b->object->properties;
+          while (*link) {
+            Symbol *copy = source_alloc(&f->arena, sizeof *copy);
+            *copy = **link;
+            *link = copy;
+            if (!strcmp(copy->name, key->name)) {
+              copy->type = nested;
+              break;
+            }
+            link = &copy->next;
+          }
+        }
+      }
+    }
+    normalize_branches(f, scope, children);
+  }
+  for (LiteralBranch *b = list; b; b = b->next) {
+    complete_literal(f, b->object, &keys);
+  }
+}
+
+Type *frontend_literal_candidates(Frontend *f, Scope *scope, Node *items) {
+  if (!items || !items->next ||
+      (items->kind != N_OBJECT && items->kind != N_CONDITIONAL)) {
+    return NULL;
+  }
+  LiteralBranch *list = NULL;
+  Type *result = NULL;
+  for (Node *item = items; item; item = item->next) {
+    Type *branch = literal_branches(f, scope, item, &list);
+    if (!branch) {
+      return NULL;
+    }
+    result = frontend_union(f, result, branch);
+  }
+  normalize_branches(f, scope, list);
+  return result;
+}
+
 /* Repeated bare T parameters contribute to a single common type. Null and
  * undefined are added after finding the non-nullish candidate. Unrelated
  * primitive families still conflict at the first incompatible argument. */
@@ -2549,6 +2645,57 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
           /* Infer against the array formed by the remaining arguments. A
            * spread contributes its iterator element, not its container. */
           Type *element = NULL;
+          if (direct_rest_parameter(p->annotation, param->text)) {
+            element = frontend_literal_candidates(f, scope, actual);
+            if (!element && actual && actual->next &&
+                (actual->kind == N_OBJECT || actual->kind == N_NAME)) {
+              /* A nonliteral record fixes T before fresh literals are checked
+               * against it, in either argument order. */
+              Type *fixed = NULL;
+              int literal = 0;
+              for (Node *arg = actual; arg; arg = arg->next) {
+                if (arg->flags & F_SPREAD) {
+                  fixed = NULL;
+                  break;
+                }
+                if (arg->kind == N_OBJECT) {
+                  literal = 1;
+                  continue;
+                }
+                Type *record = frontend_infer(f, scope, arg);
+                if (record->kind != ZX_OBJECT || !record->properties ||
+                    (fixed && fixed != record)) {
+                  fixed = NULL;
+                  break;
+                }
+                fixed = record;
+              }
+              if (literal && fixed) {
+                element = fixed;
+                /* Prefer a wider candidate only when it accounts for every
+                 * named property. Dropping keys would hide missing fields. */
+                for (Node *arg = actual; arg; arg = arg->next) {
+                  if (arg->kind != N_OBJECT) {
+                    continue;
+                  }
+                  Type *candidate = frontend_infer(f, scope, arg);
+                  if (!check_assignable(element, candidate, 0)) {
+                    continue;
+                  }
+                  Symbol *field = element->properties;
+                  while (field && check_property(f, candidate, field->name)) {
+                    field = field->next;
+                  }
+                  if (!field) {
+                    element = candidate;
+                  }
+                }
+              }
+            }
+            if (element) {
+              actual = NULL;
+            }
+          }
           for (; actual; actual = actual->next) {
             Type *item = frontend_infer(f, scope, actual);
             /* Unrelated primitive families do not form a common inference

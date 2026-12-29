@@ -181,6 +181,7 @@ Type *frontend_written_literal(Frontend *, Node *, int);
 /* What a place that can change holds after a value of this type: `let a = "x"` is any
  * string. A literal type from an annotation or `as const` stays as it is. */
 Type *frontend_widen(Frontend *, Type *);
+Type *frontend_literal_candidates(Frontend *, Scope *, Node *);
 /* MEMBER of OBJECT as an expression reads it: a member of an enum is a literal too. */
 Type *frontend_member_value(Frontend *, Type *object, Type *member);
 /* The type without the marks that let its literals widen. */

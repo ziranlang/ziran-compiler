@@ -67,6 +67,16 @@ Type *check_select_tag(Frontend *f, Type *type, const char *name, Type *literal,
   return possible(field, literal, equal) ? type : NULL;
 }
 
+static int literal_tag(Type *type) {
+  if (!type) {
+    return 0;
+  }
+  if (type->kind == TYPE_UNION) {
+    return literal_tag(type->element) || literal_tag(type->result);
+  }
+  return type->kind == TYPE_LITERAL;
+}
+
 /* A literal tag selects the contextual shape for all properties, even
  * those written before the tag. A missing key is not a discriminant. */
 Type *check_object_context(Check *c, Node *object, Type *context) {
@@ -76,6 +86,10 @@ Type *check_object_context(Check *c, Node *object, Type *context) {
         (p->a->kind != N_STRING && p->a->kind != N_BOOL && p->a->kind != N_NUMBER &&
          p->a->kind != N_NULL && p->a->kind != N_UNDEFINED) ||
         !check_property(c->frontend, context, p->text)) {
+      continue;
+    }
+    if (p->a->kind != N_NULL && p->a->kind != N_UNDEFINED &&
+        !literal_tag(check_property(c->frontend, context, p->text))) {
       continue;
     }
     Type *literal = check_expression(c, p->a, NULL);
