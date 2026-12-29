@@ -35,6 +35,14 @@ def main():
                           b'return !(n == 11 && n >= 1 && n <= 12 && n != 0) || s[1] != 10; %>')
         invoke('build', entry, '-o', 'punctuation.zx')
         invoke('run', 'punctuation.zx')
+        # Put the first translation at every byte of the second scan word.
+        # A trigraph or a spliced newline can end beyond that word.
+        for marker in (b'??/\r\n', b'\\\n', b'\\\r\n'):
+            for offset in range(8):
+                entry.write_bytes(b' ' * (2 + offset) + b'int ma' + marker +
+                                  b'in(void){return 0;} // ??')
+                invoke('build', entry, '-o', 'splice.zx')
+                invoke('run', 'splice.zx')
         # Typedef lookahead must respect a shadowing object in grouped expressions.
         entry.write_text(r'''typedef unsigned T;
 struct point { int x; };

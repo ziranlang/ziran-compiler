@@ -375,24 +375,42 @@ static const char *logical_lines(C99 *c, const char *text, size_t *length) {
   const char *codes = "=/'()!<>-", *replacements = "#\\^[]|{}~";
   /* A question mark in a conditional or an ordinary string escape needs
    * no translation. Only copy the input once an actual edit is required. */
+  char *result;
   size_t first = 0;
   while (first < *length) {
-    char ch = text[first];
-    if (ch == '?' && *length - first >= 3 && text[first + 1] == '?' &&
-        text[first + 2] && strchr(codes, text[first + 2])) {
-      break;
+    /* A zero byte after either XOR marks a possible edit. Check candidates
+     * at their original offsets so trigraphs and CRLF can cross the word. */
+    size_t end = *length;
+    if (end - first >= sizeof(uint64_t)) {
+      uint64_t word;
+      memcpy(&word, text + first, sizeof word);
+      uint64_t q = word ^ UINT64_C(0x3f3f3f3f3f3f3f3f);
+      uint64_t b = word ^ UINT64_C(0x5c5c5c5c5c5c5c5c);
+      const uint64_t ones = UINT64_C(0x0101010101010101);
+      if (!((((q - ones) & ~q) | ((b - ones) & ~b)) & UINT64_C(0x8080808080808080))) {
+        first += sizeof word;
+        continue;
+      }
+      end = first + sizeof word;
     }
-    if (ch == '\\' && *length - first >= 2 &&
-        (text[first + 1] == '\n' || (text[first + 1] == '\r' && *length - first >= 3 &&
-                                     text[first + 2] == '\n'))) {
-      break;
-    }
-    first++;
+    do {
+      char ch = text[first];
+      if (ch == '?' && *length - first >= 3 && text[first + 1] == '?' &&
+          text[first + 2] && strchr(codes, text[first + 2])) {
+        goto translate;
+      }
+      if (ch == '\\' && *length - first >= 2 &&
+          (text[first + 1] == '\n' || (text[first + 1] == '\r' && *length - first >= 3 &&
+                                       text[first + 2] == '\n'))) {
+        goto translate;
+      }
+      first++;
+    } while (first < end);
   }
-  if (first == *length) {
-    return text;
-  }
-  char *result = source_alloc(&c->frontend->arena, *length + 1);
+  return text;
+
+translate:
+  result = source_alloc(&c->frontend->arena, *length + 1);
   memcpy(result, text, first);
   size_t out = first, spliced = 0;
   for (size_t i = first; i < *length;) {
