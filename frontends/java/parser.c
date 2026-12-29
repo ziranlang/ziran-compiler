@@ -88,7 +88,7 @@ typedef struct {
   unsigned gatt_modes, health_units, graphics, rfc822;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
-  int print_geometry, segments;
+  int print_geometry, segments, spans;
   int java_text;
   int objects;
   int network_values;
@@ -701,6 +701,12 @@ static void qualified_imports(Java *j) {
   if (java_profile() == JAVA_JDK) {
     return;
   }
+  for (int i = SPAN_MUTABLE; i <= SPAN_SELECTION; i++) {
+    const char *simple = strrchr(span_owners[i], '.') + 1;
+    if (uses_text_wildcard(j, simple)) {
+      declare(j, &j->declared_types, simple, span_owners[i], 0);
+    }
+  }
   if (uses_text_wildcard(j, "TextUtils")) {
     declare(j, &j->declared_types, "TextUtils", text_utils_owner, 0);
     text_nested_types(j, &j->declared_types->nested);
@@ -730,7 +736,7 @@ static void qualified_imports(Java *j) {
       if (lookup(j->android_qualified, name) || !sdk_public_type(name)) {
         continue;
       }
-      int contract = prescribed_type(name) || splitter_type(name);
+      int contract = prescribed_type(name) || splitter_type(name) || span_kind(name);
       for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
            i++) {
         if (!strcmp(name, android_callbacks[i].name)) {
@@ -1008,6 +1014,10 @@ static const char *mapped_type(Java *j, const char *base) {
   }
   if (sdk_string_iterator(j, base)) {
     return "{hasNext():boolean;next():string;remove():void}";
+  }
+  int span = span_kind(bean_import ? bean_import->type : base);
+  if (span == SPAN_MUTABLE || span == SPAN_IMMUTABLE) {
+    return span_type(j, span);
   }
   if (splitter_type(bean_import ? bean_import->type : base)) {
     return enable_splitter(j);
@@ -1974,6 +1984,17 @@ static const char *sdk_constructor(Java *j) {
     graphics_constructor(j, graphics, look);
     return owner;
   }
+  int span = span_kind(owner);
+  if ((span == SPAN_MUTABLE || span == SPAN_IMMUTABLE) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    write_word(j, format(j, "new %s", span_type(j, span)));
+    if (argument_list(j, NULL) != 1) {
+      error(j, "expected one span source");
+    }
+    return owner;
+  }
   if (splitter_type(owner) && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
       next(j);
@@ -2806,7 +2827,9 @@ static const char *operand(Java *j) {
         if (!token_is(&j->l, ")")) {
           size_t start = j->length;
           const char *printed = operation(j, 2);
-          if (!strcmp(printed, "double") || !strcmp(printed, "float")) {
+          if (!strcmp(printed, "char")) {
+            wrap(j, start, "String.fromCharCode(", ")");
+          } else if (!strcmp(printed, "double") || !strcmp(printed, "float")) {
             j->builders = 1;
             wrap(j, start, "$builderDecimal(", ")");
           } else if (j->vectors) {
@@ -2926,6 +2949,17 @@ static const char *operand(Java *j) {
         Name *ref = lookup(j->android_types, kind);
         if (ref && !strcmp(ref->type, "java.util.regex.Matcher")) {
           write_word(j, "!");
+        }
+      }
+      if (instance && j->spans && token_is(&j->l, "(")) {
+        Name *declared = reified_declaration(j, kind);
+        int span = span_kind(declared ? declared->type : kind);
+        if (span == SPAN_MUTABLE || span == SPAN_IMMUTABLE) {
+          const char *result = span_instance(j, span, name);
+          if (result) {
+            kind = result;
+            continue;
+          }
         }
       }
       if (instance && (j->text_utils & TEXT_SPLITTER) && token_is(&j->l, "(")) {
@@ -5194,6 +5228,12 @@ Node *java_parse(Frontend *frontend, Source *source) {
   emit_graphics(&j);
   emit_rfc822(&j);
   emit_text_utils(&j);
+  if (j.spans) {
+    wrap(&j, 0, selection_support, "");
+    wrap(&j, 0, span_mutation, "");
+    wrap(&j, 0, span_support, "");
+    wrap(&j, 0, format(&j, "const $allTags=%s;", class_object(&j, "Object")), "");
+  }
   emit_bluetooth(&j);
   emit_view_size(&j);
   emit_sdk_enums(&j);

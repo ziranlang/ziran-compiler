@@ -188,8 +188,15 @@ static int argument_list(Java *j, const char *first);
 #include "android_geometry.h"
 #include "android_rfc822.h"
 #include "android_text.h"
+#include "android_spans.h"
 
 static void android_imports(Java *j, const char *owner, const char *simple) {
+  int span = span_kind(owner);
+  for (size_t i = 0; span && i < sizeof span_statics / sizeof *span_statics; i++) {
+    if (span_statics[i].owner == span) {
+      declare(j, &j->static_imports, span_statics[i].name, simple, 1);
+    }
+  }
   for (size_t i = 0; i < sizeof view_methods / sizeof *view_methods; ++i) {
     if (!strcmp(owner, view_methods[i].owner)) {
       declare(j, &j->static_imports, view_methods[i].name, simple, 1);
@@ -254,7 +261,14 @@ static const char *android_member(Java *j, const char *owner, const char *member
   if (!owner) {
     return NULL;
   }
-  if (java_profile() != JAVA_JDK && !strcmp(owner, text_utils_owner)) {
+  int span = span_kind(owner);
+  if (span) {
+    const char *result = span_member(j, span, member, look);
+    if (result) {
+      return result;
+    }
+  }
+  if (span == SPAN_UTILS) {
     return text_utils_member(j, member, look);
   }
   const HealthUnit *unit = health_unit(j, owner);
@@ -399,7 +413,7 @@ static const char *sdk_expression(Java *j) {
     }
     if (rfc822_kind(j, android_owner) || graphics_kind(j, android_owner) ||
         health_unit(j, android_owner) || print_geometry(android_owner) ||
-        icu_unit_type(android_owner) || !strcmp(android_owner, text_utils_owner) ||
+        icu_unit_type(android_owner) || span_kind(android_owner) ||
         !strcmp(android_owner, icu_version_owner) ||
         !strcmp(android_owner, android_view) || !strcmp(android_owner, measure_spec) ||
         !strcmp(android_owner, graphics_color) ||

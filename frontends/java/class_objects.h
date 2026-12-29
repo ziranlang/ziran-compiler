@@ -2,6 +2,8 @@
  * keeps its allocation-time component even through a covariant alias. */
 static const char class_support[] =
     "class $JavaClass { "
+    /* SDK callback contracts use this nominal type for Class<?> filters. */
+    "  $java_lang_Class!:never; "
     "  name: string; component: $JavaClass | null; accepts: (v: unknown) => boolean; "
     "  primitiveCode: string; modifiers: number; "
     "  constructor(name: string, component: $JavaClass | null, code: string, "
