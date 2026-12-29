@@ -3562,6 +3562,22 @@ static CExpr *scalar_leaf(CFn *fn, int options) {
   return body->expr;
 }
 
+/* During whole-program discovery, propagate possible nonlocal returns from
+ * unknown calls and longjmp to their callers. A missing proof always keeps
+ * the dispatcher. */
+typedef struct CJumpFlow CJumpFlow;
+
+typedef struct CCaller {
+  CJumpFlow *flow;
+  struct CCaller *next;
+} CCaller;
+
+struct CJumpFlow {
+  CCaller *callers;
+  CJumpFlow *next;
+  int may_jump;
+};
+
 static uint32_t linear_call(Emit *e, CExpr *x) {
   CExpr *callee = x->a;
   CType *signature =
@@ -3670,7 +3686,9 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     }
   }
   words_free(&words);
-  if (!leaf && e->m->nonlocal_jumps && e->fn->body) {
+  if (!leaf && e->m->nonlocal_jumps && e->fn->body &&
+      (!direct || !direct->jump_flow || direct->jump_flow->may_jump ||
+       e->m->view_unit || e->m->page_unit || e->m->alt_unit)) {
     if (direct && separate_files(e->m->c, owner->c99)) {
       separate_jump(e, owner->c99);
     }
@@ -4819,8 +4837,9 @@ static void order_cases(Emit *e, CLoopCtx *ctx) {
   size_t used = 0;
   for (size_t i = 0; i < ctx->case_count;) {
     size_t first = i++;
-    while (i < ctx->case_count && ctx->cases[i - 1].label->next == ctx->cases[i].label &&
-           ctx->cases[i].bits - ctx->cases[i - 1].bits == 1 && i - first <= UINT32_MAX) {
+    while (
+        i < ctx->case_count && ctx->cases[i - 1].label->next == ctx->cases[i].label &&
+        ctx->cases[i].bits - ctx->cases[i - 1].bits == 1 && i - first <= UINT32_MAX) {
       i++;
     }
     if (used != first) {
@@ -4856,7 +4875,8 @@ static void switch_dispatch(Emit *e, uint32_t kind, uint32_t value, CCase *cases
         uint32_t low = typed_const(e, kind, cases[i].bits);
         offset = typed_op(e, kind, ZX01_SUB, value, low);
       }
-      different = typed_compare(e, kind, 8, offset, typed_const(e, kind, cases[i].span));
+      different =
+          typed_compare(e, kind, 8, offset, typed_const(e, kind, cases[i].span));
     } else {
       uint32_t label = typed_const(e, kind, cases[i].bits);
       different = typed_compare(e, kind, 1, value, label);
@@ -5389,6 +5409,8 @@ enum { PRINT_PIECES = 48 };
 typedef struct {
   C99 *c;
   int scanning;
+  int track_jumps;
+  CJumpFlow *caller, *jumping;
   C99 **owners;
   CFn **pending;
   size_t count, capacity;
@@ -5420,6 +5442,9 @@ static void reach_function(Reach *r, CFn *fn) {
     return;
   }
   fn->reached = 1;
+  if (r->track_jumps) {
+    fn->jump_flow = source_alloc(&r->c->frontend->arena, sizeof *fn->jump_flow);
+  }
   if (r->count == r->capacity) {
     r->capacity = r->capacity ? r->capacity * 2 : 64;
     r->pending = resize_array(r->pending, r->capacity, sizeof *r->pending);
@@ -5669,6 +5694,14 @@ static void reach_object(Reach *r, CVar *var) {
   }
 }
 
+static void may_jump(Reach *r, CJumpFlow *flow) {
+  if (!flow->may_jump) {
+    flow->may_jump = 1;
+    flow->next = r->jumping;
+    r->jumping = flow;
+  }
+}
+
 static void reach_expr(Reach *r, CExpr *e) {
   if (!e) {
     return;
@@ -5686,6 +5719,10 @@ static void reach_expr(Reach *r, CExpr *e) {
       r->c->uses_value_api = 1;
     }
   }
+  if (r->caller && e->kind == CX_CALL &&
+      (e->a->kind != CX_NAME || ((CVar *)e->a->cast)->type->kind != C_FUNCTION)) {
+    may_jump(r, r->caller);
+  }
   if (r->scanning && e->kind == CX_NAME) {
     CVar *var = (CVar *)e->cast;
     if (var->type->kind == C_FUNCTION) {
@@ -5698,6 +5735,21 @@ static void reach_expr(Reach *r, CExpr *e) {
       r->c = owner->c99;
       reach_function(r, fn);
       r->c = previous;
+      /* Include address-taken references conservatively. Calls through a
+         pointer above can invoke callbacks outside this graph. */
+      if (r->caller && !r->caller->may_jump) {
+        if (fn && fn->jump_flow && (var->function == fn || !fn->is_static)) {
+          CCaller *edge = source_alloc(&previous->frontend->arena, sizeof *edge);
+          edge->flow = r->caller;
+          edge->next = fn->jump_flow->callers;
+          fn->jump_flow->callers = edge;
+        } else {
+          int special = builtin_special(var->name);
+          if (fn || special < SPECIAL_FABS || special > SPECIAL_FREE) {
+            may_jump(r, r->caller);
+          }
+        }
+      }
     }
     return;
   }
@@ -5878,10 +5930,19 @@ static void executable_roots(C99 *c) {
     return;
   }
   Reach scan = {.scanning = 1};
+  int shared = 0;
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (!m->c99) {
       return;
     }
+    C99 *unit = m->c99;
+    shared |= frontend_shared_file(f, (uint32_t)m->index);
+    if (scope_var(unit, unit->file_scope, "__zxv_c_setjmp")) {
+      scan.track_jumps = 1;
+    }
+  }
+  if (shared) {
+    scan.track_jumps = 0;
   }
   for (SourceModule *m = f->modules; m; m = m->next) {
     C99 *unit = scan.c = m->c99;
@@ -5907,7 +5968,16 @@ static void executable_roots(C99 *c) {
   while (scan.count) {
     CFn *fn = scan.pending[--scan.count];
     scan.c = scan.owners[scan.count];
+    scan.caller = fn->jump_flow;
     reach_stmt(&scan, fn->body);
+  }
+  /* Visit each affected function once, including recursive components. */
+  while (scan.jumping) {
+    CJumpFlow *flow = scan.jumping;
+    scan.jumping = flow->next;
+    for (CCaller *edge = flow->callers; edge; edge = edge->next) {
+      may_jump(&scan, edge->flow);
+    }
   }
   free(scan.pending);
   free(scan.owners);

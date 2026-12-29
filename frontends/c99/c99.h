@@ -349,7 +349,8 @@ struct CFn {
   int needs_closure;   /* exported, used as a value or called by a runtime hook */
   int saves_context;   /* calls setjmp in this activation */
   int reads_arguments; /* calls zxv_arguments: no fixed arity in the image */
-  int only_reads;      /* READS_: see only_reads.h */
+  struct CJumpFlow *jump_flow; /* closed executable call graph */
+  int only_reads;              /* READS_: see only_reads.h */
   CFn *next;
 };
 
