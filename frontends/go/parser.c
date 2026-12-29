@@ -28,7 +28,7 @@ typedef struct {
   int channels, floating, collections;
   Text indexed, container, key;
   struct NumericBinding *numbers;
-  int main, printed;
+  int main, printed, results;
 } Parser;
 
 static int same(Text a, Text b) {
@@ -490,6 +490,69 @@ static Text declaration(Parser *p, int constant) {
                 kind ? kind : "", init);
 }
 
+/* Evaluate all right-hand operands before the first assignment. */
+static Text result_list(Parser *p, int count, int *floating) {
+  Text first = expression(p, 1);
+  if (floating) {
+    floating[0] = p->floating;
+  }
+  if (!at(p, ",")) {
+    if (count == 2 && first == p->indexed) {
+      return format(p, "$lookup(%s,%s)", p->container, p->key);
+    }
+    return first;
+  }
+  Text args = first;
+  int n = 1;
+  while (take(p, ",")) {
+    if (n >= count) {
+      fail(p, "too many values");
+    }
+    Text next = expression(p, 1);
+    if (floating) {
+      floating[n] = p->floating;
+    }
+    args = format(p, "%s,%s", args, next);
+    n++;
+  }
+  if (n != count) {
+    fail(p, "too few values");
+  }
+  return format(p, "[%s]", args);
+}
+
+static Text parallel_assignment(Parser *p, Text first) {
+  Text targets[128] = {first};
+  int floating[128] = {0};
+  int n = 1;
+  if (first == p->indexed) {
+    fail(p, "expected identifier in multiple assignment");
+  }
+  while (take(p, ",")) {
+    if (n == 128) {
+      fail(p, "too many targets");
+    }
+    targets[n++] = id(p);
+  }
+  int declare = take(p, ":=");
+  if (!declare) {
+    need(p, "=");
+  }
+  unsigned k = ++p->serial;
+  Text rhs = result_list(p, n, floating);
+  Text t = format(p, "const $tuple%u=%s;", k, rhs);
+  for (int i = 0; i < n; i++) {
+    if (same(targets[i], "$go__")) {
+      continue;
+    }
+    if (declare) {
+      numeric_bind(p, targets[i], floating[i]);
+    }
+    t = format(p, "%s%s%s=$tuple%u[%d];", t, declare ? "let " : "", targets[i], k, i);
+  }
+  return t;
+}
+
 static Text simple(Parser *p) {
   if (take(p, "*")) {
     Text ptr = id(p);
@@ -523,25 +586,8 @@ static Text simple(Parser *p) {
         p, "(($s:any,$k:any,$v:any)=>{$store($s,$k,$read($s,$k)%c$v);})(%s,%s,%s)", *op,
         obj, key, v);
   }
-  if (take(p, ",")) {
-    Text other = id(p);
-    int declare = take(p, ":=");
-    if (!declare) {
-      need(p, "=");
-    }
-    Text rhs = expression(p, 1);
-    if (rhs != p->indexed) {
-      fail(p, "expected map lookup");
-    }
-    unsigned k = ++p->serial;
-    Text t = format(p, "const $pair%u=$lookup(%s,%s);", k, p->container, p->key);
-    if (!same(lhs, "$go__")) {
-      t = format(p, "%s%s%s=$pair%u[0];", t, declare ? "let " : "", lhs, k);
-    }
-    if (!same(other, "$go__")) {
-      t = format(p, "%s%s%s=$pair%u[1]", t, declare ? "let " : "", other, k);
-    }
-    return t;
+  if (at(p, ",")) {
+    return parallel_assignment(p, lhs);
   }
   if (take(p, "<-")) {
     p->channels = 1;
@@ -726,7 +772,7 @@ static void statement(Parser *p) {
     if (take(p, "return")) {
       emit(p, "return ");
       if (!at(p, ";") && !at(p, "}")) {
-        emit(p, expression(p, 1));
+        emit(p, result_list(p, p->results, NULL));
       }
     } else if (at(p, "break") || at(p, "continue")) {
       if (!p->loops && (!p->switches || at(p, "continue"))) {
@@ -810,7 +856,24 @@ static int signature_body(Parser *p, int main, int count, int literal, Text fn) 
   if (fn) {
     numeric_bind(p, fn, fp);
   }
-  Text result = at(p, "{") ? "void" : type(p);
+  int previous_results = p->results;
+  Text result;
+  if (take(p, "(")) {
+    p->results = 0;
+    while (!at(p, ")")) {
+      type(p);
+      p->results++;
+      if (!take(p, ",")) {
+        break;
+      }
+    }
+    need(p, ")");
+    result = p->results > 1 ? "any[]" : "any";
+  } else {
+    p->results = at(p, "{") ? 0 : 1;
+    result = p->results ? type(p) : "void";
+  }
+
   if (main && !same(result, "void")) {
     fail(p, "main cannot return a value");
   }
@@ -835,6 +898,7 @@ static int signature_body(Parser *p, int main, int count, int literal, Text fn) 
     emit(p, "finally{for(let i=$deferred.length-1;i>=0;i--)$deferred[i]();}}");
   }
   p->numbers = scope;
+  p->results = previous_results;
   return fp;
 }
 
