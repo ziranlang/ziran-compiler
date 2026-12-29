@@ -1,6 +1,7 @@
 #include "parser.h"
 #include "../../core/frontend.h"
 #include "parse_private.h"
+#include <ctype.h>
 #include <string.h>
 
 void parse_append(Node **head, Node **tail, Node *node) {
@@ -1671,6 +1672,15 @@ static Node *parameters(Parser *p, int allow_rest, int constructor) {
       continue;
     }
     Node *n = source_node(l->source, N_PARAM, l->token.start);
+    if (l->jsdoc && frontend_checked_js(l->source)) {
+      const char *at = l->source->text + l->jsdoc;
+      while (isspace((unsigned char)*at)) {
+        at++;
+      }
+      if (!strncmp(at, "@type", 5) && (at[5] == '{' || isspace((unsigned char)at[5]))) {
+        n->flags |= F_JS_DOCUMENTED;
+      }
+    }
     int rest = 0;
     if (token_is(l, "...")) {
       if (!allow_rest) {

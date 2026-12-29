@@ -1175,6 +1175,7 @@ static int predefined_type_name(Lexer *l) {
 }
 
 static void call_arguments(Parser *, Node *);
+#include "parse_jsdoc.h"
 #include "parse_class.h"
 
 /* Web scripts have a host-supplied global environment and no TS declaration
@@ -4275,7 +4276,17 @@ Node *parse_statement(Parser *p) {
   p->statement_depth++;
   CoverInitializer *outer = p->cover_initializers;
   size_t start = p->lex.token.start;
+  size_t doc = p->lex.jsdoc;
   Node *result = parse_statement_body(p);
+  if (!p->website && result && frontend_checked_js(p->lex.source)) {
+    if (result->kind == N_FUNCTION) {
+      jsdoc_declaration(result, doc, 0);
+    } else if (result->kind == N_VARIABLES) {
+      for (Node *binding = result->items; binding; binding = binding->next) {
+        jsdoc_declaration(binding->b, binding == result->items ? doc : 0, 0);
+      }
+    }
+  }
   if (p->syntax_error && p->lex.token.start == start && p->lex.token.kind != TOK_END) {
     lex_next(&p->lex);
   }

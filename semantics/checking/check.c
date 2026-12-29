@@ -965,12 +965,21 @@ int frontend_javascript_source(const Source *source) {
                        !strcmp(extension, ".jsx") || !strcmp(extension, ".py"));
 }
 
+int frontend_checked_js(const Source *source) {
+  if (!source->arena || !source->arena->check_js) {
+    return 0;
+  }
+  const char *ext = strrchr(source->path, '.');
+  return ext && !strcmp(ext, ".js");
+}
+
 int frontend_javascript(SourceModule *module) {
   return frontend_javascript_source(&module->source);
 }
 
 void frontend_check(Frontend *f, SourceModule *module) {
-  /* A JavaScript module uses dynamic values. Binding still resolves lexical
+  /* JavaScript strict signature checks run during parsing and binding.
+   * A JavaScript module uses dynamic values. Binding still resolves lexical
    * names and lowering infers the representations needed for ZX dispatch.
    * Host web scripts have their own synthetic bindings and checking rules. */
   if (frontend_javascript(module)) {

@@ -290,6 +290,7 @@ static int javascript_comment(const Source *s, size_t at, int fresh_line) {
 
 void lex_next(Lexer *l) {
   l->previous_end = l->at;
+  l->jsdoc = 0;
   Source *s = l->source;
   const char *p = s->text;
   size_t n = s->length, i = l->at;
@@ -320,6 +321,9 @@ void lex_next(Lexer *l) {
       continue;
     }
     if (i + 1 < n && p[i] == '/' && p[i + 1] == '*') {
+      if (i + 3 < n && p[i + 2] == '*' && p[i + 3] != '/') {
+        l->jsdoc = i + 3;
+      }
       i += 2;
       while (i + 1 < n && !(p[i] == '*' && p[i + 1] == '/')) {
         line_break |= line_terminator(p + i, n - i);

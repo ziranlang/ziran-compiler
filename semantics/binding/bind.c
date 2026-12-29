@@ -2210,10 +2210,16 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     if (!strcmp(n->text, "this")) {
       // Arrows retain the nearest ordinary function's hidden receiver.
       for (Scope *owner = scope; owner; owner = owner->parent) {
+        Node *fn = owner->owner;
+        if (fn && fn->kind == N_FUNCTION && (fn->flags & F_JS_IMPLICIT_THIS) &&
+            frontend_checked_js(n->source)) {
+          source_diagnostic(
+              n->source, n->start,
+              "TS2683: 'this' implicitly has type 'any' without an annotation.");
+        }
         if (n->symbol && owner == n->symbol->scope) {
           break;
         }
-        Node *fn = owner->owner;
         if (fn && fn == m->tree->items && (m->tree->flags & F_WEB_SCRIPT)) {
           /* The body of a page's script: its window, or nothing in a module. */
           if (strrchr(m->source.path, '.')[1] == 'j') {

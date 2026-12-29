@@ -2322,6 +2322,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     ClassDecorator *element_decorators = class_decorators(p, &keys, &last_key);
     p->namespace_body = p->namespace_receiver = 0;
     p->derived = base != NULL;
+    size_t doc = l->jsdoc;
     ClassModifiers modifiers = class_modifiers(p);
     int is_static = modifiers.is_static;
     if (is_static && token_is(l, "{")) {
@@ -2718,6 +2719,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       }
       method->items = is_constructor ? parse_constructor_parameters(p)
                                      : function_parameters(p, method, generator);
+      if (js_class && !p->website && !accessor) {
+        jsdoc_declaration(method, doc, 1);
+      }
       if (!js_class && token_is(l, "?")) {
         source_syntax_diagnostic(l->source, l->token.start,
                                  "TS1144: '{' or ';' expected.");

@@ -3543,43 +3543,67 @@ SourceModule *frontend_script(Frontend *f, const char *path, const char *source,
   return m;
 }
 
-/* A TypeScript entry can explicitly select its ambient libraries. Use the
+/* A project can select ambient libraries and strict JavaScript checks. Use the
  * source lexer for JSONC comments, escaped keys and trailing commas. Ignore
  * similarly named keys outside compilerOptions and keep non-TS hosts intact. */
-static int excludes_dom(Frontend *f, const char *entry) {
+static void typescript_options(Frontend *f, const char *entry) {
   if (!ends(entry, ".ts") && !ends(entry, ".tsx") && !ends(entry, ".mts") &&
-      !ends(entry, ".cts")) {
-    return 0;
+      !ends(entry, ".cts") && !ends(entry, ".js")) {
+    return;
   }
   char *path = package_path(&f->arena, f->entry_dir, "tsconfig.json");
   if (!package_exists(path)) {
-    return 0;
+    return;
   }
   Source config = {.path = path, .arena = &f->arena};
   config.text = frontend_read_source(f, path, &config.length);
   Lexer l = {.source = &config};
   int depth = 0, options = 0;
+  int strict = 1, receiver = -1, parameter = -1;
   for (lex_next(&l); l.token.kind != TOK_END; lex_next(&l)) {
     if (l.token.kind == TOK_STRING && depth == 1 &&
         !strcmp(l.token.text, "compilerOptions")) {
       lex_next(&l);
       options = token_take(&l, ":") && token_is(&l, "{");
     } else if (options && depth == 2 && l.token.kind == TOK_STRING &&
+               (!strcmp(l.token.text, "checkJs") || !strcmp(l.token.text, "strict") ||
+                !strcmp(l.token.text, "noImplicitThis") ||
+                !strcmp(l.token.text, "noImplicitAny"))) {
+      const char *key = l.token.text;
+      lex_next(&l);
+      if (token_take(&l, ":") && l.token.kind == TOK_NAME &&
+          (token_is(&l, "true") || token_is(&l, "false"))) {
+        int value = token_is(&l, "true");
+        if (!strcmp(key, "checkJs")) {
+          f->arena.check_js = value;
+        } else if (!strcmp(key, "strict")) {
+          strict = value;
+        } else if (!strcmp(key, "noImplicitThis")) {
+          receiver = value;
+        } else {
+          parameter = value;
+        }
+      }
+    } else if (options && depth == 2 && l.token.kind == TOK_STRING &&
                !strcmp(l.token.text, "lib")) {
       lex_next(&l);
       if (token_take(&l, ":") && token_take(&l, "[")) {
+        int dom = 0;
         while (l.token.kind == TOK_STRING) {
           const char *s = l.token.text;
           if ((s[0] == 'd' || s[0] == 'D') && (s[1] == 'o' || s[1] == 'O') &&
               (s[2] == 'm' || s[2] == 'M') && !s[3]) {
-            return 0;
+            dom = 1;
           }
           lex_next(&l);
           if (!token_take(&l, ",")) {
             break;
           }
         }
-        return token_is(&l, "]");
+        if (token_is(&l, "]")) {
+          f->exclude_dom = !dom;
+          continue;
+        }
       }
     }
     if (token_is(&l, "{") || token_is(&l, "[")) {
@@ -3590,7 +3614,11 @@ static int excludes_dom(Frontend *f, const char *entry) {
       }
     }
   }
-  return 0;
+  if (!f->arena.check_js && ends(entry, ".js")) {
+    f->exclude_dom = 0;
+  }
+  f->arena.no_implicit_this = receiver < 0 ? strict : receiver;
+  f->arena.no_implicit_any = parameter < 0 ? strict : parameter;
 }
 
 static void declare_core(Frontend *f, Scope *scope) {
@@ -3863,7 +3891,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   host_parent(directory);
   f.entry_dir = directory;
   f.import_cache = source_alloc(&f.arena, sizeof *f.import_cache);
-  f.exclude_dom = excludes_dom(&f, resolved);
+  typescript_options(&f, resolved);
   package_source_roots(&f);
   package_library_entry(&f, resolved);
   Scope *builtins = frontend_scope(&f, NULL, NULL);

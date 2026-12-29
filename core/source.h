@@ -39,6 +39,7 @@ typedef struct {
   SourcePosition *positions;
   struct SourceDiagnostic *diagnostics;
   size_t diagnostic_count;
+  int check_js, no_implicit_this, no_implicit_any; /* TypeScript project options. */
 } Arena;
 
 void *source_alloc(Arena *, size_t);
@@ -84,6 +85,7 @@ typedef struct {
   size_t at, previous_end;
   Token token;
   int java_literals;
+  size_t jsdoc; /* Offset of the leading documentation comment body, or zero. */
 } Lexer;
 
 void lex_next(Lexer *);
@@ -265,6 +267,10 @@ enum {
   F_GETTER = 1 << 17,
   /* N_FUNCTION introduced by the function keyword, distinct from a method. */
   F_ORDINARY_FUNCTION = 1 << 23,
+  /* Checked JavaScript function with no declared or contextual receiver. */
+  F_JS_IMPLICIT_THIS = 1 << 25,
+  /* N_PARAM with a JSDoc type, including inline annotations. */
+  F_JS_DOCUMENTED = 1 << 25,
   /* On a private N_GET until the enclosing class resolves its slots. */
   F_PRIVATE_WRITE = 1 << 17,
   F_PRIVATE_UPDATE = 1 << 18,
