@@ -32,6 +32,8 @@ struct system_types {
   pthread_cond_t ready;
 };
 
+#include <endian.h>
+#include <endian.h>
 #include <limits.h>
 #if _POSIX_PIPE_BUF != 512 || PIPE_BUF != 4096
 #error Unexpected Linux pipe atomic write limits
@@ -57,7 +59,23 @@ static ssize_t probe(size_t limit) {
   return limit >= SSIZE_MAX ? -1 : (ssize_t)(limit + 1);
 }
 
+#if BYTE_ORDER != LITTLE_ENDIAN || __BYTE_ORDER != __LITTLE_ENDIAN || BIG_ENDIAN != 4321
+#error Unexpected ZX byte order
+#endif
+
+static int byte_order(void) {
+  uint64_t n = 0x8123456789abcdefULL;
+  uint64_t big = htobe64(n++);
+  return n == 0x8123456789abcdf0ULL && big == 0xefcdab8967452381ULL &&
+         be64toh(big) == n - 1 && htobe32(n) == 0xf0cdab89U &&
+         be32toh(0xf0cdab89U) == 0x89abcdf0U && htobe16(n) == 0xf0cd &&
+         be16toh(0xf0cd) == 0xcdf0 && le16toh(htole16(n)) == 0xcdf0 &&
+         le32toh(htole32(n)) == 0x89abcdf0U && le64toh(htole64(n)) == n &&
+         sizeof(htobe16(n)) == 2 && sizeof(htole32(n)) == 4;
+}
+
 int main(void) {
+  if (!byte_order()) return 2;
   struct stat info = {0};
   struct dirent entry = {0};
   struct system_types values = {0};
