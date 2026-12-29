@@ -469,13 +469,9 @@ static int cache_unused(int parent, const char *name, const CacheFrame *frame,
 /* Enumeration and candidate discovery never hold a lock. Check the entry again
  * under its own lock or the exclusive lease immediately before unlinking. An
  * entry that is in use stays and never keeps the scan from the next one. */
-static void cache_delete(int parent, const char *name, const struct stat *seen,
-                         CacheScan *scan, int directory, CacheFrame *parent_frame) {
-  int fd = -1;
-  if ((directory || !cache_unused(parent, name, parent_frame, &fd)) &&
-      (fd = cache_exclusive()) < 0) {
-    return;
-  }
+static void cache_remove_checked(int parent, const char *name, const struct stat *seen,
+                                 CacheScan *scan, int directory,
+                                 CacheFrame *parent_frame) {
   struct stat st;
   if (!fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) && cache_owned(&st) &&
       st.st_dev == seen->st_dev && st.st_ino == seen->st_ino &&
@@ -503,8 +499,61 @@ static void cache_delete(int parent, const char *name, const struct stat *seen,
       }
     }
   }
+}
+
+/* Only files requiring the shared cache's exclusive lease wait in this batch.
+ * Keep the directory open, and never enumerate it while holding that lease.
+ * One legacy-reader check then covers a bounded group of revalidated unlinks. */
+typedef struct {
+  int parent;
+  CacheFrame *frame;
+  size_t count;
+  struct {
+    char name[256];
+    struct stat seen;
+  } files[16];
+} CacheBatch;
+
+static void cache_flush(CacheBatch *batch, CacheScan *scan) {
+  if (!batch->count) {
+    return;
+  }
+  int fd = scan->bytes > CACHE_LOW || cache_pressure() ? cache_exclusive() : -1;
   if (fd >= 0) {
+    for (size_t i = 0; i < batch->count; ++i) {
+      cache_remove_checked(batch->parent, batch->files[i].name, &batch->files[i].seen,
+                           scan, 0, batch->frame);
+    }
     close(fd);
+  }
+  batch->count = 0;
+}
+
+static void cache_candidate(CacheBatch *batch, int parent, const char *name,
+                            const struct stat *seen, CacheScan *scan, CacheFrame *frame) {
+  int fd;
+  if (cache_unused(parent, name, frame, &fd)) {
+    cache_remove_checked(parent, name, seen, scan, 0, frame);
+    if (fd >= 0) {
+      close(fd);
+    }
+    return;
+  }
+  size_t length = strlen(name);
+  if (length >= sizeof batch->files[0].name) {
+    fd = cache_exclusive();
+    if (fd >= 0) {
+      cache_remove_checked(parent, name, seen, scan, 0, frame);
+      close(fd);
+    }
+    return;
+  }
+  batch->parent = parent;
+  batch->frame = frame;
+  memcpy(batch->files[batch->count].name, name, length + 1);
+  batch->files[batch->count++].seen = *seen;
+  if (batch->count == sizeof batch->files / sizeof *batch->files) {
+    cache_flush(batch, scan);
   }
 }
 
@@ -543,7 +592,7 @@ static int cache_scan_open(CacheScan *scan, int *fds, DIR **dirs) {
 
 /* One entry or stack transition. 1 means complete, -1 means that a directory
  * could not be read; a partial count never advances the stamp. */
-static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs) {
+static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs, CacheBatch *batch) {
   int index = scan->count - 1;
   CacheFrame *frame = &scan->frames[index];
   if (scan->deleting && scan->bytes <= CACHE_LOW && !cache_pressure()) {
@@ -571,14 +620,19 @@ static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs) {
     }
   }
   if (!name) {
+    cache_flush(batch, scan);
     if (!index) {
       return 1;
     }
     if (scan->deleting && scan->frames[index - 1].kind <= 4) {
       struct stat st;
       if (frame->prune && !fstat(fds[index], &st) && cache_frame_time(frame, &st)) {
-        cache_delete(fds[index - 1], frame->name, &st, scan, 1,
-                     &scan->frames[index - 1]);
+        int lease = cache_exclusive();
+        if (lease >= 0) {
+          cache_remove_checked(fds[index - 1], frame->name, &st, scan, 1,
+                               &scan->frames[index - 1]);
+          close(lease);
+        }
       }
     }
     if (dirs[index]) {
@@ -622,6 +676,7 @@ static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs) {
         close(fd);
         return 0;
       }
+      cache_flush(batch, scan);
       fds[scan->count] = fd;
       dirs[scan->count++] = dir;
     }
@@ -633,7 +688,7 @@ static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs) {
       size_t n = strlen(name);
       int lock = !strcmp(name, "lock") || (n >= 5 && !strcmp(name + n - 5, ".lock"));
       if (!lock && st.st_mtime < scan->cutoff && st.st_atime < scan->cutoff) {
-        cache_delete(fds[index], name, &st, scan, 0, frame);
+        cache_candidate(batch, fds[index], name, &st, scan, frame);
       }
     }
   }
@@ -695,13 +750,14 @@ static void cache_maintain(void) {
     }
   }
   uint64_t start = cache_clock();
+  CacheBatch batch = {.count = 0};
   unsigned entries = 0;
   int done = 0, deferred = 0;
   cache_status = "incremental scan pending";
   while (cache_force ||
          (entries < CACHE_SCAN_ENTRIES && cache_clock() - start < CACHE_SCAN_NS)) {
     ++entries;
-    int result = cache_scan_step(&scan, fds, dirs);
+    int result = cache_scan_step(&scan, fds, dirs, &batch);
     if (result < 0) {
       deferred = 1;
       break;
@@ -720,6 +776,7 @@ static void cache_maintain(void) {
     done = 1;
     break;
   }
+  cache_flush(&batch, &scan);
   cache_scan_close(fds, dirs);
   cache_before = scan.before;
   cache_after = scan.bytes;
