@@ -2694,8 +2694,8 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   CompilerProfile parsing;
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
   m->tree =
-      count               ? kotlin_package_parse(f, &m->source, files, count)
-      : ends(path, ".go") ? go_parse(&m->source)
+      ends(path, ".go") ? go_parse(f, &m->source, files, count)
+      : count           ? kotlin_package_parse(f, &m->source, files, count)
       : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
       : ends(path, ".java")                       ? java_parse(f, &m->source)
       : ends(path, ".kt")                         ? kotlin_parse(f, &m->source)
@@ -3824,6 +3824,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "discovery", input);
   if (count && ((ends(input, ".c") && !ends(resolved, ".c")) ||
+                (ends(input, ".go") && !ends(resolved, ".go")) ||
                 (ends(input, ".kt") && !ends(resolved, ".kt")))) {
     zx_error("entry source language changed after resolving %s", input);
   }

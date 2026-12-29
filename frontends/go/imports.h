@@ -1,0 +1,138 @@
+/* Imports belong to a file. Only the lowered operations are visible to ZX. */
+typedef struct GoImport GoImport;
+
+struct GoImport {
+  Text alias, path;
+  int used;
+  GoImport *next;
+};
+
+static GoImport *imported(Parser *p, Text alias) {
+  for (GoImport *i = p->imports; i; i = i->next) {
+    if (same(i->alias, alias)) {
+      return i;
+    }
+  }
+  return NULL;
+}
+
+static void imports(Parser *p) {
+  p->printer = NULL;
+  p->printed = 0;
+  p->imports = NULL;
+  while (take(p, "import")) {
+    int group = take(p, "(");
+    while (!group || !at(p, ")")) {
+      Text alias = letter(*p->tok->text) ? name(p) : NULL;
+      Text s = p->tok->text;
+      if (*s != '"' && *s != '`') {
+        fail(p, "expected import path");
+      }
+      Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
+      if (!word(path, "fmt strings strconv math")) {
+        fail(p, format(p, "unsupported package %s", path));
+      }
+      pop(p);
+      if (!alias) {
+        alias = path;
+      }
+      if (imported(p, alias)) {
+        fail(p, "duplicate import name");
+      }
+      for (GoImport *i = p->imports; i; i = i->next) {
+        if (same(i->path, path)) {
+          fail(p, "duplicate import path");
+        }
+      }
+      GoImport *i = source_alloc(p->src->arena, sizeof *i);
+      *i = (GoImport){alias, path, 0, p->imports};
+      p->imports = i;
+      if (same(path, "fmt")) {
+        p->printer = alias;
+      }
+      if (!group) {
+        break;
+      }
+      if (!at(p, ")")) {
+        need(p, ";");
+      }
+    }
+    if (group) {
+      need(p, ")");
+    }
+    need(p, ";");
+  }
+}
+
+static Text library_call(Parser *p, GoImport *i) {
+  pop(p);
+  need(p, ".");
+  Text member = name(p);
+  i->used = 1;
+  if (same(i->path, "math")) {
+    if (same(member, "Pi")) {
+      return "Math.PI";
+    }
+    if (same(member, "E")) {
+      return "Math.E";
+    }
+
+    static const struct {
+      Text go, zx;
+      int arity;
+    } functions[] = {
+        {"Abs", "abs", 1},     {"Floor", "floor", 1}, {"Ceil", "ceil", 1},
+        {"Trunc", "trunc", 1}, {"Sqrt", "sqrt", 1},   {"Sin", "sin", 1},
+        {"Cos", "cos", 1},     {"Tan", "tan", 1},     {"Exp", "exp", 1},
+        {"Log", "log", 1},     {"Log2", "log2", 1},   {"Log10", "log10", 1},
+        {"Pow", "pow", 2},     {"Min", "min", 2},     {"Max", "max", 2},
+        {"Atan2", "atan2", 2}, {"Hypot", "hypot", 2}};
+
+    for (size_t k = 0; k < sizeof functions / sizeof functions[0]; k++) {
+      if (same(member, functions[k].go)) {
+        need(p, "(");
+        Text args = expression(p, 1);
+        if (functions[k].arity == 2) {
+          need(p, ",");
+          args = format(p, "%s,%s", args, expression(p, 1));
+        }
+        take(p, ",");
+        need(p, ")");
+        return format(p, "Math.%s(%s)", functions[k].zx, args);
+      }
+    }
+  }
+  if (same(i->path, "strconv") && word(member, "Itoa FormatBool")) {
+    need(p, "(");
+    Text value = expression(p, 1);
+    take(p, ",");
+    need(p, ")");
+    return format(p, "String(%s)", value);
+  }
+  if (same(i->path, "strings")) {
+    static const struct {
+      Text go, zx;
+      int arity;
+    } methods[] = {{"ToUpper", "toUpperCase", 1}, {"ToLower", "toLowerCase", 1},
+                   {"TrimSpace", "trim", 1},      {"HasPrefix", "startsWith", 2},
+                   {"HasSuffix", "endsWith", 2},  {"Contains", "includes", 2},
+                   {"Repeat", "repeat", 2},       {"Split", "split", 2},
+                   {"Join", "join", 2},           {"ReplaceAll", "replaceAll", 3}};
+
+    for (size_t k = 0; k < sizeof methods / sizeof methods[0]; k++) {
+      if (same(member, methods[k].go)) {
+        need(p, "(");
+        Text recv = expression(p, 1), args = "";
+        for (int n = 1; n < methods[k].arity; n++) {
+          need(p, ",");
+          Text arg = expression(p, 1);
+          args = format(p, "%s%s%s", args, n > 1 ? "," : "", arg);
+        }
+        take(p, ",");
+        need(p, ")");
+        return format(p, "(%s).%s(%s)", recv, methods[k].zx, args);
+      }
+    }
+  }
+  fail(p, format(p, "unsupported %s.%s", i->path, member));
+}

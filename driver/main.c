@@ -390,6 +390,7 @@ int main(int argc, char **argv) {
       defines[define_count] = NULL;
     } else if (argv[i][0] != '-' &&
                ((ends(input, ".kt") && ends(argv[i], ".kt")) ||
+                (ends(input, ".go") && ends(argv[i], ".go")) ||
                 (ends(input, ".c") && ends(argv[i], ".c"))) &&
                (!strcmp(command, "source") || !strcmp(command, "build") ||
                 !strcmp(command, "encode") || !strcmp(command, "check"))) {

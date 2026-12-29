@@ -1,5 +1,6 @@
 /* Normalize Go into the shared compiler tree in the source arena. */
 #include "parser.h"
+#include "../../../platform/files.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,8 @@ typedef struct {
   struct GoType *types, *generics;
   struct Method *methods;
   unsigned serial;
-  Text printer, label;
+  Text printer, label, initializers;
+  struct GoImport *imports;
   int channels;
   int main, printed;
 } Parser;
@@ -272,10 +274,16 @@ static Text arguments(Parser *p) {
 
 #include "literals.h"
 #include "aggregates.h"
+#include "imports.h"
 
 static Text function_literal(Parser *p);
 
 static Text primary(Parser *p) {
+  GoImport *lib = imported(p, p->tok->text);
+  if (lib && same(p->tok->next->text, ".")) {
+    return library_call(p, lib);
+  }
+
   if (take(p, "make")) {
     need(p, "(");
     need(p, "chan");
@@ -336,6 +344,12 @@ static Text primary(Parser *p) {
       return format(p, "({real:0,imag:%s})", v);
     }
     return number(p, pop(p));
+  }
+  if (take(p, "float64")) {
+    need(p, "(");
+    Text value = expression(p, 1);
+    need(p, ")");
+    return format(p, "(%s)", value);
   }
   if (take(p, "int")) {
     need(p, "(");
@@ -728,6 +742,14 @@ static void function(Parser *p) {
   }
   Text fn = id(p);
   int main = !receiver && same(fn, "$go_main");
+  if (!receiver && same(fn, "$go_init")) {
+    if (!at(p, "(") || !same(p->tok->next->text, ")") ||
+        !same(p->tok->next->next->text, "{")) {
+      fail(p, "init must have no arguments or results");
+    }
+    fn = format(p, "$init%u", ++p->serial);
+    p->initializers = format(p, "%s%s();", p->initializers, fn);
+  }
   if (main) {
     if (p->main) {
       fail(p, "duplicate main");
@@ -766,24 +788,13 @@ static void function(Parser *p) {
   p->types = outer;
 }
 
-Node *go_parse(Source *src) {
-  Source *out = source_alloc(src->arena, sizeof *out);
-  *out = (Source){.path = src->path, .arena = src->arena};
-  Parser state = {.src = src, .out = out, .tok = lex(src)}, *p = &state;
+static void parse_file(Parser *p, Source *src) {
+  p->src = src;
+  p->tok = lex(src);
   need(p, "package");
   need(p, "main");
   need(p, ";");
-  if (take(p, "import")) {
-    int grouped = take(p, "(");
-    p->printer = letter(*p->tok->text) ? name(p) : "fmt";
-    need(p, "\"fmt\"");
-    if (grouped) {
-      take(p, ";");
-      need(p, ")");
-    }
-    need(p, ";");
-    emit(p, "import {print as $print} from 'ziran';\n");
-  }
+  imports(p);
   while (!at(p, "")) {
     if (take(p, "type")) {
       define_type(p);
@@ -798,11 +809,40 @@ Node *go_parse(Source *src) {
     }
     need(p, ";");
   }
+  for (GoImport *i = p->imports; i; i = i->next) {
+    if (!i->used && !(same(i->path, "fmt") && p->printed)) {
+      fail(p, format(p, "%s imported and not used", i->path));
+    }
+  }
+}
+
+Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count) {
+  Source *out = source_alloc(src->arena, sizeof *out);
+  *out = (Source){.path = src->path, .arena = src->arena};
+  Parser state = {.src = src, .out = out, .initializers = ""}, *p = &state;
+  Source *files = source_alloc(src->arena, (count + 1) * sizeof *files);
+  files[0] = *src;
+  for (size_t i = 1; i <= count; i++) {
+    char *path = host_realpath(paths[i - 1]);
+    if (!path) {
+      zx_error("source does not exist: %s", paths[i - 1]);
+    }
+    files[i] = (Source){.path = source_text(src->arena, path, strlen(path)),
+                        .arena = src->arena};
+    free(path);
+    for (size_t j = 0; j < i; j++) {
+      if (same(files[j].path, files[i].path)) {
+        zx_error("duplicate Go source: %s", files[i].path);
+      }
+    }
+    files[i].text = frontend_read_source(frontend, files[i].path, &files[i].length);
+  }
+  emit(p, "import {print as $print} from 'ziran';\n");
+  for (size_t i = 0; i <= count; i++) {
+    parse_file(p, &files[i]);
+  }
   if (!p->main) {
     fail(p, "missing main function");
-  }
-  if (p->printer && !p->printed) {
-    fail(p, "fmt imported and not used");
   }
   if (p->channels) {
     channel_helpers(p);
@@ -810,6 +850,8 @@ Node *go_parse(Source *src) {
   emit(p, "function $assert(v:any,t:string):any{if(typeof v!==t)throw 'interface "
           "conversion failed';return v;}");
   emit(p, "function $quot(x:number,y:number,rem:boolean):number{if(y===0)throw "
-          "'integer divide by zero';return rem?x%y:Math.trunc(x/y);}\n$go_main();\n");
+          "'integer divide by zero';return rem?x%y:Math.trunc(x/y);}\n");
+  emit(p, p->initializers);
+  emit(p, "$go_main();\n");
   return source_parse(out, 0);
 }
