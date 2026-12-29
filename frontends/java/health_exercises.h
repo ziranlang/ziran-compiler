@@ -64,7 +64,10 @@ static const char *exercise_type(Java *j, int kind) {
   return names[kind];
 }
 
-/* T is Instant, L and M are Length and Mass. Numeric arguments may widen
+#include "health_samples.h"
+
+/* T is Instant and J is long. Unit arguments must match the exact class.
+ * Numeric arguments may widen
  * according to the SDK signature, including a float conversion for exertion. */
 static void exercise_arguments(Java *j, const char *signature) {
   expect(j, "(");
@@ -78,23 +81,27 @@ static void exercise_arguments(Java *j, const char *signature) {
     int null = token_is(&j->l, "null");
     size_t start = j->length;
     const char *type = operation(j, 2);
-    if (strchr("TLM", code)) {
+    const char *unit = code == 'L'   ? "Length"
+                       : code == 'M' ? "Mass"
+                       : code == 'P' ? "Power"
+                       : code == 'V' ? "Velocity"
+                       : code == 'C' ? "TemperatureDelta"
+                                     : NULL;
+    if (code == 'T' || unit) {
       if (null) {
         continue;
       }
       Name *import = lookup(j->declared_types, type);
       const char *owner = import && import->type ? import->type : type;
-      if (code == 'T' ? strcmp(owner, "java.time.Instant") && strcmp(owner, "Instant")
-                      : health_unit(j, owner) !=
-                            health_unit(j, goal_parameter(j, code == 'L' ? "Length"
-                                                                         : "Mass"))) {
+      if (code == 'T'
+              ? strcmp(owner, "java.time.Instant") && strcmp(owner, "Instant")
+              : health_unit(j, owner) != health_unit(j, goal_parameter(j, unit))) {
         error(j, "invalid exercise value type");
       }
     } else {
-      if (null ||
-          !(integral(type) ||
-            (code != 'I' && (!strcmp(type, "long") || !strcmp(type, "float"))) ||
-            (code == 'D' && !strcmp(type, "double")))) {
+      if (null || !(integral(type) || (code != 'I' && !strcmp(type, "long")) ||
+                    ((code == 'D' || code == 'F') && !strcmp(type, "float")) ||
+                    (code == 'D' && !strcmp(type, "double")))) {
         error(j, "invalid numeric exercise argument");
       }
       if (code == 'F') {
@@ -326,7 +333,7 @@ static const char exercise_location[] =
     "return new $RouteLocation(this);}}";
 
 static void emit_exercises(Java *j) {
-  if (!j->exercises) {
+  if (!j->exercises && !j->health_samples) {
     return;
   }
   if (j->exercises & 1) {
@@ -338,7 +345,8 @@ static void emit_exercises(Java *j) {
   if (j->exercises & 4) {
     wrap(j, 0, exercise_location, "");
   }
-  if (j->exercises & 3) {
+  int interval = emit_health_samples(j);
+  if ((j->exercises & 3) || interval) {
     wrap(j, 0, exercise_interval, "");
   }
   wrap(j, 0, exercise_common, "");
