@@ -4003,8 +4003,27 @@
     "namespace?: null | string;"
     "}"
 },
+{"SanitizerConfig", 0,
+    "{"
+    "attributes?: SanitizerAttribute[];"
+    "comments?: boolean;"
+    "dataAttributes?: boolean;"
+    "elements?: SanitizerElementWithAttributes[];"
+    "removeAttributes?: SanitizerAttribute[];"
+    "removeElements?: SanitizerElement[];"
+    "replaceWithChildrenElements?: SanitizerElement[];"
+    "}"
+},
 {"SanitizerElementNamespace", 0,
     "{"
+    "name: string;"
+    "namespace?: null | string;"
+    "}"
+},
+{"SanitizerElementNamespaceWithAttributes", 0,
+    "{"
+    "attributes?: SanitizerAttribute[];"
+    "removeAttributes?: SanitizerAttribute[];"
     "name: string;"
     "namespace?: null | string;"
     "}"
@@ -4469,6 +4488,9 @@
 {"BufferSource", 0, "ArrayBufferView<ArrayBuffer> | ArrayBuffer"},
 {"CSSNumberish", 0, "number | CSSNumericValue"},
 {"MutationRecordType", 0, "\"attributes\" | \"characterData\" | \"childList\""},
+{"SanitizerAttribute", 0, "string | SanitizerAttributeNamespace"},
+{"SanitizerElement", 0, "string | SanitizerElementNamespace"},
+{"SanitizerElementWithAttributes", 0, "string | SanitizerElementNamespaceWithAttributes"},
 {"SelectionDirection", 0, "\"none\" | \"forward\" | \"backward\""},
 {"AacBitstreamFormat", 0, "\"aac\" | \"adts\""},
 {"AlignSetting", 0, "\"center\" | \"end\" | \"start\" | \"left\" | \"right\""},
