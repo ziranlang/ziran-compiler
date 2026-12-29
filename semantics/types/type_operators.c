@@ -352,6 +352,13 @@ Type *frontend_indexed(Frontend *f, Type *object, Type *key) {
       !strcmp(key->name, "length")) {
     return check_property(f, object, "length");
   }
+  if (object->kind == ZX_ARRAY && !object->numeric_view && key->kind == TYPE_LITERAL &&
+      kind == ZX_STRING && !frontend_numeric_member_name(key->name)) {
+    const ArrayMethod *method = frontend_array_method(key->name);
+    if (!object->readonly_array || !method || !method->mutates) {
+      return frontend_primitive_member(f, f->library, object, key->name);
+    }
+  }
   if (object->kind == ZX_ARRAY && check_numeric_index(key)) {
     if (object->syntax && object->syntax->kind == N_TYPE_TUPLE) {
       return key->kind == TYPE_LITERAL ? object->result : object->element;

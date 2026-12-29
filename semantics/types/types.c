@@ -2267,6 +2267,20 @@ static Type *type_keys(Frontend *f, Type *object, Node *syntax, unsigned depth) 
   if (object->kind == ZX_ARRAY) {
     keys = frontend_union(f, frontend_primitive(f, ZX_NUMBER),
                           frontend_literal(f, &(Node){.text = "length"}, ZX_STRING));
+    if (syntax->kind == N_TYPE_KEYOF && !object->numeric_view) {
+      for (size_t i = 0; i < sizeof member_values / sizeof *member_values; i++) {
+        if (strcmp(member_values[i].owner, "Array")) {
+          continue;
+        }
+        const char *name = member_values[i].name;
+        const ArrayMethod *method =
+            object->readonly_array ? frontend_array_method(name) : NULL;
+        if (!method || !method->mutates) {
+          keys = frontend_union(f, keys,
+                                frontend_literal(f, &(Node){.text = name}, ZX_STRING));
+        }
+      }
+    }
   } else if (object->kind == ZX_OBJECT || object->kind == ZX_FUNCTION) {
     if (object->element) {
       keys = frontend_union(f, frontend_primitive(f, ZX_STRING),
@@ -2296,7 +2310,21 @@ static Type *type_keys(Frontend *f, Type *object, Node *syntax, unsigned depth) 
     }
   }
   Type *indexes = keys;
+  /* Only positions preceding the first open slot have stable names. */
+  size_t fixed = SIZE_MAX;
+  if (object->kind == ZX_ARRAY && object->rest && object->syntax &&
+      object->syntax->kind == N_TYPE_TUPLE) {
+    fixed = 0;
+    for (Node *slot = object->syntax->items; slot && !(slot->flags & F_REST);
+         slot = slot->next) {
+      fixed++;
+    }
+  }
   for (Symbol *member = object->properties; member; member = member->next) {
+    if (fixed != SIZE_MAX && frontend_numeric_member_name(member->name) &&
+        strtoul(member->name, NULL, 10) >= fixed) {
+      continue;
+    }
     if (member->declaration &&
         (member->declaration->flags & (F_PRIVATE | F_PROTECTED))) {
       continue;
@@ -3878,6 +3906,16 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       Type *object = frontend_type(f, scope, n->a);
       if (object->syntax && object->syntax->kind == N_TYPE_TUPLE &&
           n->b->kind == N_TYPE_LITERAL && n->b->flags == TOK_NUMBER) {
+        /* A numeric access valid on the declared array bound can resolve
+         * to undefined when the caller supplies a shorter tuple. */
+        Symbol *binding =
+            n->a->kind == N_TYPE_NAME ? frontend_find(scope, n->a->text, 1) : NULL;
+        Node *param = binding ? binding->declaration : NULL;
+        if (param && param->kind == N_TYPE_PARAMETER && param->annotation &&
+            param->annotation->kind == N_TYPE_ARRAY && n->b->text[0] != '-') {
+          t = frontend_undefined(f);
+          break;
+        }
         source_diagnostic(n->source, n->b->start,
                           "TS%s: tuple has no element at index %s",
                           n->b->text[0] == '-' ? "2514" : "2493", n->b->text);
