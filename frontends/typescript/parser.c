@@ -513,6 +513,10 @@ static Node *function(Parser *p, int declaration, int is_async) {
       }
     }
   }
+  if (declaration && !is_async && !generator && !p->strict &&
+      frontend_javascript_source(l->source)) {
+    n->flags |= F_ANNEX_FUNCTION;
+  }
   size_t name_start = n->start;
   if (l->token.kind == TOK_NAME) {
     parse_binding_name(p);
@@ -4371,6 +4375,16 @@ Node *parse_statement(Parser *p) {
   return result;
 }
 
+/* A function as the branch of an if is alone in a block of its own. */
+static Node *branch_statement(Node *n) {
+  if (n->kind != N_FUNCTION) {
+    return n;
+  }
+  Node *block = source_node(n->source, N_BLOCK, n->start);
+  block->items = n;
+  return block;
+}
+
 static Node *parse_statement_body(Parser *p) {
   Lexer *l = &p->lex;
   check_escaped_keyword(l);
@@ -5214,10 +5228,10 @@ static Node *parse_statement_body(Parser *p) {
     n->kind = N_IF;
     n->a = parse_condition(p, n);
     p->pending_single = 1;
-    n->b = parse_statement(p);
+    n->b = branch_statement(parse_statement(p));
     if (token_take(l, "else")) {
       p->pending_single = 1;
-      n->c = parse_statement(p);
+      n->c = branch_statement(parse_statement(p));
     }
     return n;
   }

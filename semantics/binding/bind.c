@@ -1371,6 +1371,14 @@ static void predeclare(Frontend *f, SourceModule *m, Scope *scope, Node *list,
         existing->declaration = n;
         continue;
       }
+      /* Annex B lets a block of sloppy code repeat a function. The last one counts. */
+      if (existing && existing->scope == scope && existing->declaration != n &&
+          existing->declaration->kind == N_FUNCTION &&
+          existing->declaration->flags & n->flags & F_ANNEX_FUNCTION) {
+        n->symbol = existing;
+        existing->declaration = n;
+        continue;
+      }
       if (!frontend_javascript(m) && existing && existing->scope == scope &&
           existing->declaration->kind == N_FUNCTION && existing->declaration != n) {
         Node *first = existing->declaration;
@@ -1424,12 +1432,25 @@ static void predeclare(Frontend *f, SourceModule *m, Scope *scope, Node *list,
   }
 }
 
+#include "annex_b.h"
+
 static void block(Frontend *f, SourceModule *m, Scope *scope, Node *node, int global) {
   node->scope = scope;
+  int function = !global && scope->owner && scope->owner->kind == N_FUNCTION &&
+                 scope->owner->a == node && frontend_javascript(m);
+  int evaluated = function && eval_script(scope->owner);
+  if (evaluated) {
+    bind_eval_names(f, scope, node);
+  } else if (function) {
+    annex_block_functions(scope, node);
+  }
   if (global || (scope->owner && scope->owner->kind == N_FUNCTION)) {
     hoist_variables(f, m, scope, node, global);
   }
   predeclare(f, m, scope, node->items, global);
+  if (function && !evaluated && source_evaluates(node->source)) {
+    eval_declarations(f, m, scope, node, node->items, 0);
+  }
   /* Type-only namespaces have no earlier factory to reopen. Bring the
    * enclosing scope's qualified exports into each nested namespace one
    * component at a time, keeping private declarations local. */
@@ -1906,6 +1927,9 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   if ((n->kind == N_EXPR || n->kind == N_VARIABLES) && n->declaring_class) {
     scope = frontend_field_scope(f, scope, n);
   }
+  if (frontend_javascript(m) && source_evaluates(&m->source)) {
+    bind_eval_variable(scope, n);
+  }
   n->scope = scope;
   /* A string can name the member too, as in "fromAsync" in Array. */
   if (literal_member(n, "fromAsync") ||
@@ -1980,6 +2004,8 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       p->scope = child;
       pattern(f, m, child, p->a, p, 0);
     }
+    Scope *outer_defaults = f->defaults;
+    f->defaults = child;
     for (Node *p = n->items; p; p = p->next) {
       bind_defaults(f, m, child, p->a);
       bind_node(f, m, child, p->b);
@@ -1987,6 +2013,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
         check_default_reference(p->a, p->b, 0);
       }
     }
+    f->defaults = NULL;
     if (n->a->kind == N_BLOCK) {
       block(f, m, child, n->a, 0);
     } else {
@@ -1995,6 +2022,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     if (!frontend_javascript(m)) {
       check_parameter_defaults(f, child, n->items);
     }
+    f->defaults = outer_defaults;
     return;
   }
   case N_VARIABLES:
@@ -2169,8 +2197,8 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       require_namespace(m, n->symbol, parent, outer);
       return;
     }
-    n->symbol = frontend_find((n->flags & F_INTRINSIC_OBJECT) ? f->builtins : scope,
-                              n->text, 0);
+    n->symbol = (n->flags & F_INTRINSIC_OBJECT) ? frontend_find(f->builtins, n->text, 0)
+                                                : find_name(scope, n);
     require_namespace(m, n->symbol, parent, outer);
     Symbol *resolved_name = frontend_resolve(n->symbol);
     Node *decl = resolved_name ? resolved_name->declaration : NULL;

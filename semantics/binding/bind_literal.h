@@ -198,6 +198,8 @@ static void literal_syntax_error(Frontend *f, SourceModule *m, Node *call) {
   bind_node(f, m, f->builtins, fn);
 }
 
+static int eval_default_conflict(Node *function, Node *script);
+
 /* EvalDeclarationInstantiation checks the entire set of hoisted declarations
  * before running any statement. Stop at the caller's variable environment.
  * A simple catch parameter is exempt, but an enclosing let still conflicts. */
@@ -257,7 +259,10 @@ static int bind_literal_call(Frontend *f, SourceModule *m, Scope *scope, Node *c
     }
     body = arg;
   }
-  Node *fn = literal_script(call, body, evaluate ? 0 : F_CONSTRUCT);
+  /* A sloppy direct eval was parsed to declare its variables in its caller. */
+  Node *fn = evaluate && body->c
+                 ? body->c
+                 : literal_script(call, body, evaluate ? 0 : F_CONSTRUCT);
   if (!fn) {
     literal_syntax_error(f, m, call);
     return 1;
@@ -274,6 +279,11 @@ static int bind_literal_call(Frontend *f, SourceModule *m, Scope *scope, Node *c
       global->annotation->text = "any";
     }
     fn->flags |= F_ARROW;
+    if (scope == f->defaults && !(fn->flags & F_STRICT_BODY) &&
+        eval_default_conflict(scope->owner, fn->a)) {
+      literal_syntax_error(f, m, call);
+      return 1;
+    }
     call->items = NULL;
     call->a = fn;
     bind_node(f, m, scope, fn);

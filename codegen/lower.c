@@ -2681,6 +2681,16 @@ static void bind_array(Function *f, Node *p, uint32_t value, BindMode mode) {
 }
 
 static void bind_pattern(Function *f, Node *p, uint32_t value, BindMode mode) {
+  if (p->kind == N_CONDITIONAL) {
+    /* The variable of an eval or, until that has run, the outer one. */
+    uint32_t other = EMIT(f, BRANCH, expression(f, p->a), 0);
+    bind_pattern(f, p->b, value, mode);
+    uint32_t end = EMIT(f, JUMP, 0);
+    output(f)->code[other].args[1] = output(f)->length;
+    bind_pattern(f, p->c, value, mode);
+    output(f)->code[end].args[0] = output(f)->length;
+    return;
+  }
   if (p->kind == N_NAME) {
     if (mode == BIND_ASSIGN) {
       write_reference(f, reference(f, p), value);
@@ -3205,7 +3215,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     /* Allocate each hoisted cell before creating any nested closures. A
      * redeclared parameter already owns a cell in the parameter list. */
     for (Symbol *s = node->scope->symbols; s; s = s->next) {
-      if (!s->is_type && !s->module && (s->declaration->flags & F_VAR)) {
+      if (!s->is_type && !s->module && !s->alias && (s->declaration->flags & F_VAR)) {
         uint32_t slot = local(&child, s), value = undefined(&child);
         EMIT(&child, LOCAL_NEW, slot, value);
       }
@@ -5784,7 +5794,9 @@ static void block_declarations(Function *f, Node *node, int global) {
   }
   if (!global) {
     for (Node *n = node->items; n; n = n->next) {
-      if (n->kind == N_FUNCTION && !n->symbol->module && n->symbol->declaration == n) {
+      /* A function in the script of an eval assigns its caller's variable. */
+      if (n->kind == N_FUNCTION && !n->symbol->module && !n->symbol->alias &&
+          n->symbol->declaration == n) {
         uint32_t slot = local(f, n->symbol), value = undefined(f);
         EMIT(f, LOCAL_NEW, slot, value);
       }

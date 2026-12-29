@@ -50,6 +50,7 @@ struct Source {
   const char *path, *text;
   size_t length;
   Arena *arena;
+  int evaluates; /* 2 when the text can call eval, 1 when not, 0 when unknown. */
 };
 
 /* A recoverable type error still rejects the module before lowering. */
@@ -288,6 +289,9 @@ enum {
   F_STRICT_EVAL = 65536,
   /* A Function constructor starts a new strictness context. */
   F_DYNAMIC_FUNCTION = 1 << 22,
+  /* A function that Annex B hoists out of its block, or the script of a sloppy direct
+   * eval. On N_EMPTY a variable that only an eval declares. */
+  F_ANNEX_FUNCTION = 1 << 19,
   /* A hidden this parameter used as an import specifier. */
   F_IMPORT_RECEIVER = 1 << 18,
   /* N_IMPORT uses these bits only for resource bindings. */
@@ -755,6 +759,7 @@ struct Frontend {
   const char *package_entry;
   const char *package_root;
   Scope *builtins, *library;
+  Scope *defaults; /* The function whose parameter defaults are being bound. */
   Type *bigint;
   Symbol *jsx_renderer;
   int jsx_components; /* 0 unresolved, 1 elements, -1 direct calls */
