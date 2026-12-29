@@ -34,7 +34,7 @@ typedef struct {
   CMacro **buckets;
   size_t capacity, count;
   int measured;
-  uint64_t prefixes[256];
+  uint32_t prefixes[256][2];
 } CMacros;
 
 typedef struct {
@@ -70,6 +70,25 @@ static void append_tokens(CTok **out, size_t *capacity, size_t used, const CTok 
   memcpy(*out + used, tokens, count * sizeof **out);
 }
 
+static void reserve_input(CPreproc *p, size_t count) {
+  C99 *c = p->parser;
+  if (count > SIZE_MAX / sizeof *c->input - p->out_count) {
+    zx_error("too many preprocessor tokens");
+  }
+  size_t need = p->out_count + count;
+  if (need > p->out_capacity) {
+    size_t next = p->out_capacity ? p->out_capacity * 2 : 256;
+    if (next < need || next > SIZE_MAX / sizeof *c->input) {
+      next = need;
+    }
+    c->input = realloc(c->input, next * sizeof *c->input);
+    if (!c->input) {
+      zx_error("out of memory");
+    }
+    p->out_capacity = next;
+  }
+}
+
 static void emit_run(CPreproc *p, const CTok *tokens, size_t count) {
   if (!count) {
     return;
@@ -79,21 +98,7 @@ static void emit_run(CPreproc *p, const CTok *tokens, size_t count) {
     append_tokens(&p->out, &p->out_capacity, p->out_count, tokens, count);
   } else {
     C99 *c = p->parser;
-    if (count > SIZE_MAX / sizeof *c->input - p->out_count) {
-      zx_error("too many preprocessor tokens");
-    }
-    size_t need = p->out_count + count;
-    if (need > p->out_capacity) {
-      size_t next = p->out_capacity ? p->out_capacity * 2 : 256;
-      if (next < need || next > SIZE_MAX / sizeof *c->input) {
-        next = need;
-      }
-      c->input = realloc(c->input, next * sizeof *c->input);
-      if (!c->input) {
-        zx_error("out of memory");
-      }
-      p->out_capacity = next;
-    }
+    reserve_input(p, count);
     /* Raw files outlive parsing. Macro replacements and disjoint spans
      * joined across include returns instead belong to temporary buffers. */
     if (p->depth || p->joined) {
@@ -119,12 +124,19 @@ static uint64_t macro_hash(const char *name) {
   return hash;
 }
 
+/* One bit per low six bits of the second byte, including the terminator
+ * for a single-character name. Use word-sized shifts on portable targets. */
+static int macro_prefix(const CMacros *table, const char *name) {
+  unsigned second = (unsigned char)name[1] & 63;
+  return (table->prefixes[(unsigned char)name[0]][second >> 5] >> (second & 31)) & 1;
+}
+
 static CMacro *macro_find(CPreproc *p, const char *name) {
   CMacros *table = p->macros;
   if (table->measured) {
     table->lookups++;
   }
-  if (!(table->prefixes[(unsigned char)name[0]] & (UINT64_C(1) << (name[1] & 63)))) {
+  if (!macro_prefix(table, name)) {
     return NULL;
   }
   uint64_t hash = macro_hash(name);
@@ -161,7 +173,8 @@ static void macro_insert(CPreproc *p, CMacro *m) {
   m->next = table->buckets[slot];
   table->buckets[slot] = m;
   /* Undef may leave a false positive. A negative skips hashing the whole name. */
-  table->prefixes[(unsigned char)m->name[0]] |= UINT64_C(1) << (m->name[1] & 63);
+  unsigned second = (unsigned char)m->name[1] & 63;
+  table->prefixes[(unsigned char)m->name[0]][second >> 5] |= 1u << (second & 31);
   table->count++;
 }
 
@@ -1759,6 +1772,35 @@ void c99_preprocess(C99 *c) {
     if (skip_count && skip[skip_count - 1] != BRANCH_ACTIVE) {
       i++;
       continue;
+    }
+    /* With no pending invocation, ordinary tokens can go straight into
+     * parser order while looking for the next directive. Stop before any
+     * candidate for expansion, annotation, pragma or numeric diagnostic.
+     * The remaining run can still straddle an include return. */
+    if (!body_count && t.kind != '#') {
+      reserve_input(&p, c->count - i);
+      const CTok **out = c->input + p.out_count;
+      size_t first = i;
+      for (; i < c->count; i++) {
+        const CTok *item = tokens + i;
+        if (item->kind == '#' || item->kind == C_TOK_PP_NUMBER) {
+          break;
+        }
+        if (item->kind == C_TOK_NAME) {
+          const char *name = item->text;
+          if (*name == '_' || *name == 'Z' || macro_prefix(&macros, name)) {
+            break;
+          }
+          if (macros.measured) {
+            macros.lookups++;
+          }
+        }
+        *out++ = item;
+      }
+      p.out_count += i - first;
+      if (i == c->count || tokens[i].kind == '#') {
+        continue;
+      }
     }
     /* Borrow each active run directly from its input. A macro invocation may
      * straddle an include return, so join disjoint runs before rescanning. */

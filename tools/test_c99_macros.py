@@ -82,6 +82,21 @@ def main():
         actual = subprocess.check_output([str(COMPILER), "run", str(image)],
                                          env=dict(env, ZIRAN_COMPILER_PROFILE="0"), text=True)
         assert actual == expected, (actual, expected)
+        # Raw tokens preceding a possible macro can be emitted immediately.
+        # Keep the invocation itself pending across the return from an include.
+        (scratch / "start.h").write_text("enum { answer = SUM(19,\n")
+        source.write_text('''#define SUM(a,b) ((a)+(b))
+#include "start.h"
+23) };
+#define x 11
+#define a1 31
+int main(void) { return answer != x + a1; }
+''')
+        crossing = scratch / "crossing.zx"
+        subprocess.run([COMPILER, "build", source, "-o", crossing], cwd=ROOT,
+                       env=dict(env, ZIRAN_COMPILER_PROFILE="0"), check=True)
+        subprocess.run([COMPILER, "run", crossing], cwd=ROOT,
+                       env=dict(env, ZIRAN_COMPILER_PROFILE="0"), check=True)
         saved = image.read_bytes()
         source.write_text("#define __STDC__ 0\nint main(void) { return 0; }\n")
         rejected = subprocess.run([str(COMPILER), "build", str(source), "-o", str(image)],
