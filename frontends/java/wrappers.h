@@ -117,6 +117,25 @@ static const char *wrapper_call(Java *j) {
   return i == 1 || !strcmp(op, "toUnsignedLong") ? "number" : "int";
 }
 
+static const char box_values[] =
+    "function "
+    "$boxCompare(t:string,a:any,b:any):number{if(t==='Byte'||t==='Short'||t==='"
+    "Character')return a-b;if(a===b){if(a===0&&1/a!==1/b)return 1/a<0?-1:1;return "
+    "0;}if(a!==a)return b!==b?0:1;if(b!==b)return -1;return a<b?-1:1;} "
+    /* Health Connect unit and goal hashes use the same IEEE words as the
+     * boxed primitives. Read them directly without reconstructing a mantissa
+     * or passing a 64-bit bit pattern through a JavaScript number. */
+    "let $hashBits:DataView|null=null; "
+    "function $boxHash(t:string,v:any):number{if(t==='Boolean')return "
+    "v?1231:1237;if(t==='Long')return "
+    "(v|0)^((v-(v>>>0))/4294967296);if(t==='Float'||t==='Double'){ "
+    "const single=t==='Float';if(v!==v)return single?0x7fc00000:0x7ff80000;"
+    "if($hashBits===null)$hashBits=new DataView(new ArrayBuffer(8));"
+    "const bits=$hashBits;"
+    "if(single){bits.setFloat32(0,v);return bits.getInt32(0);}"
+    "bits.setFloat64(0,v);return bits.getInt32(0)^bits.getInt32(4);} "
+    "return v|0;} ";
+
 static const char wrapper_support[] =
     "function $boxWidth(t:string):number{return "
     "t==='Byte'?8:t==='Short'||t==='Character'?16:t==='Long'?64:32;} "
@@ -147,27 +166,10 @@ static const char wrapper_support[] =
     "digit=both%base;out='0123456789abcdefghijklmnopqrstuvwxyz'.charAt(digit)+out;n=("
     "both-digit)/base;}while(hi>0||n>0);return negative?'-'+out:out;} "
     "function "
-    "$boxCompare(t:string,a:any,b:any):number{if(t==='Byte'||t==='Short'||t==='"
-    "Character')return a-b;if(a===b){if(a===0&&1/a!==1/b)return 1/a<0?-1:1;return "
-    "0;}if(a!==a)return b!==b?0:1;if(b!==b)return -1;return a<b?-1:1;} "
-    "function "
     "$boxString(t:string,v:any):string{if(t==='Character'){if(v<0||v>1114111)throw new "
     "Error('IllegalArgumentException');if(v<65536)return String.fromCharCode(v);return "
     "String.fromCharCode(55296+((v-65536)>>10),56320+(v&1023));}if(t==='Double'||t==='"
     "Float')return $builderDecimal(v);return String(v);} "
-    /* Health Connect unit and goal hashes use the same IEEE words as the
-     * boxed primitives. Read them directly without reconstructing a mantissa
-     * or passing a 64-bit bit pattern through a JavaScript number. */
-    "let $hashBits:DataView|null=null; "
-    "function $boxHash(t:string,v:any):number{if(t==='Boolean')return "
-    "v?1231:1237;if(t==='Long')return "
-    "(v|0)^((v-(v>>>0))/4294967296);if(t==='Float'||t==='Double'){ "
-    "const single=t==='Float';if(v!==v)return single?0x7fc00000:0x7ff80000;"
-    "if($hashBits===null)$hashBits=new DataView(new ArrayBuffer(8));"
-    "const bits=$hashBits;"
-    "if(single){bits.setFloat32(0,v);return bits.getInt32(0);}"
-    "bits.setFloat64(0,v);return bits.getInt32(0)^bits.getInt32(4);} "
-    "return v|0;} "
     "class $PrimitiveBox{ "
     "t:string;v:any;constructor(t:string,v:any){this.t=t;this.v=v;} "
     "intValue():number{return "

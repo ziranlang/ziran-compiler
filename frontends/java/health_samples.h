@@ -64,8 +64,7 @@ static const char *health_sample_type(Java *j, const HealthSample *s) {
   if (s->unit) {
     health_unit_type(j, health_unit(j, goal_parameter(j, s->unit)));
   } else if (s->signature[0] == 'D') {
-    j->wrappers = j->builders = j->math_calls = 1;
-    j->numeric |= 3;
+    j->box_values = j->builders = 1;
   }
   return format(j, "$Health%s", s->name);
 }
@@ -108,8 +107,8 @@ static int emit_health_samples(Java *j) {
       wrap(j, 0,
            "class $HealthStage{start:$Calendar;end:$Calendar;reading:number;"
            "constructor(a:any,b:any,t:number){if(t<0||t>7)$exerciseInvalid('Unknown "
-           "Intdef value: '+t+' for Intdef: StageType.');"
-           "$exerciseInterval(a,b);this.start=a;this.end=b;this.reading=t;}"
+           "Intdef value: '+t+' for Intdef: StageType.');" HEALTH_CHECK_INTERVAL
+           "this.start=a;this.end=b;this.reading=t;}"
            "equals(o:any):boolean{return this===o||o instanceof "
            "$HealthStage&&this.reading===o.reading&&$sameInterval(this,o);}"
            "hashCode():number{return (31*$intervalHash(this)+this.reading)|0;}}",

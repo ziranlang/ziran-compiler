@@ -64,6 +64,11 @@ static const char *exercise_type(Java *j, int kind) {
   return names[kind];
 }
 
+/* Constructors have already evaluated the two endpoints once, in order. */
+#define HEALTH_CHECK_INTERVAL                                                          \
+  "if(a==null||b==null)$healthNull();if(b.compareTo(a)<=0)"                            \
+  "$exerciseInvalid('End time must be after start time.');"
+
 #include "health_samples.h"
 
 /* T is Instant and J is long. Unit arguments must match the exact class.
@@ -260,9 +265,6 @@ static const char exercise_common[] =
 /* Android TimeInterval compares epoch milliseconds for equality, but keeps
  * nanosecond precision for ordering and hashing. */
 static const char exercise_interval[] =
-    "function $exerciseInterval(start:any,end:any):void{"
-    "if(start==null||end==null)$healthNull();if(end.compareTo(start)<=0)"
-    "$exerciseInvalid('End time must be after start time.');}"
     "function $sameInterval(a:any,b:any):boolean{return "
     "a.start.toEpochMilli()===b.start.toEpochMilli()&&a.end.toEpochMilli()===b.end."
     "toEpochMilli();}"
@@ -285,8 +287,8 @@ static const char *exercise_lap(Java *j) {
   return exercise_classes(
       j, "$ExerciseLap", "$LapBuilder",
       "start:$Calendar;end:$Calendar;lengthValue:$HealthLength|null=null;"
-      "constructor(a:any,b:any,checked?:boolean){if(!checked)"
-      "$exerciseInterval(a,b);this.start=a;this.end=b;}"
+      "constructor(a:any,b:any,checked?:boolean){if(!checked){" HEALTH_CHECK_INTERVAL
+      "}this.start=a;this.end=b;}"
       "setLength(x:any){if(x==null)$healthNull();this.lengthValue=x;return "
       "this;}"
       "build(){const x=this.lengthValue;if(x!=null){const v=x.v;if(v<0||"
@@ -310,7 +312,7 @@ static const char *exercise_segment(Java *j) {
       "start:$Calendar;end:$Calendar;segmentType:number;reps=0;"
       "weight:$HealthMass|null=null;index=-1;rpe=1.401298464324817e-45;"
       "constructor(a:any,b:any,t:number,checked?:boolean){if(!checked)"
-      "$exerciseInterval(a,b);this.start=a;this.end=b;this.segmentType=t;}"
+      "{" HEALTH_CHECK_INTERVAL "}this.start=a;this.end=b;this.segmentType=t;}"
       "setRepetitionsCount(x:number){if(x<0)$exerciseInvalid('Number of "
       "repetitions must be non negative.');this.reps=x;return this;}"
       "setSetIndex(x:number){if(x<0)$exerciseInvalid('Set index must be "
@@ -350,6 +352,8 @@ static const char *exercise_segment(Java *j) {
 }
 
 /* ValidationUtils joins the accuracy name and "must" without a space. */
+#undef HEALTH_CHECK_INTERVAL
+
 static const char exercise_coordinate[] =
     "function $exerciseCoordinate(v:number,bound:number,name:string):void{"
     "$exerciseInvalid(name+(v<0?' must not be less than ':' must not be "

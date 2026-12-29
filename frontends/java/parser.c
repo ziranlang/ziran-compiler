@@ -99,7 +99,7 @@ typedef struct {
   int charsets;
   int priority;
   int management;
-  int wrappers;
+  int wrappers, box_values;
   int futures;
   int synchronizers;
   int functions;
@@ -1744,7 +1744,12 @@ static void convert(Java *j, size_t start, const char *target, const char *from)
   }
 }
 
-static const char *operation(Java *j, int minimum);
+static const char *operation_with_range(Java *j, int minimum, int *bounded);
+
+static const char *operation(Java *j, int minimum) {
+  int bounded;
+  return operation_with_range(j, minimum, &bounded);
+}
 
 /* A closing delimiter on its own line participates in the common indent.
  * Strip incidental whitespace before interpreting the Java escapes. */
@@ -2566,7 +2571,8 @@ static const char *sdk_constructor(Java *j) {
   return event_constructor(j, owner, look);
 }
 
-static const char *operand(Java *j) {
+static const char *operand(Java *j, int *bounded) {
+  *bounded = 0;
   size_t primary_start = j->length;
   int type_qualifier = 0, nullable_array = 0;
   qualify(j);
@@ -2847,8 +2853,12 @@ static const char *operand(Java *j) {
       next(j);
       expect(j, ")");
       size_t start = j->length;
-      const char *from = operation(j, 14);
-      convert(j, start, cast, from);
+      int in_range;
+      const char *from = operation_with_range(j, 14, &in_range);
+      /* For validated readings the ordinary integer conversion already
+       * truncates toward zero and maps NaN to zero. Only an out-of-range
+       * value needs the saturating floating-point conversion first. */
+      convert(j, start, cast, in_range && integral(cast) ? "int" : from);
       return cast;
     }
     next(j);
@@ -3110,7 +3120,10 @@ static const char *operand(Java *j) {
   if (nullable_array && (token_is(&j->l, "[") || token_is(&j->l, "."))) {
     write_word(j, "!");
   }
+  const HealthUnit *reading = NULL;
   for (;;) {
+    const HealthUnit *previous_reading = reading;
+    reading = NULL;
     if (token_is(&j->l, "(")) {
       arguments(j);
     } else if (take(j, "[")) {
@@ -3161,6 +3174,19 @@ static const char *operand(Java *j) {
                              : exercise ? exercise_member(j, exercise, name)
                                         : NULL;
         if (result) {
+          /* Sample constructors bound the reading, including its unit
+           * value. A standalone unit or a route altitude is unrestricted. */
+          if (sample && !strcmp(name, sample->getter)) {
+            *bounded = sample->signature[0] == 'D';
+            if (sample->unit) {
+              reading = health_unit(j, result);
+            }
+          } else if ((exercise == LOCATION && (!strcmp(name, "getLatitude") ||
+                                               !strcmp(name, "getLongitude"))) ||
+                     (exercise == SEGMENT &&
+                      !strcmp(name, "getRateOfPerceivedExertion"))) {
+            *bounded = 1;
+          }
           kind = result;
           continue;
         }
@@ -3240,6 +3266,7 @@ static const char *operand(Java *j) {
         const HealthUnit *unit = health_unit(j, kind);
         const char *result = unit ? health_method(j, unit, name) : NULL;
         if (result) {
+          *bounded = unit == previous_reading && !strcmp(name, unit->getter);
           kind = result;
           continue;
         }
@@ -3675,7 +3702,7 @@ static const char *record_pattern(Java *j, const char *left, const char *tested,
   return format(j, "%s return true; })(", prefix);
 }
 
-static const char *operation(Java *j, int minimum) {
+static const char *operation_with_range(Java *j, int minimum, int *bounded) {
   if (++j->depth > 160) {
     error(j, "expression nesting too deep");
   }
@@ -3684,7 +3711,7 @@ static const char *operation(Java *j, int minimum) {
   if (j->l.token.kind == TOK_NAME && after(j, "[")) {
     array = lookup(j->locals, j->l.token.text);
   }
-  const char *left = operand(j);
+  const char *left = operand(j, bounded);
   int checked = array && strchr(array->type, '[') && token_is(&j->l, "=") &&
                 !strcmp(j->last.text, "]") && !integral(left) && strcmp(left, "long") &&
                 strcmp(left, "double") && strcmp(left, "float") &&
@@ -3697,6 +3724,7 @@ static const char *operation(Java *j, int minimum) {
     if (level < minimum) {
       break;
     }
+    *bounded = 0;
     if (take(j, "instanceof")) {
       const char *tested = type(j);
       const char *test = type_test(j, tested);
@@ -3729,6 +3757,9 @@ static const char *operation(Java *j, int minimum) {
     write_word(j, !strcmp(op, "==") ? "===" : !strcmp(op, "!=") ? "!==" : op);
     next(j);
     size_t rhs = j->length;
+    size_t rhs_token = j->l.token.start;
+    int nonzero_literal = j->l.token.kind == TOK_NUMBER && j->l.token.number > 0 &&
+                          j->l.token.number <= 2147483647;
     const char *right;
     if (checked && token_is(&j->l, "null") &&
         (after(j, ";") || after(j, ")") || after(j, ","))) {
@@ -3757,7 +3788,8 @@ static const char *operation(Java *j, int minimum) {
       j->buffer[operator_at + 1] = *op;
       wrap(j, start, "((Number(", ") !== 0)");
     } else if (level == 11 || (integral(left) && integral(right))) {
-      if (!strcmp(op, "/") || !strcmp(op, "%")) {
+      if ((!strcmp(op, "/") || !strcmp(op, "%")) &&
+          !(nonzero_literal && j->last.start == rhs_token)) {
         wrap(j, rhs,
              "((divisor: number) => { if (divisor === 0) throw new "
              "Error('ArithmeticException'); return divisor; })(",
@@ -5653,6 +5685,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.charsets) {
     wrap(&j, 0, charset_support, "");
+  }
+  if (j.wrappers || j.box_values) {
+    wrap(&j, 0, box_values, "");
   }
   if (j.wrappers) {
     wrap(&j, 0, wrapper_support, "");

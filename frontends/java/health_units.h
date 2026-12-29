@@ -51,8 +51,7 @@ static const HealthUnit *health_unit(Java *j, const char *owner) {
 
 static const char *health_unit_type(Java *j, const HealthUnit *unit) {
   j->health_units |= 1u << (unit - health_units);
-  j->wrappers = j->builders = j->math_calls = 1;
-  j->numeric |= 3;
+  j->box_values = j->builders = 1;
   return format(j, "$Health%s", unit->name);
 }
 
