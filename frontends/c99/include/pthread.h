@@ -29,30 +29,7 @@
 #define PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP 1
 
 #include <__clockid.h>
-
-typedef struct {
-  int detached, inherit, policy, priority;
-  size_t guard, size;
-  void *stack;
-} pthread_attr_t;
-
-typedef struct {
-  int shared, type, protocol;
-} pthread_mutexattr_t;
-
-/* As in Bionic, enabled condition bits persist until reinitialization. */
-typedef struct {
-  int shared;
-  clockid_t clock;
-} pthread_condattr_t;
-
-typedef struct {
-  int shared, kind;
-} pthread_rwlockattr_t;
-
-typedef struct {
-  int shared;
-} pthread_barrierattr_t;
+#include <__pthread_types.h>
 
 /* Bionic's 64-bit defaults reserve a guard and a 16 KiB stack margin. */
 static inline int pthread_attr_init(pthread_attr_t *attr) {

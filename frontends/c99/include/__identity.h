@@ -2,10 +2,7 @@
 #define ZIRAN_C99_IDENTITY_H
 #include <ziran_value.h>
 #include <errno.h>
-
-typedef int pid_t;
-typedef unsigned uid_t;
-typedef unsigned gid_t;
+#include <__id_types.h>
 
 static inline int __c_identity(int kind, pid_t pid, zx_value *values) {
   *values = zxv_call2(zxv_native("host.identity"), zxv_number(kind), zxv_number(pid));

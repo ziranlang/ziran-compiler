@@ -1,5 +1,6 @@
 #ifndef ZIRAN_SYS_STATVFS_H
 #define ZIRAN_SYS_STATVFS_H
+#include <__file_types.h>
 #include <sys/vfs.h>
 
 #define ST_RDONLY 1
@@ -13,8 +14,6 @@
 #define ST_RELATIME 4096
 #define ST_NOSYMFOLLOW 8192
 
-typedef uint64_t fsblkcnt_t;
-typedef uint64_t fsfilcnt_t;
 #define __C_STATVFS_BODY                                                               \
   unsigned long f_bsize, f_frsize;                                                     \
   fsblkcnt_t f_blocks, f_bfree, f_bavail;                                              \

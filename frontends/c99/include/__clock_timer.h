@@ -19,11 +19,11 @@ struct sigevent {
   void *sigev_notify_attributes;
 };
 
-typedef struct __c_clock_timer {
+struct __c_clock_timer {
   zx_value handle;
   int raw_id;
   struct __c_clock_timer *next;
-} *timer_t;
+};
 
 static inline int timer_create(clockid_t clock, struct sigevent *event, timer_t *out) {
   if (!out) {

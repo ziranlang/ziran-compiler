@@ -3,8 +3,6 @@
 #include <__identity.h>
 #include <limits.h>
 
-typedef pid_t pthread_t;
-
 static inline pthread_t pthread_self(void) {
   return gettid();
 }
@@ -138,7 +136,6 @@ static inline void __pthread_cleanup_pop(__pthread_cleanup_t *frame, int execute
   }                                                                                    \
   while (0)
 
-typedef int pthread_once_t;
 #define PTHREAD_ONCE_INIT 0
 
 static inline int pthread_once(pthread_once_t *control, void (*initialize)(void)) {
@@ -155,8 +152,6 @@ static inline int pthread_once(pthread_once_t *control, void (*initialize)(void)
 
 /* One thread per image. Do not run key destructors on deletion or normal
  * process exit. They belong to thread exit, which the image cannot request. */
-typedef unsigned pthread_key_t;
-
 struct __c_key_slot {
   unsigned generation;
   void *value;

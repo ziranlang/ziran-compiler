@@ -5,11 +5,6 @@
 
 /* Every acquired lock belongs to this image's only thread. State lives
  * in the caller's object and is shared by all translation units. */
-typedef struct {
-  int type;
-  unsigned depth;
-} pthread_mutex_t;
-
 #define PTHREAD_MUTEX_INITIALIZER {PTHREAD_MUTEX_NORMAL, 0}
 #define PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP {PTHREAD_MUTEX_RECURSIVE, 0}
 #define PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP {PTHREAD_MUTEX_ERRORCHECK, 0}
@@ -82,10 +77,6 @@ static inline int pthread_mutex_timedlock_monotonic_np(pthread_mutex_t *m,
   return pthread_mutex_clocklock(m, CLOCK_MONOTONIC, ts);
 }
 
-typedef struct {
-  int held;
-} pthread_spinlock_t;
-
 static inline int pthread_spin_init(pthread_spinlock_t *s, int shared) {
   if (shared != PTHREAD_PROCESS_PRIVATE) {
     return ENOTSUP;
@@ -121,10 +112,6 @@ static inline int pthread_spin_destroy(pthread_spinlock_t *s) {
   s->held = -1;
   return 0;
 }
-
-typedef struct {
-  int readers, writer;
-} pthread_rwlock_t;
 
 #define PTHREAD_RWLOCK_INITIALIZER {0, 0}
 
@@ -230,11 +217,6 @@ static inline int pthread_rwlock_timedwrlock_monotonic_np(pthread_rwlock_t *r,
 
 /* A notification is not a stored permit. With no additional image thread
  * a prior signal cannot satisfy a later timed wait. */
-typedef struct {
-  clockid_t clock;
-  unsigned sequence;
-} pthread_cond_t;
-
 #define PTHREAD_COND_INITIALIZER {CLOCK_REALTIME, 0}
 #define PTHREAD_COND_INITIALIZER_MONOTONIC_NP {CLOCK_MONOTONIC, 0}
 
@@ -346,10 +328,6 @@ static inline int pthread_cond_timeout_np(pthread_cond_t *c, pthread_mutex_t *m,
 }
 
 #define PTHREAD_BARRIER_SERIAL_THREAD (-1)
-
-typedef struct {
-  unsigned count, cycle;
-} pthread_barrier_t;
 
 static inline int pthread_barrier_init(pthread_barrier_t *b,
                                        const pthread_barrierattr_t *a, unsigned count) {

@@ -1,6 +1,6 @@
 #ifndef ZIRAN_C99_LIBC_TIMESPEC_H
 #define ZIRAN_C99_LIBC_TIMESPEC_H
-typedef long time_t;
+#include <__clock_type.h>
 
 struct timespec {
   time_t tv_sec;

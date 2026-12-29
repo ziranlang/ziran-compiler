@@ -9,8 +9,8 @@
 #define DT_LNK 10
 
 #define __C_DIRENT_FIELDS                                                              \
-  unsigned long d_ino;                                                                 \
-  long d_off;                                                                          \
+  ino_t d_ino;                                                                         \
+  off_t d_off;                                                                         \
   unsigned short d_reclen;                                                             \
   unsigned char d_type;                                                                \
   char d_name[256]

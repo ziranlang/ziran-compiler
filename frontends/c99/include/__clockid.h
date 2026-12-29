@@ -1,6 +1,6 @@
 #ifndef ZIRAN_CLOCKID_H
 #define ZIRAN_CLOCKID_H
-typedef int clockid_t;
+#include <__clock_type.h>
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
 #define CLOCK_PROCESS_CPUTIME_ID 2

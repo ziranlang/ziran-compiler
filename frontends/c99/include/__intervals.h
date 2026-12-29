@@ -5,8 +5,6 @@
 #include <__resources.h>
 #include <stdint.h>
 
-typedef long suseconds_t;
-
 struct timeval {
   long tv_sec;
   suseconds_t tv_usec;

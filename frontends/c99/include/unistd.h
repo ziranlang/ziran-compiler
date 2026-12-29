@@ -52,8 +52,6 @@ static inline int getdomainname(char *buffer, size_t capacity) {
   return __c_system_name(buffer, capacity, 1);
 }
 
-typedef unsigned useconds_t;
-
 /* Only a caught signal interrupts pause, even with SA_RESTART. The image
  * can wait for a real-time alarm without changing the host's signal mask. */
 static inline int pause(void) {

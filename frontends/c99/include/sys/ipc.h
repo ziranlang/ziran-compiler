@@ -1,8 +1,7 @@
 #ifndef ZIRAN_C99_SYS_IPC_H
 #define ZIRAN_C99_SYS_IPC_H
 #include <sys/stat.h>
-
-typedef int key_t;
+#include <__id_types.h>
 #include <__identity.h>
 #define IPC_PRIVATE ((key_t)0)
 #define IPC_CREAT 01000

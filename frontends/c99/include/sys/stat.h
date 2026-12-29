@@ -114,7 +114,9 @@ static inline int chmod(const char *path, mode_t mode) {
 
 /* Both entry points use portable types regardless of the host layout. */
 #define __C_STAT_FIELDS                                                                \
-  unsigned long st_dev, st_ino, st_nlink;                                              \
+  dev_t st_dev;                                                                        \
+  ino_t st_ino;                                                                        \
+  nlink_t st_nlink;                                                                    \
   mode_t st_mode;                                                                      \
   off64_t st_size;                                                                     \
   struct timespec st_atim, st_mtim, st_ctim

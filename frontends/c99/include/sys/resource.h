@@ -1,5 +1,6 @@
 #ifndef ZIRAN_SYS_RESOURCE_H
 #define ZIRAN_SYS_RESOURCE_H
+#include <__id_types.h>
 #include <__resources.h>
 #include <__fd_limits.h>
 #include <sys/time.h>
@@ -9,8 +10,6 @@
 #define PRIO_USER 2
 #define PRIO_MIN (-20)
 #define PRIO_MAX 20
-
-typedef unsigned id_t;
 
 static inline int getpriority(int which, id_t who) {
   zx_value data;
