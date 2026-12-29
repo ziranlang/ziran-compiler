@@ -1901,7 +1901,14 @@ static void pattern(Check *c, Node *n, Type *t, int annotated, Node *source) {
       }
       if (b->b) {
         Type *present = check_without(c->frontend, item, ZX_VOID);
+        /* Later binding keys see both paths through a conditional default. */
+        Check skipped = *c;
         Type *initial = check_expression(c, b->b, annotated ? present : NULL);
+        if (c->flow != skipped.flow) {
+          Check taken = *c;
+          c->flow = skipped.flow;
+          check_join_flow(c, &skipped, &taken);
+        }
         if (!annotated) {
           /* An inferred binding can take either the present value or its default. */
           Node *decl =
@@ -8155,8 +8162,14 @@ void check_binding(Check *c, Node *n) {
   if (n->b && n->b == check_evolving_literal(n->a)) {
     check_assign(c, n->a, array_flow(c, n->b, NULL));
   }
-  if (declared && declared->kind == TYPE_UNION && n->b && value->kind == ZX_ARRAY &&
+  if (declared && declared->kind == TYPE_UNION && n->b &&
+      (value->kind == ZX_ARRAY || value->kind == TYPE_LITERAL) &&
       n->a->kind == N_NAME && check_assignable(value, declared, 0)) {
+    /* A broad constituent such as number in number | undefined
+     * absorbs its literal. A literal union keeps the exact alternative. */
+    if (value->kind == TYPE_LITERAL && check_assignable(value->element, declared, 0)) {
+      value = value->element;
+    }
     check_remember(c, n->a, assigned_union(c->frontend, declared, value));
   }
 }

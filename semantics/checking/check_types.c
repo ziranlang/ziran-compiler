@@ -225,7 +225,7 @@ static int signature_assignable(Type *from, Type *to, unsigned depth,
   }
   /* A source that ignores its receiver can be called on any object.
    * Method receivers, like other method parameters, are bivariant. */
-  if (to->receiver && from->receiver &&
+  if (to->receiver && from->receiver && !from->implicit_receiver &&
       (from->receiver->kind != ZX_VOID || from->receiver->name) &&
       !assignable(to->receiver, from->receiver, depth + 1, path) &&
       !(to->method_signature &&
